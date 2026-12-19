@@ -44,6 +44,29 @@ export function restClock<T extends Pick<ConsoleObjectiveObservation, "activity"
 export type InboxReason = "criteria" | "review" | "followup" | "followup-failed" | "pending" | "planned" | "stalled" | "member-failed";
 
 /**
+ * 목표가 실제로 시작됐는가 — 휴면 세션 메타데이터(`hasSession`) 존재만으로는 시작으로 치지 않는다.
+ * 미시작 목표를 보관 후 복원하면 휴면 지휘관 레코드가 생겨 `hasSession: true` 가 되지만 실행 이력이 없다.
+ *
+ * 실제 시작 기준:
+ * - `commander.started === true`: 지휘관 세션에 실제 턴이 전달됐거나 레거시 CLI 세션이 잡힘
+ * - `commenced === true`: 개시 완료
+ * - `planning === true`: 구상 진행 중
+ * - `liveActivity` 가 `"running" | "background" | "awaiting"`: 첫 턴 전달 직전 등 실제 실행·대기 관측
+ */
+export type ObjectiveStartActivity = "idle" | "running" | "background" | "awaiting" | "ended" | "closed" | "dormant" | "unknown" | null | undefined;
+export interface ObjectiveStartSubject {
+  readonly commander?: { readonly started?: boolean } | null;
+  readonly commenced?: boolean;
+  readonly planning?: boolean;
+}
+export function isObjectiveStarted(objective: ObjectiveStartSubject, liveActivity?: ObjectiveStartActivity): boolean {
+  if (objective.commander?.started === true) return true;
+  if (objective.commenced === true) return true;
+  if (objective.planning === true) return true;
+  return liveActivity === "running" || liveActivity === "background" || liveActivity === "awaiting";
+}
+
+/**
  * 목표의 상태 — 목록의 구역보다 잘게, 사람이 「목표가 어디까지 왔나」로 읽는 단계. 대기 이유(inbox)와 달리 지금 서 있는 한 자리다.
  * 사령관은 이 값이 바뀔 때마다 깨어난다(자기 손으로 바꾼 것은 빼고).
  */

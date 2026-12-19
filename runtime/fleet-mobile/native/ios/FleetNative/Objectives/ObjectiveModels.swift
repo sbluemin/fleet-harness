@@ -771,11 +771,16 @@ struct ObjectiveItem: Decodable, Equatable, Sendable, Identifiable {
     commander.started && !(edited?.kinds.isEmpty ?? true)
   }
 
+  /// Mirrors `isObjectiveStarted` in `@fleet-console/protocol` (`board-state.ts`).
+  var isStarted: Bool {
+    commander.started || commenced || planning
+  }
+
   /// Mirrors `classifyObjectiveColumn` in `command-board-data.ts`.
   var flowColumn: ObjectiveFlowColumn {
     if isDone { return .done }
     if awaitingReview || hasLivePersonHold { return .review }
-    if !commander.started && hasSession != true { return .fresh }
+    if !isStarted { return .fresh }
     return .active
   }
 

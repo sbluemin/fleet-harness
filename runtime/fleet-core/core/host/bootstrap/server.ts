@@ -61,6 +61,7 @@ import { CORE_AGENT_SENSITIVE_FIELDS, startConsoleExecution } from "./execution.
 
 import { reclaimLegacyTrees } from "@fleet-console/agent-runtime/fleet";
 import { adoptLegacyWorkspaces, ensureWorkspaceDirectory, getFleetDataDir, withDirectoryLock } from "@fleet-console/infra";
+import { isObjectiveStarted } from "@fleet-console/protocol/features/objectives/shared/board-state";
 import { OBJECTIVE_LAUNCH_CHANGED_EVENT_CHANNEL, readObjectiveLaunch, type ObjectiveLaunchChangedEvent } from "@fleet-console/protocol/features/objectives/shared/records/types";
 import type { ConsoleExperimentSettings } from "@fleet-console/protocol/features/settings/shared/experiments";
 import { COMMANDER_MODELS_INSTRUCTIONS, createCatalogModelsTool, FLEET_MODELS_MCP_SERVER } from "../../../features/models/host/models-tool.js";
@@ -3716,7 +3717,9 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
           for (const objective of boards) {
             if (objective.archived === true || objective.removed) continue;
             const personWaiting = rosterPersonWaiting(objective, commodoreOn);
-            const fresh = !objective.done && !objective.awaitingReview && !objective.commander.started && objective.hasSession !== true;
+            const commanderObs = consoleControl.observe(objective.id);
+            const commanderActivity = commanderObs?.lifecycle === "live" ? commanderObs.activity : undefined;
+            const fresh = !objective.done && !objective.awaitingReview && !isObjectiveStarted(objective, commanderActivity);
             if (!rosterCommanderIncluded({ removed: false, archived: false, done: objective.done !== null, fresh, personWaiting })) continue;
             const times = [objective.boardUpdatedAt ?? objective.createdAt];
             const stamp = (id: string) => { const updated = objectiveRecords.get(id)?.ts.updatedAt; if (updated !== undefined) times.push(updated); };

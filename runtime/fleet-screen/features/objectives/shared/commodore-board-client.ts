@@ -22,6 +22,7 @@ export interface CommodoreBoardObjective {
   readonly done: object | null;
   readonly removed: object | null;
   readonly commenced: boolean;
+  readonly started?: boolean;
   readonly planning?: boolean;
   readonly stopped?: boolean;
   readonly awaitingReview: boolean;

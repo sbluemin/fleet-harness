@@ -11,6 +11,7 @@ import {
   type CommodoreRunStep,
 } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { reviewReason, waitingActions, type WaitingAction } from "./companion-waiting.js";
+import { isObjectiveStarted } from "@fleet-console/protocol/features/objectives/shared/board-state";
 import { OBJECTIVE_PURGED_EVENT } from "@fleet-console/protocol/features/objectives/shared/records/archive";
 import {
   OBJECTIVE_CHANNEL,
@@ -168,7 +169,7 @@ export function deriveObjectiveSignal(objectives: Iterable<Objective>): Companio
     if (reviewReason(obj, false) !== null) hasObjectiveAttention = true;
     const isRunning = !obj.done
       && obj.stoppedAt === null
-      && (obj.commenced === true || obj.commander?.started === true)
+      && isObjectiveStarted(obj)
       && !obj.awaitingReview
       && !obj.awaitingHandoff;
     if (isRunning) {

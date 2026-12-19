@@ -2,7 +2,7 @@ import { useSyncExternalStore } from "react";
 import type { CommodoreBoardClient, CommodoreBoardObjective, CommodoreBoardSnapshot, CommodoreInboxHold } from "../shared/commodore-board-client.js";
 import type { ConversationConsultReply } from "../../execution/shared/conversation/types.js";
 export { askObjectiveTitle } from "../../commodore/shared/contracts/client-helpers.js";
-import { livePersonHold } from "@fleet-console/protocol/features/objectives/shared/board-state";
+import { isObjectiveStarted, livePersonHold } from "@fleet-console/protocol/features/objectives/shared/board-state";
 import { PERSON_HOLD_TARGETS, type ConsultationDeliveryState, type Objective, type ObjectivePersonHold } from "@fleet-console/protocol/features/objectives/shared/types";
 import { commanderMongleState, ObjectiveAvatar } from "./objective-avatar.js";
 import { goToObjective } from "./fresh-conversation.js";
@@ -84,7 +84,7 @@ function project(objective: Objective): CommodoreBoardObjective {
   const consults = objective.consultations.map(({ id: consultId, question, at, reply, delivery }) => ({ id: consultId, question, at,
     ...(reply ? { reply: { text: reply.kind === "advice" ? reply.text : null, at: reply.at, ...(delivery ? { delivery: consultDelivery(delivery) } : {}) } } : {}) }));
   const view: CommodoreBoardObjective = {
-    id, commodoreId, theaterId, title, createdAt, done, removed, commenced, planning, stopped: stoppedAt !== null, awaitingReview, awaitingHandoff,
+    id, commodoreId, theaterId, title, createdAt, done, removed, commenced, started: isObjectiveStarted(objective), planning, stopped: stoppedAt !== null, awaitingReview, awaitingHandoff,
     inboxHolds: inboxHoldsOf(objective), missions, addedBy, ...(actions ? { actions } : {}), decisions, consults,
     ...(brief ? { brief } : {}), ...(planRequest ? { planRequest } : {}),
     running: isRunningObjective(objective), waiting: isCommodoreWaiting(objective),

@@ -16,6 +16,7 @@ import { ensureFinishedObjectives, finishedObjectives, finishedObjectivesRevisio
 import { livePersonHolds } from "../../../objectives/client/board-commodore.js";
 import { openFollowups } from "../../../objectives/client/followups.js";
 import { isDueDateOverdue, useLocalTodayIso } from "../../../objectives/client/local-date.js";
+import { isObjectiveStarted, type ObjectiveStartActivity } from "@fleet-console/protocol/features/objectives/shared/board-state";
 import { missionTitle, type Objective, type ObjectiveMission, type ObjectivePersonHold, type PersonHoldTarget } from "@fleet-console/protocol/features/objectives/shared/types";
 import type { ObjectiveCluster } from "../../../objectives/shared/objective-clusters.js";
 import type { MongleState } from "@fleet-console/protocol/features/workspace/shared/avatars";
@@ -245,14 +246,17 @@ export interface CommandBoardCounts {
 const EMPTY_OPEN_ASKS: readonly CommandBoardOpenAsk[] = [];
 
 /** 목표를 4열(시작 전 · 진행 중 · 검토 대기 · 완료) 중 하나로 분류한다. */
-export function classifyObjectiveColumn(objective: Objective, cluster: ObjectiveCluster | null, hasLiveRecord: boolean): CommandBoardColumnId {
+export function classifyObjectiveColumn(
+  objective: Objective,
+  cluster: ObjectiveCluster | null,
+  liveActivity?: ObjectiveStartActivity,
+): CommandBoardColumnId {
   if (objective.done !== null) return "done";
   const holds = livePersonHolds(objective);
   if (objective.awaitingReview || cluster?.row?.glyph === "review" || holds.length > 0 || cluster?.row?.personTurnAt !== undefined) {
     return "review";
   }
-  const hasSession = objective.hasSession === true || hasLiveRecord;
-  if (!objective.commander.started && !hasSession) return "fresh";
+  if (!isObjectiveStarted(objective, liveActivity)) return "fresh";
   return "active";
 }
 
@@ -473,7 +477,8 @@ export function useCommandBoardData(hydrate = true): {
       if (!commodoreIds.has(objective.commodoreId)) continue;
       const cluster = clusterByObjectiveId.get(objective.id) ?? null;
       const record = recordsById.get(objective.id) ?? null;
-      const column = classifyObjectiveColumn(objective, cluster, record !== null);
+      const recordActivity = record ? resolveObjectiveActivity(record, consoleState.objectiveRecordRuntime) : null;
+      const column = classifyObjectiveColumn(objective, cluster, recordActivity);
       const doneMissions = objective.missions.filter((mission) => mission.done).length;
       const totalMissions = objective.missions.length;
       const overdue = isDueDateOverdue(objective.dueDate, column === "done", today);
@@ -488,7 +493,6 @@ export function useCommandBoardData(hydrate = true): {
         else reviewNote = t("commanderTab.status.review");
       }
 
-      const recordActivity = record ? resolveObjectiveActivity(record, consoleState.objectiveRecordRuntime) : null;
       let mongleState: MongleState = "idle";
       let activityLine: string | null = null;
       if (column === "fresh") {

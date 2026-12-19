@@ -524,7 +524,7 @@ final class ObjectiveBrowserTests: XCTestCase {
     XCTAssertEqual(directStore.allObjectives.map(\.id), ["other"])
     XCTAssertEqual(directStore.selectedTarget, c2Target)
     XCTAssertNil(directStore.selectedObjective)
-    // The real restore endpoint can recreate a session without starting the commander.
+    // The real restore endpoint can recreate a dormant session without starting the commander; it stays fresh.
     let restored = ObjectiveItem(
       id: "o3", commodoreId: "c2", theaterId: "t1", title: "Three", createdAt: 1700000000000,
       hasSession: true, commenced: false, commander: ObjectiveCommanderInfo(started: false)
@@ -533,7 +533,7 @@ final class ObjectiveBrowserTests: XCTestCase {
     directFeed.emit(.objective(commodoreId: "c2", objectiveId: "o3", hidden: false), to: "c2")
     await Self.waitUntil { directStore.selectedObjective?.targetKey == c2Target }
     XCTAssertEqual(directStore.selectedObjective?.targetKey, c2Target)
-    XCTAssertEqual(directStore.selectedObjective?.flowColumn, .active)
+    XCTAssertEqual(directStore.selectedObjective?.flowColumn, .fresh)
     XCTAssertEqual(directStore.selectedObjective?.commander.started, false)
     XCTAssertNil(directStore.detailUnavailableReason)
 

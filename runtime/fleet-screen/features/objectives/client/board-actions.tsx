@@ -5,6 +5,7 @@ import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
 import type { GroupBoardAction, GroupBoardActions, GroupBoardPanelContext, GroupBoardRunResult } from "../../execution/shared/conversation/types.js";
 import type { LocalizedText, Translate } from "@fleet-console/i18n";
 
+import { isObjectiveStarted, type ObjectiveStartActivity } from "@fleet-console/protocol/features/objectives/shared/board-state";
 import { MAX_CONTEXT, type Objective, type ObjectiveEditKind } from "@fleet-console/protocol/features/objectives/shared/types";
 import { nonHumanEditors } from "./actors.js";
 import { bandFailure, bandReason } from "./board-action-reasons.js";
@@ -245,7 +246,7 @@ export function objectiveBoardActions(objective: Objective): GroupBoardActions {
     // 완료한 목표의 평범한 메시지는 지휘관에게만 — 구성원은 임무를 닫았다(서버도 objective_done 으로 거절한다).
     ...(done ? { commanderOnly: true } : {}),
     // 지휘관이 서기 전에는 평범한 메시지가 갈 곳이 없다 — 구상·개시(완료한 목표면 범위 넓히기)에 덧붙일 말만 받는다.
-    ...(!objective.commander.started && (done || live.commander === "closed") ? { actionsOnly: true } : {}),
+    ...(!objective.commander.started && (done || live.commander === "closed" || !isObjectiveStarted(objective, live.commander as ObjectiveStartActivity)) ? { actionsOnly: true } : {}),
     ...(note ? { note } : {}),
     ...(live.commander !== "closed" ? { compact: { sessions: compactSessions, run: () => runCompact(objectiveId) } } : {}),
     run: (actionId, context) => runAction(objectiveId, actionId as IntentKey, context),

@@ -19,6 +19,7 @@ import { readObjectiveLaunch } from "@fleet-console/protocol/features/objectives
 import type { ClientApiCapability } from "@fleet-console/protocol/foundation/infra/src/http/client-ports";
 import type { ConsoleObjectiveSummary, ObjectiveRuntimeHydration } from "../../execution/shared/client-contract.js";
 
+import { isObjectiveStarted } from "@fleet-console/protocol/features/objectives/shared/board-state";
 import type { Objective, ObjectiveEvent, PersonHoldTarget } from "@fleet-console/protocol/features/objectives/shared/types";
 
 /**
@@ -1463,11 +1464,13 @@ function showObjectiveConversation(objectiveId: string, theaterId: string): bool
   const host = installed;
   const conversation = host?.conversation;
   if (!host || !conversation?.isActive()) return false;
-  if (host.consoleState.getObjectiveRecords({ nested: true }).some((objectiveRecord) => objectiveRecord.id === objectiveId)) {
+  const objective = findAnyObjective(objectiveId);
+  const summary = listedObjectiveSummaries().find((item) => item.id === objectiveId);
+  const hasLiveRecord = host.consoleState.getObjectiveRecords({ nested: true }).some((objectiveRecord) => objectiveRecord.id === objectiveId);
+  if (hasLiveRecord && (!objective || objective.done !== null || isObjectiveStarted(objective, summary?.ownActivity ?? summary?.activity))) {
     host.objectiveRecords.focus(objectiveId, { snap: "full" });
     return true;
   }
-  const objective = findAnyObjective(objectiveId);
   if (!objective || (!objective.archived && objective.commander.started && !objective.done)) return false;
   // 목표의 theaterId 는 등록 Theater 가 아니다 — 호스트가 오른쪽 패널·도구모음의 Theater 를 사령관으로 고르게 함께 싣는다.
   return conversation.open(FRESH_SURFACE_ID, { objectiveId, theaterId, commodoreId: objective.commodoreId });

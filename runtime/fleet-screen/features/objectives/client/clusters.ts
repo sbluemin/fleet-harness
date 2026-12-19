@@ -5,7 +5,7 @@ import type { LocalizedText } from "@fleet-console/i18n";
 import type { ConsoleObjectiveSummary } from "../../execution/shared/client-contract.js";
 import type { ObjectiveCluster, ObjectiveClusterMember, ObjectiveClusterProgress, ObjectiveClusterRow, ObjectiveClusterRowNote, ObjectiveClusterRowProvenance, ObjectiveClusterSource } from "../shared/objective-clusters.js";
 
-import { inboxReasons, livePersonHold, stalledObjectives, type BoardObservation, type BoardObserver } from "@fleet-console/protocol/features/objectives/shared/board-state";
+import { inboxReasons, isObjectiveStarted, livePersonHold, stalledObjectives, type BoardObservation, type BoardObserver, type ObjectiveStartActivity } from "@fleet-console/protocol/features/objectives/shared/board-state";
 import { memberFailureReason } from "@fleet-console/protocol/features/objectives/shared/signals";
 import { latestRecord, missionReady, missionTitle, type Objective } from "@fleet-console/protocol/features/objectives/shared/types";
 import { actorKind, actorName, lastAct } from "./actors.js";
@@ -167,18 +167,19 @@ function personZoneOf(objective: Objective): Pick<ObjectiveClusterRow, "personTu
  * 사이드바 줄 — 정리한(removed) 목표만 빼고 선다. 완료는 보관하지 않으므로 완료한 목표도 사람이 보관하기 전까지 「완료」 글리프 줄로
  * 제자리에 남는다(서버가 완료 목표의 이름·그룹 편집을 거절하므로 그 둘은 싣지 않는다). 보관은 아래 archive 규칙 그대로다.
  */
-export function objectiveSidebarRow(objective: Objective, order: number, fold: readonly string[], hasSession: boolean, selected: boolean, originTitle: string | null | undefined, board: CommodoreBoard = NO_COMMODORE, stalled = false, now = Date.now(), alias?: string | null): ObjectiveClusterRow | null {
+export function objectiveSidebarRow(objective: Objective, order: number, fold: readonly string[], commanderActivity: ObjectiveStartActivity, selected: boolean, originTitle: string | null | undefined, board: CommodoreBoard = NO_COMMODORE, stalled = false, now = Date.now(), alias?: string | null): ObjectiveClusterRow | null {
   if (objective.removed) return null;
   const done = !!objective.done;
   const provenance = provenanceOf(objective, now, alias);
   const overdue = isDueDateOverdue(objective.dueDate, done, localTodayIso(now));
   const doneMissions = objective.missions.filter((mission) => mission.done).length;
   const review = objective.awaitingReview;
+  const started = isObjectiveStarted(objective, commanderActivity);
   return {
     order,
     fold,
-    // 「시작 전」은 세션이 없는 목표에만 — Objective 이 서 있으면 개시 전이라도 호스트가 칩과 같은 활동 상태로 그린다.
-    ...(done ? { glyph: "done" as const } : review ? { glyph: "review" as const } : !objective.commander.started && !hasSession ? { glyph: "fresh" as const } : {}),
+    // 「시작 전」은 실제 시작 전 목표에 붙인다 — 보관 후 복원돼 휴면 세션만 생긴 목표도 시작 전으로 남는다.
+    ...(done ? { glyph: "done" as const } : review ? { glyph: "review" as const } : !started ? { glyph: "fresh" as const } : {}),
     // 완료한 목표는 「오늘」 구역에 올리지 않는다 — 완료 전 Today·기한 표시는 보관 전까지 줄을 긴급 구역으로 승격시켜 끝난 일을 오늘 일로 보인다.
     ...(done ? {} : { ...(objective.today || overdue ? { today: true } : {}), ...(objective.dueDate ? { due: { date: objective.dueDate, overdue } } : {}) }),
     ...(objective.done ? { doneAt: objective.done.at } : {}),
@@ -275,6 +276,7 @@ export function clustersOf(objectives: readonly Objective[], activity: Map<strin
     const inputs: unknown[] = [
       order, selected, origin, board.active && objective.awaitingReview, board.active ? board.stalled.includes(objective.id) : isStalled,
       isDueDateOverdue(objective.dueDate, !!objective.done, today), age?.unit, age && "n" in age ? age.n : null, activity.has(objective.id),
+      isObjectiveStarted(objective, activity.get(objective.id) as ObjectiveStartActivity),
     ];
     for (const member of objective.members) inputs.push(activity.get(member.id));
     for (const mission of objective.missions) inputs.push(mission.objectiveId ? activity.get(mission.objectiveId) : undefined);
@@ -289,7 +291,9 @@ function clusterOf(objective: Objective, activity: Map<string, string>, order: n
   const live = (objectiveId: string | null | undefined): string | null => (objectiveId && objectiveId !== commander && activity.has(objectiveId) ? objectiveId : null);
   const liveMembers = objective.members.flatMap((member) => { const objectiveId = live(member.id); return objectiveId ? [{ member, objectiveId }] : []; });
   const fold = [...new Set([...(activity.has(commander) ? [commander] : []), ...liveMembers.map((entry) => entry.objectiveId), ...objective.missions.flatMap((mission) => { const objectiveId = live(mission.objectiveId); return objectiveId ? [objectiveId] : []; })])];
-  const row = objectiveSidebarRow(objective, order, fold, activity.has(commander), selected, origin, board, stalled, now);
+  const commanderActivity = activity.get(commander) as ObjectiveStartActivity;
+  const started = isObjectiveStarted(objective, commanderActivity);
+  const row = objectiveSidebarRow(objective, order, fold, commanderActivity, selected, origin, board, stalled, now);
   // 임무나 떠 있는 구성원이 있는 목표의 지휘관 Objective 이 살아 있으면 묶음이 선다.
   const openDetail = () => {
     openObjectiveFromCluster(objective.theaterId, objective.id);
@@ -297,7 +301,7 @@ function clusterOf(objective: Objective, activity: Map<string, string>, order: n
     if (row?.glyph === "fresh") openFreshConversation(objective.id);
   };
   const conversation = objectiveConversation(objective, (index) => MEMBER_TONE_KEYS[index % MEMBER_TONE_KEYS.length]!, (at) => { openCommodoreConversation(objective.commodoreId, { revealAt: at, readOnly: true, objectiveId: objective.id }); }, objectiveConversationActions(objective));
-  const structured = (objective.missions.length > 0 || liveMembers.length > 0) && activity.has(commander);
+  const structured = (objective.missions.length > 0 || liveMembers.length > 0) && activity.has(commander) && started;
   if (!structured) {
     // 완료한 목표도 줄이 있다 — 보관하기 전까지 줄에서 대화(지휘관과의 메시지·범위 넓히기)를 다시 연다. 보관된 완료 목표는 아래 doneStandInCluster 가 맡는다.
     return row ? { id: objective.id, theaterId: objective.theaterId, commodoreId: objective.commodoreId, title: objective.title, ...(activity.has(commander) ? { root: commander } : { avatarObjectiveId: commander }), members: [], conversation, open: openDetail, row } : null;

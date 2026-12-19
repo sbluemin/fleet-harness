@@ -460,12 +460,12 @@ class ObjectivesBrowserTest {
       assertTrue(controller.resolveDetail(ObjectiveSelectionKey("c1", "obj-1")) is ObjectiveDetailResolution.Missing)
       assertEquals(2, fetchCount.get())
 
-      // A real restore can recreate a session without starting the commander. Follow the ID, not the old tab.
+      // A real restore can recreate a dormant session without starting the commander; it stays fresh.
       target = objectiveJson("obj-1", commodoreId = "c1", title = "Same", hasSession = true)
       hub.emitFor("c1", HubSignal.Objective(objectiveId = "obj-1", hidden = false))
       val restored = controller.resolveDetail(key) as ObjectiveDetailResolution.Found
       assertEquals(key, restored.objective.selectionKey)
-      assertEquals(ObjectiveBoardColumn.ACTIVE, restored.objective.boardColumn)
+      assertEquals(ObjectiveBoardColumn.FRESH, restored.objective.boardColumn)
       assertFalse(restored.objective.commanderStarted)
       hub.emitAll(HubSignal.Gap)
       val callsBeforeRetry = fetchCount.get()
