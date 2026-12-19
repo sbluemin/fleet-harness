@@ -38,7 +38,6 @@ export interface AdmiralSteerQuote {
 export interface AdmiralLiveStream {
   readonly text: string;
   readonly thinking: string;
-  readonly activeTool: string | null;
 }
 
 export interface AdmiralClientSnapshot {
@@ -63,7 +62,6 @@ export interface AdmiralClientSnapshot {
 const EMPTY_LIVE: AdmiralLiveStream = Object.freeze({
   text: "",
   thinking: "",
-  activeTool: null,
 });
 
 const INITIAL_SNAPSHOT: AdmiralClientSnapshot = Object.freeze({
@@ -221,9 +219,8 @@ function applyLiveEvent(live: AdmiralLiveStream, event: AdmiralLiveEvent): Admir
     case "thinking-delta":
       return { ...live, thinking: live.thinking + event.text };
     case "tool-start":
-      return { ...live, activeTool: event.name };
     case "tool-end":
-      return { ...live, activeTool: live.activeTool === event.name ? null : live.activeTool };
+      return live;
   }
 }
 
@@ -244,9 +241,13 @@ function handleAdmiralEvent(raw: unknown): void {
       });
       break;
     }
-    case "live":
-      update({ live: applyLiveEvent(snapshot.live, event.event) });
+    case "live": {
+      const nextLive = applyLiveEvent(snapshot.live, event.event);
+      if (nextLive !== snapshot.live) {
+        update({ live: nextLive });
+      }
       break;
+    }
     case "run": {
       const current = snapshot.state;
       const nextState: AdmiralStateView = current

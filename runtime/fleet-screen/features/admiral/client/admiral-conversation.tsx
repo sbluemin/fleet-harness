@@ -283,19 +283,8 @@ export function AdmiralConversationBody({ language }: AdmiralConversationBodyPro
             });
           }
           break;
+        // 사령관 대화와 같이 도구 호출 행은 채팅 로그에 표시하지 않는다.
         case "tool":
-          out.push({
-            kind: "note",
-            id: `a${entry.seq}`,
-            at: entry.at,
-            text: entry.detail ? `${entry.name} · ${entry.detail}` : entry.name,
-            render: (
-              <span className={`admiral-tool-pill${entry.ok === false ? " is-error" : ""}`}>
-                {entry.name}
-                {entry.detail ? ` · ${entry.detail}` : ""}
-              </span>
-            ),
-          });
           break;
         case "delegation":
           out.push({
@@ -330,16 +319,6 @@ export function AdmiralConversationBody({ language }: AdmiralConversationBodyPro
       }
     }
 
-    if (snap.live.activeTool) {
-      out.push({
-        kind: "note",
-        id: "admiral:live:tool",
-        at: null,
-        text: snap.live.activeTool,
-        render: <span className="admiral-tool-pill is-running">{snap.live.activeTool}</span>,
-      });
-    }
-
     if (snap.live.text) {
       out.push({
         kind: "message",
@@ -354,7 +333,7 @@ export function AdmiralConversationBody({ language }: AdmiralConversationBodyPro
     }
 
     return out;
-  }, [snap.transcript, snap.live.activeTool, snap.live.text, humanSpeaker, admiralSpeaker, language, t]);
+  }, [snap.transcript, snap.live.text, humanSpeaker, admiralSpeaker, language, t]);
 
   const handleSend = useCallback(async () => {
     const text = draft.trim();
