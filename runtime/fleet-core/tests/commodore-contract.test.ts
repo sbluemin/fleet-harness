@@ -598,7 +598,7 @@ it("delivers later mail when an earlier mail image expired", async () => {
 it("attaches retained prior-turn person and covered taskforce images via objective add while rejecting taskforce mail relay, outside-participation taskforce, foreign, prior-turn mail and evicted images", async () => {
   vi.useFakeTimers();
   vi.setSystemTime(new Date("2026-11-14T12:00:00Z"));
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-commodore-prior-turn-images-")); dirs.push(dir);
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "fleet-commodore-prior-turn-images-"))); dirs.push(dir);
   const ownership = createCommodoreOwnership({ consoleDataDir: dir, workspaceHash } as never);
   const { entities } = ownership;
   const from = ownership.create(); const to = ownership.create();
@@ -670,7 +670,7 @@ it("attaches retained prior-turn person and covered taskforce images via objecti
       tools: (commodoreId, turn) => {
         capturedTurn = turn;
         turnsByOwner.set(commodoreId, turn);
-        const boardTools = createCommodoreBoardTools(boardCtx, objectiveStore, objectiveLaunch, commodoreId, turn.readAttachments);
+        const boardTools = createCommodoreBoardTools(boardCtx, objectiveStore, objectiveLaunch, commodoreId, turn.readAttachments, turn.isPersonSource);
         const coreTools = createCommodoreTools({ commodoreId, theaterRoot: dir, store, taskforce });
         toolsForTurn = { ...toolsByOwner.get(commodoreId), ...Object.fromEntries([...boardTools, ...coreTools].map((tool) => [tool.name, tool])) };
         toolsByOwner.set(commodoreId, toolsForTurn);
@@ -707,7 +707,7 @@ it("attaches retained prior-turn person and covered taskforce images via objecti
     await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
 
     // 1턴: 사람 이미지(유지 1건 + 회수될 1건), 타 사령관 사람 이미지, 타 사령관 mail 이미지, TaskForce 이미지를 심는다.
-    const kept = await postHumanMessage(to, "사람 사진 1", png);
+    const kept = await postHumanMessage(to, "사람 사진 1. 이 프로젝트에서는 항상 합성 사진으로 검증하세요.", png);
     const evicted = await postHumanMessage(to, "지워질 사진", png);
     const foreignMsgId = randomUUID();
     store.transcriptAppend(from, { kind: "message", messageId: foreignMsgId, text: "타 사령관 사람 사진", attachments: [{ id: foreignId }], imageBytes: png.byteLength });
@@ -763,7 +763,15 @@ it("attaches retained prior-turn person and covered taskforce images via objecti
       const tfObj = await ownTools.objective_run!.execute({ action: "add", theaterId: "t1", title: "TF", attachmentIds: [tfImageId] }, { cwd: dir }) as any;
       const outsideTfObj = await ownTools.objective_run!.execute({ action: "add", theaterId: "t1", title: "비참여 TF", attachmentIds: [outsideTfImageId] }, { cwd: dir }) as any;
       const evictedObj = await ownTools.objective_run!.execute({ action: "add", theaterId: "t1", title: "회수", attachmentIds: [evicted.id!] }, { cwd: dir }) as any;
-      turn2Checks = { searchRes, aroundRes, mailSearch, tfSearch, tfAround, objAdd, objEdit, msgOk, foreignObj, foreignMsg, staleMailObj, staleMailMsg, tfObj, tfMsg, outsideTfObj, evictedObj };
+      // 보관된 메시지라도 동료 메일이나 미참여 구간의 발언을 사람의 상시 지시로 승격할 수 없다.
+      const promote = (source: string, seq: number) => ownTools.objective_consult!.execute({
+        action: "standing_save", scopeId: objAdd.structuredContent.objectiveId, person: { source, seq },
+        text: "합성 사진으로 검증하세요.", why: "프로젝트 전체에 적용하는 사람의 지시",
+      }, { cwd: dir });
+      const mail = await promote("own", mailSearch.structuredContent.results[0].seq);
+      const outside = await promote(tf.state.id, afterLeaveEntry.entry.seq);
+      const standing = await promote("own", kept.entry.seq);
+      turn2Checks = { mail, outside, standing, searchRes, aroundRes, mailSearch, tfSearch, tfAround, objAdd, objEdit, msgOk, foreignObj, foreignMsg, staleMailObj, staleMailMsg, tfObj, tfMsg, outsideTfObj, evictedObj };
     };
     await postHumanMessage(to, "이전 턴 사진으로 목표 만들고 전달해줘");
     await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
@@ -783,6 +791,10 @@ it("attaches retained prior-turn person and covered taskforce images via objecti
     }
     expect(turn2Checks.tfObj).toMatchObject({ isError: false, structuredContent: { ok: true } });
     const createdTfObj = objectiveStore.find(turn2Checks.tfObj.structuredContent.objectiveId as string)!;
+    expect(turn2Checks.mail).toMatchObject({ isError: true, structuredContent: { error: "invalid_standing_source" } });
+    expect(turn2Checks.outside).toMatchObject({ isError: true, structuredContent: { error: "invalid_standing_source" } });
+    expect(turn2Checks.standing).toMatchObject({ isError: false, structuredContent: { decision: { source: { person: { source: "own", seq: kept.entry.seq } } } } });
+    expect(objectiveStore.standingDecisions(createdTfObj.id)).toEqual([{ id: expect.any(String), text: "합성 사진으로 검증하세요." }]);
     expect(createdTfObj.attachments).toHaveLength(1);
     expect(fs.readFileSync(objectiveStore.attachmentPath(createdTfObj, createdTfObj.attachments[0]!))).toEqual(png);
     expect(turn2Checks.tfMsg).toMatchObject({ isError: true, structuredContent: { error: "attachment_not_available" } });

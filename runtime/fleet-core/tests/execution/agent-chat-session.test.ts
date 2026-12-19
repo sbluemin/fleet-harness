@@ -1577,21 +1577,29 @@ describe("AgentChatRegistry — idle child eviction", () => {
       chat.subscribe((entry) => liveEvents.push(entry));
 
       // prepare-only 자식도 유휴면 회수하고 토큰을 돌려준다.
+      const gen0 = chat.sessionGeneration;
       await chat.prepare();
       expect(chat.hasChild).toBe(true);
+      expect(chat.sessionGeneration).toBe(gen0);
       await vi.waitFor(() => expect(chat.hasChild).toBe(false));
       expect(releasedTokens.length).toBe(1);
 
+      const seenGenerations = new Set([gen0]);
       for (const text of ["turn 1", "turn 2"]) {
         chat.send(text);
         await drainTurn(registry, "claude-idle");
+        seenGenerations.add(chat.sessionGeneration);
         await vi.waitFor(() => expect(chat.hasChild).toBe(false));
       }
       chat.send("/clear");
       await drainTurn(registry, "claude-idle");
+      seenGenerations.add(chat.sessionGeneration);
       await vi.waitFor(() => expect(chat.hasChild).toBe(false));
       chat.send("after clear");
       await drainTurn(registry, "claude-idle");
+      seenGenerations.add(chat.sessionGeneration);
+      // 유휴 회수 뒤 새 자식과 `/clear` 경계마다 sessionGeneration이 갱신된다.
+      expect(seenGenerations.size).toBe(5);
 
       // 어느 자식도 지난 CLI 대화를 잇거나 갈라 내거나 좌표를 못박지 않는다 — 회수 뒤의 자식은 늘 새 세션이다.
       expect(openSession).toHaveBeenCalledTimes(5);
@@ -1631,14 +1639,18 @@ describe("AgentChatRegistry — idle child eviction", () => {
       expect(openSession).toHaveBeenCalledTimes(1);
 
       // 다음 턴 전에 새 CLI 세션을 연다.
+      const genBeforeSwitch = chat.sessionGeneration;
       chat.send("second");
       await drainTurn(registry, "switch");
       expect(openSession).toHaveBeenCalledTimes(2);
+      const genAfterSwitch = chat.sessionGeneration;
+      expect(genAfterSwitch).not.toBe(genBeforeSwitch);
 
       // 판이 그대로면 같은 자식을 쓴다.
       chat.send("third");
       await drainTurn(registry, "switch");
       expect(openSession).toHaveBeenCalledTimes(2);
+      expect(chat.sessionGeneration).toBe(genAfterSwitch);
       expect(recorded.boundaries.map((boundary) => boundary.reason)).toEqual(["open", "account-switch"]);
     } finally {
       await registry.disposeAll();

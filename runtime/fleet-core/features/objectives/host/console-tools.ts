@@ -1,9 +1,10 @@
 import { BOARD_CONSULT_TOOL, BOARD_MANAGE_TOOL, BOARD_REVIEW_TOOL, BOARD_RUN_TOOL, BOARD_VIEW_TOOL } from "@fleet-console/protocol/features/commodore/shared/tool-names";
-import type { CommodoreAttachmentReader } from "../shared/commodore-board.js";
+import { standingActions, StandingError } from "./standing-decisions.js";
+import type { CommodoreAttachmentReader, CommodoreTurnBindings } from "../shared/commodore-board.js";
 export type { CommodoreAttachmentReader } from "../shared/commodore-board.js";
 import { type ConsoleCaller } from "@fleet-console/protocol/features/execution/shared/control";
 import { type ConsoleUseCallTarget, type ConsoleMcpTool, inputIssues } from "../../execution/shared/tools.js";
-import { defineConsoleTool, type ConsoleToolFilter } from "../../execution/shared/actions.js";
+import { defineConsoleTool, type ConsoleToolCall, type ConsoleToolFilter } from "../../execution/shared/actions.js";
 import type { ObjectivesFeatureDeps } from "./deps.js";
 import { z } from "zod";
 
@@ -192,7 +193,7 @@ const sessionEditInput = z.object({
   commanderEffort: z.string().trim().min(1).max(32).optional().describe("From the new or current model's efforts. Omitted keeps current; unsupported effort is refused."),
 }).strict();
 // 실행 스키마를 복사하지 않고 사령관에게 광고할 동작만 묶는다. 각 묶음의 이름·동작은 실행 경계에도 쓴다.
-const sessionActions = { ...listActions, ...detailActions, list: { kind: "read", input: sessionListInput }, edit: { kind: "write", input: sessionEditInput } } as const;
+const sessionActions = { ...standingActions, ...listActions, ...detailActions, list: { kind: "read", input: sessionListInput }, edit: { kind: "write", input: sessionEditInput } } as const;
 function boardGroup(name: string, description: string, keys: readonly (keyof typeof sessionActions)[]) {
   const actions = Object.fromEntries(keys.map((key) => [key, sessionActions[key]]));
   return { name, spec: defineConsoleTool({ name: `console_${name}`, description, actions }) };
@@ -202,7 +203,7 @@ const sessionGroups = [
   boardGroup(BOARD_MANAGE_TOOL, "Edit or tidy objectives. Archive/remove are restorable; purge is archived only, irreversible after 10s (restart cancels pending purges).", ["edit", "archive", "remove", "restore", "purge", "merge"]),
   boardGroup(BOARD_RUN_TOOL, "Create an objective or direct the Commander's work. hand_off: all-idle stalls only.", ["add", "plan", "commence", "steer", "stop", "compact", "extend", "hand_off"]),
   boardGroup(BOARD_REVIEW_TOOL, "Judge criteria and completed work. Judge follow-ups together at review.", ["criteria_approve", "criteria_reject", "complete", "reopen", "hand_to_person", "followup_retry", "followup_abandon", "followup_discard"]),
-  boardGroup(BOARD_CONSULT_TOOL, "Consult replies grant no approval, delegate no work and change no requirements, permissions or holds. Record settled decisions anytime with decision_update; omit decisionId to add, pass it to update.", ["consult_answer", "decision_update"]),
+  boardGroup(BOARD_CONSULT_TOOL, "Consult replies grant no approval, delegate no work and change no requirements, permissions or holds. Save reviewed rules only. No secrets, grants or exceptions. Edit with standingId + version.", ["consult_answer", "decision_update", "standing_list", "standing_save", "standing_revoke"]),
 ];
 /** `console_` 표식의 행위 낱말 — 내부 action 이름을 보이지 않는다. 쓰기 action 이 늘면 타입이 여기 낱말을 요구한다. */
 type DetailWriteAction = { [K in keyof typeof detailTool.actions]: (typeof detailTool.actions)[K]["kind"] extends "write" ? K : never }[keyof typeof detailTool.actions];
@@ -220,7 +221,7 @@ export function createObjectiveConsoleTools(ctx: ObjectivesFeatureDeps, store: O
 }
 
 /** 호스트가 호출자를 넣지 않는 사령관 전용 보드 도구. 소유 UUID는 호스트가 고정하고 생성 장소는 별도로 받는다. */
-export function createCommodoreBoardTools(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, launch: LaunchService, commodoreId: string, readAttachments?: CommodoreAttachmentReader): readonly ConsoleMcpTool[] {
+export function createCommodoreBoardTools(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, launch: LaunchService, commodoreId: string, readAttachments?: CommodoreAttachmentReader, isPersonSource?: CommodoreTurnBindings["isPersonSource"]): readonly ConsoleMcpTool[] {
   // 호스트와 플러그인 번들은 오류 클래스도 따로 갖는다 — 공개 포트의 거절을 보드 오류로 옮겨 코드·힌트를 보존한다.
   const read: CommodoreAttachmentReader | undefined = readAttachments ? (ids) => {
     try { return readAttachments(ids); }
@@ -230,11 +231,11 @@ export function createCommodoreBoardTools(ctx: ObjectivesFeatureDeps, store: Obj
       throw error;
     }
   } : undefined;
-  return createBoardTools(ctx, store, launch, { kind: "commodore", commodoreId }, read);
+  return createBoardTools(ctx, store, launch, { kind: "commodore", commodoreId }, read, isPersonSource);
 }
 type CommodoreCaller = { readonly kind: "commodore"; readonly commodoreId: string };
 type BoardCaller = ConsoleCaller | CommodoreCaller;
-function createBoardTools(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, launch: LaunchService, bound?: CommodoreCaller, readAttachments?: CommodoreAttachmentReader): readonly ConsoleMcpTool[] {
+function createBoardTools(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, launch: LaunchService, bound?: CommodoreCaller, readAttachments?: CommodoreAttachmentReader, isPersonSource?: CommodoreTurnBindings["isPersonSource"]): readonly ConsoleMcpTool[] {
   const hints: Readonly<Record<string, string>> = {
     own_objective: "An Objective cannot act on an objective it commands or belongs to.",
     objective_working: "A session is working and the objective waits on nothing; judge it by its results on the board.",
@@ -643,6 +644,17 @@ function createBoardTools(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, lau
         const action = typeof raw === "object" && raw !== null && !Array.isArray(raw) ? (raw as { readonly action?: unknown }).action : undefined;
         if (typeof action !== "string" || !Object.hasOwn(spec.actions, action)) {
           return refuse("invalid_arguments", { issues: [{ path: ["action"], code: action === undefined ? "invalid_type" : "invalid_value" }] });
+        }
+        if (Object.hasOwn(standingActions, action)) {
+          if (context.caller || (context.commodoreId !== undefined && context.commodoreId !== bound.commodoreId)) return refuse("permission_required");
+          const parsed = spec.parse(raw, boundFilter);
+          if (!parsed.ok) return refusal(parsed);
+          try {
+            return text(store.manageStanding(bound.commodoreId, parsed.call as ConsoleToolCall<typeof standingActions>, isPersonSource));
+          } catch (error) {
+            if (error instanceof StandingError) return refuse(error.message);
+            return refuse(error instanceof ObjectiveStoreError ? error.code : "standing_unavailable");
+          }
         }
         if (action === "list") return executeSessionList(raw, context);
         if (action === "edit") return executeSessionEdit(raw, context);

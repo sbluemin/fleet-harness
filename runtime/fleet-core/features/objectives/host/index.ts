@@ -139,7 +139,7 @@ export function createObjectivesFeature(deps: ObjectivesFeatureDeps) {
 
     // 사령관은 Console feature다. 보드 의미와 도구만 명시 계약으로 건넨다.
     const board: CommodoreBoardAdapter = {
-      tools: (commodoreId, turn) => createCommodoreBoardTools(deps, store, launch, commodoreId, turn.readAttachments),
+      tools: (commodoreId, turn) => createCommodoreBoardTools(deps, store, launch, commodoreId, turn.readAttachments, turn.isPersonSource),
       watch: (commodoreId, sink) => createCommodoreBoardWatch({
         reads: store,
         objectives: (id) => store.list(id),

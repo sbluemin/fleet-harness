@@ -2649,8 +2649,8 @@ describe("Objectives contract", () => {
     const run = boardTools.find((tool) => tool.name === "objective_run")!;
     expect(boardTools.map((tool) => tool.name).sort()).toEqual(["objective_consult", "objective_manage", "objective_review", "objective_run", "objective_view"]);
     const actions = boardTools.flatMap((tool) => tool.actionSchema!.available({ caller: "commodore" }));
-    expect(actions).toHaveLength(29);
-    expect(new Set(actions).size).toBe(29);
+    expect(actions).toHaveLength(32);
+    expect(new Set(actions).size).toBe(32);
     for (const { name, description, inputSchema } of boardTools) expect(JSON.stringify({ name, description, inputSchema }).length).toBeLessThan(2574);
     const board = async (args: Record<string, unknown>) => {
       const result = await commodore.execute(args, { cwd: workspace }) as { isError: boolean; structuredContent: Record<string, unknown> };
@@ -3910,6 +3910,60 @@ describe("Objectives contract", () => {
     expect(JSON.stringify(inboxReasons(restarted.store.find(objective.id)!))).not.toContain("\"decision\"");
   });
 
+  it("carries only explicitly reviewed guidance across objectives in one workspace, including corrections and revocation after restart", async () => {
+    const h = harness();
+    const { store, launch, ctx } = h;
+    const create = (title: string, cwd = h.theaterPath) => launch.create({ commodoreId: "c1", theaterId: "t1", title, cwd });
+    const a = await create("First"), b = await create("Second");
+    const other = await create("Elsewhere", path.join(h.theaterPath, "elsewhere"));
+    const advise = (objectiveId: string) => {
+      const consultId = store.consultAsk(objectiveId, { question: "How should I check this?" }).consultation.id;
+      store.consultAnswer(objectiveId, { consultId, answer: "Use synthetic fixtures.", by: { kind: "commodore", commodoreId: "c1" } });
+      return { objectiveId, consultId };
+    };
+    const consults = [advise(a.id), advise(b.id)];
+    const context = { cwd: h.workspace };
+    const board = toolForAction(createCommodoreBoardTools(ctx, store, launch, "c1"), "standing_save");
+    const manage = async (args: Record<string, unknown>) =>
+      (await board.execute({ scopeId: a.id, ...args }, context) as { structuredContent: Record<string, unknown> }).structuredContent;
+    const text = "Use synthetic fixtures.", why = "Recurring verification policy";
+    const save = { action: "standing_save", text, why, consults };
+    expect(store.standingDecisions(b.id)).toEqual([]);
+    expect(await manage({ ...save, consults: [consults[0], advise(other.id)] })).toMatchObject({ error: "invalid_standing_source" });
+    expect(await manage({ ...save, text: "이번 목표만 배포 허가" })).toHaveProperty("error");
+    expect(await manage({ ...save, why: "token=synthetic-secret" })).toHaveProperty("error");
+    const raw = { ...save, scopeId: a.id };
+    expect(await h.consoleDetail.execute(raw, context)).toMatchObject({ isError: true });
+    expect(await board.execute(raw, { ...context, caller: { kind: "objectiveRecord", objectiveId: b.id } })).toMatchObject({ isError: true });
+    expect(await board.execute(raw, { ...context, caller: { kind: "plugin", pluginId: "other" } })).toMatchObject({ isError: true });
+    expect(await toolForAction(createCommodoreBoardTools(ctx, store, launch, "c2"), "standing_save").execute(raw, context)).toMatchObject({ isError: true });
+    const { id } = (await manage(save)).decision as { id: string };
+    expect(await manage(save)).toMatchObject({ reused: true, decision: { id, version: 1 } });
+    expect(await manage({ action: "standing_list" })).toMatchObject({ scope: { commodoreId: "c1" }, decisions: [{ id, source: { consults }, why }] });
+    const next = await create("Next");
+    const read = async (name = "read") => (await h.call(name, {}, next.id)).structuredContent.objective;
+    expect(await read("mine")).toMatchObject({ commanderContext: { standingDecisions: [{ id, text }] } });
+    expect(await read()).not.toHaveProperty("commanderContext");
+    expect(store.standingDecisions(other.id)).toEqual([]);
+    const corrected = "Use isolated synthetic fixtures.";
+    expect(await manage({ action: "standing_save", standingId: id, version: 1, text: corrected, why })).toMatchObject({ decision: { id, version: 2 } });
+    expect(await read()).toMatchObject({ commanderContext: { standingDecisions: [{ id, text: corrected }] } });
+    const restart = h.restart();
+    expect(restart.store.standingDecisions(next.id)).toEqual([{ id, text: corrected }]);
+    const revoke = { action: "standing_revoke", scopeId: next.id, standingId: id };
+    const tool = toolForAction(createCommodoreBoardTools(ctx, restart.store, restart.launch, "c1"), revoke.action);
+    expect(await tool.execute({ ...revoke, version: 1 }, context)).toMatchObject({ isError: true });
+    expect(await tool.execute({ ...revoke, version: 2 }, context)).toMatchObject({ isError: false });
+    expect(await read()).toMatchObject({ commanderContext: { withdrawnIds: [id] } });
+    expect(h.restart().store.standingDecisions(next.id)).toEqual([]);
+
+    // 깨진 결정 파일을 빈 목록으로 간주해 새 쓰기로 덮어쓰면 복구할 수 없다.
+    const file = path.join(h.objectivesDir, fs.readdirSync(h.objectivesDir).find((name) => name.startsWith("standing-"))!);
+    fs.writeFileSync(file, "{");
+    expect(await manage(save)).toMatchObject({ error: "standing_unavailable" });
+    expect(fs.readFileSync(file, "utf8")).toBe("{");
+  });
+
   it("sends a consultation notice at most once and does not retry an uncertain attempt", async () => {
     const h = harness();
     const { store, launch, call, ctx, sent, activity, add, hostFault } = h;
@@ -4386,5 +4440,30 @@ describe("Objectives contract", () => {
     expect(wrapped).toContain("ordinary follow-up");
     expect(wrapped).not.toBe("ordinary follow-up");
     expect(freshNotices.has(commander)).toBe(false);
+  });
+
+  it("limits complete decisions to the first commander read per session, never a member read", async () => {
+    const h = harness();
+    const { id } = await h.launch.create({ commodoreId: "c1", theaterId: "t1", title: "Context",
+      missions: [{ text: "work" }] });
+    const member = h.store.memberAdd(id, { role: "implementer", launch: SONNET }, "human").members[0]!.id;
+    await h.launch.startCommander(id);
+    await h.launch.muster(id);
+    const board = toolForAction(createCommodoreBoardTools(h.ctx, h.store, h.launch, "c1", undefined, () => true), "standing_save");
+    for (const letter of ["가", "나"]) {
+      const result = await board.execute({ action: "standing_save", scopeId: id, text: letter.repeat(160),
+        why: "Workspace policy", person: { source: "own", seq: 1 } }, { cwd: h.workspace });
+      expect(result).toMatchObject({ isError: false });
+    }
+    const read = async (caller: string, name: string) => (await h.call(name, {}, caller)).structuredContent.objective;
+    expect(await read(member, "mine")).not.toHaveProperty("commanderContext");
+    expect(await read(member, "read")).not.toHaveProperty("commanderContext");
+    const first = await read(id, "read");
+    expect(first).toMatchObject({ commanderContext: { standingDecisions: [h.store.standingDecisions(id)[0]] } });
+    const again = await read(id, "mine");
+    expect(again).not.toHaveProperty("commanderContext");
+    expect(Buffer.byteLength(JSON.stringify(first)) - Buffer.byteLength(JSON.stringify(again))).toBeLessThanOrEqual(1024);
+    h.chatGenerations.set(id, "fresh");
+    expect(await read(id, "mine")).toEqual(first);
   });
 });

@@ -464,6 +464,9 @@ class AgentChatSession {
   private artifactsDir: string | null = null;
   /** 다음에 여는 자식이 대화 기록에 남길 경계 사유. 없으면 재기동(`open`)이다. */
   private nextOpenReason: "provider-switch" | "account-switch" | null = null;
+  /** 지금 CLI 대화 문맥의 불투명 세대. 유휴 회수·퇴역 뒤 새 자식을 열거나 `/clear`로 문맥이 비워지면 새 값으로 바뀐다. */
+  private childGeneration = randomUUID();
+  private hasOpenedChild = false;
   private journal: AgentChatJournalEvent[] = [];
   private seq = 0;
   private readonly listeners = new Set<(event: AgentChatJournalEvent) => void>();
@@ -761,6 +764,11 @@ class AgentChatSession {
   /** 호스트 내부의 자원 사실이다. 관측 DTO나 플러그인 상태에는 노출하지 않는다. */
   get hasChild(): boolean {
     return this.session !== null || this.sessionFlight !== null || this.childCloseFlight !== null;
+  }
+
+  /** 지금 CLI 대화 문맥의 불투명 세대. 관측 `generation`의 원천이다. */
+  get sessionGeneration(): string {
+    return this.childGeneration;
   }
 
   /** 진행 중 턴·백그라운드 작업·질문/권한 대기·예약 깨움·제어 비행이 없을 때만 유휴로 본다. */
@@ -2363,6 +2371,8 @@ class AgentChatSession {
             await session.close().catch(() => undefined);
             throw new Error("chat session disposed");
           }
+          if (this.hasOpenedChild) this.childGeneration = randomUUID();
+          this.hasOpenedChild = true;
           this.session = session;
           this.sessionStamp = stamp;
           // 새 CLI 세션의 경계를 대화 기록에 남긴다 — 이전 대화는 이어지지 않는다.
@@ -2867,6 +2877,7 @@ class AgentChatSession {
    * 그 좌표로 중복을 거르므로 되돌리면 이미 받은 이벤트가 다시 그려진다.
    */
   private clearJournal(): void {
+    this.childGeneration = randomUUID();
     this.seed.history?.boundary({ at: Date.now(), reason: "clear", model: this.coordinates.model });
     // 살아 있는 잡의 좌표는 대화가 아니다. 통째로 지우면 재접속한 브라우저가 그 잡의 시작을 못 본
     // 채로 남는다 — 리듀서는 좌표만 든 맥박·결말에서 `kind: "other"`·제목=id인 스텁을 세우므로,

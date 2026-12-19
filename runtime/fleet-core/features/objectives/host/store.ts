@@ -1,4 +1,5 @@
 import { boardFromDocument, documentFromBoard, documentFromObjective, type ObjectiveDocument } from "./storage-codec.js";
+import { createStandingDecisions } from "./standing-decisions.js";
 import type { ObjectiveBoardStorage } from "./storage.js";
 import { wakeReadSchema, type WakeReadState } from "./wake-changes.js";
 import { missionDispatch } from "@fleet-console/protocol/features/objectives/shared/signals";
@@ -201,6 +202,8 @@ export interface ObjectivePatch {
 }
 
 export interface ObjectiveStore {
+  standingDecisions(objectiveId: string): readonly { readonly id: string; readonly text: string }[];
+  manageStanding: ReturnType<typeof createStandingDecisions>["manageStanding"];
   list(commodoreId: string): readonly Objective[];
   /** 한 사령관의 목표 기록 — 보관 포함, 정리(removed) 제외. 보드 검색의 원본이다. */
   records(commodoreId: string): readonly Objective[];
@@ -2157,6 +2160,7 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
       return !!node && hasBoardRecord(load(node.commodoreId).get(objectiveId)) || commodoreIds().some((id) => !!load(id).get(objectiveId)?.pending);
     },
 
+    ...createStandingDecisions(locate, dirFor, now),
     decisionUpdate(objectiveId, input) {
       const rawQuestion = input.question?.trim();
       const answer = input.answer.trim();
