@@ -3,7 +3,7 @@ import { Readable } from "node:stream";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { describe, expect, it, vi } from "vitest";
 
-import { createRemoteBrowserFrameDecoder, DESKTOP_BROWSER_FRAME_PATH, DESKTOP_BROWSER_OWNER_HEADER, DESKTOP_BROWSER_PATH, DESKTOP_BROWSER_VIEW_HEADER, DESKTOP_BROWSER_VIEWER_STREAM_PATH } from "@fleet-console/protocol/desktop";
+import { createRemoteBrowserFrameDecoder, DESKTOP_BROWSER_FRAME_PATH, DESKTOP_BROWSER_OWNER_HEADER, DESKTOP_BROWSER_PATH, DESKTOP_BROWSER_PRESENCE_MASK_MAX_REGIONS, DESKTOP_BROWSER_VIEW_HEADER, DESKTOP_BROWSER_VIEWER_STREAM_PATH } from "@fleet-console/protocol/desktop";
 import { browserSurfaceMode } from "../core/host/shell/desktop-contract.js";
 import { DesktopEngine, VIEWER_WATCH_LEASE_MS, ViewerFrameClosedError } from "../features/browser/host/desktop-engine.js";
 import { createBrowserDesktopRouter } from "../features/browser/host/desktop-routes.js";
@@ -542,6 +542,332 @@ describe("remote desktop browser control", () => {
       // 1번 직후 대기 중이던 2·3번은 덮어써지고 4번만 전송된다.
       expect(seqs).toEqual([1, 4]);
       emitter.emit("close");
+    } finally {
+      clearInterval(autoRelay);
+    }
+  });
+});
+
+describe("browser tab presence epoch and fail-closed mask", () => {
+  it("gates canViewPresenceTab by live tab/epoch/availability and invalidates targets on navigation, close, and dispose", async () => {
+    const engine = new DesktopEngine({ publish: () => {}, log: () => {} });
+    engine.subscriberOpened("manager");
+    engine.setHost("manager");
+    let connected = true;
+    const invalidated: string[] = [];
+    const service = new BrowserService({
+      enabled: () => true,
+      availability: () => ({
+        available: connected,
+        reason: connected ? null : "desktop_required",
+        host: connected ? "manager" : null,
+        executionHost: connected
+          ? { managed: true, connected: true, status: "connected", hostLabel: "studio", platform: "darwin", accessPath: "loopback" }
+          : { managed: false, connected: false, status: "unmanaged", hostLabel: null, platform: null, accessPath: null },
+      }),
+      desktop: engine,
+      log: () => {},
+      defaultProfile: { read: () => null, write: () => {} },
+      onPresenceTargetInvalidated: (target) => { invalidated.push(target); },
+    });
+
+    const viewUrls = new Map<string, string>();
+    const autoRelay = setInterval(() => {
+      const snap = engine.snapshot();
+      for (const view of snap.views) {
+        engine.relay("manager", { attached: [view.id], sizes: [{ viewId: view.id, width: 1000, height: 800, scale: 1 }] });
+      }
+      for (const cmd of snap.commands) {
+        if (cmd.method === "Page.getNavigationHistory") {
+          const url = (cmd.viewId && viewUrls.get(cmd.viewId)) || "about:blank";
+          engine.relay("manager", { results: [{ id: cmd.id, result: { currentIndex: 0, entries: [{ url, title: "Test" }] } }] });
+        } else if (cmd.method === "Page.createIsolatedWorld") {
+          engine.relay("manager", { results: [{ id: cmd.id, result: { executionContextId: 7 } }] });
+        } else if (cmd.method === "Runtime.evaluate") {
+          engine.relay("manager", { results: [{ id: cmd.id, result: { result: { value: { ok: true, regions: [] } } } }] });
+        } else if (cmd.method === "Page.navigate") {
+          engine.relay("manager", {
+            results: [{ id: cmd.id, result: {} }],
+            ...(cmd.viewId ? { events: [{ viewId: cmd.viewId, method: "Page.loadEventFired", params: {} }] } : {}),
+          });
+        } else {
+          engine.relay("manager", { results: [{ id: cmd.id, result: {} }] });
+        }
+      }
+    }, 5);
+
+    try {
+      const tab1 = await service.createTab(BROWSER_GLOBAL_ID, "about:blank", "user");
+      const view1 = engine.snapshot().views[0]!.id;
+      const epoch0 = tab1.pageEpoch ?? 0;
+
+      expect(service.canViewPresenceTab(tab1.id, epoch0)).toBe(true);
+      expect(service.canViewPresenceTab(tab1.id, epoch0 + 1)).toBe(false);
+      expect(service.canViewPresenceTab("missing-tab", 0)).toBe(false);
+      connected = false;
+      expect(service.canViewPresenceTab(tab1.id, epoch0)).toBe(false);
+      connected = true;
+
+      // Main-frame navigation advances pageEpoch and invalidates previous epoch
+      viewUrls.set(view1, "https://example.com/a");
+      engine.relay("manager", {
+        events: [{ viewId: view1, method: "Page.frameNavigated", params: { frame: { id: "main", url: "https://example.com/a", loaderId: "l1" } } }],
+      });
+      const epoch1 = service.state(BROWSER_GLOBAL_ID).tabs.find((t) => t.id === tab1.id)!.pageEpoch!;
+      expect(epoch1).toBe(epoch0 + 1);
+      expect(invalidated).toContain(`tab:${tab1.id}:${epoch0}`);
+      expect(service.canViewPresenceTab(tab1.id, epoch0)).toBe(false);
+      expect(service.canViewPresenceTab(tab1.id, epoch1)).toBe(true);
+
+      // Same-document navigation advances pageEpoch and invalidates previous epoch
+      viewUrls.set(view1, "https://example.com/a#section");
+      engine.relay("manager", {
+        events: [{ viewId: view1, method: "Page.navigatedWithinDocument", params: { frameId: "main", url: "https://example.com/a#section" } }],
+      });
+      const epoch2 = service.state(BROWSER_GLOBAL_ID).tabs.find((t) => t.id === tab1.id)!.pageEpoch!;
+      expect(epoch2).toBe(epoch1 + 1);
+      expect(invalidated).toContain(`tab:${tab1.id}:${epoch1}`);
+
+      // Tab close invalidates current epoch
+      await service.closeTab(BROWSER_GLOBAL_ID, tab1.id);
+      expect(invalidated).toContain(`tab:${tab1.id}:${epoch2}`);
+      expect(service.canViewPresenceTab(tab1.id, epoch2)).toBe(false);
+
+      // Engine dispose invalidates all live tabs
+      const tab2 = await service.createTab(BROWSER_GLOBAL_ID, "about:blank", "user");
+      const tab2Epoch = tab2.pageEpoch ?? 0;
+      await service.dispose();
+      expect(invalidated).toContain(`tab:${tab2.id}:${tab2Epoch}`);
+    } finally {
+      clearInterval(autoRelay);
+    }
+  });
+
+  it("enforces fail-closed presenceMask across unknown, blocked, ready, wheel, overflow, error, and stale epochs", async () => {
+    const engine = new DesktopEngine({ publish: () => {}, log: () => {} });
+    engine.subscriberOpened("manager");
+    engine.setHost("manager");
+    const service = new BrowserService({
+      enabled: () => true,
+      availability: () => ({
+        available: true,
+        reason: null,
+        host: "manager",
+        executionHost: { managed: true, connected: true, status: "connected", hostLabel: "studio", platform: "darwin", accessPath: "loopback" },
+      }),
+      desktop: engine,
+      log: () => {},
+      defaultProfile: { read: () => null, write: () => {} },
+    });
+
+    const sampleRegions = [
+      { x: 0.1, y: 0.2, width: 0.3, height: 0.05 }, // sensitive input
+      { x: 0.5, y: 0.5, width: 0.4, height: 0.3 },  // cross-origin iframe
+    ];
+    let probeMode: "ready" | "overflow" | "error" | "hold" = "ready";
+    let releaseHeldProbe: (() => void) | null = null;
+    const heldCmdIds = new Set<number>();
+    const viewUrls = new Map<string, string>();
+    const autoRelay = setInterval(() => {
+      const snap = engine.snapshot();
+      for (const view of snap.views) {
+        engine.relay("manager", { attached: [view.id], sizes: [{ viewId: view.id, width: 1000, height: 800, scale: 1 }] });
+      }
+      for (const cmd of snap.commands) {
+        if (cmd.method === "Page.getNavigationHistory") {
+          const url = (cmd.viewId && viewUrls.get(cmd.viewId)) || "about:blank";
+          engine.relay("manager", { results: [{ id: cmd.id, result: { currentIndex: 0, entries: [{ url, title: "App" }] } }] });
+        } else if (cmd.method === "Page.createIsolatedWorld") {
+          engine.relay("manager", { results: [{ id: cmd.id, result: { executionContextId: 11 } }] });
+        } else if (cmd.method === "Runtime.evaluate") {
+          const expr = String(cmd.params?.expression ?? "");
+          if (!expr.includes("MAX_REGIONS")) {
+            engine.relay("manager", { results: [{ id: cmd.id, result: { result: { value: null } } }] });
+            continue;
+          }
+          if (probeMode === "hold") {
+            if (!heldCmdIds.has(cmd.id)) {
+              heldCmdIds.add(cmd.id);
+              const cmdId = cmd.id;
+              releaseHeldProbe = () => {
+                engine.relay("manager", { results: [{ id: cmdId, result: { result: { value: { ok: true, regions: sampleRegions } } } }] });
+              };
+            }
+          } else if (probeMode === "overflow") {
+            const tooMany = Array.from({ length: DESKTOP_BROWSER_PRESENCE_MASK_MAX_REGIONS + 1 }, (_, i) => ({
+              x: (i % 8) * 0.1,
+              y: Math.floor(i / 8) * 0.1,
+              width: 0.05,
+              height: 0.05,
+            }));
+            engine.relay("manager", { results: [{ id: cmd.id, result: { result: { value: { ok: true, regions: tooMany } } } }] });
+          } else if (probeMode === "error") {
+            engine.relay("manager", { results: [{ id: cmd.id, result: { exceptionDetails: { text: "probe failed" } } }] });
+          } else {
+            engine.relay("manager", { results: [{ id: cmd.id, result: { result: { value: { ok: true, regions: sampleRegions } } } }] });
+          }
+        } else if (cmd.method === "Page.navigate") {
+          engine.relay("manager", {
+            results: [{ id: cmd.id, result: {} }],
+            ...(cmd.viewId ? { events: [{ viewId: cmd.viewId, method: "Page.loadEventFired", params: {} }] } : {}),
+          });
+        } else {
+          engine.relay("manager", { results: [{ id: cmd.id, result: {} }] });
+        }
+      }
+    }, 5);
+
+    const getTab = (tabId: string) => service.state(BROWSER_GLOBAL_ID).tabs.find((t) => t.id === tabId)!;
+
+    try {
+      const created = await service.createTab(BROWSER_GLOBAL_ID, "about:blank", "user");
+      const viewId = engine.snapshot().views[0]!.id;
+      expect(created.presenceMask).toEqual({ pageEpoch: 0, state: "unknown", regions: [] });
+
+      // Loading and sensitive/non-inspectable URLs are immediately blocked
+      engine.relay("manager", { events: [{ viewId, method: "Page.frameStartedLoading", params: { frameId: "main" } }] });
+      expect(getTab(created.id).presenceMask?.state).toBe("blocked");
+
+      viewUrls.set(viewId, "https://example.com/login");
+      engine.relay("manager", {
+        events: [
+          { viewId, method: "Page.frameNavigated", params: { frame: { id: "main", url: "https://example.com/login", loaderId: "l1" } } },
+          { viewId, method: "Page.loadEventFired", params: {} },
+        ],
+      });
+      expect(getTab(created.id).presenceMask?.state).toBe("blocked");
+
+      viewUrls.set(viewId, "chrome://settings");
+      engine.relay("manager", {
+        events: [
+          { viewId, method: "Page.frameNavigated", params: { frame: { id: "main", url: "chrome://settings", loaderId: "l2" } } },
+          { viewId, method: "Page.loadEventFired", params: {} },
+        ],
+      });
+      expect(getTab(created.id).presenceMask?.state).toBe("blocked");
+
+      // Normal page transitions unknown -> ready with normalized regions
+      viewUrls.set(viewId, "https://example.com/app");
+      engine.relay("manager", {
+        events: [
+          { viewId, method: "Page.frameNavigated", params: { frame: { id: "main", url: "https://example.com/app", loaderId: "l3" } } },
+          { viewId, method: "Page.loadEventFired", params: {} },
+        ],
+      });
+      await vi.waitFor(() => {
+        expect(getTab(created.id).presenceMask).toEqual({
+          pageEpoch: getTab(created.id).pageEpoch,
+          state: "ready",
+          regions: sampleRegions,
+        });
+      });
+
+      // Dialog blocks immediately and restores on close
+      engine.relay("manager", {
+        events: [{ viewId, method: "Page.javascriptDialogOpening", params: { type: "alert", message: "confirm" } }],
+      });
+      expect(getTab(created.id).presenceMask?.state).toBe("blocked");
+      engine.relay("manager", {
+        events: [{ viewId, method: "Page.javascriptDialogClosed", params: { result: true } }],
+      });
+      expect(getTab(created.id).presenceMask?.state).toBe("ready");
+
+      // Remote password prompt blocks immediately and restores when cleared
+      service.noteRemotePrompts({
+        passwordPrompt: { id: "pw-1", tabId: viewId, kind: "save", origin: "https://example.com", username: "a@b.c", accounts: [] },
+      });
+      expect(getTab(created.id).presenceMask?.state).toBe("blocked");
+      service.noteRemotePrompts({ passwordPrompt: null });
+      expect(getTab(created.id).presenceMask?.state).toBe("ready");
+
+      // Login handoff blocks immediately and restores when control returns
+      const ac = new AbortController();
+      const handoffPromise = service.handoff(
+        BROWSER_GLOBAL_ID,
+        { participantId: "agent-1", spaceId: created.spaceId, ownerId: "agent-1" },
+        { action: "request", kind: "login", reason: "Sign in to continue", timeoutMs: 5_000 },
+        ac.signal,
+      );
+      await vi.waitFor(() => {
+        expect(getTab(created.id).presenceMask?.state).toBe("blocked");
+      });
+      service.setControl(BROWSER_GLOBAL_ID, created.spaceId, "return", undefined, "completed");
+      await handoffPromise;
+      expect(getTab(created.id).presenceMask?.state).toBe("ready");
+
+      // Wheel input immediately drops mask to unknown, then re-probes to ready
+      service.setRemoteInputRelay(async () => {});
+      await service.dispatchRemoteInput(BROWSER_GLOBAL_ID, {
+        tabId: created.id,
+        seq: 1,
+        events: [{ kind: "mouse", type: "wheel", x: 100, y: 100, deltaX: 0, deltaY: 120, modifiers: { alt: false, ctrl: false, meta: false, shift: false } }],
+      });
+      expect(getTab(created.id).presenceMask?.state).toBe("unknown");
+      await vi.waitFor(() => {
+        expect(getTab(created.id).presenceMask?.state).toBe("ready");
+      });
+
+      // Region overflow (> 64) fails closed to unknown
+      probeMode = "overflow";
+      await service.dispatchRemoteInput(BROWSER_GLOBAL_ID, {
+        tabId: created.id,
+        seq: 2,
+        events: [{ kind: "mouse", type: "wheel", x: 100, y: 100, deltaX: 0, deltaY: 60, modifiers: { alt: false, ctrl: false, meta: false, shift: false } }],
+      });
+      await vi.waitFor(() => {
+        expect(getTab(created.id).presenceMask).toEqual({
+          pageEpoch: getTab(created.id).pageEpoch,
+          state: "unknown",
+          regions: [],
+        });
+      });
+
+      // Probe error fails closed to unknown
+      probeMode = "error";
+      viewUrls.set(viewId, "https://example.com/err");
+      engine.relay("manager", {
+        events: [
+          { viewId, method: "Page.frameNavigated", params: { frame: { id: "main", url: "https://example.com/err", loaderId: "l4" } } },
+          { viewId, method: "Page.loadEventFired", params: {} },
+        ],
+      });
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(getTab(created.id).presenceMask).toEqual({
+        pageEpoch: getTab(created.id).pageEpoch,
+        state: "unknown",
+        regions: [],
+      });
+
+      // Stale epoch result is discarded when navigation happens during in-flight probe
+      probeMode = "hold";
+      releaseHeldProbe = null;
+      viewUrls.set(viewId, "https://example.com/slow");
+      engine.relay("manager", {
+        events: [
+          { viewId, method: "Page.frameNavigated", params: { frame: { id: "main", url: "https://example.com/slow", loaderId: "l5" } } },
+          { viewId, method: "Page.loadEventFired", params: {} },
+        ],
+      });
+      await vi.waitFor(() => {
+        if (!releaseHeldProbe) throw new Error("waiting for in-flight probe");
+      });
+      // Navigate to a newer epoch before the held probe finishes
+      viewUrls.set(viewId, "https://example.com/newer");
+      engine.relay("manager", {
+        events: [
+          { viewId, method: "Page.frameNavigated", params: { frame: { id: "main", url: "https://example.com/newer", loaderId: "l6" } } },
+        ],
+      });
+      const newerEpoch = getTab(created.id).pageEpoch!;
+      releaseHeldProbe!();
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      expect(getTab(created.id).presenceMask).toEqual({
+        pageEpoch: newerEpoch,
+        state: "unknown",
+        regions: [],
+      });
+
+      await service.dispose();
     } finally {
       clearInterval(autoRelay);
     }
