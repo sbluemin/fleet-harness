@@ -32,7 +32,7 @@ import { describeConsoleLockRecoverDialog, describeConsoleLockRecoverRefusedDial
 import { createConsoleControls } from "./console-controls.js";
 import { createHydratedDesktopEnvironment, migrateLegacyBrowserProfileRoot, resolveBrowserProfileRoot, resolveDesktopUserDataDirectory, resolveLegacyBrowserProfileRoot } from "./environment.js";
 import { chooseWindowsStartup, type StartupChoices } from "./windows-startup.js";
-import { chooseStartupConsole, measureBrandTarget, pushEntrySnapshot, waitForEntryAction, type EntryPalette } from "./entry-page.js";
+import { chooseStartupConsole, pushEntrySnapshot, waitForEntryAction, type EntryPalette } from "./entry-page.js";
 import { checkHomeConsoleContract, readHomeRunningVersion, recoverIncompatibleHomeConsole, REQUIRED_UPDATE_RELEASE_TIMEOUT_MS } from "./home-contract.js";
 import { createQuitFarewell, farewellSnapshot } from "./quit-farewell.js";
 import { applyDesktopDockIcon, applyDesktopIdentity } from "./identity.js";
@@ -2703,10 +2703,14 @@ async function boot(): Promise<void> {
       },
       screenUrl: DESKTOP_SCREEN_ENTRY_URL,
       waitForScreenReady: async () => {
-        const signaled = await ownScreenController.waitForSignalReady(3_000);
-        logger.info(`own-screen signalReady ${signaled ? "received" : "timed out; continuing dismiss"}`);
-        ownScreenExternalAdd.markDocumentReady();
-        ownScreenBrowserOpenHandoff.markDocumentReady();
+        try {
+          const signaled = await ownScreenController.waitForSignalReady(3_000);
+          logger.info(`own-screen signalReady ${signaled ? "received" : "timed out; continuing dismiss"}`);
+          ownScreenExternalAdd.markDocumentReady();
+          ownScreenBrowserOpenHandoff.markDocumentReady();
+        } finally {
+          if (window && !window.isDestroyed()) startupEntry?.webContents.focus();
+        }
       },
       dev: !isPackaged,
       lang: entryLanguage,
@@ -2719,13 +2723,6 @@ async function boot(): Promise<void> {
         ? { page: startupEntry?.webContents.getZoomFactor() ?? window.consoleContents.getZoomFactor(), console: zoomFactorForLevel(zoomState.load()) }
         : undefined,
       entryContents: () => startupEntry?.webContents,
-      brandTarget: async () => {
-        if (!window || window.isDestroyed()) return undefined;
-        startupEntry?.webContents.focus();
-        const target = await measureBrandTarget(window.consoleContents);
-        logger.info(`entry brand target ${target ? JSON.stringify(target) : "unavailable; using fallback"}`);
-        return target;
-      },
       dismissEntry: dismissStartupEntry,
       handoffOrigin: (origin) => {
         localConsoleOrigin = origin;

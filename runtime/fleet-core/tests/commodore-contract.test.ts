@@ -47,7 +47,7 @@ import { createCommodoreBoardTools } from "../features/objectives/host/console-t
 import { cliBlockedMessageSeqs, undeliveredMessageSeqs } from "@fleet-console/protocol/features/commodore/shared/contracts/delivery";
 import { COALESCE_MS, COMMODORE_IDLE_ROTATE_MS, createCommodoreSupervisor as createHostSupervisor, RETRY_DELAYS_MS, RETRY_STEADY_MS, type CommodoreSupervisorDeps } from "../features/commodore/host/supervisor.js";
 import { COMMANDER_REST_MS, restClock } from "@fleet-console/protocol/features/objectives/shared/board-state";
-import { commodoreCompactAt, MAX_TRANSCRIPT_TEXT, type CommodoreEvent, type CommodoreReport, type CommodoreTranscriptEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
+import { commodoreCompactAt, MAX_TRANSCRIPT_PAGE, MAX_TRANSCRIPT_TEXT, type CommodoreEvent, type CommodoreReport, type CommodoreTranscriptEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import type { Objective, ObjectiveEvent } from "@fleet-console/protocol/features/objectives/shared/types";
 import type { CommodoreAttachmentReader, CommodoreTurnBindings } from "../features/objectives/shared/commodore-board.js";
 import type { ConsoleMcpTool } from "../features/execution/shared/tools.js";
@@ -3753,6 +3753,7 @@ describe("commodore supervisor", () => {
       fs.writeFileSync(file, oldRaw);
       const reopened = createCommodoreStore({ dirOf: () => h.objectivesDir, emit: () => undefined });
       expect(reopened.transcriptRead("t1").entries).toEqual([]);
+      expect(reopened.transcriptUnheard("t1")).toBeNull();
       expect(reopened.read("t1")?.transcriptClearedAt).toBe(clearedAt);
       expect(normalizeCommodoreStateForVector(reopened.read("t1")! as unknown as Record<string, unknown>)).toEqual(COMMODORE_CLEAR_VECTOR.state);
       fs.rmSync(file);
@@ -4377,9 +4378,10 @@ describe("commodore supervisor", () => {
       const make = () => createCommodoreSupervisor({ store: h.store, agent, experiments: () => h.experiments(), theater: () => ({ label: "x", root: theaterRoot }), objectives: () => objectives, subscribeObjectives: (listener) => { boardListeners.push(listener); return () => { const at = boardListeners.indexOf(listener); if (at >= 0) boardListeners.splice(at, 1); }; }, observe: restClock(() => ({ lifecycle, activity: commanderActivity, generation: "g1", output: { revision } })), resumeFailures: { take: () => resumeFailures.splice(0), subscribe: () => () => undefined }, boardTools: () => [], managementTools: (_id, turn) => createCommodoreManagementTools({ stopping: turn.stopping, list: () => [], create: createCommodore }), emit: () => undefined });
       let supervisor = make();
       h.store.read("t1");
-      // 지난 종료가 듣지 못한 빈 보드 알림 — 다음 기동이 다시 깨운다.
+      // 지난 종료가 듣지 못한 빈 보드 알림 — 마지막 세션이 화면 페이지 밖에 있어도 다음 기동이 다시 깨운다.
       h.store.transcriptAppend("t1", { kind: "unheard", codes: ["empty"] });
       h.store.transcriptAppend("t1", { kind: "session", event: "stopped", reason: "Console stopping" });
+      for (let i = 0; i < MAX_TRANSCRIPT_PAGE; i++) h.store.transcriptAppend("t1", { kind: "message", text: "Archived message" });
       supervisor.sync("started");
       await vi.advanceTimersByTimeAsync(COALESCE_MS + 10);
       expect(sessions).toHaveLength(1);

@@ -15,6 +15,7 @@ import { commodoreTheatersSchema } from "./entities.js";
 import { CommodoreStoreError } from "./errors.js";
 import { migrateCommodoreState } from "./state-migration.js";
 import type { CommodoreLastMessage } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
+import { unheardWakes, type CommodoreUnheardWakes } from "@fleet-console/protocol/features/commodore/shared/contracts/delivery";
 import { commodoreLastMessage } from "@fleet-console/protocol/features/commodore/shared/last-message";
 import { EMPTY_COMMODORE_STATE, EMPTY_RUN_TOTALS, MAX_DESCRIPTION, MAX_KEPT_ASKS, MAX_OPEN_ASKS, MAX_ASK_REASON, MAX_TRANSCRIPT_PAGE, type CommodoreAsk, type CommodoreCoordinates, type CommodoreEvent, type CommodoreRoutine, type RoutineInput, type RoutineUpdate, MAX_ROUTINES, type CommodoreRunTotals, type CommodoreState, type CommodoreStateChange, type CommodoreTranscriptEntry, type CommodoreTranscriptInput, type CommodoreTranscriptTurnMeta } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { commodoreStateSchema, commodoreTranscriptEntrySchema, routineInputSchema } from "./schemas/types.js";
@@ -88,6 +89,8 @@ export interface CommodoreStore {
   readonly memoryConsolidation: CommodoreMemoryConsolidation;
   transcriptAppend(commodoreId: string, input: CommodoreTranscriptInput, clientSendId?: string): CommodoreTranscriptEntry;
   transcriptRead(commodoreId: string, options?: { readonly limit?: number; readonly before?: number }): CommodoreTranscriptPage;
+  /** 마지막 세션이 듣지 못한 깨움 — 화면 페이지를 거슬러 올라가며 같은 파일을 다시 읽지 않는다. */
+  transcriptUnheard(commodoreId: string): CommodoreUnheardWakes | null;
   /** Clear 경계 뒤 미처리 사령관 연락 — 한 번 읽어 복원하며 화면 페이지 상한을 적용하지 않는다. */
   pendingReceived(commodoreId: string): readonly Extract<CommodoreTranscriptEntry, { kind: "received" }>[];
   /** 대화의 마지막 말(사람의 메시지나 사령관의 답) — 목록 요약이 싣는다. 처음 한 번만 파일을 읽고 이후는 덧붙임이 갈아 끼운다. */
@@ -444,6 +447,11 @@ export function createCommodoreStore(options: CommodoreStoreOptions): CommodoreS
         }
       }
       return { entries: scoped.slice(start), hasMore: start > 0, clearedThrough };
+    },
+    transcriptUnheard(commodoreId) {
+      const clearedThrough = load(commodoreId).transcriptClearedThrough ?? 0;
+      const entries = readTranscriptFile(transcriptFile(commodoreId));
+      return unheardWakes(entries.filter((entry) => entry.seq > clearedThrough));
     },
     pendingReceived(commodoreId) {
       const clearedThrough = load(commodoreId).transcriptClearedThrough ?? 0;
