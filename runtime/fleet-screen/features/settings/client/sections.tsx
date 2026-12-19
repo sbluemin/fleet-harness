@@ -21,6 +21,7 @@ import { useConsoleState } from "../../../core/client/src/hooks/use-store.js";
 import { renderMessage, useT, useConsoleLocale, type CoreMessageKey } from "../../../core/client/src/i18n/index.js";
 import { getT as getBrowserT } from "../../browser/client/i18n.js";
 import type { BrowserEngineState } from "../../browser/client/browser-engine.js";
+import { FleetChromeCard } from "../../browser/client/fleet-chrome-card.js";
 import { PasswordManagerCard } from "../../browser/client/password-manager.js";
 import { saveSuggestionSettings, useSuggestionSettings } from "../../browser/client/suggestion-settings.js";
 import { setActiveTheme } from "../../../core/client/src/integration/store.js";
@@ -260,7 +261,7 @@ export function buildCoreSettingsSections(t: T, state: GlobalSettingsState | nul
       id: "browser" as const,
       group: "machine" as const,
       label: t("settings.core.browser.label"),
-      entries: [t("settings.core.browser.keywords"), "비밀번호", "자동완성", "검색어 제안", "Google", "Fleet Browser", "password", "autofill"],
+      entries: [t("settings.core.browser.keywords"), "비밀번호", "자동완성", "검색어 제안", "Google", "Fleet Browser", "Fleet Chrome", "Chrome", "크롬", "확장", "password", "autofill"],
     }] : []),
     {
       id: "computer-use",
@@ -365,7 +366,7 @@ export function renderSettingsSection(
     case "shortcuts":
       return <ShortcutsCard state={displayState} saving={displaySaving.has("shortcuts")} />;
     case "browser":
-      return <><BrowserSuggestionsCard /><PasswordManagerCard /></>;
+      return <><BrowserSuggestionsCard /><FleetChromeCard /><PasswordManagerCard /></>;
     case "computer-use": {
       if (state === null) return <p className="global-settings-help">{t("settings.general.loading")}</p>;
       const { experiments } = state;
