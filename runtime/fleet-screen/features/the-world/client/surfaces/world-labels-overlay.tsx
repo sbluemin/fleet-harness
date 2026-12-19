@@ -3278,10 +3278,12 @@ export const WorldLabelsOverlay = memo(
                     data-standup-actor-id={lbl.actorId}
                     data-standup-commodore-id={standupEntry.commodoreId}
                     data-standup-focused={isFocused ? "true" : "false"}
+                    data-tone={standupEntry.tone}
                   >
                     {isFullCard ? (
                       <button
                         type="button"
+                        data-tone={standupEntry.tone}
                         className={`the-world-standup-card${isFocused ? " is-focused" : ""}${standupEntry.attentionCount > 0 ? " is-attention" : ""}${isCleared ? " is-cleared" : ""}${isCelebrated ? " is-celebrated" : ""}`}
                         aria-pressed={isFocused}
                         aria-label={t("theWorld.standup.overheadCardAria", {
@@ -3322,6 +3324,7 @@ export const WorldLabelsOverlay = memo(
                     ) : (
                       <button
                         type="button"
+                        data-tone={standupEntry.tone}
                         className={`the-world-standup-pill${isFocused ? " is-focused" : ""}${standupEntry.attentionCount > 0 && !isCleared ? " is-attention" : ""}${isWorking ? " is-working" : ""}${isCleared ? " is-cleared" : ""}${isCelebrated ? " is-celebrated" : ""}`}
                         aria-pressed={isFocused}
                         aria-label={t("theWorld.standup.overheadCardAria", {
