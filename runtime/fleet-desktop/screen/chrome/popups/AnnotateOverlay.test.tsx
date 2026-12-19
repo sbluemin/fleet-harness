@@ -244,4 +244,333 @@ describe("Chrome AnnotateOverlay and detached window parity", () => {
     expect(fake.popups.getHoldCount()).toBe(1);
     expect(popupRoot.querySelector('[role="menu"]')).not.toBeNull();
   });
+
+  it("aligns stage, inspect, highlight, and composed marks to emulated mobile frame and restores on responsive", async () => {
+    const host = document.createElement("div");
+    const popupRoot = document.createElement("div");
+    document.body.append(host, popupRoot);
+
+    const fake = createFakeScreenSlots({ popupRoot });
+    const actions = createMockActions();
+    (actions.captureScreenshot as ReturnType<typeof vi.fn>).mockResolvedValue({
+      data: "iVBORw0KGgo=",
+      mime: "image/png" as const,
+      width: 375,
+      height: 812,
+    });
+    (actions.annotateInspect as ReturnType<typeof vi.fn>).mockResolvedValue({
+      tag: "a",
+      id: "learn-more",
+      classes: [],
+      box: { x: 40, y: 210, width: 90, height: 22 },
+      component: null,
+      styles: { color: "rgb(47, 111, 221)", "font-size": "14px", "font-family": "sans-serif" },
+    });
+    const composePng = vi.fn(async () => "QUFBQUFB");
+    const t = createChromeTranslator("en");
+    const root: Root = createRoot(host);
+    cleanups.push(() => {
+      act(() => root.unmount());
+      host.remove();
+      popupRoot.remove();
+    });
+
+    const base = makeSnapshot();
+    const mobileViewport = { preset: "mobile" as const, width: 375, height: 812, setBy: "user" as const };
+    const mobileSnapshot: ChromeSnapshot = {
+      ...base,
+      zoom: 1,
+      chrome: base.chrome
+        ? {
+            ...base.chrome,
+            viewport: mobileViewport,
+            tabs: base.chrome.tabs.map((tab) =>
+              tab.id === base.chrome?.activeTabId ? { ...tab, viewport: mobileViewport } : tab,
+            ),
+          }
+        : null,
+    };
+
+    const pageRect = { x: 54, y: 52, width: 895, height: 1206 };
+    act(() => {
+      root.render(
+        <PopupLayerProvider slot={fake.slots.popups} screenRoot={host}>
+          <AnnotateOverlay
+            state={mobileSnapshot}
+            t={t}
+            actions={actions}
+            pageRect={pageRect}
+            composePng={composePng}
+            onClose={() => undefined}
+            onDelivered={() => undefined}
+            onDeliverFailed={() => undefined}
+          />
+        </PopupLayerProvider>,
+      );
+    });
+
+    // Centered 375x812 frame inside 895x1206 pageRect: offset (+260, +197).
+    const stage = popupRoot.querySelector<HTMLDivElement>(".fc-annotate-stage")!;
+    expect(stage.style.left).toBe("260px");
+    expect(stage.style.top).toBe("197px");
+    expect(stage.style.width).toBe("375px");
+    expect(stage.style.height).toBe("812px");
+
+    const stageLeft = pageRect.x + 260;
+    const stageTop = pageRect.y + 197;
+    stage.getBoundingClientRect = () =>
+      ({
+        left: stageLeft,
+        top: stageTop,
+        width: 375,
+        height: 812,
+        right: stageLeft + 375,
+        bottom: stageTop + 812,
+        x: stageLeft,
+        y: stageTop,
+        toJSON: () => ({}),
+      }) as DOMRect;
+
+    const overlay = popupRoot.querySelector<HTMLDivElement>(".fc-annotate")!;
+    const canvas = popupRoot.querySelector<HTMLCanvasElement>(".fc-sketch")!;
+
+    // Clicking empty letterbox outside the emulated stage must not trigger inspect.
+    await act(async () => {
+      overlay.dispatchEvent(
+        new MouseEvent("pointerdown", { bubbles: true, cancelable: true, clientX: pageRect.x + 40, clientY: pageRect.y + 40 }),
+      );
+      await Promise.resolve();
+    });
+    expect(actions.annotateInspect).not.toHaveBeenCalled();
+
+    // Clicking Learn more at page CSS (85, 221) inside the offset stage sends (85, 221) to annotateInspect.
+    await act(async () => {
+      canvas.dispatchEvent(
+        new MouseEvent("pointerdown", { bubbles: true, cancelable: true, clientX: stageLeft + 85, clientY: stageTop + 221 }),
+      );
+      await Promise.resolve();
+    });
+    expect(actions.annotateInspect).toHaveBeenCalledWith({
+      surface: mobileSnapshot.surface,
+      x: 85,
+      y: 221,
+    });
+
+    const highlight = popupRoot.querySelector<HTMLDivElement>(".fc-highlight")!;
+    expect(highlight.style.left).toBe("40px");
+    expect(highlight.style.top).toBe("210px");
+    expect(highlight.style.width).toBe("90px");
+    expect(highlight.style.height).toBe("22px");
+
+    // Confirm comment pin and verify composed marks use page CSS coordinates (85, 221).
+    const commentInput = popupRoot.querySelector<HTMLInputElement>(".fc-comment-input")!;
+    act(() => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      setter.call(commentInput, "Link target");
+      commentInput.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    act(() => {
+      popupRoot.querySelector<HTMLButtonElement>(".fc-comment-ok")!.click();
+    });
+
+    await act(async () => {
+      popupRoot.querySelector<HTMLButtonElement>(".fc-sketchbar .fc-button.is-primary")!.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(composePng).toHaveBeenCalledWith(
+      expect.objectContaining({ width: 375, height: 812 }),
+      [{ kind: "pin", pin: { x: 85, y: 221, text: "Link target" } }],
+      expect.any(String),
+    );
+
+    // Fit-scaled narrow pane (300x500) with zoom = 1.25: targetW=300, targetH=649.6, scale=500/649.6, stageScale=scale/1.25.
+    const narrowRect = { x: 54, y: 52, width: 300, height: 500 };
+    const zoomedMobile: ChromeSnapshot = { ...mobileSnapshot, zoom: 1.25 };
+    act(() => {
+      root.render(
+        <PopupLayerProvider slot={fake.slots.popups} screenRoot={host}>
+          <AnnotateOverlay
+            state={zoomedMobile}
+            t={t}
+            actions={actions}
+            pageRect={narrowRect}
+            composePng={composePng}
+            onClose={() => undefined}
+            onDelivered={() => undefined}
+            onDeliverFailed={() => undefined}
+          />
+        </PopupLayerProvider>,
+      );
+    });
+
+    const expectedScale = 500 / (812 / 1.25);
+    const expectedWidth = Math.round((375 / 1.25) * expectedScale);
+    const expectedOffsetX = Math.floor((300 - expectedWidth) / 2);
+    expect(stage.style.left).toBe(`${expectedOffsetX}px`);
+    expect(stage.style.top).toBe("0px");
+    expect(stage.style.width).toBe(`${expectedWidth}px`);
+    expect(stage.style.height).toBe("500px");
+
+    const narrowStageLeft = narrowRect.x + expectedOffsetX;
+    const narrowStageTop = narrowRect.y;
+    stage.getBoundingClientRect = () =>
+      ({
+        left: narrowStageLeft,
+        top: narrowStageTop,
+        width: expectedWidth,
+        height: 500,
+        right: narrowStageLeft + expectedWidth,
+        bottom: narrowStageTop + 500,
+        x: narrowStageLeft,
+        y: narrowStageTop,
+        toJSON: () => ({}),
+      }) as DOMRect;
+
+    const stageScale = expectedScale / 1.25;
+    (actions.annotateInspect as ReturnType<typeof vi.fn>).mockClear();
+    await act(async () => {
+      canvas.dispatchEvent(
+        new MouseEvent("pointerdown", {
+          bubbles: true,
+          cancelable: true,
+          clientX: narrowStageLeft + 100 * stageScale,
+          clientY: narrowStageTop + 200 * stageScale,
+        }),
+      );
+      await Promise.resolve();
+    });
+    const call = (actions.annotateInspect as ReturnType<typeof vi.fn>).mock.calls[0]?.[0] as { x: number; y: number };
+    expect(call.x).toBeCloseTo(100, 1);
+    expect(call.y).toBeCloseTo(200, 1);
+
+    // Dismiss the draft pin opened by the narrow-pane click before clicking in 1:1 mode.
+    act(() => {
+      popupRoot.querySelector<HTMLInputElement>(".fc-comment-input")!.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+      );
+    });
+
+    // 1:1 ("actual") display scale with viewportPan in narrow pane (300x500, zoom = 1):
+    // pan = { x: 40, y: 100 } shifts visible frame; click at stage (60, 150) maps to page (100, 250).
+    const actualViewport = { ...mobileViewport, displayScale: "actual" as const };
+    const actualMobile: ChromeSnapshot = {
+      ...base,
+      zoom: 1,
+      chrome: base.chrome
+        ? {
+            ...base.chrome,
+            viewport: actualViewport,
+            tabs: base.chrome.tabs.map((tab) =>
+              tab.id === base.chrome?.activeTabId ? { ...tab, viewport: actualViewport } : tab,
+            ),
+          }
+        : null,
+    };
+    (actions.annotateInspect as ReturnType<typeof vi.fn>).mockResolvedValue({
+      tag: "a",
+      id: "scrolled-link",
+      classes: [],
+      box: { x: 80, y: 240, width: 100, height: 24 },
+      component: null,
+      styles: { color: "rgb(47, 111, 221)", "font-size": "14px", "font-family": "sans-serif" },
+    });
+    act(() => {
+      root.render(
+        <PopupLayerProvider slot={fake.slots.popups} screenRoot={host}>
+          <AnnotateOverlay
+            state={actualMobile}
+            t={t}
+            actions={actions}
+            pageRect={narrowRect}
+            viewportPan={{ x: 40, y: 100 }}
+            composePng={composePng}
+            onClose={() => undefined}
+            onDelivered={() => undefined}
+            onDeliverFailed={() => undefined}
+          />
+        </PopupLayerProvider>,
+      );
+    });
+    expect(stage.style.left).toBe("0px");
+    expect(stage.style.top).toBe("0px");
+    expect(stage.style.width).toBe("300px");
+    expect(stage.style.height).toBe("500px");
+
+    stage.getBoundingClientRect = () =>
+      ({
+        left: narrowRect.x,
+        top: narrowRect.y,
+        width: 300,
+        height: 500,
+        right: narrowRect.x + 300,
+        bottom: narrowRect.y + 500,
+        x: narrowRect.x,
+        y: narrowRect.y,
+        toJSON: () => ({}),
+      }) as DOMRect;
+
+    // The earlier pin at page (85, 221) is still inside the panned window at stage (45, 121).
+    const pannedPin = popupRoot.querySelector<HTMLSpanElement>(".fc-pinwrap")!;
+    expect(pannedPin.style.left).toBe("45px");
+    expect(pannedPin.style.top).toBe("121px");
+
+    (actions.annotateInspect as ReturnType<typeof vi.fn>).mockClear();
+    await act(async () => {
+      canvas.dispatchEvent(
+        new MouseEvent("pointerdown", {
+          bubbles: true,
+          cancelable: true,
+          clientX: narrowRect.x + 60,
+          clientY: narrowRect.y + 150,
+        }),
+      );
+      await Promise.resolve();
+    });
+    expect(actions.annotateInspect).toHaveBeenCalledWith({
+      surface: actualMobile.surface,
+      x: 100,
+      y: 250,
+    });
+    const pannedHighlight = popupRoot.querySelector<HTMLDivElement>(".fc-highlight")!;
+    expect(pannedHighlight.style.left).toBe("40px");
+    expect(pannedHighlight.style.top).toBe("140px");
+
+    // Restoring responsive mode restores full pageRect stage.
+    const responsiveSnapshot: ChromeSnapshot = {
+      ...base,
+      zoom: 1,
+      chrome: base.chrome
+        ? {
+            ...base.chrome,
+            viewport: { preset: "responsive", width: 895, height: 1206, setBy: "user" },
+            tabs: base.chrome.tabs.map((tab) =>
+              tab.id === base.chrome?.activeTabId
+                ? { ...tab, viewport: { preset: "responsive", width: 895, height: 1206, setBy: "user" } }
+                : tab,
+            ),
+          }
+        : null,
+    };
+    act(() => {
+      root.render(
+        <PopupLayerProvider slot={fake.slots.popups} screenRoot={host}>
+          <AnnotateOverlay
+            state={responsiveSnapshot}
+            t={t}
+            actions={actions}
+            pageRect={pageRect}
+            composePng={composePng}
+            onClose={() => undefined}
+            onDelivered={() => undefined}
+            onDeliverFailed={() => undefined}
+          />
+        </PopupLayerProvider>,
+      );
+    });
+    expect(stage.style.left).toBe("0px");
+    expect(stage.style.top).toBe("0px");
+    expect(stage.style.width).toBe("895px");
+    expect(stage.style.height).toBe("1206px");
+  });
 });

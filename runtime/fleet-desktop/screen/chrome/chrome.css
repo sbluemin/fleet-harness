@@ -3565,7 +3565,13 @@
 
 .fc-annotate-stage {
   position: absolute;
+}
+
+.fc-annotate-clip {
+  position: absolute;
   inset: 0;
+  overflow: hidden;
+  pointer-events: none;
 }
 
 .fc-sketch {
