@@ -107,6 +107,7 @@ export function resolveCompanionActorScale(width: number, height: number): numbe
 }
 
 export interface CompanionActorProjection {
+  readonly actorKey?: string | undefined;
   readonly hitX: number;
   readonly hitY: number;
   readonly hitRadius: number;
@@ -782,6 +783,7 @@ export function createCompanion3dRuntime(
       const hasErrorState = pose.spec.hasErrorState === true || pose.spec.state === "error";
       const showRemoteIndicator = prefs.remoteIndicatorEnabled
         && Boolean(pose.spec.connectionKind && pose.spec.connectionKind !== "home");
+      const showAlwaysNametag = prefs.alwaysShowNametag && !isSelected;
       const hasHat = pose.spec.hat !== null && pose.spec.hat !== "none";
       const attentionKind: CompanionAttentionKind | null = !needsAttention
         ? null
@@ -796,6 +798,7 @@ export function createCompanion3dRuntime(
         && !isHovered
         && !isSelected
         && !showRemoteIndicator
+        && !showAlwaysNametag
       ) {
         continue;
       }
@@ -825,11 +828,11 @@ export function createCompanion3dRuntime(
         isSelected,
         hoverFrozen,
       });
-      key += `${pose.actorKey}:${pose.spec.name}:${qx}:${qy}:${attentionKind ?? "none"}:${askCount}:${approvalCount}:${hasErrorState ? 1 : 0}:${showRemoteIndicator ? 1 : 0}:${hasHat ? 1 : 0}:${isHovered ? 1 : 0}:${isSelected ? 1 : 0}:${hoverFrozen ? 1 : 0}|`;
+      key += `${pose.actorKey}:${pose.spec.name}:${qx}:${qy}:${attentionKind ?? "none"}:${askCount}:${approvalCount}:${hasErrorState ? 1 : 0}:${showRemoteIndicator ? 1 : 0}:${showAlwaysNametag ? 1 : 0}:${hasHat ? 1 : 0}:${isHovered ? 1 : 0}:${isSelected ? 1 : 0}:${hoverFrozen ? 1 : 0}|`;
     }
     // 이름표가 보일 때만 배지 없는 이웃까지 배치 계산에 포함한다.
-    const faces = markers.some((marker) => marker.isHovered && !marker.isSelected)
-      ? poses.map(resolveProjectedHit)
+    const faces = (prefs.alwaysShowNametag || markers.some((marker) => marker.isHovered && !marker.isSelected))
+      ? poses.map((pose) => ({ ...resolveProjectedHit(pose), actorKey: pose.actorKey }))
       : [];
     for (const face of faces) {
       key += `${Math.round(face.hitX)},${Math.round(face.hitY)},${face.hitRadius}|`;

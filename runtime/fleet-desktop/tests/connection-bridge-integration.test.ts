@@ -1569,6 +1569,7 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
         cursorYieldEnabled: false,
         bottomSafeMarginEnabled: false,
         remoteIndicatorEnabled: true,
+        alwaysShowNametag: false,
         hideOnFullScreen: false,
         stillOnBattery: false,
         commandReactionsEnabled: true,

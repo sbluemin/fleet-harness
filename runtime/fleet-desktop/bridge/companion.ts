@@ -77,6 +77,7 @@ export interface CompanionBehaviorPreferences {
   readonly cursorYieldEnabled: boolean;
   readonly bottomSafeMarginEnabled: boolean;
   readonly remoteIndicatorEnabled: boolean;
+  readonly alwaysShowNametag: boolean;
   readonly hideOnFullScreen: boolean;
   readonly stillOnBattery: boolean;
   readonly commandReactionsEnabled: boolean;
@@ -91,6 +92,7 @@ export const DEFAULT_COMPANION_BEHAVIOR_PREFERENCES: CompanionBehaviorPreference
   cursorYieldEnabled: false,
   bottomSafeMarginEnabled: false,
   remoteIndicatorEnabled: true,
+  alwaysShowNametag: false,
   hideOnFullScreen: false,
   stillOnBattery: false,
   commandReactionsEnabled: true,
@@ -502,6 +504,7 @@ export function normalizeCompanionBehaviorPreferences(
     cursorYieldEnabled: typeof raw.cursorYieldEnabled === "boolean" ? raw.cursorYieldEnabled : fallback.cursorYieldEnabled,
     bottomSafeMarginEnabled: typeof raw.bottomSafeMarginEnabled === "boolean" ? raw.bottomSafeMarginEnabled : fallback.bottomSafeMarginEnabled,
     remoteIndicatorEnabled: typeof raw.remoteIndicatorEnabled === "boolean" ? raw.remoteIndicatorEnabled : fallback.remoteIndicatorEnabled,
+    alwaysShowNametag: typeof raw.alwaysShowNametag === "boolean" ? raw.alwaysShowNametag : fallback.alwaysShowNametag,
     hideOnFullScreen: typeof raw.hideOnFullScreen === "boolean" ? raw.hideOnFullScreen : fallback.hideOnFullScreen,
     stillOnBattery: typeof raw.stillOnBattery === "boolean" ? raw.stillOnBattery : fallback.stillOnBattery,
     commandReactionsEnabled: typeof raw.commandReactionsEnabled === "boolean" ? raw.commandReactionsEnabled : fallback.commandReactionsEnabled,
@@ -511,7 +514,7 @@ export function normalizeCompanionBehaviorPreferences(
 function validateSetPreferencesArgs(raw: unknown): CompanionBehaviorPreferencesPatch | null {
   if (!isPlainRecord(raw)) return null;
   const keys = Object.keys(raw);
-  if (keys.length === 0 || keys.length > 9) return null;
+  if (keys.length === 0 || keys.length > 10) return null;
   const patch: {
     motionMode?: CompanionMotionMode;
     roamRange?: CompanionRoamRange;
@@ -519,6 +522,7 @@ function validateSetPreferencesArgs(raw: unknown): CompanionBehaviorPreferencesP
     cursorYieldEnabled?: boolean;
     bottomSafeMarginEnabled?: boolean;
     remoteIndicatorEnabled?: boolean;
+    alwaysShowNametag?: boolean;
     hideOnFullScreen?: boolean;
     stillOnBattery?: boolean;
     commandReactionsEnabled?: boolean;
@@ -542,6 +546,9 @@ function validateSetPreferencesArgs(raw: unknown): CompanionBehaviorPreferencesP
     } else if (key === "remoteIndicatorEnabled") {
       if (typeof raw.remoteIndicatorEnabled !== "boolean") return null;
       patch.remoteIndicatorEnabled = raw.remoteIndicatorEnabled;
+    } else if (key === "alwaysShowNametag") {
+      if (typeof raw.alwaysShowNametag !== "boolean") return null;
+      patch.alwaysShowNametag = raw.alwaysShowNametag;
     } else if (key === "hideOnFullScreen") {
       if (typeof raw.hideOnFullScreen !== "boolean") return null;
       patch.hideOnFullScreen = raw.hideOnFullScreen;

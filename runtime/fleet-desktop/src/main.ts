@@ -2908,6 +2908,7 @@ async function boot(): Promise<void> {
           cursorYieldEnabled: false,
           bottomSafeMarginEnabled: false,
           remoteIndicatorEnabled: true,
+          alwaysShowNametag: false,
           hideOnFullScreen: false,
           stillOnBattery: false,
           commandReactionsEnabled: true,
