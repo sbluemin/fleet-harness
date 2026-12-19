@@ -304,6 +304,22 @@ function prefersReducedMotion(): boolean {
       && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
 }
 
+// 맨 아래에서 접어도 수십 장을 훑지 않고 고정된 단추 자리에서 최근 카드만 내려온다.
+function restoreDonePreview(list: HTMLElement | null) {
+  if (!list?.scrollTop) return;
+  const toggle = list.querySelector(".command-board-done-more button");
+  const previousTop = toggle?.getBoundingClientRect().top;
+  list.scrollTop = 0;
+  if (!toggle || previousTop === undefined || prefersReducedMotion()) return;
+  const dy = previousTop - toggle.getBoundingClientRect().top;
+  for (const child of list.children) {
+    child.animate?.([{ translate: `0 ${dy}px` }, { translate: "0 0" }], {
+      duration: CARD_FLIP_DURATION_MS,
+      easing: CARD_FLIP_EASING,
+    });
+  }
+}
+
 function alignBoardColumn(canvas: HTMLElement | null, column: CommandBoardColumnId) {
   canvas?.querySelector<HTMLElement>(`[data-command-board-col="${column}"]`)?.scrollIntoView?.({
     behavior: prefersReducedMotion() ? "auto" : "smooth",
@@ -1312,16 +1328,20 @@ export function CommandBoardStage() {
     return (
       <>
         {items.slice(0, DONE_PREVIEW_COUNT).map(card)}
-        <ObjectiveStatusSection
-          section="completed"
-          className="command-board-done-more"
-          idBase={`${sectionId}-${key}`}
-          label={expanded ? t("commandBoard.done.less") : t("commandBoard.done.more", { n: remaining.length })}
-          open={expanded}
-          onToggle={() => setCommandBoardDoneExpanded(key, !expanded, activeServer)}
-        >
-          {remaining.map(card)}
-        </ObjectiveStatusSection>
+        <div className="command-board-done-more">
+          <ObjectiveStatusSection
+            section="completed"
+            idBase={`${sectionId}-${key}`}
+            label={expanded ? t("commandBoard.done.less") : t("commandBoard.done.more", { n: remaining.length })}
+            open={expanded}
+            onToggle={() => {
+              if (expanded && !commodoreId) restoreDonePreview(colListDoneRef.current);
+              setCommandBoardDoneExpanded(key, !expanded, activeServer);
+            }}
+          >
+            {remaining.map(card)}
+          </ObjectiveStatusSection>
+        </div>
       </>
     );
   };

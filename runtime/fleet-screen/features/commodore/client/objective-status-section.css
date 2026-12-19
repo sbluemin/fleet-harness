@@ -105,21 +105,15 @@
 .commodore-objective-panel-section-items {
   display: flex;
   flex-direction: column;
-  gap: var(--objective-section-gap, 3px);
-  padding-top: var(--objective-section-gap, 3px);
-}
-
-:root:is([data-state-motion="stepped"], [data-state-motion="inactive"]) .commodore-objective-panel-section :is(
-  .commodore-objective-panel-section-chevron,
-  .commodore-objective-panel-section-fold
-) {
-  transition: none;
+  gap: 3px;
+  padding-top: 3px;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .commodore-objective-panel-section-toggle,
   .commodore-objective-panel-section-chevron,
   .commodore-objective-panel-section-fold {
+    animation: none;
     transition: none;
   }
 }

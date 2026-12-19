@@ -952,9 +952,45 @@
 }
 
 .command-board-done-more {
-  --objective-section-gap: var(--space-2);
   flex: none;
+}
+
+.command-board-done-more .commodore-objective-panel-section {
   margin-top: 0;
+}
+
+.command-board-done-more .commodore-objective-panel-section-items {
+  gap: var(--space-2);
+  padding-top: var(--space-2);
+}
+
+.command-board-done-more .commodore-objective-panel-section-head {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--canvas-abyss);
+}
+
+.command-board-swim-scroll .command-board-done-more .commodore-objective-panel-section-head {
+  top: calc(var(--space-3) + 18px + var(--space-2) + 1px);
+}
+
+/* 긴 목록도 보이는 카드가 접기 단추 아래에서 일정한 거리만큼 드나들게 한다. */
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-state-motion="stepped"], [data-state-motion="inactive"], [data-reduce-motion="on"]) .command-board-done-more .commodore-objective-panel-section-items {
+    transition: transform var(--duration-base) var(--ease-glide);
+  }
+
+  .command-board-done-more .commodore-objective-panel-section-fold:not(.is-open) .commodore-objective-panel-section-items {
+    transform: translateY(-64px);
+  }
+}
+
+:root:is([data-state-motion="stepped"], [data-state-motion="inactive"], [data-reduce-motion="on"]) .command-board-done-more :is(
+  .commodore-objective-panel-section-chevron,
+  .commodore-objective-panel-section-fold
+) {
+  transition: none;
 }
 
 .command-board-col-list {

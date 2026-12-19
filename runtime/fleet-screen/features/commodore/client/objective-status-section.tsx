@@ -15,7 +15,6 @@ const SectionChevronGlyph = () => (
 export function ObjectiveStatusSection({
   section,
   idBase,
-  className,
   label,
   open,
   onToggle,
@@ -23,7 +22,6 @@ export function ObjectiveStatusSection({
 }: {
   readonly section: PanelSectionKey;
   readonly idBase: string;
-  readonly className?: string;
   readonly label: string;
   readonly open: boolean;
   readonly onToggle: () => void;
@@ -34,7 +32,7 @@ export function ObjectiveStatusSection({
 
   return (
     <section
-      className={`commodore-objective-panel-section${className ? ` ${className}` : ""}`}
+      className="commodore-objective-panel-section"
       data-objective-panel-section={section}
       aria-labelledby={toggleId}
     >
@@ -119,7 +117,6 @@ function ObjectiveSectionFold({
       id={id}
       className={`commodore-objective-panel-section-fold${expanded ? " is-open" : ""}`}
       hidden={!mounted || undefined}
-      inert={!open}
       aria-hidden={!open || undefined}
       onTransitionEnd={(event) => {
         if (!open && event.target === event.currentTarget && event.propertyName === "grid-template-rows") {
