@@ -2017,8 +2017,10 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
     if (speaker) blockers.delete(speaker);
     for (const member of targets) blockers.delete(member);
     const tfKind = entry.speaker.kind === "person" ? "person" : entry.speaker.kind === "commodore" ? "commodore" : null;
+    // 재개 기록은 원래 지목을 전달한다. 대기와 턴 종료 모두 그 원문의 번호를 기준으로 삼는다.
+    const requestSeq = entry.speaker.kind === "system" && entry.speaker.code === "chain-resumed" ? entry.replyTo ?? entry.seq : entry.seq;
     for (const member of targets) {
-      judgingAdd(event.taskforceId, member, entry.seq);
+      judgingAdd(event.taskforceId, member, requestSeq);
       const runner = runners.get(member);
       if (!runner || runner.stopping) continue;
       wake(runner, "taskforce", tfKind ? { tf: { kind: tfKind, taskforceId: event.taskforceId, blockers } } : {});
