@@ -312,6 +312,131 @@ body {
   display: none;
 }
 
+/* Windows 시작 선택: 진입 판 위 한 장의 절제된 카드. 선택지는 같은 무게의 행이고, 강조는 포커스 링(brass)뿐이다.
+   선택 중에는 진행 줄을 가리고, 고르면 숨김을 풀어 직전 스냅샷 화면으로 돌아간다. */
+.startup-choice[hidden],
+.is-choosing .entry-stage { display: none; }
+.is-choosing .entry-core { transform: none; }
+.is-choosing .brand-mark { width: 48px; height: 48px; }
+.startup-choice {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: min(380px, calc(100vw - 32px));
+  margin-top: 20px;
+  padding: 20px;
+  border: 1px solid var(--hairline);
+  border-radius: 12px;
+  background: var(--ink-deep);
+  text-align: left;
+  animation: stage-in 320ms var(--ease-out) both;
+  -webkit-app-region: no-drag;
+  user-select: text;
+}
+.startup-choice-title {
+  margin: 0;
+  color: var(--ink-pearl);
+  font-size: calc(var(--font-ui-size) * 15 / 14);
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: -0.01em;
+}
+.startup-choice-reason {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--coral-glow);
+  color: var(--ink-pearl);
+  font-size: calc(var(--font-ui-size) * 12 / 14);
+  line-height: 1.5;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+.startup-choice-reason[hidden] { display: none; }
+.startup-choice-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: max(132px, calc(100vh - 360px));
+  margin: 0 -4px;
+  padding: 4px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.startup-choice-option {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  min-height: 52px;
+  padding: 8px 12px;
+  border: 1px solid var(--hairline-strong);
+  border-radius: 8px;
+  background: var(--ink-abyss);
+  color: var(--ink-pearl);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease, opacity 140ms ease;
+}
+.startup-choice-option:hover:not(:disabled) {
+  background: var(--ink-veil);
+  border-color: var(--ink-rim);
+}
+.startup-choice-option:focus-visible {
+  outline: 2px solid var(--brass);
+  outline-offset: 2px;
+}
+.startup-choice-option:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.startup-choice-name {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  font-size: calc(var(--font-ui-size) * 13 / 14);
+  font-weight: 600;
+  line-height: 1.35;
+}
+.startup-choice-label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.startup-choice-tag {
+  flex: none;
+  padding: 0 6px;
+  border: 1px solid var(--hairline-strong);
+  border-radius: 4px;
+  color: var(--ink-muted);
+  font-size: calc(var(--font-ui-size) * 10.5 / 14);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  line-height: 1.5;
+}
+.startup-choice-hint {
+  color: var(--ink-muted);
+  font-size: calc(var(--font-ui-size) * 11.5 / 14);
+  line-height: 1.45;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+.startup-choice-note {
+  margin: 0;
+  color: var(--ink-muted);
+  font-size: calc(var(--font-ui-size) * 11.5 / 14);
+  line-height: 1.55;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+/* 낮은 창에서는 카드가 잘리지 않게 판을 스크롤로 열고, 겹칠 수 있는 고정 버전 줄은 선택하는 동안만 접는다. */
+.is-choosing body { overflow-y: auto; place-items: safe center; padding: 24px 16px; }
+.is-choosing .entry-footer { display: none; }
+@media (forced-colors: active) {
+  .startup-choice-option:focus-visible { outline-color: Highlight; }
+}
+
 .entry-footer {
   position: fixed;
   left: 0;

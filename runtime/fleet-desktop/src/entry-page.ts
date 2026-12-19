@@ -252,6 +252,181 @@ export async function waitForEntryAction(contents: EntryPageWebContents | WebCon
   }
 }
 
+export interface StartupConsoleChoiceOptions {
+  readonly lang: "ko" | "en";
+  /** 사람이 등록한 WSL 배포판 이름. 반환 인덱스는 이 배열 기준이다. */
+  readonly distros: readonly string[];
+  /** missing: 기억한 배포판이 사라짐, failed: 기억한 WSL Console 시작 실패. */
+  readonly reason?: "missing" | "failed";
+}
+
+/** 이 컴퓨터(내장 Console)를 고른 값. 배포판은 0부터의 인덱스다. */
+export const STARTUP_CHOICE_THIS_COMPUTER = -1;
+
+const STARTUP_CHOICE_COPY = {
+  ko: {
+    title: "어디에서 시작할까요?",
+    local: "이 컴퓨터",
+    localHint: "Windows에서 바로 시작합니다",
+    wsl: "WSL",
+    wslHint: "꺼져 있으면 지금 함께 시작합니다",
+    note: "고른 곳을 기억해 다음 실행부터 바로 이어갑니다. WSL을 고르면 다음 실행에도 배포판을 자동으로 시작합니다.",
+    listLabel: "시작할 곳",
+    missing: "지난번에 고른 WSL 배포판을 찾을 수 없어요. 다시 골라 주세요.",
+    failed: "지난번에 고른 WSL Console을 시작하지 못했어요. 다시 고르거나 이 컴퓨터로 시작할 수 있어요.",
+  },
+  en: {
+    title: "Where should Fleet start?",
+    local: "This computer",
+    localHint: "Starts directly on Windows",
+    wsl: "WSL",
+    wslHint: "Starts the distribution now if it is stopped",
+    note: "Your choice is remembered for the next launch. Choosing WSL also starts that distribution automatically on later launches.",
+    listLabel: "Start on",
+    missing: "The WSL distribution you chose last time is no longer registered. Choose again.",
+    failed: "The WSL Console you chose last time could not start. Choose again, or start on this computer.",
+  },
+} as const;
+
+// 선택 화면도 main이 들여보내는 코드뿐이다. 배포판 이름과 문구는 textContent로만 들어가고, 고른 뒤에는
+// 목록을 비우고 직전 스냅샷 화면(.entry-stage)을 그대로 되살린다. 다시 부르면 앞선 대기는 null로 끝난다.
+const STARTUP_CHOICE_RENDERER = String.raw`new Promise((resolve) => {
+  const data = __STARTUP_CHOICE__;
+  const root = document.documentElement;
+  const byId = (id) => document.getElementById(id);
+  const panel = byId("startup-choice");
+  const title = byId("startup-choice-title");
+  const reason = byId("startup-choice-reason");
+  const list = byId("startup-choice-list");
+  const note = byId("startup-choice-note");
+  if (!panel || !title || !reason || !list || !note) return resolve(null);
+  const pending = window.__fleetStartupChoiceSettle;
+  if (typeof pending === "function") pending(null);
+  let settled = false;
+  const settle = (value) => {
+    if (settled) return;
+    settled = true;
+    if (window.__fleetStartupChoiceSettle === settle) window.__fleetStartupChoiceSettle = undefined;
+    list.removeEventListener("keydown", onKey);
+    list.replaceChildren();
+    panel.hidden = true;
+    root.classList.remove("is-choosing");
+    resolve(value);
+  };
+  window.__fleetStartupChoiceSettle = settle;
+  const buttons = () => Array.from(list.querySelectorAll("button"));
+  const onKey = (event) => {
+    const all = buttons();
+    const at = all.indexOf(document.activeElement);
+    const next = event.key === "ArrowDown" ? at + 1 : event.key === "ArrowUp" ? at - 1
+      : event.key === "Home" ? 0 : event.key === "End" ? all.length - 1 : null;
+    if (next === null || all.length === 0) return;
+    event.preventDefault();
+    all[(next + all.length) % all.length].focus();
+  };
+  const option = (value, name, tag, hint) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "startup-choice-option";
+    button.dataset.choice = String(value);
+    const head = document.createElement("span");
+    head.className = "startup-choice-name";
+    const label = document.createElement("span");
+    label.className = "startup-choice-label";
+    label.textContent = name;
+    head.append(label);
+    if (tag) {
+      const chip = document.createElement("span");
+      chip.className = "startup-choice-tag";
+      chip.textContent = tag;
+      head.append(chip);
+    }
+    const sub = document.createElement("span");
+    sub.className = "startup-choice-hint";
+    sub.textContent = hint;
+    button.append(head, sub);
+    button.addEventListener("click", () => {
+      for (const other of buttons()) other.disabled = true;
+      settle(value);
+    }, { once: true });
+    return button;
+  };
+  root.setAttribute("lang", data.lang);
+  title.textContent = data.title;
+  reason.textContent = data.reason;
+  reason.hidden = !data.reason;
+  note.textContent = data.note;
+  list.setAttribute("aria-label", data.listLabel);
+  list.replaceChildren(option(-1, data.local, "", data.localHint), ...data.distros.map((distro) => option(distro.index, distro.name, data.wsl, data.wslHint)));
+  list.addEventListener("keydown", onKey);
+  root.classList.add("is-choosing");
+  panel.hidden = false;
+  const first = list.querySelector("button");
+  if (first) first.focus();
+})`;
+
+/**
+ * Windows 시작 선택 화면을 진입 화면 안에 띄우고 사람의 선택 하나를 기다린다.
+ * `waitForEntryAction`처럼 프리로드·IPC·CSP 완화 없이 main 주도 `executeJavaScript`만 쓴다.
+ * 반환: 이 컴퓨터 `-1`, 등록 배포판은 `options.distros`의 0부터 인덱스, 창이 닫히거나 렌더러가
+ * 내려가거나 다시 불려 앞선 대기가 끊기면 `null`. 고른 뒤에는 직전 스냅샷 화면으로 돌아간다.
+ */
+export async function chooseStartupConsole(
+  contents: EntryPageWebContents | WebContents,
+  options: StartupConsoleChoiceOptions,
+): Promise<number | null> {
+  const copy = STARTUP_CHOICE_COPY[options.lang === "ko" ? "ko" : "en"];
+  const distros = options.distros
+    .map((name, index) => ({ name: typeof name === "string" ? name.trim() : "", index }))
+    .filter((distro) => distro.name.length > 0);
+  const data = {
+    lang: options.lang === "ko" ? "ko" : "en",
+    title: copy.title,
+    reason: options.reason === "missing" ? copy.missing : options.reason === "failed" ? copy.failed : "",
+    note: copy.note,
+    listLabel: copy.listLabel,
+    local: copy.local,
+    localHint: copy.localHint,
+    wsl: copy.wsl,
+    wslHint: copy.wslHint,
+    distros,
+  };
+  const script = STARTUP_CHOICE_RENDERER.replace("__STARTUP_CHOICE__", serializeSnapshot(data));
+  const gone = watchContentsGone(contents);
+  try {
+    const value = await Promise.race([contents.executeJavaScript(script), gone.promise]);
+    return value === STARTUP_CHOICE_THIS_COMPUTER || distros.some((distro) => distro.index === value) ? value as number : null;
+  } catch {
+    return null;
+  } finally {
+    gone.dispose();
+  }
+}
+
+type GoneEvent = "destroyed" | "render-process-gone";
+
+interface ContentsEvents {
+  once(event: GoneEvent, listener: () => void): unknown;
+  removeListener(event: GoneEvent, listener: () => void): unknown;
+}
+
+// 렌더러가 사라지면 executeJavaScript의 약속이 끝나지 않을 수 있다 — 그때는 null로 끝낸다.
+function watchContentsGone(contents: EntryPageWebContents | WebContents): { promise: Promise<null>; dispose: () => void } {
+  const events = contents as Partial<ContentsEvents>;
+  if (typeof events.once !== "function" || typeof events.removeListener !== "function") return { promise: new Promise<null>(() => {}), dispose: () => {} };
+  let done: () => void = () => {};
+  const promise = new Promise<null>((resolve) => { done = () => resolve(null); });
+  events.once("destroyed", done);
+  events.once("render-process-gone", done);
+  return {
+    promise,
+    dispose: () => {
+      events.removeListener?.("destroyed", done);
+      events.removeListener?.("render-process-gone", done);
+    },
+  };
+}
+
 export function createEntrySnapshotScript(snapshot: EntryPageSnapshot): string {
   return ENTRY_RENDERER.replace("__ENTRY_SNAPSHOT__", serializeSnapshot(normalizeEntrySnapshot(snapshot)));
 }
@@ -274,6 +449,6 @@ export function clampProgress(progress: number): number {
   return Math.max(0, Math.min(100, progress));
 }
 
-function serializeSnapshot(snapshot: EntryPageSnapshot): string {
+function serializeSnapshot(snapshot: unknown): string {
   return JSON.stringify(snapshot).replace(/[<>&\u2028\u2029]/g, (character) => ({ "<": "\\u003c", ">": "\\u003e", "&": "\\u0026", "\u2028": "\\u2028", "\u2029": "\\u2029" })[character] ?? character);
 }

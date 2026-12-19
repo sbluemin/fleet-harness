@@ -54,6 +54,13 @@
       <p class="detail" id="detail"></p>
       <button type="button" class="retry-button" id="retry-button" hidden></button>
     </section>
+    <!-- Windows 시작 선택. main이 chooseStartupConsole로 채우고, 고른 뒤 비우고 숨긴다. -->
+    <section class="startup-choice" id="startup-choice" aria-labelledby="startup-choice-title" aria-describedby="startup-choice-reason startup-choice-note" hidden>
+      <h1 class="startup-choice-title" id="startup-choice-title"></h1>
+      <p class="startup-choice-reason" id="startup-choice-reason" role="alert" hidden></p>
+      <div class="startup-choice-list" id="startup-choice-list" role="group"></div>
+      <p class="startup-choice-note" id="startup-choice-note"></p>
+    </section>
   </main>
   <footer class="entry-footer">
     <span class="versions" id="versions"></span>
