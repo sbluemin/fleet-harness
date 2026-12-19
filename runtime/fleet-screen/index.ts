@@ -104,6 +104,10 @@ export {
 } from "./core/client/src/runtime/server-bucket.js";
 
 export {
+  getServerStorePresenceSurface,
+} from "./core/client/src/runtime/server-presence.js";
+
+export {
   SERVER_BOOT_RETAIN_KEY,
   getServerBootState,
   isServerBootAuthorized,

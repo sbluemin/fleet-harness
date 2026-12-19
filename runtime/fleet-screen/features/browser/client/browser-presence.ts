@@ -3,6 +3,7 @@ import {
   formatPresenceTarget,
 } from "@fleet-console/protocol/foundation/presence/contract";
 
+import { getServerStorePresenceSurface } from "../../../core/client/src/runtime/server-presence.js";
 import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
 
 export type BrowserPresenceActivityMode = "viewing" | "editing" | "dragging" | "driving";
@@ -30,11 +31,6 @@ export interface BrowserPresenceSurfaceLayer {
   }): BrowserPresenceTargetHandle;
 }
 
-export type BrowserPresenceSurfaceResolver = (
-  store: ServerStore,
-  doc: Document,
-) => BrowserPresenceSurfaceLayer | null;
-
 export interface BindBrowserTabPresenceInput {
   readonly layer: BrowserPresenceSurfaceLayer | null | undefined;
   readonly tabId: string | null | undefined;
@@ -56,28 +52,17 @@ export interface BrowserTabPresenceBinding {
 
 const VIEWPORT_ANCHOR = formatPresenceAnchor({ kind: "viewport" }) ?? "viewport";
 
-let sharedSurfaceResolver: BrowserPresenceSurfaceResolver | null = null;
-
 /**
- * Single integration hook for connecting the shared `getServerStorePresenceSurface(store, document)`
- * layer once merged. Browser surfaces never instantiate `createPresenceSurface` directly.
- */
-export function setBrowserPresenceSurfaceResolver(
-  resolver: BrowserPresenceSurfaceResolver | null,
-): void {
-  sharedSurfaceResolver = resolver;
-}
-
-/**
- * Resolve the shared window-level presence surface layer for `store` and `doc`.
- * Returns `null` until the shared surface entry is wired, keeping side-by-side panels isolated.
+ * Resolve the shared window-level presence surface layer for `store` and `doc` through
+ * `getServerStorePresenceSurface(store, doc)`. Browser surfaces never instantiate
+ * `createPresenceSurfaces` directly.
  */
 export function resolveBrowserPresenceLayer(
   store: ServerStore | null | undefined,
   doc: Document | null | undefined,
 ): BrowserPresenceSurfaceLayer | null {
-  if (!store || !doc || !sharedSurfaceResolver) return null;
-  return sharedSurfaceResolver(store, doc);
+  if (!store || !doc) return null;
+  return getServerStorePresenceSurface(store, doc);
 }
 
 /**

@@ -35,6 +35,7 @@ import {
 import {
   mountBrowserChrome as defaultMountBrowserChrome,
   type BrowserChromeHandle,
+  type BrowserPresenceSurfaceLayer,
   type MountBrowserChromeDeps,
   type RemoteFrameSource,
 } from "./chrome/index.js";
@@ -226,6 +227,7 @@ export interface MountDetachedBrowserWindowOptions {
   readonly popupBackend?: PopupLayerBackend;
   readonly childWindowPopupOptions?: ChildWindowPopupBackendOptions;
   readonly remoteFrames?: RemoteFrameSource | null;
+  readonly presenceLayer?: BrowserPresenceSurfaceLayer | null;
   readonly requestAnimationFrame?: typeof globalThis.requestAnimationFrame;
   readonly cancelAnimationFrame?: typeof globalThis.cancelAnimationFrame;
 }
@@ -433,6 +435,7 @@ export function mountDetachedBrowserWindow(
     chromePool: popupsHandle.chromePool,
     onPageAreaElement,
     remoteFrames,
+    presenceLayer: options.presenceLayer ?? null,
   });
 
   return {

@@ -1,31 +1,34 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
+import { getServerStorePresenceSurface } from "../../../core/client/src/runtime/server-presence.js";
 import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import {
   bindBrowserTabPresence,
   resolveBrowserPresenceLayer,
-  setBrowserPresenceSurfaceResolver,
   type BrowserPresenceSurfaceLayer,
 } from "./browser-presence.js";
 
+function createFakeServerStore(): ServerStore {
+  const retained = new Map<string, { value: unknown; dispose?: (value: unknown) => void }>();
+  return {
+    retain<T>(key: string, create: () => T, dispose?: (value: T) => void): T {
+      const existing = retained.get(key);
+      if (existing) return existing.value as T;
+      const value = create();
+      retained.set(key, { value, dispose: dispose as ((value: unknown) => void) | undefined });
+      return value;
+    },
+  } as unknown as ServerStore;
+}
+
 describe("browser-presence shared layer wrapper", () => {
-  afterEach(() => {
-    setBrowserPresenceSurfaceResolver(null);
-  });
+  it("resolves the exact shared ServerStore surface without creating a duplicate layer", () => {
+    expect(resolveBrowserPresenceLayer(null, document)).toBeNull();
 
-  it("resolves through the single shared surface hook without creating a duplicate surface", () => {
-    const fakeStore = {} as ServerStore;
-    expect(resolveBrowserPresenceLayer(fakeStore, document)).toBeNull();
-
-    const fakeLayer: BrowserPresenceSurfaceLayer = {
-      registerTarget: vi.fn(),
-    };
-    const resolver = vi.fn(() => fakeLayer);
-    setBrowserPresenceSurfaceResolver(resolver);
-
-    expect(resolveBrowserPresenceLayer(fakeStore, document)).toBe(fakeLayer);
-    expect(resolver).toHaveBeenCalledWith(fakeStore, document);
+    const store = createFakeServerStore();
+    const shared = getServerStorePresenceSurface(store, document);
+    expect(resolveBrowserPresenceLayer(store, document)).toBe(shared);
   });
 
   it("binds tab target and viewport anchor without activating on bind and isolates late disposal", () => {

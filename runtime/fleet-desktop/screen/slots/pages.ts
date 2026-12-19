@@ -1,7 +1,10 @@
+import { getActiveServer, getServerStorePresenceSurface } from "@fleet-console/screen";
+
 import type { ChromeBridgeClient, ChromeLang, ChromeSnapshot } from "../../bridge/chrome.js";
 import {
   mountBrowserChrome as defaultMountBrowserChrome,
   type BrowserChromeHandle,
+  type BrowserPresenceSurfaceLayer,
   type MountBrowserChromeDeps,
   type RemoteFrameSource,
 } from "../chrome/index.js";
@@ -30,6 +33,8 @@ export interface PageSlotOptions {
   readonly mountBrowserChrome?: MountBrowserChromeFn;
   /** Optional remote frame source factory per surface (for remote view-only / control modes). */
   readonly getRemoteFrames?: (surface: PageSurface) => RemoteFrameSource | null;
+  /** Optional shared window-level presence surface resolver (defaults to `getServerStorePresenceSurface`). */
+  readonly getPresenceLayer?: (surface: PageSurface, doc: Document) => BrowserPresenceSurfaceLayer | null;
   readonly requestAnimationFrame?: typeof globalThis.requestAnimationFrame;
   readonly cancelAnimationFrame?: typeof globalThis.cancelAnimationFrame;
 }
@@ -367,6 +372,13 @@ export function createPageSlot(
         ? snapshotSlot.subscribe(() => syncOwnedRemoteTab(snapshotSlot.get()))
         : null;
       const remoteFrames = options.getRemoteFrames ? options.getRemoteFrames(surface) : ownedRemoteFrames;
+      const presenceLayer = options.getPresenceLayer
+        ? options.getPresenceLayer(surface, doc)
+        : (() => {
+            const store = getActiveServer();
+            if (!store || store.id !== surface.connectionId) return null;
+            return getServerStorePresenceSurface(store, doc);
+          })();
 
       const mounted = mountChrome(host, {
         getSnapshot: () => snapshotSlot.get(),
@@ -377,6 +389,7 @@ export function createPageSlot(
         onPageAreaElement,
         waitForDockPaint: true,
         remoteFrames,
+        presenceLayer,
       });
 
       // Attach the surface, but leave the native view parked until chrome reports its page area.
