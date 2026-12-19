@@ -1,4 +1,4 @@
-import { Fragment, useMemo, type ReactNode } from "react";
+import { Fragment, useCallback, useMemo, type ReactNode } from "react";
 
 import { groupObjectiveCardRows } from "./commander-sort.js";
 
@@ -13,6 +13,10 @@ import { commodoreSectionLabel, useCommodoreList } from "../../../commodore/clie
 import { useCommodoreMongleState } from "../../../commodore/client/commodore-header.js";
 import { isActiveSidebarRow, useCommanderRows } from "./commander-rows.js";
 import "./commander-list.css";
+
+function showRowMenu(item: SideBarRowItem, anchor: DOMRect, returnFocus: HTMLElement | null, focusFirst?: boolean) {
+  openCommanderRowMenu({ item, anchor, returnFocus, focusFirst });
+}
 
 /** 고스트 목록의 두 줄 행·고정 정렬. 작업 탭 목표 섹션도 이 목록을 빌려 쓴다(조립이 렌더러를 넘긴다). */
 export function CommodoreCommanderList({ commodoreId, selectedId = null, onSelect, onRowMenu, card = false, flat = false, showBar = true, activeOnly = false, compactObjective = false, completedSection, heading }: {
@@ -42,14 +46,19 @@ export function CommodoreCommanderList({ commodoreId, selectedId = null, onSelec
     : completedSection ?? (card && compactObjective ? "rule" : "none");
   const groups = useMemo(() => (dividerMode !== "none" ? groupObjectiveCardRows(sorted) : null), [dividerMode, sorted]);
   const rows = groups?.open ?? (activeOnly ? sorted.filter((item) => isActiveSidebarRow(item.row)) : sorted);
+  const focus = useCallback((id: string, _opener: HTMLElement | undefined, item: SideBarRowItem) => {
+    if (onSelect) onSelect(item);
+    else openCommanderConversation(commodoreId, id);
+  }, [commodoreId, onSelect]);
+  if (activeOnly && rows.length === 0) return null;
   const renderItems = (items: readonly SideBarRowItem[]) => items.map((item) => {
     const objectiveId = commanderObjectiveId(item.layout.cluster);
     const selected = objectiveId !== null && selectedId === objectiveId;
     return <Fragment key={item.layout.cluster.id}>
       <SideBarClusterRow item={item} selected={selected}
         compactObjective={compactObjective && objectiveId !== null}
-        onFocus={(id) => { if (onSelect) onSelect(item); else openCommanderConversation(commodoreId, id); }}
-        onContextMenu={onRowMenu ?? ((row, anchor, returnFocus, focusFirst) => openCommanderRowMenu({ item: row, anchor, returnFocus, focusFirst }))} />
+        onFocus={focus}
+        onContextMenu={onRowMenu ?? showRowMenu} />
     </Fragment>;
   });
 

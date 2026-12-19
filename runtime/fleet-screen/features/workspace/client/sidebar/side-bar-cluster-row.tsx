@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import { memo, useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import { resolveLocalizedText } from "@fleet-console/i18n/translate";
@@ -11,12 +11,11 @@ import { getIdleArrivalIds } from "../../../execution/client/objective-marks.js"
 import { conversationActivityPhrase, useObjectiveMongleActivities } from "../../../execution/client/avatar-activity.js";
 import type { ObjectiveRuntimeState } from "../../../execution/shared/client-contract.js";
 import type { ObjectiveNotification, ObjectiveRecord } from "../../../../core/client/src/integration/types.js";
-import { sortObjectiveRecordsByOrder } from "../../../../core/client/src/integration/store.js";
+import { getState, sortObjectiveRecordsByOrder, subscribe } from "../../../../core/client/src/integration/store.js";
 import { useInlineRename } from "../../../../core/client/src/integration/use-inline-rename.js";
 import { subscribeSideBarObjectiveAction } from "./interaction.js";
 import { pointOnText } from "./objective-records-side-bar-hit-test.js";
 import { useLongPress } from "../long-press.js";
-import { useConsoleState } from "../../../../core/client/src/hooks/use-store.js";
 import { commanderObjectiveId, type ClusterIndex, type ClusterLayout } from "../objective-clusters.js";
 import { KeyedAvatar, ObjectiveAvatar, clusterWorkingMembers, mongleStateOfMark } from "../avatars.js";
 import { commodoreAvatarKey, objectiveRecordAvatarKey, type MongleActivity, type MongleRole, type MongleState } from "@fleet-console/protocol/features/workspace/shared/avatars";
@@ -169,7 +168,7 @@ interface SideBarClusterRowProps {
   readonly presentation?: ClusterRowPresentation;
   readonly item: SideBarRowItem;
   /** 뿌리가 선 줄을 누르면 그 지휘관으로 간다 — 사령관의 지휘관 목록은 그룹 대화로 전환한다. */
-  readonly onFocus: (objectiveId: string, opener?: HTMLElement) => void;
+  readonly onFocus: (objectiveId: string, opener: HTMLElement | undefined, item: SideBarRowItem) => void;
   /** 미전환 문서의 지연된 화면 열기를 편집 시작 순간 거둔다. */
   readonly onRenameBegin?: () => void;
   readonly selected: boolean;
@@ -270,7 +269,7 @@ export function clusterRowSummary(item: SideBarRowItem, locale: ConsoleLocale, t
   return { state, label, personNote, conversationLine };
 }
 
-export function SideBarClusterRow({ item, onFocus, onRenameBegin, selected, onContextMenu, presentation, compactObjective = false, trailing }: SideBarClusterRowProps) {
+export const SideBarClusterRow = memo(function SideBarClusterRow({ item, onFocus, onRenameBegin, selected, onContextMenu, presentation, compactObjective = false, trailing }: SideBarClusterRowProps) {
   const t = useT();
   const locale = useConsoleLocale();
   const { layout, row, anchor } = item;
@@ -365,7 +364,7 @@ export function SideBarClusterRow({ item, onFocus, onRenameBegin, selected, onCo
     if (objectiveId === null) { layout.cluster.open?.(); return; }
     const fromPointer = (event?.detail ?? 0) > 0;
     returnFocus()?.focus({ preventScroll: true, ...(fromPointer ? { focusVisible: false } : {}) });
-    onFocus(objectiveId, rowRef.current ?? undefined);
+    onFocus(objectiveId, rowRef.current ?? undefined, item);
   };
   // 제목 글자 위 더블클릭은 이름 변경이다 — 제목 칸은 줄 폭으로 늘어나 있으므로 글자 자리로 판정한다. 이름 변경이면 dblclick 이
   // 버튼까지 번지지 않게 여기서 멈춘다. 터치의 더블 탭은 이름 변경으로 읽지 않는다.
@@ -489,7 +488,7 @@ export function SideBarClusterRow({ item, onFocus, onRenameBegin, selected, onCo
       </span>
     </li>
   );
-}
+});
 
 /** 줄이 대신하는 Objective — 뿌리(지휘관)와 구성원. 자리표시 구성원은 아직 세션이 없다. */
 export function rowUseIds(item: SideBarRowItem): readonly string[] {
@@ -690,9 +689,29 @@ function ClusterRowAvatarSidebar({ item, rowState, label, decorative = false, si
   // 미니는 그 줄 지휘관의 실제 구성원만 — `fold` 에는 뿌리(지휘관) 자신이 함께 들 수 있고 구성원은 사이드바 목록에 없을 수 있으므로,
   // 묶음의 구성원 목록에서 뿌리를 빼고 상태는 사이드바 표식(있으면)과 런타임 활동에서 읽는다. 구성원이 없는 줄(단독 Objective)은
   // 미니 없이 제 크기로 선다.
-  const { objectiveRecords, nestedObjectiveRecords, objectiveRecordRuntime } = useConsoleState();
-  const foldMarks = new Map(item.fold.map((entry) => [entry.objectiveRecord.id, entry.mark ?? entry.status ?? "idle"] as const));
-  const working = clusterWorkingMembers(layout.cluster, anchor?.objectiveRecord?.id ?? layout.cluster.root, { objectiveRecords, nestedObjectiveRecords, objectiveRecordRuntime }, foldMarks);
+  const readWorking = useMemo(() => {
+    const foldMarks = new Map(item.fold.map((entry) => [entry.objectiveRecord.id, entry.mark ?? entry.status ?? "idle"] as const));
+    const rootId = anchor?.objectiveRecord?.id ?? layout.cluster.root;
+    const runtimeIds = layout.cluster.members
+      .filter((member) => !member.pending && member.objectiveId !== rootId && !foldMarks.has(member.objectiveId))
+      .map((member) => member.objectiveId);
+    let last: ReturnType<typeof getState> | undefined;
+    let previous: ReturnType<typeof clusterWorkingMembers> = [];
+    return () => {
+      const state = getState();
+      const before = last;
+      last = state;
+      // 접힌 표식은 행에서 온다. 런타임은 표식 없는 실제 구성원만 읽는다.
+      if (before && before.objectiveRecords === state.objectiveRecords && before.nestedObjectiveRecords === state.nestedObjectiveRecords
+        && (before.objectiveRecordRuntime === state.objectiveRecordRuntime
+          || runtimeIds.every((id) => before.objectiveRecordRuntime[id] === state.objectiveRecordRuntime[id]))) return previous;
+      const next = clusterWorkingMembers(layout.cluster, rootId, state, foldMarks);
+      if (previous.length !== next.length || next.some((entry, i) =>
+        entry.objectiveRecord !== previous[i]!.objectiveRecord || entry.mark !== previous[i]!.mark)) previous = next;
+      return previous;
+    };
+  }, [item, anchor, layout]);
+  const working = useSyncExternalStore(subscribe, readWorking, readWorking);
   // 같은 얼굴·구성원을 행 크기에 맞춰 그린다.
   const size = working.length > 0 ? Math.round(full * 26 / 30) : full;
   // 사령관이 직접 묻는 줄은 그 Theater 사령관의 얼굴로 선다 — 지휘관 묶음이 아니다.

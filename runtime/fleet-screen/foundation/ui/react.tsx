@@ -567,9 +567,8 @@ export function SegmentedThumb({
  * 여러 줄 입력으로 크롬이 자라면 따라 적는다. `measure`가 없으면 `source`의 테두리 상자 높이다. 상자가 없는 원천(`display: contents`·
  * `display: none`)은 0이다. 원천이나 대상이 나중에 마운트·교체되면(조건부 머리) 다음 커밋에서 다시 붙고, 사라지면 속성을 지운다.
  *
- * 이 훅을 쓰는 컴포넌트의 커밋마다 그 레이아웃 단계에서 다시 재서 적는다 — 붙는 순간(첫 그림)과 그 커밋이 바꾼 크롬(막대 숨김·조건부 머리·
- * 탭 전환)은 같은 그림에서 여백이 맞는다. 크롬이 다른 컴포넌트의 상태로 바뀌면 그 상태를 이 컴포넌트도 구독해 같은 커밋에 서게 한다.
- * React 밖의 크기 변화(글자 배율·입력창 성장·창 크기)는 관찰자 알림을 받은 다음 프레임에 적는다 — 알림 안에서 적으면 바뀐 여백이 같은
+ * 첫 연결은 레이아웃 단계에서 잰다. 위치까지 읽는 맞춤 측정은 입력·창 크기·크롬의 DOM 변경도 그리기 전에 반영한다.
+ * 그 밖의 크기 변화는 관찰자 알림을 받은 다음 프레임에 적는다 — 알림 안에서 적으면 바뀐 여백이 같은
  * 프레임에 원천과 같은 깊이의 관찰 대상(예: 목차가 보는 문서 스크롤 영역)의 크기를 바꿔, 브라우저가 그 알림을 넘기지 못하고
  * `ResizeObserver loop completed with undelivered notifications` 오류를 낸다. 값이 그대로면 적지 않는다.
  */
@@ -581,7 +580,7 @@ export function useChromeHeightProperty(
 ): void {
   const measureRef = React.useRef(measure);
   measureRef.current = measure;
-  const bound = React.useRef<{ readonly node: HTMLElement; readonly host: HTMLElement; readonly property: `--${string}`; readonly sync: () => void; readonly release: () => void } | null>(null);
+  const bound = React.useRef<{ readonly node: HTMLElement; readonly host: HTMLElement; readonly property: `--${string}`; readonly custom: boolean; readonly onCommit: () => void; readonly release: () => void } | null>(null);
   const release = React.useCallback(() => {
     bound.current?.release();
     bound.current = null;
@@ -592,8 +591,9 @@ export function useChromeHeightProperty(
     const node = source.current;
     const host = target.current;
     const current = bound.current;
-    if (current && current.node === node && current.host === host && current.property === property) {
-      if (typeof ResizeObserver === "undefined" || measureRef.current) current.sync();
+    const custom = !!measureRef.current;
+    if (current && current.node === node && current.host === host && current.property === property && current.custom === custom) {
+      current.onCommit();
       return;
     }
     release();
@@ -623,16 +623,44 @@ export function useChromeHeightProperty(
       }
       if (frame === null) frame = requestAnimationFrame(write);
     });
-    observer?.observe(node);
+    const sync = () => {
+      if (frame !== null) cancelAnimationFrame(frame);
+      write();
+      // 대상에 방금 쓴 사용자 속성이 다시 측정을 부르지 않게 한다.
+      mutations?.takeRecords();
+    };
+    const mutations = custom && observer && typeof MutationObserver !== "undefined" ? new MutationObserver(sync) : null;
+    const view = getOwnerWindow(node);
+    if (custom) {
+      observer?.observe(node, { box: "border-box" });
+      observer?.observe(host, { box: "border-box" });
+      // 독 안의 여러 줄 입력·조건부 크롬과, 독을 감싼 면의 숨김·배치 전환을 듣는다.
+      // 형제인 대화 로그의 본문 변경까지 구독하지 않는다.
+      mutations?.observe(node, { subtree: true, childList: true, characterData: true, attributes: true });
+      for (let parent = node.parentElement; parent; parent = parent.parentElement) {
+        mutations?.observe(parent, { attributes: true, childList: true });
+        if (parent === host) break;
+      }
+      node.addEventListener("input", sync);
+      view?.addEventListener("resize", sync);
+    } else {
+      observer?.observe(node);
+    }
     bound.current = {
       node,
       host,
       property,
-      sync: () => {
-        if (frame !== null) cancelAnimationFrame(frame);
-        write();
+      custom,
+      onCommit: () => {
+        // 같은 커밋의 변경은 레이아웃 단계에서 먼저 소진한다. 자식만 바뀌면 관찰자가 대신 처리한다.
+        if (!observer || (custom && (!mutations || mutations.takeRecords().length))) sync();
       },
       release: () => {
+        mutations?.disconnect();
+        if (custom) {
+          node.removeEventListener("input", sync);
+          view?.removeEventListener("resize", sync);
+        }
         observer?.disconnect();
         if (frame !== null) cancelAnimationFrame(frame);
         host.style.removeProperty(property);
