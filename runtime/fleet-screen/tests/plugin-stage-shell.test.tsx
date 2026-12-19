@@ -400,6 +400,22 @@ describe("plugin stage shell integration", () => {
     expect(getContextRailState(store).flyout).toBeNull();
     expect(railOverlay.classList.contains("has-floating")).toBe(false);
 
+    // Without a native PageSlot (web), clicking the right-rail browser chip opens the Desktop entry guide
+    // with the official release download link instead of staying disabled, and Escape restores chip focus.
+    const browserChip = mountNode!.querySelector<HTMLButtonElement>('[data-edge-chip="browser"]')!;
+    expect(browserChip.getAttribute("aria-disabled")).toBeNull();
+    expect(browserChip.getAttribute("aria-expanded")).toBe("false");
+    act(() => { browserChip.click(); });
+    expect(browserChip.getAttribute("aria-expanded")).toBe("true");
+    const entryPanel = mountNode!.querySelector<HTMLElement>('[data-browser-desktop-entry="true"]');
+    expect(entryPanel).not.toBeNull();
+    const downloadLink = entryPanel!.querySelector<HTMLAnchorElement>('[data-browser-desktop-download="true"]');
+    expect(downloadLink?.getAttribute("href")).toBe("https://github.com/sbluemin/fleet-harness/releases/latest");
+    act(() => { browserChip.focus(); document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+    expect(document.activeElement).toBe(browserChip);
+    expect(mountNode!.querySelector('[data-browser-desktop-entry="true"]')).toBeNull();
+    expect(browserChip.getAttribute("aria-expanded")).toBe("false");
+
     // 2) Enter Plugins, then leave to a non-sidebar body (Command Board & Plain Surface) -> ContextRail does NOT appear.
     act(() => { navBtn.click(); });
     act(() => { openCommandBoard(undefined, store); });

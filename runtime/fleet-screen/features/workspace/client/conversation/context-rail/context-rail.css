@@ -535,7 +535,8 @@ svg.context-rail-chev { display: block; width: 10px; height: 10px; }
   box-shadow: 0 0 0 1.5px var(--rail-active-bg-solid);
 }
 @media (forced-colors: active) {
-  .context-rail-chip:focus-visible {
+  .context-rail-chip:focus-visible,
+  .context-rail-browser-entry-link:focus-visible {
     outline: 2px solid CanvasText;
     box-shadow: none;
   }
@@ -850,6 +851,134 @@ html[data-window-drag="true"] .context-rail-fly {
   border-top: 1px solid var(--popover-divider);
 }
 
+/* 웹 콘솔 브라우저 칩 → Fleet Desktop 진입 경로 안내 패널 — 심리스 미니멀리즘으로 중첩 카드 없이 여백·타이포·단일 구분선만 쓴다. */
+.context-rail-browser-entry-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+.context-rail-browser-entry-lead {
+  margin: 0;
+  font-size: var(--t-xs);
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+.context-rail-browser-entry-status {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  line-height: 1.45;
+  color: var(--text-primary);
+}
+.context-rail-browser-entry-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--aurora);
+}
+.context-rail-browser-entry-status.is-disconnected .context-rail-browser-entry-dot {
+  background: var(--warn);
+}
+.context-rail-browser-entry-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.context-rail-browser-entry-group.is-divided {
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--popover-divider);
+}
+.context-rail-browser-entry-eyebrow {
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-medium);
+  letter-spacing: 0.02em;
+  color: var(--text-tertiary);
+}
+.context-rail-browser-entry-step {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+.context-rail-browser-entry-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  margin-top: 1px;
+  color: var(--text-secondary);
+}
+.context-rail-browser-entry-icon.is-action {
+  color: var(--brass-ink);
+}
+.context-rail-browser-entry-icon svg {
+  display: block;
+  width: 16px;
+  height: 16px;
+}
+.context-rail-browser-entry-copy {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.context-rail-browser-entry-copy strong {
+  font-size: var(--t-sm);
+  font-weight: var(--weight-medium);
+  line-height: 1.35;
+  color: var(--text-primary);
+}
+.context-rail-browser-entry-copy p,
+.context-rail-browser-entry-copy span {
+  margin: 0;
+  font-size: var(--t-xs);
+  line-height: 1.48;
+  color: var(--text-secondary);
+}
+.context-rail-browser-entry-link {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 calc(var(--space-2) * -1);
+  padding: 8px var(--space-2);
+  border-radius: var(--radius-md);
+  color: var(--text-primary);
+  text-decoration: none;
+  cursor: pointer;
+  transition: background var(--duration-fast) var(--ease-glide);
+}
+.context-rail-browser-entry-link:hover {
+  background: var(--wash-hover);
+}
+.context-rail-browser-entry-link:focus-visible {
+  box-shadow: var(--focus-face);
+  outline: none;
+}
+.context-rail-browser-entry-ext {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  color: var(--text-tertiary);
+  transition: color var(--duration-fast) var(--ease-glide), transform var(--duration-fast) var(--ease-glide);
+}
+.context-rail-browser-entry-ext svg {
+  display: block;
+  width: 14px;
+  height: 14px;
+}
+.context-rail-browser-entry-link:hover .context-rail-browser-entry-ext,
+.context-rail-browser-entry-link:focus-visible .context-rail-browser-entry-ext {
+  color: var(--brass-ink);
+  transform: translate(1px, -1px);
+}
+
 /* 다인 통합 컨텍스트 플라이아웃 — 참여자 전원 요약 목록과 펼침 상세(ContextBody + 개별 조작). */
 .context-rail-unified-list {
   display: flex;
@@ -1031,7 +1160,9 @@ html[data-window-drag="true"] .context-rail-fly {
   .context-rail-chip,
   .context-rail-ring-fill,
   .context-rail-ring-face,
-  .context-rail-bubble { transition: none; }
+  .context-rail-bubble,
+  .context-rail-browser-entry-link,
+  .context-rail-browser-entry-ext { transition: none; }
 }
 
 /* 레일이 없는 화면(Inbox 시트)의 칩 — 입력창 위 오른쪽 끝에 서고, 카드는 위로 뜬다. */
