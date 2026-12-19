@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type AnimationEvent as ReactAnimationEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type AnimationEvent as ReactAnimationEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode, type RefCallback } from "react";
 import { ChevronGlyph } from "@fleet-console/ui/react";
 import { BriefMarkdown } from "@fleet-console/markdown/brief";
 import "@fleet-console/markdown/styles.css";
@@ -32,6 +32,7 @@ import { ConversationCommodoreContext } from "../../../execution/client/agent/ch
 import { openObjectiveDetail, type OpenObjectiveDetailRequest } from "../../../objectives/client/unified-detail-nav.js";
 import type { CommodoreReferenceValue } from "../../../commodore/client/commodore-reference-input.js";
 import { CommandBoardConversationDrawer } from "./command-board-conversation-drawer.js";
+import { createFlowPresence } from "./flow-presence.js";
 import {
   criterionFoldKey,
   foldEntryKey,
@@ -311,6 +312,7 @@ export function useCardSheetPresentation(
 export interface CommandBoardCardSheetProps {
   readonly objectiveId: string;
   readonly item?: CommandBoardCardItem;
+  readonly closing?: boolean;
   readonly language: "en" | "ko";
   readonly autoFocusClose?: boolean;
   readonly conversationRequest?: ConversationOpenRequest;
@@ -488,15 +490,15 @@ function SectionChevron() {
  * 접히는 구역 프레임: 제목 줄 전체가 누름 영역이고 끝에 작은 꺾쇠가 있다.
  * 비어 있으면 제목 옆에 "없음"만 두고 누를 수 없다. `always`는 접혀도 늘 보이는 처리 상자(제안·보류)다.
  */
-function FoldSection({ section, glyph, title, meta, tools, empty, noneLabel, open, onToggle, always, bodyClassName, children }: {
-  section: string; glyph: ReactNode; title: ReactNode; meta?: ReactNode; tools?: ReactNode;
+function FoldSection({ ref, section, glyph, title, meta, tools, empty, noneLabel, open, onToggle, always, bodyClassName, children }: {
+  ref?: RefCallback<HTMLElement>; section: string; glyph: ReactNode; title: ReactNode; meta?: ReactNode; tools?: ReactNode;
   empty: boolean; noneLabel: string; open: boolean; onToggle: () => void;
   always?: ReactNode; bodyClassName?: string; children?: ReactNode;
 }) {
   const bodyId = useId();
   if (empty) {
     return (
-      <section className="command-board-sheet-sec is-empty" data-sheet-section={section}>
+      <section ref={ref} className="command-board-sheet-sec is-empty" data-sheet-section={section}>
         <div className="command-board-sheet-sec-head is-static">
           <div className="command-board-sheet-sec-heading">
             <span className="command-board-sheet-sec-icon">{glyph}</span>
@@ -509,7 +511,7 @@ function FoldSection({ section, glyph, title, meta, tools, empty, noneLabel, ope
     );
   }
   return (
-    <section className="command-board-sheet-sec" data-sheet-section={section} data-fold={open ? "open" : "closed"}>
+    <section ref={open ? ref : undefined} className="command-board-sheet-sec" data-sheet-section={section} data-fold={open ? "open" : "closed"}>
       <div className="command-board-sheet-sec-head is-toggle">
         <h4 className="command-board-sheet-sec-title">
           <button type="button" className="command-board-sheet-sec-toggle" aria-expanded={open} aria-controls={bodyId} onClick={onToggle}>
@@ -533,7 +535,7 @@ function FoldSection({ section, glyph, title, meta, tools, empty, noneLabel, ope
 }
 
 function ObjectiveDetailBody({
-  objective, item, language, autoFocusClose = false, conversationRequest, decisionTarget, focusMissionId,
+  objective, item, closing, language, autoFocusClose = false, conversationRequest, decisionTarget, focusMissionId,
   section, focusNonce, timeline, hideBack = false, hideWorldShortcut = false, resolveTimeline = false, headerAction, onClose, onOpenObjective, onOpenCommodore, onSelectObjective, onDispatch,
 }: CommandBoardCardSheetProps & { objective: Objective }) {
   const t = useT();
@@ -584,6 +586,13 @@ function ObjectiveDetailBody({
   const sheetRootRef = useRef<HTMLDivElement | null>(null);
   const mainScrollRef = useRef<HTMLDivElement | null>(null);
   const wideScrollRef = useRef<HTMLDivElement | null>(null);
+  const sheetServer = activeServer ?? getActiveServer();
+  const presenceServer = item && !closing && !hideWorldShortcut ? sheetServer : null;
+  const presence = useMemo(
+    () => createFlowPresence(presenceServer, { kind: "objective", objectiveId: objective.id }),
+    [presenceServer, objective.id],
+  );
+  useLayoutEffect(() => presence?.mount(sheetRootRef.current), [presence]);
   const detailScroll = useCallback(() => {
     const wide = wideScrollRef.current;
     if (wide) {
@@ -664,7 +673,7 @@ function ObjectiveDetailBody({
   const deepLinkKey = `${objective.id}|${focusNonce ?? ""}|${section ?? ""}|${focusMissionId ?? ""}|${decisionTarget ?? ""}`;
   const [forcedFolds, setForcedFolds] = useState(() => ({ key: deepLinkKey, keys: deepLinkFoldKeys(section, focusMissionId, decisionTarget) }));
   // 결정에서 방문한 임무는 대화로 돌아갈 때까지만 펼친다. 직접 접고 펼친 키만 저장한다.
-  const { drawer } = getQuickDraft(cardDraftKey(commodoreId, objective.id), activeServer ?? getActiveServer());
+  const { drawer } = getQuickDraft(cardDraftKey(commodoreId, objective.id), sheetServer);
   const [missionVisit, setMissionVisit] = useState<{
     drawer: typeof drawer; missionId: string; returnToDecision: () => void; keys: ReadonlySet<string>;
   } | null>(null);
@@ -1758,7 +1767,7 @@ function ObjectiveDetailBody({
 
           {/* ① 브리핑 — 약 5.5줄로 줄이고 끝을 흐린다. 다 들어가면 흐림·꺾쇠 없음. 비었으면 제목 옆 "없음". */}
           {briefEmpty ? (
-            <section className="command-board-sheet-sec is-empty" data-sheet-section="brief">
+            <section ref={presence?.anchor} className="command-board-sheet-sec is-empty" data-sheet-section="brief">
               <div className="command-board-sheet-sec-head is-static">
                 <div className="command-board-sheet-sec-heading">
                   <span className="command-board-sheet-sec-icon"><DescriptionGlyph /></span>
@@ -1768,7 +1777,7 @@ function ObjectiveDetailBody({
               </div>
             </section>
           ) : (
-          <section className="command-board-sheet-sec" data-sheet-section="brief"
+          <section ref={!briefMeasure.overflow || briefOpen ? presence?.anchor : undefined} className="command-board-sheet-sec" data-sheet-section="brief"
             data-fold={briefMeasure.overflow ? (briefOpen ? "open" : "closed") : undefined}>
             {briefMeasure.overflow ? (
               <div className="command-board-sheet-sec-head is-toggle">
@@ -1853,6 +1862,7 @@ function ObjectiveDetailBody({
           {/* 반영된 지난 아쉬움 — 브리핑 아래, 실제 전달분이 있을 때만 표시(개시 후에도 원문 계속 열람). */}
           {retroRefs.length > 0 ? (
             <FoldSection
+              ref={presence?.anchor}
               section="retroRefs"
               glyph={<RetroGlyph />}
               title={t("commandBoard.sheet.retroRefsTitle")}
@@ -1873,7 +1883,7 @@ function ObjectiveDetailBody({
           ) : null}
 
           {/* ④ 구성원 */}
-          <FoldSection section="members" glyph={<UsersGlyph />} title={ot("objectives.members.title")}
+          <FoldSection ref={presence?.anchor} section="members" glyph={<UsersGlyph />} title={ot("objectives.members.title")}
             meta={<span className="command-board-sheet-sec-meta">{members.length + 1}</span>}
             empty={false} noneLabel={noneLabel} open={sectionOpen("members")} onToggle={() => toggleSection("members")}>
             {objective.commander && <MemberRoster objective={objective} t={ot} touchable={!objective.done && !objective.archived}
@@ -1885,7 +1895,7 @@ function ObjectiveDetailBody({
           </FoldSection>
 
           {/* ② 달성 기준 — 한 줄 행. 보조 내용이 있는 행만 펼친다. 제안·보류 상자는 접혀도 보인다. */}
-          <FoldSection section="criteria" glyph={<ChecklistGlyph />} title={ot("objectives.criteria.title")}
+          <FoldSection ref={presence?.anchor} section="criteria" glyph={<ChecklistGlyph />} title={ot("objectives.criteria.title")}
             meta={criteriaProposals.length === 0 && criteria.length > 0 ? (
               <span className="command-board-sheet-sec-meta">
                 {ot("objectives.criteria.count", { met: metCriteriaCount, total: criteria.length })}
@@ -1969,7 +1979,7 @@ function ObjectiveDetailBody({
           </FoldSection>
 
           {/* ③ 임무 — 한 줄 행. 기본은 진행 중 임무만 펼친다. */}
-          <FoldSection section="missions" glyph={<MissionsGlyph />} title={ot("objectives.missions.title")}
+          <FoldSection ref={presence?.anchor} section="missions" glyph={<MissionsGlyph />} title={ot("objectives.missions.title")}
             meta={missions.length > 0 ? (
               <span className="command-board-sheet-sec-meta">
                 {ot("objectives.missions.count", { done: doneMissionsCount, total: missions.length })}
@@ -1991,7 +2001,7 @@ function ObjectiveDetailBody({
           </FoldSection>
 
           {/* ⑥ 증거 · 공유 폴더 — 묶음마다 3개 + 외 N개. 유형 묶음·별도 창·인라인 미리보기는 그대로. */}
-          <FoldSection section="evidence" glyph={<AttachmentGlyph />} title={t("commandBoard.sheet.evidenceShared")}
+          <FoldSection ref={presence?.anchor} section="evidence" glyph={<AttachmentGlyph />} title={t("commandBoard.sheet.evidenceShared")}
             meta={evidenceTotalCount > 0 ? <span className="command-board-sheet-sec-meta">{evidenceTotalCount}</span> : undefined}
             tools={results.length > 0 ? (
               <button
@@ -2055,7 +2065,7 @@ function ObjectiveDetailBody({
           </FoldSection>
 
           {/* ⑦ 후속 · 회고 — 사람 차례 후속 상자는 접혀도 보인다. */}
-          <FoldSection section="followup" glyph={<RetroGlyph />} title={t("commandBoard.sheet.followupRetro")}
+          <FoldSection ref={presence?.anchor} section="followup" glyph={<RetroGlyph />} title={t("commandBoard.sheet.followupRetro")}
             tools={followupHold ? (
               <span className="command-board-sheet-badge is-warn">{t("commandBoard.sheet.personTurn")}</span>
             ) : undefined}

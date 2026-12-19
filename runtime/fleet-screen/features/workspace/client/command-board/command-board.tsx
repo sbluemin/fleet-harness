@@ -4,6 +4,7 @@ import { getConsoleAreaRect, getFixedOrigin } from "@fleet-console/ui/console-ar
 import { PopupPortal, usePopupDismiss, usePopupLayerId } from "@fleet-console/ui/popup-layer";
 import { ChevronGlyph } from "@fleet-console/ui/react";
 
+import { createFlowPresence } from "./flow-presence.js";
 import { useConsoleLocale, useT } from "../../../../core/client/src/i18n/index.js";
 import { getSettingsModalSnapshot, openConsoleArchive } from "../../../settings/client/settings-door.js";
 import { useObjectiveArchive } from "../../../../core/client/src/integration/objective-archive.js";
@@ -905,6 +906,14 @@ export function CommandBoardStage() {
   }, [modal, pendingMove, personHoldMove, quickAddOpen, searchOpen, searchQuery, selectedCard]);
 
   const inTriage = store.viewMode === "triage";
+  // Grouped lanes still share the board unless filtered to one owner.
+  const presenceOwner = store.selectedCommodores.size === 1 ? [...store.selectedCommodores][0] : undefined;
+  const presence = useMemo(
+    () => createFlowPresence(activeServer, inTriage
+      ? { kind: "review-queue", scopeId: presenceOwner ?? "all" }
+      : { kind: "board", boardId: presenceOwner ?? "unified" }),
+    [activeServer, inTriage, presenceOwner],
+  );
   const listedCount = inTriage ? board.items.length : board.items.filter((item) => !item.objective.archived).length;
   const filterItems = useCallback((ignoreCommodoreFilter: boolean): readonly CommandBoardCardItem[] => {
     const q = searchQuery.trim().toLowerCase();
@@ -1272,6 +1281,7 @@ export function CommandBoardStage() {
   const renderCard = (
     item: CommandBoardCardItem,
     options?: {
+      readonly folded?: boolean;
       readonly hideCommodore?: boolean;
       readonly draggable?: boolean;
       readonly showColumnBadge?: boolean;
@@ -1287,6 +1297,7 @@ export function CommandBoardStage() {
     const draggable = options?.draggable === true && !sending;
     return (
       <CommandBoardCard
+        cardRef={options?.folded ? undefined : presence?.anchor}
         key={item.id}
         item={item}
         commodore={commodore}
@@ -1348,7 +1359,8 @@ export function CommandBoardStage() {
   };
 
   const renderColumnCards = (items: readonly CommandBoardCardItem[], commodoreId?: string) => {
-    const card = (item: CommandBoardCardItem) => renderCard(item, { hideCommodore: !!commodoreId, draggable: true });
+    const options = { hideCommodore: !!commodoreId, draggable: true };
+    const card = (item: CommandBoardCardItem) => renderCard(item, options);
     if (isFiltered || items[0]?.column !== "done" || items.length <= DONE_PREVIEW_COUNT) return items.map(card);
 
     const key = commodoreId ?? "unified";
@@ -1368,7 +1380,7 @@ export function CommandBoardStage() {
               setCommandBoardDoneExpanded(key, !expanded, activeServer);
             }}
           >
-            {remaining.map(card)}
+            {remaining.map((item) => renderCard(item, { ...options, folded: !expanded }))}
           </ObjectiveStatusSection>
         </div>
       </>
@@ -1455,7 +1467,7 @@ export function CommandBoardStage() {
 
   return (
     <div className="command-board-workspace">
-    <div className="command-board" data-command-board-view={store.viewMode} aria-label={t("commandBoard.aria")}>
+    <div ref={presence?.mount} className="command-board" data-command-board-view={store.viewMode} aria-label={t("commandBoard.aria")}>
       {/* 단일 52px 상단 헤더 — 좌측 제목·카운트, 중앙 Desktop 창 드래그 안전 여백, 우측 검색·필터 팝오버·새 목표 */}
       <header className={`command-board-shell-bar${searchOpen || searchQuery ? " is-search-open" : ""}`}>
         <div className="command-board-header-left">
@@ -2464,6 +2476,7 @@ export function CommandBoardStage() {
           <ColumnSplitDivider label={t("commandBoard.sheet.resize")} split={detailWidth} className="command-board-dock-divider" />
           <div className="command-board-dock-panel">
             <CommandBoardCardSheet
+              closing={desktopSheet.closing}
               key={desktopSheet.presented.card.id}
               item={desktopSheet.presented.card}
               decisionTarget={typeof cardTarget === "string" ? cardTarget : undefined}
@@ -2737,6 +2750,7 @@ function MoveStatusMenu({
 
 /** 제목 우선 트렐로 스타일 목표 카드 — 5행 계층(제목·사람 차례·메타 배지·푸터 사령관/퀵액션·진행 막대). */
 function CommandBoardCard({
+  cardRef,
   item,
   commodore,
   tone,
@@ -2761,6 +2775,7 @@ function CommandBoardCard({
   onDragStart,
   onDragEnd,
 }: {
+  readonly cardRef?: React.RefCallback<HTMLElement>;
   readonly item: CommandBoardCardItem;
   readonly commodore: CommandBoardCommodore;
   readonly tone: string;
@@ -2862,6 +2877,7 @@ function CommandBoardCard({
         item.column === "done" ? "is-done" : "",
       ].filter(Boolean).join(" ")}
       style={toneStyle}
+      ref={cardRef}
       data-command-board-card={item.id}
       draggable={draggable && !quickActive}
       onDragStart={onDragStart}
