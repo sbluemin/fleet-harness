@@ -19,7 +19,7 @@ import type { CommodoreAttachmentReader, CommodoreBoardWakeCode, CommodoreBoardA
 import { CommodoreStoreError, safeErrorCode } from "./errors.js";
 import { classifyFailure, createCommodoreSession, type CommodoreSession, type CommodoreSessionCoordinates, type CommodoreTurnInput, type CommodoreTurnOutcome } from "./session.js";
 import type { CommodoreStore } from "./store.js";
-import { findCoveredTaskforcePersonImages } from "./memory-search.js";
+import { findCoveredTaskforcePersonImages, isPersonSource } from "./memory-search.js";
 import { messagePromptText } from "./prompt.js";
 import { undeliveredMessageSeqs, unheardWakes, type CommodoreUnheardWakes } from "@fleet-console/protocol/features/commodore/shared/contracts/delivery";
 import { COMMODORE_CLI_FAILURE_CODES } from "@fleet-console/protocol/features/commodore/shared/contracts/cli-status";
@@ -467,6 +467,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
     const stopping = () => disposed || runner.stopping || runner.turnStopRequested;
     const boardTurn: CommodoreTurnBindings = {
       readAttachments: turnAttachments(runner, { allowTaskforce: true }),
+      isPersonSource: (anchor) => isPersonSource(runner.commodoreId, anchor, deps),
       readBriefImages,
       stopping,
     };

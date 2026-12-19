@@ -648,12 +648,20 @@ function tfSpeaker(
   };
 }
 
+/** 대화 검색과 같은 참여·삭제 경계를 적용하고 원문은 보드에 넘기지 않는다. */
+export function isPersonSource(callerId: string, anchor: NonNullable<MemorySearchInput["anchor"]>, deps: MemorySearchDeps): boolean {
+  try {
+    const page = anchorRead(callerId, null, { anchor, before: 0, after: 0 }, deps);
+    return page.items.some((item) => item.seq === anchor.seq && item.readable && item.speaker.role === "person" && !!item.text.trim());
+  } catch { return false; }
+}
+
 function anchorRead(
   callerId: string,
   callerAlias: string | null,
   raw: MemorySearchInput,
   deps: MemorySearchDeps,
-): unknown {
+) {
   const anchor = raw.anchor!;
   const beforeN = raw.before ?? MEMORY_SEARCH_DEFAULT_CONTEXT;
   const afterN = raw.after ?? MEMORY_SEARCH_DEFAULT_CONTEXT;

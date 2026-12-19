@@ -10,6 +10,7 @@ export interface CommodoreWakeScope {
 }
 
 export interface CommodoreTurnBindings {
+  readonly isPersonSource?: (anchor: { readonly source: string; readonly seq: number }) => boolean;
   readonly readAttachments: CommodoreAttachmentReader;
   /** 보내는 사령관이 자기 목표에 붙인 이미지 — 이번 턴 첨부와 같은 ID 공간으로 복사한다. 남의 목표는 읽지 않는다. */
   readonly readBriefImages: CommodoreAttachmentReader;
