@@ -378,7 +378,7 @@
   }
 }
 
-/* H1/P2: 우클릭 경량 컨텍스트 메뉴(활동성·이동 범위·상호작용·비켜주기 옵션화) */
+/* H1/P2: 우클릭 경량 컨텍스트 메뉴(활동성·이동 범위·상호작용 옵션화) */
 .companion-overlay-context-menu {
   position: fixed;
   z-index: 20;

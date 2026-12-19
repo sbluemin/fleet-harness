@@ -1589,7 +1589,6 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
         motionMode: "calm",
         roamRange: "edge-band",
         interactionsEnabled: true,
-        cursorYieldEnabled: false,
         bottomSafeMarginEnabled: false,
         remoteIndicatorEnabled: true,
         alwaysShowNametag: false,

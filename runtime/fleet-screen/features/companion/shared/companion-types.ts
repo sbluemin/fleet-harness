@@ -71,7 +71,6 @@ export interface CompanionBehaviorPreferences {
   readonly motionMode: CompanionMotionMode;
   readonly roamRange: CompanionRoamRange;
   readonly interactionsEnabled: boolean;
-  readonly cursorYieldEnabled: boolean;
   readonly bottomSafeMarginEnabled: boolean;
   readonly remoteIndicatorEnabled: boolean;
   readonly alwaysShowNametag: boolean;
@@ -86,7 +85,6 @@ export const DEFAULT_COMPANION_BEHAVIOR_PREFERENCES: CompanionBehaviorPreference
   motionMode: "calm",
   roamRange: "edge-band",
   interactionsEnabled: true,
-  cursorYieldEnabled: false,
   bottomSafeMarginEnabled: false,
   remoteIndicatorEnabled: true,
   alwaysShowNametag: false,
@@ -182,8 +180,7 @@ export type CompanionBehaviorKind =
   | "drag"
   | "step-aside"
   | "interact"
-  | "hover-freeze"
-  | "cursor-yield";
+  | "hover-freeze";
 
 export interface CompanionActorPerfEntry {
   readonly actorKey?: string | undefined;

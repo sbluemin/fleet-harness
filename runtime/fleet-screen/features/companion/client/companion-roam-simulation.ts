@@ -88,7 +88,7 @@ export interface CompanionRoamConfig {
   readonly initialActorPositions?: Readonly<Record<string, CompanionSavedActorPosition>> | undefined;
   /** 홈 연결 ID(기존 bare `commodoreId` 위치 키 읽기 하위호환용). */
   readonly homeConnectionId?: string | null | undefined;
-  /** 초기 행동 환경설정(활동성·이동 범위·상호작용·커서 비켜주기·하단 안전 여백). */
+  /** 초기 행동 환경설정(활동성·이동 범위·상호작용·하단 안전 여백). */
   readonly behaviorPreferences?: CompanionBehaviorPreferences | undefined;
   /** OS reduced-motion(prefers-reduced-motion: reduce) 여부(테스트·런타임 주입용). */
   readonly reducedMotion?: boolean | undefined;
@@ -109,7 +109,6 @@ interface InternalActorState {
   sprinting: boolean;
   snapGliding: boolean;
   stepAsideActive: boolean;
-  cursorYieldActive: boolean;
   stepAsideSkips: number;
   dragging: boolean;
   snappedEdge: CompanionSnapEdge | null;
@@ -133,7 +132,6 @@ interface InternalActorState {
   interactTimerSec: number;
   interactCooldownSec: number;
   interactMode: "talk" | "wave" | "clap" | "cheer";
-  cursorYieldCooldownSec: number;
   stallTimerSec: number;
   stallRefX: number;
   stallRefY: number;
@@ -180,10 +178,6 @@ const PAIR_INTERACT_MAX_SEC = 3.0;
 const PAIR_INTERACT_COOLDOWN_MIN_SEC = 14;
 const PAIR_INTERACT_COOLDOWN_MAX_SEC = 20;
 const HOVER_RESUME_DELAY_SEC = 0.45;
-const CURSOR_YIELD_RING_EXTRA_PX = 46;
-const CURSOR_YIELD_SPEED_THRESHOLD_PX_PER_SEC = 220;
-const CURSOR_YIELD_SPEED_PX_PER_SEC = 112;
-const CURSOR_YIELD_COOLDOWN_SEC = 3.5;
 const WORK_RHYTHM_MIN_SEC = 2.6;
 const WORK_RHYTHM_MAX_SEC = 3.8;
 const WORK_RHYTHM_COOLDOWN_MIN_SEC = 3.4;
@@ -369,7 +363,7 @@ export interface CompanionRoamSimulation {
     connectionId?: string | null,
   ): boolean;
   setActorPinned(actorKey: string, pinned: boolean, connectionId?: string | null): CompanionActorPositionChange | null;
-  updatePointerMotion(pointer: { readonly x: number; readonly y: number } | null, nowMs?: number): boolean;
+  setPointerPosition(pointer: { readonly x: number; readonly y: number } | null): void;
   /** 대기 중인 비선택 사령관들에게 작업 영역 내 새 배회 목적지를 부여한다. */
   startRoamCycle(): boolean;
   /** 보행·질주·두리번거림·더 월드 공용 유한 이모트·결정 대기 펄스를 순환 실행한다. */
@@ -478,7 +472,7 @@ export function createCompanionRoamSimulation(
   let pairInteractionCount = 0;
   let timeSinceLastPairInteractionSec = 0;
   let reducedMotion = config.reducedMotion === true;
-  let trackedPointer: { readonly x: number; readonly y: number; readonly atMs: number } | null = null;
+  let trackedPointer: { readonly x: number; readonly y: number } | null = null;
 
   const sampleRestDelayMs = (): number => {
     if (explicitRestMinMs !== null) {
@@ -527,7 +521,6 @@ export function createCompanionRoamSimulation(
       actor.sprinting
       || actor.snapGliding
       || actor.stepAsideActive
-      || actor.cursorYieldActive
       || actor.currentWalkSpeed > HIGH_RATE_WALK_SPEED_THRESHOLD
     );
 
@@ -1232,7 +1225,6 @@ export function createCompanionRoamSimulation(
   const resolveBehaviorKind = (actor: InternalActorState): CompanionBehaviorKind => {
     if (actor.dragging) return "drag";
     if (actor.hoverFrozen) return "hover-freeze";
-    if (actor.cursorYieldActive) return "cursor-yield";
     if (actor.stepAsideActive) return "step-aside";
     if (actor.interactingWithActorKey !== null && actor.interactTimerSec > 0) return "interact";
     if (actor.moving) return actor.sprinting || actor.moveSpeed > WORLD_ACTOR_SPRINT_SPEED ? "sprint" : "walk";
@@ -1271,8 +1263,6 @@ export function createCompanionRoamSimulation(
       readonly sprint?: boolean;
       readonly snapGlide?: boolean;
       readonly stepAside?: boolean;
-      readonly cursorYield?: boolean;
-      readonly speedOverride?: number;
     } = {},
   ): boolean => {
     const dist = Math.hypot(target.x - actor.x, target.y - actor.y);
@@ -1284,9 +1274,8 @@ export function createCompanionRoamSimulation(
     actor.sprinting = Boolean(options.sprint);
     actor.snapGliding = Boolean(options.snapGlide);
     actor.stepAsideActive = Boolean(options.stepAside);
-    actor.cursorYieldActive = Boolean(options.cursorYield);
     actor.idleSinceLastMoveSec = 0;
-    if (!options.snapGlide && !options.stepAside && !options.cursorYield) {
+    if (!options.snapGlide && !options.stepAside) {
       actor.moveCount += 1;
     }
     actor.hoverFrozen = false;
@@ -1294,7 +1283,7 @@ export function createCompanionRoamSimulation(
     actor.stallTimerSec = 0;
     actor.stallRefX = actor.x;
     actor.stallRefY = actor.y;
-    actor.currentWalkSpeed = options.speedOverride ?? sampleWalkSpeedPxPerSec();
+    actor.currentWalkSpeed = sampleWalkSpeedPxPerSec();
     actor.lookAroundTimer = 0;
     actor.lookAroundDuration = 0;
     actor.settleTimer = 0;
@@ -1343,7 +1332,6 @@ export function createCompanionRoamSimulation(
       && !isActorWorkingSpec(a.spec)
       && !a.stepAsideActive
       && !a.snapGliding
-      && !a.cursorYieldActive
       && a.interactingWithActorKey === null
       && a.interactCooldownSec <= 0
       && a.reactionTimers.surprisedTimer <= 0;
@@ -1399,7 +1387,6 @@ export function createCompanionRoamSimulation(
           actor.sprinting = false;
           actor.snapGliding = false;
           actor.stepAsideActive = false;
-          actor.cursorYieldActive = false;
           actor.moveSpeed = 0;
           actor.targetX = actor.x;
           actor.targetY = actor.y;
@@ -1488,7 +1475,6 @@ export function createCompanionRoamSimulation(
     actor.sprinting = false;
     actor.snapGliding = false;
     actor.stepAsideActive = false;
-    actor.cursorYieldActive = false;
     actor.moveSpeed = 0;
     actor.targetX = actor.x;
     actor.targetY = actor.y;
@@ -1789,7 +1775,6 @@ export function createCompanionRoamSimulation(
           actor.sprinting = false;
           actor.snapGliding = false;
           actor.stepAsideActive = false;
-          actor.cursorYieldActive = false;
           actor.moveSpeed = 0;
           updateHitBox(actor);
           syncLift(actor);
@@ -1831,7 +1816,6 @@ export function createCompanionRoamSimulation(
             sprinting: false,
             snapGliding: false,
             stepAsideActive: false,
-            cursorYieldActive: false,
             stepAsideSkips: 0,
             dragging: false,
             snappedEdge: spawn.snappedEdge,
@@ -1855,7 +1839,6 @@ export function createCompanionRoamSimulation(
             interactTimerSec: 0,
             interactCooldownSec: 0,
             interactMode: "talk",
-            cursorYieldCooldownSec: 0,
             stallTimerSec: 0,
             stallRefX: spawn.x,
             stallRefY: spawn.y,
@@ -1931,7 +1914,6 @@ export function createCompanionRoamSimulation(
               existing.sprinting = false;
               existing.snapGliding = false;
               existing.stepAsideActive = false;
-              existing.cursorYieldActive = false;
               existing.hoverFrozen = false;
               existing.moveSpeed = 0;
               existing.targetX = existing.x;
@@ -2070,7 +2052,6 @@ export function createCompanionRoamSimulation(
             // 고칠 것 4 (H1): 커서가 이동 중인 액터 위에 닿는 즉시 걸음을 멈추고 사용자를 바라본다.
             actor.moving = false;
             actor.sprinting = false;
-            actor.cursorYieldActive = false;
             actor.moveSpeed = 0;
             actor.targetX = actor.x;
             actor.targetY = actor.y;
@@ -2091,7 +2072,6 @@ export function createCompanionRoamSimulation(
         motionMode: prefs.motionMode,
         roamRange: prefs.roamRange,
         interactionsEnabled: Boolean(prefs.interactionsEnabled),
-        cursorYieldEnabled: Boolean(prefs.cursorYieldEnabled),
         bottomSafeMarginEnabled: Boolean(prefs.bottomSafeMarginEnabled),
         remoteIndicatorEnabled: Boolean(prefs.remoteIndicatorEnabled),
         alwaysShowNametag: Boolean(prefs.alwaysShowNametag),
@@ -2103,7 +2083,6 @@ export function createCompanionRoamSimulation(
         behaviorPreferences.motionMode === next.motionMode
         && behaviorPreferences.roamRange === next.roamRange
         && behaviorPreferences.interactionsEnabled === next.interactionsEnabled
-        && behaviorPreferences.cursorYieldEnabled === next.cursorYieldEnabled
         && behaviorPreferences.bottomSafeMarginEnabled === next.bottomSafeMarginEnabled
         && behaviorPreferences.remoteIndicatorEnabled === next.remoteIndicatorEnabled
         && behaviorPreferences.alwaysShowNametag === next.alwaysShowNametag
@@ -2162,7 +2141,7 @@ export function createCompanionRoamSimulation(
       if (next.motionMode === "still" || next.roamRange === "pinned") {
         for (const actor of actors.values()) {
           if (actor.dragging || actor.snapGliding || actor.stepAsideActive) continue;
-          if (actor.moving && !actor.cursorYieldActive) {
+          if (actor.moving) {
             actor.moving = false;
             actor.sprinting = false;
             actor.moveSpeed = 0;
@@ -2222,7 +2201,6 @@ export function createCompanionRoamSimulation(
         if (actor.moving && !actor.snapGliding && !actor.stepAsideActive) {
           actor.moving = false;
           actor.sprinting = false;
-          actor.cursorYieldActive = false;
           actor.moveSpeed = 0;
           actor.targetX = actor.x;
           actor.targetY = actor.y;
@@ -2252,61 +2230,8 @@ export function createCompanionRoamSimulation(
       };
     },
 
-    updatePointerMotion(pointer, nowMs = Date.now()) {
-      if (pointer === null || !Number.isFinite(pointer.x) || !Number.isFinite(pointer.y)) {
-        trackedPointer = null;
-        return false;
-      }
-      const prev = trackedPointer;
-      trackedPointer = { x: pointer.x, y: pointer.y, atMs: nowMs };
-      if (!behaviorPreferences.cursorYieldEnabled || prev === null) return false;
-
-      const dtMs = nowMs - prev.atMs;
-      if (dtMs <= 0 || dtMs > 500) return false;
-      const moveDx = pointer.x - prev.x;
-      const moveDy = pointer.y - prev.y;
-      const moveDist = Math.hypot(moveDx, moveDy);
-      const speedPxPerSec = moveDist / (dtMs / 1000);
-      if (speedPxPerSec < CURSOR_YIELD_SPEED_THRESHOLD_PX_PER_SEC) return false;
-
-      let yieldedAny = false;
-      for (const actor of actors.values()) {
-        // 클릭 의도(호버 정지)가 우선: 호버 중이거나 드래그·선택·고정 상태면 비켜주지 않는다.
-        if (
-          actor.actorKey === hoveredActorKey
-          || actor.hoverFrozen
-          || actor.dragging
-          || actor.actorKey === selectedActorKey
-          || actor.pinned
-          || behaviorPreferences.roamRange === "pinned"
-          || actor.stepAsideActive
-          || actor.snapGliding
-          || actor.cursorYieldActive
-          || actor.cursorYieldCooldownSec > 0
-        ) {
-          continue;
-        }
-        const dx = actor.hitX - pointer.x;
-        const dy = actor.hitY - pointer.y;
-        const dist = Math.hypot(dx, dy);
-        // 액터 가장자리 근접 지나침(히트 반경 밖 ~ +46px 링) 패턴에만 부드럽게 옆으로 양보한다.
-        if (dist <= actor.hitRadius || dist > actor.hitRadius + CURSOR_YIELD_RING_EXTRA_PX) {
-          continue;
-        }
-        const dirX = dist > 0.01 ? dx / dist : (moveDx >= 0 ? -1 : 1);
-        const dirY = dist > 0.01 ? dy / dist : -0.35;
-        const yieldDist = Math.max(72, bounds.actorSizePx * 2.1);
-        const targetX = clamp(actor.x + dirX * yieldDist, bounds.minX, bounds.maxX);
-        const targetY = clamp(actor.y + dirY * yieldDist * 0.65, bounds.minY, bounds.maxY);
-        if (Math.hypot(targetX - actor.x, targetY - actor.y) <= ARRIVAL_EPSILON_PX) {
-          continue;
-        }
-        actor.cursorYieldCooldownSec = CURSOR_YIELD_COOLDOWN_SEC;
-        if (startActorMove(actor, { x: targetX, y: targetY }, { cursorYield: true, speedOverride: CURSOR_YIELD_SPEED_PX_PER_SEC })) {
-          yieldedAny = true;
-        }
-      }
-      return yieldedAny;
+    setPointerPosition(pointer) {
+      trackedPointer = pointer && Number.isFinite(pointer.x) && Number.isFinite(pointer.y) ? pointer : null;
     },
 
     startRoamCycle() {
@@ -2477,7 +2402,6 @@ export function createCompanionRoamSimulation(
       actor.sprinting = false;
       actor.snapGliding = false;
       actor.stepAsideActive = false;
-      actor.cursorYieldActive = false;
       actor.hoverFrozen = false;
       actor.hoverResumeTimerSec = 0;
       actor.stepAsideSkips = 0;
@@ -2723,7 +2647,6 @@ export function createCompanionRoamSimulation(
         actor.sprinting = false;
         actor.snapGliding = false;
         actor.stepAsideActive = false;
-        actor.cursorYieldActive = false;
         actor.moveSpeed = 0;
         actor.yaw = 0;
         actor.targetYaw = 0;
@@ -2769,7 +2692,6 @@ export function createCompanionRoamSimulation(
           actor.sprinting = false;
           actor.snapGliding = false;
           actor.stepAsideActive = false;
-          actor.cursorYieldActive = false;
           actor.hoverFrozen = false;
           actor.hoverResumeTimerSec = 0;
           actor.interactingWithActorKey = null;
@@ -2816,9 +2738,6 @@ export function createCompanionRoamSimulation(
 
         if (actor.interactCooldownSec > 0) {
           actor.interactCooldownSec = Math.max(0, actor.interactCooldownSec - dt);
-        }
-        if (actor.cursorYieldCooldownSec > 0) {
-          actor.cursorYieldCooldownSec = Math.max(0, actor.cursorYieldCooldownSec - dt);
         }
         if (actor.workRhythmTimerSec <= 0 && actor.workRhythmCooldownSec > 0) {
           actor.workRhythmCooldownSec = Math.max(0, actor.workRhythmCooldownSec - dt);
@@ -2898,7 +2817,6 @@ export function createCompanionRoamSimulation(
             actor.sprinting = false;
             actor.snapGliding = false;
             actor.stepAsideActive = false;
-            actor.cursorYieldActive = false;
             actor.moveSpeed = 0;
             actor.targetYaw = 0;
             actor.settleTimer = settleDur;
@@ -2915,11 +2833,9 @@ export function createCompanionRoamSimulation(
           } else {
             const baseSpeed = actor.snapGliding
               ? Math.max(actor.currentWalkSpeed * 3.2, 260)
-              : actor.cursorYieldActive
-                ? CURSOR_YIELD_SPEED_PX_PER_SEC
-                : actor.sprinting
-                  ? Math.max(actor.currentWalkSpeed * 2.15, 170)
-                  : actor.currentWalkSpeed;
+              : actor.sprinting
+                ? Math.max(actor.currentWalkSpeed * 2.15, 170)
+                : actor.currentWalkSpeed;
             const easeSpeed = dist < 44 && !actor.snapGliding
               ? baseSpeed * (0.38 + 0.62 * (dist / 44))
               : baseSpeed;
@@ -3152,7 +3068,7 @@ export function createCompanionRoamSimulation(
               if (totalPush > 0) {
                 a.x = clamp(a.x + nx * totalPush, bounds.minX, bounds.maxX);
                 a.y = clamp(a.y + ny * totalPush, bounds.minY, bounds.maxY);
-                if (a.snappedEdge !== null && !a.stepAsideActive && !a.cursorYieldActive) {
+                if (a.snappedEdge !== null && !a.stepAsideActive) {
                   applySnappedEdgeCoordinate(a);
                 }
                 updateHitBox(a);
@@ -3163,7 +3079,7 @@ export function createCompanionRoamSimulation(
         }
 
         // 교착 감지: 일반 산책 중 일정 시간 진전이 없으면 우회 방향을 반전하고 경유지를 재선정한다.
-        if (!a.stepAsideActive && !a.cursorYieldActive) {
+        if (!a.stepAsideActive) {
           if (Math.hypot(a.x - a.stallRefX, a.y - a.stallRefY) >= WALK_STALL_MIN_PROGRESS_PX) {
             a.stallRefX = a.x;
             a.stallRefY = a.y;

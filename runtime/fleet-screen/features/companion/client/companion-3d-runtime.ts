@@ -1595,10 +1595,7 @@ export function createCompanion3dRuntime(
       }
 
       const hit = updatePointerHitAt(clientX, clientY, true);
-      if (simulation.updatePointerMotion(lastPointerPos, now())) {
-        dirty = true;
-        ensureFrameScheduled();
-      }
+      simulation.setPointerPosition(lastPointerPos);
       return hit ? hit.spec.commodoreId : null;
     },
 
@@ -1669,7 +1666,7 @@ export function createCompanion3dRuntime(
       // lastPointerPos·호버·통과 상태를 지우지 않게 하고, 이탈 판정은 syncExternalPointer(null) 한 권위로 일원화한다.
       if (activeGesture !== null || externalPointerInside) return;
       lastPointerPos = null;
-      simulation.updatePointerMotion(null);
+      simulation.setPointerPosition(null);
       if (simulation.setHoveredCommodore(null)) {
         dirty = true;
         emitOverlayMarkers();
@@ -1691,7 +1688,7 @@ export function createCompanion3dRuntime(
         return;
       }
       if (nextPointer === null) {
-        simulation.updatePointerMotion(null);
+        simulation.setPointerPosition(null);
         if (lastPointerPos === null && pointerPassthrough) return;
         lastPointerPos = null;
         if (simulation.setHoveredCommodore(null)) {
@@ -1704,10 +1701,7 @@ export function createCompanion3dRuntime(
       }
       lastPointerPos = nextPointer;
       updatePointerHitAt(nextPointer.x, nextPointer.y, true);
-      if (simulation.updatePointerMotion(nextPointer, now())) {
-        dirty = true;
-        ensureFrameScheduled();
-      }
+      simulation.setPointerPosition(nextPointer);
     },
 
     handlePointerClick(clientX, clientY) {

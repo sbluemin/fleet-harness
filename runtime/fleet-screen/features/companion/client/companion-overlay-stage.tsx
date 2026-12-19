@@ -1437,19 +1437,6 @@ export function CompanionOverlayStage({
                   {effectivePreferences.commandReactionsEnabled ? "✓" : ""}
                 </span>
               </button>
-              <button
-                type="button"
-                role="menuitemcheckbox"
-                aria-checked={effectivePreferences.cursorYieldEnabled}
-                className="companion-overlay-menu-item companion-overlay-menu-toggle"
-                data-companion-menu-action="toggle-cursor-yield"
-                onClick={() => applyPreferencesPatch({ cursorYieldEnabled: !effectivePreferences.cursorYieldEnabled })}
-              >
-                <span>{t("companion.menu.cursorYield")}</span>
-                <span className="companion-overlay-menu-check" aria-hidden="true">
-                  {effectivePreferences.cursorYieldEnabled ? "✓" : ""}
-                </span>
-              </button>
               <div className="companion-overlay-menu-sep" role="separator" />
               <button
                 type="button"
