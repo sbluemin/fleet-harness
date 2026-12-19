@@ -6,6 +6,7 @@ on:
     paths:
       - 'runtime/fleet-mobile/native/ios/**'
       - 'runtime/fleet-mobile/native/android/**'
+      - 'tests/fixtures/openui/**'
   workflow_dispatch:
 
 permissions:

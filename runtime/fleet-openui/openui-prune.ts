@@ -5,7 +5,7 @@
  * 같은 판정을 렌더러 청크(openui-library)와 호스트의 다음 턴 되먹임(openui-feedback)이 함께 쓴다.
  */
 
-import { createLibrary, createParser, defineComponent, jsonToOpenUI, steps, type ParseResult } from "@openuidev/lang-core";
+import { createLibrary, createParser, defineComponent, jsonToOpenUI, split, steps, tokenize, type ParseResult } from "@openuidev/lang-core";
 import { z } from "zod";
 
 import { parseOpenUIOpenTarget, sendableReply } from "./openui-actions.js";
@@ -58,7 +58,8 @@ const TimelineProps = z.object({ items: z.array(MomentProps) });
 const CompareProps = z.object({ before: z.string(), after: z.string(), items: z.array(DeltaProps) });
 const TagsProps = z.object({ items: z.array(TagProps) });
 const SparklinesProps = z.object({ items: z.array(SparklineProps) });
-const ButtonProps = z.object({ label: z.string(), action: z.union([steps.OpenUrl.ref, steps.ToAssistant.ref]).optional(), variant: z.enum(BUTTON_VARIANTS).optional() });
+// 잘못된 variant를 파서가 생략하면 초안이 전송으로 바뀔 수 있다. 원래 값을 LIMITS에서 판정한다.
+const ButtonProps = z.object({ label: z.string(), action: z.union([steps.OpenUrl.ref, steps.ToAssistant.ref]).optional(), variant: z.unknown().optional() });
 const ActionsProps = z.object({ items: z.array(ButtonProps) });
 const FormProps = z.object({ fields: z.array(z.union([InputProps, SelectProps])), template: z.string(), submit: z.string() });
 
@@ -249,12 +250,12 @@ const LIMITS: Readonly<Record<string, z.ZodType>> = {
 
 // ---- 3. 정제 — 요소 단위로 빼고, 뺀 것과 이유를 모은다. 이유는 다음 턴에 모델이 읽는 영어 한 문장이다.
 export interface PrunedPart {
-  /** 빠진 요소의 컴포넌트 이름. 블록 전체나 요소에 묶이지 않는 문장이면 null. */
+  /** 진단 대상의 컴포넌트 이름. 블록 전체나 요소에 묶이지 않는 문장이면 null. */
   readonly element: string | null;
   readonly reason: string;
 }
 export type Verdict = { kind: "render"; source: string } | { kind: "hold" } | { kind: "hide" };
-export interface Pruned { readonly verdict: Verdict; readonly dropped: readonly PrunedPart[] }
+export interface Pruned { readonly verdict: Verdict; readonly dropped: readonly PrunedPart[]; readonly corrected: readonly PrunedPart[] }
 
 const BUTTON_REASON = "its action must be one @ToAssistant(\"reply\") or @OpenUrl(\"target\") literal (variant \"draft\" requires @ToAssistant); the reply is one line of at most 200 characters, not starting with / or @ and not ending in an @mention";
 const FORM_REASON = "it needs 1-4 Input/Select fields with unique names matching [a-z][a-z0-9_]{0,15}, Select with 2-6 distinct options, and a one-line template of at most 160 characters that uses every field once as {name} and does not start with / or @";
@@ -302,7 +303,9 @@ function fixArrays(node: Node, props: Record<string, unknown>, issues: readonly 
   return fixed;
 }
 
-function cleanTree(root: Node, drop: (element: string | null, reason: string) => void): Node | null {
+type Report = (element: string | null, reason: string) => void;
+
+function cleanTree(root: Node, drop: Report, correct: Report, meta: ParseResult["meta"]): Node | null {
   let forms = 0;
   let checklists = 0;
   const value = (raw: unknown): unknown => {
@@ -339,6 +342,38 @@ function cleanTree(root: Node, drop: (element: string | null, reason: string) =>
       drop(input.typeName, input.typeName === "Button" && issue.code === "custom" && !issue.path.length ? BUTTON_REASON : issueReason(issue));
       return null;
     }
+    // 미해결 참조도 null로 들어온다. 동작·종류 인자 누락으로 간주해 기본 전송을 만들지 않는다.
+    if (input.typeName === "Button" && meta.unresolved.length && (props.action === null || props.variant === null)) {
+      drop("Button", "resolve the action and variant or omit them explicitly");
+      return null;
+    }
+    if (meta.incomplete && ["Button", "Form", "Checklist", "EntityCard"].includes(input.typeName)) {
+      drop(input.typeName, "finish the expression before offering actions");
+      return null;
+    }
+    if (input.typeName === "Table") {
+      const columns = list(props.columns);
+      const rows = list(props.rows).map(list);
+      const width = Math.max(columns.length, ...rows.map((row) => row.length));
+      if (!width) { drop("Table", "provide at least one column"); return null; }
+      if (columns.length !== width || rows.some((row) => row.length !== width)) {
+        correct("Table", "match every row to the column count; missing headers or cells were padded with blanks");
+        const pad = (row: readonly unknown[]) => [...row, ...Array<string>(width - row.length).fill("")];
+        props.columns = pad(columns);
+        props.rows = rows.map(pad);
+      }
+    }
+    if (input.typeName === "Bars") {
+      const labels = list(props.labels);
+      const values = list(props.values);
+      const count = Math.min(labels.length, values.length);
+      if (!count) { drop("Bars", "provide at least one label/value pair"); return null; }
+      if (labels.length !== values.length) {
+        drop("Bars", "unpaired labels or values were omitted; provide one value per label");
+        props.labels = labels.slice(0, count);
+        props.values = values.slice(0, count);
+      }
+    }
     if (input.typeName === "Form") {
       if (++forms > 1) { drop("Form", "a card holds only one Form"); return null; }
       if (!formReady(props)) { drop("Form", FORM_REASON); return null; }
@@ -362,15 +397,27 @@ function cleanTree(root: Node, drop: (element: string | null, reason: string) =>
  */
 export function prune(source: string, final: boolean): Pruned {
   const dropped: PrunedPart[] = [];
+  const corrected: PrunedPart[] = [];
+  const correct: Report = (element, reason) => { corrected.push({ element, reason }); };
   // 업스트림 오류 문장은 카탈로그 전체를 늘어놓기도 한다 — 다음 턴 입력이 커지지 않게 한 문장 길이로 자른다.
   const drop = (element: string | null, reason: string) => { dropped.push({ element, reason: reason.length > MAX_REASON ? `${reason.slice(0, MAX_REASON - 1)}…` : reason }); };
-  const none = (): Pruned => ({ verdict: final ? { kind: "hide" } : { kind: "hold" }, dropped });
+  const none = (): Pruned => ({ verdict: final ? { kind: "hide" } : { kind: "hold" }, dropped, corrected });
   if (!source.trim()) { drop(null, "the block is empty"); return none(); }
-  if (source.length > MAX_SOURCE) { drop(null, `the block is longer than ${MAX_SOURCE} characters`); return { verdict: { kind: "hide" }, dropped }; }
+  if (source.length > MAX_SOURCE) { drop(null, `the block is longer than ${MAX_SOURCE} characters`); return { verdict: { kind: "hide" }, dropped, corrected }; }
   let result: ParseResult;
   try { result = parser.parse(source); } catch { drop(null, "the block could not be parsed"); return none(); }
   if (final) {
-    for (const error of result.meta.errors) if (error.severity !== "warning" && error.code !== "no-root") drop(error.component ?? null, error.message);
+    for (const error of result.meta.errors) {
+      if (error.severity === "warning" || error.code === "no-root") continue;
+      if (error.component === "Callout" && error.code === "type-mismatch" && error.path === "/tone") {
+        correct("Callout", "ignored invalid tone; omit tone for neutral");
+      } else drop(error.component ?? null, error.message);
+    }
+    // 확정된 미완성 루트는 그리지 않는다. 뒤의 참조 문장이 잘렸다면 복구된 정적 형제는 유지한다.
+    if (result.meta.incomplete && split(tokenize(source)).at(-1)?.id === result.root?.statementId) {
+      drop("Card", "finish the root expression");
+      return none();
+    }
     for (const name of new Set(result.meta.unresolved)) drop(null, `${name} is referenced but never defined`);
   }
   if (result.queryStatements.length || result.mutationStatements.length) drop(null, "Query and Mutation statements are not supported; only static components are drawn");
@@ -378,9 +425,9 @@ export function prune(source: string, final: boolean): Pruned {
   const root = result.root as Node | null;
   if (!isNode(root)) { drop(null, "there is no root = Card(...) statement"); return none(); }
   if (root.typeName !== "Card") { drop(root.typeName, "the root must be Card(title, children)"); return none(); }
-  const cleaned = cleanTree(root, drop);
+  const cleaned = cleanTree(root, drop, correct, result.meta);
   if (!cleaned) return none();
   let rewritten: string;
   try { rewritten = jsonToOpenUI(cleaned as Parameters<typeof jsonToOpenUI>[0], schemaLibrary); } catch { drop(null, "the block could not be drawn"); return none(); }
-  return { verdict: { kind: "render", source: rewritten }, dropped };
+  return { verdict: { kind: "render", source: rewritten }, dropped, corrected };
 }

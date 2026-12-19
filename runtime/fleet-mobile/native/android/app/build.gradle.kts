@@ -18,6 +18,7 @@ val fleetKeyPassword = fleetEnv("FLEET_ANDROID_KEY_PASSWORD")
 android {
   namespace = "com.dotobokuri.fleet.nativeapp"
   compileSdk = 36
+  sourceSets["test"].resources.srcDir("../../../../../tests/fixtures/openui")
 
   defaultConfig {
     applicationId = "com.dotobokuri.fleet.nativeapp"

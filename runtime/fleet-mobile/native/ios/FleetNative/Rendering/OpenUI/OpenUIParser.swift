@@ -787,16 +787,22 @@ private struct OpenUITreeBuilder {
         }
         rows.append(texts)
       }
-      guard !columns.isEmpty || !rows.isEmpty else { return nil }
-      return .table(columns: columns, rows: rows)
+      let width = max(columns.count, rows.map(\.count).max() ?? 0)
+      guard width > 0 else { return nil }
+      func padded(_ cells: [String]) -> [String] {
+        cells + Array(repeating: "", count: width - cells.count)
+      }
+      return .table(columns: padded(columns), rows: rows.map(padded))
     case "Facts":
       return children(args.array(0), name: "Fact", arity: 4, min: 1, max: 8) { builder, a in
         guard let label = a.string(0), let value = a.text(1), let tone = builder.tone(a, 2), let copyable = a.optional(3, a.bool) else { return nil }
         return OpenUIFact(label: label, value: value, tone: tone, copyable: copyable ?? false)
       }.map(OpenUIElement.facts)
     case "Callout":
-      guard let text = args.string(0), let tone = tone(args, 1), let title = args.optional(2, { OpenUIText.line(args.string($0), max: 60) }) else { return nil }
-      return .callout(text: text, tone: tone, title: title)
+      guard let text = args.string(0), let rawTone = args.optional(1, args.string), let title = args.optional(2, { OpenUIText.line(args.string($0), max: 60) }) else { return nil }
+      // 잘못된 표현 문자열만 무색으로 되돌린다. 제목·본문 검증은 그대로 둔다.
+      let tone = rawTone.flatMap(OpenUITone.init(rawValue:))
+      return .callout(text: text, tone: tone == .wait ? nil : tone, title: title)
     case "Progress":
       guard let label = args.string(0), let done = args.number(1), let total = args.number(2), done >= 0, total > 0, done <= total,
             let note = args.optional(3, args.text) else { return nil }

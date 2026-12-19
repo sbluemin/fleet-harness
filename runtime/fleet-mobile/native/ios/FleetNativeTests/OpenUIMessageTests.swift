@@ -20,6 +20,55 @@ final class OpenUIMessageTests: XCTestCase {
 
   // MARK: - 공통 실측 예시
 
+  @MainActor
+  func testSharedFinalCardContentAndActions() throws {
+    struct Sample: Decodable {
+      let id: String
+      let source: String
+      let visible: [[String]]
+      let feedback: String?
+    }
+    let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "parity", withExtension: "json"))
+    let samples = try JSONDecoder().decode([Sample].self, from: Data(contentsOf: url))
+    let ports = OpenUIPorts(send: { _ in }, draft: { _ in }, canOpen: { _ in true })
+    for sample in samples {
+      if sample.visible.isEmpty {
+        guard case .unavailable = OpenUIBlockJudge.evaluate(sample.source) else { XCTFail(sample.id); continue }
+        continue
+      }
+      let (card, omitted) = try XCTUnwrap(card(sample.source))
+      if sample.feedback == "corrected" { XCTAssertEqual(omitted, 0, sample.id) }
+      let controller = OpenUIBlockController()
+      var actual: [[String]] = []
+      for node in card.children {
+        switch node {
+        case .callout(let text, let tone, let title):
+          XCTAssertNil(tone, sample.id)
+          actual.append(["callout", text, title ?? ""])
+        case .table(let columns, let rows):
+          actual.append(["columns"] + columns)
+          actual += rows.map { ["row"] + $0 }
+        case .bars(let labels, let values, _):
+          actual += zip(labels, values).map { ["bar", $0, OpenUIText.number($1)] }
+        case .actions(let buttons):
+          for button in buttons {
+            switch button.effect {
+            case .draft(let message):
+              XCTAssertFalse(controller.isDisabled(.draft(message, max: 200), isFinal: true, ports: ports), sample.id)
+              actual.append(["draft", button.label])
+            case .open(let raw, _):
+              XCTAssertTrue(controller.isDisabled(.open(raw), isFinal: true, ports: ports), sample.id)
+              actual.append(["inert", button.label])
+            case .send: XCTFail(sample.id)
+            }
+          }
+        default: XCTFail(sample.id)
+        }
+      }
+      XCTAssertEqual(actual, sample.visible, sample.id)
+    }
+  }
+
   func testSharedExampleRendersCardWithProgressStepsAndCallout() throws {
     let source = [
       #"root = Card("출시 준비", [p, s, Callout("검토 후 배포합니다.", "warn")])"#,

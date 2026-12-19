@@ -1,0 +1,62 @@
+[
+  {
+    "id": "5",
+    "source": "root = Card(\"점검\", [Table([\"대상\"], [[\"웹\"]]), Callout(\"안내\", \"neutral\")])",
+    "visible": [["columns", "대상"], ["row", "웹"], ["callout", "안내", ""]],
+    "feedback": "corrected"
+  },
+  {
+    "id": "7",
+    "source": "root = Card(\"점검\", [Callout(\"안내\", \"neutral\")])",
+    "visible": [["callout", "안내", ""]],
+    "feedback": "corrected"
+  },
+  {
+    "id": "8",
+    "source": "root = Card(\"점검\", [Callout(\"안내\", null, \"제목\")])",
+    "visible": [["callout", "안내", "제목"]],
+    "feedback": null
+  },
+  {
+    "id": "9",
+    "source": "root = Card(\"점검\", [Table([\"대상\",\"결과\"], [[\"웹\",\"완료\",\"추가\"]])])",
+    "visible": [["columns", "대상", "결과", ""], ["row", "웹", "완료", "추가"]],
+    "feedback": "corrected"
+  },
+  {
+    "id": "10",
+    "source": "root = Card(\"점검\", [Table([],[])])",
+    "visible": [],
+    "feedback": "omitted"
+  },
+  {
+    "id": "12",
+    "source": "root = Card(\"점검\", [Callout(\"안내\")",
+    "visible": [],
+    "feedback": "omitted"
+  },
+  {
+    "id": "14",
+    "source": "root = Card(\"점검\", [Button(\"보기\", @OpenUrl(\"mission:1\"), \"draft\")])",
+    "visible": [],
+    "feedback": "omitted"
+  },
+  {
+    "id": "15",
+    "source": "root = Card(\"점검\", [Form([Input(\"name\",\"이름\")],\"답 {missing}\",\"확인\")])",
+    "visible": [],
+    "feedback": "omitted"
+  },
+  {
+    "id": "17",
+    "source": "root = Card(\"점검\", [Bars([\"가\",\"나\"],[3])])",
+    "visible": [["bar", "가", "3"]],
+    "feedback": "omitted"
+  },
+  {
+    "id": "siblings",
+    "source": "root = Card(\"점검\", [note, Progress(\"검사\",12,10), Button(\"초안\", @ToAssistant(\"검토\"), \"draft\"), Button(\"금지\", @OpenUrl(\"mission:0\")), Button(\"오류\", @ToAssistant(\"검토\"), \"typo\")])\nnote = Callout(\"보존\", \"neutral\", \"제목\")",
+    "visible": [["callout", "보존", "제목"], ["draft", "초안"], ["inert", "금지"]],
+    "feedback": "both"
+  }
+]

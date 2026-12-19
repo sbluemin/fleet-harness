@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { encodeMermaidSource, renderBriefMarkdown, renderMarkdown } from "@fleet-console/markdown/core";
 import type { OpenUIOpenPort } from "@fleet-console/markdown/openui";
 import { bindMarkdownLinkActivation } from "@fleet-console/markdown/link-activation";
+import examples from "../../../tests/fixtures/openui/parity.json";
 import { createChatFileLinkPorts } from "../features/execution/client/agent/chat-file-links.js";
 
 interface InstalledHydrator {
@@ -511,6 +512,42 @@ describe("openui hydrator containment", () => {
     return blocks;
   }
 
+  it("matches the native final card content and enabled actions in the shared examples", async () => {
+    const { openUIDropped, openUIFeedbackNote } = await import("@fleet-console/openui/feedback");
+    const { prune } = await import("@fleet-console/openui/prune");
+    const fences = examples.map(({ source }) => ["```openui-lang", source, "```"].join("\n"));
+    const blocks = await hydrated(fences.join("\n\n"), {
+      reply: vi.fn(), draft: vi.fn(), open: { accepts: () => true, open: vi.fn() },
+    });
+    expect(blocks).toHaveLength(examples.length);
+    for (const [index, { id, source, visible, feedback }] of examples.entries()) {
+      const card = blocks[index]!.querySelector("section.openui");
+      expect(prune(source, true).verdict.kind, id).toBe(visible.length ? "render" : "hide");
+      expect(!!card, id).toBe(visible.length > 0);
+      const actual: string[][] = [];
+      for (const node of card?.querySelectorAll("tr, .openui-callout, .openui-bar-label, button, .openui-inert") ?? []) {
+        if (node.matches("tr")) {
+          actual.push([node.closest("thead") ? "columns" : "row", ...Array.from(node.children, (cell) => cell.textContent!)]);
+        } else if (node.matches(".openui-callout")) {
+          expect(node.querySelector(".openui-sr"), id).toBeNull();
+          actual.push(["callout", node.querySelector(".openui-callout-text")!.textContent!, node.querySelector(".openui-callout-title")?.textContent ?? ""]);
+        } else if (node.matches(".openui-bar-label")) {
+          actual.push(["bar", node.textContent!, node.nextElementSibling!.nextElementSibling!.textContent!]);
+        } else if (node.matches(".openui-inert")) {
+          actual.push(["inert", node.querySelector("span")!.textContent!]);
+        } else {
+          expect(node.matches(".is-draft:enabled") && node.getAttribute("aria-disabled") !== "true", id).toBe(true);
+          actual.push(["draft", node.textContent!]);
+        }
+      }
+      expect(actual, id).toEqual(visible);
+      const note = openUIFeedbackNote(fences[index]!);
+      expect(!!note, id).toBe(!!feedback);
+      expect(!!note?.includes("format corrected"), id).toBe(feedback === "corrected" || feedback === "both");
+      expect(openUIDropped(fences[index]!).length > 0, id).toBe(feedback === "omitted" || feedback === "both");
+    }
+  });
+
   it("draws only whitelisted elements and keeps hostile strings as text", async () => {
     const [block, staticBlock] = await hydrated([
       "```openui-lang",
@@ -580,7 +617,7 @@ describe("openui hydrator containment", () => {
       ...[
         'root = Card("x", [Moment("14:02", "x")])',
         'root = Card("x", [Sparklines([Sparkline("x", [1])])])',
-        'root = Card("x", [Callout("남는다"), Button("X", @Run("anything")), Tags([Tag("a"), Tag(1)])])',
+        'root = Card("x", [Callout("남는다"), Button("X", @Run("anything")), Button("Y", missing), Tags([Tag("a"), Tag(1)])])',
       ].flatMap((source) => ["```openui-lang", source, "```", ""]),
       "```openui-lang",
       'root = Card("x", [kpi])',
