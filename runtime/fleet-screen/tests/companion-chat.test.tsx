@@ -1136,7 +1136,13 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
 
     act(() => {
       handle = mountCompanionChat(root, bundle.slots, {
-        initialTarget: { open: true, commodoreId: COMMODORE_A },
+        initialTarget: {
+          open: true,
+          commodoreId: COMMODORE_A,
+          connectionId: "home",
+          openMode: "objectives",
+          targetId: reviewObjective.id,
+        },
         initialTheme: "dark",
         initialLocale: "en",
         onClose,
@@ -1144,6 +1150,16 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
       });
     });
     await flushUi(100);
+
+    // A cold resume must show the requested objective even when it isn't first on the board.
+    const resumed = root.querySelector(`[data-command-board-sheet="${reviewObjective.id}"]`);
+    expect(resumed?.textContent).toContain(reviewObjective.title);
+    act(() => {
+      resumed?.querySelector<HTMLButtonElement>("[data-detail-back]")?.click();
+    });
+    await flushUi(40);
+    expect(root.querySelector("[data-companion-objective-drawer]")).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
 
     // Top status text (not present in Console) is removed; shared avatar header & pill remain.
     expect(root.querySelector(".companion-chat-status")).toBeNull();
@@ -2815,10 +2831,25 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
     });
     await flushUi(40);
     expect(selectedCommodores).toContain(COMMODORE_B);
+    // A live resume replaces Beta. Back must reveal Alpha's chat in the same window.
     act(() => {
-      handle?.setTarget({ open: true, commodoreId: COMMODORE_A, connectionId: "home", displayLabel: "Alpha Commodore" });
+      handle?.setTarget({
+        open: true,
+        commodoreId: COMMODORE_A,
+        connectionId: "home",
+        openMode: "objectives",
+        targetId: liveObj.id,
+      });
     });
     await flushUi(60);
+    const resumed = root.querySelector(`[data-command-board-sheet="${liveObj.id}"]`);
+    expect(resumed?.textContent).toContain(liveObj.title);
+    act(() => {
+      resumed?.querySelector<HTMLButtonElement>("[data-detail-back]")?.click();
+    });
+    await flushUi(40);
+    expect(root.querySelector("[data-companion-objective-drawer]")).toBeNull();
+    expect(root.querySelector(".companion-chat-identity .conversation-pill-title")?.textContent).toBe("Alpha Commodore");
 
     // D2-3: Cmd/Ctrl+K lists active/attention objective and jumps straight to detail.
     act(() => {
