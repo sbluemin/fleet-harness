@@ -125,10 +125,10 @@ interface MountedAvatar {
   readonly canvas: HTMLCanvasElement;
   readonly observed: boolean;
   spec: Mongle3DSpec;
-  visible: boolean;
   hadZeroRect: boolean;
   lastRenderedAt: number;
-  staticKey: string | null;
+  frozenSpec: Mongle3DSpec | null;
+  lastDrawKey: string | null;
   ctx: CanvasRenderingContext2D | null | undefined;
   tier: BudgetTier;
   prevState: MongleState;
@@ -243,7 +243,10 @@ let documentObserved = false;
 let intersectionObserver: IntersectionObserver | null = null;
 let osReducedMotion = false;
 const mounted = new Map<HTMLCanvasElement, MountedAvatar>();
-const visibleObserved = new Set<MountedAvatar>();
+const intersecting = new Set<MountedAvatar>();
+const visible = new Set<MountedAvatar>();
+/** 스크롤 직후 IO가 교차를 확인하기 전에 한 번만 채운 캔버스. 반복 그리기에는 참여하지 않는다. */
+const prefilled = new Set<MountedAvatar>();
 let mountedVersion = 0;
 let idleReleaseTimer: ReturnType<typeof setTimeout> | null = null;
 let scrollerEntriesCache = new WeakMap<Element, { readonly version: number; readonly entries: readonly MountedAvatar[] }>();
@@ -252,91 +255,55 @@ let scrollerEntriesCache = new WeakMap<Element, { readonly version: number; read
 const FROZEN_SPRITE_CACHE_LIMIT = 64;
 const frozenSprites = new Map<string, HTMLCanvasElement>();
 const EMPTY_MOUNTED_ENTRIES: readonly MountedAvatar[] = [];
-const SCROLL_OVERFLOW_RE = /^(auto|scroll|overlay)$/;
-let scrollRootLookupCache: WeakMap<Element, Element | null> | null = null;
-const rootObservers = new Map<Element, { readonly observer: IntersectionObserver; count: number }>();
+/** 가장자리만 닿은 면적 0과 실제 진입을 구분할 최소 교차 비율. */
+const MIN_INTERSECTION = 0.000001;
 
-function handleIntersectionEntries(entries: readonly IntersectionObserverEntry[]): void {
+/** inert만으로는 가려졌다고 볼 수 없다. 페이드 중에는 계속 그리고 완전히 투명해진 뒤에만 쉰다. */
+function hiddenByInertLayer(canvas: HTMLCanvasElement): boolean {
+  if (canvas.ownerDocument && canvas.ownerDocument !== document) return false;
+  let layer = canvas.closest?.("[inert]");
+  while (layer) {
+    if (window.getComputedStyle(layer).opacity === "0") return true;
+    layer = layer.parentElement?.closest("[inert]") ?? null;
+  }
+  return false;
+}
+
+function refreshVisibility(entries: Iterable<MountedAvatar>): void {
   const newlyVisible: MountedAvatar[] = [];
   const toRelease: MountedAvatar[] = [];
+  for (const entry of entries) {
+    if (intersecting.has(entry) && !hiddenByInertLayer(entry.canvas)) {
+      if (visible.has(entry)) continue;
+      visible.add(entry);
+      newlyVisible.push(entry);
+    } else if (visible.delete(entry) || prefilled.has(entry)) {
+      toRelease.push(entry);
+    }
+    prefilled.delete(entry);
+  }
+  for (const entry of toRelease) releaseCanvasBacking(entry);
+  if (newlyVisible.length > 0) renderEntriesNow(newlyVisible);
+  if (visible.size === 0) stopLoop();
+}
+
+function handleIntersectionEntries(entries: readonly IntersectionObserverEntry[]): void {
+  const changed = new Set<MountedAvatar>();
   for (const item of entries) {
-    const target = mounted.get(item.target as HTMLCanvasElement);
-    if (!target || !target.observed) continue;
-    const next = item.isIntersecting;
-    if (next === target.visible) continue;
-    target.visible = next;
-    if (next) {
-      if (target.hadZeroRect) {
-        target.hadZeroRect = false;
+    const entry = mounted.get(item.target as HTMLCanvasElement);
+    if (!entry?.observed) continue;
+    if (item.isIntersecting && (item.intersectionRatio ?? 1) >= MIN_INTERSECTION) {
+      if (entry.hadZeroRect) {
+        entry.hadZeroRect = false;
         mountedVersion += 1;
       }
-      visibleObserved.add(target);
-      newlyVisible.push(target);
+      intersecting.add(entry);
     } else {
-      visibleObserved.delete(target);
-      toRelease.push(target);
+      intersecting.delete(entry);
     }
+    changed.add(entry);
   }
-  for (const target of toRelease) releaseCanvasBacking(target);
-  if (newlyVisible.length > 0) renderEntriesNow(newlyVisible);
-}
-
-function findScrollRoot(canvas: HTMLCanvasElement): Element | null {
-  if (typeof window === "undefined" || typeof window.getComputedStyle !== "function") return null;
-  if (scrollRootLookupCache === null) {
-    scrollRootLookupCache = new WeakMap();
-    queueMicrotask(() => { scrollRootLookupCache = null; });
-  }
-  const cache = scrollRootLookupCache;
-  const visited: Element[] = [];
-  let cur = canvas.parentElement;
-  let found: Element | null = null;
-  while (cur && cur !== document.documentElement && cur !== document.body) {
-    if (cache.has(cur)) {
-      found = cache.get(cur) ?? null;
-      break;
-    }
-    visited.push(cur);
-    const style = window.getComputedStyle(cur);
-    if (SCROLL_OVERFLOW_RE.test(style.overflowY) || SCROLL_OVERFLOW_RE.test(style.overflowX)) {
-      found = cur;
-      break;
-    }
-    cur = cur.parentElement;
-  }
-  for (const el of visited) cache.set(el, found);
-  return found;
-}
-
-function acquireObserverFor(canvas: HTMLCanvasElement): { readonly observer: IntersectionObserver; readonly root: Element | null } | null {
-  if (!intersectionObserver) return null;
-  const root = findScrollRoot(canvas);
-  if (!root) return { observer: intersectionObserver, root: null };
-  let slot = rootObservers.get(root);
-  if (!slot) {
-    slot = {
-      observer: new IntersectionObserver(handleIntersectionEntries, { root, rootMargin: "480px 120px" }),
-      count: 0,
-    };
-    rootObservers.set(root, slot);
-  }
-  slot.count += 1;
-  return { observer: slot.observer, root };
-}
-
-function releaseObserverFor(canvas: HTMLCanvasElement, root: Element | null): void {
-  if (!root) {
-    intersectionObserver?.unobserve(canvas);
-    return;
-  }
-  const slot = rootObservers.get(root);
-  if (!slot) return;
-  slot.observer.unobserve(canvas);
-  slot.count -= 1;
-  if (slot.count <= 0) {
-    slot.observer.disconnect();
-    rootObservers.delete(root);
-  }
+  refreshVisibility(changed);
 }
 
 function clearFrozenSprites(): void {
@@ -455,7 +422,7 @@ export function setAvatarFuzzPreview(value: number | null): void {
 
 function invalidateAllStatic(): void {
   clearFrozenSprites();
-  for (const entry of mounted.values()) entry.staticKey = null;
+  for (const entry of mounted.values()) entry.frozenSpec = null;
   scheduleLoop();
 }
 
@@ -510,32 +477,22 @@ function ensureDocumentObservers(): void {
       attributes: true,
       attributeFilter: ["data-theme", "data-state-motion"],
     });
+
+    // 교차 영역이 그대로인 채 앞 패널이 열리고 닫힐 때도 복귀 첫 화면에 최신 사양을 반영한다.
+    const layers = new MutationObserver(() => refreshVisibility(intersecting));
+    layers.observe(document.documentElement, { subtree: true, attributes: true, attributeFilter: ["inert"] });
+    const onOpacityChange = (event: TransitionEvent) => {
+      if (event.propertyName === "opacity" && event.target instanceof Element && event.target.hasAttribute("inert")) {
+        refreshVisibility(intersecting);
+      }
+    };
+    document.addEventListener("transitionend", onOpacityChange, true);
+    document.addEventListener("transitioncancel", onOpacityChange, true);
   }
 
   if (typeof IntersectionObserver !== "undefined") {
-    intersectionObserver = new IntersectionObserver(handleIntersectionEntries, { rootMargin: "480px 120px" });
-
-    // 느린 연속 스크롤(<200px)은 스크롤러별 IntersectionObserver(rootMargin: "480px 120px")가 네이티브로
-    // 선행 준비·해제한다. 급격한 점프(>=200px, 스크롤바 드래그·Home/End 등)만 첫 페인트 직전 O(log N) 이분 탐색과
-    // 정지 스프라이트 캐시로 클립 안쪽(±32px)을 즉시 채우고, 원거리 잔여 백킹은 멈춤 뒤 250ms 유휴 정리가 회수한다.
-    const lastScrollTop = new WeakMap<Element, number>();
-    const sweepFarVisible = (scroller: Element): void => {
-      if (visibleObserved.size === 0 || document.hidden) return;
-      const sRect = scroller.getBoundingClientRect();
-      const exitTop = Math.max(0, sRect.top) - 480;
-      const exitBottom = Math.min(window.innerHeight || 900, sRect.bottom) + 480;
-      const toRelease: MountedAvatar[] = [];
-      for (const entry of visibleObserved) {
-        if (!scroller.contains(entry.canvas)) continue;
-        const rect = entry.canvas.getBoundingClientRect();
-        if (rect.bottom < exitTop || rect.top > exitBottom) toRelease.push(entry);
-      }
-      for (const entry of toRelease) {
-        entry.visible = false;
-        visibleObserved.delete(entry);
-        releaseCanvasBacking(entry);
-      }
-    };
+    // 뷰포트를 루트로 삼아 중첩 스크롤러 바깥의 클립도 반영한다. 가장자리만 닿았다가 면적이 생길 때도 알림을 받는다.
+    intersectionObserver = new IntersectionObserver(handleIntersectionEntries, { threshold: MIN_INTERSECTION });
 
     const lowerBoundByBottom = (list: readonly MountedAvatar[], enterTop: number): { index: number; sawZeroRect: boolean } => {
       let lo = 0;
@@ -553,23 +510,19 @@ function ensureDocumentObservers(): void {
     document.addEventListener(
       "scroll",
       (event) => {
-        if (mounted.size === 0 || document.hidden) return;
+        if (mounted.size === intersecting.size || document.hidden) return;
         const scroller = event.target instanceof Element ? event.target : document.scrollingElement;
         if (!scroller) return;
-        const top = scroller.scrollTop;
-        const prev = lastScrollTop.get(scroller);
-        lastScrollTop.set(scroller, top);
-        if (prev === undefined ? top < 200 : Math.abs(top - prev) < 200) return;
-
         let entries = getScrollerEntries(scroller);
         if (entries.length === 0) return;
 
         // 1. 순수 읽기 단계: 스크롤러 클립 사각형 + Y-정렬 이분 탐색으로 뷰포트 안쪽만 읽고 DOM 쓰기를 섞지 않는다.
         const sRect = scroller.getBoundingClientRect();
-        const clipTop = Math.max(0, sRect.top);
-        const clipBottom = Math.min(window.innerHeight || 900, sRect.bottom);
-        const enterTop = clipTop - 32;
-        const enterBottom = clipBottom + 32;
+        const enterTop = Math.max(0, sRect.top);
+        const enterBottom = Math.min(window.innerHeight, sRect.bottom);
+        const enterLeft = Math.max(0, sRect.left);
+        const enterRight = Math.min(window.innerWidth, sRect.right);
+        if (enterTop >= enterBottom || enterLeft >= enterRight) return;
 
         let search = lowerBoundByBottom(entries, enterTop);
         if (search.sawZeroRect) {
@@ -583,6 +536,7 @@ function ensureDocumentObservers(): void {
         let pastBottomStreak = 0;
         for (let i = Math.max(0, search.index - 4); i < entries.length; i += 1) {
           const entry = entries[i]!;
+          if (intersecting.has(entry) || prefilled.has(entry)) continue;
           const rect = entry.canvas.getBoundingClientRect();
           if (rect.width === 0 && rect.height === 0) continue;
           if (rect.top >= enterBottom) {
@@ -591,25 +545,21 @@ function ensureDocumentObservers(): void {
             continue;
           }
           pastBottomStreak = 0;
-          if (!entry.visible && rect.bottom > enterTop) {
+          if (rect.bottom > enterTop && rect.right > enterLeft && rect.left < enterRight
+            && !hiddenByInertLayer(entry.canvas)) {
+            prefilled.add(entry);
             newlyVisible.push(entry);
           }
         }
 
-        // 2. 순수 쓰기 단계: 새로 보이는 아바타만 첫 페인트 직전에 즉시 그린다(해제는 IO·유휴 정리 담당).
-        if (newlyVisible.length > 0) {
-          for (const entry of newlyVisible) {
-            entry.visible = true;
-            visibleObserved.add(entry);
-          }
-          renderEntriesNow(newlyVisible);
-        }
-
-        // 연속 순간 점프로 IO 전환을 건너뛴 원거리 캔버스는 스크롤이 멈춘 뒤 한 번에 정리한다.
+        // 2. 첫 페인트만 미리 채운다. 중첩 클립 등으로 실제 교차하지 않은 캔버스는 유휴 때 회수한다.
+        if (newlyVisible.length > 0) renderEntriesNow(newlyVisible);
+        if (prefilled.size === 0) return;
         if (idleReleaseTimer !== null) clearTimeout(idleReleaseTimer);
         idleReleaseTimer = setTimeout(() => {
           idleReleaseTimer = null;
-          sweepFarVisible(scroller);
+          for (const entry of prefilled) releaseCanvasBacking(entry);
+          prefilled.clear();
         }, 250);
       },
       { capture: true, passive: true },
@@ -987,10 +937,6 @@ function copyBatch(batch: AtlasBatch, jobs: readonly DrawJob[], source: CanvasIm
   }
 }
 
-function staticSignature(spec: Mongle3DSpec, lightBg: boolean, fuzz: number): string {
-  return `${spec.baseId}:${spec.shape}:${spec.tone}:${spec.quaker ?? ""}:${spec.role}:${spec.state}:${spec.activity ?? ""}:${spec.size}:${spec.mini ? 1 : 0}:${spec.hideBadge ? 1 : 0}:${lightBg ? 1 : 0}:${fuzz.toFixed(2)}`;
-}
-
 function clearWakeTimer(): void {
   if (timerId !== null) clearTimeout(timerId);
   timerId = null;
@@ -1069,9 +1015,18 @@ function tick(now: number): void {
     chainedFrom = null;
   }
   renderStats.frames += 1;
-  if (typeof document !== "undefined" && document.hidden) return;
-  if (mounted.size === 0) return;
+  renderEntries(visible, now, woken, false);
+}
 
+/** 스크롤·패널 복귀는 박자만 건너뛴다. 같은 화면의 rAF와 셰이더 시각·전환 진행률을 공유한다. */
+function renderEntriesNow(entries: readonly MountedAvatar[]): void {
+  const frameTime = document.timeline?.currentTime;
+  const now = typeof frameTime === "number" ? frameTime : typeof performance !== "undefined" ? performance.now() : Date.now();
+  renderEntries(entries, now, null, true);
+}
+
+function renderEntries(entries: Iterable<MountedAvatar>, now: number, woken: number | null, immediate: boolean): void {
+  if (typeof document !== "undefined" && document.hidden) return;
   const activeEngine = initEngine();
   if (!activeEngine || activeEngine.gl.isContextLost?.() === true) return;
 
@@ -1079,25 +1034,20 @@ function tick(now: number): void {
   const lightBg = isLightTheme();
   const fuzz = currentAvatarFuzz();
   const stepped = isSteppedMotion();
-
   const jobs = new Map<string, DrawJob>();
-  const enqueue = (entry: MountedAvatar, variant: ShaderVariant, frozen: boolean, time: number) => {
-    entry.tier = frozen ? "frozen" : isActiveSpec(entry.spec) ? "active" : "idle";
-    const res = resolveCanvasResolution(entry.spec.size);
-    const params = resolveDrawParams(entry, frozen, time, lightBg, fuzz);
-    const key = drawKey(res, params);
-    const job = jobs.get(key);
-    if (job) job.targets.push(entry);
-    else jobs.set(key, { key, variant, res, params, targets: [entry] });
-  };
-
   const plain: NextDue = { gate: Number.POSITIVE_INFINITY, target: Number.POSITIVE_INFINITY };
   const anchored: NextDue = { gate: Number.POSITIVE_INFINITY, target: Number.POSITIVE_INFINITY };
   let hasLinking = false;
 
-  for (const entry of mounted.values()) {
-    if (!entry.visible) continue;
-    const variant: ShaderVariant = entry.spec.quaker ? "quaker" : "mongle";
+  for (const entry of entries) {
+    const { spec, canvas } = entry;
+    const frozen = isMotionFrozenFor(spec, stepped);
+    if (frozen && entry.frozenSpec === spec) {
+      const res = resolveCanvasResolution(spec.size);
+      if (canvas.width === res && canvas.height === res) continue;
+    }
+
+    const variant: ShaderVariant = spec.quaker ? "quaker" : "mongle";
     const programSlot = ensureProgram(activeEngine, variant);
     if (!programSlot || programSlot.status === "failed") continue;
     if (programSlot.status === "linking") {
@@ -1105,57 +1055,52 @@ function tick(now: number): void {
       continue;
     }
 
-    const frozen = isMotionFrozenFor(entry.spec, stepped);
     if (frozen) {
-      entry.prevState = entry.spec.state;
-      entry.prevActivity = entry.spec.activity;
+      entry.prevState = spec.state;
+      entry.prevActivity = spec.activity;
       entry.transProgress = 1;
-      const res = resolveCanvasResolution(entry.spec.size);
-      const key = staticSignature(entry.spec, lightBg, fuzz);
-      if (entry.staticKey !== key || entry.canvas.width !== res || entry.canvas.height !== res) {
-        entry.tier = "frozen";
-        const params = resolveDrawParams(entry, true, 0, lightBg, fuzz);
-        const dKey = drawKey(res, params);
-        const cached = getFrozenSprite(dKey);
-        if (cached) {
-          copyToTarget(entry, cached, 0, 0, res);
-        } else {
-          const job = jobs.get(dKey);
-          if (job) job.targets.push(entry);
-          else jobs.set(dKey, { key: dKey, variant, res, params, targets: [entry] });
+      entry.frozenSpec = spec;
+      entry.lastRenderedAt = now;
+    } else {
+      if (entry.transProgress < 1) {
+        entry.transProgress = Math.min(1, Math.max(0, (now - entry.transStartedAt) / POSE_TRANSITION_MS));
+        if (entry.transProgress >= 1) {
+          entry.prevState = spec.state;
+          entry.prevActivity = spec.activity;
         }
-        entry.staticKey = key;
-        entry.lastRenderedAt = now;
       }
-      continue;
+
+      const pacing = !stepped && entry.transProgress < 1 ? EVERY_FRAME : framePacingFor(spec, stepped);
+      // 타이머가 깨운 프레임은 목표 시각에 닿은 것으로 본다(지난 vsync 타임스탬프로 불려도 헛걸음하지 않게).
+      const entryNow = pacing.anchored && woken !== null ? Math.max(now, woken) : now;
+      const sinceLast = entryNow - entry.lastRenderedAt;
+      const next = pacing.anchored ? anchored : plain;
+      if (!immediate && pacing.gate > 0 && sinceLast < pacing.gate) {
+        next.gate = Math.min(next.gate, pacing.gate - sinceLast + (entryNow - now));
+        next.target = Math.min(next.target, pacing.period - sinceLast + (entryNow - now));
+        continue;
+      }
+      entry.lastRenderedAt = entryNow;
+      entry.frozenSpec = null;
+      next.gate = Math.min(next.gate, pacing.gate + (entryNow - now));
+      next.target = Math.min(next.target, pacing.period + (entryNow - now));
     }
 
-    if (entry.transProgress < 1) {
-      const nextProgress = Math.min(1, Math.max(0, (now - entry.transStartedAt) / POSE_TRANSITION_MS));
-      entry.transProgress = nextProgress;
-      if (nextProgress >= 1) {
-        entry.prevState = entry.spec.state;
-        entry.prevActivity = entry.spec.activity;
-      }
-    }
-
-    const transitioning = entry.transProgress < 1;
-    const pacing = !stepped && transitioning ? EVERY_FRAME : framePacingFor(entry.spec, stepped);
-    // 타이머가 깨운 프레임은 목표 시각에 닿은 것으로 본다(지난 vsync 타임스탬프로 불려도 헛걸음하지 않게).
-    const entryNow = pacing.anchored && woken !== null ? Math.max(now, woken) : now;
-    const sinceLast = entryNow - entry.lastRenderedAt;
-    const next = pacing.anchored ? anchored : plain;
-    // 아래 남은 시간은 모두 프레임 타임스탬프(now) 기준으로 바꿔 sleepFor 에 넘긴다.
-    if (pacing.gate > 0 && sinceLast < pacing.gate) {
-      next.gate = Math.min(next.gate, pacing.gate - sinceLast + (entryNow - now));
-      next.target = Math.min(next.target, pacing.period - sinceLast + (entryNow - now));
+    // 같은 프레임의 스크롤 선행 그리기·교차 알림·rAF가 겹쳐도 같은 캔버스에는 한 번만 복사한다.
+    const res = resolveCanvasResolution(spec.size);
+    const params = resolveDrawParams(entry, frozen, frozen ? 0 : elapsedSec, lightBg, fuzz);
+    const key = drawKey(res, params);
+    if (entry.lastDrawKey === key && canvas.width === res && canvas.height === res) continue;
+    entry.lastDrawKey = key;
+    entry.tier = frozen ? "frozen" : isActiveSpec(spec) ? "active" : "idle";
+    const cached = frozen ? getFrozenSprite(key) : undefined;
+    if (cached) {
+      copyToTarget(entry, cached, 0, 0, res);
       continue;
     }
-    enqueue(entry, variant, false, elapsedSec);
-    entry.lastRenderedAt = entryNow;
-    entry.staticKey = null;
-    next.gate = Math.min(next.gate, pacing.gate + (entryNow - now));
-    next.target = Math.min(next.target, pacing.period + (entryNow - now));
+    const job = jobs.get(key);
+    if (job) job.targets.push(entry);
+    else jobs.set(key, { key, variant, res, params, targets: [entry] });
   }
 
   if (hasLinking) {
@@ -1163,102 +1108,23 @@ function tick(now: number): void {
     plain.target = Math.min(plain.target, LINK_POLL_MS);
   }
   if (jobs.size > 0) renderJobs(activeEngine, [...jobs.values()], now);
-  sleepFor(plain, anchored, now);
+  if (!immediate) sleepFor(plain, anchored, now);
+  else if (Number.isFinite(plain.gate) || Number.isFinite(anchored.gate)) scheduleLoop();
 }
 
 function scheduleLoop(): void {
   if (typeof document !== "undefined" && document.hidden) return;
-  if (mounted.size === 0 || rafId !== null) return;
+  if (visible.size === 0 || rafId !== null) return;
   clearWakeTimer();
   requestFrame();
 }
 
 function releaseCanvasBacking(entry: MountedAvatar): void {
   entry.ctx = undefined;
-  entry.staticKey = null;
+  entry.frozenSpec = null;
+  entry.lastDrawKey = null;
   if (entry.canvas.width !== 0) entry.canvas.width = 0;
   if (entry.canvas.height !== 0) entry.canvas.height = 0;
-}
-
-/**
- * 뷰포트 여유 반경(rootMargin) 안에 새로 들어온 캔버스를 IntersectionObserver 콜백 안에서 즉시 그린다.
- * Chromium 렌더 단계(IO → Paint) 안에서 백킹을 채우므로 빠른 점프 스크롤에서도 빈 프레임이 생기지 않는다.
- */
-function renderEntriesNow(targets: readonly MountedAvatar[]): void {
-  if (typeof document !== "undefined" && document.hidden) return;
-
-  const now = typeof performance !== "undefined" ? performance.now() : Date.now();
-  const elapsedSec = (now - startTime) * 0.001;
-  const lightBg = isLightTheme();
-  const fuzz = currentAvatarFuzz();
-  const stepped = isSteppedMotion();
-
-  let activeEngine: SharedEngine | null = null;
-  const jobs = new Map<string, DrawJob>();
-  let needsLoop = false;
-
-  for (const entry of targets) {
-    if (!entry.visible) continue;
-    const frozen = isMotionFrozenFor(entry.spec, stepped);
-    const res = resolveCanvasResolution(entry.spec.size);
-    const time = frozen ? 0 : elapsedSec;
-    if (frozen) {
-      entry.prevState = entry.spec.state;
-      entry.prevActivity = entry.spec.activity;
-      entry.transProgress = 1;
-      const sig = staticSignature(entry.spec, lightBg, fuzz);
-      if (entry.staticKey === sig && entry.canvas.width === res && entry.canvas.height === res) continue;
-      entry.tier = "frozen";
-      const params = resolveDrawParams(entry, true, 0, lightBg, fuzz);
-      const key = drawKey(res, params);
-      const cached = getFrozenSprite(key);
-      if (cached) {
-        entry.staticKey = sig;
-        entry.lastRenderedAt = now;
-        copyToTarget(entry, cached, 0, 0, res);
-        continue;
-      }
-      if (!activeEngine) {
-        activeEngine = initEngine();
-        if (!activeEngine || activeEngine.gl.isContextLost?.() === true) return;
-      }
-      const variant: ShaderVariant = entry.spec.quaker ? "quaker" : "mongle";
-      const programSlot = ensureProgram(activeEngine, variant);
-      if (!programSlot || programSlot.status === "failed") continue;
-      if (programSlot.status === "linking") {
-        needsLoop = true;
-        continue;
-      }
-      entry.staticKey = sig;
-      const job = jobs.get(key);
-      if (job) job.targets.push(entry);
-      else jobs.set(key, { key, variant, res, params, targets: [entry] });
-      entry.lastRenderedAt = now;
-      continue;
-    }
-
-    entry.staticKey = null;
-    needsLoop = true;
-    if (!activeEngine) {
-      activeEngine = initEngine();
-      if (!activeEngine || activeEngine.gl.isContextLost?.() === true) return;
-    }
-    const variant: ShaderVariant = entry.spec.quaker ? "quaker" : "mongle";
-    const programSlot = ensureProgram(activeEngine, variant);
-    if (!programSlot || programSlot.status === "failed") continue;
-    if (programSlot.status === "linking") continue;
-
-    entry.tier = isActiveSpec(entry.spec) ? "active" : "idle";
-    const params = resolveDrawParams(entry, false, time, lightBg, fuzz);
-    const key = drawKey(res, params);
-    const job = jobs.get(key);
-    if (job) job.targets.push(entry);
-    else jobs.set(key, { key, variant, res, params, targets: [entry] });
-    entry.lastRenderedAt = now;
-  }
-
-  if (activeEngine && jobs.size > 0) renderJobs(activeEngine, [...jobs.values()], now);
-  if (needsLoop) scheduleLoop();
 }
 
 /** 캔버스를 공용 3D 플러시 렌더러에 등록하거나 사양을 갱신한다. */
@@ -1276,10 +1142,10 @@ export function mountMongle3DCanvas(canvas: HTMLCanvasElement, spec: Mongle3DSpe
     canvas,
     observed,
     spec,
-    visible: !observed,
     hadZeroRect: false,
     lastRenderedAt: 0,
-    staticKey: null,
+    frozenSpec: null,
+    lastDrawKey: null,
     ctx: undefined,
     tier: "idle",
     prevState: spec.state,
@@ -1289,13 +1155,19 @@ export function mountMongle3DCanvas(canvas: HTMLCanvasElement, spec: Mongle3DSpe
   };
   mounted.set(canvas, entry);
   mountedVersion += 1;
-  const acquired = observed ? acquireObserverFor(canvas) : null;
-  if (acquired) acquired.observer.observe(canvas);
-  else scheduleLoop();
+  if (observed) intersectionObserver?.observe(canvas);
+  else {
+    intersecting.add(entry);
+    if (!hiddenByInertLayer(canvas)) visible.add(entry);
+    scheduleLoop();
+  }
   return () => {
-    if (acquired) releaseObserverFor(canvas, acquired.root);
+    if (observed) intersectionObserver?.unobserve(canvas);
     mounted.delete(canvas);
-    visibleObserved.delete(entry);
+    intersecting.delete(entry);
+    visible.delete(entry);
+    prefilled.delete(entry);
+    if (visible.size === 0) stopLoop();
     mountedVersion += 1;
     // 이전 스크롤 캐시에 분리된 MountedAvatar/HTMLCanvasElement 참조가 남지 않도록 즉시 교체한다.
     scrollerEntriesCache = new WeakMap();
@@ -1305,10 +1177,7 @@ export function mountMongle3DCanvas(canvas: HTMLCanvasElement, spec: Mongle3DSpe
         clearTimeout(idleReleaseTimer);
         idleReleaseTimer = null;
       }
-      for (const slot of rootObservers.values()) slot.observer.disconnect();
-      rootObservers.clear();
       clearFrozenSprites();
-      stopLoop();
     }
   };
 }
@@ -1330,6 +1199,5 @@ export function updateMongle3DCanvas(canvas: HTMLCanvasElement, spec: Mongle3DSp
     }
   }
   entry.spec = spec;
-  entry.staticKey = null;
-  if (entry.visible) scheduleLoop();
+  if (visible.has(entry)) scheduleLoop();
 }
