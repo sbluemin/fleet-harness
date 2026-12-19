@@ -1476,7 +1476,9 @@ struct MarkdownBlocksView: View {
           .padding(.vertical, 2)
 
         case .list(let items):
-          VStack(alignment: .leading, spacing: fontSize * 0.35) {
+          // 촘촘한 목록에서는 인접한 SwiftUI 링크의 탭 영역이 겹쳐 앞 항목을 열 수 없다.
+          let spacing = ports.openFile == nil ? fontSize * 0.35 : max(9, fontSize * 0.55)
+          VStack(alignment: .leading, spacing: spacing) {
             ForEach(Array(items.enumerated()), id: \.offset) { _, item in
               let singleParagraph: String? = {
                 if item.blocks.count == 1, case .paragraph(let text) = item.blocks[0] { return text }
