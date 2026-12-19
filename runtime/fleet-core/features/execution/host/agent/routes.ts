@@ -347,15 +347,9 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
     launchAttachments.releaseSession(payload.objectiveId);
   });
 
-  // 관측의 생산자 세대. PTY 는 세션을 세우거나 재기동할 때마다 새 값이고(관측 저장소가 쥐고 세션 DTO 에도 싣는다 — 패널이
-  // 옛 PTY 의 종료와 새 PTY 를 그것으로 가른다), 채팅은 SDK 세션 인스턴스마다 하나다 — 인스턴스는 태어날 때 받은 seed 의
-  // 좌표로 서므로 인스턴스가 곧 한 세대다. 무작위 값이라 Console 을 다시 띄워도 옛 세대와 겹치지 않는다.
-  const chatGenerations = new WeakMap<object, string>();
-  const chatGeneration = (chat: object): string => {
-    let generation = chatGenerations.get(chat);
-    if (!generation) { generation = crypto.randomUUID(); chatGenerations.set(chat, generation); }
-    return generation;
-  };
+  // 관측의 생산자 세대. 채팅은 CLI 대화 문맥마다 하나다 — 셸이 새로 서거나 유휴 회수·퇴역 뒤 새 자식을 열거나
+  // `/clear`로 문맥이 비워지면 새 값이다. 무작위 값이라 Console 을 다시 띄워도 옛 세대와 겹치지 않는다.
+  const chatGeneration = (chat: { readonly sessionGeneration: string }): string => chat.sessionGeneration;
   const consoleObservationTimes = new Map<string, string>();
   const consoleAttentionReasons = new Map<string, "input" | "permission">();
   const unsubscribeConsoleObservation = observability.subscribeAll((event) => {
