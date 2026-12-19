@@ -17,6 +17,8 @@ import {
   restoreElementScrollSnapshot,
   type ScrollSnapshot,
 } from "../../../../core/client/src/runtime/scroll-memory.js";
+import { CommodoreReferenceInput, type CommodoreReferenceInputHandle, type CommodoreReferenceValue } from "../../../commodore/client/commodore-reference-input.js";
+import { getT as getCommodoreT } from "../../../commodore/client/i18n/index.js";
 import { CommodoreAvatar } from "../../../commodore/client/commodore-avatar.js";
 import { openCommodoreConversation, revealCommodoreTurn } from "../../../commodore/client/commodore-conversation.js";
 import { messageCommodore, type CommodoreMessageReceipt } from "../../../commodore/client/commodore-state.js";
@@ -1113,7 +1115,7 @@ export function CommandBoardStage() {
 
   const handleDispatchCard = useCallback(async (
     item: CommandBoardCardItem,
-    text: string,
+    prompt: string | CommodoreReferenceValue,
     targetColumn: CommandBoardColumnId | null = null,
   ) => {
     const commodore = commodoreMap.get(item.commodoreId) ?? null;
@@ -1122,7 +1124,7 @@ export function CommandBoardStage() {
     if (!finish) throw new Error(t("commandBoard.card.dispatching", { name: commName }));
     setToast(null);
     try {
-      const receipt = await dispatchObjectivePrompt(item.commodoreId, item.id, text);
+      const receipt = await dispatchObjectivePrompt(item.commodoreId, item.id, prompt);
       finish(true, receipt);
       if (activeServer !== getActiveServer()) return;
       showToast({ text: t("commandBoard.toast.sent", { name: commName, title: item.title }), commodoreId: item.commodoreId, receipt });
@@ -1240,7 +1242,7 @@ export function CommandBoardStage() {
         onQuickOpenChange={(open) => {
           setQuickInstructCardId((prev) => (open ? item.id : prev === item.id ? null : prev));
         }}
-        onQuickDispatch={(text) => handleDispatchCard(item, text)}
+        onQuickDispatch={(value) => handleDispatchCard(item, value)}
         onQuickTrayExited={handleQuickTrayExited}
         onSelect={(el, target) => handleOpenCard(item.id, el, target)}
         onOpenPacket={options?.onOpenPacket}
@@ -2388,7 +2390,7 @@ export function CommandBoardStage() {
                 setCommandBoardSelectedCardId(nextId);
                 return true;
               }}
-              onDispatch={(text) => handleDispatchCard(desktopSheet.presented!.card, text)}
+              onDispatch={(value) => handleDispatchCard(desktopSheet.presented!.card, value)}
               headerAction={(
                 <>
                   {triageItemIdSet.has(desktopSheet.presented.card.id) ? (
@@ -2680,7 +2682,7 @@ function CommandBoardCard({
   /** 이 카드의 빠른 지시 트레이가 열려 있는지(보드 전체 단일 열림). */
   readonly quickOpen?: boolean;
   readonly onQuickOpenChange?: (open: boolean) => void;
-  readonly onQuickDispatch?: (text: string) => Promise<void>;
+  readonly onQuickDispatch?: (value: CommodoreReferenceValue) => Promise<void>;
   /** 트레이 닫힘 모션이 끝나 언마운트될 때 — 형제 카드 FLIP 복귀 신호. */
   readonly onQuickTrayExited?: () => void;
   readonly onSelect: (trigger: HTMLElement | null, target?: PersonHoldTarget) => void;
@@ -3036,14 +3038,16 @@ function CommandBoardQuickTray({
   readonly onExited: () => void;
   readonly onClose: () => void;
   readonly onDecision: (target: PersonHoldTarget) => void;
-  readonly onDispatch: (text: string) => Promise<void>;
+  readonly onDispatch: (value: CommodoreReferenceValue) => Promise<void>;
 }) {
   const t = useT();
   const trayRef = useRef<HTMLDivElement | null>(null);
-  const inputRef = useRef<HTMLTextAreaElement | null>(null);
+  const inputRef = useRef<CommodoreReferenceInputHandle>(null);
+  const ct = getCommodoreT(useConsoleLocale() === "ko" ? "ko" : "en");
   const server = useOptionalActiveServerStore() ?? getActiveServer();
   const draft = getQuickDraft(cardDraftKey(item.commodoreId, item.id), server);
-  const { text, sending } = useSyncExternalStore(draft.subscribe, draft.read, draft.read);
+  const value = useSyncExternalStore(draft.subscribe, draft.read, draft.read);
+  const { text, sending } = value;
   const [error, setError] = useState<string | null>(null);
   const submitting = useRef(false);
   const presets = commandBoardPresets(item);
@@ -3063,14 +3067,6 @@ function CommandBoardQuickTray({
       if (reason === "escape") restoreCardFocus();
     },
   });
-
-  // 다중 줄 프리셋·입력 시 잘림 없이 자동 확장(최대 88px)
-  useLayoutEffect(() => {
-    const input = inputRef.current;
-    if (!input || !open) return;
-    input.style.height = "auto";
-    input.style.height = `${Math.min(88, Math.max(22, input.scrollHeight))}px`;
-  }, [open, text]);
 
   // 열리면 입력창에 자동 포커스하고, 열 스크롤 영역 아래로 잘리지 않게 카드를 보이는 범위로 끌어온다.
   useEffect(() => {
@@ -3118,7 +3114,7 @@ function CommandBoardQuickTray({
       const input = inputRef.current;
       if (!input) return;
       input.focus();
-      input.setSelectionRange(input.value.length, input.value.length);
+      input.placeCaretAtEnd();
     });
   };
 
@@ -3197,15 +3193,18 @@ function CommandBoardQuickTray({
       </div>
 
       <div className="command-board-quick-composer">
-        <textarea
+        <CommodoreReferenceInput
           ref={inputRef}
+          t={ct}
+          theaterId={item.commodoreId}
+          threadObjectiveId={item.id}
+          surface="quick"
           className="command-board-textarea command-board-quick-input"
-          rows={1}
-          value={text}
+          value={value}
           placeholder={t("commandBoard.quick.placeholder")}
-          aria-label={t("commandBoard.card.promptAria", { name: commodore.name })}
-          onChange={(event) => {
-            draft.edit(event.target.value);
+          ariaLabel={t("commandBoard.card.promptAria", { name: commodore.name })}
+          onChange={(next) => {
+            draft.edit(next);
             if (error) setError(null);
           }}
           onKeyDown={(event) => {

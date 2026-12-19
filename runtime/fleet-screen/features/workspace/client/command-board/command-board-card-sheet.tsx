@@ -28,6 +28,7 @@ import { useCommodoreObjectiveIndex } from "../../../commodore/client/commodore-
 import { buildDispatchTimeline } from "../../../execution/client/agent/chat/group/dispatch-flow-model.js";
 import { ConversationCommodoreContext } from "../../../execution/client/agent/chat/group/speaker-mark.js";
 import { openObjectiveDetail, type OpenObjectiveDetailRequest } from "../../../objectives/client/unified-detail-nav.js";
+import type { CommodoreReferenceValue } from "../../../commodore/client/commodore-reference-input.js";
 import { CommandBoardConversationDrawer } from "./command-board-conversation-drawer.js";
 import {
   criterionFoldKey,
@@ -42,6 +43,7 @@ import {
   type DetailFoldSection,
 } from "./command-board-detail-fold.js";
 import { ObjectiveFlowStrip } from "./command-board-flow-strip.js";
+import { cardDraftKey, getQuickDraft } from "./command-board-store.js";
 import { getT as getCommodoreT } from "../../../commodore/client/i18n/index.js";
 import { prefersReducedMotion } from "../../../commodore/client/motion.js";
 import { actorDid, criterionApproval } from "../../../objectives/client/actors.js";
@@ -323,7 +325,7 @@ export interface CommandBoardCardSheetProps {
   readonly onOpenObjective?: (() => void) | null;
   readonly onOpenCommodore?: () => void;
   readonly onSelectObjective?: (objectiveId: string) => boolean;
-  readonly onDispatch?: (text: string) => Promise<void>;
+  readonly onDispatch?: (value: CommodoreReferenceValue) => Promise<void>;
 }
 
 /** 목록 필터·완료 구간·보드의 표시 여부와 무관하게 같은 목표를 실시간으로 읽는다. */
@@ -635,6 +637,21 @@ function ObjectiveDetailBody({
   const [foldOverrides, writeFoldOverrides] = useFoldOverrides(foldEntryKey(commodoreId, objective.id));
   const deepLinkKey = `${objective.id}|${focusNonce ?? ""}|${section ?? ""}|${focusMissionId ?? ""}|${decisionTarget ?? ""}`;
   const [forcedFolds, setForcedFolds] = useState(() => ({ key: deepLinkKey, keys: deepLinkFoldKeys(section, focusMissionId, decisionTarget) }));
+  // 결정에서 방문한 임무는 대화로 돌아갈 때까지만 펼친다. 직접 접고 펼친 키만 저장한다.
+  const { drawer } = getQuickDraft(cardDraftKey(commodoreId, objective.id), activeServer ?? getActiveServer());
+  const [missionVisit, setMissionVisit] = useState<{
+    drawer: typeof drawer; missionId: string; returnToDecision: () => void; keys: ReadonlySet<string>;
+  } | null>(null);
+  if (missionVisit && (missionVisit.drawer !== drawer || forcedFolds.key !== deepLinkKey || !missionById.has(missionVisit.missionId))) {
+    setMissionVisit(null);
+  }
+  useLayoutEffect(() => {
+    if (!missionVisit) return;
+    return drawer.subscribe(() => {
+      if (drawer.read().open) setMissionVisit(null);
+    });
+  }, [drawer, missionVisit]);
+
   let forcedKeys = forcedFolds.keys;
   if (forcedFolds.key !== deepLinkKey) {
     const next = { key: deepLinkKey, keys: deepLinkFoldKeys(section, focusMissionId, decisionTarget) };
@@ -646,9 +663,15 @@ function ObjectiveDetailBody({
     if (key === "followup" && followupHold) return true;
     return sectionFoldDefault(column, key);
   };
-  const foldOpen = (key: string, fallback: boolean): boolean => forcedKeys.has(key) || resolveFold(foldOverrides, key, fallback);
+  const foldOpen = (key: string, fallback: boolean): boolean =>
+    forcedKeys.has(key) || missionVisit?.keys.has(key) || resolveFold(foldOverrides, key, fallback);
   const toggleFold = (key: string, fallback: boolean) => {
     const current = foldOpen(key, fallback);
+    if (missionVisit?.keys.has(key)) {
+      const keys = new Set(missionVisit.keys);
+      keys.delete(key);
+      setMissionVisit({ ...missionVisit, keys });
+    }
     if (forcedKeys.has(key)) {
       setForcedFolds((prev) => {
         const keys = new Set(prev.keys);
@@ -688,22 +711,39 @@ function ObjectiveDetailBody({
     return () => observer.disconnect();
   }, [noteText]);
 
+  const scrollToDetail = useCallback((target: HTMLElement) => {
+    const scroll = detailScroll();
+    if (!scroll) return;
+    scroll.scrollTo?.({
+      top: scroll.scrollTop + target.getBoundingClientRect().top - scroll.getBoundingClientRect().top - 12,
+      behavior: prefersReducedMotion() ? "auto" : "smooth",
+    });
+  }, [detailScroll]);
   const missionRef = useRef<HTMLLIElement | null>(null);
   const missionReady = !!focusMissionId && missionById.has(focusMissionId);
   useLayoutEffect(() => {
     if (!focusMissionId && !section) return;
     const target = missionRef.current ?? mainScrollRef.current?.querySelector<HTMLElement>(`[data-sheet-section="${section}"]`);
     if (!target) return;
-    const frame = requestAnimationFrame(() => {
-      const scroll = detailScroll();
-      if (!scroll) return;
-      scroll.scrollTo?.({
-        top: scroll.scrollTop + target.getBoundingClientRect().top - scroll.getBoundingClientRect().top - 12,
-        behavior: prefersReducedMotion() ? "auto" : "smooth",
-      });
-    });
+    const frame = requestAnimationFrame(() => scrollToDetail(target));
     return () => cancelAnimationFrame(frame);
-  }, [section, focusMissionId, missionReady, focusNonce]);
+  }, [section, focusMissionId, missionReady, focusNonce, scrollToDetail]);
+
+  const visitedMissionRef = useRef<HTMLButtonElement | null>(null);
+  const visitedMissionId = missionVisit?.missionId;
+  useLayoutEffect(() => {
+    const target = visitedMissionRef.current;
+    if (!target || !visitedMissionId) return;
+    target.focus({ preventScroll: true });
+    // 접힌 구역 아래쪽 임무는 두 겹의 펼침이 끝나야 스크롤 범위에 들어온다.
+    const folds = [target.closest(".command-board-sheet-fold"), target.nextElementSibling];
+    const transitions = folds.flatMap((fold) => fold?.getAnimations?.() ?? []);
+    let cancelled = false;
+    void Promise.allSettled(transitions.map((animation) => animation.finished)).then(() => {
+      if (!cancelled && target.ownerDocument.activeElement === target) scrollToDetail(target);
+    });
+    return () => { cancelled = true; };
+  }, [visitedMissionId, scrollToDetail]);
 
   // 실제 live personHold DOM이 있을 때만 해당 기존 결정 위치로 스크롤하고 비파괴 포커스를 옮긴다.
   const focusDecisionTarget = useCallback((target: PersonHoldTarget): boolean => {
@@ -1129,6 +1169,7 @@ function ObjectiveDetailBody({
       <li key={mission.id} ref={mission.id === focusMissionId ? missionRef : undefined} data-mission-id={mission.id}
         className={`command-board-sheet-mission${mission.done ? " is-done" : ""}${open ? " is-open" : ""}`}>
         <button type="button" className="command-board-sheet-mission-top" aria-expanded={open} aria-controls={detailId}
+          ref={mission.id === visitedMissionId ? visitedMissionRef : undefined}
           onClick={() => toggleFold(foldKey, rowDefault)}>
           <span className={`command-board-sheet-mission-check${mission.done ? " is-done" : ""}`} aria-hidden="true">
             {mission.done ? <CheckMarkGlyph /> : <span>{index + 1}</span>}
@@ -2021,6 +2062,11 @@ function ObjectiveDetailBody({
         </div>
       </div>
       <CommandBoardConversationDrawer objective={objective} language={language} onDispatch={onDispatch} boundaryRef={sheetRootRef}
+        onVisitMission={(missionId: string, returnToDecision: () => void) => {
+          if (!missionById.has(missionId)) return;
+          stopReveal();
+          setMissionVisit({ drawer, missionId, returnToDecision, keys: deepLinkFoldKeys(undefined, missionId, undefined) });
+        }}
         flow={<ObjectiveFlowFooter timeline={conversationTimeline} commodoreId={commodoreId} objectiveId={objective.id}
           language={language} onOpenObjective={openObjectiveAction} />} />
       </div>
@@ -2036,6 +2082,15 @@ function ObjectiveDetailBody({
           </button>
         ) : null}
         <h2 className="command-board-sheet-title" title={objective.title}>{objective.title}</h2>
+        {missionVisit && (
+          <button type="button" className="command-board-link-btn" onClick={() => {
+            setMissionVisit(null);
+            missionVisit.returnToDecision();
+          }}>
+            <ChevronGlyph direction="left" />
+            {t("commandBoard.sheet.returnToDecision")}
+          </button>
+        )}
         {headerAction}
         {item ? <button type="button" className="command-board-icon-btn" aria-label={t("commandBoard.inspector.closeAria")} onClick={onClose}><CloseGlyph /></button> : null}
       </header>

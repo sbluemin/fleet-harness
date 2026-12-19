@@ -1,3 +1,4 @@
+import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
 import { MenuCheckGlyph } from "@fleet-console/ui/react";
 import { forwardRef, useCallback, useEffect, useId, useImperativeHandle, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
 
@@ -50,7 +51,7 @@ import {
   useObjectivePanelDrawerMode,
   useObjectivePanelState,
 } from "./commodore-objective-panel-store.js";
-import { commodoreLanguage, setCommodoreCoordinates, useCommodore, useCommodoreRoster } from "./commodore-state.js";
+import { type CommodoreOutgoingReference, commodoreLanguage, setCommodoreCoordinates, useCommodore, useCommodoreRoster } from "./commodore-state.js";
 import type { CommodoreMessageKey } from "./i18n/index.js";
 import { goToObjective, findFinishedObjective, finishedObjectives, finishedObjectivesLoaded, loadFinishedObjectives, readTheater, subscribeFinishedObjectivesStore, useObjectiveTheater, renderObjectiveAvatar } from "./board.js";
 import { CommodoreAvatar } from "./commodore-avatar.js";
@@ -69,6 +70,12 @@ export interface CommodoreReference {
   readonly kind?: "commodore" | "plugin";
   /** 클라이언트 렌더링용 설치 플러그인 아이콘 URL(직렬화·전송 대상 아님). */
   readonly iconUrl?: string;
+}
+
+export function outgoingReference(reference: CommodoreReference): CommodoreOutgoingReference {
+  if (reference.kind === "commodore") return { kind: "commodore", id: reference.id };
+  if (reference.kind === "plugin") return { kind: "plugin", id: reference.id, label: reference.title };
+  return reference.id;
 }
 
 const referenceKey = (ref: CommodoreReference): string => {
@@ -90,9 +97,13 @@ export interface CommodoreReferenceInputHandle {
   focus: (options?: FocusOptions) => void;
   /** + 메뉴 「지휘관 참조」 — 커서 자리에 '@' 를 넣어 목록을 연다. */
   openReferences: () => void;
+  placeCaretAtEnd: () => void;
 }
 
 export interface CommodoreReferenceInputProps {
+  /** 목표 대화에서 자동으로 붙이는 참조. 편집기 밖에서 한 자리를 차지한다. */
+  readonly threadObjectiveId?: string;
+  readonly onFocus?: () => void;
   readonly selectionMemory?: RichInlineEditorProps["selectionMemory"];
   readonly t: T;
   readonly theaterId: string;
@@ -103,8 +114,8 @@ export interface CommodoreReferenceInputProps {
   readonly placeholder: string;
   readonly ariaLabel: string;
   readonly ariaDescribedBy?: string;
-  /** 표면 구분 — 태스크포스는 인용·사령관 /clear·모델·패널 제어를 제외한다. */
-  readonly surface?: "commodore" | "taskforce";
+  /** 빠른 지시는 기존 토큰만 편집한다. 태스크포스는 인용·사령관 /clear·모델·패널 제어를 제외한다. */
+  readonly surface?: "commodore" | "taskforce" | "quick";
   /** 목록이 열려 있지 않을 때의 키 — 보내기·/clear 확인. 처리했으면 preventDefault 한다. */
   readonly onKeyDown?: (event: KeyboardEvent<HTMLDivElement>) => void;
   readonly onKeyUp?: (event: KeyboardEvent<HTMLDivElement>) => void;
@@ -164,10 +175,11 @@ function fromInlineRef(ref: ComposerInlineRef): CommodoreReference {
 }
 
 /** 중복·상한을 넘는 참조 노드를 걸러낸다(총 12개, 동료 사령관·목표 합계 3개). */
-function enforceCommodoreRefLimits(nodes: readonly ComposerEditorNode[]): readonly ComposerEditorNode[] {
+function enforceCommodoreRefLimits(nodes: readonly ComposerEditorNode[], threadObjectiveId?: string): readonly ComposerEditorNode[] {
   const seen = new Set<string>();
-  let total = 0;
-  let entities = 0;
+  if (threadObjectiveId) seen.add("objective:" + threadObjectiveId);
+  let total = seen.size;
+  let entities = seen.size;
   const out: ComposerEditorNode[] = [];
   for (const node of nodes) {
     if (node.type !== "mention") {
@@ -272,6 +284,7 @@ export const CommodoreReferenceInput = forwardRef<CommodoreReferenceInputHandle,
     ariaLabel,
     ariaDescribedBy,
     surface,
+    threadObjectiveId,
     allowedCommodoreIds,
     onAttachImage,
     onAttachQuote,
@@ -300,10 +313,10 @@ export const CommodoreReferenceInput = forwardRef<CommodoreReferenceInputHandle,
   );
 
   const handleNodesChange = useCallback((nodes: readonly ComposerEditorNode[]) => {
-    const bounded = enforceCommodoreRefLimits(nodes);
+    const bounded = enforceCommodoreRefLimits(nodes, threadObjectiveId);
     const { text, references } = nodesToReferenceValue(bounded);
     onChange({ text, references: references.map(fromInlineRef) });
-  }, [onChange]);
+  }, [onChange, threadObjectiveId]);
 
   const handleTriggerChange = useCallback((next: ComposerDeckTrigger | null) => {
     if (!next) {
@@ -322,9 +335,28 @@ export const CommodoreReferenceInput = forwardRef<CommodoreReferenceInputHandle,
   }, []);
 
   const deckOpen = trigger !== null && !disabled;
+  // 닫히는 동안에는 마지막 목록의 모양만 남기고 키·포인터 입력은 즉시 놓는다.
+  const [lastTrigger, setLastTrigger] = useState<ComposerDeckTrigger | null>(null);
+  useEffect(() => {
+    if (deckOpen) { setLastTrigger(trigger); return; }
+    if (!lastTrigger) return;
+    const timer = setTimeout(() => setLastTrigger(null), 160);
+    return () => clearTimeout(timer);
+  }, [deckOpen, trigger, lastTrigger]);
+  const visibleTrigger = deckOpen ? trigger : lastTrigger;
+  const deckSurface = useRef<HTMLDivElement>(null);
+  // Esc는 편집기의 하위 메뉴부터 닫는다. 바깥 목표 대화까지 한꺼번에 닫지 않는다.
+  usePopupDismiss({
+    open: deckOpen && !!threadObjectiveId,
+    surfaceRef: deckSurface,
+    dismissOnEscape: false,
+    dismissOnOutsidePointer: false,
+    onDismiss: () => setTrigger(null),
+  });
 
   useImperativeHandle(ref, () => ({
     focus: (options) => editorRef.current?.focus(options),
+    placeCaretAtEnd: () => editorRef.current?.placeCaretAtEnd(),
     openReferences: () => {
       if (disabled) return;
       dismissedKeyRef.current = null;
@@ -386,8 +418,9 @@ export const CommodoreReferenceInput = forwardRef<CommodoreReferenceInputHandle,
         ariaControls={deckOpen ? deckId : undefined}
         ariaExpanded={deckOpen}
         ariaActiveDescendant={deckOpen ? activeDescendantId : undefined}
-        allowAt
-        allowSlash
+        allowAt={surface !== "quick"}
+        allowSlash={surface !== "quick"}
+        onFocus={() => props.onFocus?.()}
         onTriggerChange={handleTriggerChange}
         onDeckKeyDown={handleDeckKeyDown}
         getPendingImeDeckCommit={getPendingImeDeckCommit}
@@ -404,27 +437,30 @@ export const CommodoreReferenceInput = forwardRef<CommodoreReferenceInputHandle,
         isFile={isFile}
         renderRefIcon={renderRefIcon}
       />
-      {deckOpen && trigger ? (
-        <CommodoreReferenceDeck
-          t={t}
-          theaterId={theaterId}
-          value={value}
-          deckId={deckId}
-          trigger={trigger}
-          isTaskforce={isTaskforce}
-          allowedCommodoreIds={allowedCommodoreIds}
-          onAttachImage={onAttachImage}
-          onAttachQuote={onAttachQuote}
-          onPickSlashClear={onPickSlashClear}
-          onSettingError={onSettingError}
-          editorRef={editorRef}
-          dismissedKeyRef={dismissedKeyRef}
-          setTrigger={setTrigger}
-          closeDeck={closeDeck}
-          clearTriggerRange={clearTriggerRange}
-          deckBridgeRef={deckBridgeRef}
-          onActiveDescendantChange={setActiveDescendantId}
-        />
+      {visibleTrigger ? (
+        <div ref={deckSurface} className="objectives-commodore-ref-layer" inert={!deckOpen}>
+          <CommodoreReferenceDeck
+            t={t}
+            theaterId={theaterId}
+            value={value}
+            deckId={deckId}
+            trigger={visibleTrigger}
+            threadObjectiveId={threadObjectiveId}
+            isTaskforce={isTaskforce}
+            allowedCommodoreIds={allowedCommodoreIds}
+            onAttachImage={onAttachImage}
+            onAttachQuote={onAttachQuote}
+            onPickSlashClear={onPickSlashClear}
+            onSettingError={onSettingError}
+            editorRef={editorRef}
+            dismissedKeyRef={dismissedKeyRef}
+            setTrigger={setTrigger}
+            closeDeck={closeDeck}
+            clearTriggerRange={clearTriggerRange}
+            deckBridgeRef={deckBridgeRef}
+            onActiveDescendantChange={setActiveDescendantId}
+          />
+        </div>
       ) : null}
     </>
   );
@@ -437,6 +473,7 @@ function CommodoreReferenceDeck({
   value,
   deckId,
   trigger,
+  threadObjectiveId,
   isTaskforce,
   allowedCommodoreIds,
   onAttachImage,
@@ -456,6 +493,7 @@ function CommodoreReferenceDeck({
   readonly value: CommodoreReferenceValue;
   readonly deckId: string;
   readonly trigger: ComposerDeckTrigger;
+  readonly threadObjectiveId: string | undefined;
   readonly isTaskforce: boolean;
   readonly allowedCommodoreIds?: readonly string[] | undefined;
   readonly onAttachImage?: (() => void) | undefined;
@@ -514,9 +552,13 @@ function CommodoreReferenceDeck({
     return map;
   }, [clusterIndex]);
 
-  const takenKeys = useMemo(() => new Set(value.references.map(referenceKey)), [value.references]);
-  const totalFull = value.references.length >= MAX_COMMODORE_REFERENCES;
-  const entityCount = useMemo(() => value.references.filter(isEntityReference).length, [value.references]);
+  const takenKeys = useMemo(() => {
+    const keys = new Set(value.references.map(referenceKey));
+    if (threadObjectiveId) keys.add("objective:" + threadObjectiveId);
+    return keys;
+  }, [value.references, threadObjectiveId]);
+  const totalFull = takenKeys.size >= MAX_COMMODORE_REFERENCES;
+  const entityCount = value.references.filter(isEntityReference).length + (threadObjectiveId ? 1 : 0);
   const entityFull = entityCount >= MAX_COMMODORE_ENTITY_REFERENCES;
 
   const pickInlineRef = useCallback((inlineRef: ComposerInlineRef) => {
@@ -717,7 +759,7 @@ function CommodoreReferenceDeck({
     const sections: UnifiedDeckSection[] = [];
 
     // 1. 명령 — 사령관만 `/clear` (태스크포스에는 절대 노출하지 않음!)
-    if (!isTaskforce) {
+    if (!isTaskforce && onPickSlashClear) {
       sections.push({
         id: "commands",
         title: ct("composer.deck.section.commands"),
@@ -809,7 +851,7 @@ function CommodoreReferenceDeck({
       }
     }
 
-    settingItems.push({
+    if (!threadObjectiveId) settingItems.push({
       id: "set:width",
       label: "/width",
       searchText: "width wide narrow",
@@ -842,7 +884,7 @@ function CommodoreReferenceDeck({
       ],
     });
 
-    if (!isTaskforce) {
+    if (!isTaskforce && !threadObjectiveId) {
       const hasActive = hasActiveCommanderSession(objectives);
       const panelOpen = isObjectivePanelVisible(theaterId, hasActive, panelIsDrawer);
       settingItems.push({
@@ -918,6 +960,7 @@ function CommodoreReferenceDeck({
     return sections;
   }, [
     slashOpen,
+    threadObjectiveId,
     isTaskforce,
     commodoreView,
     rawRoster,

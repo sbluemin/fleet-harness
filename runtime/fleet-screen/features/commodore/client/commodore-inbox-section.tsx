@@ -30,7 +30,7 @@ import { commanderByJudgment, commanderCoordinates, commanderValue, CommodoreCoo
 import { ENDED_ASK_CODES } from "./commodore-ask.js";
 import { type CommodoreDecisionDock } from "./commodore-person-inbox.js";
 import { CommodoreMentionGlyph } from "./commodore-glyphs.js";
-import { CommodoreReferenceInput, type CommodoreReference, type CommodoreReferenceInputHandle, type CommodoreReferenceInputProps } from "./commodore-reference-input.js";
+import { CommodoreReferenceInput, outgoingReference, type CommodoreReference, type CommodoreReferenceInputHandle, type CommodoreReferenceInputProps } from "./commodore-reference-input.js";
 import { clockTime, nextRoutineWord } from "./commodore-header.js";
 import { CommodoreRoutines } from "./commodore-routines.js";
 import {
@@ -835,11 +835,7 @@ function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running
     onClear(); setBudgetNotice(null); setMenuOpen(false);
     setSending(true);
     const ids = draft.attachments.ids();
-    const outgoingReferences: readonly CommodoreOutgoingReference[] = sent.references.map((reference) => {
-      if (reference.kind === "commodore") return { kind: "commodore" as const, id: reference.id };
-      if (reference.kind === "plugin") return { kind: "plugin" as const, id: reference.id, label: reference.title };
-      return reference.id;
-    });
+    const outgoingReferences = sent.references.map(outgoingReference);
     // 실패하면 쓴 말과 이미지는 남는다 — 입력창 위 안내 줄이 이유를 말한다. 만료만 칩을 걷는다.
     const deliver = sender ? sender({ text: message, attachmentIds: ids, references: outgoingReferences, clientSendId }) : messageCommodore(theaterId, message, ids, outgoingReferences, { clientSendId });
     void deliver.then((receipt) => {

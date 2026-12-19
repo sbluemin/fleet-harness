@@ -6,6 +6,7 @@ import { ChevronGlyph } from "@fleet-console/ui/react";
 import { useT } from "../../../../core/client/src/i18n/index.js";
 import { useOptionalActiveServerStore } from "../../../../core/client/src/runtime/screen-context.js";
 import { getActiveServer } from "../../../../core/client/src/runtime/server-bucket.js";
+import { CommodoreReferenceInput, type CommodoreReferenceInputHandle, type CommodoreReferenceValue } from "../../../commodore/client/commodore-reference-input.js";
 import { loadCommodore, loadTranscript, transcriptNeeded, useCommodore, useCommodoreName } from "../../../commodore/client/commodore-state.js";
 import { getT as getCommodoreT } from "../../../commodore/client/i18n/index.js";
 import { openCommodoreConversation } from "../../../commodore/client/commodore-conversation-nav.js";
@@ -20,7 +21,8 @@ import { dispatchObjectivePrompt } from "./command-board-data.js";
 import { cardDraftKey, getQuickDraft } from "./command-board-store.js";
 import "./command-board-conversation-drawer.css";
 
-function DecisionRow({ item, objective, language, time, expanded, toggle }: {
+function DecisionRow({ item, objective, language, time, expanded, toggle, visit }: {
+  visit: (missionId: string, link: HTMLButtonElement) => void;
   item: ConversationDecision; objective: Objective; language: "en" | "ko"; time: string; expanded: boolean; toggle: () => void;
 }) {
   const t = useT();
@@ -54,7 +56,11 @@ function DecisionRow({ item, objective, language, time, expanded, toggle }: {
         {why && <p><b>{t("commandBoard.chat.why")}</b> <LinkText text={why} /></p>}
         <div className="command-board-chat-meta">
           <span>{t("commandBoard.chat.decision")} · {speaker.name}</span>
-          {mission && <span>{ot("objectives.decisions.mission", { n: index + 1 })} · {missionTitle(mission)}</span>}
+          {mission && <button type="button" className="command-board-chat-mission"
+            onClick={(event) => visit(mission.id, event.currentTarget)}>
+            {ot("objectives.decisions.mission", { n: index + 1 })} · {missionTitle(mission)}
+            <ChevronGlyph direction="right" />
+          </button>}
           {member && <span>{member.role}</span>}
         </div>
       </div>
@@ -62,8 +68,9 @@ function DecisionRow({ item, objective, language, time, expanded, toggle }: {
   </div>;
 }
 
-export function CommandBoardConversationDrawer({ objective, language, onDispatch, boundaryRef, flow }: {
-  objective: Objective; language: "en" | "ko"; onDispatch?: (text: string) => Promise<void>;
+export function CommandBoardConversationDrawer({ objective, language, onDispatch, onVisitMission, boundaryRef, flow }: {
+  onVisitMission: (missionId: string, returnToDecision: () => void) => void;
+  objective: Objective; language: "en" | "ko"; onDispatch?: (value: CommodoreReferenceValue) => Promise<void>;
   boundaryRef?: RefObject<HTMLElement | null>;
   /** 입력창 바로 위에 고정되는 목표 흐름 줄. 서랍은 스크롤 영역만 덮으므로 흐름 줄과 입력창은 제자리에 남는다. */
   flow?: ReactNode;
@@ -88,7 +95,7 @@ export function CommandBoardConversationDrawer({ objective, language, onDispatch
   const list = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
-  const input = useRef<HTMLInputElement>(null);
+  const input = useRef<CommodoreReferenceInputHandle>(null);
   const drag = useRef<{ pointer: number; y: number } | null>(null);
   // 끝으로 이동한 뒤 scroll 이벤트가 오기 전에 OpenUI가 커져도 사용자 스크롤로 보지 않는다.
   const followTop = useRef<number | null>(null);
@@ -125,12 +132,27 @@ export function CommandBoardConversationDrawer({ objective, language, onDispatch
     panel.current?.removeAttribute("data-dragging");
     drawer.setOpen(false);
     if (focusTrigger) {
-      requestAnimationFrame(() => trigger.current?.focus({ preventScroll: true }));
-    } else if (blurInput && input.current && input.current.ownerDocument.activeElement === input.current) {
-      input.current.blur();
+      requestAnimationFrame(() => {
+        if (trigger.current?.hidden) footer.current?.querySelector<HTMLElement>(".command-board-sheet-send")?.focus({ preventScroll: true });
+        else trigger.current?.focus({ preventScroll: true });
+      });
+    } else if (blurInput) {
+      const active = footer.current?.ownerDocument.activeElement;
+      if (active instanceof HTMLElement && footer.current?.contains(active)) active.blur();
     }
   };
   const collapse = () => dismiss(true);
+  const visit = (missionId: string, link: HTMLButtonElement) => {
+    dismiss(false);
+    onVisitMission(missionId, () => {
+      drawer.setOpen(true);
+      requestAnimationFrame(() => {
+        if (!drawer.read().open || !link.isConnected) return;
+        link.focus({ preventScroll: true });
+        link.scrollIntoView({ block: "nearest" });
+      });
+    });
+  };
   const anchors = useMemo(() => (boundaryRef ? [footer, boundaryRef] : [footer]), [boundaryRef]);
   usePopupDismiss({
     open: activated && open,
@@ -264,7 +286,7 @@ export function CommandBoardConversationDrawer({ objective, language, onDispatch
               if (item.kind === "date") return <div key={item.id} className="command-board-chat-date">
                 {new Date(item.at).toDateString() === today ? t("archive.day.today") : date.format(item.at)}
               </div>;
-              if (item.kind === "decision") return <DecisionRow key={item.id} item={item} objective={objective} language={language}
+              if (item.kind === "decision") return <DecisionRow key={item.id} item={item} objective={objective} language={language} visit={visit}
                 time={clock.format(item.at)} expanded={expanded.has(item.decision.id)} toggle={() => drawer.toggleDecision(item.decision.id)} />;
               const human = item.speaker.kind === "human";
               const label = item.kind === "consult" ? t("commandBoard.chat.consult") : item.kind === "ask" ? t("commandBoard.chat.ask")
@@ -293,34 +315,42 @@ export function CommandBoardConversationDrawer({ objective, language, onDispatch
         </div>
       </section>
     </div>
-    <ConversationComposer draft={draft} open={open} seen={seen} footer={footer} input={input} list={list} trigger={trigger} language={language}
+    <ConversationComposer objective={objective} draft={draft} open={open} seen={seen} footer={footer} input={input} list={list} trigger={trigger} language={language}
       panelId={panelId} hasMessages={items.length > 0} pending={pending} error={error} send={send} flow={flow} />
   </>;
 }
 
 /** 빠른 지시와 초안은 공유하되, 한 글자마다 대화 목록 전체를 다시 그리지는 않는다. */
-function ConversationComposer({ draft, open, seen, footer, input, list, trigger, language, panelId, hasMessages, pending, error, send, flow }: {
+function ConversationComposer({ objective, draft, open, seen, footer, input, list, trigger, language, panelId, hasMessages, pending, error, send, flow }: {
+  objective: Objective;
   draft: ReturnType<typeof getQuickDraft>; open: boolean; seen: boolean; language: "en" | "ko"; panelId: string;
-  footer: RefObject<HTMLElement | null>; input: RefObject<HTMLInputElement | null>; list: RefObject<HTMLDivElement | null>; trigger: RefObject<HTMLButtonElement | null>;
+  footer: RefObject<HTMLElement | null>; input: RefObject<CommodoreReferenceInputHandle | null>; list: RefObject<HTMLDivElement | null>; trigger: RefObject<HTMLButtonElement | null>;
   hasMessages: boolean; pending: boolean; error: string | null; send: () => Promise<void>; flow?: ReactNode;
 }) {
   const t = useT();
   const ct = getCommodoreT(language);
   const ot = getT(language);
-  const { text, sending } = useSyncExternalStore(draft.subscribe, draft.read, draft.read);
+  const value = useSyncExternalStore(draft.subscribe, draft.read, draft.read);
+  const { text, sending } = value;
+  const [settingError, setSettingError] = useState<string | null>(null);
   const showDot = !open && (pending || (!seen && hasMessages));
   return (
     <footer ref={footer} className="command-board-sheet-footer">
-      {error && <p className="command-board-error" role="alert">{error}</p>}
+      {(error || settingError) && <p className="command-board-error" role="alert">{error || settingError}</p>}
       {flow}
       <form className="command-board-sheet-composer" onSubmit={(event) => { event.preventDefault(); void send(); }}>
         {showDot && <span className="command-board-chat-dot" data-pending={pending} title={pending ? ot("objectives.consultations.unanswered") : t("commandBoard.chat.title")} />}
-        <input type="text" ref={input} className="command-board-sheet-input" value={text} autoComplete="off"
-          placeholder={ct("commodore.panel.composerPlaceholder")} aria-label={ct("commodore.panel.composerPlaceholder")}
-          aria-controls={panelId} aria-expanded={open}
-          onFocus={() => { if (!open) draft.drawer.setOpen(true); }} onClick={() => { if (!open) draft.drawer.setOpen(true); }}
-          onChange={(event) => draft.edit(event.target.value.replaceAll(CONVERSATION_REFERENCE_MARK, ""))}
-          onKeyDown={(event) => { if (event.key === "Enter" && (event.nativeEvent.isComposing || event.keyCode === 229)) event.preventDefault(); }} />
+        <CommodoreReferenceInput ref={input} t={ct} theaterId={objective.commodoreId} threadObjectiveId={objective.id}
+          className="command-board-sheet-input" value={value}
+          onChange={(next) => { setSettingError(null); draft.edit(next); }}
+          onSettingError={(caught) => setSettingError(ct("commodore.failed", { code: caught instanceof Error ? caught.message : "failed" }))}
+          placeholder={ct("commodore.panel.composerPlaceholder")} ariaLabel={ct("commodore.panel.composerPlaceholder")}
+          onFocus={() => { if (!open) draft.drawer.setOpen(true); }}
+          onKeyDown={(event) => {
+            if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing || event.keyCode === 229) return;
+            event.preventDefault();
+            if (!event.repeat) void send();
+          }} />
         <button type="button" ref={trigger} className="command-board-chat-toggle" hidden={open || text.trim() !== ""} aria-controls={panelId} aria-expanded={open}
           aria-label={t("commandBoard.chat.open")} onClick={() => { draft.drawer.setOpen(true); requestAnimationFrame(() => list.current?.focus({ preventScroll: true })); }}>
           <ChevronGlyph direction="up" />

@@ -204,6 +204,22 @@
 .command-board-chat-row strong { color: var(--text-primary); font-size: var(--t-sm); font-weight: var(--weight-medium); }
 .command-board-chat-label { display: inline-flex; align-items: center; gap: 6px; color: var(--positive-ink); }
 .command-board-chat-label[data-declined] { color: var(--text-secondary); }
+.command-board-chat-mission {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+  border: 0;
+  padding: 3px 5px;
+  border-radius: var(--radius-xs);
+  color: var(--text-secondary);
+  background: transparent;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.command-board-chat-mission svg { width: 12px; height: 12px; flex: none; }
+.command-board-chat-mission:is(:hover, :focus-visible) { color: var(--text-primary); background: var(--wash-hover); }
 .command-board-chat-reason { display: grid; grid-template-rows: 0fr; }
 .command-board-chat-reason:not([inert]) { grid-template-rows: 1fr; }
 .command-board-chat-reason > div { min-height: 0; overflow: hidden; padding-inline: 24px 8px; color: var(--text-secondary); }

@@ -4,6 +4,7 @@ import { getOptionalScreenStorage } from "../../../../core/client/src/runtime/sc
 import { createServerBucket, getActiveServer } from "../../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
 import type { CommandBoardCardItem, CommandBoardPendingDispatch } from "./command-board-data.js";
+import type { CommodoreReferenceValue } from "../../../commodore/client/commodore-reference-input.js";
 import type { DecisionPacketResume } from "../../../objectives/client/decision-packet.js";
 import { setContextFlyout } from "../conversation/context-rail/store.js";
 import { getConversationSurface, subscribeConversationSurface } from "../conversation/conversation-surface-store.js";
@@ -117,7 +118,7 @@ function createConversationDrawer() {
 
 // 타이핑은 해당 트레이만 구독한다. 보드 전체 스냅샷이나 기기 저장소에는 넣지 않는다.
 function createQuickDraft() {
-  let current = { text: "", sending: false };
+  let current: CommodoreReferenceValue & { sending: boolean } = { text: "", references: [], sending: false };
   const subscribers = new Set<() => void>();
   const update = (next: typeof current) => {
     current = next;
@@ -130,20 +131,22 @@ function createQuickDraft() {
       return () => { subscribers.delete(notify); };
     },
     drawer: createConversationDrawer(),
-    edit: (text: string) => update({ ...current, text }),
-    async send(dispatch: (text: string) => Promise<void>, preset?: string) {
+    edit: (value: string | CommodoreReferenceValue) => update({
+      ...current, ...(typeof value === "string" ? { text: value, references: [] } : value),
+    }),
+    async send(dispatch: (value: CommodoreReferenceValue) => Promise<void>, preset?: string) {
       if (current.sending) return false;
       const sent = { ...current, sending: true };
       update(sent);
       try {
-        await dispatch((preset ?? sent.text).trim());
+        await dispatch({ text: (preset ?? sent.text).trim(), references: preset === undefined ? sent.references : [] });
       } catch (error) {
         update({ ...current, sending: false });
         throw error;
       }
       // 같은 문장을 다시 입력해도 다른 편집이다. 즉시 전송 칩은 입력 중인 문장을 소비하지 않는다.
       const unchanged = current === sent;
-      update({ text: unchanged && preset === undefined ? "" : current.text, sending: false });
+      update(unchanged && preset === undefined ? { text: "", references: [], sending: false } : { ...current, sending: false });
       return unchanged;
     },
   };
