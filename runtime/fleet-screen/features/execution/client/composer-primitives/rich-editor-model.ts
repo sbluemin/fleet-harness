@@ -23,6 +23,7 @@ export type ComposerRefIconKey =
   | "terminal"
   | "sliders"
   | "browser"
+  | "chrome"
   | "desktop";
 
 export interface ComposerInlineRef {
@@ -53,7 +54,7 @@ export const FLEET_COMPOSER_CLIPBOARD_MIME = "application/x-fleet-composer";
 
 const VALID_TONES = new Set<string>(["blue", "red", "emerald", "violet", "amber", "teal", "rose", "indigo"]);
 const VALID_KINDS = new Set<string>(["objective", "peerObjective", "commodore", "plugin", "tool", "tab", "member", "broadcast", "agent"]);
-const VALID_ICONS = new Set<string>(["plugin", "file", "folder", "image", "quote", "person", "users", "target", "spark", "terminal", "sliders", "browser", "desktop"]);
+const VALID_ICONS = new Set<string>(["plugin", "file", "folder", "image", "quote", "person", "users", "target", "spark", "terminal", "sliders", "browser", "chrome", "desktop"]);
 
 export function stripReferenceMarks(text: string): string {
   return text.split(CONVERSATION_REFERENCE_MARK).join("");

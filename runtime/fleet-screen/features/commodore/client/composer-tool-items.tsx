@@ -7,7 +7,14 @@ import type { ComposerTools } from "./composer-tools.js";
 
 export function inlineToolRef(ref: ComposerToolReference, label: string): ComposerInlineRef & { readonly iconKey: ComposerRefIconKey } {
   const computer = ref.kind === "tool" && ref.id === "computer";
-  return { kind: ref.kind, id: ref.id, label, tone: computer ? "violet" : "blue", iconKey: computer ? "desktop" : "browser" };
+  const chrome = ref.kind === "tool" && ref.id === "chrome";
+  return {
+    kind: ref.kind,
+    id: ref.id,
+    label,
+    tone: computer ? "violet" : "blue",
+    iconKey: computer ? "desktop" : chrome ? "chrome" : "browser",
+  };
 }
 
 /** 파비콘은 목록에만 쓰고, 선택은 편집기의 토큰 삽입 경로만 거친다. */
