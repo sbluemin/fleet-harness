@@ -125,6 +125,8 @@ type StubOptions = {
   box?: { content: number[] };
   hit?: { ok: boolean; reason?: string; x: number; y: number; disabled: boolean; hit: { tag: string; id: string | null; text: string; disabled: boolean; selector: string } | null };
   onDispatch?: () => void;
+  mainFrame?: { id: string; url: string; loaderId: string };
+  onCapture?: () => void;
   delayBoxMs?: number;
   detachOnNavigate?: boolean;
 };
@@ -211,7 +213,10 @@ function createStubDesktop(options: StubOptions = {}) {
           const box = layouts.get(id) ?? (size ? { width: size.width, height: size.height } : defaultLayout);
           return { cssLayoutViewport: { clientWidth: box.width, clientHeight: box.height } } as T;
         }
+        case "Page.getFrameTree":
+          return { frameTree: { frame: options.mainFrame } } as T;
         case "Page.captureScreenshot":
+          options.onCapture?.();
           captureClips.push((_params.clip ?? {}) as { scale?: number });
           return { data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=" } as T;
         case "DOM.resolveNode":
@@ -517,6 +522,47 @@ describe("objectiveRecord browser service contracts", () => {
       controller.abort();
       await expect(pending).rejects.toThrow(/browser_call_interrupted/);
       expect(dispatches).toEqual([]);
+    } finally {
+      await service.dispose();
+    }
+  });
+
+  it("links a preview only to the confirmed document, even across same-URL reloads", async () => {
+    const frame = { id: "main", url: "https://example.com/", loaderId: "private-loader" };
+    const options: StubOptions = { mainFrame: frame };
+    const desktop = createStubDesktop(options);
+    const service = createService(desktop);
+    const commit = () => desktop.emit({ method: "Page.frameNavigated", sessionId: "view-stub-1", params: { frame } });
+    const capture = () => service.screenshot(OBJECTIVE, { includeSource: true });
+    try {
+      const tab = await service.createTab(OBJECTIVE, null, "user", { show: true });
+      expect((await capture()).source).toBeUndefined();
+      commit();
+      const first = (await capture()).source;
+      expect(first).toEqual({ tabId: tab.id, spaceId: tab.spaceId, documentId: expect.any(String) });
+      expect(first!.documentId).not.toBe(frame.loaderId);
+      expect(service.state(OBJECTIVE).tabs[0]?.documentId).toBe(first!.documentId);
+
+      // 엔진의 문서는 바뀌었으나 이동 이벤트가 아직 도착하지 않았다.
+      options.onCapture = () => { frame.loaderId = "second"; };
+      expect((await capture()).source).toBeUndefined();
+      commit();
+      const second = service.state(OBJECTIVE).tabs[0]?.documentId;
+      expect(second).toBeTruthy();
+      expect(second).not.toBe(first!.documentId);
+
+      // 캡처 도중 이동 후 원래 loader 로 돌아와도 이전 문서로 연결하지 않는다.
+      options.onCapture = () => {
+        frame.loaderId = "third";
+        commit();
+        frame.loaderId = "second";
+        commit();
+      };
+      expect((await capture()).source).toBeUndefined();
+      expect(service.state(OBJECTIVE).tabs[0]?.documentId).not.toBe(second);
+      frame.loaderId = "";
+      commit();
+      expect(service.state(OBJECTIVE).tabs[0]?.documentId).toBeUndefined();
     } finally {
       await service.dispose();
     }
