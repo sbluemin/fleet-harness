@@ -286,13 +286,14 @@ export function createBrowserRouter(deps: BrowserRouteDeps): RouteHandler {
       if (action === "viewport") {
         const preset = body.preset === "responsive" || body.preset === "mobile" || body.preset === "tablet" ? body.preset : undefined;
         const colorScheme = body.colorScheme === "light" || body.colorScheme === "dark" ? body.colorScheme : body.colorScheme === null ? null : undefined;
+        const reducedMotion = body.reducedMotion === "reduce" || body.reducedMotion === "no-preference" ? body.reducedMotion : body.reducedMotion === null ? null : undefined;
         const targetTabId = typeof body.tabId === "string" && body.tabId ? body.tabId : undefined;
         // 원격 시청 셸의 요청은 두 가지다 — 스테이지 크기 선언(전이 맞춤)과 맞춤 해제. 그 밖의 프리셋·색 구성은 로컬과 같다.
         const remoteFit = isRemoteBrowserControl(req)
           ? (typeof body.width === "number" && typeof body.height === "number" ? "set" : "clear" as const)
           : undefined;
         const remoteFitOwner = remoteFit !== undefined ? (deps.remoteFitOwner?.(req) ?? undefined) : undefined;
-        writeJson(res, 200, { viewport: await browserService.setViewport(objectiveId, { preset, width: typeof body.width === "number" ? body.width : undefined, height: typeof body.height === "number" ? body.height : undefined, colorScheme }, "user", spaceId(body), { remoteFit, ...(remoteFitOwner ? { remoteFitOwner } : {}), ...(targetTabId ? { tabId: targetTabId } : {}) }) }); return true;
+        writeJson(res, 200, { viewport: await browserService.setViewport(objectiveId, { preset, width: typeof body.width === "number" ? body.width : undefined, height: typeof body.height === "number" ? body.height : undefined, colorScheme, reducedMotion }, "user", spaceId(body), { remoteFit, ...(remoteFitOwner ? { remoteFitOwner } : {}), ...(targetTabId ? { tabId: targetTabId } : {}) }) }); return true;
       }
       if (action === "surface") {
         if ((body.action !== "open" && body.action !== "close" && body.action !== "focus" && body.action !== "mode")

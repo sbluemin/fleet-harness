@@ -144,7 +144,8 @@ export interface BrowserAvailability {
 }
 
 export type ViewportPreset = "responsive" | "mobile" | "tablet";
-export interface BrowserViewport { readonly width: number; readonly height: number; /** 뷰가 놓인 화면의 배율 — 스크린샷 픽셀을 CSS px 로 되돌릴 때 쓴다. */ readonly scale: number; readonly preset: ViewportPreset; readonly setBy: "user" | "agent" | null; readonly colorScheme: "light" | "dark" | null }
+export type BrowserReducedMotion = "reduce" | "no-preference";
+export interface BrowserViewport { readonly width: number; readonly height: number; /** 뷰가 놓인 화면의 배율 — 스크린샷 픽셀을 CSS px 로 되돌릴 때 쓴다. */ readonly scale: number; readonly preset: ViewportPreset; readonly setBy: "user" | "agent" | null; readonly colorScheme: "light" | "dark" | null; readonly reducedMotion?: BrowserReducedMotion | null }
 export interface BrowserTabState { readonly id: string; readonly displayNumber: number; readonly url: string; readonly title: string; readonly favicon: string | null; readonly loading: boolean; readonly canGoBack: boolean; readonly canGoForward: boolean; readonly spaceId: string; readonly dialog?: BrowserPageDialog; readonly viewport?: DesktopBrowserTabViewport; readonly activeActor?: string; readonly activeParticipantId?: string; readonly pageEpoch?: number; readonly presenceMask?: DesktopBrowserPresenceMask }
 
 /** Console 전역 브라우저 id의 호스트 호환 이름. Objective·세션 id 로는 계속 예약한다. */
@@ -585,8 +586,8 @@ interface Tab {
   lastObservedUrl?: string;
   /** A2: 사람 제어 반환 시점 이전의 기준 URL(오류 detail의 previousUrl/urlChanged 계산용). */
   staleAfterUserControlPreviousUrl?: string;
-  /** 마지막으로 보낸 prefers-color-scheme(`""` 은 시스템). 아직 보내지 않았으면 없다. */
-  emulatedScheme?: string;
+  /** 마지막으로 보낸 미디어 기능 키(`scheme|reducedMotion`). 아직 보내지 않았으면 없다. */
+  emulatedMedia?: string;
   /** V1(3): Emulation.setDeviceMetricsOverride 에 현재 적용된 비례 축소 배율(`0.25..1`). CDP 포인터 좌표 보정에 쓴다. */
   emulatedScale?: number;
   /** 뷰 크기 변경 뒤 정한 크기를 다시 거는 대기 — 연속 변경(사이드바 애니메이션)을 마지막 한 번으로 모은다. */
@@ -597,6 +598,8 @@ interface Tab {
   viewport?: "pane" | Pick<BrowserViewport, "preset" | "width" | "height" | "setBy">;
   /** 색 구성은 크기와 독립이다. undefined는 상속, null은 시스템 색이다. */
   colorScheme?: BrowserViewport["colorScheme"];
+  /** 모션 축소 설정도 크기·색과 독립이다. undefined는 상속, null은 시스템 기본이다. */
+  reducedMotion?: BrowserReducedMotion | null;
   /** C2: 이 탭을 현재·최근 조작 중인 에이전트 표시 이름. */
   activeActor?: string;
   /** C3: 이 탭을 현재 조작 중인 에이전트 참가자 id(개별 중지 대상 식별용). */
@@ -1513,7 +1516,7 @@ export class BrowserService {
   private space(op: ObjectiveBrowser, spaceId: string): Space {
     let space = op.spaces.get(spaceId);
     if (!space) {
-      space = { id: spaceId, viewport: { ...BROWSER_DEFAULT_VIEWPORT, scale: op.pane?.scale ?? 1, preset: "responsive", setBy: null, colorScheme: null }, viewportFollowsPane: true, remoteFit: null, agentSession: null, control: "agent", controlScope: null, controlTabId: null, controlBy: null, attention: null, pointer: null, pointersByTab: new Map(), activeActions: new Map(), handoffReschedulers: new Set(), controlWaiters: new Set(), controlLockListeners: new Set() };
+      space = { id: spaceId, viewport: { ...BROWSER_DEFAULT_VIEWPORT, scale: op.pane?.scale ?? 1, preset: "responsive", setBy: null, colorScheme: null, reducedMotion: null }, viewportFollowsPane: true, remoteFit: null, agentSession: null, control: "agent", controlScope: null, controlTabId: null, controlBy: null, attention: null, pointer: null, pointersByTab: new Map(), activeActions: new Map(), handoffReschedulers: new Set(), controlWaiters: new Set(), controlLockListeners: new Set() };
       if (op.pane) space.viewport = { ...space.viewport, width: op.pane.width, height: op.pane.height };
       op.spaces.set(spaceId, space);
     }
@@ -1883,7 +1886,7 @@ export class BrowserService {
       ownedByYou?: true;
       activeActor?: string;
       busy?: true;
-      viewportOverride?: { width: number; height: number; preset: ViewportPreset; colorScheme?: "light" | "dark" | null };
+      viewportOverride?: { width: number; height: number; preset: ViewportPreset; colorScheme?: "light" | "dark" | null; reducedMotion?: BrowserReducedMotion | null };
     }[];
     viewport: { width: number; height: number; preset: ViewportPreset };
     spaces?: { id: string; label: string; yours: boolean; userControl?: AgentUserControlState; tabs: { tabId: string; url: string; title: string; displayed?: true; readOnly?: true; writesBlocked?: true }[] }[];
@@ -1908,7 +1911,7 @@ export class BrowserService {
         ? tab.createdByParticipantId === caller.participantId
         : (tab.id === current || tab.activeParticipantId === caller.participantId);
       const activeActor = tab.activeActor || (occ.activeParticipantId ? this.participantDisplayName(occ.activeParticipantId) : undefined);
-      const hasViewportOverride = tab.viewport !== undefined || tab.colorScheme !== undefined;
+      const hasViewportOverride = tab.viewport !== undefined || tab.colorScheme !== undefined || tab.reducedMotion !== undefined;
       const viewportOverride = hasViewportOverride
         ? (() => {
             const effective = this.viewportFor(op, tab);
@@ -1917,6 +1920,7 @@ export class BrowserService {
               height: effective.height,
               preset: effective.preset,
               ...(tab.colorScheme !== undefined ? { colorScheme: tab.colorScheme } : {}),
+              ...(tab.reducedMotion !== undefined ? { reducedMotion: tab.reducedMotion } : {}),
             };
           })()
         : undefined;
@@ -2377,7 +2381,7 @@ export class BrowserService {
       };
     });
     const activeTab = op.activeTabId ? op.tabs.get(op.activeTabId) ?? null : null;
-    const effectiveActiveViewport = activeTab ? this.viewportFor(op, activeTab) : active?.viewport ?? { ...BROWSER_DEFAULT_VIEWPORT, scale: op.pane?.scale ?? 1, preset: "responsive", setBy: null, colorScheme: null };
+    const effectiveActiveViewport = activeTab ? this.viewportFor(op, activeTab) : active?.viewport ?? { ...BROWSER_DEFAULT_VIEWPORT, scale: op.pane?.scale ?? 1, preset: "responsive", setBy: null, colorScheme: null, reducedMotion: null };
     return {
       owner: { kind: "objectiveRecord", objectiveId },
       objectiveId,
@@ -4667,15 +4671,21 @@ export class BrowserService {
     if (changed) this.emitState(op);
   }
 
-  /** 탭 고유 크기·색만 덧씌운다. 반응형 복귀는 저장한 크기 대신 매번 실제 페이지 자리를 읽는다. */
+  /** 탭 고유 크기·색·모션만 덧씌운다. 반응형 복귀는 저장한 크기 대신 매번 실제 페이지 자리를 읽는다. */
   private viewportFor(op: ObjectiveBrowser, tab: Tab): BrowserViewport {
     const inherited = this.spaceOfTab(op, tab).viewport;
-    if (tab.viewport === undefined && tab.colorScheme === undefined) return inherited;
+    if (tab.viewport === undefined && tab.colorScheme === undefined && tab.reducedMotion === undefined) return inherited;
     const pane = this.paneOfTab(tab) ?? op.pane;
     const geometry = tab.viewport === "pane"
       ? { width: pane?.width ?? BROWSER_DEFAULT_VIEWPORT.width, height: pane?.height ?? BROWSER_DEFAULT_VIEWPORT.height, preset: "responsive" as const, setBy: null }
       : tab.viewport;
-    return { ...inherited, ...geometry, scale: pane?.scale ?? inherited.scale, colorScheme: tab.colorScheme === undefined ? inherited.colorScheme : tab.colorScheme };
+    return {
+      ...inherited,
+      ...geometry,
+      scale: pane?.scale ?? inherited.scale,
+      colorScheme: tab.colorScheme === undefined ? inherited.colorScheme : tab.colorScheme,
+      reducedMotion: tab.reducedMotion === undefined ? (inherited.reducedMotion ?? null) : tab.reducedMotion,
+    };
   }
 
   /** 원격 맞춤이 서 있는 동안은 언제나 에뮬레이션이다 — 실행 측 창/표면 크기를 따르지 않는다. */
@@ -4804,9 +4814,14 @@ export class BrowserService {
       tab.emulatedScale = fitScale;
     }
     const scheme = viewport.colorScheme ?? "";
-    if (!options.media && tab.emulatedScheme === scheme) return;
-    await client.send("Emulation.setEmulatedMedia", { features: scheme ? [{ name: "prefers-color-scheme", value: scheme }] : [] }, tab.sessionId);
-    tab.emulatedScheme = scheme;
+    const reducedMotion = viewport.reducedMotion ?? "";
+    const mediaKey = `${scheme}|${reducedMotion}`;
+    if (!options.media && tab.emulatedMedia === mediaKey) return;
+    const features: { name: string; value: string }[] = [];
+    if (scheme) features.push({ name: "prefers-color-scheme", value: scheme });
+    if (reducedMotion) features.push({ name: "prefers-reduced-motion", value: reducedMotion });
+    await client.send("Emulation.setEmulatedMedia", { features }, tab.sessionId);
+    tab.emulatedMedia = mediaKey;
   }
 
   private scheduleViewportReapply(tab: Tab, op: ObjectiveBrowser): void {
@@ -4829,7 +4844,7 @@ export class BrowserService {
    * 스페이스 또는 단일 탭(`options.tabId`, A3)의 뷰포트를 정한다.
    * `options.tabId`가 있으면 해당 탭에만 적용해 같은 스페이스의 형제 탭 뷰포트를 건드리지 않는다.
    */
-  async setViewport(objectiveId: string, request: { preset?: ViewportPreset; width?: number; height?: number; colorScheme?: "light" | "dark" | null }, actor: "user" | "agent", spaceId?: string, options?: { readonly remoteFit?: "set" | "clear"; readonly remoteFitOwner?: string; readonly tabId?: string }): Promise<BrowserViewport> {
+  async setViewport(objectiveId: string, request: { preset?: ViewportPreset; width?: number; height?: number; colorScheme?: "light" | "dark" | null; reducedMotion?: BrowserReducedMotion | null }, actor: "user" | "agent", spaceId?: string, options?: { readonly remoteFit?: "set" | "clear"; readonly remoteFitOwner?: string; readonly tabId?: string }): Promise<BrowserViewport> {
     const op = this.objectiveRecord(objectiveId);
     if (options?.tabId) {
       const tab = this.tab(op, options.tabId);
@@ -4846,6 +4861,7 @@ export class BrowserService {
           : { width: resolved.width, height: resolved.height, preset, setBy: actor };
       }
       if (request.colorScheme !== undefined) tab.colorScheme = request.colorScheme;
+      if (request.reducedMotion !== undefined) tab.reducedMotion = request.reducedMotion;
       const nextEffective = this.effectiveViewport(space, this.paneOfTab(tab) ?? this.paneOf(op), tab);
       const sizeChanged = !displayOnly && (
         prevEffective?.width !== nextEffective?.width
@@ -4877,7 +4893,13 @@ export class BrowserService {
     const spaces = displayOnly && !spaceId ? [...op.spaces.values()] : targetSpace ? [this.space(op, targetSpace)] : [];
     if (spaces.length === 0) return this.state(objectiveId).viewport;
     if (displayOnly) {
-      for (const space of spaces) space.viewport = { ...space.viewport, colorScheme: request.colorScheme === undefined ? space.viewport.colorScheme : request.colorScheme };
+      for (const space of spaces) {
+        space.viewport = {
+          ...space.viewport,
+          colorScheme: request.colorScheme === undefined ? space.viewport.colorScheme : request.colorScheme,
+          reducedMotion: request.reducedMotion === undefined ? (space.viewport.reducedMotion ?? null) : request.reducedMotion,
+        };
+      }
       if (this.client) for (const tab of op.tabs.values()) if (spaces.some((space) => space.id === tab.spaceId)) await this.applyViewport(this.client, tab, op).catch(() => undefined);
       this.emitState(op);
       return spaces[0]!.viewport;
@@ -4922,13 +4944,24 @@ export class BrowserService {
     const setBy = resolved.followsPane ? null : actor;
     const scale = op.pane?.scale ?? space.viewport.scale;
     space.viewportFollowsPane = resolved.followsPane;
-    space.viewport = { width: resolved.width, height: resolved.height, scale, preset, setBy, colorScheme: request.colorScheme === undefined ? space.viewport.colorScheme : request.colorScheme };
+    space.viewport = {
+      width: resolved.width,
+      height: resolved.height,
+      scale,
+      preset,
+      setBy,
+      colorScheme: request.colorScheme === undefined ? space.viewport.colorScheme : request.colorScheme,
+      reducedMotion: request.reducedMotion === undefined ? (space.viewport.reducedMotion ?? null) : request.reducedMotion,
+    };
     const tabs = this.spaceTabs(op, space.id);
     // 사람이 스페이스를 반응형으로 복원할 때는 이 스페이스의 탭 단위 뷰포트도 함께 해제해 기대대로 복구한다.
     if (resolved.followsPane) {
       for (const tab of tabs) {
         if (actor === "user" || tab.viewport === "pane") tab.viewport = undefined;
-        if (actor === "user") tab.colorScheme = undefined;
+        if (actor === "user") {
+          tab.colorScheme = undefined;
+          tab.reducedMotion = undefined;
+        }
       }
     }
     if (this.client) {
