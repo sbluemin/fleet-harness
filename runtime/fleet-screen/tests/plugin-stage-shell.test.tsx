@@ -509,6 +509,7 @@ describe("plugin stage shell integration", () => {
       syncCommodoreInWorld: (id) => calls.push(`world:sync:${id}`),
       openObjectiveInConsole: (cid, oid) => calls.push(`console:objective:${cid}/${oid}`),
       openTaskforceInConsole: (id) => calls.push(`console:taskforce:${id}`),
+      syncTaskforceInWorld: (id) => calls.push(`world:sync-tf:${id}`),
       closeStageView: () => calls.push("stage:close"),
     });
 
@@ -545,6 +546,7 @@ describe("plugin stage shell integration", () => {
       "console:objective:cmd-2/obj-2",
       "world:objective:cmd-2/obj-2",
       "stage:close",
+      "world:sync-tf:tf-2",
       "world:taskforce:tf-2",
     ]);
 
