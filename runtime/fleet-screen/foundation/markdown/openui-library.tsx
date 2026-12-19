@@ -296,7 +296,7 @@ const Facts = defineComponent({
 const Callout = defineComponent({
   ...SPECS.Callout,
   component: ({ props }) => {
-    const sentence = plain(props.text);
+    const sentence = rawText(props.text);
     if (!sentence) return null;
     const t = oneOf(props.tone, TONES);
     const title = optionalPlain(props.title);
