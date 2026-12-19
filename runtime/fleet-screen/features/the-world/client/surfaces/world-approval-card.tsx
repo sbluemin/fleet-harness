@@ -7,15 +7,15 @@ import { getWorldT } from "../i18n/index.js";
 import { WorldIcon } from "./world-icons.js";
 import "./world-approval.css";
 
-const HOLD_SECONDS = 240;
-const LOW_SECONDS = 30;
+export const APPROVAL_HOLD_SECONDS = 240;
+export const APPROVAL_LOW_SECONDS = 30;
 
-function formatApprovalRemaining(seconds: number): string {
+export function formatApprovalRemaining(seconds: number): string {
   const clamped = Math.max(0, seconds);
   return `${Math.floor(clamped / 60)}:${String(clamped % 60).padStart(2, "0")}`;
 }
 
-function secondsUntilExpiry(expiresAt: number | undefined, now: number): number | undefined {
+export function secondsUntilExpiry(expiresAt: number | undefined, now: number): number | undefined {
   if (expiresAt === undefined) return undefined;
   return Math.max(0, Math.ceil((expiresAt - now) / 1000));
 }
@@ -89,17 +89,20 @@ export const WorldApprovalItem = memo(function WorldApprovalItem({
 
   const isComputerUse = approval.type === "computer.use";
   const isCommodoreDesc = approval.type === "commodore.description";
+  const isBrowserHandoff = approval.type === "browser.handoff";
   const allowDecision: WorldApprovalDecision = isComputerUse ? "always" : "approve";
   const denyDecision: WorldApprovalDecision = isComputerUse ? "declined" : "reject";
 
   const leftSeconds = secondsUntilExpiry(approval.expiresAt, now);
-  const isLow = leftSeconds !== undefined && leftSeconds <= LOW_SECONDS;
+  const isLow = leftSeconds !== undefined && leftSeconds <= APPROVAL_LOW_SECONDS;
 
   const typeLabel = isComputerUse
     ? t("theWorld.approval.typeComputerUse")
     : isCommodoreDesc
       ? t("theWorld.approval.typeCommodoreDesc")
-      : approval.type || t("theWorld.approval.typeGeneric");
+      : isBrowserHandoff
+        ? t("theWorld.approval.typeBrowserHandoff")
+        : approval.type || t("theWorld.approval.typeGeneric");
 
   const subjectLine = isCommodoreDesc
     ? (approval.proposerName && approval.targetName
@@ -177,7 +180,7 @@ export const WorldApprovalItem = memo(function WorldApprovalItem({
         <div className="the-world-approval-card-header-right">
           {leftSeconds !== undefined ? (
             <span className={`the-world-approval-timer${isLow ? " is-low" : ""}`} data-testid="world-approval-timer">
-              {deps.renderApprovalLifeRing?.({ seconds: leftSeconds, total: HOLD_SECONDS }) ?? null}
+              {deps.renderApprovalLifeRing?.({ seconds: leftSeconds, total: APPROVAL_HOLD_SECONDS }) ?? null}
               <span>{t("theWorld.approval.remaining", { time: formatApprovalRemaining(leftSeconds) })}</span>
             </span>
           ) : null}
@@ -191,6 +194,12 @@ export const WorldApprovalItem = memo(function WorldApprovalItem({
             {subjectLine}
           </span>
         </div>
+      ) : null}
+
+      {isBrowserHandoff && approval.browserReason ? (
+        <p className="the-world-approval-lead" style={{ marginTop: 6 }}>
+          {approval.browserReason}
+        </p>
       ) : null}
 
       {isComputerUse ? (
@@ -400,6 +409,53 @@ export const WorldApprovalCard = memo(function WorldApprovalCard({
     </>
   ) : null;
 
+  const focusAction = current.actorId && onFocusActor ? (
+    <button
+      type="button"
+      className="approval-btn"
+      data-testid="world-approval-focus-actor"
+      aria-label={t("theWorld.approval.focusActorAria")}
+      onMouseEnter={() => playDistrictHover()}
+      onClick={() => {
+        playDistrictSelect();
+        onFocusActor(current.actorId!);
+      }}
+    >
+      {t("theWorld.approval.focusActor")}
+    </button>
+  ) : undefined;
+
+  const sharedCard = deps.renderApprovalCard?.({
+    approvalId: current.id,
+    actions: focusAction,
+    onOpenBrowserTab: onCollapse,
+  });
+
+  if (sharedCard !== undefined) {
+    return (
+      <section
+        className="the-world-approval-card is-shared-card"
+        data-testid="world-approval-mini-card"
+        data-approval-id={current.id}
+        data-approval-index={currentIndex}
+        role="region"
+        aria-label={t("theWorld.approval.miniCardAria")}
+        onPointerDown={(e) => e.stopPropagation()}
+        onWheel={(e) => e.stopPropagation()}
+      >
+        {headerExtra ? (
+          <div className="the-world-approval-card-chrome">
+            <span className="the-world-approval-chrome-title">{t("theWorld.approval.drawerTitle")}</span>
+            <div className="the-world-approval-card-header-right">{headerExtra}</div>
+          </div>
+        ) : null}
+        <div className="the-world-approval-card-body">
+          {sharedCard}
+        </div>
+      </section>
+    );
+  }
+
   return (
     <section
       className="the-world-approval-card"
@@ -411,17 +467,19 @@ export const WorldApprovalCard = memo(function WorldApprovalCard({
       onPointerDown={(e) => e.stopPropagation()}
       onWheel={(e) => e.stopPropagation()}
     >
-      <WorldApprovalItem
-        key={current.id}
-        approval={current}
-        deps={deps}
-        now={now}
-        headerExtra={headerExtra}
-        onFocusActor={onFocusActor}
-        allowTestId="world-approval-allow"
-        denyTestId="world-approval-deny"
-        focusTestId="world-approval-focus-actor"
-      />
+      <div className="the-world-approval-card-body">
+        <WorldApprovalItem
+          key={current.id}
+          approval={current}
+          deps={deps}
+          now={now}
+          headerExtra={headerExtra}
+          onFocusActor={onFocusActor}
+          allowTestId="world-approval-allow"
+          denyTestId="world-approval-deny"
+          focusTestId="world-approval-focus-actor"
+        />
+      </div>
     </section>
   );
 });

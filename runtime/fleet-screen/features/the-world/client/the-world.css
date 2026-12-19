@@ -629,11 +629,11 @@ html[data-window-drag="true"] .the-world-root :is(
   stroke: var(--warn);
 }
 
-/* T2·V3: 낮 사이드바 승인 카드도 올리브-갈색 대신 또렷한 낮 노랑 채널(--warn)을 공유한다. */
+/* T2·V3·B5: 낮 사이드바 승인 카드도 고대비 낮 경고 잉크(--world-day-warn-ink)를 공유한다. */
 :root[data-the-world-open="true"][data-the-world-sky-phase="day"] .objective-records-side-bar[data-screen-context="world"] .approval-entry {
-  --warn: color-mix(in oklab, var(--world-sunset-warn) 55%, var(--world-day-warn));
-  --warn-ink: color-mix(in oklab, var(--world-sunset-warn) 10%, color-mix(in oklab, var(--world-day-warn) 70%, var(--world-day-crest)));
-  --warn-glow: color-mix(in oklab, var(--warn) 18%, transparent);
+  --warn: var(--world-day-warn);
+  --warn-ink: var(--world-day-warn-ink);
+  --warn-glow: var(--world-day-warn-glow);
 }
 
 .the-world-bar .approval-entry {
@@ -1121,6 +1121,7 @@ html[data-window-drag="true"] .the-world-root :is(
   top: var(--space-3);
   right: calc(var(--space-3) + var(--titlebar-trailing-width));
   left: auto;
+  max-width: calc(100% - var(--world-sidebar-inset, 0px) - var(--titlebar-trailing-width) - var(--space-3) * 2);
   z-index: 9;
   display: flex;
   flex-direction: column;
@@ -1133,6 +1134,7 @@ html[data-window-drag="true"] .the-world-root :is(
  * 메뉴와 상태가 한 줄에 들어가지 않으면 상태 묶음을 메뉴 아래 줄로 내린다(wrap-reverse: 첫 줄=상태가 아래, 넘친 메뉴가 위). */
 .the-world-root.is-drawer-open .the-world-hud-top {
   left: calc(var(--world-drawer-edge, 0px) + var(--space-3));
+  max-width: none;
   /* 좌우 인셋으로 폭이 정해지므로 크기 컨테인먼트를 걸어도 내용 폭이 0으로 접히지 않는다(닫힌 상태는 shrink-to-fit이라 걸지 않는다). */
   container: world-hud-top / inline-size;
 }
@@ -1238,10 +1240,11 @@ html[data-window-drag="true"] .the-world-root :is(
 
 .the-world-hud-cluster {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: wrap-reverse;
+  justify-content: flex-end;
   align-items: center;
   gap: var(--space-2);
-  pointer-events: auto;
+  pointer-events: none;
 }
 
 .the-world-bar {
@@ -16037,6 +16040,10 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   border-color: color-mix(in oklab, var(--warn) 52%, var(--world-hud-border));
 }
 
+.the-world-hud-top .the-world-bar.is-status-bar.is-approval-low {
+  border-color: color-mix(in oklab, var(--coral) 62%, var(--world-hud-border));
+}
+
 .the-world-hud-top .the-world-bar.is-working-bar {
   border-color: color-mix(in oklab, var(--aurora) 52%, var(--world-hud-border));
 }
@@ -16072,6 +16079,32 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
 .the-world-hud-top .the-world-btn.is-attention {
   color: var(--world-hud-attention-ink);
   font-weight: var(--weight-bold);
+}
+
+.the-world-hud-top .the-world-btn.is-attention.is-low {
+  color: var(--coral-ink, var(--coral));
+}
+
+.the-world-hud-approval-timer {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-family: var(--font-code);
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-bold);
+  font-variant-numeric: tabular-nums;
+  color: var(--world-hud-attention-ink);
+  white-space: nowrap;
+}
+
+.the-world-hud-approval-timer .approval-life,
+.the-world-hud-approval-timer .approval-life svg {
+  width: 13px;
+  height: 13px;
+}
+
+.the-world-hud-approval-timer.is-low {
+  color: var(--coral-ink, var(--coral));
 }
 
 .the-world-hud-top .the-world-btn.is-working {
@@ -16131,6 +16164,12 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   background: color-mix(in oklab, var(--aurora) 22%, var(--world-hud-glass));
   color: var(--aurora-ink, var(--world-ink-teal));
   border: 1px solid color-mix(in oklab, var(--aurora) 50%, var(--world-hud-border));
+}
+
+.the-world-hud-badge.is-low {
+  background: color-mix(in oklab, var(--coral) 22%, var(--world-hud-glass));
+  color: var(--coral-ink, var(--coral));
+  border: 1px solid color-mix(in oklab, var(--coral) 56%, var(--world-hud-border));
 }
 
 .the-world-tools-meta,
@@ -16615,9 +16654,9 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   --aurora-deep: var(--world-day-aurora-deep);
   --aurora-ink: var(--world-day-aurora-ink);
   --aurora-glow: var(--world-day-aurora-glow);
-  --warn: color-mix(in oklab, var(--world-sunset-warn) 55%, var(--world-day-warn));
-  --warn-ink: color-mix(in oklab, var(--world-sunset-warn) 10%, color-mix(in oklab, var(--world-day-warn) 70%, var(--world-day-crest)));
-  --warn-glow: color-mix(in oklab, var(--warn) 18%, transparent);
+  --warn: var(--world-day-warn);
+  --warn-ink: var(--world-day-warn-ink);
+  --warn-glow: var(--world-day-warn-glow);
   --coral: var(--world-day-coral);
   --coral-ink: var(--world-day-coral-ink);
   --coral-glow: var(--world-day-coral-glow);
@@ -17026,9 +17065,9 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   --aurora-deep: var(--world-day-aurora-deep);
   --aurora-ink: var(--world-day-aurora-ink);
   --aurora-glow: var(--world-day-aurora-glow);
-  --warn: color-mix(in oklab, var(--world-sunset-warn) 55%, var(--world-day-warn));
-  --warn-ink: color-mix(in oklab, var(--world-sunset-warn) 10%, color-mix(in oklab, var(--world-day-warn) 70%, var(--world-day-crest)));
-  --warn-glow: color-mix(in oklab, var(--warn) 18%, transparent);
+  --warn: var(--world-day-warn);
+  --warn-ink: var(--world-day-warn-ink);
+  --warn-glow: var(--world-day-warn-glow);
   --coral: var(--world-day-coral);
   --coral-ink: var(--world-day-coral-ink);
   --coral-glow: var(--world-day-coral-glow);
@@ -21874,18 +21913,36 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   border-bottom-color: var(--world-read-divider);
 }
 
-/* ── 2-13. 낮 HUD 상태칩 대비 보강 ── */
+/* ── 2-13. 낮·노을 HUD 상태칩·건수 배지·노을 원탁 주제 대비 보강 (B5) ── */
 .the-world-root[data-sky-phase="day"] .the-world-hud-top .the-world-bar.is-status-bar {
-  background: oklch(99.6% 0.002 240 / 82%);
-  border-color: color-mix(in oklab, var(--warn) 48%, var(--world-hud-border));
+  background: oklch(99.6% 0.002 240 / 88%);
+  border-color: color-mix(in oklab, var(--world-day-warn) 48%, var(--world-hud-border));
 }
 
 .the-world-root[data-sky-phase="day"] .the-world-hud-top .the-world-bar.is-status-bar.is-working-bar {
   border-color: color-mix(in oklab, var(--aurora) 48%, var(--world-hud-border));
 }
 
+.the-world-root[data-sky-phase="day"] .the-world-hud-top .the-world-bar.is-status-bar.is-approval-low {
+  border-color: color-mix(in oklab, var(--world-day-coral) 58%, var(--world-hud-border));
+}
+
+.the-world-root[data-sky-phase="day"] .the-world-hud-top .the-world-btn.is-attention,
+.the-world-root[data-sky-phase="day"] .the-world-hud-approval-timer {
+  color: color-mix(in oklab, var(--world-day-warn-ink) 86%, var(--world-hud-ink-strong));
+}
+
+.the-world-root[data-sky-phase="day"] .the-world-hud-top .the-world-btn.is-attention.is-low,
+.the-world-root[data-sky-phase="day"] .the-world-hud-approval-timer.is-low {
+  color: color-mix(in oklab, var(--world-day-coral-ink) 88%, var(--world-hud-ink-strong));
+}
+
 .the-world-root[data-sky-phase="day"] .the-world-hud-top .the-world-btn.is-attention .the-world-icon.is-tone-amber {
-  color: var(--world-hud-attention-ink);
+  color: color-mix(in oklab, var(--world-day-warn-ink) 86%, var(--world-hud-ink-strong));
+}
+
+.the-world-root[data-sky-phase="day"] .the-world-hud-top .the-world-btn.is-attention.is-low .the-world-icon.is-tone-rose {
+  color: color-mix(in oklab, var(--world-day-coral-ink) 88%, var(--world-hud-ink-strong));
 }
 
 .the-world-root[data-sky-phase="day"] .the-world-hud-top .the-world-btn.is-working .the-world-working-dot {
@@ -21893,8 +21950,83 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   box-shadow: 0 0 6px color-mix(in oklab, var(--aurora) 52%, transparent);
 }
 
-.the-world-root[data-sky-phase="day"] .the-world-hud-top .the-world-bar.is-status-bar .the-world-hud-badge {
-  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--warn) 36%, transparent);
+.the-world-root[data-sky-phase="day"] .the-world-hud-top .the-world-hud-badge {
+  background: color-mix(in oklab, var(--world-day-warn) 14%, oklch(99.6% 0.002 240 / 94%));
+  color: color-mix(in oklab, var(--world-day-warn-ink) 86%, var(--world-hud-ink-strong));
+  border-color: color-mix(in oklab, var(--world-day-warn) 44%, var(--world-hud-border));
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--world-day-warn) 24%, transparent);
+}
+
+.the-world-root[data-sky-phase="day"] .the-world-hud-top .the-world-hud-badge.is-ops {
+  background: color-mix(in oklab, var(--world-day-ink-cerulean) 12%, oklch(99.6% 0.002 240 / 94%));
+  color: color-mix(in oklab, var(--world-day-ink-cerulean) 88%, var(--world-hud-ink-strong));
+  border-color: color-mix(in oklab, var(--world-day-ink-cerulean) 42%, var(--world-hud-border));
+}
+
+.the-world-root[data-sky-phase="day"] .the-world-hud-top .the-world-hud-badge.is-unread {
+  background: color-mix(in oklab, var(--world-day-aurora) 12%, oklch(99.6% 0.002 240 / 94%));
+  color: color-mix(in oklab, var(--world-day-aurora-ink) 88%, var(--world-hud-ink-strong));
+  border-color: color-mix(in oklab, var(--world-day-aurora) 42%, var(--world-hud-border));
+}
+
+.the-world-root[data-sky-phase="day"] .the-world-hud-top .the-world-hud-badge.is-low {
+  background: color-mix(in oklab, var(--world-day-coral) 14%, oklch(99.6% 0.002 240 / 94%));
+  color: color-mix(in oklab, var(--world-day-coral-ink) 88%, var(--world-hud-ink-strong));
+  border-color: color-mix(in oklab, var(--world-day-coral) 50%, var(--world-hud-border));
+}
+
+.the-world-root[data-sky-phase="sunset"] .the-world-hud-top .the-world-bar.is-status-bar {
+  background: oklch(16% 0.024 32 / 84%);
+  border-color: color-mix(in oklab, var(--world-sunset-warn) 56%, var(--world-hud-border));
+}
+
+.the-world-root[data-sky-phase="sunset"] .the-world-hud-top .the-world-bar.is-status-bar.is-approval-low {
+  border-color: color-mix(in oklab, var(--world-sunset-coral) 64%, var(--world-hud-border));
+}
+
+.the-world-root[data-sky-phase="sunset"] .the-world-hud-top .the-world-btn.is-attention,
+.the-world-root[data-sky-phase="sunset"] .the-world-hud-top .the-world-btn.is-attention .the-world-icon.is-tone-amber,
+.the-world-root[data-sky-phase="sunset"] .the-world-hud-approval-timer {
+  color: color-mix(in oklab, var(--world-sunset-warn-ink) 56%, var(--world-hud-ink-strong));
+}
+
+.the-world-root[data-sky-phase="sunset"] .the-world-hud-top .the-world-btn.is-attention.is-low,
+.the-world-root[data-sky-phase="sunset"] .the-world-hud-top .the-world-btn.is-attention.is-low .the-world-icon.is-tone-rose,
+.the-world-root[data-sky-phase="sunset"] .the-world-hud-approval-timer.is-low {
+  color: color-mix(in oklab, var(--world-sunset-coral-ink) 62%, var(--world-hud-ink-strong));
+}
+
+.the-world-root[data-sky-phase="sunset"] .the-world-hud-top .the-world-hud-badge {
+  background: color-mix(in oklab, var(--world-sunset-warn) 16%, oklch(14% 0.022 30 / 88%));
+  color: color-mix(in oklab, var(--world-sunset-warn-ink) 52%, var(--world-hud-ink-strong));
+  border-color: color-mix(in oklab, var(--world-sunset-warn) 54%, var(--world-hud-border));
+}
+
+.the-world-root[data-sky-phase="sunset"] .the-world-hud-top .the-world-hud-badge.is-ops {
+  background: color-mix(in oklab, var(--world-sunset-ink-cerulean) 18%, oklch(14% 0.022 30 / 88%));
+  color: color-mix(in oklab, var(--world-sunset-ink-cerulean) 56%, var(--world-hud-ink-strong));
+  border-color: color-mix(in oklab, var(--world-sunset-ink-cerulean) 52%, var(--world-hud-border));
+}
+
+.the-world-root[data-sky-phase="sunset"] .the-world-hud-top .the-world-hud-badge.is-unread {
+  background: color-mix(in oklab, var(--world-sunset-aurora) 18%, oklch(14% 0.022 30 / 88%));
+  color: color-mix(in oklab, var(--world-sunset-aurora-ink) 56%, var(--world-hud-ink-strong));
+  border-color: color-mix(in oklab, var(--world-sunset-aurora) 52%, var(--world-hud-border));
+}
+
+.the-world-root[data-sky-phase="sunset"] .the-world-hud-top .the-world-hud-badge.is-low {
+  background: color-mix(in oklab, var(--world-sunset-coral) 20%, oklch(14% 0.022 30 / 88%));
+  color: color-mix(in oklab, var(--world-sunset-coral-ink) 56%, var(--world-hud-ink-strong));
+  border-color: color-mix(in oklab, var(--world-sunset-coral) 60%, var(--world-hud-border));
+}
+
+.the-world-root[data-sky-phase="sunset"] .the-world-roundtable-drawer .the-world-drawer-head {
+  background: linear-gradient(180deg, oklch(16% 0.024 32 / 86%), oklch(18% 0.024 34 / 78%));
+}
+
+.the-world-root[data-sky-phase="sunset"] .the-world-roundtable-drawer-topic {
+  color: var(--world-hud-ink);
+  text-shadow: 0 1px 2px oklch(10% 0.022 25 / 44%);
 }
 
 /* ── 2-14. [G] 다중 상태 배지 그룹·공유 필터 칩 및 구역 인스펙터 상단 탭 탐색 ── */

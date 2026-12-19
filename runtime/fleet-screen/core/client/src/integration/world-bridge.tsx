@@ -68,6 +68,7 @@ import {
 } from "../../../../features/the-world/shared/commodore-status-projection.js";
 import { useCommodoreOpenUIPort } from "../../../../features/commodore/client/openui-ports.js";
 import { BrowserActivityLines } from "../../../../features/browser/client/browser-activity.js";
+import { useBrowserHandoffs } from "../../../../features/browser/client/browser-surface.js";
 import { useAllObjectiveUseRequests, type ObjectiveUseRequest } from "../../../../features/computer-use/client/computer-screen-share.js";
 import { OpenUINavigationContext, OpenUIPluginBoundary } from "../../../../features/execution/client/agent/openui-boundary.js";
 import { StreamedMarkdown } from "../../../../features/execution/client/agent/streamed-markdown.js";
@@ -80,7 +81,7 @@ import { DecisionCard, UseRequestGroupCard } from "../../../../features/executio
 import { fillGroupComposerDraft, GroupComposer } from "../../../../features/execution/client/agent/chat/group/group-composer.js";
 import { useLocalizedSnapshot } from "../../../../features/execution/client/agent/chat/group/speaker-mark.js";
 import { demandGroupTimeline, useGroupClusters, useGroupTimeline, useGroupTimelines } from "../../../../features/execution/client/agent/chat/group-timeline-store.js";
-import { ApprovalDiff, LifeRing } from "../../../../features/execution/client/approval/cards.js";
+import { ApprovalBrowserHandoffCard, ApprovalDiff, LifeRing } from "../../../../features/execution/client/approval/cards.js";
 import { ApprovalCard } from "../../../../features/execution/client/approval/panel.js";
 import {
   answerApproval,
@@ -1539,24 +1540,100 @@ export function answerApprovalInWorld(id: string, decision: WorldApprovalDecisio
   return answerApproval(id, decision);
 }
 
-function WorldSharedApprovalCard({
+function WorldSharedBrowserHandoffCard({
+  spaceId,
+  actions,
+  onOpenBrowserTab,
+  onAnswered,
+}: {
+  readonly spaceId: string;
+  readonly actions?: ReactNode | undefined;
+  readonly onOpenBrowserTab?: (() => void) | undefined;
+  readonly onAnswered?: (() => void) | undefined;
+}) {
+  const handoffs = useBrowserHandoffs();
+  const handoff = handoffs.find((candidate) => candidate.spaceId === spaceId) ?? null;
+  const hasTimer = handoff?.expiresAt !== undefined;
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!hasTimer) return;
+    setNow(Date.now());
+    const id = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [hasTimer]);
+  if (!handoff) return null;
+  return (
+    <ApprovalBrowserHandoffCard
+      handoff={handoff}
+      now={now}
+      {...(onOpenBrowserTab ? { onOpenTab: onOpenBrowserTab } : {})}
+      {...(actions !== undefined ? { actions } : {})}
+      {...(onAnswered ? { onReturned: onAnswered } : {})}
+    />
+  );
+}
+
+function WorldSharedRegularApprovalCard({
   approvalId,
   actions,
+  onAnswered,
 }: {
   readonly approvalId: string;
   readonly actions?: ReactNode | undefined;
+  readonly onAnswered?: (() => void) | undefined;
 }) {
   const items = useSyncExternalStore(subscribeApprovals, approvalItems, approvalItems);
   const item = items.find((candidate) => candidate.id === approvalId) ?? null;
   if (!item) return null;
-  return <ApprovalCard item={item} actions={actions} />;
+  return <ApprovalCard item={item} actions={actions} {...(onAnswered ? { onAnswered } : {})} />;
+}
+
+function WorldSharedApprovalCard({
+  approvalId,
+  actions,
+  onOpenBrowserTab,
+  onAnswered,
+}: {
+  readonly approvalId: string;
+  readonly actions?: ReactNode | undefined;
+  readonly onOpenBrowserTab?: (() => void) | undefined;
+  readonly onAnswered?: (() => void) | undefined;
+}) {
+  if (approvalId.startsWith("browser:")) {
+    return (
+      <WorldSharedBrowserHandoffCard
+        key={approvalId}
+        spaceId={approvalId.slice("browser:".length)}
+        actions={actions}
+        onOpenBrowserTab={onOpenBrowserTab}
+        onAnswered={onAnswered}
+      />
+    );
+  }
+  return (
+    <WorldSharedRegularApprovalCard
+      key={approvalId}
+      approvalId={approvalId}
+      actions={actions}
+      onAnswered={onAnswered}
+    />
+  );
 }
 
 export function renderApprovalCardInWorld(props: {
   readonly approvalId: string;
   readonly actions?: ReactNode | undefined;
+  readonly onOpenBrowserTab?: (() => void) | undefined;
+  readonly onAnswered?: (() => void) | undefined;
 }): ReactNode {
-  return <WorldSharedApprovalCard approvalId={props.approvalId} actions={props.actions} />;
+  return (
+    <WorldSharedApprovalCard
+      approvalId={props.approvalId}
+      actions={props.actions}
+      onOpenBrowserTab={props.onOpenBrowserTab}
+      onAnswered={props.onAnswered}
+    />
+  );
 }
 
 export function renderApprovalDiff(props: {
@@ -2436,6 +2513,7 @@ export function createUseWorldQuestBoard(clustersSource: ObjectiveClusterSource)
 
     const asksKey = useSyncExternalStore(subscribeCommodore, readAsksKey, readAsksKey);
     const approvalVer = useSyncExternalStore(subscribeApprovals, approvalTick, approvalTick);
+    const browserHandoffs = useBrowserHandoffs();
     const commodoreList = useSyncExternalStore(subscribeCommodoreList, readCommodoreList, readCommodoreList);
     const clusters = useSyncExternalStore(clustersSource.subscribe, clustersSource.get, clustersSource.get);
     const liveObjectives = useSyncExternalStore(subscribeObjective, readAllObjectives, readAllObjectives);
@@ -2692,19 +2770,31 @@ export function createUseWorldQuestBoard(clustersSource: ObjectiveClusterSource)
       // eslint-disable-next-line react-hooks/exhaustive-deps -- asksKey가 openAsks 저장소 변경을 반영한다.
     }, [stableMeta, asksKey]);
 
-    // 5. 승인 대기 목록 메모
+    // 5. 승인 + 브라우저 인계 통합 대기 목록 메모 (콘솔 ApprovalList·ApprovalSidebarEntry와 동일 큐·정렬)
     const pendingApprovals = useMemo<readonly WorldQuestApprovalSummary[]>(() => {
       const objectiveRecords = getConsoleState().objectiveRecords;
       const rawApprovals = approvalItems();
-      const sortedApprovals = [
-        ...rawApprovals
-          .filter((item) => item.type === "computer.use" && item.expiresAt !== undefined)
-          .sort((a, b) => a.expiresAt! - b.expiresAt!),
-        ...rawApprovals
-          .filter((item) => !(item.type === "computer.use" && item.expiresAt !== undefined))
-          .sort((a, b) => a.createdAt - b.createdAt),
-      ];
-      return sortedApprovals.map((item) => {
+
+      const handoffSummaries: WorldQuestApprovalSummary[] = browserHandoffs.map((handoff) => {
+        const matchedActor = handoff.commodoreId
+          ? stableMeta.commodoreActorById.get(handoff.commodoreId)
+          : undefined;
+        return {
+          id: `browser:${handoff.spaceId}`,
+          type: "browser.handoff",
+          createdAt: handoff.requestedAt ?? 0,
+          ...(handoff.expiresAt !== undefined ? { expiresAt: handoff.expiresAt } : {}),
+          actorId: matchedActor?.id ?? null,
+          commodoreId: handoff.commodoreId,
+          subjectName: handoff.actor || handoff.spaceLabel || handoff.tabTitle || null,
+          browserSpaceId: handoff.spaceId,
+          browserTabId: handoff.tabId ?? null,
+          browserTabTitle: handoff.tabTitle ?? null,
+          browserReason: handoff.reason,
+        };
+      });
+
+      const approvalSummaries: WorldQuestApprovalSummary[] = rawApprovals.map((item) => {
         if (item.type === "computer.use") {
           const objectiveId = typeof item.payload.objectiveId === "string" ? item.payload.objectiveId : null;
           const tools = Array.isArray(item.payload.tools)
@@ -2771,8 +2861,23 @@ export function createUseWorldQuestBoard(clustersSource: ObjectiveClusterSource)
           ...(item.expiresAt !== undefined ? { expiresAt: item.expiresAt } : {}),
         };
       });
-      // eslint-disable-next-line react-hooks/exhaustive-deps -- approvalVer·approvalDescKey가 승인 저장소 변화를 반영한다.
-    }, [actors, stableMeta, approvalVer, approvalDescKey]);
+
+      const isUrgent = (entry: WorldQuestApprovalSummary) =>
+        entry.type === "browser.handoff"
+        || (entry.type === "computer.use" && entry.expiresAt !== undefined);
+      const urgent = [...handoffSummaries, ...approvalSummaries.filter(isUrgent)].sort((a, b) => {
+        const expA = a.expiresAt ?? Number.POSITIVE_INFINITY;
+        const expB = b.expiresAt ?? Number.POSITIVE_INFINITY;
+        if (expA !== expB) return expA - expB;
+        if (a.type !== b.type) return a.type === "browser.handoff" ? -1 : 1;
+        return a.createdAt - b.createdAt;
+      });
+      const waiting = approvalSummaries
+        .filter((entry) => !isUrgent(entry))
+        .sort((a, b) => a.createdAt - b.createdAt);
+      return [...urgent, ...waiting];
+      // eslint-disable-next-line react-hooks/exhaustive-deps -- approvalVer·approvalDescKey·browserHandoffs가 승인·인계 저장소 변화를 반영한다.
+    }, [actors, stableMeta, approvalVer, approvalDescKey, browserHandoffs]);
 
     // 6. 진행·검토·대기·최근 완료(상한 30건) 작전 버킷 메모
     const missionBuckets = useMemo(() => {

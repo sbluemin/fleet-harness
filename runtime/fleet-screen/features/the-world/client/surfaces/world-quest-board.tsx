@@ -355,6 +355,8 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
             item.targetName,
             item.currentText,
             item.proposedText,
+            item.browserTabTitle,
+            item.browserReason,
             item.type,
             ...(item.tools ?? []),
             ...(item.requestedBy ?? []),
@@ -807,6 +809,7 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
                               const sharedCard = deps.renderApprovalCard?.({
                                 approvalId: approval.id,
                                 actions: moveAction,
+                                onOpenBrowserTab: onClose,
                               });
                               if (sharedCard !== undefined) {
                                 return (

@@ -64,6 +64,14 @@ function formatStandupApprovalSummary(
   if (approval.type === "computer.use") {
     return approval.subjectName?.trim() || t("theWorld.approval.typeComputerUse");
   }
+  if (approval.type === "browser.handoff") {
+    return (
+      approval.subjectName?.trim()
+      || approval.browserTabTitle?.trim()
+      || approval.browserReason?.trim()
+      || t("theWorld.approval.typeBrowserHandoff")
+    );
+  }
   return approval.subjectName?.trim() || approval.type || t("theWorld.approval.typeGeneric");
 }
 
