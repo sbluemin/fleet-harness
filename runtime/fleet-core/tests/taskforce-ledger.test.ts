@@ -241,10 +241,11 @@ function runtimeHarness(
   fs.mkdirSync(theaterRoot, { recursive: true });
   const a = randomUUID();
   const b = randomUUID();
+  const c = randomUUID();
   const commodoreEvents: CommodoreEvent[] = [];
   const tfEvents: TaskforceEvent[] = [];
   const store: CommodoreStore = createCommodoreStore({
-    dirOf: (id) => (id === a || id === b ? path.join(consoleDataDir, "commodore", id) : null),
+    dirOf: (id) => (id === a || id === b || id === c ? path.join(consoleDataDir, "commodore", id) : null),
     theatersOf: () => [],
     theaterIdsOf: () => [],
     emit: (event) => commodoreEvents.push(event),
@@ -279,8 +280,9 @@ function runtimeHarness(
       };
     },
   };
+  const bindingsByCommodore = new Map<string, import("../features/objectives/shared/commodore-board.js").CommodoreTurnBindings>();
   const board: CommodoreBoardAdapter = {
-    tools: () => [...extraBoardTools],
+    tools: (id, turn) => { bindingsByCommodore.set(id, turn); return [...extraBoardTools]; },
     watch: () => ({ recount: () => new Map<CommodoreBoardWakeCode, number>(), scope: () => null, brief: () => null, attribute: (tool) => tool, empty: () => false, dispose: () => {} }),
     objective: (commodoreId, id) => { const found = objectives.get(id); return found ? { ...found, commodoreId } : null; },
   };
@@ -288,7 +290,7 @@ function runtimeHarness(
     store,
     agent,
     theaterIds: () => [],
-    cwd: (id) => (id === a || id === b ? theaterRoot : null),
+    cwd: (id) => (id === a || id === b || id === c ? theaterRoot : null),
     experiments,
     theater: () => ({ label: "x", root: theaterRoot }),
     board: () => board,
@@ -296,7 +298,7 @@ function runtimeHarness(
     onTaskforceEvent: (event) => tfEvents.push(event),
     emit: (event) => commodoreEvents.push(event),
   });
-  return { consoleDataDir, theaterRoot, ids: { a, b }, store, taskforce, sessions, supervisor, tfEvents };
+  return { consoleDataDir, theaterRoot, ids: { a, b, c }, bindingsByCommodore, store, taskforce, sessions, supervisor, tfEvents };
 }
 
 describe("taskforce runtime", () => {
@@ -1554,75 +1556,8 @@ describe("taskforce mention wake", () => {
 
   it("binds short room and member refs across wake, taskforce, conversation and board tools, and blocks stale or cross-room mis-mentions", async () => {
     vi.useFakeTimers();
-    const resolvedBoardRefs: string[] = [];
-    const personSourceChecks: boolean[] = [];
-    const boardCheckTool: ConsoleMcpTool = {
-      name: "board_ref_probe",
-      description: "probe",
-      inputSchema: { type: "object", properties: {}, additionalProperties: false },
-      execute: async () => ({ content: [{ type: "text", text: "{}" }], isError: false }),
-    };
-    const consoleDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-taskforce-refs-"));
-    dirs.push(consoleDataDir);
-    const theaterRoot = path.join(consoleDataDir, "theater");
-    fs.mkdirSync(theaterRoot, { recursive: true });
-    const a = randomUUID();
-    const b = randomUUID();
-    const c = randomUUID();
-    const store = createCommodoreStore({
-      dirOf: (id) => (id === a || id === b || id === c ? path.join(consoleDataDir, "commodore", id) : null),
-      theatersOf: () => [],
-      theaterIdsOf: () => [],
-      emit: () => {},
-    });
-    store.setAlias(a, "Alpha");
-    store.setAlias(b, "Beta");
+    const { ids: { a, b, c }, theaterRoot, store, taskforce, sessions, supervisor, bindingsByCommodore } = runtimeHarness();
     store.setAlias(c, "Charlie");
-    const taskforce = createTaskforceStore({ root: path.join(consoleDataDir, "taskforce"), emit: () => {} });
-    const sessions: StubSession[] = [];
-    const agent: AgentHost = {
-      createSession: async (options) => {
-        const tools = new Map<string, ConsoleMcpTool>((options.tools?.custom?.find((group) => group.name === "fleet-commodore")?.tools ?? []).map((tool) => [tool.name, tool]));
-        let finish = () => {};
-        const entry: StubSession = {
-          name: options.sessionName ?? "",
-          sent: [],
-          images: [],
-          emit: (event) => options.onEvent?.(event),
-          finish: () => finish(),
-          tools,
-        };
-        sessions.push(entry);
-        return {
-          send: async (input) => {
-            entry.sent.push(typeof input === "string" ? input : input.flatMap((block) => block.type === "text" ? [block.text] : []).join("\n\n"));
-            entry.images.push(typeof input === "string" ? [] : input.filter((block) => block.type === "image"));
-            await new Promise<void>((resolve) => { finish = resolve; });
-            options.onEvent?.({ kind: "result", isError: false, source: "message" });
-          },
-          steer: () => false,
-          cancel: () => {},
-          dispose: async () => {},
-        };
-      },
-    };
-    const bindingsByCommodore = new Map<string, import("../features/objectives/shared/commodore-board.js").CommodoreTurnBindings>();
-    const board: CommodoreBoardAdapter = {
-      tools: (commodoreId, turn) => { bindingsByCommodore.set(commodoreId, turn); return [boardCheckTool]; },
-      watch: () => ({ recount: () => new Map<CommodoreBoardWakeCode, number>(), scope: () => null, brief: () => null, attribute: (tool) => tool, empty: () => false, dispose: () => {} }),
-      objective: () => null,
-    };
-    const supervisor = createCommodoreSupervisor({
-      store,
-      agent,
-      theaterIds: () => [],
-      cwd: (id) => (id === a || id === b || id === c ? theaterRoot : null),
-      experiments: () => DEFAULT_EXPERIMENT_SETTINGS,
-      theater: () => ({ label: "x", root: theaterRoot }),
-      board: () => board,
-      taskforce,
-      emit: () => {},
-    });
     try {
       const tf1 = taskforce.create({ name: "첫 방", topic: "주제 1", members: [a, b, c] }).state.id;
       const tf2 = taskforce.create({ name: "둘째 방", topic: "주제 2", members: [a, b] }).state.id;
@@ -1656,7 +1591,7 @@ describe("taskforce mention wake", () => {
       expect(quiet.isError).toBe(false);
       expect(taskforce.lastEntry(tf1)).toMatchObject({ mentions: [], replyTo: p1.seq, text: "기록만" });
 
-      // 2) conversation search(taskforceId)와 around(anchor.source)도 짧은 참조 T1을 해석한다.
+      // 2) conversation search(taskforceId)와 around(anchor.source)도 짧은 참조를 해석한다.
       const searched = await exec(convTool(), { action: "search", target: "taskforce", taskforceId: room1, query: "첫 방 질문" });
       expect(searched.isError).toBe(false);
       expect(searched.structuredContent.results).toHaveLength(1);
@@ -1667,14 +1602,12 @@ describe("taskforce mention wake", () => {
       expect(around.structuredContent.anchorFound).toBe(true);
       expect(around.structuredContent.anchor.source.id).toBe(tf1);
 
-      // 3) 보드 포트(objective.add requestSource / standing_save isPersonSource)도 T1을 원 UUID로 해석한다.
+      // 3) 보드 포트(objective.add requestSource / standing_save isPersonSource)도 방 참조를 원 UUID로 해석한다.
       const alphaTurn = bindingsByCommodore.get(a)!;
-      resolvedBoardRefs.push(alphaTurn.resolveTaskforceId!(room1));
-      personSourceChecks.push(alphaTurn.isPersonSource!({ source: room1, seq: p1.seq }));
-      expect(resolvedBoardRefs).toEqual([tf1]);
-      expect(personSourceChecks).toEqual([true]);
+      expect(alphaTurn.resolveTaskforceId!(room1)).toBe(tf1);
+      expect(alphaTurn.isPersonSource!({ source: room1, seq: p1.seq })).toBe(true);
 
-      // 4) 다른 방 성원 참조(T1의 M2를 T2에 사용)는 거부되고 T2의 최신 성원 목록을 돌려주며 T1은 유지된다.
+      // 4) 다른 방 성원 참조(첫 방의 Beta 참조를 둘째 방에 사용)는 거부되고 둘째 방의 최신 성원 목록을 돌려주며 첫 방의 참조는 유지된다.
       const crossRoom = await exec(tfTool(), { action: "post", taskforceId: room2, text: "오지목 금지", to: [beta1] });
       expect(crossRoom.isError).toBe(true);
       expect(crossRoom.structuredContent).toMatchObject({
@@ -1685,7 +1618,7 @@ describe("taskforce mention wake", () => {
       expect(taskforce.readLedger(tf2).entries.some((entry) => entry.text === "오지목 금지")).toBe(false);
       expect((await exec(tfTool(), { action: "read", taskforceId: room1 })).isError).toBe(false);
 
-      // 5) 개명·동명이인 — Charlie를 Beta로 개명하면 기존 T1·M2가 폐기되고 동명이인 구별(idPrefix)과 함께 갱신된다.
+      // 5) 개명·동명이인 — Charlie를 Beta로 개명하면 기존 참조가 폐기되고 동명이인 구별(idPrefix)과 함께 갱신된다.
       store.setAlias(c, "Beta");
       const renamedRoom = await exec(tfTool(), { action: "post", taskforceId: room1, text: "개명 뒤 오지목 금지", to: [beta1] });
       expect(renamedRoom.isError).toBe(true);
@@ -1724,7 +1657,7 @@ describe("taskforce mention wake", () => {
       expect(revoked.isError).toBe(true);
       expect((revoked.structuredContent.taskforces as any[]).some((entry) => entry.name === "첫 방")).toBe(false);
 
-      // 8) 세션 교체 — 새 세션은 카운터를 재사용하지 않아 이전 세션의 T2·M5를 절대 수락하지 않는다.
+      // 8) 세션 교체 — 새 세션은 카운터를 재사용하지 않아 이전 세션의 참조를 절대 수락하지 않는다.
       await finishAll();
       supervisor.replaceSessionNext(a);
       taskforce.append(tf2, { speaker: { kind: "person" }, text: "새 세션 질문", mentions: [a] });
