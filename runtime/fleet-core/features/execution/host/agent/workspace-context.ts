@@ -45,6 +45,28 @@ export function createWorkspaceContextTracker(deps: WorkspaceContextTrackerDeps)
   const readGit = deps.readGit ?? defaultReadGit;
   const watch = deps.watch ?? defaultWatch;
   const sessions = new Map<string, TrackedSession>();
+  // macOS에서는 감시 하나를 닫을 때마다 FSEvents가 동기로 멈출 수 있다. 같은 HEAD를 쓰는
+  // 세션은 감시만 공유한다. 브랜치 읽기와 세대 검사는 각 세션의 cwd에 남긴다.
+  const heads = new Map<string, { listeners: Set<() => void>; close: () => void }>();
+
+  function subscribeHead(target: string, listener: () => void): (() => void) | null {
+    let head = heads.get(target);
+    if (!head) {
+      const listeners = new Set<() => void>();
+      const close = watch(target, () => {
+        for (const notify of listeners) notify();
+      });
+      if (!close) return null;
+      head = { listeners, close };
+      heads.set(target, head);
+    }
+    head.listeners.add(listener);
+    return () => {
+      if (!head.listeners.delete(listener) || head.listeners.size) return;
+      heads.delete(target);
+      head.close();
+    };
+  }
 
   function observe(sessionId: string, theaterId: string, cwd: string): void {
     const existing = sessions.get(sessionId);
@@ -82,7 +104,7 @@ export function createWorkspaceContextTracker(deps: WorkspaceContextTrackerDeps)
     deps.onChange(sessionId, projectWorkspace({ cwd, theaterRoot: root, branch }));
     if (headPath && tracked.unwatch === null) {
       const absoluteHead = path.isAbsolute(headPath) ? headPath : path.join(cwd, headPath);
-      tracked.unwatch = watch(absoluteHead, () => {
+      tracked.unwatch = subscribeHead(absoluteHead, () => {
         if (tracked.debounce) clearTimeout(tracked.debounce);
         tracked.debounce = setTimeout(() => {
           tracked.debounce = null;

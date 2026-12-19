@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { SSE_KEEPALIVE_INTERVAL_MS } from "../../core/host/transport/http-infra.js";
 import { writeAgentSessionEvents } from "../../features/execution/host/agent/observability-routes.js";
 import { createConsoleObservabilityStore } from "../../features/execution/host/agent/observability-store.js";
-import { projectWorkspace } from "../../features/execution/host/agent/workspace-context.js";
+import { createWorkspaceContextTracker, projectWorkspace } from "../../features/execution/host/agent/workspace-context.js";
 
 const tempDirs: string[] = [];
 
@@ -49,6 +49,48 @@ describe("agent observability DTO boundary", () => {
     expect(serialized).not.toContain("transcript");
     expect(serialized).not.toContain("providerSession");
     expect(serialized).not.toContain("token");
+  });
+
+  it("keeps shared HEAD changes live until the last session leaves and releases all watches at shutdown", async () => {
+    vi.useFakeTimers();
+    const root = path.resolve("theater");
+    const head = path.join(root, ".git", "HEAD");
+    const watchers = new Map<string, () => void>();
+    const changes: string[] = [];
+    let branch = "canary";
+    const tracker = createWorkspaceContextTracker({
+      resolveSessionTheaterPath: () => root,
+      onChange: (id, workspace) => changes.push(`${id}:${workspace?.folder}:${workspace?.branch}`),
+      readGit: async (args) => args.includes("--git-path") ? head : branch,
+      watch: (target, notify) => {
+        // 같은 HEAD에 두 번째 감시를 열 수 없는 환경에서도 모든 구독자가 갱신되어야 한다.
+        if (watchers.has(target)) return null;
+        watchers.set(target, notify);
+        return () => { watchers.delete(target); };
+      },
+    });
+    try {
+      tracker.observe("a", "t", path.join(root, "one"));
+      tracker.observe("b", "t", path.join(root, "two"));
+      await vi.runAllTimersAsync();
+      changes.length = 0;
+      branch = "topic";
+      watchers.get(head)!();
+      await vi.runAllTimersAsync();
+      expect(changes.sort()).toEqual(["a:one:topic", "b:two:topic"]);
+      changes.length = 0;
+      branch = "next";
+      watchers.get(head)!();
+      tracker.forget("a");
+      await vi.runAllTimersAsync();
+      expect(changes).toEqual(["b:two:next"]);
+      expect(watchers.has(head)).toBe(true);
+      tracker.dispose();
+      expect(watchers.size).toBe(0);
+    } finally {
+      tracker.dispose();
+      vi.useRealTimers();
+    }
   });
 
   it("projects the Objective location as Theater-relative folder and branch, never an absolute path", () => {
