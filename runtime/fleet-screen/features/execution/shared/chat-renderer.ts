@@ -44,7 +44,17 @@ export interface AgentChatReferenceHost {
 export type AgentConversationEntry =
   | GroupTimelineEntry
   /** A quiet centre line that is not anyone's speech — a session change or a failure notice. */
-  | { readonly kind: "note"; readonly id: string; readonly at: number | null; readonly text: string; readonly tone?: "warn" };
+  | {
+      readonly kind: "note";
+      readonly id: string;
+      readonly at: number | null;
+      readonly text: string;
+      readonly tone?: "warn";
+      /** Optional domain-owned quiet row content (collapsible history, folded group toggle, unread divider). */
+      readonly render?: ReactNode;
+      /** Underlying entry IDs represented by this row for reveal lookup. */
+      readonly entryIds?: readonly string[];
+    };
 
 export interface AgentConversationProps {
   readonly entries: readonly AgentConversationEntry[];
@@ -84,7 +94,7 @@ export interface AgentConversationProps {
   /** Older entries exist above the first one — a text button at the top reads them. The view keeps its place as they arrive. */
   readonly older?: { readonly label: string; readonly loading: boolean; readonly load: () => void } | null;
   /** Bring this entry into view and mark it briefly. A new `nonce` repeats the request for the same entry. */
-  readonly reveal?: { readonly entryId: string; readonly nonce: number; readonly smoothOnly?: boolean; readonly applied?: () => void } | null;
+  readonly reveal?: { readonly entryId: string; readonly nonce: number; readonly align?: "center" | "top"; readonly smoothOnly?: boolean; readonly applied?: () => void } | null;
   /** The speaker identifies the owning Commodore in multi-participant rooms. */
   readonly onOpenReportObjective?: ((objectiveId: string, commodoreId?: string) => void) | undefined;
   /** A board-action line's link (`label`) and what it opens. Without it the line only unfolds its reason. */
@@ -110,8 +120,9 @@ export interface AgentConversationProps {
    * working line.
    */
   readonly decisionInComposer?: boolean;
-  /** Optional domain-owned inline content and footer; omitted parts keep the standard message renderer. */
+  /** Optional domain-owned inline content, header and footer; omitted parts keep the standard message renderer. */
   readonly messageContent?: (entry: Extract<GroupTimelineEntry, { kind: "message" }>) => {
+    readonly header?: ReactNode;
     readonly body?: ReactNode;
     readonly footer?: ReactNode;
     /** Supplied by the conversation owner, never by Markdown. */

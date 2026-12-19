@@ -244,6 +244,42 @@
 .taskforce-recipient-list { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin-top: 8px; padding-top: 8px; border-top: .5px solid var(--hairline); }
 .taskforce-recipient { display: inline-flex; gap: 6px; align-items: center; min-width: 0; max-width: 100%; }
 .taskforce-recipient-name { color: var(--text-secondary); font-size: var(--t-xs); overflow-wrap: anywhere; }
+.taskforce-sidebar-unread { flex: none; margin-left: auto; color: var(--brass-ink); font-size: var(--t-2xs); font-weight: var(--weight-medium); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.taskforce-reply-ref { display: inline-flex; align-items: center; max-width: 100%; margin: 0 0 6px; padding: 1px 0; border: 0; border-radius: var(--taskforce-radius-link); background: transparent; color: var(--text-tertiary); font: inherit; font-size: var(--t-xs); line-height: 1.35; text-align: left; cursor: pointer; }
+.taskforce-reply-ref:hover { color: var(--text-secondary); text-decoration: underline; text-underline-offset: 2px; }
+.taskforce-reply-ref.is-human { color: inherit; opacity: 0.78; }
+.taskforce-reply-ref.is-human:hover { opacity: 1; }
+.taskforce-reply-ref-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.taskforce-superseded-toggle { display: inline-flex; align-items: center; gap: var(--space-1); max-width: min(560px, 100%); padding: 2px var(--space-2); border: 0; border-radius: var(--radius-xs); background: transparent; color: var(--text-tertiary); font: inherit; font-size: var(--t-sm); cursor: pointer; transition: color var(--duration-fast), background var(--duration-fast); }
+.taskforce-superseded-toggle:hover { color: var(--text-secondary); background: var(--control-wash-hover); }
+.taskforce-superseded-label { flex: none; white-space: nowrap; }
+.taskforce-superseded-authors { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-secondary); }
+.taskforce-superseded-toggle .group-chat-line-chev.is-open { transform: rotate(180deg); }
+.taskforce-topic-history { width: min(560px, 100%); }
+.taskforce-topic-history-detail { display: grid; gap: 6px; text-align: left; }
+.taskforce-topic-history-meta { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.taskforce-topic-history-label { color: var(--text-tertiary); font-size: var(--t-xs); font-weight: var(--weight-medium); }
+.taskforce-topic-history-time { color: var(--text-tertiary); font-size: var(--t-xs); font-variant-numeric: tabular-nums; }
+.taskforce-topic-history-text { margin: 0; color: var(--text-primary); font-size: var(--t-sm); white-space: pre-wrap; overflow-wrap: anywhere; }
+.taskforce-topic-history-prev { display: grid; gap: 2px; padding-top: 6px; border-top: .5px solid var(--hairline); }
+.taskforce-topic-history-prev .taskforce-topic-history-text { color: var(--text-secondary); }
+.taskforce-unread-boundary { display: flex; align-items: center; gap: 10px; width: 100%; padding: 4px 0; }
+.taskforce-unread-boundary-line { flex: 1 1 0; height: 1px; background: color-mix(in oklch, var(--brass) 45%, transparent); }
+.taskforce-unread-boundary-label { flex: none; color: var(--brass-ink); font-size: var(--t-xs); font-weight: var(--weight-medium); white-space: nowrap; }
+.taskforce-composer-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; min-height: 24px; margin-bottom: 6px; padding: 0 4px; font-size: var(--t-xs); }
+.taskforce-status-list { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-width: 0; }
+.taskforce-status-item { display: inline-flex; align-items: center; gap: 4px; min-width: 0; color: var(--text-secondary); }
+.taskforce-status-item.is-reviewing .taskforce-status-label { color: var(--aurora); }
+.taskforce-status-item.is-waiting .taskforce-status-label { color: var(--text-secondary); }
+.taskforce-status-item.is-silent .taskforce-status-label { color: var(--text-tertiary); }
+.taskforce-status-item.is-failed .taskforce-status-label { color: var(--coral-ink); }
+.taskforce-status-names { font-weight: var(--weight-medium); color: var(--text-primary); }
+.taskforce-status-sep { color: var(--text-tertiary); }
+.taskforce-composer-actions { display: inline-flex; align-items: center; gap: 8px; margin-left: auto; }
+.taskforce-composer-action { display: inline-flex; align-items: center; max-width: 240px; padding: 2px 6px; border: 0; border-radius: var(--taskforce-radius-text-button); background: transparent; color: var(--text-tertiary); font: inherit; font-size: var(--t-xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; transition: color var(--duration-fast), background var(--duration-fast); }
+.taskforce-composer-action:hover { color: var(--text-secondary); background: var(--wash-hover); }
+.taskforce-unread-jump { color: var(--brass-ink); font-weight: var(--weight-medium); font-variant-numeric: tabular-nums; }
+.taskforce-supersede-toggle[aria-pressed="true"] { color: var(--brass-ink); background: var(--wash-selected); font-weight: var(--weight-medium); }
 .fc-select__popup.taskforce-chain-limit-popup { z-index: calc(var(--z-overlay) + 1); }
 .taskforce-dialog button:focus-visible, .taskforce-conversation button:focus-visible, .taskforce-details button:focus-visible, .taskforce-picker button:focus-visible { box-shadow: var(--focus-face); outline: none; }
 .taskforce-dialog input:focus-visible, .taskforce-dialog textarea:focus-visible { box-shadow: var(--field-focus-edge); outline: none; }

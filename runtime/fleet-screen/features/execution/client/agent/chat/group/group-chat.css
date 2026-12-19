@@ -457,6 +457,7 @@
 .group-chat-line-status { flex: none; white-space: nowrap; }
 /* 노트 줄 — 누구의 말도 아닌 사건(세션 교대·실패 알림). 플러그인 대화(사령관 기록)만 쓴다. 실패는 신호 잉크다. */
 .group-chat-note { display: flex; align-items: baseline; justify-content: center; gap: var(--space-1); padding: 2px var(--space-2); text-align: center; }
+.group-chat-custom-note { display: flex; flex-direction: column; align-items: center; min-width: 0; }
 .group-chat-note-text { min-width: 0; overflow-wrap: anywhere; }
 .group-chat-note.is-warn { color: var(--warn-ink); }
 /* 이전 기록 읽기 — 칼럼 맨 위 가운데 글자 단추. */

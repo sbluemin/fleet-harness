@@ -21,7 +21,7 @@ import type { ObjectiveRuntimeState } from "../../../execution/shared/client-con
 
 import { useT, useConsoleLocale } from "../../../../core/client/src/i18n/index.js";
 import { requestTaskforceCreate, requestTaskforceDelete, TASKFORCE_SURFACE_ID, TaskforceRowMenu, TaskforceStack, openTaskforce } from "../../../commodore/client/taskforce/taskforce.js";
-import { loadTaskforce, readTaskforce, useTaskforces } from "../../../commodore/client/taskforce/state.js";
+import { loadTaskforce, readTaskforce, useTaskforces, useTaskforceUnreadCount } from "../../../commodore/client/taskforce/state.js";
 import type { TaskforceSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
 import { previewPlainText } from "@fleet-console/protocol/features/commodore/shared/last-message";
 import { taskforceT } from "../../../commodore/client/taskforce/i18n.js";
@@ -576,7 +576,7 @@ export function ObjectiveRecordsSideBar({
         editingAlias={false} clampAlias={clampAlias} onStartAliasEdit={() => {}} onFinishAliasEdit={() => {}}
         showStatusLiveTick={false} liveOverride={taskforce.judging.length > 0 && !taskforce.chainPaused} selectedOverride={!stageOverlayOpen && taskforce.id === selectedTaskforceId}
         dragging={frame.dragging} dropTarget={frame.dropTarget} dragOffsetY={frame.dragOffsetY}
-        accessory={frame.accessory} onOpenInbox={() => sidebarNav.openTaskforce(taskforce.id)} onContextMenu={frame.onMenu} menuTarget={frame.menuTarget} onPointerDragStart={frame.onPointerDragStart}
+        accessory={<><TaskforceUnreadAccessory summary={taskforce} />{frame.accessory}</>} onOpenInbox={() => sidebarNav.openTaskforce(taskforce.id)} onContextMenu={frame.onMenu} menuTarget={frame.menuTarget} onPointerDragStart={frame.onPointerDragStart}
         avatarOverride={<span className="side-bar-theater-anchor is-avatar" aria-hidden="true"><TaskforceStack members={taskforce.members} judging={taskforce.judging} /></span>} />;
       const theater = standingTheaterFor(row);
       return <TheaterSectionHeader theater={theater} active={!stageOverlayOpen && theater.id === owningCommodoreId} selectedOverride={!stageOverlayOpen && theater.id === owningCommodoreId}
@@ -876,6 +876,17 @@ function countAwaitingObjectiveRecords(
     resolveObjectiveActivity(objectiveRecord, objectiveRecordRuntime) === "awaiting").length;
 }
 
+function TaskforceUnreadAccessory({ summary }: { readonly summary: Extract<SideBarFace, { kind: "taskforce" }>["row"] }) {
+  const count = useTaskforceUnreadCount(summary);
+  const tf = taskforceT(useConsoleLocale());
+  if (count <= 0) return null;
+  return (
+    <span className="taskforce-sidebar-unread" data-testid="taskforce-unread-count">
+      {tf("taskforce.unreadCount", { count })}
+    </span>
+  );
+}
+
 /** TF 행 — 사령관 행과 같은 카드·드래그·섹션 소속을 쓰고, 내용만 TF 것(멤버 묶음·이름·미리보기·판단 중)을 세운다. 통합 배치에서도 지금 문서의 TF는 이 자리 그대로 둔다. */
 function TaskforceFaceRow({ face, selected, dragging, dragOffsetY, dropBefore, dropAfter, menuTarget, clampAlias, onOpen, onMenu, onPointerDragStart }: {
   readonly face: Extract<SideBarFace, { kind: "taskforce" }>;
@@ -915,6 +926,7 @@ function TaskforceFaceRow({ face, selected, dragging, dragOffsetY, dropBefore, d
         dragging={dragging}
         dropTarget={dropBefore}
         dragOffsetY={dragOffsetY}
+        accessory={<TaskforceUnreadAccessory summary={face.row} />}
         onOpenInbox={onOpen}
         onContextMenu={onMenu}
         menuTarget={menuTarget}
