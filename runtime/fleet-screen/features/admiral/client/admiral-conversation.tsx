@@ -1,20 +1,30 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import type { AdmiralTranscriptEntry } from "@fleet-console/protocol/features/admiral/shared/contracts";
+import {
+  ADMIRAL_DEFAULT_COORDINATES,
+  type AdmiralTranscriptEntry,
+} from "@fleet-console/protocol/features/admiral/shared/contracts";
+import type { AgentEffort } from "@fleet-console/protocol/features/models/shared/models";
 import { createComposerQuotes, type ComposerQuotes } from "@fleet-console/protocol/features/execution/client/composer-primitives/quotes";
 import type { AgentConversationEntry, OpenUIOpenPort } from "../../execution/shared/chat-renderer.js";
 import type { ConversationParticipant, ConversationSpeaker } from "../../execution/shared/conversation/types.js";
 import { ComposerSendButton } from "../../execution/client/composer-primitives/attachment-surface.js";
-import { SyncedTextarea } from "../../execution/client/composer-primitives/input.js";
 import { composerT } from "../../execution/client/composer-primitives/messages.js";
 import { ComposerQuoteTray } from "../../execution/client/composer-primitives/quote-tray.js";
 import { CaptionTipHost } from "../../workspace/client/components/caption-actions.js";
 import { focusComposerDomElement, useRegisterStageComposer } from "../../workspace/client/conversation/conversation-composer-focus.js";
 import { useConversationDockHeight } from "../../workspace/client/conversation/conversation-dock-height.js";
 import { CommodoreChatWidthButton, useCommodoreChatWidth } from "../../commodore/client/commodore-chat-width.js";
+import {
+  CommodoreReferenceInput,
+  type CommodoreReferenceInputHandle,
+  type CommodoreReferenceValue,
+  type SlashCommandOverrides,
+} from "../../commodore/client/commodore-reference-input.js";
 import { commodoreConversationRenderer } from "../../commodore/client/commodore-state.js";
 import { getT as getCommodoreT } from "../../commodore/client/i18n/index.js";
 import { openCommodoreConversation } from "../../commodore/client/commodore-conversation-nav.js";
 import { openObjectiveDetail } from "../../objectives/client/unified-detail-nav.js";
+import { useAdmiralModelRoster } from "./admiral-context-rail.js";
 import {
   clearAdmiralPendingDraft,
   clearAdmiralTranscript,
@@ -24,6 +34,8 @@ import {
   loadOlderAdmiralTranscript,
   openAdmiralDelegationDetail,
   sendAdmiralMessage,
+  setAdmiralCoordinates,
+  setAdmiralRailOpen,
   setAdmiralSteerQuote,
   stopAdmiralTurn,
   useAdmiralSnapshot,
@@ -153,17 +165,19 @@ function AdmiralClearButton({
 /**
  * 제독 대화 본문 — 사령관 `CommodoreChatPane`과 동일한 `AgentConversation`(`commodoreConversationRenderer()`)·
  * `.objectives-commodore-conversation`·`useCommodoreChatWidth()`·`CommodoreChatWidthButton`·
- * 컴포저 프리미티브(`SyncedTextarea`, `ComposerSendButton`, `ComposerQuoteTray`, `useConversationDockHeight`)를 공유한다.
+ * 공용 슬래시 덱 입력(`CommodoreReferenceInput`)·컴포저 프리미티브(`ComposerSendButton`, `ComposerQuoteTray`, `useConversationDockHeight`)를 공유한다.
  */
 export function AdmiralConversationBody({ language }: AdmiralConversationBodyProps) {
   const t = getAdmiralT(language);
   const ct = getCommodoreT(language);
   const compT = composerT(language);
   const snap = useAdmiralSnapshot();
+  const roster = useAdmiralModelRoster();
   const chatWidth = useCommodoreChatWidth();
   const Conversation = commodoreConversationRenderer();
   const [draft, setDraft] = useState("");
-  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const inputRef = useRef<CommodoreReferenceInputHandle | null>(null);
+  const composingRef = useRef(false);
   const dockRef = useRef<HTMLElement | null>(null);
   useConversationDockHeight(dockRef);
 
@@ -191,7 +205,7 @@ export function AdmiralConversationBody({ language }: AdmiralConversationBodyPro
 
   useEffect(() => {
     if (snap.focusComposerNonce > 0) {
-      textareaRef.current?.focus({ preventScroll: true });
+      inputRef.current?.focus({ preventScroll: true });
     }
   }, [snap.focusComposerNonce]);
 
@@ -200,20 +214,20 @@ export function AdmiralConversationBody({ language }: AdmiralConversationBodyPro
     if (!pending) return;
     setDraft((prev) => (prev.trim() ? `${prev}\n${pending.text}` : pending.text));
     clearAdmiralPendingDraft(pending.nonce);
-    textareaRef.current?.focus({ preventScroll: true });
+    inputRef.current?.focus({ preventScroll: true });
   }, [snap.pendingDraft]);
 
   useRegisterStageComposer({
     focus: () => {
       if (snap.sending) return false;
-      return focusComposerDomElement(textareaRef.current);
+      return focusComposerDomElement(inputRef.current?.getElement() ?? null);
     },
     isFocused: () => {
-      const element = textareaRef.current;
+      const element = inputRef.current?.getElement() ?? null;
       return element !== null && element.ownerDocument.activeElement === element;
     },
     contains: (node) => {
-      const element = textareaRef.current;
+      const element = inputRef.current?.getElement() ?? null;
       return element !== null && node !== null && element.contains(node);
     },
   });
@@ -350,12 +364,44 @@ export function AdmiralConversationBody({ language }: AdmiralConversationBodyPro
     if (!ok) setDraft(text);
   }, [draft, language, snap.sending]);
 
-  const handleKeyDown = useCallback((event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode !== 229) {
+  const handleKeyDown = useCallback((event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key === "Enter" && !event.shiftKey && !composingRef.current && !event.nativeEvent.isComposing && event.keyCode !== 229) {
       event.preventDefault();
       if (!event.repeat) void handleSend();
     }
   }, [handleSend]);
+
+  const coords = state?.coordinates ?? state?.defaults ?? ADMIRAL_DEFAULT_COORDINATES;
+  const draftValue = useMemo<CommodoreReferenceValue>(() => ({ text: draft, references: [] }), [draft]);
+  const slashOverrides = useMemo<SlashCommandOverrides>(() => ({
+    roster,
+    currentModelId: coords.model,
+    currentEffort: coords.effort,
+    onSelectModel: (model) => {
+      void setAdmiralCoordinates({
+        model,
+        effort: coords.effort,
+        ...(coords.speed ? { speed: coords.speed } : {}),
+      });
+    },
+    onSelectEffort: (effort) => {
+      void setAdmiralCoordinates({
+        model: coords.model,
+        effort: effort as AgentEffort,
+        ...(coords.speed ? { speed: coords.speed } : {}),
+      });
+    },
+    panelOpen: snap.railOpen,
+    onSetPanelOpen: setAdmiralRailOpen,
+    panelCopy: {
+      desc: t("admiral.rail.tabsAria"),
+      openAction: t("admiral.rail.openToggle"),
+      closeAction: t("admiral.rail.closeToggle"),
+    },
+    onSelectClear: () => {
+      void clearAdmiralTranscript();
+    },
+  }), [roster, coords.model, coords.effort, coords.speed, snap.railOpen, t]);
 
   const sendOpenUI = useCallback((text: string) => {
     void sendAdmiralMessage(text, language);
@@ -390,26 +436,37 @@ export function AdmiralConversationBody({ language }: AdmiralConversationBodyPro
           {t("admiral.conversation.errorPrefix")} {snap.error}
         </p>
       ) : null}
-      <div className="fc-composer-capsule objectives-commodore-composer">
+      <div
+        className="fc-composer-capsule objectives-commodore-composer"
+        onClick={(event) => {
+          if (event.target === event.currentTarget) inputRef.current?.focus();
+        }}
+      >
         {snap.steerQuote ? (
           <div className="admiral-quote-tray-wrap" data-testid="admiral-steer-quote-bar">
             <ComposerQuoteTray
               store={quoteStore}
               t={compT}
               disabled={snap.sending}
-              onDone={() => textareaRef.current?.focus({ preventScroll: true })}
+              onDone={() => inputRef.current?.focus({ preventScroll: true })}
             />
           </div>
         ) : null}
-        <SyncedTextarea
-          ref={textareaRef}
+        <CommodoreReferenceInput
+          ref={inputRef}
+          t={ct}
+          theaterId="admiral"
+          surface="admiral"
+          slashOverrides={slashOverrides}
           className="fc-composer-input objectives-commodore-composer-input"
-          value={draft}
+          value={draftValue}
           disabled={snap.sending}
           placeholder={snap.steerQuote ? t("admiral.composer.steerPlaceholder") : t("admiral.composer.placeholder")}
-          aria-label={t("admiral.composer.aria")}
-          data-testid="admiral-composer-input"
-          onChange={(event) => setDraft(event.currentTarget.value)}
+          ariaLabel={t("admiral.composer.aria")}
+          testId="admiral-composer-input"
+          onChange={(next) => setDraft(next.text)}
+          onCompositionStart={() => { composingRef.current = true; }}
+          onCompositionEnd={() => { composingRef.current = false; }}
           onKeyDown={handleKeyDown}
         />
         <div className="objectives-commodore-composer-actions">

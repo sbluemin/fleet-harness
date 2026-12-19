@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type AnimationEvent as ReactAnimationEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode, type RefCallback } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type AnimationEvent as ReactAnimationEvent, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode, type RefCallback, type RefObject } from "react";
 import { ChevronGlyph } from "@fleet-console/ui/react";
 import { BriefMarkdown } from "@fleet-console/markdown/brief";
 import "@fleet-console/markdown/styles.css";
@@ -493,7 +493,7 @@ function SectionChevron() {
  * 접히는 구역 프레임: 제목 줄 전체가 누름 영역이고 끝에 작은 꺾쇠가 있다.
  * 비어 있으면 제목 옆에 "없음"만 두고 누를 수 없다. `always`는 접혀도 늘 보이는 처리 상자(제안·보류)다.
  */
-function FoldSection({ ref, section, glyph, title, meta, tools, empty, noneLabel, open, onToggle, always, bodyClassName, children }: {
+export function FoldSection({ ref, section, glyph, title, meta, tools, empty, noneLabel, open, onToggle, always, bodyClassName, children }: {
   ref?: RefCallback<HTMLElement>; section: string; glyph: ReactNode; title: ReactNode; meta?: ReactNode; tools?: ReactNode;
   empty: boolean; noneLabel: string; open: boolean; onToggle: () => void;
   always?: ReactNode; bodyClassName?: string; children?: ReactNode;
@@ -534,6 +534,71 @@ function FoldSection({ ref, section, glyph, title, meta, tools, empty, noneLabel
       </div>
       {always}
     </section>
+  );
+}
+
+export interface CommandBoardSheetFrameProps {
+  readonly sheetId: string;
+  readonly detailHost: string;
+  readonly title: string;
+  readonly accent?: CSSProperties | undefined;
+  readonly hideBack?: boolean;
+  readonly backLabel: string;
+  readonly backTitle?: string | undefined;
+  readonly backRef?: RefObject<HTMLButtonElement | null>;
+  readonly onClose: () => void;
+  readonly topbarActions?: ReactNode;
+  readonly rootRef?: RefObject<HTMLDivElement | null>;
+  readonly testId?: string;
+  readonly children: ReactNode;
+}
+
+/**
+ * 목표 상세(`CommandBoardCardSheet`)와 제독 비연결 위임 상세가 공유하는 시트 외곽·상단바 프레임.
+ */
+export function CommandBoardSheetFrame({
+  sheetId,
+  detailHost,
+  title,
+  accent,
+  hideBack = false,
+  backLabel,
+  backTitle,
+  backRef,
+  onClose,
+  topbarActions,
+  rootRef,
+  testId,
+  children,
+}: CommandBoardSheetFrameProps) {
+  return (
+    <div
+      ref={rootRef}
+      className="command-board-sheet"
+      data-command-board-sheet={sheetId}
+      data-detail-host={detailHost}
+      data-testid={testId}
+      style={accent}
+    >
+      <header className="command-board-sheet-topbar">
+        {!hideBack ? (
+          <button
+            type="button"
+            ref={backRef}
+            data-detail-back=""
+            className="command-board-icon-btn"
+            onClick={onClose}
+            aria-label={backLabel}
+            title={backTitle}
+          >
+            <ChevronGlyph direction="left" />
+          </button>
+        ) : null}
+        <h2 className="command-board-sheet-title" title={title}>{title}</h2>
+        {topbarActions}
+      </header>
+      {children}
+    </div>
   );
 }
 
@@ -2181,50 +2246,55 @@ function ObjectiveDetailBody({
   const worldQuestAria = t("conversation.pill.openInWorldAria", { title: objective.title });
 
   return (
-    <div ref={sheetRootRef} className="command-board-sheet" data-command-board-sheet={objective.id} data-detail-host={item ? "flow" : hideBack ? "commander" : "commodore"} style={accent}>
-      <header className="command-board-sheet-topbar">
-        {!hideBack ? (
-          <button type="button" ref={closeRef} data-detail-back="" className="command-board-icon-btn" onClick={onClose}
-            aria-label={backLabel ?? t(item ? "commandBoard.returnToBoardAria" : "commandBoard.sheet.back")}
-            title={backLabel}>
-            <ChevronGlyph direction="left" />
-          </button>
-        ) : null}
-        <h2 className="command-board-sheet-title" title={objective.title}>{objective.title}</h2>
-        <CommandBoardPhoneHandoff
-          commodoreId={commodoreId}
-          objectiveId={objective.id}
-          activeServer={sheetServer}
-        />
-        {showWorldShortcut ? (
-          <CaptionTipHost label={worldQuestLabel}>
-            <button
-              type="button"
-              className="command-board-icon-btn command-board-world-quest-btn"
-              data-testid="command-board-world-quest-shortcut"
-              data-objective-id={objective.id}
-              aria-label={worldQuestAria}
-              onClick={() => { theWorld.enterObjectiveQuest(commodoreId, objective.id); }}
-            >
-              <CaptionWorldGlyph />
+    <CommandBoardSheetFrame
+      rootRef={sheetRootRef}
+      sheetId={objective.id}
+      detailHost={item ? "flow" : hideBack ? "commander" : "commodore"}
+      title={objective.title}
+      accent={accent}
+      hideBack={hideBack}
+      backRef={closeRef}
+      backLabel={backLabel ?? t(item ? "commandBoard.returnToBoardAria" : "commandBoard.sheet.back")}
+      backTitle={backLabel}
+      onClose={onClose}
+      topbarActions={(
+        <>
+          <CommandBoardPhoneHandoff
+            commodoreId={commodoreId}
+            objectiveId={objective.id}
+            activeServer={sheetServer}
+          />
+          {showWorldShortcut ? (
+            <CaptionTipHost label={worldQuestLabel}>
+              <button
+                type="button"
+                className="command-board-icon-btn command-board-world-quest-btn"
+                data-testid="command-board-world-quest-shortcut"
+                data-objective-id={objective.id}
+                aria-label={worldQuestAria}
+                onClick={() => { theWorld.enterObjectiveQuest(commodoreId, objective.id); }}
+              >
+                <CaptionWorldGlyph />
+              </button>
+            </CaptionTipHost>
+          ) : null}
+          {missionVisit && (
+            <button type="button" className="command-board-link-btn" onClick={() => {
+              setMissionVisit(null);
+              missionVisit.returnToDecision();
+            }}>
+              <ChevronGlyph direction="left" />
+              {t("commandBoard.sheet.returnToDecision")}
             </button>
-          </CaptionTipHost>
-        ) : null}
-        {missionVisit && (
-          <button type="button" className="command-board-link-btn" onClick={() => {
-            setMissionVisit(null);
-            missionVisit.returnToDecision();
-          }}>
-            <ChevronGlyph direction="left" />
-            {t("commandBoard.sheet.returnToDecision")}
-          </button>
-        )}
-        {headerAction}
-        {item ? <button type="button" className="command-board-icon-btn" aria-label={t("commandBoard.inspector.closeAria")} onClick={onClose}><CloseGlyph /></button> : null}
-      </header>
+          )}
+          {headerAction}
+          {item ? <button type="button" className="command-board-icon-btn" aria-label={t("commandBoard.inspector.closeAria")} onClick={onClose}><CloseGlyph /></button> : null}
+        </>
+      )}
+    >
       {(item || resolveTimeline) && onOpenCommodore ? (
         <BoardTimeline commodoreId={commodoreId} objectiveId={objective.id} language={language}>{renderBody}</BoardTimeline>
       ) : renderBody(timeline)}
-    </div>
+    </CommandBoardSheetFrame>
   );
 }

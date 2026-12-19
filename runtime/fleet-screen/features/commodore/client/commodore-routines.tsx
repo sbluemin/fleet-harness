@@ -34,6 +34,7 @@ export interface SharedRoutinesPanelProps {
   readonly online: boolean;
   readonly language: "en" | "ko";
   readonly routineTimeZone?: string | undefined;
+  readonly emptyCopy?: { readonly empty: string; readonly example: string };
   readonly onToggle: (routineId: string, enabled: boolean) => Promise<void>;
   readonly onRemove: (routineId: string) => Promise<void>;
   readonly onRunNow: (routine: CommodoreRoutine, prompt: string) => Promise<void>;
@@ -46,6 +47,7 @@ export function SharedRoutinesPanel({
   online,
   language,
   routineTimeZone,
+  emptyCopy,
   onToggle,
   onRemove,
   onRunNow,
@@ -135,7 +137,7 @@ export function SharedRoutinesPanel({
   };
   return <div className="commodore-routines">
     {!loaded ? <p>{t("commodore.board.launch.loading")}</p> : !routines.length ? <div className="commodore-routines-empty">
-      <p>{t("commodore.routines.empty")}</p><p>{t("commodore.routines.example")}</p>
+      <p>{emptyCopy?.empty ?? t("commodore.routines.empty")}</p><p>{emptyCopy?.example ?? t("commodore.routines.example")}</p>
     </div> : <>
       <p className="commodore-routines-hint">{t("commodore.routines.count", { n: routines.filter((r) => r.enabled).length, total: routines.length })}</p>
       <div className="commodore-routines-list">{routines.map((routine) => <div key={routine.id} className={`commodore-routines-row${routine.enabled ? "" : " is-off"}${menu?.id === routine.id ? " is-target" : ""}`} tabIndex={0} aria-label={routine.name} aria-haspopup="menu" aria-expanded={menu?.id === routine.id}

@@ -72,6 +72,7 @@ export interface RichInlineEditorProps {
   readonly className: string;
   readonly placeholder: string;
   readonly ariaLabel: string;
+  readonly testId?: string;
   readonly ariaDescribedBy?: string;
   readonly ariaControls?: string;
   readonly ariaExpanded?: boolean;
@@ -956,6 +957,7 @@ export const RichInlineEditor = forwardRef<RichInlineEditorHandle, RichInlineEdi
         <div
           ref={rootRef}
           className={`${className} fc-rich-editor${isEditorEmpty(value) ? " is-empty" : ""}`}
+          data-testid={props.testId}
           contentEditable={!disabled}
           suppressContentEditableWarning
           role="textbox"

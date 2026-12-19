@@ -20,7 +20,7 @@ export function ObjectiveStatusSection({
   onToggle,
   children,
 }: {
-  readonly section: PanelSectionKey;
+  readonly section: PanelSectionKey | (string & {});
   readonly idBase: string;
   readonly label: string;
   readonly open: boolean;
