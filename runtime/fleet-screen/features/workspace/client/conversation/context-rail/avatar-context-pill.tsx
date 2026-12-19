@@ -11,12 +11,12 @@ import "./avatar-context-pill.css";
 /** 이름표가 앵커다. 아바타의 실제 캔버스와 상단 도구는 열고 닫을 때도 옮기지 않는다. */
 export function AvatarContextPill({
   session,
-  avatarKey,
+  avatarKey = null,
   section = null,
   titleTone = false,
 }: {
   readonly session: ContextRailSession;
-  readonly avatarKey: string;
+  readonly avatarKey?: string | null;
   readonly section?: string | null;
   readonly titleTone?: boolean;
 }) {

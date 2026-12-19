@@ -451,7 +451,7 @@ export function buildSettingsSearchItems(input: BuildSettingsSearchItemsInput): 
         sectionId: "experiments",
         label: t("settings.admiral.title"),
         path: `${experimentsLabel} › ${aiCardLabel}`,
-        directAliases: ["Admiral", "제독"],
+        directAliases: ["제독", "Admiral"],
         keywords: ["single entry routing activity rail 단일 창구 활동 레일"],
       }),
       makeItem({

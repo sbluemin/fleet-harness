@@ -1,202 +1,29 @@
-/* Admiral 실험 기능 — 더 월드 몽글이 유래 별 모티프, 연속 대화면, 우측 활동 레일, 단일 창구 안내 바.
-   모든 색은 theme.css 토큰(var()/color-mix())만 소비하며, 활자 사다리(--t-*)와 심리스 미니멀리즘을 따른다. */
+/* 제독(Admiral) 실험 기능 — 사령관과 채팅·헤더·활동 패널 셸·카드레일 CSS를 공유하고,
+   제독 고유 요소(컴팩트 1줄 사이드바 진입, 위임 행·활동 목록/상세, 단일 창구 안내 바)만 최소한으로 정의한다. */
 
-/* ── 1. 몽글이 닮은 5각 쿠션 별 모티프 (AdmiralStarMotif) ───────────────── */
+/* ── 1. 좌측 사이드바 상단 메뉴 아래 · 사령관 목록 위 1줄 제독 행 ────────── */
 
-.admiral-star-motif {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+.side-bar-before-commodores {
+  display: flex;
+  flex-direction: column;
+  padding: 2px 8px 6px;
+  border-bottom: 1px solid var(--hairline);
+  margin-bottom: 4px;
   flex-shrink: 0;
-  line-height: 1;
 }
 
-.admiral-star-svg {
-  display: block;
-  overflow: visible;
-  transition: transform 180ms var(--ease-spring);
+.side-bar-before-commodores.is-compact {
+  align-items: center;
+  padding: 2px 4px 6px;
 }
-
-.admiral-star-body {
-  fill: color-mix(in oklch, var(--text-primary) 7%, transparent);
-  stroke: var(--text-secondary);
-  stroke-width: 1.5;
-  transition: stroke 180ms ease, fill 180ms ease, stroke-width 180ms ease;
-}
-
-.admiral-star-highlight {
-  stroke: color-mix(in oklch, var(--text-primary) 26%, transparent);
-  stroke-width: 1.5;
-  fill: none;
-}
-
-.admiral-star-particle {
-  fill: var(--text-secondary);
-  opacity: 0.42;
-  transition: fill 180ms ease, opacity 180ms ease;
-}
-
-.admiral-star-ring {
-  fill: none;
-  stroke: var(--text-secondary);
-  stroke-width: 1.5;
-  transform-origin: 32px 32px;
-}
-
-.admiral-star-badge-bg {
-  fill: var(--canvas-abyss);
-  stroke: var(--positive);
-  stroke-width: 1.6;
-}
-
-.admiral-star-badge-check {
-  fill: none;
-  stroke: var(--positive);
-  stroke-width: 2;
-}
-
-.admiral-star-beacon {
-  fill: var(--warn);
-}
-
-.admiral-star-sidebar-dot {
-  fill: var(--aurora);
-}
-
-/* idle 상태 */
-.admiral-star-motif--idle .admiral-star-svg {
-  animation: admiral-star-idle-breathe 4.4s ease-in-out infinite;
-}
-
-/* working 상태 */
-.admiral-star-motif--working .admiral-star-body {
-  stroke: var(--aurora);
-  fill: var(--aurora-glow);
-  stroke-width: 1.85;
-}
-
-.admiral-star-motif--working .admiral-star-ring {
-  stroke: var(--aurora);
-  stroke-dasharray: 6 4;
-  stroke-width: 1.6;
-  animation: admiral-star-ring-spin 8s linear infinite;
-}
-
-.admiral-star-motif--working .admiral-star-particle {
-  fill: var(--aurora);
-  opacity: 0.95;
-}
-
-.admiral-star-motif--working .admiral-star-particle--primary {
-  animation: admiral-star-particle-float 2.6s ease-in-out infinite;
-}
-
-.admiral-star-motif--working .admiral-star-particle--secondary {
-  animation: admiral-star-particle-float 2.6s ease-in-out -1.3s infinite;
-}
-
-:root:not([data-theme="light"]) .admiral-star-motif--working .admiral-star-svg {
-  filter: drop-shadow(0 0 6px var(--aurora-glow));
-}
-
-/* complete 상태 */
-.admiral-star-motif--complete .admiral-star-body {
-  stroke: var(--positive);
-  fill: var(--positive-glow);
-  stroke-width: 1.85;
-}
-
-.admiral-star-motif--complete .admiral-star-ring {
-  stroke: var(--positive);
-  stroke-width: 1.7;
-}
-
-.admiral-star-motif--complete .admiral-star-particle,
-.admiral-star-motif--complete .admiral-star-sidebar-dot {
-  fill: var(--positive);
-  opacity: 0.85;
-}
-
-.admiral-star-motif--complete .admiral-star-svg {
-  animation: admiral-star-complete-settle 420ms var(--ease-spring) 1;
-}
-
-/* attention 상태 (warn / coral) */
-.admiral-star-motif--attention .admiral-star-body {
-  stroke: var(--warn);
-  fill: var(--warn-glow);
-  stroke-width: 2.1;
-}
-
-.admiral-star-motif--attention .admiral-star-ring {
-  stroke: var(--warn);
-  stroke-dasharray: 10 3 2 3;
-  stroke-width: 1.9;
-}
-
-.admiral-star-motif--attention .admiral-star-particle {
-  fill: var(--warn);
-  opacity: 0.92;
-}
-
-.admiral-star-motif--attention .admiral-star-svg {
-  animation: admiral-star-attention-breath 1.8s ease-in-out infinite;
-}
-
-.admiral-star-motif--attention.is-coral .admiral-star-body {
-  stroke: var(--coral);
-  fill: var(--coral-glow);
-}
-
-.admiral-star-motif--attention.is-coral .admiral-star-ring {
-  stroke: var(--coral);
-}
-
-.admiral-star-motif--attention.is-coral .admiral-star-particle,
-.admiral-star-motif--attention.is-coral .admiral-star-beacon {
-  fill: var(--coral);
-}
-
-/* 라이트 테마에서는 글로우 단락 */
-:root[data-theme="light"] .admiral-star-svg {
-  filter: none;
-}
-
-@keyframes admiral-star-idle-breathe {
-  0%, 100% { transform: scale(1); opacity: 0.9; }
-  50% { transform: scale(1.025); opacity: 1; }
-}
-
-@keyframes admiral-star-ring-spin {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
-}
-
-@keyframes admiral-star-particle-float {
-  0%, 100% { transform: translateY(0px); }
-  50% { transform: translateY(-2.5px); }
-}
-
-@keyframes admiral-star-complete-settle {
-  0% { transform: scale(0.94); }
-  60% { transform: scale(1.05); }
-  100% { transform: scale(1); }
-}
-
-@keyframes admiral-star-attention-breath {
-  0%, 100% { opacity: 0.82; }
-  50% { opacity: 1; }
-}
-
-/* ── 2. 좌측 사이드바 1급 Admiral 행 ─────────────────────────────────────── */
 
 .admiral-sidebar-entry {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   width: 100%;
-  min-height: 40px;
-  padding: 6px 10px;
+  height: 32px;
+  padding: 0 8px;
   border: 0;
   border-radius: var(--conversation-radius-sidebar-row, 10px);
   background: transparent;
@@ -209,7 +36,9 @@
 
 .admiral-sidebar-entry.is-compact {
   justify-content: center;
-  padding: 6px 0;
+  width: 32px;
+  height: 32px;
+  padding: 0;
   position: relative;
 }
 
@@ -225,15 +54,9 @@
   background: var(--wash-selected);
 }
 
-.admiral-sidebar-entry-text {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  flex: 1;
-  gap: 1px;
-}
-
 .admiral-sidebar-entry-title {
+  flex: 1;
+  min-width: 0;
   font-size: var(--t-sm);
   font-weight: var(--weight-medium, 500);
   color: var(--text-primary);
@@ -242,25 +65,31 @@
   white-space: nowrap;
 }
 
-.admiral-sidebar-entry-sub {
-  font-size: var(--t-xs);
-  color: var(--text-tertiary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.admiral-sidebar-status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: var(--radius-pill);
+  flex-shrink: 0;
+  background: var(--text-tertiary);
 }
 
-.admiral-sidebar-entry-sub.is-working { color: var(--aurora-ink); }
-.admiral-sidebar-entry-sub.is-complete { color: var(--positive-ink); }
-.admiral-sidebar-entry-sub.is-attention { color: var(--warn-ink); }
-.admiral-sidebar-entry-sub.is-attention.is-coral { color: var(--coral-ink); }
+.admiral-sidebar-status-dot.is-working { background: var(--aurora); }
+.admiral-sidebar-status-dot.is-complete { background: var(--positive); }
+.admiral-sidebar-status-dot.is-attention { background: var(--warn); }
+.admiral-sidebar-status-dot.is-attention.is-coral { background: var(--coral); }
+
+.admiral-sidebar-entry.is-compact .admiral-sidebar-status-dot {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+}
 
 .admiral-sidebar-attention-badge {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 18px;
-  height: 18px;
+  min-width: 17px;
+  height: 17px;
   padding: 0 5px;
   border-radius: var(--radius-pill);
   background: var(--warn-glow);
@@ -270,182 +99,25 @@
   flex-shrink: 0;
 }
 
+.admiral-sidebar-attention-badge.is-coral {
+  background: var(--coral-glow);
+  color: var(--coral-ink);
+}
+
 .admiral-sidebar-entry.is-compact .admiral-sidebar-attention-badge {
   position: absolute;
-  top: 2px;
-  right: 4px;
-  min-width: 16px;
-  height: 16px;
+  top: 1px;
+  right: 1px;
+  min-width: 15px;
+  height: 15px;
   padding: 0 4px;
 }
 
-/* ── 3. 중앙 Admiral 연속 대화면 ─────────────────────────────────────────── */
+/* ── 2. 제독 대화 본문 안 위임·도구 행 및 인용 트레이 ─────────────────────── */
 
-.admiral-shell {
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-  min-width: 0;
-  min-height: 0;
-  height: 100%;
-  background: var(--conversation-surface, var(--canvas-abyss));
-}
-
-.admiral-conversation {
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-  min-width: 0;
-  min-height: 0;
-  height: 100%;
-  position: relative;
-}
-
-.admiral-top-anchor {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 4px;
-  padding: 12px 16px 8px;
-  flex-shrink: 0;
-}
-
-.admiral-top-star-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 56px;
-  height: 56px;
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius-pill);
-  background: transparent;
-  cursor: pointer;
-  outline: none;
-  transition: background 140ms ease;
-}
-
-.admiral-top-star-btn:hover {
-  background: var(--wash-hover);
-}
-
-.admiral-top-star-btn:hover .admiral-star-svg {
-  transform: scale(1.04);
-}
-
-.admiral-top-star-btn:active .admiral-star-svg {
-  transform: scale(0.96);
-}
-
-.admiral-top-star-btn:focus-visible {
-  background: var(--focus-face);
-}
-
-.admiral-top-status-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 3px 10px;
-  border: 0;
-  border-radius: var(--radius-pill);
-  background: transparent;
-  color: var(--text-tertiary);
-  font-size: var(--t-xs);
-  font-weight: var(--weight-medium, 500);
-  cursor: pointer;
-  outline: none;
-  transition: background 140ms ease;
-}
-
-.admiral-top-status-pill:hover { background: var(--wash-hover); }
-.admiral-top-status-pill:focus-visible { background: var(--focus-face); }
-.admiral-top-status-pill.is-working { color: var(--aurora-ink); }
-.admiral-top-status-pill.is-complete { color: var(--positive-ink); }
-.admiral-top-status-pill.is-attention { color: var(--warn-ink); }
-.admiral-top-status-pill.is-attention.is-coral { color: var(--coral-ink); }
-
-.admiral-log-scroll {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 12px 24px 20px;
-}
-
-.admiral-log-inner {
+.admiral-quote-tray-wrap {
   width: 100%;
-  max-width: 760px;
-  margin: 0 auto;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-
-.admiral-load-older-wrap {
-  display: flex;
-  justify-content: center;
-}
-
-.admiral-empty-state {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  text-align: center;
-  gap: 6px;
-  padding: 48px 16px 24px;
-}
-
-.admiral-empty-title {
-  margin: 0;
-  font-size: var(--t-lg);
-  font-weight: var(--weight-semibold, 600);
-  color: var(--text-primary);
-}
-
-.admiral-empty-body {
-  margin: 0;
-  max-width: 440px;
-  font-size: var(--t-sm);
-  color: var(--text-secondary);
-  line-height: 1.55;
-}
-
-.admiral-entries {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-
-.admiral-entry--human {
-  display: flex;
-  justify-content: flex-end;
-}
-
-.admiral-human-bubble {
-  max-width: 82%;
-  padding: 10px 14px;
-  border-radius: var(--bubble-radius, 16px);
-  background: var(--wash-selected);
-  color: var(--text-primary);
-  font-size: var(--t-base);
-  line-height: 1.5;
-  white-space: pre-wrap;
-  word-break: break-word;
-}
-
-.admiral-entry--assistant {
-  color: var(--text-primary);
-  font-size: var(--t-base);
-  line-height: 1.6;
-}
-
-.admiral-entry--thinking {
-  font-size: var(--t-xs);
-  color: var(--text-tertiary);
-}
-
-.admiral-entry--tool {
-  display: flex;
-  align-items: center;
+  flex-basis: 100%;
 }
 
 .admiral-tool-pill {
@@ -467,7 +139,8 @@
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 8px 0;
+  width: 100%;
+  padding: 6px 0;
   border-top: 1px solid var(--hairline);
   border-bottom: 1px solid var(--hairline);
 }
@@ -522,223 +195,12 @@
 .admiral-delegation-drill-btn:hover { background: var(--wash-hover); color: var(--text-primary); }
 .admiral-delegation-drill-btn:focus-visible { background: var(--focus-face); }
 
-.admiral-result-error,
-.admiral-error-banner {
-  font-size: var(--t-xs);
-  color: var(--coral-ink);
-  padding: 8px 12px;
-  border-radius: 10px;
-  background: var(--coral-glow);
-}
+/* ── 3. 우측 활동 패널 본문 (외곽 셸·슬라이드 무대는 ObjectivePanelShell 공유) ── */
 
-/* ── 4. 하단 입력 독 & 태스크 조정 인용 바 ───────────────────────────────── */
-
-.admiral-composer-dock {
-  flex-shrink: 0;
-  width: 100%;
-  max-width: 760px;
-  margin: 0 auto;
-  padding: 8px 24px 16px;
+.admiral-panel-list-content {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-}
-
-.admiral-composer-meta-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  min-height: 28px;
-}
-
-.admiral-composer-coords {
-  display: inline-flex;
-  align-items: center;
-}
-
-.admiral-text-btn {
-  padding: 4px 8px;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--text-secondary);
-  font-size: var(--t-xs);
-  cursor: pointer;
-  outline: none;
-}
-
-.admiral-text-btn:hover:not(:disabled) { background: var(--wash-hover); color: var(--text-primary); }
-.admiral-text-btn:focus-visible { background: var(--focus-face); }
-.admiral-text-btn:disabled { opacity: 0.5; cursor: default; }
-
-.admiral-steer-quote-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 6px 12px;
-  border: 1px solid var(--hairline);
-  border-bottom: 0;
-  border-radius: 14px 14px 0 0;
-  background: var(--wash-hover);
-  color: var(--text-secondary);
-  font-size: var(--t-xs);
-  margin-bottom: -6px;
-}
-
-.admiral-steer-quote-text {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.admiral-steer-quote-remove {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 22px;
-  height: 22px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--text-secondary);
-  font-size: var(--t-sm);
-  cursor: pointer;
-  outline: none;
-  flex-shrink: 0;
-}
-
-.admiral-steer-quote-remove:hover { background: var(--wash-selected); color: var(--text-primary); }
-.admiral-steer-quote-remove:focus-visible { background: var(--focus-face); }
-
-.admiral-composer-capsule {
-  display: flex;
-  align-items: flex-end;
-  gap: 8px;
-  padding: 8px 10px 8px 14px;
-  border: 1px solid var(--hairline);
-  border-radius: 20px;
-  background: var(--surface-capsule, var(--canvas-abyss));
-  transition: border-color 140ms ease;
-}
-
-.admiral-steer-quote-bar + .admiral-composer-capsule {
-  border-top-left-radius: 0;
-  border-top-right-radius: 0;
-}
-
-.admiral-composer-capsule:focus-within {
-  border-color: var(--hairline-strong);
-}
-
-.admiral-composer-input {
-  flex: 1;
-  min-width: 0;
-  min-height: 24px;
-  max-height: 160px;
-  padding: 4px 0;
-  border: 0;
-  background: transparent;
-  color: var(--text-primary);
-  font-family: inherit;
-  font-size: var(--t-base);
-  line-height: 1.45;
-  resize: none;
-  outline: none;
-}
-
-.admiral-composer-input::placeholder {
-  color: var(--text-tertiary);
-}
-
-.admiral-composer-btn {
-  padding: 6px 14px;
-  border: 0;
-  border-radius: var(--radius-pill);
-  font-size: var(--t-xs);
-  font-weight: var(--weight-medium, 500);
-  cursor: pointer;
-  outline: none;
-  flex-shrink: 0;
-  transition: background 140ms ease, opacity 140ms ease;
-}
-
-.admiral-composer-btn.is-send {
-  background: var(--brass);
-  color: var(--text-on-brass);
-}
-
-.admiral-composer-btn.is-send:disabled {
-  opacity: 0.4;
-  cursor: default;
-}
-
-.admiral-composer-btn.is-stop {
-  background: var(--coral-glow);
-  color: var(--coral-ink);
-}
-
-.admiral-composer-btn:focus-visible {
-  background: var(--focus-face);
-  color: var(--text-primary);
-}
-
-/* ── 5. 우측 활동 레일 (AdmiralActivityRail) ─────────────────────────────── */
-
-.admiral-activity-rail {
-  display: flex;
-  flex-direction: column;
-  flex-shrink: 0;
-  width: 304px;
-  height: 100%;
-  background: var(--conversation-surface, var(--canvas-abyss));
-  border-left: 1px solid var(--hairline-column);
-  min-height: 0;
-}
-
-.admiral-activity-rail.is-collapsed {
-  width: 0;
-  border-left: 0;
-  overflow: hidden;
-}
-
-.admiral-rail-compact-strip {
-  display: none;
-}
-
-.admiral-activity-panel {
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-  min-height: 0;
-  height: 100%;
-}
-
-.admiral-rail-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  height: var(--conversation-top-row, 52px);
-  padding: 0 14px;
-  border-bottom: 1px solid var(--hairline);
-  flex-shrink: 0;
-}
-
-.admiral-rail-title {
-  margin: 0;
-  font-size: var(--t-sm);
-  font-weight: var(--weight-medium, 500);
-  color: var(--text-primary);
-  flex: 1;
-  min-width: 0;
-}
-
-.admiral-rail-title--truncate {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  gap: 16px;
 }
 
 .admiral-rail-icon-btn {
@@ -760,59 +222,6 @@
 
 .admiral-rail-icon-btn:hover { background: var(--wash-hover); color: var(--text-primary); }
 .admiral-rail-icon-btn:focus-visible { background: var(--focus-face); color: var(--text-primary); }
-
-.admiral-rail-scroll {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 14px;
-  display: flex;
-  flex-direction: column;
-  gap: 18px;
-}
-
-.admiral-rail-hero {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 4px;
-  padding: 6px 0 10px;
-  border-bottom: 1px solid var(--hairline);
-}
-
-.admiral-rail-hero-star-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 52px;
-  height: 52px;
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius-pill);
-  background: transparent;
-  cursor: pointer;
-  outline: none;
-}
-
-.admiral-rail-hero-star-btn:hover { background: var(--wash-hover); }
-.admiral-rail-hero-star-btn:hover .admiral-star-svg { transform: scale(1.04); }
-.admiral-rail-hero-star-btn:focus-visible { background: var(--focus-face); }
-
-.admiral-rail-hero-name {
-  font-size: var(--t-md);
-  font-weight: var(--weight-semibold, 600);
-  color: var(--text-primary);
-}
-
-.admiral-rail-hero-status {
-  font-size: var(--t-xs);
-  color: var(--text-tertiary);
-}
-
-.admiral-rail-hero-status.is-working { color: var(--aurora-ink); }
-.admiral-rail-hero-status.is-complete { color: var(--positive-ink); }
-.admiral-rail-hero-status.is-attention { color: var(--warn-ink); }
-.admiral-rail-hero-status.is-attention.is-coral { color: var(--coral-ink); }
 
 .admiral-rail-section {
   display: flex;
@@ -972,17 +381,53 @@
 .admiral-rail-inline-btn:hover { opacity: 0.9; }
 .admiral-rail-inline-btn:focus-visible { background: var(--focus-face); color: var(--text-primary); }
 
-.admiral-rail-empty,
 .admiral-rail-empty-inline {
   margin: 0;
   font-size: var(--t-xs);
   color: var(--text-tertiary);
   line-height: 1.55;
-  text-align: center;
-  padding: 16px 8px;
+  padding: 8px 4px;
 }
 
 /* 상세 뷰 */
+.admiral-detail-pane {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+.admiral-detail-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px 10px;
+  border-bottom: 1px solid var(--hairline);
+  flex-shrink: 0;
+}
+
+.admiral-detail-title {
+  margin: 0;
+  font-size: var(--t-sm);
+  font-weight: var(--weight-medium, 500);
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+  min-width: 0;
+}
+
+.admiral-detail-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px 14px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
 .admiral-detail-summary {
   display: flex;
   flex-direction: column;
@@ -1139,7 +584,7 @@
   color: var(--text-secondary);
 }
 
-/* ── 6. 사령관 화면 단일 창구 안내 바 ─────────────────────────────────────── */
+/* ── 4. 사령관 화면 단일 창구 안내 바 ─────────────────────────────────────── */
 
 .admiral-single-entry-notice {
   display: flex;
@@ -1188,107 +633,12 @@
 .admiral-single-entry-btn:hover { opacity: 0.9; }
 .admiral-single-entry-btn:focus-visible { background: var(--focus-face); color: var(--text-primary); }
 
-/* ── 7. 반응형 중단점 (모든 구간에서 display: none 숨김 금지) ────────────── */
-
-@media (max-width: 1119px) and (min-width: 760px) {
-  .admiral-activity-rail:not(.is-collapsed) {
-    width: 252px;
-  }
-}
-
-@media (max-width: 759px) and (min-width: 640px) {
-  .admiral-activity-rail:not(.is-collapsed) {
-    width: 224px;
-  }
-  .admiral-log-scroll,
-  .admiral-composer-dock {
-    padding-inline: 14px;
-  }
-}
-
-@media (max-width: 639px) {
-  .conversation-stage.has-side-panel:has(.admiral-activity-rail) {
-    flex-direction: column;
-  }
-
-  .admiral-log-scroll,
-  .admiral-composer-dock {
-    padding-inline: 12px;
-  }
-
-  .admiral-activity-rail,
-  .admiral-activity-rail.is-collapsed {
-    width: 100%;
-    height: auto;
-    max-height: 42vh;
-    border-left: 0;
-    border-top: 1px solid var(--hairline-column);
-    overflow: hidden;
-  }
-
-  .admiral-rail-compact-strip {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    width: 100%;
-    min-height: 36px;
-    padding: 6px 12px;
-    border: 0;
-    background: transparent;
-    color: var(--text-secondary);
-    font-size: var(--t-xs);
-    font-weight: var(--weight-medium, 500);
-    cursor: pointer;
-    outline: none;
-    text-align: left;
-    flex-shrink: 0;
-  }
-
-  .admiral-rail-compact-strip:hover { background: var(--wash-hover); color: var(--text-primary); }
-  .admiral-rail-compact-strip:focus-visible { background: var(--focus-face); }
-
-  .admiral-rail-strip-dot {
-    width: 8px;
-    height: 8px;
-    border-radius: var(--radius-pill);
-    background: var(--text-tertiary);
-    flex-shrink: 0;
-  }
-
-  .admiral-rail-strip-dot.is-working { background: var(--aurora); }
-  .admiral-rail-strip-dot.is-complete { background: var(--positive); }
-  .admiral-rail-strip-dot.is-attention { background: var(--warn); }
-}
-
-/* ── 8. 접근성: 모션 축소 및 고대비 모드 ─────────────────────────────────── */
-
-@media (prefers-reduced-motion: reduce) {
-  .admiral-star-svg,
-  .admiral-star-ring,
-  .admiral-star-particle,
-  .admiral-star-body,
-  .admiral-top-star-btn,
-  .admiral-rail-hero-star-btn {
-    animation: none !important;
-    transition: none !important;
-  }
-
-  .admiral-top-star-btn:hover .admiral-star-svg,
-  .admiral-top-star-btn:active .admiral-star-svg,
-  .admiral-rail-hero-star-btn:hover .admiral-star-svg {
-    transform: none;
-  }
-}
-
 @media (forced-colors: active) {
   .admiral-sidebar-entry:focus-visible,
-  .admiral-top-star-btn:focus-visible,
-  .admiral-top-status-pill:focus-visible,
   .admiral-rail-icon-btn:focus-visible,
   .admiral-rail-row-main:focus-visible,
   .admiral-rail-btn:focus-visible,
-  .admiral-single-entry-btn:focus-visible,
-  .admiral-composer-btn:focus-visible {
+  .admiral-single-entry-btn:focus-visible {
     outline: 2px solid Highlight;
     outline-offset: 2px;
   }

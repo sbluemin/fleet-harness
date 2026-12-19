@@ -137,20 +137,20 @@ const GoalsTabGlyph = () => (
   </svg>
 );
 
-const SearchGlyph = () => (
+export const SearchGlyph = () => (
   <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     <circle cx="7.2" cy="7.2" r="4.6" />
     <path d="m13.5 13.5-2.6-2.6" />
   </svg>
 );
 
-const FilterGlyph = () => (
+export const FilterGlyph = () => (
   <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true">
     <path d="M2.5 4h11M4.5 8h7M6.5 12h3" />
   </svg>
 );
 
-const CloseGlyph = () => (
+export const CloseGlyph = () => (
   <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true">
     <path d="M4.2 4.2 11.8 11.8M11.8 4.2 4.2 11.8" />
   </svg>
@@ -167,11 +167,18 @@ function isWaitingRow(item: SideBarRowItem): boolean {
   return item.row.glyph === "review" || item.row.personTurnAt !== undefined;
 }
 
+export interface ObjectivePanelShellTab {
+  readonly id: string;
+  readonly label: string;
+  readonly icon: ReactNode;
+  readonly tabsAriaLabel?: string;
+}
+
 /**
- * 사령관·지휘관 우측 목표 패널의 공용 외곽 셸.
+ * 사령관·지휘관·제독 우측 패널의 공용 외곽 셸.
  * 도킹 분할선·임계 감쇠 스프링·드로어 스크림·1024px 사이드바 동반 축소·브라우저 동반 전환·Escape 닫기를 공유한다.
  */
-function ObjectivePanelShell({
+export function ObjectivePanelShell({
   contextKey,
   visible,
   isDrawerViewport,
@@ -184,6 +191,9 @@ function ObjectivePanelShell({
   onCloseDrawer,
   onEscape,
   renderBody,
+  tab,
+  returnFocusSelector = '[data-edge-chip="goals"]',
+  testId,
 }: {
   readonly contextKey: string;
   readonly visible: boolean;
@@ -197,11 +207,15 @@ function ObjectivePanelShell({
   readonly onCloseDrawer: () => void;
   readonly onEscape: (event: globalThis.KeyboardEvent) => void;
   readonly renderBody: () => ReactNode;
+  readonly tab?: ObjectivePanelShellTab;
+  readonly returnFocusSelector?: string;
+  readonly testId?: string;
 }) {
   const t = getT(language);
   const tabIdBase = useId();
-  const goalsTabId = `${tabIdBase}-tab-goals`;
-  const goalsPanelId = `${tabIdBase}-panel-goals`;
+  const activeTabId = tab?.id ?? "goals";
+  const goalsTabId = `${tabIdBase}-tab-${activeTabId}`;
+  const goalsPanelId = `${tabIdBase}-panel-${activeTabId}`;
   const sideBar = useSideBarState();
   const widthStorage = useOptionalScreenStorage()?.device ?? null;
   const splitRef = useRef<HTMLDivElement | null>(null);
@@ -422,7 +436,7 @@ function ObjectivePanelShell({
       const shouldReturnFocus = (host !== null && activeEl !== null && host.contains(activeEl))
         || (isDrawerViewport && (activeEl === null || activeEl === document.body));
       if (shouldReturnFocus) {
-        stage?.querySelector<HTMLButtonElement>('[data-edge-chip="goals"]')?.focus({ preventScroll: true });
+        stage?.querySelector<HTMLButtonElement>(returnFocusSelector)?.focus({ preventScroll: true });
       }
       if (host) host.inert = true;
     }
@@ -520,6 +534,7 @@ function ObjectivePanelShell({
     paintProgress,
     settleSpring,
     closeButtonRef,
+    returnFocusSelector,
   ]);
 
   // 모션 감소 설정 변경·창 리사이즈 시 진행 중 스프링을 즉시 정착시키고, 언마운트 시 전역 모션 속성을 회수한다.
@@ -618,7 +633,7 @@ function ObjectivePanelShell({
         <div
           className="commodore-objective-panel-tabs"
           role="tablist"
-          aria-label={t("commodore.panel.tabsAria")}
+          aria-label={tab?.tabsAriaLabel ?? t("commodore.panel.tabsAria")}
         >
           <button
             type="button"
@@ -628,13 +643,13 @@ function ObjectivePanelShell({
             aria-selected="true"
             tabIndex={0}
             className="commodore-objective-panel-tab"
-            data-objective-panel-tab="goals"
+            data-objective-panel-tab={activeTabId}
           >
             <span className="commodore-objective-panel-tab-icon" aria-hidden="true">
-              <GoalsTabGlyph />
+              {tab ? tab.icon : <GoalsTabGlyph />}
             </span>
             <span className="commodore-objective-panel-tab-label">
-              {t("commodore.panel.tabGoals")}
+              {tab ? tab.label : t("commodore.panel.tabGoals")}
             </span>
           </button>
         </div>
@@ -651,6 +666,7 @@ function ObjectivePanelShell({
         className={`commodore-objective-panel workspace-avatar-panel${isDrawerViewport ? " is-drawer" : ""}`}
         style={accent}
         data-objective-panel=""
+        data-testid={testId}
         data-drawer={isDrawerViewport ? "true" : undefined}
         data-panel-mode={panelMode}
       >

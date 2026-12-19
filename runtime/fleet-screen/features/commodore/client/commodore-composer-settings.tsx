@@ -6,7 +6,8 @@ import { getOwnerDocument, getOwnerWindow, PopupPortal, usePopupDismiss, usePopu
 import type { Translate } from "@fleet-console/i18n";
 import { useT as useConsoleT } from "../../../core/client/src/i18n/index.js";
 import { prefersReducedMotion } from "./motion.js";
-import { modelCoordinateDisplay } from "../../models/client/components/model-coordinate-picker.js";
+import type { ModelRoster } from "@fleet-console/protocol/features/models/shared/models";
+import { modelCoordinateDisplay, type ModelCoordinateValue } from "../../models/client/components/model-coordinate-picker.js";
 import { ModelCoordinateList } from "../../models/client/components/model-coordinate-list.js";
 import { COMMANDER_PRESET } from "@fleet-console/protocol/features/objectives/shared/types";
 
@@ -27,6 +28,7 @@ import { setCommodoreCommander, setCommodoreCoordinates, useCommodoreName, useCo
 import { CommodoreTheaters } from "./commodore-theater-tab.js";
 import { useCommodoreList } from "./commodore-list.js";
 import type { CommodoreMessageKey } from "./i18n/index.js";
+import { getT as getCommodoreT } from "./i18n/index.js";
 
 /**
  * 데스크톱 사령관 대화(메인·컴패니언·더 월드)의 설정 칩과 팝오버 — 사령관 모델 · 지휘관 모델 · 작전 구역 3개 칩이
@@ -818,5 +820,223 @@ function JudgmentPoolSummary({ t, pool, guide, onOpenPool }: {
       {resting.length > 0 ? <small>· {t("commodore.intel.judgeResting", { n: resting.length })}</small> : null}
       {ready.some((item) => item.lead?.effort === "max") ? <small>· {t("commodore.intel.insMaxOnly")}</small> : null}
     </p>
+  );
+}
+
+/**
+ * 단일 에이전트(제독 등)의 컨텍스트 레일 모델·강도·속도 선택 칩 및 좌향 팝오버.
+ * 사령관 `CommodoreComposerSettings(rail)`의 칩(`RailCoordinate`)·말풍선(`RailChipTip`)·위치 계산(`placeRailSettingsPopover`)·
+ * 팝오버(`useAnchoredPopover` + `PopupPortal` + `ModelCoordinateList`)를 그대로 공유한다.
+ */
+export function SingleRoleModelRailSettings({
+  name,
+  title,
+  language,
+  roster,
+  value,
+  fallback,
+  disabled = false,
+  testId,
+  onPick,
+}: {
+  readonly name: string;
+  readonly title: string;
+  readonly language: "en" | "ko";
+  readonly roster: ModelRoster | null;
+  readonly value: ModelCoordinateValue;
+  readonly fallback: ModelCoordinateValue;
+  readonly disabled?: boolean;
+  readonly testId?: string;
+  readonly onPick: (next: ModelCoordinateValue) => void;
+}) {
+  const t = getCommodoreT(language);
+  const [open, setOpen] = useState(false);
+  const [placement, setPlacement] = useState<SettingsPopoverPlacement | null>(null);
+  const [tipVisible, setTipVisible] = useState(false);
+  const [tipMuted, setTipMuted] = useState(false);
+  const chipsRef = useRef<HTMLDivElement | null>(null);
+  const chipRef = useRef<HTMLButtonElement | null>(null);
+  const layerId = usePopupLayerId();
+  const panelId = useId();
+  const titleId = useId();
+
+  const { present, surfaceRef } = useAnchoredPopover({
+    active: open && chipRef.current ? { id: "single-model", anchor: chipRef.current, value: true } : null,
+    side: "right",
+    onSuperseded: () => setOpen(false),
+  });
+  const displayed = present !== null;
+  const labels = launchLabels(t);
+  const display = modelCoordinateDisplay(roster, value, fallback, labels);
+  const warning = display.off;
+  const aria = `${title}: ${display.title}`;
+
+  useLayoutEffect(() => {
+    if (!displayed) { setPlacement(null); return; }
+    const sync = () => {
+      if (chipsRef.current && chipRef.current) {
+        setPlacement(placeRailSettingsPopover(chipsRef.current, chipRef.current, surfaceRef.current));
+      }
+    };
+    sync();
+    let frame = 0;
+    let last = "";
+    const track = () => {
+      if (chipsRef.current && chipRef.current) {
+        const next = placeRailSettingsPopover(chipsRef.current, chipRef.current, surfaceRef.current);
+        const key = `${next.left},${next.width},${next.top},${next.maxHeight}`;
+        if (key !== last) {
+          last = key;
+          setPlacement(next);
+        }
+      }
+      frame = window.requestAnimationFrame(track);
+    };
+    frame = window.requestAnimationFrame(track);
+    return () => window.cancelAnimationFrame(frame);
+  }, [displayed, surfaceRef]);
+
+  useEffect(() => {
+    if (disabled) setOpen(false);
+  }, [disabled]);
+
+  useEffect(() => {
+    if (!tipMuted) return;
+    const clear = () => setTipMuted(false);
+    document.addEventListener("pointerdown", clear, true);
+    document.addEventListener("keydown", clear, true);
+    return () => {
+      document.removeEventListener("pointerdown", clear, true);
+      document.removeEventListener("keydown", clear, true);
+    };
+  }, [tipMuted]);
+
+  const anchorRefs = useMemo(() => [chipsRef] as const, []);
+  usePopupDismiss({
+    open,
+    layerId,
+    surfaceRef,
+    anchorRefs,
+    outsidePolicy: "topmost",
+    onDismiss: (reason, event) => {
+      const target = event?.target instanceof Element ? event.target : null;
+      if (reason === "outside") {
+        if (target?.closest?.("[aria-modal='true'], .fc-select__popup, [role='menu'], [role='listbox'], [role='dialog']")) return;
+        setOpen(false);
+        return;
+      }
+      if (reason === "escape") {
+        if (target?.closest?.("[aria-modal='true'], .quota-popover, [role='menu']")) return;
+        setTipMuted(true);
+        setOpen(false);
+        chipRef.current?.focus({ preventScroll: true });
+      }
+    },
+  });
+
+  const onPanelKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== "Tab") return;
+    const items = focusableIn(surfaceRef.current);
+    if (items.length === 0) return;
+    const first = items[0]!;
+    const last = items[items.length - 1]!;
+    const active = getOwnerDocument(surfaceRef.current)?.activeElement ?? document.activeElement;
+    if (event.shiftKey) {
+      if (active === first) { event.preventDefault(); last.focus({ preventScroll: true }); }
+      return;
+    }
+    if (active === last) { event.preventDefault(); first.focus({ preventScroll: true }); }
+  };
+
+  return (
+    <>
+      <div
+        ref={chipsRef}
+        className={`commodore-composer-chips is-rail${open ? " is-open" : ""}`}
+        role="group"
+        aria-label={t("commodore.composerSettings.region", { name })}
+      >
+        <button
+          ref={chipRef}
+          type="button"
+          data-section="commodore"
+          data-testid={testId}
+          className="commodore-composer-chip is-role"
+          aria-expanded={open}
+          aria-controls={open ? panelId : undefined}
+          aria-label={aria}
+          disabled={disabled}
+          onClick={() => { setTipVisible(false); setOpen((prev) => !prev); }}
+          onPointerEnter={(event) => { if (event.pointerType !== "touch") setTipVisible(true); }}
+          onPointerLeave={() => setTipVisible(false)}
+          onFocus={(event) => { if (event.currentTarget.matches(":focus-visible")) setTipVisible(true); }}
+          onBlur={() => setTipVisible(false)}
+        >
+          <RailCoordinate role="commodore" display={display} warning={warning} />
+        </button>
+      </div>
+      {tipVisible && !displayed && !tipMuted ? (
+        <RailChipTip anchor={chipRef.current} title={title} detail={display.title} />
+      ) : null}
+      <PopupPortal open={displayed} layerId={layerId} mode={open ? "modal" : "passive"}>
+        {displayed ? (
+          <div
+            ref={surfaceRef}
+            id={panelId}
+            className="commodore-settings-popover is-rail anchored-popover"
+            data-testid={testId ? `${testId}-popover` : undefined}
+            inert={!open}
+            aria-hidden={!open || undefined}
+            role="dialog"
+            aria-labelledby={titleId}
+            onKeyDown={onPanelKeyDown}
+            style={placement === null ? { visibility: "hidden" } : {
+              left: placement.left,
+              width: placement.width,
+              top: placement.top,
+              maxHeight: placement.maxHeight,
+            }}
+          >
+            <div className="anchored-popover-window">
+              <div className="commodore-settings-popover-clip anchored-popover-content">
+                <div className="commodore-settings-popover-head">
+                  <div className="commodore-settings-popover-title">
+                    <span className="commodore-settings-popover-title-in">
+                      <strong id={titleId}>
+                        <CommodoreRoleInsignia role="commodore" className="commodore-settings-popover-insignia" />
+                        {title}
+                      </strong>
+                      <span className="commodore-settings-popover-scope"><b>{name}</b> · {t("commodore.composerSettings.scope")}</span>
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    className="commodore-composer-panel-close"
+                    aria-label={t("commodore.composerSettings.close")}
+                    title={t("commodore.composerSettings.close")}
+                    onClick={() => setOpen(false)}
+                  >
+                    <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7" /></svg>
+                  </button>
+                </div>
+                <div className="commodore-composer-panel-body" role="tabpanel">
+                  <div>
+                    <ModelCoordinateList
+                      roster={roster}
+                      value={value}
+                      fallback={fallback}
+                      labels={labels}
+                      ariaLabel={title}
+                      speed
+                      onPick={onPick}
+                    />
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        ) : null}
+      </PopupPortal>
+    </>
   );
 }

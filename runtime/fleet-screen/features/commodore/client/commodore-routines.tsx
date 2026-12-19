@@ -28,12 +28,29 @@ function scheduleWord(routine: CommodoreRoutine, language: "en" | "ko", t: T, ti
 const PauseIcon = () => <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 3.2v9.6M10.5 3.2v9.6" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" /></svg>;
 const PlayIcon = () => <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 3.8v8.4L12 8z" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" /></svg>;
 
-/** 메뉴와 길게 누르기는 이 feature 내부에서 소유한다. 글리프만 사이드바 메뉴의 그림을 함께 쓴다. */
-export function CommodoreRoutines({ commodoreId, language }: { readonly commodoreId: string; readonly language: "en" | "ko" }) {
+export interface SharedRoutinesPanelProps {
+  readonly routines: readonly CommodoreRoutine[];
+  readonly loaded: boolean;
+  readonly online: boolean;
+  readonly language: "en" | "ko";
+  readonly routineTimeZone?: string | undefined;
+  readonly onToggle: (routineId: string, enabled: boolean) => Promise<void>;
+  readonly onRemove: (routineId: string) => Promise<void>;
+  readonly onRunNow: (routine: CommodoreRoutine, prompt: string) => Promise<void>;
+}
+
+/** 사령관과 제독이 공유하는 루틴 목록·토글·즉시실행·2단계 삭제 패널. */
+export function SharedRoutinesPanel({
+  routines,
+  loaded,
+  online,
+  language,
+  routineTimeZone,
+  onToggle,
+  onRemove,
+  onRunNow,
+}: SharedRoutinesPanelProps) {
   const t = getT(language);
-  const { view } = useCommodore(commodoreId);
-  const online = useCommodoreOnline();
-  const routines = view?.state.routines ?? [];
   const [menu, setMenu] = useState<{ id: string; x: number; y: number; trigger: HTMLElement; anchored: boolean } | null>(null);
   const [armed, setArmed] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -44,7 +61,6 @@ export function CommodoreRoutines({ commodoreId, language }: { readonly commodor
   const triggerRef = useRef<HTMLElement | null>(null);
   triggerRef.current = menu?.trigger ?? null;
   const press = useRef<{ timer: ReturnType<typeof setTimeout>; x: number; y: number } | null>(null);
-  const suppressClick = useRef(false);
   const selected = routines.find((routine) => routine.id === menu?.id);
   const isOpen = Boolean(menu && selected);
   const cancelPress = () => { if (press.current) clearTimeout(press.current.timer); press.current = null; };
@@ -99,13 +115,13 @@ export function CommodoreRoutines({ commodoreId, language }: { readonly commodor
     catch (error) { setFailure(t("commodore.failed", { code: error instanceof Error ? error.message : "failed" })); }
     finally { setBusy(false); }
   };
-  const toggle = (routine: CommodoreRoutine, enabled = !routine.enabled) => void act(() => toggleCommodoreRoutine(commodoreId, routine.id, enabled), t(enabled ? "commodore.routines.enabled" : "commodore.routines.paused"));
+  const toggle = (routine: CommodoreRoutine, enabled = !routine.enabled) => void act(() => onToggle(routine.id, enabled), t(enabled ? "commodore.routines.enabled" : "commodore.routines.paused"));
   const runNow = (routine: CommodoreRoutine) => {
     if (!routine.enabled) return;
     const prompt = language === "ko"
       ? `루틴 "${routine.name}" 작업을 지금 즉시 실행해 주세요:\n${routine.task}`
       : `Please run routine "${routine.name}" right now:\n${routine.task}`;
-    void act(async () => { await messageCommodore(commodoreId, prompt); }, t("commodore.routines.ranNow"));
+    void act(() => onRunNow(routine, prompt), t("commodore.routines.ranNow"));
   };
   const onMenuKey = (event: KeyboardEvent) => {
     const buttons = [...(menuRef.current?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)") ?? [])];
@@ -118,7 +134,7 @@ export function CommodoreRoutines({ commodoreId, language }: { readonly commodor
     }
   };
   return <div className="commodore-routines">
-    {!view ? <p>{t("commodore.board.launch.loading")}</p> : !routines.length ? <div className="commodore-routines-empty">
+    {!loaded ? <p>{t("commodore.board.launch.loading")}</p> : !routines.length ? <div className="commodore-routines-empty">
       <p>{t("commodore.routines.empty")}</p><p>{t("commodore.routines.example")}</p>
     </div> : <>
       <p className="commodore-routines-hint">{t("commodore.routines.count", { n: routines.filter((r) => r.enabled).length, total: routines.length })}</p>
@@ -127,7 +143,7 @@ export function CommodoreRoutines({ commodoreId, language }: { readonly commodor
         onClick={(event) => toggleMenu(routine, event.currentTarget)}
         onKeyDown={(event) => { if (event.target === event.currentTarget && (["Enter", " ", "ContextMenu"].includes(event.key) || (event.shiftKey && event.key === "F10"))) { event.preventDefault(); toggleMenu(routine, event.currentTarget); } }}>
         <div className="commodore-routines-main">
-          <span className="commodore-routines-name">{routine.name}</span><span className="commodore-routines-when">{scheduleWord(routine, language, t, view?.run.routineTimeZone)}</span>
+          <span className="commodore-routines-name">{routine.name}</span><span className="commodore-routines-when">{scheduleWord(routine, language, t, routineTimeZone)}</span>
         </div>
         <span data-routine-toggle onClick={(event) => event.stopPropagation()} onContextMenu={(event) => { event.preventDefault(); event.stopPropagation(); }} onKeyDown={(event) => event.stopPropagation()}>
           <SettingsToggle checked={routine.enabled} ariaLabel={`${routine.name} · ${t(routine.enabled ? "commodore.routines.turnOff" : "commodore.routines.turnOn")}`} disabled={!online} busy={busy} onChange={(enabled) => toggle(routine, enabled)} />
@@ -145,11 +161,29 @@ export function CommodoreRoutines({ commodoreId, language }: { readonly commodor
             <div className="commodore-routines-separator" role="separator" />
             <button type="button" role="menuitem" className={`is-danger${armed ? " is-armed" : ""}`} disabled={!online || busy} onClick={() => {
               if (!armed) { setArmed(true); return; }
-              void act(() => removeCommodoreRoutine(commodoreId, selected.id), t("commodore.routines.removed"));
+              void act(() => onRemove(selected.id), t("commodore.routines.removed"));
             }}><span className="commodore-routines-menu-glyph" aria-hidden="true"><TrashIcon /></span><span>{t(armed ? "commodore.routines.confirmRemove" : "commodore.routines.remove")}</span></button>
           </div>
         </div>
       ) : null}
     </PopupPortal>
   </div>;
+}
+
+/** 메뉴와 길게 누르기는 이 feature 내부에서 소유한다. 글리프만 사이드바 메뉴의 그림을 함께 쓴다. */
+export function CommodoreRoutines({ commodoreId, language }: { readonly commodoreId: string; readonly language: "en" | "ko" }) {
+  const { view } = useCommodore(commodoreId);
+  const online = useCommodoreOnline();
+  return (
+    <SharedRoutinesPanel
+      routines={view?.state.routines ?? []}
+      loaded={Boolean(view)}
+      online={online}
+      language={language}
+      routineTimeZone={view?.run.routineTimeZone}
+      onToggle={(routineId, enabled) => toggleCommodoreRoutine(commodoreId, routineId, enabled)}
+      onRemove={(routineId) => removeCommodoreRoutine(commodoreId, routineId)}
+      onRunNow={async (_routine, prompt) => { await messageCommodore(commodoreId, prompt); }}
+    />
+  );
 }

@@ -57,6 +57,7 @@ export interface AdmiralClientSnapshot {
   readonly railView: AdmiralRailView;
   readonly steerQuote: AdmiralSteerQuote | null;
   readonly focusComposerNonce: number;
+  readonly pendingDraft: { readonly text: string; readonly nonce: number } | null;
 }
 
 const EMPTY_LIVE: AdmiralLiveStream = Object.freeze({
@@ -81,6 +82,7 @@ const INITIAL_SNAPSHOT: AdmiralClientSnapshot = Object.freeze({
   railView: { kind: "overview" } as AdmiralRailView,
   steerQuote: null,
   focusComposerNonce: 0,
+  pendingDraft: null,
 });
 
 interface AdmiralRuntimeDeps {
@@ -257,6 +259,7 @@ function handleAdmiralEvent(raw: unknown): void {
             defaults: ADMIRAL_DEFAULT_COORDINATES,
             star: event.star,
             run: event.run,
+            routines: [],
             delegations: [],
             activity: [],
             commodores: [],
@@ -477,6 +480,36 @@ export async function acknowledgeAdmiral(): Promise<void> {
     update({ state });
   } catch {
     // ignore transient acknowledge error
+  }
+}
+
+export async function toggleAdmiralRoutine(routineId: string, enabled: boolean): Promise<void> {
+  if (!deps || !isAdmiralExperimentEnabled()) return;
+  const state = await postAdmiralJson<AdmiralStateView>(ADMIRAL_API_PATHS.routineToggle, {
+    routineId,
+    enabled,
+  });
+  update({ state, error: null });
+}
+
+export async function removeAdmiralRoutine(routineId: string): Promise<void> {
+  if (!deps || !isAdmiralExperimentEnabled()) return;
+  const state = await postAdmiralJson<AdmiralStateView>(ADMIRAL_API_PATHS.routineRemove, {
+    routineId,
+  });
+  update({ state, error: null });
+}
+
+export function fillAdmiralComposerDraft(text: string): void {
+  update({
+    pendingDraft: { text, nonce: (snapshot.pendingDraft?.nonce ?? 0) + 1 },
+    focusComposerNonce: snapshot.focusComposerNonce + 1,
+  });
+}
+
+export function clearAdmiralPendingDraft(nonce: number): void {
+  if (snapshot.pendingDraft?.nonce === nonce) {
+    update({ pendingDraft: null });
   }
 }
 

@@ -2,7 +2,7 @@ import { useConsoleLocale } from "../../../core/client/src/i18n/index.js";
 import { useConversationSurface } from "../../workspace/client/conversation/conversation-surface-store.js";
 import { closeCommandBoard, useCommandBoardOpen } from "../../workspace/client/command-board/command-board-store.js";
 import { closeStageView, useActiveStageViewId } from "../../workspace/client/conversation/stage-view-store.js";
-import { AdmiralStarMotif } from "./admiral-star-motif.js";
+import { AdmiralAvatar } from "./admiral-avatar.js";
 import {
   ADMIRAL_SURFACE_ID,
   openAdmiralConversation,
@@ -24,6 +24,7 @@ export function AdmiralSidebarEntry({ compact }: { readonly compact: boolean }) 
 
   const active = !commandBoardOpen && activeStageViewId === null && surface?.surfaceId === ADMIRAL_SURFACE_ID;
   const starState = snap.state?.star.state ?? "idle";
+  const activity = snap.state?.run.step ?? null;
   const attentionTone = snap.state?.run.phase === "error" || snap.state?.star.reason === "admiral_turn_error" ? "coral" : "warn";
   const attentionCount = snap.state?.star.attentionCount ?? 0;
 
@@ -49,26 +50,33 @@ export function AdmiralSidebarEntry({ compact }: { readonly compact: boolean }) 
       aria-label={`${t("admiral.name")} · ${subtitle}`}
       title={`${t("admiral.name")} · ${subtitle}`}
       data-testid="admiral-sidebar-entry"
+      data-star-state={starState}
       onClick={handleOpen}
     >
-      <AdmiralStarMotif
+      <AdmiralAvatar
         state={starState}
-        size="sidebar"
+        activity={activity}
         attentionTone={attentionTone}
-        testId="admiral-sidebar-star-motif"
+        hat="crown"
+        size={20}
+        decorative
+        testId="admiral-sidebar-avatar"
       />
       {!compact ? (
-        <span className="admiral-sidebar-entry-text">
-          <span className="admiral-sidebar-entry-title">{t("admiral.name")}</span>
-          <span className={`admiral-sidebar-entry-sub is-${starState}${attentionTone === "coral" ? " is-coral" : ""}`}>
-            {subtitle}
-          </span>
-        </span>
+        <span className="admiral-sidebar-entry-title">{t("admiral.name")}</span>
       ) : null}
       {attentionCount > 0 ? (
-        <span className="admiral-sidebar-attention-badge" aria-hidden="true">
+        <span
+          className={`admiral-sidebar-attention-badge${attentionTone === "coral" ? " is-coral" : ""}`}
+          aria-hidden="true"
+        >
           {attentionCount}
         </span>
+      ) : starState !== "idle" ? (
+        <span
+          className={`admiral-sidebar-status-dot is-${starState}${attentionTone === "coral" ? " is-coral" : ""}`}
+          aria-hidden="true"
+        />
       ) : null}
     </button>
   );
