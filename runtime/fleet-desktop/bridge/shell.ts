@@ -222,6 +222,12 @@ export interface BridgeManagedDetailsChangedEvent {
   readonly details: BridgeManagedConsoleDetails | null;
 }
 
+export interface BridgeBrowserOpenHandoffEvent {
+  readonly connectionId?: string | null;
+  readonly commodoreId?: string;
+  readonly objectiveId?: string;
+}
+
 export const MAX_WSL_DISTRO_NAME_LENGTH = 128;
 
 export const DEFAULT_DEVICE_STORAGE_MAX_BYTES = 5 * 1024 * 1024;
@@ -661,4 +667,9 @@ export const SHELL_BRIDGE_EVENTS = {
     "shellManagedDetailsChanged",
     BridgeManagedDetailsChangedEvent
   >("shell.managedDetailsChanged", "shellManagedDetailsChanged", { audience: "main" }),
+  "shell.openBrowserHandoff": defineEvent<
+    "shell.openBrowserHandoff",
+    "shellOpenBrowserHandoff",
+    BridgeBrowserOpenHandoffEvent
+  >("shell.openBrowserHandoff", "shellOpenBrowserHandoff", { audience: "main" }),
 } as const;

@@ -4,6 +4,8 @@ import { useAnchoredPopover } from "@fleet-console/ui/anchored-popover";
 import type { ContextRowOrigin } from "@fleet-console/protocol/features/workspace/shared/context-origin";
 import { useT } from "../../../../../core/client/src/i18n/index.js";
 import { useOptionalActiveServerStore } from "../../../../../core/client/src/runtime/screen-context.js";
+import { getState as getConsoleState } from "../../../../../core/client/src/integration/store.js";
+import { findAnyObjective, findFinishedObjective } from "../../../../objectives/client/objectives-state.js";
 import { ChevronGlyph, FeatureErrorBoundary } from "../../../../../foundation/ui/react.js";
 import { useComposerTopEntries } from "../composer-top-entries-context.js";
 import {
@@ -64,6 +66,25 @@ const NESTED_OVERLAY_SELECTOR = `${CHILD_MENU_SELECTOR}, [role='menu'], [role='d
  * 3열 레이아웃(`채팅 본문 | 카드 레일 | 우측 인-패널`)의 가운데 레일 열로, 입력 독 높이와 무관하게
  * 전체 세로 높이를 쓰며 채팅 본문과 겹치지 않는다.
  */
+function resolveBrowserEntryTarget(scope: ContextRailScope): {
+  readonly commodoreId: string | null;
+  readonly objectiveId: string | null;
+} {
+  if (scope.kind === "surface") {
+    const commodoreId = typeof scope.params.commodoreId === "string" && scope.params.commodoreId.length > 0
+      ? scope.params.commodoreId
+      : null;
+    return { commodoreId, objectiveId: null };
+  }
+  const objectiveId = scope.objectiveId || null;
+  const existing = objectiveId ? (findAnyObjective(objectiveId) ?? findFinishedObjective(objectiveId)) : null;
+  const matchedRecord = objectiveId
+    ? getConsoleState().objectiveRecords.find((item) => item.id === objectiveId)
+    : undefined;
+  const commodoreId = existing?.commodoreId ?? matchedRecord?.commodoreId ?? null;
+  return { commodoreId, objectiveId };
+}
+
 export function ContextRailHost({ scope, hidden, headerSessionId, children }: {
   readonly scope: ContextRailScope;
   /** 머리에서 여는 세션도 같은 플라이아웃 상태와 닫기 경로를 쓴다. */
@@ -81,7 +102,7 @@ export function ContextRailHost({ scope, hidden, headerSessionId, children }: {
       {providers.map((Provider, index) => (
         <Provider key={index} scope={scope}>
           {(sessions, extras = EMPTY_EXTRAS, options) => (sessions.length > 0 || extras.length > 0 || options?.control != null || options?.settings != null || options?.quota === true)
-            ? <ContextRail sessions={sessions} headerSessionId={headerSessionId} extras={extras} control={options?.control} settings={options?.settings} accent={options?.accent} quota={options?.quota === true} hidden={hidden === true} />
+            ? <ContextRail scope={scope} sessions={sessions} headerSessionId={headerSessionId} extras={extras} control={options?.control} settings={options?.settings} accent={options?.accent} quota={options?.quota === true} hidden={hidden === true} />
             : null}
         </Provider>
       ))}
@@ -89,7 +110,8 @@ export function ContextRailHost({ scope, hidden, headerSessionId, children }: {
   );
 }
 
-function ContextRail({ sessions, headerSessionId, extras, control, settings, accent, quota, hidden }: {
+function ContextRail({ scope, sessions, headerSessionId, extras, control, settings, accent, quota, hidden }: {
+  readonly scope: ContextRailScope;
   readonly sessions: readonly ContextRailSession[];
   readonly headerSessionId?: string | undefined;
   readonly extras: readonly ContextRailExtraItem[];
@@ -500,7 +522,17 @@ function ContextRail({ sessions, headerSessionId, extras, control, settings, acc
                     : present.value.kind === "unified"
                       ? <UnifiedContextPanel sessions={present.value.sessions} peak={peak} initialSessionId={present.value.initialSessionId} state={state} t={t} />
                       : present.value.kind === "browser-desktop-entry"
-                        ? <BrowserDesktopEntryPanel executionStatus={browser.executionStatus} onClose={() => closeFlyoutReturningFocus()} />
+                        ? (() => {
+                            const entryTarget = resolveBrowserEntryTarget(scope);
+                            return (
+                              <BrowserDesktopEntryPanel
+                                executionStatus={browser.executionStatus}
+                                commodoreId={entryTarget.commodoreId}
+                                objectiveId={entryTarget.objectiveId}
+                                onClose={() => closeFlyoutReturningFocus()}
+                              />
+                            );
+                          })()
                         : <ContextCard session={present.value.session} open forced state={state} t={t} />}
                 </div>
               </div>

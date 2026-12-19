@@ -1,5 +1,5 @@
 import type * as http from "node:http";
-import { DESKTOP_BROWSER_CAPABILITIES_HEADER, DESKTOP_BROWSER_COMMAND_DELTA_CAPABILITY, DESKTOP_BROWSER_COMMANDS_EVENT, DESKTOP_BROWSER_EVENT, DESKTOP_BROWSER_EVENTS_PATH, DESKTOP_BROWSER_FRAME_CSS_HEIGHT_HEADER, DESKTOP_BROWSER_FRAME_CSS_WIDTH_HEADER, DESKTOP_BROWSER_FRAME_HEIGHT_HEADER, DESKTOP_BROWSER_FRAME_MAX_BYTES, DESKTOP_BROWSER_FRAME_PATH, DESKTOP_BROWSER_FRAME_WIDTH_HEADER, DESKTOP_BROWSER_PATH, DESKTOP_BROWSER_RECORD_CAPABILITY, DESKTOP_BROWSER_RELAY_PATH, DESKTOP_BROWSER_VIEW_HEADER, hasDesktopBrowserCapability, isDesktopBrowserRelay, type DesktopBrowserSnapshot } from "@fleet-console/protocol/desktop";
+import { DESKTOP_BROWSER_CAPABILITIES_HEADER, DESKTOP_BROWSER_COMMAND_DELTA_CAPABILITY, DESKTOP_BROWSER_COMMANDS_EVENT, DESKTOP_BROWSER_EVENT, DESKTOP_BROWSER_EVENTS_PATH, DESKTOP_BROWSER_FRAME_CSS_HEIGHT_HEADER, DESKTOP_BROWSER_FRAME_CSS_WIDTH_HEADER, DESKTOP_BROWSER_FRAME_HEIGHT_HEADER, DESKTOP_BROWSER_FRAME_MAX_BYTES, DESKTOP_BROWSER_FRAME_PATH, DESKTOP_BROWSER_FRAME_WIDTH_HEADER, DESKTOP_BROWSER_OPEN_EVENT, DESKTOP_BROWSER_PATH, DESKTOP_BROWSER_RECORD_CAPABILITY, DESKTOP_BROWSER_RELAY_PATH, DESKTOP_BROWSER_VIEW_HEADER, hasDesktopBrowserCapability, isDesktopBrowserRelay, type DesktopBrowserSnapshot, type FleetBrowserOpenTarget } from "@fleet-console/protocol/desktop";
 import type { DesktopEngine, DesktopEngineDeps } from "./desktop-engine.js";
 import type { BrowserService } from "./service.js";
 
@@ -84,6 +84,31 @@ interface BrowserDesktopRouteDeps {
 }
 const DESKTOP_BROWSER_RELAY_MAX_BYTES = 64 * 1024 * 1024;
 const MANAGER_OWNER = "manager";
+
+/**
+ * 실행 중인 관리 Desktop SSE 구독자에게 웹→앱 플릿 브라우저 열기 핸드오프를 발행한다.
+ * 관리 Desktop이 실제로 연결되어 있고 살아 있는 스트림이 1개 이상일 때만 true를 반환한다.
+ */
+export function publishDesktopBrowserOpenHandoff(deps: {
+  readonly desktopEngine: Pick<DesktopEngine, "connected" | "currentHost">;
+  readonly subscribers: Map<http.ServerResponse, DesktopBrowserSseSubscriber>;
+  readonly encodeSseData: (event: string, payload: unknown) => string;
+  readonly target: FleetBrowserOpenTarget;
+}): boolean {
+  const { desktopEngine, subscribers, encodeSseData, target } = deps;
+  if (!desktopEngine.connected || desktopEngine.currentHost !== MANAGER_OWNER || subscribers.size === 0) {
+    return false;
+  }
+  let frame: string | null = null;
+  let delivered = false;
+  for (const [res, subscriber] of subscribers) {
+    if (subscriber.owner !== MANAGER_OWNER || res.destroyed || res.writableEnded) continue;
+    frame ??= encodeSseData(DESKTOP_BROWSER_OPEN_EVENT, target);
+    res.write(frame);
+    delivered = true;
+  }
+  return delivered;
+}
 
 export function createBrowserDesktopRouter(deps: BrowserDesktopRouteDeps) {
   const { desktopEngine, browserService, desktopBrowserSseSubscribers, isLoopbackListener, managerGate, readJsonBody, writeJson, writeNoContent, withSecurityHeaders, encodeSseData } = deps;

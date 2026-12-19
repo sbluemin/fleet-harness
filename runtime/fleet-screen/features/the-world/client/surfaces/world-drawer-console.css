@@ -831,11 +831,13 @@
 
 .the-world-root .the-world-real-chat-host .context-rail-browser-entry-status,
 .the-world-root .the-world-real-chat-host .context-rail-browser-entry-copy strong,
+.the-world-root .the-world-real-chat-host .context-rail-browser-entry-action,
 .the-world-root .the-world-real-chat-host .context-rail-browser-entry-link {
   color: var(--wdc-ink-strong);
 }
 
 .the-world-root .the-world-real-chat-host .context-rail-browser-entry-lead,
+.the-world-root .the-world-real-chat-host .context-rail-browser-entry-feedback,
 .the-world-root .the-world-real-chat-host .context-rail-browser-entry-copy p,
 .the-world-root .the-world-real-chat-host .context-rail-browser-entry-copy span,
 .the-world-root .the-world-real-chat-host .context-rail-browser-entry-icon {
@@ -852,11 +854,14 @@
 }
 
 .the-world-root .the-world-real-chat-host .context-rail-browser-entry-icon.is-action,
+.the-world-root .the-world-real-chat-host .context-rail-browser-entry-action:hover .context-rail-browser-entry-ext,
+.the-world-root .the-world-real-chat-host .context-rail-browser-entry-action:focus-visible .context-rail-browser-entry-ext,
 .the-world-root .the-world-real-chat-host .context-rail-browser-entry-link:hover .context-rail-browser-entry-ext,
 .the-world-root .the-world-real-chat-host .context-rail-browser-entry-link:focus-visible .context-rail-browser-entry-ext {
   color: var(--wdc-ink-amber);
 }
 
+.the-world-root .the-world-real-chat-host .context-rail-browser-entry-action:hover,
 .the-world-root .the-world-real-chat-host .context-rail-browser-entry-link:hover {
   background: var(--wdc-chip-hover);
 }

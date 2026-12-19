@@ -47,7 +47,10 @@ import { FeatureRegistryProvider, loadFeatureRegistry, type FeatureRegistry } fr
 import { dismissPopupsForStopOverlay, installModalOpenMarker } from "../integration/modal-open-marker.js";
 import { markCompanionEntryGuideSeen } from "../runtime/companion-entry-guide.js";
 import { syncSelectedCommodoreInConsole, syncSelectedObjectiveInConsole } from "../integration/world-bridge.js";
-import { unloadAllTheWorlds } from "../../../../features/the-world/client/world-store.js";
+import { suspendTheWorld, unloadAllTheWorlds } from "../../../../features/the-world/client/world-store.js";
+import { closeCommandBoard } from "../../../../features/workspace/client/command-board/command-board-store.js";
+import { closeStageView } from "../../../../features/workspace/client/conversation/stage-view-store.js";
+import { openBrowserPane, selectBrowserSpaceForCommodore } from "../../../../features/browser/client/browser-surface.js";
 import { ScreenPopupLayerProvider } from "../integration/screen-popup-layer.js";
 import { ensureServerObjectiveArchiveInstalled, notifyObjectiveArchiveActiveServerChanged } from "../integration/objective-archive.js";
 import { subscribeConsoleReconnect, subscribeServerConsoleChannel, subscribeServerConsoleReconnect, cancelPendingSwitchGlobalReconnect, ensureServerSseConnected, notifySseActiveServerChanged } from "../integration/objective-records-sse.js";
@@ -961,6 +964,30 @@ function mountScreenRuntime(root: HTMLElement, slots: ScreenSlots): ScreenTestMo
     activeServerController.notifySwitch();
     notifySseActiveServerChanged(next, { switched: hadPrevious });
   }));
+  if (slots.shell.onBrowserOpenHandoff) {
+    cleanups.push(slots.shell.onBrowserOpenHandoff((payload) => {
+      const targetConnectionId = payload.connectionId ?? slots.connections.home?.id ?? null;
+      if (targetConnectionId && serverRegistry.activeId.get() !== targetConnectionId) {
+        serverRegistry.select(targetConnectionId);
+      }
+      closeSettingsModal();
+      closeObjectiveSearch();
+      suspendTheWorld();
+      closeCommandBoard();
+      closeStageView();
+      if (payload.objectiveId) {
+        syncSelectedObjectiveInConsole(payload.commodoreId ?? null, payload.objectiveId);
+      } else if (payload.commodoreId) {
+        syncSelectedCommodoreInConsole(payload.commodoreId);
+      }
+      const resolvedCommodoreId = payload.commodoreId
+        ?? (payload.objectiveId ? (findAnyObjective(payload.objectiveId)?.commodoreId ?? null) : null);
+      if (resolvedCommodoreId) {
+        selectBrowserSpaceForCommodore(resolvedCommodoreId);
+      }
+      openBrowserPane();
+    }));
+  }
 
   const reactRoot: Root = createRoot(root);
   reactRoot.render(

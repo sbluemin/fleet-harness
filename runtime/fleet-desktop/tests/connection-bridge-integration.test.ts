@@ -690,6 +690,7 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       "shell.insetsChanged",
       "shell.managedDetailsChanged",
       "shell.managedTargetsChanged",
+      "shell.openBrowserHandoff",
       "shell.storagePrefixRemoved",
       "shell.titleBarCutoutsChanged",
       "shell.windowStateChanged",
@@ -1653,6 +1654,10 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
     await callAction("shell.storageSet", { entries: [{ key: `c:${remoteId}:draft`, value: "hello" }] });
     await callAction("connections.setClosed", { id: remoteId, closed: true });
     await callAction("connections.forget", { id: remoteId });
+    bridge.emit("shell.openBrowserHandoff", {
+      connectionId: registry.homeId(),
+      commodoreId: "11111111-2222-3333-4444-555555555555",
+    });
 
     // Verify 100% action coverage and 100% push topic coverage across all attached document roles!
     expect([...exercisedActions].sort()).toEqual(DESKTOP_BRIDGE_ACTION_LIST.map((s) => s.name).sort());

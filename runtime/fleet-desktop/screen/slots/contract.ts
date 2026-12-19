@@ -23,6 +23,7 @@ export type {
   ServerConnection,
   ServerEventStream,
   ServerManagement,
+  ShellBrowserOpenHandoff,
   ShellSlot,
   SlotValue,
   SocketKind,

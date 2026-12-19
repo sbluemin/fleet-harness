@@ -111,6 +111,7 @@ import { BOOT_STATUS_REVEAL_DELAY_MS } from "../core/client/src/app/mount-screen
 import { getStoredPaneWidth } from "../core/client/src/chrome/pane/pane-width-store.js";
 import { readStoredOuterWidth } from "../core/client/src/chrome/rail/pane-width.js";
 import { getRailStoreSnapshot } from "../core/client/src/chrome/rail/rail-store.js";
+import { isBrowserColumnOpen, setBrowserColumnOpen } from "../features/browser/client/browser-surface.js";
 import { getConsoleRouteBase, navigateConsoleRoute } from "../core/client/src/integration/console-location.js";
 import {
   createFakeScreenSlots,
@@ -296,6 +297,70 @@ describe("mountScreen thin vertical slice", () => {
     expect(getState().activeObjectiveId).toBe(targetObjectiveId);
 
     unmountActive();
+    closeCommandBoard();
+    closeConversationSurface();
+    __resetStageViewStoreForTests();
+  });
+
+  it("handles shell.onBrowserOpenHandoff by exiting overlays, focusing the conversation, selecting its browser space, and opening the browser pane", async () => {
+    const bundle = createFakeScreenSlots({ withPages: true });
+    let handoff: Parameters<NonNullable<typeof bundle.slots.shell.onBrowserOpenHandoff>>[0] | null = null;
+    mount({
+      ...bundle.slots,
+      shell: {
+        ...bundle.slots.shell,
+        onBrowserOpenHandoff: (listener) => {
+          handoff = listener;
+          return () => { handoff = null; };
+        },
+      },
+    });
+    await flushUi();
+    expect(handoff).not.toBeNull();
+
+    const targetCommodoreId = "0f1d2c3b-4a59-4687-9a1b-2c3d4e5f6a7b";
+    const targetObjectiveId = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+    const homeConnectionId = bundle.slots.connections.home!.id;
+    const browserSurface = { connectionId: homeConnectionId, surfaceId: "global" };
+
+    act(() => {
+      setState({
+        objectiveRecords: [{
+          id: targetObjectiveId,
+          commodoreId: targetCommodoreId,
+          theaterId: "th-1",
+          title: "Browser handoff objective",
+          type: "agent",
+          pluginId: null,
+          parentObjectiveId: null,
+          session: null,
+          ts: { createdAt: 1, updatedAt: 1 },
+        } as never],
+      });
+      openCommandBoard();
+      setBrowserColumnOpen(browserSurface, false);
+    });
+    expect(isCommandBoardOpen()).toBe(true);
+    expect(isBrowserColumnOpen(browserSurface)).toBe(false);
+
+    act(() => {
+      handoff!({
+        connectionId: homeConnectionId,
+        commodoreId: targetCommodoreId,
+        objectiveId: targetObjectiveId,
+      });
+    });
+
+    expect(isCommandBoardOpen()).toBe(false);
+    expect(getState().activeObjectiveId).toBe(targetObjectiveId);
+    expect(bundle.pages!.selectedSpaces.at(-1)).toEqual({
+      surface: browserSurface,
+      spaceId: `commodore:${targetCommodoreId}`,
+    });
+    expect(isBrowserColumnOpen(browserSurface)).toBe(true);
+
+    unmountActive();
+    setBrowserColumnOpen(browserSurface, false);
     closeCommandBoard();
     closeConversationSurface();
     __resetStageViewStoreForTests();

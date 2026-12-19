@@ -51,3 +51,90 @@ export const DESKTOP_BROWSER_VIEWER_CAPABILITY = "browser-viewer-shell";
 
 /** 창이 자기를 든 셸에게 시키는 창 조작의 스냅샷 경로(옛 Console 판별용). 이벤트 경로는 index.ts에 있다. */
 export const DESKTOP_WINDOW_COMMAND_PATH = "/api/v1/desktop/window/command";
+
+/** 웹에서 실행 중인 관리 Desktop의 플릿 브라우저를 여는 루프백 전용 핸드오프 경로. */
+export const DESKTOP_BROWSER_OPEN_PATH = "/api/v1/browser/open-desktop";
+/** 관리 Desktop 브라우저 SSE 스트림으로 웹→앱 브라우저 열기 요청을 전달하는 이벤트 이름. */
+export const DESKTOP_BROWSER_OPEN_EVENT = "desktop:browser:open-handoff";
+
+export const FLEET_BROWSER_DEEP_LINK_SCHEME = "fleet:";
+export const FLEET_BROWSER_DEEP_LINK_HOST = "browser";
+export const FLEET_BROWSER_DEEP_LINK_BASE = "fleet://browser";
+
+const FLEET_BROWSER_OPEN_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
+const MAX_FLEET_BROWSER_DEEP_LINK_LENGTH = 512;
+
+/**
+ * 웹→앱 플릿 브라우저 열기 핸드오프 대상.
+ * 서버 origin·호스트·포트·토큰·인증서 지문은 절대 싣지 않고 대화 식별자(UUID)만 담는다.
+ */
+export interface FleetBrowserOpenTarget {
+  readonly commodoreId?: string;
+  readonly objectiveId?: string;
+}
+
+function isFleetBrowserUuid(value: unknown): value is string {
+  return typeof value === "string" && FLEET_BROWSER_OPEN_UUID.test(value);
+}
+
+export function isFleetBrowserOpenTarget(value: unknown): value is FleetBrowserOpenTarget {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  const record = value as Record<string, unknown>;
+  for (const key of Object.keys(record)) {
+    if (key !== "commodoreId" && key !== "objectiveId") return false;
+  }
+  if (record.commodoreId !== undefined && !isFleetBrowserUuid(record.commodoreId)) return false;
+  if (record.objectiveId !== undefined && !isFleetBrowserUuid(record.objectiveId)) return false;
+  return true;
+}
+
+export function buildFleetBrowserDeepLink(target?: {
+  readonly commodoreId?: string | null;
+  readonly objectiveId?: string | null;
+} | null): string {
+  const params = new URLSearchParams();
+  if (target?.commodoreId && isFleetBrowserUuid(target.commodoreId)) {
+    params.set("commodoreId", target.commodoreId);
+  }
+  if (target?.objectiveId && isFleetBrowserUuid(target.objectiveId)) {
+    params.set("objectiveId", target.objectiveId);
+  }
+  const query = params.toString();
+  return query ? `${FLEET_BROWSER_DEEP_LINK_BASE}?${query}` : FLEET_BROWSER_DEEP_LINK_BASE;
+}
+
+export function parseFleetBrowserDeepLink(raw: string): FleetBrowserOpenTarget | null {
+  if (typeof raw !== "string") return null;
+  if (/[\u0000-\u001f\u007f]/u.test(raw)) return null;
+  const candidate = raw.trim();
+  if (candidate.length === 0 || candidate.length > MAX_FLEET_BROWSER_DEEP_LINK_LENGTH) return null;
+  if (/\s/u.test(candidate)) return null;
+  let url: URL;
+  try {
+    url = new URL(candidate);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== FLEET_BROWSER_DEEP_LINK_SCHEME) return null;
+  if (url.hostname.toLowerCase() !== FLEET_BROWSER_DEEP_LINK_HOST) return null;
+  if (url.port !== "" || url.username !== "" || url.password !== "" || url.hash !== "" || url.pathname !== "") {
+    return null;
+  }
+  let commodoreId: string | undefined;
+  let objectiveId: string | undefined;
+  for (const [key, value] of url.searchParams.entries()) {
+    if (key === "commodoreId") {
+      if (commodoreId !== undefined || !isFleetBrowserUuid(value)) return null;
+      commodoreId = value;
+    } else if (key === "objectiveId") {
+      if (objectiveId !== undefined || !isFleetBrowserUuid(value)) return null;
+      objectiveId = value;
+    } else {
+      return null;
+    }
+  }
+  return {
+    ...(commodoreId !== undefined ? { commodoreId } : {}),
+    ...(objectiveId !== undefined ? { objectiveId } : {}),
+  };
+}

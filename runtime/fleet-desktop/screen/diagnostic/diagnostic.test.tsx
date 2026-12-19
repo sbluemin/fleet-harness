@@ -442,6 +442,7 @@ describe("Diagnostic screen", () => {
         shellStoragePrefixRemoved: () => () => {},
         shellManagedTargetsChanged: () => () => {},
         shellManagedDetailsChanged: () => () => {},
+        shellOpenBrowserHandoff: () => () => {},
         connectionsChanged: () => () => {},
         connectionsExternalAdd: () => () => {},
         connectionsWake: () => () => {},
