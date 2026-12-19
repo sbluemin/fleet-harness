@@ -72,6 +72,7 @@
     display: block; position: static; width: 100%; height: auto; object-fit: contain;
   }
   #surfaces .panel, #runtime .panel { flex: none; min-height: 0; }
+  #surfaces .panel::before, #runtime .panel::before { content: none; }
   #surfaces .wrap { gap: var(--s-7); }
   main#top > #command { padding-top: var(--s-6); }
   #statement .t-lead { margin-top: var(--s-4); }
