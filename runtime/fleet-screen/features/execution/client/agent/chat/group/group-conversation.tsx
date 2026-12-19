@@ -158,6 +158,8 @@ export interface GroupConversationProps {
   readonly speakerNames?: boolean;
   /** 사령관 1:1 대화 등에서 연속 보드 행위·자문·질문을 중앙 텍스트 로그 대신 인라인 디스패치 플로우로 묶어 표시한다. */
   readonly boardActionFlow?: boolean;
+  /** `boardActionFlow`가 켜진 상태에서 인라인 목표 흐름 블록(`dispatch-group`)만 생략하고 자문·질문·경고·일반 대화는 유지한다. */
+  readonly hideDispatchFlow?: boolean;
 }
 
 /** 사령관 기록을 그 행위의 자리로 여는 요청 — 임무 14의 `BoardActionRecordRequest` 와 같은 필드. */
@@ -179,7 +181,7 @@ const END_PIN_GRACE_MS = 600;
 const DEFER_LAYOUT_MIN_ITEMS = 100;
 const EAGER_TAIL_ITEMS = 8;
 
-export function GroupConversation({ presence, snapshot, language, accessibleNames, onOpenReportObjective, onOpenCommodoreRecord, cards, composer, inlineWorking: inlineWorkingRow = false, workingCapsule, composerTopEntries = false, composerLead = null, renderComposerWithWorking, boardActionLabel, empty, older, reveal, fold = false, overlay, decision = null, decisionInComposer = false, computerActor = null, commodoreActivity = null, onOpenUISend, onOpenUIDraft, speakerMarks, speakerNames = true, boardActionFlow = false }: GroupConversationProps) {
+export function GroupConversation({ presence, snapshot, language, accessibleNames, onOpenReportObjective, onOpenCommodoreRecord, cards, composer, inlineWorking: inlineWorkingRow = false, workingCapsule, composerTopEntries = false, composerLead = null, renderComposerWithWorking, boardActionLabel, empty, older, reveal, fold = false, overlay, decision = null, decisionInComposer = false, computerActor = null, commodoreActivity = null, onOpenUISend, onOpenUIDraft, speakerMarks, speakerNames = true, boardActionFlow = false, hideDispatchFlow = false }: GroupConversationProps) {
   const t = getGroupT(language);
   const { onClick: onCodeCopyClick, announcement: codeCopyAnnouncement } = useCodeBlockCopy(getT(language));
   const relay = useRelayConversation();
@@ -229,9 +231,12 @@ export function GroupConversation({ presence, snapshot, language, accessibleName
 
   // 그룹 루트는 진행 칩과 말풍선 머리 보고로 접고, 사령관 1:1 대화(`boardActionFlow`)는 연속 보드 행위·자문·질문을 인라인 디스패치 플로우로 묶는다.
   const items = React.useMemo<readonly GroupConversationItem[]>(() => {
-    if (boardActionFlow) return buildDispatchTimeline(entries, language ?? "en", snapshot.working.length > 0);
+    if (boardActionFlow) {
+      const timeline = buildDispatchTimeline(entries, language ?? "en", snapshot.working.length > 0);
+      return hideDispatchFlow ? timeline.filter((item) => item.kind !== "dispatch-group") : timeline;
+    }
     return fold ? foldTimeline(entries, snapshot.participants, snapshot.rootObjectiveId) : entries.map((entry): TimelineItem => ({ kind: "entry", entry }));
-  }, [boardActionFlow, entries, language, snapshot.working.length, fold, snapshot.participants, snapshot.rootObjectiveId]);
+  }, [boardActionFlow, hideDispatchFlow, entries, language, snapshot.working.length, fold, snapshot.participants, snapshot.rootObjectiveId]);
   // 칩·플로우 블록은 말풍선 묶음을 끊는 자리(null)다. 시각 줄은 그 자리의 첫 항목(anchor)으로 센다.
   const flow = React.useMemo(() => items.map((item) => item.kind === "entry" ? item.entry : null), [items]);
   const anchors = React.useMemo(() => items.map((item) => item.kind === "entry" ? item.entry : item.anchor), [items]);
@@ -1467,7 +1472,7 @@ export function GroupConversation({ presence, snapshot, language, accessibleName
               {unavailableNames.length > 0 ? t("group.unavailable", { names: unavailableNames.join(", ") }) : t("group.unavailableOne")}
             </p>
           ) : null}
-          {entries.length === 0 ? (
+          {items.length === 0 ? (
             <p className="group-chat-empty">{snapshot.loading ? t("group.loading") : empty ?? t("group.empty")}</p>
           ) : segments.map((segment, segIdx) => {
             if (segment.kind !== "spacer") return renderItemAt(segment.index);

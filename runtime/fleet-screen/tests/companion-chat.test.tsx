@@ -103,7 +103,12 @@ interface CompanionFixture {
   setBoardReady(commodoreId: string, ready: boolean): void;
 }
 
-function createCompanionFixture(options?: { readonly asksA?: CommodoreAsk[]; readonly boardReadyA?: boolean }): CompanionFixture {
+function createCompanionFixture(options?: {
+  readonly asksA?: CommodoreAsk[];
+  readonly boardReadyA?: boolean;
+  readonly transcriptA?: CommodoreTranscriptEntry[];
+  readonly objectivesA?: Objective[];
+}): CompanionFixture {
   const sentMessages: Array<{ readonly commodoreId: string; readonly text: string }> = [];
   const requestedPaths: Array<{ readonly method: string; readonly path: string }> = [];
   let nextSeq = 10;
@@ -113,7 +118,7 @@ function createCompanionFixture(options?: { readonly asksA?: CommodoreAsk[]; rea
     [COMMODORE_B]: makeCommodoreView(COMMODORE_B, "Beta Commodore", THEATER_B),
   };
   const transcripts: Record<string, CommodoreTranscriptEntry[]> = {
-    [COMMODORE_A]: [
+    [COMMODORE_A]: options?.transcriptA ?? [
       { seq: 1, at: 1_700_000_001_000, kind: "text", text: "Alpha reporting in." },
     ],
     [COMMODORE_B]: [
@@ -165,6 +170,9 @@ function createCompanionFixture(options?: { readonly asksA?: CommodoreAsk[]; rea
       }
       if (path === "/api/v1/commodore/cli-status") {
         return jsonResponse({ status: "ready" });
+      }
+      if (path.startsWith("/api/v1/objectives/state") && options?.objectivesA) {
+        return jsonResponse({ objectives: options.objectivesA, launch: { available: true } });
       }
       if (path === "/api/v1/commodore/message") {
         const commodoreId = String(parsedBody.commodoreId ?? "");
@@ -542,16 +550,10 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(document.activeElement).not.toBe(composerInput);
 
-    // Re-focusing and clicking Close button also releases focus and calls onClose.
-    act(() => {
-      composerInput?.focus();
-    });
-    expect(document.activeElement).toBe(composerInput);
-    act(() => {
-      root.querySelector<HTMLButtonElement>('[data-companion-chat-close="true"]')?.click();
-    });
-    expect(onClose).toHaveBeenCalledTimes(2);
-    expect(document.activeElement).not.toBe(composerInput);
+    // Dedicated top bar and header Close/Open Console buttons are absent in Commodore chat.
+    expect(root.querySelector(".companion-chat-head")).toBeNull();
+    expect(root.querySelector('[data-companion-chat-close="true"]')).toBeNull();
+    expect(root.querySelector('[data-companion-chat-open-main="true"]')).toBeNull();
 
     // Transitioning open -> false clears active composer focus so hidden window cannot trap input.
     act(() => {
@@ -563,6 +565,102 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
     await flushUi(40);
     expect(root.querySelector("[data-companion-chat-root]")?.getAttribute("data-open")).toBe("false");
     expect(root.contains(document.activeElement)).toBe(false);
+  });
+
+  it("hides inline objective orchestration flow (DispatchFlowBlock and fallback rows) while preserving exchanges, alerts, and chat", async () => {
+    const obj: Objective = {
+      commodoreId: COMMODORE_A,
+      id: "obj-flow-1",
+      theaterId: THEATER_A,
+      title: "Flow Target Objective",
+      createdAt: 1_700_000_000_000,
+      commander: { sessionName: null, started: true },
+      note: "",
+      attachments: [],
+      results: [],
+      planning: true,
+      criteriaOpen: false,
+      stoppedAt: null,
+      dueDate: null,
+      today: false,
+      addedBy: null,
+      requestSource: null,
+      done: null,
+      awaitingHandoff: false,
+      awaitingReview: false,
+      handoff: null,
+      extensions: [],
+      extensionActive: false,
+      criteria: [],
+      criteriaProposals: [],
+      members: [],
+      missions: [],
+      followups: [],
+      followupBatches: [],
+      followupHistory: null,
+      origin: null,
+      consultations: [
+        {
+          id: "con-flow-1",
+          at: 1_700_000_004_000,
+          by: "commander",
+          question: "Should we keep the drag region?",
+          reply: { kind: "advice", at: 1_700_000_005_000, text: "Yes, keep dragging on the identity band.", by: { kind: "commodore", commodoreId: COMMODORE_A } },
+        },
+      ],
+      decisions: [],
+      personHolds: [],
+      commenced: true,
+      removed: null,
+      merged: [],
+    };
+    const fixture = createCompanionFixture({
+      objectivesA: [obj],
+      transcriptA: [
+        { seq: 1, at: 1_700_000_001_000, kind: "message", text: "Start the flow check" },
+        { seq: 2, at: 1_700_000_002_000, kind: "tool", name: "objective", ok: true, action: "add", objectiveId: "obj-flow-1" },
+        { seq: 3, at: 1_700_000_003_000, kind: "tool", name: "objective", ok: true, action: "plan", objectiveId: "obj-flow-1" },
+        { seq: 4, at: 1_700_000_006_000, kind: "ask", askId: "ask-flow-1", reason: "Need scope check", objective: { id: "obj-flow-1", title: "Flow Target Objective" }, questions: [{ text: "Keep exchanges?", options: ["Yes"], multiSelect: false }] },
+        { seq: 5, at: 1_700_000_007_000, kind: "ask-answered", askId: "ask-flow-1", answers: [{ question: "Keep exchanges?", selected: ["Yes"], text: "Keep them" }] },
+        { seq: 6, at: 1_700_000_008_000, kind: "text", text: "Flow check reply ready." },
+      ],
+    });
+    const bundle = createFakeScreenSlots({
+      connections: [fixture.connection],
+      home: fixture.connection,
+      preferred: "home",
+    });
+
+    act(() => {
+      handle = mountCompanionChat(root, bundle.slots, {
+        initialTarget: { open: true, commodoreId: COMMODORE_A, connectionId: "home" },
+        initialTheme: "dark",
+        initialLocale: "ko",
+        onClose: vi.fn(),
+        onOpenMainWindow: vi.fn(),
+      });
+    });
+    await flushUi(100);
+
+    // No DispatchFlowBlock (expanded or collapsed), no individual board-action fallback row, no empty placeholder.
+    expect(root.querySelector(".dispatch-flow-steps")).toBeNull();
+    expect(root.querySelector(".dispatch-flow-step")).toBeNull();
+    expect(root.querySelector(".group-chat-board-action")).toBeNull();
+    expect(root.querySelector('[data-entry-id="c2"]')).toBeNull();
+    expect(root.querySelector('[data-entry-id="c3"]')).toBeNull();
+    expect(root.textContent).not.toContain("목표 흐름");
+    expect(root.textContent).not.toContain("목표 추가");
+    expect(root.textContent).not.toContain("구상 요청");
+    // Consultation exchange, ask exchange, and normal chat messages remain intact.
+    expect(root.querySelector('[data-entry-id="consult:obj-flow-1:con-flow-1:ask"]')).not.toBeNull();
+    expect(root.querySelector('[data-entry-id="c4"]')).not.toBeNull();
+    expect(root.textContent).toContain("Start the flow check");
+    expect(root.textContent).toContain("Flow check reply ready.");
+    expect(root.textContent).toContain("Flow Target Objective 지휘관");
+    expect(root.textContent).toContain("Keep exchanges?");
+    // Dedicated top bar and duplicate Console entry points remain absent.
+    expect(root.querySelector(".companion-chat-head")).toBeNull();
+    expect(root.querySelector('[data-companion-chat-open-main="true"]')).toBeNull();
   });
 
   it("renders pending commodore decision state via shared CommodoreChatPane and isolates it across commodore switches", async () => {
@@ -1095,13 +1193,9 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
     });
     expect(openExternalSpy).toHaveBeenCalledWith("https://github.com/org/repo/pull/99");
 
-    // Clicking "Open in Console" passes commodoreId, objectiveId, and connectionId.
-    const openConsoleBtn = root.querySelector<HTMLButtonElement>('[data-companion-chat-open-main="true"]');
-    expect(openConsoleBtn).not.toBeNull();
-    act(() => {
-      openConsoleBtn?.click();
-    });
-    expect(onOpenMainWindow).toHaveBeenCalledWith(COMMODORE_A, "obj-a-active", "home");
+    // Dedicated top bar and header "Open in Console" button are absent (tray icon handles opening Console).
+    expect(root.querySelector(".companion-chat-head")).toBeNull();
+    expect(root.querySelector('[data-companion-chat-open-main="true"]')).toBeNull();
 
     // Navigate back to list via shared sheet back button, then open review objective in shared sheet.
     act(() => {
@@ -1151,8 +1245,7 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
     expect(root.querySelector('[data-companion-objective-drawer="true"]')).toBeNull();
     expect(activePresenceTargets).toEqual([]);
     expect(onClose).not.toHaveBeenCalled();
-    act(() => { openConsoleBtn?.click(); });
-    expect(onOpenMainWindow).toHaveBeenLastCalledWith(COMMODORE_A, null, "home");
+    expect(onOpenMainWindow).not.toHaveBeenCalled();
   });
 
   it("supports H1 multi-connection routing & remote/WSL badges, D1 inline tool approvals + openAsk auto-expand, and D3 keyboard switcher/cycling", async () => {
@@ -1764,9 +1857,10 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
     });
     await flushUi(80);
 
-    // Background Remote SSE stays active while Home is selected; header actions contain only Close (no queue/taskforce/stop buttons).
+    // Background Remote SSE stays active while Home is selected; dedicated top header bar is absent.
     expect(remoteConn.openStreams.size).toBeGreaterThan(0);
-    expect(Array.from(root.querySelectorAll<HTMLButtonElement>(".companion-chat-actions button")).map((b) => b.dataset.companionChatClose)).toEqual(["true"]);
+    expect(root.querySelector(".companion-chat-head")).toBeNull();
+    expect(root.querySelectorAll(".companion-chat-actions button")).toHaveLength(0);
 
     // D2: Switcher search filters by server label and displays ask + objective badges + full server tooltip.
     act(() => {
@@ -2024,7 +2118,8 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
     });
     await flushUi(80);
     expect(retryCalls).toHaveLength(1);
-    expect(root.querySelectorAll(".companion-chat-actions button")).toHaveLength(1);
+    expect(root.querySelector(".companion-chat-head")).toBeNull();
+    expect(root.querySelectorAll(".companion-chat-actions button")).toHaveLength(0);
     const composerStopBtn = root.querySelector<HTMLButtonElement>("button.fc-composer-send.is-stop");
     expect(composerStopBtn).not.toBeNull();
     act(() => {
@@ -2320,10 +2415,11 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
     await flushUi(260);
     expect(document.querySelector(".commodore-settings-popover")).toBeNull();
 
-    // D1: Shared ContextRailHost + CommodoreContextRail renders BOTH Goals & Routines chips (header has only Open Console + Close).
+    // D1: Shared ContextRailHost + CommodoreContextRail renders BOTH Goals & Routines chips without a dedicated top bar.
     expect(root.querySelector('[data-companion-routines-toggle="true"]')).toBeNull();
     expect(root.querySelector('[data-companion-objectives-toggle="true"]')).toBeNull();
-    expect(root.querySelectorAll(".companion-chat-actions button")).toHaveLength(2);
+    expect(root.querySelector(".companion-chat-head")).toBeNull();
+    expect(root.querySelectorAll(".companion-chat-actions button")).toHaveLength(0);
     const railGoalsChip = Array.from(root.querySelectorAll<HTMLButtonElement>(".context-rail-chip.is-extra")).find(
       (btn) => btn.textContent?.includes("Goals") || btn.textContent?.includes("목표"),
     );

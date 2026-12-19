@@ -59,7 +59,7 @@ import { OPEN_MODELS_PAGE_EVENT } from "../../../../features/commodore/client/co
 import {
   CommodoreClearButton,
   CommodoreDescription,
-  captureCommodoreDraft,
+  type captureCommodoreDraft,
   fillCommodoreComposerDraft,
 } from "../../../../features/commodore/client/commodore-inbox-section.js";
 import {
@@ -148,7 +148,6 @@ import {
   type ObjectiveDescription,
 } from "../../../../features/execution/client/objective-records.js";
 import { CommandBoardCardSheet } from "../../../../features/workspace/client/command-board/command-board-card-sheet.js";
-import { cardDraftKey, getQuickDraft } from "../../../../features/workspace/client/command-board/command-board-store.js";
 import { installQuotaClient } from "../../../../features/quota/client/index.js";
 import { QuotaSignInHost } from "../../../../features/quota/client/sign-in-host.js";
 import { createSettingsDocumentApi } from "../../../../features/settings/client/document-api.js";
@@ -1024,12 +1023,10 @@ function companionStrings(locale: CompanionChatLocale, platform: CompanionChatPl
   if (locale === "ko") {
     return {
       closeLabel: "대화 닫기",
-      openConsoleLabel: "콘솔 열기",
       objectivesDrawerLabel: "목표 현황",
       objectivesCloseLabel: "목표 닫기",
       recentChange: "최근 변경",
       objectivesEmpty: "진행 중인 목표가 아직 없어요.",
-      objectivesOpenInConsole: (title: string) => `콘솔에서 ${title} 열기`,
       objectivesCompletedHeading: "완료됨",
       objectivesShowMoreDone: (n: number) => `완료된 목표 ${n}건 더 보기`,
       objectivesSearchPlaceholder: "목표 검색…",
@@ -1109,12 +1106,10 @@ function companionStrings(locale: CompanionChatLocale, platform: CompanionChatPl
   }
   return {
     closeLabel: "Close chat",
-    openConsoleLabel: "Open Console",
     objectivesDrawerLabel: "Objectives",
     objectivesCloseLabel: "Close goals",
     recentChange: "Recently updated",
     objectivesEmpty: "No objectives yet.",
-    objectivesOpenInConsole: (title: string) => `Open ${title} in Console`,
     objectivesCompletedHeading: "Completed",
     objectivesShowMoreDone: (n: number) => `Show ${n} more completed`,
     objectivesSearchPlaceholder: "Search objectives…",
@@ -3047,36 +3042,6 @@ function CompanionContextRailGoalsList({ commodoreId, onSelect }: CommodoreTasks
   );
 }
 
-function captureObjectiveCardDraft(
-  server: ServerStore,
-  commodoreId: string,
-  objectiveId: string,
-): ReturnType<typeof captureCommodoreDraft> {
-  const quick = getQuickDraft(cardDraftKey(commodoreId, objectiveId), server);
-  const current = quick.read();
-  if (
-    current.sending
-    || !current.text.trim()
-    || current.text.length > 131072
-    || current.references.length > 128
-    || current.references.some((ref) => ref.kind !== "plugin" && ref.kind !== "tool" && ref.kind !== "tab")
-  ) {
-    return undefined;
-  }
-  return {
-    objectiveId,
-    text: current.text,
-    references: current.references.map((ref) => ({
-      id: ref.id,
-      label: ref.title,
-      kind: ref.kind as "plugin" | "tool" | "tab",
-    })),
-    accepted() {
-      if (quick.read() === current) quick.edit("");
-    },
-  };
-}
-
 function CompanionObjectiveDrawer({
   store,
   commodoreId,
@@ -3314,7 +3279,6 @@ function CompanionCommodoreConversation({
   onSelectObjective,
   onOpenObjective,
   onCloseObjectiveDrawer,
-  onClose,
   onOpenMainWindow,
   onSelectCommodore,
 }: {
@@ -3341,7 +3305,6 @@ function CompanionCommodoreConversation({
   readonly onSelectObjective: (objectiveId: string | null) => void;
   readonly onOpenObjective: (commodoreId: string, objectiveId: string, connectionId: string) => void;
   readonly onCloseObjectiveDrawer: () => void;
-  readonly onClose: () => void;
   readonly onOpenMainWindow?: OpenMainWindow | null;
   readonly onSelectCommodore: (commodoreId: string, displayLabel: string | null, connectionId: string) => void;
 }) {
@@ -3391,9 +3354,6 @@ function CompanionCommodoreConversation({
   const mapMode = useCommodoreMapMode(commodoreId);
   const editRequest = useCommodoreMapEditRequest(commodoreId);
   const [mapFailure, setMapFailure] = useState<string | null>(null);
-  const readTitle = useCallback(() => selectedObjectiveId ? findAnyObjective(selectedObjectiveId)?.title : undefined, [selectedObjectiveId]);
-  const objectiveTitle = useSyncExternalStore(subscribeObjectiveOrFinished, readTitle, readTitle);
-  const consoleLabel = objectiveTitle ? strings.objectivesOpenInConsole(objectiveTitle) : strings.openConsoleLabel;
   const approvalsFocusNonce = openMode === "approvals" ? selectionNonce : 0;
 
   useEffect(() => {
@@ -3533,6 +3493,7 @@ function CompanionCommodoreConversation({
       alternateBody={mapScreen}
       inlineWorking
       composerSettings
+      hideDispatchFlow
       beforeComposer={chatOpen && !refreshingBoard && !objectiveDrawerOpen && !mapScreen ? (
         <RecentObjectiveLink store={store} commodoreId={commodoreId} host={dockHostEl} strings={strings} onSelect={onSelectObjective} />
       ) : null}
@@ -3565,104 +3526,61 @@ function CompanionCommodoreConversation({
         }
 
         return (
-          <>
-            <header className="companion-chat-head">
-              <div className="companion-chat-actions">
-                {onOpenMainWindow ? (
-                  <button
-                    type="button"
-                    className="companion-chat-head-btn is-icon"
-                    data-companion-chat-open-main="true"
-                    aria-label={consoleLabel}
-                    title={consoleLabel}
-                    onClick={() => {
-                      if (!objectiveDrawerOpen && !mapScreen && paneState.expandedAskId) {
-                        onOpenMainWindow(commodoreId, null, store.id, undefined, undefined, paneState.expandedAskId);
-                        return;
-                      }
-                      const objective = selectedObjectiveId && objectiveDrawerOpen ? findAnyObjective(selectedObjectiveId, store) : null;
-                      const draft = objective && objective.commodoreId === commodoreId && !objective.done && !objective.removed && !objective.archived
-                        ? captureObjectiveCardDraft(store, commodoreId, objective.id)
-                        : !objectiveDrawerOpen && !selectedObjectiveId ? captureCommodoreDraft(store, commodoreId) : undefined;
-                      if (draft) onOpenMainWindow(commodoreId, selectedObjectiveId, store.id, undefined, draft);
-                      else onOpenMainWindow(commodoreId, selectedObjectiveId, store.id);
-                    }}
-                  >
-                    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.45" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                      <path d="M6.5 3.5H3.8a1.3 1.3 0 0 0-1.3 1.3v7.4a1.3 1.3 0 0 0 1.3 1.3h7.4a1.3 1.3 0 0 0 1.3-1.3V9.5" />
-                      <path d="M9.5 2.5h4v4" />
-                      <path d="M7.5 8.5 13.5 2.5" />
-                    </svg>
-                  </button>
-                ) : null}
-                <button
-                  type="button"
-                  className="companion-chat-head-btn is-close"
-                  data-companion-chat-close="true"
-                  aria-label={strings.closeLabel}
-                  title={strings.closeLabel}
-                  onClick={onClose}
-                >
-                  ×
-                </button>
-              </div>
-            </header>
-            <div className="companion-chat-body conversation-column">
-              <CompanionCommodoreSwitcher
-                connectionId={store.id}
-                connectionMeta={connectionMeta}
-                connectionMetaById={connectionMetaById}
-                approvalStore={approvalStore}
-                rosterStore={rosterStore}
-                commodoreId={commodoreId}
-                title={paneState.title}
-                view={paneState.view}
-                mongleState={resolvedStatus.mongleState}
-                statusText={statusText}
-                statusTone={statusTone}
-                locale={locale}
-                platform={platform}
-                chatOpen={chatOpen}
-                onSelectCommodore={onSelectCommodore}
-                onOpenObjective={onOpenObjective}
-              />
-              <CompanionInlineSearchBar
-                open={searchOpen && !objectiveDrawerOpen}
-                locale={locale}
-                platform={platform}
-                scopeRef={containerRef}
-                onClose={onCloseSearch}
-              />
-              <CompanionApprovalHost
+          <div className="companion-chat-body conversation-column">
+            <CompanionCommodoreSwitcher
+              connectionId={store.id}
+              connectionMeta={connectionMeta}
+              connectionMetaById={connectionMetaById}
+              approvalStore={approvalStore}
+              rosterStore={rosterStore}
+              commodoreId={commodoreId}
+              title={paneState.title}
+              view={paneState.view}
+              mongleState={resolvedStatus.mongleState}
+              statusText={statusText}
+              statusTone={statusTone}
+              locale={locale}
+              platform={platform}
+              chatOpen={chatOpen}
+              onSelectCommodore={onSelectCommodore}
+              onOpenObjective={onOpenObjective}
+            />
+            <CompanionInlineSearchBar
+              open={searchOpen && !objectiveDrawerOpen}
+              locale={locale}
+              platform={platform}
+              scopeRef={containerRef}
+              onClose={onCloseSearch}
+            />
+            <CompanionApprovalHost
+              store={store}
+              commodoreId={commodoreId}
+              objectiveIds={objectiveIds}
+              approvalStore={approvalStore}
+              locale={locale}
+              focusNonce={approvalsFocusNonce}
+            />
+            <div ref={setDockHostEl} className="companion-conversation-dock-host">
+              <ConversationDockHost.Provider value={dockHostEl}>
+                <ContextRailHost scope={railScope} headerSessionId={commodoreId} hidden={mapMode === "map"}>
+                  <div className="conversation-body is-surface companion-commodore-shared-body">
+                    {conversationNode}
+                  </div>
+                </ContextRailHost>
+              </ConversationDockHost.Provider>
+            </div>
+            {objectiveDrawerOpen ? (
+              <CompanionObjectiveDrawer
                 store={store}
                 commodoreId={commodoreId}
-                objectiveIds={objectiveIds}
-                approvalStore={approvalStore}
+                selectedObjectiveId={selectedObjectiveId}
                 locale={locale}
-                focusNonce={approvalsFocusNonce}
+                onSelectObjective={onSelectObjective}
+                onOpenInMainWindow={onOpenMainWindow ? (objId) => onOpenMainWindow(commodoreId, objId, store.id) : null}
+                onClose={onCloseObjectiveDrawer}
               />
-              <div ref={setDockHostEl} className="companion-conversation-dock-host">
-                <ConversationDockHost.Provider value={dockHostEl}>
-                  <ContextRailHost scope={railScope} headerSessionId={commodoreId} hidden={mapMode === "map"}>
-                    <div className="conversation-body is-surface companion-commodore-shared-body">
-                      {conversationNode}
-                    </div>
-                  </ContextRailHost>
-                </ConversationDockHost.Provider>
-              </div>
-              {objectiveDrawerOpen ? (
-                <CompanionObjectiveDrawer
-                  store={store}
-                  commodoreId={commodoreId}
-                  selectedObjectiveId={selectedObjectiveId}
-                  locale={locale}
-                  onSelectObjective={onSelectObjective}
-                  onOpenInMainWindow={onOpenMainWindow ? (objId) => onOpenMainWindow(commodoreId, objId, store.id) : null}
-                  onClose={onCloseObjectiveDrawer}
-                />
-              ) : null}
-            </div>
-          </>
+            ) : null}
+          </div>
         );
       }}
     />
@@ -3891,45 +3809,14 @@ function CompanionChatApp({
               onSelectObjective={handleSelectObjective}
               onOpenObjective={handleOpenObjectiveFromSwitcher}
               onCloseObjectiveDrawer={handleCloseObjectiveDrawer}
-              onClose={handleClose}
               onOpenMainWindow={onOpenMainWindow}
               onSelectCommodore={onSelectCommodore}
             />
           ) : (
-        <>
-          <header className="companion-chat-head">
-            <div className="companion-chat-identity">
-              <div className="companion-chat-titles">
-                <h1 className="companion-chat-name">{ui.displayLabel ?? strings.disconnectedTitle}</h1>
-              </div>
-            </div>
-            <div className="companion-chat-actions">
-              <button
-                type="button"
-                className="companion-chat-head-btn is-close"
-                data-companion-chat-close="true"
-                aria-label={strings.closeLabel}
-                title={strings.closeLabel}
-                onClick={handleClose}
-              >
-                ×
-              </button>
-            </div>
-          </header>
-          <section className="companion-chat-empty" data-companion-chat-state="no-connection">
-            <p className="companion-chat-empty-title">{strings.disconnectedTitle}</p>
-            <p className="companion-chat-empty-body">{strings.disconnectedBody}</p>
-            {onOpenMainWindow ? (
-              <button
-                type="button"
-                className="companion-chat-action-btn"
-                onClick={() => onOpenMainWindow(ui.commodoreId, null, ui.connectionId)}
-              >
-                {strings.openConsoleLabel}
-              </button>
-            ) : null}
-          </section>
-        </>
+        <section className="companion-chat-empty" data-companion-chat-state="no-connection">
+          <p className="companion-chat-empty-title">{ui.displayLabel ?? strings.disconnectedTitle}</p>
+          <p className="companion-chat-empty-body">{strings.disconnectedBody}</p>
+        </section>
       )}
           </ConversationPresenceSurface.Provider>
           <QuotaSignInHost />
@@ -3954,7 +3841,6 @@ function CompanionServerBody({
   onSelectObjective,
   onOpenObjective,
   onCloseObjectiveDrawer,
-  onClose,
   onOpenMainWindow,
   onSelectCommodore,
 }: {
@@ -3970,7 +3856,6 @@ function CompanionServerBody({
   readonly onSelectObjective: (objectiveId: string | null) => void;
   readonly onOpenObjective: (commodoreId: string, objectiveId: string, connectionId: string) => void;
   readonly onCloseObjectiveDrawer: () => void;
-  readonly onClose: () => void;
   readonly onOpenMainWindow?: OpenMainWindow | null;
   readonly onSelectCommodore: (commodoreId: string, displayLabel: string | null, connectionId?: string | null) => void;
 }) {
@@ -3993,112 +3878,39 @@ function CompanionServerBody({
 
   if (effectiveCommodoreId === null) {
     return (
-      <>
-        <header className="companion-chat-head">
-          <div className="companion-chat-identity">
-            <div className="companion-chat-titles">
-              <h1 className="companion-chat-name">{strings.waitingTitle}</h1>
-            </div>
-          </div>
-          <div className="companion-chat-actions">
-            <button
-              type="button"
-              className="companion-chat-head-btn is-close"
-              data-companion-chat-close="true"
-              aria-label={strings.closeLabel}
-              title={strings.closeLabel}
-              onClick={onClose}
-            >
-              ×
-            </button>
-          </div>
-        </header>
-        <section className="companion-chat-empty" data-companion-chat-state="idle">
-          <p className="companion-chat-empty-title">{strings.waitingTitle}</p>
-          <p className="companion-chat-empty-body">{strings.waitingBody}</p>
-        </section>
-      </>
+      <section className="companion-chat-empty" data-companion-chat-state="idle">
+        <p className="companion-chat-empty-title">{strings.waitingTitle}</p>
+        <p className="companion-chat-empty-body">{strings.waitingBody}</p>
+      </section>
     );
   }
 
   if (status === "closed" || status === "unauthorized" || status === "incompatible") {
     return (
-      <>
-        <header className="companion-chat-head">
-          <div className="companion-chat-identity">
-            <div className="companion-chat-titles">
-              <h1 className="companion-chat-name">{ui.displayLabel ?? strings.disconnectedTitle}</h1>
-              <p className="companion-chat-status" data-tone="warn">{strings.statusOffline}</p>
-            </div>
-          </div>
-          <div className="companion-chat-actions">
-            {onOpenMainWindow ? (
-              <button
-                type="button"
-                className="companion-chat-head-btn"
-                data-companion-chat-open-main="true"
-                onClick={() => onOpenMainWindow(ui.commodoreId, null, store.id)}
-              >
-                {strings.openConsoleLabel}
-              </button>
-            ) : null}
-            <button
-              type="button"
-              className="companion-chat-head-btn is-close"
-              data-companion-chat-close="true"
-              aria-label={strings.closeLabel}
-              title={strings.closeLabel}
-              onClick={onClose}
-            >
-              ×
-            </button>
-          </div>
-        </header>
-        <section className="companion-chat-empty" data-companion-chat-state={status}>
-          <p className="companion-chat-empty-title">{strings.disconnectedTitle}</p>
-          <p className="companion-chat-empty-body">{strings.disconnectedBody}</p>
-          {status === "closed" || status === "incompatible" ? (
-            <button
-              type="button"
-              className="companion-chat-action-btn"
-              onClick={() => store.reopenByUser()}
-            >
-              {strings.reconnectLabel}
-            </button>
-          ) : null}
-        </section>
-      </>
+      <section className="companion-chat-empty" data-companion-chat-state={status}>
+        <p className="companion-chat-empty-title">{ui.displayLabel ?? strings.disconnectedTitle}</p>
+        <p className="companion-chat-status" data-tone="warn">{strings.statusOffline}</p>
+        <p className="companion-chat-empty-body">{strings.disconnectedBody}</p>
+        {status === "closed" || status === "incompatible" ? (
+          <button
+            type="button"
+            className="companion-chat-action-btn"
+            onClick={() => store.reopenByUser()}
+          >
+            {strings.reconnectLabel}
+          </button>
+        ) : null}
+      </section>
     );
   }
 
   if (status === "connecting" && readCommodore(effectiveCommodoreId, store).view === null) {
     return (
-      <>
-        <header className="companion-chat-head">
-          <div className="companion-chat-identity">
-            <div className="companion-chat-titles">
-              <h1 className="companion-chat-name">{ui.displayLabel ?? strings.connectingTitle}</h1>
-              <p className="companion-chat-status">{strings.statusConnecting}</p>
-            </div>
-          </div>
-          <div className="companion-chat-actions">
-            <button
-              type="button"
-              className="companion-chat-head-btn is-close"
-              data-companion-chat-close="true"
-              aria-label={strings.closeLabel}
-              title={strings.closeLabel}
-              onClick={onClose}
-            >
-              ×
-            </button>
-          </div>
-        </header>
-        <section className="companion-chat-empty" data-companion-chat-state="connecting">
-          <p className="companion-chat-empty-title">{strings.connectingTitle}</p>
-          <p className="companion-chat-empty-body">{strings.connectingBody}</p>
-        </section>
-      </>
+      <section className="companion-chat-empty" data-companion-chat-state="connecting">
+        <p className="companion-chat-empty-title">{ui.displayLabel ?? strings.connectingTitle}</p>
+        <p className="companion-chat-status">{strings.statusConnecting}</p>
+        <p className="companion-chat-empty-body">{strings.connectingBody}</p>
+      </section>
     );
   }
 
@@ -4128,7 +3940,6 @@ function CompanionServerBody({
       onSelectObjective={onSelectObjective}
       onOpenObjective={onOpenObjective}
       onCloseObjectiveDrawer={onCloseObjectiveDrawer}
-      onClose={onClose}
       onOpenMainWindow={onOpenMainWindow}
       onSelectCommodore={onSelectCommodore}
     />
