@@ -28,11 +28,17 @@ const worldRuntimeTracker = vi.hoisted(() => ({
 }));
 
 vi.mock("../features/the-world/client/engine/world-runtime.js", () => ({
-  createWorldRuntime(config: { readonly canvas: HTMLCanvasElement }) {
+  createWorldRuntime(config: {
+    readonly canvas: HTMLCanvasElement;
+    readonly onBootProgress?: ((progress: { readonly stage: "ready"; readonly progress: number }) => void) | undefined;
+  }) {
     worldRuntimeTracker.created += 1;
     worldRuntimeTracker.live += 1;
     worldRuntimeTracker.peakLive = Math.max(worldRuntimeTracker.peakLive, worldRuntimeTracker.live);
     let disposed = false;
+    queueMicrotask(() => {
+      if (!disposed) config.onBootProgress?.({ stage: "ready", progress: 1 });
+    });
     const handle = new Proxy(
       {
         dispose() {

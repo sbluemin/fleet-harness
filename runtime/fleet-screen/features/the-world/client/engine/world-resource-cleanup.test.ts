@@ -891,4 +891,70 @@ describe("the-world engine resource cleanup", () => {
     for (const spy of instSpies) expect(spy).toHaveBeenCalledTimes(1);
     for (const spy of matSpies) expect(spy).toHaveBeenCalledTimes(1);
   });
+
+  it("gates cold entry until nearby buildings and first frame finish, and resumes suspended entry directly into reveal", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("window", globalThis);
+    const store = await import("../world-store.js");
+    try {
+      store.unloadTheWorld();
+
+      // 1. Cold entry: once real preparation reports start, the blind 1120ms timer must not prematurely open.
+      store.enterTheWorld({ reducedMotion: false });
+      expect(store.getWorldStoreSnapshot().lifecycle).toBe("diving");
+      expect(store.getWorldStoreSnapshot().resumeDive).toBe(false);
+
+      store.reportWorldEntryProgress({ stage: "loading_module", progress: 0.1 });
+      store.reportWorldEntryProgress({ stage: "building_scene", progress: 0.35, completedCount: 6, totalCount: 18 });
+      store.reportWorldEntryProgress({ stage: "compiling_shaders", progress: 0.62 });
+      // Progress must stay monotonic even if a stale lower number arrives.
+      store.reportWorldEntryProgress({ stage: "loading_buildings", progress: 0.4, completedCount: 4, totalCount: 12 });
+      expect(store.getWorldStoreSnapshot().entryStage).toBe("loading_buildings");
+      expect(store.getWorldStoreSnapshot().entryProgress).toBeCloseTo(0.62, 4);
+      expect(store.getWorldStoreSnapshot().entryCompletedCount).toBe(4);
+      expect(store.getWorldStoreSnapshot().entryTotalCount).toBe(12);
+
+      vi.advanceTimersByTime(2_500);
+      expect(store.getWorldStoreSnapshot().lifecycle).toBe("diving");
+      expect(store.getWorldStoreSnapshot().entryStage).toBe("loading_buildings");
+
+      // Single reveal opens once after ready signal.
+      store.beginWorldEntryReveal({ reducedMotion: false });
+      expect(store.getWorldStoreSnapshot().lifecycle).toBe("diving");
+      expect(store.getWorldStoreSnapshot().entryStage).toBe("revealing");
+      expect(store.getWorldStoreSnapshot().entryProgress).toBe(1);
+
+      vi.advanceTimersByTime(500);
+      expect(store.getWorldStoreSnapshot().lifecycle).toBe("open");
+      expect(store.getWorldStoreSnapshot().entryStage).toBe("ready");
+
+      // 2. Immediate return from suspended skips preparation stages and enters revealing directly.
+      store.suspendTheWorld();
+      expect(store.getWorldStoreSnapshot().lifecycle).toBe("suspended");
+      store.enterTheWorld({ reducedMotion: false });
+      expect(store.getWorldStoreSnapshot().lifecycle).toBe("diving");
+      expect(store.getWorldStoreSnapshot().resumeDive).toBe(true);
+      expect(store.getWorldStoreSnapshot().entryStage).toBe("revealing");
+
+      vi.advanceTimersByTime(360);
+      expect(store.getWorldStoreSnapshot().lifecycle).toBe("open");
+      expect(store.getWorldStoreSnapshot().resumeDive).toBe(false);
+
+      // 3. Wake from sleep (closed) resets entry progress and gates cold preparation again.
+      store.unloadTheWorld();
+      expect(store.getWorldStoreSnapshot().lifecycle).toBe("closed");
+      store.enterTheWorld({ reducedMotion: false });
+      expect(store.getWorldStoreSnapshot().resumeDive).toBe(false);
+      expect(store.getWorldStoreSnapshot().entryStage).toBe("loading_module");
+      expect(store.getWorldStoreSnapshot().entryProgress).toBeLessThan(0.1);
+      store.reportWorldEntryProgress({ stage: "loading_buildings", progress: 0.85, completedCount: 10, totalCount: 12 });
+      vi.advanceTimersByTime(2_000);
+      expect(store.getWorldStoreSnapshot().lifecycle).toBe("diving");
+
+      store.unloadTheWorld();
+    } finally {
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
+  });
 });

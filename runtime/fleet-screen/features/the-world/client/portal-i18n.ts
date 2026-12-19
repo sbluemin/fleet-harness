@@ -28,6 +28,11 @@ export type TheWorldPortalKey =
   | "portal.continueInVillage"
   | "stage.loadingTitle"
   | "stage.loadingSub"
+  | "stage.stepModule"
+  | "stage.stepScene"
+  | "stage.stepShaders"
+  | "stage.stepBuildings"
+  | "stage.stepOpening"
   | "stage.returnConsole"
   | "stage.errorTitle"
   | "stage.errorSub"
@@ -55,6 +60,11 @@ const EN: Readonly<Record<TheWorldPortalKey, string>> = {
   "portal.continueInVillage": "Continue chat in this village",
   "stage.loadingTitle": "Preparing Starlight Meadow",
   "stage.loadingSub": "Loading 3D villages and gathering Commodores…",
+  "stage.stepModule": "Loading World module",
+  "stage.stepScene": "Arranging villages and Commodores",
+  "stage.stepShaders": "Preparing lighting and shaders",
+  "stage.stepBuildings": "Building nearby landmarks",
+  "stage.stepOpening": "Opening scene",
   "stage.returnConsole": "Return to Console",
   "stage.errorTitle": "Could not open The World",
   "stage.errorSub": "The 3D graphics context encountered an issue. You can retry or return safely to Console.",
@@ -83,6 +93,11 @@ const KO: Readonly<Record<TheWorldPortalKey, string>> = {
   "portal.continueInVillage": "이 마을에서 대화 이어가기",
   "stage.loadingTitle": "별빛 초원을 준비하고 있어요",
   "stage.loadingSub": "3D 마을과 사령관들을 불러오는 중입니다…",
+  "stage.stepModule": "월드 모듈을 불러오는 중",
+  "stage.stepScene": "마을과 사령관을 배치하는 중",
+  "stage.stepShaders": "빛과 화면을 준비하는 중",
+  "stage.stepBuildings": "가까운 건물을 세우는 중",
+  "stage.stepOpening": "장면을 여는 중",
   "stage.returnConsole": "콘솔로 돌아가기",
   "stage.errorTitle": "더 월드를 열지 못했어요",
   "stage.errorSub": "3D 그래픽 컨텍스트를 불러오는 중 문제가 발생했어요. 다시 시도하거나 콘솔로 돌아갈 수 있습니다.",

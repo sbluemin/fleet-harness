@@ -665,31 +665,9 @@ html[data-window-drag="true"] .the-world-root :is(
   opacity: 1;
 }
 
-.the-world-root.is-diving .the-world-canvas {
-  animation: the-world-canvas-emerge 860ms cubic-bezier(0.16, 1, 0.3, 1) both;
-}
-
-.the-world-root.is-diving.is-resume-dive .the-world-canvas {
-  animation-duration: 360ms;
-}
-
 .the-world-root.is-escaping {
   pointer-events: none;
   animation: the-world-root-escape 800ms cubic-bezier(0.4, 0, 0.2, 1) forwards;
-}
-
-@keyframes the-world-canvas-emerge {
-  0% {
-    opacity: 0.18;
-    transform: scale(1.07);
-  }
-  40% {
-    opacity: 0.85;
-  }
-  100% {
-    opacity: 1;
-    transform: scale(1);
-  }
 }
 
 @keyframes the-world-root-escape {
@@ -753,12 +731,6 @@ html[data-window-drag="true"] .the-world-root :is(
   height: 100%;
   display: block;
   pointer-events: none;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .the-world-root.is-diving .the-world-canvas {
-    animation: none;
-  }
 }
 
 .the-world-labels {

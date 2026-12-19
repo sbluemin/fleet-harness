@@ -145,6 +145,8 @@ export interface MountSlotOptions {
   readonly roofTintHex?: number | undefined;
   readonly castShadow?: boolean | undefined;
   readonly receiveShadow?: boolean | undefined;
+  /** `true`면 첫 장면 열기 전 준비 대상(가까운 건물·광장 핵심 랜드마크)으로 우선 로드·집계한다. */
+  readonly requiredForInitialReveal?: boolean | undefined;
   readonly onMounted?: ((instance: WorldModelInstance) => void) | undefined;
 }
 
@@ -163,6 +165,8 @@ export interface MountInstancedSlotOptions {
   readonly receiveShadow?: boolean | undefined;
   /** 지정 시 인스턴스들을 지정 격자 크기(m)의 공간 청크별 `InstancedMesh`로 분할해 프러스텀·거리 LOD 컬링을 활성화한다. */
   readonly chunkSize?: number | undefined;
+  /** `true`면 첫 장면 열기 전 준비 대상(가까운 건물·광장 시설)으로 우선 로드·집계한다. */
+  readonly requiredForInitialReveal?: boolean | undefined;
   readonly onMounted?: ((meshes: readonly InstancedMesh[]) => void) | undefined;
 }
 
@@ -198,6 +202,11 @@ export interface WorldAssetRegistry {
   prewarmSlots(slots: readonly WorldModelSlot[]): void;
   /** 초기 1차 가시 셰이더 부트가 끝나면 대기 중인 GLB 컴파일·마운트 큐를 즉시 개방한다. */
   notifyBootReady(): void;
+  /** 첫 장면 열기 전 필수(`requiredForInitialReveal`) 가까운 건물·광장 에셋이 모두 마운트될 때까지 대기한다. */
+  waitForInitialAssets(
+    onProgress?: ((done: number, total: number) => void) | undefined,
+    timeoutMs?: number | undefined,
+  ): Promise<void>;
   update(dt: number): void;
   clearActiveMixers(): void;
   dispose(): void;
@@ -1097,13 +1106,43 @@ export function createWorldAssetRegistry(
   // 동시 GLB 파싱·지오메트리 병합 상한: 1차 가시 셰이더 부트가 끝난 뒤 빠르게 스트리밍해
   // 진입 직후 46종 일괄 경합은 피하면서도 3~7s 내 전체 GLB 교체를 마쳐 후속 상호작용 지연 전가를 막는다.
   const MAX_CONCURRENT_GLB_LOADS = 4;
+  const INITIAL_REVEAL_CONCURRENT_GLB_LOADS = 6;
   let activeGlbLoads = 0;
-  const pendingLoadQueue: { readonly priority: number; readonly start: () => void }[] = [];
+  let initialFastDrainActive = false;
+  let initialAssetsTotal = 0;
+  let initialAssetsDone = 0;
+  const initialAssetProgressListeners = new Set<(done: number, total: number) => void>();
+  const initialAssetWaiters: (() => void)[] = [];
+  const pendingLoadQueue: { readonly slot: WorldModelSlot; priority: number; readonly start: () => void }[] = [];
+
+  function resolveInitialAssetWaiters(): void {
+    initialFastDrainActive = false;
+    while (initialAssetWaiters.length > 0) {
+      initialAssetWaiters.shift()!();
+    }
+  }
+
+  function registerInitialRequiredTask(): () => void {
+    initialAssetsTotal += 1;
+    let settled = false;
+    return () => {
+      if (settled) return;
+      settled = true;
+      initialAssetsDone += 1;
+      for (const listener of initialAssetProgressListeners) {
+        listener(initialAssetsDone, initialAssetsTotal);
+      }
+      if (initialAssetsDone >= initialAssetsTotal) {
+        resolveInitialAssetWaiters();
+      }
+    };
+  }
 
   function pumpLoadQueue(): void {
-    if (disposed || !bootReady || activeGlbLoads >= MAX_CONCURRENT_GLB_LOADS || pendingLoadQueue.length === 0) return;
+    const maxLoads = initialFastDrainActive ? INITIAL_REVEAL_CONCURRENT_GLB_LOADS : MAX_CONCURRENT_GLB_LOADS;
+    if (disposed || !bootReady || activeGlbLoads >= maxLoads || pendingLoadQueue.length === 0) return;
     pendingLoadQueue.sort((a, b) => a.priority - b.priority);
-    while (!disposed && bootReady && activeGlbLoads < MAX_CONCURRENT_GLB_LOADS && pendingLoadQueue.length > 0) {
+    while (!disposed && bootReady && activeGlbLoads < maxLoads && pendingLoadQueue.length > 0) {
       const next = pendingLoadQueue.shift()!;
       activeGlbLoads += 1;
       next.start();
@@ -1155,6 +1194,8 @@ export function createWorldAssetRegistry(
   let mountDrainRafId: number | null = null;
   const MOUNT_FRAME_BUDGET_MS = 4.0;
   const MAX_MOUNTS_PER_FRAME = 2;
+  const INITIAL_REVEAL_MOUNT_BUDGET_MS = 10.0;
+  const INITIAL_REVEAL_MOUNTS_PER_FRAME = 6;
 
   function scheduleMountDrain(): void {
     if (disposed || !bootReady || mountDrainRafId !== null || pendingMountQueue.length === 0) return;
@@ -1172,13 +1213,15 @@ export function createWorldAssetRegistry(
       }
       if (!bootReady) return;
       pendingMountQueue.sort((a, b) => a.priority - b.priority);
+      const maxMounts = initialFastDrainActive ? INITIAL_REVEAL_MOUNTS_PER_FRAME : MAX_MOUNTS_PER_FRAME;
+      const frameBudgetMs = initialFastDrainActive ? INITIAL_REVEAL_MOUNT_BUDGET_MS : MOUNT_FRAME_BUDGET_MS;
       const start = performance.now();
       let executed = 0;
-      while (pendingMountQueue.length > 0 && executed < MAX_MOUNTS_PER_FRAME) {
+      while (pendingMountQueue.length > 0 && executed < maxMounts) {
         const task = pendingMountQueue.shift()!;
         task.run();
         executed += 1;
-        if (performance.now() - start >= MOUNT_FRAME_BUDGET_MS) break;
+        if (performance.now() - start >= frameBudgetMs) break;
       }
       if (pendingMountQueue.length > 0) {
         scheduleMountDrain();
@@ -1841,15 +1884,26 @@ export function createWorldAssetRegistry(
     };
   }
 
-  function loadTemplate(slot: WorldModelSlot): Promise<LoadedTemplate | null> {
+  function loadTemplate(slot: WorldModelSlot, highPriority = false): Promise<LoadedTemplate | null> {
     const existing = cache.get(slot);
-    if (existing) return existing;
+    if (existing) {
+      if (highPriority) {
+        for (let i = 0; i < pendingLoadQueue.length; i += 1) {
+          const item = pendingLoadQueue[i]!;
+          if (item.slot === slot && item.priority > 0) {
+            item.priority = 0;
+          }
+        }
+      }
+      return existing;
+    }
     const url = SLOT_URL_MAP.get(slot);
     if (!url) return Promise.resolve(null);
 
     const promise = new Promise<LoadedTemplate | null>((resolve) => {
       pendingLoadQueue.push({
-        priority: PRIORITY_PLAZA_SLOTS.has(slot) ? 0 : 1,
+        slot,
+        priority: highPriority || PRIORITY_PLAZA_SLOTS.has(slot) ? 0 : 1,
         start: () => {
           if (disposed) {
             activeGlbLoads = Math.max(0, activeGlbLoads - 1);
@@ -2156,6 +2210,7 @@ export function createWorldAssetRegistry(
       roofTintHex,
       castShadow = true,
       receiveShadow = true,
+      requiredForInitialReveal = false,
       onMounted,
     }) {
       const fallbackGroup = new Group();
@@ -2164,10 +2219,19 @@ export function createWorldAssetRegistry(
 
       if (!SLOT_URL_MAP.has(slot)) return;
 
-      void loadTemplate(slot).then((template) => {
-        if (disposed || !template || !isContainerAttached(container)) return;
+      const markInitialDone = requiredForInitialReveal ? registerInitialRequiredTask() : null;
+      const mountPriority = requiredForInitialReveal ? 0 : undefined;
+
+      void loadTemplate(slot, requiredForInitialReveal).then((template) => {
+        if (disposed || !template || !isContainerAttached(container)) {
+          markInitialDone?.();
+          return;
+        }
         enqueueProgressiveMount(slot, () => {
-          if (disposed || !isContainerAttached(container)) return;
+          if (disposed || !isContainerAttached(container)) {
+            markInitialDone?.();
+            return;
+          }
           const instance = prepareClonedInstance(template, {
             slot,
             targetHeight,
@@ -2177,13 +2241,17 @@ export function createWorldAssetRegistry(
             receiveShadow,
           });
           const revealInstance = (): void => {
-            if (disposed || !isContainerAttached(container)) return;
+            if (disposed || !isContainerAttached(container)) {
+              markInitialDone?.();
+              return;
+            }
             container.remove(fallbackGroup);
             disposeNonSharedTree(fallbackGroup);
             instance.root.visible = true;
             if (instance.mixer) activeMixers.add(instance.mixer);
             options?.onAssetMounted?.(instance.root);
             onMounted?.(instance);
+            markInitialDone?.();
           };
           if (options?.compileObject) {
             // 비동기 셰이더 컴파일 완료 전까지 fallback을 유지하고 GLB는 숨겨
@@ -2191,14 +2259,17 @@ export function createWorldAssetRegistry(
             instance.root.visible = false;
             container.add(instance.root);
             void enqueueCompileObject(instance.root).finally(() => {
-              if (disposed || !isContainerAttached(container)) return;
+              if (disposed || !isContainerAttached(container)) {
+                markInitialDone?.();
+                return;
+              }
               enqueueProgressiveMount(slot, revealInstance, -1);
             });
           } else {
             container.add(instance.root);
             revealInstance();
           }
-        });
+        }, mountPriority);
       });
     },
     mountInstancedSlot(opts) {
@@ -2213,13 +2284,26 @@ export function createWorldAssetRegistry(
 
       if (!SLOT_URL_MAP.has(opts.slot)) return;
 
-      void loadTemplate(opts.slot).then((template) => {
-        if (disposed || !template || !isContainerAttached(opts.container)) return;
+      const required = opts.requiredForInitialReveal === true;
+      const markInitialDone = required ? registerInitialRequiredTask() : null;
+      const mountPriority = required ? 0 : undefined;
+
+      void loadTemplate(opts.slot, required).then((template) => {
+        if (disposed || !template || !isContainerAttached(opts.container)) {
+          markInitialDone?.();
+          return;
+        }
         enqueueProgressiveMount(opts.slot, () => {
-          if (disposed || !isContainerAttached(opts.container)) return;
+          if (disposed || !isContainerAttached(opts.container)) {
+            markInitialDone?.();
+            return;
+          }
           const meshes = buildInstancedMeshes(template, opts);
           const revealMeshes = (): void => {
-            if (disposed || !isContainerAttached(opts.container)) return;
+            if (disposed || !isContainerAttached(opts.container)) {
+              markInitialDone?.();
+              return;
+            }
             if (fallbackGroup) {
               opts.container.remove(fallbackGroup);
               disposeNonSharedTree(fallbackGroup);
@@ -2230,6 +2314,7 @@ export function createWorldAssetRegistry(
               options?.onAssetMounted?.(m);
             }
             opts.onMounted?.(meshes);
+            markInitialDone?.();
           };
           if (options?.compileObject && meshes.length > 0) {
             const seenMatKeys = new Set<string>();
@@ -2245,7 +2330,10 @@ export function createWorldAssetRegistry(
               }
             }
             void Promise.all(compilePromises).finally(() => {
-              if (disposed || !isContainerAttached(opts.container)) return;
+              if (disposed || !isContainerAttached(opts.container)) {
+                markInitialDone?.();
+                return;
+              }
               enqueueProgressiveMount(opts.slot, revealMeshes, -1);
             });
           } else {
@@ -2254,7 +2342,7 @@ export function createWorldAssetRegistry(
             }
             revealMeshes();
           }
-        });
+        }, mountPriority);
       });
     },
     loadSlotGeometry,
@@ -2309,6 +2397,36 @@ export function createWorldAssetRegistry(
         this.prewarmSlots(toWarm);
       }
     },
+    waitForInitialAssets(onProgress, timeoutMs = 5_000) {
+      if (disposed || initialAssetsTotal === 0 || initialAssetsDone >= initialAssetsTotal) {
+        onProgress?.(initialAssetsDone, initialAssetsTotal);
+        return Promise.resolve();
+      }
+      initialFastDrainActive = true;
+      onProgress?.(initialAssetsDone, initialAssetsTotal);
+      pumpLoadQueue();
+      scheduleMountDrain();
+      return new Promise<void>((resolve) => {
+        let done = false;
+        let timerId: number | null = null;
+        const finish = () => {
+          if (done) return;
+          done = true;
+          if (timerId !== null && typeof window !== "undefined") {
+            window.clearTimeout(timerId);
+            timerId = null;
+          }
+          if (onProgress) initialAssetProgressListeners.delete(onProgress);
+          initialFastDrainActive = false;
+          resolve();
+        };
+        if (onProgress) initialAssetProgressListeners.add(onProgress);
+        initialAssetWaiters.push(finish);
+        if (timeoutMs > 0 && typeof window !== "undefined") {
+          timerId = window.setTimeout(finish, timeoutMs);
+        }
+      });
+    },
     update(dt) {
       clothTimeUniform.value += dt;
       for (const mixer of activeMixers) {
@@ -2323,6 +2441,8 @@ export function createWorldAssetRegistry(
     },
     dispose() {
       disposed = true;
+      resolveInitialAssetWaiters();
+      initialAssetProgressListeners.clear();
       pendingLoadQueue.length = 0;
       pendingMountQueue.length = 0;
       while (pendingCompileQueue.length > 0) {

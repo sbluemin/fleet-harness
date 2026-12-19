@@ -8,7 +8,7 @@ import "./portal-entry.css";
 import { getPortalT } from "./portal-i18n.js";
 import { PortalDockEntry, TheWorldGlyph } from "./surfaces/portal-dock-entry.js";
 export { TheWorldGlyph };
-import { startWormholeCanvas } from "./wormhole-canvas.js";
+import { startWormholeCanvas, type WormholeCanvasDynamicState, type WormholeCanvasMode } from "./wormhole-canvas.js";
 import {
   closeActorInteraction,
   closeStandup,
@@ -17,6 +17,7 @@ import {
   getWorldStoreSnapshot,
   isWorldForegroundLifecycle,
   isWorldLoadedLifecycle,
+  reportWorldEntryProgress,
   requestSidebarFocusCommodore,
   requestSidebarFocusObjective,
   requestSidebarOpenTaskforce,
@@ -26,6 +27,9 @@ import {
   unloadTheWorld,
   useWorldLoaded,
   useWorldServerKey,
+  useWorldStore,
+  type WorldEntryStage,
+  type WorldStoreSnapshot,
 } from "./world-store.js";
 
 export const THE_WORLD_PLUGIN_ID = "the-world";
@@ -39,44 +43,180 @@ function WarnGlyph() {
   );
 }
 
-function WorldLoadingVeil({ deps }: { readonly deps: TheWorldBootstrapDeps }) {
+const ENTRY_RING_RADIUS = 46;
+const ENTRY_RING_CIRCUMFERENCE = 2 * Math.PI * ENTRY_RING_RADIUS;
+
+const ENTRY_STAGE_ORDER: readonly Exclude<WorldEntryStage, "idle" | "revealing" | "ready">[] = [
+  "loading_module",
+  "building_scene",
+  "compiling_shaders",
+  "loading_buildings",
+];
+
+function resolveEntryStageLabel(
+  stage: WorldEntryStage,
+  completedCount: number,
+  totalCount: number,
+  t: ReturnType<typeof getPortalT>,
+): string {
+  switch (stage) {
+    case "loading_module":
+      return t("stage.stepModule");
+    case "building_scene":
+      return totalCount > 0
+        ? `${t("stage.stepScene")} (${Math.min(completedCount, totalCount)}/${totalCount})`
+        : t("stage.stepScene");
+    case "compiling_shaders":
+      return t("stage.stepShaders");
+    case "loading_buildings":
+      return totalCount > 0
+        ? `${t("stage.stepBuildings")} (${Math.min(completedCount, totalCount)}/${totalCount})`
+        : t("stage.stepBuildings");
+    case "revealing":
+      return t("stage.stepOpening");
+    default:
+      return t("stage.loadingSub");
+  }
+}
+
+function WorldEntryVeilInner({
+  deps,
+  store,
+}: {
+  readonly deps: TheWorldBootstrapDeps;
+  readonly store: WorldStoreSnapshot;
+}) {
   const t = getPortalT(deps.commodore.language());
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const reducedMotion = deps.isReducedMotion();
+  const isResumeEdge = store.resumeDive;
+  const isRevealing = store.entryStage === "revealing";
+  const veilMode: WormholeCanvasMode = isResumeEdge
+    ? "resume-dive"
+    : isRevealing
+      ? "reveal"
+      : "loading";
+
+  const dynamicStateRef = useRef<WormholeCanvasDynamicState>({
+    mode: veilMode,
+    progress: store.entryProgress,
+  });
+  dynamicStateRef.current = {
+    mode: veilMode,
+    progress: store.entryProgress,
+  };
+
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    return startWormholeCanvas(canvas, { mode: "loading", reducedMotion });
-  }, [reducedMotion]);
+    return startWormholeCanvas(canvas, {
+      mode: isResumeEdge ? "resume-dive" : "loading",
+      reducedMotion,
+      getState: () => dynamicStateRef.current,
+    });
+  }, [isResumeEdge, reducedMotion]);
+
+  const progressRatio = Math.max(0, Math.min(1, store.entryProgress));
+  const progressPct = Math.round(progressRatio * 100);
+  const dashOffset = ENTRY_RING_CIRCUMFERENCE * (1 - progressRatio);
+  const activeStageIndex = ENTRY_STAGE_ORDER.indexOf(
+    store.entryStage as (typeof ENTRY_STAGE_ORDER)[number],
+  );
+  const stepLabel = resolveEntryStageLabel(
+    store.entryStage,
+    store.entryCompletedCount,
+    store.entryTotalCount,
+    t,
+  );
+
   return (
     <div
-      className="the-world-wormhole-splash"
+      className={`the-world-wormhole-splash${isRevealing ? " is-revealing" : ""}${isResumeEdge ? " is-resume-edge" : ""}`}
       data-motion-scope="independent"
-      role="status"
-      aria-live="polite"
+      data-entry-stage={store.entryStage}
+      data-entry-mode={veilMode}
+      data-entry-progress={progressPct}
+      role={isResumeEdge || isRevealing ? undefined : "status"}
+      aria-live={isResumeEdge || isRevealing ? undefined : "polite"}
+      aria-hidden={isResumeEdge || isRevealing ? "true" : undefined}
     >
       <canvas ref={canvasRef} className="the-world-wormhole-canvas" aria-hidden="true" />
-      <div className="the-world-wormhole-stage" aria-hidden="true">
-        <div className="the-world-wormhole-core">
-          <span className="the-world-wormhole-core-halo" />
-          <span className="the-world-wormhole-core-sigil">
-            <TheWorldGlyph size={28} />
-          </span>
-        </div>
-      </div>
-      <div className="the-world-wormhole-caption">
-        <h2 className="the-world-wormhole-title">{t("stage.loadingTitle")}</h2>
-        <p className="the-world-wormhole-sub">{t("stage.loadingSub")}</p>
-        <button
-          type="button"
-          className="the-world-wormhole-cancel"
-          onClick={() => exitTheWorld({ reducedMotion: true })}
-        >
-          <span>{t("stage.returnConsole")}</span>
-        </button>
-      </div>
+      {!isResumeEdge ? (
+        <>
+          <div className="the-world-wormhole-stage" aria-hidden="true">
+            <div className="the-world-wormhole-core">
+              <span className="the-world-wormhole-core-halo" />
+              <svg
+                className="the-world-wormhole-progress-ring"
+                viewBox="0 0 116 116"
+                width="116"
+                height="116"
+                aria-hidden="true"
+              >
+                <defs>
+                  <linearGradient id="the-world-entry-ring-grad" x1="0%" y1="0%" x2="100%" y2="100%">
+                    <stop offset="0%" stopColor="var(--mongle-cerulean)" />
+                    <stop offset="65%" stopColor="var(--mongle-teal)" />
+                    <stop offset="100%" stopColor="var(--mongle-amber)" />
+                  </linearGradient>
+                </defs>
+                <circle
+                  className="the-world-wormhole-progress-track"
+                  cx="58"
+                  cy="58"
+                  r={ENTRY_RING_RADIUS}
+                />
+                <circle
+                  className="the-world-wormhole-progress-arc"
+                  cx="58"
+                  cy="58"
+                  r={ENTRY_RING_RADIUS}
+                  stroke="url(#the-world-entry-ring-grad)"
+                  strokeDasharray={ENTRY_RING_CIRCUMFERENCE}
+                  strokeDashoffset={dashOffset}
+                />
+              </svg>
+              <span className="the-world-wormhole-core-sigil">
+                <TheWorldGlyph size={26} />
+              </span>
+              <span className="the-world-wormhole-core-pct">{progressPct}%</span>
+            </div>
+          </div>
+          <div className="the-world-wormhole-caption">
+            <h2 className="the-world-wormhole-title">{t("stage.loadingTitle")}</h2>
+            <p className="the-world-wormhole-sub" data-entry-step-label="">{stepLabel}</p>
+            <div className="the-world-wormhole-steps" aria-hidden="true">
+              {ENTRY_STAGE_ORDER.map((stepKey, idx) => {
+                const stateClass = isRevealing || (activeStageIndex >= 0 && idx < activeStageIndex)
+                  ? " is-done"
+                  : idx === activeStageIndex
+                    ? " is-active"
+                    : "";
+                return <span key={stepKey} className={`the-world-wormhole-step-dot${stateClass}`} />;
+              })}
+            </div>
+            <button
+              type="button"
+              className="the-world-wormhole-cancel"
+              onClick={() => exitTheWorld({ reducedMotion: true })}
+            >
+              <span>{t("stage.returnConsole")}</span>
+            </button>
+          </div>
+        </>
+      ) : null}
     </div>
   );
+}
+
+function WorldEntryVeil({ deps }: { readonly deps: TheWorldBootstrapDeps }) {
+  const store = useWorldStore();
+  const isEntryActive =
+    store.lifecycle === "diving"
+    && store.entryStage !== "ready"
+    && store.entryStage !== "idle";
+  if (!isEntryActive) return null;
+  return <WorldEntryVeilInner deps={deps} store={store} />;
 }
 
 function WorldErrorVeil({
@@ -179,8 +319,10 @@ function CommodoreVillageMenuItem({
 
 export function createTheWorldClient(deps: TheWorldBootstrapDeps): TheWorldClient {
   let stagePromise: Promise<{ default: ComponentType }> | null = null;
+  let stageLoaded = false;
   const loadStage = (): Promise<{ default: ComponentType }> => {
     if (!stagePromise) {
+      reportWorldEntryProgress({ stage: "loading_module", progress: 0.08 });
       stagePromise = Promise.all([
         import("./surfaces/world-stage.js"),
         deps.loadBridge().then(async (bridgeDeps) => {
@@ -198,12 +340,15 @@ export function createTheWorldClient(deps: TheWorldBootstrapDeps): TheWorldClien
         }),
       ]).then(
         ([stageMod, bridgeDeps]) => {
+          stageLoaded = true;
+          reportWorldEntryProgress({ stage: "building_scene", progress: 0.20 });
           const Stage = stageMod.default;
           const mergedDeps: TheWorldClientDeps = { ...deps, ...bridgeDeps };
           const BoundWorldStage: ComponentType = () => <Stage deps={mergedDeps} />;
           return { default: BoundWorldStage };
         },
         (err) => {
+          stageLoaded = false;
           stagePromise = null;
           LazyWorldStage = lazy(loadStage);
           throw err;
@@ -248,6 +393,17 @@ export function createTheWorldClient(deps: TheWorldBootstrapDeps): TheWorldClien
         unloadTheWorld();
       }
     }, [enabled, worldLoaded]);
+    useEffect(() => {
+      if (!enabled || !worldLoaded) return;
+      const snap = getWorldStoreSnapshot();
+      if (snap.lifecycle === "diving" && !snap.resumeDive) {
+        reportWorldEntryProgress(
+          stageLoaded
+            ? { stage: "building_scene", progress: 0.20 }
+            : { stage: "loading_module", progress: 0.08 },
+        );
+      }
+    }, [enabled, worldLoaded, retryKey]);
     if (!enabled || !worldLoaded) return null;
     const StageComponent = LazyWorldStage;
     return (
@@ -257,6 +413,7 @@ export function createTheWorldClient(deps: TheWorldBootstrapDeps): TheWorldClien
           <WorldErrorVeil
             deps={deps}
             onRetry={() => {
+              stageLoaded = false;
               stagePromise = null;
               LazyWorldStage = lazy(loadStage);
               setRetryKey((n) => n + 1);
@@ -264,9 +421,10 @@ export function createTheWorldClient(deps: TheWorldBootstrapDeps): TheWorldClien
           />
         )}
       >
-        <Suspense fallback={<WorldLoadingVeil deps={deps} />}>
+        <Suspense fallback={null}>
           <StageComponent />
         </Suspense>
+        <WorldEntryVeil deps={deps} />
       </FeatureErrorBoundary>
     );
   }
