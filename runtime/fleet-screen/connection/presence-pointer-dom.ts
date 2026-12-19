@@ -204,6 +204,12 @@ export function createOverlayRoot(
   return root;
 }
 
+export function updateCursorLabel(node: HTMLDivElement, label: string | null): void {
+  const span = node.querySelector("span");
+  const text = label?.trim().slice(0, PRESENCE_DEVICE_NAME_MAX_LENGTH) ?? "";
+  if (span && span.textContent !== text) span.textContent = text;
+}
+
 export function createCursorElement(
   doc: Document,
   root: Element,

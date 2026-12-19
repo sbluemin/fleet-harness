@@ -19,7 +19,10 @@ import {
   createFakeScreenSlots,
   createFakeServerConnection,
 } from "../core/client/src/runtime/fake-slots.js";
-import { createServerStore } from "../core/client/src/runtime/server-store.js";
+import { createServerStore, createServerStoreRegistry } from "../core/client/src/runtime/server-store.js";
+import { getServerStorePresence } from "../core/client/src/runtime/server-presence.js";
+import { ScreenRuntimeProvider } from "../core/client/src/runtime/screen-context.js";
+import { replaceCommodoreList } from "../features/commodore/client/commodore-list.js";
 import { composerT } from "../features/execution/client/composer-primitives/messages.js";
 import { ComposerQuoteTray } from "../features/execution/client/composer-primitives/quote-tray.js";
 import { ComposerAttachmentTray } from "../features/execution/client/composer-primitives/attachment-surface.js";
@@ -173,6 +176,7 @@ function setupHost() {
   return {
     fake,
     store,
+    storage: testStorage.storage,
     render,
     mountNode,
     popupHost,
@@ -582,6 +586,45 @@ describe("feature-a usePopupDismiss layer registration (LIFO Escape + dismissAll
     expect(host.mountNode.querySelector(".group-composer-pop.is-stop")).not.toBeNull();
     act(() => { host.getController().dismissAllLayers(); });
     expect(host.mountNode.querySelector(".group-composer-pop.is-stop")).toBeNull();
+  });
+
+  it("resolves peer activity only from the menu server when the previous console has the same conversation ID", () => {
+    const host = setupHost();
+    const remote = createFakeServerConnection({ id: "remote", kind: "remote", status: "open" });
+    const { slots } = createFakeScreenSlots({ connections: [remote] });
+    const servers = createServerStoreRegistry({ connections: slots.connections, screenStorage: host.storage });
+    cleanups.push(() => servers.disposeAll());
+    const store = servers.get(remote.id)!;
+    const peer = {
+      commodoreId: "shared", label: "", theaters: [], active: true,
+      run: { phase: "idle" as const, totals: { session: 0, costUsd: 0, actions: 0 } },
+    };
+    // The global active store still points to the previous console during a switch.
+    replaceCommodoreList([{ ...peer, alias: "Previous private alias" }], host.store);
+    replaceCommodoreList([{ ...peer, alias: "Remote alias" }], store);
+    getServerStorePresence(store).attach(remote.events());
+    remote.emitEvent("presence:devices", JSON.stringify({
+      v: 1, rev: 1, selfId: "d1", devices: [
+        { id: "d1", kind: "desktop", name: "Desktop 1", state: "online" },
+        { id: "d2", kind: "browser", name: "Browser 1", state: "online" },
+      ],
+    }));
+    const activity = (target: string, seq: number) => remote.emitEvent("presence:activity", JSON.stringify({
+      v: 1, deviceId: "d2", seq, target, surface: "flow", mode: "viewing",
+    }));
+    activity("conv:commander:shared", 1);
+    host.render(
+      <ScreenRuntimeProvider value={{ slots, servers, storage: host.storage }}>
+        <SidebarEmblemMenu />
+      </ScreenRuntimeProvider>,
+    );
+    act(() => host.mountNode.querySelector<HTMLButtonElement>(".sidebar-emblem")!.click());
+    const row = host.mountNode.querySelector('[data-presence-kind="browser"]')!;
+    expect(row.textContent).toContain("Remote alias");
+    expect(row.textContent).not.toContain("Previous private alias");
+    act(() => activity("conv:commander:unknown-id", 2));
+    expect(row.textContent).not.toContain("Remote alias");
+    expect(row.textContent).not.toContain("unknown-id");
   });
 
   it("SidebarEmblemMenu menu obeys LIFO Escape with stacked modal and closes on dismissAllLayers", () => {

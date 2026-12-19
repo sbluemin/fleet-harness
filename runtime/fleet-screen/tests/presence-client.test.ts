@@ -1,3 +1,8 @@
+// @vitest-environment jsdom
+import { createFakeDeviceStorage, createFakeServerConnection } from "../core/client/src/runtime/fake-slots.js";
+import { createScreenStorage } from "../core/client/src/runtime/screen-storage.js";
+import { getClientPresenceSurfaces, getServerStorePresence, getServerStorePresenceSurface } from "../core/client/src/runtime/server-presence.js";
+import { createServerStore } from "../core/client/src/runtime/server-store.js";
 import { describe, expect, it, vi } from "vitest";
 import { API_CONTRACT_MAJOR } from "@fleet-console/protocol/api/contract";
 import { PRESENCE_EVENTS, PRESENCE_TIMINGS } from "@fleet-console/protocol/foundation/presence/contract";
@@ -389,5 +394,127 @@ describe("createPresenceClient", () => {
     lateStream.close();
     firstStream.close();
     conn.dispose();
+  });
+});
+
+function connectStore(id: string) {
+  const store = createServerStore({
+    connection: createFakeServerConnection({ id }),
+    screenStorage: createScreenStorage({ backend: createFakeDeviceStorage() }),
+  });
+  const wire = createFakeEventStream();
+  getServerStorePresence(store).attach(wire.stream);
+  wire.emit(PRESENCE_EVENTS.devices, {
+    v: 1, rev: 1, selfId: "d1",
+    devices: [
+      { id: "d1", name: "Desktop 1", kind: "desktop", state: "online" },
+      { id: "w1", name: "Browser 1", kind: "browser", state: "online" },
+    ],
+  });
+  return { ...wire, store, layer: getServerStorePresenceSurface(store, document) };
+}
+
+describe("shared presence surface", () => {
+  it("shares a layer across panels, restores the last live target and releases the overlay", () => {
+    vi.useFakeTimers();
+    const { store, layer, emit, sent } = connectStore("home");
+    const root = document.body.appendChild(document.createElement("div"));
+    const detailRoot = root.appendChild(document.createElement("div"));
+    const section = detailRoot.appendChild(document.createElement("div"));
+    const target = "objective:b";
+    const view = { surface: "flow", target } as const;
+    const peer = { v: 1, deviceId: "w1", ...view };
+    const point = { anchor: "section:brief", point: { u: 0.5, v: 0.5 } };
+    vi.spyOn(section, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 100, 100));
+    Object.defineProperty(document, "elementFromPoint", { configurable: true, value: () => section });
+    try {
+      const chat = layer.registerTarget({ surface: "flow", target: "conv:commander:a", element: root });
+      const other = getServerStorePresenceSurface(store, document);
+      expect(other).toBe(layer);
+      expect(getClientPresenceSurfaces(getServerStorePresence(store)).get(document)).toBe(layer);
+      const detail = other.registerTarget({ ...view, element: detailRoot });
+      detail.registerAnchor({ element: section, anchor: point.anchor });
+      section.dispatchEvent(new Event("pointermove", { bubbles: true }));
+      section.click();
+      expect(sent).toHaveLength(0);
+      chat.activate();
+      expect(sent.at(-1)?.data.target).toBe("conv:commander:a");
+      vi.advanceTimersByTime(600);
+      detail.activate();
+      chat.setMode("editing");
+      emit(PRESENCE_EVENTS.activity, { ...peer, seq: 1, mode: "viewing" });
+      emit(PRESENCE_EVENTS.audience, { v: 1, ...view, enabled: true });
+      section.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1, clientX: 50, clientY: 50 }));
+      vi.advanceTimersByTime(1100);
+      expect(sent.map(f => [f.event, f.data.target])).toEqual([
+        [PRESENCE_EVENTS.activity, "conv:commander:a"],
+        [PRESENCE_EVENTS.activity, target],
+        [PRESENCE_EVENTS.click, target],
+      ]);
+      emit(PRESENCE_EVENTS.cursor, { ...peer, ...point, seq: 2, visible: true });
+      emit(PRESENCE_EVENTS.click, { ...peer, ...point, seq: 3 });
+      expect(layer.getStats()).toMatchObject({ activeCursors: 1, activeRipples: 1 });
+      emit(PRESENCE_EVENTS.cursor, { ...peer, seq: 4, visible: false });
+      expect(layer.getStats().activeCursors).toBe(1);
+      vi.advanceTimersByTime(500);
+      expect(layer.getStats()).toMatchObject({ activeCursors: 0, activeRipples: 0, hasScheduledFrame: false });
+      detail.dispose();
+      expect(sent.at(-1)?.data).toMatchObject({ target: "conv:commander:a", mode: "viewing" });
+      const reopened = layer.registerTarget({ ...view, element: detailRoot });
+      reopened.activate("editing");
+      detail.activate();
+      detail.dispose();
+      vi.advanceTimersByTime(1100);
+      expect(sent.at(-1)?.data).toMatchObject({ target, mode: "editing" });
+      reopened.dispose();
+      vi.advanceTimersByTime(1000);
+      chat.dispose();
+      expect(sent.at(-1)?.data).toMatchObject({ target: null, mode: "idle" });
+      expect(document.querySelector("[data-presence-overlay]")).toBeNull();
+      expect(layer.getStats()).toMatchObject({ registeredAnchors: 0, outgoingListeners: 0, hasScheduledFrame: false });
+    } finally {
+      store.dispose();
+      root.remove();
+      Reflect.deleteProperty(document, "elementFromPoint");
+      vi.restoreAllMocks();
+      vi.useRealTimers();
+    }
+  });
+
+  it("isolates servers and prevents a blurred or released document overwriting the new window", () => {
+    vi.useFakeTimers();
+    const first = connectStore("first");
+    const other = connectStore("other");
+    const frame = document.body.appendChild(document.createElement("iframe"));
+    const doc = frame.contentDocument!;
+    const detached = getServerStorePresenceSurface(first.store, doc);
+    const tab = { surface: "browser", target: "tab:t1:1", element: document.body } as const;
+    try {
+      expect(detached).not.toBe(first.layer);
+      expect(other.layer).not.toBe(first.layer);
+      const main = first.layer.registerTarget(tab);
+      const next = detached.registerTarget({ ...tab, element: doc.body });
+      main.activate();
+      main.setMode("dragging");
+      main.activate("editing"); // Third transition is pending behind the two-per-second limit.
+      window.dispatchEvent(new Event("blur"));
+      vi.advanceTimersByTime(6000);
+      expect(first.sent.map(f => f.data)).toMatchObject([{ mode: "viewing" }, { mode: "dragging" }, { mode: "idle" }]);
+      main.activate();
+      next.activate("editing");
+      main.dispose();
+      main.setMode("viewing");
+      window.dispatchEvent(new Event("blur"));
+      vi.advanceTimersByTime(1500);
+      expect(first.sent.at(-1)?.data).toMatchObject({ target: tab.target, mode: "editing" });
+      expect(other.sent).toHaveLength(0);
+      next.dispose();
+      expect(first.sent.at(-1)?.data).toMatchObject({ target: null, mode: "idle" });
+    } finally {
+      first.store.dispose();
+      other.store.dispose();
+      frame.remove();
+      vi.useRealTimers();
+    }
   });
 });

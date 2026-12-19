@@ -12,7 +12,7 @@ export {
   type RawSocket,
   type TicketedSocketDeps,
 } from "./ticketed-socket.js";
-export { createPresenceSurface } from "./presence-surface.js";
+export { createPresenceSurfaces } from "./presence-surface.js";
 export {
   createPresenceClient,
   type CreatePresenceClientOptions,

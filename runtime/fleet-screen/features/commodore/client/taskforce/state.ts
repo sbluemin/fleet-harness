@@ -204,7 +204,7 @@ export const subscribeTaskforces = (listener: () => void): (() => void) => {
   activeListeners.add(listener);
   return () => { activeListeners.delete(listener); };
 };
-export const readTaskforces = (): readonly TaskforceSummary[] => resolveBucket().bucket.summaries;
+export const readTaskforces = (targetServer?: ServerStore | null): readonly TaskforceSummary[] => resolveBucket(targetServer).bucket.summaries;
 export const wasTaskforceRemoved = (id: string): boolean => resolveBucket().bucket.removed.has(id);
 export const readTaskforce = (id: string): Snapshot => readBucketTaskforce(resolveBucket().bucket, id);
 export function readTaskforceCursor(id: string, targetServer?: ServerStore | null): TaskforceReadCursor | undefined {

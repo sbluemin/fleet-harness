@@ -341,26 +341,37 @@ export function createPresenceHub(deps: PresenceHubDeps): PresenceHub {
     }
   }
 
-  function clearDeviceActivityAndCursor(device: DeviceEntry, previous: ActivityState | null): void {
-    if (previous?.target) {
-      emitHiddenForTarget(device, previous.surface, previous.target);
-    }
+  function broadcastIdle(device: DeviceEntry): void {
     if (device.latestActivity !== null) {
       const idlePayload: PresenceActivityServerPayload = {
         v: PRESENCE_PROTOCOL_VERSION,
         deviceId: device.id,
         seq: device.outboundSeq.next(),
-        surface: previous?.surface ?? device.latestActivity.surface,
+        surface: device.latestActivity.surface,
         target: null,
         mode: "idle",
       };
       device.latestActivity = null;
       broadcastActivity(device, idlePayload);
     }
+  }
+
+  function clearDeviceActivityAndCursor(device: DeviceEntry, previous: ActivityState | null): void {
+    if (previous?.target) {
+      emitHiddenForTarget(device, previous.surface, previous.target);
+    }
+    // Revoke pointer authority immediately, but coalesce the activity line
+    // with a queued handoff. If the new window backs out, finish the release.
+    if (!device.pendingActivity || device.representativeSocketId !== null) broadcastIdle(device);
     // Remove queued cursor samples referencing this sender across all receivers.
     for (const sock of socketsById.values()) {
       sock.pendingCursorsByDevice.delete(device.id);
     }
+  }
+
+  function cancelHandoff(device: DeviceEntry): void {
+    clearPendingActivity(device);
+    if (device.representativeSocketId === null) broadcastIdle(device);
   }
 
   function broadcastActivity(sender: DeviceEntry, payload: PresenceActivityServerPayload): void {
@@ -455,7 +466,7 @@ export function createPresenceHub(deps: PresenceHubDeps): PresenceHub {
     const prevTarget = prevActivity?.authorizedTarget ?? null;
 
     if (device.pendingActivity && device.pendingActivity.socketId === socket.id) {
-      clearPendingActivity(device);
+      cancelHandoff(device);
     }
 
     if (device.sockets.size > 0) {
@@ -567,7 +578,7 @@ export function createPresenceHub(deps: PresenceHubDeps): PresenceHub {
     // For detailed-capable sockets, send current latest activity of other online devices (never replay cursor/click).
     if (detailed) {
       for (const other of devicesByKey.values()) {
-        if (other.id === device.id || other.state !== "online" || !other.latestActivity) continue;
+        if (other.id === device.id || other.state !== "online" || !other.latestActivity || other.representativeSocketId === null) continue;
         if (other.latestActivity.target !== null && !deps.canViewTarget(socket.context, other.latestActivity.target)) continue;
         safeSend(socket, PRESENCE_EVENTS.activity, other.latestActivity);
       }
@@ -626,6 +637,8 @@ export function createPresenceHub(deps: PresenceHubDeps): PresenceHub {
         // If the active representative moved to an unauthorized target, clear its old activity/cursor/authority.
         if (device.representativeSocketId === socket.id) {
           clearRepresentativeActivity(device, socket);
+        } else if (device.representativeSocketId === null) {
+          broadcastIdle(device);
         }
         return;
       }
@@ -674,7 +687,7 @@ export function createPresenceHub(deps: PresenceHubDeps): PresenceHub {
       if (!pending) return;
       const socket = device.sockets.get(pending.socketId);
       if (!socket || socket.closed || socket.generation !== pending.socketGeneration || !socket.context.isLive()) {
-        device.pendingActivity = null;
+        cancelHandoff(device);
         return;
       }
       if (!device.rateLimiter.tryConsume("activity", now())) {
@@ -699,9 +712,17 @@ export function createPresenceHub(deps: PresenceHubDeps): PresenceHub {
     const { data } = parsed;
     socket.inboundSeq.accept(data.seq);
 
-    // Late `idle` from a non-representative tab must never overwrite pending or active state.
-    if (data.mode === "idle" && device.representativeSocketId !== null && device.representativeSocketId !== socket.id) {
-      return;
+    if (data.mode === "idle") {
+      // A release belongs to its window. A pending handoff can be cancelled
+      // by its claimant, but never by the outgoing representative.
+      if (device.representativeSocketId !== socket.id) {
+        if (device.pendingActivity?.socketId === socket.id) cancelHandoff(device);
+        return;
+      }
+      if (device.pendingActivity && device.pendingActivity.socketId !== socket.id) {
+        clearRepresentativeActivity(device, socket);
+        return;
+      }
     }
 
     if (!device.rateLimiter.tryConsume("activity", now())) {

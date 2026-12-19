@@ -347,6 +347,31 @@ describe("presence-hub server boundaries", () => {
     expect(limited.ofEvent(PRESENCE_EVENTS.activity)).toHaveLength(1);
     clock.advance(1_050);
     expect(limited.ofEvent(PRESENCE_EVENTS.activity).at(-1)?.payload).toMatchObject({ target: "objective:shared", mode: "editing" });
+
+    // The panel releases after the separate window has claimed the same target.
+    // The claim is still queued behind the two updates in this time window.
+    tab1.send(PRESENCE_EVENTS.activity, { v: 1, seq: 4, surface: "flow", target: "objective:shared", mode: "viewing" });
+    tab2.send(PRESENCE_EVENTS.activity, { v: 1, seq: 2, surface: "flow", target: "objective:shared", mode: "editing" });
+    tab1.send(PRESENCE_EVENTS.activity, { v: 1, seq: 5, surface: "flow", target: null, mode: "idle" });
+    expect(limited.ofEvent(PRESENCE_EVENTS.activity).at(-1)?.payload).toMatchObject({ mode: "viewing" });
+    clock.advance(1_050);
+    expect(limited.ofEvent(PRESENCE_EVENTS.activity).at(-1)?.payload).toMatchObject({ target: "objective:shared", mode: "editing" });
+
+    // In reverse, a window that releases its own pending claim must not take over later.
+    tab2.send(PRESENCE_EVENTS.activity, { v: 1, seq: 3, surface: "flow", target: "objective:shared", mode: "viewing" });
+    tab1.send(PRESENCE_EVENTS.activity, { v: 1, seq: 6, surface: "flow", target: "objective:shared", mode: "editing" });
+    tab1.send(PRESENCE_EVENTS.activity, { v: 1, seq: 7, surface: "flow", target: null, mode: "idle" });
+    clock.advance(1_050);
+    expect(limited.ofEvent(PRESENCE_EVENTS.activity).at(-1)?.payload).toMatchObject({ target: "objective:shared", mode: "viewing" });
+
+    // If both release during a handoff, the old activity must not stick.
+    tab2.send(PRESENCE_EVENTS.activity, { v: 1, seq: 4, surface: "flow", target: "objective:shared", mode: "editing" });
+    tab2.send(PRESENCE_EVENTS.activity, { v: 1, seq: 5, surface: "flow", target: "objective:shared", mode: "viewing" });
+    tab1.send(PRESENCE_EVENTS.activity, { v: 1, seq: 8, surface: "flow", target: "objective:shared", mode: "editing" });
+    tab2.send(PRESENCE_EVENTS.activity, { v: 1, seq: 6, surface: "flow", target: null, mode: "idle" });
+    hub.disconnect(tab1.socketId);
+    clock.advance(1_050);
+    expect(limited.ofEvent(PRESENCE_EVENTS.activity).at(-1)?.payload).toMatchObject({ target: null, mode: "idle" });
     hub.dispose();
   });
 

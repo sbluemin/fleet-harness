@@ -1,14 +1,16 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { getOwnerDocument, usePopupDismiss } from "@fleet-console/ui/popup-layer";
 import { ChevronGlyph, useViewportFit } from "@fleet-console/ui/react";
 import { DESKTOP_BRAND_MARK_ATTRIBUTE } from "@fleet-console/protocol/desktop/brand";
-import type {
-  PresenceActivityMode,
-  PresenceDeviceKind,
-  PresenceSurface,
+import {
+  parsePresenceTarget,
+  type PresenceActivityMode,
+  type PresenceDeviceKind,
+  type PresenceSurface,
 } from "@fleet-console/protocol/foundation/presence/contract";
 import { useConsoleState } from "../../../../core/client/src/hooks/use-store.js";
 import { useT, type CoreMessageKey } from "../../../../core/client/src/i18n/index.js";
+import { findObjective, getServerConsoleState, subscribeServerConsoleState } from "../../../../core/client/src/integration/store.js";
 import type { ConsoleState } from "../../../../core/client/src/integration/types.js";
 import { ConsoleHelpMenu, useSideSubmenuGroup } from "../../../../core/client/src/chrome/components/command-band-system-cluster.js";
 import { ConsoleUpdateNotice } from "../../../../core/client/src/chrome/components/update-notice-bubble.js";
@@ -21,13 +23,15 @@ import {
   useOptionalServerStores,
   useOptionalSlotValue,
 } from "../../../../core/client/src/runtime/screen-context.js";
-import { getServerStorePresence } from "../../../../core/client/src/runtime/server-presence.js";
+import { getServerStorePresence, presenceDeviceName } from "../../../../core/client/src/runtime/server-presence.js";
 import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
-import type { PresenceListSnapshot } from "../../../../connection/index.js";
+import type { PresenceActivityView, PresenceListSnapshot } from "../../../../connection/index.js";
 import { useManagedServer } from "../../../../core/client/src/runtime/managed-server.js";
 import { openAddServerModal } from "../../../../core/client/src/runtime/server-navigation.js";
 import type { ConnectionStatus } from "../../../../slots/index.js";
-import { useCommodoreListFailed } from "../../../commodore/client/commodore-list.js";
+import { commodoreSectionLabel, readCommodoreList, subscribeCommodoreList, useCommodoreListFailed } from "../../../commodore/client/commodore-list.js";
+import { readTaskforces, subscribeTaskforces } from "../../../commodore/client/taskforce/state.js";
+import { findAnyObjective, subscribeObjectiveOrFinished } from "../../../objectives/client/objectives-state.js";
 import { ConsoleGlyph, ConsoleManageIcon } from "../sidebar/sidebar-menu-icons.js";
 import { ConsoleManagementPopover } from "../sidebar/unified-sidebar-sections.js";
 import "./conversation-dock.css";
@@ -90,6 +94,43 @@ function presenceModeLabelKey(mode: PresenceActivityMode): CoreMessageKey {
   return "chrome.presence.mode.viewing";
 }
 
+/** Resolve only names already available on the server that supplied this row. */
+function PresenceActivityDetail({ activity, store }: { activity: PresenceActivityView; store: ServerStore }) {
+  const t = useT();
+  const ref = useMemo(() => activity.target ? parsePresenceTarget(activity.target) : null, [activity.target]);
+  const subscribe = useCallback((notify: () => void) => {
+    if (ref?.kind === "objective") {
+      const offBoard = subscribeObjectiveOrFinished(notify);
+      const offRecords = subscribeServerConsoleState(store, notify);
+      return () => { offBoard(); offRecords(); };
+    }
+    if (ref?.kind === "conversation") {
+      return ref.scope === "group" ? subscribeTaskforces(notify) : subscribeCommodoreList(notify);
+    }
+    return () => {};
+  }, [ref, store]);
+  const name = useSyncExternalStore(subscribe, () => {
+    if (ref?.kind === "objective") {
+      return findAnyObjective(ref.objectiveId, store)?.title.trim()
+        || findObjective(ref.objectiveId, getServerConsoleState(store))?.title.trim();
+    }
+    if (ref?.kind !== "conversation") return;
+    if (ref.scope === "group") {
+      return readTaskforces(store).find(row => row.id === ref.conversationId)?.name.trim();
+    }
+    const peer = readCommodoreList(store).find(row => row.commodoreId === ref.conversationId);
+    return peer && commodoreSectionLabel(peer, "").trim();
+  }, () => undefined);
+  const target = ref && (name || t(`chrome.presence.target.${ref.kind}`));
+  return (
+    <span className="sidebar-emblem-presence-detail">
+      <span>{t(presenceSurfaceLabelKey(activity.surface))}</span>
+      {target && <><span>{" · "}</span><bdi className="sidebar-emblem-presence-target">{target}</bdi></>}
+      <span>{` · ${t(presenceModeLabelKey(activity.mode))}`}</span>
+    </span>
+  );
+}
+
 function PresenceDeviceGlyph({ kind }: { readonly kind: PresenceDeviceKind }) {
   if (kind === "ios" || kind === "android") {
     return (
@@ -128,7 +169,7 @@ function SidebarEmblemPresenceSection({ store }: { readonly store: ServerStore |
     () => EMPTY_PRESENCE_SNAPSHOT,
   );
 
-  if (!snapshot.supported || snapshot.devices.length === 0) {
+  if (!store || !snapshot.supported || snapshot.devices.length === 0) {
     return null;
   }
 
@@ -136,13 +177,8 @@ function SidebarEmblemPresenceSection({ store }: { readonly store: ServerStore |
     <div className="sidebar-emblem-presence" role="none">
       <ul className="sidebar-emblem-presence-list" aria-label={t("chrome.presence.devicesLabel")}>
         {snapshot.devices.map((device) => {
-          const name = device.name.replace(/^(Browser|Desktop) (?=\d+$)/, () =>
-            t(`chrome.presence.kind.${device.kind}`) + " ");
+          const name = presenceDeviceName(device, t(`chrome.presence.kind.${device.kind}`));
           const stateLabel = t(device.state === "online" ? "chrome.presence.state.online" : "chrome.presence.state.away");
-          const activityText = device.activity
-            ? `${t(presenceSurfaceLabelKey(device.activity.surface))} · ${t(presenceModeLabelKey(device.activity.mode))}`
-            : null;
-          const secondary = activityText ?? stateLabel;
           return (
             <li
               key={device.id}
@@ -161,7 +197,15 @@ function SidebarEmblemPresenceSection({ store }: { readonly store: ServerStore |
                     <span className="sidebar-emblem-presence-self">{t("chrome.presence.thisDevice")}</span>
                   ) : null}
                 </span>
-                <span key={secondary} className="sidebar-emblem-presence-detail">{secondary}</span>
+                {device.activity ? (
+                  <PresenceActivityDetail
+                    key={`${device.activity.surface}:${device.activity.target}:${device.activity.mode}`}
+                    activity={device.activity}
+                    store={store}
+                  />
+                ) : (
+                  <span key={stateLabel} className="sidebar-emblem-presence-detail">{stateLabel}</span>
+                )}
               </span>
               <span
                 className="sidebar-emblem-presence-dot"
