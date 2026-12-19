@@ -499,6 +499,8 @@ export const PRELOAD_BRIDGE_METHODS = Object.freeze({
     "setPasswordRevealRect",
     "openRemoteFrames",
     "remoteStreamControl",
+    "setPresenceActive",
+    "sendPresence",
   ] as const satisfies readonly (keyof ChromeBridgeClient)[]),
   updates: Object.freeze([
     "check",
@@ -922,6 +924,14 @@ export function createMemoryChromeBridgeClient(
       return null;
     },
     remoteStreamControl: noop("chrome.remoteStreamControl"),
+    async setPresenceActive(args) {
+      onCall?.("chrome.setPresenceActive", args);
+      return { ok: true as const };
+    },
+    async sendPresence(args) {
+      onCall?.("chrome.sendPresence", args);
+      return { ok: false };
+    },
   };
 }
 

@@ -11,12 +11,18 @@
  * - Popup layer state/slots for detached window menus/dialogs/guard/toasts
  */
 
+import { createPresenceClient } from "@fleet-console/screen/connection";
+import { getClientPresenceSurfaces } from "@fleet-console/screen/presence";
+import type { PresenceClientFrame, ServerEventStream } from "@fleet-console/screen/slots";
+
 import {
   CHROME_BRIDGE_ACTIONS,
   DETACHED_WINDOW_CHROME_ACTIONS,
   type ChromeBridgeActionKey,
   type ChromeBridgeClient,
   type ChromeLang,
+  type ChromePresenceEventPayload,
+  type ChromePresenceSendInput,
   type ChromeSnapshot,
   type ChromeSurfaceRef,
 } from "../bridge/chrome.js";
@@ -35,6 +41,7 @@ import {
 import {
   mountBrowserChrome as defaultMountBrowserChrome,
   type BrowserChromeHandle,
+  type BrowserPresenceSurfaceLayer,
   type MountBrowserChromeDeps,
   type RemoteFrameSource,
 } from "./chrome/index.js";
@@ -115,6 +122,7 @@ export interface DetachedBrowserWindowBridgeClient {
   };
   readonly on: {
     chromeSnapshot(listener: (snapshot: ChromeSnapshot) => void): BridgeUnsubscribe;
+    chromePresenceEvent(listener: (payload: ChromePresenceEventPayload) => void): BridgeUnsubscribe;
     themeChanged(listener: (payload: { readonly theme: "dark" | "light" }) => void): BridgeUnsubscribe;
     titleBarCutoutsChanged(listener: (payload: BridgeTitleBarCutouts) => void): BridgeUnsubscribe;
     localeChanged(listener: (payload: { readonly locale: string }) => void): BridgeUnsubscribe;
@@ -226,6 +234,7 @@ export interface MountDetachedBrowserWindowOptions {
   readonly popupBackend?: PopupLayerBackend;
   readonly childWindowPopupOptions?: ChildWindowPopupBackendOptions;
   readonly remoteFrames?: RemoteFrameSource | null;
+  readonly presenceLayer?: BrowserPresenceSurfaceLayer | null;
   readonly requestAnimationFrame?: typeof globalThis.requestAnimationFrame;
   readonly cancelAnimationFrame?: typeof globalThis.cancelAnimationFrame;
 }
@@ -244,6 +253,90 @@ function applyRootFontScale(doc: Document, scale: number): void {
   } else {
     root.style.fontSize = `${Math.round(scale * 1000) / 10}%`;
   }
+}
+
+function createDetachedBrowserPresenceStream(
+  surface: ChromeSurfaceRef,
+  bridge: DetachedBrowserWindowBridgeClient,
+  actions: ChromeBridgeClient,
+): {
+  readonly stream: ServerEventStream;
+  setActive(active: boolean): void;
+  close(): void;
+} {
+  const state = createSlotValue<"connecting" | "open" | "closed">("closed");
+  const listenersByEvent = new Map<string, Set<(data: string) => void>>();
+  let active = false;
+  let closed = false;
+
+  const unsubscribeEvent = bridge.on.chromePresenceEvent((payload) => {
+    if (closed || !sameSurface(payload.surface, surface)) return;
+    if (payload.kind === "state") {
+      state.set(payload.state);
+      return;
+    }
+    const bucket = listenersByEvent.get(payload.event);
+    if (!bucket || bucket.size === 0) return;
+    for (const listener of [...bucket]) {
+      try {
+        listener(payload.data);
+      } catch {
+        // Isolate subscriber errors.
+      }
+    }
+  });
+
+  const setActive = (next: boolean): void => {
+    if (closed || active === next) return;
+    active = next;
+    state.set(active ? "connecting" : "closed");
+    void actions.setPresenceActive({ surface, active }).catch(() => {
+      if (!closed && active) state.set("closed");
+    });
+  };
+
+  const close = (): void => {
+    if (closed) return;
+    const wasActive = active;
+    closed = true;
+    active = false;
+    state.set("closed");
+    unsubscribeEvent();
+    listenersByEvent.clear();
+    if (wasActive) {
+      void actions.setPresenceActive({ surface, active: false }).catch(() => undefined);
+    }
+  };
+
+  const stream: ServerEventStream = {
+    state,
+    on(event: string, listener: (data: string) => void): () => void {
+      if (closed) return () => undefined;
+      let bucket = listenersByEvent.get(event);
+      if (!bucket) {
+        bucket = new Set();
+        listenersByEvent.set(event, bucket);
+      }
+      bucket.add(listener);
+      return () => {
+        bucket?.delete(listener);
+      };
+    },
+    sendPresence(frame: PresenceClientFrame): boolean {
+      if (closed || !active || state.get() !== "open") return false;
+      void actions
+        .sendPresence({
+          surface,
+          event: frame.event,
+          data: frame.data,
+        } as ChromePresenceSendInput)
+        .catch(() => undefined);
+      return true;
+    },
+    close,
+  };
+
+  return { stream, setActive, close };
 }
 
 /**
@@ -425,6 +518,29 @@ export function mountDetachedBrowserWindow(
     : null;
   const remoteFrames = options.remoteFrames !== undefined ? options.remoteFrames : ownedRemoteFrames;
 
+  const ownedPresence =
+    options.presenceLayer === undefined
+      ? (() => {
+          const presenceStream = createDetachedBrowserPresenceStream(surface, bridge, actions);
+          const client = createPresenceClient({ ownsStream: false });
+          const detach = client.attach(presenceStream.stream);
+          const surfaces = getClientPresenceSurfaces(client);
+          const layer = surfaces.get(doc);
+          return { presenceStream, client, detach, surfaces, layer };
+        })()
+      : null;
+
+  const syncOwnedPresence = (snapshot: ChromeSnapshot | null): void => {
+    if (!ownedPresence) return;
+    ownedPresence.presenceStream.setActive(snapshot?.viewOnly?.status === "connected");
+  };
+  syncOwnedPresence(snapshotSlot.get());
+  const unsubOwnedPresence = ownedPresence
+    ? snapshotSlot.subscribe(() => syncOwnedPresence(snapshotSlot.get()))
+    : null;
+
+  const presenceLayer = options.presenceLayer !== undefined ? options.presenceLayer : (ownedPresence?.layer ?? null);
+
   const chromeHandle = mountChrome(host, {
     getSnapshot: () => snapshotSlot.get(),
     subscribe: (listener) => snapshotSlot.subscribe(listener),
@@ -433,6 +549,7 @@ export function mountDetachedBrowserWindow(
     chromePool: popupsHandle.chromePool,
     onPageAreaElement,
     remoteFrames,
+    presenceLayer,
   });
 
   return {
@@ -452,7 +569,14 @@ export function mountDetachedBrowserWindow(
       unsubLocale();
       unsubFontScale();
       unsubOwnedRemoteFrames?.();
+      unsubOwnedPresence?.();
       chromeHandle.unmount();
+      if (ownedPresence) {
+        ownedPresence.surfaces.dispose();
+        ownedPresence.detach();
+        ownedPresence.client.dispose();
+        ownedPresence.presenceStream.close();
+      }
       ownedRemoteFrames?.dispose();
       popupsHandle.dispose();
     },
@@ -472,6 +596,7 @@ export interface MemoryDetachedBrowserWindowController {
   readonly bridge: DetachedBrowserWindowBridgeClient;
   readonly calls: readonly MemoryDetachedBrowserWindowCall[];
   emitChromeSnapshot(snapshot: ChromeSnapshot): void;
+  emitPresenceEvent(payload: ChromePresenceEventPayload): void;
   emitTheme(theme: "dark" | "light"): void;
   emitCutouts(cutouts: BridgeTitleBarCutouts): void;
   emitLocale(locale: string): void;
@@ -538,6 +663,7 @@ export function createMemoryDetachedBrowserWindowBridge(
   }
 
   const chromeSnapshot = createEmitter<ChromeSnapshot>();
+  const chromePresenceEvent = createEmitter<ChromePresenceEventPayload>();
   const themeChanged = createEmitter<{ readonly theme: "dark" | "light" }>();
   const titleBarCutoutsChanged = createEmitter<BridgeTitleBarCutouts>();
   const localeChanged = createEmitter<{ readonly locale: string }>();
@@ -582,6 +708,7 @@ export function createMemoryDetachedBrowserWindowBridge(
     },
     on: {
       chromeSnapshot: chromeSnapshot.subscribe,
+      chromePresenceEvent: chromePresenceEvent.subscribe,
       themeChanged: themeChanged.subscribe,
       titleBarCutoutsChanged: titleBarCutoutsChanged.subscribe,
       localeChanged: localeChanged.subscribe,
@@ -594,6 +721,9 @@ export function createMemoryDetachedBrowserWindowBridge(
     calls,
     emitChromeSnapshot(snapshot) {
       chromeSnapshot.emit(snapshot);
+    },
+    emitPresenceEvent(payload) {
+      chromePresenceEvent.emit(payload);
     },
     emitTheme(theme) {
       themeChanged.emit({ theme });
@@ -625,6 +755,7 @@ export const DETACHED_PRELOAD_METHODS = Object.freeze({
 
 export const DETACHED_PRELOAD_ON_TOPICS: readonly (keyof DetachedBrowserWindowBridgeClient["on"])[] = Object.freeze([
   "chromeSnapshot",
+  "chromePresenceEvent",
   "themeChanged",
   "titleBarCutoutsChanged",
   "localeChanged",

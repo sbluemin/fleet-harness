@@ -785,8 +785,9 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
           try { return Boolean(commodore?.taskforce.read(parsed.conversationId)); }
           catch { return false; }
         case "browser-tab":
-          // Fail closed until product-specific server registries expose verifiable viewer/epoch state.
-          return false;
+          if (context.audience === "remote" && context.access !== "full") return false;
+          if (context.kind === "ios" || context.kind === "android") return false;
+          return browserService.canViewPresenceTab(parsed.tabId, parsed.pageEpoch);
         case "world-room":
           return isTheWorldPresenceViewable(context) && parsed.roomId === WORLD_PRESENCE_ROOM_ID;
         case "world-mailbox":
@@ -800,6 +801,12 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       if (parsedTarget.kind === "board" && parsedAnchor.kind === "card") {
         const owner = presenceObjectiveOwner(parsedAnchor.cardId);
         return owner !== null && (parsedTarget.boardId === "unified" || owner === parsedTarget.boardId);
+      }
+      if (parsedTarget.kind === "browser-tab") {
+        if (parsedAnchor.kind !== "viewport") return false;
+        if (context.audience === "remote" && context.access !== "full") return false;
+        if (context.kind === "ios" || context.kind === "android") return false;
+        return browserService.canViewPresenceTab(parsedTarget.tabId, parsedTarget.pageEpoch);
       }
       if (parsedTarget.kind === "world-room") {
         return (
@@ -1184,6 +1191,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     availability: browserAvailability,
     log: (message) => process.stdout.write(`[fleet-browser] ${message}\n`),
     desktop: desktopEngine,
+    onPresenceTargetInvalidated: (target) => presenceHub.invalidateTarget(target),
     defaultProfile: {
       // 미기동 Browser의 실패 정리도 상태를 읽는다. lock 패자의 정리가 설정 승계를 쓰면 안 된다.
       read: () => consoleSettingsStore.readSnapshot().browser?.defaultProfile ?? null,

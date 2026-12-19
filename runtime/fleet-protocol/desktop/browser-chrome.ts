@@ -74,6 +74,30 @@ export interface DesktopBrowserTabViewport {
   readonly setBy: "user" | "agent" | null;
 }
 
+export const DESKTOP_BROWSER_PRESENCE_MASK_MAX_REGIONS = 64;
+export type DesktopBrowserPresenceMaskState = "ready" | "blocked" | "unknown";
+
+/**
+ * 뷰포트 CSS 크기 기준 [0, 1] 정규화 사각형 — 스트리밍된 웹 페이지 안의 민감·입력 영역이나
+ * 교차 출처 iframe 처럼 협업 포인터를 가려야 하는 구역을 좌표만으로 전달한다(선택자·라벨·URL·값 미포함).
+ */
+export interface DesktopBrowserPresenceRegion {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+/**
+ * 탭의 특정 `pageEpoch` 에 묶인 협업 포인터 차단 마스크.
+ * 클라이언트는 마스크가 없거나, `state !== "ready"` 이거나, `pageEpoch` 가 탭 세대와 다르면 fail-closed 로 위치를 차단한다.
+ */
+export interface DesktopBrowserPresenceMask {
+  readonly pageEpoch: number;
+  readonly state: DesktopBrowserPresenceMaskState;
+  readonly regions: readonly DesktopBrowserPresenceRegion[];
+}
+
 export interface DesktopBrowserChromeTab {
   readonly id: string;
   readonly spaceId: string;
@@ -93,6 +117,10 @@ export interface DesktopBrowserChromeTab {
   readonly activeParticipantId?: string;
   /** V1: 탭 생성 시 부여되어 닫힐 때까지 바뀌지 않는 고정 번호(중복 제목 구분표용). */
   readonly displayNumber?: number;
+  /** 원격 협업 `tab:<tabId>:<pageEpoch>` 대상을 맞추는 메인 프레임 문서 세대 번호. */
+  readonly pageEpoch?: number;
+  /** JPEG/스트림 속 민감영역·불명 상태를 가리는 정규화 포인터 차단 마스크. */
+  readonly presenceMask?: DesktopBrowserPresenceMask;
 }
 
 export type DesktopBrowserViewportPreset = "responsive" | "mobile" | "tablet";
@@ -297,6 +325,27 @@ function isDesktopBrowserSpaceAvatar(value: unknown, spaceId: string): value is 
   return value.tone === null || isIdentityTone(value.tone);
 }
 
+function isDesktopBrowserPresenceRegion(value: unknown): value is DesktopBrowserPresenceRegion {
+  if (!isRecord(value)) return false;
+  if (!isFiniteNumber(value.x) || !isFiniteNumber(value.y) || !isFiniteNumber(value.width) || !isFiniteNumber(value.height)) {
+    return false;
+  }
+  return value.x >= 0 && value.x <= 1
+    && value.y >= 0 && value.y <= 1
+    && value.width > 0 && value.width <= 1
+    && value.height > 0 && value.height <= 1
+    && value.x + value.width <= 1 + 1e-6
+    && value.y + value.height <= 1 + 1e-6;
+}
+
+export function isDesktopBrowserPresenceMask(value: unknown): value is DesktopBrowserPresenceMask {
+  if (!isRecord(value)) return false;
+  if (!Number.isSafeInteger(value.pageEpoch) || Number(value.pageEpoch) < 0) return false;
+  if (value.state !== "ready" && value.state !== "blocked" && value.state !== "unknown") return false;
+  if (!Array.isArray(value.regions) || value.regions.length > DESKTOP_BROWSER_PRESENCE_MASK_MAX_REGIONS) return false;
+  return value.regions.every(isDesktopBrowserPresenceRegion);
+}
+
 export function isDesktopBrowserChrome(value: unknown): value is DesktopBrowserChrome {
   if (!isRecord(value) || !isSafeId(value.browserId) || !Array.isArray(value.spaces) || !Array.isArray(value.tabs) || value.tabs.length > 64 || value.spaces.length > 64) return false;
   const viewport = value.viewport;
@@ -315,7 +364,9 @@ export function isDesktopBrowserChrome(value: unknown): value is DesktopBrowserC
       && (tab.viewport === undefined || isDesktopBrowserTabViewport(tab.viewport))
       && (tab.activeActor === undefined || isShortText(tab.activeActor, 256))
       && (tab.activeParticipantId === undefined || isSafeId(tab.activeParticipantId))
-      && (tab.displayNumber === undefined || (Number.isSafeInteger(tab.displayNumber) && Number(tab.displayNumber) >= 1)))
+      && (tab.displayNumber === undefined || (Number.isSafeInteger(tab.displayNumber) && Number(tab.displayNumber) >= 1))
+      && (tab.pageEpoch === undefined || (Number.isSafeInteger(tab.pageEpoch) && Number(tab.pageEpoch) >= 0))
+      && (tab.presenceMask === undefined || isDesktopBrowserPresenceMask(tab.presenceMask)))
     && (value.activeTabId === null || isSafeId(value.activeTabId))
     && isRecord(viewport) && ["responsive", "mobile", "tablet"].includes(String(viewport.preset)) && isFiniteNumber(viewport.width) && isFiniteNumber(viewport.height)
     && (viewport.setBy === null || viewport.setBy === "user" || viewport.setBy === "agent")

@@ -164,6 +164,8 @@ export function createAppSchemeRemoteFrameSource(
 
   let lastEmittedCssWidth = 0;
   let lastEmittedCssHeight = 0;
+  let lastEmittedFrameWidth = 0;
+  let lastEmittedFrameHeight = 0;
 
   const unsubscribeSession = session.subscribe((snapshot) => {
     if (disposed) return;
@@ -177,6 +179,8 @@ export function createAppSchemeRemoteFrameSource(
 
     if (matchesCurrent) {
       const frame = snapshot.lastFrame!;
+      const frameWidth = frame.width;
+      const frameHeight = frame.height;
       const cssWidth = frame.cssWidth ?? frame.width;
       const cssHeight = frame.cssHeight ?? frame.height;
       if (
@@ -184,11 +188,15 @@ export function createAppSchemeRemoteFrameSource(
         && currentPacket.tabId === tabId
         && cssWidth === lastEmittedCssWidth
         && cssHeight === lastEmittedCssHeight
+        && frameWidth === lastEmittedFrameWidth
+        && frameHeight === lastEmittedFrameHeight
       ) {
         return;
       }
       lastEmittedCssWidth = cssWidth;
       lastEmittedCssHeight = cssHeight;
+      lastEmittedFrameWidth = frameWidth;
+      lastEmittedFrameHeight = frameHeight;
       emit({
         tabId,
         src: null,
@@ -197,6 +205,8 @@ export function createAppSchemeRemoteFrameSource(
     } else if (currentPacket !== null) {
       lastEmittedCssWidth = 0;
       lastEmittedCssHeight = 0;
+      lastEmittedFrameWidth = 0;
+      lastEmittedFrameHeight = 0;
       emit(null);
     }
   });

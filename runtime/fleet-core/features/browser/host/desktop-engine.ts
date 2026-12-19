@@ -285,6 +285,8 @@ export class DesktopEngine implements CdpClient {
   viewOwner(viewId: string): string | null { return this.views.get(viewId)?.objectiveId ?? null; }
   /** 그 뷰에 떠서 답을 기다리는 대화상자. */
   viewDialog(viewId: string): BrowserPageDialog | null { return this.views.get(viewId)?.dialog ?? null; }
+  /** 그 뷰를 원격·로컬 뷰어가 현재 시청 중인지 확인한다. */
+  isWatched(viewId: string): boolean { return this.watched.has(viewId); }
   viewObjective(viewId: string): string | null { return this.viewOwner(viewId); }
 
   /** 셸이 되돌려 보낸 것들. 호스트가 아닌 셸의 것은 자기소개만 받고 나머지는 무시한다 — 그 창에는 뷰가 없다. */

@@ -2,8 +2,10 @@ import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { getDomain } from "tldts";
-import { isLoginHandoffAttention, type DesktopBrowserHandoffOutcome, type DesktopBrowserSpaceOperator } from "@fleet-console/protocol/desktop/browser-chrome";
+import { isLoginHandoffAttention, type DesktopBrowserHandoffOutcome, type DesktopBrowserPresenceMask, type DesktopBrowserSpaceOperator } from "@fleet-console/protocol/desktop/browser-chrome";
+import { formatPresenceTarget } from "@fleet-console/protocol/foundation/presence/contract";
 import { capturePixels } from "./capture-geometry.js";
+import { isBlockedPresenceUrl, probeBrowserPresenceMask, samePresenceMask } from "./presence-mask.js";
 import { CANDIDATE_REGION_HELPER, finalizeAmbiguousCandidates, findInBrowser, hasIdenticalCandidates, type BrowserAmbiguousCandidate, type BrowserElementState, type BrowserTarget } from "./semantic.js";
 import { CdpError, type CdpClient, type CdpEvent } from "./cdp.js";
 import { prepareHandoffTarget, type HandoffTarget, type TargetChange } from "./handoff-target.js";
@@ -41,6 +43,9 @@ const VIEWPORT_REAPPLY_MS = 100;
 const REMOTE_FIT_TTL_MS = 15_000;
 /** 문서에 `<select>` 가 있는지 기억하는 시간. 네비게이션은 곧바로 버린다 — 그 사이에 동적으로 추가된 select 는 놓칠 수 있다. */
 const SELECT_PROBE_TTL_MS = 30_000;
+/** 문서 내 민감영역 마스크 프로브 디바운스 — 잦은 이벤트·입력을 한 번으로 모으고 유휴 탭에는 실행하지 않는다. */
+const PRESENCE_MASK_DEBOUNCE_MS = 120;
+const PRESENCE_MASK_WHEEL_DEBOUNCE_MS = 150;
 const CONSOLE_RING = 500;
 const NETWORK_RING = 400;
 const BODY_LIMIT = 64 * 1024;
@@ -140,7 +145,7 @@ export interface BrowserAvailability {
 
 export type ViewportPreset = "responsive" | "mobile" | "tablet";
 export interface BrowserViewport { readonly width: number; readonly height: number; /** 뷰가 놓인 화면의 배율 — 스크린샷 픽셀을 CSS px 로 되돌릴 때 쓴다. */ readonly scale: number; readonly preset: ViewportPreset; readonly setBy: "user" | "agent" | null; readonly colorScheme: "light" | "dark" | null }
-export interface BrowserTabState { readonly id: string; readonly displayNumber: number; readonly url: string; readonly title: string; readonly favicon: string | null; readonly loading: boolean; readonly canGoBack: boolean; readonly canGoForward: boolean; readonly spaceId: string; readonly dialog?: BrowserPageDialog; readonly viewport?: DesktopBrowserTabViewport; readonly activeActor?: string; readonly activeParticipantId?: string }
+export interface BrowserTabState { readonly id: string; readonly displayNumber: number; readonly url: string; readonly title: string; readonly favicon: string | null; readonly loading: boolean; readonly canGoBack: boolean; readonly canGoForward: boolean; readonly spaceId: string; readonly dialog?: BrowserPageDialog; readonly viewport?: DesktopBrowserTabViewport; readonly activeActor?: string; readonly activeParticipantId?: string; readonly pageEpoch?: number; readonly presenceMask?: DesktopBrowserPresenceMask }
 
 /** Console 전역 브라우저 id의 호스트 호환 이름. Objective·세션 id 로는 계속 예약한다. */
 export const GLOBAL_BROWSER_OWNER_ID = BROWSER_GLOBAL_ID;
@@ -596,6 +601,16 @@ interface Tab {
   activeActor?: string;
   /** C3: 이 탭을 현재 조작 중인 에이전트 참가자 id(개별 중지 대상 식별용). */
   activeParticipantId?: string;
+  /** 마지막으로 완료된 문서 내 민감영역 프로브 결과. 현재 세대와 다르거나 무효화되면 null (unknown). */
+  presenceMaskProbe: DesktopBrowserPresenceMask | null;
+  /** 디바운스된 민감영역 프로브 타이머. */
+  presenceMaskTimer?: ReturnType<typeof setTimeout>;
+  /** 진행 중 프로브 취소·순서 판별용 시퀀스. */
+  presenceMaskProbeSeq: number;
+  /** 마지막으로 방출한 유효 presenceMask 스냅샷(중복 emitState 방지). */
+  lastEmittedPresenceMask?: DesktopBrowserPresenceMask;
+  /** 마지막으로 관찰한 네이티브 뷰 크기(동일 크기 반복 relay 시 프로브 취소 방지). */
+  lastPresenceViewSize?: { width: number; height: number; scale: number };
 }
 
 interface SpaceActiveActionEntry extends DesktopBrowserActiveAction {
@@ -802,6 +817,8 @@ export interface BrowserServiceDeps {
   readonly commodores?: () => readonly string[];
   /** F1: 호출자에게 허용된 파일 업로드 루트 디렉터리 목록(대상 Theater 및 Objective shared/). 없으면 업로드 거절(fail-closed). */
   readonly allowedUploadRoots?: (caller: BrowserCaller) => readonly string[];
+  /** 원격 협업 대상(`tab:<tabId>:<pageEpoch>`)이 항해·닫힘·엔진 종료로 더 이상 유효하지 않을 때 호출된다. */
+  readonly onPresenceTargetInvalidated?: (target: string) => void;
 }
 
 export interface BrowserServiceStatus {
@@ -1414,6 +1431,8 @@ export class BrowserService {
       op.resetGeneration += 1;
       for (const tab of op.tabs.values()) {
         this.cancelViewportReapply(tab);
+        this.cancelPresenceMaskProbe(tab);
+        this.invalidatePresenceTab(tab.id, tab.documentGeneration);
         if (tab.faviconCheck !== undefined) { clearTimeout(tab.faviconCheck); tab.faviconCheck = undefined; }
       }
       op.tabs.clear();
@@ -1458,7 +1477,11 @@ export class BrowserService {
     this.unsubscribeSurface();
     for (const op of this.objectiveRecords.values()) {
       for (const call of op.agentCalls) call.abort();
-      for (const tab of op.tabs.values()) this.cancelViewportReapply(tab);
+      for (const tab of op.tabs.values()) {
+        this.cancelViewportReapply(tab);
+        this.cancelPresenceMaskProbe(tab);
+        this.invalidatePresenceTab(tab.id, tab.documentGeneration);
+      }
       for (const space of op.spaces.values()) if (space.remoteFit) clearTimeout(space.remoteFit.timer);
     }
     this.stateListeners.clear();
@@ -1566,6 +1589,8 @@ export class BrowserService {
 
   /** 탭을 순서와 저장소에서 뺀다. 그 탭을 삽입 opener 로 둔 탭은 닫힌 탭의 관계를 이어받는다 — 크롬과 같다. */
   private removeTab(op: ObjectiveBrowser, tab: Tab): void {
+    this.cancelPresenceMaskProbe(tab);
+    this.invalidatePresenceTab(tab.id, tab.documentGeneration);
     for (const other of this.spaceTabs(op, tab.spaceId)) {
       if (other.orderOpener !== tab.id) continue;
       if (tab.orderOpener !== undefined) other.orderOpener = tab.orderOpener; else delete other.orderOpener;
@@ -2181,6 +2206,122 @@ export class BrowserService {
     return tab ? { spaceId: tab.spaceId, title: tab.title === tab.url ? "" : tab.title } : null;
   }
 
+  /** 원격 협업 허브가 `tab:<tabId>:<pageEpoch>` 대상의 열람 가능 여부를 확인할 때 쓰는 인메모리 검증. */
+  canViewPresenceTab(tabId: string, pageEpoch: number): boolean {
+    if (!this.available() || !Number.isSafeInteger(pageEpoch) || pageEpoch < 0) return false;
+    const op = this.objectiveRecords.get(BROWSER_GLOBAL_ID);
+    if (!op) return false;
+    const tab = op.tabs.get(tabId);
+    if (tab === undefined || tab.documentGeneration !== pageEpoch) return false;
+    if (this.effectivePresenceMask(op, tab).state === "unknown") {
+      this.schedulePresenceMaskProbe(op, tab, { force: true });
+    }
+    return true;
+  }
+
+  private invalidatePresenceTab(tabId: string, pageEpoch: number): void {
+    const target = formatPresenceTarget({ kind: "browser-tab", tabId, pageEpoch });
+    if (target) this.deps.onPresenceTargetInvalidated?.(target);
+  }
+
+  private cancelPresenceMaskProbe(tab: Tab): void {
+    if (tab.presenceMaskTimer !== undefined) {
+      clearTimeout(tab.presenceMaskTimer);
+      tab.presenceMaskTimer = undefined;
+    }
+    tab.presenceMaskProbeSeq += 1;
+  }
+
+  private resetPresenceMaskForEpoch(tab: Tab): void {
+    tab.presenceMaskProbe = null;
+    this.cancelPresenceMaskProbe(tab);
+  }
+
+  private advanceDocumentGeneration(tab: Tab): void {
+    const previousEpoch = tab.documentGeneration;
+    tab.documentGeneration += 1;
+    this.invalidatePresenceTab(tab.id, previousEpoch);
+    this.resetPresenceMaskForEpoch(tab);
+  }
+
+  private hasRemotePromptForTab(tabId: string): boolean {
+    if (this.remotePrompts.passwordPrompt?.tabId === tabId) return true;
+    if (this.remotePrompts.selectPopup?.tabId === tabId) return true;
+    if (this.remotePrompts.fileChooser?.tabId === tabId) return true;
+    return this.remotePrompts.permissionPrompts.some((prompt) => prompt.tabId === tabId);
+  }
+
+  private isTabPresenceBlocked(op: ObjectiveBrowser, tab: Tab): boolean {
+    if (tab.loading) return true;
+    if (this.deps.desktop.viewDialog(tab.sessionId) !== null) return true;
+    if (this.hasRemotePromptForTab(tab.id)) return true;
+    if (isLoginHandoffAttention(op.spaces.get(tab.spaceId)?.attention)) return true;
+    return isBlockedPresenceUrl(tab.url);
+  }
+
+  private effectivePresenceMask(op: ObjectiveBrowser, tab: Tab): DesktopBrowserPresenceMask {
+    const pageEpoch = tab.documentGeneration;
+    if (this.isTabPresenceBlocked(op, tab)) {
+      return { pageEpoch, state: "blocked", regions: [] };
+    }
+    if (tab.presenceMaskProbe && tab.presenceMaskProbe.pageEpoch === pageEpoch) {
+      return tab.presenceMaskProbe;
+    }
+    return { pageEpoch, state: "unknown", regions: [] };
+  }
+
+  private emitPresenceMaskIfChanged(op: ObjectiveBrowser, tab: Tab): void {
+    if (op.tabs.get(tab.id) !== tab) return;
+    const next = this.effectivePresenceMask(op, tab);
+    if (samePresenceMask(tab.lastEmittedPresenceMask, next)) return;
+    this.emitState(op);
+  }
+
+  private isPresenceProbeEligible(op: ObjectiveBrowser, tab: Tab): boolean {
+    return (
+      op.activeTabId === tab.id
+      || (typeof this.deps.desktop?.isWatched === "function" && this.deps.desktop.isWatched(tab.sessionId))
+    );
+  }
+
+  private schedulePresenceMaskProbe(
+    op: ObjectiveBrowser,
+    tab: Tab,
+    options?: { readonly delayMs?: number; readonly resetTimer?: boolean; readonly force?: boolean },
+  ): void {
+    if (!this.client || op.tabs.get(tab.id) !== tab) return;
+    if (!options?.force && !this.isPresenceProbeEligible(op, tab)) return;
+    if (this.isTabPresenceBlocked(op, tab)) {
+      this.cancelPresenceMaskProbe(tab);
+      return;
+    }
+    if (tab.presenceMaskTimer !== undefined) {
+      if (!options?.resetTimer) return;
+      clearTimeout(tab.presenceMaskTimer);
+      tab.presenceMaskTimer = undefined;
+    }
+    const delayMs = options?.delayMs ?? PRESENCE_MASK_DEBOUNCE_MS;
+    const timer = setTimeout(() => {
+      tab.presenceMaskTimer = undefined;
+      void this.runPresenceMaskProbe(op, tab);
+    }, delayMs);
+    timer.unref?.();
+    tab.presenceMaskTimer = timer;
+  }
+
+  private async runPresenceMaskProbe(op: ObjectiveBrowser, tab: Tab): Promise<void> {
+    const client = this.client;
+    if (!client || op.tabs.get(tab.id) !== tab) return;
+    if (this.isTabPresenceBlocked(op, tab)) return;
+    const probedEpoch = tab.documentGeneration;
+    const probeSeq = ++tab.presenceMaskProbeSeq;
+    const result = await probeBrowserPresenceMask(client, tab.sessionId, tab.frameId, probedEpoch);
+    if (op.tabs.get(tab.id) !== tab) return;
+    if (tab.documentGeneration !== probedEpoch || tab.presenceMaskProbeSeq !== probeSeq) return;
+    tab.presenceMaskProbe = result;
+    this.emitPresenceMaskIfChanged(op, tab);
+  }
+
   state(objectiveId: string): BrowserObjectiveState {
     const op = this.objectiveRecord(objectiveId);
     const { available, reason, executionHost } = this.availability();
@@ -2263,7 +2404,7 @@ export class BrowserService {
       browserId: state.browserId,
       spaces: state.spaces,
       // 크롬 문서는 `img-src data:` 만 연다 — 아이콘은 Console 이 받아 바꾼 data: URL 을 싣는다.
-      tabs: state.tabs.map((tab) => ({ id: tab.id, displayNumber: tab.displayNumber, spaceId: tab.spaceId, url: tab.url, title: tab.title, favicon: op.tabs.get(tab.id)?.faviconData ?? null, loading: tab.loading, canGoBack: tab.canGoBack, canGoForward: tab.canGoForward, ...(tab.dialog ? { dialog: tab.dialog } : {}), ...(tab.viewport ? { viewport: tab.viewport } : {}), ...(tab.activeActor ? { activeActor: tab.activeActor } : {}), ...(tab.activeParticipantId ? { activeParticipantId: tab.activeParticipantId } : {}) })),
+      tabs: state.tabs.map((tab) => ({ id: tab.id, displayNumber: tab.displayNumber, spaceId: tab.spaceId, url: tab.url, title: tab.title, favicon: op.tabs.get(tab.id)?.faviconData ?? null, loading: tab.loading, canGoBack: tab.canGoBack, canGoForward: tab.canGoForward, ...(tab.dialog ? { dialog: tab.dialog } : {}), ...(tab.viewport ? { viewport: tab.viewport } : {}), ...(tab.activeActor ? { activeActor: tab.activeActor } : {}), ...(tab.activeParticipantId ? { activeParticipantId: tab.activeParticipantId } : {}), ...(tab.pageEpoch !== undefined ? { pageEpoch: tab.pageEpoch } : {}), ...(tab.presenceMask ? { presenceMask: tab.presenceMask } : {}) })),
       activeTabId: state.activeTabId,
       viewport: { preset: state.viewport.preset, width: state.viewport.width, height: state.viewport.height, setBy: state.viewport.setBy },
       driving: state.driving,
@@ -2327,7 +2468,14 @@ export class BrowserService {
     }
     if (!changed) return;
     this.remotePrompts = next;
-    for (const op of this.objectiveRecords.values()) this.emitState(op);
+    for (const op of this.objectiveRecords.values()) {
+      this.emitState(op);
+      for (const tab of op.tabs.values()) {
+        if (this.isPresenceProbeEligible(op, tab) && this.effectivePresenceMask(op, tab).state === "unknown") {
+          this.schedulePresenceMaskProbe(op, tab);
+        }
+      }
+    }
   }
 
   /** 전역 상태가 바뀌면 듣는다 — 프레임의 `objectiveId` 와 `browserId` 는 모두 global 이다. */
@@ -2380,7 +2528,12 @@ export class BrowserService {
     op.agentCalls.clear();
     op.callParticipants.clear();
     await this.disposeContext(op);
-    for (const tab of op.tabs.values()) { this.cancelViewportReapply(tab); if (tab.faviconCheck !== undefined) { clearTimeout(tab.faviconCheck); tab.faviconCheck = undefined; } }
+    for (const tab of op.tabs.values()) {
+      this.cancelViewportReapply(tab);
+      this.cancelPresenceMaskProbe(tab);
+      this.invalidatePresenceTab(tab.id, tab.documentGeneration);
+      if (tab.faviconCheck !== undefined) { clearTimeout(tab.faviconCheck); tab.faviconCheck = undefined; }
+    }
     this.remoteSelectRegistry.clear((entry) => op.tabs.has(entry.popup.tabId));
     op.tabs.clear();
     op.tabOrder = [];
@@ -2665,6 +2818,11 @@ export class BrowserService {
     this.deps.log(`control ${action === "stop" ? "stopped" : "returned to the agent"} in ${op.objectiveId} space ${spaceId}`);
     if (action === "stop" && space.agentSession) this.closeSpaceSession(op, space, "interrupt");
     else this.emitState(op);
+    for (const tab of this.spaceTabs(op, spaceId)) {
+      if (this.isPresenceProbeEligible(op, tab) && this.effectivePresenceMask(op, tab).state === "unknown") {
+        this.schedulePresenceMaskProbe(op, tab);
+      }
+    }
     return space.control;
   }
 
@@ -3246,10 +3404,25 @@ export class BrowserService {
     if (!isRemoteBrowserInputBatch(body)) throw new BrowserPolicyError("invalid_request", "The remote input batch is not valid.");
     this.remoteHumanTab(objectiveId, body.tabId);
     this.cancelRecordings((entry) => entry.tabId === body.tabId);
+    const hasWheel = body.events.some((event) => event.kind === "mouse" && event.type === "wheel");
+    const hasNonMoveInput = body.events.some((event) => !(event.kind === "mouse" && event.type === "move"));
     const execute = async (): Promise<RemoteBatchResult> => {
       const { op, tab } = this.remoteHumanTab(objectiveId, body.tabId);
+      if (hasWheel) {
+        this.resetPresenceMaskForEpoch(tab);
+        this.emitPresenceMaskIfChanged(op, tab);
+      }
       if (this.remoteInputRelay) {
         await this.remoteInputRelay(body);
+        if (
+          this.isPresenceProbeEligible(op, tab)
+          && (hasNonMoveInput || this.effectivePresenceMask(op, tab).state === "unknown")
+        ) {
+          this.schedulePresenceMaskProbe(op, tab, {
+            delayMs: hasWheel ? PRESENCE_MASK_WHEEL_DEBOUNCE_MS : PRESENCE_MASK_DEBOUNCE_MS,
+            resetTimer: true,
+          });
+        }
         return { dispatched: body.events.length, imeDeferred: 0, select: null };
       }
       const client = await this.engineClient();
@@ -3277,6 +3450,15 @@ export class BrowserService {
         });
         if (outcome.pointer) this.remotePointers.set(tab.id, outcome.pointer);
         else this.remotePointers.delete(tab.id);
+        if (
+          this.isPresenceProbeEligible(op, tab)
+          && (hasNonMoveInput || this.effectivePresenceMask(op, tab).state === "unknown")
+        ) {
+          this.schedulePresenceMaskProbe(op, tab, {
+            delayMs: hasWheel ? PRESENCE_MASK_WHEEL_DEBOUNCE_MS : PRESENCE_MASK_DEBOUNCE_MS,
+            resetTimer: true,
+          });
+        }
         return outcome.result;
       } catch (error) {
         if (error instanceof RemoteInputError) throw new BrowserPolicyError(error.code, error.message, error.details);
@@ -3320,6 +3502,9 @@ export class BrowserService {
     if (this.remotePrompts.selectPopup?.id === body.popupId) {
       this.remotePrompts = { ...this.remotePrompts, selectPopup: null };
       this.emitState(op);
+      if (this.isPresenceProbeEligible(op, tab) && this.effectivePresenceMask(op, tab).state === "unknown") {
+        this.schedulePresenceMaskProbe(op, tab);
+      }
     }
     const client = await this.engineClient();
     const applied = await applySelectChoice(client, this.remoteSelectRegistry, body.popupId, body.tabId, body.indices, body.action === "cancel");
@@ -3350,6 +3535,9 @@ export class BrowserService {
     if (this.remotePrompts.fileChooser?.id === body.chooserId) {
       this.remotePrompts = { ...this.remotePrompts, fileChooser: null };
       this.emitState(op);
+      if (this.isPresenceProbeEligible(op, tab) && this.effectivePresenceMask(op, tab).state === "unknown") {
+        this.schedulePresenceMaskProbe(op, tab);
+      }
     }
     if (body.action === "cancel" || !pending || pending.id !== body.chooserId || pending.tabId !== body.tabId) {
       return { accepted: true, uploaded: 0 };
@@ -3412,6 +3600,8 @@ export class BrowserService {
 
   private tabState(op: ObjectiveBrowser, tab: Tab): BrowserTabState {
     const viewport = tab.viewport !== undefined ? this.viewportFor(op, tab) : undefined;
+    const presenceMask = this.effectivePresenceMask(op, tab);
+    tab.lastEmittedPresenceMask = presenceMask;
     return {
       id: tab.id,
       displayNumber: tab.displayNumber,
@@ -3426,6 +3616,8 @@ export class BrowserService {
       ...(viewport ? { viewport: { preset: viewport.preset, width: viewport.width, height: viewport.height, setBy: viewport.setBy } } : {}),
       ...(tab.activeActor ? { activeActor: tab.activeActor } : {}),
       ...(tab.activeParticipantId ? { activeParticipantId: tab.activeParticipantId } : {}),
+      pageEpoch: tab.documentGeneration,
+      presenceMask,
     };
   }
 
@@ -3516,7 +3708,7 @@ export class BrowserService {
         const attached = await client.send<{ sessionId: string }>("Target.attachToTarget", { targetId: created.targetId, flatten: true });
         this.assertContextGeneration(op, generation);
         assertSpace();
-        tab = { id: crypto.randomUUID().slice(0, 8), displayNumber: ++op.nextTabNumber, spaceId, ownerId, createdByParticipantId: caller?.participantId ?? null, targetId: created.targetId, sessionId: attached.sessionId, url: "about:blank", title: "", favicon: null, faviconData: null, faviconSource: null, frameId: null, loading: false, history: { index: 0, length: 1, leadingBlank: true }, console: [], consoleErrors: 0, network: new Map(), networkMatchUrls: new Map(), networkBodies: new Map(), networkBodyPending: new Map(), documentGeneration: 0, previousNavigationFailures: new Map(), previousNavigationBodies: new Map(), refs: new Map(), refMeta: new Map(), observations: new Map(), refFrames: new Map(), staleAfterUserControlRefs: new Set(), selectProbe: null };
+        tab = { id: crypto.randomUUID().slice(0, 8), displayNumber: ++op.nextTabNumber, spaceId, ownerId, createdByParticipantId: caller?.participantId ?? null, targetId: created.targetId, sessionId: attached.sessionId, url: "about:blank", title: "", favicon: null, faviconData: null, faviconSource: null, frameId: null, loading: false, history: { index: 0, length: 1, leadingBlank: true }, console: [], consoleErrors: 0, network: new Map(), networkMatchUrls: new Map(), networkBodies: new Map(), networkBodyPending: new Map(), documentGeneration: 0, previousNavigationFailures: new Map(), previousNavigationBodies: new Map(), refs: new Map(), refMeta: new Map(), observations: new Map(), refFrames: new Map(), staleAfterUserControlRefs: new Set(), selectProbe: null, presenceMaskProbe: null, presenceMaskProbeSeq: 0 };
         // 사람의 새 탭·에이전트 `tabs_create` 는 그 스페이스 끝에 선다 — 크롬 Ctrl+T 와 같고 삽입 관계가 없다.
         this.registerTab(op, tab, Number.MAX_SAFE_INTEGER);
       } catch (error) {
@@ -3622,7 +3814,7 @@ export class BrowserService {
       const attached = await client.send<{ sessionId: string }>("Target.attachToTarget", { targetId, flatten: true });
       // 준비 중에 팝업이 스스로 닫혀도(detachedFromTarget) 이 탭을 찾아 접을 수 있게 먼저 등록한다.
       const slot = this.popupOrderTarget(op, opener, flags.background === true);
-      tab = { id: crypto.randomUUID().slice(0, 8), displayNumber: ++op.nextTabNumber, spaceId, ownerId: opener.ownerId, createdByParticipantId: opener.createdByParticipantId ?? null, openerTabId: opener.id, ...(flags.windowPopup === true ? { windowPopup: true } : {}), ...(slot.openerId !== null ? { orderOpener: slot.openerId } : {}), targetId, sessionId: attached.sessionId, url: "about:blank", title: "", favicon: null, faviconData: null, faviconSource: null, frameId: null, loading: false, history: { index: 0, length: 1, leadingBlank: true }, console: [], consoleErrors: 0, network: new Map(), networkMatchUrls: new Map(), networkBodies: new Map(), networkBodyPending: new Map(), documentGeneration: 0, previousNavigationFailures: new Map(), previousNavigationBodies: new Map(), refs: new Map(), refMeta: new Map(), observations: new Map(), refFrames: new Map(), staleAfterUserControlRefs: new Set(), selectProbe: null };
+      tab = { id: crypto.randomUUID().slice(0, 8), displayNumber: ++op.nextTabNumber, spaceId, ownerId: opener.ownerId, createdByParticipantId: opener.createdByParticipantId ?? null, openerTabId: opener.id, ...(flags.windowPopup === true ? { windowPopup: true } : {}), ...(slot.openerId !== null ? { orderOpener: slot.openerId } : {}), targetId, sessionId: attached.sessionId, url: "about:blank", title: "", favicon: null, faviconData: null, faviconSource: null, frameId: null, loading: false, history: { index: 0, length: 1, leadingBlank: true }, console: [], consoleErrors: 0, network: new Map(), networkMatchUrls: new Map(), networkBodies: new Map(), networkBodyPending: new Map(), documentGeneration: 0, previousNavigationFailures: new Map(), previousNavigationBodies: new Map(), refs: new Map(), refMeta: new Map(), observations: new Map(), refFrames: new Map(), staleAfterUserControlRefs: new Set(), selectProbe: null, presenceMaskProbe: null, presenceMaskProbeSeq: 0 };
       // 앞으로 여는 열기는 이 스페이스에 살아 있던 삽입 관계를 모두 지운 뒤 새 탭만 opener 에 매단다(크롬과 같다).
       if (!flags.background && slot.openerId !== null) this.forgetOrderOpeners(op, spaceId);
       this.registerTab(op, tab, slot.index);
@@ -3834,6 +4026,9 @@ export class BrowserService {
     const size = this.paneOfTab(tab);
     if (size) this.applyNativePane(op, size);
     this.emitState(op);
+    if (this.effectivePresenceMask(op, tab).state === "unknown") {
+      this.schedulePresenceMaskProbe(op, tab);
+    }
   }
 
   // ---------- 항해·정책 ----------
@@ -3865,6 +4060,9 @@ export class BrowserService {
     await this.refreshTab(client, tab);
     tab.loading = false;
     this.emitState(op);
+    if (this.isPresenceProbeEligible(op, tab)) {
+      this.schedulePresenceMaskProbe(op, tab, { resetTimer: true });
+    }
     return { ok: true, error: null };
   }
 
@@ -3914,7 +4112,7 @@ export class BrowserService {
       const history = await client.send<{ currentIndex: number; entries: { url: string; title: string }[] }>("Page.getNavigationHistory", {}, tab.sessionId);
       const entry = history.entries[history.currentIndex];
       if (entry) {
-        if (entry.url !== previousUrl) tab.documentGeneration += 1;
+        if (entry.url !== previousUrl) this.advanceDocumentGeneration(tab);
         tab.url = entry.url;
         tab.title = entry.title;
       }
@@ -4144,17 +4342,34 @@ export class BrowserService {
     return null;
   }
 
+  private findTabByTargetId(targetId: string | undefined): { op: ObjectiveBrowser; tab: Tab } | null {
+    if (!targetId) return null;
+    for (const op of this.objectiveRecords.values()) for (const tab of op.tabs.values()) if (tab.targetId === targetId) return { op, tab };
+    return null;
+  }
+
   private onEvent(event: CdpEvent): void {
-    const found = this.findTab(event.sessionId);
+    const p = event.params as Record<string, any>;
+    const found = this.findTab(event.sessionId)
+      ?? (event.method === "Target.destroyed" && typeof p?.targetId === "string" ? this.findTabByTargetId(p.targetId) : null);
     if (!found) return;
     const { op, tab } = found;
-    const p = event.params as Record<string, any>;
     switch (event.method) {
       case "Fleet.viewResized": {
+        const width = Math.max(1, Math.round(Number(p.width) || 0)), height = Math.max(1, Math.round(Number(p.height) || 0)), scale = Math.max(1, Number(p.scale) || 1);
+        const prevSize = tab.lastPresenceViewSize;
+        const sizeChanged = prevSize !== undefined && (prevSize.width !== width || prevSize.height !== height || prevSize.scale !== scale);
+        tab.lastPresenceViewSize = { width, height, scale };
         // 요청 탭의 실측을 먼저 갱신해야 뒤이은 에뮬레이션 재적용이 새 pane 크기에 맞춘 비례 축소 배율(V1)을 쓴다.
         if (tab.id === op.activeTabId) {
-          const width = Math.max(1, Math.round(Number(p.width) || 0)), height = Math.max(1, Math.round(Number(p.height) || 0)), scale = Math.max(1, Number(p.scale) || 1);
           this.applyNativePane(op, { width, height, scale });
+        }
+        if (sizeChanged) {
+          this.resetPresenceMaskForEpoch(tab);
+          this.emitPresenceMaskIfChanged(op, tab);
+          if (this.isPresenceProbeEligible(op, tab)) {
+            this.schedulePresenceMaskProbe(op, tab, { resetTimer: true });
+          }
         }
         // 뷰 크기가 바뀌면 Chromium 이 위젯을 새 뷰 크기로 되돌린다 — 에뮬레이션 뷰포트는 남아도 표면이 줄어 캡처가
         // 어긋난다. 정한 크기를 다시 걸어 위젯을 그 크기로 되돌린다(좁은 패널에서는 fitScale 로 비례 축소한다).
@@ -4170,6 +4385,7 @@ export class BrowserService {
         });
         return;
       }
+      case "Target.destroyed":
       case "Target.detachedFromTarget": {
         // 셸이 뷰를 잃었다(렌더러 사망·창 종료). 탭도 함께 접고, 활성이었으면 남은 탭을 앞으로 세운다.
         // 다음 탭은 닫기 전의 관계·순서로 정한다 — removeTab 이 삽입 관계를 이어받기 전에 계산해야 크롬과 같다.
@@ -4208,7 +4424,7 @@ export class BrowserService {
           };
         }
         const previousUrl = tab.url;
-        tab.documentGeneration += 1;
+        this.advanceDocumentGeneration(tab);
         tab.frameId = typeof p.frame?.id === "string" ? p.frame.id : tab.frameId;
         tab.url = p.frame?.url ?? tab.url;
         tab.title = "";
@@ -4261,6 +4477,9 @@ export class BrowserService {
         this.clearTabRefsOnNavigation(op, tab, previousUrl);
         tab.refFrames.clear();
         this.emitState(op);
+        if (this.isPresenceProbeEligible(op, tab) && !tab.loading) {
+          this.schedulePresenceMaskProbe(op, tab, { resetTimer: true });
+        }
         // 교차 출처 항해로 렌더러가 바뀌면 페이지의 innerWidth 는 그대로여도 컴포지터가 창 표면(1280×657)으로
         // 되돌아가 스크린캐스트 프레임이 창 크기로 온다. 에뮬레이션을 다시 걸어야 프레임이 뷰포트를 따른다.
         if (this.client) void this.applyViewport(this.client, tab, op, { media: true }).catch(() => undefined);
@@ -4268,20 +4487,38 @@ export class BrowserService {
       }
       case "Page.frameStartedLoading": if (tab.frameId && p.frameId !== tab.frameId) return; tab.loading = true; this.emitState(op); return;
       // 엔진이 대화상자를 기록·해제한 뒤 올린다 — 크롬 표시줄과 탭 목록이 따라가게 다시 알린다.
-      case "Page.javascriptDialogOpening": case "Page.javascriptDialogClosed": this.emitState(op); return;
+      case "Page.javascriptDialogOpening": this.emitState(op); return;
+      case "Page.javascriptDialogClosed":
+        this.emitState(op);
+        if (this.isPresenceProbeEligible(op, tab) && this.effectivePresenceMask(op, tab).state === "unknown") {
+          this.schedulePresenceMaskProbe(op, tab);
+        }
+        return;
       case "Page.navigatedWithinDocument": {
         if (tab.frameId && p.frameId !== tab.frameId) return;
         tab.loading = false;
-        tab.documentGeneration += 1;
+        this.advanceDocumentGeneration(tab);
         if (typeof p.url === "string" && p.url) tab.url = p.url;
-        if (this.client) void this.refreshTab(this.client, tab).then(() => this.emitState(op));
+        if (this.client) {
+          void this.refreshTab(this.client, tab).then(() => {
+            this.emitState(op);
+            if (this.isPresenceProbeEligible(op, tab)) this.schedulePresenceMaskProbe(op, tab, { resetTimer: true });
+          });
+        } else {
+          this.emitState(op);
+        }
         return;
       }
       case "Page.loadEventFired": case "Page.frameStoppedLoading": {
         if (event.method === "Page.frameStoppedLoading" && tab.frameId && p.frameId !== tab.frameId) return;
         tab.loading = false;
         const client = this.client;
-        if (client) void this.refreshTab(client, tab).then(() => this.emitState(op));
+        if (client) {
+          void this.refreshTab(client, tab).then(() => {
+            this.emitState(op);
+            if (this.isPresenceProbeEligible(op, tab)) this.schedulePresenceMaskProbe(op, tab, { resetTimer: true });
+          });
+        }
         if (client) void this.applyViewport(client, tab, op, { media: true }).catch(() => undefined);
         return;
       }
@@ -4598,6 +4835,7 @@ export class BrowserService {
       const tab = this.tab(op, options.tabId);
       const space = this.spaceOfTab(op, tab);
       const current = this.viewportFor(op, tab);
+      const prevEffective = this.effectiveViewport(space, this.paneOfTab(tab) ?? this.paneOf(op), tab);
       const explicitSize = request.width !== undefined && request.height !== undefined;
       const displayOnly = request.preset === undefined && request.width === undefined && request.height === undefined;
       if (!displayOnly) {
@@ -4608,8 +4846,17 @@ export class BrowserService {
           : { width: resolved.width, height: resolved.height, preset, setBy: actor };
       }
       if (request.colorScheme !== undefined) tab.colorScheme = request.colorScheme;
+      const nextEffective = this.effectiveViewport(space, this.paneOfTab(tab) ?? this.paneOf(op), tab);
+      const sizeChanged = !displayOnly && (
+        prevEffective?.width !== nextEffective?.width
+        || prevEffective?.height !== nextEffective?.height
+      );
+      if (sizeChanged) this.resetPresenceMaskForEpoch(tab);
       if (this.client) await this.applyViewport(this.client, tab, op);
       this.emitState(op);
+      if (sizeChanged && this.isPresenceProbeEligible(op, tab)) {
+        this.schedulePresenceMaskProbe(op, tab, { resetTimer: true });
+      }
       return this.viewportFor(op, tab);
     }
     if (spaceId !== undefined) this.admitSpace(spaceId);
@@ -4641,11 +4888,25 @@ export class BrowserService {
     if (remoteFit === "set" && explicitSize) {
       // 시청 스테이지가 선언한 전이적 맞춤 — 스페이스의 뷰포트/프리셋은 건드리지 않는다.
       const resolved = resolveBrowserViewportSize({ preset: "responsive", width: request.width, height: request.height, current: space.viewport, pane: this.paneOf(op) });
+      const prevFit = space.remoteFit;
+      const fitSizeChanged = !prevFit || prevFit.width !== resolved.width || prevFit.height !== resolved.height;
       this.setRemoteFit(op, space, resolved, options?.remoteFitOwner ?? null);
-      if (this.client) for (const tab of this.spaceTabs(op, space.id)) await this.applyViewport(this.client, tab, op).catch(() => undefined);
-      this.emitState(op);
+      if (fitSizeChanged) {
+        if (this.client) for (const tab of this.spaceTabs(op, space.id)) await this.applyViewport(this.client, tab, op).catch(() => undefined);
+        for (const tab of this.spaceTabs(op, space.id)) {
+          this.resetPresenceMaskForEpoch(tab);
+        }
+        this.emitState(op);
+        for (const tab of this.spaceTabs(op, space.id)) {
+          if (this.isPresenceProbeEligible(op, tab)) this.schedulePresenceMaskProbe(op, tab, { resetTimer: true });
+        }
+      }
       return { ...space.viewport, width: resolved.width, height: resolved.height, preset: "responsive", setBy: null };
     }
+    const prevSpaceTabs = this.spaceTabs(op, space.id);
+    const prevEffectiveByTab = new Map(
+      prevSpaceTabs.map((tab) => [tab.id, this.effectiveViewport(space, this.paneOfTab(tab) ?? this.paneOf(op), tab)]),
+    );
     // 프리셋·크기 선택이 맞춤보다 먼저다 — 원격 메뉴의 복귀와 로컬 표시줄의 선택이 같은 규칙이고,
     // 스테이지 맞춤은 그 프리셋이 responsive 일 때 다음 리스에 다시 선다.
     if (request.preset !== undefined || explicitSize) this.clearRemoteFit(op, space, { reapply: false });
@@ -4684,7 +4945,19 @@ export class BrowserService {
         }
       }
     }
+    const changedTabs: Tab[] = [];
+    for (const tab of tabs) {
+      const prev = prevEffectiveByTab.get(tab.id) ?? null;
+      const next = this.effectiveViewport(space, this.paneOfTab(tab) ?? this.paneOf(op), tab);
+      if (prev?.width !== next?.width || prev?.height !== next?.height) {
+        this.resetPresenceMaskForEpoch(tab);
+        changedTabs.push(tab);
+      }
+    }
     this.emitState(op);
+    for (const tab of changedTabs) {
+      if (this.isPresenceProbeEligible(op, tab)) this.schedulePresenceMaskProbe(op, tab, { resetTimer: true });
+    }
     return space.viewport;
   }
 

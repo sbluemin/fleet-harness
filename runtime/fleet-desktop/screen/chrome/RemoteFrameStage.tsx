@@ -11,6 +11,7 @@
 
 import {
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -20,6 +21,7 @@ import {
   type ReactElement,
 } from "react";
 
+import { PRESENCE_TIMINGS } from "@fleet-console/protocol/foundation/presence/contract";
 import { RemoteStreamCanvas } from "@fleet-console/screen/remote-stream";
 import type { ChromeBridgeClient, ChromeSnapshot } from "../../bridge/chrome.js";
 import { GlobeGlyph } from "./icons.js";
@@ -37,17 +39,33 @@ import {
   type CssSize,
   type RemoteInputSender,
 } from "./remote-input.js";
+import {
+  bindRemoteFramePresence,
+  computeRemoteViewportRect,
+  evaluateRemotePresenceCanShowAt,
+  type BrowserPresenceSurfaceLayer,
+  type RemoteFramePresenceBinding,
+} from "./remote-presence.js";
 import type { RemoteFramePacket, RemoteFrameSource } from "./types.js";
 
 const FIT_DEBOUNCE_MS = 60;
 const FIT_LEASE_MS = 5_000;
 const FIT_EPSILON_PX = 4;
+const BARE_MODIFIER_KEYS = new Set(["Shift", "Control", "Alt", "Meta", "CapsLock"]);
+
+interface ViewportAnchorLayout {
+  readonly left: number;
+  readonly top: number;
+  readonly width: number;
+  readonly height: number;
+}
 
 export interface RemoteFrameStageProps {
   readonly state: ChromeSnapshot;
   readonly t: ChromeTranslator;
   readonly actions: ChromeBridgeClient;
   readonly remoteFrames?: RemoteFrameSource | null;
+  readonly presenceLayer?: BrowserPresenceSurfaceLayer | null;
 }
 
 export function RemoteFrameStage({
@@ -55,15 +73,22 @@ export function RemoteFrameStage({
   t,
   actions,
   remoteFrames,
+  presenceLayer,
 }: RemoteFrameStageProps): ReactElement {
   const stageRef = useRef<HTMLDivElement | null>(null);
   const imageRef = useRef<HTMLImageElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const viewportAnchorRef = useRef<HTMLDivElement | null>(null);
   const imeRef = useRef<HTMLTextAreaElement | null>(null);
   const senderRef = useRef<{ readonly tabId: string; readonly sender: RemoteInputSender } | null>(null);
+  const bindingRef = useRef<RemoteFramePresenceBinding | null>(null);
+  const editingActiveRef = useRef(false);
+  const editingIdleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const actionsRef = useRef(actions);
   actionsRef.current = actions;
   const lastFitRef = useRef<{ readonly width: number; readonly height: number } | null>(null);
+  const [viewportLayout, setViewportLayout] = useState<ViewportAnchorLayout | null>(null);
+  const [imageLoadTick, setImageLoadTick] = useState(0);
 
   const streamSession = remoteFrames?.getSession?.() ?? null;
   const [packet, setPacket] = useState<RemoteFramePacket | null>(() => remoteFrames?.getCurrent?.() ?? null);
@@ -96,10 +121,94 @@ export function RemoteFrameStage({
       : null;
 
   const frameVisible = validPacket !== null;
+  const cssWidth = validPacket?.meta && validPacket.meta.cssWidth > 0 ? validPacket.meta.cssWidth : null;
+  const cssHeight = validPacket?.meta && validPacket.meta.cssHeight > 0 ? validPacket.meta.cssHeight : null;
   const cssSize: CssSize | null =
-    validPacket?.meta && validPacket.meta.cssWidth > 0 && validPacket.meta.cssHeight > 0
-      ? { width: validPacket.meta.cssWidth, height: validPacket.meta.cssHeight }
-      : null;
+    cssWidth !== null && cssHeight !== null ? { width: cssWidth, height: cssHeight } : null;
+  const activeTabPageEpoch = typeof activeTab?.pageEpoch === "number" ? activeTab.pageEpoch : null;
+
+  const presenceStateRef = useRef({
+    connected,
+    frameVisible,
+    activeTabId,
+    packetTabId: validPacket?.tabId ?? null,
+    activeTab,
+    viewOnly,
+    spaces: state.chrome?.spaces ?? [],
+    spaceId: state.spaceId,
+    cssSize,
+  });
+  presenceStateRef.current = {
+    connected,
+    frameVisible,
+    activeTabId,
+    packetTabId: validPacket?.tabId ?? null,
+    activeTab,
+    viewOnly,
+    spaces: state.chrome?.spaces ?? [],
+    spaceId: state.spaceId,
+    cssSize,
+  };
+
+  const presenceGateKey = useMemo(() => {
+    const mask = activeTab?.presenceMask;
+    const regionsKey = mask
+      ? mask.regions.map((r) => `${r.x},${r.y},${r.width},${r.height}`).join(";")
+      : "";
+    const spacesAttentionKey = (state.chrome?.spaces ?? [])
+      .map((space) => (space.attention ? `${space.id}:${space.attention.kind ?? ""}:${space.attention.reason}` : ""))
+      .filter(Boolean)
+      .join("|");
+    return [
+      connected ? "1" : "0",
+      frameVisible ? "1" : "0",
+      activeTabId ?? "",
+      validPacket?.tabId ?? "",
+      activeTabPageEpoch ?? "",
+      activeTab?.loading ? "1" : "0",
+      activeTab?.dialog ? "1" : "0",
+      viewOnly?.passwordPrompt?.id ?? "",
+      viewOnly?.selectPopup?.id ?? "",
+      viewOnly?.fileChooser?.id ?? "",
+      viewOnly?.permissionPrompts?.length ?? 0,
+      spacesAttentionKey,
+      mask ? `${mask.pageEpoch}:${mask.state}:${regionsKey}` : "",
+    ].join("\0");
+  }, [connected, frameVisible, activeTabId, validPacket?.tabId, activeTabPageEpoch, activeTab, viewOnly, state.chrome?.spaces]);
+
+  const presenceGateSignalRef = useRef<{ key: string; flip: boolean }>({ key: presenceGateKey, flip: false });
+  if (presenceGateSignalRef.current.key !== presenceGateKey) {
+    presenceGateSignalRef.current = { key: presenceGateKey, flip: !presenceGateSignalRef.current.flip };
+  }
+  const presenceGateSignalHidden = presenceGateSignalRef.current.flip;
+
+  const clearEditingTimer = (): void => {
+    if (editingIdleTimerRef.current !== null) {
+      clearTimeout(editingIdleTimerRef.current);
+      editingIdleTimerRef.current = null;
+    }
+  };
+
+  const markEditing = (): void => {
+    const binding = bindingRef.current;
+    if (!binding) return;
+    editingActiveRef.current = true;
+    binding.activate("editing");
+    clearEditingTimer();
+    editingIdleTimerRef.current = setTimeout(() => {
+      editingIdleTimerRef.current = null;
+      if (!editingActiveRef.current) return;
+      editingActiveRef.current = false;
+      binding.setMode("viewing");
+    }, PRESENCE_TIMINGS.editingIdleResetMs);
+  };
+
+  const finishEditing = (): void => {
+    clearEditingTimer();
+    if (!editingActiveRef.current) return;
+    editingActiveRef.current = false;
+    bindingRef.current?.setMode("viewing");
+  };
 
   const inputAllowed = viewOnly?.control === true && connected && frameVisible && activeTabId !== null && !agentLocked;
   const fitAllowed = inputAllowed && (state.chrome?.viewport.preset ?? "responsive") === "responsive";
@@ -188,6 +297,7 @@ export function RemoteFrameStage({
     let fitTimer: ReturnType<typeof setTimeout> | null = null;
     let leaseTimer: ReturnType<typeof setTimeout> | null = null;
     let disposed = false;
+    const surface = { connectionId: surfaceConnectionId, surfaceId };
 
     const measure = (): { readonly width: number; readonly height: number } | null => {
       const width = Math.round(stageEl.clientWidth);
@@ -198,8 +308,8 @@ export function RemoteFrameStage({
 
     const sendFit = (size: { readonly width: number; readonly height: number }): void => {
       lastFitRef.current = size;
-      void actions
-        .setViewport({ surface: state.surface, preset: "responsive", width: size.width, height: size.height })
+      void actionsRef.current
+        .setViewport({ surface, preset: "responsive", width: size.width, height: size.height })
         .catch(() => undefined);
     };
 
@@ -241,9 +351,159 @@ export function RemoteFrameStage({
       if (fitTimer !== null) clearTimeout(fitTimer);
       if (leaseTimer !== null) clearTimeout(leaseTimer);
     };
-  }, [fitAllowed, state.surface, state.spaceId, state.chrome?.viewport.preset, actions]);
+  }, [fitAllowed, surfaceConnectionId, surfaceId, state.spaceId, state.chrome?.viewport.preset]);
 
   const getSurfaceEl = (): HTMLElement | null => (streamSession !== null ? canvasRef.current : imageRef.current);
+
+  /**
+   * Resolve the painted frame's intrinsic aspect size for `object-fit: contain` layout.
+   * Prefers actual canvas/image pixels (so H.264 resolution changes never lag behind stale
+   * `cssWidth`/`cssHeight` headers) and falls back to `cssSize` when intrinsic size is 0 (jsdom).
+   */
+  const resolveRenderedFrameSize = (fallbackCssSize: CssSize | null): CssSize | null => {
+    if (streamSession !== null) {
+      const canvas = canvasRef.current;
+      if (canvas && canvas.width > 0 && canvas.height > 0) {
+        return { width: canvas.width, height: canvas.height };
+      }
+      const last = streamSession.getSnapshot().lastFrame;
+      if (last && last.width > 0 && last.height > 0) {
+        return { width: last.width, height: last.height };
+      }
+    } else {
+      const img = imageRef.current;
+      if (img && img.naturalWidth > 0 && img.naturalHeight > 0) {
+        return { width: img.naturalWidth, height: img.naturalHeight };
+      }
+    }
+    return fallbackCssSize;
+  };
+
+  // Keep `.fc-presence-viewport` aligned to the exact drawn content rect (excluding letterbox margins).
+  useLayoutEffect(() => {
+    const stageEl = stageRef.current;
+    const frameSize = resolveRenderedFrameSize(cssSize);
+    if (!stageEl || !frameVisible || frameSize === null) {
+      setViewportLayout((prev) => (prev === null ? prev : null));
+      return;
+    }
+    const updateLayout = (): void => {
+      const liveFrameSize = resolveRenderedFrameSize(presenceStateRef.current.cssSize);
+      if (!liveFrameSize) {
+        setViewportLayout((prev) => (prev === null ? prev : null));
+        return;
+      }
+      const stageRect = stageEl.getBoundingClientRect();
+      const surfaceRect = (streamSession !== null ? canvasRef.current : imageRef.current)?.getBoundingClientRect() ?? null;
+      const width =
+        stageRect.width > 0
+          ? stageRect.width
+          : stageEl.clientWidth > 0
+            ? stageEl.clientWidth
+            : (surfaceRect?.width ?? 0);
+      const height =
+        stageRect.height > 0
+          ? stageRect.height
+          : stageEl.clientHeight > 0
+            ? stageEl.clientHeight
+            : (surfaceRect?.height ?? 0);
+      const rect = computeRemoteViewportRect({ x: 0, y: 0, width, height }, liveFrameSize);
+      const next: ViewportAnchorLayout | null = rect
+        ? { left: rect.x, top: rect.y, width: rect.width, height: rect.height }
+        : null;
+      setViewportLayout((prev) => {
+        if (prev === null && next === null) return prev;
+        if (
+          prev !== null
+          && next !== null
+          && prev.left === next.left
+          && prev.top === next.top
+          && prev.width === next.width
+          && prev.height === next.height
+        ) {
+          return prev;
+        }
+        return next;
+      });
+    };
+
+    updateLayout();
+    const unsubSession = streamSession ? streamSession.subscribe(updateLayout) : null;
+    const observer = typeof ResizeObserver === "function" ? new ResizeObserver(updateLayout) : null;
+    observer?.observe(stageEl);
+    return () => {
+      unsubSession?.();
+      observer?.disconnect();
+    };
+  }, [frameVisible, cssWidth, cssHeight, streamSession, packet, imageLoadTick]);
+
+  // Register remote browser tab target and viewport anchor on the shared presence surface layer.
+  // Never activates on mount, frame updates, scroll/wheel, pointermove, or focus; teardown calls
+  // only `off()` + `panel.dispose()` and never disposes `presenceLayer`.
+  useEffect(() => {
+    const stageEl = stageRef.current;
+    const viewportEl = viewportAnchorRef.current;
+    if (!presenceLayer || !stageEl || !viewportEl || activeTabId === null || activeTabPageEpoch === null) {
+      return;
+    }
+    const binding = bindRemoteFramePresence({
+      layer: presenceLayer,
+      tabId: activeTabId,
+      pageEpoch: activeTabPageEpoch,
+      stageElement: stageEl,
+      viewportElement: viewportEl,
+      clipContainers: [stageEl],
+      canShowAt: (clientX, clientY, anchorEl) => {
+        const live = presenceStateRef.current;
+        const drawnSize = resolveRenderedFrameSize(live.cssSize);
+        const surfaceBox = (streamSession !== null ? canvasRef.current : imageRef.current)?.getBoundingClientRect() ?? null;
+        const stageBox = stageRef.current?.getBoundingClientRect() ?? null;
+        let viewportRect = null;
+        if (surfaceBox && surfaceBox.width > 0 && surfaceBox.height > 0) {
+          viewportRect = computeRemoteViewportRect(
+            { x: surfaceBox.left, y: surfaceBox.top, width: surfaceBox.width, height: surfaceBox.height },
+            drawnSize,
+          );
+        } else if (stageBox && stageBox.width > 0 && stageBox.height > 0) {
+          viewportRect = computeRemoteViewportRect(
+            { x: stageBox.left, y: stageBox.top, width: stageBox.width, height: stageBox.height },
+            drawnSize,
+          );
+        } else {
+          const anchorBox = anchorEl.getBoundingClientRect();
+          if (anchorBox.width > 0 && anchorBox.height > 0) {
+            viewportRect = { x: anchorBox.left, y: anchorBox.top, width: anchorBox.width, height: anchorBox.height };
+          }
+        }
+        return evaluateRemotePresenceCanShowAt({
+          connected: live.connected,
+          frameVisible: live.frameVisible,
+          activeTabId: live.activeTabId,
+          packetTabId: live.packetTabId,
+          activeTab: live.activeTab,
+          viewOnly: live.viewOnly,
+          spaces: live.spaces,
+          spaceId: live.spaceId,
+          cssSize: drawnSize,
+          viewportRect,
+          clientX,
+          clientY,
+        });
+      },
+      matchesHitElement: (hit, anchorEl) => {
+        const surface = streamSession !== null ? canvasRef.current : imageRef.current;
+        return hit === anchorEl || anchorEl.contains(hit) || (surface !== null && hit === surface);
+      },
+    });
+    if (!binding) return;
+    bindingRef.current = binding;
+    return () => {
+      clearEditingTimer();
+      editingActiveRef.current = false;
+      binding.dispose();
+      if (bindingRef.current === binding) bindingRef.current = null;
+    };
+  }, [presenceLayer, activeTabId, activeTabPageEpoch, streamSession]);
 
   const toViewport = (clientX: number, clientY: number): { readonly x: number; readonly y: number } | null => {
     const surface = getSurfaceEl();
@@ -310,7 +570,12 @@ export function RemoteFrameStage({
       );
     };
     surface.addEventListener("wheel", onWheel, { passive: false });
-    return () => surface.removeEventListener("wheel", onWheel);
+    const viewportEl = viewportAnchorRef.current;
+    viewportEl?.addEventListener("wheel", onWheel, { passive: false });
+    return () => {
+      surface.removeEventListener("wheel", onWheel);
+      viewportEl?.removeEventListener("wheel", onWheel);
+    };
   }, [inputAllowed, cssSize, streamSession]);
 
   const handleMouseDown = (event: MouseEvent<HTMLElement>): void => {
@@ -380,7 +645,12 @@ export function RemoteFrameStage({
       return;
     }
     event.preventDefault();
-    senderRef.current?.sender.pushKey(
+    const activeSender = senderRef.current?.sender;
+    if (!activeSender) return;
+    if (type === "keyDown" && !BARE_MODIFIER_KEYS.has(event.key)) {
+      markEditing();
+    }
+    activeSender.pushKey(
       toRemoteKeyEvent(
         {
           key: event.key,
@@ -403,8 +673,10 @@ export function RemoteFrameStage({
     const activeSender = senderRef.current?.sender;
     if (!activeSender) return;
     if (event.type === "compositionend") {
+      markEditing();
       activeSender.pushIme({ kind: "ime", type: "commit", text: event.data ?? "" });
     } else if (event.type === "compositionupdate") {
+      markEditing();
       activeSender.pushIme({ kind: "ime", type: "composition", text: event.data ?? "" });
     }
   };
@@ -436,6 +708,7 @@ export function RemoteFrameStage({
           src={validPacket.src}
           alt={activeTab ? activeTab.title || t("viewOnly") : ""}
           draggable={false}
+          onLoad={() => setImageLoadTick((n) => n + 1)}
           onMouseDown={handleMouseDown}
           onMouseMove={handleMouseMove}
           onMouseUp={handleMouseUp}
@@ -444,6 +717,35 @@ export function RemoteFrameStage({
           }}
         />
       ) : null}
+
+      <div
+        ref={viewportAnchorRef}
+        className="fc-presence-viewport"
+        data-fc-presence-viewport="true"
+        style={
+          viewportLayout
+            ? {
+                left: `${viewportLayout.left}px`,
+                top: `${viewportLayout.top}px`,
+                width: `${viewportLayout.width}px`,
+                height: `${viewportLayout.height}px`,
+                pointerEvents: "auto",
+              }
+            : { pointerEvents: "none" }
+        }
+        onMouseDown={handleMouseDown}
+        onMouseMove={handleMouseMove}
+        onMouseUp={handleMouseUp}
+        onContextMenu={(event) => {
+          if (inputAllowed) event.preventDefault();
+        }}
+      />
+
+      <span
+        hidden={presenceGateSignalHidden}
+        aria-hidden="true"
+        style={{ display: "none" }}
+      />
 
       <textarea
         ref={imeRef}
@@ -463,6 +765,7 @@ export function RemoteFrameStage({
           if (inputAllowed) senderRef.current?.sender.pushFocus(true);
         }}
         onBlur={() => {
+          finishEditing();
           if (inputAllowed) senderRef.current?.sender.pushFocus(false);
         }}
       />

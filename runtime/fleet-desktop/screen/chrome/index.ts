@@ -56,10 +56,26 @@ export {
   type ChromeRemoteStreamControlFn,
   type ChromeRemoteStreamControlInput,
 } from "./remote-frame-source.js";
+export {
+  bindRemoteFramePresence,
+  computeRemoteViewportRect,
+  evaluateRemotePresenceCanShowAt,
+  formatRemoteBrowserTabTarget,
+  isPointBlockedByPresenceRegions,
+  normalizeRemoteViewportPoint,
+  REMOTE_PRESENCE_ANCHOR,
+  type BindRemoteFramePresenceInput,
+  type RemoteFramePresenceBinding,
+  type RemotePresenceCanShowInput,
+} from "./remote-presence.js";
 export { RemoteFrameStage, type RemoteFrameStageProps } from "./RemoteFrameStage.js";
 export { TabStrip, type TabStripProps } from "./TabStrip.js";
 export type {
   BrowserChromeHandle,
+  BrowserPresenceActivityMode,
+  BrowserPresenceAnchorRegistration,
+  BrowserPresenceSurfaceLayer,
+  BrowserPresenceTargetHandle,
   ChromeLocalModalRequest,
   ChromePopoverRequest,
   MountBrowserChromeDeps,

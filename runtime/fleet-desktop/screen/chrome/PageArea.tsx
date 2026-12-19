@@ -16,7 +16,7 @@ import type { ChromeTranslator } from "./messages.js";
 import { deriveEmptyStageModel } from "./model.js";
 import { RemoteFrameStage } from "./RemoteFrameStage.js";
 import { SpaceAvatar } from "./SpaceAvatar.js";
-import type { RemoteFrameSource } from "./types.js";
+import type { BrowserPresenceSurfaceLayer, RemoteFrameSource } from "./types.js";
 
 export interface PageAreaProps {
   readonly state: ChromeSnapshot;
@@ -24,6 +24,7 @@ export interface PageAreaProps {
   readonly actions: ChromeBridgeClient;
   readonly onPageAreaElement: (element: HTMLElement | null) => void;
   readonly remoteFrames?: RemoteFrameSource | null;
+  readonly presenceLayer?: BrowserPresenceSurfaceLayer | null;
 }
 
 export function PageArea({
@@ -32,6 +33,7 @@ export function PageArea({
   actions,
   onPageAreaElement,
   remoteFrames,
+  presenceLayer,
 }: PageAreaProps): ReactElement {
   const refCallback = useCallback(
     (node: HTMLDivElement | null) => {
@@ -48,7 +50,13 @@ export function PageArea({
   return (
     <div ref={refCallback} className="fc-page-area" data-fc-page-area="true">
       {state.viewOnly !== null ? (
-        <RemoteFrameStage state={state} t={t} actions={actions} remoteFrames={remoteFrames} />
+        <RemoteFrameStage
+          state={state}
+          t={t}
+          actions={actions}
+          remoteFrames={remoteFrames}
+          presenceLayer={presenceLayer}
+        />
       ) : emptyModel?.visible ? (
         <div className="fc-empty">
           <span className={`fc-empty-glyph${emptyModel.commodoreAvatar ? " is-avatar" : ""}`}>

@@ -10,6 +10,7 @@ import {
   type ChromeImportResult,
   type ChromeImportSources,
   type ChromeLang,
+  type ChromePresenceSendInput,
   type ChromeRemoteFrameTicket,
   type ChromeSuggestResult,
   type ChromeSuggestion,
@@ -56,6 +57,16 @@ export interface ChromeBridgeHandlersDeps {
     readonly tabId: string;
     readonly windowId: string;
   }) => ChromeRemoteFrameTicket | null;
+  /** Optional detached-window presence relay hooks (`chrome.setPresenceActive` / `chrome.sendPresence`). */
+  readonly setPresenceActive?: (input: {
+    readonly surface: ChromeSurfaceRef;
+    readonly active: boolean;
+    readonly windowId: string;
+  }) => Promise<{ readonly ok: true }> | { readonly ok: true };
+  readonly sendPresence?: (input: {
+    readonly windowId: string;
+    readonly payload: ChromePresenceSendInput;
+  }) => Promise<{ readonly ok: boolean }> | { readonly ok: boolean };
   readonly translate?: (lang: ChromeLang) => ChromeBridgeTranslator;
   /** Optional sanitizer applied to error strings before notifying the chrome document. */
   readonly sanitizeNotice?: (text: string) => string;
@@ -970,6 +981,31 @@ export function createChromeBridgeHandlers(deps: ChromeBridgeHandlersDeps): Chro
         return;
       }
       surface.sendRemoteStreamControl?.(args);
+    },
+
+    async setPresenceActive(args, caller): Promise<{ readonly ok: true }> {
+      const surface = authorize("setPresenceActive", args.surface, caller);
+      if (caller.kind !== "detached-window" || surface.kind === "managed") {
+        return { ok: true };
+      }
+      if (!deps.setPresenceActive) return { ok: true };
+      return await deps.setPresenceActive({
+        surface: surface.ref,
+        active: args.active,
+        windowId: caller.windowId,
+      });
+    },
+
+    async sendPresence(args, caller): Promise<{ readonly ok: boolean }> {
+      const surface = authorize("sendPresence", args.surface, caller);
+      if (caller.kind !== "detached-window" || surface.kind === "managed") {
+        return { ok: false };
+      }
+      if (!deps.sendPresence) return { ok: false };
+      return await deps.sendPresence({
+        windowId: caller.windowId,
+        payload: { ...args, surface: surface.ref },
+      });
     },
   };
 

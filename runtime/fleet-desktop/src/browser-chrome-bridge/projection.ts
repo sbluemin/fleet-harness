@@ -1,5 +1,6 @@
 import type { DesktopBrowserViewerSnapshot } from "@fleet-console/protocol/desktop";
 import {
+  DESKTOP_BROWSER_PRESENCE_MASK_MAX_REGIONS,
   sanitizeDesktopBrowserSpaceAvatar,
   type DesktopBrowserActiveAction,
   type DesktopBrowserChrome,
@@ -361,6 +362,23 @@ function projectBrowserChrome(raw: DesktopBrowserChrome | null): DesktopBrowserC
       ...(tab.activeActor !== undefined ? { activeActor: tab.activeActor } : {}),
       ...(tab.activeParticipantId !== undefined ? { activeParticipantId: tab.activeParticipantId } : {}),
       ...(tab.displayNumber !== undefined ? { displayNumber: tab.displayNumber } : {}),
+      ...(tab.pageEpoch !== undefined ? { pageEpoch: tab.pageEpoch } : {}),
+      ...(tab.presenceMask !== undefined
+        ? {
+            presenceMask: {
+              pageEpoch: tab.presenceMask.pageEpoch,
+              state: tab.presenceMask.state,
+              regions: tab.presenceMask.regions
+                .slice(0, DESKTOP_BROWSER_PRESENCE_MASK_MAX_REGIONS)
+                .map((region) => ({
+                  x: region.x,
+                  y: region.y,
+                  width: region.width,
+                  height: region.height,
+                })),
+            },
+          }
+        : {}),
     })),
     spaces: raw.spaces.map((space) => {
       const avatar = sanitizeDesktopBrowserSpaceAvatar(space.avatar, space.id);

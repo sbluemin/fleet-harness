@@ -108,6 +108,10 @@ import {
   openManagedPublisherWebSocket,
   openRemoteViewerStreamWebSocket,
 } from "./connection-socket-relay.js";
+import {
+  createDetachedPresenceRelay,
+  type DetachedPresenceRelay,
+} from "./detached-presence-relay.js";
 import { createDeviceStorage } from "./device-storage.js";
 import { createHomeShellRepublisher, type HomeShellRepublisher } from "./home-shell-republisher.js";
 import { createRemoteShellPublisher, DESKTOP_SHELL_CAPABILITIES, DESKTOP_SHELL_PATH } from "./remote-shell-publisher.js";
@@ -1188,12 +1192,14 @@ async function boot(): Promise<void> {
       });
     }
     let screenBridge: ScreenBridge | null = null;
+    let ownScreenDetachedPresence: DetachedPresenceRelay | null = null;
     const ownScreenSocketRelay = createConnectionSocketRelay({
       registry: ownScreenRegistry,
       userAgent: ownScreenUserAgent,
       onHomeRelayEvent: handleHomeRelayEvent,
       onManagedRelayEvent: handleManagedRelayEvent,
       emitMessage: (ownerSender, event) => {
+        if (ownScreenDetachedPresence?.handleSocketMessage(ownerSender, event)) return;
         screenBridge?.emit(
           "connections.socketMessage",
           event,
@@ -1201,6 +1207,7 @@ async function boot(): Promise<void> {
         );
       },
       emitClosed: (ownerSender, event) => {
+        if (ownScreenDetachedPresence?.handleSocketClosed(ownerSender, event)) return;
         screenBridge?.emit(
           "connections.socketClosed",
           event,
@@ -1208,6 +1215,12 @@ async function boot(): Promise<void> {
         );
       },
       log: (message) => logger.info(message),
+    });
+    ownScreenDetachedPresence = createDetachedPresenceRelay({
+      socketRelay: ownScreenSocketRelay,
+      emitPresenceEvent: (windowId, payload) => {
+        screenBridge?.emit("chrome.presenceEvent", payload, { windowId, surface: payload.surface });
+      },
     });
     const confirmOwnScreenRemoteApproval = async (prompt: RemoteApprovalPrompt): Promise<boolean> => {
       const formattedFingerprint = prompt.fingerprint.match(/.{1,4}/gu)?.join(" ") ?? prompt.fingerprint;
@@ -1578,6 +1591,7 @@ async function boot(): Promise<void> {
               detachedOverlays.delete(caption);
             }
             ownScreenDetachedShells.delete(windowId);
+            ownScreenDetachedPresence?.closeWindow(windowId);
             ownScreenPasswordReveal?.clearForWindow(windowId);
             detachDetachedChrome();
             detachDetachedBridge();
@@ -1608,6 +1622,7 @@ async function boot(): Promise<void> {
             getZoomFactor: () =>
               (detachedShell.consoleContents.isDestroyed() ? 1 : detachedShell.consoleContents.getZoomFactor()),
             detachBridge: () => {
+              ownScreenDetachedPresence?.closeWindow(windowId);
               detachDetachedChrome();
               detachDetachedBridge();
             },
@@ -1714,6 +1729,10 @@ async function boot(): Promise<void> {
         onClose,
         log: (message) => logger.info(message),
       }),
+      setPresenceActive: ({ surface, active, windowId }) =>
+        ownScreenDetachedPresence?.setPresenceActive({ windowId, surface, active }) ?? { ok: true as const },
+      sendPresence: ({ windowId, payload }) =>
+        ownScreenDetachedPresence?.sendPresence({ windowId, payload }) ?? { ok: false },
       getWindowMetrics: (windowId) => {
         if (windowId === ownScreenMainWindowId && window && !window.isDestroyed()) {
           const zoom = window.consoleContents.isDestroyed() ? 1 : window.consoleContents.getZoomFactor();
@@ -2368,6 +2387,7 @@ async function boot(): Promise<void> {
       ownScreenExternalAdd.markDocumentNotReady();
       ownScreenExternalAddHook = null;
       ownScreenManagedLifecycle.dispose();
+      ownScreenDetachedPresence?.dispose();
       ownScreenSocketRelay.dispose();
       ownScreenRelay.dispose();
       ownScreenHomeObserveHook = null;

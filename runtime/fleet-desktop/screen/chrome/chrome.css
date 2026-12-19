@@ -1536,6 +1536,17 @@
   -webkit-user-drag: none;
 }
 
+.fc-presence-viewport {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 0;
+  background: transparent;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+
 .fc-remote-ime {
   position: absolute;
   left: 0;

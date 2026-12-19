@@ -19,6 +19,7 @@ function ConnectedBrowserChrome({ deps }: { readonly deps: MountBrowserChromeDep
       chromePool={deps.chromePool ?? null}
       onPageAreaElement={deps.onPageAreaElement}
       remoteFrames={deps.remoteFrames}
+      presenceLayer={deps.presenceLayer}
       onPopoverChange={deps.onPopoverChange}
     />
   );

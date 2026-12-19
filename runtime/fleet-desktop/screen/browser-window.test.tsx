@@ -397,4 +397,133 @@ describe("Detached browser window entry (browser-window.html)", () => {
       expect(rafCtrl.pendingCount()).toBe(0);
     }
   });
+
+  it("wires getClientPresenceSurfaces into detached remote browser windows and cleans up on unmount", async () => {
+    const surface = { connectionId: "remote-1", surfaceId: "global" };
+    const fake = createMemoryDetachedBrowserWindowBridge({ surface });
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const rafCtrl = createManualRafController();
+
+    let handle!: ReturnType<typeof mountDetachedBrowserWindow>;
+    try {
+      await act(async () => {
+        handle = mountDetachedBrowserWindow(host, fake.bridge, {
+          requestAnimationFrame: rafCtrl.requestAnimationFrame,
+          cancelAnimationFrame: rafCtrl.cancelAnimationFrame,
+          remoteFrames: {
+            subscribe: () => () => undefined,
+            getCurrent: () => ({
+              tabId: "tab-1",
+              src: "data:image/jpeg;base64,/9j/4AAQ",
+              meta: { cssWidth: 800, cssHeight: 600 },
+            }),
+          },
+        });
+      });
+
+      // Local / non-remote initial snapshot never opens the presence relay.
+      expect(fake.calls.some((c) => c.action === "chrome.setPresenceActive")).toBe(false);
+
+      // Transitioning to a connected remote snapshot activates the surface-scoped presence relay.
+      await act(async () => {
+        fake.emitChromeSnapshot({
+          ...createInitialDetachedChromeSnapshot(fake.bridge.bootstrap),
+          viewOnly: {
+            place: "Remote Host",
+            status: "connected",
+            control: true,
+            shortcuts: [],
+            passwordPrompt: null,
+            selectPopup: null,
+            fileChooser: null,
+            permissionPrompts: [],
+          },
+          chrome: {
+            browserId: "global",
+            driving: false,
+            profile: null,
+            available: true,
+            reason: null,
+            activeTabId: "tab-1",
+            tabs: [
+              {
+                id: "tab-1",
+                spaceId: "default",
+                url: "https://example.com/",
+                title: "Example",
+                favicon: null,
+                loading: false,
+                canGoBack: false,
+                canGoForward: false,
+                pageEpoch: 0,
+                presenceMask: { pageEpoch: 0, state: "ready", regions: [] },
+              },
+            ],
+            spaces: [
+              {
+                id: "default",
+                kind: "default",
+                label: "Default",
+                control: "user",
+                driving: false,
+                agentTabIds: [],
+                viewportPreset: "responsive",
+                attention: null,
+              },
+            ],
+            viewport: { preset: "responsive", width: 800, height: 600, setBy: null },
+            defaultProfile: null,
+          },
+        });
+      });
+
+      expect(fake.calls).toContainEqual({
+        action: "chrome.setPresenceActive",
+        args: { surface, active: true },
+      });
+
+      // Receive open + presence:devices from the detached relay, then interact inside RemoteFrameStage.
+      await act(async () => {
+        fake.emitPresenceEvent({ surface, kind: "state", state: "open" });
+        fake.emitPresenceEvent({
+          surface,
+          kind: "event",
+          event: "presence:devices",
+          data: JSON.stringify({
+            v: 1,
+            rev: 1,
+            selfId: "dev-self",
+            devices: [{ id: "dev-self", kind: "desktop", name: "Desktop 1", state: "online" }],
+          }),
+        });
+      });
+
+      const stage = host.querySelector<HTMLElement>(".fc-remote-stage");
+      expect(stage).not.toBeNull();
+      await act(async () => {
+        stage!.dispatchEvent(new KeyboardEvent("keydown", { key: "a", code: "KeyA", bubbles: true, cancelable: true }));
+      });
+
+      expect(
+        fake.calls.some(
+          (c) =>
+            c.action === "chrome.sendPresence"
+            && (c.args as { event?: string; data?: { target?: string; mode?: string } }).event === "presence:activity"
+            && (c.args as { event?: string; data?: { target?: string; mode?: string } }).data?.target === "tab:tab-1:0"
+            && (c.args as { event?: string; data?: { target?: string; mode?: string } }).data?.mode === "editing",
+        ),
+      ).toBe(true);
+    } finally {
+      await act(async () => {
+        handle?.unmount();
+      });
+      host.remove();
+    }
+
+    expect(fake.calls).toContainEqual({
+      action: "chrome.setPresenceActive",
+      args: { surface, active: false },
+    });
+  });
 });

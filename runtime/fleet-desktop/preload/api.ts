@@ -72,6 +72,7 @@ function isCompanionChatBootstrap(value: unknown): value is CompanionChatBootstr
 
 const DETACHED_WINDOW_TOPICS: ReadonlyArray<{ readonly topic: string; readonly method: string }> = [
   { topic: CHROME_BRIDGE_TOPICS.snapshot, method: "chromeSnapshot" },
+  { topic: CHROME_BRIDGE_TOPICS.presenceEvent, method: "chromePresenceEvent" },
   { topic: "shell.titleBarCutoutsChanged", method: "titleBarCutoutsChanged" },
   { topic: "detached.themeChanged", method: "themeChanged" },
   { topic: "detached.localeChanged", method: "localeChanged" },

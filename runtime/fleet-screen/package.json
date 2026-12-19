@@ -22,6 +22,11 @@
       "import": "./fonts.ts",
       "default": "./fonts.ts"
     },
+    "./presence": {
+      "types": "./core/client/src/runtime/server-presence.ts",
+      "import": "./core/client/src/runtime/server-presence.ts",
+      "default": "./core/client/src/runtime/server-presence.ts"
+    },
     "./remote-stream": {
       "types": "./foundation/remote-stream/index.ts",
       "import": "./foundation/remote-stream/index.ts",
