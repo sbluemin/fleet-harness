@@ -816,6 +816,7 @@ export function CommanderObjectivePanel({
         <CommandBoardCardSheet
           key={objectiveId}
           objectiveId={objectiveId}
+          closing={!visible}
           language={language}
           hideBack
           resolveTimeline
@@ -1272,6 +1273,7 @@ export function CommodoreObjectivePanel({
               {shownId ? <CommandBoardCardSheet
                 key={shownId}
                 objectiveId={shownId}
+                closing={!visible || !detailOpen}
                 language={language}
                 timeline={split.byObjective.get(shownId)}
                 focusMissionId={panelState.detailFocus?.missionId}
