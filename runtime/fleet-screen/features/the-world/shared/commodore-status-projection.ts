@@ -15,7 +15,8 @@ import type {
 /**
  * 더 월드(The World)와 데스크톱 컴패니언(Companion)이 공유하는 사령관 상태·모델 단일 투영 모듈.
  *
- * - 상태 우선순위: `decision`(확인 필요) > `running`(작업 중/단계) > `queued`(전달 대기) > `error`(오류/재시도 대기) > `idle`(대기 중).
+ * - 상태 우선순위: `error`(오류/재시도 대기) > `decision`(확인 필요) > `running`(작업 중/단계) > `queued`(전달 대기) > `idle`(대기 중).
+ *   기본 콘솔(`commodoreMongleState`)과 동일하게 오류·재시도가 팀 작업이나 대기에 가려지지 않게 우선 판정한다.
  * - `run.phase === "turn"`이고 `run.step == null`이면 절대 `"delegate"`로 폴백하지 않고 `step: null, activity: null`(일반 `작업 중`)로 유지한다.
  * - 원시 모델 ID(`opus[1m]`) 대신 콘솔 설정 탭과 동일한 사람 친화적 표시명(`Opus · HIGH`)으로 포맷하며, 원문은 툴팁(`rawTitle`)으로 분리한다.
  */
@@ -30,10 +31,10 @@ export interface LocalizedStatusLabel {
 }
 
 export const COMMODORE_STATUS_PRIORITY: Readonly<Record<CommodoreStatusKind, number>> = {
-  decision: 4,
-  running: 3,
-  queued: 2,
-  error: 1,
+  error: 4,
+  decision: 3,
+  running: 2,
+  queued: 1,
   idle: 0,
 };
 
@@ -115,20 +116,25 @@ export function resolveCommodoreStatus(input: CommodoreStatusInput): ResolvedCom
   const phase = input.run?.phase ?? "idle";
   const isTurnRunning = phase === "turn";
   const hasActiveObjective = input.hasActiveObjective === true;
-  const isRunning = isTurnRunning || hasActiveObjective;
   const isRetrying = phase === "retrying";
   const isError = phase === "error" || isRetrying;
-  const isQueued = input.hasQueuedMessages === true;
+  const isRunning = !isError && (isTurnRunning || hasActiveObjective);
+  const isQueued = !isError && input.hasQueuedMessages === true;
   const needsAttention = openAsksCount > 0 || input.hasObjectiveAttention === true;
-  const rawStep = isTurnRunning && isCommodoreRunStep(input.run?.step)
-    ? input.run.step
-    : hasActiveObjective && isCommodoreRunStep(input.objectiveWorkStep)
-      ? input.objectiveWorkStep
-      : null;
+  const rawStep = isError
+    ? null
+    : isTurnRunning && isCommodoreRunStep(input.run?.step)
+      ? input.run.step
+      : hasActiveObjective && isCommodoreRunStep(input.objectiveWorkStep)
+        ? input.objectiveWorkStep
+        : null;
 
   let kind: CommodoreStatusKind;
   let mongleState: MongleState;
-  if (needsAttention) {
+  if (isError) {
+    kind = "error";
+    mongleState = "error";
+  } else if (needsAttention) {
     kind = "decision";
     mongleState = "decision";
   } else if (isRunning) {
@@ -137,9 +143,6 @@ export function resolveCommodoreStatus(input: CommodoreStatusInput): ResolvedCom
   } else if (isQueued) {
     kind = "queued";
     mongleState = "awaiting";
-  } else if (isError) {
-    kind = "error";
-    mongleState = "error";
   } else {
     kind = "idle";
     mongleState = "idle";
@@ -166,16 +169,21 @@ export interface CommodoreActorStatusLike {
   readonly activity?: MongleActivity | null | undefined;
   readonly needsAttention?: boolean | undefined;
   readonly askCount?: number | undefined;
+  readonly isRetrying?: boolean | undefined;
 }
 
 export function isCommodoreActivelyWorking(input: {
   readonly actor?: CommodoreActorStatusLike | null | undefined;
+  readonly villageCommodoreRunning?: boolean | undefined;
+  readonly villageTeamWorking?: boolean | undefined;
   readonly villageWorkStep?: string | null | undefined;
   readonly districtActiveWorkSteps?: readonly (string | null | undefined)[] | undefined;
 }): boolean {
   return (
     input.actor?.state === "running"
     || Boolean(input.actor?.workStep)
+    || input.villageCommodoreRunning === true
+    || input.villageTeamWorking === true
     || Boolean(input.villageWorkStep)
     || (input.districtActiveWorkSteps?.some((step) => Boolean(step)) ?? false)
   );
@@ -188,16 +196,20 @@ export function resolveCommodoreStatusFromActor(
   actor: CommodoreActorStatusLike,
 ): ResolvedCommodoreStatus {
   const askCount = Math.max(0, actor.askCount ?? 0);
+  const isRetrying = actor.isRetrying === true;
+  const isError = actor.state === "error" || isRetrying;
   const needsAttention = actor.needsAttention === true || actor.state === "decision" || askCount > 0;
-  const isRunning = actor.state === "running";
-  const isQueued = actor.state === "awaiting";
-  const isError = actor.state === "error";
+  const isRunning = !isError && actor.state === "running";
+  const isQueued = !isError && actor.state === "awaiting";
   const candidateStep = actor.workStep ?? actor.activity ?? null;
   const step = isRunning && isCommodoreRunStep(candidateStep) ? candidateStep : null;
 
   let kind: CommodoreStatusKind;
   let mongleState: MongleState;
-  if (needsAttention) {
+  if (isError) {
+    kind = "error";
+    mongleState = "error";
+  } else if (needsAttention) {
     kind = "decision";
     mongleState = "decision";
   } else if (isRunning) {
@@ -206,9 +218,6 @@ export function resolveCommodoreStatusFromActor(
   } else if (isQueued) {
     kind = "queued";
     mongleState = "awaiting";
-  } else if (isError) {
-    kind = "error";
-    mongleState = "error";
   } else {
     kind = "idle";
     mongleState = "idle";
@@ -224,7 +233,7 @@ export function resolveCommodoreStatusFromActor(
     isRunning,
     isQueued,
     isError,
-    isRetrying: false,
+    isRetrying,
     openAsksCount: askCount,
   };
 }

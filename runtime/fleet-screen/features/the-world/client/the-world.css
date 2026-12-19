@@ -12391,6 +12391,10 @@ html[data-window-drag="true"] .the-world-root :is(
   animation: the-world-minimap-ping 2.2s ease-out infinite;
 }
 
+.the-world-minimap-village.is-error .the-world-minimap-pulse {
+  stroke: var(--world-ink-coral, var(--coral));
+}
+
 .the-world-minimap-village.is-attention .the-world-minimap-pulse {
   stroke: var(--world-ink-amber);
 }
@@ -12738,6 +12742,20 @@ html[data-window-drag="true"] .the-world-root :is(
   border-radius: 50%;
   background: var(--warn);
   flex-shrink: 0;
+}
+
+.the-world-minimap-filter-btn.is-error.has-error {
+  border-color: color-mix(in oklab, var(--world-ink-coral, var(--coral)) 52%, transparent);
+}
+
+.the-world-minimap-filter-btn.is-error.has-error .the-world-minimap-filter-count {
+  color: var(--world-ink-coral, var(--coral));
+}
+
+.the-world-minimap-filter-btn.is-error.is-active {
+  border-color: color-mix(in oklab, var(--world-ink-coral, var(--coral)) 74%, transparent);
+  background: color-mix(in oklab, var(--world-ink-coral, var(--coral)) 20%, transparent);
+  color: var(--world-hud-ink-strong);
 }
 
 .the-world-minimap-filter-btn.has-attention .the-world-minimap-filter-count {
@@ -24784,6 +24802,18 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   box-shadow: inset 0 1px 0 var(--wr-sheen-top);
   color: var(--world-hud-ink-strong);
   font-weight: var(--weight-bold);
+}
+
+.the-world-root .the-world-war-room .the-world-wr-filter-pill.is-error.has-error {
+  background: color-mix(in oklab, var(--world-ink-coral, var(--coral)) var(--wr-tint-soft), var(--wr-tint-base));
+  border-color: color-mix(in oklab, var(--world-ink-coral, var(--coral)) var(--wr-tint-border), var(--wr-hairline));
+  color: var(--world-ink-coral, var(--coral));
+}
+
+.the-world-root .the-world-war-room .the-world-wr-filter-pill.is-error.is-active {
+  background: color-mix(in oklab, var(--world-ink-coral, var(--coral)) var(--wr-tint-active), var(--wr-tint-base));
+  border-color: color-mix(in oklab, var(--world-ink-coral, var(--coral)) 62%, var(--wr-hairline));
+  color: var(--world-ink-coral, var(--coral));
 }
 
 .the-world-root .the-world-war-room .the-world-wr-filter-pill.is-attention.is-active {

@@ -7,6 +7,7 @@ import type { WorldActorSpec, WorldDistrictSpec, WorldVillageSpec } from "../../
 import type { TheWorldClientDeps } from "../deps.js";
 import { playDistrictSelect, playFlagPlant, playSend } from "../engine/world-audio.js";
 import { getWorldT } from "../i18n/index.js";
+import { resolveVillageAuraState } from "../village-aura-state.js";
 import {
   pushActorSpeech,
   setOperationFlag,
@@ -58,9 +59,10 @@ function clampPosition(x: number, y: number, width: number, height: number): { r
 }
 
 function resolveStatusDotClass(village: WorldVillageSpec, actor: WorldActorSpec | null): string {
-  if (village.hasError || actor?.state === "error") return "is-error";
-  if (village.needsAttention || village.openAsksCount > 0 || actor?.needsAttention) return "is-attention";
-  if (village.workStep || actor?.state === "running") return "is-working";
+  const aura = resolveVillageAuraState(village, actor ? [actor] : undefined);
+  if (aura === "error") return "is-error";
+  if (aura === "attention") return "is-attention";
+  if (aura === "working") return "is-working";
   return "";
 }
 

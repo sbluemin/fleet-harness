@@ -192,6 +192,8 @@ export interface StandupCommodoreEntry {
   readonly doneCount: number;
   /** 현재 진행 중 목표 수 */
   readonly inProgressCount: number;
+  /** 소속 목표 중 실제 실행 중인 팀 세션이 있는지 여부 */
+  readonly teamWorking?: boolean | undefined;
   /** 점호 총 안건 수 (권한 승인 대기 + 열린 질문 + 검토/사람 턴 대기 목표) */
   readonly attentionCount: number;
   /** 이 사령관에게 귀속된 권한 승인 대기 수 */
@@ -408,6 +410,7 @@ export function buildStandupEntries(params: {
         activity: actor.activity,
         needsAttention: actor.needsAttention || attentionCount > 0,
         askCount: attentionCount,
+        isRetrying: actor.isRetrying,
       });
 
     const statusInfo = formatStandupStatusPresentation(resolved, locale);
@@ -552,6 +555,7 @@ export function buildStandupEntries(params: {
       modelRawTitle: formattedModel?.rawTitle ?? null,
       doneCount,
       inProgressCount,
+      teamWorking: village?.teamWorking === true,
       attentionCount,
       pendingApprovalsCount,
       pendingApprovals,

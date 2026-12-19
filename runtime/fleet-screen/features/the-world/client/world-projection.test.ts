@@ -34,6 +34,11 @@ import {
 } from "./engine/actor-presentation-policy.js";
 import type { TheWorldClientDeps } from "./deps.js";
 import {
+  resolveVillageAuraState,
+  resolveVillageSkyPinStatus,
+  resolveVillageWorkSource,
+} from "./village-aura-state.js";
+import {
   buildWorldSnapshot,
   MAX_WORLD_PLACE_RADIUS,
   PLAZA_ZONE_RADIUS,
@@ -964,5 +969,161 @@ describe("fleet routine projection and structured command directives", () => {
         { commandReactionsEnabled: true, calmRhythm: true },
       ),
     ).toEqual({ kind: "emote", emote: "cheer", durationSec: 1.6, hopBoost: 0, calmTier: true });
+  });
+
+  it("aligns village aura, sky pin status, and self vs team activity with real Console running/error/retrying states", () => {
+    const commodores: readonly ConsoleCommodoreSummary[] = [
+      // 1) Dori: fresh objective only, commodore idle -> idle (no false working)
+      makeSummary({
+        commodoreId: "cmd-dori",
+        alias: "도리",
+        theaters: [{ theaterId: "th-dori", label: "dori-repo", status: "available" }],
+      }),
+      // 2) Bori: commenced/open objective with no running session, commodore idle -> idle
+      makeSummary({
+        commodoreId: "cmd-bori",
+        alias: "보리",
+        theaters: [{ theaterId: "th-bori", label: "bori-repo", status: "available" }],
+      }),
+      // 3) Tori: commodore idle while team member is actively running -> self idle, team working
+      makeSummary({
+        commodoreId: "cmd-tori",
+        alias: "토리",
+        theaters: [{ theaterId: "th-tori", label: "tori-repo", status: "available" }],
+      }),
+      // 4) Retry: commodore retrying while team member is running -> error/retrying takes precedence
+      makeSummary({
+        commodoreId: "cmd-retry",
+        alias: "리라",
+        run: { phase: "retrying", reason: "rate_limited", totals: EMPTY_RUN_TOTALS },
+        theaters: [{ theaterId: "th-retry", label: "retry-repo", status: "available" }],
+      }),
+      // 5) Self turn with null step -> running with workStep: null (no "delegate" fallback)
+      makeSummary({
+        commodoreId: "cmd-self",
+        alias: "별이",
+        run: { phase: "turn", totals: EMPTY_RUN_TOTALS },
+        theaters: [{ theaterId: "th-self", label: "self-repo", status: "available" }],
+      }),
+    ];
+
+    const clusters: readonly ObjectiveCluster[] = [
+      {
+        id: "objective:obj-dori-fresh",
+        theaterId: "th-dori",
+        commodoreId: "cmd-dori",
+        title: "크로니클 링크 점검",
+        row: { order: 0, fold: [], glyph: "fresh" },
+        members: [],
+      },
+      {
+        id: "objective:obj-bori-idle",
+        theaterId: "th-bori",
+        commodoreId: "cmd-bori",
+        title: "유휴 진행 목표",
+        root: "obj-bori-idle",
+        row: { order: 0, fold: ["obj-bori-idle"] },
+        members: [{ objectiveId: "mem-bori-open", label: "Idle step", name: "Scout", after: [], progress: "open" }],
+      },
+      {
+        id: "objective:obj-tori-team",
+        theaterId: "th-tori",
+        commodoreId: "cmd-tori",
+        title: "팀 실행 목표",
+        root: "obj-tori-team",
+        row: { order: 0, fold: ["obj-tori-team"] },
+        members: [{ objectiveId: "mem-tori-run", label: "Edit", name: "Builder", after: [], progress: "running" }],
+      },
+      {
+        id: "objective:obj-retry-team",
+        theaterId: "th-retry",
+        commodoreId: "cmd-retry",
+        title: "재시도 중 팀 목표",
+        root: "obj-retry-team",
+        row: { order: 0, fold: ["obj-retry-team"] },
+        members: [{ objectiveId: "mem-retry-run", label: "Edit", name: "Worker", after: [], progress: "running" }],
+      },
+    ];
+
+    const deps = createWorldDepsFixture({
+      locale: "ko",
+      commodores,
+      asksByCommodoreId: new Map(),
+      clusters,
+    });
+    const snapshot = buildWorldSnapshot(deps, null, {}, {}, {}, {}, {});
+
+    const findVillage = (cid: string) => snapshot.villages.find((v) => v.commodoreId === cid)!;
+    const findCommodore = (cid: string) => snapshot.actors.find((a) => a.role === "commodore" && a.commodoreId === cid)!;
+
+    // 1) Dori (fresh only): idle across actor, village aura, and sky pin
+    const doriVillage = findVillage("cmd-dori");
+    const doriActor = findCommodore("cmd-dori");
+    expect(doriActor.state).toBe("idle");
+    expect(doriVillage.workStep).toBeNull();
+    expect(doriVillage.teamWorking).toBe(false);
+    expect(resolveVillageWorkSource(doriVillage, snapshot.actors)).toBe("none");
+    expect(resolveVillageAuraState(doriVillage, snapshot.actors)).toBe("idle");
+
+    // 2) Bori (commenced open objective, no running session): idle across actor, village aura, and sky pin
+    const boriVillage = findVillage("cmd-bori");
+    const boriActor = findCommodore("cmd-bori");
+    expect(boriActor.state).toBe("idle");
+    expect(boriVillage.workStep).toBeNull();
+    expect(boriVillage.teamWorking).toBe(false);
+    expect(resolveVillageWorkSource(boriVillage, snapshot.actors)).toBe("none");
+    expect(resolveVillageAuraState(boriVillage, snapshot.actors)).toBe("idle");
+
+    // 3) Tori (commodore idle + team member running): self stays idle, team owns running state
+    const toriVillage = findVillage("cmd-tori");
+    const toriActor = findCommodore("cmd-tori");
+    const toriMember = snapshot.actors.find((a) => a.id === "member:mem-tori-run")!;
+    expect(toriActor.state).toBe("idle");
+    expect(toriActor.workStep).toBeNull();
+    expect(toriMember.state).toBe("running");
+    expect(toriVillage.commodoreRunning).toBe(false);
+    expect(toriVillage.teamWorking).toBe(true);
+    expect(resolveVillageWorkSource(toriVillage, snapshot.actors)).toBe("team");
+    expect(resolveVillageAuraState(toriVillage, snapshot.actors)).toBe("working");
+    expect(resolveVillageSkyPinStatus(toriVillage, snapshot.actors)).toMatchObject({
+      auraState: "working",
+      kind: "running",
+      workSource: "team",
+      isRetrying: false,
+    });
+
+    // 4) Retry commodore + running team member: error/retrying is preserved and not masked by team work
+    const retryVillage = findVillage("cmd-retry");
+    const retryActor = findCommodore("cmd-retry");
+    expect(retryActor.state).toBe("error");
+    expect(retryActor.isRetrying).toBe(true);
+    expect(resolveVillageAuraState(retryVillage, snapshot.actors)).toBe("error");
+    expect(resolveVillageSkyPinStatus(retryVillage, snapshot.actors)).toMatchObject({
+      auraState: "error",
+      kind: "error",
+      isRetrying: true,
+      workSource: "team",
+    });
+
+    // 5) Self running turn with null step: stays generic working without "delegate" fallback
+    const selfVillage = findVillage("cmd-self");
+    const selfActor = findCommodore("cmd-self");
+    expect(selfActor.state).toBe("running");
+    expect(selfActor.workStep).toBeNull();
+    expect(selfActor.activity).toBeNull();
+    expect(selfVillage.commodoreRunning).toBe(true);
+    expect(selfVillage.workStep).toBeNull();
+    expect(resolveVillageWorkSource(selfVillage, snapshot.actors)).toBe("commodore");
+    expect(resolveVillageAuraState(selfVillage, snapshot.actors)).toBe("working");
+
+    // 6) Queued commodore stays idle in aura lighting while preserving queued status in sky pin metadata
+    const queuedVillage = { ...doriVillage, commodoreQueued: true };
+    expect(resolveVillageAuraState(queuedVillage)).toBe("idle");
+    expect(resolveVillageSkyPinStatus(queuedVillage)).toMatchObject({
+      auraState: "idle",
+      kind: "queued",
+      isRetrying: false,
+      workSource: "none",
+    });
   });
 });

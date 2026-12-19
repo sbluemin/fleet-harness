@@ -26,6 +26,7 @@ import type {
 import { playDistrictHover, playDistrictSelect } from "../engine/world-audio.js";
 import { getWorldT } from "../i18n/index.js";
 import { countPendingApprovalsByCommodore } from "../standup/standup-status-adapter.js";
+import { resolveVillageWorkSource } from "../village-aura-state.js";
 import type { TheWorldClientDeps } from "../deps.js";
 import { usePinnedDestinations } from "../world-store.js";
 import { WorldIcon } from "./world-icons.js";
@@ -54,7 +55,7 @@ type WarRoomSortMode = "tier" | "activity";
 type WarRoomTopTab = WorldWarRoomTab;
 type WarRoomViewMode = "villages" | "districts";
 type WarRoomDistrictScope = "all" | "shared" | "dirty";
-type WarRoomCommodoreFilter = "all" | "approval" | "attention" | "working";
+type WarRoomCommodoreFilter = "all" | "approval" | "error" | "attention" | "working";
 
 interface RankedVillage {
   readonly village: WorldVillageSpec;
@@ -68,11 +69,12 @@ function computeVillageStatusPriority(
   actor: WorldActorSpec | undefined,
   hasPendingApproval: boolean,
 ): number {
-  if (hasPendingApproval) return COMMODORE_STATUS_PRIORITY.decision + 1;
+  if (hasPendingApproval) return COMMODORE_STATUS_PRIORITY.error + 1;
   if (actor) return resolveCommodoreStatusFromActor(actor).priority;
+  if (village.hasError || village.isRetrying) return COMMODORE_STATUS_PRIORITY.error;
   if (village.needsAttention || village.openAsksCount > 0) return COMMODORE_STATUS_PRIORITY.decision;
-  if (village.workStep) return COMMODORE_STATUS_PRIORITY.running;
-  if (village.hasError) return COMMODORE_STATUS_PRIORITY.error;
+  if (resolveVillageWorkSource(village) !== "none") return COMMODORE_STATUS_PRIORITY.running;
+  if (village.commodoreQueued) return COMMODORE_STATUS_PRIORITY.queued;
   return COMMODORE_STATUS_PRIORITY.idle;
 }
 
@@ -286,6 +288,7 @@ export const WorldWarRoom = memo(function WorldWarRoom({
     commodoreFilterCounts,
   } = useMemo(() => {
     let approvalCount = 0;
+    let errorCount = 0;
     let attentionCount = 0;
     let workingCount = 0;
     const rows: { readonly entry: RankedVillage; readonly rankIndex: number }[] = [];
@@ -295,18 +298,21 @@ export const WorldWarRoom = memo(function WorldWarRoom({
       const actor = actorByCommodoreId.get(village.commodoreId);
       const resolved = actor ? resolveCommodoreStatusFromActor(actor) : null;
       const hasPendingApproval = (pendingApprovalCountByCommodoreId.get(village.commodoreId) ?? 0) > 0;
+      const isError =
+        village.hasError
+        || village.isRetrying === true
+        || Boolean(resolved?.isError);
       const isAttention =
         village.needsAttention
         || village.openAsksCount > 0
         || Boolean(resolved?.needsAttention);
-      const isWorking =
-        Boolean(village.workStep)
-        || village.districts.some((d) => Boolean(d.activeWorkStep))
-        || Boolean(resolved?.isRunning || resolved?.isQueued);
+      const isWorking = resolveVillageWorkSource(village, snapshot.actors) !== "none";
       if (hasPendingApproval) approvalCount += 1;
+      if (isError) errorCount += 1;
       if (isAttention) attentionCount += 1;
       if (isWorking) workingCount += 1;
       if (commodoreStatusFilter === "approval" && !hasPendingApproval) continue;
+      if (commodoreStatusFilter === "error" && !isError) continue;
       if (commodoreStatusFilter === "attention" && !isAttention) continue;
       if (commodoreStatusFilter === "working" && !isWorking) continue;
       if (normalizedCommodoreQuery) {
@@ -321,6 +327,7 @@ export const WorldWarRoom = memo(function WorldWarRoom({
       commodoreFilterCounts: {
         all: rankedVillages.length,
         approval: approvalCount,
+        error: errorCount,
         attention: attentionCount,
         working: workingCount,
       },
@@ -331,13 +338,16 @@ export const WorldWarRoom = memo(function WorldWarRoom({
     normalizedCommodoreQuery,
     pendingApprovalCountByCommodoreId,
     rankedVillages,
+    snapshot.actors,
   ]);
 
   useEffect(() => {
     if (commodoreStatusFilter === "approval" && commodoreFilterCounts.approval === 0) {
       setCommodoreStatusFilter("all");
+    } else if (commodoreStatusFilter === "error" && commodoreFilterCounts.error === 0) {
+      setCommodoreStatusFilter("all");
     }
-  }, [commodoreFilterCounts.approval, commodoreStatusFilter]);
+  }, [commodoreFilterCounts.approval, commodoreFilterCounts.error, commodoreStatusFilter]);
 
   return (
     <div
@@ -526,6 +536,20 @@ export const WorldWarRoom = memo(function WorldWarRoom({
                         >
                           <span className="the-world-approval-dot" aria-hidden="true" />
                           <span>{t("theWorld.warRoom.commodoreFilterApproval", { count: commodoreFilterCounts.approval })}</span>
+                        </button>
+                      ) : null}
+                      {commodoreFilterCounts.error > 0 ? (
+                        <button
+                          type="button"
+                          data-testid="world-war-room-commodore-filter-error"
+                          className={`the-world-wr-filter-pill is-error has-error${commodoreStatusFilter === "error" ? " is-active" : ""}`}
+                          aria-pressed={commodoreStatusFilter === "error"}
+                          onClick={() => {
+                            playDistrictHover();
+                            setCommodoreStatusFilter("error");
+                          }}
+                        >
+                          {t("theWorld.warRoom.commodoreFilterError", { count: commodoreFilterCounts.error })}
                         </button>
                       ) : null}
                       <button
@@ -993,36 +1017,40 @@ export const WorldWarRoom = memo(function WorldWarRoom({
                         const pendingApprovalCount = pendingApprovalCountByCommodoreId.get(village.commodoreId) ?? 0;
                         const hasPendingApproval = pendingApprovalCount > 0;
                         const resolvedStatus = actor ? resolveCommodoreStatusFromActor(actor) : null;
+                        const workSource = resolveVillageWorkSource(village, snapshot.actors);
+                        const isErrorState =
+                          resolvedStatus?.kind === "error"
+                          || village.hasError
+                          || village.isRetrying === true;
                         const statusKind = hasPendingApproval
                           ? "approval"
-                          : resolvedStatus
-                            ? (resolvedStatus.kind === "decision"
-                                ? "attention"
-                                : resolvedStatus.kind === "running" || resolvedStatus.kind === "queued"
-                                  ? "working"
-                                  : resolvedStatus.kind === "error"
-                                    ? "error"
-                                    : "idle")
-                            : village.needsAttention || village.openAsksCount > 0
+                          : isErrorState
+                            ? "error"
+                            : resolvedStatus?.kind === "decision" || village.needsAttention || village.openAsksCount > 0
                               ? "attention"
-                              : village.workStep
+                              : resolvedStatus?.kind === "running" || workSource !== "none"
                                 ? "working"
-                                : village.hasError
-                                  ? "error"
-                                  : "idle";
+                                : "idle";
                         const statusLabel = hasPendingApproval
                           ? (pendingApprovalCount > 1
                               ? t("theWorld.fastTravel.statusApprovalCount", { count: pendingApprovalCount })
                               : t("theWorld.fastTravel.statusApproval"))
-                          : resolvedStatus
-                            ? formatCommodoreStatusLabel(resolvedStatus, locale)
+                          : isErrorState
+                            ? formatCommodoreStatusLabel(
+                                resolvedStatus?.kind === "error"
+                                  ? resolvedStatus
+                                  : { kind: "error", step: null, isRetrying: village.isRetrying === true },
+                                locale,
+                              )
                             : statusKind === "attention"
                               ? t("theWorld.fastTravel.statusAttention")
-                              : statusKind === "working"
-                                ? t("theWorld.fastTravel.statusWorking")
-                                : statusKind === "error"
-                                  ? t("theWorld.fastTravel.statusError")
-                                  : null;
+                              : resolvedStatus?.kind === "running"
+                                ? formatCommodoreStatusLabel(resolvedStatus, locale)
+                                : workSource === "team"
+                                  ? t("theWorld.fastTravel.statusTeamWorking")
+                                  : resolvedStatus?.kind === "queued"
+                                    ? formatCommodoreStatusLabel(resolvedStatus, locale)
+                                    : null;
                         const totalOpenObjectives = activityRank.activeCount + activityRank.reviewCount;
                         const metaParts = [
                           ...(sortMode === "tier" && vEntries > 0

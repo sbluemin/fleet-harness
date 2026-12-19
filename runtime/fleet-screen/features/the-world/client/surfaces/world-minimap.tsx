@@ -3,7 +3,8 @@ import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
 import { forwardRef, memo, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
-import { isCommodoreActivelyWorking } from "../../shared/commodore-status-projection.js";
+import { formatCommodoreStatusLabel } from "../../shared/commodore-status-projection.js";
+import { resolveVillageWorkSource } from "../village-aura-state.js";
 import {
   WORLD_ROUNDTABLE_POS,
   type WorldActorSpec,
@@ -44,7 +45,7 @@ const MAX_WORLD_RADIUS_EXPANDED = 196;
 /** `world-projection.ts`의 1링(≈56m)·2링(≈94m)·3링(≈120m) 마을 링 가이드 기준 반경(m). */
 const VILLAGE_RING_GUIDES_M = [56, 94, 120] as const;
 
-type TacticalStatusFilter = "all" | "approval" | "attention" | "working";
+type TacticalStatusFilter = "all" | "approval" | "error" | "attention" | "working";
 
 /** 승인 대기 시맨틱 배지·범례 공용 방패 실루엣 경로 (확인 필요 원형 `!` 배지와 형태·토큰 모두 분리). */
 const APPROVAL_SHIELD_PATH = "M0 -6.4 L5.5 -3.7 L5.0 1.8 C4.5 4.4 2.3 5.9 0 6.8 C-2.3 5.9 -4.5 4.4 -5.0 1.8 L-5.5 -3.7 Z";
@@ -632,14 +633,14 @@ export const WorldMinimap = memo(
     const mappedVillages = useMemo(() => {
       return villages.map((v) => {
         const pt = projectToMap(v.x, v.z, metrics);
+        const actor = actorByCommodoreId.get(v.commodoreId);
         const pendingApprovalCount = pendingApprovalCountByCommodoreId.get(v.commodoreId) ?? 0;
         const hasPendingApproval = pendingApprovalCount > 0;
+        const isRetrying = v.isRetrying === true || actor?.isRetrying === true;
+        const isError = v.hasError || isRetrying || actor?.state === "error";
         const isAttention = v.needsAttention || v.openAsksCount > 0;
-        const isWorking = isCommodoreActivelyWorking({
-          actor: actorByCommodoreId.get(v.commodoreId),
-          villageWorkStep: v.workStep,
-          districtActiveWorkSteps: v.districts.map((d) => d.activeWorkStep),
-        });
+        const workSource = resolveVillageWorkSource(v, actors);
+        const isWorking = workSource !== "none";
         const isPinned = pinnedCommodoreIds.has(v.commodoreId);
         const dotR = resolveVillageDotRadius(v.overallTier, expanded, villages.length);
         return {
@@ -648,13 +649,16 @@ export const WorldMinimap = memo(
           my: pt.my,
           pendingApprovalCount,
           hasPendingApproval,
+          isError,
+          isRetrying,
           isAttention,
+          workSource,
           isWorking,
           isPinned,
           dotR,
         };
       });
-    }, [villages, pendingApprovalCountByCommodoreId, actorByCommodoreId, metrics, pinnedCommodoreIds, expanded]);
+    }, [villages, pendingApprovalCountByCommodoreId, actorByCommodoreId, actors, metrics, pinnedCommodoreIds, expanded]);
 
     const {
       sharedLinks,
@@ -779,18 +783,21 @@ export const WorldMinimap = memo(
       [selectedSharedTheater],
     );
 
-    const { approvalCount, attentionCount, workingCount, matchedVillageIds } = useMemo(() => {
+    const { approvalCount, errorCount, attentionCount, workingCount, matchedVillageIds } = useMemo(() => {
       let appr = 0;
+      let err = 0;
       let attn = 0;
       let work = 0;
       const matched = new Set<string>();
       for (const m of mappedVillages) {
         if (m.hasPendingApproval) appr += 1;
+        if (m.isError) err += 1;
         if (m.isAttention) attn += 1;
         if (m.isWorking) work += 1;
         const matchesStatus =
           statusFilter === "all"
           || (statusFilter === "approval" && m.hasPendingApproval)
+          || (statusFilter === "error" && m.isError)
           || (statusFilter === "attention" && m.isAttention)
           || (statusFilter === "working" && m.isWorking);
         const matchesShared =
@@ -799,8 +806,20 @@ export const WorldMinimap = memo(
           matched.add(m.village.id);
         }
       }
-      return { approvalCount: appr, attentionCount: attn, workingCount: work, matchedVillageIds: matched };
+      return {
+        approvalCount: appr,
+        errorCount: err,
+        attentionCount: attn,
+        workingCount: work,
+        matchedVillageIds: matched,
+      };
     }, [mappedVillages, statusFilter, selectedSharedTheater, selectedSharedVillageIds]);
+
+    useEffect(() => {
+      if (statusFilter === "error" && errorCount === 0) {
+        setStatusFilter("all");
+      }
+    }, [errorCount, statusFilter]);
 
     const labelMaskId = useId();
     const pickerCutoutRef = useRef<SVGRectElement>(null);
@@ -1157,16 +1176,22 @@ export const WorldMinimap = memo(
             <circle r={expanded ? 4.6 : 3.2} className="the-world-minimap-roundtable-dot" />
           </g>
 
-          {/* 사령관 마을 노드 (티어별 크기 · 고대비 테두리 · 즐겨찾기 링 · 승인 대기/확인 필요/작업 중 표식) */}
-          {mappedVillages.map(({ village: v, mx, my, pendingApprovalCount, hasPendingApproval, isAttention, isWorking, isPinned, dotR }) => {
+          {/* 사령관 마을 노드 (티어별 크기 · 고대비 테두리 · 즐겨찾기 링 · 승인 대기/오류·재시도/확인 필요/작업 중 표식) */}
+          {mappedVillages.map(({ village: v, mx, my, pendingApprovalCount, hasPendingApproval, isError, isRetrying, isAttention, workSource, isWorking, isPinned, dotR }) => {
             const subParts = [t("theWorld.tier.badge", { tier: v.overallTier })];
             if (hasPendingApproval) {
               subParts.push(t("theWorld.minimap.approvalSub", { count: pendingApprovalCount }));
             }
-            if (isAttention) {
+            if (isError) {
+              subParts.push(
+                formatCommodoreStatusLabel({ kind: "error", step: null, isRetrying }, locale, { includeStep: false }),
+              );
+            } else if (isAttention) {
               subParts.push(t("theWorld.fastTravel.statusAttention"));
-            } else if (!hasPendingApproval && v.activeObjectiveCount > 0) {
-              subParts.push(t("theWorld.minimap.activeGoalsSub", { count: v.activeObjectiveCount }));
+            } else if (workSource === "team") {
+              subParts.push(t("theWorld.fastTravel.statusTeamWorking"));
+            } else if (!hasPendingApproval && (v.runningObjectiveCount ?? 0) > 0) {
+              subParts.push(t("theWorld.minimap.activeGoalsSub", { count: v.runningObjectiveCount ?? 0 }));
             }
             const sharedList = sharedTheaterNamesByVillageId.get(v.id);
             if (expanded && sharedList && sharedList.length > 0) {
@@ -1194,7 +1219,7 @@ export const WorldMinimap = memo(
             return (
               <g
                 key={v.id}
-                className={`the-world-minimap-village${hasPendingApproval ? " is-approval" : ""}${isAttention ? " is-attention" : ""}${!hasPendingApproval && !isAttention && isWorking ? " is-working" : ""}${isPinned ? " is-pinned" : ""}${v.overallTier >= 5 ? " is-tier5" : ""}${isHovered ? " is-hovered" : ""}${isFilteredOut ? " is-filtered-out" : ""}${isSelectedMatch ? " is-selected-match" : ""}`}
+                className={`the-world-minimap-village${hasPendingApproval ? " is-approval" : ""}${isError ? " is-error" : ""}${isAttention ? " is-attention" : ""}${!hasPendingApproval && !isError && !isAttention && isWorking ? " is-working" : ""}${isPinned ? " is-pinned" : ""}${v.overallTier >= 5 ? " is-tier5" : ""}${isHovered ? " is-hovered" : ""}${isFilteredOut ? " is-filtered-out" : ""}${isSelectedMatch ? " is-selected-match" : ""}`}
                 data-tone={v.tone}
                 data-tier={v.overallTier}
                 data-village-id={v.id}
@@ -1237,7 +1262,7 @@ export const WorldMinimap = memo(
                   }
                   className="the-world-minimap-hit"
                 />
-                {hasPendingApproval || isAttention || isWorking ? (
+                {hasPendingApproval || isError || isAttention || isWorking ? (
                   <circle r={dotR + (expanded ? 4.8 : 3.0)} className="the-world-minimap-pulse" />
                 ) : null}
                 {v.overallTier >= 5 ? (
@@ -1452,17 +1477,21 @@ export const WorldMinimap = memo(
                 [
                   { id: "all", label: t("theWorld.minimap.filterAll"), count: mappedVillages.length },
                   { id: "approval", label: t("theWorld.minimap.filterApproval"), count: approvalCount },
+                  ...(errorCount > 0
+                    ? [{ id: "error" as const, label: t("theWorld.minimap.filterError"), count: errorCount }]
+                    : []),
                   { id: "attention", label: t("theWorld.minimap.filterAttention"), count: attentionCount },
                   { id: "working", label: t("theWorld.minimap.filterWorking"), count: workingCount },
-                ] as const
+                ] as readonly { readonly id: TacticalStatusFilter; readonly label: string; readonly count: number }[]
               ).map((item) => {
                 const active = statusFilter === item.id;
                 const isApprovalBtn = item.id === "approval";
+                const isErrorBtn = item.id === "error";
                 return (
                   <button
                     key={item.id}
                     type="button"
-                    className={`the-world-minimap-filter-btn${active ? " is-active" : ""}${isApprovalBtn ? " is-approval" : ""}${isApprovalBtn && item.count > 0 ? " has-approval" : ""}${item.id === "attention" && item.count > 0 ? " has-attention" : ""}`}
+                    className={`the-world-minimap-filter-btn${active ? " is-active" : ""}${isApprovalBtn ? " is-approval" : ""}${isApprovalBtn && item.count > 0 ? " has-approval" : ""}${isErrorBtn ? " is-error has-error" : ""}${item.id === "attention" && item.count > 0 ? " has-attention" : ""}`}
                     aria-label={item.id === "attention" ? t("theWorld.minimap.filterAttentionAria", { count: attentionCountLabel }) : undefined}
                     aria-pressed={active}
                     data-filter-id={item.id}

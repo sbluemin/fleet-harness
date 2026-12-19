@@ -623,41 +623,39 @@ export function buildWorldSnapshot(
         || cluster.row?.glyph === "review"
         || cluster.members.some((m) => !m.pending && (m.awaitingInput === true || m.progress === "awaiting")),
     );
-    let hasRunningObjective = false;
-    let objectiveLiveStep: string | null = null;
+    let runningObjectiveCount = 0;
+    let teamLiveStep: string | null = null;
     for (const cluster of commodoreClusters) {
+      let clusterHasRunningSession = false;
       const rootRec = cluster.root ? recordById.get(cluster.root) : undefined;
       const rootLive = cluster.root ? deps.getSessionWorkStep?.(cluster.root) : undefined;
-      const clusterRowActive =
-        cluster.row !== undefined
-        && cluster.row.glyph !== "done"
-        && cluster.row.glyph !== "fresh"
-        && cluster.row.glyph !== "review"
-        && cluster.row.personTurnAt === undefined;
-      if (rootRec?.status === "running" || rootLive?.working === true || clusterRowActive) {
-        hasRunningObjective = true;
-        if (!objectiveLiveStep && rootLive?.step) {
-          objectiveLiveStep = rootLive.step;
+      if (rootRec?.status === "running" || rootLive?.working === true) {
+        clusterHasRunningSession = true;
+        if (!teamLiveStep && rootLive?.step) {
+          teamLiveStep = rootLive.step;
         }
       }
       for (const member of cluster.members) {
         if (member.pending || member.progress === "done") continue;
         const memLive = deps.getSessionWorkStep?.(member.objectiveId);
         if (member.progress === "running" || memLive?.working === true) {
-          hasRunningObjective = true;
-          if (!objectiveLiveStep && memLive?.step) {
-            objectiveLiveStep = memLive.step;
+          clusterHasRunningSession = true;
+          if (!teamLiveStep && memLive?.step) {
+            teamLiveStep = memLive.step;
           }
         }
       }
+      if (clusterHasRunningSession) {
+        runningObjectiveCount += 1;
+      }
     }
+    const hasRunningTeam = runningObjectiveCount > 0;
 
+    // 사령관 본인의 상태는 본인 턴·오류·재시도와 사람 차례만 반영한다(소속 팀 작업은 마을/담당자에 분리 보존).
     const status = resolveCommodoreStatus({
       run,
       openAsksCount,
-      hasActiveObjective: hasRunningObjective,
       hasObjectiveAttention: anyClusterNeedsAttention,
-      objectiveWorkStep: objectiveLiveStep,
     });
     const sharedCommodore = projectWorldCommodoreActor({
       commodore: row,
@@ -666,11 +664,12 @@ export function buildWorldSnapshot(
       openAsksCount,
       locale: localeStr,
       commodoreGifts,
-      hasActiveObjective: hasRunningObjective,
       hasObjectiveAttention: anyClusterNeedsAttention,
-      objectiveWorkStep: objectiveLiveStep,
     });
     const isError = status.isError;
+    const isRetrying = status.isRetrying;
+    const commodoreRunning = run.phase === "turn";
+    const commodoreQueued = status.isQueued;
     const hasAsk = sharedCommodore.needsAttention;
     const commodoreName = sharedCommodore.name;
     const rawModel = view?.run.session?.model ?? view?.state.model ?? view?.defaults.model ?? null;
@@ -708,7 +707,7 @@ export function buildWorldSnapshot(
     const { villageRadius, placements } = computeVillageLayout(row.theaters.length, anchor.x, anchor.z, gateAngle);
 
     const villageNeedsAttention = hasAsk || anyClusterNeedsAttention;
-    const villageWorkStep: string | null = sharedCommodore.workStep ?? objectiveLiveStep ?? (hasRunningObjective ? "delegate" : null);
+    const villageWorkStep: string | null = commodoreRunning ? sharedCommodore.workStep : null;
     const visibleTheaters = row.theaters.slice(0, MAX_DISTRICTS_PER_VILLAGE);
 
     let totalFiles = 0;
@@ -767,13 +766,7 @@ export function buildWorldSnapshot(
         matchedObjectiveIdSet.add(cluster.id);
         const rootRec = cluster.root ? recordById.get(cluster.root) : undefined;
         const rootLive = cluster.root ? deps.getSessionWorkStep?.(cluster.root) : undefined;
-        const clusterRowActive =
-          cluster.row !== undefined
-          && cluster.row.glyph !== "done"
-          && cluster.row.glyph !== "fresh"
-          && cluster.row.glyph !== "review"
-          && cluster.row.personTurnAt === undefined;
-        if (rootRec?.status === "running" || rootLive?.working === true || clusterRowActive) {
+        if (rootRec?.status === "running" || rootLive?.working === true) {
           hasRunningCluster = true;
           if (!clusterLiveStep && rootLive?.step) {
             clusterLiveStep = rootLive.step;
@@ -801,10 +794,13 @@ export function buildWorldSnapshot(
         (ask) => Boolean(ask.objectiveId && matchedObjectiveIdSet.has(ask.objectiveId)),
       );
       const hasUnscopedAsk = snap.asks.some((ask) => !ask.objectiveId);
+      const districtHasRunningWork =
+        status === "available"
+        && (hasRunningCluster || (visibleTheaters.length === 1 && commodoreRunning));
       const districtActiveWorkStep: string | null = status === "available"
         ? (hasRunningCluster
             ? (clusterLiveStep ?? sharedCommodore.workStep ?? "edit")
-            : visibleTheaters.length === 1
+            : visibleTheaters.length === 1 && commodoreRunning
               ? sharedCommodore.workStep
               : null)
         : null;
@@ -839,6 +835,7 @@ export function buildWorldSnapshot(
         nextTierThreshold: dev.nextTierThreshold,
         linkedObjectiveIds,
         activeWorkStep: districtActiveWorkStep,
+        hasRunningWork: districtHasRunningWork,
         needsAttention: districtNeedsAttention,
         hasError: isError,
         ...(status === "available" && metric?.git ? { git: metric.git } : {}),
@@ -876,6 +873,12 @@ export function buildWorldSnapshot(
       deliverablePrCount,
       deliverableEvidenceCount,
       activeObjectiveCount,
+      runningObjectiveCount,
+      commodoreRunning,
+      commodoreQueued,
+      isRetrying,
+      teamWorking: hasRunningTeam,
+      teamWorkStep: teamLiveStep,
       workStep: villageWorkStep,
       needsAttention: villageNeedsAttention,
       hasError: isError,
@@ -915,6 +918,7 @@ export function buildWorldSnapshot(
 
     actors.push({
       ...sharedCommodore,
+      isRetrying,
       workTicker: commodoreTicker,
       subtitle: theaterLabels.length > 0 ? `${roleCommodore} · ${theaterLabels[0]}` : roleCommodore,
       zoneId: villageId,
