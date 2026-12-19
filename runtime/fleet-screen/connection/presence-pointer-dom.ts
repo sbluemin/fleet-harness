@@ -294,6 +294,8 @@ export function createRippleElement(
     height: "24px",
     borderRadius: "9999px",
     border: `2px solid ${color ?? CURSOR_COLOR_TOKEN}`,
+    // A surface can be lighter or darker than the theme. Keep both edges inside the device ring.
+    boxShadow: "inset 0 0 0 1.5px var(--text-primary), inset 0 0 0 3px var(--ink-abyss)",
     boxSizing: "border-box",
     pointerEvents: "none",
     userSelect: "none",
