@@ -23,7 +23,8 @@ import { createLaunchService, recipientReplyTool } from "../host/launch.js";
 import { createCommanderMcpTools, createMemberMcpTools, createObjectiveMcpTools, COMMANDER_TOOL_RENAMES, MEMBER_TOOL_RENAMES, FLEET_COMMANDER_TOOL_NAMES, FLEET_MEMBER_TOOL_NAMES } from "../host/objective-tools.js";
 import { createObjectiveRoutes } from "../host/routes.js";
 import { createObjectiveStore, ObjectiveStoreError, type ObjectiveStore } from "../host/store.js";
-import { extensionOf, MAX_FOLLOWUPS, MAX_MEMBERS, MAX_MISSIONS, MAX_PREREQUISITES, MAX_TITLE, type Objective, type ObjectiveEvent } from "@fleet-console/protocol/features/objectives/shared/types";
+import { extensionOf, MAX_FOLLOWUPS, MAX_MEMBERS, MAX_MISSIONS, MAX_PREREQUISITES, MAX_STEER_NOTICE_TEXT, MAX_STEER_NOTICES, MAX_TITLE, type Objective, type ObjectiveEvent } from "@fleet-console/protocol/features/objectives/shared/types";
+import { createBoardViews } from "../host/views.js";
 import { RESULT_LIMITS, type ObjectiveResult } from "@fleet-console/protocol/features/objectives/shared/results";
 import { createGhPrLookup, createPrStatusService } from "../host/pr-status.js";
 import { readLaunchVariantGroups } from "@fleet-console/protocol/features/objectives/shared/records/launch-variants";
@@ -4639,5 +4640,85 @@ describe("Objectives contract", () => {
     expect(await start.execute({ action: "commence", objectiveId: legacy.id, retroRefs: [ref(1)] }, { cwd: h.workspace }))
       .toMatchObject({ structuredContent: { ok: true, skippedRetroRefs: [0] } });
     expect(restarted.store.find(legacy.id)).not.toHaveProperty("retrospectiveRefs");
+  });
+
+  it("persists steer notices for the Commander on read and mine while isolating members, other objectives, row views, and direct messages", async () => {
+    const h = planningBoard();
+    const { id } = await h.launch.create({ commodoreId: "c1", theaterId: "t1", title: "Primary", missions: [{ text: "work" }] });
+    const other = await h.launch.create({ commodoreId: "c1", theaterId: "t1", title: "Other" });
+    const member = h.store.memberAdd(id, { role: "implementer", launch: SONNET }, "human").members[0]!.id;
+    await h.launch.startCommander(id);
+    await h.launch.startCommander(other.id);
+    await h.launch.muster(id);
+
+    const readBoard = async (caller: string, name: "read" | "mine", callFn = h.call) =>
+      (await callFn(name, {}, caller)).structuredContent.objective as Record<string, unknown>;
+
+    // Steer notices are omitted before any non-empty steer context arrives.
+    expect(await readBoard(id, "read")).not.toHaveProperty("notices");
+    expect(await readBoard(id, "mine")).not.toHaveProperty("notices");
+
+    // Empty and whitespace-only steers do not create notices.
+    await h.launch.steer(id, { actor: "human", context: "   \n\t  " });
+    await h.launch.steer(id, { actor: "human" });
+    expect(await readBoard(id, "read")).not.toHaveProperty("notices");
+
+    // Non-empty steers persist trimmed text with actor metadata; direct messages and relays do not leak into notices.
+    await h.launch.steer(id, { actor: "human", context: "  Report Papercuts friction with exact tool names.  " });
+    await h.launch.steer(id, { actor: { kind: "commodore", commodoreId: "c1" }, context: "Second notice from commodore." });
+    await h.launch.message(id, null, "Direct commander chat must not enter notices.", { actor: "human" });
+    await h.launch.message(id, member, "Direct member chat must not enter notices.", { actor: "human" });
+    await h.launch.relay(id, member, "Commander-to-member relay must not enter notices.");
+
+    const expectedNotices = [
+      expect.objectContaining({ id: expect.any(String), at: expect.any(String), by: "human", text: "Report Papercuts friction with exact tool names." }),
+      expect.objectContaining({ id: expect.any(String), at: expect.any(String), by: { kind: "commodore", commodoreId: "c1" }, text: "Second notice from commodore." }),
+    ];
+    expect((await readBoard(id, "read")).notices).toEqual(expectedNotices);
+    expect((await readBoard(id, "mine")).notices).toEqual(expectedNotices);
+
+    // Permission, target, and view boundaries:
+    // - Non-participant is refused.
+    expect(await h.call("read", {}, "outsider-session")).toMatchObject({ isError: true, structuredContent: { error: "not_participant" } });
+    expect(await h.call("mine", {}, "outsider-session")).toMatchObject({ isError: true, structuredContent: { error: "not_participant" } });
+    // - Same-objective member never sees commander-only steer notices.
+    expect(await readBoard(member, "read")).not.toHaveProperty("notices");
+    expect(await readBoard(member, "mine")).not.toHaveProperty("notices");
+    // - Another objective never sees this objective's steer notices.
+    expect(await readBoard(other.id, "read")).not.toHaveProperty("notices");
+    expect(await readBoard(other.id, "mine")).not.toHaveProperty("notices");
+    // - List rowView never dumps steer notices.
+    expect(createBoardViews(h.ctx, h.store).rowView(h.store.find(id)!)).not.toHaveProperty("notices");
+
+    // Persists across restart and fresh commander session generation.
+    const restarted = h.restart();
+    const restartedTools = createObjectiveMcpTools(h.ctx, restarted.store, restarted.launch);
+    const restartedCall = async (name: string, args: Record<string, unknown>, callerId?: string) =>
+      await restartedTools.find((tool) => tool.name === name)!.execute(args, {
+        cwd: h.workspace,
+        ...(callerId ? { caller: { kind: "objectiveRecord" as const, objectiveId: callerId } } : {}),
+      }) as { isError: boolean; structuredContent: Record<string, unknown> };
+    h.chatGenerations.set(id, "fresh-commander-session");
+    expect((await readBoard(id, "read", restartedCall)).notices).toEqual(expectedNotices);
+    expect((await readBoard(id, "mine", restartedCall)).notices).toEqual(expectedNotices);
+    expect(await readBoard(member, "read", restartedCall)).not.toHaveProperty("notices");
+
+    // Length and count bounds keep MCP responses bounded.
+    const overlong = "x".repeat(MAX_STEER_NOTICE_TEXT + 50);
+    await restarted.launch.steer(id, { actor: "human", context: overlong });
+    for (let i = 0; i < MAX_STEER_NOTICES; i += 1) {
+      await restarted.launch.steer(id, { actor: "human", context: `Notice #${i + 1}` });
+    }
+    const bounded = (await readBoard(id, "read", restartedCall)).notices as readonly { text: string }[];
+    expect(bounded).toHaveLength(MAX_STEER_NOTICES);
+    expect(bounded[0]!.text).toBe("Notice #1");
+    expect(bounded.at(-1)!.text).toBe(`Notice #${MAX_STEER_NOTICES}`);
+
+    // Verify clipping directly on a single overlong steer.
+    await restarted.launch.steer(other.id, { actor: "human", context: overlong });
+    const clipped = (await readBoard(other.id, "read", restartedCall)).notices as readonly { text: string }[];
+    expect(clipped).toHaveLength(1);
+    expect(clipped[0]!.text.length).toBe(MAX_STEER_NOTICE_TEXT);
+    expect(clipped[0]!.text.endsWith("…")).toBe(true);
   });
 });

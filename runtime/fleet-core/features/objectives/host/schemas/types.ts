@@ -31,6 +31,8 @@ import {
   MAX_RETRO_PAIRS,
   MAX_RETRO_TEXT,
   MAX_ROLE,
+  MAX_STEER_NOTICE_TEXT,
+  MAX_STEER_NOTICES,
   MAX_TITLE,
   PERSON_HOLD_TARGETS,
   type CriterionProposalInput,
@@ -75,6 +77,12 @@ export const objectiveActionSchema = z.object({
   handoff: z.lazy(() => storedHandoffSchema).optional(),
   proposal: z.object({ id: ids, kind: z.enum(["add", "revise", "retire", "recheck"]), target: ids.optional(), text: z.string().optional(), reason: z.string().optional(), annotation: z.string().optional(), annotationBy: objectiveActorSchema.optional() }).strict().optional(),
 }).strict();
+export const storedSteerNoticesSchema = z.array(z.object({
+  id: ids,
+  at: z.number().finite(),
+  by: objectiveActorSchema,
+  text: z.string().trim().min(1).max(MAX_STEER_NOTICE_TEXT),
+}).strict()).max(MAX_STEER_NOTICES);
 const title = z.string().trim().min(1).max(MAX_TITLE);
 const note = z.string().max(MAX_NOTE);
 export const missionTextSchema = z.string().trim().min(1).max(MAX_MISSION_TEXT);
