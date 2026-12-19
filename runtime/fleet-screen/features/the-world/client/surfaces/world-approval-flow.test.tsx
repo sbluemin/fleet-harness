@@ -9,6 +9,7 @@ import type { TheWorldClientDeps } from "../deps.js";
 import type { WorldActorSpec, WorldApprovalDecision, WorldQuestApprovalSummary, WorldQuestBoardData, WorldSnapshot } from "../../shared/world-types.js";
 import { buildStandupEntries, hasStandupAgenda } from "../standup/standup-status-adapter.js";
 import { WorldApprovalCard } from "./world-approval-card.js";
+import { WorldHud } from "./world-hud.js";
 import { WorldQuestBoardModal } from "./world-quest-board.js";
 import { WorldStandupOverlay } from "./world-standup-overlay.js";
 
@@ -810,5 +811,115 @@ describe("in-world permission approval flow", () => {
     });
     expect(container.querySelector('[data-testid="world-muster-note-textarea"]')).not.toBeNull();
     expect(container.querySelector('[data-testid="world-muster-note-result-panel"]')).toBeNull();
+  });
+
+  it("reuses Console renderApprovalCard in floating WorldApprovalCard for approvals and browser handoffs", async () => {
+    const { render, mountNode: container } = setupMount();
+    const renderApprovalCard = vi.fn(({ approvalId, actions }: {
+      readonly approvalId: string;
+      readonly actions?: React.ReactNode;
+    }) => (
+      <article className="approval-card" data-testid={`shared-card-${approvalId}`}>
+        <span>{approvalId}</span>
+        {actions}
+      </article>
+    ));
+    const onCollapse = vi.fn();
+    const onFocusActor = vi.fn();
+    const deps = {
+      ...makeDeps(vi.fn().mockResolvedValue(undefined)),
+      renderApprovalCard,
+    } as unknown as TheWorldClientDeps;
+
+    const handoff: WorldQuestApprovalSummary = {
+      id: "browser:space-1",
+      type: "browser.handoff",
+      createdAt: Date.now() - 4_000,
+      expiresAt: Date.now() + 90_000,
+      actorId: "commodore:tori",
+      commodoreId: "tori",
+      subjectName: "토리",
+      browserSpaceId: "space-1",
+      browserTabTitle: "로그인 페이지",
+      browserReason: "2단계 인증 완료 후 반환해 주세요",
+    };
+
+    render(
+      <WorldApprovalCard
+        approvals={[handoff]}
+        deps={deps}
+        onOpenDrawer={vi.fn()}
+        onFocusActor={onFocusActor}
+        onCollapse={onCollapse}
+      />,
+    );
+
+    expect(container.querySelector('[data-testid="shared-card-browser:space-1"]')).not.toBeNull();
+    expect(container.querySelector(".the-world-approval-card.is-shared-card")).not.toBeNull();
+
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="world-approval-focus-actor"]')!.click();
+    });
+    expect(onFocusActor).toHaveBeenCalledWith("commodore:tori");
+
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="world-approval-collapse"]')!.click();
+    });
+    expect(onCollapse).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows countdown and <=30s low warning on collapsed WorldHud approval chip", () => {
+    vi.useFakeTimers();
+    const baseNow = 1_770_000_000_000;
+    vi.setSystemTime(baseNow);
+    try {
+      const { render, mountNode: container } = setupMount();
+      const snapshot = {
+        actors: [],
+        villages: [],
+        attentionCount: 0,
+      } as unknown as WorldSnapshot;
+      const renderApprovalLifeRing = ({ seconds }: { readonly seconds?: number }) => (
+        <span className="approval-life" data-testid="hud-life-ring" data-seconds={seconds} />
+      );
+
+      const renderHud = (expiresAt: number) => {
+        render(
+          <WorldHud
+            snapshot={snapshot}
+            locale="ko"
+            reducedMotion={false}
+            toastMessage={null}
+            hideBottom={false}
+            pendingApprovalsCount={2}
+            soonestApprovalExpiresAt={expiresAt}
+            renderApprovalLifeRing={renderApprovalLifeRing}
+            approvalCardCollapsed
+            onStatusBanner={vi.fn()}
+          />,
+        );
+      };
+
+      // Normal countdown (> 30s)
+      renderHud(baseNow + 95_000);
+      const chip = container.querySelector<HTMLButtonElement>('[data-hud-entry="approvals"]');
+      expect(chip).not.toBeNull();
+      expect(chip?.getAttribute("data-approval-collapsed")).toBe("true");
+      expect(chip?.getAttribute("data-approval-low")).toBe("false");
+      expect(chip?.classList.contains("is-low")).toBe(false);
+      expect(container.querySelector('[data-testid="world-hud-approval-timer"]')?.textContent).toBe("1:35");
+      expect(container.querySelector('[data-testid="hud-life-ring"]')).not.toBeNull();
+
+      // Low warning (<= 30s)
+      renderHud(baseNow + 24_000);
+      const lowChip = container.querySelector<HTMLButtonElement>('[data-hud-entry="approvals"]');
+      expect(lowChip?.getAttribute("data-approval-low")).toBe("true");
+      expect(lowChip?.classList.contains("is-low")).toBe(true);
+      expect(container.querySelector(".the-world-bar.is-status-bar.is-approval-low")).not.toBeNull();
+      expect(container.querySelector('[data-testid="world-hud-approval-timer"]')?.classList.contains("is-low")).toBe(true);
+      expect(container.querySelector('[data-testid="world-hud-approval-timer"]')?.textContent).toBe("0:24");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

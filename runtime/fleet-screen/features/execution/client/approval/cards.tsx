@@ -16,7 +16,7 @@ export function ignoreApprovalRepeat(event: KeyboardEvent<HTMLElement>): void {
   if (event.repeat && (event.key === "Enter" || event.key === " ")) event.preventDefault();
 }
 
-export function useApprovalAnswer(id: string) {
+export function useApprovalAnswer(id: string, onAnswered?: () => void) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<"failed" | "experiment_disabled" | null>(null);
   const answer = (decision: ApprovalDecision) => () => {
@@ -24,6 +24,7 @@ export function useApprovalAnswer(id: string) {
     setPending(true);
     setError(null);
     void answerApproval(id, decision)
+      .then(() => { onAnswered?.(); })
       .catch((caught: unknown) => setError(caught instanceof Error && caught.message === "experiment_disabled" ? "experiment_disabled" : "failed"))
       .finally(() => setPending(false));
   };
@@ -131,18 +132,19 @@ export function ApprovalActions({ pending, error, primary, primaryLabel, seconda
   );
 }
 
-export function ApprovalComputerCard({ id, objectiveId, expiresAt, now, lead, actions }: {
+export function ApprovalComputerCard({ id, objectiveId, expiresAt, now, lead, actions, onAnswered }: {
   readonly id: string;
   readonly objectiveId: string;
   readonly expiresAt: number;
   readonly now: number;
   readonly lead?: string;
   readonly actions?: ReactNode;
+  readonly onAnswered?: () => void;
 }) {
   const t = useT();
   const state = useConsoleState();
   const title = state.objectiveRecords.find((record) => record.id === objectiveId)?.title;
-  const { pending, error, answer } = useApprovalAnswer(id);
+  const { pending, error, answer } = useApprovalAnswer(id, onAnswered);
   const left = approvalSecondsLeft(expiresAt, now) ?? 0;
   const low = left <= LOW_SECONDS;
   return (
@@ -187,10 +189,12 @@ function ComputerGlyph() {
   return <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true"><rect x="2" y="3" width="12" height="8" rx="1.5" /><path d="M6 14h4M8 11v3" /></svg>;
 }
 
-export function ApprovalBrowserHandoffCard({ handoff, now, onOpenTab }: {
+export function ApprovalBrowserHandoffCard({ handoff, now, onOpenTab, actions, onReturned }: {
   readonly handoff: BrowserHandoffItem;
   readonly now: number;
   readonly onOpenTab?: () => void;
+  readonly actions?: ReactNode;
+  readonly onReturned?: () => void;
 }) {
   const t = useT();
   const [pending, setPending] = useState(false);
@@ -214,6 +218,7 @@ export function ApprovalBrowserHandoffCard({ handoff, now, onOpenTab }: {
       <div className="approval-actions">
         <p className="approval-effect">{t("approval.browserEffect")}</p>
         <span className="approval-action-btns">
+          {actions ?? null}
           <button
             type="button"
             className="approval-btn"
@@ -243,7 +248,9 @@ export function ApprovalBrowserHandoffCard({ handoff, now, onOpenTab }: {
             disabled={pending}
             onClick={() => {
               setPending(true);
-              void returnBrowserHandoff(handoff.spaceId).finally(() => setPending(false));
+              void returnBrowserHandoff(handoff.spaceId)
+                .then((ok) => { if (ok) onReturned?.(); })
+                .finally(() => setPending(false));
             }}
           >
             {t("approval.browserReturn")}

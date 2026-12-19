@@ -950,6 +950,7 @@ export const WorldPanelModal = memo(function WorldPanelModal({
                   const sharedCard = deps.renderApprovalCard?.({
                     approvalId: approval.id,
                     actions: moveAction,
+                    onOpenBrowserTab: () => setApprovalPanelOpen(false),
                   });
                   if (sharedCard !== undefined) {
                     return (

@@ -39,7 +39,7 @@ export interface WorldStandupOverlayProps {
     Partial<
       Pick<
         TheWorldClientDeps,
-        "readCommodores" | "subscribeCommodores" | "sendMessageToCommodore"
+        "readCommodores" | "subscribeCommodores" | "sendMessageToCommodore" | "renderApprovalCard"
       >
     >;
   readonly locale: ConsoleLocale | undefined;
@@ -661,6 +661,41 @@ export const WorldStandupOverlay = memo(function WorldStandupOverlay({
         testId: `world-standup-approval-item-${approval.id}`,
       });
     }
+    const deferAction = (
+      <button
+        type="button"
+        className="the-world-standup-defer-btn"
+        data-standup-defer-key={key}
+        onClick={() => handleDeferItem(key)}
+      >
+        {t("theWorld.standup.deferBtn")}
+      </button>
+    );
+    const sharedCard = deps.renderApprovalCard?.({
+      approvalId: approval.id,
+      actions: deferAction,
+      onOpenBrowserTab: onClose,
+      onAnswered: () => {
+        session.handle(key);
+        setReopenedKeys((prev) => {
+          if (!prev.has(key)) return prev;
+          const next = new Set(prev);
+          next.delete(key);
+          return next;
+        });
+      },
+    });
+    if (sharedCard !== undefined) {
+      return (
+        <div
+          key={approval.id}
+          className="the-world-standup-shared-approval"
+          data-testid={`world-standup-approval-item-${approval.id}`}
+        >
+          {sharedCard}
+        </div>
+      );
+    }
     return (
       <article
         key={approval.id}
@@ -671,16 +706,7 @@ export const WorldStandupOverlay = memo(function WorldStandupOverlay({
           approval={approval}
           deps={approvalDeps}
           now={approvalNow}
-          headerExtra={(
-            <button
-              type="button"
-              className="the-world-standup-defer-btn"
-              data-standup-defer-key={key}
-              onClick={() => handleDeferItem(key)}
-            >
-              {t("theWorld.standup.deferBtn")}
-            </button>
-          )}
+          headerExtra={deferAction}
           allowTestId={`world-standup-approval-allow-${approval.id}`}
           denyTestId={`world-standup-approval-deny-${approval.id}`}
         />

@@ -341,23 +341,24 @@ function ApprovalList() {
  * `actions`는 거절·승인 앞에 놓이는 선택 슬롯이며, 비우면 팝오버 카드와 DOM이 같다.
  * `now`를 넘기지 않으면 시한이 있는 요청만 카드가 스스로 1초 시계를 돈다.
  */
-export function ApprovalCard({ item, now, actions }: {
+export function ApprovalCard({ item, now, actions, onAnswered }: {
   readonly item: ApprovalItem;
   readonly now?: number;
   readonly actions?: ReactNode;
+  readonly onAnswered?: () => void;
 }) {
   const clock = useClock(now === undefined && item.type === "computer.use" && item.expiresAt !== undefined);
-  if (item.type === "computer.use") return <ComputerRow item={item} now={now ?? clock} actions={actions} />;
-  return <DescriptionRow item={item} actions={actions} />;
+  if (item.type === "computer.use") return <ComputerRow item={item} now={now ?? clock} actions={actions} onAnswered={onAnswered} />;
+  return <DescriptionRow item={item} actions={actions} onAnswered={onAnswered} />;
 }
 
-function ComputerRow({ item, now, actions }: { readonly item: ApprovalItem; readonly now: number; readonly actions?: ReactNode }) {
+function ComputerRow({ item, now, actions, onAnswered }: { readonly item: ApprovalItem; readonly now: number; readonly actions?: ReactNode; readonly onAnswered?: () => void }) {
   const objectiveId = text(item.payload.objectiveId);
   if (item.expiresAt === undefined || !objectiveId) return null;
-  return <ApprovalComputerCard id={item.id} objectiveId={objectiveId} expiresAt={item.expiresAt} now={now} actions={actions} />;
+  return <ApprovalComputerCard id={item.id} objectiveId={objectiveId} expiresAt={item.expiresAt} now={now} actions={actions} onAnswered={onAnswered} />;
 }
 
-function DescriptionRow({ item, actions }: { readonly item: ApprovalItem; readonly actions?: ReactNode }) {
+function DescriptionRow({ item, actions, onAnswered }: { readonly item: ApprovalItem; readonly actions?: ReactNode; readonly onAnswered?: () => void }) {
   const t = useT();
   const targetId = text(item.payload.targetId);
   const proposed = text(item.payload.text);
@@ -365,7 +366,7 @@ function DescriptionRow({ item, actions }: { readonly item: ApprovalItem; readon
   const names = useSyncExternalStore(subscribeCommodoreList, readCommodoreList, readCommodoreList);
   useEffect(() => { if (targetId) void loadCommodore(targetId); }, [targetId]);
   const current = commodore.view?.state.description.text ?? "";
-  const { pending, error, answer } = useApprovalAnswer(item.id);
+  const { pending, error, answer } = useApprovalAnswer(item.id, onAnswered);
   return (
     <ApprovalCardFrame
       titleId={`approval-desc-${item.id}`}

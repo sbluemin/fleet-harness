@@ -406,6 +406,11 @@ export interface WorldQuestApprovalSummary {
   readonly currentText?: string | null | undefined;
   readonly proposedText?: string | null | undefined;
   readonly replaced?: boolean | undefined;
+  /** `browser.handoff`: 브라우저 인계 대상 스페이스·탭·요청 사유. */
+  readonly browserSpaceId?: string | null | undefined;
+  readonly browserTabId?: string | null | undefined;
+  readonly browserTabTitle?: string | null | undefined;
+  readonly browserReason?: string | null | undefined;
 }
 
 export type WorldQuestBoardTab = "urgent" | "active" | "completed" | "routines";

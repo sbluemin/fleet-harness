@@ -2719,6 +2719,14 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     () => summarizeWorldDecisionCounts(questBoardData),
     [questBoardData],
   );
+  const soonestApprovalExpiresAt = useMemo(() => {
+    let soonest: number | undefined;
+    for (const item of questBoardData.pendingApprovals) {
+      if (item.expiresAt === undefined) continue;
+      if (soonest === undefined || item.expiresAt < soonest) soonest = item.expiresAt;
+    }
+    return soonest;
+  }, [questBoardData.pendingApprovals]);
   const attentionItemsCount = decisionSummary.attentionCount;
   const attentionCommodoreIds = decisionSummary.attentionCommodoreIds;
 
@@ -6266,6 +6274,8 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
             attentionItemsCount={attentionItemsCount}
             standupAgendaCount={standupAgendaEntries.length}
             pendingApprovalsCount={decisionSummary.approvalsCount}
+            soonestApprovalExpiresAt={soonestApprovalExpiresAt}
+            renderApprovalLifeRing={deps.renderApprovalLifeRing}
             approvalsOpen={approvalsOpen}
             approvalCardCollapsed={approvalCardCollapsed}
             activeQuestCount={activeQuestCount}

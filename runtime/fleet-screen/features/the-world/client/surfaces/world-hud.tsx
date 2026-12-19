@@ -1,7 +1,7 @@
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
 import { ChevronGlyph } from "@fleet-console/ui/react";
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type RefObject } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from "react";
 
 import {
   formatCommodoreStatusLabel,
@@ -67,6 +67,13 @@ import {
 } from "../world-ambiance-presets.js";
 import { WorldIcon, type WorldIconName, type WorldIconTone } from "./world-icons.js";
 import { guardDrawerDraft } from "./world-panel-modal.js";
+import {
+  APPROVAL_HOLD_SECONDS,
+  APPROVAL_LOW_SECONDS,
+  formatApprovalRemaining,
+  secondsUntilExpiry,
+  useApprovalClock,
+} from "./world-approval-card.js";
 import type { WorldLandmarkInteractTarget } from "./use-world-shortcuts.js";
 
 /**
@@ -167,6 +174,11 @@ export interface WorldHudProps {
   readonly attentionItemsCount?: number | undefined;
   readonly standupAgendaCount?: number | undefined;
   readonly pendingApprovalsCount?: number | undefined;
+  readonly soonestApprovalExpiresAt?: number | undefined;
+  readonly renderApprovalLifeRing?: ((props: {
+    readonly seconds?: number | undefined;
+    readonly total?: number | undefined;
+  }) => ReactNode) | undefined;
   readonly approvalsOpen?: boolean | undefined;
   readonly approvalCardCollapsed?: boolean | undefined;
   readonly activeQuestCount?: number | undefined;
@@ -234,6 +246,8 @@ export const WorldHud = memo(function WorldHud({
   attentionItemsCount,
   standupAgendaCount,
   pendingApprovalsCount,
+  soonestApprovalExpiresAt,
+  renderApprovalLifeRing,
   approvalsOpen = false,
   approvalCardCollapsed = false,
   activeQuestCount,
@@ -343,6 +357,25 @@ export const WorldHud = memo(function WorldHud({
   }, [hudHoverSuppressed]);
 
   const effectiveApprovalsCount = Math.max(0, pendingApprovalsCount ?? 0);
+  const approvalClockNow = useApprovalClock(
+    effectiveApprovalsCount > 0 && soonestApprovalExpiresAt !== undefined,
+  );
+  const approvalLeftSeconds = effectiveApprovalsCount > 0
+    ? secondsUntilExpiry(soonestApprovalExpiresAt, approvalClockNow)
+    : undefined;
+  const approvalIsLow = approvalLeftSeconds !== undefined && approvalLeftSeconds <= APPROVAL_LOW_SECONDS;
+  const approvalRemainingText = approvalLeftSeconds !== undefined
+    ? formatApprovalRemaining(approvalLeftSeconds)
+    : null;
+  const approvalAriaLabel = approvalRemainingText !== null
+    ? t(
+        approvalIsLow ? "theWorld.approval.hudBadgeAriaLow" : "theWorld.approval.hudBadgeAriaUrgent",
+        { count: effectiveApprovalsCount, time: approvalRemainingText },
+      )
+    : t("theWorld.approval.hudBadgeAria", { count: effectiveApprovalsCount });
+  const approvalTitle = approvalRemainingText !== null
+    ? t("theWorld.approval.hudBadgeTitleUrgent", { count: effectiveApprovalsCount, time: approvalRemainingText })
+    : t("theWorld.approval.hudBadgeTitle", { count: effectiveApprovalsCount });
   const effectiveAttentionCount = attentionItemsCount !== undefined
     ? Math.max(0, attentionItemsCount)
     : Math.max(0, (urgentQuestCount ?? snapshot.attentionCount) - effectiveApprovalsCount);
@@ -516,17 +549,18 @@ export const WorldHud = memo(function WorldHud({
         <div className="the-world-hud-cluster">
           {/* 묶음 1: 상태·알림(승인 대기 · 확인 필요 직행 · 작업 중 순환) — 필요 시에만 노출 */}
           {(effectiveApprovalsCount > 0 || effectiveAttentionCount > 0 || (workingActors.length > 0 && onFocusWorkingActor)) ? (
-            <div className={`the-world-bar is-status-bar${(effectiveApprovalsCount > 0 || effectiveAttentionCount > 0) ? " is-attention-bar" : " is-working-bar"}`}>
+            <div className={`the-world-bar is-status-bar${(effectiveApprovalsCount > 0 || effectiveAttentionCount > 0) ? " is-attention-bar" : " is-working-bar"}${approvalIsLow ? " is-approval-low" : ""}`}>
               {effectiveApprovalsCount > 0 ? (
                 <button
                   type="button"
-                  className={`the-world-btn is-attention${approvalsOpen ? " is-active" : ""}${approvalCardCollapsed ? " is-collapsed-approval" : ""}`}
+                  className={`the-world-btn is-attention${approvalsOpen ? " is-active" : ""}${approvalCardCollapsed ? " is-collapsed-approval" : ""}${approvalIsLow ? " is-low" : ""}`}
                   data-hud-entry="approvals"
                   data-approval-collapsed={approvalCardCollapsed ? "true" : "false"}
-                  aria-label={t("theWorld.approval.hudBadgeAria", { count: effectiveApprovalsCount })}
+                  data-approval-low={approvalIsLow ? "true" : "false"}
+                  aria-label={approvalAriaLabel}
                   aria-expanded={approvalsOpen}
                   aria-haspopup="dialog"
-                  title={t("theWorld.approval.hudBadgeTitle", { count: effectiveApprovalsCount })}
+                  title={approvalTitle}
                   onClick={(e) => {
                     blurIfPointerClick(e);
                     if (!guardDrawerDraftBeforeSwitch()) return;
@@ -537,9 +571,18 @@ export const WorldHud = memo(function WorldHud({
                     else openQuestBoard();
                   }}
                 >
-                  <WorldIcon name="warning" size={14} tone="amber" />
+                  <WorldIcon name="warning" size={14} tone={approvalIsLow ? "rose" : "amber"} />
                   <span>{t("theWorld.approval.hudBadge")}</span>
-                  <span className="the-world-hud-badge">{effectiveApprovalsCount}</span>
+                  {approvalRemainingText !== null ? (
+                    <span
+                      className={`the-world-hud-approval-timer${approvalIsLow ? " is-low" : ""}`}
+                      data-testid="world-hud-approval-timer"
+                    >
+                      {renderApprovalLifeRing?.({ seconds: approvalLeftSeconds, total: APPROVAL_HOLD_SECONDS }) ?? null}
+                      <span>{approvalRemainingText}</span>
+                    </span>
+                  ) : null}
+                  <span className={`the-world-hud-badge${approvalIsLow ? " is-low" : ""}`}>{effectiveApprovalsCount}</span>
                 </button>
               ) : null}
 

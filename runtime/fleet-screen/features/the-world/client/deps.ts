@@ -142,10 +142,12 @@ export interface TheWorldBridgeDeps {
   readonly subscribeSessionWorkSteps?: ((listener: () => void) => () => void) | undefined;
   /** 인월드 원클릭 권한 승인 응답(`POST /api/v1/approvals/answer`). */
   readonly answerApproval?: ((id: string, decision: WorldApprovalDecision) => Promise<void>) | undefined;
-  /** 공용 `ApprovalCard`(approval-surface 단일 카드) 재사용 포트. */
+  /** 공용 `ApprovalCard`·`ApprovalBrowserHandoffCard`(approval-surface 단일 카드) 재사용 포트. */
   readonly renderApprovalCard?: ((props: {
     readonly approvalId: string;
     readonly actions?: ReactNode | undefined;
+    readonly onOpenBrowserTab?: (() => void) | undefined;
+    readonly onAnswered?: (() => void) | undefined;
   }) => ReactNode) | undefined;
   /** 기존 2D 승인 카드의 단어 단위 Diff 뷰 재사용 포트. */
   readonly renderApprovalDiff?: ((props: {
