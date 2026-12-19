@@ -1409,15 +1409,15 @@
   flex: none;
 }
 
-/* 사령관 아바타 말풍선과 같은 패턴의 툴팁 — 액션 바 우측 기준(right: 0)으로 카드 안쪽(100cqi)에만 전개해
-   열 좌·우 경계에 잘리지 않고, 긴 사령관 이름도 줄바꿈해 문장 끝까지 보인다. */
+/* 빠른 지시·사령관 아바타 툴팁은 보일 때만 카드 폭(100cqi)을 읽는다. 도크가 열리는 동안 숨은 툴팁까지
+   매 프레임 다시 계산하지 않도록 하고, 사라질 때는 글줄이 바뀌지 않게 투명해진 뒤에 폭을 되돌린다. */
 .command-board-card-quick-btn::after {
   content: attr(data-tooltip);
   position: absolute;
   left: auto;
   right: 0;
   width: max-content;
-  max-width: min(220px, 100cqi);
+  max-width: 100%;
   box-sizing: border-box;
   bottom: calc(100% + 8px);
   z-index: 6;
@@ -1437,16 +1437,20 @@
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
-  transition: opacity var(--duration-fast) ease, visibility var(--duration-fast) ease;
+  transition: opacity var(--duration-fast) ease, visibility var(--duration-fast) ease, max-width 0s var(--duration-fast);
 }
 
 .command-board-card-quick-btn:focus-visible::after {
+  max-width: min(220px, 100cqi);
+  transition-delay: 0s;
   opacity: 1;
   visibility: visible;
 }
 
 @media (hover: hover) {
   .command-board-card-quick-btn:hover::after {
+    max-width: min(220px, 100cqi);
+    transition-delay: 0s;
     opacity: 1;
     visibility: visible;
   }
@@ -1750,7 +1754,7 @@
   bottom: calc(100% + 6px);
   z-index: 6;
   width: max-content;
-  max-width: min(220px, 100cqi);
+  max-width: 100%;
   box-sizing: border-box;
   padding: 3px 7px;
   border: 1px solid var(--hairline-strong);
@@ -1768,11 +1772,13 @@
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
-  transition: opacity var(--duration-fast) ease, visibility var(--duration-fast) ease;
+  transition: opacity var(--duration-fast) ease, visibility var(--duration-fast) ease, max-width 0s var(--duration-fast);
 }
 
 @media (hover: hover) {
   .command-board-card-avatar:hover::after {
+    max-width: min(220px, 100cqi);
+    transition-delay: 0s;
     opacity: 1;
     visibility: visible;
   }
