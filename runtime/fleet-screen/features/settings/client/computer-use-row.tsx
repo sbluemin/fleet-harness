@@ -70,18 +70,18 @@ export function ComputerUseRow({ enabled, saving, onChange, remotePreview, onRem
   const remotePreviewControl = <SettingsToggle checked={remotePreview} busy={saving} disabled={saving || remotePreviewLocked} ariaLabel={remotePreviewTitle} onChange={onRemotePreviewChange} />;
   const showRemotePreview = checked;
   return <>
-    <div className="global-settings-row experiments-row" data-settings-item="experiments-computer-use">
+    <div className="global-settings-row" data-settings-item="computer-use-enabled">
       <div className="global-settings-row-text">
         <p className="global-settings-resp-title">{title}<SettingsHelp title={title}><p>{t(helpKey)}</p><p>{t("settings.computerUse.notice")}</p></SettingsHelp></p>
         {notice && <p className="global-settings-help computer-use-notice" role="status">{notice}</p>}
       </div>
-      <div className="experiments-row-controls computer-use-controls">{switchControl}</div>
+      {switchControl}
     </div>
-    {showRemotePreview ? <div className="global-settings-row experiments-row experiments-sub-row computer-use-remote-preview-row" data-settings-item="experiments-remote-preview">
+    {showRemotePreview ? <div className="global-settings-row settings-sub-row" data-settings-item="computer-use-remote-preview">
       <div className="global-settings-row-text">
         <p className="global-settings-resp-title">{remotePreviewTitle}<SettingsHelp title={remotePreviewTitle}><p>{t(remotePreviewHelpKey)}</p></SettingsHelp></p>
       </div>
-      <div className="experiments-row-controls">{remotePreviewControl}</div>
+      {remotePreviewControl}
     </div> : null}
   </>;
 }

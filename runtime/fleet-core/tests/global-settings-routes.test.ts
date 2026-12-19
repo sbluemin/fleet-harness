@@ -154,41 +154,56 @@ describe("global settings routes", () => {
     }
   });
 
-  it("reserves computer access opt-in to the local owner and validates aide coordinates", async () => {
-    const remote = createRouterHarness({ local: false, body: { experiments: { computerUse: true } } });
+  it("defaults Computer Use to on, preserves saved choices and reserves changes to the local owner", async () => {
+    const defaults = { computerUse: true, computerUseRemotePreview: true };
+    expect(resolveExperimentSettings({})).toMatchObject(defaults);
+    const local = createRouterHarness({ body: { experiments: { computerUse: false } } });
+    await local.router({ req: jsonReq("GET"), res: res(), pathname: "/api/v1/settings/global" });
+    expect(local.writes[0]?.body).toMatchObject({ experiments: defaults });
+    await local.router({ req: jsonReq("PUT"), res: res(), pathname: "/api/v1/settings/global" });
+    expect(local.currentGeneral()?.experiments?.computerUse).toBe(false);
+
+    const retiredSelector = "computerUse" + "Backend";
+    const saved = { computerUse: false, computerUseRemotePreview: false };
+    const stored = sanitizeConsoleSettingsData({ version: 1, general: { experiments: { ...saved, [retiredSelector]: "retired" } } });
+    expect(stored.general?.experiments).toMatchObject(saved);
+    expect(stored.general?.experiments).not.toHaveProperty(retiredSelector);
+    const remote = createRouterHarness({ local: false, installation: "unsupported", general: stored.general, body: { experiments: { [retiredSelector]: "retired" } } });
     await remote.router({ req: jsonReq("PUT"), res: res(), pathname: "/api/v1/settings/global" });
-    expect(remote.writes[0]?.status).toBe(403);
-    expect(remote.updateCalls).toBe(0);
-    const local = createRouterHarness({ body: { experiments: { computerUse: true } } });
+    expect(remote.writes[0]?.status).toBe(200);
+    expect(remote.currentGeneral()?.experiments).toMatchObject(saved);
+    expect(remote.currentGeneral()?.experiments).not.toHaveProperty(retiredSelector);
+
+    const enable = { experiments: { computerUse: true } };
+    const updates = remote.updateCalls;
+    remote.setBody(enable);
+    await remote.router({ req: jsonReq("PUT"), res: res(), pathname: "/api/v1/settings/global" });
+    expect(remote.writes[1]).toEqual({ status: 403, body: { error: "computer_use_local_only" } });
+    expect(remote.updateCalls).toBe(updates);
+    const missing = createRouterHarness({ installation: "missing", general: stored.general, body: enable });
+    await missing.router({ req: jsonReq("PUT"), res: res(), pathname: "/api/v1/settings/global" });
+    expect(missing.writes[0]).toMatchObject({ status: 409, body: { error: "computer_use_install_required" } });
+    expect(missing.updateCalls).toBe(0);
+    local.setBody(enable);
     await local.router({ req: jsonReq("PUT"), res: res(), pathname: "/api/v1/settings/global" });
     expect(local.currentGeneral()?.experiments?.computerUse).toBe(true);
-    const retiredSelector = "computerUse" + "Backend";
-    const stored = sanitizeConsoleSettingsData({ version: 1, general: { experiments: { computerUse: true, [retiredSelector]: "retired" } } });
-    expect(stored.general?.experiments?.computerUse).toBe(true);
-    expect(stored.general?.experiments).not.toHaveProperty(retiredSelector);
-    const legacyWrite = createRouterHarness({ local: false, installation: "unsupported", general: stored.general, body: { experiments: { [retiredSelector]: "retired" } } });
-    await legacyWrite.router({ req: jsonReq("PUT"), res: res(), pathname: "/api/v1/settings/global" });
-    expect(legacyWrite.writes[0]?.status).toBe(200);
-    expect(legacyWrite.currentGeneral()?.experiments?.computerUse).toBe(true);
-    expect(legacyWrite.currentGeneral()?.experiments).not.toHaveProperty(retiredSelector);
+  });
+
+  it("rejects invalid aide effort", async () => {
     // 보조 AI 강도는 Agent SDK 사다리 안의 값만 받고, 하네스 센티넬 ultra는 거절한다.
     const ultra = createRouterHarness({ body: { experiments: { commodoreEffort: "ultra" } } });
     await ultra.router({ req: jsonReq("PUT"), res: res(), pathname: "/api/v1/settings/global" });
     expect(ultra.writes[0]?.status).toBe(400);
-    const missing = createRouterHarness({ installation: "missing", body: { experiments: { computerUse: true } } });
-    await missing.router({ req: jsonReq("PUT"), res: res(), pathname: "/api/v1/settings/global" });
-    expect(missing.writes[0]).toMatchObject({ status: 409, body: { error: "computer_use_install_required" } });
-    expect(missing.updateCalls).toBe(0);
   });
 
   it("keeps remote window previews on by default, lets only the host turn them off, and never resets an omitted value", async () => {
     // 결정 8cd1a62d: 원격 기기와 창 미리보기 공유는 기본 켜짐이고 호스트에서만 바꾼다.
     expect(sanitizeConsoleSettingsData({ version: 1, general: { experiments: { computerUse: true } } }).general?.experiments?.computerUseRemotePreview).toBe(true);
-    const remote = createRouterHarness({ local: false, general: { experiments: { ...DEFAULT_EXPERIMENT_SETTINGS, computerUse: true } }, body: { experiments: { computerUseRemotePreview: false } } });
+    const remote = createRouterHarness({ local: false, body: { experiments: { computerUseRemotePreview: false } } });
     await remote.router({ req: jsonReq("PUT"), res: res(), pathname: "/api/v1/settings/global" });
     expect(remote.writes[0]).toEqual({ status: 403, body: { error: "computer_use_local_only" } });
     expect(remote.updateCalls).toBe(0);
-    const local = createRouterHarness({ installation: "missing", general: { experiments: { ...DEFAULT_EXPERIMENT_SETTINGS, computerUse: true } }, body: { experiments: { computerUseRemotePreview: false } } });
+    const local = createRouterHarness({ installation: "missing", body: { experiments: { computerUseRemotePreview: false } } });
     await local.router({ req: jsonReq("PUT"), res: res(), pathname: "/api/v1/settings/global" });
     // 원격 보내기만 바꾸는 요청은 헬퍼 설치 확인을 거치지 않는다.
     expect(local.writes[0]?.status).toBe(200);

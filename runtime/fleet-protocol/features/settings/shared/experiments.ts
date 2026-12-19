@@ -2,7 +2,7 @@
  * 실험 기능 설정 — 코어 설정의 한 항목이지만 형태는 SDK가 소유한다.
  *
  * 기능은 코어와 플러그인에 흩어져 있는데 저장은 코어 general 설정 한 곳이다. 같은 정제기를
- * 서버·브라우저·플러그인이 나눠 쓰지 않으면 세 곳이 각자 다른 기본값을 갖게 되고, 그중 하나만 "꺼짐"을 "켜짐"으로 읽어도 옵트인 약속이 깨진다.
+ * 서버·브라우저·플러그인이 나눠 써야 기본값과 명시적으로 끈 설정을 일관되게 해석한다.
  *
  * 모델은 기능마다 고른다.
  * 파일 문서의 댓글·질문은 전용 세션 없이
@@ -32,7 +32,7 @@ export interface ExperimentAideSelection {
 }
 
 export interface ConsoleExperimentSettings {
-  /** 로컬 Computer Use. 옵트인이 앱 읽기·조작 권한을 승인한다. */
+  /** 컴퓨터 사용은 기본 켜짐이다. 기존 설정과의 호환을 위해 general.experiments에 저장한다. */
   readonly computerUse: boolean;
   /**
    * 컴퓨터 사용 중 full 원격 기기에 에이전트가 고른 창을 1초마다 정지 화면으로 보낸다(결정 8cd1a62d). 기본 켜짐이고
@@ -64,7 +64,7 @@ export const DEFAULT_EXPERIMENT_AIDE_SELECTION: ExperimentAideSelection = { mode
 const COMMODORE_DEFAULT_SELECTION: ExperimentAideSelection = Object.freeze({ model: "opus[1m]", effort: "high" });
 
 export const DEFAULT_EXPERIMENT_SETTINGS: ConsoleExperimentSettings = {
-  computerUse: false,
+  computerUse: true,
   computerUseRemotePreview: true,
   analystModel: DEFAULT_EXPERIMENT_AIDE_SELECTION.model,
   analystEffort: DEFAULT_EXPERIMENT_AIDE_SELECTION.effort,
@@ -110,7 +110,7 @@ export function resolveExperimentSettings(value: unknown): ConsoleExperimentSett
   if (typeof value !== "object" || value === null || Array.isArray(value)) return DEFAULT_EXPERIMENT_SETTINGS;
   const record = value as Record<string, unknown>;
   return {
-    computerUse: record.computerUse === true,
+    computerUse: record.computerUse !== false,
     computerUseRemotePreview: record.computerUseRemotePreview !== false,
     analystModel: DEFAULT_EXPERIMENT_AIDE_SELECTION.model,
     analystEffort: DEFAULT_EXPERIMENT_AIDE_SELECTION.effort,

@@ -20,6 +20,7 @@ import { createApprovalCore } from "@fleet-console/approval";
 import { createApprovalRouter, APPROVAL_ANSWER_PATH } from "../../core/host/bootstrap/approval-routes.js";
 import { createUseRequestBroker, type ComputerUseLedger } from "../../features/computer-use/host/use-requests.js";
 import { createFeedbackStore } from "../../features/feedback/store.js";
+import { DEFAULT_EXPERIMENT_SETTINGS, resolveExperimentSettings } from "@fleet-console/protocol/features/settings/shared/experiments";
 import type { ObjectiveRecord } from "@fleet-console/protocol/features/objectives/shared/records/types";
 
 const fixture = String.raw`
@@ -242,17 +243,44 @@ describe("Fleet Computer Use", () => {
     expect(f.onCaptureTargets).toHaveBeenLastCalledWith([]);
   });
 
+  it.each(["darwin", "win32"] as const)("enables Computer Use by default on a managing %s Desktop and honors a saved disable", async (platform) => {
+    const relay = createComputerUseRelayHub({ managed: true, expectedPlatform: platform });
+    relay.attach("c1", { send: () => undefined, close: () => undefined });
+    expect(relay.receive({ channel: "c1", hello: desktopHello(platform) })).toBe(true);
+    let settings = DEFAULT_EXPERIMENT_SETTINGS;
+    const enabled = () => settings.computerUse;
+    const service = new ComputerUseService({ enabled, platform: createFleetComputerUsePlatform(relay) });
+    services.push(service);
+    const host = createComputerUseMcpHost({ service, experimentEnabled: enabled });
+    try {
+      const connection = host.connect();
+      const request = { label: "objective", cwd: process.cwd() };
+      expect(service.status()).toMatchObject({ supported: true, enabled: true });
+      expect(connection.issueSessionToken(request)).toHaveLength(1);
+      settings = resolveExperimentSettings({ computerUse: false });
+      expect(service.status()).toMatchObject({ supported: true, enabled: false });
+      expect(connection.issueSessionToken(request)).toEqual([]);
+      expect(host.connectPlugin({ enabled: () => true })).toBeNull();
+    } finally { await host.dispose(); relay.dispose(); }
+  });
+
   it.each([
     ["an unmanaged Console", { managed: false, expectedPlatform: "darwin" }, null, "unmanaged"],
     ["a Linux managing Desktop", { managed: true, expectedPlatform: "win32" }, "linux", "connected"],
-  ] as const)("keeps a saved opt-in but exposes no Computer Use MCP for %s", async (_name, options, platform, hostStatus) => {
+  ] as const)("exposes no Computer Use MCP to objectives, plugins or residents by default on %s", async (_name, options, platform, hostStatus) => {
     const relay = createComputerUseRelayHub(options);
     if (platform) { relay.attach("c1", { send: () => undefined, close: () => undefined }); relay.receive({ channel: "c1", hello: desktopHello(platform) }); }
     const spawnHelper = vi.spyOn(relay, "spawn");
-    const service = new ComputerUseService({ enabled: () => true, platform: createFleetComputerUsePlatform(relay) });
+    const enabled = () => DEFAULT_EXPERIMENT_SETTINGS.computerUse;
+    const runtime = createFleetComputerUsePlatform(relay);
+    const service = new ComputerUseService({ enabled, platform: runtime });
     services.push(service);
-    const host = createComputerUseMcpHost({ service, experimentEnabled: () => true });
+    const host = createComputerUseMcpHost({ service, experimentEnabled: enabled });
     try {
+      expect(enabled()).toBe(true);
+      expect(relay.host().status).toBe(hostStatus);
+      expect(runtime.supported()).toBe(false);
+      expect(service.status().enabled).toBe(false);
       expect(await service.readStatus()).toEqual({ supported: false, enabled: false, helperAvailable: false, missingPermissions: null, permissionHolder: null, selfCheckFailed: false, host: hostStatus });
       expect(host.connect().issueSessionToken({ label: "objective", cwd: process.cwd() })).toEqual([]);
       expect(host.connectPlugin({ enabled: () => true })).toBeNull();

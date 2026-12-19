@@ -396,6 +396,29 @@ export function buildSettingsSearchItems(input: BuildSettingsSearchItemsInput): 
     );
   }
 
+  if (available.has("computer-use")) {
+    const computerUseLabel = coreLabel("computer-use", t("settings.computerUse.title"));
+    items.push(
+      makeItem({
+        id: "computer-use-enabled",
+        sectionId: "computer-use",
+        label: computerUseLabel,
+        path: t("settings.group.machine"),
+        directAliases: ["컴퓨터 사용", "Computer Use"],
+        keywords: ["accessibility screen recording permission 권한 화면 기록 손쉬운 사용"],
+      }),
+      makeItem({
+        id: "computer-use-remote-preview",
+        sectionId: "computer-use",
+        label: t("settings.computerUse.remotePreview"),
+        path: computerUseLabel,
+        fallbackId: "computer-use-enabled",
+        directAliases: ["창 미리보기 공유", "원격 미리보기", "remote preview"],
+        keywords: ["window share computer use 원격 기기 화면 공유"],
+      }),
+    );
+  }
+
   if (available.has("advanced")) {
     const advancedLabel = coreLabel("advanced", t("settings.core.advanced.label"));
     const backendApiLabel = t("settings.core.backendApi.label");
@@ -415,23 +438,6 @@ export function buildSettingsSearchItems(input: BuildSettingsSearchItemsInput): 
     const experimentsLabel = coreLabel("experiments", t("settings.core.experiments.label"));
     const aiCardLabel = t("settings.experiments.aiCard");
     items.push(
-      makeItem({
-        id: "experiments-computer-use",
-        sectionId: "experiments",
-        label: t("settings.computerUse.title"),
-        path: `${experimentsLabel} › ${aiCardLabel}`,
-        directAliases: ["컴퓨터 사용", "Computer Use"],
-        keywords: ["accessibility screen recording permission 권한 화면 기록 손쉬운 사용"],
-      }),
-      makeItem({
-        id: "experiments-remote-preview",
-        sectionId: "experiments",
-        label: t("settings.computerUse.remotePreview"),
-        path: `${experimentsLabel} › ${aiCardLabel}`,
-        fallbackId: "experiments-computer-use",
-        directAliases: ["창 미리보기 공유", "원격 미리보기", "remote preview"],
-        keywords: ["window share computer use 원격 기기 화면 공유"],
-      }),
       makeItem({
         id: "experiments-the-world",
         sectionId: "experiments",

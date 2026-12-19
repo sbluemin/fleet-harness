@@ -192,7 +192,7 @@ function assertGlobalSettingsState(value: unknown, status: number): GlobalSettin
     uiFont: normalizeUiFont(payload.uiFont),
     fonts: readFontSettings(payload.fonts) ?? DEFAULT_FONTS,
     language: payload.language,
-    // 구서버 응답에는 없다 — 옵트인의 기본은 꺼짐이므로 부재를 기본값으로 정규화한다.
+    // 구서버 응답에서 빠진 항목도 서버와 같은 기본값을 쓴다.
     experiments: resolveExperimentSettings(payload.experiments),
     // 구서버 응답에는 없다 — 빈 객체가 곧 전부 기본값이다.
     shortcuts: sanitizeShortcutBindings(payload.shortcuts) ?? {},

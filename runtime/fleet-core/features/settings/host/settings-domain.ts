@@ -111,7 +111,7 @@ export interface ConsoleGeneralSettings {
   readonly uiFont?: UiFontSettings;
   readonly fonts?: ConsoleFontSettings;
   /**
-   * 실험 기능과 모델 좌석. 부재는 전부 꺼짐이다 — 켜는 행위가 곧 동의이므로 기본값이 켜짐일 수 없다.
+   * 컴퓨터 사용·실험 기능과 모델 좌석. 저장값이 없으면 각 기능의 기본값을 따른다.
    * 형태와 정제기는 SDK가 소유한다(플러그인 서버·브라우저가 같은 규칙으로 읽는다).
    */
   readonly experiments?: ConsoleExperimentSettings;

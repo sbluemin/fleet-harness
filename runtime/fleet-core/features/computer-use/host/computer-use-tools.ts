@@ -37,7 +37,7 @@ export const computerUseTools = [
       "value": {"type": "string", "maxLength": 2000}, "exists": {"type": "boolean"}, "enabled": {"type": "boolean"}, "selected": {"type": "boolean"}}, "additionalProperties": false}},
     "timeoutMs": {"type": "integer", "minimum": 0, "maximum": 10000}}, "required": ["window", "expect"], "additionalProperties": false}},
  {"name": "computer_session",
-  "description": "status: opt-in, permissions and the current call; never starts the helper. end: leave your session when finished (the last participant releases the device); the next desktop use reconnects.",
+  "description": "status: enabled state, permissions and the current call; never starts the helper. end: leave your session when finished (the last participant releases the device); the next desktop use reconnects.",
   "inputSchema": {"type": "object", "properties": {"op": {"type": "string", "enum": ["status", "end"]}}, "required": ["op"], "additionalProperties": false}}
 ] as const;
 
