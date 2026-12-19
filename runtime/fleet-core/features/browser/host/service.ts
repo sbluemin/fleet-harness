@@ -609,6 +609,8 @@ interface Tab {
   presenceMaskProbeSeq: number;
   /** 마지막으로 방출한 유효 presenceMask 스냅샷(중복 emitState 방지). */
   lastEmittedPresenceMask?: DesktopBrowserPresenceMask;
+  /** 마지막으로 관찰한 네이티브 뷰 크기(동일 크기 반복 relay 시 프로브 취소 방지). */
+  lastPresenceViewSize?: { width: number; height: number; scale: number };
 }
 
 interface SpaceActiveActionEntry extends DesktopBrowserActiveAction {
@@ -1478,6 +1480,7 @@ export class BrowserService {
       for (const tab of op.tabs.values()) {
         this.cancelViewportReapply(tab);
         this.cancelPresenceMaskProbe(tab);
+        this.invalidatePresenceTab(tab.id, tab.documentGeneration);
       }
       for (const space of op.spaces.values()) if (space.remoteFit) clearTimeout(space.remoteFit.timer);
     }
@@ -4343,10 +4346,20 @@ export class BrowserService {
     const { op, tab } = found;
     switch (event.method) {
       case "Fleet.viewResized": {
+        const width = Math.max(1, Math.round(Number(p.width) || 0)), height = Math.max(1, Math.round(Number(p.height) || 0)), scale = Math.max(1, Number(p.scale) || 1);
+        const prevSize = tab.lastPresenceViewSize;
+        const sizeChanged = prevSize !== undefined && (prevSize.width !== width || prevSize.height !== height || prevSize.scale !== scale);
+        tab.lastPresenceViewSize = { width, height, scale };
         // 요청 탭의 실측을 먼저 갱신해야 뒤이은 에뮬레이션 재적용이 새 pane 크기에 맞춘 비례 축소 배율(V1)을 쓴다.
         if (tab.id === op.activeTabId) {
-          const width = Math.max(1, Math.round(Number(p.width) || 0)), height = Math.max(1, Math.round(Number(p.height) || 0)), scale = Math.max(1, Number(p.scale) || 1);
           this.applyNativePane(op, { width, height, scale });
+        }
+        if (sizeChanged) {
+          this.resetPresenceMaskForEpoch(tab);
+          this.emitPresenceMaskIfChanged(op, tab);
+          if (this.isPresenceProbeEligible(op, tab)) {
+            this.schedulePresenceMaskProbe(op, tab, { resetTimer: true });
+          }
         }
         // 뷰 크기가 바뀌면 Chromium 이 위젯을 새 뷰 크기로 되돌린다 — 에뮬레이션 뷰포트는 남아도 표면이 줄어 캡처가
         // 어긋난다. 정한 크기를 다시 걸어 위젯을 그 크기로 되돌린다(좁은 패널에서는 fitScale 로 비례 축소한다).

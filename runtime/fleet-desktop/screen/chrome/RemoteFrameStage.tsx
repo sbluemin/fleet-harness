@@ -51,6 +51,7 @@ import type { RemoteFramePacket, RemoteFrameSource } from "./types.js";
 const FIT_DEBOUNCE_MS = 60;
 const FIT_LEASE_MS = 5_000;
 const FIT_EPSILON_PX = 4;
+const BARE_MODIFIER_KEYS = new Set(["Shift", "Control", "Alt", "Meta", "CapsLock"]);
 
 interface ViewportAnchorLayout {
   readonly left: number;
@@ -147,6 +148,38 @@ export function RemoteFrameStage({
     spaceId: state.spaceId,
     cssSize,
   };
+
+  const presenceGateKey = useMemo(() => {
+    const mask = activeTab?.presenceMask;
+    const regionsKey = mask
+      ? mask.regions.map((r) => `${r.x},${r.y},${r.width},${r.height}`).join(";")
+      : "";
+    const spacesAttentionKey = (state.chrome?.spaces ?? [])
+      .map((space) => (space.attention ? `${space.id}:${space.attention.kind ?? ""}:${space.attention.reason}` : ""))
+      .filter(Boolean)
+      .join("|");
+    return [
+      connected ? "1" : "0",
+      frameVisible ? "1" : "0",
+      activeTabId ?? "",
+      validPacket?.tabId ?? "",
+      activeTabPageEpoch ?? "",
+      activeTab?.loading ? "1" : "0",
+      activeTab?.dialog ? "1" : "0",
+      viewOnly?.passwordPrompt?.id ?? "",
+      viewOnly?.selectPopup?.id ?? "",
+      viewOnly?.fileChooser?.id ?? "",
+      viewOnly?.permissionPrompts?.length ?? 0,
+      spacesAttentionKey,
+      mask ? `${mask.pageEpoch}:${mask.state}:${regionsKey}` : "",
+    ].join("\0");
+  }, [connected, frameVisible, activeTabId, validPacket?.tabId, activeTabPageEpoch, activeTab, viewOnly, state.chrome?.spaces]);
+
+  const presenceGateSignalRef = useRef<{ key: string; flip: boolean }>({ key: presenceGateKey, flip: false });
+  if (presenceGateSignalRef.current.key !== presenceGateKey) {
+    presenceGateSignalRef.current = { key: presenceGateKey, flip: !presenceGateSignalRef.current.flip };
+  }
+  const presenceGateSignalHidden = presenceGateSignalRef.current.flip;
 
   const clearEditingTimer = (): void => {
     if (editingIdleTimerRef.current !== null) {
@@ -579,7 +612,7 @@ export function RemoteFrameStage({
     event.preventDefault();
     const activeSender = senderRef.current?.sender;
     if (!activeSender) return;
-    if (type === "keyDown") {
+    if (type === "keyDown" && !BARE_MODIFIER_KEYS.has(event.key)) {
       markEditing();
     }
     activeSender.pushKey(
@@ -670,6 +703,12 @@ export function RemoteFrameStage({
         onContextMenu={(event) => {
           if (inputAllowed) event.preventDefault();
         }}
+      />
+
+      <span
+        hidden={presenceGateSignalHidden}
+        aria-hidden="true"
+        style={{ display: "none" }}
       />
 
       <textarea
