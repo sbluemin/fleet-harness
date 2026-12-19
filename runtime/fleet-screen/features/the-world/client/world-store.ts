@@ -1117,8 +1117,45 @@ function createInitialWorldState(server: ServerStore | null, prefs: DeviceWorldP
   };
 }
 
+export type WorldWarRoomViewMode = "villages" | "districts";
+export type WorldWarRoomDistrictScope = "all" | "shared" | "dirty";
+export type WorldWarRoomCommodoreFilter = "all" | "approval" | "error" | "attention" | "working";
+export type WorldWarRoomSortMode = "tier" | "activity";
+
+/** 더 월드 체류 중 함대 통합 상황실을 닫았다 다시 열 때 복원하는 선택 조건·스크롤·보던 행 상태. */
+export interface WorldWarRoomViewState {
+  readonly viewMode: WorldWarRoomViewMode;
+  readonly districtScope: WorldWarRoomDistrictScope;
+  readonly atlasQuery: string;
+  readonly commodoreQuery: string;
+  readonly commodoreStatusFilter: WorldWarRoomCommodoreFilter;
+  readonly sortMode: WorldWarRoomSortMode;
+  readonly villageScrollTop: number;
+  readonly districtScrollTop: number;
+  readonly focusedCommodoreId: string | null;
+  readonly focusedCommodoreOffset: number | null;
+  readonly focusedTheaterId: string | null;
+  readonly focusedTheaterOffset: number | null;
+}
+
+export const DEFAULT_WAR_ROOM_VIEW_STATE: WorldWarRoomViewState = {
+  viewMode: "villages",
+  districtScope: "all",
+  atlasQuery: "",
+  commodoreQuery: "",
+  commodoreStatusFilter: "all",
+  sortMode: "activity",
+  villageScrollTop: 0,
+  districtScrollTop: 0,
+  focusedCommodoreId: null,
+  focusedCommodoreOffset: null,
+  focusedTheaterId: null,
+  focusedTheaterOffset: null,
+};
+
 interface WorldBucket {
   state: WorldStoreSnapshot;
+  warRoomViewState: WorldWarRoomViewState;
   transitionTimer: ReturnType<typeof setTimeout> | null;
   nonceCounter: number;
   devicePrefsRevision: number;
@@ -1137,6 +1174,7 @@ function createWorldBucket(server: ServerStore | null): WorldBucket {
   const prefs = ensureDevicePrefsHydrated();
   const bucket: WorldBucket = {
     state: createInitialWorldState(server, prefs),
+    warRoomViewState: DEFAULT_WAR_ROOM_VIEW_STATE,
     transitionTimer: null,
     nonceCounter: 1,
     devicePrefsRevision,
@@ -1721,6 +1759,7 @@ export function enterTheWorld(options?: { readonly reducedMotion?: boolean; read
       districtContextMenu: null,
     };
   } else {
+    bucket.warRoomViewState = DEFAULT_WAR_ROOM_VIEW_STATE;
     bucket.state = {
       ...bucket.state,
       lifecycle: "diving",
@@ -1903,6 +1942,7 @@ export function cancelWorldEntryVeil(): void {
 export function suspendTheWorld(): void {
   const { bucket, server } = resolveBucket();
   if (bucket.disposed) return;
+  bucket.warRoomViewState = DEFAULT_WAR_ROOM_VIEW_STATE;
   if (bucket.state.lifecycle === "closed" || bucket.state.lifecycle === "suspended") return;
   clearBucketTransitionTimer(bucket);
   bucket.state = {
@@ -1911,6 +1951,7 @@ export function suspendTheWorld(): void {
     ...ENTRY_RESET,
     lifecycle: "suspended",
     resumeDive: false,
+    warRoomOpen: false,
     emoteWheelOpen: false,
     skyQuickMenu: null,
     districtContextMenu: null,
@@ -1928,6 +1969,7 @@ function closeWorldBucketImmediate(
 ): void {
   if (bucket.disposed) return;
   clearBucketTransitionTimer(bucket);
+  bucket.warRoomViewState = DEFAULT_WAR_ROOM_VIEW_STATE;
   if (bucket.state.lifecycle === "closed") return;
   const wasForeground = isWorldForegroundLifecycle(bucket.state.lifecycle);
   bucket.state = {
@@ -2007,6 +2049,7 @@ export function exitTheWorld(options?: { readonly reducedMotion?: boolean; reado
   }
   if (bucket.state.lifecycle === "closed" || bucket.state.lifecycle === "escaping") return;
   clearBucketTransitionTimer(bucket);
+  bucket.warRoomViewState = DEFAULT_WAR_ROOM_VIEW_STATE;
   const duration = options?.reducedMotion ? REDUCED_TRANSITION_MS : ESCAPE_DURATION_MS;
   bucket.state = {
     ...bucket.state,
@@ -2416,6 +2459,25 @@ export function closeWarRoom(): void {
   if (!storeRef.state.warRoomOpen) return;
   storeRef.state = { ...storeRef.state, warRoomOpen: false };
   emit();
+}
+
+export function getWarRoomViewState(): WorldWarRoomViewState {
+  return resolveBucket().bucket.warRoomViewState;
+}
+
+export function updateWarRoomViewState(patch: Partial<WorldWarRoomViewState>): void {
+  const { bucket } = resolveBucket();
+  if (bucket.disposed) return;
+  bucket.warRoomViewState = {
+    ...bucket.warRoomViewState,
+    ...patch,
+  };
+}
+
+export function resetWarRoomViewState(): void {
+  const { bucket } = resolveBucket();
+  if (bucket.disposed) return;
+  bucket.warRoomViewState = DEFAULT_WAR_ROOM_VIEW_STATE;
 }
 
 export function setAdmiralStyle(patch: Partial<WorldAdmiralStyle>): void {

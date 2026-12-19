@@ -1,6 +1,6 @@
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { MongleAvatar } from "../../../workspace/client/components/mongle-avatar.js";
 import {
@@ -32,7 +32,15 @@ import {
 import { countPendingApprovalsByCommodore } from "../standup/standup-status-adapter.js";
 import { resolveVillageWorkSource } from "../village-aura-state.js";
 import type { TheWorldClientDeps } from "../deps.js";
-import { usePinnedDestinations } from "../world-store.js";
+import {
+  getWarRoomViewState,
+  updateWarRoomViewState,
+  usePinnedDestinations,
+  type WorldWarRoomCommodoreFilter,
+  type WorldWarRoomDistrictScope,
+  type WorldWarRoomSortMode,
+  type WorldWarRoomViewMode,
+} from "../world-store.js";
 import { WorldIcon } from "./world-icons.js";
 import { WorldMemoryArchiveContent } from "./world-memory-archive.js";
 
@@ -55,11 +63,81 @@ export interface WorldWarRoomProps {
   readonly onConsolidationTriggered?: ((commodoreId: string) => void) | undefined;
 }
 
-type WarRoomSortMode = "tier" | "activity";
+type WarRoomSortMode = WorldWarRoomSortMode;
 type WarRoomTopTab = WorldWarRoomTab;
-type WarRoomViewMode = "villages" | "districts";
-type WarRoomDistrictScope = "all" | "shared" | "dirty";
-type WarRoomCommodoreFilter = "all" | "approval" | "error" | "attention" | "working";
+type WarRoomViewMode = WorldWarRoomViewMode;
+type WarRoomDistrictScope = WorldWarRoomDistrictScope;
+type WarRoomCommodoreFilter = WorldWarRoomCommodoreFilter;
+
+function readRowOffsetInList(listEl: HTMLElement, rowEl: HTMLElement): number {
+  const listRect = listEl.getBoundingClientRect();
+  const rowRect = rowEl.getBoundingClientRect();
+  if (listRect.height === 0 && rowRect.height === 0) {
+    return rowEl.offsetTop - listEl.scrollTop;
+  }
+  return rowRect.top - listRect.top;
+}
+
+function findRowByAttr(listEl: HTMLElement, attr: string, id: string): HTMLElement | null {
+  const rows = listEl.querySelectorAll<HTMLElement>(`[${attr}]`);
+  for (const row of rows) {
+    if (row.getAttribute(attr) === id) return row;
+  }
+  return null;
+}
+
+function findTopVisibleRow(
+  listEl: HTMLElement,
+  attr: string,
+): { readonly id: string; readonly offset: number } | null {
+  const listRect = listEl.getBoundingClientRect();
+  const rows = listEl.querySelectorAll<HTMLElement>(`[${attr}]`);
+  if (listRect.height === 0) {
+    for (const row of rows) {
+      const id = row.getAttribute(attr);
+      if (!id) continue;
+      const offset = row.offsetTop - listEl.scrollTop;
+      if (offset >= 0) return { id, offset };
+    }
+    return null;
+  }
+  for (const row of rows) {
+    const id = row.getAttribute(attr);
+    if (!id) continue;
+    const rowRect = row.getBoundingClientRect();
+    if (rowRect.bottom > listRect.top + 1) {
+      return { id, offset: rowRect.top - listRect.top };
+    }
+  }
+  return null;
+}
+
+function computeRestoredScrollTop(
+  listEl: HTMLElement,
+  rowEl: HTMLElement | null,
+  savedOffset: number | null,
+  fallbackScrollTop: number,
+): number {
+  const hasLayoutBounds = listEl.scrollHeight > 0 || listEl.clientHeight > 0;
+  const maxScroll = hasLayoutBounds
+    ? Math.max(0, listEl.scrollHeight - listEl.clientHeight)
+    : Number.POSITIVE_INFINITY;
+  const clamp = (value: number) => Math.max(0, Math.min(maxScroll, value));
+  if (!rowEl) return clamp(fallbackScrollTop);
+
+  const listRect = listEl.getBoundingClientRect();
+  const rowRect = rowEl.getBoundingClientRect();
+  const hasRects = listRect.height > 0 || rowRect.height > 0;
+  const rowContentTop = hasRects
+    ? rowRect.top - listRect.top + listEl.scrollTop
+    : rowEl.offsetTop;
+  if (savedOffset === null) return clamp(rowContentTop);
+  const maxOffset = hasRects && listRect.height > rowRect.height
+    ? listRect.height - rowRect.height
+    : savedOffset;
+  const targetOffset = hasRects ? Math.max(0, Math.min(maxOffset, savedOffset)) : savedOffset;
+  return clamp(rowContentTop - targetOffset);
+}
 
 interface RankedVillage {
   readonly village: WorldVillageSpec;
@@ -116,22 +194,28 @@ export const WorldWarRoom = memo(function WorldWarRoom({
   useEffect(() => {
     setTopTab(initialTab);
   }, [initialTab]);
-  const [viewMode, setViewMode] = useState<WarRoomViewMode>("villages");
-  const [districtScope, setDistrictScope] = useState<WarRoomDistrictScope>("all");
-  const [atlasQuery, setAtlasQuery] = useState("");
-  const [commodoreQuery, setCommodoreQuery] = useState("");
-  const [commodoreStatusFilter, setCommodoreStatusFilter] = useState<WarRoomCommodoreFilter>("all");
+  const initialViewState = useMemo(() => getWarRoomViewState(), []);
+  const [viewMode, setViewMode] = useState<WarRoomViewMode>(initialViewState.viewMode);
+  const [districtScope, setDistrictScope] = useState<WarRoomDistrictScope>(initialViewState.districtScope);
+  const [atlasQuery, setAtlasQuery] = useState(initialViewState.atlasQuery);
+  const [commodoreQuery, setCommodoreQuery] = useState(initialViewState.commodoreQuery);
+  const [commodoreStatusFilter, setCommodoreStatusFilter] = useState<WarRoomCommodoreFilter>(
+    initialViewState.commodoreStatusFilter,
+  );
   const [memoryDeepLink, setMemoryDeepLink] = useState<{
     readonly mode: "search" | "compare";
     readonly theaterId: string;
     readonly nonce: number;
   } | null>(null);
-  const [sortMode, setSortMode] = useState<WarRoomSortMode>("activity");
+  const [sortMode, setSortMode] = useState<WarRoomSortMode>(initialViewState.sortMode);
   const [rankingHasMoreBelow, setRankingHasMoreBelow] = useState(false);
 
   const atlasSearchInputRef = useRef<HTMLInputElement | null>(null);
   const commodoreSearchInputRef = useRef<HTMLInputElement | null>(null);
   const rankingListRef = useRef<HTMLDivElement | null>(null);
+  const restoringScrollRef = useRef(false);
+  const expectedRestoredScrollTopRef = useRef<number | null>(null);
+  const restoredForSurfaceRef = useRef<string | null>(null);
 
   const updateRankingScrollHint = useCallback(() => {
     const el = rankingListRef.current;
@@ -143,22 +227,142 @@ export const WorldWarRoom = memo(function WorldWarRoom({
   }, []);
 
   useEffect(() => {
-    if (rankingListRef.current) {
-      rankingListRef.current.scrollTop = 0;
+    updateWarRoomViewState({
+      viewMode,
+      districtScope,
+      atlasQuery,
+      commodoreQuery,
+      commodoreStatusFilter,
+      sortMode,
+    });
+  }, [viewMode, districtScope, atlasQuery, commodoreQuery, commodoreStatusFilter, sortMode]);
+
+  const resetVillageScrollPosition = useCallback(() => {
+    updateWarRoomViewState({
+      villageScrollTop: 0,
+      focusedCommodoreId: null,
+      focusedCommodoreOffset: null,
+    });
+    const listEl = rankingListRef.current;
+    if (listEl && viewMode === "villages") {
+      restoringScrollRef.current = true;
+      expectedRestoredScrollTopRef.current = 0;
+      listEl.scrollTop = 0;
+      window.requestAnimationFrame(() => {
+        restoringScrollRef.current = false;
+        expectedRestoredScrollTopRef.current = null;
+        updateRankingScrollHint();
+      });
     }
-    const id = window.requestAnimationFrame(updateRankingScrollHint);
-    return () => window.cancelAnimationFrame(id);
-  }, [
-    snapshot.villages.length,
-    sortMode,
-    viewMode,
-    districtScope,
-    atlasQuery,
-    commodoreQuery,
-    commodoreStatusFilter,
-    topTab,
-    updateRankingScrollHint,
-  ]);
+  }, [updateRankingScrollHint, viewMode]);
+
+  const resetDistrictScrollPosition = useCallback(() => {
+    updateWarRoomViewState({
+      districtScrollTop: 0,
+      focusedTheaterId: null,
+      focusedTheaterOffset: null,
+    });
+    const listEl = rankingListRef.current;
+    if (listEl && viewMode === "districts") {
+      restoringScrollRef.current = true;
+      expectedRestoredScrollTopRef.current = 0;
+      listEl.scrollTop = 0;
+      window.requestAnimationFrame(() => {
+        restoringScrollRef.current = false;
+        expectedRestoredScrollTopRef.current = null;
+        updateRankingScrollHint();
+      });
+    }
+  }, [updateRankingScrollHint, viewMode]);
+
+  const handleCommodoreFilterChange = useCallback((next: WarRoomCommodoreFilter) => {
+    setCommodoreStatusFilter(next);
+    updateWarRoomViewState({ commodoreStatusFilter: next });
+    resetVillageScrollPosition();
+  }, [resetVillageScrollPosition]);
+
+  const handleCommodoreQueryChange = useCallback((next: string) => {
+    setCommodoreQuery(next);
+    updateWarRoomViewState({ commodoreQuery: next });
+    resetVillageScrollPosition();
+  }, [resetVillageScrollPosition]);
+
+  const handleSortModeChange = useCallback((next: WarRoomSortMode) => {
+    setSortMode(next);
+    updateWarRoomViewState({ sortMode: next });
+    resetVillageScrollPosition();
+  }, [resetVillageScrollPosition]);
+
+  const handleDistrictScopeChange = useCallback((next: WarRoomDistrictScope) => {
+    setDistrictScope(next);
+    updateWarRoomViewState({ districtScope: next });
+    resetDistrictScrollPosition();
+  }, [resetDistrictScrollPosition]);
+
+  const handleAtlasQueryChange = useCallback((next: string) => {
+    setAtlasQuery(next);
+    updateWarRoomViewState({ atlasQuery: next });
+    resetDistrictScrollPosition();
+  }, [resetDistrictScrollPosition]);
+
+  const rememberVillageRow = useCallback((commodoreId: string, eventTarget?: EventTarget | null) => {
+    const listEl = rankingListRef.current;
+    const rowEl = (eventTarget instanceof HTMLElement
+      ? eventTarget.closest<HTMLElement>("[data-commodore-id]")
+      : null) ?? (listEl ? findRowByAttr(listEl, "data-commodore-id", commodoreId) : null);
+    const scrollTop = listEl ? listEl.scrollTop : getWarRoomViewState().villageScrollTop;
+    const offset = listEl && rowEl ? readRowOffsetInList(listEl, rowEl) : null;
+    updateWarRoomViewState({
+      villageScrollTop: scrollTop,
+      focusedCommodoreId: commodoreId,
+      focusedCommodoreOffset: offset,
+    });
+  }, []);
+
+  const rememberDistrictRow = useCallback((theaterId: string, eventTarget?: EventTarget | null) => {
+    const listEl = rankingListRef.current;
+    const rowEl = (eventTarget instanceof HTMLElement
+      ? eventTarget.closest<HTMLElement>("[data-warroom-theater-id]")
+      : null) ?? (listEl ? findRowByAttr(listEl, "data-warroom-theater-id", theaterId) : null);
+    const scrollTop = listEl ? listEl.scrollTop : getWarRoomViewState().districtScrollTop;
+    const offset = listEl && rowEl ? readRowOffsetInList(listEl, rowEl) : null;
+    updateWarRoomViewState({
+      districtScrollTop: scrollTop,
+      focusedTheaterId: theaterId,
+      focusedTheaterOffset: offset,
+    });
+  }, []);
+
+  const handleRankingScroll = useCallback(() => {
+    updateRankingScrollHint();
+    const listEl = rankingListRef.current;
+    if (!listEl) return;
+    if (restoringScrollRef.current) {
+      if (
+        expectedRestoredScrollTopRef.current !== null
+        && Math.abs(listEl.scrollTop - expectedRestoredScrollTopRef.current) <= 1
+      ) {
+        return;
+      }
+      restoringScrollRef.current = false;
+      expectedRestoredScrollTopRef.current = null;
+    }
+    if (viewMode === "villages") {
+      const topRow = findTopVisibleRow(listEl, "data-commodore-id");
+      updateWarRoomViewState({
+        villageScrollTop: listEl.scrollTop,
+        focusedCommodoreId: topRow?.id ?? null,
+        focusedCommodoreOffset: topRow?.offset ?? null,
+      });
+    } else {
+      const topRow = findTopVisibleRow(listEl, "data-warroom-theater-id");
+      updateWarRoomViewState({
+        districtScrollTop: listEl.scrollTop,
+        focusedTheaterId: topRow?.id ?? null,
+        focusedTheaterOffset: topRow?.offset ?? null,
+      });
+    }
+  }, [updateRankingScrollHint, viewMode]);
 
   useEffect(() => {
     const el = rankingListRef.current;
@@ -190,11 +394,11 @@ export const WorldWarRoom = memo(function WorldWarRoom({
       if (reason === "escape") {
         const ownerDoc = panelRef.current?.ownerDocument ?? document;
         if (ownerDoc.activeElement === commodoreSearchInputRef.current && commodoreQuery.trim().length > 0) {
-          setCommodoreQuery("");
+          handleCommodoreQueryChange("");
           return;
         }
         if (ownerDoc.activeElement === atlasSearchInputRef.current && atlasQuery.trim().length > 0) {
-          setAtlasQuery("");
+          handleAtlasQueryChange("");
           return;
         }
       }
@@ -359,12 +563,87 @@ export const WorldWarRoom = memo(function WorldWarRoom({
   ]);
 
   useEffect(() => {
-    if (commodoreStatusFilter === "approval" && commodoreFilterCounts.approval === 0) {
-      setCommodoreStatusFilter("all");
-    } else if (commodoreStatusFilter === "error" && commodoreFilterCounts.error === 0) {
-      setCommodoreStatusFilter("all");
+    if (viewMode === "districts" && theaterSummary.uniqueDistrictCount === 0) {
+      setViewMode("villages");
     }
-  }, [commodoreFilterCounts.approval, commodoreFilterCounts.error, commodoreStatusFilter]);
+  }, [theaterSummary.uniqueDistrictCount, viewMode]);
+
+  useEffect(() => {
+    if (districtScope === "shared" && theaterSummary.sharedTheaterCount === 0) {
+      handleDistrictScopeChange("all");
+    }
+  }, [districtScope, handleDistrictScopeChange, theaterSummary.sharedTheaterCount]);
+
+  useEffect(() => {
+    if (commodoreStatusFilter === "approval" && commodoreFilterCounts.approval === 0) {
+      handleCommodoreFilterChange("all");
+    } else if (commodoreStatusFilter === "error" && commodoreFilterCounts.error === 0) {
+      handleCommodoreFilterChange("all");
+    }
+  }, [
+    commodoreFilterCounts.approval,
+    commodoreFilterCounts.error,
+    commodoreStatusFilter,
+    handleCommodoreFilterChange,
+  ]);
+
+  useLayoutEffect(() => {
+    const listEl = rankingListRef.current;
+    const surfaceKey = `${topTab}:${viewMode}`;
+    if (topTab !== "overview" || !listEl) {
+      if (topTab !== "overview") {
+        restoredForSurfaceRef.current = null;
+      }
+      updateRankingScrollHint();
+      return;
+    }
+    if (restoredForSurfaceRef.current === surfaceKey) {
+      const id = window.requestAnimationFrame(updateRankingScrollHint);
+      return () => window.cancelAnimationFrame(id);
+    }
+    restoredForSurfaceRef.current = surfaceKey;
+    const saved = getWarRoomViewState();
+    const isVillages = viewMode === "villages";
+    const attr = isVillages ? "data-commodore-id" : "data-warroom-theater-id";
+    const focusedId = isVillages ? saved.focusedCommodoreId : saved.focusedTheaterId;
+    const focusedOffset = isVillages ? saved.focusedCommodoreOffset : saved.focusedTheaterOffset;
+    const fallbackScrollTop = isVillages ? saved.villageScrollTop : saved.districtScrollTop;
+    const rowEl = focusedId ? findRowByAttr(listEl, attr, focusedId) : null;
+    const targetScrollTop = computeRestoredScrollTop(listEl, rowEl, focusedOffset, fallbackScrollTop);
+
+    if (focusedId && !rowEl) {
+      // 보던 행이 처리 완료 등으로 최신 목록에서 빠진 경우, 앵커만 비우고 현재 위치(클램프)를 유지한다.
+      if (isVillages) {
+        updateWarRoomViewState({
+          villageScrollTop: targetScrollTop,
+          focusedCommodoreId: null,
+          focusedCommodoreOffset: null,
+        });
+      } else {
+        updateWarRoomViewState({
+          districtScrollTop: targetScrollTop,
+          focusedTheaterId: null,
+          focusedTheaterOffset: null,
+        });
+      }
+    }
+
+    restoringScrollRef.current = true;
+    expectedRestoredScrollTopRef.current = targetScrollTop;
+    listEl.scrollTop = targetScrollTop;
+    const rafId = window.requestAnimationFrame(() => {
+      restoringScrollRef.current = false;
+      expectedRestoredScrollTopRef.current = null;
+      updateRankingScrollHint();
+    });
+    return () => window.cancelAnimationFrame(rafId);
+  }, [
+    topTab,
+    viewMode,
+    filteredRankedVillages.length,
+    visibleAtlasTheaters.length,
+    updateRankingScrollHint,
+  ]);
 
   return (
     <div
@@ -535,7 +814,7 @@ export const WorldWarRoom = memo(function WorldWarRoom({
                         aria-pressed={commodoreStatusFilter === "all"}
                         onClick={() => {
                           playDistrictHover();
-                          setCommodoreStatusFilter("all");
+                          handleCommodoreFilterChange("all");
                         }}
                       >
                         {t("theWorld.warRoom.commodoreFilterAll", {
@@ -552,7 +831,7 @@ export const WorldWarRoom = memo(function WorldWarRoom({
                           aria-pressed={commodoreStatusFilter === "approval"}
                           onClick={() => {
                             playDistrictHover();
-                            setCommodoreStatusFilter("approval");
+                            handleCommodoreFilterChange("approval");
                           }}
                         >
                           <span className="the-world-approval-dot" aria-hidden="true" />
@@ -576,7 +855,7 @@ export const WorldWarRoom = memo(function WorldWarRoom({
                           aria-pressed={commodoreStatusFilter === "error"}
                           onClick={() => {
                             playDistrictHover();
-                            setCommodoreStatusFilter("error");
+                            handleCommodoreFilterChange("error");
                           }}
                         >
                           {t("theWorld.warRoom.commodoreFilterError", {
@@ -593,7 +872,7 @@ export const WorldWarRoom = memo(function WorldWarRoom({
                         aria-pressed={commodoreStatusFilter === "attention"}
                         onClick={() => {
                           playDistrictHover();
-                          setCommodoreStatusFilter("attention");
+                          handleCommodoreFilterChange("attention");
                         }}
                       >
                         {commodoreFilterCounts.attentionItems > 0
@@ -612,7 +891,7 @@ export const WorldWarRoom = memo(function WorldWarRoom({
                         aria-pressed={commodoreStatusFilter === "working"}
                         onClick={() => {
                           playDistrictHover();
-                          setCommodoreStatusFilter("working");
+                          handleCommodoreFilterChange("working");
                         }}
                       >
                         {t("theWorld.warRoom.commodoreFilterWorking", {
@@ -633,7 +912,7 @@ export const WorldWarRoom = memo(function WorldWarRoom({
                         aria-pressed={districtScope === "all"}
                         onClick={() => {
                           playDistrictHover();
-                          setDistrictScope("all");
+                          handleDistrictScopeChange("all");
                         }}
                       >
                         {t("theWorld.warRoom.districtAtlasAll", { count: theaterSummary.uniqueDistrictCount })}
@@ -646,7 +925,7 @@ export const WorldWarRoom = memo(function WorldWarRoom({
                           aria-pressed={districtScope === "shared"}
                           onClick={() => {
                             playDistrictHover();
-                            setDistrictScope("shared");
+                            handleDistrictScopeChange("shared");
                           }}
                         >
                           {t("theWorld.warRoom.districtAtlasSharedOnly", { count: theaterSummary.sharedTheaterCount })}
@@ -660,7 +939,7 @@ export const WorldWarRoom = memo(function WorldWarRoom({
                         aria-pressed={districtScope === "dirty"}
                         onClick={() => {
                           playDistrictHover();
-                          setDistrictScope("dirty");
+                          handleDistrictScopeChange("dirty");
                         }}
                       >
                         {t("theWorld.warRoom.districtAtlasDirtyOnly", { count: theaterSummary.dirtyTheaterCount })}
@@ -678,12 +957,12 @@ export const WorldWarRoom = memo(function WorldWarRoom({
                           className="the-world-wr-atlas-search-input"
                           data-testid="world-war-room-commodore-search"
                           value={commodoreQuery}
-                          onChange={(e) => setCommodoreQuery(e.target.value)}
+                          onChange={(e) => handleCommodoreQueryChange(e.target.value)}
                           onKeyDown={(e) => {
                             e.stopPropagation();
                             if (e.key === "Escape" && commodoreQuery.trim().length > 0) {
                               e.preventDefault();
-                              setCommodoreQuery("");
+                              handleCommodoreQueryChange("");
                             }
                           }}
                           placeholder={t("theWorld.warRoom.commodoreSearchPlaceholder")}
@@ -700,7 +979,7 @@ export const WorldWarRoom = memo(function WorldWarRoom({
                             className="the-world-fast-travel-search-clear"
                             aria-label={t("theWorld.warRoom.commodoreSearchClearAria")}
                             onClick={() => {
-                              setCommodoreQuery("");
+                              handleCommodoreQueryChange("");
                               commodoreSearchInputRef.current?.focus();
                             }}
                           >
@@ -717,12 +996,12 @@ export const WorldWarRoom = memo(function WorldWarRoom({
                           className="the-world-wr-atlas-search-input"
                           data-testid="world-war-room-atlas-search"
                           value={atlasQuery}
-                          onChange={(e) => setAtlasQuery(e.target.value)}
+                          onChange={(e) => handleAtlasQueryChange(e.target.value)}
                           onKeyDown={(e) => {
                             e.stopPropagation();
                             if (e.key === "Escape" && atlasQuery.trim().length > 0) {
                               e.preventDefault();
-                              setAtlasQuery("");
+                              handleAtlasQueryChange("");
                             }
                           }}
                           placeholder={t("theWorld.warRoom.districtAtlasSearchPlaceholder")}
@@ -739,7 +1018,7 @@ export const WorldWarRoom = memo(function WorldWarRoom({
                             className="the-world-fast-travel-search-clear"
                             aria-label={t("theWorld.warRoom.districtAtlasSearchClearAria")}
                             onClick={() => {
-                              setAtlasQuery("");
+                              handleAtlasQueryChange("");
                               atlasSearchInputRef.current?.focus();
                             }}
                           >
@@ -757,7 +1036,7 @@ export const WorldWarRoom = memo(function WorldWarRoom({
                           aria-pressed={sortMode === "activity"}
                           onClick={() => {
                             playDistrictHover();
-                            setSortMode("activity");
+                            handleSortModeChange("activity");
                           }}
                         >
                           {t("theWorld.warRoom.sortActivity")}
@@ -769,7 +1048,7 @@ export const WorldWarRoom = memo(function WorldWarRoom({
                           aria-pressed={sortMode === "tier"}
                           onClick={() => {
                             playDistrictHover();
-                            setSortMode("tier");
+                            handleSortModeChange("tier");
                           }}
                         >
                           {t("theWorld.warRoom.sortTier")}
@@ -797,7 +1076,7 @@ export const WorldWarRoom = memo(function WorldWarRoom({
                       <div
                         ref={rankingListRef}
                         className="the-world-wr-ranking is-atlas-mode"
-                        onScroll={updateRankingScrollHint}
+                        onScroll={handleRankingScroll}
                       >
                         {visibleAtlasTheaters.map((entry) => {
                           const primary = entry.owners[0];
@@ -837,8 +1116,9 @@ export const WorldWarRoom = memo(function WorldWarRoom({
                                   type="button"
                                   className="the-world-wr-atlas-visit"
                                   onMouseEnter={() => playDistrictHover()}
-                                  onClick={() => {
+                                  onClick={(e) => {
                                     playDistrictSelect();
+                                    rememberDistrictRow(entry.theaterId, e.currentTarget);
                                     if (onVisitDistrict) {
                                       onVisitDistrict(primary.district, primary.village);
                                     } else {
@@ -923,8 +1203,9 @@ export const WorldWarRoom = memo(function WorldWarRoom({
                                           commodore: owner.commodoreName,
                                           district: entry.label,
                                         })}
-                                        onClick={() => {
+                                        onClick={(e) => {
                                           playDistrictSelect();
+                                          rememberDistrictRow(entry.theaterId, e.currentTarget);
                                           if (onVisitDistrict) {
                                             onVisitDistrict(owner.district, owner.village);
                                           } else {
@@ -962,8 +1243,9 @@ export const WorldWarRoom = memo(function WorldWarRoom({
                                         className={`the-world-wr-atlas-btn${arcActive ? " is-active" : ""}`}
                                         aria-pressed={arcActive}
                                         aria-label={t("theWorld.district.sharedArcToggleAria", { name: entry.label })}
-                                        onClick={() => {
+                                        onClick={(e) => {
                                           playDistrictSelect();
+                                          rememberDistrictRow(entry.theaterId, e.currentTarget);
                                           onToggleSharedArc(entry.theaterId);
                                         }}
                                       >
@@ -982,8 +1264,9 @@ export const WorldWarRoom = memo(function WorldWarRoom({
                                         data-testid="world-war-room-atlas-memory-btn"
                                         data-theater-id={entry.theaterId}
                                         aria-label={t("theWorld.warRoom.districtAtlasMemoryCompareAria", { name: entry.label })}
-                                        onClick={() => {
+                                        onClick={(e) => {
                                           playDistrictSelect();
+                                          rememberDistrictRow(entry.theaterId, e.currentTarget);
                                           setMemoryDeepLink((prev) => ({
                                             mode: "compare",
                                             theaterId: entry.theaterId,
@@ -1003,8 +1286,9 @@ export const WorldWarRoom = memo(function WorldWarRoom({
                                         data-testid="world-war-room-atlas-roundtable-btn"
                                         data-theater-id={entry.theaterId}
                                         aria-label={t("theWorld.warRoom.districtAtlasRoundtableAria", { name: entry.label })}
-                                        onClick={() => {
+                                        onClick={(e) => {
                                           playDistrictSelect();
+                                          rememberDistrictRow(entry.theaterId, e.currentTarget);
                                           onOpenCoOwnerRoundtable(entry);
                                         }}
                                       >
@@ -1053,7 +1337,7 @@ export const WorldWarRoom = memo(function WorldWarRoom({
                     <div
                       ref={rankingListRef}
                       className="the-world-wr-ranking is-ranking-mode"
-                      onScroll={updateRankingScrollHint}
+                      onScroll={handleRankingScroll}
                     >
                       {filteredRankedVillages.map(({ entry: { village, activityRank, totalEntries: vEntries }, rankIndex: idx }) => {
                         const actor = actorByCommodoreId.get(village.commodoreId) ?? null;
@@ -1135,8 +1419,9 @@ export const WorldWarRoom = memo(function WorldWarRoom({
                               className="the-world-wr-rank-visit"
                               aria-label={t("theWorld.warRoom.visitAria", { name: village.label })}
                               onMouseEnter={() => playDistrictHover()}
-                              onClick={() => {
+                              onClick={(e) => {
                                 playDistrictSelect();
+                                rememberVillageRow(village.commodoreId, e.currentTarget);
                                 onVisitVillage(village);
                                 onClose();
                               }}
@@ -1216,8 +1501,9 @@ export const WorldWarRoom = memo(function WorldWarRoom({
                                   className="the-world-wr-rank-chat-btn"
                                   aria-label={t("theWorld.warRoom.chatAria", { name: village.label })}
                                   title={t("theWorld.warRoom.chatBtn")}
-                                  onClick={() => {
+                                  onClick={(e) => {
                                     playDistrictSelect();
+                                    rememberVillageRow(village.commodoreId, e.currentTarget);
                                     onClose();
                                     onChatVillage(village);
                                   }}
