@@ -457,6 +457,7 @@ export function createServerStore(options: CreateServerStoreOptions): ServerStor
       };
       const tracked: ServerEventStream = {
         on: (event, listener) => raw.on(event, listener),
+        sendPresence: (frame) => raw.sendPresence?.(frame) ?? false,
         state: raw.state,
         close() {
           release();

@@ -1,6 +1,11 @@
 // Slot definitions: what the shared screen asks its runtime to provide.
 // The shapes in this file are fixed by docs/arch-transition-contract.md, section 6. Change them only through a contract revision.
 import type { ApiContractInfo } from "@fleet-console/protocol/api/contract";
+import type {
+  PresenceActivityClientPayload,
+  PresenceClickClientPayload,
+  PresenceCursorClientPayload,
+} from "@fleet-console/protocol/foundation/presence/contract";
 import type { ConsoleAccessPath, ConsoleManagementRelation, ConsoleLifecycleAction, ConsoleManagedLifecycle, ConsoleManagedPhase } from "@fleet-console/protocol/lifecycle/management";
 
 export interface ScreenSlots {
@@ -76,8 +81,20 @@ export interface ServerConnection {
   reopen(): void;
 }
 
+/** Strictly typed client->server presence v1 frames permitted on the shared `"events"` WebSocket. */
+export type PresenceClientFrame =
+  | { readonly event: "presence:activity"; readonly data: PresenceActivityClientPayload }
+  | { readonly event: "presence:cursor"; readonly data: PresenceCursorClientPayload }
+  | { readonly event: "presence:click"; readonly data: PresenceClickClientPayload };
+
 export interface ServerEventStream {
   on(event: string, listener: (data: string) => void): () => void;
+  /**
+   * Optional validated presence v1 upstream sender on the shared `"events"` WebSocket.
+   * Only `presence:activity`, `presence:cursor`, and `presence:click` frames passing
+   * protocol C->S allowlist validation are transmitted.
+   */
+  sendPresence?(frame: PresenceClientFrame): boolean;
   readonly state: SlotValue<"connecting" | "open" | "closed">;
   close(): void;
 }

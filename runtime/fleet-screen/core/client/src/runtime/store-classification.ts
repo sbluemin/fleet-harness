@@ -44,6 +44,7 @@ export const NON_STORE_UTILITY_MODULES: Readonly<Record<string, string>> = {
 export const CLIENT_STORE_CLASSIFICATION: readonly ClientStoreClassificationEntry[] = [
   // ── (가) 코어 서버 범위 — 뼈대 개발 소유 (ServerStore.retain 분리 완료) ───────────────
   { path: "core/client/src/integration/store.ts", category: "per-server", owner: "skeleton", retainKey: "core:console-state" },
+  { path: "core/client/src/runtime/server-presence.ts", category: "per-server", owner: "skeleton", retainKey: "presence:v1" },
   { path: "core/client/src/integration/objective-records-sse.ts", category: "per-server", owner: "skeleton", retainKey: "core:sse" },
   { path: "core/client/src/integration/boot-schedule.ts", category: "per-server", owner: "skeleton", retainKey: "core:boot" },
   { path: "core/client/src/runtime/server-boot.ts", category: "per-server", owner: "skeleton", retainKey: "core:boot" },

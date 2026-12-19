@@ -1,0 +1,411 @@
+[
+  {
+    "case": "initial",
+    "socket": 1,
+    "frame": {
+      "event": "presence:devices",
+      "data": {
+        "v": 1,
+        "rev": 1,
+        "selfId": "m1",
+        "devices": [
+          {
+            "id": "m1",
+            "name": "내 휴대폰",
+            "kind": "ios",
+            "state": "online"
+          },
+          {
+            "id": "w1",
+            "name": "작업실 브라우저",
+            "kind": "browser",
+            "state": "online"
+          },
+          {
+            "id": "d1",
+            "name": "거실 컴퓨터",
+            "kind": "desktop",
+            "state": "online"
+          },
+          {
+            "id": "m2",
+            "name": "업무용 휴대폰",
+            "kind": "android",
+            "state": "online"
+          }
+        ]
+      }
+    },
+    "expect": "apply"
+  },
+  {
+    "case": "lastSocketClosed",
+    "socket": 1,
+    "frame": {
+      "event": "presence:devices",
+      "data": {
+        "v": 1,
+        "rev": 2,
+        "selfId": "m1",
+        "devices": [
+          {
+            "id": "m1",
+            "name": "내 휴대폰",
+            "kind": "ios",
+            "state": "online"
+          },
+          {
+            "id": "w1",
+            "name": "작업실 브라우저",
+            "kind": "browser",
+            "state": "away"
+          },
+          {
+            "id": "d1",
+            "name": "거실 컴퓨터",
+            "kind": "desktop",
+            "state": "online"
+          },
+          {
+            "id": "m2",
+            "name": "업무용 휴대폰",
+            "kind": "android",
+            "state": "online"
+          }
+        ]
+      }
+    },
+    "expect": "apply"
+  },
+  {
+    "case": "duplicate",
+    "socket": 1,
+    "frame": {
+      "event": "presence:devices",
+      "data": {
+        "v": 1,
+        "rev": 2,
+        "selfId": "m1",
+        "devices": [
+          {
+            "id": "m1",
+            "name": "내 휴대폰",
+            "kind": "ios",
+            "state": "online"
+          },
+          {
+            "id": "w1",
+            "name": "작업실 브라우저",
+            "kind": "browser",
+            "state": "away"
+          },
+          {
+            "id": "d1",
+            "name": "거실 컴퓨터",
+            "kind": "desktop",
+            "state": "online"
+          },
+          {
+            "id": "m2",
+            "name": "업무용 휴대폰",
+            "kind": "android",
+            "state": "online"
+          }
+        ]
+      }
+    },
+    "expect": "ignore"
+  },
+  {
+    "case": "resumeBeforeExpiry",
+    "socket": 1,
+    "frame": {
+      "event": "presence:devices",
+      "data": {
+        "v": 1,
+        "rev": 3,
+        "selfId": "m1",
+        "devices": [
+          {
+            "id": "m1",
+            "name": "내 휴대폰",
+            "kind": "ios",
+            "state": "online"
+          },
+          {
+            "id": "w1",
+            "name": "작업실 브라우저",
+            "kind": "browser",
+            "state": "online"
+          },
+          {
+            "id": "d1",
+            "name": "거실 컴퓨터",
+            "kind": "desktop",
+            "state": "online"
+          },
+          {
+            "id": "m2",
+            "name": "업무용 휴대폰",
+            "kind": "android",
+            "state": "online"
+          }
+        ]
+      }
+    },
+    "expect": "apply"
+  },
+  {
+    "case": "stale",
+    "socket": 1,
+    "frame": {
+      "event": "presence:devices",
+      "data": {
+        "v": 1,
+        "rev": 2,
+        "selfId": "m1",
+        "devices": [
+          {
+            "id": "m1",
+            "name": "내 휴대폰",
+            "kind": "ios",
+            "state": "online"
+          },
+          {
+            "id": "w1",
+            "name": "작업실 브라우저",
+            "kind": "browser",
+            "state": "away"
+          },
+          {
+            "id": "d1",
+            "name": "거실 컴퓨터",
+            "kind": "desktop",
+            "state": "online"
+          },
+          {
+            "id": "m2",
+            "name": "업무용 휴대폰",
+            "kind": "android",
+            "state": "online"
+          }
+        ]
+      }
+    },
+    "expect": "ignore"
+  },
+  {
+    "case": "awayAgain",
+    "socket": 1,
+    "frame": {
+      "event": "presence:devices",
+      "data": {
+        "v": 1,
+        "rev": 4,
+        "selfId": "m1",
+        "devices": [
+          {
+            "id": "m1",
+            "name": "내 휴대폰",
+            "kind": "ios",
+            "state": "online"
+          },
+          {
+            "id": "w1",
+            "name": "작업실 브라우저",
+            "kind": "browser",
+            "state": "away"
+          },
+          {
+            "id": "d1",
+            "name": "거실 컴퓨터",
+            "kind": "desktop",
+            "state": "online"
+          },
+          {
+            "id": "m2",
+            "name": "업무용 휴대폰",
+            "kind": "android",
+            "state": "online"
+          }
+        ]
+      }
+    },
+    "expect": "apply"
+  },
+  {
+    "case": "expired",
+    "socket": 1,
+    "frame": {
+      "event": "presence:devices",
+      "data": {
+        "v": 1,
+        "rev": 5,
+        "selfId": "m1",
+        "devices": [
+          {
+            "id": "m1",
+            "name": "내 휴대폰",
+            "kind": "ios",
+            "state": "online"
+          },
+          {
+            "id": "d1",
+            "name": "거실 컴퓨터",
+            "kind": "desktop",
+            "state": "online"
+          },
+          {
+            "id": "m2",
+            "name": "업무용 휴대폰",
+            "kind": "android",
+            "state": "online"
+          }
+        ]
+      }
+    },
+    "expect": "apply"
+  },
+  {
+    "case": "unknownVersion",
+    "socket": 1,
+    "frame": {
+      "event": "presence:devices",
+      "data": {
+        "v": 2,
+        "rev": 6,
+        "selfId": "m1",
+        "devices": [
+          {
+            "id": "m1",
+            "name": "내 휴대폰",
+            "kind": "ios",
+            "state": "online"
+          },
+          {
+            "id": "d1",
+            "name": "거실 컴퓨터",
+            "kind": "desktop",
+            "state": "online"
+          },
+          {
+            "id": "m2",
+            "name": "업무용 휴대폰",
+            "kind": "android",
+            "state": "online"
+          }
+        ]
+      }
+    },
+    "expect": "ignore"
+  },
+  {
+    "case": "duplicateId",
+    "socket": 1,
+    "frame": {
+      "event": "presence:devices",
+      "data": {
+        "v": 1,
+        "rev": 7,
+        "selfId": "m1",
+        "devices": [
+          {
+            "id": "m1",
+            "name": "내 휴대폰",
+            "kind": "ios",
+            "state": "online"
+          },
+          {
+            "id": "d1",
+            "name": "거실 컴퓨터",
+            "kind": "desktop",
+            "state": "online"
+          },
+          {
+            "id": "d1",
+            "name": "거실 컴퓨터",
+            "kind": "desktop",
+            "state": "online"
+          }
+        ]
+      }
+    },
+    "expect": "reject"
+  },
+  {
+    "case": "forbiddenField",
+    "socket": 1,
+    "frame": {
+      "event": "presence:devices",
+      "data": {
+        "v": 1,
+        "rev": 8,
+        "selfId": "m1",
+        "devices": [
+          {
+            "id": "m1",
+            "name": "내 휴대폰",
+            "kind": "ios",
+            "state": "online"
+          },
+          {
+            "id": "d1",
+            "name": "거실 컴퓨터",
+            "kind": "desktop",
+            "state": "online",
+            "activity": "editing"
+          }
+        ]
+      }
+    },
+    "expect": "reject"
+  },
+  {
+    "case": "newSocket",
+    "socket": 2,
+    "frame": {
+      "event": "presence:devices",
+      "data": {
+        "v": 1,
+        "rev": 1,
+        "selfId": "m1",
+        "devices": [
+          {
+            "id": "m1",
+            "name": "내 휴대폰",
+            "kind": "ios",
+            "state": "online"
+          },
+          {
+            "id": "m2",
+            "name": "업무용 휴대폰",
+            "kind": "android",
+            "state": "online"
+          }
+        ]
+      }
+    },
+    "expect": "apply"
+  },
+  {
+    "case": "onlySelf",
+    "socket": 2,
+    "frame": {
+      "event": "presence:devices",
+      "data": {
+        "v": 1,
+        "rev": 2,
+        "selfId": "m1",
+        "devices": [
+          {
+            "id": "m1",
+            "name": "내 휴대폰",
+            "kind": "ios",
+            "state": "online"
+          }
+        ]
+      }
+    },
+    "expect": "apply"
+  }
+]

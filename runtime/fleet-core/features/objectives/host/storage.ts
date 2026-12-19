@@ -1060,6 +1060,17 @@ export function createObjectiveStorage(deps: {
       return baseline;
     } catch (error) { blocked = true; throw error instanceof SyntaxError ? failure() : error; }
   }
+  /** 실행 레코드가 없는 대기 목표도 보드에 있다. 문서를 다시 읽거나 보드 전체를 변환하지 않는다. */
+  function pendingBoardOwner(id: string): string | null {
+    let owner: string | null = null;
+    for (const [commodoreId, scope] of scopes) {
+      const doc = scope.documents.get(id);
+      if (!doc?.pending || doc.removed || held(scope) || unavailable(scope, id)) continue;
+      if (owner !== null || unavailableOwners.has(commodoreId)) return null;
+      owner = commodoreId;
+    }
+    return owner;
+  }
   function isReserved(id: string): boolean {
     return [...scopes.values()].some((scope) => unavailable(scope, id) || scope.archive.events.some((event) => event.channel === "objective:purged" && (event.objectiveId === id || event.sessionIds.includes(id))));
   }
@@ -1083,5 +1094,5 @@ export function createObjectiveStorage(deps: {
       if (retry !== undefined) retryNotBefore.set(id, retry);
     };
   }
-  return { dropOwner, load, save, assertReady, entries, entry, events, acknowledgeEvents, board, isReserved, ownerRecoveryRequired, assertTheatersMutable, revision: () => [...scopes.values()].reduce((sum, scope) => sum + scope.archive.revision, 0), blocked: () => blocked };
+  return { dropOwner, pendingBoardOwner, load, save, assertReady, entries, entry, events, acknowledgeEvents, board, isReserved, ownerRecoveryRequired, assertTheatersMutable, revision: () => [...scopes.values()].reduce((sum, scope) => sum + scope.archive.revision, 0), blocked: () => blocked };
 }

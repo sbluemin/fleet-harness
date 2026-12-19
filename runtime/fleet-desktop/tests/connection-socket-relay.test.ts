@@ -7,6 +7,8 @@ import tls from "node:tls";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { DESKTOP_SCREEN_PERMISSION_REPORT_AGENT } from "@fleet-console/protocol/desktop";
+import { EVENTS_TICKET_PATH, EVENTS_WS_PATH } from "@fleet-console/protocol/foundation/events/contract";
+import { PRESENCE_NEGOTIATION_HEADER_LOWER } from "@fleet-console/protocol/foundation/presence/contract";
 import {
   REMOTE_STREAM_PUBLISHER_WS_PATH,
   REMOTE_STREAM_VIEWER_TICKET_PATH,
@@ -1192,5 +1194,66 @@ describe("socket relay: FIFO ordering, credit flow control, close codes, ticket 
         onClose: () => {},
       }),
     ).rejects.toThrow("unauthorized");
+  });
+
+  it("sends X-Fleet-Presence: 1/desktop on events ticket POST while keeping body empty", async () => {
+    const ticketHeaders: Array<string | string[] | undefined> = [];
+    const ticketBodies: string[] = [];
+
+    const httpServer = http.createServer((req, res) => {
+      if (req.method === "POST" && req.url === EVENTS_TICKET_PATH) {
+        ticketHeaders.push(req.headers[PRESENCE_NEGOTIATION_HEADER_LOWER]);
+        const chunks: Buffer[] = [];
+        req.on("data", (chunk: Buffer) => chunks.push(chunk));
+        req.on("end", () => {
+          ticketBodies.push(Buffer.concat(chunks).toString("utf8"));
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ ticket: "events-ticket-1", ttlMs: 10_000 }));
+        });
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+    httpServer.on("upgrade", (req, socket) => {
+      if (!req.url?.startsWith(EVENTS_WS_PATH)) {
+        socket.destroy();
+        return;
+      }
+      const key = req.headers["sec-websocket-key"];
+      if (typeof key !== "string") {
+        socket.destroy();
+        return;
+      }
+      const accept = crypto.createHash("sha1").update(`${key}${WS_GUID}`).digest("base64");
+      socket.write(
+        `HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`,
+      );
+      socket.on("error", () => {});
+      cleanups.push(() => { socket.destroy(); });
+    });
+    await new Promise<void>((resolve) => httpServer.listen(0, "127.0.0.1", resolve));
+    cleanups.push(() => new Promise<void>((resolve) => {
+      httpServer.closeAllConnections?.();
+      httpServer.close(() => resolve());
+    }));
+    const addr = httpServer.address() as { port: number };
+    const origin = `http://127.0.0.1:${addr.port}`;
+
+    const registry = createConnectionRegistry();
+    registry.registerHome({ origin });
+
+    const relay = createConnectionSocketRelay({
+      registry,
+      userAgent: "FleetDesktop Electron/43.1.0",
+      emitMessage: () => {},
+      emitClosed: () => {},
+    });
+    cleanups.push(() => relay.dispose());
+
+    const result = await relay.socketOpen({ id: "home", kind: "events", fields: {} }, { id: "main-doc" });
+    expect(result.ok).toBe(true);
+    expect(ticketHeaders).toEqual(["1/desktop"]);
+    expect(ticketBodies).toEqual(["{}"]);
   });
 });

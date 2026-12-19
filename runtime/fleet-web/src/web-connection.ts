@@ -1,4 +1,9 @@
 import { EVENTS_WS_PATH } from "@fleet-console/protocol/foundation/events/contract";
+import {
+  PRESENCE_NEGOTIATION_HEADER,
+  formatPresenceNegotiationHeader,
+  isPresenceProfileKey,
+} from "@fleet-console/protocol/foundation/presence/contract";
 import { REMOTE_STREAM_VIEWER_WS_PATH } from "@fleet-console/protocol/foundation/remote-stream/contract";
 import {
   ConnectionHaltedError,
@@ -19,6 +24,30 @@ const JOIN_PATH = "/api/v1/join";
 const STATUS_PATH = "/api/v1/status";
 const AGENT_WS_PATH = "/api/v1/agent/ws";
 const CLOSED_STORAGE_KEY = "fleet-web.connection.closed";
+// The Console document must be able to read the same key in a second tab.
+// Cookies are shared across ports, so scope this non-credential hint by port.
+function resolveLocalBrowserPresenceProfileKey(): string | undefined {
+  try {
+    if (typeof document === "undefined") return undefined;
+    const name = `fleet_presence_${document.location.port || "default"}`;
+    const prefix = name + "=";
+    const existing = document.cookie.split(";").map(value => value.trim())
+      .find(value => value.startsWith(prefix))?.slice(prefix.length);
+    if (isPresenceProfileKey(existing)) return existing;
+    const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16));
+    const key = Array.from(bytes, b => b.toString(16).padStart(2, "0")).join("");
+    document.cookie = `${prefix}${key}; Path=/console; SameSite=Strict`;
+    return key;
+  } catch {
+    return undefined;
+  }
+}
+
+function resolveWebPresenceHeader(isLoopback: boolean): string {
+  return isLoopback
+    ? formatPresenceNegotiationHeader("browser", resolveLocalBrowserPresenceProfileKey())
+    : formatPresenceNegotiationHeader("browser");
+}
 
 export { ConnectionHaltedError, ConnectionHaltedError as WebConnectionClosedError };
 export type WebServerConnection = ManagedConnection;
@@ -253,7 +282,12 @@ export function createWebTransport(options: CreateWebTransportOptions = {}): Con
         requestTicket: (ticketPath, body) =>
           fetchImpl(ticketPath, {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
+            headers: kind === "events"
+              ? {
+                "Content-Type": "application/json",
+                [PRESENCE_NEGOTIATION_HEADER]: resolveWebPresenceHeader(isLoopback),
+              }
+              : { "Content-Type": "application/json" },
             body: JSON.stringify(body),
           }),
         openWithTicket: (ticket) =>

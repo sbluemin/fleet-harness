@@ -1,6 +1,7 @@
 import type { ServerEventStream } from "../../../../slots/index.js";
 import { OBJECTIVE_CLUSTER_CHANGED_EVENT } from "@fleet-console/protocol/features/objectives/shared/records/archive";
 import { refreshCommodoreList } from "../../../../features/commodore/client/commodore-list.js";
+import { getServerStorePresence } from "../runtime/server-presence.js";
 import { getActiveServer } from "../runtime/server-bucket.js";
 import { getServerBootState, isServerBootAuthorized } from "../runtime/server-boot.js";
 import { isConnectionStoppedError, type ServerStore } from "../runtime/server-store.js";
@@ -152,6 +153,7 @@ function createServerSseController(store: ServerStore): ServerSseController {
       const generation = ++controller.connectionGeneration;
       const stream = store.events();
       controller.activeStream = stream;
+      controller.streamListenerCleanups.push(getServerStorePresence(store).attach(stream));
       liveControllers.add(controller);
       const isCurrent = () => generation === controller.connectionGeneration && controller.activeStream === stream;
 

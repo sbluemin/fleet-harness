@@ -1,4 +1,8 @@
 import { EVENTS_WS_PATH } from "@fleet-console/protocol/foundation/events/contract";
+import {
+  PRESENCE_NEGOTIATION_HEADER,
+  formatPresenceNegotiationHeader,
+} from "@fleet-console/protocol/foundation/presence/contract";
 import { REMOTE_STREAM_VIEWER_WS_PATH } from "@fleet-console/protocol/foundation/remote-stream/contract";
 import {
   createConnection,
@@ -257,7 +261,12 @@ export function createMultiServerTransport(
         requestTicket: (ticketPath, body) =>
           fetchImpl(`${prefix}${assertContractPath(ticketPath)}`, {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
+            headers: socketKind === "events"
+              ? {
+                "Content-Type": "application/json",
+                [PRESENCE_NEGOTIATION_HEADER]: formatPresenceNegotiationHeader("browser"),
+              }
+              : { "Content-Type": "application/json" },
             body: JSON.stringify(body),
           }),
         openWithTicket: (ticket) =>

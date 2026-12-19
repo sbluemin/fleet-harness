@@ -12,6 +12,19 @@ export {
   type RawSocket,
   type TicketedSocketDeps,
 } from "./ticketed-socket.js";
+export { createPresenceSurface } from "./presence-surface.js";
+export {
+  createPresenceClient,
+  type CreatePresenceClientOptions,
+  type PresenceActivityInput,
+  type PresenceActivityView,
+  type PresenceClickSendInput,
+  type PresenceClient,
+  type PresenceClientTimers,
+  type PresenceCursorSendInput,
+  type PresenceDeviceView,
+  type PresenceListSnapshot,
+} from "./presence-client.js";
 export type {
   ClosedFlag,
   ConnectionTransport,
