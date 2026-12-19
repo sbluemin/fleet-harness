@@ -19,6 +19,17 @@ export const POINTER_GLYPH_PATH = "M3.2 2.6 12.6 6.6 8.7 8.3 7 12.4z";
 export const CURSOR_TIP_X = (3.2 * 18) / 16;
 export const CURSOR_TIP_Y = (2.6 * 18) / 16;
 
+// Use the same bundled mark as the toolbar without making any extension
+// resource accessible to web pages. Only the worker reads the PNG.
+let mark;
+async function loadMark() {
+  const path = chrome.runtime.getManifest().icons["32"];
+  const response = await fetch(chrome.runtime.getURL(path));
+  if (!response.ok) return null;
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  return "data:image/png;base64," + btoa(String.fromCharCode(...bytes));
+}
+
 const RESTRICTED_PREFIXES = [
   "chrome://",
   "chrome-extension://",
@@ -427,6 +438,9 @@ function injectedUpsertOverlay(payload) {
 }
 
 .fc-guard-cursor-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   max-width: 180px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -446,8 +460,15 @@ function injectedUpsertOverlay(payload) {
     0 0 12px -2px var(--fc-guard-glow);
 }
 
-.fc-guard-cursor-label:empty {
-  display: none;
+.fc-guard-cursor-label img {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+
+.fc-guard-cursor-label span {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 @keyframes fc-guard-beam { to { --fc-guard-beam: 360deg; } }
@@ -530,6 +551,13 @@ function injectedUpsertOverlay(payload) {
 
     const label = rootDoc.createElement("span");
     label.className = "fc-guard-cursor-label";
+    if (payload.mark) {
+      const icon = rootDoc.createElement("img");
+      icon.alt = "";
+      icon.src = payload.mark;
+      label.appendChild(icon);
+    }
+    label.appendChild(rootDoc.createElement("span"));
     cursor.append(svg, label);
 
     guard.append(fx, cursor);
@@ -539,7 +567,7 @@ function injectedUpsertOverlay(payload) {
 
   const guardEl = shadow.querySelector(".fc-guard");
   const cursorEl = shadow.querySelector(".fc-guard-cursor");
-  const labelEl = shadow.querySelector(".fc-guard-cursor-label");
+  const labelEl = shadow.querySelector(".fc-guard-cursor-label span");
   const rippleEl = shadow.querySelector(".fc-guard-ripple");
 
   if (guardEl && typeof payload.label === "string") {
@@ -616,6 +644,7 @@ export async function syncOverlay(tabId, options = {}) {
       args: [
         {
           hostId: OVERLAY_HOST_ID,
+          mark: await (mark ??= loadMark().catch(() => null)),
           glyphPath: POINTER_GLYPH_PATH,
           tipX: CURSOR_TIP_X,
           tipY: CURSOR_TIP_Y,

@@ -2,8 +2,22 @@
   "manifest_version": 3,
   "name": "Fleet Chrome",
   "description": "Connects your Chrome session to Fleet Console.",
-  "version": "0.1.0",
-  "icons": { "128": "icon.png" },
+  "version": "0.1.1",
+  "icons": {
+    "16": "icon-16.png",
+    "32": "icon-32.png",
+    "48": "icon-48.png",
+    "128": "icon.png"
+  },
+  "action": {
+    "default_title": "Fleet Chrome",
+    "default_icon": {
+      "16": "icon-16.png",
+      "32": "icon-32.png",
+      "48": "icon-48.png",
+      "128": "icon.png"
+    }
+  },
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAm2bILwKcq9uMfIffDx+kVG0gLrV3K4Ld4zoIBJLDA0WUs2FqARb0h2DM6FNNYX2qXzOP4dsrexM0cYBl2XGMPQJ8CMLMBTy69+c1lb3g2hCv3U4QNCuILhmpsntZXcpLuzG3L/Y8ZpqOox2awSUeYDxjOi9/IrdnHDARTyK8sqz/GsuJfqQnI4M5iYzjmnh28kinqvpsv66kYsHpZWvHY9H0gSlQTOGN+7yp/6sMKrLQWLjYZS5VmtY1ZLcBvgvhsC0w60kEFNQAMR4SeKRcYbL0yaCGacDaretblkFPYbmU+6y76l3J7S990ucfq537gFKiISlzhhDfcAKlTvo6rwIDAQAB",
   "background": {
     "service_worker": "background.js",
