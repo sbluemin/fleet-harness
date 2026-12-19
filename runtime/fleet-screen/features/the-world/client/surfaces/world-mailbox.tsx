@@ -8,10 +8,12 @@ import type {
   WorldActorSpec,
   WorldQuestAskSummary,
   WorldQuestBoardData,
+  WorldQuestMissionSummary,
   WorldSnapshot,
   WorldTrophyHallSection,
   WorldVillageSpec,
 } from "../../shared/world-types.js";
+import { normalizeWorldObjectiveId } from "../../shared/world-theater-aggregation.js";
 import type { TheWorldClientDeps, WorldSurfaceObjectiveDetailHandler } from "../deps.js";
 import { playDistrictHover, playDistrictSelect } from "../engine/world-audio.js";
 import { getWorldT, type TheWorldMessageKey } from "../i18n/index.js";
@@ -50,6 +52,7 @@ export interface WorldMailboxProps {
   readonly snapshot: WorldSnapshot;
   readonly deps?: TheWorldClientDeps | undefined;
   readonly reportItems?: readonly WorldMailboxItem[] | undefined;
+  readonly consoleReadWatermarks?: ReadonlyMap<string, number> | undefined;
   readonly onAnswerAsk?: ((ask: WorldQuestAskSummary, answerText: string) => Promise<boolean> | boolean | void) | undefined;
   readonly onWarpToVillage?: ((village: WorldVillageSpec) => void) | undefined;
   readonly onOpenDialogue?: ((actorId: string) => void) | undefined;
@@ -64,8 +67,59 @@ export interface WorldMailboxProps {
 
 type MailboxFilter = "all" | "unread";
 
+function normalizeMailboxMissionId(rawId: string): string {
+  const trimmed = rawId.trim();
+  if (trimmed.startsWith("objectives:")) {
+    return trimmed.slice("objectives:".length);
+  }
+  return normalizeWorldObjectiveId(trimmed);
+}
+
 export function mailboxMissionKey(missionId: string): string {
-  return `mission:${missionId}`;
+  return `mission:${normalizeMailboxMissionId(missionId)}`;
+}
+
+export function resolveMailboxMissionKey(
+  mission: Pick<WorldQuestMissionSummary, "id" | "objectiveId">,
+): string {
+  const rawObjectiveId = mission.objectiveId?.trim();
+  if (rawObjectiveId) {
+    return mailboxMissionKey(rawObjectiveId);
+  }
+  return mailboxMissionKey(mission.id);
+}
+
+export function isMailboxMissionRead(
+  mission: Pick<WorldQuestMissionSummary, "id" | "objectiveId" | "doneAt" | "activityAt">,
+  readKeySet: ReadonlySet<string>,
+  consoleReadWatermarks?: ReadonlyMap<string, number>,
+): boolean {
+  const canonicalKey = resolveMailboxMissionKey(mission);
+  if (readKeySet.has(canonicalKey)) return true;
+
+  const rawObjectiveId = mission.objectiveId?.trim();
+  const normalizedObjectiveId = rawObjectiveId
+    ? normalizeMailboxMissionId(rawObjectiveId)
+    : normalizeMailboxMissionId(mission.id);
+
+  // 기존 라이브 클러스터(`mission:objectives:<id>`), `/finished`(`mission:objective:<id>`), 구 raw `mission.id` 저장 키 호환
+  if (readKeySet.has(`mission:objectives:${normalizedObjectiveId}`)) return true;
+  if (readKeySet.has(`mission:objective:${normalizedObjectiveId}`)) return true;
+  if (readKeySet.has(`mission:${mission.id}`)) return true;
+  const normalizedMissionId = normalizeMailboxMissionId(mission.id);
+  if (readKeySet.has(`mission:${normalizedMissionId}`)) return true;
+  if (readKeySet.has(`mission:objectives:${normalizedMissionId}`)) return true;
+  if (readKeySet.has(`mission:objective:${normalizedMissionId}`)) return true;
+
+  // 콘솔 목표 상세 패널의 목표 ID 기반 읽음 워터마크 연동 (완료 시점 이상을 읽은 경우만 인정)
+  if (consoleReadWatermarks && consoleReadWatermarks.size > 0) {
+    const watermark = consoleReadWatermarks.get(normalizedObjectiveId) ?? 0;
+    const completedAt = mission.doneAt ?? mission.activityAt ?? 0;
+    if (watermark > 0 && watermark >= completedAt) {
+      return true;
+    }
+  }
+  return false;
 }
 
 export function mailboxReportKey(reportKey: string): string {
@@ -77,11 +131,11 @@ export interface WorldMailboxCounts {
   readonly approvals: number;
   /** 확인 필요 건수 (사령관 질문 · 목표 검토 대기 — 상단 HUD `확인 필요` · 아침 점호와 동일 기준) */
   readonly attention: number;
-  /** 전체 결재 대기 건수 (승인 대기 + 확인 필요 — 3D 우체통 깃발 · 전체 대기 유무 판단용) */
+  /** 전체 결재 대기 건수 (승인 대기 + 확인 필요 — 우체통이 아닌 승인/확인 필요 HUD 전담) */
   readonly pendingDecisions: number;
-  /** 안 읽은 소식 건수 (완료 보고 · 명시 사령관 보고 중 미읽음 — 읽음 처리로 0이 됨) */
+  /** 안 읽은 소식 건수 (완료 보고 · 명시 사령관 보고 중 미읽음 — 3D 금색 봉투 · 접근 안내 · HUD 우체통 단일 기준) */
   readonly unreadNews: number;
-  /** 전체 주의 필요 합계 (3D 우체통 깃발 · HUD 표시 여부 판단용) */
+  /** 전체 주의 필요 합계 (`pendingDecisions + unreadNews`) */
   readonly total: number;
 }
 
@@ -131,16 +185,17 @@ export function isExplicitMailboxReport(rawText: string): boolean {
 }
 
 /**
- * 우체통 계층별 카운트 계산기 (HUD 배지 · 3D 빨간 깃발 · 우체통 모달 공통 기준).
+ * 우체통 계층별 카운트 계산기 (HUD 배지 · 3D 금색 봉투 · 접근 안내 · 우체통 모달 공통 기준).
  * - `approvals`: 권한 승인 대기(`pendingApprovalsCount`) — 상단 HUD `승인 대기`와 동일 기준.
  * - `attention`: 질문(`asks`) + 검토 대기(`reviewMissions`) — 상단 HUD `확인 필요` · 아침 점호와 동일 기준.
- * - `pendingDecisions`: `approvals + attention` — 액션 처리로 해소되는 전체 결재 대기 합계.
- * - `unreadNews`: 완료 작전(`completedMissions`) 및 사령관 명시 보고(`reportItems`) 중 `readKeys`에 없는 건수 — '모두 읽음'으로 0이 됨.
+ * - `pendingDecisions`: `approvals + attention` — 액션 처리로 해소되는 전체 결재 대기 합계(우체통 미읽음과 분리).
+ * - `unreadNews`: 완료 작전(`completedMissions`) 및 사령관 명시 보고(`reportItems`) 중 미읽음 건수 — 3D 금색 봉투·접근 안내·HUD 우체통 단일 기준.
  */
 export function computeMailboxCounts(
   questData: WorldQuestBoardData,
   readKeys: readonly string[],
   reportItems?: readonly WorldMailboxItem[],
+  consoleReadWatermarks?: ReadonlyMap<string, number>,
 ): WorldMailboxCounts {
   const readSet = new Set(readKeys);
   const decisionSummary = summarizeWorldDecisionCounts(questData);
@@ -149,7 +204,7 @@ export function computeMailboxCounts(
   const pendingDecisions = decisionSummary.totalPendingDecisions;
   let unreadNews = 0;
   for (const mission of questData.completedMissions) {
-    if (!readSet.has(mailboxMissionKey(mission.id))) {
+    if (!isMailboxMissionRead(mission, readSet, consoleReadWatermarks)) {
       unreadNews += 1;
     }
   }
@@ -170,14 +225,15 @@ export function computeMailboxCounts(
 }
 
 /**
- * 미확인 우편 총합 계산기 (하위 호환 및 3D 빨간 깃발 표시 여부 판단용).
+ * 읽지 않은 완료 소식·사령관 보고 건수 계산기 (3D 금색 봉투 · 접근 안내 · HUD 우체통 기준).
  */
 export function computeMailboxUnreadCount(
   questData: WorldQuestBoardData,
   readKeys: readonly string[],
   reportItems?: readonly WorldMailboxItem[],
+  consoleReadWatermarks?: ReadonlyMap<string, number>,
 ): number {
-  return computeMailboxCounts(questData, readKeys, reportItems).total;
+  return computeMailboxCounts(questData, readKeys, reportItems, consoleReadWatermarks).unreadNews;
 }
 
 function formatRelativeTime(timestamp: number, t: Translate<TheWorldMessageKey>): string {
@@ -207,6 +263,7 @@ export const WorldMailbox = memo(function WorldMailbox({
   snapshot,
   deps: _deps,
   reportItems,
+  consoleReadWatermarks,
   onAnswerAsk: _onAnswerAsk,
   onWarpToVillage,
   onOpenDialogue,
@@ -284,56 +341,63 @@ export const WorldMailbox = memo(function WorldMailbox({
     return map;
   }, [snapshot.villages]);
 
-  const newsItems = useMemo<readonly WorldMailboxItem[]>(() => {
-    const list: WorldMailboxItem[] = [];
+  const newsEntries = useMemo<readonly { readonly item: WorldMailboxItem; readonly unread: boolean }[]>(() => {
+    const list: { readonly item: WorldMailboxItem; readonly unread: boolean }[] = [];
     for (const mission of questData.completedMissions) {
       list.push({
-        key: mailboxMissionKey(mission.id),
-        kind: "completed",
-        title: mission.title,
-        summary: mission.progressTotal > 0
-          ? t("theWorld.mailbox.completedSummaryProgress", {
-              done: mission.progressDone,
-              total: mission.progressTotal,
-            })
-          : t("theWorld.mailbox.completedSummaryDefault"),
-        commodoreId: mission.commodoreId ?? undefined,
-        commodoreName: mission.commodoreName,
-        commodoreTone: mission.commodoreTone,
-        actorId: mission.commodoreActorId ?? undefined,
-        objectiveId: mission.objectiveId ?? undefined,
-        mergedPrCount: mission.mergedPrCount ?? 0,
-        openPrCount: mission.openPrCount ?? 0,
-        evidenceCount: mission.evidenceCount ?? 0,
-        openFollowupCount: mission.openFollowupCount ?? 0,
-        at: mission.doneAt ?? mission.activityAt,
+        item: {
+          key: resolveMailboxMissionKey(mission),
+          kind: "completed",
+          title: mission.title,
+          summary: mission.progressTotal > 0
+            ? t("theWorld.mailbox.completedSummaryProgress", {
+                done: mission.progressDone,
+                total: mission.progressTotal,
+              })
+            : t("theWorld.mailbox.completedSummaryDefault"),
+          commodoreId: mission.commodoreId ?? undefined,
+          commodoreName: mission.commodoreName,
+          commodoreTone: mission.commodoreTone,
+          actorId: mission.commodoreActorId ?? undefined,
+          objectiveId: mission.objectiveId ?? undefined,
+          mergedPrCount: mission.mergedPrCount ?? 0,
+          openPrCount: mission.openPrCount ?? 0,
+          evidenceCount: mission.evidenceCount ?? 0,
+          openFollowupCount: mission.openFollowupCount ?? 0,
+          at: mission.doneAt ?? mission.activityAt,
+        },
+        unread: !isMailboxMissionRead(mission, readKeySet, consoleReadWatermarks),
       });
     }
     if (reportItems) {
       for (const item of reportItems) {
+        const key = mailboxReportKey(item.key);
         list.push({
-          ...item,
-          key: mailboxReportKey(item.key),
-          title: item.title || t("theWorld.mailbox.reportTitle", { name: item.commodoreName }),
+          item: {
+            ...item,
+            key,
+            title: item.title || t("theWorld.mailbox.reportTitle", { name: item.commodoreName }),
+          },
+          unread: !readKeySet.has(key),
         });
       }
     }
-    list.sort((a, b) => b.at - a.at);
+    list.sort((a, b) => b.item.at - a.item.at);
     return list;
-  }, [questData.completedMissions, reportItems, t]);
+  }, [consoleReadWatermarks, questData.completedMissions, readKeySet, reportItems, t]);
 
   const unreadNewsKeys = useMemo(
-    () => newsItems.filter((item) => !readKeySet.has(item.key)).map((item) => item.key),
-    [newsItems, readKeySet],
+    () => newsEntries.filter((entry) => entry.unread).map((entry) => entry.item.key),
+    [newsEntries],
   );
 
-  const visibleNewsItems = useMemo(
-    () => (filter === "unread" ? newsItems.filter((item) => !readKeySet.has(item.key)) : newsItems),
-    [filter, newsItems, readKeySet],
+  const visibleNewsEntries = useMemo(
+    () => (filter === "unread" ? newsEntries.filter((entry) => entry.unread) : newsEntries),
+    [filter, newsEntries],
   );
 
   const unreadNewsCount = unreadNewsKeys.length;
-  const isEmpty = newsItems.length === 0;
+  const isEmpty = newsEntries.length === 0;
   const isUnreadFilterEmpty = !isEmpty && filter === "unread" && unreadNewsCount === 0;
 
   if (!open) return null;
@@ -397,7 +461,7 @@ export const WorldMailbox = memo(function WorldMailbox({
               <div className="the-world-dialogue-name-row">
                 <h2 className="the-world-dialogue-name">{t("theWorld.mailbox.title")}</h2>
                 <div className="the-world-mailbox-badges">
-                  {newsItems.length > 0 ? (
+                  {newsEntries.length > 0 ? (
                     <span
                       className={`the-world-dialogue-badge${unreadNewsCount > 0 ? " is-unread" : " is-clear"}`}
                       data-mailbox-badge="unread-news"
@@ -553,11 +617,10 @@ export const WorldMailbox = memo(function WorldMailbox({
           ) : (
             <>
               {/* 도착 보고 & 완료 소식 */}
-              {visibleNewsItems.length > 0 ? (
+              {visibleNewsEntries.length > 0 ? (
                 <section className="the-world-mailbox-section">
                   <div className="the-world-mailbox-list">
-                    {visibleNewsItems.map((item) => {
-                      const unread = !readKeySet.has(item.key);
+                    {visibleNewsEntries.map(({ item, unread }) => {
                       const village = findVillage(item.commodoreId, item.villageId);
                       const actor = findActor(item.commodoreId, item.actorId);
                       return (

@@ -9,9 +9,11 @@ import { resetWorldProgressData } from "../world-store.js";
 import { parseInlineMarkdownLinks, WorldInlineMarkdown } from "./world-inline-markdown.js";
 import {
   computeMailboxCounts,
+  computeMailboxUnreadCount,
   isExplicitMailboxReport,
   mailboxMissionKey,
   mailboxReportKey,
+  resolveMailboxMissionKey,
   WorldMailbox,
   type WorldMailboxItem,
 } from "./world-mailbox.js";
@@ -235,5 +237,66 @@ describe("WorldInlineMarkdown security & rendering contract", () => {
     expect(mountNode!.querySelector('[data-mailbox-pending-redirect="true"]')).toBeNull();
     expect(mountNode!.querySelector('[data-mailbox-badge="unread-news"]')?.textContent).toBe("0 unread news");
     expect(mountNode!.querySelector('button[aria-label="Mark all read"]')).toBeNull();
+  });
+
+  it("normalizes completed mail read state by objectiveId across live and /finished transitions, legacy keys, and console read watermarks", () => {
+    const liveMission = {
+      ...SAMPLE_QUEST_DATA.completedMissions[0]!,
+      id: "objectives:obj-42",
+      objectiveId: "obj-42",
+      doneAt: 5_000,
+      activityAt: 5_000,
+    };
+    const finishedMission = {
+      ...liveMission,
+      id: "objective:obj-42",
+      objectiveId: "obj-42",
+    };
+    const liveQuestData: WorldQuestBoardData = {
+      ...SAMPLE_QUEST_DATA,
+      completedMissions: [liveMission],
+    };
+    const finishedQuestData: WorldQuestBoardData = {
+      ...SAMPLE_QUEST_DATA,
+      completedMissions: [finishedMission],
+    };
+
+    // Pending decisions stay separate from unread news in computeMailboxUnreadCount
+    expect(computeMailboxUnreadCount({ ...SAMPLE_QUEST_DATA, completedMissions: [] }, [])).toBe(0);
+
+    // Canonical key stays identical across live cluster (`objectives:<id>`) and /finished (`objective:<id>`)
+    const canonicalKey = resolveMailboxMissionKey(liveMission);
+    expect(canonicalKey).toBe("mission:obj-42");
+    expect(resolveMailboxMissionKey(finishedMission)).toBe(canonicalKey);
+    expect(computeMailboxCounts(finishedQuestData, [canonicalKey]).unreadNews).toBe(0);
+
+    // Legacy stored keys (`mission:objectives:<id>`, `mission:objective:<id>`, raw `mission:<id>`) remain compatible
+    expect(computeMailboxCounts(liveQuestData, ["mission:objectives:obj-42"]).unreadNews).toBe(0);
+    expect(computeMailboxCounts(finishedQuestData, ["mission:objectives:obj-42"]).unreadNews).toBe(0);
+    expect(computeMailboxCounts(liveQuestData, ["mission:objective:obj-42"]).unreadNews).toBe(0);
+    expect(computeMailboxCounts(finishedQuestData, ["mission:objective:obj-42"]).unreadNews).toBe(0);
+    expect(computeMailboxCounts(SAMPLE_QUEST_DATA, ["mission:m-done-1"]).unreadNews).toBe(0);
+
+    // Console objective detail read watermark covers completion time, not stale in-progress views
+    expect(computeMailboxCounts(finishedQuestData, [], undefined, new Map([["obj-42", 4_999]])).unreadNews).toBe(1);
+    expect(computeMailboxCounts(finishedQuestData, [], undefined, new Map([["obj-42", 5_000]])).unreadNews).toBe(0);
+
+    // WorldMailbox renders canonical key and honors consoleReadWatermarks
+    act(() => {
+      root!.render(
+        <WorldMailbox
+          open
+          locale="en"
+          questData={finishedQuestData}
+          snapshot={SAMPLE_SNAPSHOT}
+          consoleReadWatermarks={new Map([["obj-42", 5_000]])}
+          onClose={() => {}}
+        />,
+      );
+    });
+    const item = mountNode!.querySelector<HTMLElement>('[data-mailbox-item-key="mission:obj-42"]');
+    expect(item).not.toBeNull();
+    expect(item!.getAttribute("data-mailbox-unread")).toBe("false");
+    expect(mountNode!.querySelector('[data-mailbox-badge="unread-news"]')?.textContent).toBe("0 unread news");
   });
 });

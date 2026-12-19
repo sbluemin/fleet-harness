@@ -193,6 +193,8 @@ export interface TheWorldBridgeDeps {
   /** 더 월드로 복귀하거나 콘솔 이동으로 넘어갈 때 남은 일회성 복귀 훅을 비운다. */
   readonly clearObjectiveDetailReturn?: (() => void) | undefined;
   readonly useWorldObjectiveSnapshots?: (() => Readonly<Record<string, WorldObjectiveLiveSummary>>) | undefined;
+  /** 콘솔 목표 상세 패널에서 읽은 목표별 워터마크(`objectiveId -> readAt ms`)를 구독한다. */
+  readonly useObjectiveReadWatermarks?: (() => ReadonlyMap<string, number>) | undefined;
   /** 사령관별 완료 성과·PR·봉인 결과물·열린 후속 안건 집계를 동기 조회한다(3D 마을 기념비·투영용). */
   readonly readTrophyVillageRollups?: (() => Readonly<Record<string, WorldTrophyVillageRollup>>) | undefined;
   /** 완료·보관 포함 목표 저장소 변경을 구독한다. */

@@ -740,6 +740,14 @@ export function CommanderObjectivePanel({
   const visible = isCommanderObjectivePanelVisible(isDrawerViewport);
   const focus = panelState.detailFocus?.objectiveId === objectiveId ? panelState.detailFocus : undefined;
 
+  useEffect(() => {
+    if (!visible || !resolvedCommodoreId || !liveObjective?.done) return;
+    const doneAt = Math.max(liveObjective.done.at, liveObjective.boardUpdatedAt ?? 0);
+    if (doneAt > 0) {
+      markObjectiveRead(resolvedCommodoreId, objectiveId, doneAt);
+    }
+  }, [visible, resolvedCommodoreId, objectiveId, liveObjective?.done, liveObjective?.boardUpdatedAt]);
+
   const handleClosePanel = useCallback(() => {
     if (consumeObjectiveDetailReturn(objectiveId)) return;
     if (isDrawerViewport) closeCommanderObjectivePanelDrawer();
@@ -926,13 +934,28 @@ export function CommodoreObjectivePanel({
 
   const expandedId = panelState.expandedObjectiveId;
   const expandedTimeline = expandedId ? split.byObjective.get(expandedId) : undefined;
+  const readExpandedObjective = useCallback(
+    () => (expandedId ? findAnyObjective(expandedId) : null),
+    [expandedId],
+  );
+  const expandedObjective = useSyncExternalStore(
+    subscribeObjectiveOrFinished,
+    readExpandedObjective,
+    readExpandedObjective,
+  );
   useEffect(() => {
-    if (!visible || !expandedId || !expandedTimeline) return;
+    if (!visible || !expandedId) return;
+    const timelineAt = expandedTimeline?.latestActivityAt ?? 0;
+    const doneAt = expandedObjective?.done
+      ? Math.max(expandedObjective.done.at, expandedObjective.boardUpdatedAt ?? 0)
+      : 0;
+    const readAt = Math.max(timelineAt, doneAt);
+    if (readAt <= 0) return;
     const watermark = panelState.readWatermarks.get(expandedId) ?? 0;
-    if (expandedTimeline.latestActivityAt > watermark) {
-      markObjectiveRead(commodoreId, expandedId, expandedTimeline.latestActivityAt);
+    if (readAt > watermark) {
+      markObjectiveRead(commodoreId, expandedId, readAt);
     }
-  }, [visible, commodoreId, expandedId, expandedTimeline, panelState.readWatermarks]);
+  }, [visible, commodoreId, expandedId, expandedTimeline, expandedObjective, panelState.readWatermarks]);
 
   const handleToggleSection = useCallback((section: PanelSectionKey) => {
     if (searchActive) {
