@@ -328,6 +328,8 @@ export interface CommandBoardCardSheetProps {
   /** `true`면 `timeline` prop 없이도 사령관 기록에서 메인 언급·보드 흐름을 직접 구독한다. */
   readonly resolveTimeline?: boolean;
   readonly headerAction?: ReactNode;
+  /** 좌측 뒤로 버튼의 접근성 이름(호스트별 복귀 목적지 명시; 생략 시 콘솔 기본값 사용). */
+  readonly backLabel?: string | undefined;
   readonly onClose: () => void;
   /** `null`이면 이미 해당 목표 대화 안에 있으므로 '대화 열기' 버튼을 숨긴다. */
   readonly onOpenObjective?: (() => void) | null;
@@ -338,7 +340,7 @@ export interface CommandBoardCardSheetProps {
 
 /** 목록 필터·완료 구간·보드의 표시 여부와 무관하게 같은 목표를 실시간으로 읽는다. */
 export function CommandBoardCardSheet(props: CommandBoardCardSheetProps) {
-  const { objectiveId, item, language, hideBack = false, headerAction, onClose } = props;
+  const { objectiveId, item, language, hideBack = false, headerAction, backLabel, onClose } = props;
   const t = useT();
   const readLive = useCallback(() => findAnyObjective(objectiveId), [objectiveId]);
   const live = useSyncExternalStore(subscribeObjectiveOrFinished, readLive, readLive);
@@ -354,7 +356,7 @@ export function CommandBoardCardSheet(props: CommandBoardCardSheetProps) {
     return <div className="command-board-sheet" data-command-board-sheet={objectiveId} data-detail-host={item ? "flow" : hideBack ? "commander" : "commodore"}>
       <header className="command-board-sheet-topbar">
         {!hideBack ? (
-          <button type="button" className="command-board-icon-btn" onClick={onClose} aria-label={t("commandBoard.sheet.back")}><ChevronGlyph direction="left" /></button>
+          <button type="button" className="command-board-icon-btn" onClick={onClose} aria-label={backLabel ?? t("commandBoard.sheet.back")} title={backLabel}><ChevronGlyph direction="left" /></button>
         ) : null}
         <span role="status" className="command-board-sheet-title">{failed || objective?.removed ? t("commandBoard.sheet.unavailable") : getT(language)("objectives.results.loading")}</span>
         {headerAction}
@@ -535,7 +537,7 @@ function FoldSection({ ref, section, glyph, title, meta, tools, empty, noneLabel
 
 function ObjectiveDetailBody({
   objective, item, closing, language, autoFocusClose = false, conversationRequest, decisionTarget, focusMissionId,
-  section, focusNonce, timeline, hideBack = false, hideWorldShortcut = false, resolveTimeline = false, headerAction, onClose, onOpenObjective, onOpenCommodore, onSelectObjective, onDispatch,
+  section, focusNonce, timeline, hideBack = false, hideWorldShortcut = false, resolveTimeline = false, headerAction, backLabel, onClose, onOpenObjective, onOpenCommodore, onSelectObjective, onDispatch,
 }: CommandBoardCardSheetProps & { objective: Objective }) {
   const t = useT();
   const ot = useMemo(() => getT(language), [language]);
@@ -2152,7 +2154,8 @@ function ObjectiveDetailBody({
       <header className="command-board-sheet-topbar">
         {!hideBack ? (
           <button type="button" ref={closeRef} data-detail-back="" className="command-board-icon-btn" onClick={onClose}
-            aria-label={t(item ? "commandBoard.returnToBoardAria" : "commandBoard.sheet.back")}>
+            aria-label={backLabel ?? t(item ? "commandBoard.returnToBoardAria" : "commandBoard.sheet.back")}
+            title={backLabel}>
             <ChevronGlyph direction="left" />
           </button>
         ) : null}

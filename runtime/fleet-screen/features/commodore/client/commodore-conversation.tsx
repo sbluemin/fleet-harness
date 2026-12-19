@@ -11,7 +11,8 @@ import type { AgentConversationProps } from "../../execution/shared/chat-rendere
 import type { ConversationSpeaker } from "../../execution/shared/conversation/types.js";
 import type { ObjectiveCluster } from "../../objectives/shared/objective-clusters.js";
 import { openObjectiveDetail } from "../../objectives/client/unified-detail-nav.js";
-import type { ConversationSurfaceDescriptor } from "../../workspace/shared/conversation-surfaces.js";
+import type { CommodoreDecisionAskRequest } from "./commodore-person-inbox.js";
+import type { ConversationAvatarHeaderConfig, ConversationSurfaceDescriptor } from "../../workspace/shared/conversation-surfaces.js";
 
 import { actionFailureWord } from "./commodore-chat.js";
 import { CommodoreChatPane } from "./commodore-chat-pane.js";
@@ -28,12 +29,12 @@ import { CommodoreMapScreen } from "./commodore-map/map-view.js";
 import { CommodoreMapToggle } from "./commodore-map/map-toggle.js";
 import { formatMemoryReviewDraft, mapPanelFacts } from "./commodore-map/map-panel.js";
 import { readCommodoreMapMode, requestCommodoreMapEdit, setCommodoreMapMode, setCommodoreMapSelection, subscribeCommodoreMapMode, useCommodoreMapEditRequest, useCommodoreMapMode } from "./commodore-map/map-mode.js";
-import { COMMODORE_INBOX_SECTION_ID, readCommodore, subscribeCommodore, useCommodore, useCommodoreMemory } from "./commodore-state.js";
+import { COMMODORE_INBOX_SECTION_ID, commodoreConversationRenderer, readCommodore, subscribeCommodore, useCommodore, useCommodoreMemory } from "./commodore-state.js";
 import { openCommanderConversation } from "../../workspace/client/commander-tab/commander-navigation.js";
 import { useCommandBoardAsk } from "../../workspace/client/command-board/command-board-store.js";
 import { useConversationSurface } from "../../workspace/client/conversation/conversation-surface-store.js";
 import { useTheaterInboxState } from "../../workspace/client/theater-inbox/store.js";
-import { readCommodoreSidebarLayout, setZoneCommodore, subscribeCommodoreList, useZoneCommodore } from "./commodore-list.js";
+import { readCommodoreList, readCommodoreSidebarLayout, setZoneCommodore, subscribeCommodoreList, useCommodoreSidebarLayout, useZoneCommodore } from "./commodore-list.js";
 import { commodoreSectionName } from "./sidebar-sections.js";
 import {
   COMMODORE_SURFACE_ID,
@@ -429,12 +430,47 @@ export function CommodoreBrowserTabPreviews({
   );
 }
 
+export interface CommodoreConversationBodyProps {
+  readonly commodoreId: string;
+  readonly readOnly: boolean;
+  readonly startMap: { readonly node: string | null } | null;
+  readonly language: "en" | "ko";
+  readonly onBack: () => void;
+  /** 사령관 목록·상태 별칭 수화 전 호스트가 전달하는 초기 표시 이름. */
+  readonly displayLabel?: string | null | undefined;
+  /** 마운트 시 사령관 상태와 기록 자동 로드 여부. 기본 true(메인 창). */
+  readonly autoLoad?: boolean | undefined;
+  /** 호스트(컴패니언 등)가 지정하는 외부 질문 포커스 요청. */
+  readonly boardAsk?: CommodoreDecisionAskRequest | null | undefined;
+  /** 목표 열기 호스트 연결(생략 시 콘솔 지휘관 대화로 이동). */
+  readonly onOpenObjective?: ((objectiveId: string) => void) | undefined;
+  /** 응답 목표 칩 클릭 호스트 연결(생략 시 콘솔 통합 목표 상세 열기). */
+  readonly onOpenReportObjective?: AgentConversationProps["onOpenReportObjective"];
+  /** OpenUI 사령관 이동 호스트 연결(생략 시 콘솔 사령관 대화로 이동). */
+  readonly onOpenCommodore?: ((commodoreId: string) => void) | undefined;
+  /** 호스트 대화 렌더러(생략 시 `installCommodoreState`가 등록한 렌더러 사용). */
+  readonly Conversation?: ReturnType<typeof commodoreConversationRenderer> | undefined;
+}
+
 /**
- * 가운데 칸의 사령관 대화 — 공유 사령관 대화 본문(`CommodoreChatPane`) 위에 메인 창 전용
- * 신경망 지도(`CommodoreMapScreen`), 화면공유 미리보기,
- * 질문의 목표 열기·OpenUI 탐색 경로를 얹는다.
+ * 콘솔 사령관 대화와 데스크톱 컴패니언 1:1 채팅이 공유하는 사령관 대화 본문(SSOT).
+ * 공유 `CommodoreChatPane` 위에 신경망 지도(`CommodoreMapScreen`), 화면공유·브라우저 미리보기,
+ * 질문의 목표 열기·OpenUI 탐색 경로를 한 곳에서 조립하고, 호스트별 창 탐색만 콜백으로 연결한다.
  */
-function CommodoreConversationBody({ commodoreId, readOnly, startMap, language, onBack }: { readonly commodoreId: string; readonly readOnly: boolean; readonly startMap: { readonly node: string | null } | null; readonly language: "en" | "ko"; readonly onBack: () => void }) {
+export function CommodoreConversationBody({
+  commodoreId,
+  readOnly,
+  startMap,
+  language,
+  onBack,
+  displayLabel = null,
+  autoLoad = true,
+  boardAsk: hostBoardAsk = null,
+  onOpenObjective,
+  onOpenReportObjective,
+  onOpenCommodore,
+  Conversation,
+}: CommodoreConversationBodyProps) {
   const t = getT(language);
   const reveal = useCommodoreReveal(commodoreId);
   const boardAsk = useCommandBoardAsk(commodoreId);
@@ -444,7 +480,7 @@ function CommodoreConversationBody({ commodoreId, readOnly, startMap, language, 
     ? surface.params.askId : null;
   const companionAsk = useMemo(() => surface && typeof askId === "string"
     ? { askId, nonce: surface.nonce } : null, [surface, askId]);
-  const activeBoardAsk = readOnly ? null : (directAsk ?? companionAsk ?? boardAsk);
+  const activeBoardAsk = readOnly ? null : (hostBoardAsk ?? directAsk ?? companionAsk ?? boardAsk);
   const failure = useConversationFailure(commodoreId);
   const setFailure = useCallback((next: string | null) => setConversationFailure(commodoreId, next), [commodoreId]);
 
@@ -464,14 +500,33 @@ function CommodoreConversationBody({ commodoreId, readOnly, startMap, language, 
     setCommodoreMapMode(commodoreId, "chat");
   }, [activeBoardAsk, commodoreId]);
 
-  const openUIOpen = useCommodoreOpenUIPort(commodoreId, undefined, openCommodoreConversation);
-  // 질문이 가리키는 목표는 가운데 칸의 목표 대화로 간다. 우측 사령관 패널의 열림은 바꾸지 않는다.
+  const openChatObjective = useCallback((objectiveId: string) => {
+    if (onOpenObjective) {
+      onOpenObjective(objectiveId);
+      return;
+    }
+    openCommanderConversation(commodoreId, objectiveId);
+  }, [commodoreId, onOpenObjective]);
+  const openReportDetail = useCallback((objectiveId: string, ownerCommodoreId?: string) => {
+    if (onOpenReportObjective) {
+      onOpenReportObjective(objectiveId, ownerCommodoreId);
+      return;
+    }
+    openObjectiveDetail({ commodoreId: ownerCommodoreId ?? commodoreId, objectiveId });
+  }, [commodoreId, onOpenReportObjective]);
+
+  const openUIOpen = useCommodoreOpenUIPort(
+    commodoreId,
+    onOpenObjective,
+    onOpenCommodore ?? openCommodoreConversation,
+  );
+  // 질문이 가리키는 목표는 호스트의 목표 열기 경로로 간다(콘솔은 가운데 칸 목표 대화, 컴패니언은 목표 상세).
   const openBoardAction = useMemo<AgentConversationProps["openBoardAction"]>(() => ({
     label: t("commodore.trail.open"),
     open: (entry) => {
-      if (entry.objectiveId) openCommanderConversation(commodoreId, entry.objectiveId);
+      if (entry.objectiveId) openChatObjective(entry.objectiveId);
     },
-  }), [t, commodoreId]);
+  }), [t, openChatObjective]);
 
   const mapMode = useCommodoreMapMode(commodoreId);
   const editRequest = useCommodoreMapEditRequest(commodoreId);
@@ -483,12 +538,6 @@ function CommodoreConversationBody({ commodoreId, readOnly, startMap, language, 
     fillCommodoreComposerDraft(commodoreId, formatMemoryReviewDraft(t, entry), { preserveExisting: true });
     setCommodoreMapMode(commodoreId, "chat");
   }, [commodoreId, t]);
-  const openChatObjective = useCallback((objectiveId: string) => {
-    openCommanderConversation(commodoreId, objectiveId);
-  }, [commodoreId]);
-  const openReportDetail = useCallback((objectiveId: string) => {
-    openObjectiveDetail({ commodoreId, objectiveId });
-  }, [commodoreId]);
 
   const { view } = useCommodore(commodoreId);
   const storedChatWidth = useCommodoreChatWidth();
@@ -516,6 +565,8 @@ function CommodoreConversationBody({ commodoreId, readOnly, startMap, language, 
     <CommodoreChatPane
       commodoreId={commodoreId}
       language={language}
+      displayLabel={displayLabel}
+      autoLoad={autoLoad}
       readOnly={readOnly}
       onBack={onBack}
       reveal={reveal}
@@ -530,6 +581,7 @@ function CommodoreConversationBody({ commodoreId, readOnly, startMap, language, 
       chatWidth={chatWidth}
       composerActions={!readOnly}
       separateObjectives={!readOnly}
+      Conversation={Conversation}
       failure={failure}
       onFailureChange={setFailure}
       alternateBody={mapScreen}
@@ -542,6 +594,47 @@ function CommodoreConversationBody({ commodoreId, readOnly, startMap, language, 
       ) : null}
     />
   );
+}
+
+/** 콘솔 사령관 대화와 컴패니언 1:1 채팅이 공유하는 중앙 아바타·알칩·섹션 칩 헤더 구성. */
+export function buildCommodoreAvatarHeaderConfig(
+  commodoreId: string,
+  language: "en" | "ko",
+  displayLabel?: string | null,
+): ConversationAvatarHeaderConfig {
+  const t = getT(language);
+  const { view } = readCommodore(commodoreId);
+  const hasAuthoritative = Boolean(
+    view?.state.alias
+    || readCommodoreList().find((row) => row.commodoreId === commodoreId)?.alias,
+  );
+  const resolved = commodoreName(commodoreId, t);
+  const label = hasAuthoritative ? resolved : (displayLabel ?? resolved);
+  const section = commodoreSectionName(readCommodoreSidebarLayout(), commodoreId);
+  return {
+    context: commodoreContextSession(commodoreId, label, view?.run?.context, t),
+    section,
+    titleTone: true,
+    lead: {
+      key: commodoreAvatarKey(commodoreId),
+      role: "commodore",
+      label,
+      state: readCommodoreMongleState(commodoreId),
+    },
+  };
+}
+
+/** 콘솔 `commodoreConversationSurface.avatarHeader`와 같은 저장소 구독으로 중앙 아바타 헤더 구성을 읽는다. */
+export function useCommodoreAvatarHeaderConfig(
+  commodoreId: string,
+  language: "en" | "ko",
+  displayLabel?: string | null,
+): { readonly config: ConversationAvatarHeaderConfig; readonly title: string } {
+  useCommodore(commodoreId);
+  useObjectiveTheater(commodoreId);
+  useCommodoreSidebarLayout();
+  const config = buildCommodoreAvatarHeaderConfig(commodoreId, language, displayLabel);
+  return { config, title: config.lead?.label ?? commodoreName(commodoreId, getT(language)) };
 }
 
 /* ── 상단 pill 프로필 팝오버 하단 — 설명 미리보기와 신경망 바로가기 ─────── */
@@ -606,21 +699,7 @@ export const commodoreConversationSurface: ConversationSurfaceDescriptor = {
   avatarHeader: (ctx) => {
     const params = readParams(ctx.params);
     if (!params || params.readOnly) return null;
-    const t = getT(ctx.language);
-    const label = commodoreName(params.commodoreId, t);
-    const { view } = readCommodore(params.commodoreId);
-    const section = commodoreSectionName(readCommodoreSidebarLayout(), params.commodoreId);
-    return {
-      context: commodoreContextSession(params.commodoreId, label, view?.run?.context, t),
-      section,
-      titleTone: true,
-      lead: {
-        key: commodoreAvatarKey(params.commodoreId),
-        role: "commodore",
-        label,
-        state: readCommodoreMongleState(params.commodoreId),
-      },
-    };
+    return buildCommodoreAvatarHeaderConfig(params.commodoreId, ctx.language);
   },
   subscribe: (listener) => {
     const offCommodore = subscribeCommodore(listener);

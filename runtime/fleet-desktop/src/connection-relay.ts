@@ -147,10 +147,11 @@ const RELAY_ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/u;
  *
  * 근거(`runtime/fleet-screen/**`, `runtime/fleet-desktop/screen/**` 전수 확인):
  * - 화면은 `Content-Type`, `Accept`와 표준 HTTP 프레이밍·조건부 캐시·범위·SSE 재접속 헤더만 보낸다.
- * - 커스텀 `X-` 요청 헤더는 `X-Fleet-Relay-Request-Id` 하나뿐이며 이는 메인 중계 취소 추적에 쓰고
- *   상류로 전달하지 않는다(`X-Fleet-Preview-Seq`/`X-Fleet-Preview-Age-Ms`는 서버 응답 헤더).
+ * - 커스텀 `X-` 요청 헤더 중 `X-Fleet-Relay-Request-Id`는 메인 중계 취소 추적에 쓰고 상류로 전달하지 않으며,
+ *   `X-Fleet-Client-Send`만 말풍선 발신 애니메이션의 SSE 상관키(UUID)로 상류에 전달한다
+ *   (`X-Fleet-Preview-Seq`/`X-Fleet-Preview-Age-Ms`는 서버 응답 헤더).
  * - 따라서 문서가 `Authorization`, `X-Fleet-Desktop-Owner`, `X-Fleet-Desktop-View`, `Cookie`,
- *   `Origin`, `Host`, `Referer`, `User-Agent`, `Sec-Fetch-*` 또는 임의의 `X-` 헤더를 넣어도
+ *   `Origin`, `Host`, `Referer`, `User-Agent`, `Sec-Fetch-*` 또는 그 밖의 임의 `X-` 헤더를 넣어도
  *   상류에는 단 하나도 전달되지 않는다.
  */
 export const ALLOWED_RELAY_REQUEST_HEADERS = new Set([
@@ -163,6 +164,7 @@ export const ALLOWED_RELAY_REQUEST_HEADERS = new Set([
   "if-modified-since",
   "range",
   "cache-control",
+  "x-fleet-client-send",
 ]);
 
 const STRIPPED_RESPONSE_HEADERS = new Set([

@@ -54,6 +54,10 @@ export function observeStateMotion(preferences: MotionPreferences): () => void {
   // updateTiming의 override를 값만 되돌리면 이후 CSS 주기 변경을 가린다. 무한 항목만 다시
   // CSS에 연결하고 원래 시각을 돌려준다 — 혼합 목록의 일회성 등장 효과는 none gate 밖이다.
   const restore = () => {
+    if (typeof document.getAnimations !== "function") {
+      root.dataset.stateMotion = "smooth";
+      return;
+    }
     const phases = new WeakMap<Element, Map<string, { startTime: Animation["startTime"]; currentTime: Animation["currentTime"]; paused: boolean }>>();
     const records = document.getAnimations().filter((animation): animation is CSSAnimation => animation instanceof CSSAnimation && animation.effect instanceof KeyframeEffect && animation.effect.getTiming().iterations === Infinity && !isIndependentMotion(animation.effect.target));
     for (const animation of records) {
@@ -90,7 +94,9 @@ export function observeStateMotion(preferences: MotionPreferences): () => void {
       : preferences.reduceMotion || (preferences.lowerUnfocusedFrameRate && !document.hasFocus()) ? "stepped" : "smooth";
     if (next === "smooth" && root.dataset.stateMotion === "stepped") restore();
     if (root.dataset.stateMotion !== next) root.dataset.stateMotion = next;
-    for (const animation of document.getAnimations()) apply(animation);
+    if (typeof document.getAnimations === "function") {
+      for (const animation of document.getAnimations()) apply(animation);
+    }
   };
   const blurred = () => {
     if (blurCheck !== null) clearTimeout(blurCheck);
@@ -125,7 +131,9 @@ export function observeStateMotion(preferences: MotionPreferences): () => void {
     document.removeEventListener("animationiteration", iterated);
     if (root.dataset.stateMotion === "stepped") restore();
     delete root.dataset.stateMotion;
-    for (const animation of document.getAnimations()) apply(animation);
+    if (typeof document.getAnimations === "function") {
+      for (const animation of document.getAnimations()) apply(animation);
+    }
     stopped = true;
   };
 }

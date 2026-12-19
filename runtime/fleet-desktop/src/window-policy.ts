@@ -253,6 +253,7 @@ export function createSecureCompanionChatWindow(
     skipTaskbar: true,
     focusable: true,
     alwaysOnTop: true,
+    acceptFirstMouse: true,
     icon: options.iconPath,
     webPreferences: {
       ...SECURE_RENDERER_PREFERENCES,

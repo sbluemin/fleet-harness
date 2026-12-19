@@ -655,13 +655,19 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
     expect(root.textContent).not.toContain("목표 흐름");
     expect(root.textContent).not.toContain("목표 추가");
     expect(root.textContent).not.toContain("구상 요청");
-    // Consultation exchange, ask exchange, and normal chat messages remain intact.
-    expect(root.querySelector('[data-entry-id="consult:obj-flow-1:con-flow-1:ask"]')).not.toBeNull();
+    // Inline orchestration flows remain hidden; ask exchange, alerts, normal chat, and shared CommodoreConversationBody layout match Console.
+    expect(root.querySelector('[data-entry-id="consult:obj-flow-1:con-flow-1:ask"]')).toBeNull();
     expect(root.querySelector('[data-entry-id="c4"]')).not.toBeNull();
     expect(root.textContent).toContain("Start the flow check");
     expect(root.textContent).toContain("Flow check reply ready.");
-    expect(root.textContent).toContain("Flow Target Objective 지휘관");
     expect(root.textContent).toContain("Keep exchanges?");
+    expect(root.querySelector(".companion-chat-status")).toBeNull();
+    expect(root.querySelector(".companion-recent-objective")).toBeNull();
+    expect(root.querySelector(".companion-chat-body.conversation-column.has-avatar-header")).not.toBeNull();
+    expect(root.querySelector(".conversation-pill-row .conversation-avatar-header")).not.toBeNull();
+    expect(root.querySelector(".objectives-commodore-conversation[data-chat-width]")).not.toBeNull();
+    expect(root.querySelector(".objectives-commodore-composer-actions")).not.toBeNull();
+    expect(document.documentElement.dataset.stateMotion).toBeTruthy();
     // Dedicated top bar and duplicate Console entry points remain absent.
     expect(root.querySelector(".companion-chat-head")).toBeNull();
     expect(root.querySelector('[data-companion-chat-open-main="true"]')).toBeNull();
@@ -1138,9 +1144,9 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
     });
     await flushUi(100);
 
-    // Header reflects attention state (warn tone) while ask & review/criteria are pending.
-    const statusEl = root.querySelector<HTMLElement>(".companion-chat-status");
-    expect(statusEl?.getAttribute("data-tone")).toBe("warn");
+    // Top status text (not present in Console) is removed; shared avatar header & pill remain.
+    expect(root.querySelector(".companion-chat-status")).toBeNull();
+    expect(root.querySelector(".companion-chat-identity .conversation-avatar-header")).not.toBeNull();
 
     // Expand Ask detail card and verify only ONE "Open objective" button is rendered (Fix 5).
     const decisionTitleBtn = root.querySelector<HTMLButtonElement>("button.commodore-decision-title");
@@ -1201,12 +1207,25 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
     expect(root.querySelector(".companion-chat-head")).toBeNull();
     expect(root.querySelector('[data-companion-chat-open-main="true"]')).toBeNull();
 
-    // Navigate back to list via shared sheet back button, then open review objective in shared sheet.
+    // Left back button returns directly to the same Commodore's companion chat in 1 click (no intermediate list, window stays open).
+    const backBtn = root.querySelector<HTMLButtonElement>("[data-detail-back]");
+    expect(backBtn?.getAttribute("aria-label")).toBe("Back to Commodore chat");
     act(() => {
-      root.querySelector<HTMLButtonElement>("[data-detail-back]")?.click();
+      backBtn?.click();
     });
     await flushUi(40);
+    expect(root.querySelector('[data-companion-objective-drawer="true"]')).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
     expect(activePresenceTargets).toEqual([]);
+
+    // Open review objective via the Goals rail chip and verify shared sheet mounts cleanly.
+    act(() => {
+      const goalsChip = Array.from(root.querySelectorAll<HTMLButtonElement>(".context-rail-chip.is-extra")).find(
+        (btn) => btn.textContent?.includes("Goals") || btn.textContent?.includes("목표"),
+      );
+      goalsChip?.click();
+    });
+    await flushUi(40);
     act(() => {
       root.querySelector<HTMLButtonElement>('[data-companion-objective-item="obj-a-review"]')?.click();
     });
@@ -1216,7 +1235,7 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
     expect(approvedCalls).toHaveLength(0);
     expect(completedCalls).toHaveLength(0);
 
-    // Settle both reviewObjective and Ask over SSE -> remaining commenced objective (commander.started=false) keeps header in live state (D2).
+    // Settle both reviewObjective and Ask over SSE -> no extra companion-chat-status line appears.
     reviewObjective = {
       ...reviewObjective,
       criteriaProposals: [],
@@ -1239,7 +1258,7 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
       }));
     });
     await flushUi(80);
-    expect(root.querySelector<HTMLElement>(".companion-chat-status")?.getAttribute("data-tone")).toBe("live");
+    expect(root.querySelector(".companion-chat-status")).toBeNull();
 
     // Escape closes the inline drawer first without closing the companion chat window.
     act(() => {
@@ -1612,18 +1631,12 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
     });
     await flushUi(100);
 
-    // Review priority wins over recency. Opening the link mounts the shared sheet and keeps the original composer mounted.
+    // Console-absent "recent objective" strip is removed; original composer stays mounted across drawer open/back.
     const composer = root.querySelector(".objectives-commodore-composer-input");
     expect(composer).toBeTruthy();
-    act(() => root.querySelector<HTMLButtonElement>(".companion-recent-objective")?.click());
-    await flushUi(60);
-    expect(root.querySelector("[data-command-board-sheet]")?.getAttribute("data-command-board-sheet")).toBe(reviewObj.id);
     expect(root.querySelector(".companion-recent-objective")).toBeNull();
-    act(() => root.querySelector<HTMLButtonElement>('[data-companion-objective-close="true"]')?.click());
-    await flushUi(60);
-    expect(root.querySelector(".objectives-commodore-composer-input")).toBe(composer);
 
-    // Open Goals via shared CommodoreContextRail chip and navigate between planned and review objectives in CommandBoardCardSheet.
+    // Open Goals via shared CommodoreContextRail chip and navigate to planned objective in CommandBoardCardSheet.
     act(() => {
       const goalsChip = Array.from(root.querySelectorAll<HTMLButtonElement>(".context-rail-chip.is-extra")).find(
         (btn) => btn.textContent?.includes("Goals") || btn.textContent?.includes("목표"),
@@ -1637,9 +1650,20 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
     await flushUi(60);
     expect(root.querySelector('[data-command-board-sheet="obj-plan-1"]')).not.toBeNull();
 
-    // Switch back to list via shared back button, then open reviewObj and verify retrospective & evidence sections render in shared sheet.
+    // Clicking back returns directly to the same Commodore's chat with the original composer still mounted.
     act(() => {
       root.querySelector<HTMLButtonElement>("[data-detail-back]")?.click();
+    });
+    await flushUi(40);
+    expect(root.querySelector('[data-companion-objective-drawer="true"]')).toBeNull();
+    expect(root.querySelector(".objectives-commodore-composer-input")).toBe(composer);
+
+    // Re-open Goals via rail chip to inspect reviewObj retrospective & evidence sections in shared sheet.
+    act(() => {
+      const goalsChip = Array.from(root.querySelectorAll<HTMLButtonElement>(".context-rail-chip.is-extra")).find(
+        (btn) => btn.textContent?.includes("Goals") || btn.textContent?.includes("목표"),
+      );
+      goalsChip?.click();
     });
     await flushUi(40);
     act(() => {
@@ -1890,12 +1914,12 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
     });
     await flushUi(20);
 
-    // A background update belongs only to the remote conversation, even after revisiting a cached board.
+    // Console-absent recent objective strip stays absent on both home and remote commodores.
     const recent = () => root.querySelector(".companion-recent-objective");
     expect(recent()).toBeNull();
     act(() => handle?.setTarget({ open: true, commodoreId: COMMODORE_B, connectionId: "remote-lab" }));
     await flushUi(120);
-    expect(recent()?.textContent).toContain(remoteProposalObj.title);
+    expect(recent()).toBeNull();
     act(() => handle?.setTarget({ open: true, commodoreId: COMMODORE_A, connectionId: "home" }));
     await flushUi(120);
     expect(recent()).toBeNull();
@@ -2152,9 +2176,17 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
     expect(consultMsgCalls).toHaveLength(0);
     expect(stopObjCalls).toHaveLength(0);
 
-    // D3: Back to list -> "+ New goal" quick create posts to /api/v1/objectives/records and opens created goal in shared sheet.
+    // D3: Back returns directly to chat; open Goals drawer -> "+ New goal" quick create posts to /api/v1/objectives/records and opens created goal in shared sheet.
     act(() => {
       root.querySelector<HTMLButtonElement>("[data-detail-back]")?.click();
+    });
+    await flushUi(30);
+    expect(root.querySelector('[data-companion-objective-drawer="true"]')).toBeNull();
+    act(() => {
+      const goalsChip = Array.from(root.querySelectorAll<HTMLButtonElement>(".context-rail-chip.is-extra")).find(
+        (btn) => btn.textContent?.includes("Goals") || btn.textContent?.includes("목표"),
+      );
+      goalsChip?.click();
     });
     await flushUi(30);
     act(() => {
@@ -2800,9 +2832,19 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
     await flushUi(80);
     expect(root.querySelector(`[data-command-board-sheet="${liveObj.id}"]`)).not.toBeNull();
 
-    // D3-2: Back to objective list -> Archived filter shows archived goal and restores via #3007 access API.
+    // D3-2: Back returns directly to chat; open Goals drawer -> Archived filter shows archived goal and restores via #3007 access API.
     act(() => {
       root.querySelector<HTMLButtonElement>("[data-detail-back]")?.click();
+    });
+    await flushUi(40);
+    expect(root.querySelector('[data-companion-objective-drawer="true"]')).toBeNull();
+    act(() => {
+      handle?.setTarget({
+        open: true,
+        commodoreId: COMMODORE_A,
+        connectionId: "home",
+        openMode: "objectives",
+      });
     });
     await flushUi(40);
     act(() => {
