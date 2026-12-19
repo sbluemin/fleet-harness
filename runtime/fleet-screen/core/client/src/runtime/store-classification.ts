@@ -73,6 +73,7 @@ export const CLIENT_STORE_CLASSIFICATION: readonly ClientStoreClassificationEntr
   { path: "features/the-world/client/world-store.ts", category: "per-server", owner: "feature-b", retainKey: "the-world:state" },
   { path: "features/updates/client/update-progress-store.ts", category: "per-server", owner: "feature-b", retainKey: "updates" },
   { path: "features/models/client/model-auth.ts", category: "per-server", owner: "feature-a", retainKey: "models:model-auth" },
+  { path: "features/models/client/cli-runtimes-store.ts", category: "per-server", owner: "feature-a", retainKey: "models:cli-runtimes" },
   { path: "features/execution/client/agent/chat/composer-inbox.ts", category: "per-server", owner: "feature-a", retainKey: "execution:composer-inbox" },
   { path: "features/execution/client/agent/chat/group/group-composer.tsx", category: "per-server", owner: "feature-a", retainKey: "execution:group-drafts" },
   { path: "features/execution/client/agent/connection.ts", category: "per-server", owner: "feature-a", retainKey: "execution:agent-connection" },
@@ -110,7 +111,7 @@ export const CLIENT_STORE_CLASSIFICATION: readonly ClientStoreClassificationEntr
   { path: "features/settings/client/settings-door.ts", category: "device", owner: "feature-b", note: "일시적 설정 모달 열림 상태(전환 시 닫음)" },
   { path: "features/settings/client/taskforce-highlight.ts", category: "device", owner: "feature-b", note: "일시적 설정 행 강조 신호" },
   { path: "features/workspace/client/conversation/arena-insets.ts", category: "device", owner: "feature-a", note: "현재 창의 레이아웃 인셋 측정치" },
-  { path: "features/models/client/models-page-nav.ts", category: "device", owner: "feature-a", note: "모델 페이지가 열 탭(라우팅 풀·공급자 연결) 요청 — 일시적 화면 이동 상태" },
+  { path: "features/models/client/models-page-nav.ts", category: "device", owner: "feature-a", note: "모델 페이지가 열 탭(라우팅 풀·공급자 연결·CLI 런타임) 요청 — 일시적 화면 이동 상태" },
   { path: "features/workspace/client/conversation/stage-view-store.ts", category: "device", owner: "feature-a", note: "일시적 독립 본문 스테이지 전환 상태(서버·대화 전환 시 닫음)" },
   { path: "features/workspace/client/sidebar/commander-row-menu-store.ts", category: "device", owner: "feature-a", note: "일시적 사이드바 행 팝오버 메뉴(전환 시 닫음)" },
 

@@ -21,6 +21,7 @@ import {
   type RoutingPoolData,
 } from "../../commodore/client/commodore-routing-pool.js";
 import { launchProviderCaption, launchProviderFromModelId } from "./components/launch-provider-glyphs.js";
+import { CliRuntimesPanel, CliRuntimesRecheck, useCliRuntimesTabSummary } from "./cli-runtimes-tab.js";
 import { ModelProviderList } from "./models-card.js";
 import { getModelsT, type ModelsMessageKey } from "./i18n.js";
 import { ModelsGlyph } from "./models-glyph.js";
@@ -100,6 +101,7 @@ function ModelsTabs({ t, tab, onTab, idBase, counts }: { readonly t: MT; readonl
   const tabs: readonly { readonly id: ModelsPageSection; readonly label: string }[] = [
     { id: "pool", label: t("models.tab.pool") },
     { id: "providers", label: t("models.tab.providers") },
+    { id: "runtimes", label: t("models.tab.runtimes") },
   ];
   const refs = useRef<Record<string, HTMLButtonElement | null>>({});
   return (
@@ -152,7 +154,12 @@ export function ModelsStage(): ReactNode {
   const connected = pool.providers.filter((provider) => pool.providerVisible(provider.id)).length;
   const [poolQuery, setPoolQuery] = useState("");
   const [providerQuery, setProviderQuery] = useState("");
-  useEffect(() => { if (tab === "pool") setProviderQuery(""); }, [tab]);
+  const [runtimeQuery, setRuntimeQuery] = useState("");
+  useEffect(() => {
+    if (tab !== "providers") setProviderQuery("");
+    if (tab !== "runtimes") setRuntimeQuery("");
+  }, [tab]);
+  const runtimes = useCliRuntimesTabSummary(t);
   const [provider, setProvider] = useState<ProviderFilter>("all");
   const [status, setStatus] = useState<PoolStatus>("all");
   const [roleFilter, setRoleFilter] = useState<ModelPoolRole | null>(null);
@@ -162,7 +169,9 @@ export function ModelsStage(): ReactNode {
   const thresholds = pool.thresholds;
   const summary = [provider !== "all" && launchProviderCaption(provider), status !== "all" && statuses[status], roleFilter && thresholds && roleLabel(t, roleFilter, thresholds)].filter(Boolean).join(" · ");
   const reset = () => { setProvider("all"); setStatus("all"); setRoleFilter(null); };
-  const searchLabel = t(tab === "pool" ? "models.search" : "models.searchProviders");
+  const searchLabel = t(tab === "pool" ? "models.search" : tab === "providers" ? "models.searchProviders" : "runtimes.search");
+  const query = tab === "pool" ? poolQuery : tab === "providers" ? providerQuery : runtimeQuery;
+  const setQuery = tab === "pool" ? setPoolQuery : tab === "providers" ? setProviderQuery : setRuntimeQuery;
   const visible = pool.entries.filter((item) => (provider === "all" || item.provider === provider)
     && (status === "all" || item.status.kind === status) && (!roleFilter || !thresholds || recommendedEfforts(item, thresholds[roleFilter]).length > 0)
     && matchesModel(poolQuery, item.provider, item.name, item.entry.id));
@@ -180,8 +189,8 @@ export function ModelsStage(): ReactNode {
             <div className="models-tools">
               <label className="models-search">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
-                <input type="search" aria-label={searchLabel} placeholder={searchLabel} value={tab === "pool" ? poolQuery : providerQuery}
-                  onChange={(event) => (tab === "pool" ? setPoolQuery : setProviderQuery)(event.currentTarget.value)} />
+                <input type="search" aria-label={searchLabel} placeholder={searchLabel} value={query}
+                  onChange={(event) => setQuery(event.currentTarget.value)} />
               </label>
               <StagePopup triggerKey="routing" label={t("models.helpOpen")} icon="?" surfaceClass="models-help">
                 {(close) => <>
@@ -193,9 +202,12 @@ export function ModelsStage(): ReactNode {
             </div>
           </header>
           <div className="models-toolbar">
-            <ModelsTabs t={t} tab={tab} onTab={setTab} idBase={idBase} counts={{ pool: String(pool.entries.length), providers: `${connected}/${pool.providers.length}` }} />
+            <ModelsTabs t={t} tab={tab} onTab={setTab} idBase={idBase} counts={{ pool: String(pool.entries.length), providers: `${connected}/${pool.providers.length}`, runtimes: runtimes.count }} />
             <div className="models-tools">
-              <span className="models-count">{t("models.summary", { pool: pool.entries.length, usable: pool.usableCount, connected })}</span>
+              {tab === "runtimes" ? <>
+                {runtimes.summary && <span className="models-count">{runtimes.summary}</span>}
+                <CliRuntimesRecheck t={t} />
+              </> : <span className="models-count">{t("models.summary", { pool: pool.entries.length, usable: pool.usableCount, connected })}</span>}
               {tab === "pool" && <>
                 {summary && <button type="button" className="commodore-stage-summary" aria-label={`${t("models.reset")}: ${summary}`} onClick={reset}><span>{summary}</span> ×</button>}
                 <StagePopup triggerKey="filter" label={t("models.filterAria")} icon={
@@ -222,10 +234,12 @@ export function ModelsStage(): ReactNode {
               </>}
             </div>
           </div>
-          <div role="tabpanel" id={`${idBase}-panel-${tab}`} aria-labelledby={`${idBase}-tab-${tab}`} className="models-panel">
+          <div key={tab} role="tabpanel" id={`${idBase}-panel-${tab}`} aria-labelledby={`${idBase}-tab-${tab}`} className="models-panel">
             {tab === "pool"
               ? <ModelsPoolView t={t} ct={ct} pool={pool} visible={visible} query={poolQuery} provider={provider} />
-              : <ModelProviderList stageSearch={providerQuery} title={t("models.providersHead")} note={`${t("models.providersNote")} ${t("models.providersUsage")}`} />}
+              : tab === "providers"
+                ? <ModelProviderList stageSearch={providerQuery} title={t("models.providersHead")} note={`${t("models.providersNote")} ${t("models.providersUsage")}`} />
+                : <CliRuntimesPanel query={runtimeQuery} />}
           </div>
         </div>
       </div>

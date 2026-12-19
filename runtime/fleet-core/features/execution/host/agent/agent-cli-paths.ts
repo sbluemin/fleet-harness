@@ -21,7 +21,7 @@ export interface AgentCliPathsData {
 
 export interface AgentCliBinaryResolution {
   readonly resolved: ResolvedBinary | undefined;
-  readonly source: "env" | "user" | "path" | null;
+  readonly source: "env" | "user" | "path" | "fallback" | null;
   readonly error: Exclude<AgentCliPathError, "probe_failed"> | null;
   readonly launchPath: string | undefined;
   readonly searchedPathEntries: readonly string[];
@@ -59,7 +59,8 @@ export function normalizeAgentCliPaths(value: unknown): AgentCliPathsData {
 }
 
 // 감지와 런치가 공유하는 되돌리기 어려운 우선순위 계약이다:
-// env override → 사용자 지정 경로 → PATH 탐색. 설정된 상위 소스가 실패해도 하위 소스로 폴백하지 않는다.
+// env override → 사용자 지정 경로 → PATH 탐색 → Claude 공식 설치 경로.
+// 명시한 env나 사용자 경로가 유효하지 않으면 다른 실행 파일로 대체하지 않는다.
 export function resolveAgentCliBinary(options: {
   readonly cliCommand: string;
   readonly env: NodeJS.ProcessEnv;
@@ -86,12 +87,24 @@ export function resolveAgentCliBinary(options: {
   }
 
   const searchedPathEntries = readPathEntries(options.env, platform);
-  const resolved = resolveBinarySafely(options.cliCommand, options.env, platform);
+  let resolved = resolveBinarySafely(options.cliCommand, options.env, platform);
+  let source: "path" | "fallback" = "path";
+  if (!resolved && options.cliCommand === "claude") {
+    // 설치 전에 시작된 Console의 PATH에는 네이티브 설치 디렉터리가 없을 수 있다.
+    const windows = platform === "win32";
+    const home = windows ? options.env.USERPROFILE : options.env.HOME;
+    const paths = windows ? path.win32 : path.posix;
+    if (home && paths.isAbsolute(home)) {
+      const candidate = paths.join(home, ".local", "bin", windows ? "claude.exe" : "claude");
+      resolved = resolveBinarySafely(candidate, options.env, platform);
+      source = "fallback";
+    }
+  }
   if (!resolved) return { resolved: undefined, source: null, error: null, launchPath: undefined, searchedPathEntries };
   const error = validateResolvedFile(resolved, platform);
   return {
     resolved: error ? undefined : resolved,
-    source: error ? null : "path",
+    source: error ? null : source,
     error,
     launchPath: undefined,
     searchedPathEntries,

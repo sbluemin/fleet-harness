@@ -1,3 +1,4 @@
+import type { OwnedProcessPort } from "@fleet-console/process";
 import { locateCodexExecutable } from "@fleet-console/agent-runtime/codex";
 import { findCatalogModel, resolveModelPoolSelection } from "@fleet-console/models";
 import type { ChatHistoryStore } from "../../../features/execution/host/agent/chat-history/index.js";
@@ -25,7 +26,7 @@ export async function startConsoleExecution(
   quota: {
     readonly storage: import("../../../features/quota/host/storage.js").QuotaSettingsHost;
     readonly readAntigravityQuota: () => ProviderDto;
-    readonly spawnCliAuthProcess: import("@fleet-console/agent-runtime/claude").ClaudeProcessSpawner;
+    readonly spawnCliAuthProcess: OwnedProcessPort["spawnOwned"] & import("@fleet-console/agent-runtime/claude").ClaudeProcessSpawner;
     readonly isLocalCliRequest: (req: import("node:http").IncomingMessage) => boolean;
     readonly resolveAgy: () => Promise<import("@fleet-console/agent-runtime/antigravity").AgyExecutable | undefined>;
     readonly syncAntigravityAuth: (signedIn: boolean) => Promise<void>;
@@ -40,9 +41,10 @@ export async function startConsoleExecution(
 ) {
   const { commodorePluginDirs, commodorePluginEnv } = commodoreLaunch;
   const agentCliPaths = createAgentCliPathStore(ctx.dataDir);
+  const readUserPaths = async () => (await agentCliPaths.read()).paths;
   // 런치·채팅·플러그인 에이전트가 같은 실행 파일을 쓰도록 한 자리에서 푼다. Windows cmd shim은 SDK가 직접 못 띄운다.
   const resolveClaudeExecutable = async (): Promise<string | undefined> => {
-    const resolution = resolveAgentCliBinary({ cliCommand: "claude", env: process.env, userPaths: (await agentCliPaths.read()).paths });
+    const resolution = resolveAgentCliBinary({ cliCommand: "claude", env: process.env, userPaths: await readUserPaths() });
     return resolution.resolved && resolution.resolved.prefixArgs.length === 0 ? resolution.resolved.bin : undefined;
   };
   const agy = stdioRuntimeHost(ctx);
@@ -57,6 +59,7 @@ export async function startConsoleExecution(
     host: { ...ctx.host, storage: quota.storage },
     readAntigravityQuota: quota.readAntigravityQuota,
     spawnCliAuthProcess: quota.spawnCliAuthProcess,
+    readUserPaths,
     isLocalCliRequest: quota.isLocalCliRequest,
     resolveAgy: quota.resolveAgy,
     readRuntimeAvailability,

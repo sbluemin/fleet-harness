@@ -1,8 +1,8 @@
 import { closeSettingsModal } from "../../settings/client/settings-door.js";
 import { openStageView } from "../../workspace/client/conversation/stage-view-store.js";
 
-/** 모델 페이지의 두 구역. */
-export type ModelsPageSection = "pool" | "providers";
+/** 모델 페이지의 세 구역. */
+export type ModelsPageSection = "pool" | "providers" | "runtimes";
 
 /** 대화 스테이지의 모델 화면 id. 사이드바 「모델」 진입과 같은 값이다. */
 export const MODELS_STAGE_ID = "models";
@@ -43,7 +43,7 @@ export function openModelsPage(section?: ModelsPageSection): void {
 }
 
 function isSection(value: unknown): value is ModelsPageSection {
-  return value === "pool" || value === "providers";
+  return value === "pool" || value === "providers" || value === "runtimes";
 }
 
 /** `fleet:open-models-page` 이벤트를 모델 페이지 열기로 잇는다. 해제 함수를 돌려준다. */

@@ -311,6 +311,11 @@ describe.skipIf(REMOTE_HOST === null)("remote access listener", () => {
 
     const full = await joinAs(fixture, "full", "contract-full");
     const exact = { origin: `https://${BIND_HOST}:${fixture.remotePort}` };
+    for (const [cookie, error] of [[monitoring, "monitoring_read_only"], [full, "local_only"]] as const) {
+      const denied = await remoteRequest(fixture, "POST", "/api/v1/models/cli-runtimes/action", "{}", cookie, exact);
+      expect(denied.status).toBe(403);
+      expect(JSON.parse(denied.body)).toEqual({ error });
+    }
     expect((await remoteRequest(fixture, "POST", privatePath, "{}", full, exact)).status).toBe(404);
     expect((await remoteRequest(fixture, "POST", "/api/v1/lifecycle/stop", "{}", full)).status).toBe(404);
     expect((await remoteRequest(fixture, "GET", "/api/v1/desktop/update-manager/events", undefined, monitoring)).status).toBe(404);
