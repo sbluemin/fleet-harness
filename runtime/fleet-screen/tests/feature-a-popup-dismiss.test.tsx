@@ -556,12 +556,17 @@ describe("feature-a usePopupDismiss layer registration (LIFO Escape + dismissAll
     await act(async () => { add()!.click(); });
     expect(host.mountNode.querySelector(".fc-inline-ref")?.textContent).toBe("Original");
     expect(send).not.toHaveBeenCalled();
+    const editor = host.mountNode.querySelector<HTMLElement>('[role="textbox"]')!;
+    act(() => {
+      editor.append("Please review");
+      editor.dispatchEvent(new Event("input", { bubbles: true }));
+    });
     await act(async () => { preview(); });
     expect(add()).toBeNull();
     act(() => { resetUnifiedViewer(); });
     await act(async () => { host.mountNode.querySelector<HTMLButtonElement>(".fc-composer-send")!.click(); });
     expect(send).toHaveBeenCalledWith(expect.objectContaining({
-      attachmentIds: ["shot"], references: [{ kind: "tab", id: "original" }],
+      text: expect.stringContaining("Please review"), attachmentIds: ["shot"], references: [{ kind: "tab", id: "original", sourceDocumentId: "doc-1" }],
     }));
   });
 

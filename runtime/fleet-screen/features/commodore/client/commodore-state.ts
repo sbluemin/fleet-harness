@@ -1207,6 +1207,9 @@ export async function messageCommodore(
     if (typeof reference === "string") return reference;
     if (reference.kind === "peerObjective") return { kind: reference.kind, id: reference.id, commodoreId: reference.commodoreId };
     if (reference.kind === "tool") return { kind: "tool", id: reference.id };
+    if (reference.kind === "tab" && reference.sourceDocumentId) {
+      return { kind: "tab", id: reference.id, sourceDocumentId: reference.sourceDocumentId };
+    }
     return { kind: reference.kind, id: reference.id };
   });
   const result = await post<{ readonly commodoreId?: string; readonly entry?: CommodoreTranscriptEntry }>(

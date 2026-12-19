@@ -409,7 +409,7 @@ describe("browser chrome bridge handler table & surface authorization", () => {
 
     // captureScreenshot fetches screenshot JSON and returns it without calling /api/v1/browser/attach.
     const shot = await bundle.dispatch("chrome.captureScreenshot", { surface: ref }, caller);
-    expect(shot).toEqual({ source, data: "iVBORw0KGgo=", mime: "image/png", width: 800, height: 600 });
+    expect(shot).toEqual({ data: "iVBORw0KGgo=", mime: "image/png", width: 800, height: 600 });
     expect(fake.consoleCalls.some((c) => c.path.includes("/attach"))).toBe(false);
 
     // deliverAttachment emits pages.attachment with decoded Uint8Array and resolves on pages.attachmentResult.

@@ -550,6 +550,9 @@ describe("objectiveRecord browser service contracts", () => {
       const second = service.state(OBJECTIVE).tabs[0]?.documentId;
       expect(second).toBeTruthy();
       expect(second).not.toBe(first!.documentId);
+      desktop.emit({ method: "Page.navigatedWithinDocument", sessionId: "view-stub-1", params: { frameId: frame.id, url: "https://example.com/next" } });
+      const next = service.state(OBJECTIVE).tabs[0]?.documentId;
+      expect(next).not.toBe(second);
 
       // 캡처 도중 이동 후 원래 loader 로 돌아와도 이전 문서로 연결하지 않는다.
       options.onCapture = () => {
@@ -559,7 +562,7 @@ describe("objectiveRecord browser service contracts", () => {
         commit();
       };
       expect((await capture()).source).toBeUndefined();
-      expect(service.state(OBJECTIVE).tabs[0]?.documentId).not.toBe(second);
+      expect(service.state(OBJECTIVE).tabs[0]?.documentId).not.toBe(next);
       frame.loaderId = "";
       commit();
       expect(service.state(OBJECTIVE).tabs[0]?.documentId).toBeUndefined();

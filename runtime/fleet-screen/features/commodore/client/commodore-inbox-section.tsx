@@ -411,7 +411,10 @@ function ScreenshotTabAction({ draft, theaterId, source, itemKey, t }: {
     return () => { mounted.current = false; };
   }, []);
   if (title === null || stale || current.sending) return null;
-  const ref: CommodoreReference = { kind: "tab", id: source.tabId, title: title || composerT(commodoreLanguage())("composer.deck.browser") };
+  const ref: CommodoreReference = {
+    kind: "tab", id: source.tabId, sourceDocumentId: source.documentId,
+    title: title || composerT(commodoreLanguage())("composer.deck.browser"),
+  };
   if (!canAppendReferences([...current.references, ref])) return null;
   const add = async () => {
     if (checking) return;
@@ -754,7 +757,16 @@ function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running
   const attachments = attachmentSnap.items;
   const quotes = useComposerQuotes(draft.quotes);
   const value = useMemo(() => ({ text, references }), [text, references]);
-  const setValue = (next: { readonly text: string; readonly references: readonly CommodoreReference[] }) => draft.update({ text: next.text, references: next.references, textRevision: draft.read().textRevision + 1 });
+  const setValue = (next: { readonly text: string; readonly references: readonly CommodoreReference[] }) => {
+    const previous = draft.read();
+    // 문면 편집으로 토큰이 다시 만들어져도 같은 참조의 문서 확인 조건은 초안 안에서만 이어 간다.
+    const references = next.references.map((ref) => {
+      if (ref.kind !== "tab") return ref;
+      const captured = previous.references.find((old) => old.kind === "tab" && old.id === ref.id && old.sourceDocumentId);
+      return captured ?? ref;
+    });
+    draft.update({ text: next.text, references, textRevision: previous.textRevision + 1 });
+  };
   const setSending = (value: boolean) => draft.update({ sending: value });
   const setBudgetNotice = (value: string | null) => draft.update({ budgetNotice: value });
   const composing = useRef(false);

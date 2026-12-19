@@ -371,6 +371,14 @@ export interface PageSurface {
   readonly surfaceId: string;
 }
 
+export interface PageAttachment {
+  readonly surface: PageSurface;
+  readonly kind: "screenshot" | "annotation";
+  readonly image: Blob;
+  /** Only present when the runtime verified the document that produced the screenshot. */
+  readonly source?: BrowserScreenshotSource;
+}
+
 export interface PageSlot {
   /**
    * Put the surface where `host` is. The screen lays `host` out with ordinary CSS and keeps it mounted
@@ -399,7 +407,7 @@ export interface PageSlot {
    * An image made in the runtime's chrome (a screenshot, an annotation) for the screen to attach to what the person is
    * writing. PNG. It goes only to the screen on this device. The listener returns true when the screen took it. Returns unsubscribe.
    */
-  onAttachment(listener: (attachment: { readonly surface: PageSurface; readonly kind: "screenshot" | "annotation"; readonly image: Blob; readonly source?: BrowserScreenshotSource }) => boolean): () => void;
+  onAttachment(listener: (attachment: PageAttachment) => boolean): () => void;
   /**
    * Key chords the screen handles globally. While a native page view has focus the runtime takes these keys from the page
    * and delivers them to the screen document as ordinary keyboard events. Replaces the previous list.

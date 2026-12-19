@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { getDomain } from "tldts";
-import { isLoginHandoffAttention, type DesktopBrowserHandoffOutcome, type DesktopBrowserPresenceMask, type DesktopBrowserSpaceOperator, type DesktopBrowserViewportDisplayScale } from "@fleet-console/protocol/desktop/browser-chrome";
+import { isLoginHandoffAttention, type BrowserScreenshotSource, type DesktopBrowserHandoffOutcome, type DesktopBrowserPresenceMask, type DesktopBrowserSpaceOperator, type DesktopBrowserViewportDisplayScale } from "@fleet-console/protocol/desktop/browser-chrome";
 import { formatPresenceTarget } from "@fleet-console/protocol/foundation/presence/contract";
 import { capturePixels } from "./capture-geometry.js";
 import { isBlockedPresenceUrl, probeBrowserPresenceMask, samePresenceMask } from "./presence-mask.js";
@@ -2242,9 +2242,12 @@ export class BrowserService {
   }
 
   /** 메시지 참조용 최소 정보. 브라우저·스페이스를 새로 만들지 않는다. */
-  referenceTab(id: string): { spaceId: string; title: string } | null {
+  referenceTab(id: string): { spaceId: string; title: string; documentId?: string } | null {
     const tab = this.objectiveRecords.get(BROWSER_GLOBAL_ID)?.tabs.get(id);
-    return tab ? { spaceId: tab.spaceId, title: tab.title === tab.url ? "" : tab.title } : null;
+    return tab ? {
+      spaceId: tab.spaceId, title: tab.title === tab.url ? "" : tab.title,
+      ...(!tab.loading && tab.documentId ? { documentId: tab.documentId } : {}),
+    } : null;
   }
 
   /** 원격 협업 허브가 `tab:<tabId>:<pageEpoch>` 대상의 열람 가능 여부를 확인할 때 쓰는 인메모리 검증. */
@@ -2278,9 +2281,12 @@ export class BrowserService {
     this.cancelPresenceMaskProbe(tab);
   }
 
-  private advanceDocumentGeneration(tab: Tab): void {
+  private advanceDocumentGeneration(tab: Tab, identified = !!tab.documentId): void {
     const previousEpoch = tab.documentGeneration;
     tab.documentGeneration += 1;
+    // 주소만 바뀌는 단일 페이지 앱도 이전 화면을 새 화면의 출처로 쓰지 않는다.
+    if (identified) tab.documentId = crypto.randomUUID();
+    else delete tab.documentId;
     this.invalidatePresenceTab(tab.id, previousEpoch);
     this.resetPresenceMaskForEpoch(tab);
   }
@@ -4573,7 +4579,6 @@ export class BrowserService {
           };
         }
         const previousUrl = tab.url;
-        this.advanceDocumentGeneration(tab);
         tab.frameId = typeof p.frame?.id === "string" ? p.frame.id : tab.frameId;
         tab.url = p.frame?.url ?? tab.url;
         tab.title = "";
@@ -4582,8 +4587,7 @@ export class BrowserService {
         // 파비콘은 새 문서의 것이 도착할 때까지 이전 것을 둔다 — 탭이 점으로 깜빡이지 않게.
         // 새 문서의 loader 가 아닌 요청은 이전 페이지의 것 — 직전 1회 탐색의 실패 건만 제한된 캐시로 옮긴다.
         const newLoaderId = typeof p.frame?.loaderId === "string" ? p.frame.loaderId : "";
-        if (newLoaderId && typeof p.frame?.id === "string" && p.frame.id) tab.documentId = crypto.randomUUID();
-        else delete tab.documentId;
+        this.advanceDocumentGeneration(tab, !!newLoaderId && typeof p.frame?.id === "string" && !!p.frame.id);
         const isNewDocument = !newLoaderId || newLoaderId !== tab.loaderId;
         const clearedFailures: NetworkEntry[] = [];
         const clearedBodies = new Map<string, CachedResponseBody>();
@@ -5668,7 +5672,7 @@ export class BrowserService {
     return !!frame && frame.id === tab.frameId && frame.loaderId === tab.loaderId;
   }
 
-  async screenshot(objectiveId: string, options: { includeSource?: boolean; tabId?: string | null; clip?: { x: number; y: number; width: number; height: number }; format?: "png" | "jpeg"; resolution?: "css" | "device"; signal?: AbortSignal } = {}): Promise<{ source?: { tabId: string; spaceId: string; documentId: string }; pixels: { width: number; height: number }; geometryVersion: string; data: string; mimeType: string; width: number; height: number; viewport: { width: number; height: number; preset: ViewportPreset; followsPane: boolean }; layout: { width: number; height: number } | null; staleViewport: boolean }> {
+  async screenshot(objectiveId: string, options: { includeSource?: boolean; tabId?: string | null; clip?: { x: number; y: number; width: number; height: number }; format?: "png" | "jpeg"; resolution?: "css" | "device"; signal?: AbortSignal } = {}): Promise<{ source?: BrowserScreenshotSource; pixels: { width: number; height: number }; geometryVersion: string; data: string; mimeType: string; width: number; height: number; viewport: { width: number; height: number; preset: ViewportPreset; followsPane: boolean }; layout: { width: number; height: number } | null; staleViewport: boolean }> {
     const op = this.objectiveRecord(objectiveId);
     const tab = this.tab(op, options.tabId);
     const generation = tab.documentGeneration;

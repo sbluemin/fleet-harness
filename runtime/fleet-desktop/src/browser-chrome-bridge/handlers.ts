@@ -648,7 +648,8 @@ export function createChromeBridgeHandlers(deps: ChromeBridgeHandlersDeps): Chro
     },
 
     async captureScreenshot(args, caller) {
-      return capture(authorize("captureScreenshot", args.surface, caller));
+      const shot = await capture(authorize("captureScreenshot", args.surface, caller));
+      return shot && { data: shot.data, mime: shot.mime, width: shot.width, height: shot.height };
     },
 
     async annotateInspect(args, caller): Promise<unknown> {

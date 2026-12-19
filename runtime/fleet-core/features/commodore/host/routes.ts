@@ -112,7 +112,7 @@ const messageReference = z.union([
   z.object({ kind: z.literal("peerObjective"), id: ids, commodoreId: ids }).strict(),
   z.object({ kind: z.literal("plugin"), id: pluginIdSchema }).strict(),
   toolReferenceSchema,
-  tabReferenceSchema,
+  tabReferenceSchema.extend({ sourceDocumentId: ids.optional() }),
 ]) satisfies z.ZodType<CommodoreMessageReferenceInput>;
 /** 모든 요청은 사람의 언어를 실을 수 있다 — 목표 라우트와 같은 출처(브라우저 로케일)이고, Theater 의 사령관 기록 언어가 된다. */
 const commodoreRef = z.object({ commodoreId: ids, language: z.enum(["en", "ko"]).optional() });
@@ -440,7 +440,8 @@ export function createCommodoreRoutes(ctx: CommodoreRouteContext, store: Commodo
         if (ref.kind === "tool" || ref.kind === "tab") {
           const title = toolReferenceTitle(hooks.composerTools, commodoreId, ref);
           if (title === null) throw new CommodoreStoreError("invalid_context_reference");
-          return { ...ref, title };
+          // 캡처 문서는 전송 시점까지만 대조한다. 기록에는 일반 탭 참조만 남긴다.
+          return ref.kind === "tab" ? { kind: "tab", id: ref.id, title } : { ...ref, title };
         }
         if (ref.kind === "commodore" || ref.kind === "peerObjective") {
           const owner = ref.kind === "commodore" ? ref.id : ref.commodoreId;

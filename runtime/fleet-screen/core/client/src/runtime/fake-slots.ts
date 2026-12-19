@@ -8,6 +8,7 @@ import type {
   ManagedConsoleControls,
   ManagedServerState,
   OpenedSocket,
+  PageAttachment,
   PageSlot,
   PageSurface,
   PopupLayerSlot,
@@ -422,7 +423,7 @@ export interface FakePageSlot extends PageSlot {
   readonly forwardedShortcuts: readonly (readonly string[])[];
   setPresentation(surface: PageSurface, next: "attached" | "detached" | "none"): void;
   emitHostRequest(request: { readonly surface: PageSurface; readonly action: "show" | "hide" }): void;
-  emitAttachment(attachment: Parameters<Parameters<PageSlot["onAttachment"]>[0]>[0]): boolean;
+  emitAttachment(attachment: PageAttachment): boolean;
 }
 
 function surfaceKey(surface: PageSurface): string {
@@ -438,7 +439,7 @@ export function createFakePageSlot(): FakePageSlot {
   const closedWindows: PageSurface[] = [];
   const forwardedShortcuts: Array<readonly string[]> = [];
   const hostRequestListeners = new Set<(req: { readonly surface: PageSurface; readonly action: "show" | "hide" }) => void>();
-  const attachmentListeners = new Set<Parameters<PageSlot["onAttachment"]>[0]>();
+  const attachmentListeners = new Set<(attachment: PageAttachment) => boolean>();
 
   const ensurePresentation = (surface: PageSurface): FakeSlotValue<"attached" | "detached" | "none"> => {
     const key = surfaceKey(surface);
