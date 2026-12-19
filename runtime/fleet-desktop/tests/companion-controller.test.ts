@@ -603,6 +603,36 @@ describe("companion controller: default off, overlay visibility, click-through, 
     controller.selectCommodore({ commodoreId: "comm-beta-2" });
     expect(controller.getChatBootstrapData().readingPosition).toBeUndefined();
 
+    // Room entry waits for placement, without forwarding the reading position to the overlay.
+    controller.setMainWindowVisible(true);
+    const room = { connectionId: "home", target: { kind: "taskforce" as const, taskforceId, position } };
+    await ipc.invokeCall(main, "companion.enter", { resume: room });
+    const roomOverlay = overlays.at(-1)!.webContents;
+    const lastRequest = () => roomOverlay.sent.findLast((m) => m.envelope.topic === "companion.roomAnchorRequested")?.envelope.payload;
+    expect(lastRequest()).toBeUndefined();
+    roomOverlay.emit("did-finish-load");
+    const request = lastRequest() as { requestId: number; connectionId: string; taskforceId: string };
+    expect(request).toEqual({ requestId: expect.any(Number), connectionId: "home", taskforceId });
+    const reply = { ...request, anchor: { x: 700, y: 780 } };
+    await ipc.invokeCall(roomOverlay, "companion.resolveRoomAnchor", { ...reply, connectionId: "other" });
+    expect(controller.getState().chatOpen).toBe(false);
+    await ipc.invokeCall(roomOverlay, "companion.resolveRoomAnchor", reply);
+    const roomChat = chats.at(-1)!;
+    expect(ipc.sendSyncBootstrap(roomChat.webContents)).toMatchObject({
+      taskforceId, connectionId: "home", anchor: reply.anchor, readingPosition: position,
+    });
+    expect(roomChat.showCalls).toHaveBeenCalledTimes(1);
+
+    controller.closeChat();
+    controller.enter(room);
+    const next = lastRequest() as typeof request;
+    expect(next.requestId).not.toBe(request.requestId);
+    controller.resolveRoomAnchor(reply);
+    expect(controller.getState().chatOpen).toBe(false);
+    controller.selectCommodore({ commodoreId: "comm-beta-2" });
+    controller.resolveRoomAnchor({ ...next, anchor: reply.anchor });
+    expect(controller.getState().selectedCommodoreId).toBe("comm-beta-2");
+
     bridge.dispose();
     controller.dispose();
   });
@@ -955,6 +985,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       "getState",
       "openMainWindow",
       "resetPositions",
+      "resolveRoomAnchor",
       "saveActorPosition",
       "selectCommodore",
       "selectDisplay",
@@ -974,6 +1005,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       "companionPointerChanged",
       "companionPowerPaused",
       "companionPreferencesChanged",
+      "companionRoomAnchorRequested",
       "companionStateChanged",
       "companionSummonRequested",
       "companionThemeChanged",

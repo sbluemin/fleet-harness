@@ -10,6 +10,7 @@ import {
 import {
   DEFAULT_COMPANION_BEHAVIOR_PREFERENCES,
   mountCompanionOverlay,
+  resolveCompanionRoomAnchor,
   type Companion3dRuntimeHandle,
   type CompanionActorPerfEntry,
   type CompanionActorPositionChange,
@@ -26,6 +27,7 @@ import {
   type CompanionWorkArea,
 } from "@fleet-console/screen/companion";
 
+import type { CompanionRoomAnchorReply, CompanionRoomAnchorRequest } from "../bridge/companion.js";
 import type {
   BridgeSocketClosedEvent,
   BridgeSocketMessageEvent,
@@ -125,6 +127,7 @@ export interface CompanionOverlayBridgeApi {
       readonly openMode?: CompanionChatOpenMode | undefined;
       readonly targetId?: string | undefined;
     }) => Promise<unknown>;
+    readonly resolveRoomAnchor?: (args: CompanionRoomAnchorReply) => Promise<unknown>;
     readonly saveActorPosition?: ((args: CompanionActorPositionChange) => Promise<unknown>) | undefined;
     readonly setSnoozed?: ((args: { readonly snoozed: boolean }) => Promise<unknown>) | undefined;
     readonly gatherToEdge?: ((args?: Record<string, never>) => Promise<unknown>) | undefined;
@@ -150,6 +153,7 @@ export interface CompanionOverlayBridgeApi {
     readonly companionCommodoreGiftsChanged?: ((listener: (payload: { readonly commodoreGifts: WorldCommodoreGifts }) => void) => () => void) | undefined;
     readonly companionAppearanceInvalidated?: ((listener: (payload: { readonly kind: CompanionAppearanceInvalidationKind }) => void) => () => void) | undefined;
     readonly companionPointerChanged?: ((listener: (payload: CompanionPointerChangedPayload) => void) => () => void) | undefined;
+    readonly companionRoomAnchorRequested?: (listener: (payload: CompanionRoomAnchorRequest) => void) => () => void;
     readonly companionSummonRequested?: ((listener: (payload: CompanionSummonRequestedPayload) => void) => () => void) | undefined;
     readonly companionLayoutCommand?: ((listener: (payload: CompanionLayoutCommandPayload) => void) => () => void) | undefined;
     readonly companionPreferencesChanged?: ((listener: (payload: { readonly preferences: CompanionBehaviorPreferences; readonly batteryStillActive?: boolean }) => void) => () => void) | undefined;
@@ -383,13 +387,18 @@ export function mountCompanionOverlayDocument(
     }).catch(() => {});
   };
 
+  let workArea = normalizeWorkArea(bootstrap.workArea);
+  const roomStorage = {
+    getItem: (key: string) => window.localStorage.getItem(key),
+    setItem: (key: string, value: string) => window.localStorage.setItem(key, value),
+  };
   const mount = mountCompanionOverlay(
     rootEl,
     {
       homeConnectionId: bootstrap.homeConnectionId,
       connections: bootstrap.connections,
       displays: bootstrap.displays,
-      workArea: normalizeWorkArea(bootstrap.workArea),
+      workArea,
       visible: initialVisible,
       paused: bootstrap.paused === true,
       theme: initialTheme,
@@ -418,10 +427,7 @@ export function mountCompanionOverlayDocument(
               void bridge.companion.openMainWindow?.({ connectionId, commodoreId }).catch(() => {});
             }
           : undefined,
-        roomStorage: {
-          getItem: (key) => window.localStorage.getItem(key),
-          setItem: (key, value) => window.localStorage.setItem(key, value),
-        },
+        roomStorage,
         onSelectRoom(selection) {
           void bridge.companion.selectCommodore({ ...selection, commodoreId: null }).catch(() => {});
         },
@@ -501,8 +507,9 @@ export function mountCompanionOverlayDocument(
   if (typeof bridge.on.companionDisplayChanged === "function") {
     cleanups.push(
       bridge.on.companionDisplayChanged((payload) => {
+        workArea = normalizeWorkArea(payload.workArea);
         mount.update({
-          workArea: normalizeWorkArea(payload.workArea),
+          workArea,
           ...(payload.displays !== undefined ? { displays: payload.displays } : {}),
         });
       }),
@@ -516,6 +523,13 @@ export function mountCompanionOverlayDocument(
         mount.update({ paused: payload.paused });
       }),
     );
+  }
+
+  if (bridge.on.companionRoomAnchorRequested) {
+    cleanups.push(bridge.on.companionRoomAnchorRequested((request) => {
+      const anchor = resolveCompanionRoomAnchor(workArea, roomStorage, request);
+      void bridge.companion.resolveRoomAnchor?.({ ...request, anchor }).catch(() => {});
+    }));
   }
 
   if (typeof bridge.on.companionChatTargetChanged === "function") {

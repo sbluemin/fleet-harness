@@ -175,6 +175,16 @@ export interface CompanionChatTarget {
   readonly targetId?: string;
 }
 
+export interface CompanionRoomAnchorRequest {
+  readonly requestId: number;
+  readonly connectionId: string;
+  readonly taskforceId: string;
+}
+
+export interface CompanionRoomAnchorReply extends CompanionRoomAnchorRequest {
+  readonly anchor: CompanionAnchor;
+}
+
 export interface CompanionSelectCommodoreInput {
   readonly commodoreId: string | null;
   readonly taskforceId?: string;
@@ -844,6 +854,24 @@ export const COMPANION_BRIDGE_ACTIONS = {
     allowedRoles: ["companion-chat"],
     validate: validateCompanionOpenExternalArgs,
   }),
+  resolveRoomAnchor: defineCompanionAction<
+    "companion.resolveRoomAnchor",
+    CompanionRoomAnchorReply,
+    { readonly ok: true }
+  >({
+    name: "companion.resolveRoomAnchor",
+    budget: { capacity: 10, refillPerSecond: 2 },
+    detachedAllowed: false,
+    allowedRoles: ["companion-overlay"],
+    validate: (raw) => {
+      if (!isPlainRecord(raw)) return null;
+      const { requestId, connectionId, taskforceId } = raw;
+      const anchor = validateAnchor(raw.anchor);
+      if (!anchor || typeof requestId !== "number" || !Number.isSafeInteger(requestId) || requestId < 1
+        || !isValidConnectionId(connectionId) || typeof taskforceId !== "string" || !TASKFORCE_ID.test(taskforceId)) return null;
+      return { requestId, connectionId, taskforceId, anchor };
+    },
+  }),
   saveActorPosition: defineCompanionAction<
     "companion.saveActorPosition",
     CompanionSaveActorPositionInput,
@@ -991,6 +1019,11 @@ export const COMPANION_BRIDGE_EVENTS = {
     "companionFocusCommodore",
     CompanionFocusTarget
   >,
+  "companion.roomAnchorRequested": {
+    topic: "companion.roomAnchorRequested",
+    subscribeMethod: "companionRoomAnchorRequested",
+    audience: ["companion-overlay"],
+  } as BridgeEventSpec<"companion.roomAnchorRequested", "companionRoomAnchorRequested", CompanionRoomAnchorRequest>,
   "companion.summonRequested": {
     topic: "companion.summonRequested",
     subscribeMethod: "companionSummonRequested",
@@ -1044,6 +1077,7 @@ export interface CompanionOverlayPreloadApi {
     selectCommodore(args: CompanionSelectCommodoreInput): Promise<{ readonly ok: true }>;
     closeChat(): Promise<{ readonly ok: true }>;
     openMainWindow(args?: CompanionOpenMainWindowInput): Promise<{ readonly ok: true }>;
+    resolveRoomAnchor(args: CompanionRoomAnchorReply): Promise<{ readonly ok: true }>;
     saveActorPosition(args: CompanionSaveActorPositionInput): Promise<{ readonly ok: true }>;
     cycleAttention(): Promise<{ readonly ok: true }>;
     setSnoozed(args: { readonly snoozed: boolean }): Promise<CompanionStateSnapshot>;
@@ -1061,6 +1095,7 @@ export interface CompanionOverlayPreloadApi {
     companionCommodoreGiftsChanged(listener: (payload: { readonly commodoreGifts: WorldCommodoreGifts }) => void): () => void;
     companionAppearanceInvalidated(listener: (payload: { readonly kind: CompanionAppearanceInvalidationKind }) => void): () => void;
     companionPointerChanged(listener: (payload: CompanionOverlayPointerState) => void): () => void;
+    companionRoomAnchorRequested(listener: (payload: CompanionRoomAnchorRequest) => void): () => void;
     companionSummonRequested(listener: (payload: {
       readonly lastCommodoreId: string | null;
       readonly lastConnectionId?: string | null;
