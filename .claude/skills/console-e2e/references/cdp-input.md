@@ -1,6 +1,6 @@
 # Exact CDP input
 
-For web checks requiring raw CDP, use the [instrumented fallback session](agent-browser.md#open-with-instrumentation) for `$A`.
+Use [Fleet Browser](fleet-browser.md) for ordinary web input. These examples diagnose input within an existing [exception session](agent-browser.md), such as a CDP trace. For [Electron](desktop/shell-cdp.md), substitute the test app’s CDP port and screen URL prefix in the example below.
 
 ## One key press
 

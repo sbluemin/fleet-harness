@@ -1,6 +1,6 @@
 // Read-only readiness gate for a Console group conversation, judged in the page just before a measurement starts.
 // Installs `window.__fleetGroupReady` = { judge, confirm, settle }. The expectation is one group's `expect` object from `seed/group-scale.mjs`.
-// Load it with agent-browser `--init-script` (or `eval --stdin < this-file`), then call `judge(<one group's "expect" object>)`.
+// Evaluate in Fleet Browser, or use --init-script if needed before page load. Call window.__fleetGroupReady.judge(expect).
 //
 // Contract. A verdict is `{ ok, reason, detail, docId, at, ... }`; `reason` is null only when ok.
 //   wrong-document     the page is not the Console objectives route, or the tab is hidden

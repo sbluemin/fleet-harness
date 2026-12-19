@@ -1,4 +1,4 @@
 interface:
   display_name: "Fleet Console E2E"
   short_description: "Verify Console in Fleet Browser or Electron Desktop"
-  default_prompt: "Choose the requested browser or Desktop runtime and load only relevant references. Use Fleet Browser first for web checks. Fall back to agent-browser only when Fleet Browser is unavailable or lacks a required capability; record the reason. Keep Electron CDP/native/package workflows for Desktop. Verify the isolated target build and finish with observed evidence, unverified boundaries, and owned-resource cleanup results."
+  default_prompt: "Choose the requested browser or Desktop runtime and load only relevant references. Use Fleet Browser for web checks. Limit agent-browser to Electron CDP attachment, pre-load scripts or mocks, separate profiles and CDP tracing. Record the reason. Keep Electron CDP/native/package workflows for Desktop. Verify the isolated target build and finish with observed evidence, unverified boundaries, and owned-resource cleanup results."

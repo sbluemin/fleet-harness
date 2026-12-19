@@ -1,6 +1,8 @@
 # Measure the interaction, not the whole window
 
-Use `agent-browser --session <id> get cdp-url` and `/json/list` to locate the Console page's WebSocket in the test browser. Pass the page endpoint, not the browser endpoint, to these Node scripts.
+Use [Fleet Browser](../../console-e2e/references/fleet-browser.md) for web timing. For example, collect frame timestamps with `requestAnimationFrame` while typing. Use the probes below on an existing CDP target. For a browser trace of style invalidation or a drag, open a [headless tracing session](../../console-e2e/references/agent-browser.md#open-with-instrumentation). A metrics read alone is no reason to launch one.
+
+For [Electron](../../console-e2e/references/desktop/shell-cdp.md) use the test CDP port. For an exception browser get its endpoint with `agent-browser --session "$A" get cdp-url`. Select the Console page by URL in `/json/list` on that host and port. Pass the page WebSocket to these Node scripts.
 
 | Symptom | Probe | Readout |
 |---|---|---|

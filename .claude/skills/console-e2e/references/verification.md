@@ -37,7 +37,7 @@ In [#3237](https://github.com/sbluemin/fleet-harness/pull/3237) we missed a blan
 
 ## Compare FPS on a shared GPU
 
-Check `agent-browser session list` for leftover animated pages before comparing FPS. [Close only your own stale sessions](agent-browser.md#cleanup). Alternate matched baseline and target samples without overlapping other rendering on that GPU. Keep duration and camera fixed. Both builds hitting a 60 Hz cap says little about underlying workload. Report frame timing separately from workload counters. For macOS focus-sensitive sampling, [with-owned-measurement](../scripts/with-owned-measurement.mjs) takes `--run-dir "$R" --scratch-dir <private-dir> --module <absolute.mjs>`; await all work in the default export. Exit 75 means another measurement is active, not a slow sample.
+For web FPS checks use [Fleet Browser](fleet-browser.md). Check for leftover animated pages and close only your own test tabs. If you ran [exception sessions](agent-browser.md#cleanup), check `agent-browser session list` for your own stale sessions. Alternate matched baseline and target samples without overlapping other rendering on that GPU. Keep duration and camera fixed. Both builds hitting a 60 Hz cap says little about underlying workload. Report frame timing separately from workload counters. For macOS focus-sensitive sampling, [with-owned-measurement](../scripts/with-owned-measurement.mjs) takes `--run-dir "$R" --scratch-dir <private-dir> --module <absolute.mjs>`; await all work in the default export. Exit 75 means another measurement is active, not a slow sample.
 
 ## Compare against an approved mock
 

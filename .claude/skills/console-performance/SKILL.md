@@ -1,6 +1,6 @@
 ---
 name: console-performance
-description: Measure Fleet Console renderer jank, typing or drag lag, and growing CPU or memory with CDP. Use console-e2e for functional checks and design-sweep for appearance.
+description: Measure Fleet Console renderer jank, typing or drag lag, and growing CPU or memory. Use Fleet Browser for web measurements and CDP tracing for deeper attribution. Use console-e2e for functional checks and design-sweep for appearance.
 ---
 
 # Console Performance
@@ -11,7 +11,9 @@ description: Measure Fleet Console renderer jank, typing or drag lag, and growin
 
 The installed Desktop renderer normally exposes neither CDP nor a DevTools menu. Restarting it can lose both work and the slowdown. Leave the person's window and processes alone. Prefer an isolated `console-e2e` build. For live comparison use a [separate guarded client](references/read-only-client.md) with the same visible panels, mode and CSS viewport. Use isolated data for writes, PTY interaction and session resume.
 
-Before comparing runs, check `agent-browser session list` for leftover browsers competing for CPU or GPU. [Close only your own stale sessions](../console-e2e/references/agent-browser.md#cleanup); defer a contaminated comparison rather than stopping someone else's work. These probes need direct CDP, so use the [agent-browser fallback](../console-e2e/references/agent-browser.md#open-with-instrumentation), not the shared Fleet Browser profile. Check for extra blank tabs at launch and concurrent host builds. With possible interference, don't attribute small differences to the change: the initial 1.7% GPU time drop in #3275 didn't reproduce. For periodic work, mark update frames and judge stutter by their actual frame intervals, not submission counts. In one 60 Hz test, shadows updated every 15 frames; none of 5,568 intervals exceeded 25 ms.
+Measure web interactions and frame intervals in [Fleet Browser](../console-e2e/references/fleet-browser.md). For a [CDP trace](references/measurement.md) or a live client that needs a guard before page load, follow the [agent-browser exceptions](../console-e2e/references/agent-browser.md).
+
+Before comparing runs, check for leftover animated tabs, extra blank tabs at launch and concurrent host builds. Close only your own stale tabs. If you used an exception session, check `agent-browser session list` and [clean up your own sessions](../console-e2e/references/agent-browser.md#cleanup). Defer a contaminated comparison rather than stopping someone else's work. With possible interference, don't attribute small differences to the change: the initial 1.7% GPU time drop in #3275 didn't reproduce. For periodic work, mark update frames and judge stutter by their actual frame intervals, not submission counts. In one 60 Hz test, shadows updated every 15 frames; none of 5,568 intervals exceeded 25 ms.
 
 For a [one-off hitch](references/measurement.md#false-leads), record screen entry and the start of sampling separately. Compare the same interval after entry in both runs. If sampling started too late to catch it, that's missing evidence, not an improvement. Judge initial boot stalls separately.
 
@@ -25,4 +27,4 @@ For each 3D baseline/target pair, record both runs’ camera view and projection
 2. Map hot frames to source. Thousands of elements in `UpdateLayoutTree` per key point to invalidation beyond the handler. Remove just the suspect rule or replace the code in the test client and repeat.
 3. Check the shipped change with the same build setup, layout and bench. Compare competing selectors and both directions of a state change (modal open sets a marker; close clears it). An injected experiment alone isn't a fix.
 
-Close the measurement session with `node .claude/skills/console-e2e/scripts/close-owned-session.mjs <session>`, stop its samplers and confirm the original processes stayed up. Report before/after numbers, the causal test and what the separate renderer couldn't reproduce.
+Stop your samplers, close the test tab or [exception session](../console-e2e/references/agent-browser.md#cleanup) immediately and confirm the original processes stayed up. Report before/after numbers, the causal test and what the separate renderer couldn't reproduce.
