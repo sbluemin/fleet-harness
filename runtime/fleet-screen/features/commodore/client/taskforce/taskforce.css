@@ -225,12 +225,6 @@
 .conversation-panel-identity-mark:has(> .taskforce-stack) { width: 64px; height: 64px; background: transparent; }
 .conversation-panel-identity-mark > .taskforce-stack { flex-basis: 64px; width: 64px; height: 64px; transform: none; }
 .taskforce-conversation > .group-chat { flex: 1; min-height: 0; }
-/* 새 답변 이동과 상태 문구가 보일 때에는 결정 줄과 마찬가지로 그 아래로 본문이 흐르지 않게 한다. */
-.taskforce-conversation > .group-chat:has(.taskforce-composer-bar) > .group-chat-log {
-  margin-bottom: 0;
-  padding-bottom: var(--space-2);
-  scroll-padding-bottom: 0;
-}
 .taskforce-foot { width: 100%; padding: 8px var(--group-chat-gutter, clamp(16px, 4cqi, 48px)) 16px; }
 .taskforce-conversation .group-chat-dock .taskforce-foot { padding-inline: 0; }
 /* 사령관 1:1과 같이 입력 캡슐이 대화 열 너비를 다 쓴다. */
@@ -284,20 +278,173 @@
 .taskforce-unread-boundary { display: flex; align-items: center; gap: 10px; width: 100%; padding: 4px 0; }
 .taskforce-unread-boundary-line { flex: 1 1 0; height: 1px; background: color-mix(in oklch, var(--brass) 45%, transparent); }
 .taskforce-unread-boundary-label { flex: none; color: var(--brass-ink); font-size: var(--t-xs); font-weight: var(--weight-medium); white-space: nowrap; }
-.taskforce-composer-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; min-height: 24px; margin-bottom: 6px; padding: 0 4px; font-size: var(--t-xs); }
-.taskforce-status-list { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-width: 0; }
-.taskforce-status-item { display: inline-flex; align-items: center; gap: 4px; min-width: 0; color: var(--text-secondary); }
-.taskforce-status-item.is-reviewing .taskforce-status-label { color: var(--aurora); }
+/* ── 입력 캡슐 안 맨 위 트레이(상태·새 답변 이동·활성 앞선 요청 대체) ──────────────────────────────
+   캡슐(불투명 --surface-capsule) 안에 서므로 인용·첨부 줄처럼 로그를 가리지 않고, 로그 아래 여백을 따로 바꾸지 않는다.
+   개폐는 grid 0fr↔1fr · opacity · margin-bottom(트레이가 지는 아래 간격 --space-2, components.css)으로 접고 펴며, 다 접히면 컴포넌트가
+   DOM 을 거둔다 — 접힌 끝의 높이가 이미 0px 이라 거둘 때 캡슐이 튀지 않는다. */
+.fc-composer-top-tray.taskforce-composer-tray {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: 0fr;
+  opacity: 0;
+  margin-bottom: 0;
+  transition:
+    grid-template-rows 220ms var(--ease-glide),
+    opacity 220ms var(--ease-glide),
+    margin-bottom 220ms var(--ease-glide);
+}
+.fc-composer-top-tray.taskforce-composer-tray[data-open="true"] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  margin-bottom: var(--space-2);
+  transition-duration: 260ms;
+  transition-timing-function: var(--ease-spring);
+}
+.taskforce-composer-tray-clip { min-width: 0; min-height: 0; overflow: hidden; }
+/* 트레이 내용과 입력 줄 사이는 헤어라인 하나로만 가른다(라이트는 아래에서 0.5px 캡슐 톤으로). */
+.taskforce-composer-tray-body {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 12px;
+  min-width: 0;
+  padding: 2px 6px 7px;
+  border-bottom: 1px solid var(--hairline);
+  font-size: var(--t-xs);
+  line-height: 1.45;
+}
+.taskforce-status-list { display: flex; flex: 1 1 auto; flex-wrap: wrap; align-items: center; gap: 2px 12px; min-width: 0; }
+.taskforce-status-item,
+.taskforce-tray-action {
+  --taskforce-tray-highlight: var(--brass-glow);
+  position: relative;
+  isolation: isolate;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+.taskforce-status-item { padding: 2px 0; color: var(--text-secondary); }
+.taskforce-status-item.is-reviewing { --taskforce-tray-highlight: var(--aurora-glow); }
+.taskforce-status-item.is-failed { --taskforce-tray-highlight: var(--coral-glow); }
+.taskforce-tray-mark { position: relative; z-index: 1; flex: none; display: inline-grid; place-items: center; }
+.taskforce-tray-mark svg { width: 12px; height: 12px; }
+/* 상태 표식 — 6px 점(검토 중·전달 오류)과 링(전달 대기·답변 없이 종료). 색은 표식에만, 글자는 -ink 티어로. */
+.taskforce-status-item .taskforce-tray-mark { width: 6px; height: 6px; border-radius: 50%; box-shadow: inset 0 0 0 1px var(--text-secondary); }
+.taskforce-status-item.is-reviewing .taskforce-tray-mark { background: var(--aurora); box-shadow: none; }
+.taskforce-status-item.is-failed .taskforce-tray-mark { background: var(--coral); box-shadow: none; }
+.taskforce-status-item.is-silent .taskforce-tray-mark { box-shadow: inset 0 0 0 1px var(--text-tertiary); }
+.taskforce-tray-text { position: relative; z-index: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.taskforce-status-names { color: var(--text-primary); font-weight: var(--weight-medium); }
+.taskforce-status-sep { margin: 0 4px; color: var(--text-tertiary); }
+.taskforce-status-item.is-reviewing .taskforce-status-label { color: var(--aurora-ink); }
 .taskforce-status-item.is-waiting .taskforce-status-label { color: var(--text-secondary); }
-.taskforce-status-item.is-silent .taskforce-status-label { color: var(--text-tertiary); }
 .taskforce-status-item.is-failed .taskforce-status-label { color: var(--coral-ink); }
-.taskforce-status-names { font-weight: var(--weight-medium); color: var(--text-primary); }
-.taskforce-status-sep { color: var(--text-tertiary); }
-.taskforce-composer-actions { display: inline-flex; align-items: center; gap: 8px; margin-left: auto; }
-.taskforce-composer-action { display: inline-flex; align-items: center; max-width: 240px; padding: 2px 6px; border: 0; border-radius: var(--taskforce-radius-text-button); background: transparent; color: var(--text-tertiary); font: inherit; font-size: var(--t-xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; transition: color var(--duration-fast), background var(--duration-fast); }
-.taskforce-composer-action:hover { color: var(--text-secondary); background: var(--wash-hover); }
+/* 답변 없이 끝난 성원은 가장 조용하게 — 이름까지 3티어로 눌러 꼭 필요한 정보만 남긴다. */
+.taskforce-status-item.is-silent .taskforce-status-names,
+.taskforce-status-item.is-silent .taskforce-status-label { color: var(--text-tertiary); font-weight: var(--weight-regular); }
+.taskforce-composer-actions { display: inline-flex; flex: 0 1 auto; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px; min-width: 0; max-width: 100%; margin-left: auto; }
+.taskforce-tray-action {
+  gap: 5px;
+  min-height: 22px;
+  margin: 0;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--t-xs);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color var(--duration-fast) var(--ease-glide), background var(--duration-fast) var(--ease-glide);
+}
+@media (hover: hover) {
+  .taskforce-tray-action:hover { background: var(--wash-hover); }
+}
 .taskforce-unread-jump { color: var(--brass-ink); font-weight: var(--weight-medium); font-variant-numeric: tabular-nums; }
-.taskforce-supersede-toggle[aria-pressed="true"] { color: var(--brass-ink); background: var(--wash-selected); font-weight: var(--weight-medium); }
+/* 활성 대체 — 글리프 · 「대체 중 · 발췌」 · 닫기 글리프를 한 단추로. 누르면 즉시 해제된다. 긴 발췌는 말줄임. */
+.taskforce-supersede-active { max-width: min(320px, 100%); padding-right: 5px; background: var(--wash-selected); color: var(--brass-ink); font-weight: var(--weight-medium); }
+.taskforce-supersede-dismiss { position: relative; z-index: 1; flex: none; display: inline-grid; place-items: center; width: 14px; height: 14px; border-radius: 50%; color: var(--text-tertiary); transition: color var(--duration-fast) var(--ease-glide), background var(--duration-fast) var(--ease-glide); }
+.taskforce-supersede-dismiss svg { width: 10px; height: 10px; }
+@media (hover: hover) {
+  .taskforce-supersede-active:hover { background: var(--wash-selected); }
+  .taskforce-supersede-active:hover .taskforce-supersede-dismiss { background: var(--wash-hover); color: var(--text-primary); }
+}
+/* 캡슐 오른쪽 원형 대체 토글 — 켜진 동안은 선택 면(hover 보다 강한 wash-selected)과 brass 잉크로 선다. */
+.fc-composer-capsule .fc-composer-circle.objectives-commodore-composer-action.taskforce-supersede-toggle[aria-pressed="true"] { background: var(--wash-selected); color: var(--brass-ink); }
+@media (hover: hover) {
+  .fc-composer-capsule .fc-composer-circle.objectives-commodore-composer-action.taskforce-supersede-toggle[aria-pressed="true"]:hover:not(:disabled) { color: var(--brass-ink); }
+}
+/* 등장 — PR #3337 연관 목표 결: 표식 스프링 팝인 · 글 좌→우 펼침 · 은은한 워시가 퍼졌다 가라앉는다.
+   내용 시그니처가 바뀔 때만 새로 마운트되어 한 번 돈다(같은 내용의 리렌더에서는 다시 돌지 않는다). */
+.taskforce-tray-wash {
+  position: absolute;
+  inset: -1px -6px;
+  z-index: 0;
+  border-radius: var(--radius-md);
+  background: var(--taskforce-tray-highlight);
+  opacity: 0;
+  pointer-events: none;
+  animation: taskforce-tray-wash 900ms var(--ease-spring) both;
+}
+.taskforce-tray-action .taskforce-tray-wash { inset: 0; border-radius: inherit; }
+.taskforce-tray-mark.is-entering { animation: taskforce-tray-mark-in 280ms var(--ease-spring) both; }
+.taskforce-tray-text.is-entering { animation: taskforce-tray-text-unfold 420ms var(--ease-spring) both; }
+/* 검토 중 점만 조용히 숨 쉰다. 창이 비활성이거나 움직임 줄이기면 --state-motion 이 반복을 끈다. */
+.taskforce-status-item.is-reviewing .taskforce-tray-mark {
+  animation: taskforce-tray-breathe 2400ms ease-in-out infinite;
+  animation-name: var(--state-motion, taskforce-tray-breathe);
+}
+.taskforce-status-item.is-reviewing .taskforce-tray-mark.is-entering {
+  animation: taskforce-tray-mark-in 280ms var(--ease-spring) both, taskforce-tray-breathe 2400ms ease-in-out 280ms infinite;
+  animation-name: taskforce-tray-mark-in, var(--state-motion, taskforce-tray-breathe);
+}
+@keyframes taskforce-tray-mark-in {
+  0% { opacity: 0.45; transform: scale(0.76); }
+  65% { opacity: 1; transform: scale(1.06); }
+  100% { opacity: 1; transform: scale(1); }
+}
+@keyframes taskforce-tray-text-unfold {
+  0% { opacity: 0; transform: translateX(-6px); clip-path: inset(0 100% 0 0); }
+  18% { opacity: 1; }
+  60% { transform: translateX(1px); clip-path: inset(-2px); }
+  82% { transform: translateX(-0.25px); }
+  100% { opacity: 1; transform: none; clip-path: none; }
+}
+@keyframes taskforce-tray-wash {
+  0% { opacity: 0.95; clip-path: inset(0 calc(100% - 22px) 0 0 round var(--radius-md)); }
+  58% { opacity: 1; clip-path: inset(0 0 0 0 round var(--radius-md)); }
+  72% { opacity: 0.92; clip-path: inset(0 0 0 0 round var(--radius-md)); }
+  100% { opacity: 0; clip-path: inset(0 0 0 0 round var(--radius-md)); }
+}
+@keyframes taskforce-tray-breathe {
+  0%, 100% { opacity: 1; box-shadow: 0 0 0 0 var(--aurora-glow); }
+  50% { opacity: 0.55; box-shadow: 0 0 0 3px var(--aurora-glow); }
+}
+/* 라이트 — 캡슐 안 구분선은 캡슐 링과 같은 0.5px 캡슐 톤. */
+:root[data-theme="light"] .taskforce-composer-tray-body { border-bottom: 0.5px solid color-mix(in srgb, var(--ink-pearl) 10%, var(--surface-capsule)); }
+/* 좁은 폭 — 상태와 동작이 각자 줄을 잡고, 긴 발췌는 줄 안에서 말줄임으로 잘린다(가로 넘침 없음). */
+@container commodore-conv (max-width: 480px) {
+  .taskforce-composer-tray-body { gap: 2px 8px; padding-inline: 4px; }
+  .taskforce-status-list { gap: 2px 10px; }
+  .taskforce-composer-actions { flex-basis: 100%; }
+  .taskforce-supersede-active { max-width: 100%; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .taskforce-composer-tray,
+  .taskforce-composer-tray *,
+  .taskforce-supersede-toggle { transition: none !important; animation: none !important; }
+}
+@media (forced-colors: active) {
+  .taskforce-composer-tray-body { border-bottom-color: CanvasText; }
+  .taskforce-status-item[data-status] .taskforce-tray-mark { forced-color-adjust: none; box-shadow: inset 0 0 0 1px CanvasText; background: transparent; }
+  .taskforce-status-item[data-status]:is(.is-reviewing, .is-failed) .taskforce-tray-mark { background: CanvasText; }
+  .taskforce-tray-wash { display: none; }
+  .taskforce-supersede-active,
+  .fc-composer-capsule .fc-composer-circle.taskforce-supersede-toggle[aria-pressed="true"] { outline: 1px solid Highlight; outline-offset: -1px; }
+}
 .fc-select__popup.taskforce-chain-limit-popup { z-index: calc(var(--z-overlay) + 1); }
 .taskforce-dialog button:focus-visible, .taskforce-conversation button:focus-visible, .taskforce-details button:focus-visible, .taskforce-picker button:focus-visible { box-shadow: var(--focus-face); outline: none; }
 .taskforce-dialog input:focus-visible, .taskforce-dialog textarea:focus-visible { box-shadow: var(--field-focus-edge); outline: none; }
