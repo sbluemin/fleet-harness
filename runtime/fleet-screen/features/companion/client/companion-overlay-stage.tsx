@@ -50,7 +50,7 @@ const OVERLAY_MARKER_BELOW_ACTOR_OFFSET_PX = 48;
 const OVERLAY_MARKER_ABOVE_MIN_TOP_PX = 26;
 const OVERLAY_MARKER_BELOW_BOTTOM_RESERVE_PX = 28;
 const CONTEXT_MENU_ESTIMATED_WIDTH_PX = 248;
-const CONTEXT_MENU_ESTIMATED_HEIGHT_PX = 248;
+const CONTEXT_MENU_ESTIMATED_HEIGHT_PX = 280;
 const SUBMENU_ESTIMATED_WIDTH_PX = 248;
 const SUBMENU_ESTIMATED_HEIGHT_PX = 250;
 const SUBMENU_GAP_PX = 4;
@@ -1288,6 +1288,39 @@ export function CompanionOverlayStage({
               type="button"
               role="menuitem"
               className="companion-overlay-menu-item"
+              data-companion-menu-action="step-aside"
+              onClick={() => {
+                const { target, clientX, clientY } = contextMenu;
+                closeContextMenu();
+                runtimeRef.current?.stepAsideActor(target.commodoreId, clientX, clientY, target.connectionId);
+              }}
+            >
+              {t("companion.menu.stepAside")}
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              className="companion-overlay-menu-item"
+              data-companion-menu-action="gather-to-edge"
+              onClick={() => {
+                closeContextMenu();
+                if (effectivePreferences.roamRange !== "edge-band") {
+                  applyPreferencesPatch({ roamRange: "edge-band" });
+                }
+                if (callbacks?.onGatherToEdge) {
+                  callbacks.onGatherToEdge();
+                } else {
+                  runtimeRef.current?.gatherToEdge();
+                }
+              }}
+            >
+              {t("companion.menu.gatherToEdge")}
+            </button>
+            <div className="companion-overlay-menu-sep" role="separator" />
+            <button
+              type="button"
+              role="menuitem"
+              className="companion-overlay-menu-item"
               data-companion-menu-action="open-chat"
               onClick={() => {
                 const targetKey = contextMenu.target.actorKey;
@@ -1340,33 +1373,22 @@ export function CompanionOverlayStage({
               <span>{t("companion.menu.layoutSubmenu")}</span>
               <span className="companion-overlay-menu-chevron" aria-hidden="true">{opensLeft ? "◂" : "▸"}</span>
             </button>
-            <div className="companion-overlay-menu-sep" role="separator" />
-            <button
-              type="button"
-              role="menuitem"
-              className="companion-overlay-menu-item"
-              data-companion-menu-action="step-aside"
-              onClick={() => {
-                const { target, clientX, clientY } = contextMenu;
-                closeContextMenu();
-                runtimeRef.current?.stepAsideActor(target.commodoreId, clientX, clientY, target.connectionId);
-              }}
-            >
-              {t("companion.menu.stepAside")}
-            </button>
             {callbacks?.onSnooze && (
-              <button
-                type="button"
-                role="menuitem"
-                className="companion-overlay-menu-item"
-                data-companion-menu-action="snooze"
-                onClick={() => {
-                  closeContextMenu();
-                  callbacks.onSnooze?.();
-                }}
-              >
-                {t("companion.menu.snooze")}
-              </button>
+              <>
+                <div className="companion-overlay-menu-sep" role="separator" />
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="companion-overlay-menu-item"
+                  data-companion-menu-action="snooze"
+                  onClick={() => {
+                    closeContextMenu();
+                    callbacks.onSnooze?.();
+                  }}
+                >
+                  {t("companion.menu.snooze")}
+                </button>
+              </>
             )}
           </div>
           {openSubmenu === "motion" && (() => {
@@ -1515,22 +1537,6 @@ export function CompanionOverlayStage({
                 <span className="companion-overlay-menu-check" aria-hidden="true">
                   {isTargetActorPinned ? "✓" : ""}
                 </span>
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                className="companion-overlay-menu-item"
-                data-companion-menu-action="gather-to-edge"
-                onClick={() => {
-                  closeContextMenu();
-                  if (callbacks?.onGatherToEdge) {
-                    callbacks.onGatherToEdge();
-                  } else {
-                    runtimeRef.current?.gatherToEdge();
-                  }
-                }}
-              >
-                {t("companion.menu.gatherToEdge")}
               </button>
               <button
                 type="button"

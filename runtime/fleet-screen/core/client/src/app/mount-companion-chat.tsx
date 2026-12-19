@@ -3259,9 +3259,9 @@ function CompanionCommodoreConversation({
     openConversationSurface("commodore", {
       commodoreId,
       readOnly: false,
-      focusComposer: !approvalsFocusNonce,
+      focusComposer: !approvalsFocusNonce && !objectiveDrawerOpen,
     });
-    if (approvalsFocusNonce) return undefined;
+    if (approvalsFocusNonce || objectiveDrawerOpen) return undefined;
     const raf = typeof window !== "undefined" && typeof window.requestAnimationFrame === "function"
       ? window.requestAnimationFrame(() => {
         focusComposerElement(commodoreId, containerRef.current);
@@ -3275,11 +3275,12 @@ function CompanionCommodoreConversation({
         window.cancelAnimationFrame(raf);
       }
     };
-  }, [chatOpen, commodoreId, selectionNonce, containerRef, approvalsFocusNonce]);
+  }, [chatOpen, commodoreId, selectionNonce, containerRef, approvalsFocusNonce, objectiveDrawerOpen]);
 
-  // When OS focuses the companion chat window, place focus in the composer unless user already focused a control inside.
+  // When OS focuses the companion chat window, place focus in the composer unless user already focused a control inside
+  // or the objective detail drawer is open above the conversation.
   useEffect(() => {
-    if (!chatOpen || typeof window === "undefined") return undefined;
+    if (!chatOpen || objectiveDrawerOpen || typeof window === "undefined") return undefined;
     const onWindowFocus = (): void => {
       const active = document.activeElement;
       if (!active || active === document.body || active === document.documentElement) {
@@ -3288,7 +3289,7 @@ function CompanionCommodoreConversation({
     };
     window.addEventListener("focus", onWindowFocus);
     return () => window.removeEventListener("focus", onWindowFocus);
-  }, [chatOpen, commodoreId, containerRef]);
+  }, [chatOpen, objectiveDrawerOpen, commodoreId, containerRef]);
 
   return (
     <div className={`companion-chat-body conversation-column has-avatar-header${objectiveDrawerOpen ? " is-drawer-open" : ""}`}>

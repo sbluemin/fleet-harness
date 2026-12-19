@@ -45,6 +45,7 @@ import { notifyDesktopShellSlotsChanged } from "../integration/desktop-shell.js"
 import { bindDesktopShellUpdateSlot } from "../integration/desktop-shell-update.js";
 import { FeatureRegistryProvider, loadFeatureRegistry, type FeatureRegistry } from "../integration/feature-registry.js";
 import { dismissPopupsForStopOverlay, installModalOpenMarker } from "../integration/modal-open-marker.js";
+import { markCompanionEntryGuideSeen } from "../runtime/companion-entry-guide.js";
 import { syncSelectedCommodoreInConsole, syncSelectedObjectiveInConsole } from "../integration/world-bridge.js";
 import { unloadAllTheWorlds } from "../../../../features/the-world/client/world-store.js";
 import { ScreenPopupLayerProvider } from "../integration/screen-popup-layer.js";
@@ -900,6 +901,7 @@ function mountScreenRuntime(root: HTMLElement, slots: ScreenSlots): ScreenTestMo
   }
   if (slots.shell.companion?.onEnter) {
     cleanups.push(slots.shell.companion.onEnter(() => {
+      markCompanionEntryGuideSeen();
       unloadAllTheWorlds();
     }));
   }

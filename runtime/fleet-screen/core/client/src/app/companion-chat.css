@@ -60,7 +60,8 @@
   user-select: none;
 }
 
-.companion-chat-body.is-drawer-open > .companion-chat-pill-row {
+.companion-chat-body.is-drawer-open > .companion-chat-pill-row,
+.companion-chat-body.is-drawer-open > .companion-chat-pill-row * {
   -webkit-app-region: no-drag;
   pointer-events: none;
 }
@@ -440,6 +441,12 @@
   padding: var(--space-2);
   max-height: min(360px, calc(100vh - 180px));
   overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.companion-rail-goals-list > *,
+.companion-objective-detail-scroll > * {
+  flex-shrink: 0;
 }
 
 .companion-rail-goals-toolbar {
@@ -552,19 +559,100 @@
   flex-direction: column;
   min-width: 0;
   min-height: 0;
+  overflow: hidden;
   background: var(--canvas-abyss);
   border-top: 1px solid var(--surface-rim);
   -webkit-app-region: no-drag;
 }
 
+/* Companion-only objective detail typography (body 13→14px), hit area (28/24→36px), icons (14→18px),
+   and isolated title-only window drag so macOS frameless hit-testing never swallows header/link clicks. */
+.companion-objective-drawer .command-board-sheet {
+  animation: none;
+  --t-md: var(--t-base);
+  --brief-line: calc(var(--t-base) * 1.62);
+  --brief-clip: calc(var(--brief-line) * 5.5);
+  --brief-fade: calc(var(--brief-line) * 2.33);
+}
+
 .companion-objective-drawer .command-board-sheet-topbar {
+  min-height: 52px;
+  padding: 8px 10px;
+  gap: var(--space-2);
+  -webkit-app-region: no-drag;
+  user-select: none;
+}
+
+.companion-objective-drawer .command-board-sheet-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 36px;
+  line-height: 36px;
+  padding: 0 2px;
+  font-size: var(--t-base);
   -webkit-app-region: drag;
   user-select: none;
 }
 
-.companion-objective-drawer .command-board-sheet-topbar :is(button, a, input, select, textarea, [role="button"], [tabindex]),
-.companion-objective-drawer .command-board-sheet-body,
-.companion-objective-drawer .command-board-sheet-body :is(button, a, input, select, textarea, [role="button"], [tabindex]) {
+.companion-objective-drawer .command-board-sheet-topbar .command-board-icon-btn {
+  width: 36px;
+  height: 36px;
+  min-width: 36px;
+  min-height: 36px;
+  border-radius: var(--radius-xs);
+  -webkit-app-region: no-drag;
+}
+
+.companion-objective-drawer .command-board-sheet-topbar .command-board-icon-btn svg {
+  width: 18px;
+  height: 18px;
+  pointer-events: none;
+  -webkit-app-region: no-drag;
+}
+
+.companion-objective-drawer .command-board-sheet-body {
+  min-height: 0;
+  -webkit-app-region: no-drag;
+}
+
+.companion-objective-drawer .command-board-sheet-columns {
+  min-height: 0;
+}
+
+.companion-objective-drawer .command-board-sheet-open-link {
+  min-height: 36px;
+  height: 36px;
+  padding: 0 12px;
+  gap: 6px;
+  font-size: var(--t-sm);
+  -webkit-app-region: no-drag;
+}
+
+.companion-objective-drawer .command-board-sheet-open-link svg {
+  width: 14px;
+  height: 14px;
+  pointer-events: none;
+  -webkit-app-region: no-drag;
+}
+
+.companion-objective-drawer .command-board-sheet-brief,
+.companion-objective-drawer .command-board-sheet-criterion-text,
+.companion-objective-drawer .command-board-sheet-mission-title,
+.companion-objective-drawer .command-board-sheet-hold-reason,
+.companion-objective-drawer .command-board-sheet-empty,
+.companion-objective-drawer .command-board-sheet-input {
+  font-size: var(--t-base);
+}
+
+.companion-objective-drawer .command-board-sheet-context-meta,
+.companion-objective-drawer .command-board-sheet-mainref,
+.companion-objective-drawer .command-board-sheet-sub,
+.companion-objective-drawer .command-board-sheet-criterion-ev {
+  font-size: var(--t-sm);
+}
+
+.companion-objective-drawer :is(button, a, input, select, textarea, [role="button"], [tabindex]),
+.companion-objective-drawer :is(button, a, input, select, textarea, [role="button"], [tabindex]) * {
   -webkit-app-region: no-drag;
 }
 
@@ -574,6 +662,7 @@
   flex-direction: column;
   min-width: 0;
   min-height: 0;
+  overflow: hidden;
 }
 
 .companion-objective-subhead {
@@ -582,9 +671,10 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
-  padding: var(--space-2) var(--space-3);
+  min-height: 52px;
+  padding: 8px 10px;
   border-bottom: 1px solid var(--surface-rim);
-  -webkit-app-region: drag;
+  -webkit-app-region: no-drag;
   user-select: none;
 }
 
@@ -593,16 +683,42 @@
 }
 
 .companion-objective-subhead-actions {
+  flex: none;
   display: flex;
   align-items: center;
   gap: var(--space-1);
+  -webkit-app-region: no-drag;
 }
 
 .companion-objective-drawer-heading {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 36px;
+  line-height: 36px;
   margin: 0;
-  font-size: var(--t-sm);
+  padding: 0 2px;
+  font-size: var(--t-base);
   font-weight: var(--weight-medium);
   color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  -webkit-app-region: drag;
+  user-select: none;
+}
+
+.companion-objective-subhead .companion-chat-head-btn.is-close {
+  width: 36px;
+  height: 36px;
+  min-width: 36px;
+  min-height: 36px;
+  font-size: var(--t-lg);
+}
+
+.companion-objective-subhead .companion-objective-nav-btn {
+  height: 36px;
+  padding: 0 var(--space-3);
+  font-size: var(--t-sm);
 }
 
 .companion-objective-nav-btn {
@@ -635,6 +751,7 @@
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: var(--space-3);
   display: flex;
   flex-direction: column;
@@ -651,12 +768,14 @@
 }
 
 .companion-objective-items {
+  flex-shrink: 0;
   display: flex;
   flex-direction: column;
   gap: var(--space-1);
 }
 
 .companion-objective-item {
+  flex-shrink: 0;
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -714,6 +833,7 @@
 }
 
 .companion-objective-done-group {
+  flex-shrink: 0;
   display: flex;
   flex-direction: column;
 }

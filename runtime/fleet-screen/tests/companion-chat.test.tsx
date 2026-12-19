@@ -31,6 +31,7 @@ import {
   createFakeSlotValue,
   type FakeServerConnection,
 } from "../core/client/src/runtime/fake-slots.js";
+import { COMPANION_ENTRY_GUIDE_SEEN_KEY } from "../core/client/src/runtime/companion-entry-guide.js";
 import {
   bindScreenSlotsForTest,
   bindScreenStorageForTest,
@@ -3331,6 +3332,126 @@ describe("Decision 3e9d4e58: Desktop Companion as child of The World", () => {
     });
     expect(host.querySelector(".the-world-portal-btn")).not.toBeNull();
     expect(host.querySelector("[data-companion-entry-chip]")).toBeNull();
+  });
+
+  it("shows the one-time Desktop Companion entry/return guide on first activation, persists seen across re-enable and remount, and never exposes it on web", async () => {
+    const companion = createFakeCompanionControls(false);
+    const bundle = createFakeScreenSlots({ withStorage: true });
+    const screenStorage = createScreenStorage({ backend: bundle.slots.shell.storage });
+    cleanups.push(() => {
+      document.documentElement.removeAttribute("data-modal-open");
+      screenStorage.dispose();
+    });
+    cleanups.push(bindScreenStorageForTest(screenStorage));
+    cleanups.push(bindScreenSlotsForTest(withCompanionSlot(bundle.slots, companion.controls)));
+
+    const registry = await loadFeatureRegistry();
+    const portalEntry = registry.sidebarTopEntries.find((entry) => entry.id === "the-world:portal");
+    expect(portalEntry).toBeDefined();
+
+    const settingsState = makeGlobalSettingsState({ experiments: { theWorld: true } });
+    hydrateGlobalSettings(settingsState);
+
+    // 1. Simulate enabling Companion while Settings modal is open (data-modal-open set).
+    document.documentElement.setAttribute("data-modal-open", "");
+    reactRoot = createRoot(host);
+    act(() => {
+      reactRoot?.render(
+        <>
+          {portalEntry?.render({ compact: false })}
+          <ExperimentsSection state={settingsState} saving={false} />
+        </>,
+      );
+    });
+    expect(document.querySelector("[data-companion-entry-guide]")).toBeNull();
+    expect(host.querySelector("[data-companion-settings-entry-hint]")).toBeNull();
+
+    // Activate Companion for the first time inside Settings -> inline hint appears, sidebar popover waits for modal close.
+    act(() => {
+      companion.enabledSlot.set(true);
+    });
+    const settingsHint = host.querySelector("[data-companion-settings-entry-hint]");
+    expect(settingsHint).not.toBeNull();
+    expect(document.querySelector("[data-companion-entry-guide]")).toBeNull();
+    expect(host.querySelector(".the-world-portal-line")?.classList.contains("is-companion-guide-open")).toBe(false);
+
+    // Close Settings modal -> sidebar entry/return guide appears immediately and reveals the Companion chip.
+    await act(async () => {
+      document.documentElement.removeAttribute("data-modal-open");
+      await Promise.resolve();
+    });
+    const guide = document.querySelector<HTMLElement>("[data-companion-entry-guide]");
+    expect(guide).not.toBeNull();
+    expect(host.querySelector(".the-world-portal-line")?.classList.contains("is-companion-guide-open")).toBe(true);
+    expect(guide?.textContent).toContain("Fleet Console");
+
+    // 2. Dismissing persists COMPANION_ENTRY_GUIDE_SEEN_KEY immediately to shell.storage.
+    act(() => {
+      guide?.querySelector<HTMLButtonElement>("[data-companion-guide-dismiss]")?.click();
+    });
+    expect(document.querySelector("[data-companion-entry-guide]")).toBeNull();
+    expect(host.querySelector("[data-companion-settings-entry-hint]")).toBeNull();
+    expect(bundle.slots.shell.storage?.get(COMPANION_ENTRY_GUIDE_SEEN_KEY)).toBe("1");
+
+    // Re-enabling Companion does NOT show the guide again.
+    act(() => {
+      companion.enabledSlot.set(false);
+    });
+    act(() => {
+      companion.enabledSlot.set(true);
+    });
+    expect(document.querySelector("[data-companion-entry-guide]")).toBeNull();
+    expect(host.querySelector("[data-companion-settings-entry-hint]")).toBeNull();
+
+    // Remounting with the same persisted shell.storage (simulated Desktop restart) does NOT repeat the guide.
+    act(() => {
+      reactRoot?.unmount();
+    });
+    const restartedStorage = createScreenStorage({ backend: bundle.slots.shell.storage });
+    cleanups.push(() => restartedStorage.dispose());
+    cleanups.push(bindScreenStorageForTest(restartedStorage));
+    reactRoot = createRoot(host);
+    act(() => {
+      reactRoot?.render(<>{portalEntry?.render({ compact: false })}</>);
+    });
+    expect(document.querySelector("[data-companion-entry-guide]")).toBeNull();
+
+    // 3. Clicking "Enter now" on a fresh first-time state enters Companion and persists seen.
+    bundle.slots.shell.storage?.set(COMPANION_ENTRY_GUIDE_SEEN_KEY, null);
+    const freshStorage = createScreenStorage({ backend: bundle.slots.shell.storage });
+    cleanups.push(() => freshStorage.dispose());
+    cleanups.push(bindScreenStorageForTest(freshStorage));
+    act(() => {
+      reactRoot?.render(<>{portalEntry?.render({ compact: false })}</>);
+    });
+    const freshGuide = document.querySelector<HTMLElement>("[data-companion-entry-guide]");
+    expect(freshGuide).not.toBeNull();
+    act(() => {
+      freshGuide?.querySelector<HTMLButtonElement>("[data-companion-guide-enter]")?.click();
+    });
+    expect(companion.enterSpy).toHaveBeenCalledTimes(1);
+    expect(bundle.slots.shell.storage?.get(COMPANION_ENTRY_GUIDE_SEEN_KEY)).toBe("1");
+    expect(document.querySelector("[data-companion-entry-guide]")).toBeNull();
+
+    // 4. Web / non-companion shell (companion: null) never shows the guide and never writes to storage.
+    bundle.slots.shell.storage?.set(COMPANION_ENTRY_GUIDE_SEEN_KEY, null);
+    const webStorage = createScreenStorage({ backend: bundle.slots.shell.storage });
+    cleanups.push(() => webStorage.dispose());
+    cleanups.push(bindScreenStorageForTest(webStorage));
+    cleanups.push(bindScreenSlotsForTest(withCompanionSlot(bundle.slots, null)));
+    act(() => {
+      reactRoot?.render(
+        <>
+          {portalEntry?.render({ compact: false })}
+          <ExperimentsSection state={settingsState} saving={false} />
+        </>,
+      );
+    });
+    expect(host.querySelector(".the-world-portal-btn")).not.toBeNull();
+    expect(host.querySelector("[data-companion-entry-chip]")).toBeNull();
+    expect(document.querySelector("[data-companion-entry-guide]")).toBeNull();
+    expect(host.querySelector("[data-companion-settings-entry-hint]")).toBeNull();
+    expect(bundle.slots.shell.storage?.get(COMPANION_ENTRY_GUIDE_SEEN_KEY)).toBeNull();
   });
 
   it("preserves persisted companion setting while initial global settings are unloaded or failed, and terminates an active session in a hidden main renderer when home The World turns OFF", async () => {

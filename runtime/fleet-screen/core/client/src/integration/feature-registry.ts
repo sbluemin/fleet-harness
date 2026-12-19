@@ -34,6 +34,11 @@ import { getConversationSurface } from "../../../../features/workspace/client/co
 import { closeStageView } from "../../../../features/workspace/client/conversation/stage-view-store.js";
 import { getState, subscribe } from "./store.js";
 import { getViewedCommodoreId } from "./viewed-theater.js";
+import {
+  isCompanionEntryGuidePending,
+  markCompanionEntryGuideSeen,
+  subscribeCompanionEntryGuide,
+} from "../runtime/companion-entry-guide.js";
 import { getScreenSlots, subscribeScreenRuntimeHost } from "../runtime/screen-runtime.js";
 const builtInPlugins = [quotaClient];
 import { expandedPaneSurface } from "../chrome/pane/expanded-pane-surface.js";
@@ -148,9 +153,13 @@ function createFeatureRegistry(plugins: readonly ClientFeatureDescriptor[]): Fea
       },
       enter: () => {
         if (getGlobalSettingsStoreState().state?.experiments.theWorld !== true) return;
+        markCompanionEntryGuideSeen();
         unloadAllTheWorlds();
         getScreenSlots()?.shell.companion?.enter();
       },
+      isEntryGuidePending: isCompanionEntryGuidePending,
+      subscribeEntryGuidePending: subscribeCompanionEntryGuide,
+      dismissEntryGuide: markCompanionEntryGuideSeen,
     },
     loadBridge: async () => {
       const bridge = await import("./world-bridge.js");

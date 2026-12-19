@@ -14,6 +14,7 @@ import { Select } from "./select.js";
 import { useConsoleLocale, useT } from "../../../core/client/src/i18n/index.js";
 import { SettingsHelp } from "../../../core/client/src/chrome/components/settings-help.js";
 import type { GlobalSettingsState } from "../../../core/client/src/integration/types.js";
+import { useCompanionEntryGuidePending } from "../../../core/client/src/runtime/companion-entry-guide.js";
 import { usesAppleCommandKey } from "../../../core/client/src/runtime/keyboard-convention.js";
 import { useOptionalActiveServerStore, useOptionalScreenSlots } from "../../../core/client/src/runtime/screen-context.js";
 import type { DesktopCompanionControls } from "../../../slots/index.js";
@@ -96,6 +97,7 @@ function DesktopCompanionRow({
   );
   const locked = !theWorldEnabled;
   const checked = theWorldEnabled && enabled;
+  const entryGuidePending = useCompanionEntryGuidePending();
   const desktopCompanionTarget = useExperimentRowFlash(useDesktopCompanionRowHighlight, takeDesktopCompanionRowHighlight);
   const rowRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -126,6 +128,10 @@ function DesktopCompanionRow({
           {locked ? (
             <p className="global-settings-help" role="status">
               {t("settings.desktopCompanion.requiresTheWorld")}
+            </p>
+          ) : checked && entryGuidePending ? (
+            <p className="global-settings-help" data-companion-settings-entry-hint="" role="status">
+              {t("settings.desktopCompanion.entryGuideHint")}
             </p>
           ) : null}
         </div>

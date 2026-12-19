@@ -2092,6 +2092,7 @@ export function createCompanionRoamSimulation(
       ) {
         return false;
       }
+      const prevRoamRange = behaviorPreferences.roamRange;
       const bottomMarginChanged = behaviorPreferences.bottomSafeMarginEnabled !== next.bottomSafeMarginEnabled;
       behaviorPreferences = next;
 
@@ -2155,8 +2156,27 @@ export function createCompanionRoamSimulation(
           actor.hoverResumeTimerSec = 0;
         }
       } else {
+        const switchedToEdgeBand = prevRoamRange !== "edge-band" && next.roamRange === "edge-band";
+        const spanX = Math.max(1, bounds.maxX - bounds.minX);
+        const spanY = Math.max(1, bounds.maxY - bounds.minY);
+        const isInsideCenterZone = (x: number, y: number): boolean => {
+          const relX = (x - bounds.minX) / spanX;
+          const relY = (y - bounds.minY) / spanY;
+          return relX > 0.16 && relX < 0.84 && relY > 0.12 && relY < 0.72;
+        };
         for (const actor of actors.values()) {
           actor.restTimerSec = Math.min(actor.restTimerSec, sampleRestDelayMs() / 1000);
+          if (
+            switchedToEdgeBand
+            && !actor.dragging
+            && !actor.pinned
+            && !actor.snapGliding
+            && !actor.stepAsideActive
+            && (isInsideCenterZone(actor.x, actor.y) || (actor.moving && isInsideCenterZone(actor.targetX, actor.targetY)))
+          ) {
+            const target = pickRoamWaypoint(actor, collectPlannedTargets(actor.actorKey));
+            startActorMove(actor, target);
+          }
         }
       }
       return true;

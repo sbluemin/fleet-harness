@@ -133,7 +133,8 @@ import {
   subscribeObjective,
   subscribeObjectiveOrFinished,
 } from "../../../../features/objectives/client/objectives-state.js";
-import { openObjectiveConversation } from "../../../../features/objectives/client/fresh-conversation.js";
+import { openFreshConversation } from "../../../../features/objectives/client/fresh-conversation.js";
+import { openCommanderConversation } from "../../../../features/workspace/client/commander-tab/commander-navigation.js";
 import { openObjectiveDetail } from "../../../../features/objectives/client/unified-detail-nav.js";
 import { EvidenceTextContent, safeExternalResultUrl } from "../../../../features/objectives/client/result-content.js";
 import type {
@@ -1986,10 +1987,26 @@ export function syncSelectedTaskforceInConsole(taskforceId: string): void {
 
 export function syncSelectedObjectiveInConsole(commodoreId: string | null, objectiveId: string): void {
   if (!objectiveId) return;
-  if (commodoreId) setZoneCommodore(commodoreId);
   const existing = findAnyObjective(objectiveId) ?? findFinishedObjective(objectiveId);
+  const state = getConsoleState();
+  const matchedRecord = state.objectiveRecords.find(
+    (item) => item.id === objectiveId && (!commodoreId || item.commodoreId === commodoreId),
+  );
+  const resolvedCommodoreId =
+    commodoreId
+    || existing?.commodoreId
+    || matchedRecord?.commodoreId
+    || "";
+  if (resolvedCommodoreId) setZoneCommodore(resolvedCommodoreId);
+  suspendTheWorld();
+  if (matchedRecord) {
+    openCommanderConversation(resolvedCommodoreId, objectiveId);
+    return;
+  }
+  closeCommandBoard();
+  closeStageView();
   const theaterId = existing?.theaterId ?? "";
-  openObjectiveConversation(objectiveId, theaterId);
+  openFreshConversation(objectiveId, theaterId || undefined, resolvedCommodoreId || undefined);
 }
 
 const EMPTY_OBJECTIVE_READ_WATERMARKS: ReadonlyMap<string, number> = new Map();

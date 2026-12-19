@@ -123,6 +123,8 @@ import {
 import { getActiveServer } from "../core/client/src/runtime/server-bucket.js";
 import { __resetStageViewStoreForTests, getActiveStageViewId } from "../features/workspace/client/conversation/stage-view-store.js";
 import { getRequestedModelsSection, MODELS_STAGE_ID } from "../features/models/client/models-page-nav.js";
+import { closeCommandBoard, isCommandBoardOpen, openCommandBoard } from "../features/workspace/client/command-board/command-board-store.js";
+import { closeConversationSurface, getConversationSurface, openConversationSurface } from "../features/workspace/client/conversation/conversation-surface-store.js";
 import { getState, setState } from "../core/client/src/integration/store.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -262,7 +264,40 @@ describe("mountScreen thin vertical slice", () => {
     expect(getActiveStageViewId()).toBe(MODELS_STAGE_ID);
     expect(getRequestedModelsSection()).toEqual({ section: "providers", revision: before + 1 });
 
+    // Focusing an objective from Companion closes Models/Command Board/Commodore chat and lands on that objective.
+    const targetCommodoreId = "0f1d2c3b-4a59-4687-9a1b-2c3d4e5f6a7b";
+    const targetObjectiveId = "obj-target-1";
+    act(() => {
+      setState({
+        objectiveRecords: [{
+          id: targetObjectiveId,
+          commodoreId: targetCommodoreId,
+          theaterId: "th-1",
+          title: "Target objective",
+          type: "agent",
+          pluginId: null,
+          parentObjectiveId: null,
+          session: null,
+          ts: { createdAt: 1, updatedAt: 1 },
+        } as never],
+      });
+      openConversationSurface("commodore", { commodoreId: targetCommodoreId });
+    });
+    expect(getConversationSurface()?.surfaceId).toBe("commodore");
+    act(() => { focus!(targetCommodoreId, targetObjectiveId, null, null); });
+    expect(getActiveStageViewId()).toBeNull();
+    expect(getConversationSurface()).toBeNull();
+    expect(getState().activeObjectiveId).toBe(targetObjectiveId);
+
+    act(() => { openCommandBoard(); });
+    expect(isCommandBoardOpen()).toBe(true);
+    act(() => { focus!(targetCommodoreId, targetObjectiveId, null, null); });
+    expect(isCommandBoardOpen()).toBe(false);
+    expect(getState().activeObjectiveId).toBe(targetObjectiveId);
+
     unmountActive();
+    closeCommandBoard();
+    closeConversationSurface();
     __resetStageViewStoreForTests();
   });
 
