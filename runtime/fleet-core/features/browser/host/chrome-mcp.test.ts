@@ -296,20 +296,31 @@ describe("Fleet Chrome preview lifecycle", () => {
       const id = await start();
       const bytes = Buffer.from([255, 216, 255, 217]);
       const capture = relay.previewFrame(id);
-      expect(requests[0]!.command).toEqual({ ...caller, action: "preview", input: { frame: true } });
-      await vi.advanceTimersByTimeAsync(400);
-      expect(await relay.previewFrame(id)).toBeUndefined();
+      expect(requests[0]!.command).toEqual({
+        ...caller, action: "preview", input: { frame: true, mode: "compact", maxWidth: 480, maxHeight: 480 },
+      });
+      const expanded = { mode: "expanded", maxWidth: "1920", maxHeight: "1080" };
+      expect(await relay.previewFrame(id, expanded)).toBeUndefined();
       expect(requests).toHaveLength(1);
       await reply(requests.shift()!, { ...tab, data: bytes.toString("base64") });
       expect(await capture).toEqual(bytes);
-      const oversized = relay.previewFrame(id);
+      await vi.advanceTimersByTimeAsync(400);
+      expect(await relay.previewFrame(id)).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(75);
+      const compact = relay.previewFrame(id, { mode: "unknown", maxWidth: "9999", maxHeight: "320" });
+      expect(requests[0]!.command.input).toEqual({ frame: true, mode: "compact", maxWidth: 640, maxHeight: 320 });
+      await reply(requests.shift()!, tab);
+      expect(await compact).toBeUndefined();
+      // Opening the lightbox skips the compact cooldown, but never a pending capture.
+      const oversized = relay.previewFrame(id, expanded);
+      expect(requests[0]!.command.input).toEqual({ frame: true, mode: "expanded", maxWidth: 1920, maxHeight: 1080 });
       const large = Buffer.concat([bytes.subarray(0, 3), Buffer.alloc(700 * 1024), bytes.subarray(2)]);
       await reply(requests.shift()!, { ...tab, data: large.toString("base64") });
       expect(await oversized).toBeUndefined();
-      expect(await relay.previewFrame(id)).toBeUndefined();
+      expect(await relay.previewFrame(id, expanded)).toBeUndefined();
       expect(requests).toHaveLength(0);
-      await vi.advanceTimersByTimeAsync(200);
-      const switched = relay.previewFrame(id);
+      await vi.advanceTimersByTimeAsync(190);
+      const switched = relay.previewFrame(id, expanded);
       await reply(requests.shift()!, { tabId: "other", data: bytes.toString("base64") });
       expect(await switched).toBeNull();
       const other = relay.previews()[0]!.tabId;

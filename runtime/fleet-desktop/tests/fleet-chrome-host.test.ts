@@ -304,9 +304,23 @@ describe("createFleetChromeHost", () => {
 
     expect(await restarted.run({ action: "preview", input: { frame: true }, owner: "o", participant: "p" }))
       .toEqual({ value: null });
+    oldPeer.socket.destroy();
+    await waitForCondition(() => !restarted.status().connected);
+    const previewPeer = await connectRawIpc(cfg.ipcPath);
+    previewPeer.send({ type: "relay_auth", token: cfg.token, origin: VALID_ORIGIN });
+    previewPeer.send({ type: "hello", version: "0.1.2", profileId: "p-dev" });
+    await waitForCondition(() => restarted.status().connected);
+    const input = { frame: true, mode: "compact", maxWidth: 480, maxHeight: 320 };
+    const preview = restarted.run({ action: "preview", input, owner: "o", participant: "p" });
+    const request = await previewPeer.nextMessage();
+    expect(request.cmd).toMatchObject({ action: "preview", input });
+    // 0.1.2 ignores the extra options and returns a normal frame.
+    const value = { tabId: "controlled", data: "/9j/2Q==" };
+    previewPeer.send({ type: "response", id: request.id, value });
+    expect(await preview).toEqual({ value });
     const setupRes = await restarted.run({ action: "setup", input: {}, owner: "sys", participant: "sys" });
     expect(setupRes.error).toBeUndefined();
-    const reloadMsg = await oldPeer.nextMessage();
+    const reloadMsg = await previewPeer.nextMessage();
     expect(reloadMsg).toEqual({ type: "reload" });
 
     const manifestPath = path.join(
@@ -321,7 +335,7 @@ describe("createFleetChromeHost", () => {
     const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8")) as { name: string; allowed_origins: string[] };
     expect(manifest.name).toBe(FLEET_CHROME_HOST_NAME_DEV);
     expect(manifest.allowed_origins).toEqual([VALID_ORIGIN]);
-    oldPeer.socket.destroy();
+    previewPeer.socket.destroy();
 
     const winData = makeTempDir("fc-win-prod-");
     const winRegister = vi.fn();

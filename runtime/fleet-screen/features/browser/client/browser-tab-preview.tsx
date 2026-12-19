@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { CHROME_PREVIEW_PATH, type BrowserChatPreview } from "@fleet-console/protocol/features/browser/shared/chat-preview";
+import type { BrowserChatPreview } from "@fleet-console/protocol/features/browser/shared/chat-preview";
 import { commodoreBrowserSpaceId } from "@fleet-console/protocol/desktop/browser-chrome";
 
+import { ChromePreviewCanvas } from "./chrome-preview-canvas.js";
 import { useConsoleLocale } from "../../../core/client/src/i18n/index.js";
 import { useOptionalActiveServerStore, useOptionalScreenSlots, useOptionalSlotValue } from "../../../core/client/src/runtime/screen-context.js";
 import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
@@ -326,65 +327,6 @@ export interface BrowserTabPreviewCardProps {
   readonly className?: string;
 }
 
-function ChromePreviewCanvas({ server, tabId, onEnd, waiting }: {
-  readonly server: ServerStore;
-  readonly tabId: string;
-  readonly onEnd: (tabId: string) => void;
-  readonly waiting: string;
-}) {
-  const canvas = useRef<HTMLCanvasElement>(null);
-  const [hasFrame, setHasFrame] = useState(false);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    const { signal } = controller;
-    let timer: number | undefined;
-    const path = `${CHROME_PREVIEW_PATH}?tabId=${encodeURIComponent(tabId)}`;
-    const poll = async () => {
-      const started = performance.now();
-      try {
-        const response = await server.request(path, { cache: "no-store", signal });
-        if (signal.aborted) return;
-        if (response.status === 200 && response.headers.get("content-type") === "image/jpeg") {
-          const blob = await response.blob();
-          if (signal.aborted) return;
-          const frame = await createImageBitmap(blob);
-          try {
-            const target = canvas.current;
-            if (signal.aborted || !target) return;
-            if (target.width !== frame.width) target.width = frame.width;
-            if (target.height !== frame.height) target.height = frame.height;
-            target.getContext("2d")!.drawImage(frame, 0, 0);
-            setHasFrame(true);
-          } finally {
-            frame.close();
-          }
-        } else if (response.status !== 204) {
-          onEnd(tabId);
-          return;
-        }
-      } catch {
-        if (!signal.aborted) onEnd(tabId);
-        return;
-      }
-      // 디코딩까지 마친 뒤에만 다음 요청을 예약한다. 밀린 프레임은 따라잡지 않는다.
-      timer = window.setTimeout(poll, Math.max(0, Math.ceil(200 - (performance.now() - started))));
-    };
-    void poll();
-    return () => {
-      controller.abort();
-      window.clearTimeout(timer);
-    };
-  }, [server, tabId, onEnd]);
-
-  return (
-    <>
-      <canvas ref={canvas} className="browser-tab-preview-canvas" />
-      {!hasFrame ? <span className="browser-tab-preview-placeholder" role="status">{waiting}</span> : null}
-    </>
-  );
-}
-
 function previewCardId(preview: BrowserChatPreview): string {
   return preview.source === "chrome" ? `chrome:${preview.tabId}` : `browser:${preview.participantId}`;
 }
@@ -533,9 +475,11 @@ function BrowserTabPreviewItem({
     ));
   }, [frameKey]);
 
+  const [maximized, setMaximized] = useState(false);
   const handleMaximizeChange = useCallback((nextMaximized: boolean) => {
+    if (isChrome) setMaximized(nextMaximized);
     if (nextMaximized) dismissOpenHeaderPopovers(cardElement);
-  }, [cardElement]);
+  }, [cardElement, isChrome]);
 
   // 대상·탭·서버가 바뀐 첫 렌더에서도 이전 화면이 새 제목 아래 잠시 비치지 않게 키를 맞춘다.
   const activeSession = streamSessionState && streamSessionState.key === frameKey ? streamSessionState.session : null;
@@ -668,6 +612,7 @@ function BrowserTabPreviewItem({
       {chromeServer && visible ? (
         <ChromePreviewCanvas
           server={chromeServer}
+          maximized={maximized}
           tabId={previewTabId}
           onEnd={onChromeEnd}
           waiting={t("terminal.browser.preview.waiting")}
