@@ -55,7 +55,11 @@ class OpenUiParserTest {
           else -> error("Unexpected content in $id: $node")
         }
       }
-      assertEquals(id, expected.toList(), actual)
+      val rows = List(expected.length()) { index ->
+        val row = expected.getJSONArray(index)
+        List(row.length()) { row.getString(it) }
+      }
+      assertEquals(id, rows, actual)
     }
   }
 

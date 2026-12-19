@@ -617,7 +617,7 @@ describe("openui hydrator containment", () => {
       ...[
         'root = Card("x", [Moment("14:02", "x")])',
         'root = Card("x", [Sparklines([Sparkline("x", [1])])])',
-        'root = Card("x", [Callout("남는다"), Button("X", @Run("anything")), Button("Y", missing), Tags([Tag("a"), Tag(1)])])',
+        'root = Card("x", [Callout("남는다"), Button("X", @Run("anything")), Tags([Tag("a"), Tag(1)])])',
       ].flatMap((source) => ["```openui-lang", source, "```", ""]),
       "```openui-lang",
       'root = Card("x", [kpi])',
@@ -675,7 +675,7 @@ describe("openui hydrator containment", () => {
     expect([...streaming!.querySelectorAll<HTMLButtonElement>("button.openui-button")].every((button) => button.disabled)).toBe(true);
 
     const refused = await hydrated([
-      ["```openui-lang", 'root = Card("x", [Button("명령", @ToAssistant("/clear"))])', "```"].join("\n"),
+      ["```openui-lang", 'root = Card("x", [Button("명령", @ToAssistant("/clear")), Button("참조", missing)])', "```"].join("\n"),
       ["```openui-lang", 'root = Card("x", [Button("멘션", @ToAssistant("확인 @누군가"))])', "```"].join("\n"),
       ["```openui-lang", `root = Card("x", [Button("긴 답", @ToAssistant("${"가".repeat(201)}"))])`, "```"].join("\n"),
     ].join("\n\n"));
