@@ -200,7 +200,12 @@ export function ApprovalBrowserHandoffCard({ handoff, now, onOpenTab, actions, o
   const [pending, setPending] = useState(false);
   const left = approvalSecondsLeft(handoff.expiresAt, now);
   const low = left !== undefined && left <= LOW_SECONDS;
-  const fromParts = [handoff.actor || handoff.spaceLabel, handoff.tabTitle].filter(Boolean);
+  const tabLabel = handoff.tabTitle
+    ? (handoff.tabDisambiguator !== undefined
+        ? `${handoff.tabTitle} · ${t("approval.browserTabDisambiguator", { n: String(handoff.tabDisambiguator) })}`
+        : handoff.tabTitle)
+    : undefined;
+  const fromParts = [handoff.actor || handoff.spaceLabel, tabLabel].filter(Boolean);
   return (
     <ApprovalCardFrame
       titleId={`approval-browser-${handoff.spaceId}`}
@@ -244,16 +249,29 @@ export function ApprovalBrowserHandoffCard({ handoff, now, onOpenTab, actions, o
           ) : null}
           <button
             type="button"
-            className="approval-btn is-primary"
+            className="approval-btn"
             disabled={pending}
             onClick={() => {
               setPending(true);
-              void returnBrowserHandoff(handoff.spaceId)
+              void returnBrowserHandoff(handoff.spaceId, "incomplete")
                 .then((ok) => { if (ok) onReturned?.(); })
                 .finally(() => setPending(false));
             }}
           >
-            {t("approval.browserReturn")}
+            {t("approval.browserReturnIncomplete")}
+          </button>
+          <button
+            type="button"
+            className="approval-btn is-primary"
+            disabled={pending}
+            onClick={() => {
+              setPending(true);
+              void returnBrowserHandoff(handoff.spaceId, "completed")
+                .then((ok) => { if (ok) onReturned?.(); })
+                .finally(() => setPending(false));
+            }}
+          >
+            {t("approval.browserReturnCompleted")}
           </button>
         </span>
       </div>
