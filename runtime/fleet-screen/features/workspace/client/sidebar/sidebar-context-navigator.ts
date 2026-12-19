@@ -21,6 +21,7 @@ export interface SidebarContextNavigatorDeps {
   readonly syncCommodoreInWorld: (commodoreId: string) => void;
   readonly openObjectiveInConsole: (commodoreId: string, objectiveId: string) => void;
   readonly openTaskforceInConsole: (taskforceId: string) => void;
+  readonly syncTaskforceInWorld?: (taskforceId: string) => void;
   readonly closeStageView: () => void;
 }
 
@@ -76,6 +77,7 @@ export function createSidebarContextNavigator(deps: SidebarContextNavigatorDeps)
       },
       openTaskforce: (taskforceId) => {
         deps.closeStageView();
+        (deps.syncTaskforceInWorld ?? deps.openTaskforceInConsole)(taskforceId);
         deps.theWorld.openTaskforce(taskforceId);
       },
       openConsoleSurface: (openSurface) => {

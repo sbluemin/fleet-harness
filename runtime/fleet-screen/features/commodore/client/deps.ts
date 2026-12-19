@@ -29,6 +29,12 @@ export interface CommodoreClientDeps {
    * 없으면 목표 섹션이 서지 않고 작업 탭은 루틴만 둔다.
    */
   readonly tasksList?: CommodoreTasksList;
+  /** 콘솔 태스크포스 헤더에서 더 월드 원탁으로 이어가기 위한 선택 포트. */
+  readonly worldRoundtable?: {
+    readonly isEnabled: () => boolean;
+    readonly subscribeEnabled: (listener: () => void) => () => void;
+    readonly openTaskforce: (taskforceId: string) => void;
+  };
 }
 /** 작업 탭 「목표」 섹션의 목록이 고른 줄 — 지휘관은 id, 시작 전 등은 목록의 열기 동작을 쓴다. */
 export interface CommodoreTasksListSelection {

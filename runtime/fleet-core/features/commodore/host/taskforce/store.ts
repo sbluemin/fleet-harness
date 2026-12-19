@@ -341,7 +341,8 @@ export function createTaskforceStore(options: TaskforceStoreOptions): TaskforceS
       id: state.id, name: state.name, topic: state.topic, members: [...state.members],
       lastSeq: state.lastSeq, createdAt: state.createdAt,
       counts: { ...(state.counts ?? { person: 0, commodore: 0 }) },
-      judging: [...(state.judging?.judging ?? [])],
+      judging: state.chain.paused ? [] : [...(state.judging?.judging ?? [])],
+      chainPaused: state.chain.paused,
       ...(preview ? { preview: { seq: preview.seq, at: preview.at, text: preview.text, speaker: preview.speaker } } : {}),
     };
   };

@@ -15,7 +15,7 @@ import { hydrateGlobalSettings } from "../../../settings/client/global-settings-
 import type { ConversationSurfaceContext } from "../../../workspace/shared/conversation-surfaces.js";
 import type { CommodoreClientDeps } from "../deps.js";
 import { installTaskforces } from "./state.js";
-import { TaskforceBody, taskforceConversationSurface } from "./taskforce.js";
+import { connectTaskforceRoundtable, TaskforceBody, taskforceConversationSurface } from "./taskforce.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -221,5 +221,42 @@ describe("taskforce chat width", () => {
     expect(conv!.hasAttribute("data-chat-width")).toBe(false);
     expect(conv!.querySelector(".fc-composer-capsule")).not.toBeNull();
     expect(conv!.querySelector(".commodore-chat-width")).toBeNull();
+  });
+
+  it("shows and triggers the Roundtable continuation action only when The World roundtable port is enabled", async () => {
+    setupHarness("full");
+    let enabled = false;
+    const listeners = new Set<() => void>();
+    const openTaskforce = vi.fn();
+    cleanups.push(connectTaskforceRoundtable({
+      isEnabled: () => enabled,
+      subscribeEnabled: (listener) => {
+        listeners.add(listener);
+        return () => { listeners.delete(listener); };
+      },
+      openTaskforce,
+    }));
+
+    const ctx: ConversationSurfaceContext = {
+      params: { taskforceId: "tf-1" },
+      language: "ko",
+      theme: "dark",
+      close: () => {},
+    };
+
+    await act(async () => {
+      root!.render(createElement("div", { className: "test-actions" }, taskforceConversationSurface.actions?.(ctx)));
+    });
+    expect(mountNode!.querySelector('[data-testid="taskforce-roundtable-continue"]')).toBeNull();
+
+    await act(async () => {
+      enabled = true;
+      for (const listener of listeners) listener();
+    });
+    const btn = mountNode!.querySelector<HTMLButtonElement>('[data-testid="taskforce-roundtable-continue"]');
+    expect(btn).not.toBeNull();
+    expect(btn!.textContent).toContain("원탁에서 계속");
+    act(() => { btn!.click(); });
+    expect(openTaskforce).toHaveBeenCalledWith("tf-1");
   });
 });

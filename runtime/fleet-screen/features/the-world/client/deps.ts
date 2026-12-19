@@ -86,6 +86,7 @@ export interface TheWorldCoreDeps {
   readonly subscribeObjectiveRecords: (listener: () => void) => () => void;
   readonly getViewedCommodoreId: () => string | null;
   readonly getActiveObjectiveId: () => string | null;
+  readonly getActiveTaskforceId?: (() => string | null) | undefined;
   readonly isReducedMotion: () => boolean;
   readonly isLowerUnfocusedFrameRate: () => boolean;
   readonly getAvatarFuzz: () => number;
@@ -182,6 +183,7 @@ export interface TheWorldBridgeDeps {
     readonly onCreated?: ((taskforceId: string) => void) | undefined;
   }) => void) | undefined;
   readonly syncSelectedCommodoreInConsole?: ((commodoreId: string) => void) | undefined;
+  readonly syncSelectedTaskforceInConsole?: ((taskforceId: string) => void) | undefined;
   readonly useWorldCommandBoardCounts?: (() => WorldCommandBoardSummary) | undefined;
   readonly openCommandBoardInConsole?: ((commodoreId?: string) => void) | undefined;
   /** 콘솔 기존 목표 상세 패널(`openObjectiveDetail`)의 해당 섹션·검토 위치로 직접 이동한다. */

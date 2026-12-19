@@ -1600,7 +1600,8 @@ export function useWorldTaskforces(): readonly WorldTaskforceSummary[] {
         name: tf.name,
         topic: tf.topic,
         memberCommodoreIds: [...tf.members],
-        judgingCount: tf.judging.length,
+        judgingCount: tf.chainPaused ? 0 : tf.judging.length,
+        chainPaused: tf.chainPaused === true,
         previewText: tf.preview?.text ?? null,
       })),
     [list],
@@ -1630,13 +1631,17 @@ export function useWorldTaskforceLive(taskforceId: string | null): WorldTaskforc
       mentions: entry.mentions,
       actionCount: entry.actions?.length ?? 0,
     }));
+    const chainPaused = snapshot.state?.chain.paused ?? (summary?.chainPaused === true);
+    const judgingCommodoreIds = chainPaused
+      ? []
+      : (snapshot.judging.length > 0 ? snapshot.judging : (summary?.judging ?? []));
     return {
       id,
       name: snapshot.state?.name ?? summary?.name ?? "",
       topic: snapshot.state?.topic ?? summary?.topic ?? "",
       memberCommodoreIds: snapshot.state?.members ?? summary?.members ?? [],
-      judgingCommodoreIds: snapshot.judging.length > 0 ? snapshot.judging : (summary?.judging ?? []),
-      chainPaused: snapshot.state?.chain.paused ?? false,
+      judgingCommodoreIds,
+      chainPaused,
       chainCount: snapshot.state?.chain.count ?? 0,
       loaded: snapshot.loaded,
       error: snapshot.error,
@@ -1736,6 +1741,11 @@ export function syncSelectedCommodoreInConsole(commodoreId: string): void {
   if (!commodoreId) return;
   setZoneCommodore(commodoreId);
   openCommodoreConversation(commodoreId);
+}
+
+export function syncSelectedTaskforceInConsole(taskforceId: string): void {
+  if (!taskforceId) return;
+  openTaskforce(taskforceId, { focusComposer: false });
 }
 
 export function syncSelectedObjectiveInConsole(commodoreId: string | null, objectiveId: string): void {

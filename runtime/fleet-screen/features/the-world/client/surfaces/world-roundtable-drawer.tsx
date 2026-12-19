@@ -135,21 +135,28 @@ export const WorldRoundtableDrawer = memo(function WorldRoundtableDrawer({
     blocked: moreMenuOpen,
     focusKey: `${taskforceId}:${store.drawerFocusSeq}`,
   });
-  const isJudging = (live?.judgingCommodoreIds.length ?? 0) > 0;
   const isPaused = live?.chainPaused === true;
+  const isJudging = !isPaused && (live?.judgingCommodoreIds.length ?? 0) > 0;
   const statusKind = isLoadError
     ? "error"
-    : isJudging
-      ? "working"
-      : isPaused
-        ? "attention"
+    : isPaused
+      ? "attention"
+      : isJudging
+        ? "working"
+        : "idle";
+  const statusKey = isLoadError
+    ? "error"
+    : isPaused
+      ? "paused"
+      : isJudging
+        ? "judging"
         : "idle";
   const statusLabel = isLoadError
     ? t("theWorld.state.error")
-    : isJudging
-      ? t("theWorld.state.running")
-      : isPaused
-        ? t("theWorld.state.decision")
+    : isPaused
+      ? t("theWorld.roundtable.pausedBadge")
+      : isJudging
+        ? t("theWorld.state.running")
         : t("theWorld.state.idle");
 
   return (
@@ -202,6 +209,7 @@ export const WorldRoundtableDrawer = memo(function WorldRoundtableDrawer({
                 <span
                   className={`the-world-rpg-status is-${statusKind}`}
                   data-testid="world-roundtable-drawer-status"
+                  data-status={statusKey}
                 >
                   <span className="the-world-rpg-status-dot" aria-hidden="true" />
                   <span>{statusLabel}</span>

@@ -16,7 +16,7 @@ import { commodoreBoardOf, commodoreLanguage, commodoreRevision, installCommodor
 import { registerCommodoreContextRail } from "./commodore-context-rail.js";
 import { CommodoreZoneHost, commodoreConversationSurface, commodoreHomeTheater, connectCommodoreConversation, isCommodoreConversationActive, openCommodoreConversation, openCommodoreLog, openCommodoreMap, openCommodoreTasksPanel, openCommodoreTheaterSettings, subscribeCommodoreConversationActive } from "./commodore-conversation.js";
 import { installCommodoreBoard } from "./board.js";
-import { connectTaskforceConversation, TaskforceHost, taskforceConversationSurface } from "./taskforce/taskforce.js";
+import { connectTaskforceConversation, connectTaskforceRoundtable, TaskforceHost, taskforceConversationSurface } from "./taskforce/taskforce.js";
 import { installTaskforces } from "./taskforce/state.js";
 import "./commodore.css";
 
@@ -68,8 +68,9 @@ export function createCommodoreClient(board: CommodoreBoardClient | null) {
       const offContextRail = registerCommodoreContextRail();
       const offTaskforces = installTaskforces(ctx);
       const offTaskforceConversation = connectTaskforceConversation(ctx.conversation);
+      const offTaskforceRoundtable = connectTaskforceRoundtable(ctx.worldRoundtable);
       const offModels = installModels();
-      return () => { offModels(); offRemoved(); offContextRail(); offTaskforceConversation(); offTaskforces(); offConversation(); offPluginCatalog(); offGlobalPlugins(); offState(); offList(); offBoard(); snapshots.clear(); };
+      return () => { offModels(); offRemoved(); offContextRail(); offTaskforceRoundtable(); offTaskforceConversation(); offTaskforces(); offConversation(); offPluginCatalog(); offGlobalPlugins(); offState(); offList(); offBoard(); snapshots.clear(); };
 
   };
   const plugin: ClientFeatureDescriptor = {

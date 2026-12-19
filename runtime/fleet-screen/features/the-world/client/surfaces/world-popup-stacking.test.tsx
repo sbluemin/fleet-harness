@@ -56,6 +56,7 @@ import { WorldPanelModal } from "./world-panel-modal.js";
 import { WorldQuestBoardModal } from "./world-quest-board.js";
 import { WorldRadialMenu } from "./world-radial-menu.js";
 import { WorldRoundtableDrawer } from "./world-roundtable-drawer.js";
+import { WorldRoundtablePopover } from "./world-roundtable-popover.js";
 import { WorldSkyCommand } from "./world-sky-command.js";
 import { WorldPondCard } from "./world-stage.js";
 import { WorldWarRoom } from "./world-war-room.js";
@@ -1731,10 +1732,12 @@ describe("World drawer composer auto-focus contract", () => {
       externalModalOpen = false,
       tfLoaded = false,
       tfRemoved = false,
+      tfPaused = false,
     }: {
       readonly externalModalOpen?: boolean;
       readonly tfLoaded?: boolean;
       readonly tfRemoved?: boolean;
+      readonly tfPaused?: boolean;
     }) {
       taskforceLoaded = tfLoaded;
       const store = useWorldStore();
@@ -1767,9 +1770,9 @@ describe("World drawer composer auto-focus contract", () => {
                   name: `TF ${store.activeRoundtableTaskforceId}`,
                   topic: "",
                   memberCommodoreIds: ["cmd-1", "cmd-2"],
-                  judgingCommodoreIds: [],
-                  chainPaused: false,
-                  chainCount: 0,
+                  judgingCommodoreIds: tfPaused ? ["cmd-1"] : [],
+                  chainPaused: tfPaused,
+                  chainCount: tfPaused ? 15 : 0,
                   loaded: tfLoaded,
                   error: false,
                   removed: tfRemoved,
@@ -1884,6 +1887,13 @@ describe("World drawer composer auto-focus contract", () => {
     const tf2Input = mountNode!.querySelector<HTMLElement>('[data-testid="taskforce-input-tf-2"]')!;
     expect(document.activeElement).toBe(tf2Input);
 
+    // U2: chain-paused roundtable drawer shows paused status (never decision/working even with stale judging).
+    act(() => { root!.render(wrap(<DrawerFocusHarness tfLoaded={true} tfPaused={true} />)); });
+    const pausedStatus = mountNode!.querySelector<HTMLElement>('[data-testid="world-roundtable-drawer-status"]');
+    expect(pausedStatus?.getAttribute("data-status")).toBe("paused");
+    expect(pausedStatus?.textContent?.trim()).toBe("Discussion paused");
+    act(() => { root!.render(wrap(<DrawerFocusHarness tfLoaded={true} tfPaused={false} />)); });
+
     // U1: roundtable drawer isolates destructive delete inside the overflow menu with Escape LIFO.
     expect(mountNode!.querySelector('[data-testid="world-roundtable-delete-item"]')).toBeNull();
     act(() => {
@@ -1919,6 +1929,35 @@ describe("World drawer composer auto-focus contract", () => {
     expect(getWorldStoreSnapshot().standupOpen).toBe(true);
     expect(getWorldStoreSnapshot().standupFocusedCommodoreId).toBe("cmd-1");
     expect(mountNode!.querySelector(".the-world-drawer")).toBeNull();
+
+    // U2: roundtable popover renders paused badge consistently and suppresses deliberating badge when chainPaused.
+    act(() => {
+      root!.render(wrap(
+        <WorldRoundtablePopover
+          open
+          taskforces={[
+            {
+              id: "tf-paused",
+              name: "일시정지 원탁",
+              topic: "연쇄 일시정지",
+              memberCommodoreIds: ["cmd-1", "cmd-2"],
+              judgingCount: 2,
+              chainPaused: true,
+              previewText: null,
+            },
+          ]}
+          actors={actors}
+          activeTaskforceId={null}
+          locale="ko"
+          onOpenTaskforce={() => undefined}
+          onOpenWarRoom={() => undefined}
+          onClose={() => undefined}
+        />,
+      ));
+    });
+    const popoverPaused = mountNode!.querySelector('[data-testid="world-roundtable-paused-badge"]');
+    expect(popoverPaused?.textContent?.trim()).toBe("토론 일시정지");
+    expect(mountNode!.querySelector(".the-world-roundtable-badge.is-judging")).toBeNull();
   });
 
   it("routes Quest Board, Trophy Hall, and completed Mailbox detail actions to Console sections while keeping dialogue actions intact", () => {

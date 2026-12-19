@@ -208,7 +208,9 @@ export function ObjectiveRecordsSideBar({
   const subjectOwner = useConversationSubject()?.commodoreId ?? null;
   const objectiveOwner = objectiveRecords.find((record) => record.id === activeObjectiveId)?.commodoreId ?? null;
   // 활성 Objective 만으로 목록을 매달면, 목록을 누르는 pointerdown 이 그 활성을 푸는 순간 목록이 사라졌다가 되살아난다.
-  const owningCommodoreId = surface ? surfaceOwner ?? subjectOwner : subjectOwner ?? objectiveOwner;
+  const owningCommodoreId = selectedTaskforceId
+    ? null
+    : (surface ? surfaceOwner ?? subjectOwner : subjectOwner ?? objectiveOwner);
   // 사령관을 옮길 때마다(활성 소유자가 바뀔 때마다) 펼침 묶음이 정해진다 — 헤더를 누른 이동뿐 아니라 팔레트·링크 이동도 같다.
   // 그리기 전에 반영해 옮긴 사령관의 목록이 접힌 채 한 프레임 비치지 않게 한다.
   useLayoutEffect(() => {
@@ -483,6 +485,7 @@ export function ObjectiveRecordsSideBar({
       selectBrowserSpaceForCommodore(commodoreId);
     },
     openTaskforceInConsole: openTaskforce,
+    syncTaskforceInWorld: (taskforceId) => openTaskforce(taskforceId, { focusComposer: false }),
     closeStageView,
   });
 
@@ -572,7 +575,7 @@ export function ObjectiveRecordsSideBar({
       if (taskforce) return <TheaterSectionHeader theater={{ id: taskforce.id, label: taskforce.name, createdAt: "", lastOpenedAt: "", activeAdmiralCount: 0 }}
         active={!stageOverlayOpen && taskforce.id === selectedTaskforceId} lastResponse={previewPlainText(taskforce.preview?.text ?? "") || taskforce.topic}
         editingAlias={false} clampAlias={clampAlias} onStartAliasEdit={() => {}} onFinishAliasEdit={() => {}}
-        showStatusLiveTick={false} liveOverride={taskforce.judging.length > 0} selectedOverride={!stageOverlayOpen && taskforce.id === selectedTaskforceId}
+        showStatusLiveTick={false} liveOverride={taskforce.judging.length > 0 && !taskforce.chainPaused} selectedOverride={!stageOverlayOpen && taskforce.id === selectedTaskforceId}
         dragging={frame.dragging} dropTarget={frame.dropTarget} dragOffsetY={frame.dragOffsetY}
         accessory={frame.accessory} onOpenInbox={() => sidebarNav.openTaskforce(taskforce.id)} onContextMenu={frame.onMenu} menuTarget={frame.menuTarget} onPointerDragStart={frame.onPointerDragStart}
         avatarOverride={<span className="side-bar-theater-anchor is-avatar" aria-hidden="true"><TaskforceStack members={taskforce.members} judging={taskforce.judging} /></span>} />;
@@ -908,7 +911,7 @@ function TaskforceFaceRow({ face, selected, dragging, dragOffsetY, dropBefore, d
         onStartAliasEdit={() => {}}
         onFinishAliasEdit={() => {}}
         showStatusLiveTick={false}
-        liveOverride={face.row.judging.length > 0}
+        liveOverride={face.row.judging.length > 0 && !face.row.chainPaused}
         selectedOverride={selected}
         dragging={dragging}
         dropTarget={dropBefore}

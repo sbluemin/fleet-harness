@@ -155,9 +155,11 @@ export function useTaskforce(id: string): Snapshot {
 function rememberState(bucket: TaskforcesBucket, state: TaskforceState): void {
   if (bucket.removed.has(state.id)) return;
   const old = readBucketTaskforce(bucket, state.id);
-  bucket.snapshots.set(state.id, { ...old, state });
+  const chainPaused = state.chain?.paused === true;
+  const nextJudging = chainPaused ? [] : old.judging;
+  bucket.snapshots.set(state.id, { ...old, state, judging: nextJudging });
   const previous = bucket.summaries.find((summary) => summary.id === state.id);
-  const summary: TaskforceSummary = { ...state, judging: old.judging, ...(previous?.preview ? { preview: previous.preview } : {}) };
+  const summary: TaskforceSummary = { ...state, judging: nextJudging, chainPaused, ...(previous?.preview ? { preview: previous.preview } : {}) };
   bucket.summaries = [...bucket.summaries.filter((row) => row.id !== state.id), summary].sort((a, b) => (b.preview?.at ?? b.createdAt) - (a.preview?.at ?? a.createdAt));
 }
 
@@ -189,8 +191,9 @@ function rememberJudging(bucket: TaskforcesBucket, status: TaskforceJudgingStatu
   if (bucket.removed.has(status.taskforceId)) return;
   const previous = readBucketTaskforce(bucket, status.taskforceId);
   if (previous.judgingAt > status.at) return;
-  bucket.snapshots.set(status.taskforceId, { ...previous, judging: status.judging, judgingAt: status.at });
-  bucket.summaries = bucket.summaries.map((row) => row.id === status.taskforceId ? { ...row, judging: status.judging } : row);
+  const effectiveJudging = previous.state?.chain?.paused === true ? [] : status.judging;
+  bucket.snapshots.set(status.taskforceId, { ...previous, judging: effectiveJudging, judgingAt: status.at });
+  bucket.summaries = bucket.summaries.map((row) => row.id === status.taskforceId ? { ...row, judging: effectiveJudging } : row);
 }
 
 const taskforceRemovedListeners = new Set<(taskforceId: string, server: ServerStore | null) => void>();

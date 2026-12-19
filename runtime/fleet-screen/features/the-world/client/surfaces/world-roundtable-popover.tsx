@@ -115,24 +115,33 @@ export const WorldRoundtablePopover = memo(function WorldRoundtablePopover({
                 const members = tf.memberCommodoreIds
                   .map((cid) => commodoreById.get(cid))
                   .filter((a): a is WorldActorSpec => a !== undefined);
-                const isJudging = tf.judgingCount > 0;
+                const isPaused = tf.chainPaused === true;
+                const isJudging = !isPaused && tf.judgingCount > 0;
                 const isActive = activeTaskforceId === tf.id;
                 return (
                   <button
                     key={tf.id}
                     type="button"
-                    className={`the-world-roundtable-item${isJudging ? " is-judging" : ""}${isActive ? " is-active" : ""}`}
+                    className={`the-world-roundtable-item${isJudging ? " is-judging" : ""}${isPaused ? " is-paused" : ""}${isActive ? " is-active" : ""}`}
                     aria-current={isActive ? "true" : undefined}
                     aria-label={t("theWorld.roundtable.openItemAria", { name: tf.name })}
                     onClick={() => onOpenTaskforce(tf.id)}
                   >
                     <div className="the-world-roundtable-item-top">
                       <span className="the-world-roundtable-item-name">{tf.name}</span>
-                      {isActive || isJudging ? (
+                      {isActive || isPaused || isJudging ? (
                         <div className="the-world-roundtable-item-badges">
                           {isActive ? (
                             <span className="the-world-roundtable-badge is-active">
                               {t("theWorld.roundtable.activeBadge")}
+                            </span>
+                          ) : null}
+                          {isPaused ? (
+                            <span
+                              className="the-world-roundtable-badge is-paused"
+                              data-testid="world-roundtable-paused-badge"
+                            >
+                              <span>{t("theWorld.roundtable.pausedBadge")}</span>
                             </span>
                           ) : null}
                           {isJudging ? (
