@@ -12,6 +12,7 @@ import type { ExperimentsHost } from "../../settings/shared/experiment-ports.js"
 
 /** 목표가 쓰는 Console 포트. 조합이 소유·호출자·정리 수명을 명시로 묶는다. */
 export interface ObjectivesFeatureDeps {
+  readonly composerTools?: import("../../execution/host/composer-tools.js").ComposerTools;
   readonly resolveCreation: (commodoreId: string, theaterId: string) => { readonly commodoreId: string; readonly cwd: string };
   /** 그 사령관의 등록 Theater id. 없으면 add는 넘긴 id를 검증하지 않는다(테스트 대역). */
   readonly ownedTheaterIds?: (commodoreId: string) => readonly string[];

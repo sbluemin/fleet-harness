@@ -590,9 +590,23 @@ describe("commodore objective panel visibility split (main chat vs objective pan
     // 새 상세 입력에는 귀속과 인라인 참조가 함께 와도 목표 토큰은 한 번만 붙는다.
     const panel = projectCommodoreObjectiveSplit({
       t, commodoreId: "c1", objectives, live: [],
-      entries: [{ seq: 1, at: 100, kind: "message", threadObjectiveId: "o1", text: "￼ 확인해 줘", references: [{ id: "o1", title: "결제" }] }],
+      entries: [{
+        seq: 1, at: 100, kind: "message", threadObjectiveId: "o1", text: "￼ ￼ ￼ ￼ 확인해 줘",
+        references: [
+          { id: "o1", title: "결제" },
+          { kind: "peerObjective", commodoreId: "c2", id: "peer", title: "결제" },
+          { kind: "tool", id: "browser", title: "Fleet Browser" },
+          { kind: "tab", id: "tab-1", title: "문서" },
+        ],
+      }],
     });
-    expect(panel.mainEntries).toMatchObject([{ text: "￼ 확인해 줘", references: [{ id: "o1" }] }]);
+    expect(panel.mainEntries).toMatchObject([{ text: "￼ ￼ ￼ ￼ 확인해 줘", references: [
+      { id: "o1" },
+      { kind: "peerObjective", commodoreId: "c2", id: "peer", label: "결제" },
+      { kind: "tool", id: "browser", label: "Fleet Browser" },
+      { kind: "tab", id: "tab-1", label: "문서" },
+    ] }]);
+    expect([...panel.byObjective.keys()]).toEqual(["o1"]);
 
     // o2: 메인 언급 참조(main-ref) + 보드 동작(c7)만 두고 사령관 reply 말풍선은 두지 않는다.
     const o2 = split.byObjective.get("o2")!;

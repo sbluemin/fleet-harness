@@ -3522,7 +3522,13 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
         if (event.op === "removing" || event.op === "removed"
           || (event.op === "state" && (event.change === "created" || event.change === "alias" || event.change === "order"))) browserService.spacesChanged();
       });
+      const composerTools = {
+        browserAvailable: () => browserService.available(),
+        tab: (id: string) => browserService.referenceTab(id),
+        computerStatus: async (req: http.IncomingMessage) => isLoopbackListener(req) && computerUse.status().enabled ? computerUse.readStatus({ freshPermissions: true }) : null,
+      };
       commodore = createCommodoreFeature({
+        composerTools,
         approvals,
         // 사령관 호스트는 아바타 책을 직접 읽지 않는다 — 사령관 키의 모습에서 말투만 건넨다.
         voiceOf: (commodoreId) => { const look = avatarStore.load().avatars[commodoreAvatarKey(commodoreId)]; return look ? mongleVoiceOf(look.base) : null; },
@@ -3689,6 +3695,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
         commodoreSession: commodore.host.session,
         commodoreCoordinates: commodore.host.coordinates,
         objectivePlugins: commodore.objectivePlugins,
+        composerTools,
       });
       consoleAgentOwners.add("objectives");
       // 구성원 세션에는 토큰을 내지 않고, 직접 불러도 실행 전에 거절한다.

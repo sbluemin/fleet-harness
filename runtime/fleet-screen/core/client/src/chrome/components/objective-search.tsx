@@ -18,6 +18,7 @@ import type { TaskforceSummary } from "@fleet-console/protocol/features/commodor
 import { taskforceT } from "../../../../../features/commodore/client/taskforce/i18n.js";
 import { openCommodoreConversation } from "../../../../../features/commodore/client/commodore-conversation.js";
 import { selectBrowserSpaceForCommodore } from "../../../../../features/browser/client/browser-surface.js";
+import { highlightIndices } from "../../integration/highlight-indices.js";
 import { fuzzyMatchPaletteLabel } from "../../integration/palette-match.js";
 import { useCommodoreList, setZoneCommodore, useZoneCommodore, useCommodoreSidebarLayout } from "../../../../../features/commodore/client/commodore-list.js";
 import { commodoreSectionName } from "../../../../../features/commodore/client/sidebar-sections.js";
@@ -1198,31 +1199,6 @@ function highlightText(text: string, tokens: readonly string[]): ReactNode {
     segments.push(<mark key={`${match.start}-${match.end}`}>{text.slice(match.start, match.end)}</mark>);
     cursor = match.end;
   }
-  return segments;
-}
-
-function highlightIndices(text: string, indices: readonly number[]): ReactNode {
-  if (indices.length === 0) return text;
-  const segments: ReactNode[] = [];
-  let cursor = 0;
-  let runStart = indices[0]!;
-  let runEnd = runStart + 1;
-
-  for (let index = 1; index <= indices.length; index += 1) {
-    const matchedIndex = indices[index];
-    if (matchedIndex === runEnd) {
-      runEnd += 1;
-      continue;
-    }
-    if (runStart > cursor) segments.push(text.slice(cursor, runStart));
-    segments.push(<mark key={`${runStart}-${runEnd}`}>{text.slice(runStart, runEnd)}</mark>);
-    cursor = runEnd;
-    if (matchedIndex !== undefined) {
-      runStart = matchedIndex;
-      runEnd = matchedIndex + 1;
-    }
-  }
-  if (cursor < text.length) segments.push(text.slice(cursor));
   return segments;
 }
 

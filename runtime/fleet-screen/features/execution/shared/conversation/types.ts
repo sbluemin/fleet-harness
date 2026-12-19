@@ -196,10 +196,12 @@ export interface GroupDecisionAnswer {
   readonly text: string;
 }
 export interface GroupConversationActions {
+  /** 대화가 소유한 사령관의 도구·탭만 참조한다. */
+  readonly commodoreId?: string;
   /**
    * `attachmentIds` 는 사람이 입력창에 올린 이미지(실행 기능의 런치 첨부 id)다. 지휘관 또는 구성원 한 명에게만 실린다 —
    * id 하나는 한 세션에만 묶이므로 「모두」·사령관 받는 이에는 입력창이 싣지 않는다.
-   * `contextReferences` 는 문장 속 비수신 인라인 참조(설치 플러그인)다.
+   * `contextReferences` 는 문장 속 비수신 인라인 참조(설치 플러그인·도구·탭)다.
    */
   readonly send: (
     target: GroupMessageTarget,

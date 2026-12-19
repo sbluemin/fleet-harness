@@ -265,6 +265,7 @@ interface ServerBrowserSurfaceStore {
   readonly windowSurface: DesktopBrowserSurface;
   driving: boolean;
   readonly activeTabId: string | null;
+  readonly tabs: readonly RawBrowserTab[];
   handoffs: readonly BrowserHandoffItem[];
   readonly handoffReturnCue: BrowserHandoffReturnCue | null;
   readonly listeners: Set<() => void>;
@@ -280,34 +281,56 @@ interface RawBrowserTab {
   readonly title: string;
   readonly url: string;
   readonly displayNumber?: number;
+  readonly favicon: string | null;
+  readonly faviconUrl?: string;
 }
 
-function readRawTabs(tabs: unknown): readonly RawBrowserTab[] {
-  if (!Array.isArray(tabs)) return [];
+const EMPTY_TABS: readonly RawBrowserTab[] = [];
+
+// 외부 아이콘 주소를 렌더러에서 직접 열지 않는다. 탭의 아이콘이 바뀔 때만 새 경로로 다시 읽는다.
+function tabFavicon(server: ServerStore, id: string, source: string | null, revision: number): string | undefined {
+  if (!source) return undefined;
+  if (/^https?:\/\//iu.test(source)) {
+    return server.mediaUrl(`${endpoint}/favicon?tabId=${encodeURIComponent(id)}&v=${revision}`);
+  }
+  return source.length <= 65536 && /^data:image\/(?:png|jpeg|gif|webp|x-icon|vnd\.microsoft\.icon);base64,[A-Za-z0-9+/]+={0,2}$/u.test(source)
+    ? source : undefined;
+}
+
+function readRawTabs(tabs: readonly unknown[], previous: readonly RawBrowserTab[], server: ServerStore, revision: number): readonly RawBrowserTab[] {
   const list: RawBrowserTab[] = [];
+  const previousById = new Map(previous.map((tab) => [tab.id, tab]));
   for (const raw of tabs) {
     if (!raw || typeof raw !== "object") continue;
-    const t = raw as { id?: unknown; spaceId?: unknown; title?: unknown; url?: unknown; displayNumber?: unknown };
-    if (typeof t.id !== "string" || typeof t.spaceId !== "string") continue;
-    list.push({
+    const t = raw as { id?: unknown; spaceId?: unknown; title?: unknown; url?: unknown; displayNumber?: unknown; favicon?: unknown };
+    if (typeof t.id !== "string" || !/^[a-zA-Z0-9._:-]{1,128}$/u.test(t.id) || typeof t.spaceId !== "string") continue;
+    const favicon = typeof t.favicon === "string" ? t.favicon : null;
+    const old = previousById.get(t.id);
+    const tab = {
       id: t.id,
       spaceId: t.spaceId,
       title: typeof t.title === "string" ? t.title : "",
       url: typeof t.url === "string" ? t.url : "",
       ...(typeof t.displayNumber === "number" && Number.isSafeInteger(t.displayNumber) && t.displayNumber >= 1 ? { displayNumber: t.displayNumber } : {}),
-    });
+      favicon,
+    };
+    if (old && old.spaceId === tab.spaceId && old.favicon === favicon && old.url === tab.url && old.title === tab.title && old.displayNumber === tab.displayNumber) {
+      list.push(old);
+    } else {
+      const faviconUrl = old && old.favicon === favicon ? old.faviconUrl : tabFavicon(server, t.id, favicon, revision);
+      list.push({ ...tab, faviconUrl });
+    }
   }
-  return list;
+  return list.length === previous.length && list.every((tab, i) => tab === previous[i]) ? previous : list;
 }
 
 function readHandoffs(
   spaces: unknown,
-  tabs: unknown,
+  rawTabs: readonly RawBrowserTab[],
   activeTabId: unknown,
   registry: StableTabNumberRegistry,
 ): readonly BrowserHandoffItem[] {
   if (!Array.isArray(spaces)) return EMPTY_HANDOFFS;
-  const rawTabs = readRawTabs(tabs);
   const duplicateNumbers = resolveDuplicateTabNumbers(rawTabs, registry);
   const currentActiveTabId = typeof activeTabId === "string" ? activeTabId : null;
   const result: BrowserHandoffItem[] = [];
@@ -441,17 +464,12 @@ function isSurfaceOpenOrOpening(surface: PageSurface): boolean {
   return presentation === "detached" || isBrowserColumnOpen(surface);
 }
 
-function readMeta(
-  frame: { readonly driving?: unknown; readonly tabs?: unknown; readonly spaces?: unknown; readonly activeTabId?: unknown },
-  registry: StableTabNumberRegistry,
-) {
-  return {
-    activeTabId: typeof frame.activeTabId === "string" ? frame.activeTabId : null,
-    driving: frame.driving === true,
-    handoffs: readHandoffs(frame.spaces, frame.tabs, frame.activeTabId, registry),
-    tabs: Array.isArray(frame.tabs) ? readRawTabs(frame.tabs) : null,
-    spaceLabels: readSpaceLabels(frame.spaces),
-  };
+interface BrowserMetaFrame {
+  readonly browserId?: unknown;
+  readonly driving?: unknown;
+  readonly tabs?: unknown;
+  readonly spaces?: unknown;
+  readonly activeTabId?: unknown;
 }
 
 function createServerBrowserSurfaceStore(server: ServerStore): ServerBrowserSurfaceStore {
@@ -464,7 +482,7 @@ function createServerBrowserSurfaceStore(server: ServerStore): ServerBrowserSurf
   let driving = false;
   let activeTabId: string | null = null;
   let handoffs: readonly BrowserHandoffItem[] = EMPTY_HANDOFFS;
-  let tabs: readonly RawBrowserTab[] = [];
+  let tabs = EMPTY_TABS;
   let spaceLabels: ReadonlyMap<string, string> = new Map();
   let pendingHandoffVisit: PendingHandoffVisit | null = null;
   let handoffReturnCue: BrowserHandoffReturnCue | null = null;
@@ -479,11 +497,16 @@ function createServerBrowserSurfaceStore(server: ServerStore): ServerBrowserSurf
     for (const listener of listeners) listener();
   };
 
-  const applyMeta = (next: ReturnType<typeof readMeta>) => {
+  const applyMeta = (frame: BrowserMetaFrame) => {
     hasMetaFrame = true;
     const prevTabs = tabs;
-    const nextTabs = next.tabs ?? prevTabs;
-    const nextSpaceLabels = next.spaceLabels ?? spaceLabels;
+    const nextTabs = Array.isArray(frame.tabs) ? readRawTabs(frame.tabs, tabs, server, fetchGeneration) : prevTabs;
+    const nextSpaceLabels = readSpaceLabels(frame.spaces) ?? spaceLabels;
+    const next = {
+      activeTabId: typeof frame.activeTabId === "string" ? frame.activeTabId : null,
+      driving: frame.driving === true,
+      handoffs: readHandoffs(frame.spaces, nextTabs, frame.activeTabId, tabNumberRegistry),
+    };
     tabs = nextTabs;
     spaceLabels = nextSpaceLabels;
 
@@ -535,7 +558,7 @@ function createServerBrowserSurfaceStore(server: ServerStore): ServerBrowserSurf
       } else if (nextReturnCue.kind === "tab") {
         const targetTabId = nextReturnCue.tabId;
         const refreshedTab = nextTabs.find((candidate) => candidate.id === targetTabId);
-        if ((next.tabs !== null && !refreshedTab) || next.activeTabId === targetTabId) {
+        if ((Array.isArray(frame.tabs) && !refreshedTab) || next.activeTabId === targetTabId) {
           nextReturnCue = null;
         } else if (refreshedTab) {
           nextReturnCue = {
@@ -549,7 +572,8 @@ function createServerBrowserSurfaceStore(server: ServerStore): ServerBrowserSurf
       }
     }
 
-    const changed = next.activeTabId !== activeTabId
+    const changed = tabs !== prevTabs
+      || next.activeTabId !== activeTabId
       || next.driving !== driving
       || !sameHandoffs(next.handoffs, handoffs)
       || !sameReturnCue(nextReturnCue, handoffReturnCue);
@@ -563,10 +587,10 @@ function createServerBrowserSurfaceStore(server: ServerStore): ServerBrowserSurf
 
   const receive = (payload: unknown) => {
     if (disposed || getActiveServer()?.id !== server.id) return;
-    const frame = payload as { browserId?: unknown; driving?: unknown; tabs?: unknown; spaces?: unknown; activeTabId?: unknown } | null;
+    const frame = payload as BrowserMetaFrame | null;
     if (!frame || frame.browserId !== BROWSER_GLOBAL_ID) return;
     fetchGeneration += 1;
-    applyMeta(readMeta(frame, tabNumberRegistry));
+    applyMeta(frame);
   };
 
   const refreshState = (initialOnly: boolean) => {
@@ -575,9 +599,9 @@ function createServerBrowserSurfaceStore(server: ServerStore): ServerBrowserSurf
     void server.request(`${endpoint}/state`).then(async (response) => {
       if (disposed || generation !== fetchGeneration || !response.ok) return;
       if (initialOnly && hasMetaFrame) return;
-      const body = await response.json() as { driving?: unknown; tabs?: unknown; spaces?: unknown; activeTabId?: unknown };
-      if (disposed || generation !== fetchGeneration) return;
-      applyMeta(readMeta(body, tabNumberRegistry));
+      const body = await response.json() as BrowserMetaFrame;
+      if (disposed || generation !== fetchGeneration || (body.browserId !== undefined && body.browserId !== BROWSER_GLOBAL_ID)) return;
+      applyMeta(body);
     }).catch(() => undefined);
   };
 
@@ -586,6 +610,7 @@ function createServerBrowserSurfaceStore(server: ServerStore): ServerBrowserSurf
     paneSurface,
     windowSurface,
     get activeTabId() { return activeTabId; },
+    get tabs() { return tabs; },
     get driving() { return driving; },
     set driving(value: boolean) { driving = value; },
     get handoffs() { return handoffs; },
@@ -674,8 +699,9 @@ const surfaceBuckets = createServerBucket<ServerBrowserSurfaceStore | null>({
   dispose: (instance) => instance?.dispose(),
 });
 
-function useServerBrowserMeta<T>(select: (store: ServerBrowserSurfaceStore) => T, fallback: T): T {
-  const store = surfaceBuckets.useActive();
+function useServerBrowserMeta<T>(select: (store: ServerBrowserSurfaceStore) => T, fallback: T, active = true): T {
+  const current = surfaceBuckets.useActive();
+  const store = active ? current : null;
 
   const subscribeMeta = React.useCallback(
     (listener: () => void) => {
@@ -696,6 +722,46 @@ function useServerBrowserMeta<T>(select: (store: ServerBrowserSurfaceStore) => T
 }
 
 const selectActiveTabId = (store: ServerBrowserSurfaceStore) => store.activeTabId;
+const selectTabs = (store: ServerBrowserSurfaceStore) => store.tabs;
+
+function tabDomain(url: string): string {
+  try {
+    const page = new URL(url);
+    return page.protocol === "http:" || page.protocol === "https:" ? page.hostname : "";
+  } catch { return ""; }
+}
+
+export interface CommodoreBrowserTab {
+  readonly id: string;
+  readonly title: string;
+  readonly domain: string;
+  readonly faviconUrl?: string;
+}
+
+/** 대화의 소유 스페이스만 투영한다. 표시 탭을 제외한 순서는 서버의 탭 레일 순서다. */
+export function useCommodoreBrowserTabs(commodoreId: string | null, untitled: string): readonly CommodoreBrowserTab[] {
+  const tabs = useServerBrowserMeta(selectTabs, EMPTY_TABS, Boolean(commodoreId));
+  const activeTabId = useServerBrowserMeta(selectActiveTabId, null, Boolean(commodoreId));
+  return React.useMemo(() => {
+    if (!commodoreId) return [];
+    const spaceId = commodoreBrowserSpaceId(commodoreId);
+    const result: CommodoreBrowserTab[] = [];
+    for (const tab of tabs) {
+      if (tab.spaceId !== spaceId) continue;
+      const domain = tabDomain(tab.url);
+      const title = tab.title.trim();
+      const item = {
+        id: tab.id,
+        title: (title === tab.url ? "" : title) || domain || untitled,
+        domain,
+        ...(tab.faviconUrl ? { faviconUrl: tab.faviconUrl } : {}),
+      };
+      if (tab.id === activeTabId) result.unshift(item);
+      else result.push(item);
+    }
+    return result;
+  }, [tabs, activeTabId, commodoreId, untitled]);
+}
 
 /** 사람의 선택과 실제 칸의 표시가 모두 확인돼야 채팅의 미리보기를 감춘다. */
 export function useDockedBrowserTabId(): string | null {

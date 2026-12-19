@@ -32,7 +32,7 @@ export type AgentChatTranscriptReference = ConversationReference;
  */
 export interface AgentChatReferenceHost {
   readonly open?: (id: string) => void;
-  readonly mark?: (id: string) => ReactNode;
+  readonly mark?: (id: string, commodoreId?: string) => ReactNode;
   readonly describe?: (reference: AgentChatTranscriptReference) => string;
 }
 

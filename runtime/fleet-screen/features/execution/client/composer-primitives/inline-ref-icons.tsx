@@ -122,6 +122,14 @@ export function ComposerRefIcon({ name }: { readonly name: ComposerRefIconKey })
           <circle cx="6.5" cy="11.5" r="1.5" fill="var(--popover-face)" stroke="currentColor" strokeWidth="1.3" />
         </svg>
       );
+    case "browser":
+      return (
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" aria-hidden="true">
+          <circle cx="8" cy="8" r="6" />
+          <ellipse cx="8" cy="8" rx="2.6" ry="6" />
+          <path d="M2 8h12" />
+        </svg>
+      );
     case "desktop":
       return (
         <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
@@ -157,7 +165,7 @@ export function DeckCheckIcon() {
 }
 
 /** 설치된 플러그인 아이콘 — 실제 icon URL 이 있으면 16px img, 없거나 로드 실패 시 깔끔한 SVG 폴백. */
-export function ComposerPluginIcon({ iconUrl }: { readonly iconUrl?: string | undefined }) {
+export function ComposerPluginIcon({ iconUrl, fallback = "plugin" }: { readonly iconUrl?: string | undefined; readonly fallback?: "plugin" | "browser" }) {
   const [brokenUrl, setBrokenUrl] = useState<string | null>(null);
   if (iconUrl && brokenUrl !== iconUrl) {
     return (
@@ -173,7 +181,7 @@ export function ComposerPluginIcon({ iconUrl }: { readonly iconUrl?: string | un
       />
     );
   }
-  return <ComposerRefIcon name="plugin" />;
+  return <ComposerRefIcon name={fallback} />;
 }
 
 export interface InlineRefTokenProps {

@@ -125,6 +125,7 @@ function createInlineRefSpan(ref: ComposerInlineRef): HTMLSpanElement {
   span.contentEditable = "false";
   span.dataset.refId = ref.id;
   span.dataset.refKind = ref.kind;
+  if (ref.commodoreId) span.dataset.refCommodoreId = ref.commodoreId;
   span.dataset.refLabel = ref.label;
   span.dataset.refTone = tone;
   if (ref.detail) span.dataset.refDetail = ref.detail;
@@ -151,6 +152,7 @@ function readInlineRefFromEl(el: HTMLElement): ComposerInlineRef {
     id: el.dataset.refId ?? "",
     label: el.dataset.refLabel ?? el.textContent ?? "",
     kind: (el.dataset.refKind as ConversationReferenceKind | undefined) ?? "plugin",
+    ...(el.dataset.refCommodoreId ? { commodoreId: el.dataset.refCommodoreId } : {}),
     ...(el.dataset.refTone ? { tone: el.dataset.refTone as ComposerRefTone } : {}),
     ...(el.dataset.refDetail ? { detail: el.dataset.refDetail } : {}),
     ...(el.dataset.refIcon ? { iconKey: el.dataset.refIcon as ComposerRefIconKey } : {}),

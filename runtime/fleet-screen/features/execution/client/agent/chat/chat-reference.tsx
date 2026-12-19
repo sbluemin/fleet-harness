@@ -19,6 +19,19 @@ export function ChatReferenceText({ text, references }: { readonly text: string;
     <>
       {parts.map((part, index) => {
         if (typeof part === "string") return <React.Fragment key={index}>{part}</React.Fragment>;
+        if (part.kind === "tab" || part.kind === "tool" || part.kind === "peerObjective") {
+          const peer = part.kind === "peerObjective";
+          const computer = part.kind === "tool" && part.id === "computer";
+          return (
+            <InlineRefToken
+              key={index}
+              label={part.label}
+              title={part.label}
+              tone={peer ? "amber" : computer ? "violet" : "blue"}
+              icon={peer && host?.mark ? host.mark(part.id, part.commodoreId) : <ComposerRefIcon name={peer ? "target" : computer ? "desktop" : "browser"} />}
+            />
+          );
+        }
         if (part.kind === "plugin" || part.id.startsWith("plugin:")) {
           const pluginId = part.id.startsWith("plugin:") ? part.id.slice("plugin:".length) : part.id;
           return (

@@ -480,6 +480,7 @@ describe("Fleet Computer Use", () => {
     expect(f.runtime.spawn).toHaveBeenCalledTimes(1);
     f.grant({ accessibility: true, screenRecording: true });
     f.readPermissions.mockResolvedValue({ accessibility: true, screenRecording: true });
+    expect(await f.service.readStatus({ freshPermissions: true })).toMatchObject({ missingPermissions: [] });
     const listed = text(await f.invoke("computer_apps", {}));
     expect(f.runtime.spawn).toHaveBeenCalledTimes(2);
     expect(f.calls("hello")).toHaveLength(2);

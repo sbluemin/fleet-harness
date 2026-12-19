@@ -49,6 +49,8 @@ import { selectConsoleTheme } from "../../../../../settings/client/sections.js";
 import { useModelRoster } from "../../../../../models/client/model-roster-store.js";
 import { launchProviderFromGroupId } from "../../../../../models/client/components/launch-provider-glyphs.js";
 import { compareModelProviders } from "../../../../../models/client/model-provider-order.js";
+import { useComposerTools } from "../../../../../commodore/client/composer-tools.js";
+import { composerToolItems } from "../../../../../commodore/client/composer-tool-items.js";
 import { useComposerPluginIconUrl, useInstalledComposerPlugins } from "../../../../../commodore/client/installed-composer-plugins.js";
 import { claimComposerKeyboardFocus } from "../composer-keyboard-focus.js";
 import { discardLaunchAttachment, fetchAgentCliStatus, readAgentChatCatalog, uploadLaunchAttachment } from "../../api.js";
@@ -184,17 +186,22 @@ function candidateFromRef(
   return null;
 }
 
+/** 페이지가 정한 탭 제목은 편집기에서만 표시한다. 본문과 전송용 표시 이름은 제품 이름으로 정한다. */
+function contextReference(ref: ComposerInlineRef): ComposerContextReference | null {
+  if (ref.kind === "tab") return { kind: "tab", id: ref.id, label: "Fleet Browser" };
+  if (ref.kind === "tool" && (ref.id === "browser" || ref.id === "computer")) {
+    return { kind: "tool", id: ref.id, label: ref.id === "browser" ? "Fleet Browser" : "Fleet Computer" };
+  }
+  if (ref.kind === "plugin") return { kind: "plugin", id: ref.id, label: ref.label.slice(0, 200) };
+  return null;
+}
+
 function extractContextReferences(nodes: readonly ComposerEditorNode[]): readonly ComposerContextReference[] {
-  const seen = new Set<string>();
   const out: ComposerContextReference[] = [];
   for (const node of nodes) {
     if (node.type !== "mention") continue;
-    if (node.ref.kind === "plugin") {
-      const key = `plugin:${node.ref.id}`;
-      if (seen.has(key) || out.length >= MAX_COMPOSER_CONTEXT_REFERENCES) continue;
-      seen.add(key);
-      out.push({ kind: "plugin", id: node.ref.id, label: node.ref.label });
-    }
+    const ref = contextReference(node.ref);
+    if (ref) out.push(ref);
   }
   return out;
 }
@@ -221,7 +228,7 @@ function serializeGroupMessageText(nodes: readonly ComposerEditorNode[]): string
     } else if (node.ref.kind === "agent") {
       out += `@${node.ref.label}`;
     } else {
-      out += node.ref.label;
+      out += node.ref.kind === "plugin" ? node.ref.label : contextReference(node.ref)?.label ?? node.ref.label;
     }
   }
   return out;
@@ -426,7 +433,16 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
 
   const setNodes = React.useCallback((nextNodes: readonly ComposerEditorNode[]) => {
     const current = draft.read();
-    const bounded = enforceSingleRecipientNodes(current.nodes, nextNodes);
+    const seen = new Set<string>();
+    const bounded = enforceSingleRecipientNodes(current.nodes, nextNodes.filter((node) => {
+      if (node.type !== "mention") return true;
+      if (node.ref.kind === "peerObjective") return false;
+      if (node.ref.kind !== "plugin" && node.ref.kind !== "tool" && node.ref.kind !== "tab") return true;
+      const key = `${node.ref.kind}:${node.ref.id}`;
+      if (seen.has(key) || seen.size >= MAX_COMPOSER_CONTEXT_REFERENCES) return false;
+      seen.add(key);
+      return true;
+    }));
     const plain = nodesToPlainText(bounded);
     const nextRecipient = candidateFromRef(findRecipientRef(bounded), members);
     draft.update({
@@ -622,7 +638,7 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
   const takenContextKeys = React.useMemo(() => {
     const set = new Set<string>();
     for (const ref of contextReferences) {
-      set.add(`plugin:${ref.id}`);
+      set.add(`${ref.kind}:${ref.id}`);
     }
     return set;
   }, [contextReferences]);
@@ -725,6 +741,10 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
   };
 
   const submitBoard = (action: GroupBoardAction) => {
+    if (contextReferences.some((ref) => ref.kind !== "plugin")) {
+      setNotice({ tone: "warn", text: ct("composer.deck.boardReference") });
+      return;
+    }
     if (attachments.length > 0) { setNotice({ tone: "warn", text: t("group.board.noImages") }); return; }
     if (action.unavailable) { setNotice({ tone: "warn", text: local(action.unavailable) }); return; }
     if (action.context?.required && text.trim().length === 0) { setNotice({ tone: "warn", text: t("group.board.required", { label: local(action.label) }) }); editorRef.current?.focus(); return; }
@@ -885,7 +905,8 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
     } catch (error) {
       if (draft.attachments.noteSendFailure(error, ids) === "expired") return;
       const code = error instanceof Error ? error.message : "";
-      setNotice({ tone: "warn", text: code === "attachment_budget_exceeded" ? ct("composer.attach.commodoreBudget") : /commodore_(?:inactive|disabled|stopping)/.test(code) ? t("group.notice.commodoreOff") : t("group.notice.failedSend") });
+      setNotice({ tone: "warn", text: code === "invalid_context_reference" ? ct("composer.deck.invalidReference")
+        : code === "attachment_budget_exceeded" ? ct("composer.attach.commodoreBudget") : /commodore_(?:inactive|disabled|stopping)/.test(code) ? t("group.notice.commodoreOff") : t("group.notice.failedSend") });
     } finally {
       flight?.finish(entryId);
       setBusy(false);
@@ -1058,6 +1079,7 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
             deckId={deckId}
             trigger={trigger}
             rootObjectiveId={rootObjectiveId}
+            commodoreId={actions?.commodoreId}
             busy={busy}
             cliModel={cliModel}
             commanderOnly={commanderOnly}
@@ -1161,6 +1183,7 @@ function GroupComposerDeck({
   deckId,
   trigger,
   rootObjectiveId,
+  commodoreId,
   busy,
   cliModel,
   commanderOnly,
@@ -1189,6 +1212,7 @@ function GroupComposerDeck({
   readonly deckId: string;
   readonly trigger: ComposerDeckTrigger;
   readonly rootObjectiveId: string;
+  readonly commodoreId: string | undefined;
   readonly busy: boolean;
   readonly cliModel: string | undefined;
   readonly commanderOnly: boolean;
@@ -1219,6 +1243,7 @@ function GroupComposerDeck({
   const query = trigger.query;
 
   const installedPlugins = useInstalledComposerPlugins("objective", atOpen);
+  const tools = useComposerTools(commodoreId, atOpen);
   const rawLaunchRoster = useModelRoster("launch");
   const deviceSettings = useDeviceDisplaySettingsStore();
   const activeTheme = deviceSettings.state?.theme ?? "dark";
@@ -1243,34 +1268,30 @@ function GroupComposerDeck({
     ];
     sections.push({ id: "add", title: ct("composer.deck.section.add"), items: addItems });
 
-    if (installedPlugins.length > 0) {
-      sections.push({
-        id: "plugins",
-        title: ct("composer.deck.section.plugins"),
-        items: installedPlugins.map((plugin) => {
-          const key = `plugin:${plugin.id}`;
-          const isTaken = takenContextKeys.has(key);
-          return {
-            id: key,
-            label: plugin.label,
-            desc: plugin.description,
-            searchText: plugin.id,
-            tone: plugin.tone,
-            icon: <ComposerPluginIcon iconUrl={plugin.iconUrl} />,
-            disabled: isTaken || contextFull,
-            checked: isTaken,
-            onSelect: () => pickNonRecipientRef({
-              id: plugin.id,
-              label: plugin.label,
-              kind: "plugin",
-              tone: plugin.tone,
-              iconKey: "plugin",
-              ...(plugin.iconUrl ? { iconUrl: plugin.iconUrl } : {}),
-            }),
-          };
+    const builtins = composerToolItems(tools, ct, takenContextKeys, contextFull, pickNonRecipientRef);
+    const pluginItems = installedPlugins.map((plugin): UnifiedDeckItem => {
+      const key = `plugin:${plugin.id}`;
+      const isTaken = takenContextKeys.has(key);
+      return {
+        id: key,
+        label: plugin.label,
+        desc: plugin.description,
+        searchText: plugin.id,
+        tone: plugin.tone,
+        icon: <ComposerPluginIcon iconUrl={plugin.iconUrl} />,
+        disabled: isTaken || contextFull,
+        checked: isTaken,
+        onSelect: () => pickNonRecipientRef({
+          id: plugin.id,
+          label: plugin.label,
+          kind: "plugin",
+          tone: plugin.tone,
+          iconKey: "plugin",
+          ...(plugin.iconUrl ? { iconUrl: plugin.iconUrl } : {}),
         }),
-      });
-    }
+      };
+    });
+    sections.push({ id: "plugins", title: ct("composer.deck.section.plugins"), items: [...builtins.plugins, ...pluginItems] });
 
     if (catalog && catalog.agents.length > 0) {
       sections.push({
@@ -1368,9 +1389,10 @@ function GroupComposerDeck({
       sections.push({ id: "conversations", title: ct("composer.deck.section.conversations"), items: conversationItems });
     }
 
-    return sections;
+    return [...sections, ...builtins.tabs];
   }, [
     atOpen,
+    tools,
     ct,
     t,
     installedPlugins,
