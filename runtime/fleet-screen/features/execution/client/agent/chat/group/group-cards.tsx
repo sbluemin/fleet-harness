@@ -44,7 +44,18 @@ function DecisionForm({ decision, asker, language, onAnswered, scrollQuestions }
   const t = getGroupT(language);
   const [localDraft] = React.useState(createDecisionDraft);
   const draft = decision.draft ?? localDraft;
-  const { picks, texts } = React.useSyncExternalStore(draft.subscribe, draft.read, draft.read);
+  const snapshot = React.useSyncExternalStore(draft.subscribe, draft.read, draft.read);
+  const { picks, texts } = snapshot;
+  // An empty array or string means the person cleared their answer.
+  const untouched = (state: typeof snapshot, id: string) => state.picks[id] === undefined && state.texts[id] === undefined;
+  const canFill = decision.questions.some(({ id, evidence }) => evidence && untouched(snapshot, id));
+  const fill = () => draft.update((current) => {
+    const next = { ...current.picks };
+    for (const { id, evidence } of decision.questions) {
+      if (evidence && untouched(current, id)) next[id] = evidence.selected;
+    }
+    return { ...current, picks: next };
+  }, "fill");
   const [sending, setSending] = React.useState(false);
   const [failed, setFailed] = React.useState(false);
   const [givingBack, setGivingBack] = React.useState(false);
@@ -73,7 +84,7 @@ function DecisionForm({ decision, asker, language, onAnswered, scrollQuestions }
   });
 
   const submit = async () => {
-    if (!submitPath || busy || !ready) return;
+    if (!submitPath || busy || !ready || draft.read() !== snapshot) return;
     const answers: GroupDecisionAnswer[] = decision.questions.map((question) => ({
       questionId: question.id,
       selectedOptionIds: picks[question.id] ?? [],
@@ -97,6 +108,15 @@ function DecisionForm({ decision, asker, language, onAnswered, scrollQuestions }
     <div key={question.id} className="group-card-question">
       {question.header ? <span className="group-card-header">{question.header}</span> : null}
       <div className="group-card-title">{many ? `${at + 1}. ` : ""}<CardMarkdown text={question.text} language={locale} lead /></div>
+      {question.evidence ? (
+        <div className="group-card-source">
+          {t("group.decision.source", {
+            answer: question.options.filter((option) => question.evidence!.selected.includes(option.id)).map((option) => option.label).join(", "),
+            date: new Date(question.evidence.at).toLocaleString(locale, { dateStyle: "medium", timeStyle: "short" }),
+            reason: question.evidence.reason,
+          })}
+        </div>
+      ) : null}
       {question.options.map((option, optionAt) => {
         const on = (picks[question.id] ?? []).includes(option.id);
         const subId = `${idBase}-${question.id}-${option.id}`;
@@ -161,6 +181,9 @@ function DecisionForm({ decision, asker, language, onAnswered, scrollQuestions }
           : giveBackFailed ? <span className="group-card-error" role="alert">{t("group.decision.giveBackFailed")}</span>
           : decision.route ? <span className="group-card-route">{text(decision.route)}</span>
           : <span />}
+        {decision.questions.some((q) => q.evidence) ? (
+          <button type="button" className="group-card-send is-quiet" disabled={busy || !canFill} onClick={fill}>{t("group.decision.fill")}</button>
+        ) : null}
         {giveBack ? (
           <button type="button" className="group-card-send is-quiet" disabled={busy} onClick={() => { void returnToHandler(); }}>{text(giveBack.label)}</button>
         ) : null}

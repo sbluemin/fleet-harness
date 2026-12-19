@@ -273,7 +273,7 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
     await flushUi(80);
 
     expect(fixture.connection.openStreams.size).toBeGreaterThan(0);
-    expect(root.querySelector("[data-companion-chat-title]")?.textContent).toBe("Alpha Commodore");
+    expect(root.querySelector(".companion-chat-identity .conversation-pill-title")?.textContent).toBe("Alpha Commodore");
     expect(root.textContent).toContain("Alpha reporting in.");
 
     const composerInput = root.querySelector<HTMLElement>(".objectives-commodore-composer-input");
@@ -469,7 +469,7 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
     });
     await flushUi(80);
 
-    expect(root.querySelector("[data-companion-chat-title]")?.textContent).toBe("Beta Commodore");
+    expect(root.querySelector(".companion-chat-identity .conversation-pill-title")?.textContent).toBe("Beta Commodore");
     expect(root.textContent).toContain("Beta standing by.");
     expect(root.textContent).not.toContain("Alpha reporting in.");
 
@@ -605,6 +605,54 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
     await flushUi(80);
     expect(root.textContent).not.toContain("Approve 460 DIP companion popup?");
     expect(root.textContent).toContain("Beta standing by.");
+  });
+
+  it("fills only unambiguous unanswered choices and waits for explicit submission", async () => {
+    const ask = (id: string, at: number): CommodoreAsk => ({
+      id, at, objectiveId: "release", reason: "Release review",
+      questions: ["Deploy?", "Notify?", "Publish?", "Archive?"].map((text, index) => ({
+        id: id + index, text, multiSelect: false,
+        options: ["Yes", "No"].map((label) => ({ id: id + label, label })),
+      })),
+    });
+    const previous = (id: string, choices: string[]): CommodoreAsk => ({
+      ...ask(id, 1),
+      settled: {
+        by: "human", outcome: "answered", at: 2,
+        answers: choices.map((choice, index) => ({ questionId: id + index, selectedOptionIds: [id + choice], text: "" })),
+      },
+    });
+    const current = ask("current", 3);
+    current.questions[0]!.previousAskId = "a";
+    current.questions[1]!.previousAskId = "a";
+    current.questions[3]!.previousAskId = null;
+    const fixture = createCompanionFixture({ asksA: [
+      previous("a", ["Yes", "Yes", "Yes", "Yes"]),
+      previous("b", ["Yes", "No", "Yes", "Yes"]),
+      { ...previous("c", ["No", "Yes", "Yes", "Yes"]), objectiveId: "another" },
+      current,
+    ] });
+    const { slots } = createFakeScreenSlots({ connections: [fixture.connection], home: fixture.connection, preferred: "home" });
+    act(() => {
+      handle = mountCompanionChat(root, slots, {
+        initialTarget: { open: true, commodoreId: COMMODORE_A, openAsk: true },
+        initialLocale: "en", onClose: () => undefined,
+      });
+    });
+    await flushUi(80);
+    const choices = [...root.querySelectorAll<HTMLButtonElement>(".group-card-choice-pick")];
+    const selected = () => choices.map((button) => button.getAttribute("aria-pressed") === "true");
+    const submissions = () => fixture.requestedPaths.filter(({ path }) => path.endsWith("/commodore/ask/answer"));
+    expect(selected()).toEqual([false, false, false, false, false, false, false, false]);
+    act(() => choices[5]!.click());
+    act(() => root.querySelector<HTMLButtonElement>(".group-card-send.is-quiet")!.click());
+    expect(selected()).toEqual([true, false, false, false, false, true, false, false]);
+    act(() => choices[7]!.click());
+    act(() => choices[2]!.click());
+    expect(submissions()).toHaveLength(0);
+    act(() => root.querySelector<HTMLButtonElement>(".group-card-send:not(.is-quiet)")!.click());
+    await flushUi();
+    expect(submissions()).toHaveLength(1);
   });
 
   it("wires lightweight commodore board (inbox quick approve), attention-first header switcher, and external links", async () => {
@@ -760,6 +808,9 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
     expect(document.documentElement.style.colorScheme).toBe("light");
 
     // F1: switcher shows attention indicator for Beta while viewing Alpha, and sorts Beta first.
+    act(() => {
+      root.querySelector<HTMLButtonElement>('[data-companion-profile-trigger="true"]')?.click();
+    });
     const trigger = root.querySelector<HTMLButtonElement>('[data-companion-switcher-trigger="true"]');
     expect(trigger).not.toBeNull();
     expect(root.querySelector('[data-companion-switcher-attention="true"]')).not.toBeNull();
@@ -781,7 +832,7 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
     });
     await flushUi(100);
     expect(onSelectCommodore).toHaveBeenCalledWith(COMMODORE_B, "Beta Commodore", "home");
-    expect(root.querySelector("[data-companion-chat-title]")?.textContent).toBe("Beta Commodore");
+    expect(root.querySelector(".companion-chat-identity .conversation-pill-title")?.textContent).toBe("Beta Commodore");
 
     // D2: inbox quick approve renders and posts to /api/v1/objectives/criterion/approve.
     const quickBtn = root.querySelector<HTMLButtonElement>("button.commodore-decision-quick");
@@ -1015,7 +1066,7 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
     expect(openExternalSpy).toHaveBeenCalledWith("https://github.com/org/repo/pull/99");
 
     // Clicking "Open in Console" passes commodoreId, objectiveId, and connectionId.
-    const openConsoleBtn = root.querySelector<HTMLButtonElement>('[data-companion-objective-open-console="true"]');
+    const openConsoleBtn = root.querySelector<HTMLButtonElement>('[data-companion-chat-open-main="true"]');
     expect(openConsoleBtn).not.toBeNull();
     act(() => {
       openConsoleBtn?.click();
@@ -1067,6 +1118,8 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
     await flushUi(40);
     expect(root.querySelector('[data-companion-objective-drawer="true"]')).toBeNull();
     expect(onClose).not.toHaveBeenCalled();
+    act(() => { openConsoleBtn?.click(); });
+    expect(onOpenMainWindow).toHaveBeenLastCalledWith(COMMODORE_A, null, "home");
   });
 
   it("supports H1 multi-connection routing & remote/WSL badges, D1 inline tool approvals + openAsk auto-expand, and D3 keyboard switcher/cycling", async () => {
@@ -1205,11 +1258,24 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
     });
     await flushUi(120);
 
-    // D1: Inline ApprovalHost is mounted and renders pending approval with approve action.
+    // Compact windows must reveal the request before offering any decision.
+    vi.stubGlobal("innerHeight", 360);
+    act(() => { window.dispatchEvent(new Event("resize")); });
     const approvalHost = root.querySelector('[data-companion-approval-host="true"]');
     expect(approvalHost).not.toBeNull();
     expect(approvalHost?.getAttribute("data-pending-count")).toBe("1");
+    expect(approvalHost?.querySelector("[data-companion-approval-approve], [data-companion-approval-reject]")).toBeNull();
+    act(() => {
+      approvalHost?.querySelector<HTMLButtonElement>("[data-companion-approval-expand]")?.click();
+    });
     expect(root.textContent).toContain("Run build check");
+    act(() => {
+      approvalHost?.querySelector<HTMLButtonElement>("[data-companion-approval-expand]")?.click();
+    });
+    expect(approvalHost?.querySelector("[data-companion-approval-approve]")).toBeNull();
+    act(() => {
+      handle?.setTarget({ open: true, commodoreId: COMMODORE_A, connectionId: "home", openMode: "approvals" });
+    });
     act(() => {
       root.querySelector<HTMLButtonElement>('[data-companion-approval-approve="appr-1"]')?.click();
     });
@@ -1242,7 +1308,7 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
     });
     await flushUi(120);
     expect(onSelectCommodore).toHaveBeenCalledWith(COMMODORE_B, "Beta WSL", "wsl-ubuntu");
-    expect(root.querySelector('[data-companion-chat-title]')?.textContent).toBe("Beta WSL");
+    expect(root.querySelector('.companion-chat-identity .conversation-pill-title')?.textContent).toBe("Beta WSL");
     expect(root.querySelector('[data-companion-server-badge="header"]')?.getAttribute("data-connection-kind")).toBe("wsl");
     expect(root.textContent).toContain("WSL standing by.");
 
@@ -1265,6 +1331,7 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
       id: "obj-plan-1",
       theaterId: THEATER_A,
       title: "Planned Objective",
+      boardUpdatedAt: 1_700_000_050_000,
       createdAt: 1_700_000_001_000,
       commander: { sessionName: "cmd-plan", started: false },
       note: "",
@@ -1303,6 +1370,7 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
       ...plannedObj,
       id: "obj-review-full",
       title: "Review With Evidence & Followups",
+      boardUpdatedAt: 1_700_000_040_000,
       planning: false,
       commenced: true,
       awaitingReview: true,
@@ -1413,6 +1481,17 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
       });
     });
     await flushUi(100);
+
+    // Review priority wins over recency. Opening the link must keep the original composer mounted.
+    const composer = root.querySelector(".objectives-commodore-composer-input");
+    expect(composer).toBeTruthy();
+    act(() => root.querySelector<HTMLButtonElement>(".companion-recent-objective")?.click());
+    await flushUi(60);
+    expect(root.querySelector("[data-companion-objective-detail]")?.getAttribute("data-companion-objective-detail")).toBe(reviewObj.id);
+    expect(root.querySelector(".companion-recent-objective")).toBeNull();
+    act(() => root.querySelector<HTMLButtonElement>("[data-companion-objective-return-chat]")?.click());
+    await flushUi(60);
+    expect(root.querySelector(".objectives-commodore-composer-input")).toBe(composer);
 
     // Open Goals via shared CommodoreContextRail chip and inspect planned objective -> commence posts to /commander/start.
     act(() => {
@@ -1736,6 +1815,16 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
     });
     await flushUi(20);
+
+    // A background update belongs only to the remote conversation, even after revisiting a cached board.
+    const recent = () => root.querySelector(".companion-recent-objective");
+    expect(recent()).toBeNull();
+    act(() => handle?.setTarget({ open: true, commodoreId: COMMODORE_B, connectionId: "remote-lab" }));
+    await flushUi(120);
+    expect(recent()?.textContent).toContain(remoteProposalObj.title);
+    act(() => handle?.setTarget({ open: true, commodoreId: COMMODORE_A, connectionId: "home" }));
+    await flushUi(120);
+    expect(recent()).toBeNull();
 
     // Resolving the remote objective elsewhere via background SSE clears its switcher objective badge.
     remoteHasProposal = false;

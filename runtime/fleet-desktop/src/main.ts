@@ -2131,20 +2131,27 @@ async function boot(): Promise<void> {
         return win as unknown as CompanionChatWindowLike;
       },
       hideMainWindow: () => window?.hide(),
-      showMainWindow: async (commodoreId, objectiveId, connectionId, screen) => {
+      showMainWindow: async (commodoreId, objectiveId, connectionId, screen, draft, askId) => {
         const payload: CompanionFocusTarget | null = (connectionId || commodoreId || objectiveId || screen)
           ? {
               ...(connectionId ? { connectionId } : {}),
               ...(commodoreId ? { commodoreId } : {}),
               ...(objectiveId ? { objectiveId } : {}),
+              ...(askId ? { askId } : {}),
+              ...(draft ? { draft } : {}),
               ...(screen ? { surface: screen.surface, ...(screen.section ? { section: screen.section } : {}) } : {}),
             }
           : null;
         if (payload) {
           pendingCompanionFocusTarget = payload;
         }
-        await lifecycle.show();
-        if (payload && consoleShown) {
+        try {
+          await lifecycle.show();
+        } catch (error) {
+          if (pendingCompanionFocusTarget === payload) pendingCompanionFocusTarget = null;
+          throw error;
+        }
+        if (payload && pendingCompanionFocusTarget === payload && consoleShown) {
           pendingCompanionFocusTarget = null;
           screenBridge?.emit("companion.focusCommodore", payload);
         }

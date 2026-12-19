@@ -1,5 +1,6 @@
 // Slot definitions: what the shared screen asks its runtime to provide.
 // The shapes in this file are fixed by docs/arch-transition-contract.md, section 6. Change them only through a contract revision.
+import type { ConversationReference } from "@fleet-console/protocol/features/execution/shared/conversation/references";
 import type { ApiContractInfo } from "@fleet-console/protocol/api/contract";
 import type {
   PresenceActivityClientPayload,
@@ -243,6 +244,14 @@ export interface DesktopCompanionMainWindowScreen {
   readonly section?: "pool" | "providers";
 }
 
+export interface DesktopCompanionDraft {
+  readonly text: string;
+  readonly objectiveId?: string;
+  readonly references?: readonly (Required<Pick<ConversationReference, "id" | "label" | "kind">> & Pick<ConversationReference, "commodoreId">)[];
+  readonly expiresAt: number;
+  finish(accepted: boolean): void;
+}
+
 export interface DesktopCompanionControls {
   /** Whether Desktop Companion entry is allowed (enables the hover entry chip on The World row without launching immediately). */
   readonly enabled: SlotValue<boolean>;
@@ -257,7 +266,7 @@ export interface DesktopCompanionControls {
    * Subscribe to commodore/objective focus requests sent when opening the main window from Desktop Companion.
    * `screen`, when present, asks the main window to open that screen (the Models page) instead of a conversation.
    */
-  readonly onFocusCommodore?: ((listener: (commodoreId: string | null, objectiveId?: string | null, connectionId?: string | null, screen?: DesktopCompanionMainWindowScreen | null) => void) => () => void) | null;
+  readonly onFocusCommodore?: ((listener: (commodoreId: string | null, objectiveId?: string | null, connectionId?: string | null, screen?: DesktopCompanionMainWindowScreen | null, draft?: DesktopCompanionDraft, askId?: string) => void) => () => void) | null;
   /** Subscribe to Desktop Companion entry transitions (window close, global shortcut, tray) so the hidden main window can unload heavy 3D resources. */
   readonly onEnter?: ((listener: () => void) => () => void) | null;
 }

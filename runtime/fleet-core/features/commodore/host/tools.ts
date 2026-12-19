@@ -87,8 +87,14 @@ export function createCommodoreTools(options: CommodoreToolsOptions): readonly C
   /** 질문 한 건 — 선택지는 이름으로, 답은 질문마다 고른 이름·직접 쓴 말·내 의견 표시로. */
   const askView = (ask: CommodoreAsk) => ({
     askId: ask.id, at: stamp(ask.at), reason: ask.reason, objectiveId: ask.objectiveId,
+    ...(ask.blockingMissionId ? { blockingMissionId: ask.blockingMissionId } : {}),
     state: ask.settled?.outcome ?? "open",
-    questions: ask.questions.map((question) => ({ ...(question.header ? { header: question.header } : {}), text: question.text, options: question.options.map((option) => option.label), multiSelect: question.multiSelect })),
+    questions: ask.questions.map((question) => ({
+      ...(question.previousAskId !== undefined ? { previousAskId: question.previousAskId } : {}),
+      ...(question.header ? { header: question.header } : {}),
+      text: question.text, options: question.options.map((option) => option.label), multiSelect: question.multiSelect,
+      ...(question.options.some((option) => option.description) ? { optionDescriptions: question.options.map((option) => option.description ?? "") } : {}),
+    })),
     ...(ask.settled ? { settledAt: stamp(ask.settled.at) } : {}),
     // 답 줄은 저장된 답의 순서다 — 내 의견(선택지를 모두 버리고 쓴 말) 표시는 같은 답에서 판정한다.
     ...(ask.settled?.outcome === "answered" ? { answers: askAnswerLines(ask).map((line, index) => {
@@ -266,12 +272,19 @@ export function createCommodoreTools(options: CommodoreToolsOptions): readonly C
     },
   }, caller));
 
-  // 사람에게 묻기 — 보드 항목이 아닌 물음. 질문 모양과 상한은 지휘관의 결정 요청과 같다(멤버·임무 가리킴만 없다).
+  // 사람에게 묻기 — 보드 항목이 아닌 물음. 사령관은 출처를 가리키고 답은 사람만 보낸다.
   const askSpec = defineConsoleTool({
     name: "console_ask",
-    description: "Ask the person what is not a waiting board item. List reads their answer and marks it read.",
+    description: "Ask the person about a decision outside waiting board items. For an objective, inspect its mission graph and list prior answers before asking. List marks answers read.",
     actions: {
-      send: { kind: "write", callers: ["commodore"], input: z.object({ questions: z.array(decisionQuestionSchema.omit({ missionId: true, memberId: true })).min(1).max(MAX_DECISION_QUESTIONS).describe("Questions with header, text and options (or none). The person may always write their own answer."), reason: z.string().trim().min(1).max(MAX_ASK_REASON).describe("Why you ask."), objectiveId: ids.optional().describe("This Theater objective the question is about.") }) },
+      send: { kind: "write", callers: ["commodore"], input: z.object({
+        questions: z.array(decisionQuestionSchema.omit({ missionId: true, memberId: true }).extend({
+          previousAskId: ids.nullable().optional().describe("Same objective and identical question, meaning and choices: cite the answered askId. Set null if unsure or conflicting."),
+        })).min(1).max(MAX_DECISION_QUESTIONS).describe("Set previousAskId for each question or null if no match. The person can always write their own answer."),
+        reason: z.string().trim().min(1).max(MAX_ASK_REASON).describe("One short line in the person's language explaining what is waiting for their answer and why."),
+        objectiveId: ids.optional().describe("This Theater objective the question is about."),
+        blockingMissionId: ids.optional().describe("Exact missionId of this objective's unfinished prerequisite blocked on this answer. Omit if unclear."),
+      }) },
       withdraw: { kind: "write", callers: ["commodore"], input: z.object({ askId: ids.describe("Open question id to withdraw.") }) },
       list: { kind: "read", callers: ["commodore"], input: z.object({ limit: z.number().int().min(1).max(20).optional().describe("Default 20; reading marks answers read.") }) },
     },
@@ -286,7 +299,12 @@ export function createCommodoreTools(options: CommodoreToolsOptions): readonly C
           const objective = call.objectiveId ? options.objective?.(call.objectiveId) ?? null : null;
           if (call.objectiveId && !objective) throw new Error("unknown_objective");
           const turnMeta = options.turnMeta?.();
-          const { ask: created, reused } = options.store.askAdd(options.commodoreId, { questions: call.questions, reason: call.reason, objective: objective ? { id: objective.id, title: objective.title } : null, ...(turnMeta ? { turnMeta } : {}) });
+          const { ask: created, reused } = options.store.askAdd(options.commodoreId, {
+            questions: call.questions, reason: call.reason,
+            ...(call.blockingMissionId ? { blockingMissionId: call.blockingMissionId } : {}),
+            objective: objective ? { id: objective.id, title: objective.title } : null,
+            ...(turnMeta ? { turnMeta } : {}),
+          });
           return text({ askId: created.id, reused, open: openCount() });
         }
         if (call.action === "withdraw") {

@@ -170,7 +170,7 @@ function toInlineRef(ref: CommodoreReference): ComposerInlineRef {
   return { id: ref.id, label: ref.title, kind: "objective", tone: "amber", iconKey: "target" };
 }
 
-function fromInlineRef(ref: ComposerInlineRef): CommodoreReference | null {
+export function fromInlineRef(ref: ComposerInlineRef): CommodoreReference | null {
   if (ref.kind === "peerObjective" && ref.commodoreId) return { id: ref.id, title: ref.label, kind: ref.kind, commodoreId: ref.commodoreId };
   if (ref.kind === "tool" && (ref.id === "browser" || ref.id === "computer")) return { id: ref.id, title: ref.label, kind: ref.kind };
   if (ref.kind === "tab") return { id: ref.id, title: ref.label, kind: ref.kind };
@@ -179,6 +179,12 @@ function fromInlineRef(ref: ComposerInlineRef): CommodoreReference | null {
     return { id: ref.id, title: ref.label, kind: "plugin", ...(ref.iconUrl ? { iconUrl: ref.iconUrl } : {}) };
   }
   return ref.kind === "objective" ? { id: ref.id, title: ref.label } : null;
+}
+
+export function canAppendReferences(refs: readonly CommodoreReference[]): boolean {
+  return refs.length <= MAX_COMMODORE_REFERENCES
+    && refs.filter(isEntityReference).length <= MAX_COMMODORE_ENTITY_REFERENCES
+    && new Set(refs.map(referenceKey)).size === refs.length;
 }
 
 /** 중복·상한을 넘는 참조 노드를 걸러낸다(총 12개, 동료 사령관·목표 합계 3개). */

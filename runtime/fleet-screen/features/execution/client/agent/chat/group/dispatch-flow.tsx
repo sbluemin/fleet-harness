@@ -242,7 +242,7 @@ export const DispatchFlowBlock = React.memo(function DispatchFlowBlock({
                 return (
                   <span className="dispatch-flow-ribbon-single">
                     {mark ? <span className="dispatch-flow-ribbon-mark" aria-hidden="true">{mark}</span> : null}
-                    <span className="dispatch-flow-ribbon-title">{singleTarget.title}</span>
+                    <span className="dispatch-flow-ribbon-title" data-objective-title={singleTarget.targetId}>{singleTarget.title}</span>
                     <span className="dispatch-flow-ribbon-trail">
                       {skipped > 0 ? <span className="dispatch-flow-ribbon-more">… +{skipped} →</span> : null}
                       {trail.map((step, idx) => (
@@ -263,7 +263,7 @@ export const DispatchFlowBlock = React.memo(function DispatchFlowBlock({
                         {index > 0 ? <span className="dispatch-flow-ribbon-arrow" aria-hidden="true">+</span> : null}
                         <span className="dispatch-flow-ribbon-node">
                           {mark ? <span className="dispatch-flow-ribbon-mark" aria-hidden="true">{mark}</span> : null}
-                          <span className="dispatch-flow-ribbon-title">{target.title}</span>
+                          <span className="dispatch-flow-ribbon-title" data-objective-title={target.targetId}>{target.title}</span>
                           <span className={`dispatch-flow-ribbon-state is-${target.finalTone}`}>
                             · {target.liveStatus?.text ?? target.finalLabel}
                           </span>
@@ -317,13 +317,13 @@ export const DispatchFlowBlock = React.memo(function DispatchFlowBlock({
               onClick={openTarget}
             >
               {mark ? <span className="dispatch-flow-node-mark" aria-hidden="true">{mark}</span> : null}
-              <span className="dispatch-flow-node-title">{target.title}</span>
+              <span className="dispatch-flow-node-title" data-objective-title={target.targetId}>{target.title}</span>
               <span className="dispatch-flow-open-glyph" aria-hidden="true">↗</span>
             </button>
           ) : (
             <span className="dispatch-flow-node-target">
               {mark ? <span className="dispatch-flow-node-mark" aria-hidden="true">{mark}</span> : null}
-              <span className="dispatch-flow-node-title">{target.title}</span>
+              <span className="dispatch-flow-node-title" data-objective-title={target.targetId}>{target.title}</span>
             </span>
           )}
           {liveStatus && !hideLiveStatus ? (

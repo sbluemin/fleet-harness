@@ -96,7 +96,7 @@ export interface CommodoreStore {
    * 사람에게 묻는다 — 기록에 `ask` 줄을 남긴다. 같은 목표에 같은 질문이 이미 서 있으면 그 질문을 그대로 둔다(reused).
    * 서 있는 질문이 상한(`MAX_OPEN_ASKS`)이면 `too_many_asks`.
    */
-  askAdd(commodoreId: string, input: { readonly questions: readonly AskQuestionInput[]; readonly reason: string; readonly objective: { readonly id: string; readonly title: string } | null; readonly turnMeta?: CommodoreTranscriptTurnMeta }): { readonly state: CommodoreState; readonly ask: CommodoreAsk; readonly reused: boolean };
+  askAdd(commodoreId: string, input: { readonly questions: readonly AskQuestionInput[]; readonly blockingMissionId?: string; readonly reason: string; readonly objective: { readonly id: string; readonly title: string } | null; readonly turnMeta?: CommodoreTranscriptTurnMeta }): { readonly state: CommodoreState; readonly ask: CommodoreAsk; readonly reused: boolean };
   /** 사령관이 질문을 거둔다. 이미 거둔 질문은 그대로(withdrawn false), 답한 질문은 `ask_already_answered`. */
   askWithdraw(commodoreId: string, askId: string): { readonly state: CommodoreState; readonly ask: CommodoreAsk; readonly withdrawn: boolean };
   /**
@@ -113,6 +113,7 @@ export interface CommodoreStore {
 }
 
 export interface AskQuestionInput {
+  readonly previousAskId?: string | null | undefined;
   readonly header?: string | undefined;
   readonly text: string;
   readonly options: readonly { readonly label: string; readonly description?: string | undefined }[];
@@ -459,7 +460,7 @@ export function createCommodoreStore(options: CommodoreStoreOptions): CommodoreS
       if (!reason || reason.length > MAX_ASK_REASON) throw new CommodoreStoreError("invalid_request");
       const current = load(commodoreId);
       const asks = current.asks ?? [];
-      // 저장될 모양 그대로 비교한다 — 같은 목표에 같은 질문이 서 있으면 다시 묻지 않는다.
+      // 근거가 달라도 같은 목표에 같은 질문이 서 있으면 초안과 최초 요청을 그대로 둔다.
       const shape = (questions: readonly AskQuestionInput[]) =>
         questions.map((question) => ({ ...(question.header ? { header: question.header } : {}), text: question.text, options: question.options.map((option) => ({ label: option.label, ...(option.description ? { description: option.description } : {}) })), multiSelect: question.options.length > 0 && question.multiSelect === true }));
       const objectiveId = input.objective?.id ?? null;
@@ -468,7 +469,15 @@ export function createCommodoreStore(options: CommodoreStoreOptions): CommodoreS
       if (asks.filter((ask) => !ask.settled).length >= MAX_OPEN_ASKS) throw new CommodoreStoreError("too_many_asks", undefined, { limit: MAX_OPEN_ASKS });
       const ask: CommodoreAsk = {
         id: `a_${randomUUID()}`, at: now(), reason, objectiveId,
-        questions: shape(input.questions).map((question) => ({ id: randomUUID(), ...question, options: question.options.map((option) => ({ id: randomUUID(), ...option })) })),
+        ...(objectiveId && input.blockingMissionId ? { blockingMissionId: input.blockingMissionId } : {}),
+        questions: shape(input.questions).map((question, index) => {
+          const { previousAskId } = input.questions[index]!;
+          return {
+            id: randomUUID(), ...question,
+            ...(previousAskId !== undefined ? { previousAskId } : {}),
+            options: question.options.map((option) => ({ id: randomUUID(), ...option })),
+          };
+        }),
       };
       const state = commit(commodoreId, { ...current, asks: keptAsks([...asks, ask]) }, "asks");
       const turnMeta = input.turnMeta

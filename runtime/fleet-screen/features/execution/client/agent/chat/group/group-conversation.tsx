@@ -2111,15 +2111,16 @@ function CommodoreReportGoals({ report, owner, open, language }: {
         const receivedAt = objective.receivedAt ?? report.receivedAt;
         const stateLabel = objective.state ? t(`group.goal.state.${objective.state}`) : undefined;
         return <ReportGoal key={`${report.blockId}:${objective.id}:${receivedAt ?? ""}`}
-          title={objective.title} state={objective.state} stateLabel={stateLabel} tone={toneOf(objectiveRecordAvatarKey(objective.id))}
+          objectiveId={objective.id} title={objective.title} state={objective.state} stateLabel={stateLabel} tone={toneOf(objectiveRecordAvatarKey(objective.id))}
           index={index} receivedAt={receivedAt} onOpen={open ? () => open(objective.id, owner) : undefined} />;
       })}
     </div>
   );
 }
 
-function ReportGoal({ title, state, stateLabel, tone, index, receivedAt, onOpen }: {
+function ReportGoal({ objectiveId, title, state, stateLabel, tone, index, receivedAt, onOpen }: {
   readonly title: string;
+  readonly objectiveId: string;
   readonly state: ConversationMessageReport["objectives"][number]["state"];
   readonly stateLabel: string | undefined;
   readonly tone: string;
@@ -2142,7 +2143,7 @@ function ReportGoal({ title, state, stateLabel, tone, index, receivedAt, onOpen 
       <span className="group-chat-goal-glyph-wrap" aria-hidden="true" style={delayStyle}>
         <ReportGoalGlyph />
       </span>
-      <span className="group-chat-goal-label" style={delayStyle}>{title}</span>
+      <span className="group-chat-goal-label" data-objective-title={objectiveId} style={delayStyle}>{title}</span>
       {state && stateLabel ? (
         <span className={`group-chat-goal-state is-state-${state}${isActiveReportObjectiveState(state) ? " is-state-active" : ""}`} style={delayStyle}>
           <span className="group-chat-goal-state-sep" aria-hidden="true">·</span>
@@ -2333,7 +2334,7 @@ function BoardActionTargetLine({ entry, target, language, time, action, onOpenRe
       {name ? <>
         <span className="group-chat-line-sep" aria-hidden="true">·</span>
         {mark ? <span className="group-chat-line-target-mark" aria-hidden="true">{mark}</span> : null}
-        <span className="group-chat-line-target" title={name}>{name}</span>
+        <span className="group-chat-line-target" data-objective-title={objectiveId} title={name}>{name}</span>
       </> : null}
       {status ? <>
         <span className="group-chat-line-sep" aria-hidden="true">·</span>

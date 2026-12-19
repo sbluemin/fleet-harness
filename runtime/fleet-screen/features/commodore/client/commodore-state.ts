@@ -1,7 +1,7 @@
 import type { CommodoreClientDeps, CommodoreTasksList } from "./deps.js";
 import { useCallback, useEffect, useRef, useSyncExternalStore, type ComponentType } from "react";
 import { uploadComposerAttachment, discardComposerAttachment } from "../../execution/client/composer-primitives/attachments.js";
-import { createDecisionDraft, type DecisionDraft } from "../../execution/shared/conversation/decision-draft.js";
+import { createAskDraft, type AskDraft } from "./ask-draft.js";
 import { createConversationStream } from "../../execution/shared/conversation/stream.js";
 import { subscribe as subscribeConsoleStore } from "../../../core/client/src/integration/store.js";
 import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
@@ -144,7 +144,7 @@ interface CommodoreStateBucket {
   readonly loadedTranscriptLru: string[];
   readonly memories: Map<string, CommodoreMemoryView>;
   readonly memoryRequests: Map<string, number>;
-  readonly askDrafts: Map<string, Map<string, DecisionDraft>>;
+  readonly askDrafts: Map<string, Map<string, AskDraft>>;
   readonly openAskMemo: Map<string, { readonly source: readonly CommodoreAsk[] | undefined; readonly open: readonly CommodoreAsk[] }>;
   enabledSnapshot: boolean;
   /** 전역 설정을 한 번이라도 읽었는가 — 읽기 전에는 실험 기능 켜짐을 모른다. */
@@ -191,7 +191,7 @@ function clearBucketData(bucket: CommodoreStateBucket): void {
   bucket.loadedSwitchEpoch.clear();
   bucket.memories.clear();
   bucket.memoryRequests.clear();
-  bucket.askDrafts.clear();
+  for (const id of bucket.askDrafts.keys()) dropAskDrafts(bucket, id);
   bucket.openAskMemo.clear();
   bucket.loadedTranscriptLru.length = 0;
   bucket.peekCommodore = null;
@@ -379,8 +379,7 @@ function setTheaterInBucket(
   const drafts = bucket.askDrafts.get(theaterId);
   if (drafts && patch.view && patch.view.state.asks !== current.view?.state.asks) {
     const open = new Set(patch.view.state.asks?.filter((ask) => !ask.settled).map((ask) => ask.id));
-    for (const id of drafts.keys()) if (!open.has(id)) drafts.delete(id);
-    if (!drafts.size) bucket.askDrafts.delete(theaterId);
+    for (const id of drafts.keys()) if (!open.has(id)) dropAskDrafts(bucket, theaterId, id);
   }
   bucket.theaters.set(theaterId, next);
   if (announce) emitBucket(bucket, server);
@@ -686,7 +685,7 @@ function pruneMissingCommodoreInBucket(
   bucket.loadedSwitchEpoch.delete(commodoreId);
   bucket.memories.delete(commodoreId);
   bucket.memoryRequests.delete(commodoreId);
-  bucket.askDrafts.delete(commodoreId);
+  dropAskDrafts(bucket, commodoreId);
   bucket.openAskMemo.delete(commodoreId);
   removeFromTranscriptLru(bucket, commodoreId);
   if (bucket.peekCommodore === commodoreId) bucket.peekCommodore = null;
@@ -1127,9 +1126,21 @@ export const skipCommodoreFailed = (theaterId: string) => write(theaterId, "/com
 export const stopCommodore = (commodoreId: string) => write(commodoreId, "/commodore/stop", {});
 export const clearCommodore = (theaterId: string) => write(theaterId, "/commodore/clear", { confirm: true });
 
+function dropAskDrafts(bucket: CommodoreStateBucket, commodoreId: string, askId?: string) {
+  const drafts = bucket.askDrafts.get(commodoreId);
+  if (!drafts) return;
+  for (const [id, draft] of drafts) {
+    if (askId !== undefined && askId !== id) continue;
+    draft.dispose(askId !== undefined);
+    drafts.delete(id);
+  }
+  if (!drafts.size) bucket.askDrafts.delete(commodoreId);
+}
+
 /** 같은 연결·사령관 안에서도 질문마다 따로 보관한다. 접힌 채 끝난 질문도 상태 수신 시 정리한다. */
-export function commodoreAskDraft(commodoreId: string, askId: string): DecisionDraft {
-  const { bucket } = resolveBucket();
+export function commodoreAskDraft(commodoreId: string, ask: CommodoreAsk): AskDraft {
+  const { bucket, server } = resolveBucket();
+  const askId = ask.id;
   let drafts = bucket.askDrafts.get(commodoreId);
   if (!drafts) {
     drafts = new Map();
@@ -1137,7 +1148,7 @@ export function commodoreAskDraft(commodoreId: string, askId: string): DecisionD
   }
   let draft = drafts.get(askId);
   if (!draft) {
-    draft = createDecisionDraft();
+    draft = createAskDraft(server?.id, commodoreId, ask);
     drafts.set(askId, draft);
   }
   return draft;
@@ -1156,12 +1167,12 @@ export async function answerCommodoreAsk(theaterId: string, askId: string, answe
     await write(theaterId, "/commodore/ask/answer", { askId, answers });
   } catch (error) {
     if (error instanceof Error && STALE_ASK_CODES.has(error.message)) {
-      bucket.askDrafts.get(theaterId)?.delete(askId);
+      dropAskDrafts(bucket, theaterId, askId);
       if (getActiveServer() === server) void loadCommodore(theaterId, true).catch(() => undefined);
     }
     throw error;
   }
-  bucket.askDrafts.get(theaterId)?.delete(askId);
+  dropAskDrafts(bucket, theaterId, askId);
 }
 
 export function uploadCommodoreAttachment(file: Blob): Promise<{ readonly id: string }> {

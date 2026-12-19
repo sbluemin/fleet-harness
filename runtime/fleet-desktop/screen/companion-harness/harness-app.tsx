@@ -132,6 +132,7 @@ export function HarnessApp() {
   const [injectedStates, setInjectedStates] = useState<Readonly<Record<string, HarnessCommodoreStateKind>>>({});
 
   const [bridgeSnapshot, setBridgeSnapshot] = useState<HarnessBridgeSnapshot>({
+    lastConsoleTarget: null,
     selectionRequests: [],
     selectionCount: 0,
     lastSelectedCommodoreId: null,
@@ -702,6 +703,11 @@ export function HarnessApp() {
           <h2 className="companion-harness-section-title">
             {isKo ? "선택 요청 기록 · 실시간 호버" : "Selection Requests & Live Hover"}
           </h2>
+          {bridgeSnapshot.lastConsoleTarget && (
+            <div data-testid="harness-console-target">
+              {isKo ? "콘솔 열기" : "Open Console"} · {bridgeSnapshot.lastConsoleTarget.connectionId} / {bridgeSnapshot.lastConsoleTarget.commodoreId}
+            </div>
+          )}
           <div className="companion-harness-stat-grid">
             <div className="companion-harness-stat">
               <span className="companion-harness-stat-label">

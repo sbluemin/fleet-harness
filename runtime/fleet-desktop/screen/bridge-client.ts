@@ -289,6 +289,7 @@ export interface DesktopBridgeClient {
     summonChat(): Promise<{ readonly ok: true }>;
     selectCommodore(input: CompanionSelectCommodoreInput): Promise<{ readonly ok: true }>;
     closeChat(): Promise<{ readonly ok: true }>;
+    finishDraft(input: { id: string; accepted: boolean }): Promise<{ readonly ok: true }>;
     openMainWindow(input?: CompanionOpenMainWindowInput): Promise<{ readonly ok: true }>;
   };
   readonly streamSender: {
@@ -513,6 +514,7 @@ export const PRELOAD_BRIDGE_METHODS = Object.freeze({
     "selectCommodore",
     "closeChat",
     "openMainWindow",
+    "finishDraft",
   ] as const satisfies readonly (keyof DesktopBridgeClient["companion"])[]),
   streamSender: Object.freeze([
     "reportCapabilities",
@@ -1846,6 +1848,10 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
       },
       async summonChat() {
         record("companion.summonChat", {});
+        return { ok: true };
+      },
+      async finishDraft(input) {
+        record("companion.finishDraft", input);
         return { ok: true };
       },
       async openMainWindow(input) {

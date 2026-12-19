@@ -1,3 +1,4 @@
+import { askEvidence } from "./ask-evidence.js";
 import { useMemo } from "react";
 
 import type { ConversationDecision, ConversationSpeaker } from "../../execution/shared/conversation/types.js";
@@ -39,7 +40,7 @@ export function CommodoreAskCard({ ask, theaterId, contextTheaterId = "", t, lan
   const titleOf = (objectiveId: string) => askObjectiveTitle(board, view?.asks?.objectives, objectiveId);
   return (
     <Card
-      decision={askDecision(ask, { theaterId, contextTheaterId: board.objectives.find((row) => row.id === ask.objectiveId)?.theaterId ?? contextTheaterId, t, onEnded, objectiveOnBoard: ask.objectiveId ? titleOf(ask.objectiveId) !== null : false })}
+      decision={askDecision(ask, view?.state.asks ?? [], { theaterId, contextTheaterId: board.objectives.find((row) => row.id === ask.objectiveId)?.theaterId ?? contextTheaterId, t, onEnded, objectiveOnBoard: ask.objectiveId ? titleOf(ask.objectiveId) !== null : false })}
       asker={asker}
       language={language}
       commodoreId={theaterId}
@@ -49,7 +50,7 @@ export function CommodoreAskCard({ ask, theaterId, contextTheaterId = "", t, lan
 }
 
 /** 사령관의 질문 → 그룹 대화 결정 카드의 계약. 질문·선택지는 그대로 옮기고, 이미 끝난 질문의 거절만 카드 밖으로 돌린다. */
-function askDecision(ask: CommodoreAsk, { theaterId, contextTheaterId, t, onEnded, objectiveOnBoard }: {
+function askDecision(ask: CommodoreAsk, history: readonly CommodoreAsk[], { theaterId, contextTheaterId, t, onEnded, objectiveOnBoard }: {
   readonly theaterId: string;
   readonly contextTheaterId: string;
   readonly t: T;
@@ -58,12 +59,13 @@ function askDecision(ask: CommodoreAsk, { theaterId, contextTheaterId, t, onEnde
 }): ConversationDecision {
   const objectiveId = ask.objectiveId;
   return {
-    draft: commodoreAskDraft(theaterId, ask.id),
+    draft: commodoreAskDraft(theaterId, ask),
     id: ask.id,
     title: ask.questions[0]?.text ?? "",
     createdAt: ask.at,
     questions: ask.questions.map((question) => ({
       id: question.id,
+      evidence: askEvidence(ask, question, history),
       ...(question.header ? { header: question.header } : {}),
       text: question.text,
       multiSelect: question.multiSelect,

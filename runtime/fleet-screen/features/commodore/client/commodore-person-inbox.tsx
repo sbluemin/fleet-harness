@@ -55,6 +55,7 @@ interface InboxItem {
  * 데스크톱 대화는 둘을 입력창 위 줄 가운데 칸에 함께 세워(설정 칩·쿼터 링은 양끝에 남는다) 펼친 내용이 결정 줄에서 꼬리표처럼 이어진다.
  */
 export interface CommodoreDecisionDock {
+  readonly expandedAskId: string | null;
   readonly line: ReactNode;
   /** 제목을 눌러 펼친 내용 — 입력창 위 독 흐름 안. */
   readonly card: ReactNode;
@@ -282,7 +283,7 @@ export function useCommodoreDecisionDock({ theaterId, contextTheaterId = "", lan
     </div>
   );
 
-  return { line, card };
+  return { line, card, expandedAskId: open && !blockedTarget ? current.ask?.id ?? null : null };
 }
 
 /** 사유까지 넘치면 앞의 대상과 끝의 행동을 남기고 가운데를 줄인다. 실제 생략 여부는 줄의 남은 폭으로 정한다. */

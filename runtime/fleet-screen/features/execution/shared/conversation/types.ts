@@ -49,6 +49,12 @@ export interface ConversationHold {
   readonly reveal?: { readonly label: LocalizedText; readonly run: () => void };
 }
 
+export interface DecisionEvidence {
+  readonly selected: readonly string[];
+  readonly at: number;
+  readonly reason: string;
+}
+
 export interface ConversationDecision {
   /** 같은 질문을 함께 띄우거나 다시 여는 표면은 한 초안을 공유한다. */
   readonly draft?: DecisionDraft;
@@ -56,6 +62,7 @@ export interface ConversationDecision {
   readonly title: string;
   readonly createdAt: number;
   readonly questions: readonly {
+    readonly evidence?: DecisionEvidence | undefined;
     readonly id: string;
     /** 질문 위에 칩으로 서는 짧은 머리말. 없으면 서지 않는다. */
     readonly header?: string;

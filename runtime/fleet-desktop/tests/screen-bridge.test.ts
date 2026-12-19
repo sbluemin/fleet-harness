@@ -223,6 +223,7 @@ function makeStubHandlers(): DesktopBridgeHandlers {
     "companion.setPointerPassthrough": () => ({ ok: true }),
     "companion.selectCommodore": () => ({ ok: true }),
     "companion.closeChat": () => ({ ok: true }),
+    "companion.finishDraft": () => ({ ok: true }),
     "companion.openMainWindow": () => ({ ok: true }),
     "companion.openExternal": () => ({ ok: true }),
     "companion.saveActorPosition": () => ({ ok: true }),
@@ -546,7 +547,7 @@ describe("sandboxed preload API surface", () => {
     expect(Object.keys(api.popups).sort()).toEqual(Object.keys(POPUPS_BRIDGE_ACTIONS).sort());
     expect(Object.keys(api.chrome).sort()).toEqual(Object.keys(CHROME_BRIDGE_ACTIONS).sort());
     expect(Object.keys(api.updates).sort()).toEqual(Object.keys(UPDATES_BRIDGE_ACTIONS).sort());
-    expect(Object.keys(api.companion).sort()).toEqual(["closeChat", "enter", "getState", "openMainWindow", "selectCommodore", "setEnabled", "setShortcut", "summonChat"]);
+    expect(Object.keys(api.companion).sort()).toEqual(["closeChat", "enter", "finishDraft", "getState", "openMainWindow", "selectCommodore", "setEnabled", "setShortcut", "summonChat"]);
     await api.shell.setLocale({ locale: "ko" });
     expect(invokeSpy).toHaveBeenLastCalledWith(BRIDGE_CALL_CHANNEL, "shell.setLocale", { locale: "ko" });
 

@@ -15,7 +15,7 @@ export function createDecisionDraft() {
       listeners.add(listener);
       return () => { listeners.delete(listener); };
     },
-    update(change: (current: Answers) => Answers) {
+    update(change: (current: Answers) => Answers, _source?: "fill") {
       answers = change(answers);
       for (const listener of listeners) listener();
     },

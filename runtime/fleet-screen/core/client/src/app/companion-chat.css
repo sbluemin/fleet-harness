@@ -34,7 +34,7 @@
   flex: none;
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   gap: var(--space-2);
   min-height: 44px;
   padding: var(--space-2) var(--space-3);
@@ -44,21 +44,34 @@
   user-select: none;
 }
 
-.companion-chat-identity {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
+.companion-chat-head > .companion-chat-identity {
+  flex: 1;
   min-width: 0;
-  flex: 1 1 auto;
 }
 
-.companion-chat-switcher {
-  min-width: 0;
+.companion-chat-body > .companion-chat-identity {
+  position: relative;
+  z-index: 20;
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-1);
+  padding-bottom: var(--space-2);
+}
+
+.companion-chat-identity .conversation-avatar-header {
+  flex: none;
+  pointer-events: auto;
+}
+
+/* The avatar opens the profile independently of the context pill. */
+.companion-chat-identity .avatar-context-trigger::before {
+  content: none;
 }
 
 .companion-chat-switcher-trigger {
-  flex: 1 1 auto;
+  flex: none;
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
@@ -75,8 +88,7 @@
   transition: background var(--duration-fast) var(--ease-soft);
 }
 
-.companion-chat-switcher-trigger:hover,
-.companion-chat-switcher-trigger[aria-expanded="true"] {
+.companion-chat-switcher-trigger:hover {
   background: var(--wash-hover);
 }
 
@@ -86,6 +98,7 @@
 }
 
 .companion-chat-name-row {
+  max-width: 90%;
   display: flex;
   align-items: center;
   gap: 5px;
@@ -119,26 +132,34 @@
   color: var(--text-secondary);
 }
 
-.companion-chat-switcher-caret {
+.companion-profile-avatar {
+  display: grid;
+  position: relative;
   flex: none;
-  display: block;
-  width: 14px;
-  height: 14px;
-  color: var(--text-secondary);
-  transition: transform var(--duration-fast) var(--ease-soft), color var(--duration-fast) var(--ease-soft);
-}
-
-.companion-chat-switcher-trigger:hover .companion-chat-switcher-caret,
-.companion-chat-switcher-trigger[aria-expanded="true"] .companion-chat-switcher-caret {
-  color: var(--text-primary);
-}
-
-.companion-chat-switcher-trigger[aria-expanded="true"] .companion-chat-switcher-caret {
-  transform: rotate(180deg);
 }
 
 .companion-chat-attention-dot {
-  flex: none;
+  position: absolute;
+  right: -5px;
+  top: -5px;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  border-radius: var(--radius-pill);
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+}
+
+.companion-chat-attention-dot:is(:hover, :focus-visible) {
+  background: var(--wash-hover);
+}
+
+.companion-chat-attention-dot::before {
+  content: "";
   width: 6px;
   height: 6px;
   border-radius: var(--radius-pill);
@@ -147,12 +168,14 @@
 
 .companion-chat-switcher-menu {
   position: absolute;
-  top: calc(100% + var(--space-1));
-  left: 0;
+  top: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(360px, calc(100vw - 24px));
   z-index: 40;
   min-width: 260px;
   max-width: min(360px, calc(100vw - var(--space-4)));
-  max-height: 340px;
+  max-height: min(340px, calc(100dvh - 192px));
   display: flex;
   flex-direction: column;
   gap: var(--space-1);
@@ -686,14 +709,17 @@
   color: var(--text-secondary);
 }
 
+.companion-recent-objective [data-tone="warn"],
 .companion-objective-badge[data-tone="warn"] {
   color: var(--warn);
 }
 
+.companion-recent-objective [data-tone="live"],
 .companion-objective-badge[data-tone="live"] {
   color: var(--aurora);
 }
 
+.companion-recent-objective [data-tone="good"],
 .companion-objective-badge[data-tone="good"] {
   color: var(--text-secondary);
 }
@@ -1465,22 +1491,13 @@
   margin-left: auto;
 }
 
-/* Phase 6 unified Console shared surface + 460px width refinements */
-.companion-chat-head {
-  gap: var(--space-2);
-}
-
-.companion-chat-identity {
-  min-width: 140px;
-  flex: 1 1 140px;
-}
-
 .companion-profile-avatar-btn {
+  position: relative;
   flex: none;
   display: inline-grid;
   place-items: center;
-  padding: 2px;
-  border: 1px solid transparent;
+  padding: 0;
+  border: 0;
   border-radius: var(--radius-pill);
   background: transparent;
   cursor: pointer;
@@ -1488,19 +1505,21 @@
   transition: background var(--duration-fast), border-color var(--duration-fast);
 }
 
+.companion-profile-avatar-btn:focus-visible,
 .companion-profile-avatar-btn:hover,
 .companion-profile-avatar-btn.is-active {
   background: var(--wash-hover);
-  border-color: var(--hairline-strong);
+  outline: none;
 }
 
 .companion-profile-popover {
   position: absolute;
-  top: calc(100% + 6px);
-  left: 0;
+  top: 100%;
+  left: 50%;
+  transform: translateX(-50%);
   z-index: 30;
   width: min(320px, calc(100 * var(--console-vw) - 24px));
-  max-height: min(420px, calc(100vh - 76px));
+  max-height: min(420px, calc(100dvh - 192px));
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: var(--space-3);
@@ -1531,35 +1550,6 @@
   border-top: 1px solid var(--hairline);
 }
 
-.companion-switcher-step-strip {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  padding: 1px 4px;
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-pill);
-  background: var(--surface-capsule);
-  font-size: var(--t-2xs);
-  color: var(--text-secondary);
-  -webkit-app-region: no-drag;
-}
-
-.companion-switcher-step-btn {
-  display: inline-grid;
-  place-items: center;
-  width: 18px;
-  height: 18px;
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius-pill);
-  background: transparent;
-  color: var(--text-secondary);
-  font: inherit;
-  cursor: pointer;
-  -webkit-app-region: no-drag;
-}
-
 .companion-objective-archive-filters {
   display: flex;
   align-items: center;
@@ -1586,16 +1576,6 @@
   flex: 1 1 auto;
 }
 
-
-.companion-switcher-step-btn:hover {
-  background: var(--wash-hover);
-  color: var(--text-primary);
-}
-
-.companion-switcher-step-pos {
-  font-family: var(--font-code);
-  padding: 0 2px;
-}
 
 .companion-switcher-filters {
   display: flex;
@@ -1750,22 +1730,138 @@
   flex: none;
 }
 
-@media (max-height: 480px) {
-  .companion-approval-card {
-    flex-direction: row;
-    align-items: center;
-    justify-content: space-between;
-    padding-block: var(--space-1);
+/* Keep the same dock dimensions while reviewing approvals, preserving question scroll. */
+.companion-approval-host[data-compact].has-items {
+  height: 34px;
+}
+
+.companion-approval-host[data-expanded].has-items {
+  position: relative;
+  height: 0;
+}
+
+.companion-approval-host[data-compact] .companion-approval-banner {
+  padding: 2px var(--space-2);
+  margin-bottom: 0;
+}
+
+.companion-approval-host[data-expanded] .companion-approval-banner {
+  position: absolute;
+  inset: 0 calc(var(--context-rail-chip-width, 58px) + var(--space-4)) auto 0;
+  z-index: 5;
+  margin: 0;
+  max-height: min(320px, 55dvh);
+  margin-left: var(--space-2);
+  padding: var(--space-2);
+}
+
+.companion-switcher-filters[hidden] {
+  display: none;
+}
+
+@media (max-height: 760px) {
+  /* Keep the question mounted while the expanded consultation uses its space.
+     An error without a collapse control must never strand the question. */
+  .companion-conversation-dock-host:has(.dispatch-exchange .dispatch-flow-collapse) .commodore-decision-shell {
+    display: none;
   }
 
-  .companion-approval-banner {
-    max-height: 25vh;
+  .companion-conversation-dock-host:has(.dispatch-exchange .dispatch-flow-collapse) .commodore-decision-shell + .fc-composer-capsule {
+    border-top-left-radius: 22px;
+    border-top-right-radius: 22px;
+    border-top-color: var(--surface-capsule-rim);
+  }
+
+  .companion-chat-shell .dispatch-exchange:has(.dispatch-flow-collapse) {
+    padding-block: 4px;
+    gap: 4px;
+  }
+}
+
+@media (max-height: 560px) {
+  .companion-chat-head {
+    min-height: 30px;
+    padding-block: 1px;
+  }
+
+  .companion-chat-body > .companion-chat-identity {
+    flex-direction: row;
+    justify-content: center;
+    gap: var(--space-2);
+    padding-bottom: 2px;
+  }
+
+  .companion-chat-identity .conversation-avatar-header {
+    flex: 0 1 auto;
+    flex-direction: row;
     gap: var(--space-1);
-    padding-block: var(--space-1);
+  }
+
+  .companion-chat-identity .companion-chat-name-row {
+    max-width: 32%;
+  }
+
+  .companion-chat-identity .companion-chat-server-badge {
+    flex-shrink: 1;
+  }
+
+  .companion-chat-identity .conversation-avatar-pill {
+    margin-top: 0;
+  }
+
+  .companion-profile-avatar-btn {
+    zoom: .4;
+  }
+
+  .companion-chat-identity :is(.companion-profile-popover, .companion-chat-switcher-menu) {
+    max-height: calc(100dvh - 100px);
+  }
+
+  .companion-chat-shell .group-chat[data-decision-row] > .group-chat-log {
+    padding-block: 0;
+  }
+
+  .companion-chat-shell .group-card.is-decision:has(.group-card-questions) {
+    gap: var(--space-1);
+  }
+
+  .companion-chat-shell .commodore-decision-card-head {
+    padding-bottom: 2px;
   }
 
   .companion-chat-shell .commodore-decision-card:has(.group-card-questions) {
     padding-block: var(--space-1);
     max-height: max(96px, var(--decision-cap, 40vh));
   }
+}
+
+.companion-chat-body .objectives-commodore-foot:has(.companion-recent-objective) {
+  background: var(--canvas-abyss);
+}
+
+.companion-recent-objective {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: var(--t-xs);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.companion-recent-objective strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+}
+
+.companion-recent-objective:hover,
+.companion-recent-objective:focus-visible {
+  background: var(--wash-hover);
 }

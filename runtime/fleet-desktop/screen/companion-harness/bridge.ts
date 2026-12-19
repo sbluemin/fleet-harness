@@ -26,17 +26,20 @@ import type {
 
 export interface HarnessSelectionRecord {
   readonly seq: number;
-  readonly commodoreId: string;
+  readonly commodoreId: string | null;
+  readonly taskforceId?: string;
   readonly connectionId?: string | undefined;
   readonly displayLabel: string;
   readonly anchor: { readonly x: number; readonly y: number };
   readonly nearbyAnchors?: readonly CompanionAnchorPoint[] | undefined;
   readonly openAsk?: boolean | undefined;
+  readonly targetId?: string | undefined;
   readonly openMode?: CompanionChatOpenMode | undefined;
   readonly at: number;
 }
 
 export interface HarnessBridgeSnapshot {
+  readonly lastConsoleTarget: { connectionId: string; commodoreId: string } | null;
   readonly selectionRequests: readonly HarnessSelectionRecord[];
   readonly selectionCount: number;
   readonly lastSelectedCommodoreId: string | null;
@@ -122,6 +125,7 @@ export function createHarnessBridge(options: HarnessBridgeOptions): HarnessBridg
 
   const snapshotListeners = new Set<(snapshot: HarnessBridgeSnapshot) => void>();
 
+  let lastConsoleTarget: HarnessBridgeSnapshot["lastConsoleTarget"] = null;
   let selectionRequests: HarnessSelectionRecord[] = [];
   let selectedCommodoreId: string | null = null;
   let chatAnchor: HarnessBridgeSnapshot["chatAnchor"] = null;
@@ -135,6 +139,7 @@ export function createHarnessBridge(options: HarnessBridgeOptions): HarnessBridg
   let powerPaused = false;
 
   const getSnapshot = (): HarnessBridgeSnapshot => ({
+    lastConsoleTarget,
     selectionRequests: [...selectionRequests],
     selectionCount: selectionRequests.length,
     lastSelectedCommodoreId:
@@ -185,7 +190,7 @@ export function createHarnessBridge(options: HarnessBridgeOptions): HarnessBridg
         x: Math.round(payload.anchor.x),
         y: Math.round(payload.anchor.y),
       };
-    } else if (!payload.open) {
+    } else {
       chatAnchor = null;
     }
     chatTargetChanged.emit(payload);
@@ -209,6 +214,11 @@ export function createHarnessBridge(options: HarnessBridgeOptions): HarnessBridg
         }
         return { ok: true, passthrough: next };
       },
+      async openMainWindow(args) {
+        lastConsoleTarget = args;
+        notifySnapshot();
+        return { ok: true };
+      },
       async selectCommodore(args) {
         const seq = selectionRequests.length + 1;
         const connId = args.connectionId ?? homeConnectionId;
@@ -216,7 +226,8 @@ export function createHarnessBridge(options: HarnessBridgeOptions): HarnessBridg
           seq,
           commodoreId: args.commodoreId,
           connectionId: connId,
-          displayLabel: args.displayLabel ?? args.commodoreId,
+          ...(args.taskforceId ? { taskforceId: args.taskforceId } : {}),
+          displayLabel: args.displayLabel ?? args.commodoreId ?? "",
           anchor: {
             x: Math.round(args.anchor.x),
             y: Math.round(args.anchor.y),
@@ -224,6 +235,7 @@ export function createHarnessBridge(options: HarnessBridgeOptions): HarnessBridg
           nearbyAnchors: args.nearbyAnchors,
           openAsk: args.openAsk,
           openMode: args.openMode,
+          targetId: args.targetId,
           at: Date.now(),
         };
         selectionRequests = [...selectionRequests, record];
@@ -347,6 +359,7 @@ export function createHarnessBridge(options: HarnessBridgeOptions): HarnessBridg
       };
     },
     resetRecords() {
+      lastConsoleTarget = null;
       selectionRequests = [];
       selectedCommodoreId = null;
       chatAnchor = null;

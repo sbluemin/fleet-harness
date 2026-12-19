@@ -5616,8 +5616,17 @@ describe("commodore supervisor", () => {
       const wakeTurnId = runWake!.turn!.turnId;
 
       const askTool = sessions[0]!.options.tools!.custom![0]!.tools.find((tool) => tool.name === "ask")!;
-      const askResult = await askTool.execute({ action: "send", reason: "Need retry cap", objectiveId: "o1", questions: [{ header: "Retries", text: "Max retries?", options: [{ label: "3" }, { label: "5" }] }] }, { cwd: h.objectivesDir });
+      const askResult = await askTool.execute({
+        action: "send", reason: "Need retry cap", objectiveId: "o1", blockingMissionId: "m1",
+        questions: [
+          { header: "Retries", text: "Max retries?", options: [{ label: "3" }, { label: "5" }], previousAskId: "a_prior" },
+          { header: "Delay", text: "Delay between retries?", options: [], previousAskId: null },
+        ],
+      }, { cwd: h.objectivesDir });
       expect(askResult).not.toMatchObject({ isError: true });
+      const restoredAsk = createCommodoreStore({ dirOf: () => h.objectivesDir, emit: () => undefined }).read("t1")!.asks![0]!;
+      expect(restoredAsk).toMatchObject({ blockingMissionId: "m1", questions: [{ previousAskId: "a_prior" }, { previousAskId: null }] });
+      expect(restoredAsk.settled).toBeUndefined();
       sessions[0]!.emit({ kind: "text", text: "Review ready for o1." });
       sessions[0]!.finish();
       await vi.advanceTimersByTimeAsync(10);

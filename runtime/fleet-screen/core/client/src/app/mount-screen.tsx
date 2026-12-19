@@ -20,6 +20,9 @@ import { installModelRosterSync } from "../../../../features/models/client/model
 import { openModelsPage } from "../../../../features/models/client/models-page-nav.js";
 import { bindGroupClusterSource, GroupClusterProvider } from "../../../../features/execution/client/agent/chat/group-timeline-store.js";
 import { closeApprovalList } from "../../../../features/execution/client/approval/store.js";
+import { receiveGroupDraft } from "../../../../features/execution/client/agent/chat/group/group-composer.js";
+import { findAnyObjective, loadObjective } from "../../../../features/objectives/client/objectives-state.js";
+import { receiveCommodoreDraft } from "../../../../features/commodore/client/commodore-inbox-section.js";
 import { AddHostDialog } from "../../../../features/remote-access/client/add-host-dialog.js";
 import { getServerUpdateStore } from "../../../../features/updates/client/update-progress-store.js";
 import { abortReleaseNotesFetch } from "../../../../features/updates/client/whatsnew.js";
@@ -860,7 +863,7 @@ function mountScreenRuntime(root: HTMLElement, slots: ScreenSlots): ScreenTestMo
   cleanups.push(syncShellInsetsToDocument(slots.shell.insets));
   cleanups.push(syncTitleBarToDocument(slots.shell.window?.titleBar ?? null));
   if (slots.shell.companion?.onFocusCommodore) {
-    cleanups.push(slots.shell.companion.onFocusCommodore((commodoreId, objectiveId, connectionId, screen) => {
+    cleanups.push(slots.shell.companion.onFocusCommodore((commodoreId, objectiveId, connectionId, screen, draft, askId) => {
       const targetConnectionId = connectionId ?? slots.connections.home?.id ?? null;
       if (targetConnectionId && serverRegistry.activeId.get() !== targetConnectionId) {
         serverRegistry.select(targetConnectionId);
@@ -873,7 +876,25 @@ function mountScreenRuntime(root: HTMLElement, slots: ScreenSlots): ScreenTestMo
       if (objectiveId) {
         syncSelectedObjectiveInConsole(commodoreId, objectiveId);
       } else if (commodoreId) {
-        syncSelectedCommodoreInConsole(commodoreId);
+        if (askId && serverRegistry.getActive()?.id !== connectionId) return;
+        syncSelectedCommodoreInConsole(commodoreId, askId);
+      }
+      if (!draft) return;
+      const server = serverRegistry.getActive();
+      if (!server || server.id !== connectionId || server.connection.status.get() !== "open"
+        || !commodoreId || draft.objectiveId !== (objectiveId ?? undefined)) return draft.finish(false);
+      if (!objectiveId) return receiveCommodoreDraft(server, commodoreId, draft);
+      const deliver = () => {
+        const objective = findAnyObjective(objectiveId, server);
+        if (server !== serverRegistry.getActive() || server.connection.status.get() !== "open"
+          || objective?.commodoreId !== commodoreId || objective.removed || objective.archived || objective.done) {
+          return draft.finish(false);
+        }
+        receiveGroupDraft(server, objectiveId, draft);
+      };
+      if (findAnyObjective(objectiveId, server)) deliver();
+      else {
+        void loadObjective(objectiveId, server).then(deliver, () => draft.finish(false));
       }
     }));
   }

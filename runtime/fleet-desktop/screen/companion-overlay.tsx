@@ -113,14 +113,17 @@ export interface CompanionOverlayBridgeApi {
   readonly bootstrap: CompanionOverlayBootstrapData;
   readonly companion: {
     readonly setPointerPassthrough: (args: { readonly passthrough: boolean }) => Promise<unknown>;
+    readonly openMainWindow?: (args: { connectionId: string; commodoreId: string }) => Promise<unknown>;
     readonly selectCommodore: (args: {
-      readonly commodoreId: string;
+      readonly commodoreId: string | null;
+      readonly taskforceId?: string;
       readonly connectionId?: string | undefined;
       readonly anchor: { readonly x: number; readonly y: number };
       readonly nearbyAnchors?: readonly CompanionAnchorPoint[] | undefined;
       readonly displayLabel?: string | undefined;
       readonly openAsk?: boolean | undefined;
       readonly openMode?: CompanionChatOpenMode | undefined;
+      readonly targetId?: string | undefined;
     }) => Promise<unknown>;
     readonly saveActorPosition?: ((args: CompanionActorPositionChange) => Promise<unknown>) | undefined;
     readonly setSnoozed?: ((args: { readonly snoozed: boolean }) => Promise<unknown>) | undefined;
@@ -410,6 +413,18 @@ export function mountCompanionOverlayDocument(
         onPointerPassthroughChange(passthrough) {
           void bridge.companion.setPointerPassthrough({ passthrough }).catch(() => {});
         },
+        onOpenConsole: bridge.companion.openMainWindow
+          ? (connectionId, commodoreId) => {
+              void bridge.companion.openMainWindow?.({ connectionId, commodoreId }).catch(() => {});
+            }
+          : undefined,
+        roomStorage: {
+          getItem: (key) => window.localStorage.getItem(key),
+          setItem: (key, value) => window.localStorage.setItem(key, value),
+        },
+        onSelectRoom(selection) {
+          void bridge.companion.selectCommodore({ ...selection, commodoreId: null }).catch(() => {});
+        },
         onSelectCommodore(selection) {
           void bridge.companion.selectCommodore({
             commodoreId: selection.commodoreId,
@@ -418,6 +433,7 @@ export function mountCompanionOverlayDocument(
             nearbyAnchors: selection.nearbyAnchors,
             displayLabel: selection.displayLabel,
             openAsk: selection.openAsk,
+            ...(selection.targetId ? { targetId: selection.targetId } : {}),
             ...(selection.openMode !== undefined ? { openMode: selection.openMode } : {}),
           }).catch(() => {});
         },
@@ -569,6 +585,11 @@ export function mountCompanionOverlayDocument(
           mount.syncExternalPointer({ x: payload.x, y: payload.y });
         } else {
           mount.syncExternalPointer(null);
+          // Windows sends a hover reset when the chat gains or loses focus.
+          // A stationary pointer over a table gets no new pointerenter.
+          if (bootstrap.platform === "win32" && rootEl.querySelector("[data-companion-room]:hover")) {
+            runtimeRef?.setBadgeHovering(true);
+          }
         }
       }),
     );

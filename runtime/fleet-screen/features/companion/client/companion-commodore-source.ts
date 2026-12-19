@@ -1,3 +1,4 @@
+import type { TaskforceEvent } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
 import {
   COMMODORE_ROUTES,
   type CommodoreListResponse,
@@ -5,14 +6,14 @@ import {
 } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
 import {
   COMMODORE_CHANNEL,
+  type CommodoreAsk,
   type CommodoreEvent,
   type CommodoreRunStep,
 } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
-import { livePersonHold } from "@fleet-console/protocol/features/objectives/shared/board-state";
+import { reviewReason, waitingActions, type WaitingAction } from "./companion-waiting.js";
 import { OBJECTIVE_PURGED_EVENT } from "@fleet-console/protocol/features/objectives/shared/records/archive";
 import {
   OBJECTIVE_CHANNEL,
-  PERSON_HOLD_TARGETS,
   type Objective,
   type ObjectiveEvent,
 } from "@fleet-console/protocol/features/objectives/shared/types";
@@ -34,6 +35,7 @@ import {
 import { parseConsoleEventFrame } from "@fleet-console/protocol/foundation/events/contract";
 
 import type { SocketLike } from "../../../slots/index.js";
+import { createRoomDirectory, type CompanionRoom } from "./companion-rooms.js";
 
 import {
   areWorldCommodoreGiftsEqual,
@@ -83,11 +85,13 @@ export interface CompanionCommodoreSourceOptions {
   readonly commodoreGifts?: WorldCommodoreGifts | undefined;
   readonly setTimeoutImpl?: typeof globalThis.setTimeout | undefined;
   readonly clearTimeoutImpl?: typeof globalThis.clearTimeout | undefined;
+  readonly onRoomsChanged?: (rooms: readonly CompanionRoom[]) => void;
   readonly onActorsChanged?: ((actors: readonly CompanionActorSpec[]) => void) | undefined;
   readonly onAvatarFuzzChanged?: ((fuzz: number) => void) | undefined;
 }
 
 export interface CompanionCommodoreSource {
+  getWaitingActions(connectionId: string, commodoreId: string): readonly WaitingAction[];
   getActors(): readonly CompanionActorSpec[];
   getAvatarFuzz(): number;
   setHomeConnectionId(connectionId: string | null): void;
@@ -127,6 +131,7 @@ interface ConnectionBucket {
   avatarFetchSeq: number;
   settingsLoadedAt: number;
   settingsFetchSeq: number;
+  readonly pendingAsks: Map<string, readonly CommodoreAsk[]>;
   readonly openAsksByCommodoreId: Map<string, number>;
   readonly asksSseVersionByCommodoreId: Map<string, number>;
   readonly asksHydratedIds: Set<string>;
@@ -160,22 +165,7 @@ export function deriveObjectiveSignal(objectives: Iterable<Objective>): Companio
 
   for (const obj of objectives) {
     if (!obj || obj.removed || obj.archived) continue;
-    const hasHold = Array.isArray(obj.personHolds)
-      && PERSON_HOLD_TARGETS.some((target) => livePersonHold(obj, target) !== null);
-    const hasCriteriaProposals = !obj.done
-      && Array.isArray(obj.criteriaProposals)
-      && obj.criteriaProposals.length > 0;
-    const hasUnansweredConsult = !obj.done
-      && Array.isArray(obj.consultations)
-      && obj.consultations.some((c) => Boolean(c) && !c.reply);
-    if (
-      hasHold
-      || hasCriteriaProposals
-      || hasUnansweredConsult
-      || (!obj.done && (obj.awaitingReview || obj.awaitingHandoff))
-    ) {
-      hasObjectiveAttention = true;
-    }
+    if (reviewReason(obj, false) !== null) hasObjectiveAttention = true;
     const isRunning = !obj.done
       && obj.stoppedAt === null
       && (obj.commenced === true || obj.commander?.started === true)
@@ -283,13 +273,14 @@ function extractOpenAsksCountFromStateView(payload: unknown): number | null {
   return null;
 }
 
-function parseCommodoreEvent(raw: string): CommodoreEvent | null {
+function parseCommodoreEvent(raw: string): CommodoreEvent | TaskforceEvent | null {
   try {
     const parsed: unknown = JSON.parse(raw);
     if (typeof parsed !== "object" || parsed === null) return null;
     const rec = parsed as Record<string, unknown>;
-    if (typeof rec.op !== "string" || typeof rec.commodoreId !== "string") return null;
-    return parsed as CommodoreEvent;
+    if (typeof rec.op !== "string") return null;
+    if (rec.op.startsWith("taskforce-") && typeof rec.taskforceId === "string") return parsed as TaskforceEvent;
+    return typeof rec.commodoreId === "string" ? parsed as CommodoreEvent : null;
   } catch {
     return null;
   }
@@ -399,6 +390,7 @@ function createConnectionBucket(descriptor: CompanionConnectionDescriptor): Conn
     avatarFetchSeq: 0,
     settingsLoadedAt: 0,
     settingsFetchSeq: 0,
+    pendingAsks: new Map(),
     openAsksByCommodoreId: new Map(),
     asksSseVersionByCommodoreId: new Map(),
     asksHydratedIds: new Set(),
@@ -430,6 +422,7 @@ export function createCompanionCommodoreSource(
   options: CompanionCommodoreSourceOptions,
 ): CompanionCommodoreSource {
   const transport = options.transport;
+  const rooms = options.onRoomsChanged ? createRoomDirectory(transport, options.onRoomsChanged) : null;
   const scheduleTimer = options.setTimeoutImpl ?? globalThis.setTimeout.bind(globalThis);
   const cancelTimer = options.clearTimeoutImpl ?? globalThis.clearTimeout.bind(globalThis);
 
@@ -497,6 +490,7 @@ export function createCompanionCommodoreSource(
   };
 
   const disposeBucket = (bucket: ConnectionBucket): void => {
+    rooms?.remove(bucket.descriptor.id);
     bucket.generation += 1;
     bucket.avatarFetchSeq += 1;
     bucket.settingsFetchSeq += 1;
@@ -504,6 +498,7 @@ export function createCompanionCommodoreSource(
     stopBucketEvents(bucket);
     bucket.commodores = [];
     bucket.avatarBook = null;
+    bucket.pendingAsks.clear();
     bucket.openAsksByCommodoreId.clear();
     bucket.asksSseVersionByCommodoreId.clear();
     bucket.asksHydratedIds.clear();
@@ -524,7 +519,8 @@ export function createCompanionCommodoreSource(
     const map = bucket.objectivesByCommodoreId.get(commodoreId);
     const next = map && map.size > 0 ? deriveObjectiveSignal(map.values()) : EMPTY_OBJECTIVE_SIGNAL;
     const prev = bucket.objectiveSignalsByCommodoreId.get(commodoreId) ?? EMPTY_OBJECTIVE_SIGNAL;
-    if (objectiveSignalsEqual(prev, next)) return false;
+    // A changed title, hold reason or prerequisite can matter even with unchanged counts.
+    if (objectiveSignalsEqual(prev, next)) return next.hasObjectiveAttention || bucket.pendingAsks.has(commodoreId);
     if (next === EMPTY_OBJECTIVE_SIGNAL) {
       bucket.objectiveSignalsByCommodoreId.delete(commodoreId);
     } else {
@@ -710,7 +706,10 @@ export function createCompanionCommodoreSource(
         const openCount = extractOpenAsksCountFromStateView(payload);
         if (openCount === null) return;
         const prev = bucket.openAsksByCommodoreId.get(row.commodoreId) ?? 0;
-        if (prev !== openCount) {
+        const asks = (payload as { state?: { asks?: CommodoreAsk[] } }).state?.asks;
+        if (openCount && Array.isArray(asks)) bucket.pendingAsks.set(row.commodoreId, asks.filter(ask => ask && !ask.settled));
+        else bucket.pendingAsks.delete(row.commodoreId);
+        if (prev !== openCount || openCount > 0) {
           bucket.openAsksByCommodoreId.set(row.commodoreId, openCount);
           changed = true;
         }
@@ -843,6 +842,7 @@ export function createCompanionCommodoreSource(
               if (!validIds.has(key)) collection.delete(key);
             }
           };
+          pruneByValidIds(bucket.pendingAsks);
           pruneByValidIds(bucket.openAsksByCommodoreId);
           pruneByValidIds(bucket.asksSseVersionByCommodoreId);
           pruneByValidIds(bucket.asksHydratedIds);
@@ -886,6 +886,7 @@ export function createCompanionCommodoreSource(
     if (ev.op === "removing" || ev.op === "removed") {
       const prevLen = bucket.commodores.length;
       bucket.commodores = bucket.commodores.filter((row) => row.commodoreId !== ev.commodoreId);
+      bucket.pendingAsks.delete(ev.commodoreId);
       bucket.openAsksByCommodoreId.delete(ev.commodoreId);
       bucket.asksSseVersionByCommodoreId.delete(ev.commodoreId);
       bucket.asksHydratedIds.delete(ev.commodoreId);
@@ -930,7 +931,9 @@ export function createCompanionCommodoreSource(
         const openCount = asks.filter((ask) => ask && !ask.settled).length;
         const prev = bucket.openAsksByCommodoreId.get(ev.commodoreId) ?? 0;
         const hasCommodore = bucket.commodores.some((row) => row.commodoreId === ev.commodoreId);
-        if (prev !== openCount) {
+        if (openCount) bucket.pendingAsks.set(ev.commodoreId, asks.filter(ask => ask && !ask.settled));
+        else bucket.pendingAsks.delete(ev.commodoreId);
+        if (prev !== openCount || openCount > 0) {
           bucket.openAsksByCommodoreId.set(ev.commodoreId, openCount);
           if (hasCommodore) emitActors();
         }
@@ -1088,7 +1091,9 @@ export function createCompanionCommodoreSource(
     if (!isBucketActive(bucket, gen)) return;
     if (name === COMMODORE_CHANNEL) {
       const parsed = parseCommodoreEvent(payload);
-      if (parsed) {
+      if (parsed && "taskforceId" in parsed) {
+        rooms?.receive(bucket.descriptor.id, parsed);
+      } else if (parsed) {
         handleCommodoreEvent(bucket, parsed, gen);
       }
     } else if (name === OBJECTIVE_CHANNEL) {
@@ -1129,6 +1134,7 @@ export function createCompanionCommodoreSource(
         }
         bucket.eventsConnecting = false;
         bucket.eventsSocket = socket;
+        void rooms?.refresh(bucket.descriptor.id);
         bucket.reconnectAttempt = 0;
 
         socket.onmessage = (event) => {
@@ -1179,6 +1185,7 @@ export function createCompanionCommodoreSource(
     bucket.avatarFetchSeq += 1;
     bucket.settingsLoadedAt = 0;
     bucket.settingsFetchSeq += 1;
+    bucket.pendingAsks.clear();
     bucket.openAsksByCommodoreId.clear();
     bucket.asksSseVersionByCommodoreId.clear();
     bucket.asksHydratedIds.clear();
@@ -1260,6 +1267,10 @@ export function createCompanionCommodoreSource(
   reconcileConnections();
 
   return {
+    getWaitingActions(connectionId, commodoreId) {
+      const bucket = buckets.get(connectionId);
+      return waitingActions(bucket?.pendingAsks.get(commodoreId) ?? [], bucket?.objectivesByCommodoreId.get(commodoreId), locale.startsWith("ko"));
+    },
     getActors() {
       return currentActors;
     },

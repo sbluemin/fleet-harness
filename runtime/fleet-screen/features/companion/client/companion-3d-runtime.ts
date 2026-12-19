@@ -150,6 +150,7 @@ export interface Companion3dRuntimeOptions {
   readonly batteryStillActive?: boolean | undefined;
   readonly callbacks?: CompanionOverlayHostCallbacks | undefined;
   readonly onDragStateChange?: ((dragging: boolean) => void) | undefined;
+  readonly retainHover?: (key: string, x: number, y: number, face: CompanionActorProjection) => boolean;
   readonly onOverlayMarkersChange?: ((markers: readonly CompanionOverlayMarker[], faces: readonly CompanionActorProjection[]) => void) | undefined;
   /** 테스트에서 WebGL 없는 Node 환경으로 동일 스케줄러·카운터를 검증할 때만 주입한다. */
   readonly createRendererAdapter?: ((canvas: HTMLCanvasElement, initialArea: CompanionWorkArea) => CompanionSceneRendererAdapter) | undefined;
@@ -862,7 +863,11 @@ export function createCompanion3dRuntime(
     scheduleOnChange: boolean,
   ): CompanionActorPoseState | null => {
     const hitPose = pickPoseAt(clientX, clientY);
-    const nextHoverKey = hitPose ? hitPose.actorKey : null;
+    // Keep the actor still while crossing to its label. The gap stays click-through.
+    const previous = simulation.getHoveredActorKey();
+    const face = !hitPose && previous ? projectedHitMap.get(previous) : undefined;
+    const nextHoverKey = hitPose?.actorKey
+      ?? (previous && face && options.retainHover?.(previous, clientX, clientY, face) ? previous : null);
     if (simulation.setHoveredCommodore(nextHoverKey)) {
       dirty = true;
       emitOverlayMarkers();
