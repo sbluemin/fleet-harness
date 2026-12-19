@@ -25,6 +25,8 @@ Changing only `FLEET_CONSOLE_DATA_DIR` left `FLEET_DATA_DIR` pointing at the per
 
 Keep the server and run-specific pnpm helpers inside the wrapper, but run browser drivers, plain Node HTTP clients, builds and unrelated workspace tests normally. On 2026-10-23 three `file-explorer` and `repository` cases failed because `os.tmpdir()` inside the wrapper inherited a parent Git repository. `GIT_CEILING_DIRECTORIES` didn't help: product Git calls drop `GIT_*`.
 
+A browser evaluation repeatedly triggered “Keychain Not Found” on macOS when it launched the installed Chrome with a temporary `HOME`, even with `--headless` and a fresh `--user-data-dir`. Passing `--use-mock-keychain` to Chrome, as in the [Desktop example](desktop/native-and-package.md#main-inspector-observation-lane), prevented the prompt on macOS 27.
+
 ### Read the lock without the token
 
 `node "$S/isolated-lock.mjs" "$R/console"` prints only `pid` and `port`. A lock may still be publishing at startup; retry or check the run's `serve.log`. The raw lock, process arguments and environment can contain bearer tokens. Open `http://127.0.0.1:<port>/console/objectives`, not the installed Console or canary. A responding URL alone once pointed at yesterday's build: compare the served asset name with `runtime/fleet-console/dist/client/index.html`. Rebuild and reload for client edits; restart the test host for server edits. For service status, run `node "$W/runtime/fleet-console/dist/fleet.mjs" console status` or `node "$W/runtime/fleet-console/dist/fleet.mjs" models --json` through the same wrapper.
