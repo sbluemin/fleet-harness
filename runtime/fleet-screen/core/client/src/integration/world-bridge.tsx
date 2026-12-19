@@ -1978,10 +1978,10 @@ export function openCreateTaskforce(options?: {
   });
 }
 
-export function syncSelectedCommodoreInConsole(commodoreId: string): void {
+export function syncSelectedCommodoreInConsole(commodoreId: string, askId?: string): void {
   if (!commodoreId) return;
   setZoneCommodore(commodoreId);
-  openCommodoreConversation(commodoreId);
+  openCommodoreConversation(commodoreId, askId ? { askId } : {});
 }
 
 export function syncSelectedTaskforceInConsole(taskforceId: string): void {

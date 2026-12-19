@@ -1145,17 +1145,18 @@ export function createCompanionRoamSimulation(
     return { edge: fb.edge, x: fb.x, y: fb.y };
   };
 
+  const usesWorkRhythm = (spec: CompanionActorSpec): boolean =>
+    spec.state === "running"
+    && !spec.workStep?.trim()
+    && (spec.activity === null || spec.activity === "run");
+
   const evaluatePresentation = (
     actor: InternalActorState,
   ): ActorPresentation => {
     const focused = actor.actorKey === selectedActorKey;
     const interacting = actor.interactingWithActorKey !== null && actor.interactTimerSec > 0;
-    const hasExplicitWorkStep = actor.spec.workStep !== null && actor.spec.workStep.trim().length > 0;
-    const hasExplicitActivity = actor.spec.activity !== null && actor.spec.activity !== "run";
     const rhythmWorkStep =
-      !hasExplicitWorkStep
-      && !hasExplicitActivity
-      && actor.spec.state === "running"
+      usesWorkRhythm(actor.spec)
       && actor.workRhythmTimerSec > 0
         ? WORK_POSE_CYCLE[actor.workPoseCycleIndex % WORK_POSE_CYCLE.length]!
         : actor.spec.workStep;
@@ -3202,6 +3203,8 @@ export function createCompanionRoamSimulation(
         if (actor.dragging) continue;
         if (actor.moving) return true;
         if (actor.interactingWithActorKey !== null && actor.interactTimerSec > 0) return true;
+        // 혼자 작업 중이어도 유휴 프레임에서 다음 리듬까지 남은 시간을 차감한다.
+        if (behaviorPreferences.motionMode !== "still" && !actor.spec.needsAttention && usesWorkRhythm(actor.spec)) return true;
         if (actor.workRhythmTimerSec > 0) return true;
         if (actor.commandReactionTimerSec > 0) return true;
         if (actor.hoverResumeTimerSec > 0) return true;

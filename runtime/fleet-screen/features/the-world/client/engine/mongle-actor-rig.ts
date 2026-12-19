@@ -13,6 +13,7 @@ import {
   OctahedronGeometry,
   ShaderMaterial,
   SphereGeometry,
+  Vector2,
   Vector3,
   Vector4,
 } from "three";
@@ -110,6 +111,7 @@ uniform float uPropScaleOut;
 uniform vec4 uRig0; // offset.xyz, roll
 uniform vec4 uRig1; // scale.xyz, yawAdd
 uniform vec4 uRig2; // pitchAdd, eyeShift.xy, eyeBlink
+uniform vec2 uWingFwd;
 uniform vec4 uRig3; // wingFlapL, wingFlapR, hatBounce, supermanPose
 uniform vec4 uRig4; // fightPose, legStride, auraBoost, blushAdd
 uniform int uRigExprMode;
@@ -654,6 +656,20 @@ vec2 mapQuakerInsignia(vec2 res, vec3 pq, float sMin, float t) {
 }
 #endif
 
+#if ACTOR_KIND == 1
+float sdQuakerWings(vec3 pq, AnimRig rig) {
+  vec3 wl = pq - vec3(-0.44, -0.43, -0.03);
+  wl.xz = rot2(-uWingFwd.x) * wl.xz;
+  wl.xy = rot2(0.28 + rig.wingFlapL) * wl.xy;
+  float dwL = sdEllipsoid(wl - vec3(-0.14, -0.06, 0.0), vec3(0.20, 0.125, 0.13));
+  vec3 wr = pq - vec3(0.44, -0.43, -0.03);
+  wr.xz = rot2(uWingFwd.y) * wr.xz;
+  wr.xy = rot2(-0.28 - rig.wingFlapR) * wr.xy;
+  float dwR = sdEllipsoid(wr - vec3(0.14, -0.06, 0.0), vec3(0.20, 0.125, 0.13));
+  return min(dwL, dwR);
+}
+#endif
+
 float sdPlushOnly(vec3 q, AnimRig rig) {
   float sMin = min(rig.scale.x, min(rig.scale.y, rig.scale.z));
 #if ACTOR_KIND == 2
@@ -661,19 +677,13 @@ float sdPlushOnly(vec3 q, AnimRig rig) {
 #elif ACTOR_KIND == 1
   float d = sdQuakerBody(q) * sMin;
   vec3 pq = q - vec3(0.0, 0.08, 0.0);
-  vec3 wl = pq - vec3(-0.44, -0.43, -0.03);
-  wl.xy = rot2(0.28 + rig.wingFlapL) * wl.xy;
-  float dwL = sdEllipsoid(wl - vec3(-0.14, -0.06, 0.0), vec3(0.20, 0.125, 0.13)) * sMin;
-  vec3 wr = pq - vec3(0.44, -0.43, -0.03);
-  wr.xy = rot2(-0.28 - rig.wingFlapR) * wr.xy;
-  float dwR = sdEllipsoid(wr - vec3(0.14, -0.06, 0.0), vec3(0.20, 0.125, 0.13)) * sMin;
-  return min(d, min(dwL, dwR));
+  return min(d, sdQuakerWings(pq, rig) * sMin);
 #else
   return sdMongleBody(q, uShape) * sMin;
 #endif
 }
 
-#if ACTOR_KIND == 0
+#if ACTOR_KIND != 2
 float thoughtBubbleScale(float cyc, float inA, float inB, float outA, float outB, float bounceAmp) {
   if (cyc < inA || cyc > outB) return 0.0;
   float popIn = smoothstep(inA, inB, cyc);
@@ -686,6 +696,7 @@ vec2 mapWorldActivityProps(vec2 res, vec3 q, float sMin, float t, int worldAnim,
   if (propScale <= 0.02) return res;
   float ps = clamp(propScale, 0.02, 1.2);
 
+#if ACTOR_KIND == 0
   // 월드 전용 이모트(wave/cheer/spin/clap/twirl) 및 윙맨 비행 시 일반 몽글이도 귀여운 솜손 제스처 표현
   if (worldAnim == 8) {
     vec3 wp = (q - vec3(0.64, 0.26, 0.24)) / ps;
@@ -724,7 +735,10 @@ vec2 mapWorldActivityProps(vec2 res, vec3 q, float sMin, float t, int worldAnim,
     float arc = sin(u * 3.1415926);
     float paws = sdSphere(vec3(abs(q.x), q.yz) - vec3(0.72, 0.14 + arc * 0.12, 0.16), 0.125 * ps);
     res = opU(res, vec2(paws * sMin, 7.0));
-  } else if (state == 1) {
+  } else
+#endif
+  if (state == 1) {
+    const bool bird = ACTOR_KIND == 1;
     if (activity == 1) {
       // 생각 중 말풍선 1→2→3 점진적 생성 루프 (약 2.4초 주기)
       float cyc = fract(t * 0.42);
@@ -733,21 +747,25 @@ vec2 mapWorldActivityProps(vec2 res, vec3 q, float sMin, float t, int worldAnim,
       float s3 = thoughtBubbleScale(cyc, 0.38, 0.54, 0.86, 0.98, 0.28) * ps;
       float pulse = sin(t * 3.8) * 0.022;
       float cloudBounce = sin(clamp((cyc - 0.38) / 0.16, 0.0, 1.0) * 3.1415926) * 0.032;
+      // 퀘이커는 모자 챙을 피해 볼 바깥쪽으로, 책과 필기도구는 부리 아래로 내린다.
+      if (bird) q -= vec3(0.08, -0.09, 0.02);
       float dB = 1e5;
       if (s1 > 0.02) dB = min(dB, sdSphere(q - vec3(0.46, 0.42 + pulse, 0.24), 0.048 * s1));
       if (s2 > 0.02) dB = min(dB, sdSphere(q - vec3(0.58, 0.56 + pulse * 1.4, 0.22), 0.072 * s2));
       if (s3 > 0.02) dB = min(dB, sdSphere(q - vec3(0.74, 0.72 + pulse * 1.8 + cloudBounce, 0.20), 0.105 * s3));
       if (dB < 1e4) res = opU(res, vec2(dB * sMin, 3.0));
-      res = opU(res, vec2(sdSphere(q - vec3(-0.22, -0.34 + abs(sin(t * 4.5)) * 0.04, 0.48), 0.11 * ps) * sMin, 7.0));
+      if (!bird) res = opU(res, vec2(sdSphere(q - vec3(-0.22, -0.34 + abs(sin(t * 4.5)) * 0.04, 0.48), 0.11 * ps) * sMin, 7.0));
     } else if (activity == 2) {
+      if (bird) q.y += 0.10;
       vec3 bp = (q - vec3(0.0, -0.38, 0.56)) / ps; bp.yz = rot2(0.32) * bp.yz;
       // 두 장을 책등에서 맞물리게 하고 가장자리만 둥글게 말아 준다.
       vec3 page = vec3(abs(bp.x), bp.yz) - vec3(0.18, 0.0, 0.02);
       page.xz = rot2(0.28) * page.xz;
       page.z += 0.28 * page.x * page.x;
       res = opU(res, vec2(sdRoundBox(page, vec3(0.170, 0.128, 0.013), 0.022) * ps * sMin, 19.0));
-      res = opU(res, vec2(min(sdSphere(q - vec3(-0.35, -0.42, 0.56), 0.10 * ps), sdSphere(q - vec3(0.35, -0.42 + max(0.0, sin(t * 2.8)) * 0.08, 0.56), 0.10 * ps)) * sMin, 7.0));
+      if (!bird) res = opU(res, vec2(min(sdSphere(q - vec3(-0.35, -0.42, 0.56), 0.10 * ps), sdSphere(q - vec3(0.35, -0.42 + max(0.0, sin(t * 2.8)) * 0.08, 0.56), 0.10 * ps)) * sMin, 7.0));
     } else if (activity == 3) {
+      if (bird) q.y += 0.10;
       vec3 np = (q - vec3(-0.30, -0.42, 0.54)) / ps; np.yz = rot2(0.22) * np.yz;
       res = opU(res, vec2(sdRoundBox(np, vec3(0.181, 0.126, 0.013), 0.025) * ps * sMin, 19.0));
       vec3 sc = vec3(sin(t * 14.0) * 0.05, cos(t * 11.0) * 0.035, 0.0);
@@ -756,21 +774,45 @@ vec2 mapWorldActivityProps(vec2 res, vec3 q, float sMin, float t, int worldAnim,
       float pencilR = clamp(0.046 + (pp.x + 0.19) * 0.40, 0.018, 0.046);
       pp.x -= clamp(pp.x, -0.258, 0.23);
       res = opU(res, vec2((length(pp) - pencilR) * ps * sMin, 6.0));
-      res = opU(res, vec2(sdSphere(q - (vec3(0.26, -0.25, 0.56) + sc * 0.8), 0.10 * ps) * sMin, 7.0));
-    } else if (activity == 4) {
+      if (!bird) res = opU(res, vec2(sdSphere(q - (vec3(0.26, -0.25, 0.56) + sc * 0.8), 0.10 * ps) * sMin, 7.0));
+    } else if (activity == 4 && !bird) {
       float lift = sin(t * 5.2) * 0.12;
       float paws = sdSphere(vec3(abs(q.x), q.yz) - vec3(0.74, 0.08 + lift, 0.18), 0.12 * ps);
       res = opU(res, vec2(paws * sMin, 7.0));
     } else if (activity == 5) {
+      if (bird) q.y += 0.06;
       vec3 tp = (q - vec3(0.46, 0.04, 0.44)) / ps; tp.xy = rot2(0.32 + sin(t * 2.6) * 0.25) * tp.xy;
       // 망원경 길이는 그대로 두고 몸통 안에 완전히 가려지던 렌즈를 남색 테두리 밖으로 드러낸다.
       res = opU(res, vec2(sdRoundCone(tp, vec3(-0.18, 0.0, 0.0), vec3(0.232, 0.0, 0.0), 0.055, 0.095) * ps * sMin, 5.0));
       res = opU(res, vec2(sdEllipsoid(tp - vec3(0.307, 0.0, 0.0), vec3(0.068, 0.080, 0.080)) * ps * sMin, 20.0));
-      res = opU(res, vec2(sdSphere(q - vec3(0.44, -0.10, 0.45), 0.105 * ps) * sMin, 7.0));
+      if (!bird) res = opU(res, vec2(sdSphere(q - vec3(0.44, -0.10, 0.45), 0.105 * ps) * sMin, 7.0));
+    } else if (activity == 6 && bird) {
+      vec3 wand = (q - vec3(0.58, -0.14, 0.26)) / ps;
+      wand.xy = rot2(-0.55 + sin(t * 6.5) * 0.30) * wand.xy;
+      float rod = sdCapsule(wand, vec3(0.0), vec3(0.0, 0.34, 0.0), 0.028);
+      res = opU(res, vec2(rod * ps * sMin, 4.0));
+      res = opU(res, vec2(sdSphere(wand - vec3(0.0, 0.36, 0.0), 0.062) * ps * sMin, 3.0));
+    } else if (activity == 7 && bird) {
+      vec3 sp = (q - vec3(0.74, 0.50 + sin(t * 4.2) * 0.03, 0.24)) / ps;
+      float bubble = sdRoundBox(sp, vec3(0.15, 0.085, 0.038), 0.075);
+      float tail = sdSphere(sp - vec3(-0.12, -0.12, 0.0), 0.050);
+      res = opU(res, vec2(smin(bubble, tail, 0.045) * ps * sMin, 3.0));
     } else if (activity == 6) {
       vec3 wp = (q - vec3(0.66, 0.26, 0.22)) / ps; wp.xy = rot2(sin(t * 6.5) * 0.35) * wp.xy;
       res = opU(res, vec2(sdSphere(wp - vec3(0.05, 0.08, 0.0), 0.125) * ps * sMin, 7.0));
     }
+  }
+  return res;
+}
+
+vec2 applyActivityProps(vec2 res, vec3 q, float sMin, float t) {
+  for (int k = min(uLoopZero, 0); k < 2; k++) {
+    if (k >= uPropPasses) break;
+    int wa = (k == 0) ? uWorldAnim : uPrevWorldAnim;
+    int st = (k == 0) ? uState : uPrevState;
+    int ac = (k == 0) ? uActivity : uPrevActivity;
+    float sc = (k == 0) ? uPropScaleIn : uPropScaleOut;
+    res = mapWorldActivityProps(res, q, sMin, t, wa, st, ac, sc);
   }
   return res;
 }
@@ -854,13 +896,7 @@ vec2 mapScene(vec3 p, AnimRig rig) {
 #elif ACTOR_KIND == 1
   vec2 res = vec2(sdQuakerBody(q) * sMin, 0.0);
   vec3 pq = q - vec3(0.0, 0.08, 0.0);
-  vec3 wl = pq - vec3(-0.44, -0.43, -0.03);
-  wl.xy = rot2(0.28 + rig.wingFlapL) * wl.xy;
-  float dwL = sdEllipsoid(wl - vec3(-0.14, -0.06, 0.0), vec3(0.20, 0.125, 0.13)) * sMin;
-  vec3 wr = pq - vec3(0.44, -0.43, -0.03);
-  wr.xy = rot2(-0.28 - rig.wingFlapR) * wr.xy;
-  float dwR = sdEllipsoid(wr - vec3(0.14, -0.06, 0.0), vec3(0.20, 0.125, 0.13)) * sMin;
-  res = opU(res, vec2(min(dwL, dwR), 7.0));
+  res = opU(res, vec2(sdQuakerWings(pq, rig) * sMin, 7.0));
 
   vec3 el = pq - vec3(-0.38, -0.39, 0.06); el.xy = rot2(0.32) * el.xy;
   vec3 er = pq - vec3( 0.38, -0.39, 0.06); er.xy = rot2(-0.32) * er.xy;
@@ -869,6 +905,7 @@ vec2 mapScene(vec3 p, AnimRig rig) {
   vec3 bp = pq - vec3(0.0, -0.16, 0.47);
   res = opU(res, vec2(sdRoundCone(bp, vec3(0.0, 0.048, -0.02), vec3(0.0, -0.082, 0.105), 0.090, 0.030) * sMin, 6.0));
 
+  res = applyActivityProps(res, q, sMin, t);
   res = mapQuakerInsignia(res, pq, sMin, t);
   bool santaActive = (uRole == 0 && uSnowWeather > 0.02);
   if (santaActive) {
@@ -930,14 +967,7 @@ vec2 mapScene(vec3 p, AnimRig rig) {
     res = opU(res, vec2(sdSphere(q - tip, 0.115) * sMin, 6.0));
   }
 
-  for (int k = min(uLoopZero, 0); k < 2; k++) {
-    if (k >= uPropPasses) break;
-    int wa = (k == 0) ? uWorldAnim : uPrevWorldAnim;
-    int st = (k == 0) ? uState : uPrevState;
-    int ac = (k == 0) ? uActivity : uPrevActivity;
-    float sc = (k == 0) ? uPropScaleIn : uPropScaleOut;
-    res = mapWorldActivityProps(res, q, sMin, t, wa, st, ac, sc);
-  }
+  res = applyActivityProps(res, q, sMin, t);
 
   if (uRainUmbrella > 0.02) {
     float topY = shapeCrownY(uShape);
@@ -1462,7 +1492,7 @@ void main() {
         coreCol = mix(vec3(0.26, 0.28, 0.34), toLinear(vec3(0.93, 0.92, 0.89)), wrap)
           + vec3(0.085, 0.078, 0.066) * rim;
       }
-#if ACTOR_KIND == 0
+#if ACTOR_KIND != 2
       else if (mId == 19) {
         // 책등의 접힘은 가운데만 살짝 어둡게. 한쪽 손의 노트는 이 범위 밖에 있다.
         float crease = 1.0 - smoothstep(0.0, 0.050, abs(q.x));
@@ -2275,6 +2305,8 @@ interface ActorAnimRig {
   eyeBlink: number;
   wingFlapL: number;
   wingFlapR: number;
+  wingFwdL: number;
+  wingFwdR: number;
   hatBounce: number;
   supermanPose: number;
   fightPose: number;
@@ -2300,6 +2332,8 @@ function createEmptyActorRig(): ActorAnimRig {
     eyeBlink: 1,
     wingFlapL: 0,
     wingFlapR: 0,
+    wingFwdL: 0,
+    wingFwdR: 0,
     hatBounce: 0,
     supermanPose: 0,
     fightPose: 0,
@@ -2359,6 +2393,8 @@ function computeActorAnimRigFor(
   out.eyeBlink = 1;
   out.wingFlapL = 0;
   out.wingFlapR = 0;
+  out.wingFwdL = 0;
+  out.wingFwdR = 0;
   out.hatBounce = clampNum(inp.hatBounce, -0.18, 0.18);
   out.supermanPose = 0;
   out.fightPose = 0;
@@ -2830,9 +2866,79 @@ function computeActorAnimRigFor(
     out.blushAdd = 0.45;
     out.exprMode = 3;
   }
+
+  if (inp.isQuaker && isWorkingPose(worldAnim, state)) {
+    applyQuakerWorkWings(out, activity, t);
+  }
 }
 
-function hasWorldActivityProp(worldAnim: number, state: number, activity: number): boolean {
+function isWorkingPose(worldAnim: number, state: number): boolean {
+  return state === 1 && (worldAnim === 0 || (worldAnim >= 12 && worldAnim <= 15));
+}
+
+// 콘솔 아바타와 같은 날갯짓과 전방 회전. 월드 리그는 날개를 드는 각도의 부호가 반대다.
+function applyQuakerWorkWings(out: ActorAnimRig, activity: number, t: number): void {
+  switch (activity) {
+    case MONGLE_ACTIVITY_CODE.think:
+      out.wingFlapL = -0.16 - Math.abs(Math.sin(t * 4.5)) * 0.22;
+      out.wingFlapR = 0.14 - Math.sin(t * 2.2) * 0.05;
+      out.wingFwdL = 0.58;
+      out.wingFwdR = -0.05;
+      break;
+    case MONGLE_ACTIVITY_CODE.read:
+      out.wingFlapL = 0.12;
+      out.wingFlapR = 0.10 - Math.max(0, Math.sin(t * 2.8)) * 0.26;
+      out.wingFwdL = out.wingFwdR = 0.88;
+      break;
+    case MONGLE_ACTIVITY_CODE.edit:
+      out.wingFlapL = 0.14;
+      out.wingFlapR = 0.06 - Math.cos(t * 11) * 0.13;
+      out.wingFwdL = 0.82;
+      out.wingFwdR = 0.78 + Math.sin(t * 14) * 0.07;
+      break;
+    case MONGLE_ACTIVITY_CODE.run:
+      out.wingFlapL = out.wingFlapR = -0.28 - Math.sin(t * 11) * 0.44;
+      out.wingFwdL = out.wingFwdR = 0.14;
+      break;
+    case MONGLE_ACTIVITY_CODE.fetch:
+      out.wingFlapL = 0.18;
+      out.wingFlapR = -0.14 - Math.sin(t * 2.6) * 0.08;
+      out.wingFwdL = -0.10;
+      out.wingFwdR = 0.62;
+      break;
+    case MONGLE_ACTIVITY_CODE.delegate:
+      out.wingFlapL = 0.22;
+      out.wingFlapR = -0.56 - Math.sin(t * 7) * 0.26;
+      out.wingFwdL = -0.08;
+      out.wingFwdR = -0.10;
+      break;
+    case MONGLE_ACTIVITY_CODE.text: {
+      const beat = Math.sin(t * 5.8);
+      const left = Math.max(0, beat);
+      const right = Math.max(0, -beat);
+      out.wingFlapL = -0.05 - left * 0.42;
+      out.wingFlapR = -0.05 - right * 0.42;
+      out.wingFwdL = 0.38 + left * 0.20;
+      out.wingFwdR = 0.38 + right * 0.20;
+      break;
+    }
+    case MONGLE_ACTIVITY_CODE.compact: {
+      const squeeze = 0.5 + 0.5 * Math.sin(t * 3.8);
+      out.wingFlapL = out.wingFlapR = 0.08 - 0.34 * squeeze;
+      out.wingFwdL = out.wingFwdR = 0.30 + 0.80 * squeeze;
+      break;
+    }
+    case MONGLE_ACTIVITY_CODE.background:
+      out.wingFlapL = out.wingFlapR = 0.16 - Math.sin(t * 2.2) * 0.06;
+      out.wingFwdL = out.wingFwdR = 0.08;
+      break;
+  }
+}
+
+function hasWorldActivityProp(isQuaker: boolean, worldAnim: number, state: number, activity: number): boolean {
+  if (isQuaker) {
+    return isWorkingPose(worldAnim, state) && activity >= 1 && activity <= 7 && activity !== 4;
+  }
   if (
     worldAnim === 8 || worldAnim === 9 || worldAnim === 10
     || worldAnim === 16 || worldAnim === 17
@@ -2864,6 +2970,7 @@ export function createMongleActorRig(params: MongleActorRigParams): MongleActorR
   const rig1 = new Vector4(1, 1, 1, 0);
   const rig2 = new Vector4(0, 0, 0, 1);
   const rig3 = new Vector4(0, 0, 0, 0);
+  const wingFwd = new Vector2();
   const rig4 = new Vector4(0, 0, 0, 0);
   const rigCurr = createEmptyActorRig();
   const rigPrev = createEmptyActorRig();
@@ -2938,6 +3045,7 @@ export function createMongleActorRig(params: MongleActorRigParams): MongleActorR
       uRig2: { value: rig2 },
       uRig3: { value: rig3 },
       uRig4: { value: rig4 },
+      uWingFwd: { value: wingFwd },
       uRigExprMode: { value: 0 },
     },
     vertexShader: ACTOR_VERTEX,
@@ -3107,7 +3215,14 @@ export function createMongleActorRig(params: MongleActorRigParams): MongleActorR
       const isHighlighted = Boolean(opts.isHovered || opts.isNearPlayer || opts.isSelected);
 
       const nextStateCode = MONGLE_STATE_CODE[opts.state];
-      const nextActivityCode = opts.activity ? MONGLE_ACTIVITY_CODE[opts.activity] : 0;
+      // 세부 활동이 없는 작업 리듬은 이미 결정된 작업 자세와 같은 소품을 쓴다.
+      let activity = opts.activity;
+      if (opts.state === "running" && (!activity || activity === "run")) {
+        if (opts.worldAnim === "work-think") activity = "think";
+        else if (opts.worldAnim === "work-read") activity = "read";
+        else if (opts.worldAnim === "work-edit") activity = "edit";
+      }
+      const nextActivityCode = activity ? MONGLE_ACTIVITY_CODE[activity] : 0;
       const nextWorldAnimCode = opts.worldAnim ? WORLD_ANIM_CODE[opts.worldAnim] : 0;
 
       const isFirstPose = !poseInitialized;
@@ -3201,6 +3316,8 @@ export function createMongleActorRig(params: MongleActorRigParams): MongleActorR
         rigCurr.eyeY = mixNum(rigPrev.eyeY, rigCurr.eyeY, k);
         rigCurr.eyeBlink = mixNum(rigPrev.eyeBlink, rigCurr.eyeBlink, k);
         rigCurr.wingFlapL = mixNum(rigPrev.wingFlapL, rigCurr.wingFlapL, k);
+        rigCurr.wingFwdL = mixNum(rigPrev.wingFwdL, rigCurr.wingFwdL, k);
+        rigCurr.wingFwdR = mixNum(rigPrev.wingFwdR, rigCurr.wingFwdR, k);
         rigCurr.wingFlapR = mixNum(rigPrev.wingFlapR, rigCurr.wingFlapR, k);
         rigCurr.hatBounce = mixNum(rigPrev.hatBounce, rigCurr.hatBounce, k);
         rigCurr.supermanPose = mixNum(rigPrev.supermanPose, rigCurr.supermanPose, k);
@@ -3258,16 +3375,16 @@ export function createMongleActorRig(params: MongleActorRigParams): MongleActorR
       let propPasses = 0;
       let propScaleIn = 1.0;
       let propScaleOut = 0.0;
-      if (actorKind === 0) {
-        const hasCurrProp = hasWorldActivityProp(nextWorldAnimCode, nextStateCode, nextActivityCode);
-        const hasPrevProp = hasWorldActivityProp(prevWorldAnimCode, prevStateCode, prevActivityCode);
+      if (!isStarlight) {
+        const hasCurrProp = hasWorldActivityProp(isQuaker, nextWorldAnimCode, nextStateCode, nextActivityCode);
+        const hasPrevProp = hasWorldActivityProp(isQuaker, prevWorldAnimCode, prevStateCode, prevActivityCode);
         if (!isBlending) {
           if (hasCurrProp) propPasses = 1;
         } else if (hasCurrProp || hasPrevProp) {
           const tb = smoothstepNum(0.0, 1.0, clampNum(animBlend, 0.0, 1.0));
           propPasses = 2;
-          propScaleIn = smoothstepNum(0.25, 1.0, tb);
-          propScaleOut = 1.0 - smoothstepNum(0.0, 0.65, tb);
+          propScaleIn = hasCurrProp ? smoothstepNum(0.25, 1.0, tb) : 0;
+          propScaleOut = hasPrevProp ? 1.0 - smoothstepNum(0.0, 0.65, tb) : 0;
         }
       }
 
@@ -3275,6 +3392,7 @@ export function createMongleActorRig(params: MongleActorRigParams): MongleActorR
       rig1.set(rigCurr.scaleX, rigCurr.scaleY, rigCurr.scaleZ, rigCurr.yawAdd);
       rig2.set(rigCurr.pitchAdd, rigCurr.eyeX, rigCurr.eyeY, rigCurr.eyeBlink);
       rig3.set(rigCurr.wingFlapL, rigCurr.wingFlapR, rigCurr.hatBounce, rigCurr.supermanPose);
+      wingFwd.set(rigCurr.wingFwdL, rigCurr.wingFwdR);
       rig4.set(rigCurr.fightPose, rigCurr.legStride, rigCurr.auraBoost, rigCurr.blushAdd);
 
       mat.uniforms["uViewProj"]!.value = opts.viewProj;

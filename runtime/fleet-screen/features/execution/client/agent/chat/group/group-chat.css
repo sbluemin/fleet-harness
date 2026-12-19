@@ -1225,6 +1225,7 @@ button.group-relay-row:active .group-relay-chip { background-image: linear-gradi
 .group-card-glyph { display: inline-flex; width: 16px; height: 16px; color: var(--text-secondary); }
 .group-card-timer { flex: none; font-variant-numeric: tabular-nums; color: var(--text-tertiary); }
 .group-card-timer.is-soon { color: var(--warn-ink); }
+.group-card-source { font-size: var(--t-xs); color: var(--text-secondary); overflow-wrap: anywhere; }
 .group-card-question { display: flex; flex-direction: column; gap: var(--space-1); }
 /* 질문 머리말 — 묻는 이가 붙인 짧은 이름표. 분류일 뿐이라 신호색 없이 옅은 면 위 무채색 잉크. */
 .group-card-header { align-self: flex-start; max-width: 100%; padding: 0 6px; border-radius: var(--radius-xs); background: var(--control-wash); font-size: var(--t-2xs); font-weight: var(--weight-medium); line-height: 18px; color: var(--text-secondary); overflow-wrap: anywhere; }
@@ -1298,6 +1299,7 @@ button.group-relay-row:active .group-relay-chip { background-image: linear-gradi
 .group-card-tools { font-family: var(--font-code); font-size: var(--t-xs); }
 .group-card-fine { font-size: var(--t-xs); color: var(--text-tertiary); }
 .group-card-foot { display: flex; align-items: center; gap: var(--space-2); }
+.group-card.is-decision:has(.group-card-source) .group-card-foot { flex-wrap: wrap; justify-content: flex-end; }
 .group-card-foot > :first-child:is(span) { flex: 1 1 auto; }
 .group-card-gap { flex: 1 1 auto; }
 .group-card-send {

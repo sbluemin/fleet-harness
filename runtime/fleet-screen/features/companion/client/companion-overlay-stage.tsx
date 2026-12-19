@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import {
   DEFAULT_AVATAR_FUZZ,
@@ -6,6 +6,7 @@ import {
 } from "@fleet-console/protocol/features/workspace/shared/avatars";
 
 import "./companion-overlay.css";
+import { useRoundtables } from "./companion-roundtables.js";
 import type { WorldCommodoreGifts } from "../../the-world/shared/world-actor-identity.js";
 import {
   buildCompanionActorKey,
@@ -192,6 +193,22 @@ function placeNametag(layer: HTMLElement, faces: readonly CompanionActorProjecti
   if (!tag) return;
   const bounds = layer.getBoundingClientRect();
   if (!bounds.width || !bounds.height) return;
+  const count = tag.querySelector<HTMLElement>("[data-ask-count]");
+  const name = tag.querySelector<HTMLElement>(".companion-overlay-nametag-text");
+  if (count && name) {
+    count.hidden = false;
+    // 이름과 서버 표시를 줄여 가며 질문 수를 넣지 않는다.
+    count.hidden = name.scrollWidth > name.clientWidth || tag.scrollWidth > tag.clientWidth;
+  }
+  positionNametag(tag, bounds, layer, faces, area);
+  if (count && !count.hidden && tag.style.visibility === "hidden") {
+    count.hidden = true;
+    positionNametag(tag, bounds, layer, faces, area);
+  }
+
+}
+
+function positionNametag(tag: HTMLElement, bounds: DOMRect, layer: HTMLElement, faces: readonly CompanionActorProjection[], area: CompanionWorkArea): void {
   const sx = bounds.width / area.width;
   const sy = bounds.height / area.height;
   const blocked = faces.map(({ hitX, hitY, hitRadius }) => ({
@@ -291,6 +308,7 @@ export function CompanionOverlayStage({
   onRuntimeReady,
 }: CompanionOverlayStageProps) {
   const t = getCompanionT(locale);
+  const tables = useRoundtables(workArea, callbacks, transport);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const submenuRef = useRef<HTMLDivElement | null>(null);
@@ -298,6 +316,7 @@ export function CompanionOverlayStage({
   const layoutTriggerRef = useRef<HTMLButtonElement | null>(null);
   const runtimeRef = useRef<Companion3dRuntimeHandle | null>(null);
   const sourceRef = useRef<CompanionCommodoreSource | null>(null);
+  const setTableHover = useCallback((active: boolean) => runtimeRef.current?.setBadgeHovering(active), []);
   const hoveredBadgeCountRef = useRef(0);
   const submenuHoverOpenedRef = useRef<{ readonly kind: "motion" | "layout"; readonly at: number } | null>(null);
   const callbacksRef = useRef<CompanionOverlayHostCallbacks | undefined>(callbacks);
@@ -348,11 +367,28 @@ export function CompanionOverlayStage({
   const [isHoveringActor, setIsHoveringActor] = useState(false);
   const [isDraggingActor, setIsDraggingActor] = useState(false);
   const [overlayMarkers, setOverlayMarkers] = useState<readonly CompanionOverlayMarker[]>([]);
+  const [waiting, setWaiting] = useState(new Map<string, ReturnType<CompanionCommodoreSource["getWaitingActions"]>>());
+  const waitingBounds = useRef<{ key: string; left: number; right: number; top: number; bottom: number } | null>(null);
   const markerLayerRef = useRef<HTMLDivElement | null>(null);
   const facesRef = useRef<readonly CompanionActorProjection[]>([]);
   useLayoutEffect(() => {
-    if (markerLayerRef.current) placeNametag(markerLayerRef.current, facesRef.current, workArea);
-  }, [overlayMarkers, workArea, selectedCommodoreId, selectedConnectionId, visible]);
+    waitingBounds.current = null;
+    const layer = markerLayerRef.current;
+    if (!layer) return;
+    placeNametag(layer, facesRef.current, workArea);
+    const tag = layer.querySelector<HTMLElement>("[data-waiting]");
+    const key = tag?.parentElement?.dataset.companionActorKey;
+    if (!tag || !key || tag.style.visibility === "hidden") return;
+    const area = layer.getBoundingClientRect();
+    const label = tag.getBoundingClientRect();
+    if (area.width && area.height) waitingBounds.current = {
+      key,
+      left: (label.left - area.left) * workArea.width / area.width,
+      right: (label.right - area.left) * workArea.width / area.width,
+      top: (label.top - area.top) * workArea.height / area.height,
+      bottom: (label.bottom - area.top) * workArea.height / area.height,
+    };
+  }, [overlayMarkers, waiting, workArea, selectedCommodoreId, selectedConnectionId, visible]);
 
   const [contextMenu, setContextMenu] = useState<OverlayContextMenuState | null>(null);
   const [openSubmenu, setOpenSubmenu] = useState<"motion" | "layout" | null>(null);
@@ -519,7 +555,7 @@ export function CompanionOverlayStage({
     if (Math.abs(nextPos.leftPx - contextMenu.leftPx) >= 1 || Math.abs(nextPos.topPx - contextMenu.topPx) >= 1) {
       setContextMenu((prev) => (prev ? { ...prev, leftPx: nextPos.leftPx, topPx: nextPos.topPx } : null));
     }
-  }, [contextMenu, locale, workArea.width, workArea.height]);
+  }, [contextMenu, locale, workArea.width, workArea.height, tables.rooms.length]);
 
   useEffect(() => {
     if (contextMenu === null) return undefined;
@@ -573,6 +609,18 @@ export function CompanionOverlayStage({
       onDragStateChange(dragging) {
         setIsDraggingActor(dragging);
       },
+      retainHover(key, x, y, face) {
+        const label = waitingBounds.current;
+        if (!label || label.key !== key) return false;
+        // 이름표와 얼굴 사이의 이동 경로만 유지한다. 빈 곳의 클릭 대상은 바꾸지 않는다.
+        const gap = (at: number) => Math.max(label.top - at, at - label.bottom, 0);
+        const progress = 1 - Math.min(1, Math.max(0, gap(y) - face.hitRadius) / Math.max(1, gap(face.hitY)));
+        const left = face.hitX + (label.left - face.hitX) * progress;
+        const right = face.hitX + (label.right - face.hitX) * progress;
+        return x >= left - face.hitRadius && x <= right + face.hitRadius
+          && y >= Math.min(face.hitY - face.hitRadius, label.top - 3)
+          && y <= Math.max(face.hitY + face.hitRadius, label.bottom + 3);
+      },
       onOverlayMarkersChange(markers, faces) {
         facesRef.current = faces;
         setOverlayMarkers(markers);
@@ -583,7 +631,13 @@ export function CompanionOverlayStage({
           callbacksRef.current?.onPointerPassthroughChange?.(passthrough);
         },
         onSelectCommodore(selection: CompanionActorSelection) {
-          callbacksRef.current?.onSelectCommodore?.(selection);
+          const actions = sourceRef.current?.getWaitingActions(selection.connectionId, selection.commodoreId) ?? [];
+          const action = selection.openMode
+            ? actions.find(item => item.mode === selection.openMode)
+            : actions.find(item => item.impact) ?? (actions.length === 1 ? actions[0] : undefined);
+          callbacksRef.current?.onSelectCommodore?.(action?.id
+            ? { ...selection, openMode: action.mode, openAsk: action.mode === "ask", targetId: action.id }
+            : selection);
         },
         onActorPositionChange(change: CompanionActorPositionChange) {
           callbacksRef.current?.onActorPositionChange?.(change);
@@ -600,8 +654,17 @@ export function CompanionOverlayStage({
       locale: initial.locale,
       visible: initial.visible,
       commodoreGifts: initial.commodoreGifts,
+      onRoomsChanged: tables.setRooms,
       onActorsChanged(actors) {
+        tables.setActors(actors);
         runtime.syncActors(actors);
+        const next = new Map<string, ReturnType<CompanionCommodoreSource["getWaitingActions"]>>();
+        for (const actor of actors) {
+          if (actor.askCount || actor.hasObjectiveAttention) {
+            next.set(buildCompanionActorKey(actor.connectionId, actor.commodoreId), source.getWaitingActions(actor.connectionId, actor.commodoreId));
+          }
+        }
+        setWaiting(next);
       },
       onAvatarFuzzChanged(fuzz) {
         runtime.setFuzz(fuzz);
@@ -683,7 +746,8 @@ export function CompanionOverlayStage({
       const [localX, localY] = localPoint(event);
       const cb = callbacksRef.current;
       const hasMenuCallbacks = Boolean(
-        cb?.onSnooze
+        cb?.onOpenConsole
+        || cb?.onSnooze
         || cb?.onGatherToEdge
         || cb?.onResetPositions
         || cb?.onPreferencesChange,
@@ -886,6 +950,7 @@ export function CompanionOverlayStage({
         className="companion-overlay-canvas"
         aria-label={t("companion.overlay.canvasAria")}
       />
+      {visible && tables.render(locale, setTableHover)}
       {visible && overlayMarkers.length > 0 && (
         <div ref={markerLayerRef} className="companion-overlay-markers">
           {overlayMarkers.map((marker) => {
@@ -901,6 +966,8 @@ export function CompanionOverlayStage({
                 && marker.commodoreId === selectedCommodoreId
                 && (selectedActorKey === markerKey || !marker.connectionId || marker.connectionId === (selectedConnectionId ?? homeConnectionId)));
             // V1: 클릭 직후 채팅이 열린 대상 몽글에서는 중복 호버 이름표 잔류를 억제한다.
+            const actions = waiting.get(markerKey);
+            const hasActions = !!actions?.length;
             const showNametag = marker.isHovered && !isSelected;
             const isRemoteConnection =
               marker.connectionKind !== undefined && marker.connectionKind !== "home";
@@ -915,9 +982,10 @@ export function CompanionOverlayStage({
               && !showNametag
               && effectivePreferences.remoteIndicatorEnabled;
 
+            const askCountLabel = isKo ? `질문 ${marker.askCount}건` : `${marker.askCount} ${marker.askCount === 1 ? "question" : "questions"}`;
             const askAriaLabel = isKo
-              ? `${marker.name}: 질문 답변 열기`
-              : `${marker.name}: Open waiting question`;
+              ? `${marker.name}: ${askCountLabel} 답변 열기`
+              : `${marker.name}: Open ${askCountLabel}`;
             const approvalAriaLabel = isKo
               ? `${marker.name}: 도구 실행 승인 열기`
               : `${marker.name}: Open tool approval`;
@@ -944,12 +1012,31 @@ export function CompanionOverlayStage({
                   <span
                     className="companion-overlay-nametag"
                     data-companion-nametag={marker.commodoreId}
-                    aria-hidden="true"
+                    aria-hidden={hasActions ? undefined : true}
+                    data-waiting={hasActions || undefined}
                   >
                     <span className="companion-overlay-nametag-text">{marker.name}</span>
                     {showRemoteServerSuffix && (
                       <span className="companion-overlay-nametag-server">{marker.connectionLabel}</span>
                     )}
+                    {hasAsk && !hasActions && <span data-ask-count="">{askCountLabel}</span>}
+                    {actions?.map(action => (
+                      <button
+                        type="button"
+                        className="companion-overlay-waiting"
+                        key={action.mode}
+                        data-companion-badge-button={action.mode === "ask" ? "waiting-ask" : "waiting-review"}
+                        title={action.label}
+                        onPointerEnter={handleBadgePointerEnter}
+                        onPointerLeave={handleBadgePointerLeave}
+                        onPointerDown={event => event.stopPropagation()}
+                        onClick={event => handleBadgeClick(event, markerKey, action.mode)}
+                      >
+                        <b>{action.mode === "ask" ? "?" : "!"}</b>
+                        <span>{action.label}</span>
+                        {action.impact && <strong>{action.impact}</strong>}
+                      </button>
+                    ))}
                   </span>
                 )}
                 {(hasAsk || hasToolApproval || hasObjective || hasErrorState || showRemoteIndicator) && (
@@ -1096,6 +1183,22 @@ export function CompanionOverlayStage({
             >
               {t("companion.menu.openChat")}
             </button>
+            {callbacks?.onOpenConsole && (
+              <button
+                type="button"
+                role="menuitem"
+                className="companion-overlay-menu-item"
+                data-companion-menu-action="open-console"
+                onClick={() => {
+                  const { connectionId, commodoreId } = contextMenu.target;
+                  closeContextMenu();
+                  callbacks.onOpenConsole?.(connectionId, commodoreId);
+                }}
+              >
+                {t("companion.menu.openConsole")}
+              </button>
+            )}
+            {tables.menu(contextMenu.target, locale)}
             <div className="companion-overlay-menu-sep" role="separator" />
             <button
               ref={motionTriggerRef}
@@ -1530,10 +1633,10 @@ export function mountCompanionOverlay(
           if (canvasRect && canvasRect.width > 0 && canvasRect.height > 0 && state.workArea.width > 0 && state.workArea.height > 0) {
             const clientX = canvasRect.left + (pointer.x * canvasRect.width) / state.workArea.width;
             const clientY = canvasRect.top + (pointer.y * canvasRect.height) / state.workArea.height;
-            const badgeButtons = container.querySelectorAll<HTMLElement>("[data-companion-badge-button]");
+            const badgeButtons = container.querySelectorAll<HTMLElement>("[data-companion-badge-button], [data-companion-room]");
             for (const btn of badgeButtons) {
               const r = btn.getBoundingClientRect();
-              if (clientX >= r.left - 3 && clientX <= r.right + 3 && clientY >= r.top - 3 && clientY <= r.bottom + 3) {
+              if (btn.dataset.moving === "true" || (clientX >= r.left - 3 && clientX <= r.right + 3 && clientY >= r.top - 3 && clientY <= r.bottom + 3)) {
                 overBadge = true;
                 break;
               }

@@ -57,7 +57,7 @@ export const commodoreDescriptionSchema = z.object({
 
 const askOption = z.object({ id: ids, label: z.string().min(1).max(MAX_DECISION_LABEL), description: z.string().max(MAX_DECISION_DESCRIPTION).optional() }).strict();
 // 머리말은 생기기 전에 물은 질문에는 없다 — 그 질문도 그대로 읽는다.
-const askQuestion = z.object({ id: ids, header: storedDecisionHeader.optional(), text: z.string().min(1).max(MAX_DECISION_QUESTION), options: z.array(askOption).max(MAX_DECISION_OPTIONS), multiSelect: z.boolean() }).strict();
+const askQuestion = z.object({ id: ids, previousAskId: ids.nullable().optional(), header: storedDecisionHeader.optional(), text: z.string().min(1).max(MAX_DECISION_QUESTION), options: z.array(askOption).max(MAX_DECISION_OPTIONS), multiSelect: z.boolean() }).strict();
 const askAnswer = z.object({ questionId: ids, selectedOptionIds: z.array(ids).max(MAX_DECISION_OPTIONS), text: z.string().max(MAX_DECISION_ANSWER) }).strict();
 export const commodoreAskSchema = z.object({
   id: ids,
@@ -65,6 +65,7 @@ export const commodoreAskSchema = z.object({
   reason: z.string().min(1).max(MAX_ASK_REASON),
   /** 이 질문이 가리키는 목표 — 같은 Theater 의 목표. 매이지 않은 질문은 null. */
   objectiveId: ids.nullable(),
+  blockingMissionId: ids.optional(),
   questions: z.array(askQuestion).min(1).max(MAX_DECISION_QUESTIONS),
   /** 끝난 질문 — 사람이 답했거나(answered, 답 포함) 사령관이 거뒀다(withdrawn). */
   settled: z.object({

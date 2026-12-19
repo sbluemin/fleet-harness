@@ -101,6 +101,47 @@
   pointer-events: none;
 }
 
+.companion-overlay-nametag[data-waiting] {
+  max-width: min(640px, calc(100vw - 24px));
+  padding: 3px 5px 3px 9px;
+  gap: 4px;
+}
+
+.companion-overlay-nametag[data-waiting] .companion-overlay-nametag-text {
+  max-width: 88px;
+  flex-shrink: 0;
+}
+
+.companion-overlay-waiting {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  gap: 5px;
+  padding: 4px 6px;
+  pointer-events: auto;
+  cursor: pointer;
+  font: inherit;
+  font-weight: var(--weight-medium);
+  color: inherit;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+}
+
+.companion-overlay-waiting:hover,
+.companion-overlay-waiting:focus-visible {
+  background: color-mix(in srgb, currentColor 14%, transparent);
+}
+
+.companion-overlay-waiting span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.companion-overlay-waiting strong {
+  font-weight: var(--weight-bold);
+}
+
 .companion-overlay-nametag-text {
   overflow: hidden;
   text-overflow: ellipsis;

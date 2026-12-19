@@ -344,8 +344,17 @@ export function createShellSlot(
       void bridge.companion.summonChat().catch(() => undefined);
     },
     onFocusCommodore(listener) {
-      return bridge.on.companionFocusCommodore(({ commodoreId, objectiveId, connectionId, surface, section }) => {
-        listener(commodoreId ?? null, objectiveId ?? null, connectionId ?? null, surface ? { surface, ...(section ? { section } : {}) } : null);
+      return bridge.on.companionFocusCommodore(({ commodoreId, objectiveId, connectionId, surface, section, draft, askId }) => {
+        const screen = surface ? { surface, ...(section ? { section } : {}) } : null;
+        if (askId) return listener(commodoreId ?? null, null, connectionId ?? null, null, undefined, askId);
+        if (!draft) return listener(commodoreId ?? null, objectiveId ?? null, connectionId ?? null, screen);
+        listener(commodoreId ?? null, objectiveId ?? null, connectionId ?? null, screen, {
+          text: draft.text,
+          ...(draft.objectiveId ? { objectiveId: draft.objectiveId } : {}),
+          ...(draft.references ? { references: draft.references } : {}),
+          expiresAt: draft.expiresAt,
+          finish: (accepted) => { void bridge.companion.finishDraft({ id: draft.id, accepted }).catch(() => undefined); },
+        });
       });
     },
     onEnter(listener) {

@@ -81,7 +81,11 @@ export interface CommodoreAsk {
   reason: string;
   /** 이 질문이 가리키는 목표 — 같은 Theater 의 목표. 매이지 않은 질문은 null. */
   objectiveId: string | null;
+  /** 사령관이 지목한 미완 선행 임무. 현재 목표 그래프로 확인한 뒤에만 쓴다. */
+  blockingMissionId?: string | undefined;
   questions: {
+    /** 같은 의미로 판단한 과거 질문. null은 재사용 금지, 생략은 기존 질문의 정확 일치 검사. */
+    previousAskId?: string | null | undefined;
     id: string;
     header?: string | undefined;
     text: string;

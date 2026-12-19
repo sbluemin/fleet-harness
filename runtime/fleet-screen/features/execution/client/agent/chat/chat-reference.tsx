@@ -61,6 +61,7 @@ export function ChatReferenceText({ text, references }: { readonly text: string;
         const open = host?.open;
         return (
           <MentionChip
+            objectiveId={!part.kind || part.kind === "objective" ? part.id : undefined}
             key={index}
             label={part.label}
             mark={host?.mark ? host.mark(part.id) : undefined}

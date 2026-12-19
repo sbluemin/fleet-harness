@@ -4,8 +4,9 @@ import {
   MAX_COMPOSER_CONTEXT_REFERENCES,
   type ComposerContextReference,
 } from "@fleet-console/protocol/features/execution/shared/conversation/references";
-import { MenuCheckGlyph } from "@fleet-console/ui/react";
+import { ConfirmDialog, MenuCheckGlyph } from "@fleet-console/ui/react";
 import type { ConversationSpeaker, GroupBoardAction, GroupBoardActionGlyph, GroupBoardRunResult, GroupConversationActions, GroupMessageTarget, GroupTimelineSnapshot, GroupWriteResult } from "../../../../shared/conversation/types.js";
+import { offerCompanionDraft, type CapturedDraft, type IncomingDraft } from "../../../composer-primitives/companion-draft.js";
 import { AttachImageIcon } from "../../../composer-primitives/icons.js";
 import { ComposerAttachmentTray, ComposerMenu, ComposerMenuHeading, ComposerMenuItem, ComposerMenuSeparator, ComposerNotice, ComposerPlusButton, ComposerSendButton } from "../../../composer-primitives/attachment-surface.js";
 import { ComposerQuoteTray, composerQuotePlaceholder, useComposerQuotes } from "../../../composer-primitives/quote-tray.js";
@@ -22,6 +23,8 @@ import {
   RichInlineEditor,
   UnifiedComposerDeck,
   nodesFromPlainText,
+  nodesFromReferenceValue,
+  nodesToReferenceValue,
   nodesToPlainText,
   normalizeEditorNodes,
   refToneFromIdentityTone,
@@ -258,6 +261,7 @@ function effortDescKey(effort: string): "composer.deck.effort.low" | "composer.d
 }
 
 interface GroupComposerDraft {
+  readonly incoming?: IncomingDraft | null;
   readonly text: string;
   readonly nodes: readonly ComposerEditorNode[];
   readonly textRevision: number;
@@ -324,6 +328,7 @@ function createGroupDraft(originatingStore: ServerStore | null) {
       for (const listener of listeners) listener();
     },
     dispose: (options?: { readonly remoteDiscard?: boolean }) => {
+      current.incoming?.finish(false);
       attachments.dispose(options);
       current = { text: "", nodes: [], textRevision: 0, target: null, busy: false, notice: null, mode: null, held: null };
       for (const listener of [...listeners]) listener();
@@ -337,6 +342,30 @@ export function getGroupComposerDraft(rootObjectiveId: string, targetStore?: Ser
   let draft = bucket.drafts.get(rootObjectiveId);
   if (!draft) { draft = createGroupDraft(store); bucket.drafts.set(rootObjectiveId, draft); }
   return draft;
+}
+
+export function captureGroupDraft(server: ServerStore, objectiveId: string): CapturedDraft | undefined {
+  const bucket = getGroupDraftsBucket(server);
+  const draft = bucket.drafts.get(objectiveId);
+  if (!draft) return;
+  const current = draft.read();
+  const eligible = () => !draft.attachments.read().items.length && !getComposerDraft(objectiveId, server).quotes.read().length;
+  if (current.busy || current.mode || current.held || !eligible()) return;
+  const { text, references } = nodesToReferenceValue(current.nodes);
+  if (!text.trim() || text.length > 131072 || references.length > 128) return;
+  return {
+    objectiveId, text,
+    references: references.map(({ id, label, kind }) => ({ id, label, kind })),
+    accepted() {
+      if (bucket.drafts.get(objectiveId) !== draft || draft.read() !== current || !eligible()) return;
+      draft.update({ text: "", nodes: [], target: null, textRevision: current.textRevision + 1, notice: null });
+    },
+  };
+}
+
+export function receiveGroupDraft(server: ServerStore, objectiveId: string, offer: IncomingDraft): void {
+  if (offer.objectiveId !== objectiveId) return offer.finish(false);
+  offerCompanionDraft(getGroupComposerDraft(objectiveId, server), offer);
 }
 
 export function disposeGroupComposerDraft(
@@ -398,7 +427,7 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
   const cliT = getCommodoreT(language);
   const ct = composerT(language);
   const draft = groupDraft(rootObjectiveId, activeServer ?? undefined);
-  const { text, nodes, target: storedTarget, busy, notice, mode } = React.useSyncExternalStore(draft.subscribe, draft.read, draft.read);
+  const { text, nodes, target: storedTarget, busy, notice, mode, incoming } = React.useSyncExternalStore(draft.subscribe, draft.read, draft.read);
 
   const members = React.useMemo(
     () => snapshot.participants.filter((participant) => participant.speaker.kind === "member").map((participant) => participant.speaker),
@@ -550,6 +579,37 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
   }, [offered, mode, draft]);
 
   const commanderOnly = !!board?.commanderOnly;
+  const composing = React.useRef(false);
+  const conflict = !!(nodes.length || attachments.length || hasQuotes || storedTarget);
+  const acceptDraft = (confirmed: boolean) => {
+    const current = draft.read();
+    if (!incoming || current.incoming !== incoming) return;
+    if (!activeServer || activeServer !== getActiveServer() || activeServer.connection.status.get() !== "open"
+      || !actions || current.busy || current.mode || current.held || composing.current || Date.now() >= incoming.expiresAt) {
+      return incoming.finish(false);
+    }
+    if (!confirmed && (current.nodes.length || current.target || draft.attachments.read().items.length || quoteStore.read().length)) return;
+    const refs = incoming.references ?? [];
+    const recipient = refs.find(isRecipientInlineRef);
+    const existing = findRecipientRef(current.nodes);
+    const additions = nodesFromReferenceValue(incoming.text, refs);
+    const context = extractContextReferences([...current.nodes, ...additions]);
+    if (context.length > MAX_COMPOSER_CONTEXT_REFERENCES
+      || new Set(context.map((ref) => `${ref.kind}:${ref.id}`)).size !== context.length
+      || (recipient && ((existing && recipientIdentityKey(existing) !== recipientIdentityKey(recipient))
+        || (commanderOnly && recipient.kind !== "commodore") || !candidateFromRef(recipient, members)))) {
+      incoming.finish(false);
+      setNotice({ tone: "warn", text: cliT("commodore.draft.incompatible") });
+      return;
+    }
+    setNodes(normalizeEditorNodes([...current.nodes, ...(current.nodes.length ? nodesFromPlainText("\n\n") : []), ...additions]));
+    incoming.finish(true);
+    editorRef.current?.focus({ preventScroll: true });
+    editorRef.current?.placeCaretAtEnd();
+  };
+  React.useEffect(() => {
+    if (incoming && !conflict && actions) acceptDraft(false);
+  }, [incoming, conflict, actions]);
   React.useEffect(() => {
     if (!commanderOnly) return;
     const current = draft.read();
@@ -969,6 +1029,13 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
 
   return (
     <div ref={wrapRef} className="group-composer-wrap" style={accent}>
+      {incoming && conflict ? <ConfirmDialog
+        question={cliT("commodore.draft.question")}
+        cancelLabel={cliT("commodore.draft.cancel")}
+        confirmLabel={cliT("commodore.draft.append")}
+        onCancel={() => incoming.finish(false)}
+        onConfirm={() => acceptDraft(true)}
+      /> : null}
       {notice ? <ComposerNotice tone={notice.tone} text={notice.text} dismissLabel={ct("composer.notice.dismiss")} onDismiss={() => setNotice(null)} />
         : composerAttachmentNoticeText(attachmentSnap.notice, ct) ? <ComposerNotice tone="warn" text={composerAttachmentNoticeText(attachmentSnap.notice, ct) ?? ""} dismissLabel={ct("composer.notice.dismiss")} onDismiss={() => { draft.attachments.clearNotice(); editorRef.current?.focus(); }} /> : null}
       {stopMenuOpen ? (
@@ -1134,6 +1201,8 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
             ref={editorRef}
             className="fc-composer-input group-composer-input"
             value={nodes}
+            onCompositionStart={() => { composing.current = true; }}
+            onCompositionEnd={() => { composing.current = false; }}
             onChange={(nextNodes) => {
               setNodes(nextNodes);
               if (notice) setNotice(null);

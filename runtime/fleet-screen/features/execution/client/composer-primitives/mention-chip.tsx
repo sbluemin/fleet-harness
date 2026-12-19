@@ -69,6 +69,7 @@ export function mentionChipElement(doc: Document, spec: MentionChipMarkup): HTML
 const MENTION_TONES = new Set(["teal", "amber", "plum", "moss", "cerulean", "rose", "indigo", "crimson"]);
 
 export interface MentionChipProps {
+  readonly objectiveId?: string | undefined;
   readonly label: string;
   readonly title?: string;
   readonly mark?: ReactNode;
@@ -82,7 +83,7 @@ export interface MentionChipProps {
 }
 
 /** 그룹 수신자 칩·기록 토큰. 인라인 contenteditable 토큰은 `mentionChipHtml`을 쓴다. */
-export function MentionChip({ label, title, mark, tone, removeLabel, onRemove, onActivate, ariaLabel }: MentionChipProps) {
+export function MentionChip({ objectiveId, label, title, mark, tone, removeLabel, onRemove, onActivate, ariaLabel }: MentionChipProps) {
   const shown = `@${label}`;
   const tip = title ?? shown;
   const toneClass = tone !== null && tone !== undefined && MENTION_TONES.has(tone) ? ` is-tone-${tone}` : "";
@@ -113,7 +114,7 @@ export function MentionChip({ label, title, mark, tone, removeLabel, onRemove, o
   );
   if (onActivate) {
     return (
-      <button type="button" className={className} title={tip} aria-label={ariaLabel ?? shown} onClick={(event) => { event.stopPropagation(); onActivate(); }}>
+      <button type="button" data-objective-title={objectiveId} className={className} title={tip} aria-label={ariaLabel ?? shown} onClick={(event) => { event.stopPropagation(); onActivate(); }}>
         {body}
       </button>
     );

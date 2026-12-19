@@ -105,6 +105,7 @@ export interface CompanionActorSelection {
   readonly displayLabel: string;
   readonly openAsk?: boolean | undefined;
   readonly openMode?: CompanionChatOpenMode | undefined;
+  readonly targetId?: string | undefined;
 }
 
 export interface CompanionActorSpec extends WorldCommodoreActorSpec {
@@ -288,9 +289,17 @@ export interface CompanionHostTransport {
 }
 
 export interface CompanionOverlayHostCallbacks {
+  readonly roomStorage?: Pick<Storage, "getItem" | "setItem">;
+  readonly onSelectRoom?: (selection: {
+    readonly taskforceId: string;
+    readonly connectionId: string;
+    readonly displayLabel: string;
+    readonly anchor: CompanionAnchorPoint;
+  }) => void;
   readonly onPointerPassthroughChange?: ((passthrough: boolean) => void) | undefined;
   readonly onSelectCommodore?: ((selection: CompanionActorSelection) => void) | undefined;
   readonly onActorPositionChange?: ((change: CompanionActorPositionChange) => void) | undefined;
+  readonly onOpenConsole?: ((connectionId: string, commodoreId: string) => void) | undefined;
   readonly onSnooze?: (() => void) | undefined;
   readonly onGatherToEdge?: (() => void) | undefined;
   readonly onResetPositions?: (() => void) | undefined;

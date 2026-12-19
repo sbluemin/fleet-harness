@@ -440,7 +440,12 @@ function CommodoreConversationBody({ commodoreId, readOnly, startMap, language, 
   const reveal = useCommodoreReveal(commodoreId);
   const boardAsk = useCommandBoardAsk(commodoreId);
   const directAsk = useCommodoreAskFocus(commodoreId, "console");
-  const activeBoardAsk = readOnly ? null : (directAsk ?? boardAsk);
+  const surface = useConversationSurface();
+  const askId = surface?.surfaceId === COMMODORE_SURFACE_ID && surface.params.commodoreId === commodoreId
+    ? surface.params.askId : null;
+  const companionAsk = useMemo(() => surface && typeof askId === "string"
+    ? { askId, nonce: surface.nonce } : null, [surface, askId]);
+  const activeBoardAsk = readOnly ? null : (directAsk ?? companionAsk ?? boardAsk);
   const failure = useConversationFailure(commodoreId);
   const setFailure = useCallback((next: string | null) => setConversationFailure(commodoreId, next), [commodoreId]);
 

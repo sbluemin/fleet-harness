@@ -207,6 +207,7 @@ function createFakeChatWindow(initialBounds: CompanionBounds) {
     webContents,
     isDestroyed: () => destroyed,
     isVisible: () => visible && !destroyed,
+    isFocused: () => visible && !destroyed,
     getBounds: () => ({ ...bounds }),
     setMinimumSize: vi.fn(),
     setBounds: (next) => { bounds = { ...next }; },
@@ -527,6 +528,13 @@ describe("companion controller: default off, overlay visibility, click-through, 
     expect(initialBootstrap.displayLabel).toBe("Alpha");
     expect(initialBootstrap.homeConnectionId).toBe("home");
 
+    // A room shares the native window, never an actor target. Switching back
+    // before load must drop the room from the pushed target as well.
+    const taskforceId = "47d36167-23af-4011-bee3-c77c0e99a79f";
+    controller.selectCommodore({ commodoreId: null, taskforceId, connectionId: "home", anchor: { x: 700, y: 780 } });
+    expect(ipc.sendSyncBootstrap(chat.webContents)).toMatchObject({ open: true, commodoreId: null, taskforceId, connectionId: "home" });
+    expect(controller.getState().selectedCommodoreId).toBeNull();
+
     chat.emit("will-resize");
     chat.win.setBounds({ ...chatBounds, width: 530, height: 485 });
     chat.emit("resized");
@@ -559,8 +567,14 @@ describe("companion controller: default off, overlay visibility, click-through, 
     expect(controller.getState().chatOpen).toBe(false);
     expect(controller.getState().selectedCommodoreId).toBeNull();
 
-    // Closing via OS window close while not quitting hides cleanly without destroying.
+    // Switching to another app closes the chat without yielding focus again.
     controller.selectCommodore({ commodoreId: "comm-alpha-1", anchor: { x: 300, y: 300 } });
+    expect(chat.win.isVisible()).toBe(true);
+    chat.emit("blur");
+    expect(chat.win.isVisible()).toBe(false);
+    expect(chat.blurCalls).toHaveBeenCalledTimes(1);
+
+    controller.selectCommodore({ commodoreId: "comm-beta-2", anchor: { x: 200, y: 200 } });
     const closeEvent = { preventDefault: vi.fn() };
     chat.emit("close", closeEvent);
     expect(closeEvent.preventDefault).toHaveBeenCalledOnce();
@@ -1423,7 +1437,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     controller.dispose();
   });
 
-  it("positions companion chat clear of the clicked avatar on all sides and clears hover on open/switch/close, activates macOS OS focus, permits companion-chat clipboard write, localizes ko menus, and manages F1 global shortcut", () => {
+  it("positions companion chat clear of the clicked avatar on all sides and clears hover on open/switch/close, activates macOS OS focus, permits companion-chat clipboard write, localizes ko menus, and manages F1 global shortcut", async () => {
     // P2: left/right/compact-center clearance (no 1px overlap with avatar body+hat+shadow).
     const desktop: CompanionWorkArea = { x: 0, y: 0, width: 1440, height: 900, scaleFactor: 2 };
     const leftActor = computeCompanionChatBounds(desktop, { x: 60, y: 540 });
@@ -1533,6 +1547,29 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     expect(showMain).toHaveBeenLastCalledWith(undefined, undefined, undefined, { surface: "models", section: "pool" });
     controller.openMainWindow({ surface: "models" });
     expect(showMain).toHaveBeenLastCalledWith(undefined, undefined, undefined, { surface: "models" });
+
+    // Returning to Console must not destroy the source before a matching acknowledgement.
+    const target = { commodoreId: "comm-1", connectionId: "home-1" };
+    controller.selectCommodore({ ...target, openMode: "ask", targetId: "a_pending" });
+    await controller.openMainWindow({ ...target, askId: "a_pending" });
+    expect(showMain).toHaveBeenLastCalledWith("comm-1", undefined, "home-1", undefined, undefined, "a_pending");
+    controller.setMainWindowVisible(true);
+    expect(chats[0]!.win.isDestroyed()).toBe(false);
+    expect(chats[0]!.win.isVisible()).toBe(false);
+    controller.enter();
+    controller.selectCommodore(target);
+    const transfer = controller.openMainWindow({ ...target, draftText: "unsent" });
+    const offer = showMain.mock.lastCall?.[4];
+    expect(offer.text).toBe("unsent");
+    controller.setMainWindowVisible(true);
+    expect(chats[0]!.win.isDestroyed()).toBe(false);
+    expect(chats[0]!.win.isVisible()).toBe(false);
+    controller.finishDraft("stale", true);
+    controller.finishDraft(offer.id, false);
+    expect(await transfer).toEqual({ ok: true, draftAccepted: false });
+    controller.enter();
+    controller.selectCommodore(target);
+    expect(chats).toHaveLength(1);
 
     // P3 Korean tray menu labels.
     const koTrayTemplates: unknown[] = [];
@@ -2252,6 +2289,23 @@ describe("companion.openMainWindow argument validation", () => {
   });
 
   it("rejects unknown screens, unknown tabs, and a tab without a screen", () => {
+    const draft = { commodoreId: "comm-1", connectionId: "home", draftText: "continue" };
+    expect(validate(draft)).toEqual(draft);
+    expect(validate({ ...draft, objectiveId: "obj-42" })).toBeNull();
+    const group = {
+      ...draft, objectiveId: "obj-42", draftObjectiveId: "obj-42", draftText: "hello \uFFFC",
+      draftReferences: [{ kind: "broadcast", id: "all", label: "Everyone" }],
+    };
+    expect(validate(group)).toEqual(group);
+    const peer = { kind: "peerObjective", id: "obj-42", label: "Goal", commodoreId: "comm-2" };
+    const linked = { ...draft, draftText: "see \uFFFC", draftReferences: [peer] };
+    expect(validate(linked)).toEqual(linked);
+    expect(validate({ ...linked, draftReferences: [{ ...peer, commodoreId: undefined }] })).toBeNull();
+    expect(validate({ ...group, draftReferences: [peer] })).toBeNull();
+    expect(validate({ ...group, objectiveId: "obj-43" })).toBeNull();
+    expect(validate({ ...group, draftText: "missing mark" })).toBeNull();
+    expect(validate({ ...group, objectiveId: undefined, draftObjectiveId: undefined })).toBeNull();
+    expect(validate({ ...draft, connectionId: undefined })).toBeNull();
     expect(validate({ surface: "settings" })).toBeNull();
     expect(validate({ surface: "models", section: "billing" })).toBeNull();
     expect(validate({ surface: 1 })).toBeNull();
