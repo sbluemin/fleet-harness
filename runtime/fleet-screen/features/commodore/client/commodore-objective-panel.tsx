@@ -26,8 +26,10 @@ import {
   objectivePanelOpacity,
 } from "./commodore-objective-panel-spring.js";
 import {
+  clearObjectiveDetailReturn,
   closeCommanderObjectivePanelDrawer,
   closeObjectivePanelDrawer,
+  consumeObjectiveDetailReturn,
   hasActiveCommanderSession,
   isCommanderObjectivePanelVisible,
   isObjectivePanelVisible,
@@ -739,25 +741,44 @@ export function CommanderObjectivePanel({
   const focus = panelState.detailFocus?.objectiveId === objectiveId ? panelState.detailFocus : undefined;
 
   const handleClosePanel = useCallback(() => {
+    if (consumeObjectiveDetailReturn(objectiveId)) return;
     if (isDrawerViewport) closeCommanderObjectivePanelDrawer();
     else setCommanderObjectivePanelOpen(false, false);
-  }, [isDrawerViewport]);
+  }, [isDrawerViewport, objectiveId]);
+
+  const handleCloseDrawer = useCallback(() => {
+    closeCommanderObjectivePanelDrawer();
+    consumeObjectiveDetailReturn(objectiveId);
+  }, [objectiveId]);
 
   const handleOpenCommodore = useCallback(() => {
     if (!resolvedCommodoreId) return;
+    clearObjectiveDetailReturn();
     if (isDrawerViewport) closeCommanderObjectivePanelDrawer();
     openCommodoreConversation(resolvedCommodoreId);
   }, [resolvedCommodoreId, isDrawerViewport]);
 
   const handleEscape = useCallback((event: globalThis.KeyboardEvent) => {
     event.preventDefault();
+    if (consumeObjectiveDetailReturn(objectiveId)) {
+      event.stopPropagation();
+      return;
+    }
     if (isDrawerViewport) {
       event.stopPropagation();
       closeCommanderObjectivePanelDrawer();
     } else {
       setCommanderObjectivePanelOpen(false, false);
     }
-  }, [isDrawerViewport]);
+  }, [isDrawerViewport, objectiveId]);
+
+  useEffect(() => {
+    if (!visible || !focus?.autoFocus || focus.decisionTarget) return;
+    const frame = requestAnimationFrame(() => {
+      closeButtonRef.current?.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [visible, focus?.autoFocus, focus?.decisionTarget, focus?.nonce]);
 
   return (
     <ObjectivePanelShell
@@ -770,7 +791,7 @@ export function CommanderObjectivePanel({
       accent={accent ?? undefined}
       panelMode="single"
       closeButtonRef={closeButtonRef}
-      onCloseDrawer={closeCommanderObjectivePanelDrawer}
+      onCloseDrawer={handleCloseDrawer}
       onEscape={handleEscape}
       renderBody={() => (
         <CommandBoardCardSheet
@@ -781,8 +802,9 @@ export function CommanderObjectivePanel({
           resolveTimeline
           focusMissionId={focus?.missionId}
           section={focus?.section}
+          decisionTarget={focus?.decisionTarget}
           focusNonce={focus?.nonce}
-          autoFocusClose={false}
+          autoFocusClose={focus?.autoFocus === true}
           onClose={handleClosePanel}
           onOpenObjective={null}
           onOpenCommodore={resolvedCommodoreId ? handleOpenCommodore : undefined}
@@ -859,7 +881,11 @@ export function CommodoreObjectivePanel({
   const handleEscape = useCallback((event: globalThis.KeyboardEvent) => {
     event.preventDefault();
     if (panelState.expandedObjectiveId) {
+      const closingId = panelState.expandedObjectiveId;
       setExpandedObjective(commodoreId, null);
+      if (consumeObjectiveDetailReturn(closingId)) {
+        event.stopPropagation();
+      }
     } else if (isDrawerViewport) {
       event.stopPropagation();
       closeObjectivePanelDrawer(commodoreId);
@@ -917,18 +943,28 @@ export function CommodoreObjectivePanel({
   }, [searchActive]);
 
   const handleOpenObjective = useCallback((objectiveId: string) => {
+    clearObjectiveDetailReturn();
     if (isDrawerViewport) closeObjectivePanelDrawer(commodoreId);
     openCommanderConversation(commodoreId, objectiveId);
   }, [commodoreId, isDrawerViewport]);
 
   const handleClosePanel = useCallback(() => {
+    const closingId = panelState.expandedObjectiveId;
+    if (closingId && consumeObjectiveDetailReturn(closingId)) {
+      setExpandedObjective(commodoreId, null);
+      return;
+    }
     if (isDrawerViewport) closeObjectivePanelDrawer(commodoreId);
     else setObjectivePanelOpen(commodoreId, false, false);
-  }, [commodoreId, isDrawerViewport]);
+  }, [commodoreId, isDrawerViewport, panelState.expandedObjectiveId]);
 
   const handleCloseDrawer = useCallback(() => {
+    const closingId = panelState.expandedObjectiveId;
     closeObjectivePanelDrawer(commodoreId);
-  }, [commodoreId]);
+    if (closingId && consumeObjectiveDetailReturn(closingId)) {
+      setExpandedObjective(commodoreId, null);
+    }
+  }, [commodoreId, panelState.expandedObjectiveId]);
 
   const hasAnyRows = totalCount > 0;
   // 닫힐 때만 이전 상세 DOM을 슬라이드가 끝날 때까지 보존한다. 다른 목표로 갈 때는 목록을 거치지 않는다.
@@ -1161,9 +1197,17 @@ export function CommodoreObjectivePanel({
                 timeline={split.byObjective.get(shownId)}
                 focusMissionId={panelState.detailFocus?.missionId}
                 section={panelState.detailFocus?.section}
-                autoFocusClose={detailAutoFocus.active}
-                onClose={() => setExpandedObjective(commodoreId, null)}
-                onOpenCommodore={() => { if (isDrawerViewport) closeObjectivePanelDrawer(commodoreId); }}
+                decisionTarget={panelState.detailFocus?.decisionTarget}
+                focusNonce={panelState.detailFocus?.nonce}
+                autoFocusClose={detailAutoFocus.active || panelState.detailFocus?.autoFocus === true}
+                onClose={() => {
+                  setExpandedObjective(commodoreId, null);
+                  consumeObjectiveDetailReturn(shownId);
+                }}
+                onOpenCommodore={() => {
+                  clearObjectiveDetailReturn();
+                  if (isDrawerViewport) closeObjectivePanelDrawer(commodoreId);
+                }}
                 onOpenObjective={() => handleOpenObjective(shownId)}
               /> : null}
             </div>

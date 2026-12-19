@@ -12,7 +12,7 @@ import {
   type PopupLayerController,
 } from "@fleet-console/ui/popup-layer";
 import { bindScreenSlotsForTest, bindTestStorage, createFakeScreenSlots } from "../../../../core/client/src/runtime/fake-slots.js";
-import type { TheWorldClientDeps } from "../deps.js";
+import type { TheWorldClientDeps, WorldSurfaceObjectiveDetailRequest } from "../deps.js";
 import type { WorldUniqueTheaterEntry } from "../../shared/world-theater-aggregation.js";
 import type {
   WorldActorSpec,
@@ -1919,5 +1919,332 @@ describe("World drawer composer auto-focus contract", () => {
     expect(getWorldStoreSnapshot().standupOpen).toBe(true);
     expect(getWorldStoreSnapshot().standupFocusedCommodoreId).toBe("cmd-1");
     expect(mountNode!.querySelector(".the-world-drawer")).toBeNull();
+  });
+
+  it("routes Quest Board, Trophy Hall, and completed Mailbox detail actions to Console sections while keeping dialogue actions intact", () => {
+    const { wrap } = setupHost(true);
+    const mount = mountNode!;
+    const detailCalls: WorldSurfaceObjectiveDetailRequest[] = [];
+    const dialogueCalls: string[] = [];
+    const closeMailbox = vi.fn();
+    const deps = createStubDeps();
+    const actor: WorldActorSpec = {
+      ...SAMPLE_ACTOR,
+      id: "commodore:cmd-1",
+      commodoreId: "cmd-1",
+      name: "Tori",
+    };
+    const questData: WorldQuestBoardData = {
+      asks: [
+        {
+          id: "cmd-1:ask-1",
+          askId: "ask-1",
+          objectiveId: "obj-active",
+          commodoreId: "cmd-1",
+          commodoreActorId: "commodore:cmd-1",
+          commodoreName: "Tori",
+          commodoreTone: "amber",
+          reason: "Need scope decision",
+          firstQuestion: "Keep cache 7 days?",
+          questionCount: 1,
+          at: 1000,
+        },
+      ],
+      pendingApprovalsCount: 0,
+      pendingApprovals: [],
+      reviewMissions: [
+        {
+          id: "objective:obj-review",
+          objectiveId: "obj-review",
+          title: "Review Retry Policy",
+          commodoreId: "cmd-1",
+          commodoreActorId: "commodore:cmd-1",
+          commodoreName: "Tori",
+          commodoreTone: "amber",
+          status: "review",
+          progressDone: 1,
+          progressTotal: 1,
+          personWaiting: true,
+          activityAt: 2000,
+          doneAt: null,
+        },
+      ],
+      activeMissions: [
+        {
+          id: "objective:obj-active",
+          objectiveId: "obj-active",
+          title: "Active Indexer",
+          commodoreId: "cmd-1",
+          commodoreActorId: "commodore:cmd-1",
+          commodoreName: "Tori",
+          commodoreTone: "amber",
+          status: "active",
+          progressDone: 1,
+          progressTotal: 2,
+          personWaiting: false,
+          activityAt: 1900,
+          doneAt: null,
+        },
+      ],
+      dormantMissions: [
+        {
+          id: "objective:obj-dormant",
+          objectiveId: "obj-dormant",
+          title: "Dormant Contrast Audit",
+          commodoreId: "cmd-1",
+          commodoreActorId: "commodore:cmd-1",
+          commodoreName: "Tori",
+          commodoreTone: "amber",
+          status: "dormant",
+          progressDone: 0,
+          progressTotal: 0,
+          personWaiting: false,
+          activityAt: 1800,
+          doneAt: null,
+        },
+      ],
+      completedMissions: [
+        {
+          id: "objective:obj-done-ev",
+          objectiveId: "obj-done-ev",
+          title: "Completed DAG",
+          commodoreId: "cmd-1",
+          commodoreActorId: "commodore:cmd-1",
+          commodoreName: "Tori",
+          commodoreTone: "amber",
+          status: "completed",
+          progressDone: 1,
+          progressTotal: 1,
+          personWaiting: false,
+          activityAt: 3000,
+          doneAt: 3000,
+          mergedPrCount: 1,
+          evidenceCount: 1,
+          openFollowupCount: 1,
+        },
+        {
+          id: "objective:obj-done-fu",
+          objectiveId: "obj-done-fu",
+          title: "Completed I18n Audit",
+          commodoreId: "cmd-1",
+          commodoreActorId: "commodore:cmd-1",
+          commodoreName: "Tori",
+          commodoreTone: "amber",
+          status: "completed",
+          progressDone: 1,
+          progressTotal: 1,
+          personWaiting: false,
+          activityAt: 2900,
+          doneAt: 2900,
+          mergedPrCount: 0,
+          openPrCount: 0,
+          evidenceCount: 0,
+          openFollowupCount: 1,
+        },
+      ],
+      totalUrgentCount: 2,
+      trophyHall: {
+        loading: false,
+        objectives: [
+          {
+            objectiveId: "obj-done-ev",
+            title: "Completed DAG",
+            commodoreId: "cmd-1",
+            commodoreActorId: "commodore:cmd-1",
+            commodoreName: "Tori",
+            commodoreTone: "amber",
+            theaterId: "th-1",
+            theaterLabel: "prism-workflow",
+            doneAt: 3000,
+            activityAt: 3000,
+            archived: false,
+            done: true,
+            awaitingReview: false,
+            progressDone: 1,
+            progressTotal: 1,
+            prs: [],
+            evidences: [],
+            artifacts: [],
+            openFollowups: [],
+            retrospective: null,
+          },
+        ],
+        prs: [
+          {
+            id: "pr-1",
+            objectiveId: "obj-done-ev",
+            objectiveTitle: "Completed DAG",
+            commodoreId: "cmd-1",
+            commodoreActorId: "commodore:cmd-1",
+            commodoreName: "Tori",
+            commodoreTone: "amber",
+            theaterId: "th-1",
+            theaterLabel: "prism-workflow",
+            url: "https://github.com/sbluemin/fleet-harness/pull/3437",
+            owner: "sbluemin",
+            repo: "fleet-harness",
+            number: 3437,
+            label: null,
+            note: null,
+            state: "merged",
+            title: "Merge DAG check",
+            stale: false,
+            checkedAt: 3000,
+            addedAt: 3000,
+          },
+        ],
+        evidences: [
+          {
+            id: "ev-1",
+            evidenceId: "ev-1",
+            objectiveId: "obj-done-ev",
+            objectiveTitle: "Completed DAG",
+            commodoreId: "cmd-1",
+            commodoreActorId: "commodore:cmd-1",
+            commodoreName: "Tori",
+            commodoreTone: "amber",
+            theaterId: "th-1",
+            theaterLabel: "prism-workflow",
+            name: "dag-report.md",
+            label: "DAG Report",
+            note: null,
+            mediaType: "text/markdown",
+            bytes: 120,
+            capturedAt: 3000,
+            addedAt: 3000,
+            mediaUrl: "/media/ev-1",
+            isImage: false,
+            isMarkdown: true,
+          },
+        ],
+        artifacts: [],
+        openFollowups: [
+          {
+            id: "fu-1",
+            rev: 1,
+            objectiveId: "obj-done-ev",
+            objectiveTitle: "Completed DAG",
+            commodoreId: "cmd-1",
+            commodoreActorId: "commodore:cmd-1",
+            commodoreName: "Tori",
+            commodoreTone: "amber",
+            theaterId: "th-1",
+            theaterLabel: "prism-workflow",
+            objectiveDone: true,
+            objectiveAwaitingReview: false,
+            canAdopt: false,
+            title: "Add exponential backoff",
+            summary: "Backoff on retries",
+            userImpact: "Higher reliability",
+            brief: "Add jittered backoff",
+            evidenceCount: 0,
+            evidence: [],
+            at: 3000,
+            updatedAt: 3000,
+          },
+        ],
+        byCommodoreId: {},
+        totalCompletedCount: 1,
+        totalPrCount: 1,
+        totalMergedPrCount: 1,
+        totalEvidenceCount: 1,
+        totalOpenFollowupCount: 1,
+      },
+    };
+
+    // 1. Quest Board: urgent review + active + dormant + Trophy Hall (PR, Evidence, Followup) + dialogue preserved
+    act(() => {
+      root!.render(
+        wrap(
+          <WorldQuestBoardModal
+            data={questData}
+            actors={[actor]}
+            deps={deps}
+            initialTab="urgent"
+            onClose={vi.fn()}
+            onVisitCommodore={vi.fn()}
+            onOpenDialogue={(id) => dialogueCalls.push(`qb:${id}`)}
+            onInspectObjective={vi.fn()}
+            onOpenObjectiveDetail={(req) => detailCalls.push(req)}
+          />,
+        ),
+      );
+    });
+
+    act(() => {
+      mount.querySelector<HTMLButtonElement>('[data-world-detail-opener="qb:review:obj-review"]')!.click();
+    });
+    expect(detailCalls.at(-1)).toMatchObject({
+      objectiveId: "obj-review",
+      commodoreId: "cmd-1",
+      intent: "review",
+      returnToWorld: true,
+      questBoardContext: { tab: "urgent" },
+    });
+
+    // Switch to Active Ops tab and verify active -> missions, dormant -> brief
+    act(() => {
+      mount.querySelector<HTMLButtonElement>('[data-testid="world-quest-tab-active"]')!.click();
+    });
+    act(() => {
+      mount.querySelector<HTMLButtonElement>('[data-world-detail-opener="qb:active:obj-active"]')!.click();
+      mount.querySelector<HTMLButtonElement>('[data-world-detail-opener="qb:dormant:obj-dormant"]')!.click();
+    });
+    expect(detailCalls.at(-2)).toMatchObject({ objectiveId: "obj-active", section: "missions", returnToWorld: true });
+    expect(detailCalls.at(-1)).toMatchObject({ objectiveId: "obj-dormant", section: "brief", returnToWorld: true });
+
+    // Switch to Completed (Trophy Hall) and verify PR/Evidence -> evidence, Follow-up -> followup, Dialogue preserved
+    act(() => {
+      mount.querySelector<HTMLButtonElement>('[data-testid="world-quest-tab-completed"]')!.click();
+    });
+    act(() => {
+      mount.querySelector<HTMLButtonElement>('[data-world-detail-opener="th:pr:pr-1"]')!.click();
+      mount.querySelector<HTMLButtonElement>('[data-world-detail-opener="th:ev:ev-1"]')!.click();
+      mount.querySelector<HTMLButtonElement>('[data-world-detail-opener="th:fu-review:obj-done-ev:fu-1"]')!.click();
+      mount.querySelector<HTMLButtonElement>('[aria-label="Open dialogue with Tori"]')!.click();
+    });
+    expect(detailCalls.at(-3)).toMatchObject({ objectiveId: "obj-done-ev", section: "evidence", intent: "results" });
+    expect(detailCalls.at(-2)).toMatchObject({ objectiveId: "obj-done-ev", section: "evidence", intent: "results" });
+    expect(detailCalls.at(-1)).toMatchObject({ objectiveId: "obj-done-ev", section: "followup", intent: "followup" });
+    expect(dialogueCalls).toContain("qb:commodore:cmd-1");
+
+    // 2. Mailbox: completed items route to evidence vs followup without closing mailbox; dialogue still closes & talks
+    const snapshot: WorldSnapshot = {
+      zones: [],
+      villages: [],
+      actors: [actor],
+      activeCount: 1,
+      totalPopulation: 1,
+      attentionCount: 0,
+    };
+    act(() => {
+      root!.render(
+        wrap(
+          <WorldMailbox
+            open
+            locale="en"
+            questData={questData}
+            snapshot={snapshot}
+            deps={deps}
+            onOpenDialogue={(id) => dialogueCalls.push(`mb:${id}`)}
+            onOpenObjectiveDetail={(req) => detailCalls.push(req)}
+            onClose={closeMailbox}
+          />,
+        ),
+      );
+    });
+    act(() => {
+      mount.querySelector<HTMLButtonElement>('[data-mailbox-item-detail="obj-done-ev"]')!.click();
+      mount.querySelector<HTMLButtonElement>('[data-mailbox-item-detail="obj-done-fu"]')!.click();
+    });
+    expect(detailCalls.at(-2)).toMatchObject({ objectiveId: "obj-done-ev", section: "evidence", intent: "results", returnToWorld: true });
+    expect(detailCalls.at(-1)).toMatchObject({ objectiveId: "obj-done-fu", section: "followup", intent: "followup", returnToWorld: true });
+    expect(closeMailbox).not.toHaveBeenCalled();
+
+    const talkBtn = Array.from(mount.querySelectorAll<HTMLButtonElement>(".the-world-mailbox-item-actions button"))
+      .find((btn) => btn.textContent?.includes("Dialogue"));
+    act(() => { talkBtn!.click(); });
+    expect(closeMailbox).toHaveBeenCalledTimes(1);
+    expect(dialogueCalls).toContain("mb:commodore:cmd-1");
   });
 });

@@ -14,7 +14,12 @@ import type {
   WorldTrophyHallSection,
   WorldVillageSpec,
 } from "../../shared/world-types.js";
-import type { TheWorldClientDeps } from "../deps.js";
+import type {
+  TheWorldClientDeps,
+  WorldObjectiveDetailIntent,
+  WorldObjectiveDetailSection,
+  WorldSurfaceObjectiveDetailHandler,
+} from "../deps.js";
 import { playDistrictSelect } from "../engine/world-audio.js";
 import { getWorldT } from "../i18n/index.js";
 import { resolveApprovalCommodoreId } from "../standup/standup-status-adapter.js";
@@ -126,6 +131,7 @@ export interface WorldQuestBoardModalProps {
   readonly onVisitCommodore: (actorId: string, objectiveId?: string | null) => void;
   readonly onOpenDialogue: (actorId: string) => void;
   readonly onInspectObjective: (commodoreActorId: string, objectiveId: string) => void;
+  readonly onOpenObjectiveDetail?: WorldSurfaceObjectiveDetailHandler | undefined;
   readonly onWarpToVillage?: ((village: WorldVillageSpec) => void) | undefined;
   readonly onWarpToWindmill?: ((village: WorldVillageSpec) => void) | undefined;
   readonly onWarpToDistrict?: ((district: WorldDistrictSpec, village: WorldVillageSpec) => void) | undefined;
@@ -156,6 +162,7 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
   onVisitCommodore,
   onOpenDialogue,
   onInspectObjective,
+  onOpenObjectiveDetail,
   onWarpToVillage,
   onOpenWarRoom,
   onOpenMailbox,
@@ -487,6 +494,45 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
       : kind === "dormant"
         ? t("theWorld.questBoard.statusDormant")
         : null;
+    const detailTarget: {
+      readonly intent: WorldObjectiveDetailIntent;
+      readonly section?: WorldObjectiveDetailSection;
+    } = kind === "review"
+      ? { intent: "review" }
+      : kind === "active"
+        ? { intent: "detail", section: "missions" }
+        : kind === "dormant"
+          ? { intent: "detail", section: "brief" }
+          : { intent: "results", section: "evidence" };
+    const detailOpenerKey = mission.objectiveId ? `qb:${kind}:${mission.objectiveId}` : undefined;
+    const canInspectDetail = Boolean(
+      mission.objectiveId && (onOpenObjectiveDetail || mission.commodoreActorId),
+    );
+    const openDetail = (returnToWorld: boolean) => {
+      if (!mission.objectiveId) return;
+      if (onOpenObjectiveDetail) {
+        onOpenObjectiveDetail({
+          objectiveId: mission.objectiveId,
+          commodoreId: mission.commodoreId,
+          intent: detailTarget.intent,
+          section: detailTarget.section,
+          openerKey: detailOpenerKey,
+          fallbackSelector: ".the-world-quest-board .the-world-chat-icon-btn",
+          returnToWorld,
+          questBoardContext: { tab },
+        });
+        return;
+      }
+      if (returnToWorld && mission.commodoreActorId) {
+        onInspectObjective(mission.commodoreActorId, mission.objectiveId);
+        return;
+      }
+      if (mission.commodoreId) {
+        playDistrictSelect();
+        deps.openObjectiveInConsole(mission.commodoreId, mission.objectiveId);
+        suspendTheWorld();
+      }
+    };
     return (
       <article
         key={mission.id}
@@ -524,12 +570,13 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
               <span>{t("theWorld.questBoard.visitCommodore")}</span>
             </button>
           ) : null}
-          {mission.commodoreActorId && mission.objectiveId ? (
+          {canInspectDetail ? (
             <button
               type="button"
               className="the-world-btn is-active"
+              data-world-detail-opener={detailOpenerKey}
               aria-label={t("theWorld.questBoard.inspectAria", { title: mission.title })}
-              onClick={() => onInspectObjective(mission.commodoreActorId!, mission.objectiveId!)}
+              onClick={() => openDetail(true)}
             >
               <WorldIcon name="inspect" size={13} tone="amber" />
               <span>{t("theWorld.questBoard.openMission")}</span>
@@ -541,11 +588,7 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
               className="the-world-btn is-icon-only"
               aria-label={t("theWorld.questBoard.openInConsoleAria", { title: mission.title })}
               title={t("theWorld.drawer.openInConsole")}
-              onClick={() => {
-                playDistrictSelect();
-                deps.openObjectiveInConsole(mission.commodoreId!, mission.objectiveId!);
-                suspendTheWorld();
-              }}
+              onClick={() => openDetail(false)}
             >
               <WorldIcon name="portalExit" size={13} tone="cerulean" />
             </button>
@@ -1013,6 +1056,7 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
               onVisitCommodore={onVisitCommodore}
               onOpenDialogue={onOpenDialogue}
               onInspectObjective={onInspectObjective}
+              onOpenObjectiveDetail={onOpenObjectiveDetail}
               onWarpToVillage={onWarpToVillage}
               onClose={onClose}
             />

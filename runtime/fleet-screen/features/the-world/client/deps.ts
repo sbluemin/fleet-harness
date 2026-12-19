@@ -16,10 +16,12 @@ import type {
   WorldMemoryConsolidationResult,
   WorldMissionItem,
   WorldQuestBoardData,
+  WorldQuestBoardTab,
   WorldRoutineTranscriptSignal,
   WorldTaskforceLiveSnapshot,
   WorldTaskforceSummary,
   WorldTheaterMetrics,
+  WorldTrophyHallSection,
   WorldTrophyVillageRollup,
 } from "../shared/world-types.js";
 
@@ -29,6 +31,44 @@ import type {
  * 타 피처의 내부 구현 경로를 직접 import하지 않고 공개 계약과 주입 포트만 소비한다.
  */
 export type WorldConversationInitialIntent = "chat" | "goals" | "map" | null;
+
+export type WorldObjectiveDetailSection =
+  | "brief"
+  | "members"
+  | "criteria"
+  | "missions"
+  | "evidence"
+  | "followup";
+
+export type WorldObjectiveDetailIntent = "detail" | "review" | "results" | "followup";
+
+export interface WorldOpenObjectiveDetailRequest {
+  readonly objectiveId: string;
+  readonly commodoreId?: string | null | undefined;
+  readonly section?: WorldObjectiveDetailSection | undefined;
+  readonly intent?: WorldObjectiveDetailIntent | undefined;
+  readonly missionId?: string | undefined;
+  readonly onReturn?: (() => void) | undefined;
+}
+
+export interface WorldSurfaceObjectiveDetailRequest {
+  readonly objectiveId: string;
+  readonly commodoreId?: string | null | undefined;
+  readonly section?: WorldObjectiveDetailSection | undefined;
+  readonly intent?: WorldObjectiveDetailIntent | undefined;
+  readonly openerKey?: string | undefined;
+  readonly fallbackSelector?: string | undefined;
+  readonly returnToWorld?: boolean | undefined;
+  readonly questBoardContext?: {
+    readonly tab: WorldQuestBoardTab;
+    readonly commodoreId?: string | null | undefined;
+    readonly section?: WorldTrophyHallSection | null | undefined;
+  } | undefined;
+}
+
+export type WorldSurfaceObjectiveDetailHandler = (
+  request: WorldSurfaceObjectiveDetailRequest,
+) => void;
 
 export interface WorldMessageResult {
   readonly ok: boolean;
@@ -144,6 +184,10 @@ export interface TheWorldBridgeDeps {
   readonly syncSelectedCommodoreInConsole?: ((commodoreId: string) => void) | undefined;
   readonly useWorldCommandBoardCounts?: (() => WorldCommandBoardSummary) | undefined;
   readonly openCommandBoardInConsole?: ((commodoreId?: string) => void) | undefined;
+  /** 콘솔 기존 목표 상세 패널(`openObjectiveDetail`)의 해당 섹션·검토 위치로 직접 이동한다. */
+  readonly openObjectiveDetailInConsole?: ((request: WorldOpenObjectiveDetailRequest) => void) | undefined;
+  /** 더 월드로 복귀하거나 콘솔 이동으로 넘어갈 때 남은 일회성 복귀 훅을 비운다. */
+  readonly clearObjectiveDetailReturn?: (() => void) | undefined;
   readonly useWorldObjectiveSnapshots?: (() => Readonly<Record<string, WorldObjectiveLiveSummary>>) | undefined;
   /** 사령관별 완료 성과·PR·봉인 결과물·열린 후속 안건 집계를 동기 조회한다(3D 마을 기념비·투영용). */
   readonly readTrophyVillageRollups?: (() => Readonly<Record<string, WorldTrophyVillageRollup>>) | undefined;

@@ -835,6 +835,11 @@ export interface WorldCinemaStopItem {
   readonly status: WorldCinemaStopStatus;
 }
 
+export interface WorldDetailReturnFocus {
+  readonly openerKey: string;
+  readonly fallbackSelector?: string | undefined;
+}
+
 export interface WorldStoreSnapshot {
   readonly lifecycle: WorldLifecycleState;
   /** 백그라운드 절전 상주(`suspended`)에서 재진입 중일 때 짧은 진입 애니메이션을 구동한다. */
@@ -870,6 +875,8 @@ export interface WorldStoreSnapshot {
   readonly questBoardInitialTab: WorldQuestBoardTab | null;
   readonly questBoardInitialCommodoreId: string | null;
   readonly questBoardInitialSection: WorldTrophyHallSection | null;
+  /** 콘솔 목표 상세에서 월드로 복귀한 직후 초점을 되돌릴 열기 버튼 식별자. */
+  readonly pendingDetailReturnFocus: WorldDetailReturnFocus | null;
   readonly warRoomOpen: boolean;
   readonly admiralCustomizerOpen: boolean;
   readonly admiralCustomizerTab: "self" | "gifts";
@@ -1023,6 +1030,7 @@ function createInitialWorldState(server: ServerStore | null, prefs: DeviceWorldP
     questBoardInitialTab: null,
     questBoardInitialCommodoreId: null,
     questBoardInitialSection: null,
+    pendingDetailReturnFocus: null,
     warRoomOpen: false,
     admiralCustomizerOpen: false,
     admiralCustomizerTab: "self",
@@ -1778,6 +1786,7 @@ function closeWorldBucketImmediate(bucket: WorldBucket, server: ServerStore | nu
     questBoardInitialTab: null,
     questBoardInitialCommodoreId: null,
     questBoardInitialSection: null,
+    pendingDetailReturnFocus: null,
     warRoomOpen: false,
     admiralCustomizerOpen: false,
     admiralCustomizerTab: "self",
@@ -1849,6 +1858,7 @@ export function exitTheWorld(options?: { readonly reducedMotion?: boolean; reado
     questBoardInitialTab: null,
     questBoardInitialCommodoreId: null,
     questBoardInitialSection: null,
+    pendingDetailReturnFocus: null,
     warRoomOpen: false,
     admiralCustomizerOpen: false,
     admiralCustomizerTab: "self",
@@ -2842,6 +2852,40 @@ export function closeQuestBoard(): void {
     questBoardInitialSection: null,
   };
   emit();
+}
+
+export function preserveQuestBoardReturnContext(options: {
+  readonly tab: WorldQuestBoardTab;
+  readonly commodoreId?: string | null | undefined;
+  readonly section?: WorldTrophyHallSection | null | undefined;
+}): void {
+  if (!storeRef.state.questBoardOpen) return;
+  storeRef.state = {
+    ...storeRef.state,
+    questBoardInitialTab: options.tab,
+    questBoardInitialCommodoreId: options.commodoreId ?? null,
+    questBoardInitialSection: options.section ?? null,
+  };
+  emit();
+}
+
+export function setPendingDetailReturnFocus(target: WorldDetailReturnFocus | null): void {
+  storeRef.state = {
+    ...storeRef.state,
+    pendingDetailReturnFocus: target,
+  };
+  emit();
+}
+
+export function consumePendingDetailReturnFocus(): WorldDetailReturnFocus | null {
+  const current = storeRef.state.pendingDetailReturnFocus;
+  if (!current) return null;
+  storeRef.state = {
+    ...storeRef.state,
+    pendingDetailReturnFocus: null,
+  };
+  emit();
+  return current;
 }
 
 export function setChatActive(active: boolean): void {

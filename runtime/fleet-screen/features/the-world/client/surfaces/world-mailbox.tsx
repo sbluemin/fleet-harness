@@ -12,7 +12,7 @@ import type {
   WorldTrophyHallSection,
   WorldVillageSpec,
 } from "../../shared/world-types.js";
-import type { TheWorldClientDeps } from "../deps.js";
+import type { TheWorldClientDeps, WorldSurfaceObjectiveDetailHandler } from "../deps.js";
 import { playDistrictHover, playDistrictSelect } from "../engine/world-audio.js";
 import { getWorldT, type TheWorldMessageKey } from "../i18n/index.js";
 import {
@@ -58,6 +58,7 @@ export interface WorldMailboxProps {
   readonly onOpenAttention?: (() => void) | undefined;
   readonly onOpenApprovals?: (() => void) | undefined;
   readonly onOpenTrophyHall?: ((commodoreId?: string | null, section?: WorldTrophyHallSection | null) => void) | undefined;
+  readonly onOpenObjectiveDetail?: WorldSurfaceObjectiveDetailHandler | undefined;
   readonly onClose: () => void;
 }
 
@@ -214,6 +215,7 @@ export const WorldMailbox = memo(function WorldMailbox({
   onOpenAttention: _onOpenAttention,
   onOpenApprovals: _onOpenApprovals,
   onOpenTrophyHall,
+  onOpenObjectiveDetail,
   onClose,
 }: WorldMailboxProps) {
   const t = getWorldT(locale);
@@ -427,6 +429,7 @@ export const WorldMailbox = memo(function WorldMailbox({
             <button
               type="button"
               className="the-world-btn"
+              data-world-modal-close="true"
               aria-label={t("theWorld.panel.closeAria")}
               onClick={onClose}
             >
@@ -646,7 +649,51 @@ export const WorldMailbox = memo(function WorldMailbox({
                           </div>
 
                           <div className="the-world-mailbox-item-actions">
-                            {item.kind === "completed" && onOpenTrophyHall ? (
+                            {item.kind === "completed" && item.objectiveId && onOpenObjectiveDetail ? (() => {
+                              const hasDeliverables =
+                                (item.mergedPrCount ?? 0) > 0
+                                || (item.openPrCount ?? 0) > 0
+                                || (item.evidenceCount ?? 0) > 0;
+                              const hasOnlyFollowups = !hasDeliverables && (item.openFollowupCount ?? 0) > 0;
+                              const detailSection = hasOnlyFollowups ? "followup" : "evidence";
+                              const detailIntent = hasOnlyFollowups ? "followup" : "results";
+                              return (
+                                <button
+                                  type="button"
+                                  className="the-world-btn is-active"
+                                  data-mailbox-item-detail={item.objectiveId}
+                                  data-world-detail-opener={`mailbox:${item.key}`}
+                                  aria-label={t(
+                                    hasOnlyFollowups
+                                      ? "theWorld.mailbox.openItemFollowupAria"
+                                      : "theWorld.mailbox.openItemResultAria",
+                                    { title: item.title },
+                                  )}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    if (unread) markMailboxRead([item.key]);
+                                    onOpenObjectiveDetail({
+                                      objectiveId: item.objectiveId!,
+                                      commodoreId: item.commodoreId ?? null,
+                                      section: detailSection,
+                                      intent: detailIntent,
+                                      openerKey: `mailbox:${item.key}`,
+                                      fallbackSelector: ".the-world-mailbox-modal [data-world-modal-close]",
+                                      returnToWorld: true,
+                                    });
+                                  }}
+                                >
+                                  <WorldIcon name={hasOnlyFollowups ? "sparkle" : "inspect"} size={12} tone="amber" />
+                                  <span>
+                                    {t(
+                                      hasOnlyFollowups
+                                        ? "theWorld.mailbox.openItemFollowupBtn"
+                                        : "theWorld.mailbox.openItemResultBtn",
+                                    )}
+                                  </span>
+                                </button>
+                              );
+                            })() : item.kind === "completed" && onOpenTrophyHall ? (
                               <button
                                 type="button"
                                 className="the-world-btn is-active"

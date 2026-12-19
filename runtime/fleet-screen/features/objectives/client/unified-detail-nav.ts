@@ -1,3 +1,4 @@
+import type { PersonHoldTarget } from "@fleet-console/protocol/features/objectives/shared/types";
 import { getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
 import { findAnyObjective, loadObjective } from "./objectives-state.js";
 
@@ -6,7 +7,10 @@ export interface OpenObjectiveDetailRequest {
   readonly commodoreId?: string;
   readonly missionId?: string;
   readonly section?: "brief" | "members" | "criteria" | "missions" | "evidence" | "followup";
+  readonly decisionTarget?: PersonHoldTarget;
   readonly opener?: HTMLElement | null;
+  /** 닫기(뒤로·닫기·Esc) 시 이전 컨텍스트(예: 더 월드)로 복귀하는 일회성 콜백. */
+  readonly onReturn?: (() => void) | undefined;
 }
 
 export type ObjectiveDetailOpener = (request: OpenObjectiveDetailRequest) => void;
