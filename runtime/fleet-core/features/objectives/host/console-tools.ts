@@ -16,7 +16,7 @@ import { createObjectiveActions } from "./actions.js";
 import { createLaunchService, type LaunchService } from "./launch.js";
 import { ObjectiveStoreError, type ObjectiveStore } from "./store.js";
 import { CONSULT_ANSWER_OMIT, CONSULT_ANSWER_SOURCE, decisionsChangedForConsult } from "../shared/consultations.js";
-import { COMMODORE_TIDY_PREFIX, MAX_PERSON_HOLD_REASON, MAX_REMOVAL_REASON, MAX_COMMODORE_WHY, MAX_DECISION_ANSWER, MAX_DECISION_LABEL, MAX_DECISION_QUESTION, MAX_CONSULTATION_TEXT, PERSON_HOLD_TARGETS, type Objective, type ObjectiveReviewer } from "@fleet-console/protocol/features/objectives/shared/types";
+import { COMMODORE_TIDY_PREFIX, MAX_CONTEXT, MAX_PERSON_HOLD_REASON, MAX_REMOVAL_REASON, MAX_COMMODORE_WHY, MAX_DECISION_ANSWER, MAX_DECISION_LABEL, MAX_DECISION_QUESTION, MAX_CONSULTATION_TEXT, PERSON_HOLD_TARGETS, type Objective, type ObjectiveReviewer } from "@fleet-console/protocol/features/objectives/shared/types";
 import { followupSelectionSchema, patchObjectiveSchema, retroRefsInput } from "./schemas/types.js";
 import { TASKFORCE_ID } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
 import { TASKFORCE_SHORT_REF } from "../../commodore/host/taskforce-refs.js";
@@ -182,6 +182,7 @@ const detailSpec = {
 const detailTool = defineConsoleTool(detailSpec);
 // 공용 상세 도구에는 회고 인자를 광고하지도 받지도 않는다.
 const sessionLaunchFields = {
+  context: z.string().max(MAX_CONTEXT).optional().describe(`Plan/commence max ${MAX_CONTEXT} chars, steer/extend ${MAX_REMARK}.`),
   commanderModel: commanderModelInput.describe("First launch from fleet-models or omit to route. Session/person settings win."),
   commanderEffort: commanderEffortInput.describe("From commanderModel efforts, else default."),
   retroRefs: retroRefsInput,
@@ -201,7 +202,7 @@ const sessionDetailTool = defineConsoleTool({ ...detailSpec, actions: sessionDet
 const sessionListInput = z.object({
   offset: z.number().int().min(0).optional().describe(offsetPages),
   limit: z.number().int().min(1).max(100).optional(),
-  view: z.enum(["today", "due", "all", "inbox", "fleet", "history", "archived"]).optional().describe("Omitted: default list. all adds completed objectives; archived reads the archive. Search retrospectives once, no query."),
+  view: z.enum(["today", "due", "all", "inbox", "fleet", "history", "archived"]).optional().describe("List: all adds completed, archived reads archive. Search: retrospectives, no query."),
   archivedBefore: z.number().int().min(0).optional().describe("Exclusive archive-time cutoff (epoch ms); newest first."),
 }).strict();
 const sessionEditInput = z.object({
@@ -213,7 +214,12 @@ const sessionEditInput = z.object({
   commanderModel: z.string().trim().min(1).max(128).optional().describe("From fleet-models models. Applies now if dormant/idle, next turn if running; can change person-set models."),
   commanderEffort: z.string().trim().min(1).max(32).optional().describe("From the new or current model's efforts. Omitted keeps current; unsupported effort is refused."),
 }).strict();
-// 검색어 없이 최근 회고만 읽는 경우다. 일반 검색의 필수 query 계약은 그대로 둔다.
+// 사령관은 검색어 없이도 상태로 좁힐 수 있다. 텍스트 검색 전용 parts와 회고의 view는 받지 않는다.
+const statusSearchInput = z.object({
+  action: z.literal("search"), status: searchInputShape.status.unwrap(),
+  since: searchInputShape.since, until: searchInputShape.until,
+  cursor: searchInputShape.cursor, limit: sessionListInput.shape.limit,
+}).strict();
 const retrospectiveInput = z.object({
   action: z.literal("search"), view: z.literal("retrospectives"),
   cursor: searchInputShape.cursor, limit: searchInputShape.limit,
@@ -230,7 +236,11 @@ const sessionAddInput = listActions.add.input.extend({
 const sessionActions = {
   ...standingActions, ...listActions, ...sessionDetailActions,
   add: { ...listActions.add, input: sessionAddInput },
-  search: { kind: "read", input: listActions.search.input.extend({ query: searchInputShape.query.optional(), view: z.enum(["retrospectives"]).optional() }) },
+  search: { kind: "read", input: listActions.search.input.extend({
+    query: searchInputShape.query.optional().describe("AND substrings, case-insensitive. Optional with status or retrospectives."),
+    limit: sessionListInput.shape.limit,
+    view: z.enum(["retrospectives"]).optional(),
+  }) },
   list: { kind: "read", input: sessionListInput }, edit: { kind: "write", input: sessionEditInput },
 } as const;
 function boardGroup(name: string, description: string, keys: readonly (keyof typeof sessionActions)[]) {
@@ -706,7 +716,8 @@ function createBoardTools(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, lau
         },
       },
       execute: async (raw, context) => {
-        const action = typeof raw === "object" && raw !== null && !Array.isArray(raw) ? (raw as { readonly action?: unknown }).action : undefined;
+        const fields = typeof raw === "object" && raw !== null && !Array.isArray(raw) ? raw as Record<string, unknown> : {};
+        const action = fields.action;
         if (typeof action !== "string" || !Object.hasOwn(spec.actions, action)) {
           return refuse("invalid_arguments", { issues: [{ path: ["action"], code: action === undefined ? "invalid_type" : "invalid_value" }] });
         }
@@ -729,11 +740,15 @@ function createBoardTools(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, lau
             return refuse("standing_unavailable");
           }
         }
-        if (action === "search" && (raw as Record<string, unknown>).view === "retrospectives") {
+        if (action === "search" && (fields.view === "retrospectives" || (fields.query === undefined && fields.status !== undefined))) {
           if (context.caller || (context.commodoreId !== undefined && context.commodoreId !== bound.commodoreId)) return refuse("permission_required");
-          const parsed = retrospectiveInput.safeParse(raw);
+          const schema = fields.view === "retrospectives" ? retrospectiveInput : statusSearchInput;
+          const parsed = schema.safeParse(raw);
           if (!parsed.success) return refusal({ error: "invalid_arguments", issues: inputIssues(parsed.error.issues) });
-          return text(retrospectivePage(store.records(bound.commodoreId), parsed.data));
+          const records = store.records(bound.commodoreId);
+          return text("status" in parsed.data
+            ? searchObjectives(records, { ...parsed.data, query: "" })
+            : retrospectivePage(records, parsed.data));
         }
         if (action === "list") return executeSessionList(raw, context);
         if (action === "edit") return executeSessionEdit(raw, context);

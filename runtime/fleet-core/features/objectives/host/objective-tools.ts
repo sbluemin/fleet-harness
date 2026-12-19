@@ -15,8 +15,8 @@ import { EvidenceError, readSharedEvidence } from "./evidence.js";
 import { ObjectiveStoreError, type ObjectiveStore } from "./store.js";
 import { searchInputShape, searchObjectives } from "./search.js";
 import { CONSULT_ASK_DESCRIPTION } from "../shared/consultations.js";
-import { MAX_MEMBERS, MAX_MISSIONS, MAX_PREREQUISITES, MAX_ROLE, MAX_SHORT_INPUT, withoutLegacyCriteria, MAX_FOLLOWUPS, MAX_CRITERIA, MAX_RECORD_LINE, MAX_RECORD_LINES, MAX_RETRO_PAIRS, MAX_RETRO_TEXT, MAX_OBJECTIVE_MESSAGE_TEXT, MAX_CONSULTATION_TEXT, recordLines, missionReady, type Objective, type ObjectiveMission } from "@fleet-console/protocol/features/objectives/shared/types";
-import { criterionProposalSchema, followupBodySchema, followupReviseSchema, missionTextSchema, missionTitleSchema, retrospectiveSchema } from "./schemas/types.js";
+import { MAX_CRITERION_TEXT, MAX_MEMBERS, MAX_MISSIONS, MAX_PREREQUISITES, MAX_ROLE, MAX_SHORT_INPUT, withoutLegacyCriteria, MAX_FOLLOWUPS, MAX_CRITERIA, MAX_RECORD_LINE, MAX_RECORD_LINES, MAX_RETRO_PAIRS, MAX_RETRO_TEXT, MAX_OBJECTIVE_MESSAGE_TEXT, MAX_CONSULTATION_TEXT, recordLines, missionReady, type Objective, type ObjectiveMission } from "@fleet-console/protocol/features/objectives/shared/types";
+import { criterionProposalSchema, followupBodySchema, followupReviseSchema, memberBriefSchema, missionTextSchema, missionTitleSchema, retrospectiveSchema } from "./schemas/types.js";
 import { createBoardViews, refuse, roleIn, storedText, text } from "./views.js";
 
 /**
@@ -38,7 +38,7 @@ const memberReference = z.string().trim().min(1).max(128);
 /** 구성원 한 명의 편성 — 역할·짧은 소개. model 은 선택 입력이고, 없으면 라우팅이다. */
 const rosterMember = z.object({
   role: z.string().trim().min(1).max(MAX_ROLE),
-  brief: z.string().max(MAX_SHORT_INPUT).optional(),
+  brief: memberBriefSchema.optional(),
   model: z.string().trim().min(1).max(128).optional(),
   effort: z.string().trim().min(1).max(32).optional(),
 }).strict().check((ctx) => {
@@ -337,7 +337,7 @@ export function createObjectiveMcpTools(ctx: ObjectivesFeatureDeps, store: Objec
     commanderTool("detach_result", "Remove a result and its mission link. The evidenceId becomes unavailable; source file, PR, Artifact, records and completion states are unchanged.",
       z.object({ resultId: ids }).strict(),
       ({ resultId }, objective) => { store.resultRemove(objective.id, resultId); return text({ ok: true }); }),
-    commanderTool("plan", `Replace the open missions nobody has committed to yet; needs missions or criteria, and members alone is refused. Missions that stay (finished, recorded, person-assigned or person-added) are referenced by missionId; restating one is refused as mission_kept. Prerequisites are numbers n over this plan's own missions, or the missionId of a mission that stays; member is a roster id or role, none means the Commander. A lineup changing repository files ends with a base-branch merge via PR, review and checks. members is accepted only while the roster is empty; member_enlist adds members later. criteria replaces all pending proposals, [] withdraws them, omission keeps them; omit missions to submit criteria only. State one outcome the person can verify per criterion; put verification steps in missions. A conditional criterion states its premise and the evidence that stands when it fails. Proposals need the person's approval and block commencement and steering until resolved. A plan on an edited board is refused as board_changed. ${BOARD_REFERENCES}`,
+    commanderTool("plan", `Replace uncommitted open missions. Requires missions or criteria. Keep entries concise without dropping requirements. Maximum characters per field: mission title ${missionTitleSchema.maxLength}, text ${missionTextSchema.maxLength}, member brief ${memberBriefSchema.maxLength}, criterion text ${MAX_CRITERION_TEXT}. Missions that stay (finished, recorded, person-assigned or person-added) are referenced by missionId; restating one is refused as mission_kept. Prerequisites are numbers n over this plan's own missions, or the missionId of a mission that stays; member is a roster id or role, none means the Commander. A lineup changing repository files ends with a base-branch merge via PR, review and checks. members is accepted only while the roster is empty; member_enlist adds members later. criteria replaces all pending proposals, [] withdraws them, omission keeps them; omit missions to submit criteria only. State one outcome the person can verify per criterion; put verification steps in missions. A conditional criterion states its premise and the evidence that stands when it fails. Proposals need the person's approval and block commencement and steering until resolved. A plan on an edited board is refused as board_changed. ${BOARD_REFERENCES}`,
       planArgs,
       async (args, before, _caller, context) => {
         // 모델 제안을 먼저 확인한다 — 카탈로그를 읽는 동안 보드가 바뀌었을 수 있으니 판정은 다시 읽은 보드로 한다.
@@ -406,8 +406,8 @@ export function createObjectiveMcpTools(ctx: ObjectivesFeatureDeps, store: Objec
         for (const member of roster) current = store.memberAdd(objective.id, member, "commander");
         return text({ ok: true, members: current.members.filter((member) => !existing.has(member.id)).map((member) => ({ id: member.id, role: member.role, launch: member.launch })) });
       }),
-    commanderTool("set_member_brief", `Correct a Commander-added member's roster brief by id or role (max ${MAX_SHORT_INPUT} chars), including during planning. Preserves assignments and launch settings. Does not message or wake the member.`,
-      z.object({ member: memberReference, brief: z.string().trim().min(1).max(MAX_SHORT_INPUT) }).strict(),
+    commanderTool("set_member_brief", `Correct a Commander-added member's roster brief by id or role (max ${memberBriefSchema.maxLength} chars), including during planning. Preserves assignments and launch settings. Does not message or wake the member.`,
+      z.object({ member: memberReference, brief: memberBriefSchema.trim().min(1) }).strict(),
       async ({ member, brief }, objective) => {
         const memberId = resolveMember(objective, member);
         const updated = await launch.memberPatched(objective.id, memberId, { brief }, "commander");
