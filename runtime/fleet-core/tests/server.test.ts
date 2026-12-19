@@ -10,6 +10,7 @@ import WebSocket from "ws";
 
 import { deliverConsoleStop, readConsoleLockFile } from "@fleet-console/lifecycle";
 import { API_CONTRACT_MAJOR, API_CONTRACT_MINOR, API_CONTRACT_PATH } from "@fleet-console/protocol/api/contract";
+import { CHROME_PREVIEW_PATH } from "@fleet-console/protocol/features/browser/shared/chat-preview";
 import { CONSOLE_STOP_REQUEST_REVISION } from "@fleet-console/protocol/lifecycle";
 import type { ConsoleLockPayload } from "../core/host/transport/console-contract-types.js";
 import { DESKTOP_SHELL_PATH, DESKTOP_THEME_EVENTS_PATH, DESKTOP_THEME_OVERLAY_PATH, DESKTOP_THEME_PATH, TRANSPARENT_TITLE_BAR_OVERLAY_COLOR } from "../core/host/shell/desktop-contract.js";
@@ -309,6 +310,8 @@ describe("console agent observability", () => {
       });
       const beforeUse = await (await fetch(`${origin}/api/v1/objective-use`, { headers: desktopRendererHeaders })).json() as Record<string, unknown>;
       expect("browserPreviews" in beforeUse).toBe(false);
+      const previewUrl = `${origin}${CHROME_PREVIEW_PATH}?tabId=expired`;
+      expect((await fetch(previewUrl, { headers: desktopRendererHeaders })).status).toBe(403);
 
       // 3. Desktop 렌더러가 먼저 SSE(/api/v1/objectives/events)를 연다.
       const sseRes = await fetch(`${origin}/api/v1/objectives/events`, {
@@ -386,6 +389,9 @@ describe("console agent observability", () => {
       });
       const afterUse = await (await fetch(`${origin}/api/v1/objective-use`, { headers: desktopRendererHeaders })).json() as Record<string, unknown>;
       expect(Array.isArray(afterUse.browserPreviews)).toBe(true);
+      // 같은 출처의 관리 셸만 미리보기의 수명을 조회할 수 있다.
+      expect((await fetch(previewUrl, { headers: desktopRendererHeaders })).status).toBe(404);
+      expect((await fetch(previewUrl, { headers: { ...desktopRendererHeaders, Origin: "https://other.example" } })).status).toBe(403);
 
       desktopBrowserAbort.abort();
       objectiveSseAbort.abort();
