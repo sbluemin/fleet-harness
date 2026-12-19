@@ -84,6 +84,15 @@ describe("taskforce ledger", () => {
     expect(h.store.read(taskforceId)?.lastSeq).toBe(second.entry.seq);
     expect(fs.existsSync(path.join(h.consoleDataDir, "taskforce", taskforceId, "images", String(second.entry.seq + 1)))).toBe(false);
 
+    const original = (first.value.entry as { seq: number }).seq;
+    expect((await h.route("taskforce/post", { taskforceId, text: "잘못된 대체", supersedes: second.entry.seq })).status).toBe(400);
+    const followUp = await h.route("taskforce/post", { taskforceId, text: "보충", replyTo: original });
+    expect(followUp.value.entry).not.toHaveProperty("supersedes");
+    const replacement = await h.route("taskforce/post", { taskforceId, text: "대체", supersedes: original });
+    expect(replacement.status).toBe(200);
+    expect((await h.route("taskforce/update", { taskforceId, topic: "첫 수정" })).status).toBe(200);
+    await h.route("taskforce/update", { taskforceId, name: "새 이름", topic: "첫 수정" });
+    await h.route("taskforce/update", { taskforceId, topic: "둘째 수정" });
     const page = await h.route("taskforce/read", { taskforceId });
     expect(page.status).toBe(200);
     const entries = (page.value.entries as { seq: number; text: string }[]);
@@ -91,14 +100,25 @@ describe("taskforce ledger", () => {
     expect(seqs).toEqual([...seqs].sort((a, b) => a - b));
     expect(new Set(seqs).size).toBe(seqs.length);
 
+    // 접속을 다시 열면 현재 실행을 보되 서버 재시작 뒤에는 실행 중이던 턴을 되살리지 않는다.
+    h.store.saveJudging(taskforceId, { judging: members, reviewing: [members[0]!], outcomes: {}, at: 2000 });
+    expect((await h.route("taskforce/read", { taskforceId })).value.judging).toMatchObject({ reviewing: [members[0]] });
     // 재기동 복원 — 새 저장소 인스턴스가 같은 원장을 읽는다.
     const restored = h.reopen();
+    expect(restored.read(taskforceId)?.judging?.reviewing).toBeUndefined();
     const reread = restored.readLedger(taskforceId);
     expect(reread.entries[1]).not.toHaveProperty("clientSendId");
     expect(reread.entries.map((entry) => [entry.seq, entry.text])).toEqual(
       entries.map((entry) => [entry.seq, entry.text]),
     );
-    expect(restored.read(taskforceId)?.lastSeq).toBe(second.entry.seq);
+    expect(reread.entries.slice(-3)).toMatchObject([
+      { supersedes: original, text: "대체" },
+      { speaker: { kind: "system", code: "topic-changed" }, previousTopic: "오늘의 주제", text: "첫 수정" },
+      { speaker: { kind: "system", code: "topic-changed" }, previousTopic: "첫 수정", text: "둘째 수정" },
+    ]);
+    expect(restored.read(taskforceId)).toMatchObject({
+      name: "새 이름", topic: "둘째 수정", lastSeq: second.entry.seq + 4, counts: { person: 3, commodore: 1 },
+    });
 
     // 원장 사건이 순서대로 나갔다.
     expect(h.events.filter((event) => event.op === "taskforce-ledger").map((event) => event.taskforceId)).toContain(taskforceId);
@@ -205,7 +225,7 @@ interface StubSession {
   readonly sent: string[];
   readonly images: Extract<AgentInputBlock, { type: "image" }>[][];
   readonly emit: (event: AgentEvent) => void;
-  readonly finish: () => void;
+  readonly finish: (isError?: boolean) => void;
   readonly tools: ReadonlyMap<string, ConsoleMcpTool>;
 }
 
@@ -235,13 +255,13 @@ function runtimeHarness(
   const agent: AgentHost = {
     createSession: async (options) => {
       const tools = new Map<string, ConsoleMcpTool>((options.tools?.custom?.find((group) => group.name === "fleet-commodore")?.tools ?? []).map((tool) => [tool.name, tool]));
-      let finish = () => {};
+      let finish: StubSession["finish"] = () => {};
       const entry: StubSession = {
         name: options.sessionName ?? "",
         sent: [],
         images: [],
         emit: (event) => options.onEvent?.(event),
-        finish: () => finish(),
+        finish: (isError) => finish(isError),
         tools,
       };
       sessions.push(entry);
@@ -249,8 +269,8 @@ function runtimeHarness(
         send: async (input) => {
           entry.sent.push(typeof input === "string" ? input : input.flatMap((block) => block.type === "text" ? [block.text] : []).join("\n\n"));
           entry.images.push(typeof input === "string" ? [] : input.filter((block) => block.type === "image"));
-          await new Promise<void>((resolve) => { finish = resolve; });
-          options.onEvent?.({ kind: "result", isError: false, source: "message" });
+          const isError = await new Promise<boolean>((resolve) => { finish = (failed = false) => resolve(failed); });
+          options.onEvent?.({ kind: "result", isError, source: "message" });
         },
         steer: () => false,
         cancel: () => {},
@@ -536,6 +556,15 @@ describe("taskforce runtime", () => {
       const hidden = outside.items.filter((item) => !item.readable);
       expect(hidden).toHaveLength(2);
       expect(hidden.every((item) => !("at" in item) && !("text" in item) && !("kind" in item))).toBe(true);
+      // 늦게 합류한 성원도 변경 후 주제는 검색하지만, 화면용 변경 전 주제는 받지 않는다.
+      const changed = h.taskforce.update(taskforceId, { topic: "새 주제" });
+      const search = await callDirect(c, { target: "taskforce", taskforceId });
+      expect(search.structuredContent.results[0]).toMatchObject({ text: "새 주제", speaker: { code: "topic-changed" } });
+      const around = await callDirect(c, { anchor: { source: taskforceId, seq: changed.lastSeq } });
+      for (const response of [search, around]) {
+        expect(JSON.stringify(response)).not.toContain("공유 주제");
+        expect(JSON.stringify(response)).not.toContain("previousTopic");
+      }
       // 참여 증거 전에 읽기가 깨지면 source 메타데이터 없이 거절된다.
       const boomState = h.taskforce.read(taskforceId)!;
       const boom = {
@@ -963,31 +992,19 @@ describe("taskforce runtime", () => {
       // 판단 결과 — 침묵과 말하기가 남았다. 읽을 때에도 스냅샷이 있다.
       expect(h.tfEvents.some((event) => event.op === "taskforce-judging" && event.outcomes?.[b]?.outcome === "silent")).toBe(true);
       expect(h.tfEvents.some((event) => event.op === "taskforce-judging" && event.outcomes?.[a]?.outcome === "spoke")).toBe(true);
-      // 끝난 판단마다 시각을 새긴다 — 1:1 턴에 실린 새 세션 맥락도 판단이다.
-      // 판단으로 깨지 않은 턴의 되풀이 침묵도 최근 시각으로 남는다.
-      const lastSilentAt = () => h.tfEvents.flatMap((event) => {
-        if (event.op !== "taskforce-judging") return [];
-        const outcome = event.outcomes[b];
-        return outcome?.outcome === "silent" ? [outcome.at] : [];
-      }).at(-1);
+      // 새 세션에 읽은 이력만 실린 경우 실제 답변 결과를 무응답으로 덮지 않는다.
+      const beforeHistory = h.taskforce.read(taskforceId)?.judging?.outcomes[b];
+      expect(beforeHistory?.outcome).toBe("spoke");
       h.supervisor.replaceSessionNext(b);
-      h.store.transcriptAppend(b, { kind: "message", text: "1:1 말 1" });
+      h.store.transcriptAppend(b, { kind: "message", text: "1:1 말" });
       await vi.advanceTimersByTimeAsync(TF_PERSON_QUIET_MS + 10);
+      expect(sendsOf("Beta").at(-1)).toContain("Recent conversation reminder");
       sessionOf("Beta").finish();
       await vi.advanceTimersByTimeAsync(10);
-      const r1 = lastSilentAt();
-      h.supervisor.replaceSessionNext(b);
-      h.store.transcriptAppend(b, { kind: "message", text: "1:1 말 2" });
-      await vi.advanceTimersByTimeAsync(TF_PERSON_QUIET_MS + 10);
-      sessionOf("Beta").finish();
-      await vi.advanceTimersByTimeAsync(10);
-      const r2 = lastSilentAt();
-      expect(r1).toBeDefined();
-      expect(r2).toBeGreaterThan(r1!);
       const snapshot = h.taskforce.read(taskforceId)?.judging;
       expect(snapshot?.judging).toEqual([]);
       expect(snapshot?.outcomes?.[a]?.outcome).toBe("spoke");
-      expect(snapshot?.outcomes?.[b]?.outcome).toBe("silent");
+      expect(snapshot?.outcomes?.[b]).toEqual(beforeHistory);
       const listed = h.taskforce.list().find((row) => row.id === taskforceId)!;
       expect(listed.counts).toEqual({ person: 2, commodore: 16 });
       expect(listed.judging).toEqual([]);
@@ -1227,17 +1244,37 @@ describe("taskforce mention wake", () => {
       const { a, b } = h.ids;
       const { state } = h.taskforce.create({ name: "지목 TF", topic: "지목", members: [a, b] });
       h.supervisor.sync("started");
-      const finishAll = async () => { for (const session of h.sessions) session.finish(); await vi.advanceTimersByTimeAsync(100); };
+      const finishAll = async (failed?: StubSession) => { for (const session of h.sessions) session.finish(session === failed); await vi.advanceTimersByTimeAsync(100); };
       const sentOf = (alias: string) => h.sessions.filter((session) => session.name.includes(alias)).flatMap((session) => session.sent);
       await vi.advanceTimersByTimeAsync(COALESCE_MS + 10);
       await finishAll();
-      h.taskforce.append(state.id, { speaker: { kind: "person" }, text: "첫 말" });
+      const status = () => h.taskforce.read(state.id)!.judging!;
+      const initialSilentAt = status().outcomes[a]!.at;
+      h.taskforce.update(state.id, { topic: "수정만으로 깨우지 않는다" });
       await vi.advanceTimersByTimeAsync(TF_PERSON_QUIET_MS + 10);
-      // 두 성원의 턴이 도는 중에 Alpha만 지목한다.
-      h.taskforce.append(state.id, { speaker: { kind: "person" }, text: "알파만", mentions: [a] });
-      await finishAll();
+      expect(h.sessions.map((session) => session.sent.length)).toEqual([1, 1]);
+      const first = h.taskforce.append(state.id, { speaker: { kind: "person" }, text: "첫 말" }).entry;
       await vi.advanceTimersByTimeAsync(TF_PERSON_QUIET_MS + 10);
+      expect(status().reviewing).toEqual([a, b].sort());
+      // 두 성원의 턴이 도는 중에 Alpha만 지목한다. 늦은 답은 방의 최신 글이 아닌 받은 요청에 연결한다.
+      h.taskforce.append(state.id, { speaker: { kind: "person" }, text: "알파만", mentions: [a], supersedes: first.seq });
+      const alpha = h.sessions.find((session) => session.name.includes("Alpha"))!;
+      const response = await alpha.tools.get("taskforce")!.execute({ action: "post", taskforceId: state.id, text: "늦은 답", to: "none" }, { cwd: h.theaterRoot } as never);
+      expect(response).not.toMatchObject({ isError: true });
+      const reply = h.taskforce.lastEntry(state.id)!;
+      expect(reply.respondingTo).toBe(first.seq);
+      expect(reply.replyTo).toBeUndefined();
+      expect(JSON.stringify(response)).not.toContain("respondingTo");
       await finishAll();
+      expect(status()).toMatchObject({ judging: [a], reviewing: [] });
+      expect(status().outcomes[a]).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(TF_PERSON_QUIET_MS + 10);
+      expect(status().reviewing).toEqual([a]);
+      expect(alpha.sent.at(-1)).not.toContain("supersedes");
+      await finishAll();
+      expect(status().outcomes[a]?.outcome).toBe("silent");
+      expect(status().outcomes[a]!.at).toBeGreaterThan(initialSilentAt);
+      expect(sentOf("Alpha")).toHaveLength(3);
       const betaBefore = sentOf("Beta").length;
       expect(sentOf("Alpha").join("\n")).toContain("알파만");
       await vi.advanceTimersByTimeAsync(60_000);
@@ -1246,9 +1283,11 @@ describe("taskforce mention wake", () => {
       await vi.advanceTimersByTimeAsync(TF_PERSON_QUIET_MS + 10);
       const carried = sentOf("Beta").slice(betaBefore).join("\n");
       expect(carried).not.toContain("알파만");
-      expect(carried).toContain('1 other unread post, not addressed to you. If needed, use conversation search with target:"taskforce" and this TaskForce\'s id.');
+      expect(carried).not.toContain("늦은 답");
+      expect(carried).toContain('2 other unread posts, not addressed to you. If needed, use conversation search with target:"taskforce" and this TaskForce\'s id.');
       expect(carried).toContain("모두에게");
-      await finishAll();
+      await finishAll(alpha);
+      expect(status()).toMatchObject({ judging: [a], reviewing: [], outcomes: { [a]: { outcome: "failed" } } });
       await h.supervisor.dispose();
     } finally { vi.useRealTimers(); }
   });
@@ -1277,6 +1316,7 @@ describe("taskforce mention wake", () => {
       expect(noneRes).not.toMatchObject({ isError: true });
       const noneSeq = h.taskforce.lastEntry(taskforceId)!.seq;
       expect(h.taskforce.lastEntry(taskforceId)?.mentions).toEqual([]);
+      expect(h.taskforce.lastEntry(taskforceId)?.respondingTo).toBeUndefined();
       sessionOf("Alpha").finish();
       await vi.advanceTimersByTimeAsync(60_000);
       expect(sentOf("Beta")).toHaveLength(1);
@@ -1290,6 +1330,8 @@ describe("taskforce mention wake", () => {
       expect(replyRes).not.toMatchObject({ isError: true });
       const replyEntry = h.taskforce.lastEntry(taskforceId)!;
       expect(replyEntry.mentions).toEqual([b]);
+      expect(replyEntry.replyTo).toBe(noneSeq);
+      expect(replyEntry.respondingTo).toBeUndefined();
       sessionOf("Alpha").finish();
       await vi.advanceTimersByTimeAsync(TF_PERSON_QUIET_MS + 10);
       const betaTurn = sentOf("Beta").at(-1)!;

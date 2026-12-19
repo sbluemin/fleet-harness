@@ -13,7 +13,7 @@ import {
   type TaskforceAction,
   type TaskforceChainLimit,
   type TaskforceEvent,
-  type TaskforceJudgingSnapshot,
+  type TaskforceJudgingStatus,
   type TaskforceLedgerEntry,
   type TaskforceLedgerImage,
   type TaskforcePluginReference,
@@ -68,6 +68,8 @@ export interface TaskforceAppendInput {
   readonly text: string;
   readonly mentions?: readonly string[];
   readonly replyTo?: number;
+  readonly respondingTo?: number;
+  readonly supersedes?: number;
   readonly actions?: readonly TaskforceAction[];
   readonly images?: readonly TaskforceLedgerImage[];
   readonly contextReferences?: readonly TaskforcePluginReference[];
@@ -105,7 +107,7 @@ export interface TaskforceStore {
   /** chain을 멈춘다 — 상한에 닿은 사령관 발언을 본 런타임이 `chain-paused` 항목과 함께 잠근다. */
   pauseChain(taskforceId: string): TaskforceState;
   /** 판단 스냅샷을 조용히 영속한다 — 읽을 때의 모습이다. 판단 사건 방송은 런타임이 따로 낸다. */
-  saveJudging(taskforceId: string, snapshot: { readonly judging: readonly string[]; readonly outcomes: Readonly<Record<string, { readonly outcome: "spoke" | "silent" | "failed"; readonly at: number }>>; readonly at: number }): TaskforceState;
+  saveJudging(taskforceId: string, snapshot: Omit<TaskforceJudgingStatus, "taskforceId">): TaskforceState;
   /**
    * 보드 쓰기 묶음 — 같은 턴에 말한 사령관의 성공한 보드 쓰기를 그 말(`replyTo`) 아래에
    * 덧붙인다. chain을 건드리지 않고 렌더용으로만 방송한다(깨우지 않는다).
@@ -212,6 +214,15 @@ export function createTaskforceStore(options: TaskforceStoreOptions): TaskforceS
     }
   };
 
+  // 실행 중인 턴은 재시작을 넘지 않는다. reviewing은 실시간 사건과 메모리의 읽기 응답에만
+  // 싣고, 이전 서버도 엄격하게 검증하는 state.json에는 기존 판단 스냅샷 모양을 유지한다.
+  const writeStateFile = (state: TaskforceState) => {
+    const stored = state.judging?.reviewing
+      ? { ...state, judging: { ...state.judging, reviewing: undefined } }
+      : state;
+    writeFileAtomic(stateFile(state.id), JSON.stringify(stored));
+  };
+
   const readStateFile = (taskforceId: string): TaskforceState | null => {
     const raw = readContainedFile(stateFile(taskforceId), "state");
     if (raw === null) return null;
@@ -226,7 +237,7 @@ export function createTaskforceStore(options: TaskforceStoreOptions): TaskforceS
           ? { ...parsed.data, readSeq: { ...parsed.data.readSeq, ...Object.fromEntries(parsed.data.members.map((member) => [member, parsed.data.lastSeq])) } }
           : parsed.data;
         // 이관 쓰기 실패는 손상이 아니다 — 파일을 치우지 않고 호출자에게 실패를 전한다.
-        if (status !== undefined || closedAt !== undefined) writeFileAtomic(stateFile(taskforceId), JSON.stringify(state));
+        if (status !== undefined || closedAt !== undefined) writeStateFile(state);
         return state;
       }
     }
@@ -257,7 +268,7 @@ export function createTaskforceStore(options: TaskforceStoreOptions): TaskforceS
     if (parsed.data.id !== taskforceId) throw new TaskforceStoreError("invalid_request");
     const file = stateFile(taskforceId);
     fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-    writeFileAtomic(file, JSON.stringify(parsed.data));
+    writeStateFile(parsed.data);
     states.set(taskforceId, parsed.data);
     lastSeqs.set(taskforceId, parsed.data.lastSeq);
     broadcast({ op: "taskforce-state", taskforceId, state: parsed.data, change });
@@ -289,25 +300,30 @@ export function createTaskforceStore(options: TaskforceStoreOptions): TaskforceS
    * 원장 append — seq를 찍어 덧붙이고 lastSeq·chain을 전진시킨 뒤
    * 원장 사건과 상태 사건(`ledger`)을 순서대로 낸다.
    */
-  const appendEntry = (taskforceId: string, input: TaskforceAppendInput, clientSendId?: string): { state: TaskforceState; entry: TaskforceLedgerEntry } => {
-    const current = load(taskforceId);
+  const appendEntry = (
+    current: TaskforceState,
+    input: TaskforceAppendInput & { readonly previousTopic?: string },
+    clientSendId?: string,
+  ): { state: TaskforceState; entry: TaskforceLedgerEntry } => {
+    const taskforceId = current.id;
     if (input.speaker.kind === "commodore" && !current.members.includes(input.speaker.commodoreId)) throw new TaskforceStoreError("invalid_request");
     if ((input.images ?? []).reduce((bytes, image) => bytes + image.size, 0) > MAX_COMMODORE_MESSAGE_IMAGE_BYTES) throw new TaskforceStoreError("invalid_request");
     const mentions = [...new Set(input.mentions ?? [])];
     // system 항목의 지목은 참여·나감 전이의 대상이다 — 커밋 뒤에는 성원이 아니므로 성원 검사를 건너뛴다. 모양 검사는 아래 스키마가 맡는다.
     if (input.speaker.kind !== "system" && mentions.some((id) => !current.members.includes(id))) throw new TaskforceStoreError("invalid_request");
     if (input.replyTo !== undefined && (input.replyTo < 1 || input.replyTo > current.lastSeq)) throw new TaskforceStoreError("invalid_request");
+    if (input.respondingTo !== undefined && (input.speaker.kind !== "commodore" || input.replyTo !== undefined || input.respondingTo > current.lastSeq)) throw new TaskforceStoreError("invalid_request");
+    // 문구나 답글 관계로 대체를 추측하지 않는다. 같은 방에 남아 있는 사람 발언만 대체한다.
+    if (input.supersedes !== undefined && (input.speaker.kind !== "person" || input.supersedes > current.lastSeq
+      || !readLedgerFile(taskforceId).some((entry) => entry.seq === input.supersedes && entry.speaker.kind === "person"))) {
+      throw new TaskforceStoreError("invalid_request");
+    }
     if (input.speaker.kind !== "system" && !input.text.trim() && !(input.actions?.length)) throw new TaskforceStoreError("invalid_request");
     const { contextReferences: rawContextReferences, ...restInput } = input;
     const contextReferences = rawContextReferences?.length ? rawContextReferences : undefined;
     const entry = { ...restInput, mentions, ...(contextReferences ? { contextReferences } : {}), seq: seqOf(taskforceId) + 1, at: now() } as TaskforceLedgerEntry;
     const parsed = taskforceLedgerEntrySchema.safeParse(entry);
     if (!parsed.success) throw new TaskforceStoreError("invalid_request");
-    const file = ledgerFile(taskforceId);
-    fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-    fs.appendFileSync(file, `${JSON.stringify(parsed.data)}\n`, { mode: 0o600 });
-    lastSeqs.set(taskforceId, parsed.data.seq);
-    lastEntries.set(taskforceId, parsed.data);
     const chain = input.speaker.kind === "person"
       ? { ...current.chain, count: 0, paused: false }
       : input.speaker.kind === "commodore"
@@ -321,10 +337,16 @@ export function createTaskforceStore(options: TaskforceStoreOptions): TaskforceS
       ? { ...baseCounts, [input.speaker.kind]: baseCounts[input.speaker.kind] + 1 }
       : baseCounts;
     const next: TaskforceState = { ...current, chain, readSeq, counts, lastSeq: parsed.data.seq };
-    const validated = taskforceStateSchema.parse(next);
-    writeFileAtomic(stateFile(taskforceId), JSON.stringify(validated));
+    const result = taskforceStateSchema.safeParse(next);
+    if (!result.success) throw new TaskforceStoreError("invalid_request");
+    const validated = result.data;
+    const file = ledgerFile(taskforceId);
+    fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+    fs.appendFileSync(file, `${JSON.stringify(parsed.data)}\n`, { mode: 0o600 });
+    lastSeqs.set(taskforceId, parsed.data.seq);
+    lastEntries.set(taskforceId, parsed.data);
+    writeStateFile(validated);
     states.set(taskforceId, validated);
-    lastSeqs.set(taskforceId, validated.lastSeq);
     broadcast({ op: "taskforce-ledger", taskforceId, entry: parsed.data, ...(clientSendId ? { clientSendId } : {}) });
     broadcast({ op: "taskforce-state", taskforceId, state: validated, change: "ledger" });
     return { state: validated, entry: parsed.data };
@@ -332,7 +354,7 @@ export function createTaskforceStore(options: TaskforceStoreOptions): TaskforceS
 
   /** 참여·연쇄 제한 같은 system 항목도 같은 원장에 남긴다. */
   const appendSystem = (taskforceId: string, code: TaskforceSystemCode, text: string, mentions: readonly string[] = []): { state: TaskforceState; entry: TaskforceLedgerEntry } =>
-    appendEntry(taskforceId, { speaker: { kind: "system", code }, text, mentions });
+    appendEntry(load(taskforceId), { speaker: { kind: "system", code }, text, mentions });
 
   const summaryOf = (state: TaskforceState): TaskforceSummary => {
     const preview = lastEntries.get(state.id) ?? readLedgerFile(state.id).at(-1) ?? null;
@@ -419,7 +441,9 @@ export function createTaskforceStore(options: TaskforceStoreOptions): TaskforceS
       // 만드는 말(주제)이 곧 `created` 항목이다 — 모든 성원이 판단 대상이다.
       return { state: load(id), entry: appendSystem(id, "created", topic).entry };
     },
-    append: appendEntry,
+    append(taskforceId, input, clientSendId) {
+      return appendEntry(load(taskforceId), input, clientSendId);
+    },
     advanceReadSeq(taskforceId, commodoreId, through) {
       const current = load(taskforceId);
       const next = Math.max(current.readSeq[commodoreId] ?? 0, Math.min(Math.floor(through), current.lastSeq));
@@ -439,6 +463,12 @@ export function createTaskforceStore(options: TaskforceStoreOptions): TaskforceS
         ...(input.chainLimit !== undefined && input.chainLimit !== current.chain.limit ? { chain: { ...current.chain, limit: input.chainLimit } } : {}),
       };
       if (next.name === current.name && next.topic === current.topic && next.chain === current.chain) return current;
+      if (next.topic !== current.topic) {
+        // 변경 전 주제는 생성 글과 다를 수 있다. 원장과 함께 새 상태를 한 번만 방송한다.
+        return appendEntry(next, {
+          speaker: { kind: "system", code: "topic-changed" }, text: next.topic, previousTopic: current.topic,
+        }).state;
+      }
       return commit(taskforceId, next, "updated");
     },
     addMembers(taskforceId, commodoreIds) {
@@ -478,15 +508,17 @@ export function createTaskforceStore(options: TaskforceStoreOptions): TaskforceS
     },
     saveJudging(taskforceId, snapshot) {
       const current = load(taskforceId);
+      const members = snapshot.judging.filter((member) => current.members.includes(member)).sort();
       const judging = taskforceJudgingSnapshotSchema.safeParse({
-        judging: [...snapshot.judging].filter((member) => current.members.includes(member)).sort(),
+        judging: members,
+        ...(snapshot.reviewing ? { reviewing: snapshot.reviewing.filter((member) => members.includes(member)).sort() } : {}),
         outcomes: { ...snapshot.outcomes },
         at: snapshot.at,
       });
       if (!judging.success) throw new TaskforceStoreError("invalid_request");
       // 판단 스냅샷은 읽을 때의 모습이라 사건으로 방송하지 않는다 — 판단 사건이 따로 나간다.
       const validated = taskforceStateSchema.parse({ ...current, judging: judging.data });
-      writeFileAtomic(stateFile(taskforceId), JSON.stringify(validated));
+      writeStateFile(validated);
       states.set(taskforceId, validated);
       return validated;
     },
@@ -510,7 +542,7 @@ export function createTaskforceStore(options: TaskforceStoreOptions): TaskforceS
       lastEntries.set(taskforceId, parsed.data);
       // chain은 건드리지 않는다 — 이것은 말이 아니라 같은 턴의 보드 쓰기 묶음이다.
       const validated = taskforceStateSchema.parse({ ...current, lastSeq: parsed.data.seq });
-      writeFileAtomic(stateFile(taskforceId), JSON.stringify(validated));
+      writeStateFile(validated);
       states.set(taskforceId, validated);
       lastSeqs.set(taskforceId, validated.lastSeq);
       broadcast({ op: "taskforce-ledger", taskforceId, entry: parsed.data });

@@ -79,6 +79,9 @@ export const taskforceLedgerEntrySchema = z.object({
   text: z.string().max(MAX_TASKFORCE_TEXT),
   mentions: z.array(memberId).max(MAX_TASKFORCE_MEMBERS).default([]),
   replyTo: z.number().int().nonnegative().optional(),
+  supersedes: z.number().int().positive().optional(),
+  respondingTo: z.number().int().positive().optional(),
+  previousTopic: z.string().max(MAX_TASKFORCE_TOPIC).optional(),
   actions: z.array(taskforceActionSchema).max(MAX_TASKFORCE_ACTIONS).optional(),
   images: z.array(taskforceLedgerImageSchema).max(MAX_TASKFORCE_IMAGES).optional(),
   contextReferences: z.array(taskforcePluginReferenceSchema).max(MAX_COMPOSER_CONTEXT_REFERENCES).optional(),
@@ -98,6 +101,7 @@ export const taskforceCountsSchema = z.object({
  */
 export const taskforceJudgingSnapshotSchema = z.object({
   judging: z.array(memberId).max(MAX_TASKFORCE_MEMBERS),
+  reviewing: z.array(memberId).max(MAX_TASKFORCE_MEMBERS).optional(),
   outcomes: z.record(z.string(), z.object({ outcome: z.enum(["spoke", "silent", "failed"]), at: z.number().int().nonnegative() }).strict()).default({}),
   at: z.number().int().nonnegative(),
 }).strict();
@@ -146,6 +150,7 @@ export const taskforcePostSchema = z.object({
   text: z.string().trim().min(1).max(MAX_TASKFORCE_TEXT),
   mentions: z.array(memberId).max(MAX_TASKFORCE_MEMBERS).optional(),
   replyTo: z.number().int().nonnegative().optional(),
+  supersedes: z.number().int().positive().optional(),
   images: z.array(taskforcePostImageSchema).max(MAX_TASKFORCE_IMAGES).optional(),
   contextReferences: z.array(taskforcePluginReferenceSchema).max(MAX_COMPOSER_CONTEXT_REFERENCES).optional(),
 }).strict();
