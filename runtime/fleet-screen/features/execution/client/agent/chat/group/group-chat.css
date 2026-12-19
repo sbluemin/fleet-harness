@@ -938,7 +938,7 @@ button.group-relay-row:active .group-relay-chip { background-image: linear-gradi
 .group-chat-working.is-inline .group-chat-working-tool { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 /* 데스크톱 사령관 작업 칩 — 독이 입력창 높이를 따라가고, 칩만 독 너비와 자신의 너비 차이의 절반을 움직인다.
    빈 자리는 그대로 기록에 통과시킨다. 위 줄의 숨김 동작과 달리 자리를 바꾼다. */
-.group-chat-working-track { display: flex; container-type: inline-size; }
+.group-chat-working-track { display: flex; container-type: inline-size; margin-bottom: 6px; }
 .group-chat[data-reading] .group-chat-working-track > .group-chat-working { transform: translateX(calc(50cqi - 50%)); }
 @media (prefers-reduced-motion: no-preference) {
   .group-chat-working-track > .group-chat-working { transition: transform var(--duration-base) var(--ease-glide); }
