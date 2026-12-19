@@ -75,28 +75,67 @@ function resolvePlatform(explicit?: "darwin" | "win32"): "darwin" | "win32" {
   return process.platform === "win32" ? "win32" : "darwin";
 }
 
-function resolveExtensionSourceDir(explicit?: string): string {
-  if (explicit) return explicit;
-  const here = path.dirname(fileURLToPath(import.meta.url));
-  const candidates = [
-    path.join(here, "fleet-chrome-extension"),
-    path.resolve(here, "../fleet-chrome-extension"),
-    path.resolve(here, "../../fleet-chrome-extension"),
-  ];
+function toUnpackedAsarPath(targetPath: string): string {
+  return targetPath.replace(/(^|[\\/])app\.asar($|[\\/])/u, "$1app.asar.unpacked$2");
+}
+
+function asarUnpackedFirst(candidates: readonly string[]): string[] {
+  const ordered: string[] = [];
+  const seen = new Set<string>();
+  for (const candidate of candidates) {
+    const unpacked = toUnpackedAsarPath(candidate);
+    if (unpacked !== candidate && !seen.has(unpacked)) {
+      seen.add(unpacked);
+      ordered.push(unpacked);
+    }
+  }
+  for (const candidate of candidates) {
+    if (!seen.has(candidate)) {
+      seen.add(candidate);
+      ordered.push(candidate);
+    }
+  }
+  return ordered;
+}
+
+export function resolveExtensionSourceDir(
+  explicit?: string,
+  baseDir = path.dirname(fileURLToPath(import.meta.url))
+): string {
+  if (explicit) {
+    const unpacked = toUnpackedAsarPath(explicit);
+    if (unpacked !== explicit && fs.existsSync(path.join(unpacked, "manifest.json"))) {
+      return unpacked;
+    }
+    return explicit;
+  }
+  const candidates = asarUnpackedFirst([
+    path.join(baseDir, "fleet-chrome-extension"),
+    path.resolve(baseDir, "../fleet-chrome-extension"),
+    path.resolve(baseDir, "../../fleet-chrome-extension"),
+  ]);
   for (const c of candidates) {
     if (fs.existsSync(path.join(c, "manifest.json"))) return c;
   }
   return candidates[0]!;
 }
 
-function resolveRelayScriptPath(explicit?: string): string {
-  if (explicit) return explicit;
-  const here = path.dirname(fileURLToPath(import.meta.url));
-  const candidates = [
-    path.join(here, "fleet-chrome", "relay.mjs"),
-    path.join(here, "relay.mjs"),
-    path.resolve(here, "../../src/fleet-chrome/relay.mjs"),
-  ];
+export function resolveRelayScriptPath(
+  explicit?: string,
+  baseDir = path.dirname(fileURLToPath(import.meta.url))
+): string {
+  if (explicit) {
+    const unpacked = toUnpackedAsarPath(explicit);
+    if (unpacked !== explicit && fs.existsSync(unpacked)) {
+      return unpacked;
+    }
+    return explicit;
+  }
+  const candidates = asarUnpackedFirst([
+    path.join(baseDir, "fleet-chrome", "relay.mjs"),
+    path.join(baseDir, "relay.mjs"),
+    path.resolve(baseDir, "../../src/fleet-chrome/relay.mjs"),
+  ]);
   for (const c of candidates) {
     if (fs.existsSync(c)) return c;
   }
@@ -135,10 +174,22 @@ function execFileQuiet(file: string, args: string[], input?: string): Promise<vo
   });
 }
 
+function copyTree(srcDir: string, dstDir: string): void {
+  fs.mkdirSync(dstDir, { recursive: true, mode: 0o700 });
+  for (const entry of fs.readdirSync(srcDir, { withFileTypes: true })) {
+    const srcPath = path.join(srcDir, entry.name);
+    const dstPath = path.join(dstDir, entry.name);
+    if (entry.isDirectory()) {
+      copyTree(srcPath, dstPath);
+    } else if (entry.isFile()) {
+      fs.writeFileSync(dstPath, fs.readFileSync(srcPath), { mode: 0o644 });
+    }
+  }
+}
+
 function copyDirectory(srcDir: string, dstDir: string): void {
   fs.rmSync(dstDir, { recursive: true, force: true });
-  fs.mkdirSync(dstDir, { recursive: true, mode: 0o700 });
-  fs.cpSync(srcDir, dstDir, { recursive: true });
+  copyTree(srcDir, dstDir);
 }
 
 function escapeSh(value: string): string {
