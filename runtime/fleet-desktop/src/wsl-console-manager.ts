@@ -195,6 +195,13 @@ export class WslConsoleManager {
     } catch { /* No registry yet, or one that cannot be read: nothing is managed until the person adds it again. */ }
   }
 
+  /** Only registered distributions still present on Windows. Listing never wakes them. */
+  async startupTargets(): Promise<readonly { key: string; distro: string }[]> {
+    if (!this.records.length) return [];
+    const available = new Set((await this.readDistros()).map(entry => entry.name));
+    return this.records.filter(record => available.has(record.distro)).map(record => ({ key: record.id, distro: record.distro }));
+  }
+
   /** Distributions as `wsl.exe` lists them, with which ones are already managed. Starts none. Throws when `wsl.exe` could not list them. */
   async distros(): Promise<readonly { readonly name: string; readonly running: boolean; readonly version: 1 | 2 | null; readonly managed: boolean }[]> {
     const listed = await this.readDistros();

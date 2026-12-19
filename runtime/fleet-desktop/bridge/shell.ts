@@ -544,6 +544,12 @@ export const SHELL_BRIDGE_ACTIONS = {
     detachedAllowed: false,
     validate: validateEmptyObject,
   }),
+  chooseStartupConsole: defineShellAction<"shell.chooseStartupConsole", Record<string, never>, { readonly target: string | null }>({
+    name: "shell.chooseStartupConsole",
+    budget: { capacity: 2, refillPerSecond: 0.2 },
+    detachedAllowed: false,
+    validate: validateEmptyObject,
+  }),
   managedWslList: defineShellAction<
     "shell.managedWslList",
     Record<string, never>,

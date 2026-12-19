@@ -31,7 +31,8 @@ import { persistProfileSessionCookies, PROFILE_SESSION_COOKIE_MAX_AGE_SECONDS, P
 import { describeConsoleLockRecoverDialog, describeConsoleLockRecoverRefusedDialog, isConsoleConflict, showBootFailureAndExit, showConsoleConflictAndQuit } from "./boot-dialogs.js";
 import { createConsoleControls } from "./console-controls.js";
 import { createHydratedDesktopEnvironment, migrateLegacyBrowserProfileRoot, resolveBrowserProfileRoot, resolveDesktopUserDataDirectory, resolveLegacyBrowserProfileRoot } from "./environment.js";
-import { measureBrandTarget, pushEntrySnapshot, waitForEntryAction, type EntryPalette } from "./entry-page.js";
+import { chooseWindowsStartup, type StartupChoices } from "./windows-startup.js";
+import { chooseStartupConsole, measureBrandTarget, pushEntrySnapshot, waitForEntryAction, type EntryPalette } from "./entry-page.js";
 import { checkHomeConsoleContract, readHomeRunningVersion, recoverIncompatibleHomeConsole, REQUIRED_UPDATE_RELEASE_TIMEOUT_MS } from "./home-contract.js";
 import { createQuitFarewell, farewellSnapshot } from "./quit-farewell.js";
 import { applyDesktopDockIcon, applyDesktopIdentity } from "./identity.js";
@@ -2182,7 +2183,61 @@ async function boot(): Promise<void> {
     } catch {
       // 초기 배터리 전원 조회 실패는 무시한다.
     }
+    // 진입 선택은 배포판 등록에만 묶는다. 화면의 최근 연결이나 수신한 링크는 WSL을 깨울 권한이 없다.
+    let startupId: string | null = null;
+    let choosingStartup = false;
+    const selectStartup = async (launching: boolean): Promise<string | null> => {
+      const current = window;
+      if (!wslConsoles || !current || choosingStartup || quitting || current.isDestroyed()) return null;
+      const lang = (desktopState.locale.load() ?? entryLanguage).toLowerCase().startsWith("ko") ? "ko" : "en";
+      const ko = lang === "ko";
+      const closing = () => quitting || current.isDestroyed() || current !== window;
+      const choose = async (choices: StartupChoices) => {
+        if (launching) {
+          const entry = startupEntry?.webContents;
+          if (!entry || entry.isDestroyed()) return null;
+          return chooseStartupConsole(entry, { ...choices, lang });
+        }
+        // 실행 중에는 작업 중인 화면을 다시 적재하지 않는다. 선택을 취소하면 현재 연결도 그대로다.
+        const buttons = [ko ? "이 컴퓨터" : "This computer", ...choices.distros.map(name => name + " (WSL)"), ko ? "취소" : "Cancel"];
+        const cancelId = buttons.length - 1;
+        const answer = await withOwnModal(current.base, () => dialog.showMessageBox(current.base, {
+          type: "question", buttons, cancelId, defaultId: cancelId, noLink: true,
+          message: choices.reason === "failed"
+            ? (ko ? "WSL을 시작하지 못했습니다. 다시 선택해 주세요." : "WSL could not start. Choose another Console or try again.")
+            : (ko ? "어디에서 시작할까요?" : "Which Console should open?"),
+          detail: ko ? "지금 전환하고 다음 실행에도 이 선택을 기억합니다. WSL을 선택하면 배포판도 함께 시작됩니다."
+            : "Switch now and remember this choice at launch. Choosing WSL also starts its distribution.",
+        }));
+        return answer.response === cancelId ? null : answer.response - 1;
+      };
+      choosingStartup = true;
+      try {
+        return await chooseWindowsStartup({
+          remembered: launching ? desktopState.startupConsole.load() : null,
+          targets: () => wslConsoles.startupTargets(),
+          choose,
+          closing,
+          start: async ({ key, distro }) => {
+            if (launching) await pushRuntimeProgress?.("wsl", distro);
+            const origin = await wslConsoles.start(key);
+            await ownScreenManagedLifecycle.syncManagedWsl();
+            const connection = ownScreenRegistry.findByManagedKey(key);
+            if (!connection || connection.origin !== origin) throw new Error("wsl_startup_unavailable");
+            return connection.id;
+          },
+          remember: (key) => desktopState.startupConsole.save(key),
+        });
+      } catch {
+        logger.info("Could not load Windows startup choices");
+        return launching ? HOME_CONNECTION_ID : null;
+      } finally {
+        choosingStartup = false;
+      }
+    };
     const ownScreenController = createOwnScreenController({
+      startupId: () => consoleShown ? null : startupId,
+      chooseStartupConsole: () => consoleShown ? selectStartup(false) : Promise.resolve(null),
       platform: process.platform,
       appVersion: app.getVersion(),
       initialLocale: entryLanguage,
@@ -2587,7 +2642,19 @@ async function boot(): Promise<void> {
       onFirstRunFailure: async () => showFirstRunFailure(),
       onWindowReady: (push) => { pushRuntimeProgress = push; },
       pushEntry: pushEntrySnapshot,
-      startOrAdopt: (report) => startHomeConsole(report),
+      beforeStart: async () => {
+        startupId = await selectStartup(true);
+      },
+      startOrAdopt: async (report) => {
+        // 통합 사이드바에는 집 Console이 필요하다. WSL로 들어갈 때만 설치된 버전을 우선하며
+        // 설치본이 없거나 API가 맞지 않으면 아래 필수 설치·복구 경로를 그대로 거친다.
+        skipNextPackagedReleaseCheck = startupId !== null && startupId !== HOME_CONNECTION_ID;
+        try {
+          return await startHomeConsole(report);
+        } finally {
+          skipNextPackagedReleaseCheck = false;
+        }
+      },
       checkHomeContract: (origin) => checkHomeConsoleContract(origin, { fetch: consoleFetch }),
       ...(isPackaged
         ? {
@@ -2645,7 +2712,7 @@ async function boot(): Promise<void> {
                     skipNextPackagedReleaseCheck = false;
                   }
                 },
-                onProgress: (state, detail, progress) => push(state, detail, progress),
+                onProgress: (state, detail, progress) => push(state === "checking" ? "compatibility" : state, detail, progress),
                 log: (message) => logger.info(message),
               });
             } catch (error) {

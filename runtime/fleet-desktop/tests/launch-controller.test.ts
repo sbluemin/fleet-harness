@@ -10,6 +10,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { EntryPageSnapshot } from "../src/entry-page.js";
 import { HOME_REQUIRED_API_MINOR, checkHomeConsoleContract, readHomeRunningVersion, recoverIncompatibleHomeConsole } from "../src/home-contract.js";
+import { chooseWindowsStartup } from "../src/windows-startup.js";
 import { createLaunchController } from "../src/launch-controller.js";
 import { createConsoleInstallerDependencies, installConsole } from "../src/runtime/console-installer.js";
 import { resolveRuntimePaths } from "../src/runtime/runtime-paths.js";
@@ -42,6 +43,44 @@ const SAMPLE_RELEASE: ConsoleReleaseManifest = {
 };
 
 describe("launch controller", () => {
+  it("starts only the registered Windows choice before home procurement and recovers stale or failed choices", async () => {
+    const ubuntu = { key: "registered", distro: "Ubuntu" };
+    const targets = async () => [ubuntu];
+    const start = vi.fn(async () => "wsl-ubuntu");
+    const remember = vi.fn();
+    const choose = vi.fn(async () => 0);
+    const deps = { remembered: null, targets, start, choose, remember, closing: () => false };
+    let selected: string | null = null;
+    const window = { webContents: { executeJavaScript: async () => undefined, navigationHistory: { clear: vi.fn() } }, show: vi.fn(), loadURL: vi.fn() };
+    const launch = createLaunchController({
+      createWindow: async () => window,
+      pushEntry: async () => {},
+      beforeStart: async () => { selected = await chooseWindowsStartup(deps); },
+      startOrAdopt: async () => {
+        expect(selected).toBe("wsl-ubuntu");
+        return "http://127.0.0.1:4310/console/";
+      },
+      handoffOrigin: vi.fn(),
+    });
+    await launch.start();
+    expect(remember).toHaveBeenCalledWith(ubuntu.key);
+    expect(start).toHaveBeenCalledWith(ubuntu);
+    choose.mockClear();
+    await expect(chooseWindowsStartup({ ...deps, remembered: ubuntu.key })).resolves.toBe("wsl-ubuntu");
+    expect(choose).not.toHaveBeenCalled();
+    start.mockClear();
+    choose.mockResolvedValueOnce(-1);
+    await expect(chooseWindowsStartup({ ...deps, remembered: "removed" })).resolves.toBe("home");
+    expect(choose).toHaveBeenCalledWith({ distros: ["Ubuntu"], reason: "missing" });
+    expect(start).not.toHaveBeenCalled();
+    start.mockRejectedValueOnce(new Error("other-owner"));
+    choose.mockResolvedValueOnce(-1);
+    await expect(chooseWindowsStartup({ ...deps, remembered: ubuntu.key })).resolves.toBe("home");
+    expect(start).toHaveBeenCalledOnce();
+    expect(choose).toHaveBeenLastCalledWith({ distros: ["Ubuntu"], reason: "failed" });
+    expect(remember).toHaveBeenLastCalledWith("home");
+  });
+
   it("shows entry before startOrAdopt and arms the exact loopback origin before handoff", async () => {
     const order: string[] = [];
     const contents = { executeJavaScript: vi.fn(async () => undefined), navigationHistory: { clear: vi.fn(() => order.push("history-cleared")) } };

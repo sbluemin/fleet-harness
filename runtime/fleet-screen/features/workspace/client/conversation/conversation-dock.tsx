@@ -323,6 +323,25 @@ export function SidebarEmblemMenu() {
             <span className="conversation-dock-label">{t("chrome.consoles.home")}</span>
           </button>
         ) : null}
+        {shellManaged?.chooseStartup && serverRegistry && serverStores.some(store => store.connection.accessPath === "wsl") ? (
+          <button
+            type="button"
+            role="menuitem"
+            className="sidebar-emblem-menu-item"
+            data-action="choose-startup"
+            onClick={() => {
+              setOpen(false);
+              triggerRef.current?.focus({ preventScroll: true });
+              const current = serverRegistry.getActive();
+              void shellManaged.chooseStartup?.().then(target => {
+                if (target && serverRegistry.getActive() === current) serverRegistry.select(target);
+              }).catch(() => undefined);
+            }}
+          >
+            <ConsoleKindGlyph kind="wsl" />
+            <span className="conversation-dock-label">{t("chrome.consoles.chooseStartup")}</span>
+          </button>
+        ) : null}
         {hasAddSection ? (
           <>
             <div className="sidebar-emblem-menu-sep" role="separator" />

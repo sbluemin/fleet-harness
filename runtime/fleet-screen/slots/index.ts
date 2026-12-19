@@ -124,6 +124,8 @@ export interface ConnectionSlot {
    * (after a reinstall, the server last shown). Read once at mount. Null when the runtime has no suggestion.
    */
   readonly preferred: string | null;
+  /** Explicit selection during this launch. Takes precedence over the last open connection. */
+  readonly startup?: string | null;
 }
 
 /** What an addition of a server came to: one started with `ServerManagement.add`, or one the runtime started itself. */
@@ -309,6 +311,8 @@ export interface ManagedConsoleControls {
   /** Ask the operating system for a permission a managed server needs, or open its settings page. Null where the runtime cannot. */
   readonly requestPermission: ((target: string, kind: "screen-recording" | "accessibility") => Promise<void>) | null;
   /** Open the runtime's own flow for adding a managed server. Null where there is none. */
+  /** Open the runtime's startup chooser and return the selected local connection. */
+  readonly chooseStartup?: (() => Promise<string | null>) | null;
   readonly openAddManaged: ((options?: { readonly onBack?: () => void }) => void) | null;
   /** Open the runtime's own details view of a managed server. Null where there is none. */
   readonly openDetails: ((target: string) => void) | null;

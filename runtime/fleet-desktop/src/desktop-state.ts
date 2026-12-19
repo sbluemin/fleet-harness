@@ -97,6 +97,7 @@ export interface DesktopState {
   readonly browserStrip: BrowserStripStore;
   readonly browserViewer: BrowserViewerStore;
   readonly locale: LocaleStore;
+  readonly startupConsole: { load(): string | null; save(key: string): void };
   readonly companion: CompanionStateStore;
 }
 
@@ -111,6 +112,7 @@ interface PersistedDesktopState {
   browserStrip?: BrowserStripPrefs;
   viewerQuality?: ViewerCaptureQuality;
   locale?: string;
+  startupConsole?: string;
   companion?: CompanionPrefs;
 }
 
@@ -133,6 +135,9 @@ export function createDesktopState(statePath: string, fileSystem: DesktopStateFi
       if (isViewerCaptureQuality(record.viewerQuality)) state.viewerQuality = record.viewerQuality;
       if (typeof record.locale === "string" && record.locale.length <= 32 && LOCALE_PATTERN.test(record.locale)) {
         state.locale = record.locale;
+      }
+      if (typeof record.startupConsole === "string" && /^(?:home|[0-9a-f-]{36})$/u.test(record.startupConsole)) {
+        state.startupConsole = record.startupConsole;
       }
       const companion = parseCompanionPrefs(record.companion);
       if (companion) state.companion = companion;
@@ -166,6 +171,10 @@ export function createDesktopState(statePath: string, fileSystem: DesktopStateFi
     browserViewer: {
       load: () => read().viewerQuality ?? "balanced",
       save: (quality) => write({ viewerQuality: quality }),
+    },
+    startupConsole: {
+      load: () => read().startupConsole ?? null,
+      save: (key) => write({ startupConsole: key }),
     },
     locale: {
       load: () => read().locale ?? null,

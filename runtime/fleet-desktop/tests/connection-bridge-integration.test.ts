@@ -544,6 +544,7 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
     await expect(ipc.invokeCall(mainDoc.contents, mainDoc.mainFrame, "shell.managedMaintenance", { target: remoteId, kind: "migrate-legacy" })).resolves.toEqual({ ok: false, reason: "not_managed" });
     const countsBeforeDetached = new Map(handlerCallCounts);
     const detachedProbes: ReadonlyArray<readonly [string, unknown]> = [
+      ["shell.chooseStartupConsole", {}],
       ["shell.managedRun", { target: "home", action: "restart" }],
       ["connections.add", { accessLink: link }],
       ["connections.forget", { id: remoteId }],
@@ -557,7 +558,7 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       ["connections.socketClose", { socketId: "sock-1", code: 1000 }],
     ];
     // Confirm every connections.* action in CONNECTIONS_BRIDGE_ACTIONS is probed above.
-    expect(detachedProbes.slice(1).map(([name]) => name).sort()).toEqual(
+    expect(detachedProbes.map(([name]) => name).filter(name => name.startsWith("connections.")).sort()).toEqual(
       Object.values(CONNECTIONS_BRIDGE_ACTIONS).map((spec) => spec.name).sort(),
     );
     for (const [actionName, args] of detachedProbes) {
@@ -768,6 +769,7 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       "popups.completeToastMouse",
       "popups.setSlots",
       "popups.setState",
+      "shell.chooseStartupConsole",
       "shell.managedCheckTools",
       "shell.managedClearCapture",
       "shell.managedGetDetails",
@@ -1198,6 +1200,7 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
     await callAction("shell.managedRequestPermission", { target: "home", kind: "screen-recording" });
     await callAction("shell.managedPrepareCapture", { target: "home", windowId: "win-1" });
     await callAction("shell.managedClearCapture", {});
+    await callAction("shell.chooseStartupConsole", {});
     await callAction("shell.managedWslList", {});
     await callAction("shell.managedWslInspect", { distro: "Ubuntu" });
     await callAction("shell.managedWslAdd", { distro: "Ubuntu" });
