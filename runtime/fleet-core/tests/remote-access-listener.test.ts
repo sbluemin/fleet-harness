@@ -277,6 +277,39 @@ describe.skipIf(REMOTE_HOST === null)("remote access listener", () => {
     expect(spawnHelper).toHaveBeenCalledTimes(1);
   });
 
+  it("matches admission and catalog gates for individual and batch descriptions", async () => {
+    const fixture = await startFixture({ remote: true });
+    const base = "/api/v1/objectives/records";
+    const single = base + "/missing/describe";
+    const batch = base + "/archive/descriptions";
+    const catalog = "/api/v1/settings/api-catalog";
+    const paths = [single, batch + "?objectiveId=missing", catalog];
+    const monitor = await joinAs(fixture, "monitoring", "description-monitor");
+    const full = await joinAs(fixture, "full", "description-full");
+    const pairing = full.split("; ").find((cookie) => cookie.startsWith("fleet_console_pairing_"))!;
+    for (const path of paths) {
+      for (const cookie of [undefined, pairing, "invalid=1"]) {
+        expect((await remoteRequest(fixture, "GET", path, undefined, cookie)).status).toBe(401);
+      }
+      const denied = await remoteRequest(fixture, "POST", path, "{}", monitor);
+      expect(denied.status).toBe(403);
+      expect(JSON.parse(denied.body)).toEqual({ error: "monitoring_read_only" });
+      expect((await remoteRequest(fixture, "POST", path, "{}", full)).status).toBe(405);
+    }
+    for (const cookie of [monitor, full]) {
+      const results = await Promise.all(paths.map((path) => remoteRequest(fixture, "GET", path, undefined, cookie)));
+      expect(results.map((result) => result.status)).toEqual([200, 200, 200]);
+      expect(JSON.parse(results[0]!.body)).toBeNull();
+      expect(JSON.parse(results[1]!.body)).toEqual({ descriptions: [{ objectiveId: "missing", description: null }] });
+      const { routes } = JSON.parse(results[2]!.body);
+      for (const path of [base + "/:objectiveId/describe", batch]) {
+        expect(routes.filter((entry: { path: string }) => entry.path === path)).toEqual([
+          expect.objectContaining({ method: "GET", gate: "loopback", transport: "http" }),
+        ]);
+      }
+    }
+  });
+
   it("refuses every remote request that carries no session", async () => {
     const fixture = await startFixture({ remote: true });
 
