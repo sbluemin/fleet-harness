@@ -4,6 +4,7 @@ import { getConsoleAreaRect, getFixedOrigin } from "@fleet-console/ui/console-ar
 import { PopupPortal, usePopupDismiss, usePopupLayerId } from "@fleet-console/ui/popup-layer";
 import { ChevronGlyph } from "@fleet-console/ui/react";
 
+import { AskMatchContext, boardMatch, CardMatchContext, cardSearchText } from "./command-board-search.js";
 import { createFlowPresence } from "./flow-presence.js";
 import { useConsoleLocale, useT } from "../../../../core/client/src/i18n/index.js";
 import { getSettingsModalSnapshot, openConsoleArchive } from "../../../settings/client/settings-door.js";
@@ -915,21 +916,22 @@ export function CommandBoardStage() {
     [activeServer, inTriage, presenceOwner],
   );
   const listedCount = inTriage ? board.items.length : board.items.filter((item) => !item.objective.archived).length;
+  const trimmedSearch = searchQuery.trim();
+  const query = trimmedSearch.toLowerCase();
   const filterItems = useCallback((ignoreCommodoreFilter: boolean): readonly CommandBoardCardItem[] => {
-    const q = searchQuery.trim().toLowerCase();
     return board.items.filter((item) => {
       if (!ignoreCommodoreFilter && store.selectedCommodores.size > 0 && !store.selectedCommodores.has(item.commodoreId)) return false;
       if (onlyAttention && !item.needsAttention) return false;
       if (onlyDue && item.due === null) return false;
       if (onlyOverdue && item.due?.overdue !== true) return false;
-      if (q) {
+      if (query) {
         const comm = commodoreMap.get(item.commodoreId);
-        const hay = `${item.title} ${item.note} ${comm?.name ?? ""}`.toLowerCase();
-        if (!hay.includes(q)) return false;
+        const hay = cardSearchText(item.title, item.note, comm?.name ?? "").toLowerCase();
+        if (!hay.includes(query)) return false;
       }
       return true;
     });
-  }, [board.items, commodoreMap, onlyAttention, onlyDue, onlyOverdue, searchQuery, store.selectedCommodores]);
+  }, [board.items, commodoreMap, onlyAttention, onlyDue, onlyOverdue, query, store.selectedCommodores]);
 
   const allFiltered = useMemo(() => filterItems(true).filter((item) => inTriage || !item.objective.archived), [filterItems, inTriage]);
   const matchingItems = useMemo(() => filterItems(false), [filterItems]);
@@ -1004,7 +1006,6 @@ export function CommandBoardStage() {
     ? board.counts.attention
     : selectTriageItems(board.items).length + boardOpenAsks.length;
 
-  const trimmedSearch = searchQuery.trim();
   const activeFilterCount = store.selectedCommodores.size
     + (onlyAttention ? 1 : 0)
     + (onlyDue ? 1 : 0)
@@ -1297,6 +1298,7 @@ export function CommandBoardStage() {
     const draggable = options?.draggable === true && !sending;
     return (
       <CommandBoardCard
+        query={query}
         cardRef={options?.folded ? undefined : presence?.anchor}
         key={item.id}
         item={item}
@@ -2195,16 +2197,17 @@ export function CommandBoardStage() {
                                           label=""
                                           decorative
                                         />
-                                        <span className="command-board-triage-ask-name">{ask.commodoreName}</span>
+                                        <span className="command-board-triage-ask-name">{boardMatch(ask.commodoreName, query)}</span>
                                         {ask.objectiveTitle ? (
                                           <span className="command-board-triage-ask-obj" title={ask.objectiveTitle}>
-                                            {ask.objectiveTitle}
+                                            {boardMatch(ask.objectiveTitle, query)}
                                           </span>
                                         ) : null}
                                       </span>
                                       <p className="command-board-triage-ask-text" title={ask.text}>
-                                        {ask.text}
+                                        {boardMatch(ask.text, query)}
                                       </p>
+                                      {query ? <AskMatchContext ask={ask} query={query} /> : null}
                                     </div>
                                     <button
                                       type="button"
@@ -2235,13 +2238,18 @@ export function CommandBoardStage() {
                         ) : null}
                         {filteredTriageTotal === 0 ? (
                           <div className="command-board-empty-card is-triage-empty">
-                            <div className="command-board-col-empty">
-                              {isFiltered
-                                ? (trimmedSearch
-                                    ? t("commandBoard.empty.noMatchesQueryTitle", { query: trimmedSearch })
-                                    : t("commandBoard.empty.noMatchesTitle"))
-                                : t("commandBoard.triage.empty")}
-                            </div>
+                            {isFiltered ? (
+                              <div className="command-board-col-empty">
+                                {trimmedSearch
+                                  ? t("commandBoard.empty.noMatchesQueryTitle", { query: trimmedSearch })
+                                  : t("commandBoard.empty.noMatchesTitle")}
+                              </div>
+                            ) : (
+                              <>
+                                <p className="command-board-empty-title">{t("commandBoard.triage.empty")}</p>
+                                <p className="command-board-empty-desc command-board-hint">{t("commandBoard.triage.hint")}</p>
+                              </>
+                            )}
                             {isFiltered ? (
                               <button type="button" className="command-board-col-btn" onClick={clearAllFilters}>
                                 {t("commandBoard.empty.resetFilters")}
@@ -2750,6 +2758,7 @@ function MoveStatusMenu({
 
 /** 제목 우선 트렐로 스타일 목표 카드 — 5행 계층(제목·사람 차례·메타 배지·푸터 사령관/퀵액션·진행 막대). */
 function CommandBoardCard({
+  query,
   cardRef,
   item,
   commodore,
@@ -2775,6 +2784,7 @@ function CommandBoardCard({
   onDragStart,
   onDragEnd,
 }: {
+  readonly query: string;
   readonly cardRef?: React.RefCallback<HTMLElement>;
   readonly item: CommandBoardCardItem;
   readonly commodore: CommandBoardCommodore;
@@ -2904,7 +2914,7 @@ function CommandBoardCard({
         ref={openButtonRef}
         type="button"
         aria-pressed={selected}
-        className="command-board-card-title"
+        className={`command-board-card-title${query && item.title.toLowerCase().includes(query) ? " command-board-match-title" : ""}`}
         onClick={(event) => {
           event.stopPropagation();
           onSelect(event.currentTarget);
@@ -2930,8 +2940,11 @@ function CommandBoardCard({
           }
         }}
       >
-        {item.title}
+        {boardMatch(item.title, query)}
       </button>
+      {query ? (
+        <CardMatchContext title={item.title} note={item.note} owner={commodore.name} hideOwner={hideCommodore} query={query} />
+      ) : null}
 
       {recentCompletion ? (
         <div className="command-board-card-recent" title={recentCompletion}>
@@ -3084,7 +3097,7 @@ function CommandBoardCard({
               <span className="command-board-card-avatar" title={commodore.name} data-tooltip={commodore.name}>
                 <CommodoreAvatar commodoreId={commodore.id} state={commodore.running ? "running" : "idle"} size={18} label="" decorative />
               </span>
-              <span className="command-board-card-owner-name">{commodore.name}</span>
+              <span className="command-board-card-owner-name">{boardMatch(commodore.name, query)}</span>
             </span>
           ) : null}
 
@@ -3469,7 +3482,7 @@ function useObjectivePrompt({ commodores, initialCommodoreId, onClose, onSent }:
       }
     },
   };
-  return { selected, setCommodoreId, presets, input, submit, canSend, sending, error };
+  return { selected, setCommodoreId, presets, intent, input, submit, canSend, sending, error };
 }
 
 function InlineQuickAddComposer(props: ObjectivePromptProps) {
@@ -3693,7 +3706,13 @@ function CreateObjectivePromptModal(props: ObjectivePromptProps & {
   const t = useT();
   const toneOf = useAvatarToneOf();
   const { layerRef, commodores, motion, onClose } = props;
-  const { selected, setCommodoreId, presets, input, submit, canSend, sending, error } = useObjectivePrompt(props);
+  const { selected, setCommodoreId, presets, intent, input, submit, canSend, sending, error } = useObjectivePrompt(props);
+  const hintId = useId();
+  const [hint, submitLabel] = intent === "register"
+    ? [t("commandBoard.create.registerHint"), t("commandBoard.create.submitRegister")]
+    : intent === "run"
+      ? [t("commandBoard.create.runHint"), t("commandBoard.create.submitRun")]
+      : [t("commandBoard.create.plainHint"), t("commandBoard.create.submit")];
 
   return (
     <div
@@ -3736,13 +3755,19 @@ function CreateObjectivePromptModal(props: ObjectivePromptProps & {
           </div>
         </div>
 
-        {presets}
+        <div className="command-board-modal-field">
+          {presets}
+          <p id={hintId} className="command-board-modal-desc" aria-live="polite">
+            <span key={intent} className="command-board-hint">{hint}</span>
+          </p>
+        </div>
 
         <label className="command-board-modal-field">
           <span>{t("commandBoard.create.promptLabel")}</span>
           <textarea
             {...input}
             rows={3}
+            aria-describedby={hintId}
             className="command-board-modal-textarea"
             placeholder={t("commandBoard.create.promptPlaceholder")}
           />
@@ -3753,7 +3778,7 @@ function CreateObjectivePromptModal(props: ObjectivePromptProps & {
         <div className="command-board-modal-foot">
           <button type="button" className="command-board-modal-btn" onClick={onClose}>{t("common.cancel")}</button>
           <button type="button" className="command-board-modal-btn is-primary" disabled={!canSend} onClick={() => { void submit(); }}>
-            {t("commandBoard.create.submit")}
+            {submitLabel}
           </button>
         </div>
       </div>
