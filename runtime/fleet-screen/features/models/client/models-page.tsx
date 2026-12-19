@@ -255,6 +255,7 @@ function ModelsPoolView({ t, ct, pool, visible, query, provider }: {
   );
   const dropIndex = drag?.dropIndex == null ? null : poolDropPosition(visible, drag.group.id, drag.dropIndex).index;
   const waiting = pool.entries.filter((item) => item.status.kind === "wait");
+  const hasPersistent = visible.some((item) => item.ladder.includes("persistent"));
 
   if (pool.loading) return <p className="models-note" role="status">{ct("commodore.pool.loading")}</p>;
   if (pool.unavailable) return <p className="models-note" role="alert">{ct("commodore.pool.unavailable")}</p>;
@@ -270,7 +271,7 @@ function ModelsPoolView({ t, ct, pool, visible, query, provider }: {
         <div className="models-col">
           <section
             ref={poolCardRef}
-            className="models-pool-card"
+            className={`models-pool-card${hasPersistent ? " has-persistent" : ""}`}
             aria-labelledby="models-pool-head"
           >
             <header className="models-section-head">
@@ -398,7 +399,10 @@ function PoolSpeedControl({ t, ct, item, speed, disabled, onPick }: {
       >
         <span
           className="models-slide-marker"
-          style={{ width: `calc((100% - 6px) / ${options.length})`, transform: `translateX(${activeIndex * 100}%)` }}
+          style={{
+            width: `calc((100% - ${(options.length - 1) * 2}px) / ${options.length})`,
+            transform: `translateX(calc(${activeIndex * 100}% + ${activeIndex * 2}px))`,
+          }}
           aria-hidden="true"
         />
         {options.map((option) => (
@@ -482,7 +486,6 @@ function PoolRow({ t, ct, pool, item, onRemove, dropBefore = false, dropAfter = 
               );
             }
             const score = item.scores[level];
-            const met = lead !== null && typeof score === "number" && score >= lead;
             const title = typeof score === "number"
               ? ct("commodore.intel.effortTitle", { effort: effortWord(level), n: score })
               : ct("commodore.intel.effortTitleNone", { effort: effortWord(level) });
@@ -491,7 +494,7 @@ function PoolRow({ t, ct, pool, item, onRemove, dropBefore = false, dropAfter = 
               <button
                 key={level}
                 type="button"
-                className={`models-pool-opt${on ? " is-on" : ""}${met ? " is-met" : ""}`}
+                className={`models-pool-opt${on ? " is-on" : ""}`}
                 aria-pressed={on}
                 aria-label={t(on ? "models.effortOnAria" : "models.effortOffAria", { effort: word })}
                 title={title}
