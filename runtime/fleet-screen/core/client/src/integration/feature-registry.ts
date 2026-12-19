@@ -181,6 +181,7 @@ function createFeatureRegistry(plugins: readonly ClientFeatureDescriptor[]): Fea
         openObjectiveDetailInConsole: bridge.openObjectiveDetailInConsole,
         clearObjectiveDetailReturn: bridge.clearObjectiveDetailReturnInWorld,
         useWorldObjectiveSnapshots: bridge.useWorldObjectiveSnapshots,
+        useObjectiveReadWatermarks: bridge.useObjectiveReadWatermarks,
         readTrophyVillageRollups: bridge.readTrophyVillageRollups,
         subscribeTrophyObjectives: bridge.subscribeTrophyObjectives,
         ensureFinishedObjectivesForCommodores: bridge.ensureFinishedObjectivesForCommodores,

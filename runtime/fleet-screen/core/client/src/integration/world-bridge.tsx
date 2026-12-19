@@ -60,13 +60,18 @@ import {
   useAllCommodoreMemories,
   useCommodore,
 } from "../../../../features/commodore/client/commodore-state.js";
-import { getT as getCommodoreT } from "../../../../features/commodore/client/i18n/index.js";
-import type { MemoryEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/memory";
-import type { CommodoreLiveEvent, CommodoreTranscriptEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import {
   formatCommodoreStepLabel,
   resolveCommodoreStatus,
 } from "../../../../features/the-world/shared/commodore-status-projection.js";
+import { getT as getCommodoreT } from "../../../../features/commodore/client/i18n/index.js";
+import type { MemoryEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/memory";
+import type { CommodoreLiveEvent, CommodoreTranscriptEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
+import {
+  readObjectivePanelState,
+  subscribeObjectivePanel,
+} from "../../../../features/commodore/client/commodore-objective-panel-store.js";
+import { normalizeWorldObjectiveId } from "../../../../features/the-world/shared/world-theater-aggregation.js";
 import { useCommodoreOpenUIPort } from "../../../../features/commodore/client/openui-ports.js";
 import { BrowserActivityLines } from "../../../../features/browser/client/browser-activity.js";
 import { useAllObjectiveUseRequests, type ObjectiveUseRequest } from "../../../../features/computer-use/client/computer-screen-share.js";
@@ -1756,6 +1761,47 @@ export function syncSelectedObjectiveInConsole(commodoreId: string | null, objec
   openObjectiveConversation(objectiveId, theaterId);
 }
 
+const EMPTY_OBJECTIVE_READ_WATERMARKS: ReadonlyMap<string, number> = new Map();
+
+export function useObjectiveReadWatermarks(): ReadonlyMap<string, number> {
+  const commodoreList = useSyncExternalStore(subscribeCommodoreList, readCommodoreList, readCommodoreList);
+  const readWatermarkKey = useCallback((): string => {
+    const merged = new Map<string, number>();
+    for (const row of commodoreList) {
+      if (!row.commodoreId) continue;
+      const watermarks = readObjectivePanelState(row.commodoreId).readWatermarks;
+      if (watermarks.size === 0) continue;
+      for (const [objectiveId, at] of watermarks) {
+        if (at <= 0) continue;
+        const normalizedId = normalizeWorldObjectiveId(objectiveId);
+        const prev = merged.get(normalizedId) ?? 0;
+        if (at > prev) merged.set(normalizedId, at);
+      }
+    }
+    if (merged.size === 0) return "";
+    return [...merged.entries()]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([id, at]) => `${id}=${at}`)
+      .join("|");
+  }, [commodoreList]);
+  const watermarkKey = useSyncExternalStore(subscribeObjectivePanel, readWatermarkKey, readWatermarkKey);
+
+  return useMemo<ReadonlyMap<string, number>>(() => {
+    if (!watermarkKey) return EMPTY_OBJECTIVE_READ_WATERMARKS;
+    const map = new Map<string, number>();
+    for (const entry of watermarkKey.split("|")) {
+      const sep = entry.lastIndexOf("=");
+      if (sep <= 0) continue;
+      const id = entry.slice(0, sep);
+      const at = Number(entry.slice(sep + 1));
+      if (id && Number.isFinite(at) && at > 0) {
+        map.set(id, at);
+      }
+    }
+    return map;
+  }, [watermarkKey]);
+}
+
 export function useWorldCommandBoardCounts(): WorldCommandBoardSummary {
   const counts = useCommandBoardCounts();
   return useMemo<WorldCommandBoardSummary>(
@@ -2854,8 +2900,9 @@ export function createUseWorldQuestBoard(clustersSource: ObjectiveClusterSource)
         const raw = cluster.root
           ?? cluster.avatarObjectiveId
           ?? (cluster.row?.fold && cluster.row.fold.length > 0 ? cluster.row.fold[0] : undefined)
-          ?? (cluster.id.startsWith("objective:") ? cluster.id : undefined);
+          ?? (cluster.id.startsWith("objectives:") || cluster.id.startsWith("objective:") ? cluster.id : undefined);
         if (!raw) return null;
+        if (raw.startsWith("objectives:")) return raw.slice("objectives:".length);
         return raw.startsWith("objective:") ? raw.slice("objective:".length) : raw;
       };
 

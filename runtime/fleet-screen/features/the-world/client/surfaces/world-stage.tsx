@@ -83,6 +83,7 @@ import {
   exitTheWorld,
   getWorldStoreSnapshot,
   isWorldForegroundLifecycle,
+  markMailboxRead,
   preserveQuestBoardReturnContext,
   suspendTheWorld,
   openActorDialogue,
@@ -196,7 +197,13 @@ import {
   type WorldActiveInteractTarget,
   type WorldLabelsOverlayHandle,
 } from "./world-labels-overlay.js";
-import { computeMailboxCounts, WorldMailbox, type WorldMailboxItem } from "./world-mailbox.js";
+import {
+  computeMailboxCounts,
+  isMailboxMissionRead,
+  resolveMailboxMissionKey,
+  WorldMailbox,
+  type WorldMailboxItem,
+} from "./world-mailbox.js";
 import { WorldMinimap, type WorldMinimapHandle } from "./world-minimap.js";
 import { guardDrawerDraft, WorldPanelModal } from "./world-panel-modal.js";
 import { WorldPhotoStudio } from "./world-photo-studio.js";
@@ -223,6 +230,11 @@ import { WorldStandupCompactBar } from "./world-standup-compact-bar.js";
 import { WorldStandupOverlay } from "./world-standup-overlay.js";
 import { WorldWarRoom } from "./world-war-room.js";
 import { startWormholeCanvas, type WormholeCanvasMode } from "../wormhole-canvas.js";
+
+const EMPTY_OBJECTIVE_READ_WATERMARKS: ReadonlyMap<string, number> = new Map();
+function useFallbackObjectiveReadWatermarks(): ReadonlyMap<string, number> {
+  return EMPTY_OBJECTIVE_READ_WATERMARKS;
+}
 
 const EMPTY_WORLD_MEMORIES: Readonly<Record<string, WorldCommodoreMemoryState>> = {};
 function useEmptyWorldMemories(): Readonly<Record<string, WorldCommodoreMemoryState>> {
@@ -476,14 +488,32 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   const taskforces = readTaskforces();
   const readObjectiveSnapshots = deps.useWorldObjectiveSnapshots ?? useFallbackObjectiveSnapshots;
   const objectiveSnapshots = readObjectiveSnapshots();
+  const readObjectiveReadWatermarks = deps.useObjectiveReadWatermarks ?? useFallbackObjectiveReadWatermarks;
+  const consoleReadWatermarks = readObjectiveReadWatermarks();
   const [mailboxReports, setMailboxReports] = useState<readonly WorldMailboxItem[]>([]);
   const mailboxCounts = useMemo(
-    () => computeMailboxCounts(questBoardData, mailboxReadKeys, mailboxReports),
-    [mailboxReadKeys, mailboxReports, questBoardData],
+    () => computeMailboxCounts(questBoardData, mailboxReadKeys, mailboxReports, consoleReadWatermarks),
+    [consoleReadWatermarks, mailboxReadKeys, mailboxReports, questBoardData],
   );
-  const unreadMailCount = mailboxCounts.total;
-  const unreadMailCountRef = useRef(unreadMailCount);
-  unreadMailCountRef.current = unreadMailCount;
+  const unreadNewsMailCount = mailboxCounts.unreadNews;
+  const unreadNewsMailCountRef = useRef(unreadNewsMailCount);
+  unreadNewsMailCountRef.current = unreadNewsMailCount;
+
+  // 콘솔 목표 상세에서 이미 읽은 완료 목표는 우체통 영속 키(목표 ID 기준)로 동기화한다.
+  useEffect(() => {
+    if (consoleReadWatermarks.size === 0 || questBoardData.completedMissions.length === 0) return;
+    const storedSet = new Set(mailboxReadKeys);
+    const toPersist: string[] = [];
+    for (const mission of questBoardData.completedMissions) {
+      if (isMailboxMissionRead(mission, storedSet)) continue;
+      if (isMailboxMissionRead(mission, storedSet, consoleReadWatermarks)) {
+        toPersist.push(resolveMailboxMissionKey(mission));
+      }
+    }
+    if (toPersist.length > 0) {
+      markMailboxRead(toPersist);
+    }
+  }, [consoleReadWatermarks, mailboxReadKeys, questBoardData.completedMissions]);
   const metricsLoading = useSyncExternalStore(
     isForeground ? deps.subscribeTheaterMetrics : NOOP_SUBSCRIBE,
     deps.isTheaterMetricsLoading,
@@ -1708,7 +1738,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     runtime.setCompanionActors(initial.companionActorIds);
     runtime.setAuroraEnabled(initial.auroraEnabled);
     runtime.syncPondFish(initial.releasedFishIds);
-    runtime.setMailboxUnread(unreadMailCountRef.current > 0);
+    runtime.setMailboxUnread(unreadNewsMailCountRef.current > 0);
     if (initial.operationFlag) {
       runtime.setOperationFlag(
         { id: initial.operationFlag.id, x: initial.operationFlag.x, z: initial.operationFlag.z },
@@ -1797,12 +1827,12 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   useEffect(() => {
     const missions = questBoardData.completedMissions;
     if (prevCompletedIdsRef.current === null) {
-      prevCompletedIdsRef.current = new Set(missions.map((m) => m.id));
+      prevCompletedIdsRef.current = new Set(missions.map((m) => resolveMailboxMissionKey(m)));
       return;
     }
     const prevIds = prevCompletedIdsRef.current;
-    const newlyCompleted = missions.filter((m) => !prevIds.has(m.id));
-    prevCompletedIdsRef.current = new Set(missions.map((m) => m.id));
+    const newlyCompleted = missions.filter((m) => !prevIds.has(resolveMailboxMissionKey(m)));
+    prevCompletedIdsRef.current = new Set(missions.map((m) => resolveMailboxMissionKey(m)));
     if (!isForeground) return;
     if (newlyCompleted.length > 0) {
       triggerStamp("objective_celebration");
@@ -1925,8 +1955,8 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   }, [store.graphicsQuality]);
 
   useEffect(() => {
-    runtimeRef.current?.setMailboxUnread(unreadMailCount > 0);
-  }, [unreadMailCount]);
+    runtimeRef.current?.setMailboxUnread(unreadNewsMailCount > 0);
+  }, [unreadNewsMailCount]);
 
   useEffect(() => {
     runtimeRef.current?.syncPondFish(releasedFishIds);
@@ -5868,14 +5898,18 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
                 <button
                   type="button"
                   className="the-world-field-review-chip is-ask"
-                  aria-label={t("theWorld.hud.mailboxAria")}
+                  aria-label={
+                    unreadNewsMailCount > 0
+                      ? t("theWorld.mailbox.hudAriaWithCounts", { unread: unreadNewsMailCount })
+                      : t("theWorld.hud.mailboxAria")
+                  }
                   onPointerDown={(e) => e.stopPropagation()}
                   onClick={handleOpenMailbox}
                 >
                   <WorldIcon name="bell" size={12} tone="amber" />
                   <span className="the-world-field-review-chip-label">
-                    {unreadMailCount > 0
-                      ? t("theWorld.mailbox.interactPromptUnread", { count: unreadMailCount })
+                    {unreadNewsMailCount > 0
+                      ? t("theWorld.mailbox.interactPromptUnread", { count: unreadNewsMailCount })
                       : t("theWorld.mailbox.interactPrompt")}
                   </span>
                 </button>
@@ -6272,7 +6306,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
             onOpenApprovals={handleOpenApprovalChip}
             onOpenAttention={handleOpenAttention}
             anyModalOpen={anyModalOpen}
-            unreadMailCount={unreadMailCount}
+            unreadMailCount={unreadNewsMailCount}
             pendingMailCount={mailboxCounts.pendingDecisions}
             unreadNewsMailCount={mailboxCounts.unreadNews}
             villages={snapshot.villages}
@@ -6490,6 +6524,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
               snapshot={snapshot}
               deps={deps}
               reportItems={mailboxReports}
+              consoleReadWatermarks={consoleReadWatermarks}
               onWarpToVillage={handleWarpFromMailbox}
               onOpenDialogue={handleTalkFromMailbox}
               onOpenWarRoom={handleOpenWarRoom}
