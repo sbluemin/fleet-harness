@@ -79,7 +79,7 @@ const TAB_ID = { type: "string", description: "Target tab ID." };
  * 다른 스페이스와, 디폴트 스페이스에서 남이 연 탭은 읽기만 된다.
  */
 export const BROWSER_MCP_INSTRUCTIONS = [
-  "Use fleet-browser for isolated browsing without the user's Chrome profile; use fleet-chrome for the user's logged-in Chrome tabs. Never switch browsers on disconnect.",
+  "Use fleet-browser for fresh or public browsing. For the user's open tabs or existing sign-in, use fleet-chrome alone. Never switch on disconnect.",
   "Fleet Browser is shared Console-wide and divided into spaces. All spaces share cookies and login state in one browser profile. Each commodore has one space, shared by that commodore and the commanders and members of its objectives. Sessions that belong to no commodore, and the person's own tabs, are in the default space.",
   "Your current-tab selection is private; tabs are shared. For tab-targeted calls, omitted tabId uses your current-tab selection: the tab in your space that you last opened, navigated, or chose with tabs_select. Other agents and the person never change it. Closing the selected tab clears it.",
   "Calls do not switch the displayed tab; tabs_select(show:true) reveals a tab.",
@@ -382,7 +382,7 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
     type: "object", properties: { tabId: TAB_ID, region: { type: "array", items: { type: "number" }, minItems: 4, maxItems: 4 } }, additionalProperties: false,
   }, "read", async (args, objectiveId, signal, caller) => ({ content: await screenshotBlock(objectiveId, args.tabId, signal, args.region ? { x: args.region[0], y: args.region[1], width: args.region[2], height: args.region[3] } : undefined, caller), isError: false }));
 
-  const navigate = spec("navigate", "Navigate a tab to a URL, or go back/forward/reload in its history. With neither tabId nor a current tab, a URL opens a new tab in your space. A tab in your space becomes your current tab. Any http(s) URL is allowed.", {
+  const navigate = spec("navigate", "Default for public URLs and independent browsing. Navigate to HTTP(S), back, forward or reload. With no target or current tab, a URL opens a new Fleet tab in your space. Navigating within your space selects that tab.", {
     type: "object", properties: { url: { type: "string", description: "Absolute URL, or one of \"back\", \"forward\", \"reload\"." }, tabId: TAB_ID }, required: ["url"], additionalProperties: false,
   }, "open", async (args, objectiveId, _signal, caller) => {
     const result = await service.navigate(objectiveId, String(args.url), "agent", args.tabId ?? null, caller);
@@ -554,8 +554,8 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
     return text({ viewport, ...(targetTabId ? { tabId: targetTabId, scope: "tab" } : { scope: "space" }) });
   });
 
-  const tabsContextTool = spec("tabs_context", "List your space's tabs with ids, URLs, titles, ownership/activity metadata (owner, ownedByYou, activeActor, busy), per-tab viewportOverride, and active human control scope/write restrictions (userControl and per-tab writesBlocked, matching Console without duplicating request reason or countdown), marking your current tab and the displayed tab, plus the space viewport. all lists every space.", { type: "object", properties: { all: { type: "boolean" } }, additionalProperties: false }, "none", async (args, objectiveId, _signal, caller) => text(tabsContext(objectiveId, caller, args.all === true)));
-  const tabsCreate = spec("tabs_create", "Open a blank tab in your space as your current tab and return its tabId. Prefer navigate with a url when you know the destination.", { type: "object", properties: {}, additionalProperties: false }, "change", async (_args, objectiveId, _signal, caller) => { const tab = await service.createTab(objectiveId, null, "agent", { caller }); return text({ tabId: tab.id }); });
+  const tabsContextTool = spec("tabs_context", "Fleet Browser tabs only. For a tab the user already has open, call fleet-chrome tabs_context(all:true) instead. Lists IDs, URLs, titles, owners, current/displayed tabs, viewport overrides and write restrictions. all includes other Fleet spaces.", { type: "object", properties: { all: { type: "boolean" } }, additionalProperties: false }, "none", async (args, objectiveId, _signal, caller) => text(tabsContext(objectiveId, caller, args.all === true)));
+  const tabsCreate = spec("tabs_create", "Open a fresh Fleet tab without the user's Chrome session. Returns the current tabId. Prefer navigate for a known public URL.", { type: "object", properties: {}, additionalProperties: false }, "change", async (_args, objectiveId, _signal, caller) => { const tab = await service.createTab(objectiveId, null, "agent", { caller }); return text({ tabId: tab.id }); });
   const tabsClose = spec("tabs_close", "Close one tab in your space. Refuses tabs owned or occupied by another participant (tab_owned_by_other) unless force:true is passed.", { type: "object", properties: { tabId: { type: "string" }, force: { type: "boolean", description: "Allow closing a tab owned or occupied by another participant in your space. Default false." } }, required: ["tabId"], additionalProperties: false }, "change", async (args, objectiveId, _signal, caller) => {
     const tabId = String(args.tabId);
     service.assertOwnTab(objectiveId, caller, tabId, { checkOwnership: true, force: args.force === true, action: "close" });
