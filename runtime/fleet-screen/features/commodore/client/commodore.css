@@ -638,10 +638,57 @@
 .objectives-commodore-conversation .objectives-commodore-failure { margin: 0 0 var(--space-2); }
 .objectives-commodore-conversation .objectives-commodore-composer,
 .objectives-commodore-conversation .objectives-commodore-composer-idle { width: 100%; max-width: none; box-sizing: border-box; }
-/* 재시도 안내가 서면 기록 위의 고정 줄이다 — 투명 맨 위 줄 아래로 내리고, 기록은 그 밑에서 바로 시작한다. */
-.objectives-commodore-conversation > .objectives-commodore-retry { margin-top: var(--conversation-overlay-top, 0px); }
-.objectives-commodore-conversation:has(> .objectives-commodore-retry) .objectives-commodore-conversation-log { --conversation-overlay-top: 0px; }
-.objectives-commodore-conversation:has(> .objectives-commodore-retry) .browser-return-strip { margin-top: 4px; }
+/* 턴 실패 재시도 제어 — 대화 상단 고정 배너 대신 실패한 턴 자리(대화 열 하단)에 인플로우로 놓인다.
+   직전 행이 경고 실행 알림(.dispatch-alert.is-warn)이면 그 카드 하단에 이어 한 맥락으로 보이고,
+   단독일 때는 같은 폭·어휘의 둥근 경고 카드로 선다. */
+.objectives-commodore-conversation .group-chat-column > .objectives-commodore-retry {
+  align-self: flex-start;
+  width: 100%;
+  max-width: min(96%, 680px);
+  box-sizing: border-box;
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  gap: 6px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid color-mix(in oklab, var(--warn) 40%, var(--hairline));
+  background: color-mix(in oklab, var(--warn-glow) 65%, var(--surface-capsule));
+  color: var(--warn-ink);
+  font-size: var(--t-xs);
+  line-height: 1.45;
+}
+.objectives-commodore-conversation .group-chat-column > .objectives-commodore-retry .objectives-commodore-retry-label {
+  font-weight: var(--weight-medium);
+}
+.objectives-commodore-conversation .group-chat-column > .objectives-commodore-retry .objectives-commodore-retry-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+}
+.objectives-commodore-conversation .group-chat-column > .objectives-commodore-retry .objectives-commodore-text-button {
+  padding: 2px 4px;
+  color: var(--warn-ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.objectives-commodore-conversation .group-chat-column > .objectives-commodore-retry .objectives-commodore-text-button:hover:not(:disabled) {
+  color: var(--text-primary);
+}
+.objectives-commodore-conversation .group-chat-column > .group-chat-virtual-row:has(> .dispatch-alert.is-warn:last-child):has(+ .objectives-commodore-retry) > .dispatch-alert.is-warn {
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+  border-bottom-color: color-mix(in oklab, var(--warn) 22%, var(--hairline));
+}
+.objectives-commodore-conversation .group-chat-column > .group-chat-virtual-row:has(> .dispatch-alert.is-warn:last-child) + .objectives-commodore-retry {
+  margin-top: calc(-1 * var(--space-3) - 1px);
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+  border-top-color: color-mix(in oklab, var(--warn) 22%, var(--hairline));
+  background: color-mix(in oklab, var(--warn-glow) 45%, var(--surface-capsule));
+}
+.objectives-commodore-conversation-log > .objectives-commodore-retry {
+  margin: var(--space-2) var(--group-chat-gutter, clamp(16px, 4cqi, 48px)) 0;
+}
 .objectives-commodore-conversation-chat:has(> .browser-return-strip) > .objectives-commodore-conversation-log { --conversation-overlay-top: 0px; }
 
 /* 대화 폭(입력창 글리프) — 메인 Console 사령관·태스크포스 대화만 data-chat-width를 단다(더 월드 서랍·컴패니언·폰은 받지 않는다).
