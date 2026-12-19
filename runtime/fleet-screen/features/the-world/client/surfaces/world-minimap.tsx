@@ -17,6 +17,7 @@ import { BROOK_SPAN_HALF_X, brookProfile } from "../engine/brook-geometry.js";
 import { getWorldT } from "../i18n/index.js";
 import { countPendingApprovalsByCommodore } from "../standup/standup-status-adapter.js";
 import type { WorldMinimapMode, WorldOperationFlag } from "../world-store.js";
+import { MongleAvatar } from "../../../workspace/client/components/mongle-avatar.js";
 import { WorldIcon } from "./world-icons.js";
 
 /**
@@ -394,6 +395,34 @@ function computeExpandedLabelPlacements(
   return out;
 }
 
+/** 펼친 전술 지도에서 선택·가리킨 마을 한 곳에 사령관 얼굴 메달을 얹을 때 이름표가 가리지 않도록 최소 간격만 비켜 준다. */
+function offsetLabelForFace(
+  pos: ExpandedLabelPlacement,
+  mx: number,
+  my: number,
+  svgSize: number,
+): { readonly lx: number; readonly ly: number } {
+  const halfW = pos.width * 0.5;
+  const halfH = pos.height * 0.5;
+  const closestX = Math.max(pos.lx - halfW, Math.min(mx, pos.lx + halfW));
+  const closestY = Math.max(pos.ly - halfH, Math.min(my, pos.ly + halfH));
+  const dist = Math.hypot(closestX - mx, closestY - my);
+  const clearance = 21;
+  if (dist >= clearance) return { lx: pos.lx, ly: pos.ly };
+  const dx = pos.lx - mx;
+  const dy = pos.ly - my;
+  const len = Math.hypot(dx, dy);
+  const ux = len > 0.01 ? dx / len : 0;
+  const uy = len > 0.01 ? dy / len : -1;
+  const push = clearance - dist;
+  const marginX = 5;
+  const marginY = 6;
+  return {
+    lx: Math.max(halfW + marginX, Math.min(svgSize - halfW - marginX, pos.lx + ux * push)),
+    ly: Math.max(halfH + marginY, Math.min(svgSize - halfH - marginY, pos.ly + uy * push)),
+  };
+}
+
 export interface WorldMinimapHandle {
   updatePlayer(x: number, z: number, yaw: number): void;
 }
@@ -403,6 +432,7 @@ export interface WorldMinimapProps {
   readonly mode: WorldMinimapMode;
   readonly villages: readonly WorldVillageSpec[];
   readonly actors?: readonly WorldActorSpec[] | undefined;
+  readonly selectedCommodoreId?: string | null | undefined;
   readonly pendingApprovals?: readonly WorldQuestApprovalSummary[] | undefined;
   readonly taskforces: readonly WorldTaskforceSummary[];
   readonly pinnedDestinations?: readonly string[] | undefined;
@@ -422,6 +452,7 @@ export const WorldMinimap = memo(
       mode,
       villages,
       actors,
+      selectedCommodoreId = null,
       pendingApprovals = [],
       taskforces,
       pinnedDestinations = [],
@@ -470,11 +501,20 @@ export const WorldMinimap = memo(
     const [sharedQuery, setSharedQuery] = useState("");
     const [sharedActiveIndex, setSharedActiveIndex] = useState(0);
     const [hoveredVillageId, setHoveredVillageId] = useState<string | null>(null);
+    const [selectedVillageId, setSelectedVillageId] = useState<string | null>(null);
     const [hoveredPin, setHoveredPin] = useState<{
       readonly label: string;
       readonly sub: string;
       readonly tone: IdentityTone;
     } | null>(null);
+
+    const prevSelectedCommodoreIdRef = useRef<string | null>(selectedCommodoreId);
+    useEffect(() => {
+      if (prevSelectedCommodoreIdRef.current !== selectedCommodoreId) {
+        prevSelectedCommodoreIdRef.current = selectedCommodoreId;
+        setSelectedVillageId(null);
+      }
+    }, [selectedCommodoreId]);
 
     const sharedPickerWrapRef = useRef<HTMLDivElement | null>(null);
     const sharedPickerPopoverRef = useRef<HTMLDivElement | null>(null);
@@ -485,6 +525,8 @@ export const WorldMinimap = memo(
       if (!expanded) {
         setSharedPickerOpen(false);
         setSharedQuery("");
+        setHoveredVillageId(null);
+        setHoveredPin(null);
       }
     }, [expanded]);
 
@@ -942,6 +984,38 @@ export const WorldMinimap = memo(
       );
     }, [expanded, mappedVillages, metrics.svgSize, plazaPt.mx, plazaPt.my, ringLabelCoords, roundtablePt.mx, roundtablePt.my]);
 
+    const resolvedSelectedVillage = useMemo(() => {
+      if (selectedVillageId !== null) {
+        const match = mappedVillages.find((m) => m.village.id === selectedVillageId);
+        if (match) return match;
+      }
+      if (selectedCommodoreId) {
+        return mappedVillages.find((m) => m.village.commodoreId === selectedCommodoreId) ?? null;
+      }
+      return null;
+    }, [mappedVillages, selectedCommodoreId, selectedVillageId]);
+
+    const featuredVillageEntry = useMemo(() => {
+      if (!expanded) return null;
+      if (hoveredVillageId !== null) {
+        return mappedVillages.find((m) => m.village.id === hoveredVillageId) ?? null;
+      }
+      if (
+        resolvedSelectedVillage !== null
+        && (!hasActiveFilter || matchedVillageIds.has(resolvedSelectedVillage.village.id))
+      ) {
+        return resolvedSelectedVillage;
+      }
+      return null;
+    }, [expanded, hasActiveFilter, hoveredVillageId, mappedVillages, matchedVillageIds, resolvedSelectedVillage]);
+
+    const featuredActor = featuredVillageEntry
+      ? (actorByCommodoreId.get(featuredVillageEntry.village.commodoreId) ?? null)
+      : null;
+    const featuredVillageId = featuredVillageEntry && featuredActor ? featuredVillageEntry.village.id : null;
+    const featuredSource =
+      hoveredVillageId !== null && featuredVillageEntry?.village.id === hoveredVillageId ? "hover" : "selected";
+
     if (!visible) return null;
 
     if (collapsed) {
@@ -967,6 +1041,7 @@ export const WorldMinimap = memo(
     }
 
     const handleWarpVillage = (v: WorldVillageSpec) => {
+      setSelectedVillageId(v.id);
       onWarpToVillage(v);
       if (expanded) {
         onChangeMode("compact");
@@ -974,6 +1049,7 @@ export const WorldMinimap = memo(
     };
 
     const handleWarpPlaza = () => {
+      setSelectedVillageId(null);
       onWarpToPlaza();
       if (expanded) {
         onChangeMode("compact");
@@ -1205,6 +1281,8 @@ export const WorldMinimap = memo(
             }
             const tooltipSub = subParts.join(" · ");
             const isHovered = hoveredVillageId === v.id;
+            const isSelected = resolvedSelectedVillage?.village.id === v.id;
+            const isFaceActive = expanded && featuredVillageId === v.id;
             const isMatched = !hasActiveFilter || matchedVillageIds.has(v.id);
             const isFilteredOut = hasActiveFilter && !isMatched;
             const isSelectedMatch = hasActiveFilter && isMatched;
@@ -1219,7 +1297,7 @@ export const WorldMinimap = memo(
             return (
               <g
                 key={v.id}
-                className={`the-world-minimap-village${hasPendingApproval ? " is-approval" : ""}${isError ? " is-error" : ""}${isAttention ? " is-attention" : ""}${!hasPendingApproval && !isError && !isAttention && isWorking ? " is-working" : ""}${isPinned ? " is-pinned" : ""}${v.overallTier >= 5 ? " is-tier5" : ""}${isHovered ? " is-hovered" : ""}${isFilteredOut ? " is-filtered-out" : ""}${isSelectedMatch ? " is-selected-match" : ""}`}
+                className={`the-world-minimap-village${hasPendingApproval ? " is-approval" : ""}${isError ? " is-error" : ""}${isAttention ? " is-attention" : ""}${!hasPendingApproval && !isError && !isAttention && isWorking ? " is-working" : ""}${isPinned ? " is-pinned" : ""}${v.overallTier >= 5 ? " is-tier5" : ""}${isSelected ? " is-selected" : ""}${isFaceActive ? " is-face-active" : ""}${isHovered ? " is-hovered" : ""}${isFilteredOut ? " is-filtered-out" : ""}${isSelectedMatch ? " is-selected-match" : ""}`}
                 data-tone={v.tone}
                 data-tier={v.overallTier}
                 data-village-id={v.id}
@@ -1257,7 +1335,9 @@ export const WorldMinimap = memo(
                 <circle
                   r={
                     expanded
-                      ? (villages.length > 22 ? Math.max(10.5, dotR + 4.5) : Math.max(13, dotR + 6))
+                      ? isFaceActive
+                        ? Math.max(16, dotR + 6)
+                        : (villages.length > 22 ? Math.max(10.5, dotR + 4.5) : Math.max(13, dotR + 6))
                       : (villages.length > 22 ? Math.max(5.8, dotR + 2.0) : Math.max(7.2, dotR + 2.8))
                   }
                   className="the-world-minimap-hit"
@@ -1272,7 +1352,7 @@ export const WorldMinimap = memo(
                   <circle r={dotR + (expanded ? 3.5 : 2.2)} className="the-world-minimap-pin-ring" />
                 ) : null}
                 <circle r={dotR} className="the-world-minimap-village-dot" />
-                {expanded && hasPendingApproval ? (
+                {expanded && hasPendingApproval && !isFaceActive ? (
                   <g
                     className="the-world-minimap-approval-badge"
                     data-approval-count={pendingApprovalCount}
@@ -1283,7 +1363,7 @@ export const WorldMinimap = memo(
                     <text y={2.8} textAnchor="middle" className="the-world-minimap-approval-mark">!</text>
                   </g>
                 ) : null}
-                {expanded && isAttention ? (
+                {expanded && isAttention && !isFaceActive ? (
                   <g
                     className="the-world-minimap-attn-badge"
                     transform={`translate(${(hasPendingApproval ? -dotR - 3.4 : dotR + 3.2).toFixed(1)},${(-dotR - 2.6).toFixed(1)})`}
@@ -1379,24 +1459,26 @@ export const WorldMinimap = memo(
               const pos = expandedLabels.get(v.id);
               if (!pos) return null;
               const isHovered = hoveredVillageId === v.id;
+              const isFaceActive = featuredVillageId === v.id;
               const isFilteredOut = hasActiveFilter && !matchedVillageIds.has(v.id);
               const isSelectedMatch = hasActiveFilter && matchedVillageIds.has(v.id);
               const halfH = pos.height * 0.5;
+              const resolvedPos = isFaceActive ? offsetLabelForFace(pos, mx, my, metrics.svgSize) : pos;
               return (
                 <g key={`lbl-${v.id}`}>
                   {pos.needsLeader && !isFilteredOut ? (
                     <line
                       x1={mx.toFixed(1)}
                       y1={my.toFixed(1)}
-                      x2={pos.lx.toFixed(1)}
-                      y2={pos.ly.toFixed(1)}
+                      x2={resolvedPos.lx.toFixed(1)}
+                      y2={resolvedPos.ly.toFixed(1)}
                       className="the-world-minimap-label-leader"
                     />
                   ) : null}
                   <g
-                    className={`the-world-minimap-node-label${hasPendingApproval ? " is-approval" : ""}${isAttention ? " is-attention" : ""}${isHovered ? " is-hovered" : ""}${isFilteredOut ? " is-filtered-out" : ""}${isSelectedMatch ? " is-selected-match" : ""}`}
+                    className={`the-world-minimap-node-label${hasPendingApproval ? " is-approval" : ""}${isAttention ? " is-attention" : ""}${isFaceActive ? " is-face-active" : ""}${isHovered ? " is-hovered" : ""}${isFilteredOut ? " is-filtered-out" : ""}${isSelectedMatch ? " is-selected-match" : ""}`}
                     data-village-label-id={v.id}
-                    transform={`translate(${pos.lx.toFixed(1)},${pos.ly.toFixed(1)})`}
+                    transform={`translate(${resolvedPos.lx.toFixed(1)},${resolvedPos.ly.toFixed(1)})`}
                   >
                     <rect
                       x={(-pos.width * 0.5).toFixed(1)}
@@ -1696,7 +1778,55 @@ export const WorldMinimap = memo(
           </div>
 
           <div className="the-world-minimap-tactical-canvas">
-            {svgMap}
+            <div className="the-world-minimap-svg-stage">
+              {svgMap}
+              {featuredVillageEntry && featuredActor ? (
+                <div
+                  className={`the-world-minimap-village-face${featuredSource === "hover" ? " is-hovered" : " is-selected"}${featuredVillageEntry.hasPendingApproval ? " is-approval" : ""}${featuredVillageEntry.isAttention ? " is-attention" : ""}${featuredVillageEntry.isError ? " is-error" : ""}`}
+                  data-testid="tactical-village-face"
+                  data-village-id={featuredVillageEntry.village.id}
+                  data-commodore-id={featuredVillageEntry.village.commodoreId}
+                  data-tone={featuredVillageEntry.village.tone}
+                  data-face-source={featuredSource}
+                  style={{
+                    left: `${((featuredVillageEntry.mx / metrics.svgSize) * 100).toFixed(3)}%`,
+                    top: `${((featuredVillageEntry.my / metrics.svgSize) * 100).toFixed(3)}%`,
+                  }}
+                  aria-hidden="true"
+                >
+                  <MongleAvatar
+                    base={featuredActor.baseId}
+                    tone={featuredActor.tone}
+                    role={featuredActor.role}
+                    state={featuredActor.state}
+                    activity={featuredActor.activity}
+                    size={26}
+                    label={featuredActor.name}
+                    decorative
+                  />
+                  {featuredVillageEntry.hasPendingApproval ? (
+                    <span
+                      className="the-world-minimap-face-badge is-approval"
+                      data-approval-count={featuredVillageEntry.pendingApprovalCount}
+                      aria-hidden="true"
+                    >
+                      <svg viewBox="-6 -7 12 14.5" width="12" height="13" aria-hidden="true">
+                        <path d={APPROVAL_SHIELD_PATH} className="the-world-minimap-approval-bg" />
+                        <text y={2.8} textAnchor="middle" className="the-world-minimap-approval-mark">!</text>
+                      </svg>
+                    </span>
+                  ) : null}
+                  {featuredVillageEntry.isAttention ? (
+                    <span
+                      className={`the-world-minimap-face-badge is-attention${featuredVillageEntry.hasPendingApproval ? " is-left" : ""}`}
+                      aria-hidden="true"
+                    >
+                      !
+                    </span>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
             <span className="the-world-minimap-north is-expanded" aria-hidden="true">N</span>
             {hoveredPin ? (
               <div className="the-world-minimap-tactical-hover" role="status" aria-live="polite">
