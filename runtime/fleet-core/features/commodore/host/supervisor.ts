@@ -22,7 +22,7 @@ import type { CommodoreStore } from "./store.js";
 import { findCoveredTaskforcePersonImages, isPersonSource } from "./memory-search.js";
 import { createTaskforceRefRegistry, formatTaskforceEntryLine, formatTaskforceHeadLine, TASKFORCE_SHORT_REF, type TaskforceRefCounters, type TaskforceRefRegistry } from "./taskforce-refs.js";
 import { messagePromptText } from "./prompt.js";
-import { undeliveredMessageSeqs, unheardWakes, type CommodoreUnheardWakes } from "@fleet-console/protocol/features/commodore/shared/contracts/delivery";
+import { undeliveredMessageSeqs, type CommodoreUnheardWakes } from "@fleet-console/protocol/features/commodore/shared/contracts/delivery";
 import { COMMODORE_CLI_FAILURE_CODES } from "@fleet-console/protocol/features/commodore/shared/contracts/cli-status";
 import { MAX_COMMODORE_MESSAGE_IMAGE_BYTES, MAX_COMMODORE_TURN_IMAGE_BYTES, MAX_COMMODORE_SESSION_IMAGE_BYTES, MAX_COMMODORE_SESSION_IMAGE_BASE64_BYTES, MAX_COMMODORE_TURN_MESSAGE_CHARS } from "@fleet-console/protocol/features/commodore/shared/contracts/attachment-budget";
 import type { TaskforceAction, TaskforceEvent, TaskforceJudgingStatus, TaskforceLedgerEntry, TaskforceState } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
@@ -1887,20 +1887,9 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
     return messagePromptText({ ...entry, ...(threadObjective ? { threadObjective } : {}) });
   };
 
-  /** 마지막 session 줄과 그 앞 unheard 줄들이 다 들어올 때까지 앞쪽 쪽을 더 읽는다 — 긴 세션 뒤의 비정상 종료도 폴백을 잃지 않는다. */
   const unheardOf = (commodoreId: string): CommodoreUnheardWakes | null => {
-    try {
-      let entries: CommodoreTranscriptEntry[] = [];
-      let before: number | undefined;
-      for (;;) {
-        const page = deps.store.transcriptRead(commodoreId, { limit: MAX_TRANSCRIPT_PAGE, ...(before !== undefined ? { before } : {}) });
-        entries = [...page.entries, ...entries];
-        const last = entries.findLastIndex((entry) => entry.kind === "session");
-        const settled = last >= 0 && entries.slice(0, last).some((entry) => entry.kind !== "unheard");
-        if (settled || !page.hasMore || !page.entries.length) return unheardWakes(entries);
-        before = page.entries[0]!.seq;
-      }
-    } catch { return null; }
+    try { return deps.store.transcriptUnheard(commodoreId); }
+    catch { return null; }
   };
 
   const requeueMail = (runner: Runner) => {
