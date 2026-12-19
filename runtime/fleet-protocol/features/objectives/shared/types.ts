@@ -74,6 +74,16 @@ export const MAX_CRITERION_TEXT = 300;
 export const MAX_EVIDENCE = 300;
 /** 사람이 지휘관에게 덧붙이는 말(구상·개시·스티어링) — 받는 상한과 프롬프트에 인용하는 상한이 같다. */
 export const MAX_CONTEXT = 2000;
+/** 지휘관에게 스티어링으로 덧붙여 전달한 공지 보관 상한(건수·본문 길이). */
+export const MAX_STEER_NOTICES = 20;
+export const MAX_STEER_NOTICE_TEXT = MAX_CONTEXT;
+
+export interface ObjectiveSteerNotice {
+  readonly id: string;
+  readonly at: number;
+  readonly by: ObjectiveActor;
+  readonly text: string;
+}
 /** 임무 기록 한 건의 줄 — 첫 줄이 결론, 나머지는 근거·남은 것. 산문을 한 줄에 몰아넣지 못하게 줄마다 길이를 묶는다. */
 export const MAX_RECORD_LINES = 3;
 export const MAX_RECORD_LINE = 160;
@@ -676,6 +686,8 @@ export interface StoredObjective {
    */
   readonly edited?: ObjectiveEdits;
   readonly actions?: readonly ObjectiveAction[];
+  /** 스티어링으로 지휘관에게 덧붙여 전달한 공지 원문(오래된 것부터 밀려난다). */
+  readonly steerNotices?: readonly ObjectiveSteerNotice[];
   /** 지휘관·구성원 메시지 로그. 본문이 원천이고 세션 관측으로 다시 추정하지 않는다. */
   readonly messages?: readonly ObjectiveMessage[];
   /** 이 세션들에게는 SendMessage가 없어졌다는 안내를 이미 한 번 실었다. */

@@ -32,6 +32,7 @@ import {
   storedExtensionsSchema,
   storedPersonHoldSchema,
   storedRetrospectiveRefs,
+  storedSteerNoticesSchema,
 } from "./schemas/types.js";
 import {
   MAX_CRITERIA,
@@ -108,6 +109,9 @@ import {
   type PersonHoldTarget,
   type StoredPersonHold,
   MAX_CONTEXT,
+  MAX_STEER_NOTICES,
+  MAX_STEER_NOTICE_TEXT,
+  type ObjectiveSteerNotice,
 } from "@fleet-console/protocol/features/objectives/shared/types";
 
 /**
@@ -337,8 +341,10 @@ export interface ObjectiveStore {
    * 그새 같은 대상에 새 넘김이 섰으면 건드리지 않는다. `ended` 대상은 항목이 남아 있어도 이 행위로 사람의 선택이 끝났다(완료 뒤 남은 후속).
    */
   personHoldsAnswered(objectiveId: string, before: readonly ObjectivePersonHold[], by: ObjectiveReviewer, ended?: readonly PersonHoldTarget[]): Objective;
-  /** 새 작업(스티어링)이 생겼다 — 앞선 충족 판단을 모두 거둔다. */
-  clearMet(objectiveId: string, by?: ObjectiveActor): Objective;
+  /** 새 작업(스티어링)이 생겼다 — 앞선 충족 판단을 모두 거두고, 비어 있지 않은 공지는 지휘관 보드 공지로 남긴다. */
+  clearMet(objectiveId: string, by?: ObjectiveActor, steerContext?: string): Objective;
+  /** 해당 목표에 스티어링으로 덧붙여 전달된 지휘관 전용 공지 목록. */
+  steerNotices(objectiveId: string): readonly ObjectiveSteerNotice[];
   criterionAdd(objectiveId: string, text: string, by: ObjectiveActor): Objective;
   criterionPatch(objectiveId: string, criterionId: string, text: string): Objective;
   criterionRemove(objectiveId: string, criterionId: string): Objective;
@@ -554,6 +560,7 @@ function readObjective(dir: string, segment: string, commodoreId: string, suppli
       if (parsed.memberHistory !== undefined && !objectiveMemberHistorySchema.safeParse(parsed.memberHistory).success) throw new ObjectiveStoreError("invalid_stored_member_history");
       if (parsed.actions !== undefined && (!Array.isArray(parsed.actions) || parsed.actions.some((action) => !objectiveActionSchema.safeParse(action).success))) throw new ObjectiveStoreError("invalid_stored_actions");
       if (parsed.actionCounts !== undefined && (!parsed.actionCounts || typeof parsed.actionCounts !== "object" || Object.entries(parsed.actionCounts).some(([kind, count]) => !objectiveActionSchema.shape.kind.safeParse(kind).success || !Number.isSafeInteger(count) || count! < 0))) throw new ObjectiveStoreError("invalid_stored_actions");
+      if (parsed.steerNotices !== undefined && !storedSteerNoticesSchema.safeParse(parsed.steerNotices).success) throw new ObjectiveStoreError("invalid_stored_steer_notices");
       for (const refs of [parsed.retrospectiveRefs, parsed.pendingRetrospectiveRefs]) {
         if (refs !== undefined && !storedRetrospectiveRefs.safeParse(refs).success) throw new ObjectiveStoreError("invalid_stored_retrospective_refs");
       }
@@ -656,6 +663,8 @@ function compact(objective: StoredObjective): StoredObjective {
   if (!objective.merged?.length) delete out.merged;
   if (!objective.actions?.length) delete out.actions;
   else out.actions = objective.actions.slice(-MAX_OBJECTIVE_ACTIONS);
+  if (!objective.steerNotices?.length) delete out.steerNotices;
+  else out.steerNotices = objective.steerNotices.slice(-MAX_STEER_NOTICES);
   if (!objective.messages?.length) delete out.messages;
   else out.messages = objective.messages.slice(-400);
   if (!objective.channelTold?.length) delete out.channelTold;
@@ -1926,7 +1935,22 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
       return next;
     }),
     setCriteriaOpen: (objectiveId, open) => update(objectiveId, (stored) => (!!stored.criteriaOpen === open ? stored : { ...stored, criteriaOpen: open ? true as const : undefined })),
-    clearMet: (objectiveId, by) => update(objectiveId, (stored) => withoutMet(by ? action(stored, by, "steer") : stored)),
+    clearMet: (objectiveId, by, steerContext) => update(objectiveId, (stored) => {
+      const base = by ? action(stored, by, "steer") : stored;
+      const trimmed = steerContext?.trim();
+      if (!by || !trimmed) return withoutMet(base);
+      const clipped = trimmed.length <= MAX_STEER_NOTICE_TEXT ? trimmed : (() => {
+        let end = MAX_STEER_NOTICE_TEXT - 1;
+        if (end > 0 && trimmed.charCodeAt(end - 1) >= 0xd800 && trimmed.charCodeAt(end - 1) <= 0xdbff) end -= 1;
+        return `${trimmed.slice(0, end)}…`;
+      })();
+      const notice: ObjectiveSteerNotice = { id: randomUUID(), at: now(), by, text: clipped };
+      return withoutMet({ ...base, steerNotices: [...(base.steerNotices ?? []), notice].slice(-MAX_STEER_NOTICES) });
+    }),
+    steerNotices: (objectiveId) => {
+      try { return locate(objectiveId).stored.steerNotices ?? []; }
+      catch { return []; }
+    },
 
     setEdited(objectiveId, kinds, by = "human") {
       return update(objectiveId, (stored) => {

@@ -182,7 +182,7 @@ export function createObjectiveMcpTools(ctx: ObjectivesFeatureDeps, store: Objec
   };
   /**
    * 지휘관이 제 목표를 읽었다 — 그 뒤의 계획·충족 판단은 사람의 변경을 다시 막지 않는다.
-   * 지휘관의 첫 조회·변경분에만 `objective.commanderContext` 를 덧붙인다(구성원·빈 값에는 생략).
+   * 지휘관의 첫 조회·변경분에만 `objective.commanderContext` 를 덧붙이고, 스티어링 공지(`notices`)는 지휘관에게만 노출한다(구성원·빈 값에는 생략).
    */
   const readView = (objective: Objective, caller: ConsoleCaller | undefined, sessionLabel?: string) => {
     if (roleIn(objective, caller)?.role !== "commander") return objectiveView(objective);
@@ -190,7 +190,17 @@ export function createObjectiveMcpTools(ctx: ObjectivesFeatureDeps, store: Objec
     renumber(read);
     const view = objectiveView(read);
     const context = store.readCommanderContext(read, sessionLabel);
-    return context ? { ...view, commanderContext: context } : view;
+    const notices = store.steerNotices(read.id).map((notice) => ({
+      id: notice.id,
+      at: new Date(notice.at).toISOString(),
+      by: notice.by,
+      text: notice.text,
+    }));
+    return {
+      ...view,
+      ...(notices.length ? { notices } : {}),
+      ...(context ? { commanderContext: context } : {}),
+    };
   };
 
   /**
@@ -286,7 +296,7 @@ export function createObjectiveMcpTools(ctx: ObjectivesFeatureDeps, store: Objec
       if (!own) return refuse("not_participant");
       return text({ role: "commander", objectiveId: own.id, objective: readView(own, caller, context.sessionLabel) });
     }),
-    tool("read", `The objective as it stands: brief, images, roster, missions, readiness, records, and success criteria — only for the objective this session commands or belongs to. Mission numbers n follow the Commander's latest read; missionIds never change. Extension rounds are marked on the missions and criteria they added. Board-changing tools return only what they created. ${DECISIONS_ON_BOARD}`, z.object({}).strict(), (_args, caller, context) => {
+    tool("read", `The objective as it stands: brief, images, roster, missions, readiness, records, success criteria, and (for the Commander) steer notices — only for the objective this session commands or belongs to. Mission numbers n follow the Commander's latest read; missionIds never change. Extension rounds are marked on the missions and criteria they added. Board-changing tools return only what they created. ${DECISIONS_ON_BOARD}`, z.object({}).strict(), (_args, caller, context) => {
       const objective = participated(caller);
       if (!objective) return refuse("not_participant");
       return text({ objective: readView(objective, caller, context.sessionLabel) });

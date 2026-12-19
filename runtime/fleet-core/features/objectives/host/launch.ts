@@ -196,7 +196,7 @@ export interface LaunchOptions {
   readonly retroRefs?: Objective["retrospectiveRefs"];
   readonly actor?: ObjectiveActor;
   readonly language?: PromptLanguage;
-  /** 사람이 개시·스티어링에 덧붙인 말 — 그 알림 아래 인용으로 한 번 간다(저장하지 않는다). 구상의 말은 목표의 `planRequest` 에 산다. */
+  /** 사람이 개시·스티어링에 덧붙인 말 — 그 알림 아래 인용으로 가며, 스티어링의 비어 있지 않은 말은 지휘관 보드 공지에도 남긴다. 구상의 말은 목표의 `planRequest` 에 산다. */
   readonly context?: string;
   /** 세션이 아직 없는 목표의 첫 구상·개시에서만 쓴다. 세션이 있으면 적용하지 않는다. */
   readonly commander?: { readonly model?: string; readonly effort?: string };
@@ -2187,7 +2187,7 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
       if ((delivered?.edited?.at ?? null) === reportedEditAt) store.setEdited(objectiveId, null);
       if (delivered && !delivered.done && !delivered.criteriaOpen) store.setCriteriaOpen(objectiveId, true);
       // 지휘관이 다시 일하므로 앞선 충족 판단(곧 검토 대기)도 거둔다. 멈춘 뒤라면 보고 기대도 되살아난다.
-      return store.clearMet(objectiveId, options?.actor ?? "human");
+      return store.clearMet(objectiveId, options?.actor ?? "human", options?.context);
     },
 
     message: (objectiveId, memberId, text, options, attachmentIds) => orderedObjectiveRequest(objectiveId, async () => {
