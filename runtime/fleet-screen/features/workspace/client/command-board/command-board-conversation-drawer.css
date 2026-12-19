@@ -85,11 +85,14 @@
 }
 .command-board-chat-people,
 .command-board-chat-meta,
-.command-board-chat time,
-.command-board-chat-summary,
-.command-board-chat-date {
+.command-board-chat-summary {
   font-size: var(--t-xs);
-  color: var(--text-tertiary);
+  color: var(--text-secondary);
+}
+.command-board-chat time,
+.command-board-chat-date {
+  font-size: var(--t-sm);
+  color: var(--text-secondary);
 }
 .command-board-chat-toggle:not([hidden]),
 .command-board-chat-filter,

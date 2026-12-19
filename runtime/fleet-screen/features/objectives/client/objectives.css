@@ -24,7 +24,7 @@
 /* 한 열에서 추가한 뒤 — 상세를 덮어 열지 않고 「추가됨 · 열기」가 입력줄에 선다. */
 
  .objectives-launch-view svg { width: 12px; height: 12px; flex: none; }
-.objectives-launch-view { display: inline-flex; align-items: center; gap: 4px; color: var(--text-tertiary); white-space: nowrap; }
+.objectives-launch-view { display: inline-flex; align-items: center; gap: 4px; color: var(--text-secondary); white-space: nowrap; }
 .objectives-launch-separator { height: 11px; width: 1px; background: var(--hairline-strong); margin: 0 2px; }
 
 /* ── 버튼 ── */
@@ -132,7 +132,7 @@ button.objectives-row.objectives-acc-hd { color: var(--text-secondary); }
 .objectives-records.is-open .objectives-records-inner { animation: objectives-records-in 220ms var(--ease-spring); }
 @keyframes objectives-records-in { from { opacity: 0; transform: translateY(-3px); } to { opacity: 1; transform: none; } }
 .objectives-record { font-size: var(--t-sm); line-height: 1.5; overflow-wrap: anywhere; }
-.objectives-record-meta { display: flex; gap: 6px; font-family: var(--font-ui); font-size: var(--t-2xs); letter-spacing: 0.03em; color: var(--text-tertiary); }
+.objectives-record-meta { display: flex; gap: 6px; font-family: var(--font-ui); font-size: var(--t-xs); letter-spacing: 0.03em; color: var(--text-secondary); }
 .objectives-record-meta .is-redone { color: var(--aurora); }
 .objectives-record-meta .is-new { color: var(--brass-ink); }
 .objectives-record-head { color: var(--text-primary); font-weight: var(--weight-medium); }
@@ -168,7 +168,7 @@ span.objectives-row-main { cursor: default; }
 .objective-launch-provider-glyph.objectives-launch-provider { border: 0; background: none; }
 .objectives-launch-provider svg { width: 14px; height: 14px; }
 .objectives-launch-model { color: var(--text-primary); }
-.objectives-launch-dot { color: var(--text-tertiary); }
+.objectives-launch-dot { color: var(--text-secondary); }
 .objectives-launch-effort { color: var(--brass-ink); text-transform: uppercase; }
 .objectives-menu {
   position: fixed;
@@ -202,7 +202,7 @@ span.objectives-row-main { cursor: default; }
 
 /* 지휘관 바로 아래의 구성원 명단 — 역할·설명, 오른쪽 선택 방식과 Objective 상태. */
 .objectives-members { padding: 5px 0 8px; border-top: 1px solid var(--surface-rim); }
-.objectives-members-empty { margin: 0; padding: 5px 20px 9px 62px; color: var(--text-tertiary); font-size: var(--t-sm); line-height: 1.5; }
+.objectives-members-empty { margin: 0; padding: 5px 20px 9px 62px; color: color-mix(in oklch, var(--text-secondary) 55%, var(--text-tertiary)); font-size: var(--t-sm); line-height: 1.5; }
 @keyframes objectives-balloon-in { from { opacity: 0; transform: translateY(-3px) scale(0.96); } to { opacity: 1; transform: translateY(0) scale(1); } }
 /* 윗줄은 역할 · 모델·상태 · 삭제, 설명은 아랫줄에서 역할 칸부터 오른쪽 끝까지 — 모델명 길이가 설명 폭을 깎지 않는다. */
 .objectives-member { display: grid; grid-template-columns: 28px minmax(0, 1fr) fit-content(55%); grid-template-areas: "mark name meta" "mark brief brief"; align-items: center; gap: 2px 12px; min-height: 50px; padding: 6px 14px 6px 22px; border-radius: var(--radius-xs); transition: background var(--duration-fast); }
@@ -228,11 +228,11 @@ span.objectives-row-main { cursor: default; }
 .objectives-member-role-fit::after { content: attr(data-value) " "; grid-area: 1 / 1; visibility: hidden; white-space: pre; overflow: hidden; font: inherit; }
 .objectives-member-role { grid-area: 1 / 1; width: 100%; color: var(--text-primary); font-size: inherit; font-weight: inherit; }
 .objectives-member-role:focus, .objectives-member-brief:focus { outline: none; text-decoration: underline; text-decoration-color: var(--brass); text-underline-offset: 3px; }
-.objectives-member-brief { grid-area: brief; align-self: start; display: block; width: 100%; resize: none; overflow: hidden; field-sizing: content; overflow-wrap: anywhere; color: var(--text-tertiary); font-size: var(--t-xs); line-height: 1.45; }
-.objectives-member-brief::placeholder { color: var(--text-tertiary); opacity: 0.7; }
+.objectives-member-brief { grid-area: brief; align-self: start; display: block; width: 100%; resize: none; overflow: hidden; field-sizing: content; overflow-wrap: anywhere; color: var(--text-secondary); font-size: var(--t-xs); line-height: 1.45; }
+.objectives-member-brief::placeholder { color: color-mix(in oklch, var(--text-secondary) 55%, var(--text-tertiary)); }
 .objectives-member-remove { flex: none; opacity: 0.45; border-color: transparent; transition: opacity var(--motion-tap); }
 .objectives-member:hover .objectives-member-remove, .objectives-member:focus-within .objectives-member-remove { opacity: 1; }
-.objectives-member-by { flex: none; padding: 2px 5px; border-radius: var(--radius-pill); background: color-mix(in oklch, var(--aurora) 12%, transparent); color: var(--aurora); font: var(--weight-bold) var(--t-2xs)/1 var(--font-ui); }
+.objectives-member-by { flex: none; padding: 2px 5px; border-radius: var(--radius-pill); background: color-mix(in oklch, var(--aurora) 12%, transparent); color: var(--aurora); font: var(--weight-bold) var(--t-xs)/1 var(--font-ui); }
 /* 긴 실행 모델명(게이트웨이 모델 등)은 이름만 줄임표로 접는다 — 글리프·강도·상태·삭제 버튼은 자리를 지킨다. 풀네임은 title. */
 .objectives-member-meta { grid-area: meta; display: flex; align-items: center; justify-content: flex-end; gap: 8px; min-width: 0; }
 .objectives-member-meta > * { min-width: 0; max-width: 100%; }
@@ -241,7 +241,7 @@ span.objectives-row-main { cursor: default; }
 .objectives-member-meta .objectives-launch > :is(.objectives-launch-model, .fc-coord-trigger-model) { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* 좁은 구성원 행에서 제거된 공급자는 이름과 표식만 — 모델 이름은 메뉴와 hover 글이 말한다. */
 .objectives-member-meta .objectives-launch > .fc-coord-trigger-model.is-removed { display: none; }
-.objectives-member-status { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--weight-regular) var(--t-2xs)/1.4 var(--font-ui); color: var(--text-tertiary); }
+.objectives-member-status { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--weight-regular) var(--t-xs)/1.4 var(--font-ui); color: var(--text-secondary); }
 .objectives-member-slot { display: contents; }
 /* 컴팩트 명단(우측 사이드바 펼침) — 아바타·역할·모델·상태 한 줄. 설명은 hover 말풍선이 말한다. 가리킨 면은 행에 꼭 맞는다. */
 .objectives-members.is-compact { padding: 2px 0; border-top: 0; }
@@ -265,7 +265,7 @@ span.objectives-row-main { cursor: default; }
 .objectives-assign-new input:focus { outline: none; box-shadow: var(--focus-face); }
 .objectives-assign-create { color: var(--brass-ink); }
 .objectives-assign-new { display: grid; gap: 5px; padding: 5px; }
-.objectives-assign-new span { color: var(--text-tertiary); font: var(--weight-regular) var(--t-2xs)/1.4 var(--font-ui); }
+.objectives-assign-new span { color: var(--text-secondary); font: var(--weight-regular) var(--t-xs)/1.4 var(--font-ui); }
 
 /* 아주 좁은 상세(레일 분할 등 340px 미만) — 곁에 서던 값들을 아랫줄로 내려 글이 읽힐 폭을 남긴다.
    구성원: 역할이 윗줄을 다 쓰고, 설명 아래에 모델·상태 줄(설명과 같은 들여쓰기). 지휘관: 모델·강도가 라벨 아래 줄. */
@@ -310,8 +310,8 @@ span.objectives-row-main { cursor: default; }
 .objectives-detail button.objectives-note.is-read { cursor: text; }
 .objectives-detail .objectives-note.is-read.is-placeholder { color: var(--text-tertiary); }
 .objectives-detail .objectives-note.is-read.is-clamped { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; padding-bottom: 0; margin-bottom: 8px; }
-.objectives-read-placeholder { color: var(--text-tertiary); opacity: 0.7; }
-.objectives-read-edit { margin-left: 8px; padding: 0; border: 0; background: transparent; color: var(--text-tertiary); font: inherit; font-size: var(--t-2xs); line-height: inherit; cursor: pointer; vertical-align: baseline; }
+.objectives-read-placeholder { color: color-mix(in oklch, var(--text-secondary) 55%, var(--text-tertiary)); }
+.objectives-read-edit { margin-left: 8px; padding: 0; border: 0; background: transparent; color: var(--text-secondary); font: inherit; font-size: var(--t-xs); line-height: inherit; cursor: pointer; vertical-align: baseline; }
 .objectives-read-edit:hover, .objectives-read-edit:focus-visible { color: var(--text-primary); outline: none; text-decoration: underline; text-underline-offset: 3px; }
 .objectives-read-edit:focus-visible { color: var(--brass-ink); }
 .objectives-member-brief.is-read, .objectives-criterion-text.is-read { cursor: text; white-space: pre-wrap; }
@@ -484,15 +484,15 @@ button.objectives-followup-meta:focus-visible { border-radius: var(--radius-xs);
 .objectives-followup-item.is-open .objectives-followup-summary { white-space: normal; }
 /* 사용자 영향 — 요약 아래 한 줄. 채택 판단의 핵심이라 본문색으로 두고, 머리말만 흐리게. 펼치면 전부 보인다. */
 .objectives-followup-impact { color: var(--text-primary); font-size: var(--t-xs); line-height: 1.45; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.objectives-followup-impact b, .objectives-origin-impact b { font-weight: var(--weight-medium); color: var(--text-tertiary); }
+.objectives-followup-impact b, .objectives-origin-impact b { font-weight: var(--weight-medium); color: var(--text-secondary); }
 .objectives-followup-item.is-open .objectives-followup-impact { white-space: normal; overflow-wrap: anywhere; }
-.objectives-followup-meta { display: inline-flex; align-items: center; gap: 6px; color: var(--text-tertiary); font-family: var(--font-ui); font-size: var(--t-2xs); padding-top: 3px; white-space: nowrap; }
+.objectives-followup-meta { display: inline-flex; align-items: center; gap: 6px; color: var(--text-secondary); font-family: var(--font-ui); font-size: var(--t-xs); padding-top: 3px; white-space: nowrap; }
 .objectives-followup-meta svg { transition: transform var(--duration-fast); }
 .objectives-followup-item.is-open .objectives-followup-meta svg { transform: rotate(90deg); }
 /* 상세 = 브리핑(4줄 뒤 「더 보기」) → 근거(종류 라벨+안전한 설명). */
 .objectives-followup-detail { padding: 2px 10px 10px 33px; display: flex; flex-direction: column; gap: 9px; }
 .objectives-followup-row.is-readonly + .objectives-followup-detail { padding-left: 10px; }
-.objectives-followup-lab { font-family: var(--font-ui); font-size: var(--t-2xs); letter-spacing: 0.05em; color: var(--text-tertiary); margin-bottom: 3px; }
+.objectives-followup-lab { font-family: var(--font-ui); font-size: var(--t-xs); letter-spacing: 0.05em; color: var(--text-secondary); margin-bottom: 3px; }
 .objectives-followup-brief { margin: 0; color: var(--text-secondary); font-family: var(--font-content); font-size: calc(var(--font-content-size) * 12 / 14); line-height: 1.55; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
 .objectives-followup-brief.is-all { display: block; overflow: visible; }
 .objectives-followup-more { align-self: flex-start; border: 0; background: transparent; color: var(--brass-ink); padding: 0; cursor: pointer; font: inherit; font-size: var(--t-xs); }
@@ -502,23 +502,23 @@ button.objectives-followup-meta:focus-visible { border-radius: var(--radius-xs);
 .objectives-followup-ev li b { flex: none; font-family: var(--font-code); font-size: var(--font-code-size); font-weight: var(--weight-medium); line-height: 1.8; color: var(--brass-ink); }
 .objectives-followup-ev code { font-family: var(--font-code); font-size: var(--font-code-size); }
 .objectives-followup-foot { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.objectives-followup-hint { font-size: var(--t-2xs); color: var(--text-tertiary); flex: 1; min-width: 140px; }
+.objectives-followup-hint { font-size: var(--t-xs); color: var(--text-secondary); flex: 1; min-width: 140px; }
 .objectives-followup-discard.is-armed { border-color: var(--coral); color: var(--coral); background: transparent; }
 /* 폐기 흔적 — 목록 끝의 흐린 한 줄로 접혀 남는다. */
-.objectives-followup-trace { margin: 4px 14px 0; padding-top: 6px; border-top: 1px dashed var(--surface-rim); font-size: var(--t-xs); color: var(--text-tertiary); }
+.objectives-followup-trace { margin: 4px 14px 0; padding-top: 6px; border-top: 1px dashed var(--surface-rim); font-size: var(--t-xs); color: var(--text-secondary); }
 .objectives-followup-trace > button { border: 0; background: transparent; color: inherit; cursor: pointer; padding: 0; display: inline-flex; gap: 6px; align-items: center; font: inherit; }
 .objectives-followup-trace > button:focus-visible { box-shadow: var(--focus-face); }
 .objectives-followup-trace > button svg { transition: transform var(--duration-fast); }
 .objectives-followup-trace > button[aria-expanded="true"] svg { transform: rotate(90deg); }
 .objectives-followup-trace ul { margin: 4px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 2px; }
-.objectives-followup-trace li s { color: var(--text-tertiary); }
-.objectives-followup-trace li span { font-size: var(--t-2xs); }
+.objectives-followup-trace li s { color: var(--text-secondary); }
+.objectives-followup-trace li span { font-size: var(--t-xs); }
 /* 완료 뒤 결과 — 머리 아래에 영속한다. */
 .objectives-followup-results { display: flex; flex-direction: column; gap: 6px; padding: 2px 0 6px; }
 .objectives-followup-collected { display: flex; flex-direction: column; gap: 2px; padding: 2px 0 6px; }
-.objectives-followup-caption { margin: 0 14px 2px; font-size: var(--t-2xs); color: var(--text-tertiary); }
+.objectives-followup-caption { margin: 0 14px 2px; font-size: var(--t-xs); color: var(--text-secondary); }
 .objectives-followup-batch + .objectives-followup-batch { margin-top: 8px; }
-.objectives-followup-batchat { margin: 0 14px 2px; font-family: var(--font-ui); font-size: var(--t-2xs); color: var(--text-tertiary); }
+.objectives-followup-batchat { margin: 0 14px 2px; font-family: var(--font-ui); font-size: var(--t-xs); color: var(--text-secondary); }
 .objectives-followup-sum { margin: 0 14px 2px; font-size: var(--t-xs); color: var(--text-secondary); font-variant-numeric: tabular-nums; }
 .objectives-followup-res { display: flex; flex-direction: column; gap: 2px; padding: 0 8px; }
 .objectives-followup-rrow { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 6px 8px; border-radius: var(--radius-xs); }
@@ -527,11 +527,11 @@ button.objectives-followup-meta:focus-visible { border-radius: var(--radius-xs);
 .objectives-followup-rstat { display: inline-flex; align-items: center; gap: 5px; font-size: var(--t-xs); white-space: nowrap; }
 .objectives-followup-rstat.is-ok { color: var(--positive); }
 .objectives-followup-rstat.is-fail { color: var(--coral); }
-.objectives-followup-rstat.is-wait, .objectives-followup-rstat.is-gone { color: var(--text-tertiary); }
+.objectives-followup-rstat.is-wait, .objectives-followup-rstat.is-gone { color: var(--text-secondary); }
 .objectives-followup-rstat button { border: 0; background: transparent; color: inherit; cursor: pointer; padding: 0; font: inherit; text-decoration: underline; text-underline-offset: 2px; }
 .objectives-followup-rstat button:focus-visible { box-shadow: var(--focus-face); }
 .objectives-followup-spin { width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid currentColor; border-right-color: transparent; animation: objectives-spin 0.9s linear infinite; animation-name: var(--state-motion, objectives-spin); }
-.objectives-followup-history { margin: 0 14px; font-size: var(--t-2xs); color: var(--text-tertiary); }
+.objectives-followup-history { margin: 0 14px; font-size: var(--t-xs); color: var(--text-secondary); }
 /* 출처 — 후속으로 태어난 목표의 원본 한 줄. 제목은 말줄임, 이동 글리프는 12px. */
 .objectives-origin-lab { font-size: var(--t-xs); color: var(--text-secondary); }
 .objectives-origin-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -543,12 +543,12 @@ button.objectives-row-main:hover .objectives-origin-goto { color: var(--brass-in
 /* 회고 — 두 표, 읽기 전용. 줄 사이 가는 선만 두고 칸은 반씩 나눈다. */
 .objectives-retro { display: flex; flex-direction: column; gap: 10px; padding: 2px 14px 8px; }
 .objectives-retro-table { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: var(--t-sm); }
-.objectives-retro-table th { padding: 4px 8px 4px 0; text-align: left; font-size: var(--t-2xs); font-weight: var(--weight-medium); letter-spacing: 0.03em; color: var(--text-tertiary); border-bottom: 1px solid var(--hairline); }
+.objectives-retro-table th { padding: 4px 8px 4px 0; text-align: left; font-size: var(--t-xs); font-weight: var(--weight-medium); letter-spacing: 0.03em; color: var(--text-secondary); border-bottom: 1px solid var(--hairline); }
 .objectives-retro-table td { padding: 6px 8px 6px 0; vertical-align: top; line-height: 1.5; color: var(--text-primary); overflow-wrap: anywhere; }
 .objectives-retro-table td + td, .objectives-retro-table th + th { padding-left: 8px; padding-right: 0; }
 .objectives-retro-table td + td { color: var(--text-secondary); }
 .objectives-retro-table tbody tr + tr td { border-top: 1px solid color-mix(in oklch, var(--hairline) 70%, transparent); }
-.objectives-retro-none { margin: 2px 14px 8px; font-size: var(--t-xs); color: var(--text-tertiary); }
+.objectives-retro-none { margin: 2px 14px 8px; font-size: var(--t-xs); color: color-mix(in oklch, var(--text-secondary) 55%, var(--text-tertiary)); }
 .objectives-result-row { display: flex; gap: 14px; align-items: flex-start; width: 100%; padding: 7px 20px 7px 22px; border: 0; background: transparent; color: var(--text-secondary); font: inherit; font-size: var(--t-sm); text-align: left; }
 .objectives-result-row:hover { background: var(--control-rest); }
 .objectives-result-row.is-button { cursor: pointer; }
@@ -559,14 +559,14 @@ button.objectives-row-main:hover .objectives-origin-goto { color: var(--brass-in
 a.objectives-result-title:hover, a.objectives-result-title:focus-visible { outline: none; text-decoration: underline; text-decoration-color: currentColor; text-underline-offset: 3px; }
 a.objectives-result-title:focus-visible { text-decoration-color: var(--brass); }
 .objectives-result-num { margin-right: 6px; font-family: var(--font-ui); font-size: var(--t-xs); color: var(--text-secondary); }
-.objectives-result-sub { font-size: var(--t-2xs); line-height: 1.5; color: var(--text-tertiary); word-break: keep-all; overflow-wrap: anywhere; }
+.objectives-result-sub { font-size: var(--t-xs); line-height: 1.5; color: var(--text-secondary); word-break: keep-all; overflow-wrap: anywhere; }
 .objectives-result-sub .is-mono { font-family: var(--font-ui); }
 .objectives-result-sub.is-error { color: var(--coral); }
-.objectives-result-open { flex: none; margin-top: 2px; padding: 0; border: 0; background: none; font: inherit; font-family: var(--font-ui); font-size: var(--t-2xs); color: var(--text-tertiary); cursor: pointer; }
+.objectives-result-open { flex: none; margin-top: 2px; padding: 0; border: 0; background: none; font: inherit; font-family: var(--font-ui); font-size: var(--t-xs); color: var(--text-secondary); cursor: pointer; }
 .objectives-result-row.is-artifact .objectives-result-open { display: inline-flex; align-items: center; gap: 3px; }
 button.objectives-result-open:focus-visible { color: var(--brass-ink); box-shadow: var(--focus-face); }
 .objectives-result-row.is-button:hover .objectives-result-open { color: var(--brass-ink); }
-.objectives-result-state { flex: none; display: inline-flex; align-items: center; gap: 6px; margin-top: 2px; font-family: var(--font-ui); font-size: var(--t-2xs); letter-spacing: 0.03em; white-space: nowrap; color: var(--text-tertiary); }
+.objectives-result-state { flex: none; display: inline-flex; align-items: center; gap: 6px; margin-top: 2px; font-family: var(--font-ui); font-size: var(--t-xs); letter-spacing: 0.03em; white-space: nowrap; color: var(--text-secondary); }
 .objectives-result-state i { flex: none; width: 8px; height: 8px; border-radius: 50%; box-sizing: border-box; }
 .objectives-result-state.is-merged { color: var(--positive); }
 .objectives-result-state.is-merged i { background: var(--positive); }
@@ -582,7 +582,7 @@ button.objectives-result-open:focus-visible { color: var(--brass-ink); box-shado
 .objectives-result-state.is-stale { animation: objectives-result-dim 0s linear 1.5s both; }
 .objectives-result-state.is-stale i { animation: objectives-result-dim-dot 0s linear 1.5s both; }
 @keyframes objectives-result-late { from { visibility: hidden; } to { visibility: visible; } }
-@keyframes objectives-result-dim { to { color: var(--text-tertiary); } }
+@keyframes objectives-result-dim { to { color: var(--text-secondary); } }
 @keyframes objectives-result-dim-dot { to { background: transparent; border: 1.5px dashed var(--warn); } }
 /* 결과물 창의 8방향 손잡이 — 보이지 않는 가장자리 띠, 커서만 바뀐다. */
 .objectives-result-resize { position: absolute; z-index: 1; touch-action: none; --objectives-resize-hit: 10px; }
@@ -618,7 +618,7 @@ button.objectives-result-open:focus-visible { color: var(--brass-ink); box-shado
 }
 
 /* 질문 머리말 — 지휘관이 붙인 짧은 이름표. 상태가 아니라 분류라 신호색 없이 옅은 면 위 무채색 잉크. 「결정」 기록 줄에서 질문 앞에 선다. */
-.objectives-decision-header { display: inline-block; align-self: flex-start; max-width: 100%; margin-right: 6px; padding: 0 6px; border-radius: var(--radius-xs); background: var(--control-wash); font-family: var(--font-ui); font-size: var(--t-2xs); font-weight: var(--weight-medium); line-height: 18px; color: var(--text-secondary); overflow-wrap: anywhere; vertical-align: 1px; }
+.objectives-decision-header { display: inline-block; align-self: flex-start; max-width: 100%; margin-right: 6px; padding: 0 6px; border-radius: var(--radius-xs); background: var(--control-wash); font-family: var(--font-ui); font-size: var(--t-xs); font-weight: var(--weight-medium); line-height: 18px; color: var(--text-secondary); overflow-wrap: anywhere; vertical-align: 1px; }
 /* 사령관의 질문 — 호스트 결정 카드를 최신 글 뒤에 쌓는다. 폭·들여쓰기와 스크롤은 대화 본문이 진다. */
 .objectives-asks { flex: none; display: flex; flex-direction: column; gap: var(--space-3); }
 /* 「결정」 — 질문(옅게)·답(원문)·시각과 관련 임무·구성원. 임무 줄의 결정 표식이 가리키면 잠시 비춘다. */
@@ -626,10 +626,10 @@ button.objectives-result-open:focus-visible { color: var(--brass-ink); box-shado
 .objectives-decision { display: flex; flex-direction: column; gap: 2px; padding: 6px 4px; margin-inline: -4px; border-radius: var(--radius-xs); transition: background var(--duration-fast); }
 .objectives-decision + .objectives-decision { border-top: 1px solid var(--surface-rim); }
 .objectives-decision.is-flash { background: color-mix(in oklch, var(--brass) 12%, transparent); }
-.objectives-decision-q-copy { margin: 0; font-size: var(--t-xs); color: var(--text-tertiary); white-space: pre-wrap; overflow-wrap: anywhere; }
-.objectives-decision-chip { display: inline-block; margin-right: 6px; padding: 0 6px; border: 1px solid var(--hairline-strong); border-radius: var(--radius-xs); font-family: var(--font-ui); font-size: var(--t-2xs); line-height: 16px; color: var(--text-secondary); vertical-align: 1px; }
+.objectives-decision-q-copy { margin: 0; font-size: var(--t-xs); color: var(--text-secondary); white-space: pre-wrap; overflow-wrap: anywhere; }
+.objectives-decision-chip { display: inline-block; margin-right: 6px; padding: 0 6px; border: 1px solid var(--hairline-strong); border-radius: var(--radius-xs); font-family: var(--font-ui); font-size: var(--t-xs); line-height: 16px; color: var(--text-secondary); vertical-align: 1px; }
 .objectives-decision-a { margin: 0; font-size: var(--t-sm); color: var(--text-primary); white-space: pre-wrap; overflow-wrap: anywhere; }
-.objectives-decision-meta { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-family: var(--font-ui); font-size: var(--t-2xs); color: var(--text-tertiary); }
+.objectives-decision-meta { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-family: var(--font-ui); font-size: var(--t-xs); color: var(--text-secondary); }
 .objectives-decision-meta span { display: inline-flex; align-items: center; gap: 4px; }
 .objectives-decision-meta .objectives-avatar { width: 14px; height: 14px; }
 
@@ -644,12 +644,12 @@ button.objectives-result-open:focus-visible { color: var(--brass-ink); box-shado
 .objectives-member:has(> .objectives-member-bubble) { grid-template-areas: "mark name meta" "mark brief bubble"; }
 .objectives-member:has(> .objectives-member-remove):has(> .objectives-member-bubble) { grid-template-areas: "mark name meta remove" "mark brief bubble bubble"; }
 .objectives-member > .objectives-member-bubble { grid-area: bubble; justify-self: end; align-self: start; max-width: 100%; }
-.objectives-member-bubble { position: relative; display: inline-flex; align-items: center; gap: 5px; min-width: 0; height: 16px; padding: 0 1px 0 7px; border: 1px solid color-mix(in oklab, var(--brass) 40%, var(--surface-rim-strong)); border-radius: var(--radius-xs); background: var(--surface-panel-raised); color: var(--text-secondary); font: var(--weight-regular) var(--t-2xs)/1 var(--font-ui); white-space: nowrap; animation: objectives-balloon-in var(--duration-fast) var(--ease-spring); }
+.objectives-member-bubble { position: relative; display: inline-flex; align-items: center; gap: 5px; min-width: 0; height: 16px; padding: 0 1px 0 7px; border: 1px solid color-mix(in oklab, var(--brass) 40%, var(--surface-rim-strong)); border-radius: var(--radius-xs); background: var(--surface-panel-raised); color: var(--text-secondary); font: var(--weight-regular) var(--t-xs)/1 var(--font-ui); white-space: nowrap; animation: objectives-balloon-in var(--duration-fast) var(--ease-spring); }
 /* 꼬리 — 위의 칩을 가리킨다. 바탕이 불투명이라 꼬리가 테두리를 비치지 않는다. */
 .objectives-member-bubble::before { content: ""; position: absolute; top: -4px; right: 18px; width: 6px; height: 6px; background: inherit; border-left: 1px solid; border-top: 1px solid; border-color: inherit; transform: rotate(45deg); }
 /* 좁으면 머리말도 말줄임으로 물러난다 — 닫기(✕)는 언제나 보여야 한다. */
 .objectives-member-bubble-when { flex: 0 1 auto; min-width: 2em; overflow: hidden; text-overflow: ellipsis; color: var(--brass-ink); font-weight: var(--weight-medium); }
-.objectives-member-bubble-arrow { flex: none; color: var(--text-tertiary); }
+.objectives-member-bubble-arrow { flex: none; color: var(--text-secondary); }
 .objectives-member-bubble-to { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--text-primary); }
 .objectives-member-bubble-x { flex: none; width: 14px; height: 14px; }
 .objectives-member-bubble.is-applied { padding-right: 7px; border-color: light-dark(color-mix(in oklch, var(--positive) 50%, var(--surface-rim-strong)), color-mix(in oklab, var(--positive) 50%, var(--surface-rim-strong))); background: color-mix(in oklch, var(--positive) 10%, var(--surface-panel-raised)); }
@@ -887,7 +887,7 @@ a.objectives-result-open:focus-visible { color: var(--brass-ink); box-shadow: va
 
 .objectives-packet-queue-meta {
   font-size: var(--t-xs);
-  color: var(--text-tertiary);
+  color: var(--text-secondary);
   font-variant-numeric: tabular-nums;
 }
 
@@ -950,7 +950,7 @@ a.objectives-result-open:focus-visible { color: var(--brass-ink); box-shadow: va
 
 .objectives-packet-age {
   font-size: var(--t-xs);
-  color: var(--text-tertiary);
+  color: var(--text-secondary);
   font-variant-numeric: tabular-nums;
 }
 
@@ -1029,7 +1029,7 @@ a.objectives-result-open:focus-visible { color: var(--brass-ink); box-shadow: va
 
 .objectives-packet-sec-meta {
   font-size: var(--t-xs);
-  color: var(--text-tertiary);
+  color: var(--text-secondary);
   font-variant-numeric: tabular-nums;
 }
 
@@ -1041,7 +1041,7 @@ a.objectives-result-open:focus-visible { color: var(--brass-ink); box-shadow: va
   border-radius: var(--radius-pill);
   background: var(--control-rest);
   color: var(--text-secondary);
-  font-size: var(--t-2xs);
+  font-size: var(--t-xs);
   font-weight: var(--weight-medium);
   white-space: nowrap;
   flex: none;
@@ -1171,13 +1171,13 @@ a.objectives-result-open:focus-visible { color: var(--brass-ink); box-shadow: va
   gap: var(--space-2);
   font-size: var(--t-xs);
   font-weight: var(--weight-medium);
-  color: var(--text-tertiary);
+  color: var(--text-secondary);
 }
 
 .objectives-packet-empty {
   margin: 0;
   font-size: var(--t-xs);
-  color: var(--text-tertiary);
+  color: color-mix(in oklch, var(--text-secondary) 55%, var(--text-tertiary));
   line-height: 1.45;
 }
 
@@ -1215,8 +1215,8 @@ a.objectives-result-open:focus-visible { color: var(--brass-ink); box-shadow: va
   height: 18px;
   border-radius: var(--radius-pill);
   background: var(--control-rest);
-  color: var(--text-tertiary);
-  font-size: var(--t-2xs);
+  color: var(--text-secondary);
+  font-size: var(--t-xs);
   font-weight: var(--weight-bold);
   font-variant-numeric: tabular-nums;
   flex: none;
@@ -1266,7 +1266,7 @@ a.objectives-result-open:focus-visible { color: var(--brass-ink); box-shadow: va
 .objectives-packet-mission-rec {
   margin: 0;
   font-size: var(--t-xs);
-  color: var(--text-tertiary);
+  color: var(--text-secondary);
   line-height: 1.4;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1344,8 +1344,8 @@ a.objectives-result-open:focus-visible { color: var(--brass-ink); box-shadow: va
 }
 
 .objectives-packet-evidence-sub {
-  font-size: var(--t-2xs);
-  color: var(--text-tertiary);
+  font-size: var(--t-xs);
+  color: var(--text-secondary);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1634,7 +1634,7 @@ a.objectives-result-open:focus-visible { color: var(--brass-ink); box-shadow: va
 
 .objectives-packet .commodore-person-inbox-proposal del {
   font-size: var(--t-xs);
-  color: var(--text-tertiary);
+  color: var(--text-secondary);
   overflow-wrap: anywhere;
 }
 
@@ -1682,7 +1682,7 @@ a.objectives-result-open:focus-visible { color: var(--brass-ink); box-shadow: va
 
 .objectives-packet .group-card-route {
   font-size: var(--t-xs);
-  color: var(--text-tertiary);
+  color: var(--text-secondary);
 }
 
 .objectives-packet .group-card-error {

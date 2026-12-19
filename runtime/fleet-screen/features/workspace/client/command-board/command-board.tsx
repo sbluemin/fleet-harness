@@ -589,6 +589,65 @@ const BOARD_DETAIL_WIDTH = {
   chromeWidthPx: 28,
 };
 
+function useBoardDetailWidth(splitRef: RefObject<HTMLDivElement | null>, active: boolean): ReturnType<typeof useColumnSplitWidth> {
+  const [width, setWidth] = useState(0);
+  // CSS의 board-workspace 컨테이너와 같은 폭을 규격 선택과 실제 드래그 한계에 쓴다.
+  useLayoutEffect(() => {
+    const workspace = splitRef.current?.parentElement;
+    if (!active || !workspace) return;
+    const measure = () => setWidth(workspace.clientWidth);
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(workspace);
+    return () => observer.disconnect();
+  }, [active, splitRef]);
+
+  const spec = useMemo(() => {
+    if (width <= 0 || width >= 1000) return BOARD_DETAIL_WIDTH;
+    const { minWidthPx, chromeWidthPx, leadingMinWidthPx, defaultWidthPx } = BOARD_DETAIL_WIDTH;
+    if (width <= 767) {
+      // 겹침 모드에서는 보드를 120px 남기되, 그조차 어려우면 상세 최소 폭을 먼저 확보한다.
+      return {
+        ...BOARD_DETAIL_WIDTH,
+        storageKey: "fleet-console.commandBoard.overlayWidth",
+        leadingMinWidthPx: Math.min(120, Math.max(0, width - chromeWidthPx - minWidthPx)),
+        defaultWidthPx: 390,
+      };
+    }
+    // 좁은 도킹도 처음에는 보드를 420px 남긴다. 직접 넓힐 때만 한 열까지 양보한다.
+    return {
+      ...BOARD_DETAIL_WIDTH,
+      leadingMinWidthPx: 300,
+      defaultWidthPx: Math.min(defaultWidthPx, Math.max(minWidthPx, width - leadingMinWidthPx - chromeWidthPx)),
+    };
+  }, [width]);
+
+  const split = useColumnSplitWidth({
+    spec,
+    widthStorage: useOptionalScreenStorage()?.device,
+    containerWidth: width,
+    active,
+    splitRef,
+  });
+
+  // 공용 훅은 0 이하의 폭을 기본값으로 복구한다. 창 끝까지 끌어도 최소 폭에서 멈추도록 한다.
+  const dragMaxX = useRef(0);
+  return {
+    ...split,
+    handlers: {
+      ...split.handlers,
+      onPointerDown(event) {
+        if (event.button === 0) dragMaxX.current = event.clientX + split.effectiveWidth - split.minWidth;
+        split.handlers.onPointerDown(event);
+      },
+      onPointerMove(event) {
+        split.handlers.onPointerMove(event.clientX > dragMaxX.current ? { ...event, clientX: dragMaxX.current } : event);
+      },
+    },
+  };
+}
+
 /**
  * 데스크톱 목표 보드(Command Board) — 단일 52px 헤더 + 통합 필터 팝오버 + 제목 우선 콤팩트 카드
  * + 열별 독립 스크롤 & 인라인 추가 + 하단 플로팅 보기 독 + 우측 도킹 상세 + 가드레일 드래그 지시.
@@ -707,12 +766,7 @@ export function CommandBoardStage() {
   const desktopSheet = useCardSheetPresentation(selectedCard, selectedCommodore, {
     onExited: restoreCardTriggerFocus,
   });
-  const detailWidth = useColumnSplitWidth({
-    spec: BOARD_DETAIL_WIDTH,
-    widthStorage: useOptionalScreenStorage()?.device,
-    active: !!desktopSheet.presented,
-    splitRef: detailDockRef,
-  });
+  const detailWidth = useBoardDetailWidth(detailDockRef, !!desktopSheet.presented);
 
   // 도크가 열리며 열 너비와 스냅 지점이 바뀐다. 분할이 끝난 좌표에서 열 탐색과 같은 동작을 쓴다.
   const detailOpen = !!desktopSheet.presented;

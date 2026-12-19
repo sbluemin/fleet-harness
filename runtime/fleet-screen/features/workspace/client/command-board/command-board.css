@@ -68,10 +68,8 @@
     inset: 0 0 0 auto;
     max-width: 100%;
     z-index: 18;
-    --board-detail-width: min(390px, calc(100cqi - 28px));
+    --board-detail-width: min(var(--board-desired-width, 390px), calc(100cqi - 28px));
   }
-  .command-board-detail-dock .command-board-dock-divider { display: none; }
-  .command-board-dock-track { padding-inline: var(--space-3); }
   .command-board-dock-panel { box-shadow: var(--shadow-soft); }
 }
 
@@ -138,7 +136,7 @@
 .command-board-count {
   font-size: var(--t-sm);
   font-weight: var(--weight-medium);
-  color: var(--text-tertiary);
+  color: var(--text-secondary);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -364,7 +362,7 @@
   padding: 0 2px;
   font-size: var(--t-xs);
   font-weight: var(--weight-medium);
-  color: var(--text-tertiary);
+  color: var(--text-secondary);
 }
 
 .command-board-popover-meta {
@@ -398,7 +396,7 @@
 }
 
 .command-board-popover-input::placeholder {
-  color: var(--text-tertiary);
+  color: var(--text-secondary);
 }
 
 .command-board-popover-list {
@@ -418,9 +416,9 @@
 
 .command-board-popover-sec-title {
   padding: 2px 6px;
-  font-size: var(--t-2xs);
+  font-size: var(--t-xs);
   font-weight: var(--weight-medium);
-  color: var(--text-tertiary);
+  color: var(--text-secondary);
 }
 
 .command-board-popover-item {
@@ -459,7 +457,7 @@
 
 .command-board-popover-item-count {
   font-size: var(--t-xs);
-  color: var(--text-tertiary);
+  color: var(--text-secondary);
   font-variant-numeric: tabular-nums;
 }
 
@@ -467,7 +465,7 @@
   padding: var(--space-3);
   text-align: center;
   font-size: var(--t-xs);
-  color: var(--text-tertiary);
+  color: color-mix(in oklch, var(--text-secondary) 55%, var(--text-tertiary));
 }
 
 .command-board-checkbox {
@@ -663,7 +661,7 @@
 
 .command-board-active-label {
   font-size: var(--t-xs);
-  color: var(--text-tertiary);
+  color: var(--text-secondary);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -795,7 +793,7 @@
 }
 
 .command-board-narrow-col-count {
-  color: var(--text-tertiary);
+  color: var(--text-secondary);
   font-variant-numeric: tabular-nums;
 }
 
@@ -900,7 +898,7 @@
   font-size: var(--t-xs);
   font-weight: var(--weight-regular);
   line-height: 18px;
-  color: var(--text-tertiary);
+  color: var(--text-secondary);
   font-variant-numeric: tabular-nums;
 }
 
@@ -909,8 +907,8 @@
 }
 
 .command-board-col-desc {
-  font-size: var(--t-2xs);
-  color: var(--text-tertiary);
+  font-size: var(--t-xs);
+  color: var(--text-secondary);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1018,7 +1016,7 @@
   background: transparent;
   text-align: left;
   font-size: var(--t-xs);
-  color: var(--text-tertiary);
+  color: color-mix(in oklch, var(--text-secondary) 55%, var(--text-tertiary));
   line-height: 1.5;
 }
 
@@ -1240,10 +1238,6 @@
   z-index: 10;
 }
 
-.command-board-card.is-done:not(.is-selected) {
-  opacity: 0.84;
-}
-
 /* 카드 푸터 우측 인라인 퀵액션 — 호버·키보드 포커스 시에만 드러나며 카드 밖으로 튀어나가지 않는다 */
 .command-board-card-actions {
   position: absolute;
@@ -1332,9 +1326,9 @@
 
 .command-board-move-menu-head {
   padding: 4px var(--popover-row-inline) 2px;
-  font-size: var(--t-2xs);
+  font-size: var(--t-xs);
   font-weight: var(--weight-medium);
-  color: var(--text-tertiary);
+  color: var(--text-secondary);
 }
 
 .command-board-move-menu-item {
@@ -1350,7 +1344,7 @@
   margin-left: auto;
   padding-left: var(--space-2);
   font-size: var(--t-xs);
-  color: var(--text-tertiary);
+  color: var(--text-secondary);
 }
 
 @media (hover: none) {
@@ -1385,7 +1379,7 @@
   background: transparent;
   color: var(--text-secondary);
   font-family: var(--font-ui);
-  font-size: var(--t-2xs);
+  font-size: var(--t-xs);
   font-weight: var(--weight-medium);
   line-height: 1;
   white-space: nowrap;
@@ -1477,7 +1471,6 @@
   .command-board-card-quick-btn {
     height: 26px;
     padding: 0 10px 0 8px;
-    font-size: var(--t-xs);
   }
 
   .command-board-card-quick-btn::after {
@@ -1489,7 +1482,7 @@
 @container (max-width: 240px) {
   .command-board-card-quick-btn {
     gap: 3px;
-    padding: 0 6px 0 5px;
+    padding: 0 3px;
   }
 }
 
@@ -1569,7 +1562,7 @@
 }
 
 .command-board-card-recent-k {
-  color: var(--text-tertiary);
+  color: var(--text-secondary);
 }
 
 /* Row 3: 칩 배경 없는 글자·도트·여백 인라인 메타 줄 */
@@ -1581,7 +1574,7 @@
   gap: 3px 6px;
   min-width: 0;
   font-size: var(--t-xs);
-  color: var(--text-tertiary);
+  color: var(--text-secondary);
   font-variant-numeric: tabular-nums;
   line-height: 1.4;
 }
@@ -1601,7 +1594,7 @@
   padding: 0;
   border-radius: 0;
   background: transparent;
-  color: var(--text-tertiary);
+  color: var(--text-secondary);
   flex: none;
   font-size: var(--t-xs);
   font-weight: var(--weight-regular);
@@ -1610,7 +1603,7 @@
 }
 
 .command-board-meta-item.is-icon-only {
-  color: var(--text-tertiary);
+  color: var(--text-secondary);
 }
 
 .command-board-meta-item svg {
@@ -1674,7 +1667,7 @@
   gap: 3px;
   padding: 0;
   background: transparent;
-  color: var(--text-tertiary);
+  color: var(--text-secondary);
   font-size: var(--t-xs);
   font-weight: var(--weight-regular);
   font-variant-numeric: tabular-nums;
@@ -1792,8 +1785,8 @@
 }
 
 .command-board-card-updated {
-  font-size: var(--t-2xs);
-  color: var(--text-tertiary);
+  font-size: var(--t-xs);
+  color: var(--text-secondary);
   white-space: nowrap;
 }
 
@@ -1905,15 +1898,13 @@
 .command-board-review-arrow {
   flex: none;
   font-weight: var(--weight-medium);
-  opacity: 0.72;
-  transition: transform var(--duration-fast) ease, opacity var(--duration-fast) ease;
+  transition: transform var(--duration-fast) ease;
 }
 
 .command-board-card-conversation:is(:hover, :focus-visible) .command-board-review-arrow,
 .command-board-card-retro-btn:is(:hover, :focus-visible) .command-board-review-arrow,
 .command-board-review-pill.is-decision:hover .command-board-review-arrow {
   transform: translateX(2px);
-  opacity: 1;
 }
 
 .command-board-review-dot {
@@ -1973,7 +1964,7 @@
   background: transparent;
   color: var(--text-secondary);
   font-family: var(--font-ui);
-  font-size: var(--t-2xs);
+  font-size: var(--t-xs);
   font-weight: var(--weight-medium);
   white-space: nowrap;
   cursor: pointer;
@@ -2117,7 +2108,7 @@
 .command-board-move-bar-desc {
   margin: 0;
   font-size: var(--t-xs);
-  color: var(--text-tertiary);
+  color: var(--text-secondary);
   line-height: 1.4;
 }
 
@@ -2326,7 +2317,7 @@
   border-radius: var(--radius-xs);
   background: var(--control-wash);
   color: var(--cb-tone-ink, var(--text-secondary));
-  font-size: var(--t-2xs);
+  font-size: var(--t-xs);
   font-weight: var(--weight-medium);
   white-space: nowrap;
   overflow: hidden;
@@ -2353,7 +2344,7 @@
 }
 
 .command-board-textarea::placeholder {
-  color: var(--text-tertiary);
+  color: var(--text-secondary);
 }
 
 .command-board-send-btn {
@@ -2685,7 +2676,7 @@
   border-radius: var(--radius-pill);
   background: var(--control-wash);
   color: var(--text-secondary);
-  font-size: var(--t-2xs);
+  font-size: var(--t-xs);
   font-weight: var(--weight-medium);
   white-space: nowrap;
 }
@@ -2734,7 +2725,7 @@
   border: 1px dashed var(--hairline);
   border-radius: var(--radius-md);
   font-size: var(--t-sm);
-  color: var(--text-tertiary);
+  color: color-mix(in oklch, var(--text-secondary) 55%, var(--text-tertiary));
 }
 
 .command-board-empty-strip-list {
@@ -2848,7 +2839,7 @@
 .command-board-triage-desc {
   margin: 3px 0 0;
   font-size: var(--t-sm);
-  color: var(--text-tertiary);
+  color: var(--text-secondary);
 }
 
 .command-board-triage-badge {
@@ -2916,7 +2907,7 @@
   border-radius: var(--radius-xs);
   background: var(--control-rest);
   color: var(--text-secondary);
-  font-size: var(--t-2xs);
+  font-size: var(--t-xs);
   font-weight: var(--weight-medium);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -3040,7 +3031,7 @@
   margin-bottom: 6px;
   padding: 2px 7px;
   border-radius: var(--radius-xs);
-  font-size: var(--t-2xs);
+  font-size: var(--t-xs);
   font-weight: var(--weight-bold);
   line-height: 1.3;
   white-space: nowrap;
@@ -3148,7 +3139,7 @@
 .command-board-modal-eyebrow {
   font-size: var(--t-xs);
   font-weight: var(--weight-medium);
-  color: var(--text-tertiary);
+  color: var(--text-secondary);
 }
 
 .command-board-modal-title {
@@ -3324,7 +3315,7 @@
   place-items: center;
   padding: var(--space-6) var(--space-4) 88px;
   text-align: center;
-  color: var(--text-tertiary);
+  color: color-mix(in oklch, var(--text-secondary) 55%, var(--text-tertiary));
   font-size: var(--t-md);
 }
 
