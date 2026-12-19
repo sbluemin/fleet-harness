@@ -73,6 +73,7 @@ let lastActiveGroupTitle = null;
 
 /** Per-chromeTabId promise tail to serialize concurrent operations on the same tab. */
 const tabQueues = new Map();
+const batches = new Set();
 
 let sessionLoad;
 let listenersInstalled = false;
@@ -562,6 +563,11 @@ async function handleTabsClose(owner, participant, input) {
 
 async function handleRelease(owner, participant) {
   const isFullDisconnect = owner === "*" && participant === "*";
+  for (const batch of batches) {
+    if (isFullDisconnect || (batch.owner === owner && (participant === "*" || batch.participant === participant))) {
+      batch.cancelled = true;
+    }
+  }
   const releasedCount = await releaseParticipantTabControl(owner, participant);
   if (isFullDisconnect) {
     currentTabByParticipant.clear();
@@ -573,7 +579,7 @@ async function handleRelease(owner, participant) {
 }
 
 async function handleCleanup(owner) {
-  await releaseParticipantTabControl(owner, "*");
+  await handleRelease(owner, "*");
 
   const ownedToClose = [];
   const userTabsToUngroup = [];
@@ -714,7 +720,7 @@ async function handlePageAction(owner, participant, action, input) {
   });
 }
 
-async function handleBatch(owner, participant, input) {
+async function handleBatch(owner, participant, input, batch) {
   const actions = Array.isArray(input?.actions) ? input.actions : null;
   if (!actions || actions.length === 0) {
     throw new Error("invalid_batch");
@@ -724,6 +730,7 @@ async function handleBatch(owner, participant, input) {
   }
   const results = [];
   for (let i = 0; i < actions.length; i += 1) {
+    if (batch.cancelled) throw new Error("chrome_control_released");
     const step = actions[i];
     const stepName = typeof step?.name === "string" ? step.name : "";
     if (!stepName || stepName === "browser_batch" || stepName === "cleanup" || stepName === "release") {
@@ -806,8 +813,12 @@ async function dispatchCommand(cmd) {
         return handleTabsCreate(owner, participant, input);
       }
       return handlePageAction(owner, participant, action, input);
-    case "browser_batch":
-      return await handleBatch(owner, participant, input);
+    case "browser_batch": {
+      const batch = { owner, participant, cancelled: false };
+      batches.add(batch);
+      try { return await handleBatch(owner, participant, input, batch); }
+      finally { batches.delete(batch); }
+    }
     default:
       if (TAB_ACTIONS.has(action)) {
         throw new Error("unsupported_tab_action");

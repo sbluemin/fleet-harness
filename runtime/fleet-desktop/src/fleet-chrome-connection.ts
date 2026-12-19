@@ -16,6 +16,8 @@ export function connectFleetChrome(host: FleetChromeHost) {
     while (!lifetime.aborted) {
       const controller = new AbortController();
       const signal = AbortSignal.any([lifetime, controller.signal]);
+      // The extension can outlive a Console restart. Release only this stream's participants.
+      const active = new Map<string, string>();
       let channel: string | undefined;
       let lastStatus = "";
       let reporting = false;
@@ -59,7 +61,13 @@ export function connectFleetChrome(host: FleetChromeHost) {
         if (!channel || event.event !== "request" || !isFleetChromeRequest(event.payload)) return reset();
         const { id, command } = event.payload;
         const scoped = (id: string) => JSON.stringify([connection.key, id]);
-        void host.run({ ...command, owner: scoped(command.owner), participant: scoped(command.participant) })
+        const owner = scoped(command.owner);
+        const participant = scoped(command.participant);
+        if (command.action === "cleanup") {
+          for (const [id, current] of active) if (current === owner) active.delete(id);
+        } else if (command.action === "release") active.delete(participant);
+        else if (command.action !== "setup" && command.action !== "copy") active.set(participant, owner);
+        void host.run({ ...command, owner, participant })
           .catch((): FleetChromeResult => ({ error: "chrome_command_failed" }))
           .then(async (result) => { await report(); await post({ id, result }); });
       }
@@ -78,6 +86,9 @@ export function connectFleetChrome(host: FleetChromeHost) {
         reset();
         clearInterval(heartbeat);
         clearTimeout(watchdog);
+        for (const [participant, owner] of active) {
+          void host.run({ action: "release", input: { reason: "manager_disconnected" }, owner, participant }).catch(() => undefined);
+        }
       }
       await delay(retryMs, undefined, { signal: lifetime }).catch(() => undefined);
     }

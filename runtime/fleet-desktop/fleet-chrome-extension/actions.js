@@ -106,7 +106,7 @@ function registerChromeListeners() {
           entry.mimeType = typeof params?.response?.mimeType === "string" ? params.response.mimeType : null;
           entry.type = String(params?.type ?? entry.type);
           entry.responseHeaders = params?.response?.headers && typeof params.response.headers === "object"
-            ? params.response.headers
+            ? Object.fromEntries(Object.entries(params.response.headers).filter(([key]) => !/^(?:set-cookie2?|authorization|proxy-authorization|cookie)$/i.test(key)))
             : null;
         }
       } else if (method === "Network.loadingFinished") {
@@ -905,7 +905,7 @@ async function checkCondition(tabId, condition) {
   if (typeof condition.url_contains === "string" && !url.includes(condition.url_contains)) return { matched: false, reason: "url_contains_mismatch" };
 
   if (typeof condition.network_url_contains === "string") {
-    const state = getTabState(tabId);
+    const state = await ensureDebugger(tabId);
     const min = typeof condition.status_min === "number" ? condition.status_min : 0;
     const max = typeof condition.status_max === "number" ? condition.status_max : 999;
     const found = [...state.networkEntries.values()].some((e) =>
@@ -916,7 +916,7 @@ async function checkCondition(tabId, condition) {
   }
 
   if (typeof condition.network_idle_ms === "number") {
-    const state = getTabState(tabId);
+    const state = await ensureDebugger(tabId);
     if (state.inFlight.size > 0 || (Date.now() - state.lastNetworkActivityAt) < condition.network_idle_ms) {
       return { matched: false, reason: "network_busy" };
     }
@@ -1221,8 +1221,8 @@ async function handleComputer(tabId, input, hooks) {
   throw new Error("chrome_action_invalid");
 }
 
-function handleConsoleMessages(tabId, input) {
-  const state = getTabState(tabId);
+async function handleConsoleMessages(tabId, input) {
+  const state = await ensureDebugger(tabId);
   let entries = state.consoleEntries.slice();
   if (typeof input.pattern === "string" && input.pattern) {
     try {
@@ -1238,7 +1238,7 @@ function handleConsoleMessages(tabId, input) {
 }
 
 async function handleNetworkRequests(tabId, input) {
-  const state = getTabState(tabId);
+  const state = await ensureDebugger(tabId);
   if (typeof input.requestId === "string" && input.requestId) {
     const entry = state.networkEntries.get(input.requestId);
     if (!entry) throw new Error("chrome_target_not_found");
