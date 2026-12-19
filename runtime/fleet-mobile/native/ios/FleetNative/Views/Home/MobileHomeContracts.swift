@@ -36,11 +36,11 @@ enum MobileHomeConnectionStatus: String, Equatable, Sendable {
   var dotColor: Color {
     switch self {
     case .connected:
-      return Color(red: 0.16, green: 0.68, blue: 0.38)
+      return FleetPalette.positive
     case .connecting, .reconnecting:
-      return Color(red: 0.65, green: 0.45, blue: 0.08)
+      return FleetPalette.warn
     case .disconnected, .error:
-      return Color(red: 0.85, green: 0.24, blue: 0.24)
+      return FleetPalette.coral
     }
   }
 }
@@ -73,9 +73,7 @@ struct MobileHomeConsoleInfo: Equatable, Sendable {
   }
 
   var monogram: String {
-    let trimmed = displayLabel
-    guard let first = trimmed.first else { return "F" }
-    return String(first).uppercased()
+    ConsoleMonogram.letters(for: displayLabel)
   }
 }
 
@@ -242,60 +240,15 @@ enum MobileSplitLayout {
 // MARK: - Adaptive Palette & Haptics
 
 enum MobileHomePalette {
-  static let canvas = Color(uiColor: UIColor { traits in
-    traits.userInterfaceStyle == .dark
-      ? UIColor(red: 0.06, green: 0.065, blue: 0.075, alpha: 1)
-      : UIColor.white
-  })
-
-  static let elevatedSurface = Color(uiColor: UIColor { traits in
-    traits.userInterfaceStyle == .dark
-      ? UIColor(red: 0.11, green: 0.115, blue: 0.13, alpha: 1)
-      : UIColor.white
-  })
-
-  static let subtleFill = Color(uiColor: UIColor { traits in
-    traits.userInterfaceStyle == .dark
-      ? UIColor(white: 1.0, alpha: 0.07)
-      : UIColor(white: 0.0, alpha: 0.04)
-  })
-
-  static let selectedRowFill = Color(uiColor: UIColor { traits in
-    traits.userInterfaceStyle == .dark
-      ? UIColor(white: 1.0, alpha: 0.09)
-      : UIColor(red: 0.955, green: 0.958, blue: 0.968, alpha: 1)
-  })
-
-  static let hairline = Color(uiColor: UIColor { traits in
-    traits.userInterfaceStyle == .dark
-      ? UIColor(white: 1.0, alpha: 0.12)
-      : UIColor(white: 0.0, alpha: 0.09)
-  })
-
-  static let strongHairline = Color(uiColor: UIColor { traits in
-    traits.userInterfaceStyle == .dark
-      ? UIColor(white: 1.0, alpha: 0.18)
-      : UIColor(white: 0.0, alpha: 0.14)
-  })
-
-  static let monogramBadge = Color(uiColor: UIColor { traits in
-    traits.userInterfaceStyle == .dark
-      ? UIColor(red: 0.34, green: 0.38, blue: 0.62, alpha: 1)
-      : UIColor(red: 0.28, green: 0.31, blue: 0.50, alpha: 1)
-  })
-
-  static let chatBadgeBackground = Color(uiColor: UIColor { traits in
-    traits.userInterfaceStyle == .dark
-      ? UIColor(red: 0.13, green: 0.28, blue: 0.21, alpha: 1)
-      : UIColor(red: 0.89, green: 0.95, blue: 0.91, alpha: 1)
-  })
-
-  static let chatBadgeForeground = Color(uiColor: UIColor { traits in
-    traits.userInterfaceStyle == .dark
-      ? UIColor(red: 0.55, green: 0.88, blue: 0.68, alpha: 1)
-      : UIColor(red: 0.14, green: 0.44, blue: 0.28, alpha: 1)
-  })
-
+  static let canvas = FleetPalette.canvas
+  static let elevatedSurface = FleetPalette.panel
+  static let subtleFill = FleetPalette.raised
+  static let selectedRowFill = FleetPalette.raised
+  static let hairline = FleetPalette.hairline
+  static let strongHairline = FleetPalette.strongHairline
+  static let monogramBadge = FleetPalette.text
+  static let chatBadgeBackground = FleetPalette.positive.opacity(0.13)
+  static let chatBadgeForeground = FleetPalette.positive
   static let scrim = Color(uiColor: UIColor { traits in
     traits.userInterfaceStyle == .dark
       ? UIColor(white: 0.0, alpha: 0.46)
@@ -379,10 +332,10 @@ enum MobileHomeFormatting {
 
   static func toneColor(_ tone: CommodoreSummary.StatusTone) -> Color {
     switch tone {
-    case .active: return Color(red: 0.16, green: 0.68, blue: 0.38)
-    case .working: return Color(red: 0.15, green: 0.48, blue: 0.92)
-    case .warning: return Color(red: 0.85, green: 0.52, blue: 0.08)
-    case .error: return Color(red: 0.86, green: 0.24, blue: 0.24)
+    case .active: return FleetPalette.positive
+    case .working: return FleetPalette.aurora
+    case .warning: return FleetPalette.warn
+    case .error: return FleetPalette.coral
     case .inactive: return Color.secondary
     }
   }

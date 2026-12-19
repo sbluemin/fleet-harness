@@ -17,7 +17,7 @@ struct TaskForceAvatarStack: View {
           .overlay(
             Image(systemName: "person.2.fill")
               .font(.system(size: max(12, size * 0.38)))
-              .foregroundStyle(.secondary)
+              .foregroundStyle(FleetPalette.secondary)
           )
       } else {
         ForEach(Array(shown.enumerated()), id: \.element) { index, commodoreId in

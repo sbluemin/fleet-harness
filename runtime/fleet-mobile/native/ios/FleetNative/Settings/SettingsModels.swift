@@ -411,7 +411,7 @@ struct SettingsConsoleSummary: Equatable, Sendable {
     self.id = id
     self.name = name
     self.detail = detail
-    self.monogram = monogram ?? String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(1)).uppercased()
+    self.monogram = monogram ?? ConsoleMonogram.letters(for: name)
     self.toneIndex = toneIndex
     self.status = status
     self.accessGrade = accessGrade

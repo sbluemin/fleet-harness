@@ -10,6 +10,7 @@ struct AttentionPorts {
 
 struct AttentionProjection {
   private let items: [AttentionItemState]
+  let owners: [String: CommodoreSummary]
   private let names: [String: String]
   private let boards: [String: MobileHomeActiveObjective]
   private let feed: AttentionFeed
@@ -29,6 +30,7 @@ struct AttentionProjection {
     let owners = Dictionary(grouping: commodores, by: \.commodoreId).compactMapValues { group in
       group.count == 1 ? group.first : nil
     }
+    self.owners = owners
     let labels: [String: String] = owners.compactMapValues { owner in
       let text = owner.displayName.trimmingCharacters(in: .whitespacesAndNewlines)
       return text.isEmpty || text == owner.id || UUID(uuidString: text) != nil ? nil : text
@@ -60,23 +62,37 @@ struct AttentionProjection {
     }
     var entries = objectives.compactMap { board -> AttentionFeedEntry? in
       guard board.needsReview, owners[board.commodoreId] != nil, boardIndex[board.id] != nil else { return nil }
+      let review = board.review ?? ObjectiveReview(kind: .review, reason: nil)
       return AttentionFeedEntry(entryId: "objectives", itemId: board.id, title: board.title,
-        detail: english ? "Review objective" : "목표 정보 확인",
-        destination: .information(ownerId: board.commodoreId, objectiveId: board.id))
+        detail: review.summary(ko: !english),
+        destination: .information(ownerId: board.commodoreId, objectiveId: board.id), kind: review.title(ko: !english))
     }
     entries += asks.map { selection in
       let r = selection.request
+      let summary: String
+      if case let .ask(reason, questions) = r.payload {
+        summary = questions.first?.text ?? reason
+      } else {
+        summary = ""
+      }
       return AttentionFeedEntry(entryId: "commodore", itemId: r.ownerId + ":" + r.id,
         title: labels[r.ownerId] ?? (english ? "Commodore" : "사령관"),
-        detail: english ? "Answer the question" : "질문에 답해 주세요",
-        destination: .question(ownerId: r.ownerId, askId: r.id))
+        detail: summary,
+        destination: .question(ownerId: r.ownerId, askId: r.id), kind: english ? "Answer question" : "질문 답변")
     }
     feed = AttentionFeed(objectives: routes, uses: uses, approvals: pending.map(\.request), entries: entries)
   }
 
   func titleFor(_ request: AttentionRequest) -> String? {
-    guard case let .computer(id, _, _, _) = request.payload,
-          let board = boards[id], board.commodoreId == request.ownerId else { return nil }
+    let id: String
+    switch request.payload {
+    case let .computer(objectiveId, _, _, _): id = objectiveId
+    case .ask:
+      guard let objectiveId = request.questionObjectiveId else { return nil }
+      id = objectiveId
+    case .description: return nil
+    }
+    guard let board = boards[id], board.commodoreId == request.ownerId else { return nil }
     return board.title
   }
 
@@ -92,7 +108,7 @@ struct AttentionProjection {
       result.requesterNames = boards[id]?.memberRoles ?? [:]
       result.requesterNames[id] = english ? "Commander" : "지휘관"
     case let .description(proposer, _, _, _): result.proposerName = names[proposer]
-    case .ask: break
+    case .ask: result.objectiveTitle = titleFor(r)
     }
     return result
   }

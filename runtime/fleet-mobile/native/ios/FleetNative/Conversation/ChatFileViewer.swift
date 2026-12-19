@@ -70,7 +70,7 @@ private struct ChatFileViewer: View {
         HStack(spacing: 12) {
           Text(verbatim: item.file.formattedCoordinate)
             .font(.system(.footnote, design: .monospaced))
-            .foregroundStyle(.secondary)
+            .foregroundStyle(FleetPalette.secondary)
             .lineLimit(3).truncationMode(.middle)
           Spacer(minLength: 0)
           copyButton(item.file.path, label: korean ? "경로 복사" : "Copy path", symbol: "link")
@@ -92,7 +92,7 @@ private struct ChatFileViewer: View {
           case .issue(let issue):
             VStack(spacing: 16) {
               Image(systemName: issue == .outsideTheater || issue == .readOnly ? "lock" : "doc.badge.ellipsis")
-                .font(.largeTitle).foregroundStyle(.secondary)
+                .font(.largeTitle).foregroundStyle(FleetPalette.secondary)
               Text(issue.message(korean: korean)).multilineTextAlignment(.center)
               if issue == .failed {
                 Button(korean ? "다시 시도" : "Retry") { retry += 1 }.buttonStyle(.bordered)

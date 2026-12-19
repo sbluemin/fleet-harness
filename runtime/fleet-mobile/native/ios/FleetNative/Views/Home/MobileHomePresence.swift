@@ -28,9 +28,9 @@ struct MobileHomePresence: View {
           Spacer(minLength: 0)
           Image(systemName: "chevron.right")
             .font(.caption.weight(.semibold))
-            .foregroundStyle(.secondary)
+            .foregroundStyle(FleetPalette.secondary)
         }
-        .foregroundStyle(.primary)
+        .foregroundStyle(FleetPalette.text)
         .padding(.horizontal, 12)
         .frame(minHeight: 44)
         .contentShape(Rectangle())
@@ -69,7 +69,7 @@ private struct PresenceDeviceSheet: View {
                 .fleetFont(.body, weight: .medium)
               HStack(spacing: 6) {
                 Circle()
-                  .fill(online ? Color.green : Color.secondary)
+                  .fill(online ? FleetPalette.positive : Color.secondary)
                   .frame(width: 7, height: 7)
                   .accessibilityHidden(true)
                 Text(online ? (ko ? "접속 중" : "Online") : (ko ? "자리 비움" : "Away"))
@@ -77,7 +77,7 @@ private struct PresenceDeviceSheet: View {
               }
               .animation(motion, value: device.state)
               .fleetFont(.footnote)
-              .foregroundStyle(.secondary)
+              .foregroundStyle(FleetPalette.secondary)
             }
             if device.id == list.selfId {
               Spacer(minLength: 0)
@@ -89,8 +89,13 @@ private struct PresenceDeviceSheet: View {
             }
           }
           .padding(.vertical, 4)
+          .foregroundStyle(FleetPalette.text)
+          .listRowBackground(FleetPalette.panel)
           .accessibilityElement(children: .combine)
         }
+        .scrollContentBackground(.hidden)
+        .background(FleetPalette.canvas)
+        .tint(FleetPalette.text)
         .animation(motion, value: list.devices.map(\.id))
         .navigationTitle(ko ? "접속 기기" : "Connected devices")
         .navigationBarTitleDisplayMode(.inline)

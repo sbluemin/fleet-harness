@@ -840,12 +840,16 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
       if showPhoneAttentionList {
         AttentionFullListView(
           rows: attentionProjection.rows,
+          owners: attentionProjection.owners,
+          avatarBook: avatarBook,
           embedded: false,
           onSelectRow: { row in handleAttentionRow(row) },
           onBack: { dismissAttentionList() }
         )
         .transition(reduceMotion ? .opacity : .move(edge: .trailing))
         .accessibilityAddTraits(.isModal)
+        .allowsHitTesting(!showObjectives)
+        .accessibilityHidden(showObjectives)
         .zIndex(25)
       }
 
@@ -1345,7 +1349,6 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
         onOpenObjectives: { openAllObjectives() },
         onOpenObjective: { item in openObjectiveFromHome(item) },
         attentionRows: attentionStore != nil ? attentionProjection.rows : [],
-        onSelectAttentionRow: { row in handleAttentionRow(row) },
         onOpenAllAttention: { openAttentionListFromHome() },
         taskForces: readyTaskForces,
         taskForceGeneration: taskForce.snapshot.generation,
@@ -1405,20 +1408,34 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
 
   private var moreHeader: some View {
     let isKorean = (morePorts?.display.language ?? MoreStrings.current.language) == .ko
+    let global = moreCoordinator.phoneProjection.canOpenSearch
+    let rosterLabel = isKorean ? "사령관 검색" : "Search Commodores"
     return HStack(spacing: 4) {
       MobileHomeConsolePill(console: console, compact: true, action: { selectFromRail(openConsoleManager) })
-      Button { selectFromRail { openSearchFromTrigger(.moreSearch) } } label: {
+      Button {
+        selectFromRail {
+          if !global || !moreCoordinator.tapPhoneBottomSearch() {
+            openSearchFromTrigger(.moreSearch)
+          }
+        }
+      } label: {
         Image(systemName: "magnifyingglass")
           .font(.system(size: 17, weight: .medium))
-          .foregroundStyle(.primary)
+          .foregroundStyle(FleetPalette.text)
           .frame(width: 44, height: 44)
       }
-      .accessibilityLabel(isKorean ? "사령관 검색" : "Search Commodores")
+      .contextMenu {
+        if global {
+          Button(rosterLabel) { selectFromRail { openSearchFromTrigger(.moreSearch) } }
+        }
+      }
+      .accessibilityLabel(global ? (isKorean ? "전체 검색" : "Global search") : rosterLabel)
+      .accessibilityHint(global ? (isKorean ? "길게 눌러 사령관 검색" : "Hold to search Commodores") : "")
       .accessibilityFocused($accessibilityFocus, equals: .moreSearch)
       Button { Task { await onRefresh() } } label: {
         Image(systemName: "arrow.clockwise")
           .font(.system(size: 17, weight: .medium))
-          .foregroundStyle(.primary)
+          .foregroundStyle(FleetPalette.text)
           .frame(width: 44, height: 44)
       }
       .disabled(isRefreshing)
@@ -1558,6 +1575,8 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
   private func embeddedAttentionListPane(_ attentionProjection: AttentionProjection) -> some View {
     AttentionFullListView(
       rows: attentionProjection.rows,
+      owners: attentionProjection.owners,
+      avatarBook: avatarBook,
       embedded: true,
       onSelectRow: { row in handleAttentionRow(row) },
       onOpenMenu: { openDrawerFromTrigger(.menuButton) }
@@ -1605,7 +1624,6 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
         onOpenObjectives: { openAllObjectives() },
         onOpenObjective: { item in openObjectiveFromHome(item) },
         attentionRows: attentionStore != nil ? attentionProjection.rows : [],
-        onSelectAttentionRow: { row in handleAttentionRow(row) },
         onOpenAllAttention: { openAttentionListFromHome() },
         taskForces: readyTaskForces,
         taskForceGeneration: taskForce.snapshot.generation,
@@ -1649,6 +1667,10 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
         onSelectCommodore: { commodore in
           openCommodoreWithMotion(commodore)
         },
+        onOpenFlow: isRosterVerified && session.isValid && session.accessGrade == .full ? {
+          store.closeDrawer()
+          openAllObjectives()
+        } : nil,
         opensGlobalSearch: moreCoordinator.drawerProjection.canOpenSearch,
         onOpenSearch: {
           focusCoordinator.captureReturnTarget(fallbackReturnTarget, preserveExisting: true)
@@ -2094,7 +2116,7 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
           session.accessGrade == .full,
           commodores.contains(where: { $0.commodoreId == ownerId }) else { return }
     if let visit = activeTaskForceVisit { taskForce.close(visit) }
-    store.clearAttentionReturnOrigin()
+    // Keep the list mounted below the detail overlay to retain its scroll position.
     focusCoordinator.captureReturnTarget(accessibilityFocus ?? fallbackReturnTarget)
     withAnimation(objectivePushAnimation) {
       objectiveRouter.openDirect(

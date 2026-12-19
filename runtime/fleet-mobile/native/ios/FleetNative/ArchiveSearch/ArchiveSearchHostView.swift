@@ -536,7 +536,7 @@ struct ArchiveSearchHostView: View {
           ProgressView().controlSize(.small)
           Text(searchStore.strings.loadingLabel)
             .font(.footnote)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(FleetPalette.secondary)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
@@ -545,7 +545,7 @@ struct ArchiveSearchHostView: View {
         HStack(spacing: 10) {
           Text(message)
             .font(.footnote)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(FleetPalette.secondary)
           Spacer(minLength: 8)
           Button(searchStore.strings.retryLabel) {
             coordinator.loadArchivedFinishedList(for: commodoreId)
@@ -620,7 +620,7 @@ struct ArchiveSearchHostView: View {
         ProgressView()
         Text(objectiveStrings.loadingObjectives)
           .font(.subheadline)
-          .foregroundStyle(.secondary)
+          .foregroundStyle(FleetPalette.secondary)
       }
       .frame(maxWidth: .infinity, maxHeight: .infinity)
       .background(MobileHomePalette.canvas)

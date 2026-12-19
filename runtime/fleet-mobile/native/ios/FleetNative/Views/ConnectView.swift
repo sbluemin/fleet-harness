@@ -4,7 +4,6 @@ struct ConnectView: View {
   @ObservedObject var viewModel: ConsoleSessionViewModel
   var isManagerSheet = false
   @FocusState private var isInputFocused: Bool
-  @Environment(\.colorScheme) private var colorScheme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.locale) private var locale
 
@@ -93,7 +92,7 @@ struct ConnectView: View {
             // Large centered title
             Text(strings.emptyTitle)
               .font(.system(size: 28, weight: .bold))
-              .foregroundStyle(inkColor)
+              .foregroundStyle(FleetPalette.text)
               .multilineTextAlignment(.center)
               .lineSpacing(3)
               .fixedSize(horizontal: false, vertical: true)
@@ -102,7 +101,7 @@ struct ConnectView: View {
             // Centered guidance copy
             Text(strings.emptyBody)
               .font(.system(size: 15))
-              .foregroundStyle(secondaryInkColor)
+              .foregroundStyle(FleetPalette.secondary)
               .multilineTextAlignment(.center)
               .lineSpacing(3)
               .fixedSize(horizontal: false, vertical: true)
@@ -112,7 +111,7 @@ struct ConnectView: View {
             HStack(spacing: 8) {
               SecureField(strings.linkPlaceholder, text: $viewModel.linkInput)
                 .font(.system(size: 15))
-                .foregroundStyle(inkColor)
+                .foregroundStyle(FleetPalette.text)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled(true)
                 .textContentType(.none)
@@ -140,17 +139,17 @@ struct ConnectView: View {
             }
             .padding(.horizontal, 14)
             .frame(minHeight: 46)
-            .background(fieldFill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .background(FleetPalette.capsule, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             .overlay(
               RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .stroke(fieldBorder, lineWidth: 1)
+                .stroke(FleetPalette.strongHairline, lineWidth: 1)
             )
             .padding(.top, 22)
 
             if let error = viewModel.connectError {
               Text(error)
                 .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(dangerColor)
+                .foregroundStyle(FleetPalette.coral)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 10)
@@ -167,15 +166,15 @@ struct ConnectView: View {
                   if viewModel.isConnecting {
                     ProgressView()
                       .controlSize(.small)
-                      .tint(inverseInkColor)
+                      .tint(FleetPalette.inverse)
                   }
                   Text(viewModel.isConnecting ? strings.connecting : strings.addConsole)
                     .font(.system(size: 14, weight: .semibold))
                 }
-                .foregroundStyle(inverseInkColor)
+                .foregroundStyle(FleetPalette.inverse)
                 .padding(.horizontal, 18)
                 .frame(minHeight: 40)
-                .background(inverseFill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .background(FleetPalette.text, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
               }
               .buttonStyle(FleetPressButtonStyle(reduceMotion: reduceMotion))
               .disabled(!viewModel.canSubmitLink)
@@ -189,13 +188,13 @@ struct ConnectView: View {
               } label: {
                 Text(strings.qrShort)
                   .font(.system(size: 14, weight: .medium))
-                  .foregroundStyle(inkColor)
+                  .foregroundStyle(FleetPalette.text)
                   .padding(.horizontal, 16)
                   .frame(minHeight: 40)
-                  .background(cardFill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                  .background(FleetPalette.panel, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                   .overlay(
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
-                      .stroke(fieldBorder, lineWidth: 1)
+                      .stroke(FleetPalette.strongHairline, lineWidth: 1)
                   )
               }
               .buttonStyle(FleetPressButtonStyle(reduceMotion: reduceMotion))
@@ -207,10 +206,10 @@ struct ConnectView: View {
           .padding(.horizontal, 22)
           .padding(.vertical, 28)
           .frame(maxWidth: 420)
-          .background(cardFill, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+          .background(FleetPalette.panel, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
           .overlay(
             RoundedRectangle(cornerRadius: 20, style: .continuous)
-              .stroke(cardBorder, lineWidth: 1)
+              .stroke(FleetPalette.hairline, lineWidth: 1)
           )
           .padding(.horizontal, 18)
           .opacity(reduceMotion || cardAppeared ? 1 : 0)
@@ -222,7 +221,7 @@ struct ConnectView: View {
       }
       .scrollDismissesKeyboard(.interactively)
     }
-    .background(pageBackground.ignoresSafeArea())
+    .background(FleetPalette.canvas.ignoresSafeArea())
     .onAppear {
       if reduceMotion {
         cardAppeared = true
@@ -243,7 +242,7 @@ struct ConnectView: View {
           Section {
             HStack(alignment: .top, spacing: 10) {
               Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundStyle(dangerColor)
+                .foregroundStyle(FleetPalette.coral)
                 .padding(.top, 2)
               Text(error)
                 .font(.subheadline)
@@ -270,6 +269,7 @@ struct ConnectView: View {
               }
             )
           }
+          .listRowBackground(FleetPalette.panel)
         } footer: {
           if !viewModel.isConnected { Text(strings.pasteFooter) }
         }
@@ -296,8 +296,12 @@ struct ConnectView: View {
           .disabled(viewModel.isConnecting)
           .accessibilityIdentifier("scanQRManagerButton")
         }
+        .listRowBackground(FleetPalette.panel)
       }
       .listStyle(.plain)
+      .scrollContentBackground(.hidden)
+      .background(FleetPalette.canvas)
+      .tint(FleetPalette.text)
       .navigationTitle(strings.consolesTitle)
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
@@ -322,58 +326,6 @@ struct ConnectView: View {
       isRepairMode = true
       showAddSheet = true
     }
-  }
-
-  // MARK: - Palette Tokens (Matching 6272638ac shell/palette.ts)
-
-  private var pageBackground: Color {
-    colorScheme == .dark
-      ? Color(red: 5 / 255, green: 5 / 255, blue: 5 / 255)
-      : Color(red: 245 / 255, green: 245 / 255, blue: 245 / 255)
-  }
-
-  private var cardFill: Color {
-    colorScheme == .dark
-      ? Color(red: 24 / 255, green: 24 / 255, blue: 24 / 255)
-      : Color(red: 252 / 255, green: 252 / 255, blue: 252 / 255)
-  }
-
-  private var cardBorder: Color {
-    colorScheme == .dark ? Color.white.opacity(0.12) : Color.black.opacity(0.10)
-  }
-
-  private var fieldFill: Color {
-    colorScheme == .dark ? Color.white.opacity(0.06) : Color.black.opacity(0.03)
-  }
-
-  private var fieldBorder: Color {
-    colorScheme == .dark ? Color.white.opacity(0.16) : Color.black.opacity(0.16)
-  }
-
-  private var inkColor: Color {
-    colorScheme == .dark
-      ? Color(red: 245 / 255, green: 245 / 255, blue: 245 / 255)
-      : Color(red: 28 / 255, green: 28 / 255, blue: 28 / 255)
-  }
-
-  private var secondaryInkColor: Color {
-    colorScheme == .dark ? Color.white.opacity(0.62) : Color.black.opacity(0.68)
-  }
-
-  private var inverseFill: Color {
-    inkColor
-  }
-
-  private var inverseInkColor: Color {
-    colorScheme == .dark
-      ? Color(red: 40 / 255, green: 40 / 255, blue: 40 / 255)
-      : .white
-  }
-
-  private var dangerColor: Color {
-    colorScheme == .dark
-      ? Color(red: 230 / 255, green: 103 / 255, blue: 103 / 255)
-      : Color(red: 184 / 255, green: 53 / 255, blue: 47 / 255)
   }
 }
 

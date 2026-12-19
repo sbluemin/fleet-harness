@@ -135,7 +135,7 @@ struct AttentionRequestBannerView: View {
       VStack(alignment: .leading, spacing: 2) {
         Text(titleText)
           .font(.subheadline.weight(.semibold))
-          .foregroundStyle(.primary)
+          .foregroundStyle(FleetPalette.text)
           .lineLimit(dynamicTypeSize.isAccessibilitySize ? 3 : 1)
 
         Text(subtitleText)
@@ -165,7 +165,7 @@ struct AttentionRequestBannerView: View {
     Button(action: onDismiss) {
       Image(systemName: "xmark")
         .font(.system(size: 12, weight: .bold))
-        .foregroundStyle(.secondary)
+        .foregroundStyle(FleetPalette.secondary)
         .frame(width: 36, height: 36)
         .background(AttentionPalette.subtleFill, in: Circle())
     }

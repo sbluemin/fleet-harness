@@ -20,7 +20,6 @@ struct MobileHomeFeedView<Avatar: View>: View {
   var onOpenObjectives: (() -> Void)? = nil
   var onOpenObjective: ((MobileHomeActiveObjective) -> Void)? = nil
   var attentionRows: [AttentionRow] = []
-  var onSelectAttentionRow: ((AttentionRow) -> Void)? = nil
   var onOpenAllAttention: (() -> Void)? = nil
   var taskForces: [TaskForceSummary] = []
   var taskForceGeneration: UUID = UUID()
@@ -39,7 +38,7 @@ struct MobileHomeFeedView<Avatar: View>: View {
   private var maxSummaryItems: Int { 3 }
 
   private var activeObjectivesByCommodore: [String: [MobileHomeActiveObjective]] {
-    Dictionary(grouping: activeObjectives, by: \.commodoreId)
+    Dictionary(grouping: activeObjectives.runningFirst, by: \.commodoreId)
   }
 
   var body: some View {
@@ -52,11 +51,9 @@ struct MobileHomeFeedView<Avatar: View>: View {
             .padding(.bottom, 22)
 
           if !attentionRows.isEmpty,
-             let onSelectAttentionRow,
              let onOpenAllAttention {
-            AttentionPhoneHomeSummaryView(
+            AttentionHomeSummaryView(
               rows: attentionRows,
-              onSelectRow: onSelectAttentionRow,
               onOpenAll: onOpenAllAttention
             )
             .padding(.horizontal, 16)
@@ -69,7 +66,7 @@ struct MobileHomeFeedView<Avatar: View>: View {
               .padding(.bottom, 22)
           }
 
-          if canBrowseObjectives, !activeObjectives.isEmpty {
+          if canBrowseObjectives, activeObjectives.contains(where: { $0.tone != .idle }) {
             activeObjectivesSummaryCard
               .padding(.horizontal, 16)
               .padding(.bottom, 20)
@@ -160,11 +157,11 @@ struct MobileHomeFeedView<Avatar: View>: View {
                 .lineLimit(1)
                 .fixedSize(horizontal: true, vertical: false)
             }
-            .foregroundStyle(.primary)
+            .foregroundStyle(FleetPalette.text)
             .padding(.horizontal, dynamicTypeSize.isAccessibilitySize ? 10 : 12)
             .padding(.vertical, 8)
             .frame(minHeight: 44)
-            .background(MobileHomePalette.elevatedSurface, in: Capsule())
+            .background(FleetPalette.capsule, in: Capsule())
             .overlay(
               Capsule()
                 .strokeBorder(MobileHomePalette.strongHairline, lineWidth: 1)
@@ -184,7 +181,7 @@ struct MobileHomeFeedView<Avatar: View>: View {
             ) {
               Image(systemName: "plus")
                 .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(.primary)
+                .foregroundStyle(FleetPalette.text)
             }
           }
         }
@@ -197,7 +194,7 @@ struct MobileHomeFeedView<Avatar: View>: View {
         ) {
           Image(systemName: "plus")
             .font(.system(size: 17, weight: .semibold))
-            .foregroundStyle(.primary)
+            .foregroundStyle(FleetPalette.text)
         }
       } else {
         // Balances the floating header without exposing non-existent actions.
@@ -223,13 +220,13 @@ struct MobileHomeFeedView<Avatar: View>: View {
 
           Text(selectedCommodore.displayName)
             .fleetFont(.title2, weight: .bold)
-            .foregroundStyle(.primary)
+            .foregroundStyle(FleetPalette.text)
             .multilineTextAlignment(.center)
             .lineLimit(2)
 
           Text(MobileHomeFormatting.previewText(for: selectedCommodore))
             .fleetFont(.subheadline)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(FleetPalette.secondary)
             .multilineTextAlignment(.center)
             .lineLimit(2)
         }
@@ -246,7 +243,7 @@ struct MobileHomeFeedView<Avatar: View>: View {
       VStack(spacing: 6) {
         Text(console.displayLabel)
           .fleetFont(.title2, weight: .bold)
-          .foregroundStyle(.primary)
+          .foregroundStyle(FleetPalette.text)
           .multilineTextAlignment(.center)
           .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
           .fixedSize(horizontal: false, vertical: true)
@@ -257,7 +254,7 @@ struct MobileHomeFeedView<Avatar: View>: View {
             : (FleetAppLanguage.isKorean ? "사령관 · \(commodores.count)" : "Commodores · \(commodores.count)")
         )
         .fleetFont(.subheadline)
-        .foregroundStyle(.secondary)
+        .foregroundStyle(FleetPalette.secondary)
         .lineLimit(1)
         .minimumScaleFactor(0.7)
       }
@@ -288,19 +285,19 @@ struct MobileHomeFeedView<Avatar: View>: View {
         VStack(alignment: .leading, spacing: 3) {
           Text(commodore.displayName)
             .fleetFont(.subheadline, weight: .bold)
-            .foregroundStyle(.primary)
+            .foregroundStyle(FleetPalette.text)
             .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
 
           Text(preview)
             .fleetFont(.footnote)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(FleetPalette.secondary)
             .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
 
         Image(systemName: "chevron.right")
           .font(.system(size: 13, weight: .semibold))
-          .foregroundStyle(.tertiary)
+          .foregroundStyle(FleetPalette.tertiary)
           .accessibilityHidden(true)
       }
       .padding(.horizontal, 16)
@@ -326,7 +323,7 @@ struct MobileHomeFeedView<Avatar: View>: View {
     HStack {
       Text(FleetAppLanguage.isKorean ? "사령관" : "Commodores")
         .fleetFont(.footnote, weight: .semibold)
-        .foregroundStyle(.secondary)
+        .foregroundStyle(FleetPalette.secondary)
         .accessibilityAddTraits(.isHeader)
 
       Spacer()
@@ -352,7 +349,7 @@ struct MobileHomeFeedView<Avatar: View>: View {
         ProgressView()
         Text(FleetAppLanguage.isKorean ? "사령관 목록을 불러오는 중..." : "Loading Commodores...")
           .fleetFont(.subheadline)
-          .foregroundStyle(.secondary)
+          .foregroundStyle(FleetPalette.secondary)
       }
       .frame(maxWidth: .infinity)
       .padding(.vertical, 48)
@@ -360,15 +357,15 @@ struct MobileHomeFeedView<Avatar: View>: View {
       VStack(spacing: 12) {
         Image(systemName: "person.2")
           .font(.system(size: 28, weight: .light))
-          .foregroundStyle(.tertiary)
+          .foregroundStyle(FleetPalette.tertiary)
 
         Text(FleetAppLanguage.isKorean ? "사령관이 없습니다" : "No Commodores")
           .fleetFont(.headline)
-          .foregroundStyle(.primary)
+          .foregroundStyle(FleetPalette.text)
 
         Text(FleetAppLanguage.isKorean ? "연결된 콘솔에 등록된 사령관이 아직 없습니다." : "No Commodores are registered on this console yet.")
           .fleetFont(.subheadline)
-          .foregroundStyle(.secondary)
+          .foregroundStyle(FleetPalette.secondary)
           .multilineTextAlignment(.center)
 
         Button {
@@ -432,7 +429,7 @@ struct MobileHomeFeedView<Avatar: View>: View {
     HStack(spacing: 10) {
       Text(message)
         .fleetFont(.footnote)
-        .foregroundStyle(.primary)
+        .foregroundStyle(FleetPalette.text)
         .frame(maxWidth: .infinity, alignment: .leading)
       Button(actionTitle, action: action)
         .fleetFont(.footnote, weight: .semibold)
@@ -448,14 +445,14 @@ struct MobileHomeFeedView<Avatar: View>: View {
   private func errorBanner(message: String) -> some View {
     HStack(alignment: .top, spacing: 10) {
       Image(systemName: "exclamationmark.triangle.fill")
-        .foregroundStyle(Color(red: 0.86, green: 0.24, blue: 0.24))
+        .foregroundStyle(FleetPalette.coral)
         .padding(.top, 2)
         .accessibilityHidden(true)
 
       VStack(alignment: .leading, spacing: 6) {
         Text(message)
           .fleetFont(.subheadline)
-          .foregroundStyle(.primary)
+          .foregroundStyle(FleetPalette.text)
 
         Button(FleetAppLanguage.isKorean ? "다시 시도" : "Retry") {
           Task { await onRefresh() }
@@ -475,28 +472,25 @@ struct MobileHomeFeedView<Avatar: View>: View {
 
   private var activeObjectivesSummaryCard: some View {
     let objStrings = ObjectiveStrings.current
-    let previewItems = Array(activeObjectives.prefix(maxSummaryItems))
+    let running = activeObjectives.filter { $0.tone == .running }
+    let reviews = activeObjectives.filter(\.needsReview)
+    let previewItems = Array(running.prefix(maxSummaryItems))
     return VStack(alignment: .leading, spacing: 8) {
       let headerLayout = dynamicTypeSize.isAccessibilitySize
         ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
         : AnyLayout(HStackLayout(spacing: 6))
       headerLayout {
-        Text(objStrings.isKorean ? "진행 중인 목표" : "Active objectives")
+        Text(objStrings.isKorean ? "진행 중 \(running.count)" : "Active \(running.count)")
           .fleetFont(.footnote, weight: .semibold)
-          .foregroundStyle(.secondary)
-          .fixedSize(horizontal: false, vertical: true)
-          .accessibilityAddTraits(.isHeader)
+          .foregroundStyle(FleetPalette.aurora)
         HStack(spacing: 6) {
-          Text("\(activeObjectives.count)")
-            .fleetFont(.caption2, weight: .semibold)
-            .monospacedDigit()
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-            .background(MobileHomePalette.subtleFill, in: Capsule())
+          Text(objStrings.isKorean ? "검토 대기 \(reviews.count)" : "Review \(reviews.count)")
+            .fleetFont(.footnote, weight: .semibold)
+            .foregroundStyle(FleetPalette.apex)
           Spacer(minLength: 4)
           if let onOpenObjectives {
             Button(objStrings.isKorean ? "플로우" : "Flow", action: onOpenObjectives)
+              .tint(FleetPalette.text)
               .fleetFont(.caption1, weight: .semibold)
               .accessibilityLabel(objStrings.isKorean ? "전체 목표" : "All objectives")
               .accessibilityIdentifier("mobileHomeSummaryAllObjectivesButton")
@@ -520,7 +514,7 @@ struct MobileHomeFeedView<Avatar: View>: View {
                       .accessibilityHidden(true)
                     Text(item.title)
                       .fleetFont(.footnote, weight: .semibold)
-                      .foregroundStyle(.primary)
+                      .foregroundStyle(FleetPalette.text)
                       .multilineTextAlignment(.leading)
                       .lineLimit(nil)
                       .fixedSize(horizontal: false, vertical: true)
@@ -530,12 +524,12 @@ struct MobileHomeFeedView<Avatar: View>: View {
                       Text(progress)
                         .fleetFont(.caption2)
                         .monospacedDigit()
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(FleetPalette.secondary)
                     }
                     Spacer(minLength: 4)
                     Image(systemName: "chevron.right")
                       .font(.caption2.weight(.semibold))
-                      .foregroundStyle(.tertiary)
+                      .foregroundStyle(FleetPalette.tertiary)
                       .accessibilityHidden(true)
                   }
                 }
@@ -547,18 +541,18 @@ struct MobileHomeFeedView<Avatar: View>: View {
                     .accessibilityHidden(true)
                   Text(item.title)
                     .fleetFont(.footnote, weight: .semibold)
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(FleetPalette.text)
                     .lineLimit(1)
                   Spacer(minLength: 4)
                   if let progress = item.progress {
                     Text(progress)
                       .fleetFont(.caption2)
                       .monospacedDigit()
-                      .foregroundStyle(.secondary)
+                      .foregroundStyle(FleetPalette.secondary)
                   }
                   Image(systemName: "chevron.right")
                     .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(FleetPalette.tertiary)
                     .accessibilityHidden(true)
                 }
               }
@@ -591,24 +585,30 @@ struct MobileHomeFeedView<Avatar: View>: View {
           onOpenObjective?(chip)
         } label: {
           HStack(spacing: 8) {
-            Circle()
-              .fill(chip.tone.dotColor)
-              .frame(width: 6, height: 6)
-              .accessibilityHidden(true)
+            Text(chip.statusLabel(ko: isKorean))
+              .fleetFont(.caption2, weight: .semibold)
+              .foregroundStyle(chip.statusColor)
+              .padding(.horizontal, 7)
+              .padding(.vertical, 3)
+              .background(chip.statusColor.opacity(0.12), in: Capsule())
+              .fixedSize()
             Text(chip.title)
               .fleetFont(.caption1, weight: .medium)
-              .foregroundStyle(.primary)
+              .foregroundStyle(FleetPalette.text)
               .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
             Spacer(minLength: 4)
             if let progress = chip.progress {
+              if let fraction = chip.missionFraction {
+                ObjectiveProgressRing(fraction: fraction, color: chip.statusColor)
+              }
               Text(progress)
                 .fleetFont(.caption2)
                 .monospacedDigit()
-                .foregroundStyle(.secondary)
+                .foregroundStyle(FleetPalette.secondary)
             }
             Image(systemName: "chevron.right")
               .font(.caption2.weight(.semibold))
-              .foregroundStyle(.tertiary)
+              .foregroundStyle(FleetPalette.tertiary)
               .accessibilityHidden(true)
           }
           .padding(.horizontal, 12)
@@ -618,7 +618,7 @@ struct MobileHomeFeedView<Avatar: View>: View {
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(chip.title), \(localizedToneStatus(chip.tone, isKorean: isKorean))")
+        .accessibilityLabel("\(chip.title), \(chip.statusLabel(ko: isKorean))")
         .accessibilityIdentifier("mobileHomeObjectiveChip_\(chip.commodoreId)_\(chip.id)")
       }
     }
@@ -681,7 +681,7 @@ struct MobileHomeSplitListPane<Avatar: View>: View {
           ) {
             Image(systemName: "plus")
               .font(.system(size: 16, weight: .semibold))
-              .foregroundStyle(.primary)
+              .foregroundStyle(FleetPalette.text)
           }
         }
 
@@ -693,7 +693,7 @@ struct MobileHomeSplitListPane<Avatar: View>: View {
         ) {
           Image(systemName: "magnifyingglass")
             .font(.system(size: 16, weight: .medium))
-            .foregroundStyle(.primary)
+            .foregroundStyle(FleetPalette.text)
         }
       }
       .padding(.horizontal, 12)
@@ -703,7 +703,7 @@ struct MobileHomeSplitListPane<Avatar: View>: View {
       HStack {
         Text(FleetAppLanguage.isKorean ? "사령관" : "Commodores")
           .fleetFont(.footnote, weight: .semibold)
-          .foregroundStyle(.secondary)
+          .foregroundStyle(FleetPalette.secondary)
           .accessibilityAddTraits(.isHeader)
 
         Spacer()
@@ -714,7 +714,7 @@ struct MobileHomeSplitListPane<Avatar: View>: View {
         } else {
           Text("\(commodores.count)")
             .fleetFont(.caption1)
-            .foregroundStyle(.tertiary)
+            .foregroundStyle(FleetPalette.tertiary)
         }
       }
       .padding(.horizontal, 16)
@@ -726,7 +726,7 @@ struct MobileHomeSplitListPane<Avatar: View>: View {
             VStack(alignment: .leading, spacing: 6) {
               Text(errorMessage)
                 .fleetFont(.caption1)
-                .foregroundStyle(.primary)
+                .foregroundStyle(FleetPalette.text)
               Button(FleetAppLanguage.isKorean ? "다시 시도" : "Retry") {
                 Task { await onRefresh() }
               }
@@ -741,7 +741,7 @@ struct MobileHomeSplitListPane<Avatar: View>: View {
 
           if taskForceUnavailable {
             HStack(spacing: 8) {
-              Text(TaskForceStrings().unavailableRoom).fleetFont(.caption1).foregroundStyle(.primary)
+              Text(TaskForceStrings().unavailableRoom).fleetFont(.caption1).foregroundStyle(FleetPalette.text)
               Spacer(minLength: 4)
               Button(TaskForceStrings().close) { onDismissTaskForceUnavailable?() }.fleetFont(.caption1, weight: .semibold)
             }
@@ -751,7 +751,7 @@ struct MobileHomeSplitListPane<Avatar: View>: View {
             .padding(.bottom, 6)
           } else if taskForcePhase == .failed {
             HStack(spacing: 8) {
-              Text(TaskForceStrings().loadFailed).fleetFont(.caption1).foregroundStyle(.primary)
+              Text(TaskForceStrings().loadFailed).fleetFont(.caption1).foregroundStyle(FleetPalette.text)
               Spacer(minLength: 4)
               Button(TaskForceStrings().retry) { onRetryTaskForces?() }.fleetFont(.caption1, weight: .semibold)
             }
@@ -776,7 +776,7 @@ struct MobileHomeSplitListPane<Avatar: View>: View {
             VStack(spacing: 8) {
               Text(FleetAppLanguage.isKorean ? "사령관이 없습니다" : "No Commodores")
                 .fleetFont(.subheadline, weight: .medium)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(FleetPalette.secondary)
               Button(FleetAppLanguage.isKorean ? "새로고침" : "Refresh") {
                 Task { await onRefresh() }
               }
@@ -857,7 +857,6 @@ struct MobileHomeSplitOverviewView<Avatar: View>: View {
   var onOpenObjectives: (() -> Void)? = nil
   var onOpenObjective: ((MobileHomeActiveObjective) -> Void)? = nil
   var attentionRows: [AttentionRow] = []
-  var onSelectAttentionRow: ((AttentionRow) -> Void)? = nil
   var onOpenAllAttention: (() -> Void)? = nil
   var taskForces: [TaskForceSummary] = []
   var taskForceGeneration: UUID = UUID()
@@ -896,7 +895,7 @@ struct MobileHomeSplitOverviewView<Avatar: View>: View {
           } else {
             Image(systemName: "arrow.clockwise")
               .font(.system(size: 16, weight: .medium))
-              .foregroundStyle(.primary)
+              .foregroundStyle(FleetPalette.text)
           }
         }
         .disabled(isRefreshing)
@@ -908,11 +907,9 @@ struct MobileHomeSplitOverviewView<Avatar: View>: View {
       ScrollView {
         VStack(alignment: .leading, spacing: 28) {
           if !attentionRows.isEmpty,
-             let onSelectAttentionRow,
              let onOpenAllAttention {
-            AttentionSplitHomeSummaryView(
+            AttentionHomeSummaryView(
               rows: attentionRows,
-              onSelectRow: onSelectAttentionRow,
               onOpenAll: onOpenAllAttention
             )
           }
@@ -921,7 +918,7 @@ struct MobileHomeSplitOverviewView<Avatar: View>: View {
             title: FleetAppLanguage.isKorean ? "확인이 필요한 사령관" : "Commodores needing attention",
             dotColor: attentionCommodores.isEmpty
               ? .secondary
-              : Color(red: 0.86, green: 0.24, blue: 0.24),
+              : FleetPalette.coral,
             items: attentionCommodores,
             emptyMessage: FleetAppLanguage.isKorean ? "확인할 항목이 없습니다." : "Nothing needs attention."
           )
@@ -949,18 +946,16 @@ struct MobileHomeSplitOverviewView<Avatar: View>: View {
 
     return VStack(alignment: .leading, spacing: 10) {
       HStack(spacing: 8) {
-        Text(FleetAppLanguage.isKorean ? "진행 중인 목표" : "Active objectives")
-          .fleetFont(.subheadline, weight: .bold)
-          .foregroundStyle(.primary)
-          .accessibilityAddTraits(.isHeader)
-
-        if let loadedItems, !loadedItems.isEmpty {
-          Text("\(loadedItems.count)")
-            .fleetFont(.caption1, weight: .semibold)
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 7)
-            .padding(.vertical, 2)
-            .background(MobileHomePalette.subtleFill, in: Capsule())
+        if let loadedItems {
+          let ko = FleetAppLanguage.isKorean
+          let running = loadedItems.filter { $0.tone == .running }.count
+          let reviews = loadedItems.filter(\.needsReview).count
+          Text(ko ? "진행 중 \(running)" : "Active \(running)")
+            .fleetFont(.subheadline, weight: .bold)
+            .foregroundStyle(FleetPalette.aurora)
+          Text(ko ? "검토 대기 \(reviews)" : "Review \(reviews)")
+            .fleetFont(.subheadline, weight: .bold)
+            .foregroundStyle(FleetPalette.apex)
         }
 
         Spacer(minLength: 8)
@@ -981,7 +976,7 @@ struct MobileHomeSplitOverviewView<Avatar: View>: View {
       case .unavailable:
         Text(FleetAppLanguage.isKorean ? "모니터링 세션에서는 진행 중인 목표를 조회할 수 없습니다." : "Active objectives are unavailable in monitoring sessions.")
           .fleetFont(.subheadline)
-          .foregroundStyle(.secondary)
+          .foregroundStyle(FleetPalette.secondary)
           .padding(.vertical, 6)
           .accessibilityIdentifier("mobileHomeSplitObjectivesUnavailable")
 
@@ -991,7 +986,7 @@ struct MobileHomeSplitOverviewView<Avatar: View>: View {
             .controlSize(.small)
           Text(FleetAppLanguage.isKorean ? "진행 중인 목표를 불러오는 중..." : "Loading active objectives...")
             .fleetFont(.subheadline)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(FleetPalette.secondary)
         }
         .padding(.vertical, 8)
         .accessibilityIdentifier("mobileHomeSplitObjectivesLoading")
@@ -1000,7 +995,7 @@ struct MobileHomeSplitOverviewView<Avatar: View>: View {
         VStack(alignment: .leading, spacing: 8) {
           Text(message)
             .fleetFont(.subheadline)
-            .foregroundStyle(.primary)
+            .foregroundStyle(FleetPalette.text)
           Button(FleetAppLanguage.isKorean ? "다시 시도" : "Retry") {
             if rosterError != nil {
               Task { await onRefresh() }
@@ -1019,7 +1014,7 @@ struct MobileHomeSplitOverviewView<Avatar: View>: View {
           HStack(spacing: 8) {
             Text(partialError)
               .fleetFont(.caption1)
-              .foregroundStyle(.secondary)
+              .foregroundStyle(FleetPalette.secondary)
             Spacer(minLength: 4)
             Button(FleetAppLanguage.isKorean ? "다시 시도" : "Retry") {
               onRetryObjectives()
@@ -1035,12 +1030,12 @@ struct MobileHomeSplitOverviewView<Avatar: View>: View {
         if items.isEmpty {
           Text(FleetAppLanguage.isKorean ? "진행 중인 목표가 없습니다." : "No active objectives.")
             .fleetFont(.subheadline)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(FleetPalette.secondary)
             .padding(.vertical, 6)
             .accessibilityIdentifier("mobileHomeSplitObjectivesEmpty")
         } else {
           VStack(spacing: 6) {
-            ForEach(items) { item in
+            ForEach(items.runningFirst) { item in
               activeObjectiveRow(item)
             }
           }
@@ -1054,20 +1049,22 @@ struct MobileHomeSplitOverviewView<Avatar: View>: View {
       onOpenObjective?(item)
     } label: {
       HStack(alignment: .center, spacing: 12) {
-        Circle()
-          .fill(item.tone.dotColor)
-          .frame(width: 8, height: 8)
-          .accessibilityHidden(true)
+        Text(item.statusLabel(ko: FleetAppLanguage.isKorean))
+          .fleetFont(.caption2, weight: .semibold)
+          .foregroundStyle(item.statusColor)
+          .padding(.horizontal, 7)
+          .padding(.vertical, 3)
+          .background(item.statusColor.opacity(0.12), in: Capsule())
 
         VStack(alignment: .leading, spacing: 2) {
           Text(item.title)
             .fleetFont(.subheadline, weight: .semibold)
-            .foregroundStyle(.primary)
+            .foregroundStyle(FleetPalette.text)
             .lineLimit(2)
 
           Text(item.commodoreName)
             .fleetFont(.footnote)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(FleetPalette.secondary)
             .lineLimit(1)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1076,7 +1073,7 @@ struct MobileHomeSplitOverviewView<Avatar: View>: View {
           Text(progress)
             .fleetFont(.caption1, weight: .medium)
             .monospacedDigit()
-            .foregroundStyle(.secondary)
+            .foregroundStyle(FleetPalette.secondary)
             .padding(.horizontal, 8)
             .padding(.vertical, 3)
             .background(MobileHomePalette.subtleFill, in: Capsule())
@@ -1084,7 +1081,7 @@ struct MobileHomeSplitOverviewView<Avatar: View>: View {
 
         Image(systemName: "chevron.right")
           .font(.caption.weight(.semibold))
-          .foregroundStyle(.tertiary)
+          .foregroundStyle(FleetPalette.tertiary)
           .accessibilityHidden(true)
       }
       .padding(.horizontal, 12)
@@ -1103,7 +1100,7 @@ struct MobileHomeSplitOverviewView<Avatar: View>: View {
   }
 
   private func objectiveAccessibilityLabel(_ item: MobileHomeActiveObjective) -> String {
-    var parts = [item.title, item.commodoreName, item.tone.koreanAccessibilityStatus]
+    var parts = [item.title, item.commodoreName, item.statusLabel(ko: FleetAppLanguage.isKorean)]
     if let progress = item.progress {
       parts.append(FleetAppLanguage.isKorean ? "진척 \(progress)" : "Progress \(progress)")
     }
@@ -1117,7 +1114,7 @@ struct MobileHomeSplitOverviewView<Avatar: View>: View {
     return VStack(alignment: .leading, spacing: 10) {
       Text(FleetAppLanguage.isKorean ? "최근 활동" : "Recent activity")
         .fleetFont(.subheadline, weight: .bold)
-        .foregroundStyle(.primary)
+        .foregroundStyle(FleetPalette.text)
         .accessibilityAddTraits(.isHeader)
 
       Divider()
@@ -1126,7 +1123,7 @@ struct MobileHomeSplitOverviewView<Avatar: View>: View {
       if recent.isEmpty {
         Text(FleetAppLanguage.isKorean ? "최근 대화가 없습니다." : "No recent conversations.")
           .fleetFont(.subheadline)
-          .foregroundStyle(.secondary)
+          .foregroundStyle(FleetPalette.secondary)
           .padding(.vertical, 6)
       } else {
         VStack(spacing: 4) {
@@ -1174,7 +1171,7 @@ struct MobileHomeSplitOverviewView<Avatar: View>: View {
         }
         Text(title)
           .fleetFont(.subheadline, weight: .bold)
-          .foregroundStyle(.primary)
+          .foregroundStyle(FleetPalette.text)
           .accessibilityAddTraits(.isHeader)
       }
 
@@ -1184,7 +1181,7 @@ struct MobileHomeSplitOverviewView<Avatar: View>: View {
       if items.isEmpty {
         Text(emptyMessage)
           .fleetFont(.subheadline)
-          .foregroundStyle(.secondary)
+          .foregroundStyle(FleetPalette.secondary)
           .padding(.vertical, 6)
       } else {
         VStack(spacing: 4) {
@@ -1252,13 +1249,13 @@ struct MobileHomeConversationShellView<Avatar: View, ConversationContent: View>:
           }
           Text(commodore.displayName)
             .fleetFont(.subheadline, weight: .semibold)
-            .foregroundStyle(.primary)
+            .foregroundStyle(FleetPalette.text)
             .lineLimit(1)
           if profileSession != nil { Image(systemName: "chevron.right").font(.caption2) }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 5)
-        .background(MobileHomePalette.elevatedSurface, in: Capsule())
+        .background(FleetPalette.capsule, in: Capsule())
         .overlay(
           Capsule()
             .strokeBorder(MobileHomePalette.hairline, lineWidth: 1)
@@ -1280,7 +1277,7 @@ struct MobileHomeConversationShellView<Avatar: View, ConversationContent: View>:
       ) {
         Image(systemName: "chevron.left")
           .font(.system(size: 16, weight: .semibold))
-          .foregroundStyle(.primary)
+          .foregroundStyle(FleetPalette.text)
       }
 
       Spacer(minLength: 8)

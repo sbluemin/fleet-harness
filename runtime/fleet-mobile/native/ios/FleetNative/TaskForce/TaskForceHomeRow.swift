@@ -11,7 +11,7 @@ struct TaskForceHomeRow: View {
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
   private var timestampText: String {
-    strings.shortTimestamp(ms: room.preview?.at ?? room.createdAt, now: now)
+    MobileHomeFormatting.relativeTimestamp(milliseconds: Double(room.preview?.at ?? room.createdAt), now: now)
   }
 
   private var subtitleText: String {
@@ -28,19 +28,19 @@ struct TaskForceHomeRow: View {
           HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text(room.name)
               .fleetFont(.body, weight: .semibold)
-              .foregroundStyle(.primary)
+              .foregroundStyle(FleetPalette.text)
               .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
             Spacer(minLength: 8)
             if !timestampText.isEmpty {
               Text(timestampText)
                 .fleetFont(.caption1)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(FleetPalette.secondary)
                 .monospacedDigit()
             }
           }
           Text(subtitleText)
             .fleetFont(.footnote)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(FleetPalette.secondary)
             .lineLimit(2)
             .multilineTextAlignment(.leading)
         }
@@ -49,7 +49,7 @@ struct TaskForceHomeRow: View {
       .padding(.horizontal, isSelected ? 8 : 0)
       .background(
         isSelected
-          ? RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.accentColor.opacity(0.14))
+          ? RoundedRectangle(cornerRadius: 10, style: .continuous).fill(FleetPalette.text.opacity(0.14))
           : nil
       )
       .contentShape(Rectangle())

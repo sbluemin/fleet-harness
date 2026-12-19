@@ -82,6 +82,7 @@ struct MobileHomeGlassDrawerView<Avatar: View>: View {
   let accessibilityFocus: AccessibilityFocusState<MobileHomeAccessibilityTarget?>.Binding
   let onSelectTab: (MobileHomeTab) -> Void
   let onSelectCommodore: (CommodoreSummary) -> Void
+  var onOpenFlow: (() -> Void)? = nil
   var opensGlobalSearch: Bool = false
   let onOpenSearch: () -> Void
   let onOpenConsoleManager: () -> Void
@@ -113,7 +114,7 @@ struct MobileHomeGlassDrawerView<Avatar: View>: View {
 
   var body: some View {
     VStack(spacing: 0) {
-      // Primary 3 destinations
+      // Primary destinations
       VStack(alignment: .leading, spacing: 2) {
         HStack(spacing: 8) {
           drawerPrimaryRow(tab: .home)
@@ -124,7 +125,7 @@ struct MobileHomeGlassDrawerView<Avatar: View>: View {
           ) {
             Image(systemName: "xmark")
               .font(.system(size: 16, weight: .medium))
-              .foregroundStyle(.primary)
+              .foregroundStyle(FleetPalette.text)
               .frame(width: 44, height: 44)
               .contentShape(Rectangle())
           }
@@ -132,6 +133,26 @@ struct MobileHomeGlassDrawerView<Avatar: View>: View {
         }
 
         drawerPrimaryRow(tab: .conversation)
+        if let onOpenFlow {
+          let title = FleetAppLanguage.isKorean ? "플로우" : "Flow"
+          MobileHomeChromeButton(
+            action: onOpenFlow,
+            drawer: .init(identifier: "mobileHomeDrawerFlow", label: title, onEscape: onClose)
+          ) {
+            HStack(spacing: 14) {
+              Image(systemName: "rectangle.3.group")
+                .font(.system(size: 19, weight: .regular))
+                .frame(width: 24)
+              Text(title).fleetFont(.title3, weight: .semibold)
+              Spacer(minLength: 0)
+            }
+            .foregroundStyle(FleetPalette.text)
+            .padding(.horizontal, 10)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+          }
+          .buttonStyle(MobileHomeRowPressStyle())
+        }
         drawerPrimaryRow(tab: .more)
 
         if let onOpenCreate {
@@ -156,7 +177,7 @@ struct MobileHomeGlassDrawerView<Avatar: View>: View {
 
               Spacer(minLength: 0)
             }
-            .foregroundStyle(.primary)
+            .foregroundStyle(FleetPalette.text)
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
             .background(MobileHomePalette.subtleFill, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
@@ -182,13 +203,13 @@ struct MobileHomeGlassDrawerView<Avatar: View>: View {
               HStack(spacing: 8) {
                 Text(FleetAppLanguage.isKorean ? "사령관" : "Commodores")
                   .fleetFont(.footnote, weight: .semibold)
-                  .foregroundStyle(.secondary)
+                  .foregroundStyle(FleetPalette.secondary)
                   .accessibilityAddTraits(.isHeader)
 
                 if guidesToConversationSelection {
                   Text(FleetAppLanguage.isKorean ? "대화할 사령관을 선택하세요" : "Select a Commodore to chat with")
                     .fleetFont(.caption1, weight: .medium)
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(FleetPalette.text)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 3)
@@ -218,7 +239,7 @@ struct MobileHomeGlassDrawerView<Avatar: View>: View {
 
                       Text(commodore.displayName)
                         .fleetFont(.body, weight: isSelected ? .semibold : .regular)
-                        .foregroundStyle(.primary)
+                        .foregroundStyle(FleetPalette.text)
                         .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
 
                       Spacer(minLength: 8)
@@ -278,7 +299,7 @@ struct MobileHomeGlassDrawerView<Avatar: View>: View {
               : (FleetAppLanguage.isKorean ? "등록된 사령관이 없습니다" : "No registered Commodores")
           )
                 .fleetFont(.subheadline)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(FleetPalette.secondary)
                 .padding(.horizontal, 22)
                 .padding(.vertical, 16)
                 .accessibilityFocused(accessibilityFocus, equals: .drawerRosterPrompt)
@@ -316,11 +337,11 @@ struct MobileHomeGlassDrawerView<Avatar: View>: View {
               .fleetFont(.subheadline, weight: .medium)
               .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
           }
-          .foregroundStyle(.primary)
+          .foregroundStyle(FleetPalette.text)
           .padding(.horizontal, 12)
           .padding(.vertical, 8)
           .frame(maxWidth: .infinity, minHeight: 44)
-          .background(MobileHomePalette.elevatedSurface.opacity(0.9), in: Capsule())
+          .background(FleetPalette.capsule.opacity(0.9), in: Capsule())
           .overlay(
             Capsule()
               .strokeBorder(MobileHomePalette.hairline, lineWidth: 1)
@@ -334,9 +355,9 @@ struct MobileHomeGlassDrawerView<Avatar: View>: View {
         ) {
           Image(systemName: "server.rack")
             .font(.system(size: 16, weight: .medium))
-            .foregroundStyle(.primary)
+            .foregroundStyle(FleetPalette.text)
             .frame(width: 44, height: 44)
-            .background(MobileHomePalette.elevatedSurface.opacity(0.9), in: Circle())
+            .background(FleetPalette.capsule.opacity(0.9), in: Circle())
             .overlay(
               Circle()
                 .strokeBorder(MobileHomePalette.hairline, lineWidth: 1)
@@ -355,7 +376,7 @@ struct MobileHomeGlassDrawerView<Avatar: View>: View {
         drawerShape
           .fill(.regularMaterial)
         drawerShape
-          .fill(MobileHomePalette.canvas.opacity(0.68))
+          .fill(FleetPalette.glass)
       }
       // Shadow the panel silhouette, not the live Metal views and text in front of it.
       .shadow(color: Color.black.opacity(0.14), radius: 22, x: 6, y: 0)
@@ -363,7 +384,7 @@ struct MobileHomeGlassDrawerView<Avatar: View>: View {
     }
     .overlay {
       drawerShape
-        .strokeBorder(MobileHomePalette.hairline, lineWidth: 0.75)
+        .strokeBorder(FleetPalette.glassRim, lineWidth: 0.75)
         .ignoresSafeArea(edges: [.top, .bottom, .leading])
         .allowsHitTesting(false)
         .accessibilityHidden(true)
@@ -396,7 +417,7 @@ struct MobileHomeGlassDrawerView<Avatar: View>: View {
 
         Spacer(minLength: 0)
       }
-      .foregroundStyle(.primary)
+      .foregroundStyle(FleetPalette.text)
       .padding(.horizontal, 10)
       .padding(.vertical, 10)
       .background(
@@ -428,7 +449,7 @@ struct MobileHomeSearchOverlayView<Avatar: View>: View {
         HStack(spacing: 8) {
           Image(systemName: "magnifyingglass")
             .font(.system(size: 15, weight: .medium))
-            .foregroundStyle(.secondary)
+            .foregroundStyle(FleetPalette.secondary)
             .accessibilityHidden(true)
 
           TextField(FleetAppLanguage.isKorean ? "사령관 이름이나 최근 대화 검색" : "Search Commodores or recent messages", text: $query)
@@ -446,7 +467,7 @@ struct MobileHomeSearchOverlayView<Avatar: View>: View {
             } label: {
               Image(systemName: "xmark.circle.fill")
                 .font(.system(size: 16))
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(FleetPalette.tertiary)
             }
             .buttonStyle(.plain)
             .accessibilityLabel(FleetAppLanguage.isKorean ? "검색어 지우기" : "Clear search")
@@ -463,7 +484,7 @@ struct MobileHomeSearchOverlayView<Avatar: View>: View {
 
         Button(FleetAppLanguage.isKorean ? "취소" : "Cancel", action: onClose)
           .fleetFont(.body, weight: .medium)
-          .foregroundStyle(.primary)
+          .foregroundStyle(FleetPalette.text)
           .padding(.horizontal, 4)
           .frame(minHeight: 44)
           .accessibilityIdentifier("mobileHomeSearchCancelButton")
@@ -480,13 +501,13 @@ struct MobileHomeSearchOverlayView<Avatar: View>: View {
         VStack(spacing: 10) {
           Image(systemName: "magnifyingglass")
             .font(.system(size: 28, weight: .light))
-            .foregroundStyle(.tertiary)
+            .foregroundStyle(FleetPalette.tertiary)
           Text(FleetAppLanguage.isKorean ? "검색 결과가 없습니다" : "No results")
             .fleetFont(.headline)
-            .foregroundStyle(.primary)
+            .foregroundStyle(FleetPalette.text)
           Text(FleetAppLanguage.isKorean ? "다른 검색어를 입력해 보세요." : "Try a different search query.")
             .fleetFont(.subheadline)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(FleetPalette.secondary)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding(32)
@@ -701,11 +722,11 @@ struct MobileHomeCreateSheetView<Avatar: View>: View {
           if let errorMessage, !errorMessage.isEmpty {
             HStack(alignment: .top, spacing: 8) {
               Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundStyle(Color(red: 0.86, green: 0.24, blue: 0.24))
+                .foregroundStyle(FleetPalette.coral)
                 .accessibilityHidden(true)
               Text(errorMessage)
                 .fleetFont(.footnote)
-                .foregroundStyle(.primary)
+                .foregroundStyle(FleetPalette.text)
                 .fixedSize(horizontal: false, vertical: true)
             }
             .padding(12)
@@ -764,7 +785,7 @@ struct MobileHomeCreateSheetView<Avatar: View>: View {
     VStack(alignment: .leading, spacing: 10) {
       Text(isKorean ? "사령관 이름" : "Commodore name")
         .fleetFont(.footnote, weight: .semibold)
-        .foregroundStyle(.secondary)
+        .foregroundStyle(FleetPalette.secondary)
 
       TextField(
         isKorean ? "예: 프론트엔드 담당" : "e.g. Frontend Lead",
@@ -791,7 +812,7 @@ struct MobileHomeCreateSheetView<Avatar: View>: View {
           : "Creates a new Commodore and opens its conversation."
       )
       .fleetFont(.footnote)
-      .foregroundStyle(.secondary)
+      .foregroundStyle(FleetPalette.secondary)
     }
   }
 
@@ -801,12 +822,12 @@ struct MobileHomeCreateSheetView<Avatar: View>: View {
         HStack {
           Text(isKorean ? "이름" : "Name")
             .fleetFont(.footnote, weight: .semibold)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(FleetPalette.secondary)
           Spacer()
           Text("\(taskForceName.trimmingCharacters(in: .whitespacesAndNewlines).count)/\(MobileHomeCreationAPI.maxTaskForceNameLength)")
             .fleetFont(.caption2)
             .monospacedDigit()
-            .foregroundStyle(.tertiary)
+            .foregroundStyle(FleetPalette.tertiary)
         }
 
         TextField(
@@ -828,7 +849,7 @@ struct MobileHomeCreateSheetView<Avatar: View>: View {
       VStack(alignment: .leading, spacing: 8) {
         Text(isKorean ? "주제" : "Topic")
           .fleetFont(.footnote, weight: .semibold)
-          .foregroundStyle(.secondary)
+          .foregroundStyle(FleetPalette.secondary)
 
         TextField(
           isKorean ? "함께 논의할 주제를 입력하세요" : "What should this TaskForce discuss?",
@@ -852,7 +873,7 @@ struct MobileHomeCreateSheetView<Avatar: View>: View {
         HStack {
           Text(isKorean ? "참여 사령관" : "Participating Commodores")
             .fleetFont(.footnote, weight: .semibold)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(FleetPalette.secondary)
           Spacer()
           Text(
             isKorean
@@ -870,7 +891,7 @@ struct MobileHomeCreateSheetView<Avatar: View>: View {
               : "At least 2 Commodores are required to create a TaskForce."
           )
           .fleetFont(.footnote)
-          .foregroundStyle(.secondary)
+          .foregroundStyle(FleetPalette.secondary)
           .padding(12)
           .frame(maxWidth: .infinity, alignment: .leading)
           .background(MobileHomePalette.subtleFill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -890,14 +911,14 @@ struct MobileHomeCreateSheetView<Avatar: View>: View {
 
                   Text(commodore.displayName)
                     .fleetFont(.body, weight: isSelected ? .semibold : .regular)
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(FleetPalette.text)
                     .lineLimit(1)
 
                   Spacer(minLength: 8)
 
                   Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
                     .font(.system(size: 20, weight: .medium))
-                    .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
+                    .foregroundStyle(isSelected ? FleetPalette.text : Color.secondary)
                     .accessibilityHidden(true)
                 }
                 .padding(.horizontal, 12)

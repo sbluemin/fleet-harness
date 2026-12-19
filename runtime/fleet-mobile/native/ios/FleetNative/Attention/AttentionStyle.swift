@@ -53,36 +53,11 @@ struct AttentionToastMessage: Identifiable, Equatable, Sendable {
 // MARK: - Adaptive Palette & Motion
 
 enum AttentionPalette {
-  static let canvas = Color(uiColor: UIColor { traits in
-    traits.userInterfaceStyle == .dark
-      ? UIColor(red: 0.06, green: 0.065, blue: 0.075, alpha: 1)
-      : UIColor.white
-  })
-
-  static let elevatedSurface = Color(uiColor: UIColor { traits in
-    traits.userInterfaceStyle == .dark
-      ? UIColor(red: 0.11, green: 0.115, blue: 0.13, alpha: 1)
-      : UIColor.white
-  })
-
-  static let subtleFill = Color(uiColor: UIColor { traits in
-    traits.userInterfaceStyle == .dark
-      ? UIColor(white: 1.0, alpha: 0.07)
-      : UIColor(white: 0.0, alpha: 0.04)
-  })
-
-  static let hairline = Color(uiColor: UIColor { traits in
-    traits.userInterfaceStyle == .dark
-      ? UIColor(white: 1.0, alpha: 0.12)
-      : UIColor(white: 0.0, alpha: 0.09)
-  })
-
-  static let strongHairline = Color(uiColor: UIColor { traits in
-    traits.userInterfaceStyle == .dark
-      ? UIColor(white: 1.0, alpha: 0.18)
-      : UIColor(white: 0.0, alpha: 0.14)
-  })
-
+  static let canvas = FleetPalette.canvas
+  static let elevatedSurface = FleetPalette.panel
+  static let subtleFill = FleetPalette.raised
+  static let hairline = FleetPalette.hairline
+  static let strongHairline = FleetPalette.strongHairline
   static let floatingShadow = Color(uiColor: UIColor { traits in
     traits.userInterfaceStyle == .dark
       ? UIColor(white: 0.0, alpha: 0.40)
@@ -95,53 +70,14 @@ enum AttentionPalette {
       : UIColor(white: 0.0, alpha: 0.24)
   })
 
-  static let awaitingBackground = Color(uiColor: UIColor { traits in
-    traits.userInterfaceStyle == .dark
-      ? UIColor(red: 0.30, green: 0.22, blue: 0.08, alpha: 1)
-      : UIColor(red: 0.99, green: 0.95, blue: 0.86, alpha: 1)
-  })
-
-  static let awaitingForeground = Color(uiColor: UIColor { traits in
-    traits.userInterfaceStyle == .dark
-      ? UIColor(red: 0.98, green: 0.78, blue: 0.34, alpha: 1)
-      : UIColor(red: 0.66, green: 0.42, blue: 0.04, alpha: 1)
-  })
-
-  static let urgentBackground = Color(uiColor: UIColor { traits in
-    traits.userInterfaceStyle == .dark
-      ? UIColor(red: 0.34, green: 0.12, blue: 0.13, alpha: 1)
-      : UIColor(red: 0.99, green: 0.90, blue: 0.90, alpha: 1)
-  })
-
-  static let urgentForeground = Color(uiColor: UIColor { traits in
-    traits.userInterfaceStyle == .dark
-      ? UIColor(red: 0.99, green: 0.54, blue: 0.54, alpha: 1)
-      : UIColor(red: 0.76, green: 0.16, blue: 0.16, alpha: 1)
-  })
-
-  static let positiveBackground = Color(uiColor: UIColor { traits in
-    traits.userInterfaceStyle == .dark
-      ? UIColor(red: 0.13, green: 0.28, blue: 0.21, alpha: 1)
-      : UIColor(red: 0.89, green: 0.96, blue: 0.91, alpha: 1)
-  })
-
-  static let positiveForeground = Color(uiColor: UIColor { traits in
-    traits.userInterfaceStyle == .dark
-      ? UIColor(red: 0.55, green: 0.88, blue: 0.68, alpha: 1)
-      : UIColor(red: 0.13, green: 0.45, blue: 0.27, alpha: 1)
-  })
-
-  static let primaryActionFill = Color(uiColor: UIColor { traits in
-    traits.userInterfaceStyle == .dark
-      ? UIColor(red: 0.94, green: 0.95, blue: 0.97, alpha: 1)
-      : UIColor(red: 0.11, green: 0.12, blue: 0.15, alpha: 1)
-  })
-
-  static let primaryActionText = Color(uiColor: UIColor { traits in
-    traits.userInterfaceStyle == .dark
-      ? UIColor(red: 0.08, green: 0.09, blue: 0.11, alpha: 1)
-      : UIColor.white
-  })
+  static let awaitingBackground = FleetPalette.warn.opacity(0.13)
+  static let awaitingForeground = FleetPalette.warn
+  static let urgentBackground = FleetPalette.coral.opacity(0.13)
+  static let urgentForeground = FleetPalette.coral
+  static let positiveBackground = FleetPalette.positive.opacity(0.13)
+  static let positiveForeground = FleetPalette.positive
+  static let primaryActionFill = FleetPalette.text
+  static let primaryActionText = FleetPalette.inverse
 }
 
 enum AttentionMotion {
@@ -179,22 +115,13 @@ extension AttentionDestination {
     case .commander:
       return "bubble.left.and.text.bubble.right"
     case .information:
-      return "target"
+      return "checklist"
     case .question:
       return "questionmark.bubble"
     case .approvals:
       return "checkmark.shield"
     case .entry:
       return "puzzlepiece.extension"
-    }
-  }
-
-  var isUrgentCategory: Bool {
-    switch self {
-    case .approvals:
-      return true
-    case .commander, .information, .question, .entry:
-      return false
     }
   }
 }

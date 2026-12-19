@@ -4,43 +4,13 @@ import UIKit
 // MARK: - Adaptive Palette
 
 enum ArchiveSearchPalette {
-  static let canvas = Color(uiColor: UIColor { traits in
-    traits.userInterfaceStyle == .dark
-      ? UIColor(red: 0.06, green: 0.065, blue: 0.075, alpha: 1)
-      : UIColor.white
-  })
-
-  static let surface = Color(uiColor: UIColor { traits in
-    traits.userInterfaceStyle == .dark
-      ? UIColor(red: 0.11, green: 0.115, blue: 0.13, alpha: 1)
-      : UIColor.white
-  })
-
-  static let chipFill = Color(uiColor: UIColor { traits in
-    traits.userInterfaceStyle == .dark
-      ? UIColor(white: 1.0, alpha: 0.08)
-      : UIColor(white: 0.0, alpha: 0.05)
-  })
-
-  static let selectedFill = Color(uiColor: UIColor { traits in
-    traits.userInterfaceStyle == .dark
-      ? UIColor(white: 1.0, alpha: 0.14)
-      : UIColor(red: 0.92, green: 0.93, blue: 0.96, alpha: 1)
-  })
-
-  static let hairline = Color(uiColor: UIColor { traits in
-    traits.userInterfaceStyle == .dark
-      ? UIColor(white: 1.0, alpha: 0.12)
-      : UIColor(white: 0.0, alpha: 0.09)
-  })
-
-  static let strongHairline = Color(uiColor: UIColor { traits in
-    traits.userInterfaceStyle == .dark
-      ? UIColor(white: 1.0, alpha: 0.18)
-      : UIColor(white: 0.0, alpha: 0.15)
-  })
-
-  static let doneAccent = Color(red: 0.16, green: 0.68, blue: 0.38)
+  static let canvas = FleetPalette.canvas
+  static let surface = FleetPalette.panel
+  static let chipFill = FleetPalette.raised
+  static let selectedFill = FleetPalette.text.opacity(0.14)
+  static let hairline = FleetPalette.hairline
+  static let strongHairline = FleetPalette.strongHairline
+  static let doneAccent = FleetPalette.positive
 }
 
 // MARK: - Global Search Screen
@@ -112,7 +82,7 @@ struct GlobalSearchView: View {
             if !results.hasAnyResults {
               Text(strings.globalSearchEmpty)
                 .font(.subheadline)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(FleetPalette.secondary)
                 .frame(maxWidth: .infinity, alignment: .center)
                 .padding(.vertical, 36)
                 .accessibilityIdentifier("globalSearchEmpty")
@@ -168,7 +138,7 @@ struct GlobalSearchView: View {
               VStack(alignment: .leading, spacing: 10) {
                 Text(card.title)
                   .font(.subheadline.weight(.semibold))
-                  .foregroundStyle(.primary)
+                  .foregroundStyle(FleetPalette.text)
                   .lineLimit(2)
                   .multilineTextAlignment(.leading)
                 Spacer(minLength: 0)
@@ -185,7 +155,7 @@ struct GlobalSearchView: View {
                   )
                   Text(card.meta)
                     .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(FleetPalette.secondary)
                     .lineLimit(1)
                 }
               }
@@ -243,7 +213,7 @@ struct GlobalSearchView: View {
   private func sectionHeader(_ title: String) -> some View {
     Text(title)
       .font(.caption.weight(.semibold))
-      .foregroundStyle(.secondary)
+      .foregroundStyle(FleetPalette.secondary)
       .padding(.horizontal, 18)
       .padding(.top, 4)
   }
@@ -272,14 +242,14 @@ struct GlobalSearchView: View {
           HStack(spacing: 6) {
             Text(commodore.displayName)
               .font(.body.weight(.semibold))
-              .foregroundStyle(.primary)
+              .foregroundStyle(FleetPalette.text)
               .lineLimit(1)
             Spacer(minLength: 4)
             kindPill(strings.commodoreBadge)
           }
           Text(subtitle)
             .font(.subheadline)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(FleetPalette.secondary)
             .lineLimit(1)
         }
       }
@@ -310,14 +280,14 @@ struct GlobalSearchView: View {
           HStack(spacing: 6) {
             Text(taskForce.name)
               .font(.body.weight(.semibold))
-              .foregroundStyle(.primary)
+              .foregroundStyle(FleetPalette.text)
               .lineLimit(1)
             Spacer(minLength: 4)
             kindPill(strings.taskForceBadge)
           }
           Text(subtitle)
             .font(.subheadline)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(FleetPalette.secondary)
             .lineLimit(1)
         }
       }
@@ -359,14 +329,14 @@ struct GlobalSearchView: View {
           HStack(spacing: 6) {
             Text(conversation.title)
               .font(.body.weight(.semibold))
-              .foregroundStyle(.primary)
+              .foregroundStyle(FleetPalette.text)
               .lineLimit(1)
             Spacer(minLength: 4)
             kindPill(conversation.isCluster ? strings.clusterBadge : strings.conversationBadge)
           }
           Text(subtitle)
             .font(.subheadline)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(FleetPalette.secondary)
             .lineLimit(1)
         }
       }
@@ -407,14 +377,14 @@ struct GlobalSearchView: View {
           HStack(spacing: 6) {
             Text(cluster.title)
               .font(.body.weight(.semibold))
-              .foregroundStyle(.primary)
+              .foregroundStyle(FleetPalette.text)
               .lineLimit(1)
             Spacer(minLength: 4)
             kindPill(strings.freshBadge)
           }
           Text(subtitle)
             .font(.subheadline)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(FleetPalette.secondary)
             .lineLimit(1)
         }
       }
@@ -428,7 +398,7 @@ struct GlobalSearchView: View {
   private func kindPill(_ text: String) -> some View {
     Text(text)
       .font(.caption2.weight(.medium))
-      .foregroundStyle(.secondary)
+      .foregroundStyle(FleetPalette.secondary)
       .padding(.horizontal, 8)
       .padding(.vertical, 3)
       .background(ArchiveSearchPalette.chipFill, in: Capsule())
@@ -471,7 +441,7 @@ struct ArchiveListView: View {
                 contentBody
                 Text(strings.archivePhoneOnlyNote)
                   .font(.footnote)
-                  .foregroundStyle(.secondary)
+                  .foregroundStyle(FleetPalette.secondary)
                   .padding(.horizontal, 20)
                   .padding(.top, 4)
               }
@@ -551,7 +521,7 @@ struct ArchiveListView: View {
           ProgressView()
           Text(strings.loadingLabel)
             .font(.subheadline)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(FleetPalette.secondary)
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 40)
@@ -560,7 +530,7 @@ struct ArchiveListView: View {
         VStack(spacing: 12) {
           Text(strings.archiveLoadFailed)
             .font(.subheadline)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(FleetPalette.secondary)
           Button(strings.retryLabel) {
             Task { await store.refreshArchive() }
           }
@@ -573,7 +543,7 @@ struct ArchiveListView: View {
       case .idle, .loaded:
         Text(strings.archiveEmpty)
           .font(.subheadline)
-          .foregroundStyle(.secondary)
+          .foregroundStyle(FleetPalette.secondary)
           .frame(maxWidth: .infinity)
           .padding(.vertical, 40)
           .accessibilityIdentifier("archiveEmpty")
@@ -616,7 +586,7 @@ struct ArchiveInSearchView: View {
             if entries.isEmpty {
               Text(strings.archiveSearchEmpty)
                 .font(.subheadline)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(FleetPalette.secondary)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 40)
                 .accessibilityIdentifier("archiveSearchEmpty")
@@ -673,6 +643,7 @@ struct ArchiveRowsView: View {
     VStack(spacing: 8) {
       ForEach(entries) { entry in
         let isThisRestoring = store.restoringTargetId == entry.targetId
+        let owner = store.data.commodores.first { $0.commodoreId == entry.commodoreId }
         let meta = [
           entry.theaterLabel,
           entry.archivedAtMs.map { strings.archivedWhen(epochMs: $0) }
@@ -696,13 +667,25 @@ struct ArchiveRowsView: View {
           VStack(alignment: .leading, spacing: 3) {
             Text(entry.title)
               .font(.body.weight(.medium))
-              .foregroundStyle(.primary)
+              .foregroundStyle(FleetPalette.text)
               .lineLimit(2)
+            if let owner {
+              HStack(spacing: 4) {
+                MongleAvatarView(input: MongleAvatarInput(
+                  baseId: owner.avatarBaseId, tone: owner.avatarTone, role: "commodore",
+                  state: "idle", activity: nil, size: 18
+                ))
+                .accessibilityHidden(true)
+                Text(owner.displayName)
+                  .font(.caption.weight(.medium))
+                  .foregroundStyle(FleetPalette.secondary)
+              }
+            }
             if !meta.isEmpty {
               Text(meta)
                 .font(.caption)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
+                .foregroundStyle(FleetPalette.secondary)
+                .fixedSize(horizontal: false, vertical: true)
             }
           }
 
@@ -725,7 +708,7 @@ struct ArchiveRowsView: View {
             .padding(.horizontal, 12)
             .frame(minHeight: 40)
             .background(ArchiveSearchPalette.chipFill, in: Capsule())
-            .overlay(Capsule().strokeBorder(ArchiveSearchPalette.strongHairline, lineWidth: 1))
+            .overlay(Capsule().strokeBorder(ArchiveSearchPalette.hairline, lineWidth: 1))
           }
           .buttonStyle(.plain)
           .disabled(store.isRestoreBusy)
@@ -772,11 +755,11 @@ struct ArchivedFinishedSectionView: View {
           HStack {
             Text(strings.archivedFinishedHeader(count: items.count))
               .font(.footnote.weight(.medium))
-              .foregroundStyle(.secondary)
+              .foregroundStyle(FleetPalette.secondary)
             Spacer(minLength: 8)
             Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
               .font(.caption.weight(.semibold))
-              .foregroundStyle(.secondary)
+              .foregroundStyle(FleetPalette.secondary)
           }
           .padding(.horizontal, 16)
           .frame(minHeight: 46)
@@ -813,14 +796,14 @@ struct ArchivedFinishedSectionView: View {
                   VStack(alignment: .leading, spacing: 3) {
                     Text(item.title)
                       .font(.subheadline.weight(.medium))
-                      .foregroundStyle(.primary)
+                      .foregroundStyle(FleetPalette.text)
                       .lineLimit(1)
                     HStack(spacing: 4) {
                       Text(strings.faceLabel(.done))
                         .foregroundStyle(ArchiveSearchPalette.doneAccent)
                       if let detail = item.detail, !detail.isEmpty {
                         Text("· \(detail)")
-                          .foregroundStyle(.secondary)
+                          .foregroundStyle(FleetPalette.secondary)
                       }
                     }
                     .font(.caption)
@@ -857,7 +840,7 @@ struct ArchiveMoreBadgeView: View {
     if count > 0 {
       Text("\(count)")
         .font(.caption2.weight(.bold).monospacedDigit())
-        .foregroundStyle(.secondary)
+        .foregroundStyle(FleetPalette.secondary)
         .padding(.horizontal, 7)
         .frame(minWidth: 22, minHeight: 22)
         .background(ArchiveSearchPalette.chipFill, in: Capsule())
@@ -876,7 +859,7 @@ struct ArchiveToastBanner: View {
     HStack(spacing: 10) {
       Text(messageText)
         .font(.subheadline.weight(.medium))
-        .foregroundStyle(.primary)
+        .foregroundStyle(FleetPalette.text)
         .lineLimit(2)
 
       Spacer(minLength: 8)
@@ -900,7 +883,7 @@ struct ArchiveToastBanner: View {
           store.openArchiveFromReceiptToast()
         }
         .font(.subheadline.weight(.medium))
-        .foregroundStyle(.secondary)
+        .foregroundStyle(FleetPalette.secondary)
         .accessibilityIdentifier("archiveToastOpenArchive")
       }
     }
@@ -948,7 +931,7 @@ private struct ArchiveSearchBottomDock: View {
     HStack(spacing: 10) {
       HStack(spacing: 10) {
         Image(systemName: "magnifyingglass")
-          .foregroundStyle(.secondary)
+          .foregroundStyle(FleetPalette.secondary)
           .accessibilityHidden(true)
 
         TextField(placeholder, text: $query)
@@ -966,7 +949,7 @@ private struct ArchiveSearchBottomDock: View {
           } label: {
             Image(systemName: "xmark")
               .font(.caption.weight(.semibold))
-              .foregroundStyle(.secondary)
+              .foregroundStyle(FleetPalette.secondary)
               .frame(width: 34, height: 34)
               .background(ArchiveSearchPalette.chipFill, in: Circle())
           }
@@ -979,13 +962,13 @@ private struct ArchiveSearchBottomDock: View {
       .padding(.trailing, 10)
       .frame(minHeight: 50)
       .background(ArchiveSearchPalette.surface, in: Capsule())
-      .overlay(Capsule().strokeBorder(ArchiveSearchPalette.strongHairline, lineWidth: 1))
+      .overlay(Capsule().strokeBorder(ArchiveSearchPalette.hairline, lineWidth: 1))
 
       if showCloseButton {
         Button(action: onClose) {
           Image(systemName: "xmark")
             .font(.body.weight(.semibold))
-            .foregroundStyle(.primary)
+            .foregroundStyle(FleetPalette.text)
             .frame(width: 50, height: 50)
             .background(ArchiveSearchPalette.surface, in: Circle())
             .overlay(Circle().strokeBorder(ArchiveSearchPalette.strongHairline, lineWidth: 1))
@@ -1015,7 +998,7 @@ private struct TaskForceAvatarStackView: View {
           .overlay(
             Image(systemName: "person.2.fill")
               .font(.subheadline)
-              .foregroundStyle(.secondary)
+              .foregroundStyle(FleetPalette.secondary)
           )
       } else {
         ForEach(Array(ids.enumerated()), id: \.offset) { idx, baseId in
@@ -1044,10 +1027,10 @@ private struct ArchiveSearchBlockedView: View {
     VStack(spacing: 10) {
       Image(systemName: "lock.shield")
         .font(.title2)
-        .foregroundStyle(.secondary)
+        .foregroundStyle(FleetPalette.secondary)
       Text(message)
         .font(.subheadline)
-        .foregroundStyle(.secondary)
+        .foregroundStyle(FleetPalette.secondary)
         .multilineTextAlignment(.center)
         .padding(.horizontal, 28)
     }

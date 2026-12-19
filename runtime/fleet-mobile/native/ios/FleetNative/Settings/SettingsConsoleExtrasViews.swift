@@ -33,7 +33,7 @@ private struct ExtrasCardGroup<Content: View>: View {
     VStack(spacing: 0) {
       content()
     }
-    .background(Color(uiColor: .secondarySystemGroupedBackground))
+    .background(FleetPalette.panel)
     .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
     .overlay(
       RoundedRectangle(cornerRadius: 20, style: .continuous)
@@ -81,7 +81,7 @@ struct SettingsUsageDetailView: View {
           }
           .padding(.horizontal, 12)
           .padding(.vertical, 7)
-          .background(Color(uiColor: .secondarySystemGroupedBackground), in: Capsule())
+          .background(FleetPalette.panel, in: Capsule())
         }
         .buttonStyle(.plain)
         .disabled(extrasStore.isQuotaBusy)
@@ -126,11 +126,11 @@ struct SettingsUsageDetailView: View {
       HStack(spacing: 8) {
         Text(strings.providerDisplayName(provider.id))
           .extrasFont(14, weight: .semibold, scale: appearanceStore.fontScale)
-          .foregroundStyle(.secondary)
+          .foregroundStyle(FleetPalette.secondary)
         if let plan = provider.plan, !plan.isEmpty, codexAccounts.isEmpty {
           Text(plan)
             .extrasFont(12, weight: .medium, scale: appearanceStore.fontScale)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(FleetPalette.secondary)
             .padding(.horizontal, 8)
             .padding(.vertical, 2)
             .background(Color.primary.opacity(0.06), in: Capsule())
@@ -183,14 +183,14 @@ struct SettingsUsageDetailView: View {
               HStack {
                 Text(extrasStore.antigravityRefreshing ? strings.usageRefreshing : strings.usageAntigravityRefresh)
                   .extrasFont(15, weight: .medium, scale: appearanceStore.fontScale)
-                  .foregroundStyle(Color.accentColor)
+                  .foregroundStyle(FleetPalette.settingsAccent)
                 Spacer(minLength: 0)
                 if extrasStore.antigravityRefreshing {
                   ProgressView().controlSize(.small)
                 } else {
                   Image(systemName: "arrow.clockwise")
                     .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(Color.accentColor)
+                    .foregroundStyle(FleetPalette.settingsAccent)
                 }
               }
               .padding(.horizontal, 16)
@@ -212,11 +212,11 @@ struct SettingsUsageDetailView: View {
   private func codexSelectErrorBanner(_ error: SettingsCodexAccountSelectError) -> some View {
     Text(codexSelectErrorMessage(error))
       .extrasFont(13, weight: .medium, scale: appearanceStore.fontScale)
-      .foregroundStyle(.red)
+      .foregroundStyle(FleetPalette.coral)
       .frame(maxWidth: .infinity, alignment: .leading)
       .padding(.horizontal, 12)
       .padding(.vertical, 10)
-      .background(Color.red.opacity(0.1), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+      .background(FleetPalette.coral.opacity(0.1), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
   }
 
   private func codexSelectErrorMessage(_ error: SettingsCodexAccountSelectError) -> String {
@@ -240,11 +240,11 @@ struct SettingsUsageDetailView: View {
       HStack(spacing: 8) {
         Text(row.email ?? row.shortTag)
           .extrasFont(15, weight: .semibold, scale: appearanceStore.fontScale)
-          .foregroundStyle(.primary)
+          .foregroundStyle(FleetPalette.text)
         if let plan = row.quota.plan, !plan.isEmpty {
           Text(plan)
             .extrasFont(12, weight: .medium, scale: appearanceStore.fontScale)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(FleetPalette.secondary)
         }
         Spacer(minLength: 0)
         if usesSelectionHeader {
@@ -255,7 +255,7 @@ struct SettingsUsageDetailView: View {
             if isSelected {
               Text(strings.usageUsingBadge)
                 .extrasFont(12, weight: .semibold, scale: appearanceStore.fontScale)
-                .foregroundStyle(Color.accentColor)
+                .foregroundStyle(FleetPalette.settingsAccent)
             } else if canSelect {
               Button {
                 Task { await extrasStore.selectCodexAccount(id: row.id) }
@@ -275,7 +275,7 @@ struct SettingsUsageDetailView: View {
         } else if isSelected {
           Text(strings.usageUsingBadge)
             .extrasFont(12, weight: .semibold, scale: appearanceStore.fontScale)
-            .foregroundStyle(Color.accentColor)
+            .foregroundStyle(FleetPalette.settingsAccent)
             .layoutPriority(1)
         }
       }
@@ -288,7 +288,7 @@ struct SettingsUsageDetailView: View {
       } else {
         Text(providerStatusMessage(row.quota))
           .extrasFont(13, weight: .regular, scale: appearanceStore.fontScale)
-          .foregroundStyle(.secondary)
+          .foregroundStyle(FleetPalette.secondary)
       }
     }
     .padding(.horizontal, 16)
@@ -307,13 +307,13 @@ struct SettingsUsageDetailView: View {
       } else {
         Text(strings.usageSelectAccount)
           .extrasFont(13, weight: .semibold, scale: appearanceStore.fontScale)
-          .foregroundStyle(Color.accentColor)
+          .foregroundStyle(FleetPalette.settingsAccent)
       }
     }
     .padding(.horizontal, 12)
     .padding(.vertical, 6)
     .background(
-      Color.accentColor.opacity(isSelectionBlocked ? 0.06 : 0.12),
+      FleetPalette.settingsAccent.opacity(isSelectionBlocked ? 0.06 : 0.12),
       in: Capsule()
     )
     .frame(minWidth: 44, minHeight: 44, alignment: .trailing)
@@ -340,7 +340,7 @@ struct SettingsUsageDetailView: View {
       HStack {
         Text(label)
           .extrasFont(15, weight: .medium, scale: appearanceStore.fontScale)
-          .foregroundStyle(.primary)
+          .foregroundStyle(FleetPalette.text)
         Spacer(minLength: 0)
         Text(roundedPct.map { strings.usageUsedPercent($0) } ?? "–")
           .extrasFont(14, weight: .semibold, scale: appearanceStore.fontScale)
@@ -349,7 +349,7 @@ struct SettingsUsageDetailView: View {
       if let resetText {
         Text(resetText)
           .extrasFont(12, weight: .regular, scale: appearanceStore.fontScale)
-          .foregroundStyle(.secondary)
+          .foregroundStyle(FleetPalette.secondary)
       }
       if let clamped {
         GeometryReader { geo in
@@ -370,14 +370,14 @@ struct SettingsUsageDetailView: View {
     VStack(alignment: .leading, spacing: 6) {
       Text(strings.usageSpendLine(spent: spend.spent, budget: spend.budget))
         .extrasFont(14, weight: .medium, scale: appearanceStore.fontScale)
-        .foregroundStyle(.primary)
+        .foregroundStyle(FleetPalette.text)
       if let pct = spend.usedPercent {
         let clamped = max(0.0, min(100.0, pct))
         GeometryReader { geo in
           ZStack(alignment: .leading) {
             Capsule().fill(Color.primary.opacity(0.1))
             Capsule()
-              .fill(pct >= 90 ? Color.red : (pct >= 75 ? Color.orange : Color.accentColor))
+              .fill(pct >= 90 ? FleetPalette.coral : (pct >= 75 ? FleetPalette.warn : FleetPalette.settingsAccent))
               .frame(width: max(0, geo.size.width * CGFloat(clamped / 100.0)))
           }
         }
@@ -392,11 +392,11 @@ struct SettingsUsageDetailView: View {
     VStack(alignment: .leading, spacing: 2) {
       Text(balance.unlimited ? strings.usageUnlimitedCredits : strings.usageCreditBalance(balance.balance ?? "0"))
         .extrasFont(14, weight: .medium, scale: appearanceStore.fontScale)
-        .foregroundStyle(.primary)
+        .foregroundStyle(FleetPalette.text)
       if balance.overageLimitReached {
         Text(strings.usageOverageReached)
           .extrasFont(12, weight: .medium, scale: appearanceStore.fontScale)
-          .foregroundStyle(.orange)
+          .foregroundStyle(FleetPalette.warn)
       }
     }
     .frame(maxWidth: .infinity, alignment: .leading)
@@ -407,7 +407,7 @@ struct SettingsUsageDetailView: View {
   private func noteRow(_ text: String) -> some View {
     Text(text)
       .extrasFont(14, weight: .regular, scale: appearanceStore.fontScale)
-      .foregroundStyle(.secondary)
+      .foregroundStyle(FleetPalette.secondary)
       .frame(maxWidth: .infinity, alignment: .leading)
       .padding(.horizontal, 16)
       .padding(.vertical, 12)
@@ -433,20 +433,20 @@ struct SettingsUsageDetailView: View {
   }
 
   private func severityColor(window: SettingsQuotaWindow, clamped: Double?) -> Color {
-    if window.pressure == "critical" { return .red }
-    if window.pressure == "elevated" { return .orange }
+    if window.pressure == "critical" { return FleetPalette.coral }
+    if window.pressure == "elevated" { return FleetPalette.warn }
     if let clamped {
-      if clamped >= 90 { return .red }
-      if clamped >= 75 { return .orange }
+      if clamped >= 90 { return FleetPalette.coral }
+      if clamped >= 75 { return FleetPalette.warn }
     }
-    return .accentColor
+    return FleetPalette.aurora
   }
 
   private func statusCard(_ text: String) -> some View {
     ExtrasCardGroup {
       Text(text)
         .extrasFont(15, weight: .regular, scale: appearanceStore.fontScale)
-        .foregroundStyle(.secondary)
+        .foregroundStyle(FleetPalette.secondary)
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)
     }
@@ -456,13 +456,13 @@ struct SettingsUsageDetailView: View {
     HStack(spacing: 12) {
       Text(message)
         .extrasFont(13, weight: .medium, scale: appearanceStore.fontScale)
-        .foregroundStyle(.red)
+        .foregroundStyle(FleetPalette.coral)
       Spacer(minLength: 0)
       Button(strings.retry, action: onRetry)
         .extrasFont(13, weight: .semibold, scale: appearanceStore.fontScale)
     }
     .padding(12)
-    .background(Color.red.opacity(0.1), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    .background(FleetPalette.coral.opacity(0.1), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
   }
 }
 
@@ -496,7 +496,7 @@ struct SettingsModelsDetailView: View {
             ProgressView().controlSize(.small)
             Text(strings.saving)
               .extrasFont(13, weight: .medium, scale: appearanceStore.fontScale)
-              .foregroundStyle(.secondary)
+              .foregroundStyle(FleetPalette.secondary)
           }
         }
         Spacer(minLength: 0)
@@ -519,7 +519,7 @@ struct SettingsModelsDetailView: View {
           }
           .padding(.horizontal, 12)
           .padding(.vertical, 7)
-          .background(Color(uiColor: .secondarySystemGroupedBackground), in: Capsule())
+          .background(FleetPalette.panel, in: Capsule())
         }
         .buttonStyle(.plain)
         .disabled(isBusy)
@@ -527,14 +527,14 @@ struct SettingsModelsDetailView: View {
 
       Text(strings.modelsPoolLede)
         .extrasFont(13, weight: .regular, scale: appearanceStore.fontScale)
-        .foregroundStyle(.secondary)
+        .foregroundStyle(FleetPalette.secondary)
         .padding(.horizontal, 4)
 
       if let error = extrasStore.agentSettingsError {
         HStack(spacing: 12) {
           Text(error)
             .extrasFont(13, weight: .medium, scale: appearanceStore.fontScale)
-            .foregroundStyle(.red)
+            .foregroundStyle(FleetPalette.coral)
           Spacer(minLength: 0)
           Button(strings.retry) {
             Task { await extrasStore.loadAgentSettings(force: true) }
@@ -543,7 +543,7 @@ struct SettingsModelsDetailView: View {
           .disabled(isBusy)
         }
         .padding(12)
-        .background(Color.red.opacity(0.1), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .background(FleetPalette.coral.opacity(0.1), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
       }
 
       if let settings = extrasStore.agentSettings {
@@ -552,7 +552,7 @@ struct SettingsModelsDetailView: View {
         ExtrasCardGroup {
           Text(strings.modelsLoading)
             .extrasFont(15, weight: .regular, scale: appearanceStore.fontScale)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(FleetPalette.secondary)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(16)
         }
@@ -560,7 +560,7 @@ struct SettingsModelsDetailView: View {
         ExtrasCardGroup {
           Text(strings.modelsUnavailable)
             .extrasFont(15, weight: .regular, scale: appearanceStore.fontScale)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(FleetPalette.secondary)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(16)
         }
@@ -589,14 +589,14 @@ struct SettingsModelsDetailView: View {
       HStack(spacing: 8) {
         Image(systemName: "exclamationmark.triangle.fill")
           .font(.system(size: 13, weight: .semibold))
-          .foregroundStyle(.orange)
+          .foregroundStyle(FleetPalette.warn)
         Text(strings.modelsPoolWaitingBanner(count: waitingCount, providers: waitingProviderNames))
           .extrasFont(13, weight: .medium, scale: appearanceStore.fontScale)
-          .foregroundStyle(.primary)
+          .foregroundStyle(FleetPalette.text)
         Spacer(minLength: 0)
       }
       .padding(12)
-      .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+      .background(FleetPalette.warn.opacity(0.12), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 
     // Section 1: Routing Pool
@@ -604,10 +604,10 @@ struct SettingsModelsDetailView: View {
       HStack(alignment: .firstTextBaseline, spacing: 8) {
         Text(strings.modelsPoolHead)
           .extrasFont(15, weight: .semibold, scale: appearanceStore.fontScale)
-          .foregroundStyle(.primary)
+          .foregroundStyle(FleetPalette.text)
         Text(strings.modelsCountLabel(settings.modelPool.models.count))
           .extrasFont(12, weight: .semibold, scale: appearanceStore.fontScale)
-          .foregroundStyle(.secondary)
+          .foregroundStyle(FleetPalette.secondary)
           .padding(.horizontal, 8)
           .padding(.vertical, 2)
           .background(Color.primary.opacity(0.06), in: Capsule())
@@ -621,7 +621,7 @@ struct SettingsModelsDetailView: View {
           .joined(separator: " · ")
         Text("\(strings.modelsPoolPin): \(priorityText)")
           .extrasFont(12, weight: .medium, scale: appearanceStore.fontScale)
-          .foregroundStyle(.secondary)
+          .foregroundStyle(FleetPalette.secondary)
           .padding(.horizontal, 4)
       }
 
@@ -630,10 +630,10 @@ struct SettingsModelsDetailView: View {
           VStack(alignment: .leading, spacing: 4) {
             Text(strings.modelsPoolEmptyTitle)
               .extrasFont(15, weight: .semibold, scale: appearanceStore.fontScale)
-              .foregroundStyle(.primary)
+              .foregroundStyle(FleetPalette.text)
             Text(strings.modelsPoolEmptyHint)
               .extrasFont(13, weight: .regular, scale: appearanceStore.fontScale)
-              .foregroundStyle(.secondary)
+              .foregroundStyle(FleetPalette.secondary)
           }
           .frame(maxWidth: .infinity, alignment: .leading)
           .padding(16)
@@ -648,7 +648,7 @@ struct SettingsModelsDetailView: View {
         }
         Text(strings.modelsPoolEffortHint)
           .extrasFont(12, weight: .regular, scale: appearanceStore.fontScale)
-          .foregroundStyle(.secondary)
+          .foregroundStyle(FleetPalette.secondary)
           .padding(.horizontal, 4)
       }
     }
@@ -661,7 +661,7 @@ struct SettingsModelsDetailView: View {
     VStack(alignment: .leading, spacing: 10) {
       Text(strings.modelsPoolAddHead)
         .extrasFont(15, weight: .semibold, scale: appearanceStore.fontScale)
-        .foregroundStyle(.primary)
+        .foregroundStyle(FleetPalette.text)
         .padding(.horizontal, 4)
         .padding(.top, 4)
 
@@ -669,7 +669,7 @@ struct SettingsModelsDetailView: View {
         ExtrasCardGroup {
           Text(strings.modelsEmpty)
             .extrasFont(15, weight: .regular, scale: appearanceStore.fontScale)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(FleetPalette.secondary)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(16)
         }
@@ -693,7 +693,7 @@ struct SettingsModelsDetailView: View {
       HStack(spacing: 8) {
         Text(strings.providerDisplayName(group.id))
           .extrasFont(13, weight: .semibold, scale: appearanceStore.fontScale)
-          .foregroundStyle(.secondary)
+          .foregroundStyle(FleetPalette.secondary)
         if let quotaBadge {
           Text(quotaBadge.text)
             .extrasFont(11, weight: .semibold, scale: appearanceStore.fontScale)
@@ -712,16 +712,16 @@ struct SettingsModelsDetailView: View {
                 .extrasFont(11, weight: .bold, scale: appearanceStore.fontScale)
                 .foregroundStyle(.white)
                 .frame(minWidth: 16, minHeight: 16)
-                .background(Color.accentColor, in: Circle())
+                .background(FleetPalette.settingsAccent, in: Circle())
             }
             Text(strings.modelsPoolPin)
               .extrasFont(12, weight: .semibold, scale: appearanceStore.fontScale)
-              .foregroundStyle(isPinned ? Color.accentColor : .secondary)
+              .foregroundStyle(isPinned ? FleetPalette.settingsAccent : .secondary)
           }
           .padding(.horizontal, 10)
           .padding(.vertical, 5)
           .background(
-            isPinned ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.06),
+            isPinned ? FleetPalette.settingsAccent.opacity(0.14) : Color.primary.opacity(0.06),
             in: Capsule()
           )
         }
@@ -765,11 +765,11 @@ struct SettingsModelsDetailView: View {
           HStack(spacing: 6) {
             Text(displayName)
               .extrasFont(15, weight: .semibold, scale: appearanceStore.fontScale)
-              .foregroundStyle(.primary)
+              .foregroundStyle(FleetPalette.text)
             if let ctx = catalogModel?.contextWindow, ctx > 0 {
               Text(Self.formatContextWindow(ctx))
                 .extrasFont(11, weight: .semibold, scale: appearanceStore.fontScale)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(FleetPalette.secondary)
                 .padding(.horizontal, 7)
                 .padding(.vertical, 2)
                 .background(Color.primary.opacity(0.06), in: Capsule())
@@ -778,7 +778,7 @@ struct SettingsModelsDetailView: View {
           if waiting {
             Text(strings.modelsPoolStateWaiting)
               .extrasFont(11, weight: .semibold, scale: appearanceStore.fontScale)
-              .foregroundStyle(.orange)
+              .foregroundStyle(FleetPalette.warn)
           }
         }
         Spacer(minLength: 0)
@@ -816,7 +816,7 @@ struct SettingsModelsDetailView: View {
         } label: {
           Image(systemName: "xmark")
             .font(.system(size: 12, weight: .semibold))
-            .foregroundStyle(.secondary)
+            .foregroundStyle(FleetPalette.secondary)
             .frame(width: 28, height: 28)
             .background(Color.primary.opacity(0.06), in: Circle())
         }
@@ -829,7 +829,7 @@ struct SettingsModelsDetailView: View {
         HStack(spacing: 8) {
           Text(strings.modelsPoolEffortsLabel)
             .extrasFont(12, weight: .medium, scale: appearanceStore.fontScale)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(FleetPalette.secondary)
             .frame(minWidth: 38, alignment: .leading)
           ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
@@ -839,7 +839,7 @@ struct SettingsModelsDetailView: View {
                 if isBase {
                   Text(Self.effortChipLabel(level))
                     .extrasFont(11, weight: .semibold, scale: appearanceStore.fontScale)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(FleetPalette.secondary)
                     .padding(.horizontal, 9)
                     .padding(.vertical, 5)
                     .background(Color.primary.opacity(0.07), in: Capsule())
@@ -849,16 +849,16 @@ struct SettingsModelsDetailView: View {
                   } label: {
                     Text(Self.effortChipLabel(level))
                       .extrasFont(11, weight: .semibold, scale: appearanceStore.fontScale)
-                      .foregroundStyle(isOn ? Color.accentColor : .secondary)
+                      .foregroundStyle(isOn ? FleetPalette.settingsAccent : .secondary)
                       .padding(.horizontal, 9)
                       .padding(.vertical, 5)
                       .background(
-                        isOn ? Color.accentColor.opacity(0.16) : Color.primary.opacity(0.05),
+                        isOn ? FleetPalette.settingsAccent.opacity(0.16) : Color.primary.opacity(0.05),
                         in: Capsule()
                       )
                       .overlay(
                         Capsule()
-                          .stroke(isOn ? Color.accentColor.opacity(0.45) : Color.primary.opacity(0.1), lineWidth: 1)
+                          .stroke(isOn ? FleetPalette.settingsAccent.opacity(0.45) : Color.primary.opacity(0.1), lineWidth: 1)
                       )
                   }
                   .buttonStyle(.plain)
@@ -876,7 +876,7 @@ struct SettingsModelsDetailView: View {
         HStack(spacing: 8) {
           Text(strings.modelsPoolSpeedLabel)
             .extrasFont(12, weight: .medium, scale: appearanceStore.fontScale)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(FleetPalette.secondary)
             .frame(minWidth: 38, alignment: .leading)
           HStack(spacing: 6) {
             ForEach(supportedSpeeds, id: \.self) { speed in
@@ -886,16 +886,16 @@ struct SettingsModelsDetailView: View {
               } label: {
                 Text(strings.modelsSpeedLabel(speed))
                   .extrasFont(11, weight: .semibold, scale: appearanceStore.fontScale)
-                  .foregroundStyle(isSelected ? Color.accentColor : .secondary)
+                  .foregroundStyle(isSelected ? FleetPalette.settingsAccent : .secondary)
                   .padding(.horizontal, 10)
                   .padding(.vertical, 5)
                   .background(
-                    isSelected ? Color.accentColor.opacity(0.16) : Color.primary.opacity(0.05),
+                    isSelected ? FleetPalette.settingsAccent.opacity(0.16) : Color.primary.opacity(0.05),
                     in: Capsule()
                   )
                   .overlay(
                     Capsule()
-                      .stroke(isSelected ? Color.accentColor.opacity(0.45) : Color.primary.opacity(0.1), lineWidth: 1)
+                      .stroke(isSelected ? FleetPalette.settingsAccent.opacity(0.45) : Color.primary.opacity(0.1), lineWidth: 1)
                   )
               }
               .buttonStyle(.plain)
@@ -921,7 +921,7 @@ struct SettingsModelsDetailView: View {
       HStack(spacing: 8) {
         Text(strings.providerDisplayName(provider.id))
           .extrasFont(13, weight: .semibold, scale: appearanceStore.fontScale)
-          .foregroundStyle(.secondary)
+          .foregroundStyle(FleetPalette.secondary)
         if let quotaBadge {
           Text(quotaBadge.text)
             .extrasFont(11, weight: .semibold, scale: appearanceStore.fontScale)
@@ -933,7 +933,7 @@ struct SettingsModelsDetailView: View {
         Spacer(minLength: 0)
         Text(strings.modelsCountLabel(provider.models.count))
           .extrasFont(12, weight: .medium, scale: appearanceStore.fontScale)
-          .foregroundStyle(.secondary)
+          .foregroundStyle(FleetPalette.secondary)
       }
       .padding(.horizontal, 4)
 
@@ -955,11 +955,11 @@ struct SettingsModelsDetailView: View {
                 HStack(spacing: 6) {
                   Text(model.name)
                     .extrasFont(15, weight: .medium, scale: appearanceStore.fontScale)
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(FleetPalette.text)
                   if let ctx = model.contextWindow, ctx > 0 {
                     Text(Self.formatContextWindow(ctx))
                       .extrasFont(11, weight: .semibold, scale: appearanceStore.fontScale)
-                      .foregroundStyle(.secondary)
+                      .foregroundStyle(FleetPalette.secondary)
                       .padding(.horizontal, 7)
                       .padding(.vertical, 2)
                       .background(Color.primary.opacity(0.06), in: Capsule())
@@ -968,7 +968,7 @@ struct SettingsModelsDetailView: View {
                 if let desc = model.description, !desc.isEmpty {
                   Text(desc)
                     .extrasFont(12, weight: .regular, scale: appearanceStore.fontScale)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(FleetPalette.secondary)
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
                 }
@@ -976,11 +976,11 @@ struct SettingsModelsDetailView: View {
               Spacer(minLength: 0)
               Text(isInPool ? strings.modelsPoolAddedButton : strings.modelsPoolAddButton)
                 .extrasFont(12, weight: .semibold, scale: appearanceStore.fontScale)
-                .foregroundStyle(isInPool ? .secondary : Color.accentColor)
+                .foregroundStyle(isInPool ? .secondary : FleetPalette.settingsAccent)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 5)
                 .background(
-                  isInPool ? Color.primary.opacity(0.06) : Color.accentColor.opacity(0.14),
+                  isInPool ? Color.primary.opacity(0.06) : FleetPalette.settingsAccent.opacity(0.14),
                   in: Capsule()
                 )
             }
@@ -1038,11 +1038,11 @@ struct SettingsModelsDetailView: View {
       return nil
     }
     if provider.windows.contains(where: { $0.pressure == "critical" || ($0.usedPercent ?? 0) >= 95 }) {
-      return (strings.modelsPoolStateResting, .red)
+      return (strings.modelsPoolStateResting, FleetPalette.coral)
     }
     guard let maxUsed = provider.windows.compactMap(\.usedPercent).max() else { return nil }
     let rounded = Int(max(0, min(100, maxUsed)).rounded())
-    let color: Color = rounded >= 90 ? .red : (rounded >= 75 ? .orange : .secondary)
+    let color: Color = rounded >= 90 ? FleetPalette.coral : (rounded >= 75 ? FleetPalette.warn : .secondary)
     return (strings.usageUsedPercent(rounded), color)
   }
 
@@ -1080,7 +1080,7 @@ struct SettingsConnectivityDetailView: View {
         HStack(spacing: 12) {
           Text(error)
             .extrasFont(13, weight: .medium, scale: appearanceStore.fontScale)
-            .foregroundStyle(.red)
+            .foregroundStyle(FleetPalette.coral)
           Spacer(minLength: 0)
           Button(strings.retry) {
             Task { await extrasStore.loadConsoleStatus(force: true) }
@@ -1088,7 +1088,7 @@ struct SettingsConnectivityDetailView: View {
           .extrasFont(13, weight: .semibold, scale: appearanceStore.fontScale)
         }
         .padding(12)
-        .background(Color.red.opacity(0.1), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .background(FleetPalette.coral.opacity(0.1), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
       }
 
       if let status = extrasStore.consoleStatus {
@@ -1110,14 +1110,14 @@ struct SettingsConnectivityDetailView: View {
         if !status.portHonored {
           Text(strings.consolePortFallbackNote)
             .extrasFont(13, weight: .regular, scale: appearanceStore.fontScale)
-            .foregroundStyle(.orange)
+            .foregroundStyle(FleetPalette.warn)
             .padding(.horizontal, 6)
         }
       } else if extrasStore.statusLoading {
         ExtrasCardGroup {
           Text(strings.consoleStatusLoading)
             .extrasFont(15, weight: .regular, scale: appearanceStore.fontScale)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(FleetPalette.secondary)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(16)
         }
@@ -1132,11 +1132,11 @@ struct SettingsConnectivityDetailView: View {
     HStack {
       Text(label)
         .extrasFont(15, weight: .medium, scale: appearanceStore.fontScale)
-        .foregroundStyle(.primary)
+        .foregroundStyle(FleetPalette.text)
       Spacer(minLength: 0)
       Text(value)
         .extrasFont(14, weight: .regular, scale: appearanceStore.fontScale)
-        .foregroundStyle(.secondary)
+        .foregroundStyle(FleetPalette.secondary)
     }
     .padding(.horizontal, 16)
     .padding(.vertical, 13)
@@ -1165,7 +1165,7 @@ struct SettingsWhatsNewDetailView: View {
         HStack(spacing: 12) {
           Text(error)
             .extrasFont(13, weight: .medium, scale: appearanceStore.fontScale)
-            .foregroundStyle(.red)
+            .foregroundStyle(FleetPalette.coral)
           Spacer(minLength: 0)
           Button(strings.retry) {
             Task { await extrasStore.loadReleaseNotes(locale: resolvedLanguage, force: true) }
@@ -1173,14 +1173,14 @@ struct SettingsWhatsNewDetailView: View {
           .extrasFont(13, weight: .semibold, scale: appearanceStore.fontScale)
         }
         .padding(12)
-        .background(Color.red.opacity(0.1), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .background(FleetPalette.coral.opacity(0.1), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
       }
 
       if extrasStore.releaseNotesLoading && extrasStore.releaseNotes.isEmpty {
         ExtrasCardGroup {
           Text(strings.whatsNewLoading)
             .extrasFont(15, weight: .regular, scale: appearanceStore.fontScale)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(FleetPalette.secondary)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(16)
         }
@@ -1188,7 +1188,7 @@ struct SettingsWhatsNewDetailView: View {
         ExtrasCardGroup {
           Text(strings.whatsNewEmpty)
             .extrasFont(15, weight: .regular, scale: appearanceStore.fontScale)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(FleetPalette.secondary)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(16)
         }
@@ -1199,27 +1199,27 @@ struct SettingsWhatsNewDetailView: View {
               HStack {
                 Text("v\(note.version)")
                   .extrasFont(16, weight: .semibold, scale: appearanceStore.fontScale)
-                  .foregroundStyle(.primary)
+                  .foregroundStyle(FleetPalette.text)
                 Spacer(minLength: 0)
                 if let date = note.date, !date.isEmpty {
                   Text(date)
                     .extrasFont(12, weight: .regular, scale: appearanceStore.fontScale)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(FleetPalette.secondary)
                 }
               }
               ForEach(note.sections) { section in
                 VStack(alignment: .leading, spacing: 4) {
                   Text(strings.releaseNoteHeading(section.heading))
                     .extrasFont(13, weight: .semibold, scale: appearanceStore.fontScale)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(FleetPalette.secondary)
                   ForEach(Array(section.items.enumerated()), id: \.offset) { _, item in
                     HStack(alignment: .top, spacing: 6) {
                       Text("•")
                         .extrasFont(14, weight: .regular, scale: appearanceStore.fontScale)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(FleetPalette.secondary)
                       Text(item)
                         .extrasFont(14, weight: .regular, scale: appearanceStore.fontScale)
-                        .foregroundStyle(.primary)
+                        .foregroundStyle(FleetPalette.text)
                         .fixedSize(horizontal: false, vertical: true)
                     }
                   }
@@ -1257,12 +1257,12 @@ struct SettingsHelpDetailView: View {
           HStack(alignment: .top, spacing: 12) {
             Image(systemName: "questionmark.circle")
               .font(.system(size: 18, weight: .medium))
-              .foregroundStyle(.secondary)
+              .foregroundStyle(FleetPalette.secondary)
               .frame(width: 24, height: 24)
               .accessibilityHidden(true)
             Text(topic)
               .extrasFont(15, weight: .regular, scale: appearanceStore.fontScale)
-              .foregroundStyle(.primary)
+              .foregroundStyle(FleetPalette.text)
               .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
           }
@@ -1272,7 +1272,7 @@ struct SettingsHelpDetailView: View {
       }
       Text(strings.helpNote)
         .extrasFont(13, weight: .regular, scale: appearanceStore.fontScale)
-        .foregroundStyle(.secondary)
+        .foregroundStyle(FleetPalette.secondary)
         .padding(.horizontal, 6)
     }
   }
@@ -1312,15 +1312,15 @@ struct SettingsVersionDetailView: View {
           if let error = extrasStore.updateCheckError {
             Text(error)
               .extrasFont(14, weight: .medium, scale: appearanceStore.fontScale)
-              .foregroundStyle(.red)
+              .foregroundStyle(FleetPalette.coral)
           } else if extrasStore.effectiveUpdateAvailable, let latest = extrasStore.effectiveLatestVersion {
             Text(strings.updateAvailableLabel(latest))
               .extrasFont(15, weight: .semibold, scale: appearanceStore.fontScale)
-              .foregroundStyle(Color.accentColor)
+              .foregroundStyle(FleetPalette.settingsAccent)
           } else if extrasStore.updateCheckResult != nil || extrasStore.consoleStatus != nil {
             Text(strings.upToDate)
               .extrasFont(15, weight: .regular, scale: appearanceStore.fontScale)
-              .foregroundStyle(.secondary)
+              .foregroundStyle(FleetPalette.secondary)
           }
 
           Button {
@@ -1335,7 +1335,7 @@ struct SettingsVersionDetailView: View {
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 11)
-            .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .background(FleetPalette.settingsAccent, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             .foregroundStyle(.white)
           }
           .buttonStyle(.plain)
@@ -1353,11 +1353,11 @@ struct SettingsVersionDetailView: View {
     HStack {
       Text(label)
         .extrasFont(15, weight: .medium, scale: appearanceStore.fontScale)
-        .foregroundStyle(.primary)
+        .foregroundStyle(FleetPalette.text)
       Spacer(minLength: 0)
       Text(value)
         .extrasFont(14, weight: .regular, scale: appearanceStore.fontScale)
-        .foregroundStyle(.secondary)
+        .foregroundStyle(FleetPalette.secondary)
     }
     .padding(.horizontal, 16)
     .padding(.vertical, 13)

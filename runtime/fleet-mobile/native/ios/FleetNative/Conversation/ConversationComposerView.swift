@@ -1,22 +1,8 @@
 import SwiftUI
 import UIKit
 
-// These small labels sit on the conversation canvas, not a system alert surface.
-private extension ColorScheme {
-  var sendWarningInk: Color {
-    self == .dark ? Color(red: 1, green: 159/255, blue: 159/255)
-                  : Color(red: 173/255, green: 32/255, blue: 41/255)
-  }
-
-  var sendActionInk: Color {
-    self == .dark ? Color(red: 133/255, green: 209/255, blue: 1)
-                  : Color(red: 0, green: 82/255, blue: 140/255)
-  }
-}
-
 // Inline only: leaving the verified conversation removes the text and its selection.
 private struct FailedOriginalView: View {
-  @Environment(\.colorScheme) private var colorScheme
   let original: String
   let strings: ConversationStrings
   let discard: () -> Void
@@ -26,13 +12,13 @@ private struct FailedOriginalView: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 4) {
       HStack {
-        Text(strings.unconfirmedSend).foregroundStyle(colorScheme.sendWarningInk)
+        Text(strings.unconfirmedSend).foregroundStyle(FleetPalette.coral)
         Spacer(minLength: 4)
         Button(expanded ? strings.close : strings.viewOriginal) {
           confirming = false
           expanded.toggle()
         }
-        .tint(colorScheme.sendActionInk)
+        .tint(FleetPalette.aurora)
         .frame(minHeight: 44)
       }
       if expanded {
@@ -46,12 +32,12 @@ private struct FailedOriginalView: View {
         HStack {
           if confirming {
             Button(strings.cancel) { confirming = false }
-              .tint(colorScheme.sendActionInk)
+              .tint(FleetPalette.aurora)
           }
           Button(role: .destructive) {
             if confirming { discard() } else { confirming = true }
           } label: {
-            Text(strings.discardOriginal).foregroundStyle(colorScheme.sendWarningInk)
+            Text(strings.discardOriginal).foregroundStyle(FleetPalette.coral)
           }
         }
         .frame(minHeight: 44)
@@ -118,7 +104,7 @@ struct ConversationComposerView: View {
             }
             .accessibilityIdentifier("conversationRetryConfirm")
           }
-          .tint(colorScheme.sendActionInk)
+          .tint(FleetPalette.aurora)
         }
         .padding(.horizontal, 12)
         .id(prompt.nonce)
@@ -133,11 +119,11 @@ struct ConversationComposerView: View {
         HStack(alignment: .top, spacing: 6) {
           Image(systemName: "exclamationmark.circle.fill")
             .fleetFont(.footnote)
-            .foregroundStyle(.red)
+            .foregroundStyle(FleetPalette.coral)
             .accessibilityHidden(true)
           Text(sendError)
             .fleetFont(.footnote)
-            .foregroundStyle(colorScheme.sendWarningInk)
+            .foregroundStyle(FleetPalette.coral)
             .fixedSize(horizontal: false, vertical: true)
         }
         .padding(.horizontal, 12)
@@ -149,7 +135,7 @@ struct ConversationComposerView: View {
       if !canSend {
         Text(readOnlyHint)
           .fleetFont(.footnote)
-          .foregroundStyle(.secondary)
+          .foregroundStyle(FleetPalette.secondary)
           .frame(maxWidth: .infinity, alignment: .center)
           .padding(.vertical, 10)
           .padding(.horizontal, 14)
@@ -168,11 +154,11 @@ struct ConversationComposerView: View {
                   VStack(alignment: .leading, spacing: 1) {
                     Text(quote.sourceLabel)
                       .fleetFont(.caption2, weight: .semibold)
-                      .foregroundStyle(.secondary)
+                      .foregroundStyle(FleetPalette.secondary)
                       .lineLimit(1)
                     Text(quote.excerpt)
                       .fleetFont(.caption1)
-                      .foregroundStyle(.primary)
+                      .foregroundStyle(FleetPalette.text)
                       .lineLimit(1)
                   }
                   .frame(maxWidth: 200, alignment: .leading)
@@ -182,7 +168,7 @@ struct ConversationComposerView: View {
                     } label: {
                       Image(systemName: "xmark.circle.fill")
                         .font(.system(size: 15))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(FleetPalette.secondary)
                         .frame(minWidth: 28, minHeight: 28)
                     }
                     .buttonStyle(.plain)
@@ -268,12 +254,12 @@ struct ConversationComposerView: View {
   }
 
   private var capsuleBackground: Color {
-    Color(white: colorScheme == .dark ? 44/255 : 1)
+    FleetPalette.capsule
       .opacity(colorScheme == .dark ? 0.92 : 0.94)
   }
 
   private var capsuleBorder: Color {
-    Color(white: colorScheme == .dark ? 61/255 : 211/255)
+    FleetPalette.capsuleRim
   }
 }
 
@@ -299,7 +285,7 @@ struct ConversationComposerInput: View {
       if text.isEmpty {
         Text(placeholder)
           .font(Font(font))
-          .foregroundStyle(.secondary)
+          .foregroundStyle(FleetPalette.secondary)
           .lineLimit(placeholderLineLimit)
           .truncationMode(.tail)
           .fixedSize(horizontal: false, vertical: placeholderLineLimit > 1)
