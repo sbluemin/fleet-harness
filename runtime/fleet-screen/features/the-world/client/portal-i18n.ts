@@ -25,6 +25,7 @@ export type TheWorldPortalKey =
   | "portal.companionGuideEnter"
   | "portal.companionGuideDismiss"
   | "portal.companionGuideCloseAria"
+  | "portal.continueInVillage"
   | "stage.loadingTitle"
   | "stage.loadingSub"
   | "stage.returnConsole"
@@ -51,6 +52,7 @@ const EN: Readonly<Record<TheWorldPortalKey, string>> = {
   "portal.companionGuideEnter": "Enter now",
   "portal.companionGuideDismiss": "Got it",
   "portal.companionGuideCloseAria": "Dismiss Companion entry guide",
+  "portal.continueInVillage": "Continue chat in this village",
   "stage.loadingTitle": "Preparing Starlight Meadow",
   "stage.loadingSub": "Loading 3D villages and gathering Commodores…",
   "stage.returnConsole": "Return to Console",
@@ -78,6 +80,7 @@ const KO: Readonly<Record<TheWorldPortalKey, string>> = {
   "portal.companionGuideEnter": "바로 들어가기",
   "portal.companionGuideDismiss": "확인",
   "portal.companionGuideCloseAria": "컴패니언 진입 안내 닫기",
+  "portal.continueInVillage": "이 마을에서 대화 이어가기",
   "stage.loadingTitle": "별빛 초원을 준비하고 있어요",
   "stage.loadingSub": "3D 마을과 사령관들을 불러오는 중입니다…",
   "stage.returnConsole": "콘솔로 돌아가기",

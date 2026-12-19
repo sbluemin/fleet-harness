@@ -45,8 +45,11 @@ import {
   setInspectedObjectiveId,
   setOverviewMode,
   setToolsMenuOpen,
+  suspendTheWorld,
   useWorldStore,
 } from "../world-store.js";
+import { createTheWorldClient } from "../index.js";
+import { PortalDockEntry } from "./portal-dock-entry.js";
 import { useWorldShortcuts } from "./use-world-shortcuts.js";
 import { WorldAdmiralCustomizer } from "./world-admiral-customizer.js";
 import { WorldChatLog } from "./world-chat-log.js";
@@ -2655,6 +2658,125 @@ describe("World drawer composer auto-focus contract", () => {
       act(() => { openGapBtn.click(); });
       expect(openObjectiveInConsole).toHaveBeenLastCalledWith("cmd-obs", "obj-gap");
       expect(getWorldStoreSnapshot().lifecycle).toBe("suspended");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("jumps from the commodore sidebar menu directly to that village and chat drawer while preserving suspended return", () => {
+    vi.useFakeTimers();
+    try {
+      let worldEnabled = false;
+      const enabledListeners = new Set<() => void>();
+      const closeCommandBoard = vi.fn();
+      const baseDeps = createStubDeps();
+      const bootstrapDeps = {
+        ...baseDeps,
+        commodore: {
+          ...baseDeps.commodore,
+          subscribe: () => () => undefined,
+          read: () => ({ asks: [] }),
+        },
+        readCommodores: () => [],
+        subscribeCommodores: () => () => undefined,
+        clusters: { get: () => [], subscribe: () => () => undefined },
+        getActiveObjectiveId: () => null,
+        getViewedCommodoreId: () => null,
+        isEnabled: () => worldEnabled,
+        subscribeEnabled: (listener: () => void) => {
+          enabledListeners.add(listener);
+          return () => { enabledListeners.delete(listener); };
+        },
+        closeCommandBoard,
+        loadBridge: async () => baseDeps,
+      } as unknown as Parameters<typeof createTheWorldClient>[0];
+      const client = createTheWorldClient(bootstrapDeps);
+      const villageMenu = client.descriptor.theaterContributions?.find((c) => c.id === "village-chat")?.menu;
+      expect(villageMenu).toBeTypeOf("function");
+
+      const mount = document.createElement("div");
+      document.body.appendChild(mount);
+      root = createRoot(mount);
+
+      const onClose = vi.fn();
+      const renderMenu = (commodoreId: string) => {
+        act(() => {
+          root!.render(
+            <div role="menu">
+              {villageMenu?.({
+                theater: { id: commodoreId, label: commodoreId },
+                active: true,
+                language: "ko",
+                onClose,
+              })}
+            </div>,
+          );
+        });
+      };
+
+      // Hidden while theWorld experiment is disabled.
+      renderMenu("cmd-dori");
+      expect(mount.querySelector('[data-testid="commodore-world-village-shortcut"]')).toBeNull();
+
+      // Enable theWorld: simulate suspended World with Tori's drawer open.
+      worldEnabled = true;
+      act(() => {
+        for (const listener of enabledListeners) listener();
+        enterTheWorld({ reducedMotion: true });
+        vi.advanceTimersByTime(250);
+        openActorPanel("commodore:cmd-tori", "chat", null);
+        suspendTheWorld();
+      });
+      expect(getWorldStoreSnapshot().lifecycle).toBe("suspended");
+      expect(getWorldStoreSnapshot().selectedActorId).toBe("commodore:cmd-tori");
+      expect(getWorldStoreSnapshot().interactionMode).toBe("chat");
+
+      // Existing "Return to The World" preserves the previous suspended drawer and queues no sidebar focus override.
+      act(() => {
+        root!.render(<PortalDockEntry deps={bootstrapDeps} locale="ko" />);
+      });
+      const portalBtn = mount.querySelector<HTMLButtonElement>(".the-world-portal-btn")!;
+      act(() => { portalBtn.click(); });
+      expect(getWorldStoreSnapshot().lifecycle).toBe("diving");
+      expect(getWorldStoreSnapshot().selectedActorId).toBe("commodore:cmd-tori");
+      expect(getWorldStoreSnapshot().interactionMode).toBe("chat");
+      expect(getWorldStoreSnapshot().sidebarFocusRequest).toBeNull();
+
+      // Suspend again (with Tori's drawer still open and standup active), then invoke Dori's village menu item.
+      act(() => {
+        vi.advanceTimersByTime(250);
+        openStandup();
+        openActorPanel("commodore:cmd-tori", "chat", null, { preserveStandup: true });
+        suspendTheWorld();
+      });
+      renderMenu("cmd-dori");
+      const item = mount.querySelector<HTMLButtonElement>('[data-testid="commodore-world-village-shortcut"]');
+      expect(item).not.toBeNull();
+      expect(item?.textContent).toBe("이 마을에서 대화 이어가기");
+
+      act(() => { item!.click(); });
+      expect(onClose).toHaveBeenCalledTimes(1);
+      expect(closeCommandBoard).toHaveBeenCalled();
+      const snap = getWorldStoreSnapshot();
+      expect(snap.lifecycle).toBe("diving");
+      expect(snap.standupOpen).toBe(false);
+      expect(snap.interactionMode).toBe("closed");
+      expect(snap.selectedActorId).toBeNull();
+      expect(snap.sidebarFocusRequest).toMatchObject({
+        kind: "commodore",
+        commodoreId: "cmd-dori",
+      });
+
+      // Invoking while The World is already active does not call closeCommandBoard (preserves Flow return snapshot).
+      act(() => { vi.advanceTimersByTime(250); });
+      closeCommandBoard.mockClear();
+      renderMenu("cmd-tori");
+      act(() => { mount.querySelector<HTMLButtonElement>('[data-testid="commodore-world-village-shortcut"]')!.click(); });
+      expect(closeCommandBoard).not.toHaveBeenCalled();
+      expect(getWorldStoreSnapshot().sidebarFocusRequest).toMatchObject({
+        kind: "commodore",
+        commodoreId: "cmd-tori",
+      });
     } finally {
       vi.useRealTimers();
     }

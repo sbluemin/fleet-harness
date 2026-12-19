@@ -11,6 +11,7 @@ export { TheWorldGlyph };
 import { startWormholeCanvas } from "./wormhole-canvas.js";
 import {
   closeActorInteraction,
+  closeStandup,
   enterTheWorld,
   exitTheWorld,
   getWorldStoreSnapshot,
@@ -132,11 +133,48 @@ export interface TheWorldClient {
   /** 기존 호환 별칭 — 백그라운드 절전 상주로 내린다. */
   readonly close: () => void;
   readonly focusCommodore: (commodoreId: string) => void;
+  readonly enterCommodoreVillage: (commodoreId: string) => void;
   readonly focusObjective: (commodoreId: string, objectiveId: string) => void;
   readonly enterObjectiveQuest: (commodoreId: string, objectiveId: string) => void;
   readonly openTaskforce: (taskforceId: string) => void;
   readonly enterTaskforceRoundtable: (taskforceId: string) => void;
   readonly toggleShortcut: () => boolean;
+}
+
+function CommodoreVillageMenuItem({
+  deps,
+  commodoreId,
+  language,
+  onClose,
+  onEnter,
+}: {
+  readonly deps: TheWorldBootstrapDeps;
+  readonly commodoreId: string;
+  readonly language: "en" | "ko";
+  readonly onClose: () => void;
+  readonly onEnter: (commodoreId: string) => void;
+}) {
+  const enabled = useSyncExternalStore(deps.subscribeEnabled, deps.isEnabled, deps.isEnabled);
+  if (!enabled || !commodoreId || commodoreId.startsWith("taskforce:")) return null;
+  const t = getPortalT(language);
+  return (
+    <button
+      type="button"
+      role="menuitem"
+      className="theater-menu-item"
+      data-testid="commodore-world-village-shortcut"
+      data-commodore-id={commodoreId}
+      onClick={() => {
+        onClose();
+        onEnter(commodoreId);
+      }}
+    >
+      <span className="theater-menu-check" aria-hidden="true">
+        <TheWorldGlyph strokeWidth={1.3} />
+      </span>
+      <span className="theater-menu-label">{t("portal.continueInVillage")}</span>
+    </button>
+  );
 }
 
 export function createTheWorldClient(deps: TheWorldBootstrapDeps): TheWorldClient {
@@ -182,6 +220,20 @@ export function createTheWorldClient(deps: TheWorldBootstrapDeps): TheWorldClien
       {
         id: "portal",
         render: ({ compact }) => <PortalDockEntry deps={deps} compact={compact} />,
+      },
+    ],
+    theaterContributions: [
+      {
+        id: "village-chat",
+        menu: ({ theater, language, onClose }) => (
+          <CommodoreVillageMenuItem
+            deps={deps}
+            commodoreId={theater.id}
+            language={language}
+            onClose={onClose}
+            onEnter={enterCommodoreVillage}
+          />
+        ),
       },
     ],
   };
@@ -258,6 +310,18 @@ export function createTheWorldClient(deps: TheWorldBootstrapDeps): TheWorldClien
     requestSidebarFocusCommodore(commodoreId);
   }
 
+  function enterCommodoreVillage(commodoreId: string): void {
+    if (!deps.isEnabled() || !commodoreId) return;
+    closeStandup();
+    const lifecycle = getWorldStoreSnapshot().lifecycle;
+    if (lifecycle !== "open" && lifecycle !== "diving") {
+      deps.closeCommandBoard?.();
+      closeActorInteraction();
+      enterTheWorld({ reducedMotion: deps.isReducedMotion() });
+    }
+    requestSidebarFocusCommodore(commodoreId);
+  }
+
   function focusObjective(commodoreId: string, objectiveId: string): void {
     if (!isActive()) return;
     requestSidebarFocusObjective(commodoreId, objectiveId);
@@ -323,6 +387,7 @@ export function createTheWorldClient(deps: TheWorldBootstrapDeps): TheWorldClien
     unload,
     close,
     focusCommodore,
+    enterCommodoreVillage,
     focusObjective,
     enterObjectiveQuest,
     openTaskforce,
