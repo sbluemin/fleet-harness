@@ -211,6 +211,7 @@ const NEGOTIATION_PATTERN = /^([1-9][0-9]*)\/([a-z]+)(?:;key=([A-Za-z0-9._-]+))?
 const CONTROL_CHARS = /[\u0000-\u001F\u007F-\u009F]/gu;
 const MULTI_SPACE = /\s+/gu;
 
+const EVENT_KEYS = new Set(["event", "data"]);
 const DEVICES_PAYLOAD_KEYS = new Set(["v", "rev", "selfId", "devices"]);
 const DEVICE_ROW_KEYS = new Set(["id", "name", "kind", "state"]);
 const AUDIENCE_KEYS = new Set(["v", "surface", "target", "enabled"]);
@@ -286,11 +287,7 @@ function parseWithServerDeviceId<T extends object>(
   if (ver === "ignore") return ignore("unsupported-version");
   const record = raw as Record<string, unknown>;
   if (!isPresenceOpaqueId(record.deviceId)) return reject("invalid_device_id");
-  const deviceId = record.deviceId;
-  const withoutDeviceId: Record<string, unknown> = {};
-  for (const key of Object.keys(record)) {
-    if (key !== "deviceId") withoutDeviceId[key] = record[key];
-  }
+  const { deviceId, ...withoutDeviceId } = record;
   const result = parseClient(withoutDeviceId, lastSeq);
   if (result.status !== "apply") return result;
   return apply({ ...result.data, deviceId });
@@ -589,23 +586,21 @@ export function parsePresenceDevicesPayload(
 
   const seenIds = new Set<string>();
   const devices: PresenceDeviceRow[] = [];
-  let selfCount = 0;
 
   for (const entry of record.devices) {
     if (!isRecord(entry) || !hasExactKeys(entry, DEVICE_ROW_KEYS)) return reject("invalid_device_row");
     if (!isPresenceOpaqueId(entry.id)) return reject("invalid_device_id");
     if (seenIds.has(entry.id)) return reject("duplicate_device_id");
     if (!isValidDeviceName(entry.name)) return reject("invalid_device_name");
-    if (entry.kind !== "desktop" && entry.kind !== "browser" && entry.kind !== "ios" && entry.kind !== "android") {
+    if (!isPresenceDeviceKind(entry.kind)) {
       return reject("invalid_device_kind");
     }
     if (entry.state !== "online" && entry.state !== "away") return reject("invalid_device_state");
     seenIds.add(entry.id);
-    if (entry.id === record.selfId) selfCount += 1;
     devices.push({ id: entry.id, name: entry.name, kind: entry.kind, state: entry.state });
   }
 
-  if (selfCount !== 1) return reject("self_id_not_unique_in_devices");
+  if (!seenIds.has(record.selfId)) return reject("self_id_not_unique_in_devices");
   return apply({ v: PRESENCE_PROTOCOL_VERSION, rev: record.rev, selfId: record.selfId, devices });
 }
 
@@ -615,7 +610,7 @@ export function parsePresenceDevicesFrame(
 ): PresenceParseResult<PresenceDevicesPayload> {
   if (!isRecord(frame)) return reject("frame_not_an_object");
   if (frame.event !== PRESENCE_EVENTS.devices) return ignore("unknown-event");
-  if (!("data" in frame)) return reject("missing_data");
+  if (!hasExactKeys(frame, EVENT_KEYS)) return reject("unexpected_keys");
   return parsePresenceDevicesPayload(frame.data, lastRev);
 }
 
@@ -626,7 +621,7 @@ export function parsePresenceAudiencePayload(raw: unknown): PresenceParseResult<
   const record = raw as Record<string, unknown>;
   if (!hasExactKeys(record, AUDIENCE_KEYS)) return reject("unexpected_keys");
   if (!isPresenceSurface(record.surface)) return reject("invalid_surface");
-  if (!isPresenceOpaqueId(record.target)) return reject("invalid_target");
+  if (typeof record.target !== "string" || !parsePresenceTarget(record.target)) return reject("invalid_target");
   if (typeof record.enabled !== "boolean") return reject("invalid_enabled");
   return apply({
     v: PRESENCE_PROTOCOL_VERSION,
@@ -651,7 +646,7 @@ export function parsePresenceActivityClientPayload(
   if (!isPresenceActivityMode(record.mode)) return reject("invalid_mode");
   if (record.mode === "idle") {
     if (record.target !== null) return reject("idle_must_clear_target");
-  } else if (record.target !== null && !isPresenceOpaqueId(record.target)) {
+  } else if (record.target !== null && (typeof record.target !== "string" || !parsePresenceTarget(record.target))) {
     return reject("invalid_target");
   }
   return apply({
@@ -682,7 +677,7 @@ export function parsePresenceCursorClientPayload(
   if (!isPositiveSafeInt(record.seq)) return reject("invalid_seq");
   if (record.seq <= lastSeq) return ignore("stale-seq");
   if (!isPresenceSurface(record.surface)) return reject("invalid_surface");
-  if (!isPresenceOpaqueId(record.target)) return reject("invalid_target");
+  if (typeof record.target !== "string" || !parsePresenceTarget(record.target)) return reject("invalid_target");
 
   if (!record.visible) {
     if (!hasExactKeys(record, CURSOR_HIDDEN_C2S_KEYS)) return reject("unexpected_keys");
@@ -696,7 +691,7 @@ export function parsePresenceCursorClientPayload(
   }
 
   if (!hasExactKeys(record, CURSOR_VISIBLE_C2S_KEYS)) return reject("unexpected_keys");
-  if (!isPresenceOpaqueId(record.anchor)) return reject("invalid_anchor");
+  if (typeof record.anchor !== "string" || !isAllowedPresenceTargetAnchor(record.target, record.anchor)) return reject("invalid_anchor");
   if (!isValidPoint(record.point)) return reject("invalid_point");
   return apply({
     v: PRESENCE_PROTOCOL_VERSION,
@@ -728,8 +723,8 @@ export function parsePresenceClickClientPayload(
   if (!isPositiveSafeInt(record.seq)) return reject("invalid_seq");
   if (record.seq <= lastSeq) return ignore("stale-seq");
   if (!isPresenceSurface(record.surface)) return reject("invalid_surface");
-  if (!isPresenceOpaqueId(record.target)) return reject("invalid_target");
-  if (!isPresenceOpaqueId(record.anchor)) return reject("invalid_anchor");
+  if (typeof record.target !== "string" || !parsePresenceTarget(record.target)) return reject("invalid_target");
+  if (typeof record.anchor !== "string" || !isAllowedPresenceTargetAnchor(record.target, record.anchor)) return reject("invalid_anchor");
   if (!isValidPoint(record.point)) return reject("invalid_point");
   return apply({
     v: PRESENCE_PROTOCOL_VERSION,

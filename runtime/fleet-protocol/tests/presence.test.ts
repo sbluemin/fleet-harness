@@ -166,175 +166,36 @@ test("cross-surface target IDs and internal anchors stay unified and permission-
 });
 
 test("direction-specific allowlists reject forbidden fields, out-of-range coords, and sender deviceId", () => {
-  // C2S must never accept deviceId or free-text fields.
-  assertEqual(
-    parsePresenceActivityClientPayload({
-      v: 1,
-      deviceId: "w1",
-      seq: 1,
-      surface: "flow",
-      target: "board:b1",
-      mode: "viewing",
-    }).status,
-    "reject",
-    "C2S activity rejects deviceId",
-  );
-  assertEqual(
-    parsePresenceActivityClientPayload({
-      v: 1,
-      seq: 1,
-      surface: "flow",
-      target: "board:b1",
-      mode: "editing",
-      text: "secret draft",
-    }).status,
-    "reject",
-    "C2S activity rejects draft text",
-  );
-  assertEqual(
-    parsePresenceActivityClientPayload({
-      v: 1,
-      seq: 1,
-      surface: "flow",
-      target: "board:b1",
-      mode: "idle",
-    }).status,
-    "reject",
-    "idle mode must clear target to null",
-  );
-  assertEqual(
-    parsePresenceActivityClientPayload({
-      v: 1,
-      seq: 1,
-      surface: "flow",
-      target: null,
-      mode: "idle",
-    }).status,
-    "apply",
-    "idle mode with null target accepted",
-  );
+  const base = { v: 1, seq: 1, surface: "flow", target: "board:b1" };
+  const activity = { ...base, mode: "editing" };
+  const sample = { ...base, anchor: "card:c8", point: { u: 0.42, v: 0.68 } };
+  const audience = { v: 1, surface: "flow", target: base.target, enabled: true };
+  const deviceId = "w1";
 
-  // S2C activity includes deviceId.
-  const s2cActivity = parsePresenceActivityServerPayload({
-    v: 1,
-    deviceId: "w1",
-    seq: 2,
-    surface: "flow",
-    target: "board:b1",
-    mode: "viewing",
-  });
-  assertEqual(s2cActivity.status, "apply", "S2C activity accepted");
+  assertEqual(parsePresenceActivityClientPayload({ ...activity, deviceId }).status, "reject", "forged sender");
+  assertEqual(parsePresenceActivityClientPayload({ ...activity, text: "draft" }).status, "reject", "draft text");
+  assertEqual(parsePresenceActivityClientPayload({ ...activity, target: "draft" }).status, "reject", "unknown target");
+  assertEqual(parsePresenceActivityClientPayload({ ...base, mode: "idle" }).status, "reject", "idle must clear target");
+  assertEqual(parsePresenceActivityClientPayload({ ...base, mode: "idle", target: null }).status, "apply", "clear");
+  assertEqual(parsePresenceActivityServerPayload({ ...activity, deviceId }).status, "apply", "activity");
 
-  // Cursor rejects out-of-bounds coordinates (never clamps to edge) and rejects anchor/point when visible=false.
-  assertEqual(
-    parsePresenceCursorClientPayload({
-      v: 1,
-      seq: 3,
-      surface: "browser",
-      target: "tab:t1:1",
-      anchor: "viewport",
-      point: { u: 1.01, v: 0.5 },
-      visible: true,
-    }).status,
-    "reject",
-    "out-of-bounds u rejected",
-  );
-  assertEqual(
-    parsePresenceCursorClientPayload({
-      v: 1,
-      seq: 3,
-      surface: "browser",
-      target: "tab:t1:1",
-      anchor: "viewport",
-      point: { u: Number.NaN, v: 0.5 },
-      visible: true,
-    }).status,
-    "reject",
-    "NaN u rejected",
-  );
-  assertEqual(
-    parsePresenceCursorClientPayload({
-      v: 1,
-      seq: 4,
-      surface: "flow",
-      target: "board:b1",
-      anchor: "card:c8",
-      point: { u: 0.4, v: 0.6 },
-      visible: false,
-    }).status,
-    "reject",
-    "hidden cursor rejects anchor/point",
-  );
-
-  const hidden = createCursorHiddenClientPayload(5, "flow", "board:b1");
-  assertEqual(parsePresenceCursorClientPayload(hidden).status, "apply", "hidden cursor clear accepted");
-  assertEqual(
-    parsePresenceCursorServerPayload({ ...hidden, deviceId: "w1" }).status,
-    "apply",
-    "S2C hidden cursor accepted",
-  );
-
-  // Click carries its own point and forbids input/button fields.
-  assertEqual(
-    parsePresenceClickClientPayload({
-      v: 1,
-      seq: 6,
-      surface: "flow",
-      target: "board:b1",
-      anchor: "card:c8",
-      point: { u: 0.42, v: 0.68 },
-      button: 0,
-    }).status,
-    "reject",
-    "click rejects button field",
-  );
-  assertEqual(
-    parsePresenceClickServerPayload({
-      v: 1,
-      deviceId: "w1",
-      seq: 6,
-      surface: "flow",
-      target: "board:b1",
-      anchor: "card:c8",
-      point: { u: 0.42, v: 0.68 },
-    }).status,
-    "apply",
-    "S2C click accepted",
-  );
-
-  // Audience payload strictly matches v1 shape.
-  assertEqual(
-    parsePresenceAudiencePayload({
-      v: 1,
-      surface: "flow",
-      target: "board:b1",
-      enabled: true,
-    }).status,
-    "apply",
-    "audience accepted",
-  );
-  assertEqual(
-    parsePresenceAudiencePayload({
-      v: 2,
-      surface: "flow",
-      target: "board:b1",
-      enabled: true,
-    }).status,
-    "ignore",
-    "future audience version ignored",
-  );
-
-  // Devices payload rejects missing selfId or oversized names.
-  assertEqual(
-    parsePresenceDevicesPayload({
-      v: 1,
-      rev: 1,
-      selfId: "missing",
-      devices: [{ id: "m1", name: "Phone", kind: "ios", state: "online" }],
-    }).status,
-    "reject",
-    "missing selfId rejected",
-  );
+  for (const u of [1.01, Number.NaN]) {
+    const cursor = { ...sample, visible: true, point: { u, v: 0.5 } };
+    assertEqual(parsePresenceCursorClientPayload(cursor).status, "reject", "out-of-bounds point");
+  }
+  assertEqual(parsePresenceCursorClientPayload({ ...sample, visible: false }).status, "reject", "hidden point");
+  const hidden = createCursorHiddenClientPayload(5, "flow", base.target);
+  assertEqual(parsePresenceCursorClientPayload(hidden).status, "apply", "clear");
+  assertEqual(parsePresenceCursorServerPayload({ ...hidden, deviceId }).status, "apply", "server clear");
+  assertEqual(parsePresenceClickClientPayload({ ...sample, button: 0 }).status, "reject", "button");
+  assertEqual(parsePresenceClickClientPayload({ ...sample, anchor: "entry:m1" }).status, "reject", "wrong anchor");
+  assertEqual(parsePresenceClickServerPayload({ ...sample, deviceId }).status, "apply", "click");
+  assertEqual(parsePresenceAudiencePayload(audience).status, "apply", "audience");
+  assertEqual(parsePresenceAudiencePayload({ ...audience, v: 2 }).status, "ignore", "future audience version");
+  assertEqual(parsePresenceDevicesPayload({
+    v: 1, rev: 1, selfId: "missing",
+    devices: [{ id: "m1", name: "Phone", kind: "ios", state: "online" }],
+  }).status, "reject", "missing selfId");
 });
 
 test("rate limiter enforces 12/s cursor, 4/s click, 2/s activity and coalescer replaces pending moves with hide", () => {
