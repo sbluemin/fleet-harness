@@ -233,7 +233,7 @@ describe("fleet-chrome MCP host", () => {
 });
 
 describe("Fleet Chrome preview lifecycle", () => {
-  it("isolates live control, drops stale captures and stops on release, tab closure or disconnect", async () => {
+  it("preserves live control across timeouts, drops stale captures and stops on release, tab closure or disconnect", async () => {
     vi.useFakeTimers();
     const requests: FleetChromeRequest[] = [];
     const changed = vi.fn();
@@ -338,10 +338,25 @@ describe("Fleet Chrome preview lifecycle", () => {
       await reply(stale, { ...tab, data: bytes.toString("base64") });
       expect(await relay.previewFrame(other)).toBeNull();
       expect(relay.previews()[0]?.tabId).toBe(fresh);
+      // The relay maps the preview deadline's abort to chrome_cancelled.
+      const delayed = relay.previewFrame(fresh, expanded);
+      await route("POST", { id: requests.shift()!.id, result: { error: "chrome_cancelled" } });
+      expect(await delayed).toBeUndefined();
+      expect(relay.previews()[0]?.tabId).toBe(fresh);
       await vi.advanceTimersByTimeAsync(1000);
       expect(requests[0]?.command.input).toEqual({ frame: false });
+      await route("POST", { id: requests.shift()!.id, result: { error: "timeout" } });
+      expect(relay.previews()[0]?.tabId).toBe(fresh);
+      await vi.advanceTimersByTimeAsync(1000);
+      await reply(requests.shift()!, tab);
+      const recovered = relay.previewFrame(fresh, expanded);
+      await reply(requests.shift()!, { ...tab, data: bytes.toString("base64") });
+      expect(await recovered).toEqual(bytes);
+      await vi.advanceTimersByTimeAsync(1000);
       await reply(requests.shift()!, null);
       expect(relay.previews()).toEqual([]);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(requests).toEqual([]);
       const abort = new AbortController();
       const running = control(abort.signal);
       await reply(requests.pop()!, tab);
