@@ -111,6 +111,7 @@ describe("console update apply worker", () => {
     const signalLog = path.join(root, "unrelated-signals.log");
     const unrelated = spawn(process.execPath, ["-e", `process.on("SIGTERM", () => require("fs").appendFileSync(${JSON.stringify(signalLog)}, "SIGTERM\\n")); setInterval(() => {}, 1 << 30);`], { stdio: "ignore" });
     const daemonPidFile = path.join(root, "new-console.pid");
+    let workerExit: Promise<void> | undefined;
     try {
       const globalRoot = path.join(root, "global");
       const packageRoot = path.join(globalRoot, "@dotobokuri", "fleet-console");
@@ -135,6 +136,11 @@ describe("console update apply worker", () => {
         tmpDir: root,
         preflightInstall: () => ({ bin: process.execPath, command: "npm", globalRoot, prefixArgs: [packageManager] }),
         downloadTarball: async () => ({ ok: true, tarballPath: path.join(root, "fleet-console-1.2.3.tgz") }),
+        spawnWorker: (file, args, options) => {
+          const worker = spawn(file, args, options);
+          if (worker.pid !== undefined) workerExit = new Promise<void>((resolve) => worker.once("exit", () => resolve()));
+          return worker;
+        },
         serverModulePath: nextConsole,
         // The built lifecycle runtime, as an installed Console ships it beside its bundle.
         workerRuntimePath: fileURLToPath(new URL("../dist/lifecycle-worker-runtime.mjs", import.meta.url)),
@@ -163,8 +169,10 @@ describe("console update apply worker", () => {
       expect(unrelated.signalCode).toBeNull();
       expect(fs.existsSync(signalLog)).toBe(false);
     } finally {
+      // The worker publishes completed before its final status and log writes. Let it finish before afterEach removes the directory.
       unrelated.kill("SIGKILL");
       try { process.kill(Number(fs.readFileSync(daemonPidFile, "utf8")), "SIGKILL"); } catch { /* never started */ }
+      await workerExit;
     }
   }, 30_000);
 
