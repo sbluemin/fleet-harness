@@ -2687,7 +2687,13 @@ describe("Objectives contract", () => {
       return found;
     });
     const firstImage = image();
-    const boardTools = createCommodoreBoardTools(ctx, store, launch, "c1", readAttachments);
+    const requestTaskforceId = randomUUID();
+    const resolveTaskforceId = (refOrId: string) => {
+      if (refOrId === "T1") return requestTaskforceId;
+      if (/^T\d+$/.test(refOrId)) throw Object.assign(new Error("stale_taskforce_ref"), { code: "stale_taskforce_ref", details: { taskforces: [{ taskforceId: "T1", name: "TF", members: [] }] } });
+      return refOrId;
+    };
+    const boardTools = createCommodoreBoardTools(ctx, store, launch, "c1", readAttachments, undefined, resolveTaskforceId);
     const commodore = boardCalls(boardTools);
     const run = boardTools.find((tool) => tool.name === "objective_run")!;
     expect(boardTools.map((tool) => tool.name).sort()).toEqual(["objective_consult", "objective_manage", "objective_review", "objective_run", "objective_view"]);
@@ -2727,8 +2733,9 @@ describe("Objectives contract", () => {
     // 사람이 정한 사령관 설정은 사람의 명시 선택이다 — candidates 에 없어도 실행 카탈로그에서 고를 수 있으면 구상·개시가 그 모델을 쓴다.
     configured = { model: "opus[1m]", effort: "high", speed: "fast" };
     const actor = { kind: "commodore", commodoreId: "c1" };
-    const requestSource = { kind: "taskforce", taskforceId: randomUUID(), seq: 7 };
-    const created = await board({ action: "add", theaterId: "t1", title: "Sealed loop", note: "Verify and hand off", dueDate: "2026-10-31", attachmentIds: [firstImage], requestSource });
+    const requestSource = { kind: "taskforce", taskforceId: requestTaskforceId, seq: 7 };
+    expect(await commodore.execute({ action: "add", theaterId: "t1", title: "Stale ref", requestSource: { kind: "taskforce", taskforceId: "T9", seq: 7 } }, { cwd: workspace })).toMatchObject({ isError: true, structuredContent: { error: "stale_taskforce_ref" } });
+    const created = await board({ action: "add", theaterId: "t1", title: "Sealed loop", note: "Verify and hand off", dueDate: "2026-10-31", attachmentIds: [firstImage], requestSource: { kind: "taskforce", taskforceId: "T1", seq: 7 } });
     expect(created).toMatchObject({ stored: { dueDate: "2026-10-31", requestSource } });
     const id = created.objectiveId as string;
     expect(store.find(id)!.commander).not.toHaveProperty("model");

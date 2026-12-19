@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { NOFOLLOW_FLAG, safeLstat, writeAtomicSync } from "@fleet-console/infra";
 import { TASKFORCE_ID } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
+import { TASKFORCE_SHORT_REF } from "../../commodore/host/taskforce-refs.js";
 import type { StoredObjective } from "@fleet-console/protocol/features/objectives/shared/types";
 import { z } from "zod";
 import { looksSecret } from "../../commodore/host/memory.js";
@@ -15,6 +16,10 @@ const validId = z.string().refine((s) => uuid.safeParse(s).success);
 const scopeId = z.string().min(1).max(128).describe("Objective whose workspace to manage.");
 const person = z.strictObject({
   source: z.string().refine((s) => s === "own" || TASKFORCE_ID.test(s)),
+  seq: z.number().int().positive(),
+});
+const inputPerson = z.strictObject({
+  source: z.string().refine((s) => s === "own" || TASKFORCE_ID.test(s) || TASKFORCE_SHORT_REF.test(s)),
   seq: z.number().int().positive(),
 });
 const consults = z.array(z.strictObject({ objectiveId: z.string().min(1).max(128), consultId: validId }))
@@ -36,7 +41,7 @@ export const standingActions = {
   standing_list: { kind: "read", callers: ["commodore"], input: z.object({ scopeId }) },
   standing_save: { kind: "write", callers: ["commodore"], input: z.object({
     scopeId, text, why, standingId: validId.optional(), version: version.optional(),
-    person: person.optional().describe("Person's standing instruction (own or TaskForce id + seq), or cite replies from 2+ objectives."),
+    person: inputPerson.optional().describe("Person's standing instruction (own or TaskForce id + seq), or cite replies from 2+ objectives."),
     consults: consults.optional(),
   }) },
   standing_revoke: { kind: "write", callers: ["commodore"], input: z.object({ scopeId, standingId: validId, version }) },

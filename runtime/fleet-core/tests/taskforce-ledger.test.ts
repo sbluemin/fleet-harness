@@ -27,38 +27,36 @@ import type { CommodoreEvent } from "@fleet-console/protocol/features/commodore/
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true }); });
 
-function harness() {
-  const consoleDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-taskforce-"));
-  dirs.push(consoleDataDir);
-  const events: TaskforceEvent[] = [];
-  let clock = 1_000;
-  const store = createTaskforceStore({ root: path.join(consoleDataDir, "taskforce"), emit: (event) => events.push(event), now: () => clock++ });
-  const reopen = (): TaskforceStore =>
-    createTaskforceStore({ root: path.join(consoleDataDir, "taskforce"), emit: () => undefined, now: () => clock++ });
-  return { consoleDataDir, events, store, route: routesFor(store), reopen };
-}
-
 function routesFor(store: TaskforceStore) {
-  let routeBody: unknown = {};
-  let routeResult: { status: number; value: unknown } = { status: 0, value: null };
-  const ctx = {
-    host: {
-      security: { isTerminalAuthorized: () => true },
-      http: { readJsonBody: async () => routeBody, writeJson: (_res: unknown, status: number, value: unknown) => { routeResult = { status, value }; } },
-    },
-  } as unknown as TaskforceRouteContext;
   return async (
     name: string,
     body: Record<string, unknown>,
     headers?: Record<string, string>,
     hooks?: Partial<import("../features/commodore/host/taskforce/routes.js").TaskforceRouteHooks>,
   ) => {
-    routeBody = body;
-    routeResult = { status: 0, value: null };
+    let routeResult: { status: number; value: unknown } = { status: 0, value: null };
+    const ctx = {
+      host: {
+        security: { isTerminalAuthorized: () => true },
+        http: { readJsonBody: async () => body, writeJson: (_res: unknown, status: number, value: unknown) => { routeResult = { status, value }; } },
+      },
+    } as unknown as TaskforceRouteContext;
     const target = createTaskforceRoutes(ctx, store, { isKnownCommodore: () => true, ...hooks }).find((entry) => entry.name === name)!;
     await target.handler({ req: { method: target.method, headers } as never, res: {} as never, pathname: `/api/v1/${name}` });
     return routeResult as { status: number; value: Record<string, unknown> };
   };
+}
+
+function harness() {
+  const consoleDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-taskforce-"));
+  dirs.push(consoleDataDir);
+  const events: TaskforceEvent[] = [];
+  let clock = 1_000;
+  const store = createTaskforceStore({ root: path.join(consoleDataDir, "taskforce"), emit: (event) => events.push(event), now: () => clock++ });
+  const route = routesFor(store);
+  const reopen = (): TaskforceStore =>
+    createTaskforceStore({ root: path.join(consoleDataDir, "taskforce"), emit: () => undefined, now: () => clock++ });
+  return { consoleDataDir, events, store, route, reopen };
 }
 
 describe("taskforce ledger", () => {
@@ -243,10 +241,11 @@ function runtimeHarness(
   fs.mkdirSync(theaterRoot, { recursive: true });
   const a = randomUUID();
   const b = randomUUID();
+  const c = randomUUID();
   const commodoreEvents: CommodoreEvent[] = [];
   const tfEvents: TaskforceEvent[] = [];
   const store: CommodoreStore = createCommodoreStore({
-    dirOf: (id) => (id === a || id === b ? path.join(consoleDataDir, "commodore", id) : null),
+    dirOf: (id) => (id === a || id === b || id === c ? path.join(consoleDataDir, "commodore", id) : null),
     theatersOf: () => [],
     theaterIdsOf: () => [],
     emit: (event) => commodoreEvents.push(event),
@@ -281,8 +280,9 @@ function runtimeHarness(
       };
     },
   };
+  const bindingsByCommodore = new Map<string, import("../features/objectives/shared/commodore-board.js").CommodoreTurnBindings>();
   const board: CommodoreBoardAdapter = {
-    tools: () => [...extraBoardTools],
+    tools: (id, turn) => { bindingsByCommodore.set(id, turn); return [...extraBoardTools]; },
     watch: () => ({ recount: () => new Map<CommodoreBoardWakeCode, number>(), scope: () => null, brief: () => null, attribute: (tool) => tool, empty: () => false, dispose: () => {} }),
     objective: (commodoreId, id) => { const found = objectives.get(id); return found ? { ...found, commodoreId } : null; },
   };
@@ -290,7 +290,7 @@ function runtimeHarness(
     store,
     agent,
     theaterIds: () => [],
-    cwd: (id) => (id === a || id === b ? theaterRoot : null),
+    cwd: (id) => (id === a || id === b || id === c ? theaterRoot : null),
     experiments,
     theater: () => ({ label: "x", root: theaterRoot }),
     board: () => board,
@@ -298,7 +298,7 @@ function runtimeHarness(
     onTaskforceEvent: (event) => tfEvents.push(event),
     emit: (event) => commodoreEvents.push(event),
   });
-  return { consoleDataDir, theaterRoot, ids: { a, b }, store, taskforce, sessions, supervisor, tfEvents };
+  return { consoleDataDir, theaterRoot, ids: { a, b, c }, bindingsByCommodore, store, taskforce, sessions, supervisor, tfEvents };
 }
 
 describe("taskforce runtime", () => {
@@ -361,7 +361,7 @@ describe("taskforce runtime", () => {
       expect(sessionOf("Beta").sent[0]).toContain(personText);
       for (const alias of ["Alpha", "Beta"]) {
         expect(sessionOf(alias).images[0]).toEqual([{ type: "image", source: { type: "base64", media_type: "image/png", data: imageBytes.toString("base64") } }]);
-        expect(sessionOf(alias).sent[0]).toContain(`id: ${taskforceId}, seq 2 (image ×1)`);
+        expect(sessionOf(alias).sent[0]).toContain("id: T1, seq 2 (image ×1)");
       }
       const post = async (alias: string, text: string, to: readonly string[] | "none" = alias === "Alpha" ? [b] : [a]) => {
         const result = await sessionOf(alias).tools.get("taskforce")!.execute({ action: "post", taskforceId, text, to }, { cwd: h.theaterRoot, toolCallId: alias } as never);
@@ -898,6 +898,104 @@ describe("taskforce runtime", () => {
     expect(third.nextScan).toBeUndefined();
   });
 
+  it("resumes only the outstanding handoff once, even after a reload and competing clicks", async () => {
+    vi.useFakeTimers();
+    const h = runtimeHarness();
+    try {
+      const { a, b } = h.ids;
+      const { taskforce } = h;
+      const id = taskforce.create({ name: "릴레이", topic: "토론", members: [a, b] }).state.id;
+      const post = (text: string, mentions: string[] = [], replyTo?: number) =>
+        taskforce.append(id, { speaker: { kind: "commodore", commodoreId: a }, text, mentions, replyTo }).entry;
+      taskforce.advanceReadSeq(id, a, 1);
+      taskforce.advanceReadSeq(id, b, 1);
+      const quote = post("인용할 원문");
+      for (let i = 2; i < 15; i++) post(String(i));
+      const source = post("다음은 16", [b], quote.seq);
+      taskforce.forget(id);
+      h.supervisor.sync("started");
+      await vi.advanceTimersByTimeAsync(TF_PERSON_QUIET_MS);
+      expect(h.sessions).toHaveLength(0);
+      expect(taskforce.read(id)?.chain.pause).toEqual({ seq: source.seq, targets: [b] });
+      const route = routesFor(taskforce);
+      const resume = () => route("taskforce/continue", { taskforceId: id, pauseSeq: source.seq });
+      const responses = await Promise.all([resume(), resume()]);
+      expect(responses.map((response) => response.status)).toEqual([200, 200]);
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 10);
+      expect(h.sessions).toHaveLength(1);
+      const beta = h.sessions[0]!;
+      expect(beta.name).toContain("Beta");
+      expect(beta.sent[0]?.split(source.text)).toHaveLength(2);
+      expect(beta.sent[0]).toContain(quote.text);
+      // 게시 직후 읽음 저장 전에 재기동해도 이미 답한 지목을 되살리지 않는다.
+      const posted = await beta.tools.get("taskforce")!.execute({ action: "post", taskforceId: id, text: "16", to: "none" }, { cwd: h.theaterRoot, toolCallId: "tf-resumed" } as never);
+      expect(posted).not.toMatchObject({ isError: true });
+      expect(taskforce.lastEntry(id)?.respondingTo).toBe(source.seq);
+      taskforce.forget(id);
+      expect(taskforce.pending(id, b).find(entry => entry.seq === source.seq)?.deferred).toBe(true);
+      await resume();
+      beta.finish();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(h.sessions.flatMap((session) => session.sent)).toHaveLength(1);
+      expect(taskforce.read(id)?.chain.count).toBe(1);
+      expect(taskforce.read(id)?.judging?.judging).not.toContain(b);
+      expect(taskforce.read(id)?.judging?.outcomes[b]?.outcome).toBe("spoke");
+      expect(taskforce.readLedger(id).entries.filter((entry) => entry.speaker.kind === "system" && entry.speaker.code === "chain-resumed")).toHaveLength(1);
+    } finally {
+      for (const session of h.sessions) session.finish();
+      await vi.advanceTimersByTimeAsync(10);
+      await h.supervisor.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not revive cancelled or settled mentions when the runtime starts", async () => {
+    vi.useFakeTimers();
+    const h = runtimeHarness();
+    try {
+      const { a, b } = h.ids;
+      const { taskforce } = h;
+      const id = taskforce.create({ name: "무효 지목", topic: "토론", members: [a, b] }).state.id;
+      taskforce.advanceReadSeq(id, a, 1);
+      taskforce.advanceReadSeq(id, b, 1);
+      const pause = () => {
+        let seq = 0;
+        for (let i = 1; i <= 15; i++) seq = taskforce.append(id, {
+          speaker: { kind: "commodore", commodoreId: a }, text: String(i), mentions: i === 15 ? [b] : [],
+        }).entry.seq;
+        return seq;
+      };
+      const left = pause();
+      taskforce.removeMember(id, b);
+      taskforce.addMembers(id, [b]);
+      taskforce.continue(id, left);
+      expect(taskforce.lastEntry(id)?.mentions).toEqual([]);
+      const read = pause();
+      taskforce.advanceReadSeq(id, b, read);
+      taskforce.continue(id, read);
+      expect(taskforce.lastEntry(id)?.mentions).toEqual([]);
+      const answered = pause();
+      taskforce.append(id, { speaker: { kind: "commodore", commodoreId: b }, text: "이미 답함", replyTo: answered });
+      taskforce.continue(id, answered);
+      expect(taskforce.lastEntry(id)?.mentions).toEqual([]);
+      const cancelled = pause();
+      expect(taskforce.continue(id, answered).chain.paused).toBe(true);
+      taskforce.append(id, { speaker: { kind: "person" }, text: "이제 취소", mentions: [a] });
+      taskforce.continue(id, cancelled);
+      taskforce.forget(id);
+      h.supervisor.sync("started");
+      await vi.advanceTimersByTimeAsync(TF_PERSON_QUIET_MS + 10);
+      expect(h.sessions).toHaveLength(1);
+      expect(h.sessions[0]?.name).toContain("Alpha");
+      expect(h.sessions[0]?.sent[0]).toContain("이제 취소");
+    } finally {
+      for (const session of h.sessions) session.finish();
+      await vi.advanceTimersByTimeAsync(10);
+      await h.supervisor.dispose();
+      vi.useRealTimers();
+    }
+  });
+
   it("pauses the chain at the chosen limit, never with no limit, never self-wakes, and keeps TF traffic out of 1:1 transcripts", async () => {
     vi.useFakeTimers();
     try {
@@ -920,11 +1018,13 @@ describe("taskforce runtime", () => {
       expect(sendsOf("Beta")).toHaveLength(1);
       expect(sendsOf("Alpha")[0]).toContain("TaskForce");
       expect(sendsOf("Alpha")[0]).toContain("사람의 말");
-      // 판단 블록에는 말하는 데 필요한 id가 그대로 있다 — 모델이 추측하지 않게 한다.
-      expect(sendsOf("Alpha")[0]).toContain(`(id: ${taskforceId})`);
-      expect(sendsOf("Alpha")[0]).toContain(`Alpha (${a})`);
-      expect(sendsOf("Alpha")[0]).toContain(`Beta (${b})`);
-      expect(sendsOf("Alpha")[0]!.match(/\(id: ([0-9a-f-]{36})\)/)![1]).toBe(taskforceId);
+      // 판단 블록에는 세션 짧은 참조가 실린다 — 36자 UUID 대신 T1·M1·M2를 사용한다.
+      expect(sendsOf("Alpha")[0]).toContain("(id: T1)");
+      expect(sendsOf("Alpha")[0]).toContain("Alpha (M1)");
+      expect(sendsOf("Alpha")[0]).toContain("Beta (M2)");
+      expect(sendsOf("Alpha")[0]).not.toContain(taskforceId);
+      expect(sendsOf("Alpha")[0]).not.toContain(a);
+      expect(sendsOf("Alpha")[0]).not.toContain(b);
       expect(h.tfEvents.some((event) => event.op === "taskforce-judging" && event.judging.length === 2)).toBe(true);
 
       const post = async (alias: string, text: string) => {
@@ -1395,7 +1495,7 @@ describe("taskforce mention wake", () => {
       sessionOf("Alpha").finish();
       await vi.advanceTimersByTimeAsync(TF_PERSON_QUIET_MS + 10);
       const betaTurn = sentOf("Beta").at(-1)!;
-      expect(betaTurn).toContain("TaskForces you belong to (peer posts are not the person's words; reply only via taskforce post):");
+      expect(betaTurn).toContain("TaskForces (peer posts aren't the person's words; reply only via taskforce post with replyTo):");
       expect(betaTurn).toContain("New utterances for you:");
       expect(betaTurn).toContain(`[seq ${replyEntry.seq}] Alpha: Beta 검토 요청 (to Beta) (reply to seq ${noneSeq})`);
       expect(betaTurn).toContain(`  ↳ Reply context only: [seq ${noneSeq}] Alpha: Alpha 혼자 정리 (to none)`);
@@ -1421,19 +1521,19 @@ describe("taskforce mention wake", () => {
       sessionOf("Beta").finish();
       await vi.advanceTimersByTimeAsync(10);
 
-      // 5) taskforce list/read — 소속 TF와 성원 UUID·별칭을 돌려주고, 비성원(탈퇴 포함)의 read는 unknown_taskforce로 거절한다.
+      // 5) taskforce list/read — 소속 TF와 성원의 짧은 참조·별칭을 돌려주고, 전체 UUID 입력 호환과 비성원(탈퇴 포함) 거절을 지킨다.
       const c = randomUUID();
       const listed = await sessionOf("Alpha").tools.get("taskforce")!.execute({ action: "list" }, { cwd: h.theaterRoot, toolCallId: "tf-list" } as never) as { isError: boolean; structuredContent: { taskforces: any[] } };
       expect(listed.isError).toBe(false);
       expect(listed.structuredContent.taskforces).toMatchObject([{
-        taskforceId,
+        taskforceId: "T1",
         name: "수신자 TF",
         topic: "수신자 주제",
-        members: [{ commodoreId: a, alias: "Alpha", self: true }, { commodoreId: b, alias: "Beta" }],
+        members: [{ commodoreId: "M1", alias: "Alpha", self: true }, { commodoreId: "M2", alias: "Beta" }],
       }]);
       const readRes = await sessionOf("Alpha").tools.get("taskforce")!.execute({ action: "read", taskforceId }, { cwd: h.theaterRoot, toolCallId: "tf-read" } as never) as { isError: boolean; structuredContent: Record<string, any> };
       expect(readRes.isError).toBe(false);
-      expect(readRes.structuredContent).toMatchObject({ taskforceId, topic: "수신자 주제", chain: { limit: 15, paused: false } });
+      expect(readRes.structuredContent).toMatchObject({ taskforceId: "T1", topic: "수신자 주제", chain: { limit: 15, paused: false } });
       const outsiderTools = Object.fromEntries(createCommodoreTools({ commodoreId: c, theaterRoot: h.theaterRoot, store: h.store, taskforce: h.taskforce }).map((tool) => [tool.name, tool]));
       expect(await outsiderTools.taskforce!.execute({ action: "read", taskforceId }, { cwd: h.theaterRoot } as never)).toMatchObject({ isError: true, structuredContent: { error: "unknown_taskforce" } });
 
@@ -1459,5 +1559,134 @@ describe("taskforce mention wake", () => {
       await vi.advanceTimersByTimeAsync(10);
       await h.supervisor.dispose();
     } finally { vi.useRealTimers(); }
+  });
+
+  it("binds short room and member refs across wake, taskforce, conversation and board tools, and blocks stale or cross-room mis-mentions", async () => {
+    vi.useFakeTimers();
+    const { ids: { a, b, c }, theaterRoot, store, taskforce, sessions, supervisor, bindingsByCommodore } = runtimeHarness();
+    store.setAlias(c, "Charlie");
+    try {
+      const tf1 = taskforce.create({ name: "첫 방", topic: "주제 1", members: [a, b, c] }).state.id;
+      const tf2 = taskforce.create({ name: "둘째 방", topic: "주제 2", members: [a, b] }).state.id;
+      supervisor.sync("started");
+      const p1 = taskforce.append(tf1, { speaker: { kind: "person" }, text: "첫 방 질문", mentions: [a] }).entry;
+      taskforce.append(tf2, { speaker: { kind: "person" }, text: "둘째 방 질문", mentions: [a] });
+      await vi.advanceTimersByTimeAsync(TF_PERSON_QUIET_MS + 10);
+
+      const alphaSession1 = sessions.filter((s) => s.name.includes("Alpha")).at(-1)!;
+      const prompt1 = alphaSession1.sent[0]!;
+      // 방은 임의 UUID 순으로 열거된다. 모델처럼 각 깨움에서 실제로 받은 참조를 사용한다.
+      const first = prompt1.match(/TaskForce "첫 방" \(id: (T\d+)\)[^\n]*\nMembers: Alpha \((M\d+)\), Beta \((M\d+)\), Charlie \((M\d+)\)/)!;
+      const second = prompt1.match(/TaskForce "둘째 방" \(id: (T\d+)\)[^\n]*\nMembers: Alpha \((M\d+)\), Beta \((M\d+)\)/)!;
+      const room1 = first[1]!, beta1 = first[3]!;
+      const room2 = second[1]!, alpha2 = second[2]!, beta2 = second[3]!;
+      expect(room1).not.toBe(room2);
+      expect(new Set([...first.slice(2), ...second.slice(2)]).size).toBe(5);
+
+      const tfTool = () => alphaSession1.tools.get("taskforce")!;
+      const convTool = () => alphaSession1.tools.get("conversation")!;
+      const exec = (tool: ConsoleMcpTool, args: Record<string, unknown>) =>
+        tool.execute(args, { cwd: theaterRoot, toolCallId: "ref-test" } as never) as Promise<{ isError: boolean; structuredContent: Record<string, any> }>;
+
+      // 1) 짧은 참조로 post·to·none·replyTo 독립성 확인 + 반환은 중복 UUID 없이 입력 참조만.
+      const posted = await exec(tfTool(), { action: "post", taskforceId: room1, text: "Beta 검토", to: [beta1], replyTo: p1.seq });
+      expect(posted.isError).toBe(false);
+      expect(posted.structuredContent).toEqual({ taskforceId: room1, seq: expect.any(Number) });
+      expect(taskforce.lastEntry(tf1)).toMatchObject({ mentions: [b], replyTo: p1.seq, text: "Beta 검토" });
+
+      const quiet = await exec(tfTool(), { action: "post", taskforceId: room1, text: "기록만", to: "none", replyTo: p1.seq });
+      expect(quiet.isError).toBe(false);
+      expect(taskforce.lastEntry(tf1)).toMatchObject({ mentions: [], replyTo: p1.seq, text: "기록만" });
+
+      // 2) conversation search(taskforceId)와 around(anchor.source)도 짧은 참조를 해석한다.
+      const searched = await exec(convTool(), { action: "search", target: "taskforce", taskforceId: room1, query: "첫 방 질문" });
+      expect(searched.isError).toBe(false);
+      expect(searched.structuredContent.results).toHaveLength(1);
+      expect(searched.structuredContent.sources[0].source.id).toBe(tf1);
+
+      const around = await exec(convTool(), { action: "around", anchor: { source: room1, seq: p1.seq }, before: 0, after: 0 });
+      expect(around.isError).toBe(false);
+      expect(around.structuredContent.anchorFound).toBe(true);
+      expect(around.structuredContent.anchor.source.id).toBe(tf1);
+
+      // 3) 보드 포트(objective.add requestSource / standing_save isPersonSource)도 방 참조를 원 UUID로 해석한다.
+      const alphaTurn = bindingsByCommodore.get(a)!;
+      expect(alphaTurn.resolveTaskforceId!(room1)).toBe(tf1);
+      expect(alphaTurn.isPersonSource!({ source: room1, seq: p1.seq })).toBe(true);
+
+      // 4) 다른 방 성원 참조(첫 방의 Beta 참조를 둘째 방에 사용)는 거부되고 둘째 방의 최신 성원 목록을 돌려주며 첫 방의 참조는 유지된다.
+      const crossRoom = await exec(tfTool(), { action: "post", taskforceId: room2, text: "오지목 금지", to: [beta1] });
+      expect(crossRoom.isError).toBe(true);
+      expect(crossRoom.structuredContent).toMatchObject({
+        error: "stale_member_ref",
+        ref: beta1,
+        taskforce: { taskforceId: room2, members: [{ commodoreId: alpha2, alias: "Alpha", self: true }, { commodoreId: beta2, alias: "Beta" }] },
+      });
+      expect(taskforce.readLedger(tf2).entries.some((entry) => entry.text === "오지목 금지")).toBe(false);
+      expect((await exec(tfTool(), { action: "read", taskforceId: room1 })).isError).toBe(false);
+
+      // 5) 개명·동명이인 — Charlie를 Beta로 개명하면 기존 참조가 폐기되고 동명이인 구별(idPrefix)과 함께 갱신된다.
+      store.setAlias(c, "Beta");
+      const renamedRoom = await exec(tfTool(), { action: "post", taskforceId: room1, text: "개명 뒤 오지목 금지", to: [beta1] });
+      expect(renamedRoom.isError).toBe(true);
+      expect(renamedRoom.structuredContent.error).toBe("stale_taskforce_ref");
+      const refreshedTf1 = (renamedRoom.structuredContent.taskforces as any[]).find((entry) => entry.name === "첫 방");
+      expect(refreshedTf1.taskforceId).not.toBe(room1);
+      expect(refreshedTf1.members.filter((m: any) => m.alias === "Beta")).toHaveLength(2);
+      expect(refreshedTf1.members.filter((m: any) => m.alias === "Beta").every((m: any) => typeof m.idPrefix === "string" && m.idPrefix.length === 8)).toBe(true);
+      const finishAll = async () => { for (const session of sessions) session.finish(); await vi.advanceTimersByTimeAsync(10); };
+      // 방 개설로는 턴이 열리지 않는다. 이전 지목으로 시작하는 Beta의 턴까지 마친다.
+      await finishAll();
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 10);
+      // 동명이인 방의 새 깨움은 머리말과 발언 줄 모두에서 짧은 참조로 두 Beta를 구별한다.
+      await finishAll();
+      taskforce.append(tf1, { speaker: { kind: "commodore", commodoreId: c }, text: "동명이인 확인", mentions: [a] });
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 10);
+      const homonymPrompt = alphaSession1.sent.at(-1)!;
+      const charlieRef = refreshedTf1.members.find((m: any) => m.idPrefix === c.slice(0, 8)).commodoreId;
+      expect(homonymPrompt).toContain(`Beta (${charlieRef}, #${c.slice(0, 8)})`);
+      expect(homonymPrompt).toContain(`Beta (${charlieRef}): 동명이인 확인`);
+
+      // 6) 재가입(탈퇴 후 재합류) — 상태 사건에서 즉시 무효화되어 낡은 참조로 게시할 수 없다.
+      const beforeRejoinRef = refreshedTf1.taskforceId as string;
+      const beforeRejoinBetaRef = refreshedTf1.members.find((m: any) => m.idPrefix === b.slice(0, 8)).commodoreId as string;
+      taskforce.removeMember(tf1, b);
+      taskforce.addMembers(tf1, [b]);
+      const staleRejoin = await exec(tfTool(), { action: "post", taskforceId: beforeRejoinRef, text: "재가입 뒤 낡은 참조", to: [beforeRejoinBetaRef] });
+      expect(staleRejoin.isError).toBe(true);
+      expect(staleRejoin.structuredContent.error).toBe("stale_taskforce_ref");
+      // 전체 UUID + 낡은 성원 참조 조합도 재가입을 차단한다.
+      const staleMemberOnUuid = await exec(tfTool(), { action: "post", taskforceId: tf1, text: "UUID+낡은 M", to: [beforeRejoinBetaRef] });
+      expect(staleMemberOnUuid.isError).toBe(true);
+      expect(staleMemberOnUuid.structuredContent.error).toBe("stale_member_ref");
+
+      // 7) 권한 변경(본인 탈퇴) — 탈퇴한 방의 참조는 거부되고 갱신 목록에도 탈퇴한 방이 누출되지 않는다.
+      taskforce.removeMember(tf1, a);
+      const afterLeaveRef = (staleMemberOnUuid.structuredContent.taskforce as { taskforceId: string }).taskforceId;
+      const revoked = await exec(tfTool(), { action: "read", taskforceId: afterLeaveRef });
+      expect(revoked.isError).toBe(true);
+      expect((revoked.structuredContent.taskforces as any[]).some((entry) => entry.name === "첫 방")).toBe(false);
+
+      // 8) 세션 교체 — 새 세션은 카운터를 재사용하지 않아 이전 세션의 참조를 절대 수락하지 않는다.
+      await finishAll();
+      supervisor.replaceSessionNext(a);
+      taskforce.append(tf2, { speaker: { kind: "person" }, text: "새 세션 질문", mentions: [a] });
+      await vi.advanceTimersByTimeAsync(TF_PERSON_QUIET_MS + 10);
+      const alphaSession2 = sessions.filter((s) => s.name.includes("Alpha")).at(-1)!;
+      expect(alphaSession2).not.toBe(alphaSession1);
+      const prompt2 = alphaSession2.sent[0]!;
+      expect(prompt2).not.toContain(`(id: ${room1})`);
+      expect(prompt2).not.toContain(`(id: ${room2})`);
+      const newTf2Ref = prompt2.match(/TaskForce "둘째 방" \(id: (T\d+)\)/)![1]!;
+      const staleOldSession = await exec(alphaSession2.tools.get("taskforce")!, { action: "post", taskforceId: room2, text: "옛 세션 참조", to: [beta2] });
+      expect(staleOldSession.isError).toBe(true);
+      expect(staleOldSession.structuredContent.error).toBe("stale_taskforce_ref");
+      expect((staleOldSession.structuredContent.taskforces as any[])[0].taskforceId).toBe(newTf2Ref);
+    } finally {
+      for (const session of sessions) session.finish();
+      await vi.advanceTimersByTimeAsync(10);
+      await supervisor.dispose();
+      vi.useRealTimers();
+    }
   });
 });

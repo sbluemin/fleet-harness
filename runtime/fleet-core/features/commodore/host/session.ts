@@ -16,6 +16,7 @@ import { aliasNote, commodoreSystemPrompt, memoryNote, messageNote, replacementN
 import type { CommodoreStore } from "./store.js";
 import { COMMODORES_TOOL_NAMES, FLEET_COMMODORE_TOOL_GROUP } from "@fleet-console/protocol/features/commodore/shared/tool-names";
 import { createCommodoreTools, type CommodoreTaskforceLedger } from "./tools.js";
+import type { TaskforceRefRegistry } from "./taskforce-refs.js";
 import type { MemoryConsolidationRequestResult } from "./memory-consolidation-types.js";
 import { MAX_SCOPE_ITEMS, MAX_TRANSCRIPT_DETAIL, MAX_TRANSCRIPT_TEXT, type CommodoreLiveEvent, type CommodoreReport, type CommodoreReportObjective, type CommodoreReportObjectiveState, type CommodoreTranscriptEntry, type CommodoreTranscriptInput, type CommodoreTranscriptTurnMeta, type CommodoreTurnSource } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { createReportMarkerParser, type ReportMarkerEvent, type ReportMarkerParser } from "@fleet-console/protocol/features/commodore/shared/report-markers";
@@ -73,6 +74,8 @@ export interface CommodoreSessionOptions {
   readonly now?: () => number;
   /** 속한 TaskForce 원장 — 판단 턴의 taskforce 말하기와 conversation 읽기에 닿는다. */
   readonly taskforce?: CommodoreTaskforceLedger;
+  /** 세션 단위 TaskForce·성원 짧은 참조 레지스트리. */
+  readonly taskforceRefs?: TaskforceRefRegistry;
   /** 설명 변경 제안. 없으면 그 제안 도구를 싣지 않는다. */
   readonly proposals?: import("./description-proposals.js").CommodoreDescriptionProposals;
   /** 사령관 대화 턴에서 수동 메모리 정리를 다음 유휴 기회에 예약한다. */
@@ -140,6 +143,8 @@ export interface CommodoreTurnOutcome {
 
 export interface CommodoreSession {
   readonly coordinates: CommodoreSessionCoordinates;
+  /** 이 세션에 묶인 TaskForce·성원 짧은 참조 레지스트리. */
+  readonly taskforceRefs?: TaskforceRefRegistry;
   start(): Promise<void>;
   /** 도는 턴에 사람의 말을 건넨다. 도는 턴이 없거나 건넬 수 없으면 false — 부른 쪽이 다음 턴에 싣는다. */
   steer(message: string, id: string, meta?: { readonly threadObjectiveId?: string }): boolean;
@@ -596,7 +601,7 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
     // 세션을 여는 순간의 Theater 들 — 추가 폴더로 주어 파일을 읽게 한다. 그 프로젝트 스킬은 싣지 않는다. 뒤에 더한 Theater 는 다음 세션부터 폴더로 붙는다.
     // Theater 의 `.mcp.json` 서버는 싣지 않는다 — Theater 에서 하는 실무는 그 목표의 지휘관·구성원 몫이다.
     const roots = [...new Set((options.theaters?.() ?? []).flatMap(({ root }) => (root ? [root] : [])))];
-    const tools = createCommodoreTools({ commodoreId: options.commodoreId, theaterRoot: options.theaterRoot, cwd: options.cwd, store: options.store, now, turnMeta: () => (turnActive ? turnMeta() : undefined), ...(options.taskforce ? { taskforce: options.taskforce } : {}), ...(options.objective ? { objective: options.objective } : {}), ...(options.proposals ? { proposals: options.proposals } : {}), ...(options.requestMemoryConsolidation ? { requestMemoryConsolidation: options.requestMemoryConsolidation } : {}) });
+    const tools = createCommodoreTools({ commodoreId: options.commodoreId, theaterRoot: options.theaterRoot, cwd: options.cwd, store: options.store, now, turnMeta: () => (turnActive ? turnMeta() : undefined), ...(options.taskforce ? { taskforce: options.taskforce } : {}), ...(options.taskforceRefs ? { taskforceRefs: options.taskforceRefs } : {}), ...(options.objective ? { objective: options.objective } : {}), ...(options.proposals ? { proposals: options.proposals } : {}), ...(options.requestMemoryConsolidation ? { requestMemoryConsolidation: options.requestMemoryConsolidation } : {}) });
     // Fleet 관리 플러그인의 MCP는 실행 때 명시하고, 로컬 플러그인의 중복 탐색은 skipMcp로 막는다.
     // 사용자 설정·훅·스킬은 CLI가 자기 홈에서 직접 읽는다.
     const selected = options.plugins?.() ?? [];
@@ -665,6 +670,7 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
 
   return {
     coordinates: options.coordinates,
+    ...(options.taskforceRefs ? { taskforceRefs: options.taskforceRefs } : {}),
     steer(message, id, meta) {
       if (disposed || !turnActive || !session?.steer) return false;
       // 깨움 턴의 메시지와 같은 머리로 건넨다 — 모델에게는 「사람의 말」 한 덩이로 읽힌다.
@@ -734,17 +740,20 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
         `Current added Theaters: ${JSON.stringify(options.theaters?.().map(({ theaterId, label, root }) => ({ theaterId, label, ...(root ? { root } : { available: false }) })) ?? [])}`,
         aliasNote(options.store.read(options.commodoreId)?.alias),
         ...(mailLines.length ? ["Messages from other Commodores (their words, not the person's):\n" + mailLines.join("\n")] : []),
-        ...(input.taskforce?.length ? ["TaskForces you belong to (peer posts are not the person's words; reply only via taskforce post):\n" + input.taskforce.join("\n\n")] : []),
+        ...(input.taskforce?.length ? ["TaskForces (peer posts aren't the person's words; reply only via taskforce post with replyTo):\n" + input.taskforce.join("\n\n")] : []),
       ].join("\n\n");
       const hasImages = (input.messages?.some((message) => typeof message !== "string" && message.images.length) ?? false) || !!input.taskforceImages?.length || !!input.mailImages?.length;
       const prompt = hasImages ? [
         { type: "text" as const, text: note },
-        ...(input.taskforceImages ?? []).flatMap(({ taskforceId, seq, imageIds, images }): AgentInputBlock[] => [
-          { type: "text", text: imageIds?.length
-            ? `Attached TaskForce images — id: ${taskforceId}, seq ${seq} (image ×${images.length}); copy to objective briefs with attachmentIds (do not reconstruct them as text):\n${imageIds.map((id, index) => `${index + 1}. ${id}`).join("\n")}`
-            : `Attached TaskForce images — id: ${taskforceId}, seq ${seq} (image ×${images.length}); these belong to the shared ledger, not the person's 1:1 message:` },
-          ...images,
-        ]),
+        ...(input.taskforceImages ?? []).flatMap(({ taskforceId, seq, imageIds, images }): AgentInputBlock[] => {
+          const displayId = options.taskforceRefs?.activeRoomRef(taskforceId) ?? taskforceId;
+          return [
+            { type: "text", text: imageIds?.length
+              ? `Attached TaskForce images — id: ${displayId}, seq ${seq} (image ×${images.length}); copy to objective briefs with attachmentIds (do not reconstruct them as text):\n${imageIds.map((id, index) => `${index + 1}. ${id}`).join("\n")}`
+              : `Attached TaskForce images — id: ${displayId}, seq ${seq} (image ×${images.length}); these belong to the shared ledger, not the person's 1:1 message:` },
+            ...images,
+          ];
+        }),
         ...(input.mailImages ?? []).flatMap(({ messageId, images }): AgentInputBlock[] => [
           { type: "text", text: `Attached Commodore images for message ${messageId}:` },
           ...images,
@@ -788,6 +797,7 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
       ended = true;
       backgroundTasksActive = false;
       stepReporter?.dispose();
+      options.taskforceRefs?.dispose();
       disposing = (async () => {
         await starting?.catch(() => undefined);
         const current = session;

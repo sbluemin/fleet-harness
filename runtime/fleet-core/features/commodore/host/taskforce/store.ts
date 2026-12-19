@@ -46,9 +46,8 @@ import { MAX_COMMODORE_MESSAGE_IMAGE_BYTES } from "@fleet-console/protocol/featu
  * 원장을 줄이지 않는다(사령관 기록의 절반 압축과 다르다). TF 내용은 사령관 1:1 기록에
  * 절대 쓰지 않는다.
  *
- * chain 계산은 기록 정리다: 사령관 발언이면 +1, 사람 발언이면 0으로 돌리고 조용히 연다.
- * 12에 닿았을 때 멈추고 깨우는 일은 런타임(판단·깨움)의 몫이라 여기서 system 항목을
- * 덧붙이거나 깨우지 않는다. `continue` 만이 chain-resumed 항목을 남긴다.
+ * 상한에 닿은 발언과 멈춤을 같은 상태 쓰기로 확정한다. 사람의 새 말은 보류한 지목을
+ * 취소하고, continue만 원문을 가리키는 chain-resumed 항목으로 전달을 허용한다.
  */
 
 export interface TaskforceStoreOptions {
@@ -106,8 +105,6 @@ export interface TaskforceStore {
   removeMember(taskforceId: string, commodoreId: string): TaskforceState;
   /** 사령관 삭제가 부른다 — 속한 모든 TF에서 빼고 system 항목을 남긴다. */
   removeCommodoreFromAll(commodoreId: string): readonly string[];
-  /** chain을 멈춘다 — 상한에 닿은 사령관 발언을 본 런타임이 `chain-paused` 항목과 함께 잠근다. */
-  pauseChain(taskforceId: string): TaskforceState;
   /** 판단 스냅샷을 조용히 영속한다 — 읽을 때의 모습이다. 판단 사건 방송은 런타임이 따로 낸다. */
   saveJudging(taskforceId: string, snapshot: Omit<TaskforceJudgingStatus, "taskforceId">): TaskforceState;
   /**
@@ -115,8 +112,8 @@ export interface TaskforceStore {
    * 덧붙인다. chain을 건드리지 않고 렌더용으로만 방송한다(깨우지 않는다).
    */
   appendActions(taskforceId: string, commodoreId: string, input: { readonly actions: readonly TaskforceAction[]; readonly replyTo: number }): { readonly state: TaskforceState; readonly entry: TaskforceLedgerEntry } | null;
-  /** chain을 돌리고 연다 — 멈췄거나 쌓인 수가 있을 때만 chain-resumed 항목을 남긴다. */
-  continue(taskforceId: string): TaskforceState;
+  /** 화면이 본 정지에 한해서만 한도를 초기화하고 남은 지목을 잇는다. */
+  continue(taskforceId: string, pauseSeq?: number): TaskforceState;
   /** TF 디렉터리째 지운다 — 되돌릴 수 없는 삭제의 커밋점이다. */
   delete(taskforceId: string): void;
   saveImages(taskforceId: string, seq: number, images: readonly TaskforceImageUpload[]): readonly TaskforceLedgerImage[];
@@ -263,8 +260,13 @@ export function createTaskforceStore(options: TaskforceStoreOptions): TaskforceS
     return entries;
   };
 
+  const remainingTargets = ({ chain: { pause }, members, readSeq }: TaskforceState) =>
+    pause?.targets.filter((id) => members.includes(id) && (readSeq[id] ?? Infinity) < pause.seq) ?? [];
+
   /** 상태 한 건을 검증해 쓰고, 성공한 뒤에만 캐시를 갈고 방송한다. */
   const commit = (taskforceId: string, next: TaskforceState, change: TaskforceStateChange): TaskforceState => {
+    const pause = next.chain.pause;
+    if (pause) next = { ...next, chain: { ...next.chain, pause: { ...pause, targets: remainingTargets(next) } } };
     const parsed = taskforceStateSchema.safeParse(next);
     if (!parsed.success) throw new TaskforceStoreError("invalid_request");
     if (parsed.data.id !== taskforceId) throw new TaskforceStoreError("invalid_request");
@@ -300,7 +302,7 @@ export function createTaskforceStore(options: TaskforceStoreOptions): TaskforceS
 
   /**
    * 원장 append — seq를 찍어 덧붙이고 lastSeq·chain을 전진시킨 뒤
-   * 원장 사건과 상태 사건(`ledger`)을 순서대로 낸다.
+   * 원장과 상태 사건을 낸다. 재개 때만 상태를 먼저 알린다.
    */
   const appendToState = (
     current: TaskforceState,
@@ -311,7 +313,7 @@ export function createTaskforceStore(options: TaskforceStoreOptions): TaskforceS
     if (input.speaker.kind === "commodore" && !current.members.includes(input.speaker.commodoreId)) throw new TaskforceStoreError("invalid_request");
     if ((input.images ?? []).reduce((bytes, image) => bytes + image.size, 0) > MAX_COMMODORE_MESSAGE_IMAGE_BYTES) throw new TaskforceStoreError("invalid_request");
     const mentions = [...new Set(input.mentions ?? [])];
-    // system 항목의 지목은 참여·나감 전이의 대상이다 — 커밋 뒤에는 성원이 아니므로 성원 검사를 건너뛴다. 모양 검사는 아래 스키마가 맡는다.
+    // 나감 등 system 항목은 커밋 뒤 성원이 아닌 대상도 있어 모양만 검증한다. 재개 대상은 continue에서 확인한다.
     if (input.speaker.kind !== "system" && mentions.some((id) => !current.members.includes(id))) throw new TaskforceStoreError("invalid_request");
     if (input.replyTo !== undefined && (input.replyTo < 1 || input.replyTo > current.lastSeq)) throw new TaskforceStoreError("invalid_request");
     if (input.respondingTo !== undefined && (input.speaker.kind !== "commodore" || input.replyTo !== undefined || input.respondingTo > current.lastSeq)) throw new TaskforceStoreError("invalid_request");
@@ -323,14 +325,26 @@ export function createTaskforceStore(options: TaskforceStoreOptions): TaskforceS
     if (input.speaker.kind !== "system" && !input.text.trim() && !(input.actions?.length)) throw new TaskforceStoreError("invalid_request");
     const { contextReferences: rawContextReferences, ...restInput } = input;
     const contextReferences = rawContextReferences?.length ? rawContextReferences : undefined;
-    const entry = { ...restInput, mentions, ...(contextReferences ? { contextReferences } : {}), seq: seqOf(taskforceId) + 1, at: now() } as TaskforceLedgerEntry;
+    const seq = seqOf(taskforceId) + 1;
+    const { speaker } = input;
+    const resumed = speaker.kind === "system" && speaker.code === "chain-resumed";
+    let chain = current.chain;
+    if (speaker.kind === "person" || resumed) {
+      chain = { count: 0, limit: chain.limit, paused: false };
+    } else if (speaker.kind === "commodore") {
+      chain = { ...chain, count: chain.count + 1 };
+      if (!chain.paused && chain.limit !== null && chain.count >= chain.limit) {
+        chain.paused = true;
+        chain.pause = { seq, targets: mentions.filter((id) => id !== speaker.commodoreId) };
+      } else if (chain.pause && (input.replyTo ?? input.respondingTo) === chain.pause.seq) {
+        // 이미 돌던 턴이 정지 중에 답했다면 다시 부르지 않는다.
+        chain.pause = { ...chain.pause, targets: chain.pause.targets.filter((id) => id !== speaker.commodoreId) };
+      }
+    }
+    const deferred = speaker.kind === "commodore" && chain.paused && mentions.length > 0;
+    const entry = { ...restInput, mentions, ...(deferred ? { deferred } : {}), ...(contextReferences ? { contextReferences } : {}), seq, at: now() } as TaskforceLedgerEntry;
     const parsed = taskforceLedgerEntrySchema.safeParse(entry);
     if (!parsed.success) throw new TaskforceStoreError("invalid_request");
-    const chain = input.speaker.kind === "person"
-      ? { ...current.chain, count: 0, paused: false }
-      : input.speaker.kind === "commodore"
-        ? { ...current.chain, count: current.chain.count + 1 }
-        : current.chain;
     // 방을 만든 주제까지만 읽은 상태로 시작한다. 이후 발언은 읽음 확인이 아니다.
     const readSeq = current.lastSeq === 0 && input.speaker.kind === "system" && input.speaker.code === "created"
       ? Object.fromEntries(current.members.map((member) => [member, parsed.data.seq]))
@@ -351,9 +365,13 @@ export function createTaskforceStore(options: TaskforceStoreOptions): TaskforceS
     lastEntries.set(taskforceId, parsed.data);
     writeStateFile(validated);
     states.set(taskforceId, validated);
+    // 재개로 곧장 나가는 판단 사건이 화면의 멈춤 처리에 가려지지 않게 먼저 연다.
+    const opening = current.chain.paused && !chain.paused;
+    if (opening) broadcast({ op: "taskforce-state", taskforceId, state: validated, change: resumed ? "continued" : "ledger" });
     broadcast({ op: "taskforce-ledger", taskforceId, entry: parsed.data, ...(clientSendId ? { clientSendId } : {}) });
-    broadcast({ op: "taskforce-state", taskforceId, state: validated, change: "ledger" });
-    return { state: validated, entry: parsed.data };
+    if (!opening) broadcast({ op: "taskforce-state", taskforceId, state: validated, change: "ledger" });
+    if (chain.paused && !current.chain.paused) appendSystem(taskforceId, "chain-paused", "");
+    return { state: resumed || chain.paused ? load(taskforceId) : validated, entry: parsed.data };
   };
 
   const appendEntry: TaskforceStore["append"] = (taskforceId, input, clientSendId) =>
@@ -425,7 +443,21 @@ export function createTaskforceStore(options: TaskforceStoreOptions): TaskforceS
     pending(taskforceId, commodoreId) {
       const state = load(taskforceId);
       const through = state.readSeq[commodoreId] ?? 0;
-      return readLedgerFile(taskforceId).filter((entry) => entry.seq > through);
+      const entries = readLedgerFile(taskforceId).filter((entry) => entry.seq > through);
+      // 취소한 지목은 재기동·다른 깨움에도 되살리지 않는다. 읽음 커서의 연속성을 위해
+      // 원문 위치는 남기고, 재개한 지목만 그 자리에서 일반 발언으로 판단한다.
+      if (!entries.some((entry) => entry.deferred)) return entries;
+      const resumed = new Set<number>();
+      for (const entry of entries) {
+        if (entry.speaker.kind === "person") resumed.clear();
+        if (entry.speaker.kind === "system" && entry.speaker.code === "chain-resumed" && entry.replyTo && entry.mentions.includes(commodoreId)) {
+          resumed.add(entry.replyTo);
+        }
+        // 단일 지목에 이미 게시했다면 명시적인 인용이 없어도 재전달하지 않는다.
+        const answered = entry.replyTo ?? entry.respondingTo;
+        if (answered && entry.speaker.kind === "commodore" && entry.speaker.commodoreId === commodoreId && entry.text) resumed.delete(answered);
+      }
+      return entries.map((entry) => entry.deferred && resumed.has(entry.seq) ? { ...entry, deferred: false } : entry);
     },
     create(input, clientSendId) {
       // 첫 질문과 지목까지 검증한 뒤에만 방을 만든다.
@@ -528,12 +560,6 @@ export function createTaskforceStore(options: TaskforceStoreOptions): TaskforceS
       states.set(taskforceId, validated);
       return validated;
     },
-    pauseChain(taskforceId) {      const current = load(taskforceId);
-      if (current.chain.paused) return current;
-      commit(taskforceId, { ...current, chain: { ...current.chain, paused: true } }, "ledger");
-      appendSystem(taskforceId, "chain-paused", "");
-      return load(taskforceId);
-    },
     appendActions(taskforceId, commodoreId, input) {
       const current = load(taskforceId);
       if (!current.members.includes(commodoreId) || !input.actions.length) throw new TaskforceStoreError("invalid_request");
@@ -555,12 +581,19 @@ export function createTaskforceStore(options: TaskforceStoreOptions): TaskforceS
       broadcast({ op: "taskforce-state", taskforceId, state: validated, change: "ledger" });
       return { state: validated, entry: parsed.data };
     },
-    continue(taskforceId) {
+    continue(taskforceId, pauseSeq) {
       const current = load(taskforceId);
-      if (!current.chain.paused && current.chain.count === 0) return current;
-      commit(taskforceId, { ...current, chain: { ...current.chain, count: 0, paused: false } }, "continued");
-      appendSystem(taskforceId, "chain-resumed", "");
-      return load(taskforceId);
+      const { paused, pause } = current.chain;
+      if (!paused || (pauseSeq !== undefined && pauseSeq !== (pause?.seq ?? current.lastSeq))) return current;
+      const remaining = remainingTargets(current);
+      const source = pause && remaining.length ? storeRef.readLedger(taskforceId, { before: pause.seq + 1, limit: 1 }).entries[0] : null;
+      const targets = source?.deferred && source.seq === pause?.seq && source.speaker.kind === "commodore"
+        ? remaining.filter((id) => source.mentions.includes(id))
+        : [];
+      return appendEntry(taskforceId, {
+        speaker: { kind: "system", code: "chain-resumed" }, text: "", mentions: targets,
+        ...(targets.length && pause ? { replyTo: pause.seq } : {}),
+      }).state;
     },
     delete(taskforceId) {
       load(taskforceId);

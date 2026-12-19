@@ -52,7 +52,7 @@ import {
 } from "./display-model.js";
 import { taskforceT } from "./i18n.js";
 import { MemberPicker, type MemberPickerCandidate, type MemberPickerGroup } from "./member-picker.js";
-import { TaskforceChainLimitRow } from "./chain-limit.js";
+import { TaskforceChainLimitRow, TaskforcePause } from "./chain-limit.js";
 import { loadTaskforce, markTaskforceRead, mutateTaskforce, readTaskforce, readTaskforceCursor, readTaskforces, subscribeTaskforceRemoved, subscribeTaskforces, useTaskforce, useTaskforceCursor, useTaskforces, wasTaskforceRemoved } from "./state.js";
 import { useCommodoreSpeakerSection } from "../sidebar-sections.js";
 import "./taskforce.css";
@@ -832,7 +832,8 @@ export function TaskforceBody({ id, language, chatWidth, onOpenReportDetail, onO
       const subject = entry.text.trim()
         ? entry.text.replace(/[0-9a-f]{8}-[0-9a-f-]{27}/g, (memberId) => memberName(memberId, language))
         : entry.mentions.map((memberId) => memberName(memberId, language)).join(", ");
-      return [{ kind: "note", id: String(entry.seq), at: entry.at, text: t(`taskforce.system.${entry.speaker.code}`, { text: subject }), ...(entry.speaker.code === "chain-paused" ? { tone: "warn" as const } : {}) }];
+      const text = entry.speaker.code === "chain-resumed" && !entry.mentions.length ? t("taskforce.limitReset") : t(`taskforce.system.${entry.speaker.code}`, { text: subject });
+      return [{ kind: "note", id: String(entry.seq), at: entry.at, text, ...(entry.speaker.code === "chain-paused" ? { tone: "warn" as const } : {}) }];
     }
     // 본문과 뒤따른 보드 행위는 원장 순으로 합쳐 사령관 1:1과 같은 대표 동작 1건으로 정리한다.
     const objectives: { readonly id: string; readonly title: string; readonly state?: ConversationReportObjectiveState; readonly receivedAt?: number }[] = [];
@@ -985,7 +986,14 @@ export function TaskforceBody({ id, language, chatWidth, onOpenReportDetail, onO
   }, [memberStatuses, language, commodores]);
 
   const participants: readonly ConversationParticipant[] = [...new Set([...(state?.members ?? []), ...entries.flatMap((entry) => entry.speaker.kind === "commodore" ? [entry.speaker.commodoreId] : [])])].map((memberId) => ({ speaker: speaker(memberId), activity: reviewing.includes(memberId) ? "running" : "idle" }));
-  const run = async (route: "continue") => { if (busy) return; setBusy(true); setFailure(false); try { await mutateTaskforce(route, { taskforceId: id }); } catch { setFailure(true); } finally { setBusy(false); } };
+  const resume = async () => {
+    if (busy || !state?.chain.paused) return;
+    setBusy(true);
+    setFailure(false);
+    try { await mutateTaskforce("continue", { taskforceId: id, pauseSeq: state.chain.pause?.seq ?? state.lastSeq }); }
+    catch { setFailure(true); }
+    finally { setBusy(false); }
+  };
   const Conversation = commodoreConversationRenderer();
   const speakerSection = useCommodoreSpeakerSection();
   const messageContent: AgentConversationProps["messageContent"] = (message) => {
@@ -1035,7 +1043,7 @@ export function TaskforceBody({ id, language, chatWidth, onOpenReportDetail, onO
       ...(recipients ? { footer: recipients } : {}),
     };
   };
-  const cards = <>{state && state.chain.paused ? <div className="taskforce-paused"><span aria-hidden="true">Ⅱ</span><div><strong>{t("taskforce.paused", { n: state.chain.count })}</strong><small>{t("taskforce.pausedHint")}</small></div><span><button type="button" className="fc-btn fc-btn--primary" disabled={busy} onClick={() => void run("continue")}>{t("taskforce.continue")}</button></span></div> : null}</>;
+  const cards = state?.chain.paused ? <TaskforcePause chain={state.chain} language={language} memberName={memberName} busy={busy} onResume={resume} /> : null;
   const emptyWorking = useMemo<readonly ConversationSpeaker[]>(() => [], []);
   const port = useMemo(() => taskforceAttachmentPort(id, activeServer), [id, activeServer]);
   const composerT = getCommodoreT(language);

@@ -11,6 +11,7 @@ import {
   type TaskforceState,
 } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
 import {
+  taskforceContinueSchema,
   taskforceCreateSchema,
   taskforceIdOnlySchema,
   taskforceImageQuerySchema,
@@ -174,9 +175,8 @@ export function createTaskforceRoutes(
       read(taskforceId);
       return { taskforce: store.removeMember(taskforceId, commodoreId) };
     }) },
-    { name: TASKFORCE_ROUTE_NAMES.continue, method: "POST", summary: "Reset the commodore chain and unpause the TaskForce.", handler: json(taskforceIdOnlySchema, ({ taskforceId }) => {
-      read(taskforceId);
-      return { taskforce: store.continue(taskforceId) };
+    { name: TASKFORCE_ROUTE_NAMES.continue, method: "POST", summary: "Resume a paused TaskForce and deliver its outstanding mentions once.", handler: json(taskforceContinueSchema, ({ taskforceId, pauseSeq }) => {
+      return { taskforce: store.continue(taskforceId, pauseSeq) };
     }) },
     { name: TASKFORCE_ROUTE_NAMES.delete, method: "POST", summary: "Permanently delete a TaskForce and its ledger.", handler: json(taskforceIdOnlySchema, ({ taskforceId }) => {
       read(taskforceId);
