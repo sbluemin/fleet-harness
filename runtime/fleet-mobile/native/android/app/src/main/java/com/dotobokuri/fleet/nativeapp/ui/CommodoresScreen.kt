@@ -62,6 +62,7 @@ import com.dotobokuri.fleet.nativeapp.attention.rememberAttentionStrings
 import com.dotobokuri.fleet.nativeapp.connections.ConnectionsStrings
 import com.dotobokuri.fleet.nativeapp.conversation.CommodoreConversationScreen
 import com.dotobokuri.fleet.nativeapp.conversation.RosterPrivacy
+import com.dotobokuri.fleet.nativeapp.handoff.ObjectiveHandoffBanner
 import com.dotobokuri.fleet.nativeapp.mongle.BindMongleRendererLifecycle
 import com.dotobokuri.fleet.nativeapp.mongle.MongleAvatarView
 import com.dotobokuri.fleet.nativeapp.mongle.MongleSharedRenderer
@@ -118,6 +119,8 @@ private data class ObjectivesRoute(
   val target: ObjectiveSelectionKey? = null,
   // The flow opened from one commodore's sessions: the whole board, filtered to that owner.
   val commodoreFilter: String? = null,
+  // A tap's verified response is only used for this visit. The saver keeps the IDs alone.
+  val handoff: ObjectiveItem? = null,
 ) {
   companion object {
     val Saver = listSaver<ObjectivesRoute?, String>(
@@ -400,13 +403,15 @@ private fun ConnectedHome(
   fun open(
     target: ObjectiveSelectionKey? = null,
     commodoreFilter: String? = null,
+    handoff: ObjectiveItem? = null,
   ): Boolean {
-    if (route != null || !verified(target?.commodoreId ?: commodoreFilter) || vm.objectiveBoardFor(state) == null) return false
+    if (route != null && handoff == null) return false
+    if (!verified(target?.commodoreId ?: commodoreFilter) || vm.objectiveBoardFor(state) == null) return false
     if (target != null && (target.commodoreId.isBlank() || target.objectiveId.isBlank())) return false
     if (commodoreFilter != null && commodoreFilter.isBlank()) return false
     focusManager.clearFocus(force = true)
     leaving = false
-    route = ObjectivesRoute(target = target, commodoreFilter = commodoreFilter)
+    route = ObjectivesRoute(target = target, commodoreFilter = commodoreFilter, handoff = handoff)
     return true
   }
 
@@ -850,13 +855,43 @@ private fun ConnectedHome(
     )
   }
 
+  val handoffs = session.conversationEvents?.handoffs
+  val handoffBanner = key(handoffs) { handoffs?.banner?.collectAsState()?.value }
+  fun openHandoff(objective: ObjectiveItem): Boolean {
+    if (!open(target = objective.selectionKey, handoff = objective)) return false
+    currentArchiveCoordinator?.dismiss()
+    vm.settingsCoordinator.leavePhoneSettings()
+    isApprovalPanelOpen = false
+    isAttentionFullListOpen = false
+    attentionReturnOrigin = null
+    pendingSessionEntry = null
+    return true
+  }
+
   CompositionLocalProvider(
     LocalAttentionUiBridge provides attentionBridge.takeIf { projection != null && !it.readOnly },
     LocalCommodoreSessionEntries provides sessionEntries.takeIf { !state.isReadOnly },
   ) {
     ChatFileLinkHost(session, state.commodores) {
     MarkdownLightboxHost {
-      SettingsHost(vm, settingsOverlayVisible) {
+      SettingsHost(vm, settingsOverlayVisible, banner = {
+        if (handoffs != null && handoffBanner != null && foreground && verified(null)) {
+          ObjectiveHandoffBanner(
+            banner = handoffBanner,
+            modifier = Modifier.align(Alignment.TopCenter),
+            onDismiss = { handoffs.dismiss(handoffBanner) },
+            onOpen = {
+              coroutineScope.launch {
+                handoffs.open(
+                  shown = handoffBanner,
+                  currentSession = { (vm.uiState.value as? FleetUiState.Connected)?.session },
+                  navigate = ::openHandoff,
+                )
+              }
+            },
+          )
+        }
+      }) {
       FleetHomeScreen(
         profileEnabled = !state.isReadOnly && !state.managerVisible && state.rosterValidation.phase == RosterValidationPhase.VERIFIED,
         model = HomeUiModel(
@@ -949,6 +984,7 @@ private fun ConnectedHome(
         onActiveObjectivesChanged = { activeObjectives = it },
         pendingOpenCommodoreId = pendingOpenCommodoreId,
         onConsumedPendingCommodore = { pendingOpenCommodoreId = null },
+        handoffTarget = destination?.handoff?.selectionKey,
         isCoveredByOverlay = mounted || isApprovalPanelOpen || archiveSearchMounted || settingsOverlayVisible,
         isOverlaySettled = (mounted && covered) || archiveSearchMounted || settingsOverlayVisible,
         onDismissOverlay = {
@@ -1135,6 +1171,7 @@ private fun ConnectedHome(
                       commodores = state.commodores,
                       boardController = sharedBoardController,
                       initialSelection = destination?.target,
+                      initialObjective = destination?.handoff,
                       initialCommodoreFilterId = destination?.commodoreFilter,
                       avatarLooks = state.avatarLooks,
                       reduceMotion = reducedMotion,
@@ -1203,7 +1240,7 @@ private fun ConnectedHome(
       )
 
       AttentionRequestBanner(
-        banner = bannerModel.takeIf { sessionReadyForBanner && !isApprovalPanelOpen && !settingsOverlayVisible },
+        banner = bannerModel.takeIf { handoffBanner == null && sessionReadyForBanner && !isApprovalPanelOpen && !settingsOverlayVisible },
         onOpen = {
           if (!currentAttention()) return@AttentionRequestBanner
           bannerModel?.let { bannerState.dismiss(it.id) }
@@ -1304,6 +1341,7 @@ private fun ConnectedHome(
 private fun SettingsHost(
   vm: FleetViewModel,
   visible: Boolean,
+  banner: @Composable BoxScope.() -> Unit,
   home: @Composable BoxScope.() -> Unit,
 ) {
   Box(Modifier.fillMaxSize()) {
@@ -1318,6 +1356,7 @@ private fun SettingsHost(
         SettingsPhoneHost(coordinator = vm.settingsCoordinator, onLeaveSettings = { _ -> })
       }
     }
+    banner()
   }
 }
 

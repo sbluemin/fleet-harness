@@ -222,6 +222,13 @@ final class ConnectionTests: XCTestCase {
     XCTAssertEqual(vm.accountKey, "acct-b")
     XCTAssertEqual(vm.commodores.map(\.commodoreId), ["b1"])
     let sessionKeyB = vm.sessionKey
+    let handoffs = try XCTUnwrap(vm.session?.conversationEvents.handoffs)
+    let frame = PhoneObjectiveHandoffFrame.apply(PhoneObjectiveHandoff(
+      handoffId: "one", target: ObjectiveTargetKey(commodoreId: "b1", objectiveId: "o1"),
+      commodoreName: "From B", objectiveTitle: "Test", sentAt: 42
+    ))
+    handoffs.receive(frame)
+    XCTAssertNotNil(handoffs.banner)
 
     // Now release A's delayed response — it must be ignored completely.
     gateA.open()
@@ -230,6 +237,16 @@ final class ConnectionTests: XCTestCase {
     XCTAssertEqual(vm.accountKey, "acct-b")
     XCTAssertEqual(vm.sessionKey, sessionKeyB)
     XCTAssertEqual(vm.commodores.map(\.commodoreId), ["b1"])
+
+    factory.fetchGateByOrigin[recordA.origin] = nil
+    await vm.reopenConsole("console-a")
+    XCTAssertNil(handoffs.banner)
+    let current = try XCTUnwrap(vm.session?.conversationEvents.handoffs)
+    XCTAssertNil(current.banner)
+    current.receive(frame)
+    XCTAssertNotNil(current.banner)
+    vm.disconnect()
+    XCTAssertNil(current.banner)
   }
 
   // MARK: - 4. 401 Handling: sessionEnded -> closed vs unauthorized -> 1x retry -> unpaired

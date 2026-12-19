@@ -7,6 +7,8 @@ import com.dotobokuri.fleet.nativeapp.connections.ConsoleSessionHandle
 import com.dotobokuri.fleet.nativeapp.data.ConsoleEventFrame
 import com.dotobokuri.fleet.nativeapp.data.FleetErrorCode
 import com.dotobokuri.fleet.nativeapp.data.FleetException
+import com.dotobokuri.fleet.nativeapp.handoff.ObjectiveHandoff
+import com.dotobokuri.fleet.nativeapp.handoff.ObjectiveHandoffProtocol
 import com.dotobokuri.fleet.nativeapp.presence.PresenceProtocol
 import com.dotobokuri.fleet.nativeapp.taskforce.TaskForceEvent
 import com.dotobokuri.fleet.nativeapp.taskforce.TaskForceException
@@ -97,6 +99,8 @@ internal fun archiveChange(data: JSONObject?): ArchiveFrame? {
   return ArchiveFrame(ArchiveSocketSignal.ArchiveChanged(revision, total.toInt()))
 }
 
+internal class PhoneHandoffFrame(val handoff: ObjectiveHandoff) : ConversationEvent
+
 internal data class TaskForceFrame(val event: TaskForceEvent) : ConversationEvent
 
 internal fun commodoreFrame(data: JSONObject): ConversationEvent? {
@@ -130,6 +134,10 @@ internal fun ConsoleSessionHandle.commodoreEvents(): Flow<ConversationEvent> = f
           "approval:state" -> envelope.optJSONObject("data")?.let { emit(ConversationEvent.ApprovalState(it.toString())) }
           "objective-use:state" -> envelope.optJSONObject("data")?.let { emit(ConversationEvent.ObjectiveUseState(it.toString())) }
           "approval:notice" -> envelope.optJSONObject("data")?.let { emit(ConversationEvent.ApprovalNotice(it.toString())) }
+          ObjectiveHandoffProtocol.EVENT -> {
+            val parsed = ObjectiveHandoffProtocol.parse(envelope)
+            if (parsed is ObjectiveHandoff) emit(PhoneHandoffFrame(parsed))
+          }
           PresenceProtocol.EVENT_DEVICES -> if (envelope.opt("event") is String) {
             emit(ConversationEvent.PresenceDevicesFrame(frame.value))
           }

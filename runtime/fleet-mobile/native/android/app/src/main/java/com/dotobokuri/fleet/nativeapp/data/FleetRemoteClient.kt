@@ -10,6 +10,7 @@ import com.dotobokuri.fleet.nativeapp.connections.ConsoleRoute
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleReadRoute
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleRoster
 import com.dotobokuri.fleet.nativeapp.connections.RequestLifetime
+import com.dotobokuri.fleet.nativeapp.handoff.ObjectiveHandoffProtocol
 import com.dotobokuri.fleet.nativeapp.presence.PresenceProtocol
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
@@ -665,6 +666,7 @@ internal class FleetRemoteClient(
 
     internal fun headersForRoute(route: ConsoleRoute): Map<String, String> = when (route) {
       ConsoleRoute.EVENTS_TICKET -> mapOf(
+        ObjectiveHandoffProtocol.HEADER to ObjectiveHandoffProtocol.VERSION.toString(),
         PresenceProtocol.NEGOTIATION_HEADER to PresenceProtocol.ANDROID_NEGOTIATION_VALUE,
       )
       else -> emptyMap()

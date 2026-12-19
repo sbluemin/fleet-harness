@@ -45,6 +45,7 @@ extension ConsoleSessionHandle {
   fileprivate nonisolated func readCommodoreEvents(
     _ emit: @escaping CommodoreEventHub.Emit,
     presence: @escaping CommodoreEventHub.EmitPresence,
+    handoff: @escaping @MainActor @Sendable (PhoneObjectiveHandoffFrame) -> Void,
     archive: @escaping @MainActor @Sendable (ArchiveSocketSignal) -> Void
   ) async throws {
     guard accessGrade == .full else { throw ConsoleClientError.monitoringAccessDenied }
@@ -56,7 +57,11 @@ extension ConsoleSessionHandle {
       case .text(let bytes):
         var change: ArchiveSocketSignal?
         var devices: PresenceDevicesFrame?
-        let events = try CommodoreEnvelope.decodeEvents(bytes, presence: { devices = $0 }, archive: { change = $0 })
+        var delivery: PhoneObjectiveHandoffFrame?
+        let events = try CommodoreEnvelope.decodeEvents(
+          bytes, presence: { devices = $0 }, handoff: { delivery = $0 }, archive: { change = $0 }
+        )
+        if let delivery { await handoff(delivery) }
         if let devices { await presence(devices) }
         if let change { await archive(change) }
         for event in events { await emit(event) }
@@ -126,11 +131,15 @@ struct CommodoreEnvelope: Decodable {
 
   /// Decodes one WebSocket text frame into zero or more hub events without adding a second socket.
   static func decodeEvents(_ bytes: Data, presence: (PresenceDevicesFrame) -> Void = { _ in },
+                           handoff: (PhoneObjectiveHandoffFrame) -> Void = { _ in },
                            archive: (ArchiveSocketSignal) -> Void = { _ in }) throws -> [ConversationEvent] {
     var events: [ConversationEvent] = []
     if let root = try? JSONSerialization.jsonObject(with: bytes) as? [String: Any],
        let name = root["event"] as? String {
       switch (name, root["data"]) {
+      case ("objectives:phone-handoff", _):
+        handoff(PhoneObjectiveHandoffFrame(root))
+        return []
       case ("presence:devices", _):
         presence(PresenceDevicesFrame(root))
         return []
@@ -262,6 +271,7 @@ final class CommodoreEventHub {
   typealias Connect = @MainActor (ConsoleSessionHandle, @escaping Emit, @escaping EmitPresence) async throws -> Void
 
   let presence = PresenceDeviceListTracker()
+  let handoffs: PhoneObjectiveHandoffStore
 
   private weak var session: ConsoleSessionHandle?
   private let connect: Connect?
@@ -323,6 +333,7 @@ final class CommodoreEventHub {
          try await Task.sleep(for: .seconds(min(15, 1 << min(failures, 4))))
        }) {
     self.session = session
+    self.handoffs = PhoneObjectiveHandoffStore(session: session)
     self.connect = connect
     self.retry = retry
     detach = session.onInvalidate { [weak self] in
@@ -360,6 +371,7 @@ final class CommodoreEventHub {
   private func invalidate() {
     attempt = nil
     presence.reset()
+    handoffs.dismiss()
     loop?.cancel()
     leases.removeAll()
     subscribers.removeAll()
@@ -401,7 +413,10 @@ final class CommodoreEventHub {
         if let connect {
           try await connect(session, emit, emitPresence)
         } else {
-          try await session.readCommodoreEvents(emit, presence: emitPresence) { [weak self] signal in
+          try await session.readCommodoreEvents(emit, presence: emitPresence, handoff: { [weak self] frame in
+            guard let self, self.attempt == token, self.isReady, !Task.isCancelled else { return }
+            self.handoffs.receive(frame)
+          }) { [weak self] signal in
             guard let self, self.attempt == token, self.isReady, !Task.isCancelled else { return }
             self.notifyArchive(signal)
           }
@@ -433,6 +448,7 @@ final class CommodoreEventHub {
     attempt = nil
     ready = false
     presence.reset()
+    handoffs.dismiss()
     session?.reportRosterEvent(.gap)
     notifyArchive(.connectionGap)
     for sub in subscribers.values { sub.receive(.gap) }

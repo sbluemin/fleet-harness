@@ -126,7 +126,10 @@ final class ConsoleSessionHandle: Sendable {
     lifetime.register(cancel)
   }
 
-  func invalidate() { lifetime.cancel() }
+  func invalidate() {
+    lifetime.cancel()
+    if accessGrade == .full { conversationEvents.handoffs.dismiss() }
+  }
   deinit { lifetime.cancel() }
 
   // Multiple windows and all chat screens share this login's single foreground connection.

@@ -226,12 +226,13 @@ class PresenceDevicesTest {
   }
 
   @Test
-  fun eventsTicketRouteSendsAndroidPresenceNegotiationHeaderOnly() {
+  fun onlyEventsTicketNegotiatesPresenceAndObjectiveHandoff() {
     assertEquals(
-      mapOf("X-Fleet-Presence" to "1/android"),
+      mapOf("X-Fleet-Presence" to "1/android", "X-Fleet-Objective-Handoff" to "1"),
       FleetRemoteClient.headersForRoute(ConsoleRoute.EVENTS_TICKET),
     )
-    assertTrue(FleetRemoteClient.headersForRoute(ConsoleRoute.COMMODORE_LIST).isEmpty())
-    assertTrue(FleetRemoteClient.headersForRoute(ConsoleRoute.MESSAGE).isEmpty())
+    for (route in ConsoleRoute.entries - ConsoleRoute.EVENTS_TICKET) {
+      assertTrue(FleetRemoteClient.headersForRoute(route).isEmpty())
+    }
   }
 }

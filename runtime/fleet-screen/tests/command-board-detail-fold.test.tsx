@@ -390,3 +390,186 @@ describe("applied retrospective refs in card detail", () => {
     expect(render(empty, "fresh").node.querySelector('[data-sheet-section="retroRefs"]')).toBeNull();
   });
 });
+
+describe("objective detail phone handoff picker", () => {
+  it("lists eligible phones, sends to the chosen phone, surfaces errors, and dismisses without closing the detail sheet", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const sendCalls: unknown[] = [];
+    let failNextSend = false;
+    const conn = createFakeServerConnection({
+      id: "srv-handoff",
+      kind: "home",
+      status: "open",
+      onRequest: async (reqPath, init) => {
+        if (reqPath === "/api/v1/objectives/phone-handoff/targets") {
+          return new Response(JSON.stringify({
+            targets: [
+              { deviceId: "d-ios", name: "iOS 1", kind: "ios" },
+              { deviceId: "d-and", name: "Android 2", kind: "android" },
+            ],
+          }), { status: 200, headers: { "Content-Type": "application/json" } });
+        }
+        if (reqPath === "/api/v1/objectives/phone-handoff/send") {
+          const parsed = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+          sendCalls.push(parsed);
+          if (failNextSend) {
+            return new Response(JSON.stringify({ error: "target_offline" }), { status: 409, headers: { "Content-Type": "application/json" } });
+          }
+          return new Response(JSON.stringify({
+            ok: true,
+            handoffId: "h-1",
+            deviceId: parsed.deviceId,
+            deviceName: "iOS 1",
+            kind: "ios",
+            sentAt: Date.now(),
+          }), { status: 200, headers: { "Content-Type": "application/json" } });
+        }
+        return new Response(JSON.stringify({ error: "not_found" }), { status: 404 });
+      },
+    });
+    const handoffServer = createServerStore({ connection: conn, screenStorage: testStorage!.storage });
+    const unbind = bindActiveServerForTest(handoffServer);
+    cleanups.push(() => { unbind(); handoffServer.dispose(); });
+
+    const onClose = vi.fn();
+    const onScrimClick = vi.fn();
+    const scrim = document.createElement("div");
+    scrim.className = "commodore-objective-panel-scrim";
+    scrim.addEventListener("click", onScrimClick);
+    document.body.append(scrim);
+    cleanups.push(() => { scrim.remove(); });
+
+    const objective = makeObjective("obj-handoff");
+    render(objective, "active", { onClose });
+
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+
+    const trigger = document.querySelector<HTMLButtonElement>('[data-testid="command-board-phone-handoff-trigger"]');
+    expect(trigger).not.toBeNull();
+
+    // Open picker and send to iOS 1 only.
+    act(() => { trigger!.click(); });
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    const popover = document.querySelector<HTMLElement>('[data-testid="command-board-phone-handoff-popover"]');
+    expect(popover).not.toBeNull();
+    const iosBtn = popover!.querySelector<HTMLButtonElement>('[data-testid="command-board-phone-handoff-device-d-ios"]')!;
+    act(() => { iosBtn.click(); });
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+
+    expect(sendCalls).toEqual([{ objectiveId: "obj-handoff", commodoreId: COMMODORE, deviceId: "d-ios" }]);
+    expect(popover!.textContent).toContain("Sent to iOS 1");
+
+    // Failed send surfaces real error (no false success).
+    failNextSend = true;
+    const andBtn = popover!.querySelector<HTMLButtonElement>('[data-testid="command-board-phone-handoff-device-d-and"]')!;
+    act(() => { andBtn.click(); });
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    expect(popover!.querySelector('[role="alert"]')?.textContent).toContain("no longer connected");
+
+    // Pressing Escape closes ONLY the picker, not CommandBoardCardSheet.
+    act(() => {
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+    expect(document.querySelector('[data-testid="command-board-phone-handoff-popover"]')).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+
+    // Re-open picker and click narrow-drawer scrim: closes ONLY the picker, never triggers scrim close or sheet onClose.
+    act(() => { trigger!.click(); });
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    expect(document.querySelector('[data-testid="command-board-phone-handoff-popover"]')).not.toBeNull();
+    act(() => {
+      scrim.dispatchEvent(new Event("pointerdown", { bubbles: true, cancelable: true }));
+      scrim.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    });
+    expect(document.querySelector('[data-testid="command-board-phone-handoff-popover"]')).toBeNull();
+    expect(onScrimClick).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("rejects malformed or mismatched 2xx send responses and ignores late responses after switching objectives", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    let resolveDelayedSend: ((response: Response) => void) | null = null;
+    let sendMode: "bad-json" | "mismatch" | "delayed" = "bad-json";
+    let targetFetches = 0;
+
+    const conn = createFakeServerConnection({
+      id: "srv-handoff-strict",
+      kind: "home",
+      status: "open",
+      onRequest: async (reqPath) => {
+        if (reqPath === "/api/v1/objectives/phone-handoff/targets") {
+          targetFetches += 1;
+          return new Response(JSON.stringify({
+            targets: [{ deviceId: "d-ios", name: "iOS 1", kind: "ios" }],
+          }), { status: 200, headers: { "Content-Type": "application/json" } });
+        }
+        if (reqPath === "/api/v1/objectives/phone-handoff/send") {
+          if (sendMode === "bad-json") {
+            return new Response("not-json", { status: 200, headers: { "Content-Type": "text/plain" } });
+          }
+          if (sendMode === "mismatch") {
+            return new Response(JSON.stringify({
+              ok: true,
+              handoffId: "h-wrong",
+              deviceId: "d-other",
+              deviceName: "Other",
+              kind: "ios",
+              sentAt: Date.now(),
+            }), { status: 200, headers: { "Content-Type": "application/json" } });
+          }
+          return new Promise<Response>((resolve) => { resolveDelayedSend = resolve; });
+        }
+        return new Response(JSON.stringify({ error: "not_found" }), { status: 404 });
+      },
+    });
+    const strictServer = createServerStore({ connection: conn, screenStorage: testStorage!.storage });
+    const unbind = bindActiveServerForTest(strictServer);
+    cleanups.push(() => { unbind(); strictServer.dispose(); });
+
+    const objA = makeObjective("obj-a");
+    const objB = makeObjective("obj-b");
+    const view = render(objA, "active");
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+
+    const trigger = () => document.querySelector<HTMLButtonElement>('[data-testid="command-board-phone-handoff-trigger"]')!;
+    const popover = () => document.querySelector<HTMLElement>('[data-testid="command-board-phone-handoff-popover"]');
+
+    act(() => { trigger().click(); });
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+
+    // Malformed 200 body must NOT show success.
+    act(() => { popover()!.querySelector<HTMLButtonElement>('[data-testid="command-board-phone-handoff-device-d-ios"]')!.click(); });
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    expect(popover()!.querySelector('[role="alert"]')).not.toBeNull();
+    expect(popover()!.textContent).not.toContain("Sent to");
+
+    // Device mismatch in 200 body must NOT show success.
+    sendMode = "mismatch";
+    act(() => { popover()!.querySelector<HTMLButtonElement>('[data-testid="command-board-phone-handoff-device-d-ios"]')!.click(); });
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    expect(popover()!.querySelector('[role="alert"]')).not.toBeNull();
+    expect(popover()!.textContent).not.toContain("Sent to");
+
+    // Switching objective while a send is in-flight isolates state and ignores the late response.
+    sendMode = "delayed";
+    act(() => { popover()!.querySelector<HTMLButtonElement>('[data-testid="command-board-phone-handoff-device-d-ios"]')!.click(); });
+    await act(async () => { await Promise.resolve(); });
+    const fetchesBeforeSwitch = targetFetches;
+    view.rerender({
+      objectiveId: objB.id,
+      item: { objective: objB, column: "active", commodoreId: COMMODORE, note: objB.note, due: null },
+    });
+    expect(popover()).toBeNull();
+
+    // Late resolution from objA must not update objB or trigger extra refreshes.
+    await act(async () => {
+      resolveDelayedSend?.(new Response(JSON.stringify({ error: "target_offline" }), { status: 409 }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(targetFetches).toBe(fetchesBeforeSwitch);
+    act(() => { trigger().click(); });
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    expect(popover()!.querySelector('[role="alert"]')).toBeNull();
+  });
+});

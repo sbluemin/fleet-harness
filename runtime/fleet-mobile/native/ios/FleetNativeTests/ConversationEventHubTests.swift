@@ -488,12 +488,12 @@ final class ConversationEventHubTests: XCTestCase {
     XCTAssertEqual(d.reports.count, 9)
   }
 
-  func testPresenceTicketNegotiation() {
-    func request(_ route: ConsoleRoute) -> String {
+  func testPresenceAndHandoffTicketNegotiation() {
+    func request(_ route: ConsoleRoute, method: String = "POST") -> String {
       let endpoint = ConsoleEndpoint(origin: "https://test.invalid", hostname: "test.invalid", port: 443,
                                      label: "test", fingerprint: "")
       let bytes = PinnedHTTPClient.encodeRequest(
-        endpoint: endpoint, method: "POST", path: route.rawValue, includeOrigin: true,
+        endpoint: endpoint, method: method, path: route.rawValue, includeOrigin: true,
         body: Data("{}".utf8), contentType: "application/json", accept: "application/json",
         cookieStore: FleetCookieStore(), clientSendId: nil
       )
@@ -502,6 +502,9 @@ final class ConversationEventHubTests: XCTestCase {
     let ticket = request(.eventsTicket)
     XCTAssertTrue(ticket.hasPrefix("POST /api/v1/events/ticket HTTP/1.1\r\n"))
     XCTAssertTrue(ticket.contains("\r\nX-Fleet-Presence: 1/ios\r\n"))
+    XCTAssertTrue(ticket.contains("\r\nX-Fleet-Objective-Handoff: 1\r\n"))
+    XCTAssertFalse(request(.eventsTicket, method: "GET").contains("X-Fleet-Objective-Handoff"))
+    XCTAssertFalse(request(.objectiveGet).contains("X-Fleet-Objective-Handoff"))
     XCTAssertTrue(ticket.hasSuffix("\r\n\r\n{}"))
     XCTAssertFalse(request(.commodoreList).contains("X-Fleet-Presence"))
   }
