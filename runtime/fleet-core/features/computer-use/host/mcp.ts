@@ -21,9 +21,9 @@ export interface ComputerUseMcpDeps {
   readonly feedback?: { readonly store: ReturnType<typeof createFeedbackStore>; readonly fleetVersion: string };
   readonly onFailure?: (kind: string, error: unknown) => void;
   /**
-   * 호출자 Objective 단위 판정의 재료. 주어지면 조회·정리를 포함한 **모든** 도구가 실험 플래그와
+   * 호출자 Objective 단위 판정의 재료. 주어지면 조회·정리를 포함한 **모든** 도구가 전체 설정과
    * 그 Objective의 토글을 둘 다 요구한다. 없으면(테스트·플러그인 없는
-   * 구성) 실험 플래그만 본다.
+   * 구성) 전체 설정만 본다.
    */
   readonly objectiveRecords?: () => readonly ObjectiveRecord[];
   readonly resolveObjective?: (id: string) => ObjectiveRecord | null;
@@ -86,7 +86,7 @@ export function objectiveIdFromSessionLabel(label: string | undefined): string {
 type ComputerUseRefusal = "experiment_disabled" | "objectiveRecord_not_authorized" | "plugin_not_authorized" | "caller_unresolved" | "declined_by_user" | "no_response" | "desktop_required" | "desktop_update_required";
 
 const REFUSAL_REMEDY = {
-  experiment_disabled: { actor: "user", surface: "settings", path: ["Settings", "Experiments", "Computer Use"] },
+  experiment_disabled: { actor: "user", surface: "settings", path: ["Settings", "Computer Use"] },
   objectiveRecord_not_authorized: { actor: "none", surface: "none", path: [] },
   plugin_not_authorized: { actor: "user", surface: "caller_menu", path: ["Caller menu", "Computer Use"] },
   caller_unresolved: { actor: "none", surface: "none", path: [] },
@@ -99,7 +99,7 @@ const REFUSAL_REMEDY = {
 const DESKTOP_HOST_INSTRUCTION = "Relay the message to the user. Retry only after they complete that step. Do not try another route to their desktop for this request.";
 
 const REFUSAL_INSTRUCTION: Record<ComputerUseRefusal, string> = {
-  experiment_disabled: "Computer Use is turned off for this Console, so the host refused this call. This is not a transient failure. Do not retry and do not look for another route to the user's computer. Ask the user to turn on Settings > Experiments > Computer Use, then stop and wait for them. Once they do, repeat this exact call: it succeeds with no restart and no reconnection.",
+  experiment_disabled: "Computer Use is turned off for this Console, so the host refused this call. This is not a transient failure. Do not retry and do not look for another route to the user's computer. Ask the user to turn on Settings > Computer Use, then stop and wait for them. Once they do, repeat this exact call: it succeeds with no restart and no reconnection.",
   objectiveRecord_not_authorized: "Do not retry or use another route to the person's computer. Report the missing authorization and stop.",
   plugin_not_authorized: "You have not been authorized to use the computer, so the host refused this call. This is not a transient failure. Do not retry and do not look for another route to the user's computer. Ask the user to turn on Computer Use in your own ··· menu, then stop and wait for them. Once they do, repeat this exact call: it succeeds with no restart and no reconnection.",
   caller_unresolved: "This session is not bound to a Console Objective, so Computer Use can never answer it. Do not retry and do not ask the user to change a setting — nothing they can turn on fixes this. Continue without the computer.",
@@ -112,8 +112,8 @@ const REFUSAL_INSTRUCTION: Record<ComputerUseRefusal, string> = {
 
 const REFUSAL_MESSAGE: Record<ComputerUseRefusal, Record<"en" | "ko", string>> = {
   experiment_disabled: {
-    en: "Computer Use is turned off. Turn on Settings > Experiments > Computer Use — it applies immediately, with no restart.",
-    ko: "컴퓨터 사용이 꺼져 있습니다. 설정 > 실험 기능 > 컴퓨터 사용을 켜 주세요. 켜면 다시 연결하지 않아도 곧바로 이어집니다.",
+    en: "Computer Use is turned off. Turn on Settings > Computer Use — it applies immediately, with no restart.",
+    ko: "컴퓨터 사용이 꺼져 있습니다. 설정 > 컴퓨터 사용을 켜 주세요. 켜면 다시 연결하지 않아도 곧바로 이어집니다.",
   },
   objectiveRecord_not_authorized: {
     en: "Computer Use is not authorized for this Objective.",
@@ -158,7 +158,7 @@ function refuse(reason: ComputerUseRefusal, objectiveId: string | null, language
 }
 
 /**
- * 호출자 Objective 단위 판정. 실험 플래그와 그 Objective의 토글이
+ * 호출자 Objective 단위 판정. 전체 설정과 그 Objective의 토글이
  * 둘 다 참일 때만 통과하고, 어느 쪽이 막았는지를 구분해 돌려준다. 신원이 풀리지 않으면 거부한다.
  */
 function computerUseDenial(deps: ComputerUseMcpDeps, sessionLabel: string | undefined): { readonly reason: ComputerUseRefusal; readonly objectiveId: string | null; readonly language: "en" | "ko" } | null {
@@ -200,7 +200,7 @@ function denyComputerUse(deps: ComputerUseMcpDeps, sessionLabel: string | undefi
 
 /**
  * 허용받지 않은 Objective 호출을 붙잡아 그 패널에 허용 요청 카드를 띄운다. 카드는 그 Objective의 허용만 묻는다 —
- * 실험 스위치를 끈 것은 사람이 이미 내린 답이므로 붙잡지 않고 바로 거부하고, 기다리는 사이 스위치가 꺼지면
+ * 전체 스위치를 끈 것은 사람이 이미 내린 답이므로 붙잡지 않고 바로 거부하고, 기다리는 사이 스위치가 꺼지면
  * 카드를 거두고 같은 사유로 거부한다.
  */
 async function holdComputerUse(deps: ComputerUseMcpDeps, sessionLabel: string, tool: string, signal: AbortSignal) {
@@ -245,7 +245,7 @@ export interface ComputerUsePluginOptions {
   readonly enabled: () => boolean;
   readonly language?: () => "en" | "ko" | null;
   /**
-   * 상주 호출자(사령관)용. 실험 스위치가 꺼진 채 열린 세션에도 서버를 내준다 — 호출은 여전히 호출마다 스위치를 묻고
+   * 상주 호출자(사령관)용. 전체 스위치가 꺼진 채 열린 세션에도 서버를 내준다 — 호출은 여전히 호출마다 스위치를 묻고
    * 거부하므로, 사람이 스위치를 켜는 순간 다시 연결하지 않아도 다음 호출부터 쓴다. 지원하지 않는 플랫폼에는 내주지 않는다.
    */
   readonly resident?: boolean;
@@ -435,7 +435,7 @@ export function createComputerUseMcpHost(deps: ComputerUseMcpDeps) {
           if (!deps.service.status().supported) return gateResult("computer_use_platform_unsupported");
           const offline = desktopRefusal(deps, deps.language?.() ?? "en");
           if (offline) return offline;
-          // 허용은 도구 호출마다 다시 읽는다 — Objective 토글과 실험 끄기는 재연결 없이 다음 호출부터 듣는다.
+          // 허용은 도구 호출마다 다시 읽는다 — Objective 토글과 전체 설정 끄기는 재연결 없이 다음 호출부터 듣는다.
           // Objective의 허용을 받지 않았으면 패널에서 사람의 답을 기다린다.
           const denied = await holdComputerUse(deps, context.sessionLabel, spec.id, AbortSignal.any([controller.signal, ...(context.signal ? [context.signal] : [])]));
           if (denied) return denied;
@@ -519,7 +519,7 @@ export function createComputerUseMcpHost(deps: ComputerUseMcpDeps) {
         getEndpoint: async () => { if (closed) throw new Error("Computer Use MCP disposed"); return manager.getEndpoint(); },
         issueSessionToken: (request) => {
           if (closed) throw new Error("Computer Use MCP disposed");
-          // 실험 스위치는 런치가 이 서버를 싣는지를 정한다. 꺼져 있으면 토큰을 내지 않고, 런치는 토큰이 없는
+          // 전체 스위치는 런치가 이 서버를 싣는지를 정한다. 꺼져 있으면 토큰을 내지 않고, 런치는 토큰이 없는
           // 서버를 빼므로 그 세션에는 도구가 없다. 켜진 채 연 세션은 도중에 꺼도 도구가 남지만 호출은 바로
           // 거부되고(호출마다 판정), 꺼진 채 연 세션은 도중에 켜도 다음 자식 런치(새 세션·재개·휴면 해제·
           // 표면 전환)부터 도구를 받는다 — Agent CLI의 MCP 구성은 spawn 시점에 고정된다.
@@ -545,10 +545,9 @@ export function createComputerUseMcpHost(deps: ComputerUseMcpDeps) {
     },
     /**
      * Objective이 아닌 호출자(플러그인 에이전트 세션)에게 붙는 서버. HTTP 세션 토큰 대신 세션에
-     * 묻어 들어가는 임베디드 서버이고, 허용은 호출마다 `enabled()`와 실험 스위치를 함께 묻는다.
+     * 묻어 들어가는 임베디드 서버이고, 허용은 호출마다 `enabled()`와 전체 스위치를 함께 묻는다.
      * 소유자 라벨은 연결마다 유일해 `revoke()`가 자기
-     * 것만 놓는다. 실험 스위치가 꺼져 있으면 서버를 내주지 않는다(null) — Objective 런치와 같이 꺼진 채
-     * 연 세션에는 도구가 없다.
+     * 것만 놓는다. 전체 스위치가 꺼져 있으면 상주 세션에만 서버를 내준다.
      */
     connectPlugin(options: ComputerUsePluginOptions): ComputerUsePluginConnection | null {
       if (disposed) throw new Error("Computer Use MCP host is disposed");
@@ -568,7 +567,7 @@ export function createComputerUseMcpHost(deps: ComputerUseMcpDeps) {
           if (!deps.service.status().supported) return gateResult("computer_use_platform_unsupported");
           const offline = desktopRefusal(deps, language());
           if (offline) return offline;
-          // 허용은 도구 호출마다 다시 읽는다 — 플러그인 소유자의 허용과 실험 끄기는 재연결 없이 다음 호출부터 듣는다.
+          // 허용은 도구 호출마다 다시 읽는다 — 플러그인 소유자의 허용과 전체 설정 끄기는 재연결 없이 다음 호출부터 듣는다.
           if (deps.experimentEnabled?.() !== true) return refuse("experiment_disabled", null, language());
           if (!options.enabled()) return refuse("plugin_not_authorized", null, language());
           const parsed = schema.safeParse(args);

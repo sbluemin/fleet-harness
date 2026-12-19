@@ -37,6 +37,7 @@ import { useOptionalActiveServerStore, useOptionalScreenSlots, useOptionalScreen
 import { getScreenSlots } from "../../../core/client/src/runtime/screen-runtime.js";
 import type { KeyValueStore } from "../../../core/client/src/runtime/screen-storage.js";
 import { getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
+import { ComputerUseRow } from "./computer-use-row.js";
 import { ExperimentsSection } from "./experiments-section.js";
 import { isSavingGlobalSettingsField, setGlobalSettingsField, type GlobalSettingsField, type GlobalSettingsStoreState } from "./global-settings-store.js";
 import { ShortcutsCard } from "./shortcuts-section.js";
@@ -63,7 +64,7 @@ interface PortModeOption {
 // 보관함의 공급자 목록은 설정 등록부가 아니라 해당 탭을 열 때 불러온다.
 const ArchiveSettingsSection = lazy(() => import("../../../core/client/src/integration/archive-settings-section.js"));
 
-export type CoreSettingsSectionId = "appearance" | "language" | "shortcuts" | "connectivity" | "browser" | "advanced" | "experiments" | "archive";
+export type CoreSettingsSectionId = "appearance" | "language" | "shortcuts" | "connectivity" | "browser" | "computer-use" | "advanced" | "experiments" | "archive";
 type PluginSettingsSectionId = `${string}:${string}`;
 export type SettingsSectionId = CoreSettingsSectionId | PluginSettingsSectionId;
 
@@ -262,6 +263,12 @@ export function buildCoreSettingsSections(t: T, state: GlobalSettingsState | nul
       entries: [t("settings.core.browser.keywords"), "비밀번호", "자동완성", "검색어 제안", "Google", "Fleet Browser", "password", "autofill"],
     }] : []),
     {
+      id: "computer-use",
+      group: "machine",
+      label: t("settings.computerUse.title"),
+      entries: [t("settings.computerUse.remotePreview"), t("settings.core.computerUse.keywords"), "Computer Use", "컴퓨터 사용"],
+    },
+    {
       id: "advanced",
       group: "machine",
       label: t("settings.core.advanced.label"),
@@ -274,8 +281,6 @@ export function buildCoreSettingsSections(t: T, state: GlobalSettingsState | nul
       help: t("settings.experiments.intro"),
       entries: [
         t("settings.experiments.aiCard"),
-        t("settings.computerUse.title"),
-        "Computer Use",
         t("settings.theWorld.title"),
         "The World",
         "더 월드",
@@ -361,6 +366,21 @@ export function renderSettingsSection(
       return <ShortcutsCard state={displayState} saving={displaySaving.has("shortcuts")} />;
     case "browser":
       return <><BrowserSuggestionsCard /><PasswordManagerCard /></>;
+    case "computer-use": {
+      if (state === null) return <p className="global-settings-help">{t("settings.general.loading")}</p>;
+      const { experiments } = state;
+      return (
+        <SettingsGroup ariaLabel={t("settings.computerUse.title")}>
+          <ComputerUseRow
+            enabled={experiments.computerUse}
+            saving={saving.has("experiments")}
+            onChange={(computerUse) => void setGlobalSettingsField("experiments", { ...experiments, computerUse })}
+            remotePreview={experiments.computerUseRemotePreview}
+            onRemotePreviewChange={(computerUseRemotePreview) => void setGlobalSettingsField("experiments", { ...experiments, computerUseRemotePreview })}
+          />
+        </SettingsGroup>
+      );
+    }
     case "advanced":
       return <BackendApiSection />;
     case "experiments":

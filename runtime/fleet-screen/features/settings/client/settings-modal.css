@@ -573,7 +573,7 @@ body:has(.settings-modal-scrim) .fc-select__popup { z-index: var(--z-overlay); }
 }
 
 /* 하위 종속 행(원격 미리보기·데스크톱 컴패니언 등) — 왼쪽 세로 띠 없이 순수 여백 들여쓰기와 글자 위계로만 표현한다. */
-.settings-modal .settings-pane .global-settings-row.experiments-sub-row {
+.settings-modal .settings-pane .global-settings-row.settings-sub-row {
   margin-inline-start: -10px;
   padding-inline-start: 28px;
   border-left: 0;

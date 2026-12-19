@@ -9,7 +9,6 @@ import {
 } from "./taskforce-highlight.js";
 import type { ConsoleExperimentSettings } from "@fleet-console/protocol/features/settings/shared/experiments";
 
-import { ComputerUseRow } from "./computer-use-row.js";
 import { setGlobalSettingsField } from "./global-settings-store.js";
 import { Select } from "./select.js";
 import { useConsoleLocale, useT } from "../../../core/client/src/i18n/index.js";
@@ -113,7 +112,7 @@ function DesktopCompanionRow({
     <>
       <div
         ref={rowRef}
-        className={`global-settings-row experiments-row experiments-sub-row${locked ? " is-disabled" : ""}${desktopCompanionTarget ? " is-experiment-target" : ""}`}
+        className={`global-settings-row experiments-row settings-sub-row${locked ? " is-disabled" : ""}${desktopCompanionTarget ? " is-experiment-target" : ""}`}
         data-companion-sub-row=""
         data-settings-item="experiments-desktop-companion"
       >
@@ -155,7 +154,7 @@ function DesktopCompanionRow({
         </div>
       </div>
       {checked && shortcut && companion.setShortcut ? (
-        <div className="global-settings-row experiments-row experiments-sub-row" data-companion-shortcut-row="">
+        <div className="global-settings-row experiments-row settings-sub-row" data-companion-shortcut-row="">
           <div className="global-settings-row-text">
             <p className="global-settings-resp-title">
               {t("settings.desktopCompanion.shortcutTitle")}
@@ -219,7 +218,6 @@ function DesktopExperiments({ state, saving }: { readonly state: GlobalSettingsS
         {t("settings.experiments.aiCard")}
         <ExperimentalBadge>{t("common.experimental")}</ExperimentalBadge>
       </h3>
-      <ComputerUseRow enabled={experiments.computerUse} saving={saving} onChange={(computerUse) => save({ ...experiments, computerUse })} remotePreview={experiments.computerUseRemotePreview} onRemotePreviewChange={(computerUseRemotePreview) => save({ ...experiments, computerUseRemotePreview })} />
       <div className={`global-settings-row experiments-row${highlightTheWorld ? " is-experiment-target" : ""}`} data-the-world-row="" data-settings-item="experiments-the-world">
         <div className="global-settings-row-text">
           <p className="global-settings-resp-title">
@@ -261,5 +259,3 @@ function DesktopExperiments({ state, saving }: { readonly state: GlobalSettingsS
     </>
   );
 }
-
-const saveExperiments = (next: ConsoleExperimentSettings) => void setGlobalSettingsField("experiments", next);
