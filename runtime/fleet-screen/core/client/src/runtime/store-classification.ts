@@ -130,6 +130,7 @@ export const CLIENT_STORE_CLASSIFICATION: readonly ClientStoreClassificationEntr
 
   // ── (다) 미분리 기능 스토어 — 전환 시 동기 초기화 대상 (기능 B 소유, M3·M4 이관 예정) ──
   { path: "features/browser/client/browser-engine.ts", category: "reset-on-switch", owner: "feature-b", note: "registerConnectionSwitchReset('browser:engine') 등록" },
+  { path: "features/browser/client/fleet-chrome-card.tsx", category: "reset-on-switch", owner: "feature-b", note: "registerConnectionSwitchReset('browser:fleet-chrome') 등록" },
   { path: "features/browser/client/suggestion-settings.ts", category: "reset-on-switch", owner: "feature-b", note: "registerConnectionSwitchReset('browser:suggestion-settings') 등록" },
   { path: "features/commodore/client/commodore-conversation-nav.ts", category: "reset-on-switch", owner: "feature-b", note: "registerConnectionSwitchReset('commodore:conversation-nav') 등록(일시 턴 드러내기·설정 팝오버 요청)" },
   { path: "features/commodore/client/commodore-map/map-mode.ts", category: "reset-on-switch", owner: "feature-b", note: "registerConnectionSwitchReset('commodore:map-mode') 등록" },
