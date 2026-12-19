@@ -38,6 +38,8 @@ import {
   isChromeViewLocked,
   shouldAutoCollapseRail,
   shownSpaceOf,
+  type PageAreaSize,
+  type PendingNavigationKind,
 } from "./model.js";
 import { PageArea } from "./PageArea.js";
 import {
@@ -153,6 +155,9 @@ function BrowserChromeInner({
     readonly info: ChromeInfoNotice | null;
   } | null>(null);
   const [stripWidthPx, setStripWidthPx] = useState<number | null>(null);
+  const [pageAreaSize, setPageAreaSize] = useState<PageAreaSize | null>(null);
+  const [viewportPan, setViewportPan] = useState<{ readonly x: number; readonly y: number }>({ x: 0, y: 0 });
+  const [pendingNavKind, setPendingNavKind] = useState<PendingNavigationKind | null>(null);
 
   const chromeRootRef = useRef<HTMLDivElement | null>(null);
   const stripRef = useRef<HTMLDivElement | null>(null);
@@ -165,6 +170,10 @@ function BrowserChromeInner({
   const hoverLeaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const localToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const suggestSeqRef = useRef(0);
+  const navInFlightRef = useRef(false);
+  const navSeqRef = useRef(0);
+  const mountedRef = useRef(true);
+  const prevActiveTabIdRef = useRef<string | null>(state.chrome?.activeTabId ?? null);
   const activePopoverRef = useRef<ChromePopoverRequest | null>(activePopover);
   activePopoverRef.current = activePopover;
 
@@ -224,9 +233,13 @@ function BrowserChromeInner({
     setLocalToast(null);
   }, []);
 
-  // Clear timers on unmount.
+  // Clear timers and navigation guard on unmount.
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
+      navInFlightRef.current = false;
+      navSeqRef.current += 1;
       if (hoverLeaveTimerRef.current !== null) {
         clearTimeout(hoverLeaveTimerRef.current);
         hoverLeaveTimerRef.current = null;
@@ -237,6 +250,37 @@ function BrowserChromeInner({
       }
     };
   }, []);
+
+  // Clear pending optimistic navigation state when the active tab changes.
+  const currentActiveTabId = state.chrome?.activeTabId ?? null;
+  useEffect(() => {
+    if (prevActiveTabIdRef.current !== currentActiveTabId) {
+      prevActiveTabIdRef.current = currentActiveTabId;
+      navSeqRef.current += 1;
+      navInFlightRef.current = false;
+      setPendingNavKind(null);
+    }
+  }, [currentActiveTabId]);
+
+  const handleNavigate = useCallback(
+    (url: string) => {
+      if (navInFlightRef.current) return;
+      const kind: PendingNavigationKind =
+        url === "back" || url === "forward" || url === "reload" ? url : "url";
+      navInFlightRef.current = true;
+      const seq = ++navSeqRef.current;
+      setPendingNavKind(kind);
+      void Promise.resolve(actions.navigate({ surface: state.surface, url }))
+        .catch(() => undefined)
+        .finally(() => {
+          if (seq === navSeqRef.current) {
+            navInFlightRef.current = false;
+            if (mountedRef.current) setPendingNavKind(null);
+          }
+        });
+    },
+    [actions, state.surface],
+  );
 
   // Dismiss rail flyout automatically if rail becomes pinned, horizontal, or autoExpand is turned off.
   useEffect(() => {
@@ -445,7 +489,7 @@ function BrowserChromeInner({
 
   const hasViewportChip = useMemo(() => {
     const vp = activeTab?.viewport ?? state.chrome?.viewport ?? null;
-    return Boolean(vp && vp.setBy === "agent" && vp.width > 0 && vp.height > 0);
+    return Boolean(vp && vp.width > 0 && vp.height > 0 && (vp.preset !== "responsive" || vp.setBy === "agent"));
   }, [activeTab?.viewport, state.chrome?.viewport]);
 
   const crossSpaceHandoff = useMemo(() => deriveCrossSpaceHandoff(state, t), [state, t]);
@@ -703,6 +747,9 @@ function BrowserChromeInner({
             onSelectedSuggestionChange={setSelectedSuggestionIndex}
             submitApiRef={submitApiRef}
             overflow={addressBarOverflow}
+            pageAreaSize={pageAreaSize}
+            pendingNavKind={pendingNavKind}
+            onNavigate={handleNavigate}
           />
           {crossSpaceHandoff && (
             <CrossSpaceHandoffBanner
@@ -718,6 +765,8 @@ function BrowserChromeInner({
             t={t}
             actions={actions}
             onPageAreaElement={handlePageAreaRef}
+            onOuterSizeChange={setPageAreaSize}
+            onPanChange={setViewportPan}
             remoteFrames={remoteFrames}
             presenceLayer={presenceLayer}
           />
@@ -739,6 +788,9 @@ function BrowserChromeInner({
             onSelectedSuggestionChange={setSelectedSuggestionIndex}
             submitApiRef={submitApiRef}
             overflow={addressBarOverflow}
+            pageAreaSize={pageAreaSize}
+            pendingNavKind={pendingNavKind}
+            onNavigate={handleNavigate}
           />
           {crossSpaceHandoff && (
             <CrossSpaceHandoffBanner
@@ -766,6 +818,8 @@ function BrowserChromeInner({
               t={t}
               actions={actions}
               onPageAreaElement={handlePageAreaRef}
+              onOuterSizeChange={setPageAreaSize}
+              onPanChange={setViewportPan}
               remoteFrames={remoteFrames}
               presenceLayer={presenceLayer}
             />
@@ -839,6 +893,9 @@ function BrowserChromeInner({
           stripRect={stripRect}
           returnFocusTo={moreButtonRef}
           overflow={addressBarOverflow}
+          pageAreaSize={pageAreaSize}
+          pendingNavKind={pendingNavKind}
+          onNavigate={handleNavigate}
           onClose={closePopover}
           onOpenSpaces={() => handlePopoverChange({ kind: "spaces" })}
           onToggleDetach={handleToggleDetach}
@@ -991,6 +1048,7 @@ function BrowserChromeInner({
           t={t}
           actions={actions}
           pageRect={pageRect}
+          viewportPan={viewportPan}
         />
       )}
     </div>

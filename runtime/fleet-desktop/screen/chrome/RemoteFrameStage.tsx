@@ -212,7 +212,17 @@ export function RemoteFrameStage({
   };
 
   const inputAllowed = viewOnly?.control === true && connected && frameVisible && activeTabId !== null && !agentLocked;
-  const fitAllowed = inputAllowed && (state.chrome?.viewport.preset ?? "responsive") === "responsive";
+  const effectiveViewport = activeTab?.viewport ?? state.chrome?.viewport ?? null;
+  const fitAllowed = inputAllowed && (effectiveViewport?.preset ?? "responsive") === "responsive";
+  const remoteActualScale =
+    effectiveViewport !== null
+    && effectiveViewport.preset !== "responsive"
+    && effectiveViewport.displayScale === "actual"
+    && effectiveViewport.width > 0
+    && effectiveViewport.height > 0;
+  const actualFrameStyle = remoteActualScale
+    ? { width: `${Math.round(effectiveViewport.width)}px`, height: `${Math.round(effectiveViewport.height)}px` }
+    : undefined;
 
   const shortcutSet = useMemo(() => new Set(viewOnly?.shortcuts ?? []), [viewOnly?.shortcuts]);
 
@@ -698,27 +708,31 @@ export function RemoteFrameStage({
   return (
     <div
       ref={stageRef}
-      className="fc-remote-stage"
+      className={`fc-remote-stage${remoteActualScale ? " is-actual-scale" : ""}`}
+      data-fc-display-scale={remoteActualScale ? "actual" : "fit"}
       onKeyDown={(event) => handleKey(event, "keyDown")}
       onKeyUp={(event) => handleKey(event, "keyUp")}
     >
       {streamSession !== null && connected && activeTabId !== null ? (
-        <RemoteStreamCanvas
-          canvasRef={canvasRef}
-          session={streamSession}
-          className="fc-frame"
-          ariaLabel={activeTab ? activeTab.title || t("viewOnly") : ""}
-          onMouseDown={handleMouseDown}
-          onMouseMove={handleMouseMove}
-          onMouseUp={handleMouseUp}
-          onContextMenu={(event) => {
-            if (inputAllowed) event.preventDefault();
-          }}
-        />
+        <div className={remoteActualScale ? "fc-frame-actual-wrap" : undefined} style={actualFrameStyle}>
+          <RemoteStreamCanvas
+            canvasRef={canvasRef}
+            session={streamSession}
+            className="fc-frame"
+            ariaLabel={activeTab ? activeTab.title || t("viewOnly") : ""}
+            onMouseDown={handleMouseDown}
+            onMouseMove={handleMouseMove}
+            onMouseUp={handleMouseUp}
+            onContextMenu={(event) => {
+              if (inputAllowed) event.preventDefault();
+            }}
+          />
+        </div>
       ) : frameVisible && validPacket && typeof validPacket.src === "string" ? (
         <img
           ref={imageRef}
           className="fc-frame"
+          style={actualFrameStyle}
           src={validPacket.src}
           alt={activeTab ? activeTab.title || t("viewOnly") : ""}
           draggable={false}

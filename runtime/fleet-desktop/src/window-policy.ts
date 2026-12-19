@@ -1,5 +1,5 @@
 import { MACOS_TRAFFIC_LIGHTS } from "@fleet-console/protocol/desktop/chrome";
-import type { BaseWindow, BaseWindowConstructorOptions, BrowserWindow, BrowserWindowConstructorOptions, HandlerDetails, Session, WebContents, WebContentsView, WindowOpenHandlerResponse } from "electron";
+import type { BaseWindow, BaseWindowConstructorOptions, BrowserWindow, BrowserWindowConstructorOptions, HandlerDetails, Session, View, WebContents, WebContentsView, WindowOpenHandlerResponse } from "electron";
 
 import { isAllowedDesktopDocumentUrl } from "./app-scheme.js";
 import { keepWindowEnabled } from "./native-modal-guard.js";
@@ -20,6 +20,8 @@ export interface SecureWindowOptions {
   readonly screenPreloadPath?: string;
   /** 앱 스킴과 요청 관문이 걸린 화면 전용 세션. */
   readonly screenSession?: Session;
+  /** 1:1 고정 뷰포트가 패널보다 클 때 네이티브 페이지 뷰를 자르는 부모 `View` 생성기. */
+  readonly createClipView?: () => View;
 }
 
 const DESKTOP_WINDOW_TITLE = "Fleet Console";
@@ -150,7 +152,7 @@ export function createSecureShellWindow(
     },
   });
   consoleView.setBackgroundColor(options.backgroundColor ?? CANVAS_FAR_BACKGROUND_COLOR);
-  const stack = createDesktopViewStack(base, consoleView);
+  const stack = createDesktopViewStack(base, consoleView, options.createClipView ? { createClipView: options.createClipView } : undefined);
   return createDesktopShellWindow(base, consoleView, stack);
 }
 

@@ -481,6 +481,7 @@ export const PRELOAD_BRIDGE_METHODS = Object.freeze({
     "annotateInspect",
     "deliverAttachment",
     "setViewport",
+    "setViewportPan",
     "setViewerQuality",
     "setProfile",
     "setDefaultProfile",
@@ -897,6 +898,7 @@ export function createMemoryChromeBridgeClient(
       return { delivered: false };
     },
     setViewport: noop("chrome.setViewport"),
+    setViewportPan: noop("chrome.setViewportPan"),
     setViewerQuality: noop("chrome.setViewerQuality"),
     setProfile: noop("chrome.setProfile"),
     setDefaultProfile: noop("chrome.setDefaultProfile"),

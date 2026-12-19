@@ -6,6 +6,7 @@ import { createChromeTranslator } from "./messages.js";
 import {
   ADDRESS_BAR_MIN_USABLE_WIDTH_PX,
   computeEmulatedFrameInPage,
+  computeEmulatedPanLayout,
   deriveAddressBarModel,
   deriveAddressBarOverflowLayout,
   deriveControlHandoffModel,
@@ -872,5 +873,55 @@ describe("remote frame coordinate mapping, shortcut exclusion, and input coalesc
     expect(tab2.isAgent).toBe(false);
     expect(tab2.activeActor).toBeNull();
     expect(tab2.closeLocked).toBe(false);
+
+    // 1:1 displayScale pan layout: two-pass deterministic gutter calculation (zero oscillation) + fit fallback.
+    const mobileFit = computeEmulatedPanLayout(500, 600, { preset: "mobile", width: 375, height: 812, setBy: "user", displayScale: "fit" }, 1);
+    expect(mobileFit.actualScale).toBe(false);
+    expect(mobileFit.gutterRight).toBe(0);
+    expect(mobileFit.gutterBottom).toBe(0);
+    expect(mobileFit.maxPanY).toBe(0);
+
+    const mobileActualYOnly = computeEmulatedPanLayout(500, 600, { preset: "mobile", width: 375, height: 812, setBy: "user", displayScale: "actual" }, 1);
+    expect(mobileActualYOnly.actualScale).toBe(true);
+    expect(mobileActualYOnly.needsPanY).toBe(true);
+    expect(mobileActualYOnly.needsPanX).toBe(false);
+    expect(mobileActualYOnly.gutterRight).toBe(14);
+    expect(mobileActualYOnly.gutterBottom).toBe(0);
+    expect(mobileActualYOnly.stageWidth).toBe(486);
+    expect(mobileActualYOnly.maxPanY).toBe(212);
+
+    // Two-pass: 380px outer width fits 375px until the 14px vertical gutter reduces stageWidth to 366px -> triggers X gutter cleanly.
+    const mobileActualBoth = computeEmulatedPanLayout(380, 600, { preset: "mobile", width: 375, height: 812, setBy: "user", displayScale: "actual" }, 1);
+    expect(mobileActualBoth.needsPanY).toBe(true);
+    expect(mobileActualBoth.needsPanX).toBe(true);
+    expect(mobileActualBoth.gutterRight).toBe(14);
+    expect(mobileActualBoth.gutterBottom).toBe(14);
+    expect(mobileActualBoth.stageWidth).toBe(366);
+    expect(mobileActualBoth.stageHeight).toBe(586);
+    expect(mobileActualBoth.maxPanX).toBe(9);
+    expect(mobileActualBoth.maxPanY).toBe(226);
+
+    // Unified activeViewport model & pendingNavKind disablement.
+    const mobileSnap: ChromeSnapshot = {
+      ...base,
+      chrome: {
+        ...base.chrome!,
+        viewport: { preset: "mobile", width: 375, height: 812, setBy: "user", displayScale: "fit" },
+      },
+    };
+    const mobileAddr = deriveAddressBarModel(mobileSnap, tEn, false, {
+      pageAreaSize: { width: 500, height: 650 },
+      pendingNavKind: "back",
+    });
+    expect(mobileAddr.backDisabled).toBe(true);
+    expect(mobileAddr.forwardDisabled).toBe(true);
+    expect(mobileAddr.reloadDisabled).toBe(true);
+    expect(mobileAddr.activeViewport).toMatchObject({
+      width: 375,
+      height: 812,
+      displayScale: "fit",
+      scalePercent: 80,
+      canToggleScale: true,
+    });
   });
 });

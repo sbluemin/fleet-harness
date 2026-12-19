@@ -1742,6 +1742,88 @@ describe("browser agent tools v4 (A1~A3, F1, fixes #1~#3, C1/C3)", () => {
       releaseMetrics = null;
       await expect(pendingMouse).rejects.toMatchObject({ code: "browser_user_in_control" });
       expect(desktop.cdpCalls.filter((c) => c.method === "Input.dispatchMouseEvent")).toHaveLength(0);
+
+      // 3) displayScale "actual" keeps 375x812 CSS viewport at 1:1 (no scale override) and responsive clears it
+      holdMetrics = false;
+      desktop.cdpCalls.length = 0;
+      const actualVp = await service.setViewport(OBJECTIVE, { displayScale: "actual" }, "user", caller.spaceId);
+      expect(actualVp).toMatchObject({ preset: "mobile", width: 375, height: 812, displayScale: "actual" });
+      const actualMetrics = [...desktop.cdpCalls].reverse().find((c) => c.method === "Emulation.setDeviceMetricsOverride");
+      expect(actualMetrics?.params).toMatchObject({ width: 375, height: 812, mobile: true });
+      expect(actualMetrics?.params.scale).toBeUndefined();
+
+      desktop.cdpCalls.length = 0;
+      const respVp = await service.setViewport(OBJECTIVE, { preset: "responsive" }, "user", caller.spaceId);
+      expect(respVp.preset).toBe("responsive");
+      expect(respVp.displayScale).toBeUndefined();
+      expect(desktop.cdpCalls.some((c) => c.method === "Emulation.clearDeviceMetricsOverride")).toBe(true);
+    } finally {
+      await service.dispose();
+    }
+  });
+
+  it("back navigation emits loading immediately, deduplicates concurrent back calls, and clears loading on completion or failure", async () => {
+    let navCalls = 0;
+    let currentIndex = 2;
+    let releaseNav: (() => void) | null = null;
+    let failNextNav = false;
+    const entries = [
+      { id: 10, url: "https://example.test/a", title: "Page A" },
+      { id: 20, url: "https://example.test/b", title: "Page B" },
+      { id: 30, url: "https://example.test/c", title: "Page C" },
+    ];
+    const desktop = createV3StubDesktop(async (method, params) => {
+      if (method === "Page.getNavigationHistory") {
+        return { currentIndex, entries };
+      }
+      if (method === "Page.navigateToHistoryEntry") {
+        navCalls += 1;
+        if (failNextNav) throw new Error("history_nav_failed");
+        const targetIdx = entries.findIndex((entry) => entry.id === params.entryId);
+        await new Promise<void>((resolve) => { releaseNav = resolve; });
+        if (targetIdx >= 0) currentIndex = targetIdx;
+        return {};
+      }
+      return {};
+    });
+    const service = new BrowserService({
+      enabled: () => true,
+      availability: () => ({ available: true, reason: null, host: "manager" }),
+      log: () => {},
+      desktop: desktop as unknown as DesktopEngine,
+      defaultProfile: { read: () => null, write: () => {} },
+    });
+    const loadingTrail: boolean[] = [];
+    service.onState((state) => {
+      const tab = state.tabs[0];
+      if (tab) loadingTrail.push(tab.loading);
+    });
+    try {
+      const tab = await service.createTab(OBJECTIVE, null, "user", { spaceId: "default" });
+      const viewId = (desktop.cdpCalls.find((c) => c.method === "Target.attachToTarget")?.params.targetId as string) ?? "view-v3-1";
+      loadingTrail.length = 0;
+
+      const back1 = service.navigate(OBJECTIVE, "back", "user", tab.id);
+      await vi.waitFor(() => { expect(releaseNav).not.toBeNull(); });
+      expect(loadingTrail[0]).toBe(true);
+      // Concurrent second back click while first is in flight must be ignored (no page skip).
+      const back2 = await service.navigate(OBJECTIVE, "back", "user", tab.id);
+      expect(back2.ok).toBe(true);
+      expect(navCalls).toBe(1);
+
+      releaseNav!();
+      releaseNav = null;
+      desktop.emit({ method: "Page.frameStartedLoading", params: { frameId: "frame-main" }, sessionId: viewId });
+      desktop.emit({ method: "Page.frameStoppedLoading", params: { frameId: "frame-main" }, sessionId: viewId });
+      const res1 = await back1;
+      expect(res1.ok).toBe(true);
+      expect(res1.tab.url).toBe("https://example.test/b");
+      expect(res1.tab.loading).toBe(false);
+
+      // Failure path clears loading cleanly.
+      failNextNav = true;
+      await expect(service.navigate(OBJECTIVE, "back", "user", tab.id)).rejects.toThrow("history_nav_failed");
+      expect(service.state(OBJECTIVE).tabs[0]?.loading).toBe(false);
     } finally {
       await service.dispose();
     }

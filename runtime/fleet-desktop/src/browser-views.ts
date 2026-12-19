@@ -71,7 +71,7 @@ export interface PageHost {
   isVisible?(): boolean;
   contentBounds(): Rectangle;
   park(view: WebContentsView): void;
-  present(view: WebContentsView): void;
+  present(view: WebContentsView, clipBounds?: Rectangle | null): void;
   remove(view: WebContentsView): void;
   /** 이 창이 놓인 화면의 배율 — 콘솔이 스크린샷 픽셀을 CSS px 로 되돌릴 때 쓴다. */
   scale(): number;
@@ -83,8 +83,8 @@ export interface PageHost {
 export interface BrowserSurfaceHost {
   /** `viewOnly` 는 보기 전용 셸이 자기 표면을 세울 때만 싣는다 — 관리 세션은 싣지 않는다. */
   apply(surface: DesktopBrowserSurface | null, chrome: DesktopBrowserChrome | null, origin: string | null, viewOnly?: ChromeViewOnly | null): void;
-  /** 표시 탭의 페이지가 서야 할 창과 자리(그 창의 콘텐츠 좌표, DIP). 표면이 없으면 null. */
-  target(): { readonly host: PageHost; readonly page: Rectangle } | null;
+  /** 표시 탭의 페이지가 서야 할 창과 자리(그 창의 콘텐츠 좌표, DIP), 그리고 1:1 확대 팬 오프셋(DIP). 표면이 없으면 null. */
+  target(): { readonly host: PageHost; readonly page: Rectangle; readonly pan?: { readonly x: number; readonly y: number } } | null;
   /** 표면이 마지막으로 가졌던 페이지 크기 — 표면이 닫힌 동안 새로 만든 뷰도 한 브라우저의 한 크기를 따르게 한다. 한 번도 열리지 않았으면 null. */
   lastPage(): { readonly width: number; readonly height: number } | null;
   /** 에이전트가 표시 탭을 모는 중이라 사람의 입력이 그 페이지에 닿으면 안 되는가. 포인터는 표면의 가드 뷰가 막고, 키보드는 이 값으로 막는다. */
@@ -352,29 +352,59 @@ export interface DesktopBrowserViews {
 
 export interface EmulatedViewportFit {
   readonly rect: Rectangle;
+  /**
+   * 1:1(`displayScale === "actual"`)에서 고정 뷰포트가 패널을 넘길 때 네이티브 뷰를 패널 안으로 자르는 창 기준 클립 사각형(DIP).
+   * 이때 `rect`는 클립 사각형 기준 상대 좌표(`x: -panX, y: -panY, width: vw, height: vh`)다. 그 밖에는 `null`.
+   */
+  readonly clipRect: Rectangle | null;
   /** V1: Proportional fit scale (`0.25..1`) matched with `Emulation.setDeviceMetricsOverride({ scale })` when the emulated viewport exceeds the container. */
   readonly scale: number;
   readonly emulated: boolean;
 }
 
 /**
- * V1/고칠 것 2·4: 모바일·태블릿 등 고정 뷰포트 에뮬레이션 시 네이티브 페이지 뷰의 중앙 배치 rect 와 비례 축소 배율을 계산한다.
- * 컨테이너 폭·높이가 에뮬레이션 뷰포트보다 작으면 비례 축소(`0.25..1`)해 우측·하단 잘림을 방지한다.
- * 반응형(`responsive`)이거나 유효 크기가 없으면 컨테이너 rect 그대로와 `scale: 1` 을 반환한다.
+ * V1/고칠 것 2·4: 모바일·태블릿 등 고정 뷰포트 에뮬레이션 시 네이티브 페이지 뷰의 배치 rect 와 표시 배율을 계산한다.
+ * - `displayScale === "actual"`(1:1): 페이지 논리 크기를 그대로 유지(`scale: 1`)하고, 패널을 넘기면 `clipRect` 안에서 `pan`만큼 이동해 가려진 부분을 살펴본다.
+ * - 기본(`"fit"`): 컨테이너 폭·높이가 에뮬레이션 뷰포트보다 작으면 비례 축소(`0.25..1`)해 우측·하단 잘림을 방지한다.
+ * - 반응형(`responsive`)이거나 유효 크기가 없으면 컨테이너 rect 그대로와 `scale: 1`, `clipRect: null`을 반환한다.
  */
 export function computeEmulatedViewportFit(
   container: Rectangle,
-  viewport: { readonly preset: string; readonly width: number; readonly height: number } | null | undefined,
+  viewport: { readonly preset: string; readonly width: number; readonly height: number; readonly displayScale?: "fit" | "actual" } | null | undefined,
+  pan?: { readonly x: number; readonly y: number } | null,
 ): EmulatedViewportFit {
   if (!viewport || viewport.preset === "responsive" || viewport.width <= 0 || viewport.height <= 0 || container.width <= 0 || container.height <= 0) {
-    return { rect: container, scale: 1, emulated: false };
+    return { rect: container, clipRect: null, scale: 1, emulated: false };
+  }
+  if (viewport.displayScale === "actual") {
+    const vw = Math.max(1, Math.round(viewport.width));
+    const vh = Math.max(1, Math.round(viewport.height));
+    if (vw <= container.width && vh <= container.height) {
+      const x = container.x + Math.max(0, Math.floor((container.width - vw) / 2));
+      const y = container.y + Math.max(0, Math.floor((container.height - vh) / 2));
+      return { rect: { x, y, width: vw, height: vh }, clipRect: null, scale: 1, emulated: true };
+    }
+    const visibleW = Math.min(container.width, vw);
+    const visibleH = Math.min(container.height, vh);
+    const clipX = container.x + Math.max(0, Math.floor((container.width - visibleW) / 2));
+    const clipY = container.y + Math.max(0, Math.floor((container.height - visibleH) / 2));
+    const maxPanX = Math.max(0, vw - visibleW);
+    const maxPanY = Math.max(0, vh - visibleH);
+    const panX = Math.max(0, Math.min(maxPanX, Math.round(pan?.x ?? 0)));
+    const panY = Math.max(0, Math.min(maxPanY, Math.round(pan?.y ?? 0)));
+    return {
+      rect: { x: panX > 0 ? -panX : 0, y: panY > 0 ? -panY : 0, width: vw, height: vh },
+      clipRect: { x: clipX, y: clipY, width: visibleW, height: visibleH },
+      scale: 1,
+      emulated: true,
+    };
   }
   const scale = Math.max(0.25, Math.min(1, container.width / viewport.width, container.height / viewport.height));
   const width = Math.min(container.width, Math.max(1, Math.round(viewport.width * scale)));
   const height = Math.min(container.height, Math.max(1, Math.round(viewport.height * scale)));
   const x = container.x + Math.max(0, Math.floor((container.width - width) / 2));
   const y = container.y + Math.max(0, Math.floor((container.height - height) / 2));
-  return { rect: { x, y, width, height }, scale, emulated: true };
+  return { rect: { x, y, width, height }, clipRect: null, scale, emulated: true };
 }
 
 /**
@@ -503,6 +533,7 @@ interface LiveView {
   /** 마지막 표시 크기 — 주차 중 창에 맞춘 일시적인 축소로 덮어쓰지 않는다. */
   parkViewport: ParkViewport;
   lastBounds: { x: number; y: number; width: number; height: number } | null;
+  lastClipBounds: Rectangle | null;
   lastReportedSize: { width: number; height: number } | null;
   /** CDP `Emulation.setDeviceMetricsOverride` 로 적용된 논리 뷰포트 CSS 크기(원격 맞춤·프리셋 포함). */
   deviceMetrics: { readonly width: number; readonly height: number } | null;
@@ -1093,7 +1124,7 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
     push({ sizes: [{ viewId, width: bounds.width, height: bounds.height, scale }] });
   };
 
-  const emulatedViewportFor = (viewId: string): { readonly preset: string; readonly width: number; readonly height: number } | null => {
+  const emulatedViewportFor = (viewId: string): { readonly preset: string; readonly width: number; readonly height: number; readonly displayScale?: "fit" | "actual" } | null => {
     if (!lastChrome) return null;
     const tab = lastChrome.tabs.find((candidate) => candidate.id === viewId);
     if (tab?.viewport) return tab.viewport;
@@ -1175,10 +1206,18 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
     // 띄우지 않은 뷰도 표면의 페이지 자리 크기로 parking 한다 — 한 브라우저의 뷰 자리는 하나다.
     if (pageSize) entry.parkViewport = { width: target!.page.width, height: target!.page.height };
     const fit = presented
-      ? computeEmulatedViewportFit(target!.page, emulatedViewportFor(entry.spec.id))
-      : { rect: parkedNativeBounds(entry.parkViewport, contentBounds), scale: 1, emulated: false };
+      ? computeEmulatedViewportFit(target!.page, emulatedViewportFor(entry.spec.id), target!.pan)
+      : { rect: parkedNativeBounds(entry.parkViewport, contentBounds), clipRect: null, scale: 1, emulated: false };
     const nextBounds = fit.rect;
+    const nextClip = presented ? fit.clipRect : null;
     const reportedTarget = presented ? target!.page : nextBounds;
+    const clipChanged = (entry.lastClipBounds === null) !== (nextClip === null)
+      || (entry.lastClipBounds !== null && nextClip !== null && (
+        entry.lastClipBounds.x !== nextClip.x
+        || entry.lastClipBounds.y !== nextClip.y
+        || entry.lastClipBounds.width !== nextClip.width
+        || entry.lastClipBounds.height !== nextClip.height
+      ));
     const boundsChanged = entry.lastBounds === null
       || entry.lastBounds.x !== nextBounds.x
       || entry.lastBounds.y !== nextBounds.y
@@ -1190,7 +1229,15 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
     const viewportChanged = entry.lastReportedSize === null
       || entry.lastReportedSize.width !== reportedTarget.width
       || entry.lastReportedSize.height !== reportedTarget.height;
-    if (boundsChanged) {
+    const wasPresented = entry.presented === true;
+    const prevPresented = entry.presented;
+    if (presented && (prevPresented !== true || parentChanged || clipChanged)) {
+      entry.presented = true;
+      entry.lastClipBounds = nextClip ? { ...nextClip } : null;
+      host.present(entry.view, nextClip);
+      entry.view.setBounds(nextBounds);
+      entry.lastBounds = { ...nextBounds };
+    } else if (boundsChanged) {
       entry.view.setBounds(nextBounds);
       entry.lastBounds = { ...nextBounds };
     }
@@ -1207,16 +1254,15 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
       notifyViewViewportIfChanged(entry);
     }
     if (presented) wake(entry);
-    const wasPresented = entry.presented === true;
-    const presentationChanged = parentChanged || entry.presented !== presented;
+    const presentationChanged = parentChanged || prevPresented !== presented;
     const inputLocked = presented && deps.surface.inputLocked();
     // 잠긴 페이지가 초점을 쥐고 있으면 사람의 키 입력이 에이전트가 모는 페이지로 간다 — 보이지 않게 된 페이지와 같이 초점을 거둔다.
-    const checkFocus = (!presented && (entry.presented !== false || parentChanged)) || inputLocked;
+    const checkFocus = (!presented && (prevPresented !== false || parentChanged)) || inputLocked;
     const reclaimFocus = checkFocus && entry.view.webContents.isFocused();
-    if (presentationChanged) {
-      entry.presented = presented;
-      if (presented) host.present(entry.view);
-      else host.park(entry.view);
+    if (!presented && (presentationChanged || entry.lastClipBounds !== null)) {
+      entry.presented = false;
+      entry.lastClipBounds = null;
+      host.park(entry.view);
     }
     if (parentChanged) {
       entry.view.setBounds(nextBounds);
@@ -1337,6 +1383,7 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
       heldPrompt: null,
       parkViewport,
       lastBounds: null,
+      lastClipBounds: null,
       lastReportedSize: null,
       deviceMetrics: null,
       lastStreamMetrics: null,

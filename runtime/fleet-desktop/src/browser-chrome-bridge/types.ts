@@ -134,6 +134,7 @@ export interface ResolvedChromeSurface {
   notify(text: string | null, kind?: "info" | "error", action?: ChromeInfoNotice["action"]): void;
   getSuggestSettings(): ChromeSuggestSettings | null;
   setViewerQuality?(quality: ViewerCaptureQuality): void;
+  setViewportPan?(x: number, y: number): void;
   detachToWindow(): void;
   reattachToPane(): void;
   getLocalPasswordPrompt?(): PasswordPrompt | null;

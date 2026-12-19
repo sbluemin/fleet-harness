@@ -16,6 +16,7 @@ import type { BridgeDocumentRole } from "./shell.js";
 
 import {
   isDesktopBrowserHandoffOutcome,
+  isDesktopBrowserViewportDisplayScale,
   type DesktopBrowserActiveAction,
   type DesktopBrowserAttention,
   type DesktopBrowserChrome,
@@ -28,6 +29,7 @@ import {
   type DesktopBrowserSpaceKind,
   type DesktopBrowserSpaceOperator,
   type DesktopBrowserTabViewport,
+  type DesktopBrowserViewportDisplayScale,
   type DesktopBrowserViewportPreset,
 } from "@fleet-console/protocol/desktop/browser-chrome";
 import {
@@ -75,6 +77,7 @@ export type {
   DesktopBrowserSpaceKind,
   DesktopBrowserSpaceOperator,
   DesktopBrowserTabViewport,
+  DesktopBrowserViewportDisplayScale,
   DesktopBrowserViewportPreset,
 };
 
@@ -625,16 +628,34 @@ export const CHROME_BRIDGE_ACTIONS = {
     detachedAllowed: true,
     validate: (raw): {
       readonly surface: ChromeSurfaceRef;
-      readonly preset: "responsive" | "mobile" | "tablet";
+      readonly preset?: "responsive" | "mobile" | "tablet";
       readonly width?: number;
       readonly height?: number;
+      readonly displayScale?: DesktopBrowserViewportDisplayScale;
     } | null => {
       if (!isRecord(raw)) return null;
       const surface = validateSurfaceRef(raw.surface);
       if (!surface) return null;
-      if (raw.preset !== "responsive" && raw.preset !== "mobile" && raw.preset !== "tablet") return null;
+      let preset: "responsive" | "mobile" | "tablet" | undefined;
+      if (raw.preset !== undefined) {
+        if (raw.preset !== "responsive" && raw.preset !== "mobile" && raw.preset !== "tablet") return null;
+        preset = raw.preset;
+      }
+      let displayScale: DesktopBrowserViewportDisplayScale | undefined;
+      if (raw.displayScale !== undefined) {
+        if (!isDesktopBrowserViewportDisplayScale(raw.displayScale)) return null;
+        displayScale = raw.displayScale;
+      }
       const sized = raw.width !== undefined || raw.height !== undefined;
-      if (!sized) return { surface, preset: raw.preset };
+      if (!sized) {
+        if (preset === undefined && displayScale === undefined) return null;
+        return {
+          surface,
+          ...(preset !== undefined ? { preset } : {}),
+          ...(displayScale !== undefined ? { displayScale } : {}),
+        };
+      }
+      if (preset === undefined) return null;
       const width = raw.width;
       const height = raw.height;
       if (
@@ -649,7 +670,25 @@ export const CHROME_BRIDGE_ACTIONS = {
       ) {
         return null;
       }
-      return { surface, preset: raw.preset, width, height };
+      return {
+        surface,
+        preset,
+        width,
+        height,
+        ...(displayScale !== undefined ? { displayScale } : {}),
+      };
+    },
+  }),
+
+  setViewportPan: defineAction({
+    name: "chrome.setViewportPan",
+    budget: { capacity: 120, refillPerSecond: 60 },
+    detachedAllowed: true,
+    validate: (raw): { readonly surface: ChromeSurfaceRef; readonly x: number; readonly y: number } | null => {
+      if (!isRecord(raw)) return null;
+      const surface = validateSurfaceRef(raw.surface);
+      if (!surface || !isFiniteInRange(raw.x, 0, 4_096) || !isFiniteInRange(raw.y, 0, 4_096)) return null;
+      return { surface, x: Math.round(raw.x), y: Math.round(raw.y) };
     },
   }),
 

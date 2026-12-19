@@ -144,7 +144,7 @@ export function createOwnScreenPageHost(
       return { x: 0, y: 0, width: Math.max(1, width), height: Math.max(1, height) };
     },
     park: (view) => shell.stack.parkBrowser(view),
-    present: (view) => shell.stack.presentBrowser(view),
+    present: (view, clipBounds) => shell.stack.presentBrowser(view, clipBounds),
     remove: (view) => shell.stack.removeBrowser(view),
     scale: () => scaleFactor(shell.base),
     reclaimFocus: () => {
@@ -240,6 +240,7 @@ interface SurfaceRecord<TView> {
   detached: DetachedSurfaceState<TView> | null;
   spaceId: string;
   lastPageDip: { readonly width: number; readonly height: number } | null;
+  viewportPanDip: { readonly x: number; readonly y: number };
 }
 
 export interface PageSlotController<TView = WebContentsView> {
@@ -263,6 +264,7 @@ export interface PageSlotController<TView = WebContentsView> {
   getDetachedWindowBoundsInfo(windowId: string): { readonly zoom: number; readonly fullscreen: boolean } | null;
   notifyMainWindowResized(): void;
   notifyMainWindowZoomChanged(zoom?: number): void;
+  setViewportPan(surface: BridgePageSurfaceRef, pan: { readonly x: number; readonly y: number }): void;
 
   // ─── Queries & `browser-views.ts` / Option B adapters ──────────────────────
   getBootstrapPages(): {
@@ -273,7 +275,7 @@ export interface PageSlotController<TView = WebContentsView> {
   getSurfaceWindowId(surface: BridgePageSurfaceRef): string | null;
   getSpaceId(surface: BridgePageSurfaceRef): string;
   getForwardedShortcuts(): readonly string[];
-  getTargetForSurface(surface: BridgePageSurfaceRef): { readonly host: PageHost; readonly page: Rectangle } | null;
+  getTargetForSurface(surface: BridgePageSurfaceRef): { readonly host: PageHost; readonly page: Rectangle; readonly pan?: { readonly x: number; readonly y: number } } | null;
   getLastPageForSurface(surface: BridgePageSurfaceRef): { readonly width: number; readonly height: number } | null;
   createBrowserSurfaceHost(surface: BridgePageSurfaceRef): BrowserSurfaceHost;
   closeConnection(connectionId: string): void;
@@ -304,6 +306,7 @@ export function createPageSlotController<TView = WebContentsView>(
         detached: null,
         spaceId: "default",
         lastPageDip: null,
+        viewportPanDip: { x: 0, y: 0 },
       };
       surfaces.set(key, record);
     }
@@ -322,7 +325,8 @@ export function createPageSlotController<TView = WebContentsView>(
 
   const resolveTargetForRecord = (
     record: SurfaceRecord<TView>,
-  ): { readonly host: PageHost; readonly page: Rectangle } | null => {
+  ): { readonly host: PageHost; readonly page: Rectangle; readonly pan?: { readonly x: number; readonly y: number } } | null => {
+    const pan = record.viewportPanDip.x !== 0 || record.viewportPanDip.y !== 0 ? record.viewportPanDip : undefined;
     if (record.presentation === "attached") {
       const main = deps.getMainWindow();
       if (!main || main.isDestroyed()) return null;
@@ -339,7 +343,7 @@ export function createPageSlotController<TView = WebContentsView>(
           );
       if (!page) return null;
       record.lastPageDip = { width: page.width, height: page.height };
-      return { host: main.pageHost, page };
+      return { host: main.pageHost, page, ...(pan ? { pan } : {}) };
     }
     if (record.presentation === "detached" && record.detached && !record.detached.closed) {
       const { handle, boundsCss } = record.detached;
@@ -351,7 +355,7 @@ export function createPageSlotController<TView = WebContentsView>(
       );
       if (!page) return null;
       record.lastPageDip = { width: page.width, height: page.height };
-      return { host: handle.pageHost, page };
+      return { host: handle.pageHost, page, ...(pan ? { pan } : {}) };
     }
     return null;
   };
@@ -464,6 +468,7 @@ export function createPageSlotController<TView = WebContentsView>(
       activeMainSurfaceKey = null;
       record.attachedBoundsCss = null;
       record.attachedBoundsSliding = false;
+      record.viewportPanDip = { x: 0, y: 0 };
     }
 
     const windowId = `detached-${++nextDetachedSeq}`;
@@ -577,6 +582,7 @@ export function createPageSlotController<TView = WebContentsView>(
       if (record.presentation === "attached") {
         record.attachedBoundsCss = null;
         record.attachedBoundsSliding = false;
+        record.viewportPanDip = { x: 0, y: 0 };
         if (activeMainSurfaceKey === record.key) {
           activeMainSurfaceKey = null;
         }
@@ -673,6 +679,7 @@ export function createPageSlotController<TView = WebContentsView>(
       const record = surfaces.get(pageSurfaceKey(surface));
       if (!record || !record.detached || record.detached.closed) return false;
       closeDetachedWindowSilently(record);
+      record.viewportPanDip = { x: 0, y: 0 };
       setPresentation(record, "none");
       deps.events.emitHostRequest({
         connectionId: record.ref.connectionId,
@@ -731,6 +738,18 @@ export function createPageSlotController<TView = WebContentsView>(
       if (activeMainSurfaceKey !== null) {
         const activeRecord = surfaces.get(activeMainSurfaceKey);
         if (activeRecord) deps.onSurfaceChanged?.(activeRecord.ref);
+      }
+    },
+
+    setViewportPan(surface, pan) {
+      if (disposed) return;
+      const record = ensureSurface(surface);
+      const nextX = Number.isFinite(pan.x) ? Math.max(0, Math.round(pan.x)) : 0;
+      const nextY = Number.isFinite(pan.y) ? Math.max(0, Math.round(pan.y)) : 0;
+      if (record.viewportPanDip.x === nextX && record.viewportPanDip.y === nextY) return;
+      record.viewportPanDip = { x: nextX, y: nextY };
+      if (record.presentation !== "none") {
+        deps.onSurfaceChanged?.(record.ref);
       }
     },
 

@@ -162,6 +162,8 @@ export interface OwnScreenChromeControllerDeps {
   readonly hidePasswordRevealForSurface?: (surface: ChromeSurfaceRef) => void;
   /** Notify managed browser host (`browserHost.relaySurface`) when a managed surface closes. */
   readonly onManagedSurfaceClosed?: (surface: ChromeSurfaceRef, leaseId: string) => void;
+  /** Notify main-process page-slot layout when a managed surface pans a 1:1 fixed viewport. */
+  readonly onViewportPanChanged?: (surface: ChromeSurfaceRef, x: number, y: number) => void;
   readonly setTimeout?: (callback: () => void, delayMs: number) => unknown;
   readonly clearTimeout?: (timer: unknown) => void;
   /**
@@ -1224,6 +1226,10 @@ export function createOwnScreenChromeController(
           entry.viewerQuality = quality;
           deps.viewerQualityStore?.save(quality);
           publishEntry(entry);
+        },
+        setViewportPan(x, y) {
+          if (kind !== "managed") return;
+          deps.onViewportPanChanged?.(entry.ref, x, y);
         },
         detachToWindow() {
           deps.hidePasswordRevealForSurface?.(entry.ref);

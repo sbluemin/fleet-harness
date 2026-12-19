@@ -67,11 +67,19 @@ export interface DesktopBrowserPageDialog {
   readonly origin?: string;
 }
 
+export type DesktopBrowserViewportDisplayScale = "fit" | "actual";
+
+export function isDesktopBrowserViewportDisplayScale(value: unknown): value is DesktopBrowserViewportDisplayScale {
+  return value === "fit" || value === "actual";
+}
+
 export interface DesktopBrowserTabViewport {
   readonly preset: DesktopBrowserViewportPreset;
   readonly width: number;
   readonly height: number;
   readonly setBy: "user" | "agent" | null;
+  /** 고정 뷰포트 표시 배율 모드 — `"fit"`(기본 자동 맞춤) 또는 `"actual"`(1:1 확대, CSS 크기는 유지). */
+  readonly displayScale?: DesktopBrowserViewportDisplayScale;
 }
 
 export const DESKTOP_BROWSER_PRESENCE_MASK_MAX_REGIONS = 64;
@@ -257,7 +265,13 @@ export interface DesktopBrowserChrome {
   readonly tabs: readonly DesktopBrowserChromeTab[];
   /** 사람 화면에 띄운 탭. 셸은 이 탭의 스페이스를 따라가고, 스페이스를 옮길 때는 이 값을 바꿔 달라고 요청한다. */
   readonly activeTabId: string | null;
-  readonly viewport: { readonly preset: DesktopBrowserViewportPreset; readonly width: number; readonly height: number; readonly setBy: "user" | "agent" | null };
+  readonly viewport: {
+    readonly preset: DesktopBrowserViewportPreset;
+    readonly width: number;
+    readonly height: number;
+    readonly setBy: "user" | "agent" | null;
+    readonly displayScale?: DesktopBrowserViewportDisplayScale;
+  };
   /** 에이전트가 브라우저를 조작 중인가. */
   readonly driving: boolean;
   /** 이 브라우저가 쓰는 영속 프로필 id. `null` 이면 임시 세션이다. */
@@ -279,7 +293,8 @@ function isDesktopBrowserTabViewport(value: unknown): value is DesktopBrowserTab
   return isRecord(value)
     && ["responsive", "mobile", "tablet"].includes(String(value.preset))
     && isFiniteNumber(value.width) && isFiniteNumber(value.height)
-    && (value.setBy === null || value.setBy === "user" || value.setBy === "agent");
+    && (value.setBy === null || value.setBy === "user" || value.setBy === "agent")
+    && (value.displayScale === undefined || isDesktopBrowserViewportDisplayScale(value.displayScale));
 }
 
 function isDesktopBrowserAttention(value: unknown): value is DesktopBrowserAttention {
@@ -370,6 +385,7 @@ export function isDesktopBrowserChrome(value: unknown): value is DesktopBrowserC
     && (value.activeTabId === null || isSafeId(value.activeTabId))
     && isRecord(viewport) && ["responsive", "mobile", "tablet"].includes(String(viewport.preset)) && isFiniteNumber(viewport.width) && isFiniteNumber(viewport.height)
     && (viewport.setBy === null || viewport.setBy === "user" || viewport.setBy === "agent")
+    && (viewport.displayScale === undefined || isDesktopBrowserViewportDisplayScale(viewport.displayScale))
     && typeof value.driving === "boolean" && (value.profile === null || (typeof value.profile === "string" && DESKTOP_BROWSER_PROFILE_ID.test(value.profile)))
     && (value.defaultProfile === null || (typeof value.defaultProfile === "string" && DESKTOP_BROWSER_PROFILE_ID.test(value.defaultProfile)))
     && typeof value.available === "boolean" && (value.reason === null || value.reason === "desktop_required" || value.reason === "shared");

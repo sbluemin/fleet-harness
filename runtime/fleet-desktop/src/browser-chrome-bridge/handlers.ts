@@ -169,6 +169,7 @@ export function createChromeBridgeHandlers(deps: ChromeBridgeHandlersDeps): Chro
 
   const suggestState = new Map<string, { seq: number; abort: AbortController | null }>();
   const remoteInputQueues = new Map<string, Promise<void>>();
+  const historyNavInFlight = new Set<string>();
 
   const failureText = async (response: Response): Promise<string> => {
     const t = getTranslator();
@@ -320,7 +321,17 @@ export function createChromeBridgeHandlers(deps: ChromeBridgeHandlersDeps): Chro
       const surface = authorize("navigate", args.surface, caller);
       if (surface.kind === "view-only") return;
       if (surface.control?.holder === "agent") return;
-      await runObjectivePost(surface, "navigate", { url: args.url, spaceId: surface.spaceId });
+      const isHistoryStep = args.url === "back" || args.url === "forward";
+      const key = surfaceRefKey(surface.ref);
+      if (isHistoryStep) {
+        if (historyNavInFlight.has(key)) return;
+        historyNavInFlight.add(key);
+      }
+      try {
+        await runObjectivePost(surface, "navigate", { url: args.url, spaceId: surface.spaceId });
+      } finally {
+        if (isHistoryStep) historyNavInFlight.delete(key);
+      }
     },
 
     async newTab(args, caller) {
@@ -669,14 +680,18 @@ export function createChromeBridgeHandlers(deps: ChromeBridgeHandlersDeps): Chro
       if (surface.kind === "view-only" || !surface.fetchConsole) return;
       const base = objectiveBasePath(surface);
       if (!base) return;
+      if (args.preset === "responsive" || args.displayScale === "fit") {
+        surface.setViewportPan?.(0, 0);
+      }
       if (args.width !== undefined && args.height !== undefined) {
         try {
           await surface.fetchConsole(`${base}/viewport`, {
             method: "POST",
             body: {
-              preset: args.preset,
+              ...(args.preset !== undefined ? { preset: args.preset } : {}),
               width: args.width,
               height: args.height,
+              ...(args.displayScale !== undefined ? { displayScale: args.displayScale } : {}),
               spaceId: surface.spaceId,
             },
           });
@@ -685,7 +700,17 @@ export function createChromeBridgeHandlers(deps: ChromeBridgeHandlersDeps): Chro
         }
         return;
       }
-      await runObjectivePost(surface, "viewport", { preset: args.preset, spaceId: surface.spaceId });
+      await runObjectivePost(surface, "viewport", {
+        ...(args.preset !== undefined ? { preset: args.preset } : {}),
+        ...(args.displayScale !== undefined ? { displayScale: args.displayScale } : {}),
+        spaceId: surface.spaceId,
+      });
+    },
+
+    setViewportPan(args, caller) {
+      const surface = authorize("setViewportPan", args.surface, caller);
+      if (surface.kind !== "managed") return;
+      surface.setViewportPan?.(args.x, args.y);
     },
 
     setViewerQuality(args, caller) {
@@ -1074,6 +1099,7 @@ export function createChromeBridgeHandlers(deps: ChromeBridgeHandlersDeps): Chro
       suggestState.delete(key);
     }
     remoteInputQueues.delete(key);
+    historyNavInFlight.delete(key);
   };
 
   const closeConnection = (connectionId: string): void => {
@@ -1087,6 +1113,9 @@ export function createChromeBridgeHandlers(deps: ChromeBridgeHandlersDeps): Chro
     for (const key of [...remoteInputQueues.keys()]) {
       if (key.startsWith(prefix)) remoteInputQueues.delete(key);
     }
+    for (const key of [...historyNavInFlight]) {
+      if (key.startsWith(prefix)) historyNavInFlight.delete(key);
+    }
   };
 
   const dispose = (): void => {
@@ -1095,6 +1124,7 @@ export function createChromeBridgeHandlers(deps: ChromeBridgeHandlersDeps): Chro
     }
     suggestState.clear();
     remoteInputQueues.clear();
+    historyNavInFlight.clear();
     attachments.cancelAll();
   };
 

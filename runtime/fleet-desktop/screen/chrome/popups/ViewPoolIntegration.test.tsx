@@ -129,6 +129,7 @@ function createMockActions(): ChromeBridgeClient & {
     annotateInspect: make(),
     deliverAttachment: vi.fn(async () => ({ delivered: true })),
     setViewport: make(),
+    setViewportPan: make(),
     setViewerQuality: make(),
     setProfile: make(),
     setDefaultProfile: make(),
