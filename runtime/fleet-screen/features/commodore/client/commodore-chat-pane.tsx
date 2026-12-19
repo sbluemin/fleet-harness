@@ -94,6 +94,8 @@ export interface CommodoreChatPaneProps {
   readonly onFailureChange?: ((message: string | null) => void) | undefined;
   /** 메인 창 신경망 지도 모드처럼 대화 본문 대신 세울 화면. 있으면 대화 대신 그린다. */
   readonly alternateBody?: ReactNode | undefined;
+  /** 대화 본문 위에 in-flow로 세우는 호스트 전용 안내 줄(접힌 브라우저 복귀 스트립 등). */
+  readonly beforeLog?: ReactNode | ((state: CommodoreChatPaneState) => ReactNode) | undefined;
   /** 대화 본문 아래에 덧붙이는 호스트 전용 부속(메인 창 화면공유·브라우저 미리보기 등). */
   readonly afterLog?: ReactNode | ((state: CommodoreChatPaneState) => ReactNode) | undefined;
   /** 팝업처럼 같은 사령관 상태(헤더 아바타·진행 상태·결정 유무)를 공유하는 바깥 틀을 감싼다. */
@@ -128,6 +130,7 @@ export function CommodoreChatPane({
   failure: controlledFailure,
   onFailureChange,
   alternateBody = null,
+  beforeLog = null,
   afterLog = null,
   renderFrame,
 }: CommodoreChatPaneProps) {
@@ -375,6 +378,7 @@ export function CommodoreChatPane({
       <div className="objectives-commodore-conversation-stage">
         {showChat ? (
           <div className="objectives-commodore-conversation-chat" inert={chatInert} aria-hidden={chatInert || undefined}>
+            {typeof beforeLog === "function" ? beforeLog(paneState) : beforeLog}
             <div className="objectives-commodore-conversation-log">
               {Conversation ? (
                 <Conversation

@@ -106,11 +106,13 @@ export function BrowserRailChip({ model, handoff = false, onPress, onHover, onFo
 }
 
 /**
- * V2/C2: 최근 대화와 겹쳐 접힌 브라우저 미리보기 상태·개입 단서·복귀 동작을 기존 브라우저 칩 바로 왼쪽에 붙인다.
+ * V2: 최근 대화와 겹쳐 접힌 브라우저 미리보기 상태·개입 단서를 우측 58px 레일 트랙 내부(브라우저 칩 바로 아래)에
+ * 본문 침범 없이 세운다.
  */
-export function BrowserRailPreviewDock({ state, top }: {
+export function BrowserRailPreviewDock({ state, onHover, onFocusChange }: {
   readonly state: BrowserPreviewRailState;
-  readonly top: number;
+  readonly onHover: (hover: boolean) => void;
+  readonly onFocusChange: (focused: boolean) => void;
 }) {
   const t = getBrowserT(useConsoleLocale());
   const toneClass = state.handoff
@@ -123,63 +125,44 @@ export function BrowserRailPreviewDock({ state, top }: {
   return (
     <div
       className={`context-rail-browser-preview-dock${toneClass}`}
-      style={{ top }}
       data-browser-preview-dock="true"
       data-browser-preview-count={state.count}
       data-browser-preview-handoff={state.handoff ? "true" : undefined}
       role="group"
       aria-label={t("terminal.browser.title")}
+      onPointerEnter={() => onHover(true)}
+      onPointerLeave={() => onHover(false)}
     >
       {state.expand ? (
         <button
           type="button"
-          className="context-rail-browser-preview-pill"
+          className={`context-rail-browser-preview-pill${toneClass}`}
           data-browser-preview-expand="true"
           title={expandTitle}
           aria-label={`${state.statusLabel} — ${t("terminal.browser.preview.expand")}`}
           onClick={state.expand}
+          onFocus={(event) => { if (event.currentTarget.matches(":focus-visible")) onFocusChange(true); }}
+          onBlur={() => onFocusChange(false)}
         >
           <span className={`context-rail-browser-preview-dot${toneClass}`} aria-hidden="true" />
-          <span className="context-rail-browser-preview-label">{state.statusLabel}</span>
-          <svg className="context-rail-browser-preview-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
-            <path d="M4.5 9.5 8 6l3.5 3.5" strokeLinecap="round" strokeLinejoin="round" />
-          </svg>
+          <span className="context-rail-browser-preview-label">{state.railLabel}</span>
         </button>
       ) : null}
       {state.handoff && state.handoffSpaceId ? (
         <button
           type="button"
-          className="context-rail-browser-preview-action is-handoff"
+          className={`context-rail-browser-preview-action${toneClass}`}
           data-browser-preview-open-handoff="true"
           title={t("terminal.browser.handoff.openTab")}
           aria-label={t("terminal.browser.handoff.openTab")}
           onClick={() => { void openBrowserHandoffTab(state.handoffSpaceId!, state.handoffTabId ?? undefined); }}
+          onFocus={(event) => { if (event.currentTarget.matches(":focus-visible")) onFocusChange(true); }}
+          onBlur={() => onFocusChange(false)}
         >
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
             <path d="M6 3h7v7M13 3 6.5 9.5" strokeLinecap="round" strokeLinejoin="round" />
           </svg>
-        </button>
-      ) : null}
-      {state.returnAction ? (
-        <button
-          type="button"
-          className="context-rail-browser-return-btn"
-          data-browser-return-action={state.returnAction.kind}
-          data-browser-return-tab={state.returnAction.tabId}
-          title={state.returnAction.title}
-          aria-label={state.returnAction.ariaLabel}
-          onClick={state.returnAction.execute}
-        >
-          {state.returnAction.kind === "close" ? (
-            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
-              <path d="M10.5 3.5 6 8l4.5 4.5" strokeLinecap="round" strokeLinejoin="round" />
-            </svg>
-          ) : (
-            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
-              <path d="M6.5 4.5 3 8l3.5 3.5M3.5 8H10a3 3 0 0 1 0 6H8.5" strokeLinecap="round" strokeLinejoin="round" />
-            </svg>
-          )}
-          <span className="context-rail-browser-return-label">{state.returnAction.label}</span>
+          <span className="context-rail-browser-preview-action-label">{t("terminal.browser.handoff.railOpen")}</span>
         </button>
       ) : null}
     </div>

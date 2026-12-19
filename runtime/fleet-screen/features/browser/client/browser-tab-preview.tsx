@@ -32,6 +32,7 @@ import {
   setBrowserPreviewManuallyExpanded,
   useBrowserHandoffReturnCue,
   useBrowserPreviewManuallyExpanded,
+  useBrowserPreviewRailState,
   useDockedBrowserTabId,
   type BrowserHandoffReturnCue,
   type BrowserPreviewRailReturnAction,
@@ -159,6 +160,9 @@ const CHAT_CONTENT_OVERLAP_SELECTOR = [
   ".group-chat-line",
   ".group-chat-openui",
   ".group-chat-notice",
+  ".group-chat-empty",
+  ".group-chat-older",
+  ".group-chat-break",
 ].join(", ");
 
 const OVERLAP_TOLERANCE_PX = 2;
@@ -173,6 +177,18 @@ function rectsOverlap(
     && a.top < b.bottom - OVERLAP_TOLERANCE_PX;
 }
 
+function contentVisualRect(node: HTMLElement): DOMRect {
+  if (node.classList.contains("group-chat-empty") && typeof document !== "undefined" && typeof document.createRange === "function") {
+    const range = document.createRange();
+    if (typeof range.getBoundingClientRect === "function") {
+      range.selectNodeContents(node);
+      const rangeRect = range.getBoundingClientRect();
+      if (rangeRect.width > 0 && rangeRect.height > 0) return rangeRect;
+    }
+  }
+  return node.getBoundingClientRect();
+}
+
 function measureChatOverlap(probeNode: HTMLElement | null): boolean {
   if (!probeNode) return false;
   const chatRoot = probeNode.closest<HTMLElement>(".objectives-commodore-conversation-chat");
@@ -183,6 +199,12 @@ function measureChatOverlap(probeNode: HTMLElement | null): boolean {
   const footprint = overlay?.querySelector<HTMLElement>(".fc-share-stack-footprint") ?? null;
   const rawFootprint = footprint?.getBoundingClientRect() ?? null;
   if (!rawFootprint || rawFootprint.width <= 0 || rawFootprint.height <= 0) return false;
+  // in-flow 상단 복귀 스트립이 로그를 아래로 밀었을 때 겹침 판정이 진동하지 않도록 스트립 높이만큼 여유를 합산한다.
+  const returnStrip = chatRoot.querySelector<HTMLElement>(".browser-return-strip");
+  const stripHeight = returnStrip ? Math.max(0, returnStrip.getBoundingClientRect().height) : 0;
+  const effectiveFootprint = stripHeight > 0
+    ? { left: rawFootprint.left, right: rawFootprint.right, top: rawFootprint.top, bottom: rawFootprint.bottom + stripHeight }
+    : rawFootprint;
 
   const scrollBox = logHost.querySelector<HTMLElement>(".group-chat-log") ?? logHost;
   const scrollRect = scrollBox.getBoundingClientRect();
@@ -192,12 +214,12 @@ function measureChatOverlap(probeNode: HTMLElement | null): boolean {
 
   const contentNodes = logHost.querySelectorAll<HTMLElement>(CHAT_CONTENT_OVERLAP_SELECTOR);
   for (const node of contentNodes) {
-    const rect = node.getBoundingClientRect();
+    const rect = contentVisualRect(node);
     if (rect.width <= 0 || rect.height <= 0) continue;
     const visibleTop = Math.max(rect.top, clipTop);
     const visibleBottom = Math.min(rect.bottom, clipBottom);
     if (visibleBottom <= visibleTop) continue;
-    if (rectsOverlap(rawFootprint, { left: rect.left, right: rect.right, top: visibleTop, bottom: visibleBottom })) {
+    if (rectsOverlap(effectiveFootprint, { left: rect.left, right: rect.right, top: visibleTop, bottom: visibleBottom })) {
       return true;
     }
   }
@@ -611,7 +633,7 @@ export function BrowserTabPreviewCard({
 
   const [probeNode, setProbeNode] = useState<HTMLSpanElement | null>(null);
   const manualExpanded = useBrowserPreviewManuallyExpanded(commodoreId);
-  const watchKey = `${commodoreId}\0${visiblePreviews.length}\0${dockedTabId ?? ""}`;
+  const watchKey = `${commodoreId}\0${visiblePreviews.length}\0${dockedTabId ?? ""}\0${returnAction?.kind ?? ""}`;
   const overlapsChat = useChatOverlap(probeNode, enabled && visiblePreviews.length > 0, watchKey);
   const collapsedToRail = enabled && visiblePreviews.length > 0 && overlapsChat && !manualExpanded;
 
@@ -677,6 +699,15 @@ export function BrowserTabPreviewCard({
         : (visiblePreviews.length > 1
             ? t("terminal.browser.preview.collapsedCount", { count: visiblePreviews.length })
             : t("terminal.browser.preview.collapsedLabel"));
+      const railLabel = isHandoff
+        ? (expired
+            ? t("terminal.browser.handoff.railExpired")
+            : remainingSec !== null
+              ? formatCountdown(remainingSec)
+              : t("terminal.browser.handoff.railAction"))
+        : (visiblePreviews.length > 1
+            ? t("terminal.browser.preview.collapsedRailCount", { count: visiblePreviews.length })
+            : t("terminal.browser.preview.collapsedLabel"));
       const displayUrl = formatDisplayUrl(representativePreview.url);
       const titleText = representativePreview.title.trim() || displayUrl || t("terminal.browser.preview.untitled");
       const reason = isHandoff && typeof representativePreview.handoffReason === "string" && representativePreview.handoffReason.trim().length > 0
@@ -690,6 +721,7 @@ export function BrowserTabPreviewCard({
         actorLabel: representativeActor?.label ?? representativePreview.actorLabel,
         title: titleText,
         statusLabel,
+        railLabel,
         handoff: isHandoff,
         handoffExpired: expired,
         handoffReason: reason,
@@ -709,6 +741,7 @@ export function BrowserTabPreviewCard({
         actorLabel: "",
         title: returnAction.title,
         statusLabel: returnAction.label,
+        railLabel: "",
         handoff: false,
         handoffExpired: false,
         handoffReason: null,
@@ -862,5 +895,48 @@ export function BrowserTabPreviewCard({
       {probe}
       {items}
     </ShareStackHost>
+  );
+}
+
+/**
+ * C2/V2: 미리보기가 접혔거나 숨겨진 상태에서 타 사령관 요청 반환 뒤 이전 탭(또는 대화만 보기) 복귀 동작을
+ * 대화 본문(.objectives-commodore-conversation-log) 위의 in-flow 스트립으로 보여 준다.
+ * 대화 로그가 이 줄 아래에서 시작하므로 어떤 창 폭·스크롤 위치에서도 본문 문자를 덮지 않는다.
+ */
+export function BrowserHandoffReturnStrip({ commodoreId }: { readonly commodoreId: string }) {
+  const t = getBrowserT(useConsoleLocale());
+  const railState = useBrowserPreviewRailState();
+  if (railState === null || railState.commodoreId !== commodoreId || !railState.collapsed || railState.returnAction === null) {
+    return null;
+  }
+  const { returnAction } = railState;
+  return (
+    <div
+      className="browser-return-strip"
+      data-browser-return-strip="true"
+      role="group"
+      aria-label={t("terminal.browser.title")}
+    >
+      <button
+        type="button"
+        className="browser-return-strip-btn"
+        data-browser-return-action={returnAction.kind}
+        data-browser-return-tab={returnAction.tabId}
+        title={returnAction.title}
+        aria-label={returnAction.ariaLabel}
+        onClick={returnAction.execute}
+      >
+        {returnAction.kind === "close" ? (
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+            <path d="M10.5 3.5 6 8l4.5 4.5" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        ) : (
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+            <path d="M6.5 4.5 3 8l3.5 3.5M3.5 8H10a3 3 0 0 1 0 6H8.5" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        )}
+        <span className="browser-return-strip-label">{returnAction.label}</span>
+      </button>
+    </div>
   );
 }

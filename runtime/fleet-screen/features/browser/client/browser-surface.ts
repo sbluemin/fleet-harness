@@ -117,6 +117,8 @@ export interface BrowserPreviewRailState {
   readonly actorLabel: string;
   readonly title: string;
   readonly statusLabel: string;
+  /** 우측 58px 레일 트랙 안에 본문 침범 없이 들어가는 짧은 상태 라벨. */
+  readonly railLabel: string;
   readonly handoff: boolean;
   readonly handoffExpired: boolean;
   readonly handoffReason: string | null;

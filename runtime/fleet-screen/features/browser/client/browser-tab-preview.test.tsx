@@ -42,7 +42,7 @@ const {
   resolveActiveBrowserPageSurface,
   useBrowserPreviewRailState,
 } = await import("./browser-surface.js");
-const { BrowserTabPreviewCard, formatBrowserPreviewAction } = await import("./browser-tab-preview.js");
+const { BrowserHandoffReturnStrip, BrowserTabPreviewCard, formatBrowserPreviewAction } = await import("./browser-tab-preview.js");
 const { resolveCommodoreBrowserPreviewSpeakers } = await import("../../commodore/client/commodore-conversation.js");
 const { getT: getBrowserT } = await import("./i18n.js");
 
@@ -1183,19 +1183,23 @@ describe("BrowserTabPreviewCard", () => {
     });
 
     let bubbleRect = rect(900, 90, 1180, 140);
+    let emptyRect = rect(0, 0, 0, 0);
     const rectSpy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
       if (this.classList.contains("fc-share-stack-footprint")) return rect(950, 60, 1226, 232);
       if (this.classList.contains("group-chat-log")) return rect(260, 0, 1238, 860);
       if (this.classList.contains("group-chat-bubble")) return bubbleRect;
+      if (this.classList.contains("group-chat-empty")) return emptyRect;
       return rect(0, 0, 0, 0);
     });
 
     const node = mount(
       <ComputerScreenShareProvider managed={managed} connectionId="srv-local">
         <div className="objectives-commodore-conversation-chat">
+          <BrowserHandoffReturnStrip commodoreId={CMD_1} />
           <div className="objectives-commodore-conversation-log">
             <div className="group-chat-log">
               <div className="group-chat-column">
+                <p className="group-chat-empty">No history yet.</p>
                 <div className="group-chat-bubble is-human">Compare example.com and example.org.</div>
               </div>
             </div>
@@ -1212,6 +1216,7 @@ describe("BrowserTabPreviewCard", () => {
     expect(railBox.current?.collapsed).toBe(true);
     expect(railBox.current?.handoff).toBe(true);
     expect(railBox.current?.handoffSpaceId).toBe(`commodore:${CMD_1}`);
+    expect(railBox.current?.railLabel.length).toBeGreaterThan(0);
 
     // Manual expand overrides overlap collapse and shows the floating preview with a collapse-back button.
     act(() => {
@@ -1239,6 +1244,16 @@ describe("BrowserTabPreviewCard", () => {
     await flushMicrotasks(8);
     expect(node.querySelector(".browser-tab-preview-card")).not.toBeNull();
     expect(railBox.current).toBeNull();
+
+    // Overlapping empty-state copy also collapses the preview so empty chats don't get clipped.
+    emptyRect = rect(700, 110, 990, 134);
+    act(() => {
+      for (const observer of FakeResizeObserver.instances) observer.trigger();
+    });
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    await flushMicrotasks(8);
+    expect(node.querySelector(".browser-tab-preview-card")).toBeNull();
+    expect(railBox.current?.collapsed).toBe(true);
     rectSpy.mockRestore();
   });
 });

@@ -628,69 +628,79 @@ svg.context-rail-chev { display: block; width: 10px; height: 10px; }
   box-shadow: 0 0 0 1.5px var(--rail-active-bg-solid), 0 0 6px var(--warn);
 }
 
-/* V2/C2: 최근 대화와 겹쳐 접힌 브라우저 미리보기 상태·개입 단서·복귀 단추 — 브라우저 칩 바로 왼쪽에 절제되게 도킹한다. */
+/* V2: 최근 대화와 겹쳐 접힌 브라우저 미리보기 상태·개입 단서 — 우측 58px 레일 트랙 내부(브라우저 칩 바로 아래)에만 세워 채팅 본문을 침범하지 않는다. */
+.context-rail-chip-slot.is-browser-preview {
+  width: var(--context-rail-chip-width);
+  margin-top: calc(var(--space-2) * -1 + 4px);
+}
 .context-rail-browser-preview-dock {
-  position: absolute;
-  right: calc(100% + 10px + var(--context-rail-pad));
-  z-index: 6;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  max-width: min(360px, calc(100 * var(--console-vw) - 120px));
-  height: 30px;
-  padding: 0 5px;
-  border-radius: var(--radius-pill);
-  background: color-mix(in oklab, var(--popover-face) 88%, transparent);
-  backdrop-filter: blur(12px) saturate(1.1);
-  -webkit-backdrop-filter: blur(12px) saturate(1.1);
-  border: 1px solid var(--popover-border, var(--hairline));
-  box-shadow: var(--popover-surface-shadow);
+  width: var(--context-rail-chip-width);
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 3px;
   color: var(--text-primary);
   font-family: var(--font-ui);
-  font-size: var(--t-xs);
   line-height: 1;
   pointer-events: auto;
   -webkit-app-region: no-drag;
 }
-.context-rail-browser-preview-dock.is-handoff {
-  border-color: color-mix(in oklab, var(--warn) 62%, transparent);
-}
-.context-rail-browser-preview-dock.is-handoff.is-expired {
-  border-color: color-mix(in oklab, var(--coral) 66%, transparent);
-}
 .context-rail-browser-preview-pill {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  height: 22px;
-  padding: 0 6px;
-  border: 0;
-  border-radius: var(--radius-pill);
-  background: transparent;
-  color: var(--text-primary);
+  justify-content: center;
+  gap: 3px;
+  width: 100%;
+  min-width: 0;
+  height: 24px;
+  padding: 0 4px;
+  box-sizing: border-box;
+  border: 1px solid var(--hairline);
+  border-radius: 9px;
+  background: var(--surface-capsule);
+  color: var(--text-secondary);
   font-family: inherit;
-  font-size: var(--t-xs);
+  font-size: var(--t-2xs);
   font-weight: var(--weight-medium);
   white-space: nowrap;
   cursor: pointer;
-  transition: background var(--duration-fast), color var(--duration-fast);
+  transition: background var(--duration-fast), border-color var(--duration-fast), color var(--duration-fast);
 }
 .context-rail-browser-preview-pill:hover {
   background: var(--wash-hover);
+  border-color: var(--hairline-strong);
+  color: var(--text-primary);
 }
 .context-rail-browser-preview-pill:focus-visible {
-  box-shadow: var(--focus-face);
+  box-shadow: var(--focus-face), var(--rail-focus-ring);
   outline: none;
 }
-.context-rail-browser-preview-dock.is-handoff .context-rail-browser-preview-label {
+.context-rail-browser-preview-pill.is-handoff {
+  border-color: color-mix(in oklab, var(--warn) 62%, transparent);
+  background: color-mix(in oklab, var(--warn) 12%, var(--surface-capsule));
   color: var(--warn-ink, var(--warn));
 }
-.context-rail-browser-preview-dock.is-handoff.is-expired .context-rail-browser-preview-label {
+.context-rail-browser-preview-pill.is-handoff:hover {
+  background: color-mix(in oklab, var(--warn) 20%, var(--surface-capsule));
+}
+.context-rail-browser-preview-pill.is-handoff.is-expired {
+  border-color: color-mix(in oklab, var(--coral) 66%, transparent);
+  background: color-mix(in oklab, var(--coral) 12%, var(--surface-capsule));
   color: var(--coral-ink, var(--coral));
 }
+.context-rail-browser-preview-pill.is-handoff.is-expired:hover {
+  background: color-mix(in oklab, var(--coral) 20%, var(--surface-capsule));
+}
+.context-rail-browser-preview-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .context-rail-browser-preview-dot {
-  width: 6px;
-  height: 6px;
+  width: 5px;
+  height: 5px;
   border-radius: 50%;
   background: var(--aurora);
   flex: none;
@@ -701,71 +711,48 @@ svg.context-rail-chev { display: block; width: 10px; height: 10px; }
 .context-rail-browser-preview-dot.is-handoff.is-expired {
   background: var(--coral);
 }
-.context-rail-browser-preview-chevron {
-  width: 12px;
-  height: 12px;
-  color: var(--text-tertiary);
-  flex: none;
-}
 .context-rail-browser-preview-action {
-  display: grid;
-  place-items: center;
-  width: 22px;
-  height: 22px;
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius-pill);
-  background: transparent;
-  color: var(--text-secondary);
-  cursor: pointer;
-  flex: none;
-  transition: background var(--duration-fast), color var(--duration-fast);
-}
-.context-rail-browser-preview-action:hover {
-  background: var(--wash-hover);
-  color: var(--text-primary);
-}
-.context-rail-browser-preview-action:focus-visible {
-  box-shadow: var(--focus-face);
-  outline: none;
-}
-.context-rail-browser-preview-action svg {
-  width: 13px;
-  height: 13px;
-}
-.context-rail-browser-return-btn {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  justify-content: center;
+  gap: 2px;
+  width: 100%;
+  min-width: 0;
   height: 22px;
-  max-width: 230px;
-  padding: 0 8px 0 6px;
-  border: 0;
-  border-radius: var(--radius-pill);
-  background: color-mix(in oklab, var(--aurora) 16%, transparent);
-  color: var(--text-primary);
+  padding: 0 4px;
+  box-sizing: border-box;
+  border: 1px solid color-mix(in oklab, var(--warn) 48%, transparent);
+  border-radius: 8px;
+  background: color-mix(in oklab, var(--warn) 16%, var(--surface-capsule));
+  color: var(--warn-ink, var(--warn));
   font-family: inherit;
   font-size: var(--t-2xs);
   font-weight: var(--weight-medium);
   line-height: 1;
   cursor: pointer;
-  flex: 0 1 auto;
-  min-width: 0;
-  transition: background var(--duration-fast);
+  transition: background var(--duration-fast), border-color var(--duration-fast);
 }
-.context-rail-browser-return-btn:hover {
-  background: color-mix(in oklab, var(--aurora) 24%, transparent);
+.context-rail-browser-preview-action:hover {
+  background: color-mix(in oklab, var(--warn) 24%, var(--surface-capsule));
 }
-.context-rail-browser-return-btn:focus-visible {
-  box-shadow: var(--focus-face);
+.context-rail-browser-preview-action.is-expired {
+  border-color: color-mix(in oklab, var(--coral) 54%, transparent);
+  background: color-mix(in oklab, var(--coral) 16%, var(--surface-capsule));
+  color: var(--coral-ink, var(--coral));
+}
+.context-rail-browser-preview-action.is-expired:hover {
+  background: color-mix(in oklab, var(--coral) 24%, var(--surface-capsule));
+}
+.context-rail-browser-preview-action:focus-visible {
+  box-shadow: var(--focus-face), var(--rail-focus-ring);
   outline: none;
 }
-.context-rail-browser-return-btn svg {
-  width: 12px;
-  height: 12px;
+.context-rail-browser-preview-action svg {
+  width: 10px;
+  height: 10px;
   flex: none;
 }
-.context-rail-browser-return-label {
+.context-rail-browser-preview-action-label {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;

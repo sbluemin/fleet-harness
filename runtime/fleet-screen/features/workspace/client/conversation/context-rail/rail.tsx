@@ -22,6 +22,8 @@ const EMPTY_EXTRAS: readonly ContextRailExtraItem[] = [];
 const UNIFIED_CONTEXT_KEY = "context-rail:unified";
 /** 레일 맨 아래 플릿 브라우저 칩의 말풍선·위치 좌표. 세션 id·보조 칩 키와 겹치지 않는다. */
 const BROWSER_CHIP_KEY = "context-rail:browser";
+/** 접힌 브라우저 미리보기 상태 표시의 호버 말풍선 좌표. */
+const BROWSER_PREVIEW_KEY = "context-rail:browser-preview";
 
 type RailFlyoutValue =
   | { readonly kind: "session"; readonly session: ContextRailSession }
@@ -103,7 +105,6 @@ function ContextRail({ sessions, headerSessionId, extras, control, settings, acc
   const [flyChip, setFlyChip] = React.useState<{ id: string; anchor: HTMLButtonElement } | null>(null);
   const [flyBounds, setFlyBounds] = React.useState({ top: 0, maxHeight: 0, maxWidth: 0 });
   const [bubbleTop, setBubbleTop] = React.useState(0);
-  const [browserDockTop, setBrowserDockTop] = React.useState<number | null>(null);
   const [fade, setFade] = React.useState({ top: false, bottom: false });
   // 쿼터 링 열 — 데스크톱에서 제공자가 켜고 호스트가 요약을 주입했을 때만, 모든 카드의 맨 아래(브라우저 칩 바로 아래)에 이어 선다.
   const topEntries = useComposerTopEntries();
@@ -154,6 +155,10 @@ function ContextRail({ sessions, headerSessionId, extras, control, settings, acc
   // 마우스가 칩 위에 있으면 그 칩이 이긴다. 포커스는 키보드(:focus-visible)일 때만 말풍선을 연다.
   const syncBubble = () => setBubbleId(overId.current ?? focusId.current);
   const bubbleBrowser = bubbleId === BROWSER_CHIP_KEY;
+  const showBrowserPreviewDock = browserPreviewRail !== null
+    && browserPreviewRail.collapsed
+    && browserPreviewRail.expand !== null;
+  const bubbleBrowserPreview = bubbleId === BROWSER_PREVIEW_KEY && showBrowserPreviewDock;
 
   // `/context` 또는 보조 칩 열기 요청이 해당 플라이아웃을 띄운다.
   const handled = React.useRef(state.reveal?.nonce ?? 0);
@@ -230,13 +235,6 @@ function ContextRail({ sessions, headerSessionId, extras, control, settings, acc
     }
     const bubbleNode = bubbleId === null ? null : chipRefs.current.get(bubbleId) ?? null;
     if (bubbleNode) setBubbleTop(Math.max(0, bubbleNode.offsetTop - stack.scrollTop + 6));
-    const browserNode = chipRefs.current.get(BROWSER_CHIP_KEY) ?? null;
-    if (browserNode) {
-      const nextTop = Math.max(0, browserNode.offsetTop - stack.scrollTop + Math.round((browserNode.offsetHeight - 30) / 2));
-      setBrowserDockTop((prev) => (prev === nextTop ? prev : nextTop));
-    } else {
-      setBrowserDockTop((prev) => (prev === null ? prev : null));
-    }
   }, [anchorFlyoutId, bubbleId]);
 
   React.useLayoutEffect(() => {
@@ -259,12 +257,7 @@ function ContextRail({ sessions, headerSessionId, extras, control, settings, acc
     return () => observer.disconnect();
   }, [placeFloating, showQuota, showOverlay]);
 
-  const showBrowserPreviewDock = browserPreviewRail !== null
-    && browserPreviewRail.collapsed
-    && browserDockTop !== null
-    && present === null
-    && !bubbleBrowser;
-  const hasFloating = present !== null || bubbleUnified || bubbleSession !== null || bubbleBrowser || bubbleExtra !== null || showBrowserPreviewDock;
+  const hasFloating = present !== null || bubbleUnified || bubbleSession !== null || bubbleBrowser || bubbleBrowserPreview || bubbleExtra !== null;
 
   return (
     <>
@@ -379,6 +372,21 @@ function ContextRail({ sessions, headerSessionId, extras, control, settings, acc
                 onFocusChange={(focused) => { focusId.current = focused ? BROWSER_CHIP_KEY : focusId.current === BROWSER_CHIP_KEY ? null : focusId.current; syncBubble(); }}
               />
             </div>
+            {showBrowserPreviewDock ? (
+              <div
+                className="context-rail-chip-slot is-browser-preview"
+                ref={(node) => {
+                  if (node) chipRefs.current.set(BROWSER_PREVIEW_KEY, node);
+                  else chipRefs.current.delete(BROWSER_PREVIEW_KEY);
+                }}
+              >
+                <BrowserRailPreviewDock
+                  state={browserPreviewRail}
+                  onHover={(hover) => { overId.current = hover ? BROWSER_PREVIEW_KEY : overId.current === BROWSER_PREVIEW_KEY ? null : overId.current; syncBubble(); }}
+                  onFocusChange={(focused) => { focusId.current = focused ? BROWSER_PREVIEW_KEY : focusId.current === BROWSER_PREVIEW_KEY ? null : focusId.current; syncBubble(); }}
+                />
+              </div>
+            ) : null}
             {showQuota ? (
               // 쿼터 링 열 — 모든 카드의 맨 아래, 브라우저 칩 바로 아래에 디바이더 하나를 두고 이어 선다. 레일이 넘치면 카드와 한 흐름으로 스크롤된다.
               <>
@@ -392,9 +400,6 @@ function ContextRail({ sessions, headerSessionId, extras, control, settings, acc
               </>
             ) : null}
           </div>
-          {showBrowserPreviewDock ? (
-            <BrowserRailPreviewDock state={browserPreviewRail} top={browserDockTop} />
-          ) : null}
           {bubbleUnified ? (
             <div className="context-rail-bubble" style={{ top: bubbleTop }} aria-hidden="true">
               <strong>{`${t("conversation.rail.title")} · ${t(ordered.length === 1 ? "conversation.pill.rosterCount_one" : "conversation.pill.rosterCount_other", { count: ordered.length })}`}</strong>
@@ -413,6 +418,13 @@ function ContextRail({ sessions, headerSessionId, extras, control, settings, acc
             <div className="context-rail-bubble" style={{ top: bubbleTop }} aria-hidden="true">
               <strong>{browser.title}</strong>
               <span className="context-rail-bubble-plain">{browser.detail}</span>
+            </div>
+          ) : bubbleBrowserPreview && browserPreviewRail ? (
+            <div className="context-rail-bubble" style={{ top: bubbleTop }} aria-hidden="true">
+              <strong>{[browserPreviewRail.actorLabel, browserPreviewRail.title].filter(Boolean).join(" · ") || browserPreviewRail.statusLabel}</strong>
+              <span className="context-rail-bubble-plain">
+                {browserPreviewRail.handoffReason ? `${browserPreviewRail.statusLabel} — ${browserPreviewRail.handoffReason}` : browserPreviewRail.statusLabel}
+              </span>
             </div>
           ) : bubbleExtra ? (
             <div className="context-rail-bubble" style={{ top: bubbleTop }} aria-hidden="true">

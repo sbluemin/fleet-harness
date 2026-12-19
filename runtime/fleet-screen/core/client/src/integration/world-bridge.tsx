@@ -18,6 +18,7 @@ import {
 } from "../../../../features/commodore/client/commodore-context-rail.js";
 import { ShareStackHost } from "../../../../foundation/share-card/index.js";
 import {
+  CommodoreBrowserReturnStrip,
   CommodoreBrowserTabPreviews,
   CommodoreComputerScreenShare,
   COMMODORE_SURFACE_ID,
@@ -1197,6 +1198,7 @@ function WorldCommodoreConversationHost({
           failure={failure}
           onFailureChange={setFailure}
           alternateBody={mapScreen}
+          beforeLog={mapMode === "chat" ? <CommodoreBrowserReturnStrip commodoreId={commodoreId} /> : null}
           afterLog={mapMode === "chat" ? (
             <ShareStackHost language={locale}>
               <CommodoreComputerScreenShare commodoreId={commodoreId} language={locale} />
