@@ -231,7 +231,7 @@ export interface PlayerAndCameraController {
   ): void;
   clearDistrictFocus(): void;
   /** 별빛 상공 자유 비행 모드 (`F` 키) — 항상 에이스 추격 시점으로 176m 초원 상공을 비행하며 해제/클릭 시 유성 급강하한다. */
-  setOverviewMode(enabled: boolean): void;
+  setOverviewMode(enabled: boolean, options?: { readonly reducedMotion?: boolean | undefined }): void;
   isOverviewMode(): boolean;
   /** 별빛 링 통과 시 단기 비행 가속 부스트(+14m/s, FOV 펀치)를 발동한다. */
   triggerSkyBoostBurst(durationSec?: number): void;
@@ -726,6 +726,7 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
   const ORBIT_CLAMP = 166;
   const FLIGHT_CLAMP = 170;
   const FLIGHT_TARGET_ALT = 18.0;
+  const FLIGHT_REDUCED_MOTION_ALT = 10.0;
   const FLIGHT_MIN_GROUND_CLEARANCE = 3.2;
   const FLIGHT_MAX_WORLD_ALT = 48.0;
   const GROUND_WALK_SPEED = 6.4;
@@ -762,13 +763,16 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
   let flightCruiseAlt = FLIGHT_TARGET_ALT;
   let skyBoostBurstTimer = 0;
   let mediaReducedMotion = false;
+  let lastReducedMotion = false;
   let reducedMotionMq: MediaQueryList | null = null;
   const onReducedMotionChange = (ev: MediaQueryListEvent) => {
     mediaReducedMotion = ev.matches;
+    lastReducedMotion = mediaReducedMotion;
   };
   if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
     reducedMotionMq = window.matchMedia("(prefers-reduced-motion: reduce)");
     mediaReducedMotion = reducedMotionMq.matches;
+    lastReducedMotion = mediaReducedMotion;
     reducedMotionMq.addEventListener("change", onReducedMotionChange);
   }
 
@@ -785,6 +789,7 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
     elapsed: number;
     faceYaw: number;
     targetCamYaw: number;
+    fromSky: boolean;
     clearCheckTarget?: { readonly x: number; readonly y: number; readonly z: number } | undefined;
     clearChecked?: boolean | undefined;
   }
@@ -1928,6 +1933,19 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
     return a;
   }
 
+  /** 동작 줄이기에서 시점 각도·거리·기울기 전환 폭을 일정 비율과 상한 안으로 제한한다. */
+  function dampAngleToward(current: number, target: number, factor: number, maxDelta: number): number {
+    const diff = normalizeAngle(target - current);
+    const step = Math.max(-maxDelta, Math.min(maxDelta, diff * factor));
+    return normalizeAngle(current + step);
+  }
+
+  function dampValueToward(current: number, target: number, factor: number, maxDelta: number): number {
+    const diff = target - current;
+    const step = Math.max(-maxDelta, Math.min(maxDelta, diff * factor));
+    return current + step;
+  }
+
   function rebuildOccluderCache(): void {
     occMeshList.length = 0;
     occTraverseStack.length = 0;
@@ -2184,6 +2202,7 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
       elapsed: 0,
       faceYaw,
       targetCamYaw,
+      fromSky,
       ...(clearCheckTarget ? { clearCheckTarget, clearChecked: false } : {}),
     };
     pendingDiveCue = true;
@@ -2335,10 +2354,16 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
         }
       }
       const snapCam = options?.snapCamera === true;
-      const reduceMotion = options?.reducedMotion === true || mediaReducedMotion;
+      const reduceMotion = options?.reducedMotion === true || mediaReducedMotion || lastReducedMotion;
       const exactWarp =
         options?.exactLanding === true
         && (options?.camDist !== undefined || options?.camPitch !== undefined);
+      if (!snapCam && reduceMotion && !exactWarp) {
+        // 동작 줄이기에서는 마을 이동 시 카메라 회전·줌·피치 전환 폭을 좁혀 방향 감각을 유지한다.
+        warpCamYaw = dampAngleToward(camYaw, warpCamYaw, 0.30, 0.42);
+        warpDist = Math.max(6.4, Math.min(16.0, dampValueToward(camDist, warpDist, 0.40, 2.4)));
+        warpPitch = Math.max(0.20, Math.min(0.56, dampValueToward(camPitch, warpPitch, 0.40, 0.12)));
+      }
       autoWarpCam = {
         baseYaw: warpCamYaw,
         basePitch: warpPitch,
@@ -2622,10 +2647,11 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
     clearDistrictFocus() {
       districtFocus = null;
     },
-    setOverviewMode(enabled) {
+    setOverviewMode(enabled, options) {
       if (enabled === overviewMode) return;
       overviewMode = enabled;
       if (enabled) {
+        const reduceMotion = options?.reducedMotion === true || mediaReducedMotion || lastReducedMotion;
         districtFocus = null;
         pondFocus = null;
         sittingAtCampfire = false;
@@ -2638,9 +2664,13 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
         panelCamRestore = null;
         skyBoostBurstTimer = 0;
         chaseManualOrbitTimer = 0;
-        chaseDist = 8.4;
-        chasePitch = 0.22;
-        flightCruiseAlt = FLIGHT_TARGET_ALT;
+        chaseDist = reduceMotion
+          ? Math.max(7.2, Math.min(14.5, dampValueToward(smoothedEffDist, 8.4, 0.35, 2.2)))
+          : 8.4;
+        chasePitch = reduceMotion
+          ? Math.max(0.18, Math.min(0.48, dampValueToward(smoothedEffPitch, 0.22, 0.35, 0.10)))
+          : 0.22;
+        flightCruiseAlt = reduceMotion ? FLIGHT_REDUCED_MOTION_ALT : FLIGHT_TARGET_ALT;
         player.diving = false;
         player.flying = true;
         player.boosting = false;
@@ -2893,6 +2923,7 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
       }
 
       const reduceMotion = opts.reducedMotion || mediaReducedMotion;
+      lastReducedMotion = reduceMotion;
 
       if (diveState) {
         // 별똥별 유성 급강하 포물선 아크 (~0.72초)
@@ -2924,7 +2955,7 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
 
         // 착지 아크 동안 카메라 yaw를 마을 광장·랜드마크 정면(아바타 등 뒤)으로 부드럽게 정렬
         if (reduceMotion) {
-          camYaw = diveState.targetCamYaw;
+          camYaw = dampAngleToward(camYaw, diveState.targetCamYaw, 0.30, 0.35);
         } else {
           const diveYawDiff = normalizeAngle(diveState.targetCamYaw - camYaw);
           camYaw += diveYawDiff * (1 - Math.exp(-opts.dt * 7.5));
@@ -2935,6 +2966,7 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
           const impactX = diveState.endX;
           const impactZ = diveState.endZ;
           const settleYaw = diveState.targetCamYaw;
+          const landedFromSky = diveState.fromSky;
           player.x = impactX;
           player.z = impactZ;
           player.y = diveState.endY;
@@ -2955,8 +2987,13 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
           player.heroLandTimer = HERO_LAND_SEC;
           diveState = null;
           if (reduceMotion) {
-            camYaw = settleYaw;
+            // 동작 줄이기 착지: 이미 감쇠된 현재 yaw를 유지하고 거리·피치 복귀 폭도 좁힌다.
             autoLandingCamYaw = null;
+            if (landedFromSky) {
+              targetCamDist = Math.max(6.4, Math.min(16.0, dampValueToward(smoothedEffDist, targetCamDist, 0.40, 2.2)));
+              camDist = targetCamDist;
+              camPitch = Math.max(0.18, Math.min(0.56, dampValueToward(smoothedEffPitch, camPitch, 0.40, 0.10)));
+            }
           } else {
             autoLandingCamYaw = Math.abs(normalizeAngle(settleYaw - camYaw)) > 0.02 ? settleYaw : null;
           }
@@ -2981,12 +3018,12 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
         if (reduceMotion) {
           player.takeoffPhase = "none";
           player.takeoffProgress = 0;
-          flightCruiseAlt = FLIGHT_TARGET_ALT;
-          player.flightAlt = FLIGHT_TARGET_ALT;
-          player.y = gyNow + FLIGHT_TARGET_ALT;
-          player.playerJumpY = FLIGHT_TARGET_ALT;
+          flightCruiseAlt = FLIGHT_REDUCED_MOTION_ALT;
+          player.flightAlt = FLIGHT_REDUCED_MOTION_ALT;
+          player.y = gyNow + FLIGHT_REDUCED_MOTION_ALT;
+          player.playerJumpY = FLIGHT_REDUCED_MOTION_ALT;
           player.onGround = false;
-          camYaw = takeoffStartCamYaw;
+          // 동작 줄이기 이륙 시 현재 바라보던 방향(camYaw)을 보존해 급회전으로 인한 방향 상실을 막는다.
         } else if (player.takeoffPhase === "charge") {
           takeoffElapsed += opts.dt;
           player.takeoffProgress = Math.min(1, takeoffElapsed / TAKEOFF_CHARGE_SEC);
@@ -3893,7 +3930,7 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
         : 0;
 
       // 에이스 추격 시점 단일화: 비행 이동 중 별 제독 등 뒤(`player.yaw + π`)로 카메라가 부드럽게 자동 정렬 (마우스 드래그 시 자유 회전)
-      if (aceChaseFraming && !opts.inputLocked && player.moveSpeed > 1.5 && chaseManualOrbitTimer <= 0 && !opts.reducedMotion) {
+      if (aceChaseFraming && !opts.inputLocked && player.moveSpeed > 1.5 && chaseManualOrbitTimer <= 0 && !reduceMotion) {
         const behindYaw = player.yaw + Math.PI;
         let chaseYawDiff = behindYaw - camYaw;
         while (chaseYawDiff > Math.PI) chaseYawDiff -= Math.PI * 2;

@@ -317,7 +317,7 @@ export interface WorldRuntimeConfig {
   /** 하늘 순찰 중 별빛 링을 통과할 때 누적 콤보와 부스트 발동 여부를 전달한다. */
   readonly onSkyRingPass?: ((combo: number, boostTrigger: boolean) => void) | undefined;
   /** 별똥별 유성 급강하로 지면에 착지한 순간 호출된다 (`fromSky === true`일 때만 실제 하늘 비행 착지). */
-  readonly onMeteorLanded?: ((fromSky: boolean) => void) | undefined;
+  readonly onMeteorLanded?: ((fromSky: boolean, x: number, z: number) => void) | undefined;
   /** 중앙 광장 함대 소집 종 근접 여부가 바뀔 때 호출된다(edge-triggered). */
   readonly onNearParadeBellChange?: ((near: boolean) => void) | undefined;
   /** 중앙 광장 함대 우체통 근접 여부가 바뀔 때 호출된다(edge-triggered). */
@@ -445,7 +445,7 @@ export interface WorldRuntimeHandle {
   ): boolean;
   approachActor(actorId: string, options?: { readonly animate?: boolean | undefined }): boolean;
   teleport(x: number, z: number, options?: LandingTargetOptions): boolean;
-  teleportToVillage(village: WorldVillageSpec): void;
+  teleportToVillage(village: WorldVillageSpec): boolean;
   spawnAtVillage(village: WorldVillageSpec): void;
   diveToPoint(x: number, z: number, options?: LandingTargetOptions): void;
   setLandingPreview(position: LandingPreviewInput | null): void;
@@ -2635,7 +2635,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     livingWorkflowFx.resetSkyRingCombo();
     const fromSky = lastDiveFromSky;
     lastDiveFromSky = false;
-    config.onMeteorLanded?.(fromSky);
+    config.onMeteorLanded?.(fromSky, ix, iz);
   };
 
   const handleMeteorImpact = resolveMeteorImpact;
@@ -5536,7 +5536,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
           landingPreviewActive = false;
         }
       }
-      playerCtrl.setOverviewMode(enabled);
+      playerCtrl.setOverviewMode(enabled, { reducedMotion: config.isReducedMotion() });
     },
     setAuroraEnabled(enabled) {
       skyLighting.setAuroraEnabled(enabled);
@@ -6317,6 +6317,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
         0x38bdf8,
         14,
       );
+      return startedDive;
     },
     spawnAtVillage(village) {
       if (!bootSnapshotReady) {
@@ -6331,7 +6332,10 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
         livingWorkflowFx.setLandingPreview(null);
         landingPreviewActive = false;
       }
-      playerCtrl.startMeteorDive(x, z, meadow.getGroundHeight, meadow.resolveMovement, options);
+      playerCtrl.startMeteorDive(x, z, meadow.getGroundHeight, meadow.resolveMovement, {
+        ...options,
+        reducedMotion: options?.reducedMotion ?? config.isReducedMotion(),
+      });
       director.spawnBurst(
         playerCtrl.player.x,
         playerCtrl.player.y + 0.55,

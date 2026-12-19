@@ -6111,6 +6111,35 @@ html[data-window-drag="true"] .the-world-root :is(
   text-overflow: ellipsis;
 }
 
+.the-world-overview-banner > .the-world-overview-banner-status {
+  flex-shrink: 0;
+  max-width: 48%;
+  font-weight: var(--weight-bold);
+  color: var(--world-hud-ink-strong, oklch(98% 0.005 255));
+}
+
+.the-world-overview-banner > .the-world-overview-banner-sep {
+  width: 1px;
+  height: 11px;
+  flex-shrink: 0;
+  background: color-mix(in oklab, var(--world-hud-ink-strong, oklch(96% 0.005 255)) 28%, transparent);
+}
+
+.the-world-overview-banner > .the-world-overview-banner-controls {
+  flex: 0 1 auto;
+  color: color-mix(in oklab, var(--world-hud-ink-strong, oklch(96% 0.005 255)) 82%, transparent);
+}
+
+.the-world-overview-banner.is-traveling {
+  pointer-events: none;
+  cursor: default;
+}
+
+.the-world-overview-banner.is-landed {
+  border-color: color-mix(in oklab, var(--world-ink-teal) 52%, var(--world-hud-border, oklch(100% 0 none / 18%)));
+  box-shadow: 0 0 18px color-mix(in oklab, var(--world-ink-teal) 16%, transparent), var(--shadow-floating);
+}
+
 .the-world-overview-banner:focus-visible {
   outline: none;
   box-shadow: var(--focus-face);
@@ -16459,6 +16488,14 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   border-color: color-mix(in oklab, var(--world-ink-amber) 38%, var(--world-hud-border));
   box-shadow: var(--world-hud-shadow), inset 0 1px 0 var(--world-hud-border-highlight);
   color: var(--world-hud-ink-strong);
+}
+
+.the-world-overview-banner.is-landed {
+  border-color: color-mix(in oklab, var(--world-ink-teal) 48%, var(--world-hud-border));
+}
+
+.the-world-overview-banner.is-landed:hover {
+  border-color: color-mix(in oklab, var(--world-ink-teal) 68%, var(--world-hud-border));
 }
 
 .the-world-overview-banner:hover {
