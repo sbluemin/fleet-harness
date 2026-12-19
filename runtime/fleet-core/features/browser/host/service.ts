@@ -290,6 +290,166 @@ export function invalidTargetMessage(target: unknown, scope = false): string {
   return `Choose exactly one of ref, selector, or role/name${scope ? ' (or role: "row" with cells)' : ""}; exact goes only with role/name${scope ? "; this within takes no within of its own" : "; within goes only with selector or role/name"}. ${problems.length ? problems.join("; ") : "got an invalid target"}.`;
 }
 
+export interface AgentUserControlState {
+  readonly scope: "space" | "tab";
+  readonly tabId: string | null;
+  readonly writesBlocked: true;
+  readonly readsAllowed: true;
+  readonly otherTabsWritable: boolean;
+}
+
+export interface HandoffObserveSpec {
+  readonly target: BrowserTarget;
+  readonly attributes?: readonly string[];
+}
+
+export type HandoffObservationSkipReason =
+  | "login_excluded"
+  | "sensitive_excluded"
+  | "document_changed"
+  | "target_ambiguous"
+  | "target_missing"
+  | "tab_closed"
+  | "tab_unavailable"
+  | "dialog_open"
+  | "unavailable";
+
+export interface HandoffObservedElement {
+  readonly ref: string;
+  readonly tag: string;
+  readonly connected: boolean;
+  readonly visible: boolean;
+  readonly enabled: boolean;
+  readonly text: string;
+  readonly attributes: Record<string, string | null>;
+}
+
+export type HandoffPostReturnObservation =
+  | {
+      readonly status: "observed";
+      readonly tabId: string;
+      readonly url?: string;
+      readonly observedAt: string;
+      readonly element: HandoffObservedElement;
+    }
+  | {
+      readonly status: "skipped";
+      readonly reason: HandoffObservationSkipReason;
+      readonly tabId?: string;
+      readonly matches?: number;
+    };
+
+const HANDOFF_OBSERVE_MAX_ATTRIBUTES = 10;
+export const HANDOFF_OBSERVE_ALLOWED_ATTRIBUTES = [
+  "href",
+  "role",
+  "target",
+  "rel",
+  "open",
+  "disabled",
+  "hidden",
+  "lang",
+  "dir",
+  "aria-label",
+  "aria-current",
+  "aria-expanded",
+  "aria-selected",
+  "aria-pressed",
+  "aria-disabled",
+  "aria-busy",
+  "aria-invalid",
+  "aria-live",
+  "aria-haspopup",
+  "aria-level",
+  "aria-sort",
+  "title",
+  "alt",
+] as const;
+const HANDOFF_OBSERVE_ALLOWED_ATTRIBUTE_SET: ReadonlySet<string> = new Set(HANDOFF_OBSERVE_ALLOWED_ATTRIBUTES);
+
+/** 공개 URL(origin + pathname)만 남기고 사용자정보·쿼리·해시와 비공개 스킴을 제거한다. */
+function sanitizePublicUrl(raw: string, baseUrl?: string, options?: { readonly allowAbout?: boolean }): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (/^(?:javascript|data|vbscript|blob|mailto|tel|sms):/i.test(trimmed)) return null;
+  let parsed: URL;
+  try {
+    parsed = baseUrl ? new URL(trimmed, baseUrl) : new URL(trimmed);
+  } catch {
+    return null;
+  }
+  const protocol = parsed.protocol.toLowerCase();
+  if (protocol === "http:" || protocol === "https:") {
+    // WHATWG URL.origin은 username/password를 포함하지 않고 pathname은 search/hash를 포함하지 않는다.
+    return `${parsed.origin}${parsed.pathname}`.slice(0, 1000);
+  }
+  if (options?.allowAbout === true && protocol === "about:") {
+    const pathname = (parsed.pathname.split(/[?#]/, 1)[0] ?? "").slice(0, 128);
+    return `about:${pathname}`;
+  }
+  return null;
+}
+
+/** 공개 텍스트·라벨 안에 포함된 http(s) URL의 사용자정보·쿼리·해시만 제거한다. */
+function redactSensitiveUrlPartsInText(text: string): string {
+  return text.replace(/https?:\/\/[^\s"'<>]+/gi, (match) => {
+    const trailing = match.match(/[.,;:!?)\]]+$/)?.[0] ?? "";
+    const core = trailing ? match.slice(0, -trailing.length) : match;
+    try {
+      const parsed = new URL(core);
+      if (parsed.username || parsed.password || parsed.search || parsed.hash) {
+        return `${parsed.origin}${parsed.pathname}${trailing}`;
+      }
+    } catch { /* 비정상 URL 리터럴은 원문을 유지한다. */ }
+    return match;
+  });
+}
+
+function validateHandoffObserve(spec: unknown): { target: BrowserTarget; attributes: string[] } {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new BrowserPolicyError("browser_handoff_observe_invalid", "observe must be an object with a narrow public target.");
+  }
+  const record = spec as Record<string, unknown>;
+  const unknownKeys = Object.keys(record).filter((key) => key !== "target" && key !== "attributes");
+  if (unknownKeys.length > 0) {
+    throw new BrowserPolicyError("browser_handoff_observe_invalid", `Unknown observe fields: ${unknownKeys.join(", ")}.`);
+  }
+  const target = record.target as BrowserTarget | undefined;
+  if (!target || typeof target !== "object" || Array.isArray(target) || !targetShapeValid(target, false)) {
+    throw new BrowserPolicyError("browser_handoff_observe_invalid", `Invalid handoff observe target: ${invalidTargetMessage(target)}.`);
+  }
+  if (target.ref !== undefined || target.within?.ref !== undefined) {
+    throw new BrowserPolicyError("browser_handoff_observe_invalid", "handoff observe target must use selector or role/name (not ref, which is invalidated on user control return).");
+  }
+  const attributes: string[] = [];
+  if (record.attributes !== undefined) {
+    if (!Array.isArray(record.attributes) || record.attributes.length > HANDOFF_OBSERVE_MAX_ATTRIBUTES) {
+      throw new BrowserPolicyError("browser_handoff_observe_invalid", `observe.attributes must be an array of at most ${HANDOFF_OBSERVE_MAX_ATTRIBUTES} public attribute names.`);
+    }
+    const seen = new Set<string>();
+    for (const raw of record.attributes) {
+      if (typeof raw !== "string") {
+        throw new BrowserPolicyError("browser_handoff_observe_invalid", "observe.attributes entries must be non-empty strings.");
+      }
+      const attr = raw.trim().toLowerCase();
+      if (!attr || attr.length > 64) {
+        throw new BrowserPolicyError("browser_handoff_observe_invalid", "observe.attributes entries must be 1-64 characters.");
+      }
+      if (!HANDOFF_OBSERVE_ALLOWED_ATTRIBUTE_SET.has(attr)) {
+        throw new BrowserPolicyError(
+          "browser_handoff_observe_invalid",
+          `observe.attributes only permits public attributes (${HANDOFF_OBSERVE_ALLOWED_ATTRIBUTES.join(", ")}); "${raw.trim()}" is not allowed.`,
+        );
+      }
+      if (!seen.has(attr)) {
+        seen.add(attr);
+        attributes.push(attr);
+      }
+    }
+  }
+  return { target, attributes };
+}
+
 interface Tab {
   readonly displayNumber: number;
   lastHistoryUrl?: string;
@@ -339,6 +499,8 @@ interface Tab {
   networkBodies: Map<string, CachedResponseBody>;
   networkBodyPending: Map<string, Promise<void>>;
   loaderId?: string;
+  /** A2: 메인 프레임 문서 전환·문서 내 항해 세대 — 인계 반환 후 동일 문서 확인에 쓴다. */
+  documentGeneration: number;
   previousNavigationFailures: Map<string, NetworkEntry>;
   previousNavigationBodies: Map<string, CachedResponseBody>;
   refs: Map<string, number>;
@@ -412,6 +574,18 @@ interface Space {
     /** undefined는 대상 미지정, null은 지정했지만 확인할 수 없음. */
     target?: HandoffTarget | null;
     change?: Promise<TargetChange>;
+    /** A2: 반환 직후 같은 탭·같은 문서에서 공개 요소만 1회 재관찰할 명세. */
+    postReturnObserve?:
+      | { readonly excludedReason: "login_excluded" | "tab_unavailable" }
+      | {
+          readonly tabId: string;
+          readonly expectedUrl: string;
+          readonly expectedDocumentGeneration: number;
+          readonly expectedLoaderId: string | null;
+          readonly target: BrowserTarget;
+          readonly attributes: readonly string[];
+        };
+    observation?: Promise<HandoffPostReturnObservation>;
   };
   /** 에이전트가 마지막으로 보낸 포인터 — 셸이 페이지 위에 커서를 그린다. 사용 세션이 닫히면 지운다. */
   pointer: DesktopBrowserPointer | null;
@@ -1588,16 +1762,19 @@ export class BrowserService {
   /**
    * 에이전트가 보는 탭 목록 — 자기 스페이스에서 쓸 수 있는 탭, 또는 `all` 이면 모든 스페이스. 디폴트 스페이스의 호출자에게
    * `tabs` 는 자기 묶음이 연 탭뿐이고, 같은 스페이스의 나머지(사람·다른 세션의 탭)는 `all` 목록에 읽기 전용으로 보인다.
+   * 사람이 제어 중인 스페이스는 콘솔과 같은 제어 범위·쓰기 제한만 싣고 요청 문구·카운트다운은 복제하지 않는다.
    */
   agentTabs(objectiveId: string, caller: BrowserCaller, all: boolean): {
     space: { id: string; label: string };
     currentTabId: string | null;
+    userControl?: AgentUserControlState;
     tabs: {
       tabId: string;
       url: string;
       title: string;
       current?: true;
       displayed?: true;
+      writesBlocked?: true;
       dialog?: BrowserPageDialog;
       owner?: string;
       ownedByYou?: true;
@@ -1606,11 +1783,15 @@ export class BrowserService {
       viewportOverride?: { width: number; height: number; preset: ViewportPreset; colorScheme?: "light" | "dark" | null };
     }[];
     viewport: { width: number; height: number; preset: ViewportPreset };
-    spaces?: { id: string; label: string; yours: boolean; tabs: { tabId: string; url: string; title: string; displayed?: true; readOnly?: true }[] }[];
+    spaces?: { id: string; label: string; yours: boolean; userControl?: AgentUserControlState; tabs: { tabId: string; url: string; title: string; displayed?: true; readOnly?: true; writesBlocked?: true }[] }[];
   } {
     const op = this.objectiveRecord(objectiveId);
     const current = this.currentTab(op, caller.participantId);
     const label = (spaceId: string) => this.deps.spaceLabel?.(objectiveId, spaceId) ?? "";
+    const own = this.space(op, caller.spaceId);
+    const ownControl = this.activeUserControl(own);
+    const isTabWriteBlocked = (control: AgentUserControlState | null, tabId: string) =>
+      Boolean(control && (control.scope === "space" || control.tabId === tabId));
     const row = (tab: Tab) => {
       const occ = this.tabOccupancy(op, tab);
       const owner = occ.ownerParticipantId
@@ -1642,6 +1823,7 @@ export class BrowserService {
         title: tab.title,
         ...(tab.id === current ? { current: true as const } : {}),
         ...(tab.id === op.activeTabId ? { displayed: true as const } : {}),
+        ...(isTabWriteBlocked(ownControl, tab.id) ? { writesBlocked: true as const } : {}),
         ...this.dialogOf(tab),
         ...(owner ? { owner } : {}),
         ...(ownedByYou ? { ownedByYou: true as const } : {}),
@@ -1650,11 +1832,35 @@ export class BrowserService {
         ...(viewportOverride ? { viewportOverride } : {}),
       };
     };
-    const own = this.space(op, caller.spaceId);
-    const result = { space: { id: caller.spaceId, label: label(caller.spaceId) }, currentTabId: current, tabs: this.spaceTabs(op, caller.spaceId).filter((tab) => this.writable(tab, caller)).map(row), viewport: { width: own.viewport.width, height: own.viewport.height, preset: own.viewport.preset } };
+    const result = {
+      space: { id: caller.spaceId, label: label(caller.spaceId) },
+      currentTabId: current,
+      ...(ownControl ? { userControl: ownControl } : {}),
+      tabs: this.spaceTabs(op, caller.spaceId).filter((tab) => this.writable(tab, caller)).map(row),
+      viewport: { width: own.viewport.width, height: own.viewport.height, preset: own.viewport.preset },
+    };
     if (!all) return result;
     const ids = [...new Set([caller.spaceId, ...[...op.tabs.values()].map((tab) => tab.spaceId)])];
-    return { ...result, spaces: ids.map((id) => ({ id, label: label(id), yours: id === caller.spaceId, tabs: this.spaceTabs(op, id).map((tab) => ({ tabId: tab.id, url: tab.url, title: tab.title, ...(tab.id === op.activeTabId ? { displayed: true as const } : {}), ...(id === caller.spaceId && !this.writable(tab, caller) ? { readOnly: true as const } : {}) })) })) };
+    return {
+      ...result,
+      spaces: ids.map((id) => {
+        const spaceControl = this.activeUserControl(op.spaces.get(id));
+        return {
+          id,
+          label: label(id),
+          yours: id === caller.spaceId,
+          ...(spaceControl ? { userControl: spaceControl } : {}),
+          tabs: this.spaceTabs(op, id).map((tab) => ({
+            tabId: tab.id,
+            url: tab.url,
+            title: tab.title,
+            ...(tab.id === op.activeTabId ? { displayed: true as const } : {}),
+            ...(id === caller.spaceId && !this.writable(tab, caller) ? { readOnly: true as const } : {}),
+            ...(isTabWriteBlocked(spaceControl, tab.id) ? { writesBlocked: true as const } : {}),
+          })),
+        };
+      }),
+    };
   }
 
   /**
@@ -1934,7 +2140,10 @@ export class BrowserService {
         agentTabIds: tabs.filter((tab) => targetTabIds.has(tab.id)).map((tab) => tab.id),
         viewportPreset: space?.viewport.preset ?? "responsive",
         control: space?.control ?? "agent",
-        ...(space?.control === "user" && space.controlScope ? { controlScope: space.controlScope, controlTabId: space.controlTabId } : {}),
+        ...(() => {
+          const userControl = this.activeUserControl(space);
+          return userControl ? { controlScope: userControl.scope, controlTabId: userControl.tabId } : {};
+        })(),
         attention: this.attentionFor(op, space?.attention),
         pointer,
         activeAction,
@@ -2381,6 +2590,8 @@ export class BrowserService {
     space.controlTabId = null;
     space.controlBy = null;
     space.controlGeneration = (space.controlGeneration ?? 0) + 1;
+    const ownerOp = [...this.objectiveRecords.values()].find((op) => op.spaces.get(space.id) === space);
+    if (returned && ownerOp) this.invalidateRefsAfterUserControl(ownerOp, space.id, prevControlTabId);
     const request = space.handoffResult;
     if (request && request.target !== undefined) {
       // 다음 wait 시점이 아니라 실제 반환 순간에 한 번만 비교한다. 중단은 반환이 아니다.
@@ -2388,7 +2599,19 @@ export class BrowserService {
       else request.target?.release();
       delete request.target;
     }
-    if (returned) for (const op of this.objectiveRecords.values()) if (op.spaces.get(space.id) === space) { this.invalidateRefsAfterUserControl(op, space.id, prevControlTabId); break; }
+    if (request && request.postReturnObserve !== undefined) {
+      const observeSpec = request.postReturnObserve;
+      delete request.postReturnObserve;
+      if (returned) {
+        if ("excludedReason" in observeSpec) {
+          request.observation = Promise.resolve({ status: "skipped", reason: observeSpec.excludedReason });
+        } else if (ownerOp) {
+          request.observation = this.observeAfterHandoffReturn(ownerOp, space, observeSpec);
+        } else {
+          request.observation = Promise.resolve({ status: "skipped", reason: "unavailable", tabId: observeSpec.tabId });
+        }
+      }
+    }
     space.attention = null;
     for (const wake of [...space.controlWaiters]) wake();
   }
@@ -2432,27 +2655,37 @@ export class BrowserService {
     tab.refs.clear();
   }
 
+  /** 콘솔 승인 카드·브라우저 덮개·tabs_context·실행 보호가 공유하는 사람 제어 범위. */
+  private activeUserControl(space: Space | undefined): AgentUserControlState | null {
+    if (!space || space.control !== "user") return null;
+    if (space.controlScope === "tab" && space.controlTabId) {
+      return { scope: "tab", tabId: space.controlTabId, writesBlocked: true, readsAllowed: true, otherTabsWritable: true };
+    }
+    return { scope: "space", tabId: null, writesBlocked: true, readsAllowed: true, otherTabsWritable: false };
+  }
+
   private isControlBlocked(
     op: ObjectiveBrowser,
     spaceId: string,
     options?: { readonly tabId?: string | null; readonly spaceWide?: boolean; readonly newTab?: boolean },
   ): boolean {
-    const space = op.spaces.get(spaceId);
-    if (!space || space.control !== "user") return false;
-    if (space.controlScope !== "tab" || !space.controlTabId) return true;
+    const userControl = this.activeUserControl(op.spaces.get(spaceId));
+    if (!userControl) return false;
+    if (userControl.scope === "space") return true;
     if (options?.spaceWide === true) return true;
     if (options?.newTab === true) return false;
     const tabId = options?.tabId ?? null;
-    return tabId === null || tabId === space.controlTabId;
+    return tabId === null || tabId === userControl.tabId;
   }
 
   private userInControlError(space: Space): BrowserPolicyError {
-    const scope: "space" | "tab" = space.controlScope === "tab" && space.controlTabId ? "tab" : "space";
+    const userControl = this.activeUserControl(space);
+    const scope: "space" | "tab" = userControl?.scope ?? "space";
     const controlledBy = space.controlBy === "handoff"
       ? (space.attention?.actor || "handoff")
       : "user";
     const reason = space.attention?.reason ?? "The person took manual control of this space.";
-    const targetTabId = scope === "tab" ? space.controlTabId : (space.attention?.tabId ?? null);
+    const targetTabId = scope === "tab" ? (userControl?.tabId ?? null) : (space.attention?.tabId ?? null);
     return new BrowserPolicyError(
       "browser_user_in_control",
       scope === "tab" ? USER_IN_CONTROL_TAB_MESSAGE : USER_IN_CONTROL_MESSAGE,
@@ -2500,17 +2733,236 @@ export class BrowserService {
   }
 
   /**
+   * A2: 인계 반환 직후 같은 탭·같은 문서의 공개 요소만 1회 읽기 전용으로 재확인한다.
+   * 문서 변경·모호 대상·민감/입력 요소는 자동 진행하지 않고 사유만 돌려준다.
+   */
+  private async observeAfterHandoffReturn(
+    op: ObjectiveBrowser,
+    space: Space,
+    spec: {
+      readonly tabId: string;
+      readonly expectedUrl: string;
+      readonly expectedDocumentGeneration: number;
+      readonly expectedLoaderId: string | null;
+      readonly target: BrowserTarget;
+      readonly attributes: readonly string[];
+    },
+  ): Promise<HandoffPostReturnObservation> {
+    if (space.control !== "agent") return { status: "skipped", reason: "unavailable", tabId: spec.tabId };
+    const tab = op.tabs.get(spec.tabId);
+    if (!tab || tab.spaceId !== space.id) return { status: "skipped", reason: "tab_closed", tabId: spec.tabId };
+    if (this.tabDialog(op.objectiveId, tab.id)) return { status: "skipped", reason: "dialog_open", tabId: tab.id };
+    if (
+      tab.documentGeneration !== spec.expectedDocumentGeneration
+      || (spec.expectedLoaderId !== null && tab.loaderId !== spec.expectedLoaderId)
+      || tab.url !== spec.expectedUrl
+    ) {
+      return { status: "skipped", reason: "document_changed", tabId: tab.id };
+    }
+    let client: CdpClient;
+    try {
+      client = await this.engineClient();
+    } catch {
+      return { status: "skipped", reason: "unavailable", tabId: tab.id };
+    }
+    if (spec.expectedUrl) {
+      try {
+        const hrefEval = await client.send<{ result?: { value?: unknown }; exceptionDetails?: unknown }>(
+          "Runtime.evaluate",
+          { expression: "location.href", returnByValue: true },
+          tab.sessionId,
+        );
+        const liveUrl = typeof hrefEval.result?.value === "string" && hrefEval.result.value.length > 0 ? hrefEval.result.value : null;
+        if (!hrefEval.exceptionDetails && liveUrl && liveUrl !== spec.expectedUrl) {
+          return { status: "skipped", reason: "document_changed", tabId: tab.id };
+        }
+      } catch { /* 폴백: 탭 기록 상태와 요소 평가 시점의 location.href를 계속 확인한다. */ }
+    }
+    const priorRefKeys = new Set(tab.refs.keys());
+    const priorStaleRefs = new Set(tab.staleAfterUserControlRefs);
+    const rollbackNewRefs = () => {
+      for (const key of [...tab.refs.keys()]) {
+        if (!priorRefKeys.has(key)) tab.refs.delete(key);
+      }
+      for (const staleKey of priorStaleRefs) tab.staleAfterUserControlRefs.add(staleKey);
+    };
+    let ref: string;
+    try {
+      ref = await this.resolveTargetRef(tab, client, spec.target);
+    } catch (error) {
+      rollbackNewRefs();
+      if (error instanceof BrowserPolicyError) {
+        if (error.code === "browser_target_ambiguous") {
+          const matches = typeof error.detail.matches === "number" ? error.detail.matches : undefined;
+          return { status: "skipped", reason: "target_ambiguous", tabId: tab.id, ...(matches !== undefined ? { matches } : {}) };
+        }
+        if (error.code === "browser_target_missing") {
+          return { status: "skipped", reason: "target_missing", tabId: tab.id };
+        }
+      }
+      return { status: "skipped", reason: "unavailable", tabId: tab.id };
+    }
+    try {
+      const { objectId } = await this.resolveRef(client, tab, ref);
+      const readRes = await client.send<{
+        result: {
+          value?:
+            | { ok: true; element: Omit<HandoffObservedElement, "ref"> }
+            | { ok: false; reason: "sensitive_excluded" | "document_changed" };
+        };
+        exceptionDetails?: unknown;
+      }>("Runtime.callFunctionOn", {
+        objectId,
+        arguments: [{ value: [...spec.attributes] }, { value: spec.expectedUrl }],
+        returnByValue: true,
+        functionDeclaration: `function(attrs, expectedUrl){
+          const el = this;
+          if (!el || el.nodeType !== 1) return { ok: false, reason: 'sensitive_excluded' };
+          const doc = el.ownerDocument || document;
+          const liveUrl = doc && doc.location ? String(doc.location.href || '') : '';
+          if (expectedUrl && liveUrl && liveUrl !== expectedUrl) {
+            return { ok: false, reason: 'document_changed' };
+          }
+          const tag = (el.tagName || '').toLowerCase();
+          const role = (el.getAttribute && (el.getAttribute('role') || '').trim().toLowerCase()) || '';
+          const blockedTags = new Set(['input', 'textarea', 'select', 'option', 'optgroup', 'iframe', 'frame', 'object', 'embed', 'script', 'style', 'meta', 'template', 'noscript']);
+          const blockedRoles = new Set(['textbox', 'searchbox', 'combobox', 'listbox', 'spinbutton', 'slider', 'checkbox', 'radio', 'switch', 'menuitemcheckbox', 'menuitemradio']);
+          const isEditable = Boolean(el.isContentEditable || (el.hasAttribute && el.hasAttribute('contenteditable') && (el.getAttribute('contenteditable') || '').trim().toLowerCase() !== 'false'));
+          if (blockedTags.has(tag) || blockedRoles.has(role) || isEditable) {
+            return { ok: false, reason: 'sensitive_excluded' };
+          }
+          const nestedControl = el.querySelector && el.querySelector('input, textarea, select, option, [contenteditable="true"], [contenteditable=""], [contenteditable="plaintext-only"], [role="textbox"], [role="searchbox"], [role="combobox"], [role="listbox"], [role="spinbutton"], [role="slider"], [role="checkbox"], [role="radio"], [role="switch"], [role="menuitemcheckbox"], [role="menuitemradio"]');
+          if (nestedControl) {
+            return { ok: false, reason: 'sensitive_excluded' };
+          }
+          const ownerForm = el.closest && el.closest('form');
+          if (ownerForm && ownerForm.querySelector && ownerForm.querySelector('input[type="password"], [autocomplete*="password" i], [autocomplete="one-time-code" i], [autocomplete^="cc-" i]')) {
+            return { ok: false, reason: 'sensitive_excluded' };
+          }
+          const win = (doc && doc.defaultView) || window;
+          const style = win.getComputedStyle(el);
+          if (/^(circle|disc|square)$/i.test(style.webkitTextSecurity || '')) {
+            return { ok: false, reason: 'sensitive_excluded' };
+          }
+          const sensitiveRe = /password|passwd|passcode|secret|token|api[ _-]?key|pin\\b|otp|one-time|verification|cc-|card|cvv|cvc|webauthn|비밀|암호|인증|보안|카드|주민|계좌|토큰/i;
+          const clues = [
+            el.id,
+            el.getAttribute && el.getAttribute('name'),
+            el.getAttribute && el.getAttribute('autocomplete'),
+            el.getAttribute && el.getAttribute('placeholder'),
+            el.getAttribute && el.getAttribute('aria-label'),
+            el.getAttribute && el.getAttribute('title'),
+          ].filter(Boolean).join(' ');
+          if (sensitiveRe.test(clues)) {
+            return { ok: false, reason: 'sensitive_excluded' };
+          }
+          const r = el.getBoundingClientRect();
+          const sanitizeAttr = (name, val) => {
+            if (val === null || val === undefined) return null;
+            const s = String(val);
+            if (name.toLowerCase() === 'href') {
+              const trimmed = s.trim();
+              if (!trimmed || /^(?:javascript|data|vbscript|blob|mailto|tel|sms):/i.test(trimmed)) return null;
+              try {
+                const parsed = new URL(trimmed, liveUrl || undefined);
+                if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+                return (parsed.origin + parsed.pathname).slice(0, 1000);
+              } catch {
+                return null;
+              }
+            }
+            return s.slice(0, 500);
+          };
+          const attributes = Object.fromEntries(attrs.map((a) => [a, sanitizeAttr(a, el.getAttribute(a))]));
+          return {
+            ok: true,
+            element: {
+              tag,
+              connected: Boolean(el.isConnected),
+              visible: Boolean(el.isConnected && r.width > 0 && r.height > 0 && style.visibility !== 'hidden' && style.display !== 'none'),
+              enabled: !(el.matches(':disabled') || el.closest('[inert],[aria-disabled="true"]')),
+              text: String(el.innerText || '').trim().slice(0, 500),
+              attributes,
+            },
+          };
+        }`,
+      }, tab.sessionId);
+      const value = readRes.exceptionDetails ? undefined : readRes.result.value;
+      if (!value) {
+        rollbackNewRefs();
+        return { status: "skipped", reason: "unavailable", tabId: tab.id };
+      }
+      if (!value.ok) {
+        rollbackNewRefs();
+        if (value.reason === "sensitive_excluded") {
+          return { status: "skipped", reason: "sensitive_excluded", tabId: tab.id };
+        }
+        return { status: "skipped", reason: "document_changed", tabId: tab.id };
+      }
+      if (op.tabs.get(spec.tabId) !== tab) return { status: "skipped", reason: "tab_closed", tabId: spec.tabId };
+      if (
+        tab.documentGeneration !== spec.expectedDocumentGeneration
+        || (spec.expectedLoaderId !== null && tab.loaderId !== spec.expectedLoaderId)
+        || tab.url !== spec.expectedUrl
+      ) {
+        rollbackNewRefs();
+        return { status: "skipped", reason: "document_changed", tabId: tab.id };
+      }
+      const rawAttributes = value.element.attributes && typeof value.element.attributes === "object" ? value.element.attributes : {};
+      const sanitizedAttributes: Record<string, string | null> = {};
+      for (const attr of spec.attributes) {
+        const rawVal = rawAttributes[attr];
+        if (rawVal === null || rawVal === undefined) {
+          sanitizedAttributes[attr] = null;
+        } else if (attr === "href") {
+          sanitizedAttributes[attr] = sanitizePublicUrl(String(rawVal), tab.url, { allowAbout: false });
+        } else {
+          sanitizedAttributes[attr] = redactSensitiveUrlPartsInText(String(rawVal).slice(0, 500));
+        }
+      }
+      const publicUrl = sanitizePublicUrl(tab.url, undefined, { allowAbout: true });
+      return {
+        status: "observed",
+        tabId: tab.id,
+        ...(publicUrl ? { url: publicUrl } : {}),
+        observedAt: new Date().toISOString(),
+        element: {
+          ref,
+          tag: String(value.element.tag ?? ""),
+          connected: Boolean(value.element.connected),
+          visible: Boolean(value.element.visible),
+          enabled: Boolean(value.element.enabled),
+          text: redactSensitiveUrlPartsInText(String(value.element.text ?? "").trim().slice(0, 500)),
+          attributes: sanitizedAttributes,
+        },
+      };
+    } catch {
+      rollbackNewRefs();
+      return { status: "skipped", reason: "unavailable", tabId: tab.id };
+    }
+  }
+
+  /**
    * 에이전트의 `handoff`. `request` 는 사람에게 제어를 넘기고 부탁을 띄운다 — 이미 사람이 제어 중이면 상태를 바꾸지 않고 거절한다.
    * 두 갈래 모두 제어가 돌아오거나 시간이 다할 때까지 기다린다. 대상 확인 중 제어가 바뀌면 인계를 덮어쓰지 않는다.
    */
-  async handoff(objectiveId: string, caller: BrowserCaller, input: { action: "wait" | "request"; reason?: string; kind?: "login" | "general"; ref?: string; timeoutMs?: number }, signal: AbortSignal): Promise<{ control: DesktopBrowserControl; returned: boolean; waitedMs: number; outcome: DesktopBrowserHandoffOutcome | null; targetChange?: TargetChange }> {
+  async handoff(
+    objectiveId: string,
+    caller: BrowserCaller,
+    input: { action: "wait" | "request"; reason?: string; kind?: "login" | "general"; ref?: string; observe?: HandoffObserveSpec; timeoutMs?: number },
+    signal: AbortSignal,
+  ): Promise<{ control: DesktopBrowserControl; returned: boolean; waitedMs: number; outcome: DesktopBrowserHandoffOutcome | null; targetChange?: TargetChange; observation?: HandoffPostReturnObservation }> {
     const op = this.objectiveRecord(objectiveId);
     const space = this.space(op, caller.spaceId);
     const started = Date.now();
     const limit = Math.min(BROWSER_HANDOFF_MAX_MS, Math.max(0, input.timeoutMs ?? BROWSER_HANDOFF_MAX_MS));
+    if (input.observe !== undefined && input.action !== "request") {
+      throw new BrowserPolicyError("browser_handoff_observe_invalid", 'observe is only supported with action "request".');
+    }
     if (input.action === "request") {
       const reason = typeof input.reason === "string" ? input.reason.trim() : "";
       if (!reason) throw new BrowserPolicyError("browser_handoff_reason_required", "request needs a reason: one sentence saying what the person should do.");
+      const validatedObserve = input.observe !== undefined ? validateHandoffObserve(input.observe) : undefined;
       if (space.control === "user") throw this.userInControlError(space);
       const workTabId = op.currentTabs.get(caller.participantId);
       const currentTabId = workTabId ?? op.activeTabId;
@@ -2539,6 +2991,20 @@ export class BrowserService {
           }
         }
       }
+      const postReturnObserve = validatedObserve
+        ? (isLogin
+            ? { excludedReason: "login_excluded" as const }
+            : currentTab && currentTab.spaceId === caller.spaceId && this.writable(currentTab, caller)
+              ? {
+                  tabId: currentTab.id,
+                  expectedUrl: currentTab.url,
+                  expectedDocumentGeneration: currentTab.documentGeneration,
+                  expectedLoaderId: currentTab.loaderId ?? null,
+                  target: validatedObserve.target,
+                  attributes: validatedObserve.attributes,
+                }
+              : { excludedReason: "tab_unavailable" as const })
+        : undefined;
       const actor = this.resolveActorLabel(caller.participantId) || this.deps.spaceLabel?.(objectiveId, space.id) || "";
       // C1: 로그인·공유 세션 보호는 스페이스 전체를 잠그고, 일반 요청은 요청 탭만 잠가 무관한 탭 작업을 유지한다.
       const lockTabId = !isLogin && currentTab?.spaceId === caller.spaceId ? currentTab.id : null;
@@ -2547,7 +3013,7 @@ export class BrowserService {
       space.controlTabId = lockTabId;
       space.controlBy = "handoff";
       this.cancelRecordings((entry) => entry.spaceId === space.id && (lockTabId === null || entry.tabId === lockTabId));
-      space.handoffResult = { requester: caller.participantId, outcome: null, target };
+      space.handoffResult = { requester: caller.participantId, outcome: null, target, ...(postReturnObserve ? { postReturnObserve } : {}) };
       space.attention = {
         reason: target?.label && !reason.includes(target.label) && target.label.length + reason.length + 2 <= 200 ? `${target.label}: ${reason}` : reason.slice(0, 200),
         ...(input.kind ? { kind: input.kind } : {}),
@@ -2589,23 +3055,33 @@ export class BrowserService {
     });
     const waitedMs = waiting ? Date.now() - started : 0;
     this.throwIfAborted(signal);
-    let change: TargetChange | undefined;
-    if (request?.change) {
-      // 비교는 같은 요청의 대기자들이 공유한다. 중단된 호출만 즉시 빠져나간다.
+    const awaitInterruptible = async <T>(promise: Promise<T> | undefined): Promise<T | undefined> => {
+      if (!promise) return undefined;
       let interrupt!: () => void;
-      const interrupted = new Promise<undefined>(resolve => { interrupt = () => resolve(undefined); });
+      const interrupted = new Promise<undefined>((resolve) => { interrupt = () => resolve(undefined); });
       signal.addEventListener("abort", interrupt, { once: true });
-      try { change = await Promise.race([request.change, interrupted]); }
+      try { return await Promise.race([promise, interrupted]); }
       finally { signal.removeEventListener("abort", interrupt); }
+    };
+    let change: TargetChange | undefined;
+    let observation: HandoffPostReturnObservation | undefined;
+    if (request?.change || request?.observation) {
+      // 비교와 공개 재관찰은 같은 요청의 대기자들이 공유한다. 중단된 호출만 즉시 빠져나간다.
+      [change, observation] = await Promise.all([
+        awaitInterruptible(request.change),
+        awaitInterruptible(request.observation),
+      ]);
       this.throwIfAborted(signal);
     }
     const control = space.control;
     if (control === "user") return { control, returned: false, waitedMs, outcome: null };
     const returnedRequest = request === space.handoffResult ? request : undefined;
     if (returnedRequest && change) delete returnedRequest.change;
+    if (returnedRequest && observation) delete returnedRequest.observation;
     return {
       control, returned: true, waitedMs, outcome: returnedRequest?.outcome ?? "unknown",
       ...(returnedRequest && change ? { targetChange: change } : {}),
+      ...(returnedRequest && observation ? { observation } : {}),
     };
   }
 
@@ -2949,7 +3425,7 @@ export class BrowserService {
         const attached = await client.send<{ sessionId: string }>("Target.attachToTarget", { targetId: created.targetId, flatten: true });
         this.assertContextGeneration(op, generation);
         assertSpace();
-        tab = { id: crypto.randomUUID().slice(0, 8), displayNumber: ++op.nextTabNumber, spaceId, ownerId, createdByParticipantId: caller?.participantId ?? null, targetId: created.targetId, sessionId: attached.sessionId, url: "about:blank", title: "", favicon: null, faviconData: null, faviconSource: null, frameId: null, loading: false, history: { index: 0, length: 1, leadingBlank: true }, console: [], consoleErrors: 0, network: new Map(), networkMatchUrls: new Map(), networkBodies: new Map(), networkBodyPending: new Map(), previousNavigationFailures: new Map(), previousNavigationBodies: new Map(), refs: new Map(), refFrames: new Map(), staleAfterUserControlRefs: new Set(), selectProbe: null };
+        tab = { id: crypto.randomUUID().slice(0, 8), displayNumber: ++op.nextTabNumber, spaceId, ownerId, createdByParticipantId: caller?.participantId ?? null, targetId: created.targetId, sessionId: attached.sessionId, url: "about:blank", title: "", favicon: null, faviconData: null, faviconSource: null, frameId: null, loading: false, history: { index: 0, length: 1, leadingBlank: true }, console: [], consoleErrors: 0, network: new Map(), networkMatchUrls: new Map(), networkBodies: new Map(), networkBodyPending: new Map(), documentGeneration: 0, previousNavigationFailures: new Map(), previousNavigationBodies: new Map(), refs: new Map(), refFrames: new Map(), staleAfterUserControlRefs: new Set(), selectProbe: null };
         // 사람의 새 탭·에이전트 `tabs_create` 는 그 스페이스 끝에 선다 — 크롬 Ctrl+T 와 같고 삽입 관계가 없다.
         this.registerTab(op, tab, Number.MAX_SAFE_INTEGER);
       } catch (error) {
@@ -3055,7 +3531,7 @@ export class BrowserService {
       const attached = await client.send<{ sessionId: string }>("Target.attachToTarget", { targetId, flatten: true });
       // 준비 중에 팝업이 스스로 닫혀도(detachedFromTarget) 이 탭을 찾아 접을 수 있게 먼저 등록한다.
       const slot = this.popupOrderTarget(op, opener, flags.background === true);
-      tab = { id: crypto.randomUUID().slice(0, 8), displayNumber: ++op.nextTabNumber, spaceId, ownerId: opener.ownerId, createdByParticipantId: opener.createdByParticipantId ?? null, openerTabId: opener.id, ...(flags.windowPopup === true ? { windowPopup: true } : {}), ...(slot.openerId !== null ? { orderOpener: slot.openerId } : {}), targetId, sessionId: attached.sessionId, url: "about:blank", title: "", favicon: null, faviconData: null, faviconSource: null, frameId: null, loading: false, history: { index: 0, length: 1, leadingBlank: true }, console: [], consoleErrors: 0, network: new Map(), networkMatchUrls: new Map(), networkBodies: new Map(), networkBodyPending: new Map(), previousNavigationFailures: new Map(), previousNavigationBodies: new Map(), refs: new Map(), refFrames: new Map(), staleAfterUserControlRefs: new Set(), selectProbe: null };
+      tab = { id: crypto.randomUUID().slice(0, 8), displayNumber: ++op.nextTabNumber, spaceId, ownerId: opener.ownerId, createdByParticipantId: opener.createdByParticipantId ?? null, openerTabId: opener.id, ...(flags.windowPopup === true ? { windowPopup: true } : {}), ...(slot.openerId !== null ? { orderOpener: slot.openerId } : {}), targetId, sessionId: attached.sessionId, url: "about:blank", title: "", favicon: null, faviconData: null, faviconSource: null, frameId: null, loading: false, history: { index: 0, length: 1, leadingBlank: true }, console: [], consoleErrors: 0, network: new Map(), networkMatchUrls: new Map(), networkBodies: new Map(), networkBodyPending: new Map(), documentGeneration: 0, previousNavigationFailures: new Map(), previousNavigationBodies: new Map(), refs: new Map(), refFrames: new Map(), staleAfterUserControlRefs: new Set(), selectProbe: null };
       // 앞으로 여는 열기는 이 스페이스에 살아 있던 삽입 관계를 모두 지운 뒤 새 탭만 opener 에 매단다(크롬과 같다).
       if (!flags.background && slot.openerId !== null) this.forgetOrderOpeners(op, spaceId);
       this.registerTab(op, tab, slot.index);
@@ -3221,7 +3697,16 @@ export class BrowserService {
       if (space.pointer?.tabId === tab.id) space.pointer = null;
       this.syncSpaceTabBadges(op, space);
       if (space.control === "user" && space.controlScope === "tab" && space.controlTabId === tab.id) {
-        if (space.handoffResult) space.handoffResult.outcome = "unknown";
+        if (space.handoffResult) {
+          space.handoffResult.outcome = "unknown";
+          if (space.handoffResult.postReturnObserve) {
+            const observeSpec = space.handoffResult.postReturnObserve;
+            delete space.handoffResult.postReturnObserve;
+            space.handoffResult.observation = Promise.resolve("excludedReason" in observeSpec
+              ? { status: "skipped", reason: observeSpec.excludedReason }
+              : { status: "skipped", reason: "tab_closed", tabId: observeSpec.tabId });
+          }
+        }
         this.releaseControl(space, false);
       }
     }
@@ -3333,7 +3818,11 @@ export class BrowserService {
     try {
       const history = await client.send<{ currentIndex: number; entries: { url: string; title: string }[] }>("Page.getNavigationHistory", {}, tab.sessionId);
       const entry = history.entries[history.currentIndex];
-      if (entry) { tab.url = entry.url; tab.title = entry.title; }
+      if (entry) {
+        if (entry.url !== previousUrl) tab.documentGeneration += 1;
+        tab.url = entry.url;
+        tab.title = entry.title;
+      }
       tab.history = { index: history.currentIndex, length: history.entries.length, leadingBlank: history.entries[0]?.url === "about:blank" };
       if (/^https?:/.test(tab.url)) {
         const icon = await client.send<{ result: { value?: unknown } }>("Runtime.evaluate", { expression: FAVICON_EXPRESSION, returnByValue: true }, tab.sessionId);
@@ -3624,6 +4113,7 @@ export class BrowserService {
           };
         }
         const previousUrl = tab.url;
+        tab.documentGeneration += 1;
         tab.frameId = typeof p.frame?.id === "string" ? p.frame.id : tab.frameId;
         tab.url = p.frame?.url ?? tab.url;
         tab.title = "";
@@ -3687,6 +4177,8 @@ export class BrowserService {
       case "Page.navigatedWithinDocument": {
         if (tab.frameId && p.frameId !== tab.frameId) return;
         tab.loading = false;
+        tab.documentGeneration += 1;
+        if (typeof p.url === "string" && p.url) tab.url = p.url;
         if (this.client) void this.refreshTab(this.client, tab).then(() => this.emitState(op));
         return;
       }

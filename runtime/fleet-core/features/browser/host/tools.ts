@@ -1,6 +1,6 @@
 import type { AgentToolCtx, AgentToolSpec } from "@fleet-console/agent-runtime/tools";
 import { DESKTOP_BROWSER_DEFAULT_SPACE_ID } from "@fleet-console/protocol/desktop";
-import { BROWSER_HANDOFF_MAX_MS, BrowserPolicyError, type BrowserCaller, type BrowserService } from "./service.js";
+import { BROWSER_HANDOFF_MAX_MS, BrowserPolicyError, HANDOFF_OBSERVE_ALLOWED_ATTRIBUTES, type BrowserCaller, type BrowserService, type HandoffObserveSpec } from "./service.js";
 import { PageDialogOpenError, type BrowserPageDialog } from "./desktop-engine.js";
 import { z } from "zod";
 import { actOnBrowser, batchStepConditionFailure, compareActionSnapshots, readActionSnapshot, compareTabsInBrowser, findInBrowser, waitForBrowser, type BrowserCompareExpect, type BrowserCompareKind, type BrowserCondition, type BrowserTarget } from "./semantic.js";
@@ -84,7 +84,7 @@ export const BROWSER_MCP_INSTRUCTIONS = [
   "Calls do not switch the displayed tab; tabs_select(show:true) reveals a tab.",
   "tabs_context(all:true) lists the other spaces. Tabs in other spaces, and tabs in the default space that you did not open, are read-only and require explicit tabId; JavaScript is refused there.",
   "Within a shared space, tabs owned or occupied by another participant are protected from writes, tabs_close, and space-wide resize_window (tab_owned_by_other). Use your own tab, pass explicit tabId for single-tab resize, or pass force:true on tabs_close/resize_window when overriding is intended.",
-  "The person can take control of your space (or hold the requested tab during a non-login handoff, while login handoffs and explicit manual control lock the whole space). While locked, calls that change the locked tab/space state, all JavaScript calls, and in-flight wait_for on manual takeover are refused with browser_user_in_control. When control returns to the agent, prior element refs are invalidated (browser_ref_stale_after_user_control); re-observe with observe, read_page, or find before acting.",
+  "The person can take control of your space (or hold the requested tab during a non-login handoff, while login handoffs and explicit manual control lock the whole space). tabs_context reports active human control scope (userControl and per-tab writesBlocked) using the same control state as Console so you can wait only on blocked writes while continuing allowed reads and unlocked-tab work. While locked, calls that change the locked tab/space state, all JavaScript calls, and in-flight wait_for on manual takeover are refused with browser_user_in_control. When control returns to the agent, prior element refs are invalidated (browser_ref_stale_after_user_control); re-observe with observe, read_page, or find before acting, or pass handoff.observe (selector or role/name only) on a non-login request to re-read one narrow public element on the same tab/document immediately after return.",
 ].join("\n\n");
 
 /** 열린 대화상자가 막는 호출인가 — 대화상자에 답하는 동작, 페이지에 닿지 않는 기다림, 이미 모아 둔 기록 읽기는 그대로 간다. */
@@ -262,6 +262,45 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
         cells: { type: "array", minItems: 1, maxItems: 10, items: { type: "string", minLength: 1 }, description: "With role:'row' only, instead of name/exact. Match a single row containing all distinct exact cell texts." },
       } },
     },
+    additionalProperties: false,
+  };
+  const handoffObserveScopeSchema = {
+    type: "object",
+    description: "Unique ancestor scope for post-return public observation: pass exactly one of selector or role (+ optional name/exact, or cells with role:'row'). Never pass ref.",
+    properties: {
+      selector: { type: "string", description: "Unique CSS selector." },
+      role: { type: "string", description: "Accessible role (e.g. main, region, row)." },
+      name: { type: "string", description: "Accessible name." },
+      exact: { type: "boolean", description: "Exact name match. Default true." },
+      cells: { type: "array", minItems: 1, maxItems: 10, items: { type: "string", minLength: 1 }, description: "With role:'row' only, instead of name/exact. Match a single row containing all distinct exact cell texts." },
+    },
+    additionalProperties: false,
+  };
+  const handoffObserveTargetSchema = {
+    type: "object",
+    description: "Narrow public element to re-read after return: pass exactly one of selector or role/name, optionally with within. Never pass ref (refs are invalidated on user control return).",
+    properties: {
+      selector: { type: "string", description: "Unique CSS selector." },
+      role: { type: "string", description: "Accessible role (e.g. link, heading, status)." },
+      name: { type: "string", description: "Accessible name." },
+      exact: { type: "boolean", description: "Exact name match. Default true." },
+      within: handoffObserveScopeSchema,
+    },
+    additionalProperties: false,
+  };
+  const handoffObserveSchema = {
+    type: "object",
+    description: "Optional narrow public element to re-read on the same tab and same document immediately after control returns (action:'request' only; excluded for login handoffs, changed documents, ambiguous targets, and form/sensitive inputs). Observed URL/href strip userinfo, query, and hash; skipped responses omit URLs. Read-only; never chains follow-up actions.",
+    properties: {
+      target: handoffObserveTargetSchema,
+      attributes: {
+        type: "array",
+        maxItems: 10,
+        items: { type: "string", minLength: 1, maxLength: 64 },
+        description: `Optional allowlisted public DOM attributes only (${HANDOFF_OBSERVE_ALLOWED_ATTRIBUTES.join(", ")}). href returns public origin+pathname only (no userinfo, query, or hash); arbitrary/data/input attributes are rejected.`,
+      },
+    },
+    required: ["target"],
     additionalProperties: false,
   };
   const conditionSchema = { type: "object", properties: { target: targetSchema, state: { type: "string", enum: ["visible", "hidden", "enabled", "disabled", "checked", "unchecked"] }, attribute: { type: "string" }, equals: { type: "string" }, value: { type: "string" }, text: { type: "string", description: "Exact trimmed text content match on target." }, text_contains: { type: "string", description: "Substring match on target text content." }, url: { type: "string", description: "Exact URL match." }, url_prefix: { type: "string", description: "URL prefix match (startsWith)." }, url_contains: { type: "string", description: "URL substring match (includes)." } }, additionalProperties: false };
@@ -503,7 +542,7 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
     return text({ viewport, ...(targetTabId ? { tabId: targetTabId, scope: "tab" } : { scope: "space" }) });
   });
 
-  const tabsContextTool = spec("tabs_context", "List your space's tabs with ids, URLs, titles, ownership/activity metadata (owner, ownedByYou, activeActor, busy), and per-tab viewportOverride, marking your current tab and the displayed tab, plus the space viewport. all lists every space.", { type: "object", properties: { all: { type: "boolean" } }, additionalProperties: false }, "none", async (args, objectiveId, _signal, caller) => text(tabsContext(objectiveId, caller, args.all === true)));
+  const tabsContextTool = spec("tabs_context", "List your space's tabs with ids, URLs, titles, ownership/activity metadata (owner, ownedByYou, activeActor, busy), per-tab viewportOverride, and active human control scope/write restrictions (userControl and per-tab writesBlocked, matching Console without duplicating request reason or countdown), marking your current tab and the displayed tab, plus the space viewport. all lists every space.", { type: "object", properties: { all: { type: "boolean" } }, additionalProperties: false }, "none", async (args, objectiveId, _signal, caller) => text(tabsContext(objectiveId, caller, args.all === true)));
   const tabsCreate = spec("tabs_create", "Open a blank tab in your space as your current tab and return its tabId. Prefer navigate with a url when you know the destination.", { type: "object", properties: {}, additionalProperties: false }, "change", async (_args, objectiveId, _signal, caller) => { const tab = await service.createTab(objectiveId, null, "agent", { caller }); return text({ tabId: tab.id }); });
   const tabsClose = spec("tabs_close", "Close one tab in your space. Refuses tabs owned or occupied by another participant (tab_owned_by_other) unless force:true is passed.", { type: "object", properties: { tabId: { type: "string" }, force: { type: "boolean", description: "Allow closing a tab owned or occupied by another participant in your space. Default false." } }, required: ["tabId"], additionalProperties: false }, "change", async (args, objectiveId, _signal, caller) => {
     const tabId = String(args.tabId);
@@ -558,8 +597,8 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
    * 제어권 주고받기. 결과의 note 는 상황마다 다음 행동 하나를 말한다 — 돌아왔으면 다시 읽고, 아직이면 다시 기다린다.
    * 이 도구의 설명·note 는 '프롬프트 자문'을 거친 문구다.
    */
-  const handoff = spec("handoff", `action "wait": wait for control without changing the existing request. action "request": when you have control, give the person control and display reason for a step that requires them, then wait. Optional kind ("login" or "general") marks login/2FA requests. For a general request, an optional ref identifies one field to show by label. On return, targetChange (changed/unchanged/unknown) is only a hint: re-read that field before branching on the person's choice. Returns when you have control or timeout_ms expires (default and maximum ${BROWSER_HANDOFF_MAX_MS}). When control returns, outcome is "completed", "incomplete", or "unknown" (null while still waiting); never treat control return or self-reported completion as proof of authentication or payment.`, {
-    type: "object", properties: { action: { type: "string", enum: ["wait", "request"] }, reason: { type: "string", maxLength: 200, description: "The person's next step, without selectors or values to keep private. Required for request." }, ref: { type: "string", description: "Optional current-tab field ref from observe. Omit for login or sensitive fields." }, kind: { type: "string", enum: ["login", "general"], description: 'Optional request kind: "login" for sign-in/2FA steps (shows same-site scope notice) or "general".' }, timeout_ms: { type: "integer", minimum: 0, maximum: BROWSER_HANDOFF_MAX_MS } }, required: ["action"], additionalProperties: false,
+  const handoff = spec("handoff", `action "wait": wait for control without changing the existing request. action "request": when you have control, give the person control and display reason for a step that requires them, then wait. Optional kind ("login" or "general") marks login/2FA requests. For a general request, an optional ref identifies one field to show by label (targetChange is only a hint), and an optional observe specifies one narrow public element (selector or role/name, never ref) to re-read on the same tab/document immediately after return. Post-return observation is returned separately from the person's self-reported outcome, excludes login handoffs, form/sensitive inputs, changed documents, and ambiguous targets, and never chains follow-up actions. Returns when you have control or timeout_ms expires (default and maximum ${BROWSER_HANDOFF_MAX_MS}). When control returns, outcome is "completed", "incomplete", or "unknown" (null while still waiting); never treat control return or self-reported completion as proof of authentication or payment.`, {
+    type: "object", properties: { action: { type: "string", enum: ["wait", "request"] }, reason: { type: "string", maxLength: 200, description: "The person's next step, without selectors or values to keep private. Required for request." }, ref: { type: "string", description: "Optional current-tab field ref from observe. Omit for login or sensitive fields." }, kind: { type: "string", enum: ["login", "general"], description: 'Optional request kind: "login" for sign-in/2FA steps (shows same-site scope notice) or "general".' }, observe: handoffObserveSchema, timeout_ms: { type: "integer", minimum: 0, maximum: BROWSER_HANDOFF_MAX_MS } }, required: ["action"], additionalProperties: false,
   }, "none", async (args, objectiveId, signal, caller) => {
     if (args.action !== "wait" && args.action !== "request") throw new BrowserPolicyError("browser_action_invalid", `Unknown action ${String(args.action)}.`);
     const kind: BrowserHandoffKind | undefined = args.kind === "login" || args.kind === "general" ? args.kind : undefined;
@@ -569,6 +608,7 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
       timeoutMs: typeof args.timeout_ms === "number" ? args.timeout_ms : undefined,
       ...(kind ? { kind } : {}),
       ...(args.action === "request" && typeof args.ref === "string" && args.ref.trim() ? { ref: args.ref.trim() } : {}),
+      ...(args.observe !== undefined ? { observe: args.observe as HandoffObserveSpec } : {}),
     };
     const result = await service.handoff(objectiveId, caller, handoffInput, signal);
     const rawOutcome = (result as { outcome?: unknown }).outcome;
@@ -577,11 +617,17 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
       return text({ ...result, outcome, note: 'The person still has control. Call handoff with action "wait" again.' });
     }
     const outcome: BrowserHandoffOutcome = rawOutcome === "completed" || rawOutcome === "incomplete" || rawOutcome === "unknown" ? rawOutcome : "unknown";
-    const note = outcome === "completed"
+    const baseNote = outcome === "completed"
       ? "You have control. The person self-reported the step as completed, which is not proof of authentication, payment, or page state — read the page again to verify before resuming."
       : outcome === "incomplete"
         ? "You have control. The person marked the requested step incomplete (cancelled or deferred). Do not assume it succeeded; read the page before deciding next steps."
         : "You have control, but the step outcome is unknown (no completion choice recorded). Read the page again before resuming; control return is not task completion or approval.";
+    const obs = (result as { observation?: { status?: string; reason?: string } }).observation;
+    const note = obs?.status === "observed"
+      ? `${baseNote} The separate observation field reflects only the requested public element on the same tab/document, distinct from the person's outcome.`
+      : obs?.status === "skipped"
+        ? `${baseNote} Post-return observation was skipped (${obs.reason ?? "unavailable"}); read the page before resuming.`
+        : baseNote;
     return text({ ...result, outcome, note });
   });
 
@@ -598,7 +644,7 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
       const block = content[idx];
       if (!block || block.type !== "text") continue;
       try {
-        const { tabs: _tabs, viewport: _viewport, ...rest } = JSON.parse(block.text) as Record<string, unknown>;
+        const { tabs: _tabs, viewport: _viewport, userControl: _userControl, ...rest } = JSON.parse(block.text) as Record<string, unknown>;
         content[idx] = { type: "text", text: JSON.stringify(rest) };
       } catch { /* leave original */ }
     }

@@ -2338,4 +2338,336 @@ describe("browser agent tools v4 (A1~A3, F1, fixes #1~#3, C1/C3)", () => {
       await service.dispose();
     }
   });
+
+  it("A1: exposes Console-matched human control scope and write restrictions in tabs_context without duplicating reason/countdown while keeping allowed reads, unlocked-tab work, and write refusal", async () => {
+    const desktop = createV3StubDesktop((method) => {
+      if (method === "Runtime.evaluate") return { result: { value: "ok" } };
+      return undefined;
+    });
+    const service = new BrowserService({
+      enabled: () => true,
+      availability: () => ({ available: true, reason: null, host: "manager" }),
+      log: () => {},
+      desktop: desktop as unknown as DesktopEngine,
+      defaultProfile: { read: () => null, write: () => {} },
+      spaceLabel: (_op, id) => (id === "commodore:c1" ? "출처 비교" : id),
+    });
+    const specs = createBrowserToolSpecs({ service, screenshots: {} as never });
+    const tool = (id: string) => specs.find((s) => s.id === id)!;
+    const callerA = { participantId: "part-a", spaceId: "commodore:c1", ownerId: "obj-a" };
+    const callerB = { participantId: "part-b", spaceId: "commodore:c1", ownerId: "obj-b" };
+    const ctxA = { sessionLabel: OBJECTIVE, ...callerA, signal: new AbortController().signal } as never;
+    const ctxB = { sessionLabel: OBJECTIVE, ...callerB, signal: new AbortController().signal } as never;
+    try {
+      const tabA = await service.createTab(OBJECTIVE, null, "agent", { caller: callerA });
+      const tabB = await service.createTab(OBJECTIVE, null, "agent", { caller: callerB });
+
+      // Agent control: no userControl / writesBlocked noise
+      const before = parseJson(await tool("tabs_context").execute({}, ctxB) as { content: { type: string; text?: string }[] });
+      expect(before.userControl).toBeUndefined();
+      expect((before.tabs as Record<string, unknown>[]).every((t) => t.writesBlocked === undefined)).toBe(true);
+
+      // Tab-scoped non-login handoff on tabA
+      const handoffPromise = tool("handoff").execute({
+        action: "request",
+        reason: "두 번째 출처 링크를 확인해 주세요.",
+        timeout_ms: 60_000,
+      }, ctxA);
+
+      const stateSpace = service.state(OBJECTIVE).spaces.find((s) => s.id === callerA.spaceId)!;
+      expect(stateSpace.control).toBe("user");
+      expect(stateSpace.controlScope).toBe("tab");
+      expect(stateSpace.controlTabId).toBe(tabA.id);
+
+      const duringTabLockRaw = await tool("tabs_context").execute({ all: true }, ctxB) as { isError: boolean; content: { type: string; text?: string }[] };
+      expect(duringTabLockRaw.isError).toBe(false);
+      const rawText = duringTabLockRaw.content[0]?.text ?? "";
+      expect(rawText).not.toContain("두 번째 출처 링크를 확인해 주세요.");
+      expect(rawText).not.toContain("expiresAt");
+      const duringTabLock = parseJson(duringTabLockRaw);
+      expect(duringTabLock.userControl).toEqual({
+        scope: "tab",
+        tabId: tabA.id,
+        writesBlocked: true,
+        readsAllowed: true,
+        otherTabsWritable: true,
+      });
+      const tabRows = duringTabLock.tabs as Record<string, unknown>[];
+      expect(tabRows.find((t) => t.tabId === tabA.id)?.writesBlocked).toBe(true);
+      expect(tabRows.find((t) => t.tabId === tabB.id)?.writesBlocked).toBeUndefined();
+      const spaces = duringTabLock.spaces as { id: string; userControl?: unknown; tabs: Record<string, unknown>[] }[];
+      const ownSpace = spaces.find((s) => s.id === callerA.spaceId)!;
+      expect(ownSpace.userControl).toEqual(duringTabLock.userControl);
+      expect(ownSpace.tabs.find((t) => t.tabId === tabA.id)?.writesBlocked).toBe(true);
+      expect(ownSpace.tabs.find((t) => t.tabId === tabB.id)?.writesBlocked).toBeUndefined();
+
+      // Existing pre-execution refusal still blocks writes on locked tabA, while read on tabA and write on unlocked tabB continue
+      const blockedWrite = await tool("navigate").execute({ url: "https://example.org/", tabId: tabA.id }, ctxA) as { isError: boolean; content: { type: string; text?: string }[] };
+      expect(blockedWrite.isError).toBe(true);
+      expect(parseJson(blockedWrite)).toMatchObject({ error: "browser_user_in_control", scope: "tab", targetTabId: tabA.id });
+
+      const allowedRead = await tool("read_console_messages").execute({ tabId: tabA.id }, ctxB) as { isError: boolean };
+      expect(allowedRead.isError).toBe(false);
+
+      const allowedOtherTabWrite = await tool("javascript_tool").execute({ code: "'ok'", tabId: tabB.id }, ctxB) as { isError: boolean };
+      expect(allowedOtherTabWrite.isError).toBe(false);
+
+      // Escalate to manual full-space control -> scope becomes "space" and all tabs show writesBlocked
+      service.setControl(OBJECTIVE, callerA.spaceId, "take");
+      const duringSpaceLock = parseJson(await tool("tabs_context").execute({}, ctxB) as { content: { type: string; text?: string }[] });
+      expect(duringSpaceLock.userControl).toEqual({
+        scope: "space",
+        tabId: null,
+        writesBlocked: true,
+        readsAllowed: true,
+        otherTabsWritable: false,
+      });
+      expect((duringSpaceLock.tabs as Record<string, unknown>[]).every((t) => t.writesBlocked === true)).toBe(true);
+      const blockedOtherWrite = await tool("javascript_tool").execute({ code: "'ok'", tabId: tabB.id }, ctxB) as { isError: boolean; content: { type: string; text?: string }[] };
+      expect(blockedOtherWrite.isError).toBe(true);
+      expect(parseJson(blockedOtherWrite)).toMatchObject({ error: "browser_user_in_control", scope: "space" });
+
+      // Return control -> userControl / writesBlocked cleared
+      service.setControl(OBJECTIVE, callerA.spaceId, "return", undefined, "completed");
+      await handoffPromise;
+      const afterReturn = parseJson(await tool("tabs_context").execute({}, ctxB) as { content: { type: string; text?: string }[] });
+      expect(afterReturn.userControl).toBeUndefined();
+      expect((afterReturn.tabs as Record<string, unknown>[]).every((t) => t.writesBlocked === undefined)).toBe(true);
+    } finally {
+      await service.dispose();
+    }
+  });
+
+  it("A2: handoff optional observe re-reads public element on same tab/document separate from outcome, strips URL/href/attribute secrets, and skips without leaking URLs on login, document change, ambiguity, sensitive input, or closed tab", async () => {
+    let liveHref = "https://alice:secret@example.org:8443/docs?token=abc#access_token=xyz";
+    let selectorSummary: { total: number; candidates: unknown[] } = { total: 1, candidates: [] };
+    let elementEvalResult: unknown = {
+      ok: true,
+      element: {
+        tag: "a",
+        connected: true,
+        visible: true,
+        enabled: true,
+        text: "Learn more https://u:p@iana.org/ref?tok=9#hash",
+        attributes: {
+          href: "https://bob:pw@iana.org/help/example-domains?code=123#frag",
+          title: "See https://user:pw@iana.org/guide?secret=1#h.",
+          "data-leak": "should-never-pass",
+        },
+      },
+    };
+    let observeEvalCalls = 0;
+
+    const desktop = Object.assign(createV3StubDesktop((method, params) => {
+      if (method === "Runtime.evaluate") {
+        const expr = String(params.expression ?? "");
+        if (expr === "location.href") return { result: { value: liveHref } };
+        if (expr.includes("queryDeep") && params.returnByValue === true) {
+          observeEvalCalls += 1;
+          return { result: { value: selectorSummary } };
+        }
+        if (expr.includes("queryDeep") && params.returnByValue === false) {
+          return { result: { objectId: "obj-single" } };
+        }
+      }
+      if (method === "DOM.describeNode") return { node: { backendNodeId: 801 } };
+      if (method === "DOM.resolveNode") return { object: { objectId: "obj-resolved" } };
+      if (method === "Runtime.callFunctionOn") {
+        const fn = String(params.functionDeclaration ?? "");
+        if (fn.includes("sensitive_excluded")) {
+          observeEvalCalls += 1;
+          return { result: { value: elementEvalResult } };
+        }
+      }
+      return undefined;
+    }), { deactivate: () => undefined });
+    const service = new BrowserService({
+      enabled: () => true,
+      availability: () => ({ available: true, reason: null, host: "manager" }),
+      log: () => {},
+      desktop: desktop as unknown as DesktopEngine,
+      defaultProfile: { read: () => null, write: () => {} },
+    });
+    const specs = createBrowserToolSpecs({ service, screenshots: {} as never });
+    const handoff = specs.find((s) => s.id === "handoff")!;
+    const caller = { participantId: "requester", spaceId: "commodore:c1", ownerId: "obj-a" };
+    const ctx = { sessionLabel: OBJECTIVE, ...caller, signal: new AbortController().signal } as never;
+    const otherCtx = { sessionLabel: OBJECTIVE, participantId: "other", spaceId: "commodore:c1", ownerId: "obj-b", signal: new AbortController().signal } as never;
+
+    try {
+      const tab = await service.createTab(OBJECTIVE, null, "agent", { caller, show: true });
+      desktop.emit({ method: "Page.frameNavigated", sessionId: "view-v3-1", params: { frame: { id: "main", loaderId: "L1", url: liveHref } } });
+
+      // 1) Invalid observe specs and non-allowlisted arbitrary attributes rejected upfront before handing control to person
+      for (const badArgs of [
+        { action: "wait", observe: { target: { selector: "a" } } },
+        { action: "request", reason: "확인", observe: { target: { ref: "ref_1" } } },
+        { action: "request", reason: "확인", observe: { target: { selector: "a" }, attributes: ["value"] } },
+        { action: "request", reason: "확인", observe: { target: { selector: "a" }, attributes: ["data-token"] } },
+        { action: "request", reason: "확인", observe: { target: { selector: "a" }, attributes: ["data-url"] } },
+        { action: "request", reason: "확인", observe: { target: { selector: "a" }, attributes: ["src"] } },
+        { action: "request", reason: "확인", observe: { target: { selector: "a" }, attributes: ["action"] } },
+        { action: "request", reason: "확인", observe: { target: { selector: "a" }, attributes: ["onclick"] } },
+      ]) {
+        const bad = await handoff.execute(badArgs, ctx) as { isError: boolean; content: { type: string; text?: string }[] };
+        expect(bad.isError).toBe(true);
+        expect(parseJson(bad).error).toBe("browser_handoff_observe_invalid");
+      }
+
+      // 2) Same tab + same document public link observed on return (and via wait after timeout), separate from outcome; strips userinfo/query/hash
+      const timedOut = parseJson(await handoff.execute({
+        action: "request",
+        reason: "안내 링크를 확인해 주세요.",
+        observe: { target: { selector: "a" }, attributes: ["HREF", "title"] },
+        timeout_ms: 0,
+      }, ctx) as { content: { type: string; text?: string }[] });
+      expect(timedOut).toMatchObject({ returned: false, outcome: null });
+      expect(timedOut.observation).toBeUndefined();
+
+      service.setControl(OBJECTIVE, caller.spaceId, "return", undefined, "incomplete");
+      const otherWait = parseJson(await handoff.execute({ action: "wait" }, otherCtx) as { content: { type: string; text?: string }[] });
+      expect(otherWait.observation).toBeUndefined();
+
+      const returnedPublicRaw = await handoff.execute({ action: "wait" }, ctx) as { content: { type: string; text?: string }[] };
+      const returnedPublicText = returnedPublicRaw.content[0]?.text ?? "";
+      for (const secret of ["alice", "secret", "token=abc", "access_token", "bob", "pw@", "code=123", "#frag", "tok=9", "#hash", "data-leak", "should-never-pass"]) {
+        expect(returnedPublicText).not.toContain(secret);
+      }
+      const returnedPublic = parseJson(returnedPublicRaw);
+      expect(returnedPublic).toMatchObject({
+        control: "agent",
+        returned: true,
+        outcome: "incomplete",
+        observation: {
+          status: "observed",
+          tabId: tab.id,
+          url: "https://example.org:8443/docs",
+          element: {
+            ref: "ref_t801",
+            tag: "a",
+            connected: true,
+            visible: true,
+            enabled: true,
+            text: "Learn more https://iana.org/ref",
+            attributes: {
+              href: "https://iana.org/help/example-domains",
+              title: "See https://iana.org/guide.",
+            },
+          },
+        },
+      });
+      expect((returnedPublic.observation as { element: Record<string, unknown> }).element.value).toBeUndefined();
+      expect((returnedPublic.observation as { element: { attributes: Record<string, unknown> } }).element.attributes["data-leak"]).toBeUndefined();
+
+      // Non-http(s) href schemes (mailto/javascript/data) are sanitized to null
+      elementEvalResult = {
+        ok: true,
+        element: { tag: "a", connected: true, visible: true, enabled: true, text: "Email", attributes: { href: "mailto:private@example.com?subject=pw" } },
+      };
+      const mailtoReq = handoff.execute({
+        action: "request",
+        reason: "연락처 링크를 확인해 주세요.",
+        observe: { target: { selector: "a" }, attributes: ["href"] },
+        timeout_ms: 60_000,
+      }, ctx);
+      service.setControl(OBJECTIVE, caller.spaceId, "return", undefined, "completed");
+      const mailtoRes = parseJson(await mailtoReq as { content: { type: string; text?: string }[] });
+      expect(mailtoRes).toMatchObject({
+        returned: true,
+        outcome: "completed",
+        observation: {
+          status: "observed",
+          tabId: tab.id,
+          url: "https://example.org:8443/docs",
+          element: { attributes: { href: null } },
+        },
+      });
+
+      // Subsequent wait does not duplicate consumed observation
+      const secondWait = parseJson(await handoff.execute({ action: "wait" }, ctx) as { content: { type: string; text?: string }[] });
+      expect(secondWait.observation).toBeUndefined();
+
+      // 3) Login handoff excludes post-return observation with 0 CDP observation calls and no URLs
+      observeEvalCalls = 0;
+      const loginReq = handoff.execute({
+        action: "request",
+        reason: "계정에 로그인해 주세요.",
+        kind: "login",
+        observe: { target: { selector: "a" }, attributes: ["href"] },
+        timeout_ms: 60_000,
+      }, ctx);
+      service.setControl(OBJECTIVE, caller.spaceId, "return", undefined, "completed");
+      const loginRes = parseJson(await loginReq as { content: { type: string; text?: string }[] });
+      expect(loginRes).toMatchObject({
+        returned: true,
+        outcome: "completed",
+        observation: { status: "skipped", reason: "login_excluded" },
+      });
+      expect((loginRes.observation as Record<string, unknown>).url).toBeUndefined();
+      expect((loginRes.observation as Record<string, unknown>).previousUrl).toBeUndefined();
+      expect(observeEvalCalls).toBe(0);
+
+      // 4) Document changed during handoff -> skipped with document_changed, 0 element observation calls, and NO url/previousUrl
+      observeEvalCalls = 0;
+      const navReq = handoff.execute({
+        action: "request",
+        reason: "안내 링크를 확인해 주세요.",
+        observe: { target: { selector: "a" }, attributes: ["href"] },
+        timeout_ms: 60_000,
+      }, ctx);
+      liveHref = "https://carol:pw@example.org/callback?code=oauth-secret#id_token=jwt";
+      desktop.emit({ method: "Page.frameNavigated", sessionId: "view-v3-1", params: { frame: { id: "main", loaderId: "L2", url: liveHref } } });
+      service.setControl(OBJECTIVE, caller.spaceId, "return", undefined, "completed");
+      const navRaw = await navReq as { content: { type: string; text?: string }[] };
+      const navRawText = navRaw.content[0]?.text ?? "";
+      for (const secret of ["carol", "oauth-secret", "id_token", "alice", "token=abc", "access_token", "example.org"]) {
+        expect(navRawText).not.toContain(secret);
+      }
+      const navRes = parseJson(navRaw);
+      expect(navRes.observation).toEqual({
+        status: "skipped",
+        reason: "document_changed",
+        tabId: tab.id,
+      });
+      expect(observeEvalCalls).toBe(0);
+
+      // 5) Ambiguous target -> skipped with target_ambiguous (never auto-picks first match) and NO url
+      selectorSummary = { total: 2, candidates: [{ role: "link", name: "Dup", selector: "a", visible: true, region: "main" }, { role: "link", name: "Dup", selector: "a", visible: true, region: "footer" }] };
+      const ambigReq = handoff.execute({
+        action: "request",
+        reason: "안내 링크를 확인해 주세요.",
+        observe: { target: { selector: "a" }, attributes: ["href"] },
+        timeout_ms: 60_000,
+      }, ctx);
+      service.setControl(OBJECTIVE, caller.spaceId, "return", undefined, "unknown");
+      const ambigRes = parseJson(await ambigReq as { content: { type: string; text?: string }[] });
+      expect(ambigRes.observation).toEqual({ status: "skipped", reason: "target_ambiguous", tabId: tab.id, matches: 2 });
+
+      // 6) Sensitive/form input target -> skipped with sensitive_excluded and NO url
+      selectorSummary = { total: 1, candidates: [] };
+      elementEvalResult = { ok: false, reason: "sensitive_excluded" };
+      const sensReq = handoff.execute({
+        action: "request",
+        reason: "입력 상태를 확인해 주세요.",
+        observe: { target: { selector: "#secret-field" } },
+        timeout_ms: 60_000,
+      }, ctx);
+      service.setControl(OBJECTIVE, caller.spaceId, "return", undefined, "completed");
+      const sensRes = parseJson(await sensReq as { content: { type: string; text?: string }[] });
+      expect(sensRes.observation).toEqual({ status: "skipped", reason: "sensitive_excluded", tabId: tab.id });
+
+      // 7) Closed tab during handoff -> skipped with tab_closed and NO url
+      const closeReq = handoff.execute({
+        action: "request",
+        reason: "안내 링크를 확인해 주세요.",
+        observe: { target: { selector: "a" } },
+        timeout_ms: 60_000,
+      }, ctx);
+      await service.closeTab(OBJECTIVE, tab.id);
+      const closeRes = parseJson(await closeReq as { content: { type: string; text?: string }[] });
+      expect(closeRes.observation).toEqual({ status: "skipped", reason: "tab_closed", tabId: tab.id });
+    } finally {
+      await service.dispose();
+    }
+  });
 });
