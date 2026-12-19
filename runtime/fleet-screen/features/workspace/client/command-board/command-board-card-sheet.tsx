@@ -23,7 +23,7 @@ import type { ServerStore } from "../../../../core/client/src/runtime/server-sto
 import { commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { useAvatarAccent } from "../avatar-accent.js";
 import { revealCommodoreTurn } from "../../../commodore/client/commodore-conversation-nav.js";
-import { openTaskforceRequest } from "../../../commodore/client/taskforce/taskforce.js";
+import { openTaskforceRequest, TASKFORCE_SURFACE_ID } from "../../../commodore/client/taskforce/taskforce.js";
 import { useCommodore } from "../../../commodore/client/commodore-state.js";
 import { commodoreConsultationCutoff } from "../../../commodore/client/commodore-chat.js";
 import { projectCommodoreObjectiveSplit, type ObjectivePanelTimeline } from "../../../commodore/client/commodore-objective-timeline.js";
@@ -565,7 +565,7 @@ function ObjectiveDetailBody({
   const ct = useMemo(() => getCommodoreT(language), [language]);
   const openBriefLink = useObjectiveBriefOpenLink();
   const activeServer = useOptionalActiveServerStore();
-  const { theWorld } = useFeatureRegistry();
+  const { theWorld, conversationSurfaces } = useFeatureRegistry();
   const subscribeWorldEnabled = useCallback(
     (listener: () => void) => (theWorld?.subscribeEnabled ? theWorld.subscribeEnabled(listener) : () => {}),
     [theWorld],
@@ -1727,6 +1727,7 @@ function ObjectiveDetailBody({
   const source = objective.requestSource;
   const requestLink = source?.kind === "taskforce" && source.taskforceId && source.seq !== undefined
     && Number.isSafeInteger(source.seq) && source.seq > 0
+    && !theWorldActive && conversationSurfaces.some((surface) => surface.id === TASKFORCE_SURFACE_ID)
     ? <BriefRequestLink key={objective.id} taskforceId={source.taskforceId} seq={source.seq} /> : null;
   const briefOpen = sectionOpen("brief");
   const briefEmpty = !noteText && attachments.length === 0 && !followupOrigin;
