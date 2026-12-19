@@ -1146,7 +1146,6 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
       readonly watermark: number;
       readonly entries: readonly { readonly entry: TaskforceLedgerEntry; readonly imageNote: string; readonly refEntry: TaskforceLedgerEntry | null; readonly refImageNote: string }[];
       readonly omittedCount: number;
-      readonly handoffSeq: number | undefined;
     }[] = [];
     const tfImages: NonNullable<CommodoreTurnInput["taskforceImages"]>[number][] = [];
     const tfWatermark = new Map<string, number>();
@@ -1246,24 +1245,14 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
           }
         }
         const omittedCount = omittedCandidates.filter((entry) => !includedFullSeqs.has(entry.seq)).length;
-        // 동료 둘이 이어 넘긴 사람 요청만 가리킨다. 이미 실린 글이나 더 새 지시가 있으면 기존 안내를 유지한다.
-        const last = entries.at(-1);
-        const request = omittedCandidates.findLast(item => item.speaker.kind === "person");
-        // 단일 응답 연결은 생략 위치를 찾는 데만 쓴다. 원문 인용은 명시적인 replyTo로만 보낸다.
-        const previous = last?.refEntry ?? omittedCandidates.find(item => item.seq === last?.entry.respondingTo);
-        const handoffSeq = request && !includedFullSeqs.has(request.seq)
-          && last?.entry.speaker.kind === "commodore" && previous?.speaker.kind === "commodore"
-          && (previous.replyTo ?? previous.respondingTo) === request.seq && previous.mentions.includes(last.entry.speaker.commodoreId)
-          && !entries.some(({ entry }) => entry.speaker.kind === "person" && entry.seq > request.seq)
-          ? request.seq : undefined;
-        blocks.push({ tf, paused: state.chain.paused, watermark, entries, omittedCount, handoffSeq });
+        blocks.push({ tf, paused: state.chain.paused, watermark, entries, omittedCount });
         tfTakeSeqs.set(tf.id, consumedSeqs);
         tfJudgedSeqs.set(tf.id, judgedSeqs);
       }
     }
     const formatPrompt = (freshSession: boolean, taskforceRefs?: TaskforceRefRegistry): string[] => {
       let historyChars = 0;
-      return blocks.flatMap(({ tf, paused, watermark, entries, omittedCount, handoffSeq }) => {
+      return blocks.flatMap(({ tf, paused, watermark, entries, omittedCount }) => {
         const id = tf.id;
         const historyEntries: { readonly entry: TaskforceLedgerEntry; readonly refEntry: TaskforceLedgerEntry | null }[] = [];
         // 새 세션만 TF별 최근 20항목 중 나에게 온 말과 그 replyTo만 턴 전체 8,000자 안에 싣는다. 오래된 쪽부터 버리고 경계 항목을 자른다.
@@ -1287,7 +1276,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
             historyEntries.push({ entry, refEntry });
           }
         } catch { /* 읽은 이력이 없어도 새 말은 싣는다. */ }
-        let omittedLine = omittedCount > 0
+        const omittedLine = omittedCount > 0
           ? `${omittedCount} other unread post${omittedCount === 1 ? "" : "s"}, not addressed to you. If needed, use conversation search with target:"taskforce" and this TaskForce's id.`
           : null;
         if (!historyEntries.length && !entries.length && !omittedLine) {
@@ -1305,9 +1294,6 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
         const room = taskforceRefs
           ? taskforceRefs.bindRoom(liveState ?? { id: tf.id, name: tf.name, members: tf.members })
           : undefined;
-        if (handoffSeq && room) {
-          omittedLine = `${omittedCount} omitted. Check the person's request before continuing: conversation around anchor={source:"${room.ref}",seq:${handoffSeq}}.`;
-        }
         const note = paused ? "chain paused; reminder only, do not speak" : undefined;
         const head = room
           ? formatTaskforceHeadLine(room, liveState?.topic ?? tf.topic, note)
