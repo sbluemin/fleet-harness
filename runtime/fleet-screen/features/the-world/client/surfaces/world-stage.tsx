@@ -3,6 +3,7 @@ import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import "../the-world.css";
+import { useOptionalActiveServerStore } from "../../../../core/client/src/runtime/screen-context.js";
 import { MongleAvatar } from "../../../workspace/client/components/mongle-avatar.js";
 import { hasActivityCitadelAchievement } from "../../shared/world-activity-rank.js";
 import {
@@ -44,6 +45,12 @@ import {
   type WorldFrameOverlayPositions,
   type WorldRuntimeHandle,
 } from "../engine/world-runtime.js";
+import {
+  getWorldPresenceSurface,
+  isWorldOwnedEditableTarget,
+  WORLD_ROOM_MAIN_TARGET,
+  type WorldPresencePanel,
+} from "../world-presence.js";
 import { MAILBOX_POS, PARADE_BELL_POS, STARLIGHT_POND_POS } from "../engine/meadow-scene.js";
 import {
   playCompanionCall,
@@ -525,7 +532,49 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   );
 
   const rootRef = useRef<HTMLDivElement | null>(null);
+  const worldPresenceRootRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const serverStore = useOptionalActiveServerStore();
+  const [worldPresencePanel, setWorldPresencePanel] = useState<WorldPresencePanel | null>(null);
+  const isWorldOpen = store.lifecycle === "open";
+
+  useEffect(() => {
+    if (!isWorldOpen || !serverStore) {
+      setWorldPresencePanel(null);
+      return;
+    }
+    const presenceRootEl = worldPresenceRootRef.current;
+    const doc = presenceRootEl?.ownerDocument;
+    if (!presenceRootEl || !doc) {
+      setWorldPresencePanel(null);
+      return;
+    }
+    const panel = getWorldPresenceSurface(serverStore, doc).registerTarget({
+      surface: "world",
+      target: WORLD_ROOM_MAIN_TARGET,
+      element: presenceRootEl,
+    });
+    setWorldPresencePanel(panel);
+
+    const handleWorldInput = (event: Event) => {
+      if (!event.isTrusted) return;
+      if (!isWorldOwnedEditableTarget(event.target, presenceRootEl)) return;
+      panel.activate("editing");
+    };
+    const handleWorldFocusOut = (event: FocusEvent) => {
+      if (!isWorldOwnedEditableTarget(event.target, presenceRootEl)) return;
+      panel.setMode("viewing");
+    };
+    presenceRootEl.addEventListener("input", handleWorldInput, { passive: true });
+    presenceRootEl.addEventListener("focusout", handleWorldFocusOut, { passive: true });
+
+    return () => {
+      presenceRootEl.removeEventListener("input", handleWorldInput);
+      presenceRootEl.removeEventListener("focusout", handleWorldFocusOut);
+      setWorldPresencePanel(null);
+      panel.dispose();
+    };
+  }, [isWorldOpen, serverStore]);
   const runtimeRef = useRef<WorldRuntimeHandle | null>(null);
   const labelsOverlayRef = useRef<WorldLabelsOverlayHandle | null>(null);
   const minimapRef = useRef<WorldMinimapHandle | null>(null);
@@ -5598,6 +5647,11 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       aria-label={t("theWorld.stage.aria")}
       onContextMenu={handleRootContextMenu}
     >
+      <div
+        ref={worldPresenceRootRef}
+        className="the-world-presence-surface"
+        style={{ display: "contents" }}
+      >
       <canvas
         ref={canvasRef}
         className={`the-world-canvas${store.hoveredDistrictId ? " is-hovering-district" : ""}${actorHovered || playerHovered ? " is-hovering-actor" : ""}`}
@@ -5729,6 +5783,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
           onInteractActor={handleInteractActorFromLabel}
           onOpenUrgentActor={handleOpenUrgentActor}
           onHoverActor={syncHoveredActor}
+          presencePanel={worldPresencePanel}
         />
       ) : null}
 
@@ -6633,26 +6688,6 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
             onOpenWarRoom={handleOpenWarRoomFromRoundtable}
             onClose={handleCloseRoundtable}
           />
-          {store.mailboxOpen ? (
-            <WorldMailbox
-              open
-              locale={locale}
-              questData={questBoardData}
-              snapshot={snapshot}
-              deps={deps}
-              reportItems={mailboxReports}
-              consoleReadWatermarks={consoleReadWatermarks}
-              onWarpToVillage={handleWarpFromMailbox}
-              onOpenDialogue={handleTalkFromMailbox}
-              onOpenWarRoom={handleOpenWarRoom}
-              onOpenGazette={handleOpenGazette}
-              onOpenAttention={handleOpenAttention}
-              onOpenApprovals={handleOpenApprovals}
-              onOpenTrophyHall={handleOpenTrophyHall}
-              onOpenObjectiveDetail={handleOpenConsoleObjectiveDetail}
-              onClose={handleCloseMailbox}
-            />
-          ) : null}
           {store.gazetteOpen ? (
             <WorldGazette
               open
@@ -6868,6 +6903,31 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
               deps={deps}
               onStatusBanner={pushToast}
               onOpenGiftTab={handleOpenGiftTab}
+            />
+          ) : null}
+        </>
+      ) : null}
+      </div>
+      {store.lifecycle === "open" ? (
+        <>
+          {store.mailboxOpen ? (
+            <WorldMailbox
+              open
+              locale={locale}
+              questData={questBoardData}
+              snapshot={snapshot}
+              deps={deps}
+              reportItems={mailboxReports}
+              consoleReadWatermarks={consoleReadWatermarks}
+              onWarpToVillage={handleWarpFromMailbox}
+              onOpenDialogue={handleTalkFromMailbox}
+              onOpenWarRoom={handleOpenWarRoom}
+              onOpenGazette={handleOpenGazette}
+              onOpenAttention={handleOpenAttention}
+              onOpenApprovals={handleOpenApprovals}
+              onOpenTrophyHall={handleOpenTrophyHall}
+              onOpenObjectiveDetail={handleOpenConsoleObjectiveDetail}
+              onClose={handleCloseMailbox}
             />
           ) : null}
           {panelMode && selectedActor ? (

@@ -536,4 +536,179 @@ describe("presence real WebSocket boundary", () => {
       browser.ws.close();
     }
   });
+
+  it("gates The World room/mailbox targets and signposts on experiments.theWorld and live entities, and invalidates on disable", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-presence-world-ws-"));
+    liveTempDirs.push(dir);
+    const server = createConsoleServer({
+      port: 0,
+      dataDir: path.join(dir, "fleet-data"),
+      version: "test",
+    });
+    liveServers.push(server);
+    const endpoint = await server.start({ dir, lockFile: path.join(dir, "console.lock") });
+    const origin = new URL(endpoint).origin;
+
+    const putTheWorld = async (enabled: boolean) => {
+      const res = await fetch(`${origin}/api/v1/settings/global`, {
+        method: "PUT",
+        headers: { Origin: origin, "Content-Type": "application/json" },
+        body: JSON.stringify({ experiments: { theWorld: enabled } }),
+      });
+      expect(res.status).toBe(200);
+    };
+    const createCommodore = async (alias: string) => {
+      const res = await fetch(`${origin}/api/v1/commodore/create`, {
+        method: "POST",
+        headers: { Origin: origin, "Content-Type": "application/json" },
+        body: JSON.stringify({ alias }),
+      });
+      expect(res.status).toBe(200);
+      return (await res.json() as { commodoreId: string }).commodoreId;
+    };
+
+    const commodoreId = await createCommodore("World Anchor Commodore");
+    const desktop = await openEventSocket(origin, { [PRESENCE_NEGOTIATION_HEADER]: "1/desktop" });
+    const browser = await openEventSocket(origin, { [PRESENCE_NEGOTIATION_HEADER]: "1/browser;key=world_prof_1234" });
+
+    try {
+      await waitFor(() =>
+        desktop.frames
+          .filter((f) => f.event === PRESENCE_EVENTS.devices)
+          .map((f) => f.data as { devices: unknown[] })
+          .find((d) => d.devices.length === 2),
+      );
+
+      // Default `experiments.theWorld === false` must fail closed on both world targets.
+      desktop.ws.send(JSON.stringify({
+        event: PRESENCE_EVENTS.activity,
+        data: { v: 1, seq: 1, surface: "world", target: "world:main", mode: "viewing" },
+      }));
+      browser.ws.send(JSON.stringify({
+        event: PRESENCE_EVENTS.activity,
+        data: { v: 1, seq: 1, surface: "world", target: "mailbox:main", mode: "viewing" },
+      }));
+      // Follow with a known-allowed target to flush ordering before asserting denials.
+      desktop.ws.send(JSON.stringify({
+        event: PRESENCE_EVENTS.activity,
+        data: { v: 1, seq: 2, surface: "flow", target: "board:unified", mode: "viewing" },
+      }));
+      await waitFor(() =>
+        browser.frames.find((f) => f.event === PRESENCE_EVENTS.activity && (f.data as { target?: string }).target === "board:unified"),
+      );
+      expect(browser.frames.some((f) => f.event === PRESENCE_EVENTS.activity && (f.data as { target?: string }).target === "world:main")).toBe(false);
+      expect(desktop.frames.some((f) => f.event === PRESENCE_EVENTS.activity && (f.data as { target?: string }).target === "mailbox:main")).toBe(false);
+
+      // Enable `experiments.theWorld`: allow only `world:main` / `mailbox:main` and verified signposts.
+      await putTheWorld(true);
+      desktop.frames.length = 0;
+      browser.frames.length = 0;
+
+      // Unknown room and mailbox IDs remain denied.
+      desktop.ws.send(JSON.stringify({
+        event: PRESENCE_EVENTS.activity,
+        data: { v: 1, seq: 3, surface: "world", target: "world:other", mode: "viewing" },
+      }));
+      browser.ws.send(JSON.stringify({
+        event: PRESENCE_EVENTS.activity,
+        data: { v: 1, seq: 2, surface: "world", target: "mailbox:other", mode: "viewing" },
+      }));
+
+      // Both peers enter `world:main`.
+      desktop.ws.send(JSON.stringify({
+        event: PRESENCE_EVENTS.activity,
+        data: { v: 1, seq: 4, surface: "world", target: "world:main", mode: "viewing" },
+      }));
+      browser.ws.send(JSON.stringify({
+        event: PRESENCE_EVENTS.activity,
+        data: { v: 1, seq: 3, surface: "world", target: "world:main", mode: "viewing" },
+      }));
+      const worldAudience = await waitFor(() =>
+        desktop.frames.find((f) => f.event === PRESENCE_EVENTS.audience && (f.data as { target?: string; enabled?: boolean }).target === "world:main" && (f.data as { enabled?: boolean }).enabled === true),
+      );
+      expect(worldAudience.data).toEqual({
+        v: 1,
+        surface: "world",
+        target: "world:main",
+        enabled: true,
+      });
+      expect(browser.frames.some((f) => f.event === PRESENCE_EVENTS.activity && (f.data as { target?: string }).target === "world:other")).toBe(false);
+      expect(desktop.frames.some((f) => f.event === PRESENCE_EVENTS.activity && (f.data as { target?: string }).target === "mailbox:other")).toBe(false);
+
+      // Invalid/missing signposts are dropped; static and live commodore signposts relay.
+      desktop.ws.send(JSON.stringify({
+        event: PRESENCE_EVENTS.cursor,
+        data: { v: 1, seq: 5, surface: "world", target: "world:main", anchor: "signpost:nonexistent", point: { u: 0.5, v: 0.5 }, visible: true },
+      }));
+      desktop.ws.send(JSON.stringify({
+        event: PRESENCE_EVENTS.cursor,
+        data: { v: 1, seq: 6, surface: "world", target: "world:main", anchor: "signpost:village.missing-id", point: { u: 0.5, v: 0.5 }, visible: true },
+      }));
+      desktop.ws.send(JSON.stringify({
+        event: PRESENCE_EVENTS.cursor,
+        data: { v: 1, seq: 7, surface: "world", target: "world:main", anchor: "signpost:commander.missing-id", point: { u: 0.5, v: 0.5 }, visible: true },
+      }));
+      desktop.ws.send(JSON.stringify({
+        event: PRESENCE_EVENTS.cursor,
+        data: { v: 1, seq: 8, surface: "world", target: "world:main", anchor: `signpost:village.${commodoreId}`, point: { u: 0.4, v: 0.6 }, visible: true },
+      }));
+      desktop.ws.send(JSON.stringify({
+        event: PRESENCE_EVENTS.click,
+        data: { v: 1, seq: 9, surface: "world", target: "world:main", anchor: "signpost:guild-hall", point: { u: 0.5, v: 0.5 } },
+      }));
+
+      const relayedCursor = await waitFor(() =>
+        browser.frames.find((f) => f.event === PRESENCE_EVENTS.cursor && (f.data as { anchor?: string }).anchor === `signpost:village.${commodoreId}`),
+      );
+      expect(relayedCursor.data).toMatchObject({ target: "world:main", anchor: `signpost:village.${commodoreId}`, visible: true });
+      const relayedClick = await waitFor(() =>
+        browser.frames.find((f) => f.event === PRESENCE_EVENTS.click && (f.data as { anchor?: string }).anchor === "signpost:guild-hall"),
+      );
+      expect(relayedClick.data).toMatchObject({ target: "world:main", anchor: "signpost:guild-hall" });
+      expect(browser.frames.some((f) => f.event === PRESENCE_EVENTS.cursor && ["signpost:nonexistent", "signpost:village.missing-id", "signpost:commander.missing-id"].includes(String((f.data as { anchor?: string }).anchor)))).toBe(false);
+
+      // `mailbox:main` allows activity only and drops pointers.
+      browser.ws.send(JSON.stringify({
+        event: PRESENCE_EVENTS.activity,
+        data: { v: 1, seq: 4, surface: "world", target: "mailbox:main", mode: "viewing" },
+      }));
+      await waitFor(() =>
+        desktop.frames.find((f) => f.event === PRESENCE_EVENTS.activity && (f.data as { target?: string }).target === "mailbox:main"),
+      );
+      browser.ws.send(JSON.stringify({
+        event: PRESENCE_EVENTS.click,
+        data: { v: 1, seq: 5, surface: "world", target: "mailbox:main", anchor: "signpost:guild-hall", point: { u: 0.5, v: 0.5 } },
+      }));
+
+      // Disabling `experiments.theWorld` immediately invalidates active `world:main` & `mailbox:main`.
+      desktop.frames.length = 0;
+      browser.frames.length = 0;
+      await putTheWorld(false);
+
+      await waitFor(() =>
+        browser.frames.find((f) => f.event === PRESENCE_EVENTS.activity && (f.data as { mode?: string }).mode === "idle"),
+      );
+      await waitFor(() =>
+        desktop.frames.find((f) => f.event === PRESENCE_EVENTS.activity && (f.data as { mode?: string }).mode === "idle"),
+      );
+      expect(desktop.frames.some((f) => f.event === PRESENCE_EVENTS.click && (f.data as { target?: string }).target === "mailbox:main")).toBe(false);
+
+      // Re-entering `world:main` after disable is denied.
+      desktop.ws.send(JSON.stringify({
+        event: PRESENCE_EVENTS.activity,
+        data: { v: 1, seq: 10, surface: "world", target: "world:main", mode: "viewing" },
+      }));
+      desktop.ws.send(JSON.stringify({
+        event: PRESENCE_EVENTS.activity,
+        data: { v: 1, seq: 11, surface: "flow", target: "board:unified", mode: "viewing" },
+      }));
+      await waitFor(() =>
+        browser.frames.find((f) => f.event === PRESENCE_EVENTS.activity && (f.data as { target?: string }).target === "board:unified"),
+      );
+      expect(browser.frames.some((f) => f.event === PRESENCE_EVENTS.activity && (f.data as { target?: string }).target === "world:main")).toBe(false);
+    } finally {
+      desktop.ws.close();
+      browser.ws.close();
+    }
+  });
 });

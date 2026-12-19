@@ -1,7 +1,8 @@
 import type { ConsoleLocale, Translate } from "@fleet-console/i18n";
 import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
-import { memo, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 
+import { useOptionalActiveServerStore } from "../../../../core/client/src/runtime/screen-context.js";
 import { MongleAvatar } from "../../../workspace/client/components/mongle-avatar.js";
 import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
 import type {
@@ -23,6 +24,10 @@ import {
   setAmbientChatCollapsed,
   useMailboxReadKeys,
 } from "../world-store.js";
+import {
+  getWorldPresenceSurface,
+  WORLD_MAILBOX_MAIN_TARGET,
+} from "../world-presence.js";
 import { summarizeWorldDecisionCounts } from "../standup/standup-status-adapter.js";
 import { WorldIcon } from "./world-icons.js";
 import { hasSafeHttpLink, WorldInlineMarkdown } from "./world-inline-markdown.js";
@@ -282,6 +287,23 @@ export const WorldMailbox = memo(function WorldMailbox({
 
   const backdropRef = useRef<HTMLDivElement | null>(null);
   const panelRef = useRef<HTMLElement | null>(null);
+  const serverStore = useOptionalActiveServerStore();
+
+  useEffect(() => {
+    if (!open || !serverStore) return;
+    const panelEl = panelRef.current;
+    const doc = panelEl?.ownerDocument;
+    if (!panelEl || !doc) return;
+    // 우체통(`mailbox:main`)은 활동 전용 타깃 — 포인터/앵커는 등록하지 않는다.
+    const panel = getWorldPresenceSurface(serverStore, doc).registerTarget({
+      surface: "world",
+      target: WORLD_MAILBOX_MAIN_TARGET,
+      element: panelEl,
+    });
+    return () => {
+      panel.dispose();
+    };
+  }, [open, serverStore]);
 
   usePopupDismiss({
     open,
