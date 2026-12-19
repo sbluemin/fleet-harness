@@ -66,7 +66,7 @@ describe("agent observability DTO boundary", () => {
         // 같은 HEAD에 두 번째 감시를 열 수 없는 환경에서도 모든 구독자가 갱신되어야 한다.
         if (watchers.has(target)) return null;
         watchers.set(target, notify);
-        return () => { watchers.delete(target); };
+        return { current: () => watchers.get(target) === notify, close: () => { watchers.delete(target); } };
       },
     });
     try {
@@ -85,6 +85,15 @@ describe("agent observability DTO boundary", () => {
       await vi.runAllTimersAsync();
       expect(changes).toEqual(["b:two:next"]);
       expect(watchers.has(head)).toBe(true);
+      // 감시가 끊긴 뒤 새 구독이 오면 남아 있던 세션도 새 감시에서 다시 갱신된다.
+      watchers.delete(head);
+      tracker.observe("c", "t", path.join(root, "three"));
+      await vi.runAllTimersAsync();
+      changes.length = 0;
+      branch = "recovered";
+      watchers.get(head)!();
+      await vi.runAllTimersAsync();
+      expect(changes.sort()).toEqual(["b:two:recovered", "c:three:recovered"]);
       tracker.dispose();
       expect(watchers.size).toBe(0);
     } finally {
