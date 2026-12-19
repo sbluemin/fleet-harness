@@ -277,11 +277,21 @@
   color: var(--text-tertiary);
 }
 .sidebar-emblem-presence-detail {
+  display: flex;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--text-tertiary);
+}
+.sidebar-emblem-presence-detail > span {
+  flex: none;
+  white-space: pre;
+}
+.sidebar-emblem-presence-target {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .sidebar-emblem-presence-dot {
   flex: none;
