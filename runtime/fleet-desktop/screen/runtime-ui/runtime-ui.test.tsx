@@ -624,6 +624,8 @@ describe("Runtime-owned management UI (screen/runtime-ui/)", () => {
       const unmanageBtn = popupDoc.querySelector("[data-testid='rtui-action-unmanage']") as HTMLButtonElement;
       expect(unmanageBtn.disabled).toBe(true);
       expect(popupDoc.querySelector("[data-testid='rtui-unmanage-why']")?.textContent).toBe("Stop first to stop managing");
+      // The disabled danger button names its reason to assistive tech, not only by proximity.
+      expect(unmanageBtn.getAttribute("aria-describedby")).toBe(popupDoc.querySelector("[data-testid='rtui-unmanage-why']")?.id);
       expect(popupDoc.querySelector("[data-testid='rtui-managed-footer'] [data-testid='rtui-action-open-logs']")).not.toBeNull();
       assertNoAddressOrFingerprint(dialog);
 

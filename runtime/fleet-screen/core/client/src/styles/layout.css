@@ -583,13 +583,14 @@
   border-top: 1px solid var(--hairline);
 }
 
-.screen-status-card .console-management button {
+/* Card rows read as real buttons: one outline, one height; gaps come from the group, not sibling margins. */
+.screen-status-card .console-management-actions > button {
   border: 1px solid var(--hairline-strong);
   background: var(--surface-panel);
 }
 
-.screen-status-card .console-management button + button {
-  margin-top: var(--space-1);
+.screen-status-card .console-management-actions {
+  gap: var(--space-1);
 }
 
 .screen-status-detail {

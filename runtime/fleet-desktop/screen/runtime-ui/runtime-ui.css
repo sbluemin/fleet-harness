@@ -552,29 +552,53 @@
   justify-content: flex-end;
 }
 
+/* Footer secondary row: quiet and danger-text buttons share one height and inline padding, and their
+   label edge lines up with the body text (body inset minus button padding). The reason note wraps
+   before it can push the danger button out of the card. */
 .rtui-more {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-1);
-  padding: var(--space-2) var(--space-3);
+  gap: var(--space-1) var(--space-2);
+  padding: var(--space-2) calc(var(--space-5) - var(--space-3));
   border-top: 0.5px solid var(--popover-rim);
 }
 
 .rtui-more .rtui-btn {
-  min-height: 30px;
+  min-height: 32px;
+  padding: 0 var(--space-3);
   font-size: var(--t-sm);
   font-weight: var(--weight-medium);
 }
 
 .rtui-more-spacer {
-  flex: 1;
+  flex: 1 0 0;
 }
 
 .rtui-more-why {
+  flex: 0 1 auto;
+  min-width: 0;
+  margin-left: auto;
   font-size: var(--t-xs);
+  line-height: 1.4;
   color: var(--text-tertiary);
-  padding-right: 6px;
+  text-align: end;
+  overflow-wrap: anywhere;
+}
+
+.rtui-more-why + .rtui-btn {
+  flex: none;
+  margin-left: auto;
+}
+
+/* Managed details: every body action row (primary action, inline confirm, done) ends at the right edge,
+   the same place the confirm row already uses. */
+.rtui-dialog--managed .rtui-body > .rtui-actions {
+  justify-content: flex-end;
+}
+
+.rtui-dialog--managed .rtui-actions .rtui-btn {
+  min-width: 72px;
 }
 
 /* macOS OS permissions section (preserved, re-tokenized) */

@@ -8247,7 +8247,8 @@ button.side-bar-cluster-row-glyph.is-actionable:focus-visible {
 .console-management {
   display: flex;
   flex-direction: column;
-  padding: var(--space-2);
+  gap: var(--space-1);
+  padding: var(--space-1) 0;
   text-align: left;
   overflow-wrap: anywhere;
   color: var(--text-primary);
@@ -8257,35 +8258,118 @@ button.side-bar-cluster-row-glyph.is-actionable:focus-visible {
 .console-management strong { font-weight: var(--weight-bold); }
 .console-management p,
 .console-version-detail {
-  margin: 0 0 var(--space-1);
+  margin: 0;
   color: var(--text-secondary);
   font-size: var(--t-xs);
   overflow-wrap: anywhere;
   line-height: 1.55;
 }
 .console-version-detail { padding: 0 var(--space-3); white-space: normal; }
-.console-management-version { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; margin-top: var(--space-2); }
+/* 글자 줄은 메뉴 행의 글자와 같은 안쪽 선에 선다 — 버튼 행과 본문이 한 세로선을 공유한다. */
+.console-management-summary,
+.console-management > p,
+.console-management-version,
+.console-management-confirm,
+.console-management-form,
+.console-management > .console-management-buttons,
+.console-management-actions > p { padding-inline: var(--popover-row-inline); }
+.console-management-summary { display: flex; flex-direction: column; }
+.console-management-version {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-1) var(--space-2);
+  margin-top: var(--space-1);
+}
+.console-management-version > strong { flex: 1 1 12ch; min-width: 0; }
 .console-management p.is-warn { color: var(--warn-ink); }
+.console-management [role="alert"] { color: var(--coral-ink); }
+
+/* 모든 버튼은 한 높이·한 반경을 쓴다. 위계는 면과 글자색으로만 나눈다. */
 .console-management button {
-  min-height: 32px;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--popover-row);
+  margin: 0;
   border: 0;
-  border-radius: var(--radius-xs);
+  border-radius: var(--popover-row-radius);
   background: transparent;
   color: var(--text-primary);
   cursor: pointer;
   text-align: left;
   font: inherit;
-  padding: var(--space-1) var(--space-2);
+  font-weight: var(--weight-medium);
+  line-height: 1.35;
+  padding: var(--space-1) var(--popover-row-inline);
 }
-.console-management button.is-primary { color: var(--brass-ink); font-weight: var(--weight-bold); }
-.console-management button.is-danger, .console-management [role="alert"] { color: var(--coral-ink); }
-.console-management button:disabled { color: var(--text-tertiary); cursor: default; }
 .console-management button:hover:not(:disabled) { background: var(--wash-hover); }
-.console-management button:focus-visible { box-shadow: var(--focus-face); }
-.console-management input { width: 100%; padding: var(--space-2); border: 1px solid var(--surface-rim); background: transparent; color: inherit; }
-.console-management input:focus { border-color: var(--text-secondary); }
+.console-management button:focus-visible { outline: none; box-shadow: var(--focus-face); }
+.console-management button:disabled { color: var(--text-tertiary); cursor: default; }
+
+/* 목록 행: 상태 전환·도구·연결 해제. 전체 폭, 왼쪽 정렬, 긴 문구는 줄바꿈한다. */
+.console-management-actions { display: flex; flex-direction: column; gap: var(--popover-list-gap); }
+.console-management-actions:empty { display: none; }
+.console-management-actions > button { width: 100%; white-space: normal; }
+.console-management-divider {
+  height: var(--popover-divider-width);
+  margin: var(--space-1) var(--popover-row-inline);
+  border: 0;
+  background: var(--popover-divider);
+}
+
+/* 권하는 일·확인·취소 묶음: 오른쪽 끝에 서고 좁으면 다음 줄로 내려간다. */
+.console-management-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  margin-left: auto;
+}
+.console-management-buttons > button {
+  flex: none;
+  justify-content: center;
+  padding-inline: var(--space-3);
+  text-align: center;
+  white-space: nowrap;
+}
+.console-management button.is-primary { background: var(--control-rest); color: var(--brass-ink); font-weight: var(--weight-bold); }
+.console-management button.is-primary:hover:not(:disabled) { background: var(--control-rest-hover); }
+.console-management button.is-primary:disabled { background: var(--control-rest); color: var(--text-secondary); cursor: progress; }
+.console-management button.is-quiet { color: var(--text-secondary); }
+.console-management button.is-quiet:hover:not(:disabled) { color: var(--text-primary); }
+/* 위험 동작은 coral 글자 하나로만 말한다(메뉴의 연결 해제 행과 같은 문장). */
+.console-management button.is-danger { color: var(--coral-ink); }
+.console-management-buttons > button.is-danger { background: var(--control-rest); font-weight: var(--weight-bold); }
+.console-management-buttons > button.is-danger:hover:not(:disabled) { background: var(--coral-glow); }
+.console-management button.is-danger:disabled { color: var(--text-tertiary); }
+
+.console-management-confirm,
+.console-management-form { display: flex; flex-direction: column; gap: var(--space-2); margin-top: var(--space-1); }
+.console-management-confirm > p { padding: 0; color: var(--text-primary); font-size: var(--t-sm); }
+.console-management-form > .console-management-buttons,
+.console-management-confirm > .console-management-buttons { padding: 0; }
+.console-management input {
+  width: 100%;
+  min-height: var(--popover-row);
+  box-sizing: border-box;
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--surface-rim);
+  border-radius: var(--popover-row-radius);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+.console-management input:focus { outline: none; border-color: var(--text-secondary); }
 @media (pointer: coarse) {
-  .console-management button { min-height: 44px; }
+  .console-management button,
+  .console-management input { min-height: 44px; }
+}
+@media (forced-colors: active) {
+  .console-management button { border: 1px solid ButtonText; }
+  .console-management button:focus-visible { outline: 2px solid Highlight; }
 }
 .command-band-update-bubble > div { display: flex; flex-direction: column; gap: var(--space-1); overflow-wrap: anywhere; }
 .command-band-update-bubble > div + div { padding-top: var(--space-2); border-top: 1px solid var(--surface-rim); }
