@@ -816,7 +816,7 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
       };
     },
 
-    "companion.enter": () => deps.companion?.enter() ?? { ok: true },
+    "companion.enter": ({ resume }) => deps.companion?.enter(resume) ?? { ok: true },
     "companion.setEnabled": ({ enabled }): CompanionStateSnapshot => {
       if (deps.companion) return deps.companion.setEnabled(enabled);
       return {

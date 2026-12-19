@@ -16,6 +16,8 @@ import type { ConversationAvatarHeaderConfig, ConversationSurfaceDescriptor } fr
 
 import { actionFailureWord } from "./commodore-chat.js";
 import { CommodoreChatLinks } from "../../execution/client/agent/link-open.js";
+import { captureConversationPosition } from "../../execution/client/agent/chat/group/conversation-position.js";
+import { CompanionResumeButton } from "../../workspace/client/components/companion-resume-button.js";
 import { CommodoreChatPane } from "./commodore-chat-pane.js";
 import { attachToCommodoreComposer, CommodoreDescription, fillCommodoreComposerDraft } from "./commodore-inbox-section.js";
 import { useCommodoreChatWidth } from "./commodore-chat-width.js";
@@ -435,7 +437,19 @@ export function CommodoreBrowserTabPreviews({
   );
 }
 
+function CommodoreResumeAction({ commodoreId }: { readonly commodoreId: string }) {
+  if (useCommodoreMapMode(commodoreId) !== "chat") return null;
+  return (
+    <CompanionResumeButton target={(button) => {
+      const log = button.closest(".conversation-column")?.querySelector<HTMLElement>('.objectives-commodore-conversation-log [role="log"]');
+      const position = log && captureConversationPosition(log);
+      return { kind: "commodore", commodoreId, ...(position ? { position } : {}) };
+    }} />
+  );
+}
+
 export interface CommodoreConversationBodyProps {
+  readonly readingPosition?: AgentConversationProps["readingPosition"];
   readonly commodoreId: string;
   readonly readOnly: boolean;
   readonly startMap: { readonly node: string | null } | null;
@@ -470,6 +484,7 @@ export function CommodoreConversationBody({
   onBack,
   displayLabel = null,
   autoLoad = true,
+  readingPosition,
   boardAsk: hostBoardAsk = null,
   onOpenObjective,
   onOpenReportObjective,
@@ -574,6 +589,7 @@ export function CommodoreConversationBody({
       autoLoad={autoLoad}
       readOnly={readOnly}
       onBack={onBack}
+      readingPosition={readingPosition}
       reveal={reveal}
       onConsumeReveal={consumeCommodoreReveal}
       boardAsk={activeBoardAsk}
@@ -726,7 +742,10 @@ export const commodoreConversationSurface: ConversationSurfaceDescriptor = {
   // 목표에서 연 읽기 전용 기록에는 엣지 스택이 없으므로 기존 머리 줄 전환을 유지한다.
   toolbarTail: (ctx) => {
     const params = readParams(ctx.params);
-    return params?.readOnly ? <CommodoreMapToggle commodoreId={params.commodoreId} language={ctx.language} placement="header" /> : null;
+    if (!params) return null;
+    return params.readOnly
+      ? <CommodoreMapToggle commodoreId={params.commodoreId} language={ctx.language} placement="header" />
+      : <CommodoreResumeAction commodoreId={params.commodoreId} />;
   },
   hideContextRail: (ctx) => {
     const params = readParams(ctx.params);

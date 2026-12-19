@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { CompanionResumeRequest, ConversationPosition } from "@fleet-console/protocol/desktop/companion-resume";
 import type { Display, Screen } from "electron";
 
 import {
@@ -218,9 +219,9 @@ export interface CompanionController {
   setShortcut(input: CompanionSetShortcutInput): CompanionStateSnapshot;
   summonChat(): { readonly ok: true };
   cycleAttention(): { readonly ok: true };
-  enter(): { readonly ok: true };
+  enter(resume?: CompanionResumeRequest): { readonly ok: true };
   setPointerPassthrough(passthrough: boolean): { readonly ok: true };
-  selectCommodore(input: CompanionSelectCommodoreInput): { readonly ok: true };
+  selectCommodore(input: CompanionSelectCommodoreInput, readingPosition?: ConversationPosition): { readonly ok: true };
   saveActorPosition(input: CompanionSaveActorPositionInput): { readonly ok: true };
   listDisplays(): readonly { readonly id: number; readonly label: string; readonly active: boolean }[];
   selectDisplay(displayId: number): { readonly ok: true };
@@ -680,6 +681,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   let selectedNearbyAnchors: readonly CompanionAnchor[] = [];
   let selectedDisplayLabel: string | null = null;
   let selectedTargetId: string | undefined;
+  let selectedPosition: ConversationPosition | undefined;
   let selectedOpenAsk = false;
   let selectedOpenMode: CompanionChatOpenMode | undefined = undefined;
   let previousFrontAppPid: number | null = null;
@@ -904,6 +906,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     anchor: selectedAnchor ? { x: selectedAnchor.x, y: selectedAnchor.y } : null,
     displayLabel: selectedDisplayLabel,
     ...(selectedTargetId ? { targetId: selectedTargetId } : {}),
+    ...(selectedPosition ? { readingPosition: selectedPosition } : {}),
     ...(selectedOpenAsk ? { openAsk: true } : {}),
     ...(selectedOpenMode !== undefined ? { openMode: selectedOpenMode } : {}),
   });
@@ -1197,6 +1200,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     selectedNearbyAnchors = [];
     selectedDisplayLabel = null;
     selectedTargetId = undefined;
+    selectedPosition = undefined;
     selectedOpenAsk = false;
     selectedOpenMode = undefined;
   };
@@ -1838,15 +1842,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         mainWindowVisible,
         homeConnectionId,
         connections,
-        open: chatOpen,
-        ...(selectedTaskforceId ? { taskforceId: selectedTaskforceId } : {}),
-        commodoreId: selectedCommodoreId,
-        connectionId: selectedConnectionId ?? homeConnectionId,
-        anchor: selectedAnchor ? { x: selectedAnchor.x, y: selectedAnchor.y } : null,
-        displayLabel: selectedDisplayLabel,
-        ...(selectedTargetId ? { targetId: selectedTargetId } : {}),
-        ...(selectedOpenAsk ? { openAsk: true } : {}),
-        ...(selectedOpenMode !== undefined ? { openMode: selectedOpenMode } : {}),
+        ...currentChatTarget(),
       };
     },
 
@@ -2003,7 +1999,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       return { ok: true };
     },
 
-    enter() {
+    enter(resume) {
+      if (resume && !resolveAllowedConnectionId(resume.connectionId)) return { ok: true };
       if (enabled && !disposed && !quitting) {
         if (snoozed) {
           snoozed = false;
@@ -2024,6 +2021,17 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
           ensureOverlayWindow();
           emitStateChanged();
         }
+        if (resume) {
+          const { connectionId, target } = resume;
+          if (target.kind === "taskforce") {
+            return this.selectCommodore({ connectionId, commodoreId: null, taskforceId: target.taskforceId }, target.position);
+          }
+          const { commodoreId } = target;
+          if (target.kind === "objective") {
+            return this.selectCommodore({ connectionId, commodoreId, openMode: "objectives", targetId: target.objectiveId });
+          }
+          return this.selectCommodore({ connectionId, commodoreId, openMode: "chat" }, target.position);
+        }
       }
       return { ok: true };
     },
@@ -2042,7 +2050,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       return { ok: true };
     },
 
-    selectCommodore(input: CompanionSelectCommodoreInput): { readonly ok: true } {
+    selectCommodore(input: CompanionSelectCommodoreInput, readingPosition?: ConversationPosition): { readonly ok: true } {
       if (!sessionActive || quitting || disposed) {
         return { ok: true };
       }
@@ -2064,6 +2072,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         lastSelectedConnectionId = targetConnectionId;
       }
       selectedTargetId = input.targetId;
+      selectedPosition = readingPosition;
       selectedOpenAsk = input.openAsk === true || input.openMode === "ask";
       selectedOpenMode = input.openMode !== undefined
         ? input.openMode
