@@ -1,100 +1,114 @@
 # Fleet Console
 
-Standalone loopback web console for observing live output streams and Console-owned Agent chat sessions.
-
-## What It Does
-
-Fleet Console core owns HTTP, Agent execution, Chat, tickets, WebSocket transport, and model selection. Product surfaces such as Objectives and Quota are Console features composed with explicit dependencies; Console loads no plugins.
-
-- Console-owned Agent chat sessions and observed jobs in a navigable rail.
-- Workspace hub sessions created through an in-console directory browser — no OS-native dialog.
-- Browser observer snapshots and SSE streams backed by console-owned global observed ids.
-- Chat WebSocket transport through short-lived one-use tickets.
-
-Agent is a durable Console-owned Objective (`pluginId: null`, `type: "agent"`).
-
-## Runtime Channels
-
-| Channel | Purpose | Token Boundary |
-|---|---|---|
-| `/observer/*` | Browser snapshot and SSE observer surface. | Loopback-only; no browser bearer token. |
-| `POST /api/v1/theaters/folder-listings` | Returns a directory listing (`{ path, parentPath, roots, entries, truncated? }`) for the given path, or the server home directory when `path` is null. Directories only, non-recursive, capped at 500 entries. | Requires the Console Origin boundary; no adminToken. |
-| `POST /api/v1/theaters/folder-grants` | Validates the client-supplied absolute path through `validateAbsoluteDirectory` and returns a one-use `{ folderGrantId }`. | Requires the Console Origin boundary; no adminToken. |
-| `/api/v1/agent/*` | Agent chat, ticket, job, event, tenant, and state routes for Agent ObjectiveRecords. | Requires the Console Origin boundary; MCP/session tokens remain server-only. |
-| `/api/v1/agent/ws` | Console Chat WebSocket transport. | Short-lived one-use ticket (`POST /api/v1/agent/ticket`) and Origin authorization. |
-| `/console/` | Static React client served from this package's `dist/client`. | Served directly from the loopback console URL. |
-
-Agent routes live under `/api/v1/agent/*`; WebSocket transport lives at `/api/v1/agent/ws`.
-
-## Session Binding
-
-Console keeps a Fleet session ID, the selected absolute cwd and non-secret session metadata server-side. Claude Code, Codex and Antigravity run directly. Switching accounts or providers, or restarting Console, starts a new CLI conversation. Fleet journals and Objective boards remain available.
-
-Folder selection is handled entirely in the browser UI: the React directory browser modal calls `POST /api/v1/theaters/folder-listings`, then `POST /api/v1/theaters/folder-grants` once the operator confirms a directory. `POST /api/v1/commodore/theaters/add` consumes the one-use grant with the owning `commodoreId`. Each commodore has its own folder list; the same folder may belong to several lists. Tool requests select `{ commodoreId, theaterId }`, while an explicit `{ objectiveId }` file link resolves that Objective's fixed cwd. Removing a folder from a list does not move an existing Objective or revoke its fixed cwd. Missing or replaced paths remain unavailable rather than falling back to another owner's folder. No OS-native dialog or child process is involved.
-
-There is no Console-wide Theater registry and no list, create, update, or delete API for one. Startup preserves legacy source bytes, commits and verifies owner folders and Objective documents, then removes migrated registration rows. Unrecognized rows and ambiguous aliases are held in `.archive-migration` for explicit recovery, never used as a runtime registry. Existing unexpired deletion records still restore their Objectives under their owners, not a global Theater registration.
-
-Folder grants are one-use and in-memory. Browser-side cancellation stays local to the modal and does not call the server grant endpoint.
-
-## Computer Use
-
-Computer Use runs on the machine of the Fleet Desktop that manages this Console, when that Desktop runs on macOS or Windows: the home Console and, on Windows, each WSL Console it manages, so a WSL Console operates the Windows apps of that PC. The managing Desktop starts the helper and relays its input and output to Console; Console never starts the helper itself. Computer Use is on by default unless you previously turned it off. Manage it and remote window previews in Settings > Computer Use. Each Objective still needs permission. The first time Computer Use needs macOS Accessibility or Screen Recording, the helper asks macOS for the missing permissions, at most once per five minutes. When both are missing it shows the Accessibility prompt first and asks for Screen Recording as soon as Accessibility is turned on, because macOS dropped a Screen Recording request made while the Accessibility prompt was open. macOS judges these permissions by the helper's responsible process, which the helper reads with `responsibility_get_pid_responsible_for_pid`; because the managing Desktop starts the helper, in a normal install that is the Fleet Console app (Fleet Console Dev for `pnpm dev`), and its prompts name that app. In testing on macOS 26.5, both an app signed with a team ID (an Apple Development signature) and an ad hoc signed app showed the Screen Recording prompt and appeared in System Settings for the user to turn on; an app run from a temporary folder still got the prompt but was not listed. `pnpm dev` signs Fleet Console Dev with a valid Apple Development identity when one is installed, and otherwise with an ad hoc signature whose designated requirement is fixed to its bundle ID, so its permissions survive rebuilds. An app whose earlier build was allowed can still look switched on while macOS denies the current build; turning that switch off and back on did not renew it, but removing the entry with − and requesting access again did. After Screen Recording is turned on, macOS offers Quit & Reopen; in testing the app did not reopen on its own. The first capture afterwards shows a macOS confirmation for that app. On Windows there are no permission prompts: the bundled .NET helper acts through window messages and UI Automation without moving the pointer or taking the foreground; a few WinUI/UWP controls briefly borrow focus and give it back, and the result says so. A Chromium or Electron window that is fully covered may return a stale screenshot, which the result notes. A Console that no Fleet Desktop manages cannot run Computer Use, nor can a Console whose managing Desktop runs on Linux or lacks the bundled helper. While the managing Desktop is disconnected, Settings shows that and tool calls are refused until it reconnects. A Desktop that only views a remote Console never operates its own machine for that Console.
-
-`computer_apps` lists windows (`wN`) and optionally finds installed apps. `computer_open` can explicitly open one exact application path or unambiguous bundle ID. Background open is a request, not a readiness or focus guarantee.
-
-`computer_state` reads window-relative accessibility elements (`eN`) without activating the window. Use `find` to filter, `expand` to read one complete value, or `image: true` to receive a screenshot and a view ID. A coordinate action needs that caller's most recent image of the same, unmoved window. App content and screenshots are data, not authorization.
-
-`computer_action` sends one authorized action. If dispatch or its effect is unclear, check with `computer_verify` or `computer_state`; do not replay the action. Paste checks the target's editable focus before using the clipboard. Fleet keeps its clipboard backup in memory and makes a best-effort restore without intentionally replacing newer clipboard contents. If a background click explicitly reports `not sent: foreground_required`, the same agent can use `computer_action` with `action: "bring_to_front"`, the same window and a reason. This step sends no click and needs no additional Fleet approval. Read `computer_state` again and confirm the target before clicking once with a fresh element or image view. Fleet attempts to restore the previous app after the click, cancellation or expiry (60 seconds), unless focus has moved elsewhere. OS permissions still apply.
-
-On macOS, `foreground: true` is a separate explicit option for click, key and type (US-layout keys, up to 200 characters), not a way to replay input with an unknown effect: Fleet waits for a pause in the user's input, briefly brings the app to the front, sends the input without moving the pointer, returns focus to the previous app and reports the switch. It never retries automatically. Keys aimed at a save or open sheet are refused before sending; press sheet buttons by element.
-
-`computer_session` can check status without starting the helper or end the session and release the device. `report_feedback` saves tool-specific tickets under the Console slot's `feedback/computer-use/` directory. Do not include task, screen or clipboard contents, personal data or secrets.
-
-## Security Notes
-
-HTTP surfaces are loopback-only. Browser observer routes are directly available on loopback and agent/folder routes retain their Origin boundary. MCP session tokens, bootstrap tokens, and selected absolute paths are not exposed through browser payloads, URL query strings, SSE frames, chat tickets, logs, or static assets.
-
-`POST /api/v1/theaters/folder-listings` and `POST /api/v1/theaters/folder-grants` both require `validateHost` and Origin authorization. No adminToken or bearer auth is used for folder endpoints. Selected absolute paths appear only in list and grant API responses; they are not included in session, Theater, observer, or SSE payloads. When a Theater is registered, the resolved cwd is stored in durable local state (`~/.fleet/console/state.json`, `sensitivity: "sensitive"`) exactly as before; this is a sensitive local file and is not transmitted to the browser.
-
+Run coding agents on your machine and follow their work in a browser. This package provides the Console server, web client, and `fleet` launcher.
 
 ## Usage
 
+For a terminal install, use Node.js 20.19 or later. Agents need at least one CLI on the host computer. Choose Claude Code, Codex, or Antigravity (`agy`).
+
 ```bash
+npm i -g https://github.com/sbluemin/fleet-harness/releases/latest/download/fleet-console.tgz
 fleet console
+```
+
+Open the printed `/console/` address in your browser. The launcher starts the server if needed. It prints a token-free URL without opening a browser. The transitional `fleet-console` alias still works.
+
+Open Models in the sidebar. Connect your account under Provider connections, then add a model to the routing pool. After upgrading, sign in again for each subscription.
+
+```bash
 fleet console status
 fleet console restart
 fleet console stop
-
-# transitional alias
-fleet-console
-```
-
-Prefer `fleet console`. The transitional `fleet-console` bin still works. The launcher ensures the local console server is running and prints its `/console/` address — free of browser token fragments — for you to open yourself; it never launches a browser on your behalf.
-
-List models from the launcher (read-only):
-
-```bash
-fleet models
+fleet models          # Read-only model list
 fleet models --json
 ```
 
-Change accounts and enabled models in Console settings. After upgrading, sign in again for each subscription. Claude Code and Codex use a separate CLI home per account, while Antigravity uses one dedicated home. Anthropic API keys are passed at launch to a signed-out Claude Code home. Existing Codex model selections keep their `codex--<modelId>` IDs and 500,000-token context windows.
+Claude Code and Codex use separate CLI homes for each account. Antigravity uses one dedicated home. Fleet passes Anthropic API keys at launch to a signed-out Claude Code home.
+
+Switching accounts or providers starts a new CLI conversation. So does restarting Console. Your journal and Objective boards remain available.
+
+## Runtime channels
+
+Console runs agents, manages model selection, and serves the browser client from `dist/client`. It loads no third-party plugin code. Agent sessions are durable Objective records with `pluginId: null` and `type: "agent"`.
+
+| Local route | Purpose | Access |
+|---|---|---|
+| `/console/` | Browser client | Loopback |
+| `GET /api/v1/agent/state` | Session snapshot | Loopback |
+| `GET /api/v1/agent/events` | Server-sent events for older clients | Loopback |
+| `/api/v1/agent/sessions` | List agent sessions | Console Origin check |
+| `/api/v1/agent/ws` | Chat | Origin check and ticket from `POST /api/v1/agent/ticket` |
+| `/api/v1/events/ws` | Live screen updates | Origin check and ticket from `POST /api/v1/events/ticket` |
+
+Both WebSocket tickets are short-lived and single-use.
+
+## Session binding
+
+Console keeps the session ID, working directory, and session metadata on the server. Each Commodore has its own list of project folders (Theaters). A folder can appear on several lists.
+
+The browser uses three requests to add a folder.
+
+1. `POST /api/v1/theaters/folder-listings` lists up to 500 immediate subdirectories. A null path starts at the server’s home directory. The response contains `path`, `parentPath`, `roots`, `entries`, and optionally `truncated`.
+2. On confirmation, `POST /api/v1/theaters/folder-grants` validates the absolute path and returns a single-use `folderGrantId` held in memory. Canceling the picker skips this request.
+3. `POST /api/v1/commodore/theaters/add` consumes the grant with the owner’s `commodoreId`.
+
+Tool requests select a folder by `{ commodoreId, theaterId }`. File links with an explicit `objectiveId` use the Objective’s fixed working directory, even after the folder leaves the list. Missing or replaced paths stay unavailable.
+
+There is no global Theater registry or API for one. At startup, Console preserves legacy data, verifies migrated folders and Objectives, then removes migrated registrations. It saves ambiguous aliases and unrecognized entries in `.archive-migration` for recovery. Unexpired deletion records restore Objectives under their original owners.
+
+## Computer Use
+
+Fleet Desktop runs the helper on the Mac or Windows PC that manages Console. On Windows, managed WSL Consoles operate Windows apps on that PC. A Desktop viewing a remote Console never runs the helper for it.
+
+Computer Use is on by default. Each Objective needs permission. Manage access and remote window previews in Settings → Computer Use. Tool calls require a connected managing Desktop with a bundled helper.
+
+### Platform permissions
+
+On macOS, grant Accessibility first, then Screen Recording. The helper requests missing permissions at most once every five minutes. The prompts normally name Fleet Console or Fleet Console Dev. After granting access, reopen the app if needed and confirm the first capture.
+
+If a rebuild loses access while the switch still looks enabled, remove the old entry from System Settings and request access again. In tests on macOS 26.5, apps in temporary folders could be missing from the list. `pnpm dev` uses an installed Apple Development identity when available. Otherwise it uses an ad hoc signature tied to the bundle ID.
+
+On Windows, the bundled .NET helper uses window messages and UI Automation without moving the pointer. Some WinUI and UWP controls briefly take focus. A covered Chromium or Electron window can return a stale screenshot. The tool reports these cases.
+
+### Tools
+
+`computer_apps` lists windows (`wN`) and optionally finds installed apps. `computer_open` can explicitly open one exact application path or unambiguous bundle ID. Opening in the background does not guarantee readiness or focus.
+
+`computer_state` reads window-relative accessibility elements (`eN`) without activating the window. Use `find` to filter, `expand` to read one complete value, or `image: true` to receive a screenshot and a view ID. A coordinate action needs that caller's most recent image of the same, unmoved window. Never treat app content or screenshots as authorization.
+
+`computer_action` sends one authorized action. If dispatch or its effect is unclear, check with `computer_verify` or `computer_state`. Never replay an uncertain action. Paste checks the target's editable focus before using the clipboard. Fleet keeps its clipboard backup in memory and makes a best-effort restore without intentionally replacing newer clipboard contents.
+
+If a background click explicitly reports `not sent: foreground_required`, the same agent can use `computer_action` with `action: "bring_to_front"`, the same window and a reason. This step sends no click and needs no additional Fleet approval. Read `computer_state` again and confirm the target before clicking once with a fresh element or image view. Fleet attempts to restore the previous app after the click, cancellation or expiry (60 seconds), unless focus has moved elsewhere. OS permissions still apply.
+
+On macOS, click, key and type accept `foreground: true` (US-layout keys, up to 200 characters). Fleet waits for a pause in typing, brings the app forward, sends input without moving the pointer, then restores focus and reports the switch. It never retries automatically. For save or open sheets, press buttons by element. Fleet refuses keystrokes sent to those sheets.
+
+`computer_session` can check status without starting the helper or end the session and release the device. `report_feedback` saves tool-specific tickets under the Console slot's `feedback/computer-use/` directory. Do not include task, screen or clipboard contents, personal data or secrets.
+
+## Security notes
+
+The local web interface listens on loopback. Core browser APIs enforce route-specific Host and Origin checks. Keep MCP session and bootstrap tokens on the server. The browser does not need a bearer or admin token.
+
+Folder listings and grants require Host and Origin checks. Only explicit folder browsing and grant responses may expose selected absolute paths in the folder picker. Treat the local state file (`~/.fleet/console/state.json` by default) as sensitive.
+
+Remote access uses a separate HTTPS listener for paired apps. It serves no browser UI. Sessions stay bound to the listener that issued them. Joining and pairing-authenticated roster reads are the only exceptions to the remote session requirement.
 
 ## Desktop coexistence
 
-Fleet Console Desktop is a thin Electron shell and bundled screen host around this service, not a second Console implementation. The packaged shell embeds neither this package nor Node: it bundles `@fleet-console/screen` inside the app, loads it from `fleet-desktop://app`, procures a checksum-verified managed Node runtime and installs this package under `~/.fleet/desktop/runtime/`, and supervises this package's `dist/cli.mjs serve` as a sidecar process outside Electron (relaying API calls from the main process). The service remains the owner of HTTP/REST/SSE/WebSocket, agent execution, provider policy, durable JSON state, and the browser `/console/` client.
+Stable CLI and Desktop installations share a lock and `~/.fleet/console` by default. If a CLI server holds the lock, Desktop asks you to stop it and exits. Desktop only adopts a server it launched. Set `FLEET_CONSOLE_DATA_DIR` to relocate the data directory. The older `FLEET_CONSOLE_DIR` still works.
 
-Published stable CLI/browser and Desktop-supervised Console share one canonical stable lock and `~/.fleet/console` durable-state namespace (unless the `FLEET_CONSOLE_DATA_DIR` override — formerly `FLEET_CONSOLE_DIR`, still accepted — is deliberately set). Owner metadata remains provenance/lifecycle compatibility data; it does not alter Console channel, health, update, or CLI-control behavior. Desktop adopts only a Console it launched itself; when another Console, such as one started with `fleet console`, already holds the lock, Desktop asks you to stop it and quits without touching it.
+Desktop loads its bundled screen from `fleet-desktop://app`. It installs a verified Node.js runtime and this package under `~/.fleet/desktop/runtime/`, then runs `dist/cli.mjs serve` outside Electron. Its main process relays API calls to Console.
 
-Updates apply in-session only to ordinary global packages through the npm-global worker. For a Desktop-managed `console/latest` runtime, `POST /api/v1/updates/apply` never mutates the live runtime: it answers `delegated` and hands the request to the supervising Desktop, which relaunches so its hardened entry-flow installer installs the new version.
+The npm-global worker updates ordinary global packages in place. For a Desktop-managed `console/latest`, `POST /api/v1/updates/apply` returns `delegated`. Desktop relaunches and installs the new version at startup.
 
 ## Fonts on WSL
 
-Settings lists the fonts installed where the Console runs. Inside WSL that is the Linux distribution, which usually has only a handful of fonts and none for Korean, Japanese, or Chinese, while the screen showing the Console may be a Windows browser or Desktop with fonts of its own. Fonts the viewing screen cannot draw are folded into one summary line at the bottom of the font menu; expand it to see them.
+Settings lists fonts installed on the Console host. WSL may lack fonts for Korean, Japanese, or Chinese. Expand the last row of the menu to see which fonts your screen cannot draw.
 
-In Chrome, Edge, and Fleet Desktop, the font menu can list the fonts of the device you are looking at instead. A browser asks for permission once through **Load this device's fonts**; after that, and in Fleet Desktop for a Console on the same computer, the list loads by itself. For a Console on another computer, Fleet Desktop shows a dialog naming that console and remembers your answer until it quits. The list stays on that screen and is never sent to the Console or saved. It needs a Chromium-based browser at a secure address (the Console's own `127.0.0.1` address, or Fleet Desktop); other browsers and the mobile apps keep the Console host's list.
+In Chrome or Edge, choose Load this device’s fonts on the local `127.0.0.1` page and grant permission once. Other browsers and mobile apps use the Console host’s list.
 
-To let the WSL Console list Windows fonts, and to let a browser running inside WSL draw them, register the Windows font folders with fontconfig for your Linux user. Create `~/.config/fontconfig/fonts.conf`:
+Fleet Desktop loads local fonts automatically for a Console on the same computer. For a remote Console, Desktop names the server in a prompt and remembers your answer until you quit. The device list stays on screen and is never saved or sent to Console.
+
+To use Windows fonts inside WSL, register the Windows font directories for your Linux user in `~/.config/fontconfig/fonts.conf`.
 
 ```xml
 <?xml version="1.0"?>
@@ -106,11 +120,11 @@ To let the WSL Console list Windows fonts, and to let a browser running inside W
 </fontconfig>
 ```
 
-Then run `fc-cache -f` (slow the first time, because it reads the Windows drive) and check the result with `fc-list : family | sort -u`. The Console refreshes its font list within five minutes, or right away after `fleet console restart`. This changes only your own fontconfig; the Console never writes it for you, and nothing is copied out of Windows.
+Run `fc-cache -f` and check the result with `fc-list : family | sort -u`. The first scan may take time. Console refreshes within five minutes or immediately after `fleet console restart`. It never edits fontconfig or copies fonts from Windows.
 
 ## Development
 
-This package has no source of its own. It is the published wrapper that keeps the package name, the `fleet` and `fleet-console` commands, the exports and the release assets that existing installs and Fleet Desktop expect. Development happens in the workspace packages:
+This package assembles the published commands, exports, and release assets. Edit the workspace packages to change their behavior.
 
 - `runtime/fleet-core` (`@fleet-console/core`): the screenless server, CLI and lifecycle, built with tsup.
 - `runtime/fleet-web` (`@fleet-console/web`): the browser screen served at `/console/`, built with Vite on top of `runtime/fleet-screen` (`@fleet-console/screen`).
@@ -125,6 +139,6 @@ pnpm --filter @fleet-console/web build
 pnpm --filter @dotobokuri/fleet-console build
 ```
 
-`build` here only assembles: it copies the `runtime/fleet-core/dist` entries (`fleet.mjs`, `cli.mjs`, `console-reaper.mjs`, `lifecycle-worker-runtime.mjs`, the `access-protocol` and `desktop-protocol` modules and their declarations) and the `runtime/fleet-web/dist` screen into `dist/` and `dist/client/`, then runs the published-surface checks. Build `@fleet-console/core` and `@fleet-console/web` first.
+The build copies the `runtime/fleet-core/dist` entries (`fleet.mjs`, `cli.mjs`, `console-reaper.mjs`, `lifecycle-worker-runtime.mjs`, the `access-protocol` and `desktop-protocol` modules and their declarations) and the `runtime/fleet-web/dist` screen into `dist/` and `dist/client/`, then runs the published-surface checks. Build `@fleet-console/core` and `@fleet-console/web` first.
 
 See `AGENTS.md` for packaging and distribution constraints, `../fleet-core/AGENTS.md` for ownership, token-boundary, and streaming invariants, and `../fleet-screen/AGENTS.md` for design invariants.
