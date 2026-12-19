@@ -1630,6 +1630,24 @@
 
 .command-board-card-foot.is-actions-only {
   justify-content: flex-end;
+  margin-top: 0;
+  min-height: 0;
+  height: 0;
+}
+
+/* 사령관별 보기에서는 빈 푸터 높이를 비우고 호버·포커스 시 퀵액션을 바로 위 메타 줄 우측에 겹쳐 카드 높이 튐을 막는다 */
+.command-board-card-foot.is-actions-only .command-board-card-actions {
+  top: auto;
+  bottom: -3px;
+  transform: none;
+}
+
+@media (hover: none) {
+  .command-board-card-foot.is-actions-only:has(.command-board-card-actions.has-quick) {
+    margin-top: 9px;
+    min-height: 22px;
+    height: auto;
+  }
 }
 
 .command-board-card-owner {
