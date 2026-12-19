@@ -13,6 +13,7 @@ const SETUP_ENDPOINT = "/api/v1/browser/chrome/setup";
 const COPY_ENDPOINT = "/api/v1/browser/chrome/copy";
 const CHROME_EXTENSIONS_URL = "chrome://extensions";
 const POLL_INTERVAL_MS = 1_000;
+const CONNECTED_REFRESH_MS = 3_000;
 const GUIDE_STEPS = [1, 2, 3, 4] as const;
 
 export type FleetChromeGuideStep = (typeof GUIDE_STEPS)[number];
@@ -152,7 +153,7 @@ export async function runFleetChromeSetup(advanceGuide = false): Promise<void> {
         busy: false,
         unavailable: false,
         guideStep: nextStep,
-        feedback: null,
+        feedback: status.connected ? null : advanceGuide ? { kind: "copy_ok" } : null,
       });
     }
   } catch {
@@ -210,14 +211,19 @@ export function useFleetChromeStatus(): FleetChromeStoreState {
     return () => window.removeEventListener("focus", refresh);
   }, [serverId]);
 
-  const shouldPoll = serverId !== null && state.guideStep === 4 && !state.status?.connected && !state.unavailable;
+  // Poll at 1s across ALL guide steps (1-4) so connecting at any step immediately completes the guide.
+  const guidePolling = serverId !== null && state.guideStep !== null && !state.status?.connected && !state.unavailable;
+  // Gently refresh while connected so activeGroup and disconnect state stay current without focus changes.
+  const connectedPolling = serverId !== null && state.status?.connected === true && !state.unavailable;
+
   useEffect(() => {
-    if (!shouldPoll) return;
+    if (!guidePolling && !connectedPolling) return;
+    const interval = guidePolling ? POLL_INTERVAL_MS : CONNECTED_REFRESH_MS;
     const timer = window.setInterval(() => {
       void loadFleetChromeStatus();
-    }, POLL_INTERVAL_MS);
+    }, interval);
     return () => window.clearInterval(timer);
-  }, [shouldPoll, serverId]);
+  }, [guidePolling, connectedPolling, serverId]);
 
   return state;
 }
@@ -238,18 +244,24 @@ export function FleetChromeCard() {
   const { status, loading, busy, copying, unavailable, guideStep, feedback } = useFleetChromeStatus();
 
   const updateAvailable = status !== null && isFleetChromeUpdateAvailable(status);
-  const connected = status !== null && status.connected && !updateAvailable;
-  const activeStep: FleetChromeGuideStep | null = connected ? null : guideStep;
+  const isConnected = status?.connected === true;
+  const connectedClean = isConnected && !updateAvailable;
+  const activeStep: FleetChromeGuideStep | null = isConnected ? null : guideStep;
 
   let statusText: string;
   if (loading) statusText = t("terminal.browser.chrome.status.loading");
   else if (unavailable || status === null) statusText = t("terminal.browser.chrome.status.unavailable");
   else if (updateAvailable) {
-    statusText = t("terminal.browser.chrome.status.updateAvailable", {
-      version: status.version ?? "",
-      availableVersion: status.availableVersion,
-    });
-  } else if (status.connected) statusText = t("terminal.browser.chrome.status.connected");
+    statusText = t(
+      isConnected
+        ? "terminal.browser.chrome.status.connectedUpdateAvailable"
+        : "terminal.browser.chrome.status.updateAvailable",
+      {
+        version: status.version ?? "",
+        availableVersion: status.availableVersion,
+      },
+    );
+  } else if (isConnected) statusText = t("terminal.browser.chrome.status.connected");
   else if (status.installed) statusText = t("terminal.browser.chrome.status.installedDisconnected");
   else statusText = t("terminal.browser.chrome.status.notInstalled");
 
@@ -259,7 +271,7 @@ export function FleetChromeCard() {
     else metaParts.push(t("terminal.browser.chrome.availableVersion", { version: status.availableVersion }));
     if (status.activeGroup !== null) metaParts.push(t("terminal.browser.chrome.activeGroup", { group: status.activeGroup }));
   }
-  const hint = connected
+  const hint = isConnected
     ? metaParts.join(" · ")
     : [t("terminal.browser.chrome.intro"), ...metaParts].join(" · ");
 
@@ -294,7 +306,7 @@ export function FleetChromeCard() {
         </button>
       );
     }
-    if (connected) {
+    if (connectedClean) {
       return (
         <button
           type="button"
@@ -308,14 +320,26 @@ export function FleetChromeCard() {
     }
     if (updateAvailable) {
       return (
-        <button
-          type="button"
-          className="fc-chrome-primary-btn"
-          disabled={busy || loading || unavailable}
-          onClick={() => { void runFleetChromeSetup(false); }}
-        >
-          {t("terminal.browser.chrome.action.update")}
-        </button>
+        <>
+          {isConnected ? (
+            <button
+              type="button"
+              className="fc-chrome-secondary-btn"
+              disabled={copying || loading || busy}
+              onClick={() => { void copyFleetChromeFolder(); }}
+            >
+              {t("terminal.browser.chrome.action.copyFolder")}
+            </button>
+          ) : null}
+          <button
+            type="button"
+            className="fc-chrome-primary-btn"
+            disabled={busy || loading || unavailable}
+            onClick={() => { void runFleetChromeSetup(false); }}
+          >
+            {t("terminal.browser.chrome.action.update")}
+          </button>
+        </>
       );
     }
     if (status?.installed && !status.connected) {
