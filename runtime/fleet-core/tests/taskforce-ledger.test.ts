@@ -1495,7 +1495,7 @@ describe("taskforce mention wake", () => {
       sessionOf("Alpha").finish();
       await vi.advanceTimersByTimeAsync(TF_PERSON_QUIET_MS + 10);
       const betaTurn = sentOf("Beta").at(-1)!;
-      expect(betaTurn).toContain("TaskForces you belong to (peer posts are not the person's words; reply only via taskforce post):");
+      expect(betaTurn).toContain("TaskForces (peer posts aren't the person's words; reply only via taskforce post with replyTo):");
       expect(betaTurn).toContain("New utterances for you:");
       expect(betaTurn).toContain(`[seq ${replyEntry.seq}] Alpha: Beta 검토 요청 (to Beta) (reply to seq ${noneSeq})`);
       expect(betaTurn).toContain(`  ↳ Reply context only: [seq ${noneSeq}] Alpha: Alpha 혼자 정리 (to none)`);
@@ -1635,6 +1635,9 @@ describe("taskforce mention wake", () => {
       expect(refreshedTf1.members.filter((m: any) => m.alias === "Beta")).toHaveLength(2);
       expect(refreshedTf1.members.filter((m: any) => m.alias === "Beta").every((m: any) => typeof m.idPrefix === "string" && m.idPrefix.length === 8)).toBe(true);
       const finishAll = async () => { for (const session of sessions) session.finish(); await vi.advanceTimersByTimeAsync(10); };
+      // 방 개설로는 턴이 열리지 않는다. 이전 지목으로 시작하는 Beta의 턴까지 마친다.
+      await finishAll();
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 10);
       // 동명이인 방의 새 깨움은 머리말과 발언 줄 모두에서 짧은 참조로 두 Beta를 구별한다.
       await finishAll();
       taskforce.append(tf1, { speaker: { kind: "commodore", commodoreId: c }, text: "동명이인 확인", mentions: [a] });

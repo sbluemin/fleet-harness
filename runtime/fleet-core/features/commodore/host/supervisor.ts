@@ -1249,9 +1249,11 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
         // 동료 둘이 이어 넘긴 사람 요청만 가리킨다. 이미 실린 글이나 더 새 지시가 있으면 기존 안내를 유지한다.
         const last = entries.at(-1);
         const request = omittedCandidates.findLast(item => item.speaker.kind === "person");
+        // 단일 응답 연결은 생략 위치를 찾는 데만 쓴다. 원문 인용은 명시적인 replyTo로만 보낸다.
+        const previous = last?.refEntry ?? omittedCandidates.find(item => item.seq === last?.entry.respondingTo);
         const handoffSeq = request && !includedFullSeqs.has(request.seq)
-          && last?.entry.speaker.kind === "commodore" && last.refEntry?.speaker.kind === "commodore"
-          && last.refEntry.replyTo === request.seq && last.refEntry.mentions.includes(last.entry.speaker.commodoreId)
+          && last?.entry.speaker.kind === "commodore" && previous?.speaker.kind === "commodore"
+          && (previous.replyTo ?? previous.respondingTo) === request.seq && previous.mentions.includes(last.entry.speaker.commodoreId)
           && !entries.some(({ entry }) => entry.speaker.kind === "person" && entry.seq > request.seq)
           ? request.seq : undefined;
         blocks.push({ tf, paused: state.chain.paused, watermark, entries, omittedCount, handoffSeq });
