@@ -6,8 +6,8 @@ import { DatabaseSync } from "node:sqlite";
 import { createBrowserHistoryStorage, readChromeHistory } from "../src/browser-history.js";
 import { DESKTOP_BROWSER_CAPABILITIES_HEADER, DESKTOP_BROWSER_COMMAND_DELTA_CAPABILITY, DESKTOP_BROWSER_COMMANDS_EVENT, DESKTOP_BROWSER_EVENT, DESKTOP_BROWSER_EVENTS_PATH, DESKTOP_BROWSER_FRAME_PATH, DESKTOP_BROWSER_OWNER_HEADER, DESKTOP_BROWSER_PATH, DESKTOP_BROWSER_RECORD, DESKTOP_BROWSER_RECORD_CAPABILITY, DESKTOP_BROWSER_RELAY_PATH, DESKTOP_BROWSER_SHELL_VIEW, DESKTOP_BROWSER_VIEW_HEADER, type DesktopBrowserCommandsDelta, type DesktopBrowserRelay, type DesktopBrowserSnapshot, type DesktopRecordCommand, type DesktopRecordReply } from "@fleet-console/protocol/desktop";
 import { EVENTS_TICKET_PATH } from "@fleet-console/protocol/foundation/events/contract";
-import type { WebContentsView } from "electron";
-import { parkedNativeBounds } from "../src/shell-window.js";
+import type { BaseWindow, WebContentsView } from "electron";
+import { createHiddenBrowserParkingHost, parkedNativeBounds, type DesktopShellWindow } from "../src/shell-window.js";
 
 import { describe, expect, it, vi } from "vitest";
 
@@ -1349,5 +1349,245 @@ describe("V1 emulated viewport fit and Fix #3 prompt dialog holding", () => {
     } finally {
       views.stop();
     }
+  });
+
+  it("migrates views to the live parking host when main window hides, isolates cross-view captures, and restores on show", async () => {
+    const relays: DesktopBrowserRelay[] = [];
+    const streams: ReadableStreamDefaultController<Uint8Array>[] = [];
+    let lifetime: DesktopBrowserSnapshot = {
+      generation: 1,
+      epoch: "companion-cap",
+      surface: { id: "surface-1", browserId: "op-1", mode: "pane" },
+      views: [{ ...view("space-a"), visible: true }, { ...view("space-b"), visible: false }],
+      commands: [],
+    };
+    const fetch = vi.fn(async (url: string | URL, init?: RequestInit) => {
+      const address = String(url);
+      if (address.endsWith(DESKTOP_BROWSER_PATH)) return Response.json(lifetime);
+      if (address.endsWith(DESKTOP_BROWSER_EVENTS_PATH)) {
+        const stream = new ReadableStream<Uint8Array>({ start(controller) { streams.push(controller); } });
+        return new Response(stream, { status: 200, headers: { "Content-Type": "text/event-stream" } });
+      }
+      if (address.endsWith(DESKTOP_BROWSER_RELAY_PATH)) {
+        if (typeof init?.body === "string") relays.push(JSON.parse(init.body) as DesktopBrowserRelay);
+        return new Response(null, { status: 204 });
+      }
+      return new Response(null, { status: 404 });
+    });
+    let mainVisible = true;
+    const mainHost = {
+      isDestroyed: () => false,
+      isVisible: () => mainVisible,
+      contentBounds: () => ({ x: 0, y: 0, width: 1440, height: 900 }),
+      park: vi.fn(),
+      present: vi.fn(),
+      remove: vi.fn(),
+      scale: () => 2,
+      reclaimFocus: vi.fn(),
+    } satisfies PageHost;
+    const hiddenHost = {
+      isDestroyed: () => false,
+      isVisible: () => true,
+      contentBounds: () => ({ x: 0, y: 0, width: 1440, height: 900 }),
+      park: vi.fn(),
+      present: vi.fn(),
+      remove: vi.fn(),
+      scale: () => 2,
+      reclaimFocus: vi.fn(),
+    } satisfies PageHost;
+    // 2560x1600 minimal PNG header (magic + IHDR width/height) for captureWithoutEmulation header check.
+    const fakePng = Buffer.alloc(24);
+    fakePng.writeUInt32BE(0x89504e47, 0);
+    fakePng.writeUInt32BE(2560, 16);
+    fakePng.writeUInt32BE(1600, 20);
+    let resolveSlowShot!: (value: { data: string }) => void;
+    const created: Array<{ partition: string; closed: boolean; commands: string[]; contents: EventEmitter }> = [];
+    const views = createDesktopBrowserViews({
+      shell: () => (mainVisible ? mainHost : hiddenHost),
+      consoleContents: () => null,
+      surface: {
+        apply: vi.fn(),
+        target: () => ({ host: mainHost, page: { x: 0, y: 52, width: 1280, height: 800 } }),
+        lastPage: () => ({ width: 1280, height: 800 }),
+        inputLocked: () => false,
+        refresh: vi.fn(),
+        dispose: vi.fn(),
+      },
+      createView: (partition) => {
+        const index = created.length;
+        const page = fakeView(partition, created);
+        const origSend = page.webContents.debugger.sendCommand.bind(page.webContents.debugger);
+        page.webContents.debugger.sendCommand = (method: string, params?: Record<string, unknown>) => {
+          if (method === "Page.getLayoutMetrics") {
+            return Promise.resolve({
+              visualViewport: { clientWidth: 2560, clientHeight: 1600, scale: 1 },
+              cssVisualViewport: { clientWidth: 1280, clientHeight: 800 },
+            });
+          }
+          if (method === "Page.captureScreenshot") {
+            if (index === 0) {
+              return new Promise<{ data: string }>((resolve) => { resolveSlowShot = resolve; });
+            }
+            return Promise.resolve({ data: fakePng.toString("base64") });
+          }
+          return origSend(method, params);
+        };
+        return page;
+      },
+      composeCapture: () => "composed-base64",
+      product: () => "Chrome/150.0",
+      userAgent: () => "Mozilla/5.0 Chrome/150.0",
+      fetch: fetch as typeof globalThis.fetch,
+    });
+    const pushDelta = (delta: DesktopBrowserCommandsDelta): void => {
+      streams.at(-1)!.enqueue(new TextEncoder().encode(`event: ${DESKTOP_BROWSER_COMMANDS_EVENT}\ndata: ${JSON.stringify(delta)}\n\n`));
+    };
+    const allResults = () => relays.flatMap((batch) => batch.results ?? []);
+    try {
+      await views.start(ORIGIN);
+      await vi.waitFor(() => expect(created).toHaveLength(2));
+      expect(mainHost.present).toHaveBeenCalledTimes(1);
+      expect(mainHost.park).toHaveBeenCalled();
+
+      // Main window hides (Companion enter): views migrate to hiddenHost without touching mainHost focus.
+      mainVisible = false;
+      views.places();
+      expect(hiddenHost.park).toHaveBeenCalledTimes(2);
+      expect(mainHost.reclaimFocus).not.toHaveBeenCalled();
+
+      // Space A capture hangs while Space B capture arrives immediately after: Space B must not wait on Space A.
+      pushDelta({
+        generation: 2,
+        epoch: "companion-cap",
+        commands: [
+          { id: 101, viewId: "space-a", method: "Page.captureScreenshot", params: { format: "png", clip: { x: 0, y: 0, width: 1280, height: 800, scale: 0.5 } } },
+          { id: 102, viewId: "space-b", method: "Page.captureScreenshot", params: { format: "png", clip: { x: 0, y: 0, width: 1280, height: 800, scale: 0.5 } } },
+        ],
+      });
+      await vi.waitFor(() => expect(allResults().find((r) => r.id === 102)).toEqual({ id: 102, result: { data: "composed-base64" } }));
+      expect(allResults().find((r) => r.id === 101)).toBeUndefined();
+
+      resolveSlowShot({ data: fakePng.toString("base64") });
+      await vi.waitFor(() => expect(allResults().find((r) => r.id === 101)).toEqual({ id: 101, result: { data: "composed-base64" } }));
+
+      // Main window returns (Companion exit): views move back to mainHost and hiddenHost releases them.
+      mainVisible = true;
+      views.places();
+      expect(hiddenHost.remove).toHaveBeenCalledTimes(2);
+      expect(mainHost.present).toHaveBeenCalledTimes(2);
+    } finally {
+      views.stop();
+    }
+  });
+
+  it("creates the hidden browser parking BaseWindow lazily as non-focusable invisible click-through and hides when empty", () => {
+    const instances: Array<{
+      options: Record<string, unknown>;
+      visible: boolean;
+      destroyed: boolean;
+      bounds: { x: number; y: number; width: number; height: number };
+      excludedFromShownWindowsMenu?: boolean;
+      setAlwaysOnTop: ReturnType<typeof vi.fn>;
+      setVisibleOnAllWorkspaces: ReturnType<typeof vi.fn>;
+      setIgnoreMouseEvents: ReturnType<typeof vi.fn>;
+      setOpacity: ReturnType<typeof vi.fn>;
+      showInactive: ReturnType<typeof vi.fn>;
+      hide: ReturnType<typeof vi.fn>;
+      destroy: ReturnType<typeof vi.fn>;
+      children: WebContentsView[];
+    }> = [];
+    class FakeBaseWindow extends EventEmitter {
+      readonly options: Record<string, unknown>;
+      visible = false;
+      destroyed = false;
+      bounds: { x: number; y: number; width: number; height: number };
+      excludedFromShownWindowsMenu?: boolean;
+      readonly children: WebContentsView[] = [];
+      readonly setAlwaysOnTop = vi.fn();
+      readonly setVisibleOnAllWorkspaces = vi.fn();
+      readonly setIgnoreMouseEvents = vi.fn();
+      readonly setOpacity = vi.fn();
+      readonly showInactive = vi.fn(() => { this.visible = true; });
+      readonly hide = vi.fn(() => { this.visible = false; });
+      readonly destroy = vi.fn(() => { this.destroyed = true; this.visible = false; });
+      readonly contentView = {
+        addChildView: (view: WebContentsView) => { if (!this.children.includes(view)) this.children.push(view); },
+        removeChildView: (view: WebContentsView) => {
+          const idx = this.children.indexOf(view);
+          if (idx >= 0) this.children.splice(idx, 1);
+        },
+      };
+      constructor(options: Record<string, unknown>) {
+        super();
+        this.options = options;
+        this.bounds = {
+          x: Number(options.x ?? 0),
+          y: Number(options.y ?? 0),
+          width: Number(options.width ?? 1280),
+          height: Number(options.height ?? 800),
+        };
+        instances.push(this);
+      }
+      isDestroyed() { return this.destroyed; }
+      isVisible() { return this.visible; }
+      getBounds() { return { ...this.bounds }; }
+      setBounds(next: { x: number; y: number; width: number; height: number }) { this.bounds = { ...next }; }
+      getContentBounds() { return { x: 0, y: 0, width: this.bounds.width, height: this.bounds.height }; }
+    }
+    const main = {
+      isDestroyed: () => false,
+      getBounds: () => ({ x: 100, y: 80, width: 1440, height: 900 }),
+      getContentBounds: () => ({ x: 100, y: 80, width: 1440, height: 900 }),
+    } as unknown as DesktopShellWindow;
+
+    const host = createHiddenBrowserParkingHost({
+      BaseWindowCtor: FakeBaseWindow as unknown as typeof BaseWindow,
+      mainWindow: () => main,
+      displayForBounds: () => ({
+        bounds: { x: 0, y: 0, width: 2560, height: 1440 },
+        workArea: { x: 0, y: 25, width: 2560, height: 1415 },
+        scaleFactor: 2,
+      }),
+      platform: "darwin",
+    });
+
+    // Lazy: no OS window created before a view is parked.
+    expect(instances).toHaveLength(0);
+    expect(host.scale()).toBe(2);
+    expect(host.contentBounds()).toEqual({ x: 0, y: 0, width: 1440, height: 900 });
+
+    const viewA = { id: "a" } as unknown as WebContentsView;
+    host.park(viewA);
+    expect(instances).toHaveLength(1);
+    const backing = instances[0]!;
+    expect(backing.options).toMatchObject({
+      show: false,
+      frame: false,
+      hasShadow: false,
+      skipTaskbar: true,
+      focusable: false,
+      opacity: 0,
+      type: "panel",
+      hiddenInMissionControl: true,
+    });
+    expect(backing.excludedFromShownWindowsMenu).toBe(true);
+    expect(backing.setAlwaysOnTop).toHaveBeenCalledWith(true, "floating", -1);
+    expect(backing.setVisibleOnAllWorkspaces).toHaveBeenCalledWith(true, {
+      visibleOnFullScreen: true,
+      skipTransformProcessType: true,
+    });
+    expect(backing.setIgnoreMouseEvents).toHaveBeenCalledWith(true);
+    expect(backing.showInactive).toHaveBeenCalledTimes(1);
+    expect(backing.visible).toBe(true);
+    expect(backing.children).toEqual([viewA]);
+
+    // Removing the last view automatically hides the backing window.
+    host.remove(viewA);
+    expect(backing.children).toEqual([]);
+    expect(backing.hide).toHaveBeenCalledTimes(1);
+    expect(backing.visible).toBe(false);
+
+    host.dispose();
+    expect(backing.destroy).toHaveBeenCalledTimes(1);
   });
 });

@@ -236,6 +236,186 @@ export interface ParkViewport {
   readonly height: number;
 }
 
+export interface HiddenBrowserParkingDisplay {
+  readonly bounds: Rectangle;
+  readonly workArea: Rectangle;
+  readonly scaleFactor: number;
+}
+
+export interface HiddenBrowserParkingHostDeps {
+  readonly BaseWindowCtor: typeof BaseWindow;
+  readonly mainWindow: () => DesktopShellWindow | null;
+  readonly displayForBounds: (bounds: Rectangle) => HiddenBrowserParkingDisplay;
+  readonly platform?: NodeJS.Platform;
+}
+
+export interface HiddenBrowserParkingHost {
+  isDestroyed(): boolean;
+  isVisible(): boolean;
+  contentBounds(): Rectangle;
+  park(view: WebContentsView): void;
+  present(view: WebContentsView): void;
+  remove(view: WebContentsView): void;
+  scale(): number;
+  reclaimFocus(): void;
+  /** 본창이 다시 보일 때 보조 주차 창을 숨긴다. */
+  hide(): void;
+  /** 본창 종료·앱 종료 시 보조 주차 창을 폐기한다. */
+  dispose(): void;
+}
+
+/**
+ * 본창이 컴패니언·트레이 등으로 숨겨진 동안(`base.hide()`) 브라우저 `WebContentsView`의
+ * 컴포지터가 멈추지 않도록 살아 있는 비표시·비포커스 보조 `BaseWindow`에 주차한다.
+ * - `opacity: 0`, `setIgnoreMouseEvents(true)`, `focusable: false`, `skipTaskbar: true`로
+ *   화면에 그려지거나 입력·포커스를 가로채지 않는다.
+ * - 본창과 같은 디스플레이·콘텐츠 크기를 따라가 배율과 주차 크기를 유지하며,
+ *   본창이 다시 보이거나 주차된 뷰가 비면 즉시 숨긴다.
+ */
+export function createHiddenBrowserParkingHost(deps: HiddenBrowserParkingHostDeps): HiddenBrowserParkingHost {
+  const platform = deps.platform ?? process.platform;
+  let backing: BaseWindow | null = null;
+  const views = new Set<WebContentsView>();
+  let lastContentSize: { width: number; height: number } = { width: 1280, height: 800 };
+
+  const computeGeometry = (): { readonly bounds: Rectangle; readonly scaleFactor: number } => {
+    const main = deps.mainWindow();
+    if (!main || main.isDestroyed()) {
+      return {
+        bounds: { x: 0, y: 0, width: lastContentSize.width, height: lastContentSize.height },
+        scaleFactor: 1,
+      };
+    }
+    const mainBounds = main.getBounds();
+    const mainContent = main.getContentBounds();
+    if (mainContent.width >= 200 && mainContent.height >= 200) {
+      lastContentSize = { width: mainContent.width, height: mainContent.height };
+    }
+    const display = deps.displayForBounds(mainBounds);
+    const width = Math.max(1, Math.min(lastContentSize.width, Math.max(1, display.bounds.width)));
+    const height = Math.max(1, Math.min(lastContentSize.height, Math.max(1, display.bounds.height)));
+    const maxX = display.workArea.x + Math.max(0, display.workArea.width - width);
+    const maxY = display.workArea.y + Math.max(0, display.workArea.height - height);
+    const x = Math.min(Math.max(mainBounds.x, display.workArea.x), maxX);
+    const y = Math.min(Math.max(mainBounds.y, display.workArea.y), maxY);
+    return {
+      bounds: { x, y, width, height },
+      scaleFactor: display.scaleFactor > 0 ? display.scaleFactor : 1,
+    };
+  };
+
+  const ensureBacking = (): BaseWindow => {
+    if (backing && !backing.isDestroyed()) return backing;
+    const { bounds } = computeGeometry();
+    const created = new deps.BaseWindowCtor({
+      x: bounds.x,
+      y: bounds.y,
+      width: bounds.width,
+      height: bounds.height,
+      show: false,
+      frame: false,
+      hasShadow: false,
+      roundedCorners: false,
+      thickFrame: false,
+      resizable: false,
+      movable: false,
+      minimizable: false,
+      maximizable: false,
+      closable: false,
+      fullscreenable: false,
+      skipTaskbar: true,
+      focusable: false,
+      alwaysOnTop: platform !== "darwin",
+      opacity: 0,
+      ...(platform === "darwin" ? {
+        type: "panel" as const,
+        hiddenInMissionControl: true,
+      } : {}),
+    });
+    if (platform === "darwin") {
+      created.excludedFromShownWindowsMenu = true;
+      created.setAlwaysOnTop?.(true, "floating", -1);
+      created.setVisibleOnAllWorkspaces?.(true, {
+        visibleOnFullScreen: true,
+        skipTransformProcessType: true,
+      });
+    }
+    created.setIgnoreMouseEvents?.(true);
+    created.setOpacity?.(0);
+    created.once?.("closed", () => {
+      if (backing === created) backing = null;
+      views.clear();
+    });
+    backing = created;
+    return created;
+  };
+
+  const attach = (view: WebContentsView): void => {
+    const win = ensureBacking();
+    const { bounds } = computeGeometry();
+    const visible = typeof win.isVisible === "function" ? win.isVisible() : false;
+    if (!visible) {
+      const current = win.getBounds();
+      if (current.x !== bounds.x || current.y !== bounds.y || current.width !== bounds.width || current.height !== bounds.height) {
+        win.setBounds(bounds);
+      }
+      win.setOpacity?.(0);
+      win.setIgnoreMouseEvents?.(true);
+      win.showInactive();
+    }
+    views.add(view);
+    win.contentView.addChildView(view);
+  };
+
+  const hideBacking = (): void => {
+    if (!backing || backing.isDestroyed()) return;
+    if (typeof backing.isVisible !== "function" || backing.isVisible()) {
+      backing.hide();
+    }
+  };
+
+  return {
+    isDestroyed: () => false,
+    isVisible: () => true,
+    contentBounds: () => {
+      if (backing && !backing.isDestroyed()) {
+        const { width, height } = backing.getContentBounds();
+        if (width > 0 && height > 0) return { x: 0, y: 0, width, height };
+      }
+      const { bounds } = computeGeometry();
+      return { x: 0, y: 0, width: Math.max(1, bounds.width), height: Math.max(1, bounds.height) };
+    },
+    park: attach,
+    present: attach,
+    remove: (view) => {
+      views.delete(view);
+      if (backing && !backing.isDestroyed()) {
+        try { backing.contentView.removeChildView(view); } catch { /* 이미 떨어졌다. */ }
+        if (views.size === 0) hideBacking();
+      }
+    },
+    scale: () => {
+      if (backing && !backing.isDestroyed()) {
+        const factor = deps.displayForBounds(backing.getBounds()).scaleFactor;
+        if (factor > 0) return factor;
+      }
+      return computeGeometry().scaleFactor;
+    },
+    reclaimFocus: () => {
+      // 비포커스 보조 창은 본창이나 OS 포커스를 건드리지 않는다.
+    },
+    hide: hideBacking,
+    dispose: () => {
+      views.clear();
+      const target = backing;
+      backing = null;
+      if (target && !target.isDestroyed()) {
+        try { target.destroy(); } catch { /* 이미 정리됐다. */ }
+      }
+    },
+  };
+}
+
 /** 아직 한 번도 그려지지 않고 알려진 페이지 크기도 없는 뷰 — Console 의 기본 뷰포트(1280×800)와 같은 크기를 창 안으로 줄인 nonzero viewport. */
 export function defaultParkViewport(content: Rectangle): ParkViewport {
   return {

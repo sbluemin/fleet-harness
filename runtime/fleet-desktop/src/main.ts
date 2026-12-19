@@ -73,7 +73,7 @@ import { createBrowserHistoryStorage, readChromeHistory } from "./browser-histor
 import { createBrowserPasswordVault } from "./browser-password-vault.js";
 import { DESKTOP_BROWSER_HISTORY, DESKTOP_BROWSER_CHROME_HISTORY } from "@fleet-console/protocol/desktop/browser-history";
 import { DESKTOP_BROWSER_PASSWORDS } from "@fleet-console/protocol/desktop/browser-passwords";
-import { type DesktopShellWindow } from "./shell-window.js";
+import { createHiddenBrowserParkingHost, type DesktopShellWindow } from "./shell-window.js";
 import {
   applyOwnScreenWindowPolicy,
   createSecureCompanionChatWindow,
@@ -655,12 +655,29 @@ async function boot(): Promise<void> {
       if (active) ownScreenManagedSurfaceConcealHook?.(active);
     },
   };
+  const hiddenBrowserParkingHost = createHiddenBrowserParkingHost({
+    BaseWindowCtor: BaseWindow,
+    mainWindow: () => window,
+    displayForBounds: (bounds) => {
+      try {
+        const display = screen.getDisplayMatching(bounds);
+        return { bounds: display.bounds, workArea: display.workArea, scaleFactor: display.scaleFactor };
+      } catch {
+        const primary = screen.getPrimaryDisplay();
+        return { bounds: primary.bounds, workArea: primary.workArea, scaleFactor: primary.scaleFactor };
+      }
+    },
+    platform: process.platform,
+  });
   const browserHost = createManagedBrowserHost({
     display: activeBrowserDisplay,
     log: (message) => logger.error(message),
     createSession: (connection: ManagedBrowserConnection, surface: BrowserSurfaceHost) => createDesktopBrowserViews({
     shell: () => {
       if (!window || window.isDestroyed()) return null;
+      if (typeof window.base.isVisible === "function" && !window.base.isVisible()) {
+        return hiddenBrowserParkingHost;
+      }
       const scale = (base: BaseWindow) => { try { return screen.getDisplayMatching(base.getBounds()).scaleFactor; } catch { return 1; } };
       return createOwnScreenPageHost(window, scale);
     },
@@ -2486,12 +2503,15 @@ async function boot(): Promise<void> {
             createdWindow.consoleContents.setBackgroundThrottling(false);
           }
           companionController.setMainWindowVisible(true);
+          browserHost.places();
+          hiddenBrowserParkingHost.hide();
         });
         createdWindow.base.on("hide", () => {
           if (typeof createdWindow.consoleContents.setBackgroundThrottling === "function") {
             createdWindow.consoleContents.setBackgroundThrottling(true);
           }
           companionController.setMainWindowVisible(false);
+          browserHost.places();
         });
         createdWindow.base.once("closed", () => {
           companionController.setMainWindowVisible(false);
@@ -2514,6 +2534,7 @@ async function boot(): Promise<void> {
           ownScreenMainPopupPool = null;
           ownScreenController.dispose();
           browserHost.stopAll();
+          hiddenBrowserParkingHost.dispose();
           overlayRefresher?.stop();
           overlayRefresher = null;
           // BaseWindow closed does not destroy child WebContentsView renderers — close explicitly.
@@ -2806,7 +2827,7 @@ async function boot(): Promise<void> {
     });
     // 실패 후 창이 살아남을 수 있는 동안은 브리지와 화면을 폐기하지 않는다.
     managedUpdates.stop();
-    for (const dispose of [ownScreenDisposeHook, () => browserHost.stopAll(), () => remoteShell.cleanupAll()]) {
+    for (const dispose of [ownScreenDisposeHook, () => browserHost.stopAll(), () => hiddenBrowserParkingHost.dispose(), () => remoteShell.cleanupAll()]) {
       try { dispose?.(); } catch (error) { logger.error(`desktop quit cleanup failed: ${describeError(error)}`); }
     }
     ownScreenDisposeHook = null;
