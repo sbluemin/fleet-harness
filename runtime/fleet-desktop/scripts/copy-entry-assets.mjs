@@ -1,4 +1,3 @@
-import { existsSync } from "node:fs";
 import { cp, mkdir, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
@@ -44,13 +43,7 @@ await cp(join(desktopDirectory, "build", "tray@2x.png"), trayIcon2xDestination);
 const chromeExtensionSource = join(desktopDirectory, "fleet-chrome-extension");
 const chromeExtensionDestination = join(distDirectory, "fleet-chrome-extension");
 await rm(chromeExtensionDestination, { force: true, recursive: true });
-if (existsSync(chromeExtensionSource)) {
-  await cp(chromeExtensionSource, chromeExtensionDestination, { recursive: true });
-}
-const chromeRelaySource = join(desktopDirectory, "src", "fleet-chrome", "relay.mjs");
+await cp(chromeExtensionSource, chromeExtensionDestination, { recursive: true });
 const chromeRelayDestination = join(distDirectory, "fleet-chrome", "relay.mjs");
-await rm(join(distDirectory, "fleet-chrome"), { force: true, recursive: true });
-if (existsSync(chromeRelaySource)) {
-  await mkdir(dirname(chromeRelayDestination), { recursive: true });
-  await cp(chromeRelaySource, chromeRelayDestination);
-}
+await mkdir(dirname(chromeRelayDestination), { recursive: true });
+await cp(join(desktopDirectory, "src", "fleet-chrome", "relay.mjs"), chromeRelayDestination);
