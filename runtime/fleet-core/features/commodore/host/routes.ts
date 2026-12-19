@@ -13,6 +13,7 @@ import { MAX_COMMODORE_MESSAGE_IMAGE_BYTES, MAX_COMMODORE_MESSAGE_IMAGES } from 
 import { recordingPoster } from "../../execution/shared/recording.js";
 import { validCommodoreImageId } from "./images.js";
 
+import { computerReferenceAllowed, tabReferenceSchema, toolReferenceSchema, toolReferenceTitle, type ComposerTools } from "../../execution/host/composer-tools.js";
 import { CONVERSATION_REFERENCE_MARK } from "@fleet-console/protocol/features/execution/shared/conversation/references";
 import type { ModelRosterHost } from "../../models/host/model-ports.js";
 import { personModelRow } from "./creation.js";
@@ -32,7 +33,7 @@ import { globalPluginSetSchema, marketplaceAddSchema, marketplaceEnableSchema, m
 import { decisionAnswersSchema } from "./schemas/questions.js";
 import type { CommodoreStore } from "./store.js";
 import type { MemoryConsolidationRequestResult } from "./memory-consolidation-types.js";
-import { COMMODORE_EFFORTS, EMPTY_RUN_TOTALS, MAX_COMMODORE_ENTITY_REFERENCES, MAX_COMMODORE_REFERENCES, MAX_DESCRIPTION, MAX_TRANSCRIPT_PAGE, MAX_TRANSCRIPT_TEXT, type CommodoreMessageReference, type CommodoreRunStatus, type CommodoreState } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
+import { COMMODORE_EFFORTS, EMPTY_RUN_TOTALS, MAX_COMMODORE_ENTITY_REFERENCES, MAX_COMMODORE_REFERENCES, MAX_DESCRIPTION, MAX_TRANSCRIPT_PAGE, MAX_TRANSCRIPT_TEXT, type CommodoreMessageReference, type CommodoreMessageReferenceInput, type CommodoreRunStatus, type CommodoreState } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import type { CommodoreCliStatusView } from "@fleet-console/protocol/features/commodore/shared/contracts/cli-status";
 
 /**
@@ -55,6 +56,7 @@ import type { CommodoreStateView } from "@fleet-console/protocol/features/commod
 
 /** 감독자가 라우트에 꽂는 손 — 메시지는 실제 runner가 있을 때만 받는다. */
 export interface CommodoreRouteHooks {
+  readonly composerTools?: ComposerTools;
   readonly models?: Pick<ModelRosterHost, "personModel">;
   /** 마켓플레이스 등록부와 카탈로그. 없으면 플러그인 라우트는 commodore_unavailable 로 거절한다. */
   readonly plugins?: import("./plugins.js").CommodorePlugins;
@@ -104,6 +106,14 @@ export interface CommodoreRouteHooks {
 }
 
 const ids = z.string().min(1).max(128);
+const messageReference = z.union([
+  ids,
+  z.object({ kind: z.literal("commodore"), id: ids }).strict(),
+  z.object({ kind: z.literal("peerObjective"), id: ids, commodoreId: ids }).strict(),
+  z.object({ kind: z.literal("plugin"), id: pluginIdSchema }).strict(),
+  toolReferenceSchema,
+  tabReferenceSchema,
+]) satisfies z.ZodType<CommodoreMessageReferenceInput>;
 /** 모든 요청은 사람의 언어를 실을 수 있다 — 목표 라우트와 같은 출처(브라우저 로케일)이고, Theater 의 사령관 기록 언어가 된다. */
 const commodoreRef = z.object({ commodoreId: ids, language: z.enum(["en", "ko"]).optional() });
 
@@ -390,7 +400,11 @@ export function createCommodoreRoutes(ctx: CommodoreRouteContext, store: Commodo
       read(commodoreId);
       return view(commodoreId, store.routineRemove(commodoreId, routineId, "person"));
     }) },
-    { name: "commodore/message", method: "POST", summary: "Send the person's message to this Commodore. Optional threadObjectiveId attributes a message sent from an objective panel to that owned objective. Inline U+FFFC references name owned objectives (id strings), ready peer Commodores ({kind: commodore, id}), or installed global plugins ({kind: plugin, id}); the current Commodore decides what to relay. Refused while the experiment or board is unavailable.", handler: json(commodoreRef.extend({ text: z.string().trim().min(1).max(MAX_TRANSCRIPT_TEXT), objectiveId: ids.optional(), threadObjectiveId: ids.optional(), references: z.array(z.union([ids, z.object({ kind: z.literal("commodore"), id: ids }).strict(), z.object({ kind: z.literal("plugin"), id: pluginIdSchema }).strict()])).min(1).max(MAX_COMMODORE_REFERENCES).optional(), attachmentIds: z.array(ids).max(MAX_COMMODORE_MESSAGE_IMAGES).optional() }).strict(), ({ commodoreId, text: raw, objectiveId, threadObjectiveId, references: referenceIds = [], attachmentIds = [] }, req) => {
+    { name: "commodore/message", method: "POST", summary: "Send the person's message to this Commodore. Optional threadObjectiveId attributes a message sent from an objective panel to that owned objective. Inline U+FFFC references name owned objectives (id strings), ready peer Commodores, their objectives ({kind: peerObjective, id, commodoreId}), installed global plugins, Fleet tools or open tabs in this Commodore's space. References do not change the recipient. Refused while the experiment or board is unavailable.", handler: json(commodoreRef.extend({ text: z.string().trim().min(1).max(MAX_TRANSCRIPT_TEXT), objectiveId: ids.optional(), threadObjectiveId: ids.optional(), references: z.array(messageReference).min(1).max(MAX_COMMODORE_REFERENCES).optional(), attachmentIds: z.array(ids).max(MAX_COMMODORE_MESSAGE_IMAGES).optional() }).strict(), async ({ commodoreId, text: raw, objectiveId, threadObjectiveId, references: referenceIds = [], attachmentIds = [] }, req) => {
+      if (referenceIds.some((ref) => typeof ref !== "string" && ref.kind === "tool" && ref.id === "computer")) {
+        if (!await computerReferenceAllowed(hooks.composerTools, req)) throw new CommodoreStoreError("invalid_context_reference");
+        hooks.assertWritable?.(commodoreId);
+      }
       const clientSendId = z.uuid().safeParse(req.headers?.["x-fleet-client-send"]).data;
       read(commodoreId);
       // 서버가 권위다 — 종료·Clear 중이거나 보드가 없으면 기록에 남기기 전에 거절한다.
@@ -409,7 +423,7 @@ export function createCommodoreRoutes(ctx: CommodoreRouteContext, store: Commodo
       const text = referenceIds.length ? raw : raw.split(CONVERSATION_REFERENCE_MARK).join("").trim();
       if (!text) throw new CommodoreStoreError("invalid_request");
       if (text.split(CONVERSATION_REFERENCE_MARK).length - 1 !== referenceIds.length) throw new CommodoreStoreError("invalid_request");
-      const entityCount = referenceIds.filter((ref) => typeof ref === "string" || ref.kind === "commodore").length;
+      const entityCount = referenceIds.filter((ref) => typeof ref === "string" || ref.kind === "commodore" || ref.kind === "peerObjective").length;
       if (entityCount > MAX_COMMODORE_ENTITY_REFERENCES) throw new CommodoreStoreError("invalid_request");
       const globalInstalled = referenceIds.some((ref) => typeof ref !== "string" && ref.kind === "plugin")
         ? new Set(hooks.plugins?.listGlobal() ?? [])
@@ -421,11 +435,23 @@ export function createCommodoreRoutes(ctx: CommodoreRouteContext, store: Commodo
           if (found.commodoreId !== commodoreId) throw new CommodoreStoreError("objective_owner_mismatch");
           return { id: found.id, title: found.title };
         }
-        if (ref.kind === "commodore") {
-          if (ref.id === commodoreId) throw new CommodoreStoreError("self_target");
-          const peer = store.read(ref.id);
+        if (ref.kind === "tool" || ref.kind === "tab") {
+          const title = toolReferenceTitle(hooks.composerTools, commodoreId, ref);
+          if (title === null) throw new CommodoreStoreError("invalid_context_reference");
+          return { ...ref, title };
+        }
+        if (ref.kind === "commodore" || ref.kind === "peerObjective") {
+          const owner = ref.kind === "commodore" ? ref.id : ref.commodoreId;
+          if (owner === commodoreId) throw new CommodoreStoreError("self_target");
+          const peer = store.read(owner);
           if (!peer) throw new CommodoreStoreError("unknown_commodore");
-          if (!hooks.acceptsMessage?.(ref.id)) throw new CommodoreStoreError("commodore_unavailable");
+          if (!hooks.acceptsMessage?.(owner)) throw new CommodoreStoreError("commodore_unavailable");
+          if (ref.kind === "peerObjective") {
+            const found = hooks.objective?.(ref.id);
+            if (!found || found.removed) throw new CommodoreStoreError("unknown_objective");
+            if (found.commodoreId !== owner) throw new CommodoreStoreError("objective_owner_mismatch");
+            return { ...ref, title: found.title };
+          }
           return { kind: "commodore" as const, id: ref.id, title: peer.alias ?? "Commodore" };
         }
         if (!globalInstalled?.has(ref.id)) throw new CommodoreStoreError("plugin_not_found");

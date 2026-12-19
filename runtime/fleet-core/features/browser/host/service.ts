@@ -2097,6 +2097,12 @@ export class BrowserService {
     return targetTabIds;
   }
 
+  /** 메시지 참조용 최소 정보. 브라우저·스페이스를 새로 만들지 않는다. */
+  referenceTab(id: string): { spaceId: string; title: string } | null {
+    const tab = this.objectiveRecords.get(BROWSER_GLOBAL_ID)?.tabs.get(id);
+    return tab ? { spaceId: tab.spaceId, title: tab.title === tab.url ? "" : tab.title } : null;
+  }
+
   state(objectiveId: string): BrowserObjectiveState {
     const op = this.objectiveRecord(objectiveId);
     const { available, reason, executionHost } = this.availability();

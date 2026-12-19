@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 
 import type { ConsoleActionInput, ConsoleCaller, ConsoleCoordinatesResult, ConsoleObjectiveObservation, ConsoleTurnEnd, ConsoleTurnFailure } from "@fleet-console/protocol/features/execution/shared/control";
+import { toolReferencePrompt, toolReferenceTitle } from "../../execution/host/composer-tools.js";
 import { MAX_COMPOSER_CONTEXT_REFERENCES, type ComposerContextReference } from "@fleet-console/protocol/features/execution/shared/conversation/references";
 import type { GroupWriteResult } from "@fleet-console/protocol/features/execution/shared/conversation/write-result";
 import { splitPluginId } from "@fleet-console/protocol/features/commodore/shared/contracts/plugins";
@@ -188,6 +189,7 @@ export interface MusterMember {
 interface MessageOptions extends LaunchOptions {
   readonly clientSendId?: string;
   readonly contextReferences?: readonly ComposerContextReference[];
+  readonly checkComputer?: () => Promise<boolean>;
 }
 
 export interface LaunchOptions {
@@ -369,29 +371,44 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
    */
   const pendingOpenUIFeedback = new Map<string, string>();
   const isSlashCommand = (text: string): boolean => text.trimStart().startsWith("/");
+  const checkComputerReference = async (options?: MessageOptions) => {
+    if (options?.contextReferences?.some((ref) => ref.kind === "tool" && ref.id === "computer")
+      && !await options.checkComputer?.()) throw new ObjectiveStoreError("invalid_context_reference");
+  };
   const resolveContextReferences = (
+    commodoreId: string,
     rawRefs: readonly ComposerContextReference[] | undefined,
   ): readonly ComposerContextReference[] => {
     if (!rawRefs?.length) return [];
     if (rawRefs.length > MAX_COMPOSER_CONTEXT_REFERENCES) throw new ObjectiveStoreError("invalid_context_reference");
-    const activePlugins = new Map(
-      (ctx.objectivePlugins?.() ?? []).map((entry) => [entry.id, entry.label || splitPluginId(entry.id).plugin]),
-    );
+    const activePlugins = rawRefs.some((ref) => ref.kind === "plugin")
+      ? new Map((ctx.objectivePlugins?.() ?? []).map((entry) => [entry.id, entry.label || splitPluginId(entry.id).plugin]))
+      : null;
     const seen = new Set<string>();
     const resolved: ComposerContextReference[] = [];
     for (const ref of rawRefs) {
-      if (!activePlugins.has(ref.id)) throw new ObjectiveStoreError("plugin_not_found");
-      if (seen.has(ref.id)) continue;
-      seen.add(ref.id);
-      resolved.push({ kind: "plugin", id: ref.id, label: activePlugins.get(ref.id)!.slice(0, 200) });
+      const key = `${ref.kind}:${ref.id}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      if (ref.kind === "plugin") {
+        const name = activePlugins?.get(ref.id);
+        if (name === undefined) throw new ObjectiveStoreError("plugin_not_found");
+        resolved.push({ kind: "plugin", id: ref.id, label: name.slice(0, 200) });
+      } else {
+        const label = toolReferenceTitle(ctx.composerTools, commodoreId, ref);
+        if (label === null) throw new ObjectiveStoreError("invalid_context_reference");
+        resolved.push({ ...ref, label });
+      }
     }
     return resolved;
   };
   const applyContextReferences = (text: string, refs: readonly ComposerContextReference[]): string => {
     if (!refs.length) return text;
+    const plugins = refs.filter((ref) => ref.kind === "plugin");
+    const tools = refs.filter((ref) => ref.kind !== "plugin");
     const header = [
-      "Installed plugins referenced by the person:",
-      ...refs.map((ref) => `- ${JSON.stringify({ id: ref.id, name: ref.label })}`),
+      ...(plugins.length ? ["Installed plugins referenced by the person:", ...plugins.map((ref) => `- ${JSON.stringify({ id: ref.id, name: ref.label })}`)] : []),
+      ...(tools.length ? ["Fleet tools and tabs referenced by the person:", ...tools.map((ref) => `- ${toolReferencePrompt(ref)}`)] : []),
     ].join("\n");
     if (isSlashCommand(text)) {
       if (readChatCommandLaneName(text.trimStart()) !== null) return text;
@@ -2149,6 +2166,7 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
     },
 
     message: (objectiveId, memberId, text, options, attachmentIds) => orderedObjectiveRequest(objectiveId, async () => {
+      if (options?.contextReferences?.length) await checkComputerReference(options);
       // 개시·구상이 지휘관을 띄우거나 구성원을 모으는 중이다 — 그 사이의 말은 어느 세션에 닿을지 정해지지 않았다.
       if (pending.has(objectiveId) || pending.has(`${objectiveId}:muster`)) throw new ObjectiveStoreError("objective_busy");
       // 완료한 목표에도 지휘관과는 이야기할 수 있다 — 완료·확장 회차·보드는 그대로 둔다. 구성원은 임무를 닫았으므로 받지 않는다.
@@ -2160,7 +2178,7 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
       if (member === undefined) throw new ObjectiveStoreError("unknown_member");
       const target = member ? member.id : current.id;
       if (!referenceNode(target)) throw new ObjectiveStoreError("unknown_objectiveRecord");
-      const validatedRefs = resolveContextReferences(options?.contextReferences);
+      const validatedRefs = resolveContextReferences(current.commodoreId, options?.contextReferences);
       const deliveredText = applyContextReferences(text, validatedRefs);
       // 보관된 완료 목표의 지휘관은 「복원」처럼 휴면으로 되살린 뒤 전한다 — 완료는 남는다.
       const wasArchived = current.archived;
@@ -2248,10 +2266,11 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
     },
 
     broadcast: (objectiveId, text, options) => orderedObjectiveRequest(objectiveId, async () => {
+      if (options?.contextReferences?.length) await checkComputerReference(options);
       const clientSendId = options?.actor === "human" ? options.clientSendId : undefined;
       if (pending.has(objectiveId) || pending.has(`${objectiveId}:muster`)) throw new ObjectiveStoreError("objective_busy");
       const current = editableObjective(objectiveId);
-      const validatedRefs = resolveContextReferences(options?.contextReferences);
+      const validatedRefs = resolveContextReferences(current.commodoreId, options?.contextReferences);
       const deliveredText = applyContextReferences(text, validatedRefs);
       const ids = [current.id, ...current.members.map((member) => member.id)];
       const humanId = randomUUID();

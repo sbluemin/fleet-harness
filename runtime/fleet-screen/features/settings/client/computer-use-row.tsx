@@ -1,52 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import { COMPUTER_USE_PERMISSION_REQUEST_PATH, type ComputerUseSettingsStatus } from "@fleet-console/protocol/features/computer-use/shared/status";
+import { COMPUTER_USE_PERMISSION_REQUEST_PATH } from "@fleet-console/protocol/features/computer-use/shared/status";
 import { SettingsToggle } from "./preferences-context.js";
 import { SettingsHelp } from "../../../core/client/src/chrome/components/settings-help.js";
 import { renderMessage, useT } from "../../../core/client/src/i18n/index.js";
 import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
 import { getActiveServer, requestServer } from "../../../core/client/src/runtime/server-bucket.js";
-import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
-
-type ReadStatus = ComputerUseSettingsStatus | "pending" | "remote" | "failed";
-
-function useComputerUseStatus(enabled: boolean, activeServer: ServerStore | null) {
-  const [status, setStatus] = useState<ReadStatus>("pending");
-  const [refreshKey, setRefreshKey] = useState(0);
-  useEffect(() => {
-    const controller = new AbortController();
-    const originServer = activeServer;
-    let timer: ReturnType<typeof setTimeout>;
-    setStatus("pending");
-    const refresh = async () => {
-      try {
-        const response = await requestServer("/api/v1/computer-use", { signal: controller.signal }, originServer);
-        const next: ReadStatus = response.ok ? await response.json() as ComputerUseSettingsStatus : response.status === 404 ? "remote" : "failed";
-        if (!controller.signal.aborted) setStatus(next);
-      } catch { if (!controller.signal.aborted) setStatus("failed"); }
-      finally { if (!controller.signal.aborted) timer = setTimeout(() => void refresh(), enabled ? 1000 : 5000); }
-    };
-    void refresh();
-    return () => { controller.abort(); clearTimeout(timer); };
-  }, [activeServer, enabled, refreshKey]);
-  return { status, retry: () => setRefreshKey((key) => key + 1) };
-}
-
-function noticeFor(status: ReadStatus) {
-  if (status === "pending") return "checking";
-  if (status === "remote") return "remote";
-  if (status === "failed") return "connectionFailed";
-  // 헬퍼는 이 Console을 관리하는 Desktop이 띄운다. 비관리·끊김·옛 Desktop을 먼저 가른다.
-  if (status.host === "unmanaged") return "unmanaged";
-  if (!status.supported) return "unsupported";
-  if (status.host === "manager_disconnected") return "managerDisconnected";
-  if (!status.helperAvailable) return "missing";
-  // Windows에는 TCC가 없어 권한 안내 행이 서지 않는다.
-  if (status.os === "win32") return status.selfCheckFailed ? "selfCheckFailed" : null;
-  const missing = status.missingPermissions ?? [];
-  if (missing.includes("accessibility")) return missing.includes("screenRecording") ? "permissionsBoth" : "permissionAccessibility";
-  if (missing.includes("screenRecording")) return "permissionScreenRecording";
-  return status.selfCheckFailed ? "selfCheckFailed" : null;
-}
+import { computerUseNotice, useComputerUseStatus } from "../../computer-use/client/use-computer-use-status.js";
 
 export function ComputerUseRow({ enabled, saving, onChange, remotePreview, onRemotePreviewChange }: {
   readonly enabled: boolean;
@@ -58,7 +17,7 @@ export function ComputerUseRow({ enabled, saving, onChange, remotePreview, onRem
 }) {
   const t = useT();
   const activeServer = useOptionalActiveServerStore() ?? getActiveServer();
-  const { status, retry } = useComputerUseStatus(enabled, activeServer);
+  const { status, retry } = useComputerUseStatus(activeServer, enabled ? 1000 : 5000);
   const [requesting, setRequesting] = useState(false);
   const [requestFailed, setRequestFailed] = useState(false);
   const serverEpochRef = useRef(0);
@@ -70,7 +29,7 @@ export function ComputerUseRow({ enabled, saving, onChange, remotePreview, onRem
       serverEpochRef.current += 1;
     };
   }, [activeServer]);
-  const key = noticeFor(status);
+  const key = computerUseNotice(status);
   const windows = typeof status === "object" && status.os === "win32";
   const helpKey = windows ? "settings.computerUse.helpWindows" : "settings.computerUse.help";
   const remotePreviewHelpKey = windows ? "settings.computerUse.remotePreviewHelpWindows" : "settings.computerUse.remotePreviewHelp";
