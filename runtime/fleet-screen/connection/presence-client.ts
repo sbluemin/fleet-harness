@@ -106,7 +106,7 @@ export interface PresenceClientTimers {
 }
 
 export interface CreatePresenceClientOptions {
-  readonly stream: ServerEventStream;
+  readonly stream?: ServerEventStream;
   /** If true (default), `dispose()` also closes `stream`. */
   readonly ownsStream?: boolean;
   /** Initial representative-window sender ownership (default `true`). */
@@ -118,6 +118,8 @@ export interface CreatePresenceClientOptions {
 }
 
 export interface PresenceClient {
+  /** Borrow the boot-authorized event stream. Release on replacement or disconnect. */
+  attach(stream: ServerEventStream): () => void;
   /** Snapshot for the device-list UI (`useSyncExternalStore`). */
   getSnapshot(): PresenceListSnapshot;
   /** Subscribe to device-list / activity snapshot changes (never fires for cursor/click/audience). */
@@ -197,7 +199,7 @@ function sameActivity(
 const ACTIVITY_WINDOW_RETRY_MS = 510;
 
 export function createPresenceClient(options: CreatePresenceClientOptions): PresenceClient {
-  const { stream } = options;
+  let stream: ServerEventStream | undefined;
   const ownsStream = options.ownsStream ?? true;
   const now = options.now ?? (() => Date.now());
   const timers = options.timers ?? DEFAULT_TIMERS;
@@ -318,7 +320,7 @@ export function createPresenceClient(options: CreatePresenceClientOptions): Pres
 
   function canEmitOnSocket(): boolean {
     return !disposed
-      && stream.state.get() === "open"
+      && stream?.state.get() === "open"
       && typeof stream.sendPresence === "function"
       && deviceTracker.supported
       && senderActive;
@@ -327,7 +329,7 @@ export function createPresenceClient(options: CreatePresenceClientOptions): Pres
   function sendFrame(frame: PresenceClientFrame): boolean {
     if (!canEmitOnSocket()) return false;
     try {
-      return stream.sendPresence!(frame);
+      return stream?.sendPresence?.(frame) ?? false;
     } catch {
       return false;
     }
@@ -547,21 +549,35 @@ export function createPresenceClient(options: CreatePresenceClientOptions): Pres
     }
   }
 
-  const unsubs: Array<() => void> = [
-    stream.state.subscribe(() => {
-      if (disposed) return;
-      if (stream.state.get() !== "open") {
-        resetSocketState(true);
-      }
-    }),
-    stream.on(PRESENCE_EVENTS.devices, handleDevices),
-    stream.on(PRESENCE_EVENTS.activity, handleActivity),
-    stream.on(PRESENCE_EVENTS.audience, handleAudience),
-    stream.on(PRESENCE_EVENTS.cursor, handleCursor),
-    stream.on(PRESENCE_EVENTS.click, handleClick),
-  ];
+  let release: (() => void) | undefined;
+  function attach(next: ServerEventStream): () => void {
+    if (disposed) return () => {};
+    release?.();
+    stream = next;
+    const unsubs = [
+      next.state.subscribe(() => {
+        if (stream === next && next.state.get() !== "open") resetSocketState(true);
+      }),
+      next.on(PRESENCE_EVENTS.devices, handleDevices),
+      next.on(PRESENCE_EVENTS.activity, handleActivity),
+      next.on(PRESENCE_EVENTS.audience, handleAudience),
+      next.on(PRESENCE_EVENTS.cursor, handleCursor),
+      next.on(PRESENCE_EVENTS.click, handleClick),
+    ];
+    const detach = () => {
+      if (release !== detach) return;
+      release = undefined;
+      stream = undefined;
+      for (const unsub of unsubs) unsub();
+      resetSocketState(!disposed);
+    };
+    release = detach;
+    return detach;
+  }
+  if (options.stream) attach(options.stream);
 
   return {
+    attach,
     getSnapshot: () => snapshot,
     subscribe(listener) {
       listListeners.add(listener);
@@ -690,9 +706,7 @@ export function createPresenceClient(options: CreatePresenceClientOptions): Pres
     dispose() {
       if (disposed) return;
       disposed = true;
-      for (const unsub of unsubs) {
-        unsub();
-      }
+      release?.();
       resetSocketState(false);
       listListeners.clear();
       senderListeners.clear();
@@ -700,7 +714,7 @@ export function createPresenceClient(options: CreatePresenceClientOptions): Pres
       cursorListeners.clear();
       clickListeners.clear();
       if (ownsStream) {
-        stream.close();
+        options.stream?.close();
       }
     },
   };

@@ -11,7 +11,7 @@ const SERVER_PRESENCE_RETAIN_KEY = "presence:v1";
 export function getServerStorePresence(store: ServerStore): PresenceClient {
   return store.retain<PresenceClient>(
     SERVER_PRESENCE_RETAIN_KEY,
-    () => createPresenceClient({ stream: store.events() }),
+    () => createPresenceClient({ ownsStream: false }),
     (client) => client.dispose(),
   );
 }
