@@ -1,3 +1,4 @@
+import type { PersonHoldTarget } from "@fleet-console/protocol/features/objectives/shared/types";
 import type { OpenObjectiveDetailRequest } from "../../objectives/client/unified-detail-nav.js";
 import { useSyncExternalStore } from "react";
 import { getConsoleAreaWidth, useConsoleAreaMotionTargetWidth, useConsoleAreaRect } from "@fleet-console/ui/console-area";
@@ -193,10 +194,18 @@ export interface ObjectivePanelSharedUiState {
   readonly searchSectionOverrides: ObjectivePanelSectionCollapsedMap;
 }
 
+export interface CommodoreObjectiveDetailFocus {
+  readonly missionId?: string;
+  readonly section?: OpenObjectiveDetailRequest["section"];
+  readonly decisionTarget?: PersonHoldTarget;
+  readonly autoFocus?: boolean;
+  readonly nonce: number;
+}
+
 interface CommodoreObjectiveData {
   /** 현재 상세에 표시하는 목표 id. */
   readonly expandedObjectiveId: string | null;
-  readonly detailFocus?: Pick<OpenObjectiveDetailRequest, "missionId" | "section">;
+  readonly detailFocus?: CommodoreObjectiveDetailFocus;
   /** 목표 id → 읽음 처리된 최신 패널 항목 시각(ms). */
   readonly readWatermarks: ReadonlyMap<string, number>;
 }
@@ -210,7 +219,7 @@ export interface CommodoreObjectivePanelSnapshot {
   readonly drawerOpen: boolean;
   /** 현재 상세에 표시하는 목표 id(사령관별). */
   readonly expandedObjectiveId: string | null;
-  readonly detailFocus?: Pick<OpenObjectiveDetailRequest, "missionId" | "section">;
+  readonly detailFocus?: CommodoreObjectiveDetailFocus;
   /** 목표 id → 읽음 처리된 최신 패널 항목 시각(ms)(사령관별). */
   readonly readWatermarks: ReadonlyMap<string, number>;
 }
@@ -219,6 +228,8 @@ export interface CommanderObjectiveDetailFocus {
   readonly objectiveId: string;
   readonly missionId?: string;
   readonly section?: OpenObjectiveDetailRequest["section"];
+  readonly decisionTarget?: PersonHoldTarget;
+  readonly autoFocus?: boolean;
   readonly nonce: number;
 }
 
@@ -271,8 +282,15 @@ const EMPTY_SNAPSHOT: CommodoreObjectivePanelSnapshot = {
 
 let sharedUi: ObjectivePanelSharedUiState = DEFAULT_SHARED_UI_STATE;
 let commanderUi: CommanderObjectivePanelSnapshot = DEFAULT_COMMANDER_PANEL_STATE;
+let commodoreFocusNonce = 0;
 let commanderFocusNonce = 0;
 let activeCommanderPanelHostId: string | null = null;
+interface ObjectiveDetailReturnContext {
+  readonly objectiveId: string;
+  readonly commodoreId: string | null;
+  readonly onReturn: () => void;
+}
+let detailReturnContext: ObjectiveDetailReturnContext | null = null;
 const commodoreData = new Map<string, CommodoreObjectiveData>();
 const snapshotCache = new Map<string, CommodoreObjectivePanelSnapshot>();
 const listeners = new Set<() => void>();
@@ -443,12 +461,16 @@ function updateCommanderUi(
 }
 
 function pruneCommodore(commodoreId: string): boolean {
+  if (detailReturnContext?.commodoreId === commodoreId) {
+    detailReturnContext = null;
+  }
   const deleted = commodoreData.delete(commodoreId);
   if (deleted) snapshotCache.delete(commodoreId);
   return deleted;
 }
 
 function resetServerScopedState(): void {
+  detailReturnContext = null;
   const hadData = commodoreData.size > 0;
   const hadEphemeral =
     sharedUi.drawerOpen
@@ -692,16 +714,49 @@ export function toggleObjectivePanelSearchSectionOverride(section: ObjectivePane
   }));
 }
 
+export type ObjectiveDetailFocusInput = Pick<OpenObjectiveDetailRequest, "missionId" | "section" | "decisionTarget"> & {
+  readonly autoFocus?: boolean;
+};
+
+export function clearObjectiveDetailReturn(): void {
+  detailReturnContext = null;
+}
+
+export function consumeObjectiveDetailReturn(objectiveId: string | null): boolean {
+  const current = detailReturnContext;
+  if (!current) return false;
+  if (objectiveId !== null && current.objectiveId !== objectiveId) return false;
+  detailReturnContext = null;
+  current.onReturn();
+  return true;
+}
+
 export function setExpandedObjective(
   commodoreId: string,
   objectiveId: string | null,
-  focus?: Pick<OpenObjectiveDetailRequest, "missionId" | "section">,
+  focus?: ObjectiveDetailFocusInput,
+  options?: { readonly onReturn?: (() => void) | undefined },
 ): void {
+  if (objectiveId && options?.onReturn) {
+    detailReturnContext = { objectiveId, commodoreId, onReturn: options.onReturn };
+  } else if (objectiveId !== null) {
+    detailReturnContext = null;
+  }
+  const hasFocus = Boolean(focus && (focus.missionId || focus.section || focus.decisionTarget || focus.autoFocus));
+  const nextFocus: CommodoreObjectiveDetailFocus | undefined = objectiveId && hasFocus && focus
+    ? {
+      ...(focus.missionId ? { missionId: focus.missionId } : {}),
+      ...(focus.section ? { section: focus.section } : {}),
+      ...(focus.decisionTarget ? { decisionTarget: focus.decisionTarget } : {}),
+      ...(focus.autoFocus ? { autoFocus: true } : {}),
+      nonce: ++commodoreFocusNonce,
+    }
+    : undefined;
   updateCommodoreData(commodoreId, (current) => (
-    current.expandedObjectiveId === objectiveId && current.detailFocus === focus ? current : {
+    current.expandedObjectiveId === objectiveId && current.detailFocus === nextFocus ? current : {
       ...current,
       expandedObjectiveId: objectiveId,
-      detailFocus: focus && { missionId: focus.missionId, section: focus.section },
+      detailFocus: nextFocus,
     }
   ));
 }
@@ -770,15 +825,21 @@ export function closeCommanderObjectivePanelDrawer(): void {
 
 export function focusCommanderObjectivePanel(
   objectiveId: string,
-  focus: Pick<OpenObjectiveDetailRequest, "missionId" | "section"> | undefined,
+  focus: ObjectiveDetailFocusInput | undefined,
   isDrawerViewport: boolean,
+  options?: { readonly onReturn?: (() => void) | undefined },
 ): void {
   hydrateDevicePrefsIfNeeded(false);
-  const nextFocus: CommanderObjectiveDetailFocus | null = focus?.missionId || focus?.section
+  detailReturnContext = options?.onReturn
+    ? { objectiveId, commodoreId: null, onReturn: options.onReturn }
+    : null;
+  const nextFocus: CommanderObjectiveDetailFocus | null = focus?.missionId || focus?.section || focus?.decisionTarget || focus?.autoFocus
     ? {
       objectiveId,
       ...(focus.missionId ? { missionId: focus.missionId } : {}),
       ...(focus.section ? { section: focus.section } : {}),
+      ...(focus.decisionTarget ? { decisionTarget: focus.decisionTarget } : {}),
+      ...(focus.autoFocus ? { autoFocus: true } : {}),
       nonce: ++commanderFocusNonce,
     }
     : null;
@@ -814,8 +875,10 @@ export function resetObjectivePanelStore(): void {
   detachDeviceSubscriptions();
   sharedUi = DEFAULT_SHARED_UI_STATE;
   commanderUi = DEFAULT_COMMANDER_PANEL_STATE;
+  commodoreFocusNonce = 0;
   commanderFocusNonce = 0;
   activeCommanderPanelHostId = null;
+  detailReturnContext = null;
   hydrateDevicePrefsIfNeeded(false);
   emit();
 }

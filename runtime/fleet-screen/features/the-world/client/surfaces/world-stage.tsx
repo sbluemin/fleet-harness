@@ -33,7 +33,7 @@ import {
   type WorldWarRoomTab,
   type WorldWeatherMode,
 } from "../../shared/world-types.js";
-import type { TheWorldClientDeps } from "../deps.js";
+import type { TheWorldClientDeps, WorldSurfaceObjectiveDetailHandler } from "../deps.js";
 import {
   createWorldRuntime,
   type WorldActorLabelMeta,
@@ -77,10 +77,13 @@ import {
   closeSkyQuickMenu,
   closeStandup,
   closeWarRoom,
+  consumePendingDetailReturnFocus,
   deactivateChat,
+  enterTheWorld,
   exitTheWorld,
   getWorldStoreSnapshot,
   isWorldForegroundLifecycle,
+  preserveQuestBoardReturnContext,
   suspendTheWorld,
   openActorDialogue,
   openActorPanel,
@@ -122,6 +125,7 @@ import {
   setNearWorldActor,
   setOperationFlag,
   setOverviewMode,
+  setPendingDetailReturnFocus,
   setSharedTheaterArcId,
   toggleSharedTheaterArcId,
   resetPhotoFov,
@@ -3948,6 +3952,86 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     });
   }, [approachActorAndArrive]);
 
+  const handleOpenConsoleObjectiveDetail = useCallback<WorldSurfaceObjectiveDetailHandler>((request) => {
+    playDistrictSelect();
+    const shouldReturn = request.returnToWorld !== false;
+    if (shouldReturn && request.questBoardContext) {
+      preserveQuestBoardReturnContext(request.questBoardContext);
+    }
+    const onReturn = shouldReturn
+      ? () => {
+        if (request.openerKey || request.fallbackSelector) {
+          setPendingDetailReturnFocus({
+            openerKey: request.openerKey ?? "",
+            fallbackSelector: request.fallbackSelector,
+          });
+        }
+        enterTheWorld({ reducedMotion: deps.isReducedMotion() });
+      }
+      : undefined;
+    if (deps.openObjectiveDetailInConsole) {
+      deps.openObjectiveDetailInConsole({
+        objectiveId: request.objectiveId,
+        commodoreId: request.commodoreId,
+        section: request.section,
+        intent: request.intent,
+        onReturn,
+      });
+      return;
+    }
+    if (request.commodoreId) {
+      deps.openObjectiveInConsole(request.commodoreId, request.objectiveId);
+      suspendTheWorld();
+    }
+  }, [deps]);
+
+  const detailReturnFocusRafRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (store.lifecycle !== "open") {
+      if (detailReturnFocusRafRef.current !== null) {
+        window.cancelAnimationFrame(detailReturnFocusRafRef.current);
+        detailReturnFocusRafRef.current = null;
+      }
+      return;
+    }
+    deps.clearObjectiveDetailReturn?.();
+    const target = store.pendingDetailReturnFocus;
+    if (!target) return;
+    consumePendingDetailReturnFocus();
+    if (detailReturnFocusRafRef.current !== null) {
+      window.cancelAnimationFrame(detailReturnFocusRafRef.current);
+    }
+    const applyReturnFocus = (remainingRetries: number) => {
+      detailReturnFocusRafRef.current = window.requestAnimationFrame(() => {
+        detailReturnFocusRafRef.current = null;
+        const root = rootRef.current;
+        if (!root) return;
+        let focusEl: HTMLElement | null = null;
+        if (target.openerKey) {
+          const escaped = typeof CSS !== "undefined" && typeof CSS.escape === "function"
+            ? CSS.escape(target.openerKey)
+            : target.openerKey.replaceAll("\\", "\\\\").replaceAll('"', '\\"');
+          focusEl = root.querySelector<HTMLElement>(`[data-world-detail-opener="${escaped}"]`);
+        }
+        if (!focusEl && target.fallbackSelector) {
+          focusEl = root.querySelector<HTMLElement>(target.fallbackSelector);
+        }
+        focusEl?.focus({ preventScroll: false });
+        if (remainingRetries > 0 && (!focusEl || document.activeElement !== focusEl)) {
+          applyReturnFocus(remainingRetries - 1);
+        }
+      });
+    };
+    applyReturnFocus(1);
+  }, [deps, store.lifecycle, store.pendingDetailReturnFocus]);
+
+  useEffect(() => () => {
+    if (detailReturnFocusRafRef.current !== null) {
+      window.cancelAnimationFrame(detailReturnFocusRafRef.current);
+      detailReturnFocusRafRef.current = null;
+    }
+  }, []);
+
   const handleOrderDistrictObjective = useCallback(async (
     input: WorldDistrictOrderInput,
   ): Promise<{ readonly ok: boolean; readonly error?: string | undefined }> => {
@@ -6393,6 +6477,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
               onOpenAttention={handleOpenAttention}
               onOpenApprovals={handleOpenApprovals}
               onOpenTrophyHall={handleOpenTrophyHall}
+              onOpenObjectiveDetail={handleOpenConsoleObjectiveDetail}
               onClose={handleCloseMailbox}
             />
           ) : null}
@@ -6428,6 +6513,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
               onVisitCommodore={handleVisitQuestCommodore}
               onOpenDialogue={handleOpenDistrictDialogue}
               onInspectObjective={handleOpenDistrictObjective}
+              onOpenObjectiveDetail={handleOpenConsoleObjectiveDetail}
               onWarpToVillage={handleWarpFromGazette}
               onWarpToWindmill={handleVisitWindmill}
               onWarpToDistrict={handleWarpToDistrict}

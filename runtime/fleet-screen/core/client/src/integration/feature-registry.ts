@@ -169,6 +169,8 @@ function createFeatureRegistry(plugins: readonly ClientFeatureDescriptor[]): Fea
         syncSelectedCommodoreInConsole: bridge.syncSelectedCommodoreInConsole,
         useWorldCommandBoardCounts: bridge.useWorldCommandBoardCounts,
         openCommandBoardInConsole: bridge.openCommandBoardInConsole,
+        openObjectiveDetailInConsole: bridge.openObjectiveDetailInConsole,
+        clearObjectiveDetailReturn: bridge.clearObjectiveDetailReturnInWorld,
         useWorldObjectiveSnapshots: bridge.useWorldObjectiveSnapshots,
         readTrophyVillageRollups: bridge.readTrophyVillageRollups,
         subscribeTrophyObjectives: bridge.subscribeTrophyObjectives,

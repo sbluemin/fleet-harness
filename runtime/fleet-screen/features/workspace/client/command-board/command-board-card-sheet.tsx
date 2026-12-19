@@ -724,7 +724,7 @@ function ObjectiveDetailBody({
       if (autoFocusClose) closeRef.current?.focus({ preventScroll: true });
     });
     return () => cancelAnimationFrame(raf);
-  }, [autoFocusClose, decisionTarget, focusDecisionTarget]);
+  }, [autoFocusClose, decisionTarget, focusDecisionTarget, focusNonce]);
 
   const handleOpenChat = useCallback(() => {
     if (onOpenObjective === null) return;

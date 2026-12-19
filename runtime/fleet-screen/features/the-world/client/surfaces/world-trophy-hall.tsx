@@ -13,7 +13,12 @@ import type {
   WorldTrophyObjectiveItem,
   WorldVillageSpec,
 } from "../../shared/world-types.js";
-import type { TheWorldClientDeps } from "../deps.js";
+import type {
+  TheWorldClientDeps,
+  WorldObjectiveDetailIntent,
+  WorldObjectiveDetailSection,
+  WorldSurfaceObjectiveDetailHandler,
+} from "../deps.js";
 import { playDistrictHover, playDistrictSelect } from "../engine/world-audio.js";
 import { suspendTheWorld } from "../world-store.js";
 import { WorldIcon } from "./world-icons.js";
@@ -37,9 +42,20 @@ export interface WorldTrophyHallProps {
   readonly onVisitCommodore: (actorId: string, objectiveId?: string | null) => void;
   readonly onOpenDialogue: (actorId: string) => void;
   readonly onInspectObjective: (commodoreActorId: string, objectiveId: string) => void;
+  readonly onOpenObjectiveDetail?: WorldSurfaceObjectiveDetailHandler | undefined;
   readonly onWarpToVillage?: ((village: WorldVillageSpec) => void) | undefined;
   readonly onClose: () => void;
 }
+
+type TrophyOpenDetailFn = (params: {
+  readonly objectiveId: string;
+  readonly commodoreId?: string | null | undefined;
+  readonly commodoreActorId?: string | null | undefined;
+  readonly section?: WorldObjectiveDetailSection | undefined;
+  readonly intent?: WorldObjectiveDetailIntent | undefined;
+  readonly openerKey: string;
+  readonly returnToWorld?: boolean | undefined;
+}) => void;
 
 interface FollowupActionState {
   readonly status: "idle" | "adopting" | "adopted" | "discarding" | "discarded" | "error";
@@ -300,8 +316,7 @@ const TrophyObjectiveCard = memo(function TrophyObjectiveCard({
   onWarpToVillage,
   onVisitCommodore,
   onOpenDialogue,
-  onInspectObjective,
-  onOpenInConsole,
+  onOpenDetail,
   onClose,
 }: {
   readonly item: WorldTrophyObjectiveItem;
@@ -314,8 +329,7 @@ const TrophyObjectiveCard = memo(function TrophyObjectiveCard({
   readonly onWarpToVillage?: ((village: WorldVillageSpec) => void) | undefined;
   readonly onVisitCommodore: (actorId: string, objectiveId?: string | null) => void;
   readonly onOpenDialogue: (actorId: string) => void;
-  readonly onInspectObjective: (commodoreActorId: string, objectiveId: string) => void;
-  readonly onOpenInConsole: (commodoreId: string, objectiveId: string) => void;
+  readonly onOpenDetail: TrophyOpenDetailFn;
   readonly onClose: () => void;
 }) {
   const retro = item.retrospective;
@@ -370,20 +384,24 @@ const TrophyObjectiveCard = memo(function TrophyObjectiveCard({
               <span>{t("actionDialogue")}</span>
             </button>
           ) : null}
-          {item.commodoreActorId ? (
-            <button
-              type="button"
-              className="the-world-th-btn is-accent"
-              aria-label={t("actionInspectObjectiveAria", { title: item.title })}
-              onClick={() => {
-                playDistrictSelect();
-                onInspectObjective(item.commodoreActorId!, item.objectiveId);
-              }}
-            >
-              <WorldIcon name="inspect" size={12} tone="amber" />
-              <span>{t("actionInspectObjective")}</span>
-            </button>
-          ) : null}
+          <button
+            type="button"
+            className="the-world-th-btn is-accent"
+            data-world-detail-opener={`th:obj:${item.objectiveId}`}
+            aria-label={t("actionInspectObjectiveAria", { title: item.title })}
+            onClick={() => {
+              onOpenDetail({
+                objectiveId: item.objectiveId,
+                commodoreId: item.commodoreId,
+                commodoreActorId: item.commodoreActorId,
+                intent: "detail",
+                openerKey: `th:obj:${item.objectiveId}`,
+              });
+            }}
+          >
+            <WorldIcon name="inspect" size={12} tone="amber" />
+            <span>{t("actionInspectObjective")}</span>
+          </button>
           <div ref={moreRef} className="the-world-th-more-wrap">
             <button
               type="button"
@@ -429,7 +447,14 @@ const TrophyObjectiveCard = memo(function TrophyObjectiveCard({
                   aria-label={t("actionOpenConsoleAria", { title: item.title })}
                   onClick={() => {
                     setMoreOpen(false);
-                    onOpenInConsole(item.commodoreId, item.objectiveId);
+                    onOpenDetail({
+                      objectiveId: item.objectiveId,
+                      commodoreId: item.commodoreId,
+                      commodoreActorId: item.commodoreActorId,
+                      intent: "detail",
+                      openerKey: `th:obj:${item.objectiveId}`,
+                      returnToWorld: false,
+                    });
                   }}
                 >
                   <WorldIcon name="portalExit" size={12} tone="cerulean" />
@@ -520,12 +545,12 @@ const TrophyPrCard = memo(function TrophyPrCard({
   pr,
   ownerTone,
   t,
-  onInspectObjective,
+  onOpenDetail,
 }: {
   readonly pr: WorldDeliverablePrItem;
   readonly ownerTone: WorldActorSpec["tone"];
   readonly t: TrophyTranslate;
-  readonly onInspectObjective: (commodoreActorId: string, objectiveId: string) => void;
+  readonly onOpenDetail: TrophyOpenDetailFn;
 }) {
   const repoSlug = `${pr.owner}/${pr.repo}`;
   const displayTitle = pr.title ?? pr.label ?? `${repoSlug} #${pr.number}`;
@@ -576,14 +601,21 @@ const TrophyPrCard = memo(function TrophyPrCard({
               <span>{t("prOpenExternal")}</span>
             </a>
           ) : null}
-          {pr.commodoreActorId ? (
+          {pr.objectiveId ? (
             <button
               type="button"
               className="the-world-th-btn"
+              data-world-detail-opener={`th:pr:${pr.id}`}
               aria-label={t("actionInspectObjectiveAria", { title: pr.objectiveTitle })}
               onClick={() => {
-                playDistrictSelect();
-                onInspectObjective(pr.commodoreActorId!, pr.objectiveId);
+                onOpenDetail({
+                  objectiveId: pr.objectiveId,
+                  commodoreId: pr.commodoreId,
+                  commodoreActorId: pr.commodoreActorId,
+                  section: "evidence",
+                  intent: "results",
+                  openerKey: `th:pr:${pr.id}`,
+                });
               }}
             >
               <WorldIcon name="inspect" size={12} tone="cerulean" />
@@ -601,13 +633,13 @@ const TrophyEvidenceCard = memo(function TrophyEvidenceCard({
   ownerTone,
   t,
   onOpenPreview,
-  onInspectObjective,
+  onOpenDetail,
 }: {
   readonly ev: WorldDeliverableEvidenceItem;
   readonly ownerTone: WorldActorSpec["tone"];
   readonly t: TrophyTranslate;
   readonly onOpenPreview: (ev: WorldDeliverableEvidenceItem) => void;
-  readonly onInspectObjective: (commodoreActorId: string, objectiveId: string) => void;
+  readonly onOpenDetail: TrophyOpenDetailFn;
 }) {
   const badge = deriveFileBadge(ev, t);
   const displayName = ev.label || ev.name;
@@ -669,14 +701,21 @@ const TrophyEvidenceCard = memo(function TrophyEvidenceCard({
             <WorldIcon name={ev.isImage ? "camera" : "scroll"} size={12} tone="amber" />
             <span>{t("evidenceOpenPreview")}</span>
           </button>
-          {ev.commodoreActorId ? (
+          {ev.objectiveId ? (
             <button
               type="button"
               className="the-world-th-btn"
+              data-world-detail-opener={`th:ev:${ev.id}`}
               aria-label={t("actionInspectObjectiveAria", { title: ev.objectiveTitle })}
               onClick={() => {
-                playDistrictSelect();
-                onInspectObjective(ev.commodoreActorId!, ev.objectiveId);
+                onOpenDetail({
+                  objectiveId: ev.objectiveId,
+                  commodoreId: ev.commodoreId,
+                  commodoreActorId: ev.commodoreActorId,
+                  section: "evidence",
+                  intent: "results",
+                  openerKey: `th:ev:${ev.id}`,
+                });
               }}
             >
               <WorldIcon name="inspect" size={12} tone="cerulean" />
@@ -693,10 +732,12 @@ const TrophyArtifactCard = memo(function TrophyArtifactCard({
   artifact,
   ownerTone,
   t,
+  onOpenDetail,
 }: {
   readonly artifact: WorldDeliverableArtifactItem;
   readonly ownerTone: WorldActorSpec["tone"];
   readonly t: TrophyTranslate;
+  readonly onOpenDetail: TrophyOpenDetailFn;
 }) {
   const label = artifact.label || artifact.url;
   return (
@@ -726,6 +767,27 @@ const TrophyArtifactCard = memo(function TrophyArtifactCard({
               <span>{t("artifactOpenExternal")}</span>
             </a>
           ) : null}
+          {artifact.objectiveId ? (
+            <button
+              type="button"
+              className="the-world-th-btn"
+              data-world-detail-opener={`th:art:${artifact.id}`}
+              aria-label={t("actionInspectObjectiveAria", { title: artifact.objectiveTitle })}
+              onClick={() => {
+                onOpenDetail({
+                  objectiveId: artifact.objectiveId,
+                  commodoreId: artifact.commodoreId,
+                  commodoreActorId: artifact.commodoreActorId,
+                  section: "evidence",
+                  intent: "results",
+                  openerKey: `th:art:${artifact.id}`,
+                });
+              }}
+            >
+              <WorldIcon name="inspect" size={12} tone="cerulean" />
+              <span>{t("actionInspectObjective")}</span>
+            </button>
+          ) : null}
         </div>
       </div>
     </article>
@@ -746,8 +808,7 @@ const TrophyFollowupCard = memo(function TrophyFollowupCard({
   onToggleExpand,
   onAdopt,
   onDiscard,
-  onInspectObjective,
-  onOpenInConsole,
+  onOpenDetail,
 }: {
   readonly fu: WorldOpenFollowupItem;
   readonly ownerTone: WorldActorSpec["tone"];
@@ -760,8 +821,7 @@ const TrophyFollowupCard = memo(function TrophyFollowupCard({
   readonly onToggleExpand: (key: string) => void;
   readonly onAdopt: (fu: WorldOpenFollowupItem) => void;
   readonly onDiscard: (fu: WorldOpenFollowupItem) => void;
-  readonly onInspectObjective: (commodoreActorId: string, objectiveId: string) => void;
-  readonly onOpenInConsole: (commodoreId: string, objectiveId: string) => void;
+  readonly onOpenDetail: TrophyOpenDetailFn;
 }) {
   const key = followupKey(fu);
   const isBusy = actionState.status === "adopting" || actionState.status === "discarding";
@@ -848,14 +908,17 @@ const TrophyFollowupCard = memo(function TrophyFollowupCard({
                 type="button"
                 className="the-world-th-btn is-primary"
                 data-trophy-open-created-btn="true"
+                data-world-detail-opener={`th:fu-created:${key}`}
                 aria-label={t("followupOpenCreatedAria")}
                 onClick={() => {
-                  playDistrictSelect();
-                  if (fu.commodoreActorId) {
-                    onInspectObjective(fu.commodoreActorId, resolvedCreatedId);
-                  } else {
-                    onOpenInConsole(fu.commodoreId, resolvedCreatedId);
-                  }
+                  onOpenDetail({
+                    objectiveId: resolvedCreatedId,
+                    commodoreId: fu.commodoreId,
+                    commodoreActorId: fu.commodoreActorId,
+                    section: "brief",
+                    intent: "detail",
+                    openerKey: `th:fu-created:${key}`,
+                  });
                 }}
               >
                 <WorldIcon name="inspect" size={12} tone="moss" />
@@ -891,14 +954,17 @@ const TrophyFollowupCard = memo(function TrophyFollowupCard({
                 type="button"
                 className="the-world-th-btn is-accent"
                 data-trophy-adopt-btn="true"
+                data-world-detail-opener={`th:fu-review:${key}`}
                 aria-label={t("followupReviewOnBoardAria", { title: fu.title })}
                 onClick={() => {
-                  playDistrictSelect();
-                  if (fu.commodoreActorId) {
-                    onInspectObjective(fu.commodoreActorId, fu.objectiveId);
-                  } else {
-                    onOpenInConsole(fu.commodoreId, fu.objectiveId);
-                  }
+                  onOpenDetail({
+                    objectiveId: fu.objectiveId,
+                    commodoreId: fu.commodoreId,
+                    commodoreActorId: fu.commodoreActorId,
+                    section: "followup",
+                    intent: "followup",
+                    openerKey: `th:fu-review:${key}`,
+                  });
                 }}
               >
                 <WorldIcon name="inspect" size={12} tone="amber" />
@@ -923,14 +989,21 @@ const TrophyFollowupCard = memo(function TrophyFollowupCard({
               </button>
             ) : null}
 
-            {fu.commodoreActorId ? (
+            {fu.objectiveId ? (
               <button
                 type="button"
                 className="the-world-th-btn"
+                data-world-detail-opener={`th:fu:${key}`}
                 aria-label={t("actionInspectObjectiveAria", { title: fu.objectiveTitle })}
                 onClick={() => {
-                  playDistrictSelect();
-                  onInspectObjective(fu.commodoreActorId!, fu.objectiveId);
+                  onOpenDetail({
+                    objectiveId: fu.objectiveId,
+                    commodoreId: fu.commodoreId,
+                    commodoreActorId: fu.commodoreActorId,
+                    section: "followup",
+                    intent: "followup",
+                    openerKey: `th:fu:${key}`,
+                  });
                 }}
               >
                 <WorldIcon name="inspect" size={12} tone="cerulean" />
@@ -1028,6 +1101,7 @@ function WorldTrophyHallInner({
   onVisitCommodore,
   onOpenDialogue,
   onInspectObjective,
+  onOpenObjectiveDetail,
   onWarpToVillage,
   onClose,
 }: WorldTrophyHallProps) {
@@ -1537,6 +1611,37 @@ function WorldTrophyHallInner({
     [deps],
   );
 
+  const handleOpenDetailFromTrophy = useCallback<TrophyOpenDetailFn>(
+    (params) => {
+      if (onOpenObjectiveDetail) {
+        onOpenObjectiveDetail({
+          objectiveId: params.objectiveId,
+          commodoreId: params.commodoreId,
+          section: params.section,
+          intent: params.intent,
+          openerKey: params.openerKey,
+          fallbackSelector: ".the-world-quest-board .the-world-chat-icon-btn",
+          returnToWorld: params.returnToWorld ?? true,
+          questBoardContext: {
+            tab: "completed",
+            commodoreId: selectedCommodoreId === "all" ? null : selectedCommodoreId,
+            section,
+          },
+        });
+        return;
+      }
+      if (params.returnToWorld !== false && params.commodoreActorId) {
+        playDistrictSelect();
+        onInspectObjective(params.commodoreActorId, params.objectiveId);
+        return;
+      }
+      if (params.commodoreId) {
+        handleOpenInConsole(params.commodoreId, params.objectiveId);
+      }
+    },
+    [handleOpenInConsole, onInspectObjective, onOpenObjectiveDetail, section, selectedCommodoreId],
+  );
+
   const handleAdoptFollowup = useCallback(
     async (fu: WorldOpenFollowupItem) => {
       if (!deps.adoptObjectiveFollowup) return;
@@ -1826,8 +1931,7 @@ function WorldTrophyHallInner({
                   onWarpToVillage={onWarpToVillage}
                   onVisitCommodore={onVisitCommodore}
                   onOpenDialogue={onOpenDialogue}
-                  onInspectObjective={onInspectObjective}
-                  onOpenInConsole={handleOpenInConsole}
+                  onOpenDetail={handleOpenDetailFromTrophy}
                   onClose={onClose}
                 />
               );
@@ -1888,7 +1992,7 @@ function WorldTrophyHallInner({
                       pr={pr}
                       ownerTone={actor?.tone ?? pr.commodoreTone}
                       t={t}
-                      onInspectObjective={onInspectObjective}
+                      onOpenDetail={handleOpenDetailFromTrophy}
                     />
                   );
                 })}
@@ -1952,7 +2056,7 @@ function WorldTrophyHallInner({
                           ownerTone={actor?.tone ?? ev.commodoreTone}
                           t={t}
                           onOpenPreview={handleOpenPreview}
-                          onInspectObjective={onInspectObjective}
+                          onOpenDetail={handleOpenDetailFromTrophy}
                         />
                       );
                     })}
@@ -1986,6 +2090,7 @@ function WorldTrophyHallInner({
                           artifact={artifact}
                           ownerTone={actor?.tone ?? artifact.commodoreTone}
                           t={t}
+                          onOpenDetail={handleOpenDetailFromTrophy}
                         />
                       );
                     })}
@@ -2062,8 +2167,7 @@ function WorldTrophyHallInner({
                       onToggleExpand={handleToggleFollowup}
                       onAdopt={handleAdoptFollowup}
                       onDiscard={handleDiscardFollowup}
-                      onInspectObjective={onInspectObjective}
-                      onOpenInConsole={handleOpenInConsole}
+                      onOpenDetail={handleOpenDetailFromTrophy}
                     />
                   );
                 })}
@@ -2211,6 +2315,7 @@ export const WorldTrophyHall = memo(WorldTrophyHallInner, (prev, next) => (
   && prev.onVisitCommodore === next.onVisitCommodore
   && prev.onOpenDialogue === next.onOpenDialogue
   && prev.onInspectObjective === next.onInspectObjective
+  && prev.onOpenObjectiveDetail === next.onOpenObjectiveDetail
   && prev.onWarpToVillage === next.onWarpToVillage
   && prev.onClose === next.onClose
   && sameCommodoreActors(prev.actors, next.actors)

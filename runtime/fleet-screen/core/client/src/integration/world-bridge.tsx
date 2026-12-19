@@ -23,6 +23,7 @@ import {
   COMMODORE_SURFACE_ID,
   openCommodoreConversation,
 } from "../../../../features/commodore/client/commodore-conversation.js";
+import { clearObjectiveDetailReturn } from "../../../../features/commodore/client/commodore-objective-panel-store.js";
 import type { AgentConversationProps } from "../../../../features/execution/shared/chat-renderer.js";
 import { readCommodoreList, setZoneCommodore, subscribeCommodoreList } from "../../../../features/commodore/client/commodore-list.js";
 import { requestCommodoreCreate } from "../../../../features/commodore/client/commodore-create-modal.js";
@@ -95,7 +96,7 @@ import {
 import { getState as getConsoleState } from "./store.js";
 import type { ConversationSpeaker, GroupTimelineEntry } from "../../../../features/execution/shared/conversation/types.js";
 import { followupsJudgeable, livePersonHold } from "@fleet-console/protocol/features/objectives/shared/board-state";
-import type { Objective } from "@fleet-console/protocol/features/objectives/shared/types";
+import type { Objective, PersonHoldTarget } from "@fleet-console/protocol/features/objectives/shared/types";
 import { bandReason } from "../../../../features/objectives/client/board-actions.js";
 import { resultFileUrl } from "../../../../features/objectives/client/file-urls.js";
 import { newBatchId, openFollowups } from "../../../../features/objectives/client/followups.js";
@@ -118,8 +119,13 @@ import {
   subscribeObjectiveOrFinished,
 } from "../../../../features/objectives/client/objectives-state.js";
 import { openObjectiveConversation } from "../../../../features/objectives/client/fresh-conversation.js";
+import { openObjectiveDetail } from "../../../../features/objectives/client/unified-detail-nav.js";
 import { EvidenceTextContent, safeExternalResultUrl } from "../../../../features/objectives/client/result-content.js";
-import type { WorldConversationInitialIntent, WorldObjectiveLiveSummary } from "../../../../features/the-world/client/deps.js";
+import type {
+  WorldConversationInitialIntent,
+  WorldObjectiveLiveSummary,
+  WorldOpenObjectiveDetailRequest,
+} from "../../../../features/the-world/client/deps.js";
 import type { ObjectiveClusterSource } from "../../../../features/objectives/shared/objective-clusters.js";
 import {
   THE_WORLD_METRICS_PATH,
@@ -169,6 +175,7 @@ import {
 } from "../../../../features/commodore/client/taskforce/state.js";
 import { useCommandBoardCounts } from "../../../../features/workspace/client/command-board/command-board-data.js";
 import { closeCommandBoard, openCommandBoard } from "../../../../features/workspace/client/command-board/command-board-store.js";
+import { closeStageView } from "../../../../features/workspace/client/conversation/stage-view-store.js";
 import { ContextRailHost } from "../../../../features/workspace/client/conversation/context-rail/rail.js";
 import { contextRailExtraFlyoutId, setContextFlyout } from "../../../../features/workspace/client/conversation/context-rail/store.js";
 import { ConversationDockHost } from "../../../../features/workspace/client/conversation/conversation-dock-height.js";
@@ -1760,6 +1767,56 @@ export function openCommandBoardInConsole(commodoreId?: string): void {
 
 export function closeCommandBoardInConsole(): void {
   closeCommandBoard();
+}
+
+export function openObjectiveDetailInConsole(request: WorldOpenObjectiveDetailRequest): void {
+  closeCommandBoard();
+  closeStageView();
+  const live = findAnyObjective(request.objectiveId);
+  const commodoreId = request.commodoreId ?? live?.commodoreId ?? undefined;
+  let section = request.section;
+  let decisionTarget: PersonHoldTarget | undefined;
+
+  if (request.intent === "review") {
+    if (live && !live.removed) {
+      if (livePersonHold(live, "review")) {
+        decisionTarget = "review";
+      } else if (livePersonHold(live, "criteria")) {
+        section = section ?? "criteria";
+        decisionTarget = "criteria";
+      } else if (livePersonHold(live, "followup")) {
+        section = section ?? "followup";
+        decisionTarget = "followup";
+      } else if ((live.criteriaProposals?.length ?? 0) > 0) {
+        section = section ?? "criteria";
+      } else {
+        decisionTarget = "review";
+      }
+    } else {
+      decisionTarget = "review";
+    }
+  } else if (request.intent === "followup") {
+    section = section ?? "followup";
+    if (live && !live.removed && livePersonHold(live, "followup")) {
+      decisionTarget = "followup";
+    }
+  } else if (request.intent === "results") {
+    section = section ?? "evidence";
+  }
+
+  openObjectiveDetail({
+    objectiveId: request.objectiveId,
+    ...(commodoreId ? { commodoreId } : {}),
+    ...(request.missionId ? { missionId: request.missionId } : {}),
+    ...(section ? { section } : {}),
+    ...(decisionTarget ? { decisionTarget } : {}),
+    ...(request.onReturn ? { onReturn: request.onReturn } : {}),
+  });
+  suspendTheWorld();
+}
+
+export function clearObjectiveDetailReturnInWorld(): void {
+  clearObjectiveDetailReturn();
 }
 
 export function toggleCommodoreRoutineInWorld(

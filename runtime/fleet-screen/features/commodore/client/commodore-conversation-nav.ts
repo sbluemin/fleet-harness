@@ -6,6 +6,7 @@ import type { ClientTheaterInboxCapability } from "../../workspace/shared/theate
 import { registerConnectionSwitchReset } from "../../../core/client/src/runtime/store-classification.js";
 import { registerObjectiveDetailOpener } from "../../objectives/client/unified-detail-nav.js";
 import {
+  clearObjectiveDetailReturn,
   focusCommanderObjectivePanel,
   getActiveCommanderPanelHostId,
   isCurrentObjectivePanelDrawerLayout,
@@ -147,14 +148,21 @@ registerConnectionSwitchReset("commodore:conversation-nav", () => {
 export function connectCommodoreConversation(next: ClientConversationCapability | undefined, nextInbox?: ClientTheaterInboxCapability): () => void {
   port = next ?? null;
   inbox = nextInbox ?? null;
-  const unregisterDetail = registerObjectiveDetailOpener(({ commodoreId, objectiveId, ...focus }) => {
+  const unregisterDetail = registerObjectiveDetailOpener(({ commodoreId, objectiveId, onReturn, opener, ...focus }) => {
+    const detailFocus = {
+      ...(focus.missionId ? { missionId: focus.missionId } : {}),
+      ...(focus.section ? { section: focus.section } : {}),
+      ...(focus.decisionTarget ? { decisionTarget: focus.decisionTarget } : {}),
+      ...(onReturn || opener ? { autoFocus: true } : {}),
+    };
+    const returnOptions = onReturn ? { onReturn } : undefined;
     if (getActiveCommanderPanelHostId() === objectiveId) {
-      focusCommanderObjectivePanel(objectiveId, focus, isCurrentObjectivePanelDrawerLayout());
+      focusCommanderObjectivePanel(objectiveId, detailFocus, isCurrentObjectivePanelDrawerLayout(), returnOptions);
       return;
     }
     if (!commodoreId || !openCommodoreConversation(commodoreId)) return;
     setCommodoreMapMode(commodoreId, "chat");
-    setExpandedObjective(commodoreId, objectiveId, focus);
+    setExpandedObjective(commodoreId, objectiveId, detailFocus, returnOptions);
     setObjectivePanelOpen(commodoreId, true, isCurrentObjectivePanelDrawerLayout());
   });
   return () => {
@@ -240,6 +248,7 @@ export function commodoreHomeTheater(commodoreId: string): string | undefined {
 /** 가운데 칸에 그 Theater 의 사령관을 세운다. 대화 중심 화면이 꺼져 있으면 false — 부르는 쪽이 시트로 돌아간다. Theater id는 UUID가 아니라 여기서 거절한다. */
 export function openCommodoreConversation(commodoreId: string, options: CommodoreConversationOptions = {}): boolean {
   if (!port || !port.isActive() || !COMMODORE_UUID.test(commodoreId)) return false;
+  clearObjectiveDetailReturn();
   // 그 사령관 자기 Theater 목록의 첫 Theater 를 대화 파라미터에 둔다. 패널이 열리는 화면 Theater는 이 값이다.
   // 섹션 문맥은 theater()가 사령관 UUID로 돌려 주고, Inbox도 그 UUID를 쓴다.
   const theaterId = commodoreHomeTheater(commodoreId);
