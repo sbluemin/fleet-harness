@@ -6666,6 +6666,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
             mode={store.minimapMode}
             villages={snapshot.villages}
             actors={snapshot.actors}
+            selectedCommodoreId={selectedActor?.commodoreId ?? deps.getViewedCommodoreId()}
             pendingApprovals={questBoardData.pendingApprovals}
             taskforces={taskforces}
             pinnedDestinations={store.pinnedDestinations}

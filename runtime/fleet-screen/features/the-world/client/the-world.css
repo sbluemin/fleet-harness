@@ -12437,20 +12437,37 @@ html[data-window-drag="true"] .the-world-root :is(
   stroke: color-mix(in oklab, var(--world-ink-amber) 64%, transparent);
 }
 
-.the-world-minimap-village[data-tone="crimson"] { --mm-tone: var(--world-ink-crimson); }
-.the-world-minimap-village[data-tone="amber"] { --mm-tone: var(--world-ink-amber); }
-.the-world-minimap-village[data-tone="moss"] { --mm-tone: var(--world-ink-moss); }
-.the-world-minimap-village[data-tone="teal"] { --mm-tone: var(--world-ink-teal); }
-.the-world-minimap-village[data-tone="cerulean"] { --mm-tone: var(--world-ink-cerulean); }
-.the-world-minimap-village[data-tone="indigo"] { --mm-tone: var(--world-ink-indigo); }
-.the-world-minimap-village[data-tone="plum"] { --mm-tone: var(--world-ink-plum); }
-.the-world-minimap-village[data-tone="rose"] { --mm-tone: var(--world-ink-rose); }
+.the-world-minimap-village[data-tone="crimson"],
+.the-world-minimap-village-face[data-tone="crimson"] { --mm-tone: var(--world-ink-crimson); }
+.the-world-minimap-village[data-tone="amber"],
+.the-world-minimap-village-face[data-tone="amber"] { --mm-tone: var(--world-ink-amber); }
+.the-world-minimap-village[data-tone="moss"],
+.the-world-minimap-village-face[data-tone="moss"] { --mm-tone: var(--world-ink-moss); }
+.the-world-minimap-village[data-tone="teal"],
+.the-world-minimap-village-face[data-tone="teal"] { --mm-tone: var(--world-ink-teal); }
+.the-world-minimap-village[data-tone="cerulean"],
+.the-world-minimap-village-face[data-tone="cerulean"] { --mm-tone: var(--world-ink-cerulean); }
+.the-world-minimap-village[data-tone="indigo"],
+.the-world-minimap-village-face[data-tone="indigo"] { --mm-tone: var(--world-ink-indigo); }
+.the-world-minimap-village[data-tone="plum"],
+.the-world-minimap-village-face[data-tone="plum"] { --mm-tone: var(--world-ink-plum); }
+.the-world-minimap-village[data-tone="rose"],
+.the-world-minimap-village-face[data-tone="rose"] { --mm-tone: var(--world-ink-rose); }
 
 .the-world-minimap-village-dot {
   fill: var(--mm-tone);
   stroke: oklch(14% 0.016 250 / 90%);
   stroke-width: 1.35;
-  transition: transform var(--duration-fast) var(--ease-soft);
+  transition: transform var(--duration-fast) var(--ease-soft), opacity var(--duration-fast) var(--ease-soft);
+}
+
+.the-world-minimap-village.is-selected .the-world-minimap-village-dot {
+  stroke: var(--world-ink-amber);
+  stroke-width: 1.85;
+}
+
+.the-world-minimap-village.is-face-active .the-world-minimap-village-dot {
+  opacity: 0;
 }
 
 .the-world-minimap-tier5-halo {
@@ -12502,6 +12519,7 @@ html[data-window-drag="true"] .the-world-root :is(
   stroke-width: 1.05;
 }
 
+.the-world-minimap-node-label.is-face-active .the-world-minimap-node-label-bg,
 .the-world-minimap-node-label.is-hovered .the-world-minimap-node-label-bg {
   fill: oklch(19% 0.018 250 / 94%);
   stroke: color-mix(in oklab, var(--world-ink-amber) 72%, transparent);
@@ -17604,6 +17622,13 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
 
 .the-world-root[data-sky-phase="day"] .the-world-minimap-node-label.is-approval .the-world-minimap-node-label-bg {
   stroke: var(--warn);
+  stroke-width: 1.15;
+}
+
+.the-world-root[data-sky-phase="day"] .the-world-minimap-node-label.is-face-active .the-world-minimap-node-label-bg,
+.the-world-root[data-sky-phase="day"] .the-world-minimap-node-label.is-hovered .the-world-minimap-node-label-bg {
+  fill: oklch(100% 0 none / 98%);
+  stroke: color-mix(in oklab, var(--world-ink-amber) 74%, oklch(42% 0.016 248 / 34%));
   stroke-width: 1.15;
 }
 
@@ -26099,10 +26124,88 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   padding-bottom: 10px;
 }
 
+.the-world-root .the-world-minimap-svg-stage {
+  position: relative;
+  width: min(100%, 350px);
+  aspect-ratio: 1 / 1;
+  height: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.the-world-root .the-world-minimap-svg-stage .the-world-minimap-svg {
+  width: 100%;
+  height: 100%;
+  max-width: 100%;
+  max-height: 100%;
+  display: block;
+}
+
+.the-world-root .the-world-minimap-village-face {
+  position: absolute;
+  z-index: 2;
+  width: 30px;
+  height: 30px;
+  transform: translate(-50%, -50%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  border: 1.5px solid color-mix(in oklab, var(--mm-tone, var(--world-ink-amber)) 74%, var(--world-hud-border));
+  background: var(--world-read-glass-strong);
+  box-shadow:
+    0 2px 10px oklch(10% 0.018 250 / 26%),
+    0 0 0 2px color-mix(in oklab, var(--mm-tone, var(--world-ink-amber)) 22%, transparent);
+  pointer-events: none;
+}
+
+.the-world-root .the-world-minimap-village-face.is-hovered {
+  border-width: 2px;
+  box-shadow:
+    0 3px 12px oklch(10% 0.018 250 / 34%),
+    0 0 0 2.5px color-mix(in oklab, var(--mm-tone, var(--world-ink-amber)) 32%, transparent);
+}
+
+.the-world-root .the-world-minimap-village-face .mongle-avatar {
+  display: block;
+  flex-shrink: 0;
+}
+
+.the-world-root .the-world-minimap-face-badge {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.the-world-root .the-world-minimap-face-badge.is-attention {
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: var(--warn);
+  border: 1.1px solid var(--world-minimap-dot-stroke, oklch(14% 0.016 250 / 92%));
+  color: oklch(14% 0.012 250);
+  font-family: var(--font-ui);
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-bold);
+  line-height: 1;
+}
+
+.the-world-root .the-world-minimap-face-badge.is-attention.is-left {
+  right: auto;
+  left: -4px;
+}
+
 .the-world-root .the-world-minimap-tactical-hover {
   position: absolute;
   left: 50%;
   bottom: 10px;
+  z-index: 3;
   transform: translateX(-50%);
   max-width: calc(100% - 24px);
   display: inline-flex;
