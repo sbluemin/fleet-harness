@@ -597,8 +597,14 @@
   justify-content: flex-end;
 }
 
+.rtui-dialog--managed .rtui-btn {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .rtui-dialog--managed .rtui-actions .rtui-btn {
-  min-width: 72px;
+  min-width: min(72px, 100%);
 }
 
 /* macOS OS permissions section (preserved, re-tokenized) */

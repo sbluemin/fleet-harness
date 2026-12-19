@@ -8264,7 +8264,7 @@ button.side-bar-cluster-row-glyph.is-actionable:focus-visible {
   overflow-wrap: anywhere;
   line-height: 1.55;
 }
-.console-version-detail { padding: 0 var(--space-3); white-space: normal; }
+.console-version-detail { margin-bottom: var(--space-1); padding: 0 var(--space-3); white-space: normal; }
 /* 글자 줄은 메뉴 행의 글자와 같은 안쪽 선에 선다 — 버튼 행과 본문이 한 세로선을 공유한다. */
 .console-management-summary,
 .console-management > p,
@@ -8282,7 +8282,7 @@ button.side-bar-cluster-row-glyph.is-actionable:focus-visible {
   gap: var(--space-1) var(--space-2);
   margin-top: var(--space-1);
 }
-.console-management-version > strong { flex: 1 1 12ch; min-width: 0; }
+.console-management-version > strong { flex: 1 1 auto; min-width: 0; }
 .console-management p.is-warn { color: var(--warn-ink); }
 .console-management [role="alert"] { color: var(--coral-ink); }
 
@@ -8327,17 +8327,20 @@ button.side-bar-cluster-row-glyph.is-actionable:focus-visible {
   align-items: center;
   gap: var(--space-1) var(--space-2);
   margin-left: auto;
+  max-width: 100%;
 }
 .console-management-buttons > button {
   flex: none;
+  max-width: 100%;
   justify-content: center;
   padding-inline: var(--space-3);
   text-align: center;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .console-management button.is-primary { background: var(--control-rest); color: var(--brass-ink); font-weight: var(--weight-bold); }
 .console-management button.is-primary:hover:not(:disabled) { background: var(--control-rest-hover); }
-.console-management button.is-primary:disabled { background: var(--control-rest); color: var(--text-secondary); cursor: progress; }
+.console-management button.is-primary:disabled { background: var(--control-rest); color: var(--text-secondary); }
 .console-management button.is-quiet { color: var(--text-secondary); }
 .console-management button.is-quiet:hover:not(:disabled) { color: var(--text-primary); }
 /* 위험 동작은 coral 글자 하나로만 말한다(메뉴의 연결 해제 행과 같은 문장). */
