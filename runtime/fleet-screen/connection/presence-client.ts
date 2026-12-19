@@ -134,6 +134,8 @@ export interface PresenceClient {
    * Releasing (`false`) discards pending activity transitions and cancels the editing idle timer.
    */
   setSender(active: boolean): void;
+  /** Stop deferred writes on window blur, retaining only a stable viewing activity. */
+  suspendActivity(): void;
   /** Subscribe to sender-ownership changes. */
   subscribeSender(listener: (active: boolean) => void): () => void;
 
@@ -286,14 +288,17 @@ export function createPresenceClient(options: CreatePresenceClientOptions): Pres
     }
   }
 
-  function resetSocketState(notify: boolean): void {
-    clearAllMobileAwayTimers();
+  function cancelPendingActivity(): void {
     activityFlushTimer = clearTimer(activityFlushTimer);
     editingIdleTimer = clearTimer(editingIdleTimer);
     editingTarget = null;
     pendingActivity = null;
     lastSentActivity = null;
+  }
 
+  function resetSocketState(notify: boolean): void {
+    clearAllMobileAwayTimers();
+    cancelPendingActivity();
     deviceTracker.reset();
     outboundSeq.reset();
     rateLimiter.reset();
@@ -590,17 +595,20 @@ export function createPresenceClient(options: CreatePresenceClientOptions): Pres
     setSender(active) {
       if (disposed || senderActive === active) return;
       senderActive = active;
-      // Always clear `lastSentActivity` when sender ownership changes so reclaiming
-      // ownership can re-emit the same surface/target/mode without duplicate suppression.
-      lastSentActivity = null;
-      if (!active) {
-        pendingActivity = null;
-        activityFlushTimer = clearTimer(activityFlushTimer);
-        editingTarget = null;
-        editingIdleTimer = clearTimer(editingIdleTimer);
-      }
+      cancelPendingActivity();
       for (const listener of [...senderListeners]) {
         listener(active);
+      }
+    },
+    suspendActivity() {
+      // Never send a delayed non-idle transition from a background window. A
+      // release can still drain safely and must survive a blur while throttled.
+      if (pendingActivity?.mode === "idle") return;
+      const last = lastSentActivity;
+      const switched = pendingActivity && pendingActivity.target !== last?.target;
+      cancelPendingActivity();
+      if (last && last.mode !== "idle" && (last.mode !== "viewing" || switched)) {
+        submitActivity({ surface: last.surface, target: null, mode: "idle" });
       }
     },
     subscribeSender(listener) {

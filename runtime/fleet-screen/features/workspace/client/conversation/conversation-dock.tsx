@@ -21,7 +21,7 @@ import {
   useOptionalServerStores,
   useOptionalSlotValue,
 } from "../../../../core/client/src/runtime/screen-context.js";
-import { getServerStorePresence } from "../../../../core/client/src/runtime/server-presence.js";
+import { getServerStorePresence, presenceDeviceName } from "../../../../core/client/src/runtime/server-presence.js";
 import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
 import type { PresenceListSnapshot } from "../../../../connection/index.js";
 import { useManagedServer } from "../../../../core/client/src/runtime/managed-server.js";
@@ -136,8 +136,7 @@ function SidebarEmblemPresenceSection({ store }: { readonly store: ServerStore |
     <div className="sidebar-emblem-presence" role="none">
       <ul className="sidebar-emblem-presence-list" aria-label={t("chrome.presence.devicesLabel")}>
         {snapshot.devices.map((device) => {
-          const name = device.name.replace(/^(Browser|Desktop) (?=\d+$)/, () =>
-            t(`chrome.presence.kind.${device.kind}`) + " ");
+          const name = presenceDeviceName(device, t(`chrome.presence.kind.${device.kind}`));
           const stateLabel = t(device.state === "online" ? "chrome.presence.state.online" : "chrome.presence.state.away");
           const activityText = device.activity
             ? `${t(presenceSurfaceLabelKey(device.activity.surface))} · ${t(presenceModeLabelKey(device.activity.mode))}`

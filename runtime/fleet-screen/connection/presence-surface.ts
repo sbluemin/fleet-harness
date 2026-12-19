@@ -1,110 +1,274 @@
-import type { PresenceSurface } from "@fleet-console/protocol/foundation/presence/contract";
-import type { PresenceActivityInput, PresenceClient } from "./presence-client.js";
-import { createPresencePointerController, type PresencePointerControllerOptions } from "./presence-pointer.js";
+import {
+  isPresenceSurface,
+  parsePresenceTarget,
+  type PresenceSurface,
+} from "@fleet-console/protocol/foundation/presence/contract";
+import type { PresenceActivityInput, PresenceClient, PresenceDeviceView } from "./presence-client.js";
+import {
+  createPresencePointerController,
+  type PresenceAnchorRegistration,
+  type PresencePointerController,
+  type PresencePointerStats,
+} from "./presence-pointer.js";
+
+type Mode = Exclude<PresenceActivityInput["mode"], "idle">;
+type Anchor = Omit<PresenceAnchorRegistration, "surface" | "target">;
+
+interface Target {
+  readonly surface: PresenceSurface;
+  readonly target: string;
+  readonly element: Element;
+}
+
+interface Panel {
+  registerAnchor(anchor: Anchor): () => void;
+  /** Only for actual input or actions. Never pass field contents. */
+  activate(mode?: Mode): void;
+  /** A delayed update must not claim activity from a different panel. */
+  setMode(mode: Mode): void;
+  dispose(): void;
+}
+
+interface Layer {
+  registerTarget(view: Target): Panel;
+  getStats(): PresencePointerStats;
+}
+
+interface ActivePanel extends Target {
+  readonly pointer: PresencePointerController;
+  readonly doc: Document;
+  readonly bindAnchors: () => void;
+  readonly unbindAnchors: () => void;
+}
+
+const emptyStats: PresencePointerStats = {
+  registeredAnchors: 0, activeCursors: 0, activeRipples: 0,
+  hasScheduledFrame: false, hasScrollResizeListeners: false, outgoingListeners: 0,
+};
 
 /**
- * Bind once per participating window and connection. Products explicitly select
- * the active target and register real elements, never the entire document.
+ * One connection has one v1 activity slot, even when several documents share it.
+ * Keep only live registrations strongly referenced. A cached layer can be reused
+ * after its last panel has released the DOM controller and subscriptions.
  */
-export function createPresenceSurface(
+export function createPresenceSurfaces(
   client: PresenceClient,
-  doc: Document,
-  options: Pick<PresencePointerControllerOptions, "requestAnimationFrame" | "cancelAnimationFrame" | "prefersReducedMotion"> = {},
+  deviceLabel: (device: PresenceDeviceView, doc: Document) => string,
 ) {
-  const pointer = createPresencePointerController({
-    ...options,
-    window: doc.defaultView ?? undefined,
-    document: doc,
-    getDeviceLabel: id => client.getSnapshot().devices.find(device => device.id === id)?.name ?? null,
-    onEmitCursor: sample => client.sendCursor(sample),
-    onEmitClick: sample => client.sendClick(sample),
-  });
-
-  type View = { readonly surface: PresenceSurface; readonly target: string };
-  let view: View | null = null;
-  let connected = client.isSupported();
+  const layers = new WeakMap<Document, Layer>();
+  const panels = new Set<Panel>();
+  let active: ActivePanel | null = null;
+  let blurred = false;
+  let supported = client.isSupported();
   let peers = new Set<string>();
+  let unsubscribe: Array<() => void> = [];
   let disposed = false;
 
   function syncAudience() {
-    const enabled = connected && client.isSender() && !doc.hidden && view !== null;
-    const active = enabled && view && client.getAudienceTargets().has(view.target) ? view.target : null;
-    pointer.setAudienceTargets(active ? [active] : []);
-    pointer.setLocalTarget(active);
+    if (!active) return;
+    const { target, pointer } = active;
+    const enabled = supported && client.isSender() && !active.doc.hidden && client.getAudienceTargets().has(target);
+    pointer.setLocalTarget(enabled ? target : null);
+    pointer.setAudienceTargets(enabled && !blurred ? [target] : []);
   }
 
-  function announce() {
-    syncAudience();
-    if (view && connected && client.isSender() && !doc.hidden) {
-      client.setActivity({ ...view, mode: "viewing" });
-    }
+  function report(mode: Mode) {
+    if (!active || blurred || !supported || !client.isSender() || active.doc.hidden) return;
+    client.setActivity({ surface: active.surface, target: active.target, mode });
   }
 
   function syncPeers() {
-    const { supported, devices } = client.getSnapshot();
+    const snapshot = client.getSnapshot();
+    const reconnected = !supported && snapshot.supported;
+    supported = snapshot.supported;
+    if (!active) return;
     const next = new Set<string>();
-    for (const device of devices) {
-      if (device.isSelf || device.state !== "online" || !view || device.activity?.target !== view.target) continue;
-      next.add(device.id);
+    for (const device of snapshot.devices) {
+      if (!device.isSelf && device.state === "online" && device.activity?.target === active.target) next.add(device.id);
     }
-    for (const id of peers) if (!next.has(id)) pointer.removeDevice(id);
+    for (const id of peers) if (!next.has(id)) active.pointer.removeDevice(id);
     peers = next;
-    if (connected === supported) return;
-    connected = supported;
-    if (!connected) pointer.clearAll();
-    announce();
+    syncAudience();
+    if (reconnected) report("viewing");
   }
 
-  function leave() {
-    if (view && connected && client.isSender()) {
-      client.setActivity({ surface: view.surface, target: null, mode: "idle" });
+  function subscribe() {
+    supported = client.isSupported();
+    unsubscribe = [
+      client.subscribe(syncPeers),
+      client.subscribeAudience(syncAudience),
+      client.subscribeSender(() => {
+        syncAudience();
+        report("viewing");
+      }),
+      client.subscribeCursor(payload => {
+        if (peers.has(payload.deviceId)) active?.pointer.applyCursor(payload);
+      }),
+      client.subscribeClick(payload => {
+        if (peers.has(payload.deviceId)) active?.pointer.applyClick(payload);
+      }),
+    ];
+  }
+
+  function select(next: ActivePanel | null, mode: Mode = "viewing") {
+    const previous = active;
+    if (previous === next && !blurred) {
+      report(mode);
+      return;
     }
-    pointer.setLocalTarget(null);
-    pointer.setAudienceTargets([]);
-    pointer.clearAll();
+    if (previous !== next) {
+      previous?.unbindAnchors();
+      previous?.pointer.setLocalTarget(null);
+      previous?.pointer.setAudienceTargets([]);
+      peers.clear();
+      active = next;
+      next?.bindAnchors();
+    }
+    blurred = false;
+    if (next) {
+      syncPeers();
+      report(mode);
+    } else if (previous && supported && client.isSender() && !disposed) {
+      client.setActivity({ surface: previous.surface, target: null, mode: "idle" });
+    }
   }
 
-  function onVisibility() {
-    if (doc.hidden) leave();
-    else announce();
-  }
+  function createLayer(doc: Document): Layer {
+    let pointer: PresencePointerController | undefined;
+    const roots = new Map<Element, ActivePanel>();
+    const history = new Set<ActivePanel>();
 
-  const unsubscribe = [
-    client.subscribe(syncPeers),
-    client.subscribeAudience(syncAudience),
-    client.subscribeSender(announce),
-    client.subscribeCursor(payload => {
-      if (peers.has(payload.deviceId)) pointer.applyCursor(payload);
-    }),
-    client.subscribeClick(payload => {
-      if (peers.has(payload.deviceId)) pointer.applyClick(payload);
-    }),
-  ];
-  doc.addEventListener("visibilitychange", onVisibility);
+    function onBlur() {
+      if (active?.doc !== doc || blurred) return;
+      // Keep receiving in a visible background window. Only another interaction
+      // may reclaim send ownership, never focus, deferred editing or a close.
+      blurred = true;
+      client.suspendActivity();
+      syncAudience();
+    }
+
+    function onVisibility() {
+      if (doc.hidden && active?.doc === doc) select(null);
+    }
+
+    function nearestRoot(element: Element | null): ActivePanel | undefined {
+      for (let el = element; el; el = el.parentElement) {
+        const root = roots.get(el);
+        if (root) return root;
+      }
+    }
+
+    function registerTarget({ surface, target, element }: Target): Panel {
+      if (disposed || element.ownerDocument !== doc || !isPresenceSurface(surface) || !parsePresenceTarget(target)) {
+        throw new Error("Invalid presence target or document");
+      }
+      if (roots.has(element)) throw new Error("Presence root is already registered");
+      if (!pointer) {
+        pointer = createPresencePointerController({
+          window: doc.defaultView ?? undefined,
+          document: doc,
+          getDeviceLabel(id) {
+            const device = client.getSnapshot().devices.find(row => row.id === id);
+            return device ? deviceLabel(device, doc) : null;
+          },
+          onEmitCursor: sample => client.sendCursor(sample),
+          onEmitClick: sample => client.sendClick(sample),
+        });
+        doc.addEventListener("visibilitychange", onVisibility);
+        doc.defaultView?.addEventListener("blur", onBlur);
+      }
+
+      // Only the selected registration binds its anchors, even if the same
+      // target has already reopened before an old panel finishes unmounting.
+      const anchors = new Set<{ registration: PresenceAnchorRegistration; off?: () => void }>();
+      const entry: ActivePanel = {
+        surface, target, element, pointer, doc,
+        bindAnchors() {
+          for (const anchor of anchors) anchor.off = entry.pointer.registerAnchor(anchor.registration);
+        },
+        unbindAnchors() {
+          for (const anchor of anchors) {
+            anchor.off?.();
+            anchor.off = undefined;
+          }
+        },
+      };
+      roots.set(element, entry);
+      const events = ["pointerdown", "keydown", "click"];
+      function onInteraction(event: Event) {
+        if (active === entry && !blurred) return;
+        if (nearestRoot(event.target as Element) === entry) panel.activate();
+      }
+
+      const panel: Panel = {
+        registerAnchor(anchor) {
+          if (!panels.has(panel) || anchor.element.ownerDocument !== doc) return () => {};
+          const registration: PresenceAnchorRegistration = {
+            ...anchor, surface, target,
+            matchesHitElement(hit, el) {
+              return nearestRoot(hit) === entry && (anchor.matchesHitElement?.(hit, el) ?? el.contains(hit));
+            },
+          };
+          const binding = { registration, off: active === entry ? entry.pointer.registerAnchor(registration) : undefined };
+          anchors.add(binding);
+          return () => {
+            if (anchors.delete(binding)) binding.off?.();
+          };
+        },
+        activate(mode = "viewing") {
+          if (!panels.has(panel) || doc.hidden || !element.isConnected) return;
+          history.delete(entry);
+          history.add(entry);
+          select(entry, mode);
+        },
+        setMode(mode) {
+          if (active === entry) report(mode);
+        },
+        dispose() {
+          if (!panels.delete(panel)) return;
+          for (const event of events) element.removeEventListener(event, onInteraction, true);
+          roots.delete(element);
+          history.delete(entry);
+          if (active === entry) {
+            const fallback = !disposed && !blurred && !doc.hidden
+              ? [...history].findLast(item => item.element.isConnected)
+              : null;
+            select(fallback ?? null);
+          }
+          anchors.clear();
+          if (roots.size === 0) {
+            doc.removeEventListener("visibilitychange", onVisibility);
+            doc.defaultView?.removeEventListener("blur", onBlur);
+            pointer?.destroy();
+            pointer = undefined;
+          }
+          if (panels.size === 0) {
+            for (const stop of unsubscribe) stop();
+            unsubscribe = [];
+          }
+        },
+      };
+      if (panels.size === 0) subscribe();
+      panels.add(panel);
+      for (const event of events) element.addEventListener(event, onInteraction, true);
+      return panel;
+    }
+
+    return { registerTarget, getStats: () => pointer?.getStats() ?? emptyStats };
+  }
 
   return {
-    registerAnchor: pointer.registerAnchor,
-    getStats: pointer.getStats,
-    /** Use null on route changes or when switching to a different server. */
-    setView(next: View | null) {
-      if (disposed) return;
-      if (!next) leave();
-      view = next;
-      syncPeers();
-      announce();
-    },
-    /** Report an actual edit or action, never the field value or input event. */
-    setMode(mode: Exclude<PresenceActivityInput["mode"], "idle">) {
-      if (disposed || !view || doc.hidden) return;
-      client.setActivity({ ...view, mode });
+    get(doc: Document): Layer {
+      let layer = layers.get(doc);
+      if (!layer) {
+        layer = createLayer(doc);
+        layers.set(doc, layer);
+      }
+      return layer;
     },
     dispose() {
-      if (disposed) return;
       disposed = true;
-      leave();
-      doc.removeEventListener("visibilitychange", onVisibility);
-      for (const stop of unsubscribe) stop();
-      pointer.destroy();
+      for (const panel of panels) panel.dispose();
     },
   };
 }

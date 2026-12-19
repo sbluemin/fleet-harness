@@ -38,6 +38,7 @@ import {
   isExcludedPresenceElement,
   isPointDisplayable,
   normalizedPointToClient,
+  updateCursorLabel,
   type PresenceClientPoint,
   type PresenceHitCheckTarget,
   type PresenceRectLike,
@@ -208,7 +209,7 @@ export function createPresencePointerController(
   let cursorFlushTimer: ReturnType<typeof globalThis.setTimeout> | null = null;
   let lastCursorEmitAtMs = -Infinity;
   let lastClickEmitAtMs = -Infinity;
-  let lastOutgoingVisible: { surface: PresenceSurface; target: string } | null = null;
+  let lastOutgoingVisible: PresenceCursorOutboundVisible | null = null;
 
   let rafId: number | null = null;
   let reprojectPending = false;
@@ -288,7 +289,7 @@ export function createPresencePointerController(
     if (!options.onEmitCursor || !canEmitPresencePointer(audienceTargets, sample.target)) return;
     lastCursorEmitAtMs = now();
     if (sample.visible) {
-      lastOutgoingVisible = { surface: sample.surface, target: sample.target };
+      lastOutgoingVisible = sample;
     } else if (lastOutgoingVisible?.target === sample.target) {
       lastOutgoingVisible = null;
     }
@@ -401,8 +402,16 @@ export function createPresencePointerController(
       // without scrolling. Observe only while marks exist and ignore our own DOM writes.
       if (doc?.body && typeof MutationObserver !== "undefined") {
         layoutObserver = new MutationObserver(records => {
-          if (records.some(record => !overlayRoot?.contains(record.target))) onScrollOrResize();
+          if (records.some(record => record.attributeName === "lang")) {
+            for (const state of cursors.values()) {
+              if (state.node) updateCursorLabel(state.node, options.getDeviceLabel?.(state.deviceId) ?? null);
+            }
+          }
+          if (records.some(record => record.attributeName !== "lang" && !overlayRoot?.contains(record.target))) {
+            onScrollOrResize();
+          }
         });
+        layoutObserver.observe(doc.documentElement, { attributeFilter: ["lang"] });
         layoutObserver.observe(doc.body, {
           subtree: true, childList: true, attributeFilter: ["hidden", "open", "aria-expanded", "inert"],
         });
@@ -451,18 +460,22 @@ export function createPresencePointerController(
     syncScrollResizeListeners();
   }
 
-  function scheduleStaleTimer(state: RemoteCursorState): void {
+  function fadeCursor(state: RemoteCursorState): void {
     if (state.staleTimer !== null) clearTimer(state.staleTimer);
-    state.staleTimer = setTimer(() => {
-      state.staleTimer = null;
-      if (destroyed) return;
-      if (isReducedMotion()) {
-        removeCursorState(state.deviceId);
-        return;
-      }
+    state.staleTimer = null;
+    if (isReducedMotion() || !reqFrame) {
+      removeCursorState(state.deviceId);
+    } else if (!state.fadingOut) {
       state.fadingOut = true;
       state.fadeStartMs = now();
       ensureFrameScheduled();
+    }
+  }
+
+  function scheduleStaleTimer(state: RemoteCursorState): void {
+    if (state.staleTimer !== null) clearTimer(state.staleTimer);
+    state.staleTimer = setTimer(() => {
+      if (!destroyed) fadeCursor(state);
     }, PRESENCE_TIMINGS.cursorStaleHideMs);
   }
 
@@ -648,6 +661,10 @@ export function createPresencePointerController(
         bucket.delete(entry);
         if (bucket.size === 0) entriesByKey.delete(key);
       }
+      if (lastOutgoingVisible?.target === registration.target && lastOutgoingVisible.anchor === registration.anchor
+        && !pendingOutgoing) {
+        handlePointerLeave(entry);
+      }
       if (!resolveUniqueRegistration(registration.target, registration.anchor)) {
         for (const [deviceId, state] of cursors) {
           if (state.target === registration.target && state.anchor === registration.anchor) removeCursorState(deviceId);
@@ -689,7 +706,8 @@ export function createPresencePointerController(
     if (getSeqTracker(payload.deviceId).accept(payload.seq) !== "apply") return false;
 
     if (!payload.visible) {
-      removeCursorState(payload.deviceId);
+      const state = cursors.get(payload.deviceId);
+      if (state?.target === payload.target) fadeCursor(state);
       if (!hasActiveAnimation()) stopFrame();
       return true;
     }
