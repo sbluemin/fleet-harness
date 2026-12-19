@@ -699,9 +699,17 @@ export function createPresenceHub(deps: PresenceHubDeps): PresenceHub {
     const { data } = parsed;
     socket.inboundSeq.accept(data.seq);
 
-    // Late `idle` from a non-representative tab must never overwrite pending or active state.
-    if (data.mode === "idle" && device.representativeSocketId !== null && device.representativeSocketId !== socket.id) {
-      return;
+    if (data.mode === "idle") {
+      // A release belongs to its window. A pending handoff can be cancelled
+      // by its claimant, but never by the outgoing representative.
+      if (device.representativeSocketId !== socket.id) {
+        if (device.pendingActivity?.socketId === socket.id) clearPendingActivity(device);
+        return;
+      }
+      if (device.pendingActivity && device.pendingActivity.socketId !== socket.id) {
+        clearRepresentativeActivity(device, socket);
+        return;
+      }
     }
 
     if (!device.rateLimiter.tryConsume("activity", now())) {
