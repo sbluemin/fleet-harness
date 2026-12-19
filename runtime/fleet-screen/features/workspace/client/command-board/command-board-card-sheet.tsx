@@ -27,7 +27,7 @@ import { useCommodore } from "../../../commodore/client/commodore-state.js";
 import { commodoreConsultationCutoff } from "../../../commodore/client/commodore-chat.js";
 import { projectCommodoreObjectiveSplit, type ObjectivePanelTimeline } from "../../../commodore/client/commodore-objective-timeline.js";
 import { useCommodoreObjectiveIndex } from "../../../commodore/client/commodore-reference-input.js";
-import { buildDispatchTimeline } from "../../../execution/client/agent/chat/group/dispatch-flow-model.js";
+import { buildDispatchGroups } from "../../../execution/client/agent/chat/group/dispatch-flow-model.js";
 import { ConversationCommodoreContext } from "../../../execution/client/agent/chat/group/speaker-mark.js";
 import { openObjectiveDetail, type OpenObjectiveDetailRequest } from "../../../objectives/client/unified-detail-nav.js";
 import type { CommodoreReferenceValue } from "../../../commodore/client/commodore-reference-input.js";
@@ -404,8 +404,7 @@ function ObjectiveFlowFooter({ timeline, commodoreId, objectiveId, language, onO
   onOpenObjective?: (() => void) | undefined;
 }) {
   const ct = getCommodoreT(language);
-  const groups = useMemo(() => buildDispatchTimeline(timeline?.boardActions ?? [], language, false)
-    .flatMap((entry) => entry.kind === "dispatch-group" ? [entry.group] : [])
+  const groups = useMemo(() => buildDispatchGroups(timeline?.boardActions ?? [], language)
     .map((group) => {
       const own = group.targets.filter((target) => target.targetId === objectiveId);
       return own.length > 0 && own.length < group.targets.length ? { ...group, targets: own } : group;

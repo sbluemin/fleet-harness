@@ -69,7 +69,7 @@ export interface AgentConversationProps {
    */
   readonly speakerMarks?: boolean;
   /**
-   * Nameplates (speaker name and section chip) above agent bubbles and dispatch turns. Defaults to `true`.
+   * Nameplates (speaker name and section chip) above agent bubbles. Defaults to `true`.
    * Pass `false` in one-to-one Commodore chats where the top avatar header already identifies the speaker.
    */
   readonly speakerNames?: boolean;
@@ -102,10 +102,8 @@ export interface AgentConversationProps {
   readonly onOpenReportObjective?: ((objectiveId: string, commodoreId?: string) => void) | undefined;
   /** A board-action line's link (`label`) and what it opens. Without it the line only unfolds its reason. */
   readonly openBoardAction?: { readonly label: string; readonly open: (entry: Extract<GroupTimelineEntry, { kind: "board-action" }>) => void } | null;
-  /** Group consecutive board actions, consultations, and asks into an inline Outer-Loop dispatch flow instead of flat center log lines. */
-  readonly boardActionFlow?: boolean;
-  /** When `boardActionFlow` is active, omit inline objective orchestration flow blocks (`dispatch-group`) while keeping consultations, asks, alerts, and normal entries. */
-  readonly hideDispatchFlow?: boolean;
+  /** Render Commodore consultations, human questions and runtime alerts as cards. */
+  readonly commodoreExchanges?: boolean;
   /** After the latest entries, inside the scrolling log and above the working line. Follows the bottom while the person is there. */
   readonly cards?: ReactNode;
   /**

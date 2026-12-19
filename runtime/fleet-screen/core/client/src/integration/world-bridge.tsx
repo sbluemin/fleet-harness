@@ -1173,14 +1173,9 @@ function WorldCommodoreConversationHost({
   const openBoardAction = useMemo<AgentConversationProps["openBoardAction"]>(() => ({
     label: ct("commodore.trail.open"),
     open: (entry) => {
-      if (entry.objectiveId.startsWith("commodore:")) {
-        const targetCommodoreId = entry.objectiveId.slice("commodore:".length);
-        if (targetCommodoreId) onOpenCommodore?.(targetCommodoreId);
-      } else if (entry.objectiveId) {
-        onOpenObjective(entry.objectiveId);
-      }
+      if (entry.objectiveId) onOpenObjective(entry.objectiveId);
     },
-  }), [ct, onOpenObjective, onOpenCommodore]);
+  }), [ct, onOpenObjective]);
 
   const failMap = useCallback((error: unknown) => setMapFailure(actionFailureWord(ct, error)), [ct]);
   const clearMapFailure = useCallback(() => setMapFailure(null), []);

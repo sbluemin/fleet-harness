@@ -15,7 +15,6 @@ import {
   commodoreBoardActionFromTool,
   commodoreConversationEntries,
   commodoreConversationLiveEntries,
-  isCreatedCommodoreTool,
   objectiveTarget,
   type CommodoreObjectiveIndex,
 } from "./commodore-chat.js";
@@ -55,7 +54,7 @@ export interface ObjectivePanelTimeline {
 }
 
 export interface CommodoreObjectiveSplitProjection {
-  /** 메인 채팅 확정 엔트리(사람↔사령관, 깨움 응답, 결정 요청·답변, 목표 무관 보드 행위·노트; 자문 제외). */
+  /** 메인 채팅 확정 엔트리(사람↔사령관, 깨움 응답, 결정 요청·답변, 노트, 자문 제외). */
   readonly confirmedMainEntries: readonly AgentConversationEntry[];
   /** 메인 채팅 최종 엔트리(확정 + 라이브 스트리밍). */
   readonly mainEntries: readonly AgentConversationEntry[];
@@ -201,18 +200,9 @@ export function projectCommodoreObjectiveSplit(input: {
     }
 
     // 목표 대상 보드 쓰기 도구는 해당 목표의 DispatchFlowBlock으로 모으고,
-    // consult_answer·archive·remove 및 목표 무관 보드 행위(새 사령관 생성 등)는 중복 생성 없이 메인 규칙에 맡긴다.
+    // 나머지 도구는 메인 응답에 보관 보고를 병합할 때만 사용한다.
     if (entry.kind === "tool") {
-      if (
-        entry.action
-        && entry.ok !== false
-        && entry.action !== "consult_answer"
-        && entry.action !== "archive"
-        && entry.action !== "remove"
-        && entry.objectiveId
-        && !isCreatedCommodoreTool(entry)
-        && !entry.objectiveId.startsWith("commodore:")
-      ) {
+      if (entry.action && entry.objectiveId && !entry.objectiveId.startsWith("commodore:")) {
         const boardAction = commodoreBoardActionFromTool(t, commodoreId, index, commodore, entry);
         if (boardAction) {
           const bucket = bucketOf(entry.objectiveId);
@@ -220,8 +210,8 @@ export function projectCommodoreObjectiveSplit(input: {
           if (!PASSIVE_UNREAD_ACTIONS.has(entry.action)) {
             bucket.latestActivityAt = Math.max(bucket.latestActivityAt, entry.at);
           }
+          continue;
         }
-        continue;
       }
       mainTranscript.push(entry);
       continue;

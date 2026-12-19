@@ -5,25 +5,6 @@ import type { ConversationSpeaker, GroupTimelineEntry } from "../../../../shared
 import { deliveryFailure } from "./group-relay.js";
 import { speakerKey } from "./speaker-mark.js";
 
-/**
- * 사령관 1:1 대화의 인라인 디스패치 플로우(Outer-Loop Flow) 투영 모델.
- *
- * `AgentConversationEntry[]` 스트림에서 보드 행위(`board-action`)를 목표별로 누적 통합한다:
- * - 같은 목표에 대한 여러 턴의 행위는 중복 카드로 쌓지 않고, 그 목표의 최신 턴 위치의 카드 1개에
- *   시간순으로 append 한다(이전 턴에 다른 미갱신 목표가 같이 있었으면 그 목표만 이전 자리에 남긴다).
- * - 자문(`consult`/`consult-reply`)은 `correlationId`(또는 `consult:<id>:ask|reply`) 기준으로 중간 발화·행위가
- *   끼어도 질문+답변 1쌍으로 최신 시각 위치에 통합한다.
- * - 사람 질문/답변(`ask`/`ask-answered`)·경고 노트(`note[warn]`)를 시간순으로 구조화하고,
- *   동료 사령관 전언(`sent`/`received`)은 원본 `delegation` 항목으로 통과시켜 기존 `RelayLine` 으로 그린다.
- *
- * 불변식:
- * - 순수 함수 — React·DOM·전역 상태에 의존하지 않는다.
- * - 실패한 보드 도구 시도(`status.failed === true`)는 실제 보드 변화를 만들지 않으므로 플로우에서 생략한다.
- * - 이월된 과거 턴 항목까지 모든 원본 `entry.id` 를 `entryIds` 에 보존해 `reveal` 점프가
- *   통합 카드와 해당 과거 단계 칩을 바로 찾아 펼칠 수 있다.
- * - 진행 중(`isLive`) 그룹은 `forceOpen = true` 로 자동 접지 않는다.
- */
-
 export type BoardActionEntry = Extract<GroupTimelineEntry, { kind: "board-action" }>;
 export type DelegationEntry = Extract<GroupTimelineEntry, { kind: "delegation" }>;
 export type NoteEntry = Extract<AgentConversationEntry, { kind: "note" }>;
@@ -39,14 +20,10 @@ export interface DispatchStep {
   readonly id: string;
   readonly at: number | null;
   readonly action: string;
-  readonly actionKey: string | null;
   readonly tone: DispatchTone;
   readonly reason: string;
   readonly statusText: string | null;
-  /** 이 목표에 병합된 턴 순번(0부터). 최신 턴보다 앞선 단계는 `isEarlier = true` 다. */
-  readonly turnIndex: number;
   readonly isEarlier: boolean;
-  readonly sourceEntry: BoardActionEntry;
 }
 
 export interface DispatchObjectiveNode {
@@ -54,25 +31,17 @@ export interface DispatchObjectiveNode {
   readonly targetId: string | null;
   readonly title: string;
   readonly steps: readonly DispatchStep[];
-  readonly turnCount: number;
   /** 목표의 실제 현재 상태(보드의 지금 상태). 과거 액션명과 분리해 중복 배지를 없앤다. */
   readonly liveStatus: DispatchLiveStatus | null;
-  readonly finalLabel: string;
-  readonly finalTone: DispatchTone;
   readonly openableEntry: BoardActionEntry | null;
 }
 
 export interface DispatchFlowGroup {
   readonly id: string;
   readonly entryIds: readonly string[];
-  readonly hub: ConversationSpeaker;
   readonly startedAt: number | null;
   readonly endedAt: number | null;
   readonly targets: readonly DispatchObjectiveNode[];
-  readonly totalSteps: number;
-  readonly isLive: boolean;
-  readonly forceOpen: boolean;
-  readonly defaultExpanded: boolean;
 }
 
 export type DispatchExchange =
@@ -110,7 +79,6 @@ export type DispatchExchange =
 
 export type DispatchTimelineItem =
   | { readonly kind: "entry"; readonly id: string; readonly entry: AgentConversationEntry; readonly anchor: AgentConversationEntry }
-  | { readonly kind: "dispatch-group"; readonly id: string; readonly group: DispatchFlowGroup; readonly anchor: AgentConversationEntry }
   | { readonly kind: "exchange"; readonly id: string; readonly exchange: DispatchExchange; readonly anchor: AgentConversationEntry }
   | { readonly kind: "alert-note"; readonly id: string; readonly entry: NoteEntry; readonly anchor: AgentConversationEntry };
 
@@ -204,7 +172,6 @@ function buildDispatchGroup(
   taggedEntries: readonly TaggedBoardEntry[],
   locale: ConsoleLocale,
 ): DispatchFlowGroup {
-  const hub = taggedEntries[0]!.entry.speaker;
   const entryIds = taggedEntries.map(({ entry }) => entry.id);
   let startedAt: number | null = null;
   let endedAt: number | null = null;
@@ -240,15 +207,8 @@ function buildDispatchGroup(
   const targets: DispatchObjectiveNode[] = [];
 
   for (const bucket of orderedBuckets) {
-    const distinctStages: number[] = [];
-    const stageToTurn = new Map<number, number>();
-    for (const { sourceStageIdx } of bucket.items) {
-      if (!stageToTurn.has(sourceStageIdx)) {
-        stageToTurn.set(sourceStageIdx, distinctStages.length);
-        distinctStages.push(sourceStageIdx);
-      }
-    }
-    const maxTurnIndex = Math.max(0, distinctStages.length - 1);
+
+    const lastStage = bucket.items[bucket.items.length - 1]!.sourceStageIdx;
 
     const openableEntry = [...bucket.items].reverse().find(({ entry }) => Boolean(entry.target?.id || entry.objectiveId))?.entry ?? null;
 
@@ -268,33 +228,25 @@ function buildDispatchGroup(
       const action = resolveLocalizedText(entry.action, locale).trim();
       const statusText = entry.status ? resolveLocalizedText(entry.status.text, locale).trim() || null : null;
       const actionKey = entry.actionKey ?? null;
-      const turnIndex = stageToTurn.get(sourceStageIdx) ?? 0;
       return {
         id: entry.id,
         at: entry.at,
         action,
-        actionKey,
         tone: actionTone(actionKey),
         reason: entry.text.trim(),
         statusText,
-        turnIndex,
-        isEarlier: turnIndex < maxTurnIndex,
-        sourceEntry: entry,
+        isEarlier: sourceStageIdx < lastStage,
       };
     });
 
     const title = bucket.title || steps[0]?.action || "";
-    const lastStep = steps[steps.length - 1]!;
 
     targets.push({
       key: bucket.key,
       targetId: bucket.targetId,
       title,
       steps,
-      turnCount: distinctStages.length,
       liveStatus,
-      finalLabel: lastStep.action,
-      finalTone: liveStatus?.tone ?? lastStep.tone,
       openableEntry,
     });
   }
@@ -302,53 +254,91 @@ function buildDispatchGroup(
   return {
     id: `dispatch:${taggedEntries[0]!.entry.id}`,
     entryIds,
-    hub,
     startedAt,
     endedAt,
     targets,
-    totalSteps: taggedEntries.length,
-    isLive: false,
-    forceOpen: false,
-    defaultExpanded: false,
   };
 }
 
+/** 목표 상세에서 같은 목표의 단계를 최신 묶음에 시간순으로 모은다. */
+export function buildDispatchGroups(entries: readonly AgentConversationEntry[], locale: ConsoleLocale): readonly DispatchFlowGroup[] {
+  const stages: BoardActionEntry[][] = [];
+  let stage: BoardActionEntry[] | undefined;
+  const lastStageByTarget = new Map<string, number>();
+  for (const entry of entries) {
+    if (entry.kind !== "board-action" || isAskAction(entry)) {
+      stage = undefined;
+      continue;
+    }
+    if (entry.status?.failed) continue;
+    if (!stage) {
+      stage = [];
+      stages.push(stage);
+    }
+    stage.push(entry);
+    const { key } = boardEntryTarget(entry, locale);
+    if (key !== "general") lastStageByTarget.set(key, stages.length - 1);
+  }
+
+  const groups: DispatchFlowGroup[] = [];
+  const carriedByTarget = new Map<string, TaggedBoardEntry[]>();
+  for (const [stageIdx, entries] of stages.entries()) {
+    const stayingByKey = new Map<string, TaggedBoardEntry[]>();
+    const stayingKeyOrder: string[] = [];
+
+    for (const entry of entries) {
+      const { key } = boardEntryTarget(entry, locale);
+      const tagged: TaggedBoardEntry = { entry, sourceStageIdx: stageIdx };
+      if (key !== "general" && lastStageByTarget.get(key) !== stageIdx) {
+        let bucket = carriedByTarget.get(key);
+        if (!bucket) {
+          bucket = [];
+          carriedByTarget.set(key, bucket);
+        }
+        bucket.push(tagged);
+        continue;
+      }
+      let local = stayingByKey.get(key);
+      if (!local) {
+        local = [];
+        stayingByKey.set(key, local);
+        stayingKeyOrder.push(key);
+      }
+      local.push(tagged);
+    }
+
+    if (stayingKeyOrder.length === 0) continue;
+
+    const merged: TaggedBoardEntry[] = [];
+    for (const key of stayingKeyOrder) {
+      const carried = carriedByTarget.get(key);
+      if (carried) {
+        merged.push(...carried);
+        carriedByTarget.delete(key);
+      }
+      merged.push(...stayingByKey.get(key)!);
+    }
+
+    groups.push(buildDispatchGroup(merged, locale));
+  }
+  return groups;
+}
+
 type StageItem =
-  | { readonly kind: "raw-dispatch"; readonly stageIdx: number; readonly entries: readonly BoardActionEntry[] }
   | { readonly kind: "raw-consult"; readonly entry: DelegationEntry; readonly pairKey: string }
-  | Exclude<DispatchTimelineItem, { kind: "dispatch-group" }>;
+  | DispatchTimelineItem;
 
-/**
- * 사령관 대화 엔트리 목록을 인라인 디스패치 플로우 항목으로 투영한다.
- * 같은 목표의 행위는 이전 턴의 카드를 중복으로 남기지 않고 최신 턴의 단일 카드로 append 통합한다.
- */
-export function buildDispatchTimeline(
-  entries: readonly AgentConversationEntry[],
-  locale: ConsoleLocale,
-  isWorking: boolean,
-): readonly DispatchTimelineItem[] {
+/** 사령관 대화에는 질문·자문·경고와 일반 대화만 표시한다. */
+export function buildCommodoreTimeline(entries: readonly AgentConversationEntry[], locale: ConsoleLocale): readonly DispatchTimelineItem[] {
   const staged: StageItem[] = [];
-  let boardBuffer: BoardActionEntry[] = [];
-
-  const flushBoard = () => {
-    if (boardBuffer.length === 0) return;
-    staged.push({ kind: "raw-dispatch", stageIdx: staged.length, entries: boardBuffer });
-    boardBuffer = [];
-  };
 
   for (let index = 0; index < entries.length; index += 1) {
     const entry = entries[index]!;
 
-    if (entry.kind === "board-action" && !isAskAction(entry)) {
-      if (entry.status?.failed === true) continue;
-      boardBuffer.push(entry);
-      continue;
-    }
-
-    flushBoard();
+    if (entry.kind === "board-action" && !isAskAction(entry)) continue;
 
     // 사람에게 물음(ask) + 같은 askId 의 뒤따르는 사람이 답함(ask-answered)만 하나의 Q&A 카드로 묶는다.
-    if (entry.kind === "board-action" && isAskAction(entry)) {
+    if (entry.kind === "board-action") {
       if (entry.actionKey === "ask") {
         const next = entries[index + 1];
         const pairedAnswer =
@@ -442,20 +432,9 @@ export function buildDispatchTimeline(
     staged.push({ kind: "entry", id: entry.id, entry, anchor: entry });
   }
 
-  flushBoard();
-
-  // 목표별 최신 디스패치 그룹과 자문 쌍(pairKey)의 질문·답변을 미리 색인해 2패스에서 최신 시각 위치로 통합한다.
-  const lastStageByTarget = new Map<string, number>();
   const consultAskByKey = new Map<string, DelegationEntry>();
   const consultReplyByKey = new Map<string, DelegationEntry>();
   for (const item of staged) {
-    if (item.kind === "raw-dispatch") {
-      for (const entry of item.entries) {
-        const { key } = boardEntryTarget(entry, locale);
-        if (key !== "general") lastStageByTarget.set(key, item.stageIdx);
-      }
-      continue;
-    }
     if (item.kind === "raw-consult") {
       if (item.entry.via === "consult" && !consultAskByKey.has(item.pairKey)) {
         consultAskByKey.set(item.pairKey, item.entry);
@@ -465,14 +444,13 @@ export function buildDispatchTimeline(
     }
   }
 
-  const carriedByTarget = new Map<string, TaggedBoardEntry[]>();
   const emittedConsultKeys = new Set<string>();
   const rawItems: DispatchTimelineItem[] = [];
 
   for (const item of staged) {
     if (item.kind === "raw-consult") {
       if (item.entry.via === "consult") {
-        // 같은 자문의 답변이 타임라인에 이미 있으면 답변 시각 자리에 1쌍으로 통합해 세운다(목표 흐름과 같은 forward-merge).
+        // 같은 자문의 답변이 타임라인에 이미 있으면 답변 시각 자리에 1쌍으로 통합해 세운다.
         if (consultReplyByKey.has(item.pairKey)) continue;
         if (emittedConsultKeys.has(item.pairKey)) continue;
         emittedConsultKeys.add(item.pairKey);
@@ -488,85 +466,7 @@ export function buildDispatchTimeline(
       continue;
     }
 
-    if (item.kind !== "raw-dispatch") {
-      rawItems.push(item);
-      continue;
-    }
-
-    const stayingByKey = new Map<string, TaggedBoardEntry[]>();
-    const stayingKeyOrder: string[] = [];
-
-    for (const entry of item.entries) {
-      const { key } = boardEntryTarget(entry, locale);
-      const tagged: TaggedBoardEntry = { entry, sourceStageIdx: item.stageIdx };
-      if (key !== "general" && lastStageByTarget.get(key) !== item.stageIdx) {
-        let bucket = carriedByTarget.get(key);
-        if (!bucket) {
-          bucket = [];
-          carriedByTarget.set(key, bucket);
-        }
-        bucket.push(tagged);
-        continue;
-      }
-      let local = stayingByKey.get(key);
-      if (!local) {
-        local = [];
-        stayingByKey.set(key, local);
-        stayingKeyOrder.push(key);
-      }
-      local.push(tagged);
-    }
-
-    if (stayingKeyOrder.length === 0) continue;
-
-    const merged: TaggedBoardEntry[] = [];
-    for (const key of stayingKeyOrder) {
-      const carried = carriedByTarget.get(key);
-      if (carried) {
-        merged.push(...carried);
-        carriedByTarget.delete(key);
-      }
-      merged.push(...stayingByKey.get(key)!);
-    }
-
-    // anchor 는 이 턴의 첫 머무는 항목을 사용해 시각 구분선 위치가 최신 턴과 맞도록 한다.
-    const anchor = stayingByKey.get(stayingKeyOrder[0]!)![0]!.entry;
-    const group = buildDispatchGroup(merged, locale);
-    rawItems.push({ kind: "dispatch-group", id: group.id, group, anchor });
+    rawItems.push(item);
   }
-
-  // 마지막 디스패치 그룹의 라이브 상태 및 기본 펼침 여부를 확정한다.
-  let lastGroupIndex = -1;
-  for (let i = rawItems.length - 1; i >= 0; i -= 1) {
-    if (rawItems[i]!.kind === "dispatch-group") {
-      lastGroupIndex = i;
-      break;
-    }
-  }
-  if (lastGroupIndex < 0) return rawItems;
-
-  const lastItem = rawItems[rawItems.length - 1];
-  const trailingStreamingMessage =
-    lastItem?.kind === "entry" && lastItem.entry.kind === "message" && lastItem.entry.streaming;
-
-  return rawItems.map((item, idx): DispatchTimelineItem => {
-    if (item.kind !== "dispatch-group") return item;
-    const isLatestGroup = idx === lastGroupIndex;
-    // 도구 실행 직후 답장 스트리밍이 시작되더라도 같은 턴이 끝날 때까지 isLive 를 유지해 급접힘 점프를 막는다.
-    const isLive = isWorking && (idx === rawItems.length - 1 || (trailingStreamingMessage && idx === rawItems.length - 2));
-    const forceOpen = isLive;
-    const defaultExpanded = forceOpen || isLatestGroup;
-    if (isLive === item.group.isLive && forceOpen === item.group.forceOpen && defaultExpanded === item.group.defaultExpanded) {
-      return item;
-    }
-    return {
-      ...item,
-      group: {
-        ...item.group,
-        isLive,
-        forceOpen,
-        defaultExpanded,
-      },
-    };
-  });
+  return rawItems;
 }

@@ -23,7 +23,6 @@ import {
   isObjectivePanelDockedOpen,
   subscribeObjectivePanel,
 } from "./commodore-objective-panel-store.js";
-import { useCommodoreReferenceHost } from "./commodore-reference-input.js";
 import { readCommodoreMongleState } from "./commodore-header.js";
 import { CommodoreMapScreen } from "./commodore-map/map-view.js";
 import { CommodoreMapToggle } from "./commodore-map/map-toggle.js";
@@ -433,7 +432,7 @@ export function CommodoreBrowserTabPreviews({
 /**
  * 가운데 칸의 사령관 대화 — 공유 사령관 대화 본문(`CommodoreChatPane`) 위에 메인 창 전용
  * 신경망 지도(`CommodoreMapScreen`), 화면공유 미리보기,
- * 보드 행위·OpenUI 탐색 경로를 얹는다.
+ * 질문의 목표 열기·OpenUI 탐색 경로를 얹는다.
  */
 function CommodoreConversationBody({ commodoreId, readOnly, startMap, language, onBack }: { readonly commodoreId: string; readonly readOnly: boolean; readonly startMap: { readonly node: string | null } | null; readonly language: "en" | "ko"; readonly onBack: () => void }) {
   const t = getT(language);
@@ -465,16 +464,14 @@ function CommodoreConversationBody({ commodoreId, readOnly, startMap, language, 
     setCommodoreMapMode(commodoreId, "chat");
   }, [activeBoardAsk, commodoreId]);
 
-  const references = useCommodoreReferenceHost(t, commodoreId);
   const openUIOpen = useCommodoreOpenUIPort(commodoreId, undefined, openCommodoreConversation);
-  // 행위 줄과 기록 참조는 가운데 칸의 목표 대화로 간다. 우측 사령관 패널의 열림은 바꾸지 않는다.
+  // 질문이 가리키는 목표는 가운데 칸의 목표 대화로 간다. 우측 사령관 패널의 열림은 바꾸지 않는다.
   const openBoardAction = useMemo<AgentConversationProps["openBoardAction"]>(() => ({
     label: t("commodore.trail.open"),
     open: (entry) => {
-      if (entry.objectiveId.startsWith("commodore:")) references.open?.(entry.objectiveId);
-      else if (entry.objectiveId) openCommanderConversation(commodoreId, entry.objectiveId);
+      if (entry.objectiveId) openCommanderConversation(commodoreId, entry.objectiveId);
     },
-  }), [t, commodoreId, references]);
+  }), [t, commodoreId]);
 
   const mapMode = useCommodoreMapMode(commodoreId);
   const editRequest = useCommodoreMapEditRequest(commodoreId);

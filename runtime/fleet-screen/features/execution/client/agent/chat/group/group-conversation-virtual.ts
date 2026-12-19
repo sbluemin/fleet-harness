@@ -51,7 +51,6 @@ export function isRenderableVirtualItem(item: GroupConversationItem): boolean {
 
 /** 이전 기록 prepend·append 에도 변하지 않는 항목의 안정 React 키. */
 export function virtualItemKey(item: GroupConversationItem): string {
-  if (item.kind === "dispatch-group") return `${item.group.hub.commodoreId ?? ""}:${item.id}`;
   // 보고 글은 라이브에서 확정 줄로 바뀌어도 같은 말풍선과 펼침 동작을 이어 간다.
   if (item.kind === "entry" && item.entry.kind === "message" && item.entry.report) return `report:${item.entry.report.blockId}`;
   if (item.kind === "entry") return item.entry.id;
@@ -61,7 +60,6 @@ export function virtualItemKey(item: GroupConversationItem): string {
 /** 스트리밍 토큰마다 변하지 않은 과거 항목의 높이 추정을 재사용하기 위한 내부 불변 페이로드 참조. */
 export function virtualItemPayloadRef(item: GroupConversationItem): object {
   if (item.kind === "entry") return item.entry;
-  if (item.kind === "dispatch-group") return item.group;
   if (item.kind === "exchange") return item.exchange;
   if (item.kind === "alert-note") return item.entry;
   return item;
@@ -82,9 +80,6 @@ export function findItemIndexForEntryId(items: readonly GroupConversationItem[],
       case "notes":
         if (item.id === entryId || item.writing?.id === entryId || item.notes.some((note) => note.id === entryId)) return i;
         break;
-      case "dispatch-group":
-        if (item.id === entryId || item.group.entryIds.includes(entryId)) return i;
-        break;
       case "exchange":
         if (item.id === entryId || item.exchange.entryIds.includes(entryId)) return i;
         break;
@@ -98,7 +93,6 @@ export function findItemIndexForEntryId(items: readonly GroupConversationItem[],
 
 export interface EstimateItemHeightOptions {
   readonly hasTimeBreak: boolean;
-  readonly hasDispatchHead: boolean;
   readonly fold: boolean;
   readonly containerWidth: number;
 }
@@ -106,7 +100,6 @@ export interface EstimateItemHeightOptions {
 export interface CachedEstimatedHeight {
   readonly payload: object;
   readonly hasTimeBreak: boolean;
-  readonly hasDispatchHead: boolean;
   readonly fold: boolean;
   readonly containerWidth: number;
   readonly height: number;
@@ -119,11 +112,6 @@ export function estimateVirtualItemHeight(item: GroupConversationItem, options: 
   switch (item.kind) {
     case "notes":
       return 34 + timeExtra;
-    case "dispatch-group": {
-      const headExtra = options.hasDispatchHead ? 22 : 0;
-      const expanded = item.group.forceOpen || item.group.defaultExpanded;
-      return (expanded ? 80 + item.group.targets.length * 76 : 44) + headExtra + timeExtra;
-    }
     case "exchange":
       return (item.exchange.kind === "consult" && !item.exchange.failureText ? 44 : 124) + timeExtra;
     case "alert-note":
@@ -188,7 +176,6 @@ export function resolveCachedEstimatedHeight(
     cached &&
     cached.payload === payload &&
     cached.hasTimeBreak === options.hasTimeBreak &&
-    cached.hasDispatchHead === options.hasDispatchHead &&
     cached.fold === options.fold &&
     cached.containerWidth === options.containerWidth
   ) {
@@ -198,7 +185,6 @@ export function resolveCachedEstimatedHeight(
   cache.set(key, {
     payload,
     hasTimeBreak: options.hasTimeBreak,
-    hasDispatchHead: options.hasDispatchHead,
     fold: options.fold,
     containerWidth: options.containerWidth,
     height,

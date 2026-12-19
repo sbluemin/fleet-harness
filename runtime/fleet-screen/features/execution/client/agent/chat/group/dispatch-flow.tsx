@@ -6,7 +6,7 @@ import { ChatReferenceContext } from "../chat-reference.js";
 import type { BoardActionRecordRequest } from "./group-conversation.js";
 import { getGroupT } from "./group-chat-i18n.js";
 import type { RelayOpener } from "./group-relay.js";
-import { SpeakerMark, SpeakerName } from "./speaker-mark.js";
+import { SpeakerMark } from "./speaker-mark.js";
 import type {
   BoardActionEntry,
   DispatchExchange,
@@ -48,15 +48,6 @@ function conciseExcerpt(text: string, max = 220): string {
   return cleaned.length > max ? `${cleaned.slice(0, max - 1)}…` : cleaned;
 }
 
-function wireToneClass(target: DispatchObjectiveNode, isLive: boolean): string {
-  if (isLive) return "is-live";
-  if (target.finalTone === "fail") return "is-fail";
-  if (target.finalTone === "warn") return "is-warn";
-  if (target.finalTone === "done") return "is-done";
-  if (target.finalTone === "active") return "is-active";
-  return "";
-}
-
 function openEntry(
   onOpenRecord: ((request: BoardActionRecordRequest) => void) | undefined,
   entry: BoardActionEntry | null,
@@ -67,86 +58,23 @@ function openEntry(
   return () => onOpenRecord({ objectiveId, entryId: entry.id, at: entry.at });
 }
 
-interface WireGeometry {
-  readonly height: number;
-  readonly startY: number;
-  readonly endYs: readonly number[];
-}
-
-/**
- * 사령관 1:1 대화의 인라인 디스패치 플로우 블록.
- * - 단일 목표(1개)는 불필요한 허브·와이어·도트 그리드 없이 컴팩트 카드로 표시한다.
- * - 다중 목표(2개+)는 사령관 허브 → 실제 카드 중앙에 맞춘 베지어 와이어 → 목표 노드 캔버스로 펼친다.
- * - 같은 목표의 여러 턴 행위는 최신 카드 1개에 누적(append)되며, 과거 다른 목표 그룹은 1줄 리본으로 접는다.
- */
+/** 목표 상세 패널의 단계와 선택한 단계의 상세 내용. */
 export const DispatchFlowBlock = React.memo(function DispatchFlowBlock({
   group,
   language,
   onOpenRecord,
   openLabel,
-  revealedEntryId,
-  revealedNonce,
-  rowKey,
-  onStickyStateChange,
-  embedded = false,
 }: {
   readonly group: DispatchFlowGroup;
   readonly language: ConsoleLocale | undefined;
   readonly onOpenRecord: ((request: BoardActionRecordRequest) => void) | undefined;
   readonly openLabel?: string | undefined;
-  readonly revealedEntryId?: string | null | undefined;
-  readonly revealedNonce?: number | null | undefined;
-  readonly rowKey?: string | undefined;
-  readonly onStickyStateChange?: ((rowKey: string, sticky: boolean) => void) | undefined;
-  /**
-   * opt-in: 다른 표면(목표 상세 하단 흐름 줄)이 머리·접기·외곽선을 맡을 때 본문만 그린다.
-   * 대상마다 컴팩트 본문(제목·단계·이유 인스펙터)을 쌓고, 현재 상태는 바깥 머리가 말하므로 생략한다.
-   * 기본값(false)의 메인 대화 렌더는 바뀌지 않는다.
-   */
-  readonly embedded?: boolean | undefined;
 }) {
   const t = getGroupT(language);
   const references = React.useContext(ChatReferenceContext);
-  const [userExpanded, setUserExpanded] = React.useState<boolean | null>(null);
   const [selectedStepId, setSelectedStepId] = React.useState<string | null>(null);
   const [expandedStepTargets, setExpandedStepTargets] = React.useState<Readonly<Record<string, boolean>>>({});
-  const hasStickyState = userExpanded !== null || selectedStepId !== null || Object.keys(expandedStepTargets).length > 0;
-  React.useEffect(() => {
-    if (!rowKey || !onStickyStateChange) return;
-    if (hasStickyState) onStickyStateChange(rowKey, true);
-    else onStickyStateChange(rowKey, false);
-  }, [hasStickyState, onStickyStateChange, rowKey]);
-
-  // `reveal` 점프가 들어오면 렌더 단계에서 동기 상태로 1회만 자동 펼침·숨겨진 과거 단계 해제·해당 단계 선택을 반영한다.
-  // nonce 를 함께 키로 삼아 같은 단계를 접었다가 다시 점프해도 재펼침이 동작하고,
-  // 부모 `GroupConversation` 의 reveal effect 가 펼쳐진 최종 DOM·대상 칩 좌표를 측정한 뒤 요청을 소비한다.
-  const [appliedRevealKey, setAppliedRevealKey] = React.useState<string | null>(null);
-  const revealedHere = revealedEntryId != null && group.entryIds.includes(revealedEntryId);
-  const revealKey = revealedHere && revealedEntryId ? `${revealedNonce ?? ""}:${revealedEntryId}` : null;
-  if (revealKey && appliedRevealKey !== revealKey) {
-    setAppliedRevealKey(revealKey);
-    if (userExpanded !== true) setUserExpanded(true);
-    for (const target of group.targets) {
-      const hit = target.steps.find((step) => step.id === revealedEntryId);
-      if (hit) {
-        if (!expandedStepTargets[target.key]) {
-          setExpandedStepTargets((prev) => (prev[target.key] ? prev : { ...prev, [target.key]: true }));
-        }
-        if (hit.reason.length > 0 && selectedStepId !== hit.id) setSelectedStepId(hit.id);
-        break;
-      }
-    }
-  } else if (!revealKey && appliedRevealKey !== null) {
-    setAppliedRevealKey(null);
-  }
-
-  const expanded = group.forceOpen || (userExpanded ?? group.defaultExpanded);
   const isMultiTarget = group.targets.length >= 2;
-
-  const timeRange = formatTimeRange(group.startedAt, group.endedAt, language);
-  const hubSub = group.targets.length === 1
-    ? t("group.dispatch.targetOne")
-    : t("group.dispatch.targetsCount", { count: group.targets.length });
 
   const selectedStep = React.useMemo<{ readonly target: DispatchObjectiveNode; readonly step: DispatchStep } | null>(() => {
     if (!selectedStepId) return null;
@@ -157,147 +85,9 @@ export const DispatchFlowBlock = React.memo(function DispatchFlowBlock({
     return null;
   }, [group.targets, selectedStepId]);
 
-  const graphRef = React.useRef<HTMLDivElement | null>(null);
-  const hubRef = React.useRef<HTMLDivElement | null>(null);
-  const nodeRefs = React.useRef<Array<HTMLDivElement | null>>([]);
-  const [wireGeometry, setWireGeometry] = React.useState<WireGeometry | null>(null);
-
-  const targetKeysSig = group.targets.map((target) => `${target.key}:${target.steps.length}`).join("|");
-  React.useLayoutEffect(() => {
-    if (!expanded || !isMultiTarget || embedded) {
-      setWireGeometry(null);
-      return;
-    }
-    const graph = graphRef.current;
-    const hub = hubRef.current;
-    if (!graph || !hub) return;
-
-    const measure = () => {
-      const graphRect = graph.getBoundingClientRect();
-      if (graphRect.width <= 0 || graphRect.height <= 0) return;
-      const hubRect = hub.getBoundingClientRect();
-      const startY = hubRect.top - graphRect.top + hubRect.height / 2;
-      const endYs: number[] = [];
-      for (let i = 0; i < group.targets.length; i += 1) {
-        const node = nodeRefs.current[i];
-        if (!node) return;
-        const rect = node.getBoundingClientRect();
-        endYs.push(rect.top - graphRect.top + rect.height / 2);
-      }
-      const height = Math.max(64, Math.round(graphRect.height));
-      setWireGeometry((prev) => {
-        if (
-          prev &&
-          prev.height === height &&
-          Math.abs(prev.startY - startY) < 0.5 &&
-          prev.endYs.length === endYs.length &&
-          prev.endYs.every((y, idx) => Math.abs(y - endYs[idx]!) < 0.5)
-        ) {
-          return prev;
-        }
-        return { height, startY, endYs };
-      });
-    };
-
-    measure();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(graph);
-    observer.observe(hub);
-    for (let i = 0; i < group.targets.length; i += 1) {
-      const node = nodeRefs.current[i];
-      if (node) observer.observe(node);
-    }
-    return () => observer.disconnect();
-  }, [expanded, isMultiTarget, embedded, group.targets.length, targetKeysSig, selectedStepId, expandedStepTargets]);
-
-  if (!expanded && !embedded) {
-    const visibleTargets = group.targets.slice(0, 2);
-    const hiddenCount = group.targets.length - visibleTargets.length;
-    const singleTarget = group.targets.length === 1 ? group.targets[0]! : null;
-    return (
-      <div
-        className="dispatch-flow"
-        data-entry-id={group.entryIds[0]!}
-        data-entry-ids={group.entryIds.join(" ")}
-      >
-        <button
-          type="button"
-          className="dispatch-flow-ribbon"
-          aria-expanded={false}
-          aria-label={t("group.dispatch.expand")}
-          onClick={() => setUserExpanded(true)}
-        >
-          <span className="dispatch-flow-ribbon-chain">
-            {isMultiTarget ? (
-              <>
-                <SpeakerMark speaker={group.hub} size="sm" />
-                <span className="dispatch-flow-ribbon-arrow" aria-hidden="true">⇢</span>
-              </>
-            ) : null}
-            <span className="dispatch-flow-ribbon-nodes">
-              {singleTarget ? (() => {
-                const mark = singleTarget.targetId && references?.mark ? references.mark(singleTarget.targetId) : null;
-                const trail = singleTarget.steps.slice(-2);
-                const skipped = singleTarget.steps.length - trail.length;
-                return (
-                  <span className="dispatch-flow-ribbon-single">
-                    {mark ? <span className="dispatch-flow-ribbon-mark" aria-hidden="true">{mark}</span> : null}
-                    <span className="dispatch-flow-ribbon-title" data-objective-title={singleTarget.targetId}>{singleTarget.title}</span>
-                    <span className="dispatch-flow-ribbon-trail">
-                      {skipped > 0 ? <span className="dispatch-flow-ribbon-more">… +{skipped} →</span> : null}
-                      {trail.map((step, idx) => (
-                        <React.Fragment key={step.id}>
-                          {idx > 0 ? <span className="dispatch-flow-ribbon-arrow" aria-hidden="true">→</span> : null}
-                          <span className={idx === trail.length - 1 ? `dispatch-flow-ribbon-state is-${step.tone}` : ""}>{step.action}</span>
-                        </React.Fragment>
-                      ))}
-                    </span>
-                  </span>
-                );
-              })() : (
-                <>
-                  {visibleTargets.map((target, index) => {
-                    const mark = target.targetId && references?.mark ? references.mark(target.targetId) : null;
-                    return (
-                      <React.Fragment key={target.key}>
-                        {index > 0 ? <span className="dispatch-flow-ribbon-arrow" aria-hidden="true">+</span> : null}
-                        <span className="dispatch-flow-ribbon-node">
-                          {mark ? <span className="dispatch-flow-ribbon-mark" aria-hidden="true">{mark}</span> : null}
-                          <span className="dispatch-flow-ribbon-title" data-objective-title={target.targetId}>{target.title}</span>
-                          <span className={`dispatch-flow-ribbon-state is-${target.finalTone}`}>
-                            · {target.liveStatus?.text ?? target.finalLabel}
-                          </span>
-                        </span>
-                      </React.Fragment>
-                    );
-                  })}
-                  {hiddenCount > 0 ? <span className="dispatch-flow-ribbon-more">+{hiddenCount}</span> : null}
-                </>
-              )}
-            </span>
-          </span>
-          <span className="dispatch-flow-ribbon-meta">
-            {singleTarget?.liveStatus ? (
-              <span className={`dispatch-flow-live-status is-${singleTarget.liveStatus.tone}`}>
-                <span className="dispatch-flow-live-status-dot" aria-hidden="true" />
-                <span>{singleTarget.liveStatus.text}</span>
-              </span>
-            ) : group.totalSteps > 1 ? (
-              <span>{t("group.flow.stepCount", { count: group.totalSteps })}</span>
-            ) : null}
-            {timeRange ? <span>{timeRange}</span> : null}
-            <ChevronGlyph direction="down" className="dispatch-flow-ribbon-chev" />
-          </span>
-        </button>
-      </div>
-    );
-  }
-
-  const renderTargetBody = (target: DispatchObjectiveNode, hideLiveStatus = false) => {
+  const renderTargetBody = (target: DispatchObjectiveNode) => {
     const mark = target.targetId && references?.mark ? references.mark(target.targetId) : null;
     const openTarget = openEntry(onOpenRecord, target.openableEntry);
-    const liveStatus = target.liveStatus;
     const isExpandedSteps = Boolean(expandedStepTargets[target.key]);
     const hiddenLeadCount = !isExpandedSteps && target.steps.length > COMPRESS_STEP_THRESHOLD
       ? target.steps.length - COMPRESS_VISIBLE_TAIL
@@ -327,12 +117,6 @@ export const DispatchFlowBlock = React.memo(function DispatchFlowBlock({
               <span className="dispatch-flow-node-title" data-objective-title={target.targetId}>{target.title}</span>
             </span>
           )}
-          {liveStatus && !hideLiveStatus ? (
-            <span className={`dispatch-flow-live-status is-${liveStatus.tone}`}>
-              <span className="dispatch-flow-live-status-dot" aria-hidden="true" />
-              <span>{t("group.dispatch.liveStatusNow", { status: liveStatus.text })}</span>
-            </span>
-          ) : null}
         </div>
 
         <div className="dispatch-flow-steps">
@@ -409,164 +193,21 @@ export const DispatchFlowBlock = React.memo(function DispatchFlowBlock({
     ) : null
   );
 
-  // 바깥 표면이 머리·접기를 맡는 임베드: 대상마다 컴팩트 본문만 쌓는다.
-  if (embedded) {
-    return (
-      <div className="dispatch-flow" data-entry-ids={group.entryIds.join(" ")} aria-label={t("group.dispatch.aria")} role="group">
-        {group.targets.map((target) => (
-          <div key={target.key} className="dispatch-flow-compact-body">
-            {renderTargetBody(target, true)}
-          </div>
-        ))}
-        {renderStepDetails()}
-      </div>
-    );
-  }
-
-  // 단일 목표(1개): 허브·와이어·도트 그리드 없이 컴팩트 카드로 표시한다.
-  if (!isMultiTarget) {
-    const target = group.targets[0]!;
-    const isDoneCard = !group.isLive && target.liveStatus?.tone === "done";
-    return (
-      <div
-        className="dispatch-flow"
-        data-entry-ids={group.entryIds.join(" ")}
-      >
-        <section
-          className={`dispatch-flow-compact${group.isLive ? " is-live" : ""}${isDoneCard ? " is-done" : ""}`}
-          aria-label={t("group.dispatch.aria")}
-        >
-          <div className="dispatch-flow-head">
-            <span className="dispatch-flow-head-left">
-              {group.isLive ? <span className="dispatch-flow-live-dot" aria-hidden="true" /> : null}
-              <span>{group.isLive ? t("group.dispatch.liveCompact") : t("group.dispatch.flowTitle")}</span>
-              {timeRange ? (
-                <>
-                  <span className="dispatch-flow-sep" aria-hidden="true">·</span>
-                  <span className="dispatch-flow-head-time">{timeRange}</span>
-                </>
-              ) : null}
-              {target.turnCount > 1 ? (
-                <>
-                  <span className="dispatch-flow-sep" aria-hidden="true">·</span>
-                  <span className="dispatch-flow-head-time">{t("group.dispatch.stepsTotal", { count: target.steps.length })}</span>
-                </>
-              ) : null}
-            </span>
-            {group.forceOpen ? null : (
-              <button
-                type="button"
-                className="dispatch-flow-collapse"
-                aria-expanded={true}
-                onClick={() => setUserExpanded(false)}
-              >
-                <span>{t("group.dispatch.collapseShort")}</span>
-                <ChevronGlyph direction="down" className="dispatch-flow-collapse-chev" />
-              </button>
-            )}
-          </div>
-
-          <div className="dispatch-flow-compact-body">
-            {renderTargetBody(target)}
-          </div>
-
-          {renderStepDetails()}
-        </section>
-      </div>
-    );
-  }
-
-  // 다중 목표(2개+): 허브 → 실제 카드 중앙에 맞춘 베지어 와이어 → 목표 노드 그래프
-  const targetCount = group.targets.length;
-  const fallbackHeight = Math.max(64, targetCount * 78);
-  const svgHeight = wireGeometry?.height ?? fallbackHeight;
-  const startY = wireGeometry?.startY ?? svgHeight / 2;
-
   return (
-    <div
-      className="dispatch-flow"
-      data-entry-ids={group.entryIds.join(" ")}
-    >
-      <section
-        className={`dispatch-flow-canvas${group.isLive ? " is-live" : ""}`}
-        aria-label={t("group.dispatch.aria")}
-      >
-        <div className="dispatch-flow-head">
-          <span className="dispatch-flow-head-left">
-            {group.isLive ? <span className="dispatch-flow-live-dot" aria-hidden="true" /> : null}
-            <span>{group.isLive ? t("group.dispatch.live") : t("group.dispatch.title")}</span>
-            {timeRange ? (
-              <>
-                <span className="dispatch-flow-sep" aria-hidden="true">·</span>
-                <span className="dispatch-flow-head-time">{timeRange}</span>
-              </>
-            ) : null}
-          </span>
-          {group.forceOpen ? null : (
-            <button
-              type="button"
-              className="dispatch-flow-collapse"
-              aria-expanded={true}
-              onClick={() => setUserExpanded(false)}
-            >
-              <span>{t("group.dispatch.collapse")}</span>
-              <ChevronGlyph direction="down" className="dispatch-flow-collapse-chev" />
-            </button>
-          )}
+    <div className="dispatch-flow" data-entry-ids={group.entryIds.join(" ")} aria-label={t("group.dispatch.aria")} role="group">
+      {group.targets.map((target) => (
+        <div key={target.key} className="dispatch-flow-compact-body">
+          {renderTargetBody(target)}
         </div>
-
-        <div ref={graphRef} className="dispatch-flow-graph">
-          <div className="dispatch-flow-hub-col">
-            <div ref={hubRef} className={`dispatch-flow-hub${group.isLive ? " is-live" : ""}`}>
-              <SpeakerMark speaker={group.hub} size="md" state={group.isLive ? "running" : undefined} acting={group.isLive} />
-              <SpeakerName speaker={group.hub} avatarTone className="dispatch-flow-hub-name" />
-              <span className="dispatch-flow-hub-sub">{hubSub}</span>
-            </div>
-          </div>
-
-          <svg className="dispatch-flow-wires" viewBox={`0 0 44 ${svgHeight}`} width={44} height={svgHeight} aria-hidden="true">
-            {group.targets.map((target, index) => {
-              const targetY = wireGeometry?.endYs[index] ?? ((svgHeight / targetCount) * (index + 0.5));
-              const toneClass = wireToneClass(target, group.isLive);
-              return (
-                <React.Fragment key={target.key}>
-                  <path
-                    className={`dispatch-flow-wire${toneClass ? ` ${toneClass}` : ""}`}
-                    d={`M 0 ${startY} C 22 ${startY}, 22 ${targetY}, 41 ${targetY}`}
-                  />
-                  <circle
-                    className={`dispatch-flow-wire-dot${toneClass ? ` ${toneClass}` : ""}`}
-                    cx="41.2"
-                    cy={targetY}
-                    r="2.6"
-                  />
-                </React.Fragment>
-              );
-            })}
-          </svg>
-
-          <div className="dispatch-flow-targets">
-            {group.targets.map((target, index) => (
-              <div
-                key={target.key}
-                ref={(el) => { nodeRefs.current[index] = el; }}
-                className={`dispatch-flow-node${group.isLive ? " is-live" : ""}`}
-              >
-                {renderTargetBody(target)}
-              </div>
-            ))}
-          </div>
-        </div>
-
-        {renderStepDetails()}
-      </section>
+      ))}
+      {renderStepDetails()}
     </div>
   );
 });
 
 /**
  * 지휘관 자문(consult)·사람 확인 질문/답변(ask) 카드.
- * 자문은 목표 흐름과 같은 1줄 리본으로 기본 접어 두고, 클릭 또는 reveal 점프 시 질문·답변을 한 카드로 펼친다.
+ * 자문은 1줄 리본으로 기본 접어 두고, 클릭 또는 reveal 점프 시 질문·답변을 한 카드로 펼친다.
  * 전달 실패가 있을 때만 오류 누락을 막기 위해 자동으로 펼친다.
  */
 export const DispatchExchangeCard = React.memo(function DispatchExchangeCard({
