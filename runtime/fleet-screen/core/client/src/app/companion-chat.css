@@ -599,7 +599,7 @@
   height: 36px;
   min-width: 36px;
   min-height: 36px;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-xs);
   -webkit-app-region: no-drag;
 }
 
@@ -712,7 +712,7 @@
   height: 36px;
   min-width: 36px;
   min-height: 36px;
-  font-size: 18px;
+  font-size: var(--t-lg);
 }
 
 .companion-objective-subhead .companion-objective-nav-btn {
