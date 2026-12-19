@@ -187,67 +187,177 @@ export function computeOverlayMarkerLayout(
   };
 }
 
-// 호버 이름표만 이동한다. 배지와 얼굴은 원래 좌표와 클릭 영역을 유지한다.
-function placeNametag(layer: HTMLElement, faces: readonly CompanionActorProjection[], area: CompanionWorkArea): void {
-  const tag = layer.querySelector<HTMLElement>("[data-companion-nametag]");
-  if (!tag) return;
-  const bounds = layer.getBoundingClientRect();
-  if (!bounds.width || !bounds.height) return;
-  const count = tag.querySelector<HTMLElement>("[data-ask-count]");
-  const name = tag.querySelector<HTMLElement>(".companion-overlay-nametag-text");
-  if (count && name) {
-    count.hidden = false;
-    // 이름과 서버 표시를 줄여 가며 질문 수를 넣지 않는다.
-    count.hidden = name.scrollWidth > name.clientWidth || tag.scrollWidth > tag.clientWidth;
-  }
-  positionNametag(tag, bounds, layer, faces, area);
-  if (count && !count.hidden && tag.style.visibility === "hidden") {
-    count.hidden = true;
-    positionNametag(tag, bounds, layer, faces, area);
-  }
-
+interface NametagObstacleRect {
+  readonly left: number;
+  readonly right: number;
+  readonly top: number;
+  readonly bottom: number;
 }
 
-function positionNametag(tag: HTMLElement, bounds: DOMRect, layer: HTMLElement, faces: readonly CompanionActorProjection[], area: CompanionWorkArea): void {
+interface ProjectedFaceBox extends NametagObstacleRect {
+  readonly actorKey?: string | undefined;
+  readonly centerX: number;
+  readonly centerY: number;
+}
+
+// 이름표만 이동한다. 배지와 얼굴은 원래 좌표와 클릭 영역을 유지한다.
+function placeNametags(layer: HTMLElement, faces: readonly CompanionActorProjection[], area: CompanionWorkArea): void {
+  const tags = Array.from(layer.querySelectorAll<HTMLElement>("[data-companion-nametag]"));
+  if (tags.length === 0) return;
+  const bounds = layer.getBoundingClientRect();
+  if (!bounds.width || !bounds.height) return;
+
   const sx = bounds.width / area.width;
   const sy = bounds.height / area.height;
-  const blocked = faces.map(({ hitX, hitY, hitRadius }) => ({
+  const faceBoxes: ProjectedFaceBox[] = faces.map(({ actorKey, hitX, hitY, hitRadius }) => ({
+    actorKey,
     left: bounds.left + (hitX - hitRadius) * sx,
     right: bounds.left + (hitX + hitRadius) * sx,
     top: bounds.top + (hitY - hitRadius) * sy,
     bottom: bounds.top + (hitY + hitRadius) * sy,
+    centerX: bounds.left + hitX * sx,
+    centerY: bounds.top + hitY * sy,
   }));
+  const faceByKey = new Map<string, ProjectedFaceBox>();
+  for (const box of faceBoxes) {
+    if (box.actorKey) faceByKey.set(box.actorKey, box);
+  }
+
+  const blocked: NametagObstacleRect[] = [...faceBoxes];
   for (const row of layer.querySelectorAll(".companion-overlay-badge-row")) {
     blocked.push(row.getBoundingClientRect());
   }
+
+  // 호버 이름표를 먼저 배치해 요청 동작·질문 정보가 주변 상시 이름표에 밀리지 않게 하고,
+  // 나머지 상시 이름표는 좌표 순으로 안정적으로 배치한다.
+  tags.sort((a, b) => {
+    const aHover = a.dataset.nametagMode === "hover" ? 0 : 1;
+    const bHover = b.dataset.nametagMode === "hover" ? 0 : 1;
+    if (aHover !== bHover) return aHover - bHover;
+    const aKey = a.parentElement?.dataset.companionActorKey ?? "";
+    const bKey = b.parentElement?.dataset.companionActorKey ?? "";
+    const aFace = faceByKey.get(aKey);
+    const bFace = faceByKey.get(bKey);
+    if (aFace && bFace) {
+      if (Math.abs(aFace.centerY - bFace.centerY) > 1) return aFace.centerY - bFace.centerY;
+      if (Math.abs(aFace.centerX - bFace.centerX) > 1) return aFace.centerX - bFace.centerX;
+    }
+    return aKey.localeCompare(bKey);
+  });
+
+  for (const tag of tags) {
+    const actorKey = tag.parentElement?.dataset.companionActorKey;
+    const ownerFace = actorKey ? faceByKey.get(actorKey) : undefined;
+    const count = tag.querySelector<HTMLElement>("[data-ask-count]");
+    const name = tag.querySelector<HTMLElement>(".companion-overlay-nametag-text");
+    if (count && name) {
+      count.hidden = false;
+      // 이름과 서버 표시를 줄여 가며 질문 수를 넣지 않는다.
+      count.hidden = name.scrollWidth > name.clientWidth || tag.scrollWidth > tag.clientWidth;
+    }
+    let placed = positionNametag(tag, bounds, layer, blocked, faceBoxes, ownerFace);
+    if (count && !count.hidden && !placed) {
+      count.hidden = true;
+      placed = positionNametag(tag, bounds, layer, blocked, faceBoxes, ownerFace);
+    }
+    if (placed) {
+      blocked.push(placed);
+    }
+  }
+}
+
+function positionNametag(
+  tag: HTMLElement,
+  bounds: DOMRect,
+  layer: HTMLElement,
+  blocked: readonly NametagObstacleRect[],
+  faceBoxes: readonly ProjectedFaceBox[],
+  ownerFace: ProjectedFaceBox | undefined,
+): NametagObstacleRect | null {
   tag.style.translate = "";
+  tag.style.visibility = "";
   const rect = tag.getBoundingClientRect();
-  const scale = bounds.width / layer.clientWidth;
+  const scale = layer.clientWidth > 0 ? bounds.width / layer.clientWidth : 1;
   const gap = 3 * scale;
   const margin = OVERLAY_MARKER_EDGE_MARGIN_PX * scale;
   const x0 = rect.left;
   const y0 = rect.top;
   const clampX = (x: number) => Math.max(bounds.left + margin, Math.min(x, bounds.right - margin - rect.width));
   const clampY = (y: number) => Math.max(bounds.top + margin, Math.min(y, bounds.bottom - margin - rect.height));
-  // 각 장애물 위·아래에서 가장 가까운 가로 빈틈을 찾는다.
-  const ys = [clampY(y0), ...blocked.flatMap((b) => [b.top - gap - rect.height, b.bottom + gap])];
+  const otherFaces = ownerFace ? faceBoxes.filter((f) => f !== ownerFace) : [];
+
+  // 각 장애물 위·아래와 본인 몽글 주변에서 가장 가까운 가로 빈틈을 찾는다.
+  const ys = [
+    clampY(y0),
+    ...(ownerFace
+      ? [
+          ownerFace.top - gap - rect.height,
+          ownerFace.bottom + gap,
+          clampY(ownerFace.centerY - rect.height / 2),
+        ]
+      : []),
+    ...blocked.flatMap((b) => [b.top - gap - rect.height, b.bottom + gap]),
+  ];
   let best = Infinity;
+  let bestLeft = x0;
+  let bestTop = y0;
   let dx = 0;
   let dy = 0;
   for (const y of ys) {
-    if (clampY(y) !== y || Math.abs(y - y0) >= best) continue;
+    if (clampY(y) !== y) continue;
     const row = blocked.filter((b) => y < b.bottom + gap && y + rect.height > b.top - gap);
-    for (const x of [clampX(x0), ...row.flatMap((b) => [b.left - gap - rect.width, b.right + gap])]) {
-      const distance = Math.hypot(x - x0, y - y0);
-      if (distance >= best || clampX(x) !== x) continue;
+    const xs = [
+      clampX(x0),
+      ...(ownerFace
+        ? [
+            clampX(ownerFace.centerX - rect.width / 2),
+            clampX(ownerFace.left),
+            clampX(ownerFace.right - rect.width),
+          ]
+        : []),
+      ...row.flatMap((b) => [b.left - gap - rect.width, b.right + gap]),
+    ];
+    for (const x of xs) {
+      if (clampX(x) !== x) continue;
       if (row.some((b) => x < b.right + gap && x + rect.width > b.left - gap)) continue;
-      best = distance;
+      let score = Math.hypot(x - x0, y - y0);
+      if (ownerFace) {
+        const cx = x + rect.width / 2;
+        const cy = y + rect.height / 2;
+        const distOwn = Math.hypot(cx - ownerFace.centerX, cy - ownerFace.centerY);
+        score += distOwn * 0.25;
+        if (otherFaces.length > 0) {
+          let minDistOther = Infinity;
+          for (const other of otherFaces) {
+            const d = Math.hypot(cx - other.centerX, cy - other.centerY);
+            if (d < minDistOther) minDistOther = d;
+          }
+          // 이웃 몽글 쪽으로 더 가까워지는 후보는 강하게 감점해 소속 구분을 유지한다.
+          if (distOwn >= minDistOther) {
+            score += 10_000 + (distOwn - minDistOther) * 4;
+          }
+        }
+      }
+      if (score >= best) continue;
+      best = score;
+      bestLeft = x;
+      bestTop = y;
       dx = (x - x0) / scale;
       dy = (y - y0) / scale;
     }
   }
+  if (!Number.isFinite(best)) {
+    tag.style.visibility = "hidden";
+    return null;
+  }
   tag.style.translate = `${dx}px ${dy}px`;
-  tag.style.visibility = Number.isFinite(best) ? "" : "hidden";
+  tag.style.visibility = "";
+  return {
+    left: bestLeft,
+    right: bestLeft + rect.width,
+    top: bestTop,
+    bottom: bestTop + rect.height,
+  };
 }
 
 interface OverlayContextMenuState {
@@ -375,7 +485,7 @@ export function CompanionOverlayStage({
     waitingBounds.current = null;
     const layer = markerLayerRef.current;
     if (!layer) return;
-    placeNametag(layer, facesRef.current, workArea);
+    placeNametags(layer, facesRef.current, workArea);
     const tag = layer.querySelector<HTMLElement>("[data-waiting]");
     const key = tag?.parentElement?.dataset.companionActorKey;
     if (!tag || !key || tag.style.visibility === "hidden") return;
@@ -388,7 +498,7 @@ export function CompanionOverlayStage({
       top: (label.top - area.top) * workArea.height / area.height,
       bottom: (label.bottom - area.top) * workArea.height / area.height,
     };
-  }, [overlayMarkers, waiting, workArea, selectedCommodoreId, selectedConnectionId, visible]);
+  }, [overlayMarkers, waiting, workArea, selectedCommodoreId, selectedConnectionId, visible, effectivePreferences.alwaysShowNametag]);
 
   const [contextMenu, setContextMenu] = useState<OverlayContextMenuState | null>(null);
   const [openSubmenu, setOpenSubmenu] = useState<"motion" | "layout" | null>(null);
@@ -965,21 +1075,23 @@ export function CompanionOverlayStage({
               || (selectedCommodoreId !== null
                 && marker.commodoreId === selectedCommodoreId
                 && (selectedActorKey === markerKey || !marker.connectionId || marker.connectionId === (selectedConnectionId ?? homeConnectionId)));
-            // V1: 클릭 직후 채팅이 열린 대상 몽글에서는 중복 호버 이름표 잔류를 억제한다.
+            // V1: 클릭 직후 채팅이 열린 대상 몽글에서는 중복 이름표 잔류를 억제한다.
             const actions = waiting.get(markerKey);
             const hasActions = !!actions?.length;
-            const showNametag = marker.isHovered && !isSelected;
+            const showHoverDetails = marker.isHovered && !isSelected;
+            const showAlwaysNametag = effectivePreferences.alwaysShowNametag && !isSelected;
+            const showNametag = showHoverDetails || showAlwaysNametag;
             const isRemoteConnection =
               marker.connectionKind !== undefined && marker.connectionKind !== "home";
             const showRemoteServerSuffix =
-              showNametag
+              showHoverDetails
               && isRemoteConnection
               && typeof marker.connectionLabel === "string"
               && marker.connectionLabel.length > 0;
             // V1: 비호버 상태에서도 원격/WSL 사령관을 미세 표식으로 구분(우클릭 옵션 토글).
             const showRemoteIndicator =
               isRemoteConnection
-              && !showNametag
+              && !showHoverDetails
               && effectivePreferences.remoteIndicatorEnabled;
 
             const askCountLabel = isKo ? `질문 ${marker.askCount}건` : `${marker.askCount} ${marker.askCount === 1 ? "question" : "questions"}`;
@@ -1002,6 +1114,7 @@ export function CompanionOverlayStage({
                 className="companion-overlay-marker"
                 data-companion-marker={marker.commodoreId}
                 data-companion-actor-key={markerKey}
+                data-companion-hovered={showHoverDetails ? "true" : "false"}
                 data-companion-selected={isSelected ? "true" : "false"}
                 data-edge-x={layout.edgeX}
                 data-edge-y={layout.edgeY}
@@ -1012,15 +1125,16 @@ export function CompanionOverlayStage({
                   <span
                     className="companion-overlay-nametag"
                     data-companion-nametag={marker.commodoreId}
-                    aria-hidden={hasActions ? undefined : true}
-                    data-waiting={hasActions || undefined}
+                    data-nametag-mode={showHoverDetails ? "hover" : "always"}
+                    aria-hidden={showHoverDetails && hasActions ? undefined : true}
+                    data-waiting={(showHoverDetails && hasActions) || undefined}
                   >
                     <span className="companion-overlay-nametag-text">{marker.name}</span>
                     {showRemoteServerSuffix && (
                       <span className="companion-overlay-nametag-server">{marker.connectionLabel}</span>
                     )}
-                    {hasAsk && !hasActions && <span data-ask-count="">{askCountLabel}</span>}
-                    {actions?.map(action => (
+                    {showHoverDetails && hasAsk && !hasActions && <span data-ask-count="">{askCountLabel}</span>}
+                    {showHoverDetails && actions?.map(action => (
                       <button
                         type="button"
                         className="companion-overlay-waiting"
@@ -1448,6 +1562,19 @@ export function CompanionOverlayStage({
                 {t("companion.menu.resetPositions")}
               </button>
               <div className="companion-overlay-menu-sep" role="separator" />
+              <button
+                type="button"
+                role="menuitemcheckbox"
+                aria-checked={effectivePreferences.alwaysShowNametag}
+                className="companion-overlay-menu-item companion-overlay-menu-toggle"
+                data-companion-menu-action="toggle-always-show-nametag"
+                onClick={() => applyPreferencesPatch({ alwaysShowNametag: !effectivePreferences.alwaysShowNametag })}
+              >
+                <span>{t("companion.menu.alwaysShowNametag")}</span>
+                <span className="companion-overlay-menu-check" aria-hidden="true">
+                  {effectivePreferences.alwaysShowNametag ? "✓" : ""}
+                </span>
+              </button>
               <button
                 type="button"
                 role="menuitemcheckbox"

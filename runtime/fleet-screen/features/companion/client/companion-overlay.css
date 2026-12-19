@@ -48,6 +48,10 @@
   will-change: left, right, top;
 }
 
+.companion-overlay-marker[data-companion-hovered="true"] {
+  z-index: 2;
+}
+
 .companion-overlay-marker[data-edge-x="left"] {
   align-items: flex-start;
   transform: translate(0, -100%);
@@ -98,6 +102,11 @@
   white-space: nowrap;
   overflow: hidden;
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.36);
+  pointer-events: none;
+}
+
+.companion-overlay-nametag[data-nametag-mode="always"] {
+  max-width: 128px;
   pointer-events: none;
 }
 

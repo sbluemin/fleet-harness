@@ -2094,6 +2094,7 @@ export function createCompanionRoamSimulation(
         cursorYieldEnabled: Boolean(prefs.cursorYieldEnabled),
         bottomSafeMarginEnabled: Boolean(prefs.bottomSafeMarginEnabled),
         remoteIndicatorEnabled: Boolean(prefs.remoteIndicatorEnabled),
+        alwaysShowNametag: Boolean(prefs.alwaysShowNametag),
         hideOnFullScreen: Boolean(prefs.hideOnFullScreen),
         stillOnBattery: Boolean(prefs.stillOnBattery),
         commandReactionsEnabled: prefs.commandReactionsEnabled !== false,
@@ -2105,6 +2106,7 @@ export function createCompanionRoamSimulation(
         && behaviorPreferences.cursorYieldEnabled === next.cursorYieldEnabled
         && behaviorPreferences.bottomSafeMarginEnabled === next.bottomSafeMarginEnabled
         && behaviorPreferences.remoteIndicatorEnabled === next.remoteIndicatorEnabled
+        && behaviorPreferences.alwaysShowNametag === next.alwaysShowNametag
         && behaviorPreferences.hideOnFullScreen === next.hideOnFullScreen
         && behaviorPreferences.stillOnBattery === next.stillOnBattery
         && behaviorPreferences.commandReactionsEnabled === next.commandReactionsEnabled

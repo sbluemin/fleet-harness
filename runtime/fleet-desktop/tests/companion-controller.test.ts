@@ -1792,6 +1792,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
         cursorYieldEnabled: true,
         bottomSafeMarginEnabled: true,
         remoteIndicatorEnabled: false,
+        alwaysShowNametag: true,
       });
       expect(prefSnap.preferences).toEqual({
         motionMode: "lively",
@@ -1800,6 +1801,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
         cursorYieldEnabled: true,
         bottomSafeMarginEnabled: true,
         remoteIndicatorEnabled: false,
+        alwaysShowNametag: true,
         hideOnFullScreen: false,
         stillOnBattery: false,
         commandReactionsEnabled: true,

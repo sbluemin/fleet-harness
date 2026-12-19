@@ -60,6 +60,7 @@ export interface NativeMenuLabels {
   readonly companionCursorYield: string;
   readonly companionBottomSafeMargin: string;
   readonly companionRemoteIndicator: string;
+  readonly companionAlwaysShowNametag: string;
   readonly companionHideOnFullScreen: string;
   readonly companionStillOnBattery: string;
   readonly companionCommandReactions: string;
@@ -115,6 +116,7 @@ export function resolveNativeMenuLabels(locale?: string | null): NativeMenuLabel
       companionCursorYield: "커서 근접 시 비켜주기",
       companionBottomSafeMargin: "하단 입력줄 안전 여백",
       companionRemoteIndicator: "원격 서버 미세 표식",
+      companionAlwaysShowNametag: "사령관 이름 항상 표시",
       companionHideOnFullScreen: "전체화면 앱 위에서 자동 숨기기",
       companionStillOnBattery: "배터리 사용 시 가만히 전환",
       companionCommandReactions: "지휘 이벤트 반응",
@@ -164,6 +166,7 @@ export function resolveNativeMenuLabels(locale?: string | null): NativeMenuLabel
     companionCursorYield: "Yield Near Cursor",
     companionBottomSafeMargin: "Bottom Input Safe Margin",
     companionRemoteIndicator: "Remote Server Indicator",
+    companionAlwaysShowNametag: "Always Show Commodore Names",
     companionHideOnFullScreen: "Auto-Hide Over Full-Screen Apps",
     companionStillOnBattery: "Switch to Still on Battery",
     companionCommandReactions: "Command Event Reactions",
@@ -301,6 +304,12 @@ export function buildCompanionMenuItems(
         type: "checkbox",
         checked: prefs.cursorYieldEnabled,
         click: () => companion.setPreferences?.({ cursorYieldEnabled: !prefs.cursorYieldEnabled }),
+      });
+      items.push({
+        label: labels.companionAlwaysShowNametag,
+        type: "checkbox",
+        checked: prefs.alwaysShowNametag,
+        click: () => companion.setPreferences?.({ alwaysShowNametag: !prefs.alwaysShowNametag }),
       });
       items.push({
         label: labels.companionBottomSafeMargin,

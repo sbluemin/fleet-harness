@@ -1910,6 +1910,51 @@ describe("desktop companion 3D actors", () => {
       flushFrame(16);
       expect(container.querySelector('[data-companion-nametag="cmd-quiet"]')).toBeNull();
 
+      // alwaysShowNametag 옵트인 시 전체 몽글에 이름만 표시되고, 호버 시 기존 요청 정보로 중복 없이 전환된다.
+      act(() => {
+        mounted.update({
+          behaviorPreferences: {
+            ...DEFAULT_COMPANION_BEHAVIOR_PREFERENCES,
+            alwaysShowNametag: true,
+          },
+        });
+      });
+      flushFrame(16);
+      expect(container.querySelectorAll('[data-companion-nametag]').length).toBe(3);
+      const askIdleTag = container.querySelector<HTMLElement>('[data-companion-nametag="cmd-ask"]');
+      expect(askIdleTag?.dataset.nametagMode).toBe("always");
+      expect(askIdleTag?.textContent).toBe("도리");
+      expect(askIdleTag?.querySelector('[data-ask-count]')).toBeNull();
+
+      const askActor = runtimeHandle!.getPerfStats().actors.find((a) => a.commodoreId === "cmd-ask")!;
+      act(() => {
+        mounted.syncExternalPointer({ x: askActor.hitX, y: askActor.hitY });
+      });
+      flushFrame(16);
+      expect(container.querySelectorAll('[data-companion-nametag="cmd-ask"]').length).toBe(1);
+      const askHoverTag = container.querySelector<HTMLElement>('[data-companion-nametag="cmd-ask"]');
+      expect(askHoverTag?.dataset.nametagMode).toBe("hover");
+      expect(askHoverTag?.querySelector('[data-ask-count]')?.textContent).toContain("질문 1건");
+
+      act(() => {
+        mounted.syncExternalPointer(null);
+      });
+      flushFrame(16);
+      const askAfterUnhover = container.querySelector<HTMLElement>('[data-companion-nametag="cmd-ask"]');
+      expect(askAfterUnhover?.dataset.nametagMode).toBe("always");
+      expect(askAfterUnhover?.textContent).toBe("도리");
+
+      act(() => {
+        mounted.update({
+          behaviorPreferences: {
+            ...DEFAULT_COMPANION_BEHAVIOR_PREFERENCES,
+            alwaysShowNametag: false,
+          },
+        });
+      });
+      flushFrame(16);
+      expect(container.querySelectorAll('[data-companion-nametag]').length).toBe(0);
+
       await act(async () => {
         mounted.unmount();
       });
@@ -2558,6 +2603,7 @@ describe("desktop companion 3D actors", () => {
           cursorYieldEnabled: false,
           bottomSafeMarginEnabled: false,
           remoteIndicatorEnabled: true,
+          alwaysShowNametag: false,
           hideOnFullScreen: false,
           stillOnBattery: false,
           commandReactionsEnabled: true,

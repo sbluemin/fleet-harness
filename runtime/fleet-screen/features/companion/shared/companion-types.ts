@@ -74,6 +74,7 @@ export interface CompanionBehaviorPreferences {
   readonly cursorYieldEnabled: boolean;
   readonly bottomSafeMarginEnabled: boolean;
   readonly remoteIndicatorEnabled: boolean;
+  readonly alwaysShowNametag: boolean;
   readonly hideOnFullScreen: boolean;
   readonly stillOnBattery: boolean;
   readonly commandReactionsEnabled: boolean;
@@ -88,6 +89,7 @@ export const DEFAULT_COMPANION_BEHAVIOR_PREFERENCES: CompanionBehaviorPreference
   cursorYieldEnabled: false,
   bottomSafeMarginEnabled: false,
   remoteIndicatorEnabled: true,
+  alwaysShowNametag: false,
   hideOnFullScreen: false,
   stillOnBattery: false,
   commandReactionsEnabled: true,
