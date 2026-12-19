@@ -25,4 +25,6 @@ Open the returned `url` (or `http://127.0.0.1:<port>/console/` from the [test lo
 
 Lead with the link, what's ready and one or two actions to try. Include the recreation prompt if relevant, branch/revision, test data path, and whether turns are fake or spend quota. A [model pin](../console-e2e/references/live-agent-prompt-testing.md) overrides the picker; leave it off to test switching.
 
+A three-minute timer stopped a test server before the pre-merge reply arrived. For a live check, send the isolated URL with the tab open and keep the scene available through the reply. Include the baseline too when comparing builds. One managed server exited during a session change, so recheck the test lock and tab on return.
+
 A host rebuild needs a restart and usually changes the port: reopen and resend the new URL. A client rebuild needs a reload. Once the person finishes, close that test tab and [stop the isolated run](../console-e2e/references/setup.md#run-lifetime-and-reclamation).

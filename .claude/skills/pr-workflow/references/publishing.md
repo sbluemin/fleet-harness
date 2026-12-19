@@ -14,7 +14,19 @@ For a feature-level product change check `.changelog.d/AGENTS.md`, pending fragm
 
 ## Publish the actual diff
 
+The first CI run caught an unclassified subscriber store in `local-date.ts`. Another caught a Core dispatch path missing from the API catalog. To run the PR Impact selection locally before the first push, use the committed change in a clean worktree based on the fetched canary:
+
+```sh
+base=$(git rev-parse origin/canary) && git merge-base --is-ancestor "$base" HEAD &&
+  scope=$(node scripts/verify-pr-impact.mjs plan "$base") &&
+  node scripts/verify-pr-impact.mjs run "$scope"
+```
+
+The planner compares commits and can select the full workspace. A skills-only `docs` verdict leaves skill validation to Scripts Tests. If canary has diverged, the ancestry check stops this example because CI tests the combined revision.
+
 A new worktree may still track `origin/canary`. Use `git push -u origin HEAD:<topic>` and compare the remote tip. Create with `gh pr create --repo sbluemin/fleet-harness --base canary --head <topic> --title <title> --body-file <file>` (add `--draft` for a draft). Keep the title within 70 characters. Derive Summary and Test Plan from the final diff, not the initial plan.
+
+Adding screenshots in a later body edit reran PR Impact on the same commit (`pr-impact.yml` includes `edited`). Include `--attach ./before.png --attach ./after.png` in the original `gh pr create` command. After a follow-up push, reconcile the body with the new head and group any necessary corrections into one edit.
 
 For instructions, fetch canary and inspect `git diff --word-diff origin/canary...HEAD` alongside the surrounding rules. A surviving paragraph under a narrower heading can silently lose callers. Check links into moved sections too. Note the compared revisions, intentional changes and where the important cases are covered.
 

@@ -6,6 +6,12 @@ Observe the starting state, perform the action and verify its effect. Close only
 
 If Fleet Browser is unavailable, retry when available or report the gap. A failed check or missing observation alone never justifies switching. Use [agent-browser](agent-browser.md) only for the four operations Fleet Browser cannot perform.
 
+## Two local presence peers
+
+Two tabs on the same loopback Console appeared as one device. For two rendered views of distinct local peers, connect the first tab, expire only this test run's `fleet_presence_<port>` cookie at `Path=/console`, then open the second tab to generate a fresh key. Look for distinct `selfId` values in the two `presence:devices` frames after connecting or reconnecting. The cookie is shared, so a reconnect can collapse the pair again.
+
+When only one rendered view mattered, [#3513](https://github.com/sbluemin/fleet-harness/pull/3513) used one Fleet Browser tab and a Node WebSocket peer. Request the peer's events ticket from the isolated server with `X-Fleet-Presence` set to `formatPresenceNegotiationHeader("browser", "test_peer_2")`. Close that peer after the check. Remote presence groups by pairing instead.
+
 ## Coordinate viewport changes
 
 A resize once affected sibling tabs ([#2928](https://github.com/sbluemin/fleet-harness/pull/2928)). [#2950](https://github.com/sbluemin/fleet-harness/pull/2950) added tab scope. Check the connected `resize_window` schema: when `tabId` is absent or omitted, the whole space can change. Target your own tab. If the tool cannot isolate the resize, leave sibling tabs untouched and report the untested size. Restore the original scope and size; remeasure after layout settles.

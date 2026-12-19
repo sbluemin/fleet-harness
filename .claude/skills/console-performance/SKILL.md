@@ -15,6 +15,8 @@ Measure web interactions and frame intervals in [Fleet Browser](../console-e2e/r
 
 ## Compare matched runs
 
+A comparison lost its 2× repeats when macOS `/bin/bash` 3.2 stopped on an empty `"${EXTRA[@]}"` under `set -u`. Dry-run the harness with and without options in the same shell before sampling. In the empty branch, call the probe without expanding the array.
+
 Alternate baseline and candidate from the first round (for example, A/B, A/B, A/B). Keep the scene, input and sample duration fixed. Record host load alongside each sample, such as the one-minute load average from `uptime` on the rendering host. In [#3502](https://github.com/sbluemin/fleet-harness/pull/3502), a single comparison suggested typing and frame regressions. They disappeared across alternating runs as host load varied.
 
 Check for leftover animated tabs, extra blank tabs at launch and concurrent host builds. Close only your own stale tabs. If you used an exception session, check `agent-browser session list` and [clean up your own sessions](../console-e2e/references/agent-browser.md#cleanup). Defer a contaminated comparison rather than stopping someone else's work. With possible interference, don't attribute small differences to the change: the initial 1.7% GPU time drop in #3275 didn't reproduce.
