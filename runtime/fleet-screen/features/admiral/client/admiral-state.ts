@@ -18,6 +18,7 @@ import type { ClientConsoleEventsCapability } from "../../workspace/shared/navig
 import type { ClientModelsCapability } from "../../models/shared/model-ports.js";
 import type { ClientConversationCapability } from "../../workspace/shared/conversation-surfaces.js";
 import { getGlobalSettingsStoreState, subscribe as subscribeGlobalSettings } from "../../settings/client/global-settings-store.js";
+import { openConversationSurface } from "../../workspace/client/conversation/conversation-surface-store.js";
 import { registerConnectionSwitchReset } from "../../../core/client/src/runtime/store-classification.js";
 
 export const ADMIRAL_SURFACE_ID = "admiral" as const;
@@ -41,6 +42,7 @@ export interface AdmiralLiveStream {
 }
 
 export interface AdmiralClientSnapshot {
+  readonly installed: boolean;
   readonly state: AdmiralStateView | null;
   readonly loaded: boolean;
   readonly loading: boolean;
@@ -64,6 +66,7 @@ const EMPTY_LIVE: AdmiralLiveStream = Object.freeze({
 });
 
 const INITIAL_SNAPSHOT: AdmiralClientSnapshot = Object.freeze({
+  installed: false,
   state: null,
   loaded: false,
   loading: false,
@@ -148,13 +151,26 @@ export function useAdmiralSnapshot(): AdmiralClientSnapshot {
   return useSyncExternalStore(subscribeAdmiral, readAdmiralSnapshot, () => INITIAL_SNAPSHOT);
 }
 
+function normalizeAdmiralApiPath(path: string): string {
+  return path.startsWith("/api/v1/") ? path.slice("/api/v1".length) : path;
+}
+
 async function postAdmiralJson<T>(path: string, body: Record<string, unknown> = {}): Promise<T> {
   if (!deps) throw new Error("admiral_not_installed");
-  const res = await deps.api.fetch(path, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
+  let res: Response;
+  try {
+    res = await deps.api.fetch(normalizeAdmiralApiPath(path), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  } catch (err) {
+    const apiBody = (err as { body?: { error?: unknown } } | null)?.body;
+    if (typeof apiBody?.error === "string" && apiBody.error) {
+      throw new Error(apiBody.error);
+    }
+    throw err;
+  }
   if (!res.ok) {
     let code = `http_${res.status}`;
     try {
@@ -296,10 +312,12 @@ function handleAdmiralEvent(raw: unknown): void {
 
 export function installAdmiralState(nextDeps: AdmiralRuntimeDeps): () => void {
   deps = nextDeps;
+  update({ installed: true });
   const offEvents = nextDeps.consoleEvents.subscribe(ADMIRAL_CHANNEL, handleAdmiralEvent);
   const offReconnect = nextDeps.consoleEvents.onReconnect?.(() => {
     if (isAdmiralExperimentEnabled()) {
       void loadAdmiralState();
+      void loadAdmiralTranscript();
     }
   });
   const offSettings = subscribeGlobalSettings(() => {
@@ -307,19 +325,28 @@ export function installAdmiralState(nextDeps: AdmiralRuntimeDeps): () => void {
       if (!snapshot.loaded && !snapshot.loading) {
         void loadAdmiralState();
       }
+      if (!snapshot.transcriptLoaded) {
+        void loadAdmiralTranscript();
+      }
     } else {
       clearAutoSettle();
     }
   });
   if (isAdmiralExperimentEnabled()) {
     void loadAdmiralState();
+    if (!snapshot.transcriptLoaded) {
+      void loadAdmiralTranscript();
+    }
   }
   return () => {
     offEvents();
     offReconnect?.();
     offSettings();
     clearAutoSettle();
-    if (deps === nextDeps) deps = null;
+    if (deps === nextDeps) {
+      deps = null;
+      update({ installed: false });
+    }
   };
 }
 
@@ -498,7 +525,7 @@ export function openAdmiralConversation(steerQuote?: AdmiralSteerQuote | null): 
   if (deps?.conversation) {
     return deps.conversation.open(ADMIRAL_SURFACE_ID, {});
   }
-  return false;
+  return openConversationSurface(ADMIRAL_SURFACE_ID, {});
 }
 
 export function getFallbackAdmiralRun() {
@@ -507,6 +534,6 @@ export function getFallbackAdmiralRun() {
 
 registerConnectionSwitchReset("admiral:state", () => {
   clearAutoSettle();
-  snapshot = INITIAL_SNAPSHOT;
+  snapshot = { ...INITIAL_SNAPSHOT, installed: deps !== null };
   emit();
 });

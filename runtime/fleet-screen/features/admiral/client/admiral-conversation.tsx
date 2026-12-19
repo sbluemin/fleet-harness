@@ -60,9 +60,10 @@ export function AdmiralConversationBody({ language }: AdmiralConversationBodyPro
   const logEndRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
+    if (!snap.installed) return;
     void loadAdmiralState(language);
     void loadAdmiralTranscript();
-  }, [language]);
+  }, [language, snap.installed]);
 
   useEffect(() => {
     if (snap.focusComposerNonce > 0) {
