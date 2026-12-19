@@ -55,6 +55,53 @@ describe("console installer", () => {
     expect(fs.writeFile).toHaveBeenCalledWith(path.join(staging, ".fleet-console-resource-root"), "1\n");
   });
 
+  it("preserves the npm failure and installs into fresh staging while the old tree stays locked", async () => {
+    const paths = resolveRuntimePaths("/Users/fleet");
+    const fs = fileSystem();
+    const old = path.join(paths.console, ".staging-failed");
+    const failure = Object.assign(new Error("npm failed"), { code: "EPERM" });
+    const run = vi.fn(async () => {}).mockImplementationOnce(async () => {
+      fs.rm.mockClear().mockImplementation(async (target) => {
+        if (target === old) throw Object.assign(new Error("cleanup failed"), { code: "EBUSY" });
+      });
+      throw failure;
+    });
+    const install = (suffix: string) => installConsole({
+      paths, nodeRoot: "/runtime/node", packageName: "@dotobokuri/fleet-console", release: release("1.2.3"),
+      nodeRuntimeVersion: "22.23.1", platform: "win32", dependencies: {
+        fileSystem: fs, run, randomSuffix: () => suffix, downloadTarball: async () => "verified.tgz",
+      },
+    });
+    await expect(install("failed")).rejects.toBe(failure);
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(fs.rm.mock.calls.filter(([target]) => target === old)).toHaveLength(5);
+    expect(fs.rm).toHaveBeenCalledWith(`${old}.download`);
+
+    fs.readdir.mockResolvedValueOnce([".staging-failed", ".staging-other"]);
+    await expect(install("test")).resolves.toMatchObject({ root: paths.latest });
+    expect(fs.rm).toHaveBeenCalledWith(path.join(paths.console, ".staging-other"));
+  });
+
+  it("retries a locked Windows promotion but honors cancellation before replacing latest", async () => {
+    const locked = Object.assign(new Error("locked"), { code: "EPERM" });
+    const fs = fileSystem(new Set(["staging"]));
+    fs.rename.mockRejectedValueOnce(locked);
+    await replaceLatest("latest", "staging", fs, undefined, "win32");
+    await expect(fs.stat("latest")).resolves.toBeUndefined();
+
+    let allowed = true;
+    const rename = fs.rename.getMockImplementation()!;
+    fs.rename.mockImplementation(async (from, to) => {
+      if (from === "updated" && allowed) {
+        allowed = false;
+        throw locked;
+      }
+      return rename(from, to);
+    });
+    await expect(replaceLatest("latest", "updated", fs, () => allowed, "win32")).rejects.toThrow("handoff_aborted");
+    await expect(fs.stat("latest")).resolves.toBeUndefined();
+  });
+
   it("leaves the working home tree untouched when its generation cannot be stopped", async () => {
     const paths = resolveRuntimePaths("/Users/fleet");
     const fs = fileSystem(new Set([paths.latest]));

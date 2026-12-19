@@ -109,6 +109,7 @@ export async function downloadVerifiedConsoleTarball(manifest: ConsoleReleaseMan
   const handle = openSync(partialPath, "wx", 0o600);
   const reader = body.getReader();
   let total = 0;
+  let failure: Error | undefined;
   try {
     while (true) {
       const { done, value } = await reader.read();
@@ -119,15 +120,18 @@ export async function downloadVerifiedConsoleTarball(manifest: ConsoleReleaseMan
       writeSync(handle, value);
     }
   } catch (error) {
-    await rm(partialPath, { force: true });
-    throw new Error("console_release_download_failed", { cause: error });
+    failure = new Error("console_release_download_failed", { cause: error });
   } finally {
     await reader.cancel().catch(() => {});
-    closeSync(handle);
+    try {
+      closeSync(handle);
+    } catch (error) {
+      failure ??= new Error("console_release_download_failed", { cause: error });
+    }
   }
-  if (total !== manifest.tarball.size || hash.digest("hex") !== manifest.tarball.sha256) {
-    await rm(partialPath, { force: true });
-    throw new Error("console_release_checksum_mismatch");
+  if (failure || total !== manifest.tarball.size || hash.digest("hex") !== manifest.tarball.sha256) {
+    await rm(partialPath, { force: true }).catch(() => {});
+    throw failure ?? new Error("console_release_checksum_mismatch");
   }
   await rename(partialPath, tarballPath);
   return tarballPath;
