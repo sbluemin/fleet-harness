@@ -13,7 +13,7 @@ const MAX_BOARD_SUMMARY_PRS = 4;
 const MAX_BOARD_SUMMARY_TEXT = 120;
 
 /** 보드 문자열을 정리 입력에 싣기 전 — 비밀값·홈 경로를 가리고 개행·제어문자를 공백 하나로 접는다. */
-function maskBoardText(raw: string): string {
+export function maskBoardText(raw: string): string {
   return raw
     .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/gu, " ")
     .replace(/\s+/gu, " ")

@@ -1882,6 +1882,47 @@ describe("Objectives contract", () => {
     expect(await commodoreSearch("c2")).toEqual({ query: "pelican", total: 0, hits: [], nextCursor: null });
   });
 
+  it("pages masked, addressable retrospective items only from the requesting commodore's completed work", async () => {
+    const { add, ctx, store, launch, workspace, objectiveRecordsHost } = harness();
+    for (let n = 0; n < 13; n++) {
+      const id = `lesson-${n}`;
+      add(id);
+      const mission = store.adopt(id, { missions: [{ text: "check" }] }).missions[0]!;
+      store.missionDone(id, mission.id, ["verified"]);
+      store.handOff(id, { by: "commander", retrospective: {
+        wentWell: [{ point: "private context", because: "details" }],
+        fellShort: [{ point: "delay", ifOnly: "check /Users/alice/test" }, { point: "rework", ifOnly: "capture first" }],
+      } });
+      if (n !== 12) store.complete(id);
+    }
+    await objectiveRecordsHost.archive("lesson-0");
+    const tool = toolForAction(createCommodoreBoardTools(ctx, store, launch, "c1"), "search");
+    const input = { action: "search", view: "retrospectives" };
+    const page = async (cursor?: string) => {
+      const parsed = tool.actionSchema!.parse({ ...input, cursor });
+      if (!parsed.ok) throw new Error("retrospectives rejected");
+      const result = await tool.execute(parsed.call, { cwd: workspace }) as { content: { text: string }[]; structuredContent: {
+        hits: { sourceObjectiveId: string; handoffAt: string; items: { index: number; ifOnly: string }[] }[]; nextCursor: string | null;
+      } };
+      expect(Buffer.byteLength(result.content[0]!.text)).toBeLessThanOrEqual(8_000);
+      expect(result.content[0]!.text).not.toMatch(/alice|private context/);
+      return result.structuredContent;
+    };
+    const outside = toolForAction(createCommodoreBoardTools(ctx, store, launch, "c2"), "search");
+    expect(await outside.execute(input, { cwd: workspace })).toMatchObject({ structuredContent: { hits: [] } });
+    const first = await page();
+    expect(first.hits).toHaveLength(10);
+    const second = await page(first.nextCursor!);
+    expect(second.nextCursor).toBeNull();
+    const hits = [...first.hits, ...second.hits];
+    expect(hits.map(h => h.sourceObjectiveId)).toEqual(Array.from({ length: 12 }, (_, i) => `lesson-${11 - i}`));
+    for (const hit of hits) {
+      expect(Date.parse(hit.handoffAt)).toBe(store.find(hit.sourceObjectiveId)!.handoff!.at);
+      expect(hit.items).toEqual([{ index: 0, ifOnly: "check /$HOME/test" }, { index: 1, ifOnly: "capture first" }]);
+    }
+    expect(await tool.execute({ action: "search" }, { cwd: workspace })).toMatchObject({ isError: true });
+  });
+
   it("records and updates board decisions without a decision request, and keeps legacy decision files readable", async () => {
     const { ctx, store, call, launch, objectiveRecordsHost, objectivesDir, workspace } = harness(() => "http://console.invalid");
     stubEnabledModels();

@@ -1,6 +1,7 @@
 import { z } from "zod";
+import { maskBoardText } from "./memory-board.js";
 
-import type { Objective, Retrospective } from "@fleet-console/protocol/features/objectives/shared/types";
+import { MAX_RETRO_PAIRS, type Objective, type Retrospective } from "@fleet-console/protocol/features/objectives/shared/types";
 
 /**
  * 보드 검색 — 사령관(`fleet-commodore` objective search)과 지휘관·구성원(`fleet-commander`·`fleet-member` objective_search)이 같은 입력과 같은 함수로 부른다.
@@ -158,4 +159,32 @@ export function searchObjectives(objectives: readonly Objective[], input: Search
     hits.push(hit);
   }
   return frame(hits);
+}
+
+/** 사령관만 쓰는 회고 후보. 인계 하나를 쪼개지 않고 원문 위치를 보존한다. */
+export function retrospectivePage(objectives: readonly Objective[], input: Pick<SearchInput, "cursor" | "limit">) {
+  const eligible = objectives.flatMap(({ id, title, done, handoff, removed }) => {
+    if (removed || !done || handoff?.by !== "commander" || !handoff.retrospective?.fellShort.length) return [];
+    return [{ id, title, completedAt: done.at, at: handoff.at, pairs: handoff.retrospective.fellShort }];
+  }).sort((a, b) => b.completedAt - a.completedAt || a.id.localeCompare(b.id));
+  const limit = Math.min(input.limit ?? 10, 10);
+  const hits = [];
+  let offset = Math.min(Number(input.cursor ?? 0), eligible.length);
+  const cursor = (end: number) => end < eligible.length ? String(end) : null;
+  for (; offset < eligible.length && hits.length < limit; offset++) {
+    const source = eligible[offset]!;
+    const items = source.pairs.slice(0, MAX_RETRO_PAIRS).flatMap(({ ifOnly }, index) => {
+      const text = maskBoardText(ifOnly);
+      return text ? [{ index, ifOnly: text }] : [];
+    });
+    if (!items.length) continue;
+    const entry = { sourceObjectiveId: source.id, title: maskBoardText(source.title), handoffAt: new Date(source.at).toISOString(), items };
+    if (Buffer.byteLength(JSON.stringify({ hits: [...hits, entry], nextCursor: cursor(offset + 1) })) > RESPONSE_BYTES) {
+      // 크기 제한을 벗어난 옛 기록 하나가 다음 쪽을 막지 않게 한다.
+      if (!hits.length) continue;
+      break;
+    }
+    hits.push(entry);
+  }
+  return { hits, nextCursor: cursor(offset) };
 }

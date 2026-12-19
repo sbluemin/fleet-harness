@@ -19,7 +19,7 @@ import { COMMODORE_TIDY_PREFIX, MAX_PERSON_HOLD_REASON, MAX_REMOVAL_REASON, MAX_
 import { followupSelectionSchema, objectiveRequestSourceSchema, patchObjectiveSchema } from "./schemas/types.js";
 import { createBoardViews, refuse, roleIn, storedText, text } from "./views.js";
 import { consoleObjectivePage, createConsoleBoardViews, OBJECTIVE_READ_SECTIONS } from "./console-views.js";
-import { searchInputShape, searchObjectives } from "./search.js";
+import { searchInputShape, searchObjectives, retrospectivePage } from "./search.js";
 
 /**
  * 바깥 루프의 보드 자료 도구. `console_objectives` 는 목표 목록(그룹·확인 필요·진행 중·이력·모델, 추가·정리)을,
@@ -180,7 +180,7 @@ const detailTool = defineConsoleTool({
 const sessionListInput = z.object({
   offset: z.number().int().min(0).optional().describe(offsetPages),
   limit: z.number().int().min(1).max(100).optional(),
-  view: z.enum(["today", "due", "all", "inbox", "fleet", "history", "archived"]).optional().describe("Omitted: default list. all adds completed objectives; archived reads the archive."),
+  view: z.enum(["today", "due", "all", "inbox", "fleet", "history", "archived"]).optional().describe("Omitted: default list. all adds completed objectives; archived reads the archive. Search retrospectives once, no query."),
   archivedBefore: z.number().int().min(0).optional().describe("Exclusive archive-time cutoff (epoch ms); newest first."),
 }).strict();
 const sessionEditInput = z.object({
@@ -192,8 +192,15 @@ const sessionEditInput = z.object({
   commanderModel: z.string().trim().min(1).max(128).optional().describe("From fleet-models models. Applies now if dormant/idle, next turn if running; can change person-set models."),
   commanderEffort: z.string().trim().min(1).max(32).optional().describe("From the new or current model's efforts. Omitted keeps current; unsupported effort is refused."),
 }).strict();
-// 실행 스키마를 복사하지 않고 사령관에게 광고할 동작만 묶는다. 각 묶음의 이름·동작은 실행 경계에도 쓴다.
-const sessionActions = { ...standingActions, ...listActions, ...detailActions, list: { kind: "read", input: sessionListInput }, edit: { kind: "write", input: sessionEditInput } } as const;
+// 검색어 없이 최근 회고만 읽는 경우다. 일반 검색의 필수 query 계약은 그대로 둔다.
+const retrospectiveInput = z.object({
+  action: z.literal("search"), view: z.literal("retrospectives"),
+  cursor: searchInputShape.cursor, limit: searchInputShape.limit,
+}).strict();
+// 사령관에게 광고할 동작만 묶는다. 각 묶음의 이름·동작은 실행 경계에도 쓴다.
+const sessionActions = { ...standingActions, ...listActions, ...detailActions,
+  search: { kind: "read", input: listActions.search.input.extend({ query: searchInputShape.query.optional(), view: z.enum(["retrospectives"]).optional() }) },
+  list: { kind: "read", input: sessionListInput }, edit: { kind: "write", input: sessionEditInput } } as const;
 function boardGroup(name: string, description: string, keys: readonly (keyof typeof sessionActions)[]) {
   const actions = Object.fromEntries(keys.map((key) => [key, sessionActions[key]]));
   return { name, spec: defineConsoleTool({ name: `console_${name}`, description, actions }) };
@@ -315,7 +322,7 @@ function createBoardTools(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, lau
         if (action === "merge") { const into = typeof args.into === "string" ? args.into : ""; const mergeTheaterId = theaterOf(into); return { theaterId: mergeTheaterId, summary: `목표 ${stringIds(args.from).length}개를 「${titleOf(into)}」에 합침`, view: "objective", path: into, gesture: "press", ...rowAt(into || undefined, mergeTheaterId) }; }
         if (action === "restore") { const restoreIds = stringIds(args.objectiveIds); const restoreTheaterId = theaterOf(restoreIds[0]); return { theaterId: restoreTheaterId, summary: restoreIds.length === 1 ? `목표 되돌림 「${titleOf(restoreIds[0]!)}」` : `목표 ${restoreIds.length}개 되돌림`, view: "objectives", gesture: "press", ...(restoreIds.length === 1 ? rowAt(restoreIds[0], restoreTheaterId) : listAt(restoreTheaterId)) }; }
         // 읽기 — 목표 목록류(목록·확인 필요·진행 중·이력)면 묶음 머리.
-        return { theaterId, summary: action === "search" ? `보드 검색 「${short(typeof args.query === "string" ? args.query : "")}」` : "목표 목록 봄", view: "objectives", ...listAt(theaterId) };
+        return { theaterId, summary: action === "search" && args.view === "retrospectives" ? "지난 아쉬움 조회" : action === "search" ? `보드 검색 「${short(typeof args.query === "string" ? args.query : "")}」` : "목표 목록 봄", view: "objectives", ...listAt(theaterId) };
       },
     },
     execute: async (raw, context) => {
@@ -655,6 +662,12 @@ function createBoardTools(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, lau
             if (error instanceof StandingError) return refuse(error.message);
             return refuse(error instanceof ObjectiveStoreError ? error.code : "standing_unavailable");
           }
+        }
+        if (action === "search" && (raw as Record<string, unknown>).view === "retrospectives") {
+          if (context.caller || (context.commodoreId !== undefined && context.commodoreId !== bound.commodoreId)) return refuse("permission_required");
+          const parsed = retrospectiveInput.safeParse(raw);
+          if (!parsed.success) return refusal({ error: "invalid_arguments", issues: inputIssues(parsed.error.issues) });
+          return text(retrospectivePage(store.records(bound.commodoreId), parsed.data));
         }
         if (action === "list") return executeSessionList(raw, context);
         if (action === "edit") return executeSessionEdit(raw, context);
