@@ -28,6 +28,7 @@ function makeSettings(commodoreChatWidth: GlobalSettingsState["commodoreChatWidt
     consolePortMode: "dynamic",
     consoleStaticPort: null,
     seenFeatureTours: [],
+    experiments: { theWorld: false },
     theme: "dark",
     language: "ko",
     sideBarDoubleClickOpen: false,
