@@ -15,6 +15,7 @@ import type { CommodoreAsk } from "@fleet-console/protocol/features/commodore/sh
 import { loadBoard, objectivesApi, useAllObjectives } from "../../../objectives/client/objectives-state.js";
 import { livePersonHolds } from "../../../objectives/client/board-commodore.js";
 import { openFollowups } from "../../../objectives/client/followups.js";
+import { isDueDateOverdue, useLocalTodayIso } from "../../../objectives/client/local-date.js";
 import { missionTitle, type Objective, type ObjectiveMission, type ObjectivePersonHold, type PersonHoldTarget } from "@fleet-console/protocol/features/objectives/shared/types";
 import type { ObjectiveCluster } from "../../../objectives/shared/objective-clusters.js";
 import type { MongleState } from "@fleet-console/protocol/features/workspace/shared/avatars";
@@ -234,10 +235,6 @@ export interface CommandBoardCounts {
 
 const EMPTY_OPEN_ASKS: readonly CommandBoardOpenAsk[] = [];
 
-function todayIso(): string {
-  return new Date().toISOString().slice(0, 10);
-}
-
 /** 목표를 4열(시작 전 · 진행 중 · 검토 대기 · 완료) 중 하나로 분류한다. */
 export function classifyObjectiveColumn(objective: Objective, cluster: ObjectiveCluster | null, hasLiveRecord: boolean): CommandBoardColumnId {
   if (objective.done !== null) return "done";
@@ -390,6 +387,7 @@ export function useCommandBoardData(hydrate = true): {
   const clusterIndex = useClusterIndex();
   const consoleState = useConsoleState();
   const contextServer = useOptionalActiveServerStore();
+  const today = useLocalTodayIso();
 
   // 지휘판이 열리면 모든 사령관의 보드를 한 번씩 적재해 시작 전·완료 목표가 빠지지 않게 한다.
   useEffect(() => {
@@ -444,7 +442,6 @@ export function useCommandBoardData(hydrate = true): {
       const key = cluster.root ?? cluster.avatarObjectiveId;
       if (key) clusterByObjectiveId.set(key, cluster);
     }
-    const today = todayIso();
     const out: CommandBoardCardItem[] = [];
 
     for (const objective of objectives) {
@@ -454,7 +451,7 @@ export function useCommandBoardData(hydrate = true): {
       const column = classifyObjectiveColumn(objective, cluster, record !== null);
       const doneMissions = objective.missions.filter((mission) => mission.done).length;
       const totalMissions = objective.missions.length;
-      const overdue = column !== "done" && !!objective.dueDate && objective.dueDate < today;
+      const overdue = isDueDateOverdue(objective.dueDate, column === "done", today);
       const due = column !== "done" && objective.dueDate ? { date: objective.dueDate, overdue } : null;
 
       const holds = livePersonHolds(objective);
@@ -514,7 +511,7 @@ export function useCommandBoardData(hydrate = true): {
     }
 
     return out.sort(compareCards);
-  }, [clusterIndex.clusters, commodores, consoleState.objectiveRecordRuntime, consoleState.objectiveRecords, language, objectives, t]);
+  }, [clusterIndex.clusters, commodores, consoleState.objectiveRecordRuntime, consoleState.objectiveRecords, language, objectives, t, today]);
 
   const readOpenAsksSignature = useCallback((): string => {
     if (commodores.length === 0) return "";

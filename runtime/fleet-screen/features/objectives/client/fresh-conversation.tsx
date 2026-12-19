@@ -10,6 +10,7 @@ import type { ObjectiveLaunchVariantRow } from "@fleet-console/protocol/features
 import type { Translate } from "@fleet-console/i18n";
 import { dueShort } from "./date-picker.js";
 import { getT, type ObjectiveMessageKey } from "./i18n/index.js";
+import { isDueDateOverdue, useLocalTodayIso } from "./local-date.js";
 import { LaunchedText, launchedWords, pickedLaunch, useLaunchRows } from "./launch-control.js";
 import { LinkText } from "./link-text.js";
 import { MissionDockGraph } from "./mission-dock-graph.js";
@@ -92,12 +93,6 @@ const commodoreIdOf = (params: Readonly<Record<string, unknown>>): string | null
 /** 지휘관 Objective 이 목록에 섰다 — 보관 describe 요약(완료로 보관된 지휘관)은 세지 않는다. */
 const commanderLive = (objectiveId: string): boolean => listedObjectiveSummaries().some((summary) => summary.id === objectiveId);
 
-function localTodayIso(): string {
-  const now = new Date();
-  const pad = (value: number) => String(value).padStart(2, "0");
-  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
-}
-
 function FreshMemberLaunch({ member, rows, t }: {
   readonly member: ObjectiveMember;
   readonly rows: readonly ObjectiveLaunchVariantRow[];
@@ -171,6 +166,7 @@ function FreshObjectiveBody({ objectiveId, language, onClose, composer }: { read
   const accent = useAvatarAccent(objectiveRecordAvatarKey(objectiveId));
   const live = useSyncExternalStore(subscribeObjective, () => commanderLive(objectiveId), () => commanderLive(objectiveId));
   const launchRows = useLaunchRows();
+  const today = useLocalTodayIso();
   const [loadState, setLoadState] = useState({ objectiveId, pending: true, failed: false });
   const [attempt, retry] = useState(0);
   const pending = loadState.objectiveId !== objectiveId || loadState.pending;
@@ -202,7 +198,7 @@ function FreshObjectiveBody({ objectiveId, language, onClose, composer }: { read
   }
   const met = objective.criteria.filter((criterion) => !!criterion.met).length;
   const dueDate = objective.dueDate;
-  const overdue = !!dueDate && !objective.done && dueDate < localTodayIso();
+  const overdue = isDueDateOverdue(dueDate, !!objective.done, today);
   const dueLabel = dueDate
     ? t(overdue ? "objectives.overdueDate" : "objectives.dueDate", { date: dueShort(dueDate, language) })
     : null;

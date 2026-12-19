@@ -16,6 +16,7 @@ import { freshConversationObjectiveId, openFreshConversation, subscribeFreshConv
 import { commodoreAliasOf, commodoreBoardOf, commodoreRevision, livePersonHolds, personTurnAt, subscribeCommodore } from "./board-commodore.js";
 import { openFollowups } from "./followups.js";
 import { getT } from "./i18n/index.js";
+import { isDueDateOverdue, localTodayIso, subscribeLocalToday } from "./local-date.js";
 import { viewedCommodoreId, findAnyObjective, finishedObjectivesRevision, focusObjective, listedObjectiveSummaries, objectivesApi, openObjectiveFromCluster, objectiveRecordSummaries, post, readAllTheaters, runtimeHydration, subscribeFinishedObjectivesStore, subscribeObjective, subscribeObjectiveView, upsertObjectiveLocally } from "./objectives-state.js";
 
 /**
@@ -54,8 +55,6 @@ const memberToneOf = (objective: Objective, memberId: string): string => MEMBER_
 
 /** 아직 Objective 이 없는(또는 대표가 아닌) 임무의 자리표시 id — 띠의 사각 하나가 된다. 호스트는 pending 을 보고 행·패널을 세우지 않는다. */
 const placeholderId = (missionId: string) => `mission:${missionId}`;
-
-const todayIso = (): string => new Date().toISOString().slice(0, 10);
 
 /**
  * 후속 목표의 원래 목표 제목 — 읽을 때 지금 목록에서 찾는다. 후속이 아니면 undefined, 원래 목표가 영구 삭제돼 없으면 null.
@@ -163,7 +162,7 @@ export function objectiveSidebarRow(objective: Objective, order: number, fold: r
   if (objective.removed) return null;
   const done = !!objective.done;
   const provenance = provenanceOf(objective, now, alias);
-  const overdue = !!objective.dueDate && objective.dueDate < todayIso();
+  const overdue = isDueDateOverdue(objective.dueDate, done, localTodayIso(now));
   const doneMissions = objective.missions.filter((mission) => mission.done).length;
   const review = objective.awaitingReview;
   return {
@@ -361,8 +360,9 @@ export const objectivesClusterSource: ObjectiveClusterSource = {
     const offFresh = subscribeFreshConversation(listener);
     // 가운데 칸의 완료 화면이 보는 보관된 목표 — 끝난 목표를 읽어 오면 그 입력창의 대화를 세운다.
     const offFinished = subscribeFinishedObjectivesStore(listener);
+    const offToday = subscribeLocalToday(listener);
     const stallTick = setInterval(listener, STALL_TICK_MS);
-    return () => { offObjective(); offView(); offCommodore(); offFresh(); offFinished(); clearInterval(stallTick); };
+    return () => { offObjective(); offView(); offCommodore(); offFresh(); offFinished(); offToday(); clearInterval(stallTick); };
   },
   get: () => {
     const summaries = objectiveRecordSummaries();
@@ -374,7 +374,7 @@ export const objectivesClusterSource: ObjectiveClusterSource = {
     // 런타임 축이 수화되기 전(pending)과 끊긴 동안(degraded)의 요약 활동은 관측이 아니라 폴백(ended·idle)이다 — 「모름」을
     // 휴면·유휴로 접어 정체를 세우지 않도록, 축을 신뢰할 수 있을 때만 보드가 직접 센다. 전이는 호스트 상태 통지로 깨어난다.
     const runtimeReady = runtimeHydration() === "ready";
-    const inputs = [summaries, commodoreId, selected, todayIso(), Math.floor(now / STALL_TICK_MS), runtimeReady, commodoreRevision(), finishedObjectivesRevision(), ...theaterStates];
+    const inputs = [summaries, commodoreId, selected, localTodayIso(now), Math.floor(now / STALL_TICK_MS), runtimeReady, commodoreRevision(), finishedObjectivesRevision(), ...theaterStates];
     if (inputs.length === cachedInputs.length && inputs.every((input, index) => input === cachedInputs[index])) return cached;
     const activity = new Map(summaries.map((summary) => [summary.id, summary.activity]));
     // 보관(describe) 요약은 화면에선 휴면으로 서지만 관측이 아니다 — 서버처럼 관측 없음(null)으로 두어 정체로 세지 않는다.
