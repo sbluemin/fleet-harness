@@ -29,6 +29,7 @@ export class ApiError extends Error {
 
 export const OBJECTIVE_CATALOG_CHANGED_EVENT = "fleet:objective-catalog-changed";
 
+import { OBJECTIVE_DESCRIPTIONS_PATH, type ObjectiveDescriptionsResponse } from "@fleet-console/protocol/features/objectives/shared/records/archive";
 import type { ObjectiveAccessIntent, ObjectiveAccessResult, ObjectiveArchiveReceipt, ObjectiveArchiveRestoreResult, ObjectiveArchiveSnapshot, ObjectiveDescription, ObjectivePurgeConfirmation, ObjectivePurgeResult } from "@fleet-console/protocol/features/objectives/shared/records/archive";
 
 async function archiveRequest<T>(path: string, body?: unknown, signal?: AbortSignal, targetStore?: ServerStore | null): Promise<T> {
@@ -69,6 +70,21 @@ export async function describeObjective(objectiveId: string, signal?: AbortSigna
   const result = await archiveRequest<ObjectiveDescription | null>(`/${encodeURIComponent(objectiveId)}/describe`, undefined, signal, targetStore);
   return result ? { ...result, objectiveRecord: assertObjectiveRecord(result.objectiveRecord) } : null;
 }
+/** 개별 조회처럼 자식 ID의 설명은 부모 레코드를 담을 수 있다. 요청 ID로 응답 순서를 확인한다. */
+export async function describeObjectives(ids: readonly string[], store: ServerStore): Promise<readonly (ObjectiveDescription | null)[]> {
+  if (ids.length === 1) return [await describeObjective(ids[0]!, undefined, store)];
+  const query = new URLSearchParams();
+  for (const id of ids) query.append("objectiveId", id);
+  const response = await requestServer(`${OBJECTIVE_DESCRIPTIONS_PATH}?${query}`, { method: "GET" }, store);
+  if (!response.ok) throw new ApiError(response.status, "Objective descriptions request failed");
+  const { descriptions } = await response.json() as ObjectiveDescriptionsResponse;
+  if (!Array.isArray(descriptions) || descriptions.length !== ids.length) throw new ApiError(500, "Invalid objective descriptions");
+  return descriptions.map(({ objectiveId, description }, index) => {
+    if (objectiveId !== ids[index]) throw new ApiError(500, "Unexpected objective description");
+    return description === null ? null : { ...description, objectiveRecord: assertObjectiveRecord(description.objectiveRecord) };
+  });
+}
+
 export async function fetchObjectiveArchive(theaterId?: string, signal?: AbortSignal, targetStore?: ServerStore | null): Promise<ObjectiveArchiveSnapshot> {
   const result = await archiveRequest<ObjectiveArchiveSnapshot>(`/archive${theaterId ? `?theaterId=${encodeURIComponent(theaterId)}` : ""}`, undefined, signal, targetStore);
   return { ...result, entries: result.entries.map((entry) => ({ ...entry, objectiveRecord: assertObjectiveRecord(entry.objectiveRecord) })) };
