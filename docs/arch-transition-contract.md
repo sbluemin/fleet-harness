@@ -2,7 +2,7 @@
 
 Working contract for splitting `runtime/fleet-console` into a screenless core and per-runtime screens. Five objectives work against it at once: integration (this document's owner), core, screen-web, desktop, mobile.
 
-- **Status:** final, document revision v0.59, 2026-12-15. The revision counts edits to this document; it is not the API contract version, which `GET /api/v1/contract` reports as `{ "major": 2, "minor": 2 }` ([section 5](#5-api-contract-version)). The original 1.0 assessment was checked against `fa05e9bf9`; the [appendix](#appendix-where-each-section-lives-in-the-final-code) lists where each section lives. The package move: rename-only commits `4ddfb2cd6` and `ad1814780`, import specifiers repointed in `7d2dbf220` and `acb2453af`, buildable baseline `6dc8e0604`.
+- **Status:** final, document revision v0.60, 2026-12-20. The revision counts edits to this document; it is not the API contract version, which `GET /api/v1/contract` reports as `{ "major": 2, "minor": 2 }` ([section 5](#5-api-contract-version)). The original 1.0 assessment was checked against `fa05e9bf9`; the [appendix](#appendix-where-each-section-lives-in-the-final-code) lists where each section lives. The package move: rename-only commits `4ddfb2cd6` and `ad1814780`, import specifiers repointed in `7d2dbf220` and `acb2453af`, buildable baseline `6dc8e0604`.
 - **Where it lives:** `docs/arch-transition-contract.md` on `feat/arch-transition`. Only the integration objective edits it.
 - **What final means:** no item is open. During the work, items marked **OPEN** were settled by the integration objective at the stated point; every one is settled, as the revision log records.
 - **How it changes:** see [Changing this contract](#changing-this-contract). Revisions are listed at the [end](#revision-log).
@@ -367,6 +367,8 @@ export interface ShellSlot {
   openExternal(url: string): void;
   /** User-activated, home-only canonical document, checked by both core and Desktop main. */
   readonly openLocalPath?: ((path: string) => Promise<{ readonly ok: true } | { readonly ok: false; readonly reason: string }>) | null;
+  /** Desktop only. Optional resume(request) enters a conversation on its original connection. */
+  readonly companion?: DesktopCompanionControls | null;
   /** Window commands. Null where there is no window to command. */
   readonly window: WindowControls | null;
   /** Start, restart and stop of a Console this runtime manages. Null elsewhere. */
@@ -884,3 +886,4 @@ Checked against `fa05e9bf9`, the final commit of the pull request. Every path an
 | v0.57 | 2026-12-13 | Section 6.2 adds optional ShellSlot.openLocalPath for direct user activation of allowlisted documents on Desktop home only. Web and mobile supply null. |
 | v0.58 | 2026-12-14 | Section 6: Web and Desktop now share one responsive workspace. Retire the layout selector and the camera, fold, system bars, device preferences and hardware back slots. No change to the server wire contract. |
 | v0.59 | 2026-12-15 | Sections 1–4, 7 and appendix: retire the embedded Mobile host and workspace; native projects build independently. Keep wire compatibility for installed apps. |
+| v0.60 | 2026-12-20 | Section 6.2 records the Desktop Companion slot and its optional `resume(CompanionResumeRequest)` action. Ordinary `enter()` keeps its overlay-only behavior. |

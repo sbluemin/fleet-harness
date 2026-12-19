@@ -20,6 +20,7 @@ import {
   type WorldCommodoreGifts,
 } from "@fleet-console/protocol/features/workspace/shared/avatars";
 
+import type { CompanionResumeRequest, ConversationPosition } from "@fleet-console/protocol/desktop/companion-resume";
 import { CONVERSATION_REFERENCE_MARK, type ConversationReference } from "@fleet-console/protocol/features/execution/shared/conversation/references";
 import { TASKFORCE_ID } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
 import { isValidConnectionId } from "./connections.js";
@@ -162,6 +163,7 @@ export interface CompanionStateSnapshot {
 }
 
 export interface CompanionChatTarget {
+  readonly readingPosition?: ConversationPosition;
   readonly open: boolean;
   readonly commodoreId: string | null;
   readonly taskforceId?: string;
@@ -255,6 +257,7 @@ export interface CompanionOverlayBootstrapData {
 
 /** 별도 컴패니언 대화 창 문서(`fleet-desktop://app/companion-chat.html`) 전용 최소 부트스트랩. */
 export interface CompanionChatBootstrapData {
+  readonly readingPosition?: ConversationPosition;
   readonly schemaVersion: 1;
   readonly document: "companion-chat";
   readonly platform: "darwin" | "win32" | "unknown";
@@ -329,6 +332,37 @@ function validateEmptyObject(raw: unknown): Record<string, never> | null {
   if (raw === undefined) return {};
   if (!isPlainRecord(raw)) return null;
   return Object.keys(raw).length === 0 ? {} : null;
+}
+
+export function parseConversationPosition(raw: unknown): ConversationPosition | null {
+  if (!isPlainRecord(raw)) return null;
+  const { entryId, textOffset } = raw;
+  if (typeof entryId !== "string" || !entryId.trim() || entryId.length > 512 || CONTROL_CHAR_PATTERN.test(entryId)) return null;
+  if (textOffset === undefined) return { entryId };
+  if (typeof textOffset !== "number" || !Number.isSafeInteger(textOffset) || textOffset < 0) return null;
+  return { entryId, textOffset };
+}
+
+function validateEnterArgs(raw: unknown): { readonly resume?: CompanionResumeRequest } | null {
+  if (validateEmptyObject(raw)) return {};
+  if (!isPlainRecord(raw) || !isPlainRecord(raw.resume)) return null;
+  const { connectionId, target } = raw.resume;
+  if (!isValidConnectionId(connectionId) || !isPlainRecord(target)) return null;
+  const { kind, commodoreId, taskforceId, objectiveId } = target;
+  const position = parseConversationPosition(target.position);
+  if (target.position !== undefined && !position) return null;
+  const reading = position ? { position } : {};
+  if (kind === "taskforce") {
+    if (typeof taskforceId !== "string" || !TASKFORCE_ID.test(taskforceId) || commodoreId !== undefined || objectiveId !== undefined) return null;
+    return { resume: { connectionId, target: { kind, taskforceId, ...reading } } };
+  }
+  if (taskforceId !== undefined || typeof commodoreId !== "string"
+    || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu.test(commodoreId)) return null;
+  if (kind === "objective" && !position && isValidCompanionObjectiveId(objectiveId)) {
+    return { resume: { connectionId, target: { kind, commodoreId, objectiveId } } };
+  }
+  if (kind !== "commodore" || objectiveId !== undefined) return null;
+  return { resume: { connectionId, target: { kind, commodoreId, ...reading } } };
 }
 
 export const COMPANION_ACTOR_KEY_SEPARATOR = "::";
@@ -732,12 +766,12 @@ export const COMPANION_BRIDGE_ACTIONS = {
     allowedRoles: ["main", "companion-overlay", "companion-chat"],
     validate: validateEmptyObject,
   }),
-  enter: defineCompanionAction<"companion.enter", Record<string, never>, { readonly ok: true }>({
+  enter: defineCompanionAction<"companion.enter", { readonly resume?: CompanionResumeRequest }, { readonly ok: true }>({
     name: "companion.enter",
     budget: { capacity: 5, refillPerSecond: 1 },
     detachedAllowed: false,
     allowedRoles: ["main"],
-    validate: validateEmptyObject,
+    validate: validateEnterArgs,
   }),
   setEnabled: defineCompanionAction<"companion.setEnabled", { readonly enabled: boolean }, CompanionStateSnapshot>({
     name: "companion.setEnabled",

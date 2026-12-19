@@ -9,6 +9,7 @@ import { useAvatarAccent, useAvatarToneOf } from "../../../../../workspace/clien
 import { commodoreAvatarKey, objectiveRecordAvatarKey, type MongleActivity } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { isActiveReportObjectiveState } from "@fleet-console/protocol/features/commodore/shared/report-objectives";
 import { getT as getCoreT } from "../../../../../../core/client/src/i18n/index.js";
+import { conversationPositionTop } from "./conversation-position.js";
 import { useConversationPresence } from "./conversation-presence.js";
 import { useOptionalActiveServerStore } from "../../../../../../core/client/src/runtime/screen-context.js";
 import { captureElementScrollSnapshot, getServerScrollMemory, restoreElementScrollSnapshot, type ScrollSnapshot } from "../../../../../../core/client/src/runtime/scroll-memory.js";
@@ -89,6 +90,7 @@ export type ConversationLogSnapshot = Omit<GroupTimelineSnapshot, "entries"> & {
 export const ConversationMessageContent = React.createContext<AgentConversationProps["messageContent"]>(undefined);
 
 export interface GroupConversationProps {
+  readonly readingPosition?: AgentConversationProps["readingPosition"];
   readonly presence?: AgentConversationProps["presence"];
   readonly snapshot: ConversationLogSnapshot;
   readonly language: ConsoleLocale | undefined;
@@ -179,7 +181,7 @@ const END_PIN_GRACE_MS = 600;
 const DEFER_LAYOUT_MIN_ITEMS = 100;
 const EAGER_TAIL_ITEMS = 8;
 
-export function GroupConversation({ presence, snapshot, language, accessibleNames, onOpenReportObjective, onOpenCommodoreRecord, cards, composer, inlineWorking: inlineWorkingRow = false, workingCapsule, composerTopEntries = false, composerLead = null, renderComposerWithWorking, boardActionLabel, empty, older, reveal, fold = false, overlay, decision = null, decisionInComposer = false, computerActor = null, commodoreActivity = null, onOpenUISend, onOpenUIDraft, speakerMarks, speakerNames = true, commodoreExchanges = false }: GroupConversationProps) {
+export function GroupConversation({ presence, snapshot, language, accessibleNames, onOpenReportObjective, onOpenCommodoreRecord, cards, composer, inlineWorking: inlineWorkingRow = false, workingCapsule, composerTopEntries = false, composerLead = null, renderComposerWithWorking, boardActionLabel, empty, older, readingPosition, reveal, fold = false, overlay, decision = null, decisionInComposer = false, computerActor = null, commodoreActivity = null, onOpenUISend, onOpenUIDraft, speakerMarks, speakerNames = true, commodoreExchanges = false }: GroupConversationProps) {
   const t = getGroupT(language);
   const { onClick: onCodeCopyClick, announcement: codeCopyAnnouncement } = useCodeBlockCopy(getT(language));
   const relay = useRelayConversation();
@@ -313,6 +315,32 @@ export function GroupConversation({ presence, snapshot, language, accessibleName
   const pendingRevealIndexRef = React.useRef(pendingRevealIndex);
   pendingRevealIndexRef.current = pendingRevealIndex;
 
+  // 같은 위치를 새 객체로 전달해도 다시 이동하지 않는다. 다음 진입이나 대화 전환에서만 새 요청이다.
+  const readingRef = React.useRef<{
+    binding: string | null;
+    position: NonNullable<GroupConversationProps["readingPosition"]>;
+    done: boolean;
+    requestedFirst?: string;
+    anchor?: { key: string; growth: string };
+  } | null>(null);
+  const previous = readingRef.current;
+  if (!readingPosition) {
+    readingRef.current = null;
+  } else if (!previous || previous.binding !== scrollBindingId || previous.position.entryId !== readingPosition.entryId
+    || previous.position.textOffset !== readingPosition.textOffset) {
+    readingRef.current = { binding: scrollBindingId, position: readingPosition, done: false };
+  }
+  const readingRequest = readingRef.current;
+  const stopReadingRestore = React.useCallback(() => {
+    const request = readingRef.current;
+    if (request) {
+      request.done = true;
+      delete request.anchor;
+    }
+  }, []);
+  const readingIndex = readingRequest && !readingRequest.done && pendingRevealIndex < 0
+    ? findItemIndexForEntryId(items, readingRequest.position.entryId) : -1;
+
   // 대화 전환(scrollBindingId 변경) 시 가상화 캐시를 초기화한다.
   const bindingSwitched = prevBindingForVirtualRef.current !== scrollBindingId;
   if (bindingSwitched) {
@@ -361,11 +389,11 @@ export function GroupConversation({ presence, snapshot, language, accessibleName
   const effectiveRange = React.useMemo<VirtualRange>(() => {
     if (items.length === 0 || layout.firstRenderable === -1) return { start: 0, end: -1 };
     if (!virtualized) return { start: 0, end: items.length - 1 };
-    if (pendingRevealIndex >= 0) {
+    if (pendingRevealIndex >= 0 || readingIndex >= 0) {
       return computeVirtualRange({
         layout,
         viewportHeight: viewportMetrics.height,
-        mode: { kind: "index", index: pendingRevealIndex },
+        mode: { kind: "index", index: pendingRevealIndex >= 0 ? pendingRevealIndex : readingIndex },
       });
     }
     if (restoreSnapshot && !restoreSnapshot.following) {
@@ -406,6 +434,7 @@ export function GroupConversation({ presence, snapshot, language, accessibleName
     layout,
     virtualized,
     pendingRevealIndex,
+    readingIndex,
     restoreSnapshot,
     keyToIndex,
     viewportMetrics.height,
@@ -421,6 +450,7 @@ export function GroupConversation({ presence, snapshot, language, accessibleName
     logRef,
     findBubble: (log, id) => log.querySelector<HTMLElement>(`.group-chat-human[data-entry-id="${CSS.escape(id)}"] > .group-chat-bubble`),
     onStart: () => {
+      stopReadingRestore();
       pendingScrollRestoreRef.current = null;
       lastAnchorRef.current = null;
       endPinUntilRef.current = -Infinity;
@@ -666,11 +696,12 @@ export function GroupConversation({ presence, snapshot, language, accessibleName
   const userScrollAt = React.useRef(-Infinity);
   const endPinUntilRef = React.useRef(-Infinity);
   const markUserScroll = React.useCallback(() => {
+    stopReadingRestore();
     userScrollAt.current = performance.now();
     endPinUntilRef.current = -Infinity;
     pendingScrollRestoreRef.current = null;
     programmaticTop.current = null;
-  }, []);
+  }, [stopReadingRestore]);
   // 스크롤바를 누른 뒤 한참 있다 움직일 수도 있다 — 누르는 동안은 250ms 창과 별개로 사람의 입력이다.
   const scrollPointers = React.useRef(new Set<number>());
   const autoScrolling = React.useRef(false);
@@ -699,6 +730,7 @@ export function GroupConversation({ presence, snapshot, language, accessibleName
       if (!((event.metaKey || event.ctrlKey) && ["f", "g"].includes(event.key.toLowerCase())) && event.key !== "F3") return;
       const log = logRef.current;
       if (log && !log.closest("[inert]") && log.clientHeight > 0) {
+        stopReadingRestore();
         endPinUntilRef.current = -Infinity;
         pendingScrollRestoreRef.current = null;
         setFollowing(log, false);
@@ -729,7 +761,7 @@ export function GroupConversation({ presence, snapshot, language, accessibleName
       scrollPointers.current.clear();
       endAutoScroll();
     };
-  }, [exitFindExpanded, markUserScroll, saveScrollSnapshot, setFollowing]);
+  }, [exitFindExpanded, markUserScroll, saveScrollSnapshot, setFollowing, stopReadingRestore]);
   const last = entries[entries.length - 1];
   const first = entries[0]?.id;
   const growth = `${entries.length}:${first ?? ""}:${last?.id ?? ""}:${snapshot.decision?.id ?? ""}:${snapshot.holds.map((hold) => hold.id).join(",")}`;
@@ -916,6 +948,44 @@ export function GroupConversation({ presence, snapshot, language, accessibleName
     placed.current = { first, height };
   }, [first, currentFirstItemKey, effectiveRange, findExpanded, a11yExpanded, keyToIndex, virtualized, windowRange, growth, syncWindowForScroll]); // eslint-disable-line react-hooks/exhaustive-deps -- entries 는 growth/first 와 함께 바뀐다.
 
+  // 첫 실측과 뒤늦은 줄바꿈은 같은 글자에 맞춘다. 원장이 자라거나 사람이 움직이면 일반 행 앵커로 넘긴다.
+  const alignReadingPosition = React.useCallback((log: HTMLElement): boolean => {
+    const request = readingRef.current;
+    if (!request?.anchor) return false;
+    if (request.anchor.growth !== growthRef.current) {
+      delete request.anchor;
+      return false;
+    }
+    const row = rowElementsRef.current.get(request.anchor.key);
+    if (!row?.isConnected || !row.getBoundingClientRect().height) return false;
+    pendingScrollRestoreRef.current = null;
+    setFollowing(log, false);
+    const top = conversationPositionTop(log, row, request.position);
+    log.scrollTop = Math.max(0, Math.min(top, log.scrollHeight - log.clientHeight));
+    programmaticTop.current = log.scrollTop;
+    lastAnchorRef.current = readCurrentVisualAnchor(log);
+    request.done = true;
+    return true;
+  }, [setFollowing]);
+
+  React.useLayoutEffect(() => {
+    const log = logRef.current;
+    if (!log || !readingRequest || readingRequest.done || snapshot.loading || pendingRevealIndex >= 0) return;
+    if (readingIndex < 0) {
+      // 실패하거나 같은 쪽이 돌아와도 연속으로 다시 요청하지 않는다.
+      if (!older || older.loading || !first || readingRequest.requestedFirst === first) return;
+      readingRequest.requestedFirst = first;
+      older.load();
+      return;
+    }
+    readingRequest.anchor = { key: itemKeys[readingIndex]!, growth };
+    if (log.closest("[inert]") || !log.clientHeight) return;
+    if (alignReadingPosition(log)) {
+      if (virtualized) setWindowRange(effectiveRange);
+      saveScrollSnapshot(activeServerRef.current, scrollKeyRef.current, log, false);
+    }
+  }, [readingRequest, readingIndex, pendingRevealIndex, snapshot.loading, first, older, itemKeys, growth, virtualized, effectiveRange, alignReadingPosition, saveScrollSnapshot]);
+
   // 초기 배치·흐르는 말·늦은 마크다운·결정 카드·개별 행 동적 크기 변화를 관찰한다.
   React.useEffect(() => {
     const log = logRef.current;
@@ -953,7 +1023,7 @@ export function GroupConversation({ presence, snapshot, language, accessibleName
 
     const stabilizeScrollOnResize = (panelMotion: boolean) => {
       // 크기 측정은 계속하되 발신 중에는 패널 정착도 같은 프레임의 이동에 맡긴다.
-      if (sendOwnsScroll()) return;
+      if (sendOwnsScroll() || alignReadingPosition(log)) return;
       if (nearBottomRef.current) {
         const height = log.scrollHeight;
         placed.current = { first: placed.current?.first, height };
@@ -1046,12 +1116,13 @@ export function GroupConversation({ presence, snapshot, language, accessibleName
       if (rowResizeObserverRef.current === rowObserver) rowResizeObserverRef.current = null;
       drawn?.disconnect();
     };
-  }, [sendOwnsScroll, setFollowing, syncWindowForScroll, tryApplyPendingScrollRestore]);
+  }, [alignReadingPosition, sendOwnsScroll, setFollowing, syncWindowForScroll, tryApplyPendingScrollRestore]);
 
   // 드러내기 — 그 줄이 아직 없으면(쪽을 읽는 중) 줄이 올 때 다시 찾는다. 찾은 요청만 끝낸다.
   React.useEffect(() => {
     if (!reveal || revealed.current === reveal.nonce) return;
     cancelSendMotion();
+    stopReadingRestore();
     const nodes = Array.from(logRef.current?.querySelectorAll<HTMLElement>("[data-entry-id], [data-entry-ids]") ?? []);
     const target =
       nodes.find((node) => node.dataset.entryId === reveal.entryId)
@@ -1119,7 +1190,7 @@ export function GroupConversation({ presence, snapshot, language, accessibleName
     // 재실행은 이미 기록한 nonce 에서 돌아와 소비가 영영 빠진다.
     reveal.applied?.();
     return () => window.clearTimeout(timer);
-  }, [reveal, growth, effectiveRange.start, effectiveRange.end, saveScrollSnapshot, setFollowing, cancelSendMotion]);
+  }, [reveal, growth, effectiveRange.start, effectiveRange.end, saveScrollSnapshot, setFollowing, cancelSendMotion, stopReadingRestore]);
 
   // 상대가 하나뿐이면(사령관 채팅, 구성원 없는 지휘관) 말풍선 옆 아바타를 두지 않는다. 구성원이 명부에 서면 다시 붙는다.
   // 사령관 채팅은 전언 상대가 명부에 서도 말풍선의 화자는 하나라 대화가 직접 끈다.
@@ -1327,6 +1398,7 @@ export function GroupConversation({ presence, snapshot, language, accessibleName
               const log = event.currentTarget;
               if (!log.closest("[inert]") && log.clientHeight > 0) {
                 endPinUntilRef.current = performance.now() + END_PIN_GRACE_MS;
+                stopReadingRestore();
                 pendingScrollRestoreRef.current = null;
                 lastAnchorRef.current = null;
                 setFollowing(log, true);

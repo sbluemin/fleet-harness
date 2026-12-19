@@ -40,6 +40,7 @@ import "../../../../features/quota/client/quota.css";
 import "../../../../features/workspace/client/command-board/command-board.css";
 import "./companion-chat.css";
 
+import type { ConversationPosition } from "@fleet-console/protocol/desktop/companion-resume";
 import type { DesktopCompanionMainWindowScreen, DeviceStorage, ScreenHandle, ScreenSlots, ServerEventStream } from "../../../../slots/index.js";
 import { installCommodoreBoard, subscribeObjective } from "../../../../features/commodore/client/board.js";
 import { CommodoreAvatar } from "../../../../features/commodore/client/commodore-avatar.js";
@@ -214,6 +215,7 @@ export interface CompanionChatAnchor {
 }
 
 export interface CompanionChatTarget {
+  readonly readingPosition?: ConversationPosition;
   readonly taskforceId?: string;
   readonly open: boolean;
   readonly commodoreId: string | null;
@@ -245,6 +247,7 @@ export interface CompanionChatHandle extends ScreenHandle {
 }
 
 interface CompanionUiSnapshot {
+  readonly readingPosition: ConversationPosition | undefined;
   readonly taskforceId: string | null;
   readonly open: boolean;
   readonly commodoreId: string | null;
@@ -319,6 +322,7 @@ function createCompanionUiStore(initial: {
   const initialOpen = initial.target.open && (initialId !== null || initialRoom !== null);
   let snapshot: CompanionUiSnapshot = {
     open: initialOpen,
+    readingPosition: initialOpen ? initial.target.readingPosition : undefined,
     commodoreId: initialId,
     taskforceId: initialRoom,
     connectionId: initialConnId,
@@ -388,6 +392,7 @@ function createCompanionUiStore(initial: {
       snapshot = {
         ...snapshot,
         open: nextOpen,
+        readingPosition: nextOpen ? next.readingPosition : undefined,
         commodoreId: nextId,
         taskforceId: nextRoom,
         connectionId: nextConnId,
@@ -3134,6 +3139,7 @@ function CompanionCommodoreConversation({
   openAsk,
   askId,
   openMode,
+  readingPosition,
   chatOpen,
   selectionNonce,
   locale,
@@ -3160,6 +3166,7 @@ function CompanionCommodoreConversation({
   readonly openAsk: boolean;
   readonly askId: string | null;
   readonly openMode: CompanionChatOpenMode;
+  readonly readingPosition: ConversationPosition | undefined;
   readonly chatOpen: boolean;
   readonly selectionNonce: number;
   readonly locale: CompanionChatLocale;
@@ -3345,6 +3352,7 @@ function CompanionCommodoreConversation({
                 language={locale}
                 onBack={onCloseObjectiveDrawer}
                 displayLabel={displayLabel}
+                readingPosition={readingPosition}
                 autoLoad={false}
                 boardAsk={openAsk ? requestedAsk : null}
                 onOpenObjective={handleOpenUIObjective}
@@ -3720,6 +3728,7 @@ function CompanionServerBody({
       askId={ui.askId}
       openAsk={ui.openAsk}
       openMode={ui.openMode}
+      readingPosition={store.id === ui.connectionId ? ui.readingPosition : undefined}
       chatOpen={ui.open}
       selectionNonce={ui.selectionNonce}
       locale={locale}

@@ -1,6 +1,7 @@
 // Slot definitions: what the shared screen asks its runtime to provide.
 // The shapes in this file are fixed by docs/arch-transition-contract.md, section 6. Change them only through a contract revision.
 import type { BrowserScreenshotSource } from "@fleet-console/protocol/desktop/browser-chrome";
+import type { CompanionResumeRequest } from "@fleet-console/protocol/desktop/companion-resume";
 import type { ConversationReference } from "@fleet-console/protocol/features/execution/shared/conversation/references";
 import type { ApiContractInfo } from "@fleet-console/protocol/api/contract";
 import type {
@@ -271,6 +272,8 @@ export interface DesktopCompanionControls {
   setEnabled(enabled: boolean): void;
   /** Enter Desktop Companion (minimizes Fleet Desktop to tray and activates the overlay). */
   enter(): void;
+  /** Open a specific conversation while entering Companion. Absent on hosts without direct entry. */
+  resume?(request: CompanionResumeRequest): void;
   /** Global summon/toggle shortcut state and update action (Desktop-only). */
   readonly shortcut?: SlotValue<DesktopCompanionShortcutState> | null;
   setShortcut?(input: { readonly enabled?: boolean; readonly accelerator?: string }): void;

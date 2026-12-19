@@ -439,7 +439,7 @@ describe("companion controller: default off, overlay visibility, click-through, 
     expect(displays.listenerCount()).toBe(0);
   });
 
-  it("eliminates first-select and in-flight re-select bootstrap/event races and releases focus on closeChat", () => {
+  it("eliminates first-select and in-flight re-select bootstrap/event races and releases focus on closeChat", async () => {
     const overlays: ReturnType<typeof createFakeOverlayWindow>[] = [];
     const chats: ReturnType<typeof createFakeChatWindow>[] = [];
     const displays = createFakeDisplays(workArea);
@@ -580,6 +580,28 @@ describe("companion controller: default off, overlay visibility, click-through, 
     expect(closeEvent.preventDefault).toHaveBeenCalledOnce();
     expect(chat.win.isDestroyed()).toBe(false);
     expect(controller.getState().chatOpen).toBe(false);
+
+    // A direct entry must select the original server before the new chat document loads.
+    controller.setMainWindowVisible(true);
+    const main = createFakeWebContents(DESKTOP_SCREEN_ENTRY_URL);
+    bridge.attach(main, { role: "main", windowId: "main" });
+    const position = { entryId: "159", textOffset: 42 };
+    const target = { kind: "commodore", commodoreId: "eb26545b-5052-4a18-87b9-091e693eaf22", position };
+    const enter = (connectionId: string, input = target) =>
+      ipc.invokeCall(main, "companion.enter", { resume: { connectionId, target: input } });
+    await expect(enter("home", { ...target, position: { ...position, textOffset: -1 } }))
+      .rejects.toThrow("bridge_rejected:invalid_args");
+    await enter("unknown");
+    expect(controller.getState().mainWindowVisible).toBe(true);
+    await enter("home");
+    const resumed = chats.at(-1)!;
+    const expected = { open: true, connectionId: "home", commodoreId: target.commodoreId, readingPosition: position };
+    expect(ipc.sendSyncBootstrap(resumed.webContents)).toMatchObject(expected);
+    resumed.webContents.emit("did-finish-load");
+    expect(resumed.webContents.sent.filter((event) => event.envelope.topic === "companion.chatTargetChanged").at(-1)?.envelope.payload)
+      .toMatchObject(expected);
+    controller.selectCommodore({ commodoreId: "comm-beta-2" });
+    expect(controller.getChatBootstrapData().readingPosition).toBeUndefined();
 
     bridge.dispose();
     controller.dispose();

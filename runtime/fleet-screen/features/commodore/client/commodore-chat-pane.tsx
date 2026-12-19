@@ -72,6 +72,7 @@ export interface CommodoreChatPaneProps {
   readonly autoLoad?: boolean | undefined;
   readonly readOnly?: boolean | undefined;
   readonly onBack?: (() => void) | undefined;
+  readonly readingPosition?: AgentConversationProps["readingPosition"];
   readonly reveal?: CommodoreReveal | null | undefined;
   readonly onConsumeReveal?: ((nonce: number) => void) | undefined;
   /** 목표 보드에서 지정해 들어온 사령관 질문 — 데스크톱 메인 대화에서만 요청 nonce당 한 번 결정 줄을 펼친다. */
@@ -119,6 +120,7 @@ export function CommodoreChatPane({
   autoLoad = true,
   readOnly = false,
   onBack,
+  readingPosition,
   reveal = null,
   onConsumeReveal,
   boardAsk = null,
@@ -421,6 +423,7 @@ export function CommodoreChatPane({
                   loading={!transcriptLoaded}
                   empty={t("commodore.log.empty")}
                   older={hasMore ? { label: t("commodore.log.older"), loading: loadingOlder, load: readOlder } : null}
+                  readingPosition={readingPosition}
                   reveal={revealEntry}
                   onOpenReportObjective={onOpenReportObjective}
                   openBoardAction={openBoardAction}
