@@ -81,11 +81,11 @@ export function stallEpisode(objective: Objective, observe: BoardObserver): stri
 }
 
 /**
- * 정체 사유 — `commander-rest`(구성원이 일하는 동안 지휘관이 오래 쉼) 또는 `all-idle`(보드 진전 없이 전원 유휴).
+ * 정체 사유 — `commander-rest`(알림 시점 작업 중인 구성원이 있는데 지휘관이 오래 쉼) 또는 `all-idle`(보드 미갱신 상태에서 알림 시점 전원 유휴).
  */
 export type StallDiagnosis =
-  | { readonly kind: "commander-rest"; readonly minutes: number; readonly workingRoles: readonly string[] }
-  | { readonly kind: "all-idle"; readonly minutes: number };
+  | { readonly kind: "commander-rest"; readonly commanderRestMinutes: number; readonly workingRoles: readonly string[] }
+  | { readonly kind: "all-idle"; readonly boardUnchangedMinutes: number };
 
 /**
  * 목표 하나의 현재 정체 사유 — 정체가 아니면 null.
@@ -96,11 +96,11 @@ export function stallDiagnosis(objective: Objective, observe: BoardObserver, now
   const commander = observe(objective.id);
   if (!commander || !resting(commander)) return null;
   const rest = commanderRestFacts(objective, observe, now);
-  if (rest) return { kind: "commander-rest", minutes: rest.minutes, workingRoles: rest.roles };
+  if (rest) return { kind: "commander-rest", commanderRestMinutes: rest.minutes, workingRoles: rest.roles };
   const members = objective.members.filter((member) => member.sessionName !== null).map((member) => observe(member.id));
   const boardAt = objective.boardUpdatedAt ?? objective.createdAt;
   if (now - boardAt >= STALL_MS && members.every((observation) => !!observation && resting(observation))) {
-    return { kind: "all-idle", minutes: Math.floor((now - boardAt) / 60_000) };
+    return { kind: "all-idle", boardUnchangedMinutes: Math.floor((now - boardAt) / 60_000) };
   }
   return null;
 }

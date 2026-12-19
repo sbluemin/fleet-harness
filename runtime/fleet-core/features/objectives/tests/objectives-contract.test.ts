@@ -870,17 +870,19 @@ describe("Objectives contract", () => {
 
       const resumedScope = watch.scope(new Map([["stalled", [objective.id]]]));
       const resumedBrief = watch.brief([objective.id], resumedScope);
-      expect(resumedBrief?.text).toContain("stall: resumed — no longer stalled (alert reason: commander rested 15 min while implementer worked; commander rest notice sent; sessions are now running)");
+      expect(resumedBrief?.text).toContain("stall: resumed — no longer stalled (alert trigger: commander rested 15 min; implementer active at alert; commander rest notice sent; sessions are now running)");
       expect(resumedBrief?.text).toContain("group: commander running · members: implementer running");
 
       const readResumed = await callView({ action: "read", objectiveId: objective.id });
-      expect((readResumed.structuredContent as { objective: { stall?: unknown } }).objective.stall).toMatchObject({
+      const resumedStall = (readResumed.structuredContent as { objective: { stall?: Record<string, unknown> } }).objective.stall;
+      expect(resumedStall).toMatchObject({
         status: "resumed",
         kind: "commander-rest",
-        minutes: 15,
+        commanderRestMinutes: 15,
         workingRoles: ["implementer"],
         commanderRestNotice: "sent",
       });
+      expect(resumedStall).not.toHaveProperty("minutes");
 
       // 2) 보드 진전 없이 전원 30분 유휴 → 전달 시점에도 여전히 정체 유지
       activity.set(objective.id, "idle");
@@ -894,19 +896,27 @@ describe("Objectives contract", () => {
       const stalledScope = watch.scope(new Map([["stalled", [objective.id]]]));
       const stalledBrief = watch.brief([objective.id], stalledScope);
       expect(stalledBrief?.text).toContain("waits on you: stalled");
-      expect(stalledBrief?.text).toMatch(/stall: still stalled \(all idle for \d+ min with no board progress\)/);
+      expect(stalledBrief?.text).toMatch(/stall: still stalled \(board unchanged for \d+ min; all sessions idle at alert\)/);
 
       const inbox = await callView({ action: "list", view: "inbox" });
-      const inboxRow = (inbox.structuredContent as { objectives: { id: string; reasons: string[]; stall?: unknown }[] }).objectives
+      const inboxRow = (inbox.structuredContent as { objectives: { id: string; reasons: string[]; stall?: Record<string, unknown> }[] }).objectives
         .find((row) => row.id === objective.id);
       expect(inboxRow?.reasons).toContain("stalled");
-      expect(inboxRow?.stall).toMatchObject({ status: "stalled", kind: "all-idle" });
-
-      const readStalled = await callView({ action: "read", objectiveId: objective.id });
-      expect((readStalled.structuredContent as { objective: { stall?: unknown } }).objective.stall).toMatchObject({
+      expect(inboxRow?.stall).toMatchObject({
         status: "stalled",
         kind: "all-idle",
+        boardUnchangedMinutes: expect.any(Number),
       });
+      expect(inboxRow?.stall).not.toHaveProperty("minutes");
+
+      const readStalled = await callView({ action: "read", objectiveId: objective.id });
+      const stalledView = (readStalled.structuredContent as { objective: { stall?: Record<string, unknown> } }).objective.stall;
+      expect(stalledView).toMatchObject({
+        status: "stalled",
+        kind: "all-idle",
+        boardUnchangedMinutes: expect.any(Number),
+      });
+      expect(stalledView).not.toHaveProperty("minutes");
     } finally {
       watch.dispose();
       vi.useRealTimers();

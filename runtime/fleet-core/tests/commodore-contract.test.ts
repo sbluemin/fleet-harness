@@ -5140,7 +5140,7 @@ describe("commodore supervisor", () => {
       await vi.advanceTimersByTimeAsync(STALL_CHECK_MS + COALESCE_MS + 10);
       expect(tokens().at(-1)).toEqual(["stalled:1"]);
       expect(currentSession.sent.at(-1)).toContain("1 stalled objective: Remote pairing");
-      expect(currentSession.sent.at(-1)).toMatch(/stall: still stalled \(commander rested \d+ min while implementer worked; commander rest notice sent\)/);
+      expect(currentSession.sent.at(-1)).toMatch(/stall: still stalled \(commander rested \d+ min; implementer active at alert; commander rest notice sent\)/);
       expect(supervisor.status("t1")).toMatchObject({ stalled: ["o1"] });
       expect(restNotices).toEqual(["o1"]);
       // 통지 때문에 생긴 지휘관 턴은 같은 에피소드다 — 15분을 다시 쉬어도 깨우지 않고 통지도 없다.

@@ -70,14 +70,21 @@ export interface StallNoticeSnapshot {
 }
 
 /** `objective_view` (`read` / `inbox`)가 싣는 정체 상태 요약 — 현재 정체 중이거나 방금 정체 알림 뒤 재개·해소된 경우만. */
-export interface ObjectiveStallView {
-  readonly status: "stalled" | "resumed" | "cleared";
-  readonly kind: StallDiagnosis["kind"];
-  readonly minutes: number;
-  readonly workingRoles?: readonly string[];
-  readonly alertedAt?: string;
-  readonly commanderRestNotice?: "pending" | "sent" | "not_sent";
-}
+export type ObjectiveStallView =
+  | {
+    readonly status: "stalled" | "resumed" | "cleared";
+    readonly kind: "commander-rest";
+    readonly commanderRestMinutes: number;
+    readonly workingRoles: readonly string[];
+    readonly alertedAt?: string;
+    readonly commanderRestNotice?: "pending" | "sent" | "not_sent";
+  }
+  | {
+    readonly status: "stalled" | "resumed" | "cleared";
+    readonly kind: "all-idle";
+    readonly boardUnchangedMinutes: number;
+    readonly alertedAt?: string;
+  };
 
 export function objectiveStallView(
   objective: Objective,
@@ -87,29 +94,48 @@ export function objectiveStallView(
 ): ObjectiveStallView | null {
   const current = observe ? stallDiagnosis(objective, observe, at) : null;
   if (current) {
-    const restNotice = current.kind === "commander-rest" && snapshot?.diagnosis.kind === "commander-rest"
-      ? snapshot.commanderRestNotice
-      : undefined;
+    const alertedAt = snapshot ? { alertedAt: new Date(snapshot.at).toISOString() } : {};
+    if (current.kind === "commander-rest") {
+      const restNotice = snapshot?.diagnosis.kind === "commander-rest"
+        ? { commanderRestNotice: snapshot.commanderRestNotice }
+        : {};
+      return {
+        status: "stalled",
+        kind: "commander-rest",
+        commanderRestMinutes: current.commanderRestMinutes,
+        workingRoles: current.workingRoles,
+        ...alertedAt,
+        ...restNotice,
+      };
+    }
     return {
       status: "stalled",
-      kind: current.kind,
-      minutes: current.minutes,
-      ...(current.kind === "commander-rest" ? { workingRoles: current.workingRoles } : {}),
-      ...(snapshot ? { alertedAt: new Date(snapshot.at).toISOString() } : {}),
-      ...(restNotice ? { commanderRestNotice: restNotice } : {}),
+      kind: "all-idle",
+      boardUnchangedMinutes: current.boardUnchangedMinutes,
+      ...alertedAt,
     };
   }
   if (!snapshot) return null;
   if (!stallGate(objective) || (objective.boardUpdatedAt ?? objective.createdAt) > snapshot.at || at - snapshot.at >= STALL_MS) {
     return null;
   }
-  const resumed = observe ? groupState(objective, observe) === "working" : false;
+  const status = observe && groupState(objective, observe) === "working" ? "resumed" : "cleared";
+  const alertedAt = new Date(snapshot.at).toISOString();
+  if (snapshot.diagnosis.kind === "commander-rest") {
+    return {
+      status,
+      kind: "commander-rest",
+      commanderRestMinutes: snapshot.diagnosis.commanderRestMinutes,
+      workingRoles: snapshot.diagnosis.workingRoles,
+      commanderRestNotice: snapshot.commanderRestNotice,
+      alertedAt,
+    };
+  }
   return {
-    status: resumed ? "resumed" : "cleared",
-    kind: snapshot.diagnosis.kind,
-    minutes: snapshot.diagnosis.minutes,
-    ...(snapshot.diagnosis.kind === "commander-rest" ? { workingRoles: snapshot.diagnosis.workingRoles, commanderRestNotice: snapshot.commanderRestNotice } : {}),
-    alertedAt: new Date(snapshot.at).toISOString(),
+    status,
+    kind: "all-idle",
+    boardUnchangedMinutes: snapshot.diagnosis.boardUnchangedMinutes,
+    alertedAt,
   };
 }
 
@@ -608,12 +634,12 @@ function awaitsCommodore(objective: Objective, observe: BoardObserver): boolean 
   return objective.planning || objective.commenced;
 }
 
-/** 정체 사유를 모델이 바로 읽는 사실 한 구절로 옮긴다. */
+/** 정체 사유를 측정 기간과 알림 시점 상태로 분리해 한 구절로 옮긴다. */
 function formatStallDiagnosis(diagnosis: StallDiagnosis): string {
   if (diagnosis.kind === "commander-rest") {
-    return `commander rested ${diagnosis.minutes} min while ${diagnosis.workingRoles.join(", ")} worked`;
+    return `commander rested ${diagnosis.commanderRestMinutes} min; ${diagnosis.workingRoles.join(", ")} active at alert`;
   }
-  return `all idle for ${diagnosis.minutes} min with no board progress`;
+  return `board unchanged for ${diagnosis.boardUnchangedMinutes} min; all sessions idle at alert`;
 }
 
 function restNoticeSuffix(notice: StallNoticeSnapshot["commanderRestNotice"]): string {
@@ -638,13 +664,13 @@ function stallLine(
     return `still stalled (${formatStallDiagnosis(current)}${suffix})`;
   }
   if (!wokeForStall) return null;
-  const reason = snapshot
+  const trigger = snapshot
     ? `${formatStallDiagnosis(snapshot.diagnosis)}${snapshot.diagnosis.kind === "commander-rest" ? restNoticeSuffix(snapshot.commanderRestNotice) : ""}`
-    : "unknown reason";
+    : "unknown trigger";
   if (observe && groupState(objective, observe) === "working") {
-    return `resumed — no longer stalled (alert reason: ${reason}; sessions are now running)`;
+    return `resumed — no longer stalled (alert trigger: ${trigger}; sessions are now running)`;
   }
-  return `cleared — no longer stalled (alert reason: ${reason})`;
+  return `cleared — no longer stalled (alert trigger: ${trigger})`;
 }
 
 /** 보드 요약의 그룹 줄 — 대기 중이면 그 분, 지휘관과 띄운 구성원의 활동. 지휘관을 관측할 수 없으면 null. */
