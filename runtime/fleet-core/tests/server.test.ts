@@ -156,7 +156,7 @@ describe("console agent observability", () => {
     expect(first).toEqual({
       contract: { major: API_CONTRACT_MAJOR, minor: API_CONTRACT_MINOR },
       server: { id: expect.stringMatching(uuidPattern), version: statusBody.version },
-      capabilities: ["console-update-v1"],
+      capabilities: ["console-update-v1", "objective-descriptions-v1"],
     });
 
     const headResponse = await fetch(new URL(API_CONTRACT_PATH.slice(1), fixture.endpoint), { method: "HEAD" });

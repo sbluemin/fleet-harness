@@ -104,6 +104,44 @@ describe("deferred deletion coordinator", () => {
 });
 
 describe("Objective archive persistence and deletion", () => {
+  it("batches sanitized descriptions in order and observes archive and restore immediately", async () => {
+    await withArchiveDirectory(async (directory) => {
+      const h = createArchiveHarness(directory);
+      h.objectiveRecords.create({ ...makeObjective("parent"), session: { harness: "claude-code", id: "provider-session" } });
+      h.save();
+      const router = createObjectiveArchiveRouter({
+        archive: h.archive, isAuthorized: () => false, readJsonBody: async () => null,
+        sanitize: (node) => createSanitizedOpDto(node, { includeSessionNames: true }),
+        writeJson: (res, status, body) => Object.assign(res, { status, body }),
+      });
+      const request = async (ids: string[], method = "GET") => {
+        const pathname = "/api/v1/objectives/records/archive/descriptions";
+        const url = pathname + "?" + new URLSearchParams(ids.map((id): [string, string] => ["objectiveId", id]));
+        const res: { status?: number; body?: unknown } = {};
+        expect(await router({ req: { method, url } as never, res: res as never, pathname })).toBe(true);
+        return res;
+      };
+      const check = async (location: string) => {
+        const response = await request(["parent", "missing", "parent"]);
+        const parent = { objectiveId: "parent", description: { location, rootObjectiveId: "parent" } };
+        expect(response).toMatchObject({ status: 200, body: { descriptions: [
+          parent, { objectiveId: "missing", description: null }, parent,
+        ] } });
+        expect(JSON.stringify(response)).not.toContain("provider-session");
+      };
+      await check("active");
+      const receipt = await h.archive.archive("parent");
+      await check("archived");
+      await h.archive.undoArchive(receipt);
+      await check("active");
+      expect((await request(["parent"], "POST")).status).toBe(405);
+      expect((await request(Array(48).fill("parent"))).status).toBe(200);
+      for (const ids of [[], ["parent", ""], ["x".repeat(129)], Array(49).fill("parent")]) {
+        expect(await request(ids)).toEqual({ status: 400, body: { error: "invalid_archive_request" } });
+      }
+    });
+  });
+
   // 기존 유예 삭제 시험은 두 파일 이동·자식 세션 보존·복원 경계를 거치지 않는다.
   it("parks an Objective with its child sessions and restores the complete dormant record", async () => {
     await withArchiveDirectory(async (directory) => {
@@ -128,10 +166,11 @@ describe("Objective archive persistence and deletion", () => {
       expect(JSON.parse(fs.readFileSync(objectiveFile, "utf8")).note).toBe("archived note");
       expect(fs.readFileSync(path.join(directory, "commodore/owner/objectives/archive.json"), "utf8")).not.toContain("archived note");
       expect(JSON.stringify(saved)).not.toMatch(/"(?:payload|geometry|theaterId|pluginId|userQuestions|resumeAvailable|launchKey)"\s*:/);
-      const router = createObjectiveArchiveRouter({ archive: h.archive, isAuthorized: () => false,
+      const routerFor = (archive: typeof h.archive) => createObjectiveArchiveRouter({ archive, isAuthorized: () => false,
         readJsonBody: async <T,>() => ({}) as T, sanitize: (node) => createSanitizedOpDto(node, { includeSessionNames: true }),
         writeJson: (res, status, body) => Object.assign(res, { status, body }),
       });
+      const router = routerFor(h.archive);
       const readback: { status?: number; body?: unknown } = {};
       await router({ req: { method: "GET" } as never, res: readback as never, pathname: "/api/v1/objectives/records/parent/describe" });
       expect(readback.status).toBe(200);
@@ -142,6 +181,22 @@ describe("Objective archive persistence and deletion", () => {
       await router({ req: { method: "POST" } as never, res: denied as never, pathname: "/api/v1/objectives/records/child/restore" });
       expect(denied.status).toBe(401);
       expect(h.objectiveRecords.get("11111111-1111-4111-8111-111111111111")).toBeNull();
+      const expectDescriptions = async (route: typeof router, expected: unknown) => {
+        const ids = ["parent", "11111111-1111-4111-8111-111111111111"];
+        const get = async (path: string) => {
+          const res: { status?: number; body?: unknown } = {};
+          const url = "/api/v1/objectives/records/" + path;
+          await route({ req: { method: "GET", url } as never, res: res as never, pathname: url.split("?")[0]! });
+          expect(res.status).toBe(200);
+          return res.body;
+        };
+        const descriptions = await Promise.all(ids.map(async (objectiveId) => ({
+          objectiveId, description: await get(objectiveId + "/describe"),
+        })));
+        for (const row of descriptions) expect(row.description).toEqual(expected);
+        expect(await get("archive/descriptions?objectiveId=" + ids.join("&objectiveId="))).toEqual({ descriptions });
+      };
+      await expectDescriptions(router, readback.body);
       const restarted = createArchiveHarness(directory);
       expect(restarted.archive.listArchived().total).toBe(1);
       expect(restarted.objectiveRecords.list()).toEqual([]);
@@ -163,6 +218,7 @@ describe("Objective archive persistence and deletion", () => {
       expect(restarted.events.filter((event) => event.channel === "objective:purged")).toEqual([]);
       restarted.clock.value = pending.purgeAt;
       await restarted.archive.sweepExpired();
+      await expectDescriptions(routerFor(restarted.archive), null);
       expect(restarted.events.filter((event) => event.channel === "objective:purged").map((event) => event.objectiveId).sort()).toEqual(["parent"]);
       expect(restarted.archive.describe("parent")).toBeNull();
       expect(restarted.archive.describe("11111111-1111-4111-8111-111111111111")).toBeNull();

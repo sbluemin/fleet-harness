@@ -77,7 +77,7 @@ import type { OwnedProcessPort } from "@fleet-console/process";
 import { createApprovalCore } from "@fleet-console/approval";
 import { APPROVAL_CHANNEL, APPROVAL_NOTICE_CHANNEL } from "@fleet-console/protocol/foundation/approval/contract";
 import { APPROVAL_ANSWER_PATH, APPROVAL_LIST_PATH, createApprovalRouter } from "./approval-routes.js";
-import { API_CONTRACT_MAJOR, API_CONTRACT_MINOR, API_CONTRACT_PATH, CONSOLE_UPDATE_CAPABILITY, type ApiContractInfo } from "@fleet-console/protocol/api/contract";
+import { API_CONTRACT_MAJOR, API_CONTRACT_MINOR, API_CONTRACT_PATH, CONSOLE_UPDATE_CAPABILITY, OBJECTIVE_DESCRIPTIONS_CAPABILITY, type ApiContractInfo } from "@fleet-console/protocol/api/contract";
 import { CONSOLE_LIFECYCLE_WIRE, CONSOLE_STOP_REQUEST_PATH, CONSOLE_STOP_REQUEST_REVISION, OWNED_GROUP_TERM_GRACE_MS } from "@fleet-console/protocol/lifecycle";
 import { DesktopEngine } from "../../../features/browser/host/desktop-engine.js";
 import { FLEET_CHROME_PATH } from "@fleet-console/protocol/desktop";
@@ -2704,7 +2704,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     const payload: ApiContractInfo = {
       contract: { major: API_CONTRACT_MAJOR, minor: API_CONTRACT_MINOR },
       server: { id, version },
-      capabilities: [CONSOLE_UPDATE_CAPABILITY],
+      capabilities: [CONSOLE_UPDATE_CAPABILITY, OBJECTIVE_DESCRIPTIONS_CAPABILITY],
     };
     const body = JSON.stringify(payload);
     res.writeHead(200, withSecurityHeaders({

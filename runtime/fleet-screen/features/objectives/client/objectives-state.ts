@@ -12,8 +12,9 @@ import {
   type ServerStore,
 } from "../../../core/client/src/runtime/server-store.js";
 
-import { OBJECTIVE_PURGED_EVENT } from "@fleet-console/protocol/features/objectives/shared/records/archive";
-import { accessObjective, describeObjective } from "../../execution/client/objective-records.js";
+import { OBJECTIVE_DESCRIPTIONS_CAPABILITY } from "@fleet-console/protocol/api/contract";
+import { OBJECTIVE_DESCRIPTIONS_LIMIT, OBJECTIVE_PURGED_EVENT } from "@fleet-console/protocol/features/objectives/shared/records/archive";
+import { accessObjective, ApiError, describeObjectives } from "../../execution/client/objective-records.js";
 import { forgetObjectiveFollowups } from "./followups.js";
 import { readObjectiveLaunch } from "@fleet-console/protocol/features/objectives/shared/records/types";
 import type { ClientApiCapability } from "@fleet-console/protocol/foundation/infra/src/http/client-ports";
@@ -97,7 +98,7 @@ interface ObjectivesStateBucket {
    * null 은 삭제·영구 삭제로 더는 없다는 뜻이고, 그 줄은 지금처럼 닫힘으로 선다. 새 문구나 보관 표기는 붙이지 않는다.
    */
   readonly described: Map<string, ConsoleObjectiveSummary | null>;
-  readonly describing: Set<string>;
+  readonly describing: Map<string, readonly string[]>;
   combinedSnapshot: readonly ConsoleObjectiveSummary[];
   combinedSource: { readonly active: readonly ConsoleObjectiveSummary[]; readonly revision: number } | null;
   describedRevision: number;
@@ -133,6 +134,7 @@ function rememberObjectiveLocation(
   objectiveId: string,
   location: "active" | "archived" | "deleted",
 ): void {
+  bucket.describing.delete(objectiveId);
   bucket.objectiveRecordLocations.set(objectiveId, location);
 }
 
@@ -158,7 +160,7 @@ function createBucket(): ObjectivesStateBucket {
     generation: 0,
     reconnectGeneration: 0,
     described: new Map(),
-    describing: new Set(),
+    describing: new Map(),
     combinedSnapshot: [],
     combinedSource: null,
     describedRevision: 0,
@@ -370,40 +372,66 @@ function describeMissingObjectiveRecords(targetStore?: ServerStore | null): void
     if (!keep) { bucket.described.delete(id); changed = true; }
   }
   if (changed) { bucket.describedRevision += 1; }
+  // 회신 전에 목록으로 복귀하거나 참조가 사라진 ID는 예전 묶음에서 더 이상 반영하지 않는다.
+  for (const id of bucket.describing.keys()) {
+    if (active.has(id) || !referenced.has(id)) bucket.describing.delete(id);
+  }
   if (store !== null && isServerBootAuthorized(store) && resolveStore() === store) {
-    for (const id of referenced) {
-      if (active.has(id) || bucket.described.has(id) || bucket.describing.has(id)) continue;
-      const capturedGeneration = bucket.generation;
-      bucket.describing.add(id);
-      void describeObjective(id, undefined, store)
-        .then((description) => {
-          if (capturedGeneration !== bucket.generation || resolveStore() !== store) return;
-          if (description && bucket.removedOwners.has(description.objectiveRecord.commodoreId)) return;
-          bucket.described.set(id, description === null ? null : {
-            id: description.objectiveRecord.id,
-            commodoreId: description.objectiveRecord.commodoreId, theaterId: description.objectiveRecord.theaterId,
-            type: "agent",
-            title: description.objectiveRecord.title,
-            // 보관된 Objective 은 실행이 멈춘 상태다 — 지금의 휴면 줄과 같은 모양으로 선다.
-            activity: "ended",
-            ownActivity: "ended",
-          });
-          if (description) for (const child of description.objectiveRecord.sessions ?? []) {
-            bucket.described.set(child.id, { id: child.id, commodoreId: description.objectiveRecord.commodoreId, theaterId: description.objectiveRecord.theaterId, type: "agent",
-              title: readObjectiveLaunch(child).sessionName ?? child.id.slice(0, 8),
-              parentObjectiveId: description.objectiveRecord.id, activity: "ended", ownActivity: "ended" });
-          }
-        })
-        .catch(() => { /* 읽지 못하면 이번에는 닫힘으로 두고 다음 변화 때 다시 묻는다 */ })
-        .finally(() => {
-          if (capturedGeneration !== bucket.generation) return;
-          bucket.describing.delete(id);
-          bucket.describedRevision += 1;
-          if (resolveStore() === store) notify();
-        });
+    const missing = [...referenced].filter((id) => !active.has(id) && !bucket.described.has(id) && !bucket.describing.has(id));
+    // 다른 보드가 도착하기를 기다리지 않고 이번 스냅숏의 누락분만 묶는다.
+    const batchSize = store.connection.contract.get()?.capabilities.includes(OBJECTIVE_DESCRIPTIONS_CAPABILITY)
+      ? OBJECTIVE_DESCRIPTIONS_LIMIT : 1;
+    for (let i = 0; i < missing.length; i += batchSize) {
+      void loadDescriptions(store, bucket, missing.slice(i, i + batchSize));
     }
   }
   if (changed) notify();
+}
+
+async function loadDescriptions(store: ServerStore, bucket: ObjectivesStateBucket, ids: readonly string[]): Promise<void> {
+  const generation = bucket.generation;
+  const current = () => generation === bucket.generation && resolveStore() === store && isServerBootAuthorized(store);
+  for (const id of ids) bucket.describing.set(id, ids);
+  try {
+    const descriptions = await describeObjectives(ids, store);
+    if (!current()) return;
+    descriptions.forEach((description, index) => {
+      const id = ids[index]!;
+      if (bucket.describing.get(id) !== ids || (description && bucket.removedOwners.has(description.objectiveRecord.commodoreId))) return;
+      bucket.described.set(id, description === null ? null : {
+        id: description.objectiveRecord.id,
+        commodoreId: description.objectiveRecord.commodoreId, theaterId: description.objectiveRecord.theaterId,
+        type: "agent",
+        title: description.objectiveRecord.title,
+        // 보관된 Objective 은 실행이 멈춘 상태다 — 지금의 휴면 줄과 같은 모양으로 선다.
+        activity: "ended",
+        ownActivity: "ended",
+      });
+      if (description) for (const child of description.objectiveRecord.sessions ?? []) {
+        bucket.described.set(child.id, { id: child.id, commodoreId: description.objectiveRecord.commodoreId, theaterId: description.objectiveRecord.theaterId, type: "agent",
+          title: readObjectiveLaunch(child).sessionName ?? child.id.slice(0, 8),
+          parentObjectiveId: description.objectiveRecord.id, activity: "ended", ownActivity: "ended" });
+      }
+    });
+  } catch (error) {
+    // 접속 중 서버 교체로 경로가 사라졌거나 URL이 너무 길 때만 기존 단건 조회로 복구한다. 권한 거부는 재시도하지 않는다.
+    if (ids.length > 1 && current() && error instanceof ApiError && (error.status === 404 || error.status === 414)) {
+      for (const id of ids) {
+        if (bucket.describing.get(id) === ids) void loadDescriptions(store, bucket, [id]);
+      }
+    }
+  } finally {
+    let finished = false;
+    for (const id of ids) {
+      if (bucket.describing.get(id) !== ids) continue;
+      bucket.describing.delete(id);
+      finished = true;
+    }
+    if (finished && current()) {
+      bucket.describedRevision += 1;
+      notify();
+    }
+  }
 }
 
 /** 구성원 Objective — 임무가 아직 없어도 목표가 아니며 명단에서 제외되어야 한다. */
