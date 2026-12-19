@@ -568,7 +568,11 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   const [pondViewOpen, setPondViewOpen] = useState(false);
   const subscribeApprovalsOpen = deps.subscribeApprovalsOpen ?? noopApprovalsSubscribe;
   const readApprovalsOpen = deps.isApprovalsOpen ?? readApprovalsClosed;
-  const approvalsOpen = useSyncExternalStore(subscribeApprovalsOpen, readApprovalsOpen, readApprovalsClosed);
+  const approvalsOpen = useSyncExternalStore(
+    isForeground ? subscribeApprovalsOpen : NOOP_SUBSCRIBE,
+    readApprovalsOpen,
+    readApprovalsClosed,
+  );
   const [approvalCardManualCollapsed, setApprovalCardManualCollapsed] = useState(true);
   const [approvalCardAutoCollapsed, setApprovalCardAutoCollapsed] = useState(false);
   const prevMinimapModeRef = useRef(store.minimapMode);
@@ -1540,12 +1544,20 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   useEffect(() => () => {
     clearPendingDiveArrival();
     setBgmEnabled(false);
-    setWorldAudioSuspended(false);
+    setWorldAudioSuspended(true);
     if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
     if (celebrationTimerRef.current !== null) window.clearTimeout(celebrationTimerRef.current);
     if (liveEventTimerRef.current !== null) window.clearTimeout(liveEventTimerRef.current);
     if (fishCatchTimerRef.current !== null) window.clearTimeout(fishCatchTimerRef.current);
     if (ringComboTimerRef.current !== null) window.clearTimeout(ringComboTimerRef.current);
+    if (standupCelebrationTimerRef.current !== null) {
+      clearTimeout(standupCelebrationTimerRef.current);
+      standupCelebrationTimerRef.current = null;
+    }
+    if (detailReturnFocusRafRef.current !== null) {
+      window.cancelAnimationFrame(detailReturnFocusRafRef.current);
+      detailReturnFocusRafRef.current = null;
+    }
     villageDragCleanupRef.current?.();
     villageDragCleanupRef.current = null;
   }, []);
@@ -2788,7 +2800,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     return ids;
   }, [snapshot.actors, snapshot.villages]);
   const useWorldMemories = deps.useAllCommodoreMemories ?? useEmptyWorldMemories;
-  const worldMemoryByCommodore = useWorldMemories(memoryCommodoreIds, { enabled: true });
+  const worldMemoryByCommodore = useWorldMemories(memoryCommodoreIds, { enabled: isForeground });
   const memoryTotalCount = useMemo(() => {
     let total = 0;
     for (const id of memoryCommodoreIds) {
@@ -4114,6 +4126,12 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       });
     };
     applyReturnFocus(1);
+    return () => {
+      if (detailReturnFocusRafRef.current !== null) {
+        window.cancelAnimationFrame(detailReturnFocusRafRef.current);
+        detailReturnFocusRafRef.current = null;
+      }
+    };
   }, [deps, store.lifecycle, store.pendingDetailReturnFocus]);
 
   const previousInteractionModeRef = useRef(store.interactionMode);
@@ -5642,59 +5660,61 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
         );
       })()}
 
-      <WorldLabelsOverlay
-        ref={labelsOverlayRef}
-        lifecycle={store.lifecycle}
-        cameraMode={store.cameraMode}
-        interactionMode={store.interactionMode}
-        anyModalOpen={anyModalOpen}
-        photoMode={store.photoMode}
-        cinemaMode={store.cinemaMode}
-        sittingAtCampfire={store.sittingAtCampfire || store.overviewMode}
-        suppressInteractPrompts={store.fishingPhase !== "idle" || activeInteractTarget !== "actor" || roundtableMeetingOpen}
-        activeInteractTarget={activeInteractTarget}
-        suppressAllLabels={store.admiralCustomizerOpen || pondViewOpen}
-        overviewMode={store.overviewMode}
-        onboardingHintVisible={onboardingHintVisible}
-        minimapVisible={
-          !store.minimapCollapsed
-          && !store.photoMode
-          && !store.cinemaMode
-          && !anyModalOpen
-          && !pondViewOpen
-          && panelMode === null
-          && selectedDistrict === null
-        }
-        tacticalMapOpen={tacticalMapOpen}
-        chatActive={store.chatActive}
-        standupOpen={store.standupOpen}
-        standupEntriesByActorId={standupEntriesByActorId}
-        standupFocusedCommodoreId={store.standupFocusedCommodoreId}
-        standupClearedIds={standupClearedIds}
-        standupCelebratedId={standupCelebratedId}
-        onSelectStandupCommodore={handleSelectStandupCommodore}
-        playerLabelRevealed={playerLabelRevealed}
-        villages={snapshot.villages}
-        labelMetas={visibleLabelMetas}
-        hoveredDistrict={hoveredDistrict}
-        hoveredTrophyVillage={activeTrophyPlaqueVillage}
-        onOpenTrophyStatue={handleOpenTrophyStatue}
-        selectedDistrictId={store.selectedDistrictId}
-        dragTargetVillageId={overviewDragLink?.targetVillage?.id ?? null}
-        totalUrgentCount={questBoardData.totalUrgentCount}
-        taskforceCount={taskforces.length}
-        locale={locale}
-        onOpenAdmiralCustomizer={handleOpenAdmiralCustomizer}
-        onVillageSignPointerDown={handleVillageSignPointerDown}
-        onVillageSignClick={handleVillageSignClick}
-        onOpenWarRoom={handleOpenWarRoom}
-        onOpenRoundtable={roundtableMeetingOpen ? undefined : handleOpenRoundtable}
-        onSitAtCampfire={handleSitAtCampfireFromSign}
-        onOpenQuestBoard={handleOpenQuestBoardFromSign}
-        onInteractActor={handleInteractActorFromLabel}
-        onOpenUrgentActor={handleOpenUrgentActor}
-        onHoverActor={syncHoveredActor}
-      />
+      {!isSuspended ? (
+        <WorldLabelsOverlay
+          ref={labelsOverlayRef}
+          lifecycle={store.lifecycle}
+          cameraMode={store.cameraMode}
+          interactionMode={store.interactionMode}
+          anyModalOpen={anyModalOpen}
+          photoMode={store.photoMode}
+          cinemaMode={store.cinemaMode}
+          sittingAtCampfire={store.sittingAtCampfire || store.overviewMode}
+          suppressInteractPrompts={store.fishingPhase !== "idle" || activeInteractTarget !== "actor" || roundtableMeetingOpen}
+          activeInteractTarget={activeInteractTarget}
+          suppressAllLabels={store.admiralCustomizerOpen || pondViewOpen}
+          overviewMode={store.overviewMode}
+          onboardingHintVisible={onboardingHintVisible}
+          minimapVisible={
+            !store.minimapCollapsed
+            && !store.photoMode
+            && !store.cinemaMode
+            && !anyModalOpen
+            && !pondViewOpen
+            && panelMode === null
+            && selectedDistrict === null
+          }
+          tacticalMapOpen={tacticalMapOpen}
+          chatActive={store.chatActive}
+          standupOpen={store.standupOpen}
+          standupEntriesByActorId={standupEntriesByActorId}
+          standupFocusedCommodoreId={store.standupFocusedCommodoreId}
+          standupClearedIds={standupClearedIds}
+          standupCelebratedId={standupCelebratedId}
+          onSelectStandupCommodore={handleSelectStandupCommodore}
+          playerLabelRevealed={playerLabelRevealed}
+          villages={snapshot.villages}
+          labelMetas={visibleLabelMetas}
+          hoveredDistrict={hoveredDistrict}
+          hoveredTrophyVillage={activeTrophyPlaqueVillage}
+          onOpenTrophyStatue={handleOpenTrophyStatue}
+          selectedDistrictId={store.selectedDistrictId}
+          dragTargetVillageId={overviewDragLink?.targetVillage?.id ?? null}
+          totalUrgentCount={questBoardData.totalUrgentCount}
+          taskforceCount={taskforces.length}
+          locale={locale}
+          onOpenAdmiralCustomizer={handleOpenAdmiralCustomizer}
+          onVillageSignPointerDown={handleVillageSignPointerDown}
+          onVillageSignClick={handleVillageSignClick}
+          onOpenWarRoom={handleOpenWarRoom}
+          onOpenRoundtable={roundtableMeetingOpen ? undefined : handleOpenRoundtable}
+          onSitAtCampfire={handleSitAtCampfireFromSign}
+          onOpenQuestBoard={handleOpenQuestBoardFromSign}
+          onInteractActor={handleInteractActorFromLabel}
+          onOpenUrgentActor={handleOpenUrgentActor}
+          onHoverActor={syncHoveredActor}
+        />
+      ) : null}
 
       {store.lifecycle === "open" ? (
         <>

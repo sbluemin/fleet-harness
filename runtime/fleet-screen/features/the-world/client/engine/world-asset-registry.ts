@@ -1113,6 +1113,7 @@ export function createWorldAssetRegistry(
   // GLB 셰이더 컴파일 제한 큐: 동시 컴파일을 2개로 제한해 커맨드 버퍼 Flush 스톨 없이 빠르게 완료한다.
   const MAX_CONCURRENT_GLB_COMPILES = 2;
   let activeGlbCompiles = 0;
+  let compilePumpRafId: number | null = null;
   const pendingCompileQueue: { readonly object: Object3D; readonly resolve: () => void }[] = [];
 
   function enqueueCompileObject(object: Object3D): Promise<void> {
@@ -1133,7 +1134,12 @@ export function createWorldAssetRegistry(
         item.resolve();
         if (disposed || pendingCompileQueue.length === 0) return;
         if (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") {
-          window.requestAnimationFrame(() => pumpCompileQueue());
+          if (compilePumpRafId === null) {
+            compilePumpRafId = window.requestAnimationFrame(() => {
+              compilePumpRafId = null;
+              pumpCompileQueue();
+            });
+          }
         } else {
           pumpCompileQueue();
         }
@@ -2323,6 +2329,10 @@ export function createWorldAssetRegistry(
         pendingCompileQueue.shift()!.resolve();
       }
       deferredPrewarmSlots.length = 0;
+      if (compilePumpRafId !== null && typeof window !== "undefined") {
+        window.cancelAnimationFrame(compilePumpRafId);
+        compilePumpRafId = null;
+      }
       if (mountDrainRafId !== null && typeof window !== "undefined") {
         window.cancelAnimationFrame(mountDrainRafId);
         mountDrainRafId = null;
