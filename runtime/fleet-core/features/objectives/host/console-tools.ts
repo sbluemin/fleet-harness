@@ -16,7 +16,9 @@ import { createLaunchService, type LaunchService } from "./launch.js";
 import { ObjectiveStoreError, type ObjectiveStore } from "./store.js";
 import { CONSULT_ANSWER_OMIT, CONSULT_ANSWER_SOURCE, decisionsChangedForConsult } from "../shared/consultations.js";
 import { COMMODORE_TIDY_PREFIX, MAX_PERSON_HOLD_REASON, MAX_REMOVAL_REASON, MAX_COMMODORE_WHY, MAX_DECISION_ANSWER, MAX_DECISION_LABEL, MAX_DECISION_QUESTION, MAX_CONSULTATION_TEXT, PERSON_HOLD_TARGETS, type Objective, type ObjectiveReviewer } from "@fleet-console/protocol/features/objectives/shared/types";
-import { followupSelectionSchema, objectiveRequestSourceSchema, patchObjectiveSchema, retroRefsInput } from "./schemas/types.js";
+import { followupSelectionSchema, patchObjectiveSchema, retroRefsInput } from "./schemas/types.js";
+import { TASKFORCE_ID } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
+import { TASKFORCE_SHORT_REF } from "../../commodore/host/taskforce-refs.js";
 import { createBoardViews, refuse, roleIn, storedText, text } from "./views.js";
 import { consoleObjectivePage, createConsoleBoardViews, OBJECTIVE_READ_SECTIONS } from "./console-views.js";
 import { searchInputShape, searchObjectives, retrospectivePage } from "./search.js";
@@ -92,6 +94,11 @@ const toolTitle = z.string().trim().min(1).superRefine((value, ctx) => {
 const scope = { commodoreId: ids.optional() };
 const rows = { ...scope, offset: z.number().int().min(0).optional().describe(offsetPages), limit: z.number().int().min(1).max(100).optional() };
 const tidyIds = z.array(ids).min(1).max(MAX_TIDY_IDS).describe("Objective IDs the action applies to.");
+const toolTaskforceId = z.string().refine((s) => TASKFORCE_ID.test(s) || TASKFORCE_SHORT_REF.test(s), "invalid_taskforce");
+const toolRequestSourceSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("direct") }).strict(),
+  z.object({ kind: z.literal("taskforce"), taskforceId: toolTaskforceId, seq: z.number().int().positive().safe().optional() }).strict(),
+]);
 /** 목록 화면의 action — `console_objectives`와 사령관 보드가 같은 정의를 쓴다. */
 const listActions = {
     list: { kind: "read", input: z.object({ ...rows, filter: z.enum(["today", "due", "all"]).optional().describe("all adds completed objectives here; archived lists the archive.") }) },
@@ -101,7 +108,7 @@ const listActions = {
     archived: { kind: "read", input: z.object({ ...rows, archivedBefore: z.number().int().min(0).optional().describe("Exclusive archive-time cutoff (epoch ms); newest first.") }) },
     // 목표를 하나씩 열지 않고 기록(보관 포함)에서 찾는다. 지휘관·구성원의 objective_search 와 같은 핵심·같은 입력. searchInputShape 은 지휘관·구성원 서버와 공유하므로 그대로 둔다.
     search: { kind: "read", input: z.object({ ...scope, ...searchInputShape }) },
-    add: { kind: "write", input: z.object({ ...scope, theaterId: ids.optional().describe("Theater for the new objective; required for a Commodore caller."), title: toolTitle, dueDate: dueDate.optional(), attachmentIds, requestSource: objectiveRequestSourceSchema.optional().describe("direct (default), or taskforce with id and starting seq."), note: z.string().max(20_000).optional().describe("The brief: request and purpose. Missions, method and evidence come from the plan.") }) },
+    add: { kind: "write", input: z.object({ ...scope, theaterId: ids.optional().describe("Theater for the new objective; required for a Commodore caller."), title: toolTitle, dueDate: dueDate.optional(), attachmentIds, requestSource: toolRequestSourceSchema.optional().describe("direct (default), or taskforce with id and starting seq."), note: z.string().max(20_000).optional().describe("The brief: request and purpose. Missions, method and evidence come from the plan.") }) },
     archive: { kind: "write", input: z.object({ objectiveIds: tidyIds, reason }) },
     remove: { kind: "write", input: z.object({ objectiveIds: tidyIds, reason }) },
     merge: { kind: "write", input: z.object({ into: ids.describe("Target receiving brief and criteria."), from: tidyIds.describe("Unstarted incomplete objectives. Sources stay only in the target record; no independent restore."), reason }) },
@@ -252,7 +259,7 @@ export function createObjectiveConsoleTools(ctx: ObjectivesFeatureDeps, store: O
 }
 
 /** 호스트가 호출자를 넣지 않는 사령관 전용 보드 도구. 소유 UUID는 호스트가 고정하고 생성 장소는 별도로 받는다. */
-export function createCommodoreBoardTools(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, launch: LaunchService, commodoreId: string, readAttachments?: CommodoreAttachmentReader, isPersonSource?: CommodoreTurnBindings["isPersonSource"]): readonly ConsoleMcpTool[] {
+export function createCommodoreBoardTools(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, launch: LaunchService, commodoreId: string, readAttachments?: CommodoreAttachmentReader, isPersonSource?: CommodoreTurnBindings["isPersonSource"], resolveTaskforceId?: CommodoreTurnBindings["resolveTaskforceId"]): readonly ConsoleMcpTool[] {
   // 호스트와 플러그인 번들은 오류 클래스도 따로 갖는다 — 공개 포트의 거절을 보드 오류로 옮겨 코드·힌트를 보존한다.
   const read: CommodoreAttachmentReader | undefined = readAttachments ? (ids) => {
     try { return readAttachments(ids); }
@@ -262,11 +269,24 @@ export function createCommodoreBoardTools(ctx: ObjectivesFeatureDeps, store: Obj
       throw error;
     }
   } : undefined;
-  return createBoardTools(ctx, store, launch, { kind: "commodore", commodoreId }, read, isPersonSource);
+  const resolveTaskforce: CommodoreTurnBindings["resolveTaskforceId"] | undefined = resolveTaskforceId ? (refOrId) => {
+    try { return resolveTaskforceId(refOrId); }
+    catch (error) {
+      const failure = error as { code?: unknown; details?: Record<string, unknown> } | null;
+      if (typeof failure?.code === "string") throw new ObjectiveStoreError(failure.code, undefined, failure.details);
+      throw error;
+    }
+  } : undefined;
+  return createBoardTools(ctx, store, launch, { kind: "commodore", commodoreId }, read, isPersonSource, resolveTaskforce);
 }
 type CommodoreCaller = { readonly kind: "commodore"; readonly commodoreId: string };
 type BoardCaller = ConsoleCaller | CommodoreCaller;
-function createBoardTools(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, launch: LaunchService, bound?: CommodoreCaller, readAttachments?: CommodoreAttachmentReader, isPersonSource?: CommodoreTurnBindings["isPersonSource"]): readonly ConsoleMcpTool[] {
+function createBoardTools(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, launch: LaunchService, bound?: CommodoreCaller, readAttachments?: CommodoreAttachmentReader, isPersonSource?: CommodoreTurnBindings["isPersonSource"], resolveTaskforceId?: CommodoreTurnBindings["resolveTaskforceId"]): readonly ConsoleMcpTool[] {
+  const resolveTaskforce = (refOrId: string): string => {
+    if (!TASKFORCE_SHORT_REF.test(refOrId)) return refOrId;
+    if (!resolveTaskforceId) throw new ObjectiveStoreError("unknown_taskforce");
+    return resolveTaskforceId(refOrId);
+  };
   const hints: Readonly<Record<string, string>> = {
     own_objective: "An Objective cannot act on an objective it commands or belongs to.",
     objective_working: "A session is working and the objective waits on nothing; judge it by its results on the board.",
@@ -398,8 +418,11 @@ function createBoardTools(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, lau
         // 목표는 제목과 브리핑, 선택 기한으로 태어난다 — 달성 기준·임무·구성원은 지휘관의 구상이 제안한다. AI 생성 표시는 목표의 addedBy 로 남는다.
         const inherited = caller?.kind === "objectiveRecord" ? ctx.objectiveRecords.get(caller.objectiveId)?.theaterId : undefined;
         const specified = call.theaterId !== undefined;
+        const requestSource = call.requestSource?.kind === "taskforce"
+          ? { ...call.requestSource, taskforceId: resolveTaskforce(call.requestSource.taskforceId) }
+          : call.requestSource;
         const objective = await launch.create({
-          commodoreId, theaterId: call.theaterId ?? inherited ?? "", theaterIdSpecified: specified, title: call.title, requestSource: call.requestSource, attachments: briefAttachments(call.attachmentIds), ...(call.note ? { note: call.note } : {}), ...(call.dueDate !== undefined ? { dueDate: call.dueDate } : {}),
+          commodoreId, theaterId: call.theaterId ?? inherited ?? "", theaterIdSpecified: specified, title: call.title, requestSource, attachments: briefAttachments(call.attachmentIds), ...(call.note ? { note: call.note } : {}), ...(call.dueDate !== undefined ? { dueDate: call.dueDate } : {}),
           ...(caller?.kind === "objectiveRecord" ? { addedBy: caller.objectiveId } : caller?.kind === "commodore" ? { addedBy: caller } : {}),
         }, { language: language(caller), ...(actorOf(caller) ? { actor: actorOf(caller)! } : {}) });
         const kept = store.find(objective.id) ?? objective;
@@ -685,10 +708,18 @@ function createBoardTools(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, lau
           const parsed = spec.parse(raw, boundFilter);
           if (!parsed.ok) return refusal(parsed);
           try {
-            return text(store.manageStanding(bound.commodoreId, parsed.call as ConsoleToolCall<typeof standingActions>, isPersonSource));
+            let standingCall = parsed.call as ConsoleToolCall<typeof standingActions>;
+            if (standingCall.action === "standing_save" && standingCall.person && TASKFORCE_SHORT_REF.test(standingCall.person.source)) {
+              standingCall = {
+                ...standingCall,
+                person: { ...standingCall.person, source: resolveTaskforce(standingCall.person.source) },
+              };
+            }
+            return text(store.manageStanding(bound.commodoreId, standingCall, isPersonSource));
           } catch (error) {
             if (error instanceof StandingError) return refuse(error.message);
-            return refuse(error instanceof ObjectiveStoreError ? error.code : "standing_unavailable");
+            if (error instanceof ObjectiveStoreError) return refuse(error.code, { ...(hints[error.code] ? { hint: hints[error.code] } : {}), ...error.details });
+            return refuse("standing_unavailable");
           }
         }
         if (action === "search" && (raw as Record<string, unknown>).view === "retrospectives") {

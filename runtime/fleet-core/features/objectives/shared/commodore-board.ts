@@ -11,6 +11,8 @@ export interface CommodoreWakeScope {
 
 export interface CommodoreTurnBindings {
   readonly isPersonSource?: (anchor: { readonly source: string; readonly seq: number }) => boolean;
+  /** 세션 짧은 TF 참조(예: T1)를 원 UUID로 해석한다. 낡거나 권한이 바뀐 참조면 예외로 거절한다. */
+  readonly resolveTaskforceId?: (refOrId: string) => string;
   readonly readAttachments: CommodoreAttachmentReader;
   /** 보내는 사령관이 자기 목표에 붙인 이미지 — 이번 턴 첨부와 같은 ID 공간으로 복사한다. 남의 목표는 읽지 않는다. */
   readonly readBriefImages: CommodoreAttachmentReader;

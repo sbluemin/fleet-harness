@@ -14,6 +14,7 @@ import { memorySearchInputSchema, searchCommodoreLedger, type MemorySearchTaskfo
 export type { MemorySearchTaskforce as CommodoreTaskforceLedger };
 import { safeErrorCode, TaskforceStoreError } from "./errors.js";
 import { MAX_TASKFORCE_MEMBERS, MAX_TASKFORCE_POST_TEXT, MAX_TASKFORCE_TEXT, RECOMMENDED_TASKFORCE_POST_TEXT, TASKFORCE_ID } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
+import { createTaskforceRefRegistry, TASKFORCE_MEMBER_SHORT_REF, TASKFORCE_SHORT_REF, toTaskforceToolMemberView, type TaskforceRefRegistry } from "./taskforce-refs.js";
 import { askAnswerLines, type CommodoreStore } from "./store.js";
 import type { CommodoreDescriptionProposals } from "./description-proposals.js";
 import type { MemoryConsolidationRequestResult } from "./memory-consolidation-types.js";
@@ -48,6 +49,8 @@ export interface CommodoreToolsOptions {
    * 없으면 TF 도구를 거절한다(판단 런타임이 없는 호스트).
    */
   readonly taskforce?: MemorySearchTaskforce;
+  /** 세션 단위 TaskForce·성원 짧은 참조 레지스트리. 생략하면 도구 묶음 수명에 묶인 인스턴스를 만든다. */
+  readonly taskforceRefs?: TaskforceRefRegistry;
   /**
    * 설명 변경 제안. 있으면 제안·목록 도구가 붙는다. 승인·거절은 여기서 없다 — 사람은 라우트로만 답한다.
    * 기억은 제안이 아니다. memory save 가 그대로 쓴다.
@@ -119,6 +122,8 @@ export function createCommodoreTools(options: CommodoreToolsOptions): readonly C
   };
 
   const proposals = options.proposals;
+  const taskforceRefs = options.taskforceRefs
+    ?? (options.taskforce ? createTaskforceRefRegistry({ commodoreId: options.commodoreId, store: options.store, taskforce: options.taskforce }) : undefined);
 
   const memorySpec = defineConsoleTool({
     name: "console_memory",
@@ -193,13 +198,25 @@ export function createCommodoreTools(options: CommodoreToolsOptions): readonly C
       if (!parsed.ok) return parseFail(parsed);
       try {
         const call = parsed.call;
-        const entry = call.action === "search"
-          ? searchCommodoreLedger(options.commodoreId, state().alias ?? null,
-            { ...(call.target !== undefined ? { target: call.target } : {}), ...(call.taskforceId !== undefined ? { taskforceId: call.taskforceId } : {}), ...(call.query !== undefined ? { query: call.query } : {}), ...(call.since !== undefined ? { since: call.since } : {}), ...(call.until !== undefined ? { until: call.until } : {}), ...(call.speaker !== undefined ? { speaker: call.speaker } : {}), ...(call.limit !== undefined ? { limit: call.limit } : {}), ...(call.cursor !== undefined ? { cursor: call.cursor } : {}), ...(call.scan !== undefined ? { scan: call.scan } : {}) },
-            { store: options.store, ...(options.taskforce ? { taskforce: options.taskforce } : {}) })
-          : searchCommodoreLedger(options.commodoreId, state().alias ?? null,
-            { anchor: call.anchor, ...(call.before !== undefined ? { before: call.before } : {}), ...(call.after !== undefined ? { after: call.after } : {}), ...(call.query !== undefined ? { query: call.query } : {}) },
+        if (call.action === "search") {
+          let taskforceId = call.taskforceId;
+          if (taskforceId !== undefined && call.target !== "own" && TASKFORCE_SHORT_REF.test(taskforceId)) {
+            if (!options.taskforce || !taskforceRefs) throw new Error("taskforce_unavailable");
+            taskforceId = taskforceRefs.resolveRoomOrThrow(taskforceId);
+          }
+          const entry = searchCommodoreLedger(options.commodoreId, state().alias ?? null,
+            { ...(call.target !== undefined ? { target: call.target } : {}), ...(taskforceId !== undefined ? { taskforceId } : {}), ...(call.query !== undefined ? { query: call.query } : {}), ...(call.since !== undefined ? { since: call.since } : {}), ...(call.until !== undefined ? { until: call.until } : {}), ...(call.speaker !== undefined ? { speaker: call.speaker } : {}), ...(call.limit !== undefined ? { limit: call.limit } : {}), ...(call.cursor !== undefined ? { cursor: call.cursor } : {}), ...(call.scan !== undefined ? { scan: call.scan } : {}) },
             { store: options.store, ...(options.taskforce ? { taskforce: options.taskforce } : {}) });
+          return text(entry);
+        }
+        let anchor = call.anchor;
+        if (TASKFORCE_SHORT_REF.test(anchor.source)) {
+          if (!options.taskforce || !taskforceRefs) throw new Error("taskforce_unavailable");
+          anchor = { ...anchor, source: taskforceRefs.resolveRoomOrThrow(anchor.source) };
+        }
+        const entry = searchCommodoreLedger(options.commodoreId, state().alias ?? null,
+          { anchor, ...(call.before !== undefined ? { before: call.before } : {}), ...(call.after !== undefined ? { after: call.after } : {}), ...(call.query !== undefined ? { query: call.query } : {}) },
+          { store: options.store, ...(options.taskforce ? { taskforce: options.taskforce } : {}) });
         return text(entry);
       } catch (error) { return fail(error); }
     },
@@ -318,13 +335,18 @@ export function createCommodoreTools(options: CommodoreToolsOptions): readonly C
 
   // TaskForce — 판단 턴의 말하기와 현재 소속 TF·성원 조회는 이 도구로 한다. 침묵(호출 없음)은 흔적을 남기지 않는다.
   // 말은 공유 원장에만 닿고 1:1 기록에는 절대 쓰지 않는다.
-  const taskforceMemberView = (id: string) => {
-    const alias = options.store.read(id)?.alias;
-    return { commodoreId: id, ...(alias ? { alias } : {}), ...(id === options.commodoreId ? { self: true as const } : {}) };
-  };
+  // UUID 정규식은 스키마에 광고하지 않고 입력 검증에서만 확인해 도구 정의 입력량을 줄인다.
+  const taskforceRefOrId = z.string().refine(
+    (value) => TASKFORCE_ID.test(value) || TASKFORCE_SHORT_REF.test(value),
+    "unknown_taskforce",
+  );
+  const memberRefOrId = z.string().refine(
+    (value) => TASKFORCE_ID.test(value) || TASKFORCE_MEMBER_SHORT_REF.test(value),
+    "invalid_request",
+  );
   const taskforceSpec = defineConsoleTool({
     name: "console_taskforce",
-    description: "Inspect or post in TaskForces you belong to. Post only when useful; in text, refer to speakers and gist, not ledger seqs.",
+    description: "Read or post in joined TaskForces when useful. In text, refer to speakers and gist, not seqs.",
     actions: {
       list: {
         kind: "read",
@@ -335,20 +357,20 @@ export function createCommodoreTools(options: CommodoreToolsOptions): readonly C
         kind: "read",
         callers: ["commodore"],
         input: z.object({
-          taskforceId: z.string().regex(TASKFORCE_ID, "unknown_taskforce").describe("Exact TaskForce id from context or tools; never guess."),
+          taskforceId: taskforceRefOrId.describe("TaskForce ref or id."),
         }),
       },
       post: {
         kind: "write",
         callers: ["commodore"],
         input: z.object({
-          taskforceId: z.string().regex(TASKFORCE_ID, "unknown_taskforce").describe("Exact TaskForce id from context or tools; never guess."),
-          text: z.string().trim().min(1).max(MAX_TASKFORCE_TEXT).describe("Conclusion only; over 2000 refused. Goes to the shared ledger, never the 1:1 log."),
+          taskforceId: taskforceRefOrId.describe("TaskForce ref or id."),
+          text: z.string().trim().min(1).max(MAX_TASKFORCE_TEXT).describe("Conclusion only (<=2000 chars); shared ledger, not 1:1."),
           to: z.union([
             z.literal("none"),
-            z.array(z.string().regex(TASKFORCE_ID, "invalid_request")).min(1).max(MAX_TASKFORCE_MEMBERS),
-          ]).describe('Exact fellow member ids whose attention is needed, or "none" to post without waking anyone.'),
-          replyTo: z.number().int().positive().optional().describe("Ledger seq being answered; woken recipients receive that entry in full as context."),
+            z.array(memberRefOrId).min(1).max(MAX_TASKFORCE_MEMBERS),
+          ]).describe('Fellow member refs/ids to wake, or "none" to post quietly.'),
+          replyTo: z.number().int().positive().optional().describe("Seq answered; woken recipients also receive that entry in full."),
         }),
       },
     },
@@ -360,19 +382,22 @@ export function createCommodoreTools(options: CommodoreToolsOptions): readonly C
       const call = parsed.call;
       const unknownHint = "Check the exact TaskForce id against the TaskForce context or tools; never guess or shorten it.";
       const toHint = 'Use "none" or an array of exact fellow member ids from the TaskForce context or tools.';
+      const staleRoomHint = "TaskForce ref expired or changed; use a current ref from taskforces.";
+      const staleMemberHint = "Member ref expired or belongs to another TaskForce; use a current ref from taskforce.members.";
       try {
         const ledger = options.taskforce;
-        if (!ledger) throw new Error("taskforce_unavailable");
+        if (!ledger || !taskforceRefs) throw new Error("taskforce_unavailable");
         if (call.action === "list") {
           const joined = ledger.list().filter((entry) => entry.members.includes(options.commodoreId));
           return text({
             taskforces: joined.map((entry) => {
               const current = typeof ledger.read === "function" ? ledger.read(entry.id) : null;
+              const bound = taskforceRefs.bindRoom(current ?? { id: entry.id, name: entry.name, members: entry.members });
               return {
-                taskforceId: entry.id,
+                taskforceId: bound.ref,
                 name: entry.name,
                 topic: current?.topic ?? entry.topic,
-                members: (current?.members ?? entry.members).map(taskforceMemberView),
+                members: bound.members.map(toTaskforceToolMemberView),
                 lastSeq: current?.lastSeq ?? entry.lastSeq,
                 ...(current ? { chain: current.chain, readThrough: current.readSeq[options.commodoreId] ?? 0 } : {}),
               };
@@ -380,35 +405,81 @@ export function createCommodoreTools(options: CommodoreToolsOptions): readonly C
           });
         }
         if (call.action === "read") {
-          const current = ledger.read(call.taskforceId);
+          let current;
+          if (TASKFORCE_SHORT_REF.test(call.taskforceId)) {
+            const resolved = taskforceRefs.resolveRoom(call.taskforceId);
+            if (!resolved.ok) {
+              throw new TaskforceStoreError(resolved.error, undefined, {
+                hint: resolved.error === "stale_taskforce_ref" ? staleRoomHint : unknownHint,
+                taskforces: resolved.taskforces,
+              });
+            }
+            current = resolved.kind === "ref" ? resolved.state : ledger.read(resolved.taskforceId);
+          } else {
+            current = ledger.read(call.taskforceId);
+          }
           if (!current || !current.members.includes(options.commodoreId)) {
             throw new TaskforceStoreError("unknown_taskforce", undefined, { hint: unknownHint });
           }
+          const bound = taskforceRefs.bindRoom(current);
           return text({
-            taskforceId: current.id,
+            taskforceId: bound.ref,
             name: current.name,
             topic: current.topic,
-            members: current.members.map(taskforceMemberView),
+            members: bound.members.map(toTaskforceToolMemberView),
             chain: current.chain,
             lastSeq: current.lastSeq,
             readThrough: current.readSeq[options.commodoreId] ?? 0,
           });
         }
         if (call.text.length > MAX_TASKFORCE_POST_TEXT) throw new TaskforceStoreError("taskforce_post_too_long", undefined, { limit: MAX_TASKFORCE_POST_TEXT, length: call.text.length, hint: `Shorten to the conclusion and what the others must judge (about ${RECOMMENDED_TASKFORCE_POST_TEXT} characters); move long reasoning to the objective brief or a document and link it.` });
-        const rawTo = call.to === "none" ? [] : [...new Set(call.to)];
-        if (typeof ledger.read === "function") {
-          const state = ledger.read(call.taskforceId);
-          if (!state) throw new TaskforceStoreError("unknown_taskforce", undefined, { hint: unknownHint });
-          if (rawTo.some((id) => !state.members.includes(id))) {
-            throw new TaskforceStoreError("invalid_request", undefined, { hint: toHint });
+        let resolvedTaskforceId = call.taskforceId;
+        let roomState = null;
+        if (TASKFORCE_SHORT_REF.test(call.taskforceId)) {
+          const resolved = taskforceRefs.resolveRoom(call.taskforceId);
+          if (!resolved.ok) {
+            throw new TaskforceStoreError(resolved.error, undefined, {
+              hint: resolved.error === "stale_taskforce_ref" ? staleRoomHint : unknownHint,
+              taskforces: resolved.taskforces,
+            });
+          }
+          resolvedTaskforceId = resolved.taskforceId;
+          roomState = resolved.kind === "ref" ? resolved.state : (typeof ledger.read === "function" ? ledger.read(resolvedTaskforceId) : null);
+        } else if (typeof ledger.read === "function") {
+          roomState = ledger.read(resolvedTaskforceId);
+          if (!roomState) throw new TaskforceStoreError("unknown_taskforce", undefined, { hint: unknownHint });
+        }
+        const resolvedTo: string[] = [];
+        if (call.to !== "none") {
+          for (const target of [...new Set(call.to)]) {
+            if (TASKFORCE_MEMBER_SHORT_REF.test(target)) {
+              if (!roomState || !roomState.members.includes(options.commodoreId)) {
+                throw new TaskforceStoreError("unknown_taskforce", undefined, { hint: unknownHint, taskforces: taskforceRefs.refreshJoinedRooms() });
+              }
+              const resolvedMember = taskforceRefs.resolveMember(resolvedTaskforceId, target, roomState);
+              if (!resolvedMember.ok) {
+                throw new TaskforceStoreError(resolvedMember.error, undefined, {
+                  ref: target,
+                  hint: staleMemberHint,
+                  taskforce: resolvedMember.taskforce,
+                });
+              }
+              resolvedTo.push(resolvedMember.commodoreId);
+            } else {
+              if (roomState && !roomState.members.includes(target)) {
+                throw new TaskforceStoreError("invalid_request", undefined, { hint: toHint });
+              }
+              resolvedTo.push(target);
+            }
           }
         }
+        const rawTo = [...new Set(resolvedTo)];
         if (rawTo.length > 0 && rawTo.every((id) => id === options.commodoreId)) {
           throw new TaskforceStoreError("invalid_request", undefined, { hint: toHint });
         }
         const mentions = rawTo.filter((id) => id !== options.commodoreId);
         try {
-          const { entry } = ledger.append(call.taskforceId, {
+          const { entry } = ledger.append(resolvedTaskforceId, {
             speaker: { kind: "commodore", commodoreId: options.commodoreId },
             text: call.text,
             mentions,

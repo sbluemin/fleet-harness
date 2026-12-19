@@ -20,6 +20,7 @@ import { CommodoreStoreError, safeErrorCode } from "./errors.js";
 import { classifyFailure, createCommodoreSession, type CommodoreSession, type CommodoreSessionCoordinates, type CommodoreTurnInput, type CommodoreTurnOutcome } from "./session.js";
 import type { CommodoreStore } from "./store.js";
 import { findCoveredTaskforcePersonImages, isPersonSource } from "./memory-search.js";
+import { createTaskforceRefRegistry, formatTaskforceEntryLine, formatTaskforceHeadLine, TASKFORCE_SHORT_REF, type TaskforceRefCounters, type TaskforceRefRegistry } from "./taskforce-refs.js";
 import { messagePromptText } from "./prompt.js";
 import { undeliveredMessageSeqs, unheardWakes, type CommodoreUnheardWakes } from "@fleet-console/protocol/features/commodore/shared/contracts/delivery";
 import { COMMODORE_CLI_FAILURE_CODES } from "@fleet-console/protocol/features/commodore/shared/contracts/cli-status";
@@ -459,7 +460,13 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
       return image;
     });
   };
-  const boardTools = (runner: Runner): readonly ConsoleMcpTool[] => {
+  const tfRefCounters = new Map<string, TaskforceRefCounters>();
+  const taskforceCountersFor = (commodoreId: string): TaskforceRefCounters => {
+    let counters = tfRefCounters.get(commodoreId);
+    if (!counters) { counters = { room: 1, member: 1 }; tfRefCounters.set(commodoreId, counters); }
+    return counters;
+  };
+  const boardTools = (runner: Runner, taskforceRefs?: TaskforceRefRegistry): readonly ConsoleMcpTool[] => {
     const readBriefImages: CommodoreAttachmentReader = (ids) => {
       const board = deps.board();
       const reader = board?.briefImages?.(runner.commodoreId);
@@ -469,7 +476,15 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
     const stopping = () => disposed || runner.stopping || runner.turnStopRequested;
     const boardTurn: CommodoreTurnBindings = {
       readAttachments: turnAttachments(runner, { allowTaskforce: true }),
-      isPersonSource: (anchor) => isPersonSource(runner.commodoreId, anchor, deps),
+      isPersonSource: (anchor) => {
+        if (TASKFORCE_SHORT_REF.test(anchor.source)) {
+          const resolved = taskforceRefs?.resolveRoom(anchor.source);
+          if (!resolved?.ok) return false;
+          return isPersonSource(runner.commodoreId, { ...anchor, source: resolved.taskforceId }, deps);
+        }
+        return isPersonSource(runner.commodoreId, anchor, deps);
+      },
+      ...(taskforceRefs ? { resolveTaskforceId: (refOrId: string) => taskforceRefs.resolveRoomOrThrow(refOrId) } : {}),
       readBriefImages,
       stopping,
     };
@@ -816,9 +831,12 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
     const compactAt = commodoreCompactAt(coordinates.contextWindow);
     const accountRevision = deps.accountRevision?.(coordinates.model) ?? 0;
     const taskforce = deps.taskforce;
+    const taskforceRefs = taskforce
+      ? createTaskforceRefRegistry({ commodoreId: runner.commodoreId, store: deps.store, taskforce, counters: taskforceCountersFor(runner.commodoreId) })
+      : undefined;
     const session: CommodoreSession = createCommodoreSession({
       commodoreId: runner.commodoreId, cwd, theaterLabel: deps.store.read(runner.commodoreId)?.alias ?? "Commodore", language, ...(voice ? { voice } : {}), theaterRoot: cwd, theaters: () => deps.theaterIds(runner.commodoreId).map((theaterId) => { const theater = deps.theater(runner.commodoreId, theaterId); return { theaterId, label: theater?.label ?? theaterId, root: theater?.root ?? null }; }), agent: deps.agent, store: deps.store, coordinates: { model, ...(coordinates.effort ? { effort: coordinates.effort } : {}), ...(compactAt === null ? {} : { compactAt }), ...(coordinates.speed ? { speed: coordinates.speed } : {}) },
-      boardTools: boardTools(runner), now,
+      boardTools: boardTools(runner, taskforceRefs), now,
       ...(deps.modelTools ? { modelTools: deps.modelTools } : {}),
       onOpenUIFeedback: (note) => { runner.openUIFeedback = note ?? undefined; },
       ...(deps.plugins ? { plugins: () => deps.plugins!() } : {}),
@@ -833,6 +851,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
             ? { ...input, respondingTo: targets[0]! } : input);
         },
       } } : {}),
+      ...(taskforceRefs ? { taskforceRefs } : {}),
       objective: (objectiveId) => { const objective = deps.board()?.objective(runner.commodoreId, objectiveId); return objective && !objective.removed ? objective : null; },
       onLive: (live) => deps.emit({ op: "live", commodoreId: runner.commodoreId, theaterIds: deps.theaterIds(runner.commodoreId), live }),
       onStep: (step) => {
@@ -890,7 +909,12 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
       },
       ...(deps.recordFailure ? { recordFailure: deps.recordFailure } : {}),
     });
-    await session.start();
+    try {
+      await session.start();
+    } catch (error) {
+      taskforceRefs?.dispose();
+      throw error;
+    }
     runner.session = session;
     runner.sessionOpenedAt = now();
     runner.idleReclaimed = false;
@@ -1024,25 +1048,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
     catch { return []; }
   };
 
-  /** 판단 블록 머리 — id와 성원 id를 함께 싣는다. 도구가 UUID를 요구하므로 모델이 추측하지 않게 한다. */
-  const tfHeadLine = (tf: { readonly id: string; readonly name: string; readonly topic: string; readonly members: readonly string[] }, note?: string): string => {
-    const aliasOf = (id: string) => deps.store.read(id)?.alias ?? id;
-    return [`TaskForce ${JSON.stringify(tf.name)} (id: ${tf.id}) — topic: ${tf.topic}${note ? ` (${note})` : ""}`, `Members: ${tf.members.map((id) => `${aliasOf(id)} (${id})`).join(", ")}`].join("\n");
-  };
-
-  /** 원장 한 줄 — 원장 내용만 싣는다. 1:1 기록·기억·연락은 절대 섞지 않는다(격리). */
-  const tfEntryLine = (entry: TaskforceLedgerEntry): string => {
-    const aliasOf = (id: string) => deps.store.read(id)?.alias ?? id;
-    const speaker = entry.speaker.kind === "person" ? "person"
-      : entry.speaker.kind === "system" ? `system(${entry.speaker.code})` : aliasOf(entry.speaker.commodoreId);
-    const parts = [`[seq ${entry.seq}] ${entry.images?.length ? `(image ×${entry.images.length}) ` : ""}${speaker}: ${entry.text}`];
-    if (entry.speaker.kind === "commodore") parts.push(entry.mentions.length ? `(to ${entry.mentions.map(aliasOf).join(", ")})` : "(to none)");
-    else if (entry.mentions.length) parts.push(`(to ${entry.mentions.map(aliasOf).join(", ")})`);
-    if (entry.contextReferences?.length) parts.push(`(plugins: ${entry.contextReferences.map((ref) => `${ref.label} (${ref.id})`).join(", ")})`);
-    if (entry.replyTo !== undefined) parts.push(`(reply to seq ${entry.replyTo})`);
-    for (const action of entry.actions ?? []) parts.push(`(action ${action.kind} ${action.objectiveId} ${JSON.stringify(action.title)})`);
-    return parts.join(" ");
-  };
+  const tfAliasOf = (id: string): string => deps.store.read(id)?.alias ?? id;
 
   /** 같은 턴의 성공한 보드 쓰기 — 단건 `objectiveId`와 다건 `archived`/`restored`를 모두 모은다. 새 쪽부터 걷는다. */
   const collectTurnBoardWrites = (commodoreId: string, afterSeq: number): TaskforceAction[] => {
@@ -1134,7 +1140,13 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
     let tfChars = mailChars;
     let tfImageBytes = 0;
     let tfImageBase64Bytes = 0;
-    const blocks: { readonly id: string; readonly head: string; readonly watermark: number; readonly lines: readonly string[]; readonly omittedCount: number }[] = [];
+    const blocks: {
+      readonly tf: { readonly id: string; readonly name: string; readonly topic: string; readonly members: readonly string[] };
+      readonly paused: boolean;
+      readonly watermark: number;
+      readonly entries: readonly { readonly entry: TaskforceLedgerEntry; readonly imageNote: string; readonly refEntry: TaskforceLedgerEntry | null; readonly refImageNote: string }[];
+      readonly omittedCount: number;
+    }[] = [];
     const tfImages: NonNullable<CommodoreTurnInput["taskforceImages"]>[number][] = [];
     const tfWatermark = new Map<string, number>();
     const tfTakeSeqs = new Map<string, number[]>();
@@ -1148,7 +1160,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
         if (!state) continue;
         const watermark = state.readSeq[commodoreId] ?? 0;
         tfWatermark.set(tf.id, watermark);
-        const lines: string[] = [];
+        const entries: { readonly entry: TaskforceLedgerEntry; readonly imageNote: string; readonly refEntry: TaskforceLedgerEntry | null; readonly refImageNote: string }[] = [];
         const consumedSeqs: number[] = [];
         const judgedSeqs: number[] = [];
         const includedFullSeqs = new Set<number>();
@@ -1195,25 +1207,27 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
               consumedSeqs.push(entry.seq);
               continue;
             }
-            let line = tfEntryLine(entry);
-            const refEntry = entry.replyTo !== undefined && !includedFullSeqs.has(entry.replyTo) ? lookupEntry(entry.replyTo) : null;
-            let refLine = refEntry && (refEntry.text.trim() || refEntry.actions?.length) ? `  ↳ Reply context only: ${tfEntryLine(refEntry)}` : null;
+            const line = formatTaskforceEntryLine(entry, tfAliasOf);
+            const refCandidate = entry.replyTo !== undefined && !includedFullSeqs.has(entry.replyTo) ? lookupEntry(entry.replyTo) : null;
+            const refEntry = refCandidate && (refCandidate.text.trim() || refCandidate.actions?.length) ? refCandidate : null;
+            const refLine = refEntry ? `  ↳ Reply context only: ${formatTaskforceEntryLine(refEntry, tfAliasOf)}` : null;
             const neededChars = line.length + (refLine ? refLine.length + 1 : 0);
             if (tfChars + neededChars > MAX_COMMODORE_TURN_MESSAGE_CHARS) break;
             const mainImg = loadEntryImages(entry, true);
             if (mainImg.overBudget) break;
-            if (mainImg.tooLarge) line += " (images omitted: exceeds 8 MiB message limit)";
-            tfChars += line.length;
+            const imageNote = mainImg.tooLarge ? " (images omitted: exceeds 8 MiB message limit)" : "";
+            tfChars += line.length + imageNote.length;
             tfImageBytes += mainImg.bytes;
             tfImageBase64Bytes += mainImg.images.reduce((bytes, image) => bytes + image.source.data.length, 0);
             if (mainImg.images.length) {
               loadedImageSeqs.add(entry.seq);
               tfImages.push({ taskforceId: tf.id, seq: entry.seq, ...(mainImg.imageIds.length ? { imageIds: mainImg.imageIds } : {}), images: mainImg.images });
             }
+            let refImageNote = "";
             if (refEntry && refLine) {
               if (refEntry.images?.length && !loadedImageSeqs.has(refEntry.seq)) {
                 const refImg = loadEntryImages(refEntry, false);
-                if (refImg.tooLarge || refImg.overBudget) refLine += " (images omitted)";
+                if (refImg.tooLarge || refImg.overBudget) refImageNote = " (images omitted)";
                 else if (refImg.images.length) {
                   loadedImageSeqs.add(refEntry.seq);
                   tfImageBytes += refImg.bytes;
@@ -1221,10 +1235,9 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
                   tfImages.push({ taskforceId: tf.id, seq: refEntry.seq, ...(refImg.imageIds.length ? { imageIds: refImg.imageIds } : {}), images: refImg.images });
                 }
               }
-              tfChars += refLine.length + 1;
+              tfChars += refLine.length + refImageNote.length + 1;
             }
-            lines.push(line);
-            if (refLine) lines.push(refLine);
+            entries.push({ entry, imageNote, refEntry, refImageNote });
             includedFullSeqs.add(entry.seq);
             if (refEntry) includedFullSeqs.add(refEntry.seq);
             consumedSeqs.push(entry.seq);
@@ -1232,54 +1245,82 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
           }
         }
         const omittedCount = omittedCandidates.filter((entry) => !includedFullSeqs.has(entry.seq)).length;
-        blocks.push({ id: tf.id, head: tfHeadLine(tf, state.chain.paused ? "chain paused; reminder only, do not speak" : undefined), watermark, lines, omittedCount });
+        blocks.push({ tf, paused: state.chain.paused, watermark, entries, omittedCount });
         tfTakeSeqs.set(tf.id, consumedSeqs);
         tfJudgedSeqs.set(tf.id, judgedSeqs);
       }
     }
-    const formatPrompt = (freshSession: boolean): string[] => {
+    const formatPrompt = (freshSession: boolean, taskforceRefs?: TaskforceRefRegistry): string[] => {
       let historyChars = 0;
-      return blocks.flatMap(({ id, head, watermark, lines, omittedCount }) => {
-        const history: string[] = [];
-        const historySeqs: number[] = [];
+      return blocks.flatMap(({ tf, paused, watermark, entries, omittedCount }) => {
+        const id = tf.id;
+        const historyEntries: { readonly entry: TaskforceLedgerEntry; readonly refEntry: TaskforceLedgerEntry | null }[] = [];
         // 새 세션만 TF별 최근 20항목 중 나에게 온 말과 그 replyTo만 턴 전체 8,000자 안에 싣는다. 오래된 쪽부터 버리고 경계 항목을 자른다.
         // 블록이 있을 때만 돈다 — TaskForce 저장소가 없거나 속한 TF가 없으면 블록이 비어 여기는 닿지 않는다.
         if (freshSession && deps.taskforce) try {
           const page = deps.taskforce.readLedger(id, { limit: 20, before: watermark + 1 });
           const bySeq = new Map(page.entries.map((entry) => [entry.seq, entry]));
           const reminderIncluded = new Set<number>();
-          const units: { readonly seq: number; readonly text: string }[] = [];
           for (const entry of page.entries) {
             if (!tfNeedsJudgment(entry, commodoreId)) continue;
-            const entryLine = tfEntryLine(entry);
-            let unitText = entryLine;
+            let refEntry: TaskforceLedgerEntry | null = null;
             if (entry.replyTo !== undefined && !reminderIncluded.has(entry.replyTo)) {
-              const refEntry = bySeq.get(entry.replyTo)
+              const found = bySeq.get(entry.replyTo)
                 ?? deps.taskforce.readLedger(id, { limit: 1, before: entry.replyTo + 1 }).entries.find((candidate) => candidate.seq === entry.replyTo);
-              if (refEntry && (refEntry.text.trim() || refEntry.actions?.length)) {
-                unitText = `${entryLine}\n  ↳ Reply context only: ${tfEntryLine(refEntry)}`;
-                reminderIncluded.add(refEntry.seq);
+              if (found && (found.text.trim() || found.actions?.length)) {
+                refEntry = found;
+                reminderIncluded.add(found.seq);
               }
             }
             reminderIncluded.add(entry.seq);
-            units.push({ seq: entry.seq, text: unitText });
-          }
-          for (const unit of units.reverse()) {
-            const remaining = 8000 - historyChars;
-            const marker = " …[history truncated]";
-            if (remaining <= marker.length + 1) break;
-            const clipped = unit.text.length + 1 > remaining;
-            const shown = clipped ? unit.text.slice(0, remaining - marker.length - 1) + marker : unit.text;
-            history.unshift(shown);
-            historySeqs.unshift(unit.seq);
-            historyChars += shown.length + 1;
-            if (clipped) break;
+            historyEntries.push({ entry, refEntry });
           }
         } catch { /* 읽은 이력이 없어도 새 말은 싣는다. */ }
-        tfContextSeqs.set(id, historySeqs);
         const omittedLine = omittedCount > 0
           ? `${omittedCount} other unread post${omittedCount === 1 ? "" : "s"}, not addressed to you. If needed, use conversation search with target:"taskforce" and this TaskForce's id.`
           : null;
+        if (!historyEntries.length && !entries.length && !omittedLine) {
+          tfContextSeqs.set(id, []);
+          return [];
+        }
+        let liveState: TaskforceState | null = null;
+        if (deps.taskforce) {
+          try { liveState = deps.taskforce.read(id); } catch { liveState = null; }
+          if (!liveState || !liveState.members.includes(commodoreId)) {
+            tfContextSeqs.set(id, []);
+            return [];
+          }
+        }
+        const room = taskforceRefs
+          ? taskforceRefs.bindRoom(liveState ?? { id: tf.id, name: tf.name, members: tf.members })
+          : undefined;
+        const note = paused ? "chain paused; reminder only, do not speak" : undefined;
+        const head = room
+          ? formatTaskforceHeadLine(room, liveState?.topic ?? tf.topic, note)
+          : [`TaskForce ${JSON.stringify(tf.name)} (id: ${tf.id}) — topic: ${tf.topic}${note ? ` (${note})` : ""}`, `Members: ${tf.members.map((memberId) => `${tfAliasOf(memberId)} (${memberId})`).join(", ")}`].join("\n");
+        const history: string[] = [];
+        const historySeqs: number[] = [];
+        for (const unit of [...historyEntries].reverse()) {
+          const entryLine = formatTaskforceEntryLine(unit.entry, tfAliasOf, room);
+          const unitText = unit.refEntry
+            ? `${entryLine}\n  ↳ Reply context only: ${formatTaskforceEntryLine(unit.refEntry, tfAliasOf, room)}`
+            : entryLine;
+          const remaining = 8000 - historyChars;
+          const marker = " …[history truncated]";
+          if (remaining <= marker.length + 1) break;
+          const clipped = unitText.length + 1 > remaining;
+          const shown = clipped ? unitText.slice(0, remaining - marker.length - 1) + marker : unitText;
+          history.unshift(shown);
+          historySeqs.unshift(unit.entry.seq);
+          historyChars += shown.length + 1;
+          if (clipped) break;
+        }
+        tfContextSeqs.set(id, historySeqs);
+        const lines: string[] = [];
+        for (const item of entries) {
+          lines.push(`${formatTaskforceEntryLine(item.entry, tfAliasOf, room)}${item.imageNote}`);
+          if (item.refEntry) lines.push(`  ↳ Reply context only: ${formatTaskforceEntryLine(item.refEntry, tfAliasOf, room)}${item.refImageNote}`);
+        }
         return history.length || lines.length || omittedLine ? [[
           head,
           ...(history.length ? ["Recent conversation reminder (already read; not new utterances):", ...history] : []),
@@ -1440,7 +1481,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
       // 여는 동안 꺼졌다 — 막 연 세션은 stop() 이 거둔다. 턴도 상태 방송도 하지 않는다.
       if (runner.stopping) return;
       const { tfImages, tfWatermark, tfTakeSeqs, tfJudgedSeqs, tfContextSeqs } = taskforceInput;
-      const tfPrompt = taskforceInput.formatPrompt(runner.sessionFirstTurn);
+      const tfPrompt = taskforceInput.formatPrompt(runner.sessionFirstTurn, session.taskforceRefs);
       // 이유는 세션이 열린 뒤에 거둔다 — 열지 못하면 그대로 남아 재시도 턴에 실린다. 보드 대기 상태의 수는 지금 보드에서 다시 센다
       // (모인 동안 사령관 자신이 완료한 목표는 빠진다); 그새 사라진 대기 상태는 이유에서 내린다.
       const digest = runner.board?.recount() ?? new Map();

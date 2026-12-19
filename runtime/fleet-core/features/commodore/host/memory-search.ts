@@ -6,6 +6,7 @@ import { TASKFORCE_ID, type TaskforceState, type TaskforceSummary } from "@fleet
 import type { CommodoreTranscriptEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import type { TaskforceStore } from "./taskforce/store.js";
 import type { CommodoreStore } from "./store.js";
+import { TASKFORCE_SHORT_REF } from "./taskforce-refs.js";
 
 /**
  * memory_search — 사령관 1:1 기록과 참여한 TaskForce 원장을 함께 읽는 단일 검색 도구.
@@ -41,7 +42,7 @@ export const MEMORY_SEARCH_DESCRIPTION =
 
 export const memorySearchInputSchema = z.object({
   target: z.enum(["own", "taskforce", "all"]).optional(),
-  taskforceId: z.string().regex(TASKFORCE_ID, "unknown_taskforce").optional(),
+  taskforceId: z.string().refine((value) => TASKFORCE_ID.test(value) || TASKFORCE_SHORT_REF.test(value), "unknown_taskforce").optional(),
   query: z.string().min(1).max(MEMORY_SEARCH_MAX_QUERY).optional(),
   since: z.number().int().nonnegative().optional(),
   until: z.number().int().nonnegative().optional(),
@@ -390,6 +391,7 @@ export function searchCommodoreLedger(
       partial = true;
       notes.push("taskforce_unavailable");
     } else if (raw.taskforceId) {
+      if (!TASKFORCE_ID.test(raw.taskforceId)) fail("unknown_taskforce");
       // 이어읽기는 바닥이 남은 호출에만 쓴다 — 끝난 원장의 토큰 되돌리기는 받지 않는다.
       if (advancing && continued?.resume[raw.taskforceId] === undefined) fail("invalid_scan");
       // cursor 재현은 그 스캔에 든 원장으로만 좁힌다 — 끝난 원장이 페이지에 다시 들어오지 않는다.
