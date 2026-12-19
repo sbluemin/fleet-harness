@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 import type { ObjectivesFeatureDeps } from "./deps.js";
 
-import { livePersonHold } from "@fleet-console/protocol/features/objectives/shared/board-state";
+import { livePersonHold, type BoardObserver } from "@fleet-console/protocol/features/objectives/shared/board-state";
+import { objectiveStallView, type StallNoticeSnapshot } from "./commodore-board.js";
 import { ObjectiveStoreError, type ObjectiveStore } from "./store.js";
 import type { Objective } from "@fleet-console/protocol/features/objectives/shared/types";
 import { createBoardViews } from "./views.js";
@@ -20,7 +21,7 @@ const preview = (value: string, limit: number) => value.slice(0, splitsPair(valu
 
 /** 큰 행 하나도 읽을 수 있다. 생략 표시와 상세 입구를 남겨 다음 행으로의 진행을 막지 않는다. */
 function compactRow(row: Row): Row {
-  const keys = ["id", "commodoreId", "title", "requestSource", "objectiveRecord", "done", "awaitingHandoff", "awaitingReview", "dueDate", "today", "missions", "mode", "removed", "mergedInto", "criteriaCount", "criteriaMet", "failedMembers", "reasons", "awaits", "self"];
+  const keys = ["id", "commodoreId", "title", "requestSource", "objectiveRecord", "done", "awaitingHandoff", "awaitingReview", "dueDate", "today", "missions", "mode", "removed", "mergedInto", "criteriaCount", "criteriaMet", "failedMembers", "reasons", "awaits", "stall", "self"];
   return { ...Object.fromEntries(keys.filter((key) => key in row).map((key) => [key, row[key]])), id: row.id, title: row.title, rowTruncated: true, detailSection: "objective" };
 }
 
@@ -41,8 +42,16 @@ export function consoleObjectivePage(rows: readonly Row[], options: { readonly c
   return frame(objectives);
 }
 
+export interface ConsoleBoardViewsOptions {
+  readonly reader?: string;
+  readonly observe?: BoardObserver;
+  readonly stallNotice?: (objectiveId: string) => StallNoticeSnapshot | undefined;
+  readonly now?: () => number;
+}
+
 /** Console 도구에만 쓰는 뷰. 사람 HTTP/SSE와 지휘관·구성원의 read/mine은 원래 보드를 보존한다. */
-export function createConsoleBoardViews(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, reader?: string) {
+export function createConsoleBoardViews(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, options?: string | ConsoleBoardViewsOptions) {
+  const { reader, observe, stallNotice, now = Date.now } = typeof options === "string" ? { reader: options } : (options ?? {});
   const views = createBoardViews(ctx, store);
   const counts = (objective: Objective) => ({ criteriaCount: objective.criteria.length, criteriaMet: objective.criteria.filter((criterion) => !!criterion.met).length,
     failedMembers: objective.members.filter((member) => member.outcome === "failed" || !!member.failure).length });
@@ -60,7 +69,8 @@ export function createConsoleBoardViews(ctx: ObjectivesFeatureDeps, store: Objec
   const detailRead = (objective: Objective, section?: ObjectiveReadSection, givenOffset = 0) => {
     // 사람에게 넘긴 항목 — 서 있는 것만. 사령관은 이 항목에 답하지 못한다.
     const personHolds = objective.personHolds.filter((hold) => livePersonHold(objective, hold.target) === hold);
-    const full = { ...views.objectiveView(objective), ...(personHolds.length ? { personHolds } : {}) };
+    const stall = objectiveStallView(objective, observe, stallNotice?.(objective.id), now());
+    const full = { ...views.objectiveView(objective), ...(personHolds.length ? { personHolds } : {}), ...(stall ? { stall } : {}) };
     if (!section) {
       if (givenOffset) throw new ObjectiveStoreError("section_required");
       const complete = { objective: { ...full, ...counts(objective) }, sections: OBJECTIVE_READ_SECTIONS };
@@ -70,6 +80,7 @@ export function createConsoleBoardViews(ctx: ObjectivesFeatureDeps, store: Objec
       }
       const summary = { objective: { ...compactRow(rowView(objective)), commodoreId: objective.commodoreId, theaterId: objective.theaterId, boardUpdatedAt: objective.boardUpdatedAt,
         graph: { commander: full.graph.commander },
+        ...(stall ? { stall } : {}),
         criteriaProposalsCount: objective.criteriaProposals.length, followupCount: objective.followups.length, detailTruncated: true }, sections: OBJECTIVE_READ_SECTIONS };
       if (!fits(summary)) throw new ObjectiveStoreError("response_budget_exceeded");
       return summary;

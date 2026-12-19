@@ -8,7 +8,8 @@ import { defineConsoleTool, type ConsoleToolCall, type ConsoleToolFilter } from 
 import type { ObjectivesFeatureDeps } from "./deps.js";
 import { z } from "zod";
 
-import { FOLLOWUPS_AT_REVIEW_HINT, criteriaSettleAdvice, followupsJudgeable, inboxAwaits, inboxReasons, livePersonHold } from "@fleet-console/protocol/features/objectives/shared/board-state";
+import { FOLLOWUPS_AT_REVIEW_HINT, criteriaSettleAdvice, followupsJudgeable, inboxAwaits, inboxReasons, livePersonHold, type BoardObserver } from "@fleet-console/protocol/features/objectives/shared/board-state";
+import { objectiveStallView, type StallNoticeSnapshot } from "./commodore-board.js";
 import { ATTACHMENT_TYPES, MAX_ATTACHMENTS, type BriefAttachmentInput } from "./attachments.js";
 import { createModelCatalog } from "./catalog.js";
 import { createObjectiveActions } from "./actions.js";
@@ -254,12 +255,12 @@ const DETAIL_WRITE_WORDS: Record<Exclude<DetailWriteAction, "edit_due">, string>
 type ListCall = Extract<ReturnType<typeof listTool.parse>, { ok: true }>["call"];
 type DetailCall = Extract<ReturnType<typeof sessionDetailTool.parse>, { ok: true }>["call"];
 
-export function createObjectiveConsoleTools(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, launch: LaunchService = createLaunchService(ctx, store)): readonly ConsoleMcpTool[] {
-  return createBoardTools(ctx, store, launch);
+export function createObjectiveConsoleTools(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, launch: LaunchService = createLaunchService(ctx, store), stallNotices?: ReadonlyMap<string, StallNoticeSnapshot>): readonly ConsoleMcpTool[] {
+  return createBoardTools(ctx, store, launch, undefined, undefined, undefined, undefined, stallNotices);
 }
 
 /** 호스트가 호출자를 넣지 않는 사령관 전용 보드 도구. 소유 UUID는 호스트가 고정하고 생성 장소는 별도로 받는다. */
-export function createCommodoreBoardTools(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, launch: LaunchService, commodoreId: string, readAttachments?: CommodoreAttachmentReader, isPersonSource?: CommodoreTurnBindings["isPersonSource"], resolveTaskforceId?: CommodoreTurnBindings["resolveTaskforceId"]): readonly ConsoleMcpTool[] {
+export function createCommodoreBoardTools(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, launch: LaunchService, commodoreId: string, readAttachments?: CommodoreAttachmentReader, isPersonSource?: CommodoreTurnBindings["isPersonSource"], resolveTaskforceId?: CommodoreTurnBindings["resolveTaskforceId"], stallNotices?: ReadonlyMap<string, StallNoticeSnapshot>): readonly ConsoleMcpTool[] {
   // 호스트와 플러그인 번들은 오류 클래스도 따로 갖는다 — 공개 포트의 거절을 보드 오류로 옮겨 코드·힌트를 보존한다.
   const read: CommodoreAttachmentReader | undefined = readAttachments ? (ids) => {
     try { return readAttachments(ids); }
@@ -277,11 +278,11 @@ export function createCommodoreBoardTools(ctx: ObjectivesFeatureDeps, store: Obj
       throw error;
     }
   } : undefined;
-  return createBoardTools(ctx, store, launch, { kind: "commodore", commodoreId }, read, isPersonSource, resolveTaskforce);
+  return createBoardTools(ctx, store, launch, { kind: "commodore", commodoreId }, read, isPersonSource, resolveTaskforce, stallNotices);
 }
 type CommodoreCaller = { readonly kind: "commodore"; readonly commodoreId: string };
 type BoardCaller = ConsoleCaller | CommodoreCaller;
-function createBoardTools(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, launch: LaunchService, bound?: CommodoreCaller, readAttachments?: CommodoreAttachmentReader, isPersonSource?: CommodoreTurnBindings["isPersonSource"], resolveTaskforceId?: CommodoreTurnBindings["resolveTaskforceId"]): readonly ConsoleMcpTool[] {
+function createBoardTools(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, launch: LaunchService, bound?: CommodoreCaller, readAttachments?: CommodoreAttachmentReader, isPersonSource?: CommodoreTurnBindings["isPersonSource"], resolveTaskforceId?: CommodoreTurnBindings["resolveTaskforceId"], stallNotices?: ReadonlyMap<string, StallNoticeSnapshot>): readonly ConsoleMcpTool[] {
   const resolveTaskforce = (refOrId: string): string => {
     if (!TASKFORCE_SHORT_REF.test(refOrId)) return refOrId;
     if (!resolveTaskforceId) throw new ObjectiveStoreError("unknown_taskforce");
@@ -297,8 +298,13 @@ function createBoardTools(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, lau
     model_not_enabled: "That model is off in the person's model settings; see fleet-models models for enabled choices.",
     invalid_effort: "Pick one of efforts for that model, or omit commanderEffort.",
   };
+  const observeBoard: BoardObserver | undefined = typeof launch.observeBoard === "function" ? (id) => launch.observeBoard(id) : undefined;
   const { languageOf, sessions } = createBoardViews(ctx, store);
-  const { rowView, historyView, detailRead } = createConsoleBoardViews(ctx, store, bound?.commodoreId);
+  const { rowView, historyView, detailRead } = createConsoleBoardViews(ctx, store, {
+    ...(bound?.commodoreId ? { reader: bound.commodoreId } : {}),
+    ...(observeBoard ? { observe: observeBoard } : {}),
+    ...(stallNotices ? { stallNotice: (id) => stallNotices.get(id) } : {}),
+  });
   const modelCatalog = createModelCatalog(ctx);
   const briefAttachments = (requested: readonly string[] | undefined): readonly BriefAttachmentInput[] => {
     if (!requested?.length) return [];
@@ -653,10 +659,11 @@ function createBoardTools(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, lau
     if (args.action === "inbox") {
       const now = Date.now();
       return page(board.flatMap((objective) => {
-        const reasons = inboxReasons(objective, { now, observe: (id) => launch.observeBoard(id) });
+        const reasons = inboxReasons(objective, { now, ...(observeBoard ? { observe: observeBoard } : {}) });
         // awaits — 이유마다 누가 답할 차례인가. 사람에게 넘긴 항목은 personHolds 에 사유와 함께 선다.
         const holds = objective.personHolds.filter((hold) => livePersonHold(objective, hold.target) === hold);
-        return reasons.length ? [{ ...rowView(objective), reasons, awaits: inboxAwaits(objective, reasons), ...(holds.length ? { personHolds: holds } : {}), boardUpdatedAt: objective.boardUpdatedAt, sessions: sessions(objective),
+        const stall = objectiveStallView(objective, observeBoard, stallNotices?.get(objective.id), now);
+        return reasons.length ? [{ ...rowView(objective), reasons, awaits: inboxAwaits(objective, reasons), ...(holds.length ? { personHolds: holds } : {}), ...(stall ? { stall } : {}), boardUpdatedAt: objective.boardUpdatedAt, sessions: sessions(objective),
           criteriaProposals: objective.criteriaProposals,
           handoff: objective.handoff, followups: objective.followups.filter((candidate) => candidate.state === "open"),
           followupBatches: objective.followupBatches.filter((batch) => batch.items.some((item) => item.state === "failed" || item.state === "confirming")),

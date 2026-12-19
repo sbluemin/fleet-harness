@@ -3,7 +3,7 @@ export { createObjectiveStorage } from "./storage.js";
 import { OBJECTIVE_LAUNCH_CHANGED_EVENT_CHANNEL } from "@fleet-console/protocol/features/objectives/shared/records/types";
 import type { CommodoreBoardAdapter } from "../shared/commodore-board.js";
 import type { ObjectivesFeatureDeps } from "./deps.js";
-import { createCommodoreBoardWatch } from "./commodore-board.js";
+import { createCommodoreBoardWatch, type StallNoticeSnapshot } from "./commodore-board.js";
 import { createCommodoreBoardTools } from "./console-tools.js";
 import { boardMemoryEvidence, boardMemorySummary } from "./memory-board.js";
 import { createLaunchService } from "./launch.js";
@@ -137,15 +137,23 @@ export function createObjectivesFeature(deps: ObjectivesFeatureDeps) {
 
     const routes = createObjectiveRoutes(deps, store, launch, prStatus);
 
+    const stallNoticesByCommodore = new Map<string, Map<string, StallNoticeSnapshot>>();
+    const stallNoticesFor = (commodoreId: string) => {
+      let map = stallNoticesByCommodore.get(commodoreId);
+      if (!map) stallNoticesByCommodore.set(commodoreId, map = new Map());
+      return map;
+    };
+
     // 사령관은 Console feature다. 보드 의미와 도구만 명시 계약으로 건넨다.
     const board: CommodoreBoardAdapter = {
-      tools: (commodoreId, turn) => createCommodoreBoardTools(deps, store, launch, commodoreId, turn.readAttachments, turn.isPersonSource, turn.resolveTaskforceId),
+      tools: (commodoreId, turn) => createCommodoreBoardTools(deps, store, launch, commodoreId, turn.readAttachments, turn.isPersonSource, turn.resolveTaskforceId, stallNoticesFor(commodoreId)),
       watch: (commodoreId, sink) => createCommodoreBoardWatch({
         reads: store,
         objectives: (id) => store.list(id),
         subscribeObjectives: (listener) => deps.events.subscribe(OBJECTIVE_CHANNEL, (payload) => listener(payload as ObjectiveEvent)),
         ...(deps.consoleControl ? { observe: (objectiveId) => launch.observeBoard(objectiveId) } : {}),
         notifyCommanderRest: (objectiveId) => launch.notifyCommanderRest(objectiveId),
+        stallNotices: stallNoticesFor(commodoreId),
         resumeFailures: { take: (id) => launch.takeResumeFailures(id), subscribe: (listener) => launch.subscribeResumeFailures(listener) },
       }, commodoreId, sink),
       objective: (commodoreId, id) => {
@@ -212,7 +220,10 @@ export function createObjectivesFeature(deps: ObjectivesFeatureDeps) {
         const objective = store.findMember(sessionId)?.objective ?? store.find(sessionId);
         return objective && !objective.removed && !objective.archived ? store.sharedDir(objective.commodoreId, objective.id) : null;
       },
-      forgetOwner: store.forgetOwner,
+      forgetOwner: (commodoreId: string) => {
+        stallNoticesByCommodore.delete(commodoreId);
+        store.forgetOwner(commodoreId);
+      },
     };
   } catch (error) {
     dispose();
