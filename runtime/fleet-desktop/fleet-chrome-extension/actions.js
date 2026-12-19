@@ -31,8 +31,6 @@ function getTabState(tabId) {
       obsCounter: 0,
       observations: [],
       lastObs: null,
-      refCounter: 0,
-      refs: new Map(),
     };
     tabStates.set(tabId, state);
   }
@@ -254,13 +252,9 @@ function clampInt(value, min, max, fallback) {
   return Math.max(min, Math.min(max, n));
 }
 
-function saveObservation(tabId, url, title, lines, fullText, refDefs) {
+function saveObservation(tabId, url, title, lines, fullText) {
   const state = getTabState(tabId);
   const obsId = `co${++state.obsCounter}`;
-  state.refs = new Map();
-  for (const [ref, def] of Object.entries(refDefs || {})) {
-    state.refs.set(ref, def);
-  }
   const entry = {
     id: obsId,
     url,
@@ -396,34 +390,6 @@ function domBuildSnapshot(opts) {
     return ti !== null && Number(ti) >= 0;
   }
 
-  function uniqueSelector(el) {
-    if (el.id) {
-      const byId = `#${CSS.escape(el.id)}`;
-      if (document.querySelectorAll(byId).length === 1) return byId;
-    }
-    const parts = [];
-    let cur = el;
-    while (cur && cur.nodeType === 1 && cur !== document.documentElement) {
-      let part = cur.tagName.toLowerCase();
-      if (cur.id) {
-        parts.unshift(`#${CSS.escape(cur.id)}`);
-        break;
-      }
-      const parent = cur.parentElement;
-      if (parent) {
-        const siblings = Array.from(parent.children).filter((s) => s.tagName === cur.tagName);
-        if (siblings.length > 1) {
-          part += `:nth-of-type(${siblings.indexOf(cur) + 1})`;
-        }
-      }
-      parts.unshift(part);
-      const candidate = parts.join(" > ");
-      if (document.querySelectorAll(candidate).length === 1) return candidate;
-      cur = parent;
-    }
-    return parts.join(" > ");
-  }
-
   function resolveSingle(target, root) {
     if (!target || typeof target !== "object") return root;
     const scope = target.within ? resolveSingle(target.within, root) : root;
@@ -473,7 +439,12 @@ function domBuildSnapshot(opts) {
   if (!window.__fleetChromeRefs) window.__fleetChromeRefs = new Map();
   let nextRefNum = window.__fleetChromeRefCounter || 0;
   const lines = [];
-  const refDefs = {};
+  // Reuse a ref only while the exact element is still alive in this document.
+  const byElement = window.__fleetChromeElements ??= new WeakMap();
+  const prefix = window.__fleetChromePrefix ??= crypto.getRandomValues(new Uint32Array(1))[0].toString(36);
+  for (const [ref, el] of window.__fleetChromeRefs) {
+    if (!el.isConnected) window.__fleetChromeRefs.delete(ref);
+  }
   let totalChars = 0;
   let truncated = false;
 
@@ -490,11 +461,10 @@ function domBuildSnapshot(opts) {
     if (include) {
       let refStr = "";
       if (interactive) {
-        const refId = `ref_${++nextRefNum}`;
+        const refId = byElement.get(el) ?? `ref_${prefix}_${++nextRefNum}`;
+        byElement.set(el, refId);
         window.__fleetChromeRefs.set(refId, el);
-        el.setAttribute("data-fleet-ref", refId);
-        const sel = uniqueSelector(el);
-        refDefs[refId] = { selector: sel, role, name };
+        if (el.tagName === "INPUT" && el.type === "file") el.setAttribute("data-fleet-ref", refId);
         refStr = ` [ref=${refId}]`;
       }
       const extras = [];
@@ -531,7 +501,6 @@ function domBuildSnapshot(opts) {
     title: document.title,
     lines,
     text: lines.join("\n"),
-    refDefs,
     truncated,
   };
 }
@@ -582,8 +551,8 @@ function domResolveAndReadElement(target, attributes) {
     })() : scope;
     if (!base) return [];
     if (t.ref) {
-      const el = window.__fleetChromeRefs?.get(t.ref) || document.querySelector(`[data-fleet-ref="${CSS.escape(t.ref)}"]`);
-      return el && el.isConnected ? [el] : [];
+      const el = window.__fleetChromeRefs?.get(t.ref);
+      return el && el.isConnected && base.contains(el) ? [el] : [];
     }
     if (t.selector) {
       return Array.from(base.querySelectorAll(t.selector));
@@ -595,11 +564,11 @@ function domResolveAndReadElement(target, attributes) {
       return Array.from(base.querySelectorAll("*")).filter((el) => {
         if (!isVisible(el)) return false;
         if (inferRole(el) !== wantRole) return false;
-        if (wantName === null) return true;
         if (wantRole === "row" && Array.isArray(t.cells)) {
           const text = (el.textContent || "").replace(/\s+/g, " ");
           return t.cells.every((c) => text.includes(String(c)));
         }
+        if (wantName === null) return true;
         const n = accessibleName(el);
         return exact ? n === wantName : n.toLowerCase().includes(wantName.toLowerCase());
       });
@@ -678,8 +647,8 @@ function domPerformAction(opts) {
     })() : scope;
     if (!base) return [];
     if (t.ref) {
-      const el = window.__fleetChromeRefs?.get(t.ref) || document.querySelector(`[data-fleet-ref="${CSS.escape(t.ref)}"]`);
-      return el && el.isConnected ? [el] : [];
+      const el = window.__fleetChromeRefs?.get(t.ref);
+      return el && el.isConnected && base.contains(el) ? [el] : [];
     }
     if (t.selector) return Array.from(base.querySelectorAll(t.selector));
     if (t.role) {
@@ -689,11 +658,11 @@ function domPerformAction(opts) {
       return Array.from(base.querySelectorAll("*")).filter((el) => {
         if (!isVisible(el)) return false;
         if (inferRole(el) !== wantRole) return false;
-        if (wantName === null) return true;
         if (wantRole === "row" && Array.isArray(t.cells)) {
           const text = (el.textContent || "").replace(/\s+/g, " ");
           return t.cells.every((c) => text.includes(String(c)));
         }
+        if (wantName === null) return true;
         const n = accessibleName(el);
         return exact ? n === wantName : n.toLowerCase().includes(wantName.toLowerCase());
       });
@@ -740,8 +709,8 @@ function domPerformAction(opts) {
       el.focus?.();
       const proto = el.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
       const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
-      if (setter) setter.call(el, next);
-      else if (el.isContentEditable) el.textContent = next;
+      if (el.isContentEditable) el.textContent = next;
+      else if (setter) setter.call(el, next);
       else el.value = next;
       el.dispatchEvent(new Event("input", { bubbles: true }));
       el.dispatchEvent(new Event("change", { bubbles: true }));
@@ -811,7 +780,7 @@ async function handleObserve(tabId, input) {
   if (res?.error) throw new Error(res.error);
 
   const prev = typeof input.since === "string" ? findObservation(tabId, input.since.trim()) : null;
-  const saved = saveObservation(tabId, res.url, res.title, res.lines, res.text, res.refDefs);
+  const saved = saveObservation(tabId, res.url, res.title, res.lines, res.text);
 
   if (prev && prev.url === res.url && !input.within) {
     const { added, removed } = computeLineDelta(prev.lines, res.lines);
@@ -860,7 +829,7 @@ async function handleFind(tabId, input) {
 
   const snap = await runScript(tabId, domBuildSnapshot, [{ filter: "all", maxDepth: 16, maxChars: DEFAULT_READ_PAGE_MAX_CHARS }]);
   if (snap?.error) throw new Error(snap.error);
-  const saved = saveObservation(tabId, snap.url, snap.title, snap.lines, snap.text, snap.refDefs);
+  const saved = saveObservation(tabId, snap.url, snap.title, snap.lines, snap.text);
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   const matches = snap.lines.filter((line) => {
     const lower = line.toLowerCase();
@@ -921,7 +890,8 @@ async function handleNavigate(tabId, input) {
   const tab = await waitForTabLoad(tabId, 15000);
   // Navigation invalidates old refs.
   const state = getTabState(tabId);
-  state.refs.clear();
+  state.observations.length = 0;
+  state.lastObs = null;
   return { ok: true, tab: { url: tab.url ?? url, title: tab.title ?? "" } };
 }
 
@@ -1009,7 +979,7 @@ async function handleAct(tabId, input, hooks) {
     await ensureDebugger(tabId);
     const elem = await runScript(tabId, domResolveAndReadElement, [target, []]);
     if (elem?.error) throw new Error(elem.error);
-    const selector = target.selector || (target.ref ? `[data-fleet-ref="${target.ref}"]` : null);
+    const selector = target.selector || (/^ref_[a-z0-9]+_\d+$/u.test(target.ref) ? `[data-fleet-ref="${target.ref}"]` : null);
     if (!selector) throw new Error("chrome_upload_failed");
     const doc = await cdpSend(tabId, "DOM.getDocument", { depth: 0 });
     const node = await cdpSend(tabId, "DOM.querySelector", { nodeId: doc.root.nodeId, selector });
@@ -1106,8 +1076,10 @@ async function handleCapture(tabId, input) {
   } catch (err) {
     // Fallback for active tab when debugger cannot attach.
     const tab = await getTabInfo(tabId);
-    if (!tab.active) throw err;
+    assertScriptableUrl(tab.url);
+    if (!tab.active || region) throw err;
     const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "jpeg", quality: 75 });
+    if (!(await getTabInfo(tabId)).active) throw new Error("chrome_tab_changed");
     const base64 = dataUrl.replace(/^data:image\/jpeg;base64,/, "");
     return {
       data: base64,

@@ -542,7 +542,7 @@ function formatChromeValue(
   signal?: AbortSignal,
 ): ToolResult {
   if (
-    toolId === "capture"
+    (toolId === "capture" || toolId === "computer")
     && value
     && typeof value === "object"
     && !Array.isArray(value)
@@ -562,6 +562,11 @@ function formatChromeValue(
     }
   }
 
+  if (toolId === "act" && value && typeof value === "object" && "screenshot" in value) {
+    const { screenshot, ...rest } = value;
+    const shot = formatChromeValue(deps, "capture", owner, screenshot, screenshotDelivery, signal);
+    return { ...shot, content: [{ type: "text", text: JSON.stringify(rest) }, ...shot.content] };
+  }
   const encoded = typeof value === "string" ? value : JSON.stringify(value ?? null);
   if (Buffer.byteLength(encoded, "utf8") > FLEET_CHROME_LIMIT) {
     return {
