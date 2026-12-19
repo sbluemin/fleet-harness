@@ -774,7 +774,7 @@ describe("browser tab presence epoch and fail-closed mask", () => {
 
       // Remote password prompt blocks immediately and restores when cleared
       service.noteRemotePrompts({
-        passwordPrompt: { id: "pw-1", tabId: viewId, kind: "save", origin: "https://example.com", username: "a@b.c", accounts: [] },
+        passwordPrompt: { id: "pw-1", tabId: viewId, kind: "save-prompt", origin: "https://example.com", username: "a@b.c", mode: "save" },
       });
       expect(getTab(created.id).presenceMask?.state).toBe("blocked");
       service.noteRemotePrompts({ passwordPrompt: null });
