@@ -189,6 +189,10 @@ describe("createFleetChromeHost", () => {
     const cfg = readIpcConfig(dataDir, "prod");
     await waitForFile(cfg.ipcPath);
 
+    // The Chrome bridge is local IPC, with no network endpoint.
+    expect(fs.statSync(cfg.ipcPath).isSocket()).toBe(true);
+    if (process.platform === "darwin") expect(fs.statSync(cfg.ipcPath).mode & 0o077).toBe(0);
+
     const relay = spawn(process.execPath, [RELAY_PATH, VALID_ORIGIN], {
       env: { ...process.env, FLEET_CHROME_IPC_CONFIG: cfgPath },
       stdio: ["pipe", "pipe", "ignore"],

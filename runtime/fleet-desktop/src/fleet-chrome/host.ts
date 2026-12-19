@@ -324,7 +324,11 @@ export function createFleetChromeHost(options: FleetChromeHostOptions): FleetChr
     }
   }
 
-  const server = net.createServer((socket) => {
+  // Local IPC only. Chrome starts the stdio relay, which dials this private
+  // Unix socket or Windows named pipe. There is no HTTP or TCP listener.
+  const pipe = new net.Server();
+  pipe.maxConnections = 8;
+  pipe.on("connection", (socket) => {
     allSockets.add(socket);
     const peer: PeerConnection = {
       socket,
@@ -401,9 +405,9 @@ export function createFleetChromeHost(options: FleetChromeHostOptions): FleetChr
         options.log("fleet-chrome ipc listen failed: ipc_listen_failed");
         reject(new Error("ipc_listen_failed"));
       };
-      server.once("error", onError);
-      server.listen(ipcPath, () => {
-        server.off("error", onError);
+      pipe.once("error", onError);
+      pipe.listen({ path: ipcPath, exclusive: true }, () => {
+        pipe.off("error", onError);
         if (platform === "darwin") {
           try { fs.chmodSync(ipcPath, 0o600); } catch {}
         }
@@ -589,9 +593,9 @@ export function createFleetChromeHost(options: FleetChromeHostOptions): FleetChr
       try { socket.destroy(); } catch {}
     }
     allSockets.clear();
-    if (serverReady || server.listening) {
+    if (serverReady || pipe.listening) {
       await Promise.race([
-        new Promise<void>((resolve) => server.close(() => resolve())),
+        new Promise<void>((resolve) => pipe.close(() => resolve())),
         new Promise<void>((resolve) => setTimeout(resolve, 1_000)),
       ]);
       serverReady = false;
