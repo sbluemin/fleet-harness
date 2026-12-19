@@ -33,6 +33,7 @@ import {
   isComposingKey,
   matchesConsoleShortcut,
   REMOTE_FRAME_ALIGN,
+  resolveInputCssSize,
   toRemoteKeyEvent,
   toRemoteMouseEvent,
   toViewportPoint,
@@ -505,12 +506,35 @@ export function RemoteFrameStage({
     };
   }, [presenceLayer, activeTabId, activeTabPageEpoch, streamSession]);
 
+  const resolveLiveCssSize = (): CssSize | null => {
+    if (streamSession !== null) {
+      const last = streamSession.getSnapshot().lastFrame;
+      if (last && last.cssWidth !== null && last.cssHeight !== null && last.cssWidth > 0 && last.cssHeight > 0) {
+        return { width: last.cssWidth, height: last.cssHeight };
+      }
+    }
+    return cssSize;
+  };
+
   const toViewport = (clientX: number, clientY: number): { readonly x: number; readonly y: number } | null => {
     const surface = getSurfaceEl();
     if (!surface) return null;
     const box = surface.getBoundingClientRect();
     if (!(box.width > 0 && box.height > 0)) return null;
-    if (cssSize === null) {
+    const liveCss = resolveLiveCssSize();
+    const drawnSize = resolveRenderedFrameSize(liveCss);
+    const activeViewport = activeTab?.viewport ?? state.chrome?.viewport ?? null;
+    const activeViewportSize =
+      activeViewport && activeViewport.width > 0 && activeViewport.height > 0
+        ? { width: activeViewport.width, height: activeViewport.height }
+        : null;
+    const fitBoxSize = fitAllowed ? { width: Math.round(box.width), height: Math.round(box.height) } : null;
+    const targetCss = resolveInputCssSize(liveCss, drawnSize, [
+      fitAllowed ? lastFitRef.current : null,
+      activeViewportSize,
+      fitBoxSize,
+    ]);
+    if (targetCss === null) {
       return {
         x: Math.min(Math.max(clientX - box.left, 0), box.width),
         y: Math.min(Math.max(clientY - box.top, 0), box.height),
@@ -520,10 +544,13 @@ export function RemoteFrameStage({
       clientX,
       clientY,
       { x: box.left, y: box.top, width: box.width, height: box.height },
-      cssSize,
+      targetCss,
       REMOTE_FRAME_ALIGN,
+      drawnSize,
     );
   };
+  const toViewportRef = useRef(toViewport);
+  toViewportRef.current = toViewport;
 
   const focusIme = (): void => {
     if (!inputAllowed) return;
@@ -541,21 +568,8 @@ export function RemoteFrameStage({
     const surface: HTMLElement | null = streamSession !== null ? canvasRef.current : imageRef.current;
     if (!surface || !inputAllowed) return;
     const onWheel = (event: WheelEvent): void => {
-      const box = surface.getBoundingClientRect();
-      if (!(box.width > 0 && box.height > 0)) return;
-      const point =
-        cssSize === null
-          ? {
-            x: Math.min(Math.max(event.clientX - box.left, 0), box.width),
-            y: Math.min(Math.max(event.clientY - box.top, 0), box.height),
-          }
-          : toViewportPoint(
-            event.clientX,
-            event.clientY,
-            { x: box.left, y: box.top, width: box.width, height: box.height },
-            cssSize,
-            REMOTE_FRAME_ALIGN,
-          );
+      const point = toViewportRef.current(event.clientX, event.clientY);
+      if (!point) return;
       const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 400 : 1;
       event.preventDefault();
       senderRef.current?.sender.pushMouse(
@@ -576,7 +590,7 @@ export function RemoteFrameStage({
       surface.removeEventListener("wheel", onWheel);
       viewportEl?.removeEventListener("wheel", onWheel);
     };
-  }, [inputAllowed, cssSize, streamSession]);
+  }, [inputAllowed, streamSession]);
 
   const handleMouseDown = (event: MouseEvent<HTMLElement>): void => {
     if (!inputAllowed) return;
