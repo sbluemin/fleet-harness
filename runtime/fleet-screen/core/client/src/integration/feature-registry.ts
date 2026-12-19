@@ -1,6 +1,7 @@
 import { createSettingsDocumentApi } from "../../../../features/settings/client/document-api.js";
 import { createObjectivesClient, objectivesCommodoreBoard } from "../../../../features/objectives/client/index.js";
 import { createCommodoreClient } from "../../../../features/commodore/client/index.js";
+import { createAdmiralClient } from "../../../../features/admiral/client/index.js";
 import { consoleExecution, installConsoleExecution } from "./execution.js";
 import { useMemo } from "react";
 import type { ExpandedSurfaceDescriptor } from "../../../../features/workspace/shared/expanded-surface.js";
@@ -65,6 +66,7 @@ export function useFeatureRegistry(): FeatureRegistry {
 }
 
 function createFeatureRegistry(plugins: readonly ClientFeatureDescriptor[]): FeatureRegistry {
+  const admiral = createAdmiralClient();
   const commodore = createCommodoreClient(objectivesCommodoreBoard);
   const objectives = createObjectivesClient(commodore.host);
   const baseProviders: readonly ClientFeatureDescriptor[] = [consoleExecution, commodore.plugin, ...plugins, objectives.surface];
@@ -230,7 +232,7 @@ function createFeatureRegistry(plugins: readonly ClientFeatureDescriptor[]): Fea
       };
     },
   });
-  const providers: readonly ClientFeatureDescriptor[] = [...baseProviders, theWorld.descriptor];
+  const providers: readonly ClientFeatureDescriptor[] = [admiral.descriptor, ...baseProviders, theWorld.descriptor];
   const railPanelIds = new Set<string>();
   const railPanels: RailPanelDescriptor[] = [];
   // 표면 id는 페인 저장소가 쓰는 주소다. rail 패널과 같은 규칙으로 접두 없이 두고
@@ -301,7 +303,13 @@ function createFeatureRegistry(plugins: readonly ClientFeatureDescriptor[]): Fea
   })));
   return {
     install(deps) {
-      const cleanups = [installConsoleExecution(deps), commodore.install({ chat: deps.chat, rail: deps.rail, api: deps.api, consoleEvents: deps.consoleEvents, consoleState: deps.consoleState, experiments: deps.experiments, models: deps.models, composer: deps.composer, conversation: deps.conversation, theaterInbox: deps.theaterInbox, objectiveRecords: deps.objectiveRecords, navigate: deps.navigate, tasksList: { List: TasksCommanderList }, worldRoundtable: { isEnabled: theWorld.isEnabled, subscribeEnabled: theWorld.subscribeEnabled, openTaskforce: theWorld.enterTaskforceRoundtable } }), objectives.install({ api: deps.api, consoleEvents: deps.consoleEvents, consoleState: deps.consoleState, objectiveRecords: deps.objectiveRecords, preferences: deps.preferences, runtime: deps.runtime, rail: deps.rail, conversation: deps.conversation, models: deps.models, navigate: deps.navigate, navigation: deps.navigation, composer: deps.composer, surfaces: deps.surfaces, notifications: deps.notifications, worldObjective: { isEnabled: theWorld.isEnabled, subscribeEnabled: theWorld.subscribeEnabled, openObjective: theWorld.enterObjectiveQuest } }), installQuotaClient({ api: deps.api, settings: createSettingsDocumentApi("/api/v1/settings/quota") })];
+      const cleanups = [
+        installConsoleExecution(deps),
+        admiral.install({ api: deps.api, consoleEvents: deps.consoleEvents, models: deps.models, conversation: deps.conversation }),
+        commodore.install({ chat: deps.chat, rail: deps.rail, api: deps.api, consoleEvents: deps.consoleEvents, consoleState: deps.consoleState, experiments: deps.experiments, models: deps.models, composer: deps.composer, conversation: deps.conversation, theaterInbox: deps.theaterInbox, objectiveRecords: deps.objectiveRecords, navigate: deps.navigate, tasksList: { List: TasksCommanderList }, worldRoundtable: { isEnabled: theWorld.isEnabled, subscribeEnabled: theWorld.subscribeEnabled, openTaskforce: theWorld.enterTaskforceRoundtable } }),
+        objectives.install({ api: deps.api, consoleEvents: deps.consoleEvents, consoleState: deps.consoleState, objectiveRecords: deps.objectiveRecords, preferences: deps.preferences, runtime: deps.runtime, rail: deps.rail, conversation: deps.conversation, models: deps.models, navigate: deps.navigate, navigation: deps.navigation, composer: deps.composer, surfaces: deps.surfaces, notifications: deps.notifications, worldObjective: { isEnabled: theWorld.isEnabled, subscribeEnabled: theWorld.subscribeEnabled, openObjective: theWorld.enterObjectiveQuest } }),
+        installQuotaClient({ api: deps.api, settings: createSettingsDocumentApi("/api/v1/settings/quota") }),
+      ];
       return () => { for (const cleanup of cleanups.reverse()) cleanup(); };
     },
     objectives,

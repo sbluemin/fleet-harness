@@ -58,7 +58,8 @@ import { restoreContextMenuFocus, useContextMenuKeyboard } from "./context-menu-
 import { useAvatarClaims } from "../avatars.js";
 import { anchorElementAt, scrollMovesAnchor } from "../anchored-scroll-dismissal.js";
 import { useConversationSubject } from "../conversation/conversation-slots.js";
-import { useConversationSurface } from "../conversation/conversation-surface-store.js";
+import { closeConversationSurface, useConversationSurface } from "../conversation/conversation-surface-store.js";
+import { ADMIRAL_SURFACE_ID, openAdmiralConversation, useAdmiralExperimentEnabled } from "../../../admiral/client/index.js";
 import { COMMODORE_SURFACE_ID } from "../../../commodore/client/commodore-conversation-nav.js";
 import { isCurrentObjectivePanelDrawerLayout, isObjectivePanelVisible, useObjectivePanelState } from "../../../commodore/client/commodore-objective-panel-store.js";
 import { openObjectiveDetail } from "../../../objectives/client/unified-detail-nav.js";
@@ -652,6 +653,22 @@ export function ObjectiveRecordsSideBar({
     }
   }, [activeServerStore, commandBoardOpen, commodoreSections, commodoresLoaded, objectiveRecords, objectiveRecordsHydrated, pendingJump, registry.theWorld, stageViewOpen]);
 
+  const admiralEnabled = useAdmiralExperimentEnabled();
+  const prevAdmiralEnabledRef = useRef<boolean | null>(null);
+  useEffect(() => {
+    const prev = prevAdmiralEnabledRef.current;
+    prevAdmiralEnabledRef.current = admiralEnabled;
+    if (admiralEnabled) {
+      if (prev === false || (prev === null && surface === null && activeObjectiveId === null && !commandBoardOpen && !stageViewOpen)) {
+        closeCommandBoard();
+        closeStageView();
+        openAdmiralConversation();
+      }
+    } else if (prev === true) {
+      closeConversationSurface(ADMIRAL_SURFACE_ID);
+    }
+  }, [activeObjectiveId, admiralEnabled, commandBoardOpen, stageViewOpen, surface]);
+
   const topEntries: ReactNode[] = [];
   const lastTopEntries: ReactNode[] = [];
   for (const { id, placement, render: Render } of registry.sidebarTopEntries) {
@@ -663,6 +680,7 @@ export function ObjectiveRecordsSideBar({
     <aside
       className={`objective-records-side-bar${compact ? " is-compact" : ""}`}
       ref={rootRef}
+      data-testid={admiralEnabled ? "admiral-commodore-sidebar" : undefined}
       data-screen-context={screenContext}
       data-active-server-id={activeServerStore?.id}
       data-active-server-label={activeServerLabel ?? undefined}

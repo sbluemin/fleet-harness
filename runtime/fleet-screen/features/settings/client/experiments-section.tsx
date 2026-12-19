@@ -224,6 +224,26 @@ function DesktopExperiments({ state, saving }: { readonly state: GlobalSettingsS
         {t("settings.experiments.aiCard")}
         <ExperimentalBadge>{t("common.experimental")}</ExperimentalBadge>
       </h3>
+      <div className="global-settings-row experiments-row" data-admiral-row="" data-settings-item="experiments-admiral" data-testid="experiment-admiral-row">
+        <div className="global-settings-row-text">
+          <p className="global-settings-resp-title">
+            {t("settings.admiral.title")}
+            <SettingsHelp title={t("settings.admiral.title")}><p>{t("settings.admiral.help")}</p></SettingsHelp>
+          </p>
+        </div>
+        <div className="experiments-row-controls">
+          <SettingsToggle
+            checked={experiments.admiral}
+            busy={saving}
+            disabled={saving}
+            ariaLabel={t("settings.admiral.title")}
+            testId="experiment-admiral-toggle"
+            onChange={(next) => {
+              save({ ...experiments, admiral: next });
+            }}
+          />
+        </div>
+      </div>
       <div className={`global-settings-row experiments-row${highlightTheWorld ? " is-experiment-target" : ""}`} data-the-world-row="" data-settings-item="experiments-the-world">
         <div className="global-settings-row-text">
           <p className="global-settings-resp-title">

@@ -55,6 +55,7 @@ export interface SettingsToggleProps {
    * 걸면 키보드로 막 누른 스위치에서 포커스가 문서로 빠져, 다음 Space가 허공에 떨어진다.
    */
   readonly busy?: boolean;
+  readonly testId?: string;
 }
 
 export interface SettingsSliderProps {
@@ -393,7 +394,7 @@ export function SettingsSegments<T extends string | number | boolean>({ value, o
  * 같은 뜻이 한 화면에서 세 모양으로 갈렸다. 켜짐은 선택이자 위치이므로 brass가 칠하고,
  * 신호 토큰(aurora/warn/coral)은 상태를 말하는 자리에만 남는다.
  */
-export function SettingsToggle({ checked, onChange, label, ariaLabel, disabled = false, busy = false }: SettingsToggleProps): React.ReactElement {
+export function SettingsToggle({ checked, onChange, label, ariaLabel, disabled = false, busy = false, testId }: SettingsToggleProps): React.ReactElement {
   const id = React.useId();
   const blocked = busy && !disabled;
   return (
@@ -406,6 +407,7 @@ export function SettingsToggle({ checked, onChange, label, ariaLabel, disabled =
         disabled={disabled}
         aria-disabled={blocked || undefined}
         aria-label={ariaLabel ?? (label ? undefined : "Toggle setting")}
+        data-testid={testId}
         // 라벨 클릭·Space도 입력의 click으로 들어온다. 여기서 막으면 체크가 바뀌지 않고 change도 서지 않는다.
         onClick={blocked ? (event) => event.preventDefault() : undefined}
         onChange={(event) => { if (!blocked) onChange(event.currentTarget.checked); }}
