@@ -285,14 +285,30 @@ export function trackObjectiveActivityTransitions(
 }
 
 export function subscribeObjectiveActivityTracking(): () => void {
+  let lastBucket: SidebarActivityBucket | null = null;
+  let lastObjectiveRecords: readonly ObjectiveRecord[] | null = null;
+  let lastObjectiveRecordRuntime: Readonly<Record<string, ObjectiveRuntimeState>> | null = null;
   return subscribe(() => {
+    const { server, bucket } = resolveActivityBucket();
     const state = getState();
+    const { objectiveRecords, objectiveRecordRuntime } = state;
+    // 상태 전이는 목표 목록·runtime만으로 결정되며 선택·확인 여부는 실제 전이 시점에만 쓰인다.
+    if (
+      bucket === lastBucket
+      && objectiveRecords === lastObjectiveRecords
+      && objectiveRecordRuntime === lastObjectiveRecordRuntime
+    ) {
+      return;
+    }
     trackObjectiveActivityTransitions({
-      objectiveRecords: state.objectiveRecords,
-      objectiveRecordRuntime: state.objectiveRecordRuntime,
+      objectiveRecords,
+      objectiveRecordRuntime,
       activeObjectiveId: state.activeObjectiveId,
       activeObjectiveAcknowledged: state.activeObjectiveAcknowledged,
-    });
+    }, server);
+    lastBucket = bucket;
+    lastObjectiveRecords = objectiveRecords;
+    lastObjectiveRecordRuntime = objectiveRecordRuntime;
   });
 }
 
