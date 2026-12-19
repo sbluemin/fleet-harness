@@ -109,7 +109,7 @@ export interface ConnectionSocketRelayDeps {
 
 export interface ConnectionSocketRelay {
   socketOpen(input: SocketOpenRequest, ownerSender: unknown): Promise<SocketOpenResult>;
-  socketSend(socketId: string, data: string | Uint8Array, ownerSender: unknown): { readonly ok: boolean };
+  socketSend(socketId: string, data: string | Uint8Array, ownerSender: unknown, requiredKind?: SocketRelayKind): { readonly ok: boolean };
   socketAck(socketId: string, bytes: number, ownerSender: unknown): { readonly ok: true };
   socketClose(socketId: string, code: number | undefined, reason: string | undefined, ownerSender: unknown): { readonly ok: true };
   closeForConnection(connectionId: string): void;
@@ -400,6 +400,7 @@ export async function openPinnedWebSocket(params: {
 }
 
 class RelayedWebSocketSession {
+  readonly kind: SocketRelayKind;
   readonly socketId: string;
   readonly connectionId: string;
   readonly ownerSender: unknown;
@@ -420,6 +421,7 @@ class RelayedWebSocketSession {
   private disposed = false;
 
   constructor(params: {
+    readonly kind: SocketRelayKind;
     readonly socketId: string;
     readonly connectionId: string;
     readonly ownerSender: unknown;
@@ -430,6 +432,7 @@ class RelayedWebSocketSession {
     readonly emitClosed: (event: SocketClosedPush) => void;
     readonly onFinalized: (unexpectedClose: boolean) => void;
   }) {
+    this.kind = params.kind;
     this.socketId = params.socketId;
     this.connectionId = params.connectionId;
     this.ownerSender = params.ownerSender;
@@ -850,6 +853,7 @@ export function createConnectionSocketRelay(deps: ConnectionSocketRelayDeps): Co
     const targetOrigin = freshConn.origin;
     const socketId = `sock-${++nextSocketSeq}-${crypto.randomBytes(8).toString("hex")}`;
     const session = new RelayedWebSocketSession({
+      kind: input.kind,
       socketId,
       connectionId: connection.id,
       ownerSender,
@@ -897,9 +901,9 @@ export function createConnectionSocketRelay(deps: ConnectionSocketRelayDeps): Co
     return { ok: true, socketId, grant };
   };
 
-  const socketSend = (socketId: string, data: string | Uint8Array, ownerSender: unknown): { readonly ok: boolean } => {
+  const socketSend = (socketId: string, data: string | Uint8Array, ownerSender: unknown, requiredKind?: SocketRelayKind): { readonly ok: boolean } => {
     const session = sessions.get(socketId);
-    if (!session || session.ownerSender !== ownerSender) {
+    if (!session || session.ownerSender !== ownerSender || (requiredKind !== undefined && session.kind !== requiredKind)) {
       return { ok: false };
     }
     return { ok: session.send(data) };

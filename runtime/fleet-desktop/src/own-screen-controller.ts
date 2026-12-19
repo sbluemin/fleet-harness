@@ -716,6 +716,11 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
       return deps.connections.socketRelay.socketSend(socketId, data, caller.sender);
     },
 
+    "connections.socketSendPresence": ({ socketId, data }, caller) => {
+      if (!deps.connections || caller.role !== "companion-chat") return { ok: false };
+      return deps.connections.socketRelay.socketSend(socketId, data, caller.sender, "events");
+    },
+
     "connections.socketAck": ({ socketId, bytes }, caller) => {
       deps.connections?.socketRelay.socketAck(socketId, bytes, caller.sender);
       return { ok: true as const };

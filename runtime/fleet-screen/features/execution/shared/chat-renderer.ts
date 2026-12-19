@@ -1,5 +1,6 @@
 import type { OpenUIDraftPort, OpenUIOpenPort, OpenUIResolvedEntity } from "@fleet-console/markdown/openui";
 export type { OpenUIDraftPort, OpenUIOpenPort, OpenUIOpenTarget, OpenUIResolvedEntity } from "@fleet-console/markdown/openui";
+import type { PresenceConversationScope } from "@fleet-console/protocol/foundation/presence/contract";
 import type { ComposerQuote } from "@fleet-console/protocol/features/execution/client/composer-primitives/quotes";
 import type { ClientNavigateCapability } from "../../workspace/shared/navigation.js";
 import type { ComponentType, ReactNode } from "react";
@@ -57,6 +58,8 @@ export type AgentConversationEntry =
     };
 
 export interface AgentConversationProps {
+  /** Only the conversation owner can identify the ledger. A speaker may belong to many rooms. */
+  readonly presence?: { readonly scope: PresenceConversationScope; readonly conversationId: string };
   readonly entries: readonly AgentConversationEntry[];
   /** Who takes part and what they are doing now — the latest bubble mark of each speaker shows that face. */
   readonly participants: readonly ConversationParticipant[];

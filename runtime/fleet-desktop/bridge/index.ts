@@ -276,6 +276,7 @@ type SpecArgs<S> = S extends BridgeActionSpec<string, infer A, unknown> ? A : ne
 type SpecResult<S> = S extends BridgeActionSpec<string, unknown, infer R> ? R : never;
 
 type NonMainActionName =
+  | "connections.socketSendPresence"
   | "companion.setPointerPassthrough"
   | "companion.openExternal"
   | "companion.saveActorPosition"

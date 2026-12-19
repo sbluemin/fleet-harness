@@ -182,6 +182,7 @@ function makeStubHandlers(): DesktopBridgeHandlers {
     "connections.cancelRelay": () => ({ ok: true }),
     "connections.socketOpen": () => ({ ok: false, kind: "unreachable", code: "unavailable" }),
     "connections.socketSend": () => ({ ok: false }),
+    "connections.socketSendPresence": () => ({ ok: false }),
     "connections.socketAck": () => ({ ok: true }),
     "connections.socketClose": () => ({ ok: true }),
     "pages.attach": () => ({ ok: true }),
@@ -542,7 +543,11 @@ describe("sandboxed preload API surface", () => {
 
     // Fixed methods match declared domain catalogs 1:1 (main excludes overlay-only setPointerPassthrough)
     expect(Object.keys(api.shell).sort()).toEqual(Object.keys(SHELL_BRIDGE_ACTIONS).sort());
-    expect(Object.keys(api.connections).sort()).toEqual(Object.keys(CONNECTIONS_BRIDGE_ACTIONS).sort());
+    expect(Object.keys(api.connections).sort()).toEqual(
+      Object.entries(CONNECTIONS_BRIDGE_ACTIONS)
+        .filter(([, spec]) => !spec.allowedRoles || spec.allowedRoles.includes("main"))
+        .map(([name]) => name).sort(),
+    );
     expect(Object.keys(api.pages).sort()).toEqual(Object.keys(PAGES_BRIDGE_ACTIONS).sort());
     expect(Object.keys(api.popups).sort()).toEqual(Object.keys(POPUPS_BRIDGE_ACTIONS).sort());
     expect(Object.keys(api.chrome).sort()).toEqual(Object.keys(CHROME_BRIDGE_ACTIONS).sort());

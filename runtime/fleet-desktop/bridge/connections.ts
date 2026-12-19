@@ -8,6 +8,13 @@
  * - 서버 출처·호스트·포트·인증서 지문·쿠키·1회용 티켓은 어떤 인자·결과·이벤트에도 싣지 않는다.
  */
 
+import { encodeConsoleEventFrame, EVENTS_WS_MAX_CLIENT_PAYLOAD_BYTES } from "@fleet-console/protocol/foundation/events/contract";
+import {
+  PRESENCE_EVENTS,
+  parsePresenceActivityClientPayload,
+  parsePresenceClickClientPayload,
+  parsePresenceCursorClientPayload,
+} from "@fleet-console/protocol/foundation/presence/contract";
 import {
   utf8ByteLength,
   type BridgeActionSpec,
@@ -319,6 +326,26 @@ function validateSocketSendArgs(raw: unknown): BridgeSocketSendInput | null {
   return null;
 }
 
+// 대화 창은 일반 송신 권한이 없다. 메인에서 검증한 협업 데이터만 다시 직렬화한다.
+function validatePresenceSend(raw: unknown): BridgeSocketSendInput | null {
+  if (!isPlainRecord(raw) || !isSafeOpaqueToken(raw.socketId, MAX_SOCKET_ID_LENGTH)) return null;
+  if (typeof raw.data !== "string" || utf8ByteLength(raw.data) > EVENTS_WS_MAX_CLIENT_PAYLOAD_BYTES) return null;
+  let frame: unknown;
+  try {
+    frame = JSON.parse(raw.data);
+  } catch {
+    return null;
+  }
+  if (!isPlainRecord(frame) || Object.keys(frame).length !== 2) return null;
+  const { event, data } = frame;
+  const parsed = event === PRESENCE_EVENTS.activity ? parsePresenceActivityClientPayload(data)
+    : event === PRESENCE_EVENTS.cursor ? parsePresenceCursorClientPayload(data)
+    : event === PRESENCE_EVENTS.click ? parsePresenceClickClientPayload(data)
+    : null;
+  if (parsed?.status !== "apply" || typeof event !== "string") return null;
+  return { socketId: raw.socketId, data: encodeConsoleEventFrame(event, parsed.data) };
+}
+
 function validateSocketAckArgs(raw: unknown): BridgeSocketAckInput | null {
   if (!isPlainRecord(raw) || !isSafeOpaqueToken(raw.socketId, MAX_SOCKET_ID_LENGTH)) return null;
   const { bytes } = raw;
@@ -374,7 +401,7 @@ function defineConnectionsEvent<TTopic extends string, TSubscribeMethod extends 
 
 /**
  * `connections` 도메인 고정 동작 목록.
- * 모든 동작은 화면 문서(`role: "main"`)에서만 허용되며, 떼어낸 브라우저 창에서는 호출할 수 없다.
+ * 기본은 본창 전용이다. 컴패니언 역할별 예외는 allowedRoles에서만 허용한다.
  * 키 이름은 `window.fleetDesktop.connections.<method>`와 1:1로 대응한다.
  */
 export const CONNECTIONS_BRIDGE_ACTIONS = {
@@ -438,6 +465,13 @@ export const CONNECTIONS_BRIDGE_ACTIONS = {
     budget: { capacity: 240, refillPerSecond: 120 },
     detachedAllowed: false,
     validate: validateSocketSendArgs,
+  }),
+  socketSendPresence: defineConnectionsAction<"connections.socketSendPresence", BridgeSocketSendInput, { readonly ok: boolean }>({
+    name: "connections.socketSendPresence",
+    budget: { capacity: 40, refillPerSecond: 24 },
+    detachedAllowed: false,
+    allowedRoles: ["companion-chat"],
+    validate: validatePresenceSend,
   }),
   socketAck: defineConnectionsAction<"connections.socketAck", BridgeSocketAckInput, { readonly ok: true }>({
     name: "connections.socketAck",

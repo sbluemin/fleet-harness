@@ -361,6 +361,7 @@ describe("socket relay: FIFO ordering, credit flow control, close codes, ticket 
     expect(seenUpgradeOrigins).toEqual([server.origin]);
     expect(seenUpgradeUrls).toEqual([`/api/v1/agent/ws?ticket=${encodeURIComponent(SECRET_TICKET)}`]);
 
+    expect(socketRelay.socketSend(opened.socketId, "wrong-kind", ownerA, "events")).toEqual({ ok: false });
     // Concurrently send 400 interleaved text (`take_input` style) + binary frames from client -> server!
     for (let i = 0; i < FRAME_COUNT; i += 1) {
       if (i % 2 === 0) {
@@ -1251,8 +1252,13 @@ describe("socket relay: FIFO ordering, credit flow control, close codes, ticket 
     });
     cleanups.push(() => relay.dispose());
 
-    const result = await relay.socketOpen({ id: "home", kind: "events", fields: {} }, { id: "main-doc" });
+    const owner = { id: "companion-chat" };
+    const result = await relay.socketOpen({ id: "home", kind: "events", fields: {} }, owner);
     expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const data = JSON.stringify({ event: "presence:activity", data: { v: 1, seq: 1, surface: "companion", target: null, mode: "idle" } });
+    expect(relay.socketSend(result.socketId, data, { id: "other" }, "events")).toEqual({ ok: false });
+    expect(relay.socketSend(result.socketId, data, owner, "events")).toEqual({ ok: true });
     expect(ticketHeaders).toEqual(["1/desktop"]);
     expect(ticketBodies).toEqual(["{}"]);
   });

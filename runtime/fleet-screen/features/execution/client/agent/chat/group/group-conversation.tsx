@@ -9,6 +9,7 @@ import { useAvatarAccent, useAvatarToneOf } from "../../../../../workspace/clien
 import { commodoreAvatarKey, objectiveRecordAvatarKey, type MongleActivity } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { isActiveReportObjectiveState } from "@fleet-console/protocol/features/commodore/shared/report-objectives";
 import { getT as getCoreT } from "../../../../../../core/client/src/i18n/index.js";
+import { useConversationPresence } from "./conversation-presence.js";
 import { useOptionalActiveServerStore } from "../../../../../../core/client/src/runtime/screen-context.js";
 import { captureElementScrollSnapshot, getServerScrollMemory, restoreElementScrollSnapshot, type ScrollSnapshot } from "../../../../../../core/client/src/runtime/scroll-memory.js";
 import { ComposerTopEntries } from "../composer-top-entries.js";
@@ -88,6 +89,7 @@ export type ConversationLogSnapshot = Omit<GroupTimelineSnapshot, "entries"> & {
 export const ConversationMessageContent = React.createContext<AgentConversationProps["messageContent"]>(undefined);
 
 export interface GroupConversationProps {
+  readonly presence?: AgentConversationProps["presence"];
   readonly snapshot: ConversationLogSnapshot;
   readonly language: ConsoleLocale | undefined;
   readonly accessibleNames?: AgentConversationProps["accessibleNames"];
@@ -177,7 +179,7 @@ const END_PIN_GRACE_MS = 600;
 const DEFER_LAYOUT_MIN_ITEMS = 100;
 const EAGER_TAIL_ITEMS = 8;
 
-export function GroupConversation({ snapshot, language, accessibleNames, onOpenReportObjective, onOpenCommodoreRecord, cards, composer, inlineWorking: inlineWorkingRow = false, workingCapsule, composerTopEntries = false, composerLead = null, renderComposerWithWorking, boardActionLabel, empty, older, reveal, fold = false, overlay, decision = null, decisionInComposer = false, computerActor = null, commodoreActivity = null, onOpenUISend, onOpenUIDraft, speakerMarks, speakerNames = true, boardActionFlow = false }: GroupConversationProps) {
+export function GroupConversation({ presence, snapshot, language, accessibleNames, onOpenReportObjective, onOpenCommodoreRecord, cards, composer, inlineWorking: inlineWorkingRow = false, workingCapsule, composerTopEntries = false, composerLead = null, renderComposerWithWorking, boardActionLabel, empty, older, reveal, fold = false, overlay, decision = null, decisionInComposer = false, computerActor = null, commodoreActivity = null, onOpenUISend, onOpenUIDraft, speakerMarks, speakerNames = true, boardActionFlow = false }: GroupConversationProps) {
   const t = getGroupT(language);
   const { onClick: onCodeCopyClick, announcement: codeCopyAnnouncement } = useCodeBlockCopy(getT(language));
   const relay = useRelayConversation();
@@ -272,6 +274,7 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenR
   const measuredHeightsRef = React.useRef<Map<string, number>>(new Map());
   const estimatedHeightCacheRef = React.useRef<Map<string, CachedEstimatedHeight>>(new Map());
   const rowElementsRef = React.useRef<Map<string, HTMLElement>>(new Map());
+  const conversationPresence = useConversationPresence(activeServer, presence, chatRef, rowElementsRef);
   const elementKeyRef = React.useRef<WeakMap<Element, string>>(new WeakMap());
   const rowResizeObserverRef = React.useRef<ResizeObserver | null>(null);
   const lastAnchorRef = React.useRef<VisualAnchor | null>(null);
@@ -420,7 +423,7 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenR
   ]);
   windowRangeRef.current = effectiveRange;
 
-  const { begin: beginSend, active: sendingToTail, targetId: sentId, cancel: cancelSendMotion } = useSentBubble({
+  const { begin: beginBubble, active: sendingToTail, targetId: sentId, cancel: cancelSendMotion } = useSentBubble({
     scope: scrollBindingId,
     logRef,
     findBubble: (log, id) => log.querySelector<HTMLElement>(`.group-chat-human[data-entry-id="${CSS.escape(id)}"] > .group-chat-bubble`),
@@ -445,6 +448,10 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenR
       saveScrollSnapshot(activeServerRef.current, scrollKeyRef.current, log, arrived);
     },
   });
+  const beginSend = React.useCallback<typeof beginBubble>((capsule) => {
+    conversationPresence.current?.viewing();
+    return beginBubble(capsule);
+  }, [beginBubble, conversationPresence]);
   const sentIndex = React.useMemo(() => sentId === null ? -1 : findItemIndexForEntryId(items, sentId), [items, sentId]);
   // 이미 바닥을 보던 중에 접수를 기다리는 내 행 뒤로 다른 창의 발화나 응답이
   // 들어오면 그 행까지는 평소처럼 따라간다. 과거 읽기와 전환 중에는 건너뛰지 않는다.
@@ -568,17 +575,19 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenR
     const prev = rowElementsRef.current.get(rowKey);
     if (prev === el) return;
     if (prev) {
+      conversationPresence.current?.unobserve(prev);
       rowResizeObserverRef.current?.unobserve(prev);
       rowElementsRef.current.delete(rowKey);
     }
     if (el) {
       rowElementsRef.current.set(rowKey, el);
+      conversationPresence.current?.observe(rowKey, el);
       elementKeyRef.current.set(el, rowKey);
       rowResizeObserverRef.current?.observe(el);
     } else {
       rowRefCallbacksRef.current.delete(rowKey);
     }
-  }, []);
+  }, [conversationPresence]);
   const getRowRef = React.useCallback((rowKey: string) => {
     let cb = rowRefCallbacksRef.current.get(rowKey);
     if (!cb) {
