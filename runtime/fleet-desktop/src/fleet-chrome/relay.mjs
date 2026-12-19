@@ -54,8 +54,9 @@ function main() {
     }
   });
 
+  socket.setEncoding("utf8");
   socket.on("data", (chunk) => {
-    sockBuf += chunk.toString("utf8");
+    sockBuf += chunk;
     if (sockBuf.length > MAX_LINE_BYTES * 2) {
       socket.destroy();
       process.exit(1);

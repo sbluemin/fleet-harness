@@ -91,9 +91,9 @@ export function createBrowserRouter(deps: BrowserRouteDeps): RouteHandler {
       writeJson(res, 200, body.surfaceMode === "remote" ? { ...body, viewerOpen: deps.remoteViewerOpen?.(req) ?? false } : body);
       return true;
     }
-    if (pathname === "/api/v1/browser/chrome/status" || pathname === "/api/v1/browser/chrome/setup") {
+    if (pathname === "/api/v1/browser/chrome/status" || pathname === "/api/v1/browser/chrome/setup" || pathname === "/api/v1/browser/chrome/copy") {
       res.setHeader("Cache-Control", "no-store");
-      const setup = pathname.endsWith("/setup");
+      const setup = !pathname.endsWith("/status");
       if (!isLoopbackListener(req) || !isNativeBrowserWrite(req) ||
           !(isExactConsoleOrigin(req) || (!setup && isSameOriginConsoleRead(req)) || isManagingDesktopProcess(req))) {
         writeJson(res, 403, { error: "forbidden" });
@@ -107,9 +107,9 @@ export function createBrowserRouter(deps: BrowserRouteDeps): RouteHandler {
       if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).length) {
         writeJson(res, 400, { error: "invalid_request" }); return true;
       }
-      const result = await deps.chrome.run({ action: "setup", owner: "settings", participant: "settings", input: {} });
+      const result = await deps.chrome.run({ action: pathname.endsWith("/copy") ? "copy" : "setup", owner: "settings", participant: "settings", input: {} });
       if (result.error) writeJson(res, 503, { error: "chrome_setup_failed" });
-      else writeJson(res, 200, deps.chrome.status());
+      else writeJson(res, 200, result.value ?? deps.chrome.status());
       return true;
     }
     if (pathname === "/api/v1/browser/suggestion-settings") return serveSuggestionSettings(req, res);

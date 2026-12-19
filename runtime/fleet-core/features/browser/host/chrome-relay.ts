@@ -31,7 +31,7 @@ export function createChromeRelay(deps: RelayDeps) {
 
   function run(command: FleetChromeCommand, signal?: AbortSignal): Promise<FleetChromeResult> {
     const sink = stream;
-    if (!sink || sink.destroyed || !status || (!status.connected && command.action !== "setup")) return Promise.resolve(offline);
+    if (!sink || sink.destroyed || !status || (!status.connected && command.action !== "setup" && command.action !== "copy")) return Promise.resolve(offline);
     if (signal?.aborted) return Promise.resolve({ error: "chrome_cancelled" });
     if (pending.size >= 64 || sink.writableNeedDrain) return Promise.resolve({ error: "chrome_busy" });
     const id = randomUUID();

@@ -145,7 +145,7 @@ function escapeSh(value: string): string {
 }
 
 function escapeCmd(value: string): string {
-  return `"${value.replace(/"/g, '""')}"`;
+  return `"${value.replaceAll("%", "%%").replace(/"/g, '""')}"`;
 }
 
 export function createFleetChromeHost(options: FleetChromeHostOptions): FleetChromeHost {
@@ -338,8 +338,9 @@ export function createFleetChromeHost(options: FleetChromeHostOptions): FleetChr
       }, AUTH_TIMEOUT_MS),
     };
 
-    socket.on("data", (chunk) => {
-      peer.buf += chunk.toString("utf8");
+    socket.setEncoding("utf8");
+    socket.on("data", (chunk: string) => {
+      peer.buf += chunk;
       if (Buffer.byteLength(peer.buf, "utf8") > MAX_LINE_BYTES * 2) {
         socket.destroy();
         return;
@@ -419,6 +420,12 @@ export function createFleetChromeHost(options: FleetChromeHostOptions): FleetChr
     });
   }
 
+  async function copyFolder() {
+    if (options.copyClipboard) await options.copyClipboard(extensionDir);
+    else if (platform === "darwin") await execFileQuiet("pbcopy", [], extensionDir);
+    else await execFileQuiet("clip.exe", [], extensionDir);
+  }
+
   async function runSetup(): Promise<FleetChromeResult> {
     let stepCode = "setup_failed";
     try {
@@ -465,7 +472,7 @@ export function createFleetChromeHost(options: FleetChromeHostOptions): FleetChr
         fs.writeFileSync(darwinManifestPath, JSON.stringify(manifest, null, 2), { mode: 0o600 });
       } else {
         launcherPath = path.join(installDir, "relay-launcher.cmd");
-        const script = `@echo off\r\nset FLEET_CHROME_IPC_CONFIG=${ipcConfigPath}\r\n${escapeCmd(options.nodePath)} ${escapeCmd(relayDestPath)} %*\r\n`;
+        const script = `@echo off\r\nset "FLEET_CHROME_IPC_CONFIG=${ipcConfigPath.replaceAll("%", "%%")}"\r\n${escapeCmd(options.nodePath)} ${escapeCmd(relayDestPath)} %*\r\n`;
         fs.writeFileSync(launcherPath, script, "utf8");
         const manifest = {
           name: hostName,
@@ -489,13 +496,7 @@ export function createFleetChromeHost(options: FleetChromeHostOptions): FleetChr
 
       // Best-effort clipboard copy of extension folder path (no path leaked in logs/errors).
       try {
-        if (options.copyClipboard) {
-          await options.copyClipboard(extensionDir);
-        } else if (platform === "darwin") {
-          await execFileQuiet("pbcopy", [], extensionDir);
-        } else {
-          await execFileQuiet("clip.exe", [], extensionDir);
-        }
+        await copyFolder();
       } catch {
         options.log("fleet-chrome clipboard copy skipped: clipboard_copy_failed");
       }
@@ -527,6 +528,15 @@ export function createFleetChromeHost(options: FleetChromeHostOptions): FleetChr
 
   async function run(cmd: FleetChromeCommand): Promise<FleetChromeResult> {
     if (disposed) return { error: "disposed" };
+    if (cmd.action === "copy") {
+      if (!installed || !detectInstalled()) return { error: "chrome_not_prepared" };
+      try {
+        await copyFolder();
+        return { value: status() };
+      } catch {
+        return { error: "chrome_copy_failed" };
+      }
+    }
     if (cmd.action === "setup") {
       return runSetup();
     }
