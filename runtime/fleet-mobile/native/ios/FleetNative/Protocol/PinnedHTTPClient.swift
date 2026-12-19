@@ -727,6 +727,7 @@ final class PinnedHTTPClient: @unchecked Sendable {
     ]
     if method == "POST", path == ConsoleRoute.eventsTicket.rawValue {
       headerLines.append("X-Fleet-Presence: 1/ios")
+      headerLines.append("X-Fleet-Objective-Handoff: 1")
     }
     if let clientSendId {
       headerLines.append("X-Fleet-Client-Send: \(clientSendId.uuidString.lowercased())")

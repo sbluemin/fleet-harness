@@ -165,6 +165,7 @@ internal fun ObjectivesBrowserScreen(
   onBack: () -> Unit,
   modifier: Modifier = Modifier,
   initialSelection: ObjectiveSelectionKey? = null,
+  initialObjective: ObjectiveItem? = null,
   initialCommodoreFilterId: String? = null,
   theaterNames: Map<String, String> = emptyMap(),
   avatarLooks: Map<String, AvatarLook> = emptyMap(),
@@ -357,26 +358,38 @@ internal fun ObjectivesBrowserScreen(
       }
       val resolution = ObjectivesBoardController.resolveDetailFromState(boardState, selection)
       val owner = commodoreNames[selection.commodoreId]
-      val needsDirectFallback = directDetailMode &&
-        resolution == ObjectiveDetailResolution.Missing &&
+      // An archived tap response outranks a stale active board row. It never grants write access.
+      val verified = initialObjective?.takeIf { it.selectionKey == selection }
+      val preferVerified = verified != null && (verified.archived || resolution !is ObjectiveDetailResolution.Found)
+      val needsDirectFallback = directDetailMode && resolution !is ObjectiveDetailResolution.Blocked &&
+        (resolution == ObjectiveDetailResolution.Missing || preferVerified) &&
         owner != null &&
         session.isValid &&
         session.accessGrade == ConsoleEntry.ACCESS_FULL
-      var directFallbackReloadTick by remember(session.sessionKey, selection.commodoreId, selection.objectiveId) {
+      var directFallbackReloadTick by remember(session.sessionKey, selection, verified) {
         mutableIntStateOf(0)
       }
-      var directFallback by remember(session.sessionKey, selection.commodoreId, selection.objectiveId) {
-        mutableStateOf<DirectObjectiveFallbackResult>(DirectObjectiveFallbackResult.Loading)
+      var directFallback by remember(session.sessionKey, selection, verified) {
+        mutableStateOf<DirectObjectiveFallbackResult>(when {
+          verified == null -> DirectObjectiveFallbackResult.Loading
+          verified.archived -> DirectObjectiveFallbackResult.Archived(verified)
+          else -> DirectObjectiveFallbackResult.Unarchived(verified)
+        })
       }
       LaunchedEffect(
         session.sessionKey,
         selection.commodoreId,
         selection.objectiveId,
         needsDirectFallback,
+        verified,
         directFallbackReloadTick,
       ) {
         if (!needsDirectFallback) {
           directFallback = DirectObjectiveFallbackResult.Loading
+          return@LaunchedEffect
+        }
+        if (verified != null && directFallbackReloadTick == 0 && directFallback !is DirectObjectiveFallbackResult.Loading) {
+          if (!verified.archived) controller.refresh()
           return@LaunchedEffect
         }
         directFallback = DirectObjectiveFallbackResult.Loading

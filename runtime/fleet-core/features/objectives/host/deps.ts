@@ -9,6 +9,22 @@ import type { WorkspacePaths } from "../../workspace/host/path-port.js";
 import type { ConsoleMcpTool } from "../../execution/shared/tools.js";
 import type { CommodoreFeature } from "../../commodore/host/index.js";
 import type { ExperimentsHost } from "../../settings/shared/experiment-ports.js";
+import type {
+  ObjectivePhoneHandoffPayload,
+  ObjectivePhoneHandoffTarget,
+  PhoneHandoffDeviceKind,
+} from "@fleet-console/protocol/features/objectives/shared/phone-handoff";
+
+export interface ObjectivePhoneHandoffPort {
+  readonly listTargets: () => readonly ObjectivePhoneHandoffTarget[];
+  readonly send: (
+    deviceId: string,
+    payload: ObjectivePhoneHandoffPayload,
+  ) =>
+    | { readonly ok: true; readonly deviceId: string; readonly deviceName: string; readonly kind: PhoneHandoffDeviceKind }
+    | { readonly ok: false; readonly code: "target_not_found" | "target_offline" | "target_unauthorized" | "target_unsupported" | "delivery_failed" };
+  readonly commodoreName: (commodoreId: string) => string | null;
+}
 
 /** 목표가 쓰는 Console 포트. 조합이 소유·호출자·정리 수명을 명시로 묶는다. */
 export interface ObjectivesFeatureDeps {
@@ -41,4 +57,5 @@ export interface ObjectivesFeatureDeps {
   /** 목표 세션에서 활성화된 전역 플러그인(`objectiveSessionPlugins` 결과). 없으면 플러그인 참조를 허용하지 않는다. */
   readonly objectivePlugins?: () => readonly { readonly id: string; readonly label?: string }[];
   readonly experiments?: ExperimentsHost;
+  readonly phoneHandoff?: ObjectivePhoneHandoffPort;
 }

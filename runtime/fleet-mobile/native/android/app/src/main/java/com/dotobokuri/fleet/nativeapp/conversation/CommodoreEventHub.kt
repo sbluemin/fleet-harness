@@ -4,6 +4,7 @@ import com.dotobokuri.fleet.nativeapp.connections.ConsoleEntry
 import java.util.concurrent.ConcurrentHashMap
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleSessionHandle
 import com.dotobokuri.fleet.nativeapp.connections.HomeRosterEvent
+import com.dotobokuri.fleet.nativeapp.handoff.ObjectiveHandoffController
 import com.dotobokuri.fleet.nativeapp.presence.PresenceDeviceListTracker
 import com.dotobokuri.fleet.nativeapp.presence.PresenceDevicesPayload
 import com.dotobokuri.fleet.nativeapp.presence.PresenceParseResult
@@ -61,12 +62,14 @@ internal class CommodoreEventHub(
   private val ioDispatcher: CoroutineDispatcher = Dispatchers.Default,
   private val initialReconnectDelayMs: Long = 1_000L,
   private val maxReconnectDelayMs: Long = 15_000L,
+  val handoffs: ObjectiveHandoffController? = null,
 ) {
   constructor(session: ConsoleSessionHandle) : this(
     eventsProvider = session::commodoreEvents,
     reportRoster = session::reportRosterEvent,
     isSessionValid = { session.isValid && session.accessGrade == ConsoleEntry.ACCESS_FULL },
     observeInvalidation = session::onInvalidate,
+    handoffs = ObjectiveHandoffController(session),
   )
 
   private class Subscriber(val id: String, val receive: (HubSignal) -> Unit)
@@ -85,6 +88,7 @@ internal class CommodoreEventHub(
   private val detach = observeInvalidation {
     scope.cancel()
     clearPending()
+    handoffs?.reset()
     resetPresence()
   }
   private class AgentObserver(val ids: Set<String>, val refresh: () -> Unit)
@@ -202,6 +206,7 @@ internal class CommodoreEventHub(
                 is ConversationEvent.ApprovalNotice -> if (ready) {
                   notifyAttention(AttentionHubSignal.ApprovalNotice(frame.json))
                 }
+                is PhoneHandoffFrame -> if (isReady) handoffs?.receive(frame.handoff)
                 is ConversationEvent.PresenceDevicesFrame -> if (ready) {
                   val parsedFrame = withContext(ioDispatcher) {
                     val trimmed = frame.rawJson.trim()
@@ -286,6 +291,7 @@ internal class CommodoreEventHub(
   private fun gap() {
     attempt = null
     ready = false
+    handoffs?.reset()
     resetPresence()
     if (!valid) return
     reportRoster(HomeRosterEvent.GAP, null)
@@ -403,6 +409,7 @@ internal class CommodoreEventHub(
   fun invalidate() {
     scope.cancel()
     detach()
+    handoffs?.reset()
     resetPresence()
     subscribers.clear()
     attentionSubscribers.clear()

@@ -23,6 +23,14 @@ import {
   type PresenceSurface,
 } from "@fleet-console/protocol/foundation/presence/contract";
 import {
+  OBJECTIVE_PHONE_HANDOFF_EVENT,
+  OBJECTIVE_PHONE_HANDOFF_VERSION,
+  isPhoneHandoffDeviceKind,
+  type ObjectivePhoneHandoffPayload,
+  type ObjectivePhoneHandoffTarget,
+  type PhoneHandoffDeviceKind,
+} from "@fleet-console/protocol/features/objectives/shared/phone-handoff";
+import {
   createPresenceRateLimiter,
   createPresenceSeqTracker,
   type PresenceRateLimiter,
@@ -37,10 +45,15 @@ export interface PresenceConnectionContext {
   readonly kind: PresenceDeviceKind;
   readonly profileKey?: string;
   readonly deviceName?: string | null;
-  readonly send: (event: string, payload: unknown) => void;
+  readonly objectiveHandoffVersion?: number | null;
+  readonly send: (event: string, payload: unknown) => boolean | void;
   readonly isLive: () => boolean;
   readonly isCongested?: () => boolean;
 }
+
+export type PhoneHandoffSendResult =
+  | { readonly ok: true; readonly deviceId: string; readonly deviceName: string; readonly kind: PhoneHandoffDeviceKind }
+  | { readonly ok: false; readonly code: "target_not_found" | "target_offline" | "target_unauthorized" | "target_unsupported" | "delivery_failed" };
 
 export type PresenceDropReason =
   | "unknown_socket"
@@ -86,6 +99,8 @@ export interface PresenceHub {
   revokeSession(sessionHandle: string): void;
   revokePairing(pairingId: string): void;
   invalidateTarget(target: string): void;
+  listPhoneHandoffTargets(): readonly ObjectivePhoneHandoffTarget[];
+  sendPhoneHandoff(deviceId: string, payload: ObjectivePhoneHandoffPayload): PhoneHandoffSendResult;
   flushPendingCursors(): void;
   diagnostics(): PresenceHubDiagnostics;
   dispose(): void;
@@ -273,8 +288,8 @@ export function createPresenceHub(deps: PresenceHubDeps): PresenceHub {
       return false;
     }
     try {
-      socket.context.send(event, payload);
-      return true;
+      const written = socket.context.send(event, payload);
+      return written !== false;
     } catch {
       return false;
     }
@@ -1034,6 +1049,62 @@ export function createPresenceHub(deps: PresenceHubDeps): PresenceHub {
     else clearCursorFlushTimer();
   }
 
+  function listPhoneHandoffTargets(): readonly ObjectivePhoneHandoffTarget[] {
+    if (disposed) return [];
+    const targets: ObjectivePhoneHandoffTarget[] = [];
+    for (const device of devicesByKey.values()) {
+      if (!isPhoneHandoffDeviceKind(device.kind) || device.state !== "online") continue;
+      let eligible = false;
+      for (const sock of device.sockets.values()) {
+        if (
+          !sock.closed
+          && sock.context.audience === "remote"
+          && sock.context.access === "full"
+          && sock.context.objectiveHandoffVersion === OBJECTIVE_PHONE_HANDOFF_VERSION
+          && sock.context.isLive()
+        ) {
+          eligible = true;
+          break;
+        }
+      }
+      if (eligible) {
+        targets.push({ deviceId: device.id, name: device.name, kind: device.kind });
+      }
+    }
+    return targets;
+  }
+
+  function sendPhoneHandoff(deviceId: string, payload: ObjectivePhoneHandoffPayload): PhoneHandoffSendResult {
+    if (disposed) return { ok: false, code: "target_offline" };
+    const device = devicesById.get(deviceId);
+    if (!device || !isPhoneHandoffDeviceKind(device.kind)) {
+      return { ok: false, code: "target_not_found" };
+    }
+    const liveSockets: SocketEntry[] = [];
+    for (const sock of device.sockets.values()) {
+      if (!sock.closed && sock.context.isLive()) liveSockets.push(sock);
+    }
+    if (device.state !== "online" || liveSockets.length === 0) {
+      return { ok: false, code: "target_offline" };
+    }
+    const fullSockets = liveSockets.filter((sock) => sock.context.audience === "remote" && sock.context.access === "full");
+    if (fullSockets.length === 0) {
+      return { ok: false, code: "target_unauthorized" };
+    }
+    const eligibleSockets = fullSockets.filter((sock) => sock.context.objectiveHandoffVersion === OBJECTIVE_PHONE_HANDOFF_VERSION);
+    if (eligibleSockets.length === 0) {
+      return { ok: false, code: "target_unsupported" };
+    }
+    let delivered = 0;
+    for (const sock of eligibleSockets) {
+      if (safeSend(sock, OBJECTIVE_PHONE_HANDOFF_EVENT, payload)) delivered += 1;
+    }
+    if (delivered === 0) {
+      return { ok: false, code: "delivery_failed" };
+    }
+    return { ok: true, deviceId: device.id, deviceName: device.name, kind: device.kind };
+  }
+
   function diagnostics(): PresenceHubDiagnostics {
     return {
       deviceCount: devicesByKey.size,
@@ -1062,6 +1133,8 @@ export function createPresenceHub(deps: PresenceHubDeps): PresenceHub {
     revokeSession,
     revokePairing,
     invalidateTarget,
+    listPhoneHandoffTargets,
+    sendPhoneHandoff,
     flushPendingCursors,
     diagnostics,
     dispose,

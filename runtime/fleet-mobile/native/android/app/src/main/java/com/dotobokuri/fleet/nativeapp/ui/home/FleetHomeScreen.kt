@@ -87,6 +87,7 @@ import com.dotobokuri.fleet.nativeapp.attention.AttentionReturnOrigin
 import com.dotobokuri.fleet.nativeapp.attention.LocalAttentionPorts
 import com.dotobokuri.fleet.nativeapp.attention.LocalAttentionUiBridge
 import com.dotobokuri.fleet.nativeapp.objectives.ConsoleAgentSessions
+import com.dotobokuri.fleet.nativeapp.objectives.ObjectiveSelectionKey
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleEntry
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleSessionHandle
 import com.dotobokuri.fleet.nativeapp.conversation.HubSignal
@@ -249,6 +250,7 @@ internal fun FleetHomeScreen(
   onActiveObjectivesChanged: ((List<HomeActiveObjectiveItem>) -> Unit)? = null,
   pendingOpenCommodoreId: String? = null,
   onConsumedPendingCommodore: (() -> Unit)? = null,
+  handoffTarget: ObjectiveSelectionKey? = null,
   isCoveredByOverlay: Boolean = false,
   isOverlaySettled: Boolean = isCoveredByOverlay,
   onDismissOverlay: (() -> Unit)? = null,
@@ -350,6 +352,14 @@ internal fun FleetHomeScreen(
     }
 
     val searchVisibility = remember { Animatable(if (scopeState.isSearchOpen) 1f else 0f) }
+    // These two home layers draw above the objective pane. Keep them intact until verification succeeds.
+    LaunchedEffect(handoffTarget) {
+      if (handoffTarget == null) return@LaunchedEffect
+      moreController.cancelPendingDrawerAction()
+      if (drawerController.isVisible) drawerController.close(reducedMotion)
+      scopeState.closeSearch()
+      searchVisibility.snapTo(0f)
+    }
     val conversationBackAnimatable = remember { Animatable(0f) }
     var skipNextConversationPopAnim by remember { mutableStateOf(false) }
     var showDrawerConversationHint by remember { mutableStateOf(false) }

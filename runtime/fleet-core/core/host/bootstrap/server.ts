@@ -40,6 +40,7 @@ import { createComputerUseRemoteStreamAdapter } from "../../../features/computer
 import { REMOTE_STREAM_PUBLISHER_WS_PATH, REMOTE_STREAM_VIEWER_TICKET_PATH, REMOTE_STREAM_VIEWER_WS_PATH, type RemoteStreamChannel } from "@fleet-console/protocol/foundation/remote-stream/contract";
 import { EVENTS_HEARTBEAT_INTERVAL_MS, EVENTS_TICKET_PATH, EVENTS_WS_MAX_BUFFERED_BYTES, EVENTS_WS_PATH, encodeConsoleEventFrame } from "@fleet-console/protocol/foundation/events/contract";
 import { PRESENCE_NEGOTIATION_HEADER_LOWER, parsePresenceAnchor, parsePresenceNegotiationHeader, parsePresenceTarget } from "@fleet-console/protocol/foundation/presence/contract";
+import { OBJECTIVE_PHONE_HANDOFF_HEADER_LOWER, parseObjectivePhoneHandoffHeader } from "@fleet-console/protocol/features/objectives/shared/phone-handoff";
 import { RemoteStreamHub, createRemoteStreamTicketRegistry, createRemoteStreamTransport } from "../../../foundation/remote-stream/index.js";
 import { createEventsTicketRegistry, createEventsWsTransport, type EventsWsClientKind, type EventsWsSocket } from "../transport/events-ws.js";
 import { createPresenceHub, type PresenceConnectionContext } from "../transport/presence-hub.js";
@@ -2066,6 +2067,8 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
           ? { kind: negotiated.kind, profileKey: negotiated.profileKey }
           : { kind: negotiated.kind })
         : null;
+      const handoffNegotiated = parseObjectivePhoneHandoffHeader(req.headers[OBJECTIVE_PHONE_HANDOFF_HEADER_LOWER]);
+      const objectiveHandoffVersion = handoffNegotiated.status === "supported" ? handoffNegotiated.version : null;
       if (listener.audience === "remote") {
         const session = access.resolveSession(readSessionCookie(req.headers, listener.port), listener.audience);
         if (session === null) return { ok: false, status: 401, error: "unauthorized" };
@@ -2079,6 +2082,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
             remoteDesktop: session.access === "full" && client === "desktop",
             pairingId: session.pairingId,
             presence,
+            objectiveHandoffVersion,
           },
         };
       }
@@ -2092,6 +2096,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
           remoteDesktop: false,
           pairingId: null,
           presence,
+          objectiveHandoffVersion: null,
         },
       };
     },
@@ -2132,9 +2137,11 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
           access: context.access,
           kind: context.presence.kind,
           ...(context.presence.profileKey !== undefined ? { profileKey: context.presence.profileKey } : {}),
+          objectiveHandoffVersion: context.objectiveHandoffVersion ?? null,
           send: (event, payload) => writeConsoleEvent(subscriber, event, payload),
           isLive: () => {
             if (!consoleEventSubscribers.has(subscriber)) return false;
+            if (subscriber.ws.readyState !== WS_READY_STATE_OPEN) return false;
             if (subscriber.audience === "remote") {
               access.prune();
               return subscriber.sessionHandle !== null && access.isSessionLive(subscriber.sessionHandle);
@@ -2953,31 +2960,33 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     event: string,
     payload: unknown,
     encoded?: { sse?: string; ws?: string },
-  ): void {
+  ): boolean {
     // sweep 사이에도 만료된 세션에 프레임을 보내지 않는다. 초기 상태·heartbeat도 같은 문을 탄다.
     // resolveSession은 idle 수명을 늘리므로 쓰지 않는다. prune이 이 구독을 제거했는지 다시 본다.
     if (subscriber.audience === "remote") access.prune();
-    if (!consoleEventSubscribers.has(subscriber)) return;
+    if (!consoleEventSubscribers.has(subscriber)) return false;
     if (subscriber.transport === "sse") {
-      if (subscriber.res.destroyed || subscriber.res.writableEnded) return;
+      if (subscriber.res.destroyed || subscriber.res.writableEnded) return false;
       const frame = encoded?.sse ?? (encoded ? (encoded.sse = encodeSseData(event, payload)) : encodeSseData(event, payload));
       subscriber.res.write(frame);
-      return;
+      return true;
     }
-    if (subscriber.ws.readyState !== WS_READY_STATE_OPEN) return;
+    if (subscriber.ws.readyState !== WS_READY_STATE_OPEN) return false;
     if (subscriber.ws.bufferedAmount > EVENTS_WS_MAX_BUFFERED_BYTES) {
       consoleEventSubscribers.delete(subscriber);
       try { subscriber.ws.terminate(); } catch { /* ignore */ }
       browserService.reconcile();
-      return;
+      return false;
     }
     const frame = encoded?.ws ?? (encoded ? (encoded.ws = encodeConsoleEventFrame(event, payload)) : encodeConsoleEventFrame(event, payload));
     try {
       subscriber.ws.send(frame);
+      return true;
     } catch {
       consoleEventSubscribers.delete(subscriber);
       try { subscriber.ws.terminate(); } catch { /* ignore */ }
       browserService.reconcile();
+      return false;
     }
   }
 
@@ -3859,6 +3868,11 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
         commodoreCoordinates: commodore.host.coordinates,
         objectivePlugins: commodore.objectivePlugins,
         composerTools,
+        phoneHandoff: {
+          listTargets: () => presenceHub.listPhoneHandoffTargets(),
+          send: (deviceId, payload) => presenceHub.sendPhoneHandoff(deviceId, payload),
+          commodoreName: (commodoreId) => commodore?.label(commodoreId) || null,
+        },
       });
       consoleAgentOwners.add("objectives");
       // 구성원 세션에는 토큰을 내지 않고, 직접 불러도 실행 전에 거절한다.

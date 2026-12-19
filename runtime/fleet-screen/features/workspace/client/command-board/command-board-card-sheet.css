@@ -1826,6 +1826,133 @@
   margin-left: 6px;
 }
 
+/* ── 휴대폰에서 이어 보기 팝오버 ── */
+.command-board-phone-handoff-btn[aria-expanded="true"] {
+  background: var(--wash-hover);
+  color: var(--text-primary);
+}
+
+.command-board-phone-handoff-popover {
+  position: fixed;
+  z-index: 120;
+  width: min(248px, calc(100vw - 16px));
+  padding: var(--popover-pad);
+  border-radius: var(--popover-radius);
+  background: var(--popover-face);
+  color: var(--text-primary);
+  box-shadow: var(--popover-surface-shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  pointer-events: auto;
+  outline: none;
+  -webkit-app-region: no-drag;
+}
+
+.command-board-phone-handoff-head {
+  padding: 4px 8px 6px;
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  color: var(--text-secondary);
+}
+
+.command-board-phone-handoff-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: min(260px, 50vh);
+  overflow-y: auto;
+}
+
+.command-board-phone-handoff-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 8px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  text-align: left;
+  cursor: pointer;
+}
+
+.command-board-phone-handoff-item:hover:not(:disabled) {
+  background: var(--wash-hover);
+}
+
+.command-board-phone-handoff-item:focus-visible {
+  background: var(--focus-face);
+  outline: none;
+}
+
+.command-board-phone-handoff-item:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.command-board-phone-handoff-icon {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  display: inline-grid;
+  place-items: center;
+  color: var(--text-secondary);
+}
+
+.command-board-phone-handoff-icon svg {
+  width: 15px;
+  height: 15px;
+}
+
+.command-board-phone-handoff-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.command-board-phone-handoff-name {
+  font-size: var(--t-sm);
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.command-board-phone-handoff-meta {
+  font-size: var(--t-xs);
+  color: var(--text-secondary);
+}
+
+.command-board-phone-handoff-empty {
+  margin: 0;
+  padding: 6px 8px;
+  font-size: var(--t-xs);
+  color: var(--text-secondary);
+  line-height: 1.45;
+}
+
+.command-board-phone-handoff-status {
+  margin: 2px 0 0;
+  padding: 6px 8px 4px;
+  border-top: 1px solid var(--hairline);
+  font-size: var(--t-xs);
+  line-height: 1.4;
+}
+
+.command-board-phone-handoff-status.is-ok {
+  color: var(--positive);
+}
+
+.command-board-phone-handoff-status.is-error {
+  color: var(--warn);
+}
+
 /* 접힘·펼침 움직임은 상태 전이 게이트(동작 줄이기·가벼운 동작·비활성 창) 안에서만 흐른다. */
 @media (prefers-reduced-motion: no-preference) {
   :root:not([data-state-motion="stepped"], [data-state-motion="inactive"]) {

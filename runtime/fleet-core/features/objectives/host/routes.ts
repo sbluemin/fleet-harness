@@ -1,6 +1,6 @@
 import { inputIssues } from "../../execution/shared/tools.js";
 import fs from "node:fs";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type http from "node:http";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
@@ -21,6 +21,12 @@ import { SHARED_FOLDER_LIMITS, type SharedFolderEntry, type SharedFolderKind, ty
 import { ObjectiveArchiveError } from "../../workspace/host/objective-archive-storage.js";
 import { MAX_COMPOSER_CONTEXT_REFERENCES } from "@fleet-console/protocol/features/execution/shared/conversation/references";
 import { MAX_CONSULTATION_TEXT, MAX_CONTEXT, PERSON_HOLD_TARGETS, type Objective } from "@fleet-console/protocol/features/objectives/shared/types";
+import {
+  OBJECTIVE_PHONE_HANDOFF_COMMODORE_NAME_MAX_LENGTH,
+  OBJECTIVE_PHONE_HANDOFF_TITLE_MAX_LENGTH,
+  OBJECTIVE_PHONE_HANDOFF_VERSION,
+  sanitizePhoneHandoffText,
+} from "@fleet-console/protocol/features/objectives/shared/phone-handoff";
 import { criterionAddSchema, criterionPatchSchema, followupSelectionSchema, memberAddSchema, memberPatchSchema, missionAddSchema, missionPatchSchema, patchObjectiveSchema } from "./schemas/types.js";
 
 /**
@@ -468,5 +474,60 @@ export function createObjectiveRoutes(ctx: ObjectivesFeatureDeps, store: Objecti
     { name: "shared/chunk", method: "GET", summary: "Read a bounded generation-checked chunk of a shared file.", handler: sharedChunk },
     { name: "shared/file", method: "GET", summary: "Read one file from an objective's shared folder by relative path (read-only).", handler: sharedFile },
     { name: "attachment/remove", method: "POST", summary: "Remove an image from an objective's brief.", handler: json(objectiveRef.extend({ attachmentId: ids }), steerable(() => true, ({ objectiveId, attachmentId }) => edited(objectiveId, ["note"], () => store.attachmentRemove(objectiveId, attachmentId)))) },
+    {
+      name: "phone-handoff/targets",
+      method: "POST",
+      summary: "List online full-control mobile devices connected to this Console that support objective handoff.",
+      handler: json(z.object({}).strict(), () => ({ targets: ctx.phoneHandoff?.listTargets() ?? [] })),
+    },
+    {
+      name: "phone-handoff/send",
+      method: "POST",
+      summary: "Send an objective reference to one designated online full-control phone connected to this Console.",
+      handler: json(
+        z.object({ objectiveId: ids, commodoreId: ids, deviceId: ids }).strict(),
+        ({ objectiveId, commodoreId, deviceId }) => {
+          const found = store.find(objectiveId);
+          if (!found || found.removed || found.commodoreId !== commodoreId) {
+            throw new ObjectiveStoreError("unknown_objective");
+          }
+          if (!ctx.phoneHandoff) {
+            throw new ObjectiveStoreError("target_not_found");
+          }
+          const sentAt = Date.now();
+          const handoffId = randomUUID();
+          const commodoreName = sanitizePhoneHandoffText(
+            ctx.phoneHandoff.commodoreName(found.commodoreId),
+            "Commodore",
+            OBJECTIVE_PHONE_HANDOFF_COMMODORE_NAME_MAX_LENGTH,
+          );
+          const objectiveTitle = sanitizePhoneHandoffText(
+            found.title,
+            found.id,
+            OBJECTIVE_PHONE_HANDOFF_TITLE_MAX_LENGTH,
+          );
+          const outcome = ctx.phoneHandoff.send(deviceId, {
+            v: OBJECTIVE_PHONE_HANDOFF_VERSION,
+            handoffId,
+            commodoreId: found.commodoreId,
+            objectiveId: found.id,
+            commodoreName,
+            objectiveTitle,
+            sentAt,
+          });
+          if (!outcome.ok) {
+            throw new ObjectiveStoreError(outcome.code);
+          }
+          return {
+            ok: true as const,
+            handoffId,
+            deviceId: outcome.deviceId,
+            deviceName: outcome.deviceName,
+            kind: outcome.kind,
+            sentAt,
+          };
+        },
+      ),
+    },
   ];
 }

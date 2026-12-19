@@ -44,6 +44,11 @@ struct CommodoreListView: View {
           openObjective(commodoreId: commodoreId, objectiveId: objectiveId, session: session)
         }
       )
+      .background {
+        if session.accessGrade == .full {
+          PhoneObjectiveHandoffHost(session: session, viewModel: viewModel, store: session.conversationEvents.handoffs)
+        }
+      }
       .id(ObjectIdentifier(session))
       .onChange(of: viewModel.session?.sessionKey) { _, _ in
         objectiveRouter.revalidate(

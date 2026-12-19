@@ -822,21 +822,24 @@ class SettingsCoordinator(
       )
       return SettingsBackOutcome.ReturnedToList
     }
-    if (current.isPhoneOpen) {
-      val consumed = consumeValidReturnOrigin()
-      phoneDetailSavedScrolls.clear()
-      _state.value = current.copy(
-        isPhoneOpen = false,
-        phoneActiveSectionId = null,
-        phoneOpenedDirectDetail = false,
-        phoneSubScreens = emptyList(),
-        phoneDetailScrollTop = 0,
-        listViewState = SettingsListViewState(),
-        activeChoicePopup = null,
-      )
-      return SettingsBackOutcome.LeftSettings(consumed)
-    }
-    return SettingsBackOutcome.Ignored
+    return leavePhoneSettings()
+  }
+
+  internal fun leavePhoneSettings(): SettingsBackOutcome {
+    val current = _state.value
+    if (!current.isPhoneOpen) return SettingsBackOutcome.Ignored
+    val consumed = consumeValidReturnOrigin()
+    phoneDetailSavedScrolls.clear()
+    _state.value = current.copy(
+      isPhoneOpen = false,
+      phoneActiveSectionId = null,
+      phoneOpenedDirectDetail = false,
+      phoneSubScreens = emptyList(),
+      phoneDetailScrollTop = 0,
+      listViewState = SettingsListViewState(),
+      activeChoicePopup = null,
+    )
+    return SettingsBackOutcome.LeftSettings(consumed)
   }
 
   fun updateSearchQuery(query: String) {

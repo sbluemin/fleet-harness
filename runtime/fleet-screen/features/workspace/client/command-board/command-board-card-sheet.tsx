@@ -32,6 +32,7 @@ import { ConversationCommodoreContext } from "../../../execution/client/agent/ch
 import { openObjectiveDetail, type OpenObjectiveDetailRequest } from "../../../objectives/client/unified-detail-nav.js";
 import type { CommodoreReferenceValue } from "../../../commodore/client/commodore-reference-input.js";
 import { CommandBoardConversationDrawer } from "./command-board-conversation-drawer.js";
+import { CommandBoardPhoneHandoff } from "./command-board-phone-handoff.js";
 import { createFlowPresence } from "./flow-presence.js";
 import {
   criterionFoldKey,
@@ -2160,6 +2161,11 @@ function ObjectiveDetailBody({
           </button>
         ) : null}
         <h2 className="command-board-sheet-title" title={objective.title}>{objective.title}</h2>
+        <CommandBoardPhoneHandoff
+          commodoreId={commodoreId}
+          objectiveId={objective.id}
+          activeServer={sheetServer}
+        />
         {showWorldShortcut ? (
           <CaptionTipHost label={worldQuestLabel}>
             <button
