@@ -16,6 +16,10 @@ node "$S/seed/seed.mjs" --dir "$R/console" --profile activity --root "$THEATERS"
 
 `--commodores`, `--theaters`, `--objectives` vary counts where supported; ledger and taskforce have fixed shapes. The fake directory argument points at controls; it doesn't select the running host's executable. For tours use [seed-onboarding](../scripts/seed-onboarding.mts) on the running slot.
 
+Reusing a single-use folder grant broke a custom seed. Use `assemble(api).theater(commodoreId, folder)` from [lib.mjs](../scripts/seed/lib.mjs) for each addition, including retries. It requests a fresh `folderGrantId` each time.
+
+A script reran after reading the wrong ID fields. For the live `objectives` profile, read `commodores[].commodoreId` and that entry's `objectives[].objectiveId` from `seed-ids.json`.
+
 ## Compare reply actions
 
 Before first `serve`, use a new empty run from [setup](setup.md#isolate-the-console):
@@ -39,6 +43,7 @@ After restart, the first scripted entry timed out in a reported case: SDK initia
 ## When the right data lands on the wrong screen
 
 - A folder doesn't identify its Commodore. [assemble](../scripts/seed/lib.mjs) returns the new ID from `commodore(alias)`; use it for `theater:commodore:<id>` in `PUT /api/v1/avatars` with `mode: "set"`, `base` and `tone`, then check that key on GET. For multiple owners, [prepareSeedCommodore and addSeedObjectives](../scripts/seed/commodore.mjs) scope fake calls by SDK session. Compare the actual Theater IDs and `POST /api/v1/objectives/state` ID set **per owner** with `seed-ids.json`.
+- An 18-Theater seed got `400 invalid_avatar_write` when it omitted `tone` for a promoted Commodore. Send `tone: null` explicitly in that `set` write.
 - For a specific Commander reply, write `reply-<id>.md` under the fake directory using `commodores[].activity.inProgressObjectiveId`, not the Commodore ID. Send `{text}` to `POST /api/v1/agent/sessions/<id>/message`. Inspect the conversation body, not just the sidebar preview.
 - A restored roster entry alone didn't make a member conversation. [Ledger](../scripts/seed/ledger.mjs) pairs `members[].id` with `sessions[].id` in the generated `commodore/<uuid>/objectives/<id>/objective.json`, not `state.json`. A custom stopped fixture needs the matching child `cwd`, `session.harness`, `session.sessionName` and timestamps. Expand the owner and group after restart. A restored idle name is not a running child.
 - A roster without commencement and an open mission never stalled. The all-resting check counts 30 minutes from `boardUpdatedAt` (fallback `createdAt`) with no pending decision or criteria hold. The separate Commander-rest check needs a running/background member and 15 minutes of **observed** rest in one process, sampled every five minutes. Backdating the board or using a 120-second `SLOW` turn won't exercise it.
