@@ -208,10 +208,6 @@
 :root[data-taskforce-bubble-color="on"]:not([data-theme="light"]) .taskforce-conversation .group-chat-agent[data-speaker-tone] > .group-chat-agent-box > .group-chat-bubble.is-agent { border-color: color-mix(in oklch, var(--speaker-name-ink) 25%, var(--speaker-name-face)); }
 .taskforce-error { color: var(--coral); font-size: var(--t-sm); margin: 4px 0; }
 .taskforce-conversation { display: flex; flex-direction: column; flex: 1; height: 100%; min-width: 0; min-height: 0; container: commodore-conv / inline-size; }
-.taskforce-roundtable-continue-btn { display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 8px; border: 0; border-radius: var(--radius-pill); background: transparent; color: var(--text-secondary); font-family: var(--font-ui); font-size: var(--t-xs); font-weight: var(--weight-medium); white-space: nowrap; cursor: pointer; transition: background var(--duration-fast) var(--ease-glide), color var(--duration-fast) var(--ease-glide); }
-.taskforce-roundtable-continue-btn:hover { background: var(--wash-hover); color: var(--text-primary); }
-.taskforce-roundtable-continue-btn:focus-visible { box-shadow: var(--focus-face); color: var(--text-primary); outline: none; }
-.taskforce-roundtable-continue-btn > svg { flex: none; }
 .conversation-pill-surface-mark:has(> .taskforce-stack) { width: 20px; height: 20px; flex: none; }
 .conversation-pill-surface-mark > .taskforce-stack { width: 20px; height: 20px; }
 .conversation-panel-identity-mark:has(> .taskforce-stack) { width: 64px; height: 64px; background: transparent; }

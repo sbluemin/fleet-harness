@@ -11,6 +11,7 @@ import { commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/s
 import { mongleBase } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { useAvatarBook, resolveMongleLook } from "../../../workspace/client/avatar-events.js";
 import { useConversationSurface } from "../../../workspace/client/conversation/conversation-surface-store.js";
+import { CaptionTipHost } from "../../../workspace/client/components/caption-actions.js";
 import { GroupContextMenu } from "../../../workspace/client/sidebar/group-context-menu.js";
 import { CommodoreSectionMoveMenu, useCommodoreSidebarSections } from "../../../workspace/client/sidebar/commodore-sidebar-sections.js";
 import { TrashIcon } from "../../../workspace/client/sidebar/sidebar-menu-icons.js";
@@ -694,10 +695,12 @@ function TaskforceSurfaceBody({ id, language }: { readonly id: string; readonly 
 
 function RoundtableContinueGlyph() {
   return (
-    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
       <path d="M8 1.9 13.3 4.95v6.1L8 14.1 2.7 11.05v-6.1Z" />
       <path d="M8 4.8 11.1 10.1H4.9Z" strokeWidth="1.1" />
       <path d="M8 1.9v2.9" strokeWidth="1.1" />
+      <path d="M2.7 4.95 4.9 10.1 8 14.1" strokeWidth="1.1" />
+      <path d="M13.3 4.95 11.1 10.1 8 14.1" strokeWidth="1.1" />
     </svg>
   );
 }
@@ -716,19 +719,20 @@ function TaskforceRoundtableAction({ id, language }: { readonly id: string; read
   const t = taskforceT(language);
   const name = snapshot.state?.name ?? rows.find((row) => row.id === id)?.name ?? t("taskforce.title");
   const aria = t("taskforce.openInRoundtableAria", { name });
+  const tip = t("taskforce.openInRoundtable");
   return (
-    <button
-      type="button"
-      className="taskforce-roundtable-continue-btn"
-      data-testid="taskforce-roundtable-continue"
-      aria-label={aria}
-      title={aria}
-      onPointerDown={(event) => { event.stopPropagation(); }}
-      onClick={() => { port.openTaskforce(id); }}
-    >
-      <RoundtableContinueGlyph />
-      <span>{t("taskforce.openInRoundtable")}</span>
-    </button>
+    <CaptionTipHost label={tip}>
+      <button
+        type="button"
+        className="fleet-caption-action taskforce-roundtable-continue-btn"
+        data-testid="taskforce-roundtable-continue"
+        aria-label={aria}
+        onPointerDown={(event) => { event.stopPropagation(); }}
+        onClick={() => { port.openTaskforce(id); }}
+      >
+        <RoundtableContinueGlyph />
+      </button>
+    </CaptionTipHost>
   );
 }
 

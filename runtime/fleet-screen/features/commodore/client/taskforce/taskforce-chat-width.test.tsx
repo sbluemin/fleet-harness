@@ -255,7 +255,13 @@ describe("taskforce chat width", () => {
     });
     const btn = mountNode!.querySelector<HTMLButtonElement>('[data-testid="taskforce-roundtable-continue"]');
     expect(btn).not.toBeNull();
-    expect(btn!.textContent).toContain("원탁에서 계속");
+    expect(btn!.textContent).toBe("");
+    expect(btn!.querySelector("svg")).not.toBeNull();
+    expect(btn!.getAttribute("title")).toBeNull();
+    expect(btn!.getAttribute("aria-label")).toContain("더 월드 원탁에서");
+    const tip = btn!.closest(".fleet-caption-slot")?.querySelector<HTMLElement>(".fleet-caption-tip");
+    expect(tip?.textContent).toBe("원탁에서 계속");
+    expect(tip?.getAttribute("aria-hidden")).toBe("true");
     act(() => { btn!.click(); });
     expect(openTaskforce).toHaveBeenCalledWith("tf-1");
   });
