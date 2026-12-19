@@ -66,6 +66,7 @@ export interface CommandBoardStoreState {
   readonly searchQuery: string;
   readonly searchOpen: boolean;
   readonly collapsedLanes: ReadonlySet<string>;
+  readonly expandedDone: ReadonlySet<string>;
   readonly selectedCardId: string | null;
   readonly returnTarget: CommandBoardReturnTarget | null;
   readonly resumeReview: ReviewOrigin | null;
@@ -174,6 +175,7 @@ interface CommandBoardBucket {
   searchQuery: string;
   searchOpen: boolean;
   collapsedLanes: ReadonlySet<string>;
+  expandedDone: ReadonlySet<string>;
   selectedCardId: string | null;
   returnTarget: CommandBoardReturnTarget | null;
   resumeReview: ReviewOrigin | null;
@@ -191,6 +193,7 @@ interface CommandBoardBucketPatch {
   searchQuery?: string;
   searchOpen?: boolean;
   collapsedLanes?: ReadonlySet<string>;
+  expandedDone?: ReadonlySet<string>;
   selectedCardId?: string | null;
   returnTarget?: CommandBoardReturnTarget | null;
   resumeReview?: ReviewOrigin | null;
@@ -208,6 +211,7 @@ function makeSnapshot(bucket: Omit<CommandBoardBucket, "server" | "quickDrafts" 
     searchQuery: bucket.searchQuery,
     searchOpen: bucket.searchOpen,
     collapsedLanes: bucket.collapsedLanes,
+    expandedDone: bucket.expandedDone,
     selectedCardId: bucket.selectedCardId,
     returnTarget: bucket.returnTarget,
     resumeReview: bucket.resumeReview,
@@ -225,6 +229,7 @@ function createBucket(server: ServerStore | null): CommandBoardBucket {
     searchQuery: "",
     searchOpen: false,
     collapsedLanes: EMPTY_SET,
+    expandedDone: EMPTY_SET,
     selectedCardId: null as string | null,
     returnTarget: null as CommandBoardReturnTarget | null,
     resumeReview: null,
@@ -249,6 +254,7 @@ function resetBucketFields(bucket: CommandBoardBucket): void {
   bucket.searchQuery = "";
   bucket.searchOpen = false;
   bucket.collapsedLanes = EMPTY_SET;
+  bucket.expandedDone = EMPTY_SET;
   bucket.selectedCardId = null;
   bucket.returnTarget = null;
   bucket.resumeReview = null;
@@ -299,6 +305,7 @@ function updateBucket(
   if (patch.searchQuery !== undefined) bucket.searchQuery = patch.searchQuery;
   if (patch.searchOpen !== undefined) bucket.searchOpen = patch.searchOpen;
   if (patch.collapsedLanes !== undefined) bucket.collapsedLanes = patch.collapsedLanes;
+  if (patch.expandedDone !== undefined) bucket.expandedDone = patch.expandedDone;
   if (patch.selectedCardId !== undefined) bucket.selectedCardId = patch.selectedCardId;
   if (patch.returnTarget !== undefined) bucket.returnTarget = patch.returnTarget;
   bucket.snapshot = makeSnapshot(bucket);
@@ -538,6 +545,15 @@ export function toggleCommandBoardLaneCollapsed(commodoreId: string, targetServe
   if (next.has(commodoreId)) next.delete(commodoreId);
   else next.add(commodoreId);
   updateBucket(bucket, { collapsedLanes: next });
+}
+
+export function setCommandBoardDoneExpanded(key: string, expanded: boolean, targetServer?: ServerStore | null): void {
+  const bucket = resolveBucket(targetServer);
+  if (bucket.expandedDone.has(key) === expanded) return;
+  const next = new Set(bucket.expandedDone);
+  if (expanded) next.add(key);
+  else next.delete(key);
+  updateBucket(bucket, { expandedDone: next });
 }
 
 export function setCommandBoardSelectedCardId(selectedCardId: string | null, targetServer?: ServerStore | null): void {

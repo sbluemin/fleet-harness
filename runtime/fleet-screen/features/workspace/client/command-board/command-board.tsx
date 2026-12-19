@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ChangeEvent, type CSSProperties, type DragEvent, type KeyboardEvent, type RefObject } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ChangeEvent, type CSSProperties, type DragEvent, type KeyboardEvent, type RefObject } from "react";
 import type { PersonHoldTarget } from "@fleet-console/protocol/features/objectives/shared/types";
 import { getConsoleAreaRect, getFixedOrigin } from "@fleet-console/ui/console-area";
 import { PopupPortal, usePopupDismiss, usePopupLayerId } from "@fleet-console/ui/popup-layer";
@@ -19,6 +19,7 @@ import {
 } from "../../../../core/client/src/runtime/scroll-memory.js";
 import { CommodoreReferenceInput, type CommodoreReferenceInputHandle, type CommodoreReferenceValue } from "../../../commodore/client/commodore-reference-input.js";
 import { getT as getCommodoreT } from "../../../commodore/client/i18n/index.js";
+import { ObjectiveStatusSection } from "../../../commodore/client/objective-status-section.js";
 import { CommodoreAvatar } from "../../../commodore/client/commodore-avatar.js";
 import { openCommodoreConversation, revealCommodoreTurn } from "../../../commodore/client/commodore-conversation.js";
 import { messageCommodore, type CommodoreMessageReceipt } from "../../../commodore/client/commodore-state.js";
@@ -60,6 +61,7 @@ import {
   getQuickDraft,
   recordCommandBoardMove,
   reconcileCommandBoardMoves,
+  setCommandBoardDoneExpanded,
   setCommandBoardOnlyAttention,
   setCommandBoardOnlyDue,
   setCommandBoardOnlyOverdue,
@@ -288,6 +290,7 @@ function useCommandBoardScrollMemory(
   }, [ready, scrollKey, scrollerRef, serverStore]);
 }
 
+const DONE_PREVIEW_COUNT = 4;
 const EXIT_MOTION_FALLBACK_MS = 180;
 const PACKET_EXIT_MOTION_MS = 170;
 const CARD_FLIP_DURATION_MS = 240;
@@ -965,6 +968,17 @@ export function CommandBoardStage() {
     + (onlyOverdue ? 1 : 0)
     + (trimmedSearch.length > 0 ? 1 : 0);
   const isFiltered = activeFilterCount > 0;
+  const sectionId = useId();
+  // 보기 전환이나 검색 해제 후에도 선택한 완료 카드가 접힌 목록 뒤로 사라지지 않게 한다.
+  const selectedDone = !isFiltered && !inTriage && selectedCard?.column === "done" ? selectedCard : null;
+  const selectedDoneKey = store.viewMode === "commodore" ? selectedDone?.commodoreId : "unified";
+  const selectedInTail = selectedDone && doneVisible
+    .filter((item) => selectedDoneKey === "unified" || item.commodoreId === selectedDoneKey)
+    .findIndex((item) => item.id === selectedDone.id) >= DONE_PREVIEW_COUNT ? selectedDone.id : null;
+  useLayoutEffect(() => {
+    if (selectedInTail && selectedDoneKey) setCommandBoardDoneExpanded(selectedDoneKey, true, activeServer);
+  }, [activeServer, selectedDoneKey, selectedInTail]);
+
   const showFilteredDockBadge = isFiltered && filteredTriageTotal !== unfilteredTriageTotal;
   const dockBadgeText = showFilteredDockBadge
     ? `${filteredTriageTotal}/${unfilteredTriageTotal}`
@@ -1285,6 +1299,30 @@ export function CommandBoardStage() {
           triggerCardSettle(item.id);
         }}
       />
+    );
+  };
+
+  const renderColumnCards = (items: readonly CommandBoardCardItem[], commodoreId?: string) => {
+    const card = (item: CommandBoardCardItem) => renderCard(item, { hideCommodore: !!commodoreId, draggable: true });
+    if (isFiltered || items[0]?.column !== "done" || items.length <= DONE_PREVIEW_COUNT) return items.map(card);
+
+    const key = commodoreId ?? "unified";
+    const expanded = store.expandedDone.has(key);
+    const remaining = items.slice(DONE_PREVIEW_COUNT);
+    return (
+      <>
+        {items.slice(0, DONE_PREVIEW_COUNT).map(card)}
+        <ObjectiveStatusSection
+          section="completed"
+          className="command-board-done-more"
+          idBase={`${sectionId}-${key}`}
+          label={expanded ? t("commandBoard.done.less") : t("commandBoard.done.more", { n: remaining.length })}
+          open={expanded}
+          onToggle={() => setCommandBoardDoneExpanded(key, !expanded, activeServer)}
+        >
+          {remaining.map(card)}
+        </ObjectiveStatusSection>
+      </>
     );
   };
 
@@ -1837,7 +1875,7 @@ export function CommandBoardStage() {
                                   />
                                 ) : null}
                                 {colItems.length > 0
-                                  ? colItems.map((item) => renderCard(item, { draggable: true }))
+                                  ? renderColumnCards(colItems)
                                   : !showDropPlaceholder
                                     ? <div className="command-board-col-empty">{t("commandBoard.col.empty")}</div>
                                     : null}
@@ -1955,7 +1993,7 @@ export function CommandBoardStage() {
                                               />
                                             ) : null}
                                             {cellItems.length > 0
-                                              ? cellItems.map((item) => renderCard(item, { hideCommodore: true, draggable: true }))
+                                              ? renderColumnCards(cellItems, comm.id)
                                               : null}
                                             {col.id === "fresh" ? renderQuickAddButton(() => {
                                               setModal({ kind: "create", defaultCommodoreId: comm.id });
