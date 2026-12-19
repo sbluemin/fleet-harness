@@ -133,11 +133,7 @@ export const FLEET_MEMBER_TOOL_NAMES = [
   "objective_mine", "objective_read", "objective_search", "evidence_dir", "result_seal", "message_commander",
 ] as const;
 
-export type ObjectiveMcpStore = ObjectiveStore & {
-  standingDecisions?(objectiveId: string): readonly { readonly id: string; readonly text: string }[];
-};
-
-export function createObjectiveMcpTools(ctx: ObjectivesFeatureDeps, store: ObjectiveMcpStore, launch: LaunchService, prStatus?: PrStatusService): readonly ConsoleMcpTool[] {
+export function createObjectiveMcpTools(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, launch: LaunchService, prStatus?: PrStatusService): readonly ConsoleMcpTool[] {
   const { objectiveView: boardView } = createBoardViews(ctx, store);
   const commanderContext = createCommanderContext();
   const objectiveView = (objective: Objective) => { prStatus?.refresh(objective.id); return boardView(store.find(objective.id) ?? objective); };
@@ -198,7 +194,7 @@ export function createObjectiveMcpTools(ctx: ObjectivesFeatureDeps, store: Objec
     const read = store.setEdited(objective.id, null);
     renumber(read);
     const view = objectiveView(read);
-    const context = commanderContext.read(read.id, sessionKeyOf(read.id, sessionLabel), store.standingDecisions?.(read.id));
+    const context = commanderContext.read(read.id, sessionKeyOf(read.id, sessionLabel), store.standingDecisions(read.id));
     return context ? { ...view, commanderContext: context } : view;
   };
 
@@ -497,7 +493,7 @@ export function createObjectiveMcpTools(ctx: ObjectivesFeatureDeps, store: Objec
  * `fleet-commander` 서버용 — 같은 보드 코드 한 곳을 공유한다. 지휘관은 20개 전부를 받는다.
  * 구성원 전용 필터는 구성원 서버 임무에서 같은 원천으로 가른다.
  */
-export function createCommanderMcpTools(ctx: ObjectivesFeatureDeps, store: ObjectiveMcpStore, launch: LaunchService, prStatus?: PrStatusService): readonly ConsoleMcpTool[] {
+export function createCommanderMcpTools(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, launch: LaunchService, prStatus?: PrStatusService): readonly ConsoleMcpTool[] {
   return withAntigravitySchemas(renamedTools(withMineRole(createObjectiveMcpTools(ctx, store, launch, prStatus), MINE_COMMANDER_ROLE), COMMANDER_TOOL_RENAMES));
 }
 
@@ -505,7 +501,7 @@ export function createCommanderMcpTools(ctx: ObjectivesFeatureDeps, store: Objec
  * `fleet-member` 서버용 — 같은 보드 코드 한 곳을 공유한다. 구성원 6개만 싣고,
  * 지휘관 전용 14개는 서버에 두지 않는다(실행 거절이 아니라 수신 자체가 없다). 권한 검사는 그대로다.
  */
-export function createMemberMcpTools(ctx: ObjectivesFeatureDeps, store: ObjectiveMcpStore, launch: LaunchService, prStatus?: PrStatusService): readonly ConsoleMcpTool[] {
+export function createMemberMcpTools(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, launch: LaunchService, prStatus?: PrStatusService): readonly ConsoleMcpTool[] {
   const allowed = new Set<string>(Object.keys(MEMBER_TOOL_RENAMES));
   return withAntigravitySchemas(renamedTools(withMineRole(createObjectiveMcpTools(ctx, store, launch, prStatus).filter((tool) => allowed.has(tool.name)), MINE_MEMBER_ROLE), MEMBER_TOOL_RENAMES));
 }

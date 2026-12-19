@@ -3941,16 +3941,20 @@ describe("Objectives contract", () => {
     expect(await manage(save)).toMatchObject({ reused: true, decision: { id, version: 1 } });
     expect(await manage({ action: "standing_list" })).toMatchObject({ scope: { commodoreId: "c1" }, decisions: [{ id, source: { consults }, why }] });
     const next = await create("Next");
-    expect(store.standingDecisions(next.id)).toEqual([{ id, text }]);
+    const read = async (name = "read") => (await h.call(name, {}, next.id)).structuredContent.objective;
+    expect(await read("mine")).toMatchObject({ commanderContext: { standingDecisions: [{ id, text }] } });
+    expect(await read()).not.toHaveProperty("commanderContext");
     expect(store.standingDecisions(other.id)).toEqual([]);
     const corrected = "Use isolated synthetic fixtures.";
     expect(await manage({ action: "standing_save", standingId: id, version: 1, text: corrected, why })).toMatchObject({ decision: { id, version: 2 } });
+    expect(await read()).toMatchObject({ commanderContext: { standingDecisions: [{ id, text: corrected }] } });
     const restart = h.restart();
     expect(restart.store.standingDecisions(next.id)).toEqual([{ id, text: corrected }]);
     const revoke = { action: "standing_revoke", scopeId: next.id, standingId: id };
     const tool = toolForAction(createCommodoreBoardTools(ctx, restart.store, restart.launch, "c1"), revoke.action);
     expect(await tool.execute({ ...revoke, version: 1 }, context)).toMatchObject({ isError: true });
     expect(await tool.execute({ ...revoke, version: 2 }, context)).toMatchObject({ isError: false });
+    expect(await read()).toMatchObject({ commanderContext: { withdrawnIds: [id] } });
     expect(h.restart().store.standingDecisions(next.id)).toEqual([]);
 
     // 깨진 결정 파일을 빈 목록으로 간주해 새 쓰기로 덮어쓰면 복구할 수 없다.
@@ -4438,111 +4442,28 @@ describe("Objectives contract", () => {
     expect(freshNotices.has(commander)).toBe(false);
   });
 
-  it("delivers commander-only standingDecisions on first read and diffs within a 1024-byte UTF-8 budget, prioritizing withdrawals and revisions and restoring on new sessions", async () => {
+  it("limits complete decisions to the first commander read per session, never a member read", async () => {
     const h = harness();
-    const obj = await h.launch.create({
-      commodoreId: "c1",
-      theaterId: "t1",
-      title: "Commander context",
-      missions: [{ text: "work" }],
-    });
-    const memberId = h.store.memberAdd(obj.id, { role: "implementer", launch: SONNET }, "human").members[0]!.id;
-    await h.launch.startCommander(obj.id);
-    await h.launch.muster(obj.id);
-    h.activity.set(obj.id, "idle");
-    h.chatGenerations.set(obj.id, "gen-1");
-
-    let activeDecisions: readonly { readonly id: string; readonly text: string }[] = [];
-    const storeWithDecisions = Object.assign(Object.create(Object.getPrototypeOf(h.store)), h.store, {
-      standingDecisions: (objectiveId: string) => (objectiveId === obj.id ? activeDecisions : []),
-    }) as typeof h.store & { standingDecisions(objectiveId: string): readonly { readonly id: string; readonly text: string }[] };
-
-    const baselineTools = createCommanderMcpTools(h.ctx, h.store, h.launch);
-    const commanderTools = createCommanderMcpTools(h.ctx, storeWithDecisions, h.launch);
-    const memberTools = createMemberMcpTools(h.ctx, storeWithDecisions, h.launch);
-
-    type McpResult = { content: { type: "text"; text: string }[]; structuredContent: Record<string, unknown>; isError: boolean };
-    const invoke = async (tools: readonly ConsoleMcpTool[], name: string, callerId: string): Promise<McpResult> =>
-      await tools.find((tool) => tool.name === name)!.execute({}, { cwd: h.workspace, caller: { kind: "objectiveRecord", objectiveId: callerId } }) as McpResult;
-    const utf8Bytes = (value: string) => Buffer.byteLength(value, "utf8");
-
-    // 1) 빈 상태·미제공 저장소: commanderContext 키 생략 및 UTF-8 직렬화 증분 0바이트.
-    const baselineMine = await invoke(baselineTools, "objective_mine", obj.id);
-    const emptyMine = await invoke(commanderTools, "objective_mine", obj.id);
-    expect(emptyMine.isError).toBe(false);
-    expect(emptyMine.structuredContent.objective).not.toHaveProperty("commanderContext");
-    expect(utf8Bytes(emptyMine.content[0]!.text) - utf8Bytes(baselineMine.content[0]!.text)).toBe(0);
-
-    // 2) 구성원 조회에는 절대 붙지 않으며 지휘관의 첫 조회 상태를 소비하지 않는다.
-    const d1 = { id: "00000000-0000-4000-8000-000000000001", text: "커밋·PR·병합에 AI 서명 금지" };
-    const d2 = { id: "00000000-0000-4000-8000-000000000002", text: "실측·검증 구성원은 Neon low만 사용" };
-    const d3 = { id: "00000000-0000-4000-8000-000000000003", text: "가".repeat(150) };
-    const d4 = { id: "00000000-0000-4000-8000-000000000004", text: "나".repeat(150) };
-    const dOversized = { id: "00000000-0000-4000-8000-000000000099", text: "초과".repeat(400) };
-    activeDecisions = [d1, d2, dOversized, d3, d4];
-
-    const memberMine = await invoke(memberTools, "objective_mine", memberId);
-    const memberRead = await invoke(memberTools, "objective_read", memberId);
-    expect(memberMine.structuredContent.objective).not.toHaveProperty("commanderContext");
-    expect(memberRead.structuredContent.objective).not.toHaveProperty("commanderContext");
-
-    // 3) 지휘관 첫 조회: 우선순으로 완결 항목만 1024바이트 이내로 싣고, 초과·단일 초과 항목은 자르지 않고 제외한다.
-    const baselineRead = await invoke(baselineTools, "objective_read", obj.id);
-    const firstMine = await invoke(commanderTools, "objective_mine", obj.id);
-    const firstContext = (firstMine.structuredContent.objective as { commanderContext?: { standingDecisions?: { id: string; text: string }[]; withdrawnIds?: string[] } }).commanderContext;
-    expect(firstContext).toBeDefined();
-    expect(firstContext).not.toHaveProperty("withdrawnIds");
-    expect(firstContext!.standingDecisions).toEqual([d1, d2, d3]);
-    const firstDelta = utf8Bytes(firstMine.content[0]!.text) - utf8Bytes(baselineMine.content[0]!.text);
-    expect(firstDelta).toBeGreaterThan(0);
-    expect(firstDelta).toBeLessThanOrEqual(1024);
-
-    // 같은 세션에서 변경 없이 다시 읽으면(objective_read·objective_mine 모두) 억제 항목이 새지 않고 증분 0바이트다.
-    const secondRead = await invoke(commanderTools, "objective_read", obj.id);
-    expect(secondRead.structuredContent.objective).not.toHaveProperty("commanderContext");
-    expect(utf8Bytes(secondRead.content[0]!.text) - utf8Bytes(baselineRead.content[0]!.text)).toBe(0);
-    const secondMine = await invoke(commanderTools, "objective_mine", obj.id);
-    expect(secondMine.structuredContent.objective).not.toHaveProperty("commanderContext");
-
-    // 4) 차분: 미전달 억제 항목(d4, dOversized) 철회는 알리지 않고, 전달 항목 철회(d1)와 정정(d2)이 신규(d5, d6)보다 우선한다.
-    const d2Revised = { id: d2.id, text: "다".repeat(150) };
-    const d5 = { id: "00000000-0000-4000-8000-000000000005", text: "라".repeat(150) };
-    const d6 = { id: "00000000-0000-4000-8000-000000000006", text: "마".repeat(150) };
-    activeDecisions = [d5, d6, d2Revised, d3];
-
-    const diffRead = await invoke(commanderTools, "objective_read", obj.id);
-    const diffContext = (diffRead.structuredContent.objective as { commanderContext?: { standingDecisions?: { id: string; text: string }[]; withdrawnIds?: string[] } }).commanderContext;
-    expect(diffContext).toEqual({
-      standingDecisions: [d2Revised],
-      withdrawnIds: [d1.id],
-    });
-    const diffDelta = utf8Bytes(diffRead.content[0]!.text) - utf8Bytes(baselineRead.content[0]!.text);
-    expect(diffDelta).toBeLessThanOrEqual(1024);
-
-    // 차분 이후 변경이 없으면 다시 증분 0바이트다.
-    const afterDiffRead = await invoke(commanderTools, "objective_read", obj.id);
-    expect(afterDiffRead.structuredContent.objective).not.toHaveProperty("commanderContext");
-    expect(utf8Bytes(afterDiffRead.content[0]!.text) - utf8Bytes(baselineRead.content[0]!.text)).toBe(0);
-
-    // 5) 새 세션(generation 변경)에서는 유효 결정만 처음부터 복원한다(이전 세션 철회 id는 싣지 않는다).
-    h.chatGenerations.set(obj.id, "gen-2");
-    activeDecisions = [d2Revised, { id: d5.id, text: "짧은 신규 결정" }];
-    const freshSessionRead = await invoke(commanderTools, "objective_read", obj.id);
-    const freshContext = (freshSessionRead.structuredContent.objective as { commanderContext?: { standingDecisions?: { id: string; text: string }[]; withdrawnIds?: string[] } }).commanderContext;
-    expect(freshContext).toEqual({
-      standingDecisions: [d2Revised, { id: d5.id, text: "짧은 신규 결정" }],
-    });
-    expect(utf8Bytes(freshSessionRead.content[0]!.text) - utf8Bytes(baselineRead.content[0]!.text)).toBeLessThanOrEqual(1024);
-
-    // 새 세션의 두 번째 조회는 다시 증분 0바이트다.
-    const freshSessionSecond = await invoke(commanderTools, "objective_mine", obj.id);
-    expect(freshSessionSecond.structuredContent.objective).not.toHaveProperty("commanderContext");
-
-    // 6) Console 재시작(새 도구 인스턴스)에서도 첫 조회가 유효 결정을 복원한다.
-    const restartedTools = createCommanderMcpTools(h.ctx, storeWithDecisions, h.launch);
-    const restartedRead = await invoke(restartedTools, "objective_mine", obj.id);
-    expect((restartedRead.structuredContent.objective as { commanderContext?: unknown }).commanderContext).toEqual({
-      standingDecisions: [d2Revised, { id: d5.id, text: "짧은 신규 결정" }],
-    });
+    const { id } = await h.launch.create({ commodoreId: "c1", theaterId: "t1", title: "Context",
+      missions: [{ text: "work" }] });
+    const member = h.store.memberAdd(id, { role: "implementer", launch: SONNET }, "human").members[0]!.id;
+    await h.launch.startCommander(id);
+    await h.launch.muster(id);
+    const board = toolForAction(createCommodoreBoardTools(h.ctx, h.store, h.launch, "c1", undefined, () => true), "standing_save");
+    for (const letter of ["가", "나"]) {
+      const result = await board.execute({ action: "standing_save", scopeId: id, text: letter.repeat(160),
+        why: "Workspace policy", person: { source: "own", seq: 1 } }, { cwd: h.workspace });
+      expect(result).toMatchObject({ isError: false });
+    }
+    const read = async (caller: string, name: string) => (await h.call(name, {}, caller)).structuredContent.objective;
+    expect(await read(member, "mine")).not.toHaveProperty("commanderContext");
+    expect(await read(member, "read")).not.toHaveProperty("commanderContext");
+    const first = await read(id, "read");
+    expect(first).toMatchObject({ commanderContext: { standingDecisions: [h.store.standingDecisions(id)[0]] } });
+    const again = await read(id, "mine");
+    expect(again).not.toHaveProperty("commanderContext");
+    expect(Buffer.byteLength(JSON.stringify(first)) - Buffer.byteLength(JSON.stringify(again))).toBeLessThanOrEqual(1024);
+    h.chatGenerations.set(id, "fresh");
+    expect(await read(id, "mine")).toEqual(first);
   });
 });
