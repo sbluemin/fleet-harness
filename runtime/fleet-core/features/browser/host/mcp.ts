@@ -122,7 +122,7 @@ function stripNullKeys(value: unknown): unknown {
       out[key] = item.map((entry) => stripNullKeys(entry));
       continue;
     }
-    out[key] = key === "within" || key === "target" || key === "condition" || key === "expect" || key === "observe_within" || key === "only_if" || key === "input"
+    out[key] = key === "within" || key === "target" || key === "condition" || key === "expect" || key === "observe" || key === "observe_within" || key === "only_if" || key === "input"
       ? stripNullKeys(item)
       : item;
   }
