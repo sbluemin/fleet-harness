@@ -102,36 +102,94 @@ final class ObjectiveOverlayRouter: ObservableObject {
 /// `ObjectiveBrowserStore` without clobbering each other's UI state or tearing down the board.
 @MainActor
 final class ObjectiveBrowserScreenState: ObservableObject {
-  @Published var activeTab: ObjectiveFlowColumn = .fresh
+  @Published var activeTab: ObjectiveFlowColumn
   @Published var selectedCommodoreFilterId: String?
-
-  init(initialCommodoreFilter: String? = nil) {
-    selectedCommodoreFilterId = initialCommodoreFilter
-  }
+  @Published private(set) var hasUserPickedTab: Bool = false
+  @Published private(set) var hasResolvedInitialTab: Bool
   @Published var selectedTarget: ObjectiveTargetKey? = nil
   @Published var scrollAnchorKey: ObjectiveTargetKey? = nil
   @Published var focusReturnKey: ObjectiveTargetKey? = nil
 
+  init(
+    initialCommodoreFilter: String? = nil,
+    initialTab: ObjectiveFlowColumn = .fresh,
+    hasResolvedInitialTab: Bool = false
+  ) {
+    self.activeTab = initialTab
+    self.selectedCommodoreFilterId = initialCommodoreFilter
+    self.hasResolvedInitialTab = hasResolvedInitialTab
+  }
+
+  /// Single-pass preference order matching Android: review -> active -> fresh -> done, fallback fresh.
+  static func preferredTab(for objectives: [ObjectiveItem]) -> ObjectiveFlowColumn {
+    var hasActive = false
+    var hasFresh = false
+    var hasDone = false
+    for item in objectives {
+      switch item.flowColumn {
+      case .review:
+        return .review
+      case .active:
+        hasActive = true
+      case .fresh:
+        hasFresh = true
+      case .done:
+        hasDone = true
+      }
+    }
+    if hasActive { return .active }
+    if hasFresh { return .fresh }
+    if hasDone { return .done }
+    return .fresh
+  }
+
+  func syncInitialTabIfNeeded(from store: ObjectiveBrowserStore) {
+    guard !hasUserPickedTab, !hasResolvedInitialTab, selectedTarget == nil,
+          store.phase == .loaded, !store.isContentHidden else {
+      return
+    }
+    let preferred = Self.preferredTab(
+      for: store.filteredObjectives(commodoreFilterId: selectedCommodoreFilterId)
+    )
+    hasResolvedInitialTab = true
+    if activeTab != preferred {
+      activeTab = preferred
+    }
+  }
+
   func selectTab(_ column: ObjectiveFlowColumn) {
+    hasUserPickedTab = true
+    hasResolvedInitialTab = true
     activeTab = column
   }
 
   func selectCommodoreFilter(_ commodoreId: String?, roster: [CommodoreSummary]) {
+    let resolved: String?
     if let commodoreId, !roster.contains(where: { $0.commodoreId == commodoreId }) {
-      selectedCommodoreFilterId = nil
-      return
+      resolved = nil
+    } else {
+      resolved = commodoreId
     }
-    selectedCommodoreFilterId = commodoreId
+    guard selectedCommodoreFilterId != resolved else { return }
+    selectedCommodoreFilterId = resolved
+    if !hasUserPickedTab {
+      hasResolvedInitialTab = false
+    }
   }
 
   func reconcileRoster(_ roster: [CommodoreSummary]) {
     if let filterId = selectedCommodoreFilterId,
        !roster.contains(where: { $0.commodoreId == filterId }) {
       selectedCommodoreFilterId = nil
+      if !hasUserPickedTab {
+        hasResolvedInitialTab = false
+      }
     }
   }
 
   func openObjective(_ target: ObjectiveTargetKey) {
+    hasUserPickedTab = true
+    hasResolvedInitialTab = true
     scrollAnchorKey = target
     focusReturnKey = target
     selectedTarget = target
@@ -148,6 +206,9 @@ final class ObjectiveBrowserScreenState: ObservableObject {
   }
 
   func resetOnSessionChange() {
+    activeTab = .fresh
+    hasUserPickedTab = false
+    hasResolvedInitialTab = false
     selectedCommodoreFilterId = nil
     selectedTarget = nil
     scrollAnchorKey = nil
@@ -159,7 +220,8 @@ final class ObjectiveBrowserScreenState: ObservableObject {
 
 /// Read-only Objective browser backed by a single session-owned `ObjectiveBrowserStore`.
 /// - `initialTarget == nil` (`onOpenObjectives()`): Flow board across all commodores
-///   (commodore filter + 4 count tabs: Not started [default], In progress, Review, Done)
+///   (commodore filter + 4 count tabs: Not started, In progress, Review, Done;
+///   initially selecting the first non-empty tab in Review -> In progress -> Not started -> Done order)
 ///   with list -> detail -> back preserving tab, filter, scroll position, and accessibility focus.
 /// - `initialTarget != nil` (`onOpenObjective(commodoreId, objectiveId)`): opens that detail directly
 ///   and returns straight to the departure screen via `onReturnToOrigin`.
@@ -189,7 +251,21 @@ struct ObjectiveBrowserView: View {
     self.store = store
     self.avatarBook = avatarBook
     self.initialTarget = initialTarget
-    _screenState = StateObject(wrappedValue: ObjectiveBrowserScreenState(initialCommodoreFilter: initialCommodoreFilter))
+    let initialState: ObjectiveBrowserScreenState
+    if initialTarget == nil, store.phase == .loaded, !store.isContentHidden {
+      initialState = ObjectiveBrowserScreenState(
+        initialCommodoreFilter: initialCommodoreFilter,
+        initialTab: ObjectiveBrowserScreenState.preferredTab(
+          for: store.filteredObjectives(commodoreFilterId: initialCommodoreFilter)
+        ),
+        hasResolvedInitialTab: true
+      )
+    } else {
+      initialState = ObjectiveBrowserScreenState(
+        initialCommodoreFilter: initialCommodoreFilter
+      )
+    }
+    _screenState = StateObject(wrappedValue: initialState)
     self.strings = strings
     self.onArchiveStandalone = onArchiveStandalone
     self.onArchiveRootRecord = onArchiveRootRecord
@@ -442,6 +518,14 @@ private struct ObjectiveListDetailStack: View {
 
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+  private var initialTabReady: Bool {
+    !screenState.hasUserPickedTab
+      && !screenState.hasResolvedInitialTab
+      && screenState.selectedTarget == nil
+      && store.phase == .loaded
+      && !store.isContentHidden
+  }
+
   // A system NavigationStack push can still slide with Reduce Motion enabled.
   // Use the same selection for a fade-only layer, keeping the list and its offset alive.
   private var pushedTarget: Binding<ObjectiveTargetKey?> {
@@ -488,6 +572,11 @@ private struct ObjectiveListDetailStack: View {
       }
     }
     .transaction(value: reduceMotion) { $0.disablesAnimations = true }
+    .onChange(of: initialTabReady, initial: true) { _, ready in
+      if ready {
+        screenState.syncInitialTabIfNeeded(from: store)
+      }
+    }
   }
 
   private func detail(_ target: ObjectiveTargetKey, explicitBack: Bool) -> some View {

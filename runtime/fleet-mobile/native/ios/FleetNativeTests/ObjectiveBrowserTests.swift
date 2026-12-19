@@ -942,6 +942,87 @@ final class ObjectiveBrowserTests: XCTestCase {
       "Archived One"
     )
   }
+
+  func testFlowInitialTabPriorityPreservesUserSelectionFilterAndBackNavigation() async throws {
+    let reviewObj = ObjectiveItem(
+      id: "o-review", commodoreId: "c1", theaterId: "t1", title: "Review",
+      createdAt: 1, hasSession: true, commenced: true,
+      commander: ObjectiveCommanderInfo(started: true), awaitingReview: true
+    )
+    let activeObj = Self.makeObjective(id: "o-active", commodoreId: "c2", title: "Active", started: true)
+    let freshObj = Self.makeObjective(id: "o-fresh", commodoreId: "c2", title: "Fresh", started: false)
+    let doneObj = ObjectiveItem(
+      id: "o-done", commodoreId: "c2", theaterId: "t1", title: "Done",
+      createdAt: 1, hasSession: true, commenced: true,
+      commander: ObjectiveCommanderInfo(started: true), done: ObjectiveCompletion(at: 2)
+    )
+
+    XCTAssertEqual(ObjectiveBrowserScreenState.preferredTab(for: [doneObj, freshObj, activeObj, reviewObj]), .review)
+    XCTAssertEqual(ObjectiveBrowserScreenState.preferredTab(for: [doneObj, freshObj, activeObj]), .active)
+    XCTAssertEqual(ObjectiveBrowserScreenState.preferredTab(for: [doneObj, freshObj]), .fresh)
+    XCTAssertEqual(ObjectiveBrowserScreenState.preferredTab(for: [doneObj]), .done)
+    XCTAssertEqual(ObjectiveBrowserScreenState.preferredTab(for: []), .fresh)
+
+    let c1 = Self.makeCommodore(id: "c1", label: "Alpha")
+    let c2 = Self.makeCommodore(id: "c2", label: "Beta")
+    let scope = Self.makeScope(sessionKey: "s-tab", commodores: [c1, c2])
+    let fixture = ObjectiveFetchFixture()
+    // Initial sync picks active when only active exists, and stays stable when a new review arrives later.
+    fixture.setBoard("c1", [])
+    fixture.setBoard("c2", [activeObj])
+
+    let store = ObjectiveBrowserStore(strings: ObjectiveStrings(isKorean: true), coalesceDelayNanoseconds: 0)
+    store.rebind(scope: scope, fetcher: fixture.makeFetcher())
+    await Self.waitUntil { store.phase == .loaded }
+
+    let screenState = ObjectiveBrowserScreenState()
+    screenState.syncInitialTabIfNeeded(from: store)
+    XCTAssertEqual(screenState.activeTab, .active)
+    XCTAssertTrue(screenState.hasResolvedInitialTab)
+
+    fixture.setBoard("c1", [reviewObj])
+    store.refresh(reason: .manual)
+    await Self.waitUntil { store.count(in: .review) == 1 }
+    screenState.syncInitialTabIfNeeded(from: store)
+    XCTAssertEqual(screenState.activeTab, .active)
+
+    // Before a manual tab pick, switching commodore filter re-resolves once for that filter.
+    screenState.selectCommodoreFilter("c1", roster: [c1, c2])
+    XCTAssertFalse(screenState.hasResolvedInitialTab)
+    screenState.syncInitialTabIfNeeded(from: store)
+    XCTAssertEqual(screenState.activeTab, .review)
+
+    // Manual tab pick stays fixed across filter changes and board updates.
+    screenState.selectTab(.done)
+    screenState.selectCommodoreFilter("c2", roster: [c1, c2])
+    screenState.syncInitialTabIfNeeded(from: store)
+    XCTAssertEqual(screenState.activeTab, .done)
+    XCTAssertTrue(screenState.hasUserPickedTab)
+
+    // Opening detail from an auto-selected tab and returning preserves tab, filter, and scroll anchor.
+    let reentryState = ObjectiveBrowserScreenState()
+    reentryState.selectCommodoreFilter("c2", roster: [c1, c2])
+    reentryState.syncInitialTabIfNeeded(from: store)
+    XCTAssertEqual(reentryState.activeTab, .active)
+
+    let target = ObjectiveTargetKey(commodoreId: "c2", objectiveId: "o-active")
+    reentryState.openObjective(target)
+    reentryState.returnToList()
+    reentryState.syncInitialTabIfNeeded(from: store)
+    XCTAssertEqual(reentryState.activeTab, .active)
+    XCTAssertEqual(reentryState.selectedCommodoreFilterId, "c2")
+    XCTAssertEqual(reentryState.scrollAnchorKey, target)
+
+    // Session change clears manual pick and resolution latch so the next session auto-selects again.
+    reentryState.resetOnSessionChange()
+    XCTAssertEqual(reentryState.activeTab, .fresh)
+    XCTAssertFalse(reentryState.hasUserPickedTab)
+    XCTAssertFalse(reentryState.hasResolvedInitialTab)
+    reentryState.syncInitialTabIfNeeded(from: store)
+    XCTAssertEqual(reentryState.activeTab, .review)
+
+    store.teardown()
+  }
 }
 
 // MARK: - Concurrency-Safe Test Doubles
