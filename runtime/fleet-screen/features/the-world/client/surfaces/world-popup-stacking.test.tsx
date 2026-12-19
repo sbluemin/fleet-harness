@@ -2579,4 +2579,84 @@ describe("World drawer composer auto-focus contract", () => {
     expect(mount.querySelector<HTMLButtonElement>('[data-testid="world-routine-run-rt-active"]')!.disabled).toBe(true);
     expect(mount.querySelector<HTMLButtonElement>('[data-testid="world-routine-toggle-rt-active"]')!.disabled).toBe(true);
   });
+
+  it("round-trips distinct objectives between World quest detail and open-in-console without losing the selected objective", () => {
+    vi.useFakeTimers();
+    try {
+      const commodoreActor: WorldActorSpec = {
+        ...SAMPLE_ACTOR,
+        id: "commodore:cmd-obs",
+        role: "commodore",
+        commodoreId: "cmd-obs",
+        name: "관측대 A",
+      };
+      const titles: Readonly<Record<string, string>> = {
+        "obj-alpha": "별빛 관측 기록 정리",
+        "obj-gap": "방울이 관측 공백 표시",
+      };
+      const openObjectiveInConsole = vi.fn();
+      const seenCalls: Array<{ readonly inspectedObjectiveId?: string | null; readonly initialIntent?: string | null }> = [];
+      const deps: TheWorldClientDeps = {
+        ...createStubDeps(),
+        openObjectiveInConsole,
+        useObjectiveTitle: (objectiveId) => (objectiveId ? titles[objectiveId] ?? null : null),
+        resolveObjectiveCommodoreId: () => "cmd-obs",
+        renderActorConversation: ({ inspectedObjectiveId, initialIntent }) => {
+          seenCalls.push({ inspectedObjectiveId, initialIntent });
+          return (
+            <div data-testid="stub-quest-detail" data-objective-id={inspectedObjectiveId ?? ""}>
+              {inspectedObjectiveId ? titles[inspectedObjectiveId] : "commodore"}
+            </div>
+          );
+        },
+      };
+
+      const mount = document.createElement("div");
+      document.body.appendChild(mount);
+      root = createRoot(mount);
+
+      const renderFor = (objectiveId: string) => {
+        act(() => {
+          enterTheWorld({ reducedMotion: true });
+          vi.advanceTimersByTime(250);
+          openActorPanel(commodoreActor.id, "goals", objectiveId);
+          root!.render(
+            <PopupLayerProvider slot={null}>
+              <div className="the-world-root">
+                <WorldPanelModal
+                  actor={commodoreActor}
+                  actors={[commodoreActor]}
+                  mode="goals"
+                  inspectedObjectiveId={objectiveId}
+                  deps={deps}
+                />
+              </div>
+            </PopupLayerProvider>,
+          );
+        });
+      };
+
+      // 1. First objective round-trip
+      renderFor("obj-alpha");
+      expect(mount.querySelector('[data-testid="world-drawer-objective-title"]')?.textContent).toBe("별빛 관측 기록 정리");
+      expect(seenCalls.at(-1)).toEqual({ inspectedObjectiveId: "obj-alpha", initialIntent: "goals" });
+      const openAlphaBtn = mount.querySelector<HTMLButtonElement>('[data-testid="world-drawer-open-in-console"]')!;
+      expect(openAlphaBtn.getAttribute("aria-label")).toContain("별빛 관측 기록 정리");
+      act(() => { openAlphaBtn.click(); });
+      expect(openObjectiveInConsole).toHaveBeenLastCalledWith("cmd-obs", "obj-alpha");
+      expect(getWorldStoreSnapshot().lifecycle).toBe("suspended");
+
+      // 2. Second distinct objective ("방울이 관측 공백 표시") round-trip under the same commodore
+      renderFor("obj-gap");
+      expect(mount.querySelector('[data-testid="world-drawer-objective-title"]')?.textContent).toBe("방울이 관측 공백 표시");
+      expect(seenCalls.at(-1)).toEqual({ inspectedObjectiveId: "obj-gap", initialIntent: "goals" });
+      const openGapBtn = mount.querySelector<HTMLButtonElement>('[data-testid="world-drawer-open-in-console"]')!;
+      expect(openGapBtn.getAttribute("aria-label")).toContain("방울이 관측 공백 표시");
+      act(() => { openGapBtn.click(); });
+      expect(openObjectiveInConsole).toHaveBeenLastCalledWith("cmd-obs", "obj-gap");
+      expect(getWorldStoreSnapshot().lifecycle).toBe("suspended");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

@@ -33,7 +33,7 @@ import { useTheaterInboxState } from "../theater-inbox/store.js";
 import { useDesktopRailEntries, type RailEntryBinding } from "../../../../core/client/src/chrome/pane/pane-registry.js";
 import { SETTINGS_RAIL_ENTRY_ID } from "../../../settings/client/settings-entry.js";
 import { objectiveRecordAvatarKey, type MongleState } from "@fleet-console/protocol/features/workspace/shared/avatars";
-import { CaptionTipHost } from "../components/caption-actions.js";
+import { CaptionTipHost, CaptionWorldGlyph } from "../components/caption-actions.js";
 import { TheaterGlyph } from "../components/theater-glyph.js";
 import { AvatarEditor, KeyedAvatar, ObjectiveAvatar, objectiveRecordAvatarRole, objectiveRecordMongleState } from "../avatars.js";
 import { useAvatarAccent } from "../avatar-accent.js";
@@ -1760,6 +1760,38 @@ function ConversationColumn({ state, objectiveRecord, language, objectiveRecordK
     } : {}),
   } : null;
 
+  const { theWorld } = useFeatureRegistry();
+  const subscribeWorldEnabled = useCallback(
+    (listener: () => void) => (theWorld?.subscribeEnabled ? theWorld.subscribeEnabled(listener) : () => {}),
+    [theWorld],
+  );
+  const readWorldEnabled = useCallback(
+    () => (theWorld?.isEnabled ? theWorld.isEnabled() : false),
+    [theWorld],
+  );
+  const theWorldEnabled = useSyncExternalStore(subscribeWorldEnabled, readWorldEnabled, () => false);
+  const worldCommodoreId = chipCommodoreId ?? objectiveRecord.commodoreId ?? findAnyObjective(objectiveRecord.id)?.commodoreId ?? "";
+  const canOpenWorldQuest = theWorldEnabled
+    && typeof theWorld?.enterObjectiveQuest === "function"
+    && (isObjectiveCluster || Boolean(worldCommodoreId));
+  const worldQuestLabel = t("conversation.pill.openInWorld");
+  const worldQuestAria = t("conversation.pill.openInWorldAria", { title: objectiveRecord.title });
+  const worldQuestControl = canOpenWorldQuest ? (
+    <CaptionTipHost label={worldQuestLabel}>
+      <button
+        type="button"
+        className="fleet-caption-action conversation-world-quest-btn"
+        data-testid="objective-world-quest-shortcut"
+        data-objective-id={objectiveRecord.id}
+        aria-label={worldQuestAria}
+        onPointerDown={(event) => { event.stopPropagation(); }}
+        onClick={() => { theWorld.enterObjectiveQuest(worldCommodoreId, objectiveRecord.id); }}
+      >
+        <CaptionWorldGlyph />
+      </button>
+    </CaptionTipHost>
+  ) : null;
+
   return (
     <div className={`conversation-column${isObjectiveCluster ? " has-avatar-header" : ""}`}>
       <div className="conversation-pill-row" ref={pillRowRef}>
@@ -1769,12 +1801,14 @@ function ConversationColumn({ state, objectiveRecord, language, objectiveRecordK
             config={clusterHeaderConfig}
             title={objectiveRecord.title}
             subtitle={bodyOwnerLabel ? <span className="conversation-pill-sub">› {bodyOwnerLabel}</span> : null}
+            controls={worldQuestControl}
             groupAriaLabel={t("conversation.pill.avatarGroupAria", { title: objectiveRecord.title })}
             takeover={pill.takeover}
           />
         ) : (
           <ConversationPill takeover={pill.takeover} onPress={handlePillPress} label={t("conversation.pill.profileAria", { title: objectiveRecord.title })}
-            lead={headerLeadChip}>
+            lead={headerLeadChip}
+            controls={worldQuestControl}>
               <ObjectiveAvatar objectiveRecord={objectiveRecord} state={objectiveMongleState} size={20} label={objectiveRecord.title} decorative className="conversation-pill-mark" />
               <span className="conversation-pill-title">{objectiveRecord.title}</span>
               {bodyOwnerLabel ? <span className="conversation-pill-sub">› {bodyOwnerLabel}</span> : null}
