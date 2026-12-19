@@ -92,14 +92,16 @@ describe("launch controller", () => {
       pushEntry: vi.fn(async (target) => { expect(target).toBe(entry); order.push("entry"); }),
       startOrAdopt: vi.fn(async () => { order.push("start"); return "http://127.0.0.1:4310/console/"; }),
       handoffOrigin: vi.fn((origin) => { order.push(`origin=${origin}`); }),
-      // An old Console without an anchor must still settle, clear history, and release the entry cover.
-      brandTarget: async () => { order.push("target-unavailable"); return undefined; },
+      waitForScreenReady: async () => { order.push("screen-ready"); },
       settleHandoff: async (target) => { expect(target).toBe(entry); order.push("settled"); },
       onConsoleLoaded: () => { order.push("console-loaded"); },
       dismissEntry: () => { order.push("entry-dismissed"); },
     });
     await controller.start();
-    expect(order).toEqual(["entry", "show", "start", "origin=http://127.0.0.1:4310", "handoff", "target-unavailable", "entry", "settled", "history-cleared", "console-loaded", "entry-dismissed"]);
+    expect(order).toEqual(["entry", "show", "start", "origin=http://127.0.0.1:4310", "handoff", "screen-ready", "entry", "settled", "history-cleared", "console-loaded", "entry-dismissed"]);
+
+    // The transition needs no renderer geometry, including when the Console has no logo.
+    expect(contents.executeJavaScript).not.toHaveBeenCalled();
 
     // Failed navigation must also remove the cover without announcing a successful handoff.
     order.length = 0;

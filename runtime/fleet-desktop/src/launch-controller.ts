@@ -1,5 +1,4 @@
 import { LIFECYCLE_WAIT_NOTICE_MS } from "@fleet-console/protocol/lifecycle";
-import type { DesktopBrandTarget } from "@fleet-console/protocol/desktop/brand";
 import { describeConsoleLifecycleWait, parseConsoleLifecycleWait, type ConsoleLifecycleWait } from "@fleet-console/protocol/lifecycle/wait";
 
 import type { EntryPageSnapshot, EntryPageWebContents, EntryPalette, EntryTone, EntryZoom } from "./entry-page.js";
@@ -41,8 +40,6 @@ export interface LaunchControllerDependencies {
   readonly pushEntry: (contents: EntryPageWebContents, snapshot: EntryPageSnapshot) => Promise<void>;
   /** 수동 진입 덮개가 있으면 Console을 그 아래 먼저 적재한다. */
   readonly entryContents?: () => EntryPageWebContents | undefined;
-  /** 적재된 Console의 선택적 공개 닻. 구현은 반드시 상한을 둔다. */
-  readonly brandTarget?: () => Promise<DesktopBrandTarget | undefined>;
   readonly dismissEntry?: () => void;
   readonly startOrAdopt: (report: { wait(wait: EntryWait): void }) => Promise<string>;
   readonly dev?: boolean;
@@ -109,10 +106,9 @@ export function createLaunchController(dependencies: LaunchControllerDependencie
         zoom: dependencies.zoom ?? (() => undefined),
       };
       const entry = dependencies.entryContents?.() ?? window.webContents;
-      let brandTarget: DesktopBrandTarget | undefined;
       const push = async (state: RuntimeEntryState, detail?: string, progress?: number): Promise<void> => {
         if (window.isDestroyed?.()) return;
-        await dependencies.pushEntry(entry, { ...snapshotFor(context, state, detail, progress), ...(brandTarget ? { brandTarget } : {}) });
+        await dependencies.pushEntry(entry, snapshotFor(context, state, detail, progress));
       };
       await push(context.dev ? "dev" : "checking");
       dependencies.onWindowReady?.(push);
@@ -203,8 +199,8 @@ export function createLaunchController(dependencies: LaunchControllerDependencie
           if (dependencies.waitForScreenReady && !window.isDestroyed?.()) {
             await dependencies.waitForScreenReady().catch(() => undefined);
           }
-          brandTarget = await dependencies.brandTarget?.().catch(() => undefined);
         }
+        // 진입 화면은 고정 애니메이션으로 사라진다. 화면 준비 뒤 로고 좌표를 기다리지 않는다.
         await push("starting", "ready");
         if (!window.isDestroyed?.()) await settleHandoff(entry);
         if (!window.isDestroyed?.()) {
@@ -218,7 +214,7 @@ export function createLaunchController(dependencies: LaunchControllerDependencie
         }
         if (!window.isDestroyed?.()) dependencies.onConsoleLoaded?.();
       } finally {
-        // 닻·렌더러·적재 실패 어느 쪽도 덮개만 남겨 창을 가리지 않는다.
+        // 렌더러·적재 실패 어느 쪽도 덮개만 남겨 창을 가리지 않는다.
         dependencies.dismissEntry?.();
       }
       return window;
