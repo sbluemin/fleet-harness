@@ -24,45 +24,20 @@ const JOIN_PATH = "/api/v1/join";
 const STATUS_PATH = "/api/v1/status";
 const AGENT_WS_PATH = "/api/v1/agent/ws";
 const CLOSED_STORAGE_KEY = "fleet-web.connection.closed";
-const PRESENCE_PROFILE_KEY_COOKIE = "fleet_presence_key";
-
-function generatePresenceProfileKey(): string {
-  const bytes = new Uint8Array(16);
-  if (typeof globalThis.crypto?.getRandomValues === "function") {
-    globalThis.crypto.getRandomValues(bytes);
-  } else {
-    for (let i = 0; i < bytes.length; i += 1) {
-      bytes[i] = Math.floor(Math.random() * 256);
-    }
-  }
-  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
-}
-
-function readCookieValue(cookieHeader: string, name: string): string | null {
-  const prefix = `${name}=`;
-  for (const part of cookieHeader.split(";")) {
-    const trimmed = part.trim();
-    if (trimmed.startsWith(prefix)) {
-      return trimmed.slice(prefix.length);
-    }
-  }
-  return null;
-}
-
-/**
- * Browser-session-scoped temporary key shared across tabs in the same loopback browser profile.
- * Uses a session cookie (no Max-Age/Expires) scoped to `/api/v1/events/ticket` so it never
- * persists indefinitely in `localStorage` and clears when the browser session ends.
- */
+// The Console document must be able to read the same key in a second tab.
+// Cookies are shared across ports, so scope this non-credential hint by port.
 function resolveLocalBrowserPresenceProfileKey(): string | undefined {
   try {
     if (typeof document === "undefined") return undefined;
-    const existing = readCookieValue(document.cookie, PRESENCE_PROFILE_KEY_COOKIE);
-    if (existing !== null && isPresenceProfileKey(existing)) return existing;
-    const created = generatePresenceProfileKey();
-    if (!isPresenceProfileKey(created)) return undefined;
-    document.cookie = `${PRESENCE_PROFILE_KEY_COOKIE}=${created}; Path=/api/v1/events/ticket; SameSite=Strict`;
-    return created;
+    const name = `fleet_presence_${document.location.port || "default"}`;
+    const prefix = name + "=";
+    const existing = document.cookie.split(";").map(value => value.trim())
+      .find(value => value.startsWith(prefix))?.slice(prefix.length);
+    if (isPresenceProfileKey(existing)) return existing;
+    const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16));
+    const key = Array.from(bytes, b => b.toString(16).padStart(2, "0")).join("");
+    document.cookie = `${prefix}${key}; Path=/console; SameSite=Strict`;
+    return key;
   } catch {
     return undefined;
   }

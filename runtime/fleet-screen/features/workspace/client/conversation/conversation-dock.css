@@ -216,6 +216,7 @@
   gap: 1px;
 }
 .sidebar-emblem-presence-row {
+  flex: none;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -226,6 +227,14 @@
   font-size: var(--t-xs);
   color: var(--text-secondary);
 }
+@media (prefers-reduced-motion: no-preference) {
+  .sidebar-emblem-presence-row {
+    animation: presence-appear 160ms var(--ease-soft);
+    transition: opacity 160ms var(--ease-soft);
+  }
+  .sidebar-emblem-presence-detail { animation: presence-appear 120ms var(--ease-soft); }
+}
+@keyframes presence-appear { from { opacity: 0; } }
 .sidebar-emblem-presence-row.is-away {
   opacity: 0.6;
 }

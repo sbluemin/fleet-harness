@@ -133,9 +133,11 @@ function SidebarEmblemPresenceSection({ store }: { readonly store: ServerStore |
   }
 
   return (
-    <div className="sidebar-emblem-presence" role="none" aria-label={t("chrome.presence.devicesLabel")}>
-      <ul className="sidebar-emblem-presence-list" role="list">
+    <div className="sidebar-emblem-presence" role="none">
+      <ul className="sidebar-emblem-presence-list" aria-label={t("chrome.presence.devicesLabel")}>
         {snapshot.devices.map((device) => {
+          const name = device.name.replace(/^(Browser|Desktop) (?=\d+$)/, () =>
+            t(`chrome.presence.kind.${device.kind}`) + " ");
           const stateLabel = t(device.state === "online" ? "chrome.presence.state.online" : "chrome.presence.state.away");
           const activityText = device.activity
             ? `${t(presenceSurfaceLabelKey(device.activity.surface))} · ${t(presenceModeLabelKey(device.activity.mode))}`
@@ -154,12 +156,12 @@ function SidebarEmblemPresenceSection({ store }: { readonly store: ServerStore |
               </span>
               <span className="sidebar-emblem-presence-body">
                 <span className="sidebar-emblem-presence-title">
-                  <span className="sidebar-emblem-presence-name">{device.name}</span>
+                  <span className="sidebar-emblem-presence-name">{name}</span>
                   {device.isSelf ? (
                     <span className="sidebar-emblem-presence-self">{t("chrome.presence.thisDevice")}</span>
                   ) : null}
                 </span>
-                <span className="sidebar-emblem-presence-detail">{secondary}</span>
+                <span key={secondary} className="sidebar-emblem-presence-detail">{secondary}</span>
               </span>
               <span
                 className="sidebar-emblem-presence-dot"
