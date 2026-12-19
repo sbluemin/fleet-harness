@@ -1089,7 +1089,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
    */
   const tfNeedsJudgment = (entry: TaskforceLedgerEntry, commodoreId: string): boolean => {
     if (entry.speaker.kind === "system") return false;
-    if (entry.actions?.length && !entry.text) return false;
+    if (entry.deferred || (entry.actions?.length && !entry.text)) return false;
     if (entry.speaker.kind === "person") return !entry.mentions.length || entry.mentions.includes(commodoreId);
     const speakerId = entry.speaker.commodoreId;
     if (speakerId === commodoreId) return false;
@@ -1994,14 +1994,6 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
     // 말한 성원은 판단이 끝났다.
     const speaker = entry.speaker.kind === "commodore" ? entry.speaker.commodoreId : undefined;
     if (speaker) recordTfOutcome(event.taskforceId, speaker, "spoke", runners.get(speaker)?.tfJudgedSeqs?.get(event.taskforceId)?.at(-1));
-    // chain 상한 — TF가 고른 상한에 사령관 발언이 닿으면 멈추고 system 항목을 남긴다. 사람 말이 열 때까지 깨우지 않는다.
-    // 상한이 없으면(제한 안 함) 멈추지 않는다.
-    if (entry.speaker.kind === "commodore") {
-      try {
-        const { limit } = state.chain;
-        if (limit !== null && state.chain.count >= limit && !state.chain.paused) state = taskforce.pauseChain(event.taskforceId);
-      } catch (error) { console.warn(`[objectives] taskforce chain pause failed: ${error instanceof Error ? error.message : String(error)}`); return; }
-    }
     const paused = state.chain.paused;
     const targets = new Set<string>();
     // 사람 발언: 지목이 있으면 지목된 성원만, 없으면 전원.
@@ -2011,6 +2003,9 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
       for (const member of state.members) if (!mentioned.size || mentioned.has(member)) targets.add(member);
     } else if (entry.speaker.kind === "commodore") {
       if (!paused) for (const member of mentioned) targets.add(member);
+    } else if (entry.speaker.code === "chain-resumed" && !paused && entry.replyTo !== undefined) {
+      // 깨움만 보낸다. 판단 턴에는 재개 기록 대신 원래 지목과 그 인용이 실린다.
+      for (const member of mentioned) if ((state.readSeq[member] ?? Infinity) < entry.replyTo) targets.add(member);
     }
     // 앞선 지목으로 이미 판단 중이어도 이번 발언을 함께 받는 성원끼리는 서로 기다리지 않는다.
     const blockers = new Set<string>();

@@ -2,7 +2,7 @@ import { useMemo } from "react";
 import { PopupPortal } from "@fleet-console/ui/popup-layer";
 import { MenuCheckGlyph, useSelect } from "@fleet-console/ui/react";
 import { SettingsRow } from "../../../settings/client/preferences-context.js";
-import { TASKFORCE_CHAIN_LIMITS, type TaskforceChainLimit } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
+import { TASKFORCE_CHAIN_LIMITS, type TaskforceChainLimit, type TaskforceState } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
 import { taskforceT } from "./i18n.js";
 
 const keyOf = (limit: TaskforceChainLimit) => limit === null ? "none" as const : `${limit}` as const;
@@ -38,4 +38,25 @@ export function TaskforceChainLimitRow({ value, language, onChange }: { readonly
       </div>
     </SettingsRow>
   </section>;
+}
+
+export function TaskforcePause({ chain, language, memberName, busy, onResume }: {
+  readonly chain: TaskforceState["chain"];
+  readonly language: "ko" | "en";
+  readonly memberName: (id: string, language: string) => string;
+  readonly busy: boolean;
+  readonly onResume: () => void;
+}) {
+  const t = taskforceT(language);
+  const targets = chain.pause?.targets.map((id) => memberName(id, language)).join(", ");
+  return <div className="taskforce-paused">
+    <span aria-hidden="true">Ⅱ</span>
+    <div>
+      <strong>{t("taskforce.paused", { n: chain.count })}</strong>
+      <small>{targets ? t("taskforce.pausedHint", { targets }) : t("taskforce.noPending")}</small>
+    </div>
+    <span><button type="button" className="fc-btn fc-btn--primary" disabled={busy} onClick={onResume}>
+      {targets ? t("taskforce.continue") : t("taskforce.resetLimit")}
+    </button></span>
+  </div>;
 }

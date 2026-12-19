@@ -27,38 +27,36 @@ import type { CommodoreEvent } from "@fleet-console/protocol/features/commodore/
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true }); });
 
-function harness() {
-  const consoleDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-taskforce-"));
-  dirs.push(consoleDataDir);
-  const events: TaskforceEvent[] = [];
-  let clock = 1_000;
-  const store = createTaskforceStore({ root: path.join(consoleDataDir, "taskforce"), emit: (event) => events.push(event), now: () => clock++ });
-  const reopen = (): TaskforceStore =>
-    createTaskforceStore({ root: path.join(consoleDataDir, "taskforce"), emit: () => undefined, now: () => clock++ });
-  return { consoleDataDir, events, store, route: routesFor(store), reopen };
-}
-
 function routesFor(store: TaskforceStore) {
-  let routeBody: unknown = {};
-  let routeResult: { status: number; value: unknown } = { status: 0, value: null };
-  const ctx = {
-    host: {
-      security: { isTerminalAuthorized: () => true },
-      http: { readJsonBody: async () => routeBody, writeJson: (_res: unknown, status: number, value: unknown) => { routeResult = { status, value }; } },
-    },
-  } as unknown as TaskforceRouteContext;
   return async (
     name: string,
     body: Record<string, unknown>,
     headers?: Record<string, string>,
     hooks?: Partial<import("../features/commodore/host/taskforce/routes.js").TaskforceRouteHooks>,
   ) => {
-    routeBody = body;
-    routeResult = { status: 0, value: null };
+    let routeResult: { status: number; value: unknown } = { status: 0, value: null };
+    const ctx = {
+      host: {
+        security: { isTerminalAuthorized: () => true },
+        http: { readJsonBody: async () => body, writeJson: (_res: unknown, status: number, value: unknown) => { routeResult = { status, value }; } },
+      },
+    } as unknown as TaskforceRouteContext;
     const target = createTaskforceRoutes(ctx, store, { isKnownCommodore: () => true, ...hooks }).find((entry) => entry.name === name)!;
     await target.handler({ req: { method: target.method, headers } as never, res: {} as never, pathname: `/api/v1/${name}` });
     return routeResult as { status: number; value: Record<string, unknown> };
   };
+}
+
+function harness() {
+  const consoleDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-taskforce-"));
+  dirs.push(consoleDataDir);
+  const events: TaskforceEvent[] = [];
+  let clock = 1_000;
+  const store = createTaskforceStore({ root: path.join(consoleDataDir, "taskforce"), emit: (event) => events.push(event), now: () => clock++ });
+  const route = routesFor(store);
+  const reopen = (): TaskforceStore =>
+    createTaskforceStore({ root: path.join(consoleDataDir, "taskforce"), emit: () => undefined, now: () => clock++ });
+  return { consoleDataDir, events, store, route, reopen };
 }
 
 describe("taskforce ledger", () => {
@@ -896,6 +894,97 @@ describe("taskforce runtime", () => {
     expect(third.results.every((item) => item.source.kind === "taskforce")).toBe(true);
     expect(third.hasMore).toBe(false);
     expect(third.nextScan).toBeUndefined();
+  });
+
+  it("resumes only the outstanding handoff once, even after a reload and competing clicks", async () => {
+    vi.useFakeTimers();
+    const h = runtimeHarness();
+    try {
+      const { a, b } = h.ids;
+      const { taskforce } = h;
+      const id = taskforce.create({ name: "릴레이", topic: "토론", members: [a, b] }).state.id;
+      const post = (text: string, mentions: string[] = [], replyTo?: number) =>
+        taskforce.append(id, { speaker: { kind: "commodore", commodoreId: a }, text, mentions, replyTo }).entry;
+      taskforce.advanceReadSeq(id, a, 1);
+      taskforce.advanceReadSeq(id, b, 1);
+      const quote = post("인용할 원문");
+      for (let i = 2; i < 15; i++) post(String(i));
+      const source = post("다음은 16", [b], quote.seq);
+      taskforce.forget(id);
+      h.supervisor.sync("started");
+      await vi.advanceTimersByTimeAsync(TF_PERSON_QUIET_MS);
+      expect(h.sessions).toHaveLength(0);
+      expect(taskforce.read(id)?.chain.pause).toEqual({ seq: source.seq, targets: [b] });
+      const route = routesFor(taskforce);
+      const resume = () => route("taskforce/continue", { taskforceId: id, pauseSeq: source.seq });
+      const responses = await Promise.all([resume(), resume()]);
+      expect(responses.map((response) => response.status)).toEqual([200, 200]);
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 10);
+      expect(h.sessions).toHaveLength(1);
+      const beta = h.sessions[0]!;
+      expect(beta.name).toContain("Beta");
+      expect(beta.sent[0]?.split(source.text)).toHaveLength(2);
+      expect(beta.sent[0]).toContain(quote.text);
+      taskforce.append(id, { speaker: { kind: "commodore", commodoreId: b }, text: "16", replyTo: source.seq });
+      await resume();
+      beta.finish();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(h.sessions.flatMap((session) => session.sent)).toHaveLength(1);
+      expect(taskforce.read(id)?.chain.count).toBe(1);
+      expect(taskforce.readLedger(id).entries.filter((entry) => entry.speaker.kind === "system" && entry.speaker.code === "chain-resumed")).toHaveLength(1);
+    } finally {
+      for (const session of h.sessions) session.finish();
+      await vi.advanceTimersByTimeAsync(10);
+      await h.supervisor.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not revive cancelled or settled mentions when the runtime starts", async () => {
+    vi.useFakeTimers();
+    const h = runtimeHarness();
+    try {
+      const { a, b } = h.ids;
+      const { taskforce } = h;
+      const id = taskforce.create({ name: "무효 지목", topic: "토론", members: [a, b] }).state.id;
+      taskforce.advanceReadSeq(id, a, 1);
+      taskforce.advanceReadSeq(id, b, 1);
+      const pause = () => {
+        let seq = 0;
+        for (let i = 1; i <= 15; i++) seq = taskforce.append(id, {
+          speaker: { kind: "commodore", commodoreId: a }, text: String(i), mentions: i === 15 ? [b] : [],
+        }).entry.seq;
+        return seq;
+      };
+      const left = pause();
+      taskforce.removeMember(id, b);
+      taskforce.addMembers(id, [b]);
+      taskforce.continue(id, left);
+      expect(taskforce.lastEntry(id)?.mentions).toEqual([]);
+      const read = pause();
+      taskforce.advanceReadSeq(id, b, read);
+      taskforce.continue(id, read);
+      expect(taskforce.lastEntry(id)?.mentions).toEqual([]);
+      const answered = pause();
+      taskforce.append(id, { speaker: { kind: "commodore", commodoreId: b }, text: "이미 답함", replyTo: answered });
+      taskforce.continue(id, answered);
+      expect(taskforce.lastEntry(id)?.mentions).toEqual([]);
+      const cancelled = pause();
+      expect(taskforce.continue(id, answered).chain.paused).toBe(true);
+      taskforce.append(id, { speaker: { kind: "person" }, text: "이제 취소", mentions: [a] });
+      taskforce.continue(id, cancelled);
+      taskforce.forget(id);
+      h.supervisor.sync("started");
+      await vi.advanceTimersByTimeAsync(TF_PERSON_QUIET_MS + 10);
+      expect(h.sessions).toHaveLength(1);
+      expect(h.sessions[0]?.name).toContain("Alpha");
+      expect(h.sessions[0]?.sent[0]).toContain("이제 취소");
+    } finally {
+      for (const session of h.sessions) session.finish();
+      await vi.advanceTimersByTimeAsync(10);
+      await h.supervisor.dispose();
+      vi.useRealTimers();
+    }
   });
 
   it("pauses the chain at the chosen limit, never with no limit, never self-wakes, and keeps TF traffic out of 1:1 transcripts", async () => {

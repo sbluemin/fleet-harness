@@ -82,6 +82,7 @@ export const taskforceLedgerEntrySchema = z.object({
   supersedes: z.number().int().positive().optional(),
   respondingTo: z.number().int().positive().optional(),
   previousTopic: z.string().max(MAX_TASKFORCE_TOPIC).optional(),
+  deferred: z.boolean().optional(),
   actions: z.array(taskforceActionSchema).max(MAX_TASKFORCE_ACTIONS).optional(),
   images: z.array(taskforceLedgerImageSchema).max(MAX_TASKFORCE_IMAGES).optional(),
   contextReferences: z.array(taskforcePluginReferenceSchema).max(MAX_COMPOSER_CONTEXT_REFERENCES).optional(),
@@ -117,6 +118,7 @@ export const taskforceStateSchema = z.object({
     count: z.number().int().nonnegative(),
     limit: storedChainLimitSchema,
     paused: z.boolean(),
+    pause: z.object({ seq: z.number().int().positive(), targets: z.array(memberId).max(MAX_TASKFORCE_MEMBERS) }).strict().optional(),
   }).strict(),
   lastSeq: z.number().int().nonnegative(),
   /** 말 수 — 없는 옛 state.json은 읽을 때 0으로 둔다(그 전 말은 세지 않는다). */
@@ -175,6 +177,7 @@ export const taskforceMembersRemoveSchema = z.object({
 }).strict();
 
 export const taskforceIdOnlySchema = z.object({ taskforceId: taskforceIdSchema }).strict();
+export const taskforceContinueSchema = taskforceIdOnlySchema.extend({ pauseSeq: z.number().int().positive().optional() });
 
 export const taskforceImageQuerySchema = z.object({
   taskforceId: taskforceIdSchema,

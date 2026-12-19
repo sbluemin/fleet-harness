@@ -78,6 +78,8 @@ export type TaskforceLedgerEntry = {
   speaker: TaskforceSpeaker;
   text: string;
   mentions: string[];
+  /** 상한에 막힌 지목은 원문 그대로 두고, 재개가 승인한 성원만 판단한다. */
+  deferred?: boolean;
   replyTo?: number;
   /** 명시적 replyTo가 없고 그 턴에 전달된 판단 대상이 하나일 때만 쓰는 화면용 연결. */
   respondingTo?: number;
@@ -124,6 +126,8 @@ export type TaskforceState = {
     count: number;
     limit: TaskforceChainLimit;
     paused: boolean;
+    /** 자동 정지를 일으킨 원장 발언과 아직 유효한 지목. 옛 정지는 한도만 초기화한다. */
+    pause?: { seq: number; targets: string[] };
   };
   lastSeq: number;
   /** 말 수 — 없는 옛 state.json은 읽을 때 0으로 둔다(그 전 말은 세지 않는다). */
