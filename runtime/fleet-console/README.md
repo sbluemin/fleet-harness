@@ -82,7 +82,7 @@ If a background click explicitly reports `not sent: foreground_required`, the sa
 
 On macOS, click, key and type accept `foreground: true` (US-layout keys, up to 200 characters). Fleet waits for a pause in typing, brings the app forward, sends input without moving the pointer, then restores focus and reports the switch. It never retries automatically. For save or open sheets, press buttons by element. Fleet refuses keystrokes sent to those sheets.
 
-`computer_session` can check status without starting the helper or end the session and release the device. `report_feedback` saves tool-specific tickets under the Console slot's `feedback/computer-use/` directory. Do not include task, screen or clipboard contents, personal data or secrets.
+`computer_session` can check status without starting the helper or end the session and release the device.
 
 ## Security notes
 
