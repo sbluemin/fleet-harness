@@ -747,21 +747,26 @@ declare global {
 export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHandle {
   // 주간에는 직접 렌더링(하드웨어 AA)으로 EffectComposer/HalfFloat 오프스크린 패스를 완전 우회하고,
   // 야간·연출(useBloom) 시에만 2x MSAA EffectComposer + 반해상도 블룸을 사용해 GPU 필레이트·VRAM을 크게 절감한다.
-  const renderer = new WebGLRenderer({
-    canvas: config.canvas,
-    antialias: true,
-    powerPreference: "high-performance",
-  });
-  renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = PCFShadowMap;
-  renderer.shadowMap.autoUpdate = false;
-  renderer.shadowMap.needsUpdate = true;
-  renderer.toneMapping = ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 0.94;
-  renderer.outputColorSpace = SRGBColorSpace;
-  renderer.info.autoReset = false;
-  // 프로덕션 번들에서는 Three.js 공식 권장대로 셰이더 컴파일마다 동기 GPU 플러시(getProgramInfoLog)를 유발하는 디버그 검증을 끈다.
-  renderer.debug.checkShaderErrors = Boolean((import.meta as { readonly env?: { readonly DEV?: boolean } }).env?.DEV);
+  const createConfiguredRenderer = (shadowsEnabled: boolean): WebGLRenderer => {
+    const nextRenderer = new WebGLRenderer({
+      canvas: config.canvas,
+      antialias: true,
+      powerPreference: "high-performance",
+    });
+    nextRenderer.shadowMap.enabled = shadowsEnabled;
+    nextRenderer.shadowMap.type = PCFShadowMap;
+    nextRenderer.shadowMap.autoUpdate = false;
+    nextRenderer.shadowMap.needsUpdate = true;
+    nextRenderer.toneMapping = ACESFilmicToneMapping;
+    nextRenderer.toneMappingExposure = 0.94;
+    nextRenderer.outputColorSpace = SRGBColorSpace;
+    nextRenderer.info.autoReset = false;
+    // 프로덕션 번들에서는 Three.js 공식 권장대로 셰이더 컴파일마다 동기 GPU 플러시(getProgramInfoLog)를 유발하는 디버그 검증을 끈다.
+    nextRenderer.debug.checkShaderErrors = Boolean((import.meta as { readonly env?: { readonly DEV?: boolean } }).env?.DEV);
+    return nextRenderer;
+  };
+  let renderer = createConfiguredRenderer(true);
+  let rendererDisposedForContextLoss = false;
 
   // 중첩 런타임(StrictMode·빠른 재진입·재시도)에서 먼저 끝난 런타임이 공용 풀을 해제하지 못하도록 참조를 잡는다.
   acquireSharedMongleRigResources();
@@ -1314,8 +1319,10 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     lastSyncedWidth = nextWidth;
     lastSyncedHeight = nextHeight;
     lastSyncedDpr = dpr;
-    renderer.setPixelRatio(dpr);
-    renderer.setSize(cssWidth, cssHeight, false);
+    if (!rendererDisposedForContextLoss) {
+      renderer.setPixelRatio(dpr);
+      renderer.setSize(cssWidth, cssHeight, false);
+    }
     if (bloomPipeline) {
       if (dprChanged) {
         bloomPipeline.composer.setPixelRatio(dpr);
@@ -5124,10 +5131,33 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       bloomPipeline.composer.dispose();
       bloomPipeline = null;
     }
+    if (!rendererDisposedForContextLoss) {
+      // Three.js WebGLObjects.dispose()는 InstancedMesh의 onInstancedMeshDispose 리스너를 제거하지 않으므로,
+      // 컨텍스트 유실 상태(gl.isContextLost() === true, delete* no-op)에서 먼저 구 세대 GPU 바인딩만 해제한다.
+      scene.traverse((obj) => {
+        if ((obj as InstancedMesh).isInstancedMesh) {
+          obj.dispatchEvent({ type: "dispose" } as never);
+        }
+      });
+      // WebGLRenderer.onContextRestore(initGLContext)는 구 세대 geometries·textures dispose 리스너를
+      // 떼지 않고 새 매니저로 덮어써 이후 언로드 시 구 핸들 삭제(GL_INVALID_OPERATION)를 유발한다.
+      // 유실 상태에서 현 렌더러만 dispose해 공용 리소스의 타 렌더러에는 영향 없이 구 세대 리스너·캐시를 분리한다.
+      renderer.dispose();
+      rendererDisposedForContextLoss = true;
+    }
     config.onContextLost?.();
   };
   const onContextRestored = () => {
     if (disposed || !contextLost) return;
+    if (rendererDisposedForContextLoss) {
+      renderer = createConfiguredRenderer(currentGraphicsQuality !== "eco");
+      rendererDisposedForContextLoss = false;
+      if (lastSyncedWidth > 0 && lastSyncedHeight > 0 && lastSyncedDpr > 0) {
+        renderer.setPixelRatio(lastSyncedDpr);
+        renderer.setSize(lastSyncedWidth, lastSyncedHeight, false);
+      }
+      syncSize();
+    }
     contextLost = false;
     renderer.shadowMap.needsUpdate = true;
     prewarmAllShaders();
@@ -5991,7 +6021,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       director.triggerAdmiralEmoteReaction(px, pz, emote);
     },
     captureSnapshotDataUrl() {
-      if (disposed) return null;
+      if (disposed || contextLost || rendererDisposedForContextLoss) return null;
       try {
         syncViewProjAndDecorFrustum();
         if (lastRenderStats.bloomEnabled && bloomPipeline) {
@@ -6691,14 +6721,18 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       }
       releaseSharedMongleRigResources();
       releaseUnitGeometries();
-      renderer.dispose();
+      if (!rendererDisposedForContextLoss) {
+        renderer.dispose();
+      }
       // React StrictMode나 runtimeRetryNonce 재시도처럼 같은 <canvas> 위에 런타임을 다시 세울 때는
       // 컨텍스트를 영구 유실시키지 않도록 DOM에서 떨어진 캔버스(!isConnected)만 즉시 해제한다.
       // 닫힘 시 캔버스가 아직 붙어 있는 경로가 있으면 다음 런타임이 재사용하거나 GC 수거 시 컨텍스트가 풀린다.
       const releaseContextIfDetached = () => {
         if (!config.canvas.isConnected) {
           setWorldAudioSuspended(true);
-          renderer.forceContextLoss();
+          if (!rendererDisposedForContextLoss) {
+            renderer.forceContextLoss();
+          }
           config.canvas.width = 0;
           config.canvas.height = 0;
         }
