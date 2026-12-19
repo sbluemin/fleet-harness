@@ -182,6 +182,7 @@ private struct MongleMetalRepresentable: UIViewRepresentable {
     private var isActive = false
     private var isWindowAttached = false
     private var reportedFirstFrame = false
+    private var needsStaticRedraw = false
 
     // Activity settling state (mirrors `useSettledActivity` in mongle-avatar.tsx).
     private var settledActivity: String?
@@ -348,6 +349,8 @@ private struct MongleMetalRepresentable: UIViewRepresentable {
     }
 
     private func syncPlaybackState(forceStaticRedraw: Bool) {
+      // A hidden row can change appearance before its next visible frame.
+      if forceStaticRedraw { needsStaticRedraw = true }
       guard let view else { return }
       let canRender = isActive && isWindowAttached && MongleMetalEngine.shared.pipeline(isQuaker: false) != nil
       guard canRender else {
@@ -358,7 +361,7 @@ private struct MongleMetalRepresentable: UIViewRepresentable {
       if reduceMotion || currentState == "fresh" {
         view.enableSetNeedsDisplay = true
         view.isPaused = true
-        if forceStaticRedraw || !reportedFirstFrame {
+        if needsStaticRedraw || !reportedFirstFrame {
           view.setNeedsDisplay()
         }
       } else {
@@ -446,6 +449,7 @@ private struct MongleMetalRepresentable: UIViewRepresentable {
 
       commandBuffer.present(drawable)
       commandBuffer.commit()
+      needsStaticRedraw = false
 
       if finishedTransition {
         syncPlaybackState(forceStaticRedraw: false)
