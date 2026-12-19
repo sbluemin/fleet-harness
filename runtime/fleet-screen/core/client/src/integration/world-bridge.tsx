@@ -22,6 +22,7 @@ import {
   CommodoreBrowserTabPreviews,
   CommodoreComputerScreenShare,
   COMMODORE_SURFACE_ID,
+  clearCommodoreAskFocus,
   isCommodoreConversationActive,
   openCommodoreConversation,
   openCommodoreTheaterSettings,
@@ -1124,8 +1125,25 @@ function WorldCommodoreConversationHost({
   const locale = activeLocale();
   const ct = getCommodoreT(locale);
   const { view } = useCommodore(commodoreId);
-  const [failure, setFailure] = useState<string | null>(null);
-  const [mapFailure, setMapFailure] = useState<string | null>(null);
+  const failureScopeKey = `${commodoreId}\0${initialIntent ?? ""}`;
+  const [failureState, setFailureState] = useState<{ readonly key: string; readonly message: string | null }>({
+    key: failureScopeKey,
+    message: null,
+  });
+  const [mapFailureState, setMapFailureState] = useState<{ readonly key: string; readonly message: string | null }>({
+    key: failureScopeKey,
+    message: null,
+  });
+  const failure = failureState.key === failureScopeKey ? failureState.message : null;
+  const mapFailure = mapFailureState.key === failureScopeKey ? mapFailureState.message : null;
+  const setFailure = useCallback(
+    (next: string | null) => setFailureState({ key: failureScopeKey, message: next }),
+    [failureScopeKey],
+  );
+  const setMapFailure = useCallback(
+    (next: string | null) => setMapFailureState({ key: failureScopeKey, message: next }),
+    [failureScopeKey],
+  );
 
   const mapMode = useCommodoreMapMode(commodoreId);
   const editRequest = useCommodoreMapEditRequest(commodoreId);
@@ -1134,8 +1152,6 @@ function WorldCommodoreConversationHost({
   useEffect(() => {
     ensureCommodoreTranscript(commodoreId);
     setCommodoreMapMode(commodoreId, initialIntent === "map" ? "map" : "chat");
-    setFailure(null);
-    setMapFailure(null);
     if (initialIntent === "goals") {
       setContextFlyout(contextRailExtraFlyoutId("goals"));
     } else {
@@ -1225,7 +1241,10 @@ function WorldCommodoreConversationHost({
           language={locale}
           readOnly={false}
           boardAsk={requestedAsk}
-          onBack={onClose}
+          onBack={() => {
+            clearCommodoreAskFocus("world");
+            onClose();
+          }}
           onOpenReportObjective={onOpenObjective}
           openBoardAction={openBoardAction}
           openUIOpen={openUIOpen}
@@ -2024,6 +2043,10 @@ export function clearCommodoreInboxReturnInWorld(): void {
 
 export function focusCommodoreAskInWorld(commodoreId: string, askId: string): void {
   requestCommodoreAskFocus(commodoreId, askId, "world");
+}
+
+export function clearCommodoreAskFocusInWorld(): void {
+  clearCommodoreAskFocus("world");
 }
 
 export function useCommodoreOnlineInWorld(): boolean {

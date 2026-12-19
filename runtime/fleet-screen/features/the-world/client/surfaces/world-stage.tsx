@@ -3989,6 +3989,8 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       if (commodoreId) {
         deps.focusCommodoreAsk?.(commodoreId, askId);
       }
+    } else {
+      deps.clearCommodoreAskFocus?.();
     }
     approachActorAndArrive(actorId, {
       openMode: "chat",
@@ -4113,6 +4115,15 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     };
     applyReturnFocus(1);
   }, [deps, store.lifecycle, store.pendingDetailReturnFocus]);
+
+  const previousInteractionModeRef = useRef(store.interactionMode);
+  useEffect(() => {
+    const previous = previousInteractionModeRef.current;
+    previousInteractionModeRef.current = store.interactionMode;
+    if (previous !== "closed" && store.interactionMode === "closed") {
+      deps.clearCommodoreAskFocus?.();
+    }
+  }, [deps, store.interactionMode]);
 
   useEffect(() => () => {
     if (detailReturnFocusRafRef.current !== null) {

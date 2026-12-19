@@ -217,6 +217,8 @@ export interface TheWorldBridgeDeps {
   readonly clearCommodoreInboxReturn?: (() => void) | undefined;
   /** 사령관 대화에서 특정 질문(`askId`) 카드로 1회 펼침·스크롤·초점을 요청한다. */
   readonly focusCommodoreAsk?: ((commodoreId: string, askId: string) => void) | undefined;
+  /** 더 월드 사령관 대화의 일회성 질문 초점 요청을 비운다. */
+  readonly clearCommodoreAskFocus?: (() => void) | undefined;
   /** 콘솔 이벤트 스트림 연결(온라인) 상태 — 루틴 즉시 실행·변경 가드를 콘솔과 일치시킨다. */
   readonly useCommodoreOnline?: (() => boolean) | undefined;
   readonly useWorldObjectiveSnapshots?: (() => Readonly<Record<string, WorldObjectiveLiveSummary>>) | undefined;

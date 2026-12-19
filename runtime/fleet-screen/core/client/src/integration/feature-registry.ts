@@ -184,6 +184,7 @@ function createFeatureRegistry(plugins: readonly ClientFeatureDescriptor[]): Fea
         openCommodoreInboxInConsole: bridge.createOpenCommodoreInboxInConsole(() => resolvedTheaterContributions),
         clearCommodoreInboxReturn: bridge.clearCommodoreInboxReturnInWorld,
         focusCommodoreAsk: bridge.focusCommodoreAskInWorld,
+        clearCommodoreAskFocus: bridge.clearCommodoreAskFocusInWorld,
         useCommodoreOnline: bridge.useCommodoreOnlineInWorld,
         useWorldObjectiveSnapshots: bridge.useWorldObjectiveSnapshots,
         useObjectiveReadWatermarks: bridge.useObjectiveReadWatermarks,
