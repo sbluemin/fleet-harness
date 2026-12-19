@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		0E1A000000000000000000AD /* parity.json in Resources */ = {isa = PBXBuildFile; fileRef = 0E1A00000000000000000022 /* parity.json */; };
+		EA0000000000000000000003 /* mobile-presence.json in Resources */ = {isa = PBXBuildFile; fileRef = EB0000000000000000000003 /* mobile-presence.json */; };
 		A10000010000000000000001 /* FleetNativeApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000010000000000000001 /* FleetNativeApp.swift */; };
 		A10000020000000000000001 /* AccessTarget.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000020000000000000001 /* AccessTarget.swift */; };
 		A10000030000000000000001 /* CommodoreModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000030000000000000001 /* CommodoreModels.swift */; };
@@ -23,6 +24,7 @@
 		A50000000000000000000002 /* MobileHomeContentViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = B50000000000000000000002 /* MobileHomeContentViews.swift */; };
 		A50000000000000000000003 /* MobileHomeContracts.swift in Sources */ = {isa = PBXBuildFile; fileRef = B50000000000000000000003 /* MobileHomeContracts.swift */; };
 		A50000000000000000000004 /* MobileHomeOverlays.swift in Sources */ = {isa = PBXBuildFile; fileRef = B50000000000000000000004 /* MobileHomeOverlays.swift */; };
+		EA0000000000000000000002 /* MobileHomePresence.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB0000000000000000000002 /* MobileHomePresence.swift */; };
 		A50000000000000000000005 /* MobileHomeRootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B50000000000000000000005 /* MobileHomeRootView.swift */; };
 		A50000000000000000000006 /* MobileHomeStateStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = B50000000000000000000006 /* MobileHomeStateStore.swift */; };
 		A50000000000000000000007 /* MobileHomeObjectives.swift in Sources */ = {isa = PBXBuildFile; fileRef = B50000000000000000000007 /* MobileHomeObjectives.swift */; };
@@ -63,6 +65,7 @@
 		A60000000000000000000006 /* ConversationPersistence.swift in Sources */ = {isa = PBXBuildFile; fileRef = B60000000000000000000006 /* ConversationPersistence.swift */; };
 		A60000000000000000000007 /* ConversationSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = B60000000000000000000007 /* ConversationSession.swift */; };
 		A60000000000000000000008 /* PinnedEventSocket.swift in Sources */ = {isa = PBXBuildFile; fileRef = B60000000000000000000008 /* PinnedEventSocket.swift */; };
+		EA0000000000000000000001 /* DevicePresence.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB0000000000000000000001 /* DevicePresence.swift */; };
 		A80000000000000000000006 /* AgentSessionReads.swift in Sources */ = {isa = PBXBuildFile; fileRef = B80000000000000000000006 /* AgentSessionReads.swift */; };
 		A8000000000000000000000F /* ObjectiveWaiting.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8000000000000000000000F /* ObjectiveWaiting.swift */; };
 		A70000000000000000000001 /* ObjectiveModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = B70000000000000000000001 /* ObjectiveModels.swift */; };
@@ -166,6 +169,7 @@
 
 /* Begin PBXFileReference section */
 		0E1A00000000000000000022 /* parity.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = ../../../../tests/fixtures/openui/parity.json; sourceTree = SOURCE_ROOT; };
+		EB0000000000000000000003 /* mobile-presence.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = ../../../fleet-protocol/foundation/presence/vectors/mobile-presence.json; sourceTree = SOURCE_ROOT; };
 		B10000010000000000000001 /* FleetNativeApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FleetNativeApp.swift; sourceTree = "<group>"; };
 		B10000020000000000000001 /* AccessTarget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccessTarget.swift; sourceTree = "<group>"; };
 		B10000030000000000000001 /* CommodoreModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommodoreModels.swift; sourceTree = "<group>"; };
@@ -181,6 +185,7 @@
 		B50000000000000000000002 /* MobileHomeContentViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Home/MobileHomeContentViews.swift; sourceTree = "<group>"; };
 		B50000000000000000000003 /* MobileHomeContracts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Home/MobileHomeContracts.swift; sourceTree = "<group>"; };
 		B50000000000000000000004 /* MobileHomeOverlays.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Home/MobileHomeOverlays.swift; sourceTree = "<group>"; };
+		EB0000000000000000000002 /* MobileHomePresence.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Home/MobileHomePresence.swift; sourceTree = "<group>"; };
 		B50000000000000000000005 /* MobileHomeRootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Home/MobileHomeRootView.swift; sourceTree = "<group>"; };
 		B50000000000000000000006 /* MobileHomeStateStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Home/MobileHomeStateStore.swift; sourceTree = "<group>"; };
 		B50000000000000000000007 /* MobileHomeObjectives.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Home/MobileHomeObjectives.swift; sourceTree = "<group>"; };
@@ -224,6 +229,7 @@
 		B60000000000000000000006 /* ConversationPersistence.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationPersistence.swift; sourceTree = "<group>"; };
 		B60000000000000000000007 /* ConversationSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationSession.swift; sourceTree = "<group>"; };
 		B60000000000000000000008 /* PinnedEventSocket.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PinnedEventSocket.swift; sourceTree = "<group>"; };
+		EB0000000000000000000001 /* DevicePresence.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DevicePresence.swift; sourceTree = "<group>"; };
 		B80000000000000000000006 /* AgentSessionReads.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentSessionReads.swift; sourceTree = "<group>"; };
 		B8000000000000000000000F /* ObjectiveWaiting.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ObjectiveWaiting.swift; sourceTree = "<group>"; };
 		B70000000000000000000001 /* ObjectiveModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ObjectiveModels.swift; sourceTree = "<group>"; };
@@ -465,6 +471,7 @@
 				B50000000000000000000002 /* MobileHomeContentViews.swift */,
 				B50000000000000000000003 /* MobileHomeContracts.swift */,
 				B50000000000000000000004 /* MobileHomeOverlays.swift */,
+				EB0000000000000000000002 /* MobileHomePresence.swift */,
 				B50000000000000000000005 /* MobileHomeRootView.swift */,
 				B50000000000000000000006 /* MobileHomeStateStore.swift */,
 				B50000000000000000000007 /* MobileHomeObjectives.swift */,
@@ -483,6 +490,7 @@
 				B50000000000000000000009 /* HomeObjectivesTests.swift */,
 				0E1A00000000000000000013 /* OpenUIMessageTests.swift */,
 				0E1A00000000000000000022 /* parity.json */,
+				EB0000000000000000000003 /* mobile-presence.json */,
 				66A8498689E1269C1655D16E /* AttentionSessionBridgeTests.swift */,
 				4B818753F4F9BCAE181B0807 /* AttentionTests.swift */,
 				5FC9703F86BB27F4E8422E6D /* ArchiveSearchTests.swift */,
@@ -558,6 +566,7 @@
 				B40000000000000000000005 /* ConsoleTransport.swift */,
 				B40000000000000000000006 /* KeychainConsoleStore.swift */,
 				B60000000000000000000008 /* PinnedEventSocket.swift */,
+				EB0000000000000000000001 /* DevicePresence.swift */,
 				B40000000000000000000007 /* QRScannerView.swift */,
 			);
 			path = Connections;
@@ -714,6 +723,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				0E1A000000000000000000AD /* parity.json in Resources */,
+				EA0000000000000000000003 /* mobile-presence.json in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -820,12 +830,14 @@
 				A60000000000000000000006 /* ConversationPersistence.swift in Sources */,
 				A60000000000000000000007 /* ConversationSession.swift in Sources */,
 				A60000000000000000000008 /* PinnedEventSocket.swift in Sources */,
+				EA0000000000000000000001 /* DevicePresence.swift in Sources */,
 				A100000A0000000000000001 /* ConnectView.swift in Sources */,
 				A100000B0000000000000001 /* CommodoreListView.swift in Sources */,
 				A50000000000000000000001 /* MobileHomeChromeComponents.swift in Sources */,
 				A50000000000000000000002 /* MobileHomeContentViews.swift in Sources */,
 				A50000000000000000000003 /* MobileHomeContracts.swift in Sources */,
 				A50000000000000000000004 /* MobileHomeOverlays.swift in Sources */,
+				EA0000000000000000000002 /* MobileHomePresence.swift in Sources */,
 				A50000000000000000000005 /* MobileHomeRootView.swift in Sources */,
 				A50000000000000000000006 /* MobileHomeStateStore.swift in Sources */,
 				A50000000000000000000007 /* MobileHomeObjectives.swift in Sources */,

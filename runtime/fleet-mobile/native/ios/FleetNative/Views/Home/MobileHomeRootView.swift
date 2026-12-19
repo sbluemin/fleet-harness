@@ -1626,6 +1626,7 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
     return DrawerMotionLayer(motion: motion, width: drawerWidth, reduceMotion: reduceMotion,
                              allowPlayback: allowPlayback, close: { store.closeDrawer() }) {
       MobileHomeGlassDrawerView(
+        presence: session.conversationEvents.presence,
         activeTab: visible ? effectiveSnapshot.activeTab : .home,
         commodores: commodores,
         selectedCommodoreId: visible ? effectiveSnapshot.selectedCommodoreId : nil,

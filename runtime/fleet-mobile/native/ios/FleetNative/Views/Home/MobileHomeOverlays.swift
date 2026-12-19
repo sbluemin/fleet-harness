@@ -74,6 +74,7 @@ private struct DrawerAvatarPlayback: ViewModifier {
 // MARK: - Left Glass Drawer
 
 struct MobileHomeGlassDrawerView<Avatar: View>: View {
+  let presence: PresenceDeviceListTracker
   let activeTab: MobileHomeTab
   let commodores: [CommodoreSummary]
   let selectedCommodoreId: String?
@@ -298,7 +299,10 @@ struct MobileHomeGlassDrawerView<Avatar: View>: View {
         }
       }
 
-      // Footer with real actions only (Search & Console Manager)
+      MobileHomePresence(tracker: presence, onClose: onClose)
+        .id(ObjectIdentifier(presence))
+
+      // Search & Console Manager
       HStack(spacing: 10) {
         MobileHomeChromeButton(
           action: onOpenSearch,

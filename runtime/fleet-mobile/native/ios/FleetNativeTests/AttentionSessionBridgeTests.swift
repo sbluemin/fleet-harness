@@ -23,7 +23,7 @@ final class AttentionSessionBridgeTests: XCTestCase {
 
     let hub = CommodoreEventHub(
       session: handle,
-      connect: { _, emit in
+      connect: { _, emit, _ in
         connectCount += 1
         emitFrame = emit
         connectedGate.open()
@@ -316,7 +316,7 @@ final class AttentionSessionBridgeTests: XCTestCase {
     let hubDisconnect = AsyncBridgeGate()
     let hub = CommodoreEventHub(
       session: handle,
-      connect: { _, emit in
+      connect: { _, emit, _ in
         hubEmit = emit
         hubConnected.open()
         await hubDisconnect.wait()
