@@ -196,7 +196,7 @@ export function createPresenceSurfaces(
       roots.set(element, entry);
       const events = ["pointerdown", "keydown", "click"];
       function onInteraction(event: Event) {
-        if (active === entry && !blurred) return;
+        if (!event.isTrusted || (active === entry && !blurred)) return;
         if (nearestRoot(event.target as Element) === entry) panel.activate();
       }
 

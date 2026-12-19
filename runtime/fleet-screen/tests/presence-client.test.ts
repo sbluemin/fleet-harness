@@ -415,7 +415,7 @@ function connectStore(id: string) {
 }
 
 describe("shared presence surface", () => {
-  it("routes one interaction to the innermost panel, restores the last live target and releases the overlay", () => {
+  it("shares a layer across panels, restores the last live target and releases the overlay", () => {
     vi.useFakeTimers();
     const { store, layer, emit, sent } = connectStore("home");
     const root = document.body.appendChild(document.createElement("div"));
@@ -435,11 +435,12 @@ describe("shared presence surface", () => {
       const detail = other.registerTarget({ ...view, element: detailRoot });
       detail.registerAnchor({ element: section, anchor: point.anchor });
       section.dispatchEvent(new Event("pointermove", { bubbles: true }));
+      section.click();
       expect(sent).toHaveLength(0);
-      root.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true }));
+      chat.activate();
       expect(sent.at(-1)?.data.target).toBe("conv:commander:a");
       vi.advanceTimersByTime(600);
-      section.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+      detail.activate();
       chat.setMode("editing");
       emit(PRESENCE_EVENTS.activity, { ...peer, seq: 1, mode: "viewing" });
       emit(PRESENCE_EVENTS.audience, { v: 1, ...view, enabled: true });
