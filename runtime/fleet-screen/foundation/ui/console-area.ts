@@ -298,9 +298,7 @@ export function subscribeConsoleAreaResize(listener: ConsoleAreaResizeListener):
 export function useConsoleAreaRect(): ConsoleAreaRect {
   return React.useSyncExternalStore(
     subscribeConsoleAreaResize,
-    // 마운트와 영역 크기 변경 때 이미 측정한다. React가 커밋 도중 스냅숏을
-    // 다시 확인할 때마다 전체 화면의 레이아웃을 강제로 계산하지 않는다.
-    () => sharedObserver && boundElement?.isConnected ? cachedRect : getConsoleAreaRect(),
+    () => getConsoleAreaRect(),
     () => EMPTY_RECT,
   );
 }
