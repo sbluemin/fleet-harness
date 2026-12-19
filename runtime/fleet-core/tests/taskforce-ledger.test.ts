@@ -1316,7 +1316,6 @@ describe("taskforce mention wake", () => {
       expect(noneRes).not.toMatchObject({ isError: true });
       const noneSeq = h.taskforce.lastEntry(taskforceId)!.seq;
       expect(h.taskforce.lastEntry(taskforceId)?.mentions).toEqual([]);
-      expect(h.taskforce.lastEntry(taskforceId)?.respondingTo).toBeUndefined();
       sessionOf("Alpha").finish();
       await vi.advanceTimersByTimeAsync(60_000);
       expect(sentOf("Beta")).toHaveLength(1);
@@ -1353,6 +1352,11 @@ describe("taskforce mention wake", () => {
       expect(dedupTurn).toContain(`[seq ${p1.seq}] person: 첫 질문`);
       expect(dedupTurn).toContain(`[seq ${p2.seq}] person: 추가 질문`);
       expect(dedupTurn).not.toContain(`Reply context only: [seq ${p1.seq}]`);
+      // 새 질문이 둘이면 명시적 인용 없는 답을 한쪽으로 추측해 연결하지 않는다.
+      const sharedReply = await sessionOf("Beta").tools.get("taskforce")!.execute({ action: "post", taskforceId, text: "두 질문에 대한 답", to: "none" }, { cwd: h.theaterRoot, toolCallId: "tf-shared" } as never);
+      expect(sharedReply).not.toMatchObject({ isError: true });
+      expect(h.taskforce.lastEntry(taskforceId)?.text).toBe("두 질문에 대한 답");
+      expect(h.taskforce.lastEntry(taskforceId)?.respondingTo).toBeUndefined();
       sessionOf("Beta").finish();
       await vi.advanceTimersByTimeAsync(10);
 
