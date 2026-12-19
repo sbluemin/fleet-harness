@@ -803,10 +803,12 @@ async function boot(): Promise<void> {
     if (wslLookup) results.push(wslLookup);
     if (quitting || generation < appliedManagedSyncGeneration) return;
     appliedManagedSyncGeneration = generation;
-    // 브라우저의 마지막 증명 유예를 업데이트에 사용하지 않는다.
-    managedUpdates.sync(results.flatMap((lookup) => lookup.entries === "failed" ? [] :
-      lookup.entries.flatMap((entry) => entry.kind === "proven" && (entry.connection.key !== HOME_CONNECTION_KEY || isPackaged) ? [entry.connection] : [])));
     const { connections: next, kept } = managedConnections.settle(results);
+    // WSL 목록 자체를 읽지 못한 경우에만 기존 스트림을 보존한다. 개별 미증명과 홈은 제외한다.
+    managedUpdates.sync(
+      next.filter(({ key }) => !kept.includes(key) && (key !== HOME_CONNECTION_KEY || isPackaged)),
+      wslLookup?.entries === "failed" ? next.filter(({ key }) => isWslConnectionKey(key)) : [],
+    );
     if (kept.length > 0) logger.info(`managed connections kept on their last proof: ${kept.join(", ")}`);
     if (ownScreenHomeObserveHook && homeLookup.entries !== "failed") {
       const provenHome = homeLookup.entries.find((entry) => entry.kind === "proven" && entry.connection.key === HOME_CONNECTION_KEY);
