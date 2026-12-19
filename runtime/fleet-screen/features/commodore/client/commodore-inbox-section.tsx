@@ -19,7 +19,10 @@ import { createComposerAttachments, type ComposerAttachmentLimits, type Composer
 import { isComposerAttachmentCandidate } from "../../execution/client/composer-primitives/attachments.js";
 import { useComposerAttachmentSnapshot } from "../../execution/client/composer-primitives/attachment-input.js";
 import { SyncedTextarea } from "../../execution/client/composer-primitives/input.js";
-import { referencePlainText } from "@fleet-console/protocol/features/execution/shared/conversation/references";
+import { closeUnifiedViewer, getUnifiedViewerState } from "../../../core/client/src/chrome/media-viewer/unified-media-viewer-store.js";
+import { screenshotSource, type CapturedTab } from "../../browser/client/browser-page-slot.js";
+import { confirmScreenshotTab, useScreenshotTab } from "../../browser/client/browser-surface.js";
+import { CONVERSATION_REFERENCE_MARK, referencePlainText } from "@fleet-console/protocol/features/execution/shared/conversation/references";
 import { registerComposerDraft } from "./commodore-composer-bridge.js";
 import type { Translate } from "@fleet-console/i18n";
 import { SettingsRow } from "../../settings/client/preferences-context.js";
@@ -390,6 +393,52 @@ function createCommodoreDraft(port?: ComposerAttachmentPort, limits?: ComposerAt
 }
 
 type CommodoreDraftStore = ReturnType<typeof createCommodoreDraft>;
+
+function ScreenshotTabAction({ draft, theaterId, source, itemKey, t }: {
+  readonly draft: CommodoreDraftStore;
+  readonly theaterId: string;
+  readonly source: CapturedTab;
+  readonly itemKey: string;
+  readonly t: T;
+}) {
+  const title = useScreenshotTab(source, theaterId);
+  const current = useSyncExternalStore(draft.subscribe, draft.read, draft.read);
+  const [checking, setChecking] = useState(false);
+  const [stale, setStale] = useState(false);
+  const mounted = useRef(false);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+  if (title === null || stale || current.sending) return null;
+  const ref: CommodoreReference = { kind: "tab", id: source.tabId, title: title || composerT(commodoreLanguage())("composer.deck.browser") };
+  if (!canAppendReferences([...current.references, ref])) return null;
+  const add = async () => {
+    if (checking) return;
+    setChecking(true);
+    const confirmed = await confirmScreenshotTab(source, theaterId);
+    if (!mounted.current) return;
+    setChecking(false);
+    if (!confirmed) { setStale(true); return; }
+    const viewer = getUnifiedViewerState();
+    if (!viewer || viewer.items[viewer.activeIndex]?.id !== itemKey) return;
+    if (!draft.attachments.read().items.some((item) => item.key === itemKey && !item.uploading)) return;
+    const latest = draft.read();
+    const references = [...latest.references, ref];
+    if (latest.sending || !canAppendReferences(references)) return;
+    const space = latest.text && !/\s$/u.test(latest.text) ? " " : "";
+    draft.update({
+      text: latest.text + space + CONVERSATION_REFERENCE_MARK + " ",
+      references,
+      textRevision: latest.textRevision + 1,
+      budgetNotice: null,
+    });
+    closeUnifiedViewer();
+  };
+  return <button type="button" title={ref.title} disabled={checking} onClick={() => { void add(); }}>
+    {t("commodore.draft.addSourceTab")}
+  </button>;
+}
 
 interface CommodoreDraftsBucket {
   readonly server: ServerStore | null;
@@ -944,7 +993,17 @@ function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running
     <div ref={capsuleRef} className={`fc-composer-capsule objectives-commodore-composer${active ? "" : " is-inactive"}${attachments.length ? " has-attachments" : ""}${cliBlocked ? " is-cli-blocked" : ""}`} style={accent} onClick={(event) => { if (event.target === event.currentTarget) inputRef.current?.focus(); }}>
       {topSlot}
       <ComposerQuoteTray store={draft.quotes} t={ct} disabled={sending || clear.busy} onDone={() => inputRef.current?.focus()} />
-      <ComposerAttachmentTray store={draft.attachments} t={ct} disabled={sending || clear.busy} />
+      <ComposerAttachmentTray
+        store={draft.attachments}
+        t={ct}
+        disabled={sending || clear.busy}
+        previewAction={(item) => {
+          if (isTaskforce || draftKey !== undefined || !usable || clear.busy) return null;
+          const file = draft.attachments.uploaded().find((entry) => entry.previewUrl === item.previewUrl)?.source;
+          const source = screenshotSource(file);
+          return source && <ScreenshotTabAction key={item.key} itemKey={item.key} draft={draft} theaterId={theaterId} source={source} t={t} />;
+        }}
+      />
       <div ref={plusRootRef} className="objectives-commodore-composer-plus-root">
         {menuOpen ? <ComposerMenu ref={menuRef} id={menuId} className="objectives-commodore-composer-menu" aria-label={ct("composer.more")}>
           <ComposerMenuItem glyph={<AttachImageIcon />} onClick={() => { setMenuOpen(false); fileRef.current?.click(); }}>{ct("composer.attach.image")}</ComposerMenuItem>

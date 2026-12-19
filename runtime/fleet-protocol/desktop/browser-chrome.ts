@@ -34,6 +34,13 @@ export const DESKTOP_BROWSER_COMMODORE_SPACE_PREFIX = "commodore:";
 export const DESKTOP_BROWSER_TAB_LIMITS = { commodore: 16, default: 8, total: 32 } as const;
 export type DesktopBrowserSpaceKind = "commodore" | "default";
 
+/** 캡처 때 확인한 탭과 문서. 주소나 제목으로 원본을 추측하지 않는다. */
+export interface BrowserScreenshotSource {
+  readonly tabId: string;
+  readonly spaceId: string;
+  readonly documentId: string;
+}
+
 export function commodoreBrowserSpaceId(commodoreId: string): string {
   return `${DESKTOP_BROWSER_COMMODORE_SPACE_PREFIX}${commodoreId}`;
 }

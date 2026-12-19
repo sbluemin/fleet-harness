@@ -383,10 +383,11 @@ describe("browser chrome bridge handler table & surface authorization", () => {
   it("delivers screenshots and annotations locally via pages.attachment and never posts to /api/v1/browser/attach", async () => {
     const ref: ChromeSurfaceRef = { connectionId: "home", surfaceId: "s-1" };
     const fake = createFakeSurface({ ref, kind: "managed" });
+    const source = { tabId: "tab-a", spaceId: "commodore:one", documentId: "doc-a" };
     fake.setFetchHandler((path) => {
       if (path === "/api/v1/browser/objectives/global/screenshot") {
         return new Response(
-          JSON.stringify({ data: "iVBORw0KGgo=", mimeType: "image/png", width: 800, height: 600 }),
+          JSON.stringify({ source, data: "iVBORw0KGgo=", mimeType: "image/png", width: 800, height: 600 }),
           { status: 200, headers: { "Content-Type": "application/json" } },
         );
       }
@@ -408,7 +409,7 @@ describe("browser chrome bridge handler table & surface authorization", () => {
 
     // captureScreenshot fetches screenshot JSON and returns it without calling /api/v1/browser/attach.
     const shot = await bundle.dispatch("chrome.captureScreenshot", { surface: ref }, caller);
-    expect(shot).toEqual({ data: "iVBORw0KGgo=", mime: "image/png", width: 800, height: 600 });
+    expect(shot).toEqual({ source, data: "iVBORw0KGgo=", mime: "image/png", width: 800, height: 600 });
     expect(fake.consoleCalls.some((c) => c.path.includes("/attach"))).toBe(false);
 
     // deliverAttachment emits pages.attachment with decoded Uint8Array and resolves on pages.attachmentResult.
@@ -436,6 +437,12 @@ describe("browser chrome bridge handler table & surface authorization", () => {
     bundle.attachments.resolveResult({ requestId: attachments[1]!.requestId, accepted: false });
     await expect(rejectedPromise).resolves.toEqual({ delivered: false });
     expect(fake.consoleCalls.some((c) => c.path.includes("/attach"))).toBe(false);
+
+    const captured = bundle.dispatch("chrome.deliverAttachment", { surface: ref, kind: "screenshot", capture: true }, caller);
+    await vi.waitFor(() => expect(attachments[2]?.source).toEqual(source));
+    bundle.attachments.resolveResult({ requestId: attachments[2]!.requestId, accepted: true });
+    await expect(captured).resolves.toEqual({ delivered: true });
+    expect(attachments[0]!.source).toBeUndefined();
 
     // Host requests & presentation transitions follow Contract 6.4 (zero legacy POST :base/surface calls).
     await bundle.dispatch("chrome.requestHide", { surface: ref }, caller);

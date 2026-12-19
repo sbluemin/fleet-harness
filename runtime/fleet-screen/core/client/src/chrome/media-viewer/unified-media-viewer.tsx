@@ -85,6 +85,7 @@ function ViewerContent({
         </div>
       </div>
       <div className="media-viewer-actions">
+        {item.kind === "image" && !broken && !editing && item.action}
         {imageEdit && !broken && !editing && (
           <button
             type="button"

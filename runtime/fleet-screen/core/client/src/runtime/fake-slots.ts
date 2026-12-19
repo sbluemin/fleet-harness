@@ -422,7 +422,7 @@ export interface FakePageSlot extends PageSlot {
   readonly forwardedShortcuts: readonly (readonly string[])[];
   setPresentation(surface: PageSurface, next: "attached" | "detached" | "none"): void;
   emitHostRequest(request: { readonly surface: PageSurface; readonly action: "show" | "hide" }): void;
-  emitAttachment(attachment: { readonly surface: PageSurface; readonly kind: "screenshot" | "annotation"; readonly image: Blob }): boolean;
+  emitAttachment(attachment: Parameters<Parameters<PageSlot["onAttachment"]>[0]>[0]): boolean;
 }
 
 function surfaceKey(surface: PageSurface): string {
@@ -438,7 +438,7 @@ export function createFakePageSlot(): FakePageSlot {
   const closedWindows: PageSurface[] = [];
   const forwardedShortcuts: Array<readonly string[]> = [];
   const hostRequestListeners = new Set<(req: { readonly surface: PageSurface; readonly action: "show" | "hide" }) => void>();
-  const attachmentListeners = new Set<(att: { readonly surface: PageSurface; readonly kind: "screenshot" | "annotation"; readonly image: Blob }) => boolean>();
+  const attachmentListeners = new Set<Parameters<PageSlot["onAttachment"]>[0]>();
 
   const ensurePresentation = (surface: PageSurface): FakeSlotValue<"attached" | "detached" | "none"> => {
     const key = surfaceKey(surface);

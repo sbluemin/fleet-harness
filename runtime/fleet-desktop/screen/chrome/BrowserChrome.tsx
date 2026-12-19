@@ -404,15 +404,7 @@ function BrowserChromeInner({
   );
 
   const handleAttachScreenshot = useCallback(() => {
-    void Promise.resolve(actions.captureScreenshot({ surface: state.surface }))
-      .then((shot) => {
-        if (!shot || !shot.data) return null;
-        return actions.deliverAttachment({
-          surface: state.surface,
-          kind: "screenshot",
-          pngBase64: shot.data,
-        });
-      })
+    void Promise.resolve(actions.deliverAttachment({ surface: state.surface, kind: "screenshot", capture: true }))
       .then((result) => {
         if (result?.delivered) showLocalToast("info", t("deliveredChat"));
       })

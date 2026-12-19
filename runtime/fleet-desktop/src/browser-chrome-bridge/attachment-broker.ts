@@ -73,6 +73,7 @@ export function createChromeAttachmentBroker(deps: ChromeAttachmentBrokerDeps): 
             surfaceId: input.surface.surfaceId,
             kind: input.kind,
             pngBytes,
+            ...(input.kind === "screenshot" && input.source ? { source: input.source } : {}),
           });
         } catch {
           settle(requestId, false);

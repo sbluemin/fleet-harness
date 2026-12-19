@@ -1,5 +1,6 @@
 // Slot definitions: what the shared screen asks its runtime to provide.
 // The shapes in this file are fixed by docs/arch-transition-contract.md, section 6. Change them only through a contract revision.
+import type { BrowserScreenshotSource } from "@fleet-console/protocol/desktop/browser-chrome";
 import type { ConversationReference } from "@fleet-console/protocol/features/execution/shared/conversation/references";
 import type { ApiContractInfo } from "@fleet-console/protocol/api/contract";
 import type {
@@ -398,7 +399,7 @@ export interface PageSlot {
    * An image made in the runtime's chrome (a screenshot, an annotation) for the screen to attach to what the person is
    * writing. PNG. It goes only to the screen on this device. The listener returns true when the screen took it. Returns unsubscribe.
    */
-  onAttachment(listener: (attachment: { readonly surface: PageSurface; readonly kind: "screenshot" | "annotation"; readonly image: Blob }) => boolean): () => void;
+  onAttachment(listener: (attachment: { readonly surface: PageSurface; readonly kind: "screenshot" | "annotation"; readonly image: Blob; readonly source?: BrowserScreenshotSource }) => boolean): () => void;
   /**
    * Key chords the screen handles globally. While a native page view has focus the runtime takes these keys from the page
    * and delivers them to the screen document as ordinary keyboard events. Replaces the previous list.

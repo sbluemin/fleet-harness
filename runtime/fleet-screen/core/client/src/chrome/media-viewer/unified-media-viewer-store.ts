@@ -59,6 +59,7 @@ export type UnifiedViewerItem =
     readonly badge?: string;
     readonly groupLabel?: string;
     readonly onError?: () => void;
+    readonly action?: ReactNode;
     readonly edit?: UnifiedViewerImageEdit;
   }
   | {
