@@ -175,7 +175,7 @@ const detailActions = {
 } as const;
 const detailSpec = {
   name: "console_objectives_detail",
-  description: "One objective board detail: briefing, missions, criteria and members. Its Commander plans the work.",
+  description: "Objective detail (briefing, missions, criteria, members; Commander plans). While working, use read/evidence; transcript requires no working session or waiting on stalled, member-failed, or review.",
   actions: detailActions,
 } as const;
 const detailTool = defineConsoleTool(detailSpec);
@@ -237,7 +237,7 @@ function boardGroup(name: string, description: string, keys: readonly (keyof typ
   return { name, spec: defineConsoleTool({ name: `console_${name}`, description, actions }) };
 }
 const sessionGroups = [
-  boardGroup(BOARD_VIEW_TOOL, "Your objectives. Read only what wake updates omit.", ["list", "search", "read", "evidence", "transcript"]),
+  boardGroup(BOARD_VIEW_TOOL, "Your objectives. Read only what wake updates omit. While working, use read/evidence (or list/search); transcript requires no working session or waiting on stalled, member-failed, or review.", ["list", "search", "read", "evidence", "transcript"]),
   boardGroup(BOARD_MANAGE_TOOL, "Edit or tidy objectives. Archive/remove are restorable; purge is archived only, irreversible after 10s (restart cancels pending purges).", ["edit", "archive", "remove", "restore", "purge", "merge"]),
   boardGroup(BOARD_RUN_TOOL, "Direct objectives. hand_off only for all-idle stalls.", ["add", "plan", "commence", "steer", "stop", "compact", "extend", "hand_off"]),
   boardGroup(BOARD_REVIEW_TOOL, "Judge criteria and completed work. Judge follow-ups together at review.", ["criteria_approve", "criteria_reject", "complete", "reopen", "hand_to_person", "followup_retry", "followup_abandon", "followup_discard"]),
@@ -289,7 +289,7 @@ function createBoardTools(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, lau
   };
   const hints: Readonly<Record<string, string>> = {
     own_objective: "An Objective cannot act on an objective it commands or belongs to.",
-    objective_working: "A session is working and the objective waits on nothing; judge it by its results on the board.",
+    objective_working: "A session is working without stalled, member-failed, or review waiting; use read or evidence on the board.",
     budget_exceeded: "Too many calls in 10 minutes; wait before calling again.",
     followup_changed: `That candidate was revised; call ${bound ? BOARD_VIEW_TOOL : "console_objectives_detail"} with action read and use its current rev.`,
     held_for_person: "You handed this to the person. It is theirs until they answer it or return it to you; either wakes you.",
