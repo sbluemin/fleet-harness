@@ -443,7 +443,11 @@ function CommodoreResumeAction({ commodoreId }: { readonly commodoreId: string }
     <CompanionResumeButton target={(button) => {
       const log = button.closest(".conversation-column")?.querySelector<HTMLElement>('.objectives-commodore-conversation-log [role="log"]');
       const position = log && captureConversationPosition(log);
-      return { kind: "commodore", commodoreId, ...(position ? { position } : {}) };
+      // 스트리밍 중인 임시 키는 다음 턴에서 재사용된다. 다른 답변이나 이전 쪽을 찾지 않고 최신 대화를 연다.
+      if (!position || position.entryId === "live" || position.entryId.startsWith("live:")) {
+        return { kind: "commodore", commodoreId };
+      }
+      return { kind: "commodore", commodoreId, position };
     }} />
   );
 }

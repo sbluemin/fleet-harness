@@ -315,7 +315,6 @@ export function GroupConversation({ presence, snapshot, language, accessibleName
   const pendingRevealIndexRef = React.useRef(pendingRevealIndex);
   pendingRevealIndexRef.current = pendingRevealIndex;
 
-  // 대화 전환(scrollBindingId 변경) 시 가상화 캐시를 초기화한다.
   // 같은 위치를 새 객체로 전달해도 다시 이동하지 않는다. 다음 진입이나 대화 전환에서만 새 요청이다.
   const readingRef = React.useRef<{
     binding: string | null;
@@ -341,6 +340,8 @@ export function GroupConversation({ presence, snapshot, language, accessibleName
   }, []);
   const readingIndex = readingRequest && !readingRequest.done && pendingRevealIndex < 0
     ? findItemIndexForEntryId(items, readingRequest.position.entryId) : -1;
+
+  // 대화 전환(scrollBindingId 변경) 시 가상화 캐시를 초기화한다.
   const bindingSwitched = prevBindingForVirtualRef.current !== scrollBindingId;
   if (bindingSwitched) {
     prevBindingForVirtualRef.current = scrollBindingId;
