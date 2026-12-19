@@ -985,9 +985,15 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
     const objectives = load(commodoreId);
     const members = memberIds(objectives.values());
     const references = new Map(options.objectiveRecords.list().map((node) => [node.id, node]));
+    const pending: BoardEntry[] = [];
     for (const stored of objectives.values()) {
       const node = sessionRecord(stored.id);
       if (node) references.set(node.id, node);
+      // 같은 보드 조회 안에서 이미 읽은 세션과 담당 목록으로 기동 전 목표를 판별한다.
+      if (stored.pending && stored.commodoreId === commodoreId && (includeArchived || !stored.removed)
+        && (node?.commodoreId !== commodoreId || members.has(stored.id))) {
+        pending.push({ stored, node: null, bare: false, rank: stored.rank });
+      }
     }
     const present = [...references.values()]
       .filter((node) => node.commodoreId === commodoreId && !members.has(node.id)
@@ -996,7 +1002,6 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
         const stored = objectives.get(node.id);
         return { stored: stored ?? bareRecord(node.id), node, bare: !stored, rank: stored ? stored.rank : virtualRank(node) };
       });
-    const pending = [...objectives.values()].filter((stored) => stored.pending && stored.commodoreId === commodoreId && (includeArchived || !stored.removed) && !objectiveNode(commodoreId, stored.id)).map((stored) => ({ stored, node: null, bare: false, rank: stored.rank }));
     return [...present, ...pending].sort((a, b) => a.rank - b.rank || (a.node?.ts.createdAt ?? a.stored.ts?.createdAt ?? 0) - (b.node?.ts.createdAt ?? b.stored.ts?.createdAt ?? 0) || a.stored.id.localeCompare(b.stored.id));
   };
   /** 방송에 싣는 보드 줄 — 화면이 서버의 순서를 그대로 따를 수 있게 보이는 목표 전부를 싣는다. */
@@ -1199,6 +1204,10 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
     const recordDir = objectiveDir(commodoreId, objectiveId);
     // 격리된 레코드가 참조하던 bytes는 고아로 단정하지 않는다. 복구 원본을 보존하고 그 목표의 새 seal만 닫는다.
     if (fs.existsSync(recordDir) && fs.readdirSync(recordDir).some((name) => name.startsWith(`${OBJECTIVE_FILE}.broken-`))) throw new ObjectiveStoreError("evidence_storage_quarantined");
+    // 메타데이터도 증거 디렉터리도 없으면 두 번째 실경로 검사와 목록 조회가 필요 없다.
+    // 링크를 따라가지 않고 부재만 확인한다. 고아 파일이 있을 수 있는 디렉터리는 그대로 검사한다.
+    if (!stored.evidence?.length && !fs.lstatSync(recordDir, { throwIfNoEntry: false })?.isSymbolicLink()
+      && !fs.lstatSync(path.join(recordDir, "evidence"), { throwIfNoEntry: false })) return;
     const linked = new Set((stored.results ?? []).flatMap((entry) => entry.kind === "evidence" ? [entry.evidenceId] : []));
     const retained = (stored.evidence ?? []).filter((entry) => linked.has(entry.evidenceId) || now() - entry.capturedAt <= RESULT_LIMITS.pendingEvidenceTtlMs);
     if (retained.length !== (stored.evidence ?? []).length) {
@@ -1359,7 +1368,15 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
     records: (commodoreId) => visible(commodoreId, true).flatMap(({ stored, node }) => stored.removed ? [] : [project(stored, node)]),
     // 보관된 목표도 관계·복구·purge 소유권은 가진다. 활성 공급은 list만 사용한다.
     all: () => commodoreIds().flatMap((commodoreId) => visible(commodoreId, true).map(({ stored, node }) => project(stored, node))),
-    prTargets: () => commodoreIds().flatMap((commodoreId) => visible(commodoreId, true).flatMap(({ stored }) => (stored.results ?? []).flatMap((result) => result.kind === "pr" ? [{ objectiveId: stored.id, done: !!stored.done, result }] : []))),
+    prTargets: () => commodoreIds().flatMap((commodoreId) => {
+      // 레코드 없는 목표에는 결과물이 없다. PR이 있는 보드만 기존 가시성·정렬 규칙을 적용한다.
+      for (const entry of load(commodoreId).values()) {
+        if (!entry.results?.some((result) => result.kind === "pr")) continue;
+        return visible(commodoreId, true).flatMap(({ stored }) => (stored.results ?? []).flatMap((result) =>
+          result.kind === "pr" ? [{ objectiveId: stored.id, done: !!stored.done, result }] : []));
+      }
+      return [];
+    }),
     find: (objectiveId) => { try { const { stored, node } = locate(objectiveId); return project(stored, node); } catch { return null; } },
     sharedDir(commodoreId, objectiveId) {
       const dir = containedFile(objectiveDir(commodoreId, objectiveId), "shared");

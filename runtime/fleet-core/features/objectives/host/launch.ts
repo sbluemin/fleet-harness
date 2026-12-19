@@ -240,6 +240,7 @@ export interface LaunchServiceOptions {
 export function createLaunchService(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, serviceOptions: LaunchServiceOptions = {}): LaunchService {
   // 기동 정산만 sending을 uncertain으로 남긴다. 그 뒤의 일반 읽기는 진행 중인 시도를 재개하지 않는다.
   for (const current of store.all()) {
+    if (!current.consultations.some((entry) => entry.delivery === "sending")) continue;
     try { store.settleConsultationSends(current.id); }
     catch { /* 소유 폴더가 없어도 기동 정산이 기능 시작을 막지 않는다. */ }
   }
