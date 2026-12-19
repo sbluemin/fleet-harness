@@ -8,6 +8,7 @@ import { useComposerTopEntries } from "../composer-top-entries-context.js";
 import type { ContextRailExtraItem, ContextRailMeasure, ContextRailRow, ContextRailScope, ContextRailSession } from "../../../shared/context-rail.js";
 import { useContextRailProviders } from "./registry.js";
 import { BrowserRailChip, BrowserRailPreviewDock, useBrowserPreviewRailState, useBrowserRailChip } from "./browser-chip.js";
+import { clearTheaterInboxReturnCallback, consumeTheaterInboxReturnCallback } from "../../theater-inbox/store.js";
 import {
   contextRailExtraFlyoutId, getContextRailState, setContextFlyout, toggleContextCard, toggleContextDetail, useContextRailState,
   type ContextRailState,
@@ -179,6 +180,7 @@ function ContextRail({ sessions, headerSessionId, extras, control, settings, acc
       if (target?.closest("[data-context-rail-keep]")) return;
       const nested = target?.closest(NESTED_OVERLAY_SELECTOR) ?? null;
       if (nested !== null && !overlayRef.current?.contains(nested)) return;
+      clearTheaterInboxReturnCallback();
       setContextFlyout(null);
     };
     const onKeyDown = (event: KeyboardEvent) => {
@@ -194,6 +196,9 @@ function ContextRail({ sessions, headerSessionId, extras, control, settings, acc
         ? overlayRef.current?.closest(".conversation-column")?.querySelector<HTMLElement>("[data-context-header-trigger]")
         : (anchorFlyoutId !== null ? chipRefs.current.get(anchorFlyoutId)?.querySelector("button") : null);
       setContextFlyout(null);
+      if (flyoutId === contextRailExtraFlyoutId("routines") && consumeTheaterInboxReturnCallback("routines")) {
+        return;
+      }
       trigger?.focus({ preventScroll: true });
     };
     document.addEventListener("pointerdown", onPointerDown, true);
@@ -457,7 +462,10 @@ function ContextRail({ sessions, headerSessionId, extras, control, settings, acc
 }
 
 function RailPanel({ item, t }: { readonly item: ContextRailExtraItem; readonly t: Translate }) {
-  const close = () => setContextFlyout(null);
+  const close = () => {
+    setContextFlyout(null);
+    if (item.id === "routines") consumeTheaterInboxReturnCallback("routines");
+  };
   return (
     <section className="context-rail-panel" aria-label={item.panelTitle}>
       <header className="context-rail-panel-head">

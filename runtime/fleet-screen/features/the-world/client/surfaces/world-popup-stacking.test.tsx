@@ -12,7 +12,11 @@ import {
   type PopupLayerController,
 } from "@fleet-console/ui/popup-layer";
 import { bindScreenSlotsForTest, bindTestStorage, createFakeScreenSlots } from "../../../../core/client/src/runtime/fake-slots.js";
-import type { TheWorldClientDeps, WorldSurfaceObjectiveDetailRequest } from "../deps.js";
+import type {
+  TheWorldClientDeps,
+  WorldSurfaceCommodoreInboxRequest,
+  WorldSurfaceObjectiveDetailRequest,
+} from "../deps.js";
 import type { WorldUniqueTheaterEntry } from "../../shared/world-theater-aggregation.js";
 import type {
   WorldActorSpec,
@@ -57,6 +61,7 @@ import { WorldQuestBoardModal } from "./world-quest-board.js";
 import { WorldRadialMenu } from "./world-radial-menu.js";
 import { WorldRoundtableDrawer } from "./world-roundtable-drawer.js";
 import { WorldRoundtablePopover } from "./world-roundtable-popover.js";
+import { WorldRoutineHubContent } from "./world-routine-board.js";
 import { WorldSkyCommand } from "./world-sky-command.js";
 import { WorldPondCard } from "./world-stage.js";
 import { WorldWarRoom } from "./world-war-room.js";
@@ -2285,5 +2290,293 @@ describe("World drawer composer auto-focus contract", () => {
     act(() => { talkBtn!.click(); });
     expect(closeMailbox).toHaveBeenCalledTimes(1);
     expect(dialogueCalls).toContain("mb:commodore:cmd-1");
+  });
+
+  it("enforces U3 district inbox routing, ask filter/focus parity, and B6 paused/offline routine run-now guards", async () => {
+    const { wrap } = setupHost(true);
+    const mount = mountNode!;
+    const inboxCalls: WorldSurfaceCommodoreInboxRequest[] = [];
+    const dialogueCalls: Array<{ actorId: string; askId?: string | null }> = [];
+    const renderedAskCalls: Array<{ commodoreId: string; askId?: string }> = [];
+    const sentMessages: Array<{ commodoreId: string; text: string }> = [];
+    let resolveToggle: (() => void) | null = null;
+    let online = true;
+
+    const actorA: WorldActorSpec = { ...SAMPLE_ACTOR, id: "commodore:cmd-a", commodoreId: "cmd-a", name: "Tori" };
+    const actorB: WorldActorSpec = { ...SAMPLE_ACTOR, id: "commodore:cmd-b", commodoreId: "cmd-b", name: "Bori" };
+    const singleDistrict: WorldDistrictSpec = { ...SAMPLE_DISTRICT, id: "dist-single", theaterId: "th-single", commodoreId: "cmd-a", commodoreName: "Tori", label: "starlight-atlas" };
+    const sharedDistrictA: WorldDistrictSpec = { ...SAMPLE_DISTRICT, id: "dist-shared-a", theaterId: "th-shared", commodoreId: "cmd-a", commodoreName: "Tori", label: "nebula-kit" };
+    const sharedDistrictB: WorldDistrictSpec = { ...SAMPLE_DISTRICT, id: "dist-shared-b", theaterId: "th-shared", commodoreId: "cmd-b", commodoreName: "Bori", label: "nebula-kit" };
+    const villageA: WorldVillageSpec = { ...SAMPLE_VILLAGE, id: "village:cmd-a", commodoreId: "cmd-a", label: "Tori", districts: [singleDistrict, sharedDistrictA] };
+    const villageB: WorldVillageSpec = { ...SAMPLE_VILLAGE, id: "village:cmd-b", commodoreId: "cmd-b", label: "Bori", districts: [sharedDistrictB] };
+    const sharedTheater: WorldUniqueTheaterEntry = {
+      theaterId: "th-shared",
+      label: "nebula-kit",
+      status: "available",
+      tone: "amber",
+      fileCount: 10,
+      dirCount: 2,
+      totalEntries: 12,
+      truncated: false,
+      metricsLoaded: true,
+      tier: 2,
+      isShared: true,
+      linkedObjectives: [],
+      hasError: false,
+      needsAttention: false,
+      activeWorkStep: null,
+      owners: [
+        { commodoreId: "cmd-a", commodoreName: "Tori", villageId: villageA.id, villageTone: villageA.tone, villageX: villageA.x, villageZ: villageA.z, districtId: sharedDistrictA.id, district: sharedDistrictA, village: villageA },
+        { commodoreId: "cmd-b", commodoreName: "Bori", villageId: villageB.id, villageTone: villageB.tone, villageX: villageB.x, villageZ: villageB.z, districtId: sharedDistrictB.id, district: sharedDistrictB, village: villageB },
+      ],
+    };
+
+    const closeInspector = vi.fn();
+
+    // 1. Single-owner district opens Console routines/settings directly with openerKey
+    act(() => {
+      root!.render(
+        wrap(
+          <WorldDistrictInspector
+            district={singleDistrict}
+            village={villageA}
+            commodoreActor={actorA}
+            actors={[actorA, actorB]}
+            linkedObjectives={[]}
+            locale="en"
+            onClose={closeInspector}
+            onRefreshMetrics={() => {}}
+            onMentionCommodore={() => {}}
+            onTeleportToDistrict={() => {}}
+            onOpenDialogue={() => {}}
+            onFocusCommodore={() => {}}
+            onOpenOwnerInbox={(req) => inboxCalls.push(req)}
+            onOpenObjective={() => {}}
+          />,
+        ),
+      );
+    });
+    act(() => {
+      mount.querySelector<HTMLButtonElement>('[data-testid="world-district-open-routines"]')!.click();
+      mount.querySelector<HTMLButtonElement>('[data-testid="world-district-open-settings"]')!.click();
+    });
+    expect(inboxCalls).toEqual([
+      expect.objectContaining({ commodoreId: "cmd-a", pageId: "routines", openerKey: "district:dist-single:inbox:routines" }),
+      expect.objectContaining({ commodoreId: "cmd-a", pageId: "settings", openerKey: "district:dist-single:inbox:settings" }),
+    ]);
+
+    // 2. Shared district requires explicit owner confirmation; Escape cancels picker without closing inspector
+    act(() => {
+      root!.render(
+        wrap(
+          <WorldDistrictInspector
+            district={sharedDistrictA}
+            village={villageA}
+            commodoreActor={actorA}
+            actors={[actorA, actorB]}
+            linkedObjectives={[]}
+            sharedTheater={sharedTheater}
+            locale="en"
+            onClose={closeInspector}
+            onRefreshMetrics={() => {}}
+            onMentionCommodore={() => {}}
+            onTeleportToDistrict={() => {}}
+            onOpenDialogue={() => {}}
+            onFocusCommodore={() => {}}
+            onOpenOwnerInbox={(req) => inboxCalls.push(req)}
+            onOpenObjective={() => {}}
+          />,
+        ),
+      );
+    });
+    act(() => {
+      mount.querySelector<HTMLButtonElement>('[data-testid="world-district-open-routines"]')!.click();
+    });
+    expect(inboxCalls).toHaveLength(2);
+    expect(mount.querySelector('[data-testid="world-district-inbox-owner-picker"]')).not.toBeNull();
+    pressKey(document, "Escape");
+    expect(mount.querySelector('[data-testid="world-district-inbox-owner-picker"]')).toBeNull();
+    expect(closeInspector).not.toHaveBeenCalled();
+
+    act(() => {
+      mount.querySelector<HTMLButtonElement>('[data-testid="world-district-open-settings"]')!.click();
+    });
+    act(() => {
+      mount.querySelector<HTMLButtonElement>('[data-testid="world-district-inbox-owner-cmd-b"]')!.click();
+    });
+    expect(inboxCalls.at(-1)).toMatchObject({
+      commodoreId: "cmd-b",
+      pageId: "settings",
+      openerKey: "district:dist-shared-a:inbox:settings",
+    });
+
+    // 3. Quest Board urgent tab ask filter renders only matching askId and per-ask dialogue forwards askId
+    const deps: TheWorldClientDeps = {
+      ...createStubDeps(),
+      useCommodoreOnline: () => online,
+      sendMessageToCommodore: async (commodoreId, text) => {
+        sentMessages.push({ commodoreId, text });
+        return { ok: true };
+      },
+      toggleCommodoreRoutine: () => new Promise<void>((resolve) => {
+        resolveToggle = resolve;
+      }),
+      renderCommodoreAsks: (commodoreId, askId) => {
+        renderedAskCalls.push({ commodoreId, askId });
+        return <div data-testid={`rendered-ask-${askId ?? "all"}`}>{askId ?? "all"}</div>;
+      },
+    };
+    const questData: WorldQuestBoardData = {
+      asks: [
+        {
+          id: "cmd-a:ask-sunflower",
+          askId: "ask-sunflower",
+          commodoreId: "cmd-a",
+          commodoreActorId: "commodore:cmd-a",
+          commodoreName: "Tori",
+          commodoreTone: "amber",
+          reason: "Sunflower review",
+          firstQuestion: "Pick sunflower color?",
+          questionCount: 1,
+          at: 1000,
+          objectiveId: null,
+        },
+        {
+          id: "cmd-a:ask-dandelion",
+          askId: "ask-dandelion",
+          commodoreId: "cmd-a",
+          commodoreActorId: "commodore:cmd-a",
+          commodoreName: "Tori",
+          commodoreTone: "amber",
+          reason: "Dandelion review",
+          firstQuestion: "Pick dandelion seed?",
+          questionCount: 1,
+          at: 2000,
+          objectiveId: null,
+        },
+      ],
+      pendingApprovals: [],
+      pendingApprovalsCount: 0,
+      reviewMissions: [],
+      activeMissions: [],
+      dormantMissions: [],
+      completedMissions: [],
+      totalUrgentCount: 2,
+    };
+    act(() => {
+      root!.render(
+        wrap(
+          <WorldQuestBoardModal
+            data={questData}
+            actors={[actorA]}
+            deps={deps}
+            initialTab="urgent"
+            onClose={() => {}}
+            onVisitCommodore={() => {}}
+            onOpenDialogue={(actorId, askId) => dialogueCalls.push({ actorId, askId })}
+            onInspectObjective={() => {}}
+          />,
+        ),
+      );
+    });
+    const searchInput = mount.querySelector<HTMLInputElement>('[data-testid="world-quest-urgent-search"]')!;
+    act(() => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      setter.call(searchInput, "dandelion");
+      searchInput.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(mount.querySelectorAll('[data-testid^="world-quest-ask-item-"]')).toHaveLength(1);
+    expect(mount.querySelector('[data-testid="rendered-ask-ask-dandelion"]')).not.toBeNull();
+    expect(mount.querySelector('[data-testid="rendered-ask-ask-sunflower"]')).toBeNull();
+    act(() => {
+      mount.querySelector<HTMLButtonElement>('[data-testid="world-quest-ask-dialogue-ask-dandelion"]')!.click();
+    });
+    expect(dialogueCalls.at(-1)).toEqual({ actorId: "commodore:cmd-a", askId: "ask-dandelion" });
+    expect(renderedAskCalls.at(-1)).toEqual({ commodoreId: "cmd-a", askId: "ask-dandelion" });
+
+    // 4. Routine Hub disables run-now on paused routine, reflects global busy across rows, and guards offline
+    const routineSnapshot: WorldSnapshot = {
+      zones: [],
+      villages: [villageA],
+      actors: [actorA],
+      activeCount: 1,
+      totalPopulation: 1,
+      attentionCount: 0,
+      routines: [
+        {
+          id: "rt-paused",
+          commodoreId: "cmd-a",
+          commodoreActorId: "commodore:cmd-a",
+          commodoreName: "Tori",
+          commodoreTone: "amber",
+          villageId: villageA.id,
+          name: "Paused Check",
+          task: "Check paused state",
+          enabled: false,
+          schedule: { kind: "every", minutes: 60 },
+          createdAt: 1000,
+          updatedAt: 1000,
+          nextRunAt: null,
+          lastRunAt: null,
+          lastOutcome: null,
+          runtimeState: "paused",
+          isRunning: false,
+          needsAttention: false,
+          isScheduledWithin24h: false,
+        },
+        {
+          id: "rt-active",
+          commodoreId: "cmd-a",
+          commodoreActorId: "commodore:cmd-a",
+          commodoreName: "Tori",
+          commodoreTone: "amber",
+          villageId: villageA.id,
+          name: "Active Check",
+          task: "Check active state",
+          enabled: true,
+          schedule: { kind: "every", minutes: 60 },
+          createdAt: 1000,
+          updatedAt: 1000,
+          nextRunAt: Date.now() + 60_000,
+          lastRunAt: null,
+          lastOutcome: null,
+          runtimeState: "scheduled",
+          isRunning: false,
+          needsAttention: false,
+          isScheduledWithin24h: true,
+        },
+      ],
+    };
+    const renderRoutines = () => {
+      act(() => {
+        root!.render(wrap(<WorldRoutineHubContent snapshot={routineSnapshot} deps={deps} locale="en" />));
+      });
+    };
+    renderRoutines();
+    const pausedRunBtn = mount.querySelector<HTMLButtonElement>('[data-testid="world-routine-run-rt-paused"]')!;
+    const activeRunBtn = mount.querySelector<HTMLButtonElement>('[data-testid="world-routine-run-rt-active"]')!;
+    expect(pausedRunBtn.disabled).toBe(true);
+    expect(activeRunBtn.disabled).toBe(false);
+    act(() => { pausedRunBtn.click(); });
+    expect(sentMessages).toHaveLength(0);
+
+    // While toggling paused routine, global busy disables active row's run-now too
+    act(() => {
+      mount.querySelector<HTMLButtonElement>('[data-testid="world-routine-toggle-rt-paused"]')!.click();
+    });
+    expect(mount.querySelector<HTMLButtonElement>('[data-testid="world-routine-run-rt-active"]')!.disabled).toBe(true);
+    await act(async () => {
+      resolveToggle?.();
+      await Promise.resolve();
+    });
+    expect(mount.querySelector<HTMLButtonElement>('[data-testid="world-routine-run-rt-active"]')!.disabled).toBe(false);
+
+    // Offline disables active routine run-now and toggle
+    online = false;
+    act(() => {
+      root!.render(wrap(<WorldRoutineHubContent snapshot={routineSnapshot} deps={{ ...deps }} locale="en" />));
+    });
+    expect(mount.querySelector<HTMLButtonElement>('[data-testid="world-routine-run-rt-active"]')!.disabled).toBe(true);
+    expect(mount.querySelector<HTMLButtonElement>('[data-testid="world-routine-toggle-rt-active"]')!.disabled).toBe(true);
   });
 });

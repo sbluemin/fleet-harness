@@ -4,6 +4,7 @@ import type { ClientConversationCapability } from "../../workspace/shared/conver
 import type { ClientTheaterInboxCapability } from "../../workspace/shared/theater-inbox.js";
 
 import { registerConnectionSwitchReset } from "../../../core/client/src/runtime/store-classification.js";
+import { clearTheaterInboxReturnCallback } from "../../workspace/client/theater-inbox/store.js";
 import { registerObjectiveDetailOpener } from "../../objectives/client/unified-detail-nav.js";
 import {
   clearObjectiveDetailReturn,
@@ -93,6 +94,51 @@ export function requestModelsPage(section: "pool" | "providers"): void {
   window.dispatchEvent(new CustomEvent(OPEN_MODELS_PAGE_EVENT, { detail: { section } }));
 }
 
+/* ── 질문 카드 초점 요청 — 더 월드·콘솔에서 특정 질문(askId)으로 1회 펼침·스크롤·초점 ── */
+
+export type CommodoreAskFocusTarget = "console" | "world";
+
+export interface CommodoreAskFocusRequest {
+  readonly commodoreId: string;
+  readonly askId: string;
+  readonly target: CommodoreAskFocusTarget;
+  readonly nonce: number;
+}
+
+let pendingAskFocus: CommodoreAskFocusRequest | null = null;
+let askFocusNonce = 0;
+const askFocusListeners = new Set<() => void>();
+
+export function requestCommodoreAskFocus(
+  commodoreId: string,
+  askId: string,
+  target: CommodoreAskFocusTarget = "world",
+): void {
+  pendingAskFocus = { commodoreId, askId, target, nonce: ++askFocusNonce };
+  for (const listener of [...askFocusListeners]) listener();
+}
+
+export function clearCommodoreAskFocus(target?: CommodoreAskFocusTarget): void {
+  if (!pendingAskFocus) return;
+  if (target !== undefined && pendingAskFocus.target !== target) return;
+  pendingAskFocus = null;
+  for (const listener of [...askFocusListeners]) listener();
+}
+
+export function useCommodoreAskFocus(
+  commodoreId: string,
+  target: CommodoreAskFocusTarget,
+): { readonly askId: string; readonly nonce: number } | null {
+  const current = useSyncExternalStore(
+    (listener) => { askFocusListeners.add(listener); return () => { askFocusListeners.delete(listener); }; },
+    () => pendingAskFocus,
+    () => null,
+  );
+  return current && current.commodoreId === commodoreId && current.target === target
+    ? { askId: current.askId, nonce: current.nonce }
+    : null;
+}
+
 /* ── 턴 드러내기 — 가운데 기록과 사령관 패널이 함께 쓴다 ─────────────── */
 
 export interface CommodoreReveal {
@@ -130,14 +176,19 @@ export function useCommodoreReveal(theaterId: string) {
 registerConnectionSwitchReset("commodore:conversation-nav", () => {
   const hadSettings = pendingSettingsRequest !== null;
   const hadReveal = reveal !== null;
+  const hadAskFocus = pendingAskFocus !== null;
   pendingSettingsRequest = null;
   reveal = null;
   consumedRevealNonce = -1;
+  pendingAskFocus = null;
   if (hadSettings) {
     for (const listener of [...settingsRequestListeners]) listener();
   }
   if (hadReveal) {
     for (const listener of [...revealListeners]) listener();
+  }
+  if (hadAskFocus) {
+    for (const listener of [...askFocusListeners]) listener();
   }
 });
 
@@ -249,6 +300,7 @@ export function commodoreHomeTheater(commodoreId: string): string | undefined {
 export function openCommodoreConversation(commodoreId: string, options: CommodoreConversationOptions = {}): boolean {
   if (!port || !port.isActive() || !COMMODORE_UUID.test(commodoreId)) return false;
   clearObjectiveDetailReturn();
+  clearTheaterInboxReturnCallback();
   // 그 사령관 자기 Theater 목록의 첫 Theater 를 대화 파라미터에 둔다. 패널이 열리는 화면 Theater는 이 값이다.
   // 섹션 문맥은 theater()가 사령관 UUID로 돌려 주고, Inbox도 그 UUID를 쓴다.
   const theaterId = commodoreHomeTheater(commodoreId);

@@ -39,10 +39,13 @@ import { commodoreSectionName } from "./sidebar-sections.js";
 import {
   COMMODORE_SURFACE_ID,
   COMMODORE_UUID,
+  clearCommodoreAskFocus,
   consumeCommodoreReveal,
   openCommodoreConversation,
   openCommodoreTheaterSettings,
   readCommodoreConversationParams,
+  requestCommodoreAskFocus,
+  useCommodoreAskFocus,
   useCommodoreReveal,
 } from "./commodore-conversation-nav.js";
 import { getT } from "./i18n/index.js";
@@ -63,6 +66,7 @@ import { findFinishedObjective, readTheater, subscribeFinishedObjectivesStore, s
 
 export {
   COMMODORE_SURFACE_ID,
+  clearCommodoreAskFocus,
   commodoreHomeTheater,
   commodoreRailTab,
   connectCommodoreConversation,
@@ -74,8 +78,10 @@ export {
   openCommodoreMap,
   openCommodoreTasksPanel,
   openCommodoreTheaterSettings,
+  requestCommodoreAskFocus,
   revealCommodoreTurn,
   subscribeCommodoreConversationActive,
+  useCommodoreAskFocus,
   useCommodoreConversationActive,
   type CommodoreConversationOptions,
 } from "./commodore-conversation-nav.js";
@@ -433,7 +439,8 @@ function CommodoreConversationBody({ commodoreId, readOnly, startMap, language, 
   const t = getT(language);
   const reveal = useCommodoreReveal(commodoreId);
   const boardAsk = useCommandBoardAsk(commodoreId);
-  const activeBoardAsk = readOnly ? null : boardAsk;
+  const directAsk = useCommodoreAskFocus(commodoreId, "console");
+  const activeBoardAsk = readOnly ? null : (directAsk ?? boardAsk);
   const failure = useConversationFailure(commodoreId);
   const setFailure = useCallback((next: string | null) => setConversationFailure(commodoreId, next), [commodoreId]);
 

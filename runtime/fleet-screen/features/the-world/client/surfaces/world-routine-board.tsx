@@ -26,6 +26,10 @@ import { WorldIcon } from "./world-icons.js";
 
 export type RoutineTimelineBucket = "all" | "next24h" | "running" | "attention" | "recent" | "paused";
 
+function useAlwaysOnline(): boolean {
+  return true;
+}
+
 const WEEKDAY_INDICES = [1, 2, 3, 4, 5, 6, 0] as const;
 
 const PRESET_OPTIONS: readonly {
@@ -159,6 +163,7 @@ export const WorldRoutineHubContent = memo(function WorldRoutineHubContent({
   onOpenDialogue,
 }: WorldRoutineHubContentProps) {
   const t = getWorldT(locale);
+  const online = (deps.useCommodoreOnline ?? useAlwaysOnline)();
   const routines = snapshot.routines ?? [];
   const [bucket, setBucket] = useState<RoutineTimelineBucket>("all");
   const [searchQuery, setSearchQuery] = useState("");
@@ -502,7 +507,7 @@ export const WorldRoutineHubContent = memo(function WorldRoutineHubContent({
 
   const handleSubmitForm = async (e: FormEvent) => {
     e.preventDefault();
-    if (submitting) return;
+    if (submitting || !online) return;
     const trimmedName = formName.trim();
     const trimmedTask = formTask.trim();
     if (!trimmedName || !trimmedTask || !formCommodoreId) {
@@ -568,8 +573,10 @@ export const WorldRoutineHubContent = memo(function WorldRoutineHubContent({
     }
   };
 
+  const anyBusy = busyRoutineId !== null;
+
   const handleToggleRoutine = useCallback(async (item: WorldRoutineItem) => {
-    if (!deps.toggleCommodoreRoutine || busyRoutineId) return;
+    if (!deps.toggleCommodoreRoutine || anyBusy || !online) return;
     setBusyRoutineId(item.id);
     setActionError(null);
     setArmedDeleteId(null);
@@ -581,10 +588,10 @@ export const WorldRoutineHubContent = memo(function WorldRoutineHubContent({
     } finally {
       setBusyRoutineId(null);
     }
-  }, [deps, busyRoutineId, t]);
+  }, [anyBusy, deps, online, t]);
 
   const handleRemoveRoutine = useCallback(async (item: WorldRoutineItem) => {
-    if (!deps.removeCommodoreRoutine || busyRoutineId) return;
+    if (!deps.removeCommodoreRoutine || anyBusy || !online) return;
     if (armedDeleteId !== item.id) {
       setArmedDeleteId(item.id);
       return;
@@ -600,10 +607,10 @@ export const WorldRoutineHubContent = memo(function WorldRoutineHubContent({
     } finally {
       setBusyRoutineId(null);
     }
-  }, [deps, busyRoutineId, armedDeleteId, t]);
+  }, [anyBusy, deps, armedDeleteId, online, t]);
 
   const handleRunNow = useCallback(async (item: WorldRoutineItem) => {
-    if (busyRoutineId) return;
+    if (anyBusy || !online || !item.enabled) return;
     setBusyRoutineId(item.id);
     setActionError(null);
     setArmedDeleteId(null);
@@ -621,7 +628,7 @@ export const WorldRoutineHubContent = memo(function WorldRoutineHubContent({
     } finally {
       setBusyRoutineId(null);
     }
-  }, [busyRoutineId, deps, flashSubtleNote, locale, t]);
+  }, [anyBusy, deps, flashSubtleNote, locale, online, t]);
 
   const toggleCustomDay = (day: number) => {
     setCustomDays((prev) => {
@@ -1031,7 +1038,7 @@ export const WorldRoutineHubContent = memo(function WorldRoutineHubContent({
               type="submit"
               className="the-world-btn is-active"
               data-testid="world-routine-form-submit"
-              disabled={submitting}
+              disabled={submitting || !online}
             >
               <WorldIcon name="routine" size={13} tone="inherit" />
               <span>
@@ -1205,7 +1212,8 @@ export const WorldRoutineHubContent = memo(function WorldRoutineHubContent({
                             type="button"
                             className="the-world-rh-act-btn is-primary"
                             data-testid={`world-routine-run-${item.id}`}
-                            disabled={isBusy}
+                            disabled={!online || anyBusy || !item.enabled}
+                            title={!item.enabled ? t("theWorld.routines.runNowPausedHint") : undefined}
                             onClick={() => void handleRunNow(item)}
                           >
                             {t("theWorld.routines.runNowBtn")}
@@ -1215,7 +1223,7 @@ export const WorldRoutineHubContent = memo(function WorldRoutineHubContent({
                               type="button"
                               className="the-world-rh-act-btn"
                               data-testid={`world-routine-toggle-${item.id}`}
-                              disabled={isBusy}
+                              disabled={!online || anyBusy}
                               onClick={() => void handleToggleRoutine(item)}
                             >
                               {item.enabled
@@ -1254,7 +1262,7 @@ export const WorldRoutineHubContent = memo(function WorldRoutineHubContent({
                                   role="menuitem"
                                   className="the-world-rh-more-item"
                                   data-testid={`world-routine-edit-${item.id}`}
-                                  disabled={isBusy}
+                                  disabled={!online || anyBusy}
                                   onClick={() => {
                                     setOpenMenuRoutineId(null);
                                     openEditForm(item);
@@ -1301,7 +1309,7 @@ export const WorldRoutineHubContent = memo(function WorldRoutineHubContent({
                                     role="menuitem"
                                     className={`the-world-rh-more-item is-danger${isArmedDelete ? " is-armed" : ""}`}
                                     data-testid={`world-routine-remove-${item.id}`}
-                                    disabled={isBusy}
+                                    disabled={!online || anyBusy}
                                     onClick={() => {
                                       const willDelete = armedDeleteId === item.id;
                                       void handleRemoveRoutine(item);

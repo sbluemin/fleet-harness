@@ -70,6 +70,25 @@ export type WorldSurfaceObjectiveDetailHandler = (
   request: WorldSurfaceObjectiveDetailRequest,
 ) => void;
 
+export type WorldCommodoreInboxPageId = "routines" | "settings";
+
+export interface WorldOpenCommodoreInboxRequest {
+  readonly commodoreId: string;
+  readonly pageId: WorldCommodoreInboxPageId;
+  readonly onReturn?: (() => void) | undefined;
+}
+
+export interface WorldSurfaceCommodoreInboxRequest {
+  readonly commodoreId: string;
+  readonly pageId: WorldCommodoreInboxPageId;
+  readonly openerKey?: string | undefined;
+  readonly fallbackSelector?: string | undefined;
+}
+
+export type WorldSurfaceCommodoreInboxHandler = (
+  request: WorldSurfaceCommodoreInboxRequest,
+) => void;
+
 export interface WorldMessageResult {
   readonly ok: boolean;
   readonly error?: string | undefined;
@@ -192,6 +211,14 @@ export interface TheWorldBridgeDeps {
   readonly openObjectiveDetailInConsole?: ((request: WorldOpenObjectiveDetailRequest) => void) | undefined;
   /** 더 월드로 복귀하거나 콘솔 이동으로 넘어갈 때 남은 일회성 복귀 훅을 비운다. */
   readonly clearObjectiveDetailReturn?: (() => void) | undefined;
+  /** 구역 소유자의 콘솔 인박스 페이지(`routines`·`settings`)로 직접 이동하고 닫을 때 복귀 훅을 연결한다. */
+  readonly openCommodoreInboxInConsole?: ((request: WorldOpenCommodoreInboxRequest) => void) | undefined;
+  /** 더 월드 복귀 시 남은 인박스 일회성 복귀 훅을 비운다. */
+  readonly clearCommodoreInboxReturn?: (() => void) | undefined;
+  /** 사령관 대화에서 특정 질문(`askId`) 카드로 1회 펼침·스크롤·초점을 요청한다. */
+  readonly focusCommodoreAsk?: ((commodoreId: string, askId: string) => void) | undefined;
+  /** 콘솔 이벤트 스트림 연결(온라인) 상태 — 루틴 즉시 실행·변경 가드를 콘솔과 일치시킨다. */
+  readonly useCommodoreOnline?: (() => boolean) | undefined;
   readonly useWorldObjectiveSnapshots?: (() => Readonly<Record<string, WorldObjectiveLiveSummary>>) | undefined;
   /** 콘솔 목표 상세 패널에서 읽은 목표별 워터마크(`objectiveId -> readAt ms`)를 구독한다. */
   readonly useObjectiveReadWatermarks?: (() => ReadonlyMap<string, number>) | undefined;
