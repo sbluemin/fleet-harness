@@ -64,6 +64,19 @@ export function fuzzyMatchPaletteLabel(label: string, query: string): PaletteCom
   };
 }
 
+/** 라벨과 별칭 중 가장 잘 맞는 쪽. 하이라이트 인덱스는 라벨에 맞은 경우에만 의미가 있다. */
+export function bestPaletteMatch(command: { readonly label: string; readonly aliases: readonly string[] }, query: string): PaletteCommandMatch | null {
+  let best = fuzzyMatchPaletteLabel(command.label, query);
+  for (const aliasLabel of command.aliases) {
+    const candidate = fuzzyMatchPaletteLabel(aliasLabel, query);
+    if (!candidate) continue;
+    if (!best || candidate.exactTokens > best.exactTokens || (candidate.exactTokens === best.exactTokens && candidate.score > best.score)) {
+      best = { ...candidate, matchedIndices: [] };
+    }
+  }
+  return best;
+}
+
 function foldPaletteLabel(label: string): {
   readonly foldedLabel: string;
   readonly foldMap: readonly number[] | null;

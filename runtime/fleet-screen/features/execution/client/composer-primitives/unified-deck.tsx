@@ -1,5 +1,6 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Translate } from "@fleet-console/i18n";
+import { highlightIndices } from "../../../../core/client/src/integration/highlight-indices.js";
 import type { ComposerMessageKey } from "./messages.js";
 import type { ComposerRefTone } from "./rich-editor-model.js";
 import { DeckCheckIcon, DeckChevronLeft, DeckChevronRight } from "./inline-ref-icons.js";
@@ -19,6 +20,8 @@ import { DeckCheckIcon, DeckChevronLeft, DeckChevronRight } from "./inline-ref-i
 export interface UnifiedDeckItem {
   readonly id: string;
   readonly label: string;
+  readonly indented?: boolean;
+  readonly matchedIndices?: readonly number[];
   /** 검색 필터링에 추가로 매칭할 키워드(플러그인 id·작전 구역 등). */
   readonly searchText?: string;
   readonly desc?: string;
@@ -39,6 +42,9 @@ export interface UnifiedDeckItem {
 export interface UnifiedDeckSection {
   readonly id: string;
   readonly title: string;
+  readonly hint?: string;
+  /** 계층 검색이 소속을 보여 주려고 남긴 부모까지 다시 거르지 않는다. */
+  readonly prefiltered?: boolean;
   readonly items: readonly UnifiedDeckItem[];
 }
 
@@ -133,8 +139,8 @@ export function useUnifiedDeckController(options: {
     const needle = query.trim().toLowerCase();
     const out: UnifiedDeckSection[] = [];
     for (const section of rawSections) {
-      const items = section.items.filter((item) => matchesDeckQuery(item, needle));
-      if (items.length > 0) out.push({ id: section.id, title: section.title, items });
+      const items = section.prefiltered ? section.items : section.items.filter((item) => matchesDeckQuery(item, needle));
+      if (items.length > 0) out.push({ ...section, items });
     }
     return out;
   }, [open, submenuParent, submenuQuery, query, rawSections, chooseSectionTitle]);
@@ -215,7 +221,8 @@ export function useUnifiedDeckController(options: {
         activateItem(flatRows[activeIndex]);
         return true;
       }
-      if (event.key === "Tab") {
+      // 선택할 수 없는 소속 행만 남아도 Enter가 @검색어를 그대로 전송하면 안 된다.
+      if (event.key === "Tab" || (mode === "at" && flatRows.length > 0)) {
         event.preventDefault();
         return true;
       }
@@ -378,8 +385,11 @@ export function UnifiedComposerDeck({
       {note ? <p className="fc-unified-deck-note" role="status">{note}</p> : null}
 
       {hasRows ? controller.sections.map((section) => (
-        <div key={section.id} className="fc-unified-deck-section" role="group" aria-label={section.title} data-section-id={section.id}>
-          <div className="fc-unified-deck-section-header" aria-hidden="true">{section.title}</div>
+        <div key={section.id} className="fc-unified-deck-section" role="group" aria-label={section.title} aria-description={section.hint} data-section-id={section.id}>
+          <div className="fc-unified-deck-section-header" aria-hidden="true">
+            {section.title}
+            {section.hint ? <span className="fc-unified-deck-section-hint">{section.hint}</span> : null}
+          </div>
           {section.items.map((item) => {
             const idx = flatCursor++;
             const isActive = idx === controller.activeIndex;
@@ -397,6 +407,7 @@ export function UnifiedComposerDeck({
                   aria-label={item.ariaLabel}
                   className={[
                     "fc-unified-deck-row",
+                    item.indented ? "is-indented" : null,
                     isActive ? "is-active" : null,
                     item.disabled ? "is-dim" : null,
                   ].filter(Boolean).join(" ")}
@@ -417,7 +428,9 @@ export function UnifiedComposerDeck({
                     {item.icon ?? null}
                   </span>
                   <span className="fc-unified-deck-main">
-                    <span className="fc-unified-deck-name">{renderHighlightedText(item.label, highlightQuery)}</span>
+                    <span className="fc-unified-deck-name">
+                      {item.matchedIndices ? highlightIndices(item.label, item.matchedIndices) : renderHighlightedText(item.label, highlightQuery)}
+                    </span>
                     {item.desc ? <span className="fc-unified-deck-desc">{item.desc}</span> : null}
                   </span>
                   <span className="fc-unified-deck-trail">
