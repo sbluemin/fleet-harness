@@ -2232,9 +2232,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       const admission = remoteRequestAdmission(listener, req, pathname);
       if (!admission.admitted) {
         if (admission.status === 403) {
-          // CLI 설치·업데이트는 모든 원격 세션에 같은 거부 코드를 준다. 모니터링 요청은 라우터까지 보내지 않는다.
-          const cliAction = req.method === "POST" && pathname === "/api/v1/models/cli-runtimes/action";
-          writeJson(res, 403, { error: cliAction ? "local_only" : admission.error });
+          writeJson(res, 403, { error: admission.error });
         } else {
           writeJson(res, 401, admission.reason === undefined ? { error: "unauthorized" } : { error: "unauthorized", reason: admission.reason });
         }
