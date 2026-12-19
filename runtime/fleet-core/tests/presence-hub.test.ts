@@ -301,6 +301,9 @@ describe("presence-hub server boundaries", () => {
     expect(b.ofEvent(PRESENCE_EVENTS.cursor)).toHaveLength(12);
     expect(hub.diagnostics().dropped.rate_limited).toBe(3);
 
+    a.send(PRESENCE_EVENTS.cursor, { v: 1, seq: seq++, surface: "flow", target: "board:cmd-a", visible: false });
+    expect(b.ofEvent(PRESENCE_EVENTS.cursor)).toHaveLength(12);
+
     // Moving representative to unauthorized target clears old activity and audience.
     clock.advance(1_050);
     a.send(PRESENCE_EVENTS.activity, { v: 1, seq: seq++, surface: "flow", target: "tab:forbidden:1", mode: "viewing" });

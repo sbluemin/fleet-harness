@@ -23,10 +23,8 @@ import {
   type PresenceSurface,
 } from "@fleet-console/protocol/foundation/presence/contract";
 import {
-  createPresenceCursorCoalescer,
   createPresenceRateLimiter,
   createPresenceSeqTracker,
-  type PresenceCursorCoalescer,
   type PresenceRateLimiter,
   type PresenceSeqTracker,
 } from "@fleet-console/protocol/foundation/presence/state";
@@ -109,7 +107,6 @@ interface PendingActivityEntry {
 
 interface PendingCursorEntry {
   readonly sample: PresenceCursorServerPayload;
-  readonly visible: boolean;
   readonly queuedAtMs: number;
   readonly senderId: string;
   readonly senderSocketId: number;
@@ -123,7 +120,7 @@ interface SocketEntry {
   readonly deviceKey: string;
   readonly detailed: boolean;
   readonly inboundSeq: PresenceSeqTracker;
-  readonly pendingCursorsByDevice: Map<string, PresenceCursorCoalescer<PendingCursorEntry>>;
+  readonly pendingCursorsByDevice: Map<string, PendingCursorEntry>;
   /** Target -> last emitted `enabled` boolean for this representative socket. */
   readonly audienceSent: Map<string, boolean>;
   outboundRev: number;
@@ -232,7 +229,7 @@ export function createPresenceHub(deps: PresenceHubDeps): PresenceHub {
   let nextSocketId = 1;
   let nextSocketGen = 1;
   let nextDeviceNum = 1;
-  let fallbackIndexByKind: Record<PresenceDeviceKind, number> = {
+  const fallbackIndexByKind: Record<PresenceDeviceKind, number> = {
     desktop: 0,
     browser: 0,
     ios: 0,
@@ -339,8 +336,7 @@ export function createPresenceHub(deps: PresenceHubDeps): PresenceHub {
       const receiver = getRepresentativeSocket(other);
       if (!receiver || !receiver.activity || receiver.activity.authorizedTarget !== target) continue;
       // Clear any pending visible cursor move queued behind congestion.
-      const coalescer = receiver.pendingCursorsByDevice.get(device.id);
-      if (coalescer) coalescer.clear();
+      receiver.pendingCursorsByDevice.delete(device.id);
       safeSend(receiver, PRESENCE_EVENTS.cursor, payload);
     }
   }
@@ -595,6 +591,7 @@ export function createPresenceHub(deps: PresenceHubDeps): PresenceHub {
           sendAudienceToSocket(prevRep, prevActivity?.surface ?? "flow", prevTarget, false);
         }
       }
+      prevRep.pendingCursorsByDevice.clear();
       prevRep.activity = null;
       device.representativeSocketId = socket.id;
       return prevActivity;
@@ -638,6 +635,7 @@ export function createPresenceHub(deps: PresenceHubDeps): PresenceHub {
     const prevActivity = promoteRepresentative(device, socket);
     const prevTarget = prevActivity?.authorizedTarget ?? null;
     if (prevTarget && prevTarget !== authorizedTarget) {
+      socket.pendingCursorsByDevice.clear();
       emitHiddenForTarget(device, prevActivity?.surface ?? data.surface, prevTarget);
     }
 
@@ -753,10 +751,10 @@ export function createPresenceHub(deps: PresenceHubDeps): PresenceHub {
         drop("unauthorized_anchor");
         return;
       }
-      if (!device.rateLimiter.tryConsume("cursor", now())) {
-        drop("rate_limited");
-        return;
-      }
+    }
+    if (!device.rateLimiter.tryConsume("cursor", now())) {
+      drop("rate_limited");
+      return;
     }
 
     const outbound: PresenceCursorServerPayload = {
@@ -771,21 +769,14 @@ export function createPresenceHub(deps: PresenceHubDeps): PresenceHub {
       const receiver = getRepresentativeSocket(other);
       if (!receiver || !receiver.activity || receiver.activity.authorizedTarget !== data.target) continue;
       if (!data.visible) {
-        const coalescer = receiver.pendingCursorsByDevice.get(device.id);
-        if (coalescer) coalescer.clear();
+        receiver.pendingCursorsByDevice.delete(device.id);
         safeSend(receiver, PRESENCE_EVENTS.cursor, outbound);
         delivered += 1;
         continue;
       }
       if (receiver.context.isCongested?.()) {
-        let coalescer = receiver.pendingCursorsByDevice.get(device.id);
-        if (!coalescer) {
-          coalescer = createPresenceCursorCoalescer<PendingCursorEntry>();
-          receiver.pendingCursorsByDevice.set(device.id, coalescer);
-        }
-        coalescer.push({
+        receiver.pendingCursorsByDevice.set(device.id, {
           sample: outbound,
-          visible: data.visible,
           queuedAtMs: now(),
           senderId: device.id,
           senderSocketId: socket.id,
@@ -796,8 +787,7 @@ export function createPresenceHub(deps: PresenceHubDeps): PresenceHub {
         continue;
       }
       // If a pending sample exists, replace it by sending this newer sample now.
-      const pending = receiver.pendingCursorsByDevice.get(device.id);
-      if (pending) pending.clear();
+      receiver.pendingCursorsByDevice.delete(device.id);
       safeSend(receiver, PRESENCE_EVENTS.cursor, outbound);
       delivered += 1;
     }
@@ -988,18 +978,14 @@ export function createPresenceHub(deps: PresenceHubDeps): PresenceHub {
         receiver.pendingCursorsByDevice.clear();
         continue;
       }
-      if (receiver.context.isCongested?.()) {
-        stillPending = true;
-        continue;
-      }
-      for (const [deviceId, coalescer] of [...receiver.pendingCursorsByDevice]) {
-        const entry = coalescer.flush();
-        if (!entry) {
+      const congested = receiver.context.isCongested?.();
+      for (const [deviceId, entry] of receiver.pendingCursorsByDevice) {
+        if (currentNow - entry.queuedAtMs >= PRESENCE_TIMINGS.cursorStaleHideMs) {
           receiver.pendingCursorsByDevice.delete(deviceId);
           continue;
         }
-        if (currentNow - entry.queuedAtMs > PRESENCE_TIMINGS.cursorStaleHideMs) {
-          receiver.pendingCursorsByDevice.delete(deviceId);
+        if (congested) {
+          stillPending = true;
           continue;
         }
         const sender = devicesById.get(entry.senderId);
@@ -1010,6 +996,7 @@ export function createPresenceHub(deps: PresenceHubDeps): PresenceHub {
           || sender.representativeSocketId !== entry.senderSocketId
           || !senderSock
           || senderSock.closed
+          || !senderSock.context.isLive()
           || senderSock.generation !== entry.senderGeneration
           || senderSock.activity?.authorizedTarget !== entry.sample.target
         ) {
@@ -1023,6 +1010,7 @@ export function createPresenceHub(deps: PresenceHubDeps): PresenceHub {
       }
     }
     if (stillPending) scheduleCursorFlush();
+    else clearCursorFlushTimer();
   }
 
   function diagnostics(): PresenceHubDiagnostics {

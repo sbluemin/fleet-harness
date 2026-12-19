@@ -3689,6 +3689,9 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
             };
           },
           cleanup: (id) => {
+            presenceHub.invalidateTarget(`board:${id}`);
+            presenceHub.invalidateTarget(`review:${id}`);
+            presenceHub.invalidateTarget(`conv:commander:${id}`);
             const keys = deletedOwnerKeys.get(id);
             const warnings: string[] = [];
             const clean = (code: string, run: () => void) => { try { run(); } catch (error) { warnings.push(code); recordFailure(code, error); } };
