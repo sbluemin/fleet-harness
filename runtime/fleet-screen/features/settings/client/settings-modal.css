@@ -16,7 +16,7 @@
   background: var(--dialog-scrim);
   backdrop-filter: var(--dialog-scrim-backdrop);
   -webkit-backdrop-filter: var(--dialog-scrim-backdrop);
-  animation: settings-modal-scrim-in var(--duration-fast) ease-out;
+  animation: console-dialog-scrim-in var(--duration-fast) ease-out;
 }
 /* 모달 안의 SDK Select 목록은 팝업 층(`popups.root`·`PopupPortal` 래퍼)이나 body로 포털되며 자기 층(--z-select-popover, 40)에 서서
    모달 덮개(z 90) 아래로 깔린다 — 보이지 않는 목록을 누르면 클릭이 아래 행으로 떨어진다. 모달이 떠 있는 동안에는 포털 목록이
@@ -42,7 +42,7 @@ body:has(.settings-modal-scrim) .fc-select__popup { z-index: var(--z-overlay); }
   background: var(--dialog-face);
   color: var(--text-primary);
   box-shadow: var(--dialog-surface-shadow);
-  animation: settings-modal-in var(--duration-base) var(--ease-spring);
+  animation: console-dialog-in var(--duration-base) var(--ease-spring);
 }
 
 /* 다크 설정 모달 — 단일 연속 바탕(#121212 = L18.2%) 위에서 기존 모달 팔레트와 theme.css 제어 토큰을 잇는다. */
@@ -87,8 +87,6 @@ body:has(.settings-modal-scrim) .fc-select__popup { z-index: var(--z-overlay); }
   display: none !important;
 }
 
-@keyframes settings-modal-scrim-in { from { opacity: 0; } }
-@keyframes settings-modal-in { from { opacity: 0; transform: translateY(6px) scale(0.985); } }
 /* 검색 이동 강조 — 왼쪽 세로 띠 없이 중립 배경 워시만 부드럽게 감쌌다 빠진다. */
 @keyframes settings-modal-search-hit {
   0% { background: color-mix(in oklch, var(--text-primary) 9%, transparent); }

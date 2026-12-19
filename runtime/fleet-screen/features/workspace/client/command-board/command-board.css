@@ -1845,7 +1845,6 @@
 }
 
 .command-board-awaiting-tag .command-board-review-dot,
-.command-board-triage-asks-title .command-board-review-dot,
 .command-board-hold-section-head .command-board-review-dot {
   background: var(--warn);
 }
@@ -2782,40 +2781,11 @@
   font-variant-numeric: tabular-nums;
 }
 
-.command-board-triage-asks {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  padding: 10px 12px;
-  border-radius: var(--radius-md);
-  border: 1px solid color-mix(in oklch, var(--warn) 34%, var(--hairline));
-  background: color-mix(in oklch, var(--warn-glow) 34%, var(--surface-panel));
-}
-
-.command-board-triage-asks-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-}
-
-.command-board-triage-asks-title {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
+.command-board-triage-group {
+  margin: var(--space-1) 0 0;
+  color: var(--text-secondary);
   font-size: var(--t-xs);
   font-weight: var(--weight-bold);
-  color: var(--warn-ink);
-}
-
-.command-board-triage-asks-count {
-  padding: 1px 7px;
-  border-radius: var(--radius-pill);
-  background: var(--warn-glow);
-  color: var(--warn-ink);
-  font-size: var(--t-2xs);
-  font-weight: var(--weight-bold);
-  font-variant-numeric: tabular-nums;
 }
 
 .command-board-triage-asks-list {
@@ -3064,6 +3034,24 @@
   background: var(--dialog-scrim);
   backdrop-filter: var(--dialog-scrim-backdrop);
   -webkit-backdrop-filter: var(--dialog-scrim-backdrop);
+}
+
+@keyframes command-board-create-scrim-out { to { opacity: 0; } }
+@keyframes command-board-create-out { to { opacity: 0; transform: translateY(6px) scale(0.985); } }
+
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-reduce-motion="on"]) .command-board-create {
+    animation: console-dialog-scrim-in var(--duration-fast) ease-out;
+  }
+  :root:not([data-reduce-motion="on"]) .command-board-create .command-board-modal {
+    animation: console-dialog-in var(--duration-base) var(--ease-spring);
+  }
+  :root:not([data-reduce-motion="on"]) .command-board-create[data-motion-state="closing"] {
+    animation: command-board-create-scrim-out var(--duration-base) var(--ease-glide) both;
+  }
+  :root:not([data-reduce-motion="on"]) .command-board-create[data-motion-state="closing"] .command-board-modal {
+    animation: command-board-create-out var(--duration-base) var(--ease-glide) both;
+  }
 }
 
 .command-board-modal {
