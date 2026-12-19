@@ -4,13 +4,14 @@ import { DESKTOP_BROWSER_VIEWER_EVENTS_PATH, DESKTOP_BROWSER_VIEWER_PATH, DESKTO
 import { BrowserPolicyError, GLOBAL_BROWSER_OWNER_ID, type BrowserService } from "./service.js";
 import { ViewerFrameClosedError, ViewerFrameDisconnectedError, ViewerFrameTimeoutError, type DesktopEngine } from "./desktop-engine.js";
 import { serveViewerStream } from "./viewer-stream.js";
+import { CHROME_PREVIEW_PATH } from "@fleet-console/protocol/features/browser/shared/chat-preview";
 import { BROWSER_GLOBAL_ID } from "@fleet-console/protocol/features/browser/shared/browser-id";
 import { DEFAULT_BROWSER_SUGGESTION_SETTINGS, suggestionSkipReason, type BrowserSuggestionSettings } from "@fleet-console/protocol/features/browser/shared/suggestions";
 import type { BrowserPasswordShellCommand } from "@fleet-console/protocol/desktop/browser-passwords";
 import { browserPasswordHttpError, browserPasswordId, browserPasswordOrigin, browserPasswordSecret, browserPasswordUsername } from "./passwords.js";
 
 interface BrowserRouteDeps {
-  readonly chrome?: Pick<ReturnType<typeof import("./chrome-relay.js").createChromeRelay>, "status" | "run">;
+  readonly chrome?: Pick<ReturnType<typeof import("./chrome-relay.js").createChromeRelay>, "status" | "run" | "previewFrame">;
   readonly browserService: BrowserService;
   readonly desktopEngine: DesktopEngine;
   readonly suggestionSettings?: {
@@ -67,6 +68,7 @@ const MAX_FRAME_WAIT_MS = 15_000;
 
 export function createBrowserRouter(deps: BrowserRouteDeps): RouteHandler {
   const { browserService, desktopEngine, browserMcp, objectiveRecords, isWriteAdmitted, isExactConsoleOrigin, isLoopbackListener, isSameOriginConsoleRead, surfaceMode, isNativeBrowserWrite, isManagingDesktopProcess, viewerFrameRead, writeJson, readJsonBody, readUrl, withSecurityHeaders } = deps;
+  const sendingChromeFrames = new Set<string>();
   const isRemoteBrowserControl = deps.isRemoteBrowserControl ?? (() => false);
   const withSurface = <T extends object>(req: IncomingMessage, body: T) => ({ ...body, surfaceMode: surfaceMode(req) });
   const executionHost = (): BrowserExecutionHost => browserService.availability().executionHost;
@@ -89,6 +91,32 @@ export function createBrowserRouter(deps: BrowserRouteDeps): RouteHandler {
     if (req.method === "GET" && pathname === "/api/v1/browser") {
       const body = withSurface(req, browserService.status());
       writeJson(res, 200, body.surfaceMode === "remote" ? { ...body, viewerOpen: deps.remoteViewerOpen?.(req) ?? false } : body);
+      return true;
+    }
+    if (pathname === CHROME_PREVIEW_PATH) {
+      res.setHeader("Cache-Control", "no-store");
+      if (!isLoopbackListener(req) || surfaceMode(req) !== "native" || !isNativeBrowserWrite(req) || !isSameOriginConsoleRead(req)) {
+        writeJson(res, 403, { error: "forbidden" });
+        return true;
+      }
+      if (req.method !== "GET") { writeJson(res, 405, { error: "method_not_allowed" }); return true; }
+      const tabId = readUrl(req).searchParams.get("tabId") ?? "";
+      // 느린 수신자에게 프레임을 쌓지 않는다. 캡처 중 연결이 닫혀도 relay는 응답까지 직렬화를 유지한다.
+      if (sendingChromeFrames.has(tabId)) { res.writeHead(204).end(); return true; }
+      const frame = deps.chrome ? await deps.chrome.previewFrame(tabId) : null;
+      if (res.destroyed) return true;
+      if (frame === null) { writeJson(res, 404, { error: "browser_preview_not_current" }); return true; }
+      if (!frame) { res.writeHead(204).end(); return true; }
+      sendingChromeFrames.add(tabId);
+      const done = () => {
+        sendingChromeFrames.delete(tabId);
+        res.off("close", done);
+        res.off("finish", done);
+      };
+      res.once("close", done);
+      res.once("finish", done);
+      res.writeHead(200, withSecurityHeaders({ "Content-Type": "image/jpeg", "Content-Length": String(frame.length), "Cache-Control": "no-store" }));
+      res.end(frame);
       return true;
     }
     if (pathname === "/api/v1/browser/chrome/status" || pathname === "/api/v1/browser/chrome/setup" || pathname === "/api/v1/browser/chrome/copy") {

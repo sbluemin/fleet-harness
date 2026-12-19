@@ -1,9 +1,11 @@
 import { randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { FLEET_CHROME_LIMIT, FLEET_CHROME_PATH, isFleetChromeStatus, type FleetChromeCommand, type FleetChromeResult, type FleetChromeStatus } from "@fleet-console/protocol/desktop";
+import { FLEET_CHROME_LIMIT, FLEET_CHROME_PATH, isFleetChromeStatus, supportsChromePreview, commodoreOfBrowserSpace, type FleetChromeCommand, type FleetChromeResult, type FleetChromeStatus } from "@fleet-console/protocol/desktop";
 import type { RouteHandler } from "@fleet-console/infra/http/routing";
+import { createChromePreviews, type ChromePreviewContext } from "./chrome-preview.js";
 
 interface RelayDeps {
+  onPreviewChange?: () => void;
   isLoopbackListener(req: IncomingMessage): boolean;
   managerGate(req: IncomingMessage): "ok" | "missing" | "forbidden";
   readJsonBody<T>(req: IncomingMessage, maxBytes: number): Promise<T | null>;
@@ -20,16 +22,34 @@ export function createChromeRelay(deps: RelayDeps) {
   let status: FleetChromeStatus | null = null;
   const pending = new Map<string, (result: FleetChromeResult) => void>();
 
+  const preview = createChromePreviews(send, deps.onPreviewChange);
+
   function disconnect() {
     const previous = stream;
     stream = undefined;
     channel = undefined;
     status = null;
+    preview.release();
     for (const settle of pending.values()) settle(offline);
     previous?.end();
   }
 
-  function run(command: FleetChromeCommand, signal?: AbortSignal): Promise<FleetChromeResult> {
+  async function run(command: FleetChromeCommand, signal?: AbortSignal, context?: ChromePreviewContext): Promise<FleetChromeResult> {
+    const { action, owner, participant } = command;
+    if (action === "release" || action === "cleanup") {
+      preview.release(owner, action === "release" ? participant : undefined);
+      return send(command, signal);
+    }
+    const result = send(command, signal);
+    if (!context || !commodoreOfBrowserSpace(context.spaceId) || signal?.aborted ||
+        !status?.connected || !supportsChromePreview(status.version) ||
+        action === "tabs_context" || action === "compare_tabs") return result;
+    const finish = preview.track(command, context, signal);
+    try { return await result; }
+    finally { finish(); }
+  }
+
+  function send(command: FleetChromeCommand, signal?: AbortSignal): Promise<FleetChromeResult> {
     const sink = stream;
     if (!sink || sink.destroyed || !status || (!status.connected && command.action !== "setup" && command.action !== "copy")) return Promise.resolve(offline);
     if (signal?.aborted) return Promise.resolve({ error: "chrome_cancelled" });
@@ -83,9 +103,10 @@ export function createChromeRelay(deps: RelayDeps) {
       // Expose only status fields, never an arbitrary manager payload.
       const { installed, connected, version, availableVersion, platform, error, activeGroup } = body.status;
       status = { installed, connected, version, availableVersion, platform, error, activeGroup };
+      if (!connected || !supportsChromePreview(version)) preview.release();
     } else return fail(400);
     res.writeHead(204).end();
     return true;
   };
-  return { route, run, connected: () => status?.connected === true, status: () => status, dispose: disconnect };
+  return { route, run, previews: preview.previews, previewFrame: preview.previewFrame, connected: () => status?.connected === true, status: () => status, dispose: disconnect };
 }

@@ -2,6 +2,13 @@
 export const FLEET_CHROME_PATH = "/api/v1/desktop/fleet-chrome";
 export const FLEET_CHROME_LIMIT = 8 * 1024 * 1024;
 
+// Older workers dispatch unknown commands as page actions and can replace live control.
+export function supportsChromePreview(version: string | null): boolean {
+  if (!version || !/^\d+(?:\.\d+){0,3}$/.test(version)) return false;
+  const [major = 0, minor = 0, patch = 0] = version.split(".").map(Number);
+  return major > 0 || minor > 1 || (minor === 1 && patch >= 2);
+}
+
 export interface FleetChromeStatus {
   installed: boolean;
   connected: boolean;

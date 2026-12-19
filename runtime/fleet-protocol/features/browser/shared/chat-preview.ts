@@ -1,5 +1,9 @@
+export const CHROME_PREVIEW_PATH = "/api/v1/browser/chrome/preview";
+
 /** 사령관 채팅에 표시할 참가자 하나의 작업 탭. 목표의 수명(ownerId)과 카드를 모으는 사령관(spaceId)은 별개다. */
 export interface BrowserChatPreview {
+  /** 내장 브라우저는 생략한다. Chrome의 tabId는 제어가 끝나면 폐기되는 미리보기 ID다. */
+  readonly source?: "chrome";
   readonly ownerId: string;
   readonly participantId: string;
   readonly actorLabel: string;

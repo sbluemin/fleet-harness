@@ -318,7 +318,9 @@ export function resolveCommodoreBrowserPreviewSpeakers({
     if (cluster.conversation?.objectiveId) ownedClusters.set(cluster.conversation.objectiveId, cluster);
   }
 
-  const baseEntries = previews.map((preview) => {
+  // 같은 참여자의 내장 브라우저와 Chrome은 이름 중복 판정에서 한 명으로 센다.
+  const participants = new Map(previews.map((preview) => [preview.participantId, preview]));
+  const baseEntries = Array.from(participants.values(), (preview) => {
     if (preview.ownerId === preview.spaceId) {
       const name = cleanPreviewName(preview.actorLabel, roleNames.commodore.toLowerCase()) || commodoreLabel;
       return { preview, objectiveTitle: "", speaker: { kind: "commodore", name, commodoreId } as ConversationSpeaker };
@@ -353,7 +355,7 @@ export function resolveCommodoreBrowserPreviewSpeakers({
     baseCounts.set(key, (baseCounts.get(key) ?? 0) + 1);
   }
 
-  return baseEntries.map((entry) => {
+  const speakers = baseEntries.map((entry) => {
     const baseKey = entry.speaker.name.toLowerCase();
     if ((baseCounts.get(baseKey) ?? 0) <= 1) return entry.speaker;
     const sameBase = baseEntries.filter((other) => other.speaker.name.toLowerCase() === baseKey);
@@ -380,6 +382,8 @@ export function resolveCommodoreBrowserPreviewSpeakers({
     }
     return { ...entry.speaker, name: `${candidate} · ${entry.preview.participantId.slice(0, 6)}` };
   });
+  const byParticipant = new Map(baseEntries.map(({ preview }, index) => [preview.participantId, speakers[index]!]));
+  return previews.map(({ participantId }) => byParticipant.get(participantId)!);
 }
 
 /** 사령관 채팅 전용 실시간 브라우저 탭 미리보기 — 사령관 자신·소속 지휘관·구성원별 조작자 칩을 그린다. */

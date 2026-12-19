@@ -15,6 +15,7 @@ const RESTRICTED_URL_RE = /^(?:chrome|chrome-extension|chrome-search|edge|devtoo
 const WEBSTORE_RE = /^https:\/\/chromewebstore\.google\.com\//i;
 
 const tabStates = new Map();
+const debuggerAttachments = new Map();
 let listenersRegistered = false;
 
 function getTabState(tabId) {
@@ -50,7 +51,8 @@ function registerChromeListeners() {
     chrome.debugger.onEvent.addListener((source, method, params) => {
       const tabId = source?.tabId;
       if (typeof tabId !== "number") return;
-      const state = getTabState(tabId);
+      const state = tabStates.get(tabId);
+      if (!state) return;
 
       if (method === "Runtime.consoleAPICalled") {
         const text = Array.isArray(params?.args)
@@ -199,8 +201,26 @@ async function notifyCursor(hooks, payload) {
 async function ensureDebugger(tabId) {
   registerChromeListeners();
   const state = getTabState(tabId);
+  const pending = debuggerAttachments.get(tabId);
+  if (pending) {
+    if (pending.state === state) return pending.attachment;
+    await pending.attachment.catch(() => {});
+    if (tabStates.get(tabId) !== state) throw new Error("chrome_control_released");
+    return ensureDebugger(tabId);
+  }
   if (state.attached) return state;
+  const attachment = attachDebugger(tabId, state);
+  debuggerAttachments.set(tabId, { state, attachment });
+  try {
+    return await attachment;
+  } finally {
+    debuggerAttachments.delete(tabId);
+  }
+}
+
+async function attachDebugger(tabId, state) {
   const tab = await getTabInfo(tabId);
+  if (tabStates.get(tabId) !== state) throw new Error("chrome_control_released");
   assertScriptableUrl(tab.url);
   try {
     await chrome.debugger.attach({ tabId }, DEBUGGER_VERSION);
@@ -209,6 +229,11 @@ async function ensureDebugger(tabId) {
     if (!/already attached/i.test(msg)) {
       throw new Error(`chrome_debugger_error: ${msg}`);
     }
+  }
+  // A release can race attach. Finish cleanup before a new controller can attach.
+  if (tabStates.get(tabId) !== state) {
+    await chrome.debugger.detach({ tabId }).catch(() => {});
+    throw new Error("chrome_control_released");
   }
   state.attached = true;
   await Promise.allSettled([
@@ -1051,6 +1076,32 @@ async function handleFormInput(tabId, input, hooks) {
   }
   const res = await handleAct(tabId, { action, target: { ref }, value: input.value }, hooks);
   return { ref, result: res.input, ...(res.__cursor ? { __cursor: res.__cursor } : {}) };
+}
+
+// Never use captureVisibleTab for previews, even on debugger failure.
+export async function capturePreview(tabId, isCurrent) {
+  const state = getTabState(tabId);
+  if (state.previewPending) return;
+  state.previewPending = true;
+  try {
+    await ensureDebugger(tabId);
+    if (!isCurrent() || !state.attached) return;
+    const { data } = await cdpSend(tabId, "Page.captureScreenshot", {
+      format: "jpeg", quality: state.previewQuality ?? 50,
+    });
+    if (!data) return;
+    const padding = data.endsWith("==") ? 2 : data.endsWith("=") ? 1 : 0;
+    if (data.length * 3 / 4 - padding > 700 * 1024) {
+      state.previewQuality = Math.max(10, (state.previewQuality ?? 50) - 15);
+      return;
+    }
+    return data;
+  } catch {
+    // A transient capture failure must not interrupt control or change the target.
+    return;
+  } finally {
+    state.previewPending = false;
+  }
 }
 
 async function handleCapture(tabId, input) {

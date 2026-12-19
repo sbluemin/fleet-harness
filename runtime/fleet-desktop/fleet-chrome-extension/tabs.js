@@ -8,7 +8,7 @@
  * - getActiveGroup(): returns the current active AI tab group title or null.
  */
 
-import { releaseTabState, runAction } from "./actions.js";
+import { capturePreview, releaseTabState, runAction } from "./actions.js";
 import { isRestrictedUrl, removeOverlay, syncOverlay } from "./overlay.js";
 
 const VALID_GROUP_COLORS = new Set([
@@ -57,8 +57,8 @@ const opaqueByChrome = new Map();
 const currentTabByParticipant = new Map();
 
 /**
- * chromeTabId -> { owner: string, participant: string, label: string, cursor: { x: number, y: number, kind: string } | null, overlayActive: boolean, overlayReason: string | null }
- * @type {Map<number, { owner: string, participant: string, label: string, cursor: { x: number, y: number, kind: string } | null, overlayActive: boolean, overlayReason: string | null }>}
+ * Each action refreshes the overlay entry. Preview identity lasts until control is released.
+ * @type {Map<number, { owner: string, participant: string, previewId: symbol, label: string, cursor: { x: number, y: number, kind: string } | null, overlayActive: boolean, overlayReason: string | null }>}
  */
 const controlByChromeTab = new Map();
 
@@ -382,6 +382,7 @@ async function acquireControlAndOverlay(owner, participant, chromeTabId, url) {
     owner,
     participant,
     label,
+    previewId: prev?.previewId ?? Symbol(),
     cursor: prev?.cursor ?? null,
     overlayActive: false,
     overlayReason: null,
@@ -669,6 +670,27 @@ function extractCursorMeta(result) {
   return { value: cleaned, cursor: null };
 }
 
+// Read live control only. A restored current tab or a caller-supplied id is not authority.
+async function handlePreview(owner, participant, frame) {
+  const key = participantKey(owner, participant);
+  const tabId = currentTabByParticipant.get(key);
+  const target = tabsByOpaque.get(tabId)?.chromeTabId;
+  const control = controlByChromeTab.get(target);
+  if (!control || control.owner !== owner || control.participant !== participant) return null;
+
+  const isCurrent = () => currentTabByParticipant.get(key) === tabId && controlByChromeTab.get(target)?.previewId === control.previewId;
+  const canPreview = async () => {
+    const tab = await getChromeTabSafe(target);
+    return isCurrent() && tab?.id === target && !isRestrictedUrl(tab.url)
+      && (!tab.pendingUrl || !isRestrictedUrl(tab.pendingUrl));
+  };
+  if (!await canPreview()) return null;
+  if (!frame) return { tabId };
+  const data = await capturePreview(target, isCurrent);
+  if (!await canPreview()) return null;
+  return data ? { tabId, data } : { tabId };
+}
+
 async function handlePageAction(owner, participant, action, input) {
   const { rec, tab } = await resolveTargetTab(owner, participant, input, { requireExplicit: false });
   assertTabControlAvailable(tab.id, owner, participant);
@@ -732,7 +754,7 @@ async function handleBatch(owner, participant, input, batch) {
     if (batch.cancelled) throw new Error("chrome_control_released");
     const step = actions[i];
     const stepName = typeof step?.name === "string" ? step.name : "";
-    if (!stepName || stepName === "browser_batch" || stepName === "cleanup" || stepName === "release") {
+    if (!stepName || stepName === "preview" || stepName === "browser_batch" || stepName === "cleanup" || stepName === "release") {
       throw new Error("invalid_batch_action");
     }
     try {
@@ -782,6 +804,8 @@ async function dispatchCommand(cmd) {
   }
 
   switch (action) {
+    case "preview":
+      return handlePreview(owner, participant, input.frame === true);
     case "tabs_context":
       return await handleTabsContext(owner, participant, input.all === true);
     case "tabs_create":

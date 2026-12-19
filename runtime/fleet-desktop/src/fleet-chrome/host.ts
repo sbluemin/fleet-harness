@@ -7,13 +7,14 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   FLEET_CHROME_LIMIT,
+  supportsChromePreview,
   type FleetChromeCommand,
   type FleetChromeResult,
   type FleetChromeStatus,
 } from "@fleet-console/protocol/desktop";
 
 export const FLEET_CHROME_EXTENSION_ID = "mhkjolejfhlbpieojpmfmegjmieaoedk";
-export const FLEET_CHROME_AVAILABLE_VERSION = "0.1.1";
+export const FLEET_CHROME_AVAILABLE_VERSION = "0.1.2";
 export const FLEET_CHROME_HOST_NAME_PROD = "com.dotobokuri.fleet.chrome";
 export const FLEET_CHROME_HOST_NAME_DEV = "com.dotobokuri.fleet.chrome.dev";
 const FLEET_CHROME_ORIGIN = `chrome-extension://${FLEET_CHROME_EXTENSION_ID}/`;
@@ -602,6 +603,7 @@ export function createFleetChromeHost(options: FleetChromeHostOptions): FleetChr
     if (!peer || peer.socket.destroyed) {
       return { error: "not_connected" };
     }
+    if (cmd.action === "preview" && !supportsChromePreview(peer.version)) return { value: null };
     const id = crypto.randomUUID();
     const payload = { type: "command", id, cmd };
     let encoded: string;

@@ -1,8 +1,11 @@
+import { EventEmitter } from "node:events";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { FLEET_CHROME_LIMIT, type FleetChromeCommand, type FleetChromeResult } from "@fleet-console/protocol/desktop";
+import { FLEET_CHROME_LIMIT, FLEET_CHROME_PATH, type FleetChromeRequest, type FleetChromeCommand, type FleetChromeResult } from "@fleet-console/protocol/desktop";
+import { createChromeRelay } from "./chrome-relay.js";
 import { createChromeMcpHost, type FleetChromeBridge } from "./chrome-mcp.js";
 import type { BrowserService } from "./service.js";
 import type { BrowserScreenshotStore } from "./screenshot-store.js";
@@ -37,6 +40,7 @@ function makeFixture(options: {
         accessPath: options.accessPath ?? "loopback",
       },
     })),
+    resolveActorLabel: () => "Agent",
     allowedUploadRoots: vi.fn(() => options.allowedUploadRoots ?? []),
     agentCall: vi.fn(),
     navigate: vi.fn(),
@@ -72,6 +76,7 @@ describe("fleet-chrome MCP host", () => {
     const { host, calls } = makeFixture();
     const p1 = host.connectPlugin({ pluginId: "commodore", scopeId: "commodore:cmd-1", enabled: () => true });
     const p2 = host.connectPlugin({ pluginId: "task", scopeId: "session-2", enabled: () => true });
+    expect(p1.toolNames).not.toContain("preview");
     const nav1 = p1.tools.find((t) => t.name === "navigate")!;
     const nav2 = p2.tools.find((t) => t.name === "navigate")!;
 
@@ -223,6 +228,131 @@ describe("fleet-chrome MCP host", () => {
       await wsl.host.dispose();
     } finally {
       await fs.rm(tmp, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("Fleet Chrome preview lifecycle", () => {
+  it("isolates live control, drops stale captures and stops on release, tab closure or disconnect", async () => {
+    vi.useFakeTimers();
+    const requests: FleetChromeRequest[] = [];
+    const changed = vi.fn();
+    let channel = "";
+    let body: unknown;
+    const relay = createChromeRelay({
+      isLoopbackListener: () => true,
+      managerGate: () => "ok",
+      readJsonBody: async <T>() => body as T,
+      writeJson: (_response, code) => { throw new Error(String(code)); },
+      encodeSseData(event, data) {
+        if (event === "ready") channel = String(data);
+        else requests.push(data as FleetChromeRequest);
+        return "";
+      },
+      onPreviewChange: changed,
+    });
+    const route = async (method: string, payload?: object) => {
+      body = { channel, ...payload };
+      const events = new EventEmitter();
+      const res = Object.assign(events, {
+        write: () => true,
+        writeHead() { return this; },
+        end() { events.emit("close"); },
+      }) as unknown as ServerResponse;
+      await relay.route({ req: { method } as IncomingMessage, res, pathname: FLEET_CHROME_PATH });
+    };
+    const status = (version: string, connected = true) => route("POST", {
+      status: { installed: true, connected, version, availableVersion: version, platform: "darwin", error: null, activeGroup: null },
+    });
+    const reply = (request: FleetChromeRequest, value: unknown) => route("POST", { id: request.id, result: { value } });
+    const caller = { owner: "objective", participant: "member" };
+    const context = { actorLabel: "Member", spaceId: "commodore:cmd-1" };
+    const control = (signal?: AbortSignal) => relay.run({ action: "navigate", input: {}, ...caller }, signal, context);
+    const tab = { tabId: "private-tab" };
+    const start = async () => {
+      const running = control();
+      const [command, early] = requests.splice(0);
+      await reply(command!, {});
+      await running;
+      await reply(early!, { tabId: "stale" });
+      expect(relay.previews()).toEqual([]);
+      await reply(requests.shift()!, tab);
+      const [preview] = relay.previews();
+      expect(preview).toEqual({
+        ...context, ownerId: caller.owner, participantId: caller.participant, tabId: expect.any(String),
+        source: "chrome", title: "Chrome", url: "", action: null,
+      });
+      expect(preview!.tabId).not.toBe(tab.tabId);
+      return preview!.tabId;
+    };
+    try {
+      await route("GET");
+      await status("0.1.1");
+      const legacy = control();
+      await reply(requests.shift()!, {});
+      await legacy;
+      expect(requests).toEqual([]);
+      await status("0.1.2");
+      const id = await start();
+      const bytes = Buffer.from([255, 216, 255, 217]);
+      const capture = relay.previewFrame(id);
+      expect(requests[0]!.command).toEqual({ ...caller, action: "preview", input: { frame: true } });
+      await vi.advanceTimersByTimeAsync(400);
+      expect(await relay.previewFrame(id)).toBeUndefined();
+      expect(requests).toHaveLength(1);
+      await reply(requests.shift()!, { ...tab, data: bytes.toString("base64") });
+      expect(await capture).toEqual(bytes);
+      const oversized = relay.previewFrame(id);
+      const large = Buffer.concat([bytes.subarray(0, 3), Buffer.alloc(700 * 1024), bytes.subarray(2)]);
+      await reply(requests.shift()!, { ...tab, data: large.toString("base64") });
+      expect(await oversized).toBeUndefined();
+      expect(await relay.previewFrame(id)).toBeUndefined();
+      expect(requests).toHaveLength(0);
+      await vi.advanceTimersByTimeAsync(200);
+      const switched = relay.previewFrame(id);
+      await reply(requests.shift()!, { tabId: "other", data: bytes.toString("base64") });
+      expect(await switched).toBeNull();
+      const other = relay.previews()[0]!.tabId;
+      expect(other).not.toBe(id);
+      await vi.advanceTimersByTimeAsync(200);
+      const late = relay.previewFrame(other);
+      const stale = requests.shift()!;
+      const release = relay.run({ action: "release", input: {}, ...caller });
+      expect(relay.previews()).toEqual([]);
+      expect(await late).toBeNull();
+      await reply(requests.shift()!, {});
+      await release;
+      const fresh = await start();
+      expect(fresh).not.toBe(id);
+      await reply(stale, { ...tab, data: bytes.toString("base64") });
+      expect(await relay.previewFrame(other)).toBeNull();
+      expect(relay.previews()[0]?.tabId).toBe(fresh);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(requests[0]?.command.input).toEqual({ frame: false });
+      await reply(requests.shift()!, null);
+      expect(relay.previews()).toEqual([]);
+      const abort = new AbortController();
+      const running = control(abort.signal);
+      await reply(requests.pop()!, tab);
+      expect(relay.previews()).toHaveLength(1);
+      abort.abort();
+      await running;
+      expect(relay.previews()).toEqual([]);
+      await reply(requests.shift()!, {});
+      const cleaned = await start();
+      const cleanup = relay.run({ action: "cleanup", input: {}, owner: caller.owner, participant: caller.owner });
+      expect(await relay.previewFrame(cleaned)).toBeNull();
+      await reply(requests.shift()!, {});
+      await cleanup;
+      const last = await start();
+      const disconnected = relay.previewFrame(last);
+      await status("0.1.2", false);
+      expect(await disconnected).toBeNull();
+      expect(relay.previews()).toEqual([]);
+      expect(changed).toHaveBeenCalled();
+    } finally {
+      relay.dispose();
+      vi.useRealTimers();
     }
   });
 });
