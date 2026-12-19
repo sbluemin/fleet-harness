@@ -29,11 +29,15 @@ export interface PresenceHitCheckTarget {
 const CLIP_OVERFLOW_VALUES = new Set(["hidden", "clip", "scroll", "auto"]);
 const EXCLUDED_TAG_NAMES = new Set(["INPUT", "TEXTAREA", "SELECT"]);
 const CONTENT_EDITABLE_VALUES = new Set(["", "true", "plaintext-only"]);
-const CURSOR_COLOR_TOKEN = "var(--text-primary)";
-const CURSOR_STROKE_TOKEN = "var(--ink-abyss)";
-const LABEL_BG_TOKEN = "var(--ink-abyss)";
-const LABEL_INK_TOKEN = "var(--text-primary)";
-const LABEL_BORDER_TOKEN = "1px solid var(--hairline-strong)";
+// Match Fleet Browser's PointerGlyph and extension overlay. Screen cannot import Desktop.
+const POINTER_PATH = "M3.2 2.6 12.6 6.6 8.7 8.3 7 12.4z";
+const POINTER_SIZE = 18;
+const TIP_X = 3.2 * POINTER_SIZE / 16;
+const TIP_Y = 2.6 * POINTER_SIZE / 16;
+const BADGE = "var(--agent-control-badge)";
+const INK = "var(--agent-control-badge-ink)";
+const EDGE = `color-mix(in oklab, ${INK} 42%, transparent)`;
+const GLOW = `color-mix(in oklab, ${BADGE} 44%, transparent)`;
 const OVERLAY_Z_INDEX = 2147483640;
 
 function isFiniteRect(rect: PresenceRectLike | null | undefined): rect is PresenceRectLike {
@@ -227,24 +231,29 @@ export function createCursorElement(
     pointerEvents: "none",
     userSelect: "none",
     willChange: "transform, opacity",
-    transform: "translate3d(-9999px, -9999px, 0)",
+    transformOrigin: "0 0",
+    zIndex: "1",
     opacity: "0",
   });
 
   if (typeof doc.createElementNS === "function") {
     const svgNS = "http://www.w3.org/2000/svg";
     const svg = doc.createElementNS(svgNS, "svg");
-    svg.setAttribute("width", "16");
-    svg.setAttribute("height", "20");
-    svg.setAttribute("viewBox", "0 0 16 20");
-    svg.setAttribute("fill", "none");
-    svg.style.display = "block";
-    svg.style.pointerEvents = "none";
+    svg.setAttribute("width", String(POINTER_SIZE));
+    svg.setAttribute("height", String(POINTER_SIZE));
+    svg.setAttribute("viewBox", "0 0 16 16");
+    Object.assign(svg.style, {
+      display: "block",
+      pointerEvents: "none",
+      translate: `${-TIP_X}px ${-TIP_Y}px`,
+      transformOrigin: `${TIP_X}px ${TIP_Y}px`,
+      filter: `drop-shadow(0 1px 2px oklch(0% 0 0 / 45%)) drop-shadow(0 0 6px ${GLOW})`,
+    });
     const path = doc.createElementNS(svgNS, "path");
-    path.setAttribute("d", "M1.5 1.5L1.5 15.2L5.1 11.9L7.6 17.5L9.9 16.5L7.4 10.9L12.5 10.9L1.5 1.5Z");
-    path.setAttribute("fill", color ?? CURSOR_COLOR_TOKEN);
-    path.setAttribute("stroke", CURSOR_STROKE_TOKEN);
-    path.setAttribute("stroke-width", "1.4");
+    path.setAttribute("d", POINTER_PATH);
+    path.setAttribute("fill", color ?? BADGE);
+    path.setAttribute("stroke", INK);
+    path.setAttribute("stroke-width", "1.25");
     path.setAttribute("stroke-linejoin", "round");
     svg.appendChild(path);
     node.appendChild(svg);
@@ -255,17 +264,18 @@ export function createCursorElement(
     labelNode.textContent = label.trim().slice(0, PRESENCE_DEVICE_NAME_MAX_LENGTH);
     Object.assign(labelNode.style, {
       position: "absolute",
-      left: "14px",
-      top: "14px",
-      padding: "2px 6px",
-      borderRadius: "4px",
+      left: `${POINTER_SIZE + 6 - TIP_X}px`,
+      top: `${12 - TIP_Y}px`,
+      padding: "3px 8px",
+      borderRadius: "var(--radius-pill, 999px)",
+      fontWeight: "500",
       fontSize: "11px",
       lineHeight: "1.2",
       whiteSpace: "nowrap",
       pointerEvents: "none",
-      background: LABEL_BG_TOKEN,
-      color: LABEL_INK_TOKEN,
-      border: LABEL_BORDER_TOKEN,
+      background: color ?? BADGE,
+      color: INK,
+      boxShadow: `0 0 0 1px ${EDGE}, 0 2px 6px oklch(0% 0 0 / 24%), 0 0 12px -2px ${GLOW}`,
     });
     node.appendChild(labelNode);
   }
@@ -290,19 +300,42 @@ export function createRippleElement(
     position: "fixed",
     left: "0",
     top: "0",
-    width: "24px",
-    height: "24px",
-    borderRadius: "9999px",
-    border: `2px solid ${color ?? CURSOR_COLOR_TOKEN}`,
-    // A surface can be lighter or darker than the theme. Keep both edges inside the device ring.
-    boxShadow: "inset 0 0 0 1.5px var(--text-primary), inset 0 0 0 3px var(--ink-abyss)",
-    boxSizing: "border-box",
     pointerEvents: "none",
-    userSelect: "none",
-    willChange: "transform, opacity",
-    transform: `translate3d(${x}px, ${y}px, 0) translate(-50%, -50%) scale(${reducedMotion ? 1 : 0.35})`,
-    opacity: "0.85",
+    transform: `translate3d(${x}px, ${y}px, 0)`,
   });
+  for (let i = 0; i < (reducedMotion ? 1 : 2); i++) {
+    const ring = doc.createElement("div");
+    Object.assign(ring.style, {
+      position: "absolute",
+      left: "-8px",
+      top: "-8px",
+      width: "16px",
+      height: "16px",
+      borderRadius: "50%",
+      border: `1.5px solid ${color ?? BADGE}`,
+      boxShadow: `0 0 0 1px ${EDGE}, 0 0 8px ${GLOW}`,
+      boxSizing: "border-box",
+      transform: reducedMotion ? "none" : "scale(0.6)",
+      opacity: i === 0 ? "0.9" : "0",
+    });
+    node.appendChild(ring);
+  }
   root.appendChild(node);
   return node;
+}
+
+// Match the two staggered ControlGuard rings on the controller's single animation clock.
+const WAVE_MS = 620;
+const SECOND_WAVE_DELAY_MS = 140;
+export const RIPPLE_DURATION_MS = WAVE_MS + SECOND_WAVE_DELAY_MS;
+
+export function updateRipple(node: HTMLDivElement, elapsed: number): void {
+  for (let i = 0; i < node.children.length; i++) {
+    const ring = node.children[i] as HTMLElement;
+    const age = elapsed - i * SECOND_WAVE_DELAY_MS;
+    if (age < 0) continue;
+    const remaining = (1 - Math.min(1, age / WAVE_MS)) ** (5 / 3);
+    ring.style.transform = `scale(${5.5 - 4.9 * remaining})`;
+    ring.style.opacity = String(0.9 * remaining);
+  }
 }

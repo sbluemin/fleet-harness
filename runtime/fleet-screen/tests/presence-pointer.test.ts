@@ -478,16 +478,14 @@ describe("presence-pointer controller", () => {
     const overlay = h.getOverlay()!;
     expect(overlay.style.pointerEvents).toBe("none");
     expect(overlay.getAttribute("aria-hidden")).toBe("true");
-    // Settled initial cursor schedules ZERO rAF frames.
-    expect(h.controller.getStats().hasScheduledFrame).toBe(false);
-
-    // Move on same anchor within 250ms triggers interpolation frames and stops at idle.
-    h.advanceBy(80);
+    // Start moving during entry. Both entry and the move must settle by 180ms.
+    expect(h.controller.getStats().hasScheduledFrame).toBe(true);
+    h.flushFrames(20, 4);
     expect(h.controller.applyCursor({
       v: 1, deviceId: "w1", seq: 2, surface: "companion", target: "objective:o1", anchor: "section:s1", point: { u: 1, v: 0 }, visible: true,
     })).toBe(true);
     expect(h.controller.getStats().hasScheduledFrame).toBe(true);
-    h.flushFrames(20, 20);
+    h.flushFrames(20, 5);
     expect(h.controller.getStats().hasScheduledFrame).toBe(false);
     const cursorNode = overlay.children[0]!;
     expect(cursorNode.style.transform).toBe("translate3d(300px, 100px, 0)");
@@ -510,7 +508,7 @@ describe("presence-pointer controller", () => {
       v: 1, deviceId: "w1", seq: 4, surface: "companion", target: "objective:o1", anchor: "section:s2", point: { u: 0.25, v: 0.25 },
     })).toBe(false);
     expect(h.controller.getStats().activeRipples).toBe(1);
-    h.flushFrames(20, 30);
+    h.flushFrames(20, 40);
     expect(h.controller.getStats().activeRipples).toBe(0);
     expect(h.controller.getStats().hasScheduledFrame).toBe(false);
 

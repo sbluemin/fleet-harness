@@ -68,6 +68,7 @@ export function createPresenceSurfaces(
     if (!active) return;
     const { target, pointer } = active;
     const enabled = supported && client.isSender() && !active.doc.hidden && client.getAudienceTargets().has(target);
+    if (!supported || !client.isSender() || active.doc.hidden) pointer.cancelPanelExits();
     pointer.setLocalTarget(enabled ? target : null);
     pointer.setAudienceTargets(enabled && !blurred ? [target] : []);
   }
@@ -82,6 +83,8 @@ export function createPresenceSurfaces(
     const reconnected = !supported && snapshot.supported;
     supported = snapshot.supported;
     if (!active) return;
+    active.pointer.cancelPanelExits((anchor, id) => !snapshot.devices.some(device =>
+      device.id === id && device.state === "online" && device.activity?.target === anchor.target));
     const next = new Set<string>();
     for (const device of snapshot.devices) {
       if (!device.isSelf && device.state === "online" && device.activity?.target === active.target) next.add(device.id);
@@ -117,6 +120,11 @@ export function createPresenceSurfaces(
       return;
     }
     if (previous !== next) {
+      previous?.pointer.cancelPanelExits();
+      if (previous && next && previous.doc === next.doc && previous.target !== next.target
+        && previous.element.isConnected && !previous.doc.hidden) {
+        previous.pointer.beginPanelExit();
+      }
       previous?.unbindAnchors();
       previous?.pointer.setLocalTarget(null);
       previous?.pointer.setAudienceTargets([]);
@@ -180,16 +188,16 @@ export function createPresenceSurfaces(
 
       // Only the selected registration binds its anchors, even if the same
       // target has already reopened before an old panel finishes unmounting.
-      const anchors = new Set<{ registration: PresenceAnchorRegistration; off?: () => void }>();
+      const anchors = new Map<PresenceAnchorRegistration, (() => void) | undefined>();
       const entry: ActivePanel = {
         surface, target, element, pointer, doc,
         bindAnchors() {
-          for (const anchor of anchors) anchor.off = entry.pointer.registerAnchor(anchor.registration);
+          for (const anchor of anchors.keys()) anchors.set(anchor, entry.pointer.registerAnchor(anchor));
         },
         unbindAnchors() {
-          for (const anchor of anchors) {
-            anchor.off?.();
-            anchor.off = undefined;
+          for (const [anchor, off] of anchors) {
+            off?.();
+            anchors.set(anchor, undefined);
           }
         },
       };
@@ -209,10 +217,12 @@ export function createPresenceSurfaces(
               return nearestRoot(hit) === entry && (anchor.matchesHitElement?.(hit, el) ?? el.contains(hit));
             },
           };
-          const binding = { registration, off: active === entry ? entry.pointer.registerAnchor(registration) : undefined };
-          anchors.add(binding);
+          anchors.set(registration, active === entry ? entry.pointer.registerAnchor(registration) : undefined);
           return () => {
-            if (anchors.delete(binding)) binding.off?.();
+            const off = anchors.get(registration);
+            if (!anchors.delete(registration)) return;
+            if (off) off();
+            else entry.pointer.cancelPanelExits(anchor => anchor === registration);
           };
         },
         activate(mode = "viewing") {
@@ -235,6 +245,7 @@ export function createPresenceSurfaces(
               : null;
             select(fallback ?? null);
           }
+          entry.pointer.cancelPanelExits(anchor => anchors.has(anchor));
           anchors.clear();
           if (roots.size === 0) {
             doc.removeEventListener("visibilitychange", onVisibility);
