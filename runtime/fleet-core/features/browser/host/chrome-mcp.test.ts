@@ -41,6 +41,12 @@ function makeFixture(options: { connected?: boolean; runImpl?: (cmd: FleetChrome
   return { host, chrome, calls, service, screenshots, setConnected: (v: boolean) => { connected = v; } };
 }
 
+type ToolTextResult = { content: readonly Readonly<Record<string, unknown>>[]; isError?: boolean };
+
+function execTool(tool: { execute: (args: unknown, context: { readonly cwd: string; readonly signal?: AbortSignal }) => Promise<unknown> }, args: unknown) {
+  return tool.execute(args, { cwd: "" }) as Promise<ToolTextResult>;
+}
+
 describe("fleet-chrome MCP host", () => {
   it("pairs fleet-browser and fleet-chrome selection criteria on the first line", () => {
     const fbFirst = BROWSER_MCP_INSTRUCTIONS.split("\n")[0]!;
@@ -59,13 +65,13 @@ describe("fleet-chrome MCP host", () => {
     const nav1 = p1.tools.find((t) => t.name === "navigate")!;
     const nav2 = p2.tools.find((t) => t.name === "navigate")!;
 
-    const evilRes = await nav1.execute({ url: "https://a.example", groupTitle: "🔍 Check A", owner: "evil", participant: "evil" });
+    const evilRes = await execTool(nav1, { url: "https://a.example", groupTitle: "🔍 Check A", owner: "evil", participant: "evil" });
     expect(evilRes.isError).toBe(true);
     expect(JSON.parse(String(evilRes.content[0]?.text)).error).toBe("chrome_arguments_invalid");
     expect(calls).toHaveLength(0);
 
-    await nav1.execute({ url: "https://a.example", groupTitle: "🔍 Check A" });
-    await nav2.execute({ url: "https://b.example", groupTitle: "🧪 Check B" });
+    await execTool(nav1, { url: "https://a.example", groupTitle: "🔍 Check A" });
+    await execTool(nav2, { url: "https://b.example", groupTitle: "🧪 Check B" });
 
     expect(calls[0]).toEqual({
       action: "navigate",
@@ -89,7 +95,7 @@ describe("fleet-chrome MCP host", () => {
     const p = host.connectPlugin({ pluginId: "task", scopeId: "s1", enabled: () => true });
     const obs = p.tools.find((t) => t.name === "observe")!;
 
-    const res = await obs.execute({});
+    const res = await execTool(obs, {});
     expect(res.isError).toBe(true);
     const body = JSON.parse(String(res.content[0]?.text));
     expect(body.error).toBe("chrome_disconnected");
@@ -105,7 +111,7 @@ describe("fleet-chrome MCP host", () => {
     const { host, calls, service, screenshots } = makeFixture();
     const p = host.connectPlugin({ pluginId: "task", scopeId: "s-batch", enabled: () => true });
     const batch = p.tools.find((t) => t.name === "browser_batch")!;
-    const res = await batch.execute({
+    const res = await execTool(batch, {
       actions: [
         { name: "navigate", input: { url: "https://example.com" } },
         { name: "observe", input: {} },
@@ -134,7 +140,7 @@ describe("fleet-chrome MCP host", () => {
     const { host } = makeFixture({ runImpl: async () => ({ value: huge }) });
     const p = host.connectPlugin({ pluginId: "task", scopeId: "s-big", enabled: () => true });
     const txt = p.tools.find((t) => t.name === "get_page_text")!;
-    const res = await txt.execute({});
+    const res = await execTool(txt, {});
     expect(res.isError).toBe(true);
     expect(JSON.parse(String(res.content[0]?.text)).error).toBe("response_too_large");
     await host.dispose();
