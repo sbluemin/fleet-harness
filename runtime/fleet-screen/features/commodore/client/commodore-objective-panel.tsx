@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode, type RefObject, type TransitionEvent, type UIEvent } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { CommandBoardCardSheet } from "../../workspace/client/command-board/command-board-card-sheet.js";
 import { ObjectiveStatusSection } from "./objective-status-section.js";
 import { prefersReducedMotion } from "./motion.js";
@@ -897,6 +897,7 @@ export function CommodoreObjectivePanel({
     [t, commodoreId, entries, live, allGoals, view?.state.asks, index.finished, name, consultationCutoff],
   );
 
+  const lastRowRef = useRef<string | null>(null);
   const handleEscape = useCallback((event: globalThis.KeyboardEvent) => {
     event.preventDefault();
     if (panelState.expandedObjectiveId) {
@@ -1018,16 +1019,24 @@ export function CommodoreObjectivePanel({
   // 상세 진입 슬라이드가 끝난 뒤에는 inert 목록 본문과 아바타 마운트를 내려 반복 렌더를 줄이고,
   // 목록 복귀 시에는 같은 커밋에서 즉시 마운트해 최신 상태·스크롤·포커스를 복원한다.
   const detailOpen = expandedId !== null;
-  const [listMount, setListMount] = useState<{
-    readonly commodoreId: string;
-    readonly mounted: boolean;
-  }>(() => ({ commodoreId, mounted: !detailOpen }));
-  if (listMount.commodoreId !== commodoreId) {
-    setListMount({ commodoreId, mounted: !detailOpen });
-  } else if (!detailOpen && !listMount.mounted) {
-    setListMount({ commodoreId, mounted: true });
-  }
-  const showList = !detailOpen || (listMount.commodoreId === commodoreId && listMount.mounted);
+  const [listOwner, setListOwner] = useState(detailOpen ? null : commodoreId);
+  const showList = !detailOpen || listOwner === commodoreId;
+  const listRef = useRef<HTMLDivElement | null>(null);
+  const listScroll = useRef({ commodoreId, top: 0 });
+
+  useLayoutEffect(() => {
+    if (!detailOpen) {
+      setListOwner(commodoreId);
+      return;
+    }
+    if (!showList || !visible || isStageMotionDisabled()) {
+      setListOwner(null);
+      return;
+    }
+    const timer = window.setTimeout(() => setListOwner(null), 350);
+    return () => window.clearTimeout(timer);
+  }, [commodoreId, detailOpen, showList, visible]);
+
   // 마운트·사령관 전환 시 이미 펼쳐진 목표 상세를 복원할 때는 사령관 입력창 포커스를 빼앗지 않는다.
   // 같은 사령관 화면에서 패널이 보인 채 사용자가 목표 상세로 새로 진입할 때만 뒤로 버튼으로 초점을 옮긴다.
   const [detailAutoFocus, setDetailAutoFocus] = useState<{
@@ -1046,82 +1055,24 @@ export function CommodoreObjectivePanel({
       active: visible && detailAutoFocus.commodoreId === commodoreId && expandedId !== null,
     });
   }
-  const listRef = useRef<HTMLDivElement | null>(null);
-  const scrollStateRef = useRef<{ commodoreId: string; scrollTop: number }>({
-    commodoreId,
-    scrollTop: 0,
-  });
-  const lastRowRef = useRef<{
-    readonly commodoreId: string;
-    readonly objectiveId: string;
-    readonly element: HTMLElement | null;
-  } | null>(null);
-  const prevStageRef = useRef<{
-    readonly commodoreId: string;
-    readonly expandedId: string | null;
-  }>({ commodoreId, expandedId });
+  // 사라지는 행의 DOM을 잡아 두지 않고, 같은 목록으로 돌아올 때만 위치와 초점을 복원한다.
   useLayoutEffect(() => {
-    const prev = prevStageRef.current;
-    const commodoreChanged = prev.commodoreId !== commodoreId;
-    const wasDetailOpen = prev.expandedId !== null;
-    prevStageRef.current = { commodoreId, expandedId };
-
-    if (commodoreChanged) {
-      scrollStateRef.current = { commodoreId, scrollTop: 0 };
+    const list = listRef.current;
+    if (listScroll.current.commodoreId !== commodoreId) {
+      listScroll.current = { commodoreId, top: 0 };
       lastRowRef.current = null;
-      if (listRef.current) listRef.current.scrollTop = 0;
+    }
+    if (expandedId) {
+      if (lastRowRef.current !== expandedId) lastRowRef.current = null;
+      if (list?.firstElementChild) listScroll.current.top = list.scrollTop;
       return;
     }
-
-    if (detailOpen) {
-      if (lastRowRef.current && lastRowRef.current.objectiveId !== expandedId) {
-        lastRowRef.current = null;
-      }
-      if (!wasDetailOpen && listRef.current && listRef.current.firstElementChild !== null) {
-        scrollStateRef.current = { commodoreId, scrollTop: listRef.current.scrollTop };
-      }
-      const unmountList = () => {
-        setListMount((current) => (
-          current.commodoreId === commodoreId && !current.mounted
-            ? current
-            : { commodoreId, mounted: false }
-        ));
-      };
-      if (!visible || isStageMotionDisabled()) {
-        unmountList();
-        return;
-      }
-      const timer = window.setTimeout(unmountList, 350);
-      return () => window.clearTimeout(timer);
-    }
-
-    if (wasDetailOpen && listRef.current && scrollStateRef.current.commodoreId === commodoreId) {
-      listRef.current.scrollTop = scrollStateRef.current.scrollTop;
-    }
-    const savedRow = lastRowRef.current;
-    if (savedRow && savedRow.commodoreId === commodoreId) {
+    if (list) list.scrollTop = listScroll.current.top;
+    if (lastRowRef.current) {
+      findObjectiveListRowFocusTarget(list, lastRowRef.current)?.focus({ preventScroll: true });
       lastRowRef.current = null;
-      const focusTarget = savedRow.element?.isConnected
-        ? savedRow.element
-        : findObjectiveListRowFocusTarget(listRef.current, savedRow.objectiveId);
-      focusTarget?.focus({ preventScroll: true });
     }
-  }, [commodoreId, detailOpen, expandedId, visible]);
-
-  const handleListScroll = useCallback((event: UIEvent<HTMLDivElement>) => {
-    if (!detailOpen) {
-      scrollStateRef.current = { commodoreId, scrollTop: event.currentTarget.scrollTop };
-    }
-  }, [commodoreId, detailOpen]);
-
-  const handleListTransitionEnd = useCallback((event: TransitionEvent<HTMLDivElement>) => {
-    if (!detailOpen || event.target !== event.currentTarget || event.propertyName !== "transform") return;
-    setListMount((current) => (
-      current.commodoreId === commodoreId && !current.mounted
-        ? current
-        : { commodoreId, mounted: false }
-    ));
-  }, [commodoreId, detailOpen]);
+  }, [commodoreId, expandedId]);
 
   const renderObjectiveItem = (item: SideBarRowItem) => {
     const objectiveId = commanderObjectiveId(item.layout.cluster);
@@ -1168,14 +1119,7 @@ export function CommodoreObjectivePanel({
             compactObjective={objectiveId !== null}
             trailing={trailingMark}
             onFocus={(id) => {
-              if (listRef.current) {
-                scrollStateRef.current = { commodoreId, scrollTop: listRef.current.scrollTop };
-              }
-              lastRowRef.current = {
-                commodoreId,
-                objectiveId: id,
-                element: document.activeElement instanceof HTMLElement ? document.activeElement : null,
-              };
+              lastRowRef.current = id;
               setExpandedObjective(commodoreId, id);
             }}
             onContextMenu={(row, anchor, returnFocus, focusFirst) => openCommanderRowMenu({ item: row, anchor, returnFocus, focusFirst })}
@@ -1282,8 +1226,9 @@ export function CommodoreObjectivePanel({
               ref={listRef}
               className="commodore-objective-panel-list"
               inert={detailOpen}
-              onScroll={handleListScroll}
-              onTransitionEnd={handleListTransitionEnd}
+              onTransitionEnd={(event) => {
+                if (detailOpen && event.target === event.currentTarget && event.propertyName === "transform") setListOwner(null);
+              }}
             >
               {showList ? (
                 <div className="commodore-objective-panel-list-content">
