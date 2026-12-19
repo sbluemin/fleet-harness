@@ -393,7 +393,7 @@ export function parseClipboardComposerNodes(raw: string): readonly ComposerEdito
         if (typeof ref.id !== "string" || !ref.id || typeof ref.label !== "string" || !ref.label) continue;
         if (typeof ref.kind !== "string" || !VALID_KINDS.has(ref.kind)) continue;
         const kind = ref.kind as ConversationReferenceKind;
-        if (kind === "tool" && ref.id !== "browser" && ref.id !== "computer") continue;
+        if (kind === "tool" && ref.id !== "browser" && ref.id !== "chrome" && ref.id !== "computer") continue;
         if (kind === "tab" && ref.id.length > 128) continue;
         const commodoreId = kind === "peerObjective" && typeof ref.commodoreId === "string" ? ref.commodoreId : undefined;
         if (kind === "peerObjective" && !commodoreId) continue;

@@ -172,7 +172,7 @@ function toInlineRef(ref: CommodoreReference): ComposerInlineRef {
 
 export function fromInlineRef(ref: ComposerInlineRef): CommodoreReference | null {
   if (ref.kind === "peerObjective" && ref.commodoreId) return { id: ref.id, title: ref.label, kind: ref.kind, commodoreId: ref.commodoreId };
-  if (ref.kind === "tool" && (ref.id === "browser" || ref.id === "computer")) return { id: ref.id, title: ref.label, kind: ref.kind };
+  if (ref.kind === "tool" && (ref.id === "browser" || ref.id === "chrome" || ref.id === "computer")) return { id: ref.id, title: ref.label, kind: ref.kind };
   if (ref.kind === "tab") return { id: ref.id, title: ref.label, kind: ref.kind };
   if (ref.kind === "commodore") return { id: ref.id, title: ref.label, kind: "commodore" };
   if (ref.kind === "plugin") {

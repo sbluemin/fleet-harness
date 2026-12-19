@@ -1,4 +1,5 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { isFleetChromeStatus } from "@fleet-console/protocol/desktop/fleet-chrome";
 import { getT, useConsoleLocale } from "../../../core/client/src/i18n/index.js";
 import { getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
 import { useOptionalActiveServerStore, useOptionalSlotValue } from "../../../core/client/src/runtime/screen-context.js";
@@ -13,8 +14,11 @@ export interface ComposerTool {
 
 export type ComposerBrowserTab = CommodoreBrowserTab;
 
+const CHROME_STATUS_ENDPOINT = "/api/v1/browser/chrome/status";
+
 export interface ComposerTools {
   readonly browser: ComposerTool;
+  readonly chrome: { readonly connected: boolean };
   readonly computer: ComposerTool;
   readonly tabs: readonly ComposerBrowserTab[];
 }
@@ -42,6 +46,30 @@ export function useComposerTools(commodoreId: string | null | undefined, active:
   const connection = useOptionalSlotValue(server?.connection.status ?? null, null);
   const engine = useBrowserEngine();
   const ready = active && !!commodoreId && connection === "open";
+  const serverId = server?.id ?? null;
+  const [chromeState, setChromeState] = useState<{ readonly serverId: string | null; readonly connected: boolean }>({ serverId: null, connected: false });
+
+  useEffect(() => {
+    if (!ready || !server || serverId === null) {
+      setChromeState((prev) => (prev.serverId === null && !prev.connected ? prev : { serverId: null, connected: false }));
+      return;
+    }
+    let cancelled = false;
+    setChromeState((prev) => (prev.serverId === serverId ? prev : { serverId, connected: false }));
+    void server.request(CHROME_STATUS_ENDPOINT, { cache: "no-store" })
+      .then(async (response) => {
+        if (!response.ok) return false;
+        const data: unknown = await response.json();
+        return isFleetChromeStatus(data) && data.connected;
+      })
+      .catch(() => false)
+      .then((connected) => {
+        if (!cancelled) setChromeState({ serverId, connected });
+      });
+    return () => { cancelled = true; };
+  }, [ready, server, serverId]);
+
+  const chromeConnected = ready && chromeState.serverId === serverId && chromeState.connected;
   const { status } = useComputerUseStatus(ready ? server : null, 5000);
   const unavailable = !commodoreId ? t("composer.tools.noOwner")
     : connection !== "open" ? t("settings.computerUse.connectionFailed") : null;
@@ -52,7 +80,8 @@ export function useComposerTools(commodoreId: string | null | undefined, active:
   const tabs = useCommodoreBrowserTabs(ready && !browserReason ? commodoreId : null, browserT("terminal.browser.preview.untitled"));
   return useMemo(() => ({
     browser: { disabledReason: browserReason },
+    chrome: { connected: chromeConnected },
     computer: { disabledReason: computerReason },
     tabs,
-  }), [browserReason, computerReason, tabs]);
+  }), [browserReason, chromeConnected, computerReason, tabs]);
 }

@@ -77,7 +77,10 @@ import { APPROVAL_ANSWER_PATH, APPROVAL_LIST_PATH, createApprovalRouter } from "
 import { API_CONTRACT_MAJOR, API_CONTRACT_MINOR, API_CONTRACT_PATH, CONSOLE_UPDATE_CAPABILITY, type ApiContractInfo } from "@fleet-console/protocol/api/contract";
 import { CONSOLE_LIFECYCLE_WIRE, CONSOLE_STOP_REQUEST_PATH, CONSOLE_STOP_REQUEST_REVISION, OWNED_GROUP_TERM_GRACE_MS } from "@fleet-console/protocol/lifecycle";
 import { DesktopEngine } from "../../../features/browser/host/desktop-engine.js";
-import { createBrowserMcpHost, SESSION_BROWSER_OWNER_PREFIX } from "../../../features/browser/host/mcp.js";
+import { FLEET_CHROME_PATH } from "@fleet-console/protocol/desktop";
+import { createChromeRelay } from "../../../features/browser/host/chrome-relay.js";
+import { createChromeMcpHost } from "../../../features/browser/host/chrome-mcp.js";
+import { createBrowserMcpHost, type BrowserMcpDeps, SESSION_BROWSER_OWNER_PREFIX } from "../../../features/browser/host/mcp.js";
 import { createBrowserRouter } from "../../../features/browser/host/routes.js";
 import { createBrowserScreenshotStore } from "../../../features/browser/host/screenshot-store.js";
 import { BrowserService, GLOBAL_BROWSER_OWNER_ID, type BrowserAvailability } from "../../../features/browser/host/service.js";
@@ -521,6 +524,11 @@ export const SERVER_API_CATALOG: readonly ApiCatalogEntry[] = [
   { method: "GET", path: DESKTOP_BROWSER_PATH, summary: "Read native browser views for the single managing Desktop. Remote listeners and other shells are refused.", category: "Desktop", gate: "lock-token", transport: "http" },
   { method: "GET", path: DESKTOP_BROWSER_EVENTS_PATH, summary: "Stream native browser view snapshots to the managing Desktop only.", category: "Desktop", gate: "lock-token", transport: "sse" },
   { method: "POST", path: DESKTOP_BROWSER_RELAY_PATH, summary: "Return CDP results, events, and view sizes from the managing Desktop's native browser views.", category: "Desktop", gate: "lock-token", transport: "http" },
+  { method: "GET", path: FLEET_CHROME_PATH, summary: "Stream Chrome commands to the managing Desktop.", category: "Desktop", gate: "lock-token", transport: "sse" },
+  { method: "POST", path: FLEET_CHROME_PATH, summary: "Receive Chrome status and responses from the managing Desktop.", category: "Desktop", gate: "lock-token", transport: "http" },
+  { method: "GET", path: "/api/v1/browser/chrome/status", summary: "Read the Chrome extension connection status.", category: "Console Execution", gate: "origin-write", transport: "http" },
+  { method: "POST", path: "/api/v1/browser/chrome/setup", summary: "Prepare the Chrome extension on the managing Desktop.", category: "Console Execution", gate: "origin-strict", transport: "http" },
+  { method: "POST", path: "/api/v1/browser/chrome/copy", summary: "Copy the prepared Chrome extension folder path on the managing Desktop.", category: "Console Execution", gate: "origin-strict", transport: "http" },
   { method: "GET", path: DESKTOP_COMPUTER_USE_EVENTS_PATH, summary: "Stream Computer Use helper commands (spawn, stdin, kill) to the managing Desktop only. The Desktop owns the helper process.", category: "Desktop", gate: "lock-token", transport: "sse" },
   { method: "POST", path: DESKTOP_COMPUTER_USE_RELAY_PATH, summary: "Return the managing Desktop hello and Computer Use helper output and exits for the live channel; other channels are refused.", category: "Desktop", gate: "lock-token", transport: "http" },
   { method: "POST", path: DESKTOP_BROWSER_FRAME_PATH, summary: "Replace the single latest JPEG frame for one watched browser view. Only the managing Desktop may upload.", category: "Desktop", gate: "lock-token", transport: "http" },
@@ -1225,7 +1233,9 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     dataDir: durablePaths.dir,
     log: (message) => process.stdout.write(`[fleet-browser] ${message}\n`),
   });
-  const browserMcp = createBrowserMcpHost({
+  const chrome = createChromeRelay({ isLoopbackListener, managerGate, writeJson, readJsonBody, encodeSseData });
+  featureCleanupCallbacks.add(() => chrome.dispose());
+  const browserDeps: BrowserMcpDeps = {
     transport: mcpHttp.transport,
     onFailure: recordFailure,
     service: browserService,
@@ -1235,7 +1245,9 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     useContext: useContext.resolve,
     language: () => { const value = consoleSettingsStore.load().general?.language; return value === "en" || value === "ko" ? value : null; },
     commodoreExists: (commodoreId) => !ownership?.isDeleting(commodoreId) && ownership?.entities.dirOf(commodoreId) != null,
-  });
+  };
+  const browserMcp = createBrowserMcpHost(browserDeps);
+  const chromeMcp = createChromeMcpHost({ ...browserDeps, chrome });
   // WSL에서는 Core가 아니라 실제로 이 Console을 관리하는 Desktop의 플랫폼을 따른다.
   const recordMcp = desktop?.owner.kind === "desktop" ? createRecordMcpHost({
     transport: mcpHttp.transport,
@@ -2156,7 +2168,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
    * Desktop 이 원격에서 건너와 이 콘솔의 탭을 자기 창에 그리는 길이 바로 이 경로다. 쓰기는 Origin 을 요구한다.
    */
   routeRegistry.register("/api/v1/browser", createBrowserRouter({
-    browserService, desktopEngine, browserMcp, objectiveRecords, browserOwnerOf: (id) => useContext.resolve(id)?.contextId ?? null,
+    browserService, desktopEngine, browserMcp, chrome, objectiveRecords, browserOwnerOf: (id) => useContext.resolve(id)?.contextId ?? null,
     surfaceMode: (req) => surfaceModeOfRequest(req),
     isNativeBrowserWrite: (req) => isNativeBrowserWrite(req),
     isRemoteBrowserControl: (req) => isRemoteBrowserControl(req),
@@ -2192,6 +2204,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     isWriteAdmitted, isExactConsoleOrigin, writeJson, readJsonBody, readUrl, withSecurityHeaders,
   }));
   routeRegistry.register("/api/v1/computer-use", createComputerUseRouter({ computerUse, isLoopbackListener, isExactConsoleOrigin, readJsonBody, writeJson }));
+  routeRegistry.register(FLEET_CHROME_PATH, chrome.route);
   routeRegistry.register("/api/v1/desktop/computer-use", createComputerUseDesktopRouter({ relay: computerUseRelay, isLoopbackListener, managerGate, readJsonBody, writeJson, writeNoContent, withSecurityHeaders, encodeSseData }));
   routeRegistry.register("/api/v1/desktop", async (context) => {
     if (await updateManagerRoutes(context)) return true;
@@ -2751,7 +2764,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     await Promise.allSettled(childHistoryCleanup);
     consoleControl.dispose();
     useRequests.dispose();
-    try { await Promise.all([recordMcp?.dispose(), computerUseMcp.dispose(), browserMcp.dispose(), pluginMcp.dispose()]); } finally { await mcpHttp.dispose(); }
+    try { await Promise.all([recordMcp?.dispose(), computerUseMcp.dispose(), browserMcp.dispose(), chromeMcp.dispose(), pluginMcp.dispose()]); } finally { await mcpHttp.dispose(); }
     featureCleanupCallbacks.clear();
     pluginEventListeners.clear();
     currentLock?.release();
@@ -3470,11 +3483,14 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     const stoppingRecord = recordMcp?.dispose();
     const stoppingComputerUse = computerUseMcp.dispose();
     const stoppingBrowser = browserMcp.dispose();
+    chrome.dispose();
+    const stoppingChrome = chromeMcp.dispose();
     try {
       await Promise.all([
         stoppingRecord,
         stoppingComputerUse,
         stoppingBrowser,
+        stoppingChrome,
         closeHttpServer(current),
         closeHttpServer(currentLoopback),
       ]);
@@ -3556,7 +3572,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
           if (!objectives) throw new Error("objectives_unavailable");
           return objectives.isCommanderSession(sessionId);
         },
-        host: { ...consoleFeaturePorts, computerUseMcp, browserMcp, recordMcp, useRequests, useContext, requestLifetime, lifecycle: { registerCleanup: (cleanup) => { executionCleanupCallbacks.add(cleanup); return () => executionCleanupCallbacks.delete(cleanup); } } },
+        host: { ...consoleFeaturePorts, computerUseMcp, browserMcp, chromeMcp, recordMcp, useRequests, useContext, requestLifetime, lifecycle: { registerCleanup: (cleanup) => { executionCleanupCallbacks.add(cleanup); return () => executionCleanupCallbacks.delete(cleanup); } } },
         dataDir: durablePaths.dir,
         recordFailure,
         agentOptions,
@@ -3607,6 +3623,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       });
       const composerTools = {
         browserAvailable: () => browserService.available(),
+        chromeAvailable: chrome.connected,
         tab: (id: string) => browserService.referenceTab(id),
         computerStatus: async (req: http.IncomingMessage) => isLoopbackListener(req) && computerUse.status().enabled ? computerUse.readStatus({ freshPermissions: true }) : null,
       };
@@ -3749,6 +3766,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
         agent: {
           computerUseMcp,
           recordMcp,
+          chromeMcp: { connectPlugin: (options) => chrome.connected() ? chromeMcp.connectPlugin({ ...options, pluginId: "commodore" }) : null },
           browserMcp: { connectPlugin: (options) => browserMcp.connectPlugin({ ...options, pluginId: "commodore" }) },
           spawnProcess: createAgentProcessSpawner(ownedProcesses, recordFailure),
           resolveExecutablePath: async () => {

@@ -192,8 +192,8 @@ function candidateFromRef(
 /** 페이지가 정한 탭 제목은 편집기에서만 표시한다. 본문과 전송용 표시 이름은 제품 이름으로 정한다. */
 function contextReference(ref: ComposerInlineRef): ComposerContextReference | null {
   if (ref.kind === "tab") return { kind: "tab", id: ref.id, label: "Fleet Browser" };
-  if (ref.kind === "tool" && (ref.id === "browser" || ref.id === "computer")) {
-    return { kind: "tool", id: ref.id, label: ref.id === "browser" ? "Fleet Browser" : "Fleet Computer" };
+  if (ref.kind === "tool" && (ref.id === "browser" || ref.id === "chrome" || ref.id === "computer")) {
+    return { kind: "tool", id: ref.id, label: ref.id === "browser" ? "Fleet Browser" : ref.id === "chrome" ? "Fleet Chrome" : "Fleet Computer" };
   }
   if (ref.kind === "plugin") return { kind: "plugin", id: ref.id, label: ref.label.slice(0, 200) };
   return null;

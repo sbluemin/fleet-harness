@@ -1,0 +1,1355 @@
+// Fleet Chrome extension page action runner (MV3 ESM).
+// Called by tabs.js with a real numeric Chrome tabId.
+// Returns a JSON-serializable value or throws Error(code).
+
+const DEFAULT_OBSERVE_MAX_CHARS = 12000;
+const DEFAULT_READ_PAGE_MAX_CHARS = 50000;
+const MAX_OBSERVE_CHARS = 50000;
+const MAX_PAGE_TEXT_CHARS = 50000;
+const MAX_BUFFER_ENTRIES = 200;
+const MAX_NETWORK_BODY_BYTES = 64 * 1024;
+const MAX_OBSERVATIONS_PER_TAB = 8;
+const DEBUGGER_VERSION = "1.3";
+
+const RESTRICTED_URL_RE = /^(?:chrome|chrome-extension|chrome-search|edge|devtools|view-source|about|data|blob|javascript):/i;
+const WEBSTORE_RE = /^https:\/\/chromewebstore\.google\.com\//i;
+
+const tabStates = new Map();
+let listenersRegistered = false;
+
+function getTabState(tabId) {
+  let state = tabStates.get(tabId);
+  if (!state) {
+    state = {
+      attached: false,
+      consoleEntries: [],
+      networkEntries: new Map(),
+      networkOrder: [],
+      inFlight: new Set(),
+      lastNetworkActivityAt: Date.now(),
+      dialogs: [],
+      obsCounter: 0,
+      observations: [],
+      lastObs: null,
+    };
+    tabStates.set(tabId, state);
+  }
+  return state;
+}
+
+function pushBounded(list, item, max = MAX_BUFFER_ENTRIES) {
+  list.push(item);
+  if (list.length > max) list.splice(0, list.length - max);
+}
+
+function registerChromeListeners() {
+  if (listenersRegistered || typeof chrome === "undefined") return;
+  listenersRegistered = true;
+
+  if (chrome.debugger?.onEvent) {
+    chrome.debugger.onEvent.addListener((source, method, params) => {
+      const tabId = source?.tabId;
+      if (typeof tabId !== "number") return;
+      const state = getTabState(tabId);
+
+      if (method === "Runtime.consoleAPICalled") {
+        const text = Array.isArray(params?.args)
+          ? params.args.map((a) => (a?.value !== undefined ? String(a.value) : a?.description ?? a?.type ?? "")).join(" ")
+          : "";
+        const frame = params?.stackTrace?.callFrames?.[0];
+        pushBounded(state.consoleEntries, {
+          at: Date.now(),
+          level: String(params?.type ?? "log"),
+          text: text.slice(0, 2000),
+          url: frame?.url || null,
+          line: typeof frame?.lineNumber === "number" ? frame.lineNumber + 1 : null,
+        });
+      } else if (method === "Runtime.exceptionThrown") {
+        const d = params?.exceptionDetails;
+        const text = d?.exception?.description || d?.text || "Uncaught exception";
+        pushBounded(state.consoleEntries, {
+          at: Date.now(),
+          level: "error",
+          text: String(text).slice(0, 2000),
+          url: d?.url || null,
+          line: typeof d?.lineNumber === "number" ? d.lineNumber + 1 : null,
+        });
+      } else if (method === "Network.requestWillBeSent") {
+        const requestId = String(params?.requestId ?? "");
+        if (!requestId) return;
+        state.inFlight.add(requestId);
+        state.lastNetworkActivityAt = Date.now();
+        const entry = {
+          requestId,
+          method: String(params?.request?.method ?? "GET"),
+          url: String(params?.request?.url ?? "").slice(0, 2048),
+          type: String(params?.type ?? "Other"),
+          status: null,
+          failed: null,
+          size: 0,
+          startedAt: Date.now(),
+          durationMs: null,
+          mimeType: null,
+          responseHeaders: null,
+        };
+        state.networkEntries.set(requestId, entry);
+        state.networkOrder.push(requestId);
+        while (state.networkOrder.length > MAX_BUFFER_ENTRIES) {
+          const oldId = state.networkOrder.shift();
+          state.networkEntries.delete(oldId);
+          state.inFlight.delete(oldId);
+        }
+      } else if (method === "Network.responseReceived") {
+        const entry = state.networkEntries.get(String(params?.requestId ?? ""));
+        if (entry) {
+          entry.status = typeof params?.response?.status === "number" ? params.response.status : null;
+          entry.mimeType = typeof params?.response?.mimeType === "string" ? params.response.mimeType : null;
+          entry.type = String(params?.type ?? entry.type);
+          entry.responseHeaders = params?.response?.headers && typeof params.response.headers === "object"
+            ? Object.fromEntries(Object.entries(params.response.headers).filter(([key]) => !/^(?:set-cookie2?|authorization|proxy-authorization|cookie)$/i.test(key)))
+            : null;
+        }
+      } else if (method === "Network.loadingFinished") {
+        const requestId = String(params?.requestId ?? "");
+        state.inFlight.delete(requestId);
+        state.lastNetworkActivityAt = Date.now();
+        const entry = state.networkEntries.get(requestId);
+        if (entry) {
+          entry.size = typeof params?.encodedDataLength === "number" ? params.encodedDataLength : entry.size;
+          entry.durationMs = Date.now() - entry.startedAt;
+        }
+      } else if (method === "Network.loadingFailed") {
+        const requestId = String(params?.requestId ?? "");
+        state.inFlight.delete(requestId);
+        state.lastNetworkActivityAt = Date.now();
+        const entry = state.networkEntries.get(requestId);
+        if (entry) {
+          entry.failed = String(params?.errorText ?? "failed");
+          entry.durationMs = Date.now() - entry.startedAt;
+        }
+      } else if (method === "Page.javascriptDialogOpening") {
+        state.dialogs.push({
+          id: `dlg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          type: String(params?.type ?? "alert"),
+          defaultPrompt: typeof params?.defaultPrompt === "string" ? params.defaultPrompt : undefined,
+        });
+      } else if (method === "Page.javascriptDialogClosed") {
+        state.dialogs.shift();
+      }
+    });
+  }
+
+  if (chrome.debugger?.onDetach) {
+    chrome.debugger.onDetach.addListener((source) => {
+      if (typeof source?.tabId === "number") {
+        const state = tabStates.get(source.tabId);
+        if (state) state.attached = false;
+      }
+    });
+  }
+
+  if (chrome.tabs?.onRemoved) {
+    chrome.tabs.onRemoved.addListener((tabId) => {
+      tabStates.delete(tabId);
+    });
+  }
+}
+
+export function releaseTabState(tabId) {
+  const state = tabStates.get(tabId);
+  tabStates.delete(tabId);
+  if (state?.attached && chrome?.debugger?.detach) {
+    try {
+      chrome.debugger.detach({ tabId }).catch(() => {});
+    } catch {
+      // Ignore detach errors during cleanup.
+    }
+  }
+}
+
+async function getTabInfo(tabId) {
+  if (typeof tabId !== "number" || !Number.isInteger(tabId) || tabId < 0) {
+    throw new Error("chrome_target_invalid");
+  }
+  let tab;
+  try {
+    tab = await chrome.tabs.get(tabId);
+  } catch {
+    throw new Error("chrome_target_not_found");
+  }
+  if (!tab) throw new Error("chrome_target_not_found");
+  return tab;
+}
+
+function assertScriptableUrl(url) {
+  if (typeof url === "string" && (RESTRICTED_URL_RE.test(url) || WEBSTORE_RE.test(url))) {
+    throw new Error("chrome_restricted_url");
+  }
+}
+
+async function notifyCursor(hooks, payload) {
+  if (typeof hooks?.onCursor !== "function") return;
+  try {
+    await hooks.onCursor(payload);
+  } catch {
+    // Cursor/indicator errors must never fail the actual browser action.
+  }
+}
+
+async function ensureDebugger(tabId) {
+  registerChromeListeners();
+  const state = getTabState(tabId);
+  if (state.attached) return state;
+  const tab = await getTabInfo(tabId);
+  assertScriptableUrl(tab.url);
+  try {
+    await chrome.debugger.attach({ tabId }, DEBUGGER_VERSION);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (!/already attached/i.test(msg)) {
+      throw new Error(`chrome_debugger_error: ${msg}`);
+    }
+  }
+  state.attached = true;
+  await Promise.allSettled([
+    cdpSend(tabId, "Runtime.enable"),
+    cdpSend(tabId, "Network.enable"),
+    cdpSend(tabId, "Page.enable"),
+  ]);
+  return state;
+}
+
+async function cdpSend(tabId, method, params = {}) {
+  try {
+    return await chrome.debugger.sendCommand({ tabId }, method, params);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    throw new Error(`chrome_debugger_error: ${msg}`);
+  }
+}
+
+async function runScript(tabId, func, args = []) {
+  const tab = await getTabInfo(tabId);
+  assertScriptableUrl(tab.url);
+  try {
+    const results = await chrome.scripting.executeScript({
+      target: { tabId },
+      func,
+      args,
+    });
+    return results?.[0]?.result;
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (/cannot access|restricted|chrome:\/\//i.test(msg)) {
+      throw new Error("chrome_restricted_url");
+    }
+    throw new Error(`chrome_script_error: ${msg}`);
+  }
+}
+
+function clampInt(value, min, max, fallback) {
+  const n = typeof value === "number" && Number.isFinite(value) ? Math.floor(value) : fallback;
+  return Math.max(min, Math.min(max, n));
+}
+
+function saveObservation(tabId, url, title, lines, fullText) {
+  const state = getTabState(tabId);
+  const obsId = `co${++state.obsCounter}`;
+  const entry = {
+    id: obsId,
+    url,
+    title,
+    lines,
+    text: fullText,
+    at: Date.now(),
+  };
+  state.lastObs = entry;
+  state.observations.push(entry);
+  if (state.observations.length > MAX_OBSERVATIONS_PER_TAB) {
+    state.observations.shift();
+  }
+  return entry;
+}
+
+function findObservation(tabId, since) {
+  const state = getTabState(tabId);
+  if (!since) return null;
+  if (since === "last") return state.lastObs;
+  return state.observations.find((o) => o.id === since) ?? null;
+}
+
+function computeLineDelta(prevLines, nextLines) {
+  const prevSet = new Map();
+  for (const line of prevLines) prevSet.set(line, (prevSet.get(line) ?? 0) + 1);
+  const nextSet = new Map();
+  for (const line of nextLines) nextSet.set(line, (nextSet.get(line) ?? 0) + 1);
+
+  const added = [];
+  const removed = [];
+  for (const [line, count] of nextSet) {
+    const diff = count - (prevSet.get(line) ?? 0);
+    for (let i = 0; i < diff; i++) added.push(line);
+  }
+  for (const [line, count] of prevSet) {
+    const diff = count - (nextSet.get(line) ?? 0);
+    for (let i = 0; i < diff; i++) removed.push(line);
+  }
+  return { added, removed };
+}
+
+async function waitForTabLoad(tabId, timeoutMs = 15000) {
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    const tab = await getTabInfo(tabId);
+    if (tab.status === "complete") return tab;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  return getTabInfo(tabId);
+}
+
+// Runs inside the page via chrome.scripting.executeScript.
+function domBuildSnapshot(opts) {
+  const {
+    filter = "interactive",
+    maxDepth = 10,
+    maxChars = 12000,
+    withinTarget = null,
+    formErrorsOnly = false,
+  } = opts || {};
+
+  const INTERACTIVE_TAGS = new Set(["A", "BUTTON", "INPUT", "SELECT", "TEXTAREA", "SUMMARY", "OPTION"]);
+  const INTERACTIVE_ROLES = new Set([
+    "button", "link", "textbox", "checkbox", "radio", "combobox", "listbox",
+    "option", "menuitem", "tab", "switch", "searchbox", "spinbutton", "slider",
+  ]);
+
+  function isVisible(el) {
+    if (!el || el.nodeType !== 1) return false;
+    const style = window.getComputedStyle(el);
+    if (style.display === "none" || style.visibility === "hidden" || Number(style.opacity) === 0) return false;
+    const rect = el.getBoundingClientRect();
+    return rect.width > 0 && rect.height > 0;
+  }
+
+  function inferRole(el) {
+    const explicit = el.getAttribute("role");
+    if (explicit) return explicit.trim().toLowerCase();
+    const tag = el.tagName;
+    if (tag === "A" && el.hasAttribute("href")) return "link";
+    if (tag === "BUTTON") return "button";
+    if (tag === "SELECT") return "combobox";
+    if (tag === "TEXTAREA") return "textbox";
+    if (tag === "INPUT") {
+      const t = (el.getAttribute("type") || "text").toLowerCase();
+      if (t === "checkbox") return "checkbox";
+      if (t === "radio") return "radio";
+      if (t === "submit" || t === "button" || t === "reset") return "button";
+      if (t === "search") return "searchbox";
+      if (t === "range") return "slider";
+      return "textbox";
+    }
+    if (tag === "H1" || tag === "H2" || tag === "H3" || tag === "H4" || tag === "H5" || tag === "H6") return "heading";
+    if (tag === "NAV") return "navigation";
+    if (tag === "MAIN") return "main";
+    if (tag === "TR") return "row";
+    return tag.toLowerCase();
+  }
+
+  function accessibleName(el) {
+    const aria = el.getAttribute("aria-label");
+    if (aria && aria.trim()) return aria.trim().replace(/\s+/g, " ").slice(0, 120);
+    const labelledBy = el.getAttribute("aria-labelledby");
+    if (labelledBy) {
+      const parts = labelledBy.split(/\s+/).map((id) => document.getElementById(id)?.textContent?.trim()).filter(Boolean);
+      if (parts.length) return parts.join(" ").replace(/\s+/g, " ").slice(0, 120);
+    }
+    if (el.id) {
+      const lbl = document.querySelector(`label[for="${CSS.escape(el.id)}"]`);
+      if (lbl?.textContent?.trim()) return lbl.textContent.trim().replace(/\s+/g, " ").slice(0, 120);
+    }
+    const placeholder = el.getAttribute("placeholder");
+    if ((el.tagName === "INPUT" || el.tagName === "TEXTAREA") && placeholder?.trim()) {
+      return placeholder.trim().slice(0, 120);
+    }
+    const alt = el.getAttribute("alt");
+    if (alt && alt.trim()) return alt.trim().slice(0, 120);
+    const title = el.getAttribute("title");
+    if (title && title.trim()) return title.trim().slice(0, 120);
+    const txt = (el.innerText || el.textContent || "").trim().replace(/\s+/g, " ");
+    return txt.slice(0, 120);
+  }
+
+  function isInteractive(el, role) {
+    if (INTERACTIVE_TAGS.has(el.tagName)) {
+      if (el.tagName === "INPUT" && (el.getAttribute("type") || "").toLowerCase() === "hidden") return false;
+      return true;
+    }
+    if (INTERACTIVE_ROLES.has(role)) return true;
+    if (el.isContentEditable) return true;
+    const ti = el.getAttribute("tabindex");
+    return ti !== null && Number(ti) >= 0;
+  }
+
+  function resolveSingle(target, root) {
+    if (!target || typeof target !== "object") return root;
+    const scope = target.within ? resolveSingle(target.within, root) : root;
+    if (!scope) return null;
+    if (target.ref) {
+      const el = window.__fleetChromeRefs?.get(target.ref);
+      return el && el.isConnected ? el : null;
+    }
+    if (target.selector) {
+      const matches = scope.querySelectorAll(target.selector);
+      return matches.length === 1 ? matches[0] : null;
+    }
+    if (target.role) {
+      const exact = target.exact !== false;
+      const wantRole = String(target.role).toLowerCase();
+      const wantName = target.name !== undefined ? String(target.name) : null;
+      const candidates = Array.from(scope.querySelectorAll("*")).filter((el) => {
+        if (!isVisible(el)) return false;
+        if (inferRole(el) !== wantRole) return false;
+        if (wantName === null) return true;
+        const n = accessibleName(el);
+        return exact ? n === wantName : n.toLowerCase().includes(wantName.toLowerCase());
+      });
+      return candidates.length === 1 ? candidates[0] : null;
+    }
+    return scope;
+  }
+
+  if (formErrorsOnly) {
+    const scope = withinTarget ? resolveSingle(withinTarget, document) : document;
+    if (!scope) return { errors: [], error: "chrome_target_not_found" };
+    const invalid = [];
+    for (const el of scope.querySelectorAll("input, select, textarea")) {
+      if (!el.checkValidity || el.checkValidity()) continue;
+      invalid.push({
+        label: accessibleName(el),
+        name: el.getAttribute("name") || null,
+        message: el.validationMessage || "invalid",
+      });
+    }
+    return { url: location.href, title: document.title, formErrors: invalid };
+  }
+
+  const root = withinTarget ? resolveSingle(withinTarget, document) : document.body;
+  if (!root) return { error: "chrome_target_not_found" };
+
+  if (!window.__fleetChromeRefs) window.__fleetChromeRefs = new Map();
+  let nextRefNum = window.__fleetChromeRefCounter || 0;
+  const lines = [];
+  // Reuse a ref only while the exact element is still alive in this document.
+  const byElement = window.__fleetChromeElements ??= new WeakMap();
+  const prefix = window.__fleetChromePrefix ??= crypto.getRandomValues(new Uint32Array(1))[0].toString(36);
+  for (const [ref, el] of window.__fleetChromeRefs) {
+    if (!el.isConnected) window.__fleetChromeRefs.delete(ref);
+  }
+  let totalChars = 0;
+  let truncated = false;
+
+  function walk(el, depth) {
+    if (truncated || depth > maxDepth || !el || el.nodeType !== 1) return;
+    if (el.tagName === "SCRIPT" || el.tagName === "STYLE" || el.tagName === "NOSCRIPT") return;
+    if (!isVisible(el)) return;
+
+    const role = inferRole(el);
+    const interactive = isInteractive(el, role);
+    const name = accessibleName(el);
+    const include = filter === "all" ? (interactive || role === "heading" || role === "row" || (el.children.length === 0 && name.length > 0)) : interactive;
+
+    if (include) {
+      let refStr = "";
+      if (interactive) {
+        const refId = byElement.get(el) ?? `ref_${prefix}_${++nextRefNum}`;
+        byElement.set(el, refId);
+        window.__fleetChromeRefs.set(refId, el);
+        if (el.tagName === "INPUT" && el.type === "file") el.setAttribute("data-fleet-ref", refId);
+        refStr = ` [ref=${refId}]`;
+      }
+      const extras = [];
+      if ((el.tagName === "INPUT" || el.tagName === "TEXTAREA") && el.type !== "password" && el.value) {
+        extras.push(`value=${JSON.stringify(String(el.value).slice(0, 60))}`);
+      }
+      if (el.tagName === "INPUT" && (el.type === "checkbox" || el.type === "radio")) {
+        extras.push(`checked=${el.checked}`);
+      }
+      if (el.disabled) extras.push("disabled");
+      const indent = "  ".repeat(Math.min(depth, 8));
+      const labelPart = name ? ` "${name}"` : "";
+      const extraPart = extras.length ? ` ${extras.join(" ")}` : "";
+      const line = `${indent}${role}${labelPart}${refStr}${extraPart}`;
+      if (totalChars + line.length + 1 > maxChars) {
+        truncated = true;
+        return;
+      }
+      lines.push(line);
+      totalChars += line.length + 1;
+    }
+
+    const nextDepth = include ? depth + 1 : depth;
+    for (const child of el.children) {
+      walk(child, nextDepth);
+      if (truncated) return;
+    }
+  }
+
+  walk(root, 0);
+  window.__fleetChromeRefCounter = nextRefNum;
+  return {
+    url: location.href,
+    title: document.title,
+    lines,
+    text: lines.join("\n"),
+    truncated,
+  };
+}
+
+// Runs inside the page via chrome.scripting.executeScript.
+function domResolveAndReadElement(target, attributes) {
+  function isVisible(el) {
+    if (!el || el.nodeType !== 1) return false;
+    const style = window.getComputedStyle(el);
+    if (style.display === "none" || style.visibility === "hidden" || Number(style.opacity) === 0) return false;
+    const r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0;
+  }
+  function inferRole(el) {
+    const explicit = el.getAttribute("role");
+    if (explicit) return explicit.trim().toLowerCase();
+    const tag = el.tagName;
+    if (tag === "A" && el.hasAttribute("href")) return "link";
+    if (tag === "BUTTON") return "button";
+    if (tag === "SELECT") return "combobox";
+    if (tag === "TEXTAREA") return "textbox";
+    if (tag === "INPUT") {
+      const t = (el.getAttribute("type") || "text").toLowerCase();
+      if (t === "checkbox") return "checkbox";
+      if (t === "radio") return "radio";
+      if (t === "submit" || t === "button" || t === "reset") return "button";
+      return "textbox";
+    }
+    if (tag === "TR") return "row";
+    return tag.toLowerCase();
+  }
+  function accessibleName(el) {
+    const aria = el.getAttribute("aria-label");
+    if (aria && aria.trim()) return aria.trim().replace(/\s+/g, " ").slice(0, 120);
+    if (el.id) {
+      const lbl = document.querySelector(`label[for="${CSS.escape(el.id)}"]`);
+      if (lbl?.textContent?.trim()) return lbl.textContent.trim().replace(/\s+/g, " ").slice(0, 120);
+    }
+    const ph = el.getAttribute("placeholder");
+    if ((el.tagName === "INPUT" || el.tagName === "TEXTAREA") && ph?.trim()) return ph.trim().slice(0, 120);
+    return (el.innerText || el.textContent || "").trim().replace(/\s+/g, " ").slice(0, 120);
+  }
+  function resolveAll(t, scope) {
+    if (!t || typeof t !== "object") return [];
+    const base = t.within ? (() => {
+      const ws = resolveAll(t.within, scope);
+      return ws.length === 1 ? ws[0] : null;
+    })() : scope;
+    if (!base) return [];
+    if (t.ref) {
+      const el = window.__fleetChromeRefs?.get(t.ref);
+      return el && el.isConnected && base.contains(el) ? [el] : [];
+    }
+    if (t.selector) {
+      return Array.from(base.querySelectorAll(t.selector));
+    }
+    if (t.role) {
+      const exact = t.exact !== false;
+      const wantRole = String(t.role).toLowerCase();
+      const wantName = t.name !== undefined ? String(t.name) : null;
+      return Array.from(base.querySelectorAll("*")).filter((el) => {
+        if (!isVisible(el)) return false;
+        if (inferRole(el) !== wantRole) return false;
+        if (wantRole === "row" && Array.isArray(t.cells)) {
+          const text = (el.textContent || "").replace(/\s+/g, " ");
+          return t.cells.every((c) => text.includes(String(c)));
+        }
+        if (wantName === null) return true;
+        const n = accessibleName(el);
+        return exact ? n === wantName : n.toLowerCase().includes(wantName.toLowerCase());
+      });
+    }
+    return [];
+  }
+
+  const matches = resolveAll(target, document);
+  if (matches.length === 0) return { error: "chrome_target_not_found" };
+  if (matches.length > 1) return { error: "chrome_target_ambiguous", count: matches.length };
+  const el = matches[0];
+  const rect = el.getBoundingClientRect();
+  const attrs = {};
+  for (const name of Array.isArray(attributes) ? attributes : []) {
+    attrs[name] = el.getAttribute(name);
+  }
+  return {
+    tag: el.tagName.toLowerCase(),
+    role: inferRole(el),
+    name: accessibleName(el),
+    visible: isVisible(el),
+    enabled: !el.disabled,
+    checked: typeof el.checked === "boolean" ? el.checked : null,
+    value: el.value !== undefined && el.type !== "password" ? String(el.value) : null,
+    text: (el.innerText || el.textContent || "").trim().slice(0, 500),
+    attributes: attrs,
+    rect: { x: rect.left, y: rect.top, width: rect.width, height: rect.height },
+  };
+}
+
+// Runs inside the page via chrome.scripting.executeScript.
+function domPerformAction(opts) {
+  const { action, target, value, submitKey } = opts || {};
+
+  function isVisible(el) {
+    if (!el || el.nodeType !== 1) return false;
+    const style = window.getComputedStyle(el);
+    if (style.display === "none" || style.visibility === "hidden" || Number(style.opacity) === 0) return false;
+    const r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0;
+  }
+  function inferRole(el) {
+    const explicit = el.getAttribute("role");
+    if (explicit) return explicit.trim().toLowerCase();
+    const tag = el.tagName;
+    if (tag === "A" && el.hasAttribute("href")) return "link";
+    if (tag === "BUTTON") return "button";
+    if (tag === "SELECT") return "combobox";
+    if (tag === "TEXTAREA") return "textbox";
+    if (tag === "INPUT") {
+      const t = (el.getAttribute("type") || "text").toLowerCase();
+      if (t === "checkbox") return "checkbox";
+      if (t === "radio") return "radio";
+      if (t === "submit" || t === "button" || t === "reset") return "button";
+      return "textbox";
+    }
+    if (tag === "TR") return "row";
+    return tag.toLowerCase();
+  }
+  function accessibleName(el) {
+    const aria = el.getAttribute("aria-label");
+    if (aria && aria.trim()) return aria.trim().replace(/\s+/g, " ").slice(0, 120);
+    if (el.id) {
+      const lbl = document.querySelector(`label[for="${CSS.escape(el.id)}"]`);
+      if (lbl?.textContent?.trim()) return lbl.textContent.trim().replace(/\s+/g, " ").slice(0, 120);
+    }
+    const ph = el.getAttribute("placeholder");
+    if ((el.tagName === "INPUT" || el.tagName === "TEXTAREA") && ph?.trim()) return ph.trim().slice(0, 120);
+    return (el.innerText || el.textContent || "").trim().replace(/\s+/g, " ").slice(0, 120);
+  }
+  function resolveAll(t, scope) {
+    if (!t || typeof t !== "object") return [];
+    const base = t.within ? (() => {
+      const ws = resolveAll(t.within, scope);
+      return ws.length === 1 ? ws[0] : null;
+    })() : scope;
+    if (!base) return [];
+    if (t.ref) {
+      const el = window.__fleetChromeRefs?.get(t.ref);
+      return el && el.isConnected && base.contains(el) ? [el] : [];
+    }
+    if (t.selector) return Array.from(base.querySelectorAll(t.selector));
+    if (t.role) {
+      const exact = t.exact !== false;
+      const wantRole = String(t.role).toLowerCase();
+      const wantName = t.name !== undefined ? String(t.name) : null;
+      return Array.from(base.querySelectorAll("*")).filter((el) => {
+        if (!isVisible(el)) return false;
+        if (inferRole(el) !== wantRole) return false;
+        if (wantRole === "row" && Array.isArray(t.cells)) {
+          const text = (el.textContent || "").replace(/\s+/g, " ");
+          return t.cells.every((c) => text.includes(String(c)));
+        }
+        if (wantName === null) return true;
+        const n = accessibleName(el);
+        return exact ? n === wantName : n.toLowerCase().includes(wantName.toLowerCase());
+      });
+    }
+    return [];
+  }
+
+  const matches = resolveAll(target, document);
+  if (matches.length === 0) return { error: "chrome_target_not_found" };
+  if (matches.length > 1) return { error: "chrome_target_ambiguous", count: matches.length };
+
+  const el = matches[0];
+  el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
+  const rect = el.getBoundingClientRect();
+  const center = { x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + rect.height / 2) };
+
+  function dispatchKey(keyName) {
+    const init = { key: keyName, bubbles: true, cancelable: true };
+    el.dispatchEvent(new KeyboardEvent("keydown", init));
+    el.dispatchEvent(new KeyboardEvent("keypress", init));
+    el.dispatchEvent(new KeyboardEvent("keyup", init));
+    if (keyName === "Enter" && el.form && (el.tagName === "INPUT" || el.tagName === "TEXTAREA")) {
+      if (typeof el.form.requestSubmit === "function") el.form.requestSubmit();
+      else el.form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    }
+  }
+
+  switch (action) {
+    case "click":
+      el.focus?.();
+      el.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, cancelable: true, clientX: center.x, clientY: center.y }));
+      el.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, clientX: center.x, clientY: center.y }));
+      el.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, cancelable: true, clientX: center.x, clientY: center.y }));
+      el.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true, clientX: center.x, clientY: center.y }));
+      el.click();
+      return { ok: true, action: "click", x: center.x, y: center.y, tag: el.tagName.toLowerCase() };
+    case "hover":
+      el.dispatchEvent(new MouseEvent("pointerover", { bubbles: true, clientX: center.x, clientY: center.y }));
+      el.dispatchEvent(new MouseEvent("mouseover", { bubbles: true, clientX: center.x, clientY: center.y }));
+      el.dispatchEvent(new MouseEvent("mouseenter", { bubbles: false, clientX: center.x, clientY: center.y }));
+      return { ok: true, action: "hover", x: center.x, y: center.y };
+    case "fill": {
+      const next = value === undefined || value === null ? "" : String(value);
+      el.focus?.();
+      const proto = el.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+      const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
+      if (el.isContentEditable) el.textContent = next;
+      else if (setter) setter.call(el, next);
+      else el.value = next;
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+      el.dispatchEvent(new Event("change", { bubbles: true }));
+      if (submitKey) dispatchKey(String(submitKey));
+      return { ok: true, action: "fill", x: center.x, y: center.y, submitted: Boolean(submitKey) };
+    }
+    case "select": {
+      const want = String(value ?? "");
+      if (el.tagName !== "SELECT") return { error: "chrome_target_invalid", message: "Element is not a <select>" };
+      const option = Array.from(el.options).find((o) => o.value === want || o.text.trim() === want);
+      if (!option) return { error: "chrome_target_not_found", message: `Option not found: ${want}` };
+      el.value = option.value;
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+      el.dispatchEvent(new Event("change", { bubbles: true }));
+      return { ok: true, action: "select", value: option.value, x: center.x, y: center.y };
+    }
+    case "check":
+    case "uncheck": {
+      const want = action === "check";
+      if (el.tagName === "INPUT" && (el.type === "checkbox" || el.type === "radio")) {
+        if (el.checked !== want) {
+          el.checked = want;
+          el.dispatchEvent(new Event("input", { bubbles: true }));
+          el.dispatchEvent(new Event("change", { bubbles: true }));
+        }
+        return { ok: true, action, checked: el.checked, x: center.x, y: center.y };
+      }
+      return { error: "chrome_target_invalid", message: "Element is not a checkbox/radio" };
+    }
+    case "press":
+      el.focus?.();
+      dispatchKey(String(value ?? "Enter"));
+      return { ok: true, action: "press", key: String(value ?? "Enter"), x: center.x, y: center.y };
+    case "scroll_to":
+      return { ok: true, action: "scroll_to", x: center.x, y: center.y };
+    default:
+      return { error: "chrome_action_invalid" };
+  }
+}
+
+async function handleObserve(tabId, input) {
+  if (input.form_errors === true) {
+    if (input.target) throw new Error("chrome_target_invalid");
+    const res = await runScript(tabId, domBuildSnapshot, [{
+      formErrorsOnly: true,
+      withinTarget: input.within ?? null,
+    }]);
+    if (res?.error) throw new Error(res.error);
+    return res;
+  }
+
+  if (input.target) {
+    if (input.since) throw new Error("chrome_target_invalid");
+    const res = await runScript(tabId, domResolveAndReadElement, [input.target, input.attributes ?? []]);
+    if (res?.error) throw new Error(res.error);
+    return res;
+  }
+
+  const maxChars = clampInt(input.max_chars, 200, MAX_OBSERVE_CHARS, DEFAULT_OBSERVE_MAX_CHARS);
+  const maxDepth = clampInt(input.max_depth, 0, 100, 10);
+  const res = await runScript(tabId, domBuildSnapshot, [{
+    filter: input.filter === "all" ? "all" : "interactive",
+    maxDepth,
+    maxChars,
+    withinTarget: input.within ?? null,
+  }]);
+  if (res?.error) throw new Error(res.error);
+
+  const prev = typeof input.since === "string" ? findObservation(tabId, input.since.trim()) : null;
+  const saved = saveObservation(tabId, res.url, res.title, res.lines, res.text);
+
+  if (prev && prev.url === res.url && !input.within) {
+    const { added, removed } = computeLineDelta(prev.lines, res.lines);
+    const deltaPayload = {
+      observationId: saved.id,
+      since: prev.id,
+      delta: true,
+      url: res.url,
+      title: res.title,
+      added,
+      removed,
+      truncated: Boolean(res.truncated),
+    };
+    const deltaSize = JSON.stringify(deltaPayload).length;
+    if (deltaSize < res.text.length) {
+      return deltaPayload;
+    }
+  }
+
+  return {
+    observationId: saved.id,
+    url: res.url,
+    title: res.title,
+    text: res.text,
+    truncated: Boolean(res.truncated),
+  };
+}
+
+async function handleReadPage(tabId, input) {
+  const maxChars = clampInt(input.max_chars, 200, MAX_OBSERVE_CHARS, DEFAULT_READ_PAGE_MAX_CHARS);
+  const filter = input.filter === "all" ? "all" : (input.filter === "interactive" || input.since ? "interactive" : "all");
+  return handleObserve(tabId, { filter, max_chars: maxChars, max_depth: 16, since: input.since });
+}
+
+async function handleFind(tabId, input) {
+  const query = typeof input.query === "string" ? input.query.trim() : "";
+  const ref = typeof input.ref === "string" ? input.ref.trim() : "";
+  if (query && ref) throw new Error("chrome_arguments_invalid");
+  if (!query && !ref) throw new Error("chrome_arguments_invalid");
+
+  if (ref) {
+    const res = await runScript(tabId, domResolveAndReadElement, [{ ref }, []]);
+    if (res?.error) throw new Error(res.error);
+    return { ref, ...res };
+  }
+
+  const snap = await runScript(tabId, domBuildSnapshot, [{ filter: "all", maxDepth: 16, maxChars: DEFAULT_READ_PAGE_MAX_CHARS }]);
+  if (snap?.error) throw new Error(snap.error);
+  const saved = saveObservation(tabId, snap.url, snap.title, snap.lines, snap.text);
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const matches = snap.lines.filter((line) => {
+    const lower = line.toLowerCase();
+    return words.every((w) => lower.includes(w));
+  }).slice(0, 50);
+  return { observationId: saved.id, query, matches, total: matches.length };
+}
+
+async function handleGetPageText(tabId) {
+  const res = await runScript(tabId, (maxLen) => {
+    function collect(root, out) {
+      if (!root) return;
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+      let node = walker.nextNode();
+      while (node) {
+        if (node.nodeType === 1) {
+          const el = node;
+          if (el.tagName === "SCRIPT" || el.tagName === "STYLE" || el.tagName === "NOSCRIPT") {
+            node = walker.nextSibling() || null;
+            continue;
+          }
+          if (el.shadowRoot) collect(el.shadowRoot, out);
+        } else if (node.nodeType === 3) {
+          const t = node.textContent?.trim();
+          if (t) out.push(t);
+        }
+        node = walker.nextNode();
+      }
+    }
+    const container = document.querySelector("article, main") || document.body;
+    const parts = [];
+    collect(container, parts);
+    const full = parts.join("\n").replace(/\n{3,}/g, "\n\n");
+    return {
+      url: location.href,
+      title: document.title,
+      text: full.slice(0, maxLen),
+      truncated: full.length > maxLen,
+    };
+  }, [MAX_PAGE_TEXT_CHARS]);
+  return res;
+}
+
+async function handleNavigate(tabId, input) {
+  const url = String(input.url ?? "").trim();
+  if (!url) throw new Error("chrome_arguments_invalid");
+
+  if (url === "back") {
+    await chrome.tabs.goBack(tabId);
+  } else if (url === "forward") {
+    await chrome.tabs.goForward(tabId);
+  } else if (url === "reload") {
+    await chrome.tabs.reload(tabId);
+  } else {
+    if (!/^https?:\/\//i.test(url)) throw new Error("chrome_restricted_url");
+    await chrome.tabs.update(tabId, { url });
+  }
+  const tab = await waitForTabLoad(tabId, 15000);
+  // Navigation invalidates old refs.
+  const state = getTabState(tabId);
+  state.observations.length = 0;
+  state.lastObs = null;
+  return { ok: true, tab: { url: tab.url ?? url, title: tab.title ?? "" } };
+}
+
+async function checkCondition(tabId, condition) {
+  if (!condition || typeof condition !== "object") return { matched: false, reason: "invalid_condition" };
+  const tab = await getTabInfo(tabId);
+  const url = tab.url ?? "";
+
+  if (typeof condition.url === "string" && url !== condition.url) return { matched: false, reason: "url_mismatch" };
+  if (typeof condition.url_prefix === "string" && !url.startsWith(condition.url_prefix)) return { matched: false, reason: "url_prefix_mismatch" };
+  if (typeof condition.url_contains === "string" && !url.includes(condition.url_contains)) return { matched: false, reason: "url_contains_mismatch" };
+
+  if (typeof condition.network_url_contains === "string") {
+    const state = await ensureDebugger(tabId);
+    const min = typeof condition.status_min === "number" ? condition.status_min : 0;
+    const max = typeof condition.status_max === "number" ? condition.status_max : 999;
+    const found = [...state.networkEntries.values()].some((e) =>
+      e.url.includes(condition.network_url_contains) &&
+      e.status !== null && e.status >= min && e.status <= max,
+    );
+    if (!found) return { matched: false, reason: "network_not_matched" };
+  }
+
+  if (typeof condition.network_idle_ms === "number") {
+    const state = await ensureDebugger(tabId);
+    if (state.inFlight.size > 0 || (Date.now() - state.lastNetworkActivityAt) < condition.network_idle_ms) {
+      return { matched: false, reason: "network_busy" };
+    }
+  }
+
+  if (condition.target) {
+    let elem;
+    try {
+      elem = await runScript(tabId, domResolveAndReadElement, [
+        condition.target,
+        typeof condition.attribute === "string" ? [condition.attribute] : [],
+      ]);
+    } catch {
+      elem = { error: "chrome_target_not_found" };
+    }
+    if (elem?.error) {
+      if (condition.state === "hidden" && elem.error === "chrome_target_not_found") return { matched: true };
+      return { matched: false, reason: elem.error };
+    }
+    if (condition.state === "visible" && !elem.visible) return { matched: false, reason: "not_visible" };
+    if (condition.state === "hidden" && elem.visible) return { matched: false, reason: "still_visible" };
+    if (condition.state === "enabled" && !elem.enabled) return { matched: false, reason: "not_enabled" };
+    if (condition.state === "disabled" && elem.enabled) return { matched: false, reason: "still_enabled" };
+    if (condition.state === "checked" && elem.checked !== true) return { matched: false, reason: "not_checked" };
+    if (condition.state === "unchecked" && elem.checked !== false) return { matched: false, reason: "still_checked" };
+    if (typeof condition.attribute === "string" && elem.attributes?.[condition.attribute] !== condition.equals) {
+      return { matched: false, reason: "attribute_mismatch" };
+    }
+    if (typeof condition.value === "string" && elem.value !== condition.value) return { matched: false, reason: "value_mismatch" };
+    if (typeof condition.text === "string" && elem.text.trim() !== condition.text.trim()) return { matched: false, reason: "text_mismatch" };
+    if (typeof condition.text_contains === "string" && !elem.text.includes(condition.text_contains)) return { matched: false, reason: "text_contains_mismatch" };
+  }
+
+  return { matched: true };
+}
+
+async function handleWaitFor(tabId, input) {
+  const timeoutMs = clampInt(input.timeout_ms, 0, 30000, 10000);
+  const start = Date.now();
+  let last = await checkCondition(tabId, input.condition);
+  while (!last.matched && Date.now() - start < timeoutMs) {
+    await new Promise((r) => setTimeout(r, 150));
+    last = await checkCondition(tabId, input.condition);
+  }
+  const result = { ...last, elapsedMs: Date.now() - start };
+  if (input.require_match === true && !result.matched) {
+    throw new Error("chrome_condition_unmet");
+  }
+  return result;
+}
+
+async function handleAct(tabId, input, hooks) {
+  const action = String(input.action ?? "");
+  const target = input.target;
+  if (!action || !target) throw new Error("chrome_arguments_invalid");
+
+  if (action === "upload") {
+    const files = Array.isArray(input.files) ? input.files.map(String) : [];
+    if (files.length === 0) throw new Error("chrome_arguments_invalid");
+    await ensureDebugger(tabId);
+    const elem = await runScript(tabId, domResolveAndReadElement, [target, []]);
+    if (elem?.error) throw new Error(elem.error);
+    const selector = target.selector || (/^ref_[a-z0-9]+_\d+$/u.test(target.ref) ? `[data-fleet-ref="${target.ref}"]` : null);
+    if (!selector) throw new Error("chrome_upload_failed");
+    const doc = await cdpSend(tabId, "DOM.getDocument", { depth: 0 });
+    const node = await cdpSend(tabId, "DOM.querySelector", { nodeId: doc.root.nodeId, selector });
+    if (!node?.nodeId) throw new Error("chrome_target_not_found");
+    await cdpSend(tabId, "DOM.setFileInputFiles", { nodeId: node.nodeId, files });
+    const out = { input: { ok: true, action: "upload", files: files.length }, retryInput: false };
+    return out;
+  }
+
+  const res = await runScript(tabId, domPerformAction, [{
+    action,
+    target,
+    value: input.value,
+    submitKey: input.submit_key,
+  }]);
+  if (res?.error) throw new Error(res.error);
+
+  if (typeof res?.x === "number" && typeof res?.y === "number") {
+    await notifyCursor(hooks, {
+      tabId,
+      x: res.x,
+      y: res.y,
+      action,
+      phase: action === "click" ? "click" : action === "hover" ? "hover" : "input",
+    });
+  }
+
+  let verification = { requested: false };
+  if (input.expect) {
+    try {
+      verification = await handleWaitFor(tabId, {
+        condition: input.expect,
+        timeout_ms: input.timeout_ms ?? 5000,
+      });
+    } catch (err) {
+      verification = { matched: false, error: err instanceof Error ? err.message : "unavailable", retryInput: false };
+    }
+  }
+
+  const out = { input: res, verification, retryInput: false };
+  if (typeof res?.x === "number" && typeof res?.y === "number") {
+    out.__cursor = {
+      x: res.x,
+      y: res.y,
+      kind: action === "click" ? "click" : "move",
+      label: action,
+    };
+  }
+  if (input.observe === "snapshot") {
+    out.observation = await handleObserve(tabId, { within: input.observe_within, max_chars: input.observe_max_chars ?? 6000 });
+  } else if (input.observe === "delta") {
+    out.observation = await handleObserve(tabId, { since: "last", within: input.observe_within, max_chars: input.observe_max_chars ?? 6000 });
+  } else if (input.observe === "screenshot") {
+    out.screenshot = await handleCapture(tabId, {});
+  }
+  return out;
+}
+
+async function handleFormInput(tabId, input, hooks) {
+  const ref = String(input.ref ?? "").trim();
+  if (!ref) throw new Error("chrome_arguments_invalid");
+  const info = await runScript(tabId, domResolveAndReadElement, [{ ref }, []]);
+  if (info?.error) throw new Error(info.error);
+
+  let action = "fill";
+  if (info.tag === "select") action = "select";
+  else if (info.role === "checkbox" || info.role === "radio") {
+    action = input.value === true || input.value === "true" ? "check" : "uncheck";
+  }
+  const res = await handleAct(tabId, { action, target: { ref }, value: input.value }, hooks);
+  return { ref, result: res.input, ...(res.__cursor ? { __cursor: res.__cursor } : {}) };
+}
+
+async function handleCapture(tabId, input) {
+  const region = Array.isArray(input.region) && input.region.length === 4
+    ? { x: input.region[0], y: input.region[1], width: input.region[2], height: input.region[3] }
+    : null;
+
+  try {
+    await ensureDebugger(tabId);
+    const metrics = await cdpSend(tabId, "Page.getLayoutMetrics");
+    const viewport = metrics?.cssVisualViewport ?? { clientWidth: 1280, clientHeight: 720 };
+    const params = { format: "jpeg", quality: 75 };
+    if (region) params.clip = { ...region, scale: 1 };
+    const shot = await cdpSend(tabId, "Page.captureScreenshot", params);
+    return {
+      data: shot.data,
+      mimeType: "image/jpeg",
+      width: region ? region.width : Math.round(viewport.clientWidth),
+      height: region ? region.height : Math.round(viewport.clientHeight),
+      viewport: { width: Math.round(viewport.clientWidth), height: Math.round(viewport.clientHeight) },
+      offset: region ? [region.x, region.y] : [0, 0],
+    };
+  } catch (err) {
+    // Fallback for active tab when debugger cannot attach.
+    const tab = await getTabInfo(tabId);
+    assertScriptableUrl(tab.url);
+    if (!tab.active || region) throw err;
+    const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "jpeg", quality: 75 });
+    if (!(await getTabInfo(tabId)).active) throw new Error("chrome_tab_changed");
+    const base64 = dataUrl.replace(/^data:image\/jpeg;base64,/, "");
+    return {
+      data: base64,
+      mimeType: "image/jpeg",
+      width: tab.width ?? 1280,
+      height: tab.height ?? 720,
+      viewport: { width: tab.width ?? 1280, height: tab.height ?? 720 },
+      offset: [0, 0],
+    };
+  }
+}
+
+async function resolvePoint(tabId, input) {
+  if (typeof input.ref === "string" && input.ref) {
+    const info = await runScript(tabId, domResolveAndReadElement, [{ ref: input.ref }, []]);
+    if (info?.error) throw new Error(info.error);
+    return {
+      x: Math.round(info.rect.x + info.rect.width / 2),
+      y: Math.round(info.rect.y + info.rect.height / 2),
+      ref: input.ref,
+    };
+  }
+  if (Array.isArray(input.coordinate) && input.coordinate.length === 2) {
+    const [x, y] = input.coordinate;
+    if (typeof x === "number" && typeof y === "number" && Number.isFinite(x) && Number.isFinite(y)) {
+      return { x: Math.round(x), y: Math.round(y), ref: null };
+    }
+  }
+  throw new Error("chrome_arguments_invalid");
+}
+
+function keyChordToCdp(chord) {
+  const parts = String(chord ?? "").split("+").map((s) => s.trim()).filter(Boolean);
+  let modifiers = 0;
+  let mainKey = parts.pop() ?? "";
+  for (const m of parts) {
+    const l = m.toLowerCase();
+    if (l === "alt" || l === "option") modifiers |= 1;
+    else if (l === "ctrl" || l === "control") modifiers |= 2;
+    else if (l === "meta" || l === "cmd" || l === "command" || l === "super") modifiers |= 4;
+    else if (l === "shift") modifiers |= 8;
+  }
+  const map = { return: "Enter", enter: "Enter", esc: "Escape", escape: "Escape", tab: "Tab", space: " ", backspace: "Backspace", delete: "Delete" };
+  const key = map[mainKey.toLowerCase()] ?? mainKey;
+  return { key, modifiers };
+}
+
+async function handleComputer(tabId, input, hooks) {
+  const action = String(input.action ?? "");
+  if (action === "screenshot") return handleCapture(tabId, {});
+  if (action === "zoom") return handleCapture(tabId, { region: input.region });
+  if (action === "wait") {
+    const sec = Math.min(10, Math.max(0, Number(input.duration ?? 1)));
+    await new Promise((r) => setTimeout(r, sec * 1000));
+    return { waitedSeconds: sec };
+  }
+  if (action === "scroll_to") {
+    if (typeof input.ref !== "string") throw new Error("chrome_arguments_invalid");
+    const res = await runScript(tabId, domPerformAction, [{ action: "scroll_to", target: { ref: input.ref } }]);
+    if (res?.error) throw new Error(res.error);
+    return res;
+  }
+
+  await ensureDebugger(tabId);
+  if (action === "accept_dialog" || action === "dismiss_dialog") {
+    const accept = action === "accept_dialog";
+    await cdpSend(tabId, "Page.handleJavaScriptDialog", {
+      accept,
+      ...(accept && typeof input.prompt_text === "string" ? { promptText: input.prompt_text } : {}),
+    });
+    return { ok: true, action };
+  }
+
+  if (action === "left_click" || action === "right_click" || action === "double_click" || action === "triple_click") {
+    const pt = await resolvePoint(tabId, input);
+    const button = action === "right_click" ? "right" : "left";
+    const clickCount = action === "double_click" ? 2 : action === "triple_click" ? 3 : 1;
+    await notifyCursor(hooks, { tabId, x: pt.x, y: pt.y, action, phase: "click" });
+    await cdpSend(tabId, "Input.dispatchMouseEvent", { type: "mouseMoved", x: pt.x, y: pt.y });
+    await cdpSend(tabId, "Input.dispatchMouseEvent", { type: "mousePressed", x: pt.x, y: pt.y, button, clickCount });
+    await cdpSend(tabId, "Input.dispatchMouseEvent", { type: "mouseReleased", x: pt.x, y: pt.y, button, clickCount });
+    return {
+      ok: true,
+      action,
+      x: pt.x,
+      y: pt.y,
+      ...(pt.ref ? { ref: pt.ref } : {}),
+      __cursor: { x: pt.x, y: pt.y, kind: "click", label: action },
+    };
+  }
+
+  if (action === "hover") {
+    const pt = await resolvePoint(tabId, input);
+    await notifyCursor(hooks, { tabId, x: pt.x, y: pt.y, action, phase: "hover" });
+    await cdpSend(tabId, "Input.dispatchMouseEvent", { type: "mouseMoved", x: pt.x, y: pt.y });
+    return { ok: true, action, x: pt.x, y: pt.y, __cursor: { x: pt.x, y: pt.y, kind: "move", label: "hover" } };
+  }
+
+  if (action === "left_click_drag") {
+    if (!Array.isArray(input.start_coordinate) || !Array.isArray(input.coordinate)) {
+      throw new Error("chrome_arguments_invalid");
+    }
+    const [sx, sy] = input.start_coordinate.map(Math.round);
+    const [ex, ey] = input.coordinate.map(Math.round);
+    await notifyCursor(hooks, { tabId, x: sx, y: sy, action, phase: "drag_start" });
+    await cdpSend(tabId, "Input.dispatchMouseEvent", { type: "mouseMoved", x: sx, y: sy });
+    await cdpSend(tabId, "Input.dispatchMouseEvent", { type: "mousePressed", x: sx, y: sy, button: "left", clickCount: 1 });
+    await notifyCursor(hooks, { tabId, x: ex, y: ey, action, phase: "drag_end" });
+    await cdpSend(tabId, "Input.dispatchMouseEvent", { type: "mouseMoved", x: ex, y: ey, button: "left", buttons: 1 });
+    await cdpSend(tabId, "Input.dispatchMouseEvent", { type: "mouseReleased", x: ex, y: ey, button: "left", clickCount: 1 });
+    return { ok: true, action, from: [sx, sy], to: [ex, ey], __cursor: { x: ex, y: ey, kind: "move", label: "drag" } };
+  }
+
+  if (action === "type") {
+    const text = String(input.text ?? "");
+    if (!text) throw new Error("chrome_arguments_invalid");
+    await cdpSend(tabId, "Input.insertText", { text });
+    return { ok: true, action, length: text.length };
+  }
+
+  if (action === "key") {
+    const { key, modifiers } = keyChordToCdp(input.text);
+    await cdpSend(tabId, "Input.dispatchKeyEvent", { type: "keyDown", key, modifiers });
+    await cdpSend(tabId, "Input.dispatchKeyEvent", { type: "keyUp", key, modifiers });
+    return { ok: true, action, key, modifiers };
+  }
+
+  if (action === "scroll") {
+    const [x, y] = Array.isArray(input.coordinate) ? input.coordinate.map(Math.round) : [640, 360];
+    const amount = (typeof input.scroll_amount === "number" ? input.scroll_amount : 3) * 100;
+    const dir = input.scroll_direction ?? "down";
+    const deltaX = dir === "left" ? -amount : dir === "right" ? amount : 0;
+    const deltaY = dir === "up" ? -amount : dir === "down" ? amount : 0;
+    await notifyCursor(hooks, { tabId, x, y, action, phase: "scroll" });
+    await cdpSend(tabId, "Input.dispatchMouseEvent", { type: "mouseWheel", x, y, deltaX, deltaY });
+    return { ok: true, action, deltaX, deltaY, __cursor: { x, y, kind: "move", label: "scroll" } };
+  }
+
+  throw new Error("chrome_action_invalid");
+}
+
+async function handleConsoleMessages(tabId, input) {
+  const state = await ensureDebugger(tabId);
+  let entries = state.consoleEntries.slice();
+  if (typeof input.pattern === "string" && input.pattern) {
+    try {
+      const re = new RegExp(input.pattern, "i");
+      entries = entries.filter((e) => re.test(e.text) || re.test(e.level));
+    } catch {
+      // Ignore invalid regex and return all entries.
+    }
+  }
+  const limit = clampInt(input.limit, 1, MAX_BUFFER_ENTRIES, 100);
+  entries = entries.slice(-limit);
+  return { messages: entries, debuggerAttached: state.attached };
+}
+
+async function handleNetworkRequests(tabId, input) {
+  const state = await ensureDebugger(tabId);
+  if (typeof input.requestId === "string" && input.requestId) {
+    const entry = state.networkEntries.get(input.requestId);
+    if (!entry) throw new Error("chrome_target_not_found");
+    let body = null;
+    if (state.attached) {
+      try {
+        const res = await cdpSend(tabId, "Network.getResponseBody", { requestId: input.requestId });
+        const raw = res?.body ?? "";
+        body = raw.slice(0, MAX_NETWORK_BODY_BYTES);
+      } catch {
+        body = null;
+      }
+    }
+    return { ...entry, body };
+  }
+
+  let entries = state.networkOrder.map((id) => state.networkEntries.get(id)).filter(Boolean);
+  if (input.includeDataUrls !== true) {
+    entries = entries.filter((e) => !e.url.startsWith("data:"));
+  }
+  if (input.errors_only === true) {
+    entries = entries.filter((e) => Boolean(e.failed) || (typeof e.status === "number" && e.status >= 400));
+  }
+  if (typeof input.resourceType === "string" && input.resourceType.trim()) {
+    const types = new Set(input.resourceType.split(",").map((s) => s.trim().toLowerCase()).filter(Boolean));
+    entries = entries.filter((e) => types.has(e.type.toLowerCase()));
+  }
+  if (typeof input.pattern === "string" && input.pattern) {
+    try {
+      const re = new RegExp(input.pattern, "i");
+      entries = entries.filter((e) => re.test(e.url) || re.test(e.method));
+    } catch {
+      // Ignore invalid regex.
+    }
+  }
+  const limit = clampInt(input.limit, 1, MAX_BUFFER_ENTRIES, 100);
+  return { requests: entries.slice(-limit), debuggerAttached: state.attached };
+}
+
+async function handleJavaScript(tabId, input) {
+  const code = String(input.code ?? "");
+  if (!code.trim() || code.length > 20000) throw new Error("chrome_arguments_invalid");
+  await ensureDebugger(tabId);
+  const res = await cdpSend(tabId, "Runtime.evaluate", {
+    expression: `(async () => { ${code} })()`,
+    awaitPromise: true,
+    returnByValue: true,
+  });
+  if (res?.exceptionDetails) {
+    const msg = res.exceptionDetails.exception?.description || res.exceptionDetails.text || "evaluation_failed";
+    throw new Error(`chrome_eval_failed: ${msg}`);
+  }
+  return { value: res?.result?.value === undefined ? null : res.result.value };
+}
+
+async function handleResizeWindow(tabId, input) {
+  await ensureDebugger(tabId);
+  const presets = { mobile: [375, 812], tablet: [768, 1024] };
+  if (input.preset === "desktop" && typeof input.width !== "number" && typeof input.height !== "number") {
+    await cdpSend(tabId, "Emulation.clearDeviceMetricsOverride");
+  } else {
+    const [pw, ph] = presets[input.preset] ?? [1280, 720];
+    const width = clampInt(input.width, 200, 4096, pw);
+    const height = clampInt(input.height, 200, 4096, ph);
+    await cdpSend(tabId, "Emulation.setDeviceMetricsOverride", {
+      width,
+      height,
+      deviceScaleFactor: 0,
+      mobile: input.preset === "mobile",
+    });
+  }
+  if (input.colorScheme === "light" || input.colorScheme === "dark") {
+    await cdpSend(tabId, "Emulation.setEmulatedMedia", {
+      features: [{ name: "prefers-color-scheme", value: input.colorScheme }],
+    });
+  } else if (input.colorScheme === "system") {
+    await cdpSend(tabId, "Emulation.setEmulatedMedia", { features: [] });
+  }
+  return { ok: true, preset: input.preset ?? null, width: input.width ?? null, height: input.height ?? null };
+}
+
+async function handlePageDimensions(tabId) {
+  return runScript(tabId, () => ({
+    innerWidth: window.innerWidth,
+    innerHeight: window.innerHeight,
+    devicePixelRatio: window.devicePixelRatio,
+    documentWidth: document.documentElement.scrollWidth,
+    documentHeight: document.documentElement.scrollHeight,
+  }));
+}
+
+export async function runAction(tabId, action, input = {}, hooks = {}) {
+  registerChromeListeners();
+  await getTabInfo(tabId);
+
+  switch (action) {
+    case "navigate": return handleNavigate(tabId, input);
+    case "observe": return handleObserve(tabId, input);
+    case "read_page": return handleReadPage(tabId, input);
+    case "find": return handleFind(tabId, input);
+    case "get_page_text": return handleGetPageText(tabId);
+    case "act": return handleAct(tabId, input, hooks);
+    case "form_input": return handleFormInput(tabId, input, hooks);
+    case "computer": return handleComputer(tabId, input, hooks);
+    case "wait_for": return handleWaitFor(tabId, input);
+    case "capture": return handleCapture(tabId, input);
+    case "read_console_messages": return handleConsoleMessages(tabId, input);
+    case "read_network_requests": return handleNetworkRequests(tabId, input);
+    case "javascript_tool": return handleJavaScript(tabId, input);
+    case "resize_window": return handleResizeWindow(tabId, input);
+    case "page_dimensions": return handlePageDimensions(tabId);
+    default: throw new Error("chrome_action_invalid");
+  }
+}

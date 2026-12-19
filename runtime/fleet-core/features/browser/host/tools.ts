@@ -79,6 +79,7 @@ const TAB_ID = { type: "string", description: "Target tab ID." };
  * 다른 스페이스와, 디폴트 스페이스에서 남이 연 탭은 읽기만 된다.
  */
 export const BROWSER_MCP_INSTRUCTIONS = [
+  "Use fleet-browser for isolated browsing without the user's Chrome profile; use fleet-chrome for the user's logged-in Chrome tabs. Never switch browsers on disconnect.",
   "Fleet Browser is shared Console-wide and divided into spaces. All spaces share cookies and login state in one browser profile. Each commodore has one space, shared by that commodore and the commanders and members of its objectives. Sessions that belong to no commodore, and the person's own tabs, are in the default space.",
   "Your current-tab selection is private; tabs are shared. For tab-targeted calls, omitted tabId uses your current-tab selection: the tab in your space that you last opened, navigated, or chose with tabs_select. Other agents and the person never change it. Closing the selected tab clears it.",
   "Calls do not switch the displayed tab; tabs_select(show:true) reveals a tab.",

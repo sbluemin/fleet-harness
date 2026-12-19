@@ -22,6 +22,7 @@ import {
   type CompactCeiling, type ModelSpeedChoice,
 } from "@fleet-console/models";
 
+import { FLEET_CHROME_MCP_SERVER } from "../../../browser/host/chrome-mcp.js";
 import { FLEET_BROWSER_MCP_SERVER } from "../../../browser/host/mcp.js";
 import { FLEET_COMPUTER_USE_MCP_SERVER } from "../../../computer-use/host/mcp.js";
 import type { AgentToolGroup } from "../../shared/agent.js";
@@ -43,7 +44,7 @@ export type {
   SessionMcpRelayPort,
 } from "../runtime-inputs/mcp-relay-port.js";
 
-export const AGENT_RESERVED_TOOL_GROUPS: readonly string[] = ["fleet-console-use", FLEET_COMPUTER_USE_MCP_SERVER, FLEET_BROWSER_MCP_SERVER, "fleet-record"];
+export const AGENT_RESERVED_TOOL_GROUPS: readonly string[] = ["fleet-console-use", FLEET_COMPUTER_USE_MCP_SERVER, FLEET_BROWSER_MCP_SERVER, FLEET_CHROME_MCP_SERVER, "fleet-record"];
 
 /** 모델의 공급자로 실행기를 고른다. 모든 호출자는 같은 홈 선택기와 프로세스 소유권을 공유한다. */
 export interface StdioHost {

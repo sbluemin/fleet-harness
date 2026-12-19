@@ -520,3 +520,5 @@ export function isDesktopWindowCommandSnapshot(value: unknown): value is Desktop
 }
 
 export { readDesktopEntryFonts, type DesktopEntryFonts, type DesktopFontAxis } from "./fonts.js";
+
+export * from "./fleet-chrome.js";

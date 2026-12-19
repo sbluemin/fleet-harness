@@ -37,3 +37,13 @@ await cp(join(desktopDirectory, "build", "node-runtime.json"), nodeManifestDesti
 await cp(join(desktopDirectory, "build", "icon.png"), iconDestination);
 await cp(join(desktopDirectory, "build", "tray.png"), trayIconDestination);
 await cp(join(desktopDirectory, "build", "tray@2x.png"), trayIcon2xDestination);
+
+// 플릿 크롬 확장과 네이티브 릴레이도 dist에 동반한다 — Chrome은 압축 해제된 폴더 경로를,
+// Node는 릴레이 스크립트를 디스크에서 직접 읽어야 하므로 asarUnpack 대상과 짝을 맞춘다.
+const chromeExtensionSource = join(desktopDirectory, "fleet-chrome-extension");
+const chromeExtensionDestination = join(distDirectory, "fleet-chrome-extension");
+await rm(chromeExtensionDestination, { force: true, recursive: true });
+await cp(chromeExtensionSource, chromeExtensionDestination, { recursive: true });
+const chromeRelayDestination = join(distDirectory, "fleet-chrome", "relay.mjs");
+await mkdir(dirname(chromeRelayDestination), { recursive: true });
+await cp(join(desktopDirectory, "src", "fleet-chrome", "relay.mjs"), chromeRelayDestination);

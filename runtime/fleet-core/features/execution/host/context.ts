@@ -17,6 +17,7 @@ export type ConsoleRuntimeHost = { readonly mcpTransport?: McpTransport; readonl
   readonly admiralMcp: Pick<AdmiralMcpHost, "connect">;
   readonly recordMcp?: Pick<import("../../record/host/mcp.js").RecordMcpHost, "connect">;
   readonly computerUseMcp?: { connect(): import("../../computer-use/host/mcp.js").ComputerUseMcpConnection; revokeObjective(objectiveId: string): void; endParticipant(objectiveId: string): void };
+  readonly chromeMcp?: Pick<import("../../browser/host/chrome-mcp.js").ChromeMcpHost, "connect" | "revokeObjective" | "endAgentSession">;
   readonly browserMcp?: {
     connect(): import("../../browser/host/mcp.js").BrowserMcpConnection;
     revokeObjective(objectiveId: string): void | Promise<void>;
