@@ -1261,7 +1261,6 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
   };
 
   const store: ObjectiveStore = {
-    ...createStandingDecisions(locate, dirFor, now),
     forgetOwner(commodoreId) { cache.delete(commodoreId); },
     list: (commodoreId) => visible(commodoreId).map(({ stored, node }) => project(stored, node)),
     records: (commodoreId) => visible(commodoreId, true).flatMap(({ stored, node }) => stored.removed ? [] : [project(stored, node)]),
@@ -2139,6 +2138,7 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
       return !!node && hasBoardRecord(load(node.commodoreId).get(objectiveId)) || commodoreIds().some((id) => !!load(id).get(objectiveId)?.pending);
     },
 
+    ...createStandingDecisions(locate, dirFor, now),
     decisionUpdate(objectiveId, input) {
       const rawQuestion = input.question?.trim();
       const answer = input.answer.trim();
