@@ -238,9 +238,12 @@
   opacity: 1;
 }
 
-/* 아바타가 없으면 제목과 진행 링을 한 열씩 함께 당긴다. 기존 열 너비와 간격은 행 끝으로 보내 높이와 제목 폭을 유지한다. */
+/* 아바타가 없으면 제목과 진행 링을 한 열씩 함께 당긴다. 일반 행은 끝에 빈 열을 남겨 제목 폭을 유지한다. */
 .side-bar-commander-list .side-bar-cluster-row.side-bar-cluster-row--conversation:not(:has(> .side-bar-cluster-row-glyph)) {
   grid-template-columns: minmax(0, 1fr) auto 30px;
+}
+.side-bar-commander-list .side-bar-cluster-row--compact-objective.side-bar-cluster-row--conversation:not(:has(> .side-bar-cluster-row-glyph)) {
+  grid-template-columns: minmax(0, 1fr) auto;
 }
 .side-bar-commander-list .side-bar-cluster-row.side-bar-cluster-row--conversation:not(:has(> .side-bar-cluster-row-glyph)) > :is(.side-bar-cluster-row-main, .workspace-cluster-row-body) {
   grid-column: 1;
