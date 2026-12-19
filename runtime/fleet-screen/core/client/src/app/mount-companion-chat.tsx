@@ -207,7 +207,8 @@ import { bindConsoleRouteBase } from "../integration/console-location.js";
 import { createClientCapabilities } from "../integration/http-capabilities.js";
 import { ScreenPopupLayerProvider } from "../integration/screen-popup-layer.js";
 import { hydrateServerObjectiveRecords, setActiveTheme } from "../integration/store.js";
-import { ScreenRuntimeProvider, useActiveServerStore, useScreenRuntime, useSlotValue } from "../runtime/screen-context.js";
+import { getServerStorePresence } from "../runtime/server-presence.js";
+import { ConversationPresenceSurface, ScreenRuntimeProvider, useActiveServerStore, useScreenRuntime, useSlotValue } from "../runtime/screen-context.js";
 import { bindScreenRuntimeHost } from "../runtime/screen-runtime.js";
 import { createScreenStorage } from "../runtime/screen-storage.js";
 import { bindActiveServerController, createActiveServerController } from "../runtime/server-bucket.js";
@@ -877,6 +878,7 @@ function createCompanionSseHub(
 
     const stream = store.events();
     activeStream = stream;
+    streamCleanups.push(getServerStorePresence(store).attach(stream));
     for (const channel of channelListeners.keys()) {
       attachChannel(channel);
     }
@@ -5386,6 +5388,7 @@ function CompanionChatApp({
           data-connection-id={activeServer?.id ?? ui.connectionId ?? ""}
           onClick={handleShellClick}
         >
+          <ConversationPresenceSurface.Provider value={ui.open && activeServer && (!ui.connectionId || activeServer.id === ui.connectionId) ? "companion" : null}>
           {ui.open && ui.taskforceId && activeServer?.id === ui.connectionId ? (
             <CompanionRoomChat
               key={activeServer.id + ":" + ui.taskforceId}
@@ -5451,6 +5454,7 @@ function CompanionChatApp({
           </section>
         </>
       )}
+          </ConversationPresenceSurface.Provider>
           <QuotaSignInHost />
           <UnifiedMediaViewerHost language={effectiveLocale} />
         <div className="console-area-popup-root" ref={bindPopupRootRef} />

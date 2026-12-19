@@ -387,6 +387,7 @@ export function CommodoreChatPane({
             <div className="objectives-commodore-conversation-log">
               {Conversation ? (
                 <Conversation
+                  presence={chatInert ? undefined : { scope: "commander", conversationId: commodoreId }}
                   entries={items}
                   participants={participants}
                   speakerMarks={false}

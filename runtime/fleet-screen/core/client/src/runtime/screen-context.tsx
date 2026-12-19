@@ -16,6 +16,9 @@ export interface ScreenRuntimeValue {
   readonly serverAccess?: ActiveServerAccess;
 }
 
+/** A hidden Companion keeps its chat mounted but releases its presence panel. */
+export const ConversationPresenceSurface = createContext<"flow" | "companion" | null>("flow");
+
 const ScreenRuntimeContext = createContext<ScreenRuntimeValue | null>(null);
 
 export function ScreenRuntimeProvider({
