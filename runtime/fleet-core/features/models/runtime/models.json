@@ -8,8 +8,8 @@
     "note": "Scores, USD per task and minutes per task come from each intelligence.source. Entry dates override registry dates. Missing values are unknown."
   },
   "roleThresholds": {
-    "lead": 55,
-    "overseer": 50
+    "lead": 57,
+    "overseer": 53
   },
   "providers": {
     "codex": {

@@ -141,7 +141,7 @@ describe("model catalog", () => {
 
   it("checks each role independently at the score of the selected effort", () => {
     const { lead, overseer } = CATALOG_ROLE_THRESHOLDS;
-    const scores = { low: 49, medium: 50, high: 54, xhigh: 55 };
+    const scores = { low: 52, medium: 53, high: 56, xhigh: 57 };
     const efforts = Object.keys(scores);
     expect(lowestQualifyingEffort(scores, efforts, overseer)).toBe("medium");
     expect(lowestQualifyingEffort(scores, efforts, lead)).toBe("xhigh");
@@ -189,7 +189,7 @@ function minimalRegistry() {
     version: 1,
     updatedAt: "2026-08-01T00:00:00Z",
     intelligenceIndex: { name: "Test Index", observedAt: "2026-08-01", note: "test fixture" },
-    roleThresholds: { lead: 55, overseer: 50 },
+    roleThresholds: { lead: 57, overseer: 53 },
     providers: {
       codex: { ...provider("Codex", "codex-model"), runtime: "codex" },
       antigravity: { ...provider("Antigravity", "gemini-4-neon"), runtime: "antigravity" },
