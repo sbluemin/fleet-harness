@@ -76,6 +76,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -295,7 +296,7 @@ internal fun HomeConsolePill(
       horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
       val fontScale = androidx.compose.ui.platform.LocalDensity.current.fontScale
-      val badgeSize = (28f * fontScale.coerceIn(1f, 1.55f)).dp
+      val badgeSize = homeConsolePillBadgeSize(fontScale)
       Box(
         modifier = Modifier
           .size(badgeSize)
@@ -340,6 +341,16 @@ internal fun HomeConsolePill(
     }
   }
 }
+
+private fun homeConsolePillBadgeSize(fontScale: Float): Dp = (28f * fontScale.coerceIn(1f, 1.55f)).dp
+
+/**
+ * Height of [HomeFloatingTopBar] below the status bar: 10dp vertical padding around the
+ * 44dp controls, or around the console pill once its badge (plus 6dp padding each side)
+ * outgrows them at large font scales. Its top fade ends here.
+ */
+internal fun homeFloatingTopBarHeight(fontScale: Float): Dp =
+  20.dp + maxOf(44.dp, homeConsolePillBadgeSize(fontScale) + 12.dp)
 
 @Composable
 internal fun HomeFloatingTopBar(

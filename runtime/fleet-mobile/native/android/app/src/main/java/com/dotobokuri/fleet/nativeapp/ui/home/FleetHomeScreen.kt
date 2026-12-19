@@ -20,12 +20,14 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.systemGestures
@@ -1369,6 +1371,9 @@ private fun HomeConversationPane(
   val pageColor = chatPageColor(LocalFleetDarkTheme.current)
   val density = LocalDensity.current
   var headerHeightPx by remember { mutableIntStateOf(0) }
+  // Clear transcript rows at the same height list rows clear under the Home top bar.
+  val listFadeDepth = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() +
+    homeFloatingTopBarHeight(density.fontScale)
   Box(modifier = modifier.fillMaxSize().background(pageColor)) {
     val ownerRequest = remember(profileSession, commodore.id) { mutableStateOf<OwnerConversationRequest?>(null) }
     CompositionLocalProvider(
@@ -1393,7 +1398,7 @@ private fun HomeConversationPane(
       modifier = Modifier
         .align(Alignment.TopCenter)
         .onSizeChanged { headerHeightPx = it.height }
-        .chatTopFade(pageColor),
+        .listMatchedTopFade(pageColor, listFadeDepth),
     )
   }
 }

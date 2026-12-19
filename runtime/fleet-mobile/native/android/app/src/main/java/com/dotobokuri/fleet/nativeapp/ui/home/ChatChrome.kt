@@ -57,6 +57,33 @@ internal fun Modifier.chatTopFade(color: Color, tail: Dp = 36.dp): Modifier = dr
 }
 
 /**
+ * Commodore chat header veil, matched to the Home list's [HomeFloatingTopBar] fade: the
+ * same canvas → 94% → clear ramp ending at [depth] from the top of the screen, which the
+ * caller sets to the list bar's own bottom. The chat header is taller than the list bar
+ * (avatar above the name pill), so stretching the list ramp over this header would clear
+ * transcript rows lower than list rows. Ending at the list depth sharpens them at the same
+ * height; the opaque name pill and buttons stay legible on their own surfaces.
+ * Task force rooms keep [chatTopFade].
+ */
+internal fun Modifier.listMatchedTopFade(color: Color, depth: Dp): Modifier = drawWithCache {
+  val fadeHeight = depth.toPx()
+  val brush = Brush.verticalGradient(
+    0.0f to color,
+    0.5f to color.copy(alpha = 0.94f),
+    1.0f to color.copy(alpha = 0f),
+    startY = 0f,
+    endY = fadeHeight,
+  )
+  onDrawBehind {
+    drawRect(
+      brush = brush,
+      topLeft = Offset.Zero,
+      size = Size(size.width, fadeHeight),
+    )
+  }
+}
+
+/**
  * Dock veil: a short, light fade right above the dock, then solid page color
  * behind the lower half of the composer down to the pane's edge so transcript
  * rows stay visible up to and behind the input capsule while remaining reachable
