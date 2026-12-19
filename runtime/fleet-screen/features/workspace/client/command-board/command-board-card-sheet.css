@@ -42,6 +42,25 @@
   padding-left: 16px;
 }
 
+@container objective-detail (max-width: 480px) {
+  .command-board-sheet-topbar:has(.command-board-companion-btn) {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: var(--space-1);
+  }
+
+  .command-board-sheet-topbar:has(.command-board-companion-btn) .command-board-sheet-title {
+    flex-basis: 6em;
+  }
+}
+
+/* 플로우의 상태 이동·닫기까지 표시될 때는 뒤로 버튼과 제목을 첫 줄에 둔다. */
+@container objective-detail (max-width: 420px) {
+  .command-board-sheet[data-detail-host="flow"] .command-board-sheet-topbar:has(.command-board-companion-btn) .command-board-sheet-title {
+    flex-basis: calc(100% - 28px - var(--space-1));
+  }
+}
+
 .command-board-sheet-title {
   flex: 1;
   min-width: 0;
