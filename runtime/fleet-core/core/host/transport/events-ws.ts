@@ -34,7 +34,6 @@ export interface EventsWsTicketContext {
   readonly client: EventsWsClientKind;
   readonly remoteDesktop: boolean;
   readonly pairingId?: string | null;
-  readonly deviceName?: string | null;
   readonly presence?: EventsWsPresenceNegotiation | null;
 }
 

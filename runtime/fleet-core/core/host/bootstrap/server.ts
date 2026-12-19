@@ -741,7 +741,8 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
         case "conversation":
           if (parsed.scope === "commander") return isLivePresenceCommodore(parsed.conversationId);
           // Group conversations are verified only on activity target transitions and cleared on taskforce-removed.
-          return Boolean(commodore?.taskforce.read(parsed.conversationId));
+          try { return Boolean(commodore?.taskforce.read(parsed.conversationId)); }
+          catch { return false; }
         case "browser-tab":
         case "world-room":
         case "world-mailbox":
@@ -1997,7 +1998,6 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       if (listener.audience === "remote") {
         const session = access.resolveSession(readSessionCookie(req.headers, listener.port), listener.audience);
         if (session === null) return { ok: false, status: 401, error: "unauthorized" };
-        const pairedDevice = session.pairingId ? pairedDeviceStore.find(session.pairingId) : null;
         return {
           ok: true,
           context: {
@@ -2007,7 +2007,6 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
             client,
             remoteDesktop: session.access === "full" && client === "desktop",
             pairingId: session.pairingId,
-            deviceName: pairedDevice?.device ?? null,
             presence,
           },
         };
@@ -2021,7 +2020,6 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
           client,
           remoteDesktop: false,
           pairingId: null,
-          deviceName: null,
           presence,
         },
       };
@@ -2058,11 +2056,11 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
         presenceSocketId = presenceHub.register({
           audience: context.audience,
           sessionHandle: context.sessionHandle,
+          // Pairing labels can be hostnames. Share only a temporary kind and number.
           pairingId: context.pairingId ?? null,
           access: context.access,
           kind: context.presence.kind,
           ...(context.presence.profileKey !== undefined ? { profileKey: context.presence.profileKey } : {}),
-          deviceName: context.deviceName ?? null,
           send: (event, payload) => writeConsoleEvent(subscriber, event, payload),
           isLive: () => {
             if (!consoleEventSubscribers.has(subscriber)) return false;

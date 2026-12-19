@@ -1,5 +1,6 @@
 import {
   PRESENCE_EVENTS,
+  PRESENCE_MAX_DEVICES_PER_LIST,
   PRESENCE_PROTOCOL_VERSION,
   PRESENCE_RATE_LIMITS,
   PRESENCE_TIMINGS,
@@ -425,12 +426,11 @@ export function createPresenceHub(deps: PresenceHubDeps): PresenceHub {
     }
   }
 
-  function removeDeviceImmediately(device: DeviceEntry): void {
+  function removeDeviceImmediately(device: DeviceEntry, previous?: ActivityState | null): void {
     clearAwayTimer(device);
     clearPendingActivity(device);
     device.awayGeneration += 1;
-    const prevRep = getRepresentativeSocket(device);
-    const prevActivity = prevRep?.activity ?? null;
+    const prevActivity = previous ?? getRepresentativeSocket(device)?.activity ?? null;
     const prevTarget = prevActivity?.authorizedTarget ?? null;
     device.representativeSocketId = null;
     device.state = "away";
@@ -466,7 +466,6 @@ export function createPresenceHub(deps: PresenceHubDeps): PresenceHub {
       if (wasRep) {
         device.representativeSocketId = null;
         clearDeviceActivityAndCursor(device, prevActivity);
-        // Re-pick another detailed socket if one already has an active target?
         // Never silently promote a background tab's stale target; wait for user interaction.
         if (prevTarget) recomputeAudienceForTarget(prevTarget);
       }
@@ -478,7 +477,7 @@ export function createPresenceHub(deps: PresenceHubDeps): PresenceHub {
     device.representativeSocketId = null;
     device.state = "away";
     if (options.immediate) {
-      removeDeviceImmediately(device);
+      removeDeviceImmediately(device, prevActivity);
       return;
     }
 
@@ -493,7 +492,7 @@ export function createPresenceHub(deps: PresenceHubDeps): PresenceHub {
       device.awayTimer = null;
       if (disposed) return;
       const current = devicesByKey.get(device.key);
-      if (!current || current.awayGeneration !== expectedGen || current.sockets.size > 0) return;
+      if (current !== device || current.awayGeneration !== expectedGen || current.sockets.size > 0) return;
       removeDeviceImmediately(current);
     }, disconnectGraceMs);
   }
@@ -508,6 +507,7 @@ export function createPresenceHub(deps: PresenceHubDeps): PresenceHub {
     let device = devicesByKey.get(deviceKey);
     let deviceStateChanged = false;
     if (!device) {
+      if (devicesByKey.size >= PRESENCE_MAX_DEVICES_PER_LIST) return -1;
       fallbackIndexByKind[context.kind] += 1;
       const id = `d${nextDeviceNum++}`;
       const name = sanitizePresenceDeviceName(context.deviceName, context.kind, fallbackIndexByKind[context.kind]);

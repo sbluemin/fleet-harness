@@ -189,7 +189,10 @@ describe("presence-hub server boundaries", () => {
     expect(local.lastDevices()!.devices.find((d) => d.id === returned.lastDevices()!.selfId)?.state).toBe("online");
 
     // Revoking session removes device immediately (no 30s grace).
+    returned.send(PRESENCE_EVENTS.activity, { v: 1, seq: 1, surface: "flow", target: "objective:obj-1", mode: "viewing" });
+    expect(local.ofEvent(PRESENCE_EVENTS.audience).at(-1)?.payload).toMatchObject({ enabled: true });
     hub.revokeSession("sess-a2");
+    expect(local.ofEvent(PRESENCE_EVENTS.audience).at(-1)?.payload).toMatchObject({ enabled: false });
     expect(local.lastDevices()!.devices).toHaveLength(1);
 
     // Pairing revocation during away grace period also removes device immediately.
