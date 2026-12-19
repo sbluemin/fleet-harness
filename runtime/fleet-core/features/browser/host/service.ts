@@ -5298,9 +5298,9 @@ export class BrowserService {
     }
   }
 
-  private rememberObservation(tab: Tab, snapshot: BrowserObservationSnapshot, fullLength: number): void {
-    // 메모리 상한: 매우 큰 페이지(>250KB)는 캐시하지 않고, 탭당 최근 4개 관측만 유지한다.
-    if (fullLength > 250_000) return;
+  private rememberObservation(tab: Tab, snapshot: BrowserObservationSnapshot, interactiveLength: number): void {
+    // 메모리 상한: interactive 투영 자체가 250KB를 넘지 않으면 캐시하고, 탭당 최근 4개 관측만 유지한다.
+    if (interactiveLength > 250_000) return;
     if (tab.observations.has(snapshot.observationId)) tab.observations.delete(snapshot.observationId);
     tab.observations.set(snapshot.observationId, snapshot);
     while (tab.observations.size > 4) {
@@ -5374,6 +5374,7 @@ export class BrowserService {
     since?: string;
     summary?: { added: number; removed: number; unchanged: number };
     alerts?: readonly string[];
+    textChanges?: readonly string[];
     fallback?: "full";
     fallbackReason?: string;
   }> {
@@ -5395,7 +5396,10 @@ export class BrowserService {
       ? (scopeBackend !== null && scopeBackend !== undefined ? `node:${scopeBackend}` : JSON.stringify(options.within))
       : "";
     const entries: (BrowserObservationLine & { readonly meta?: BrowserRefMeta })[] = [];
+    const interactiveEntries: (BrowserObservationLine & { readonly meta?: BrowserRefMeta })[] = [];
     const alerts: string[] = [];
+    const plainTexts: string[] = [];
+    const seenPlainTexts = new Set<string>();
     let refCount = 0;
     let depthTruncated = false;
 
@@ -5442,7 +5446,16 @@ export class BrowserService {
       return false;
     };
 
-    const walk = (node: AxNode, depth: number, visualDepth: number, parentName: string, rowCtx: string) => {
+    const walk = (
+      node: AxNode,
+      depth: number,
+      visualDepth: number,
+      interactiveVisualDepth: number,
+      parentName: string,
+      rowCtx: string,
+      insideInteractive: boolean,
+      insideRow: boolean,
+    ) => {
       if (depth > maxDepth) {
         if (!depthTruncated && hasMeaningfulDescendant(node)) depthTruncated = true;
         return;
@@ -5453,19 +5466,49 @@ export class BrowserService {
       const trimmedName = rawName.trim();
       const ignored = node.ignored === true;
       const isInteractive = INTERACTIVE_ROLES.has(role);
+      const isRowContainer = role === "row" || role === "listitem";
       const crossOrigin = node.backendDOMNodeId !== undefined ? tree.crossOriginByBackend.get(node.backendDOMNodeId) : undefined;
       const isLiveRole = !ignored && (role === "alert" || role === "status");
       const liveMsg = isLiveRole ? liveMessageText(node) : "";
-      const nextRowCtx = (role === "row" || role === "listitem")
+      const nextRowCtx = isRowContainer
         ? (computeAxRowSummary(node, byId) || rowCtx)
         : rowCtx;
       const redundantStatic = role === "StaticText" && (!trimmedName || (parentName !== "" && (trimmedName === parentName || parentName.includes(trimmedName))));
-      const emit = !ignored && !redundantStatic && (
+      const emitInteractive = !ignored && !redundantStatic && (
         Boolean(crossOrigin)
-        || (interactive && liveMsg.length > 0)
-        || ((!interactive || isInteractive) && ((role !== "generic" && role !== "none") || trimmedName.length > 0))
+        || liveMsg.length > 0
+        || (isInteractive && ((role !== "generic" && role !== "none") || trimmedName.length > 0))
       );
-      if (emit) {
+      const emit = interactive
+        ? emitInteractive
+        : (!ignored && !redundantStatic && (
+            Boolean(crossOrigin)
+            || ((role !== "generic" && role !== "none") || trimmedName.length > 0)
+          ));
+
+      // 비대화형 정적 텍스트 변경 감지용 경량 수집(행·컨트롤 밖의 결과 로그·배너·카운터 등)
+      if (
+        !ignored
+        && !insideInteractive
+        && !insideRow
+        && !isInteractive
+        && !isRowContainer
+        && !isLiveRole
+        && trimmedName
+        && plainTexts.length < 500
+        && (
+          role === "StaticText"
+          || ((role === "generic" || role === "paragraph" || role === "heading") && (!node.childIds || node.childIds.length === 0))
+        )
+      ) {
+        const cleaned = trimmedName.replace(/\s+/g, " ").slice(0, 160);
+        if (cleaned && !seenPlainTexts.has(cleaned)) {
+          seenPlainTexts.add(cleaned);
+          plainTexts.push(cleaned);
+        }
+      }
+
+      if (emit || emitInteractive) {
         let ref: string | null = null;
         let backendNodeId: number | null = null;
         let meta: BrowserRefMeta | undefined;
@@ -5487,37 +5530,78 @@ export class BrowserService {
           if (prop.name === "expanded") return prop.value?.value === true || prop.value?.value === false || prop.value?.value === "true" || prop.value?.value === "false";
           return prop.value?.value !== false && prop.value?.value !== "false";
         }).map((prop) => `${prop.name}=${String(prop.value?.value)}`);
-        const rowTag = interactive && rowCtx && (!trimmedName || !trimmedName.includes(rowCtx)) ? ` row="${rowCtx.replace(/"/g, '\\"')}"` : "";
+        const rowTagForInteractive = rowCtx && (!trimmedName || !trimmedName.includes(rowCtx)) ? ` row="${rowCtx.replace(/"/g, '\\"')}"` : "";
         const crossOriginTag = crossOrigin
           ? ` [cross-origin origin="${crossOrigin.origin.replace(/"/g, '\\"')}"${crossOrigin.rect ? ` rect=${crossOrigin.rect.x},${crossOrigin.rect.y},${crossOrigin.rect.width}x${crossOrigin.rect.height}` : ""}; use handoff for user input]`
           : "";
         const displayName = rawName || liveMsg;
-        const line = `${"  ".repeat(Math.min(visualDepth, 12))}- ${role}${displayName ? ` "${displayName.slice(0, 200)}"` : ""}${ref ? ` [${ref}]` : ""}${rowTag}${value !== undefined && value !== "" ? ` value="${String(value).slice(0, 120)}"` : ""}${props.length ? ` {${props.join(", ")}}` : ""}${crossOriginTag}`;
+        const suffix = `${ref ? ` [${ref}]` : ""}${value !== undefined && value !== "" ? ` value="${String(value).slice(0, 120)}"` : ""}${props.length ? ` {${props.join(", ")}}` : ""}${crossOriginTag}`;
         const isLiveMessage = isLiveRole && liveMsg.length > 0;
-        entries.push({
-          line,
-          normalized: normalizeObservationLine(line),
-          isLiveMessage,
-          ref,
-          backendNodeId,
-          meta,
-        });
-        if (isLiveMessage) alerts.push(line.trim());
+        const formatLine = (depthVal: number, rowTag: string) =>
+          `${"  ".repeat(Math.min(depthVal, 12))}- ${role}${displayName ? ` "${displayName.slice(0, 200)}"` : ""}${ref ? ` [${ref}]` : ""}${rowTag}${value !== undefined && value !== "" ? ` value="${String(value).slice(0, 120)}"` : ""}${props.length ? ` {${props.join(", ")}}` : ""}${crossOriginTag}`;
+
+        let interactiveEntry: (BrowserObservationLine & { readonly meta?: BrowserRefMeta }) | undefined;
+        if (emitInteractive) {
+          const iLine = formatLine(interactiveVisualDepth, rowTagForInteractive);
+          interactiveEntry = {
+            line: iLine,
+            normalized: normalizeObservationLine(iLine),
+            isLiveMessage,
+            ref,
+            backendNodeId,
+            ...(rowCtx ? { rowSummary: rowCtx } : {}),
+            meta,
+          };
+          interactiveEntries.push(interactiveEntry);
+        }
+        if (emit) {
+          const mainEntry = interactive && interactiveEntry
+            ? interactiveEntry
+            : (() => {
+                const line = interactive ? formatLine(visualDepth, rowTagForInteractive) : `${"  ".repeat(Math.min(visualDepth, 12))}- ${role}${displayName ? ` "${displayName.slice(0, 200)}"` : ""}${suffix}`;
+                return {
+                  line,
+                  normalized: normalizeObservationLine(line),
+                  isLiveMessage,
+                  ref,
+                  backendNodeId,
+                  ...(rowCtx ? { rowSummary: rowCtx } : {}),
+                  meta,
+                };
+              })();
+          entries.push(mainEntry);
+        }
+        if (isLiveMessage) {
+          const alertLine = (interactiveEntry?.line ?? formatLine(interactiveVisualDepth, "")).trim();
+          alerts.push(alertLine);
+        }
       }
       const nextDepth = ignored ? depth : depth + 1;
       const nextVisualDepth = emit ? visualDepth + 1 : visualDepth;
+      const nextInteractiveVisualDepth = emitInteractive ? interactiveVisualDepth + 1 : interactiveVisualDepth;
       const nextParentName = emit && trimmedName ? trimmedName : parentName;
+      const nextInsideInteractive = insideInteractive || isInteractive;
+      const nextInsideRow = insideRow || isRowContainer;
       for (const childId of node.childIds ?? []) {
         const child = byId.get(childId);
-        if (child) walk(child, nextDepth, nextVisualDepth, nextParentName, nextRowCtx);
+        if (child) walk(child, nextDepth, nextVisualDepth, nextInteractiveVisualDepth, nextParentName, nextRowCtx, nextInsideInteractive, nextInsideRow);
       }
     };
     const root = scopeBackend ? tree.nodes.find((node) => node.backendDOMNodeId === scopeBackend) : tree.nodes.find((node) => !node.parentId) ?? tree.nodes[0];
     if (scopeBackend && !root) throw new BrowserPolicyError("browser_target_missing", "Scope is absent from the accessibility tree.");
     const initialRowCtx = scopeBackend ? findAxRowSummaryForBackendNode(tree.nodes, scopeBackend).rowSummary : "";
-    if (root) walk(root, 0, 0, "", initialRowCtx);
+    if (root) walk(root, 0, 0, 0, "", initialRowCtx, false, Boolean(initialRowCtx));
     const full = entries.map((entry) => entry.line).join("\n");
+    const interactiveFullLength = interactiveEntries.reduce((sum, entry) => sum + entry.line.length + 1, 0);
     const limit = Math.max(200, Math.min(400_000, options.maxChars ?? 12_000));
+    const stripMeta = ({ line, normalized, isLiveMessage, ref, backendNodeId, rowSummary }: BrowserObservationLine & { readonly meta?: BrowserRefMeta }): BrowserObservationLine => ({
+      line,
+      normalized,
+      isLiveMessage,
+      ref,
+      backendNodeId,
+      ...(rowSummary ? { rowSummary } : {}),
+    });
     const snapshot: BrowserObservationSnapshot = {
       observationId,
       url: tab.url,
@@ -5525,16 +5609,20 @@ export class BrowserService {
       filter: filterMode,
       scopeKey,
       maxDepth,
-      lines: entries.map(({ line, normalized, isLiveMessage, ref, backendNodeId }) => ({ line, normalized, isLiveMessage, ref, backendNodeId })),
+      lines: full.length <= 250_000 ? entries.map(stripMeta) : [],
+      hasAllLines: filterMode === "all" && full.length <= 250_000,
+      interactiveLines: interactiveEntries.map(stripMeta),
       alerts,
+      plainTexts,
     };
     const hint = options.within && interactive && entries.length === 0
       ? 'No interactive elements found within this scope. Retry with filter: "all" or use get_page_text.'
       : undefined;
 
     const requestedSince = typeof options.since === "string" && options.since.trim() ? options.since.trim() : undefined;
+    const useLatest = requestedSince?.toLowerCase() === "last" || (requestedSince === undefined && options.delta === true);
     const wantDelta = requestedSince !== undefined || options.delta === true;
-    const baseId = requestedSince ?? (options.delta === true ? tab.lastObservationId : undefined);
+    const baseId = useLatest ? tab.lastObservationId : requestedSince;
     let fallbackReason: string | undefined;
 
     if (wantDelta) {
@@ -5546,34 +5634,65 @@ export class BrowserService {
           fallbackReason = "unknown_observation";
         } else if (base.documentGeneration !== tab.documentGeneration || base.url !== tab.url) {
           fallbackReason = "document_changed";
-        } else if (base.filter !== filterMode || base.scopeKey !== scopeKey || base.maxDepth !== maxDepth) {
+        } else if (base.scopeKey !== scopeKey || base.maxDepth !== maxDepth || (!interactive && !base.hasAllLines)) {
           fallbackReason = "scope_mismatch";
         } else {
-          const diff = computeObservationDelta(base.lines, entries);
+          // filter: "interactive" 요청은 기준이 all이어도 캐시된 interactiveLines 투영끼리 직접 대조해 scope_mismatch를 없앤다.
+          const baseCompareLines = interactive ? base.interactiveLines : base.lines;
+          const currCompareEntries = interactive ? interactiveEntries : entries;
+          const diff = computeObservationDelta(baseCompareLines, currCompareEntries);
+          let addedEntries = diff.added as (BrowserObservationLine & { readonly meta?: BrowserRefMeta })[];
+          if (!interactive) {
+            // filter: "all" 델타에서 행 텍스트만 바뀐 경우에도 해당 행의 인터랙티브 새 ref와 row="..." 문맥을 함께 노출한다.
+            const interactiveDiff = computeObservationDelta(base.interactiveLines, interactiveEntries);
+            const seenKeys = new Set(addedEntries.map((entry) => deltaMatchKey(entry)));
+            for (const iEntry of interactiveDiff.added as (BrowserObservationLine & { readonly meta?: BrowserRefMeta })[]) {
+              const key = deltaMatchKey(iEntry);
+              if (!seenKeys.has(key)) {
+                seenKeys.add(key);
+                addedEntries = [...addedEntries, iEntry];
+              }
+            }
+          }
           const prevAlertSet = new Set(base.alerts);
           const newAlerts = alerts.filter((alert) => !prevAlertSet.has(alert));
-          const highChurn = entries.length >= 20 && Math.max(diff.added.length, diff.removed.length) > entries.length * 0.5;
+          const prevPlainSet = new Set(base.plainTexts);
+          const addedTextCorpus = addedEntries.map((entry) => entry.line).join("\n");
+          const changedTexts: string[] = [];
+          let changedTextChars = 0;
+          for (const pt of plainTexts) {
+            if (prevPlainSet.has(pt)) continue;
+            if (addedTextCorpus.includes(pt) || newAlerts.some((alert) => alert.includes(pt))) continue;
+            if (changedTexts.length >= 8 || changedTextChars + pt.length + 3 > 400) break;
+            changedTexts.push(pt);
+            changedTextChars += pt.length + 3;
+          }
+          const highChurn = currCompareEntries.length >= 20 && Math.max(addedEntries.length, diff.removed.length) > currCompareEntries.length * 0.5;
           if (highChurn) {
             fallbackReason = "diff_too_large";
           } else {
             const sections: string[] = [];
-            if (diff.added.length === 0 && diff.removed.length === 0 && newAlerts.length === 0) {
+            if (addedEntries.length === 0 && diff.removed.length === 0 && newAlerts.length === 0 && changedTexts.length === 0) {
               sections.push(`[delta since ${base.observationId} -> ${observationId}: no changes (${diff.unchanged} unchanged)]`);
             } else {
-              sections.push(`[delta since ${base.observationId} -> ${observationId}: +${diff.added.length} added/changed, -${diff.removed.length} removed, ${diff.unchanged} unchanged]`);
-              if (diff.added.length > 0) {
+              sections.push(`[delta since ${base.observationId} -> ${observationId}: +${addedEntries.length} added/changed, -${diff.removed.length} removed, ${diff.unchanged} unchanged]`);
+              if (addedEntries.length > 0) {
                 sections.push("added/changed:");
-                for (const entry of diff.added) sections.push(entry.line);
+                for (const entry of addedEntries) sections.push(entry.line);
               }
               if (diff.removed.length > 0) {
                 sections.push("removed:");
                 for (const entry of diff.removed) sections.push(stripObservationRef(entry.line));
               }
-              const addedTextSet = new Set(diff.added.map((entry) => entry.line.trim()));
+              const addedTextSet = new Set(addedEntries.map((entry) => entry.line.trim()));
               const extraAlerts = newAlerts.filter((alert) => !addedTextSet.has(alert));
               if (extraAlerts.length > 0) {
                 sections.push("alerts:");
                 for (const alert of extraAlerts) sections.push(alert);
+              }
+              if (changedTexts.length > 0) {
+                sections.push("text changes:");
+                for (const pt of changedTexts) sections.push(`- ${pt}`);
               }
             }
             const deltaText = sections.join("\n");
@@ -5582,13 +5701,13 @@ export class BrowserService {
             } else {
               // 미변경 요소의 기존 ref가 LRU에서 밀리지 않도록 실제 반환된 변경 줄의 새 ref만 등록한다.
               let deltaRefs = 0;
-              for (const entry of diff.added) {
+              for (const entry of addedEntries) {
                 if (entry.ref && entry.backendNodeId !== null) {
                   deltaRefs += 1;
                   this.rememberRef(tab, entry.ref, entry.backendNodeId, entry.meta);
                 }
               }
-              if (!options.preserveRefs) this.rememberObservation(tab, snapshot, full.length);
+              if (!options.preserveRefs) this.rememberObservation(tab, snapshot, interactiveFullLength);
               return {
                 text: deltaText,
                 refs: deltaRefs,
@@ -5597,8 +5716,9 @@ export class BrowserService {
                 observationId,
                 delta: true,
                 since: base.observationId,
-                summary: { added: diff.added.length, removed: diff.removed.length, unchanged: diff.unchanged },
+                summary: { added: addedEntries.length, removed: diff.removed.length, unchanged: diff.unchanged },
                 ...(newAlerts.length > 0 ? { alerts: newAlerts } : {}),
+                ...(changedTexts.length > 0 ? { textChanges: changedTexts } : {}),
                 ...(hint ? { hint } : {}),
               };
             }
@@ -5612,7 +5732,7 @@ export class BrowserService {
         this.rememberRef(tab, entry.ref, entry.backendNodeId, entry.meta);
       }
     }
-    if (!options.preserveRefs) this.rememberObservation(tab, snapshot, full.length);
+    if (!options.preserveRefs) this.rememberObservation(tab, snapshot, interactiveFullLength);
 
     const charTruncated = full.length > limit;
     const truncated = charTruncated || depthTruncated;
@@ -6999,6 +7119,7 @@ interface BrowserObservationLine {
   readonly isLiveMessage: boolean;
   readonly ref: string | null;
   readonly backendNodeId: number | null;
+  readonly rowSummary?: string;
 }
 
 interface BrowserObservationSnapshot {
@@ -7009,7 +7130,10 @@ interface BrowserObservationSnapshot {
   readonly scopeKey: string;
   readonly maxDepth: number;
   readonly lines: readonly BrowserObservationLine[];
+  readonly hasAllLines: boolean;
+  readonly interactiveLines: readonly BrowserObservationLine[];
   readonly alerts: readonly string[];
+  readonly plainTexts: readonly string[];
 }
 
 const INTERACTIVE_ROLES = new Set(["button", "link", "textbox", "searchbox", "checkbox", "radio", "combobox", "listbox", "option", "menuitem", "menuitemcheckbox", "menuitemradio", "tab", "switch", "slider", "spinbutton", "textarea"]);
@@ -7110,19 +7234,23 @@ function stripObservationRef(line: string): string {
   return line.replace(/ \[ref_[^\]]+\]/g, "");
 }
 
+function deltaMatchKey(entry: BrowserObservationLine): string {
+  return entry.backendNodeId !== null ? `${entry.backendNodeId}\0${entry.normalized}` : entry.normalized;
+}
+
 function computeObservationDelta(
   prevLines: readonly BrowserObservationLine[],
   currLines: readonly BrowserObservationLine[],
 ): { added: BrowserObservationLine[]; removed: BrowserObservationLine[]; unchanged: number } {
   let prefix = 0;
   const minLen = Math.min(prevLines.length, currLines.length);
-  while (prefix < minLen && prevLines[prefix]!.normalized === currLines[prefix]!.normalized) {
+  while (prefix < minLen && deltaMatchKey(prevLines[prefix]!) === deltaMatchKey(currLines[prefix]!)) {
     prefix += 1;
   }
   let suffix = 0;
   while (
     suffix < minLen - prefix
-    && prevLines[prevLines.length - 1 - suffix]!.normalized === currLines[currLines.length - 1 - suffix]!.normalized
+    && deltaMatchKey(prevLines[prevLines.length - 1 - suffix]!) === deltaMatchKey(currLines[currLines.length - 1 - suffix]!)
   ) {
     suffix += 1;
   }
@@ -7141,23 +7269,26 @@ function computeObservationDelta(
   }
   const prevCounts = new Map<string, number>();
   for (const entry of prevMid) {
-    prevCounts.set(entry.normalized, (prevCounts.get(entry.normalized) ?? 0) + 1);
+    const key = deltaMatchKey(entry);
+    prevCounts.set(key, (prevCounts.get(key) ?? 0) + 1);
   }
   const matchedCounts = new Map<string, number>();
   for (const entry of currMid) {
-    const avail = prevCounts.get(entry.normalized) ?? 0;
+    const key = deltaMatchKey(entry);
+    const avail = prevCounts.get(key) ?? 0;
     if (avail > 0) {
-      prevCounts.set(entry.normalized, avail - 1);
-      matchedCounts.set(entry.normalized, (matchedCounts.get(entry.normalized) ?? 0) + 1);
+      prevCounts.set(key, avail - 1);
+      matchedCounts.set(key, (matchedCounts.get(key) ?? 0) + 1);
       unchanged += 1;
     } else {
       added.push(entry);
     }
   }
   for (const entry of prevMid) {
-    const matched = matchedCounts.get(entry.normalized) ?? 0;
+    const key = deltaMatchKey(entry);
+    const matched = matchedCounts.get(key) ?? 0;
     if (matched > 0) {
-      matchedCounts.set(entry.normalized, matched - 1);
+      matchedCounts.set(key, matched - 1);
     } else {
       removed.push(entry);
     }

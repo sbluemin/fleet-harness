@@ -2840,22 +2840,27 @@ describe("browser agent tools v4 (A1~A3, F1, fixes #1~#3, C1/C3)", () => {
     }
   });
 
-  it("A2: observe({ since }) and act/computer({ observe: 'delta' }) return only changed rows and alerts without 121-row truncation, preserve unchanged refs, and safely fall back to full", async () => {
+  it("A2: observe({ since }) and act/computer({ observe: 'delta' }) return only changed rows, moved-row refs, alerts, and plain text changes without 121-row truncation or read_page(all) scope_mismatch", async () => {
+    const rowNames = Array.from({ length: 200 }, (_, i) => `작업 ${i + 1}`);
     const rowStatuses = Array.from({ length: 200 }, () => "대기");
     let alertText = "";
+    let clickLogText = "클릭: 없음";
     let liveUrl = "https://tasks.example/list";
 
     const buildTableAxNodes = () => {
       const nodes: Record<string, unknown>[] = [
-        { nodeId: "root", role: { value: "RootWebArea" }, childIds: ["tbl", ...(alertText ? ["alert-1"] : [])] },
+        { nodeId: "root", role: { value: "RootWebArea" }, childIds: ["log-div", "tbl", ...(alertText ? ["alert-1"] : [])] },
+        { nodeId: "log-div", parentId: "root", role: { value: "generic" }, childIds: ["log-txt"] },
+        { nodeId: "log-txt", parentId: "log-div", role: { value: "StaticText" }, name: { value: clickLogText } },
         { nodeId: "tbl", parentId: "root", role: { value: "table" }, childIds: Array.from({ length: 200 }, (_, i) => `r-${i + 1}`) },
       ];
       for (let i = 1; i <= 200; i += 1) {
+        const name = rowNames[i - 1]!;
         const status = rowStatuses[i - 1]!;
         nodes.push(
           { nodeId: `r-${i}`, parentId: "tbl", role: { value: "row" }, childIds: [`c1-${i}`, `c2-${i}`, `c3-${i}`] },
           { nodeId: `c1-${i}`, parentId: `r-${i}`, role: { value: "cell" }, childIds: [`t1-${i}`] },
-          { nodeId: `t1-${i}`, parentId: `c1-${i}`, role: { value: "StaticText" }, name: { value: `작업 ${i}` } },
+          { nodeId: `t1-${i}`, parentId: `c1-${i}`, role: { value: "StaticText" }, name: { value: name } },
           { nodeId: `c2-${i}`, parentId: `r-${i}`, role: { value: "cell" }, childIds: [`t2-${i}`] },
           { nodeId: `t2-${i}`, parentId: `c2-${i}`, role: { value: "StaticText" }, name: { value: status } },
           { nodeId: `c3-${i}`, parentId: `r-${i}`, role: { value: "cell" }, childIds: [`b-${i}`] },
@@ -2897,8 +2902,11 @@ describe("browser agent tools v4 (A1~A3, F1, fixes #1~#3, C1/C3)", () => {
     try {
       // Schema contract: flat single-type schema for Antigravity compatibility
       const observeProps = (tool("observe").parameters as { properties: Record<string, Record<string, unknown>> }).properties;
+      const readPageProps = (tool("read_page").parameters as { properties: Record<string, Record<string, unknown>> }).properties;
       expect(observeProps.since?.type).toBe("string");
       expect(observeProps.since?.anyOf).toBeUndefined();
+      expect(readPageProps.since?.type).toBe("string");
+      expect(readPageProps.since?.anyOf).toBeUndefined();
       const actObserveProp = (tool("act").parameters as { properties: Record<string, { enum?: string[] }> }).properties.observe;
       const computerObserveProp = (tool("computer").parameters as { properties: Record<string, { enum?: string[] }> }).properties.observe;
       expect(actObserveProp?.enum).toEqual(["none", "snapshot", "delta", "screenshot"]);
@@ -2916,12 +2924,26 @@ describe("browser agent tools v4 (A1~A3, F1, fixes #1~#3, C1/C3)", () => {
       expect(fullText.length).toBeGreaterThan(8000);
       expect(refRow1).toBeTruthy();
 
-      // 2) Mutate row 174 + add alert -> observe({ since: o1 }) returns only row 174 (with fresh ref) + alert, >90% smaller
+      // 2) Improvement 1: Row 1 swaps to 작업 201 (same node 1001) AND Row 15 becomes 작업 1 (different node 1015) -> BOTH new refs returned
+      rowNames[0] = "작업 201";
+      rowNames[14] = "작업 1";
+      const movedObs = parseJson(await tool("observe").execute({ since: o1 }, ctx) as { content: { type: string; text?: string }[] });
+      expect(movedObs.delta).toBe(true);
+      expect(movedObs.summary).toEqual({ added: 2, removed: 2, unchanged: 198 });
+      const movedText = String(movedObs.text);
+      expect(movedText).toContain(`ref_${String(movedObs.observationId)}_1] row="작업 201 · 대기"`);
+      expect(movedText).toContain(`ref_${String(movedObs.observationId)}_15] row="작업 1 · 대기"`);
+      // Restore row 1 and row 15 for subsequent checks
+      rowNames[0] = "작업 1";
+      rowNames[14] = "작업 15";
+      const oBase = String(parseJson(await tool("observe").execute({}, ctx) as { content: { type: string; text?: string }[] }).observationId);
+
+      // 3) Mutate row 174 + add alert -> observe({ since: oBase }) returns only row 174 (with fresh ref) + alert, >90% smaller
       rowStatuses[173] = "완료";
       alertText = "작업 174가 완료되었습니다.";
-      const deltaObs = parseJson(await tool("observe").execute({ since: o1 }, ctx) as { content: { type: string; text?: string }[] });
+      const deltaObs = parseJson(await tool("observe").execute({ since: oBase }, ctx) as { content: { type: string; text?: string }[] });
       expect(deltaObs.delta).toBe(true);
-      expect(deltaObs.since).toBe(o1);
+      expect(deltaObs.since).toBe(oBase);
       expect(deltaObs.truncated).toBe(false);
       expect(deltaObs.summary).toEqual({ added: 2, removed: 1, unchanged: 199 });
       expect(deltaObs.alerts).toEqual(['- alert "작업 174가 완료되었습니다."']);
@@ -2931,21 +2953,48 @@ describe("browser agent tools v4 (A1~A3, F1, fixes #1~#3, C1/C3)", () => {
       expect(deltaText).not.toContain('row="작업 1 · 대기"');
       expect(deltaText.length).toBeLessThan(fullText.length * 0.1);
 
-      // 3) Unchanged row 1 ref from o1 still works; act({ observe: "delta" }) captures row 174 change without 6,000-char truncation
+      // 4) Improvement 2 & 3: read_page(filter="all") -> observe({ since: "last" }), read_page({ since: "last" }), and act({ observe: "delta" })
+      //    have ZERO scope_mismatch fallback and include non-interactive plain text changes (#click-log)
+      const fullReadPage = await tool("read_page").execute({}, ctx) as { isError: boolean; content: { type: string; text?: string }[] };
+      expect(fullReadPage.isError).toBe(false);
+      const refRow2FromReadPage = /button "확인" \[(ref_[^\]]+)\]/.exec(String(fullReadPage.content[0]?.text ?? "").split('StaticText "작업 2"')[1] ?? "")?.[1]!;
+      expect(refRow2FromReadPage).toBeTruthy();
+
+      // Unchanged read_page({ since: "last" }) returns compact no-changes delta (not full fallback)
+      const unchangedReadDelta = await tool("read_page").execute({ since: "last" }, ctx) as { isError: boolean; content: { type: string; text?: string }[] };
+      expect(unchangedReadDelta.isError).toBe(false);
+      expect(String(unchangedReadDelta.content[0]?.text ?? "")).toContain("no changes (201 unchanged)");
+
+      // Mutate row 174 + non-interactive click log after read_page(all) -> observe({ since: "last" }) returns compact delta with textChanges
       rowStatuses[173] = "검토중";
+      clickLogText = "클릭: 작업 174";
+      const lastDelta = parseJson(await tool("observe").execute({ since: "last" }, ctx) as { content: { type: string; text?: string }[] });
+      expect(lastDelta.delta).toBe(true);
+      expect(lastDelta.fallback).toBeUndefined();
+      expect(lastDelta.truncated).toBe(false);
+      expect(lastDelta.textChanges).toEqual(["클릭: 작업 174"]);
+      expect(String(lastDelta.text)).toContain('row="작업 174 · 검토중"');
+      expect(String(lastDelta.text)).toContain("text changes:\n- 클릭: 작업 174");
+
+      // Re-run read_page(all), then click with act({ observe: "delta" }) -> ZERO scope_mismatch, captures row 174 + click log without 6,000-char truncation
+      await tool("read_page").execute({}, ctx);
+      rowStatuses[173] = "승인";
+      clickLogText = "클릭: 작업 2";
       const actRes = await tool("act").execute({
         action: "click",
-        target: { ref: refRow1 },
+        target: { ref: refRow2FromReadPage },
         observe: "delta",
       }, ctx) as { isError: boolean; content: { type: string; text?: string }[] };
       expect(actRes.isError).toBe(false);
       const postObs = parseJson(actRes, 1);
       expect(postObs.delta).toBe(true);
+      expect(postObs.fallback).toBeUndefined();
       expect(postObs.truncated).toBe(false);
-      expect(String(postObs.text)).toContain('row="작업 174 · 검토중"');
+      expect(postObs.textChanges).toEqual(["클릭: 작업 2"]);
+      expect(String(postObs.text)).toContain('row="작업 174 · 승인"');
       expect(String(postObs.text)).toContain(`ref_${String(postObs.observationId)}_174`);
 
-      // 4) Fallbacks: unknown since, filter/scope mismatch, and document navigation
+      // 5) Fallbacks: unknown since, filter: "all" from interactive-only base, and document navigation
       const unknownFallback = parseJson(await tool("observe").execute({ since: "o99999" }, ctx) as { content: { type: string; text?: string }[] });
       expect(unknownFallback).toMatchObject({ fallback: "full", fallbackReason: "unknown_observation", since: "o99999" });
 
