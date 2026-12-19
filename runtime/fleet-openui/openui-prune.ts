@@ -5,7 +5,7 @@
  * 같은 판정을 렌더러 청크(openui-library)와 호스트의 다음 턴 되먹임(openui-feedback)이 함께 쓴다.
  */
 
-import { createLibrary, createParser, defineComponent, jsonToOpenUI, split, steps, tokenize, type ParseResult } from "@openuidev/lang-core";
+import { createLibrary, createParser, defineComponent, jsonToOpenUI, parseExpression, split, steps, tokenize, type ASTNode, type ParseResult } from "@openuidev/lang-core";
 import { z } from "zod";
 
 import { parseOpenUIOpenTarget, sendableReply } from "./openui-actions.js";
@@ -268,6 +268,45 @@ const ELEMENT_SLOTS: Readonly<Record<string, string>> = {
   EntityList: "items", Actions: "items", Checklist: "items", Tabs: "items",
   Tab: "children", Collapsible: "children", Breakdown: "segments",
 };
+
+// 파서 진단은 항목과 일대일이 아니다. 한 항목의 여러 오류, 빈 부모의 연쇄 탈락,
+// 선택 속성 교정, 참조되지 않은 문장을 제외하려고 루트에서 닿는 데이터만 센다.
+// 이 트리는 개수 비교 전용이다. 그리기와 행동 판정에는 정제 결과만 쓴다.
+function itemCount(source: string): number {
+  const statements = new Map(split(tokenize(source)).map(({ id, tokens }) => [id, parseExpression(tokens)]));
+  const counts = new Map<string, number>();
+  const count = (node: ASTNode | undefined): number => {
+    if (!node || node.k === "Ph") return 0;
+    if (node.k === "Ref") {
+      const cached = counts.get(node.n);
+      if (cached !== undefined) return cached;
+      counts.set(node.n, 0); // 순환 참조
+      const target = statements.get(node.n);
+      const value = target ? count(target) : 1;
+      counts.set(node.n, value);
+      return value;
+    }
+    if (node.k === "Arr") return node.els.reduce((n, child) => n + count(child), 0);
+    if (node.k !== "Comp") return 1;
+    if (node.name === "Bars") return Math.max(1, count(node.args[0]), count(node.args[1]));
+    const slot = ELEMENT_SLOTS[node.name];
+    if (!slot || !Object.hasOwn(SPECS, node.name)) return 1;
+    const index = Object.keys(SPECS[node.name as keyof typeof SPECS].props.shape).indexOf(slot);
+    return Math.max(1, count(node.args[index]));
+  };
+  return count(statements.get("root"));
+}
+
+/** 확정된 부분 누락 수. 진단이 없는 정상 카드와 스트리밍 중에는 다시 파싱하지 않는다. */
+export function omittedItems(source: string, rewritten: string): number {
+  try {
+    return Math.max(0, itemCount(source) - itemCount(rewritten));
+  } catch {
+    // 개수를 확인할 수 없어도 유효한 형제는 그대로 그린다.
+    return 0;
+  }
+}
+
 const where = (path: readonly PropertyKey[]) => path.length ? path.map(String).join(".") : "the call";
 function issueReason(issue: z.core.$ZodIssue): string {
   if (issue.code === "too_big" && issue.origin === "array") return `${where(issue.path)} holds at most ${String(issue.maximum)} items`;

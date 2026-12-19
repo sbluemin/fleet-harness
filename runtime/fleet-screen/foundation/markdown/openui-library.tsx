@@ -27,6 +27,7 @@ import {
   isNode,
   LEAF_CHILD_NAMES,
   list,
+  omittedItems,
   prune,
   SNIPPET_KINDS,
   sourceAction,
@@ -35,7 +36,6 @@ import {
   TONES,
   type Node,
   type SafeAction,
-  type Verdict,
 } from "@fleet-console/openui/prune";
 export { composeChecklistDraft, composeDraft, sendableDraft, sendableReply } from "@fleet-console/openui/actions";
 import * as React from "react";
@@ -1013,8 +1013,11 @@ export const library = createLibrary({
 });
 
 /** 정제 판정 — 확정이면 render(정제한 원문) 또는 hide, 흐르는 중이면 render 또는 hold. Renderer 에 원문을 넘기기 전에 동기로 한 번. */
-export function judge(source: string, final: boolean): Verdict {
-  return prune(source, final).verdict;
+export function judge(source: string, final: boolean) {
+  const { verdict, dropped } = prune(source, final);
+  if (verdict.kind !== "render") return verdict;
+  const omitted = final && dropped.length ? omittedItems(source, verdict.source) : 0;
+  return { ...verdict, omitted };
 }
 
 /** 블록 하나의 React 트리 — 클릭 클로저가 만든 일회 허가만 onAction에서 소비한다. Query·toolProvider는 주지 않는다. */

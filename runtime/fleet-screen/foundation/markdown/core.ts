@@ -43,8 +43,8 @@ export interface RenderMarkdownOptions {
    */
   readonly deferUnclosedMermaid?: boolean;
   /**
-   * `openui-lang`(별칭 `openui`) 펜스를 OpenUI 자리표시자(`.openui-block`)로 감싼다. 안의 코드 블록은 보이지 않으며,
-   * 그릴 것이 남지 않은 확정 블록은 자리째 숨긴다. 그림은 `installOpenUIHydrator`가 그린다. 기본은 꺼짐(지금과 같은 코드 블록)이다.
+   * `openui-lang`(별칭 `openui`) 펜스를 OpenUI 자리표시자(`.openui-block`)로 바꾼다.
+   * `installOpenUIHydrator`가 그림 또는 확정 실패 시 접힌 원문을 표시한다. 기본은 꺼짐(지금과 같은 코드 블록)이다.
    * `deferUnclosedMermaid`(흐르는 중)와 함께 켜면 아직 닫히지 않은 마지막 OpenUI 펜스는 미확정(`data-openui-final="0"`)으로 둔다.
    */
   readonly openui?: boolean;
@@ -448,12 +448,6 @@ function decorateCodeBlocks(
       pre.replaceWith(placeholder);
       continue;
     }
-    const highlighted = highlightCode(rawCode, language);
-    code.innerHTML = highlighted;
-    code.classList.add("hljs");
-    pre.classList.add("code-block");
-    pre.dataset.code = rawCode;
-    pre.insertBefore(buildCodeToolbar(document, language || "text", labels), pre.firstChild);
     if (openui && language !== null && OPENUI_LANGUAGES.has(language)) {
       // 원문은 base64 속성으로만 싣는다(Mermaid와 같은 이유) — 원문이 HTML로 해석되는 경로는 없다.
       const block = document.createElement("div");
@@ -461,8 +455,14 @@ function decorateCodeBlocks(
       block.setAttribute("data-openui-source", encodeMermaidSource(rawCode));
       block.setAttribute("data-openui-final", code === trailingOpenOpenUI ? "0" : "1");
       pre.replaceWith(block);
-      block.append(pre);
+      continue;
     }
+    const highlighted = highlightCode(rawCode, language);
+    code.innerHTML = highlighted;
+    code.classList.add("hljs");
+    pre.classList.add("code-block");
+    pre.dataset.code = rawCode;
+    pre.insertBefore(buildCodeToolbar(document, language || "text", labels), pre.firstChild);
   }
 }
 

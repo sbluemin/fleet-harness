@@ -84,14 +84,13 @@ function reconcileStreamedChildren(target: Element, source: DocumentFragment | E
       break;
     }
     const after = current.nextSibling;
-    // OpenUI 블록은 그린 그림을 지킨다 — 원문 속성만 맞추면 하이드레이터가 그 자리에서 다시 그리고, 안쪽 코드 블록(폴백)만 글자를 따라간다.
+    // OpenUI 블록은 그린 그림을 지킨다 — 원문·확정 속성만 맞추면 하이드레이터가 그 자리에서 다시 그린다.
     if (isOpenUIBlock(current) && isOpenUIBlock(next)) {
       for (const name of OPENUI_SOURCE_ATTRIBUTES) {
         const value = next.getAttribute(name);
         if (value === null) current.removeAttribute(name);
         else if (current.getAttribute(name) !== value) current.setAttribute(name, value);
       }
-      reconcileStreamedChildren(current, next, keepDiagramErrors);
       current = after;
       continue;
     }
@@ -133,7 +132,7 @@ export const StreamedMarkdown = React.memo(function StreamedMarkdown({
   readonly siteLinks?: boolean;
   /** 대화의 흐르는 말풍선만 선택한다. 확정 글·원장 등 다른 소비자는 기존 렌더를 유지한다. */
   readonly preserveStreamingDom?: boolean;
-  /** `openui-lang` 펜스를 생성형 UI로 그린다 — 사령관·지휘관 말풍선만 켠다. 그리지 못하면 코드 블록 그대로다. */
+  /** `openui-lang` 펜스를 생성형 UI로 그린다 — 사령관·지휘관 말풍선만 켠다. 그리지 못한 확정 블록은 접힌 원문으로 남긴다. */
   readonly openui?: boolean;
   /**
    * OpenUI 답 단추를 사람이 누르면 기존 전송 경로로 보낸다. 초안은 건드리지 않는다. 포트 없는 읽기 전용 원장은 정적 칩이다.

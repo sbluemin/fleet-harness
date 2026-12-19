@@ -62,6 +62,10 @@ export const terminalEn = {
   "terminal.markdown.diagram.reset": "Reset",
   "terminal.markdown.diagram.resetAria": "Reset diagram zoom",
   "terminal.markdown.openui.pending": "Drawing…",
+  "terminal.markdown.openui.unavailableCard": "Couldn’t display this card.",
+  "terminal.markdown.openui.viewSource": "View source",
+  "terminal.markdown.openui.omittedOne": "1 item omitted",
+  "terminal.markdown.openui.omitted": "{count} items omitted",
   "terminal.markdown.openui.state.todo": "Queued",
   "terminal.markdown.openui.state.running": "Running",
   "terminal.markdown.openui.state.waiting": "Waiting on you",
@@ -391,6 +395,10 @@ export const terminalKo: Record<keyof typeof terminalEn, string> = {
   "terminal.markdown.diagram.reset": "초기화",
   "terminal.markdown.diagram.resetAria": "다이어그램 확대/축소 초기화",
   "terminal.markdown.openui.pending": "화면을 그리는 중…",
+  "terminal.markdown.openui.unavailableCard": "카드를 표시할 수 없어요.",
+  "terminal.markdown.openui.viewSource": "원문 보기",
+  "terminal.markdown.openui.omittedOne": "항목 1개 누락",
+  "terminal.markdown.openui.omitted": "항목 {count}개 누락",
   "terminal.markdown.openui.state.todo": "대기열",
   "terminal.markdown.openui.state.running": "진행 중",
   "terminal.markdown.openui.state.waiting": "사람 확인 대기",
@@ -783,6 +791,9 @@ export function openUIHydratorLabels(locale: ConsoleLocale | undefined): OpenUIH
   const t = getT(locale);
   return {
     pending: t("terminal.markdown.openui.pending"),
+    unavailableCard: t("terminal.markdown.openui.unavailableCard"),
+    viewSource: t("terminal.markdown.openui.viewSource"),
+    omitted: (count) => count === 1 ? t("terminal.markdown.openui.omittedOne") : t("terminal.markdown.openui.omitted", { count }),
     states: {
       todo: t("terminal.markdown.openui.state.todo"),
       running: t("terminal.markdown.openui.state.running"),
