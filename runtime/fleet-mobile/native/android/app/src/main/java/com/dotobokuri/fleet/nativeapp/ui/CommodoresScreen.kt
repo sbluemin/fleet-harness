@@ -861,6 +861,7 @@ private fun ConnectedHome(
         ),
         navigationStore = homeNavigationStore,
         moreController = moreController,
+        systemReducedMotion = systemReducedMotion,
         onBindOpenDrawer = { actionBridge.openDrawer = it },
         morePorts = (supplied ?: MoreHomePorts(sessionGeneration = state.sessionId)).copy(
           isForeground = archiveForeground && !state.managerVisible,
