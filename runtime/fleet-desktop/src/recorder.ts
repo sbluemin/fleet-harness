@@ -1,11 +1,11 @@
 import { setTimeout as delay } from "node:timers/promises";
 import {
-  DESKTOP_RECORD_MAX_BYTES, DESKTOP_RECORD_MAX_EDGE, DESKTOP_RECORD_MAX_MS,
+  DESKTOP_RECORD_CAPTURE_GAP_MS, DESKTOP_RECORD_FRAME_MS, DESKTOP_RECORD_MAX_BYTES,
+  DESKTOP_RECORD_MAX_CAPTURE_GAPS, DESKTOP_RECORD_MAX_EDGE, DESKTOP_RECORD_MAX_MS,
   type DesktopRecordCommand, type DesktopRecordReply,
 } from "@fleet-console/protocol/desktop";
 import { createWebpEncoder } from "./record-webp.js";
 
-const FRAME_MS = 60;
 const MAX_PENDING_BYTES = 8 * 1024 * 1024;
 const RETAIN_MS = 120_000;
 type Clip = Extract<DesktopRecordReply, { status: "stopped" }>;
@@ -72,6 +72,15 @@ export function createRecorder() {
         let encoding = Promise.resolve();
         let failure: unknown;
         let queued = 0, pendingBytes = 0;
+        let lastCaptureAt = 0, maxCaptureGapMs = 0;
+        const rawGaps: { startMs: number; durationMs: number }[] = [];
+        const noteGap = (startMs: number, endMs: number) => {
+          const gap = Math.max(0, endMs - startMs);
+          if (gap > maxCaptureGapMs) maxCaptureGapMs = gap;
+          if (gap >= DESKTOP_RECORD_CAPTURE_GAP_MS && rawGaps.length < DESKTOP_RECORD_MAX_CAPTURE_GAPS) {
+            rawGaps.push({ startMs, durationMs: gap });
+          }
+        };
         const append = (image: Buffer, at: number) => {
           queued++;
           pendingBytes += image.length;
@@ -90,20 +99,35 @@ export function createRecorder() {
           if (queued < 8 && pendingBytes < MAX_PENDING_BYTES) {
             const image = await capture();
             signal.throwIfAborted();
+            // Track completed-capture spacing separately from still-frame deduplication.
+            const capturedAt = Math.min(Math.round(performance.now() - start), DESKTOP_RECORD_MAX_MS);
+            noteGap(lastCaptureAt, capturedAt);
+            lastCaptureAt = capturedAt;
             if (!image.equals(previous)) {
               append(image, Math.max(1, at));
               previous = image;
             }
           }
-          const wait = Math.min(at + FRAME_MS, DESKTOP_RECORD_MAX_MS) - (performance.now() - start);
+          const wait = Math.min(at + DESKTOP_RECORD_FRAME_MS, DESKTOP_RECORD_MAX_MS) - (performance.now() - start);
           if (wait > 0) await delay(wait, undefined, { signal: stop.signal }).catch(() => {});
         }
         const duration = Math.min(Math.round(performance.now() - start), DESKTOP_RECORD_MAX_MS);
+        noteGap(lastCaptureAt, duration);
         await encoding;
         if (failure) throw failure;
         signal.throwIfAborted();
-        const { bytes, ...metadata } = encoder.finish(Math.max(1, duration));
-        return { status: "stopped", ...metadata, webpBase64: bytes.toString("base64") };
+        const { bytes, leadTrimMs = 0, ...metadata } = encoder.finish(Math.max(1, duration));
+        const captureGaps = rawGaps.map((gap) => ({
+          atMs: Math.max(0, Math.min(metadata.durationMs, gap.startMs - leadTrimMs)),
+          durationMs: gap.durationMs,
+        }));
+        return {
+          status: "stopped",
+          ...metadata,
+          maxCaptureGapMs,
+          ...(captureGaps.length > 0 ? { captureGaps } : {}),
+          webpBase64: bytes.toString("base64"),
+        };
       } finally {
         encoder.dispose();
       }

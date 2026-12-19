@@ -4,21 +4,45 @@ import { RESULT_LIMITS } from "../features/objectives/shared/results.js";
 export const DESKTOP_RECORD_MAX_MS = 10_000;
 export const DESKTOP_RECORD_MAX_EDGE = 1280;
 export const DESKTOP_RECORD_MAX_BYTES = RESULT_LIMITS.imageBytes;
+export const DESKTOP_RECORD_FRAME_MS = 60;
+/** Minimum interval between completed captures that counts as a sampling gap rather than normal jitter. */
+export const DESKTOP_RECORD_CAPTURE_GAP_MS = 250;
+export const DESKTOP_RECORD_MAX_CAPTURE_GAPS = Math.ceil(DESKTOP_RECORD_MAX_MS / DESKTOP_RECORD_CAPTURE_GAP_MS);
 export interface DesktopRecordRegion {
   readonly x: number;
   readonly y: number;
   readonly width: number;
   readonly height: number;
 }
+export interface DesktopRecordCaptureGap {
+  readonly atMs: number;
+  readonly durationMs: number;
+}
 export type DesktopRecordCommand =
   | { readonly action: "start"; readonly id: string; readonly region?: DesktopRecordRegion }
   | { readonly action: "stop" | "cancel"; readonly id: string };
 export type DesktopRecordReply =
   | { readonly status: "started" | "cancelled" }
-  | { readonly status: "stopped"; readonly webpBase64: string; readonly width: number; readonly height: number; readonly frames: number; readonly durationMs: number };
+  | {
+    readonly status: "stopped";
+    readonly webpBase64: string;
+    readonly width: number;
+    readonly height: number;
+    readonly frames: number;
+    readonly durationMs: number;
+    readonly maxCaptureGapMs?: number;
+    readonly captureGaps?: readonly DesktopRecordCaptureGap[];
+  };
 
 function integer(value: unknown, min: number, max: number): boolean {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= min && value <= max;
+}
+
+function isCaptureGap(input: unknown): input is DesktopRecordCaptureGap {
+  if (!input || typeof input !== "object" || Array.isArray(input)) return false;
+  const gap = input as Partial<DesktopRecordCaptureGap>;
+  return integer(gap.atMs, 0, DESKTOP_RECORD_MAX_MS)
+    && integer(gap.durationMs, DESKTOP_RECORD_CAPTURE_GAP_MS, DESKTOP_RECORD_MAX_MS);
 }
 
 export function isDesktopRecordCommand(input: unknown): input is DesktopRecordCommand {
@@ -36,6 +60,10 @@ export function isDesktopRecordReply(input: unknown): input is DesktopRecordRepl
   if (reply.status !== "stopped") return reply.status === "started" || reply.status === "cancelled";
   return integer(reply.width, 1, DESKTOP_RECORD_MAX_EDGE) && integer(reply.height, 1, DESKTOP_RECORD_MAX_EDGE)
     && integer(reply.frames, 1, DESKTOP_RECORD_MAX_MS) && integer(reply.durationMs, 1, DESKTOP_RECORD_MAX_MS)
+    && (reply.maxCaptureGapMs === undefined || integer(reply.maxCaptureGapMs, 0, DESKTOP_RECORD_MAX_MS))
+    && (reply.captureGaps === undefined || (Array.isArray(reply.captureGaps)
+      && reply.captureGaps.length <= DESKTOP_RECORD_MAX_CAPTURE_GAPS
+      && reply.captureGaps.every(isCaptureGap)))
     && typeof reply.webpBase64 === "string" && reply.webpBase64.length >= 16
     && reply.webpBase64.length <= Math.ceil(DESKTOP_RECORD_MAX_BYTES / 3) * 4;
 }
