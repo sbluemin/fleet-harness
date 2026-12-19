@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { getDomain } from "tldts";
-import { isLoginHandoffAttention, type DesktopBrowserHandoffOutcome, type DesktopBrowserSpaceOperator } from "@fleet-console/protocol/desktop/browser-chrome";
+import { isLoginHandoffAttention, type DesktopBrowserHandoffOutcome, type DesktopBrowserPresenceMask, type DesktopBrowserSpaceOperator } from "@fleet-console/protocol/desktop/browser-chrome";
 import { capturePixels } from "./capture-geometry.js";
 import { CANDIDATE_REGION_HELPER, finalizeAmbiguousCandidates, findInBrowser, hasIdenticalCandidates, type BrowserAmbiguousCandidate, type BrowserElementState, type BrowserTarget } from "./semantic.js";
 import { CdpError, type CdpClient, type CdpEvent } from "./cdp.js";
@@ -140,7 +140,7 @@ export interface BrowserAvailability {
 
 export type ViewportPreset = "responsive" | "mobile" | "tablet";
 export interface BrowserViewport { readonly width: number; readonly height: number; /** 뷰가 놓인 화면의 배율 — 스크린샷 픽셀을 CSS px 로 되돌릴 때 쓴다. */ readonly scale: number; readonly preset: ViewportPreset; readonly setBy: "user" | "agent" | null; readonly colorScheme: "light" | "dark" | null }
-export interface BrowserTabState { readonly id: string; readonly displayNumber: number; readonly url: string; readonly title: string; readonly favicon: string | null; readonly loading: boolean; readonly canGoBack: boolean; readonly canGoForward: boolean; readonly spaceId: string; readonly dialog?: BrowserPageDialog; readonly viewport?: DesktopBrowserTabViewport; readonly activeActor?: string; readonly activeParticipantId?: string }
+export interface BrowserTabState { readonly id: string; readonly displayNumber: number; readonly url: string; readonly title: string; readonly favicon: string | null; readonly loading: boolean; readonly canGoBack: boolean; readonly canGoForward: boolean; readonly spaceId: string; readonly dialog?: BrowserPageDialog; readonly viewport?: DesktopBrowserTabViewport; readonly activeActor?: string; readonly activeParticipantId?: string; readonly pageEpoch?: number; readonly presenceMask?: DesktopBrowserPresenceMask }
 
 /** Console 전역 브라우저 id의 호스트 호환 이름. Objective·세션 id 로는 계속 예약한다. */
 export const GLOBAL_BROWSER_OWNER_ID = BROWSER_GLOBAL_ID;
@@ -802,6 +802,8 @@ export interface BrowserServiceDeps {
   readonly commodores?: () => readonly string[];
   /** F1: 호출자에게 허용된 파일 업로드 루트 디렉터리 목록(대상 Theater 및 Objective shared/). 없으면 업로드 거절(fail-closed). */
   readonly allowedUploadRoots?: (caller: BrowserCaller) => readonly string[];
+  /** 원격 협업 대상(`tab:<tabId>:<pageEpoch>`)이 항해·닫힘·엔진 종료로 더 이상 유효하지 않을 때 호출된다. */
+  readonly onPresenceTargetInvalidated?: (target: string) => void;
 }
 
 export interface BrowserServiceStatus {
@@ -2181,6 +2183,15 @@ export class BrowserService {
     return tab ? { spaceId: tab.spaceId, title: tab.title === tab.url ? "" : tab.title } : null;
   }
 
+  /** 원격 협업 허브가 `tab:<tabId>:<pageEpoch>` 대상의 열람 가능 여부를 확인할 때 쓰는 인메모리 검증. */
+  canViewPresenceTab(tabId: string, pageEpoch: number): boolean {
+    if (!this.available() || !Number.isSafeInteger(pageEpoch) || pageEpoch < 0) return false;
+    const op = this.objectiveRecords.get(BROWSER_GLOBAL_ID);
+    if (!op) return false;
+    const tab = op.tabs.get(tabId);
+    return tab !== undefined && tab.documentGeneration === pageEpoch;
+  }
+
   state(objectiveId: string): BrowserObjectiveState {
     const op = this.objectiveRecord(objectiveId);
     const { available, reason, executionHost } = this.availability();
@@ -2263,7 +2274,7 @@ export class BrowserService {
       browserId: state.browserId,
       spaces: state.spaces,
       // 크롬 문서는 `img-src data:` 만 연다 — 아이콘은 Console 이 받아 바꾼 data: URL 을 싣는다.
-      tabs: state.tabs.map((tab) => ({ id: tab.id, displayNumber: tab.displayNumber, spaceId: tab.spaceId, url: tab.url, title: tab.title, favicon: op.tabs.get(tab.id)?.faviconData ?? null, loading: tab.loading, canGoBack: tab.canGoBack, canGoForward: tab.canGoForward, ...(tab.dialog ? { dialog: tab.dialog } : {}), ...(tab.viewport ? { viewport: tab.viewport } : {}), ...(tab.activeActor ? { activeActor: tab.activeActor } : {}), ...(tab.activeParticipantId ? { activeParticipantId: tab.activeParticipantId } : {}) })),
+      tabs: state.tabs.map((tab) => ({ id: tab.id, displayNumber: tab.displayNumber, spaceId: tab.spaceId, url: tab.url, title: tab.title, favicon: op.tabs.get(tab.id)?.faviconData ?? null, loading: tab.loading, canGoBack: tab.canGoBack, canGoForward: tab.canGoForward, ...(tab.dialog ? { dialog: tab.dialog } : {}), ...(tab.viewport ? { viewport: tab.viewport } : {}), ...(tab.activeActor ? { activeActor: tab.activeActor } : {}), ...(tab.activeParticipantId ? { activeParticipantId: tab.activeParticipantId } : {}), ...(tab.pageEpoch !== undefined ? { pageEpoch: tab.pageEpoch } : {}), ...(tab.presenceMask ? { presenceMask: tab.presenceMask } : {}) })),
       activeTabId: state.activeTabId,
       viewport: { preset: state.viewport.preset, width: state.viewport.width, height: state.viewport.height, setBy: state.viewport.setBy },
       driving: state.driving,
@@ -3426,6 +3437,7 @@ export class BrowserService {
       ...(viewport ? { viewport: { preset: viewport.preset, width: viewport.width, height: viewport.height, setBy: viewport.setBy } } : {}),
       ...(tab.activeActor ? { activeActor: tab.activeActor } : {}),
       ...(tab.activeParticipantId ? { activeParticipantId: tab.activeParticipantId } : {}),
+      pageEpoch: tab.documentGeneration,
     };
   }
 
