@@ -16,9 +16,9 @@ import { createObjectiveStorage } from "../host/storage.js";
 import { createObjectivesFeature, FLEET_COMMANDER_MCP_SERVER, FLEET_MEMBER_MCP_SERVER } from "../host/index.js";
 import { boardMemoryEvidence, boardMemorySummary } from "../host/memory-board.js";
 import { imageInfo } from "../host/attachments.js";
-import { criteriaSettleAdvice, inboxReasons } from "@fleet-console/protocol/features/objectives/shared/board-state";
+import { COMMANDER_REST_MS, criteriaSettleAdvice, inboxReasons, STALL_MS } from "@fleet-console/protocol/features/objectives/shared/board-state";
 import { createCommodoreBoardTools, createObjectiveConsoleTools, MAX_REMARK, MAX_TOOL_TITLE } from "../host/console-tools.js";
-import { createCommodoreBoardWatch } from "../host/commodore-board.js";
+import { createCommodoreBoardWatch, STALL_CHECK_MS, type StallNoticeSnapshot } from "../host/commodore-board.js";
 import { createLaunchService, recipientReplyTool } from "../host/launch.js";
 import { createCommanderMcpTools, createMemberMcpTools, createObjectiveMcpTools, COMMANDER_TOOL_RENAMES, MEMBER_TOOL_RENAMES, FLEET_COMMANDER_TOOL_NAMES, FLEET_MEMBER_TOOL_NAMES } from "../host/objective-tools.js";
 import { createObjectiveRoutes } from "../host/routes.js";
@@ -822,6 +822,93 @@ describe("Objectives contract", () => {
     } finally {
       watch.dispose();
       warn.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  // 정체 알림 시점의 사유와 전달·조회 시점의 재개/유지 여부를 Board at wake와 objective_view(read/inbox)에서 구분한다.
+  it("distinguishes stall reason and resumed-vs-stalled state in wake brief and objective_view", async () => {
+    const h = harness();
+    const { ctx, store, launch, activity } = h;
+    const stallNotices = new Map<string, StallNoticeSnapshot>();
+    const restNotices: string[] = [];
+    const woke: { code: string; objectiveId?: string }[] = [];
+    const objective = await launch.create({ commodoreId: "c1", theaterId: "t1", title: "Stall check", note: "brief" });
+    const member = store.memberAdd(objective.id, { role: "implementer", launch: { mode: "model", model: "sonnet" } }, "human").members[0]!;
+    store.missionAdd(objective.id, { text: "Do work", member: member.id });
+    await launch.startCommander(objective.id);
+
+    vi.useFakeTimers();
+    const watch = createCommodoreBoardWatch({
+      objectives: (id) => store.list(id),
+      subscribeObjectives: () => () => {},
+      observe: (id) => launch.observeBoard(id),
+      stallNotices,
+      notifyCommanderRest: async (id) => {
+        restNotices.push(id);
+        // 지휘관 휴식 통지가 지휘관을 깨워 전달 전에 이미 실행 중으로 돌아온 상황을 재현한다.
+        activity.set(id, "running");
+        return true;
+      },
+    }, "c1", {
+      automatic: () => true,
+      wake: (code, input) => { woke.push({ code, ...(input?.objectiveId ? { objectiveId: input.objectiveId } : {}) }); },
+      forget: () => {},
+      stalledChanged: () => {},
+    });
+    const viewTool = createCommodoreBoardTools(ctx, store, launch, "c1", undefined, undefined, undefined, stallNotices)
+      .find((tool) => tool.name === "objective_view")!;
+    const callView = async (args: Record<string, unknown>) =>
+      (await viewTool.execute(args, { cwd: "/tmp" })) as { structuredContent: Record<string, unknown> };
+    try {
+      // 1) 구성원 작업 중 지휘관 15분 휴식 → 정체 알림 후 통지로 재개된 경우
+      activity.set(member.id, "running");
+      activity.set(objective.id, "idle");
+      await vi.advanceTimersByTimeAsync(COMMANDER_REST_MS + STALL_CHECK_MS);
+      expect(woke.some((entry) => entry.code === "stalled" && entry.objectiveId === objective.id)).toBe(true);
+      expect(restNotices).toEqual([objective.id]);
+
+      const resumedScope = watch.scope(new Map([["stalled", [objective.id]]]));
+      const resumedBrief = watch.brief([objective.id], resumedScope);
+      expect(resumedBrief?.text).toContain("stall: resumed — no longer stalled (alert reason: commander rested 15 min while implementer worked; commander rest notice sent; sessions are now running)");
+      expect(resumedBrief?.text).toContain("group: commander running · members: implementer running");
+
+      const readResumed = await callView({ action: "read", objectiveId: objective.id });
+      expect((readResumed.structuredContent as { objective: { stall?: unknown } }).objective.stall).toMatchObject({
+        status: "resumed",
+        kind: "commander-rest",
+        minutes: 15,
+        workingRoles: ["implementer"],
+        commanderRestNotice: "sent",
+      });
+
+      // 2) 보드 진전 없이 전원 30분 유휴 → 전달 시점에도 여전히 정체 유지
+      activity.set(objective.id, "idle");
+      activity.set(member.id, "idle");
+      woke.length = 0;
+      await vi.advanceTimersByTimeAsync(STALL_MS + STALL_CHECK_MS);
+      expect(woke.some((entry) => entry.code === "stalled" && entry.objectiveId === objective.id)).toBe(true);
+      // 전원 유휴 정체에서는 지휘관 휴식 통지를 추가로 보내지 않는다.
+      expect(restNotices).toEqual([objective.id]);
+
+      const stalledScope = watch.scope(new Map([["stalled", [objective.id]]]));
+      const stalledBrief = watch.brief([objective.id], stalledScope);
+      expect(stalledBrief?.text).toContain("waits on you: stalled");
+      expect(stalledBrief?.text).toMatch(/stall: still stalled \(all idle for \d+ min with no board progress\)/);
+
+      const inbox = await callView({ action: "list", view: "inbox" });
+      const inboxRow = (inbox.structuredContent as { objectives: { id: string; reasons: string[]; stall?: unknown }[] }).objectives
+        .find((row) => row.id === objective.id);
+      expect(inboxRow?.reasons).toContain("stalled");
+      expect(inboxRow?.stall).toMatchObject({ status: "stalled", kind: "all-idle" });
+
+      const readStalled = await callView({ action: "read", objectiveId: objective.id });
+      expect((readStalled.structuredContent as { objective: { stall?: unknown } }).objective.stall).toMatchObject({
+        status: "stalled",
+        kind: "all-idle",
+      });
+    } finally {
+      watch.dispose();
       vi.useRealTimers();
     }
   });

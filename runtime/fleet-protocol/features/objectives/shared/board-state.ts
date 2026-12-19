@@ -81,18 +81,36 @@ export function stallEpisode(objective: Objective, observe: BoardObserver): stri
 }
 
 /**
+ * 정체 사유 — `commander-rest`(구성원이 일하는 동안 지휘관이 오래 쉼) 또는 `all-idle`(보드 진전 없이 전원 유휴).
+ */
+export type StallDiagnosis =
+  | { readonly kind: "commander-rest"; readonly minutes: number; readonly workingRoles: readonly string[] }
+  | { readonly kind: "all-idle"; readonly minutes: number };
+
+/**
+ * 목표 하나의 현재 정체 사유 — 정체가 아니면 null.
+ * `stalledObjectives`, 사령관 깨움 요약, `objective_view` 가 같은 판정을 쓴다.
+ */
+export function stallDiagnosis(objective: Objective, observe: BoardObserver, now = Date.now()): StallDiagnosis | null {
+  if (!stallGate(objective)) return null;
+  const commander = observe(objective.id);
+  if (!commander || !resting(commander)) return null;
+  const rest = commanderRestFacts(objective, observe, now);
+  if (rest) return { kind: "commander-rest", minutes: rest.minutes, workingRoles: rest.roles };
+  const members = objective.members.filter((member) => member.sessionName !== null).map((member) => observe(member.id));
+  const boardAt = objective.boardUpdatedAt ?? objective.createdAt;
+  if (now - boardAt >= STALL_MS && members.every((observation) => !!observation && resting(observation))) {
+    return { kind: "all-idle", minutes: Math.floor((now - boardAt) / 60_000) };
+  }
+  return null;
+}
+
+/**
  * 임무가 남은 목표 중 정체 — 구성원이 일하는 동안 지휘관이 `COMMANDER_REST_MS` 이상 쉬었거나, 보드가 `STALL_MS` 넘게 그대로인데 모두 쉰다.
  * 관측할 수 없는 세션을 유휴라고 추측하지 않는다.
  */
 export function stalledObjectives(objectives: readonly Objective[], observe: BoardObserver, now = Date.now()): readonly string[] {
-  return objectives.filter((objective) => {
-    if (!stallGate(objective)) return false;
-    const commander = observe(objective.id);
-    if (!commander || !resting(commander)) return false;
-    const members = objective.members.filter((member) => member.sessionName !== null).map((member) => observe(member.id));
-    if (workingWhileCommanderRests(commander, members, now)) return true;
-    return now - (objective.boardUpdatedAt ?? objective.createdAt) >= STALL_MS && members.every((observation) => !!observation && resting(observation));
-  }).map((objective) => objective.id);
+  return objectives.filter((objective) => stallDiagnosis(objective, observe, now) !== null).map((objective) => objective.id);
 }
 const workingWhileCommanderRests = (commander: BoardObservation, members: readonly (BoardObservation | null | undefined)[], now: number): boolean =>
   commander.restingSince !== undefined && now - commander.restingSince >= COMMANDER_REST_MS && members.some((observation) => !!observation && working(observation));

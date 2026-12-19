@@ -2,7 +2,7 @@ import type { CommodoreBoardWakeCode, CommodoreBoardWatch, CommodoreTurnBindings
 import type { ObjectiveStore } from "./store.js";
 import { prepareWakeChanges } from "./wake-changes.js";
 import type { ConsoleMcpTool } from "../../execution/shared/tools.js";
-import { groupIdle, holdTargetOf, inboxReasons, livePersonHold, objectiveStatus, stalledObjectives, stallEpisode, type BoardObserver, type InboxReason, type ObjectiveStatus } from "@fleet-console/protocol/features/objectives/shared/board-state";
+import { groupIdle, groupState, holdTargetOf, inboxReasons, livePersonHold, objectiveStatus, STALL_MS, stallDiagnosis, stallEpisode, stallGate, type BoardObserver, type InboxReason, type ObjectiveStatus, type StallDiagnosis } from "@fleet-console/protocol/features/objectives/shared/board-state";
 import type { Objective, ObjectiveEvent } from "@fleet-console/protocol/features/objectives/shared/types";
 
 export const STALL_CHECK_MS = 5 * 60_000;
@@ -61,12 +61,66 @@ interface Runner {
   /** 목표마다 이미 깨운(또는 다른 깨움의 보드 요약에 실린) 막힌 항목 — 항목이 보드에서 사라지면 거둬, 다시 서면 새로 깨운다. */
   blockedHeard: Map<string, Set<InboxReason>>;
 }
+/** 정체 깨움을 적재한 시점의 사실 스냅샷 — 전달 시점의 현재 관측과 비교해 정체 유지·재개 여부를 가른다. */
+export interface StallNoticeSnapshot {
+  readonly at: number;
+  readonly diagnosis: StallDiagnosis;
+  readonly episode: string | null;
+  commanderRestNotice: "pending" | "sent" | "not_sent";
+}
+
+/** `objective_view` (`read` / `inbox`)가 싣는 정체 상태 요약 — 현재 정체 중이거나 방금 정체 알림 뒤 재개·해소된 경우만. */
+export interface ObjectiveStallView {
+  readonly status: "stalled" | "resumed" | "cleared";
+  readonly kind: StallDiagnosis["kind"];
+  readonly minutes: number;
+  readonly workingRoles?: readonly string[];
+  readonly alertedAt?: string;
+  readonly commanderRestNotice?: "pending" | "sent" | "not_sent";
+}
+
+export function objectiveStallView(
+  objective: Objective,
+  observe: BoardObserver | undefined,
+  snapshot: StallNoticeSnapshot | undefined,
+  at = Date.now(),
+): ObjectiveStallView | null {
+  const current = observe ? stallDiagnosis(objective, observe, at) : null;
+  if (current) {
+    const restNotice = current.kind === "commander-rest" && snapshot?.diagnosis.kind === "commander-rest"
+      ? snapshot.commanderRestNotice
+      : undefined;
+    return {
+      status: "stalled",
+      kind: current.kind,
+      minutes: current.minutes,
+      ...(current.kind === "commander-rest" ? { workingRoles: current.workingRoles } : {}),
+      ...(snapshot ? { alertedAt: new Date(snapshot.at).toISOString() } : {}),
+      ...(restNotice ? { commanderRestNotice: restNotice } : {}),
+    };
+  }
+  if (!snapshot) return null;
+  if (!stallGate(objective) || (objective.boardUpdatedAt ?? objective.createdAt) > snapshot.at || at - snapshot.at >= STALL_MS) {
+    return null;
+  }
+  const resumed = observe ? groupState(objective, observe) === "working" : false;
+  return {
+    status: resumed ? "resumed" : "cleared",
+    kind: snapshot.diagnosis.kind,
+    minutes: snapshot.diagnosis.minutes,
+    ...(snapshot.diagnosis.kind === "commander-rest" ? { workingRoles: snapshot.diagnosis.workingRoles, commanderRestNotice: snapshot.commanderRestNotice } : {}),
+    alertedAt: new Date(snapshot.at).toISOString(),
+  };
+}
+
 export interface CommodoreBoardWatchDeps {
   readonly reads?: Pick<ObjectiveStore, "wakeReads" | "saveWakeReads" | "find">;
   readonly objectives: (commodoreId: string) => readonly Objective[];
   readonly subscribeObjectives: (listener: (event: ObjectiveEvent) => void) => () => void;
   readonly observe?: BoardObserver;
   readonly notifyCommanderRest?: (objectiveId: string) => Promise<boolean>;
+  /** 최근 정체 알림 스냅샷 저장소 — 깨움 요약과 `objective_view` 가 같은 기록을 읽는다. */
+  readonly stallNotices?: Map<string, StallNoticeSnapshot>;
   /** 재시작 뒤 잇지 못한 목표 — 꺼낸 것은 다시 오지 않는다. */
   readonly resumeFailures?: {
     readonly take: (commodoreId: string) => readonly { readonly objectiveId: string; readonly title: string; readonly error: string }[];
@@ -78,6 +132,7 @@ export interface CommodoreBoardWatchDeps {
 /** 보드와 같은 대기·운영·정체 규칙. 사령관 feature에는 정규화한 깨움만 보낸다. */
 export function createCommodoreBoardWatch(deps: CommodoreBoardWatchDeps, commodoreId: string, sink: CommodoreWakeSink): CommodoreBoardWatch {
   const now = deps.now ?? Date.now;
+  const stallNotices = deps.stallNotices ?? new Map<string, StallNoticeSnapshot>();
   const cleanups: (() => void)[] = [];
   let disposed = false;
   // 자문 키는 기동 때 들은 것으로 심지 않는다. 미응답 질문은 아래 첫 점검에서 id마다 한 번만 깨운다.
@@ -279,6 +334,9 @@ export function createCommodoreBoardWatch(deps: CommodoreBoardWatchDeps, commodo
     const byId = new Map(objectives.map((objective) => [objective.id, objective]));
     const at = now();
     const woke = [...new Set(ids)].filter((id) => byId.has(id));
+    const wokeForStall = new Set(scope
+      ? scope.woke.filter((item) => item.codes.includes("stalled")).map((item) => item.id)
+      : woke.filter((id) => stallNotices.has(id)));
     const lines: string[] = [];
     for (const id of woke.slice(0, BRIEF_OBJECTIVES)) {
       const objective = byId.get(id)!;
@@ -291,6 +349,8 @@ export function createCommodoreBoardWatch(deps: CommodoreBoardWatchDeps, commodo
       lines.push(`  status: ${STATUS_WORDS[objectiveStatus(objective)]}${objective.missions.length ? ` · missions ${done}/${objective.missions.length} done` : " · no missions"}`);
       if (mine.length) lines.push(`  waits on you: ${mine.join(", ")}`);
       if (theirs.length) lines.push(`  waits on the person: ${theirs.join(", ")}`);
+      const stall = stallLine(objective, deps.observe, stallNotices.get(id), wokeForStall.has(id), at);
+      if (stall) lines.push(`  stall: ${stall}`);
       const group = groupLine(objective, deps.observe, runner.idleSince.get(id), at);
       if (group) lines.push(`  group: ${group}`);
       const moves = runner.moves.get(id);
@@ -395,13 +455,19 @@ export function createCommodoreBoardWatch(deps: CommodoreBoardWatchDeps, commodo
     cleanups.push(() => clearTimeout(first));
   }
 
-  // 정체 — 보드와 같은 판정(`stalledObjectives`): 임무가 남았는데 구성원이 일하는 동안 지휘관이 오래 쉬거나, 보드가 오래 그대로인데
+  // 정체 — 보드와 같은 판정(`stallDiagnosis`): 임무가 남았는데 구성원이 일하는 동안 지휘관이 오래 쉬거나, 보드가 오래 그대로인데
   // 모두 쉰다. 새로 정체된 목표만 한 번 깨우고, 움직이거나 보드에서 사라지면 표시를 거둔다.
   const stallTimer = setInterval(() => {
     if (disposed || !sink.automatic() || !deps.observe) return;
     try {
+      const at = now();
       const objectives = deps.objectives(runner.commodoreId);
-      const stalled = new Set(stalledObjectives(objectives, deps.observe, now()));
+      const diagnosed = new Map<string, StallDiagnosis>();
+      for (const objective of objectives) {
+        const diagnosis = stallDiagnosis(objective, deps.observe, at);
+        if (diagnosis) diagnosed.set(objective.id, diagnosis);
+      }
+      const stalled = new Set(diagnosed.keys());
       let changed = false;
       for (const id of [...runner.stalledReported]) if (!stalled.has(id)) { runner.stalledReported.delete(id); changed = true; }
       // 끝난 에피소드의 통지 기록은 거둔다 — 보드가 앞으로 가거나 일하는 명단이 바뀌거나 관문을 못 넘으면 다음 정체는 새 에피소드다.
@@ -410,6 +476,11 @@ export function createCommodoreBoardWatch(deps: CommodoreBoardWatchDeps, commodo
         const current = objectives.find((objective) => objective.id === id);
         if (!current || stallEpisode(current, deps.observe) !== episode) runner.notifiedStall.delete(id);
       }
+      // 닫히거나 제거된 목표 또는 오래된 정체 스냅샷은 거둔다.
+      for (const [id, snapshot] of [...stallNotices]) {
+        const current = objectives.find((objective) => objective.id === id);
+        if (!current || current.done || current.removed || at - snapshot.at >= STALL_MS) stallNotices.delete(id);
+      }
       for (const id of stalled) {
         if (runner.stalledReported.has(id)) continue;
         runner.stalledReported.add(id); changed = true;
@@ -417,8 +488,21 @@ export function createCommodoreBoardWatch(deps: CommodoreBoardWatchDeps, commodo
         const episode = current ? stallEpisode(current, deps.observe) : null;
         if (episode !== null && runner.notifiedStall.get(id) === episode) continue;
         const title = current?.title ?? id;
+        const diagnosis = diagnosed.get(id)!;
+        const shouldNotifyRest = diagnosis.kind === "commander-rest" && !!deps.notifyCommanderRest;
+        const snapshot: StallNoticeSnapshot = {
+          at,
+          diagnosis,
+          episode,
+          commanderRestNotice: shouldNotifyRest ? "pending" : "not_sent",
+        };
+        stallNotices.set(id, snapshot);
         wake(runner, "stalled", { bump: true, detail: title, objectiveId: id });
-        void deps.notifyCommanderRest?.(id).catch(() => false);
+        if (shouldNotifyRest) {
+          void deps.notifyCommanderRest!(id)
+            .then((sent) => { snapshot.commanderRestNotice = sent ? "sent" : "not_sent"; })
+            .catch(() => { snapshot.commanderRestNotice = "not_sent"; });
+        }
         if (episode !== null) runner.notifiedStall.set(id, episode);
       }
       if (changed) publish(runner);
@@ -522,6 +606,45 @@ function awaitsCommodore(objective: Objective, observe: BoardObserver): boolean 
   if (waitingReasons(objective, observe).some((reason) => !heldForPerson(objective, reason))) return true;
   if ((objective.personHolds ?? []).some((hold) => livePersonHold(objective, hold.target))) return false;
   return objective.planning || objective.commenced;
+}
+
+/** 정체 사유를 모델이 바로 읽는 사실 한 구절로 옮긴다. */
+function formatStallDiagnosis(diagnosis: StallDiagnosis): string {
+  if (diagnosis.kind === "commander-rest") {
+    return `commander rested ${diagnosis.minutes} min while ${diagnosis.workingRoles.join(", ")} worked`;
+  }
+  return `all idle for ${diagnosis.minutes} min with no board progress`;
+}
+
+function restNoticeSuffix(notice: StallNoticeSnapshot["commanderRestNotice"]): string {
+  if (notice === "sent") return "; commander rest notice sent";
+  if (notice === "pending") return "; commander rest notice sending";
+  return "; commander rest notice not sent";
+}
+
+/** 보드 요약의 정체 줄 — 지금도 정체인지, 알림 뒤 이미 재개·해소됐는지와 정체 사유를 비교해 적는다. */
+function stallLine(
+  objective: Objective,
+  observe: BoardObserver | undefined,
+  snapshot: StallNoticeSnapshot | undefined,
+  wokeForStall: boolean,
+  at: number,
+): string | null {
+  const current = observe ? stallDiagnosis(objective, observe, at) : null;
+  if (current) {
+    const suffix = current.kind === "commander-rest" && snapshot?.diagnosis.kind === "commander-rest"
+      ? restNoticeSuffix(snapshot.commanderRestNotice)
+      : "";
+    return `still stalled (${formatStallDiagnosis(current)}${suffix})`;
+  }
+  if (!wokeForStall) return null;
+  const reason = snapshot
+    ? `${formatStallDiagnosis(snapshot.diagnosis)}${snapshot.diagnosis.kind === "commander-rest" ? restNoticeSuffix(snapshot.commanderRestNotice) : ""}`
+    : "unknown reason";
+  if (observe && groupState(objective, observe) === "working") {
+    return `resumed — no longer stalled (alert reason: ${reason}; sessions are now running)`;
+  }
+  return `cleared — no longer stalled (alert reason: ${reason})`;
 }
 
 /** 보드 요약의 그룹 줄 — 대기 중이면 그 분, 지휘관과 띄운 구성원의 활동. 지휘관을 관측할 수 없으면 null. */
