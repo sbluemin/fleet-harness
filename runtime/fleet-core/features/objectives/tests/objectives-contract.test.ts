@@ -1912,8 +1912,10 @@ describe("Objectives contract", () => {
     expect(await outside.execute(input, { cwd: workspace })).toMatchObject({ structuredContent: { hits: [] } });
     const first = await page();
     expect(first.hits).toHaveLength(10);
+    expect(first).toHaveProperty("guidance", expect.any(String));
     const second = await page(first.nextCursor!);
     expect(second.nextCursor).toBeNull();
+    expect(second).not.toHaveProperty("guidance");
     const hits = [...first.hits, ...second.hits];
     expect(hits.map(h => h.sourceObjectiveId)).toEqual(Array.from({ length: 12 }, (_, i) => `lesson-${11 - i}`));
     for (const hit of hits) {

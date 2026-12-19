@@ -168,9 +168,14 @@ export function retrospectivePage(objectives: readonly Objective[], input: Pick<
     return [{ id, title, completedAt: done.at, at: handoff.at, pairs: handoff.retrospective.fellShort }];
   }).sort((a, b) => b.completedAt - a.completedAt || a.id.localeCompare(b.id));
   const limit = Math.min(input.limit ?? 10, 10);
-  const hits = [];
+  type Source = { sourceObjectiveId: string; title: string; handoffAt: string; items: { index: number; ifOnly: string }[] };
+  const hits: Source[] = [];
   let offset = Math.min(Number(input.cursor ?? 0), eligible.length);
-  const cursor = (end: number) => end < eligible.length ? String(end) : null;
+  const page = (entries: Source[], end: number) => ({
+    hits: entries,
+    nextCursor: end < eligible.length ? String(end) : null,
+    ...(end < eligible.length ? { guidance: "For retroRefs use only this page. Do not search or read further. Omit retroRefs if no clear match." } : {}),
+  });
   for (; offset < eligible.length && hits.length < limit; offset++) {
     const source = eligible[offset]!;
     const items = source.pairs.slice(0, MAX_RETRO_PAIRS).flatMap(({ ifOnly }, index) => {
@@ -179,12 +184,12 @@ export function retrospectivePage(objectives: readonly Objective[], input: Pick<
     });
     if (!items.length) continue;
     const entry = { sourceObjectiveId: source.id, title: maskBoardText(source.title), handoffAt: new Date(source.at).toISOString(), items };
-    if (Buffer.byteLength(JSON.stringify({ hits: [...hits, entry], nextCursor: cursor(offset + 1) })) > RESPONSE_BYTES) {
+    if (Buffer.byteLength(JSON.stringify(page([...hits, entry], offset + 1))) > RESPONSE_BYTES) {
       // 크기 제한을 벗어난 옛 기록 하나가 다음 쪽을 막지 않게 한다.
       if (!hits.length) continue;
       break;
     }
     hits.push(entry);
   }
-  return { hits, nextCursor: cursor(offset) };
+  return page(hits, offset);
 }
