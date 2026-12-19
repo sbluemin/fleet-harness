@@ -9,6 +9,7 @@ import {
 import path from "node:path";
 import type { ClaudeExternalMcpServer, ClaudeLocalPlugin } from "@fleet-console/agent-runtime/claude";
 import type { AgentEvent, AgentInput, AgentSession, AgentSessionOptions, AgentToolGroup } from "../../shared/agent.js";
+import { FLEET_CHROME_MCP_SERVER } from "../../../browser/host/chrome-mcp.js";
 import { FLEET_BROWSER_MCP_SERVER, type BrowserPluginConnection, type BrowserPluginOptions } from "../../../browser/host/mcp.js";
 import { FLEET_COMPUTER_USE_MCP_SERVER, type ComputerUsePluginConnection, type ComputerUsePluginOptions } from "../../../computer-use/host/mcp.js";
 import { AGENT_RESERVED_TOOL_GROUPS, mcpToolPrefix, runtimeOfModel, catalogModelWindow, openAgentRuntime, runtimeToolName, type AgentRuntimeDeps, type AgentRuntimeRequest, type RuntimeSessionInputs, type SessionInjectionManifest } from "./runtime-port.js";
@@ -18,6 +19,7 @@ export { CLAUDE_AUTO_COMPACT_RESERVE };
 export interface AgentSessionHostDeps extends AgentRuntimeDeps {
   /** 컴퓨터 사용 서버. 없는 호스트(테스트·실험 없는 구성)나 실험이 꺼진 동안에는 `tools.computerUse` 요청이 조용히 빠진다. */
   readonly computerUseMcp?: { connectPlugin(options: ComputerUsePluginOptions): ComputerUsePluginConnection | null };
+  readonly chromeMcp?: { connectPlugin(options: Omit<BrowserPluginOptions, "pluginId">): BrowserPluginConnection | null };
   readonly browserMcp?: { connectPlugin(options: Omit<BrowserPluginOptions, "pluginId">): BrowserPluginConnection };
   readonly recordMcp?: Pick<import("../../../record/host/mcp.js").RecordMcpHost, "bindCommodore">;
 }
@@ -114,6 +116,7 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
     let runtime: RuntimeSession | null = null;
     let reader: Promise<void> | null = null;
     let computerConnection: ComputerUsePluginConnection | undefined;
+    let chromeConnection: BrowserPluginConnection | undefined;
     let browserConnection: BrowserPluginConnection | undefined;
     // 대화 자리(작업 디렉터리)를 가린다. 긴 뿌리부터 지운다.
     const hidden = [cwd];
@@ -262,7 +265,7 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
               await flight;
             }
             active = false;
-            browserConnection?.endTurn();
+            browserConnection?.endTurn(); chromeConnection?.endTurn();
             computerConnection?.revoke();
             turnController?.abort();
             turnController = null;
@@ -299,7 +302,7 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
           return;
         }
         cancelled = true;
-        browserConnection?.endTurn();
+        browserConnection?.endTurn(); chromeConnection?.endTurn();
         computerConnection?.revoke();
         turnController?.abort();
         interrupting = true;
@@ -314,12 +317,12 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
         if (closing) return closing;
         closed = true;
         lifetime.abort();
-        browserConnection?.endTurn();
+        browserConnection?.endTurn(); chromeConnection?.endTurn();
         turnController?.abort();
         closing = (async () => {
           try { await runtime?.close(); await reader; await tail; }
           finally {
-            try { await Promise.all([computerConnection?.dispose(), browserConnection?.dispose()]); }
+            try { await Promise.all([computerConnection?.dispose(), browserConnection?.dispose(), chromeConnection?.dispose()]); }
             finally {
               sessions.delete(session);
               await releaseCwd();
@@ -357,10 +360,13 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
       }
       if (options.tools?.browser) {
         if (!deps.browserMcp) throw new Error("agent_browser_unavailable");
-        browserConnection = deps.browserMcp.connectPlugin({
+        const binding = {
           scopeId: options.tools.browser.scopeId,
           enabled: () => !closed && active && !cancelled && !turnController?.signal.aborted,
-        });
+        };
+        browserConnection = deps.browserMcp.connectPlugin(binding);
+        chromeConnection = deps.chromeMcp?.connectPlugin(binding) ?? undefined;
+        if (chromeConnection) embeddedServers.push({ name: FLEET_CHROME_MCP_SERVER, server: chromeConnection.embeddedServer, toolNames: chromeConnection.toolNames, tools: chromeConnection.tools, ...(chromeConnection.instructions ? { instructions: chromeConnection.instructions } : {}) });
         embeddedServers.push({ name: FLEET_BROWSER_MCP_SERVER, server: browserConnection.embeddedServer, toolNames: browserConnection.toolNames, tools: browserConnection.tools, ...(browserConnection.instructions ? { instructions: browserConnection.instructions } : {}) });
       }
       const groups = [...(options.tools?.custom ?? [])];

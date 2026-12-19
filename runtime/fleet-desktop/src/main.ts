@@ -59,6 +59,8 @@ import { createDisabledNativeUpdateActions, type NativeUpdateActions } from "./u
 import { createShellUpdater, type ShellUpdater } from "./shell-update.js";
 import { createTitleBarOverlayRefresher, type TitleBarOverlayRefresher, type DesktopTitleBarOverlay } from "./title-bar-overlay-refresh.js";
 import { createOwnScreenComputerCapture, openScreenRecordingSettings, requestAccessibilityPermission } from "./computer-capture.js";
+import { createFleetChromeHost } from "./fleet-chrome/host.js";
+import { connectFleetChrome } from "./fleet-chrome-connection.js";
 import { computerUseHelperConfiguration, createComputerUseHost } from "./computer-use-host.js";
 import { createBrowserPasswordPageAgent, type PasswordPrompt } from "./browser-password-page.js";
 import { createDesktopBrowserViews, type BrowserSurfaceHost } from "./browser-views.js";
@@ -369,6 +371,11 @@ async function boot(): Promise<void> {
     platform: browserPlatform, hostLabel: browserHostLabel, helper: computerUseHelper, log: (message) => logger.info(message),
   }) : null;
   let computerUseHost = startComputerUseHost();
+  const startChrome = () => browserPlatform ? connectFleetChrome(createFleetChromeHost({
+    nodePath: desktopResources.nodePath, dataDir: environment.dataDir, channel: isPackaged ? "prod" : "dev",
+    copyClipboard: (text) => clipboard.writeText(text), log: (message) => logger.info(message),
+  })) : null;
+  let chromeConnection = startChrome();
   let overlayRefresher: TitleBarOverlayRefresher | null = null;
   /**
    * 줌·모니터가 바뀌면 네이티브 크롬의 기하를 다시 맞춘다. Windows는 캡션 버튼 스트립의
@@ -831,6 +838,7 @@ async function boot(): Promise<void> {
     }
     if (quitting || generation !== appliedManagedSyncGeneration) return;
     computerUseHost?.sync(next);
+    chromeConnection?.sync(next);
     if (!open()) return;
     await browserHost.sync(next, shownOrigin, open);
     ownScreenStreamPublisher?.syncManagedConnections(next);
@@ -2752,6 +2760,11 @@ async function boot(): Promise<void> {
       // 한 대상의 정지 실패로 다른 대상의 정지가 진행 중일 때 관리 권한을 복원하지 않는다.
       const tasks = [
         async () => {
+          const chrome = chromeConnection;
+          chromeConnection = null;
+          await chrome?.stop();
+        },
+        async () => {
           const stopping = computerUseHost;
           computerUseHost = null;
           await stopping?.stop();
@@ -2793,6 +2806,7 @@ async function boot(): Promise<void> {
     onQuitPreparationFailed: async () => {
       await Promise.allSettled([homeTransition, wslConsoles?.recoverFromFailedQuit()]);
       computerUseHost ??= startComputerUseHost();
+      chromeConnection ??= startChrome();
       managedUpdates.resume();
       quitting = false;
       startManagedObservation();

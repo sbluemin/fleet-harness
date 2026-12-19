@@ -108,6 +108,7 @@ export async function startConsoleExecution(
     chatTransport.invalidateTicketsForSession(payload.objectiveId);
     // 브라우저 컨텍스트(탭·쿠키)도 Objective 과 함께 사라진다 — 남겨 두면 엔진이 유휴 종료에 닿지 못한다.
     ctx.host.browserMcp?.revokeObjective(payload.objectiveId);
+    ctx.host.chromeMcp?.revokeObjective(payload.objectiveId);
     // 닫힌 Objective 이 띄운 허용 요청은 답할 자리가 없다 — 붙잡힌 호출을 푼다.
     ctx.host.useRequests?.settle(payload.objectiveId);
   });
@@ -136,6 +137,7 @@ export async function startConsoleExecution(
       ctx.host.useRequests?.leave(scope.contextId, scope.participantId);
       if (!ctx.host.useContext || ctx.host.useContext.turnGrantEnds(scope.contextId, scope.participantId)) ctx.host.useRequests?.settle(scope.contextId);
       ctx.host.browserMcp?.endAgentSession(objectiveId);
+      ctx.host.chromeMcp?.endAgentSession(objectiveId);
       ctx.host.computerUseMcp?.endParticipant(objectiveId);
     },
   });
@@ -164,6 +166,7 @@ export async function startConsoleExecution(
       chatTransport.invalidateTicketsForSession(objectiveRecord.id);
       await agent.stopForArchive(objectiveRecord.id);
       await ctx.host.browserMcp?.revokeObjective(objectiveRecord.id);
+      await ctx.host.chromeMcp?.revokeObjective(objectiveRecord.id);
       ctx.host.computerUseMcp?.revokeObjective(objectiveRecord.id);
       ctx.host.useRequests?.settle(objectiveRecord.id);
     },

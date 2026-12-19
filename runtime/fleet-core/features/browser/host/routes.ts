@@ -10,6 +10,7 @@ import type { BrowserPasswordShellCommand } from "@fleet-console/protocol/deskto
 import { browserPasswordHttpError, browserPasswordId, browserPasswordOrigin, browserPasswordSecret, browserPasswordUsername } from "./passwords.js";
 
 interface BrowserRouteDeps {
+  readonly chrome?: Pick<ReturnType<typeof import("./chrome-relay.js").createChromeRelay>, "status" | "run">;
   readonly browserService: BrowserService;
   readonly desktopEngine: DesktopEngine;
   readonly suggestionSettings?: {
@@ -88,6 +89,27 @@ export function createBrowserRouter(deps: BrowserRouteDeps): RouteHandler {
     if (req.method === "GET" && pathname === "/api/v1/browser") {
       const body = withSurface(req, browserService.status());
       writeJson(res, 200, body.surfaceMode === "remote" ? { ...body, viewerOpen: deps.remoteViewerOpen?.(req) ?? false } : body);
+      return true;
+    }
+    if (pathname === "/api/v1/browser/chrome/status" || pathname === "/api/v1/browser/chrome/setup") {
+      res.setHeader("Cache-Control", "no-store");
+      const setup = pathname.endsWith("/setup");
+      if (!isLoopbackListener(req) || !isNativeBrowserWrite(req) ||
+          !(isExactConsoleOrigin(req) || (!setup && isSameOriginConsoleRead(req)) || isManagingDesktopProcess(req))) {
+        writeJson(res, 403, { error: "forbidden" });
+        return true;
+      }
+      if (req.method !== (setup ? "POST" : "GET")) { writeJson(res, 405, { error: "method_not_allowed" }); return true; }
+      const status = deps.chrome?.status();
+      if (!deps.chrome || !status) { writeJson(res, 503, { error: "chrome_host_unavailable" }); return true; }
+      if (!setup) { writeJson(res, 200, status); return true; }
+      const body = await readJsonBody<unknown>(req, 4096);
+      if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).length) {
+        writeJson(res, 400, { error: "invalid_request" }); return true;
+      }
+      const result = await deps.chrome.run({ action: "setup", owner: "settings", participant: "settings", input: {} });
+      if (result.error) writeJson(res, 503, { error: "chrome_setup_failed" });
+      else writeJson(res, 200, deps.chrome.status());
       return true;
     }
     if (pathname === "/api/v1/browser/suggestion-settings") return serveSuggestionSettings(req, res);

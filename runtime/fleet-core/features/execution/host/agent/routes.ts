@@ -150,6 +150,8 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
   const readAgentCliPaths = async () => (await agentCliPathStore.read()).paths;
   const computerUseMcp = ctx.host.computerUseMcp?.connect();
   if (computerUseMcp) ctx.host.lifecycle.registerCleanup(() => computerUseMcp.dispose());
+  const chromeMcp = ctx.host.chromeMcp?.connect();
+  if (chromeMcp) ctx.host.lifecycle.registerCleanup(() => chromeMcp.dispose());
   const browserMcp = ctx.host.browserMcp?.connect();
   if (browserMcp) ctx.host.lifecycle.registerCleanup(() => browserMcp.dispose());
   const recordMcp = browserMcp && ctx.host.recordMcp?.connect(browserMcp, computerUseMcp,
@@ -176,7 +178,7 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
     return stored || null;
   };
   const runtime = await createFleetAgentRuntimeLifecycle({
-    additionalMcpSessions: [ctx.host.admiralMcp.connect(), ...(computerUseMcp ? [computerUseMcp] : []), ...(browserMcp ? [browserMcp] : []), ...(recordMcp ? [recordMcp] : [])],
+    additionalMcpSessions: [ctx.host.admiralMcp.connect(), ...(computerUseMcp ? [computerUseMcp] : []), ...(browserMcp ? [browserMcp] : []), ...(chromeMcp ? [chromeMcp] : []), ...(recordMcp ? [recordMcp] : [])],
     onFailure: ctx.recordFailure,
   });
   const observability = createConsoleObservabilityStore({
@@ -1477,7 +1479,7 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
           // 이미 있는 원장에만 전달하고 잠든 세션은 깨우지 않는다.
           chatRegistry.get(recipientObjectiveId)?.noteReceived({ id: `${node.id}:${toolUseId}`, from, senderObjectiveId: node.id, text });
         },
-        cancelComputerUse: () => { computerUseMcp?.cancelSession(mcpTokenLabel); browserMcp?.cancelSession(mcpTokenLabel); },
+        cancelComputerUse: () => { computerUseMcp?.cancelSession(mcpTokenLabel); browserMcp?.cancelSession(mcpTokenLabel); chromeMcp?.cancelSession(mcpTokenLabel); },
         ...(chatModelSpeed ? { modelSpeed: chatModelSpeed } : {}),
         // Read at every new SDK child, not when the resident chat is created.
         resolveAdditionalDisallowedTools: () => {
