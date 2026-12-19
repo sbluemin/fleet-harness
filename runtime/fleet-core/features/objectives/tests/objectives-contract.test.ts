@@ -4185,12 +4185,22 @@ describe("Objectives contract", () => {
     const legacyByName = new Map(legacy.map((tool) => [tool.name, tool] as const));
     for (const tool of [...commander, ...member]) {
       const old = [...Object.entries(COMMANDER_TOOL_RENAMES), ...Object.entries(MEMBER_TOOL_RENAMES)].find(([, renamed]) => renamed === tool.name)?.[0] ?? tool.name;
-      // mine 만 공통 문장 뒤에 그 역할의 기본 역할이 붙는다.
+      // mine 은 공통 문장 뒤에 그 역할의 기본 역할이 붙고, message 는 역할별 설명으로 갈린다.
       if (old === "mine") expect(tool.description.startsWith(`${legacyByName.get(old)!.description} `)).toBe(true);
+      else if (old === "message") expect(tool.description).not.toBe(legacyByName.get(old)!.description);
       else expect(tool.description).toBe(legacyByName.get(old)!.description);
     }
     // 지휘관과 구성원은 서로 다른 기본 역할을 받는다.
     expect(commander.find((tool) => tool.name === "objective_mine")!.description).not.toBe(member.find((tool) => tool.name === "objective_mine")!.description);
+    // 메시지 도구 설명은 역할별로 갈린다: 지휘관은 구성원 대상과 구성원의 message_commander 보고 경로를 안내받고, 구성원은 지휘관 대상만 안내받는다.
+    const commanderMessage = commander.find((tool) => tool.name === "member_message")!.description;
+    const memberMessage = member.find((tool) => tool.name === "message_commander")!.description;
+    expect(commanderMessage).not.toBe(memberMessage);
+    expect(commanderMessage).toContain("message_commander");
+    expect(commanderMessage).toContain("to: \"commander\"");
+    expect(commanderMessage).not.toContain("Send one message to the Commander");
+    expect(memberMessage).toContain("to: \"commander\"");
+    expect(memberMessage).not.toContain("to a roster member");
     // 지휘관 전용 15개는 구성원 서버에 실리지 않는다 — 수신 자체가 없어 거절이 생기지 않는다. message 는 역할마다 이름이 다르다.
     for (const tool of commander) {
       if (tool.name === "member_message" || ([...FLEET_MEMBER_TOOL_NAMES] as readonly string[]).includes(tool.name)) continue;

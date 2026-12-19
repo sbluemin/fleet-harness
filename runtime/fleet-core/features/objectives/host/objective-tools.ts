@@ -60,9 +60,16 @@ const RETROSPECTIVE_FORMAT = `A retrospective is wentWell: 1–${MAX_RETRO_PAIRS
 const MINE_COMMON = "An objective organizes a brief, success criteria and missions on one board. Returns your role and the board as that role sees it. planning: true means the person requested a lineup, not execution. Notices quote words the person added during work.";
 const MINE_COMMANDER_ROLE = "Plan and lead the objective through hand-off. Only the Commander changes the board through fleet-commander. Size the member lineup to the objective's scale; prioritize parallel missions wherever dependencies allow. Own verification of the work; the Commodore evaluates the outcome. Enlist review-only members only when necessary for this objective, not as a routine extra layer. Never ask the person directly; use consult_ask for decisions beyond your authority.";
 const MINE_MEMBER_ROLE = "Carry out your assigned missions and report to the Commander with message_commander. The board is read-only to you; you may seal evidence. Never ask the person directly; take needed decisions and directives that seem reversed or unreadable to the Commander first.";
-/** 역할 서버가 싣는 `mine` 설명에 그 역할의 기본 역할을 덧붙인다. */
-const withMineRole = (tools: readonly ConsoleMcpTool[], role: string): readonly ConsoleMcpTool[] =>
-  tools.map((tool) => (tool.name === "mine" ? { ...tool, description: `${MINE_COMMON} ${role}` } : tool));
+const MESSAGE_DELIVERY = "Delivery is queued across relaunches and permission prompts; nothing is dropped. SendMessage and ListAgents are not a channel.";
+const MESSAGE_COMMANDER_DESCRIPTION = `Send one message from the Commander to a roster member by id or role (not session name). Members do not have member_message; they report to the Commander with fleet-member's message_commander (to: "commander"). ${MESSAGE_DELIVERY}`;
+const MESSAGE_MEMBER_DESCRIPTION = `Send one message or report from a member to the Commander (to: "commander"). Members cannot message other members. ${MESSAGE_DELIVERY}`;
+/** 역할 서버가 싣는 `mine`·`message` 설명을 그 역할에 맞게 나눈다. */
+const withRoleDescriptions = (tools: readonly ConsoleMcpTool[], mineRole: string, messageDescription: string): readonly ConsoleMcpTool[] =>
+  tools.map((tool) => {
+    if (tool.name === "mine") return { ...tool, description: `${MINE_COMMON} ${mineRole}` };
+    if (tool.name === "message") return { ...tool, description: messageDescription };
+    return tool;
+  });
 
 /** 지휘관 역할 서버 이름. 지휘관 세션에만 토큰을 낸다(예약 등록·역할 승인). */
 export const FLEET_COMMANDER_MCP_SERVER = "fleet-commander";
@@ -418,7 +425,7 @@ export function createObjectiveMcpTools(ctx: ObjectivesFeatureDeps, store: Objec
         const sent = await launch.relay(caller.objectiveId, args.to, args.text, { ...(args.replyTo ? { replyTo: args.replyTo } : {}) });
         return text({ messageId: sent.messageId, to: sent.to, delivery: sent.delivery });
       }),
-    commanderTool("muster", "Prepare every roster member: absent members launch waiting for a first message, and dormant terminal members resume their session. Preparation starts no member task turn; routing may make a paid model call. A member knows only what it has been sent and what it has read, so the first message to each member carries its context; its results reach the board only via its report and the Commander's mission_complete. Refused members come back as failed with the host's error code; the others proceed.",
+    commanderTool("muster", "Prepare every roster member: absent members launch waiting for a first message, and dormant terminal members resume their session. Preparation starts no member task turn; routing may make a paid model call. A member knows only what it has been sent and what it has read, so the first message to each member carries its context; its results reach the board only via its message_commander report and the Commander's mission_complete. Refused members come back as failed with the host's error code; the others proceed.",
       z.object({}).strict(),
       async (_args, objective) => {
         if (objective.planning) return refuse("planning_only", { hint: PLANNING_ONLY });
@@ -496,7 +503,7 @@ export function createObjectiveMcpTools(ctx: ObjectivesFeatureDeps, store: Objec
  * 구성원 전용 필터는 구성원 서버 임무에서 같은 원천으로 가른다.
  */
 export function createCommanderMcpTools(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, launch: LaunchService, prStatus?: PrStatusService): readonly ConsoleMcpTool[] {
-  return withAntigravitySchemas(renamedTools(withMineRole(createObjectiveMcpTools(ctx, store, launch, prStatus), MINE_COMMANDER_ROLE), COMMANDER_TOOL_RENAMES));
+  return withAntigravitySchemas(renamedTools(withRoleDescriptions(createObjectiveMcpTools(ctx, store, launch, prStatus), MINE_COMMANDER_ROLE, MESSAGE_COMMANDER_DESCRIPTION), COMMANDER_TOOL_RENAMES));
 }
 
 /**
@@ -505,7 +512,7 @@ export function createCommanderMcpTools(ctx: ObjectivesFeatureDeps, store: Objec
  */
 export function createMemberMcpTools(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, launch: LaunchService, prStatus?: PrStatusService): readonly ConsoleMcpTool[] {
   const allowed = new Set<string>(Object.keys(MEMBER_TOOL_RENAMES));
-  return withAntigravitySchemas(renamedTools(withMineRole(createObjectiveMcpTools(ctx, store, launch, prStatus).filter((tool) => allowed.has(tool.name)), MINE_MEMBER_ROLE), MEMBER_TOOL_RENAMES));
+  return withAntigravitySchemas(renamedTools(withRoleDescriptions(createObjectiveMcpTools(ctx, store, launch, prStatus).filter((tool) => allowed.has(tool.name)), MINE_MEMBER_ROLE, MESSAGE_MEMBER_DESCRIPTION), MEMBER_TOOL_RENAMES));
 }
 
 /** 인계 대기가 아닌 이유 — 남은 임무·미충족 기준 번호, 이미 넘겼거나 완료된 목표. */
@@ -536,7 +543,7 @@ export function handoffPrompt(objective: Objective): string {
     "Every mission is done and every criterion is met: the objective awaits hand-off, and it reaches board review only through hand_off.",
     `Only follow-up candidates carry beyond this objective; mission records and messages end with it, so a finding that is not a candidate reaches no later objective. ${handoffInventory(objective)} A hand-off with no follow-up candidates is valid.`,
     members
-      ? "The hand-off step: the Commander requests each member's retrospective with member_message, gathers them, and synthesizes them with its own into the retrospective that hand_off carries. Members also report the worktrees, branches and isolated processes they created for this objective and whether they are still in use. Before hand_off, the Commander removes those it has confirmed as this objective's that no session still uses, except one holding unmerged work the person has not authorized discarding; it records why each kept one stays. One only its creator may remove goes back to that member. Resources of other sessions or objectives, or of uncertain ownership, stay untouched. member_muster prepares chat members and resumes dormant terminal members."
+      ? "The hand-off step: the Commander requests each member's retrospective with member_message (members reply via message_commander), gathers them, and synthesizes them with its own into the retrospective that hand_off carries. Members also report the worktrees, branches and isolated processes they created for this objective and whether they are still in use. Before hand_off, the Commander removes those it has confirmed as this objective's that no session still uses, except one holding unmerged work the person has not authorized discarding; it records why each kept one stays. One only its creator may remove goes back to that member. Resources of other sessions or objectives, or of uncertain ownership, stay untouched. member_muster prepares chat members and resumes dormant terminal members."
       : "The hand-off step: the Commander writes the retrospective that hand_off carries.",
   ].join("\n\n");
 }
