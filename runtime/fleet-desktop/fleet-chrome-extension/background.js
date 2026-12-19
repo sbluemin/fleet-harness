@@ -9,7 +9,7 @@ let port = null;
 let reconnectTimer = null;
 let reconnectAttempt = 0;
 let cachedHostName = null;
-let cachedProfileId = null;
+let identity;
 
 function utf8ByteLength(text) {
   return new TextEncoder().encode(text).byteLength;
@@ -34,21 +34,11 @@ async function resolveHostName() {
 }
 
 async function resolveProfileId() {
-  if (cachedProfileId) return cachedProfileId;
-  try {
-    const stored = await chrome.storage.local.get(PROFILE_ID_KEY);
-    if (typeof stored?.[PROFILE_ID_KEY] === "string" && stored[PROFILE_ID_KEY].length > 0) {
-      cachedProfileId = stored[PROFILE_ID_KEY];
-      return cachedProfileId;
-    }
-    const created = crypto.randomUUID();
-    await chrome.storage.local.set({ [PROFILE_ID_KEY]: created });
-    cachedProfileId = created;
-    return created;
-  } catch {
-    cachedProfileId = crypto.randomUUID();
-    return cachedProfileId;
-  }
+  const stored = await chrome.storage.local.get(PROFILE_ID_KEY);
+  if (typeof stored?.[PROFILE_ID_KEY] === "string" && stored[PROFILE_ID_KEY]) return stored[PROFILE_ID_KEY];
+  const created = crypto.randomUUID();
+  await chrome.storage.local.set({ [PROFILE_ID_KEY]: created });
+  return created;
 }
 
 function sendSafe(activePort, message) {
@@ -126,7 +116,16 @@ async function notifyDisconnect() {
 
 async function connect() {
   if (port) return;
-  const [hostName, profileId] = await Promise.all([resolveHostName(), resolveProfileId()]);
+  // onInstalled, onStartup and module evaluation can all race on first boot.
+  // Use one durable profile id for the handshake, including after an update.
+  identity ??= Promise.all([resolveHostName(), resolveProfileId()]);
+  const resolved = await identity.catch(() => null);
+  if (!resolved) {
+    identity = undefined;
+    scheduleReconnect();
+    return;
+  }
+  const [hostName, profileId] = resolved;
   if (port) return;
   let activePort;
   try {
@@ -136,10 +135,10 @@ async function connect() {
     return;
   }
   port = activePort;
-  reconnectAttempt = 0;
 
   activePort.onMessage.addListener((msg) => {
     if (!msg || typeof msg !== "object") return;
+    reconnectAttempt = 0;
     if (msg.type === "reload") {
       try {
         chrome.runtime.reload();
@@ -158,7 +157,9 @@ async function connect() {
   });
 
   activePort.onDisconnect.addListener(() => {
-    if (port === activePort) port = null;
+    void chrome.runtime.lastError;
+    if (port !== activePort) return;
+    port = null;
     void notifyDisconnect();
     scheduleReconnect();
   });
