@@ -78,6 +78,7 @@ import { API_CONTRACT_MAJOR, API_CONTRACT_MINOR, API_CONTRACT_PATH, CONSOLE_UPDA
 import { CONSOLE_LIFECYCLE_WIRE, CONSOLE_STOP_REQUEST_PATH, CONSOLE_STOP_REQUEST_REVISION, OWNED_GROUP_TERM_GRACE_MS } from "@fleet-console/protocol/lifecycle";
 import { DesktopEngine } from "../../../features/browser/host/desktop-engine.js";
 import { FLEET_CHROME_PATH } from "@fleet-console/protocol/desktop";
+import { CHROME_PREVIEW_PATH } from "@fleet-console/protocol/features/browser/shared/chat-preview";
 import { createChromeRelay } from "../../../features/browser/host/chrome-relay.js";
 import { createChromeMcpHost } from "../../../features/browser/host/chrome-mcp.js";
 import { createBrowserMcpHost, type BrowserMcpDeps, SESSION_BROWSER_OWNER_PREFIX } from "../../../features/browser/host/mcp.js";
@@ -526,6 +527,7 @@ export const SERVER_API_CATALOG: readonly ApiCatalogEntry[] = [
   { method: "GET", path: FLEET_CHROME_PATH, summary: "Stream Chrome commands to the managing Desktop.", category: "Desktop", gate: "lock-token", transport: "sse" },
   { method: "POST", path: FLEET_CHROME_PATH, summary: "Receive Chrome status and responses from the managing Desktop.", category: "Desktop", gate: "lock-token", transport: "http" },
   { method: "GET", path: "/api/v1/browser/chrome/status", summary: "Read the Chrome extension connection status.", category: "Console Execution", gate: "origin-write", transport: "http" },
+  { method: "GET", path: CHROME_PREVIEW_PATH, summary: "Read the controlled Chrome tab preview on the managing Desktop.", category: "Console Execution", gate: "origin-write", transport: "http" },
   { method: "POST", path: "/api/v1/browser/chrome/setup", summary: "Prepare the Chrome extension on the managing Desktop.", category: "Console Execution", gate: "origin-strict", transport: "http" },
   { method: "POST", path: "/api/v1/browser/chrome/copy", summary: "Copy the prepared Chrome extension folder path on the managing Desktop.", category: "Console Execution", gate: "origin-strict", transport: "http" },
   { method: "GET", path: DESKTOP_COMPUTER_USE_EVENTS_PATH, summary: "Stream Computer Use helper commands (spawn, stdin, kill) to the managing Desktop only. The Desktop owns the helper process.", category: "Desktop", gate: "lock-token", transport: "sse" },
@@ -1281,7 +1283,10 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     dataDir: durablePaths.dir,
     log: (message) => process.stdout.write(`[fleet-browser] ${message}\n`),
   });
-  const chrome = createChromeRelay({ isLoopbackListener, managerGate, writeJson, readJsonBody, encodeSseData });
+  const chrome = createChromeRelay({
+    isLoopbackListener, managerGate, writeJson, readJsonBody, encodeSseData,
+    onPreviewChange: scheduleObjectiveUseBroadcast,
+  });
   featureCleanupCallbacks.add(() => chrome.dispose());
   const browserDeps: BrowserMcpDeps = {
     transport: mcpHttp.transport,
@@ -2903,7 +2908,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     const computerOperators = localComputerOperators();
     const ids = (values: (string | null)[]) => [...new Set(values.filter((v): v is string => v !== null))];
     return { ...summary, computerOperators,
-      ...(native ? { browserPreviews: browserService.chatPreviews() } : {}),
+      ...(native ? { browserPreviews: [...browserService.chatPreviews(), ...chrome.previews()] } : {}),
       computer: ids(computerOperators.map((op) => op.objectiveId)),
       computerActor: computerOperators.length === 1 ? computerOperators[0]!.actor : null,
       computerCommodores: ids(computerOperators.map((op) => op.commodoreId)),
