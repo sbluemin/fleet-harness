@@ -48,6 +48,11 @@ const GUARD_PILL_PAD_X = 24;
 const GUARD_PILL_PAD_TOP = 24;
 const GUARD_PILL_PAD_BOTTOM = 18;
 
+// The native guard slot intercepts hits even in the transparent padding around the pill.
+export function guardPillInset(height = GUARD_PILL_DEFAULT_HEIGHT_PX): number {
+  return Math.ceil(height) + GUARD_PILL_PAD_TOP + GUARD_PILL_PAD_BOTTOM;
+}
+
 function clampRectInside(
   candidate: BridgePopupRect,
   container: ViewportRect,
@@ -203,7 +208,7 @@ export function computeGuardSlotRect(rects: {
   }
 
   const pillWidth = Math.min(page.width, GUARD_PILL_DEFAULT_WIDTH_PX + GUARD_PILL_PAD_X * 2);
-  const pillHeight = Math.min(page.height, GUARD_PILL_DEFAULT_HEIGHT_PX + GUARD_PILL_PAD_TOP + GUARD_PILL_PAD_BOTTOM);
+  const pillHeight = Math.min(page.height, guardPillInset());
   const x = page.x + (page.width - pillWidth) / 2;
   const y = page.y + page.height - pillHeight;
   return clampRectInside({ x, y, width: pillWidth, height: pillHeight }, page);

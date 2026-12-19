@@ -24,6 +24,7 @@ import {
   type KeyboardEvent,
   type PointerEvent,
   type ReactElement,
+  type RefObject,
 } from "react";
 
 import type { ChromeBridgeClient, ChromeControl, ChromeSnapshot } from "../../../bridge/chrome.js";
@@ -57,6 +58,7 @@ function formatCountdown(seconds: number): string {
 export interface ControlGuardProps {
   readonly state: ChromeSnapshot;
   readonly control: ChromeControl;
+  readonly pillRef: RefObject<HTMLDivElement | null>;
   readonly t: ChromeTranslator;
   readonly actions: ChromeBridgeClient;
   readonly pageRect: ViewportRect | null;
@@ -68,13 +70,13 @@ const SPECTRUM_SIDES = ["top", "bottom", "left", "right"] as const;
 export function ControlGuard({
   state,
   control,
+  pillRef,
   t,
   actions,
   pageRect,
   viewportPan = null,
 }: ControlGuardProps): ReactElement {
   const guardRef = useRef<HTMLDivElement | null>(null);
-  const pillRef = useRef<HTMLDivElement | null>(null);
   const poolCtx = useChromePopupPool();
   const pool = poolCtx?.pool ?? null;
   const hostRect = poolCtx?.hostRect ?? null;
@@ -178,6 +180,7 @@ export function ControlGuard({
     };
   }, [
     pool,
+    pillRef,
     hostRect,
     blocksPage,
     control.holder,
