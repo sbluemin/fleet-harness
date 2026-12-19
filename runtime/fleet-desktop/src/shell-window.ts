@@ -1,4 +1,4 @@
-import type { BaseWindow, Rectangle, TitleBarOverlayOptions, View, WebContents, WebContentsView } from "electron";
+import type { BaseWindow, Rectangle, TitleBarOverlayOptions, WebContents, WebContentsView } from "electron";
 import { CONVERSATION_TOP_ROW } from "./window-policy.js";
 
 /**
@@ -39,8 +39,8 @@ export interface DesktopViewStack {
   ): DesktopViewPointerTarget | null;
   /** 불투명한 Console 뒤에 두고 캡션 단추 영역을 피한다(`parkedNativeBounds`). */
   parkBrowser(view: WebContentsView): void;
-  /** Console 앞, veil 아래 — 사용자가 보고 만지는 자리. `clipBounds`가 있으면 부모 클립 뷰 안에서 그 사각형으로 자른다. */
-  presentBrowser(view: WebContentsView, clipBounds?: Rectangle | null): void;
+  /** Console 앞, veil 아래 — 사용자가 보고 만지는 자리. */
+  presentBrowser(view: WebContentsView): void;
   removeBrowser(view: WebContentsView): void;
   /** 종료 인사 — 모든 뷰 위. 떠나는 창에서는 무엇도 그 앞에 서지 않는다. */
   presentVeil(view: WebContentsView): void;
@@ -71,31 +71,19 @@ export interface DesktopShellWindow {
   setTitleBarOverlay(options: TitleBarOverlayOptions): void;
 }
 
-export interface DesktopViewStackOptions {
-  /** 1:1 고정 뷰포트가 패널을 넘길 때 네이티브 페이지 뷰를 패널 사각형 안으로 자르는 부모 `View` 생성기. */
-  readonly createClipView?: () => View;
-}
-
-export function createDesktopViewStack(
-  base: BaseWindow,
-  consoleView: WebContentsView,
-  options?: DesktopViewStackOptions,
-): DesktopViewStack {
+export function createDesktopViewStack(base: BaseWindow, consoleView: WebContentsView): DesktopViewStack {
   const parked = new Set<WebContentsView>();
   const presented = new Set<WebContentsView>();
-  const clipViews = new Map<WebContentsView, View>();
   let veil: WebContentsView | null = null;
   let popupPool: { parked: readonly WebContentsView[]; active: readonly WebContentsView[] } | null = null;
 
-  const presentedStackView = (view: WebContentsView): View => clipViews.get(view) ?? view;
-
-  const buildVisibleStack = (): View[] => [
+  const buildVisibleStack = (): WebContentsView[] => [
     consoleView,
-    ...[...presented].map(presentedStackView),
+    ...presented,
     ...(popupPool ? popupPool.active : []),
   ];
 
-  const containsDipPoint = (view: View, pt: { readonly x: number; readonly y: number }): Rectangle | null => {
+  const containsDipPoint = (view: WebContentsView, pt: { readonly x: number; readonly y: number }): Rectangle | null => {
     if (typeof view.getVisible === "function" && !view.getVisible()) return null;
     const bounds = typeof view.getBounds === "function" ? view.getBounds() : null;
     if (!bounds || bounds.width <= 0 || bounds.height <= 0) return null;
@@ -104,19 +92,11 @@ export function createDesktopViewStack(
       : null;
   };
 
-  const detachClipView = (view: WebContentsView): void => {
-    const clip = clipViews.get(view);
-    if (!clip) return;
-    clipViews.delete(view);
-    try { clip.removeChildView(view); } catch { /* 이미 떨어졌다. */ }
-    try { base.contentView.removeChildView(clip); } catch { /* 이미 떨어졌다. */ }
-  };
-
   /** 이미 붙은 뷰는 remove 없이 addChildView(index) 로만 재정렬한다 — CDP 스냅샷마다 renderer churn 을 막는다. */
   const relayout = (): void => {
     if (typeof base.isDestroyed === "function" && base.isDestroyed()) return;
     const root = base.contentView;
-    const ordered: View[] = [
+    const ordered: WebContentsView[] = [
       ...parked,
       ...(popupPool ? popupPool.parked : []),
       ...buildVisibleStack(),
@@ -142,46 +122,20 @@ export function createDesktopViewStack(
   };
 
   const parkBrowser = (view: WebContentsView): void => {
-    const hadClip = clipViews.has(view);
-    if (!hadClip && parked.has(view) && !presented.has(view)) return;
-    detachClipView(view);
+    if (parked.has(view) && !presented.has(view)) return;
     presented.delete(view);
     parked.add(view);
     relayout();
   };
 
-  const presentBrowser = (view: WebContentsView, clipBounds?: Rectangle | null): void => {
-    const wantClip = clipBounds !== undefined && clipBounds !== null && typeof options?.createClipView === "function";
-    if (!wantClip) {
-      const hadClip = clipViews.has(view);
-      if (!hadClip && presented.has(view) && !parked.has(view)) return;
-      detachClipView(view);
-      parked.delete(view);
-      presented.add(view);
-      relayout();
-      return;
-    }
-    let clip = clipViews.get(view);
-    let created = false;
-    if (!clip) {
-      clip = options!.createClipView!();
-      clip.setBorderRadius?.(1);
-      clipViews.set(view, clip);
-      created = true;
-    }
-    clip.setBounds(clipBounds);
-    if (created) {
-      try { base.contentView.removeChildView(view); } catch { /* 아직 붙지 않음 */ }
-      clip.addChildView(view);
-    }
-    const changedState = created || !presented.has(view) || parked.has(view);
+  const presentBrowser = (view: WebContentsView): void => {
+    if (presented.has(view) && !parked.has(view)) return;
     parked.delete(view);
     presented.add(view);
-    if (changedState) relayout();
+    relayout();
   };
 
   const removeBrowser = (view: WebContentsView): void => {
-    detachClipView(view);
     parked.delete(view);
     presented.delete(view);
     try { base.contentView.removeChildView(view); } catch { /* 이미 떨어졌다. */ }
@@ -236,35 +190,10 @@ export function createDesktopViewStack(
       for (let i = sourceIndex - 1; i >= 0; i -= 1) {
         const candidate = visibleStack[i]!;
         if (candidate === sourceView) continue;
-        // 클립 부모 뷰이면 클립 영역 안에 점이 들어온 경우에만 자식 WebContentsView의 창 기준 좌표로 환산한다.
-        let clippedView: WebContentsView | null = null;
-        for (const [child, clip] of clipViews) {
-          if (clip === candidate) {
-            clippedView = child;
-            break;
-          }
-        }
-        if (clippedView) {
-          if (!clippedView.webContents || clippedView.webContents.isDestroyed()) continue;
-          const clipBounds = containsDipPoint(candidate, windowPointDip);
-          if (!clipBounds) continue;
-          const childBounds = typeof clippedView.getBounds === "function" ? clippedView.getBounds() : null;
-          if (!childBounds || childBounds.width <= 0 || childBounds.height <= 0) continue;
-          return {
-            boundsDip: {
-              x: clipBounds.x + childBounds.x,
-              y: clipBounds.y + childBounds.y,
-              width: childBounds.width,
-              height: childBounds.height,
-            },
-            webContents: clippedView.webContents,
-          };
-        }
-        const webView = candidate as WebContentsView;
-        if (!webView.webContents || webView.webContents.isDestroyed()) continue;
-        const bounds = containsDipPoint(webView, windowPointDip);
+        if (!candidate.webContents || candidate.webContents.isDestroyed()) continue;
+        const bounds = containsDipPoint(candidate, windowPointDip);
         if (bounds) {
-          return { boundsDip: bounds, webContents: webView.webContents };
+          return { boundsDip: bounds, webContents: candidate.webContents };
         }
       }
       return null;

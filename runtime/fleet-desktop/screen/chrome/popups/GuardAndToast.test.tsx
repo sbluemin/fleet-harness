@@ -48,6 +48,7 @@ function createMockActions() {
     deliverAttachment: make(),
     setViewport: make(),
     setViewportPan: make(),
+    sendViewportPanInput: make(),
     setViewerQuality: make(),
     setProfile: make(),
     setDefaultProfile: make(),

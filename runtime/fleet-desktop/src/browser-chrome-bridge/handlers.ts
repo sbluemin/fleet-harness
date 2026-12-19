@@ -713,6 +713,14 @@ export function createChromeBridgeHandlers(deps: ChromeBridgeHandlersDeps): Chro
       surface.setViewportPan?.(args.x, args.y);
     },
 
+    sendViewportPanInput(args, caller) {
+      const surface = authorize("sendViewportPanInput", args.surface, caller);
+      if (surface.kind !== "managed") return;
+      if (surface.control?.holder === "agent") return;
+      const { surface: _ignored, ...rest } = args;
+      surface.sendViewportPanInput?.(rest);
+    },
+
     setViewerQuality(args, caller) {
       const surface = authorize("setViewerQuality", args.surface, caller);
       if (surface.kind === "managed") return;

@@ -724,6 +724,7 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       "chrome.selectTab",
       "chrome.sendPresence",
       "chrome.sendRemoteInput",
+      "chrome.sendViewportPanInput",
       "chrome.setControl",
       "chrome.setDefaultProfile",
       "chrome.setDraft",
@@ -1373,6 +1374,7 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
     await callAction("chrome.deliverAttachment", { surface: homeSurface, kind: "screenshot", pngBase64: "iVBORw0KGgo=" });
     await callAction("chrome.setViewport", { surface: homeSurface, preset: "mobile" });
     await callAction("chrome.setViewportPan", { surface: homeSurface, x: 0, y: 120 });
+    await callAction("chrome.sendViewportPanInput", { surface: homeSurface, type: "down", x: 187, y: 772, button: 0, clickCount: 1 });
     await callAction("chrome.setViewerQuality", { surface: homeSurface, quality: "high" });
     await callAction("chrome.setProfile", { surface: homeSurface, profile: "default" });
     await callAction("chrome.setDefaultProfile", { surface: homeSurface, profile: null });

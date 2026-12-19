@@ -32,6 +32,7 @@ import { createChromeTranslator } from "./messages.js";
 import {
   activeTabOf,
   backgroundActiveActionOf,
+  computeEmulatedFrameInPage,
   deriveAddressBarOverflowLayout,
   deriveCrossSpaceHandoff,
   isAgentLocked,
@@ -60,6 +61,7 @@ import { SpacesPopover } from "./popups/SpacesPopover.js";
 import { SuggestionsPopover } from "./popups/SuggestionsPopover.js";
 import { TabRailFlyout } from "./popups/TabRailFlyout.js";
 import { TabsContextMenu } from "./popups/TabsContextMenu.js";
+import { ViewportPanInputOverlay } from "./popups/ViewportPanInputOverlay.js";
 import { TabStrip } from "./TabStrip.js";
 import type { ChromePopupPool } from "../slots/popups.js";
 import type {
@@ -622,6 +624,19 @@ function BrowserChromeInner({
   const flyoutRendered = flyoutOpen || (chromePool !== null && flyoutClosing && !horizontal && !state.pinned);
   const toastRendered = toastVisible || (chromePool !== null && closingToast !== null);
 
+  const effectiveViewport = activeTab?.viewport ?? state.chrome?.viewport ?? null;
+  const needsViewportPanOverlay =
+    state.viewOnly === null
+    && !hasInteractiveOverlay
+    && activePasswordSave === null
+    && activePasswordPicker === null
+    && activePageDialog === null
+    && !agentLocked
+    && effectiveViewport !== null
+    && effectiveViewport.preset !== "responsive"
+    && effectiveViewport.displayScale === "actual"
+    && (viewportPan.x > 0 || viewportPan.y > 0);
+
   const hasAnyPoolOverlay =
     activePopover !== null
     || activeModal !== null
@@ -633,7 +648,8 @@ function BrowserChromeInner({
     || remotePermissionPrompt !== null
     || toastRendered
     || flyoutRendered
-    || state.control !== null;
+    || state.control !== null
+    || needsViewportPanOverlay;
 
   const needsPageRect =
     activeModal !== null
@@ -643,7 +659,8 @@ function BrowserChromeInner({
     || remoteFileChooser !== null
     || remotePermissionPrompt !== null
     || state.control !== null
-    || toastRendered;
+    || toastRendered
+    || needsViewportPanOverlay;
 
   const layoutRevision = [
     state.orientation,
@@ -663,6 +680,7 @@ function BrowserChromeInner({
     crossSpaceHandoff?.spaceId ?? "",
     toastRendered ? "toast" : "",
     flyoutRendered ? "flyout" : "",
+    needsViewportPanOverlay ? `pan:${viewportPan.x},${viewportPan.y}` : "",
   ].join(":");
 
   const surfaceRect = useViewportRect(
@@ -1051,6 +1069,33 @@ function BrowserChromeInner({
           viewportPan={viewportPan}
         />
       )}
+
+      {needsViewportPanOverlay && pageRect !== null && pageRect.width > 0 && pageRect.height > 0 && effectiveViewport !== null && (() => {
+        const frame = computeEmulatedFrameInPage(
+          pageRect.width,
+          pageRect.height,
+          effectiveViewport,
+          state.zoom,
+          viewportPan,
+        );
+        if (frame.width < 1 || frame.height < 1) return null;
+        return (
+          <ViewportPanInputOverlay
+            state={state}
+            actions={actions}
+            frameRect={{
+              x: Math.round(pageRect.x + frame.offsetX),
+              y: Math.round(pageRect.y + frame.offsetY),
+              width: Math.round(frame.width),
+              height: Math.round(frame.height),
+            }}
+            viewportWidth={effectiveViewport.width}
+            viewportHeight={effectiveViewport.height}
+            panX={viewportPan.x}
+            panY={viewportPan.y}
+          />
+        );
+      })()}
     </div>
     </ChromePopupPoolProvider>
   );

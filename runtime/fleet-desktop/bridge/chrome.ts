@@ -87,6 +87,20 @@ export type ChromeLang = "ko" | "en";
 export type ChromeTabsOrientation = "vertical" | "horizontal";
 export type ChromeSurfaceMode = "pane" | "window";
 
+/** Mouse/wheel event forwarded while a 1:1 fixed viewport is panned inside a smaller pane. */
+export interface ChromeViewportPanInput {
+  readonly surface: ChromeSurfaceRef;
+  readonly type: "down" | "up" | "move" | "wheel";
+  readonly x: number;
+  readonly y: number;
+  readonly button?: 0 | 1 | 2;
+  readonly buttons?: number;
+  readonly clickCount?: number;
+  readonly deltaX?: number;
+  readonly deltaY?: number;
+  readonly modifiers?: number;
+}
+
 /** Identifies one Fleet Browser surface belonging to one registered server connection. */
 export interface ChromeSurfaceRef {
   readonly connectionId: string;
@@ -689,6 +703,56 @@ export const CHROME_BRIDGE_ACTIONS = {
       const surface = validateSurfaceRef(raw.surface);
       if (!surface || !isFiniteInRange(raw.x, 0, 4_096) || !isFiniteInRange(raw.y, 0, 4_096)) return null;
       return { surface, x: Math.round(raw.x), y: Math.round(raw.y) };
+    },
+  }),
+
+  sendViewportPanInput: defineAction({
+    name: "chrome.sendViewportPanInput",
+    budget: { capacity: 240, refillPerSecond: 120 },
+    detachedAllowed: true,
+    validate: (raw): ChromeViewportPanInput | null => {
+      if (!isRecord(raw)) return null;
+      const surface = validateSurfaceRef(raw.surface);
+      if (!surface) return null;
+      if (raw.type !== "down" && raw.type !== "up" && raw.type !== "move" && raw.type !== "wheel") return null;
+      if (!isFiniteInRange(raw.x, 0, 4_096) || !isFiniteInRange(raw.y, 0, 4_096)) return null;
+      const out: {
+        surface: ChromeSurfaceRef;
+        type: "down" | "up" | "move" | "wheel";
+        x: number;
+        y: number;
+        button?: 0 | 1 | 2;
+        buttons?: number;
+        clickCount?: number;
+        deltaX?: number;
+        deltaY?: number;
+        modifiers?: number;
+      } = { surface, type: raw.type, x: Math.round(raw.x), y: Math.round(raw.y) };
+      if (raw.button !== undefined) {
+        if (raw.button !== 0 && raw.button !== 1 && raw.button !== 2) return null;
+        out.button = raw.button;
+      }
+      if (raw.buttons !== undefined) {
+        if (typeof raw.buttons !== "number" || !Number.isInteger(raw.buttons) || raw.buttons < 0 || raw.buttons > 31) return null;
+        out.buttons = raw.buttons;
+      }
+      if (raw.clickCount !== undefined) {
+        if (typeof raw.clickCount !== "number" || !Number.isInteger(raw.clickCount) || raw.clickCount < 0 || raw.clickCount > 3) return null;
+        out.clickCount = raw.clickCount;
+      }
+      if (raw.deltaX !== undefined) {
+        if (!isFiniteInRange(raw.deltaX, -10_000, 10_000)) return null;
+        out.deltaX = Math.round(raw.deltaX);
+      }
+      if (raw.deltaY !== undefined) {
+        if (!isFiniteInRange(raw.deltaY, -10_000, 10_000)) return null;
+        out.deltaY = Math.round(raw.deltaY);
+      }
+      if (raw.modifiers !== undefined) {
+        if (typeof raw.modifiers !== "number" || !Number.isInteger(raw.modifiers) || raw.modifiers < 0 || raw.modifiers > 15) return null;
+        out.modifiers = raw.modifiers;
+      }
+      return out;
     },
   }),
 

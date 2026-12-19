@@ -8,7 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { app, BaseWindow, BrowserWindow, clipboard, dialog, globalShortcut, Menu, nativeImage, powerMonitor, protocol, safeStorage, screen, session, shell, systemPreferences, Tray, View, WebContentsView, type Session, type WebContents } from "electron";
+import { app, BaseWindow, BrowserWindow, clipboard, dialog, globalShortcut, Menu, nativeImage, powerMonitor, protocol, safeStorage, screen, session, shell, systemPreferences, Tray, WebContentsView, type Session, type WebContents } from "electron";
 
 import { recoverConsoleLockSlot } from "@fleet-console/lifecycle";
 import { DESKTOP_BROWSER_CLEAR_PROFILE, DESKTOP_BROWSER_FRAME_MAX_BYTES, DESKTOP_BROWSER_PROFILE_ID, REMOTE_FILE_CHOOSER_MAX_FILE_BYTES, REMOTE_FILE_CHOOSER_MAX_FILES, REMOTE_FILE_CHOOSER_MAX_TOTAL_BYTES, type DesktopBrowserPlatform, type RemoteBrowserUploadFile, type ViewerCaptureProfile } from "@fleet-console/protocol/desktop";
@@ -1539,7 +1539,6 @@ async function boot(): Promise<void> {
             ...(ownScreenDetachedSession
               ? { screenPreloadPath: desktopResources.screenPreloadPath, screenSession: ownScreenDetachedSession }
               : {}),
-            createClipView: () => new View(),
           });
           const caption = process.platform === "win32" ? createTitleBarOverlayRefresher(detachedShell.base, {
             screen,
@@ -1781,6 +1780,12 @@ async function boot(): Promise<void> {
       viewerQualityStore: desktopState.browserViewer,
       onViewportPanChanged: (surface, x, y) => {
         ownScreenPageSlots.setViewportPan(surface, { x, y });
+      },
+      onViewportPanInput: (surface, input) => {
+        const rec = ownScreenRegistry.get(surface.connectionId);
+        if (rec?.managedKey !== null && rec?.origin) {
+          browserHost.dispatchPanInput(rec.origin, input);
+        }
       },
       pickRemoteFiles: pickRemoteUploadFiles,
       runLocalPasswordAction: async (surface, action, username, origin) => {
@@ -2489,7 +2494,6 @@ async function boot(): Promise<void> {
           ...(chromeBand !== undefined ? { chromeBand } : {}),
           screenPreloadPath: desktopResources.screenPreloadPath,
           screenSession: ownScreenSession,
-          createClipView: () => new View(),
         });
         window = createdWindow;
         ownScreenController.resetSignalReady();

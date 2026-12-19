@@ -144,7 +144,7 @@ export function createOwnScreenPageHost(
       return { x: 0, y: 0, width: Math.max(1, width), height: Math.max(1, height) };
     },
     park: (view) => shell.stack.parkBrowser(view),
-    present: (view, clipBounds) => shell.stack.presentBrowser(view, clipBounds),
+    present: (view) => shell.stack.presentBrowser(view),
     remove: (view) => shell.stack.removeBrowser(view),
     scale: () => scaleFactor(shell.base),
     reclaimFocus: () => {

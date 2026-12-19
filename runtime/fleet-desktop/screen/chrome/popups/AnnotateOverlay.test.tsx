@@ -62,6 +62,7 @@ function createMockActions(deliverResult: { readonly delivered: boolean } = { de
     deliverAttachment: vi.fn(async () => deliverResult),
     setViewport: make(),
     setViewportPan: make(),
+    sendViewportPanInput: make(),
     setViewerQuality: make(),
     setProfile: make(),
     setDefaultProfile: make(),

@@ -41,7 +41,7 @@ import { normalizeConsoleOrigin as normalizeAnyConsoleOrigin } from "./console-l
 import { createDesktopEventStream, type DesktopEventStream } from "./desktop-event-stream.js";
 import { installRequestGuard, setRequestGuardExtra } from "./request-guard.js";
 import { defaultParkViewport, parkedNativeBounds, type ParkViewport } from "./shell-window.js";
-import type { ChromeViewOnly } from "../bridge/chrome.js";
+import type { ChromeViewOnly, ChromeViewportPanInput } from "../bridge/chrome.js";
 import { isPasswordConsoleDebuggerParams, PASSWORD_CONSOLE_PREFIX, PASSWORD_PAGE_WORLD_ID, type BrowserPasswordPageHooks } from "./browser-password-page.js";
 
 /**
@@ -71,7 +71,7 @@ export interface PageHost {
   isVisible?(): boolean;
   contentBounds(): Rectangle;
   park(view: WebContentsView): void;
-  present(view: WebContentsView, clipBounds?: Rectangle | null): void;
+  present(view: WebContentsView): void;
   remove(view: WebContentsView): void;
   /** 이 창이 놓인 화면의 배율 — 콘솔이 스크린샷 픽셀을 CSS px 로 되돌릴 때 쓴다. */
   scale(): number;
@@ -347,16 +347,17 @@ export interface DesktopBrowserViews {
   getViewForStream?(viewId: string): BrowserViewStreamInfo | null;
   /** 통합 송신기 JPEG 폴백 제어(`null` 전달 시 즉시 중지). GPU 캡처 경로와 동시에 돌리지 않는다. */
   setStreamJpegFallback?(viewId: string, options: BrowserStreamJpegFallbackOptions | null): void;
-  /** C3: 에이전트 제어 중 가드 위에서 발생한 마우스 휠·트랙패드 스크롤을 표시 중인 페이지 뷰로 전달한다. */
+  /** 1:1 확대 팬 중 투명 오버레이가 받은 포인터·휠 입력을 보정된 CSS 좌표로 표시 중인 뷰에 전달한다. */
+  dispatchPanInput?(input: Omit<ChromeViewportPanInput, "surface">): void;
 }
 
 export interface EmulatedViewportFit {
   readonly rect: Rectangle;
   /**
-   * 1:1(`displayScale === "actual"`)에서 고정 뷰포트가 패널을 넘길 때 네이티브 뷰를 패널 안으로 자르는 창 기준 클립 사각형(DIP).
-   * 이때 `rect`는 클립 사각형 기준 상대 좌표(`x: -panX, y: -panY, width: vw, height: vh`)다. 그 밖에는 `null`.
+   * 1:1(`displayScale === "actual"`)에서 고정 뷰포트가 패널을 넘길 때 Chromium `Emulation.setDeviceMetricsOverride({ viewport })`로
+   * 적용할 팬 오프셋·표시 영역(DIP). `rect` 자체는 항상 `container` 안에 머물러 macOS에서 주소창 위로 번지지 않는다.
    */
-  readonly clipRect: Rectangle | null;
+  readonly viewportOffset: { readonly x: number; readonly y: number; readonly width: number; readonly height: number } | null;
   /** V1: Proportional fit scale (`0.25..1`) matched with `Emulation.setDeviceMetricsOverride({ scale })` when the emulated viewport exceeds the container. */
   readonly scale: number;
   readonly emulated: boolean;
@@ -364,9 +365,10 @@ export interface EmulatedViewportFit {
 
 /**
  * V1/고칠 것 2·4: 모바일·태블릿 등 고정 뷰포트 에뮬레이션 시 네이티브 페이지 뷰의 배치 rect 와 표시 배율을 계산한다.
- * - `displayScale === "actual"`(1:1): 페이지 논리 크기를 그대로 유지(`scale: 1`)하고, 패널을 넘기면 `clipRect` 안에서 `pan`만큼 이동해 가려진 부분을 살펴본다.
+ * - `displayScale === "actual"`(1:1): 페이지 논리 크기를 그대로 유지(`scale: 1`)하고, `rect`는 항상 패널 안에 둔 채
+ *   넘치는 부분은 `viewportOffset`(`Emulation.setDeviceMetricsOverride.viewport`)으로 팬한다.
  * - 기본(`"fit"`): 컨테이너 폭·높이가 에뮬레이션 뷰포트보다 작으면 비례 축소(`0.25..1`)해 우측·하단 잘림을 방지한다.
- * - 반응형(`responsive`)이거나 유효 크기가 없으면 컨테이너 rect 그대로와 `scale: 1`, `clipRect: null`을 반환한다.
+ * - 반응형(`responsive`)이거나 유효 크기가 없으면 컨테이너 rect 그대로와 `scale: 1`, `viewportOffset: null`을 반환한다.
  */
 export function computeEmulatedViewportFit(
   container: Rectangle,
@@ -374,27 +376,22 @@ export function computeEmulatedViewportFit(
   pan?: { readonly x: number; readonly y: number } | null,
 ): EmulatedViewportFit {
   if (!viewport || viewport.preset === "responsive" || viewport.width <= 0 || viewport.height <= 0 || container.width <= 0 || container.height <= 0) {
-    return { rect: container, clipRect: null, scale: 1, emulated: false };
+    return { rect: container, viewportOffset: null, scale: 1, emulated: false };
   }
   if (viewport.displayScale === "actual") {
     const vw = Math.max(1, Math.round(viewport.width));
     const vh = Math.max(1, Math.round(viewport.height));
-    if (vw <= container.width && vh <= container.height) {
-      const x = container.x + Math.max(0, Math.floor((container.width - vw) / 2));
-      const y = container.y + Math.max(0, Math.floor((container.height - vh) / 2));
-      return { rect: { x, y, width: vw, height: vh }, clipRect: null, scale: 1, emulated: true };
-    }
     const visibleW = Math.min(container.width, vw);
     const visibleH = Math.min(container.height, vh);
-    const clipX = container.x + Math.max(0, Math.floor((container.width - visibleW) / 2));
-    const clipY = container.y + Math.max(0, Math.floor((container.height - visibleH) / 2));
+    const x = container.x + Math.max(0, Math.floor((container.width - visibleW) / 2));
+    const y = container.y + Math.max(0, Math.floor((container.height - visibleH) / 2));
     const maxPanX = Math.max(0, vw - visibleW);
     const maxPanY = Math.max(0, vh - visibleH);
     const panX = Math.max(0, Math.min(maxPanX, Math.round(pan?.x ?? 0)));
     const panY = Math.max(0, Math.min(maxPanY, Math.round(pan?.y ?? 0)));
     return {
-      rect: { x: panX > 0 ? -panX : 0, y: panY > 0 ? -panY : 0, width: vw, height: vh },
-      clipRect: { x: clipX, y: clipY, width: visibleW, height: visibleH },
+      rect: { x, y, width: visibleW, height: visibleH },
+      viewportOffset: panX > 0 || panY > 0 ? { x: panX, y: panY, width: visibleW, height: visibleH } : null,
       scale: 1,
       emulated: true,
     };
@@ -404,7 +401,7 @@ export function computeEmulatedViewportFit(
   const height = Math.min(container.height, Math.max(1, Math.round(viewport.height * scale)));
   const x = container.x + Math.max(0, Math.floor((container.width - width) / 2));
   const y = container.y + Math.max(0, Math.floor((container.height - height) / 2));
-  return { rect: { x, y, width, height }, clipRect: null, scale, emulated: true };
+  return { rect: { x, y, width, height }, viewportOffset: null, scale, emulated: true };
 }
 
 /**
@@ -533,8 +530,11 @@ interface LiveView {
   /** 마지막 표시 크기 — 주차 중 창에 맞춘 일시적인 축소로 덮어쓰지 않는다. */
   parkViewport: ParkViewport;
   lastBounds: { x: number; y: number; width: number; height: number } | null;
-  lastClipBounds: Rectangle | null;
   lastReportedSize: { width: number; height: number } | null;
+  /** Console이 마지막으로 적용한 `Emulation.setDeviceMetricsOverride` 원본 인자(`viewport` 제외). */
+  lastEmulationParams: Record<string, unknown> | null;
+  /** 현재 Chromium 에뮬레이션에 적용된 1:1 팬 `viewport` 오프셋. */
+  appliedViewportOffset: { readonly x: number; readonly y: number; readonly width: number; readonly height: number } | null;
   /** CDP `Emulation.setDeviceMetricsOverride` 로 적용된 논리 뷰포트 CSS 크기(원격 맞춤·프리셋 포함). */
   deviceMetrics: { readonly width: number; readonly height: number } | null;
   lastStreamMetrics: { readonly emulated: boolean; readonly cssWidth: number; readonly cssHeight: number } | null;
@@ -1188,6 +1188,30 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
     };
   };
 
+  const sameViewportOffset = (
+    a: { readonly x: number; readonly y: number; readonly width: number; readonly height: number } | null,
+    b: { readonly x: number; readonly y: number; readonly width: number; readonly height: number } | null,
+  ): boolean => {
+    if (a === b) return true;
+    if (!a || !b) return false;
+    return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
+  };
+
+  const syncViewportOffset = (
+    entry: LiveView,
+    desired: { readonly x: number; readonly y: number; readonly width: number; readonly height: number } | null,
+  ): void => {
+    if (sameViewportOffset(entry.appliedViewportOffset, desired)) return;
+    entry.appliedViewportOffset = desired ? { ...desired } : null;
+    if (!entry.attached || !entry.lastEmulationParams || entry.view.webContents.isDestroyed()) return;
+    if (typeof entry.view.webContents.debugger?.sendCommand !== "function") return;
+    const nextParams: Record<string, unknown> = {
+      ...entry.lastEmulationParams,
+      ...(desired ? { viewport: { x: desired.x, y: desired.y, width: desired.width, height: desired.height, scale: 1 } } : {}),
+    };
+    void entry.view.webContents.debugger.sendCommand("Emulation.setDeviceMetricsOverride", nextParams).catch(() => undefined);
+  };
+
   /** 스냅샷의 크롬 뷰포트. 고정 뷰포트 에뮬레이션(모바일·태블릿)이면 페이지 영역 중앙에 배치한다. */
   const place = (entry: LiveView): void => {
     const target = deps.surface.target();
@@ -1207,17 +1231,9 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
     if (pageSize) entry.parkViewport = { width: target!.page.width, height: target!.page.height };
     const fit = presented
       ? computeEmulatedViewportFit(target!.page, emulatedViewportFor(entry.spec.id), target!.pan)
-      : { rect: parkedNativeBounds(entry.parkViewport, contentBounds), clipRect: null, scale: 1, emulated: false };
+      : { rect: parkedNativeBounds(entry.parkViewport, contentBounds), viewportOffset: null, scale: 1, emulated: false };
     const nextBounds = fit.rect;
-    const nextClip = presented ? fit.clipRect : null;
     const reportedTarget = presented ? target!.page : nextBounds;
-    const clipChanged = (entry.lastClipBounds === null) !== (nextClip === null)
-      || (entry.lastClipBounds !== null && nextClip !== null && (
-        entry.lastClipBounds.x !== nextClip.x
-        || entry.lastClipBounds.y !== nextClip.y
-        || entry.lastClipBounds.width !== nextClip.width
-        || entry.lastClipBounds.height !== nextClip.height
-      ));
     const boundsChanged = entry.lastBounds === null
       || entry.lastBounds.x !== nextBounds.x
       || entry.lastBounds.y !== nextBounds.y
@@ -1229,18 +1245,11 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
     const viewportChanged = entry.lastReportedSize === null
       || entry.lastReportedSize.width !== reportedTarget.width
       || entry.lastReportedSize.height !== reportedTarget.height;
-    const wasPresented = entry.presented === true;
-    const prevPresented = entry.presented;
-    if (presented && (prevPresented !== true || parentChanged || clipChanged)) {
-      entry.presented = true;
-      entry.lastClipBounds = nextClip ? { ...nextClip } : null;
-      host.present(entry.view, nextClip);
-      entry.view.setBounds(nextBounds);
-      entry.lastBounds = { ...nextBounds };
-    } else if (boundsChanged) {
+    if (boundsChanged) {
       entry.view.setBounds(nextBounds);
       entry.lastBounds = { ...nextBounds };
     }
+    syncViewportOffset(entry, presented ? fit.viewportOffset : null);
     // x/y-only parking moves, horizontal dock slides, or emulation centering must not bump Fleet.viewResized / geometry_version.
     if (viewportChanged || entry.lastScale !== host.scale()) {
       entry.lastReportedSize = { width: reportedTarget.width, height: reportedTarget.height };
@@ -1254,15 +1263,16 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
       notifyViewViewportIfChanged(entry);
     }
     if (presented) wake(entry);
-    const presentationChanged = parentChanged || prevPresented !== presented;
+    const wasPresented = entry.presented === true;
+    const presentationChanged = parentChanged || entry.presented !== presented;
     const inputLocked = presented && deps.surface.inputLocked();
     // 잠긴 페이지가 초점을 쥐고 있으면 사람의 키 입력이 에이전트가 모는 페이지로 간다 — 보이지 않게 된 페이지와 같이 초점을 거둔다.
-    const checkFocus = (!presented && (prevPresented !== false || parentChanged)) || inputLocked;
+    const checkFocus = (!presented && (entry.presented !== false || parentChanged)) || inputLocked;
     const reclaimFocus = checkFocus && entry.view.webContents.isFocused();
-    if (!presented && (presentationChanged || entry.lastClipBounds !== null)) {
-      entry.presented = false;
-      entry.lastClipBounds = null;
-      host.park(entry.view);
+    if (presentationChanged) {
+      entry.presented = presented;
+      if (presented) host.present(entry.view);
+      else host.park(entry.view);
     }
     if (parentChanged) {
       entry.view.setBounds(nextBounds);
@@ -1383,8 +1393,9 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
       heldPrompt: null,
       parkViewport,
       lastBounds: null,
-      lastClipBounds: null,
       lastReportedSize: null,
+      lastEmulationParams: null,
+      appliedViewportOffset: null,
       deviceMetrics: null,
       lastStreamMetrics: null,
       agentKeys: [],
@@ -1922,16 +1933,36 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
           if (live.get(command.viewId) !== entry) throw new Error("desktop_view_missing");
         }
       }
+      let effectiveParams = params;
+      if (method === "Emulation.setDeviceMetricsOverride") {
+        const baseParams: Record<string, unknown> = { ...params };
+        delete baseParams.viewport;
+        entry.lastEmulationParams = baseParams;
+        const target = deps.surface.target();
+        const desired = entry.presented && target && target.page.width > 0 && target.page.height > 0
+          ? computeEmulatedViewportFit(target.page, emulatedViewportFor(entry.spec.id), target.pan).viewportOffset
+          : null;
+        entry.appliedViewportOffset = desired ? { ...desired } : null;
+        if (desired) {
+          effectiveParams = {
+            ...baseParams,
+            viewport: { x: desired.x, y: desired.y, width: desired.width, height: desired.height, scale: 1 },
+          };
+        }
+      } else if (method === "Emulation.clearDeviceMetricsOverride") {
+        entry.lastEmulationParams = null;
+        entry.appliedViewportOffset = null;
+      }
       const result = method === "Page.captureScreenshot"
         ? await trackScreenshot(
           entry,
           () => withTimeout(
-            entry.view.webContents.debugger.sendCommand(method, params),
+            entry.view.webContents.debugger.sendCommand(method, effectiveParams),
             CAPTURE_TIMEOUT_MS,
             "desktop_command_timeout",
           ),
         )
-        : await entry.view.webContents.debugger.sendCommand(method, params);
+        : await entry.view.webContents.debugger.sendCommand(method, effectiveParams);
       if (method === focusMethod) entry.focusEmulated = params.enabled === true;
       if (method === "Page.startScreencast" || method === "Page.stopScreencast") entry.casting = method === "Page.startScreencast";
       if (live.get(command.viewId) === entry) {
@@ -2024,6 +2055,42 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
 
   deps.bindRelay?.(() => scheduleFlush());
 
+  const dispatchPanInput = (input: Omit<ChromeViewportPanInput, "surface">): void => {
+    if (deps.surface.inputLocked()) return;
+    let targetEntry: LiveView | null = null;
+    for (const candidate of live.values()) {
+      if (candidate.presented && candidate.spec.visible && candidate.attached && !candidate.view.webContents.isDestroyed()) {
+        targetEntry = candidate;
+        break;
+      }
+    }
+    if (!targetEntry || typeof targetEntry.view.webContents.debugger?.sendCommand !== "function") return;
+    if (input.type === "down") {
+      try { targetEntry.view.webContents.focus?.(); } catch { /* window gone */ }
+    }
+    const buttonName = input.button === 1 ? "middle" : input.button === 2 ? "right" : input.button === 0 ? "left" : "none";
+    const cdpType =
+      input.type === "down" ? "mousePressed"
+      : input.type === "up" ? "mouseReleased"
+      : input.type === "wheel" ? "mouseWheel"
+      : "mouseMoved";
+    const payload: Record<string, unknown> = {
+      type: cdpType,
+      x: input.x,
+      y: input.y,
+      modifiers: input.modifiers ?? 0,
+      ...(input.buttons !== undefined ? { buttons: input.buttons } : {}),
+    };
+    if (input.type === "down" || input.type === "up") {
+      payload.button = buttonName === "none" ? "left" : buttonName;
+      payload.clickCount = input.clickCount ?? 1;
+    } else if (input.type === "wheel") {
+      payload.deltaX = input.deltaX ?? 0;
+      payload.deltaY = input.deltaY ?? 0;
+    }
+    void targetEntry.view.webContents.debugger.sendCommand("Input.dispatchMouseEvent", payload).catch(() => undefined);
+  };
+
   return {
     async start(target: string): Promise<void> {
       stop();
@@ -2041,6 +2108,7 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
     attachShortcutSource,
     getViewForStream,
     setStreamJpegFallback,
+    dispatchPanInput,
   };
 
   function stop(): void {
