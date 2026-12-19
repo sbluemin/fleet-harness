@@ -3,7 +3,7 @@
  * for `presence-pointer.ts`. Uses existing theme CSS tokens only.
  */
 
-import type { PresencePoint } from "@fleet-console/protocol/foundation/presence/contract";
+import { PRESENCE_DEVICE_NAME_MAX_LENGTH, type PresencePoint } from "@fleet-console/protocol/foundation/presence/contract";
 
 export interface PresenceClientPoint {
   readonly x: number;
@@ -92,6 +92,7 @@ export function isExcludedPresenceElement(el: Element | null | undefined): boole
   let current: Element | null | undefined = el;
   while (current) {
     if (EXCLUDED_TAG_NAMES.has(current.tagName)) return true;
+    if (current.matches?.('[role="textbox"],[role="menu"],[role="alertdialog"],[inert]')) return true;
     if ((current as HTMLElement).isContentEditable === true) return true;
     const ce = current.getAttribute?.("contenteditable");
     if (ce !== null && ce !== undefined && CONTENT_EDITABLE_VALUES.has(ce.toLowerCase())) return true;
@@ -172,6 +173,7 @@ export function isPointDisplayable(
   win: Window | undefined,
 ): boolean {
   if (!target.element.isConnected || !doc) return false;
+  if (target.element.checkVisibility?.({ checkOpacity: true, checkVisibilityCSS: true }) === false) return false;
   if (!isPointVisibleInClips(x, y, target.element, target.clipContainers, win)) return false;
   if (target.canShowAt && !target.canShowAt(x, y, target.element)) return false;
 
@@ -244,7 +246,7 @@ export function createCursorElement(
 
   if (label && label.trim().length > 0) {
     const labelNode = doc.createElement("span");
-    labelNode.textContent = label.trim().slice(0, 48);
+    labelNode.textContent = label.trim().slice(0, PRESENCE_DEVICE_NAME_MAX_LENGTH);
     Object.assign(labelNode.style, {
       position: "absolute",
       left: "14px",

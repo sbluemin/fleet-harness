@@ -213,6 +213,7 @@ export function createPresencePointerController(
   let rafId: number | null = null;
   let reprojectPending = false;
   let scrollResizeAttached = false;
+  let layoutObserver: MutationObserver | undefined;
   let overlayRoot: HTMLDivElement | null = null;
 
   function ensureOverlay(): HTMLDivElement | null {
@@ -343,6 +344,7 @@ export function createPresencePointerController(
   function handlePointerMove(entry: RegisteredEntry, ev: Event): void {
     if (!shouldListenOutgoing(entry.registration) || !options.onEmitCursor) return;
     const pe = ev as PointerEvent;
+    if (pe.pointerType === "touch") return;
     pendingOutgoing = { kind: "move", entry, clientX: pe.clientX, clientY: pe.clientY };
     scheduleOutgoingFlush();
   }
@@ -363,7 +365,8 @@ export function createPresencePointerController(
     const currentMs = now();
     if (currentMs - lastClickEmitAtMs < CLICK_MIN_INTERVAL_MS) return;
 
-    const me = ev as MouseEvent;
+    const me = ev as PointerEvent;
+    if (me.pointerType === "touch" || me.detail === 0) return;
     if (!Number.isFinite(me.clientX) || !Number.isFinite(me.clientY)) return;
     const unique = resolveUniqueRegistration(reg.target, reg.anchor);
     if (!unique || unique.element !== reg.element) return;
@@ -394,10 +397,22 @@ export function createPresencePointerController(
     if (needed && !scrollResizeAttached) {
       win.addEventListener("scroll", onScrollOrResize, { capture: true, passive: true });
       win.addEventListener("resize", onScrollOrResize, { passive: true });
+      // Menus, virtualized rows and collapsed sections can invalidate a stationary point
+      // without scrolling. Observe only while marks exist and ignore our own DOM writes.
+      if (doc?.body && typeof MutationObserver !== "undefined") {
+        layoutObserver = new MutationObserver(records => {
+          if (records.some(record => !overlayRoot?.contains(record.target))) onScrollOrResize();
+        });
+        layoutObserver.observe(doc.body, {
+          subtree: true, childList: true, attributeFilter: ["hidden", "open", "aria-expanded", "inert"],
+        });
+      }
       scrollResizeAttached = true;
     } else if (!needed && scrollResizeAttached) {
       win.removeEventListener("scroll", onScrollOrResize, { capture: true });
       win.removeEventListener("resize", onScrollOrResize);
+      layoutObserver?.disconnect();
+      layoutObserver = undefined;
       scrollResizeAttached = false;
     }
   }
@@ -746,7 +761,6 @@ export function createPresencePointerController(
       existing.toX = client.x;
       existing.toY = client.y;
       existing.lerpStartMs = currentMs;
-      updateCursorStyle(existing);
       ensureFrameScheduled();
     } else {
       existing.currentX = existing.fromX = existing.toX = client.x;
