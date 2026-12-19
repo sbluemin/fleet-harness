@@ -194,6 +194,22 @@ export function createCommodoreStore(options: CommodoreStoreOptions): CommodoreS
   const stateFile = (commodoreId: string) => path.join(dirFor(commodoreId), STATE_FILE);
   const transcriptFile = (commodoreId: string) => path.join(dirFor(commodoreId), TRANSCRIPT_FILE);
 
+  // 기동 중 한 사령관의 깨움·최근 결과·미전달 메시지·연락을 연달아 복원한다.
+  // 매번 경계와 원문을 확인하고 같은 동기 작업 안에서만 마지막 원장의 검증 결과를 재사용한다.
+  let recovery: { file: string; raw: string; entries: CommodoreTranscriptEntry[] } | undefined;
+  const readForRecovery = (commodoreId: string, begin = false): CommodoreTranscriptEntry[] => {
+    const file = transcriptFile(commodoreId);
+    const raw = readContainedFile(path.dirname(file), file, "transcript");
+    if (!raw) return [];
+    if (recovery?.file === file && recovery.raw === raw) return recovery.entries;
+    const entries = parseTranscript(raw);
+    if (begin && raw.length <= TRANSCRIPT_COMPACT_BYTES) {
+      if (!recovery) queueMicrotask(() => { recovery = undefined; });
+      recovery = { file, raw, entries };
+    }
+    return entries;
+  };
+
   const load = (commodoreId: string): CommodoreState => {
     const cached = states.get(commodoreId);
     if (cached) return cached;
@@ -426,7 +442,8 @@ export function createCommodoreStore(options: CommodoreStoreOptions): CommodoreS
     transcriptRead(commodoreId, pageOptions) {
       const limit = Math.max(1, Math.min(MAX_TRANSCRIPT_PAGE, pageOptions?.limit ?? DEFAULT_PAGE));
       const clearedThrough = load(commodoreId).transcriptClearedThrough ?? 0;
-      const entries = readTranscriptFile(transcriptFile(commodoreId)).filter((entry) => entry.seq > clearedThrough);
+      const source = readForRecovery(commodoreId);
+      const entries = source.filter((entry) => entry.seq > clearedThrough);
       const before = pageOptions?.before;
       const scoped = before === undefined ? entries : entries.filter((entry) => entry.seq < before);
       let start = Math.max(0, scoped.length - limit);
@@ -446,22 +463,25 @@ export function createCommodoreStore(options: CommodoreStoreOptions): CommodoreS
           }
         }
       }
-      return { entries: scoped.slice(start), hasMore: start > 0, clearedThrough };
+      const page = scoped.slice(start);
+      return { entries: source === recovery?.entries ? structuredClone(page) : page, hasMore: start > 0, clearedThrough };
     },
     transcriptUnheard(commodoreId) {
       const clearedThrough = load(commodoreId).transcriptClearedThrough ?? 0;
-      const entries = readTranscriptFile(transcriptFile(commodoreId));
+      const entries = readForRecovery(commodoreId, true);
       return unheardWakes(entries.filter((entry) => entry.seq > clearedThrough));
     },
     pendingReceived(commodoreId) {
       const clearedThrough = load(commodoreId).transcriptClearedThrough ?? 0;
       const pending = new Map<number, Extract<CommodoreTranscriptEntry, { kind: "received" }>>();
-      for (const entry of readTranscriptFile(transcriptFile(commodoreId))) {
+      const source = readForRecovery(commodoreId);
+      for (const entry of source) {
         if (entry.seq <= clearedThrough) continue;
         if (entry.kind === "received") pending.set(entry.seq, entry);
         else if (entry.kind === "received-read") for (const seq of entry.seqs) pending.delete(seq);
       }
-      return [...pending.values()];
+      const mail = [...pending.values()];
+      return source === recovery?.entries ? structuredClone(mail) : mail;
     },
     askAdd(commodoreId, input) {
       const reason = input.reason.trim();
@@ -625,7 +645,10 @@ function readStateFile(file: string): {
 /** 깨진 줄은 건너뛴다 — 기록은 보여 주는 것이지 상태가 아니라 한 줄의 손상이 전체를 막지 않는다. */
 function readTranscriptFile(file: string): CommodoreTranscriptEntry[] {
   const raw = readContainedFile(path.dirname(file), file, "transcript");
-  if (raw === null) return [];
+  return raw === null ? [] : parseTranscript(raw);
+}
+
+function parseTranscript(raw: string): CommodoreTranscriptEntry[] {
   const entries: CommodoreTranscriptEntry[] = [];
   for (const line of raw.split("\n")) {
     if (!line.trim()) continue;
