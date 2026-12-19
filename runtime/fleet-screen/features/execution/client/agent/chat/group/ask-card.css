@@ -45,6 +45,10 @@
   color: var(--text-primary);
 }
 
+.dispatch-ask-body .markdown-body :is(p, li) {
+  color: inherit;
+}
+
 .dispatch-ask-question {
   font-weight: var(--weight-bold);
 }

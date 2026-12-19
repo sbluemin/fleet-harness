@@ -25,6 +25,10 @@
   background: var(--control-wash);
 }
 
+.commodore-decision-card[data-commodore-ask-id] .group-card-own::placeholder {
+  color: var(--text-secondary);
+}
+
 .commodore-decision-card[data-commodore-ask-id] .group-card-own:focus {
   border-color: var(--hairline-strong);
   box-shadow: var(--field-focus-edge);
