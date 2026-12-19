@@ -1066,10 +1066,12 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenR
       // 대화 열(독·입력창 포함)을 통째로 위로 밀어 아래를 비운다.
       const box = log.getBoundingClientRect();
       const row = target.getBoundingClientRect();
+      // 고정 헤더의 실제 몫은 대화 종류에 따라 달라진다. 첫 줄과 같은 자리에 맞춘다.
+      const inset = reveal.align === "top" ? parseFloat(getComputedStyle(log).paddingTop) || 0 : 0;
       let top: number;
       if (row.height > 0 || box.height > 0) {
         top = reveal.align === "top"
-          ? log.scrollTop + row.top - box.top - log.clientTop - 16
+          ? log.scrollTop + row.top - box.top - log.clientTop - inset
           : log.scrollTop + row.top - box.top - log.clientTop + row.height / 2 - log.clientHeight / 2;
       } else {
         const idx = findItemIndexForEntryId(itemsRef.current, reveal.entryId);
@@ -1077,7 +1079,7 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenR
         const headerOffset = measureHeaderOffset(log.firstElementChild, viewportMetricsRef.current.gap);
         const itemTop = idx >= 0 ? headerOffset + curLayout.offsets[idx]! : 0;
         const itemCenter = idx >= 0 ? itemTop + curLayout.heights[idx]! / 2 : 0;
-        top = reveal.align === "top" ? itemTop - 16 : itemCenter - log.clientHeight / 2;
+        top = reveal.align === "top" ? itemTop - inset : itemCenter - log.clientHeight / 2;
       }
       const destination = Math.max(0, Math.min(top, Math.max(0, log.scrollHeight - log.clientHeight)));
       if (reveal.smoothOnly && log.scrollTo && Math.abs(log.scrollTop - destination) > 1

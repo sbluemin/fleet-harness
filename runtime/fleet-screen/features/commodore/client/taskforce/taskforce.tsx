@@ -624,7 +624,7 @@ export function TaskforceBody({ id, language, chatWidth, onOpenReportDetail, onO
     }
     if (bySeq.has(targetSeq)) {
       setPendingJumpSeq(null);
-      requestReveal(String(targetSeq), "center");
+      requestReveal(String(targetSeq), "top");
       return;
     }
     if (snapshot.hasMore) {
@@ -647,7 +647,7 @@ export function TaskforceBody({ id, language, chatWidth, onOpenReportDetail, onO
           return next;
         });
       }
-      requestReveal(String(targetSeq), "center");
+      requestReveal(String(targetSeq), "top");
       return;
     }
     const earliestSeq = entries[0]?.seq ?? Infinity;
@@ -665,30 +665,23 @@ export function TaskforceBody({ id, language, chatWidth, onOpenReportDetail, onO
     if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
     const log = rootRef.current?.querySelector<HTMLElement>(".group-chat-log");
     if (!log || log.closest("[inert]") || log.clientHeight === 0) return;
+    if (unreadCount === 0) return;
+    // 기록은 헤더와 입력창 뒤까지 흐른다. 고정 영역을 빼고 실제로 보이는 본문만 읽음으로 잡는다.
     const logRect = log.getBoundingClientRect();
-    if (logRect.height <= 0) return;
-
-    const unreadReplies = entries.filter((entry) => entry.seq > cursor.seq && isCountableTaskforceReply(entry));
-    if (unreadReplies.length === 0) return;
-
-    const rows = Array.from(log.querySelectorAll<HTMLElement>("[data-entry-id], [data-entry-ids]"));
-    const findRowForSeq = (seqStr: string) =>
-      rows.find((node) => node.dataset.entryId === seqStr)
-      ?? rows.find((node) => node.dataset.entryIds?.split(" ").includes(seqStr));
+    const style = getComputedStyle(log);
+    const top = logRect.top + (parseFloat(style.paddingTop) || 0);
+    const bottom = logRect.bottom - (parseFloat(style.paddingBottom) || 0);
+    if (bottom <= top) return;
 
     let maxViewedSeq = cursor.seq;
-    for (const entry of unreadReplies) {
-      const row = findRowForSeq(String(entry.seq));
-      if (!row) continue;
-      const rect = row.getBoundingClientRect();
-      if (rect.height <= 0) continue;
-      const overlap = Math.min(rect.bottom, logRect.bottom) - Math.max(rect.top, logRect.top);
-      const visibleThreshold = Math.min(24, rect.height * 0.5);
-      const isVisible = overlap >= visibleThreshold || (rect.top >= logRect.top && rect.bottom <= logRect.bottom);
-      const isAboveViewport = rect.bottom <= logRect.top + 1;
-      if (isVisible || isAboveViewport) {
-        maxViewedSeq = Math.max(maxViewedSeq, entry.seq);
-      }
+    for (const row of log.querySelectorAll<HTMLElement>("[data-entry-id]")) {
+      const seq = Number(row.dataset.entryId);
+      if (!(seq > maxViewedSeq)) continue;
+      const entry = bySeq.get(seq);
+      if (!entry || !isCountableTaskforceReply(entry)) continue;
+      const rect = (row.querySelector(".group-chat-md") ?? row).getBoundingClientRect();
+      const overlap = Math.min(rect.bottom, bottom) - Math.max(rect.top, top);
+      if (rect.height > 0 && overlap >= Math.min(24, rect.height * 0.5)) maxViewedSeq = seq;
     }
     if (maxViewedSeq > cursor.seq) {
       const nextCount = computeReadCommodoreCountAtSeq(entries, state.counts?.commodore ?? 0, maxViewedSeq);
