@@ -18,15 +18,9 @@ import type { ConsoleCommodoreSummary } from "@fleet-console/protocol/features/c
 import type { MemoryEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/memory";
 import type { CommodoreAsk, CommodoreStateView } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { livePersonHold } from "@fleet-console/protocol/features/objectives/shared/board-state";
-import type { SharedFolderEntry, SharedFolderList } from "@fleet-console/protocol/features/objectives/shared/shared-folder";
 import {
-  missionReady,
-  missionTitle,
   PERSON_HOLD_TARGETS,
   type Objective,
-  type ObjectiveCriterionProposal,
-  type ObjectiveMission,
-  type ObjectiveResult,
 } from "@fleet-console/protocol/features/objectives/shared/types";
 import { DEFAULT_EXPERIMENT_SETTINGS } from "@fleet-console/protocol/features/settings/shared/experiments";
 import {
@@ -44,6 +38,7 @@ import "../styles/components.css";
 import "../../../../features/commodore/client/commodore.css";
 import "../../../../features/objectives/client/objectives.css";
 import "../../../../features/quota/client/quota.css";
+import "../../../../features/workspace/client/command-board/command-board.css";
 import "./companion-chat.css";
 
 import type { DesktopCompanionMainWindowScreen, DeviceStorage, ScreenHandle, ScreenSlots, ServerEventStream } from "../../../../slots/index.js";
@@ -113,15 +108,7 @@ import {
   commodoreBoard as objectivesCommodoreBoard,
   installCommodoreHost,
 } from "../../../../features/objectives/client/board-commodore.js";
-import { objectiveConversationActions } from "../../../../features/objectives/client/conversation-actions.js";
 import type { ObjectivesClientDeps } from "../../../../features/objectives/client/deps.js";
-import { resultFileUrl, sharedFileUrl, sharedListUrl } from "../../../../features/objectives/client/file-urls.js";
-import {
-  isFollowupSelectable,
-  newBatchId,
-  openFollowups,
-} from "../../../../features/objectives/client/followups.js";
-import { getT as getObjectivesT } from "../../../../features/objectives/client/i18n/index.js";
 import { ObjectiveLinkOpenProvider } from "../../../../features/objectives/client/link-text.js";
 import {
   applyObjectiveResponse,
@@ -134,13 +121,11 @@ import {
   objectivesApi,
   post,
   readBoard,
-  returnPersonHold,
   subscribeObjectiveOrFinished,
   useObjectiveBoard,
 } from "../../../../features/objectives/client/objectives-state.js";
 import { objectivesClusterSource } from "../../../../features/objectives/client/clusters.js";
-import { bytesLabel, EvidenceTextContent, SharedFileTextContent } from "../../../../features/objectives/client/result-content.js";
-import { Retrospective } from "../../../../features/objectives/client/retrospective.js";
+import { registerObjectiveDetailOpener } from "../../../../features/objectives/client/unified-detail-nav.js";
 import type { CommodoreBoardClient } from "../../../../features/objectives/shared/commodore-board-client.js";
 import {
   formatCommodoreStatusLabel,
@@ -150,15 +135,9 @@ import {
   AgentConversation,
   AgentDecisionCard,
 } from "../../../../features/execution/client/agent/index.js";
-import { stopAgentChatTurn } from "../../../../features/execution/client/agent/api.js";
-import { CommanderFlowConversation } from "../../../../features/execution/client/agent/chat/group/commander-flow.js";
-import { registerObjectiveContextRail } from "../../../../features/execution/client/agent/chat/group/context-rail.js";
-import { captureGroupDraft, GroupComposer } from "../../../../features/execution/client/agent/chat/group/group-composer.js";
 import {
   bindGroupClusterSource,
-  demandGroupTimeline,
   GroupClusterProvider,
-  useGroupTimeline,
 } from "../../../../features/execution/client/agent/chat/group-timeline-store.js";
 import { OpenUIHttpsContext } from "../../../../features/execution/client/agent/openui-boundary.js";
 import { answerApproval, type ApprovalItem } from "../../../../features/execution/client/approval/store.js";
@@ -168,8 +147,8 @@ import {
   restoreObjectiveCluster,
   type ObjectiveDescription,
 } from "../../../../features/execution/client/objective-records.js";
-import type {
-} from "../../../../features/execution/shared/chat-renderer.js";
+import { CommandBoardCardSheet } from "../../../../features/workspace/client/command-board/command-board-card-sheet.js";
+import { cardDraftKey, getQuickDraft } from "../../../../features/workspace/client/command-board/command-board-store.js";
 import { installQuotaClient } from "../../../../features/quota/client/index.js";
 import { QuotaSignInHost } from "../../../../features/quota/client/sign-in-host.js";
 import { createSettingsDocumentApi } from "../../../../features/settings/client/document-api.js";
@@ -1044,77 +1023,21 @@ function companionStrings(locale: CompanionChatLocale, platform: CompanionChatPl
     return {
       closeLabel: "대화 닫기",
       openConsoleLabel: "콘솔 열기",
-      objectivesLabel: "목표",
       objectivesDrawerLabel: "목표 현황",
-      objectivesBackLabel: "목록",
-      objectivesBackToChatLabel: "사령관 대화로",
       objectivesCloseLabel: "목표 닫기",
       recentChange: "최근 변경",
       objectivesEmpty: "진행 중인 목표가 아직 없어요.",
-      objectivesLoading: "목표를 불러오는 중…",
-      objectivesNotFound: "목표를 찾을 수 없어요.",
       objectivesOpenInConsole: (title: string) => `콘솔에서 ${title} 열기`,
       objectivesCompletedHeading: "완료됨",
       objectivesShowMoreDone: (n: number) => `완료된 목표 ${n}건 더 보기`,
       objectivesSearchPlaceholder: "목표 검색…",
       objectivesSearchEmpty: "일치하는 목표가 없어요.",
-      objectivesRenameTitle: "제목 수정",
-      objectivesRenameSave: "저장",
-      objectivesArchiveAction: "보관",
       objectivesRestoreAction: "복원",
       objectivesFilterActive: "진행·완료",
       objectivesFilterArchived: "보관됨",
       objectivesArchivedEmpty: "보관된 목표가 없어요.",
       objectivesArchivedLoading: "보관 목록을 불러오는 중…",
-      objectivesHandOffAction: "검토로 넘기기",
-      objectivesMissionsHeading: "임무",
-      objectivesCriteriaHeading: "달성 기준",
-      objectivesProposalsHeading: "기준 제안",
-      objectivesProposalNotePlaceholder: "제안 메모 추가…",
-      objectivesProposalNoteSave: "메모 저장",
-      objectivesReviewHeading: "검토 대기",
-      objectivesResultsHeading: "결과 · PR",
-      objectivesApprove: "승인",
-      objectivesReject: "거절",
-      objectivesApproveAll: "모두 승인",
-      objectivesComplete: "완료 승인",
-      objectivesGiveBack: "사령관에게 돌려주기",
-      objectivesReviewBlocked: "기준 제안을 먼저 처리하세요.",
-      objectivesCommenceHeading: "계획 승인 · 착수",
-      objectivesCommenceAction: "계획 승인 및 착수",
-      objectivesPlanRequestAction: "계획 요청",
-      objectivesPlanContextPlaceholder: "계획 수립 시 참고할 지시 (선택)…",
-      objectivesPlanRequestSubmit: "계획 요청 보내기",
-      objectivesExtendAction: "범위 넓히기 · 피드백",
-      objectivesExtendPlaceholder: "수정 요청이나 추가 범위를 입력하세요…",
-      objectivesExtendSubmit: "연장 요청",
       objectivesCancel: "취소",
-      objectivesFollowupsHeading: "후속 후보",
-      objectivesFollowupsSelected: (count: number) => `${count}건 선택됨 (완료 시 생성)`,
-      objectivesFollowupAdopt: "채택",
-      objectivesFollowupDiscard: "기각",
-      objectivesRetroHeading: "회고",
-      objectivesEvidenceBack: "목표로",
-      objectivesEvidenceLabel: "증거",
-      briefSectionTitle: "브리프 · 기준",
-      briefNoteLabel: "목표 브리프",
-      briefNotePlaceholder: "목표 배경과 요구사항을 입력하세요…",
-      briefSave: "브리프 저장",
-      criteriaAddPlaceholder: "새 달성 기준 추가…",
-      criteriaAddBtn: "추가",
-      criteriaEditBtn: "수정",
-      criteriaSaveBtn: "저장",
-      criteriaCancelBtn: "취소",
-      criteriaRemoveBtn: "삭제",
-      sharedSectionTitle: "공유 문서",
-      sharedEmpty: "공유 문서가 아직 없어요.",
-      sharedLoading: "문서를 불러오는 중…",
-      sharedLoadError: "문서를 불러오지 못했어요.",
-      sharedBackToGoal: "목표로",
-      sharedBinaryNotice: "텍스트 또는 이미지 파일만 미리볼 수 있어요.",
-      sharedCopyAll: "복사",
-      sharedCopied: "복사됨",
-      sharedLoadMore: "이어 읽기",
       approvalsHeading: (count: number) => `승인 대기 ${count}건`,
       approvalsExpand: "펼치기",
       approvalsCollapse: "접기",
@@ -1136,22 +1059,8 @@ function companionStrings(locale: CompanionChatLocale, platform: CompanionChatPl
       objectivesMissionSummary: (done: number, total: number) => `임무 ${done}/${total}`,
       objectivesCriteriaSummary: (met: number, total: number) => `기준 ${met}/${total}`,
       objectivesResultSummary: (count: number) => `결과 ${count}`,
-      objectivesProposalKind: (kind: ObjectiveCriterionProposal["kind"]) => (
-        kind === "add" ? "추가" : kind === "revise" ? "수정" : kind === "retire" ? "제거" : "재확인"
-      ),
       objectivesActionFailed: "요청을 처리하지 못했어요.",
-      objectivesControlsHeading: "진행 제어",
-      objectivesStopAction: "목표 중단",
-      objectivesSteerPlaceholder: "지휘관에게 한 줄 조향 지시…",
-      objectivesSteerSubmit: "조향 전송",
       objectivesConsultsHeading: "자문 대기",
-      objectivesConsultPlaceholder: "자문 답변 입력…",
-      objectivesConsultSubmit: "답변 보내기",
-      objectivesMissionRunning: "진행 중",
-      objectivesMissionReady: "준비됨",
-      objectivesMissionWaiting: "대기",
-      objectivesMissionDone: "완료",
-      objectivesMissionNoRecords: "아직 완료 기록이 없어요.",
       objectivesNewAction: "+ 새 목표",
       objectivesNewHeading: "새 목표 만들기",
       objectivesNewTheaterLabel: "전구",
@@ -1193,85 +1102,27 @@ function companionStrings(locale: CompanionChatLocale, platform: CompanionChatPl
       reconnectLabel: "다시 연결",
       statusConnecting: "연결 중…",
       statusOffline: "오프라인",
-      statusWorking: "응답 중…",
-      statusReady: "대화 가능",
       chatRegionLabel: "컴패니언 사령관 채팅",
     } as const;
   }
   return {
     closeLabel: "Close chat",
     openConsoleLabel: "Open Console",
-    objectivesLabel: "Goals",
     objectivesDrawerLabel: "Objectives",
-    objectivesBackLabel: "List",
-    objectivesBackToChatLabel: "Back to chat",
     objectivesCloseLabel: "Close goals",
     recentChange: "Recently updated",
     objectivesEmpty: "No objectives yet.",
-    objectivesLoading: "Loading objective…",
-    objectivesNotFound: "Objective not found.",
     objectivesOpenInConsole: (title: string) => `Open ${title} in Console`,
     objectivesCompletedHeading: "Completed",
     objectivesShowMoreDone: (n: number) => `Show ${n} more completed`,
     objectivesSearchPlaceholder: "Search objectives…",
     objectivesSearchEmpty: "No matching objectives.",
-    objectivesRenameTitle: "Rename title",
-    objectivesRenameSave: "Save",
-    objectivesArchiveAction: "Archive",
     objectivesRestoreAction: "Restore",
     objectivesFilterActive: "Active & done",
     objectivesFilterArchived: "Archived",
     objectivesArchivedEmpty: "No archived objectives.",
     objectivesArchivedLoading: "Loading archived objectives…",
-    objectivesHandOffAction: "Hand off",
-    objectivesMissionsHeading: "Missions",
-    objectivesCriteriaHeading: "Criteria",
-    objectivesProposalsHeading: "Criteria proposals",
-    objectivesProposalNotePlaceholder: "Add proposal note…",
-    objectivesProposalNoteSave: "Save note",
-    objectivesReviewHeading: "Ready for review",
-    objectivesResultsHeading: "Results & PRs",
-    objectivesApprove: "Approve",
-    objectivesReject: "Reject",
-    objectivesApproveAll: "Approve all",
-    objectivesComplete: "Complete",
-    objectivesGiveBack: "Give back",
-    objectivesReviewBlocked: "Resolve criteria proposals first.",
-    objectivesCommenceHeading: "Plan approval",
-    objectivesCommenceAction: "Approve & commence",
-    objectivesPlanRequestAction: "Request plan",
-    objectivesPlanContextPlaceholder: "Optional guidance for planning…",
-    objectivesPlanRequestSubmit: "Send plan request",
-    objectivesExtendAction: "Extend / feedback",
-    objectivesExtendPlaceholder: "Describe follow-up changes or feedback…",
-    objectivesExtendSubmit: "Send extension",
     objectivesCancel: "Cancel",
-    objectivesFollowupsHeading: "Follow-up candidates",
-    objectivesFollowupsSelected: (count: number) => `${count} selected (created on complete)`,
-    objectivesFollowupAdopt: "Adopt",
-    objectivesFollowupDiscard: "Discard",
-    objectivesRetroHeading: "Retrospective",
-    objectivesEvidenceBack: "Back to goal",
-    objectivesEvidenceLabel: "Evidence",
-    briefSectionTitle: "Brief & criteria",
-    briefNoteLabel: "Goal brief",
-    briefNotePlaceholder: "Describe goal context and requirements…",
-    briefSave: "Save brief",
-    criteriaAddPlaceholder: "Add a success criterion…",
-    criteriaAddBtn: "Add",
-    criteriaEditBtn: "Edit",
-    criteriaSaveBtn: "Save",
-    criteriaCancelBtn: "Cancel",
-    criteriaRemoveBtn: "Remove",
-    sharedSectionTitle: "Shared files",
-    sharedEmpty: "No shared files yet.",
-    sharedLoading: "Loading file…",
-    sharedLoadError: "Could not load shared file.",
-    sharedBackToGoal: "Back to goal",
-    sharedBinaryNotice: "Only text or image files can be previewed inline.",
-    sharedCopyAll: "Copy",
-    sharedCopied: "Copied",
-    sharedLoadMore: "Load more",
     approvalsHeading: (count: number) => `${count} pending approval${count === 1 ? "" : "s"}`,
     approvalsExpand: "Expand",
     approvalsCollapse: "Collapse",
@@ -1293,22 +1144,8 @@ function companionStrings(locale: CompanionChatLocale, platform: CompanionChatPl
     objectivesMissionSummary: (done: number, total: number) => `${done}/${total} missions`,
     objectivesCriteriaSummary: (met: number, total: number) => `${met}/${total} criteria`,
     objectivesResultSummary: (count: number) => `${count} result${count === 1 ? "" : "s"}`,
-    objectivesProposalKind: (kind: ObjectiveCriterionProposal["kind"]) => (
-      kind === "add" ? "Add" : kind === "revise" ? "Revise" : kind === "retire" ? "Retire" : "Recheck"
-    ),
     objectivesActionFailed: "Could not complete action.",
-    objectivesControlsHeading: "Active controls",
-    objectivesStopAction: "Stop goal",
-    objectivesSteerPlaceholder: "Send a one-line steer to the Commander…",
-    objectivesSteerSubmit: "Steer",
     objectivesConsultsHeading: "Pending consultations",
-    objectivesConsultPlaceholder: "Write a reply…",
-    objectivesConsultSubmit: "Send reply",
-    objectivesMissionRunning: "Running",
-    objectivesMissionReady: "Ready",
-    objectivesMissionWaiting: "Waiting",
-    objectivesMissionDone: "Done",
-    objectivesMissionNoRecords: "No completion records yet.",
     objectivesNewAction: "+ New goal",
     objectivesNewHeading: "Create new goal",
     objectivesNewTheaterLabel: "Theater",
@@ -1350,8 +1187,6 @@ function companionStrings(locale: CompanionChatLocale, platform: CompanionChatPl
     reconnectLabel: "Reconnect",
     statusConnecting: "Connecting…",
     statusOffline: "Offline",
-    statusWorking: "Working…",
-    statusReady: "Ready",
     chatRegionLabel: "Companion Commodore chat",
   } as const;
 }
@@ -2759,1396 +2594,6 @@ async function runCompanionObjectivePost(
   if (result?.objective) applyObjectiveResponse(result.objective);
 }
 
-type EvidenceObjectiveResult = Extract<ObjectiveResult, { kind: "evidence" }>;
-
-function evidenceTag(result: EvidenceObjectiveResult): string {
-  if (result.mediaType !== "text/plain") return "IMG";
-  const ext = result.name.includes(".") ? result.name.slice(result.name.lastIndexOf(".") + 1).toUpperCase().slice(0, 4) : "TXT";
-  return ext || "TXT";
-}
-
-function CompanionBriefCriteriaSection({
-  objective,
-  locale,
-  busy,
-  onPost,
-}: {
-  readonly objective: Objective;
-  readonly locale: CompanionChatLocale;
-  readonly busy: boolean;
-  readonly onPost: (path: string, body: Readonly<Record<string, unknown>>) => Promise<void>;
-}) {
-  const strings = companionStrings(locale);
-  const serverNote = objective.note ?? "";
-  const [briefDraft, setBriefDraft] = useState(serverNote);
-  const [briefDirty, setBriefDirty] = useState(false);
-  const syncedObjectiveIdRef = useRef(objective.id);
-  const [newCriterion, setNewCriterion] = useState("");
-  const [editingCriterionId, setEditingCriterionId] = useState<string | null>(null);
-  const [editingCriterionText, setEditingCriterionText] = useState("");
-
-  useEffect(() => {
-    if (syncedObjectiveIdRef.current !== objective.id) {
-      syncedObjectiveIdRef.current = objective.id;
-      setBriefDraft(serverNote);
-      setBriefDirty(false);
-      setNewCriterion("");
-      setEditingCriterionId(null);
-      setEditingCriterionText("");
-      return;
-    }
-    if (!briefDirty) {
-      setBriefDraft(serverNote);
-    }
-  }, [objective.id, serverNote, briefDirty]);
-
-  const criteria = Array.isArray(objective.criteria) ? objective.criteria : [];
-  const trimmedBrief = briefDraft.trim();
-  const serverTrimmed = serverNote.trim();
-  const canSaveBrief = !busy && trimmedBrief !== serverTrimmed;
-
-  return (
-    <section className="companion-objective-section" data-companion-brief-criteria="true">
-      <h3 className="companion-objective-section-title">{strings.briefSectionTitle}</h3>
-      <form
-        className="companion-brief-form"
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (!canSaveBrief) return;
-          void onPost("/objective/patch", { patch: { note: briefDraft } })
-            .then(() => setBriefDirty(false))
-            .catch(() => undefined);
-        }}
-      >
-        <textarea
-          className="companion-objective-extend-input"
-          data-companion-brief-input="true"
-          aria-label={strings.briefNoteLabel}
-          rows={3}
-          value={briefDraft}
-          placeholder={strings.briefNotePlaceholder}
-          disabled={busy}
-          onChange={(event) => {
-            setBriefDraft(event.target.value);
-            setBriefDirty(event.target.value !== serverNote);
-          }}
-        />
-        <div className="companion-objective-btn-row">
-          <button
-            type="submit"
-            className="companion-objective-btn is-primary"
-            data-companion-brief-save="true"
-            disabled={!canSaveBrief}
-          >
-            {strings.briefSave}
-          </button>
-        </div>
-      </form>
-
-      <div className="companion-criteria-editor" data-companion-criteria-editor="true">
-        {criteria.length > 0 ? (
-          <ul className="companion-objective-list">
-            {criteria.map((criterion) => {
-              const isEditing = editingCriterionId === criterion.id;
-              return (
-                <li
-                  key={criterion.id}
-                  className={`companion-criteria-edit-row${criterion.met ? " is-done" : ""}`}
-                  data-companion-criterion-item={criterion.id}
-                >
-                  {isEditing ? (
-                    <form
-                      className="companion-inline-form"
-                      onSubmit={(event) => {
-                        event.preventDefault();
-                        const trimmed = editingCriterionText.trim();
-                        if (!trimmed || busy) return;
-                        void onPost("/criterion/patch", { criterionId: criterion.id, patch: { text: trimmed } })
-                          .then(() => {
-                            setEditingCriterionId(null);
-                            setEditingCriterionText("");
-                          })
-                          .catch(() => undefined);
-                      }}
-                    >
-                      <input
-                        type="text"
-                        className="companion-inline-input"
-                        data-companion-criterion-edit-input={criterion.id}
-                        value={editingCriterionText}
-                        disabled={busy}
-                        onChange={(event) => setEditingCriterionText(event.target.value)}
-                      />
-                      <button
-                        type="submit"
-                        className="companion-objective-btn is-primary"
-                        data-companion-criterion-edit-save={criterion.id}
-                        disabled={busy || editingCriterionText.trim().length === 0}
-                      >
-                        {strings.criteriaSaveBtn}
-                      </button>
-                      <button
-                        type="button"
-                        className="companion-objective-btn"
-                        disabled={busy}
-                        onClick={() => {
-                          setEditingCriterionId(null);
-                          setEditingCriterionText("");
-                        }}
-                      >
-                        {strings.criteriaCancelBtn}
-                      </button>
-                    </form>
-                  ) : (
-                    <>
-                      <span className="companion-objective-check-mark" aria-hidden="true">
-                        {criterion.met ? "✓" : "○"}
-                      </span>
-                      <span className="companion-objective-check-text">{criterion.text}</span>
-                      <button
-                        type="button"
-                        className="companion-objective-btn"
-                        data-companion-criterion-edit={criterion.id}
-                        disabled={busy}
-                        onClick={() => {
-                          setEditingCriterionId(criterion.id);
-                          setEditingCriterionText(criterion.text);
-                        }}
-                      >
-                        {strings.criteriaEditBtn}
-                      </button>
-                      <button
-                        type="button"
-                        className="companion-objective-btn"
-                        data-companion-criterion-remove={criterion.id}
-                        disabled={busy}
-                        onClick={() => {
-                          void onPost("/criterion/remove", { criterionId: criterion.id }).catch(() => undefined);
-                        }}
-                      >
-                        {strings.criteriaRemoveBtn}
-                      </button>
-                    </>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-        ) : null}
-
-        <form
-          className="companion-inline-form"
-          onSubmit={(event) => {
-            event.preventDefault();
-            const trimmed = newCriterion.trim();
-            if (!trimmed || busy) return;
-            void onPost("/criterion/add", { criterion: { text: trimmed } })
-              .then(() => setNewCriterion(""))
-              .catch(() => undefined);
-          }}
-        >
-          <input
-            type="text"
-            className="companion-inline-input"
-            data-companion-criterion-add-input="true"
-            value={newCriterion}
-            placeholder={strings.criteriaAddPlaceholder}
-            disabled={busy}
-            onChange={(event) => setNewCriterion(event.target.value)}
-          />
-          <button
-            type="submit"
-            className="companion-objective-btn is-primary"
-            data-companion-criterion-add-submit="true"
-            disabled={busy || newCriterion.trim().length === 0}
-          >
-            {strings.criteriaAddBtn}
-          </button>
-        </form>
-      </div>
-    </section>
-  );
-}
-
-function CompanionSharedFilesListSection({
-  store,
-  objectiveId,
-  refreshKey,
-  locale,
-  onOpenFile,
-}: {
-  readonly store: ServerStore;
-  readonly objectiveId: string;
-  readonly refreshKey: number;
-  readonly locale: CompanionChatLocale;
-  readonly onOpenFile: (entry: SharedFolderEntry) => void;
-}) {
-  const strings = companionStrings(locale);
-  const [entries, setEntries] = useState<readonly SharedFolderEntry[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    setError(null);
-    void store
-      .request(sharedListUrl(objectiveId), { method: "GET", signal: controller.signal })
-      .then(async (response) => {
-        if (controller.signal.aborted) return;
-        if (!response.ok) {
-          setEntries([]);
-          return;
-        }
-        const payload = (await response.json()) as Partial<SharedFolderList> | null;
-        if (controller.signal.aborted) return;
-        setEntries(Array.isArray(payload?.entries) ? payload.entries : []);
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) {
-          setError(strings.sharedLoadError);
-          setEntries([]);
-        }
-      });
-    return () => controller.abort();
-  }, [store, objectiveId, refreshKey, strings.sharedLoadError]);
-
-  return (
-    <section className="companion-objective-section" data-companion-shared-files="true">
-      <h3 className="companion-objective-section-title">
-        {strings.sharedSectionTitle}
-        {entries && entries.length > 0 ? ` (${entries.length})` : ""}
-      </h3>
-      {error ? <p className="companion-objective-error" role="alert">{error}</p> : null}
-      {entries === null ? (
-        <p className="companion-objective-note">{strings.sharedLoading}</p>
-      ) : entries.length === 0 ? (
-        <p className="companion-objective-note">{strings.sharedEmpty}</p>
-      ) : (
-        <div className="companion-objective-results">
-          {entries.map((entry) => (
-            <button
-              key={entry.path}
-              type="button"
-              className="companion-objective-result-link"
-              data-companion-shared-file={entry.path}
-              onClick={() => onOpenFile(entry)}
-            >
-              <span className="companion-objective-result-tag">{entry.kind.toUpperCase()}</span>
-              <span className="companion-objective-result-label">{entry.path}</span>
-              <span className="companion-objective-result-note">{bytesLabel(entry.bytes)}</span>
-            </button>
-          ))}
-        </div>
-      )}
-    </section>
-  );
-}
-
-function CompanionObjectiveDetail({
-  store,
-  objectiveId,
-  locale,
-  platform,
-  searchOpen,
-  onCloseSearch,
-  openExternal,
-  onBack,
-  onClose,
-}: {
-  readonly store: ServerStore;
-  readonly objectiveId: string;
-  readonly locale: CompanionChatLocale;
-  readonly platform: CompanionChatPlatform;
-  readonly searchOpen: boolean;
-  readonly onCloseSearch: () => void;
-  readonly openExternal: (url: string) => void;
-  readonly onBack: () => void;
-  readonly onClose: () => void;
-}) {
-  const strings = companionStrings(locale, platform);
-  const objectivesT = getObjectivesT(locale);
-  const detailRef = useRef<HTMLDivElement | null>(null);
-  const [detailDockHostEl, setDetailDockHostEl] = useState<HTMLDivElement | null>(null);
-  const readObj = useCallback(() => findAnyObjective(objectiveId), [objectiveId]);
-  const objective = useSyncExternalStore(subscribeObjectiveOrFinished, readObj, readObj);
-  const timeline = useGroupTimeline(objectiveId);
-  const [loading, setLoading] = useState(objective === null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [viewingEvidenceId, setViewingEvidenceId] = useState<string | null>(null);
-  const [viewingSharedEntry, setViewingSharedEntry] = useState<SharedFolderEntry | null>(null);
-  const [planFormOpen, setPlanFormOpen] = useState(false);
-  const [planContext, setPlanContext] = useState("");
-  const [extendOpen, setExtendOpen] = useState(false);
-  const [extendText, setExtendText] = useState("");
-  const [editingTitle, setEditingTitle] = useState(false);
-  const [titleDraft, setTitleDraft] = useState("");
-  const [proposalNotes, setProposalNotes] = useState<Readonly<Record<string, string>>>({});
-  const [selectedFollowups, setSelectedFollowups] = useState<ReadonlySet<string>>(() => new Set());
-  const [expandedMissions, setExpandedMissions] = useState<ReadonlySet<string>>(() => new Set());
-  const [steerText, setSteerText] = useState("");
-  const [consultDrafts, setConsultDrafts] = useState<Readonly<Record<string, string>>>({});
-  const [repliedConsults, setRepliedConsults] = useState<ReadonlySet<string>>(() => new Set());
-
-  useEffect(() => {
-    demandGroupTimeline(objectiveId);
-  }, [objectiveId]);
-
-  useEffect(() => {
-    setError(null);
-    setViewingEvidenceId(null);
-    setViewingSharedEntry(null);
-    setPlanFormOpen(false);
-    setPlanContext("");
-    setExtendOpen(false);
-    setExtendText("");
-    setEditingTitle(false);
-    setTitleDraft("");
-    setProposalNotes({});
-    setSelectedFollowups(new Set());
-    setExpandedMissions(new Set());
-    setSteerText("");
-    setConsultDrafts({});
-    setRepliedConsults(new Set());
-    if (findAnyObjective(objectiveId)) {
-      setLoading(false);
-      return;
-    }
-    let cancelled = false;
-    setLoading(true);
-    void loadObjective(objectiveId)
-      .catch(() => undefined)
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => { cancelled = true; };
-  }, [objectiveId]);
-
-  const guarded = useCallback((work: () => Promise<void>) => {
-    if (busy) return;
-    setBusy(true);
-    setError(null);
-    void work()
-      .catch(() => setError(strings.objectivesActionFailed))
-      .finally(() => setBusy(false));
-  }, [busy, strings.objectivesActionFailed]);
-
-  const groupActions = useMemo(
-    () => (objective ? objectiveConversationActions(objective) : null),
-    [objective],
-  );
-
-  if (!objective) {
-    return (
-      <div className="companion-objective-drawer-body">
-        <div className="companion-objective-subhead">
-          <button type="button" className="companion-objective-nav-btn" onClick={onBack}>
-            ← {strings.objectivesBackLabel}
-          </button>
-          <button
-            type="button"
-            className="companion-chat-head-btn is-close"
-            aria-label={strings.objectivesCloseLabel}
-            title={strings.objectivesCloseLabel}
-            onClick={onClose}
-          >
-            ×
-          </button>
-        </div>
-        <p className="companion-objective-empty">
-          {loading ? strings.objectivesLoading : strings.objectivesNotFound}
-        </p>
-      </div>
-    );
-  }
-
-  const badge = objectiveBadgeMeta(objective, strings);
-  const proposals = !objective.done && Array.isArray(objective.criteriaProposals) ? objective.criteriaProposals : [];
-  const hasCriteriaHold = livePersonHold(objective, "criteria") !== null;
-  const hasReviewHold = livePersonHold(objective, "review") !== null;
-  const reviewBlocked = proposals.length > 0;
-  const missions = Array.isArray(objective.missions) ? objective.missions : [];
-  const criteria = Array.isArray(objective.criteria) ? objective.criteria : [];
-  const results = Array.isArray(objective.results) ? objective.results : [];
-  const memberRoleById = new Map((objective.members ?? []).map((member) => [member.id, member.role]));
-  const openFollowupCandidates = openFollowups(objective);
-  const followupSelectable = isFollowupSelectable(objective);
-  const canCommence = !objective.done && !objective.awaitingReview && objective.stoppedAt === null && (!objective.commenced || objective.planning);
-  const canRequestPlan = !objective.done && !objective.awaitingReview && !objective.commenced;
-  const canControlActive = !objective.done && !objective.awaitingReview && (objective.commenced || objective.commander?.started);
-  const canStopActive = canControlActive && objective.stoppedAt === null;
-  const canDirectHandOff = !objective.done && !objective.awaitingReview && Boolean(objective.commenced || objective.commander?.started);
-  const unansweredConsults = (objective.consultations ?? []).filter((c) => c && !c.reply && !repliedConsults.has(c.id));
-  const canExtend = Boolean(objective.awaitingReview || objective.done);
-  const retroHandoff = objective.handoff ?? null;
-  const sharedRefreshKey = (objective.boardUpdatedAt ?? 0) + results.length;
-
-  const viewingEvidence = viewingEvidenceId
-    ? results.find((entry): entry is EvidenceObjectiveResult => entry.kind === "evidence" && entry.id === viewingEvidenceId) ?? null
-    : null;
-
-  if (viewingSharedEntry) {
-    const fileUrl = sharedFileUrl(objective.id, viewingSharedEntry.path);
-    return (
-      <div className="companion-objective-drawer-body" data-companion-shared-viewer={viewingSharedEntry.path}>
-        <div className="companion-objective-subhead">
-          <button
-            type="button"
-            className="companion-objective-nav-btn"
-            data-companion-shared-back="true"
-            onClick={() => setViewingSharedEntry(null)}
-          >
-            ← {strings.sharedBackToGoal}
-          </button>
-          <button
-            type="button"
-            className="companion-chat-head-btn is-close"
-            aria-label={strings.objectivesCloseLabel}
-            title={strings.objectivesCloseLabel}
-            onClick={onClose}
-          >
-            ×
-          </button>
-        </div>
-        <div className="companion-objective-detail-scroll">
-          <div className="companion-objective-detail-head">
-            <h2 className="companion-objective-detail-title">{viewingSharedEntry.path}</h2>
-            <span className="companion-objective-badge">{bytesLabel(viewingSharedEntry.bytes)}</span>
-          </div>
-          <div className="companion-evidence-body">
-            {viewingSharedEntry.kind === "image" ? (
-              <img
-                className="companion-evidence-image"
-                src={store.mediaUrl(fileUrl)}
-                alt={viewingSharedEntry.path}
-                draggable={false}
-              />
-            ) : viewingSharedEntry.kind === "text" ? (
-              <SharedFileTextContent
-                key={`${objective.id}:${viewingSharedEntry.path}:${viewingSharedEntry.modifiedAt}`}
-                t={objectivesT}
-                objectiveId={objective.id}
-                entry={viewingSharedEntry}
-                copyLabel={strings.sharedCopyAll}
-                copiedLabel={strings.sharedCopied}
-                loadMoreLabel={strings.sharedLoadMore}
-              />
-            ) : (
-              <p className="companion-objective-note">{strings.sharedBinaryNotice}</p>
-            )}
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  if (viewingEvidence) {
-    const fileUrl = resultFileUrl(objective.id, viewingEvidence);
-    const isText = viewingEvidence.mediaType === "text/plain";
-    const metaParts = [
-      viewingEvidence.name,
-      bytesLabel(viewingEvidence.bytes),
-      ...(viewingEvidence.width && viewingEvidence.height ? [`${viewingEvidence.width}×${viewingEvidence.height}`] : []),
-    ];
-    return (
-      <div className="companion-objective-drawer-body" data-companion-evidence-viewer={viewingEvidence.id}>
-        <div className="companion-objective-subhead">
-          <button
-            type="button"
-            className="companion-objective-nav-btn"
-            data-companion-evidence-back="true"
-            onClick={() => setViewingEvidenceId(null)}
-          >
-            ← {strings.objectivesEvidenceBack}
-          </button>
-          <button
-            type="button"
-            className="companion-chat-head-btn is-close"
-            aria-label={strings.objectivesCloseLabel}
-            title={strings.objectivesCloseLabel}
-            onClick={onClose}
-          >
-            ×
-          </button>
-        </div>
-        <div className="companion-objective-detail-scroll">
-          <div className="companion-objective-detail-head">
-            <h2 className="companion-objective-detail-title">{viewingEvidence.label || viewingEvidence.name}</h2>
-            <span className="companion-objective-badge">{evidenceTag(viewingEvidence)}</span>
-          </div>
-          <p className="companion-objective-note">{metaParts.join(" · ")}</p>
-          {viewingEvidence.note ? (
-            <p className="companion-objective-note">{viewingEvidence.note}</p>
-          ) : null}
-          <div className="companion-evidence-body">
-            {isText ? (
-              <EvidenceTextContent
-                key={`${viewingEvidence.id}:${viewingEvidence.evidenceId}`}
-                t={objectivesT}
-                src={fileUrl}
-                name={viewingEvidence.name}
-              />
-            ) : (
-              <img
-                className="companion-evidence-image"
-                src={store.mediaUrl(fileUrl)}
-                alt={viewingEvidence.label || viewingEvidence.name}
-                draggable={false}
-              />
-            )}
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  const chosenFollowups = openFollowupCandidates.filter((candidate) => selectedFollowups.has(candidate.id));
-  const showFlow = canControlActive || timeline.entries.length > 0;
-
-  return (
-    <div ref={detailRef} className="companion-objective-drawer-body" data-companion-objective-detail={objective.id}>
-      <div className="companion-objective-subhead">
-        <div className="companion-objective-subhead-actions">
-          <button
-            type="button"
-            className="companion-objective-nav-btn"
-            data-companion-objective-return-chat="true"
-            onClick={onClose}
-          >
-            ← {strings.objectivesBackToChatLabel}
-          </button>
-          <button
-            type="button"
-            className="companion-objective-nav-btn"
-            data-companion-objective-back="true"
-            onClick={onBack}
-          >
-            {strings.objectivesBackLabel}
-          </button>
-        </div>
-        <div className="companion-objective-subhead-actions">
-          {!objective.archived ? (
-            <button
-              type="button"
-              className="companion-objective-nav-btn"
-              data-companion-objective-archive="true"
-              disabled={busy}
-              onClick={() => guarded(async () => {
-                await runCompanionObjectivePost(objective.id, locale, "/objective/archive", { restorable: true });
-                void fetchObjectiveRecords(null, undefined, store)
-                  .then((records) => hydrateServerObjectiveRecords(store, records))
-                  .catch(() => undefined);
-                onBack();
-              })}
-            >
-              {strings.objectivesArchiveAction}
-            </button>
-          ) : (
-            <button
-              type="button"
-              className="companion-objective-nav-btn"
-              data-companion-objective-restore="true"
-              disabled={busy}
-              onClick={() => guarded(async () => {
-                await restoreObjectiveCluster(objective.id, undefined, store);
-                await loadObjective(objective.id).catch(() => undefined);
-                void fetchObjectiveRecords(null, undefined, store)
-                  .then((records) => hydrateServerObjectiveRecords(store, records))
-                  .catch(() => undefined);
-              })}
-            >
-              {strings.objectivesRestoreAction}
-            </button>
-          )}
-          <button
-            type="button"
-            className="companion-chat-head-btn is-close"
-            aria-label={strings.objectivesCloseLabel}
-            title={strings.objectivesCloseLabel}
-            onClick={onClose}
-          >
-            ×
-          </button>
-        </div>
-      </div>
-
-      <CompanionInlineSearchBar
-        open={searchOpen}
-        locale={locale}
-        platform={platform}
-        scopeRef={detailRef}
-        onClose={onCloseSearch}
-      />
-
-      <div ref={setDetailDockHostEl} className="companion-conversation-dock-host">
-        <ConversationDockHost.Provider value={detailDockHostEl}>
-          <ContextRailHost scope={{ kind: "objective", objectiveId: objective.id, bodyObjectiveId: objective.id }}>
-        <div className="companion-objective-detail-scroll">
-          <div className="companion-objective-detail-head">
-            {editingTitle ? (
-              <form
-                className="companion-inline-form"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  const trimmed = titleDraft.trim();
-                  if (!trimmed || busy) return;
-                  guarded(async () => {
-                    await runCompanionObjectivePost(objective.id, locale, "/objective/patch", {
-                      patch: { title: trimmed },
-                    });
-                    setEditingTitle(false);
-                  });
-                }}
-              >
-                <input
-                  type="text"
-                  className="companion-inline-input"
-                  data-companion-objective-title-input="true"
-                  value={titleDraft}
-                  disabled={busy}
-                  onChange={(event) => setTitleDraft(event.target.value)}
-                />
-                <button
-                  type="submit"
-                  className="companion-objective-btn is-primary"
-                  data-companion-objective-title-save="true"
-                  disabled={busy || titleDraft.trim().length === 0}
-                >
-                  {strings.objectivesRenameSave}
-                </button>
-                <button
-                  type="button"
-                  className="companion-objective-btn"
-                  disabled={busy}
-                  onClick={() => setEditingTitle(false)}
-                >
-                  {strings.objectivesCancel}
-                </button>
-              </form>
-            ) : (
-              <>
-                <h2 className="companion-objective-detail-title">{objective.title}</h2>
-                <button
-                  type="button"
-                  className="companion-objective-nav-btn"
-                  data-companion-objective-rename="true"
-                  disabled={busy}
-                  onClick={() => {
-                    setTitleDraft(objective.title);
-                    setEditingTitle(true);
-                  }}
-                >
-                  {strings.objectivesRenameTitle}
-                </button>
-                <span className="companion-objective-badge" data-tone={badge.tone}>{badge.label}</span>
-              </>
-            )}
-          </div>
-
-          {error ? (
-            <p className="companion-objective-error" role="alert">{error}</p>
-          ) : null}
-
-          {showFlow ? (
-            <section className="companion-objective-section companion-objective-flow-section" data-companion-objective-flow="true">
-              <CommanderFlowConversation
-                snapshot={timeline}
-                language={locale}
-                variant="thread"
-                awaitingCheckpoint={Boolean(objective.awaitingReview || objective.awaitingHandoff)}
-                composer={canControlActive ? (
-                  <GroupComposer
-                    rootObjectiveId={objective.id}
-                    snapshot={timeline}
-                    actions={groupActions}
-                    language={locale}
-                    onStopOne={async (speaker) => {
-                      if (speaker.objectiveId) {
-                        await stopAgentChatTurn(speaker.objectiveId, undefined, store);
-                      }
-                    }}
-                  />
-                ) : null}
-              />
-            </section>
-          ) : null}
-
-          {proposals.length > 0 ? (
-            <section className="companion-objective-section" data-companion-objective-proposals="true">
-              <div className="companion-objective-section-head">
-                <h3 className="companion-objective-section-title">{strings.objectivesProposalsHeading}</h3>
-                {proposals.length > 1 ? (
-                  <button
-                    type="button"
-                    className="companion-objective-btn is-primary"
-                    data-companion-proposal-approve-all="true"
-                    disabled={busy}
-                    onClick={() => guarded(() => runCompanionObjectivePost(objective.id, locale, "/criterion/approve-all", {}))}
-                  >
-                    {strings.objectivesApproveAll}
-                  </button>
-                ) : null}
-              </div>
-              <div className="companion-objective-proposals">
-                {proposals.map((proposal) => {
-                  const target = proposal.target
-                    ? criteria.find((criterion) => criterion.id === proposal.target) ?? null
-                    : null;
-                  const displayText = proposal.kind === "retire" || proposal.kind === "recheck"
-                    ? (target?.text ?? proposal.text ?? "")
-                    : (proposal.text ?? target?.text ?? "");
-                  const noteDraft = proposalNotes[proposal.id] ?? proposal.annotation ?? "";
-                  return (
-                    <div key={proposal.id} className="companion-objective-proposal-card" data-proposal-id={proposal.id}>
-                      <div className="companion-objective-proposal-meta">
-                        <span className="companion-objective-proposal-kind">{strings.objectivesProposalKind(proposal.kind)}</span>
-                      </div>
-                      {proposal.kind === "revise" && target ? (
-                        <p className="companion-objective-proposal-del"><del>{target.text}</del></p>
-                      ) : null}
-                      <p className="companion-objective-proposal-text">{displayText}</p>
-                      {proposal.reason ? (
-                        <p className="companion-objective-proposal-reason">{proposal.reason}</p>
-                      ) : null}
-                      <form
-                        className="companion-inline-form"
-                        onSubmit={(event) => {
-                          event.preventDefault();
-                          if (busy || noteDraft === (proposal.annotation ?? "")) return;
-                          guarded(() => runCompanionObjectivePost(objective.id, locale, "/criterion/annotate", {
-                            proposalId: proposal.id,
-                            annotation: noteDraft,
-                          }));
-                        }}
-                      >
-                        <input
-                          type="text"
-                          className="companion-inline-input"
-                          data-companion-proposal-annotate={proposal.id}
-                          value={noteDraft}
-                          placeholder={strings.objectivesProposalNotePlaceholder}
-                          disabled={busy}
-                          onChange={(event) => setProposalNotes((prev) => ({ ...prev, [proposal.id]: event.target.value }))}
-                        />
-                        <button
-                          type="submit"
-                          className="companion-objective-btn"
-                          data-companion-proposal-annotate-save={proposal.id}
-                          disabled={busy || noteDraft === (proposal.annotation ?? "")}
-                        >
-                          {strings.objectivesProposalNoteSave}
-                        </button>
-                      </form>
-                      <div className="companion-objective-btn-row">
-                        <button
-                          type="button"
-                          className="companion-objective-btn is-primary"
-                          data-companion-proposal-approve={proposal.id}
-                          disabled={busy}
-                          onClick={() => guarded(() => runCompanionObjectivePost(objective.id, locale, "/criterion/approve", { proposalId: proposal.id }))}
-                        >
-                          {strings.objectivesApprove}
-                        </button>
-                        <button
-                          type="button"
-                          className="companion-objective-btn"
-                          data-companion-proposal-reject={proposal.id}
-                          disabled={busy}
-                          onClick={() => guarded(() => runCompanionObjectivePost(objective.id, locale, "/criterion/reject", { proposalId: proposal.id }))}
-                        >
-                          {strings.objectivesReject}
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-              {hasCriteriaHold ? (
-                <div className="companion-objective-btn-row">
-                  <button
-                    type="button"
-                    className="companion-objective-btn"
-                    disabled={busy}
-                    onClick={() => guarded(() => returnPersonHold(objective.id, "criteria"))}
-                  >
-                    {strings.objectivesGiveBack}
-                  </button>
-                </div>
-              ) : null}
-            </section>
-          ) : null}
-
-        {canCommence || canRequestPlan ? (
-          <section className="companion-objective-section" data-companion-objective-commence="true">
-            <h3 className="companion-objective-section-title">{strings.objectivesCommenceHeading}</h3>
-            <div className="companion-objective-btn-row">
-              {canRequestPlan ? (
-                <button
-                  type="button"
-                  className="companion-objective-btn"
-                  data-companion-objective-plan-btn="true"
-                  disabled={busy}
-                  onClick={() => setPlanFormOpen((prev) => !prev)}
-                >
-                  {strings.objectivesPlanRequestAction}
-                </button>
-              ) : null}
-              {canCommence ? (
-                <button
-                  type="button"
-                  className="companion-objective-btn is-primary"
-                  data-companion-objective-commence-btn="true"
-                  disabled={busy}
-                  onClick={() => guarded(() => runCompanionObjectivePost(objective.id, locale, "/commander/start", {}))}
-                >
-                  {strings.objectivesCommenceAction}
-                </button>
-              ) : null}
-            </div>
-            {canRequestPlan && planFormOpen ? (
-              <form
-                className="companion-inline-form companion-plan-form"
-                data-companion-objective-plan-form="true"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  if (busy) return;
-                  const trimmed = planContext.trim();
-                  guarded(async () => {
-                    await runCompanionObjectivePost(
-                      objective.id,
-                      locale,
-                      "/plan/request",
-                      trimmed.length > 0 ? { context: trimmed } : {},
-                    );
-                    setPlanContext("");
-                    setPlanFormOpen(false);
-                  });
-                }}
-              >
-                <input
-                  type="text"
-                  className="companion-inline-input"
-                  data-companion-objective-plan-context="true"
-                  value={planContext}
-                  placeholder={strings.objectivesPlanContextPlaceholder}
-                  disabled={busy}
-                  onChange={(event) => setPlanContext(event.target.value)}
-                />
-                <button
-                  type="submit"
-                  className="companion-objective-btn is-primary"
-                  data-companion-objective-plan-submit="true"
-                  disabled={busy}
-                >
-                  {strings.objectivesPlanRequestSubmit}
-                </button>
-              </form>
-            ) : null}
-          </section>
-        ) : null}
-
-        {canControlActive ? (
-          <section className="companion-objective-section" data-companion-objective-controls="true">
-            <div className="companion-objective-section-head">
-              <h3 className="companion-objective-section-title">{strings.objectivesControlsHeading}</h3>
-              <div className="companion-objective-btn-row">
-                {canDirectHandOff ? (
-                  <button
-                    type="button"
-                    className="companion-objective-btn"
-                    data-companion-objective-handoff="true"
-                    disabled={busy}
-                    onClick={() => guarded(() => runCompanionObjectivePost(objective.id, locale, "/objective/hand-off", {}))}
-                  >
-                    {strings.objectivesHandOffAction}
-                  </button>
-                ) : null}
-                {canStopActive ? (
-                  <button
-                    type="button"
-                    className="companion-objective-btn is-danger"
-                    data-companion-objective-stop="true"
-                    disabled={busy}
-                    onClick={() => guarded(() => runCompanionObjectivePost(objective.id, locale, "/commander/stop", {}))}
-                  >
-                    {strings.objectivesStopAction}
-                  </button>
-                ) : null}
-              </div>
-            </div>
-            <form
-              className="companion-inline-form"
-              onSubmit={(event) => {
-                event.preventDefault();
-                const trimmed = steerText.trim();
-                if (!trimmed || busy) return;
-                guarded(async () => {
-                  await runCompanionObjectivePost(objective.id, locale, "/commander/steer", {
-                    context: trimmed,
-                  });
-                  setSteerText("");
-                });
-              }}
-            >
-              <input
-                type="text"
-                className="companion-inline-input"
-                data-companion-objective-steer-input="true"
-                value={steerText}
-                placeholder={strings.objectivesSteerPlaceholder}
-                disabled={busy}
-                onChange={(event) => setSteerText(event.target.value)}
-              />
-              <button
-                type="submit"
-                className="companion-objective-btn is-primary"
-                data-companion-objective-steer-submit="true"
-                disabled={busy || steerText.trim().length === 0}
-              >
-                {strings.objectivesSteerSubmit}
-              </button>
-            </form>
-          </section>
-        ) : null}
-
-        {unansweredConsults.length > 0 ? (
-          <section className="companion-objective-section" data-companion-objective-consults="true">
-            <h3 className="companion-objective-section-title">
-              {strings.objectivesConsultsHeading} ({unansweredConsults.length})
-            </h3>
-            <div className="companion-objective-proposals">
-              {unansweredConsults.map((consult) => {
-                const draft = consultDrafts[consult.id] ?? "";
-                return (
-                  <div
-                    key={consult.id}
-                    className="companion-objective-proposal-card"
-                    data-companion-consult-item={consult.id}
-                  >
-                    <p className="companion-objective-proposal-text">{consult.question}</p>
-                    <form
-                      className="companion-inline-form"
-                      onSubmit={(event) => {
-                        event.preventDefault();
-                        const trimmed = draft.trim();
-                        if (!trimmed || busy) return;
-                        guarded(async () => {
-                          await runCompanionObjectivePost(objective.id, locale, "/consult/answer", {
-                            consultId: consult.id,
-                            answer: trimmed,
-                          });
-                          setConsultDrafts((prev) => {
-                            const next = { ...prev };
-                            delete next[consult.id];
-                            return next;
-                          });
-                          setRepliedConsults((prev) => new Set([...prev, consult.id]));
-                        });
-                      }}
-                    >
-                      <input
-                        type="text"
-                        className="companion-inline-input"
-                        data-companion-consult-input={consult.id}
-                        value={draft}
-                        placeholder={strings.objectivesConsultPlaceholder}
-                        disabled={busy}
-                        onChange={(event) =>
-                          setConsultDrafts((prev) => ({ ...prev, [consult.id]: event.target.value }))
-                        }
-                      />
-                      <button
-                        type="submit"
-                        className="companion-objective-btn is-primary"
-                        data-companion-consult-submit={consult.id}
-                        disabled={busy || draft.trim().length === 0}
-                      >
-                        {strings.objectivesConsultSubmit}
-                      </button>
-                    </form>
-                  </div>
-                );
-              })}
-            </div>
-          </section>
-        ) : null}
-
-        {!objective.done && objective.awaitingReview ? (
-          <section className="companion-objective-section" data-companion-objective-review="true">
-            <h3 className="companion-objective-section-title">{strings.objectivesReviewHeading}</h3>
-            {reviewBlocked ? (
-              <p className="companion-objective-note">{strings.objectivesReviewBlocked}</p>
-            ) : null}
-            {followupSelectable && chosenFollowups.length > 0 ? (
-              <p className="companion-objective-note">{strings.objectivesFollowupsSelected(chosenFollowups.length)}</p>
-            ) : null}
-            <div className="companion-objective-btn-row">
-              <button
-                type="button"
-                className="companion-objective-btn is-primary"
-                data-companion-objective-complete="true"
-                disabled={busy || reviewBlocked}
-                onClick={() => guarded(() => {
-                  const body = followupSelectable && chosenFollowups.length > 0
-                    ? {
-                        batchId: newBatchId(),
-                        followups: chosenFollowups.map((candidate) => ({ id: candidate.id, rev: candidate.rev })),
-                      }
-                    : {};
-                  return runCompanionObjectivePost(objective.id, locale, "/objective/complete", body);
-                })}
-              >
-                {strings.objectivesComplete}
-              </button>
-              <button
-                type="button"
-                className="companion-objective-btn"
-                data-companion-objective-extend-toggle="true"
-                disabled={busy}
-                onClick={() => setExtendOpen((prev) => !prev)}
-              >
-                {strings.objectivesExtendAction}
-              </button>
-              {hasReviewHold ? (
-                <button
-                  type="button"
-                  className="companion-objective-btn"
-                  disabled={busy}
-                  onClick={() => guarded(() => returnPersonHold(objective.id, "review"))}
-                >
-                  {strings.objectivesGiveBack}
-                </button>
-              ) : null}
-            </div>
-          </section>
-        ) : null}
-
-        {objective.done && canExtend ? (
-          <section className="companion-objective-section">
-            <div className="companion-objective-btn-row">
-              <button
-                type="button"
-                className="companion-objective-btn"
-                data-companion-objective-extend-toggle="true"
-                disabled={busy}
-                onClick={() => setExtendOpen((prev) => !prev)}
-              >
-                {strings.objectivesExtendAction}
-              </button>
-            </div>
-          </section>
-        ) : null}
-
-        {canExtend && extendOpen ? (
-          <section className="companion-objective-section" data-companion-objective-extend-form="true">
-            <textarea
-              className="companion-objective-extend-input"
-              rows={3}
-              value={extendText}
-              placeholder={strings.objectivesExtendPlaceholder}
-              disabled={busy}
-              onChange={(event) => setExtendText(event.target.value)}
-            />
-            <div className="companion-objective-btn-row">
-              <button
-                type="button"
-                className="companion-objective-btn is-primary"
-                data-companion-objective-extend-submit="true"
-                disabled={busy || extendText.trim().length === 0}
-                onClick={() => guarded(async () => {
-                  await runCompanionObjectivePost(objective.id, locale, "/objective/extend", {
-                    context: extendText.trim(),
-                  });
-                  setExtendText("");
-                  setExtendOpen(false);
-                })}
-              >
-                {strings.objectivesExtendSubmit}
-              </button>
-              <button
-                type="button"
-                className="companion-objective-btn"
-                disabled={busy}
-                onClick={() => setExtendOpen(false)}
-              >
-                {strings.objectivesCancel}
-              </button>
-            </div>
-          </section>
-        ) : null}
-
-        {openFollowupCandidates.length > 0 ? (
-          <section className="companion-objective-section" data-companion-objective-followups="true">
-            <h3 className="companion-objective-section-title">
-              {strings.objectivesFollowupsHeading} ({openFollowupCandidates.length})
-            </h3>
-            <div className="companion-objective-followups">
-              {openFollowupCandidates.map((candidate) => {
-                const checked = selectedFollowups.has(candidate.id);
-                return (
-                  <label
-                    key={candidate.id}
-                    className={`companion-objective-followup-item${checked ? " is-selected" : ""}`}
-                    data-companion-followup-item={candidate.id}
-                  >
-                    {followupSelectable ? (
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        disabled={busy}
-                        onChange={(event) => {
-                          const isChecked = event.target.checked;
-                          setSelectedFollowups((prev) => {
-                            const next = new Set(prev);
-                            if (isChecked) next.add(candidate.id);
-                            else next.delete(candidate.id);
-                            return next;
-                          });
-                        }}
-                      />
-                    ) : null}
-                    <span className="companion-objective-followup-copy">
-                      <span className="companion-objective-followup-title">{candidate.title}</span>
-                      {candidate.userImpact || candidate.summary ? (
-                        <span className="companion-objective-followup-sub">
-                          {candidate.userImpact || candidate.summary}
-                        </span>
-                      ) : null}
-                    </span>
-                    <span className="companion-objective-followup-actions">
-                      <button
-                        type="button"
-                        className="companion-objective-btn is-primary"
-                        data-companion-followup-adopt={candidate.id}
-                        disabled={busy}
-                        onClick={(event) => {
-                          event.preventDefault();
-                          event.stopPropagation();
-                          guarded(() => runCompanionObjectivePost(objective.id, locale, "/followup/adopt", {
-                            batchId: newBatchId(),
-                            followups: [{ id: candidate.id, rev: candidate.rev }],
-                          }));
-                        }}
-                      >
-                        {strings.objectivesFollowupAdopt}
-                      </button>
-                      <button
-                        type="button"
-                        className="companion-objective-btn"
-                        data-companion-followup-discard={candidate.id}
-                        disabled={busy}
-                        onClick={(event) => {
-                          event.preventDefault();
-                          event.stopPropagation();
-                          guarded(() => runCompanionObjectivePost(objective.id, locale, "/followup/discard", {
-                            candidateId: candidate.id,
-                          }));
-                        }}
-                      >
-                        {strings.objectivesFollowupDiscard}
-                      </button>
-                    </span>
-                  </label>
-                );
-              })}
-            </div>
-          </section>
-        ) : null}
-
-        {retroHandoff ? (
-          <section className="companion-objective-section" data-companion-objective-retro="true">
-            <h3 className="companion-objective-section-title">{strings.objectivesRetroHeading}</h3>
-            <div className="companion-objective-retro">
-              <Retrospective
-                t={objectivesT}
-                by={retroHandoff.by}
-                good={retroHandoff.retrospective?.wentWell.map((pair) => ({ text: pair.point, aside: pair.because })) ?? []}
-                regret={retroHandoff.retrospective?.fellShort.map((pair) => ({ text: pair.point, aside: pair.ifOnly })) ?? []}
-              />
-            </div>
-          </section>
-        ) : null}
-
-        {results.length > 0 ? (
-          <section className="companion-objective-section" data-companion-objective-results="true">
-            <h3 className="companion-objective-section-title">{strings.objectivesResultsHeading}</h3>
-            <div className="companion-objective-results">
-              {results.map((result) => {
-                if (result.kind === "pr") {
-                  const prTitle = result.label || result.observation.title || `${result.owner}/${result.repo}#${result.number}`;
-                  const prState = result.observation.state;
-                  return (
-                    <button
-                      key={result.id}
-                      type="button"
-                      className="companion-objective-result-link"
-                      data-companion-result-link="true"
-                      onClick={() => {
-                        const safe = parseExternalHttpUrl(result.url);
-                        if (safe) openExternal(safe);
-                      }}
-                    >
-                      <span className="companion-objective-result-tag">PR #{result.number}</span>
-                      <span className="companion-objective-result-label">{prTitle}</span>
-                      {prState === "open" || prState === "merged" || prState === "closed" ? (
-                        <span className="companion-objective-result-state" data-state={prState}>{prState}</span>
-                      ) : null}
-                    </button>
-                  );
-                }
-                if (result.kind === "artifact") {
-                  return (
-                    <button
-                      key={result.id}
-                      type="button"
-                      className="companion-objective-result-link"
-                      data-companion-result-link="true"
-                      onClick={() => {
-                        const safe = parseExternalHttpUrl(result.url);
-                        if (safe) openExternal(safe);
-                      }}
-                    >
-                      <span className="companion-objective-result-label">{result.label || result.url}</span>
-                    </button>
-                  );
-                }
-                return (
-                  <button
-                    key={result.id}
-                    type="button"
-                    className="companion-objective-result-link"
-                    data-companion-result-evidence={result.id}
-                    onClick={() => setViewingEvidenceId(result.id)}
-                  >
-                    <span className="companion-objective-result-tag">{evidenceTag(result)}</span>
-                    <span className="companion-objective-result-label">{result.label || result.name}</span>
-                    <span className="companion-objective-result-note">{bytesLabel(result.bytes)}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </section>
-        ) : null}
-
-        {missions.length > 0 ? (
-          <section className="companion-objective-section" data-companion-objective-missions="true">
-            <h3 className="companion-objective-section-title">
-              {strings.objectivesMissionsHeading} ({missions.filter((m) => m.done).length}/{missions.length})
-            </h3>
-            <ul className="companion-objective-list">
-              {missions.map((mission: ObjectiveMission) => {
-                const role = mission.member ? memberRoleById.get(mission.member) : null;
-                const isReady = !mission.done && missionReady(missions, mission);
-                const missionState: "done" | "running" | "ready" | "waiting" = mission.done
-                  ? "done"
-                  : !isReady
-                    ? "waiting"
-                    : mission.dispatch || (objective.commenced && objective.stoppedAt === null && mission.member !== null)
-                      ? "running"
-                      : "ready";
-                const missionStateLabel =
-                  missionState === "done"
-                    ? strings.objectivesMissionDone
-                    : missionState === "running"
-                      ? strings.objectivesMissionRunning
-                      : missionState === "ready"
-                        ? strings.objectivesMissionReady
-                        : strings.objectivesMissionWaiting;
-                const records = Array.isArray(mission.records) ? mission.records : [];
-                const expanded = expandedMissions.has(mission.id);
-                return (
-                  <li
-                    key={mission.id}
-                    className={`companion-mission-item${mission.done ? " is-done" : ""}`}
-                    data-companion-mission-item={mission.id}
-                    data-mission-state={missionState}
-                  >
-                    <button
-                      type="button"
-                      className={`companion-mission-toggle companion-objective-check-row${mission.done ? " is-done" : ""}`}
-                      data-companion-mission-toggle={mission.id}
-                      aria-expanded={expanded}
-                      onClick={() => {
-                        setExpandedMissions((prev) => {
-                          const next = new Set(prev);
-                          if (next.has(mission.id)) next.delete(mission.id);
-                          else next.add(mission.id);
-                          return next;
-                        });
-                      }}
-                    >
-                      <span className="companion-objective-check-mark" aria-hidden="true">
-                        {mission.done ? "✓" : missionState === "running" ? "●" : "○"}
-                      </span>
-                      <span className="companion-objective-check-text">{missionTitle(mission)}</span>
-                      <span className="companion-mission-status-pill" data-state={missionState}>
-                        {missionStateLabel}
-                      </span>
-                      {role ? <span className="companion-objective-check-meta">{role}</span> : null}
-                    </button>
-                    {expanded ? (
-                      <div className="companion-mission-records" data-companion-mission-records={mission.id}>
-                        {mission.text && mission.text !== missionTitle(mission) ? (
-                          <p className="companion-mission-record-line">{mission.text}</p>
-                        ) : null}
-                        {records.length > 0 ? (
-                          records.map((record) => (
-                            <div key={record.id}>
-                              {record.lines.map((line: string, lineIdx: number) => (
-                                <p key={`${record.id}:${lineIdx}`} className="companion-mission-record-line">
-                                  {line}
-                                </p>
-                              ))}
-                            </div>
-                          ))
-                        ) : (
-                          <p className="companion-mission-record-line">{strings.objectivesMissionNoRecords}</p>
-                        )}
-                      </div>
-                    ) : null}
-                  </li>
-                );
-              })}
-            </ul>
-          </section>
-        ) : null}
-
-        <CompanionBriefCriteriaSection
-          objective={objective}
-          locale={locale}
-          busy={busy}
-          onPost={(path, body) =>
-            new Promise<void>((resolve, reject) => {
-              if (busy) {
-                resolve();
-                return;
-              }
-              setBusy(true);
-              setError(null);
-              void runCompanionObjectivePost(objective.id, locale, path, body)
-                .then(() => resolve())
-                .catch((err) => {
-                  setError(strings.objectivesActionFailed);
-                  reject(err);
-                })
-                .finally(() => setBusy(false));
-            })}
-        />
-
-        <CompanionSharedFilesListSection
-          store={store}
-          objectiveId={objective.id}
-          refreshKey={sharedRefreshKey}
-          locale={locale}
-          onOpenFile={(entry) => setViewingSharedEntry(entry)}
-        />
-      </div>
-          </ContextRailHost>
-        </ConversationDockHost.Provider>
-      </div>
-    </div>
-  );
-}
-
 function CompanionObjectivesListBody({
   store,
   commodoreId,
@@ -4600,30 +3045,54 @@ function CompanionContextRailGoalsList({ commodoreId, onSelect }: CommodoreTasks
   );
 }
 
+function captureObjectiveCardDraft(
+  server: ServerStore,
+  commodoreId: string,
+  objectiveId: string,
+): ReturnType<typeof captureCommodoreDraft> {
+  const quick = getQuickDraft(cardDraftKey(commodoreId, objectiveId), server);
+  const current = quick.read();
+  if (
+    current.sending
+    || !current.text.trim()
+    || current.text.length > 131072
+    || current.references.length > 128
+    || current.references.some((ref) => ref.kind !== "plugin" && ref.kind !== "tool" && ref.kind !== "tab")
+  ) {
+    return undefined;
+  }
+  return {
+    objectiveId,
+    text: current.text,
+    references: current.references.map((ref) => ({
+      id: ref.id,
+      label: ref.title,
+      kind: ref.kind as "plugin" | "tool" | "tab",
+    })),
+    accepted() {
+      if (quick.read() === current) quick.edit("");
+    },
+  };
+}
+
 function CompanionObjectiveDrawer({
   store,
   commodoreId,
   selectedObjectiveId,
   locale,
-  platform,
-  searchOpen,
-  onCloseSearch,
-  openExternal,
   onSelectObjective,
+  onOpenInMainWindow,
   onClose,
 }: {
   readonly store: ServerStore;
   readonly commodoreId: string;
   readonly selectedObjectiveId: string | null;
   readonly locale: CompanionChatLocale;
-  readonly platform: CompanionChatPlatform;
-  readonly searchOpen: boolean;
-  readonly onCloseSearch: () => void;
-  readonly openExternal: (url: string) => void;
   readonly onSelectObjective: (objectiveId: string | null) => void;
+  readonly onOpenInMainWindow: ((objectiveId: string) => void) | null;
   readonly onClose: () => void;
 }) {
-  const strings = companionStrings(locale, platform);
+  const strings = companionStrings(locale);
   const [newOpen, setNewOpen] = useState(false);
 
   return (
@@ -4634,16 +3103,33 @@ function CompanionObjectiveDrawer({
       data-companion-objective-drawer="true"
     >
       {selectedObjectiveId ? (
-        <CompanionObjectiveDetail
-          store={store}
+        <CommandBoardCardSheet
+          key={`${store.id}:${selectedObjectiveId}`}
           objectiveId={selectedObjectiveId}
-          locale={locale}
-          platform={platform}
-          searchOpen={searchOpen}
-          onCloseSearch={onCloseSearch}
-          openExternal={openExternal}
-          onBack={() => onSelectObjective(null)}
-          onClose={onClose}
+          language={locale}
+          resolveTimeline
+          hideWorldShortcut
+          onClose={() => onSelectObjective(null)}
+          onOpenCommodore={onClose}
+          onOpenObjective={onOpenInMainWindow ? () => onOpenInMainWindow(selectedObjectiveId) : null}
+          onSelectObjective={(targetId) => {
+            onSelectObjective(targetId);
+            return true;
+          }}
+          headerAction={(
+            <button
+              type="button"
+              className="command-board-icon-btn"
+              data-companion-objective-close="true"
+              aria-label={strings.objectivesCloseLabel}
+              title={strings.objectivesCloseLabel}
+              onClick={onClose}
+            >
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true">
+                <path d="M4.2 4.2 11.8 11.8M11.8 4.2 4.2 11.8" />
+              </svg>
+            </button>
+          )}
         />
       ) : (
         <div className="companion-objective-drawer-body">
@@ -4823,7 +3309,6 @@ function CompanionCommodoreConversation({
   objectiveDrawerOpen,
   selectedObjectiveId,
   containerRef,
-  openExternal,
   onSelectObjective,
   onOpenObjective,
   onCloseObjectiveDrawer,
@@ -4851,7 +3336,6 @@ function CompanionCommodoreConversation({
   readonly objectiveDrawerOpen: boolean;
   readonly selectedObjectiveId: string | null;
   readonly containerRef: { readonly current: HTMLElement | null };
-  readonly openExternal: (url: string) => void;
   readonly onSelectObjective: (objectiveId: string | null) => void;
   readonly onOpenObjective: (commodoreId: string, objectiveId: string, connectionId: string) => void;
   readonly onCloseObjectiveDrawer: () => void;
@@ -5096,7 +3580,7 @@ function CompanionCommodoreConversation({
                       }
                       const objective = selectedObjectiveId && objectiveDrawerOpen ? findAnyObjective(selectedObjectiveId, store) : null;
                       const draft = objective && objective.commodoreId === commodoreId && !objective.done && !objective.removed && !objective.archived
-                        ? captureGroupDraft(store, objective.id)
+                        ? captureObjectiveCardDraft(store, commodoreId, objective.id)
                         : !objectiveDrawerOpen && !selectedObjectiveId ? captureCommodoreDraft(store, commodoreId) : undefined;
                       if (draft) onOpenMainWindow(commodoreId, selectedObjectiveId, store.id, undefined, draft);
                       else onOpenMainWindow(commodoreId, selectedObjectiveId, store.id);
@@ -5170,11 +3654,8 @@ function CompanionCommodoreConversation({
                   commodoreId={commodoreId}
                   selectedObjectiveId={selectedObjectiveId}
                   locale={locale}
-                  platform={platform}
-                  searchOpen={searchOpen}
-                  onCloseSearch={onCloseSearch}
-                  openExternal={openExternal}
                   onSelectObjective={onSelectObjective}
+                  onOpenInMainWindow={onOpenMainWindow ? (objId) => onOpenMainWindow(commodoreId, objId, store.id) : null}
                   onClose={onCloseObjectiveDrawer}
                 />
               ) : null}
@@ -5302,10 +3783,7 @@ function CompanionChatApp({
         event.preventDefault();
         event.stopPropagation();
         const snap = uiStore.get();
-        const canSearch =
-          (!snap.objectiveDrawerOpen && snap.commodoreId !== null)
-          || (snap.objectiveDrawerOpen && snap.selectedObjectiveId !== null);
-        if (canSearch) {
+        if (!snap.objectiveDrawerOpen && snap.commodoreId !== null) {
           setSearchOpen(true);
         }
         return;
@@ -5407,7 +3885,6 @@ function CompanionChatApp({
               searchOpen={searchOpen}
               onCloseSearch={() => setSearchOpen(false)}
               containerRef={shellRef}
-              openExternal={openExternal}
               onSelectObjective={handleSelectObjective}
               onOpenObjective={handleOpenObjectiveFromSwitcher}
               onCloseObjectiveDrawer={handleCloseObjectiveDrawer}
@@ -5470,7 +3947,6 @@ function CompanionServerBody({
   searchOpen,
   onCloseSearch,
   containerRef,
-  openExternal,
   onSelectObjective,
   onOpenObjective,
   onCloseObjectiveDrawer,
@@ -5487,7 +3963,6 @@ function CompanionServerBody({
   readonly searchOpen: boolean;
   readonly onCloseSearch: () => void;
   readonly containerRef: { readonly current: HTMLElement | null };
-  readonly openExternal: (url: string) => void;
   readonly onSelectObjective: (objectiveId: string | null) => void;
   readonly onOpenObjective: (commodoreId: string, objectiveId: string, connectionId: string) => void;
   readonly onCloseObjectiveDrawer: () => void;
@@ -5646,7 +4121,6 @@ function CompanionServerBody({
       objectiveDrawerOpen={ui.objectiveDrawerOpen}
       selectedObjectiveId={ui.selectedObjectiveId}
       containerRef={containerRef}
-      openExternal={openExternal}
       onSelectObjective={onSelectObjective}
       onOpenObjective={onOpenObjective}
       onCloseObjectiveDrawer={onCloseObjectiveDrawer}
@@ -6157,7 +4631,7 @@ export function mountCompanionChat(
     }),
   );
   cleanups.push(registerCommodoreContextRail());
-  cleanups.push(registerObjectiveContextRail());
+  cleanups.push(registerObjectiveDetailOpener((request) => openObjectiveInDrawer(request.objectiveId)));
 
   syncWatchedServers();
 
