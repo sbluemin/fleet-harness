@@ -1,5 +1,6 @@
 import { readObjectiveLaunch } from "@fleet-console/protocol/features/objectives/shared/records/types";
 import { useConversationDockHeight } from "../../../../workspace/client/conversation/conversation-dock-height.js";
+import { focusComposerDomElement, useRegisterStageComposer } from "../../../../workspace/client/conversation/conversation-composer-focus.js";
 import { revealContextCard } from "../../../../workspace/client/conversation/context-rail/store.js";
 import * as React from "react";
 import { getOwnerDocument, usePopupDismiss } from "@fleet-console/ui/popup-layer";
@@ -244,6 +245,49 @@ export function AgentChatComposer({
     if (!claimComposerKeyboardFocus(context.objectiveId)) return;
     inputRef.current?.focus();
   }, [keyboardFocusRequestId, context.objectiveId, context.active, context.bodyLive]);
+
+  const rememberSelection = React.useCallback(() => {
+    const input = inputRef.current;
+    if (!input) return;
+    const start = input.selectionStart ?? input.value.length;
+    const end = input.selectionEnd ?? start;
+    const direction = input.selectionDirection === "backward" || input.selectionDirection === "none" ? input.selectionDirection : "forward";
+    draftState.selectionMemory.current = { start, end, direction };
+  }, [draftState]);
+
+  React.useLayoutEffect(() => () => {
+    const input = inputRef.current;
+    if (!input || input.ownerDocument.activeElement !== input) return;
+    rememberSelection();
+  }, [rememberSelection]);
+
+  useRegisterStageComposer(context.active && context.bodyLive !== false ? {
+    focus: () => {
+      if (disabled) return false;
+      const input = inputRef.current;
+      if (!focusComposerDomElement(input)) return false;
+      const saved = draftState.selectionMemory.current;
+      if (input && saved) {
+        const len = input.value.length;
+        const start = Math.max(0, Math.min(saved.start, len));
+        const end = Math.max(0, Math.min(saved.end, len));
+        try {
+          input.setSelectionRange(start, end, saved.direction);
+        } catch {
+          // 일부 환경에서 setSelectionRange 예외를 무시한다.
+        }
+      }
+      return true;
+    },
+    isFocused: () => {
+      const input = inputRef.current;
+      return input !== null && input.ownerDocument.activeElement === input;
+    },
+    contains: (node) => {
+      const input = inputRef.current;
+      return input !== null && node !== null && input.contains(node);
+    },
+  } : null);
 
   // ── 능력 덱 ────────────────────────────────────────────────────────────────
   // `/`는 세션의 능력(명령·스킬), `@`는 행위자(서브에이전트). 두 글자가 한 덱을 공유한다 —
@@ -591,12 +635,19 @@ export function AgentChatComposer({
                 {...(deckOpen && deckRows.length > 0 ? { "aria-activedescendant": deckOptionId(deckIndex) } : {})}
                 onChange={(event) => {
                   setDraft(event.target.value);
-                  setCaret(event.target.selectionStart ?? event.target.value.length);
+                  const nextCaret = event.target.selectionStart ?? event.target.value.length;
+                  setCaret(nextCaret);
+                  draftState.selectionMemory.current = {
+                    start: nextCaret,
+                    end: event.target.selectionEnd ?? nextCaret,
+                    direction: event.target.selectionDirection === "backward" || event.target.selectionDirection === "none" ? event.target.selectionDirection : "forward",
+                  };
                   // 친 글자가 곧 다음 지시다 — 앞 지시의 답과 무장은 여기서 함께 만료한다.
                   // 특히 무장이 남아 있으면 다른 문면을 친 Enter가 `/clear`로 나간다.
                   setConsoleNotice(null);
                   setClearArmed(false);
                 }}
+                onSelect={rememberSelection}
                 onScroll={syncMirrorHighlight}
                 onPaste={attachmentInput.onPaste}
                 onKeyDown={(event) => {
@@ -617,13 +668,15 @@ export function AgentChatComposer({
                 onKeyUp={(event) => {
                   const next = event.currentTarget.selectionStart ?? 0;
                   setCaret((prev) => (prev === next ? prev : next));
+                  rememberSelection();
                 }}
                 onClick={(event) => {
                   const next = event.currentTarget.selectionStart ?? 0;
                   setCaret((prev) => (prev === next ? prev : next));
+                  rememberSelection();
                 }}
                 onFocus={() => setFocused(true)}
-                onBlur={() => setFocused(false)}
+                onBlur={() => { rememberSelection(); setFocused(false); }}
               />
             </span>
             <span className="agent-chat-composer-actions">

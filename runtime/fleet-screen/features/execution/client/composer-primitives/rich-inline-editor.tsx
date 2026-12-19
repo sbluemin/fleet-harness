@@ -51,6 +51,7 @@ import {
 
 export interface RichInlineEditorHandle {
   focus: (options?: FocusOptions) => void;
+  getElement: () => HTMLDivElement | null;
   insertTrigger: (char: "@" | "/") => void;
   insertMention: (
     ref: ComposerInlineRef,
@@ -678,6 +679,7 @@ export const RichInlineEditor = forwardRef<RichInlineEditorHandle, RichInlineEdi
           restoreCaretOffset(root, totalEditorUnits(serializeDomToNodes(root)));
         }
       },
+      getElement: () => rootRef.current,
       placeCaretAtEnd: () => {
         const root = rootRef.current;
         if (!root) return;
@@ -937,6 +939,7 @@ export const RichInlineEditor = forwardRef<RichInlineEditorHandle, RichInlineEdi
       composingRef.current = false;
       compositionDirtyNotifiedRef.current = false;
       const nodes = emitFromDom();
+      rememberSelection();
       latest.current.onCompositionEnd?.();
       const pending = pendingImeCommitRef.current;
       pendingImeCommitRef.current = null;
@@ -971,6 +974,7 @@ export const RichInlineEditor = forwardRef<RichInlineEditorHandle, RichInlineEdi
           onInput={() => {
             const nodes = emitFromDom({ deferDuringComposition: true });
             if (!composingRef.current) {
+              rememberSelection();
               if (nodes) evaluateTrigger(nodes);
               scheduleTypingHistory();
             } else if (nodes) {

@@ -6,6 +6,7 @@ import { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useStat
 import { SentBubbleContext } from "../../execution/client/composer-primitives/sent-bubble.js";
 
 import { CaptionTipHost } from "../../workspace/client/components/caption-actions.js";
+import { focusComposerDomElement, useRegisterStageComposer } from "../../workspace/client/conversation/conversation-composer-focus.js";
 import { useConversationSurface } from "../../workspace/client/conversation/conversation-surface-store.js";
 import { useAvatarAccent } from "../../workspace/client/avatar-accent.js";
 import { commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
@@ -784,6 +785,23 @@ function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running
     inputRef.current.focus({ preventScroll: true });
     handledFocus.current = focusRequest;
   }, [focusRequest, sending, clear.busy]);
+  useRegisterStageComposer({
+    focus: () => {
+      if (sending || clear.busy) return false;
+      const element = inputRef.current?.getElement() ?? null;
+      if (!focusComposerDomElement(element)) return false;
+      inputRef.current?.focus({ preventScroll: true });
+      return true;
+    },
+    isFocused: () => {
+      const element = inputRef.current?.getElement() ?? null;
+      return element !== null && element.ownerDocument.activeElement === element;
+    },
+    contains: (node) => {
+      const element = inputRef.current?.getElement() ?? null;
+      return element !== null && node !== null && element.contains(node);
+    },
+  });
   const finishSentDraft = (sentKeys: readonly string[], sentRevision: number, discardSent: boolean, sentQuoteKeys: readonly string[] = []) => {
     const current = draft.read();
     draft.attachments.releaseSent(sentKeys, discardSent);

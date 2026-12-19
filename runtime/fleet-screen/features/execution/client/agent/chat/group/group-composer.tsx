@@ -47,6 +47,7 @@ import { useOptionalActiveServerStore } from "../../../../../../core/client/src/
 import { createServerBucket, getActiveServer } from "../../../../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../../../../core/client/src/runtime/server-store.js";
 import { revealContextCard } from "../../../../../workspace/client/conversation/context-rail/store.js";
+import { focusComposerDomElement, useRegisterStageComposer } from "../../../../../workspace/client/conversation/conversation-composer-focus.js";
 import { useDeviceDisplaySettingsStore } from "../../../../../settings/client/global-settings-store.js";
 import { selectConsoleTheme } from "../../../../../settings/client/sections.js";
 import { useModelRoster } from "../../../../../models/client/model-roster-store.js";
@@ -317,19 +318,23 @@ function createGroupDraft(originatingStore: ServerStore | null) {
     upload: (file) => uploadLaunchAttachment(file, undefined, originatingStore),
     discard: (id) => discardLaunchAttachment(id, undefined, originatingStore),
   });
+  const selectionMemory: { current: { anchor: number; focus: number } | null } = { current: null };
   let current: GroupComposerDraft = { text: "", nodes: [], textRevision: 0, target: null, busy: false, notice: null, mode: null, held: null };
   const listeners = new Set<() => void>();
   return {
     attachments,
+    selectionMemory,
     read: () => current,
     subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
     update: (patch: Partial<GroupComposerDraft>) => {
+      if (patch.text !== undefined) selectionMemory.current = null;
       current = { ...current, ...patch };
       for (const listener of listeners) listener();
     },
     dispose: (options?: { readonly remoteDiscard?: boolean }) => {
       current.incoming?.finish(false);
       attachments.dispose(options);
+      selectionMemory.current = null;
       current = { text: "", nodes: [], textRevision: 0, target: null, busy: false, notice: null, mode: null, held: null };
       for (const listener of [...listeners]) listener();
       listeners.clear();
@@ -502,6 +507,24 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
     if (!claimComposerKeyboardFocus(rootObjectiveId)) return;
     editorRef.current?.focus();
   }, [focusRequestId, rootObjectiveId]);
+
+  useRegisterStageComposer({
+    focus: () => {
+      if (!actions) return false;
+      const element = editorRef.current?.getElement() ?? null;
+      if (!focusComposerDomElement(element)) return false;
+      editorRef.current?.focus({ preventScroll: true });
+      return true;
+    },
+    isFocused: () => {
+      const element = editorRef.current?.getElement() ?? null;
+      return element !== null && element.ownerDocument.activeElement === element;
+    },
+    contains: (node) => {
+      const element = editorRef.current?.getElement() ?? null;
+      return element !== null && node !== null && element.contains(node);
+    },
+  });
 
   const quoteCount = React.useRef(quotes.length);
   React.useEffect(() => {
@@ -1199,6 +1222,7 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
         <span className="group-composer-input-wrap">
           <RichInlineEditor
             ref={editorRef}
+            selectionMemory={draft.selectionMemory}
             className="fc-composer-input group-composer-input"
             value={nodes}
             onCompositionStart={() => { composing.current = true; }}

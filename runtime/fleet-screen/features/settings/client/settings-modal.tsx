@@ -14,7 +14,11 @@ import { getPaneStoreSnapshot } from "../../../core/client/src/chrome/pane/pane-
 import { closeRailPanel, openRailPanel, useRailActivePanelId } from "../../../core/client/src/chrome/rail/rail-store.js";
 import { useConsoleLocale, useT } from "../../../core/client/src/i18n/index.js";
 import { useFeatureRegistry } from "../../../core/client/src/integration/feature-registry.js";
-import { useOptionalScreenSlots } from "../../../core/client/src/runtime/screen-context.js";
+import { useOptionalActiveServerStore, useOptionalScreenSlots } from "../../../core/client/src/runtime/screen-context.js";
+import {
+  getEngagedStageComposerConversationId,
+  restoreStageComposerFocus,
+} from "../../workspace/client/conversation/conversation-composer-focus.js";
 import { useBrowserEngine } from "../../browser/client/browser-engine.js";
 import { ensureDisplaySettingsLoaded, loadGlobalSettings, useDeviceDisplaySettingsStore, useGlobalSettingsStore } from "./global-settings-store.js";
 import { suppressSettingsHelpHover } from "./preferences-context.js";
@@ -104,6 +108,7 @@ function SettingsModal({ section }: { readonly section: string | null }) {
   const t = useT();
   const locale = useConsoleLocale();
   const registry = useFeatureRegistry();
+  const activeServer = useOptionalActiveServerStore();
   const slots = useOptionalScreenSlots();
   const serverSettings = useGlobalSettingsStore();
   const displaySettings = useDeviceDisplaySettingsStore();
@@ -138,14 +143,18 @@ function SettingsModal({ section }: { readonly section: string | null }) {
   }, []);
 
   // 처음 손이 닿는 자리는 지금 보는 범주다 — 검색에 커서를 세우면 열자마자 입력 상태가 되어 시끄럽다.
-  // 닫힐 때는 열기 직전 요소가 이미 사라졌으면(아바타 메뉴 안의 설정 항목) 아바타로 돌아간다.
+  // 입력창에 쓰던 중 설정을 열었다가 같은 대화로 돌아오면 입력창 커서를 되돌리고, 아니면 열기 직전 요소(사라졌으면 아바타)로 돌아간다.
   useLayoutEffect(() => {
     const popupDoc = getOwnerDocument(dialogRef.current);
     const screenDoc = typeof document !== "undefined" ? document : null;
     const active = popupDoc?.activeElement ?? screenDoc?.activeElement ?? null;
     const returnTo = active instanceof HTMLElement ? active : null;
+    const returnComposerConversationId = getEngagedStageComposerConversationId(activeServer);
     navRef.current?.querySelector<HTMLElement>('[role=tab][aria-selected="true"]')?.focus({ preventScroll: true });
     return () => {
+      if (returnComposerConversationId !== null && restoreStageComposerFocus(returnComposerConversationId, activeServer)) {
+        return;
+      }
       const target = returnTo?.isConnected && returnTo.offsetParent !== null
         ? returnTo
         : screenDoc?.querySelector<HTMLElement>(".sidebar-emblem") ?? null;
@@ -153,7 +162,7 @@ function SettingsModal({ section }: { readonly section: string | null }) {
       target.ownerDocument.defaultView?.focus?.();
       target.focus({ preventScroll: true });
     };
-  }, []);
+  }, [activeServer]);
 
   const engine = useBrowserEngine();
   const nativeBrowser = useNativeBrowserSettingsCapability();

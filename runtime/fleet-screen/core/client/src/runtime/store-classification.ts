@@ -88,6 +88,7 @@ export const CLIENT_STORE_CLASSIFICATION: readonly ClientStoreClassificationEntr
   { path: "features/workspace/client/command-board/command-board-store.ts", category: "per-server", owner: "feature-a", retainKey: "workspace:command-board", note: "2층 분리: open·selectedCommodores는 서버별, viewMode는 storage.device" },
   { path: "features/workspace/client/command-board/command-board-detail-fold.ts", category: "per-server", owner: "feature-a", retainKey: "workspace:objective-detail-fold", note: "목표 상세 접힘 덮어쓰기만 server.storage boundedMap(fleet-console.objective-detail.fold)에 저장" },
   { path: "features/workspace/client/conversation/context-rail/store.ts", category: "per-server", owner: "feature-a", retainKey: "workspace:context-rail" },
+  { path: "features/workspace/client/conversation/conversation-composer-focus.ts", category: "per-server", owner: "feature-a", retainKey: "workspace:composer-focus" },
   { path: "features/workspace/client/conversation/conversation-surface-store.ts", category: "per-server", owner: "feature-a", retainKey: "workspace:conversation-surface" },
   { path: "features/workspace/client/conversation/workbench/workbench-store.ts", category: "per-server", owner: "feature-a", retainKey: "workspace:workbench" },
   { path: "features/workspace/client/sidebar/commander-expansion.ts", category: "per-server", owner: "feature-a", retainKey: "workspace:commander-expansion" },

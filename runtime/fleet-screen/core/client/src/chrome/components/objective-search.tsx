@@ -57,6 +57,7 @@ import { ClusterRowProgressRing, COMPACT_STATUS_CHIP_KEY, CompactObjectiveStatus
 import { CONVERSATION_ROW_PHRASE } from "../../../../../features/workspace/client/sidebar/side-bar-row-style.js";
 import { archiveObjectiveFromUi, type ArchiveOutcome } from "../../integration/objective-actions.js";
 import { openCommandBoard } from "../../../../../features/workspace/client/command-board/command-board-store.js";
+import { noteStageComposerReturnFromElement } from "../../../../../features/workspace/client/conversation/conversation-composer-focus.js";
 import { getIdleArrivalIds, subscribeIdleArrival } from "../../../../../features/execution/client/objective-marks.js";
 import {
   buildPaletteCommands,
@@ -574,17 +575,20 @@ export function ObjectiveSearch({
         break;
       }
       case "open-archive": {
+        noteStageComposerReturnFromElement(previousFocusRef.current);
         previousFocusRef.current = null;
         openConsoleArchive();
         break;
       }
       case "open-command-board": {
+        noteStageComposerReturnFromElement(previousFocusRef.current);
         previousFocusRef.current = null;
         if (!location.pathname.startsWith("/objectives")) navigate("/objectives");
         openCommandBoard();
         break;
       }
       case "toggle-the-world": {
+        noteStageComposerReturnFromElement(previousFocusRef.current);
         previousFocusRef.current = null;
         registry.theWorld.toggleShortcut();
         break;
@@ -607,6 +611,7 @@ export function ObjectiveSearch({
       }
       case "open-settings": {
         // 설정은 라우트가 아니라 가운데 모달이다 — 모달이 마운트하며 포커스를 가져가므로 복원을 억제한다.
+        noteStageComposerReturnFromElement(previousFocusRef.current);
         previousFocusRef.current = null;
         // 모달은 /objectives에만 선다. 주소 쿼리는 selectRailResult와 같은 이유로 지킨다.
         if (!location.pathname.startsWith("/objectives")) navigate({ pathname: "/objectives", search: window.location.search });

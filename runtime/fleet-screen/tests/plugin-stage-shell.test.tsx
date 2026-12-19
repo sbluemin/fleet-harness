@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { act } from "react";
+import { act, useRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PopupLayerProvider } from "@fleet-console/ui/popup-layer";
@@ -34,6 +34,7 @@ import {
   setCommandBoardSelectedCardId,
   suspendCommandBoardForWorld,
 } from "../features/workspace/client/command-board/command-board-store.js";
+import { __resetConversationComposerFocusForTests, focusComposerDomElement, useRegisterStageComposer } from "../features/workspace/client/conversation/conversation-composer-focus.js";
 import { registerContextRailProvider } from "../features/workspace/client/conversation/context-rail/registry.js";
 import { getContextRailState } from "../features/workspace/client/conversation/context-rail/store.js";
 import { ConversationRightRail, ConversationShellHost, ConversationStage } from "../features/workspace/client/conversation/conversation-shell.js";
@@ -81,6 +82,7 @@ afterEach(() => {
   while (cleanups.length > 0) cleanups.pop()?.();
   __resetStageViewStoreForTests();
   __resetCommandBoardStoreForTests();
+  __resetConversationComposerFocusForTests();
   resetWorkbenchForTest();
   resetRailStoreHydration();
   vi.restoreAllMocks();
@@ -89,8 +91,11 @@ afterEach(() => {
 function createTestRegistry(base: FeatureRegistry, options: {
   readonly worldActiveRef: { current: boolean };
   readonly onWorldClose: () => void;
+  readonly worldListeners?: Set<() => void>;
+  readonly extraSurfaces?: readonly (ConversationSurfaceDescriptor & { readonly pluginId: string })[];
 }): FeatureRegistry {
-  const worldListeners = new Set<() => void>();
+  const worldListeners = options.worldListeners ?? new Set<() => void>();
+  const extraIds = new Set((options.extraSurfaces ?? []).map((surface) => surface.id));
   const surfaceWithRail: ConversationSurfaceDescriptor = {
     id: SURFACE_WITH_RAIL_ID,
     title: () => contextSession.name,
@@ -120,9 +125,10 @@ function createTestRegistry(base: FeatureRegistry, options: {
       { id: "test-extra-pane", role: "primary", mounts: ["rail"], title: () => "Extra", render: () => <div data-testid="extra-rail-body">Extra Rail</div> },
     ],
     conversationSurfaces: [
-      ...base.conversationSurfaces,
+      ...base.conversationSurfaces.filter((surface) => !extraIds.has(surface.id)),
       { ...surfaceWithRail, pluginId: "test" },
       { ...surfacePlain, pluginId: "test" },
+      ...(options.extraSurfaces ?? []),
     ],
     theWorld: {
       ...base.theWorld,
@@ -813,5 +819,184 @@ describe("plugin stage shell integration", () => {
     expect(getCommandBoardState(storeA).selectedCardId).toBe("obj-detail-a");
     expect(isCommandBoardOpen(storeB)).toBe(false);
     unloadTheWorld();
+  });
+
+  it("restores composer focus and caret after returning from Flow, The World, or Web Browser guide Esc only when engaged on the same conversation", () => {
+    const testStorage = bindTestStorage();
+    cleanups.push(() => testStorage.unbind());
+
+    const conn = createFakeServerConnection({
+      id: "srv-focus",
+      kind: "home",
+      status: "open",
+      onRequest: () => Response.json({}),
+    });
+    const fake = createFakeScreenSlots({ connections: [conn] });
+    cleanups.push(bindScreenSlotsForTest(fake.slots));
+
+    const store = createServerStore({ connection: conn, screenStorage: testStorage.storage });
+    cleanups.push(() => store.dispose());
+    cleanups.push(bindActiveServerForTest(store));
+
+    hydrateGlobalSettings({
+      experiments: { ...DEFAULT_EXPERIMENT_SETTINGS, commodore: true, commandBoard: true, theWorld: true },
+      shortcuts: {},
+    } as unknown as Parameters<typeof hydrateGlobalSettings>[0], store);
+
+    cleanups.push(registerContextRailProvider(({ scope, children }) => {
+      if (scope.kind !== "surface" || scope.surfaceId !== "commodore") return null;
+      return children([contextSession]);
+    }));
+
+    popupHost = document.createElement("div");
+    document.body.append(popupHost);
+    fake.popups.root.set(popupHost);
+
+    mountNode = document.createElement("div");
+    document.body.append(mountNode);
+    root = createRoot(mountNode);
+
+    const worldActiveRef = { current: false };
+    const worldListeners = new Set<() => void>();
+    const setWorldOpen = (next: boolean) => {
+      worldActiveRef.current = next;
+      const stage = mountNode!.querySelector<HTMLElement>(".conversation-stage");
+      if (stage) stage.inert = next;
+      for (const listener of worldListeners) listener();
+    };
+
+    const drafts = new Map<string, { text: string; caret: number }>([
+      ["c1", { text: "안녕 세상", caret: 2 }],
+      ["c2", { text: "다른 대화", caret: 4 }],
+    ]);
+
+    function TestCommodoreComposer({ commodoreId }: { readonly commodoreId: string }) {
+      const inputRef = useRef<HTMLTextAreaElement | null>(null);
+      const saved = drafts.get(commodoreId)!;
+      useRegisterStageComposer({
+        focus: () => {
+          const input = inputRef.current;
+          if (!focusComposerDomElement(input)) return false;
+          input?.setSelectionRange(saved.caret, saved.caret);
+          return true;
+        },
+        isFocused: () => inputRef.current !== null && document.activeElement === inputRef.current,
+        contains: (node) => inputRef.current !== null && node !== null && inputRef.current.contains(node),
+      });
+      return (
+        <textarea
+          ref={inputRef}
+          data-testid={`composer-${commodoreId}`}
+          defaultValue={saved.text}
+          onBlur={(event) => {
+            saved.caret = event.currentTarget.selectionStart ?? saved.caret;
+          }}
+        />
+      );
+    }
+
+    const commodoreSurface: ConversationSurfaceDescriptor & { readonly pluginId: string } = {
+      id: "commodore",
+      pluginId: "test",
+      title: ({ params }) => `Commodore ${String(params.commodoreId)}`,
+      render: ({ params }) => <TestCommodoreComposer commodoreId={String(params.commodoreId)} />,
+    };
+
+    function FocusHarness() {
+      const base = useFeatureRegistry();
+      const registry = createTestRegistry(base, {
+        worldActiveRef,
+        worldListeners,
+        onWorldClose: () => {},
+        extraSurfaces: [commodoreSurface],
+      });
+      const railApi = {
+        fetch: async () => new Response("{}", { status: 200 }),
+        url: (path: string) => path,
+        subscribe: () => () => {},
+        resync: () => () => {},
+      };
+      return (
+        <PopupLayerProvider slot={fake.slots.popups} screenRoot={mountNode}>
+          <FeatureRegistryProvider value={registry}>
+            <ConversationShellHost />
+            <ConversationStage
+              state={getState()}
+              insets={{ top: 0, right: 0, bottom: 0, left: 0 }}
+              language="en"
+              objectiveRecordKinds={[]}
+              onClose={() => {}}
+              toolContext={{
+                language: "en",
+                theme: "dark",
+                theaterId: "t1",
+                commodoreId: "c1",
+                pathContext: { kind: "root", relPath: null, label: "Theater" },
+                api: railApi,
+              } as unknown as Parameters<typeof ConversationStage>[0]["toolContext"]}
+            />
+          </FeatureRegistryProvider>
+        </PopupLayerProvider>
+      );
+    }
+
+    act(() => { root!.render(<FocusHarness />); });
+    act(() => { openConversationSurface("commodore", { commodoreId: "c1" }, store); });
+
+    const getComposer = (id: string) => mountNode!.querySelector<HTMLTextAreaElement>(`[data-testid="composer-${id}"]`)!;
+
+    // 1. Flow round-trip restores composer focus & mid-draft caret offset.
+    act(() => {
+      const c1 = getComposer("c1");
+      c1.focus();
+      c1.setSelectionRange(2, 2);
+      drafts.get("c1")!.caret = 2;
+    });
+    expect(document.activeElement).toBe(getComposer("c1"));
+    act(() => { openCommandBoard(undefined, store); });
+    expect(isCommandBoardOpen(store)).toBe(true);
+    act(() => { closeCommandBoard(store); });
+    expect(document.activeElement).toBe(getComposer("c1"));
+    expect(getComposer("c1").selectionStart).toBe(2);
+
+    // 2. The World round-trip restores composer focus & caret after inert clears.
+    act(() => { setWorldOpen(true); });
+    act(() => { getComposer("c1").blur(); });
+    expect(document.activeElement).not.toBe(getComposer("c1"));
+    act(() => { setWorldOpen(false); });
+    expect(document.activeElement).toBe(getComposer("c1"));
+    expect(getComposer("c1").selectionStart).toBe(2);
+
+    // 3. Clicking Web Browser guide chip while typing -> Esc restores composer focus (not browser chip).
+    const browserChip = mountNode!.querySelector<HTMLButtonElement>('[data-edge-chip="browser"]')!;
+    expect(browserChip).not.toBeNull();
+    act(() => {
+      browserChip.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+      browserChip.focus();
+      browserChip.click();
+    });
+    expect(mountNode!.querySelector('[data-browser-desktop-entry="true"]')).not.toBeNull();
+    act(() => {
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    expect(mountNode!.querySelector('[data-browser-desktop-entry="true"]')).toBeNull();
+    expect(document.activeElement).toBe(getComposer("c1"));
+    expect(getComposer("c1").selectionStart).toBe(2);
+
+    // 4. Leaving without composer focus does not steal focus on return.
+    act(() => { getComposer("c1").blur(); });
+    expect(document.activeElement).not.toBe(getComposer("c1"));
+    act(() => { openCommandBoard(undefined, store); });
+    act(() => { closeCommandBoard(store); });
+    expect(document.activeElement).not.toBe(getComposer("c1"));
+
+    // 5. Returning to a different conversation does not hijack the new conversation's focus.
+    act(() => { getComposer("c1").focus(); });
+    act(() => { openCommandBoard(undefined, store); });
+    act(() => {
+      openConversationSurface("commodore", { commodoreId: "c2" }, store);
+      closeCommandBoard(store);
+    });
+    expect(document.activeElement).not.toBe(getComposer("c2"));
   });
 });

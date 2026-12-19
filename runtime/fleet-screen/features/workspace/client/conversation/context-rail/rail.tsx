@@ -3,8 +3,13 @@ import * as React from "react";
 import { useAnchoredPopover } from "@fleet-console/ui/anchored-popover";
 import type { ContextRowOrigin } from "@fleet-console/protocol/features/workspace/shared/context-origin";
 import { useT } from "../../../../../core/client/src/i18n/index.js";
+import { useOptionalActiveServerStore } from "../../../../../core/client/src/runtime/screen-context.js";
 import { ChevronGlyph, FeatureErrorBoundary } from "../../../../../foundation/ui/react.js";
 import { useComposerTopEntries } from "../composer-top-entries-context.js";
+import {
+  getEngagedStageComposerConversationId,
+  restoreStageComposerFocus,
+} from "../conversation-composer-focus.js";
 import type { ContextRailExtraItem, ContextRailMeasure, ContextRailRow, ContextRailScope, ContextRailSession } from "../../../shared/context-rail.js";
 import { useContextRailProviders } from "./registry.js";
 import { BrowserDesktopEntryPanel, BrowserRailChip, BrowserRailPreviewDock, useBrowserPreviewRailState, useBrowserRailChip } from "./browser-chip.js";
@@ -95,6 +100,7 @@ function ContextRail({ sessions, headerSessionId, extras, control, settings, acc
   readonly hidden: boolean;
 }) {
   const t = useT();
+  const activeServer = useOptionalActiveServerStore();
   const state = useContextRailState();
   // 보는 세션이 맨 위에 선다. 나머지는 제공자가 준 순서(지휘관, 구성원)를 지킨다.
   const ordered = React.useMemo(() => {
@@ -166,6 +172,30 @@ function ContextRail({ sessions, headerSessionId, extras, control, settings, acc
     && browserPreviewRail.expand !== null;
   const bubbleBrowserPreview = bubbleId === BROWSER_PREVIEW_KEY && showBrowserPreviewDock;
 
+  // 입력창에 쓰던 중 우측 레일 플라이아웃(웹 브라우저 안내·컨텍스트·루틴 등)을 열었으면
+  // Esc·닫기·같은 칩 토글로 닫을 때 칩 버튼 대신 원래 입력창으로 커서를 되돌린다.
+  const flyoutReturnComposerRef = React.useRef<string | null>(null);
+  const prevFlyoutIdRef = React.useRef<string | null>(null);
+  React.useLayoutEffect(() => {
+    const prev = prevFlyoutIdRef.current;
+    prevFlyoutIdRef.current = flyoutId;
+    if (prev === null && flyoutId !== null) {
+      flyoutReturnComposerRef.current = getEngagedStageComposerConversationId(activeServer);
+    } else if (flyoutId === null) {
+      flyoutReturnComposerRef.current = null;
+    }
+  }, [flyoutId, activeServer]);
+
+  const closeFlyoutReturningFocus = React.useCallback((fallbackTrigger?: HTMLElement | null) => {
+    const returnConversationId = flyoutReturnComposerRef.current;
+    flyoutReturnComposerRef.current = null;
+    setContextFlyout(null);
+    if (returnConversationId !== null && restoreStageComposerFocus(returnConversationId, activeServer)) {
+      return;
+    }
+    fallbackTrigger?.focus({ preventScroll: true });
+  }, [activeServer]);
+
   // `/context` 또는 보조 칩 열기 요청이 해당 플라이아웃을 띄운다.
   const handled = React.useRef(state.reveal?.nonce ?? 0);
   React.useEffect(() => {
@@ -186,6 +216,7 @@ function ContextRail({ sessions, headerSessionId, extras, control, settings, acc
       const nested = target?.closest(NESTED_OVERLAY_SELECTOR) ?? null;
       if (nested !== null && !overlayRef.current?.contains(nested)) return;
       clearTheaterInboxReturnCallback();
+      flyoutReturnComposerRef.current = null;
       setContextFlyout(null);
     };
     const onKeyDown = (event: KeyboardEvent) => {
@@ -200,11 +231,12 @@ function ContextRail({ sessions, headerSessionId, extras, control, settings, acc
       const trigger = flyoutId === headerSessionId
         ? overlayRef.current?.closest(".conversation-column")?.querySelector<HTMLElement>("[data-context-header-trigger]")
         : (anchorFlyoutId !== null ? chipRefs.current.get(anchorFlyoutId)?.querySelector("button") : null);
-      setContextFlyout(null);
       if (flyoutId === contextRailExtraFlyoutId("routines") && consumeTheaterInboxReturnCallback("routines")) {
+        flyoutReturnComposerRef.current = null;
+        setContextFlyout(null);
         return;
       }
-      trigger?.focus({ preventScroll: true });
+      closeFlyoutReturningFocus(trigger);
     };
     document.addEventListener("pointerdown", onPointerDown, true);
     document.addEventListener("keydown", onKeyDown);
@@ -212,7 +244,7 @@ function ContextRail({ sessions, headerSessionId, extras, control, settings, acc
       document.removeEventListener("pointerdown", onPointerDown, true);
       document.removeEventListener("keydown", onKeyDown);
     };
-  }, [flyoutId, anchorFlyoutId, headerSessionId, showOverlay]);
+  }, [flyoutId, anchorFlyoutId, headerSessionId, showOverlay, closeFlyoutReturningFocus]);
 
   React.useEffect(() => {
     if (!showOverlay || flyoutId === null || flyoutValue) return;
@@ -306,7 +338,10 @@ function ContextRail({ sessions, headerSessionId, extras, control, settings, acc
                   peak={peak}
                   open={isUnifiedFlyout}
                   t={t}
-                  onToggle={() => setContextFlyout(isUnifiedFlyout ? null : UNIFIED_CONTEXT_KEY)}
+                  onToggle={() => {
+                    if (isUnifiedFlyout) closeFlyoutReturningFocus();
+                    else setContextFlyout(UNIFIED_CONTEXT_KEY);
+                  }}
                   onHover={(hover) => { overId.current = hover ? UNIFIED_CONTEXT_KEY : overId.current === UNIFIED_CONTEXT_KEY ? null : overId.current; syncBubble(); }}
                   onFocusChange={(focused) => { focusId.current = focused ? UNIFIED_CONTEXT_KEY : focusId.current === UNIFIED_CONTEXT_KEY ? null : focusId.current; syncBubble(); }}
                 />
@@ -324,7 +359,10 @@ function ContextRail({ sessions, headerSessionId, extras, control, settings, acc
                   session={session}
                   open={state.flyout === session.id}
                   t={t}
-                  onToggle={() => setContextFlyout(state.flyout === session.id ? null : session.id)}
+                  onToggle={() => {
+                    if (state.flyout === session.id) closeFlyoutReturningFocus();
+                    else setContextFlyout(session.id);
+                  }}
                   onHover={(hover) => { overId.current = hover ? session.id : overId.current === session.id ? null : overId.current; syncBubble(); }}
                   onFocusChange={(focused) => { focusId.current = focused ? session.id : focusId.current === session.id ? null : focusId.current; syncBubble(); }}
                 />
@@ -358,7 +396,8 @@ function ContextRail({ sessions, headerSessionId, extras, control, settings, acc
                         item.onPress();
                         return;
                       }
-                      setContextFlyout(state.flyout === key ? null : key);
+                      if (state.flyout === key) closeFlyoutReturningFocus();
+                      else setContextFlyout(key);
                     }}
                     onHover={(hover) => { overId.current = hover ? key : overId.current === key ? null : overId.current; syncBubble(); }}
                     onFocusChange={(focused) => { focusId.current = focused ? key : focusId.current === key ? null : focusId.current; syncBubble(); }}
@@ -379,7 +418,10 @@ function ContextRail({ sessions, headerSessionId, extras, control, settings, acc
                 handoff={browserPreviewRail?.collapsed === true && browserPreviewRail.handoff}
                 guideOpen={browserGuideOpen}
                 onPress={() => setContextFlyout(null)}
-                onToggleGuide={() => setContextFlyout(browserGuideOpen ? null : BROWSER_CHIP_KEY)}
+                onToggleGuide={() => {
+                  if (browserGuideOpen) closeFlyoutReturningFocus();
+                  else setContextFlyout(BROWSER_CHIP_KEY);
+                }}
                 onHover={(hover) => { overId.current = hover ? BROWSER_CHIP_KEY : overId.current === BROWSER_CHIP_KEY ? null : overId.current; syncBubble(); }}
                 onFocusChange={(focused) => { focusId.current = focused ? BROWSER_CHIP_KEY : focusId.current === BROWSER_CHIP_KEY ? null : focusId.current; syncBubble(); }}
               />
@@ -454,11 +496,11 @@ function ContextRail({ sessions, headerSessionId, extras, control, settings, acc
               <div className="anchored-popover-window">
                 <div key={present.id} className="anchored-popover-content">
                   {present.value.kind === "extra"
-                    ? <RailPanel item={present.value.item} t={t} />
+                    ? <RailPanel item={present.value.item} t={t} onClose={closeFlyoutReturningFocus} />
                     : present.value.kind === "unified"
                       ? <UnifiedContextPanel sessions={present.value.sessions} peak={peak} initialSessionId={present.value.initialSessionId} state={state} t={t} />
                       : present.value.kind === "browser-desktop-entry"
-                        ? <BrowserDesktopEntryPanel executionStatus={browser.executionStatus} onClose={() => setContextFlyout(null)} />
+                        ? <BrowserDesktopEntryPanel executionStatus={browser.executionStatus} onClose={() => closeFlyoutReturningFocus()} />
                         : <ContextCard session={present.value.session} open forced state={state} t={t} />}
                 </div>
               </div>
@@ -470,10 +512,13 @@ function ContextRail({ sessions, headerSessionId, extras, control, settings, acc
   );
 }
 
-function RailPanel({ item, t }: { readonly item: ContextRailExtraItem; readonly t: Translate }) {
+function RailPanel({ item, t, onClose }: { readonly item: ContextRailExtraItem; readonly t: Translate; readonly onClose: () => void }) {
   const close = () => {
-    setContextFlyout(null);
-    if (item.id === "routines") consumeTheaterInboxReturnCallback("routines");
+    if (item.id === "routines" && consumeTheaterInboxReturnCallback("routines")) {
+      setContextFlyout(null);
+      return;
+    }
+    onClose();
   };
   return (
     <section className="context-rail-panel" aria-label={item.panelTitle}>

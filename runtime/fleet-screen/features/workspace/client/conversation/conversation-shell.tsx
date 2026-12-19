@@ -91,6 +91,14 @@ import {
   useCommandBoardReturnTarget,
 } from "../command-board/command-board-store.js";
 import { onStageViewOpen, useActiveStageViewId } from "./stage-view-store.js";
+import {
+  armStageComposerReturn,
+  clearStageComposerReturn,
+  consumeStageComposerReturn,
+  ConversationStageComposerContext,
+  getEngagedStageComposerConversationId,
+  setStageComposerCovered,
+} from "./conversation-composer-focus.js";
 import { ConversationDockHost } from "./conversation-dock-height.js";
 import {
   CONVERSATION_MIN_WIDTH,
@@ -712,6 +720,61 @@ export function ConversationStage({ state, insets, language, objectiveRecordKind
   useDesktopTransparentTitleBarOverlay(worldActive && insets.right === 0 && browserSurface?.mode !== "pane");
   const commandBoardOpen = useCommandBoardOpen();
   const commandBoardReturnTarget = useCommandBoardReturnTarget();
+  const stageCovered = stageConnectionStopped || commandBoardOpen || worldActive || stageViewOpen;
+  const activeStageConversationId = useMemo<string | null>(() => {
+    if (surfaceDescriptor && surface) {
+      if (surface.surfaceId === "commodore" && typeof surface.params.commodoreId === "string" && surface.params.readOnly !== true) {
+        return `commodore:${surface.params.commodoreId}`;
+      }
+      if (surface.surfaceId === "taskforce" && typeof surface.params.taskforceId === "string") {
+        return `taskforce:${surface.params.taskforceId}`;
+      }
+      return null;
+    }
+    if (subject) return `objective:${subject.id}`;
+    return null;
+  }, [surfaceDescriptor, surface, subject]);
+  const prevStageCoveredRef = useRef(stageCovered);
+  const prevStageConversationIdRef = useRef(activeStageConversationId);
+  const prevStageServerRef = useRef(activeServer);
+  const pendingStageReturnRef = useRef(false);
+  useLayoutEffect(() => {
+    const serverChanged = prevStageServerRef.current !== activeServer;
+    const wasCovered = prevStageCoveredRef.current;
+    const prevConversationId = prevStageConversationIdRef.current;
+    prevStageServerRef.current = activeServer;
+    prevStageCoveredRef.current = stageCovered;
+    prevStageConversationIdRef.current = activeStageConversationId;
+    setStageComposerCovered(stageCovered, activeServer);
+    if (serverChanged) {
+      pendingStageReturnRef.current = false;
+      return;
+    }
+    if (!wasCovered && stageCovered) {
+      const engagedId = getEngagedStageComposerConversationId(activeServer);
+      if (engagedId !== null && engagedId === prevConversationId) {
+        armStageComposerReturn(engagedId, activeServer);
+      } else {
+        clearStageComposerReturn(activeServer);
+      }
+      pendingStageReturnRef.current = false;
+      return;
+    }
+    if (wasCovered && !stageCovered) {
+      pendingStageReturnRef.current = true;
+      return;
+    }
+    if (!stageCovered && prevConversationId !== activeStageConversationId) {
+      pendingStageReturnRef.current = false;
+      clearStageComposerReturn(activeServer);
+    }
+  }, [stageCovered, activeStageConversationId, activeServer]);
+  // 더 월드의 inert 해제는 passive cleanup에서 돌므로 복원 포커스는 passive effect에서 실행한다.
+  useEffect(() => {
+    if (stageCovered || !pendingStageReturnRef.current) return;
+    pendingStageReturnRef.current = false;
+    consumeStageComposerReturn(activeStageConversationId, activeServer);
+  }, [stageCovered, activeStageConversationId, activeServer]);
   const hasCommodores = useCommodoreList().length > 0;
   const commanderPanelState = useCommanderObjectivePanelState();
   const stageObjective = useSyncExternalStore(
@@ -810,6 +873,7 @@ export function ConversationStage({ state, insets, language, objectiveRecordKind
       aria-label={t("conversation.stage.aria")}
     >
       <ConversationDockHost.Provider value={stageElement}>
+      <ConversationStageComposerContext.Provider value={activeStageConversationId}>
       {activeStageView ? (
         <div className="conversation-stage-view" data-stage-view-id={activeStageView.id}>
           <FeatureErrorBoundary fallback={null}>{activeStageView.render()}</FeatureErrorBoundary>
@@ -872,6 +936,7 @@ export function ConversationStage({ state, insets, language, objectiveRecordKind
           </div>}
         </div>
       )}
+      </ConversationStageComposerContext.Provider>
       </ConversationDockHost.Provider>
     </section>
     {!commandBoardOpen && !worldActive && !stageViewOpen ? (
