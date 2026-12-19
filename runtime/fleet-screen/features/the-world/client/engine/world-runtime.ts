@@ -1302,10 +1302,41 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     viewProj.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     christmasDecor.syncFrustum(viewProj);
   };
+  // `display: contents` 래퍼(예: 협업 표시 루트)는 레이아웃 박스가 0×0이고 ResizeObserver도 반응하지 않으므로
+  // 실제 크기를 가진 가장 가까운 조상(없으면 캔버스 자체)을 기준으로 크기와 리사이즈를 동기화한다.
+  const resolveSizeTarget = (): HTMLElement => {
+    let candidate: HTMLElement | null = config.canvas.parentElement;
+    const win = config.canvas.ownerDocument?.defaultView ?? (typeof window !== "undefined" ? window : null);
+    while (candidate) {
+      const computedDisplay = win && typeof win.getComputedStyle === "function"
+        ? win.getComputedStyle(candidate).display
+        : "";
+      const display = computedDisplay || candidate.style?.display || "";
+      if (display !== "contents") {
+        return candidate;
+      }
+      candidate = candidate.parentElement;
+    }
+    return config.canvas;
+  };
+  let observedSizeTarget: HTMLElement | null = null;
+  let resizeObserver: ResizeObserver | null = null;
+  const syncObservedSizeTarget = (target: HTMLElement): void => {
+    if (!resizeObserver || observedSizeTarget === target) return;
+    if (observedSizeTarget) resizeObserver.unobserve(observedSizeTarget);
+    observedSizeTarget = target;
+    resizeObserver.observe(target);
+  };
   const syncSize = () => {
-    const parent = config.canvas.parentElement;
-    if (!parent) return;
-    const rect = parent.getBoundingClientRect();
+    const target = resolveSizeTarget();
+    syncObservedSizeTarget(target);
+    let rect = target.getBoundingClientRect();
+    if ((rect.width <= 0 || rect.height <= 0) && target !== config.canvas) {
+      const canvasRect = config.canvas.getBoundingClientRect();
+      if (canvasRect.width > 0 && canvasRect.height > 0) {
+        rect = canvasRect;
+      }
+    }
     if (lastSyncedWidth > 0 && (rect.width <= 0 || rect.height <= 0)) return;
     const nextWidth = Math.max(320, Math.floor(rect.width));
     const nextHeight = Math.max(240, Math.floor(rect.height));
@@ -1356,9 +1387,8 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       }
     }
   };
+  resizeObserver = new ResizeObserver(syncSize);
   syncSize();
-  const resizeObserver = new ResizeObserver(syncSize);
-  if (config.canvas.parentElement) resizeObserver.observe(config.canvas.parentElement);
 
   // 포인터 회전 & 휠 줌 바인딩
   let dragging = false;
@@ -6649,7 +6679,8 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       if (typeof window !== "undefined" && window.__fleetWorldInspect === getWorldInspect) {
         delete window.__fleetWorldInspect;
       }
-      resizeObserver.disconnect();
+      resizeObserver?.disconnect();
+      observedSizeTarget = null;
       document.removeEventListener("visibilitychange", onDocVisibilityChange);
       config.canvas.removeEventListener("pointerdown", onPointerDown);
       window.removeEventListener("pointermove", onPointerMove);
