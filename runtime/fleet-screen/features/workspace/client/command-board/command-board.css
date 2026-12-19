@@ -716,6 +716,7 @@
 .command-board-quick-add-submit:focus-visible,
 .command-board-link-btn:focus-visible,
 .command-board-card:has(.command-board-card-title:focus-visible),
+.command-board-card-conversation:focus-visible,
 .command-board-card-quick-btn:focus-visible,
 .command-board-dispatch-link:focus-visible,
 .command-board-narrow-col-btn:focus-visible,
@@ -1522,11 +1523,42 @@
   color: var(--text-secondary);
 }
 
+.command-board-card-conversation {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  margin-inline: -5px;
+  padding: 2px 5px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  font-family: var(--font-ui);
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--duration-fast) ease;
+}
+
+.command-board-card-conversation-text {
+  min-width: 0;
+  flex: 1;
+}
+
+.command-board-card-conversation:is(:hover, :focus-visible) {
+  background: var(--wash-hover);
+  color: var(--text-primary);
+}
+
+.command-board-card-conversation,
 .command-board-card-recent {
   margin-top: 5px;
   color: var(--text-secondary);
   font-size: var(--t-xs);
   line-height: 1.4;
+}
+
+.command-board-card-conversation-text,
+.command-board-card-recent {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1873,6 +1905,7 @@
   transition: transform var(--duration-fast) ease, opacity var(--duration-fast) ease;
 }
 
+.command-board-card-conversation:is(:hover, :focus-visible) .command-board-review-arrow,
 .command-board-review-pill.is-decision:hover .command-board-review-arrow {
   transform: translateX(2px);
   opacity: 1;
@@ -2948,7 +2981,7 @@
     align-items: start;
   }
 
-  .command-board-triage-list :is(.command-board-card-col-badge, .command-board-card-title, .command-board-review-pill, .command-board-holds-stack) {
+  .command-board-triage-list :is(.command-board-card-col-badge, .command-board-card-title, .command-board-card-conversation, .command-board-review-pill, .command-board-holds-stack) {
     grid-column: 1;
     justify-self: stretch;
     margin-block: 0;
@@ -3616,6 +3649,7 @@
   .command-board-quick-add-submit:focus-visible,
   .command-board-link-btn:focus-visible,
   .command-board-card:has(.command-board-card-title:focus-visible),
+  .command-board-card-conversation:focus-visible,
   .command-board-card-quick-btn:focus-visible,
   .command-board-dispatch-link:focus-visible,
   .command-board-narrow-col-btn:focus-visible,

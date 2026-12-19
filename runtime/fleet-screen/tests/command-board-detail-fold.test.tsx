@@ -10,6 +10,9 @@ import {
   type BoundTestStorage,
 } from "../core/client/src/runtime/fake-slots.js";
 import { createServerStore, type ServerStore } from "../core/client/src/runtime/server-store.js";
+import { replaceCommodoreList } from "../features/commodore/client/commodore-list.js";
+import { upsertObjectiveLocally } from "../features/objectives/client/objectives-state.js";
+import { CommandBoardStage } from "../features/workspace/client/command-board/command-board.js";
 import { CommandBoardCardSheet } from "../features/workspace/client/command-board/command-board-card-sheet.js";
 import type { CommandBoardCardItem } from "../features/workspace/client/command-board/command-board-data.js";
 import {
@@ -164,4 +167,46 @@ describe("objective detail fold storage", () => {
     view.rerender({ focusMissionId: undefined, section: "evidence", focusNonce: 2 });
     expect(section(view.node, "missions").dataset.fold).toBe("closed");
   });
+});
+
+it("opens a card's latest decision in the existing drawer and keeps consultation-only goals in full chat", () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  replaceCommodoreList([{ commodoreId: COMMODORE, name: "Alpha", active: true, run: { phase: "idle" }, theaters: [] } as never]);
+  const question = { text: "Which?", options: [], multiSelect: false };
+  const consultations = [{ id: "q1", at: 1, by: "commander", question: "Advice?" }];
+  upsertObjectiveLocally(makeObjective("empty"));
+  upsertObjectiveLocally(makeObjective("consult", { consultations }));
+  upsertObjectiveLocally(makeObjective("decision", {
+    consultations, actionCounts: { steer: 2 },
+    decisions: [
+      { id: "edited", at: 2, updatedAt: 4, question, answer: { selectedOptionIds: [], text: "**Ship**\nDetails" } },
+      { id: "other", at: 3, question, answer: { selectedOptionIds: [], text: "Wait" } },
+    ],
+  }));
+  const node = document.createElement("div");
+  document.body.append(node);
+  const root = createRoot(node);
+  cleanups.push(() => { act(() => root.unmount()); node.remove(); });
+  act(() => root.render(createElement(CommandBoardStage)));
+
+  const summary = (id: string) => node.querySelector<HTMLButtonElement>(`[data-command-board-card="${id}"] .command-board-card-conversation`);
+  const drawer = () => node.querySelector('.command-board-chat-layer[data-open="true"]');
+  expect(summary("empty")).toBeNull();
+  expect(summary("decision")?.textContent).toContain("1 · ");
+  expect(summary("decision")?.textContent).toContain("2 · Ship");
+  act(() => summary("decision")!.click());
+  expect(drawer()?.querySelector('[role="switch"]')?.getAttribute("aria-checked")).toBe("true");
+  expect(drawer()?.querySelector('[data-decision-id="edited"] strong')?.textContent).toBe("Ship");
+
+  act(() => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
+  expect(drawer()).toBeNull();
+  expect(node.querySelector('[data-command-board-sheet="decision"]')).not.toBeNull();
+  act(() => summary("decision")!.click());
+  expect(drawer()?.querySelector('[role="switch"]')?.getAttribute("aria-checked")).toBe("true");
+  act(() => summary("consult")!.click());
+  expect(drawer()?.querySelector('[role="switch"]')?.getAttribute("aria-checked")).toBe("false");
+  expect(drawer()?.textContent).toContain("Advice?");
+  act(() => node.querySelector<HTMLButtonElement>('[data-command-board-card="decision"] .command-board-card-title')!.click());
+  expect(drawer()?.querySelector('[role="switch"]')?.getAttribute("aria-checked")).toBe("true");
 });

@@ -48,6 +48,7 @@ function makeCard(
     needsAttention: column === "review" || options.due?.overdue === true,
     reviewNote: null,
     personHolds: [],
+    conversationSummary: null,
     activityLine: null,
     mongleState: column === "review" ? "review" : column === "done" ? "done" : column === "fresh" ? "fresh" : "idle",
     objective: { id } as Objective,

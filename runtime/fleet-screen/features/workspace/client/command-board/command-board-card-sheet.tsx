@@ -43,7 +43,7 @@ import {
   type DetailFoldSection,
 } from "./command-board-detail-fold.js";
 import { ObjectiveFlowStrip } from "./command-board-flow-strip.js";
-import { cardDraftKey, getQuickDraft } from "./command-board-store.js";
+import { cardDraftKey, getQuickDraft, type ConversationOpenRequest } from "./command-board-store.js";
 import { getT as getCommodoreT } from "../../../commodore/client/i18n/index.js";
 import { prefersReducedMotion } from "../../../commodore/client/motion.js";
 import { actorDid, criterionApproval } from "../../../objectives/client/actors.js";
@@ -310,6 +310,7 @@ export interface CommandBoardCardSheetProps {
   readonly item?: CommandBoardCardItem;
   readonly language: "en" | "ko";
   readonly autoFocusClose?: boolean;
+  readonly conversationRequest?: ConversationOpenRequest;
   readonly decisionTarget?: PersonHoldTarget;
   readonly focusMissionId?: string;
   readonly section?: OpenObjectiveDetailRequest["section"];
@@ -527,7 +528,7 @@ function FoldSection({ section, glyph, title, meta, tools, empty, noneLabel, ope
 }
 
 function ObjectiveDetailBody({
-  objective, item, language, autoFocusClose = false, decisionTarget, focusMissionId,
+  objective, item, language, autoFocusClose = false, conversationRequest, decisionTarget, focusMissionId,
   section, focusNonce, timeline, hideBack = false, resolveTimeline = false, headerAction, onClose, onOpenObjective, onOpenCommodore, onSelectObjective, onDispatch,
 }: CommandBoardCardSheetProps & { objective: Objective }) {
   const t = useT();
@@ -2062,6 +2063,7 @@ function ObjectiveDetailBody({
         </div>
       </div>
       <CommandBoardConversationDrawer objective={objective} language={language} onDispatch={onDispatch} boundaryRef={sheetRootRef}
+        openRequest={conversationRequest}
         onVisitMission={(missionId: string, returnToDecision: () => void) => {
           if (!missionById.has(missionId)) return;
           stopReveal();
