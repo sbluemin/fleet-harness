@@ -22,6 +22,8 @@ export interface ClaudeNativeModelSync {
    * CLI에 묻고, 실패는 마지막으로 받은 표를 그대로 둔 채 조용히 끝난다.
    */
   ensure(): Promise<void>;
+  /** 명시적 설치·업데이트 직후에는 직전 조회의 캐시 기간을 기다리지 않는다. */
+  refresh(): Promise<void>;
 }
 
 /**
@@ -77,10 +79,17 @@ export function createClaudeNativeModelSync(deps: ClaudeNativeModelSyncDeps): Cl
     }
   };
 
+  const ensure = () => {
+    running ??= sync().finally(() => { running = undefined; });
+    return running;
+  };
   return {
-    ensure: () => {
-      running ??= sync().finally(() => { running = undefined; });
-      return running;
+    ensure,
+    async refresh() {
+      await running;
+      synced = false;
+      failedAt = Number.NEGATIVE_INFINITY;
+      return ensure();
     },
   };
 }

@@ -6,6 +6,15 @@ import { isSupportedAgyVersion, parseAgyVersion, withAgyAutoUpdateDisabled } fro
 import type { ClaudeProcessSpawner } from "@fleet-console/agent-runtime/claude";
 import { accountIdentity, accountEmail, CLAUDE_LOGIN_TIMEOUT_MS, claudeLoginEnv, createClaudeCliLogin, createLoginSessions } from "@fleet-console/models";
 import type { CliAuthProvider, CliAuthState } from "@fleet-console/protocol/features/models/shared/oauth";
+import { isCliRuntimeVersion, type CliRuntimeVersion } from "@fleet-console/protocol/features/models/shared/cli-runtimes";
+import { isVersionGreater } from "../../updates/runtime/version-check.js";
+
+export const CLAUDE_MIN_VERSION = "2.1.41";
+
+export function parseClaudeCliVersion(text: string): CliRuntimeVersion | null {
+  const version = /^(\d+\.\d+\.\d+)(?:\s|$)/.exec(text.trim())?.[1];
+  return isCliRuntimeVersion(version) ? version : null;
+}
 
 interface Executable { readonly command: string; readonly prefixArgs: readonly string[] }
 interface CliAuthDeps {
@@ -148,12 +157,9 @@ export function createCliAuth(deps: CliAuthDeps) {
       const version = parseAgyVersion(text);
       if (!version || !isSupportedAgyVersion(version)) throw new CliAuthError("unsupported");
     } else {
-      const match = /^(\d+)\.(\d+)\.(\d+)(?:\s|$)/.exec(text);
-      if (!match) throw new CliAuthError("unsupported");
-      const major = Number(match[1]), minor = Number(match[2]), revision = Number(match[3]);
-      const atLeast = (patch: number) => major > 2 || (major === 2 && (minor > 1 || (minor === 1 && revision >= patch)));
-      if (!atLeast(41)) throw new CliAuthError("unsupported");
-      canPaste = atLeast(126);
+      const version = parseClaudeCliVersion(text);
+      if (!version || isVersionGreater(CLAUDE_MIN_VERSION, version)) throw new CliAuthError("unsupported");
+      canPaste = !isVersionGreater("2.1.126", version);
     }
     return exe;
   }

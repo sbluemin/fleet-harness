@@ -1,4 +1,7 @@
+import type { OwnedProcessPort } from "@fleet-console/process";
 import { CLI_AUTH_CHANGED_CHANNEL, type CliAuthState } from "@fleet-console/protocol/features/models/shared/oauth";
+import { CLI_RUNTIMES_CHANGED_CHANNEL } from "@fleet-console/protocol/features/models/shared/cli-runtimes";
+import { createCliRuntimeRoutes } from "./cli-runtimes.js";
 import { cliAvailability } from "./cli-auth.js";
 import type { ProviderDto } from "@fleet-console/protocol/features/models/shared/quota";
 import type { QuotaSettingsHost } from "../../quota/host/storage.js";
@@ -70,7 +73,8 @@ interface ModelHostContext {
   readonly resolveClaudeExecutable?: () => Promise<string | undefined>;
   /** Console's owned-process port. The Claude CLI queried for supported models must be a child the Console's deadline ends. */
   readonly spawnAgentProcess: ClaudeProcessSpawner;
-  readonly spawnCliAuthProcess: ClaudeProcessSpawner;
+  readonly spawnCliAuthProcess: OwnedProcessPort["spawnOwned"] & ClaudeProcessSpawner;
+  readonly readUserPaths: () => Promise<Readonly<Record<string, string>>>;
   readonly readAntigravityQuota: () => ProviderDto;
   readonly isLocalCliRequest: (req: import("node:http").IncomingMessage) => boolean;
   readonly resolveAgy: () => Promise<import("@fleet-console/agent-runtime/antigravity").AgyExecutable | undefined>;
@@ -383,6 +387,25 @@ export function startModelPool(ctx: ModelHostContext) {
     return () => { claudeNativeListeners.delete(listener); };
   };
   const ensureClaudeNativeModels = claudeNativeModels?.ensure;
+  ctx.host.lifecycle.registerCleanup(ctx.host.events.registerSseChannel(CLI_RUNTIMES_CHANGED_CHANNEL));
+  const cliRuntimes = createCliRuntimeRoutes({
+    basePath: ctx.basePath, platform: process.platform, arch: process.arch, env: process.env, request: fetch,
+    http: ctx.host.http, security: ctx.host.security, events: ctx.host.events, isLocalCliRequest: ctx.isLocalCliRequest,
+    processes: { spawnOwned: ctx.spawnCliAuthProcess }, readUserPaths: ctx.readUserPaths,
+    onRuntimesChanged(id) {
+      homes.invalidate(id);
+      if (id !== "antigravity") quota.expire(id);
+      if (id === "claude") void claudeNativeModels?.refresh().catch(() => undefined);
+      notify();
+      // startConsoleExecution이 modelRoster.notify도 이 리스너 목록에 등록한다.
+      for (const listener of providerStatusListeners) listener();
+    },
+  });
+  ctx.host.lifecycle.registerCleanup(cliRuntimes.dispose);
+  ctx.registerRouter("models/cli-runtimes", cliRuntimes.handler, [
+    { method: "GET", path: "", summary: "Check installed CLI runtimes and available versions.", category: "Models", gate: "origin-write", transport: "http" },
+    { method: "POST", path: "/action", summary: "Install or update a CLI runtime locally.", category: "Models", gate: "origin-write", transport: "http" },
+  ]);
   const subscribeProviderStatus = (listener: () => void): (() => void) => {
     providerStatusListeners.add(listener);
     // 구독보다 먼저 끝난 기동 조회를 놓치지 않는다. 아직 캐시가 없으면 조회가 끝나는 알림이 이어 부른다.

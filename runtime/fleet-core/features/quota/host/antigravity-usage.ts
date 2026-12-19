@@ -51,6 +51,8 @@ export interface AntigravityCommandRunRequest {
   readonly signal?: AbortSignal;
   readonly abortOnInteractiveSignIn?: boolean;
   readonly stdoutFormat?: "wsl-list";
+  /** Progress without exposing child output. */
+  readonly onFirstOutput?: () => void;
 }
 
 export interface AntigravityCommandRunResult {
@@ -107,7 +109,7 @@ export async function readAntigravityUsage(deps: AntigravityUsageDeps): Promise<
   const env = deps.env ?? process.env;
   const now = deps.now ?? Date.now;
   const latch = deps.latch ?? processLatchedRuntimes;
-  const runCommand: RunCommand = deps.runCommand ?? ((request) => runAgyProcess(deps.processes, request));
+  const runCommand: RunCommand = deps.runCommand ?? ((request) => runOwnedCliCommand(deps.processes, request));
 
   const resolved = await resolveAntigravityCommand(deps, platform, env, runCommand);
   if ("failure" in resolved) return resolved.failure;
@@ -314,7 +316,7 @@ export function agyAuthEnv(env: NodeJS.ProcessEnv, home: string): NodeJS.Process
 }
 
 export async function resolveAgyForAuth(processes: OwnedProcessPort): Promise<AgyExecutable | undefined> {
-  const result = await resolveAntigravityCommand({ processes }, process.platform, process.env, (request) => runAgyProcess(processes, request));
+  const result = await resolveAntigravityCommand({ processes }, process.platform, process.env, (request) => runOwnedCliCommand(processes, request));
   return "failure" in result ? undefined : result.executable;
 }
 
@@ -327,31 +329,12 @@ async function resolveAntigravityCommand(
   const rawOverride = deps.executableOverride ? deps.executableOverride() : env.AGY_BIN?.trim() || undefined;
   const override = rawOverride?.trim() || undefined;
 
-  let cachedRunningWsl: Promise<ReadonlySet<string>> | undefined;
-  const runningWslSet = (): Promise<ReadonlySet<string>> => {
-    cachedRunningWsl ??= (deps.listRunningWslDistros?.() ?? listRunningWslDistrosOnHost(env, runCommand))
-      .then((list) => new Set(list.map((name) => name.trim().toLowerCase()).filter(Boolean)))
-      .catch(() => new Set<string>());
-    return cachedRunningWsl;
-  };
-
   let lookupEnv = env;
   if (platform === "win32") {
-    if (override) {
-      // Guard against waking a stopped WSL distro when AGY_BIN points to a WSL UNC path.
-      const uncDistro = wslDistroFromUncPath(override);
-      if (uncDistro) {
-        const running = await runningWslSet();
-        if (!running.has(uncDistro.toLowerCase())) {
-          return { failure: errorResult("antigravity_wsl_stopped") };
-        }
-      }
-    } else {
-      // Strip PATH/LOCALAPPDATA entries pointing at stopped WSL distros before fs.existsSync probes them.
-      lookupEnv = await stripStoppedWslEntriesFromEnv(env, runningWslSet);
-    }
+    const guard = await windowsCliLookup(env, [override], deps.listRunningWslDistros ?? (() => listRunningWslDistrosOnHost(env, runCommand)));
+    if (guard.blocked(override)) return { failure: errorResult("antigravity_wsl_stopped") };
+    lookupEnv = guard.env;
   }
-
   const locate = deps.locateExecutable ?? locateAgyExecutable;
   const executable = locate({
     env: lookupEnv,
@@ -365,38 +348,32 @@ async function resolveAntigravityCommand(
   return { executable, runtimeKey: buildRuntimeKey(platform, executable) };
 }
 
-async function stripStoppedWslEntriesFromEnv(
+/** Filter before any resolver probes the filesystem. Explicit paths must fail closed, never fall through. */
+export async function windowsCliLookup(
   env: NodeJS.ProcessEnv,
-  runningWslSet: () => Promise<ReadonlySet<string>>,
-): Promise<NodeJS.ProcessEnv> {
+  overrides: readonly (string | undefined)[],
+  listRunning: () => Promise<readonly string[]>,
+) {
   const pathKey = Object.keys(env).find((key) => key.toLowerCase() === "path");
-  const rawPath = pathKey ? env[pathKey] ?? "" : "";
-  const entries = rawPath.split(";");
-  const localAppData = env.LOCALAPPDATA ?? "";
-  const hasAnyWslUnc = entries.some((entry) => wslDistroFromUncPath(entry) !== undefined)
-    || wslDistroFromUncPath(localAppData) !== undefined;
-  if (!hasAnyWslUnc) return env;
-
-  const running = await runningWslSet();
-  const next: NodeJS.ProcessEnv = { ...env };
-  if (pathKey) {
-    next[pathKey] = entries
-      .filter((entry) => {
-        const distro = wslDistroFromUncPath(entry);
-        return distro === undefined || running.has(distro.toLowerCase());
-      })
-      .join(";");
-  }
-  const appDataDistro = wslDistroFromUncPath(localAppData);
-  if (appDataDistro && !running.has(appDataDistro.toLowerCase())) {
-    delete next.LOCALAPPDATA;
-  }
-  return next;
+  const entries = (env.Path ?? env.PATH ?? (pathKey && env[pathKey]) ?? "").split(";");
+  const roots = ["LOCALAPPDATA", "APPDATA", "USERPROFILE"] as const;
+  const paths = [...entries, ...roots.map((key) => env[key]), ...overrides];
+  if (!paths.some((value) => value && wslDistroFromUncPath(value))) return { env, blocked: () => false };
+  const running = new Set((await listRunning().catch(() => [])).map((name) => name.trim().toLowerCase()));
+  const blocked = (value?: string) => {
+    const distro = value && wslDistroFromUncPath(value);
+    return !!distro && !running.has(distro.toLowerCase());
+  };
+  const filtered = entries.filter((entry) => !blocked(entry)).join(";");
+  const next = { ...env };
+  for (const key of Object.keys(next)) if (key.toLowerCase() === "path") next[key] = filtered;
+  for (const key of roots) if (blocked(next[key])) delete next[key];
+  return { env: next, blocked };
 }
 
-async function listRunningWslDistrosOnHost(env: NodeJS.ProcessEnv, run: RunCommand): Promise<readonly string[]> {
+export async function listRunningWslDistrosOnHost(env: NodeJS.ProcessEnv, run: RunCommand, signal?: AbortSignal): Promise<readonly string[]> {
   const result = await run({ command: "wsl.exe", args: ["--list", "--quiet", "--running"], cwd: os.tmpdir(), env,
-    timeoutMs: ANTIGRAVITY_WSL_LIST_TIMEOUT_MS, stdoutFormat: "wsl-list" });
+    timeoutMs: ANTIGRAVITY_WSL_LIST_TIMEOUT_MS, stdoutFormat: "wsl-list", signal });
   return result.exitCode === 0 && !result.timedOut ? result.stdout.split("\n") : [];
 }
 
@@ -407,7 +384,7 @@ function buildRuntimeKey(platform: NodeJS.Platform, executable: AgyExecutable): 
 
 // ── Subprocess execution ──────────────────────────────────────────────────────
 
-function runAgyProcess(processes: OwnedProcessPort, request: AntigravityCommandRunRequest): Promise<AntigravityCommandRunResult> {
+export function runOwnedCliCommand(processes: OwnedProcessPort, request: AntigravityCommandRunRequest): Promise<AntigravityCommandRunResult> {
   return new Promise((resolve) => {
     if (request.signal?.aborted) {
       resolve({ stdout: "", stderr: "", exitCode: null, timedOut: true });
@@ -429,6 +406,16 @@ function runAgyProcess(processes: OwnedProcessPort, request: AntigravityCommandR
 
     const child = processes.spawnOwned({ command: request.command, args: request.args,
       cwd: request.cwd, env: request.env, stdin: "ignore" });
+
+    if (request.onFirstOutput) {
+      const first = () => {
+        child.stdout?.off("data", first);
+        child.stderr?.off("data", first);
+        if (!settled) request.onFirstOutput?.();
+      };
+      child.stdout?.once("data", first);
+      child.stderr?.once("data", first);
+    }
 
     const terminate = (): void => {
       if (!killGraceTimer) {

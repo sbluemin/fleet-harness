@@ -160,7 +160,7 @@ async function fetchReleaseAsset(url: string, fetchImpl: ConsoleReleaseFetch, si
   throw new ReleaseRequestError(null);
 }
 
-async function readTextWithByteLimit(response: Response, limit: number, controller: AbortController): Promise<string | null> {
+export async function readTextWithByteLimit(response: Response, limit: number, controller: AbortController): Promise<string | null> {
   const body = response.body;
   if (body === null) return null;
   const reader = body.getReader();
