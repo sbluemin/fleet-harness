@@ -336,7 +336,7 @@ export function createTaskforceStore(options: TaskforceStoreOptions): TaskforceS
       if (!chain.paused && chain.limit !== null && chain.count >= chain.limit) {
         chain.paused = true;
         chain.pause = { seq, targets: mentions.filter((id) => id !== speaker.commodoreId) };
-      } else if (chain.pause && input.replyTo === chain.pause.seq) {
+      } else if (chain.pause && (input.replyTo ?? input.respondingTo) === chain.pause.seq) {
         // 이미 돌던 턴이 정지 중에 답했다면 다시 부르지 않는다.
         chain.pause = { ...chain.pause, targets: chain.pause.targets.filter((id) => id !== speaker.commodoreId) };
       }
@@ -450,9 +450,12 @@ export function createTaskforceStore(options: TaskforceStoreOptions): TaskforceS
       const resumed = new Set<number>();
       for (const entry of entries) {
         if (entry.speaker.kind === "person") resumed.clear();
-        if (!entry.replyTo) continue;
-        if (entry.speaker.kind === "system" && entry.speaker.code === "chain-resumed" && entry.mentions.includes(commodoreId)) resumed.add(entry.replyTo);
-        if (entry.speaker.kind === "commodore" && entry.speaker.commodoreId === commodoreId && entry.text) resumed.delete(entry.replyTo);
+        if (entry.speaker.kind === "system" && entry.speaker.code === "chain-resumed" && entry.replyTo && entry.mentions.includes(commodoreId)) {
+          resumed.add(entry.replyTo);
+        }
+        // 단일 지목에 이미 게시했다면 명시적인 인용이 없어도 재전달하지 않는다.
+        const answered = entry.replyTo ?? entry.respondingTo;
+        if (answered && entry.speaker.kind === "commodore" && entry.speaker.commodoreId === commodoreId && entry.text) resumed.delete(answered);
       }
       return entries.map((entry) => entry.deferred && resumed.has(entry.seq) ? { ...entry, deferred: false } : entry);
     },

@@ -927,12 +927,19 @@ describe("taskforce runtime", () => {
       expect(beta.name).toContain("Beta");
       expect(beta.sent[0]?.split(source.text)).toHaveLength(2);
       expect(beta.sent[0]).toContain(quote.text);
-      taskforce.append(id, { speaker: { kind: "commodore", commodoreId: b }, text: "16", replyTo: source.seq });
+      // 게시 직후 읽음 저장 전에 재기동해도 이미 답한 지목을 되살리지 않는다.
+      const posted = await beta.tools.get("taskforce")!.execute({ action: "post", taskforceId: id, text: "16", to: "none" }, { cwd: h.theaterRoot, toolCallId: "tf-resumed" } as never);
+      expect(posted).not.toMatchObject({ isError: true });
+      expect(taskforce.lastEntry(id)?.respondingTo).toBe(source.seq);
+      taskforce.forget(id);
+      expect(taskforce.pending(id, b).find(entry => entry.seq === source.seq)?.deferred).toBe(true);
       await resume();
       beta.finish();
       await vi.advanceTimersByTimeAsync(60_000);
       expect(h.sessions.flatMap((session) => session.sent)).toHaveLength(1);
       expect(taskforce.read(id)?.chain.count).toBe(1);
+      expect(taskforce.read(id)?.judging?.judging).not.toContain(b);
+      expect(taskforce.read(id)?.judging?.outcomes[b]?.outcome).toBe("spoke");
       expect(taskforce.readLedger(id).entries.filter((entry) => entry.speaker.kind === "system" && entry.speaker.code === "chain-resumed")).toHaveLength(1);
     } finally {
       for (const session of h.sessions) session.finish();
