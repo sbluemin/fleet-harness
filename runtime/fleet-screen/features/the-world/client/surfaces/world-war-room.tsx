@@ -24,7 +24,11 @@ import type {
   WorldWarRoomTab,
 } from "../../shared/world-types.js";
 import { playDistrictHover, playDistrictSelect } from "../engine/world-audio.js";
-import { getWorldT } from "../i18n/index.js";
+import {
+  formatWorldItemsCount,
+  formatWorldPeopleCount,
+  getWorldT,
+} from "../i18n/index.js";
 import { countPendingApprovalsByCommodore } from "../standup/standup-status-adapter.js";
 import { resolveVillageWorkSource } from "../village-aura-state.js";
 import type { TheWorldClientDeps } from "../deps.js";
@@ -288,28 +292,39 @@ export const WorldWarRoom = memo(function WorldWarRoom({
     commodoreFilterCounts,
   } = useMemo(() => {
     let approvalCount = 0;
+    let approvalItemsCount = 0;
     let errorCount = 0;
     let attentionCount = 0;
+    let attentionItemsCount = 0;
     let workingCount = 0;
     const rows: { readonly entry: RankedVillage; readonly rankIndex: number }[] = [];
     for (let idx = 0; idx < rankedVillages.length; idx += 1) {
       const entry = rankedVillages[idx]!;
-      const { village } = entry;
+      const { village, activityRank } = entry;
       const actor = actorByCommodoreId.get(village.commodoreId);
       const resolved = actor ? resolveCommodoreStatusFromActor(actor) : null;
-      const hasPendingApproval = (pendingApprovalCountByCommodoreId.get(village.commodoreId) ?? 0) > 0;
+      const pendingApprovalsForVillage = pendingApprovalCountByCommodoreId.get(village.commodoreId) ?? 0;
+      const hasPendingApproval = pendingApprovalsForVillage > 0;
       const isError =
         village.hasError
         || village.isRetrying === true
         || Boolean(resolved?.isError);
+      const villageAttentionItems = activityRank.openAsksCount + activityRank.reviewCount;
       const isAttention =
         village.needsAttention
         || village.openAsksCount > 0
+        || villageAttentionItems > 0
         || Boolean(resolved?.needsAttention);
       const isWorking = resolveVillageWorkSource(village, snapshot.actors) !== "none";
-      if (hasPendingApproval) approvalCount += 1;
+      if (hasPendingApproval) {
+        approvalCount += 1;
+        approvalItemsCount += pendingApprovalsForVillage;
+      }
       if (isError) errorCount += 1;
-      if (isAttention) attentionCount += 1;
+      if (isAttention) {
+        attentionCount += 1;
+        attentionItemsCount += villageAttentionItems;
+      }
       if (isWorking) workingCount += 1;
       if (commodoreStatusFilter === "approval" && !hasPendingApproval) continue;
       if (commodoreStatusFilter === "error" && !isError) continue;
@@ -327,8 +342,10 @@ export const WorldWarRoom = memo(function WorldWarRoom({
       commodoreFilterCounts: {
         all: rankedVillages.length,
         approval: approvalCount,
+        approvalItems: approvalItemsCount,
         error: errorCount,
         attention: attentionCount,
+        attentionItems: attentionItemsCount,
         working: workingCount,
       },
     };
@@ -521,12 +538,16 @@ export const WorldWarRoom = memo(function WorldWarRoom({
                           setCommodoreStatusFilter("all");
                         }}
                       >
-                        {t("theWorld.warRoom.commodoreFilterAll", { count: commodoreFilterCounts.all })}
+                        {t("theWorld.warRoom.commodoreFilterAll", {
+                          people: formatWorldPeopleCount(locale, commodoreFilterCounts.all),
+                        })}
                       </button>
                       {commodoreFilterCounts.approval > 0 ? (
                         <button
                           type="button"
                           data-testid="world-war-room-commodore-filter-approval"
+                          data-war-room-approval-people={commodoreFilterCounts.approval}
+                          data-war-room-approval-items={commodoreFilterCounts.approvalItems}
                           className={`the-world-wr-filter-pill is-approval has-approval${commodoreStatusFilter === "approval" ? " is-active" : ""}`}
                           aria-pressed={commodoreStatusFilter === "approval"}
                           onClick={() => {
@@ -535,7 +556,16 @@ export const WorldWarRoom = memo(function WorldWarRoom({
                           }}
                         >
                           <span className="the-world-approval-dot" aria-hidden="true" />
-                          <span>{t("theWorld.warRoom.commodoreFilterApproval", { count: commodoreFilterCounts.approval })}</span>
+                          <span>
+                            {commodoreFilterCounts.approvalItems > 0
+                              ? t("theWorld.warRoom.commodoreFilterApprovalWithItems", {
+                                people: formatWorldPeopleCount(locale, commodoreFilterCounts.approval),
+                                items: formatWorldItemsCount(locale, commodoreFilterCounts.approvalItems),
+                              })
+                              : t("theWorld.warRoom.commodoreFilterApproval", {
+                                people: formatWorldPeopleCount(locale, commodoreFilterCounts.approval),
+                              })}
+                          </span>
                         </button>
                       ) : null}
                       {commodoreFilterCounts.error > 0 ? (
@@ -549,12 +579,16 @@ export const WorldWarRoom = memo(function WorldWarRoom({
                             setCommodoreStatusFilter("error");
                           }}
                         >
-                          {t("theWorld.warRoom.commodoreFilterError", { count: commodoreFilterCounts.error })}
+                          {t("theWorld.warRoom.commodoreFilterError", {
+                            people: formatWorldPeopleCount(locale, commodoreFilterCounts.error),
+                          })}
                         </button>
                       ) : null}
                       <button
                         type="button"
                         data-testid="world-war-room-commodore-filter-attention"
+                        data-war-room-attention-people={commodoreFilterCounts.attention}
+                        data-war-room-attention-items={commodoreFilterCounts.attentionItems}
                         className={`the-world-wr-filter-pill is-attention${commodoreStatusFilter === "attention" ? " is-active" : ""}`}
                         aria-pressed={commodoreStatusFilter === "attention"}
                         onClick={() => {
@@ -562,7 +596,14 @@ export const WorldWarRoom = memo(function WorldWarRoom({
                           setCommodoreStatusFilter("attention");
                         }}
                       >
-                        {t("theWorld.warRoom.commodoreFilterAttention", { count: commodoreFilterCounts.attention })}
+                        {commodoreFilterCounts.attentionItems > 0
+                          ? t("theWorld.warRoom.commodoreFilterAttentionWithItems", {
+                            people: formatWorldPeopleCount(locale, commodoreFilterCounts.attention),
+                            items: formatWorldItemsCount(locale, commodoreFilterCounts.attentionItems),
+                          })
+                          : t("theWorld.warRoom.commodoreFilterAttention", {
+                            people: formatWorldPeopleCount(locale, commodoreFilterCounts.attention),
+                          })}
                       </button>
                       <button
                         type="button"
@@ -574,7 +615,9 @@ export const WorldWarRoom = memo(function WorldWarRoom({
                           setCommodoreStatusFilter("working");
                         }}
                       >
-                        {t("theWorld.warRoom.commodoreFilterWorking", { count: commodoreFilterCounts.working })}
+                        {t("theWorld.warRoom.commodoreFilterWorking", {
+                          people: formatWorldPeopleCount(locale, commodoreFilterCounts.working),
+                        })}
                       </button>
                     </div>
                   ) : viewMode === "districts" ? (
@@ -1026,7 +1069,10 @@ export const WorldWarRoom = memo(function WorldWarRoom({
                           ? "approval"
                           : isErrorState
                             ? "error"
-                            : resolvedStatus?.kind === "decision" || village.needsAttention || village.openAsksCount > 0
+                            : resolvedStatus?.kind === "decision"
+                              || village.needsAttention
+                              || village.openAsksCount > 0
+                              || activityRank.reviewCount > 0
                               ? "attention"
                               : resolvedStatus?.kind === "running" || workSource !== "none"
                                 ? "working"

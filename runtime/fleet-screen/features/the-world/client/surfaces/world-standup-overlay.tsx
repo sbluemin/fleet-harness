@@ -4,7 +4,11 @@ import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } fro
 import { MongleAvatar } from "../../../workspace/client/components/mongle-avatar.js";
 import type { WorldQuestApprovalSummary } from "../../shared/world-types.js";
 import type { TheWorldClientDeps } from "../deps.js";
-import { getWorldT } from "../i18n/index.js";
+import {
+  formatWorldItemsCount,
+  formatWorldPeopleCount,
+  getWorldT,
+} from "../i18n/index.js";
 import type { MusterNoteFrozenBatch } from "../standup/muster-note-delivery.js";
 import type { StandupCommodoreEntry, StandupFilterMode } from "../standup/standup-status-adapter.js";
 import { useStandupSession } from "../standup/use-standup-session.js";
@@ -565,12 +569,14 @@ export const WorldStandupOverlay = memo(function WorldStandupOverlay({
   const remainingAfterCurrent = entries.filter(
     (e) => e.commodoreId !== focused?.commodoreId && !clearedIds.has(e.commodoreId),
   ).length;
+  const fallbackCountEntries = allEntries.length > 0 ? allEntries : entries;
   const resolvedApprovalsCount = agendaApprovalsCount !== undefined
     ? Math.max(0, agendaApprovalsCount)
-    : entries.reduce((sum, entry) => sum + entry.pendingApprovalsCount, 0) + effectiveUnassignedApprovals.length;
+    : fallbackCountEntries.reduce((sum, entry) => sum + entry.pendingApprovalsCount, 0) + effectiveUnassignedApprovals.length;
   const resolvedAttentionItemsCount = agendaAttentionItemsCount !== undefined
     ? Math.max(0, agendaAttentionItemsCount)
-    : entries.reduce((sum, entry) => sum + entry.openAsksCount + entry.reviewObjectives.length, 0);
+    : fallbackCountEntries.reduce((sum, entry) => sum + entry.openAsksCount + entry.reviewObjectives.length, 0);
+  const resolvedAgendaItemsCount = resolvedApprovalsCount + resolvedAttentionItemsCount;
   const hasUnresolvedItems =
     session.summary.deferred > 0
     || resolvedApprovalsCount > 0
@@ -779,10 +785,19 @@ export const WorldStandupOverlay = memo(function WorldStandupOverlay({
                 type="button"
                 className={`the-world-standup-filter-btn${filterMode === "agenda" ? " is-active" : ""}`}
                 data-standup-filter="agenda"
+                data-standup-agenda-people={agendaCount}
+                data-standup-agenda-items={resolvedAgendaItemsCount}
                 aria-pressed={filterMode === "agenda"}
                 onClick={() => onChangeFilter("agenda")}
               >
-                {t("theWorld.standup.filterAgenda", { count: agendaCount })}
+                {resolvedAgendaItemsCount > 0
+                  ? t("theWorld.standup.filterAgendaWithItems", {
+                    people: formatWorldPeopleCount(locale, agendaCount),
+                    items: formatWorldItemsCount(locale, resolvedAgendaItemsCount),
+                  })
+                  : t("theWorld.standup.filterAgenda", {
+                    people: formatWorldPeopleCount(locale, agendaCount),
+                  })}
               </button>
               <button
                 type="button"
@@ -791,7 +806,9 @@ export const WorldStandupOverlay = memo(function WorldStandupOverlay({
                 aria-pressed={filterMode === "all"}
                 onClick={() => onChangeFilter("all")}
               >
-                {t("theWorld.standup.filterAll", { count: totalCommodoreCount })}
+                {t("theWorld.standup.filterAll", {
+                  people: formatWorldPeopleCount(locale, totalCommodoreCount),
+                })}
               </button>
             </div>
           ) : null}

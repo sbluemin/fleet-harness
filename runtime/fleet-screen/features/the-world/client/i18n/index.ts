@@ -687,8 +687,13 @@ export const theWorldEn = {
   "theWorld.standup.endAria": "End Morning Standup (Esc)",
   "theWorld.standup.rosterAria": "Commodores in Morning Standup",
   "theWorld.standup.filterGroupAria": "Standup roster filter",
-  "theWorld.standup.filterAgenda": "Agenda {count}",
-  "theWorld.standup.filterAll": "All {count}",
+  "theWorld.count.peopleOne": "1 person",
+  "theWorld.count.people": "{count} people",
+  "theWorld.count.itemsOne": "1 item",
+  "theWorld.count.items": "{count} items",
+  "theWorld.standup.filterAgenda": "Agenda {people}",
+  "theWorld.standup.filterAgendaWithItems": "Agenda {people} · {items}",
+  "theWorld.standup.filterAll": "All {people}",
   "theWorld.standup.approvalItemsPill": "{count} approval(s) pending",
   "theWorld.standup.attentionItemsPill": "{count} needing attention",
   "theWorld.standup.rosterScrollLeftAria": "Scroll Commodore list left",
@@ -1229,11 +1234,13 @@ export const theWorldEn = {
   "theWorld.warRoom.commodoreSearchAria": "Filter commodores by name or district",
   "theWorld.warRoom.commodoreSearchClearAria": "Clear commodore search",
   "theWorld.warRoom.commodoreFilterAria": "Filter commodores by status",
-  "theWorld.warRoom.commodoreFilterAll": "All ({count})",
-  "theWorld.warRoom.commodoreFilterApproval": "Approvals ({count})",
-  "theWorld.warRoom.commodoreFilterError": "Error / Retry ({count})",
-  "theWorld.warRoom.commodoreFilterAttention": "Needs attention ({count})",
-  "theWorld.warRoom.commodoreFilterWorking": "Working ({count})",
+  "theWorld.warRoom.commodoreFilterAll": "All ({people})",
+  "theWorld.warRoom.commodoreFilterApproval": "Approvals ({people})",
+  "theWorld.warRoom.commodoreFilterApprovalWithItems": "Approvals ({people} · {items})",
+  "theWorld.warRoom.commodoreFilterError": "Error / Retry ({people})",
+  "theWorld.warRoom.commodoreFilterAttention": "Needs attention ({people})",
+  "theWorld.warRoom.commodoreFilterAttentionWithItems": "Needs attention ({people} · {items})",
+  "theWorld.warRoom.commodoreFilterWorking": "Working ({people})",
   "theWorld.warRoom.commodoreSearchEmpty": "No commodores match \"{query}\".",
   "theWorld.warRoom.commodoreFilterEmpty": "No commodores match this status filter.",
   "theWorld.sharedArcs.hudAria": "Active 3D shared theater links: {name}",
@@ -2241,8 +2248,13 @@ export const theWorldKo: Record<keyof typeof theWorldEn, string> = {
   "theWorld.standup.endAria": "광장 아침 점호 마치기 (Esc)",
   "theWorld.standup.rosterAria": "점호 참여 사령관 목록",
   "theWorld.standup.filterGroupAria": "점호 목록 필터",
-  "theWorld.standup.filterAgenda": "안건 {count}",
-  "theWorld.standup.filterAll": "전체 {count}",
+  "theWorld.count.peopleOne": "1명",
+  "theWorld.count.people": "{count}명",
+  "theWorld.count.itemsOne": "1건",
+  "theWorld.count.items": "{count}건",
+  "theWorld.standup.filterAgenda": "안건 {people}",
+  "theWorld.standup.filterAgendaWithItems": "안건 {people} · {items}",
+  "theWorld.standup.filterAll": "전체 {people}",
   "theWorld.standup.approvalItemsPill": "승인 대기 {count}건",
   "theWorld.standup.attentionItemsPill": "확인 필요 {count}건",
   "theWorld.standup.rosterScrollLeftAria": "이전 사령관 목록 보기",
@@ -2783,11 +2795,13 @@ export const theWorldKo: Record<keyof typeof theWorldEn, string> = {
   "theWorld.warRoom.commodoreSearchAria": "사령관 이름 또는 구역으로 검색",
   "theWorld.warRoom.commodoreSearchClearAria": "사령관 검색어 지우기",
   "theWorld.warRoom.commodoreFilterAria": "사령관 상태 필터",
-  "theWorld.warRoom.commodoreFilterAll": "전체 ({count})",
-  "theWorld.warRoom.commodoreFilterApproval": "승인 대기 ({count})",
-  "theWorld.warRoom.commodoreFilterError": "오류·재시도 ({count})",
-  "theWorld.warRoom.commodoreFilterAttention": "확인 필요 ({count})",
-  "theWorld.warRoom.commodoreFilterWorking": "작업 중 ({count})",
+  "theWorld.warRoom.commodoreFilterAll": "전체 ({people})",
+  "theWorld.warRoom.commodoreFilterApproval": "승인 대기 ({people})",
+  "theWorld.warRoom.commodoreFilterApprovalWithItems": "승인 대기 ({people} · {items})",
+  "theWorld.warRoom.commodoreFilterError": "오류·재시도 ({people})",
+  "theWorld.warRoom.commodoreFilterAttention": "확인 필요 ({people})",
+  "theWorld.warRoom.commodoreFilterAttentionWithItems": "확인 필요 ({people} · {items})",
+  "theWorld.warRoom.commodoreFilterWorking": "작업 중 ({people})",
   "theWorld.warRoom.commodoreSearchEmpty": "\"{query}\"와 일치하는 사령관이 없어요.",
   "theWorld.warRoom.commodoreFilterEmpty": "선택한 상태에 해당하는 사령관이 없어요.",
   "theWorld.sharedArcs.hudAria": "표시 중인 3D 공유 구역 연결선: {name}",
@@ -3210,6 +3224,22 @@ export function formatDialogueAria(locale: ConsoleLocale | undefined, name: stri
     name,
     particle: koParticle(name, "과", "와"),
   });
+}
+
+export function formatWorldPeopleCount(locale: ConsoleLocale | undefined, count: number): string {
+  const safeCount = Math.max(0, Math.floor(count));
+  const t = getWorldT(locale);
+  return safeCount === 1
+    ? t("theWorld.count.peopleOne")
+    : t("theWorld.count.people", { count: safeCount });
+}
+
+export function formatWorldItemsCount(locale: ConsoleLocale | undefined, count: number): string {
+  const safeCount = Math.max(0, Math.floor(count));
+  const t = getWorldT(locale);
+  return safeCount === 1
+    ? t("theWorld.count.itemsOne")
+    : t("theWorld.count.items", { count: safeCount });
 }
 
 export function getWorldT(locale: ConsoleLocale | undefined): Translate<TheWorldMessageKey> {
