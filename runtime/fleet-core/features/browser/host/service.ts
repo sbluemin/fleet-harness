@@ -3402,6 +3402,7 @@ export class BrowserService {
     this.remoteHumanTab(objectiveId, body.tabId);
     this.cancelRecordings((entry) => entry.tabId === body.tabId);
     const hasWheel = body.events.some((event) => event.kind === "mouse" && event.type === "wheel");
+    const hasNonMoveInput = body.events.some((event) => !(event.kind === "mouse" && event.type === "move"));
     const execute = async (): Promise<RemoteBatchResult> => {
       const { op, tab } = this.remoteHumanTab(objectiveId, body.tabId);
       if (hasWheel) {
@@ -3410,7 +3411,10 @@ export class BrowserService {
       }
       if (this.remoteInputRelay) {
         await this.remoteInputRelay(body);
-        if (this.isPresenceProbeEligible(op, tab)) {
+        if (
+          this.isPresenceProbeEligible(op, tab)
+          && (hasNonMoveInput || this.effectivePresenceMask(op, tab).state === "unknown")
+        ) {
           this.schedulePresenceMaskProbe(op, tab, {
             delayMs: hasWheel ? PRESENCE_MASK_WHEEL_DEBOUNCE_MS : PRESENCE_MASK_DEBOUNCE_MS,
             resetTimer: true,
@@ -3443,7 +3447,10 @@ export class BrowserService {
         });
         if (outcome.pointer) this.remotePointers.set(tab.id, outcome.pointer);
         else this.remotePointers.delete(tab.id);
-        if (this.isPresenceProbeEligible(op, tab)) {
+        if (
+          this.isPresenceProbeEligible(op, tab)
+          && (hasNonMoveInput || this.effectivePresenceMask(op, tab).state === "unknown")
+        ) {
           this.schedulePresenceMaskProbe(op, tab, {
             delayMs: hasWheel ? PRESENCE_MASK_WHEEL_DEBOUNCE_MS : PRESENCE_MASK_DEBOUNCE_MS,
             resetTimer: true,
@@ -4825,6 +4832,7 @@ export class BrowserService {
       const tab = this.tab(op, options.tabId);
       const space = this.spaceOfTab(op, tab);
       const current = this.viewportFor(op, tab);
+      const prevEffective = this.effectiveViewport(space, this.paneOfTab(tab) ?? this.paneOf(op), tab);
       const explicitSize = request.width !== undefined && request.height !== undefined;
       const displayOnly = request.preset === undefined && request.width === undefined && request.height === undefined;
       if (!displayOnly) {
@@ -4835,10 +4843,15 @@ export class BrowserService {
           : { width: resolved.width, height: resolved.height, preset, setBy: actor };
       }
       if (request.colorScheme !== undefined) tab.colorScheme = request.colorScheme;
-      if (!displayOnly) this.resetPresenceMaskForEpoch(tab);
+      const nextEffective = this.effectiveViewport(space, this.paneOfTab(tab) ?? this.paneOf(op), tab);
+      const sizeChanged = !displayOnly && (
+        prevEffective?.width !== nextEffective?.width
+        || prevEffective?.height !== nextEffective?.height
+      );
+      if (sizeChanged) this.resetPresenceMaskForEpoch(tab);
       if (this.client) await this.applyViewport(this.client, tab, op);
       this.emitState(op);
-      if (!displayOnly && this.isPresenceProbeEligible(op, tab)) {
+      if (sizeChanged && this.isPresenceProbeEligible(op, tab)) {
         this.schedulePresenceMaskProbe(op, tab, { resetTimer: true });
       }
       return this.viewportFor(op, tab);
@@ -4872,17 +4885,25 @@ export class BrowserService {
     if (remoteFit === "set" && explicitSize) {
       // 시청 스테이지가 선언한 전이적 맞춤 — 스페이스의 뷰포트/프리셋은 건드리지 않는다.
       const resolved = resolveBrowserViewportSize({ preset: "responsive", width: request.width, height: request.height, current: space.viewport, pane: this.paneOf(op) });
+      const prevFit = space.remoteFit;
+      const fitSizeChanged = !prevFit || prevFit.width !== resolved.width || prevFit.height !== resolved.height;
       this.setRemoteFit(op, space, resolved, options?.remoteFitOwner ?? null);
-      if (this.client) for (const tab of this.spaceTabs(op, space.id)) await this.applyViewport(this.client, tab, op).catch(() => undefined);
-      for (const tab of this.spaceTabs(op, space.id)) {
-        this.resetPresenceMaskForEpoch(tab);
-      }
-      this.emitState(op);
-      for (const tab of this.spaceTabs(op, space.id)) {
-        if (this.isPresenceProbeEligible(op, tab)) this.schedulePresenceMaskProbe(op, tab, { resetTimer: true });
+      if (fitSizeChanged) {
+        if (this.client) for (const tab of this.spaceTabs(op, space.id)) await this.applyViewport(this.client, tab, op).catch(() => undefined);
+        for (const tab of this.spaceTabs(op, space.id)) {
+          this.resetPresenceMaskForEpoch(tab);
+        }
+        this.emitState(op);
+        for (const tab of this.spaceTabs(op, space.id)) {
+          if (this.isPresenceProbeEligible(op, tab)) this.schedulePresenceMaskProbe(op, tab, { resetTimer: true });
+        }
       }
       return { ...space.viewport, width: resolved.width, height: resolved.height, preset: "responsive", setBy: null };
     }
+    const prevSpaceTabs = this.spaceTabs(op, space.id);
+    const prevEffectiveByTab = new Map(
+      prevSpaceTabs.map((tab) => [tab.id, this.effectiveViewport(space, this.paneOfTab(tab) ?? this.paneOf(op), tab)]),
+    );
     // 프리셋·크기 선택이 맞춤보다 먼저다 — 원격 메뉴의 복귀와 로컬 표시줄의 선택이 같은 규칙이고,
     // 스테이지 맞춤은 그 프리셋이 responsive 일 때 다음 리스에 다시 선다.
     if (request.preset !== undefined || explicitSize) this.clearRemoteFit(op, space, { reapply: false });
@@ -4921,11 +4942,17 @@ export class BrowserService {
         }
       }
     }
+    const changedTabs: Tab[] = [];
     for (const tab of tabs) {
-      this.resetPresenceMaskForEpoch(tab);
+      const prev = prevEffectiveByTab.get(tab.id) ?? null;
+      const next = this.effectiveViewport(space, this.paneOfTab(tab) ?? this.paneOf(op), tab);
+      if (prev?.width !== next?.width || prev?.height !== next?.height) {
+        this.resetPresenceMaskForEpoch(tab);
+        changedTabs.push(tab);
+      }
     }
     this.emitState(op);
-    for (const tab of tabs) {
+    for (const tab of changedTabs) {
       if (this.isPresenceProbeEligible(op, tab)) this.schedulePresenceMaskProbe(op, tab, { resetTimer: true });
     }
     return space.viewport;

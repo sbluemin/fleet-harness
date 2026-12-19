@@ -88,6 +88,7 @@ export function RemoteFrameStage({
   actionsRef.current = actions;
   const lastFitRef = useRef<{ readonly width: number; readonly height: number } | null>(null);
   const [viewportLayout, setViewportLayout] = useState<ViewportAnchorLayout | null>(null);
+  const [imageLoadTick, setImageLoadTick] = useState(0);
 
   const streamSession = remoteFrames?.getSession?.() ?? null;
   const [packet, setPacket] = useState<RemoteFramePacket | null>(() => remoteFrames?.getCurrent?.() ?? null);
@@ -296,6 +297,7 @@ export function RemoteFrameStage({
     let fitTimer: ReturnType<typeof setTimeout> | null = null;
     let leaseTimer: ReturnType<typeof setTimeout> | null = null;
     let disposed = false;
+    const surface = { connectionId: surfaceConnectionId, surfaceId };
 
     const measure = (): { readonly width: number; readonly height: number } | null => {
       const width = Math.round(stageEl.clientWidth);
@@ -306,8 +308,8 @@ export function RemoteFrameStage({
 
     const sendFit = (size: { readonly width: number; readonly height: number }): void => {
       lastFitRef.current = size;
-      void actions
-        .setViewport({ surface: state.surface, preset: "responsive", width: size.width, height: size.height })
+      void actionsRef.current
+        .setViewport({ surface, preset: "responsive", width: size.width, height: size.height })
         .catch(() => undefined);
     };
 
@@ -349,18 +351,48 @@ export function RemoteFrameStage({
       if (fitTimer !== null) clearTimeout(fitTimer);
       if (leaseTimer !== null) clearTimeout(leaseTimer);
     };
-  }, [fitAllowed, state.surface, state.spaceId, state.chrome?.viewport.preset, actions]);
+  }, [fitAllowed, surfaceConnectionId, surfaceId, state.spaceId, state.chrome?.viewport.preset]);
 
   const getSurfaceEl = (): HTMLElement | null => (streamSession !== null ? canvasRef.current : imageRef.current);
+
+  /**
+   * Resolve the painted frame's intrinsic aspect size for `object-fit: contain` layout.
+   * Prefers actual canvas/image pixels (so H.264 resolution changes never lag behind stale
+   * `cssWidth`/`cssHeight` headers) and falls back to `cssSize` when intrinsic size is 0 (jsdom).
+   */
+  const resolveRenderedFrameSize = (fallbackCssSize: CssSize | null): CssSize | null => {
+    if (streamSession !== null) {
+      const canvas = canvasRef.current;
+      if (canvas && canvas.width > 0 && canvas.height > 0) {
+        return { width: canvas.width, height: canvas.height };
+      }
+      const last = streamSession.getSnapshot().lastFrame;
+      if (last && last.width > 0 && last.height > 0) {
+        return { width: last.width, height: last.height };
+      }
+    } else {
+      const img = imageRef.current;
+      if (img && img.naturalWidth > 0 && img.naturalHeight > 0) {
+        return { width: img.naturalWidth, height: img.naturalHeight };
+      }
+    }
+    return fallbackCssSize;
+  };
 
   // Keep `.fc-presence-viewport` aligned to the exact drawn content rect (excluding letterbox margins).
   useLayoutEffect(() => {
     const stageEl = stageRef.current;
-    if (!stageEl || !frameVisible || cssWidth === null || cssHeight === null) {
+    const frameSize = resolveRenderedFrameSize(cssSize);
+    if (!stageEl || !frameVisible || frameSize === null) {
       setViewportLayout((prev) => (prev === null ? prev : null));
       return;
     }
     const updateLayout = (): void => {
+      const liveFrameSize = resolveRenderedFrameSize(presenceStateRef.current.cssSize);
+      if (!liveFrameSize) {
+        setViewportLayout((prev) => (prev === null ? prev : null));
+        return;
+      }
       const stageRect = stageEl.getBoundingClientRect();
       const surfaceRect = (streamSession !== null ? canvasRef.current : imageRef.current)?.getBoundingClientRect() ?? null;
       const width =
@@ -375,7 +407,7 @@ export function RemoteFrameStage({
           : stageEl.clientHeight > 0
             ? stageEl.clientHeight
             : (surfaceRect?.height ?? 0);
-      const rect = computeRemoteViewportRect({ x: 0, y: 0, width, height }, { width: cssWidth, height: cssHeight });
+      const rect = computeRemoteViewportRect({ x: 0, y: 0, width, height }, liveFrameSize);
       const next: ViewportAnchorLayout | null = rect
         ? { left: rect.x, top: rect.y, width: rect.width, height: rect.height }
         : null;
@@ -396,12 +428,14 @@ export function RemoteFrameStage({
     };
 
     updateLayout();
+    const unsubSession = streamSession ? streamSession.subscribe(updateLayout) : null;
     const observer = typeof ResizeObserver === "function" ? new ResizeObserver(updateLayout) : null;
     observer?.observe(stageEl);
     return () => {
+      unsubSession?.();
       observer?.disconnect();
     };
-  }, [frameVisible, cssWidth, cssHeight, streamSession]);
+  }, [frameVisible, cssWidth, cssHeight, streamSession, packet, imageLoadTick]);
 
   // Register remote browser tab target and viewport anchor on the shared presence surface layer.
   // Never activates on mount, frame updates, scroll/wheel, pointermove, or focus; teardown calls
@@ -421,18 +455,19 @@ export function RemoteFrameStage({
       clipContainers: [stageEl],
       canShowAt: (clientX, clientY, anchorEl) => {
         const live = presenceStateRef.current;
+        const drawnSize = resolveRenderedFrameSize(live.cssSize);
         const surfaceBox = (streamSession !== null ? canvasRef.current : imageRef.current)?.getBoundingClientRect() ?? null;
         const stageBox = stageRef.current?.getBoundingClientRect() ?? null;
         let viewportRect = null;
         if (surfaceBox && surfaceBox.width > 0 && surfaceBox.height > 0) {
           viewportRect = computeRemoteViewportRect(
             { x: surfaceBox.left, y: surfaceBox.top, width: surfaceBox.width, height: surfaceBox.height },
-            live.cssSize,
+            drawnSize,
           );
         } else if (stageBox && stageBox.width > 0 && stageBox.height > 0) {
           viewportRect = computeRemoteViewportRect(
             { x: stageBox.left, y: stageBox.top, width: stageBox.width, height: stageBox.height },
-            live.cssSize,
+            drawnSize,
           );
         } else {
           const anchorBox = anchorEl.getBoundingClientRect();
@@ -449,7 +484,7 @@ export function RemoteFrameStage({
           viewOnly: live.viewOnly,
           spaces: live.spaces,
           spaceId: live.spaceId,
-          cssSize: live.cssSize,
+          cssSize: drawnSize,
           viewportRect,
           clientX,
           clientY,
@@ -673,6 +708,7 @@ export function RemoteFrameStage({
           src={validPacket.src}
           alt={activeTab ? activeTab.title || t("viewOnly") : ""}
           draggable={false}
+          onLoad={() => setImageLoadTick((n) => n + 1)}
           onMouseDown={handleMouseDown}
           onMouseMove={handleMouseMove}
           onMouseUp={handleMouseUp}
