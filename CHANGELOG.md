@@ -5,6 +5,35 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [1.356.0] - 2026-12-19
+
+### fleet-console
+
+#### Added
+- Use @ to reference Fleet Browser, Fleet Computer, or an open Fleet Browser tab in a message.
+- Manage Claude Code, Codex CLI, and Antigravity CLI versions in a dedicated CLI runtimes tab under Models, with on-demand install and update controls on macOS and Windows.
+- Click or activate an already-selected Commander row in the left sidebar again to open its chat screen directly while keeping the first click on the Objective panel.
+
+#### Changed
+- Find Commanders under their Commodores in the @ menu, or type a few letters in order to search the full list.
+- Flow now shows the four most recently completed goals first. Expand the list to see older goals or search across all of them.
+- Computer Use is now on by default for Consoles managed by Fleet Desktop on macOS or Windows, with saved choices preserved. Manage it and remote window previews in Settings > Computer Use.
+- Compare recommended models and effort levels for Commodores (53+) and Commanders (57+) in Models. Automatic Commander routing uses recommended combinations up to XHIGH and falls back to the usual pool when none qualify.
+- Open a district owner's Console routines or settings directly from The World's district inspector (with owner selection on shared districts and focus restoration on close) and jump from Quest Board questions straight to the matching question card in chat.
+
+#### Fixed
+- Keep Quest Board urgent question filter counts matched to the rendered cards and block running paused routines immediately from The World to match Console behavior.
+
+### fleet-desktop
+
+#### Changed
+- Windows can open your chosen WSL Console at launch and skip optional updates to this computer's Console. You can update WSL directly from the notice or restart it after a failed installation.
+
+### fleet-mobile
+
+#### Added
+- Open workspace file links directly from Commodore and task force replies on iOS and Android, jumping to the referenced line and column while keeping each speaker's workspace scope and showing clear errors when a file cannot be opened.
+
 ## [1.355.0] - 2026-12-19
 
 ### fleet-console
