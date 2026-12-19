@@ -77,12 +77,13 @@ async function composePostcardDataUrl(
   return new Promise((resolve) => {
     const img = new Image();
     img.onload = () => {
+      let out: HTMLCanvasElement | null = null;
       try {
         const w = img.naturalWidth || 1280;
         const h = img.naturalHeight || 720;
         const footerH = Math.max(52, Math.round(h * 0.085));
         const pad = Math.max(12, Math.round(w * 0.014));
-        const out = document.createElement("canvas");
+        out = document.createElement("canvas");
         out.width = w + pad * 2;
         out.height = h + pad + footerH;
         const ctx = out.getContext("2d");
@@ -118,6 +119,11 @@ async function composePostcardDataUrl(
         resolve(out.toDataURL("image/png"));
       } catch {
         resolve(rawDataUrl);
+      } finally {
+        if (out) {
+          out.width = 0;
+          out.height = 0;
+        }
       }
     };
     img.onerror = () => resolve(rawDataUrl);

@@ -667,7 +667,7 @@ export const WorldLabelsOverlay = memo(
       };
     }, [chatActive, lifecycle, standupOpen, suppressAllLabels]);
     useEffect(() => {
-      if (!standupOpen) {
+      if (!standupOpen || lifecycle !== "open") {
         standupDockClearanceRef.current = STANDUP_DOCK_CLEARANCE_H_PX;
         return;
       }
@@ -702,7 +702,7 @@ export const WorldLabelsOverlay = memo(
         ro?.disconnect();
         window.removeEventListener("resize", measureDock);
       };
-    }, [standupOpen, standupFocusedCommodoreId]);
+    }, [lifecycle, standupOpen, standupFocusedCommodoreId]);
     useEffect(() => {
       if (!overviewMode || lifecycle !== "open") {
         flightBannerRectRef.current = null;

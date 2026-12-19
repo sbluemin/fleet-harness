@@ -833,6 +833,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
   let bootStepRafId: number | null = null;
   let bootStepTimerId: number | null = null;
   let tier2PrewarmTimerId: number | null = null;
+  let pendingTier2PrewarmResume: (() => void) | null = null;
   let audioPrewarmTimerId: number | null = null;
   let bootGeneration = 0;
   let bootSnapshotReady = false;
@@ -880,10 +881,27 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       window.clearTimeout(tier2PrewarmTimerId);
       tier2PrewarmTimerId = null;
     }
+    pendingTier2PrewarmResume = null;
     if (audioPrewarmTimerId !== null) {
       window.clearTimeout(audioPrewarmTimerId);
       audioPrewarmTimerId = null;
     }
+  };
+
+  const resumePendingTier2Prewarm = (): void => {
+    if (
+      !pendingTier2PrewarmResume
+      || disposed
+      || contextLost
+      || document.hidden
+      || currentLifecycle === "suspended"
+      || currentLifecycle === "closed"
+    ) {
+      return;
+    }
+    const resume = pendingTier2PrewarmResume;
+    pendingTier2PrewarmResume = null;
+    resume();
   };
 
   const scheduleNextBootTick = (fn: () => void): void => {
@@ -4650,6 +4668,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       stopLoop();
       return;
     }
+    resumePendingTier2Prewarm();
     if (prewarmCompleted && shouldRunLoop() && !loopStarted) {
       syncSize();
       startLoop();
@@ -4915,8 +4934,16 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
             disposeFxPrewarmGeo();
             return;
           }
-          if (document.hidden) {
-            tier2PrewarmTimerId = window.setTimeout(pumpNext, 250);
+          if (document.hidden || currentLifecycle === "suspended" || currentLifecycle === "closed") {
+            pendingTier2PrewarmResume = () => {
+              if (disposed || contextLost || gen !== bootGeneration) {
+                disposeFxPrewarmGeo();
+                return;
+              }
+              if (tier2PrewarmTimerId === null) {
+                tier2PrewarmTimerId = window.setTimeout(pumpNext, 24);
+              }
+            };
             return;
           }
           if (idx >= queue.length) {
@@ -4939,6 +4966,18 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
             }
             if (idx >= queue.length) {
               disposeFxPrewarmGeo();
+              return;
+            }
+            if (document.hidden || currentLifecycle === "suspended" || currentLifecycle === "closed") {
+              pendingTier2PrewarmResume = () => {
+                if (disposed || contextLost || gen !== bootGeneration) {
+                  disposeFxPrewarmGeo();
+                  return;
+                }
+                if (tier2PrewarmTimerId === null) {
+                  tier2PrewarmTimerId = window.setTimeout(pumpNext, 24);
+                }
+              };
               return;
             }
             tier2PrewarmTimerId = window.setTimeout(pumpNext, 24);
@@ -4964,7 +5003,9 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
         if (audioPrewarmTimerId === null) {
           audioPrewarmTimerId = window.setTimeout(() => {
             audioPrewarmTimerId = null;
-            if (!disposed) prewarmWorldAudio();
+            if (!disposed && currentLifecycle !== "suspended" && currentLifecycle !== "closed") {
+              prewarmWorldAudio();
+            }
           }, 1_500);
         }
         startTier2BackgroundPrewarm();
@@ -5074,6 +5115,14 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     if (pmremGenerator) {
       pmremGenerator.dispose();
       pmremGenerator = null;
+    }
+    if (bloomPipeline) {
+      bloomPipeline.renderPass.dispose();
+      bloomPipeline.bloomPass.dispose();
+      bloomPipeline.outputPass.dispose();
+      bloomPipeline.msaaTarget.dispose();
+      bloomPipeline.composer.dispose();
+      bloomPipeline = null;
     }
     config.onContextLost?.();
   };
@@ -5360,6 +5409,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
         setRainAmbience(false);
       } else if (prevLifecycle === "suspended" || prevLifecycle === "closed") {
         syncSize();
+        resumePendingTier2Prewarm();
         if (prewarmCompleted && !loopStarted && shouldRunLoop()) {
           startLoop();
         }
