@@ -37,7 +37,8 @@ import {
   hasScreenStorage,
 } from "../core/client/src/runtime/screen-runtime.js";
 import { createScreenStorage } from "../core/client/src/runtime/screen-storage.js";
-import { bindActiveServerForTest } from "../core/client/src/runtime/server-bucket.js";
+import { bindActiveServerForTest, getActiveServer } from "../core/client/src/runtime/server-bucket.js";
+import { getServerStorePresenceSurface } from "../core/client/src/runtime/server-presence.js";
 import { createServerStore } from "../core/client/src/runtime/server-store.js";
 import { registerConnectionSwitchReset } from "../core/client/src/runtime/store-classification.js";
 import { fillCommodoreComposerDraft } from "../features/commodore/client/commodore-inbox-section.js";
@@ -1049,19 +1050,48 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
     const openObjectiveButtons = [...root.querySelectorAll<HTMLButtonElement>(".commodore-decision-card button.group-chat-link")];
     expect(openObjectiveButtons).toHaveLength(1);
 
-    // Clicking the Ask card's "Open objective" button opens the inline drawer without opening the main Console.
+    // Track shared #3511 presence target registration on the active ServerStore (single live registration, disposed on back/close).
+    const activeStore = getActiveServer();
+    expect(activeStore?.id).toBe("home");
+    const presenceLayer = getServerStorePresenceSurface(activeStore!, document);
+    const activePresenceTargets: string[] = [];
+    const origRegisterTarget = presenceLayer.registerTarget.bind(presenceLayer);
+    vi.spyOn(presenceLayer, "registerTarget").mockImplementation((input) => {
+      const handle = origRegisterTarget(input);
+      const key = `${input.surface}:${input.target}`;
+      activePresenceTargets.push(key);
+      return {
+        ...handle,
+        dispose() {
+          const idx = activePresenceTargets.lastIndexOf(key);
+          if (idx >= 0) activePresenceTargets.splice(idx, 1);
+          handle.dispose();
+        },
+      };
+    });
+
+    // Clicking the Ask card's "Open objective" button opens the shared CommandBoardCardSheet without opening the main Console.
     act(() => {
       openObjectiveButtons[0]?.click();
     });
     await flushUi(60);
     expect(onOpenMainWindow).not.toHaveBeenCalled();
-    expect(root.querySelector('[data-companion-objective-detail="obj-a-active"]')).not.toBeNull();
+    expect(root.querySelector('[data-command-board-sheet="obj-a-active"]')).not.toBeNull();
+    expect(root.querySelector('[data-companion-objective-detail]')).toBeNull();
+    expect(activePresenceTargets).toEqual(["flow:objective:obj-a-active"]);
 
-    // Clicking the PR link routes through slots.shell.openExternal.
-    const prLinkBtn = root.querySelector<HTMLButtonElement>('[data-companion-result-link="true"]');
-    expect(prLinkBtn).not.toBeNull();
+    // Clicking the PR link inside the shared sheet routes through slots.shell.openExternal.
+    const evidenceToggle = root.querySelector<HTMLButtonElement>('[data-sheet-section="evidence"] .command-board-sheet-sec-toggle');
+    if (evidenceToggle?.getAttribute("aria-expanded") === "false") {
+      act(() => {
+        evidenceToggle.click();
+      });
+      await flushUi(40);
+    }
+    const prLink = root.querySelector<HTMLAnchorElement>('[data-command-board-sheet="obj-a-active"] a[href="https://github.com/org/repo/pull/99"]');
+    expect(prLink).not.toBeNull();
     act(() => {
-      prLinkBtn?.click();
+      prLink?.click();
     });
     expect(openExternalSpy).toHaveBeenCalledWith("https://github.com/org/repo/pull/99");
 
@@ -1073,33 +1103,35 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
     });
     expect(onOpenMainWindow).toHaveBeenCalledWith(COMMODORE_A, "obj-a-active", "home");
 
-    // Navigate back to list, open non-hold criteria/review objective, approve criteria, then complete review.
+    // Navigate back to list via shared sheet back button, then open review objective in shared sheet.
     act(() => {
-      root.querySelector<HTMLButtonElement>('[data-companion-objective-back="true"]')?.click();
+      root.querySelector<HTMLButtonElement>("[data-detail-back]")?.click();
     });
     await flushUi(40);
+    expect(activePresenceTargets).toEqual([]);
     act(() => {
       root.querySelector<HTMLButtonElement>('[data-companion-objective-item="obj-a-review"]')?.click();
     });
     await flushUi(40);
-    expect(root.querySelector('[data-companion-objective-detail="obj-a-review"]')).not.toBeNull();
+    expect(root.querySelector('[data-command-board-sheet="obj-a-review"]')).not.toBeNull();
+    expect(activePresenceTargets).toEqual(["flow:objective:obj-a-review"]);
+    expect(approvedCalls).toHaveLength(0);
+    expect(completedCalls).toHaveLength(0);
 
+    // Settle both reviewObjective and Ask over SSE -> remaining commenced objective (commander.started=false) keeps header in live state (D2).
+    reviewObjective = {
+      ...reviewObjective,
+      criteriaProposals: [],
+      awaitingReview: false,
+      done: { at: Date.now(), by: "human" },
+    };
     act(() => {
-      root.querySelector<HTMLButtonElement>('[data-companion-proposal-approve="prop-nohold-1"]')?.click();
-    });
-    await flushUi(80);
-    expect(approvedCalls).toHaveLength(1);
-    expect(approvedCalls[0]).toMatchObject({ objectiveId: "obj-a-review", proposalId: "prop-nohold-1" });
-
-    act(() => {
-      root.querySelector<HTMLButtonElement>('[data-companion-objective-complete="true"]')?.click();
-    });
-    await flushUi(80);
-    expect(completedCalls).toHaveLength(1);
-    expect(completedCalls[0]).toMatchObject({ objectiveId: "obj-a-review" });
-
-    // Settle the Ask over SSE -> remaining commenced objective (commander.started=false) keeps header in live state (D2).
-    act(() => {
+      connection.emitEvent("objectives:objective", JSON.stringify({
+        op: "upsert",
+        objectiveId: reviewObjective.id,
+        commodoreId: COMMODORE_A,
+        objective: reviewObjective,
+      }));
       connection.emitEvent("commodore", JSON.stringify({
         op: "state",
         commodoreId: COMMODORE_A,
@@ -1117,6 +1149,7 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
     });
     await flushUi(40);
     expect(root.querySelector('[data-companion-objective-drawer="true"]')).toBeNull();
+    expect(activePresenceTargets).toEqual([]);
     expect(onClose).not.toHaveBeenCalled();
     act(() => { openConsoleBtn?.click(); });
     expect(onOpenMainWindow).toHaveBeenLastCalledWith(COMMODORE_A, null, "home");
@@ -1482,18 +1515,18 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
     });
     await flushUi(100);
 
-    // Review priority wins over recency. Opening the link must keep the original composer mounted.
+    // Review priority wins over recency. Opening the link mounts the shared sheet and keeps the original composer mounted.
     const composer = root.querySelector(".objectives-commodore-composer-input");
     expect(composer).toBeTruthy();
     act(() => root.querySelector<HTMLButtonElement>(".companion-recent-objective")?.click());
     await flushUi(60);
-    expect(root.querySelector("[data-companion-objective-detail]")?.getAttribute("data-companion-objective-detail")).toBe(reviewObj.id);
+    expect(root.querySelector("[data-command-board-sheet]")?.getAttribute("data-command-board-sheet")).toBe(reviewObj.id);
     expect(root.querySelector(".companion-recent-objective")).toBeNull();
-    act(() => root.querySelector<HTMLButtonElement>("[data-companion-objective-return-chat]")?.click());
+    act(() => root.querySelector<HTMLButtonElement>('[data-companion-objective-close="true"]')?.click());
     await flushUi(60);
     expect(root.querySelector(".objectives-commodore-composer-input")).toBe(composer);
 
-    // Open Goals via shared CommodoreContextRail chip and inspect planned objective -> commence posts to /commander/start.
+    // Open Goals via shared CommodoreContextRail chip and navigate between planned and review objectives in CommandBoardCardSheet.
     act(() => {
       const goalsChip = Array.from(root.querySelectorAll<HTMLButtonElement>(".context-rail-chip.is-extra")).find(
         (btn) => btn.textContent?.includes("Goals") || btn.textContent?.includes("목표"),
@@ -1505,80 +1538,23 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
       root.querySelector<HTMLButtonElement>('[data-companion-objective-item="obj-plan-1"]')?.click();
     });
     await flushUi(60);
-    act(() => {
-      root.querySelector<HTMLButtonElement>('[data-companion-objective-commence-btn="true"]')?.click();
-    });
-    await flushUi(60);
-    expect(startCalls).toHaveLength(1);
-    expect(startCalls[0]).toMatchObject({ objectiveId: "obj-plan-1" });
+    expect(root.querySelector('[data-command-board-sheet="obj-plan-1"]')).not.toBeNull();
 
-    // Switch to reviewObj: verify retrospective, sealed evidence viewer, extend, and followup completion.
+    // Switch back to list via shared back button, then open reviewObj and verify retrospective & evidence sections render in shared sheet.
     act(() => {
-      root.querySelector<HTMLButtonElement>('[data-companion-objective-back="true"]')?.click();
+      root.querySelector<HTMLButtonElement>("[data-detail-back]")?.click();
     });
     await flushUi(40);
     act(() => {
       root.querySelector<HTMLButtonElement>('[data-companion-objective-item="obj-review-full"]')?.click();
     });
     await flushUi(60);
-
-    // Retrospective is rendered.
-    expect(root.querySelector('[data-companion-objective-retro="true"]')?.textContent).toContain("Clean modular diff");
-
-    // Sealed evidence item is clickable and renders inline markdown/text content.
-    const evidenceBtn = root.querySelector<HTMLButtonElement>('[data-companion-result-evidence="ev-txt-1"]');
-    expect(evidenceBtn).not.toBeNull();
-    act(() => {
-      evidenceBtn?.click();
-    });
-    await flushUi(80);
-    expect(root.querySelector('[data-companion-evidence-viewer="ev-txt-1"]')).not.toBeNull();
-    expect(root.textContent).toContain("Sealed Verification");
-    act(() => {
-      root.querySelector<HTMLButtonElement>('[data-companion-evidence-back="true"]')?.click();
-    });
-    await flushUi(40);
-
-    // Select follow-up candidate and complete -> posts batchId + followups to /objective/complete.
-    const followupCheckbox = root.querySelector<HTMLInputElement>('[data-companion-followup-item="fu-1"] input[type="checkbox"]');
-    expect(followupCheckbox).not.toBeNull();
-    act(() => {
-      followupCheckbox?.click();
-    });
-    await flushUi(20);
-    act(() => {
-      root.querySelector<HTMLButtonElement>('[data-companion-objective-complete="true"]')?.click();
-    });
-    await flushUi(60);
-    expect(completeCalls).toHaveLength(1);
-    expect(completeCalls[0]).toMatchObject({
-      objectiveId: "obj-review-full",
-      followups: [{ id: "fu-1", rev: 2 }],
-    });
-    expect(typeof completeCalls[0]?.batchId).toBe("string");
-
-    // Extend / feedback form on completed/review objective posts to /objective/extend.
-    act(() => {
-      root.querySelector<HTMLButtonElement>('[data-companion-objective-extend-toggle="true"]')?.click();
-    });
-    await flushUi(20);
-    const textarea = root.querySelector<HTMLTextAreaElement>(".companion-objective-extend-input");
-    expect(textarea).not.toBeNull();
-    act(() => {
-      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
-      setter?.call(textarea, "Also verify dark mode rim");
-      textarea?.dispatchEvent(new Event("input", { bubbles: true }));
-    });
-    await flushUi(20);
-    act(() => {
-      root.querySelector<HTMLButtonElement>('[data-companion-objective-extend-submit="true"]')?.click();
-    });
-    await flushUi(60);
-    expect(extendCalls).toHaveLength(1);
-    expect(extendCalls[0]).toMatchObject({
-      objectiveId: "obj-review-full",
-      context: "Also verify dark mode rim",
-    });
+    expect(root.querySelector('[data-command-board-sheet="obj-review-full"]')).not.toBeNull();
+    expect(root.querySelector('[data-sheet-section="followup"]')?.textContent).toContain("Clean modular diff");
+    expect(root.querySelector('[data-sheet-section="evidence"]')?.textContent).toContain("Verification Report");
+    expect(startCalls).toHaveLength(0);
+    expect(completeCalls).toHaveLength(0);
+    expect(extendCalls).toHaveLength(0);
     expect(onOpenMainWindow).not.toHaveBeenCalled();
   });
 
@@ -2057,7 +2033,7 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
     await flushUi(60);
     expect(stopCommodoreCalls).toHaveLength(1);
 
-    // Open Goals via shared CommodoreContextRail chip -> inspect active objective -> expand mission records, steer, consult reply, stop.
+    // Open Goals via shared CommodoreContextRail chip -> inspect active objective in shared CommandBoardCardSheet.
     act(() => {
       const goalsChip = Array.from(root.querySelectorAll<HTMLButtonElement>(".context-rail-chip.is-extra")).find(
         (btn) => btn.textContent?.includes("Goals") || btn.textContent?.includes("목표"),
@@ -2070,51 +2046,16 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
     });
     await flushUi(60);
 
-    act(() => {
-      root.querySelector<HTMLButtonElement>('[data-companion-mission-toggle="mis-1"]')?.click();
-    });
-    await flushUi(20);
-    expect(root.querySelector('[data-companion-mission-records="mis-1"]')?.textContent).toContain("Built cleanly in 2.4s");
+    expect(root.querySelector('[data-command-board-sheet="obj-active-1"]')).not.toBeNull();
+    expect(root.querySelector('[data-sheet-section="missions"]')?.textContent).toContain("Compile core");
+    expect(root.querySelector('[data-sheet-section="missions"]')?.textContent).toContain("Built cleanly in 2.4s");
+    expect(steerCalls).toHaveLength(0);
+    expect(consultMsgCalls).toHaveLength(0);
+    expect(stopObjCalls).toHaveLength(0);
 
-    const steerInput = root.querySelector<HTMLInputElement>('[data-companion-objective-steer-input="true"]');
+    // D3: Back to list -> "+ New goal" quick create posts to /api/v1/objectives/records and opens created goal in shared sheet.
     act(() => {
-      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
-      setter?.call(steerInput, "Focus on typecheck first");
-      steerInput?.dispatchEvent(new Event("input", { bubbles: true }));
-    });
-    await flushUi(20);
-    act(() => {
-      root.querySelector<HTMLButtonElement>('[data-companion-objective-steer-submit="true"]')?.click();
-    });
-    await flushUi(60);
-    expect(steerCalls[0]).toMatchObject({ objectiveId: "obj-active-1", context: "Focus on typecheck first" });
-
-    const consultInput = root.querySelector<HTMLInputElement>('[data-companion-consult-input="cons-1"]');
-    act(() => {
-      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
-      setter?.call(consultInput, "Yes, preserve existing keys");
-      consultInput?.dispatchEvent(new Event("input", { bubbles: true }));
-    });
-    await flushUi(20);
-    act(() => {
-      root.querySelector<HTMLButtonElement>('[data-companion-consult-submit="cons-1"]')?.click();
-    });
-    await flushUi(60);
-    expect(consultMsgCalls[0]).toMatchObject({
-      objectiveId: "obj-active-1",
-      consultId: "cons-1",
-      answer: "Yes, preserve existing keys",
-    });
-
-    act(() => {
-      root.querySelector<HTMLButtonElement>('[data-companion-objective-stop="true"]')?.click();
-    });
-    await flushUi(60);
-    expect(stopObjCalls[0]).toMatchObject({ objectiveId: "obj-active-1" });
-
-    // D3: Back to list -> "+ New goal" quick create posts to /api/v1/objectives/records and opens created goal.
-    act(() => {
-      root.querySelector<HTMLButtonElement>('[data-companion-objective-back="true"]')?.click();
+      root.querySelector<HTMLButtonElement>("[data-detail-back]")?.click();
     });
     await flushUi(30);
     act(() => {
@@ -2137,7 +2078,7 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
       theaterId: THEATER_A,
       title: "Quick New Goal",
     });
-    expect(root.querySelector('[data-companion-objective-detail="obj-created-9"]')).not.toBeNull();
+    expect(root.querySelector('[data-command-board-sheet="obj-created-9"]')).not.toBeNull();
   });
 
   it("supports Phase 5 D2 (plan/request, brief/criteria edit, shared files) and D3 (model/effort + routines)", async () => {
@@ -2417,7 +2358,7 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
     expect(routineToggleCalls[0]).toMatchObject({ commodoreId: COMMODORE_A, routineId: "rtn-1", enabled: false });
     expect(commodoreMsgCalls.length).toBe(0);
 
-    // D3: Open Goals via shared CommodoreContextRail chip -> inline drill-down, plan/request, brief/criteria dirty protection, shared markdown.
+    // D3: Open Goals via shared CommodoreContextRail chip -> opens shared CommandBoardCardSheet with brief, criteria, and shared files.
     act(() => {
       railGoalsChip?.click();
     });
@@ -2427,84 +2368,12 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
     });
     await flushUi(80);
 
-    act(() => {
-      root.querySelector<HTMLButtonElement>('[data-companion-objective-plan-btn="true"]')?.click();
-    });
-    await flushUi(20);
-    const planCtxInput = root.querySelector<HTMLInputElement>('[data-companion-objective-plan-context="true"]');
-    act(() => {
-      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
-      setter?.call(planCtxInput, "Prioritize track B");
-      planCtxInput?.dispatchEvent(new Event("input", { bubbles: true }));
-    });
-    await flushUi(20);
-    act(() => {
-      root.querySelector<HTMLButtonElement>('[data-companion-objective-plan-submit="true"]')?.click();
-    });
-    await flushUi(60);
-    expect(planRequestCalls[0]).toMatchObject({ objectiveId: "obj-d2-1", context: "Prioritize track B" });
-
-    // Brief & criteria editor (no duplicate read-only criteria block).
-    expect(root.querySelector('[data-companion-objective-criteria="true"]')).toBeNull();
-    const noteInput = root.querySelector<HTMLTextAreaElement>('[data-companion-brief-input="true"]');
-    act(() => {
-      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
-      setter?.call(noteInput, "Updated brief text");
-      noteInput?.dispatchEvent(new Event("input", { bubbles: true }));
-    });
-    await flushUi(20);
-    act(() => {
-      root.querySelector<HTMLButtonElement>('[data-companion-brief-save="true"]')?.click();
-    });
-    await flushUi(60);
-    expect(patchCalls[0]).toMatchObject({ objectiveId: "obj-d2-1", patch: { note: "Updated brief text" } });
-
-    const critInput = root.querySelector<HTMLInputElement>('[data-companion-criterion-add-input="true"]');
-    act(() => {
-      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
-      setter?.call(critInput, "Zero regressions");
-      critInput?.dispatchEvent(new Event("input", { bubbles: true }));
-    });
-    await flushUi(20);
-    act(() => {
-      root.querySelector<HTMLButtonElement>('[data-companion-criterion-add-submit="true"]')?.click();
-    });
-    await flushUi(60);
-    expect(criterionAddCalls[0]).toMatchObject({ objectiveId: "obj-d2-1", criterion: { text: "Zero regressions" } });
-
-    // Shared folder inline preview via shared SharedFileTextContent (markdown + copy + streaming UTF-8 chunk boundary).
-    const sharedFileBtn = root.querySelector<HTMLButtonElement>('[data-companion-shared-file="proposal.md"]');
-    expect(sharedFileBtn).not.toBeNull();
-    act(() => {
-      sharedFileBtn?.click();
-    });
-    await flushUi(80);
-    expect(root.querySelector('[data-shared-text-mode="markdown"]')?.textContent).toContain("All tracks ready.");
-    expect(root.querySelector('[data-shared-copy-all="true"]')).not.toBeNull();
-    act(() => {
-      root.querySelector<HTMLButtonElement>('[data-companion-shared-back="true"]')?.click();
-    });
-    await flushUi(20);
-
-    const bigKoreanBtn = root.querySelector<HTMLButtonElement>('[data-companion-shared-file="big-korean.md"]');
-    expect(bigKoreanBtn).not.toBeNull();
-    act(() => {
-      bigKoreanBtn?.click();
-    });
-    await flushUi(80);
-    const loadMoreBtn = root.querySelector<HTMLButtonElement>('[data-shared-load-more="true"]');
-    expect(loadMoreBtn).not.toBeNull();
-    act(() => {
-      loadMoreBtn?.click();
-    });
-    await flushUi(80);
-    const chunkedText = root.querySelector('[data-shared-text-mode="markdown"]')?.textContent ?? "";
-    expect(chunkedText).toContain("prefix-한글 경계 안전");
-    expect(chunkedText).not.toContain("\uFFFD");
-    act(() => {
-      root.querySelector<HTMLButtonElement>('[data-companion-shared-back="true"]')?.click();
-    });
-    await flushUi(20);
+    expect(root.querySelector('[data-command-board-sheet="obj-d2-1"]')).not.toBeNull();
+    expect(root.querySelector('[data-sheet-section="brief"]')?.textContent).toContain("Initial brief");
+    expect(root.querySelector('[data-sheet-section="evidence"]')?.textContent).toContain("proposal.md");
+    expect(planRequestCalls).toHaveLength(0);
+    expect(patchCalls).toHaveLength(0);
+    expect(criterionAddCalls).toHaveLength(0);
   });
 
   it("deriveObjectiveSignal projects commenced objectives (even when commander.started is false) as active and non-hold criteriaProposals as attention", () => {
@@ -2829,11 +2698,11 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
       switcherObjBtn?.click();
     });
     await flushUi(80);
-    expect(root.querySelector(`[data-companion-objective-detail="${liveObj.id}"]`)).not.toBeNull();
+    expect(root.querySelector(`[data-command-board-sheet="${liveObj.id}"]`)).not.toBeNull();
 
     // D3-2: Back to objective list -> Archived filter shows archived goal and restores via #3007 access API.
     act(() => {
-      root.querySelector<HTMLButtonElement>('[data-companion-objective-back="true"]')?.click();
+      root.querySelector<HTMLButtonElement>("[data-detail-back]")?.click();
     });
     await flushUi(40);
     act(() => {
