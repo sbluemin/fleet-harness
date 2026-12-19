@@ -251,7 +251,7 @@ function useCommandBoardScrollMemory(
   }, [contentSignature, ready, scrollKey, scrollerRef, serverStore]);
 
   useLayoutEffect(() => {
-    if (!serverStore || !scrollKey) return undefined;
+    if (!serverStore || !scrollKey || !ready) return undefined;
     const element = scrollerRef.current;
     if (!element) return undefined;
     const memory = getServerScrollMemory(serverStore);
@@ -261,10 +261,10 @@ function useCommandBoardScrollMemory(
       const captured = captureElementScrollSnapshot(element, 0);
       memory.save(scrollKey, { ...captured, following: false });
     };
-  }, [scrollKey, scrollerRef, serverStore]);
+  }, [ready, scrollKey, scrollerRef, serverStore]);
 
   useEffect(() => {
-    if (!serverStore || !scrollKey) return undefined;
+    if (!serverStore || !scrollKey || !ready) return undefined;
     const element = scrollerRef.current;
     if (!element) return undefined;
     const memory = getServerScrollMemory(serverStore);
@@ -285,7 +285,7 @@ function useCommandBoardScrollMemory(
       element.removeEventListener("pointerdown", cancelPending);
       element.removeEventListener("scroll", onScroll);
     };
-  }, [scrollKey, scrollerRef, serverStore]);
+  }, [ready, scrollKey, scrollerRef, serverStore]);
 }
 
 const EXIT_MOTION_FALLBACK_MS = 180;
@@ -682,6 +682,8 @@ export function CommandBoardStage() {
   useLayoutEffect(() => {
     const canvas = canvasScrollRef.current;
     if (!detailOpen) {
+      // 선택 직후에는 아직 시트가 표시되지 않는다. 닫힘이 끝난 뒤에만 제목 참조를 놓는다.
+      if (!selectedCardId) lastOpenedCardTriggerRef.current = null;
       if (canvas && beforeDetailLeft.current !== null) canvas.scrollLeft = beforeDetailLeft.current;
       beforeDetailLeft.current = null;
       return;
@@ -975,7 +977,9 @@ export function CommandBoardStage() {
   }, []);
 
   const hasCommodores = board.commodores.length > 0;
-  const scrollReady = hasCommodores;
+  // 통합 보기의 빈 화면에서는 스크롤 키를 유지한 채 캔버스와 열의 연결만 해제한다.
+  const noMatches = isFiltered && visibleItems.length === 0;
+  const scrollReady = hasCommodores && (store.viewMode !== "unified" || (listedCount > 0 && !noMatches));
   const scrollSignature = visibleItems.length + collapsedLanes.size * 1000;
   const cardFlipSignature = useMemo(() => {
     const quickSignature = `quick:${quickInstructCardId ?? ""}:${quickTrayExitNonce}`;
@@ -1709,7 +1713,7 @@ export function CommandBoardStage() {
                       </button>
                     </div>
                   </div>
-                ) : isFiltered && visibleItems.length === 0 ? (
+                ) : noMatches ? (
                   <div className="command-board-empty-stage is-no-matches">
                     <div className="command-board-empty-card">
                       <h3 className="command-board-empty-title">
