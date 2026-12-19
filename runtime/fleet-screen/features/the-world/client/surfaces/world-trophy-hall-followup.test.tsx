@@ -12,6 +12,7 @@ import {
 import { bindScreenSlotsForTest, bindTestStorage, createFakeScreenSlots } from "../../../../core/client/src/runtime/fake-slots.js";
 import {
   applyObjectiveResponse,
+  findAnyObjective,
   installObjectiveState,
 } from "../../../objectives/client/objectives-state.js";
 import type { TheWorldClientDeps } from "../deps.js";
@@ -436,5 +437,142 @@ describe("WorldTrophyHall shared follow-up lifecycle (B1/F1)", () => {
       recheckBtn!.click();
     });
     expect(retryObjectiveFollowup).toHaveBeenCalledWith("obj-source-1", "batch-1", "cand-confirming", "ko");
+  });
+
+  it("never regresses an SSE-settled followup batch item back to creating when a stale HTTP response resolves later", () => {
+    const handlers = new Map<string, (payload: unknown) => void>();
+    const disposeObjectives = installObjectiveState({
+      api: {
+        fetch: vi.fn(() => Promise.resolve(new Response(JSON.stringify({ objectives: [], launch: { available: false } }), { status: 200 }))),
+      },
+      consoleEvents: {
+        subscribe: (channel: string, handler: (payload: unknown) => void) => {
+          handlers.set(channel, handler);
+          return () => handlers.delete(channel);
+        },
+      },
+      consoleState: {
+        getObjectiveRecords: () => [],
+        getActiveObjectiveId: () => null,
+        subscribe: () => () => undefined,
+      },
+      objectiveRecords: { focus: () => undefined },
+      rail: { open: () => undefined },
+    } as never);
+    cleanups.push(disposeObjectives);
+
+    const base = makeObjectiveWithBatches();
+    applyObjectiveResponse(base);
+
+    // 1. Adopt race (same millisecond): SSE settles creating(attempts=0) -> created(attempts=1) before HTTP response applies.
+    const sameMs = 2_000_000;
+    const adoptBatchItemBase = {
+      candidateId: "cand-adopt-race",
+      rev: 1,
+      snapshot: {
+        title: "채택 경합 항목",
+        summary: "채택 경합 요약",
+        userImpact: "즉시 생성됨 표시",
+        fromMission: "m1",
+        brief: "브리프",
+        evidence: [],
+      },
+    };
+    const sseSettledAdopt: Objective = {
+      ...base,
+      boardUpdatedAt: sameMs,
+      followupBatches: [
+        {
+          id: "batch-adopt-race",
+          at: sameMs,
+          items: [{ ...adoptBatchItemBase, state: "created", objectiveId: "obj-adopt-child", error: null, attempts: 1, settledAt: sameMs }],
+        },
+        ...base.followupBatches,
+      ],
+    };
+    const staleHttpAdopt: Objective = {
+      ...base,
+      boardUpdatedAt: sameMs,
+      followupBatches: [
+        {
+          id: "batch-adopt-race",
+          at: sameMs,
+          items: [{ ...adoptBatchItemBase, state: "creating", objectiveId: null, error: null, attempts: 0, settledAt: null }],
+        },
+        ...base.followupBatches,
+      ],
+    };
+
+    act(() => {
+      handlers.get("objectives:objective")?.({
+        op: "upsert",
+        commodoreId: base.commodoreId,
+        objectiveId: base.id,
+        objective: sseSettledAdopt,
+      });
+    });
+    applyObjectiveResponse(staleHttpAdopt);
+
+    const afterAdopt = findAnyObjective(base.id);
+    const adoptItem = afterAdopt?.followupBatches.find((b) => b.id === "batch-adopt-race")?.items[0];
+    expect(adoptItem?.state).toBe("created");
+    expect(adoptItem?.objectiveId).toBe("obj-adopt-child");
+
+    // 2. Legitimate retry (failed attempts=1 -> creating attempts=1) DOES apply when HTTP arrives before SSE settlement.
+    const failedItem = base.followupBatches[0]!.items.find((i) => i.candidateId === "cand-failed")!;
+    const retryInFlight: Objective = {
+      ...sseSettledAdopt,
+      boardUpdatedAt: sameMs + 10,
+      followupBatches: sseSettledAdopt.followupBatches.map((batch) =>
+        batch.id !== "batch-1"
+          ? batch
+          : {
+              ...batch,
+              items: batch.items.map((item) =>
+                item.candidateId === "cand-failed"
+                  ? { ...failedItem, state: "creating", error: null, attempts: 1, settledAt: null }
+                  : item,
+              ),
+            },
+      ),
+    };
+    applyObjectiveResponse(retryInFlight);
+    expect(
+      findAnyObjective(base.id)?.followupBatches.find((b) => b.id === "batch-1")?.items.find((i) => i.candidateId === "cand-failed")?.state,
+    ).toBe("creating");
+
+    // 3. Retry race: SSE settles to created(attempts=2) before stale HTTP retry response(creating, attempts=1) applies.
+    const sseSettledRetry: Objective = {
+      ...retryInFlight,
+      boardUpdatedAt: sameMs + 10,
+      followupBatches: retryInFlight.followupBatches.map((batch) =>
+        batch.id !== "batch-1"
+          ? batch
+          : {
+              ...batch,
+              items: batch.items.map((item) =>
+                item.candidateId === "cand-failed"
+                  ? { ...failedItem, state: "created", objectiveId: "obj-retry-child", error: null, attempts: 2, settledAt: sameMs + 10 }
+                  : item,
+              ),
+            },
+      ),
+    };
+    act(() => {
+      handlers.get("objectives:objective")?.({
+        op: "upsert",
+        commodoreId: base.commodoreId,
+        objectiveId: base.id,
+        objective: sseSettledRetry,
+      });
+    });
+    applyObjectiveResponse(retryInFlight);
+
+    const retriedItem = findAnyObjective(base.id)
+      ?.followupBatches.find((b) => b.id === "batch-1")
+      ?.items.find((i) => i.candidateId === "cand-failed");
+    expect(retriedItem?.state).toBe("created");
+    expect(retriedItem?.objectiveId).toBe("obj-retry-child");
+    expect(retriedItem?.attempts).toBe(2);
   });
 });

@@ -618,10 +618,24 @@ export function installObjectiveState(ctx: ObjectivesClientDeps, commodore?: Com
       return;
     }
     if (!event.objective) return;
-    if (event.objective.archived && bucket.archivedById.has(event.objectiveId)) {
-      bucket.archivedById.set(event.objectiveId, event.objective);
-      bucket.finishedRevision += 1;
-      noteFinished();
+    if (event.objective.archived) {
+      let archivedUpdated = false;
+      if (bucket.archivedById.has(event.objectiveId)) {
+        bucket.archivedById.set(event.objectiveId, event.objective);
+        archivedUpdated = true;
+      }
+      const finished = bucket.finishedByOwner.get(event.commodoreId);
+      if (finished?.some((row) => row.id === event.objectiveId)) {
+        bucket.finishedByOwner.set(
+          event.commodoreId,
+          finished.map((row) => (row.id === event.objectiveId ? event.objective! : row)),
+        );
+        archivedUpdated = true;
+      }
+      if (archivedUpdated) {
+        bucket.finishedRevision += 1;
+        noteFinished();
+      }
     }
     upsertObjectiveLocally(event.objective, event.order, activeStore);
   });
@@ -1110,6 +1124,68 @@ export function loadObjective(objectiveId: string, targetStore?: ServerStore | n
   return task;
 }
 
+function totalObjectiveActionCount(objective: Objective): number {
+  if (objective.actionCounts) {
+    let total = 0;
+    for (const count of Object.values(objective.actionCounts)) {
+      if (typeof count === "number" && Number.isFinite(count) && count > 0) total += count;
+    }
+    return total;
+  }
+  return objective.actions?.length ?? 0;
+}
+
+/**
+ * HTTP 쓰기 응답은 같은 변경 직후 방송되는 SSE(`objectives:objective`) 정산 이벤트보다 늦게 도착할 수 있다.
+ * 특히 후속 채택·재시도는 HTTP 응답이 `creating`인 사이 서버가 수 ms 만에 `created`/`failed`(attempts+1)를
+ * SSE로 먼저 보내므로, 이미 더 앞선 상태를 들고 있으면 낡은 응답으로 되돌리지 않는다.
+ */
+function isStaleObjectiveResponse(current: Objective, incoming: Objective): boolean {
+  if (
+    typeof current.boardUpdatedAt === "number"
+    && typeof incoming.boardUpdatedAt === "number"
+    && incoming.boardUpdatedAt < current.boardUpdatedAt
+  ) {
+    return true;
+  }
+  if (totalObjectiveActionCount(incoming) < totalObjectiveActionCount(current)) return true;
+
+  const currentHistoryBatches = current.followupHistory?.batches ?? 0;
+  const incomingHistoryBatches = incoming.followupHistory?.batches ?? 0;
+  if (incomingHistoryBatches < currentHistoryBatches) return true;
+
+  const currentBatches = current.followupBatches ?? [];
+  const incomingBatches = incoming.followupBatches ?? [];
+  if (currentBatches.length > 0) {
+    const incomingByBatch = new Map(incomingBatches.map((batch) => [batch.id, batch]));
+    for (const currentBatch of currentBatches) {
+      const incomingBatch = incomingByBatch.get(currentBatch.id);
+      if (!incomingBatch) {
+        if (incomingHistoryBatches <= currentHistoryBatches) return true;
+        continue;
+      }
+      const incomingItems = new Map(incomingBatch.items.map((item) => [item.candidateId, item]));
+      for (const currentItem of currentBatch.items) {
+        const incomingItem = incomingItems.get(currentItem.candidateId);
+        if (!incomingItem) return true;
+        if (incomingItem.attempts < currentItem.attempts) return true;
+        if (incomingItem.attempts === currentItem.attempts) {
+          if (
+            incomingItem.state === "creating"
+            && (currentItem.state === "created" || currentItem.state === "deleted" || currentItem.state === "abandoned")
+          ) {
+            return true;
+          }
+          if (currentItem.state === "abandoned" && incomingItem.state === "failed") {
+            return true;
+          }
+        }
+      }
+    }
+  }
+  return false;
+}
+
 /**
  * 쓰기 응답의 목표를 화면에 반영한다 — 살아 있는 목표는 보드에, 완료로 보관된 목표는 읽어 둔 끝난 목표 목록의 그 줄에.
  * 끝난 목표를 아직 읽지 않은 Theater 는 건드리지 않는다(한 줄짜리 목록이 「읽음」으로 서지 않게).
@@ -1118,6 +1194,8 @@ export function applyObjectiveResponse(objective: Objective, targetStore?: Serve
   const store = resolveStore(targetStore);
   const bucket = getBucket(store);
   if (bucket.removedOwners.has(objective.commodoreId)) return;
+  const current = findAnyObjective(objective.id, store);
+  if (current && isStaleObjectiveResponse(current, objective)) return;
   let archivedUpdated = false;
   if (objective.archived && bucket.archivedById.has(objective.id)) {
     bucket.archivedById.set(objective.id, objective);
