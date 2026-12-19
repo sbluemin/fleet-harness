@@ -51,21 +51,46 @@ function FollowupEvidenceList({ evidence, t }: { readonly evidence: readonly Fol
 }
 
 /** 폐기 — 두 번 눌러 확정(첫 누름 뒤 3초 안). 키 반복 입력은 확정으로 치지 않는다. */
-function DiscardButton({ candidateId, t, onDiscard }: { readonly candidateId: string; readonly t: T; readonly onDiscard: (candidateId: string) => void }) {
+export function FollowupDiscardButton({
+  candidateId,
+  t,
+  onDiscard,
+  disabled = false,
+  busy = false,
+  className,
+  itemTitle,
+}: {
+  readonly candidateId: string;
+  readonly t: T;
+  readonly onDiscard: (candidateId: string) => void;
+  readonly disabled?: boolean | undefined;
+  readonly busy?: boolean | undefined;
+  readonly className?: string | undefined;
+  readonly itemTitle?: string | undefined;
+}) {
   const [armed, setArmed] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const suppressClick = useRef(false);
   useEffect(() => () => { if (timer.current !== null) clearTimeout(timer.current); }, []);
-  // 다른 후보를 펼치면 무장은 풀린다 — 오래된 무장이 엉뚱한 확정이 되지 않게.
-  useEffect(() => () => { if (timer.current !== null) clearTimeout(timer.current); }, [candidateId]);
+  // 다른 후보로 바뀌거나 비활성화되면 무장은 풀린다 — 오래된 무장이 엉뚱한 확정이 되지 않게.
+  useEffect(() => {
+    setArmed(false);
+    return () => { if (timer.current !== null) { clearTimeout(timer.current); timer.current = null; } };
+  }, [candidateId, disabled]);
+  const label = t(armed ? "objectives.followup.discardArmed" : "objectives.followup.discard");
+  const isDisabled = disabled || busy;
   return (
     <button
       type="button"
-      className={`objectives-btn objectives-followup-discard${armed ? " is-armed" : ""}`}
+      className={`${className ?? "objectives-btn"} objectives-followup-discard${armed ? " is-armed" : ""}`.trim()}
+      disabled={isDisabled}
+      aria-busy={busy ? "true" : undefined}
+      aria-label={itemTitle ? `${itemTitle} — ${label}` : undefined}
       onKeyDown={(event) => { if (event.repeat) { suppressClick.current = true; event.preventDefault(); event.stopPropagation(); } }}
       onKeyUp={(event) => { if (event.repeat) { suppressClick.current = true; event.preventDefault(); event.stopPropagation(); } }}
       onBlur={() => { suppressClick.current = false; }}
       onClick={() => {
+        if (isDisabled) return;
         if (suppressClick.current) { suppressClick.current = false; return; }
         if (!armed) {
           setArmed(true);
@@ -78,10 +103,12 @@ function DiscardButton({ candidateId, t, onDiscard }: { readonly candidateId: st
         onDiscard(candidateId);
       }}
     >
-      {t(armed ? "objectives.followup.discardArmed" : "objectives.followup.discard")}
+      {label}
     </button>
   );
 }
+
+const DiscardButton = FollowupDiscardButton;
 
 function FollowupCandidateItem({ candidate, selectable, checked, open, t, idPrefix, onToggleCheck, onToggleOpen, onDiscard, rowDiscard = false }: {
   readonly candidate: FollowupCandidate;

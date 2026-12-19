@@ -9,6 +9,7 @@ import type {
   WorldDeliverablePrItem,
   WorldOpenFollowupItem,
   WorldQuestBoardData,
+  WorldTrophyFollowupBatchGroup,
   WorldTrophyHallSection,
   WorldTrophyObjectiveItem,
   WorldVillageSpec,
@@ -58,8 +59,7 @@ type TrophyOpenDetailFn = (params: {
 }) => void;
 
 interface FollowupActionState {
-  readonly status: "idle" | "adopting" | "adopted" | "discarding" | "discarded" | "error";
-  readonly createdObjectiveId?: string | null | undefined;
+  readonly status: "idle" | "adopting" | "discarding" | "error";
   readonly error?: string | undefined;
 }
 
@@ -77,7 +77,7 @@ interface TheaterFilterOption {
   readonly count: number;
 }
 
-type ProgressiveBucketKey = "objectives" | "prs" | "evidences" | "artifacts" | "followups";
+type ProgressiveBucketKey = "objectives" | "prs" | "evidences" | "artifacts" | "followups" | "followupBatches";
 
 const ALL_SECTIONS: readonly WorldTrophyHallSection[] = ["all", "prs", "evidences", "followups"];
 
@@ -88,6 +88,7 @@ const ALL_SECTION_INITIAL_LIMITS: Readonly<Record<ProgressiveBucketKey, number>>
   evidences: 8,
   artifacts: 6,
   followups: 8,
+  followupBatches: 6,
 };
 const SINGLE_SECTION_INITIAL_LIMIT = 24;
 const ALL_SECTION_PAGE_STEP = 24;
@@ -211,6 +212,11 @@ function deriveFileBadge(ev: WorldDeliverableEvidenceItem, t: TrophyTranslate): 
 
 function followupKey(fu: Pick<WorldOpenFollowupItem, "objectiveId" | "id">): string {
   return `${fu.objectiveId}:${fu.id}`;
+}
+
+function batchGroupDisplayCount(group: WorldTrophyFollowupBatchGroup): number {
+  if (group.itemCount > 0) return group.itemCount;
+  return group.historyBatchCount > 0 ? 1 : 0;
 }
 
 function buildSearchHaystack(fields: readonly (string | number | null | undefined)[]): string {
@@ -799,12 +805,13 @@ const IDLE_FOLLOWUP_STATE: FollowupActionState = { status: "idle" };
 const TrophyFollowupCard = memo(function TrophyFollowupCard({
   fu,
   ownerTone,
+  language,
   t,
   actionState,
   isExpanded,
   canAdoptApi,
   canDiscardApi,
-  fallbackCreatedObjectiveId,
+  renderDiscardButton,
   onToggleExpand,
   onAdopt,
   onDiscard,
@@ -812,12 +819,13 @@ const TrophyFollowupCard = memo(function TrophyFollowupCard({
 }: {
   readonly fu: WorldOpenFollowupItem;
   readonly ownerTone: WorldActorSpec["tone"];
+  readonly language: ConsoleLocale;
   readonly t: TrophyTranslate;
   readonly actionState: FollowupActionState;
   readonly isExpanded: boolean;
   readonly canAdoptApi: boolean;
   readonly canDiscardApi: boolean;
-  readonly fallbackCreatedObjectiveId: string | null;
+  readonly renderDiscardButton: TheWorldClientDeps["renderFollowupDiscardButton"];
   readonly onToggleExpand: (key: string) => void;
   readonly onAdopt: (fu: WorldOpenFollowupItem) => void;
   readonly onDiscard: (fu: WorldOpenFollowupItem) => void;
@@ -826,10 +834,9 @@ const TrophyFollowupCard = memo(function TrophyFollowupCard({
   const key = followupKey(fu);
   const isBusy = actionState.status === "adopting" || actionState.status === "discarding";
   const hasDetails = Boolean(fu.brief) || fu.evidence.length > 0;
-  const resolvedCreatedId = actionState.createdObjectiveId ?? fallbackCreatedObjectiveId;
 
   return (
-    <article className="the-world-th-card the-world-th-followup-card">
+    <article className="the-world-th-card the-world-th-followup-card" data-trophy-followup-card={key}>
       <div className="the-world-th-card-main">
         <div className="the-world-th-card-title-row">
           <WorldIcon name="sparkle" size={13} tone="amber" />
@@ -895,123 +902,81 @@ const TrophyFollowupCard = memo(function TrophyFollowupCard({
       ) : null}
 
       <div className="the-world-th-followup-footer">
-        {actionState.status === "adopted" ? (
-          <div
-            className="the-world-th-inline-status is-adopted"
-            data-trophy-adopted-status="true"
-            role="status"
-          >
-            <WorldIcon name="trophy" size={13} tone="moss" />
-            <span>{t("followupAdoptedStatus")}</span>
-            {resolvedCreatedId ? (
-              <button
-                type="button"
-                className="the-world-th-btn is-primary"
-                data-trophy-open-created-btn="true"
-                data-world-detail-opener={`th:fu-created:${key}`}
-                aria-label={t("followupOpenCreatedAria")}
-                onClick={() => {
-                  onOpenDetail({
-                    objectiveId: resolvedCreatedId,
-                    commodoreId: fu.commodoreId,
-                    commodoreActorId: fu.commodoreActorId,
-                    section: "brief",
-                    intent: "detail",
-                    openerKey: `th:fu-created:${key}`,
-                  });
-                }}
-              >
-                <WorldIcon name="inspect" size={12} tone="moss" />
-                <span>{t("followupOpenCreatedBtn")}</span>
-              </button>
-            ) : null}
-          </div>
-        ) : actionState.status === "discarded" ? (
-          <div className="the-world-th-inline-status is-discarded" role="status">
-            <span>{t("followupDiscardedStatus")}</span>
-          </div>
-        ) : (
-          <div className="the-world-th-actions">
-            {fu.canAdopt && canAdoptApi ? (
-              <button
-                type="button"
-                className="the-world-th-btn is-primary"
-                data-trophy-adopt-btn="true"
-                aria-busy={actionState.status === "adopting" ? "true" : undefined}
-                aria-label={t("followupAdoptAria", { title: fu.title })}
-                disabled={isBusy}
-                onClick={() => onAdopt(fu)}
-              >
-                <WorldIcon name="sparkle" size={12} tone="moss" />
-                <span>
-                  {actionState.status === "adopting"
-                    ? t("followupAdoptingBtn")
-                    : t("followupAdoptBtn")}
-                </span>
-              </button>
-            ) : (
-              <button
-                type="button"
-                className="the-world-th-btn is-accent"
-                data-trophy-adopt-btn="true"
-                data-world-detail-opener={`th:fu-review:${key}`}
-                aria-label={t("followupReviewOnBoardAria", { title: fu.title })}
-                onClick={() => {
-                  onOpenDetail({
-                    objectiveId: fu.objectiveId,
-                    commodoreId: fu.commodoreId,
-                    commodoreActorId: fu.commodoreActorId,
-                    section: "followup",
-                    intent: "followup",
-                    openerKey: `th:fu-review:${key}`,
-                  });
-                }}
-              >
-                <WorldIcon name="inspect" size={12} tone="amber" />
-                <span>{t("followupReviewOnBoardBtn")}</span>
-              </button>
-            )}
+        <div className="the-world-th-actions">
+          {fu.canAdopt && canAdoptApi ? (
+            <button
+              type="button"
+              className="the-world-th-btn is-primary"
+              data-trophy-adopt-btn="true"
+              aria-busy={actionState.status === "adopting" ? "true" : undefined}
+              aria-label={t("followupAdoptAria", { title: fu.title })}
+              disabled={isBusy}
+              onClick={() => onAdopt(fu)}
+            >
+              <WorldIcon name="sparkle" size={12} tone="moss" />
+              <span>
+                {actionState.status === "adopting"
+                  ? t("followupAdoptingBtn")
+                  : t("followupAdoptBtn")}
+              </span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="the-world-th-btn is-accent"
+              data-trophy-adopt-btn="true"
+              data-world-detail-opener={`th:fu-review:${key}`}
+              aria-label={t("followupReviewOnBoardAria", { title: fu.title })}
+              onClick={() => {
+                onOpenDetail({
+                  objectiveId: fu.objectiveId,
+                  commodoreId: fu.commodoreId,
+                  commodoreActorId: fu.commodoreActorId,
+                  section: "followup",
+                  intent: "followup",
+                  openerKey: `th:fu-review:${key}`,
+                });
+              }}
+            >
+              <WorldIcon name="inspect" size={12} tone="amber" />
+              <span>{t("followupReviewOnBoardBtn")}</span>
+            </button>
+          )}
 
-            {fu.canAdopt && canDiscardApi ? (
-              <button
-                type="button"
-                className="the-world-th-btn"
-                aria-busy={actionState.status === "discarding" ? "true" : undefined}
-                aria-label={t("followupDiscardAria", { title: fu.title })}
-                disabled={isBusy}
-                onClick={() => onDiscard(fu)}
-              >
-                <span>
-                  {actionState.status === "discarding"
-                    ? t("followupDiscardingBtn")
-                    : t("followupDiscardBtn")}
-                </span>
-              </button>
-            ) : null}
+          {fu.canAdopt && canDiscardApi && renderDiscardButton
+            ? renderDiscardButton({
+                candidateId: fu.id,
+                title: fu.title,
+                language,
+                disabled: isBusy,
+                busy: actionState.status === "discarding",
+                className: "the-world-th-btn",
+                onDiscard: () => onDiscard(fu),
+              })
+            : null}
 
-            {fu.objectiveId ? (
-              <button
-                type="button"
-                className="the-world-th-btn"
-                data-world-detail-opener={`th:fu:${key}`}
-                aria-label={t("actionInspectObjectiveAria", { title: fu.objectiveTitle })}
-                onClick={() => {
-                  onOpenDetail({
-                    objectiveId: fu.objectiveId,
-                    commodoreId: fu.commodoreId,
-                    commodoreActorId: fu.commodoreActorId,
-                    section: "followup",
-                    intent: "followup",
-                    openerKey: `th:fu:${key}`,
-                  });
-                }}
-              >
-                <WorldIcon name="inspect" size={12} tone="cerulean" />
-                <span>{t("actionInspectObjective")}</span>
-              </button>
-            ) : null}
-          </div>
-        )}
+          {fu.objectiveId ? (
+            <button
+              type="button"
+              className="the-world-th-btn"
+              data-world-detail-opener={`th:fu:${key}`}
+              aria-label={t("actionInspectObjectiveAria", { title: fu.objectiveTitle })}
+              onClick={() => {
+                onOpenDetail({
+                  objectiveId: fu.objectiveId,
+                  commodoreId: fu.commodoreId,
+                  commodoreActorId: fu.commodoreActorId,
+                  section: "followup",
+                  intent: "followup",
+                  openerKey: `th:fu:${key}`,
+                });
+              }}
+            >
+              <WorldIcon name="inspect" size={12} tone="cerulean" />
+              <span>{t("actionInspectObjective")}</span>
+            </button>
+          ) : null}
+        </div>
 
         {actionState.status === "error" && actionState.error ? (
           <div className="the-world-th-inline-status is-error" role="alert">
@@ -1020,6 +985,92 @@ const TrophyFollowupCard = memo(function TrophyFollowupCard({
           </div>
         ) : null}
       </div>
+    </article>
+  );
+});
+
+const TrophyFollowupBatchGroupCard = memo(function TrophyFollowupBatchGroupCard({
+  group,
+  ownerTone,
+  language,
+  t,
+  retryError,
+  renderBatchResults,
+  onRetry,
+  onOpenTarget,
+  onOpenDetail,
+}: {
+  readonly group: WorldTrophyFollowupBatchGroup;
+  readonly ownerTone: WorldActorSpec["tone"];
+  readonly language: ConsoleLocale;
+  readonly t: TrophyTranslate;
+  readonly retryError?: string | undefined;
+  readonly renderBatchResults: TheWorldClientDeps["renderFollowupBatchResults"];
+  readonly onRetry: (objectiveId: string, batchId: string, candidateId: string) => void;
+  readonly onOpenTarget: (commodoreId: string, commodoreActorId: string | null, targetObjectiveId: string) => void;
+  readonly onOpenDetail: TrophyOpenDetailFn;
+}) {
+  return (
+    <article
+      className="the-world-th-card the-world-th-followup-batch-card"
+      data-trophy-followup-batch-group={group.objectiveId}
+    >
+      <div className="the-world-th-card-top">
+        <div className="the-world-th-card-main">
+          <div className="the-world-th-card-title-row">
+            <WorldIcon name="trophy" size={13} tone="moss" />
+            <span className="the-world-th-card-title">{group.objectiveTitle}</span>
+          </div>
+          <div className="the-world-th-card-meta">
+            <TrophyCommodoreOwner name={group.commodoreName} tone={ownerTone} />
+            {group.theaterLabel ? (
+              <span className="the-world-th-theater-pill">{group.theaterLabel}</span>
+            ) : null}
+          </div>
+        </div>
+        {group.objectiveId ? (
+          <div className="the-world-th-actions">
+            <button
+              type="button"
+              className="the-world-th-btn"
+              data-world-detail-opener={`th:fub:${group.objectiveId}`}
+              aria-label={t("actionInspectObjectiveAria", { title: group.objectiveTitle })}
+              onClick={() => {
+                onOpenDetail({
+                  objectiveId: group.objectiveId,
+                  commodoreId: group.commodoreId,
+                  commodoreActorId: group.commodoreActorId,
+                  section: "followup",
+                  intent: "followup",
+                  openerKey: `th:fub:${group.objectiveId}`,
+                });
+              }}
+            >
+              <WorldIcon name="inspect" size={12} tone="cerulean" />
+              <span>{t("actionInspectObjective")}</span>
+            </button>
+          </div>
+        ) : null}
+      </div>
+
+      {renderBatchResults ? (
+        <div className="the-world-th-followup-batch-body">
+          {renderBatchResults({
+            objectiveId: group.objectiveId,
+            language,
+            onRetry: (batchId, candidateId) => onRetry(group.objectiveId, batchId, candidateId),
+            onOpenObjective: (targetObjectiveId) =>
+              onOpenTarget(group.commodoreId, group.commodoreActorId, targetObjectiveId),
+          })}
+        </div>
+      ) : null}
+
+      {retryError ? (
+        <div className="the-world-th-inline-status is-error" role="alert">
+          <WorldIcon name="warning" size={13} tone="warn" />
+          <span>{t("followupActionFailed", { error: retryError })}</span>
+        </div>
+      ) : null}
     </article>
   );
 });
@@ -1120,7 +1171,7 @@ function WorldTrophyHallInner({
   const [expandedRetroIds, setExpandedRetroIds] = useState<Readonly<Record<string, boolean>>>({});
   const [expandedFollowupIds, setExpandedFollowupIds] = useState<Readonly<Record<string, boolean>>>({});
   const [followupActions, setFollowupActions] = useState<Readonly<Record<string, FollowupActionState>>>({});
-  const [settledFollowups, setSettledFollowups] = useState<readonly WorldOpenFollowupItem[]>([]);
+  const [followupRetryErrors, setFollowupRetryErrors] = useState<Readonly<Record<string, string>>>({});
   const [previewItem, setPreviewItem] = useState<WorldDeliverableEvidenceItem | null>(null);
   const [previewPlain, setPreviewPlain] = useState<boolean>(false);
   const [extraLimitsState, setExtraLimitsState] = useState<{
@@ -1223,6 +1274,10 @@ function WorldTrophyHallInner({
   const allEvidences = useMemo(() => trophyHall?.evidences ?? [], [trophyHall?.evidences]);
   const allArtifacts = useMemo(() => trophyHall?.artifacts ?? [], [trophyHall?.artifacts]);
   const allFollowups = useMemo(() => trophyHall?.openFollowups ?? [], [trophyHall?.openFollowups]);
+  const allFollowupBatchGroups = useMemo(
+    () => trophyHall?.followupBatchGroups ?? [],
+    [trophyHall?.followupBatchGroups],
+  );
 
   const actorByCommodoreId = useMemo(() => {
     const map = new Map<string, WorldActorSpec>();
@@ -1342,6 +1397,19 @@ function WorldTrophyHallInner({
     [allFollowups],
   );
 
+  const followupBatchHaystacks = useMemo(
+    () =>
+      allFollowupBatchGroups.map((group) =>
+        buildSearchHaystack([
+          group.objectiveTitle,
+          group.commodoreName,
+          group.theaterLabel,
+          ...group.items.flatMap((item) => [item.title, item.summary, item.userImpact, item.state, item.error]),
+        ]),
+      ),
+    [allFollowupBatchGroups],
+  );
+
   const normalizedSearch = deferredSearchQuery.trim().toLowerCase();
   const searchTokens = useMemo(
     () => (normalizedSearch.length === 0 ? [] : normalizedSearch.split(/\s+/).filter(Boolean)),
@@ -1383,17 +1451,26 @@ function WorldTrophyHallInner({
         : allFollowups.filter((_, idx) => matchesSearchTokens(followupHaystacks[idx] ?? "", searchTokens)),
     [allFollowups, followupHaystacks, searchTokens],
   );
+  const searchMatchedFollowupBatchGroups = useMemo(
+    () =>
+      searchTokens.length === 0
+        ? allFollowupBatchGroups
+        : allFollowupBatchGroups.filter((_, idx) =>
+            matchesSearchTokens(followupBatchHaystacks[idx] ?? "", searchTokens),
+          ),
+    [allFollowupBatchGroups, followupBatchHaystacks, searchTokens],
+  );
 
   // Build commodore filter options from search-matched trophy data (full counts when search is empty).
   const commodoreOptions = useMemo<readonly CommodoreFilterOption[]>(() => {
     const counts = new Map<string, { name: string; tone: WorldActorSpec["tone"]; count: number }>();
-    const bump = (id: string, name: string, tone: WorldActorSpec["tone"]) => {
-      if (!id) return;
+    const bump = (id: string, name: string, tone: WorldActorSpec["tone"], delta = 1) => {
+      if (!id || delta <= 0) return;
       const existing = counts.get(id);
       if (existing) {
-        existing.count += 1;
+        existing.count += delta;
       } else {
-        counts.set(id, { name: name || id, tone, count: 1 });
+        counts.set(id, { name: name || id, tone, count: delta });
       }
     };
     for (const item of searchMatchedObjectives) bump(item.commodoreId, item.commodoreName, item.commodoreTone);
@@ -1401,6 +1478,9 @@ function WorldTrophyHallInner({
     for (const item of searchMatchedEvidences) bump(item.commodoreId, item.commodoreName, item.commodoreTone);
     for (const item of searchMatchedArtifacts) bump(item.commodoreId, item.commodoreName, item.commodoreTone);
     for (const item of searchMatchedFollowups) bump(item.commodoreId, item.commodoreName, item.commodoreTone);
+    for (const group of searchMatchedFollowupBatchGroups) {
+      bump(group.commodoreId, group.commodoreName, group.commodoreTone, batchGroupDisplayCount(group));
+    }
 
     if (selectedCommodoreId !== "all" && !counts.has(selectedCommodoreId)) {
       const actor = actorByCommodoreId.get(selectedCommodoreId);
@@ -1430,6 +1510,7 @@ function WorldTrophyHallInner({
     searchMatchedEvidences,
     searchMatchedArtifacts,
     searchMatchedFollowups,
+    searchMatchedFollowupBatchGroups,
     selectedCommodoreId,
     actorByCommodoreId,
     villageByCommodoreId,
@@ -1438,14 +1519,14 @@ function WorldTrophyHallInner({
   // Build theater filter options from search-matched data (scoped to selected commodore when active; never uses raw filesystem paths).
   const theaterOptions = useMemo<readonly TheaterFilterOption[]>(() => {
     const counts = new Map<string, { label: string; count: number }>();
-    const bump = (commodoreId: string, theaterId: string, theaterLabel: string) => {
+    const bump = (commodoreId: string, theaterId: string, theaterLabel: string, delta = 1) => {
       if (selectedCommodoreId !== "all" && commodoreId !== selectedCommodoreId) return;
-      if (!theaterId || !theaterLabel) return;
+      if (!theaterId || !theaterLabel || delta <= 0) return;
       const existing = counts.get(theaterId);
       if (existing) {
-        existing.count += 1;
+        existing.count += delta;
       } else {
-        counts.set(theaterId, { label: theaterLabel, count: 1 });
+        counts.set(theaterId, { label: theaterLabel, count: delta });
       }
     };
     for (const item of searchMatchedObjectives) bump(item.commodoreId, item.theaterId, item.theaterLabel);
@@ -1453,6 +1534,9 @@ function WorldTrophyHallInner({
     for (const item of searchMatchedEvidences) bump(item.commodoreId, item.theaterId, item.theaterLabel);
     for (const item of searchMatchedArtifacts) bump(item.commodoreId, item.theaterId, item.theaterLabel);
     for (const item of searchMatchedFollowups) bump(item.commodoreId, item.theaterId, item.theaterLabel);
+    for (const group of searchMatchedFollowupBatchGroups) {
+      bump(group.commodoreId, group.theaterId, group.theaterLabel, batchGroupDisplayCount(group));
+    }
 
     return [...counts.entries()]
       .map(([id, info]) => ({ id, label: info.label, count: info.count }))
@@ -1463,6 +1547,7 @@ function WorldTrophyHallInner({
     searchMatchedEvidences,
     searchMatchedArtifacts,
     searchMatchedFollowups,
+    searchMatchedFollowupBatchGroups,
     selectedCommodoreId,
   ]);
 
@@ -1500,31 +1585,14 @@ function WorldTrophyHallInner({
     () => searchMatchedFollowups.filter((item) => matchesFilters(item.commodoreId, item.theaterId)),
     [searchMatchedFollowups, matchesFilters],
   );
-
-  const displayFollowups = useMemo(() => {
-    if (settledFollowups.length === 0) return filteredFollowups;
-    const openKeys = new Set(filteredFollowups.map(followupKey));
-    const retainedSettled = settledFollowups.filter((fu) => {
-      if (openKeys.has(followupKey(fu))) return false;
-      if (selectedCommodoreId !== "all" && fu.commodoreId !== selectedCommodoreId) return false;
-      if (effectiveTheaterId !== "all" && fu.theaterId !== effectiveTheaterId) return false;
-      if (searchTokens.length > 0) {
-        const hay = buildSearchHaystack([
-          fu.title,
-          fu.summary,
-          fu.userImpact,
-          fu.brief,
-          fu.objectiveTitle,
-          fu.commodoreName,
-          fu.theaterLabel,
-          ...fu.evidence.flatMap((ev) => [ev.path, ev.text, ev.note]),
-        ]);
-        if (!matchesSearchTokens(hay, searchTokens)) return false;
-      }
-      return true;
-    });
-    return retainedSettled.length === 0 ? filteredFollowups : [...retainedSettled, ...filteredFollowups];
-  }, [settledFollowups, filteredFollowups, selectedCommodoreId, effectiveTheaterId, searchTokens]);
+  const filteredFollowupBatchGroups = useMemo(
+    () => searchMatchedFollowupBatchGroups.filter((group) => matchesFilters(group.commodoreId, group.theaterId)),
+    [searchMatchedFollowupBatchGroups, matchesFilters],
+  );
+  const filteredFollowupBatchItemCount = useMemo(
+    () => filteredFollowupBatchGroups.reduce((sum, group) => sum + batchGroupDisplayCount(group), 0),
+    [filteredFollowupBatchGroups],
+  );
 
   const hasAnyUnfilteredContent =
     allObjectives.length > 0
@@ -1532,6 +1600,7 @@ function WorldTrophyHallInner({
     || allEvidences.length > 0
     || allArtifacts.length > 0
     || allFollowups.length > 0
+    || allFollowupBatchGroups.length > 0
     || data.completedMissions.length > 0;
 
   const hasAnyFilteredContent =
@@ -1539,7 +1608,8 @@ function WorldTrophyHallInner({
     || filteredPrs.length > 0
     || filteredEvidences.length > 0
     || filteredArtifacts.length > 0
-    || filteredFollowups.length > 0;
+    || filteredFollowups.length > 0
+    || filteredFollowupBatchGroups.length > 0;
 
   const activeCommodoreOption = useMemo(
     () => commodoreOptions.find((opt) => opt.id === selectedCommodoreId) ?? null,
@@ -1597,9 +1667,14 @@ function WorldTrophyHallInner({
     [filteredArtifacts, section, activeExtraLimits.artifacts],
   );
   const visibleFollowups = useMemo(
-    () => displayFollowups.slice(0, limitFor("followups")),
+    () => filteredFollowups.slice(0, limitFor("followups")),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- limitFor uses section and activeExtraLimits.followups
-    [displayFollowups, section, activeExtraLimits.followups],
+    [filteredFollowups, section, activeExtraLimits.followups],
+  );
+  const visibleFollowupBatchGroups = useMemo(
+    () => filteredFollowupBatchGroups.slice(0, limitFor("followupBatches")),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- limitFor uses section and activeExtraLimits.followupBatches
+    [filteredFollowupBatchGroups, section, activeExtraLimits.followupBatches],
   );
 
   const handleOpenInConsole = useCallback(
@@ -1642,6 +1717,20 @@ function WorldTrophyHallInner({
     [handleOpenInConsole, onInspectObjective, onOpenObjectiveDetail, section, selectedCommodoreId],
   );
 
+  const handleOpenFollowupTarget = useCallback(
+    (commodoreId: string, commodoreActorId: string | null, targetObjectiveId: string) => {
+      handleOpenDetailFromTrophy({
+        objectiveId: targetObjectiveId,
+        commodoreId,
+        commodoreActorId,
+        section: "brief",
+        intent: "detail",
+        openerKey: `th:fub-target:${targetObjectiveId}`,
+      });
+    },
+    [handleOpenDetailFromTrophy],
+  );
+
   const handleAdoptFollowup = useCallback(
     async (fu: WorldOpenFollowupItem) => {
       if (!deps.adoptObjectiveFollowup) return;
@@ -1651,13 +1740,12 @@ function WorldTrophyHallInner({
         const result = await deps.adoptObjectiveFollowup(fu.objectiveId, fu.id, fu.rev, language);
         if (result.ok) {
           playDistrictSelect();
-          setSettledFollowups((prev) =>
-            prev.some((entry) => followupKey(entry) === key) ? prev : [fu, ...prev],
-          );
-          setFollowupActions((prev) => ({
-            ...prev,
-            [key]: { status: "adopted", createdObjectiveId: result.createdObjectiveId ?? null },
-          }));
+          setFollowupActions((prev) => {
+            if (!(key in prev)) return prev;
+            const next = { ...prev };
+            delete next[key];
+            return next;
+          });
         } else {
           setFollowupActions((prev) => ({
             ...prev,
@@ -1683,10 +1771,12 @@ function WorldTrophyHallInner({
       try {
         const result = await deps.discardObjectiveFollowup(fu.objectiveId, fu.id, language);
         if (result.ok) {
-          setSettledFollowups((prev) =>
-            prev.some((entry) => followupKey(entry) === key) ? prev : [fu, ...prev],
-          );
-          setFollowupActions((prev) => ({ ...prev, [key]: { status: "discarded" } }));
+          setFollowupActions((prev) => {
+            if (!(key in prev)) return prev;
+            const next = { ...prev };
+            delete next[key];
+            return next;
+          });
         } else {
           setFollowupActions((prev) => ({
             ...prev,
@@ -1704,11 +1794,47 @@ function WorldTrophyHallInner({
     [deps, language, t],
   );
 
+  const handleRetryFollowup = useCallback(
+    async (objectiveId: string, batchId: string, candidateId: string) => {
+      if (!deps.retryObjectiveFollowup) return;
+      setFollowupRetryErrors((prev) => {
+        if (!(objectiveId in prev)) return prev;
+        const next = { ...prev };
+        delete next[objectiveId];
+        return next;
+      });
+      try {
+        const result = await deps.retryObjectiveFollowup(objectiveId, batchId, candidateId, language);
+        if (result.ok) {
+          playDistrictSelect();
+        } else {
+          setFollowupRetryErrors((prev) => ({
+            ...prev,
+            [objectiveId]: result.error ?? t("followupUnknownError"),
+          }));
+        }
+      } catch (err) {
+        const message = err instanceof Error ? err.message : t("followupUnknownError");
+        setFollowupRetryErrors((prev) => ({
+          ...prev,
+          [objectiveId]: message,
+        }));
+      }
+    },
+    [deps, language, t],
+  );
+
   const sectionCounts: Readonly<Record<WorldTrophyHallSection, number>> = {
-    all: filteredObjectives.length + filteredPrs.length + filteredEvidences.length + filteredFollowups.length,
+    all:
+      filteredObjectives.length
+      + filteredPrs.length
+      + filteredEvidences.length
+      + filteredArtifacts.length
+      + filteredFollowups.length
+      + filteredFollowupBatchItemCount,
     prs: filteredPrs.length,
     evidences: filteredEvidences.length + filteredArtifacts.length,
-    followups: filteredFollowups.length,
+    followups: filteredFollowups.length + filteredFollowupBatchItemCount,
   };
   const isSinglePrSection = section === "prs";
 
@@ -2111,17 +2237,20 @@ function WorldTrophyHallInner({
         </section>
       ) : null}
 
-      {/* ③ 열린 후속 안건 백로그 */}
-      {(section === "followups" || (section === "all" && displayFollowups.length > 0)) ? (
+      {/* ③ 후속 안건 & 원본 배치 처리 현황 */}
+      {(section === "followups"
+        || (section === "all" && (filteredFollowups.length > 0 || filteredFollowupBatchGroups.length > 0))) ? (
         <section className="the-world-th-section" data-trophy-section="followups">
-          <div className="the-world-th-section-head">
-            <h3 className="the-world-th-section-title">
-              <WorldIcon name="sparkle" size={13} tone="amber" />
-              <span>{t("headingFollowups")}</span>
-              <span className="the-world-th-section-count">{filteredFollowups.length}</span>
-            </h3>
-          </div>
-          {displayFollowups.length === 0 ? (
+          {(filteredFollowups.length > 0 || filteredFollowupBatchGroups.length === 0) ? (
+            <div className="the-world-th-section-head">
+              <h3 className="the-world-th-section-title">
+                <WorldIcon name="sparkle" size={13} tone="amber" />
+                <span>{t("headingFollowups")}</span>
+                <span className="the-world-th-section-count">{filteredFollowups.length}</span>
+              </h3>
+            </div>
+          ) : null}
+          {filteredFollowups.length === 0 && filteredFollowupBatchGroups.length === 0 ? (
             <div className="the-world-th-empty">
               <WorldIcon name="sparkle" size={20} tone="amber" />
               <span>
@@ -2141,48 +2270,88 @@ function WorldTrophyHallInner({
             </div>
           ) : (
             <>
-              <div className="the-world-th-list">
-                {visibleFollowups.map((fu) => {
-                  const key = followupKey(fu);
-                  const actionState = followupActions[key] ?? IDLE_FOLLOWUP_STATE;
-                  const actor = actorByCommodoreId.get(fu.commodoreId);
-                  let fallbackCreatedId: string | null = null;
-                  if (actionState.status === "adopted" && !actionState.createdObjectiveId) {
-                    const matchedDormant = (data.dormantMissions ?? []).find(
-                      (m) => m.commodoreId === fu.commodoreId && m.title === fu.title && m.objectiveId,
-                    );
-                    fallbackCreatedId = matchedDormant?.objectiveId ?? null;
-                  }
-                  return (
-                    <TrophyFollowupCard
-                      key={key}
-                      fu={fu}
-                      ownerTone={actor?.tone ?? fu.commodoreTone}
-                      t={t}
-                      actionState={actionState}
-                      isExpanded={Boolean(expandedFollowupIds[key])}
-                      canAdoptApi={canAdoptApi}
-                      canDiscardApi={canDiscardApi}
-                      fallbackCreatedObjectiveId={fallbackCreatedId}
-                      onToggleExpand={handleToggleFollowup}
-                      onAdopt={handleAdoptFollowup}
-                      onDiscard={handleDiscardFollowup}
-                      onOpenDetail={handleOpenDetailFromTrophy}
-                    />
-                  );
-                })}
-              </div>
-              <TrophyLoadMoreBar
-                bucket="followups"
-                shown={visibleFollowups.length}
-                total={displayFollowups.length}
-                step={pageStep}
-                sectionLabel={t("sectionFollowups")}
-                t={t}
-                onLoadMore={handleLoadMore}
-                jumpSection={section === "all" ? "followups" : undefined}
-                onJumpSection={section === "all" ? handleJumpSection : undefined}
-              />
+              {filteredFollowups.length > 0 ? (
+                <>
+                  <div className="the-world-th-list">
+                    {visibleFollowups.map((fu) => {
+                      const key = followupKey(fu);
+                      const actionState = followupActions[key] ?? IDLE_FOLLOWUP_STATE;
+                      const actor = actorByCommodoreId.get(fu.commodoreId);
+                      return (
+                        <TrophyFollowupCard
+                          key={key}
+                          fu={fu}
+                          ownerTone={actor?.tone ?? fu.commodoreTone}
+                          language={language}
+                          t={t}
+                          actionState={actionState}
+                          isExpanded={Boolean(expandedFollowupIds[key])}
+                          canAdoptApi={canAdoptApi}
+                          canDiscardApi={canDiscardApi}
+                          renderDiscardButton={deps.renderFollowupDiscardButton}
+                          onToggleExpand={handleToggleFollowup}
+                          onAdopt={handleAdoptFollowup}
+                          onDiscard={handleDiscardFollowup}
+                          onOpenDetail={handleOpenDetailFromTrophy}
+                        />
+                      );
+                    })}
+                  </div>
+                  <TrophyLoadMoreBar
+                    bucket="followups"
+                    shown={visibleFollowups.length}
+                    total={filteredFollowups.length}
+                    step={pageStep}
+                    sectionLabel={t("sectionFollowups")}
+                    t={t}
+                    onLoadMore={handleLoadMore}
+                    jumpSection={section === "all" ? "followups" : undefined}
+                    onJumpSection={section === "all" ? handleJumpSection : undefined}
+                  />
+                </>
+              ) : null}
+
+              {filteredFollowupBatchGroups.length > 0 ? (
+                <div className="the-world-th-section" data-trophy-section="followup-batches">
+                  <div className="the-world-th-section-head">
+                    <h4 className="the-world-th-section-title">
+                      <WorldIcon name="trophy" size={12} tone="moss" />
+                      <span>{t("headingFollowupBatches")}</span>
+                      <span className="the-world-th-section-count">{filteredFollowupBatchItemCount}</span>
+                    </h4>
+                  </div>
+                  <div className="the-world-th-list">
+                    {visibleFollowupBatchGroups.map((group) => {
+                      const actor = actorByCommodoreId.get(group.commodoreId);
+                      return (
+                        <TrophyFollowupBatchGroupCard
+                          key={group.objectiveId}
+                          group={group}
+                          ownerTone={actor?.tone ?? group.commodoreTone}
+                          language={language}
+                          t={t}
+                          retryError={followupRetryErrors[group.objectiveId]}
+                          renderBatchResults={deps.renderFollowupBatchResults}
+                          onRetry={handleRetryFollowup}
+                          onOpenTarget={handleOpenFollowupTarget}
+                          onOpenDetail={handleOpenDetailFromTrophy}
+                        />
+                      );
+                    })}
+                  </div>
+                  <TrophyLoadMoreBar
+                    bucket="followupBatches"
+                    shown={visibleFollowupBatchGroups.length}
+                    total={filteredFollowupBatchGroups.length}
+                    step={pageStep}
+                    sectionLabel={t("headingFollowupBatches")}
+                    t={t}
+                    onLoadMore={handleLoadMore}
+                    jumpSection={section === "all" ? "followups" : undefined}
+                    onJumpSection={section === "all" ? handleJumpSection : undefined}
+                  />
+                </div>
+              ) : null}
             </>
           )}
         </section>
@@ -2307,7 +2476,6 @@ function WorldTrophyHallInner({
 export const WorldTrophyHall = memo(WorldTrophyHallInner, (prev, next) => (
   prev.data.trophyHall === next.data.trophyHall
   && (prev.data.completedMissions.length > 0) === (next.data.completedMissions.length > 0)
-  && prev.data.dormantMissions === next.data.dormantMissions
   && prev.villages === next.villages
   && prev.deps === next.deps
   && prev.initialCommodoreId === next.initialCommodoreId

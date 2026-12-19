@@ -29,6 +29,7 @@ import { setState as setConsoleState } from "../core/client/src/integration/stor
 import {
   adoptObjectiveFollowupInWorld,
   discardObjectiveFollowupInWorld,
+  retryObjectiveFollowupInWorld,
 } from "../core/client/src/integration/world-bridge.js";
 
 // A-owned stores — importing registers every remaining (다) switch reset handler.
@@ -989,6 +990,7 @@ describe("feature-a Batch 1 per-server retain & scroll restoration (A -> B 0 lea
       let resolveAdopt!: (res: Response) => void;
       let resolveDiscard!: (res: Response) => void;
       let resolveFallback!: (res: Response) => void;
+      let resolveRetry!: (res: Response) => void;
       const followupCalls: string[] = [];
       const disposeFollowupObjectives = installObjectiveState({
         api: {
@@ -1002,6 +1004,9 @@ describe("feature-a Batch 1 per-server retain & scroll restoration (A -> B 0 lea
             }
             if (path === "/objectives/followup/discard") {
               return new Promise<Response>((resolve) => { resolveFallback = resolve; });
+            }
+            if (path === "/objectives/followup/retry") {
+              return new Promise<Response>((resolve) => { resolveRetry = resolve; });
             }
             return Promise.resolve(new Response(JSON.stringify({ objectives: [], launch: { available: false } }), { status: 200 }));
           }),
@@ -1024,6 +1029,7 @@ describe("feature-a Batch 1 per-server retain & scroll restoration (A -> B 0 lea
       const adoptPromise = adoptObjectiveFollowupInWorld("obj-a-adopt", "cand-1", 1, "en");
       const discardPromise = discardObjectiveFollowupInWorld("obj-a-discard", "cand-2", "en");
       const fallbackPromise = discardObjectiveFollowupInWorld("obj-a-fallback", "cand-3", "en");
+      const retryPromise = retryObjectiveFollowupInWorld("obj-a-retry", "batch-1", "cand-4", "en");
 
       unbindServer();
       unbindServer = bindActiveServerForTest(serverB);
@@ -1031,18 +1037,23 @@ describe("feature-a Batch 1 per-server retain & scroll restoration (A -> B 0 lea
 
       const adoptedObj = { ...makeObjective("Adopted On A"), id: "obj-a-adopt", followupBatches: [] } as unknown as Objective;
       const discardedObj = { ...makeObjective("Discarded On A"), id: "obj-a-discard", followupBatches: [] } as unknown as Objective;
+      const retriedObj = { ...makeObjective("Retried On A"), id: "obj-a-retry", followupBatches: [] } as unknown as Objective;
       resolveAdopt(new Response(JSON.stringify({ objective: adoptedObj }), { status: 200 }));
       resolveDiscard(new Response(JSON.stringify({ objective: discardedObj }), { status: 200 }));
       resolveFallback(new Response(JSON.stringify({}), { status: 200 }));
+      resolveRetry(new Response(JSON.stringify({ objective: retriedObj }), { status: 200 }));
 
       expect((await adoptPromise).ok).toBe(true);
       expect((await discardPromise).ok).toBe(true);
       expect((await fallbackPromise).ok).toBe(true);
+      expect((await retryPromise).ok).toBe(true);
 
       expect(findAnyObjective("obj-a-adopt", serverB)).toBeNull();
       expect(findAnyObjective("obj-a-discard", serverB)).toBeNull();
+      expect(findAnyObjective("obj-a-retry", serverB)).toBeNull();
       expect(findAnyObjective("obj-a-adopt", serverA)?.title).toBe("Adopted On A");
       expect(findAnyObjective("obj-a-discard", serverA)?.title).toBe("Discarded On A");
+      expect(findAnyObjective("obj-a-retry", serverA)?.title).toBe("Retried On A");
       expect(followupCalls.filter((p) => p === "/objectives/objective/get")).toEqual([]);
     } finally {
       for (const cleanup of cleanups.reverse()) cleanup();

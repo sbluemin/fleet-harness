@@ -99,7 +99,8 @@ import { followupsJudgeable, livePersonHold } from "@fleet-console/protocol/feat
 import type { Objective, PersonHoldTarget } from "@fleet-console/protocol/features/objectives/shared/types";
 import { bandReason } from "../../../../features/objectives/client/board-actions.js";
 import { resultFileUrl } from "../../../../features/objectives/client/file-urls.js";
-import { newBatchId, openFollowups } from "../../../../features/objectives/client/followups.js";
+import { newBatchId, openFollowups, readBatches, readHistory } from "../../../../features/objectives/client/followups.js";
+import { FollowupBatchResults, FollowupDiscardButton } from "../../../../features/objectives/client/followups-view.js";
 import { getT as getObjectivesT } from "../../../../features/objectives/client/i18n/index.js";
 import {
   applyObjectiveResponse,
@@ -155,6 +156,7 @@ import type {
   WorldTaskforceLedgerEvent,
   WorldTaskforceLiveSnapshot,
   WorldTaskforceSummary,
+  WorldTrophyFollowupBatchGroup,
   WorldTrophyHallData,
   WorldTrophyObjectiveItem,
   WorldTrophyVillageRollup,
@@ -2138,6 +2140,98 @@ export async function discardObjectiveFollowupInWorld(
   }
 }
 
+export async function retryObjectiveFollowupInWorld(
+  objectiveId: string,
+  batchId: string,
+  candidateId: string,
+  language: ConsoleLocale,
+): Promise<{ readonly ok: boolean; readonly error?: string }> {
+  const originatingStore = getActiveServer();
+  const api = objectivesApi();
+  if (!api) return { ok: false, error: "objectives_unavailable" };
+  try {
+    const result = await post<{ objective?: Objective }>(api, "/followup/retry", {
+      objectiveId,
+      batchId,
+      candidateId,
+      language,
+    });
+    if (result?.objective) applyObjectiveResponse(result.objective, originatingStore);
+    else if (getActiveServer() === originatingStore) void loadObjective(objectiveId, originatingStore).catch(() => undefined);
+    return { ok: true };
+  } catch (failure: unknown) {
+    return { ok: false, error: bandReason(getObjectivesT(language), failure) };
+  }
+}
+
+export function renderFollowupDiscardButtonInWorld(props: {
+  readonly candidateId: string;
+  readonly title: string;
+  readonly language: ConsoleLocale;
+  readonly disabled?: boolean | undefined;
+  readonly busy?: boolean | undefined;
+  readonly className?: string | undefined;
+  readonly onDiscard: () => void;
+}): ReactNode {
+  return (
+    <FollowupDiscardButton
+      candidateId={props.candidateId}
+      t={getObjectivesT(props.language)}
+      disabled={props.disabled}
+      busy={props.busy}
+      className={props.className}
+      itemTitle={props.title}
+      onDiscard={() => props.onDiscard()}
+    />
+  );
+}
+
+function WorldObjectiveFollowupBatches({
+  objectiveId,
+  language,
+  onRetry,
+  onOpenObjective,
+}: {
+  readonly objectiveId: string;
+  readonly language: ConsoleLocale;
+  readonly onRetry: (batchId: string, candidateId: string) => void;
+  readonly onOpenObjective: (objectiveId: string) => void;
+}) {
+  const read = useCallback(() => findAnyObjective(objectiveId), [objectiveId]);
+  const objective = useSyncExternalStore(subscribeObjectiveOrFinished, read, read);
+  const batches = useMemo(() => (objective ? readBatches(objective) : []), [objective]);
+  const history = useMemo(() => (objective ? readHistory(objective) : null), [objective]);
+  if (batches.length === 0 && !history) return null;
+  return (
+    <FollowupBatchResults
+      batches={batches}
+      leftover={[]}
+      historyTotal={history}
+      language={language}
+      t={getObjectivesT(language)}
+      onRetry={onRetry}
+      onOpenObjective={onOpenObjective}
+    />
+  );
+}
+
+export function renderFollowupBatchResultsInWorld(props: {
+  readonly objectiveId: string;
+  readonly language: ConsoleLocale;
+  readonly onRetry: (batchId: string, candidateId: string) => void;
+  readonly onOpenObjective: (objectiveId: string) => void;
+}): ReactNode {
+  return (
+    <WorldObjectiveFollowupBatches
+      key={props.objectiveId}
+      objectiveId={props.objectiveId}
+      language={props.language}
+      onRetry={props.onRetry}
+      onOpenObjective={props.onOpenObjective}
+    />
+  );
+}
+
 export function renderEvidencePreviewInWorld(props: {
   readonly objectiveId: string;
   readonly resultId: string;
@@ -2171,6 +2265,7 @@ interface CompiledTrophyCollection {
   readonly evidences: readonly WorldDeliverableEvidenceItem[];
   readonly artifacts: readonly WorldDeliverableArtifactItem[];
   readonly openFollowups: readonly WorldOpenFollowupItem[];
+  readonly followupBatchGroups: readonly WorldTrophyFollowupBatchGroup[];
   readonly rollupMap: ReadonlyMap<string, MutableRollupCounts>;
   readonly deliverableStats: ReadonlyMap<string, DeliverableStats>;
   readonly mergedPrCount: number;
@@ -2194,6 +2289,7 @@ function compileTrophyObjectives(
   const allEvidences: WorldDeliverableEvidenceItem[] = [];
   const allArtifacts: WorldDeliverableArtifactItem[] = [];
   const allOpenFollowups: WorldOpenFollowupItem[] = [];
+  const allFollowupBatchGroups: WorldTrophyFollowupBatchGroup[] = [];
   const rollupMap = new Map<string, MutableRollupCounts>();
   const deliverableStats = new Map<string, DeliverableStats>();
   let totalMergedPrCount = 0;
@@ -2329,6 +2425,40 @@ function compileTrophyObjectives(
     }));
     for (const fu of objOpenFollowups) allOpenFollowups.push(fu);
 
+    const objBatches = readBatches(obj);
+    const objHistory = readHistory(obj);
+    if (objBatches.length > 0 || (objHistory && objHistory.batches > 0)) {
+      const batchItems = objBatches.flatMap((batch) =>
+        batch.items.map((item) => ({
+          candidateId: item.candidateId,
+          title: item.snapshot.title,
+          summary: item.snapshot.summary,
+          userImpact: item.snapshot.userImpact,
+          state: item.state,
+          objectiveId: item.objectiveId,
+          error: item.error,
+        })),
+      );
+      let latestAt = obj.boardUpdatedAt ?? obj.createdAt;
+      for (const batch of objBatches) {
+        if (batch.at > latestAt) latestAt = batch.at;
+      }
+      allFollowupBatchGroups.push({
+        objectiveId: obj.id,
+        objectiveTitle: obj.title,
+        commodoreId: obj.commodoreId,
+        commodoreActorId: ownerActor?.id ?? null,
+        commodoreName,
+        commodoreTone,
+        theaterId: obj.theaterId,
+        theaterLabel,
+        latestAt,
+        itemCount: batchItems.length,
+        items: batchItems,
+        historyBatchCount: objHistory?.batches ?? 0,
+      });
+    }
+
     deliverableStats.set(obj.id, {
       theaterId: obj.theaterId,
       theaterLabel,
@@ -2398,6 +2528,7 @@ function compileTrophyObjectives(
   allEvidences.sort((a, b) => b.capturedAt - a.capturedAt);
   allArtifacts.sort((a, b) => b.addedAt - a.addedAt);
   allOpenFollowups.sort((a, b) => b.updatedAt - a.updatedAt);
+  allFollowupBatchGroups.sort((a, b) => b.latestAt - a.latestAt);
 
   return {
     ids,
@@ -2406,6 +2537,7 @@ function compileTrophyObjectives(
     evidences: allEvidences,
     artifacts: allArtifacts,
     openFollowups: allOpenFollowups,
+    followupBatchGroups: allFollowupBatchGroups,
     rollupMap,
     deliverableStats,
     mergedPrCount: totalMergedPrCount,
@@ -2421,7 +2553,9 @@ function buildLiveTrophySignature(objectives: readonly Objective[]): string {
     const isDone = Boolean(obj.done);
     const hasResults = obj.results.length > 0;
     const fups = openFollowups(obj);
-    if (!isDone && !hasResults && fups.length === 0) continue;
+    const batches = readBatches(obj);
+    const history = readHistory(obj);
+    if (!isDone && !hasResults && fups.length === 0 && batches.length === 0 && !history) continue;
     let mDone = 0;
     if (isDone) {
       for (const m of obj.missions) if (m.done) mDone += 1;
@@ -2445,6 +2579,17 @@ function buildLiveTrophySignature(objectives: readonly Objective[]): string {
           sig += `${ev.kind}/${ev.path ?? ""}/${ev.line ?? ""}/${ev.text ?? ""}/${ev.note ?? ""};`;
         }
       }
+    }
+    if (batches.length > 0) {
+      for (const batch of batches) {
+        sig += `b:${batch.id}:${batch.at}:`;
+        for (const item of batch.items) {
+          sig += `i:${item.candidateId}:${item.rev}:${item.state}:${item.objectiveId ?? ""}:${item.error ?? ""}:${item.attempts}:${item.settledAt ?? 0}:${item.snapshot.title};`;
+        }
+      }
+    }
+    if (history) {
+      sig += `h:${history.batches}/${history.created}/${history.deleted}/${history.abandoned};`;
     }
     const retro = obj.handoff?.retrospective;
     if (retro) {
@@ -2656,6 +2801,7 @@ export function createUseWorldQuestBoard(clustersSource: ObjectiveClusterSource)
             evidences: base.evidences,
             artifacts: base.artifacts,
             openFollowups: base.openFollowups,
+            followupBatchGroups: base.followupBatchGroups,
             byCommodoreId: finishedIndex.byCommodoreId,
             totalCompletedCount: base.objectives.length,
             totalPrCount: base.prs.length,
@@ -2685,6 +2831,9 @@ export function createUseWorldQuestBoard(clustersSource: ObjectiveClusterSource)
       const openFollowupItems = liveCompiled.openFollowups.length === 0
         ? base.openFollowups
         : [...liveCompiled.openFollowups, ...base.openFollowups].sort((a, b) => b.updatedAt - a.updatedAt);
+      const followupBatchGroups = liveCompiled.followupBatchGroups.length === 0
+        ? base.followupBatchGroups
+        : [...liveCompiled.followupBatchGroups, ...base.followupBatchGroups].sort((a, b) => b.latestAt - a.latestAt);
 
       let byCommodoreId: Readonly<Record<string, WorldTrophyVillageRollup>> = finishedIndex.byCommodoreId;
       if (liveCompiled.rollupMap.size > 0) {
@@ -2721,6 +2870,7 @@ export function createUseWorldQuestBoard(clustersSource: ObjectiveClusterSource)
           evidences,
           artifacts,
           openFollowups: openFollowupItems,
+          followupBatchGroups,
           byCommodoreId,
           totalCompletedCount: objectives.length,
           totalPrCount: prs.length,
