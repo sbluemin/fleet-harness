@@ -5,6 +5,34 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [1.358.0] - 2026-12-19
+
+### fleet-console
+
+#### Added
+- Watch and enlarge the agent's Chrome tab in the Desktop Console while you browse other tabs. Update the Fleet Chrome extension to 0.1.2 or later to use live previews.
+- Set `prefers-reduced-motion` per tab or space with Fleet Browser `resize_window` while keeping existing size and color scheme settings.
+- Commanders can correct the roster brief of a member they added while keeping the member's assignments and model settings.
+
+#### Changed
+- Find archived Objectives by Commodore or expiry and restore them directly from the list. Permanent deletion is now under More actions.
+- Flow highlights search matches on cards and shows a short excerpt when the match is hidden.
+- The new objective dialog shows what you are asking the Commodore to do before you send the message.
+- Show TaskForce member status, new-reply jumps, and an active replacement inside the message box, which stays compact when there is nothing to show.
+- Clicking the right-rail Browser icon in the Web Console now opens a clear guide for entering Fleet Desktop, starting with switching to or launching an installed Fleet Console app and linking directly to the latest Desktop release.
+
+### fleet-desktop
+
+#### Changed
+- Unify Desktop Companion 1:1 Commodore chat onto the same shared Console conversation screen, removing Companion-only top status text and the recent-update strip.
+
+#### Fixed
+- Restore message send-bubble flight animations in Desktop Companion and fix unclickable top buttons in objective details so pressing Back returns directly to that Commodore's Companion chat.
+- Keep coordinate clicks accurate on scaled Fleet Browser tabs during screen recording.
+
+#### Removed
+- Desktop companions no longer move aside when the cursor passes nearby. The option has been removed from the companion and tray menus.
+
 ## [1.357.0] - 2026-12-19
 
 ### fleet-console
