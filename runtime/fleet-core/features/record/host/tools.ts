@@ -3,8 +3,8 @@ import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import {
-  DESKTOP_RECORD_MAX_BYTES, DESKTOP_RECORD_MAX_MS, isDesktopRecordReply,
-  type DesktopRecordCommand, type DesktopRecordReply,
+  DESKTOP_RECORD_CAPTURE_GAP_MS, DESKTOP_RECORD_FRAME_MS, DESKTOP_RECORD_MAX_BYTES, DESKTOP_RECORD_MAX_MS,
+  isDesktopRecordReply, type DesktopRecordCaptureGap, type DesktopRecordCommand, type DesktopRecordReply,
 } from "@fleet-console/protocol/desktop";
 import type { BrowserCaller, BrowserService } from "../../browser/host/service.js";
 import type { ComputerUseService } from "../../computer-use/host/computer-use.js";
@@ -52,9 +52,30 @@ function resolveTarget(deps: RecordToolDeps, ctx: RecordToolCtx, args: z.infer<t
   };
 }
 
+function formatRecordWarning(
+  frames: number,
+  maxCaptureGapMs?: number,
+  captureGaps?: readonly DesktopRecordCaptureGap[],
+): string | undefined {
+  const parts: string[] = [];
+  if (frames === 1) parts.push("No motion captured. Check the target and timing.");
+  const gaps = captureGaps ?? [];
+  const maxGap = maxCaptureGapMs ?? (gaps.length > 0 ? Math.max(...gaps.map((g) => g.durationMs)) : undefined);
+  if (gaps.length > 0 || (maxGap !== undefined && maxGap >= DESKTOP_RECORD_CAPTURE_GAP_MS)) {
+    const count = Math.max(1, gaps.length);
+    const summary = gaps.length > 0
+      ? gaps.slice(0, 5).map((g) => `${g.durationMs}ms at ${g.atMs}ms`).join(", ") + (gaps.length > 5 ? `, +${gaps.length - 5} more` : "")
+      : `max ${maxGap}ms`;
+    parts.push(
+      `Capture gap detected (${count} ${count === 1 ? "interval" : "intervals"} >= ${DESKTOP_RECORD_CAPTURE_GAP_MS}ms; ${summary}; target ~${DESKTOP_RECORD_FRAME_MS}ms). Unlike still-screen deduplication, frames were not sampled during these intervals, so an apparent freeze or jump there may be a recorder stall rather than product UI stutter.`,
+    );
+  }
+  return parts.length > 0 ? parts.join(" ") : undefined;
+}
+
 async function save(deps: RecordToolDeps, ctx: RecordToolCtx, result: DesktopRecordReply): Promise<Record<string, unknown>> {
   if (!isDesktopRecordReply(result) || result.status !== "stopped") throw new Error("record_invalid_result");
-  const { webpBase64, width, height, frames, durationMs } = result;
+  const { webpBase64, width, height, frames, durationMs, maxCaptureGapMs, captureGaps } = result;
   const data = Buffer.from(webpBase64, "base64");
   if (data.length > DESKTOP_RECORD_MAX_BYTES || data.length < 30 || data.toString("latin1", 0, 4) !== "RIFF"
     || data.readUInt32LE(4) + 8 !== data.length || data.toString("latin1", 8, 12) !== "WEBP") throw new Error("record_invalid_result");
@@ -70,9 +91,12 @@ async function save(deps: RecordToolDeps, ctx: RecordToolCtx, result: DesktopRec
     writeFileSync(file, data, { flag: "wx", mode: 0o600 });
     // Display history takes a copy of these validated bytes. It never reopens the temporary file.
     try { await ctx.onRecorded?.(data); } catch { /* The recording itself is already saved. */ }
+    const warning = formatRecordWarning(frames, maxCaptureGapMs, captureGaps);
     return {
       path: file, bytes: data.length, width, height, frames, durationMs,
-      ...(frames === 1 ? { warning: "No motion captured. Check the target and timing." } : {}),
+      ...(maxCaptureGapMs !== undefined ? { maxCaptureGapMs } : {}),
+      ...(captureGaps && captureGaps.length > 0 ? { captureGaps } : {}),
+      ...(warning ? { warning } : {}),
       ...(ctx.objectiveId === null ? { temporary: "Available until this session ends." } : { evidencePath: name, sealed: false }),
     };
   } catch { throw new Error("record_save_failed"); }
@@ -127,7 +151,7 @@ export function createRecordToolSpecs(deps: RecordToolDeps) {
     },
     {
       id: "stop", parameters: z.object({}).strict(),
-      description: "Finish this session's recording and return the WebP file, even after automatic stop. In an objective, pass evidencePath to result_seal to keep it as evidence.",
+      description: "Finish this session's recording and return the WebP file with capture timing (maxCaptureGapMs, plus captureGaps and warning if sampling stalled rather than compressing a still screen), even after automatic stop. In an objective, pass evidencePath to result_seal to keep it as evidence.",
       async execute(_input: unknown, ctx: RecordToolCtx): Promise<Record<string, unknown>> {
         const job = sessions.get(ctx.session);
         if (!job) throw new Error("record_not_started");

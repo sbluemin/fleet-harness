@@ -9,6 +9,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ManagedBrowserConnection } from "../src/browser-connection.js";
 import { computerUseHelperConfiguration, createComputerUseHost } from "../src/computer-use-host.js";
+import { createRecorder } from "../src/recorder.js";
 
 // Run the real channel and recorder without an Electron renderer or access to a real window.
 vi.mock("../src/record-webp.js", () => ({
@@ -182,6 +183,36 @@ describe("Desktop-owned computer use", () => {
     h.host.sync([]);
     expect(child.kill).toHaveBeenCalledWith("SIGKILL");
     await h.host.stop();
+  });
+
+  it("reports long capture stalls while keeping steady still-screen sampling free of capture gaps", async () => {
+    vi.useRealTimers();
+    const recorder = createRecorder();
+    const stillFrame = Buffer.from("identical-frame");
+    await recorder.run({ action: "start", id: "still" }, async () => stillFrame);
+    await new Promise((resolve) => setTimeout(resolve, 350));
+    const still = await recorder.run({ action: "stop", id: "still" });
+    expect(still.status).toBe("stopped");
+    if (still.status === "stopped") {
+      expect(still.maxCaptureGapMs).toBeLessThan(250);
+      expect(still.captureGaps).toBeUndefined();
+    }
+
+    let n = 0;
+    await recorder.run({ action: "start", id: "stalled" }, async () => {
+      n += 1;
+      if (n === 3) await new Promise((resolve) => setTimeout(resolve, 350));
+      return Buffer.from(`frame-${n}`);
+    });
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    const stalled = await recorder.run({ action: "stop", id: "stalled" });
+    expect(stalled.status).toBe("stopped");
+    if (stalled.status === "stopped") {
+      expect(stalled.maxCaptureGapMs).toBeGreaterThanOrEqual(300);
+      expect(stalled.captureGaps).toHaveLength(1);
+      expect(stalled.captureGaps?.[0]?.durationMs).toBeGreaterThanOrEqual(300);
+    }
+    recorder.dispose();
   });
 
   it("caps simultaneous helpers, kills them as the stream ends, and replaces revoked credentials", async () => {

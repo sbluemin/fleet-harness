@@ -152,7 +152,7 @@ export async function createWebpEncoder({ signal, maxBytes, region, maxEdge }: W
   let width = 0, height = 0;
   let last: Buffer | undefined;
   let lastDigest: string | undefined;
-  let lastTime = 0, elapsed = 0;
+  let lastTime = 0, elapsed = 0, leadTrimMs = 0;
   let disposed = false;
   let cancelPending: (() => void) | undefined;
   function dispose() {
@@ -186,6 +186,7 @@ export async function createWebpEncoder({ signal, maxBytes, region, maxEdge }: W
   function endPrevious(atMs: number, final: boolean) {
     const hold = Math.max(1, Math.round(atMs) - lastTime);
     const duration = final || chunks.length === 2 ? Math.min(hold, 700) : hold;
+    if (!final && chunks.length === 2) leadTrimMs = hold - duration;
     last?.writeUIntLE(duration, 20, 3);
     return duration;
   }
@@ -219,7 +220,7 @@ export async function createWebpEncoder({ signal, maxBytes, region, maxEdge }: W
       if (!last) throw new Error("record_no_frames");
       const durationMs = elapsed + endPrevious(atMs, true);
       const bytes = Buffer.concat([animationHeader(total, width, height), ...chunks], total);
-      return { bytes, frames: chunks.length / 2, width, height, durationMs };
+      return { bytes, frames: chunks.length / 2, width, height, durationMs, leadTrimMs };
     },
     dispose,
   };

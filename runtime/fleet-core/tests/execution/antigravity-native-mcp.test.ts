@@ -131,8 +131,10 @@ it("keeps recordings and cancellation with the calling turn and returns sealable
     computerUse: { record: async () => { throw new Error("unexpected computer access"); } },
     browser: { async record({ participantId, ownerId }, { command }): Promise<DesktopRecordReply> {
       calls.push({ participantId, ownerId, action: command.action });
-      return command.action === "stop" ? { status: "stopped", webpBase64, width: 2, height: 2, frames: 2, durationMs: 400 }
-        : { status: command.action === "start" ? "started" : "cancelled" };
+      if (command.action !== "stop") return { status: command.action === "start" ? "started" : "cancelled" };
+      return participantId === "member"
+        ? { status: "stopped", webpBase64, width: 2, height: 2, frames: 2, durationMs: 1200, maxCaptureGapMs: 717, captureGaps: [{ atMs: 120, durationMs: 717 }] }
+        : { status: "stopped", webpBase64, width: 2, height: 2, frames: 2, durationMs: 1200, maxCaptureGapMs: 65 };
     } },
   });
   cleanups.push(() => host.dispose());
@@ -166,6 +168,9 @@ it("keeps recordings and cancellation with the calling turn and returns sealable
   expect(await call(commander, "stop")).toMatchObject({ error: "record_not_started" });
   const clip = await call(member, "stop");
   expect(clip.path).toBe(path.join(shared, clip.evidencePath));
+  expect(clip.maxCaptureGapMs).toBe(717);
+  expect(clip.captureGaps).toEqual([{ atMs: 120, durationMs: 717 }]);
+  expect(clip.warning).toContain("717ms at 120ms");
   expect(clips).toEqual([{ id: "member", bytes: Buffer.from(webpBase64, "base64"), signal: turns.get("member")!.signal }]);
   const poster = recordingPoster(clips[0]!.bytes);
   expect(poster?.toString("latin1", 8, 16)).toBe("WEBPVP8L");
@@ -180,6 +185,9 @@ it("keeps recordings and cancellation with the calling turn and returns sealable
   await call(commodore, "start");
   const temp = await call(commodore, "stop");
   expect(calls.at(-1)).toMatchObject({ ownerId: "commodore:team", action: "stop" });
+  expect(temp.maxCaptureGapMs).toBe(65);
+  expect(temp.captureGaps).toBeUndefined();
+  expect(temp.warning).toBeUndefined();
   turn.abort();
   expect(fs.existsSync(temp.path)).toBe(true);
   session.abort();
