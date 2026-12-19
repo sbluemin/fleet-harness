@@ -73,6 +73,13 @@ export interface CommandBoardStoreState {
 }
 
 const EMPTY_SET: ReadonlySet<string> = new Set();
+const EMPTY_BOARD_CONDITIONS = {
+  onlyAttention: false,
+  onlyDue: false,
+  onlyOverdue: false,
+  searchQuery: "",
+  searchOpen: false,
+};
 
 let loadedFromDevice: SubscribableKeyValueStore | null = readDeviceStorage();
 let deviceViewMode: CommandBoardViewMode = readViewModeFromStorage(loadedFromDevice);
@@ -184,6 +191,7 @@ interface CommandBoardBucket {
   selectedCardId: string | null;
   returnTarget: CommandBoardReturnTarget | null;
   resumeReview: ReviewOrigin | null;
+  unifiedOnEntry: boolean;
   suspendedForWorld: boolean;
   lastSurfaceNonce: number;
   snapshot: CommandBoardStoreState;
@@ -211,7 +219,7 @@ function makeSnapshot(
   return {
     moves: bucket.moves,
     open: bucket.open,
-    viewMode: deviceViewMode,
+    viewMode: bucket.unifiedOnEntry ? "unified" : deviceViewMode,
     selectedCommodores: bucket.selectedCommodores,
     onlyAttention: bucket.onlyAttention,
     onlyDue: bucket.onlyDue,
@@ -228,14 +236,11 @@ function makeSnapshot(
 
 function createBucket(server: ServerStore | null): CommandBoardBucket {
   const base = {
+    unifiedOnEntry: false,
     moves: new Map<string, CommandBoardPendingDispatch>(),
     open: false,
     selectedCommodores: EMPTY_SET,
-    onlyAttention: false,
-    onlyDue: false,
-    onlyOverdue: false,
-    searchQuery: "",
-    searchOpen: false,
+    ...EMPTY_BOARD_CONDITIONS,
     collapsedLanes: EMPTY_SET,
     expandedDone: EMPTY_SET,
     selectedCardId: null as string | null,
@@ -253,6 +258,7 @@ function createBucket(server: ServerStore | null): CommandBoardBucket {
 }
 
 function resetBucketFields(bucket: CommandBoardBucket): void {
+  bucket.unifiedOnEntry = false;
   bucket.quickDrafts.clear();
   bucket.moves = new Map();
   bucket.open = false;
@@ -288,7 +294,7 @@ function resolveBucket(target?: ServerStore | null): CommandBoardBucket {
 
 function readBucketSnapshot(bucket: CommandBoardBucket): CommandBoardStoreState {
   hydrateDeviceViewModeIfNeeded();
-  if (bucket.snapshot.viewMode !== deviceViewMode) {
+  if (!bucket.unifiedOnEntry && bucket.snapshot.viewMode !== deviceViewMode) {
     bucket.snapshot = { ...bucket.snapshot, viewMode: deviceViewMode };
   }
   return bucket.snapshot;
@@ -437,15 +443,26 @@ export function openCommandBoard(
 ): boolean {
   const server = targetServer === undefined ? getActiveServer() : targetServer;
   const bucket = resolveBucket(server);
+  // 월드나 카드에서 연 대화에서 돌아올 때는 직행으로 보던 보드를 그대로 복원한다.
+  if (!bucket.open && !bucket.suspendedForWorld && !bucket.returnTarget) bucket.unifiedOnEntry = false;
   bucket.suspendedForWorld = false;
   closeStageView();
   setContextFlyout(null, server);
   const commodoreId = options?.commodoreId;
   if (commodoreId) {
-    updateBucket(bucket, { open: true, selectedCommodores: new Set([commodoreId]), returnTarget: null });
+    // 사령관 목표 목록에서 바로 열 때만 이전 조건과 상세를 걷고, 기기의 보기 선호는 바꾸지 않는다.
+    bucket.unifiedOnEntry = true;
+    updateBucket(bucket, {
+      open: true,
+      selectedCommodores: new Set([commodoreId]),
+      ...EMPTY_BOARD_CONDITIONS,
+      selectedCardId: null,
+      returnTarget: null,
+    });
     return true;
   }
   if (options?.clearCommodoreFilter) {
+    bucket.unifiedOnEntry = false;
     updateBucket(bucket, { open: true, selectedCommodores: EMPTY_SET, returnTarget: null });
     return true;
   }
@@ -488,7 +505,6 @@ export function restoreCommandBoardFromWorld(targetServer?: ServerStore | null):
   const server = targetServer === undefined ? getActiveServer() : targetServer;
   const bucket = resolveBucket(server);
   if (!bucket.suspendedForWorld) return false;
-  bucket.suspendedForWorld = false;
   return openCommandBoard(undefined, server);
 }
 
@@ -510,10 +526,11 @@ export function toggleCommandBoard(targetServer?: ServerStore | null): boolean {
 
 export function setCommandBoardViewMode(viewMode: CommandBoardViewMode): void {
   hydrateDeviceViewModeIfNeeded();
-  if (deviceViewMode === viewMode) return;
+  const activeBucket = resolveBucket();
+  if (!activeBucket.unifiedOnEntry && deviceViewMode === viewMode) return;
+  activeBucket.unifiedOnEntry = false;
   deviceViewMode = viewMode;
   writeSavedViewMode(viewMode);
-  const activeBucket = resolveBucket();
   activeBucket.snapshot = makeSnapshot(activeBucket);
   emit();
 }
@@ -561,11 +578,7 @@ export function clearCommandBoardFilters(targetServer?: ServerStore | null): voi
   }
   updateBucket(bucket, {
     selectedCommodores: EMPTY_SET,
-    onlyAttention: false,
-    onlyDue: false,
-    onlyOverdue: false,
-    searchQuery: "",
-    searchOpen: false,
+    ...EMPTY_BOARD_CONDITIONS,
   });
 }
 

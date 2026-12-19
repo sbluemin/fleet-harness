@@ -590,6 +590,15 @@ html[data-window-drag="true"] .commodore-objective-panel-scrim {
   min-width: 0;
 }
 
+.commodore-objective-panel-list .commodore-edge-board-link {
+  border-radius: var(--radius-md);
+}
+
+.commodore-objective-panel-list .commodore-edge-board-link-main span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .commodore-objective-panel-empty {
   margin: 0;
   padding: var(--space-5) var(--space-3);
