@@ -14,7 +14,6 @@ import { useEffect, useRef, type CSSProperties, type MouseEvent, type ReactEleme
 import type { ChromeBridgeClient, ChromeSnapshot } from "../../../bridge/chrome.js";
 import type { BridgePopupRect } from "../../../bridge/popups.js";
 import { ChromePopupPortal } from "./ChromePopupPortal.js";
-import { useChromePopupPool } from "./pool-context.js";
 
 export interface ViewportPanInputOverlayProps {
   readonly state: ChromeSnapshot;
@@ -48,7 +47,6 @@ export function ViewportPanInputOverlay({
   panY,
 }: ViewportPanInputOverlayProps): ReactElement {
   const overlayRef = useRef<HTMLDivElement | null>(null);
-  const poolCtx = useChromePopupPool();
   const zoom = Number.isFinite(state.zoom) && state.zoom > 0 ? state.zoom : 1;
   const panDipX = Math.max(0, Math.round(panX * zoom));
   const panDipY = Math.max(0, Math.round(panY * zoom));
@@ -115,22 +113,15 @@ export function ViewportPanInputOverlay({
     ).catch(() => undefined);
   };
 
-  const style: CSSProperties = poolCtx
-    ? {
-        position: "fixed",
-        inset: 0,
-        pointerEvents: "auto",
-        background: "transparent",
-      }
-    : {
-        position: "fixed",
-        left: `${frameRect.x}px`,
-        top: `${frameRect.y}px`,
-        width: `${frameRect.width}px`,
-        height: `${frameRect.height}px`,
-        pointerEvents: "auto",
-        background: "transparent",
-      };
+  const style: CSSProperties = {
+    position: "fixed",
+    left: `${frameRect.x}px`,
+    top: `${frameRect.y}px`,
+    width: `${frameRect.width}px`,
+    height: `${frameRect.height}px`,
+    pointerEvents: "auto",
+    background: "transparent",
+  };
 
   return (
     <ChromePopupPortal
