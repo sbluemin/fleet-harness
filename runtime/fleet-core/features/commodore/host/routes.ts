@@ -409,6 +409,8 @@ export function createCommodoreRoutes(ctx: CommodoreRouteContext, store: Commodo
       read(commodoreId);
       // 서버가 권위다 — 종료·Clear 중이거나 보드가 없으면 기록에 남기기 전에 거절한다.
       if (!experiments().commodore) throw new CommodoreStoreError("commodore_disabled");
+      // Admiral 실험 기능이 켜져 있으면 사람의 업무 전달은 Admiral 단일 창구를 통해서만 받는다.
+      if (experiments().admiral) throw new CommodoreStoreError("admiral_single_channel");
       if (!(hooks.acceptsMessage?.(commodoreId) ?? !!hooks.run?.(commodoreId))) throw new CommodoreStoreError("commodore_inactive");
       const objective = objectiveId ? hooks.objective?.(objectiveId) : null;
       if (objectiveId && !objective) throw new CommodoreStoreError("unknown_objective");

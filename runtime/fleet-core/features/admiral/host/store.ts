@@ -1,0 +1,408 @@
+import { randomUUID } from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+
+import {
+  EMPTY_ADMIRAL_RUN_TOTALS,
+  MAX_ADMIRAL_ACTIVITY,
+  MAX_ADMIRAL_DELEGATIONS,
+  MAX_ADMIRAL_TRANSCRIPT_PAGE,
+  MAX_ADMIRAL_TRANSCRIPT_TEXT,
+  type AdmiralActivityItem,
+  type AdmiralCoordinates,
+  type AdmiralDelegation,
+  type AdmiralDelegationEvidence,
+  type AdmiralDelegationStatus,
+  type AdmiralRunTotals,
+  type AdmiralTranscriptEntry,
+  type AdmiralTranscriptInput,
+  type AdmiralTranscriptPage,
+} from "@fleet-console/protocol/features/admiral/shared/contracts";
+
+/**
+ * Admiral 영속 상태 저장소 — `<consoleDataDir>/admiral/` 단일 소유자.
+ *
+ * ```
+ * admiral/state.json         언어·좌표·누적 셈·완료/확인 시각
+ * admiral/transcript.jsonl   Admiral 1급 대화 원장 (seq 단조 증가)
+ * admiral/delegations.json   사령관 위임 원장 (진행 상태·주의 여부·결과·근거)
+ * admiral/activity.json      우측 활동 레일 최근 사건 목록
+ * ```
+ */
+
+const STATE_VERSION = 1;
+const MAX_TRANSCRIPT_LINES = 2_000;
+
+export interface AdmiralPersistedState {
+  readonly version: 1;
+  readonly language: "en" | "ko";
+  readonly coordinates: AdmiralCoordinates | null;
+  readonly runTotals: AdmiralRunTotals;
+  readonly clearedThrough: number;
+  readonly lastCompletedAt: number;
+  readonly lastAcknowledgedAt: number;
+  readonly updatedAt: number;
+}
+
+export interface CreateAdmiralDelegationInput {
+  readonly commodoreId: string;
+  readonly commodoreAlias: string;
+  readonly theaterId?: string;
+  readonly theaterLabel?: string;
+  readonly objectiveId?: string;
+  readonly objectiveTitle?: string;
+  readonly request: string;
+  readonly status?: AdmiralDelegationStatus;
+  readonly needsAttention?: boolean;
+  readonly attentionReason?: string;
+  readonly summary?: string;
+  readonly commodoreMessageSeq?: number;
+  readonly evidence?: readonly AdmiralDelegationEvidence[];
+}
+
+export interface UpdateAdmiralDelegationInput {
+  readonly status?: AdmiralDelegationStatus;
+  readonly needsAttention?: boolean;
+  readonly attentionReason?: string | null;
+  readonly summary?: string;
+  readonly latestReply?: string;
+  readonly objectiveId?: string;
+  readonly objectiveTitle?: string;
+  readonly lastCheckedSeq?: number;
+  readonly evidence?: readonly AdmiralDelegationEvidence[];
+}
+
+export interface AppendAdmiralActivityInput {
+  readonly kind: AdmiralActivityItem["kind"];
+  readonly title: string;
+  readonly detail?: string;
+  readonly commodoreId?: string;
+  readonly commodoreAlias?: string;
+  readonly delegationId?: string;
+  readonly objectiveId?: string;
+  readonly objectiveTitle?: string;
+  readonly status?: AdmiralDelegationStatus;
+  readonly needsAttention?: boolean;
+}
+
+export interface AdmiralStoreOptions {
+  readonly consoleDataDir: string;
+  readonly now?: () => number;
+}
+
+function writeFileAtomic(filePath: string, content: string): void {
+  const dir = path.dirname(filePath);
+  fs.mkdirSync(dir, { recursive: true });
+  const tmp = path.join(dir, `.${path.basename(filePath)}.${process.pid}.${randomUUID()}.tmp`);
+  fs.writeFileSync(tmp, content, { encoding: "utf8", mode: 0o600 });
+  fs.renameSync(tmp, filePath);
+}
+
+function readJsonSafe<T>(filePath: string): T | null {
+  try {
+    if (!fs.existsSync(filePath)) return null;
+    return JSON.parse(fs.readFileSync(filePath, "utf8")) as T;
+  } catch {
+    return null;
+  }
+}
+
+function clipText(value: string, max: number): string {
+  return value.length <= max ? value : `${value.slice(0, Math.max(0, max - 1))}…`;
+}
+
+export function createAdmiralStore(options: AdmiralStoreOptions) {
+  const now = options.now ?? Date.now;
+  const dir = path.join(options.consoleDataDir, "admiral");
+  const stateFile = path.join(dir, "state.json");
+  const transcriptFile = path.join(dir, "transcript.jsonl");
+  const delegationsFile = path.join(dir, "delegations.json");
+  const activityFile = path.join(dir, "activity.json");
+
+  fs.mkdirSync(dir, { recursive: true });
+
+  const loadState = (): AdmiralPersistedState => {
+    const raw = readJsonSafe<Partial<AdmiralPersistedState>>(stateFile);
+    if (!raw || raw.version !== STATE_VERSION) {
+      return {
+        version: STATE_VERSION,
+        language: "ko",
+        coordinates: null,
+        runTotals: EMPTY_ADMIRAL_RUN_TOTALS,
+        clearedThrough: 0,
+        lastCompletedAt: 0,
+        lastAcknowledgedAt: 0,
+        updatedAt: now(),
+      };
+    }
+    return {
+      version: STATE_VERSION,
+      language: raw.language === "en" ? "en" : "ko",
+      coordinates: raw.coordinates && typeof raw.coordinates.model === "string" && typeof raw.coordinates.effort === "string"
+        ? {
+            model: raw.coordinates.model,
+            effort: raw.coordinates.effort,
+            ...(raw.coordinates.speed === "standard" || raw.coordinates.speed === "fast" || raw.coordinates.speed === "ultrafast"
+              ? { speed: raw.coordinates.speed }
+              : {}),
+          }
+        : null,
+      runTotals: {
+        sessions: typeof raw.runTotals?.sessions === "number" && Number.isFinite(raw.runTotals.sessions) ? raw.runTotals.sessions : 0,
+        costUsd: typeof raw.runTotals?.costUsd === "number" && Number.isFinite(raw.runTotals.costUsd) ? raw.runTotals.costUsd : 0,
+        actions: typeof raw.runTotals?.actions === "number" && Number.isFinite(raw.runTotals.actions) ? raw.runTotals.actions : 0,
+        delegations: typeof raw.runTotals?.delegations === "number" && Number.isFinite(raw.runTotals.delegations) ? raw.runTotals.delegations : 0,
+      },
+      clearedThrough: typeof raw.clearedThrough === "number" && Number.isInteger(raw.clearedThrough) && raw.clearedThrough >= 0 ? raw.clearedThrough : 0,
+      lastCompletedAt: typeof raw.lastCompletedAt === "number" && Number.isFinite(raw.lastCompletedAt) ? raw.lastCompletedAt : 0,
+      lastAcknowledgedAt: typeof raw.lastAcknowledgedAt === "number" && Number.isFinite(raw.lastAcknowledgedAt) ? raw.lastAcknowledgedAt : 0,
+      updatedAt: typeof raw.updatedAt === "number" && Number.isFinite(raw.updatedAt) ? raw.updatedAt : now(),
+    };
+  };
+
+  const loadTranscript = (): AdmiralTranscriptEntry[] => {
+    try {
+      if (!fs.existsSync(transcriptFile)) return [];
+      const lines = fs.readFileSync(transcriptFile, "utf8").split("\n").filter((line) => line.trim().length > 0);
+      const parsed: AdmiralTranscriptEntry[] = [];
+      for (const line of lines) {
+        try {
+          const item = JSON.parse(line) as AdmiralTranscriptEntry;
+          if (item && typeof item.seq === "number" && typeof item.at === "number" && typeof item.kind === "string") {
+            parsed.push(item);
+          }
+        } catch { /* skip malformed line */ }
+      }
+      return parsed;
+    } catch {
+      return [];
+    }
+  };
+
+  const loadDelegations = (): AdmiralDelegation[] => {
+    const raw = readJsonSafe<{ version?: number; delegations?: unknown }>(delegationsFile);
+    if (!raw || raw.version !== STATE_VERSION || !Array.isArray(raw.delegations)) return [];
+    return raw.delegations.filter(
+      (item): item is AdmiralDelegation =>
+        typeof item === "object" && item !== null && typeof (item as AdmiralDelegation).id === "string" && typeof (item as AdmiralDelegation).commodoreId === "string",
+    );
+  };
+
+  const loadActivity = (): AdmiralActivityItem[] => {
+    const raw = readJsonSafe<{ version?: number; items?: unknown }>(activityFile);
+    if (!raw || raw.version !== STATE_VERSION || !Array.isArray(raw.items)) return [];
+    return raw.items.filter(
+      (item): item is AdmiralActivityItem =>
+        typeof item === "object" && item !== null && typeof (item as AdmiralActivityItem).id === "string" && typeof (item as AdmiralActivityItem).kind === "string",
+    );
+  };
+
+  let state = loadState();
+  let transcript = loadTranscript();
+  let lastSeq = transcript.reduce((max, entry) => Math.max(max, entry.seq), state.clearedThrough);
+  let delegations = loadDelegations();
+  let activity = loadActivity();
+
+  const persistState = (next: AdmiralPersistedState) => {
+    state = next;
+    writeFileAtomic(stateFile, JSON.stringify(state, null, 2));
+  };
+
+  const persistDelegations = () => {
+    if (delegations.length > MAX_ADMIRAL_DELEGATIONS) {
+      delegations = delegations.slice(-MAX_ADMIRAL_DELEGATIONS);
+    }
+    writeFileAtomic(delegationsFile, JSON.stringify({ version: STATE_VERSION, delegations }, null, 2));
+  };
+
+  const persistActivity = () => {
+    if (activity.length > MAX_ADMIRAL_ACTIVITY) {
+      activity = activity.slice(-MAX_ADMIRAL_ACTIVITY);
+    }
+    writeFileAtomic(activityFile, JSON.stringify({ version: STATE_VERSION, items: activity }, null, 2));
+  };
+
+  const rewriteTranscript = () => {
+    if (transcript.length > MAX_TRANSCRIPT_LINES) {
+      transcript = transcript.slice(-Math.floor(MAX_TRANSCRIPT_LINES / 2));
+    }
+    const content = transcript.map((entry) => JSON.stringify(entry)).join("\n") + (transcript.length ? "\n" : "");
+    writeFileAtomic(transcriptFile, content);
+  };
+
+  return {
+    dataDir: dir,
+    readState: (): AdmiralPersistedState => state,
+    setLanguage(language: "en" | "ko"): AdmiralPersistedState {
+      if (state.language === language) return state;
+      persistState({ ...state, language, updatedAt: now() });
+      return state;
+    },
+    setCoordinates(coordinates: AdmiralCoordinates | null): AdmiralPersistedState {
+      persistState({ ...state, coordinates, updatedAt: now() });
+      return state;
+    },
+    addRunTotals(delta: Partial<AdmiralRunTotals>): AdmiralPersistedState {
+      persistState({
+        ...state,
+        runTotals: {
+          sessions: state.runTotals.sessions + (delta.sessions ?? 0),
+          costUsd: state.runTotals.costUsd + (delta.costUsd ?? 0),
+          actions: state.runTotals.actions + (delta.actions ?? 0),
+          delegations: state.runTotals.delegations + (delta.delegations ?? 0),
+        },
+        updatedAt: now(),
+      });
+      return state;
+    },
+    markCompleted(at = now()): AdmiralPersistedState {
+      persistState({ ...state, lastCompletedAt: Math.max(state.lastCompletedAt, at), updatedAt: at });
+      return state;
+    },
+    markAcknowledged(at = now()): AdmiralPersistedState {
+      persistState({ ...state, lastAcknowledgedAt: Math.max(state.lastAcknowledgedAt, at), updatedAt: at });
+      return state;
+    },
+    transcriptAppend(input: AdmiralTranscriptInput): AdmiralTranscriptEntry {
+      const seq = ++lastSeq;
+      const at = now();
+      const entry: AdmiralTranscriptEntry = (() => {
+        switch (input.kind) {
+          case "message":
+            return { seq, at, kind: "message", text: clipText(input.text, MAX_ADMIRAL_TRANSCRIPT_TEXT), ...(input.turnId ? { turnId: input.turnId } : {}) };
+          case "text":
+            return { seq, at, kind: "text", text: clipText(input.text, MAX_ADMIRAL_TRANSCRIPT_TEXT), ...(input.turnId ? { turnId: input.turnId } : {}) };
+          case "tool":
+            return { seq, at, kind: "tool", name: input.name, ...(input.detail ? { detail: clipText(input.detail, 400) } : {}), ...(input.ok !== undefined ? { ok: input.ok } : {}), ...(input.turnId ? { turnId: input.turnId } : {}) };
+          case "delegation":
+            return { seq, at, kind: "delegation", delegationId: input.delegationId, commodoreId: input.commodoreId, commodoreAlias: input.commodoreAlias, status: input.status, summary: clipText(input.summary, 600), ...(input.objectiveId ? { objectiveId: input.objectiveId } : {}), ...(input.turnId ? { turnId: input.turnId } : {}) };
+          case "result":
+            return { seq, at, kind: "result", outcome: input.outcome, ...(input.error ? { error: input.error } : {}), ...(input.detail ? { detail: clipText(input.detail, 400) } : {}), ...(input.costUsd !== undefined ? { costUsd: input.costUsd } : {}), ...(input.inputTokens !== undefined ? { inputTokens: input.inputTokens } : {}), ...(input.outputTokens !== undefined ? { outputTokens: input.outputTokens } : {}), ...(input.turnId ? { turnId: input.turnId } : {}) };
+          case "clear":
+            return { seq, at, kind: "clear" };
+        }
+      })();
+      transcript.push(entry);
+      if (transcript.length > MAX_TRANSCRIPT_LINES) {
+        rewriteTranscript();
+      } else {
+        fs.mkdirSync(dir, { recursive: true });
+        fs.appendFileSync(transcriptFile, `${JSON.stringify(entry)}\n`, { encoding: "utf8", mode: 0o600 });
+      }
+      return entry;
+    },
+    transcriptRead(query?: { readonly limit?: number; readonly before?: number }): AdmiralTranscriptPage {
+      const limit = Math.min(Math.max(query?.limit ?? 50, 1), MAX_ADMIRAL_TRANSCRIPT_PAGE);
+      const visible = transcript.filter((entry) => entry.seq > state.clearedThrough && (query?.before === undefined || entry.seq < query.before));
+      const hasMore = visible.length > limit;
+      const entries = hasMore ? visible.slice(-limit) : visible;
+      return { entries, hasMore, clearedThrough: state.clearedThrough };
+    },
+    transcriptClear(): { readonly clearedThrough: number; readonly state: AdmiralPersistedState } {
+      const clearedThrough = ++lastSeq;
+      transcript = [];
+      writeFileAtomic(transcriptFile, "");
+      const at = now();
+      persistState({
+        ...state,
+        clearedThrough,
+        lastAcknowledgedAt: Math.max(state.lastAcknowledgedAt, at),
+        updatedAt: at,
+      });
+      return { clearedThrough, state };
+    },
+    listDelegations(): readonly AdmiralDelegation[] {
+      return [...delegations].sort((a, b) => b.updatedAt - a.updatedAt);
+    },
+    getDelegation(id: string): AdmiralDelegation | null {
+      return delegations.find((item) => item.id === id) ?? null;
+    },
+    createDelegation(input: CreateAdmiralDelegationInput): AdmiralDelegation {
+      const at = now();
+      const delegation: AdmiralDelegation = {
+        id: randomUUID(),
+        commodoreId: input.commodoreId,
+        commodoreAlias: input.commodoreAlias,
+        ...(input.theaterId ? { theaterId: input.theaterId } : {}),
+        ...(input.theaterLabel ? { theaterLabel: input.theaterLabel } : {}),
+        ...(input.objectiveId ? { objectiveId: input.objectiveId } : {}),
+        ...(input.objectiveTitle ? { objectiveTitle: input.objectiveTitle } : {}),
+        request: clipText(input.request, 2_000),
+        status: input.status ?? "working",
+        needsAttention: input.needsAttention ?? false,
+        ...(input.attentionReason ? { attentionReason: clipText(input.attentionReason, 240) } : {}),
+        ...(input.summary ? { summary: clipText(input.summary, 1_000) } : {}),
+        ...(input.evidence?.length ? { evidence: input.evidence } : {}),
+        ...(input.commodoreMessageSeq !== undefined ? { commodoreMessageSeq: input.commodoreMessageSeq, lastCheckedSeq: input.commodoreMessageSeq } : {}),
+        createdAt: at,
+        updatedAt: at,
+      };
+      delegations.push(delegation);
+      persistDelegations();
+      persistState({
+        ...state,
+        runTotals: { ...state.runTotals, delegations: state.runTotals.delegations + 1 },
+        updatedAt: at,
+      });
+      return delegation;
+    },
+    updateDelegation(id: string, patch: UpdateAdmiralDelegationInput): AdmiralDelegation | null {
+      const index = delegations.findIndex((item) => item.id === id);
+      if (index === -1) return null;
+      const current = delegations[index]!;
+      const at = now();
+      const nextStatus = patch.status ?? current.status;
+      const completedAt = nextStatus === "completed" ? (current.completedAt ?? at) : current.completedAt;
+      const next: AdmiralDelegation = {
+        ...current,
+        status: nextStatus,
+        needsAttention: patch.needsAttention !== undefined ? patch.needsAttention : (nextStatus === "waiting_input" || nextStatus === "failed" ? true : nextStatus === "completed" || nextStatus === "cancelled" ? false : current.needsAttention),
+        ...(patch.attentionReason === null ? {} : patch.attentionReason !== undefined ? { attentionReason: clipText(patch.attentionReason, 240) } : current.attentionReason && nextStatus !== "completed" && nextStatus !== "cancelled" ? { attentionReason: current.attentionReason } : {}),
+        ...(patch.summary !== undefined ? { summary: clipText(patch.summary, 1_000) } : {}),
+        ...(patch.latestReply !== undefined ? { latestReply: clipText(patch.latestReply, 2_000) } : {}),
+        ...(patch.objectiveId !== undefined ? { objectiveId: patch.objectiveId } : {}),
+        ...(patch.objectiveTitle !== undefined ? { objectiveTitle: patch.objectiveTitle } : {}),
+        ...(patch.lastCheckedSeq !== undefined ? { lastCheckedSeq: patch.lastCheckedSeq } : {}),
+        ...(patch.evidence !== undefined ? { evidence: patch.evidence } : {}),
+        updatedAt: at,
+        ...(completedAt !== undefined ? { completedAt } : {}),
+      };
+      // attentionReason이 null로 명시된 경우 제거한다.
+      if (patch.attentionReason === null || nextStatus === "completed" || nextStatus === "cancelled") {
+        const { attentionReason: _drop, ...cleaned } = next;
+        delegations[index] = cleaned;
+      } else {
+        delegations[index] = next;
+      }
+      persistDelegations();
+      if (nextStatus === "completed") {
+        persistState({ ...state, lastCompletedAt: Math.max(state.lastCompletedAt, at), updatedAt: at });
+      }
+      return delegations[index]!;
+    },
+    listActivity(): readonly AdmiralActivityItem[] {
+      return [...activity].sort((a, b) => b.at - a.at);
+    },
+    appendActivity(input: AppendAdmiralActivityInput): AdmiralActivityItem {
+      const item: AdmiralActivityItem = {
+        id: randomUUID(),
+        kind: input.kind,
+        at: now(),
+        title: clipText(input.title, 200),
+        ...(input.detail ? { detail: clipText(input.detail, 400) } : {}),
+        ...(input.commodoreId ? { commodoreId: input.commodoreId } : {}),
+        ...(input.commodoreAlias ? { commodoreAlias: input.commodoreAlias } : {}),
+        ...(input.delegationId ? { delegationId: input.delegationId } : {}),
+        ...(input.objectiveId ? { objectiveId: input.objectiveId } : {}),
+        ...(input.objectiveTitle ? { objectiveTitle: input.objectiveTitle } : {}),
+        ...(input.status ? { status: input.status } : {}),
+        ...(input.needsAttention !== undefined ? { needsAttention: input.needsAttention } : {}),
+      };
+      activity.push(item);
+      persistActivity();
+      return item;
+    },
+  };
+}
+
+export type AdmiralStore = ReturnType<typeof createAdmiralStore>;

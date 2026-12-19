@@ -5,6 +5,7 @@ import type { ConsoleHostPorts } from "./host-ports.js";
 import { createObjectiveStorage, createObjectivesFeature, type ObjectivesFeature } from "../../../features/objectives/host/index.js";
 import { createQuotaFeature } from "../../../features/quota/host/index.js";
 import { createTheWorldFeature } from "../../../features/the-world/host/index.js";
+import { createAdmiralFeature } from "../../../features/admiral/host/index.js";
 import { migrateCommodoreAliases, prepareTheaterRegistryRetirement, createCommodoreOwnership, createCommodoreFeature, type CommodoreFeature } from "../../../features/commodore/host/index.js";
 import { resolveConsoleFonts } from "../../../features/settings/host/settings-domain.js";
 import { withoutSidebarCommodore } from "@fleet-console/protocol/features/commodore/shared/contracts/sidebar-layout";
@@ -3909,6 +3910,72 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
         theWorldFeature.dispose();
       });
       for (const route of theWorldFeature.routes) {
+        routeRegistry.register(route.path, route.handler);
+        executionApiCatalog.push(...route.catalog);
+      }
+      const admiralFeature = createAdmiralFeature({
+        consoleDataDir: durablePaths.dir,
+        events: consoleFeaturePorts.events,
+        experiments: consoleFeaturePorts.experiments,
+        http: consoleFeaturePorts.http,
+        security: consoleFeaturePorts.security,
+        models: consoleFeaturePorts.models,
+        commodores: commodore.admiralBridge,
+        objectives: {
+          listObjectives: (commodoreId) => (objectives?.listAll() ?? [])
+            .filter((item) => !item.removed && (!commodoreId || item.commodoreId === commodoreId))
+            .sort((a, b) => (b.boardUpdatedAt ?? b.createdAt) - (a.boardUpdatedAt ?? a.createdAt))
+            .map((item) => {
+              const status: "open" | "done" | "archived" = item.archived ? "archived" : item.done ? "done" : "open";
+              const missionsDone = item.missions.filter((m) => m.done).length;
+              const criteriaMet = item.criteria.filter((c) => Boolean(c.met)).length;
+              return {
+                objectiveId: item.id,
+                commodoreId: item.commodoreId,
+                title: item.title,
+                status,
+                missionsDone,
+                missionsTotal: item.missions.length,
+                criteriaTotal: item.criteria.length,
+                criteriaMet,
+                updatedAt: item.boardUpdatedAt ?? item.createdAt,
+                results: item.results.slice(0, 10).map((r) => ({
+                  kind: r.kind,
+                  label: r.label ?? r.kind,
+                  ...(r.note ? { note: r.note } : {}),
+                })),
+              };
+            }),
+        },
+        agentDeps: {
+          computerUseMcp,
+          recordMcp,
+          chromeMcp: { connectPlugin: (options) => chrome.connected() ? chromeMcp.connectPlugin({ ...options, pluginId: "admiral" }) : null },
+          browserMcp: { connectPlugin: (options) => browserMcp.connectPlugin({ ...options, pluginId: "admiral" }) },
+          spawnProcess: createAgentProcessSpawner(ownedProcesses, recordFailure),
+          resolveExecutablePath: async () => {
+            const executable = await resolveClaudeExecutable?.();
+            if (!executable) throw new Error("agent_cli_unavailable");
+            return executable;
+          },
+          compactCeiling: () => readModelCompactCeiling?.(),
+          runtimes: consoleRuntimeHosts({
+            mcpRelay: () => commodore?.mcpRelay,
+            pluginHomes: () => commodore?.pluginHomes,
+            homes: execution.homes,
+            recordAnthropicCost: execution.recordAnthropicCost,
+            modelSpeed: execution.modelSpeed,
+            dataDir: durablePaths.dir,
+            spawnAgentProcess: createAgentProcessSpawner(ownedProcesses, recordFailure),
+            host: { mcpTransport: mcpHttp.transport },
+          }),
+        },
+        recordFailure,
+      });
+      featureCleanupCallbacks.add(() => {
+        void admiralFeature.dispose();
+      });
+      for (const route of admiralFeature.routes) {
         routeRegistry.register(route.path, route.handler);
         executionApiCatalog.push(...route.catalog);
       }

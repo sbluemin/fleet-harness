@@ -438,6 +438,104 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
     commodoreIds: (): readonly string[] => { const commodores = new Set(entities.ids()); return orderedIds().filter((id) => commodores.has(id)); },
     /** 전역 브라우저 등 공유 화면이 사령관 스페이스를 구별할 표시 이름. */
     label: (id: string): string => { const state = store.read(id); return state ? state.alias ?? ownership.theaterSummaries(id)[0]?.label ?? "Commodore" : ""; },
+    /**
+     * Admiral(실험 기능)이 실제 사령관 실행 경로로 조회·위임·응답 회수·질문 답변을 수행하기 위한 명시적 포트.
+     * `features/admiral`은 `features/commodore/host`를 직접 import하지 않고 조립부(`server.ts`)가 이 포트를 주입한다.
+     */
+    admiralBridge: {
+      listCommodores: () => orderedIds().filter((id) => entities.dirOf(id) !== null).map((id) => {
+        const state = store.read(id);
+        const theaters = ownership.theaterSummaries(id).map((theater) => ({
+          theaterId: theater.theaterId,
+          label: theater.label,
+        }));
+        const run = supervisor.status(id);
+        const openAsks = (state?.asks ?? []).filter((ask) => !ask.settled).map((ask) => ({
+          id: ask.id,
+          reason: ask.reason,
+          objectiveId: ask.objectiveId,
+          questions: ask.questions.map((question) => ({
+            id: question.id,
+            header: question.header,
+            text: question.text,
+            multiSelect: question.multiSelect,
+            options: question.options.map((option) => ({ id: option.id, label: option.label, description: option.description })),
+          })),
+        }));
+        return {
+          commodoreId: id,
+          ...(state?.alias ? { alias: state.alias } : {}),
+          label: state?.alias ?? theaters[0]?.label ?? "Commodore",
+          ...(state?.description.text ? { description: state.description.text } : {}),
+          phase: run?.phase ?? (board !== null ? "idle" : "off"),
+          step: run?.step ?? null,
+          acceptsMessage: supervisor.acceptsMessage(id),
+          openAsks,
+          theaters,
+        };
+      }),
+      dispatchToCommodore: (commodoreId: string, text: string) => {
+        ownership.assertWritable(commodoreId);
+        const state = store.read(commodoreId);
+        if (!state) throw new CommodoreStoreError("unknown_commodore");
+        if (!supervisor.acceptsMessage(commodoreId)) throw new CommodoreStoreError("commodore_unavailable");
+        const entry = store.transcriptAppend(commodoreId, { kind: "message", text });
+        return {
+          commodoreId,
+          commodoreAlias: state.alias ?? ownership.theaterSummaries(commodoreId)[0]?.label ?? "Commodore",
+          seq: entry.seq,
+          at: entry.at,
+        };
+      },
+      readCommodore: (commodoreId: string, options?: { readonly afterSeq?: number; readonly limit?: number }) => {
+        const state = store.read(commodoreId);
+        if (!state) return null;
+        const page = store.transcriptRead(commodoreId, { limit: Math.min(Math.max(options?.limit ?? 40, 1), 100) });
+        const afterSeq = options?.afterSeq ?? 0;
+        const entries: (
+          | { readonly seq: number; readonly at: number; readonly kind: "text"; readonly text: string }
+          | { readonly seq: number; readonly at: number; readonly kind: "message"; readonly text: string }
+          | { readonly seq: number; readonly at: number; readonly kind: "result"; readonly outcome: "ok" | "error" | "cancelled"; readonly error?: string; readonly detail?: string }
+        )[] = [];
+        for (const entry of page.entries) {
+          if (entry.seq <= afterSeq) continue;
+          if (entry.kind === "text") entries.push({ seq: entry.seq, at: entry.at, kind: "text", text: entry.text });
+          else if (entry.kind === "message") entries.push({ seq: entry.seq, at: entry.at, kind: "message", text: entry.text });
+          else if (entry.kind === "result") entries.push({ seq: entry.seq, at: entry.at, kind: "result", outcome: entry.outcome, ...(entry.error ? { error: entry.error } : {}), ...(entry.detail ? { detail: entry.detail } : {}) });
+        }
+        const run = supervisor.status(commodoreId);
+        const openAsks = (state.asks ?? []).filter((ask) => !ask.settled).map((ask) => ({
+          id: ask.id,
+          reason: ask.reason,
+          objectiveId: ask.objectiveId,
+          questions: ask.questions.map((question) => ({
+            id: question.id,
+            header: question.header,
+            text: question.text,
+            multiSelect: question.multiSelect,
+            options: question.options.map((option) => ({ id: option.id, label: option.label, description: option.description })),
+          })),
+        }));
+        return {
+          commodoreId,
+          alias: state.alias ?? ownership.theaterSummaries(commodoreId)[0]?.label ?? "Commodore",
+          ...(state.description.text ? { description: state.description.text } : {}),
+          phase: run?.phase ?? (board !== null ? "idle" : "off"),
+          step: run?.step ?? null,
+          acceptsMessage: supervisor.acceptsMessage(commodoreId),
+          openAsks,
+          entries,
+          theaters: ownership.theaterSummaries(commodoreId).map((theater) => ({ theaterId: theater.theaterId, label: theater.label })),
+        };
+      },
+      answerCommodoreAsk: (commodoreId: string, askId: string, answers: readonly { readonly questionId: string; readonly selectedOptionIds: readonly string[]; readonly text: string }[]) => {
+        ownership.assertWritable(commodoreId);
+        const state = store.read(commodoreId);
+        if (!state) throw new CommodoreStoreError("unknown_commodore");
+        const result = store.askAnswer(commodoreId, askId, answers);
+        return { askId: result.ask.id, repeated: result.repeated };
+      },
+    },
     routes,
     /** TaskForce 저장소 — 판단·깨움 런타임과 TF 화면이 쓰는 TF 원장의 주인이다. */
     taskforce: taskforce.store,
