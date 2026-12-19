@@ -57,8 +57,8 @@ const opaqueByChrome = new Map();
 const currentTabByParticipant = new Map();
 
 /**
- * chromeTabId -> { owner: string, participant: string, label: string, cursor: { x: number, y: number, kind: string } | null, overlayActive: boolean, overlayReason: string | null }
- * @type {Map<number, { owner: string, participant: string, label: string, cursor: { x: number, y: number, kind: string } | null, overlayActive: boolean, overlayReason: string | null }>}
+ * Each action refreshes the overlay entry. Preview identity lasts until control is released.
+ * @type {Map<number, { owner: string, participant: string, previewId: symbol, label: string, cursor: { x: number, y: number, kind: string } | null, overlayActive: boolean, overlayReason: string | null }>}
  */
 const controlByChromeTab = new Map();
 
@@ -382,6 +382,7 @@ async function acquireControlAndOverlay(owner, participant, chromeTabId, url) {
     owner,
     participant,
     label,
+    previewId: prev?.previewId ?? Symbol(),
     cursor: prev?.cursor ?? null,
     overlayActive: false,
     overlayReason: null,
@@ -677,7 +678,7 @@ async function handlePreview(owner, participant, frame) {
   const control = controlByChromeTab.get(target);
   if (!control || control.owner !== owner || control.participant !== participant) return null;
 
-  const isCurrent = () => currentTabByParticipant.get(key) === tabId && controlByChromeTab.get(target) === control;
+  const isCurrent = () => currentTabByParticipant.get(key) === tabId && controlByChromeTab.get(target)?.previewId === control.previewId;
   const canPreview = async () => {
     const tab = await getChromeTabSafe(target);
     return isCurrent() && tab?.id === target && !isRestrictedUrl(tab.url)

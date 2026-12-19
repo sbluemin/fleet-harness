@@ -47,6 +47,11 @@ it("only captures the controlled background tab, never falling back to the visib
   expect(w.attach).not.toHaveBeenCalled();
   await expect(w.call("browser_batch", { actions: [{ name: "preview" }] })).rejects.toThrow("invalid_batch_action");
   await w.call("read_console_messages");
+  // A second command can refresh the overlay while a frame is in flight.
+  w.screenshot.mockImplementationOnce(async () => {
+    await w.call("read_console_messages");
+    return { data: "/9j/2Q==" };
+  });
   expect(await w.preview()).toEqual({ tabId, data: "/9j/2Q==" });
   expect(w.sendCommand).toHaveBeenCalledWith({ tabId: 1 }, "Page.captureScreenshot", expect.objectContaining({ format: "jpeg" }));
   w.screenshot.mockResolvedValueOnce({ data: Buffer.alloc(700 * 1024 + 1).toString("base64") });
