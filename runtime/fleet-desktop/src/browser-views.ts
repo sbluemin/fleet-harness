@@ -584,7 +584,11 @@ async function captureWithoutEmulation(entry: LiveView, capture: ViewportCapture
   if (!safeSize(output.width, output.height, CAPTURE_MAX_OUTPUT_PIXELS)) throw new Error("browser_capture_region_too_large");
   const surface = await trackScreenshot(
     entry,
-    () => target.sendCommand("Page.captureScreenshot", { format: "png" }) as Promise<{ data?: unknown }>,
+    () => withTimeout(
+      target.sendCommand("Page.captureScreenshot", { format: "png" }) as Promise<{ data?: unknown }>,
+      CAPTURE_TIMEOUT_MS,
+      "desktop_command_timeout",
+    ),
   );
   if (!alive()) throw new Error("browser_capture_expired");
   if (typeof surface.data !== "string") throw new Error("browser_capture_invalid_image");
@@ -1872,7 +1876,14 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
         }
       }
       const result = method === "Page.captureScreenshot"
-        ? await trackScreenshot(entry, () => entry.view.webContents.debugger.sendCommand(method, params))
+        ? await trackScreenshot(
+          entry,
+          () => withTimeout(
+            entry.view.webContents.debugger.sendCommand(method, params),
+            CAPTURE_TIMEOUT_MS,
+            "desktop_command_timeout",
+          ),
+        )
         : await entry.view.webContents.debugger.sendCommand(method, params);
       if (method === focusMethod) entry.focusEmulated = params.enabled === true;
       if (method === "Page.startScreencast" || method === "Page.stopScreencast") entry.casting = method === "Page.startScreencast";
