@@ -5,6 +5,59 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [1.359.0] - 2026-12-19
+
+### fleet-console
+
+#### Added
+- Add the original Fleet Browser tab to a Commodore draft from a screenshot preview while the same page is still open.
+- In Desktop, open a link from a one-on-one or Objective chat in the Commodore's Fleet Browser space and mention the new tab with @ in that chat.
+- Add an experimental Admiral mode in Settings (off by default) that routes requests across Commodores through a single personal agent with a 3D crowned star avatar, routines, browser access, and a unified activity panel.
+- Open Flow from a Commodore's goal list to see just their goals, then remove the filter to see everyone's goals.
+- Open the original group chat request from an objective's brief.
+- Add Display Zoom and high-contrast options under Tools in The World so top bar buttons, the minimap, and report surfaces stay easy to read in split windows and over bright terrain.
+- Send an open objective from its detail panel to a connected full-control phone on the same Console so you can continue viewing it without searching again.
+- Let web Console users open the current conversation directly in the Fleet Desktop app's Fleet Browser from the right-rail Browser panel.
+- Add "Continue chat in this village" to each Commodore's menu in Console so you can jump straight into that Commodore's village and open their chat drawer in The World while keeping "Return to The World" at your previous spot.
+- Show the matching Commodore's avatar face on the selected or hovered village in The World's expanded tactical map so villages with similar colors stay easy to tell apart.
+
+#### Changed
+- Lower background load when watching an agent's Chrome tab in a small preview card while keeping full sharpness when enlarged. Update the Fleet Chrome extension to 0.1.3 or later to get the reduced load.
+- Return focus and cursor position to your conversation composer when coming back from Flow, The World, Settings, or a right-rail panel such as the web browser guide.
+- Increase report text size in The World's Mailbox, Gazette, Standup, and Recap views to match Fleet Console's text scale.
+- Separate In Progress and Not Started objectives on the first screen of The World Quest Board's Active Ops tab so you can jump straight to either list without scrolling.
+- Show both commodore headcount and request-item counts with units in The World Morning Standup and Fleet War Room filters so multi-request commodores stay easy to reconcile with Flow and top-bar totals.
+- Show live preparation stages inside The World's circular entry effect and open the sharp scene once after nearby buildings are ready, clearing only the outer edges without zooming on immediate return.
+- Show the current village or destination, brief landing confirmation, and camera drag/zoom cues in The World flight banner, and soften flight and village-travel camera shifts when Reduce Motion is enabled.
+- Return to Flow and any open objective detail when leaving The World after entering from Flow.
+
+#### Fixed
+- Restored objectives that were never started now stay in Not started across the Flow board, sidebar, and detail views instead of appearing as active.
+
+### fleet-desktop
+
+#### Added
+- Show a one-time guide when Desktop Companion is first enabled explaining how to enter from the "The World" sidebar row and return to Fleet Console from the tray icon.
+- Continue a Commodore chat in Desktop Companion from the message you were reading in Console.
+- Continue viewing an objective from Console in Desktop Companion and go back to its Commodore's chat.
+- Continue a taskforce conversation in Desktop Companion from the message you were reading, even if you haven't placed a roundtable.
+- Support opening a conversation directly in Fleet Browser when launched from web Console or a `fleet://browser` link.
+- Show the active viewport size and display scale in the Fleet Browser address bar for fixed presets, with a one-click 1:1 zoom toggle, pan controls for overflowed areas, and a quick return to responsive sizing.
+
+#### Changed
+- Move Step aside and Gather to edge to the top of the Desktop Companion context menu so you can clear characters out of your workspace without digging through submenus.
+- Enlarge body text, header buttons, and icons in Desktop Companion objective details for clearer reading and easier clicking.
+
+#### Fixed
+- Fix Desktop Companion objective detail header clicks, completed-objective scrolling, and opening an objective's commander conversation in Fleet Console.
+- The Fleet Browser control bar no longer covers the annotation toolbar's attach and close buttons.
+- Show immediate progress feedback and ignore duplicate clicks when navigating back or forward in Fleet Browser so slow page loads do not skip an extra page.
+
+### fleet-mobile
+
+#### Added
+- Show a continue-from-Console banner with the Commodore name and objective title on iOS and Android when an objective is sent to your phone, keeping your current screen until you tap to open it.
+
 ## [1.358.0] - 2026-12-19
 
 ### fleet-console
