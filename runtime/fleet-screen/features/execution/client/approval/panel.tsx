@@ -39,8 +39,12 @@ export function ApprovalSidebarEntry({ compact }: { readonly compact: boolean })
   const pending = items.length + handoffs.length;
   const hasTimed = items.some((item) => item.expiresAt !== undefined) || handoffs.some((h) => h.expiresAt !== undefined);
   const clock = useClock(hasTimed);
+  // 승인 패널이 열려 있으면 펼쳐진 브라우저 핸드오프 카드와 중복되는 사이드바 카운트다운만 접고,
+  // 건수 배지와 다른 요청(컴퓨터 사용·설명 변경)의 경고는 유지한다. 닫으면 즉시 복원한다.
+  const collapsedBrowserCountdown = open && handoffs.length > 0;
   const urgentComputer = items.filter((item) => item.type === "computer.use" && item.expiresAt !== undefined).sort((a, b) => a.expiresAt! - b.expiresAt!)[0];
-  const urgentHandoff = [...handoffs].sort((a, b) => (a.expiresAt ?? Number.POSITIVE_INFINITY) - (b.expiresAt ?? Number.POSITIVE_INFINITY))[0];
+  const allUrgentHandoff = [...handoffs].sort((a, b) => (a.expiresAt ?? Number.POSITIVE_INFINITY) - (b.expiresAt ?? Number.POSITIVE_INFINITY))[0];
+  const urgentHandoff = collapsedBrowserCountdown ? undefined : allUrgentHandoff;
   const pickBrowserUrgent =
     urgentHandoff !== undefined
     && (urgentComputer === undefined
@@ -49,7 +53,10 @@ export function ApprovalSidebarEntry({ compact }: { readonly compact: boolean })
   const hasUrgent = pickBrowserUrgent || urgent !== undefined;
   const urgentExpiresAt = pickBrowserUrgent ? urgentHandoff?.expiresAt : urgent?.expiresAt;
   const left = urgentExpiresAt !== undefined ? approvalSecondsLeft(urgentExpiresAt, clock) : undefined;
-  const low = left !== undefined && left <= LOW_SECONDS;
+  const hiddenHandoffLeft = collapsedBrowserCountdown && allUrgentHandoff?.expiresAt !== undefined
+    ? approvalSecondsLeft(allUrgentHandoff.expiresAt, clock)
+    : undefined;
+  const low = (left !== undefined && left <= LOW_SECONDS) || (hiddenHandoffLeft !== undefined && hiddenHandoffLeft <= LOW_SECONDS);
   const portion = left !== undefined ? Math.max(0, Math.min(1, left / HOLD_SECONDS)) : 1;
   const arrive = useArrivalSwing(items);
 
@@ -149,7 +156,7 @@ export function ApprovalSidebarEntry({ compact }: { readonly compact: boolean })
             <span className="approval-entry-bar" style={{ width: `${(portion * 100).toFixed(1)}%` }} />
           </span>
         </>
-      ) : pending > 0 ? (
+      ) : (collapsedBrowserCountdown ? items.length > 0 : pending > 0) ? (
         <span className="approval-entry-sub">
           <span className="approval-entry-summary">{summary}</span>
           <span className="approval-entry-status">{t("approval.sidebarNeedsReview")}</span>
