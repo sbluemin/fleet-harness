@@ -587,7 +587,7 @@ function ObjectiveDetailBody({
   const mainScrollRef = useRef<HTMLDivElement | null>(null);
   const wideScrollRef = useRef<HTMLDivElement | null>(null);
   const sheetServer = activeServer ?? getActiveServer();
-  const presenceServer = item && !closing && !hideWorldShortcut ? sheetServer : null;
+  const presenceServer = closing ? null : sheetServer;
   const presence = useMemo(
     () => createFlowPresence(presenceServer, { kind: "objective", objectiveId: objective.id }),
     [presenceServer, objective.id],
