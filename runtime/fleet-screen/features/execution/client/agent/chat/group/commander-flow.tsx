@@ -144,6 +144,10 @@ export function CommanderFlowConversation({
   const ioVisibleRef = React.useRef<Set<string>>(new Set());
   const ioReadyRef = React.useRef(false);
   const observerRef = React.useRef<IntersectionObserver | null>(null);
+  const pendingSpines = React.useRef<SpineMeasurement[]>([]);
+  const queueSpine = React.useCallback((measure: SpineMeasurement) => {
+    pendingSpines.current.push(measure);
+  }, []);
   const loopElementsRef = React.useRef<Map<string, HTMLElement>>(new Map());
   const elementLoopIdRef = React.useRef<WeakMap<Element, string>>(new WeakMap());
   const measuredHeightsRef = React.useRef<Map<string, number>>(new Map());
@@ -386,6 +390,13 @@ export function CommanderFlowConversation({
   });
 
   React.useLayoutEffect(() => {
+    // 처음 서거나 글자판에서 돌아온 루프의 좌표를 모두 읽은 뒤 한 번에 그린다.
+    // 루프마다 진행선을 먼저 쓰면 다음 루프를 읽을 때마다 레이아웃을 다시 계산한다.
+    if (pendingSpines.current.length) {
+      const writes = pendingSpines.current.map((measure) => measure(false));
+      pendingSpines.current.length = 0;
+      for (const write of writes) write?.();
+    }
     const modesChanged = !modesEqual(prevModesRef.current, loopModes);
     const widthChanged = prevMeasuredWidthRef.current !== containerWidth;
     prevModesRef.current = loopModes;
@@ -570,6 +581,7 @@ export function CommanderFlowConversation({
                 showOutcomeMark={showOutcomeMark}
                 language={language}
                 inspector={activeInspector}
+                queueSpine={queueSpine}
                 onRegisterElement={registerLoopElement}
                 onToggle={toggleLoop}
                 onNodeClick={handleNodeClick}
@@ -623,7 +635,10 @@ export function CommanderFlowConversation({
   );
 }
 
+type SpineMeasurement = (animateAdvance: boolean) => (() => void) | undefined;
+
 interface FlowLoopSectionProps {
+  readonly queueSpine: (measure: SpineMeasurement) => void;
   readonly loop: FlowLoop;
   readonly variant: "canvas" | "thread";
   readonly isReal: boolean;
@@ -689,6 +704,7 @@ function areFlowLoopPropsEqual(prev: FlowLoopSectionProps, next: FlowLoopSection
     || prev.variant !== next.variant
     || prev.language !== next.language
     || prev.inspector !== next.inspector
+    || prev.queueSpine !== next.queueSpine
     || prev.onRegisterElement !== next.onRegisterElement
     || prev.onToggle !== next.onToggle
     || prev.onNodeClick !== next.onNodeClick
@@ -762,6 +778,7 @@ const FlowLoopSection = React.memo(function FlowLoopSection({
   showOutcomeMark,
   language,
   inspector,
+  queueSpine,
   onRegisterElement,
   onToggle,
   onNodeClick,
@@ -843,15 +860,14 @@ const FlowLoopSection = React.memo(function FlowLoopSection({
     + visiblePostStages.length
     + (visibleOutcome || collapsedFallbackNote ? 1 : 0);
 
-  const syncSpineGeometry = React.useCallback((animateAdvance: boolean) => {
+  const measureSpineGeometry = React.useCallback<SpineMeasurement>((animateAdvance) => {
     const article = articleRef.current;
     const track = spineTrackRef.current;
     const fill = spineFillRef.current;
     if (!article || !track || !fill || !article.isConnected || article.closest("[inert]")) return;
     const anchors = article.querySelectorAll<HTMLElement>("[data-flow-waypoint-anchor]");
     if (anchors.length === 0) {
-      track.style.display = "none";
-      return;
+      return () => { track.style.display = "none"; };
     }
     const first = anchors[0]!;
     const last = anchors[anchors.length - 1]!;
@@ -865,26 +881,28 @@ const FlowLoopSection = React.memo(function FlowLoopSection({
     const endY = lastRect.top + lastRect.height / 2 - rootRect.top;
     const height = Math.max(0, endY - top);
 
-    track.style.display = "";
-    track.style.left = `${x}px`;
-    track.style.top = `${top}px`;
-    track.style.height = `${height}px`;
+    return () => {
+      track.style.display = "";
+      track.style.left = `${x}px`;
+      track.style.top = `${top}px`;
+      track.style.height = `${height}px`;
 
-    if (animateAdvance) {
-      fill.classList.add("is-advancing");
-      if (advanceTimerRef.current !== null) window.clearTimeout(advanceTimerRef.current);
-      advanceTimerRef.current = window.setTimeout(() => {
-        advanceTimerRef.current = null;
+      if (animateAdvance) {
+        fill.classList.add("is-advancing");
+        if (advanceTimerRef.current !== null) window.clearTimeout(advanceTimerRef.current);
+        advanceTimerRef.current = window.setTimeout(() => {
+          advanceTimerRef.current = null;
+          fill.classList.remove("is-advancing");
+        }, 320);
+      } else {
+        if (advanceTimerRef.current !== null) {
+          window.clearTimeout(advanceTimerRef.current);
+          advanceTimerRef.current = null;
+        }
         fill.classList.remove("is-advancing");
-      }, 320);
-    } else {
-      if (advanceTimerRef.current !== null) {
-        window.clearTimeout(advanceTimerRef.current);
-        advanceTimerRef.current = null;
       }
-      fill.classList.remove("is-advancing");
-    }
-    fill.style.height = `${height}px`;
+      fill.style.height = `${height}px`;
+    };
   }, []);
 
   React.useLayoutEffect(() => {
@@ -894,8 +912,9 @@ const FlowLoopSection = React.memo(function FlowLoopSection({
     }
     const prevCount = prevStageCountRef.current;
     prevStageCountRef.current = stageCount;
-    const advanced = prevCount !== null && stageCount > prevCount;
-    syncSpineGeometry(advanced);
+    // 최초 배치는 부모의 레이아웃 효과가 맡는다. 보고 펼침 등 이 루프만 바뀌는 경우는 즉시 맞춘다.
+    if (prevCount === null) queueSpine(measureSpineGeometry);
+    else measureSpineGeometry(stageCount > prevCount)?.();
   }, [
     isReal,
     variant,
@@ -911,7 +930,8 @@ const FlowLoopSection = React.memo(function FlowLoopSection({
     visibleOutcome?.streaming,
     collapsedFallbackNote?.text,
     loop.errors.length,
-    syncSpineGeometry,
+    queueSpine,
+    measureSpineGeometry,
   ]);
 
   React.useEffect(() => {
@@ -919,7 +939,7 @@ const FlowLoopSection = React.memo(function FlowLoopSection({
     const article = articleRef.current;
     if (!article || typeof ResizeObserver === "undefined") return;
     const ro = new ResizeObserver(() => {
-      syncSpineGeometry(false);
+      measureSpineGeometry(false)?.();
     });
     ro.observe(article);
     for (const child of Array.from(article.children)) {
@@ -934,7 +954,7 @@ const FlowLoopSection = React.memo(function FlowLoopSection({
         advanceTimerRef.current = null;
       }
     };
-  }, [isReal, variant, stageCount, isOpen, reportsOpenMap, loop.errors.length, syncSpineGeometry]);
+  }, [isReal, variant, stageCount, isOpen, reportsOpenMap, loop.errors.length, measureSpineGeometry]);
 
   if (!isReal) {
     const expandLabel = t("group.flow.expand");

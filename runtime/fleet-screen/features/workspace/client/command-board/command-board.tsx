@@ -489,13 +489,21 @@ function useCardFlipMotion(
     }
     // 취소와 시작 모두 다음 카드의 위치 읽기 전에 레이아웃을 다시 계산시킬 수 있다.
     // 움직이는 위치와 최종 위치를 각각 한 번에 읽고, 모든 읽기가 끝난 뒤 애니메이션을 시작한다.
-    for (const anim of activeAnimsRef.current.values()) anim.cancel();
-    activeAnimsRef.current.clear();
-
+    // 이동을 이어 붙일 때 transform을 잠시 걷어도 카드의 쌓임 맥락은 유지한다.
+    // 매 갱신마다 하위 요소의 스타일을 다시 계산하지 않도록 실측 구간에서만 격리한다.
     const nextRects = new Map<string, CardRectSnapshot>();
-    for (const [id, el] of elementsById) {
-      const rect = el.getBoundingClientRect();
-      nextRects.set(id, { left: rect.left - stageRect.left, top: rect.top - stageRect.top });
+    try {
+      for (const [id, anim] of activeAnimsRef.current) {
+        elementsById.get(id)?.classList.add("is-measuring-flip");
+        anim.cancel();
+      }
+      for (const [id, el] of elementsById) {
+        const rect = el.getBoundingClientRect();
+        nextRects.set(id, { left: rect.left - stageRect.left, top: rect.top - stageRect.top });
+      }
+    } finally {
+      for (const id of activeAnimsRef.current.keys()) elementsById.get(id)?.classList.remove("is-measuring-flip");
+      activeAnimsRef.current.clear();
     }
     prevRectsRef.current = nextRects;
 
