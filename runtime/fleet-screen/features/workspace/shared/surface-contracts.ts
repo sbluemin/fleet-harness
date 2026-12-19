@@ -39,7 +39,7 @@ export interface SidebarTopEntryContext {
 
 export interface SidebarTopEntryDescriptor {
   readonly id: string;
-  readonly placement?: "last";
+  readonly placement?: "last" | "before-commodores";
   readonly render: (context: SidebarTopEntryContext) => ReactNode;
 }
 

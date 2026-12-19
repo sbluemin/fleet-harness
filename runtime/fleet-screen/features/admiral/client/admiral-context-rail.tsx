@@ -1,0 +1,244 @@
+import { useCallback, useEffect, useSyncExternalStore } from "react";
+import {
+  ADMIRAL_BROWSER_SCOPE_ID,
+  ADMIRAL_DEFAULT_COORDINATES,
+  type AdmiralRunStatus,
+  type AdmiralSpeedChoice,
+} from "@fleet-console/protocol/features/admiral/shared/contracts";
+import type { AgentEffort, ModelRoster } from "@fleet-console/protocol/features/models/shared/models";
+import { useConsoleLocale } from "../../../core/client/src/i18n/index.js";
+import { registerContextRailProvider, type ContextRailProvider } from "../../workspace/client/conversation/context-rail/registry.js";
+import type { ContextRailExtraItem, ContextRailSession } from "../../workspace/shared/context-rail.js";
+import { measureOf } from "../../commodore/client/commodore-context.js";
+import { SingleRoleModelRailSettings } from "../../commodore/client/commodore-composer-settings.js";
+import { SharedRoutinesPanel } from "../../commodore/client/commodore-routines.js";
+import { getT as getCommodoreT } from "../../commodore/client/i18n/index.js";
+import { AdmiralAvatar } from "./admiral-avatar.js";
+import {
+  ADMIRAL_SURFACE_ID,
+  getAdmiralModelsCapability,
+  removeAdmiralRoutine,
+  sendAdmiralMessage,
+  setAdmiralCoordinates,
+  toggleAdmiralRail,
+  toggleAdmiralRoutine,
+  useAdmiralSnapshot,
+} from "./admiral-state.js";
+import { getAdmiralT, type AdmiralLanguage } from "./i18n.js";
+
+export const ADMIRAL_CONTEXT_SESSION_ID = ADMIRAL_BROWSER_SCOPE_ID;
+
+const ActivityChipGlyph = () => (
+  <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M2 8.5h2.7l1.6-4.2 2.4 7.4 1.7-3.2H14" />
+  </svg>
+);
+
+const RoutinesChipGlyph = () => (
+  <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M13 8a5 5 0 1 1-1.45-3.55" />
+    <path d="M13 3.2v2.7h-2.7" />
+  </svg>
+);
+
+/** 사령관 `commodoreContextSession`과 같은 측정(`measureOf`)·압축 안내로 제독 컨텍스트 세션을 구성한다. */
+export function admiralContextSession(
+  name: string,
+  context: AdmiralRunStatus["context"],
+  language: AdmiralLanguage,
+): ContextRailSession {
+  const ct = getCommodoreT(language);
+  const measure = measureOf(context);
+  const footnote = measure?.compactAt !== undefined
+    ? ct("commodore.context.foot", { percent: Math.round((measure.compactAt / measure.max) * 100) })
+    : undefined;
+  return {
+    id: ADMIRAL_CONTEXT_SESSION_ID,
+    name,
+    role: "commodore",
+    measure,
+    focus: true,
+    ...(footnote ? { footnote } : {}),
+  };
+}
+
+function useAdmiralModelRoster(): ModelRoster | null {
+  const models = getAdmiralModelsCapability();
+  const subscribe = useCallback(
+    (listener: () => void) => (models ? models.subscribe(listener) : () => undefined),
+    [models],
+  );
+  const getSnapshot = useCallback(
+    () => (models ? models.read("agent") : null),
+    [models],
+  );
+  useEffect(() => {
+    if (models && models.read("agent") === null) {
+      void models.load("agent").catch(() => undefined);
+    }
+  }, [models]);
+  return useSyncExternalStore(subscribe, getSnapshot, () => null);
+}
+
+function nextAdmiralRoutineWord(
+  ct: ReturnType<typeof getCommodoreT>,
+  routines: readonly { readonly id: string; readonly name: string; readonly enabled: boolean }[],
+  run: AdmiralRunStatus | undefined,
+): string | null {
+  if (!run || run.phase !== "idle") return null;
+  const times = run.routineNextRuns ?? {};
+  const routine = routines
+    .filter((r) => r.enabled && times[r.id] !== undefined)
+    .sort((a, b) => times[a.id]! - times[b.id]!)[0];
+  if (!routine) return null;
+  const time = new Intl.DateTimeFormat(undefined, {
+    hour: "numeric",
+    minute: "2-digit",
+    timeZone: run.routineTimeZone,
+  }).format(times[routine.id]!);
+  return ct("commodore.drawer.nextRoutine", { name: routine.name, time });
+}
+
+/**
+ * 제독 대화의 우측 컨텍스트 레일 제공자.
+ * 사령관 `CommodoreContextRail`과 같은 구조(모델 설정 칩 · 활동 카드 · 루틴 카드 · 브라우저 칩 · 쿼터 링)를 공유한다.
+ */
+const AdmiralContextRail: ContextRailProvider = ({ scope, children }) => {
+  const language: AdmiralLanguage = useConsoleLocale() === "ko" ? "ko" : "en";
+  const t = getAdmiralT(language);
+  const ct = getCommodoreT(language);
+  const snap = useAdmiralSnapshot();
+  const roster = useAdmiralModelRoster();
+
+  const isAdmiralScope = scope.kind === "surface" && scope.surfaceId === ADMIRAL_SURFACE_ID;
+  const state = snap.state;
+  const name = t("admiral.name");
+  const starState = state?.star.state ?? "idle";
+  const attentionTone = state?.run.phase === "error" || state?.star.reason === "admiral_turn_error" ? "coral" : "warn";
+  const attentionCount = state?.star.attentionCount ?? 0;
+  const activeDelegations = state?.star.activeDelegations ?? 0;
+  const totalActivityCount = (state?.delegations ?? []).length;
+
+  const coords = state?.coordinates ?? state?.defaults ?? ADMIRAL_DEFAULT_COORDINATES;
+  const defaults = state?.defaults ?? ADMIRAL_DEFAULT_COORDINATES;
+  const handlePickModel = useCallback((next: { readonly model?: string; readonly effort?: string; readonly speed?: string }) => {
+    const nextModel = next.model ?? coords.model;
+    const nextEffort = (next.effort ?? coords.effort) as AgentEffort;
+    const nextSpeed = (next.speed ?? coords.speed) as AdmiralSpeedChoice | undefined;
+    void setAdmiralCoordinates({
+      model: nextModel,
+      effort: nextEffort,
+      ...(nextSpeed ? { speed: nextSpeed } : {}),
+    });
+  }, [coords]);
+
+  if (!isAdmiralScope) return null;
+
+  const activityBubbleTitle = totalActivityCount > 0
+    ? t("admiral.edge.activityCount", { n: totalActivityCount })
+    : t("admiral.edge.activity");
+  const activityBubbleDetail = attentionCount > 0
+    ? t("admiral.edge.activityAttention", { n: attentionCount })
+    : activeDelegations > 0
+      ? t("admiral.edge.activityWorking", { n: activeDelegations })
+      : t("admiral.edge.activityEmpty");
+
+  const routines = state?.routines ?? [];
+  const enabledRoutines = routines.filter((r) => r.enabled).length;
+  const nextRoutine = nextAdmiralRoutineWord(ct, routines, state?.run);
+  const routinesBubbleTitle = routines.length > 0
+    ? ct("commodore.routines.count", { n: enabledRoutines, total: routines.length })
+    : ct("commodore.tasks.routines");
+  const routinesBubbleDetail = nextRoutine ?? ct("commodore.edge.routinesEmpty");
+
+  const extras: ContextRailExtraItem[] = [
+    {
+      id: "activity",
+      label: snap.railOpen ? t("admiral.rail.closeToggle") : t("admiral.rail.openToggle"),
+      icon: <ActivityChipGlyph />,
+      value: t("admiral.edge.activity"),
+      badge: attentionCount > 0 ? attentionCount : undefined,
+      dot: attentionCount === 0 && (activeDelegations > 0 || starState === "working" || starState === "complete"),
+      pressed: snap.railOpen,
+      onPress: toggleAdmiralRail,
+      bubbleTitle: activityBubbleTitle,
+      bubbleDetail: activityBubbleDetail,
+      panelTitle: t("admiral.rail.title"),
+      render: () => null,
+    },
+    {
+      id: "routines",
+      label: ct("commodore.edge.routinesAria", { summary: routinesBubbleTitle }),
+      icon: <RoutinesChipGlyph />,
+      value: ct("commodore.tasks.routines"),
+      dot: enabledRoutines > 0,
+      bubbleTitle: routinesBubbleTitle,
+      bubbleDetail: routinesBubbleDetail,
+      panelTitle: ct("commodore.tasks.routines"),
+      panelSubtitle: name,
+      render: () => (
+        <div className="commodore-edge-panel workspace-avatar-panel" data-testid="admiral-routines-panel">
+          <SharedRoutinesPanel
+            routines={routines}
+            loaded={snap.loaded}
+            online={snap.installed}
+            language={language}
+            routineTimeZone={state?.run.routineTimeZone}
+            onToggle={toggleAdmiralRoutine}
+            onRemove={removeAdmiralRoutine}
+            onRunNow={async (_routine, prompt) => {
+              const ok = await sendAdmiralMessage(prompt, language);
+              if (!ok) throw new Error("admiral_send_failed");
+            }}
+          />
+        </div>
+      ),
+    },
+  ];
+
+  const session: ContextRailSession = {
+    ...admiralContextSession(name, state?.run.context, language),
+    avatar: (
+      <AdmiralAvatar
+        state={starState}
+        activity={state?.run.step ?? null}
+        attentionTone={attentionTone}
+        hat="crown"
+        size={26}
+        decorative
+        testId="admiral-rail-avatar"
+      />
+    ),
+  };
+
+  return (
+    <>
+      {children([session], extras, {
+        settings: (
+          <SingleRoleModelRailSettings
+            name={name}
+            title={t("admiral.composer.modelMenu")}
+            language={language}
+            roster={roster}
+            value={{
+              model: coords.model,
+              effort: coords.effort,
+              ...(coords.speed ? { speed: coords.speed } : {}),
+            }}
+            fallback={{
+              model: defaults.model,
+              effort: defaults.effort,
+            }}
+            testId="admiral-model-chip"
+            onPick={handlePickModel}
+          />
+        ),
+        quota: true,
+      })}
+    </>
+  );
+};
+
+export function registerAdmiralContextRail(): () => void {
+  return registerContextRailProvider(AdmiralContextRail);
+}

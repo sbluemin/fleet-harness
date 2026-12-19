@@ -5,6 +5,8 @@ import type {
   AdmiralDelegationEvidence,
   AdmiralDelegationStatus,
 } from "@fleet-console/protocol/features/admiral/shared/contracts";
+import { routineScheduleSchema } from "../../commodore/host/schemas/types.js";
+import { nextRoutineAt } from "../../commodore/shared/routines.js";
 import type { AdmiralCommodorePort, AdmiralObjectivesPort } from "./ports.js";
 import type { AdmiralStore } from "./store.js";
 
@@ -63,6 +65,8 @@ export interface AdmiralToolDeps {
     readonly detail?: string;
   }) => void;
   readonly onTranscriptDelegation: (delegation: AdmiralDelegation, summary: string) => void;
+  readonly onRoutinesChanged?: () => void;
+  readonly now?: () => number;
   readonly sleep?: (ms: number) => Promise<void>;
 }
 
@@ -77,6 +81,7 @@ const evidenceSchema = z.object({
 }).strict();
 
 export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTool[] {
+  const now = deps.now ?? Date.now;
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
 
   const refreshDelegationFromLive = (delegation: AdmiralDelegation): {
@@ -349,6 +354,68 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
     },
   );
 
+  const listRoutines = makeTool(
+    "admiral_list_routines",
+    "List Admiral's scheduled routines with enabled state, next scheduled run timestamp, and local timezone.",
+    z.object({}).strict(),
+    () => {
+      const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+      const routines = deps.store.listRoutines().map((routine) => ({
+        ...routine,
+        nextRunAt: nextRoutineAt(routine, now()),
+      }));
+      return okResult({ timeZone, routines });
+    },
+  );
+
+  const upsertRoutine = makeTool(
+    "admiral_upsert_routine",
+    "Create or update an Admiral scheduled routine (daily local HH:mm with weekdays, every 30-1440 minutes, or once at epoch-ms). Person-paused routines cannot be re-enabled by Admiral.",
+    z.object({
+      routineId: z.string().min(1).max(128).optional().describe("Existing routine ID to update; omit to create (or update by matching name)."),
+      name: z.string().trim().min(1).max(60).describe("Unique routine name (max 20 routines)."),
+      task: z.string().trim().min(1).max(1000).describe("Instruction Admiral will execute when this routine wakes."),
+      schedule: routineScheduleSchema.describe("Daily local HH:mm + days (0=Sun..6=Sat), every 30-1440 minutes, or once at epoch-ms."),
+      enabled: z.boolean().optional().describe("Whether the routine is active (cannot override person-paused routines)."),
+    }).strict(),
+    (input) => {
+      if (deps.stopping()) return errorResult("admiral_stopping");
+      const routine = deps.store.upsertRoutine(
+        {
+          ...(input.routineId !== undefined ? { routineId: input.routineId } : {}),
+          name: input.name,
+          task: input.task,
+          schedule: input.schedule,
+          ...(input.enabled !== undefined ? { enabled: input.enabled } : {}),
+        },
+        "admiral",
+      );
+      deps.onRoutinesChanged?.();
+      return okResult({
+        routine: { ...routine, nextRunAt: nextRoutineAt(routine, now()) },
+        routines: deps.store.listRoutines().map((item) => ({ ...item, nextRunAt: nextRoutineAt(item, now()) })),
+      });
+    },
+  );
+
+  const removeRoutine = makeTool(
+    "admiral_remove_routine",
+    "Remove an Admiral scheduled routine by ID.",
+    z.object({
+      routineId: z.string().min(1).max(128).describe("Routine ID to remove."),
+      reason: z.string().trim().min(1).max(200).optional().describe("Optional reason the routine is no longer needed."),
+    }).strict(),
+    (input) => {
+      if (deps.stopping()) return errorResult("admiral_stopping");
+      const removed = deps.store.removeRoutine(input.routineId);
+      deps.onRoutinesChanged?.();
+      return okResult({
+        removedId: removed.id,
+        routines: deps.store.listRoutines().map((item) => ({ ...item, nextRunAt: nextRoutineAt(item, now()) })),
+      });
+    },
+  );
+
   return [
     listCommodores,
     delegate,
@@ -356,5 +423,8 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
     readCommodore,
     updateDelegation,
     answerCommodoreAsk,
+    listRoutines,
+    upsertRoutine,
+    removeRoutine,
   ];
 }

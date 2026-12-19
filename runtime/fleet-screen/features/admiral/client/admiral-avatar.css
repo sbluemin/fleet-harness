@@ -1,0 +1,5 @@
+/* Base layout contract for the shared 3D AdmiralAvatar canvas. */
+.admiral-avatar {
+  display: block;
+  flex: none;
+}

@@ -6,9 +6,25 @@
  */
 
 import type { AgentEffort } from "../../models/shared/models.js";
+import {
+  MAX_ROUTINES,
+  type CommodoreContextDetail,
+  type CommodoreRoutine,
+  type RoutineInput,
+  type RoutineSchedule,
+  type RoutineUpdate,
+} from "../../commodore/shared/contracts/types.js";
 
 export const ADMIRAL_CHANNEL = "admiral" as const;
 export const FLEET_ADMIRAL_TOOL_GROUP = "fleet-admiral" as const;
+export const ADMIRAL_BROWSER_SCOPE_ID = "admiral:primary" as const;
+export const MAX_ADMIRAL_ROUTINES = MAX_ROUTINES;
+
+export type AdmiralRoutineSchedule = RoutineSchedule;
+export type AdmiralRoutineInput = RoutineInput;
+export type AdmiralRoutineUpdate = RoutineUpdate;
+export type AdmiralRoutine = CommodoreRoutine;
+export type AdmiralContextDetail = CommodoreContextDetail;
 
 export const ADMIRAL_API_PATHS = {
   state: "/api/v1/admiral/state",
@@ -18,6 +34,8 @@ export const ADMIRAL_API_PATHS = {
   stop: "/api/v1/admiral/stop",
   clear: "/api/v1/admiral/clear",
   acknowledge: "/api/v1/admiral/acknowledge",
+  routineToggle: "/api/v1/admiral/routine-toggle",
+  routineRemove: "/api/v1/admiral/routine-remove",
 } as const;
 
 export const MAX_ADMIRAL_TRANSCRIPT_TEXT = 16_000;
@@ -77,6 +95,14 @@ export interface AdmiralRunStatus {
   readonly step?: string | null;
   readonly error?: string;
   readonly detail?: string;
+  readonly routineTimeZone?: string;
+  readonly routineNextRuns?: Readonly<Record<string, number>>;
+  readonly context?: {
+    readonly window: number;
+    readonly inputTokens: number;
+    readonly compactAt?: number;
+    readonly detail?: AdmiralContextDetail;
+  };
   readonly session?: {
     readonly model: string;
     readonly effort?: string;
@@ -175,7 +201,8 @@ export interface AdmiralCommodoreSummary {
 export type AdmiralTranscriptEntry =
   | { readonly seq: number; readonly at: number; readonly kind: "message"; readonly text: string; readonly turnId?: string }
   | { readonly seq: number; readonly at: number; readonly kind: "text"; readonly text: string; readonly turnId?: string }
-  | { readonly seq: number; readonly at: number; readonly kind: "tool"; readonly name: string; readonly detail?: string; readonly ok?: boolean; readonly turnId?: string }
+  | { readonly seq: number; readonly at: number; readonly kind: "thinking"; readonly text: string; readonly turnId?: string }
+  | { readonly seq: number; readonly at: number; readonly kind: "tool"; readonly name: string; readonly detail?: string; readonly ok?: boolean; readonly toolUseId?: string; readonly turnId?: string }
   | { readonly seq: number; readonly at: number; readonly kind: "delegation"; readonly delegationId: string; readonly commodoreId: string; readonly commodoreAlias: string; readonly status: AdmiralDelegationStatus; readonly summary: string; readonly objectiveId?: string; readonly turnId?: string }
   | { readonly seq: number; readonly at: number; readonly kind: "result"; readonly outcome: "ok" | "error" | "cancelled"; readonly error?: string; readonly detail?: string; readonly costUsd?: number; readonly inputTokens?: number; readonly outputTokens?: number; readonly turnId?: string }
   | { readonly seq: number; readonly at: number; readonly kind: "clear" };
@@ -183,7 +210,8 @@ export type AdmiralTranscriptEntry =
 export type AdmiralTranscriptInput =
   | { readonly kind: "message"; readonly text: string; readonly turnId?: string }
   | { readonly kind: "text"; readonly text: string; readonly turnId?: string }
-  | { readonly kind: "tool"; readonly name: string; readonly detail?: string; readonly ok?: boolean; readonly turnId?: string }
+  | { readonly kind: "thinking"; readonly text: string; readonly turnId?: string }
+  | { readonly kind: "tool"; readonly name: string; readonly detail?: string; readonly ok?: boolean; readonly toolUseId?: string; readonly turnId?: string }
   | { readonly kind: "delegation"; readonly delegationId: string; readonly commodoreId: string; readonly commodoreAlias: string; readonly status: AdmiralDelegationStatus; readonly summary: string; readonly objectiveId?: string; readonly turnId?: string }
   | { readonly kind: "result"; readonly outcome: "ok" | "error" | "cancelled"; readonly error?: string; readonly detail?: string; readonly costUsd?: number; readonly inputTokens?: number; readonly outputTokens?: number; readonly turnId?: string }
   | { readonly kind: "clear" };
@@ -197,8 +225,8 @@ export interface AdmiralTranscriptPage {
 export type AdmiralLiveEvent =
   | { readonly kind: "text-delta"; readonly text: string; readonly turnId?: string }
   | { readonly kind: "thinking-delta"; readonly text: string; readonly turnId?: string }
-  | { readonly kind: "tool-start"; readonly name: string; readonly turnId?: string }
-  | { readonly kind: "tool-end"; readonly name: string; readonly ok: boolean; readonly turnId?: string };
+  | { readonly kind: "tool-start"; readonly name: string; readonly toolUseId?: string; readonly detail?: string; readonly turnId?: string }
+  | { readonly kind: "tool-end"; readonly name: string; readonly ok: boolean; readonly toolUseId?: string; readonly turnId?: string };
 
 export interface AdmiralStateView {
   readonly enabled: boolean;
@@ -208,6 +236,7 @@ export interface AdmiralStateView {
   readonly defaults: AdmiralCoordinates;
   readonly star: AdmiralStarStatus;
   readonly run: AdmiralRunStatus;
+  readonly routines: readonly AdmiralRoutine[];
   readonly delegations: readonly AdmiralDelegation[];
   readonly activity: readonly AdmiralActivityItem[];
   readonly commodores: readonly AdmiralCommodoreSummary[];

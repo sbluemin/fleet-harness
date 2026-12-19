@@ -5,6 +5,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   ADMIRAL_API_PATHS,
+  ADMIRAL_BROWSER_SCOPE_ID,
   ADMIRAL_CHANNEL,
   type AdmiralEvent,
   type AdmiralStateView,
@@ -341,5 +342,168 @@ describe("experimental Admiral feature contract", () => {
     expect(restoredState.activity.length).toBeGreaterThanOrEqual(3);
     expect(restarted.store.transcriptRead().entries.some((entry) => entry.kind === "text" && entry.text.includes("Alpha confirmed"))).toBe(true);
     await restarted.dispose();
+  });
+
+  it("wires star voice prompt with OpenUI guide, rotates session on language change, attaches browser scope, reports context usage, and runs scheduled routines", async () => {
+    const dir = makeTempDir();
+    const events = createEventBus();
+    const harness = createHttpHarness();
+    const experiments: ConsoleExperimentSettings = { ...DEFAULT_EXPERIMENT_SETTINGS, admiral: true };
+
+    const capturedSessions: {
+      readonly systemPrompt: string;
+      readonly browserScopeId?: string;
+    }[] = [];
+    const sentPrompts: string[] = [];
+    let capturedTools: readonly ConsoleMcpTool[] = [];
+
+    const fakeAgentHost: ConsoleResidentAgentHost = {
+      createSession: async (options) => {
+        capturedSessions.push({
+          systemPrompt: options.systemPrompt,
+          ...(options.tools?.browser?.scopeId ? { browserScopeId: options.tools.browser.scopeId } : {}),
+        });
+        capturedTools = options.tools?.custom?.[0]?.tools ?? [];
+        return {
+          send: async (input) => {
+            sentPrompts.push(typeof input === "string" ? input : JSON.stringify(input));
+            options.onEvent?.({ kind: "thinking", text: "Checking starlight route." });
+            options.onEvent?.({ kind: "tool-start", id: "tool_u1", name: "admiral_list_routines", input: {} });
+            const listRoutinesTool = capturedTools.find((t) => t.name === "admiral_list_routines")!;
+            await listRoutinesTool.execute({}, { cwd: dir });
+            options.onEvent?.({ kind: "tool-end", id: "tool_u1", name: "admiral_list_routines", isError: false });
+            options.onEvent?.({ kind: "text", text: "Ready." });
+            options.onEvent?.({
+              kind: "result",
+              isError: false,
+              source: "message",
+              usage: {
+                inputTokens: 420,
+                outputTokens: 80,
+                contextTokens: 1_250,
+                costUsd: 0.005,
+              },
+            });
+          },
+          steer: () => false,
+          cancel: () => undefined,
+          contextUsage: async () => ({
+            total: 1_250,
+            max: 1_000_000,
+            compactAt: 500_000,
+            slices: [{ name: "system", tokens: 800 }],
+            memoryFiles: [],
+            mcpTools: [{ name: "admiral_list_routines", tokens: 450 }],
+            skills: [],
+          }),
+          dispose: async () => undefined,
+        };
+      },
+    };
+
+    const admiral = createAdmiralFeature({
+      consoleDataDir: dir,
+      events,
+      experiments: { read: () => experiments },
+      http: harness.http,
+      security: harness.security,
+      commodores: {
+        listCommodores: () => [],
+        dispatchToCommodore: () => { throw new Error("unexpected"); },
+        readCommodore: () => null,
+        answerCommodoreAsk: () => { throw new Error("unexpected"); },
+      },
+      objectives: { listObjectives: () => [] },
+      agentHost: fakeAgentHost,
+    });
+
+    const msgRoute = admiral.routes.find((r) => r.path === ADMIRAL_API_PATHS.message)!;
+    const toggleRoute = admiral.routes.find((r) => r.path === ADMIRAL_API_PATHS.routineToggle)!;
+    const removeRoute = admiral.routes.find((r) => r.path === ADMIRAL_API_PATHS.routineRemove)!;
+
+    // 1. Korean turn: verifies star voice, OpenUI guide, browser scopeId, thinking/toolUseId transcript, and run.context.
+    harness.setBody({ text: "안녕 제독", language: "ko" });
+    await msgRoute.handler({ req: harness.req("POST"), res: harness.res(), pathname: ADMIRAL_API_PATHS.message });
+    await admiral.runtime.waitForIdle();
+    // Allow async contextUsage() microtask to settle.
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    expect(capturedSessions).toHaveLength(1);
+    expect(capturedSessions[0]?.systemPrompt).toContain("# Character & Voice");
+    expect(capturedSessions[0]?.systemPrompt).toContain("제독");
+    expect(capturedSessions[0]?.systemPrompt).toContain("openui-lang");
+    expect(capturedSessions[0]?.browserScopeId).toBe(ADMIRAL_BROWSER_SCOPE_ID);
+
+    const stateKo = admiral.runtime.stateView();
+    expect(stateKo.run.context?.window).toBe(1_000_000);
+    expect(stateKo.run.context?.inputTokens).toBe(1_250);
+    expect(stateKo.run.context?.compactAt).toBe(500_000);
+    expect(stateKo.run.context?.detail?.total).toBe(1_250);
+    expect(stateKo.run.routineTimeZone).toBeTruthy();
+
+    const entries = admiral.store.transcriptRead().entries;
+    expect(entries.some((e) => e.kind === "thinking" && e.text.includes("Checking starlight"))).toBe(true);
+    expect(entries.some((e) => e.kind === "tool" && e.toolUseId === "tool_u1" && e.name === "admiral_list_routines")).toBe(true);
+
+    // 2. Language switch to English opens a fresh session with English voice prompt.
+    harness.setBody({ text: "Switch to English", language: "en" });
+    await msgRoute.handler({ req: harness.req("POST"), res: harness.res(), pathname: ADMIRAL_API_PATHS.message });
+    await admiral.runtime.waitForIdle();
+
+    expect(capturedSessions).toHaveLength(2);
+    expect(capturedSessions[1]?.systemPrompt).toContain("# Character & Voice");
+    expect(capturedSessions[1]?.systemPrompt).toContain("Refer to yourself as Admiral");
+    expect(capturedSessions[1]?.browserScopeId).toBe(ADMIRAL_BROWSER_SCOPE_ID);
+
+    // 3. Routine MCP upsert, HTTP toggle (person pause protection), HTTP remove, and scheduled wake execution.
+    const upsertTool = capturedTools.find((t) => t.name === "admiral_upsert_routine")!;
+    const toolCtx = { cwd: dir };
+    const createdRes = await upsertTool.execute({
+      name: "Morning briefing",
+      task: "Summarize Commodore statuses",
+      schedule: { kind: "every", minutes: 60 },
+    }, toolCtx) as { readonly isError?: boolean; readonly structuredContent?: { readonly routine: { readonly id: string } } };
+    expect(createdRes.isError).toBe(false);
+    const routineId = createdRes.structuredContent!.routine.id;
+    expect(admiral.runtime.stateView().routines).toHaveLength(1);
+    expect(admiral.runtime.stateView().run.routineNextRuns?.[routineId]).toBeGreaterThan(Date.now());
+
+    // Person pauses routine via HTTP route -> Admiral cannot re-enable it.
+    harness.setBody({ routineId, enabled: false });
+    await toggleRoute.handler({ req: harness.req("POST"), res: harness.res(), pathname: ADMIRAL_API_PATHS.routineToggle });
+    expect(harness.writes.at(-1)?.status).toBe(200);
+    expect((harness.writes.at(-1)?.body as AdmiralStateView).routines[0]?.pausedBy).toBe("person");
+
+    const blockedReenable = await upsertTool.execute({
+      routineId,
+      name: "Morning briefing",
+      task: "Summarize Commodore statuses",
+      schedule: { kind: "every", minutes: 60 },
+      enabled: true,
+    }, toolCtx) as { readonly isError?: boolean };
+    expect(blockedReenable.isError).toBe(true);
+
+    // Remove via HTTP route.
+    harness.setBody({ routineId });
+    await removeRoute.handler({ req: harness.req("POST"), res: harness.res(), pathname: ADMIRAL_API_PATHS.routineRemove });
+    expect(harness.writes.at(-1)?.status).toBe(200);
+    expect((harness.writes.at(-1)?.body as AdmiralStateView).routines).toHaveLength(0);
+
+    // Scheduled `once` routine fires automatically and wakes Admiral.
+    const promptsBefore = sentPrompts.length;
+    await upsertTool.execute({
+      name: "Quick check",
+      task: "Verify deployment health",
+      schedule: { kind: "once", at: Date.now() + 25 },
+    }, toolCtx);
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    await admiral.runtime.waitForIdle();
+    expect(sentPrompts.length).toBeGreaterThan(promptsBefore);
+    expect(sentPrompts.at(-1)).toContain("Quick check");
+    expect(sentPrompts.at(-1)).toContain("Verify deployment health");
+    // One-shot routine is cleared after running.
+    expect(admiral.runtime.stateView().routines).toHaveLength(0);
+
+    await admiral.dispose();
   });
 });

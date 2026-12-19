@@ -1,0 +1,1160 @@
+import type { AdmiralStarState } from "@fleet-console/protocol/features/admiral/shared/contracts";
+import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
+import { MAX_GL_SIZE, type MongleRgb } from "@fleet-console/ui/mongle-3d-glsl";
+import { currentAvatarFuzz, planAtlasBatches, type AtlasBatch } from "@fleet-console/ui/mongle-3d-renderer";
+import {
+  ADMIRAL_FRAG_SRC,
+  ADMIRAL_HAT_CODE,
+  ADMIRAL_IDLE_TRICKS,
+  ADMIRAL_PITCH,
+  ADMIRAL_POSE_TRANSITION_MS,
+  ADMIRAL_STATE_CODE,
+  ADMIRAL_TRICK_DURATION_MS,
+  ADMIRAL_TRICK_MAX_INTERVAL_MS,
+  ADMIRAL_TRICK_MIN_INTERVAL_MS,
+  ADMIRAL_VERT_SRC,
+  ADMIRAL_YAW,
+  computeAdmiralRig,
+  createEmptyAdmiralRig,
+  resolveAdmiralStarRgb,
+  type AdmiralAnimRig,
+  type AdmiralAttentionTone,
+  type AdmiralAvatarHat,
+  type AdmiralStarTrick,
+} from "./admiral-3d-glsl.js";
+
+/**
+ * Admiral 3D 별빛 요정(황금 왕관 기본 착용) 공용 오프스크린 WebGL2 렌더러.
+ *
+ * 하나의 공유 WebGL2 컨텍스트(`OffscreenCanvas` 또는 숨김 `<canvas>`)로 사이드바(20px)·카드레일(26px)·
+ * 상단 아바타 헤더(80px) 등 여러 마운트 인스턴스를 아틀라스 묶음 렌더링해 각 캔버스에 복사한다.
+ * - IntersectionObserver·숨은 탭·inert 레이어를 존중해 보이지 않는 캔버스의 GPU 비용을 0으로 유지한다.
+ * - `prefers-reduced-motion: reduce` 및 `data-state-motion="inactive"`에서는 랜덤 트릭·회전을 중단하고 정적 자세를 유지한다.
+ * - `data-state-motion="stepped"`에서는 저빈도 페이싱(작업/트릭 30fps, 대기 10fps)을 유지한다.
+ * - WebGL2 불가 환경(jsdom 등)에서는 예외 없이 2D 캔버스 폴백(`data-star-renderer="fallback"`)으로 안전 전환한다.
+ */
+
+export interface Admiral3DSpec {
+  readonly state: AdmiralStarState;
+  readonly activity: string | null;
+  readonly attentionTone: AdmiralAttentionTone;
+  readonly hat: AdmiralAvatarHat;
+  readonly tone: IdentityTone;
+  readonly size: number;
+}
+
+export type AdmiralRendererKind = "webgl2" | "fallback";
+export type AdmiralMotionMode = "active" | "stepped" | "frozen";
+export type AdmiralStarPhase = "static" | "idle" | "working" | "complete" | "attention" | "trick";
+
+export interface AdmiralRenderStats {
+  frames: number;
+  timerWakes: number;
+  draws: number;
+  sharedDraws: number;
+  snapshots: number;
+  copies: number;
+  fallbackDraws: number;
+  tricksStarted: number;
+}
+
+interface FramePacing {
+  readonly gate: number;
+  readonly period: number;
+  readonly anchored: boolean;
+}
+
+const EVERY_FRAME: FramePacing = { gate: 0, period: 0, anchored: false };
+const STEPPED_ACTIVE_PACING: FramePacing = { gate: 1000 / 30 - 4, period: 1000 / 30, anchored: true };
+const STEPPED_IDLE_PACING: FramePacing = { gate: 100 - 4, period: 100, anchored: true };
+const SMALL_IDLE_PACING: FramePacing = { gate: 34, period: 34, anchored: false };
+
+const ATLAS_MAX_SIZE = 1024;
+const ATLAS_GRANULE = 64;
+const ATLAS_SHRINK_AFTER_MS = 2000;
+const WAKE_EARLY_MS = 4;
+const RAF_CHAIN_MS = 20;
+const LINK_POLL_MS = 40;
+const MIN_INTERSECTION = 0.000001;
+const FRAME_ATTR_INTERVAL_MS = 500;
+
+interface Uniforms {
+  readonly uTime: WebGLUniformLocation | null;
+  readonly uFuzz: WebGLUniformLocation | null;
+  readonly uYaw: WebGLUniformLocation | null;
+  readonly uPitch: WebGLUniformLocation | null;
+  readonly uState: WebGLUniformLocation | null;
+  readonly uAttentionTone: WebGLUniformLocation | null;
+  readonly uHat: WebGLUniformLocation | null;
+  readonly uMini: WebGLUniformLocation | null;
+  readonly uLightBg: WebGLUniformLocation | null;
+  readonly uBaseCol: WebGLUniformLocation | null;
+  readonly uFragOffset: WebGLUniformLocation | null;
+  readonly uLoopZero: WebGLUniformLocation | null;
+  readonly uRig0: WebGLUniformLocation | null;
+  readonly uRig1: WebGLUniformLocation | null;
+  readonly uRig2: WebGLUniformLocation | null;
+  readonly uRig3: WebGLUniformLocation | null;
+  readonly uRig4: WebGLUniformLocation | null;
+  readonly uRigExprMode: WebGLUniformLocation | null;
+}
+
+interface ParallelShaderCompileExt {
+  readonly COMPLETION_STATUS_KHR: number;
+}
+
+type ProgramSlot =
+  | { readonly status: "linking"; readonly program: WebGLProgram; readonly vs: WebGLShader; readonly fs: WebGLShader }
+  | { readonly status: "ready"; readonly program: WebGLProgram; readonly uniforms: Uniforms }
+  | { readonly status: "failed" };
+
+type GlSurface = HTMLCanvasElement | OffscreenCanvas;
+
+interface SharedEngine {
+  surface: GlSurface;
+  gl: WebGL2RenderingContext;
+  parallelCompile: ParallelShaderCompileExt | null;
+  program: ProgramSlot | null;
+  bitmapSnapshot: boolean;
+  oversizedSince: number | null;
+}
+
+interface DrawParams {
+  readonly time: number;
+  readonly fuzz: number;
+  readonly state: number;
+  readonly attentionTone: number;
+  readonly hat: number;
+  readonly mini: number;
+  readonly lightBg: number;
+  readonly color: MongleRgb;
+  readonly rig: AdmiralAnimRig;
+}
+
+interface DrawJob {
+  readonly key: string;
+  readonly res: number;
+  readonly params: DrawParams;
+  readonly targets: MountedAdmiral[];
+}
+
+interface MountedAdmiral {
+  readonly canvas: HTMLCanvasElement;
+  readonly observed: boolean;
+  spec: Admiral3DSpec;
+  lastRenderedAt: number;
+  frozenKey: string | null;
+  lastDrawKey: string | null;
+  ctx: CanvasRenderingContext2D | null | undefined;
+  prevState: AdmiralStarState;
+  transProgress: number;
+  transStartedAt: number;
+  activeTrick: AdmiralStarTrick;
+  lastTrick: Exclude<AdmiralStarTrick, "none"> | null;
+  trickStartedAt: number;
+  trickDurationMs: number;
+  nextTrickAt: number | null;
+  trickCount: number;
+  renderedFrames: number;
+  lastFrameAttrAt: number;
+  domRenderer: AdmiralRendererKind | null;
+  domTrick: AdmiralStarTrick | null;
+  domTrickCount: number;
+  domMotion: AdmiralMotionMode | null;
+  domPhase: AdmiralStarPhase | null;
+}
+
+interface NextDue {
+  gate: number;
+  target: number;
+}
+
+let engine: SharedEngine | null = null;
+let engineUnavailable = false;
+let rafId: number | null = null;
+let timerId: ReturnType<typeof setTimeout> | null = null;
+let wakeTarget: number | null = null;
+let chainedFrom: number | null = null;
+let vsyncMs: number | null = null;
+let startTime = 0;
+let documentObserved = false;
+let intersectionObserver: IntersectionObserver | null = null;
+let osReducedMotion = false;
+let randomSource: () => number = () => Math.random();
+
+const mounted = new Map<HTMLCanvasElement, MountedAdmiral>();
+const intersecting = new Set<MountedAdmiral>();
+const visible = new Set<MountedAdmiral>();
+
+const renderStats: AdmiralRenderStats = {
+  frames: 0,
+  timerWakes: 0,
+  draws: 0,
+  sharedDraws: 0,
+  snapshots: 0,
+  copies: 0,
+  fallbackDraws: 0,
+  tricksStarted: 0,
+};
+
+if (typeof globalThis !== "undefined") {
+  (globalThis as { __fleetAdmiralRenderStats?: AdmiralRenderStats }).__fleetAdmiralRenderStats = renderStats;
+}
+
+export function readAdmiralRenderStats(): AdmiralRenderStats {
+  return { ...renderStats };
+}
+
+/** 테스트 전용 난수 주입기(운영에서는 기본 `Math.random` 유지). */
+export function setAdmiralTrickRandomForTest(fn: (() => number) | null): void {
+  randomSource = fn ?? (() => Math.random());
+}
+
+function nowMs(): number {
+  return typeof performance !== "undefined" ? performance.now() : Date.now();
+}
+
+function isLightTheme(): boolean {
+  return typeof document !== "undefined" && document.documentElement?.dataset?.theme === "light";
+}
+
+function currentMotionMode(): AdmiralMotionMode {
+  if (osReducedMotion) return "frozen";
+  const ds = typeof document !== "undefined" ? document.documentElement?.dataset?.stateMotion : undefined;
+  if (ds === "inactive") return "frozen";
+  if (ds === "stepped") return "stepped";
+  return "active";
+}
+
+function resolvePhase(state: AdmiralStarState, trick: AdmiralStarTrick, motion: AdmiralMotionMode): AdmiralStarPhase {
+  if (motion === "frozen") return "static";
+  if (state === "idle" && trick !== "none") return "trick";
+  return state;
+}
+
+function syncCanvasDom(
+  entry: MountedAdmiral,
+  rendererKind: AdmiralRendererKind,
+  motion: AdmiralMotionMode,
+  now: number,
+  frameIncremented: boolean,
+): void {
+  const ds = entry.canvas.dataset;
+  if (!ds) return;
+  if (entry.domRenderer !== rendererKind) {
+    entry.domRenderer = rendererKind;
+    ds.starRenderer = rendererKind;
+  }
+  if (entry.domTrick !== entry.activeTrick) {
+    entry.domTrick = entry.activeTrick;
+    ds.starTrick = entry.activeTrick;
+  }
+  if (entry.domTrickCount !== entry.trickCount) {
+    entry.domTrickCount = entry.trickCount;
+    ds.starTrickCount = String(entry.trickCount);
+  }
+  if (entry.domMotion !== motion) {
+    entry.domMotion = motion;
+    ds.starMotion = motion;
+  }
+  const phase = resolvePhase(entry.spec.state, entry.activeTrick, motion);
+  if (entry.domPhase !== phase) {
+    entry.domPhase = phase;
+    ds.starPhase = phase;
+  }
+  if (frameIncremented) {
+    if (entry.renderedFrames === 1 || (motion !== "frozen" && now - entry.lastFrameAttrAt >= FRAME_ATTR_INTERVAL_MS)) {
+      entry.lastFrameAttrAt = now;
+      ds.starFrames = String(entry.renderedFrames);
+    }
+  }
+}
+
+function nextTrickIntervalMs(): number {
+  const r = Math.min(0.999999, Math.max(0, randomSource()));
+  return ADMIRAL_TRICK_MIN_INTERVAL_MS + r * (ADMIRAL_TRICK_MAX_INTERVAL_MS - ADMIRAL_TRICK_MIN_INTERVAL_MS);
+}
+
+function pickNextIdleTrick(lastTrick: Exclude<AdmiralStarTrick, "none"> | null): Exclude<AdmiralStarTrick, "none"> {
+  const candidates = lastTrick
+    ? ADMIRAL_IDLE_TRICKS.filter((t) => t !== lastTrick)
+    : ADMIRAL_IDLE_TRICKS;
+  const r = Math.min(0.999999, Math.max(0, randomSource()));
+  const idx = Math.floor(r * candidates.length);
+  return candidates[idx] ?? ADMIRAL_IDLE_TRICKS[0]!;
+}
+
+function resetEntryTrick(entry: MountedAdmiral): void {
+  entry.activeTrick = "none";
+  entry.trickStartedAt = 0;
+  entry.trickDurationMs = 0;
+  entry.nextTrickAt = null;
+}
+
+function advanceIdleTrick(entry: MountedAdmiral, now: number, frozen: boolean): number {
+  if (frozen || entry.spec.state !== "idle") {
+    if (entry.activeTrick !== "none" || entry.nextTrickAt !== null) {
+      resetEntryTrick(entry);
+    }
+    return 0;
+  }
+
+  if (entry.activeTrick !== "none") {
+    const progress = (now - entry.trickStartedAt) / Math.max(1, entry.trickDurationMs);
+    if (progress >= 1) {
+      entry.activeTrick = "none";
+      entry.trickStartedAt = 0;
+      entry.trickDurationMs = 0;
+      entry.nextTrickAt = now + nextTrickIntervalMs();
+      return 0;
+    }
+    return Math.max(0, progress);
+  }
+
+  if (entry.nextTrickAt === null) {
+    entry.nextTrickAt = now + nextTrickIntervalMs();
+    return 0;
+  }
+
+  if (now >= entry.nextTrickAt) {
+    const chosen = pickNextIdleTrick(entry.lastTrick);
+    entry.activeTrick = chosen;
+    entry.lastTrick = chosen;
+    entry.trickStartedAt = now;
+    entry.trickDurationMs = ADMIRAL_TRICK_DURATION_MS[chosen];
+    entry.nextTrickAt = null;
+    entry.trickCount += 1;
+    renderStats.tricksStarted += 1;
+    return 0;
+  }
+
+  return 0;
+}
+
+function hiddenByInertLayer(canvas: HTMLCanvasElement): boolean {
+  if (typeof document === "undefined" || (canvas.ownerDocument && canvas.ownerDocument !== document)) return false;
+  let layer = canvas.closest?.("[inert]");
+  while (layer) {
+    if (typeof window !== "undefined" && typeof window.getComputedStyle === "function") {
+      if (window.getComputedStyle(layer).opacity === "0") return true;
+    }
+    layer = layer.parentElement?.closest("[inert]") ?? null;
+  }
+  return false;
+}
+
+function releaseCanvasBacking(entry: MountedAdmiral): void {
+  entry.ctx = undefined;
+  entry.frozenKey = null;
+  entry.lastDrawKey = null;
+  if (entry.canvas.width !== 0) entry.canvas.width = 0;
+  if (entry.canvas.height !== 0) entry.canvas.height = 0;
+}
+
+function refreshVisibility(entries: Iterable<MountedAdmiral>): void {
+  const newlyVisible: MountedAdmiral[] = [];
+  const toRelease: MountedAdmiral[] = [];
+  for (const entry of entries) {
+    if (intersecting.has(entry) && !hiddenByInertLayer(entry.canvas)) {
+      if (visible.has(entry)) continue;
+      visible.add(entry);
+      newlyVisible.push(entry);
+    } else if (visible.delete(entry)) {
+      toRelease.push(entry);
+    }
+  }
+  for (const entry of toRelease) {
+    resetEntryTrick(entry);
+    releaseCanvasBacking(entry);
+  }
+  if (newlyVisible.length > 0) renderEntriesNow(newlyVisible);
+  if (visible.size === 0) stopLoop();
+}
+
+function handleIntersectionEntries(entries: readonly IntersectionObserverEntry[]): void {
+  const changed = new Set<MountedAdmiral>();
+  for (const item of entries) {
+    const entry = mounted.get(item.target as HTMLCanvasElement);
+    if (!entry?.observed) continue;
+    if (item.isIntersecting && (item.intersectionRatio ?? 1) >= MIN_INTERSECTION) {
+      intersecting.add(entry);
+    } else {
+      intersecting.delete(entry);
+    }
+    changed.add(entry);
+  }
+  refreshVisibility(changed);
+}
+
+function invalidateAllStatic(): void {
+  const motion = currentMotionMode();
+  for (const entry of mounted.values()) {
+    entry.frozenKey = null;
+    entry.lastDrawKey = null;
+    if (motion === "frozen") resetEntryTrick(entry);
+  }
+  scheduleLoop();
+}
+
+function ensureDocumentObservers(): void {
+  if (documentObserved || typeof window === "undefined" || typeof document === "undefined") return;
+  documentObserved = true;
+
+  if (typeof window.matchMedia === "function") {
+    const query = window.matchMedia("(prefers-reduced-motion: reduce)");
+    osReducedMotion = query.matches;
+    query.addEventListener?.("change", (event) => {
+      osReducedMotion = event.matches;
+      invalidateAllStatic();
+    });
+  }
+
+  document.addEventListener?.("visibilitychange", () => {
+    if (document.hidden) {
+      stopLoop();
+    } else {
+      scheduleLoop();
+    }
+  });
+
+  if (typeof MutationObserver !== "undefined" && document.documentElement) {
+    const observer = new MutationObserver(() => {
+      invalidateAllStatic();
+    });
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["data-theme", "data-state-motion"],
+    });
+
+    const layers = new MutationObserver(() => refreshVisibility(intersecting));
+    layers.observe(document.documentElement, { subtree: true, attributes: true, attributeFilter: ["inert"] });
+    const onOpacityChange = (event: TransitionEvent) => {
+      if (event.propertyName === "opacity" && event.target instanceof Element && event.target.hasAttribute("inert")) {
+        refreshVisibility(intersecting);
+      }
+    };
+    document.addEventListener?.("transitionend", onOpacityChange, true);
+    document.addEventListener?.("transitioncancel", onOpacityChange, true);
+  }
+
+  if (typeof IntersectionObserver !== "undefined") {
+    intersectionObserver = new IntersectionObserver(handleIntersectionEntries, { threshold: MIN_INTERSECTION });
+  }
+}
+
+function readUniforms(gl: WebGL2RenderingContext, program: WebGLProgram): Uniforms {
+  return {
+    uTime: gl.getUniformLocation(program, "uTime"),
+    uFuzz: gl.getUniformLocation(program, "uFuzz"),
+    uYaw: gl.getUniformLocation(program, "uYaw"),
+    uPitch: gl.getUniformLocation(program, "uPitch"),
+    uState: gl.getUniformLocation(program, "uState"),
+    uAttentionTone: gl.getUniformLocation(program, "uAttentionTone"),
+    uHat: gl.getUniformLocation(program, "uHat"),
+    uMini: gl.getUniformLocation(program, "uMini"),
+    uLightBg: gl.getUniformLocation(program, "uLightBg"),
+    uBaseCol: gl.getUniformLocation(program, "uBaseCol"),
+    uFragOffset: gl.getUniformLocation(program, "uFragOffset"),
+    uLoopZero: gl.getUniformLocation(program, "uLoopZero"),
+    uRig0: gl.getUniformLocation(program, "uRig0"),
+    uRig1: gl.getUniformLocation(program, "uRig1"),
+    uRig2: gl.getUniformLocation(program, "uRig2"),
+    uRig3: gl.getUniformLocation(program, "uRig3"),
+    uRig4: gl.getUniformLocation(program, "uRig4"),
+    uRigExprMode: gl.getUniformLocation(program, "uRigExprMode"),
+  };
+}
+
+function finalizeProgramSlot(
+  activeEngine: SharedEngine,
+  program: WebGLProgram,
+  vs: WebGLShader,
+  fs: WebGLShader,
+): ProgramSlot | null {
+  const { gl } = activeEngine;
+  gl.deleteShader(vs);
+  gl.deleteShader(fs);
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+    gl.deleteProgram(program);
+    if (gl.isContextLost?.() === true) {
+      activeEngine.program = null;
+      return null;
+    }
+    const failed: ProgramSlot = { status: "failed" };
+    activeEngine.program = failed;
+    return failed;
+  }
+  const ready: ProgramSlot = { status: "ready", program, uniforms: readUniforms(gl, program) };
+  activeEngine.program = ready;
+  return ready;
+}
+
+function ensureProgram(activeEngine: SharedEngine): ProgramSlot | null {
+  const existing = activeEngine.program;
+  const { gl, parallelCompile } = activeEngine;
+  if (existing) {
+    if (existing.status !== "linking") return existing;
+    if (parallelCompile && gl.isContextLost?.() !== true) {
+      if (!gl.getProgramParameter(existing.program, parallelCompile.COMPLETION_STATUS_KHR)) {
+        return existing;
+      }
+    }
+    return finalizeProgramSlot(activeEngine, existing.program, existing.vs, existing.fs);
+  }
+
+  const vs = gl.createShader(gl.VERTEX_SHADER);
+  const fs = gl.createShader(gl.FRAGMENT_SHADER);
+  const program = gl.createProgram();
+  if (!vs || !fs || !program) {
+    if (vs) gl.deleteShader(vs);
+    if (fs) gl.deleteShader(fs);
+    if (program) gl.deleteProgram(program);
+    if (gl.isContextLost?.() === true) return null;
+    const failed: ProgramSlot = { status: "failed" };
+    activeEngine.program = failed;
+    return failed;
+  }
+
+  gl.shaderSource(vs, ADMIRAL_VERT_SRC);
+  gl.compileShader(vs);
+  gl.shaderSource(fs, ADMIRAL_FRAG_SRC);
+  gl.compileShader(fs);
+  gl.attachShader(program, vs);
+  gl.attachShader(program, fs);
+  gl.linkProgram(program);
+
+  if (parallelCompile && gl.isContextLost?.() !== true) {
+    if (!gl.getProgramParameter(program, parallelCompile.COMPLETION_STATUS_KHR)) {
+      const linking: ProgramSlot = { status: "linking", program, vs, fs };
+      activeEngine.program = linking;
+      return linking;
+    }
+  }
+
+  return finalizeProgramSlot(activeEngine, program, vs, fs);
+}
+
+const GL_ATTRIBUTES = {
+  alpha: true,
+  antialias: false,
+  premultipliedAlpha: false,
+  powerPreference: "low-power",
+} as const;
+
+function createSurface(): { surface: GlSurface; gl: WebGL2RenderingContext; bitmapSnapshot: boolean } | null {
+  try {
+    if (typeof OffscreenCanvas !== "undefined" && typeof OffscreenCanvas.prototype.transferToImageBitmap === "function") {
+      const surface = new OffscreenCanvas(ATLAS_GRANULE, ATLAS_GRANULE);
+      const gl = surface.getContext("webgl2", { ...GL_ATTRIBUTES, preserveDrawingBuffer: false }) as WebGL2RenderingContext | null;
+      if (gl) return { surface, gl, bitmapSnapshot: true };
+    }
+  } catch {
+    // OffscreenCanvas WebGL2 미지원 시 숨김 DOM 캔버스로 폴백
+  }
+  if (typeof document === "undefined" || typeof document.createElement !== "function") return null;
+  try {
+    const surface = document.createElement("canvas");
+    surface.width = ATLAS_GRANULE;
+    surface.height = ATLAS_GRANULE;
+    const gl = surface.getContext("webgl2", { ...GL_ATTRIBUTES, preserveDrawingBuffer: true });
+    if (gl) return { surface, gl, bitmapSnapshot: false };
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function initEngine(): SharedEngine | null {
+  if (engine) return engine;
+  if (engineUnavailable || typeof document === "undefined") return null;
+
+  const created = createSurface();
+  if (!created) {
+    engineUnavailable = true;
+    return null;
+  }
+  const { surface, gl, bitmapSnapshot } = created;
+  if (gl.isContextLost?.() === true) return null;
+
+  const rawExt = gl.getExtension?.("KHR_parallel_shader_compile") as ParallelShaderCompileExt | null | undefined;
+  const parallelCompile = rawExt && typeof rawExt.COMPLETION_STATUS_KHR === "number" ? rawExt : null;
+
+  const vao = gl.createVertexArray?.();
+  if (vao) gl.bindVertexArray(vao);
+  gl.enable(gl.SCISSOR_TEST);
+  gl.clearColor(0, 0, 0, 0);
+
+  surface.addEventListener?.("webglcontextlost", (event: Event) => {
+    event.preventDefault?.();
+    engine = null;
+    stopLoop();
+  });
+  surface.addEventListener?.("webglcontextrestored", () => {
+    engine = null;
+    engineUnavailable = false;
+    invalidateAllStatic();
+  });
+
+  engine = {
+    surface,
+    gl,
+    parallelCompile,
+    program: null,
+    bitmapSnapshot,
+    oversizedSince: null,
+  };
+  if (startTime === 0) startTime = nowMs();
+  return engine;
+}
+
+function resolveCanvasResolution(size: number): number {
+  const dpr = typeof window !== "undefined" ? Math.min(window.devicePixelRatio || 1, 2.5) : 1;
+  const target = Math.ceil(Math.max(16, size) * dpr);
+  if (size <= 24) return Math.min(Math.max(target, 56), 72);
+  if (size <= 48) return Math.min(Math.max(target, 96), 144);
+  return Math.min(Math.max(target, 160), MAX_GL_SIZE);
+}
+
+function ceilToGranule(value: number): number {
+  return Math.min(ATLAS_MAX_SIZE, Math.max(ATLAS_GRANULE, Math.ceil(value / ATLAS_GRANULE) * ATLAS_GRANULE));
+}
+
+function fitSurface(activeEngine: SharedEngine, width: number, height: number, now: number): void {
+  const { surface } = activeEngine;
+  const needW = ceilToGranule(width);
+  const needH = ceilToGranule(height);
+  if (surface.width < needW || surface.height < needH) {
+    surface.width = Math.max(surface.width, needW);
+    surface.height = Math.max(surface.height, needH);
+    activeEngine.oversizedSince = null;
+    return;
+  }
+  if (surface.width * surface.height > 4 * needW * needH) {
+    if (activeEngine.oversizedSince === null) {
+      activeEngine.oversizedSince = now;
+    } else if (now - activeEngine.oversizedSince >= ATLAS_SHRINK_AFTER_MS) {
+      surface.width = needW;
+      surface.height = needH;
+      activeEngine.oversizedSince = null;
+    }
+    return;
+  }
+  activeEngine.oversizedSince = null;
+}
+
+function drawKey(res: number, p: DrawParams): string {
+  const r = p.rig;
+  return `${res}|${p.time.toFixed(3)}|${p.fuzz.toFixed(2)}|${p.state}|${p.attentionTone}|${p.hat}|${p.mini}|${p.lightBg}|${p.color.join(",")}|${r.offX.toFixed(3)},${r.offY.toFixed(3)},${r.roll.toFixed(3)},${r.yawAdd.toFixed(3)},${r.pitchAdd.toFixed(3)},${r.wingFlapL.toFixed(2)},${r.wingFlapR.toFixed(2)},${r.hatBounce.toFixed(3)},${r.supermanPose.toFixed(2)},${r.fightPose.toFixed(3)},${r.auraBoost.toFixed(3)},${r.exprMode}`;
+}
+
+function applyUniforms(gl: WebGL2RenderingContext, u: Uniforms, p: DrawParams): void {
+  const r = p.rig;
+  gl.uniform1f(u.uTime, p.time);
+  gl.uniform1f(u.uFuzz, p.fuzz);
+  gl.uniform1f(u.uYaw, ADMIRAL_YAW);
+  gl.uniform1f(u.uPitch, ADMIRAL_PITCH);
+  gl.uniform1i(u.uState, p.state);
+  gl.uniform1i(u.uAttentionTone, p.attentionTone);
+  gl.uniform1i(u.uHat, p.hat);
+  gl.uniform1i(u.uMini, p.mini);
+  gl.uniform1i(u.uLightBg, p.lightBg);
+  gl.uniform3f(u.uBaseCol, p.color[0], p.color[1], p.color[2]);
+  gl.uniform1i(u.uLoopZero, 0);
+  gl.uniform4f(u.uRig0, r.offX, r.offY, r.offZ, r.roll);
+  gl.uniform4f(u.uRig1, r.scaleX, r.scaleY, r.scaleZ, r.yawAdd);
+  gl.uniform4f(u.uRig2, r.pitchAdd, r.eyeX, r.eyeY, r.eyeBlink);
+  gl.uniform4f(u.uRig3, r.wingFlapL, r.wingFlapR, r.hatBounce, r.supermanPose);
+  gl.uniform4f(u.uRig4, r.fightPose, r.legStride, r.auraBoost, r.blushAdd);
+  gl.uniform1i(u.uRigExprMode, r.exprMode);
+}
+
+function get2DContextSafe(entry: MountedAdmiral): CanvasRenderingContext2D | null {
+  if (entry.ctx !== undefined) return entry.ctx;
+  try {
+    entry.ctx = entry.canvas.getContext?.("2d") ?? null;
+  } catch {
+    entry.ctx = null;
+  }
+  return entry.ctx;
+}
+
+function copyToTarget(
+  entry: MountedAdmiral,
+  source: CanvasImageSource,
+  x: number,
+  y: number,
+  res: number,
+  motion: AdmiralMotionMode,
+  now: number,
+): void {
+  const { canvas } = entry;
+  if (canvas.width !== res || canvas.height !== res) {
+    canvas.width = res;
+    canvas.height = res;
+  }
+  const ctx = get2DContextSafe(entry);
+  if (ctx) {
+    ctx.clearRect(0, 0, res, res);
+    ctx.drawImage(source, x, y, res, res, 0, 0, res, res);
+    renderStats.copies += 1;
+  }
+  entry.renderedFrames += 1;
+  syncCanvasDom(entry, "webgl2", motion, now, true);
+}
+
+function copyBatch(
+  batch: AtlasBatch,
+  jobs: readonly DrawJob[],
+  source: CanvasImageSource,
+  motion: AdmiralMotionMode,
+  now: number,
+): void {
+  for (const slot of batch.slots) {
+    const job = jobs[slot.index];
+    if (!job) continue;
+    for (const target of job.targets) {
+      copyToTarget(target, source, slot.x, slot.y, job.res, motion, now);
+    }
+  }
+}
+
+function renderJobs(
+  activeEngine: SharedEngine,
+  programSlot: Extract<ProgramSlot, { status: "ready" }>,
+  jobs: readonly DrawJob[],
+  motion: AdmiralMotionMode,
+  now: number,
+): void {
+  const { gl } = activeEngine;
+  gl.useProgram(programSlot.program);
+  for (const batch of planAtlasBatches(jobs.map((job) => job.res), ATLAS_MAX_SIZE)) {
+    fitSurface(activeEngine, batch.width, batch.height, now);
+    const surfaceHeight = activeEngine.surface.height;
+    for (const slot of batch.slots) {
+      const job = jobs[slot.index];
+      if (!job) continue;
+      const vpY = surfaceHeight - slot.y - job.res;
+      gl.viewport(slot.x, vpY, job.res, job.res);
+      gl.scissor(slot.x, vpY, job.res, job.res);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      applyUniforms(gl, programSlot.uniforms, job.params);
+      gl.uniform2f(programSlot.uniforms.uFragOffset, -slot.x, MAX_GL_SIZE - job.res - vpY);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      renderStats.draws += 1;
+      renderStats.sharedDraws += job.targets.length - 1;
+    }
+
+    renderStats.snapshots += 1;
+    if (activeEngine.bitmapSnapshot) {
+      const bitmap = (activeEngine.surface as OffscreenCanvas).transferToImageBitmap();
+      try {
+        copyBatch(batch, jobs, bitmap, motion, now);
+      } finally {
+        bitmap.close();
+      }
+    } else {
+      copyBatch(batch, jobs, activeEngine.surface as HTMLCanvasElement, motion, now);
+    }
+  }
+}
+
+/**
+ * WebGL2를 쓸 수 없는 환경(jsdom · 소프트웨어 GPU 비활성 등)을 위한 2D 캔버스 안전 폴백.
+ * 5각 쿠션 별빛 요정 + 황금 왕관 + 상태별 표정·후광을 그대로 그린다.
+ */
+function renderFallback2D(
+  entry: MountedAdmiral,
+  res: number,
+  rig: AdmiralAnimRig,
+  motion: AdmiralMotionMode,
+  now: number,
+): void {
+  const { canvas, spec } = entry;
+  if (canvas.width !== res || canvas.height !== res) {
+    canvas.width = res;
+    canvas.height = res;
+  }
+  const ctx = get2DContextSafe(entry);
+  if (ctx && typeof ctx.save === "function") {
+    const cx = res * 0.5 + rig.offX * res * 0.25;
+    const cy = res * 0.56 - rig.offY * res * 0.25;
+    const rOuter = res * 0.31;
+    const rInner = res * 0.19;
+
+    ctx.clearRect(0, 0, res, res);
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(rig.roll);
+    ctx.scale(rig.scaleX, rig.scaleY);
+
+    // 상태별 별빛 후광
+    const haloColor = spec.state === "attention"
+      ? (spec.attentionTone === "coral" ? "rgba(252, 87, 92, 0.42)" : "rgba(255, 178, 40, 0.42)")
+      : spec.state === "working"
+        ? "rgba(96, 224, 248, 0.36)"
+        : spec.state === "complete"
+          ? "rgba(86, 232, 144, 0.36)"
+          : "rgba(255, 224, 102, 0.28)";
+    ctx.beginPath();
+    ctx.arc(0, -res * 0.04, rOuter * 1.24, 0, Math.PI * 2);
+    ctx.fillStyle = haloColor;
+    ctx.fill();
+
+    // 5각 둥근 마시멜로 별 본체
+    const rgb = resolveAdmiralStarRgb(spec.tone);
+    ctx.beginPath();
+    for (let i = 0; i < 10; i += 1) {
+      const a = -Math.PI * 0.5 + (i * Math.PI) / 5;
+      const rad = i % 2 === 0 ? rOuter : rInner;
+      const px = Math.cos(a) * rad;
+      const py = Math.sin(a) * rad;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.fillStyle = `rgb(${Math.round(rgb[0] * 255)}, ${Math.round(rgb[1] * 255)}, ${Math.round(rgb[2] * 255)})`;
+    ctx.fill();
+
+    // 기본 황금 왕관 (hat === "crown")
+    if (spec.hat !== "none") {
+      const crownY = -rOuter * 0.86 - rig.hatBounce * res * 0.22;
+      const cw = rOuter * 0.68;
+      const ch = rOuter * 0.44;
+      ctx.beginPath();
+      ctx.moveTo(-cw, crownY + ch * 0.4);
+      ctx.lineTo(-cw * 0.85, crownY - ch * 0.45);
+      ctx.lineTo(-cw * 0.32, crownY + ch * 0.05);
+      ctx.lineTo(0, crownY - ch * 0.65);
+      ctx.lineTo(cw * 0.32, crownY + ch * 0.05);
+      ctx.lineTo(cw * 0.85, crownY - ch * 0.45);
+      ctx.lineTo(cw, crownY + ch * 0.4);
+      ctx.closePath();
+      ctx.fillStyle = "#f5bd34";
+      ctx.fill();
+    }
+
+    // 세로 타원 눈 (표정 반영)
+    ctx.fillStyle = "#191726";
+    const eyeSep = rOuter * 0.26;
+    const eyeH = Math.max(1.5, rOuter * 0.20 * rig.eyeBlink);
+    const eyeW = Math.max(1.2, rOuter * 0.09);
+    ctx.beginPath();
+    ctx.ellipse(-eyeSep, -rOuter * 0.04, eyeW, eyeH, 0, 0, Math.PI * 2);
+    ctx.ellipse(eyeSep, -rOuter * 0.04, eyeW, eyeH, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.restore();
+    renderStats.fallbackDraws += 1;
+  }
+  entry.renderedFrames += 1;
+  syncCanvasDom(entry, "fallback", motion, now, true);
+}
+
+function framePacingFor(entry: MountedAdmiral, motion: AdmiralMotionMode): FramePacing {
+  const activeMotion = entry.spec.state !== "idle" || entry.activeTrick !== "none" || entry.transProgress < 1;
+  if (motion === "stepped") {
+    return activeMotion ? STEPPED_ACTIVE_PACING : STEPPED_IDLE_PACING;
+  }
+  if (!activeMotion && entry.spec.size < 36) return SMALL_IDLE_PACING;
+  return EVERY_FRAME;
+}
+
+function clearWakeTimer(): void {
+  if (timerId !== null) clearTimeout(timerId);
+  timerId = null;
+}
+
+function stopLoop(): void {
+  if (rafId !== null && typeof cancelAnimationFrame === "function") {
+    cancelAnimationFrame(rafId);
+  }
+  rafId = null;
+  wakeTarget = null;
+  chainedFrom = null;
+  clearWakeTimer();
+}
+
+function requestFrame(): void {
+  if (rafId !== null) return;
+  if (typeof requestAnimationFrame === "function") {
+    rafId = requestAnimationFrame(tick);
+  }
+}
+
+function chainFrame(frameTime: number): void {
+  if (rafId !== null) return;
+  requestFrame();
+  if (rafId !== null) chainedFrom = frameTime;
+}
+
+function sleepFor(plain: NextDue, anchored: NextDue, frameTime: number): void {
+  if (!Number.isFinite(plain.gate) && !Number.isFinite(anchored.gate)) return;
+  const wallNow = Math.max(frameTime, nowMs());
+  if (Number.isFinite(plain.gate) && frameTime + plain.gate - wallNow <= RAF_CHAIN_MS) {
+    chainFrame(frameTime);
+    return;
+  }
+  const anchoredChain = vsyncMs !== null
+    ? anchored.gate <= vsyncMs
+    : frameTime + anchored.gate - wallNow <= RAF_CHAIN_MS;
+  if (Number.isFinite(anchored.gate) && anchoredChain) {
+    chainFrame(frameTime);
+    return;
+  }
+  const target = frameTime + Math.min(plain.target, anchored.target);
+  clearWakeTimer();
+  timerId = setTimeout(() => {
+    timerId = null;
+    renderStats.timerWakes += 1;
+    wakeTarget = target;
+    requestFrame();
+  }, Math.max(0, target - WAKE_EARLY_MS - wallNow));
+}
+
+function tick(now: number): void {
+  rafId = null;
+  const woken = wakeTarget;
+  wakeTarget = null;
+  if (chainedFrom !== null) {
+    const gap = now - chainedFrom;
+    if (gap > 2 && gap < 50) vsyncMs = vsyncMs === null ? gap : Math.min(vsyncMs, gap);
+    chainedFrom = null;
+  }
+  renderStats.frames += 1;
+  renderEntries(visible, now, woken, false);
+}
+
+function renderEntriesNow(entries: readonly MountedAdmiral[]): void {
+  const frameTime = typeof document !== "undefined" ? document.timeline?.currentTime : undefined;
+  const now = typeof frameTime === "number" ? frameTime : nowMs();
+  renderEntries(entries, now, null, true);
+}
+
+function renderEntries(
+  entries: Iterable<MountedAdmiral>,
+  now: number,
+  woken: number | null,
+  immediate: boolean,
+): void {
+  if (typeof document !== "undefined" && document.hidden) return;
+  if (startTime === 0) startTime = now;
+
+  const activeEngine = initEngine();
+  const programSlot = activeEngine && activeEngine.gl.isContextLost?.() !== true
+    ? ensureProgram(activeEngine)
+    : null;
+  const useFallback = !activeEngine || !programSlot || programSlot.status === "failed";
+  const isLinking = programSlot?.status === "linking";
+
+  const elapsedSec = (now - startTime) * 0.001;
+  const lightBg = isLightTheme();
+  const fuzz = currentAvatarFuzz();
+  const motion = currentMotionMode();
+  const frozen = motion === "frozen";
+  const jobs = new Map<string, DrawJob>();
+  const plain: NextDue = { gate: Number.POSITIVE_INFINITY, target: Number.POSITIVE_INFINITY };
+  const anchored: NextDue = { gate: Number.POSITIVE_INFINITY, target: Number.POSITIVE_INFINITY };
+
+  for (const entry of entries) {
+    const { spec, canvas } = entry;
+    const res = resolveCanvasResolution(spec.size);
+
+    if (isLinking) {
+      syncCanvasDom(entry, "webgl2", motion, now, false);
+      continue;
+    }
+
+    const trickProgress = advanceIdleTrick(entry, now, frozen);
+    const rendererKind: AdmiralRendererKind = useFallback ? "fallback" : "webgl2";
+
+    if (frozen) {
+      entry.prevState = spec.state;
+      entry.transProgress = 1;
+      const staticKey = `${rendererKind}|${res}|${spec.state}|${spec.activity ?? ""}|${spec.attentionTone}|${spec.hat}|${spec.tone}|${lightBg ? 1 : 0}|${fuzz.toFixed(2)}`;
+      if (entry.frozenKey === staticKey && canvas.width === res && canvas.height === res) {
+        syncCanvasDom(entry, rendererKind, motion, now, false);
+        continue;
+      }
+      entry.frozenKey = staticKey;
+      entry.lastRenderedAt = now;
+    } else {
+      if (entry.transProgress < 1) {
+        entry.transProgress = Math.min(1, Math.max(0, (now - entry.transStartedAt) / ADMIRAL_POSE_TRANSITION_MS));
+        if (entry.transProgress >= 1) {
+          entry.prevState = spec.state;
+        }
+      }
+
+      const pacing = framePacingFor(entry, motion);
+      const entryNow = pacing.anchored && woken !== null ? Math.max(now, woken) : now;
+      const sinceLast = entryNow - entry.lastRenderedAt;
+      const next = pacing.anchored ? anchored : plain;
+      if (!immediate && pacing.gate > 0 && sinceLast < pacing.gate) {
+        next.gate = Math.min(next.gate, pacing.gate - sinceLast + (entryNow - now));
+        next.target = Math.min(next.target, pacing.period - sinceLast + (entryNow - now));
+        syncCanvasDom(entry, rendererKind, motion, now, false);
+        continue;
+      }
+      entry.lastRenderedAt = entryNow;
+      entry.frozenKey = null;
+      next.gate = Math.min(next.gate, pacing.gate + (entryNow - now));
+      next.target = Math.min(next.target, pacing.period + (entryNow - now));
+
+      if (spec.state === "idle" && entry.activeTrick === "none" && entry.nextTrickAt !== null) {
+        const untilTrick = Math.max(0, entry.nextTrickAt - now);
+        next.target = Math.min(next.target, untilTrick);
+      }
+    }
+
+    const rig = computeAdmiralRig(createEmptyAdmiralRig(), {
+      state: spec.state,
+      prevState: entry.prevState,
+      transBlend: frozen ? 1 : entry.transProgress,
+      activity: spec.activity,
+      attentionTone: spec.attentionTone,
+      timeSec: frozen ? 0 : elapsedSec,
+      frozen,
+      trick: entry.activeTrick,
+      trickProgress,
+    });
+
+    if (useFallback) {
+      renderFallback2D(entry, res, rig, motion, now);
+      continue;
+    }
+
+    const params: DrawParams = {
+      time: frozen ? 0 : elapsedSec,
+      fuzz,
+      state: ADMIRAL_STATE_CODE[spec.state],
+      attentionTone: spec.attentionTone === "coral" ? 1 : 0,
+      hat: ADMIRAL_HAT_CODE[spec.hat],
+      mini: spec.size <= 24 ? 1 : 0,
+      lightBg: lightBg ? 1 : 0,
+      color: resolveAdmiralStarRgb(spec.tone),
+      rig,
+    };
+
+    const key = drawKey(res, params);
+    if (entry.lastDrawKey === key && canvas.width === res && canvas.height === res) {
+      syncCanvasDom(entry, "webgl2", motion, now, false);
+      continue;
+    }
+    entry.lastDrawKey = key;
+
+    const existing = jobs.get(key);
+    if (existing) existing.targets.push(entry);
+    else jobs.set(key, { key, res, params, targets: [entry] });
+  }
+
+  if (isLinking) {
+    plain.gate = Math.min(plain.gate, LINK_POLL_MS);
+    plain.target = Math.min(plain.target, LINK_POLL_MS);
+  }
+  if (!useFallback && activeEngine && programSlot?.status === "ready" && jobs.size > 0) {
+    renderJobs(activeEngine, programSlot, [...jobs.values()], motion, now);
+  }
+
+  if (!immediate) sleepFor(plain, anchored, now);
+  else if (Number.isFinite(plain.gate) || Number.isFinite(anchored.gate)) scheduleLoop();
+}
+
+function scheduleLoop(): void {
+  if (typeof document !== "undefined" && document.hidden) return;
+  if (visible.size === 0 || rafId !== null) return;
+  clearWakeTimer();
+  requestFrame();
+}
+
+/** 캔버스를 Admiral 3D 공용 렌더러에 등록하고 언마운트 정리 함수를 반환한다. */
+export function mountAdmiral3DCanvas(canvas: HTMLCanvasElement, spec: Admiral3DSpec): () => void {
+  ensureDocumentObservers();
+  const inOwnDocument = typeof document !== "undefined" && (!canvas.ownerDocument || canvas.ownerDocument === document);
+  const observed = intersectionObserver !== null && inOwnDocument;
+  if (observed) {
+    if (canvas.width !== 0) canvas.width = 0;
+    if (canvas.height !== 0) canvas.height = 0;
+  }
+
+  const entry: MountedAdmiral = {
+    canvas,
+    observed,
+    spec,
+    lastRenderedAt: 0,
+    frozenKey: null,
+    lastDrawKey: null,
+    ctx: undefined,
+    prevState: spec.state,
+    transProgress: 1,
+    transStartedAt: 0,
+    activeTrick: "none",
+    lastTrick: null,
+    trickStartedAt: 0,
+    trickDurationMs: 0,
+    nextTrickAt: null,
+    trickCount: 0,
+    renderedFrames: 0,
+    lastFrameAttrAt: 0,
+    domRenderer: null,
+    domTrick: null,
+    domTrickCount: -1,
+    domMotion: null,
+    domPhase: null,
+  };
+
+  mounted.set(canvas, entry);
+  syncCanvasDom(entry, engineUnavailable ? "fallback" : "webgl2", currentMotionMode(), nowMs(), false);
+
+  if (observed) {
+    intersectionObserver?.observe(canvas);
+  } else {
+    intersecting.add(entry);
+    if (!hiddenByInertLayer(canvas)) visible.add(entry);
+    if (typeof requestAnimationFrame === "function") {
+      scheduleLoop();
+    } else {
+      // jsdom 등 rAF 미제공 환경에서도 초기 프레임을 즉시 안전 반영한다.
+      renderEntriesNow([entry]);
+    }
+  }
+
+  return () => {
+    if (observed) intersectionObserver?.unobserve(canvas);
+    mounted.delete(canvas);
+    intersecting.delete(entry);
+    visible.delete(entry);
+    if (visible.size === 0) stopLoop();
+    releaseCanvasBacking(entry);
+  };
+}
+
+/** 마운트된 Admiral 3D 캔버스의 상태·활동·모자·크기 사양을 갱신한다. */
+export function updateAdmiral3DCanvas(canvas: HTMLCanvasElement, spec: Admiral3DSpec): void {
+  const entry = mounted.get(canvas);
+  if (!entry) return;
+  const stateChanged = entry.spec.state !== spec.state;
+  const motion = currentMotionMode();
+  if (stateChanged) {
+    if (motion === "frozen") {
+      entry.prevState = spec.state;
+      entry.transProgress = 1;
+    } else {
+      entry.prevState = entry.spec.state;
+      entry.transProgress = 0;
+      entry.transStartedAt = nowMs();
+    }
+    if (spec.state !== "idle") {
+      resetEntryTrick(entry);
+    }
+  }
+  entry.spec = spec;
+  entry.frozenKey = null;
+  syncCanvasDom(entry, entry.domRenderer ?? (engineUnavailable ? "fallback" : "webgl2"), motion, nowMs(), false);
+  if (visible.has(entry)) {
+    if (typeof requestAnimationFrame === "function") {
+      scheduleLoop();
+    } else {
+      renderEntriesNow([entry]);
+    }
+  }
+}

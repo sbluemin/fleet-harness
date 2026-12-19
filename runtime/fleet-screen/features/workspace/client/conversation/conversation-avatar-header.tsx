@@ -433,11 +433,11 @@ export function ConversationAvatarHeader({
           </div>
         ) : null}
       </div>
-      {config.context && !takeover && lead ? (
+      {config.context && !takeover && (lead || stage) ? (
         <AvatarContextPill
           key={config.context.id}
           session={config.context}
-          avatarKey={lead.key}
+          avatarKey={lead?.key ?? null}
           section={config.section}
           titleTone={config.titleTone}
         />

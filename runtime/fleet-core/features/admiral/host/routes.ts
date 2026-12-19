@@ -42,6 +42,13 @@ const coordinatesSchema = z.object({
   effort: z.enum(AGENT_EFFORTS).nullable(),
   speed: z.enum(["standard", "fast", "ultrafast"]).optional(),
 }).strict();
+const routineToggleSchema = z.object({
+  routineId: z.string().min(1).max(128),
+  enabled: z.boolean(),
+}).strict();
+const routineRemoveSchema = z.object({
+  routineId: z.string().min(1).max(128),
+}).strict();
 const emptySchema = z.object({}).strict();
 
 export function createAdmiralRoutes(deps: AdmiralRoutesDeps): readonly AdmiralRoute[] {
@@ -76,7 +83,15 @@ export function createAdmiralRoutes(deps: AdmiralRoutesDeps): readonly AdmiralRo
         deps.http.writeJson(res, 200, result ?? { ok: true });
       } catch (error) {
         const code = error instanceof Error ? error.message : "admiral_failed";
-        const status = code === "invalid_request" ? 400 : code === "admiral_disabled" ? 403 : 500;
+        const status = code === "invalid_request" || code === "invalid_routine"
+          ? 400
+          : code === "admiral_disabled"
+            ? 403
+            : code === "unknown_routine"
+              ? 404
+              : code === "routine_paused_by_person" || code === "routine_limit" || code === "routine_name_taken"
+                ? 409
+                : 500;
         deps.http.writeJson(res, status, { error: code });
       }
       return true;
@@ -103,7 +118,7 @@ export function createAdmiralRoutes(deps: AdmiralRoutesDeps): readonly AdmiralRo
       "Read Admiral experimental state, star 4-state, delegation ledger, activity rail, and Commodore sidebar summaries.",
       stateSchema,
       ({ language }) => {
-        if (language) deps.store.setLanguage(language);
+        if (language) deps.runtime.setLanguage(language);
         return deps.runtime.stateView();
       },
     ),
@@ -149,6 +164,18 @@ export function createAdmiralRoutes(deps: AdmiralRoutesDeps): readonly AdmiralRo
       "Acknowledge Admiral's complete star state so it settles back to idle.",
       emptySchema,
       () => deps.runtime.acknowledge(),
+    ),
+    post(
+      ADMIRAL_API_PATHS.routineToggle,
+      "Enable or pause an Admiral routine as the person.",
+      routineToggleSchema,
+      ({ routineId, enabled }) => deps.runtime.toggleRoutine(routineId, enabled),
+    ),
+    post(
+      ADMIRAL_API_PATHS.routineRemove,
+      "Remove an Admiral routine as the person.",
+      routineRemoveSchema,
+      ({ routineId }) => deps.runtime.removeRoutine(routineId),
     ),
   ];
 }

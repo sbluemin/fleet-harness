@@ -678,8 +678,13 @@ export function ObjectiveRecordsSideBar({
 
   const topEntries: ReactNode[] = [];
   const lastTopEntries: ReactNode[] = [];
+  const beforeCommodoreEntries: ReactNode[] = [];
   for (const { id, placement, render: Render } of registry.sidebarTopEntries) {
-    const entries = placement === "last" ? lastTopEntries : topEntries;
+    const entries = placement === "before-commodores"
+      ? beforeCommodoreEntries
+      : placement === "last"
+        ? lastTopEntries
+        : topEntries;
     entries.push(<FeatureErrorBoundary key={id} fallback={null}><Render compact={compact} /></FeatureErrorBoundary>);
   }
 
@@ -745,6 +750,12 @@ export function ObjectiveRecordsSideBar({
         {lastTopEntries}
         {navTrailing}
       </div>
+
+      {beforeCommodoreEntries.length > 0 ? (
+        <div className={`side-bar-before-commodores${compact ? " is-compact" : ""}`} data-testid="side-bar-before-commodores">
+          {beforeCommodoreEntries}
+        </div>
+      ) : null}
 
       <div className="side-bar-wide">
       {addFailure ? <p className="side-bar-theater-error" role="alert">{addFailure}</p> : null}

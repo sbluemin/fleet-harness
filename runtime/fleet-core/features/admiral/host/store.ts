@@ -6,6 +6,7 @@ import {
   EMPTY_ADMIRAL_RUN_TOTALS,
   MAX_ADMIRAL_ACTIVITY,
   MAX_ADMIRAL_DELEGATIONS,
+  MAX_ADMIRAL_ROUTINES,
   MAX_ADMIRAL_TRANSCRIPT_PAGE,
   MAX_ADMIRAL_TRANSCRIPT_TEXT,
   type AdmiralActivityItem,
@@ -13,11 +14,14 @@ import {
   type AdmiralDelegation,
   type AdmiralDelegationEvidence,
   type AdmiralDelegationStatus,
+  type AdmiralRoutine,
+  type AdmiralRoutineInput,
   type AdmiralRunTotals,
   type AdmiralTranscriptEntry,
   type AdmiralTranscriptInput,
   type AdmiralTranscriptPage,
 } from "@fleet-console/protocol/features/admiral/shared/contracts";
+import { commodoreRoutineSchema, routineInputSchema } from "../../commodore/host/schemas/types.js";
 
 /**
  * Admiral 영속 상태 저장소 — `<consoleDataDir>/admiral/` 단일 소유자.
@@ -27,6 +31,7 @@ import {
  * admiral/transcript.jsonl   Admiral 1급 대화 원장 (seq 단조 증가)
  * admiral/delegations.json   사령관 위임 원장 (진행 상태·주의 여부·결과·근거)
  * admiral/activity.json      우측 활동 레일 최근 사건 목록
+ * admiral/routines.json      제독 루틴 목록 (정기/일회성 실행 일정)
  * ```
  */
 
@@ -118,6 +123,7 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
   const transcriptFile = path.join(dir, "transcript.jsonl");
   const delegationsFile = path.join(dir, "delegations.json");
   const activityFile = path.join(dir, "activity.json");
+  const routinesFile = path.join(dir, "routines.json");
 
   fs.mkdirSync(dir, { recursive: true });
 
@@ -197,11 +203,23 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
     );
   };
 
+  const loadRoutines = (): AdmiralRoutine[] => {
+    const raw = readJsonSafe<{ version?: number; routines?: unknown }>(routinesFile);
+    if (!raw || raw.version !== STATE_VERSION || !Array.isArray(raw.routines)) return [];
+    const parsed: AdmiralRoutine[] = [];
+    for (const item of raw.routines) {
+      const checked = commodoreRoutineSchema.safeParse(item);
+      if (checked.success) parsed.push(checked.data);
+    }
+    return parsed.slice(0, MAX_ADMIRAL_ROUTINES);
+  };
+
   let state = loadState();
   let transcript = loadTranscript();
   let lastSeq = transcript.reduce((max, entry) => Math.max(max, entry.seq), state.clearedThrough);
   let delegations = loadDelegations();
   let activity = loadActivity();
+  let routines = loadRoutines();
 
   const persistState = (next: AdmiralPersistedState) => {
     state = next;
@@ -220,6 +238,13 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
       activity = activity.slice(-MAX_ADMIRAL_ACTIVITY);
     }
     writeFileAtomic(activityFile, JSON.stringify({ version: STATE_VERSION, items: activity }, null, 2));
+  };
+
+  const persistRoutines = () => {
+    if (routines.length > MAX_ADMIRAL_ROUTINES) {
+      routines = routines.slice(0, MAX_ADMIRAL_ROUTINES);
+    }
+    writeFileAtomic(routinesFile, JSON.stringify({ version: STATE_VERSION, routines }, null, 2));
   };
 
   const rewriteTranscript = () => {
@@ -272,8 +297,10 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
             return { seq, at, kind: "message", text: clipText(input.text, MAX_ADMIRAL_TRANSCRIPT_TEXT), ...(input.turnId ? { turnId: input.turnId } : {}) };
           case "text":
             return { seq, at, kind: "text", text: clipText(input.text, MAX_ADMIRAL_TRANSCRIPT_TEXT), ...(input.turnId ? { turnId: input.turnId } : {}) };
+          case "thinking":
+            return { seq, at, kind: "thinking", text: clipText(input.text, MAX_ADMIRAL_TRANSCRIPT_TEXT), ...(input.turnId ? { turnId: input.turnId } : {}) };
           case "tool":
-            return { seq, at, kind: "tool", name: input.name, ...(input.detail ? { detail: clipText(input.detail, 400) } : {}), ...(input.ok !== undefined ? { ok: input.ok } : {}), ...(input.turnId ? { turnId: input.turnId } : {}) };
+            return { seq, at, kind: "tool", name: input.name, ...(input.detail ? { detail: clipText(input.detail, 400) } : {}), ...(input.ok !== undefined ? { ok: input.ok } : {}), ...(input.toolUseId ? { toolUseId: input.toolUseId } : {}), ...(input.turnId ? { turnId: input.turnId } : {}) };
           case "delegation":
             return { seq, at, kind: "delegation", delegationId: input.delegationId, commodoreId: input.commodoreId, commodoreAlias: input.commodoreAlias, status: input.status, summary: clipText(input.summary, 600), ...(input.objectiveId ? { objectiveId: input.objectiveId } : {}), ...(input.turnId ? { turnId: input.turnId } : {}) };
           case "result":
@@ -401,6 +428,114 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
       activity.push(item);
       persistActivity();
       return item;
+    },
+    listRoutines(): readonly AdmiralRoutine[] {
+      return [...routines];
+    },
+    upsertRoutine(
+      input: AdmiralRoutineInput & { readonly routineId?: string; readonly enabled?: boolean },
+      actor: "person" | "admiral",
+    ): AdmiralRoutine {
+      const parsed = routineInputSchema.safeParse({
+        name: input.name,
+        task: input.task,
+        schedule: input.schedule,
+      });
+      if (!parsed.success) throw new Error("invalid_routine");
+
+      const existingIndex = input.routineId
+        ? routines.findIndex((r) => r.id === input.routineId)
+        : routines.findIndex((r) => r.name === parsed.data.name);
+
+      if (input.routineId && existingIndex === -1) {
+        throw new Error("unknown_routine");
+      }
+
+      const at = now();
+      if (existingIndex === -1) {
+        if (routines.length >= MAX_ADMIRAL_ROUTINES) throw new Error("routine_limit");
+        const enabled = input.enabled ?? true;
+        const created: AdmiralRoutine = {
+          ...parsed.data,
+          id: `r_${randomUUID()}`,
+          enabled,
+          ...(actor === "person" && !enabled ? { pausedBy: "person" as const } : {}),
+          createdAt: at,
+          updatedAt: at,
+        };
+        routines = [...routines, created];
+        persistRoutines();
+        persistState({ ...state, updatedAt: at });
+        return created;
+      }
+
+      const current = routines[existingIndex]!;
+      if (routines.some((r) => r.id !== current.id && r.name === parsed.data.name)) {
+        throw new Error("routine_name_taken");
+      }
+      if (actor === "admiral" && input.enabled === true && current.pausedBy === "person") {
+        throw new Error("routine_paused_by_person");
+      }
+      const enabled = input.enabled ?? current.enabled;
+      const { pausedBy: _drop, ...rest } = current;
+      const nextPausedBy = actor === "person"
+        ? (enabled ? undefined : ("person" as const))
+        : current.pausedBy;
+      const updated: AdmiralRoutine = {
+        ...rest,
+        ...parsed.data,
+        enabled,
+        ...(nextPausedBy ? { pausedBy: nextPausedBy } : {}),
+        updatedAt: at,
+      };
+      routines = routines.map((r) => (r.id === current.id ? updated : r));
+      persistRoutines();
+      persistState({ ...state, updatedAt: at });
+      return updated;
+    },
+    toggleRoutine(routineId: string, enabled: boolean, actor: "person" | "admiral"): AdmiralRoutine {
+      const current = routines.find((r) => r.id === routineId);
+      if (!current) throw new Error("unknown_routine");
+      if (actor === "admiral" && enabled && current.pausedBy === "person") {
+        throw new Error("routine_paused_by_person");
+      }
+      const at = now();
+      const { pausedBy: _drop, ...rest } = current;
+      const nextPausedBy = actor === "person"
+        ? (enabled ? undefined : ("person" as const))
+        : current.pausedBy;
+      const updated: AdmiralRoutine = {
+        ...rest,
+        enabled,
+        ...(nextPausedBy ? { pausedBy: nextPausedBy } : {}),
+        updatedAt: at,
+      };
+      routines = routines.map((r) => (r.id === routineId ? updated : r));
+      persistRoutines();
+      persistState({ ...state, updatedAt: at });
+      return updated;
+    },
+    removeRoutine(routineId: string): AdmiralRoutine {
+      const current = routines.find((r) => r.id === routineId);
+      if (!current) throw new Error("unknown_routine");
+      const at = now();
+      routines = routines.filter((r) => r.id !== routineId);
+      persistRoutines();
+      persistState({ ...state, updatedAt: at });
+      return current;
+    },
+    markRoutinesRun(routineIds: readonly string[]): readonly AdmiralRoutine[] {
+      if (routineIds.length === 0) return routines;
+      const ids = new Set(routineIds);
+      const at = now();
+      routines = routines.flatMap((r) => {
+        if (!ids.has(r.id) || !r.enabled) return [r];
+        if (r.schedule.kind === "once") return [];
+        return [{ ...r, lastRunAt: at }];
+      });
+      persistRoutines();
+      persistState({ ...state, updatedAt: at });
+      return routines;
     },
   };
 }
