@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 
 import { DESKTOP_RESOURCE_ROOT_MARKER, formatDesktopResourceRootMarker, isDesktopResourceRootMarkerValid } from "@fleet-console/protocol/desktop";
@@ -59,40 +60,42 @@ export async function installConsole(options: InstallConsoleOptions): Promise<In
   if (!isStableConsoleVersion(version) && !(options.allowExperimentVersion === true && isExperimentConsoleVersion(version))) throw new Error("console_install_version_invalid");
   const dependencies = options.dependencies ?? createConsoleInstallerDependencies();
   const downloadTarball = dependencies.downloadTarball ?? ((release, directory) => downloadVerifiedConsoleTarball(release, { directory }));
+  const { fileSystem } = dependencies;
+  const { platform } = options;
   const staging = path.join(options.paths.console, `.staging-${dependencies.randomSuffix()}`);
   // The tarball sits beside staging, never inside it, so it cannot be promoted with the install.
   // Its `.staging-` prefix lets reconciliation remove it after an interrupted run.
   const download = `${staging}.download`;
   try {
-    await dependencies.fileSystem.mkdir(options.paths.console);
-    await reconcileConsoleInstallations(options.paths, dependencies.fileSystem);
-    await dependencies.fileSystem.rm(staging);
-    await dependencies.fileSystem.rm(download);
-    await dependencies.fileSystem.mkdir(staging);
+    await fileSystem.mkdir(options.paths.console);
+    await reconcileConsoleInstallations(options.paths, fileSystem, platform);
+    await retryWindowsLock(platform, () => fileSystem.rm(staging));
+    await retryWindowsLock(platform, () => fileSystem.rm(download));
+    await fileSystem.mkdir(staging);
     const tarballPath = await downloadTarball(options.release, download);
     const npmUserConfiguration = path.join(staging, ".npmrc");
     const npmGlobalConfiguration = path.join(staging, ".npmrc-global");
-    await dependencies.fileSystem.writeFile(npmUserConfiguration, "");
-    await dependencies.fileSystem.writeFile(npmGlobalConfiguration, "");
+    await fileSystem.writeFile(npmUserConfiguration, "");
+    await fileSystem.writeFile(npmGlobalConfiguration, "");
     // npm 셔뱅(#!/usr/bin/env node)·Windows .cmd 직접 실행은 시스템 Node 부재/spawn 보안 정책에서 깨지므로
     // 번들 node 바이너리로 npm-cli.js를 직접 구동한다. 단, 이것만으로는 lifecycle 스크립트가 `node`를 찾지
     // 못하므로(npm은 실행 node의 dir을 자식 PATH에 넣지 않음) createConsoleInstallerEnvironment가 PATH에 주입한다.
-    try {
-      await dependencies.run(nodeBinaryPath(options.nodeRoot, options.platform), [npmCliPath(options.nodeRoot, options.platform), "install", "--prefix", staging, "--global=false", "--force=false", "--package-lock=false", "--no-audit", "--no-fund", tarballPath], { env: createConsoleInstallerEnvironment(dependencies.environment, npmUserConfiguration, npmGlobalConfiguration, path.dirname(nodeBinaryPath(options.nodeRoot, options.platform)), options.platform) });
-    } finally {
-      await dependencies.fileSystem.rm(npmUserConfiguration);
-      await dependencies.fileSystem.rm(npmGlobalConfiguration);
-      await dependencies.fileSystem.rm(download);
-    }
-    await normalizePrefixInstallation(staging, options.packageName, dependencies.fileSystem);
-    await verifyInstallation(staging, version, options.nodeRuntimeVersion, dependencies.fileSystem);
+    const node = nodeBinaryPath(options.nodeRoot, options.platform);
+    const env = createConsoleInstallerEnvironment(dependencies.environment, npmUserConfiguration, npmGlobalConfiguration, path.dirname(node), platform);
+    await dependencies.run(node, [npmCliPath(options.nodeRoot, options.platform), "install", "--prefix", staging, "--global=false", "--force=false", "--package-lock=false", "--no-audit", "--no-fund", tarballPath], { env });
+    // 실패한 prefix는 통째로 폐기한다. 성공 시에는 임시 설정 파일이 latest로 넘어가지 않게 한다.
+    await retryWindowsLock(platform, () => fileSystem.rm(npmUserConfiguration));
+    await retryWindowsLock(platform, () => fileSystem.rm(npmGlobalConfiguration));
+    await normalizePrefixInstallation(staging, options.packageName, fileSystem, platform);
+    await verifyInstallation(staging, version, options.nodeRuntimeVersion, fileSystem);
     await options.beforePromote?.();
-    await replaceLatest(options.paths.latest, staging, dependencies.fileSystem, options.canPromote);
+    await replaceLatest(options.paths.latest, staging, fileSystem, options.canPromote, platform);
     return { root: options.paths.latest, version };
   } catch (error) {
-    await dependencies.fileSystem.rm(staging);
-    await dependencies.fileSystem.rm(download);
+    await bestEffortCleanup(staging, fileSystem, platform);
     throw error;
+  } finally {
+    await bestEffortCleanup(download, fileSystem, platform);
   }
 }
 
@@ -143,46 +146,45 @@ export function createConsoleInstallerEnvironment(source: NodeJS.ProcessEnv = pr
   return source.FLEET_CONSOLE_NO_SYSTEM_CA === "1" ? installerEnv : withNodeSystemCa(installerEnv);
 }
 
-export async function reconcileConsoleInstallations(paths: RuntimePaths, fileSystem: ConsoleInstallerFileSystem): Promise<void> {
+export async function reconcileConsoleInstallations(paths: RuntimePaths, fileSystem: ConsoleInstallerFileSystem, platform: NodeJS.Platform = process.platform): Promise<void> {
   const backup = `${paths.latest}.rollback`;
   let hasLatest = await pathExists(paths.latest, fileSystem);
   const hasBackup = await pathExists(backup, fileSystem);
   if (!hasLatest && hasBackup) {
-    await fileSystem.rename(backup, paths.latest);
+    await retryWindowsLock(platform, () => fileSystem.rename(backup, paths.latest));
     hasLatest = true;
   } else if (hasLatest && hasBackup) await bestEffortCleanup(backup, fileSystem);
   try {
     for (const entry of await fileSystem.readdir(paths.console)) {
-      if (entry.startsWith(".staging-")) {
-        const staging = path.join(paths.console, entry);
-        if (hasLatest) await bestEffortCleanup(staging, fileSystem);
-        else await fileSystem.rm(staging);
-      }
+      // 지난 설치의 잠금이 새 설치를 늦추거나 막지 않도록 잔여물마다 한 번만 정리한다.
+      if (entry.startsWith(".staging-")) await bestEffortCleanup(path.join(paths.console, entry), fileSystem);
     }
   } catch (error) {
     if (!hasLatest && !isMissing(error)) throw error;
   }
 }
 
-export async function replaceLatest(latest: string, staging: string, fileSystem: ConsoleInstallerFileSystem, canPromote: () => boolean = () => true): Promise<void> {
+export async function replaceLatest(latest: string, staging: string, fileSystem: ConsoleInstallerFileSystem, canPromote: () => boolean = () => true, platform: NodeJS.Platform = process.platform): Promise<void> {
+  const promote = (from: string, to: string) => retryWindowsLock(platform, () => {
+    if (!canPromote()) throw new Error("handoff_aborted");
+    return fileSystem.rename(from, to);
+  });
   const backup = `${latest}.rollback`;
   let movedLatest = false;
   try {
     const hasLatest = await pathExists(latest, fileSystem);
     const hasBackup = await pathExists(backup, fileSystem);
-    if (!hasLatest && hasBackup) await fileSystem.rename(backup, latest);
-    else if (hasLatest && hasBackup) await fileSystem.rm(backup);
+    if (!hasLatest && hasBackup) await retryWindowsLock(platform, () => fileSystem.rename(backup, latest));
+    else if (hasLatest && hasBackup) await retryWindowsLock(platform, () => fileSystem.rm(backup));
     if (await pathExists(latest, fileSystem)) {
-      if (!canPromote()) throw new Error("handoff_aborted");
-      await fileSystem.rename(latest, backup);
+      await promote(latest, backup);
       movedLatest = true;
     }
-    if (!canPromote()) throw new Error("handoff_aborted");
-    await fileSystem.rename(staging, latest);
+    await promote(staging, latest);
   } catch (error) {
-    if (movedLatest && !await pathExists(latest, fileSystem)) {
+    if (movedLatest) {
       try {
-        await fileSystem.rename(backup, latest);
+        if (!await pathExists(latest, fileSystem)) await retryWindowsLock(platform, () => fileSystem.rename(backup, latest));
       } catch {
         // 원래 설치본 복구 실패는 호출자가 즉시 발견할 수 있도록 원인 오류를 유지한다.
       }
@@ -191,26 +193,20 @@ export async function replaceLatest(latest: string, staging: string, fileSystem:
   }
   // 새 latest는 이미 검증을 끝낸 설치본이다. 정리 실패가 이를 폐기하거나 부팅을 막아서는 안 되며,
   // 다음 시작의 reconciliation이 고아 rollback을 제거한다.
-  if (movedLatest) {
-    try {
-      await fileSystem.rm(backup);
-    } catch {
-      // 유효한 latest를 유지한다.
-    }
-  }
+  if (movedLatest) await bestEffortCleanup(backup, fileSystem);
 }
 
-async function normalizePrefixInstallation(root: string, packageName: string, fileSystem: ConsoleInstallerFileSystem): Promise<void> {
+async function normalizePrefixInstallation(root: string, packageName: string, fileSystem: ConsoleInstallerFileSystem, platform: NodeJS.Platform): Promise<void> {
   const packageRoot = path.join(root, "node_modules", packageName);
   const heldPackage = `${root}.package`;
-  await fileSystem.rm(heldPackage);
-  await fileSystem.rename(packageRoot, heldPackage);
+  await retryWindowsLock(platform, () => fileSystem.rm(heldPackage));
+  await retryWindowsLock(platform, () => fileSystem.rename(packageRoot, heldPackage));
   try {
     for (const entry of await fileSystem.readdir(heldPackage)) {
-      await fileSystem.rename(path.join(heldPackage, entry), path.join(root, entry));
+      await retryWindowsLock(platform, () => fileSystem.rename(path.join(heldPackage, entry), path.join(root, entry)));
     }
   } finally {
-    await fileSystem.rm(heldPackage);
+    await bestEffortCleanup(heldPackage, fileSystem, platform);
   }
   await fileSystem.writeFile(path.join(root, DESKTOP_RESOURCE_ROOT_MARKER), formatDesktopResourceRootMarker());
 }
@@ -245,11 +241,29 @@ async function pathExists(target: string, fileSystem: ConsoleInstallerFileSystem
   }
 }
 
-async function bestEffortCleanup(target: string, fileSystem: ConsoleInstallerFileSystem): Promise<void> {
+// Windows에서 네이티브 모듈을 로드한 직후 디렉터리 이동·삭제가 잠시 막힐 수 있다.
+// npm이나 전체 설치는 반복하지 않고 해당 파일 연산만 최대 750ms 더 기다린다.
+async function retryWindowsLock(platform: NodeJS.Platform, operation: () => Promise<void>): Promise<void> {
+  if (platform !== "win32") return operation();
+  const delays = [50, 100, 200, 400];
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await operation();
+    } catch (error) {
+      const wait = delays[attempt];
+      if (wait === undefined || typeof error !== "object" || error === null
+        || !("code" in error) || (error.code !== "EPERM" && error.code !== "EBUSY")) throw error;
+      await delay(wait);
+    }
+  }
+}
+
+async function bestEffortCleanup(target: string, fileSystem: ConsoleInstallerFileSystem, platform?: NodeJS.Platform): Promise<void> {
   try {
-    await fileSystem.rm(target);
+    if (platform) await retryWindowsLock(platform, () => fileSystem.rm(target));
+    else await fileSystem.rm(target);
   } catch {
-    // 유효 latest가 존재할 때의 정리 실패는 다음 시작으로 미루고 부팅을 막지 않는다.
+    // 정리 실패는 다음 시작으로 미루고 설치 결과를 보존한다.
   }
 }
 

@@ -52,7 +52,7 @@ export async function downloadVerifiedNodeArchive(options: DownloadVerifiedNodeA
   const content = await dependencies.fileSystem.readFile(archive);
   const digest = (dependencies.hash ?? sha256)(content);
   if (digest !== options.target.sha256) {
-    await dependencies.fileSystem.rm(archive);
+    await dependencies.fileSystem.rm(archive).catch(() => {});
     throw new Error("node_runtime_checksum_mismatch");
   }
   return { path: archive, content };
@@ -75,7 +75,7 @@ export async function bootstrapNodeRuntime(options: BootstrapNodeRuntimeOptions)
     await replaceNodeRuntime(options.destination, staging, dependencies.fileSystem);
     return { nodePath: nodeBinaryPath(options.destination, options.platform), version: options.manifest.version };
   } catch (error) {
-    await dependencies.fileSystem.rm(staging);
+    await dependencies.fileSystem.rm(staging).catch(() => {});
     throw error;
   }
 }

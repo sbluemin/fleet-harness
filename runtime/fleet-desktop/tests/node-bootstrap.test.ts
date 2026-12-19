@@ -31,9 +31,10 @@ describe("Node runtime bootstrap", () => {
     expect(injected.fileSystem.rename).toHaveBeenCalledWith(staging, destination);
   });
 
-  it("cleans partial output when checksum verification fails", async () => {
+  it("reports a checksum failure even if partial output cannot be removed", async () => {
     const injected = dependencies();
     injected.hash = () => "bad";
+    injected.fileSystem.rm.mockResolvedValueOnce(undefined).mockRejectedValue(new Error("locked"));
     await expect(bootstrapNodeRuntime({ destination: "/runtime/node", manifest, platform: "darwin", architecture: "arm64", dependencies: injected })).rejects.toThrow("node_runtime_checksum_mismatch");
     expect(injected.fileSystem.rm).toHaveBeenLastCalledWith("/runtime/node.staging");
   });
