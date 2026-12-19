@@ -95,6 +95,7 @@ export const EMPTY_REFERENCE_VALUE: CommodoreReferenceValue = { text: "", refere
 
 export interface CommodoreReferenceInputHandle {
   focus: (options?: FocusOptions) => void;
+  getElement: () => HTMLDivElement | null;
   /** + 메뉴 「지휘관 참조」 — 커서 자리에 '@' 를 넣어 목록을 연다. */
   openReferences: () => void;
   placeCaretAtEnd: () => void;
@@ -343,6 +344,7 @@ export const CommodoreReferenceInput = forwardRef<CommodoreReferenceInputHandle,
 
   useImperativeHandle(ref, () => ({
     focus: (options) => editorRef.current?.focus(options),
+    getElement: () => editorRef.current?.getElement() ?? null,
     placeCaretAtEnd: () => editorRef.current?.placeCaretAtEnd(),
     openReferences: () => {
       if (disabled) return;

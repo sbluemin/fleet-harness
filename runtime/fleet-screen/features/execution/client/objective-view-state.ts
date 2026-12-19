@@ -68,6 +68,7 @@ function createComposerDraft(objectiveId: string, originatingStore: ServerStore 
     discard: (id) => discardLaunchAttachment(id, undefined, originatingStore),
   });
   const quotes = createComposerQuotes();
+  const selectionMemory: { current: { start: number; end: number; direction?: "forward" | "backward" | "none" } | null } = { current: null };
   let current: Omit<ComposerDraft, "attachments" | "attachmentNotice" | "quotes"> = { text: "", revision: 0, sending: false, sentEpoch: 0, failed: false };
   let disposed = false;
   const listeners = new Set<() => void>();
@@ -90,9 +91,13 @@ function createComposerDraft(objectiveId: string, originatingStore: ServerStore 
   return {
     attachments,
     quotes,
+    selectionMemory,
     read,
     subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
-    setText: (text: string) => update({ text, revision: current.revision + 1, failed: false }),
+    setText: (text: string) => {
+      selectionMemory.current = null;
+      update({ text, revision: current.revision + 1, failed: false });
+    },
     addFile: (file: File) => { attachments.add([file]); },
     removeAttachment: (key: string) => { attachments.remove(key); },
     send: async (text: string, clientSendId?: string): Promise<false | { readonly queueId?: string }> => {
@@ -113,6 +118,7 @@ function createComposerDraft(objectiveId: string, originatingStore: ServerStore 
           ...(current.revision === revision ? { text: "", revision: revision + 1 } : {}),
           sentEpoch: current.sentEpoch + 1,
         });
+        if (current.revision === revision + 1) selectionMemory.current = null;
         return { queueId };
       } catch (error) {
         if (attachments.noteSendFailure(error, ids) !== "expired") update({ failed: true });
@@ -125,6 +131,7 @@ function createComposerDraft(objectiveId: string, originatingStore: ServerStore 
       disposed = true;
       attachments.dispose(options);
       quotes.clear();
+      selectionMemory.current = null;
       current = { text: "", revision: 0, sending: false, sentEpoch: 0, failed: false };
       view = { ...current, attachments: [], attachmentNotice: null, quotes: [] };
       for (const listener of [...listeners]) listener();
