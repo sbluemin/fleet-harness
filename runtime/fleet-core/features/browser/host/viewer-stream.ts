@@ -85,7 +85,18 @@ export function createViewerStreamHandler(deps: ViewerStreamDeps): (req: http.In
       const chunk = Buffer.from(encoded.buffer, encoded.byteOffset, encoded.byteLength);
       if (res.writableEnded || res.destroyed) return;
       const ok = res.write(chunk);
-      if (!ok) await new Promise<void>((resolve) => res.once("drain", () => resolve()));
+      if (!ok) {
+        if (res.writableEnded || res.destroyed) return;
+        await new Promise<void>((resolve) => {
+          const done = (): void => {
+            res.off("drain", done);
+            res.off("close", done);
+            resolve();
+          };
+          res.once("drain", done);
+          res.once("close", done);
+        });
+      }
     };
 
     type StreamFrame = { seq: number; at: number; width: number; height: number; cssWidth: number; cssHeight: number; bytes: Buffer };

@@ -362,11 +362,34 @@ function BrowserTabPreviewItem({
 
   useEffect(() => {
     if (handoffExpiresAt === null) return undefined;
-    setNowMs(Date.now());
-    const timer = window.setInterval(() => {
-      setNowMs(Date.now());
-    }, 1000);
-    return () => window.clearInterval(timer);
+    let timer: number | null = null;
+    const stop = (): void => {
+      if (timer !== null) {
+        window.clearInterval(timer);
+        timer = null;
+      }
+    };
+    const sync = (): void => {
+      const current = Date.now();
+      setNowMs(current);
+      if (current >= handoffExpiresAt || document.visibilityState === "hidden") {
+        stop();
+        return;
+      }
+      if (timer === null) {
+        timer = window.setInterval(() => {
+          const next = Date.now();
+          setNowMs(next);
+          if (next >= handoffExpiresAt) stop();
+        }, 1000);
+      }
+    };
+    sync();
+    document.addEventListener("visibilitychange", sync);
+    return () => {
+      stop();
+      document.removeEventListener("visibilitychange", sync);
+    };
   }, [handoffExpiresAt]);
 
   const previewSpaceId = preview.spaceId;
@@ -665,9 +688,34 @@ export function BrowserTabPreviewCard({
   const [railNowMs, setRailNowMs] = useState(() => Date.now());
   useEffect(() => {
     if (!collapsedToRail || representativeHandoffExpiresAt === null) return undefined;
-    setRailNowMs(Date.now());
-    const timer = window.setInterval(() => setRailNowMs(Date.now()), 1000);
-    return () => window.clearInterval(timer);
+    let timer: number | null = null;
+    const stop = (): void => {
+      if (timer !== null) {
+        window.clearInterval(timer);
+        timer = null;
+      }
+    };
+    const sync = (): void => {
+      const current = Date.now();
+      setRailNowMs(current);
+      if (current >= representativeHandoffExpiresAt || document.visibilityState === "hidden") {
+        stop();
+        return;
+      }
+      if (timer === null) {
+        timer = window.setInterval(() => {
+          const next = Date.now();
+          setRailNowMs(next);
+          if (next >= representativeHandoffExpiresAt) stop();
+        }, 1000);
+      }
+    };
+    sync();
+    document.addEventListener("visibilitychange", sync);
+    return () => {
+      stop();
+      document.removeEventListener("visibilitychange", sync);
+    };
   }, [collapsedToRail, representativeHandoffExpiresAt]);
 
   const expandFromRail = useCallback(() => {

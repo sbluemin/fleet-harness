@@ -1322,6 +1322,9 @@ export class BrowserService {
     this.engine = "ready";
     this.engineError = null;
     this.identity = await browserIdentity(desktop).catch(() => null);
+    if (this.disposed || this.client !== desktop) {
+      throw new BrowserPolicyError("browser_engine_busy", "Browser engine is busy.");
+    }
     this.unsubscribeEvents = desktop.on((event) => this.onEvent(event));
     void desktop.closed.then(() => { if (this.client === desktop) this.onEngineClosed(); });
     this.deps.log(`browser engine ready (desktop native view, host ${desktop.currentHost ?? "none"})`);
@@ -1336,9 +1339,15 @@ export class BrowserService {
     this.identity = null;
     if (this.engine !== "failed") this.engine = "idle";
     this.browsingHistory.forgetAll();
+    this.remotePointers.clear();
+    this.pendingFileChooser = null;
+    this.remoteSelectRegistry.clear();
     for (const op of this.objectiveRecords.values()) {
       op.resetGeneration += 1;
-      for (const tab of op.tabs.values()) this.cancelViewportReapply(tab);
+      for (const tab of op.tabs.values()) {
+        this.cancelViewportReapply(tab);
+        if (tab.faviconCheck !== undefined) { clearTimeout(tab.faviconCheck); tab.faviconCheck = undefined; }
+      }
       op.tabs.clear();
       op.tabOrder = [];
       op.activeTabId = null;
@@ -1346,6 +1355,7 @@ export class BrowserService {
       op.contextId = "";
       op.contextPending = null;
       for (const space of op.spaces.values()) {
+        if (space.agentSession?.idle) { clearTimeout(space.agentSession.idle); space.agentSession.idle = null; }
         // 엔진이 사라지면 원격 맞춤도 함께 걷는다 — 스페이스의 뷰포트는 맞춤이 건드리지 않았으므로 그대로다.
         if (!space.remoteFit) continue;
         clearTimeout(space.remoteFit.timer);
@@ -2303,6 +2313,7 @@ export class BrowserService {
     op.callParticipants.clear();
     await this.disposeContext(op);
     for (const tab of op.tabs.values()) { this.cancelViewportReapply(tab); if (tab.faviconCheck !== undefined) { clearTimeout(tab.faviconCheck); tab.faviconCheck = undefined; } }
+    this.remoteSelectRegistry.clear((entry) => op.tabs.has(entry.popup.tabId));
     op.tabs.clear();
     op.tabOrder = [];
     this.remotePointers.clear();
@@ -3659,6 +3670,7 @@ export class BrowserService {
   /** 탭이 사라졌다 — 그 탭을 작업 탭으로 쥔 참가자의 기억을 같은 스페이스의 남은 쓰기 가능 탭(opener·인접·마지막 활성 우선)으로 재지정하거나, 없으면 비운다. */
   private forgetTab(op: ObjectiveBrowser, tab: Tab, fallbackTabId?: string | null): void {
     this.cancelRecordings((entry) => entry.tabId === tab.id);
+    this.remoteSelectRegistry.clear((entry) => entry.popup.tabId === tab.id);
     if (tab.faviconCheck !== undefined) { clearTimeout(tab.faviconCheck); tab.faviconCheck = undefined; }
     tab.network.clear();
     tab.networkMatchUrls.clear();
@@ -5607,14 +5619,19 @@ export class BrowserService {
       if (scope && nodes.length > 0) {
         const checks = await Promise.all(nodes.map(async (backendNodeId) => {
           const resolved = await client.send<{ object: { objectId: string } }>("DOM.resolveNode", { backendNodeId }, tab.sessionId).catch(() => null);
-          if (!resolved?.object?.objectId) return null;
-          const inside = await client.send<{ result: { value?: boolean } }>("Runtime.callFunctionOn", {
-            objectId: scope.objectId,
-            functionDeclaration: `function(node){ ${QUERY_DEEP_HELPER} return isWithinScope(node, this, ${!!target.within?.cells}); }`,
-            arguments: [{ objectId: resolved.object.objectId }],
-            returnByValue: true,
-          }, tab.sessionId).catch(() => null);
-          return inside?.result?.value ? backendNodeId : null;
+          const resolvedObjectId = resolved?.object?.objectId;
+          if (!resolvedObjectId) return null;
+          try {
+            const inside = await client.send<{ result: { value?: boolean } }>("Runtime.callFunctionOn", {
+              objectId: scope.objectId,
+              functionDeclaration: `function(node){ ${QUERY_DEEP_HELPER} return isWithinScope(node, this, ${!!target.within?.cells}); }`,
+              arguments: [{ objectId: resolvedObjectId }],
+              returnByValue: true,
+            }, tab.sessionId).catch(() => null);
+            return inside?.result?.value ? backendNodeId : null;
+          } finally {
+            void client.send("Runtime.releaseObject", { objectId: resolvedObjectId }, tab.sessionId).catch(() => undefined);
+          }
         }));
         nodes = checks.filter((id): id is number => id !== null);
       }
@@ -5680,10 +5697,12 @@ export class BrowserService {
       const fallbackName = (ax?.name?.value ?? "").slice(0, 80);
       try {
         const resolved = await client.send<{ object: { objectId: string } }>("DOM.resolveNode", { backendNodeId }, tab.sessionId);
-        const info = await client.send<{ result: { value?: { selector: string; visible: boolean; region: string; row?: string } } }>("Runtime.callFunctionOn", {
-          objectId: resolved.object.objectId,
-          returnByValue: true,
-          functionDeclaration: `function(){
+        const objectId = resolved.object.objectId;
+        try {
+          const info = await client.send<{ result: { value?: { selector: string; visible: boolean; region: string; row?: string } } }>("Runtime.callFunctionOn", {
+            objectId,
+            returnByValue: true,
+            functionDeclaration: `function(){
             const el = this;
             const esc = (v) => (window.CSS && CSS.escape ? CSS.escape(v) : v);
             const tag = el.tagName ? el.tagName.toLowerCase() : "node";
@@ -5699,16 +5718,19 @@ export class BrowserService {
             const row = rowOf(el);
             return { selector, visible, region: regionOf(el), ...(row ? { row } : {}) };
           }`,
-        }, tab.sessionId);
-        return {
-          role: fallbackRole,
-          name: fallbackName,
-          selector: info.result.value?.selector ?? "",
-          visible: info.result.value?.visible ?? false,
-          region: info.result.value?.region ?? "",
-          ...(info.result.value?.row ? { row: info.result.value.row } : {}),
-          backendNodeId,
-        };
+          }, tab.sessionId);
+          return {
+            role: fallbackRole,
+            name: fallbackName,
+            selector: info.result.value?.selector ?? "",
+            visible: info.result.value?.visible ?? false,
+            region: info.result.value?.region ?? "",
+            ...(info.result.value?.row ? { row: info.result.value.row } : {}),
+            backendNodeId,
+          };
+        } finally {
+          void client.send("Runtime.releaseObject", { objectId }, tab.sessionId).catch(() => undefined);
+        }
       } catch {
         return { role: fallbackRole, name: fallbackName, selector: "", visible: false, region: "", backendNodeId };
       }
@@ -5718,13 +5740,18 @@ export class BrowserService {
   async elementState(objectiveId: string, ref: string, attributes: string[] = [], tabId?: string | null): Promise<BrowserElementState> {
     const tab = this.tab(this.objectiveRecord(objectiveId), tabId), client = await this.engineClient();
     const { objectId } = await this.resolveRef(client, tab, ref);
-    const result = await client.send<{ result: { value?: BrowserElementState } }>("Runtime.callFunctionOn", { objectId, arguments: [{ value: attributes.slice(0, 20) }], returnByValue: true, functionDeclaration: `function(attrs){
+    let result: { result: { value?: BrowserElementState } };
+    try {
+      result = await client.send<{ result: { value?: BrowserElementState } }>("Runtime.callFunctionOn", { objectId, arguments: [{ value: attributes.slice(0, 20) }], returnByValue: true, functionDeclaration: `function(attrs){
       const el=this, r=el.getBoundingClientRect(), style=((el.ownerDocument&&el.ownerDocument.defaultView)||window).getComputedStyle(el);
       const tag=el.tagName.toLowerCase();
       const inputType=(el.type||'').toLowerCase();
       const editable=Boolean((el.isContentEditable||tag==='textarea'||(tag==='input'&&!['checkbox','radio','file','button','submit','reset','image','hidden'].includes(inputType)))&&!el.readOnly);
       return {tag, type:el.type||null, editable, connected:el.isConnected, visible:el.isConnected&&r.width>0&&r.height>0&&style.visibility!=='hidden'&&style.display!=='none', enabled:!(el.matches(':disabled')||el.closest('[inert],[aria-disabled="true"]')), checked:typeof el.checked==='boolean'?el.checked:el.getAttribute('aria-checked')===null?null:el.getAttribute('aria-checked')==='true', value:el.type==='password'?null:typeof el.value==='string'?el.value:null, text:(el.innerText||'').slice(0,2000), attributes:Object.fromEntries(attrs.map(a=>[a,el.type==='password'&&a==='value'?null:el.getAttribute(a)]))};
     }` }, tab.sessionId);
+    } finally {
+      void client.send("Runtime.releaseObject", { objectId }, tab.sessionId).catch(() => undefined);
+    }
     if (!result.result.value) throw new BrowserPolicyError("browser_ref_unknown", "Element state unavailable; observe again.");
     return result.result.value;
   }
@@ -5841,7 +5868,11 @@ export class BrowserService {
     const tab = this.tab(op, tabId);
     const client = await this.engineClient();
     const { objectId, backendNodeId } = await this.resolveRef(client, tab, ref);
-    await client.send("Runtime.callFunctionOn", { objectId, functionDeclaration: "function(){ this.scrollIntoView({block:'center', inline:'center'}); }" }, tab.sessionId);
+    try {
+      await client.send("Runtime.callFunctionOn", { objectId, functionDeclaration: "function(){ this.scrollIntoView({block:'center', inline:'center'}); }" }, tab.sessionId);
+    } finally {
+      void client.send("Runtime.releaseObject", { objectId }, tab.sessionId).catch(() => undefined);
+    }
     const box = await client.send<{ model: { content: number[] } }>("DOM.getBoxModel", { backendNodeId }, tab.sessionId);
     const q = box.model.content;
     return { x: (q[0]! + q[2]! + q[4]! + q[6]!) / 4, y: (q[1]! + q[3]! + q[5]! + q[7]!) / 4 };
@@ -5854,9 +5885,11 @@ export class BrowserService {
     const tab = this.tab(op, tabId);
     const client = await this.engineClient();
     const { objectId } = await this.resolveRef(client, tab, ref);
-    // 대상을 찾는 사이 사람이 제어를 가져갔으면 값을 바꾸지 않는다 — 포인터·키와 같은 전송 직전의 문이다.
-    this.guardInput(op, tab);
-    const result = await client.send<{ result?: { value?: { status: string; invalid?: boolean; x?: number; y?: number } }; exceptionDetails?: { text?: string; exception?: { description?: string } } }>("Runtime.callFunctionOn", { objectId, returnByValue: true, arguments: [{ value }], functionDeclaration: `function(v){
+    let result: { result?: { value?: { status: string; invalid?: boolean; x?: number; y?: number } }; exceptionDetails?: { text?: string; exception?: { description?: string } } };
+    try {
+      // 대상을 찾는 사이 사람이 제어를 가져갔으면 값을 바꾸지 않는다 — 포인터·키와 같은 전송 직전의 문이다.
+      this.guardInput(op, tab);
+      result = await client.send<{ result?: { value?: { status: string; invalid?: boolean; x?: number; y?: number } }; exceptionDetails?: { text?: string; exception?: { description?: string } } }>("Runtime.callFunctionOn", { objectId, returnByValue: true, arguments: [{ value }], functionDeclaration: `function(v){
       const el = this; const tag = el.tagName ? el.tagName.toLowerCase() : "";
       const r = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
       let pt = {};
@@ -5882,6 +5915,9 @@ export class BrowserService {
       if (el.isContentEditable) { el.focus(); el.textContent = String(v); fire(); return { status: 'set', ...pt }; }
       return { status: 'element is not a form control', ...pt };
     }` }, tab.sessionId);
+    } finally {
+      void client.send("Runtime.releaseObject", { objectId }, tab.sessionId).catch(() => undefined);
+    }
     if (result.exceptionDetails) {
       throw new BrowserPolicyError(
         "browser_control_invalid",
@@ -5967,17 +6003,22 @@ export class BrowserService {
     const tab = this.tab(op, tabId);
     const client = await this.engineClient();
     const { objectId, backendNodeId } = await this.resolveRef(client, tab, ref);
-    this.guardInput(op, tab);
-    const check = await client.send<{ result?: { value?: { connected: boolean; isFileInput: boolean; multiple: boolean; disabled: boolean } } }>("Runtime.callFunctionOn", {
-      objectId,
-      returnByValue: true,
-      functionDeclaration: `function(){
+    let check: { result?: { value?: { connected: boolean; isFileInput: boolean; multiple: boolean; disabled: boolean } } };
+    try {
+      this.guardInput(op, tab);
+      check = await client.send<{ result?: { value?: { connected: boolean; isFileInput: boolean; multiple: boolean; disabled: boolean } } }>("Runtime.callFunctionOn", {
+        objectId,
+        returnByValue: true,
+        functionDeclaration: `function(){
         const el = this;
         if (!el || !el.isConnected) return { connected: false, isFileInput: false, multiple: false, disabled: false };
         const tag = el.tagName ? el.tagName.toLowerCase() : "";
         return { connected: true, isFileInput: tag === "input" && el.type === "file", multiple: Boolean(el.multiple), disabled: Boolean(el.disabled) };
       }`,
-    }, tab.sessionId);
+      }, tab.sessionId);
+    } finally {
+      void client.send("Runtime.releaseObject", { objectId }, tab.sessionId).catch(() => undefined);
+    }
     const info = check.result?.value;
     if (!info?.connected) throw new BrowserPolicyError("browser_ref_unknown", `${ref} no longer points at a live element. Call observe, read_page, or find again and use a fresh ref.`, { ref });
     if (!info.isFileInput) throw new BrowserPolicyError("browser_control_invalid", 'upload requires an <input type="file"> element.', { ref });
@@ -6061,21 +6102,25 @@ export class BrowserService {
     const tab = this.tab(op, tabId);
     const client = await this.engineClient();
     let backendNodeId: number;
-    let objectId: string;
+    let objectId: string | undefined;
     const divideByScale = options.space !== "cdp";
     try {
-      // 주석 오버레이(frame)는 에뮬레이션 프레임 좌표를, probePoint(cdp)는 Input.dispatchMouseEvent 와 같은 시각 뷰포트 CSS 좌표를 넘긴다.
-      const found = await client.send<{ result: { objectId?: string }; exceptionDetails?: { text?: string } }>("Runtime.evaluate", { expression: `(${ELEMENT_AT_POINT_FUNCTION})(${Math.round(x)}, ${Math.round(y)}, ${divideByScale ? "true" : "false"})`, returnByValue: false }, tab.sessionId);
-      if (found.exceptionDetails) throw new Error(found.exceptionDetails.text ?? "evaluation failed");
-      if (!found.result.objectId) return null;
-      objectId = found.result.objectId;
-      backendNodeId = (await client.send<{ node: { backendNodeId: number } }>("DOM.describeNode", { objectId }, tab.sessionId)).node.backendNodeId;
-    } catch (error) { this.deps.log(`inspect failed: ${error instanceof Error ? error.message : "unknown"}`); return null; }
-    const result = await client.send<{ result: { value?: ElementInfo }; exceptionDetails?: { text?: string; exception?: { description?: string } } }>("Runtime.callFunctionOn", { objectId, returnByValue: true, functionDeclaration: INSPECT_FUNCTION }, tab.sessionId);
-    if (result.exceptionDetails) this.deps.log(`inspect script failed: ${result.exceptionDetails.exception?.description ?? result.exceptionDetails.text ?? "unknown"}`);
-    const info = result.result.value ?? null;
-    if (info) { const ref = `ref_i${backendNodeId}`; tab.refs.set(ref, backendNodeId); return { ...info, ref }; }
-    return null;
+      try {
+        // 주석 오버레이(frame)는 에뮬레이션 프레임 좌표를, probePoint(cdp)는 Input.dispatchMouseEvent 와 같은 시각 뷰포트 CSS 좌표를 넘긴다.
+        const found = await client.send<{ result: { objectId?: string }; exceptionDetails?: { text?: string } }>("Runtime.evaluate", { expression: `(${ELEMENT_AT_POINT_FUNCTION})(${Math.round(x)}, ${Math.round(y)}, ${divideByScale ? "true" : "false"})`, returnByValue: false }, tab.sessionId);
+        if (found.exceptionDetails) throw new Error(found.exceptionDetails.text ?? "evaluation failed");
+        if (!found.result.objectId) return null;
+        objectId = found.result.objectId;
+        backendNodeId = (await client.send<{ node: { backendNodeId: number } }>("DOM.describeNode", { objectId }, tab.sessionId)).node.backendNodeId;
+      } catch (error) { this.deps.log(`inspect failed: ${error instanceof Error ? error.message : "unknown"}`); return null; }
+      const result = await client.send<{ result: { value?: ElementInfo }; exceptionDetails?: { text?: string; exception?: { description?: string } } }>("Runtime.callFunctionOn", { objectId, returnByValue: true, functionDeclaration: INSPECT_FUNCTION }, tab.sessionId);
+      if (result.exceptionDetails) this.deps.log(`inspect script failed: ${result.exceptionDetails.exception?.description ?? result.exceptionDetails.text ?? "unknown"}`);
+      const info = result.result.value ?? null;
+      if (info) { const ref = `ref_i${backendNodeId}`; tab.refs.set(ref, backendNodeId); return { ...info, ref }; }
+      return null;
+    } finally {
+      if (objectId) void client.send("Runtime.releaseObject", { objectId }, tab.sessionId).catch(() => undefined);
+    }
   }
 
   consoleMessages(objectiveId: string, options: { tabId?: string | null; pattern?: string; limit?: number } = {}): ConsoleEntry[] {

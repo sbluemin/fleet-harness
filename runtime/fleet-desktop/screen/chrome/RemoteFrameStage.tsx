@@ -116,6 +116,9 @@ export function RemoteFrameStage({
       return;
     }
     if (senderRef.current?.tabId === activeTabId) return;
+    let disposed = false;
+    let pendingRaf: number | null = null;
+    let pendingTimeout: ReturnType<typeof setTimeout> | null = null;
     const surface = state.surface;
     const spaceId = state.spaceId;
     const sender = createRemoteInputSender({
@@ -127,25 +130,35 @@ export function RemoteFrameStage({
           const events = [...batch.events];
           return new Promise<void>((resolve) => {
             const fire = (): void => {
-              void actions
-                .sendRemoteInput({
-                  surface,
-                  tabId: batch.tabId,
-                  seq: batch.seq ?? 1,
-                  events,
-                })
-                .catch(() => undefined);
+              pendingRaf = null;
+              pendingTimeout = null;
+              if (!disposed) {
+                void actions
+                  .sendRemoteInput({
+                    surface,
+                    tabId: batch.tabId,
+                    seq: batch.seq ?? 1,
+                    events,
+                  })
+                  .catch(() => undefined);
+              }
               resolve();
             };
             const movesOnly = events.every((event) => event.kind === "mouse" && event.type === "move");
-            if (movesOnly && typeof requestAnimationFrame === "function") requestAnimationFrame(fire);
-            else if (movesOnly) setTimeout(fire, 16);
+            if (movesOnly && typeof requestAnimationFrame === "function") pendingRaf = requestAnimationFrame(fire);
+            else if (movesOnly) pendingTimeout = setTimeout(fire, 16);
             else fire();
           });
         },
       },
     });
     senderRef.current = { tabId: activeTabId, sender };
+    return () => {
+      disposed = true;
+      if (pendingRaf !== null && typeof cancelAnimationFrame === "function") cancelAnimationFrame(pendingRaf);
+      if (pendingTimeout !== null) clearTimeout(pendingTimeout);
+      if (senderRef.current?.sender === sender) senderRef.current = null;
+    };
   }, [inputAllowed, activeTabId, state.surface, state.spaceId, actions]);
 
   // Maintain responsive remote viewport fit lease (60ms debounce, 5s renewal).
