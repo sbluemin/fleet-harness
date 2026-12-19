@@ -197,8 +197,10 @@
 
 /* ── 3. 우측 활동 패널 (외곽 셸·섹션·행·상세 시트는 ObjectivePanelShell·ObjectiveStatusSection·CommandBoardCardSheet 공유) ── */
 
-.admiral-unlinked-row-main {
+.side-bar-cluster-row > .admiral-unlinked-row-main {
+  grid-column: 1 / -1;
   display: flex;
+  flex-direction: row;
   align-items: center;
   gap: 8px;
   width: 100%;
