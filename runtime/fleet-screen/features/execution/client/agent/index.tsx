@@ -305,6 +305,7 @@ function AgentObjectiveView({ context }: { readonly context: ObjectiveRenderCont
   // 수식 없는 왼클릭은 3행 카드, 수정키·중간 클릭은 카드를 건너뛰어 곧장 연다.
   // shared 중에는 카드 없이 내 브라우저로 열고 처음 한 번 안내한다(채팅·CLI 공통). 가운데 칸의 그룹 대화도 같은 길을 쓴다(objective-links).
   const links = useObjectiveLinks({
+    commodoreId: context.objectiveRecord.commodoreId,
     objectiveId: context.objectiveId,
     theaterId: context.objectiveRecord.theaterId,
     language: context.language,

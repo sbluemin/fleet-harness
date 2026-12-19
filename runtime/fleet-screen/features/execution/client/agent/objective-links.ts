@@ -9,6 +9,7 @@ import { createChatLinkInterceptor, openObjectiveLink, useLinkOpenChoice, type L
 
 /** 링크를 연 Objective — 카드의 「Objective 브라우저」 행과 수정키 손짓이 이 Objective 의 브라우저로 간다. */
 export interface ObjectiveLinkTarget {
+  readonly commodoreId: string;
   readonly objectiveId: string;
   readonly theaterId: string;
   readonly language: ConsoleLocale | undefined;

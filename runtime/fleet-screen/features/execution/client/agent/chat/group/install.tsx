@@ -91,7 +91,7 @@ function GroupLinkBoundary({ root, language, ports, children }: {
 }) {
   const { navigate, openObjectiveBrowser } = ports;
   const openCompanion = React.useCallback(() => openObjectiveBrowser?.(), [openObjectiveBrowser]);
-  const links = useObjectiveLinks({ objectiveId: root.id, theaterId: root.theaterId, language, navigate, openCompanion });
+  const links = useObjectiveLinks({ commodoreId: root.commodoreId, objectiveId: root.id, theaterId: root.theaterId, language, navigate, openCompanion });
   return (
     <MarkdownLinkBoundary className="group-chat-link-boundary" onClick={links.onLinkClick} onAuxClick={links.onLinkClick} fleetLink="self" openUIChoose={links.choose} {...links.fileLinks}>
       {children}

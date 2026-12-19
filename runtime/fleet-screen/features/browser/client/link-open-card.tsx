@@ -11,9 +11,7 @@ import "./link-open-card.css";
 /**
  * 링크 하나, 어디서 열까 — 주소를 누르면 서는 한 장의 카드.
  *
- * Session 이 있는 표면(채팅·CLI): 2행(Session 브라우저 / 내 브라우저).
- * Session 이 없는 표면은 카드를 세우지 않고 내 브라우저로 바로 연다.
- * 카드는 브라우저 기능이 소유한다 — Session 행은 부른 쪽이 `companion`으로 넘길 때만 선다.
+ * 대화가 소유한 스페이스는 명시적으로 고를 때만 쓴다. 기본 포커스는 기존 개인 열기에 둔다.
  */
 
 /** 누른 자리. 카드는 그 점에서 펼쳐진다 — 커서 앵커 메뉴와 같은 문법이다. */
@@ -27,8 +25,7 @@ export function LinkOpenCard({ language, url, at, onClose, companion, openExtern
   readonly url: string;
   readonly at: LinkOpenAt;
   readonly onClose: () => void;
-  /** Objective 브라우저 행 — 넘기지 않으면 2행 카드다. */
-  readonly companion?: { readonly open: () => void };
+  readonly companion?: { readonly open: () => void; readonly openWithCommodore?: () => void };
   /** 외부 브라우저 열기(`slots.shell.openExternal`). 생략 시 기존 OS 기본 브라우저 경로 사용. */
   readonly openExternal?: (url: string) => void;
 }) {
@@ -41,7 +38,8 @@ export function LinkOpenCard({ language, url, at, onClose, companion, openExtern
   const hasCompanion = companion !== undefined;
   const layerId = usePopupLayerId();
   const cardRef = React.useRef<HTMLDivElement | null>(null);
-  // Session 행이 기본 포커스다. 문이 닫혀 있거나 Session 이 없으면 내 브라우저가 첫 손잡이가 된다.
+  // Enter만으로 공유하지 않도록 기존 기본 스페이스나 외부 브라우저에 포커스를 둔다.
+  const workTabRef = React.useRef<HTMLButtonElement | null>(null);
   const companionRef = React.useRef<HTMLButtonElement | null>(null);
   const webRef = React.useRef<HTMLButtonElement | null>(null);
   // 카드는 포커스를 쥐고 서지만(Enter 한 번이면 열린다) 그 사실을 링으로 말하지는 않는다 — 마우스로 연
@@ -113,7 +111,7 @@ export function LinkOpenCard({ language, url, at, onClose, companion, openExtern
     setKeyboard(true);
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
     event.preventDefault();
-    const items = [companionRef.current, webRef.current].filter((item): item is HTMLButtonElement => item !== null && !item.disabled);
+    const items = [workTabRef.current, companionRef.current, webRef.current].filter((item): item is HTMLButtonElement => item !== null && !item.disabled);
     if (items.length === 0) return;
     const doc = getOwnerDocument(cardRef.current) ?? document;
     const index = items.indexOf(doc.activeElement as HTMLButtonElement);
@@ -154,6 +152,21 @@ export function LinkOpenCard({ language, url, at, onClose, companion, openExtern
           onKeyDown={onMenuKeyDown}
         >
           <p className="link-open-url" title={url}><LinkParts url={url} /></p>
+          {companion?.openWithCommodore && !engineMissing ? (
+            <button type="button" role="menuitem" className="link-open-choice" ref={workTabRef} onClick={() => {
+              onClose();
+              companion.openWithCommodore?.();
+            }}>
+              <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round">
+                <circle cx="6" cy="5" r="2.5" />
+                <path d="M1.5 13.5a4.5 4.5 0 0 1 9 0M11 3a2.5 2.5 0 0 1 0 5M12 10a4 4 0 0 1 2.5 3.5" />
+              </svg>
+              <span className="link-open-choice-text">
+                <strong>{t("terminal.link.withCommodore")}</strong>
+                <span>{t("terminal.link.withCommodoreHelp")}</span>
+              </span>
+            </button>
+          ) : null}
           {companion ? (
             <button type="button" role="menuitem" className="link-open-choice" ref={companionRef} disabled={engineMissing} onClick={openInCompanionBrowser}>
               <GlobeGlyph />

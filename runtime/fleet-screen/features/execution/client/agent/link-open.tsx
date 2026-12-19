@@ -1,4 +1,4 @@
-import type { ObjectiveRenderContext } from "../../shared/client-contract.js";
+import type { ConsoleLocale } from "@fleet-console/i18n";
 import * as React from "react";
 
 import { useBrowserEngine } from "../../../browser/client/browser-engine.js";
@@ -8,6 +8,7 @@ import {
   type LinkOpenAt,
 } from "../../../browser/client/link-open-card.js";
 import { useOptionalScreenSlots } from "../../../../core/client/src/runtime/screen-context.js";
+import { getActiveServer } from "../../../../core/client/src/runtime/server-bucket.js";
 import { getScreenSlots } from "../../../../core/client/src/runtime/screen-runtime.js";
 import { gestureFromEvent, openInDefaultOsBrowser, type OpenLinkGesture } from "@fleet-console/link/core";
 
@@ -25,7 +26,7 @@ function httpLinkHref(text: string): string | null {
 /**
  * 링크 하나, 두 브라우저 — CLI·채팅에서 주소를 누르면 어디서 열지 먼저 묻는다.
  *
- * - Session 이 있는 표면: 2행 카드(Session 브라우저 / 내 브라우저).
+ * - 대화에서는 사령관과 열기, 기본 스페이스, 내 브라우저 중 고른다.
  * - Session 이 없는 Shell·그 밖은 카드를 세우지 않고 내 브라우저로 연다.
  * - 수정키는 카드를 건너뛴다(⌘·가운데·Alt=Session 브라우저, Shift=내 브라우저).
  * 묻는 카드가 곧 확인이기도 하다 — 터미널이 띄우던 native confirm이 하던 일을,
@@ -44,15 +45,19 @@ export interface LinkOpenChoice {
   readonly card: React.ReactNode;
 }
 
-/** 카드의 「Objective 브라우저」 행이 갈 곳 — 그 Objective 과, 그 브라우저를 여는 손잡이. */
 export interface LinkOpenChoiceTarget {
-  readonly language: ObjectiveRenderContext["language"];
-  readonly objectiveId: string;
-  readonly openCompanion: () => void;
+  readonly language: ConsoleLocale | undefined;
+  readonly commodoreId: string;
 }
 
 export function useLinkOpenChoice(target: LinkOpenChoiceTarget): LinkOpenChoice {
-  const [pending, setPending] = React.useState<{ readonly url: string; readonly at: LinkOpenAt } | null>(null);
+  const { commodoreId } = target;
+  const [pending, setPending] = React.useState<{
+    readonly url: string;
+    readonly at: LinkOpenAt;
+    readonly commodoreId: string;
+    readonly server: ReturnType<typeof getActiveServer>;
+  } | null>(null);
   // 묻는 것은 Session 브라우저와 내 브라우저를 고를 수 있을 때만이다. 브라우저 탭·휴대폰이거나
   // 다른 화면이 붙어 멈춘 동안은 링크가 예전처럼 곧장 열린다 — 답이 하나인 물음은 묻지 않는다.
   const engine = useBrowserEngine();
@@ -68,11 +73,15 @@ export function useLinkOpenChoice(target: LinkOpenChoiceTarget): LinkOpenChoice 
     // 보기 전용 화면은 카드를 세워 세션 브라우저를 막고 기본 브라우저만 남긴다.
     const hasEmbeddedPages = (slotsRef.current?.pages ?? null) !== null;
     if (!viewer && (!hasEmbeddedPages || !canOfferRef.current)) return false;
-    setPending({ url, at });
+    setPending({ url, at, commodoreId, server: getActiveServer() });
     return true;
-  }, [viewer]);
+  }, [viewer, commodoreId]);
   const close = React.useCallback(() => setPending(null), []);
-  const card = pending === null ? null : (
+  const openTab = (owner?: string) => {
+    if (!pending || viewer || pending.server !== getActiveServer()) return;
+    void openBrowserLink(pending.url, owner);
+  };
+  const card = pending === null || pending.commodoreId !== commodoreId || pending.server !== getActiveServer() ? null : (
     <LinkOpenCard
       language={target.language}
       url={pending.url}
@@ -80,11 +89,28 @@ export function useLinkOpenChoice(target: LinkOpenChoiceTarget): LinkOpenChoice 
       onClose={close}
       companion={{
         // 보기 전용 화면은 카드가 이 행을 막는다. 네이티브 관리 창만 탭을 연다.
-        open: () => { if (!viewer) void openBrowserLink(pending.url); },
+        open: () => openTab(),
+        ...(slots?.pages && commodoreId && !viewer ? {
+          openWithCommodore: () => openTab(pending.commodoreId),
+        } : {}),
       }}
     />
   );
   return { choose, card };
+}
+
+/** 메인 창의 1:1 대화에만 제공한다. 컴패니언과 더 월드는 각 호스트의 링크 처리를 유지한다. */
+export const CommodoreLinkChoiceContext = React.createContext<LinkOpenChoice["choose"] | null>(null);
+
+export function CommodoreChatLinks({ commodoreId, language, children }: LinkOpenChoiceTarget & { readonly children: React.ReactNode }) {
+  const slots = useOptionalScreenSlots();
+  const { choose, card } = useLinkOpenChoice({ commodoreId, language });
+  return (
+    <CommodoreLinkChoiceContext.Provider value={slots?.pages ? choose : null}>
+      {children}
+      {card}
+    </CommodoreLinkChoiceContext.Provider>
+  );
 }
 
 /** 브라우저 가용성 스냅샷 — 카드를 건너뛰는 손짓이 세션 브라우저를 열 수 있는지를 가른다. */
@@ -137,7 +163,7 @@ export function createChatLinkInterceptor(
   return (event: React.MouseEvent<HTMLElement>): void => {
     if (event.defaultPrevented) return;
     const anchor = (event.target as Element | null)?.closest<HTMLAnchorElement>("a[href]") ?? null;
-    if (!anchor) return;
+    if (!anchor || anchor.closest('[data-fleet-link="native"]')) return;
     const href = httpLinkHref(anchor.href);
     if (href === null) return;
     const gesture = gestureFromEvent(event);

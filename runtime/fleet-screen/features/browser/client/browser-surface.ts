@@ -974,23 +974,25 @@ export function selectBrowserSpaceForCommodore(commodoreId: string): void {
   );
 }
 
-/**
- * CLI·채팅에서 고른 주소를 브라우저로 연다. 표면을 열고, 링크는 디폴트 스페이스의 새 탭에서 —
- * 사람이 거기서 보던 빈 탭만 그 자리에서 쓴다(사람이 보던 페이지를 링크 하나가 밀어내지 않게).
- */
-export async function openBrowserLink(url: string): Promise<void> {
-  openBrowserPane();
+/** 사령관과 열기는 항상 새 탭을 만든다. 기본 스페이스에서만 기존 빈 탭을 재사용한다. */
+export async function openBrowserLink(url: string, commodoreId?: string): Promise<void> {
   const server = getActiveServer();
-  if (server === null) return;
+  if (server === null || (commodoreId !== undefined && !COMMODORE_UUID.test(commodoreId))) return;
+  openBrowserPane();
   try {
-    const stateResponse = await server.request(`${endpoint}/state`);
-    const state = stateResponse.ok ? await stateResponse.json() as { activeTabId?: string | null; tabs?: { id: string; url: string; spaceId: string }[] } : null;
-    const active = state?.tabs?.find((tab) => tab.id === state.activeTabId) ?? null;
-    const intoActive = active === null || (active.url === "about:blank" && active.spaceId === DESKTOP_BROWSER_DEFAULT_SPACE_ID);
-    await server.request(`${endpoint}/${intoActive ? "navigate" : "tabs"}`, {
+    // 사람이 만든 탭은 서버가 바로 선택하고 Desktop은 그 탭의 스페이스를 따라간다.
+    const spaceId = commodoreId === undefined ? DESKTOP_BROWSER_DEFAULT_SPACE_ID : commodoreBrowserSpaceId(commodoreId);
+    let blankTabId: string | undefined;
+    if (spaceId === DESKTOP_BROWSER_DEFAULT_SPACE_ID) {
+      const stateResponse = await server.request(`${endpoint}/state`);
+      const state = stateResponse.ok ? await stateResponse.json() as { activeTabId?: string | null; tabs?: { id: string; url: string; spaceId: string }[] } : null;
+      const active = state?.tabs?.find((tab) => tab.id === state.activeTabId);
+      if (active?.url === "about:blank" && active.spaceId === spaceId) blankTabId = active.id;
+    }
+    await server.request(`${endpoint}/${blankTabId ? "navigate" : "tabs"}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(intoActive ? { url } : { action: "create", url }),
+      body: JSON.stringify(blankTabId ? { url, tabId: blankTabId } : { action: "create", url, spaceId }),
     });
   } catch { /* 열리지 않은 링크는 다음 시도에서 다시 연다 */ }
 }

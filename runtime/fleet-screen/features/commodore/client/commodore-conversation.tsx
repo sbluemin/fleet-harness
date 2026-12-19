@@ -15,6 +15,7 @@ import type { CommodoreDecisionAskRequest } from "./commodore-person-inbox.js";
 import type { ConversationAvatarHeaderConfig, ConversationSurfaceDescriptor } from "../../workspace/shared/conversation-surfaces.js";
 
 import { actionFailureWord } from "./commodore-chat.js";
+import { CommodoreChatLinks } from "../../execution/client/agent/link-open.js";
 import { CommodoreChatPane } from "./commodore-chat-pane.js";
 import { attachToCommodoreComposer, CommodoreDescription, fillCommodoreComposerDraft } from "./commodore-inbox-section.js";
 import { useCommodoreChatWidth } from "./commodore-chat-width.js";
@@ -733,7 +734,11 @@ export const commodoreConversationSurface: ConversationSurfaceDescriptor = {
   },
   render: (ctx) => {
     const params = readParams(ctx.params);
-    return params ? <CommodoreConversationBody commodoreId={params.commodoreId} readOnly={params.readOnly} startMap={params.map} language={ctx.language} onBack={ctx.close} /> : null;
+    if (!params) return null;
+    const body = <CommodoreConversationBody commodoreId={params.commodoreId} readOnly={params.readOnly} startMap={params.map} language={ctx.language} onBack={ctx.close} />;
+    return params.readOnly ? body : (
+      <CommodoreChatLinks key={params.commodoreId} commodoreId={params.commodoreId} language={ctx.language}>{body}</CommodoreChatLinks>
+    );
   },
   sidePanel: (ctx) => {
     const params = readParams(ctx.params);
