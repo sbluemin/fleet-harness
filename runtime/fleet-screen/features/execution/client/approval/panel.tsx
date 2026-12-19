@@ -22,7 +22,6 @@ import { useBrowserHandoffs } from "../../../browser/client/browser-surface.js";
 import { ApprovalActions, ApprovalBrowserHandoffCard, ApprovalCardFrame, ApprovalComputerCard, ApprovalDiff, DescriptionGlyph, HOLD_SECONDS, LOW_SECONDS, LifeRing, announceText, approvalSecondsLeft, formatApprovalTime, toastText, useApprovalAnswer } from "./cards.js";
 import { approvalAnnounce, approvalArrival, approvalItems, approvalOpen, approvalToasts, closeApprovalList, installApprovals, openApprovalList, subscribeApprovals, toggleApprovalList, type ApprovalItem } from "./store.js";
 
-const COMPACT_RING_PERIM = 148;
 const PEEK_DURATION_MS = 5500;
 
 /**
@@ -93,18 +92,19 @@ export function ApprovalSidebarEntry({ compact }: { readonly compact: boolean })
         onClick={() => toggleApprovalList()}
       >
         {hasUrgent && left !== undefined ? (
-          <svg className="approval-compact-ring" viewBox="0 0 42 42" aria-hidden="true">
+          <svg className="approval-compact-ring" viewBox="0 0 40 38" aria-hidden="true">
             <rect
               className="approval-compact-ring-arc"
               x="1.5"
               y="1.5"
-              width="39"
-              height="39"
-              rx="10"
+              width="37"
+              height="35"
+              rx="8.5"
               fill="none"
               strokeWidth="2"
-              strokeDasharray={COMPACT_RING_PERIM}
-              strokeDashoffset={(COMPACT_RING_PERIM * (1 - portion)).toFixed(1)}
+              pathLength="1"
+              strokeDasharray="1"
+              strokeDashoffset={1 - portion}
             />
           </svg>
         ) : null}
