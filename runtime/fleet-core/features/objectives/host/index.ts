@@ -141,6 +141,7 @@ export function createObjectivesFeature(deps: ObjectivesFeatureDeps) {
     const board: CommodoreBoardAdapter = {
       tools: (commodoreId, turn) => createCommodoreBoardTools(deps, store, launch, commodoreId, turn.readAttachments),
       watch: (commodoreId, sink) => createCommodoreBoardWatch({
+        reads: store,
         objectives: (id) => store.list(id),
         subscribeObjectives: (listener) => deps.events.subscribe(OBJECTIVE_CHANNEL, (payload) => listener(payload as ObjectiveEvent)),
         ...(deps.consoleControl ? { observe: (objectiveId) => launch.observeBoard(objectiveId) } : {}),

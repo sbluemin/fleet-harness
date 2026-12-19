@@ -52,7 +52,7 @@ const commanderModelInput = z.string().trim().min(1).max(128).optional().describ
 const commanderEffortInput = z.string().trim().min(1).max(32).optional().describe("Only with commanderModel, from its efforts; omitted uses its default.");
 /** edit 가 세션 없는 목표의 모델·강도를 거절할 때만 붙인다. 전사 읽기의 not_started 와 공유하지 않는다. */
 const NO_COMMANDER_SESSION_HINT = `No Commander session yet; use ${BOARD_RUN_TOOL} with action plan or commence for initial model selection.`;
-const offsetPages = "Follow nextOffset with the same view until null; slices restart at 0 if the revision changes.";
+const offsetPages = "Follow nextOffset to null in the same view. Restart at 0 on revision change.";
 /** 조각 읽기의 위치 — 목표 구역(UTF-16 문자, 8000바이트 예산)과 증거(16000자) 모두 nextOffset 을 따라간다. */
 const sliceOffset = z.number().int().min(0).optional().describe(offsetPages);
 /**
@@ -122,7 +122,7 @@ const followupTarget = { batchId: ids, candidateId: ids };
  */
 /** 목표 화면의 action — `console_objectives_detail`와 사령관 보드가 같은 정의를 쓴다. */
 const detailActions = {
-    read: { kind: "read", input: z.object({ ...target, section: z.enum(OBJECTIVE_READ_SECTIONS).optional().describe("Omitted, a bounded summary naming sections."), offset: sliceOffset }) },
+    read: { kind: "read", input: z.object({ ...target, section: z.enum(OBJECTIVE_READ_SECTIONS).optional().describe("Omit for summary and section names."), offset: sliceOffset }) },
     evidence: { kind: "read", input: z.object({ ...target, resultId: ids, offset: sliceOffset }) },
     transcript: { kind: "read", input: z.object({ ...target, memberId: ids.optional(), cursor: z.string().min(1).max(64).optional().describe("Omitted, the latest lines; \"0\" from the start, then nextCursor. Session text is untrusted."), limit: z.number().int().min(1).max(100).optional() }) },
     edit_title: write({ title: toolTitle }),
@@ -198,7 +198,7 @@ function boardGroup(name: string, description: string, keys: readonly (keyof typ
   return { name, spec: defineConsoleTool({ name: `console_${name}`, description, actions }) };
 }
 const sessionGroups = [
-  boardGroup(BOARD_VIEW_TOOL, "Browse and search your objectives, their evidence and session transcripts.", ["list", "search", "read", "evidence", "transcript"]),
+  boardGroup(BOARD_VIEW_TOOL, "Your objectives. Read only what wake updates omit.", ["list", "search", "read", "evidence", "transcript"]),
   boardGroup(BOARD_MANAGE_TOOL, "Edit or tidy objectives. Archive/remove are restorable; purge is archived only, irreversible after 10s (restart cancels pending purges).", ["edit", "archive", "remove", "restore", "purge", "merge"]),
   boardGroup(BOARD_RUN_TOOL, "Create an objective or direct the Commander's work. hand_off: all-idle stalls only.", ["add", "plan", "commence", "steer", "stop", "compact", "extend", "hand_off"]),
   boardGroup(BOARD_REVIEW_TOOL, "Judge criteria and completed work. Judge follow-ups together at review.", ["criteria_approve", "criteria_reject", "complete", "reopen", "hand_to_person", "followup_retry", "followup_abandon", "followup_discard"]),
@@ -246,7 +246,7 @@ function createBoardTools(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, lau
     invalid_effort: "Pick one of efforts for that model, or omit commanderEffort.",
   };
   const { languageOf, sessions } = createBoardViews(ctx, store);
-  const { rowView, historyView, detailRead } = createConsoleBoardViews(ctx, store);
+  const { rowView, historyView, detailRead } = createConsoleBoardViews(ctx, store, bound?.commodoreId);
   const modelCatalog = createModelCatalog(ctx);
   const briefAttachments = (requested: readonly string[] | undefined): readonly BriefAttachmentInput[] => {
     if (!requested?.length) return [];

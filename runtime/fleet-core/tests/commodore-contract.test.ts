@@ -43,7 +43,6 @@ import { createCommodoreTools } from "../features/commodore/host/tools.js";
 import { createTaskforceStore } from "../features/commodore/host/taskforce/store.js";
 import { createCommodoreStore as createHostStore, type CommodoreStoreOptions } from "../features/commodore/host/store.js";
 import { createObjectiveStore } from "../features/objectives/host/store.js";
-import { createConsoleBoardViews } from "../features/objectives/host/console-views.js";
 import { createCommodoreBoardTools } from "../features/objectives/host/console-tools.js";
 import { cliBlockedMessageSeqs, undeliveredMessageSeqs } from "@fleet-console/protocol/features/commodore/shared/contracts/delivery";
 import { COALESCE_MS, COMMODORE_IDLE_ROTATE_MS, createCommodoreSupervisor as createHostSupervisor, RETRY_DELAYS_MS, RETRY_STEADY_MS, type CommodoreSupervisorDeps } from "../features/commodore/host/supervisor.js";
@@ -3307,16 +3306,23 @@ describe("commodore supervisor", () => {
     store.decisionUpdate(id, { by, question: "Across pages?", answer: "검토".repeat(400) });
     store.decisionUpdate(id, { by, question: "Over budget?", answer: "추가".repeat(700) });
     const { decision } = store.decisionUpdate(id, { by, question: "Ship?", answer: "Wait for review" });
-    const { detailRead } = createConsoleBoardViews({ objectiveRecords } as never, store, "t1");
-    detailRead(store.find(id)!);
-    const first = detailRead(store.find(id)!, "decisions");
-    if (!("nextOffset" in first) || !first.nextOffset) throw new Error("Expected a partial page");
+    const boardTools = (owner: string) => createCommodoreBoardTools({ objectiveRecords } as never, store, {} as never, owner);
+    const read = async (tool: ConsoleMcpTool, args: Record<string, unknown>) => {
+      const result = await tool.execute({ action: "read", objectiveId: id, ...args }, { cwd: h.objectivesDir }) as { isError: boolean; structuredContent: { nextOffset?: number } };
+      expect(result.isError).toBe(false);
+      return result.structuredContent;
+    };
+    const view = boardTools("t1").find((tool) => tool.name === "objective_view")!;
+    await read(view, {});
+    const first = await read(view, { section: "decisions" });
+    expect(first.nextOffset).toBeGreaterThan(0);
     const sent: string[] = [];
     const agent: AgentHost = { createSession: async (options) => ({
       send: async (input) => {
         sent.push(input as string);
         if (sent.length === 2) {
-          detailRead(store.find(id)!, "decisions", first.nextOffset!);
+          const tool = options.tools!.custom!.flatMap((group) => group.tools).find((entry) => entry.name === "objective_view")!;
+          await read(tool, { section: "decisions", offset: first.nextOffset });
           store.decisionUpdate(id, { by, decisionId: decision.id, answer: "Hold until Friday" });
         }
         options.onEvent?.(sent.length === 1 ? { kind: "result", source: "message", isError: true, detail: "API Error: 429" }
@@ -3327,7 +3333,7 @@ describe("commodore supervisor", () => {
     const start = () => {
       const supervisor = createCommodoreSupervisor({ store: h.store, agent, experiments: h.experiments, theater: () => ({ label: "test", root: h.objectivesDir }),
         objectives: store.list, reads: store, observe: () => null, subscribeObjectives: (listener) => { listeners.add(listener); return () => listeners.delete(listener); },
-        boardTools: () => [], emit: () => {} });
+        boardTools, emit: () => {} });
       h.store.read("t1");
       supervisor.sync("restart");
       return supervisor;
