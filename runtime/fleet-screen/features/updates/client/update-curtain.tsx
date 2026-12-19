@@ -50,6 +50,7 @@ function WslUpdateFailure({ profile, failure }: {
       || controls.states.get().get(store.id) !== managed.state || !managed.actions.includes("start")) return;
     setStarting(true);
     setRejected(false);
+    getServerUpdateStore(store).restartReconnectWait();
     try { setRejected(!(await controls.run(store.id, "start")).ok); }
     catch { setRejected(true); }
     finally { setStarting(false); }

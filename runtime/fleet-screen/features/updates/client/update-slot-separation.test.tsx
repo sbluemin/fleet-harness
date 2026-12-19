@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import { act } from "react";
+import { UPDATE_FAILED_CONSOLE_RETURN_MS } from "@fleet-console/protocol/lifecycle/update";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -157,6 +158,7 @@ describe("target-bound console update actions", () => {
     expect(apply()).toHaveLength(1);
     expect(apply()[0]).toEqual({ offerId: offered.offerId, requestId: expect.any(String) });
     expect(container.querySelector(".update-curtain")).not.toBeNull();
+    vi.useFakeTimers();
     act(() => {
       wsl.status.set("reconnecting");
       managed.states.set(new Map([[wsl.id, { ...running, lifecycle: "failed", failure: "install", actions: ["start"] }]]));
@@ -166,7 +168,10 @@ describe("target-bound console update actions", () => {
     expect(servers.getActive()?.id).toBe(home.id);
     expect(managed.runCalls).toHaveLength(0);
     act(() => servers.select(wsl.id));
+    act(() => { vi.advanceTimersByTime(UPDATE_FAILED_CONSOLE_RETURN_MS); });
+    expect(getServerUpdateStore(store).getSnapshot().silentPastReturn).toBe(true);
     await click(".update-curtain .is-primary");
+    expect(getServerUpdateStore(store).getSnapshot()).toMatchObject({ silentPastReturn: false, reconnecting: true, watching: true });
     expect(managed.runCalls).toEqual([{ target: wsl.id, action: "start" }]);
     recovered = true;
     await act(async () => {

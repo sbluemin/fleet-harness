@@ -449,6 +449,14 @@ function createServerUpdateStore(server: ServerStore) {
     getSnapshot: () => state,
     subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
     requestConsoleUpdate, hydrateUpdateProgress, refresh,
+    // 실패 화면에서 사람이 결정을 내리기까지 걸린 시간은 새 시작의 응답 대기에 넣지 않는다.
+    restartReconnectWait() {
+      if (disposed || !watch || !state.reconnecting) return;
+      clearTimeout(silence);
+      silence = undefined;
+      noteSilence();
+      publish({ silentPastReturn: false });
+    },
     dismiss() {
       if (watch || state.outcome === "unconfirmed") publish({ minimized: true });
       else if (!state.checking) { seen(state.progress, true); publish(IDLE); }
