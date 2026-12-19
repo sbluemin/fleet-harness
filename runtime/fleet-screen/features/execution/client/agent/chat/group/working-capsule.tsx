@@ -6,6 +6,7 @@ export type { WorkingGlyph };
 const RATE = 26;
 const WIDTH = 90;
 const HEIGHT = 40;
+const MIN_INTERSECTION = 0.000001;
 
 type Spring = { weight: number; velocity: number };
 
@@ -41,8 +42,10 @@ function isLightCapsuleSurface(canvas: HTMLCanvasElement): boolean {
 export function WorkingCapsule({ glyph }: { readonly glyph: WorkingGlyph }) {
   const canvasRef = React.useRef<HTMLCanvasElement>(null);
   const target = React.useRef(glyph);
+  const onGlyphChangeRef = React.useRef<((next: WorkingGlyph) => void) | null>(null);
   React.useLayoutEffect(() => {
     target.current = glyph;
+    onGlyphChangeRef.current?.(glyph);
   }, [glyph]);
 
   // 진행 신호만은 동작 줄이기와 무관하게 계속 움직인다. 상태 변경 때 시계나 프레임 루프를 다시 만들지 않는다.
@@ -51,41 +54,120 @@ export function WorkingCapsule({ glyph }: { readonly glyph: WorkingGlyph }) {
     const ctx = canvas?.getContext("2d");
     if (!canvas || !ctx) return;
 
-    const springs = new Map<WorkingGlyph, Spring>([[target.current, { weight: 1, velocity: 0 }]]);
+    const doc = canvas.ownerDocument;
+    const root = doc.documentElement;
+    const worldRoot = canvas.closest<HTMLElement>(".the-world-root[data-sky-phase]");
+    let currentTarget = target.current;
+    const springs = new Map<WorkingGlyph, Spring>([[currentTarget, { weight: 1, velocity: 0 }]]);
     const paint = createWorkingPainter(ctx);
     let light = isLightCapsuleSurface(canvas);
-    const syncTheme = () => {
-      light = isLightCapsuleSurface(canvas);
-    };
-    const root = canvas.ownerDocument.documentElement;
-    const worldRoot = canvas.closest<HTMLElement>(".the-world-root[data-sky-phase]");
-    const observer = typeof MutationObserver !== "undefined" ? new MutationObserver(syncTheme) : null;
-    observer?.observe(root, { attributes: true, attributeFilter: ["data-theme"] });
-    if (worldRoot) observer?.observe(worldRoot, { attributes: true, attributeFilter: ["data-sky-phase"] });
-
-    let frame: number;
+    let disposed = false;
+    let intersecting = true;
+    let active = !doc.hidden && intersecting;
+    let frame: number | null = null;
     let last = performance.now();
     const start = last;
-    const tick = (timestamp: number) => {
-      const now = Math.max(last, timestamp);
-      advance(springs, target.current, (now - last) / 1000);
-      last = now;
+    let lastPaintedTime = -Infinity;
+    let dirty = true;
 
+    const cancel = () => {
+      if (frame === null) return;
+      window.cancelAnimationFrame(frame);
+      frame = null;
+    };
+
+    const draw = (timestamp: number) => {
+      const now = Math.max(last, timestamp);
       // 두 CSS 크기의 종횡비가 같으므로 레이아웃을 읽지 않고도 화면 배율을 따라갈 수 있다.
       const scale = Math.max(2, Math.ceil(window.devicePixelRatio || 1));
-      if (canvas.width !== WIDTH * scale || canvas.height !== HEIGHT * scale) {
+      const resized = canvas.width !== WIDTH * scale || canvas.height !== HEIGHT * scale;
+      if (!dirty && !resized && now <= lastPaintedTime) return;
+
+      advance(springs, currentTarget, (now - last) / 1000);
+      last = now;
+      if (resized) {
         canvas.width = WIDTH * scale;
         canvas.height = HEIGHT * scale;
       }
       ctx.setTransform(scale, 0, 0, scale, 0, 0);
       ctx.clearRect(0, 0, WIDTH, HEIGHT);
       paint(springs, (now - start) / 1000, light);
-      frame = window.requestAnimationFrame(tick);
+      lastPaintedTime = now;
+      dirty = false;
     };
-    tick(start);
+
+    const onFrame = (timestamp: number) => {
+      frame = null;
+      if (disposed || !active) return;
+      draw(timestamp);
+      schedule();
+    };
+
+    const schedule = () => {
+      if (disposed || !active || frame !== null) return;
+      frame = window.requestAnimationFrame(onFrame);
+    };
+
+    const syncActive = () => {
+      if (disposed) return;
+      const nextActive = !doc.hidden && intersecting;
+      if (nextActive === active) return;
+      active = nextActive;
+      if (active) {
+        draw(performance.now());
+        schedule();
+      } else {
+        cancel();
+      }
+    };
+
+    onGlyphChangeRef.current = (next) => {
+      if (disposed || next === currentTarget) return;
+      if (!active) {
+        const now = Math.max(last, performance.now());
+        advance(springs, currentTarget, (now - last) / 1000);
+        last = now;
+      }
+      currentTarget = next;
+      dirty = true;
+    };
+
+    const syncTheme = () => {
+      if (disposed) return;
+      const nextLight = isLightCapsuleSurface(canvas);
+      if (nextLight === light) return;
+      light = nextLight;
+      dirty = true;
+    };
+
+    const themeObserver = typeof MutationObserver !== "undefined" ? new MutationObserver(syncTheme) : null;
+    themeObserver?.observe(root, { attributes: true, attributeFilter: ["data-theme"] });
+    if (worldRoot) themeObserver?.observe(worldRoot, { attributes: true, attributeFilter: ["data-sky-phase"] });
+
+    // 비가시(탭 숨김·화면 밖)일 때만 루프를 멈춘다. inert 조상은 가시 전환 중에도 붙을 수 있으므로 정지 조건으로 쓰지 않는다.
+    const visibilityObserver = typeof IntersectionObserver !== "undefined"
+      ? new IntersectionObserver((entries) => {
+          const entry = entries[entries.length - 1];
+          if (!entry) return;
+          intersecting = entry.isIntersecting && entry.intersectionRatio >= MIN_INTERSECTION;
+          syncActive();
+        }, { threshold: MIN_INTERSECTION })
+      : null;
+    visibilityObserver?.observe(canvas);
+    doc.addEventListener("visibilitychange", syncActive);
+
+    if (active) {
+      draw(start);
+      schedule();
+    }
+
     return () => {
-      observer?.disconnect();
-      window.cancelAnimationFrame(frame);
+      disposed = true;
+      onGlyphChangeRef.current = null;
+      themeObserver?.disconnect();
+      visibilityObserver?.disconnect();
+      doc.removeEventListener("visibilitychange", syncActive);
+      cancel();
     };
   }, []);
 
