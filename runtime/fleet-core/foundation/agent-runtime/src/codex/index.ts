@@ -16,10 +16,12 @@ export function locateCodexExecutable({ env, override = env.CODEX_BIN?.trim() ||
   readonly override?: string;
   readonly platform?: NodeJS.Platform;
 }): CodexExecutable | undefined {
-  const fallback = platform === "win32"
-    ? env.APPDATA && path.win32.join(env.APPDATA, "npm", "codex.cmd")
+  const standalone = platform === "win32"
+    ? env.LOCALAPPDATA && path.win32.isAbsolute(env.LOCALAPPDATA)
+      && path.win32.join(env.LOCALAPPDATA, "Programs", "OpenAI", "Codex", "bin", "codex.exe")
     : env.HOME && path.posix.join(env.HOME, ".local", "bin", "codex");
-  for (const candidate of override !== undefined ? [override] : ["codex", fallback]) {
+  const npmCmd = platform === "win32" && env.APPDATA && path.win32.join(env.APPDATA, "npm", "codex.cmd");
+  for (const candidate of override !== undefined ? [override] : ["codex", standalone, npmCmd]) {
     if (!candidate) continue;
     try {
       const binary = resolvePathBinary(candidate, env, { platform });

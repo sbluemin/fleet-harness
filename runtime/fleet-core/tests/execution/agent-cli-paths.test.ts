@@ -18,25 +18,34 @@ afterEach(() => {
 
 describe("resolveAgentCliBinary", () => {
 
-  it("does not fall back when a configured higher-priority source is invalid", () => {
+  it("finds a native install with stale PATH while respecting explicit choices and PATH precedence", () => {
     const directory = createTemporaryDirectory();
-    const pathBinary = createFileAt(directory, "claude");
+    const env = { PATH: directory, PATHEXT: ".exe", HOME: directory, USERPROFILE: directory };
+    const options = { cliCommand: "claude", env, userPaths: {} };
+    const name = process.platform === "win32" ? "claude.exe" : "claude";
+    const nativeDir = path.join(directory, ".local", "bin");
+    fs.mkdirSync(nativeDir, { recursive: true });
+    expect(resolveAgentCliBinary(options).source).toBeNull();
+    const nativeBinary = createFileAt(nativeDir, name);
+    expect(resolveAgentCliBinary(options)).toMatchObject({ source: "fallback", resolved: { bin: nativeBinary } });
+
+    const pathBinary = createFileAt(directory, name);
+    expect(resolveAgentCliBinary(options)).toMatchObject({ source: "path", resolved: { bin: pathBinary } });
     const userBinary = createFileAt(directory, "user-claude");
 
     const invalidEnv = resolveAgentCliBinary({
       cliCommand: "claude",
-      env: { PATH: directory, CLAUDE_BIN: path.join(directory, "missing") },
+      env: { ...env, CLAUDE_BIN: path.join(directory, "missing") },
       userPaths: { claude: userBinary },
     });
     expect(invalidEnv).toMatchObject({ resolved: undefined, source: "env", error: "path_not_found" });
 
     const invalidUser = resolveAgentCliBinary({
       cliCommand: "claude",
-      env: { PATH: directory },
+      env,
       userPaths: { claude: path.join(directory, "missing") },
     });
     expect(invalidUser).toMatchObject({ resolved: undefined, source: "user", error: "path_not_found" });
-    expect(pathBinary).toBe(path.join(directory, "claude"));
   });
 });
 
