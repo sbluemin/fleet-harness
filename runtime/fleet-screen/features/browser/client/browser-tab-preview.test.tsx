@@ -1257,3 +1257,51 @@ describe("BrowserTabPreviewCard", () => {
     rectSpy.mockRestore();
   });
 });
+
+it("keeps composer tab references in the conversation owner’s space as browser state changes", async () => {
+  const { useComposerTools } = await import("../../commodore/client/composer-tools.js");
+  const { publishBrowserEngine, readBrowserEngineBody } = await import("./browser-engine.js");
+  const first = { id: "one", spaceId: `commodore:${CMD_1}`, title: "Docs", url: "https://docs.example.com/private?token=secret", favicon: "https://icons.example.com/private" };
+  const current = { ...first, id: "two", title: "Home", favicon: "javascript:alert(1)" };
+  const other = { ...first, id: "other", spaceId: `commodore:${CMD_2}` };
+  const state = { browserId: "global", available: true, activeTabId: current.id, tabs: [first, other, { ...other, id: "manual", spaceId: "default" }, current] };
+  let finishStatus!: (response: Response) => void;
+  const pendingStatus = new Promise<Response>((resolve) => { finishStatus = resolve; });
+  setupManagedDesktop(async (path) => path.endsWith("/state") ? Response.json(state) : pendingStatus);
+  publishBrowserEngine(readBrowserEngineBody(state)!);
+  function Probe() {
+    const { tabs, computer } = useComposerTools(CMD_1, true);
+    return <output title={computer.disabledReason ?? ""}>{JSON.stringify(tabs)}</output>;
+  }
+  const node = mount(<Probe />);
+  await flushMicrotasks();
+  const tabs = () => JSON.parse(node.textContent!);
+  expect(tabs()).toEqual([
+    { id: "two", title: "Home", domain: "docs.example.com" },
+    { id: "one", title: "Docs", domain: "docs.example.com", faviconUrl: expect.stringMatching(/^fake-media:\/\/srv-local\/api\/v1\/browser\/objectives\/global\/favicon\?tabId=one/) },
+  ]);
+  expect(node.textContent).not.toContain("private");
+  act(() => emitChannel("browser:state", { ...state, tabs: [other, { ...current, title: "Updated" }] }));
+  expect(tabs()).toMatchObject([{ id: "two", title: "Updated" }]);
+  act(() => emitChannel("browser:state", { ...state, activeTabId: other.id, tabs: [other] }));
+  expect(tabs()).toEqual([]);
+
+  // The second Console has the same IDs, but a different page and different permissions.
+  const storage = bindTestStorage();
+  cleanups.push(() => storage.unbind());
+  const ready = { enabled: true, supported: true, helperAvailable: true, missingPermissions: [], selfCheckFailed: false };
+  const connection = createFakeServerConnection({
+    id: "srv-next", status: "open",
+    onRequest: (path) => Response.json(path.endsWith("/state")
+      ? { ...state, tabs: [{ ...first, title: "New Console" }] }
+      : { ...ready, missingPermissions: ["accessibility"] }),
+  });
+  const server = createServerStore({ connection, screenStorage: storage.storage });
+  cleanups.push(() => server.dispose());
+  act(() => { cleanups.push(bindActiveServerForTest(server)); });
+  await flushMicrotasks();
+  finishStatus(Response.json(ready));
+  await flushMicrotasks();
+  expect(tabs()).toMatchObject([{ title: "New Console", faviconUrl: expect.stringMatching(/^fake-media:\/\/srv-next\//) }]);
+  expect(node.querySelector("output")?.title).toContain("Accessibility");
+});
