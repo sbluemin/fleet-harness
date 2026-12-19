@@ -3540,6 +3540,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       });
       const composerTools = {
         browserAvailable: () => browserService.available(),
+        chromeAvailable: chrome.connected,
         tab: (id: string) => browserService.referenceTab(id),
         computerStatus: async (req: http.IncomingMessage) => isLoopbackListener(req) && computerUse.status().enabled ? computerUse.readStatus({ freshPermissions: true }) : null,
       };

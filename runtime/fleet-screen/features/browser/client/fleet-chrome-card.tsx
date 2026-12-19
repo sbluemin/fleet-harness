@@ -101,7 +101,7 @@ export function setFleetChromeGuideStep(step: FleetChromeGuideStep | null): void
 
 export async function loadFleetChromeStatus(): Promise<void> {
   const activeServer = syncServerScope();
-  if (activeServer === null || snapshot.busy) return;
+  if (activeServer === null || snapshot.busy || snapshot.copying) return;
   const activeId = activeServer.id;
   const current = ++generation;
   publish({ ...snapshot, loading: snapshot.status === null, unavailable: false });
@@ -130,7 +130,7 @@ export async function loadFleetChromeStatus(): Promise<void> {
 
 export async function runFleetChromeSetup(advanceGuide = false): Promise<void> {
   const activeServer = syncServerScope();
-  if (activeServer === null || snapshot.busy) return;
+  if (activeServer === null || snapshot.busy || snapshot.copying) return;
   const activeId = activeServer.id;
   const current = ++generation;
   publish({ ...snapshot, busy: true, feedback: null });
@@ -153,7 +153,7 @@ export async function runFleetChromeSetup(advanceGuide = false): Promise<void> {
         busy: false,
         unavailable: false,
         guideStep: nextStep,
-        feedback: status.connected ? null : advanceGuide ? { kind: "copy_ok" } : null,
+        feedback: null,
       });
     }
   } catch {
@@ -214,7 +214,7 @@ export function useFleetChromeStatus(): FleetChromeStoreState {
   // Poll at 1s across ALL guide steps (1-4) so connecting at any step immediately completes the guide.
   const guidePolling = serverId !== null && state.guideStep !== null && !state.status?.connected && !state.unavailable;
   // Gently refresh while connected so activeGroup and disconnect state stay current without focus changes.
-  const connectedPolling = serverId !== null && state.status?.connected === true && !state.unavailable;
+  const connectedPolling = serverId !== null && (state.status?.installed === true || state.unavailable);
 
   useEffect(() => {
     if (!guidePolling && !connectedPolling) return;
@@ -251,6 +251,7 @@ export function FleetChromeCard() {
   let statusText: string;
   if (loading) statusText = t("terminal.browser.chrome.status.loading");
   else if (unavailable || status === null) statusText = t("terminal.browser.chrome.status.unavailable");
+  else if (activeStep !== null) statusText = t("terminal.browser.chrome.status.settingUp");
   else if (updateAvailable) {
     statusText = t(
       isConnected
@@ -262,16 +263,15 @@ export function FleetChromeCard() {
       },
     );
   } else if (isConnected) statusText = t("terminal.browser.chrome.status.connected");
-  else if (status.installed) statusText = t("terminal.browser.chrome.status.installedDisconnected");
+  else if (status.installed && status.version) statusText = t("terminal.browser.chrome.status.installedDisconnected");
   else statusText = t("terminal.browser.chrome.status.notInstalled");
 
   const metaParts: string[] = [];
   if (status !== null) {
     if (status.version !== null) metaParts.push(t("terminal.browser.chrome.version", { version: status.version }));
-    else metaParts.push(t("terminal.browser.chrome.availableVersion", { version: status.availableVersion }));
     if (status.activeGroup !== null) metaParts.push(t("terminal.browser.chrome.activeGroup", { group: status.activeGroup }));
   }
-  const hint = isConnected
+  const hint = isConnected || activeStep !== null
     ? metaParts.join(" · ")
     : [t("terminal.browser.chrome.intro"), ...metaParts].join(" · ");
 
@@ -342,7 +342,7 @@ export function FleetChromeCard() {
         </>
       );
     }
-    if (status?.installed && !status.connected) {
+    if (status?.installed && !status.connected && status.version) {
       return (
         <>
           <button
@@ -464,7 +464,7 @@ export function FleetChromeCard() {
                   <button
                     type="button"
                     className="fc-chrome-primary-btn"
-                    onClick={() => setFleetChromeGuideStep(3)}
+                    onClick={() => { setFleetChromeGuideStep(3); void copyFleetChromeFolder(); }}
                   >
                     {t("terminal.browser.chrome.action.devModeDone")}
                   </button>

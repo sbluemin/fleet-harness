@@ -210,11 +210,11 @@
 .settings-password-form { display: grid; gap: 12px; }
 .settings-password-hidden { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
-/* Fleet Chrome seamless minimalist 4-step guide inside SettingsItem. */
+/* Fleet Chrome installation guide. */
 .settings-pane .fc-chrome-guide { width: 100%; display: grid; gap: 12px; padding: 12px 14px 14px; border-top: 1px solid var(--hairline); min-width: 0; }
 .settings-pane .fc-chrome-progress { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .settings-pane .fc-chrome-progress-track { flex: 1 1 auto; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; min-width: 0; }
-.settings-pane .fc-chrome-segment { height: 2px; border: 0; padding: 0; border-radius: 999px; background: color-mix(in oklab, var(--text-primary) 12%, transparent); cursor: default; transition: background 180ms ease; }
+.settings-pane .fc-chrome-segment { height: 2px; border: 0; padding: 0; border-radius: var(--radius-pill); background: color-mix(in oklab, var(--text-primary) 12%, transparent); cursor: default; transition: background 180ms ease; }
 .settings-pane .fc-chrome-segment.is-done { background: var(--brass); cursor: pointer; }
 .settings-pane .fc-chrome-segment.is-current { background: var(--text-primary); }
 .settings-pane .fc-chrome-step-count { flex: none; font: var(--t-xs)/1.2 var(--font-ui); color: var(--text-tertiary); font-variant-numeric: tabular-nums; }
@@ -232,7 +232,7 @@
 .settings-pane .fc-chrome-link-btn { flex: none; padding: 4px 2px; border: 0; background: none; color: var(--text-tertiary); font: var(--t-sm)/1.4 var(--font-ui); cursor: pointer; }
 .settings-pane .fc-chrome-link-btn:hover:not(:disabled) { color: var(--text-primary); }
 .settings-pane .fc-chrome-link-btn:disabled { opacity: var(--control-disabled-opacity); cursor: default; }
-.settings-pane .fc-chrome-status-dot { display: inline-block; width: 6px; height: 6px; border-radius: 999px; background: var(--text-tertiary); flex: none; }
+.settings-pane .fc-chrome-status-dot { display: inline-block; width: 6px; height: 6px; border-radius: var(--radius-pill); background: var(--text-tertiary); flex: none; }
 .settings-pane .fc-chrome-status-dot.is-connected { background: var(--brass); }
 .settings-pane .fc-chrome-status-dot.is-waiting { background: var(--text-secondary); animation: fc-chrome-pulse 1.4s ease-in-out infinite; }
 .settings-pane .fc-chrome-feedback { margin: 0; font: var(--t-xs)/1.4 var(--font-ui); color: var(--text-secondary); }

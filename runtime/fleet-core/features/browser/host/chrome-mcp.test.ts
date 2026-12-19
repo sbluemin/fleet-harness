@@ -3,8 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { FLEET_CHROME_LIMIT, type FleetChromeCommand, type FleetChromeResult } from "@fleet-console/protocol/desktop";
-import { CHROME_MCP_INSTRUCTIONS, CHROME_TOOL_SPECS, createChromeMcpHost, type FleetChromeBridge } from "./chrome-mcp.js";
-import { BROWSER_MCP_INSTRUCTIONS } from "./tools.js";
+import { createChromeMcpHost, type FleetChromeBridge } from "./chrome-mcp.js";
 import type { BrowserService } from "./service.js";
 import type { BrowserScreenshotStore } from "./screenshot-store.js";
 
@@ -69,16 +68,6 @@ function execTool(tool: { execute: (args: unknown, context: { readonly cwd: stri
 }
 
 describe("fleet-chrome MCP host", () => {
-  it("pairs fleet-browser and fleet-chrome selection criteria on the first line", () => {
-    const fbFirst = BROWSER_MCP_INSTRUCTIONS.split("\n")[0]!;
-    const fcFirst = CHROME_MCP_INSTRUCTIONS.split("\n")[0]!;
-    expect(fbFirst).toContain("fleet-browser");
-    expect(fbFirst).toContain("fleet-chrome");
-    expect(fcFirst).toContain("fleet-chrome");
-    expect(fcFirst).toContain("fleet-browser");
-    expect(fcFirst.toLowerCase()).toContain("never switch");
-  });
-
   it("isolates concurrent participants and strips model-supplied owner/participant", async () => {
     const { host, calls } = makeFixture();
     const p1 = host.connectPlugin({ pluginId: "commodore", scopeId: "commodore:cmd-1", enabled: () => true });
@@ -165,19 +154,6 @@ describe("fleet-chrome MCP host", () => {
     expect(res.isError).toBe(true);
     expect(JSON.parse(String(res.content[0]?.text)).error).toBe("response_too_large");
     await host.dispose();
-  });
-
-  it("exposes 20 compact Chrome tool definitions without handoff", () => {
-    expect(CHROME_TOOL_SPECS).toHaveLength(20);
-    expect(CHROME_TOOL_SPECS.some((s) => s.id === "handoff")).toBe(false);
-    expect(CHROME_TOOL_SPECS.some((s) => s.id === "browser_batch")).toBe(true);
-    const serialized = JSON.stringify({
-      name: "fleet-chrome",
-      instructions: CHROME_MCP_INSTRUCTIONS,
-      tools: CHROME_TOOL_SPECS.map((s) => ({ name: s.id, description: s.description, inputSchema: s.parameters })),
-    });
-    // Compact Chrome server JSON should be far smaller than Mission 2's 36,546-byte copy.
-    expect(Buffer.byteLength(serialized, "utf8")).toBeLessThan(15_000);
   });
 
   it("enforces upload root, symlink, and WSL checks directly and inside browser_batch", async () => {

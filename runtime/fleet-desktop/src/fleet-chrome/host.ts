@@ -111,7 +111,8 @@ function computeIpcPath(platform: "darwin" | "win32", installDir: string, channe
   const preferred = path.join(installDir, "host.sock");
   // macOS sun_path is capped at 104 bytes; fall back to a short temp path when dataDir is deeply nested.
   if (Buffer.byteLength(preferred, "utf8") < 100) return preferred;
-  return path.join(os.tmpdir(), `fc-${channel}-${hash}.sock`);
+  const short = path.join(os.tmpdir(), `fc-${channel}-${hash}.sock`);
+  return Buffer.byteLength(short) < 100 ? short : path.join("/tmp", `fc-${crypto.randomUUID()}.sock`);
 }
 
 function safeTokenEquals(expected: string, received: unknown): boolean {
@@ -178,6 +179,7 @@ export function createFleetChromeHost(options: FleetChromeHostOptions): FleetChr
   let error: string | null = null;
   let activeGroup: string | null = null;
   let activePeer: PeerConnection | null = null;
+  let boundProfile: string | null = null;
   let serverReady = false;
   let serverStartPromise: Promise<void> | null = null;
 
@@ -263,14 +265,14 @@ export function createFleetChromeHost(options: FleetChromeHostOptions): FleetChr
         return;
       }
 
-      // Multi-profile protection: never silently replace a live different profile.
+      // A disconnect must not silently transfer live sessions to a different profile.
+      if (boundProfile && boundProfile !== incomingProfile) {
+        error = "multi_profile_conflict";
+        peer.socket.destroy();
+        return;
+      }
+      boundProfile = incomingProfile;
       if (activePeer && activePeer !== peer && !activePeer.socket.destroyed) {
-        if (activePeer.profileId !== incomingProfile) {
-          options.log("fleet-chrome rejected second profile connection (multi_profile_conflict)");
-          error = clampStatusText("multi_profile_conflict");
-          peer.socket.destroy();
-          return;
-        }
         // Same profile reconnecting replaces the stale socket cleanly.
         const stale = activePeer;
         detachPeer(stale, "reconnected");
@@ -492,6 +494,7 @@ export function createFleetChromeHost(options: FleetChromeHostOptions): FleetChr
       }
 
       installed = true;
+      if (!activePeer) boundProfile = null;
       error = null;
 
       // Best-effort clipboard copy of extension folder path (no path leaked in logs/errors).
@@ -592,9 +595,6 @@ export function createFleetChromeHost(options: FleetChromeHostOptions): FleetChr
         new Promise<void>((resolve) => setTimeout(resolve, 1_000)),
       ]);
       serverReady = false;
-    }
-    if (platform === "darwin") {
-      try { fs.unlinkSync(ipcPath); } catch {}
     }
   }
 
