@@ -228,13 +228,18 @@
   color: var(--text-secondary);
 }
 @media (prefers-reduced-motion: no-preference) {
-  .sidebar-emblem-presence-row {
+  :is(.sidebar-emblem-presence-row, .sidebar-presence-avatar) {
     animation: presence-appear 160ms var(--ease-soft);
     transition: opacity 160ms var(--ease-soft);
+  }
+  :is(.sidebar-emblem-presence-row, .sidebar-presence-avatar)[data-presence-leaving] {
+    animation: presence-disappear 160ms var(--ease-soft) forwards;
+    pointer-events: none;
   }
   .sidebar-emblem-presence-detail { animation: presence-appear 120ms var(--ease-soft); }
 }
 @keyframes presence-appear { from { opacity: 0; } }
+@keyframes presence-disappear { to { opacity: 0; } }
 .sidebar-emblem-presence-row.is-away {
   opacity: 0.6;
 }
