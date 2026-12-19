@@ -9,7 +9,7 @@ import { resolveObjectiveActivity } from "../../../execution/client/objective-ac
 import { commodoreSectionLabel, useCommodoreList, useCommodoreSidebarLayout, useSidebarOrder } from "../../../commodore/client/commodore-list.js";
 import { commodoreSidebarBuckets } from "../../../commodore/client/sidebar-sections.js";
 import { type CommodoreMessageReceipt, messageCommodore, openAsks, readCommodore, subscribeCommodore } from "../../../commodore/client/commodore-state.js";
-import { MAX_COMMODORE_REFERENCES, outgoingReference, type CommodoreReferenceValue } from "../../../commodore/client/commodore-reference-input.js";
+import { outgoingReference, type CommodoreReferenceValue } from "../../../commodore/client/commodore-reference-input.js";
 import type { ConsoleCommodoreSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
 import type { CommodoreAsk } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { ensureFinishedObjectives, finishedObjectives, finishedObjectivesRevision, loadBoard, objectivesApi, subscribeFinishedObjectivesStore, useAllObjectives } from "../../../objectives/client/objectives-state.js";
@@ -606,22 +606,13 @@ export async function dispatchObjectivePrompt(commodoreId: string, objectiveId: 
     [objectiveId, ...references.map(outgoingReference)], { threadObjectiveId: objectiveId });
 }
 
-/** 완료 목표 여러 건을 사령관별로 묶어 참조 상한(MAX_COMMODORE_REFERENCES) 단위로 정리 지시를 전송한다. */
+/** 완료 목표가 있는 각 사령관에게 목표 멘션 없이 정리 지시 프롬프트를 한 건씩 전송한다. */
 export async function dispatchBatchDonePrompt(items: readonly CommandBoardCardItem[], rawText: string): Promise<number> {
   const clean = rawText.split(CONVERSATION_REFERENCE_MARK).join("").trim();
   if (!clean) throw new Error("empty_prompt");
-  const byCommodore = new Map<string, CommandBoardCardItem[]>();
-  for (const item of items) {
-    const list = byCommodore.get(item.commodoreId) ?? [];
-    list.push(item);
-    byCommodore.set(item.commodoreId, list);
+  const commodoreIds = [...new Set(items.map((item) => item.commodoreId))];
+  for (const commodoreId of commodoreIds) {
+    await messageCommodore(commodoreId, clean);
   }
-  for (const [commodoreId, group] of byCommodore) {
-    for (let offset = 0; offset < group.length; offset += MAX_COMMODORE_REFERENCES) {
-      const chunk = group.slice(offset, offset + MAX_COMMODORE_REFERENCES);
-      const marks = chunk.map(() => CONVERSATION_REFERENCE_MARK).join(" ");
-      await messageCommodore(commodoreId, `${marks} ${clean}`, undefined, chunk.map((item) => item.id));
-    }
-  }
-  return byCommodore.size;
+  return commodoreIds.length;
 }

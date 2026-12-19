@@ -15,6 +15,7 @@ import {
 } from "../features/workspace/client/command-board/command-board-store.js";
 import {
   computeCommandBoardCounts,
+  dispatchBatchDonePrompt,
   dispatchObjectivePrompt,
   selectTriageItems,
   selectTriageOpenAsks,
@@ -248,6 +249,42 @@ describe("command board unified triage contract", () => {
       expect(await first).toEqual({ entryId: "c41", at: 10_000 });
       expect(await second).toEqual({ entryId: "c42", at: 20_000 });
       expect(await missing).toBeUndefined();
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("sends one unreferenced prompt per unique commodore on dispatchBatchDonePrompt", async () => {
+    const sent: Array<{ commodoreId: string; text: string; references?: unknown }> = [];
+    const cleanup = installCommodoreState({
+      api: {
+        fetch: (path: string, init: RequestInit) => {
+          expect(path).toBe("/commodore/message");
+          const body = JSON.parse(String(init.body)) as { commodoreId: string; text: string; references?: unknown };
+          sent.push(body);
+          return Promise.resolve(Response.json({
+            commodoreId: body.commodoreId,
+            entry: { kind: "message", seq: sent.length, at: 1_000 * sent.length, text: body.text },
+          }));
+        },
+      },
+      consoleEvents: { subscribe: () => () => undefined },
+      experiments: { read: () => null, subscribe: () => () => undefined },
+    } as never);
+    try {
+      const items: CommandBoardCardItem[] = [
+        ...Array.from({ length: 15 }, (_, i) => makeCard(`a-${i + 1}`, "done", { commodoreId: "comm-a" })),
+        makeCard("b-1", "done", { commodoreId: "comm-b" }),
+        makeCard("b-2", "done", { commodoreId: "comm-b" }),
+      ];
+      const count = await dispatchBatchDonePrompt(items, "완료된 목표들을 보관 처리해 줘.");
+      expect(count).toBe(2);
+      expect(sent).toHaveLength(2);
+      expect(sent.map((r) => r.commodoreId)).toEqual(["comm-a", "comm-b"]);
+      for (const req of sent) {
+        expect(req.text).toBe("완료된 목표들을 보관 처리해 줘.");
+        expect(req.references).toBeUndefined();
+      }
     } finally {
       cleanup();
     }
