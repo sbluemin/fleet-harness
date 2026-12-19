@@ -355,6 +355,7 @@ export function UnifiedComposerDeck({
   return (
     <div
       ref={deckRef}
+      data-keep-objective-active=""
       id={id}
       className={[
         "fc-unified-deck",
