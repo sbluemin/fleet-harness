@@ -1225,6 +1225,10 @@
   cursor: grabbing;
 }
 
+.command-board-card.is-measuring-flip {
+  isolation: isolate;
+}
+
 .command-board-card.is-settling {
   animation: command-board-card-settle var(--duration-base) var(--ease-spring);
 }
