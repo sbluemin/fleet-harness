@@ -5,6 +5,66 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [1.357.0] - 2026-12-19
+
+### fleet-console
+
+#### Added
+- Support incremental change observation in Fleet Browser so agents can detect updates on large pages without re-reading the entire page.
+- See typing activity, cursors and clicks from other devices viewing the same Commodore or taskforce conversation in Console or Companion.
+- Review and reuse matching answers from the same objective, then edit your draft in Companion or Console before sending.
+- See consultation and adjustment counts and the latest decision on Flow cards, then open the decision history or goal chat in one click.
+- See another device's cursor and clicks on Flow cards and in matching sections of an objective opened from Flow, a Commodore or Commander chat, or The World.
+- Commodores can share lessons from past objectives with a Commander. Open the Flow card to see which retrospective entries were shared.
+- See connected and away devices as circular icons beside the sidebar emblem, and click them or the Fleet menu to view live activity details.
+- You can hide 3D Commander avatars in the left sidebar under Settings > Appearance.
+- Commodores can save standing instructions and recurring answers for Commanders to use automatically on new objectives in the same workspace.
+- Follow TaskForce replies back to the original question and collapse replies to a request you replaced.
+- See how many replies arrived while you were away and jump to the first unread reply.
+- Check when the topic changed and who is still reviewing a request in the conversation.
+- Jump directly from any Console objective title to that objective's quest details in The World via The World glyph, and return to the same objective through Open in Console.
+- Show connected devices' activity, shared cursors, and clicks on visible signposts and labels in The World and its mailbox.
+
+#### Changed
+- Separate creating a TaskForce room from asking the first question, so creating a room no longer wakes Commodores until you choose to ask selected members or everyone right away.
+- Objective flow cards no longer appear in Commodore chat. You can still review each objective's progress in its details panel.
+
+#### Fixed
+- Prevent Fleet Browser from clicking the wrong table or list row when page content shifts between observation and action.
+- Resuming a TaskForce at its turn limit now wakes the last mentioned Commodore once, without another mention.
+
+#### Removed
+- Agents can no longer file Computer Use feedback tickets. Existing tickets are preserved.
+
+### fleet-desktop
+
+#### Added
+- See collaborator cursors and click highlights on shared remote Fleet Browser tabs while keeping sensitive inputs, dialogs, and page transitions hidden.
+- Turn on **Always show Commodore names** from a Companion's right-click menu to keep every Commodore's name visible without hovering, while hovering still reveals full details and waiting actions.
+- Hover over a Companion to see what needs your input, then open the question or review and continue in Console.
+- Right-click a Companion character to place a taskforce roundtable on your desktop. Hover to preview the latest message or click to continue the conversation.
+- Continue a Companion draft, including mentions, in the same Commodore or objective conversation in Console. Choose whether to append it when a draft already exists.
+- Open the objective that needs your input above the chat box. Otherwise, see the most recently updated open objective or the last completed one.
+- Switch to a waiting Commodore from the avatar dot or open their Console directly from the desktop character menu.
+- Connect Chrome from Settings > Browser on macOS and Windows so agents can work in your signed-in tabs alongside Fleet Browser. Enable developer mode in Chrome and load the extension folder prepared by Fleet.
+
+#### Changed
+- Check context from the Commodore's name, see the question count on hover, and switch between requests in a small Companion window.
+- Keep the side menu available while reviewing approvals and press Esc to collapse the list first.
+- See Mongles use props as they work and Quakers move their wings to match each task in Companion and The World.
+
+#### Fixed
+- Keep Fleet Browser captures working while the Console window is hidden in Desktop Companion mode without showing the window or stealing focus.
+- Keep the WSL Console update connection open when Windows briefly fails to list distributions.
+
+### fleet-mobile
+
+#### Added
+- Open the Console drawer on iOS and Android to see how many devices are connected and view each device's online or away status.
+
+#### Changed
+- Align the iOS and Android apps with Fleet Console's light and dark surfaces, semantic status colors, and chat bubbles, while distinguishing review and question items across Home, Attention, Flow, and global search.
+
 ## [1.356.0] - 2026-12-19
 
 ### fleet-console
