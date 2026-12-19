@@ -122,6 +122,9 @@ export interface TheWorldCoreDeps {
     readonly isEnabled: () => boolean;
     readonly subscribeEnabled: (listener: () => void) => () => void;
     readonly enter: () => void;
+    readonly isEntryGuidePending?: (() => boolean) | undefined;
+    readonly subscribeEntryGuidePending?: ((listener: () => void) => () => void) | undefined;
+    readonly dismissEntryGuide?: (() => void) | undefined;
   } | null | undefined;
 }
 
