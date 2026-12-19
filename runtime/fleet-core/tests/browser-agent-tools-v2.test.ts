@@ -2701,4 +2701,263 @@ describe("browser agent tools v4 (A1~A3, F1, fixes #1~#3, C1/C3)", () => {
       await service.dispose();
     }
   });
+
+  it("A1: blocks reused-DOM ref dispatch with browser_ref_row_changed (0 input sent) across act/form_input/computer/handoff while avoiding false positives on unchanged rows and same-row form edits", async () => {
+    let rowTitle = "작업 1";
+    let rowStatus = "대기";
+    let memoValue = "";
+    let checked = false;
+    let mouseDispatches = 0;
+    let formMutations = 0;
+    let handoffIsolatedWorlds = 0;
+
+    const buildAxNodes = () => [
+      { nodeId: "root", role: { value: "RootWebArea" }, childIds: ["tbl", "outside-btn"] },
+      { nodeId: "tbl", parentId: "root", role: { value: "table" }, childIds: ["row-1"] },
+      { nodeId: "row-1", parentId: "tbl", role: { value: "row" }, childIds: ["cell-title", "cell-status", "cell-memo", "cell-check", "cell-act"] },
+      { nodeId: "cell-title", parentId: "row-1", role: { value: "cell" }, name: { value: rowTitle }, childIds: ["txt-title"] },
+      { nodeId: "txt-title", parentId: "cell-title", role: { value: "StaticText" }, name: { value: rowTitle } },
+      { nodeId: "cell-status", parentId: "row-1", role: { value: "cell" }, name: { value: rowStatus }, childIds: ["txt-status"] },
+      { nodeId: "txt-status", parentId: "cell-status", role: { value: "StaticText" }, name: { value: rowStatus } },
+      // Simulate Chromium synthesizing cell.name from the textbox/checkbox/button inside the cell
+      { nodeId: "cell-memo", parentId: "row-1", role: { value: "cell" }, name: { value: memoValue || "메모" }, childIds: ["input-memo"] },
+      { nodeId: "input-memo", parentId: "cell-memo", role: { value: "textbox" }, name: { value: "메모" }, value: { value: memoValue }, backendDOMNodeId: 101 },
+      { nodeId: "cell-check", parentId: "row-1", role: { value: "cell" }, name: { value: checked ? "선택됨" : "선택" }, childIds: ["input-check"] },
+      { nodeId: "input-check", parentId: "cell-check", role: { value: "checkbox" }, name: { value: "선택" }, properties: [{ name: "checked", value: { value: checked } }], backendDOMNodeId: 102 },
+      { nodeId: "cell-act", parentId: "row-1", role: { value: "cell" }, name: { value: "확인" }, childIds: ["btn-ok"] },
+      { nodeId: "btn-ok", parentId: "cell-act", role: { value: "button" }, name: { value: "확인" }, backendDOMNodeId: 103 },
+      { nodeId: "outside-btn", parentId: "root", role: { value: "button" }, name: { value: "새로고침" }, backendDOMNodeId: 201 },
+    ];
+
+    const desktop = Object.assign(createV3StubDesktop((method, params) => {
+      if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "main", url: "https://tasks.example/" }, childFrames: [] } };
+      if (method === "Accessibility.getFullAXTree") return { nodes: buildAxNodes() };
+      if (method === "DOM.resolveNode") return { object: { objectId: `obj-${String(params.backendNodeId)}` } };
+      if (method === "Page.createIsolatedWorld") {
+        handoffIsolatedWorlds += 1;
+        return { executionContextId: 99 };
+      }
+      if (method === "Input.dispatchMouseEvent") {
+        mouseDispatches += 1;
+        return {};
+      }
+      if (method === "Runtime.callFunctionOn") {
+        const fn = String(params.functionDeclaration ?? "");
+        const objId = String(params.objectId ?? "");
+        if (fn.includes("dispatchEvent(new Event('input'")) {
+          formMutations += 1;
+          const argVal = (params.arguments as { value?: unknown }[] | undefined)?.[0]?.value;
+          if (objId === "obj-101") memoValue = String(argVal ?? "");
+          if (objId === "obj-102") checked = argVal === true || argVal === "true";
+          return { result: { value: { status: "set", x: 30, y: 20 } } };
+        }
+        if (fn.includes("isContentEditable")) {
+          if (objId === "obj-101") return { result: { value: { tag: "input", type: "text", editable: true, connected: true, visible: true, enabled: true, checked: null, value: memoValue, text: "", attributes: {} } } };
+          if (objId === "obj-102") return { result: { value: { tag: "input", type: "checkbox", editable: false, connected: true, visible: true, enabled: true, checked, value: null, text: "", attributes: {} } } };
+          return { result: { value: { tag: "button", type: null, editable: false, connected: true, visible: true, enabled: true, checked: null, value: null, text: "확인", attributes: {} } } };
+        }
+        if (fn.includes("hasBox")) return { result: { value: { connected: true, scrolled: false, hasBox: true } } };
+        if (fn.includes("elementFromPoint")) return { result: { value: { ok: true, x: 40, y: 20, scale: 1, disabled: false, hit: { tag: "button", id: null, text: "확인", disabled: false, selector: "button" } } } };
+      }
+      return undefined;
+    }), { deactivate: () => undefined });
+
+    const service = new BrowserService({
+      enabled: () => true,
+      availability: () => ({ available: true, reason: null, host: "manager" }),
+      log: () => {},
+      desktop: desktop as unknown as DesktopEngine,
+      defaultProfile: { read: () => null, write: () => {} },
+    });
+    const specs = createBrowserToolSpecs({ service, screenshots: {} as never });
+    const tool = (id: string) => specs.find((s) => s.id === id)!;
+    const caller = { participantId: "agent-a1", spaceId: "commodore:c1", ownerId: "obj-a1" };
+    const ctx = { sessionLabel: OBJECTIVE, ...caller, signal: new AbortController().signal } as never;
+
+    try {
+      await service.createTab(OBJECTIVE, null, "agent", { caller, show: true });
+      desktop.emit({ method: "Page.frameNavigated", sessionId: "view-v3-1", params: { frame: { id: "main", loaderId: "L1", url: "https://tasks.example/" } } });
+
+      const obs = parseJson(await tool("observe").execute({}, ctx) as { content: { type: string; text?: string }[] });
+      const obsId = String(obs.observationId);
+      const obsText = String(obs.text);
+      const refMemo = /textbox "메모" \[(ref_[^\]]+)\]/.exec(obsText)?.[1]!;
+      const refCheck = /checkbox "선택" \[(ref_[^\]]+)\]/.exec(obsText)?.[1]!;
+      const refOk = /button "확인" \[(ref_[^\]]+)\]/.exec(obsText)?.[1]!;
+      const refOutside = /button "새로고침" \[(ref_[^\]]+)\]/.exec(obsText)?.[1]!;
+      expect(refMemo && refCheck && refOk && refOutside).toBeTruthy();
+
+      // 1) Legitimate same-row sequence: fill memo + check checkbox + click OK with original refs -> NO false positive
+      const fillRes = await tool("form_input").execute({ ref: refMemo, value: "긴급 메모" }, ctx) as { isError: boolean };
+      expect(fillRes.isError).toBe(false);
+      const checkRes = await tool("form_input").execute({ ref: refCheck, value: "true" }, ctx) as { isError: boolean };
+      expect(checkRes.isError).toBe(false);
+      const okClick = await tool("act").execute({ action: "click", target: { ref: refOk } }, ctx) as { isError: boolean };
+      expect(okClick.isError).toBe(false);
+      expect(formMutations).toBe(2);
+      expect(mouseDispatches).toBeGreaterThan(0);
+
+      // 2) Row content swaps while DOM nodes are reused (작업 1 -> 작업 201) -> blocked before dispatch with 0 inputs
+      rowTitle = "작업 201";
+      mouseDispatches = 0;
+      formMutations = 0;
+      handoffIsolatedWorlds = 0;
+
+      const blockedAct = await tool("act").execute({ action: "click", target: { ref: refOk } }, ctx) as { isError: boolean; content: { type: string; text?: string }[] };
+      expect(blockedAct.isError).toBe(true);
+      expect(parseJson(blockedAct)).toMatchObject({
+        error: "browser_ref_row_changed",
+        ref: refOk,
+        expectedRow: "작업 1 · 대기",
+        actualRow: "작업 201 · 대기",
+        dispatched: false,
+        observationId: obsId,
+      });
+      expect(String(parseJson(blockedAct).message)).toContain(`observe({ since: "${obsId}" })`);
+
+      const blockedForm = await tool("form_input").execute({ ref: refMemo, value: "오입력" }, ctx) as { isError: boolean; content: { type: string; text?: string }[] };
+      expect(blockedForm.isError).toBe(true);
+      expect(parseJson(blockedForm)).toMatchObject({ error: "browser_ref_row_changed", dispatched: false });
+
+      const blockedComputer = await tool("computer").execute({ action: "left_click", ref: refOk }, ctx) as { isError: boolean; content: { type: string; text?: string }[] };
+      expect(blockedComputer.isError).toBe(true);
+      expect(parseJson(blockedComputer)).toMatchObject({ error: "browser_ref_row_changed", dispatched: false });
+
+      const blockedHandoff = await tool("handoff").execute({ action: "request", reason: "이 행을 확인해 주세요.", ref: refOk, timeout_ms: 0 }, ctx) as { isError: boolean; content: { type: string; text?: string }[] };
+      expect(blockedHandoff.isError).toBe(true);
+      expect(parseJson(blockedHandoff)).toMatchObject({ error: "browser_ref_row_changed", dispatched: false });
+
+      expect(mouseDispatches).toBe(0);
+      expect(formMutations).toBe(0);
+      expect(handoffIsolatedWorlds).toBe(0);
+
+      // 3) Control outside any row/listitem is never blocked by row revalidation
+      const outsideClick = await tool("act").execute({ action: "click", target: { ref: refOutside } }, ctx) as { isError: boolean };
+      expect(outsideClick.isError).toBe(false);
+      expect(mouseDispatches).toBeGreaterThan(0);
+    } finally {
+      await service.dispose();
+    }
+  });
+
+  it("A2: observe({ since }) and act/computer({ observe: 'delta' }) return only changed rows and alerts without 121-row truncation, preserve unchanged refs, and safely fall back to full", async () => {
+    const rowStatuses = Array.from({ length: 200 }, () => "대기");
+    let alertText = "";
+    let liveUrl = "https://tasks.example/list";
+
+    const buildTableAxNodes = () => {
+      const nodes: Record<string, unknown>[] = [
+        { nodeId: "root", role: { value: "RootWebArea" }, childIds: ["tbl", ...(alertText ? ["alert-1"] : [])] },
+        { nodeId: "tbl", parentId: "root", role: { value: "table" }, childIds: Array.from({ length: 200 }, (_, i) => `r-${i + 1}`) },
+      ];
+      for (let i = 1; i <= 200; i += 1) {
+        const status = rowStatuses[i - 1]!;
+        nodes.push(
+          { nodeId: `r-${i}`, parentId: "tbl", role: { value: "row" }, childIds: [`c1-${i}`, `c2-${i}`, `c3-${i}`] },
+          { nodeId: `c1-${i}`, parentId: `r-${i}`, role: { value: "cell" }, childIds: [`t1-${i}`] },
+          { nodeId: `t1-${i}`, parentId: `c1-${i}`, role: { value: "StaticText" }, name: { value: `작업 ${i}` } },
+          { nodeId: `c2-${i}`, parentId: `r-${i}`, role: { value: "cell" }, childIds: [`t2-${i}`] },
+          { nodeId: `t2-${i}`, parentId: `c2-${i}`, role: { value: "StaticText" }, name: { value: status } },
+          { nodeId: `c3-${i}`, parentId: `r-${i}`, role: { value: "cell" }, childIds: [`b-${i}`] },
+          { nodeId: `b-${i}`, parentId: `c3-${i}`, role: { value: "button" }, name: { value: "확인" }, backendDOMNodeId: 1000 + i },
+        );
+      }
+      if (alertText) {
+        nodes.push({ nodeId: "alert-1", parentId: "root", role: { value: "alert" }, name: { value: alertText } });
+      }
+      return nodes;
+    };
+
+    const desktop = Object.assign(createV3StubDesktop((method, params) => {
+      if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "main", url: liveUrl }, childFrames: [] } };
+      if (method === "Accessibility.getFullAXTree") return { nodes: buildTableAxNodes() };
+      if (method === "DOM.resolveNode") return { object: { objectId: `obj-${String(params.backendNodeId)}` } };
+      if (method === "Input.dispatchMouseEvent") return {};
+      if (method === "Runtime.callFunctionOn") {
+        const fn = String(params.functionDeclaration ?? "");
+        if (fn.includes("isContentEditable")) return { result: { value: { tag: "button", type: null, editable: false, connected: true, visible: true, enabled: true, checked: null, value: null, text: "확인", attributes: {} } } };
+        if (fn.includes("hasBox")) return { result: { value: { connected: true, scrolled: false, hasBox: true } } };
+        if (fn.includes("elementFromPoint")) return { result: { value: { ok: true, x: 40, y: 20, scale: 1, disabled: false, hit: { tag: "button", id: null, text: "확인", disabled: false, selector: "button" } } } };
+      }
+      return undefined;
+    }), { deactivate: () => undefined });
+
+    const service = new BrowserService({
+      enabled: () => true,
+      availability: () => ({ available: true, reason: null, host: "manager" }),
+      log: () => {},
+      desktop: desktop as unknown as DesktopEngine,
+      defaultProfile: { read: () => null, write: () => {} },
+    });
+    const specs = createBrowserToolSpecs({ service, screenshots: {} as never });
+    const tool = (id: string) => specs.find((s) => s.id === id)!;
+    const caller = { participantId: "agent-a2", spaceId: "commodore:c1", ownerId: "obj-a2" };
+    const ctx = { sessionLabel: OBJECTIVE, ...caller, signal: new AbortController().signal } as never;
+
+    try {
+      // Schema contract: flat single-type schema for Antigravity compatibility
+      const observeProps = (tool("observe").parameters as { properties: Record<string, Record<string, unknown>> }).properties;
+      expect(observeProps.since?.type).toBe("string");
+      expect(observeProps.since?.anyOf).toBeUndefined();
+      const actObserveProp = (tool("act").parameters as { properties: Record<string, { enum?: string[] }> }).properties.observe;
+      const computerObserveProp = (tool("computer").parameters as { properties: Record<string, { enum?: string[] }> }).properties.observe;
+      expect(actObserveProp?.enum).toEqual(["none", "snapshot", "delta", "screenshot"]);
+      expect(computerObserveProp?.enum).toEqual(["none", "snapshot", "delta", "screenshot"]);
+
+      await service.createTab(OBJECTIVE, null, "agent", { caller, show: true });
+      desktop.emit({ method: "Page.frameNavigated", sessionId: "view-v3-1", params: { frame: { id: "main", loaderId: "L1", url: liveUrl } } });
+
+      // 1) Initial full observation of 200-row table
+      const fullObs = parseJson(await tool("observe").execute({}, ctx) as { content: { type: string; text?: string }[] });
+      const o1 = String(fullObs.observationId);
+      const fullText = String(fullObs.text);
+      const refRow1 = /button "확인" \[(ref_[^\]]+)\] row="작업 1 · 대기"/.exec(fullText)?.[1]!;
+      expect(fullObs.refs).toBe(200);
+      expect(fullText.length).toBeGreaterThan(8000);
+      expect(refRow1).toBeTruthy();
+
+      // 2) Mutate row 174 + add alert -> observe({ since: o1 }) returns only row 174 (with fresh ref) + alert, >90% smaller
+      rowStatuses[173] = "완료";
+      alertText = "작업 174가 완료되었습니다.";
+      const deltaObs = parseJson(await tool("observe").execute({ since: o1 }, ctx) as { content: { type: string; text?: string }[] });
+      expect(deltaObs.delta).toBe(true);
+      expect(deltaObs.since).toBe(o1);
+      expect(deltaObs.truncated).toBe(false);
+      expect(deltaObs.summary).toEqual({ added: 2, removed: 1, unchanged: 199 });
+      expect(deltaObs.alerts).toEqual(['- alert "작업 174가 완료되었습니다."']);
+      const deltaText = String(deltaObs.text);
+      expect(deltaText).toContain('row="작업 174 · 완료"');
+      expect(deltaText).toContain(`ref_${String(deltaObs.observationId)}_174`);
+      expect(deltaText).not.toContain('row="작업 1 · 대기"');
+      expect(deltaText.length).toBeLessThan(fullText.length * 0.1);
+
+      // 3) Unchanged row 1 ref from o1 still works; act({ observe: "delta" }) captures row 174 change without 6,000-char truncation
+      rowStatuses[173] = "검토중";
+      const actRes = await tool("act").execute({
+        action: "click",
+        target: { ref: refRow1 },
+        observe: "delta",
+      }, ctx) as { isError: boolean; content: { type: string; text?: string }[] };
+      expect(actRes.isError).toBe(false);
+      const postObs = parseJson(actRes, 1);
+      expect(postObs.delta).toBe(true);
+      expect(postObs.truncated).toBe(false);
+      expect(String(postObs.text)).toContain('row="작업 174 · 검토중"');
+      expect(String(postObs.text)).toContain(`ref_${String(postObs.observationId)}_174`);
+
+      // 4) Fallbacks: unknown since, filter/scope mismatch, and document navigation
+      const unknownFallback = parseJson(await tool("observe").execute({ since: "o99999" }, ctx) as { content: { type: string; text?: string }[] });
+      expect(unknownFallback).toMatchObject({ fallback: "full", fallbackReason: "unknown_observation", since: "o99999" });
+
+      const scopeFallback = parseJson(await tool("observe").execute({ since: String(postObs.observationId), filter: "all" }, ctx) as { content: { type: string; text?: string }[] });
+      expect(scopeFallback).toMatchObject({ fallback: "full", fallbackReason: "scope_mismatch" });
+
+      liveUrl = "https://tasks.example/list?page=2";
+      desktop.emit({ method: "Page.frameNavigated", sessionId: "view-v3-1", params: { frame: { id: "main", loaderId: "L2", url: liveUrl } } });
+      const navFallback = parseJson(await tool("observe").execute({ since: String(postObs.observationId) }, ctx) as { content: { type: string; text?: string }[] });
+      expect(navFallback).toMatchObject({ fallback: "full", fallbackReason: "document_changed" });
+    } finally {
+      await service.dispose();
+    }
+  });
 });

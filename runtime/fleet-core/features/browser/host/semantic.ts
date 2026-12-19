@@ -233,7 +233,10 @@ export async function actOnBrowser(
     if (state.checked === null) throw new BrowserPolicyError("browser_control_invalid", "check/uncheck requires a checkbox or radio control.");
     const desired = input.action === "check";
     if (!desired && state.type === "radio" && state.checked) throw new BrowserPolicyError("browser_control_invalid", "A radio cannot be unchecked by clicking it; choose another option.");
-    if (state.checked === desired) return { dispatched: false, unchanged: true, ref };
+    if (state.checked === desired) {
+      await service.verifyRefRowContext?.(objectiveId, ref, input.tabId);
+      return { dispatched: false, unchanged: true, ref };
+    }
     return service.clickRef(objectiveId, ref, { signal, ...(verifyTarget ? { verifyTarget } : {}) }, input.tabId);
   }
   if (input.action !== "fill" && input.action !== "select") throw new BrowserPolicyError("browser_action_invalid", "Use click, fill, select, check, uncheck, hover, press, or upload.");

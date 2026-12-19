@@ -504,6 +504,12 @@ interface Tab {
   previousNavigationFailures: Map<string, NetworkEntry>;
   previousNavigationBodies: Map<string, CachedResponseBody>;
   refs: Map<string, number>;
+  /** A1: ref 발급 시점 메타데이터(행 문맥 지문·관찰 ID·역할/이름) — tab.refs와 LRU/초기화/무효화를 동기화한다. */
+  refMeta: Map<string, BrowserRefMeta>;
+  /** A2: 최근 관측 스냅샷(최대 4개) — observe({ since }) 및 act/computer({ observe: "delta" }) 변경분 계산에 쓴다. */
+  observations: Map<string, BrowserObservationSnapshot>;
+  /** A2: 가장 최근에 기록된 사용자 관측 ID(find 내부 preserveRefs 호출 제외). */
+  lastObservationId?: string;
   /** backendDOMNodeId → 소속 프레임 id(동일 출처 iframe 대상의 격리 문맥 생성에 쓴다). */
   refFrames: Map<number, string>;
   /** A2: 사람 제어 반환 시 무효화된 이전 ref 집합 — 재관찰 전까지 쓰기/조작에 쓰면 browser_ref_stale_after_user_control 로 차단한다. */
@@ -2656,6 +2662,7 @@ export class BrowserService {
         }
         for (const key of tab.refs.keys()) tab.staleAfterUserControlRefs.add(key);
         tab.refs.clear();
+        tab.refMeta.clear();
       }
     }
   }
@@ -2670,6 +2677,7 @@ export class BrowserService {
       for (const key of tab.refs.keys()) tab.staleAfterUserControlRefs.add(key);
     }
     tab.refs.clear();
+    tab.refMeta.clear();
   }
 
   /** 콘솔 승인 카드·브라우저 덮개·tabs_context·실행 보호가 공유하는 사람 제어 범위. */
@@ -2799,7 +2807,10 @@ export class BrowserService {
     const priorStaleRefs = new Set(tab.staleAfterUserControlRefs);
     const rollbackNewRefs = () => {
       for (const key of [...tab.refs.keys()]) {
-        if (!priorRefKeys.has(key)) tab.refs.delete(key);
+        if (!priorRefKeys.has(key)) {
+          tab.refs.delete(key);
+          tab.refMeta.delete(key);
+        }
       }
       for (const staleKey of priorStaleRefs) tab.staleAfterUserControlRefs.add(staleKey);
     };
@@ -2994,6 +3005,7 @@ export class BrowserService {
           const node = tab?.refs.get(ref);
           const nodeFrameId = node !== undefined ? (tab?.refFrames.get(node) ?? tab?.frameId ?? null) : null;
           if (tab && workTabId && node && this.client && tab.ownerId === caller.ownerId && this.writable(tab, caller) && !this.tabDialog(objectiveId, tab.id)) {
+            await this.verifyRefRowContextForTab(this.client, tab, ref, node);
             const generation = space.controlGeneration;
             const current = () => !signal.aborted && op.spaces.get(space.id) === space && space.control === "agent" && space.controlGeneration === generation
               && op.tabs.get(workTabId) === tab && op.currentTabs.get(caller.participantId) === workTabId && tab.refs.get(ref) === node;
@@ -3442,7 +3454,7 @@ export class BrowserService {
         const attached = await client.send<{ sessionId: string }>("Target.attachToTarget", { targetId: created.targetId, flatten: true });
         this.assertContextGeneration(op, generation);
         assertSpace();
-        tab = { id: crypto.randomUUID().slice(0, 8), displayNumber: ++op.nextTabNumber, spaceId, ownerId, createdByParticipantId: caller?.participantId ?? null, targetId: created.targetId, sessionId: attached.sessionId, url: "about:blank", title: "", favicon: null, faviconData: null, faviconSource: null, frameId: null, loading: false, history: { index: 0, length: 1, leadingBlank: true }, console: [], consoleErrors: 0, network: new Map(), networkMatchUrls: new Map(), networkBodies: new Map(), networkBodyPending: new Map(), documentGeneration: 0, previousNavigationFailures: new Map(), previousNavigationBodies: new Map(), refs: new Map(), refFrames: new Map(), staleAfterUserControlRefs: new Set(), selectProbe: null };
+        tab = { id: crypto.randomUUID().slice(0, 8), displayNumber: ++op.nextTabNumber, spaceId, ownerId, createdByParticipantId: caller?.participantId ?? null, targetId: created.targetId, sessionId: attached.sessionId, url: "about:blank", title: "", favicon: null, faviconData: null, faviconSource: null, frameId: null, loading: false, history: { index: 0, length: 1, leadingBlank: true }, console: [], consoleErrors: 0, network: new Map(), networkMatchUrls: new Map(), networkBodies: new Map(), networkBodyPending: new Map(), documentGeneration: 0, previousNavigationFailures: new Map(), previousNavigationBodies: new Map(), refs: new Map(), refMeta: new Map(), observations: new Map(), refFrames: new Map(), staleAfterUserControlRefs: new Set(), selectProbe: null };
         // 사람의 새 탭·에이전트 `tabs_create` 는 그 스페이스 끝에 선다 — 크롬 Ctrl+T 와 같고 삽입 관계가 없다.
         this.registerTab(op, tab, Number.MAX_SAFE_INTEGER);
       } catch (error) {
@@ -3548,7 +3560,7 @@ export class BrowserService {
       const attached = await client.send<{ sessionId: string }>("Target.attachToTarget", { targetId, flatten: true });
       // 준비 중에 팝업이 스스로 닫혀도(detachedFromTarget) 이 탭을 찾아 접을 수 있게 먼저 등록한다.
       const slot = this.popupOrderTarget(op, opener, flags.background === true);
-      tab = { id: crypto.randomUUID().slice(0, 8), displayNumber: ++op.nextTabNumber, spaceId, ownerId: opener.ownerId, createdByParticipantId: opener.createdByParticipantId ?? null, openerTabId: opener.id, ...(flags.windowPopup === true ? { windowPopup: true } : {}), ...(slot.openerId !== null ? { orderOpener: slot.openerId } : {}), targetId, sessionId: attached.sessionId, url: "about:blank", title: "", favicon: null, faviconData: null, faviconSource: null, frameId: null, loading: false, history: { index: 0, length: 1, leadingBlank: true }, console: [], consoleErrors: 0, network: new Map(), networkMatchUrls: new Map(), networkBodies: new Map(), networkBodyPending: new Map(), documentGeneration: 0, previousNavigationFailures: new Map(), previousNavigationBodies: new Map(), refs: new Map(), refFrames: new Map(), staleAfterUserControlRefs: new Set(), selectProbe: null };
+      tab = { id: crypto.randomUUID().slice(0, 8), displayNumber: ++op.nextTabNumber, spaceId, ownerId: opener.ownerId, createdByParticipantId: opener.createdByParticipantId ?? null, openerTabId: opener.id, ...(flags.windowPopup === true ? { windowPopup: true } : {}), ...(slot.openerId !== null ? { orderOpener: slot.openerId } : {}), targetId, sessionId: attached.sessionId, url: "about:blank", title: "", favicon: null, faviconData: null, faviconSource: null, frameId: null, loading: false, history: { index: 0, length: 1, leadingBlank: true }, console: [], consoleErrors: 0, network: new Map(), networkMatchUrls: new Map(), networkBodies: new Map(), networkBodyPending: new Map(), documentGeneration: 0, previousNavigationFailures: new Map(), previousNavigationBodies: new Map(), refs: new Map(), refMeta: new Map(), observations: new Map(), refFrames: new Map(), staleAfterUserControlRefs: new Set(), selectProbe: null };
       // 앞으로 여는 열기는 이 스페이스에 살아 있던 삽입 관계를 모두 지운 뒤 새 탭만 opener 에 매단다(크롬과 같다).
       if (!flags.background && slot.openerId !== null) this.forgetOrderOpeners(op, spaceId);
       this.registerTab(op, tab, slot.index);
@@ -3680,6 +3692,9 @@ export class BrowserService {
     tab.previousNavigationBodies.clear();
     tab.console.length = 0;
     tab.refs.clear();
+    tab.refMeta.clear();
+    tab.observations.clear();
+    tab.lastObservationId = undefined;
     tab.staleAfterUserControlRefs.clear();
     tab.staleAfterUserControlPreviousUrl = undefined;
     const remainingSpaceTabs = this.spaceTabs(op, tab.spaceId);
@@ -4705,6 +4720,7 @@ export class BrowserService {
     const signal = options.signal;
     this.throwIfAborted(signal);
     const { objectId, backendNodeId } = await this.resolveRef(client, tab, ref);
+    await this.verifyRefRowContextForTab(client, tab, ref, backendNodeId);
     const button = options.button ?? "left";
     const clickCount = options.clickCount ?? 1;
     try {
@@ -4788,6 +4804,7 @@ export class BrowserService {
     const signal = options.signal;
     this.throwIfAborted(signal);
     const { objectId, backendNodeId } = await this.resolveRef(client, tab, ref);
+    await this.verifyRefRowContextForTab(client, tab, ref, backendNodeId);
     try {
       const prep = await client.send<{ result: { value?: { connected: boolean; visible: boolean; scrolled: boolean; x: number; y: number; scale?: number } } }>("Runtime.callFunctionOn", {
         objectId,
@@ -4879,7 +4896,8 @@ export class BrowserService {
     const op = this.objectiveRecord(objectiveId);
     const tab = this.tab(op, tabId);
     const client = await this.engineClient();
-    const { objectId } = await this.resolveRef(client, tab, ref);
+    const { objectId, backendNodeId } = await this.resolveRef(client, tab, ref);
+    await this.verifyRefRowContextForTab(client, tab, ref, backendNodeId);
     this.guardInput(op, tab);
     try {
       const res = await client.send<{ result?: { value?: { connected: boolean } } }>("Runtime.callFunctionOn", {
@@ -5260,17 +5278,69 @@ export class BrowserService {
     return { nodes, crossOriginByBackend };
   }
 
-  private rememberRef(tab: Tab, ref: string, backendNodeId: number): void {
+  private rememberRef(tab: Tab, ref: string, backendNodeId: number, meta?: BrowserRefMeta): void {
     // A2: 기존 관찰 세대의 ref를 보존하되 메모리 상한(2000)만 LRU로 유지한다.
     tab.staleAfterUserControlRefs.delete(ref);
     tab.lastObservedUrl = tab.url;
     if (tab.refs.has(ref)) tab.refs.delete(ref);
     tab.refs.set(ref, backendNodeId);
+    if (meta) {
+      if (tab.refMeta.has(ref)) tab.refMeta.delete(ref);
+      tab.refMeta.set(ref, meta);
+    } else {
+      tab.refMeta.delete(ref);
+    }
     while (tab.refs.size > 2000) {
       const oldest = tab.refs.keys().next().value;
       if (oldest === undefined) break;
       tab.refs.delete(oldest);
+      tab.refMeta.delete(oldest);
     }
+  }
+
+  private rememberObservation(tab: Tab, snapshot: BrowserObservationSnapshot, fullLength: number): void {
+    // 메모리 상한: 매우 큰 페이지(>250KB)는 캐시하지 않고, 탭당 최근 4개 관측만 유지한다.
+    if (fullLength > 250_000) return;
+    if (tab.observations.has(snapshot.observationId)) tab.observations.delete(snapshot.observationId);
+    tab.observations.set(snapshot.observationId, snapshot);
+    while (tab.observations.size > 4) {
+      const oldest = tab.observations.keys().next().value;
+      if (oldest === undefined) break;
+      tab.observations.delete(oldest);
+    }
+    tab.lastObservationId = snapshot.observationId;
+  }
+
+  private async verifyRefRowContextForTab(client: CdpClient, tab: Tab, ref: string, backendNodeId: number): Promise<void> {
+    const meta = tab.refMeta.get(ref);
+    if (!meta?.rowSummary) return;
+    const tree = await this.collectFullAXTree(client, tab);
+    if (tree.nodes.length === 0) return;
+    const live = findAxRowSummaryForBackendNode(tree.nodes, backendNodeId);
+    if (!live.found) return;
+    if (live.rowSummary !== meta.rowSummary) {
+      throw new BrowserPolicyError(
+        "browser_ref_row_changed",
+        `${ref} row context changed before dispatch (no input was sent): expected "${meta.rowSummary}", actual "${live.rowSummary || "(none)"}". Re-observe with observe({ since: "${meta.observationId}" }) before retrying.`,
+        {
+          ref,
+          expectedRow: meta.rowSummary,
+          actualRow: live.rowSummary,
+          dispatched: false,
+          observationId: meta.observationId,
+        },
+      );
+    }
+  }
+
+  async verifyRefRowContext(objectiveId: string, ref: string, tabId?: string | null): Promise<void> {
+    const op = this.objectiveRecord(objectiveId);
+    const tab = this.tab(op, tabId);
+    if (!tab.refMeta.get(ref)?.rowSummary) return;
+    const backendNodeId = tab.refs.get(ref);
+    if (backendNodeId === undefined) return;
+    const client = await this.engineClient();
+    await this.verifyRefRowContextForTab(client, tab, ref, backendNodeId);
   }
 
   /**
@@ -5281,7 +5351,32 @@ export class BrowserService {
    * - `max_depth` 절단 시 `truncated: true` 보고(고칠 것 3)
    * - `within` 내 interactive 0건 시 `hint` 제공
    */
-  async readPage(objectiveId: string, options: { tabId?: string | null; filter?: "interactive" | "all"; maxChars?: number; maxDepth?: number; within?: BrowserTarget; preserveRefs?: boolean } = {}): Promise<{ text: string; refs: number; truncated: boolean; total: number; observationId: string; hint?: string }> {
+  async readPage(
+    objectiveId: string,
+    options: {
+      tabId?: string | null;
+      filter?: "interactive" | "all";
+      maxChars?: number;
+      maxDepth?: number;
+      within?: BrowserTarget;
+      preserveRefs?: boolean;
+      since?: string;
+      delta?: boolean;
+    } = {},
+  ): Promise<{
+    text: string;
+    refs: number;
+    truncated: boolean;
+    total: number;
+    observationId: string;
+    hint?: string;
+    delta?: boolean;
+    since?: string;
+    summary?: { added: number; removed: number; unchanged: number };
+    alerts?: readonly string[];
+    fallback?: "full";
+    fallbackReason?: string;
+  }> {
     const op = this.objectiveRecord(objectiveId);
     const tab = this.tab(op, options.tabId);
     const client = await this.engineClient();
@@ -5293,41 +5388,16 @@ export class BrowserService {
     tab.lastObservedUrl = tab.url;
     const observationId = `o${++this.observationSerial}`;
     const byId = new Map(tree.nodes.map((node) => [node.nodeId, node]));
-    const interactive = options.filter === "interactive";
+    const filterMode: "interactive" | "all" = options.filter === "interactive" ? "interactive" : "all";
+    const interactive = filterMode === "interactive";
     const maxDepth = options.maxDepth ?? 100;
-    const lines: string[] = [];
+    const scopeKey = options.within
+      ? (scopeBackend !== null && scopeBackend !== undefined ? `node:${scopeBackend}` : JSON.stringify(options.within))
+      : "";
+    const entries: (BrowserObservationLine & { readonly meta?: BrowserRefMeta })[] = [];
+    const alerts: string[] = [];
     let refCount = 0;
     let depthTruncated = false;
-
-    // A3: interactive 필터에서도 row/listitem 안의 반복 제어 요소가 행 대표 문맥을 잃지 않도록 경량 행 요약을 계산한다.
-    const rowSummary = (container: AxNode): string => {
-      const chunks: string[] = [];
-      const seen = new Set<string>();
-      const pushChunk = (raw: string) => {
-        const cleaned = raw.replace(/\s+/g, " ").trim();
-        if (!cleaned || seen.has(cleaned)) return;
-        for (const existing of chunks) if (existing.includes(cleaned)) return;
-        seen.add(cleaned);
-        chunks.push(cleaned);
-      };
-      const collect = (cur: AxNode) => {
-        if (chunks.length >= 4) return;
-        const r = cur.role?.value ?? "";
-        if (r === "InlineTextBox") return;
-        if (cur !== container && (r === "button" || r === "checkbox" || r === "radio" || r === "switch" || r === "menuitem")) return;
-        const n = (cur.name?.value ?? "").trim();
-        if (!cur.ignored && n && (r === "StaticText" || r === "cell" || r === "gridcell" || r === "rowheader" || r === "columnheader" || r === "heading" || r === "link")) {
-          pushChunk(n);
-          if (r !== "cell" && r !== "gridcell" && r !== "rowheader" && r !== "columnheader") return;
-        }
-        for (const cid of cur.childIds ?? []) {
-          const child = byId.get(cid);
-          if (child) collect(child);
-        }
-      };
-      collect(container);
-      return chunks.join(" · ").slice(0, 80);
-    };
 
     // A3: interactive 필터에서도 role="alert"/"status" 인라인 검증 오류 문구를 짧게 포함한다.
     const liveMessageText = (container: AxNode): string => {
@@ -5384,22 +5454,31 @@ export class BrowserService {
       const ignored = node.ignored === true;
       const isInteractive = INTERACTIVE_ROLES.has(role);
       const crossOrigin = node.backendDOMNodeId !== undefined ? tree.crossOriginByBackend.get(node.backendDOMNodeId) : undefined;
-      const liveMsg = interactive && !ignored && (role === "alert" || role === "status") ? liveMessageText(node) : "";
-      const nextRowCtx = interactive && (role === "row" || role === "listitem")
-        ? (rowSummary(node) || rowCtx)
+      const isLiveRole = !ignored && (role === "alert" || role === "status");
+      const liveMsg = isLiveRole ? liveMessageText(node) : "";
+      const nextRowCtx = (role === "row" || role === "listitem")
+        ? (computeAxRowSummary(node, byId) || rowCtx)
         : rowCtx;
       const redundantStatic = role === "StaticText" && (!trimmedName || (parentName !== "" && (trimmedName === parentName || parentName.includes(trimmedName))));
       const emit = !ignored && !redundantStatic && (
         Boolean(crossOrigin)
-        || liveMsg.length > 0
+        || (interactive && liveMsg.length > 0)
         || ((!interactive || isInteractive) && ((role !== "generic" && role !== "none") || trimmedName.length > 0))
       );
       if (emit) {
-        let ref = "";
+        let ref: string | null = null;
+        let backendNodeId: number | null = null;
+        let meta: BrowserRefMeta | undefined;
         if (node.backendDOMNodeId !== undefined && isInteractive) {
           refCount += 1;
           ref = `ref_${observationId}_${refCount}`;
-          this.rememberRef(tab, ref, node.backendDOMNodeId);
+          backendNodeId = node.backendDOMNodeId;
+          meta = {
+            observationId,
+            role,
+            name: trimmedName,
+            ...(rowCtx ? { rowSummary: rowCtx } : {}),
+          };
         }
         const value = node.value?.value;
         const props = (node.properties ?? []).filter((prop) => {
@@ -5413,7 +5492,17 @@ export class BrowserService {
           ? ` [cross-origin origin="${crossOrigin.origin.replace(/"/g, '\\"')}"${crossOrigin.rect ? ` rect=${crossOrigin.rect.x},${crossOrigin.rect.y},${crossOrigin.rect.width}x${crossOrigin.rect.height}` : ""}; use handoff for user input]`
           : "";
         const displayName = rawName || liveMsg;
-        lines.push(`${"  ".repeat(Math.min(visualDepth, 12))}- ${role}${displayName ? ` "${displayName.slice(0, 200)}"` : ""}${ref ? ` [${ref}]` : ""}${rowTag}${value !== undefined && value !== "" ? ` value="${String(value).slice(0, 120)}"` : ""}${props.length ? ` {${props.join(", ")}}` : ""}${crossOriginTag}`);
+        const line = `${"  ".repeat(Math.min(visualDepth, 12))}- ${role}${displayName ? ` "${displayName.slice(0, 200)}"` : ""}${ref ? ` [${ref}]` : ""}${rowTag}${value !== undefined && value !== "" ? ` value="${String(value).slice(0, 120)}"` : ""}${props.length ? ` {${props.join(", ")}}` : ""}${crossOriginTag}`;
+        const isLiveMessage = isLiveRole && liveMsg.length > 0;
+        entries.push({
+          line,
+          normalized: normalizeObservationLine(line),
+          isLiveMessage,
+          ref,
+          backendNodeId,
+          meta,
+        });
+        if (isLiveMessage) alerts.push(line.trim());
       }
       const nextDepth = ignored ? depth : depth + 1;
       const nextVisualDepth = emit ? visualDepth + 1 : visualDepth;
@@ -5425,9 +5514,106 @@ export class BrowserService {
     };
     const root = scopeBackend ? tree.nodes.find((node) => node.backendDOMNodeId === scopeBackend) : tree.nodes.find((node) => !node.parentId) ?? tree.nodes[0];
     if (scopeBackend && !root) throw new BrowserPolicyError("browser_target_missing", "Scope is absent from the accessibility tree.");
-    if (root) walk(root, 0, 0, "", "");
-    const full = lines.join("\n");
+    const initialRowCtx = scopeBackend ? findAxRowSummaryForBackendNode(tree.nodes, scopeBackend).rowSummary : "";
+    if (root) walk(root, 0, 0, "", initialRowCtx);
+    const full = entries.map((entry) => entry.line).join("\n");
     const limit = Math.max(200, Math.min(400_000, options.maxChars ?? 12_000));
+    const snapshot: BrowserObservationSnapshot = {
+      observationId,
+      url: tab.url,
+      documentGeneration: tab.documentGeneration,
+      filter: filterMode,
+      scopeKey,
+      maxDepth,
+      lines: entries.map(({ line, normalized, isLiveMessage, ref, backendNodeId }) => ({ line, normalized, isLiveMessage, ref, backendNodeId })),
+      alerts,
+    };
+    const hint = options.within && interactive && entries.length === 0
+      ? 'No interactive elements found within this scope. Retry with filter: "all" or use get_page_text.'
+      : undefined;
+
+    const requestedSince = typeof options.since === "string" && options.since.trim() ? options.since.trim() : undefined;
+    const wantDelta = requestedSince !== undefined || options.delta === true;
+    const baseId = requestedSince ?? (options.delta === true ? tab.lastObservationId : undefined);
+    let fallbackReason: string | undefined;
+
+    if (wantDelta) {
+      if (!baseId) {
+        fallbackReason = "no_previous_observation";
+      } else {
+        const base = tab.observations.get(baseId);
+        if (!base) {
+          fallbackReason = "unknown_observation";
+        } else if (base.documentGeneration !== tab.documentGeneration || base.url !== tab.url) {
+          fallbackReason = "document_changed";
+        } else if (base.filter !== filterMode || base.scopeKey !== scopeKey || base.maxDepth !== maxDepth) {
+          fallbackReason = "scope_mismatch";
+        } else {
+          const diff = computeObservationDelta(base.lines, entries);
+          const prevAlertSet = new Set(base.alerts);
+          const newAlerts = alerts.filter((alert) => !prevAlertSet.has(alert));
+          const highChurn = entries.length >= 20 && Math.max(diff.added.length, diff.removed.length) > entries.length * 0.5;
+          if (highChurn) {
+            fallbackReason = "diff_too_large";
+          } else {
+            const sections: string[] = [];
+            if (diff.added.length === 0 && diff.removed.length === 0 && newAlerts.length === 0) {
+              sections.push(`[delta since ${base.observationId} -> ${observationId}: no changes (${diff.unchanged} unchanged)]`);
+            } else {
+              sections.push(`[delta since ${base.observationId} -> ${observationId}: +${diff.added.length} added/changed, -${diff.removed.length} removed, ${diff.unchanged} unchanged]`);
+              if (diff.added.length > 0) {
+                sections.push("added/changed:");
+                for (const entry of diff.added) sections.push(entry.line);
+              }
+              if (diff.removed.length > 0) {
+                sections.push("removed:");
+                for (const entry of diff.removed) sections.push(stripObservationRef(entry.line));
+              }
+              const addedTextSet = new Set(diff.added.map((entry) => entry.line.trim()));
+              const extraAlerts = newAlerts.filter((alert) => !addedTextSet.has(alert));
+              if (extraAlerts.length > 0) {
+                sections.push("alerts:");
+                for (const alert of extraAlerts) sections.push(alert);
+              }
+            }
+            const deltaText = sections.join("\n");
+            if (deltaText.length > limit) {
+              fallbackReason = "exceeds_max_chars";
+            } else {
+              // 미변경 요소의 기존 ref가 LRU에서 밀리지 않도록 실제 반환된 변경 줄의 새 ref만 등록한다.
+              let deltaRefs = 0;
+              for (const entry of diff.added) {
+                if (entry.ref && entry.backendNodeId !== null) {
+                  deltaRefs += 1;
+                  this.rememberRef(tab, entry.ref, entry.backendNodeId, entry.meta);
+                }
+              }
+              if (!options.preserveRefs) this.rememberObservation(tab, snapshot, full.length);
+              return {
+                text: deltaText,
+                refs: deltaRefs,
+                truncated: false,
+                total: deltaText.length,
+                observationId,
+                delta: true,
+                since: base.observationId,
+                summary: { added: diff.added.length, removed: diff.removed.length, unchanged: diff.unchanged },
+                ...(newAlerts.length > 0 ? { alerts: newAlerts } : {}),
+                ...(hint ? { hint } : {}),
+              };
+            }
+          }
+        }
+      }
+    }
+
+    for (const entry of entries) {
+      if (entry.ref && entry.backendNodeId !== null) {
+        this.rememberRef(tab, entry.ref, entry.backendNodeId, entry.meta);
+      }
+    }
+    if (!options.preserveRefs) this.rememberObservation(tab, snapshot, full.length);
+
     const charTruncated = full.length > limit;
     const truncated = charTruncated || depthTruncated;
     let text: string;
@@ -5439,10 +5625,15 @@ export class BrowserService {
     } else {
       text = full;
     }
-    const hint = options.within && interactive && lines.length === 0
-      ? 'No interactive elements found within this scope. Retry with filter: "all" or use get_page_text.'
-      : undefined;
-    return { text, refs: refCount, truncated, total: full.length, observationId, ...(hint ? { hint } : {}) };
+    return {
+      text,
+      refs: refCount,
+      truncated,
+      total: full.length,
+      observationId,
+      ...(hint ? { hint } : {}),
+      ...(fallbackReason ? { fallback: "full" as const, fallbackReason, ...(requestedSince ? { since: requestedSince } : {}) } : {}),
+    };
   }
 
   async find(objectiveId: string, query: string, tabId?: string | null): Promise<string> {
@@ -5651,7 +5842,7 @@ export class BrowserService {
     if (!nodes.length) throw new BrowserPolicyError("browser_target_missing", "No matching element.");
     if (nodes.length !== 1) throw new BrowserPolicyError("browser_target_ambiguous", "More than one element matches; narrow the target with within.", { matches: nodes.length });
     const ref = target.ref ?? `ref_t${nodes[0]}`;
-    this.rememberRef(tab, ref, nodes[0]!);
+    this.rememberRef(tab, ref, nodes[0]!, target.ref ? tab.refMeta.get(ref) : undefined);
     return ref;
   }
 
@@ -5868,6 +6059,7 @@ export class BrowserService {
     const tab = this.tab(op, tabId);
     const client = await this.engineClient();
     const { objectId, backendNodeId } = await this.resolveRef(client, tab, ref);
+    await this.verifyRefRowContextForTab(client, tab, ref, backendNodeId);
     try {
       await client.send("Runtime.callFunctionOn", { objectId, functionDeclaration: "function(){ this.scrollIntoView({block:'center', inline:'center'}); }" }, tab.sessionId);
     } finally {
@@ -5884,7 +6076,8 @@ export class BrowserService {
     const op = this.objectiveRecord(objectiveId);
     const tab = this.tab(op, tabId);
     const client = await this.engineClient();
-    const { objectId } = await this.resolveRef(client, tab, ref);
+    const { objectId, backendNodeId } = await this.resolveRef(client, tab, ref);
+    await this.verifyRefRowContextForTab(client, tab, ref, backendNodeId);
     let result: { result?: { value?: { status: string; invalid?: boolean; x?: number; y?: number } }; exceptionDetails?: { text?: string; exception?: { description?: string } } };
     try {
       // 대상을 찾는 사이 사람이 제어를 가져갔으면 값을 바꾸지 않는다 — 포인터·키와 같은 전송 직전의 문이다.
@@ -6003,6 +6196,7 @@ export class BrowserService {
     const tab = this.tab(op, tabId);
     const client = await this.engineClient();
     const { objectId, backendNodeId } = await this.resolveRef(client, tab, ref);
+    await this.verifyRefRowContextForTab(client, tab, ref, backendNodeId);
     try {
       this.guardInput(op, tab);
       const check = await client.send<{ result?: { value?: { connected: boolean; isFileInput: boolean; multiple: boolean; disabled: boolean } } }>("Runtime.callFunctionOn", {
@@ -6115,7 +6309,7 @@ export class BrowserService {
       const result = await client.send<{ result: { value?: ElementInfo }; exceptionDetails?: { text?: string; exception?: { description?: string } } }>("Runtime.callFunctionOn", { objectId, returnByValue: true, functionDeclaration: INSPECT_FUNCTION }, tab.sessionId);
       if (result.exceptionDetails) this.deps.log(`inspect script failed: ${result.exceptionDetails.exception?.description ?? result.exceptionDetails.text ?? "unknown"}`);
       const info = result.result.value ?? null;
-      if (info) { const ref = `ref_i${backendNodeId}`; tab.refs.set(ref, backendNodeId); return { ...info, ref }; }
+      if (info) { const ref = `ref_i${backendNodeId}`; this.rememberRef(tab, ref, backendNodeId); return { ...info, ref }; }
       return null;
     } finally {
       if (objectId) void client.send("Runtime.releaseObject", { objectId }, tab.sessionId).catch(() => undefined);
@@ -6792,7 +6986,184 @@ interface AxNode {
   properties?: { name: string; value?: { value?: unknown } }[]; childIds?: string[]; parentId?: string; backendDOMNodeId?: number;
 }
 
+interface BrowserRefMeta {
+  readonly observationId: string;
+  readonly role: string;
+  readonly name: string;
+  readonly rowSummary?: string;
+}
+
+interface BrowserObservationLine {
+  readonly line: string;
+  readonly normalized: string;
+  readonly isLiveMessage: boolean;
+  readonly ref: string | null;
+  readonly backendNodeId: number | null;
+}
+
+interface BrowserObservationSnapshot {
+  readonly observationId: string;
+  readonly url: string;
+  readonly documentGeneration: number;
+  readonly filter: "interactive" | "all";
+  readonly scopeKey: string;
+  readonly maxDepth: number;
+  readonly lines: readonly BrowserObservationLine[];
+  readonly alerts: readonly string[];
+}
+
 const INTERACTIVE_ROLES = new Set(["button", "link", "textbox", "searchbox", "checkbox", "radio", "combobox", "listbox", "option", "menuitem", "menuitemcheckbox", "menuitemradio", "tab", "switch", "slider", "spinbutton", "textarea"]);
+const ROW_FORM_CONTROL_ROLES = new Set(["button", "checkbox", "radio", "switch", "menuitem", "menuitemcheckbox", "menuitemradio", "textbox", "searchbox", "combobox", "listbox", "option", "spinbutton", "slider", "textarea"]);
+const ROW_CELL_ROLES = new Set(["cell", "gridcell", "rowheader", "columnheader"]);
+
+function hasFormControlDescendant(node: AxNode, byId: ReadonlyMap<string, AxNode>): boolean {
+  const stack: string[] = [...(node.childIds ?? [])];
+  while (stack.length > 0) {
+    const cid = stack.pop()!;
+    const child = byId.get(cid);
+    if (!child) continue;
+    const r = child.role?.value ?? "";
+    if (ROW_FORM_CONTROL_ROLES.has(r)) return true;
+    if (child.childIds?.length) {
+      for (const nextId of child.childIds) stack.push(nextId);
+    }
+  }
+  return false;
+}
+
+/** A1: readPage와 재검증이 공유하는 행/리스트아이템 요약 지문 — 폼 컨트롤 값 변화에 흔들리지 않게 정적 텍스트·제목·링크·비입력 셀만 수집한다. */
+function computeAxRowSummary(container: AxNode, byId: ReadonlyMap<string, AxNode>): string {
+  const chunks: string[] = [];
+  const seen = new Set<string>();
+  const pushChunk = (raw: string) => {
+    const cleaned = raw.replace(/\s+/g, " ").trim();
+    if (!cleaned || seen.has(cleaned)) return;
+    for (const existing of chunks) if (existing.includes(cleaned)) return;
+    seen.add(cleaned);
+    chunks.push(cleaned);
+  };
+  const collect = (cur: AxNode) => {
+    if (chunks.length >= 4) return;
+    const r = cur.role?.value ?? "";
+    if (r === "InlineTextBox") return;
+    if (cur !== container && ROW_FORM_CONTROL_ROLES.has(r)) return;
+    const n = (cur.name?.value ?? "").trim();
+    if (!cur.ignored && ROW_CELL_ROLES.has(r)) {
+      const before = chunks.length;
+      for (const cid of cur.childIds ?? []) {
+        const child = byId.get(cid);
+        if (child) collect(child);
+      }
+      if (chunks.length === before && n && !hasFormControlDescendant(cur, byId)) {
+        pushChunk(n);
+      }
+      return;
+    }
+    if (!cur.ignored && n && (r === "StaticText" || r === "heading" || r === "link")) {
+      pushChunk(n);
+      return;
+    }
+    for (const cid of cur.childIds ?? []) {
+      const child = byId.get(cid);
+      if (child) collect(child);
+    }
+  };
+  collect(container);
+  return chunks.join(" · ").slice(0, 80);
+}
+
+function findAxRowSummaryForBackendNode(nodes: readonly AxNode[], backendNodeId: number): { found: boolean; rowSummary: string } {
+  const byId = new Map<string, AxNode>();
+  const parentOf = new Map<string, string>();
+  let target: AxNode | undefined;
+  for (const node of nodes) {
+    byId.set(node.nodeId, node);
+    if (node.parentId) parentOf.set(node.nodeId, node.parentId);
+    if (node.backendDOMNodeId === backendNodeId && target === undefined) target = node;
+  }
+  if (!target) return { found: false, rowSummary: "" };
+  for (const node of nodes) {
+    for (const cid of node.childIds ?? []) {
+      if (!parentOf.has(cid)) parentOf.set(cid, node.nodeId);
+    }
+  }
+  let curId = parentOf.get(target.nodeId);
+  const visited = new Set<string>([target.nodeId]);
+  while (curId && !visited.has(curId)) {
+    visited.add(curId);
+    const cur = byId.get(curId);
+    if (!cur) break;
+    const role = cur.role?.value ?? "";
+    if (role === "row" || role === "listitem") {
+      return { found: true, rowSummary: computeAxRowSummary(cur, byId) };
+    }
+    curId = parentOf.get(curId);
+  }
+  return { found: true, rowSummary: "" };
+}
+
+function normalizeObservationLine(line: string): string {
+  return line.replace(/ \[ref_[^\]]+\]/g, " [ref]");
+}
+
+function stripObservationRef(line: string): string {
+  return line.replace(/ \[ref_[^\]]+\]/g, "");
+}
+
+function computeObservationDelta(
+  prevLines: readonly BrowserObservationLine[],
+  currLines: readonly BrowserObservationLine[],
+): { added: BrowserObservationLine[]; removed: BrowserObservationLine[]; unchanged: number } {
+  let prefix = 0;
+  const minLen = Math.min(prevLines.length, currLines.length);
+  while (prefix < minLen && prevLines[prefix]!.normalized === currLines[prefix]!.normalized) {
+    prefix += 1;
+  }
+  let suffix = 0;
+  while (
+    suffix < minLen - prefix
+    && prevLines[prevLines.length - 1 - suffix]!.normalized === currLines[currLines.length - 1 - suffix]!.normalized
+  ) {
+    suffix += 1;
+  }
+  const prevMid = prevLines.slice(prefix, prevLines.length - suffix);
+  const currMid = currLines.slice(prefix, currLines.length - suffix);
+  let unchanged = prefix + suffix;
+  const added: BrowserObservationLine[] = [];
+  const removed: BrowserObservationLine[] = [];
+  if (prevMid.length === 0) {
+    added.push(...currMid);
+    return { added, removed, unchanged };
+  }
+  if (currMid.length === 0) {
+    removed.push(...prevMid);
+    return { added, removed, unchanged };
+  }
+  const prevCounts = new Map<string, number>();
+  for (const entry of prevMid) {
+    prevCounts.set(entry.normalized, (prevCounts.get(entry.normalized) ?? 0) + 1);
+  }
+  const matchedCounts = new Map<string, number>();
+  for (const entry of currMid) {
+    const avail = prevCounts.get(entry.normalized) ?? 0;
+    if (avail > 0) {
+      prevCounts.set(entry.normalized, avail - 1);
+      matchedCounts.set(entry.normalized, (matchedCounts.get(entry.normalized) ?? 0) + 1);
+      unchanged += 1;
+    } else {
+      added.push(entry);
+    }
+  }
+  for (const entry of prevMid) {
+    const matched = matchedCounts.get(entry.normalized) ?? 0;
+    if (matched > 0) {
+      matchedCounts.set(entry.normalized, matched - 1);
+    } else {
+      removed.push(entry);
+    }
+  }
+  return { added, removed, unchanged };
+}
 
 /**
  * 이 뷰는 사람이 쓰는 브라우저다. 셸의 Chromium 이 보고한 버전 그대로의 일반 Chrome 브랜드 메타데이터를 만든다 — 버전을
