@@ -3,6 +3,19 @@
   display: contents;
 }
 
+.browser-tab-preview-probe {
+  display: none;
+}
+
+.browser-tab-preview-open.is-return {
+  background: color-mix(in oklab, var(--aurora, var(--agent-control-badge)) 16%, transparent);
+  color: var(--text-primary);
+}
+
+.browser-tab-preview-open.is-return:hover {
+  background: color-mix(in oklab, var(--aurora, var(--agent-control-badge)) 24%, transparent);
+}
+
 .browser-tab-preview-actor-label {
   min-width: 0;
   overflow: hidden;

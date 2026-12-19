@@ -1,7 +1,14 @@
 import { useConsoleLocale } from "../../../../../core/client/src/i18n/index.js";
 import { useOptionalScreenSlots } from "../../../../../core/client/src/runtime/screen-context.js";
 import { useBrowserEngine } from "../../../../browser/client/browser-engine.js";
-import { toggleBrowserPane, useBrowserDriving, useBrowserSurface } from "../../../../browser/client/browser-surface.js";
+import {
+  openBrowserHandoffTab,
+  toggleBrowserPane,
+  useBrowserDriving,
+  useBrowserPreviewRailState,
+  useBrowserSurface,
+  type BrowserPreviewRailState,
+} from "../../../../browser/client/browser-surface.js";
 import { toggleBrowserViewerShell, useBrowserViewerShell } from "../../../../browser/client/browser-viewer-shell.js";
 import { getT as getBrowserT } from "../../../../browser/client/i18n.js";
 import { CaptionBrowserUseGlyph } from "../../components/caption-actions.js";
@@ -66,8 +73,10 @@ export function useBrowserRailChip(): BrowserRailChipModel {
  * 에이전트가 쓰는 동안은 오른쪽 위 오로라 점이 말한다 — 위치(열림)와 상태(에이전트) 두 채널을 한 색으로 합치지 않는다.
  * 쓸 수 없을 때도 말풍선이 까닭을 말하도록 `disabled` 대신 `aria-disabled`로 둔다.
  */
-export function BrowserRailChip({ model, onPress, onHover, onFocusChange }: {
+export function BrowserRailChip({ model, handoff = false, onPress, onHover, onFocusChange }: {
   readonly model: BrowserRailChipModel;
+  /** 접힌 미리보기에 사람 조치 필요(핸드오프) 단서가 있을 때 브라우저 아이콘에 경고 점을 유지한다. */
+  readonly handoff?: boolean;
   /** 누를 때 레일이 할 일(떠 있는 카드 닫기). 브라우저 여닫기는 칩이 한다. */
   readonly onPress: () => void;
   readonly onHover: (hover: boolean) => void;
@@ -76,7 +85,7 @@ export function BrowserRailChip({ model, onPress, onHover, onFocusChange }: {
   return (
     <button
       type="button"
-      className={`context-rail-chip is-extra is-browser${model.open ? " is-open" : ""}${model.driving ? " is-driving" : ""}`}
+      className={`context-rail-chip is-extra is-browser${model.open ? " is-open" : ""}${model.driving ? " is-driving" : ""}${handoff ? " is-handoff" : ""}`}
       data-edge-chip="browser"
       aria-pressed={model.open}
       aria-disabled={model.unavailable || undefined}
@@ -87,9 +96,94 @@ export function BrowserRailChip({ model, onPress, onHover, onFocusChange }: {
       onFocus={(event) => { if (event.currentTarget.matches(":focus-visible")) onFocusChange(true); }}
       onBlur={() => onFocusChange(false)}
     >
-      {model.driving ? <span className="context-rail-browser-live" aria-hidden="true" /> : null}
+      {model.driving || handoff ? (
+        <span className={`context-rail-browser-live${handoff ? " is-handoff" : ""}`} aria-hidden="true" />
+      ) : null}
       <span className="context-rail-extra-icon" aria-hidden="true"><CaptionBrowserUseGlyph /></span>
       <span className="context-rail-extra-val">{model.label}</span>
     </button>
   );
 }
+
+/**
+ * V2/C2: 최근 대화와 겹쳐 접힌 브라우저 미리보기 상태·개입 단서·복귀 동작을 기존 브라우저 칩 바로 왼쪽에 붙인다.
+ */
+export function BrowserRailPreviewDock({ state, top }: {
+  readonly state: BrowserPreviewRailState;
+  readonly top: number;
+}) {
+  const t = getBrowserT(useConsoleLocale());
+  const toneClass = state.handoff
+    ? (state.handoffExpired ? " is-handoff is-expired" : " is-handoff")
+    : "";
+  const expandTitle = state.handoffReason
+    ? `${state.statusLabel} — ${state.handoffReason}`
+    : [state.actorLabel, state.title].filter(Boolean).join(" · ") || state.statusLabel;
+
+  return (
+    <div
+      className={`context-rail-browser-preview-dock${toneClass}`}
+      style={{ top }}
+      data-browser-preview-dock="true"
+      data-browser-preview-count={state.count}
+      data-browser-preview-handoff={state.handoff ? "true" : undefined}
+      role="group"
+      aria-label={t("terminal.browser.title")}
+    >
+      {state.expand ? (
+        <button
+          type="button"
+          className="context-rail-browser-preview-pill"
+          data-browser-preview-expand="true"
+          title={expandTitle}
+          aria-label={`${state.statusLabel} — ${t("terminal.browser.preview.expand")}`}
+          onClick={state.expand}
+        >
+          <span className={`context-rail-browser-preview-dot${toneClass}`} aria-hidden="true" />
+          <span className="context-rail-browser-preview-label">{state.statusLabel}</span>
+          <svg className="context-rail-browser-preview-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+            <path d="M4.5 9.5 8 6l3.5 3.5" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        </button>
+      ) : null}
+      {state.handoff && state.handoffSpaceId ? (
+        <button
+          type="button"
+          className="context-rail-browser-preview-action is-handoff"
+          data-browser-preview-open-handoff="true"
+          title={t("terminal.browser.handoff.openTab")}
+          aria-label={t("terminal.browser.handoff.openTab")}
+          onClick={() => { void openBrowserHandoffTab(state.handoffSpaceId!, state.handoffTabId ?? undefined); }}
+        >
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+            <path d="M6 3h7v7M13 3 6.5 9.5" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        </button>
+      ) : null}
+      {state.returnAction ? (
+        <button
+          type="button"
+          className="context-rail-browser-return-btn"
+          data-browser-return-action={state.returnAction.kind}
+          data-browser-return-tab={state.returnAction.tabId}
+          title={state.returnAction.title}
+          aria-label={state.returnAction.ariaLabel}
+          onClick={state.returnAction.execute}
+        >
+          {state.returnAction.kind === "close" ? (
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+              <path d="M10.5 3.5 6 8l4.5 4.5" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          ) : (
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+              <path d="M6.5 4.5 3 8l3.5 3.5M3.5 8H10a3 3 0 0 1 0 6H8.5" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          )}
+          <span className="context-rail-browser-return-label">{state.returnAction.label}</span>
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+export { useBrowserPreviewRailState };

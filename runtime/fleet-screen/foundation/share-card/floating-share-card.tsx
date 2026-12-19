@@ -39,8 +39,10 @@ export interface ShareCardAction {
   readonly label: string;
   readonly title?: string | undefined;
   readonly icon: ReactNode;
+  readonly text?: string | undefined;
   readonly pressed?: boolean | undefined;
   readonly className?: string | undefined;
+  readonly dataAttributes?: Readonly<Record<string, string | number | undefined>> | undefined;
   readonly onClick: () => void;
 }
 
@@ -70,6 +72,8 @@ export interface FloatingShareCardProps {
   readonly status?: ShareCardStatus | null | undefined;
   /** true로 전환될 때 뒤쪽 카드라도 자동으로 앞장(depth=0)으로 승격하고 경고 림을 표시한다. */
   readonly urgent?: boolean | undefined;
+  /** true이면 호버·포커스 없이도 앞장 캡슐을 계속 드러낸다(예: 다른 탭에서 돌아오기 동작). */
+  readonly keepCaptionVisible?: boolean | undefined;
   readonly stageOverlay?: ReactNode | undefined;
   readonly language?: ShareStackLanguage | undefined;
   readonly children: ReactNode;
@@ -99,6 +103,7 @@ interface RegisteredShareCard {
   readonly hasMedia: boolean;
   readonly status: ShareCardStatus | null;
   readonly urgent: boolean;
+  readonly keepCaptionVisible: boolean;
 }
 
 interface ReleaseOffset {
@@ -690,16 +695,18 @@ export function ShareStackHost({
                     <button
                       key={action.key}
                       type="button"
-                      className={["fc-share-stack-icon-btn", action.className ?? ""].filter(Boolean).join(" ")}
+                      className={["fc-share-stack-icon-btn", action.text ? "has-label" : "", action.className ?? ""].filter(Boolean).join(" ")}
                       aria-label={action.label}
                       title={action.title ?? action.label}
                       aria-pressed={action.pressed}
+                      {...(action.dataAttributes ?? {})}
                       onClick={(event) => {
                         event.stopPropagation();
                         action.onClick();
                       }}
                     >
                       {action.icon}
+                      {action.text ? <span className="fc-share-stack-action-label">{action.text}</span> : null}
                     </button>
                   ))}
                   <button
@@ -716,12 +723,15 @@ export function ShareStackHost({
             </>
           ) : null}
 
+          <div className="fc-share-stack-footprint" aria-hidden="true" />
+
           <div
             ref={anchorRef}
             className={[
               "fc-share-stack-anchor",
               hovered ? "is-hovered" : "",
               dragging ? "is-dragging" : "",
+              frontCard?.keepCaptionVisible ? "has-visible-caption" : "",
             ].filter(Boolean).join(" ")}
             data-count={total}
             data-count-many={total >= 3 ? "true" : undefined}
@@ -760,16 +770,18 @@ export function ShareStackHost({
                       <button
                         key={action.key}
                         type="button"
-                        className={["fc-share-stack-icon-btn", action.className ?? ""].filter(Boolean).join(" ")}
+                        className={["fc-share-stack-icon-btn", action.text ? "has-label" : "", action.className ?? ""].filter(Boolean).join(" ")}
                         aria-label={action.label}
                         title={action.title ?? action.label}
                         aria-pressed={action.pressed}
+                        {...(action.dataAttributes ?? {})}
                         onClick={(event) => {
                           event.stopPropagation();
                           action.onClick();
                         }}
                       >
                         {action.icon}
+                        {action.text ? <span className="fc-share-stack-action-label">{action.text}</span> : null}
                       </button>
                     ))}
                     {frontCard.showMaximize && frontCard.hasMedia ? (
@@ -826,6 +838,7 @@ function FloatingShareCardInner({
   hasMedia = true,
   status = null,
   urgent = false,
+  keepCaptionVisible = false,
   stageOverlay,
   children,
 }: FloatingShareCardProps) {
@@ -858,6 +871,7 @@ function FloatingShareCardInner({
       hasMedia,
       status,
       urgent,
+      keepCaptionVisible,
     });
   }, [
     stackActions,
@@ -878,6 +892,7 @@ function FloatingShareCardInner({
     hasMedia,
     status,
     urgent,
+    keepCaptionVisible,
   ]);
 
   useLayoutEffect(() => () => {
