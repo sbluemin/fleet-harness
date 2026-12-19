@@ -1434,6 +1434,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       screenSession: {} as never,
     });
     expect(capturedOpts[0]?.backgroundColor).toBe(resolveCompanionChatBackgroundColor("light"));
+    expect(capturedOpts[0]?.acceptFirstMouse).toBe(true);
 
     // P3 desktop-state persistence round-trip for displayId + actorPositions.
     let persistedJson = "";

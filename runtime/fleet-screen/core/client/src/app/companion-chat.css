@@ -51,26 +51,35 @@
   min-width: 0;
 }
 
-.companion-chat-body > .companion-chat-identity {
-  position: relative;
+.companion-chat-body > .companion-chat-pill-row {
   z-index: 20;
-  display: flex;
-  flex: none;
-  flex-direction: column;
-  align-items: center;
-  gap: var(--space-1);
-  padding-top: 0;
-  padding-bottom: var(--space-2);
+  --conversation-quota-space: 0px;
+  --conversation-caption-reserve: 0px;
+  --conversation-tools-space: 0px;
   -webkit-app-region: drag;
   user-select: none;
 }
 
-.companion-chat-identity .conversation-avatar-header {
-  flex: none;
-  pointer-events: auto;
+.companion-chat-body.is-drawer-open > .companion-chat-pill-row {
+  -webkit-app-region: no-drag;
+  pointer-events: none;
 }
 
-.companion-chat-identity .conversation-avatar-header :is(button, .conversation-pill, .avatar-context-surface) {
+.companion-chat-identity {
+  position: relative;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+  pointer-events: none;
+}
+
+.companion-chat-identity .conversation-avatar-header {
+  flex: none;
+}
+
+.companion-chat-identity :is(button, a, input, select, textarea, .conversation-pill, .avatar-context-surface, [role="button"], [role="dialog"], [role="listbox"]) {
   -webkit-app-region: no-drag;
 }
 
@@ -106,18 +115,11 @@
   box-shadow: var(--focus-face);
 }
 
-.companion-chat-name-row {
-  max-width: 90%;
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  min-width: 0;
-}
-
 .companion-chat-server-badge {
   flex: none;
   display: inline-flex;
   align-items: center;
+  margin-top: 4px;
   max-width: 96px;
   padding: 1px 6px;
   border-radius: var(--radius-pill);
@@ -130,6 +132,8 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  pointer-events: auto;
+  -webkit-app-region: no-drag;
 }
 
 .companion-chat-server-badge[data-connection-kind="wsl"] {
@@ -474,9 +478,6 @@
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  --conversation-top-row: 0px;
-  --group-chat-gutter: var(--space-3);
-  --agent-chat-inline-gutter: var(--space-3);
 }
 
 .companion-conversation-dock-host {
@@ -486,20 +487,6 @@
   min-height: 0;
   display: flex;
   flex-direction: column;
-  --conversation-top-row: 0px;
-}
-
-.companion-chat-body > .objectives-commodore-conversation {
-  flex: 1 1 auto;
-  min-height: 0;
-  --conversation-overlay-top: 0px;
-}
-
-.companion-chat-body .objectives-commodore-foot {
-  padding: 0 var(--space-3) var(--space-3);
-}
-.companion-chat-body .group-chat-dock .objectives-commodore-foot {
-  padding-inline: 0;
 }
 
 .companion-chat-shell .objectives-commodore-retry {
@@ -567,6 +554,18 @@
   min-height: 0;
   background: var(--canvas-abyss);
   border-top: 1px solid var(--surface-rim);
+  -webkit-app-region: no-drag;
+}
+
+.companion-objective-drawer .command-board-sheet-topbar {
+  -webkit-app-region: drag;
+  user-select: none;
+}
+
+.companion-objective-drawer .command-board-sheet-topbar :is(button, a, input, select, textarea, [role="button"], [tabindex]),
+.companion-objective-drawer .command-board-sheet-body,
+.companion-objective-drawer .command-board-sheet-body :is(button, a, input, select, textarea, [role="button"], [tabindex]) {
+  -webkit-app-region: no-drag;
 }
 
 .companion-objective-drawer-body {
@@ -732,17 +731,14 @@
   color: var(--text-secondary);
 }
 
-.companion-recent-objective [data-tone="warn"],
 .companion-objective-badge[data-tone="warn"] {
   color: var(--warn);
 }
 
-.companion-recent-objective [data-tone="live"],
 .companion-objective-badge[data-tone="live"] {
   color: var(--aurora);
 }
 
-.companion-recent-objective [data-tone="good"],
 .companion-objective-badge[data-tone="good"] {
   color: var(--text-secondary);
 }
@@ -1051,29 +1047,6 @@
   margin-left: auto;
 }
 
-.companion-profile-avatar-btn {
-  position: relative;
-  flex: none;
-  display: inline-grid;
-  place-items: center;
-  width: 80px;
-  height: 80px;
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius-pill);
-  background: transparent;
-  cursor: pointer;
-  -webkit-app-region: no-drag;
-  transition: background var(--duration-fast), border-color var(--duration-fast);
-}
-
-.companion-profile-avatar-btn:focus-visible,
-.companion-profile-avatar-btn:hover,
-.companion-profile-avatar-btn.is-active {
-  background: var(--wash-hover);
-  outline: none;
-}
-
 .companion-profile-popover {
   position: absolute;
   top: 100%;
@@ -1226,14 +1199,6 @@
   border-radius: var(--radius-xs);
 }
 
-.companion-commodore-shared-body {
-  display: flex;
-  flex-direction: column;
-  flex: 1 1 auto;
-  min-width: 0;
-  min-height: 0;
-}
-
 .companion-objective-search-wrap {
   margin-bottom: var(--space-2);
 }
@@ -1322,24 +1287,14 @@
     padding-block: 1px;
   }
 
-  .companion-chat-body > .companion-chat-identity {
-    flex-direction: row;
-    justify-content: center;
-    gap: var(--space-2);
-    padding-bottom: 2px;
-  }
-
-  .companion-chat-identity .conversation-avatar-header {
+  .companion-chat-body > .companion-chat-pill-row .conversation-avatar-header {
     flex: 0 1 auto;
     flex-direction: row;
     gap: var(--space-1);
   }
 
-  .companion-chat-identity .companion-chat-name-row {
-    max-width: 32%;
-  }
-
   .companion-chat-identity .companion-chat-server-badge {
+    margin-top: 0;
     flex-shrink: 1;
   }
 
@@ -1347,12 +1302,13 @@
     margin-top: 0;
   }
 
-  .companion-profile-avatar {
+  .companion-chat-identity .conversation-avatar-stage,
+  .companion-chat-identity .conversation-avatar-item.is-lead {
     width: auto;
     height: auto;
   }
 
-  .companion-profile-avatar-btn {
+  .companion-chat-identity .conversation-avatar-lead-trigger {
     zoom: .4;
   }
 
@@ -1376,35 +1332,4 @@
     padding-block: var(--space-1);
     max-height: max(96px, var(--decision-cap, 40vh));
   }
-}
-
-.companion-chat-body .objectives-commodore-foot:has(.companion-recent-objective) {
-  background: var(--canvas-abyss);
-}
-
-.companion-recent-objective {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  min-width: 0;
-  padding: 5px 8px;
-  border: 0;
-  border-radius: var(--radius-xs);
-  background: transparent;
-  color: var(--text-secondary);
-  font-size: var(--t-xs);
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-.companion-recent-objective strong {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  font-weight: var(--weight-medium);
-  color: var(--text-primary);
-}
-
-.companion-recent-objective:hover,
-.companion-recent-objective:focus-visible {
-  background: var(--wash-hover);
 }

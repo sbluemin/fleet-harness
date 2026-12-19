@@ -15,7 +15,6 @@ import { bindConsoleAreaElement, bindConsoleAreaPopupRoot } from "@fleet-console
 import { setPopupLayerFallbackWarning } from "@fleet-console/ui/popup-layer";
 import { MODEL_ROSTER_CHANGED_CHANNEL, type ModelRosterTarget } from "@fleet-console/protocol/features/models/shared/models";
 import type { ConsoleCommodoreSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
-import type { MemoryEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/memory";
 import type { CommodoreAsk, CommodoreStateView } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { livePersonHold } from "@fleet-console/protocol/features/objectives/shared/board-state";
 import {
@@ -45,31 +44,26 @@ import type { DesktopCompanionMainWindowScreen, DeviceStorage, ScreenHandle, Scr
 import { installCommodoreBoard, subscribeObjective } from "../../../../features/commodore/client/board.js";
 import { CommodoreAvatar } from "../../../../features/commodore/client/commodore-avatar.js";
 import { actionFailureWord, errorWord } from "../../../../features/commodore/client/commodore-chat.js";
-import { CommodoreChatPane } from "../../../../features/commodore/client/commodore-chat-pane.js";
 import { focusCommodoreComposer } from "../../../../features/commodore/client/commodore-composer-bridge.js";
 import { installTaskforces } from "../../../../features/commodore/client/taskforce/state.js";
 import { CompanionRoomChat } from "./companion-room-chat.js";
 import { registerCommodoreContextRail } from "../../../../features/commodore/client/commodore-context-rail.js";
 import {
   COMMODORE_SURFACE_ID,
+  CommodoreConversationBody,
   CommodoreProfileFooter,
   connectCommodoreConversation,
+  useCommodoreAvatarHeaderConfig,
 } from "../../../../features/commodore/client/commodore-conversation.js";
 import { OPEN_MODELS_PAGE_EVENT } from "../../../../features/commodore/client/commodore-conversation-nav.js";
 import {
   CommodoreClearButton,
   CommodoreDescription,
   type captureCommodoreDraft,
-  fillCommodoreComposerDraft,
 } from "../../../../features/commodore/client/commodore-inbox-section.js";
 import {
-  requestCommodoreMapEdit,
-  setCommodoreMapMode,
-  useCommodoreMapEditRequest,
   useCommodoreMapMode,
 } from "../../../../features/commodore/client/commodore-map/map-mode.js";
-import { formatMemoryReviewDraft, mapPanelFacts } from "../../../../features/commodore/client/commodore-map/map-panel.js";
-import { CommodoreMapScreen } from "../../../../features/commodore/client/commodore-map/map-view.js";
 import {
   installCommodoreList,
   readCommodoreList,
@@ -100,7 +94,6 @@ import {
 } from "../../../../features/commodore/client/commodore-state.js";
 import type { CommodoreClientDeps, CommodoreTasksListProps } from "../../../../features/commodore/client/deps.js";
 import { getT as getCommodoreT } from "../../../../features/commodore/client/i18n/index.js";
-import { useCommodoreOpenUIPort } from "../../../../features/commodore/client/openui-ports.js";
 import { fetchCommodores } from "../../../../features/commodore/client/theaters-api.js";
 import type { CommodoreClientHost, CommodoreClientSnapshot } from "../../../../features/commodore/shared/contracts/client.js";
 import { deriveObjectiveSignal } from "../../../../features/companion/client/companion-commodore-source.js";
@@ -156,11 +149,10 @@ import {
   getGlobalSettingsStoreState,
   loadGlobalSettings,
   subscribe as subscribeGlobalSettings,
+  useDeviceDisplaySettingsStore,
 } from "../../../../features/settings/client/global-settings-store.js";
 import { ContextRailHost } from "../../../../features/workspace/client/conversation/context-rail/rail.js";
-import { commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
-import { commodoreContextSession } from "../../../../features/commodore/client/commodore-context.js";
-import { AvatarContextPill } from "../../../../features/workspace/client/conversation/context-rail/avatar-context-pill.js";
+import { ConversationAvatarHeader } from "../../../../features/workspace/client/conversation/conversation-avatar-header.js";
 import "../../../../features/workspace/client/conversation/conversation.css";
 import { setContextFlyout, useContextRailState } from "../../../../features/workspace/client/conversation/context-rail/store.js";
 import { ConversationDockHost } from "../../../../features/workspace/client/conversation/conversation-dock-height.js";
@@ -183,6 +175,7 @@ import { resetUnifiedViewer } from "../chrome/media-viewer/unified-media-viewer-
 import { fetchObjectiveRecords } from "../integration/api.js";
 import { bindConsoleRouteBase } from "../integration/console-location.js";
 import { createClientCapabilities } from "../integration/http-capabilities.js";
+import { observeStateMotion } from "../integration/state-motion.js";
 import { ScreenPopupLayerProvider } from "../integration/screen-popup-layer.js";
 import { hydrateServerObjectiveRecords, setActiveTheme } from "../integration/store.js";
 import { getServerStorePresence } from "../runtime/server-presence.js";
@@ -1025,7 +1018,7 @@ function companionStrings(locale: CompanionChatLocale, platform: CompanionChatPl
       closeLabel: "대화 닫기",
       objectivesDrawerLabel: "목표 현황",
       objectivesCloseLabel: "목표 닫기",
-      recentChange: "최근 변경",
+      objectiveDetailBackToChatLabel: "사령관 채팅으로 돌아가기",
       objectivesEmpty: "진행 중인 목표가 아직 없어요.",
       objectivesCompletedHeading: "완료됨",
       objectivesShowMoreDone: (n: number) => `완료된 목표 ${n}건 더 보기`,
@@ -1108,7 +1101,7 @@ function companionStrings(locale: CompanionChatLocale, platform: CompanionChatPl
     closeLabel: "Close chat",
     objectivesDrawerLabel: "Objectives",
     objectivesCloseLabel: "Close goals",
-    recentChange: "Recently updated",
+    objectiveDetailBackToChatLabel: "Back to Commodore chat",
     objectivesEmpty: "No objectives yet.",
     objectivesCompletedHeading: "Completed",
     objectivesShowMoreDone: (n: number) => `Show ${n} more completed`,
@@ -1778,11 +1771,8 @@ function CompanionCommodoreSwitcher({
   approvalStore,
   rosterStore,
   commodoreId,
-  title,
+  displayLabel,
   view,
-  mongleState,
-  statusText,
-  statusTone,
   locale,
   platform,
   chatOpen,
@@ -1795,11 +1785,8 @@ function CompanionCommodoreSwitcher({
   readonly approvalStore: CompanionApprovalStore;
   readonly rosterStore: CompanionMultiServerRosterStore;
   readonly commodoreId: string;
-  readonly title: string;
+  readonly displayLabel: string | null;
   readonly view: CommodoreStateView | null;
-  readonly mongleState: ReturnType<typeof resolveCommodoreStatus>["mongleState"];
-  readonly statusText: string;
-  readonly statusTone: "idle" | "live" | "warn" | "error";
   readonly locale: CompanionChatLocale;
   readonly platform: CompanionChatPlatform;
   readonly chatOpen: boolean;
@@ -1808,6 +1795,7 @@ function CompanionCommodoreSwitcher({
 }) {
   const runtime = useScreenRuntime();
   useSwitcherRosterRevision(approvalStore, rosterStore);
+  const { config: avatarHeaderConfig, title } = useCommodoreAvatarHeaderConfig(commodoreId, locale, displayLabel);
   const t = useT();
   const strings = companionStrings(locale, platform);
   const [open, setOpen] = useState(false);
@@ -2009,34 +1997,32 @@ function CompanionCommodoreSwitcher({
   }, [open, filteredItems, filteredObjectives, totalSelectableCount, highlightedIndex, currentKey, onSelectCommodore, onOpenObjective]);
 
   return (
-    <div ref={rootRef} className="companion-chat-identity">
-      <div
-        className="conversation-avatar-header"
-        onPointerDownCapture={(event) => {
-          if (contextOpen || !(event.target instanceof Element) || !event.target.closest("[data-context-header-trigger]")) return;
-          const active = document.activeElement;
-          restoreInput.current = active instanceof HTMLElement && active.matches('[contenteditable="true"], textarea, input') ? active : null;
-        }}
-      >
-        <div className="companion-profile-avatar">
-          <button
-            ref={triggerRef}
-            type="button"
-            className={`companion-profile-avatar-btn${profileOpen ? " is-active" : ""}`}
-            data-companion-profile-trigger="true"
-            aria-haspopup="dialog"
-            aria-expanded={profileOpen}
-            aria-label={strings.profileButtonLabel}
-            title={strings.profileButtonLabel}
-            onClick={() => {
-              setOpen(false);
-              setContextFlyout(null);
-              setProfileOpen((prev) => !prev);
-            }}
-          >
-            <CommodoreAvatar commodoreId={commodoreId} state={mongleState} size={80} label={title} decorative figure />
-          </button>
-          {otherAttention.length > 0 ? (
+    <div
+      ref={rootRef}
+      className="companion-chat-identity"
+      onPointerDownCapture={(event) => {
+        if (contextOpen || !(event.target instanceof Element) || !event.target.closest("[data-context-header-trigger]")) return;
+        const active = document.activeElement;
+        restoreInput.current = active instanceof HTMLElement && active.matches('[contenteditable="true"], textarea, input') ? active : null;
+      }}
+    >
+      <ConversationAvatarHeader
+        config={avatarHeaderConfig}
+        title={title}
+        takeover={null}
+        externalOverlayOpen={profileOpen || open}
+        leadTrigger={{
+          label: strings.profileButtonLabel,
+          expanded: profileOpen,
+          active: profileOpen,
+          buttonRef: triggerRef,
+          testAttr: "data-companion-profile-trigger",
+          onPress: () => {
+            setOpen(false);
+            setContextFlyout(null);
+            setProfileOpen((prev) => !prev);
+          },
+          badge: otherAttention.length > 0 ? (
             <button
               type="button"
               className="companion-chat-attention-dot"
@@ -2058,16 +2044,9 @@ function CompanionCommodoreSwitcher({
                 setOpen(true);
               }}
             />
-          ) : null}
-        </div>
-        <AvatarContextPill
-          session={commodoreContextSession(commodoreId, title, view?.run?.context, getCommodoreT(locale))}
-          avatarKey={commodoreAvatarKey(commodoreId)}
-          titleTone
-        />
-      </div>
-      <div className="companion-chat-name-row">
-        {headerBadge ? (
+          ) : null,
+        }}
+        hostAccessory={headerBadge ? (
           <span
             className="companion-chat-server-badge"
             data-companion-server-badge="header"
@@ -2077,8 +2056,7 @@ function CompanionCommodoreSwitcher({
             {headerBadge}
           </span>
         ) : null}
-        <p className="companion-chat-status" data-tone={statusTone} title={statusText}>{statusText}</p>
-      </div>
+      />
       <CompanionProfilePopover
         commodoreId={commodoreId}
         title={title}
@@ -2591,6 +2569,14 @@ async function runCompanionObjectivePost(
   if (result?.objective) applyObjectiveResponse(result.objective);
 }
 
+function useFinishedObjectives(commodoreId: string, store: ServerStore) {
+  const readFinished = useCallback(() => {
+    const list = finishedObjectives(commodoreId, store);
+    return list.length > 0 ? list : EMPTY_OBJECTIVES;
+  }, [commodoreId, store]);
+  return useSyncExternalStore(subscribeObjectiveOrFinished, readFinished, readFinished);
+}
+
 function CompanionObjectivesListBody({
   store,
   commodoreId,
@@ -3076,7 +3062,8 @@ function CompanionObjectiveDrawer({
           language={locale}
           resolveTimeline
           hideWorldShortcut
-          onClose={() => onSelectObjective(null)}
+          backLabel={strings.objectiveDetailBackToChatLabel}
+          onClose={onClose}
           onOpenCommodore={onClose}
           onOpenObjective={onOpenInMainWindow ? () => onOpenInMainWindow(selectedObjectiveId) : null}
           onSelectObjective={(targetId) => {
@@ -3137,124 +3124,6 @@ function CompanionObjectiveDrawer({
   );
 }
 
-function useFinishedObjectives(commodoreId: string, store: ServerStore) {
-  const readFinished = useCallback(() => {
-    const list = finishedObjectives(commodoreId, store);
-    return list.length > 0 ? list : EMPTY_OBJECTIVES;
-  }, [commodoreId, store]);
-  return useSyncExternalStore(subscribeObjectiveOrFinished, readFinished, readFinished);
-}
-
-function recentObjective(commodoreId: string, board: readonly Objective[], finished: readonly Objective[]) {
-  let latest: Objective | null = null;
-  let pending: Objective | null = null;
-  const seen = new Set<string>();
-  for (const obj of [...board, ...finished]) {
-    if (seen.has(obj.id)) continue;
-    seen.add(obj.id);
-    if (obj.commodoreId !== commodoreId || obj.archived || obj.removed) continue;
-    if (!obj.done && deriveObjectiveSignal([obj]).hasObjectiveAttention
-      && (!pending || (obj.boardUpdatedAt ?? obj.createdAt) > (pending.boardUpdatedAt ?? pending.createdAt))) {
-      pending = obj;
-    }
-    if (!latest || (latest.done && !obj.done)) {
-      latest = obj;
-    } else if (obj.done && latest.done) {
-      if (obj.done.at > latest.done.at) latest = obj;
-    } else if (!obj.done && (obj.boardUpdatedAt ?? obj.createdAt) > (latest.boardUpdatedAt ?? latest.createdAt)) {
-      latest = obj;
-    }
-  }
-  return pending ?? latest;
-}
-
-function RecentObjectiveLink({ store, commodoreId, host, strings, onSelect }: {
-  readonly store: ServerStore;
-  readonly commodoreId: string;
-  readonly host: HTMLElement | null;
-  readonly strings: ReturnType<typeof companionStrings>;
-  readonly onSelect: (id: string | null) => void;
-}) {
-  const board = useObjectiveBoard(commodoreId);
-  const finished = useFinishedObjectives(commodoreId, store);
-  const objective = useMemo(() => recentObjective(commodoreId, board.objectives, finished), [commodoreId, board.objectives, finished]);
-  const id = objective?.id;
-  const [visibleId, setVisibleId] = useState<string | null>(null);
-  const needsFinished = board.loaded && (!objective || Boolean(objective.done));
-  useEffect(() => {
-    if (needsFinished) loadFinishedObjectives(commodoreId, store);
-  }, [needsFinished, commodoreId, store]);
-
-  // The log scrolls underneath the floating input. Exclude the part covered by the dock.
-  const [covered, setCovered] = useState(0);
-  useLayoutEffect(() => {
-    const dock = host?.querySelector(".objectives-commodore-foot");
-    if (!dock || typeof ResizeObserver === "undefined") return;
-    const resize = new ResizeObserver(() => setCovered(Math.max(0, window.innerHeight - dock.getBoundingClientRect().top)));
-    resize.observe(dock);
-    return () => resize.disconnect();
-  }, [host]);
-
-  // Transcript rows can be virtualized or arrive after the composer mounts.
-  useLayoutEffect(() => {
-    if (!host || !id || typeof IntersectionObserver === "undefined") return;
-    const visible = new Set<Element>();
-    const observed = new Set<Element>();
-    const observer = new IntersectionObserver((entries) => {
-      for (const entry of entries) {
-        if (observed.has(entry.target) && entry.isIntersecting) visible.add(entry.target);
-        else visible.delete(entry.target);
-      }
-      setVisibleId(visible.size ? id : null);
-    }, { rootMargin: `0px 0px -${covered}px 0px` });
-    const sync = () => {
-      const links = new Set(Array.from(host.querySelectorAll("[data-objective-title], .openui-entity.is-objective")).filter(
-        (el) => el.getAttribute("data-objective-title") === id || el.getAttribute("title") === "objective:" + id,
-      ));
-      const hadVisible = visible.size > 0;
-      for (const el of observed) {
-        if (links.has(el)) continue;
-        observer.unobserve(el);
-        observed.delete(el);
-        visible.delete(el);
-      }
-      for (const el of links) {
-        if (observed.has(el)) continue;
-        observed.add(el);
-        observer.observe(el);
-      }
-      if (!links.size || (hadVisible && !visible.size)) setVisibleId(null);
-    };
-    sync();
-    const mutations = new MutationObserver((records) => {
-      // Ignore streaming text edits that cannot add or remove a link.
-      if (records.some((record) => record.type === "attributes"
-        || Array.from(record.addedNodes).some((node) => node instanceof Element)
-        || Array.from(record.removedNodes).some((node) => node instanceof Element))) sync();
-    });
-    mutations.observe(host, { subtree: true, childList: true, attributeFilter: ["data-objective-title", "title"] });
-    return () => {
-      mutations.disconnect();
-      observer.disconnect();
-    };
-  }, [host, id, covered]);
-
-  if (!objective || visibleId === id) return null;
-  const status = objectiveBadgeMeta(objective, strings);
-  const pending = !objective.done && deriveObjectiveSignal([objective]).hasObjectiveAttention;
-  const open = () => {
-    const current = findAnyObjective(objective.id, store);
-    onSelect(current?.commodoreId === commodoreId && !current.removed && !current.archived ? current.id : null);
-  };
-  return (
-    <button type="button" className="companion-recent-objective" onClick={open} title={objective.title}>
-      {pending ? strings.objectivesStatusAttention : strings.recentChange}
-      <strong>{objective.title}</strong>
-      <span data-tone={status.tone}>{status.label}</span>
-    </button>
-  );
-}
-
 function CompanionCommodoreConversation({
   store,
   connectionMetaById,
@@ -3271,7 +3140,7 @@ function CompanionCommodoreConversation({
   platform,
   searchOpen,
   onCloseSearch,
-  connection,
+  connection: _connection,
   serverStatus,
   objectiveDrawerOpen,
   selectedObjectiveId,
@@ -3309,8 +3178,6 @@ function CompanionCommodoreConversation({
   readonly onSelectCommodore: (commodoreId: string, displayLabel: string | null, connectionId: string) => void;
 }) {
   useSwitcherRosterRevision(approvalStore, rosterStore);
-  const t = getCommodoreT(locale);
-  const strings = companionStrings(locale, platform);
   const { view } = useCommodore(commodoreId);
   const objectiveBoard = useObjectiveBoard(commodoreId);
   // While another connection is active only the switcher receives this server's updates.
@@ -3349,18 +3216,9 @@ function CompanionCommodoreConversation({
     window.addEventListener(OPEN_MODELS_PAGE_EVENT, onOpenModels);
     return () => window.removeEventListener(OPEN_MODELS_PAGE_EVENT, onOpenModels);
   }, [onOpenMainWindow, store.id]);
-  const [composerFailure, setComposerFailure] = useState<string | null>(null);
   const [dockHostEl, setDockHostEl] = useState<HTMLDivElement | null>(null);
   const mapMode = useCommodoreMapMode(commodoreId);
-  const editRequest = useCommodoreMapEditRequest(commodoreId);
-  const [mapFailure, setMapFailure] = useState<string | null>(null);
   const approvalsFocusNonce = openMode === "approvals" ? selectionNonce : 0;
-
-  useEffect(() => {
-    setComposerFailure(null);
-    setMapFailure(null);
-    setCommodoreMapMode(commodoreId, "chat");
-  }, [commodoreId]);
 
   const handleOpenUICommodore = useCallback((targetCommodoreId: string) => {
     const listed = readCommodoreList(store).find((row) => row.commodoreId === targetCommodoreId);
@@ -3370,22 +3228,6 @@ function CompanionCommodoreConversation({
   const handleOpenUIObjective = useCallback((objectiveId: string) => {
     onSelectObjective(objectiveId);
   }, [onSelectObjective]);
-  const openUIOpen = useCommodoreOpenUIPort(commodoreId, handleOpenUIObjective, handleOpenUICommodore);
-  const openBoardAction = useMemo(() => ({
-    label: t("commodore.trail.open"),
-    open: (entry: { readonly objectiveId: string }) => {
-      if (entry.objectiveId) {
-        onSelectObjective(entry.objectiveId);
-      }
-    },
-  }), [t, onSelectObjective]);
-
-  const failMap = useCallback((err: unknown) => setMapFailure(actionFailureWord(t, err)), [t]);
-  const clearMapFailure = useCallback(() => setMapFailure(null), []);
-  const requestMapReview = useCallback((entry: MemoryEntry) => {
-    fillCommodoreComposerDraft(commodoreId, formatMemoryReviewDraft(t, entry), { preserveExisting: true });
-    setCommodoreMapMode(commodoreId, "chat");
-  }, [commodoreId, t]);
 
   const railScope = useMemo(
     () => ({
@@ -3401,35 +3243,6 @@ function CompanionCommodoreConversation({
     }),
     [commodoreId, onSelectObjective],
   );
-
-  const mapScreen = mapMode === "map" && view ? (
-    <CommodoreMapScreen
-      t={t}
-      commodoreId={commodoreId}
-      state={view.state}
-      facts={mapPanelFacts(view.run, view.defaults.model)}
-      floatingPanel
-      onQuickEdit={(target) => { clearMapFailure(); requestCommodoreMapEdit(commodoreId, target); }}
-      onPanelClear={clearMapFailure}
-      editors={() => ({
-        description: (
-          <CommodoreDescription
-            key={commodoreId}
-            t={t}
-            commodoreId={commodoreId}
-            description={view.state.description}
-            {...(editRequest?.target === "desc" ? { autoEditKey: editRequest.nonce } : {})}
-            onFail={failMap}
-            onClear={clearMapFailure}
-          />
-        ),
-      })}
-      failureLine={mapFailure ? <p className="objectives-commodore-failure" role="alert">{mapFailure}</p> : null}
-      onRequestReview={requestMapReview}
-      onOpenObjective={(objId) => onSelectObjective(objId)}
-      onExit={() => setCommodoreMapMode(commodoreId, "chat")}
-    />
-  ) : null;
 
   useEffect(() => {
     if (!chatOpen) return;
@@ -3478,111 +3291,82 @@ function CompanionCommodoreConversation({
   }, [chatOpen, commodoreId, containerRef]);
 
   return (
-    <CommodoreChatPane
-      boardAsk={openAsk ? requestedAsk : null}
-      commodoreId={commodoreId}
-      language={locale}
-      displayLabel={displayLabel}
-      autoLoad={false}
-      onOpenReportObjective={handleOpenUIObjective}
-      openBoardAction={openBoardAction}
-      openUIOpen={openUIOpen}
-      Conversation={AgentConversation}
-      failure={composerFailure}
-      onFailureChange={setComposerFailure}
-      alternateBody={mapScreen}
-      inlineWorking
-      composerSettings
-      beforeComposer={chatOpen && !refreshingBoard && !objectiveDrawerOpen && !mapScreen ? (
-        <RecentObjectiveLink store={store} commodoreId={commodoreId} host={dockHostEl} strings={strings} onSelect={onSelectObjective} />
-      ) : null}
-      renderFrame={(conversationNode, paneState) => {
-        const run = paneState.view?.run;
-        const paneOpenAsksCount = (paneState.view?.state.asks ?? []).filter((ask) => ask && !ask.settled).length;
-        const objectiveSignal = deriveObjectiveSignal(objectiveBoard.objectives);
-        const resolvedStatus = resolveCommodoreStatus({
-          run,
-          openAsksCount: paneOpenAsksCount,
-          hasActiveObjective: objectiveSignal.hasActiveObjective,
-          hasObjectiveAttention: objectiveSignal.hasObjectiveAttention,
-          objectiveWorkStep: objectiveSignal.objectiveWorkStep,
-        });
-
-        let statusText: string = formatCommodoreStatusLabel(resolvedStatus, locale);
-        let statusTone: "idle" | "live" | "warn" | "error" = "idle";
-        if (connection === "connecting" || serverStatus === "connecting") {
-          statusText = strings.statusConnecting;
-        } else if (connection === "offline" || serverStatus === "closed") {
-          statusText = strings.statusOffline;
-          statusTone = "warn";
-        } else if (resolvedStatus.kind === "decision") {
-          statusTone = "warn";
-        } else if (resolvedStatus.kind === "running") {
-          statusTone = "live";
-        } else if (resolvedStatus.kind === "error") {
-          statusText = run?.reason ? errorWord(t, run.reason) : statusText;
-          statusTone = resolvedStatus.isRetrying ? "warn" : "error";
-        }
-
-        return (
-          <div className="companion-chat-body conversation-column">
-            <CompanionCommodoreSwitcher
-              connectionId={store.id}
-              connectionMeta={connectionMeta}
-              connectionMetaById={connectionMetaById}
-              approvalStore={approvalStore}
-              rosterStore={rosterStore}
-              commodoreId={commodoreId}
-              title={paneState.title}
-              view={paneState.view}
-              mongleState={resolvedStatus.mongleState}
-              statusText={statusText}
-              statusTone={statusTone}
-              locale={locale}
-              platform={platform}
-              chatOpen={chatOpen}
-              onSelectCommodore={onSelectCommodore}
-              onOpenObjective={onOpenObjective}
-            />
-            <CompanionInlineSearchBar
-              open={searchOpen && !objectiveDrawerOpen}
-              locale={locale}
-              platform={platform}
-              scopeRef={containerRef}
-              onClose={onCloseSearch}
-            />
-            <CompanionApprovalHost
-              store={store}
-              commodoreId={commodoreId}
-              objectiveIds={objectiveIds}
-              approvalStore={approvalStore}
-              locale={locale}
-              focusNonce={approvalsFocusNonce}
-            />
-            <div ref={setDockHostEl} className="companion-conversation-dock-host">
-              <ConversationDockHost.Provider value={dockHostEl}>
-                <ContextRailHost scope={railScope} headerSessionId={commodoreId} hidden={mapMode === "map"}>
-                  <div className="conversation-body is-surface companion-commodore-shared-body">
-                    {conversationNode}
-                  </div>
-                </ContextRailHost>
-              </ConversationDockHost.Provider>
-            </div>
-            {objectiveDrawerOpen ? (
-              <CompanionObjectiveDrawer
-                store={store}
+    <div className={`companion-chat-body conversation-column has-avatar-header${objectiveDrawerOpen ? " is-drawer-open" : ""}`}>
+      <div
+        className="conversation-pill-row companion-chat-pill-row"
+        inert={objectiveDrawerOpen || undefined}
+        aria-hidden={objectiveDrawerOpen || undefined}
+      >
+        <CompanionCommodoreSwitcher
+          connectionId={store.id}
+          connectionMeta={connectionMeta}
+          connectionMetaById={connectionMetaById}
+          approvalStore={approvalStore}
+          rosterStore={rosterStore}
+          commodoreId={commodoreId}
+          displayLabel={displayLabel}
+          view={view}
+          locale={locale}
+          platform={platform}
+          chatOpen={chatOpen}
+          onSelectCommodore={onSelectCommodore}
+          onOpenObjective={onOpenObjective}
+        />
+      </div>
+      <CompanionInlineSearchBar
+        open={searchOpen && !objectiveDrawerOpen}
+        locale={locale}
+        platform={platform}
+        scopeRef={containerRef}
+        onClose={onCloseSearch}
+      />
+      <CompanionApprovalHost
+        store={store}
+        commodoreId={commodoreId}
+        objectiveIds={objectiveIds}
+        approvalStore={approvalStore}
+        locale={locale}
+        focusNonce={approvalsFocusNonce}
+      />
+      <div
+        ref={setDockHostEl}
+        className="companion-conversation-dock-host"
+        inert={objectiveDrawerOpen || undefined}
+        aria-hidden={objectiveDrawerOpen || undefined}
+      >
+        <ConversationDockHost.Provider value={dockHostEl}>
+          <ContextRailHost scope={railScope} headerSessionId={commodoreId} hidden={mapMode === "map"}>
+            <div className="conversation-body is-surface">
+              <CommodoreConversationBody
                 commodoreId={commodoreId}
-                selectedObjectiveId={selectedObjectiveId}
-                locale={locale}
-                onSelectObjective={onSelectObjective}
-                onOpenInMainWindow={onOpenMainWindow ? (objId) => onOpenMainWindow(commodoreId, objId, store.id) : null}
-                onClose={onCloseObjectiveDrawer}
+                readOnly={false}
+                startMap={null}
+                language={locale}
+                onBack={onCloseObjectiveDrawer}
+                displayLabel={displayLabel}
+                autoLoad={false}
+                boardAsk={openAsk ? requestedAsk : null}
+                onOpenObjective={handleOpenUIObjective}
+                onOpenReportObjective={handleOpenUIObjective}
+                onOpenCommodore={handleOpenUICommodore}
+                Conversation={AgentConversation}
               />
-            ) : null}
-          </div>
-        );
-      }}
-    />
+            </div>
+          </ContextRailHost>
+        </ConversationDockHost.Provider>
+      </div>
+      {objectiveDrawerOpen ? (
+        <CompanionObjectiveDrawer
+          store={store}
+          commodoreId={commodoreId}
+          selectedObjectiveId={selectedObjectiveId}
+          locale={locale}
+          onSelectObjective={onSelectObjective}
+          onOpenInMainWindow={onOpenMainWindow ? (objId) => onOpenMainWindow(commodoreId, objId, store.id) : null}
+          onClose={onCloseObjectiveDrawer}
+        />
+      ) : null}
+    </div>
   );
 }
 
@@ -3610,6 +3394,16 @@ function CompanionChatApp({
   readonly onCycleAttention?: (() => void) | null;
 }) {
   const ui = useSyncExternalStore(uiStore.subscribe, uiStore.get, uiStore.get);
+  const displaySettings = useDeviceDisplaySettingsStore();
+  const lightMotion = displaySettings.state?.lightMotion === true;
+  const lowerUnfocusedFrameRate = displaySettings.state?.lowerUnfocusedFrameRate !== false;
+  useEffect(() => observeStateMotion({ reduceMotion: lightMotion, lowerUnfocusedFrameRate }), [lightMotion, lowerUnfocusedFrameRate]);
+  useEffect(() => {
+    const root = document.documentElement;
+    if (lightMotion) root.dataset.reduceMotion = "on";
+    else delete root.dataset.reduceMotion;
+    return () => { delete root.dataset.reduceMotion; };
+  }, [lightMotion]);
   const consoleLocale = useConsoleLocale();
   const effectiveLocale: CompanionChatLocale = consoleLocale === "ko" ? "ko" : ui.locale;
   const runtime = useScreenRuntime();

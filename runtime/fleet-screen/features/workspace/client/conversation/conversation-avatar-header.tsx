@@ -250,6 +250,16 @@ function ConversationRosterPopover({ title, subtitle, entries, anchorRef, trigge
   );
 }
 
+export interface ConversationAvatarLeadTrigger {
+  readonly label: string;
+  readonly expanded?: boolean;
+  readonly active?: boolean;
+  readonly buttonRef?: RefObject<HTMLButtonElement | null>;
+  readonly onPress: () => void;
+  readonly badge?: ReactNode;
+  readonly testAttr?: string;
+}
+
 export interface ConversationAvatarHeaderProps {
   readonly config: ConversationAvatarHeaderConfig;
   readonly title: string;
@@ -261,6 +271,10 @@ export interface ConversationAvatarHeaderProps {
   /** 상위 표면에서 프로필 팝오버 등이 열릴 때 명단 팝오버를 상호 배타적으로 닫는다. */
   readonly externalOverlayOpen?: boolean;
   readonly onRosterOpen?: () => void;
+  /** 단독 아바타 호스트 상호작용(컴패니언 프로필·전환 팝오버 등). */
+  readonly leadTrigger?: ConversationAvatarLeadTrigger | undefined;
+  /** 호스트 보조 배지(컴패니언 원격·WSL 서버 표시 등). */
+  readonly hostAccessory?: ReactNode;
 }
 
 /**
@@ -279,6 +293,8 @@ export function ConversationAvatarHeader({
   takeover,
   externalOverlayOpen = false,
   onRosterOpen,
+  leadTrigger,
+  hostAccessory = null,
 }: ConversationAvatarHeaderProps) {
   const t = useT();
   const members = config.members ?? [];
@@ -374,6 +390,30 @@ export function ConversationAvatarHeader({
                   size={LEAD_AVATAR_SIZE}
                   decorative
                 />
+              ) : leadTrigger ? (
+                <button
+                  ref={leadTrigger.buttonRef}
+                  type="button"
+                  className={`conversation-avatar-lead-trigger${leadTrigger.active ? " is-active" : ""}`}
+                  aria-haspopup="dialog"
+                  aria-expanded={leadTrigger.expanded}
+                  aria-label={leadTrigger.label}
+                  title={leadTrigger.label}
+                  {...(leadTrigger.testAttr ? { [leadTrigger.testAttr]: "true" } : {})}
+                  onClick={leadTrigger.onPress}
+                >
+                  <KeyedAvatar
+                    avatarKey={lead.key}
+                    role={lead.role}
+                    state={lead.state ?? "idle"}
+                    activityObjectiveId={lead.activityObjectiveId}
+                    size={LEAD_AVATAR_SIZE}
+                    label={lead.label}
+                    decorative
+                    figure={lead.role === "commodore"}
+                    className="conversation-pill-mark"
+                  />
+                </button>
               ) : (
                 <KeyedAvatar
                   avatarKey={lead.key}
@@ -388,6 +428,7 @@ export function ConversationAvatarHeader({
                 />
               )}
             </span>
+            {leadTrigger?.badge}
             {lead.tooltip ? <span className="conversation-avatar-tip" aria-hidden="true">{lead.tooltip}</span> : null}
           </div>
         ) : null}
@@ -425,6 +466,7 @@ export function ConversationAvatarHeader({
           ) : null}
         </ConversationPill>
       )}
+      {hostAccessory}
       {rosterOpen && hasRoster ? (
         <ConversationRosterPopover
           title={rosterDialogTitle}
