@@ -1,10 +1,11 @@
 import { useEffect } from "react";
-import { TaskforceBody, TaskforceStack } from "../../../../features/commodore/client/taskforce/taskforce.js";
+import { TaskforceBody, TaskforceStack, type TaskforceBodyProps } from "../../../../features/commodore/client/taskforce/taskforce.js";
 import { useTaskforce, wasTaskforceRemoved } from "../../../../features/commodore/client/taskforce/state.js";
 import { focusCommodoreComposer } from "../../../../features/commodore/client/commodore-composer-bridge.js";
 
-export function CompanionRoomChat({ id, title, language, closeLabel, onClose, onOpenObjective }: {
+export function CompanionRoomChat({ id, title, language, readingPosition, closeLabel, onClose, onOpenObjective }: {
   readonly id: string;
+  readonly readingPosition?: TaskforceBodyProps["readingPosition"];
   readonly title: string | null;
   readonly language: "ko" | "en";
   readonly closeLabel: string;
@@ -33,7 +34,7 @@ export function CompanionRoomChat({ id, title, language, closeLabel, onClose, on
       </header>
       <div className="companion-chat-body conversation-column" data-companion-room={id}>
         {removed ? <p role="status">{language === "ko" ? "삭제된 모임입니다." : "This taskforce has been deleted."}</p> : (
-          <TaskforceBody id={id} language={language} onOpenReportDetail={onOpenObjective} onOpenBoardAction={onOpenObjective} />
+          <TaskforceBody id={id} language={language} readingPosition={readingPosition} onOpenReportDetail={onOpenObjective} onOpenBoardAction={onOpenObjective} />
         )}
       </div>
     </>

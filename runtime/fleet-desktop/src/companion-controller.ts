@@ -26,6 +26,8 @@ import {
   type CompanionOpenMainWindowInput,
   type CompanionOverlayBootstrapData,
   type CompanionOverlayPointerState,
+  type CompanionRoomAnchorReply,
+  type CompanionRoomAnchorRequest,
   type CompanionSaveActorPositionInput,
   type CompanionSavedActorPosition,
   type CompanionSelectCommodoreInput,
@@ -68,6 +70,7 @@ const MACOS_OVERLAY_POINTER_IDLE_2_MS = 350;
 const MACOS_OVERLAY_POINTER_IDLE_1_AFTER_MS = 1_500;
 const MACOS_OVERLAY_POINTER_IDLE_2_AFTER_MS = 5_000;
 const SUMMON_FALLBACK_TIMEOUT_MS = 600;
+const ROOM_OVERLAY_LOAD_TIMEOUT_MS = 5_000;
 const FRONTMOST_CAPTURE_GUARD_MS = 250;
 const WINDOWS_FULLSCREEN_POLL_MS = 1_800;
 
@@ -222,6 +225,7 @@ export interface CompanionController {
   enter(resume?: CompanionResumeRequest): { readonly ok: true };
   setPointerPassthrough(passthrough: boolean): { readonly ok: true };
   selectCommodore(input: CompanionSelectCommodoreInput, readingPosition?: ConversationPosition): { readonly ok: true };
+  resolveRoomAnchor(input: CompanionRoomAnchorReply): { readonly ok: true };
   saveActorPosition(input: CompanionSaveActorPositionInput): { readonly ok: true };
   listDisplays(): readonly { readonly id: number; readonly label: string; readonly active: boolean }[];
   selectDisplay(displayId: number): { readonly ok: true };
@@ -686,6 +690,12 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   let selectedOpenMode: CompanionChatOpenMode | undefined = undefined;
   let previousFrontAppPid: number | null = null;
   let chatShowGeneration = 0;
+  let roomRequestId = 0;
+  let pendingRoom: {
+    request: CompanionRoomAnchorRequest;
+    open: (anchor?: CompanionAnchor) => void;
+    timer: ReturnType<typeof setTimeout>;
+  } | null = null;
   let pendingSummonOnOverlayLoad = false;
   let summonFallbackTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -941,12 +951,36 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     return a.x === b.x && a.y === b.y;
   };
 
-  const clearPendingSummon = (): void => {
+  const clearPendingSelection = (): void => {
+    if (pendingRoom) {
+      clearTimeout(pendingRoom.timer);
+      pendingRoom = null;
+    }
     pendingSummonOnOverlayLoad = false;
     if (summonFallbackTimer !== null) {
       clearTimeout(summonFallbackTimer);
       summonFallbackTimer = null;
     }
+  };
+
+  // 오버레이만 원탁 배치를 안다. 응답이 없어도 대화를 기본 위치에서 한 번만 연다.
+  const requestRoomAnchor = (): void => {
+    if (!pendingRoom || !overlayLoaded) return;
+    clearTimeout(pendingRoom.timer);
+    pendingRoom.timer = setTimeout(pendingRoom.open, SUMMON_FALLBACK_TIMEOUT_MS);
+    deps.getBridge()?.emit("companion.roomAnchorRequested", pendingRoom.request);
+  };
+
+  const resumeRoom = (connectionId: string, taskforceId: string, select: (anchor?: CompanionAnchor) => void): void => {
+    clearPendingSelection();
+    const request = { requestId: ++roomRequestId, connectionId, taskforceId };
+    const open = (anchor?: CompanionAnchor) => {
+      if (pendingRoom?.request !== request) return;
+      clearPendingSelection();
+      select(anchor);
+    };
+    pendingRoom = { request, open, timer: setTimeout(open, ROOM_OVERLAY_LOAD_TIMEOUT_MS) };
+    requestRoomAnchor();
   };
 
   const clearOverlayHover = (): void => {
@@ -1162,7 +1196,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   };
 
   const destroyOverlayWindow = (): void => {
-    clearPendingSummon();
+    clearPendingSelection();
     stopOverlayPointerSync();
     stopFullScreenMonitor(false);
     const target = overlayWindow;
@@ -1260,6 +1294,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       applyOverlayPassthrough(true, true);
       emitStateChanged();
       emitDisplayChanged();
+      requestRoomAnchor();
       emitChatTargetChanged();
       if (powerPaused) {
         deps.getBridge()?.emit("companion.powerPaused", { paused: true });
@@ -1276,7 +1311,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
 
     created.once("closed", () => {
       if (overlayWindow === created) {
-        clearPendingSummon();
+        clearPendingSelection();
         stopOverlayPointerSync();
         stopFullScreenMonitor(false);
         sessionActive = false;
@@ -1333,7 +1368,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
 
   const closeChatInternal = (emit = true, restoreFocus = true): void => {
     chatShowGeneration += 1;
-    clearPendingSummon();
+    clearPendingSelection();
     const wasOpen = chatOpen || selectedCommodoreId !== null;
     resetChatSelection();
     if (chatWindow && !chatWindow.isDestroyed()) {
@@ -1512,7 +1547,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
 
   const teardownWindowsForDisableOrQuit = (emit: boolean, keepChat = false): void => {
     chatShowGeneration += 1;
-    clearPendingSummon();
+    clearPendingSelection();
     stopFullScreenMonitor(false);
     previousFrontAppPid = null;
     snoozed = false;
@@ -1640,7 +1675,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       ensureOverlayWindow();
       emitStateChanged();
     }
-    clearPendingSummon();
+    clearPendingSelection();
     if (overlayLoaded) {
       deps.getBridge()?.emit("companion.summonRequested", {
         lastCommodoreId: lastSelectedCommodoreId,
@@ -2024,7 +2059,12 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         if (resume) {
           const { connectionId, target } = resume;
           if (target.kind === "taskforce") {
-            return this.selectCommodore({ connectionId, commodoreId: null, taskforceId: target.taskforceId }, target.position);
+            resumeRoom(connectionId, target.taskforceId, (anchor) => {
+              this.selectCommodore({
+                connectionId, commodoreId: null, taskforceId: target.taskforceId, ...(anchor ? { anchor } : {}),
+              }, target.position);
+            });
+            return { ok: true };
           }
           const { commodoreId } = target;
           if (target.kind === "objective") {
@@ -2059,7 +2099,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         deps.log?.(`companion selectCommodore rejected disallowed connectionId=${input.connectionId}`);
         return { ok: true };
       }
-      clearPendingSummon();
+      clearPendingSelection();
       const hadOpenChat = chatOpen && chatWindow !== null && !chatWindow.isDestroyed() && chatWindow.isVisible();
       const captureWait = !hadOpenChat && platform === "darwin" ? captureFrontmostBeforeActivate() : null;
       // 창 생성/로드 전에 권위 상태를 먼저 갱신해 첫 선택·재선택 부트스트랩 경합을 제거한다.
@@ -2093,6 +2133,13 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         return { ok: true };
       }
       ensureAndShowChatWindow(captureWait);
+      return { ok: true };
+    },
+
+    resolveRoomAnchor(input) {
+      const room = pendingRoom;
+      if (room && room.request.requestId === input.requestId && room.request.connectionId === input.connectionId
+        && room.request.taskforceId === input.taskforceId) room.open(input.anchor);
       return { ok: true };
     },
 

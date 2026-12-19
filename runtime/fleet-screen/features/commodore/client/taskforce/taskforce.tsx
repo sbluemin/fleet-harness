@@ -11,6 +11,8 @@ import { commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/s
 import { mongleBase } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { useAvatarBook, resolveMongleLook } from "../../../workspace/client/avatar-events.js";
 import { useConversationSurface } from "../../../workspace/client/conversation/conversation-surface-store.js";
+import { CompanionResumeButton } from "../../../workspace/client/components/companion-resume-button.js";
+import { captureConversationPosition } from "../../../execution/client/agent/chat/group/conversation-position.js";
 import { CaptionTipHost } from "../../../workspace/client/components/caption-actions.js";
 import { GroupContextMenu } from "../../../workspace/client/sidebar/group-context-menu.js";
 import { CommodoreSectionMoveMenu, useCommodoreSidebarSections } from "../../../workspace/client/sidebar/commodore-sidebar-sections.js";
@@ -603,6 +605,7 @@ const STATUS_KIND_ORDER: readonly TaskforceMemberStatusKind[] = ["reviewing", "w
 
 export interface TaskforceBodyProps {
   readonly request?: { readonly seq: number } | undefined;
+  readonly readingPosition?: AgentConversationProps["readingPosition"];
   readonly id: string;
   readonly language: "ko" | "en";
   readonly chatWidth?: CommodoreChatWidth | undefined;
@@ -610,7 +613,7 @@ export interface TaskforceBodyProps {
   readonly onOpenBoardAction?: (commodoreId: string, objectiveId: string) => void;
 }
 
-export function TaskforceBody({ id, language, chatWidth, request, onOpenReportDetail, onOpenBoardAction = openReferencedObjective }: TaskforceBodyProps) {
+export function TaskforceBody({ id, language, chatWidth, request, readingPosition, onOpenReportDetail, onOpenBoardAction = openReferencedObjective }: TaskforceBodyProps) {
   const t = taskforceT(language);
   const snapshot = useTaskforce(id); const { state, entries, judging, reviewing, outcomes } = snapshot;
   const cursor = useTaskforceCursor(id);
@@ -775,7 +778,7 @@ export function TaskforceBody({ id, language, chatWidth, request, onOpenReportDe
         setEntryBoundarySeq(initialCursor.seq);
         const resolvedServer = activeServer ?? getActiveServer();
         const saved = resolvedServer ? getServerScrollMemory(resolvedServer).read(`surface-chat:${SURFACE}:${id}`) : null;
-        if (!request && (!saved || saved.following)) {
+        if (!request && !readingPosition && (!saved || saved.following)) {
           awaitingBoundaryRevealRef.current = true;
           requestReveal(TASKFORCE_UNREAD_BOUNDARY_ID, "top", () => {
             awaitingBoundaryRevealRef.current = false;
@@ -794,7 +797,7 @@ export function TaskforceBody({ id, language, chatWidth, request, onOpenReportDe
         setEntryBoundarySeq(cursor.seq);
       }
     }
-  }, [snapshot.loaded, request, id, activeServer, entries, entryBoundarySeq, unreadCount, cursor, requestReveal, scheduleMeasureRead]);
+  }, [snapshot.loaded, request, readingPosition, id, activeServer, entries, entryBoundarySeq, unreadCount, cursor, requestReveal, scheduleMeasureRead]);
 
   // 스크롤·크기 변화·탭 복귀 시 실제로 화면에 들어온 답변까지만 읽음 커서를 전진시킨다.
   useEffect(() => {
@@ -1159,7 +1162,7 @@ export function TaskforceBody({ id, language, chatWidth, request, onOpenReportDe
       return receipt;
     }} onFail={() => setFailure(true)} onClear={() => setFailure(false)} /> : null}</div>;
   // 입력창 위 줄은 사령관 대화와 같은 오른쪽 끝 요약(쿼터 링)을 싣는다. 설정 칩이 없으니 진행 줄은 왼쪽 그대로다(폰은 요약을 세우지 않는다).
-  return <div ref={rootRef} className="taskforce-conversation" data-chat-width={chatWidth}>{Conversation ? <Conversation presence={state?.id === id ? { scope: "group", conversationId: id } : undefined} entries={items} participants={participants} working={emptyWorking} language={language} speakerSection={speakerSection} accessibleNames={{ log: t("taskforce.aria.log"), composer: t("taskforce.aria.composer") }} loading={!snapshot.loaded && !snapshot.error} empty={snapshot.error ? t("taskforce.failed") : t("taskforce.empty")} messageContent={messageContent} onOpenReportObjective={openReport} openBoardAction={{ label: t("taskforce.openNotice"), open: (entry) => { if (entry.speaker.commodoreId) onOpenBoardAction(entry.speaker.commodoreId, entry.objectiveId); } }} older={snapshot.hasMore ? { label: t("taskforce.older"), loading: older, load: () => { setOlder(true); void loadTaskforce(id, true).finally(() => setOlder(false)); } } : null} reveal={reveal} cards={cards} composer={renderComposer()} inlineWorking composerTopEntries /> : <>{t("taskforce.loading")}{renderComposer()}</>}</div>;
+  return <div ref={rootRef} className="taskforce-conversation" data-chat-width={chatWidth}>{Conversation ? <Conversation presence={state?.id === id ? { scope: "group", conversationId: id } : undefined} entries={items} participants={participants} working={emptyWorking} language={language} speakerSection={speakerSection} accessibleNames={{ log: t("taskforce.aria.log"), composer: t("taskforce.aria.composer") }} loading={!snapshot.loaded && !snapshot.error} empty={snapshot.error ? t("taskforce.failed") : t("taskforce.empty")} messageContent={messageContent} onOpenReportObjective={openReport} openBoardAction={{ label: t("taskforce.openNotice"), open: (entry) => { if (entry.speaker.commodoreId) onOpenBoardAction(entry.speaker.commodoreId, entry.objectiveId); } }} older={snapshot.hasMore ? { label: t("taskforce.older"), loading: older, load: () => { setOlder(true); void loadTaskforce(id, true).finally(() => setOlder(false)); } } : null} readingPosition={readingPosition} reveal={reveal} cards={cards} composer={renderComposer()} inlineWorking composerTopEntries /> : <>{t("taskforce.loading")}{renderComposer()}</>}</div>;
 }
 
 const cardGlyph = (path: string) => <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={path} /></svg>;
@@ -1316,7 +1319,17 @@ export const taskforceConversationSurface: ConversationSurfaceDescriptor = {
   subscribe: (listener) => { const off = subscribeTaskforces(listener); const offList = subscribeCommodoreList(listener); return () => { off(); offList(); }; },
   actions: (ctx) => {
     const taskforceId = idOf(ctx.params);
-    return taskforceId ? <TaskforceRoundtableAction id={taskforceId} language={ctx.language === "ko" ? "ko" : "en"} /> : null;
+    if (!taskforceId) return null;
+    return (
+      <>
+        <TaskforceRoundtableAction id={taskforceId} language={ctx.language === "ko" ? "ko" : "en"} />
+        <CompanionResumeButton target={(button) => {
+          const log = button.closest(".conversation-column")?.querySelector<HTMLElement>(".taskforce-conversation .group-chat-log");
+          const position = log && captureConversationPosition(log);
+          return { kind: "taskforce", taskforceId, ...(position ? { position } : {}) };
+        }} />
+      </>
+    );
   },
   rename: (ctx) => (name) => { void mutateTaskforce("update", { taskforceId: idOf(ctx.params), name: name.slice(0, MAX_TASKFORCE_NAME) }).catch(() => {}); },
   render: (ctx) => <TaskforceSurfaceBody key={idOf(ctx.params)} id={idOf(ctx.params)} language={ctx.language} />,

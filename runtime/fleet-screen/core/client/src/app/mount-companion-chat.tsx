@@ -3591,6 +3591,7 @@ function CompanionChatApp({
             <CompanionRoomChat
               key={activeServer.id + ":" + ui.taskforceId}
               id={ui.taskforceId}
+              readingPosition={ui.readingPosition}
               title={ui.displayLabel}
               language={effectiveLocale}
               closeLabel={strings.closeLabel}

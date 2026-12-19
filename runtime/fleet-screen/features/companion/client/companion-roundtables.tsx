@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type PointerEvent } from "react";
 import { TASKFORCE_ROUTES, type TaskforceLedgerEntry, type TaskforceState } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
-import type { CompanionActorSpec, CompanionHostTransport, CompanionOverlayHostCallbacks, CompanionWorkArea } from "../shared/companion-types.js";
+import type { CompanionActorSpec, CompanionAnchorPoint, CompanionHostTransport, CompanionOverlayHostCallbacks, CompanionWorkArea } from "../shared/companion-types.js";
 import type { CompanionRoom } from "./companion-rooms.js";
 import { getCompanionT } from "./i18n.js";
 import "./companion-roundtables.css";
@@ -11,7 +11,7 @@ const MARGIN = 8;
 const STORAGE_KEY = "fleet.companion.roundtables.v1";
 type Placement = { x: number; y: number };
 type Positions = Record<string, Placement>;
-const roomKey = (room: CompanionRoom) => room.connectionId + "::" + room.id;
+const roomKey = (connectionId: string, taskforceId: string) => connectionId + "::" + taskforceId;
 const clamp = (value: number) => Math.min(1, Math.max(0, value));
 const extent = (area: CompanionWorkArea) => ({
   x: Math.max(1, area.width - WIDTH - MARGIN * 2),
@@ -38,6 +38,23 @@ function freePosition(area: CompanionWorkArea, positions: Positions): Placement 
   return { x: 0.5, y: 0.5 };
 }
 
+function tableAnchor(size: ReturnType<typeof extent>, position: Placement): CompanionAnchorPoint {
+  return {
+    x: MARGIN + clamp(position.x) * size.x + WIDTH / 2,
+    y: MARGIN + clamp(position.y) * size.y + HEIGHT / 2,
+  };
+}
+
+export function resolveCompanionRoomAnchor(
+  area: CompanionWorkArea,
+  storage: CompanionOverlayHostCallbacks["roomStorage"],
+  room: { readonly connectionId: string; readonly taskforceId: string },
+): CompanionAnchorPoint {
+  // Direct entry can precede the room list. Borrow a free spot without saving a table.
+  const positions = restore(storage);
+  return tableAnchor(extent(area), positions[roomKey(room.connectionId, room.taskforceId)] ?? freePosition(area, positions));
+}
+
 export function useRoundtables(area: CompanionWorkArea, callbacks: CompanionOverlayHostCallbacks | undefined, transport: CompanionHostTransport) {
   const [rooms, setRooms] = useState<readonly CompanionRoom[]>([]);
   const [actors, setActors] = useState<readonly CompanionActorSpec[]>([]);
@@ -59,7 +76,7 @@ export function useRoundtables(area: CompanionWorkArea, callbacks: CompanionOver
       return <div role="group" className="companion-table-menu">
         <div className="companion-overlay-menu-header">{getCompanionT(locale)("companion.rooms")}</div>
         {joined.map((room) => {
-          const key = roomKey(room);
+          const key = roomKey(room.connectionId, room.id);
           return <button key={key} type="button" role="menuitemcheckbox" aria-checked={!!positions[key]}
             className="companion-overlay-menu-item" onClick={() => place(key, positions[key] ? undefined : freePosition(area, positions))}>
             <span>{room.name}</span><span className="companion-overlay-menu-check">{positions[key] ? "✓" : ""}</span>
@@ -69,7 +86,7 @@ export function useRoundtables(area: CompanionWorkArea, callbacks: CompanionOver
     },
     render(locale: string, hover: (active: boolean) => void) {
       return rooms.map((room) => {
-        const key = roomKey(room);
+        const key = roomKey(room.connectionId, room.id);
         const position = positions[key];
         if (!position) return null;
         return <Roundtable key={key} room={room} transport={transport} area={area} position={position} locale={locale}
@@ -121,8 +138,9 @@ function Roundtable({ room, transport, position, actors, area, locale, hover, mo
   open: CompanionOverlayHostCallbacks["onSelectRoom"];
 }) {
   const size = extent(area);
-  const x = MARGIN + clamp(position.x) * size.x;
-  const y = MARGIN + clamp(position.y) * size.y;
+  const anchor = tableAnchor(size, position);
+  const x = anchor.x - WIDTH / 2;
+  const y = anchor.y - HEIGHT / 2;
   const t = getCompanionT(locale);
   const drag = useRef<{ id: number; x: number; y: number; start: Placement } | null>(null);
   // Removing a hovered room unmounts its button without a pointerleave.
@@ -146,7 +164,6 @@ function Roundtable({ room, transport, position, actors, area, locale, hover, mo
     : t("companion.roomYou");
   const preview = speaker && speaker.kind !== "system"
     ? author + " · " + (speech?.text.trim() || t("companion.roomPhoto")) : room.name;
-  const center = x + WIDTH / 2;
   const previewWidth = Math.min(300, area.width - 16);
   const inset = previewWidth / 2 + MARGIN;
   const moved = useRef(false);
@@ -194,8 +211,7 @@ function Roundtable({ room, transport, position, actors, area, locale, hover, mo
       onLostPointerCapture={(event) => track(event, true)}
       onClick={(event) => {
         if (event.detail && moved.current) return;
-        open?.({ taskforceId: room.id, connectionId: room.connectionId, displayLabel: room.name,
-          anchor: { x: center, y: y + HEIGHT / 2 } });
+        open?.({ taskforceId: room.id, connectionId: room.connectionId, displayLabel: room.name, anchor });
       }}>
       <span className="companion-table-top">
         {pulses.map((seq) => (
@@ -211,7 +227,7 @@ function Roundtable({ room, transport, position, actors, area, locale, hover, mo
       </span>
       <span className="companion-table-preview" data-below={y + HEIGHT + 40 < area.height} style={{
         maxWidth: previewWidth,
-        left: Math.min(area.width - inset, Math.max(inset, center)) - x,
+        left: Math.min(area.width - inset, Math.max(inset, anchor.x)) - x,
       }}>{preview}</span>
     </button>
   );

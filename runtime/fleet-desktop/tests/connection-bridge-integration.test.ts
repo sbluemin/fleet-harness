@@ -675,6 +675,7 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       "companion.pointerChanged",
       "companion.powerPaused",
       "companion.preferencesChanged",
+      "companion.roomAnchorRequested",
       "companion.stateChanged",
       "companion.summonRequested",
       "companion.themeChanged",
@@ -747,6 +748,7 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       "companion.openExternal",
       "companion.openMainWindow",
       "companion.resetPositions",
+      "companion.resolveRoomAnchor",
       "companion.saveActorPosition",
       "companion.selectCommodore",
       "companion.selectDisplay",
@@ -1492,6 +1494,16 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       { passthrough: false },
     );
     documentBoundSamples.push({ label: "action:companion.setPointerPassthrough", value: passthroughResult });
+    const roomRequest = { requestId: 1, connectionId: "home", taskforceId: "47d36167-23af-4011-bee3-c77c0e99a79f" };
+    bridge.emit("companion.roomAnchorRequested", roomRequest);
+    exercisedActions.add("companion.resolveRoomAnchor");
+    const anchorResult = await ipc.invokeCall(
+      companionOverlayDoc.contents,
+      companionOverlayDoc.mainFrame,
+      "companion.resolveRoomAnchor",
+      { ...roomRequest, anchor: { x: 500, y: 700 } },
+    );
+    documentBoundSamples.push({ label: "action:companion.resolveRoomAnchor", value: anchorResult });
     exercisedActions.add("companion.saveActorPosition");
     const savePosResult = await ipc.invokeCall(
       companionOverlayDoc.contents,

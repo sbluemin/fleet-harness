@@ -227,6 +227,7 @@ function makeStubHandlers(): DesktopBridgeHandlers {
     "companion.finishDraft": () => ({ ok: true }),
     "companion.openMainWindow": () => ({ ok: true }),
     "companion.openExternal": () => ({ ok: true }),
+    "companion.resolveRoomAnchor": () => ({ ok: true }),
     "companion.saveActorPosition": () => ({ ok: true }),
     "companion.setShortcut": () => ({
       enabled: false,
