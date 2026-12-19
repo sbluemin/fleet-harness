@@ -6003,10 +6003,9 @@ export class BrowserService {
     const tab = this.tab(op, tabId);
     const client = await this.engineClient();
     const { objectId, backendNodeId } = await this.resolveRef(client, tab, ref);
-    let check: { result?: { value?: { connected: boolean; isFileInput: boolean; multiple: boolean; disabled: boolean } } };
     try {
       this.guardInput(op, tab);
-      check = await client.send<{ result?: { value?: { connected: boolean; isFileInput: boolean; multiple: boolean; disabled: boolean } } }>("Runtime.callFunctionOn", {
+      const check = await client.send<{ result?: { value?: { connected: boolean; isFileInput: boolean; multiple: boolean; disabled: boolean } } }>("Runtime.callFunctionOn", {
         objectId,
         returnByValue: true,
         functionDeclaration: `function(){
@@ -6016,81 +6015,81 @@ export class BrowserService {
         return { connected: true, isFileInput: tag === "input" && el.type === "file", multiple: Boolean(el.multiple), disabled: Boolean(el.disabled) };
       }`,
       }, tab.sessionId);
+      const info = check.result?.value;
+      if (!info?.connected) throw new BrowserPolicyError("browser_ref_unknown", `${ref} no longer points at a live element. Call observe, read_page, or find again and use a fresh ref.`, { ref });
+      if (!info.isFileInput) throw new BrowserPolicyError("browser_control_invalid", 'upload requires an <input type="file"> element.', { ref });
+      if (info.disabled) throw new BrowserPolicyError("browser_ref_disabled", `${ref} is disabled.`, { ref });
+      if (canonicalFiles.length > 1 && !info.multiple) {
+        throw new BrowserPolicyError("browser_upload_invalid", "Target <input type=\"file\"> does not allow multiple files.", { ref });
+      }
+      this.guardInput(op, tab);
+      const { executionHost } = this.availability();
+      const stageOnDesktop = executionHost.accessPath === "wsl"
+        || (executionHost.platform !== null && executionHost.platform !== process.platform);
+      let stagedId: string | null = null;
+      let targetFiles = canonicalFiles;
+      if (stageOnDesktop) {
+        const payload: { readonly name: string; readonly contentBase64: string }[] = [];
+        let stagedBytes = 0;
+        for (const realFile of canonicalFiles) {
+          let data: Buffer;
+          try {
+            data = await fs.readFile(realFile);
+          } catch {
+            throw new BrowserPolicyError("browser_upload_invalid", `Upload file does not exist or cannot be read: ${path.basename(realFile)}`);
+          }
+          if (data.byteLength > UPLOAD_MAX_FILE_BYTES) {
+            throw new BrowserPolicyError("browser_upload_invalid", `Upload file exceeds the ${UPLOAD_MAX_FILE_BYTES} byte per-file limit: ${path.basename(realFile)}`);
+          }
+          stagedBytes += data.byteLength;
+          if (stagedBytes > UPLOAD_MAX_TOTAL_BYTES) {
+            throw new BrowserPolicyError("browser_upload_invalid", `Total upload size exceeds the ${UPLOAD_MAX_TOTAL_BYTES} byte limit.`);
+          }
+          payload.push({ name: path.basename(realFile), contentBase64: data.toString("base64") });
+        }
+        this.guardInput(op, tab);
+        const staged = await client.send<{ stagingId?: unknown; paths?: unknown }>(DESKTOP_BROWSER_STAGE_FILES, {
+          viewId: tab.targetId,
+          files: payload,
+        });
+        stagedId = typeof staged?.stagingId === "string" ? staged.stagingId : null;
+        const stagedPaths = Array.isArray(staged?.paths) ? staged.paths.filter((item): item is string => typeof item === "string") : [];
+        if (stagedPaths.length !== canonicalFiles.length) {
+          if (stagedId) void client.send(DESKTOP_BROWSER_CLEANUP_FILES, { stagingId: stagedId }).catch(() => undefined);
+          throw new BrowserPolicyError("browser_file_stage_failed", "The selected files could not be staged on the managing Desktop.");
+        }
+        targetFiles = stagedPaths;
+      }
+      try {
+        this.guardInput(op, tab);
+        await client.send("DOM.setFileInputFiles", { backendNodeId, files: targetFiles }, tab.sessionId);
+        if (stagedId) {
+          this.cleanupStagedWhere((entry) => entry.tabId === tab.id && entry.backendNodeId === backendNodeId);
+          if (op.tabs.get(tab.id) !== tab) {
+            void client.send(DESKTOP_BROWSER_CLEANUP_FILES, { stagingId: stagedId }).catch(() => undefined);
+          } else {
+            const timer = setTimeout(() => { this.cleanupStagedEntry(stagedId!); }, REMOTE_STAGED_FILES_TTL_MS);
+            timer.unref?.();
+            this.stagedFiles.set(stagedId, { stagingId: stagedId, objectiveId: op.objectiveId, tabId: tab.id, spaceId: tab.spaceId, backendNodeId, timer });
+          }
+        }
+      } catch (error) {
+        if (stagedId) void client.send(DESKTOP_BROWSER_CLEANUP_FILES, { stagingId: stagedId }).catch(() => undefined);
+        throw error;
+      }
+      const after = await client.send<{ result?: { value?: { count: number } } }>("Runtime.callFunctionOn", {
+        objectId,
+        returnByValue: true,
+        functionDeclaration: `function(){
+          const count = this.files ? this.files.length : 0;
+          return { count };
+        }`,
+      }, tab.sessionId).catch(() => null);
+      const count = typeof after?.result?.value?.count === "number" ? after.result.value.count : canonicalFiles.length;
+      return { dispatched: true, ref, method: "upload", count, files: canonicalFiles.map((file) => path.basename(file)) };
     } finally {
       void client.send("Runtime.releaseObject", { objectId }, tab.sessionId).catch(() => undefined);
     }
-    const info = check.result?.value;
-    if (!info?.connected) throw new BrowserPolicyError("browser_ref_unknown", `${ref} no longer points at a live element. Call observe, read_page, or find again and use a fresh ref.`, { ref });
-    if (!info.isFileInput) throw new BrowserPolicyError("browser_control_invalid", 'upload requires an <input type="file"> element.', { ref });
-    if (info.disabled) throw new BrowserPolicyError("browser_ref_disabled", `${ref} is disabled.`, { ref });
-    if (canonicalFiles.length > 1 && !info.multiple) {
-      throw new BrowserPolicyError("browser_upload_invalid", "Target <input type=\"file\"> does not allow multiple files.", { ref });
-    }
-    this.guardInput(op, tab);
-    const { executionHost } = this.availability();
-    const stageOnDesktop = executionHost.accessPath === "wsl"
-      || (executionHost.platform !== null && executionHost.platform !== process.platform);
-    let stagedId: string | null = null;
-    let targetFiles = canonicalFiles;
-    if (stageOnDesktop) {
-      const payload: { readonly name: string; readonly contentBase64: string }[] = [];
-      let stagedBytes = 0;
-      for (const realFile of canonicalFiles) {
-        let data: Buffer;
-        try {
-          data = await fs.readFile(realFile);
-        } catch {
-          throw new BrowserPolicyError("browser_upload_invalid", `Upload file does not exist or cannot be read: ${path.basename(realFile)}`);
-        }
-        if (data.byteLength > UPLOAD_MAX_FILE_BYTES) {
-          throw new BrowserPolicyError("browser_upload_invalid", `Upload file exceeds the ${UPLOAD_MAX_FILE_BYTES} byte per-file limit: ${path.basename(realFile)}`);
-        }
-        stagedBytes += data.byteLength;
-        if (stagedBytes > UPLOAD_MAX_TOTAL_BYTES) {
-          throw new BrowserPolicyError("browser_upload_invalid", `Total upload size exceeds the ${UPLOAD_MAX_TOTAL_BYTES} byte limit.`);
-        }
-        payload.push({ name: path.basename(realFile), contentBase64: data.toString("base64") });
-      }
-      this.guardInput(op, tab);
-      const staged = await client.send<{ stagingId?: unknown; paths?: unknown }>(DESKTOP_BROWSER_STAGE_FILES, {
-        viewId: tab.targetId,
-        files: payload,
-      });
-      stagedId = typeof staged?.stagingId === "string" ? staged.stagingId : null;
-      const stagedPaths = Array.isArray(staged?.paths) ? staged.paths.filter((item): item is string => typeof item === "string") : [];
-      if (stagedPaths.length !== canonicalFiles.length) {
-        if (stagedId) void client.send(DESKTOP_BROWSER_CLEANUP_FILES, { stagingId: stagedId }).catch(() => undefined);
-        throw new BrowserPolicyError("browser_file_stage_failed", "The selected files could not be staged on the managing Desktop.");
-      }
-      targetFiles = stagedPaths;
-    }
-    try {
-      this.guardInput(op, tab);
-      await client.send("DOM.setFileInputFiles", { backendNodeId, files: targetFiles }, tab.sessionId);
-      if (stagedId) {
-        this.cleanupStagedWhere((entry) => entry.tabId === tab.id && entry.backendNodeId === backendNodeId);
-        if (op.tabs.get(tab.id) !== tab) {
-          void client.send(DESKTOP_BROWSER_CLEANUP_FILES, { stagingId: stagedId }).catch(() => undefined);
-        } else {
-          const timer = setTimeout(() => { this.cleanupStagedEntry(stagedId!); }, REMOTE_STAGED_FILES_TTL_MS);
-          timer.unref?.();
-          this.stagedFiles.set(stagedId, { stagingId: stagedId, objectiveId: op.objectiveId, tabId: tab.id, spaceId: tab.spaceId, backendNodeId, timer });
-        }
-      }
-    } catch (error) {
-      if (stagedId) void client.send(DESKTOP_BROWSER_CLEANUP_FILES, { stagingId: stagedId }).catch(() => undefined);
-      throw error;
-    }
-    const after = await client.send<{ result?: { value?: { count: number } } }>("Runtime.callFunctionOn", {
-      objectId,
-      returnByValue: true,
-      functionDeclaration: `function(){
-        const count = this.files ? this.files.length : 0;
-        return { count };
-      }`,
-    }, tab.sessionId).catch(() => null);
-    const count = typeof after?.result?.value?.count === "number" ? after.result.value.count : canonicalFiles.length;
-    return { dispatched: true, ref, method: "upload", count, files: canonicalFiles.map((file) => path.basename(file)) };
   }
 
   /**

@@ -61,6 +61,8 @@ export function RemoteFrameStage({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const imeRef = useRef<HTMLTextAreaElement | null>(null);
   const senderRef = useRef<{ readonly tabId: string; readonly sender: RemoteInputSender } | null>(null);
+  const actionsRef = useRef(actions);
+  actionsRef.current = actions;
   const lastFitRef = useRef<{ readonly width: number; readonly height: number } | null>(null);
 
   const streamSession = remoteFrames?.getSession?.() ?? null;
@@ -109,17 +111,20 @@ export function RemoteFrameStage({
     [state, t, frameVisible],
   );
 
-  // Drop active sender whenever tab changes or input stops being allowed.
+  const surfaceConnectionId = state.surface.connectionId;
+  const surfaceId = state.surface.surfaceId;
+
+  // Drop active sender whenever tab changes, surface/space changes, unmount occurs, or input stops being allowed.
   useEffect(() => {
     if (!inputAllowed || activeTabId === null) {
       senderRef.current = null;
       return;
     }
-    if (senderRef.current?.tabId === activeTabId) return;
     let disposed = false;
     let pendingRaf: number | null = null;
     let pendingTimeout: ReturnType<typeof setTimeout> | null = null;
-    const surface = state.surface;
+    let resolvePending: (() => void) | null = null;
+    const surface = { connectionId: surfaceConnectionId, surfaceId };
     const spaceId = state.spaceId;
     const sender = createRemoteInputSender({
       tabId: activeTabId,
@@ -132,8 +137,9 @@ export function RemoteFrameStage({
             const fire = (): void => {
               pendingRaf = null;
               pendingTimeout = null;
+              resolvePending = null;
               if (!disposed) {
-                void actions
+                void actionsRef.current
                   .sendRemoteInput({
                     surface,
                     tabId: batch.tabId,
@@ -145,9 +151,15 @@ export function RemoteFrameStage({
               resolve();
             };
             const movesOnly = events.every((event) => event.kind === "mouse" && event.type === "move");
-            if (movesOnly && typeof requestAnimationFrame === "function") pendingRaf = requestAnimationFrame(fire);
-            else if (movesOnly) pendingTimeout = setTimeout(fire, 16);
-            else fire();
+            if (movesOnly && typeof requestAnimationFrame === "function") {
+              resolvePending = resolve;
+              pendingRaf = requestAnimationFrame(fire);
+            } else if (movesOnly) {
+              resolvePending = resolve;
+              pendingTimeout = setTimeout(fire, 16);
+            } else {
+              fire();
+            }
           });
         },
       },
@@ -157,9 +169,14 @@ export function RemoteFrameStage({
       disposed = true;
       if (pendingRaf !== null && typeof cancelAnimationFrame === "function") cancelAnimationFrame(pendingRaf);
       if (pendingTimeout !== null) clearTimeout(pendingTimeout);
+      const settle = resolvePending;
+      pendingRaf = null;
+      pendingTimeout = null;
+      resolvePending = null;
+      settle?.();
       if (senderRef.current?.sender === sender) senderRef.current = null;
     };
-  }, [inputAllowed, activeTabId, state.surface, state.spaceId, actions]);
+  }, [inputAllowed, activeTabId, surfaceConnectionId, surfaceId, state.spaceId]);
 
   // Maintain responsive remote viewport fit lease (60ms debounce, 5s renewal).
   useEffect(() => {

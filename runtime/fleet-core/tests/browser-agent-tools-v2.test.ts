@@ -1223,18 +1223,40 @@ describe("browser agent tools v4 (A1~A3, F1, fixes #1~#3, C1/C3)", () => {
     fs.symlinkSync(outsideFile, symlinkEscape);
 
     const setFileInputCalls: { backendNodeId: number; files: string[] }[] = [];
+    const releasedObjects: string[] = [];
+    let liveObjectSeq = 0;
+    const liveObjects = new Set<string>();
     let inputMultiple = false;
+    let simulatedFileCount: number | null = null;
+    let afterCalls = 0;
     const desktop = createV3StubDesktop((method, params) => {
-      if (method === "DOM.resolveNode") return { object: { objectId: "obj-file" } };
+      if (method === "DOM.resolveNode") {
+        const objectId = `obj-file-${++liveObjectSeq}`;
+        liveObjects.add(objectId);
+        return { object: { objectId } };
+      }
+      if (method === "Runtime.releaseObject") {
+        const objectId = String(params.objectId ?? "");
+        liveObjects.delete(objectId);
+        releasedObjects.push(objectId);
+        return {};
+      }
       if (method === "DOM.setFileInputFiles") {
         setFileInputCalls.push({ backendNodeId: Number(params.backendNodeId), files: (params.files as string[]) ?? [] });
         return {};
       }
       if (method === "Runtime.callFunctionOn") {
+        const objectId = String(params.objectId ?? "");
+        if (!liveObjects.has(objectId)) {
+          throw new Error(`CDP object already released: ${objectId}`);
+        }
         const fn = String(params.functionDeclaration ?? "");
         if (fn.includes("file input cannot be set")) return { result: { value: { status: 'file input cannot be set with form_input; use act(action: "upload")', invalid: true } } };
         if (fn.includes("isFileInput")) return { result: { value: { connected: true, isFileInput: true, multiple: inputMultiple, disabled: false } } };
-        if (fn.includes("this.files ? this.files.length")) return { result: { value: { count: setFileInputCalls.at(-1)?.files.length ?? 0 } } };
+        if (fn.includes("this.files ? this.files.length")) {
+          afterCalls += 1;
+          return { result: { value: { count: simulatedFileCount ?? (setFileInputCalls.at(-1)?.files.length ?? 0) } } };
+        }
       }
       return undefined;
     });
@@ -1253,24 +1275,33 @@ describe("browser agent tools v4 (A1~A3, F1, fixes #1~#3, C1/C3)", () => {
 
       // Fix #1: form_input rejects <input type="file">
       await expect(service.formInput(OBJECTIVE, "ref_file", allowedFile, tab.id)).rejects.toMatchObject({ code: "browser_control_invalid" });
+      expect(liveObjects.size).toBe(0);
 
-      // F1: allowed file succeeds
+      // F1: allowed file succeeds and reads live count before releasing objectId
+      simulatedFileCount = 3;
       const ok = await service.uploadFiles(OBJECTIVE, caller, "ref_file", [allowedFile], tab.id);
-      expect(ok.count).toBe(1);
+      expect(ok.count).toBe(3);
+      expect(afterCalls).toBe(1);
       expect(ok.files).toEqual(["receipt.txt"]);
       expect(setFileInputCalls).toHaveLength(1);
       expect(setFileInputCalls[0]!.files).toEqual([fs.realpathSync(allowedFile)]);
+      expect(liveObjects.size).toBe(0);
+      simulatedFileCount = null;
 
       // F1: outside file & symlink escape are denied fail-closed
       await expect(service.uploadFiles(OBJECTIVE, caller, "ref_file", [outsideFile], tab.id)).rejects.toMatchObject({ code: "browser_upload_path_denied" });
       await expect(service.uploadFiles(OBJECTIVE, caller, "ref_file", [symlinkEscape], tab.id)).rejects.toMatchObject({ code: "browser_upload_path_denied" });
       await expect(service.uploadFiles(OBJECTIVE, caller, "ref_file", [path.join(allowedDir, "missing.txt")], tab.id)).rejects.toMatchObject({ code: "browser_upload_invalid" });
 
-      // F1: multiple files rejected when input does not have multiple
+      // F1: multiple files rejected when input does not have multiple, and objectId is still released
+      const releasedBeforeFailure = releasedObjects.length;
       await expect(service.uploadFiles(OBJECTIVE, caller, "ref_file", [allowedFile, allowedFile], tab.id)).rejects.toMatchObject({ code: "browser_upload_invalid" });
+      expect(releasedObjects.length).toBe(releasedBeforeFailure + 1);
+      expect(liveObjects.size).toBe(0);
       inputMultiple = true;
       const multiOk = await service.uploadFiles(OBJECTIVE, caller, "ref_file", [allowedFile, allowedFile], tab.id);
       expect(multiOk.count).toBe(2);
+      expect(liveObjects.size).toBe(0);
     } finally {
       await service.dispose();
       fs.rmSync(tmpRoot, { recursive: true, force: true });
