@@ -33,6 +33,7 @@ export const DEFAULT_TASKFORCE_LEDGER_PAGE = 200;
 /** 원장 system 항목 코드 — 최소 집합. 체인·참가·종료 전이를 가리킨다. */
 export const TASKFORCE_SYSTEM_CODES = [
   "created",
+  "topic-changed",
   "member-added",
   "member-removed",
   "chain-paused",
@@ -78,6 +79,10 @@ export type TaskforceLedgerEntry = {
   text: string;
   mentions: string[];
   replyTo?: number;
+  /** 사람이 명시적으로 대체한 앞선 사람 발언의 seq. 일반 답글과 보충 질문은 생략한다. */
+  supersedes?: number;
+  /** topic-changed의 변경 전 주제. 변경 후 주제는 text에 남긴다. */
+  previousTopic?: string;
   actions?: TaskforceAction[];
   images?: TaskforceLedgerImage[];
   contextReferences?: TaskforcePluginReference[];
@@ -100,6 +105,8 @@ export type TaskforceCounts = {
  */
 export type TaskforceJudgingSnapshot = {
   judging: string[];
+  /** 대기·실행 중인 judging 중 실제 턴에 전달된 성원. 이전 스냅샷은 구분하지 않는다. */
+  reviewing?: string[];
   outcomes: Record<string, { outcome: "spoke" | "silent" | "failed"; at: number }>;
   at: number;
 };
@@ -156,10 +163,11 @@ export interface TaskforceLedgerPage {
   readonly hasMore: boolean;
 }
 
-/** 판단 중 표시 — 지금 판단 중인 사령관 id 목록. 침묵을 택한 사령관은 목록에서 빠지고 흔적을 남기지 않는다. */
+/** 판단 상태 — judging은 대기와 실행 전체, reviewing은 실행 중인 성원, outcomes는 마지막 결과다. */
 export interface TaskforceJudgingStatus {
   readonly taskforceId: string;
   readonly judging: readonly string[];
+  readonly reviewing?: readonly string[];
   readonly outcomes: Readonly<Record<string, { readonly outcome: "spoke" | "silent" | "failed"; readonly at: number }>>;
   readonly at: number;
 }
@@ -216,6 +224,8 @@ export type TaskforcePostInput = {
   text: string;
   mentions?: string[];
   replyTo?: number;
+  /** 사람이 명시적으로 대체한 앞선 사람 발언의 seq. 일반 답글과 보충 질문은 생략한다. */
+  supersedes?: number;
   images?: {
     name: string;
     mime: TaskforceImageMime;
