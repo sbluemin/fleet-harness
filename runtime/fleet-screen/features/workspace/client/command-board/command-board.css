@@ -1524,7 +1524,8 @@
   color: var(--text-secondary);
 }
 
-.command-board-card-conversation {
+.command-board-card-conversation,
+.command-board-card-retro-btn {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -1545,12 +1546,14 @@
   flex: 1;
 }
 
-.command-board-card-conversation:is(:hover, :focus-visible) {
+.command-board-card-conversation:is(:hover, :focus-visible),
+.command-board-card-retro-btn:is(:hover, :focus-visible) {
   background: var(--wash-hover);
   color: var(--text-primary);
 }
 
 .command-board-card-conversation,
+.command-board-card-retro-btn,
 .command-board-card-recent {
   margin-top: 5px;
   color: var(--text-secondary);
@@ -1567,58 +1570,6 @@
 
 .command-board-card-recent-k {
   color: var(--text-tertiary);
-}
-
-/* 개시·완료 전 실제 반영된 지난 아쉬움 독립 버튼 — 칩 배경 없는 중립 워시 */
-.command-board-card-retro-row {
-  margin-top: 6px;
-  display: flex;
-  align-items: center;
-  min-width: 0;
-}
-
-.command-board-card-retro-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  max-width: 100%;
-  min-width: 0;
-  padding: 2px 6px;
-  margin-left: -6px;
-  border: 0;
-  border-radius: var(--radius-xs);
-  background: transparent;
-  color: var(--text-secondary);
-  font-family: var(--font-ui);
-  font-size: var(--t-xs);
-  font-weight: var(--weight-medium);
-  line-height: 1.4;
-  text-align: left;
-  cursor: pointer;
-  transition: background var(--duration-fast), color var(--duration-fast);
-}
-
-.command-board-card-retro-btn:hover {
-  background: var(--wash-hover);
-  color: var(--text-primary);
-}
-
-.command-board-card-retro-btn svg {
-  width: 12px;
-  height: 12px;
-  flex: none;
-  color: var(--text-tertiary);
-}
-
-.command-board-card-retro-btn:hover svg {
-  color: var(--text-secondary);
-}
-
-.command-board-card-retro-btn span {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 /* Row 3: 칩 배경 없는 글자·도트·여백 인라인 메타 줄 */
@@ -1959,6 +1910,7 @@
 }
 
 .command-board-card-conversation:is(:hover, :focus-visible) .command-board-review-arrow,
+.command-board-card-retro-btn:is(:hover, :focus-visible) .command-board-review-arrow,
 .command-board-review-pill.is-decision:hover .command-board-review-arrow {
   transform: translateX(2px);
   opacity: 1;
@@ -3034,7 +2986,7 @@
     align-items: start;
   }
 
-  .command-board-triage-list :is(.command-board-card-col-badge, .command-board-card-title, .command-board-card-conversation, .command-board-review-pill, .command-board-holds-stack) {
+  .command-board-triage-list :is(.command-board-card-col-badge, .command-board-card-title, .command-board-card-conversation, .command-board-card-retro-btn, .command-board-review-pill, .command-board-holds-stack) {
     grid-column: 1;
     justify-self: stretch;
     margin-block: 0;

@@ -201,13 +201,6 @@ const MoveGlyph = () => (
   </svg>
 );
 
-const RetroGlyph = () => (
-  <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    <path d="M3 8a5 5 0 1 0 1.4-3.5L3 6" />
-    <path d="M3 3.2V6h2.8M8 5.4V8l2 1.2" />
-  </svg>
-);
-
 interface ToastNotice {
   readonly text: string;
   readonly commodoreId?: string;
@@ -3029,25 +3022,23 @@ function CommandBoardCard({
 
       {/* 개시·완료 전까지 실제 전달 확정된 지난 아쉬움 건수를 독립 버튼으로 표시한다. */}
       {retroRefsCount > 0 ? (
-        <div className="command-board-card-retro-row">
-          <button
-            type="button"
-            className="command-board-card-retro-btn"
-            data-command-board-retro-trigger={item.id}
-            onClick={(event) => {
-              event.stopPropagation();
-              setMoveMenuOpen(false);
-              onSelect(event.currentTarget, undefined, "retroRefs", openButtonRef.current);
-            }}
-          >
-            <RetroGlyph />
-            <span>
-              {retroRefsCount === 1
-                ? t("commandBoard.card.retroRefsOne")
-                : t("commandBoard.card.retroRefs", { n: retroRefsCount })}
-            </span>
-          </button>
-        </div>
+        <button
+          type="button"
+          className="command-board-card-retro-btn"
+          data-command-board-retro-trigger={item.id}
+          onClick={(event) => {
+            event.stopPropagation();
+            setMoveMenuOpen(false);
+            onSelect(event.currentTarget, undefined, "retroRefs", openButtonRef.current);
+          }}
+        >
+          <span className="command-board-card-conversation-text">
+            {retroRefsCount === 1
+              ? t("commandBoard.card.retroRefsOne")
+              : t("commandBoard.card.retroRefs", { n: retroRefsCount })}
+          </span>
+          <span className="command-board-review-arrow" aria-hidden="true">→</span>
+        </button>
       ) : null}
 
       {/* 지시 접수 상태 레일 (실제 이동 전까지 원래 열에 잔류하며 조용한 1줄 레일로 구별) */}
