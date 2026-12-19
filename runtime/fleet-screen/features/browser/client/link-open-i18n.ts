@@ -9,16 +9,20 @@ import { browserEn, browserKo } from "./i18n.js";
  */
 const linkOpenEn = {
   "terminal.link.cardAria": "Choose where to open this link",
+  "terminal.link.withCommodore": "Open with this Commodore",
+  "terminal.link.withCommodoreHelp": "Open a new tab you can mention with @ in this chat",
   "terminal.link.objectiveRecordBrowser": "Fleet Browser",
-  "terminal.link.objectiveRecordBrowserHelp": "See the same tab as this Session's agent",
+  "terminal.link.objectiveRecordBrowserHelp": "Open in the default space",
   "terminal.link.webBrowser": "My Browser",
   "terminal.link.webBrowserHelp": "Opens in this computer's default browser",
 } as const;
 
 const linkOpenKo: Record<keyof typeof linkOpenEn, string> = {
   "terminal.link.cardAria": "이 링크를 어디서 열지 고르기",
+  "terminal.link.withCommodore": "이 사령관과 열기",
+  "terminal.link.withCommodoreHelp": "새 탭을 열고 이 대화에서 @로 지정해요",
   "terminal.link.objectiveRecordBrowser": "플릿 브라우저",
-  "terminal.link.objectiveRecordBrowserHelp": "이 Session의 에이전트와 같은 탭을 봐요",
+  "terminal.link.objectiveRecordBrowserHelp": "기본 스페이스에서 혼자 열어요",
   "terminal.link.webBrowser": "내 브라우저",
   "terminal.link.webBrowserHelp": "이 컴퓨터의 기본 브라우저에서 열어요",
 };

@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { commodoreCliCause } from "@fleet-console/protocol/features/commodore/shared/contracts/cli-status";
 import type { CommodoreChatWidth } from "@fleet-console/protocol/features/commodore/shared/chat-width";
+import { CommodoreLinkChoiceContext, createChatLinkInterceptor } from "../../execution/client/agent/link-open.js";
 import type { AgentConversationProps } from "../../execution/shared/chat-renderer.js";
 import type { ConversationParticipant, ConversationSpeaker } from "../../execution/shared/conversation/types.js";
 import { useConversationDockHeight } from "../../workspace/client/conversation/conversation-dock-height.js";
@@ -140,6 +141,9 @@ export function CommodoreChatPane({
   renderFrame,
 }: CommodoreChatPaneProps) {
   const t = getT(language);
+  const chooseLink = useContext(CommodoreLinkChoiceContext);
+  // 수정키와 가운데 클릭은 기존 문서 라우터가 맡는다.
+  const onLinkClick = useMemo(() => chooseLink ? createChatLinkInterceptor(chooseLink, () => false) : undefined, [chooseLink]);
   noteCommodoreLanguage(language);
 
   const { view, entries, live, hasMore, transcriptLoaded, transcriptError, clearedAt } = useCommodore(commodoreId);
@@ -400,7 +404,7 @@ export function CommodoreChatPane({
         {showChat ? (
           <div className="objectives-commodore-conversation-chat" inert={chatInert} aria-hidden={chatInert || undefined}>
             {typeof beforeLog === "function" ? beforeLog(paneState) : beforeLog}
-            <div className="objectives-commodore-conversation-log">
+            <div className="objectives-commodore-conversation-log" onClick={onLinkClick}>
               {Conversation ? (
                 <Conversation
                   presence={chatInert ? undefined : { scope: "commander", conversationId: commodoreId }}

@@ -1331,6 +1331,30 @@ describe("BrowserTabPreviewCard", () => {
   });
 });
 
+it("creates a work tab only in the chosen chat’s space and leaves a personal blank tab untouched", async () => {
+  const { useLinkOpenChoice } = await import("../../execution/client/agent/link-open.js");
+  const { publishBrowserEngine, readBrowserEngineBody } = await import("./browser-engine.js");
+  const url = "https://docs.example.com/guide";
+  const personal = { id: "personal", spaceId: "default", url: "about:blank" };
+  const writes: unknown[] = [];
+  setupManagedDesktop(async (path, init) => {
+    if (init?.method === "POST") writes.push([path, JSON.parse(String(init.body))]);
+    return Response.json({ activeTabId: personal.id, tabs: [personal] });
+  });
+  publishBrowserEngine(readBrowserEngineBody({ available: true, surfaceMode: "native" })!);
+  function Chat() {
+    const { choose, card } = useLinkOpenChoice({ language: "en", commodoreId: CMD_2 });
+    return <><button onClick={() => choose(url, { x: 80, y: 80 })}>Link</button>{card}</>;
+  }
+  const node = mount(<Chat />);
+  act(() => node.querySelector("button")!.click());
+  expect(writes).toEqual([]);
+  const choices = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')];
+  act(() => choices.find(item => item.textContent?.includes("Open with this Commodore"))!.click());
+  await flushMicrotasks();
+  expect(writes).toEqual([["/api/v1/browser/objectives/global/tabs", { action: "create", url, spaceId: `commodore:${CMD_2}` }]]);
+});
+
 it("keeps composer tab references in the conversation owner’s space as browser state changes", async () => {
   const { useComposerTools } = await import("../../commodore/client/composer-tools.js");
   const { publishBrowserEngine, readBrowserEngineBody } = await import("./browser-engine.js");

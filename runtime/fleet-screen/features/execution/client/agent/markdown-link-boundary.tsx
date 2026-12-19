@@ -2,6 +2,7 @@ import type { ConsoleLocale } from "@fleet-console/i18n";
 import type { CommodoreFileTarget } from "../../shared/chat-renderer.js";
 import { createChatFileLinkPorts, type FileFeedback } from "./chat-file-links.js";
 import { ChatFileDialog } from "./chat-file-dialog.js";
+import { CommodoreLinkChoiceContext } from "./link-open.js";
 import { OpenUIHttpsContext } from "./openui-boundary.js";
 import { createContext, useContext, useEffect, useMemo, useState, useRef, type MouseEventHandler, type ReactNode } from "react";
 import type { RenderMarkdownOptions } from "@fleet-console/markdown/core";
@@ -30,15 +31,16 @@ export function MarkdownLinkBoundary({ resolveLink, onActivate, className, onCli
   return <OpenUIHttpsContext.Provider value={openUIChoose ?? null}><LinkResolverContext.Provider value={resolveLink}><div ref={root} className={className} onClick={onClick} onAuxClick={onAuxClick} data-fleet-link={fleetLink}>{children}</div></LinkResolverContext.Provider></OpenUIHttpsContext.Provider>;
 }
 
-// 태스크포스도 발화별로 소유자를 고정한다. 웹 링크는 전역 라우터가 그대로 맡는다.
+// 파일 소유자는 발화마다 고정한다. 웹 링크 선택은 메인 창의 1:1 대화에서만 물려받는다.
 export function CommodoreMessageLinks({ target, language, children }: {
   readonly target: CommodoreFileTarget;
   readonly language: ConsoleLocale | undefined;
   readonly children: ReactNode;
 }) {
+  const choose = useContext(CommodoreLinkChoiceContext);
   const [feedback, setFeedback] = useState<FileFeedback | null>(null);
   const links = useMemo(() => createChatFileLinkPorts(target, setFeedback), [target]);
-  return <MarkdownLinkBoundary className="group-chat-link-boundary" {...links}>
+  return <MarkdownLinkBoundary className="group-chat-link-boundary" {...(choose ? { openUIChoose: choose } : {})} {...links}>
     {children}
     {feedback && <ChatFileDialog feedback={feedback} language={language} dismiss={() => setFeedback(null)} />}
   </MarkdownLinkBoundary>;
