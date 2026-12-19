@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -30,20 +31,32 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.dotobokuri.fleet.nativeapp.settings.isAppKorean
 import kotlinx.coroutines.delay
 
 /** 정제된 카드 하나. 뺀 요소가 있으면 하단에 개수를 적는다. 동작 상태는 [LocalOpenUiBlock]이 블록 단위로 쥔다. */
@@ -255,20 +268,212 @@ private fun BarsView(node: OpenUiNode.Bars) {
   }
 }
 
+private val OPENUI_TABLE_FADE = 24.dp
+private val OPENUI_TABLE_SHADE = 20.dp
+private val OPENUI_TABLE_MIN_COL = 44.dp
+private val OPENUI_TABLE_MAX_COL = 220.dp
+private val OPENUI_TABLE_HEADER_CAP = 140.dp
+private val OPENUI_TABLE_WIDE_NATURAL_CAP = 120.dp
+private const val OPENUI_TABLE_MAX_FADE_HEIGHT_PX = 4000f
+private const val OPENUI_TABLE_MAX_LAYOUT_PX = 8_000_000L
+
+internal fun openUiTableOverflowAnnouncement(
+  moreOnLeft: Boolean,
+  moreOnRight: Boolean,
+  korean: Boolean,
+): String? = when {
+  moreOnLeft && moreOnRight ->
+    if (korean) "양쪽에 내용이 더 있습니다. 가로로 스크롤할 수 있습니다."
+    else "More content on both sides. Scroll horizontally."
+  moreOnRight ->
+    if (korean) "오른쪽에 내용이 더 있습니다. 가로로 스크롤할 수 있습니다."
+    else "More content to the right. Scroll horizontally."
+  moreOnLeft ->
+    if (korean) "왼쪽에 내용이 더 있습니다. 가로로 스크롤할 수 있습니다."
+    else "More content to the left. Scroll horizontally."
+  else -> null
+}
+
 @Composable
 private fun TableView(node: OpenUiNode.Table) {
-  val cell = Modifier.width(112.dp).padding(horizontal = 6.dp, vertical = 4.dp)
-  Column(Modifier.horizontalScroll(rememberScrollState())) {
-    Row {
-      node.columns.forEach { column ->
-        Text(OpenUiText.withoutUuid(column), style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold), color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = cell)
+  val colCount = maxOf(node.columns.size, node.rows.maxOfOrNull { it.size } ?: 0)
+  if (colCount == 0) return
+
+  val hasHeader = node.columns.isNotEmpty()
+  val allRows = remember(node.columns, node.rows, colCount, hasHeader) {
+    buildList {
+      if (hasHeader) {
+        add(List(colCount) { c -> keepAll(InlineText(OpenUiText.withoutUuid(node.columns.getOrElse(c) { "" }), emptyList())).text })
+      }
+      node.rows.forEach { row ->
+        add(List(colCount) { c -> keepAll(InlineText(OpenUiText.withoutUuid(row.getOrElse(c) { "" }), emptyList())).text })
       }
     }
-    node.rows.forEach { row ->
-      Row(Modifier.background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f))) {
-        row.forEach { value -> Text(OpenUiText.withoutUuid(value), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface, modifier = cell) }
+  }
+  val bodyRowCount = node.rows.size
+  val headerStyle = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
+  val headerColor = MaterialTheme.colorScheme.onSurfaceVariant
+  val bodyStyle = MaterialTheme.typography.bodySmall
+  val bodyColor = MaterialTheme.colorScheme.onSurface
+  val rowTint = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f)
+  val shadeColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f)
+  val ko = isAppKorean()
+  val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+
+  BoxWithConstraints(Modifier.fillMaxWidth()) {
+    val available = constraints.maxWidth
+    val scroll = rememberScrollState()
+    val moreOnLeft = scroll.maxValue > 0 && (if (rtl) scroll.canScrollForward else scroll.canScrollBackward)
+    val moreOnRight = scroll.maxValue > 0 && (if (rtl) scroll.canScrollBackward else scroll.canScrollForward)
+    val hasOverflow = moreOnLeft || moreOnRight
+    val overflowHint = openUiTableOverflowAnnouncement(moreOnLeft, moreOnRight, ko)
+    val canForward = scroll.maxValue > 0 && scroll.canScrollForward
+    val canBackward = scroll.maxValue > 0 && scroll.canScrollBackward
+
+    Box(
+      Modifier
+        .fillMaxWidth()
+        .drawWithContent {
+          drawContent()
+          if (!hasOverflow) return@drawWithContent
+          val shade = OPENUI_TABLE_SHADE.toPx().coerceAtMost(size.width / 4f)
+          if (shade <= 0f) return@drawWithContent
+          if (moreOnLeft) {
+            drawRect(
+              brush = Brush.horizontalGradient(0f to shadeColor, 1f to Color.Transparent, startX = 0f, endX = shade),
+              topLeft = Offset.Zero,
+              size = Size(shade, size.height),
+            )
+          }
+          if (moreOnRight) {
+            drawRect(
+              brush = Brush.horizontalGradient(0f to Color.Transparent, 1f to shadeColor, startX = size.width - shade, endX = size.width),
+              topLeft = Offset(size.width - shade, 0f),
+              size = Size(shade, size.height),
+            )
+          }
+        },
+    ) {
+      Box(
+        Modifier
+          .fillMaxWidth()
+          .graphicsLayer {
+            val masked = hasOverflow && size.height in 1f..OPENUI_TABLE_MAX_FADE_HEIGHT_PX
+            compositingStrategy = if (masked) CompositingStrategy.Offscreen else CompositingStrategy.Auto
+          }
+          .drawWithContent {
+            drawContent()
+            if (!hasOverflow || size.height !in 1f..OPENUI_TABLE_MAX_FADE_HEIGHT_PX) return@drawWithContent
+            val fade = OPENUI_TABLE_FADE.toPx().coerceAtMost(size.width / 4f)
+            if (fade <= 0f) return@drawWithContent
+            if (moreOnLeft) {
+              drawRect(
+                brush = Brush.horizontalGradient(0f to Color.Transparent, 1f to Color.Black, startX = 0f, endX = fade),
+                topLeft = Offset.Zero,
+                size = Size(fade, size.height),
+                blendMode = BlendMode.DstIn,
+              )
+            }
+            if (moreOnRight) {
+              drawRect(
+                brush = Brush.horizontalGradient(0f to Color.Black, 1f to Color.Transparent, startX = size.width - fade, endX = size.width),
+                topLeft = Offset(size.width - fade, 0f),
+                size = Size(fade, size.height),
+                blendMode = BlendMode.DstIn,
+              )
+            }
+          }
+          .horizontalScroll(scroll)
+          .semantics {
+            overflowHint?.let { stateDescription = it }
+          },
+      ) {
+        Layout(
+          content = {
+            repeat(bodyRowCount) {
+              Box(Modifier.background(rowTint))
+            }
+            allRows.forEachIndexed { r, row ->
+              val isHeaderRow = hasHeader && r == 0
+              val isHintRow = r == 0
+              row.forEachIndexed { c, text ->
+                val cellHint = if (isHintRow && ((c == 0 && canForward) || (c == colCount - 1 && canBackward))) {
+                  overflowHint
+                } else {
+                  null
+                }
+                Text(
+                  text = text,
+                  style = if (isHeaderRow) headerStyle else bodyStyle,
+                  color = if (isHeaderRow) headerColor else bodyColor,
+                  modifier = Modifier
+                    .padding(horizontal = 6.dp, vertical = 4.dp)
+                    .semantics {
+                      cellHint?.let { stateDescription = it }
+                    },
+                )
+              }
+            }
+          },
+        ) { measurables, _ ->
+          val totalRows = allRows.size
+          val bgMeasurables = measurables.subList(0, bodyRowCount)
+          val cellMeasurables = measurables.subList(bodyRowCount, measurables.size)
+
+          val minFloor = OPENUI_TABLE_MIN_COL.roundToPx()
+          val mostCap = OPENUI_TABLE_MAX_COL.roundToPx()
+          val headerCap = OPENUI_TABLE_HEADER_CAP.roundToPx()
+          val wideNaturalCap = OPENUI_TABLE_WIDE_NATURAL_CAP.roundToPx()
+          val wide = colCount >= 4
+          val minW = IntArray(colCount)
+          val maxW = IntArray(colCount)
+          for (r in 0 until totalRows) {
+            val isHeaderRow = hasHeader && r == 0
+            for (c in 0 until colCount) {
+              val m = cellMeasurables[r * colCount + c]
+              val most = m.maxIntrinsicWidth(Constraints.Infinity).coerceAtMost(mostCap)
+              val wordMin = m.minIntrinsicWidth(Constraints.Infinity)
+              val least = when {
+                isHeaderRow && wide -> minOf(most, headerCap)
+                wide -> maxOf(wordMin, minOf(most, wideNaturalCap))
+                else -> wordMin
+              }.coerceAtLeast(minOf(minFloor, most)).coerceAtMost(mostCap)
+              if (least > minW[c]) minW[c] = least
+              if (most > maxW[c]) maxW[c] = most
+            }
+          }
+          val widths = distributeColumnWidths(minW, maxW, available)
+          val tableWidth = widths.sum().coerceAtMost(OPENUI_TABLE_MAX_LAYOUT_PX.toInt())
+
+          val cellPlaceables = cellMeasurables.mapIndexed { i, m -> m.measure(Constraints.fixedWidth(widths[i % colCount])) }
+          val rowHeights = IntArray(totalRows) { r -> (0 until colCount).maxOf { c -> cellPlaceables[r * colCount + c].height } }
+          val rowGap = 1.dp.roundToPx().coerceAtLeast(1)
+          val firstBodyRow = if (hasHeader) 1 else 0
+          val bgPlaceables = bgMeasurables.mapIndexed { i, m ->
+            m.measure(Constraints.fixed(tableWidth, rowHeights[firstBodyRow + i]))
+          }
+          val totalHeight = (rowHeights.fold(0L) { a, b -> a + b } + rowGap.toLong() * bodyRowCount)
+            .coerceAtMost(OPENUI_TABLE_MAX_LAYOUT_PX).toInt()
+
+          layout(tableWidth, totalHeight) {
+            var y = 0
+            for (r in 0 until totalRows) {
+              if (r >= firstBodyRow) {
+                bgPlaceables[r - firstBodyRow].placeRelative(0, y)
+              }
+              var x = 0
+              for (c in 0 until colCount) {
+                cellPlaceables[r * colCount + c].placeRelative(x, y)
+                x += widths[c]
+              }
+              y += rowHeights[r]
+              if (r >= firstBodyRow) {
+                y += rowGap
+              }
+            }
+          }
+        }
       }
-      Spacer(Modifier.height(1.dp))
     }
   }
 }

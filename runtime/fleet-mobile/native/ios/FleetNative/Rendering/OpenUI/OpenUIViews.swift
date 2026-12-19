@@ -373,25 +373,7 @@ struct OpenUIElementView: View {
       }
 
     case .table(let columns, let rows):
-      ScrollView(.horizontal, showsIndicators: false) {
-        Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 6) {
-          if !columns.isEmpty {
-            GridRow {
-              ForEach(Array(columns.enumerated()), id: \.offset) { _, column in
-                Text(verbatim: column).font(.system(size: small, weight: .semibold)).foregroundStyle(.secondary)
-              }
-            }
-            Divider()
-          }
-          ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
-            GridRow {
-              ForEach(Array(row.enumerated()), id: \.offset) { _, cell in
-                Text(verbatim: cell).font(.system(size: small))
-              }
-            }
-          }
-        }
-      }
+      OpenUITableView(columns: columns, rows: rows, labels: labels, fontSize: fontSize)
 
     case .bars(let barLabels, let values, let unit):
       let peak = max(values.map(abs).max() ?? 1, .leastNonzeroMagnitude)
@@ -1053,11 +1035,9 @@ struct MarkdownTableView: View {
   private var wrapCap: CGFloat { max(160, cellSize * 14) }
 
   /// 가로 스크롤 상태 — 가려진 쪽이 바뀔 때만 갱신한다(스크롤 픽셀마다 표를 다시 그리지 않는다).
-  @State private var hiddenEdges = MarkdownTableHiddenEdges()
+  @State private var hiddenEdges = HorizontalTableOverflowEdges()
   @State private var visibleRowLimit: Int = MarkdownTable.initialPageRows
-  private static let scrollSpace = "markdownTableScroll"
-  private var hiddenLeading: Bool { hiddenEdges.leading }
-  private var hiddenTrailing: Bool { hiddenEdges.trailing }
+  @State private var scrollSpace = UUID()
 
   var body: some View {
     VStack(alignment: .leading, spacing: 6) {
@@ -1068,16 +1048,15 @@ struct MarkdownTableView: View {
           wideTable
             .padding(.bottom, 2)
             // 보이는 창(스크롤 뷰 좌표계)을 표 좌표로 받아 양 끝에 가려진 내용이 있는지만 Bool로 낸다.
-            .onGeometryChange(for: MarkdownTableHiddenEdges.self) { proxy in
-              guard let viewport = proxy.bounds(of: .named(Self.scrollSpace)) else { return MarkdownTableHiddenEdges() }
-              return MarkdownTableHiddenEdges(leading: viewport.minX > 1, trailing: proxy.size.width > viewport.maxX + 1)
+            .onGeometryChange(for: HorizontalTableOverflowEdges.self) { proxy in
+              HorizontalTableOverflowEdges.measure(proxy: proxy, in: scrollSpace)
             } action: { edges in
               hiddenEdges = edges
             }
         }
-        .coordinateSpace(.named(Self.scrollSpace))
+        .coordinateSpace(.named(scrollSpace))
         // 더 볼 내용이 남은 쪽만 투명도로 흐린다(배경색과 무관한 mask).
-        .mask { edgeFadeMask }
+        .mask { HorizontalTableEdgeFadeMask(edges: hiddenEdges, maxFadeWidth: 28) }
       }
       if remainingRows > 0 {
         HStack(spacing: 8) {
@@ -1129,19 +1108,6 @@ struct MarkdownTableView: View {
       }
       hairline
     }
-  }
-
-  private var edgeFadeMask: some View {
-    let fade: CGFloat = 28
-    return HStack(spacing: 0) {
-      LinearGradient(colors: [Color.black.opacity(hiddenLeading ? 0 : 1), .black], startPoint: .leading, endPoint: .trailing)
-        .frame(width: fade)
-      Rectangle().fill(Color.black)
-      LinearGradient(colors: [.black, Color.black.opacity(hiddenTrailing ? 0 : 1)], startPoint: .leading, endPoint: .trailing)
-        .frame(width: fade)
-    }
-    .animation(.easeOut(duration: 0.15), value: hiddenLeading)
-    .animation(.easeOut(duration: 0.15), value: hiddenTrailing)
   }
 
   /// 4열 이상 — 짧은 칸·머리칸은 실제 한 줄 폭을 그대로 쓰고(추정 폭이 모자라 줄이 꺾이지 않게),
@@ -1224,9 +1190,166 @@ struct MarkdownTableView: View {
   }
 }
 
-private struct MarkdownTableHiddenEdges: Equatable {
+/// 가로 스크롤 표의 가려진 가장자리 상태 — 일반 마크다운 표와 OpenUI 표가 같은 판정을 공유한다.
+struct HorizontalTableOverflowEdges: Equatable {
   var leading = false
   var trailing = false
+
+  var hasOverflow: Bool { leading || trailing }
+
+  static func measure(proxy: GeometryProxy, in space: AnyHashable) -> HorizontalTableOverflowEdges {
+    guard let viewport = proxy.bounds(of: .named(space)) else { return HorizontalTableOverflowEdges() }
+    return HorizontalTableOverflowEdges(
+      leading: viewport.minX > 1,
+      trailing: proxy.size.width > viewport.maxX + 1
+    )
+  }
+
+  func accessibilityAnnouncement(korean: Bool, isRTL: Bool = false) -> String? {
+    guard hasOverflow else { return nil }
+    let moreOnLeft = isRTL ? trailing : leading
+    let moreOnRight = isRTL ? leading : trailing
+    if moreOnLeft && moreOnRight {
+      return korean
+        ? "양쪽에 내용이 더 있습니다. 가로로 스크롤할 수 있습니다."
+        : "More content on both sides. Scroll horizontally."
+    }
+    if moreOnRight {
+      return korean
+        ? "오른쪽에 내용이 더 있습니다. 가로로 스크롤할 수 있습니다."
+        : "More content to the right. Scroll horizontally."
+    }
+    return korean
+      ? "왼쪽에 내용이 더 있습니다. 가로로 스크롤할 수 있습니다."
+      : "More content to the left. Scroll horizontally."
+  }
+}
+
+private struct HorizontalTableEdgeFadeMask: View {
+  let edges: HorizontalTableOverflowEdges
+  var maxFadeWidth: CGFloat = 24
+
+  var body: some View {
+    GeometryReader { proxy in
+      let fade = min(maxFadeWidth, proxy.size.width / 4)
+      HStack(spacing: 0) {
+        LinearGradient(
+          colors: [Color.black.opacity(edges.leading ? 0 : 1), .black],
+          startPoint: .leading,
+          endPoint: .trailing
+        )
+        .frame(width: fade)
+        Rectangle().fill(Color.black)
+        LinearGradient(
+          colors: [.black, Color.black.opacity(edges.trailing ? 0 : 1)],
+          startPoint: .leading,
+          endPoint: .trailing
+        )
+        .frame(width: fade)
+      }
+    }
+    .animation(.easeOut(duration: 0.15), value: edges)
+  }
+}
+
+private struct HorizontalTableEdgeShadeOverlay: View {
+  let edges: HorizontalTableOverflowEdges
+  var maxShadeWidth: CGFloat = 20
+
+  var body: some View {
+    GeometryReader { proxy in
+      let shade = min(maxShadeWidth, proxy.size.width / 4)
+      HStack(spacing: 0) {
+        LinearGradient(
+          colors: [Color.primary.opacity(edges.leading ? 0.10 : 0), .clear],
+          startPoint: .leading,
+          endPoint: .trailing
+        )
+        .frame(width: shade)
+        Spacer(minLength: 0)
+        LinearGradient(
+          colors: [.clear, Color.primary.opacity(edges.trailing ? 0.10 : 0)],
+          startPoint: .leading,
+          endPoint: .trailing
+        )
+        .frame(width: shade)
+      }
+    }
+    .allowsHitTesting(false)
+    .accessibilityHidden(true)
+    .animation(.easeOut(duration: 0.15), value: edges)
+  }
+}
+
+/// OpenUI 표 — 가로로 넘칠 때만 가장자리 페이드·음영과 VoiceOver 안내를 제공한다.
+private struct OpenUITableView: View {
+  let columns: [String]
+  let rows: [[String]]
+  let labels: OpenUILabels
+  let fontSize: CGFloat
+
+  @Environment(\.layoutDirection) private var layoutDirection
+  @State private var hiddenEdges = HorizontalTableOverflowEdges()
+  @State private var scrollSpace = UUID()
+
+  private var small: CGFloat { fontSize * 0.82 }
+
+  private var overflowHint: String? {
+    hiddenEdges.accessibilityAnnouncement(korean: labels.korean, isRTL: layoutDirection == .rightToLeft)
+  }
+
+  var body: some View {
+    let hint = overflowHint
+    let hasHeader = !columns.isEmpty
+    ScrollView(.horizontal, showsIndicators: true) {
+      Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 6) {
+        if hasHeader {
+          GridRow {
+            ForEach(Array(columns.enumerated()), id: \.offset) { index, column in
+              let cellHint = cellOverflowHint(index: index, count: columns.count, hint: hint)
+              Text(verbatim: column)
+                .font(.system(size: small, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .accessibilityHint(cellHint.map { Text(verbatim: $0) } ?? Text(verbatim: ""))
+            }
+          }
+          Divider()
+            .gridCellUnsizedAxes(.horizontal)
+        }
+        ForEach(Array(rows.enumerated()), id: \.offset) { rowIndex, row in
+          GridRow {
+            ForEach(Array(row.enumerated()), id: \.offset) { colIndex, cell in
+              let cellHint = (!hasHeader && rowIndex == 0)
+                ? cellOverflowHint(index: colIndex, count: row.count, hint: hint)
+                : nil
+              Text(verbatim: cell)
+                .font(.system(size: small))
+                .accessibilityHint(cellHint.map { Text(verbatim: $0) } ?? Text(verbatim: ""))
+            }
+          }
+        }
+      }
+      .padding(.bottom, hiddenEdges.hasOverflow ? 4 : 0)
+      .onGeometryChange(for: HorizontalTableOverflowEdges.self) { proxy in
+        HorizontalTableOverflowEdges.measure(proxy: proxy, in: scrollSpace)
+      } action: { edges in
+        hiddenEdges = edges
+      }
+    }
+    .coordinateSpace(.named(scrollSpace))
+    .mask { HorizontalTableEdgeFadeMask(edges: hiddenEdges) }
+    .overlay { HorizontalTableEdgeShadeOverlay(edges: hiddenEdges) }
+    .accessibilityElement(children: .contain)
+    .accessibilityValue(hint.map { Text(verbatim: $0) } ?? Text(verbatim: ""))
+    .accessibilityHint(hint.map { Text(verbatim: $0) } ?? Text(verbatim: ""))
+  }
+
+  private func cellOverflowHint(index: Int, count: Int, hint: String?) -> String? {
+    guard let hint, count > 0 else { return nil }
+    if index == 0 && hiddenEdges.trailing { return hint }
+    if index == count - 1 && hiddenEdges.leading { return hint }
+    return nil
+  }
 }
 
 /// 인라인 서식(굵게·기울임·취소선·코드·안전한 링크·목표 링크·파일 좌표, `<br>` 줄바꿈). 해석에 실패하면 글자 그대로 둔다.
