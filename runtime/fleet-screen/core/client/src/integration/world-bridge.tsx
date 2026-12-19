@@ -109,7 +109,7 @@ import {
 } from "../../../../features/execution/client/approval/store.js";
 import { getState as getConsoleState } from "./store.js";
 import type { ConversationSpeaker, GroupTimelineEntry } from "../../../../features/execution/shared/conversation/types.js";
-import { followupsJudgeable, livePersonHold } from "@fleet-console/protocol/features/objectives/shared/board-state";
+import { followupsJudgeable, isObjectiveStarted, livePersonHold } from "@fleet-console/protocol/features/objectives/shared/board-state";
 import type { Objective, PersonHoldTarget } from "@fleet-console/protocol/features/objectives/shared/types";
 import { bandReason } from "../../../../features/objectives/client/board-actions.js";
 import { resultFileUrl } from "../../../../features/objectives/client/file-urls.js";
@@ -1646,14 +1646,15 @@ export function useWorldObjectiveSnapshots(): Readonly<Record<string, WorldObjec
       const doneMissions = objective.missions.filter((m) => m.done).length;
       const totalMissions = objective.missions.length;
       const pendingCriteria = objective.criteriaProposals.length;
-      const hasSession = objective.commander.started || objective.hasSession === true || byId.has(objective.id);
+      const summary = byId.get(objective.id);
+      const started = isObjectiveStarted(objective, summary?.ownActivity ?? summary?.activity);
       const status: WorldObjectiveLiveSummary["status"] = objective.done
         ? "done"
         : objective.awaitingReview || livePersonHold(objective, "review")
           ? "review"
           : pendingCriteria > 0 || livePersonHold(objective, "criteria")
             ? "criteria"
-            : hasSession
+            : started
               ? "active"
               : "fresh";
       out[objective.id] = { status, doneMissions, totalMissions, pendingCriteria };

@@ -2,6 +2,7 @@ import type { ConsoleCaller } from "@fleet-console/protocol/features/execution/s
 import type { ObjectivesFeatureDeps } from "./deps.js";
 
 import type { PromptLanguage } from "./prompts.js";
+import { isObjectiveStarted, type ObjectiveStartActivity } from "@fleet-console/protocol/features/objectives/shared/board-state";
 import type { ObjectiveResult } from "@fleet-console/protocol/features/objectives/shared/results";
 import type { ObjectiveStore } from "./store.js";
 import { commanderMode, extensionOf, latestRecord, missionReady, ownAnswer, type Objective } from "@fleet-console/protocol/features/objectives/shared/types";
@@ -84,8 +85,9 @@ export function createBoardViews(ctx: ObjectivesFeatureDeps, store: ObjectiveSto
       // 기동 전 목표에는 지휘관 Objective 이 아직 없다 — 닫힘(closed)이 아니라 시작 전이다.
       commander: (() => {
         const obs = observe(objective.id);
+        const notStarted = store.pending(objective.id) || (!objective.archived && !isObjectiveStarted(objective, obs.state as ObjectiveStartActivity));
         return {
-          state: store.pending(objective.id) ? "not_started" as const : obs.state,
+          state: notStarted ? "not_started" as const : obs.state,
           ...(obs.outcome ? { outcome: obs.outcome } : {}),
         };
       })(),
@@ -208,8 +210,9 @@ export function createBoardViews(ctx: ObjectivesFeatureDeps, store: ObjectiveSto
   };
   const sessions = (objective: Objective) => {
     const commander = observe(objective.id);
+    const notStarted = store.pending(objective.id) || (!objective.archived && !isObjectiveStarted(objective, commander.state as ObjectiveStartActivity));
     return {
-      commander: { ...commander, state: store.pending(objective.id) ? "not_started" : commander.state, model: objective.commander.model, effort: objective.commander.effort, ...(objective.commander.next ? { next: objective.commander.next } : {}) },
+      commander: { ...commander, state: notStarted ? "not_started" : commander.state, model: objective.commander.model, effort: objective.commander.effort, ...(objective.commander.next ? { next: objective.commander.next } : {}) },
       members: objective.members.map((member) => ({ ...observe(member.id), role: member.role, model: member.model, effort: member.effort, next: member.next,
         ...(member.failure ? { failure: member.failure } : {}), ...(member.unreported ? { unreported: member.unreported } : {}),
         ...(member.failure || member.unreported ? {

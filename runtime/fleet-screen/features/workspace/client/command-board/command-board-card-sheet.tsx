@@ -568,7 +568,8 @@ function ObjectiveDetailBody({
 
   const commodoreId = item?.commodoreId ?? objective.commodoreId;
   const accent = useAvatarAccent(commodoreAvatarKey(commodoreId));
-  const column = item?.column ?? classifyObjectiveColumn(objective, null, false);
+  const ownerSummary = objectiveSummaries.find((summary) => summary.id === objective.id);
+  const column = item?.column ?? classifyObjectiveColumn(objective, null, ownerSummary ? (ownerSummary.ownActivity ?? ownerSummary.activity) : null);
 
   const sharedFolder = useSharedFolder(objective, true);
   const sharedEntries = sharedFolder.list?.entries ?? [];

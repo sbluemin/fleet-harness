@@ -335,8 +335,8 @@ describe("objective clusters projection contract", () => {
       expect(isDueDateOverdue("2026-12-19", false, today)).toBe(false);
       expect(isDueDateOverdue("2026-12-18", true, today)).toBe(false);
 
-      const yesterdayRow = objectiveSidebarRow(makeDueObjective("obj-y", "2026-12-18"), 0, [], false, false, undefined, undefined, false, now);
-      const todayRow = objectiveSidebarRow(makeDueObjective("obj-t", "2026-12-19"), 1, [], false, false, undefined, undefined, false, now);
+      const yesterdayRow = objectiveSidebarRow(makeDueObjective("obj-y", "2026-12-18"), 0, [], undefined, false, undefined, undefined, false, now);
+      const todayRow = objectiveSidebarRow(makeDueObjective("obj-t", "2026-12-19"), 1, [], undefined, false, undefined, undefined, false, now);
       expect(yesterdayRow?.due).toEqual({ date: "2026-12-18", overdue: true });
       expect(yesterdayRow?.today).toBe(true);
       expect(todayRow?.due).toEqual({ date: "2026-12-19", overdue: false });
@@ -351,7 +351,7 @@ describe("objective clusters projection contract", () => {
       expect(isDueDateOverdue("2026-12-18", false, today)).toBe(false);
       expect(isDueDateOverdue("2026-12-17", false, today)).toBe(true);
 
-      const dec18Row = objectiveSidebarRow(makeDueObjective("obj-u", "2026-12-18"), 0, [], false, false, undefined, undefined, false, now);
+      const dec18Row = objectiveSidebarRow(makeDueObjective("obj-u", "2026-12-18"), 0, [], undefined, false, undefined, undefined, false, now);
       expect(dec18Row?.due).toEqual({ date: "2026-12-18", overdue: false });
     });
 
@@ -363,7 +363,7 @@ describe("objective clusters projection contract", () => {
       expect(isDueDateOverdue("2026-12-18", false, today)).toBe(false);
       expect(isDueDateOverdue("2026-12-17", false, today)).toBe(true);
 
-      const dec18Row = objectiveSidebarRow(makeDueObjective("obj-la", "2026-12-18"), 0, [], false, false, undefined, undefined, false, now);
+      const dec18Row = objectiveSidebarRow(makeDueObjective("obj-la", "2026-12-18"), 0, [], undefined, false, undefined, undefined, false, now);
       expect(dec18Row?.due).toEqual({ date: "2026-12-18", overdue: false });
     });
 
@@ -426,5 +426,38 @@ describe("objective clusters projection contract", () => {
         else (globalThis as { document?: unknown }).document = prevDocument;
       }
     });
+  });
+
+  it("keeps archived-and-restored unstarted objectives fresh even when a dormant session record exists", () => {
+    const base = OBJECTIVE_CLUSTERS_VECTOR.beforeDone;
+    const restoredUnstarted: Objective = {
+      ...base,
+      id: "obj-restored-fresh",
+      hasSession: true,
+      commenced: false,
+      planning: false,
+      done: null,
+      awaitingReview: false,
+      awaitingHandoff: false,
+      commander: { sessionName: "cmd-restored", started: false },
+      members: [],
+      missions: [],
+      actions: [],
+      actionCounts: {},
+    };
+    const [freshCluster] = clustersOf([restoredUnstarted], new Map([[restoredUnstarted.id, "ended"]]));
+    expect(freshCluster?.row?.glyph).toBe("fresh");
+    expect(freshCluster?.row?.fold).toEqual([restoredUnstarted.id]);
+
+    // First turn in flight (before commander.started / commenced persist) becomes active.
+    const [runningCluster] = clustersOf([restoredUnstarted], new Map([[restoredUnstarted.id, "running"]]));
+    expect(runningCluster?.row?.glyph).toBeUndefined();
+
+    // Planning, commenced, started, review, and done preserve their lifecycle states.
+    expect(objectiveSidebarRow({ ...restoredUnstarted, planning: true }, 0, [], "ended", false, undefined)?.glyph).toBeUndefined();
+    expect(objectiveSidebarRow({ ...restoredUnstarted, commenced: true }, 0, [], "ended", false, undefined)?.glyph).toBeUndefined();
+    expect(objectiveSidebarRow({ ...restoredUnstarted, commander: { sessionName: "cmd-restored", started: true } }, 0, [], "ended", false, undefined)?.glyph).toBeUndefined();
+    expect(objectiveSidebarRow({ ...restoredUnstarted, awaitingReview: true }, 0, [], "ended", false, undefined)?.glyph).toBe("review");
+    expect(objectiveSidebarRow({ ...restoredUnstarted, done: { at: 2_000, by: "human" } }, 0, [], "ended", false, undefined)?.glyph).toBe("done");
   });
 });

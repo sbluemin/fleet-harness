@@ -7,6 +7,7 @@ import { CaptionTipHost, CaptionWorldGlyph } from "../../workspace/client/compon
 import type { ClientConversationCapability, ConversationSurfaceDescriptor } from "../../workspace/shared/conversation-surfaces.js";
 import type { ObjectivesClientDeps } from "./deps.js";
 
+import { isObjectiveStarted } from "@fleet-console/protocol/features/objectives/shared/board-state";
 import type { Objective, ObjectiveCriterionProposal, ObjectiveMember } from "@fleet-console/protocol/features/objectives/shared/types";
 import type { ObjectiveLaunchVariantRow } from "@fleet-console/protocol/features/objectives/shared/records/types";
 import type { Translate } from "@fleet-console/i18n";
@@ -150,8 +151,14 @@ const objectiveIdOf = (params: Readonly<Record<string, unknown>>): string | null
 /** 살아 있는 목록에서, 없으면 읽어 둔 끝난 목표(보관)에서 — 완료 화면과 그 입력창의 보드 동작이 같은 레코드를 읽는다. */
 const findObjective = (objectiveId: string | null): Objective | null => (objectiveId === null ? null : findAnyObjective(objectiveId));
 const commodoreIdOf = (params: Readonly<Record<string, unknown>>): string | null => (typeof params.commodoreId === "string" && params.commodoreId ? params.commodoreId : null);
-/** 지휘관 Objective 이 목록에 섰다 — 보관 describe 요약(완료로 보관된 지휘관)은 세지 않는다. */
-const commanderLive = (objectiveId: string): boolean => listedObjectiveSummaries().some((summary) => summary.id === objectiveId);
+/** 지휘관 Objective 이 목록에 섰고 실제 시작됐거나 완료됐다 — 보관 후 복원된 미시작 휴면 레코드와 보관 describe 요약은 세지 않는다. */
+const commanderLive = (objectiveId: string): boolean => {
+  const summary = listedObjectiveSummaries().find((item) => item.id === objectiveId);
+  if (!summary) return false;
+  const objective = findObjective(objectiveId);
+  if (!objective || objective.done) return true;
+  return isObjectiveStarted(objective, summary.ownActivity ?? summary.activity);
+};
 
 function FreshMemberLaunch({ member, rows, t }: {
   readonly member: ObjectiveMember;

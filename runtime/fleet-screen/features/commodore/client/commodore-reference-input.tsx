@@ -25,6 +25,7 @@ import { resolveObjectiveActivity, resolveObjectiveMarkVisual } from "../../exec
 import { getIdleArrivalIds, subscribeIdleArrival } from "../../execution/client/objective-marks.js";
 import { launchProviderFromGroupId } from "../../models/client/components/launch-provider-glyphs.js";
 import { compareModelProviders } from "../../models/client/model-provider-order.js";
+import { isObjectiveStarted } from "@fleet-console/protocol/features/objectives/shared/board-state";
 import { canonicalModelId } from "@fleet-console/protocol/features/models/shared/models";
 import {
   COMMODORE_EFFORTS,
@@ -671,12 +672,18 @@ function CommodoreReferenceDeck({
             idleArrivalIds,
           })
           : undefined;
+        const started = isObjectiveStarted(
+          { commander: { started: objective.started ?? objective.running }, commenced: objective.commenced, planning: objective.planning },
+          mark === "unseen" ? "idle" : mark,
+        );
         const fallbackState = objective.done ? "done"
           : objective.awaitingReview ? "review"
           : objective.running ? "running"
-          : !objective.commenced ? "fresh"
+          : !started ? "fresh"
           : "idle";
-        const rowState = clusterRow?.glyph ?? mark ?? fallbackState;
+        const rowState = clusterRow?.glyph
+          ?? (!objective.done && !objective.awaitingReview && !started ? "fresh" : mark)
+          ?? fallbackState;
         const toneSource = clusterRow ?? (objective.inboxHolds.length > 0 ? { personTurnAt: objective.inboxHolds[0]!.at } : undefined);
         const tone = compactObjectiveTone(toneSource, rowState);
         const chipLabel = coreT(COMPACT_STATUS_CHIP_KEY[tone]);

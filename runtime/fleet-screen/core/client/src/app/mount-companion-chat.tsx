@@ -16,7 +16,7 @@ import { setPopupLayerFallbackWarning } from "@fleet-console/ui/popup-layer";
 import { MODEL_ROSTER_CHANGED_CHANNEL, type ModelRosterTarget } from "@fleet-console/protocol/features/models/shared/models";
 import type { ConsoleCommodoreSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
 import type { CommodoreAsk, CommodoreStateView } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
-import { livePersonHold } from "@fleet-console/protocol/features/objectives/shared/board-state";
+import { isObjectiveStarted, livePersonHold } from "@fleet-console/protocol/features/objectives/shared/board-state";
 import {
   PERSON_HOLD_TARGETS,
   type Objective,
@@ -1728,7 +1728,7 @@ function buildSwitcherObjectives(
         const mark: "awaiting" | "running" | "idle" = needsAttention ? "awaiting" : isWorking ? "running" : "idle";
         const rowGlyph = obj.awaitingReview || obj.awaitingHandoff
           ? "review"
-          : !obj.commander?.started && !obj.hasSession && !obj.commenced
+          : !isObjectiveStarted(obj)
             ? "fresh"
             : mark;
         const tone = compactObjectiveTone(
@@ -2548,7 +2548,7 @@ function objectiveBadgeMeta(
   if (!objective.done && hasHold) {
     return { label: strings.objectivesStatusAttention, tone: "warn", priority: 3 };
   }
-  if (!objective.done && objective.stoppedAt === null && (objective.commenced || objective.commander?.started)) {
+  if (!objective.done && objective.stoppedAt === null && isObjectiveStarted(objective)) {
     return { label: strings.objectivesStatusActive, tone: "live", priority: 4 };
   }
   if (objective.done) {

@@ -2,6 +2,7 @@ import { mongleStateOf, objectiveRecordAvatarKey, type MongleFacts, type MongleR
 import { useMongleLook } from "../../workspace/client/avatar-events.js";
 import { MongleAvatar } from "../../workspace/client/components/mongle-avatar.js";
 
+import { isObjectiveStarted, type ObjectiveStartActivity } from "@fleet-console/protocol/features/objectives/shared/board-state";
 import type { Objective } from "@fleet-console/protocol/features/objectives/shared/types";
 
 /**
@@ -51,5 +52,8 @@ export function memberMongleState(objective: Pick<Objective, "missions">, member
  * 구성원이 일하거나 기다리면 지휘관도 그렇게 보인다.
  */
 export function commanderMongleState(objective: Objective, activity: string): MongleState {
+  if (!objective.done && !objective.awaitingReview && !isObjectiveStarted(objective, activity as ObjectiveStartActivity)) {
+    return mongleStateOf({ session: false });
+  }
   return mongleStateOf({ ...activityFacts(activity), awaitingReview: objective.awaitingReview });
 }

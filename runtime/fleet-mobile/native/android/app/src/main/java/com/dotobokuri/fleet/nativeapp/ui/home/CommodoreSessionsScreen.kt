@@ -88,7 +88,7 @@ internal fun ObjectiveItem.sessionState(): CommodoreSessionState = when {
   isDone -> CommodoreSessionState.DONE
   awaitingReview || hasLivePersonHold -> CommodoreSessionState.REVIEW
   isRunningSession() -> CommodoreSessionState.RUNNING
-  !commanderStarted && !hasSession -> CommodoreSessionState.FRESH
+  !isStarted -> CommodoreSessionState.FRESH
   else -> CommodoreSessionState.IDLE
 }
 

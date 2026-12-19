@@ -117,7 +117,7 @@ private struct ObjectiveList: Decodable {
         hold.settled == nil && criteriaProposals?.isEmpty == false
       } ?? false
       let awaiting = awaitingReview == true || criteriaHeld
-      guard awaiting || commander.started || hasSession == true else { return nil }
+      guard awaiting || commander.started || commenced == true || planning == true else { return nil }
       let running = stoppedAt == nil && (planning == true || (commenced == true && awaitingHandoff != true))
       let kind = ObjectiveReview.kind(hasProposals: criteriaProposals?.isEmpty == false,
                                       hasOpenFollowup: followups?.contains { $0.state == "open" } == true)

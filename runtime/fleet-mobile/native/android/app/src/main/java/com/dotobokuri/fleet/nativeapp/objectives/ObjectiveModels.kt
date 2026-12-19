@@ -266,18 +266,22 @@ data class ObjectiveItem(
     get() = primaryReviewKind?.let { livePersonHoldReasons[it] }
       ?: livePersonHoldReasons.values.firstOrNull()
 
+  /** Matches `isObjectiveStarted` in `@fleet-console/protocol` (`board-state.ts`). */
+  val isStarted: Boolean
+    get() = commanderStarted || commenced || planning
+
   /**
    * 4-tab classification matching `classifyObjectiveColumn` in `command-board-data.ts`:
    * - DONE: `done != null`
    * - REVIEW: `awaitingReview || hasLivePersonHold`
-   * - FRESH: `!commanderStarted && !hasSession`
+   * - FRESH: `!isStarted`
    * - ACTIVE: everything else
    */
   val boardColumn: ObjectiveBoardColumn
     get() = when {
       isDone -> ObjectiveBoardColumn.DONE
       awaitingReview || hasLivePersonHold -> ObjectiveBoardColumn.REVIEW
-      !commanderStarted && !hasSession -> ObjectiveBoardColumn.FRESH
+      !isStarted -> ObjectiveBoardColumn.FRESH
       else -> ObjectiveBoardColumn.ACTIVE
     }
 

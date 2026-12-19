@@ -111,14 +111,14 @@ internal object HomeActiveObjectivesCodec {
       val awaitingReview = obj.optBoolean("awaitingReview", false)
       val commander = obj.optJSONObject("commander")
       val commanderStarted = commander?.optBoolean("started", false) == true
+      val commenced = obj.optBoolean("commenced", false)
+      val planning = obj.optBoolean("planning", false)
       val criteriaHeld = hasPendingCriteria(obj)
-      if (!awaitingReview && !criteriaHeld && !commanderStarted && !obj.optBoolean("hasSession")) continue
+      if (!awaitingReview && !criteriaHeld && !commanderStarted && !commenced && !planning) continue
 
       val (reviewKind, reviewReason) = resolvePendingReview(obj, awaitingReview, criteriaHeld)
       val missions = obj.optJSONArray("missions")
       val progressLabel = resolveProgressLabel(missions)
-      val commenced = obj.optBoolean("commenced", false)
-      val planning = obj.optBoolean("planning", false)
       val awaitingHandoff = obj.optBoolean("awaitingHandoff", false)
       val stopped = !obj.isNull("stoppedAt")
 

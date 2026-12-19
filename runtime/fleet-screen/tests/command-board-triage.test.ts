@@ -14,6 +14,7 @@ import {
   toggleCommandBoardCommodoreFilter,
 } from "../features/workspace/client/command-board/command-board-store.js";
 import {
+  classifyObjectiveColumn,
   computeCommandBoardCounts,
   dispatchBatchDonePrompt,
   dispatchObjectivePrompt,
@@ -305,5 +306,56 @@ describe("command board unified triage contract", () => {
     expect(state.searchQuery).toBe("");
     expect(state.searchOpen).toBe(false);
     __resetCommandBoardStoreForTests();
+  });
+
+  it("classifies restored unstarted objectives with a dormant session record as fresh, while active, review, and done stay accurate", () => {
+    const base: Objective = {
+      id: "obj-1",
+      commodoreId: "comm-a",
+      theaterId: "t1",
+      title: "Restored draft",
+      createdAt: 1_000,
+      hasSession: true,
+      commenced: false,
+      planning: false,
+      criteriaOpen: false,
+      commander: { sessionName: "cmd-1", started: false },
+      note: "",
+      attachments: [],
+      results: [],
+      stoppedAt: null,
+      dueDate: null,
+      today: false,
+      addedBy: null,
+      requestSource: null,
+      done: null,
+      awaitingHandoff: false,
+      awaitingReview: false,
+      handoff: null,
+      extensions: [],
+      extensionActive: false,
+      criteria: [],
+      criteriaProposals: [],
+      members: [],
+      missions: [],
+      followups: [],
+      followupBatches: [],
+      followupHistory: null,
+      origin: null,
+      consultations: [],
+      decisions: [],
+      personHolds: [],
+      removed: null,
+      merged: [],
+    };
+
+    expect(classifyObjectiveColumn(base, null, "ended")).toBe("fresh");
+    expect(classifyObjectiveColumn(base, null, "idle")).toBe("fresh");
+    expect(classifyObjectiveColumn(base, null, "running")).toBe("active");
+    expect(classifyObjectiveColumn({ ...base, planning: true }, null, "ended")).toBe("active");
+    expect(classifyObjectiveColumn({ ...base, commenced: true }, null, "ended")).toBe("active");
+    expect(classifyObjectiveColumn({ ...base, commander: { sessionName: "cmd-1", started: true } }, null, "ended")).toBe("active");
+    expect(classifyObjectiveColumn({ ...base, awaitingReview: true }, null, "ended")).toBe("review");
+    expect(classifyObjectiveColumn({ ...base, done: { at: 2_000, by: "human" } }, null, "ended")).toBe("done");
   });
 });
