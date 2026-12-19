@@ -20,6 +20,12 @@ describe("openModelsPage", () => {
     expect(getRequestedModelsSection().section).toBe("providers");
   });
 
+  it("opens the CLI runtimes tab", () => {
+    openModelsPage("runtimes");
+    expect(getActiveStageViewId()).toBe(MODELS_STAGE_ID);
+    expect(getRequestedModelsSection().section).toBe("runtimes");
+  });
+
   it("answers the window event with its section, ignoring unknown sections", () => {
     const off = installModelsPageNav(window);
     try {
@@ -31,6 +37,8 @@ describe("openModelsPage", () => {
       expect(getRequestedModelsSection().section).toBe("pool");
       window.dispatchEvent(new CustomEvent(OPEN_MODELS_PAGE_EVENT));
       expect(getRequestedModelsSection().revision).toBe(before + 3);
+      window.dispatchEvent(new CustomEvent(OPEN_MODELS_PAGE_EVENT, { detail: { section: "runtimes" } }));
+      expect(getRequestedModelsSection()).toEqual({ section: "runtimes", revision: before + 4 });
     } finally {
       off();
     }

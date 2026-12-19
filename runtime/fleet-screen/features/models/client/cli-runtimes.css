@@ -1,0 +1,144 @@
+/* 모델 화면 「CLI 런타임」 탭. 「공급자 연결」과 같은 한 장의 표면 — 카드·배지 없이 헤어라인과 여백, 글자 위계로만 나눈다.
+   신호 토큰(positive·aurora·warn·coral)은 상태 점과 진행 표시만 칠하고, 누름·포커스는 중립 워시가 말한다.
+   모든 움직임은 prefers-reduced-motion에서 멈춘다. */
+
+/* ── 탭 전환 — 패널이 바뀔 때 살짝 떠오른다 ── */
+.models-stage .models-panel { animation: cli-runtimes-panel-in var(--duration-base) var(--ease-soft) both; }
+@keyframes cli-runtimes-panel-in {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: none; }
+}
+
+/* ── 도구줄 「다시 확인」 ── */
+.cli-runtimes-recheck { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px; border: 0; border-radius: var(--radius-pill); background: transparent; color: var(--text-secondary); font: var(--weight-medium) var(--t-sm)/1 var(--font-ui); cursor: pointer; transition: background var(--duration-fast) var(--ease-soft), color var(--duration-fast) var(--ease-soft); }
+.cli-runtimes-recheck:hover:not(:disabled) { background: var(--wash-hover); color: var(--text-primary); }
+.cli-runtimes-recheck:focus-visible { box-shadow: var(--focus-face); }
+.cli-runtimes-recheck:disabled { cursor: progress; }
+.cli-runtimes-recheck svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.cli-runtimes-recheck.is-busy svg { animation: cli-runtimes-spin 0.9s linear infinite; }
+@keyframes cli-runtimes-spin { to { transform: rotate(360deg); } }
+
+/* ── 본문 ── */
+.cli-runtimes { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }
+.cli-runtimes-checked { font-variant-numeric: tabular-nums; }
+.cli-runtimes-note, .cli-runtimes-remote { margin: 0; color: var(--text-secondary); font-size: var(--t-sm); line-height: 1.55; text-wrap: pretty; }
+.cli-runtimes-remote { color: var(--text-tertiary); }
+.cli-runtimes-loading { animation: cli-runtimes-breathe 1.6s var(--ease-soft) infinite alternate; }
+@keyframes cli-runtimes-breathe { from { opacity: 0.55; } to { opacity: 1; } }
+
+.cli-runtimes-list { display: flex; flex-direction: column; margin: var(--space-2) 0 0; padding: 0; list-style: none; }
+.cli-runtime-row { position: relative; display: flex; flex-direction: column; min-width: 0; padding: 16px 2px; }
+.cli-runtime-row + .cli-runtime-row { border-top: 1px solid var(--hairline); }
+.cli-runtime-main { display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(150px, auto) minmax(0, auto); align-items: center; gap: 6px 14px; min-width: 0; }
+
+.cli-runtime-ident { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.cli-runtime-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; min-width: 0; }
+.cli-runtime-title b { color: var(--text-primary); font-size: var(--t-md); font-weight: var(--weight-bold); }
+.cli-runtime-command { color: var(--text-tertiary); font-family: var(--font-code); font-size: var(--t-xs); }
+.cli-runtime-role { display: flex; flex-direction: column; gap: 1px; margin: 0; color: var(--text-secondary); font-size: var(--t-sm); line-height: 1.45; }
+.cli-runtime-role-sub { color: var(--text-tertiary); font-size: var(--t-xs); }
+
+.cli-runtime-state { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; min-width: 0; text-align: right; }
+.cli-runtime-version { display: inline-flex; align-items: baseline; gap: 6px; color: var(--text-primary); font-size: var(--t-sm); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.cli-runtime-arrow { color: var(--text-tertiary); }
+.cli-runtime-next { color: var(--text-secondary); }
+.cli-runtime-status { display: inline-flex; align-items: center; gap: 6px; color: var(--text-tertiary); font-size: var(--t-xs); white-space: nowrap; }
+.cli-runtime-status > span:last-child { animation: cli-runtimes-fade var(--duration-base) var(--ease-soft); }
+@keyframes cli-runtimes-fade { from { opacity: 0; transform: translateY(2px); } to { opacity: 1; transform: none; } }
+
+/* 상태 점 — 상태만 신호색으로 말한다. 행 상태가 바뀌면 색이 부드럽게 넘어간다. */
+.cli-runtime-dot { flex: none; width: 7px; height: 7px; border-radius: var(--radius-pill); background: var(--text-tertiary); transition: background var(--duration-slow) var(--ease-soft), box-shadow var(--duration-slow) var(--ease-soft); }
+.cli-runtime-row.is-installed .cli-runtime-dot { background: var(--positive); }
+.cli-runtime-row.is-update_available .cli-runtime-dot { background: var(--aurora); }
+.cli-runtime-row.is-unsupported .cli-runtime-dot,
+.cli-runtime-row.is-error .cli-runtime-dot { background: var(--coral); }
+.cli-runtime-row.is-missing .cli-runtime-dot { background: transparent; box-shadow: inset 0 0 0 1.5px var(--warn); }
+.cli-runtime-row.is-busy .cli-runtime-dot { background: var(--aurora); animation: cli-runtimes-breathe 0.9s var(--ease-soft) infinite alternate; }
+
+.cli-runtime-actions { display: inline-flex; align-items: center; justify-content: flex-end; gap: 6px; min-width: 0; }
+.cli-runtime-run, .cli-runtime-retry { min-height: 32px; animation: cli-runtimes-fade var(--duration-base) var(--ease-soft); }
+.cli-runtime-toggle { display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 8px; border: 0; border-radius: var(--radius-md); background: transparent; color: var(--text-tertiary); font: var(--weight-regular) var(--t-xs)/1 var(--font-ui); cursor: pointer; transition: background var(--duration-fast) var(--ease-soft), color var(--duration-fast) var(--ease-soft); }
+.cli-runtime-toggle:hover { background: var(--wash-hover); color: var(--text-primary); }
+.cli-runtime-toggle[aria-expanded="true"] { background: var(--wash-selected); color: var(--text-primary); }
+.cli-runtime-toggle:focus-visible { box-shadow: var(--focus-face); }
+.cli-runtime-toggle svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+
+.cli-runtime-latest { display: inline-flex; align-items: center; gap: 5px; padding: 0 4px; color: var(--text-tertiary); font-size: var(--t-xs); white-space: nowrap; }
+.cli-runtime-latest.is-fresh { color: var(--text-secondary); }
+.cli-runtime-phase { color: var(--text-secondary); font-size: var(--t-xs); font-variant-numeric: tabular-nums; white-space: nowrap; animation: cli-runtimes-fade var(--duration-base) var(--ease-soft); }
+
+/* 체크 — 완료 순간에만 그어 그린다. */
+.cli-runtime-check { flex: none; width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.cli-runtime-latest .cli-runtime-check { color: var(--positive); }
+.cli-runtime-check.is-draw path { stroke-dasharray: 1; stroke-dashoffset: 1; animation: cli-runtimes-draw 420ms var(--ease-soft) 60ms forwards; }
+@keyframes cli-runtimes-draw { to { stroke-dashoffset: 0; } }
+
+/* ── 진행 — 행 아래 헤어라인 위를 흐르는 선 ── */
+.cli-runtime-track { position: absolute; right: 0; bottom: -1px; left: 0; z-index: 1; height: 2px; overflow: hidden; pointer-events: none; animation: cli-runtimes-fade var(--duration-base) var(--ease-soft); }
+.cli-runtime-track-fill { position: absolute; inset: 0 auto 0 0; background: color-mix(in oklab, var(--aurora) 38%, transparent); transition: inline-size var(--duration-slow) var(--ease-glide); }
+.cli-runtime-track-flow { position: absolute; inset: 0 auto 0 0; width: 36%; background: linear-gradient(90deg, transparent, var(--aurora), transparent); animation: cli-runtimes-flow 1.5s var(--ease-glide) infinite; }
+@keyframes cli-runtimes-flow {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(280%); }
+}
+
+/* ── 펼침 — 수동 명령 토글과 오류 복구가 같은 접힘 문법을 쓴다 ── */
+.cli-runtime-fold { display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows var(--duration-base) var(--ease-soft), opacity var(--duration-base) var(--ease-soft); }
+.cli-runtime-fold.is-open { grid-template-rows: 1fr; opacity: 1; }
+.cli-runtime-fold > * { min-height: 0; overflow: hidden; }
+.cli-runtime-recover { animation: cli-runtimes-unfold var(--duration-slow) var(--ease-soft); }
+@keyframes cli-runtimes-unfold {
+  from { opacity: 0; transform: translateY(-4px); }
+  to { opacity: 1; transform: none; }
+}
+.cli-runtime-fold-inner, .cli-runtime-recover { padding-left: 30px; }
+.cli-runtime-fold-inner > .cli-runtime-commands { padding-top: 12px; }
+.cli-runtime-recover { display: flex; flex-direction: column; gap: 10px; padding-top: 14px; }
+.cli-runtime-recover-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
+.cli-runtime-recover-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 260px; }
+.cli-runtime-recover-text b { color: var(--text-primary); font-size: var(--t-sm); font-weight: var(--weight-medium); }
+.cli-runtime-recover-text span { color: var(--text-secondary); font-size: var(--t-sm); line-height: 1.5; }
+
+.cli-runtime-commands { display: flex; flex-direction: column; gap: 2px; margin: 0; padding: 0; list-style: none; }
+.cli-runtime-command-line { display: grid; grid-template-columns: minmax(64px, auto) minmax(0, 1fr) auto; align-items: center; gap: 10px; min-height: 34px; padding: 0 4px 0 10px; border-radius: var(--radius-md); background: var(--control-wash); }
+.cli-runtime-command-label { color: var(--text-tertiary); font-size: var(--t-xs); white-space: nowrap; }
+.cli-runtime-command-text { min-width: 0; overflow-x: auto; color: var(--text-primary); font-family: var(--font-code); font-size: var(--font-code-size); white-space: nowrap; scrollbar-width: none; user-select: all; }
+.cli-runtime-copy { display: inline-flex; align-items: center; gap: 4px; height: 26px; padding: 0 8px; border: 0; border-radius: var(--radius-xs); background: transparent; color: var(--text-secondary); font: var(--weight-regular) var(--t-xs)/1 var(--font-ui); cursor: pointer; transition: background var(--duration-fast) var(--ease-soft), color var(--duration-fast) var(--ease-soft); }
+.cli-runtime-copy:hover { background: var(--wash-hover); color: var(--text-primary); }
+.cli-runtime-copy:focus-visible { box-shadow: var(--focus-face); }
+.cli-runtime-copy svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.cli-runtime-copy.is-copied { color: var(--text-primary); }
+
+@container models (max-width: 640px) {
+  .cli-runtime-main { grid-template-columns: auto minmax(0, 1fr); }
+  .cli-runtime-state { grid-column: 2; align-items: flex-start; text-align: left; }
+  .cli-runtime-actions { grid-column: 2; justify-content: flex-start; }
+  .cli-runtime-command-line { grid-template-columns: minmax(0, 1fr) auto; padding-block: 6px; }
+  .cli-runtime-command-label { grid-column: 1 / -1; }
+  .cli-runtimes-recheck, .cli-runtime-toggle { min-height: 36px; }
+}
+@container models (max-width: 420px) {
+  .cli-runtime-fold-inner, .cli-runtime-recover { padding-left: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .models-stage .models-panel,
+  .cli-runtimes-loading,
+  .cli-runtime-status > span:last-child,
+  .cli-runtime-run, .cli-runtime-retry,
+  .cli-runtime-phase,
+  .cli-runtime-track,
+  .cli-runtime-recover,
+  .cli-runtime-row.is-busy .cli-runtime-dot,
+  .cli-runtimes-recheck.is-busy svg { animation: none; }
+  .cli-runtime-track-flow { display: none; }
+  .cli-runtime-check.is-draw path { animation: none; stroke-dashoffset: 0; }
+  .cli-runtime-dot, .cli-runtime-track-fill, .cli-runtime-fold,
+  .cli-runtimes-recheck, .cli-runtime-toggle, .cli-runtime-copy { transition: none; }
+}
+
+@media (forced-colors: active) {
+  .cli-runtime-dot { forced-color-adjust: none; background: CanvasText; }
+  .cli-runtime-track-fill, .cli-runtime-track-flow { background: Highlight; }
+  .cli-runtime-command-line { border: 1px solid CanvasText; }
+}
