@@ -1068,7 +1068,10 @@
   --id-rose: oklch(73% 0.05 350);
   --text-primary: var(--ink-pearl);
   --text-secondary: var(--ink-muted);
-  --text-tertiary: var(--ink-fog);
+  /* --ink-fog(L 58%)는 게이지·테두리 등 비텍스트 용도라 그대로 두고, 흐린 글자만 자체 리터럴로 분리한다.
+     다크 텍스트 면(--surface-panel-raised rgb 38·컨트롤 워시·투명도 축소 폴백)에서 AA 4.5:1을 넘기고
+     --text-secondary(L 72.8%) 아래 3티어 위계를 유지한다. */
+  --text-tertiary: oklch(66% 0 0);
   /* 대화 다크의 무채 바탕(#121212) 안에서 중앙 스포트라이트가 역전되지 않게 무대 깊이를 명시한다. */
   --map-stage-core: oklch(20% 0.012 245);
   --map-stage-edge: oklch(13% 0.008 245);
