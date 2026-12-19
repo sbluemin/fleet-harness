@@ -961,7 +961,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
 
     const chatApi = createScreenPreloadApi(makeIpc(chatBootstrap)) as unknown as Record<string, Record<string, unknown>>;
     expect(Object.keys(chatApi).sort()).toEqual(["bootstrap", "companion", "connections", "on"]);
-    expect(Object.keys(chatApi.connections!).sort()).toEqual(["socketAck", "socketClose", "socketOpen"]);
+    expect(Object.keys(chatApi.connections!).sort()).toEqual(["socketAck", "socketClose", "socketOpen", "socketSendPresence"]);
     expect("socketSend" in chatApi.connections!).toBe(false);
     expect("add" in chatApi.connections!).toBe(false);
     expect(Object.keys(chatApi.companion!).sort()).toEqual([
@@ -1035,6 +1035,27 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       .rejects.toThrow("bridge_rejected:unauthorized_frame");
     await expect(ipc.invokeCall(wrongUrlOverlayDoc, COMPANION_BRIDGE_ACTIONS.getState.name, {}))
       .rejects.toThrow("bridge_rejected:unauthorized_frame");
+
+    const send = "connections.socketSendPresence";
+    const view = { v: 1, seq: 1, surface: "companion", target: "conv:commander:c1" };
+    const point = { ...view, anchor: "entry:c4", point: { u: 0.3, v: 0.5 } };
+    const frame = (event: string, data: unknown) => ({ socketId: "sock-1", data: JSON.stringify({ event, data }) });
+    const activity = frame("presence:activity", { ...view, mode: "editing" });
+    for (const doc of [overlayDoc, mainDoc, detachedDoc]) {
+      await expect(ipc.invokeCall(doc, send, activity)).rejects.toThrow("bridge_rejected:unauthorized_frame");
+    }
+    for (const invalid of [
+      { socketId: "sock-1", data: new Uint8Array(2) },
+      { socketId: "sock-1", data: "invalid" },
+      frame("presence:devices", view),
+      frame("message", { text: "private" }),
+      frame("presence:activity", { ...view, mode: "editing", text: "private" }),
+      frame("presence:cursor", { ...point, visible: true, key: "private" }),
+      frame("presence:click", { ...point, anchor: "section:brief" }),
+    ]) await expect(ipc.invokeCall(chatDoc, send, invalid)).rejects.toThrow("bridge_rejected:invalid_args");
+    for (const allowed of [activity, frame("presence:cursor", { ...point, visible: true }), frame("presence:click", point)]) {
+      await expect(ipc.invokeCall(chatDoc, send, allowed)).resolves.toEqual({ ok: true });
+    }
 
     // Allowed role-scoped calls succeed:
     await expect(ipc.invokeCall(overlayDoc, COMPANION_BRIDGE_ACTIONS.setPointerPassthrough.name, { passthrough: false }))

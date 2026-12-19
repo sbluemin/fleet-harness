@@ -207,7 +207,7 @@ export function createScreenPreloadApi(ipc: PreloadIpcClient): DesktopPreloadApi
   }
 
   // 컴패니언 대화 창 문서(`companion-chat.html`)에는 대화 창 허용 companion 동작·구독과
-  // 이벤트 소켓 수신 전용(`socketOpen`/`socketAck`/`socketClose`)만 노출한다.
+  // 이벤트 수신과 검증된 협업 신호 송신만 노출한다.
   if (isCompanionChatBootstrap(bootstrap)) {
     const companionObj: Record<string, (args?: unknown) => Promise<unknown>> = {};
     for (const [methodName, spec] of Object.entries(COMPANION_BRIDGE_ACTIONS)) {

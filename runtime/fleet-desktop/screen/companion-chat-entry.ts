@@ -5,9 +5,9 @@
  * Security & privilege boundaries:
  * - Uses ONLY host-projected allowed connection IDs (`bootstrap.connections` / `stateChanged.connections`,
  *   falling back to `bootstrap.homeConnectionId`) over same-origin `/s/<connectionId>/api/v1/...`
- *   in `DESKTOP_SCREEN_PARTITION` (`persist:fleet-desktop-screen`), plus receive-only `events`
- *   WebSocket IPC (`connections.socketOpen` / `socketAck` / `socketClose` for `kind: "events"` only).
- * - Requires ZERO `shell.*` or write/chat socket IPC calls and writes NO persistent device/global settings.
+ *   in `DESKTOP_SCREEN_PARTITION` (`persist:fleet-desktop-screen`), plus the `events` socket. Only validated
+ *   presence frames may be sent on that socket.
+ * - Requires no `shell.*` or general socket-send actions and writes NO persistent device/global settings.
  * - Preload resolver NEVER falls back to an in-memory fake when `window.fleetDesktop` exists.
  * - Recovers initial selection from `bootstrap` even if the first target event fired before mount.
  */
@@ -132,6 +132,7 @@ export interface CompanionChatBridgeClient {
       readonly kind: "events";
       readonly fields: Readonly<Record<string, string>>;
     }) => Promise<BridgeSocketOpenResult>;
+    readonly socketSendPresence?: BridgeSocketClientLike["connections"]["socketSend"];
     readonly socketAck: (args: { readonly socketId: string; readonly bytes: number }) => Promise<unknown>;
     readonly socketClose: (args: { readonly socketId: string; readonly code?: number; readonly reason?: string }) => Promise<unknown>;
   };
@@ -595,6 +596,9 @@ export function resolveCompanionChatBridge(
             readonly kind: "events";
             readonly fields: Readonly<Record<string, string>>;
           }) => (rawConnections.socketOpen as (input: unknown) => Promise<BridgeSocketOpenResult>)(args),
+          socketSendPresence: typeof rawConnections.socketSendPresence === "function"
+            ? rawConnections.socketSendPresence as BridgeSocketClientLike["connections"]["socketSend"]
+            : undefined,
           socketAck: (args: { readonly socketId: string; readonly bytes: number }) =>
             (rawConnections.socketAck as (input: unknown) => Promise<unknown>)(args),
           socketClose: (args: { readonly socketId: string; readonly code?: number; readonly reason?: string }) =>
@@ -654,7 +658,7 @@ export interface CompanionHomeRelayOptions {
 }
 
 /**
- * Direct same-origin `/s/<homeConnectionId>/api/v1/...` HTTP transport plus receive-only
+ * Direct same-origin `/s/<homeConnectionId>/api/v1/...` HTTP transport plus presence-capable
  * `events` WebSocket relay for Companion chat connections.
  */
 export function createCompanionHomeRelayTransport(
@@ -1084,6 +1088,7 @@ export function mountDesktopCompanionChat(
               kind: "events",
               fields: input.fields,
             }),
+            socketSend: bridge.connections.socketSendPresence,
             socketAck: bridge.connections.socketAck,
             socketClose: bridge.connections.socketClose,
           },

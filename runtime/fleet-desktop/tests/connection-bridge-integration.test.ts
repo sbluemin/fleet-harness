@@ -538,7 +538,7 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
     expect(managedWslList).not.toHaveBeenCalled();
     expect(managedWslRun).not.toHaveBeenCalled();
 
-    // 2. (a) Detached browser window sender is refused at IPC entry for shell.managedRun AND ALL 10 connections.* actions (0 main handler calls!).
+    // 2. (a) Detached browser window sender is refused at IPC entry for shell.managedRun AND all connections.* actions (0 main handler calls!).
     await expect(ipc.invokeCall(mainDoc.contents, mainDoc.mainFrame, "shell.managedMaintenance", { target: remoteId, kind: "delegated" })).rejects.toThrow("bridge_rejected:invalid_args");
     await expect(ipc.invokeCall(detachedDoc.contents, detachedDoc.mainFrame, "shell.managedMaintenance", { target: remoteId, kind: "node-only" })).rejects.toThrow("bridge_rejected:unauthorized_frame");
     await expect(ipc.invokeCall(mainDoc.contents, mainDoc.mainFrame, "shell.managedMaintenance", { target: remoteId, kind: "migrate-legacy" })).resolves.toEqual({ ok: false, reason: "not_managed" });
@@ -554,6 +554,7 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       ["connections.cancelRelay", { relayId: "req-1" }],
       ["connections.socketOpen", { id: remoteId, kind: "chat", fields: { objectiveId: "obj-1" } }],
       ["connections.socketSend", { socketId: "sock-1", data: "hi" }],
+      ["connections.socketSendPresence", { socketId: "sock-1", data: "hi" }],
       ["connections.socketAck", { socketId: "sock-1", bytes: 10 }],
       ["connections.socketClose", { socketId: "sock-1", code: 1000 }],
     ];
@@ -759,6 +760,7 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       "connections.socketClose",
       "connections.socketOpen",
       "connections.socketSend",
+      "connections.socketSendPresence",
       "pages.attach",
       "pages.attachmentResult",
       "pages.closeWindow",
@@ -1271,6 +1273,16 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       expect(mainDoc.sent.some((m) => m.topic === "connections.socketMessage")).toBe(true);
     });
     await callAction("connections.socketSend", { socketId, data: "echo hi\n" });
+    // The Companion document cannot use the main window's live chat socket for presence.
+    exercisedActions.add("connections.socketSendPresence");
+    const presenceResult = await ipc.invokeCall(
+      companionChatDoc.contents,
+      companionChatDoc.mainFrame,
+      "connections.socketSendPresence",
+      { socketId, data: JSON.stringify({ event: "presence:activity", data: { v: 1, seq: 1, surface: "companion", target: null, mode: "idle" } }) },
+    );
+    expect(presenceResult).toEqual({ ok: false });
+    documentBoundSamples.push({ label: "action:connections.socketSendPresence", value: presenceResult });
     await callAction("connections.socketAck", { socketId, bytes: 14 });
     await callAction("connections.socketClose", { socketId, code: 1000, reason: "done" });
     await vi.waitFor(() => {
