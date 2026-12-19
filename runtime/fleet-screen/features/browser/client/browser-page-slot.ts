@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
 
+import type { BrowserScreenshotSource } from "@fleet-console/protocol/desktop/browser-chrome";
 import type { PageSlot, PageSurface } from "../../../slots/index.js";
 import type { BrowserEngineState, BrowserSurfaceMode } from "./browser-engine.js";
 
@@ -80,6 +81,14 @@ export function usePageShortcutsSync(
   }, [pages]);
 }
 
+// 파일명이나 이미지 내용이 같은 다른 첨부로 출처가 옮겨가지 않도록 원본 파일 수명에만 묶는다.
+export type CapturedTab = BrowserScreenshotSource & { readonly connectionId: string };
+const screenshotSources = new WeakMap<Blob, CapturedTab>();
+
+export function screenshotSource(file: Blob | undefined): CapturedTab | undefined {
+  return file && screenshotSources.get(file);
+}
+
 /**
  * 런타임 브라우저 크롬이 만든 스크린샷·주석 이미지를 `pages.onAttachment`로 받아 `File`로 넘긴다.
  * 이전 Objective SSE `browser:attach` 경로를 대체한다.
@@ -110,6 +119,9 @@ export function usePageAttachmentReceiver(
         `fleet-browser-${attachment.kind}-${Date.now()}.png`,
         { type },
       );
+      if (attachment.kind === "screenshot" && attachment.source && connectionId && surfaceId === BROWSER_DEFAULT_SURFACE_ID) {
+        screenshotSources.set(file, { ...attachment.source, connectionId });
+      }
       return onAttachRef.current(file, attachment.kind);
     });
   }, [pages, connectionId, surfaceId]);

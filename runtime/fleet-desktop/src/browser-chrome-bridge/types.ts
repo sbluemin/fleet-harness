@@ -61,13 +61,7 @@ export interface ChromeHostRequestPayload {
 }
 
 /** Matches `bridge-needs-screen.md` §2-4 B (`pages.attachment`). */
-export interface ChromeAttachmentEventPayload {
-  readonly requestId: string;
-  readonly connectionId: string;
-  readonly surfaceId: string;
-  readonly kind: "screenshot" | "annotation";
-  readonly pngBytes: Uint8Array;
-}
+export type ChromeAttachmentEventPayload = import("../../bridge/pages.js").BridgePageAttachmentEvent;
 
 /** Matches `bridge-needs-screen.md` §2-4 A (`pages.attachmentResult`). */
 export interface ChromeAttachmentResultInput {
@@ -87,6 +81,7 @@ export interface ChromeAttachmentBroker {
     readonly surface: ChromeSurfaceRef;
     readonly kind: "screenshot" | "annotation";
     readonly pngBase64: string;
+    readonly source?: NonNullable<ChromeAttachmentEventPayload["source"]>;
   }): Promise<{ readonly delivered: boolean }>;
   resolveResult(input: ChromeAttachmentResultInput): boolean;
   cancelAll(): void;

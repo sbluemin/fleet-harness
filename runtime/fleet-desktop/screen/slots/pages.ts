@@ -171,7 +171,7 @@ export function createPageSlot(
     for (const listener of [...hostRequestListeners]) listener(request);
   });
 
-  const attachmentListeners = new Set<(attachment: { readonly surface: PageSurface; readonly kind: "screenshot" | "annotation"; readonly image: Blob }) => boolean>();
+  const attachmentListeners = new Set<Parameters<PageSlot["onAttachment"]>[0]>();
   const unsubAttachment = bridge.on.attachment((ev) => {
     const bytesCopy = new Uint8Array(ev.pngBytes.byteLength);
     bytesCopy.set(ev.pngBytes);
@@ -180,6 +180,7 @@ export function createPageSlot(
       surface: { connectionId: ev.connectionId, surfaceId: ev.surfaceId },
       kind: ev.kind,
       image,
+      ...(ev.source ? { source: ev.source } : {}),
     };
     let accepted = false;
     for (const listener of [...attachmentListeners]) {

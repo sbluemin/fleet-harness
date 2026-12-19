@@ -373,7 +373,8 @@ export type CommodoreMessageReferenceInput =
   | string
   | { readonly kind: "commodore" | "plugin"; readonly id: string }
   | { readonly kind: "peerObjective"; readonly id: string; readonly commodoreId: string }
-  | ComposerToolReference;
+  | Extract<ComposerToolReference, { kind: "tool" }>
+  | (Extract<ComposerToolReference, { kind: "tab" }> & { readonly sourceDocumentId?: string });
 
 /** `"file"` 과 상대 경로는 저장 기록 읽기·표시 호환 전용이다. */
 export type CommodoreMessageReference = (

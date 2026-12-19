@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { getDomain } from "tldts";
-import { isLoginHandoffAttention, type DesktopBrowserHandoffOutcome, type DesktopBrowserPresenceMask, type DesktopBrowserSpaceOperator, type DesktopBrowserViewportDisplayScale } from "@fleet-console/protocol/desktop/browser-chrome";
+import { isLoginHandoffAttention, type BrowserScreenshotSource, type DesktopBrowserHandoffOutcome, type DesktopBrowserPresenceMask, type DesktopBrowserSpaceOperator, type DesktopBrowserViewportDisplayScale } from "@fleet-console/protocol/desktop/browser-chrome";
 import { formatPresenceTarget } from "@fleet-console/protocol/foundation/presence/contract";
 import { capturePixels } from "./capture-geometry.js";
 import { isBlockedPresenceUrl, probeBrowserPresenceMask, samePresenceMask } from "./presence-mask.js";
@@ -146,7 +146,7 @@ export interface BrowserAvailability {
 export type ViewportPreset = "responsive" | "mobile" | "tablet";
 export type BrowserReducedMotion = "reduce" | "no-preference";
 export interface BrowserViewport { readonly width: number; readonly height: number; /** 뷰가 놓인 화면의 배율 — 스크린샷 픽셀을 CSS px 로 되돌릴 때 쓴다. */ readonly scale: number; readonly preset: ViewportPreset; readonly setBy: "user" | "agent" | null; readonly displayScale?: DesktopBrowserViewportDisplayScale; readonly colorScheme: "light" | "dark" | null; readonly reducedMotion?: BrowserReducedMotion | null; readonly touch?: boolean }
-export interface BrowserTabState { readonly id: string; readonly displayNumber: number; readonly url: string; readonly title: string; readonly favicon: string | null; readonly loading: boolean; readonly canGoBack: boolean; readonly canGoForward: boolean; readonly spaceId: string; readonly dialog?: BrowserPageDialog; readonly viewport?: DesktopBrowserTabViewport; readonly activeActor?: string; readonly activeParticipantId?: string; readonly pageEpoch?: number; readonly presenceMask?: DesktopBrowserPresenceMask }
+export interface BrowserTabState { readonly id: string; readonly documentId?: string; readonly displayNumber: number; readonly url: string; readonly title: string; readonly favicon: string | null; readonly loading: boolean; readonly canGoBack: boolean; readonly canGoForward: boolean; readonly spaceId: string; readonly dialog?: BrowserPageDialog; readonly viewport?: DesktopBrowserTabViewport; readonly activeActor?: string; readonly activeParticipantId?: string; readonly pageEpoch?: number; readonly presenceMask?: DesktopBrowserPresenceMask }
 
 /** Console 전역 브라우저 id의 호스트 호환 이름. Objective·세션 id 로는 계속 예약한다. */
 export const GLOBAL_BROWSER_OWNER_ID = BROWSER_GLOBAL_ID;
@@ -569,6 +569,8 @@ interface Tab {
   networkBodies: Map<string, CachedResponseBody>;
   networkBodyPending: Map<string, Promise<void>>;
   loaderId?: string;
+  /** 화면에 내보낼 문서 식별자. 새 탭·같은 주소 재로드에도 재사용하지 않는다. */
+  documentId?: string;
   /** A2: 메인 프레임 문서 전환·문서 내 항해 세대 — 인계 반환 후 동일 문서 확인에 쓴다. */
   documentGeneration: number;
   previousNavigationFailures: Map<string, NetworkEntry>;
@@ -2240,9 +2242,12 @@ export class BrowserService {
   }
 
   /** 메시지 참조용 최소 정보. 브라우저·스페이스를 새로 만들지 않는다. */
-  referenceTab(id: string): { spaceId: string; title: string } | null {
+  referenceTab(id: string): { spaceId: string; title: string; documentId?: string } | null {
     const tab = this.objectiveRecords.get(BROWSER_GLOBAL_ID)?.tabs.get(id);
-    return tab ? { spaceId: tab.spaceId, title: tab.title === tab.url ? "" : tab.title } : null;
+    return tab ? {
+      spaceId: tab.spaceId, title: tab.title === tab.url ? "" : tab.title,
+      ...(!tab.loading && tab.documentId ? { documentId: tab.documentId } : {}),
+    } : null;
   }
 
   /** 원격 협업 허브가 `tab:<tabId>:<pageEpoch>` 대상의 열람 가능 여부를 확인할 때 쓰는 인메모리 검증. */
@@ -2276,9 +2281,12 @@ export class BrowserService {
     this.cancelPresenceMaskProbe(tab);
   }
 
-  private advanceDocumentGeneration(tab: Tab): void {
+  private advanceDocumentGeneration(tab: Tab, identified = !!tab.documentId): void {
     const previousEpoch = tab.documentGeneration;
     tab.documentGeneration += 1;
+    // 주소만 바뀌는 단일 페이지 앱도 이전 화면을 새 화면의 출처로 쓰지 않는다.
+    if (identified) tab.documentId = crypto.randomUUID();
+    else delete tab.documentId;
     this.invalidatePresenceTab(tab.id, previousEpoch);
     this.resetPresenceMaskForEpoch(tab);
   }
@@ -3661,6 +3669,7 @@ export class BrowserService {
       ...(viewport ? { viewport: { preset: viewport.preset, width: viewport.width, height: viewport.height, setBy: viewport.setBy, ...(viewport.displayScale ? { displayScale: viewport.displayScale } : {}) } } : {}),
       ...(tab.activeActor ? { activeActor: tab.activeActor } : {}),
       ...(tab.activeParticipantId ? { activeParticipantId: tab.activeParticipantId } : {}),
+      ...(tab.documentId ? { documentId: tab.documentId } : {}),
       pageEpoch: tab.documentGeneration,
       presenceMask,
     };
@@ -4570,7 +4579,6 @@ export class BrowserService {
           };
         }
         const previousUrl = tab.url;
-        this.advanceDocumentGeneration(tab);
         tab.frameId = typeof p.frame?.id === "string" ? p.frame.id : tab.frameId;
         tab.url = p.frame?.url ?? tab.url;
         tab.title = "";
@@ -4579,6 +4587,7 @@ export class BrowserService {
         // 파비콘은 새 문서의 것이 도착할 때까지 이전 것을 둔다 — 탭이 점으로 깜빡이지 않게.
         // 새 문서의 loader 가 아닌 요청은 이전 페이지의 것 — 직전 1회 탐색의 실패 건만 제한된 캐시로 옮긴다.
         const newLoaderId = typeof p.frame?.loaderId === "string" ? p.frame.loaderId : "";
+        this.advanceDocumentGeneration(tab, !!newLoaderId && typeof p.frame?.id === "string" && !!p.frame.id);
         const isNewDocument = !newLoaderId || newLoaderId !== tab.loaderId;
         const clearedFailures: NetworkEntry[] = [];
         const clearedBodies = new Map<string, CachedResponseBody>();
@@ -5656,9 +5665,20 @@ export class BrowserService {
     return `${tab.id}:${layout.width}x${layout.height}:${this.paneOfTab(tab)?.scale ?? this.spaceOfTab(op, tab).viewport.scale}`;
   }
 
-  async screenshot(objectiveId: string, options: { tabId?: string | null; clip?: { x: number; y: number; width: number; height: number }; format?: "png" | "jpeg"; resolution?: "css" | "device"; signal?: AbortSignal } = {}): Promise<{ pixels: { width: number; height: number }; geometryVersion: string; data: string; mimeType: string; width: number; height: number; viewport: { width: number; height: number; preset: ViewportPreset; followsPane: boolean }; layout: { width: number; height: number } | null; staleViewport: boolean }> {
+  /** 이벤트 전달이 늦어도 캡처 양쪽에서 엔진의 실제 메인 문서와 대조한다. */
+  private async matchesCaptureDocument(client: CdpClient, tab: Tab): Promise<boolean> {
+    const tree = await client.send<{ frameTree?: { frame?: { id: string; loaderId: string } } }>("Page.getFrameTree", {}, tab.sessionId).catch(() => null);
+    const frame = tree?.frameTree?.frame;
+    return !!frame && frame.id === tab.frameId && frame.loaderId === tab.loaderId;
+  }
+
+  async screenshot(objectiveId: string, options: { includeSource?: boolean; tabId?: string | null; clip?: { x: number; y: number; width: number; height: number }; format?: "png" | "jpeg"; resolution?: "css" | "device"; signal?: AbortSignal } = {}): Promise<{ source?: BrowserScreenshotSource; pixels: { width: number; height: number }; geometryVersion: string; data: string; mimeType: string; width: number; height: number; viewport: { width: number; height: number; preset: ViewportPreset; followsPane: boolean }; layout: { width: number; height: number } | null; staleViewport: boolean }> {
     const op = this.objectiveRecord(objectiveId);
     const tab = this.tab(op, options.tabId);
+    const generation = tab.documentGeneration;
+    const source = options.includeSource && !tab.loading && tab.documentId
+      ? { tabId: tab.id, spaceId: tab.spaceId, documentId: tab.documentId }
+      : undefined;
     const client = await this.engineClient();
     const format = options.format ?? "png";
     const space = this.spaceOfTab(op, tab);
@@ -5692,6 +5712,8 @@ export class BrowserService {
     // 캡처 clip 은 요청 탭의 layout 만 쓴다 — 다른 활성 탭 pane 과 섞지 않는다.
     const clip = options.clip ?? { x: 0, y: 0, width: layout.width, height: layout.height };
     this.throwIfAborted(options.signal);
+    const verifiedBefore = source && await this.matchesCaptureDocument(client, tab);
+    this.throwIfAborted(options.signal);
     let result: { data: string };
     try {
       // 기본은 출력 1px = CSS 1px(에이전트 좌표 계약). "device" 는 화면 배율로 찍되 상한 안에서만 — width·height 는 그대로 CSS px 이고 pixels 만 커진다.
@@ -5702,6 +5724,9 @@ export class BrowserService {
       if (!this.usesNativeLayout(space, tab)) await this.applyViewport(client, tab, op).catch(() => undefined);
       throw error;
     }
+    const verified = source && verifiedBefore && await this.matchesCaptureDocument(client, tab)
+      && !tab.loading && tab.documentGeneration === generation
+      && op.tabs.get(tab.id) === tab && tab.spaceId === source.spaceId && tab.documentId === source.documentId;
     const pixels = capturePixels(result.data);
     const after = this.layoutViewport(op, tab);
     const paneAfter = this.paneOfTab(tab);
@@ -5710,6 +5735,7 @@ export class BrowserService {
     }
     const reportedViewport = this.viewportFor(op, tab);
     return {
+      ...(verified ? { source } : {}),
       pixels,
       geometryVersion: `${tab.id}:${layout.width}x${layout.height}:${pane.scale}`,
       data: result.data,

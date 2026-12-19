@@ -7,6 +7,7 @@
  * - Node·DOM·Electron을 가져오지 않는다.
  */
 
+import type { BrowserScreenshotSource } from "@fleet-console/protocol/desktop/browser-chrome";
 import { isValidConnectionId } from "./connections.js";
 import type {
   BridgeActionSpec,
@@ -84,6 +85,7 @@ export interface BridgePageAttachmentEvent {
   readonly surfaceId: string;
   readonly kind: "screenshot" | "annotation";
   readonly pngBytes: Uint8Array;
+  readonly source?: BrowserScreenshotSource;
 }
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {

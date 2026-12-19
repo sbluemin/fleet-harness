@@ -1,3 +1,4 @@
+import type { BrowserScreenshotSource } from "@fleet-console/protocol/desktop/browser-chrome";
 import {
   CHROME_BRIDGE_ACTIONS,
   CHROME_BRIDGE_ACTION_LIST,
@@ -316,6 +317,47 @@ export function createChromeBridgeHandlers(deps: ChromeBridgeHandlersDeps): Chro
   ): ResolvedChromeSurface =>
     authorizeChromeSurfaceCall(CHROME_BRIDGE_ACTIONS[key].name, surfaceRef, caller, deps.resolver);
 
+  const capture = async (surface: ResolvedChromeSurface): Promise<(ChromeCaptureResult & { source?: BrowserScreenshotSource }) | null> => {
+    if (surface.kind === "view-only" || !surface.fetchConsole) return null;
+    const base = objectiveBasePath(surface);
+    if (!base) return null;
+    const t = getTranslator();
+    surface.patchUi({ busy: true });
+    try {
+      const response = await surface.fetchConsole(`${base}/screenshot`, { method: "GET" });
+      if (!response.ok) {
+        surface.notify(await failureText(response), "error");
+        return null;
+      }
+      const shot = (await response.json()) as {
+        data?: unknown;
+        mimeType?: unknown;
+        source?: Partial<BrowserScreenshotSource>;
+        width?: unknown;
+        height?: unknown;
+      };
+      if (typeof shot.data !== "string" || typeof shot.width !== "number" || typeof shot.height !== "number") {
+        surface.notify(t("requestFailed"), "error");
+        return null;
+      }
+      // Only project the three opaque identifiers from the same response as the pixels.
+      const { tabId, spaceId, documentId } = shot.source ?? {};
+      const validId = (value: unknown): value is string => typeof value === "string" && /^[a-zA-Z0-9._:-]{1,128}$/u.test(value);
+      return {
+        ...(validId(tabId) && validId(spaceId) && validId(documentId) ? { source: { tabId, spaceId, documentId } } : {}),
+        data: shot.data,
+        mime: shot.mimeType === "image/jpeg" ? "image/jpeg" : "image/png",
+        width: shot.width,
+        height: shot.height,
+      };
+    } catch {
+      surface.notify(t("requestFailed"), "error");
+      return null;
+    } finally {
+      surface.patchUi({ busy: false });
+    }
+  };
+
   const handlers: ChromeBridgeHandlerTable = {
     async navigate(args, caller) {
       const surface = authorize("navigate", args.surface, caller);
@@ -605,41 +647,9 @@ export function createChromeBridgeHandlers(deps: ChromeBridgeHandlersDeps): Chro
       return null;
     },
 
-    async captureScreenshot(args, caller): Promise<ChromeCaptureResult | null> {
-      const surface = authorize("captureScreenshot", args.surface, caller);
-      if (surface.kind === "view-only" || !surface.fetchConsole) return null;
-      const base = objectiveBasePath(surface);
-      if (!base) return null;
-      const t = getTranslator();
-      surface.patchUi({ busy: true });
-      try {
-        const response = await surface.fetchConsole(`${base}/screenshot`, { method: "GET" });
-        if (!response.ok) {
-          surface.notify(await failureText(response), "error");
-          return null;
-        }
-        const shot = (await response.json()) as {
-          data?: unknown;
-          mimeType?: unknown;
-          width?: unknown;
-          height?: unknown;
-        };
-        if (typeof shot.data !== "string" || typeof shot.width !== "number" || typeof shot.height !== "number") {
-          surface.notify(t("requestFailed"), "error");
-          return null;
-        }
-        return {
-          data: shot.data,
-          mime: shot.mimeType === "image/jpeg" ? "image/jpeg" : "image/png",
-          width: shot.width,
-          height: shot.height,
-        };
-      } catch {
-        surface.notify(t("requestFailed"), "error");
-        return null;
-      } finally {
-        surface.patchUi({ busy: false });
-      }
+    async captureScreenshot(args, caller) {
+      const shot = await capture(authorize("captureScreenshot", args.surface, caller));
+      return shot && { data: shot.data, mime: shot.mime, width: shot.width, height: shot.height };
     },
 
     async annotateInspect(args, caller): Promise<unknown> {
@@ -663,6 +673,15 @@ export function createChromeBridgeHandlers(deps: ChromeBridgeHandlersDeps): Chro
     async deliverAttachment(args, caller): Promise<{ readonly delivered: boolean }> {
       const surface = authorize("deliverAttachment", args.surface, caller);
       if (surface.kind === "view-only") return { delivered: false };
+      // Attach straight from main. A renderer-supplied PNG cannot claim a source tab.
+      if ("capture" in args) {
+        const shot = await capture(surface);
+        if (!shot) return { delivered: false };
+        return attachments.deliver({
+          surface: surface.ref, kind: "screenshot", pngBase64: shot.data,
+          ...(shot.source ? { source: shot.source } : {}),
+        });
+      }
       surface.patchUi({ busy: true });
       try {
         return await attachments.deliver({

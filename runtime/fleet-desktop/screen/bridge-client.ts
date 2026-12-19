@@ -187,13 +187,7 @@ export interface BridgeHostRequestEvent {
   readonly action: "show" | "hide";
 }
 
-export interface BridgeAttachmentEvent {
-  readonly requestId: string;
-  readonly connectionId: string;
-  readonly surfaceId: string;
-  readonly kind: "screenshot" | "annotation";
-  readonly pngBytes: Uint8Array;
-}
+export type BridgeAttachmentEvent = import("../bridge/pages.js").BridgePageAttachmentEvent;
 
 export interface BridgeDeviceFont {
   readonly family: string;

@@ -33,6 +33,7 @@ export interface ComposerAttachmentItem {
 
 export interface ComposerAttachmentTrayProps {
   readonly store: ComposerAttachments;
+  readonly previewAction?: (item: ComposerAttachmentRecord) => ReactNode;
   /** 첨부 문구. 썸네일·확대 보기·제거가 이 한 벌을 쓴다. */
   readonly t: Translate<ComposerMessageKey>;
   /** 보내는 중처럼 초안을 바꿀 수 없을 때 제거 단추를 잠근다. */
@@ -124,6 +125,7 @@ function buildComposerViewerItems(
   items: readonly ComposerAttachmentRecord[],
   store: ComposerAttachments,
   t: Translate<ComposerMessageKey>,
+  previewAction: ComposerAttachmentTrayProps["previewAction"],
 ): UnifiedViewerItem[] {
   return items.map((item) => ({
     id: item.key,
@@ -132,6 +134,7 @@ function buildComposerViewerItems(
     src: item.previewUrl,
     downloadUrl: item.previewUrl,
     downloadName: item.name,
+    action: !item.uploading && previewAction?.(item),
     ...(item.edited ? { subtitle: t("composer.attach.edited") } : {}),
     edit: {
       label: t("composer.attach.edit", { name: item.name }),
@@ -159,7 +162,9 @@ function ComposerAttachmentViewerSource({
   store,
   sourceId,
   t,
+  previewAction,
 }: {
+  readonly previewAction: ComposerAttachmentTrayProps["previewAction"];
   readonly store: ComposerAttachments;
   readonly sourceId: string;
   readonly t: Translate<ComposerMessageKey>;
@@ -173,16 +178,16 @@ function ComposerAttachmentViewerSource({
       return;
     }
     const previousId = state.items[state.activeIndex]?.id;
-    const nextItems = buildComposerViewerItems(items, store, t);
+    const nextItems = buildComposerViewerItems(items, store, t, previewAction);
     const found = previousId ? nextItems.findIndex((candidate) => candidate.id === previousId) : -1;
     const nextIndex = found >= 0 ? found : Math.min(state.activeIndex, nextItems.length - 1);
     updateUnifiedViewerItems(nextItems, nextIndex);
-  }, [items, sourceId, store, t]);
+  }, [items, sourceId, store, t, previewAction]);
   return null;
 }
 
 /** 붙인 이미지 줄 — 썸네일은 단추이고, 누르면 공용 뷰어가 주석 편집과 함께 열린다. 비어 있으면 그리지 않는다. */
-export function ComposerAttachmentTray({ store, t, disabled = false }: ComposerAttachmentTrayProps) {
+export function ComposerAttachmentTray({ store, t, disabled = false, previewAction }: ComposerAttachmentTrayProps) {
   const { items } = useComposerAttachmentSnapshot(store);
   const sessionIdRef = useRef<string | null>(null);
   useEffect(() => () => {
@@ -200,11 +205,11 @@ export function ComposerAttachmentTray({ store, t, disabled = false }: ComposerA
       sourceId,
       opener,
       activeIndex: at,
-      items: buildComposerViewerItems(store.read().items, store, t),
+      items: buildComposerViewerItems(store.read().items, store, t, previewAction),
       onClose: () => {
         if (sessionIdRef.current === sourceId) sessionIdRef.current = null;
       },
-      renderSource: () => <ComposerAttachmentViewerSource key={sourceId} store={store} sourceId={sourceId} t={t} />,
+      renderSource: () => <ComposerAttachmentViewerSource key={sourceId} store={store} sourceId={sourceId} t={t} previewAction={previewAction} />,
     });
   };
   return (

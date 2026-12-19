@@ -620,7 +620,8 @@ export const CHROME_BRIDGE_ACTIONS = {
 
   deliverAttachment: defineAction<
     "chrome.deliverAttachment",
-    { readonly surface: ChromeSurfaceRef; readonly kind: "screenshot" | "annotation"; readonly pngBase64: string },
+    | { readonly surface: ChromeSurfaceRef; readonly kind: "screenshot"; readonly capture: true }
+    | { readonly surface: ChromeSurfaceRef; readonly kind: "screenshot" | "annotation"; readonly pngBase64: string },
     { readonly delivered: boolean }
   >({
     name: "chrome.deliverAttachment",
@@ -631,6 +632,7 @@ export const CHROME_BRIDGE_ACTIONS = {
       const surface = validateSurfaceRef(raw.surface);
       if (!surface) return null;
       if (raw.kind !== "screenshot" && raw.kind !== "annotation") return null;
+      if (raw.kind === "screenshot" && raw.capture === true) return { surface, kind: raw.kind, capture: true };
       if (!isNonEmptyStr(raw.pngBase64, 3_500_000)) return null;
       return { surface, kind: raw.kind, pngBase64: raw.pngBase64 };
     },

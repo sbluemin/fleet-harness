@@ -279,7 +279,7 @@ export function createBrowserRouter(deps: BrowserRouteDeps): RouteHandler {
       const onClose = () => { if (!res.writableEnded) controller.abort(); };
       res.on("close", onClose);
       try {
-        writeJson(res, 200, await browserService.screenshot(objectiveId, { format: "png", signal: controller.signal }));
+        writeJson(res, 200, await browserService.screenshot(objectiveId, { includeSource: true, format: "png", signal: controller.signal }));
       } catch (error) {
         if (!res.writableEnded && !res.destroyed) fail(error);
       } finally {

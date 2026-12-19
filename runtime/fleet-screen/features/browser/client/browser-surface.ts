@@ -16,7 +16,7 @@ import {
 import { BROWSER_GLOBAL_ID } from "@fleet-console/protocol/features/browser/shared/browser-id";
 
 import type { PageSurface } from "../../../slots/index.js";
-import { useOptionalScreenSlots } from "../../../core/client/src/runtime/screen-context.js";
+import { useOptionalScreenSlots, useOptionalSlotValue } from "../../../core/client/src/runtime/screen-context.js";
 import { getScreenSlots } from "../../../core/client/src/runtime/screen-runtime.js";
 import { createServerBucket, getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
@@ -24,6 +24,7 @@ import { subscribeConsoleChannel, subscribeConsoleReconnect } from "../../../cor
 import {
   BROWSER_DEFAULT_SURFACE_ID,
   createBrowserPageSurface,
+  type CapturedTab,
   selectBrowserSpaceForSurface,
   triggerBrowserSurfaceAction,
   usePagePresentation,
@@ -277,6 +278,7 @@ interface ServerBrowserSurfaceStore {
 
 interface RawBrowserTab {
   readonly id: string;
+  readonly documentId?: string;
   readonly spaceId: string;
   readonly title: string;
   readonly url: string;
@@ -302,19 +304,20 @@ function readRawTabs(tabs: readonly unknown[], previous: readonly RawBrowserTab[
   const previousById = new Map(previous.map((tab) => [tab.id, tab]));
   for (const raw of tabs) {
     if (!raw || typeof raw !== "object") continue;
-    const t = raw as { id?: unknown; spaceId?: unknown; title?: unknown; url?: unknown; displayNumber?: unknown; favicon?: unknown };
+    const t = raw as { id?: unknown; documentId?: unknown; loading?: unknown; spaceId?: unknown; title?: unknown; url?: unknown; displayNumber?: unknown; favicon?: unknown };
     if (typeof t.id !== "string" || !/^[a-zA-Z0-9._:-]{1,128}$/u.test(t.id) || typeof t.spaceId !== "string") continue;
     const favicon = typeof t.favicon === "string" ? t.favicon : null;
     const old = previousById.get(t.id);
     const tab = {
       id: t.id,
+      ...(t.loading === false && typeof t.documentId === "string" && t.documentId ? { documentId: t.documentId } : {}),
       spaceId: t.spaceId,
       title: typeof t.title === "string" ? t.title : "",
       url: typeof t.url === "string" ? t.url : "",
       ...(typeof t.displayNumber === "number" && Number.isSafeInteger(t.displayNumber) && t.displayNumber >= 1 ? { displayNumber: t.displayNumber } : {}),
       favicon,
     };
-    if (old && old.spaceId === tab.spaceId && old.favicon === favicon && old.url === tab.url && old.title === tab.title && old.displayNumber === tab.displayNumber) {
+    if (old && old.spaceId === tab.spaceId && old.documentId === tab.documentId && old.favicon === favicon && old.url === tab.url && old.title === tab.title && old.displayNumber === tab.displayNumber) {
       list.push(old);
     } else {
       const faviconUrl = old && old.favicon === favicon ? old.faviconUrl : tabFavicon(server, t.id, favicon, revision);
@@ -735,6 +738,42 @@ function tabDomain(url: string): string {
   } catch { return ""; }
 }
 
+/** 순서·활성 탭과 무관하게 현재 사령관의 캡처 문서만 고른다. */
+function matchesSource(tab: RawBrowserTab, source: CapturedTab): boolean {
+  return tab.id === source.tabId && tab.spaceId === source.spaceId && !!tab.documentId && tab.documentId === source.documentId;
+}
+
+export function useScreenshotTab(source: CapturedTab, commodoreId: string): string | null {
+  const tabs = useServerBrowserMeta(selectTabs, EMPTY_TABS);
+  const server = getActiveServer();
+  const status = useOptionalSlotValue(server?.connection.status ?? null, null);
+  if (status !== "open" || server?.id !== source.connectionId || source.spaceId !== commodoreBrowserSpaceId(commodoreId)) return null;
+  const tab = tabs.find((item) => matchesSource(item, source));
+  return tab ? browserTabTitle(tab, tabDomain(tab.url)) : null;
+}
+
+/** 이벤트가 늦거나 요청 도중 탭이 바뀐 경우에도 양쪽에서 같은 문서를 확인해야 한다. */
+export async function confirmScreenshotTab(source: CapturedTab, commodoreId: string): Promise<boolean> {
+  const server = getActiveServer();
+  if (!server || server.id !== source.connectionId || source.spaceId !== commodoreBrowserSpaceId(commodoreId)) return false;
+  try {
+    const response = await server.request(endpoint + "/state", { cache: "no-store" });
+    if (!response.ok) return false;
+    const state = await response.json() as BrowserMetaFrame & { available?: boolean };
+    if (state.browserId !== BROWSER_GLOBAL_ID || !state.available || !Array.isArray(state.tabs)) return false;
+    return getActiveServer() === server && server.connection.status.get() === "open"
+      && readRawTabs(state.tabs, EMPTY_TABS, server, 0).some((tab) => matchesSource(tab, source))
+      && surfaceBuckets.current()?.tabs.some((tab) => matchesSource(tab, source)) === true;
+  } catch {
+    return false;
+  }
+}
+
+function browserTabTitle(tab: RawBrowserTab, domain: string): string {
+  const title = tab.title.trim();
+  return (title === tab.url ? "" : title) || domain;
+}
+
 export interface CommodoreBrowserTab {
   readonly id: string;
   readonly title: string;
@@ -753,10 +792,9 @@ export function useCommodoreBrowserTabs(commodoreId: string | null, untitled: st
     for (const tab of tabs) {
       if (tab.spaceId !== spaceId) continue;
       const domain = tabDomain(tab.url);
-      const title = tab.title.trim();
       const item = {
         id: tab.id,
-        title: (title === tab.url ? "" : title) || domain || untitled,
+        title: browserTabTitle(tab, domain) || untitled,
         domain,
         ...(tab.faviconUrl ? { faviconUrl: tab.faviconUrl } : {}),
       };

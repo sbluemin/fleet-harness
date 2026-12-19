@@ -16,12 +16,16 @@ import {
   bindActiveServerForTest,
   bindScreenSlotsForTest,
   bindTestStorage,
+  createFakePageSlot,
   createFakeScreenSlots,
   createFakeServerConnection,
 } from "../core/client/src/runtime/fake-slots.js";
 import { createServerStore, createServerStoreRegistry } from "../core/client/src/runtime/server-store.js";
 import { getServerStorePresence } from "../core/client/src/runtime/server-presence.js";
 import { ScreenRuntimeProvider } from "../core/client/src/runtime/screen-context.js";
+import { createBrowserPageSurface, usePageAttachmentReceiver } from "../features/browser/client/browser-page-slot.js";
+import { attachToCommodoreComposer, CommodoreComposer } from "../features/commodore/client/commodore-inbox-section.js";
+import { getT as getCommodoreT } from "../features/commodore/client/i18n/index.js";
 import { replaceCommodoreList } from "../features/commodore/client/commodore-list.js";
 import { composerT } from "../features/execution/client/composer-primitives/messages.js";
 import { ComposerQuoteTray } from "../features/execution/client/composer-primitives/quote-tray.js";
@@ -510,6 +514,60 @@ describe("feature-a usePopupDismiss layer registration (LIFO Escape + dismissAll
     pressEscape();
     expect(host.popupHost.querySelector(".media-viewer")).toBeNull();
     expect(document.activeElement).toBe(openThumb);
+  });
+
+  it("adds only the captured tab from a draft preview and rechecks the document before inserting", async () => {
+    const host = setupHost();
+    const pages = createFakePageSlot();
+    const surface = createBrowserPageSurface(host.store.id);
+    const source = { tabId: "original", spaceId: "commodore:alpha", documentId: "doc-1" };
+    const original = { id: source.tabId, spaceId: source.spaceId, documentId: source.documentId, title: "Original", loading: false };
+    const other = { ...original, id: "other", title: "Other" };
+    const state = { browserId: "global", available: true, tabs: [other, original], activeTabId: other.id };
+    vi.spyOn(host.store, "request").mockImplementation(async (path) =>
+      path.endsWith("/global/state") ? Response.json(state) : new Response(null, { status: 404 }));
+    vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:preview");
+    const send = vi.fn(async () => undefined);
+    function Draft() {
+      usePageAttachmentReceiver(pages, surface, (file) => {
+        attachToCommodoreComposer("alpha", [file]);
+        return true;
+      });
+      return <CommodoreComposer theaterId="alpha" active t={getCommodoreT("en")}
+        onClear={vi.fn()} onFail={vi.fn()} sender={send}
+        attachmentPort={{ upload: async () => ({ id: "shot" }), discard: async () => {} }} />;
+    }
+    host.render(<><Draft /><UnifiedMediaViewerHost language="en" /></>);
+    await act(async () => {
+      pages.emitAttachment({ surface, kind: "screenshot", source, image: new Blob(["image"], { type: "image/png" }) });
+    });
+    const preview = () => host.mountNode.querySelector<HTMLButtonElement>(".fc-composer-attachment__open")!.click();
+    const add = () => host.popupHost.querySelector<HTMLButtonElement>('.media-viewer-actions button[title="Original"]');
+    await act(async () => { preview(); });
+    expect(add()).not.toBeNull();
+    // A reload has already committed on the server, but the live event has not arrived yet.
+    original.documentId = "doc-2";
+    await act(async () => { add()!.click(); });
+    expect(host.mountNode.querySelector(".fc-inline-ref")).toBeNull();
+    expect(add()).toBeNull();
+    act(() => { resetUnifiedViewer(); });
+    original.documentId = source.documentId;
+    await act(async () => { preview(); });
+    await act(async () => { add()!.click(); });
+    expect(host.mountNode.querySelector(".fc-inline-ref")?.textContent).toBe("Original");
+    expect(send).not.toHaveBeenCalled();
+    const editor = host.mountNode.querySelector<HTMLElement>('[role="textbox"]')!;
+    act(() => {
+      editor.append("Please review");
+      editor.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => { preview(); });
+    expect(add()).toBeNull();
+    act(() => { resetUnifiedViewer(); });
+    await act(async () => { host.mountNode.querySelector<HTMLButtonElement>(".fc-composer-send")!.click(); });
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({
+      text: expect.stringContaining("Please review"), attachmentIds: ["shot"], references: [{ kind: "tab", id: "original", sourceDocumentId: "doc-1" }],
+    }));
   });
 
   it("GroupComposer plus menu, stop menu, and mention deck obey LIFO Escape and close on dismissAllLayers", () => {

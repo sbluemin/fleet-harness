@@ -54,7 +54,7 @@ import { type CommodoreOutgoingReference, commodoreLanguage, setCommodoreCoordin
 import type { CommodoreMessageKey } from "./i18n/index.js";
 import { goToObjective, findFinishedObjective, finishedObjectives, finishedObjectivesLoaded, loadFinishedObjectives, readTheater, subscribeFinishedObjectivesStore, useObjectiveTheater, renderObjectiveAvatar } from "./board.js";
 import { CommodoreAvatar } from "./commodore-avatar.js";
-import type { ComposerToolReference } from "@fleet-console/protocol/features/execution/shared/conversation/references";
+import type { CommodoreMessageReferenceInput } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { useComposerTools } from "./composer-tools.js";
 import { composerToolItems, inlineToolRef } from "./composer-tool-items.js";
 import { useReferenceGroups } from "./commodore-reference-groups.js";
@@ -69,13 +69,16 @@ export type CommodoreReference = {
 } & (
   | { readonly id: string; readonly kind?: "commodore" | "plugin"; readonly iconUrl?: string }
   | { readonly id: string; readonly kind: "peerObjective"; readonly commodoreId: string }
-  | ComposerToolReference
+  | Extract<CommodoreMessageReferenceInput, { kind: "tool" | "tab" }>
 );
 
 export function outgoingReference(reference: CommodoreReference): CommodoreOutgoingReference {
   if (reference.kind === "peerObjective") return { kind: "peerObjective", id: reference.id, commodoreId: reference.commodoreId };
   if (reference.kind === "tool") return { kind: "tool", id: reference.id };
-  if (reference.kind === "tab") return { kind: "tab", id: reference.id };
+  if (reference.kind === "tab") return {
+    kind: "tab", id: reference.id,
+    ...(reference.sourceDocumentId ? { sourceDocumentId: reference.sourceDocumentId } : {}),
+  };
   if (reference.kind === "commodore") return { kind: "commodore", id: reference.id };
   if (reference.kind === "plugin") return { kind: "plugin", id: reference.id, label: reference.title };
   return reference.id;
