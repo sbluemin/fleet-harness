@@ -76,7 +76,6 @@ struct TaskForceRoomView: View {
   private var scaledMessageSize: CGFloat { fleetFontScale.scaledSize(messageSize) }
   private var columnMaxWidth: CGFloat { horizontalSizeClass == .regular ? 740 : .infinity }
   private var accent: ConversationAccent { ConversationAccent(tone: nil, dark: colorScheme == .dark) }
-  private var agentBackground: Color { FleetPalette.panel }
   private var agentInk: Color { FleetPalette.text }
 
   @State private var leaving = false
@@ -533,7 +532,7 @@ struct TaskForceRoomView: View {
           )
           .padding(.horizontal, 16)
           .padding(.vertical, 13)
-          .background(agentBackground, in: RoundedRectangle(cornerRadius: bubbleRadius, style: .continuous))
+          .background(FleetPalette.agentBubble, in: RoundedRectangle(cornerRadius: bubbleRadius, style: .continuous))
           .contextMenu {
             Button {
               UIPasteboard.general.string = entry.text

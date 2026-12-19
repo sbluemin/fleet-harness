@@ -736,7 +736,7 @@ internal fun HomeFlowObjectivesCard(
   val runningCount = remember(readyItems) { readyItems.count { it.tone == HomeObjectiveTone.RUNNING } }
   val reviewCount = remember(readyItems) { readyItems.count { it.tone == HomeObjectiveTone.AWAITING } }
   val displayedItems = remember(readyItems) {
-    prioritizeHomeObjectiveChips(readyItems, HOME_OBJECTIVE_CHIP_LIMIT)
+    readyItems.filter { it.tone == HomeObjectiveTone.RUNNING }.take(HOME_OBJECTIVE_CHIP_LIMIT)
   }
   val subtitle = when (activeObjectivesState) {
     HomeActiveObjectivesState.Loading ->
@@ -1114,7 +1114,8 @@ internal fun HomeBottomTabBar(
                   urgent = moreBadgeUrgent,
                   modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .offset(x = 12.dp, y = (-8).dp),
+                    .offset(x = 12.dp, y = (-8).dp)
+                    .background(palette.subtleSurface, CircleShape),
                 )
               }
             }
