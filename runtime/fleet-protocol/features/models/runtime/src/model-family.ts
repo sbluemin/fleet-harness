@@ -93,16 +93,21 @@ export function defaultEffortSelection(ladder: readonly string[]): readonly stri
  * 지능 점수로 권하는 역할. `lead`는 목표를 이끄는 자리, `overseer`는 그 위를 감독하는 자리다.
  * 점수와 기준값은 레지스트리(`models.json`)가 원천이고, 이 모듈은 둘을 받아 계산만 한다 —
  * 호스트(카탈로그·로스터)와 브라우저(선택기·라우팅 풀)가 같은 규칙을 쓰게 하는 유일한 자리다.
- * 표시용이다. 라우팅 판단은 이 값을 읽지 않는다.
+ * 자동 배정의 강도 상한과 노출 범위는 호출자가 별도로 적용한다.
  */
 export type ModelPoolRole = "lead" | "overseer";
 export type ModelPoolRoleThresholds = Readonly<Record<ModelPoolRole, number>>;
 
-/** 점수가 닿는 가장 높은 역할. 점수가 없으면(`undefined`) 권하지 않는다 — 없는 점수는 낮은 점수가 아니다. */
+/** 같은 모델이라도 강도별로 각 역할의 기준을 독립적으로 비교한다. */
+export function meetsRoleThreshold(score: number | undefined, threshold: number): boolean {
+  return typeof score === "number" && score >= threshold;
+}
+
+/** 한 역할만 표시할 때는 충족한 기준값 중 가장 높은 것을 고른다. */
 export function recommendedRole(score: number | undefined, thresholds: ModelPoolRoleThresholds): ModelPoolRole | undefined {
   if (score === undefined) return undefined;
   const reached = (Object.entries(thresholds) as [ModelPoolRole, number][])
-    .filter(([, threshold]) => score >= threshold)
+    .filter(([, threshold]) => meetsRoleThreshold(score, threshold))
     .sort(([, left], [, right]) => right - left);
   return reached[0]?.[0];
 }
@@ -116,8 +121,5 @@ export function lowestQualifyingEffort(
   efforts: readonly string[],
   threshold: number,
 ): string | undefined {
-  return efforts.find((effort) => {
-    const score = scores[effort];
-    return typeof score === "number" && score >= threshold;
-  });
+  return efforts.find((effort) => meetsRoleThreshold(scores[effort], threshold));
 }
