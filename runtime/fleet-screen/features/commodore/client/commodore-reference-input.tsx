@@ -438,7 +438,7 @@ export const CommodoreReferenceInput = forwardRef<CommodoreReferenceInputHandle,
         renderRefIcon={renderRefIcon}
       />
       {visibleTrigger ? (
-        <div ref={deckSurface} className="objectives-commodore-ref-layer" inert={!deckOpen}>
+        <div ref={deckSurface} className="objectives-commodore-ref-layer" inert={!deckOpen} data-keep-objective-active="">
           <CommodoreReferenceDeck
             t={t}
             theaterId={theaterId}
