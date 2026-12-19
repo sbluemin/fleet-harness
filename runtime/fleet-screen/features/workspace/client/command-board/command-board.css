@@ -717,6 +717,7 @@
 .command-board-link-btn:focus-visible,
 .command-board-card:has(.command-board-card-title:focus-visible),
 .command-board-card-conversation:focus-visible,
+.command-board-card-retro-btn:focus-visible,
 .command-board-card-quick-btn:focus-visible,
 .command-board-dispatch-link:focus-visible,
 .command-board-narrow-col-btn:focus-visible,
@@ -1523,7 +1524,8 @@
   color: var(--text-secondary);
 }
 
-.command-board-card-conversation {
+.command-board-card-conversation,
+.command-board-card-retro-btn {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -1544,12 +1546,14 @@
   flex: 1;
 }
 
-.command-board-card-conversation:is(:hover, :focus-visible) {
+.command-board-card-conversation:is(:hover, :focus-visible),
+.command-board-card-retro-btn:is(:hover, :focus-visible) {
   background: var(--wash-hover);
   color: var(--text-primary);
 }
 
 .command-board-card-conversation,
+.command-board-card-retro-btn,
 .command-board-card-recent {
   margin-top: 5px;
   color: var(--text-secondary);
@@ -1906,6 +1910,7 @@
 }
 
 .command-board-card-conversation:is(:hover, :focus-visible) .command-board-review-arrow,
+.command-board-card-retro-btn:is(:hover, :focus-visible) .command-board-review-arrow,
 .command-board-review-pill.is-decision:hover .command-board-review-arrow {
   transform: translateX(2px);
   opacity: 1;
@@ -2981,7 +2986,7 @@
     align-items: start;
   }
 
-  .command-board-triage-list :is(.command-board-card-col-badge, .command-board-card-title, .command-board-card-conversation, .command-board-review-pill, .command-board-holds-stack) {
+  .command-board-triage-list :is(.command-board-card-col-badge, .command-board-card-title, .command-board-card-conversation, .command-board-card-retro-btn, .command-board-review-pill, .command-board-holds-stack) {
     grid-column: 1;
     justify-self: stretch;
     margin-block: 0;
@@ -3650,6 +3655,7 @@
   .command-board-link-btn:focus-visible,
   .command-board-card:has(.command-board-card-title:focus-visible),
   .command-board-card-conversation:focus-visible,
+  .command-board-card-retro-btn:focus-visible,
   .command-board-card-quick-btn:focus-visible,
   .command-board-dispatch-link:focus-visible,
   .command-board-narrow-col-btn:focus-visible,

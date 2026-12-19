@@ -29,7 +29,9 @@ import { openCommanderConversation } from "../commander-tab/commander-navigation
 import { DecisionPacket, resumeReviewKey, type DecisionPacketAskEntry, type DecisionPacketObjectiveEntry, type DecisionPacketResume } from "../../../objectives/client/decision-packet.js";
 import { HandedFollowupCard } from "../../../objectives/client/handed-followups.js";
 import { HandedInboxDetail } from "../../../objectives/client/handed-inbox.js";
+import type { OpenObjectiveDetailRequest } from "../../../objectives/client/unified-detail-nav.js";
 import { CommandBoardCardSheet, useCardSheetPresentation } from "./command-board-card-sheet.js";
+import { shouldShowCardRetroRefsButton } from "./command-board-retro-refs.js";
 import {
   COMMAND_BOARD_COLUMNS,
   availableCommandBoardMoves,
@@ -616,6 +618,8 @@ export function CommandBoardStage() {
   const [packetFocus, setPacketFocus] = useState<{ readonly id: string | null; readonly nonce: number }>({ id: null, nonce: 0 });
   const [cardTarget, setCardTarget] = useState<CardTarget>();
   const conversationRequest = typeof cardTarget === "object" ? cardTarget : undefined;
+  const [sheetSection, setSheetSection] = useState<OpenObjectiveDetailRequest["section"]>();
+  const [sheetFocusNonce, setSheetFocusNonce] = useState(0);
   const [sheetMoveMenuOpen, setSheetMoveMenuOpen] = useState(false);
   useEffect(() => { setSheetMoveMenuOpen(false); }, [selectedCardId]);
   const { beginDispatch, dispatchFor } = useCardDispatches(activeServer, store.moves);
@@ -666,6 +670,7 @@ export function CommandBoardStage() {
   const detailDockRef = useRef<HTMLDivElement | null>(null);
   const moveInputRef = useRef<HTMLInputElement | null>(null);
   const lastOpenedCardTriggerRef = useRef<HTMLElement | null>(null);
+  const lastOpenedCardFallbackRef = useRef<HTMLElement | null>(null);
 
   const openArchive = useCallback(() => {
     setDoneMenuOpen(false);
@@ -687,7 +692,15 @@ export function CommandBoardStage() {
   const selectedCard = selectedCardId ? itemMap.get(selectedCardId) ?? null : null;
   const selectedCommodore = selectedCard ? commodoreMap.get(selectedCard.commodoreId) ?? null : null;
   const restoreCardTriggerFocus = useCallback(() => {
-    if (lastOpenedCardTriggerRef.current?.isConnected) lastOpenedCardTriggerRef.current.focus({ preventScroll: true });
+    const trigger = lastOpenedCardTriggerRef.current;
+    if (trigger?.isConnected) {
+      trigger.focus({ preventScroll: true });
+      return;
+    }
+    const fallback = lastOpenedCardFallbackRef.current;
+    if (fallback?.isConnected) {
+      fallback.focus({ preventScroll: true });
+    }
   }, []);
   const desktopSheet = useCardSheetPresentation(selectedCard, selectedCommodore, {
     onExited: restoreCardTriggerFocus,
@@ -706,7 +719,10 @@ export function CommandBoardStage() {
     const canvas = canvasScrollRef.current;
     if (!detailOpen) {
       // 선택 직후에는 아직 시트가 표시되지 않는다. 닫힘이 끝난 뒤에만 제목 참조를 놓는다.
-      if (!selectedCardId) lastOpenedCardTriggerRef.current = null;
+      if (!selectedCardId) {
+        lastOpenedCardTriggerRef.current = null;
+        lastOpenedCardFallbackRef.current = null;
+      }
       if (canvas && beforeDetailLeft.current !== null) canvas.scrollLeft = beforeDetailLeft.current;
       beforeDetailLeft.current = null;
       return;
@@ -748,9 +764,7 @@ export function CommandBoardStage() {
     onDismiss: (reason) => {
       if (reason !== "escape") desktopSheet.dismissImmediately();
       setCommandBoardSelectedCardId(null);
-      if (reason === "escape" && lastOpenedCardTriggerRef.current?.isConnected) {
-        lastOpenedCardTriggerRef.current.focus({ preventScroll: true });
-      }
+      if (reason === "escape") restoreCardTriggerFocus();
     },
   });
   usePopupDismiss({
@@ -1227,16 +1241,27 @@ export function CommandBoardStage() {
     toggleCommandBoardLaneCollapsed(commodoreId);
   }, []);
 
-  const handleOpenCard = useCallback((cardId: string, trigger: HTMLElement | null, target?: CardTarget) => {
+  const handleOpenCard = useCallback((
+    cardId: string,
+    trigger: HTMLElement | null,
+    target?: CardTarget,
+    section?: OpenObjectiveDetailRequest["section"],
+    fallbackTrigger?: HTMLElement | null,
+  ) => {
     if (canvasScrollRef.current && beforeDetailLeft.current === null) {
       beforeDetailLeft.current = canvasScrollRef.current.scrollLeft;
     }
     setCardTarget(target);
+    setSheetSection(section);
+    setSheetFocusNonce((n) => n + 1);
     lastOpenedCardTriggerRef.current = trigger;
+    lastOpenedCardFallbackRef.current = fallbackTrigger ?? trigger;
     setPendingMove(null);
     setMoveBarError(null);
     setPersonHoldMove(null);
     setQuickInstructCardId(null);
+    setFilterOpen(false);
+    setDoneMenuOpen(false);
     setCommandBoardSelectedCardId(cardId);
   }, []);
 
@@ -1282,7 +1307,7 @@ export function CommandBoardStage() {
         }}
         onQuickDispatch={(value) => handleDispatchCard(item, value)}
         onQuickTrayExited={handleQuickTrayExited}
-        onSelect={(el, target) => handleOpenCard(item.id, el, target)}
+        onSelect={(el, target, section, fallback) => handleOpenCard(item.id, el, target, section, fallback)}
         onOpenPacket={options?.onOpenPacket}
         onMoveTo={!sending ? (to) => triggerMoveIntent(item.id, to) : undefined}
         onSettleEnd={() => clearCardSettle(item.id)}
@@ -2443,6 +2468,8 @@ export function CommandBoardStage() {
               item={desktopSheet.presented.card}
               decisionTarget={typeof cardTarget === "string" ? cardTarget : undefined}
               conversationRequest={conversationRequest}
+              section={sheetSection}
+              focusNonce={sheetFocusNonce}
               objectiveId={desktopSheet.presented.card.id}
               language={language}
               autoFocusClose={!conversationRequest}
@@ -2454,6 +2481,7 @@ export function CommandBoardStage() {
               onSelectObjective={(nextId) => {
                 if (!itemMap.has(nextId)) return false;
                 setCardTarget(undefined);
+                setSheetSection(undefined);
                 setCommandBoardSelectedCardId(nextId);
                 return true;
               }}
@@ -2752,7 +2780,12 @@ function CommandBoardCard({
   readonly onQuickDispatch?: (value: CommodoreReferenceValue) => Promise<void>;
   /** 트레이 닫힘 모션이 끝나 언마운트될 때 — 형제 카드 FLIP 복귀 신호. */
   readonly onQuickTrayExited?: () => void;
-  readonly onSelect: (trigger: HTMLElement | null, target?: CardTarget) => void;
+  readonly onSelect: (
+    trigger: HTMLElement | null,
+    target?: CardTarget,
+    section?: OpenObjectiveDetailRequest["section"],
+    fallback?: HTMLElement | null,
+  ) => void;
   readonly onOpenPacket?: () => void;
   readonly onMoveTo?: (to: CommandBoardColumnId) => void;
   readonly onSettleEnd?: () => void;
@@ -2812,6 +2845,9 @@ function CommandBoardCard({
   const showReviewPill = item.column === "review"
     && Boolean(item.reviewNote)
     && (!showColumnBadge || item.reviewNote !== t("commanderTab.status.review"));
+  const retroRefsCount = shouldShowCardRetroRefsButton(item.objective)
+    ? (item.objective.retrospectiveRefs?.length ?? 0)
+    : 0;
 
   return (
     <article
@@ -2897,7 +2933,7 @@ function CommandBoardCard({
               key={target}
               className="command-board-review-pill is-decision"
               title={reason}
-              onClick={(event) => onSelect(event.currentTarget, target)}
+              onClick={(event) => onSelect(event.currentTarget, target, undefined, openButtonRef.current)}
             >
               <span className="command-board-review-head">
                 <strong>{t("commandBoard.decision.turn", { label: t(decisionLabelKey(target)) })}</strong>
@@ -2982,6 +3018,27 @@ function CommandBoardCard({
             <span className="command-board-card-updated">{formatRelativeTime(item.updatedAt, language)}</span>
           ) : null}
         </div>
+      ) : null}
+
+      {/* 개시·완료 전까지 실제 전달 확정된 지난 아쉬움 건수를 독립 버튼으로 표시한다. */}
+      {retroRefsCount > 0 ? (
+        <button
+          type="button"
+          className="command-board-card-retro-btn"
+          data-command-board-retro-trigger={item.id}
+          onClick={(event) => {
+            event.stopPropagation();
+            setMoveMenuOpen(false);
+            onSelect(event.currentTarget, undefined, "retroRefs", openButtonRef.current);
+          }}
+        >
+          <span className="command-board-card-conversation-text">
+            {retroRefsCount === 1
+              ? t("commandBoard.card.retroRefsOne")
+              : t("commandBoard.card.retroRefs", { n: retroRefsCount })}
+          </span>
+          <span className="command-board-review-arrow" aria-hidden="true">→</span>
+        </button>
       ) : null}
 
       {/* 지시 접수 상태 레일 (실제 이동 전까지 원래 열에 잔류하며 조용한 1줄 레일로 구별) */}

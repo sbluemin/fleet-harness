@@ -11,7 +11,6 @@ import type { LaunchService } from "./launch.js";
 import type { PrStatusService } from "./pr-status.js";
 import { RESULT_LIMITS } from "@fleet-console/protocol/features/objectives/shared/results";
 import { completionResultsSchema, resultPatchSchema } from "./schemas/results.js";
-import { createCommanderContext } from "./commander-context.js";
 import { EvidenceError, readSharedEvidence } from "./evidence.js";
 import { ObjectiveStoreError, type ObjectiveStore } from "./store.js";
 import { searchInputShape, searchObjectives } from "./search.js";
@@ -135,7 +134,6 @@ export const FLEET_MEMBER_TOOL_NAMES = [
 
 export function createObjectiveMcpTools(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, launch: LaunchService, prStatus?: PrStatusService): readonly ConsoleMcpTool[] {
   const { objectiveView: boardView } = createBoardViews(ctx, store);
-  const commanderContext = createCommanderContext();
   const objectiveView = (objective: Objective) => { prStatus?.refresh(objective.id); return boardView(store.find(objective.id) ?? objective); };
   /** 쓰기 응답은 확인과 새로 생긴 가리킴만 — 보드 전체는 read·mine 이 준다. 결과물이 바뀌면 PR 관측만 앞당긴다. */
   const added = <T extends { readonly id: string }>(before: readonly T[], after: readonly T[]): T | undefined => after.find((entry) => !before.some((prior) => prior.id === entry.id));
@@ -181,10 +179,6 @@ export function createObjectiveMcpTools(ctx: ObjectivesFeatureDeps, store: Objec
     if (!byRole[0]) throw new ObjectiveStoreError("unknown_member");
     return byRole[0].id;
   };
-  const sessionKeyOf = (objectiveId: string, sessionLabel?: string): string => {
-    const generation = ctx.consoleControl?.observe(objectiveId)?.generation;
-    return `${generation ?? ""}\0${sessionLabel ?? ""}`;
-  };
   /**
    * 지휘관이 제 목표를 읽었다 — 그 뒤의 계획·충족 판단은 사람의 변경을 다시 막지 않는다.
    * 지휘관의 첫 조회·변경분에만 `objective.commanderContext` 를 덧붙인다(구성원·빈 값에는 생략).
@@ -194,7 +188,7 @@ export function createObjectiveMcpTools(ctx: ObjectivesFeatureDeps, store: Objec
     const read = store.setEdited(objective.id, null);
     renumber(read);
     const view = objectiveView(read);
-    const context = commanderContext.read(read.id, sessionKeyOf(read.id, sessionLabel), store.standingDecisions(read.id));
+    const context = store.readCommanderContext(read, sessionLabel);
     return context ? { ...view, commanderContext: context } : view;
   };
 
