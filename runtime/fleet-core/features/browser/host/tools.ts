@@ -8,12 +8,12 @@ import type { BrowserScreenshotStore } from "./screenshot-store.js";
 
 const css = z.string().trim().min(1).max(200);
 const comparePlan = z.strictObject({
-  scope: css.describe("Unique region CSS selector in the main document."),
-  rows: css.describe("Row CSS selector inside scope (1–200 rows)."),
-  key: css.describe("CSS selector for a stable, unique visible name in each row."),
-  fields: z.array(css).min(1).max(12).describe("Visible text selectors, each unique in each row. Form controls are excluded."),
-  summary: z.array(css).max(5).optional().describe("Additional visible text selectors, each unique inside scope, e.g. a completion status."),
-}).describe("Compare text before and after this action only. Returns changed fields or comparable:false if rows cannot be paired. Use expect for async updates.");
+  scope: css,
+  rows: css,
+  key: css,
+  fields: z.array(css).min(1).max(12),
+  summary: z.array(css).max(5).optional(),
+});
 const compareSchema = z.toJSONSchema(comparePlan, { target: "draft-7" });
 delete compareSchema.$schema;
 
@@ -72,7 +72,7 @@ function failure(error: unknown): ToolResult {
   return text({ error: aborted ? "browser_call_interrupted" : "browser_tool_failed", message: aborted ? "The call was interrupted (the user stopped the agent or the tab closed). Do not retry automatically; read the page again if you continue." : message }, true);
 }
 
-const TAB_ID = { type: "string", description: "Target tab ID." };
+const TAB_ID = { type: "string" };
 
 /**
  * 서버 instructions — 공유·스페이스·작업 탭·제어권 원칙을 한 번만 말한다. 도구 설명은 각 도구의 고유 동작만 말하고 이 원칙을 되풀이하지 않는다.
@@ -80,14 +80,10 @@ const TAB_ID = { type: "string", description: "Target tab ID." };
  */
 export const BROWSER_MCP_INSTRUCTIONS = [
   "Use fleet-browser for fresh or public browsing. For the user's open tabs or existing sign-in, use fleet-chrome alone. Never switch on disconnect.",
-  "Fleet Browser is shared Console-wide and divided into spaces. All spaces share cookies and login state in one browser profile. Each commodore has one space, shared by that commodore and the commanders and members of its objectives. Sessions that belong to no commodore, and the person's own tabs, are in the default space.",
-  "Your current-tab selection is private; tabs are shared. For tab-targeted calls, omitted tabId uses your current-tab selection: the tab in your space that you last opened, navigated, or chose with tabs_select. Other agents and the person never change it. Closing the selected tab clears it.",
-  "Calls do not switch the displayed tab; tabs_select(show:true) reveals a tab.",
-  "tabs_context(all:true) lists the other spaces. Tabs in other spaces, and tabs in the default space that you did not open, are read-only and require explicit tabId; JavaScript is refused there.",
-  "Within a shared space, tabs owned or occupied by another participant are protected from writes, tabs_close, and space-wide resize_window (tab_owned_by_other). Use your own tab, pass explicit tabId for single-tab resize, or pass force:true on tabs_close/resize_window when overriding is intended.",
-  "The person can take control of your space (or hold the requested tab during a non-login handoff, while login handoffs and explicit manual control lock the whole space). tabs_context reports active human control scope (userControl and per-tab writesBlocked) using the same control state as Console so you can wait only on blocked writes while continuing allowed reads and unlocked-tab work. While locked, calls that change the locked tab/space state, all JavaScript calls, and in-flight wait_for on manual takeover are refused with browser_user_in_control. When control returns to the agent, prior element refs are invalidated (browser_ref_stale_after_user_control); re-observe with observe, read_page, or find before acting, or pass handoff.observe (selector or role/name only) on a non-login request to re-read one narrow public element on the same tab/document immediately after return.",
-  "Row-scoped refs (inside table rows or list items) record their row context at observation time; if the row's content changes before dispatch, input is blocked with browser_ref_row_changed (dispatched: false) — re-observe with observe({ since: \"<observationId>\" }) or observe({ since: \"last\" }) before retrying. For initial observation or change checks on large pages/tables, prefer observe and observe({ since: \"last\" }) (or read_page({ since: \"last\" })), which work across prior observe and read_page calls, or act/computer({ observe: \"delta\" }) to receive only changed rows, fresh refs, alerts, and changed page text without full-snapshot truncation.",
-].join("\n\n");
+  "All spaces share cookies and logins. Each commodore shares tabs with its objectives. Omit tabId for your private selection (last opened, navigated or selected, cleared on close). Only tabs_select(show:true) reveals it.",
+  "Tabs in other spaces and others' default-space tabs require explicit tabId and are read-only (no JS). Others' tabs in your space block writes. Only override ownership deliberately via force on tabs_close or resize_window.",
+  "Check tabs_context for writesBlocked. Human control blocks writes and JS on the handoff tab or the whole space for login/manual control. Manual takeover interrupts wait_for. After control returns or a row changes, refresh refs with observe before acting.",
+].join("\n");
 
 /** 열린 대화상자가 막는 호출인가 — 대화상자에 답하는 동작, 페이지에 닿지 않는 기다림, 이미 모아 둔 기록 읽기는 그대로 간다. */
 function touchesPage(id: string, args: Record<string, any>): boolean {
@@ -238,82 +234,83 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
    * 평탄 단일 타입 스키마(A2·고칠 것 1) — 중첩 `anyOf`와 배열 `type`을 제거해 Antigravity(Gemini)·Claude·OpenAI
    * 전 런타임에서 `act`/`observe`/`wait_for`/`form_input`이 누락·속성 소실 없이 온전히 노출되게 한다.
    * 방식 혼합 금지(ref/selector/role 중 하나, within 중첩 금지)는 서비스의 `targetShapeValid`와 MCP 인자 정규화가 강제한다.
+   * 인자 주석이 생략되는 런타임에서도 각 도구만 보고 부를 수 있게 대상 규칙은 본문에 한 번씩 싣는다.
    */
+  const rowScope = 'Only within.role="row" accepts cells instead of name/exact. Fleet Browser matches all distinct cell texts exactly.';
+  const targetUsage = `Match one by ref alone (copy from observe/read_page/find), CSS selector or accessible role (optional name, exact by default). Only selector/role allow within for a unique ancestor in the same forms. ${rowScope}`;
+  const refFreeTargetUsage = `a unique CSS selector or accessible role (optional name, exact by default), optionally within a unique ancestor of either form. Omit refs. ${rowScope}`;
+  const elementChecks = "Element checks require target. Pair attribute with equals. text matches trimmed text exactly.";
+  const sinceUsage = 'Set since to "last" or an observe/read_page observationId for changes, fresh refs and alerts (full snapshot fallback).';
   const scopeSchema = {
     type: "object",
-    description: "Unique ancestor scope: pass exactly one of ref, selector, or role (+ optional name/exact). Never combine modes.",
     properties: {
-      ref: { type: "string", description: "Element ref from observe/read_page/find." },
-      selector: { type: "string", description: "Unique CSS selector." },
-      role: { type: "string", description: "Accessible role (e.g. button, textbox, link)." },
-      name: { type: "string", description: "Accessible name." },
-      exact: { type: "boolean", description: "Exact name match. Default true." },
+      ref: { type: "string" },
+      selector: { type: "string" },
+      role: { type: "string" },
+      name: { type: "string" },
+      exact: { type: "boolean" },
     },
     additionalProperties: false,
   };
   const targetSchema = {
     type: "object",
-    description: "Exactly one of ref, selector, or role/name; never combine them. selector and role/name take an optional within: a unique ancestor in one of the same forms. A ref is already unique and takes no within.",
     properties: {
-      ref: { type: "string", description: "Exactly as observe/read_page/find printed it; never invent or edit." },
-      selector: { type: "string", description: "Unique CSS selector." },
-      role: { type: "string", description: "Accessible role (e.g. button, textbox, link)." },
-      name: { type: "string", description: "Accessible name." },
-      exact: { type: "boolean", description: "Exact name match. Default true." },
+      ref: { type: "string" },
+      selector: { type: "string" },
+      role: { type: "string" },
+      name: { type: "string" },
+      exact: { type: "boolean" },
       within: { ...scopeSchema, properties: { ...scopeSchema.properties,
-        cells: { type: "array", minItems: 1, maxItems: 10, items: { type: "string", minLength: 1 }, description: "With role:'row' only, instead of name/exact. Match a single row containing all distinct exact cell texts." },
+        cells: { type: "array", minItems: 1, maxItems: 10, items: { type: "string", minLength: 1 } },
       } },
     },
     additionalProperties: false,
   };
   const handoffObserveScopeSchema = {
     type: "object",
-    description: "Unique ancestor scope for post-return public observation: pass exactly one of selector or role (+ optional name/exact, or cells with role:'row'). Never pass ref.",
     properties: {
-      selector: { type: "string", description: "Unique CSS selector." },
-      role: { type: "string", description: "Accessible role (e.g. main, region, row)." },
-      name: { type: "string", description: "Accessible name." },
-      exact: { type: "boolean", description: "Exact name match. Default true." },
-      cells: { type: "array", minItems: 1, maxItems: 10, items: { type: "string", minLength: 1 }, description: "With role:'row' only, instead of name/exact. Match a single row containing all distinct exact cell texts." },
+      selector: { type: "string" },
+      role: { type: "string" },
+      name: { type: "string" },
+      exact: { type: "boolean" },
+      cells: { type: "array", minItems: 1, maxItems: 10, items: { type: "string", minLength: 1 } },
     },
     additionalProperties: false,
   };
   const handoffObserveTargetSchema = {
     type: "object",
-    description: "Narrow public element to re-read after return: pass exactly one of selector or role/name, optionally with within. Never pass ref (refs are invalidated on user control return).",
     properties: {
-      selector: { type: "string", description: "Unique CSS selector." },
-      role: { type: "string", description: "Accessible role (e.g. link, heading, status)." },
-      name: { type: "string", description: "Accessible name." },
-      exact: { type: "boolean", description: "Exact name match. Default true." },
+      selector: { type: "string" },
+      role: { type: "string" },
+      name: { type: "string" },
+      exact: { type: "boolean" },
       within: handoffObserveScopeSchema,
     },
     additionalProperties: false,
   };
   const handoffObserveSchema = {
     type: "object",
-    description: "Optional narrow public element to re-read on the same tab and same document immediately after control returns (action:'request' only; excluded for login handoffs, changed documents, ambiguous targets, and form/sensitive inputs). Observed URL/href strip userinfo, query, and hash; skipped responses omit URLs. Read-only; never chains follow-up actions.",
     properties: {
       target: handoffObserveTargetSchema,
       attributes: {
         type: "array",
         maxItems: 10,
         items: { type: "string", minLength: 1, maxLength: 64 },
-        description: `Optional allowlisted public DOM attributes only (${HANDOFF_OBSERVE_ALLOWED_ATTRIBUTES.join(", ")}). href returns public origin+pathname only (no userinfo, query, or hash); arbitrary/data/input attributes are rejected.`,
+        description: `Only ${HANDOFF_OBSERVE_ALLOWED_ATTRIBUTES.join(", ")}. URLs expose origin and path only.`,
       },
     },
     required: ["target"],
     additionalProperties: false,
   };
-  const conditionSchema = { type: "object", properties: { target: targetSchema, state: { type: "string", enum: ["visible", "hidden", "enabled", "disabled", "checked", "unchecked"] }, attribute: { type: "string" }, equals: { type: "string" }, value: { type: "string" }, text: { type: "string", description: "Exact trimmed text content match on target." }, text_contains: { type: "string", description: "Substring match on target text content." }, url: { type: "string", description: "Exact URL match." }, url_prefix: { type: "string", description: "URL prefix match (startsWith)." }, url_contains: { type: "string", description: "URL substring match (includes)." } }, additionalProperties: false };
+  const conditionSchema = { type: "object", properties: { target: targetSchema, state: { type: "string", enum: ["visible", "hidden", "enabled", "disabled", "checked", "unchecked"] }, attribute: { type: "string" }, equals: { type: "string" }, value: { type: "string" }, text: { type: "string" }, text_contains: { type: "string" }, url: { type: "string" }, url_prefix: { type: "string" }, url_contains: { type: "string" } }, additionalProperties: false };
   const waitConditionSchema = {
     type: "object",
     properties: {
       ...conditionSchema.properties,
-      network_url_contains: { type: "string", description: "Match finished request URL substring." },
-      status_min: { type: "integer", minimum: 100, maximum: 599, description: "Min HTTP status for network_url_contains." },
-      status_max: { type: "integer", minimum: 100, maximum: 599, description: "Max HTTP status for network_url_contains." },
-      network_idle_ms: { type: "integer", minimum: 0, maximum: 10000, description: "Wait until no in-flight requests for this many ms." },
+      network_url_contains: { type: "string" },
+      status_min: { type: "integer", minimum: 100, maximum: 599 },
+      status_max: { type: "integer", minimum: 100, maximum: 599 },
+      network_idle_ms: { type: "integer", minimum: 0, maximum: 10000 },
     },
     additionalProperties: false,
   };
@@ -325,8 +322,8 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
       return [{ type: "text", text: JSON.stringify(await service.readPage(objectiveId, { tabId, within: options?.within, filter: "interactive", maxChars: options?.maxChars ?? 6000, ...(mode === "delta" ? { delta: true } : {}) })) }];
     } catch (error) { return [{ type: "text", text: JSON.stringify({ observationError: error instanceof Error ? error.message : "unavailable", retryInput: false }) }]; }
   };
-  const observe = spec("observe", 'Observe without images. Omit target for a bounded accessibility snapshot (default 12000 chars) with observation-scoped refs; prefer this for initial observation and change checks on large pages/tables. Pass since ("last" or a prior observationId, e.g. "o11") to return only added/removed/changed lines (with fresh refs), new alerts, and changed page text across prior observe/read_page calls, safely falling back to a full snapshot on navigation, scope mismatch, or large diffs. Use within/max_depth/max_chars to narrow it. Supply target for a small state result (visible, enabled, checked, value, text, requested attributes). Targets are unique ref, role/name (exact by default), or CSS selector, optionally within a unique scope. No match and ambiguous matches are distinct errors.', {
-    type: "object", properties: { target: targetSchema, within: targetSchema, since: { type: "string", description: 'Previous observationId (e.g. "o11") or "last" to return only changed/added/removed lines (with fresh refs), new alerts/status, and changed page text. Works across prior observe and read_page calls.' }, form_errors: { type: "boolean", description: "Return only invalid field labels and reason codes, optionally within a scope. Omit target." }, filter: { type: "string", enum: ["interactive", "all"] }, max_depth: { type: "integer", minimum: 0, maximum: 100 }, max_chars: { type: "integer", minimum: 200, maximum: 50000 }, attributes: { type: "array", maxItems: 20, items: { type: "string" } }, tabId: TAB_ID }, additionalProperties: false,
+  const observe = spec("observe", `Accessibility snapshot with refs (interactive, 12000 chars by default). ${sinceUsage} Choose at most one of since, target (state and attributes) or form_errors (invalid fields and reasons). Scope snapshots/errors with within, elements with target.within. ${targetUsage}`, {
+    type: "object", properties: { target: targetSchema, within: targetSchema, since: { type: "string" }, form_errors: { type: "boolean" }, filter: { type: "string", enum: ["interactive", "all"] }, max_depth: { type: "integer", minimum: 0, maximum: 100 }, max_chars: { type: "integer", minimum: 200, maximum: 50000 }, attributes: { type: "array", maxItems: 20, items: { type: "string" } }, tabId: TAB_ID }, additionalProperties: false,
   }, "read", async (args, objectiveId) => {
     const since = typeof args.since === "string" && args.since.trim() ? args.since.trim() : undefined;
     if (args.form_errors === true) {
@@ -341,8 +338,8 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
     }
     return text(await service.readPage(objectiveId, { tabId: args.tabId, within: args.within, filter: args.filter ?? "interactive", maxDepth: args.max_depth, maxChars: args.max_chars, ...(since ? { since } : {}) }));
   });
-  const waitFor = spec("wait_for", "Wait for a URL, element, or network condition without sending input. Supports url/url_prefix/url_contains, element state/attribute/value/text/text_contains, network_url_contains (+ status_min/status_max), and network_idle_ms. Timeouts return matched=false unless require_match=true. Prefer this to sleeps.", {
-    type: "object", properties: { condition: waitConditionSchema, timeout_ms: { type: "integer", minimum: 0, maximum: 30000 }, require_match: { type: "boolean", description: "When true, return an error (browser_condition_unmet) on timeout so browser_batch stops before subsequent steps. Default false." }, tabId: TAB_ID }, required: ["condition"], additionalProperties: false,
+  const waitFor = spec("wait_for", `Wait for URL, element or network conditions separately. ${elementChecks} Status bounds require network_url_contains (finished requests). network_idle_ms measures continuous inactivity. Timeout returns matched=false or errors with require_match. ${targetUsage}`, {
+    type: "object", properties: { condition: waitConditionSchema, timeout_ms: { type: "integer", minimum: 0, maximum: 30000 }, require_match: { type: "boolean" }, tabId: TAB_ID }, required: ["condition"], additionalProperties: false,
   }, "read", async (args, objectiveId, signal) => {
     const result = await waitForBrowser(service, objectiveId, args.condition as BrowserCondition, args.tabId, signal, args.timeout_ms);
     if (args.require_match === true && !result.matched) {
@@ -350,8 +347,8 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
     }
     return text(result);
   });
-  const act = spec("act", 'Act on a unique element: click, fill, select, check, uncheck, hover, press, upload. Use ref or role/name/selector with optional within. fill accepts optional submit_key (e.g. Enter); upload takes files within allowed roots. Optional expect or observe ("delta" for changes since the last observation without snapshot truncation, "snapshot", or "screenshot") check state after input without retrying.', {
-    type: "object", properties: { action: { type: "string", enum: ["click", "fill", "select", "check", "uncheck", "hover", "press", "upload"] }, target: targetSchema, value: { type: "string", description: 'Value for fill, select, or press key (booleans/numbers accepted for fill/check).' }, submit_key: { type: "string", description: 'Optional key to press after fill (e.g. "Enter").' }, files: { type: "array", minItems: 1, maxItems: 10, items: { type: "string" }, description: "Local file paths for upload (within allowed Theater/Objective shared roots)." }, compare: compareSchema, expect: conditionSchema, timeout_ms: { type: "integer", minimum: 0, maximum: 30000 }, observe: { type: "string", enum: ["none", "snapshot", "delta", "screenshot"], description: 'Optional post-action observation: "delta" returns only changes since the last observation (falls back to full snapshot if none); default "none".' }, observe_within: scopeSchema, observe_max_chars: { type: "integer", minimum: 200, maximum: 50000, description: "Max chars for post-action snapshot or delta (default 6000)." }, tabId: TAB_ID }, required: ["action", "target"], additionalProperties: false,
+  const act = spec("act", `Act once on a control. ${targetUsage} Supply value for fill, select or press (key chord). Only fill takes submit_key. Upload needs a file input and files within allowed Theater/Objective roots. Verify via expect (URL or element) or observe (delta since last snapshot). ${elementChecks} Fleet Browser compare tracks visible non-form text via CSS selectors (unique scope, 1–200 rows, stable unique key and unique fields per row, optional summary in scope). Use expect for async updates.`, {
+    type: "object", properties: { action: { type: "string", enum: ["click", "fill", "select", "check", "uncheck", "hover", "press", "upload"] }, target: targetSchema, value: { type: "string" }, submit_key: { type: "string" }, files: { type: "array", minItems: 1, maxItems: 10, items: { type: "string" } }, compare: compareSchema, expect: conditionSchema, timeout_ms: { type: "integer", minimum: 0, maximum: 30000 }, observe: { type: "string", enum: ["none", "snapshot", "delta", "screenshot"] }, observe_within: scopeSchema, observe_max_chars: { type: "integer", minimum: 200, maximum: 50000 }, tabId: TAB_ID }, required: ["action", "target"], additionalProperties: false,
   }, "write", async (args, objectiveId, signal, caller) => {
     // 배치 안에서도 입력을 보내기 전에 비교 범위를 검증한다.
     const parsed = args.compare === undefined ? undefined : comparePlan.safeParse(args.compare);
@@ -378,12 +375,12 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
     const comparison = plan ? compareActionSnapshots(plan, before, after) : undefined;
     return { content: [{ type: "text", text: JSON.stringify({ input: dispatch, verification, retryInput: false, comparison, ...(sideEffects ? { sideEffects } : {}) }) }, ...await observation(args.observe, objectiveId, args.tabId, signal, caller, { within: args.observe_within as BrowserTarget | undefined, maxChars: typeof args.observe_max_chars === "number" ? args.observe_max_chars : undefined })], isError: false };
   });
-  const capture = spec("capture", `Explicit screenshot only. Waits for native pane/layout readiness. Returns ${deps.screenshotDelivery === "inline" ? "an image" : "a local image file"} with actual pixel size, CSS capture area, offset and geometry version. Never infer page-action success from capture. Input coordinates remain viewport CSS pixels.`, {
+  const capture = spec("capture", `Capture ${deps.screenshotDelivery === "inline" ? "an image" : "a local image file"} with scale, offset and geometry. Optional region [x,y,width,height] in viewport CSS pixels. Verify actions separately.`, {
     type: "object", properties: { tabId: TAB_ID, region: { type: "array", items: { type: "number" }, minItems: 4, maxItems: 4 } }, additionalProperties: false,
   }, "read", async (args, objectiveId, signal, caller) => ({ content: await screenshotBlock(objectiveId, args.tabId, signal, args.region ? { x: args.region[0], y: args.region[1], width: args.region[2], height: args.region[3] } : undefined, caller), isError: false }));
 
-  const navigate = spec("navigate", "Default for public URLs and independent browsing. Navigate to HTTP(S), back, forward or reload. With no target or current tab, a URL opens a new Fleet tab in your space. Navigating within your space selects that tab.", {
-    type: "object", properties: { url: { type: "string", description: "Absolute URL, or one of \"back\", \"forward\", \"reload\"." }, tabId: TAB_ID }, required: ["url"], additionalProperties: false,
+  const navigate = spec("navigate", "Open an absolute HTTP(S) URL for fresh/public browsing, or pass back, forward or reload. A URL creates a tab if none targeted or selected.", {
+    type: "object", properties: { url: { type: "string" }, tabId: TAB_ID }, required: ["url"], additionalProperties: false,
   }, "open", async (args, objectiveId, _signal, caller) => {
     const result = await service.navigate(objectiveId, String(args.url), "agent", args.tabId ?? null, caller);
     // 로드 중에 뜬 대화상자로 끝났다 — 항해는 이미 페이지에 갔다.
@@ -391,21 +388,21 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
     return text({ ok: result.ok, error, tab: { tabId: result.tab.id, url: result.tab.url, title: result.tab.title }, ...tabsContext(objectiveId, caller) }, !result.ok);
   });
 
-  const computer = spec("computer", "Use a mouse and keyboard on a Fleet Browser tab and take screenshots. Coordinates are CSS pixels relative to the viewport origin. For zoom crops, add the reported capture offset to image points. Actions: screenshot, left_click, right_click, double_click, triple_click, type, key, scroll, scroll_to, left_click_drag, hover, wait, zoom, accept_dialog, dismiss_dialog. Prefer element refs from read_page/find for clicks and scroll_to before coordinate clicks. Click actions accept ref or coordinate; ref scrolls into view, hit-tests, then dispatches a real pointer. Replies report input dispatched (not page success) plus hit diagnostics. type inserts text (Unicode ok; newlines press Enter). key uses xdotool names (Return, Tab, Escape, cmd+a). accept_dialog/dismiss_dialog close an open alert or answer a confirm with OK/Cancel respectively. No automatic screenshot. Use act for ordinary controls, capture for images, or the observe option (delta/snapshot/screenshot) for optional post-action observation.", {
+  const computer = spec("computer", "Click/hover by observed ref or coordinate, scroll_to by ref. Use viewport CSS [x,y] from capture, applying scale then crop offset. Drag from start_coordinate to coordinate. Pass text for type (newline presses Enter) or key (xdotool chord). Only Fleet Browser requires dialog_id from tabs_context or refusal to accept/dismiss dialogs. Verify effects via capture or Fleet Browser observe (delta for changes).", {
     type: "object", properties: {
-      observe: { type: "string", enum: ["none", "snapshot", "delta", "screenshot"], description: 'Optional post-action observation ("delta" returns only changes since the last observation); default none.' },
+      observe: { type: "string", enum: ["none", "snapshot", "delta", "screenshot"] },
       action: { type: "string", enum: ["screenshot", "left_click", "right_click", "double_click", "triple_click", "type", "key", "scroll", "scroll_to", "left_click_drag", "hover", "wait", "zoom", "accept_dialog", "dismiss_dialog"] },
-      coordinate: { type: "array", items: { type: "number" }, minItems: 2, maxItems: 2, description: "[x, y] in viewport CSS pixels. Add the capture offset when using a zoom crop." },
-      geometry_version: { type: "string", description: "Geometry from capture; reject coordinate input if viewport changed. Recommended for coordinates." },
-      start_coordinate: { type: "array", items: { type: "number" }, minItems: 2, maxItems: 2, description: "Drag start for left_click_drag." },
-      text: { type: "string", description: "Text for type, or the key chord for key." },
+      coordinate: { type: "array", items: { type: "number" }, minItems: 2, maxItems: 2 },
+      geometry_version: { type: "string", description: "From capture to reject stale coordinates." },
+      start_coordinate: { type: "array", items: { type: "number" }, minItems: 2, maxItems: 2 },
+      text: { type: "string" },
       scroll_direction: { type: "string", enum: ["up", "down", "left", "right"] },
       scroll_amount: { type: "number", description: "Wheel notches (default 3)." },
-      ref: { type: "string", description: "Element ref (ref_N) for scroll_to, hover, or click actions." },
-      duration: { type: "number", description: "Seconds for wait (max 10)." },
-      region: { type: "array", items: { type: "number" }, minItems: 4, maxItems: 4, description: "[x, y, width, height] for zoom." },
-      dialog_id: { type: "string", description: "Required for accept_dialog/dismiss_dialog: the open dialog's id from tabs_context or the refusal message." },
-      prompt_text: { type: "string", description: "Optional text to submit on accept_dialog for a prompt dialog." },
+      ref: { type: "string" },
+      duration: { type: "number", description: "Wait seconds (max 10)." },
+      region: { type: "array", items: { type: "number" }, minItems: 4, maxItems: 4, description: "Zoom [x,y,width,height]." },
+      dialog_id: { type: "string" },
+      prompt_text: { type: "string", description: "For accept_dialog on prompts." },
       tabId: TAB_ID,
     }, required: ["action"], additionalProperties: false,
   }, (args) => args.action === "screenshot" || args.action === "zoom" || args.action === "wait" ? "read" : "write", async (args, objectiveId, signal, caller) => {
@@ -479,20 +476,20 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
     return { content: [{ type: "text", text: summary }, ...(sideEffects ? [{ type: "text" as const, text: JSON.stringify({ sideEffects }) }] : []), ...await observation(args.observe, objectiveId, tabId, signal, caller)], isError: false };
   });
 
-  const readPage = spec("read_page", 'Get an accessibility-tree representation of the page as an indented list. Interactive elements carry observation-scoped ref ids for form_input, computer clicks/scroll_to and find. filter "interactive" keeps only buttons/links/inputs. Pass since ("last" or a prior observationId) to return only changed interactive lines with row context, fresh refs, alerts, and changed page text instead of the full tree. Prefer observe / observe({ since: "last" }) for structured observations on large pages/tables. Output is capped (default 50000 chars); pass max_chars to change it.', {
-    type: "object", properties: { filter: { type: "string", enum: ["interactive", "all"] }, since: { type: "string", description: 'Previous observationId (e.g. "o11") or "last" to return only changed interactive lines (with row context and fresh refs), alerts, and changed page text.' }, max_chars: { type: "number" }, tabId: TAB_ID }, additionalProperties: false,
+  const readPage = spec("read_page", `Accessibility tree text with interactive refs (50000 chars by default). ${sinceUsage}`, {
+    type: "object", properties: { filter: { type: "string", enum: ["interactive", "all"] }, since: { type: "string" }, max_chars: { type: "number" }, tabId: TAB_ID }, additionalProperties: false,
   }, "read", async (args, objectiveId) => {
     const since = typeof args.since === "string" && args.since.trim() ? args.since.trim() : undefined;
     const page = await service.readPage(objectiveId, { tabId: args.tabId ?? null, filter: args.filter ?? (since ? "interactive" : undefined), maxChars: typeof args.max_chars === "number" ? args.max_chars : 50_000, ...(since ? { since } : {}) });
     return text(page.text || "(empty page)");
   });
 
-  const find = spec("find", "Search the page's accessibility tree by role and display name (query), or look up a specific element by ref ID (ref). Name/role search never matches ref IDs. Pass either query or ref, not both. Preserves prior observe refs.", {
-    type: "object", properties: { query: { type: "string", minLength: 1, maxLength: 400, description: "Search words matched against element role and accessible name only (never ref IDs)." }, ref: { type: "string", minLength: 1, maxLength: 128, description: "Exact element ref ID to look up separately from role/name search." }, tabId: TAB_ID }, additionalProperties: false,
+  const find = spec("find", "Pass exactly one of query (role/name words only) or ref (exact ID). Preserves observe refs.", {
+    type: "object", properties: { query: { type: "string", minLength: 1, maxLength: 400 }, ref: { type: "string", minLength: 1, maxLength: 128 }, tabId: TAB_ID }, additionalProperties: false,
   }, "read", async (args, objectiveId) => text(await findInBrowser(service, objectiveId, { query: typeof args.query === "string" ? args.query : undefined, ref: typeof args.ref === "string" ? args.ref : undefined, tabId: args.tabId ?? null })));
 
-  const formInput = spec("form_input", "Set a form control's value by element ref from observe, read_page, or find. Pass \"true\"/\"false\" (or boolean) for checkboxes/radios, option value or text for selects, strings for text inputs and editable areas. Fires input/change events.", {
-    type: "object", properties: { ref: { type: "string" }, value: { type: "string", description: 'Value to set: string for text/select, or "true"/"false" for checkboxes/radios (booleans and numbers are also accepted).' }, tabId: TAB_ID }, required: ["ref", "value"], additionalProperties: false,
+  const formInput = spec("form_input", "Set an observed ref and fire input/change. Use strings for text, option value or label for selects, \"true\"/\"false\" for checkboxes/radios.", {
+    type: "object", properties: { ref: { type: "string" }, value: { type: "string" }, tabId: TAB_ID }, required: ["ref", "value"], additionalProperties: false,
   }, "write", async (args, objectiveId, signal, caller) => {
     const baseline = service.captureSideEffectBaseline?.(objectiveId, caller.spaceId, args.tabId ?? null);
     const result = await service.formInput(objectiveId, String(args.ref), args.value, args.tabId ?? null);
@@ -500,22 +497,22 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
     return text({ ref: args.ref, result, ...(sideEffects ? { sideEffects } : {}) });
   });
 
-  const getPageText = spec("get_page_text", 'Extract the visible text of the page (article/main content first, falling back to body), including open Shadow DOM and same-origin iframes. Ideal for reading static docs and long articles; for checking changes since a prior observation or acting on rows/controls, prefer observe({ since: "last" }).', {
+  const getPageText = spec("get_page_text", "Read visible article/main text or body, including open shadow DOM and same-origin frames.", {
     type: "object", properties: { tabId: TAB_ID }, additionalProperties: false,
   }, "read", async (args, objectiveId) => text(await service.pageText(objectiveId, args.tabId ?? null)));
 
-  const consoleMessages = spec("read_console_messages", "Get console output (log, info, warn, error, debug) and uncaught exceptions from the tab, newest last. pattern is a case-insensitive regex matched against each line's text or level; an invalid pattern is ignored and every line is returned. limit keeps the newest N lines (default 100). Pass a pattern when you are looking for something specific.", {
+  const consoleMessages = spec("read_console_messages", "Console and uncaught errors, newest last (default 100). pattern filters text or level by case-insensitive regex. Invalid regex disables filtering.", {
     type: "object", properties: { pattern: { type: "string" }, limit: { type: "number" }, tabId: TAB_ID }, additionalProperties: false,
   }, "read", async (args, objectiveId) => text(service.consoleMessages(objectiveId, { tabId: args.tabId ?? null, pattern: args.pattern, limit: args.limit }).map((entry) => `${new Date(entry.at).toISOString()} [${entry.level}] ${entry.text}${entry.url ? ` (${entry.url}:${entry.line ?? 0})` : ""}`).join("\n") || "(no console messages)"));
 
-  const network = spec("read_network_requests", "List network requests made by the tab since last navigation, or inspect one request's sanitized diagnostic metadata and response body by requestId (max 64 KB). Supports pattern (regex), resourceType, errors_only (status >= 400 or failed), include_previous_navigation (failed requests from the immediately preceding navigation only, default false), and includeDataUrls.", {
+  const network = spec("read_network_requests", "List requests since navigation by regex pattern or comma-separated resourceType. errors_only keeps failures and HTTP 400+. include_previous_navigation adds only previous navigation failures. Use requestId for sanitized diagnostics and body (64 KB max).", {
     type: "object",
     properties: {
       pattern: { type: "string" },
-      resourceType: { type: "string", description: "Filter by resource type (e.g. XHR, Fetch, Document); comma-separated allowed." },
-      errors_only: { type: "boolean", description: "Keep only failed requests or status >= 400." },
-      include_previous_navigation: { type: "boolean", description: "Include failed requests (status >= 400 or network error) from the immediately preceding navigation (default false)." },
-      includeDataUrls: { type: "boolean", description: "Include inline data: URIs (default false)." },
+      resourceType: { type: "string" },
+      errors_only: { type: "boolean" },
+      include_previous_navigation: { type: "boolean" },
+      includeDataUrls: { type: "boolean" },
       limit: { type: "number" },
       requestId: { type: "string" },
       tabId: TAB_ID,
@@ -539,12 +536,12 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
     );
   });
 
-  const javascript = spec("javascript_tool", "Execute JavaScript in the page and return the awaited, JSON-serialized result. Its effects live only in this page session and are never written to source files, so it serves inspection and debugging; a UI change is made in source code.", {
+  const javascript = spec("javascript_tool", "Run page JavaScript for debugging. Returns the awaited JSON result. Source files stay unchanged.", {
     type: "object", properties: { code: { type: "string", minLength: 1, maxLength: 20_000 }, tabId: TAB_ID }, required: ["code"], additionalProperties: false,
   }, "write", async (args, objectiveId) => { const result = await service.evaluate(objectiveId, String(args.code), args.tabId ?? null); return result.error ? text({ error: "javascript_failed", message: result.error }, true) : text(result.value === undefined ? "undefined" : result.value); });
 
-  const resizeWindow = spec("resize_window", "Set the viewport of your space's tabs, or only one tab when tabId is provided. Presets: mobile (375x812), tablet (768x1024), or desktop (clears emulation and follows the native pane size). Arbitrary width/height emulates that CSS size (not the previous preset). Optionally emulate prefers-color-scheme. Space-wide resize is refused with tab_owned_by_other if other participants hold tabs in your space unless force:true is passed (prefer explicit tabId). The person sees the same size and a “set by agent” mark.", {
-    type: "object", properties: { preset: { type: "string", enum: ["mobile", "tablet", "desktop"] }, width: { type: "number", description: "CSS px width to emulate. With desktop/responsive, this locks an emulated size instead of the native pane." }, height: { type: "number", description: "CSS px height to emulate." }, colorScheme: { type: "string", enum: ["light", "dark", "system"] }, tabId: TAB_ID, force: { type: "boolean", description: "Allow space-wide resize (or resizing another participant's tab) when other participants hold tabs in your space. Default false." } }, additionalProperties: false,
+  const resizeWindow = spec("resize_window", "Resize the entire space unless tabId targets one tab. Use mobile (375x812), tablet (768x1024), desktop (native) or explicit CSS width and height. force overrides others' tab ownership.", {
+    type: "object", properties: { preset: { type: "string", enum: ["mobile", "tablet", "desktop"] }, width: { type: "number" }, height: { type: "number" }, colorScheme: { type: "string", enum: ["light", "dark", "system"] }, tabId: TAB_ID, force: { type: "boolean" } }, additionalProperties: false,
   }, "change", async (args, objectiveId, _signal, caller) => {
     const preset = args.preset === "desktop" ? "responsive" : args.preset;
     const targetTabId = typeof args.tabId === "string" && args.tabId ? args.tabId : undefined;
@@ -554,31 +551,31 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
     return text({ viewport, ...(targetTabId ? { tabId: targetTabId, scope: "tab" } : { scope: "space" }) });
   });
 
-  const tabsContextTool = spec("tabs_context", "Fleet Browser tabs only. For a tab the user already has open, call fleet-chrome tabs_context(all:true) instead. Lists IDs, URLs, titles, owners, current/displayed tabs, viewport overrides and write restrictions. all includes other Fleet spaces.", { type: "object", properties: { all: { type: "boolean" } }, additionalProperties: false }, "none", async (args, objectiveId, _signal, caller) => text(tabsContext(objectiveId, caller, args.all === true)));
-  const tabsCreate = spec("tabs_create", "Open a fresh Fleet tab without the user's Chrome session. Returns the current tabId. Prefer navigate for a known public URL.", { type: "object", properties: {}, additionalProperties: false }, "change", async (_args, objectiveId, _signal, caller) => { const tab = await service.createTab(objectiveId, null, "agent", { caller }); return text({ tabId: tab.id }); });
-  const tabsClose = spec("tabs_close", "Close one tab in your space. Refuses tabs owned or occupied by another participant (tab_owned_by_other) unless force:true is passed.", { type: "object", properties: { tabId: { type: "string" }, force: { type: "boolean", description: "Allow closing a tab owned or occupied by another participant in your space. Default false." } }, required: ["tabId"], additionalProperties: false }, "change", async (args, objectiveId, _signal, caller) => {
+  const tabsContextTool = spec("tabs_context", "List Fleet tabs, selection, owners and control locks. all includes other spaces. For the user's open tabs use fleet-chrome tabs_context(all:true) only.", { type: "object", properties: { all: { type: "boolean" } }, additionalProperties: false }, "none", async (args, objectiveId, _signal, caller) => text(tabsContext(objectiveId, caller, args.all === true)));
+  const tabsCreate = spec("tabs_create", "Open a blank Fleet tab and return its tabId. Prefer navigate for known URLs.", { type: "object", properties: {}, additionalProperties: false }, "change", async (_args, objectiveId, _signal, caller) => { const tab = await service.createTab(objectiveId, null, "agent", { caller }); return text({ tabId: tab.id }); });
+  const tabsClose = spec("tabs_close", "Close a tab in your space. force overrides another participant's ownership or use.", { type: "object", properties: { tabId: { type: "string" }, force: { type: "boolean" } }, required: ["tabId"], additionalProperties: false }, "change", async (args, objectiveId, _signal, caller) => {
     const tabId = String(args.tabId);
     service.assertOwnTab(objectiveId, caller, tabId, { checkOwnership: true, force: args.force === true, action: "close" });
     await service.closeTab(objectiveId, tabId);
     return text({ closed: tabId, ...tabsContext(objectiveId, caller) });
   });
-  const tabsSelect = spec("tabs_select", "Make a tab in your space your current tab. show reveals it on the person's screen.", { type: "object", properties: { tabId: { type: "string" }, show: { type: "boolean" } }, required: ["tabId"], additionalProperties: false }, "change", async (args, objectiveId, _signal, caller) => {
+  const tabsSelect = spec("tabs_select", "Select a tab in your space privately. show reveals it to the user.", { type: "object", properties: { tabId: { type: "string" }, show: { type: "boolean" } }, required: ["tabId"], additionalProperties: false }, "change", async (args, objectiveId, _signal, caller) => {
     const tabId = String(args.tabId);
     service.setCurrentTab(objectiveId, caller, tabId);
     if (args.show === true) await service.selectTab(objectiveId, tabId);
     return text(tabsContext(objectiveId, caller));
   });
 
-  const compareTabs = spec("compare_tabs", "Compare element state or page dimensions across two distinct owned tabs in your space in one call. Returns both observed values, each observation timestamp, and the equality verdict. Does not guarantee atomic simultaneity and refuses foreign-space or read-only tabs.", {
+  const compareTabs = spec("compare_tabs", `Compare selected fields across two distinct owned tabs in your space (non-atomic, default expect="equal"). page_dimensions excludes target and attributes. element_state requires target and allows nonsensitive attributes. Use ${refFreeTargetUsage}`, {
     type: "object",
     properties: {
-      left_tab_id: { type: "string", minLength: 1, description: "First owned tab ID in your space." },
-      right_tab_id: { type: "string", minLength: 1, description: "Second distinct owned tab ID in your space." },
-      kind: { type: "string", enum: ["element_state", "page_dimensions"], description: 'Comparison item: "element_state" (requires target) or "page_dimensions" (innerWidth, innerHeight, devicePixelRatio, documentWidth, documentHeight).' },
+      left_tab_id: { type: "string", minLength: 1 },
+      right_tab_id: { type: "string", minLength: 1 },
+      kind: { type: "string", enum: ["element_state", "page_dimensions"] },
       target: targetSchema,
-      attributes: { type: "array", maxItems: 20, items: { type: "string" }, description: 'Optional DOM attributes to include when kind is "element_state".' },
-      fields: { type: "array", maxItems: 20, items: { type: "string" }, description: "Optional subset of fields to compare for equality." },
-      expect: { type: "string", enum: ["equal", "different"], description: 'Declared verdict criterion: "equal" (default) or "different".' },
+      attributes: { type: "array", maxItems: 20, items: { type: "string" } },
+      fields: { type: "array", maxItems: 20, items: { type: "string" } },
+      expect: { type: "string", enum: ["equal", "different"] },
     },
     required: ["left_tab_id", "right_tab_id", "kind"],
     additionalProperties: false,
@@ -609,8 +606,8 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
    * 제어권 주고받기. 결과의 note 는 상황마다 다음 행동 하나를 말한다 — 돌아왔으면 다시 읽고, 아직이면 다시 기다린다.
    * 이 도구의 설명·note 는 '프롬프트 자문'을 거친 문구다.
    */
-  const handoff = spec("handoff", `action "wait": wait for control without changing the existing request. action "request": when you have control, give the person control and display reason for a step that requires them, then wait. Optional kind ("login" or "general") marks login/2FA requests. For a general request, an optional ref identifies one field to show by label (targetChange is only a hint), and an optional observe specifies one narrow public element (selector or role/name, never ref) to re-read on the same tab/document immediately after return. Post-return observation is returned separately from the person's self-reported outcome, excludes login handoffs, form/sensitive inputs, changed documents, and ambiguous targets, and never chains follow-up actions. Returns when you have control or timeout_ms expires (default and maximum ${BROWSER_HANDOFF_MAX_MS}). When control returns, outcome is "completed", "incomplete", or "unknown" (null while still waiting); never treat control return or self-reported completion as proof of authentication or payment.`, {
-    type: "object", properties: { action: { type: "string", enum: ["wait", "request"] }, reason: { type: "string", maxLength: 200, description: "The person's next step, without selectors or values to keep private. Required for request." }, ref: { type: "string", description: "Optional current-tab field ref from observe. Omit for login or sensitive fields." }, kind: { type: "string", enum: ["login", "general"], description: 'Optional request kind: "login" for sign-in/2FA steps (shows same-site scope notice) or "general".' }, observe: handoffObserveSchema, timeout_ms: { type: "integer", minimum: 0, maximum: BROWSER_HANDOFF_MAX_MS } }, required: ["action"], additionalProperties: false,
+  const handoff = spec("handoff", `request gives the user control and waits. Provide a reason describing their step without selectors or private values. Set kind="login" for sign-in/2FA. Use wait to keep waiting without changing the request (default timeout ${BROWSER_HANDOFF_MAX_MS} ms). Only general requests allow ref (current nonsensitive field) and observe (read one public non-form element on return in the same tab/document). For observe.target use ${refFreeTargetUsage} Control return, targetChange and reported outcome never prove login or payment. Recheck before resuming.`, {
+    type: "object", properties: { action: { type: "string", enum: ["wait", "request"] }, reason: { type: "string", maxLength: 200 }, ref: { type: "string" }, kind: { type: "string", enum: ["login", "general"] }, observe: handoffObserveSchema, timeout_ms: { type: "integer", minimum: 0, maximum: BROWSER_HANDOFF_MAX_MS } }, required: ["action"], additionalProperties: false,
   }, "none", async (args, objectiveId, signal, caller) => {
     if (args.action !== "wait" && args.action !== "request") throw new BrowserPolicyError("browser_action_invalid", `Unknown action ${String(args.action)}.`);
     const kind: BrowserHandoffKind | undefined = args.kind === "login" || args.kind === "general" ? args.kind : undefined;
@@ -672,7 +669,7 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
 
   const batch: AgentToolSpec = {
     id: "browser_batch", tag: "browser_batch", title: "browser_batch", promptSnippet: "", whenToUse: [], whenNotToUse: [], usageGuidelines: [],
-    description: "Execute a sequence of browser tool calls in ONE round trip. Each item is {name, input, require_match?, only_if?}. Actions run sequentially and stop on the first error, unmet only_if guard, or unmet require_match step without retrying prior actions. Coordinates you write in the batch refer to the screenshot taken BEFORE this call. Optional compact_tabs:true drops repeated tabs lists from earlier navigate steps in a normal multi-navigate batch while keeping the final tabs context once. browser_batch cannot be nested.",
+    description: `Run {name,input} steps sequentially, excluding handoff and nested batches. Use coordinates from the pre-batch screenshot. Stop without retry on error, failed only_if (immediate URL or element check before step) or failed require_match (wait_for, act with expect or compare_tabs only). ${elementChecks} ${targetUsage}`,
     parameters: {
       type: "object",
       properties: {
@@ -685,7 +682,7 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
             properties: {
               name: { type: "string" },
               input: { type: "object" },
-              require_match: { type: "boolean", description: "When true on wait_for, act (with expect), or compare_tabs, stop the batch with browser_condition_unmet if the declared condition did not match. Never retries prior actions." },
+              require_match: { type: "boolean" },
               only_if: conditionSchema,
             },
             required: ["name"],
@@ -694,7 +691,7 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
         },
         compact_tabs: {
           type: "boolean",
-          description: "When true, omit repeated tabs lists from earlier navigate steps in a normal multi-navigate batch (preserving ok, tab/url/title, space, and the final tabs list once). Errors, unexpected tab changes, and explicit tabs_* calls keep full detail. Default false.",
+          description: "Keep only the final tabs list across routine navigations.",
         },
       },
       required: ["actions"],
