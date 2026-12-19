@@ -2216,13 +2216,13 @@ describe("browser agent tools v4 (A1~A3, F1, fixes #1~#3, C1/C3)", () => {
       expect(blockedSpaceResize.isError).toBe(true);
       expect(parseJson(blockedSpaceResize).error).toBe("tab_owned_by_other");
 
-      const colorOnlyResize = await tool("resize_window").execute({ tabId: tabB.id, colorScheme: "dark" }, ctxB) as { isError: boolean };
+      const colorOnlyResize = await tool("resize_window").execute({ tabId: tabB.id, colorScheme: "dark", reducedMotion: "reduce" }, ctxB) as { isError: boolean };
       expect(colorOnlyResize.isError).toBe(false);
 
       const forcedSpaceResize = await tool("resize_window").execute({ preset: "tablet", force: true }, ctxB) as { isError: boolean };
       expect(forcedSpaceResize.isError).toBe(false);
 
-      // 4) tabs_context exposes owner, ownedByYou, activeActor, busy, and colorScheme-only viewportOverride
+      // 4) tabs_context exposes owner, ownedByYou, activeActor, busy, and media-only viewportOverride
       const tokenB = service.beginActiveAction(OBJECTIVE, callerB, "act", tabB.id, "click submit");
       try {
         const ctxRes = await tool("tabs_context").execute({}, ctxA) as { isError: boolean; content: { type: string; text?: string }[] };
@@ -2237,7 +2237,7 @@ describe("browser agent tools v4 (A1~A3, F1, fixes #1~#3, C1/C3)", () => {
           owner: "Beta",
           activeActor: "Beta",
           busy: true,
-          viewportOverride: expect.objectContaining({ colorScheme: "dark" }),
+          viewportOverride: expect.objectContaining({ colorScheme: "dark", reducedMotion: "reduce" }),
         });
         expect(rowB.ownedByYou).toBeUndefined();
         expect(rowUser.owner).toBe("user");

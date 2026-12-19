@@ -512,6 +512,37 @@ interface LiveView {
    * 지나므로, 잠긴 동안에는 여기 적힌 것만 통과시킨다. 오래된 것은 버린다.
    */
   agentKeys: { type: "keyDown" | "keyUp"; code: string; at: number }[];
+  /** 대기·실행 중인 `Input.*` 명령 수 — 녹화 `Page.captureScreenshot` 이 입력 배치 중간에 끼어들지 않게 한다. */
+  inputPending: number;
+  inputIdleWaiters: (() => void)[];
+  /** 진행 중인 `Page.captureScreenshot` — Chromium 이 캡처 중 에뮬레이션 배율을 일시 해제하므로 `Input.*` 은 완료 뒤 보낸다. */
+  screenshotInFlight: Promise<void> | null;
+}
+
+function flushInputIdleWaiters(entry: LiveView): void {
+  if (entry.inputIdleWaiters.length === 0) return;
+  const waiters = entry.inputIdleWaiters.splice(0);
+  for (const wakeWaiter of waiters) wakeWaiter();
+}
+
+function waitForInputIdle(entry: LiveView): Promise<void> {
+  if (entry.inputPending <= 0) return Promise.resolve();
+  return new Promise<void>((resolve) => {
+    entry.inputIdleWaiters.push(resolve);
+  });
+}
+
+async function trackScreenshot<T>(entry: LiveView, work: () => Promise<T>): Promise<T> {
+  while (entry.screenshotInFlight) await entry.screenshotInFlight;
+  let done!: () => void;
+  const token = new Promise<void>((resolve) => { done = resolve; });
+  entry.screenshotInFlight = token;
+  try {
+    return await work();
+  } finally {
+    if (entry.screenshotInFlight === token) entry.screenshotInFlight = null;
+    done();
+  }
 }
 
 /**
@@ -551,7 +582,14 @@ async function captureWithoutEmulation(entry: LiveView, capture: ViewportCapture
   // 표면을 받기 전에 출력 한도부터 — 받을 필요도 없는 캡처로 큰 PNG 를 만들지 않는다.
   const output = { width: Math.round(capture.clip.width * scales.output), height: Math.round(capture.clip.height * scales.output) };
   if (!safeSize(output.width, output.height, CAPTURE_MAX_OUTPUT_PIXELS)) throw new Error("browser_capture_region_too_large");
-  const surface = await target.sendCommand("Page.captureScreenshot", { format: "png" }) as { data?: unknown };
+  const surface = await trackScreenshot(
+    entry,
+    () => withTimeout(
+      target.sendCommand("Page.captureScreenshot", { format: "png" }) as Promise<{ data?: unknown }>,
+      CAPTURE_TIMEOUT_MS,
+      "desktop_command_timeout",
+    ),
+  );
   if (!alive()) throw new Error("browser_capture_expired");
   if (typeof surface.data !== "string") throw new Error("browser_capture_invalid_image");
   const png = Buffer.from(surface.data, "base64");
@@ -1303,6 +1341,9 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
       deviceMetrics: null,
       lastStreamMetrics: null,
       agentKeys: [],
+      inputPending: 0,
+      inputIdleWaiters: [],
+      screenshotInFlight: null,
     };
     live.set(spec.id, entry);
     if (contentsId !== undefined) liveByContentsId.set(contentsId, entry);
@@ -1576,6 +1617,8 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
     live.delete(id);
     cancelIdle(entry);
     entry.repaint?.finish();
+    entry.inputPending = 0;
+    flushInputIdleWaiters(entry);
     if (entry.contentsId !== undefined && liveByContentsId.get(entry.contentsId) === entry) {
       liveByContentsId.delete(entry.contentsId);
     }
@@ -1724,14 +1767,24 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
         if (entry.repaint) await entry.repaint.ready;
         if (!isLiveView() || !activeRecordings.has(command.id)) throw new Error("record_cancelled");
         if (entry.heldPrompt !== null) throw new Error("record_capture_blocked");
-        const shot = await withTimeout(
-          entry.view.webContents.debugger.sendCommand("Page.captureScreenshot", {
-            format: "jpeg",
-            quality: 80,
-            optimizeForSpeed: true,
-          }) as Promise<{ data?: unknown }>,
-          RECORD_FRAME_TIMEOUT_MS,
-          "record_capture_timeout",
+        // 에뮬레이션 배율이 걸린 탭에서 `Page.captureScreenshot` 과 `Input.*` 이 겹치면 Chromium 이
+        // 캡처 중 디바이스 에뮬레이션 스케일을 일시 해제해 포인터 좌표가 어긋난다. 대기 중인 입력이 끝난 뒤 캡처한다.
+        while (entry.inputPending > 0 && isLiveView() && activeRecordings.has(command.id)) {
+          await withTimeout(waitForInputIdle(entry), RECORD_FRAME_TIMEOUT_MS, "record_capture_timeout");
+        }
+        if (!isLiveView() || !activeRecordings.has(command.id)) throw new Error("record_cancelled");
+        if (entry.heldPrompt !== null) throw new Error("record_capture_blocked");
+        const shot = await trackScreenshot(
+          entry,
+          () => withTimeout(
+            entry.view.webContents.debugger.sendCommand("Page.captureScreenshot", {
+              format: "jpeg",
+              quality: 80,
+              optimizeForSpeed: true,
+            }) as Promise<{ data?: unknown }>,
+            RECORD_FRAME_TIMEOUT_MS,
+            "record_capture_timeout",
+          ),
         );
         if (session !== token) throw new Error("record_disconnected");
         if (!isLiveView()) throw new Error("record_target_closed");
@@ -1800,14 +1853,38 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
       if (entry.agentKeys.length > 64) entry.agentKeys.splice(0, entry.agentKeys.length - 64);
     }
     const { method, params } = command;
-    const visual = method === "Page.captureScreenshot" || method === "Page.startScreencast" || method.startsWith("Input.");
+    const isInput = method.startsWith("Input.");
+    const visual = method === "Page.captureScreenshot" || method === "Page.startScreencast" || isInput;
     const release = hold(entry, visual);
+    if (isInput) entry.inputPending += 1;
+    const releaseAll = (): void => {
+      if (isInput) {
+        entry.inputPending = Math.max(0, entry.inputPending - 1);
+        if (entry.inputPending === 0) flushInputIdleWaiters(entry);
+      }
+      release();
+    };
     const dispatch = async () => {
       if (entry.repaint && (visual || method === "Page.stopScreencast")) {
         await entry.repaint.ready;
         if (live.get(command.viewId) !== entry) throw new Error("desktop_view_missing");
       }
-      const result = await entry.view.webContents.debugger.sendCommand(method, params);
+      if (isInput) {
+        while (entry.screenshotInFlight) {
+          await entry.screenshotInFlight;
+          if (live.get(command.viewId) !== entry) throw new Error("desktop_view_missing");
+        }
+      }
+      const result = method === "Page.captureScreenshot"
+        ? await trackScreenshot(
+          entry,
+          () => withTimeout(
+            entry.view.webContents.debugger.sendCommand(method, params),
+            CAPTURE_TIMEOUT_MS,
+            "desktop_command_timeout",
+          ),
+        )
+        : await entry.view.webContents.debugger.sendCommand(method, params);
       if (method === focusMethod) entry.focusEmulated = params.enabled === true;
       if (method === "Page.startScreencast" || method === "Page.stopScreencast") entry.casting = method === "Page.startScreencast";
       if (live.get(command.viewId) === entry) {
@@ -1821,7 +1898,7 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
       }
       return result;
     };
-    dispatch().finally(release)
+    dispatch().finally(releaseAll)
       .then((result) => { if (session === token) push({ results: [{ id: command.id, result }] }); })
       .catch((error: unknown) => { if (session === token) push({ results: [{ id: command.id, error: error instanceof Error ? error.message : "desktop_command_failed" }] }); });
   };

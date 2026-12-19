@@ -540,14 +540,14 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
     type: "object", properties: { code: { type: "string", minLength: 1, maxLength: 20_000 }, tabId: TAB_ID }, required: ["code"], additionalProperties: false,
   }, "write", async (args, objectiveId) => { const result = await service.evaluate(objectiveId, String(args.code), args.tabId ?? null); return result.error ? text({ error: "javascript_failed", message: result.error }, true) : text(result.value === undefined ? "undefined" : result.value); });
 
-  const resizeWindow = spec("resize_window", "Resize the entire space unless tabId targets one tab. Use mobile (375x812), tablet (768x1024), desktop (native) or explicit CSS width and height. force overrides others' tab ownership.", {
-    type: "object", properties: { preset: { type: "string", enum: ["mobile", "tablet", "desktop"] }, width: { type: "number" }, height: { type: "number" }, colorScheme: { type: "string", enum: ["light", "dark", "system"] }, tabId: TAB_ID, force: { type: "boolean" } }, additionalProperties: false,
+  const resizeWindow = spec("resize_window", "Resize the entire space unless tabId targets one tab. Use mobile (375x812), tablet (768x1024), desktop (native) or explicit CSS width and height, plus optional colorScheme or reducedMotion. force overrides others' tab ownership.", {
+    type: "object", properties: { preset: { type: "string", enum: ["mobile", "tablet", "desktop"] }, width: { type: "number" }, height: { type: "number" }, colorScheme: { type: "string", enum: ["light", "dark", "system"] }, reducedMotion: { type: "string", enum: ["reduce", "no-preference", "system"] }, tabId: TAB_ID, force: { type: "boolean" } }, additionalProperties: false,
   }, "change", async (args, objectiveId, _signal, caller) => {
     const preset = args.preset === "desktop" ? "responsive" : args.preset;
     const targetTabId = typeof args.tabId === "string" && args.tabId ? args.tabId : undefined;
     if (targetTabId) service.assertOwnTab(objectiveId, caller, targetTabId, { checkOwnership: true, force: args.force === true, action: "resize" });
     else service.assertSpaceResizeAllowed?.(objectiveId, caller, { force: args.force === true });
-    const viewport = await service.setViewport(objectiveId, { preset, width: typeof args.width === "number" ? args.width : undefined, height: typeof args.height === "number" ? args.height : undefined, colorScheme: args.colorScheme === "system" ? null : args.colorScheme }, "agent", caller.spaceId, targetTabId ? { tabId: targetTabId } : undefined);
+    const viewport = await service.setViewport(objectiveId, { preset, width: typeof args.width === "number" ? args.width : undefined, height: typeof args.height === "number" ? args.height : undefined, colorScheme: args.colorScheme === "system" ? null : args.colorScheme, reducedMotion: args.reducedMotion === "system" ? null : args.reducedMotion }, "agent", caller.spaceId, targetTabId ? { tabId: targetTabId } : undefined);
     return text({ viewport, ...(targetTabId ? { tabId: targetTabId, scope: "tab" } : { scope: "space" }) });
   });
 

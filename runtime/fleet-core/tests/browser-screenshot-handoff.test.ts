@@ -675,19 +675,29 @@ describe("objectiveRecord browser tool target admission", () => {
       expect(state.tabs.find((t) => t.id === tabA.id)?.viewport?.width).toBe(375);
       expect(state.tabs.find((t) => t.id === tabB.id)?.viewport).toBeUndefined();
 
-      // Color alone follows the native pane. An explicit desktop tab, unlike an inheriting
-      // sibling, also stays native when its space is mobile.
+      // Color and reducedMotion alone follow the native pane, preserve each other, and stay isolated per tab.
+      // An explicit desktop tab, unlike an inheriting sibling, also stays native when its space is mobile.
       await service.setViewport(OBJECTIVE, { preset: "responsive" }, "user", tabA.spaceId);
       desktop.deviceMetrics.length = 0;
       await service.setViewport(OBJECTIVE, { colorScheme: "dark" }, "agent", tabA.spaceId, { tabId: tabA.id });
+      const withMotion = await service.setViewport(OBJECTIVE, { reducedMotion: "reduce" }, "agent", tabA.spaceId, { tabId: tabA.id });
+      expect(withMotion).toMatchObject({ colorScheme: "dark", reducedMotion: "reduce" });
+      expect(desktop.cdpCalls.at(-1)).toMatchObject({
+        method: "Emulation.setEmulatedMedia",
+        params: { features: [{ name: "prefers-color-scheme", value: "dark" }, { name: "prefers-reduced-motion", value: "reduce" }] },
+      });
+      // Sibling tab B must not inherit tab A's tab-scoped reducedMotion or colorScheme override.
+      const siblingVp = await service.setViewport(OBJECTIVE, {}, "agent", tabB.spaceId, { tabId: tabB.id });
+      expect(siblingVp).toMatchObject({ colorScheme: null, reducedMotion: null });
       desktop.setPaneSize({ width: 1460, height: 890 }, "view-stub-1");
       expect(await service.geometryVersion(OBJECTIVE, tabA.id)).toContain(":1460x890:");
       expect(desktop.deviceMetrics).toHaveLength(0);
       await service.setViewport(OBJECTIVE, { preset: "mobile" }, "agent", tabA.spaceId);
       expect(await service.geometryVersion(OBJECTIVE, tabA.id)).toContain(":375x812:");
-      const native = await service.setViewport(OBJECTIVE, { preset: "responsive", colorScheme: null }, "agent", tabA.spaceId, { tabId: tabA.id });
-      expect(native).toMatchObject({ preset: "responsive", width: 1460, height: 890, colorScheme: null });
+      const native = await service.setViewport(OBJECTIVE, { preset: "responsive", colorScheme: null, reducedMotion: null }, "agent", tabA.spaceId, { tabId: tabA.id });
+      expect(native).toMatchObject({ preset: "responsive", width: 1460, height: 890, colorScheme: null, reducedMotion: null });
       expect(desktop.cdpCalls.slice(-2).map(call => call.method)).toEqual(["Emulation.clearDeviceMetricsOverride", "Emulation.setEmulatedMedia"]);
+      expect(desktop.cdpCalls.at(-1)).toMatchObject({ method: "Emulation.setEmulatedMedia", params: { features: [] } });
       expect(await service.geometryVersion(OBJECTIVE, tabB.id)).toContain(":375x812:");
       desktop.setPaneSize({ width: 1390, height: 820 }, "view-stub-1");
       expect(await service.geometryVersion(OBJECTIVE, tabA.id)).toContain(":1390x820:");
