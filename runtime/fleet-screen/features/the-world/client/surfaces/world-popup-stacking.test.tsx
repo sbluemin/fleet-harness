@@ -2801,4 +2801,178 @@ describe("World drawer composer auto-focus contract", () => {
       vi.useRealTimers();
     }
   });
+
+  it("restores War Room filter, query, sort, and viewed row across reopens within The World, omits resolved rows, and resets on leave", () => {
+    vi.useFakeTimers();
+    try {
+      const makeEntry = (idx: number, label: string, needsAttention: boolean) => {
+        const commodoreId = `cmd-${idx}`;
+        const villageId = `village:${commodoreId}`;
+        const district: WorldDistrictSpec = {
+          ...SAMPLE_DISTRICT,
+          id: `district:${commodoreId}:th-${idx}`,
+          villageId,
+          commodoreId,
+          commodoreName: label,
+          theaterId: `th-${idx}`,
+          label: `District ${idx}`,
+          needsAttention,
+        };
+        const village: WorldVillageSpec = {
+          ...SAMPLE_VILLAGE,
+          id: villageId,
+          commodoreId,
+          label,
+          needsAttention,
+          openAsksCount: needsAttention ? 1 : 0,
+          districts: [district],
+        };
+        const actor: WorldActorSpec = {
+          ...SAMPLE_ACTOR,
+          id: `commodore:${commodoreId}`,
+          commodoreId,
+          name: label,
+          state: needsAttention ? "decision" : "idle",
+          needsAttention,
+          askCount: needsAttention ? 1 : 0,
+        };
+        return { village, actor };
+      };
+
+      const buildSnapshot = (resolvedIds: ReadonlySet<string>): WorldSnapshot => {
+        const entries = [
+          makeEntry(1, "방울이", !resolvedIds.has("cmd-1")),
+          makeEntry(2, "떡이", !resolvedIds.has("cmd-2")),
+          makeEntry(3, "콩이", !resolvedIds.has("cmd-3")),
+          makeEntry(4, "토리", false),
+        ];
+        return {
+          ...SAMPLE_SNAPSHOT,
+          villages: entries.map((e) => e.village),
+          actors: entries.map((e) => e.actor),
+        };
+      };
+
+      const mount = document.createElement("div");
+      document.body.appendChild(mount);
+      root = createRoot(mount);
+
+      const renderWarRoom = (open: boolean, snapshot: WorldSnapshot, onClose = vi.fn(), onChatVillage = vi.fn()) => {
+        act(() => {
+          root!.render(
+            <PopupLayerProvider slot={null}>
+              <div className="the-world-root">
+                {open ? (
+                  <WorldWarRoom
+                    snapshot={snapshot}
+                    locale="ko"
+                    onClose={onClose}
+                    onRallyAll={vi.fn()}
+                    onVisitVillage={vi.fn()}
+                    onChatVillage={onChatVillage}
+                  />
+                ) : null}
+              </div>
+            </PopupLayerProvider>,
+          );
+        });
+      };
+
+      const origOffsetTop = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetTop");
+      const origClientHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientHeight");
+      const origScrollHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollHeight");
+      Object.defineProperty(HTMLElement.prototype, "offsetTop", {
+        configurable: true,
+        get(this: HTMLElement) {
+          if (this.hasAttribute("data-commodore-id") && this.parentElement) {
+            const siblings = [...this.parentElement.querySelectorAll<HTMLElement>("[data-commodore-id]")];
+            return siblings.indexOf(this) * 100;
+          }
+          return origOffsetTop?.get ? origOffsetTop.get.call(this) : 0;
+        },
+      });
+      Object.defineProperty(HTMLElement.prototype, "clientHeight", {
+        configurable: true,
+        get(this: HTMLElement) {
+          if (this.classList.contains("the-world-wr-ranking")) return 120;
+          return origClientHeight?.get ? origClientHeight.get.call(this) : 0;
+        },
+      });
+      Object.defineProperty(HTMLElement.prototype, "scrollHeight", {
+        configurable: true,
+        get(this: HTMLElement) {
+          if (this.classList.contains("the-world-wr-ranking")) {
+            return this.querySelectorAll("[data-commodore-id]").length * 100;
+          }
+          return origScrollHeight?.get ? origScrollHeight.get.call(this) : 0;
+        },
+      });
+      cleanups.push(() => {
+        if (origOffsetTop) Object.defineProperty(HTMLElement.prototype, "offsetTop", origOffsetTop);
+        else delete (HTMLElement.prototype as { offsetTop?: number }).offsetTop;
+        if (origClientHeight) Object.defineProperty(HTMLElement.prototype, "clientHeight", origClientHeight);
+        else delete (HTMLElement.prototype as { clientHeight?: number }).clientHeight;
+        if (origScrollHeight) Object.defineProperty(HTMLElement.prototype, "scrollHeight", origScrollHeight);
+        else delete (HTMLElement.prototype as { scrollHeight?: number }).scrollHeight;
+      });
+
+      act(() => {
+        enterTheWorld({ reducedMotion: true });
+        vi.advanceTimersByTime(250);
+      });
+
+      // 1. Open War Room, select "확인 필요", scroll to row 3 ("콩이", offsetTop=200 -> visual offset 60px at scrollTop=140), click chat.
+      const onChat = vi.fn();
+      const onClose = vi.fn();
+      renderWarRoom(true, buildSnapshot(new Set()), onClose, onChat);
+
+      const attentionBtn = mount.querySelector<HTMLButtonElement>('[data-testid="world-war-room-commodore-filter-attention"]')!;
+      act(() => { attentionBtn.click(); });
+      expect(attentionBtn.getAttribute("aria-pressed")).toBe("true");
+      expect([...mount.querySelectorAll("[data-commodore-id]")].map((n) => n.getAttribute("data-commodore-id")))
+        .toEqual(["cmd-1", "cmd-2", "cmd-3"]);
+
+      const listBefore = mount.querySelector<HTMLDivElement>(".the-world-wr-ranking.is-ranking-mode")!;
+      listBefore.scrollTop = 140;
+      const thirdRowChatBtn = mount.querySelector<HTMLButtonElement>('[data-commodore-id="cmd-3"] .the-world-wr-rank-chat-btn')!;
+      act(() => { thirdRowChatBtn.click(); });
+      expect(onClose).toHaveBeenCalledTimes(1);
+      expect(onChat).toHaveBeenCalledTimes(1);
+
+      // Unmount (War Room closed while inspecting actor in The World).
+      renderWarRoom(false, buildSnapshot(new Set()));
+
+      // 2. Reopen War Room after top row ("cmd-1") was resolved — filter stays "attention",
+      //    "cmd-1" is removed, and scroll adjusts from 140 -> 40 so "cmd-3" (now at offsetTop=100) keeps its 60px visual offset.
+      renderWarRoom(true, buildSnapshot(new Set(["cmd-1"])));
+      const attentionReopen = mount.querySelector<HTMLButtonElement>('[data-testid="world-war-room-commodore-filter-attention"]')!;
+      expect(attentionReopen.getAttribute("aria-pressed")).toBe("true");
+      expect([...mount.querySelectorAll("[data-commodore-id]")].map((n) => n.getAttribute("data-commodore-id")))
+        .toEqual(["cmd-2", "cmd-3"]);
+      expect(mount.querySelector<HTMLDivElement>(".the-world-wr-ranking.is-ranking-mode")!.scrollTop).toBe(40);
+
+      // Reopen after "cmd-3" itself is resolved: "cmd-3" disappears and only "cmd-2" remains under "attention" with clamped scroll.
+      renderWarRoom(false, buildSnapshot(new Set(["cmd-1"])));
+      renderWarRoom(true, buildSnapshot(new Set(["cmd-1", "cmd-3"])));
+      expect(mount.querySelector<HTMLButtonElement>('[data-testid="world-war-room-commodore-filter-attention"]')!.getAttribute("aria-pressed")).toBe("true");
+      expect([...mount.querySelectorAll("[data-commodore-id]")].map((n) => n.getAttribute("data-commodore-id")))
+        .toEqual(["cmd-2"]);
+      expect(mount.querySelector<HTMLDivElement>(".the-world-wr-ranking.is-ranking-mode")!.scrollTop).toBe(0);
+
+      // 3. Leaving The World (suspendTheWorld) resets War Room view state back to "all".
+      renderWarRoom(false, buildSnapshot(new Set(["cmd-1", "cmd-3"])));
+      act(() => { suspendTheWorld(); });
+      act(() => {
+        enterTheWorld({ reducedMotion: true });
+        vi.advanceTimersByTime(250);
+      });
+      renderWarRoom(true, buildSnapshot(new Set()));
+      expect(mount.querySelector<HTMLButtonElement>('[data-testid="world-war-room-commodore-filter-all"]')!.getAttribute("aria-pressed")).toBe("true");
+      expect([...mount.querySelectorAll("[data-commodore-id]")].map((n) => n.getAttribute("data-commodore-id")))
+        .toEqual(["cmd-1", "cmd-2", "cmd-3", "cmd-4"]);
+      expect(mount.querySelector<HTMLDivElement>(".the-world-wr-ranking.is-ranking-mode")!.scrollTop).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

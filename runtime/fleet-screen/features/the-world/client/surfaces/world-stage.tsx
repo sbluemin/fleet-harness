@@ -1466,6 +1466,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
 
   const handleOpenWarRoomFromRoundtable = useCallback(() => {
     closeRoundtable();
+    setWarRoomInitialTab("overview");
     openWarRoom();
   }, []);
 
