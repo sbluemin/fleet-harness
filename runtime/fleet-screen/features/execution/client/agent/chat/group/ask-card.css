@@ -1,0 +1,84 @@
+.dispatch-exchange.dispatch-ask {
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4) var(--space-4);
+  border: 0;
+  background: var(--control-wash);
+  overflow-wrap: anywhere;
+}
+
+.dispatch-ask .dispatch-exchange-pair {
+  font-size: var(--t-sm);
+}
+
+.dispatch-ask-status,
+.dispatch-ask-label {
+  color: var(--text-secondary);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+}
+
+.dispatch-ask-status.is-done {
+  color: var(--positive-ink);
+}
+
+.dispatch-ask-body,
+.dispatch-ask-answers,
+.dispatch-ask-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3);
+}
+
+.dispatch-ask-label {
+  margin-bottom: calc(-1 * var(--space-2));
+}
+
+.dispatch-ask-item {
+  gap: var(--space-1);
+}
+
+.dispatch-ask-body .markdown-body {
+  margin: 0;
+  max-inline-size: none;
+  font-size: var(--font-body-size);
+  line-height: 1.55;
+  color: var(--text-primary);
+}
+
+.dispatch-ask-body .markdown-body :is(p, li) {
+  color: inherit;
+}
+
+.dispatch-ask-question {
+  font-weight: var(--weight-bold);
+}
+
+.dispatch-ask-reason .markdown-body,
+.dispatch-ask-options .markdown-body {
+  font-size: var(--t-sm);
+  color: var(--text-secondary);
+}
+
+.dispatch-ask-answer {
+  display: flex;
+  gap: var(--space-2);
+  color: var(--text-secondary);
+  font-size: var(--font-body-size);
+  line-height: 1.55;
+}
+
+.dispatch-ask-item:has(.dispatch-ask-number) {
+  grid-template-columns: max-content minmax(0, 1fr);
+  column-gap: var(--space-2);
+}
+
+.dispatch-ask-item:has(.dispatch-ask-number) > :not(.dispatch-ask-number) {
+  grid-column: 2;
+}
+
+.dispatch-ask-number {
+  color: var(--text-secondary);
+  font-size: var(--font-body-size);
+  line-height: 1.55;
+  font-variant-numeric: tabular-nums;
+}

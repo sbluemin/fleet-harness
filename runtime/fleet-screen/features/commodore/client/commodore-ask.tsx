@@ -9,6 +9,7 @@ import { MAX_DECISION_ANSWER_INPUT } from "@fleet-console/protocol/features/comm
 import { answerCommodoreAsk, askObjectiveTitle, commodoreAskDraft, commodoreDecisionCardRenderer, useCommodore, useCommodoreName } from "./commodore-state.js";
 import type { CommodoreMessageKey } from "./i18n/index.js";
 import { openObjectiveFromCluster, useObjectiveTheater } from "./board.js";
+import "./commodore-ask.css";
 
 type T = Translate<CommodoreMessageKey>;
 

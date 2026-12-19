@@ -1,0 +1,35 @@
+.commodore-decision-card[data-commodore-ask-id] .group-card-question + .group-card-question {
+  margin-top: var(--space-2);
+}
+
+.commodore-decision-card[data-commodore-ask-id] .group-card-choice {
+  border: 0;
+  padding-block: var(--space-2);
+  border-radius: var(--radius-xs);
+}
+
+.commodore-decision-card[data-commodore-ask-id] .group-card-choice.is-on {
+  background: var(--control-wash);
+  font-weight: var(--weight-medium);
+}
+
+.commodore-decision-card[data-commodore-ask-id] .group-card-choice.is-on .group-card-key {
+  background: var(--brass);
+  color: var(--text-on-brass);
+  border-color: transparent;
+}
+
+.commodore-decision-card[data-commodore-ask-id] .group-card-own {
+  min-width: 0;
+  border-radius: var(--radius-xs);
+  background: var(--control-wash);
+}
+
+.commodore-decision-card[data-commodore-ask-id] .group-card-own::placeholder {
+  color: var(--text-secondary);
+}
+
+.commodore-decision-card[data-commodore-ask-id] .group-card-own:focus {
+  border-color: var(--hairline-strong);
+  box-shadow: var(--field-focus-edge);
+}
