@@ -21,11 +21,18 @@ export interface TheaterInboxOpenState extends TheaterInboxSnapshot {
   readonly focusRequest: TheaterInboxFocusRequest | null;
 }
 
+export interface TheaterInboxReturnCallback {
+  readonly theaterId: string;
+  readonly pageId: string;
+  readonly onReturn: () => void;
+}
+
 interface TheaterInboxBucket {
   readonly server: ServerStore | null;
   state: TheaterInboxOpenState | null;
   snapshot: TheaterInboxSnapshot | null;
   focusNonce: number;
+  returnCallback: TheaterInboxReturnCallback | null;
 }
 
 function createBucket(server: ServerStore | null): TheaterInboxBucket {
@@ -34,12 +41,14 @@ function createBucket(server: ServerStore | null): TheaterInboxBucket {
     state: null,
     snapshot: null,
     focusNonce: 0,
+    returnCallback: null,
   };
 }
 
 function disposeBucket(bucket: TheaterInboxBucket): void {
   bucket.state = null;
   bucket.snapshot = null;
+  bucket.returnCallback = null;
 }
 
 const theaterInboxBucket = createServerBucket<TheaterInboxBucket>({
@@ -58,6 +67,7 @@ function emit(): void {
 }
 
 function sanitizeBucketForSwitch(bucket: TheaterInboxBucket): void {
+  bucket.returnCallback = null;
   const current = bucket.state;
   if (!current) return;
   const nextOpener = current.opener && current.opener.isConnected ? current.opener : null;
@@ -144,6 +154,32 @@ export function useTheaterInboxState(): TheaterInboxOpenState | null {
     [bucket],
   );
   return useSyncExternalStore(subscribeTheaterInbox, getSnapshot, getSnapshot);
+}
+
+/** 더 월드 등 외부 입구에서 인박스 칸(루틴·설정)을 열었을 때 닫기 시 원래 입구로 복귀할 1회성 훅을 등록한다. */
+export function setTheaterInboxReturnCallback(
+  callback: TheaterInboxReturnCallback | null,
+  targetServer?: ServerStore | null,
+): void {
+  resolveBucket(targetServer).returnCallback = callback;
+}
+
+/** 등록된 복귀 훅을 소비해 실행한다. `pageId`를 주면 일치할 때만 소비한다(시트 내부 탭 이동 중에는 유지). */
+export function consumeTheaterInboxReturnCallback(
+  pageId?: string,
+  targetServer?: ServerStore | null,
+): boolean {
+  const bucket = resolveBucket(targetServer);
+  const current = bucket.returnCallback;
+  if (!current) return false;
+  if (pageId !== undefined && current.pageId !== pageId) return false;
+  bucket.returnCallback = null;
+  current.onReturn();
+  return true;
+}
+
+export function clearTheaterInboxReturnCallback(targetServer?: ServerStore | null): void {
+  resolveBucket(targetServer).returnCallback = null;
 }
 
 /** 플러그인과 호스트가 같은 시트를 쓰는 유일한 길. 모듈 상태를 플러그인 번들에 내보내지 않고 이 함수 객체로 주입한다. */

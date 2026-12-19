@@ -7,6 +7,7 @@ import type {
   WorldActorSpec,
   WorldDistrictSpec,
   WorldQuestApprovalSummary,
+  WorldQuestAskSummary,
   WorldQuestBoardData,
   WorldQuestBoardTab,
   WorldQuestMissionSummary,
@@ -129,7 +130,7 @@ export interface WorldQuestBoardModalProps {
   readonly deps: TheWorldClientDeps;
   readonly onClose: () => void;
   readonly onVisitCommodore: (actorId: string, objectiveId?: string | null) => void;
-  readonly onOpenDialogue: (actorId: string) => void;
+  readonly onOpenDialogue: (actorId: string, askId?: string | null) => void;
   readonly onInspectObjective: (commodoreActorId: string, objectiveId: string) => void;
   readonly onOpenObjectiveDetail?: WorldSurfaceObjectiveDetailHandler | undefined;
   readonly onWarpToVillage?: ((village: WorldVillageSpec) => void) | undefined;
@@ -313,7 +314,7 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
     [normalizedUrgentSearch],
   );
 
-  // 질문이 있는 사령관 목록(중복 제거) — 인라인 `renderCommodoreAsks` 렌더링용
+  // 질문이 있는 사령관 목록(중복 제거) — 필터에 일치한 질문(askId)만 인라인 렌더한다.
   const askCommodores = useMemo(() => {
     const seen = new Set<string>();
     const list: {
@@ -322,6 +323,7 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
       readonly name: string;
       readonly actor: WorldActorSpec | null;
       readonly count: number;
+      readonly asks: readonly WorldQuestAskSummary[];
     }[] = [];
     const matchedAsks = urgentSearchTokens.length === 0
       ? data.asks
@@ -335,13 +337,14 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
       if (seen.has(ask.commodoreId)) continue;
       seen.add(ask.commodoreId);
       const actor = actors.find((a) => a.id === ask.commodoreActorId) ?? null;
-      const count = matchedAsks.filter((item) => item.commodoreId === ask.commodoreId).length;
+      const commodoreAsks = matchedAsks.filter((item) => item.commodoreId === ask.commodoreId);
       list.push({
         commodoreId: ask.commodoreId,
         actorId: ask.commodoreActorId,
         name: ask.commodoreName,
         actor,
-        count,
+        count: commodoreAsks.length,
+        asks: commodoreAsks,
       });
     }
     return list;
@@ -948,7 +951,7 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
                                   <button
                                     type="button"
                                     className="the-world-btn"
-                                    onClick={() => onOpenDialogue(entry.actorId)}
+                                    onClick={() => onOpenDialogue(entry.actorId, entry.asks.length === 1 ? entry.asks[0]?.askId : null)}
                                   >
                                     <WorldIcon name="chat" size={12} tone="amber" />
                                     <span>{t("theWorld.questBoard.openDialogue")}</span>
@@ -956,7 +959,34 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
                                 </div>
                               </div>
                               <div className="the-world-qb-ask-inline">
-                                {deps.renderCommodoreAsks(entry.commodoreId)}
+                                {entry.asks.map((ask) => (
+                                  <div
+                                    key={ask.askId}
+                                    className="the-world-qb-ask-item"
+                                    data-testid={`world-quest-ask-item-${ask.askId}`}
+                                    data-ask-id={ask.askId}
+                                  >
+                                    <div className="the-world-qb-ask-item-head">
+                                      <span className="the-world-qb-ask-item-summary">
+                                        {ask.firstQuestion || ask.reason}
+                                      </span>
+                                      <button
+                                        type="button"
+                                        className="the-world-btn"
+                                        data-testid={`world-quest-ask-dialogue-${ask.askId}`}
+                                        aria-label={t("theWorld.questBoard.openAskInDialogueAria", {
+                                          name: entry.name,
+                                          question: ask.firstQuestion || ask.reason,
+                                        })}
+                                        onClick={() => onOpenDialogue(entry.actorId, ask.askId)}
+                                      >
+                                        <WorldIcon name="chat" size={12} tone="amber" />
+                                        <span>{t("theWorld.questBoard.openAskInDialogue")}</span>
+                                      </button>
+                                    </div>
+                                    {deps.renderCommodoreAsks(entry.commodoreId, ask.askId)}
+                                  </div>
+                                ))}
                               </div>
                             </div>
                           ))}

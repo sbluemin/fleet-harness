@@ -157,3 +157,19 @@ export function resolveTheaterInboxLanding(contributions: readonly TheaterContri
   }
   return null;
 }
+
+/**
+ * 사이드바와 더 월드 구역 인스펙터가 함께 쓰는 Theater Inbox 주소 결정.
+ * 기여가 정한 정준 섹션을 유지하고, 명시한 `pageId`(예: `routines`·`settings`)가 있으면 그 칸으로 향한다.
+ */
+export function resolveTheaterInboxAddress(
+  contributions: readonly TheaterContribution[],
+  theaterId: string,
+  pageId?: string,
+): TheaterInboxAddress {
+  const landing = resolveTheaterInboxLanding(contributions, theaterId);
+  if (landing) {
+    return pageId ? { sectionId: landing.sectionId, pageId } : landing;
+  }
+  return { sectionId: "commodore:commodore", pageId: pageId ?? "conversation" };
+}

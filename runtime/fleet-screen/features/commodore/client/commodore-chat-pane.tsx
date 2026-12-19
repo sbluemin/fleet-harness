@@ -146,17 +146,17 @@ export function CommodoreChatPane({
   );
   const title = hasAuthoritativeName ? resolvedName : (displayLabel ?? resolvedName);
 
-  const [localFailure, setLocalFailure] = useState<string | null>(null);
+  const [localFailureState, setLocalFailureState] = useState<{ readonly id: string; readonly message: string | null }>({
+    id: commodoreId,
+    message: null,
+  });
+  const localFailure = localFailureState.id === commodoreId ? localFailureState.message : null;
   const [loadingOlder, setLoadingOlder] = useState(false);
-
-  useEffect(() => {
-    setLocalFailure(null);
-  }, [commodoreId]);
 
   const setFailure = useCallback((next: string | null) => {
     if (onFailureChange) onFailureChange(next);
-    else setLocalFailure(next);
-  }, [onFailureChange]);
+    else setLocalFailureState({ id: commodoreId, message: next });
+  }, [commodoreId, onFailureChange]);
 
   const clearFailure = useCallback(() => {
     setFailure(null);

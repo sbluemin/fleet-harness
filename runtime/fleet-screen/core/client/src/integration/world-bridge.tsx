@@ -22,8 +22,14 @@ import {
   CommodoreBrowserTabPreviews,
   CommodoreComputerScreenShare,
   COMMODORE_SURFACE_ID,
+  clearCommodoreAskFocus,
+  isCommodoreConversationActive,
   openCommodoreConversation,
+  openCommodoreTheaterSettings,
+  requestCommodoreAskFocus,
+  useCommodoreAskFocus,
 } from "../../../../features/commodore/client/commodore-conversation.js";
+import { selectBrowserSpaceForCommodore } from "../../../../features/browser/client/browser-surface.js";
 import { clearObjectiveDetailReturn } from "../../../../features/commodore/client/commodore-objective-panel-store.js";
 import type { AgentConversationProps } from "../../../../features/execution/shared/chat-renderer.js";
 import { readCommodoreList, setZoneCommodore, subscribeCommodoreList } from "../../../../features/commodore/client/commodore-list.js";
@@ -60,6 +66,7 @@ import {
   transcriptNeeded,
   useAllCommodoreMemories,
   useCommodore,
+  useCommodoreOnline,
 } from "../../../../features/commodore/client/commodore-state.js";
 import {
   formatCommodoreStepLabel,
@@ -132,6 +139,7 @@ import { EvidenceTextContent, safeExternalResultUrl } from "../../../../features
 import type {
   WorldConversationInitialIntent,
   WorldObjectiveLiveSummary,
+  WorldOpenCommodoreInboxRequest,
   WorldOpenObjectiveDetailRequest,
 } from "../../../../features/the-world/client/deps.js";
 import type { ObjectiveClusterSource } from "../../../../features/objectives/shared/objective-clusters.js";
@@ -186,9 +194,16 @@ import { useCommandBoardCounts } from "../../../../features/workspace/client/com
 import { closeCommandBoard, openCommandBoard } from "../../../../features/workspace/client/command-board/command-board-store.js";
 import { closeStageView } from "../../../../features/workspace/client/conversation/stage-view-store.js";
 import { ContextRailHost } from "../../../../features/workspace/client/conversation/context-rail/rail.js";
-import { contextRailExtraFlyoutId, setContextFlyout } from "../../../../features/workspace/client/conversation/context-rail/store.js";
+import { contextRailExtraFlyoutId, revealContextExtra, setContextFlyout } from "../../../../features/workspace/client/conversation/context-rail/store.js";
 import { ConversationDockHost } from "../../../../features/workspace/client/conversation/conversation-dock-height.js";
+import { resolveTheaterInboxAddress } from "../../../../features/workspace/client/theater-contributions.js";
+import {
+  clearTheaterInboxReturnCallback,
+  openTheaterInbox,
+  setTheaterInboxReturnCallback,
+} from "../../../../features/workspace/client/theater-inbox/store.js";
 import type { ContextRailScope } from "../../../../features/workspace/shared/context-rail.js";
+import type { TheaterContribution } from "../../../../features/workspace/shared/surface-contracts.js";
 
 /**
  * 코어 조립 계층에서 `features/the-world`로 넘기는 실시간 대화·시스템 로그·인월드 패널 브리지.
@@ -1110,17 +1125,33 @@ function WorldCommodoreConversationHost({
   const locale = activeLocale();
   const ct = getCommodoreT(locale);
   const { view } = useCommodore(commodoreId);
-  const [failure, setFailure] = useState<string | null>(null);
-  const [mapFailure, setMapFailure] = useState<string | null>(null);
+  const failureScopeKey = `${commodoreId}\0${initialIntent ?? ""}`;
+  const [failureState, setFailureState] = useState<{ readonly key: string; readonly message: string | null }>({
+    key: failureScopeKey,
+    message: null,
+  });
+  const [mapFailureState, setMapFailureState] = useState<{ readonly key: string; readonly message: string | null }>({
+    key: failureScopeKey,
+    message: null,
+  });
+  const failure = failureState.key === failureScopeKey ? failureState.message : null;
+  const mapFailure = mapFailureState.key === failureScopeKey ? mapFailureState.message : null;
+  const setFailure = useCallback(
+    (next: string | null) => setFailureState({ key: failureScopeKey, message: next }),
+    [failureScopeKey],
+  );
+  const setMapFailure = useCallback(
+    (next: string | null) => setMapFailureState({ key: failureScopeKey, message: next }),
+    [failureScopeKey],
+  );
 
   const mapMode = useCommodoreMapMode(commodoreId);
   const editRequest = useCommodoreMapEditRequest(commodoreId);
+  const requestedAsk = useCommodoreAskFocus(commodoreId, "world");
 
   useEffect(() => {
     ensureCommodoreTranscript(commodoreId);
     setCommodoreMapMode(commodoreId, initialIntent === "map" ? "map" : "chat");
-    setFailure(null);
-    setMapFailure(null);
     if (initialIntent === "goals") {
       setContextFlyout(contextRailExtraFlyoutId("goals"));
     } else {
@@ -1130,6 +1161,12 @@ function WorldCommodoreConversationHost({
       setContextFlyout(null);
     };
   }, [commodoreId, initialIntent]);
+
+  useEffect(() => {
+    if (!requestedAsk) return;
+    setCommodoreMapMode(commodoreId, "chat");
+    setContextFlyout(null);
+  }, [commodoreId, requestedAsk]);
 
   const openUIOpen = useCommodoreOpenUIPort(commodoreId, onOpenObjective, onOpenCommodore);
   const openBoardAction = useMemo<AgentConversationProps["openBoardAction"]>(() => ({
@@ -1203,7 +1240,11 @@ function WorldCommodoreConversationHost({
           commodoreId={commodoreId}
           language={locale}
           readOnly={false}
-          onBack={onClose}
+          boardAsk={requestedAsk}
+          onBack={() => {
+            clearCommodoreAskFocus("world");
+            onClose();
+          }}
           onOpenReportObjective={onOpenObjective}
           openBoardAction={openBoardAction}
           openUIOpen={openUIOpen}
@@ -1954,6 +1995,62 @@ export function openObjectiveDetailInConsole(request: WorldOpenObjectiveDetailRe
 
 export function clearObjectiveDetailReturnInWorld(): void {
   clearObjectiveDetailReturn();
+}
+
+export function createOpenCommodoreInboxInConsole(
+  getTheaterContributions: () => readonly TheaterContribution[],
+): (request: WorldOpenCommodoreInboxRequest) => void {
+  return (request) => {
+    closeCommandBoard();
+    closeStageView();
+    const address = resolveTheaterInboxAddress(getTheaterContributions(), request.commodoreId, request.pageId);
+    setZoneCommodore(request.commodoreId);
+    selectBrowserSpaceForCommodore(request.commodoreId);
+
+    const registerReturn = () => {
+      if (request.onReturn) {
+        setTheaterInboxReturnCallback({
+          theaterId: request.commodoreId,
+          pageId: request.pageId,
+          onReturn: request.onReturn,
+        });
+      } else {
+        clearTheaterInboxReturnCallback();
+      }
+    };
+
+    if (isCommodoreConversationActive() && openCommodoreConversation(request.commodoreId)) {
+      setCommodoreMapMode(request.commodoreId, "chat");
+      registerReturn();
+      if (request.pageId === "routines") {
+        revealContextExtra("routines");
+      } else {
+        openCommodoreTheaterSettings(request.commodoreId, "theaters");
+      }
+      suspendTheWorld();
+      return;
+    }
+
+    registerReturn();
+    openTheaterInbox({ theaterId: request.commodoreId, ...address, returnFocus: null });
+    suspendTheWorld();
+  };
+}
+
+export function clearCommodoreInboxReturnInWorld(): void {
+  clearTheaterInboxReturnCallback();
+}
+
+export function focusCommodoreAskInWorld(commodoreId: string, askId: string): void {
+  requestCommodoreAskFocus(commodoreId, askId, "world");
+}
+
+export function clearCommodoreAskFocusInWorld(): void {
+  clearCommodoreAskFocus("world");
+}
+
+export function useCommodoreOnlineInWorld(): boolean {
+  return useCommodoreOnline();
 }
 
 export function toggleCommodoreRoutineInWorld(

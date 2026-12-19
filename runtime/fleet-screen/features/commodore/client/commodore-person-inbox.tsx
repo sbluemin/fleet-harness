@@ -20,7 +20,7 @@ import { extendObjective, finishedObjectives, finishedObjectivesLoaded, loadFini
 import { CommodoreAskCard } from "./commodore-ask.js";
 import { sendComposerText } from "./commodore-composer-bridge.js";
 import { getT } from "./i18n/index.js";
-import { answerCommodoreAsk, openAsks, useCommodoreName } from "./commodore-state.js";
+import { answerCommodoreAsk, openAsks, useCommodore, useCommodoreName } from "./commodore-state.js";
 
 type Kind = CommodoreInboxKind | "ask";
 const KIND_ORDER: Record<Kind, number> = { criteria: 0, review: 1, followup: 2, ask: 3 };
@@ -80,6 +80,7 @@ export function useCommodoreDecisionDock({ theaterId, contextTheaterId = "", lan
 }): CommodoreDecisionDock | null {
   const t = getT(language);
   const name = useCommodoreName(theaterId, t);
+  const { view } = useCommodore(theaterId);
   const board = useObjectiveTheater(theaterId);
   const asks = openAsks(theaterId);
   const serverId = useOptionalActiveServerStore()?.id ?? getActiveServer()?.id ?? "";
@@ -94,6 +95,8 @@ export function useCommodoreDecisionDock({ theaterId, contextTheaterId = "", lan
   // 현재 요청 키 하나만 기억한다: applied는 1회 펼침 적용, manual은 수동 탐색·선택으로 요청 제어를 넘긴 상태.
   const [appliedRequest, setAppliedRequest] = useState<string | null>(null);
   const [manualRequest, setManualRequest] = useState<string | null>(null);
+  const [cardFocusRequest, setCardFocusRequest] = useState<{ readonly key: string; readonly nonce: number } | null>(null);
+  const endedNoticeRequestRef = useRef<string | null>(null);
   const activeFocus = focus.scope === scopeKey ? focus : { scope: scopeKey, id: null, index: 0 };
 
   const objectives = useMemo(() => {
@@ -152,6 +155,7 @@ export function useCommodoreDecisionDock({ theaterId, contextTheaterId = "", lan
       setFocus({ scope: scopeKey, id: currentId, index });
       setOpenKey(currentKey);
       setAppliedRequest(requestKey);
+      setCardFocusRequest({ key: currentKey, nonce: requestedAsk?.nonce ?? 0 });
       return;
     }
     if (!blockedTarget && currentId !== null && (focus.scope !== scopeKey || activeFocus.id !== currentId || activeFocus.index !== index)) {
@@ -160,10 +164,20 @@ export function useCommodoreDecisionDock({ theaterId, contextTheaterId = "", lan
     if (openKey !== null && (blockedTarget || openKey !== currentKey)) {
       setOpenKey(null);
     }
-  }, [scopeKey, applyingRequest, blockedTarget, requestKey, currentId, currentKey, index, focus.scope, activeFocus.id, activeFocus.index, openKey]);
+  }, [scopeKey, applyingRequest, blockedTarget, requestKey, requestedAsk?.nonce, currentId, currentKey, index, focus.scope, activeFocus.id, activeFocus.index, openKey]);
 
   const onEndedRef = useRef(onEnded);
   onEndedRef.current = onEnded;
+
+  // 명시적 질문 초점 요청이 이미 응답·철회돼 종료된 질문이면 다른 질문으로 초점을 넘기지 않고 종료 상태만 1회 안내한다.
+  useEffect(() => {
+    if (!blockedTarget || !requestKey || !requestedAsk?.askId || !view) return;
+    if (appliedRequest === requestKey || endedNoticeRequestRef.current === requestKey) return;
+    endedNoticeRequestRef.current = requestKey;
+    const settledAsk = view.state.asks?.find((candidate) => candidate.id === requestedAsk.askId);
+    const code = settledAsk?.settled?.outcome === "withdrawn" ? "ask_withdrawn" : "ask_already_answered";
+    onEndedRef.current?.(new Error(code));
+  }, [blockedTarget, requestKey, requestedAsk?.askId, view, appliedRequest]);
   const markAnswered = useCallback((id: string) => {
     setAnsweredState((prev) => {
       const list = prev.scope === scopeKey ? prev.ids : EMPTY_IDS;
@@ -252,7 +266,17 @@ export function useCommodoreDecisionDock({ theaterId, contextTheaterId = "", lan
     <div className={`commodore-decision-detail${open ? " is-open" : ""}`} inert={!open} aria-hidden={!open || undefined}>
       <div className="commodore-decision-detail-in">
         {showCard ? (
-          <DecisionCard key={currentKey} item={current} theaterId={theaterId} contextTheaterId={contextTheaterId} language={language} onEnded={onEnded} onAnswered={markAnswered} openObjective={() => openObjective(current)} />
+          <DecisionCard
+            key={currentKey}
+            item={current}
+            theaterId={theaterId}
+            contextTheaterId={contextTheaterId}
+            language={language}
+            focusNonce={open && cardFocusRequest?.key === currentKey ? cardFocusRequest.nonce : null}
+            onEnded={onEnded}
+            onAnswered={markAnswered}
+            openObjective={() => openObjective(current)}
+          />
         ) : null}
       </div>
     </div>
@@ -349,17 +373,19 @@ export function ExtendAction({ item, theaterId, language, onFailed }: {
 }
 
 /** 제목을 눌러 펼친 내용 — 목표 연결 결정의 머리(아바타·목표 제목·목표 열기)와 그 결정의 처리 카드. 대화 영역 높이의 40%까지 자라고 그 안에서 스크롤한다. */
-function DecisionCard({ item, theaterId, contextTheaterId, language, onEnded, onAnswered, openObjective }: {
+function DecisionCard({ item, theaterId, contextTheaterId, language, focusNonce = null, onEnded, onAnswered, openObjective }: {
   readonly item: InboxItem;
   readonly theaterId: string;
   readonly contextTheaterId: string;
   readonly language: "en" | "ko";
+  readonly focusNonce?: number | null | undefined;
   readonly onEnded: ((error: unknown) => void) | undefined;
   readonly onAnswered: (id: string) => void;
   readonly openObjective: () => void;
 }) {
   const t = getT(language);
   const ref = useRef<HTMLDivElement | null>(null);
+  const appliedFocusNonceRef = useRef<number | null>(null);
   const [fadeBottom, setFadeBottom] = useState(false);
   const syncFade = useCallback(() => {
     const card = ref.current;
@@ -382,8 +408,26 @@ function DecisionCard({ item, theaterId, contextTheaterId, language, onEnded, on
     observer.observe(card);
     return () => observer.disconnect();
   }, [item.id, syncFade]);
+  useEffect(() => {
+    if (focusNonce === null || appliedFocusNonceRef.current === focusNonce) return;
+    appliedFocusNonceRef.current = focusNonce;
+    const rafId = window.requestAnimationFrame(() => {
+      const card = ref.current;
+      if (!card || !card.isConnected) return;
+      card.scrollIntoView?.({ block: "nearest" });
+      card.focus({ preventScroll: true });
+    });
+    return () => window.cancelAnimationFrame(rafId);
+  }, [focusNonce]);
   return (
-    <div ref={ref} className="commodore-decision-card" data-fade-bottom={fadeBottom ? "" : undefined} onScroll={syncFade}>
+    <div
+      ref={ref}
+      className="commodore-decision-card"
+      tabIndex={item.kind === "ask" ? -1 : undefined}
+      data-commodore-ask-id={item.ask?.id}
+      data-fade-bottom={fadeBottom ? "" : undefined}
+      onScroll={syncFade}
+    >
       {item.objectiveId ? (
         <div className="commodore-decision-card-head">
           <span className="commodore-person-inbox-avatar">{renderObjectiveAvatar(theaterId, item.objectiveId, 18)}</span>

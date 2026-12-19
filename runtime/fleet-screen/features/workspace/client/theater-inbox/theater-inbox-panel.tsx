@@ -13,7 +13,7 @@ import { closeConversationSurface, useConversationSurface, type ConversationSurf
 import { useConversationSubject } from "../conversation/conversation-slots.js";
 import { ConversationPanelFrame } from "../conversation/conversation-panel-frame.js";
 import { useSectionStates, type ResolvedTheaterInboxSection } from "./section-states.js";
-import { useTheaterInboxState, type TheaterInboxOpenState } from "./store.js";
+import { clearTheaterInboxReturnCallback, consumeTheaterInboxReturnCallback, useTheaterInboxState, type TheaterInboxOpenState } from "./store.js";
 import "./theater-inbox-panel.css";
 
 /** 오른쪽 패널에 선 Inbox 칸 탭의 id — 레일 전체에서 고유해야 한다. */
@@ -161,8 +161,14 @@ export function TheaterInboxPanel({ open, theater, sections, language, navigatio
       select(address);
       return;
     }
-    if (activePanelId === null && previous !== null && opened.current) navigation.close();
-  }, [activePanelId, navigation, select]);
+    if (activePanelId === null && previous !== null && opened.current) {
+      const opener = open.opener;
+      navigation.close();
+      if (!consumeTheaterInboxReturnCallback() && opener?.isConnected) {
+        opener.focus({ preventScroll: true });
+      }
+    }
+  }, [activePanelId, navigation, open.opener, select]);
 
   // 가운데 칸에 Objective 을 새로 고르면 Theater 를 걷는다 — 패널은 그 Objective 의 것이 된다. 사령관 대화가 서며 대상이 비는 것은
   // 고른 것이 아니다.
@@ -171,7 +177,10 @@ export function TheaterInboxPanel({ open, theater, sections, language, navigatio
   useEffect(() => {
     const previous = previousSubject.current;
     previousSubject.current = subjectId;
-    if (subjectId !== null && subjectId !== previous) navigation.close();
+    if (subjectId !== null && subjectId !== previous) {
+      clearTheaterInboxReturnCallback();
+      navigation.close();
+    }
   }, [navigation, subjectId]);
 
   // 가운데 칸에 이 Theater 섹션을 대신하지 않는 플러그인 대화(시작 전 목표 등)가 새로 서도 Theater 를 걷는다 — 그 대화는 Objective 이
@@ -181,7 +190,10 @@ export function TheaterInboxPanel({ open, theater, sections, language, navigatio
   useEffect(() => {
     const previous = previousSelection.current;
     previousSelection.current = selection;
-    if (selection !== null && selection !== previous && center === null) navigation.close();
+    if (selection !== null && selection !== previous && center === null) {
+      clearTheaterInboxReturnCallback();
+      navigation.close();
+    }
   }, [center, navigation, selection]);
 
   // 걷힐 때 이 Theater 의 칸 탭이 연 패널을 닫는다(대화의 탭은 대화가 걷는다).

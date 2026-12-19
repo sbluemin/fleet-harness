@@ -7,7 +7,7 @@ import type { ExpandedSurfaceDescriptor } from "../../../../features/workspace/s
 import type { ClientFeatureDescriptor } from "../../../../features/workspace/shared/feature-surfaces.js";
 import type { PaneDescriptor } from "../../../../features/workspace/shared/pane.js";
 import type { RailPanelDescriptor } from "../../../../features/workspace/shared/rail.js";
-import type { StageViewDescriptor } from "../../../../features/workspace/shared/surface-contracts.js";
+import type { StageViewDescriptor, TheaterContribution } from "../../../../features/workspace/shared/surface-contracts.js";
 import {
   FeatureRegistryProvider,
   combineClusterSources,
@@ -64,6 +64,7 @@ function createFeatureRegistry(plugins: readonly ClientFeatureDescriptor[]): Fea
   const objectiveRecordClusters = combineClusterSources(
     baseProviders.flatMap((plugin) => (plugin.objectiveRecordClusters ? [{ pluginId: plugin.id ?? "core", source: plugin.objectiveRecordClusters }] : [])),
   );
+  let resolvedTheaterContributions: readonly TheaterContribution[] = [];
   const theWorld = createTheWorldClient({
     isEnabled: () => getGlobalSettingsStoreState().state?.experiments.theWorld === true,
     subscribeEnabled: subscribeGlobalSettings,
@@ -180,6 +181,11 @@ function createFeatureRegistry(plugins: readonly ClientFeatureDescriptor[]): Fea
         openCommandBoardInConsole: bridge.openCommandBoardInConsole,
         openObjectiveDetailInConsole: bridge.openObjectiveDetailInConsole,
         clearObjectiveDetailReturn: bridge.clearObjectiveDetailReturnInWorld,
+        openCommodoreInboxInConsole: bridge.createOpenCommodoreInboxInConsole(() => resolvedTheaterContributions),
+        clearCommodoreInboxReturn: bridge.clearCommodoreInboxReturnInWorld,
+        focusCommodoreAsk: bridge.focusCommodoreAskInWorld,
+        clearCommodoreAskFocus: bridge.clearCommodoreAskFocusInWorld,
+        useCommodoreOnline: bridge.useCommodoreOnlineInWorld,
         useWorldObjectiveSnapshots: bridge.useWorldObjectiveSnapshots,
         useObjectiveReadWatermarks: bridge.useObjectiveReadWatermarks,
         readTrophyVillageRollups: bridge.readTrophyVillageRollups,
@@ -270,6 +276,10 @@ function createFeatureRegistry(plugins: readonly ClientFeatureDescriptor[]): Fea
       panes.push(pane);
     }
   }
+  resolvedTheaterContributions = providers.flatMap((plugin) => (plugin.theaterContributions ?? []).map((descriptor) => ({
+    ...descriptor,
+    id: `${plugin.id}:${descriptor.id}`,
+  })));
   return {
     install(deps) {
       const cleanups = [installConsoleExecution(deps), commodore.install({ chat: deps.chat, rail: deps.rail, api: deps.api, consoleEvents: deps.consoleEvents, consoleState: deps.consoleState, experiments: deps.experiments, models: deps.models, composer: deps.composer, conversation: deps.conversation, theaterInbox: deps.theaterInbox, objectiveRecords: deps.objectiveRecords, navigate: deps.navigate, tasksList: { List: TasksCommanderList }, worldRoundtable: { isEnabled: theWorld.isEnabled, subscribeEnabled: theWorld.subscribeEnabled, openTaskforce: theWorld.enterTaskforceRoundtable } }), objectives.install({ api: deps.api, consoleEvents: deps.consoleEvents, consoleState: deps.consoleState, objectiveRecords: deps.objectiveRecords, preferences: deps.preferences, runtime: deps.runtime, rail: deps.rail, conversation: deps.conversation, models: deps.models, navigate: deps.navigate, navigation: deps.navigation, composer: deps.composer, surfaces: deps.surfaces, notifications: deps.notifications }), installQuotaClient({ api: deps.api, settings: createSettingsDocumentApi("/api/v1/settings/quota") })];
@@ -304,10 +314,7 @@ function createFeatureRegistry(plugins: readonly ClientFeatureDescriptor[]): Fea
       ...descriptor,
       id: `${plugin.id}:${descriptor.id}`,
     }))),
-    theaterContributions: providers.flatMap((plugin) => (plugin.theaterContributions ?? []).map((descriptor) => ({
-      ...descriptor,
-      id: `${plugin.id}:${descriptor.id}`,
-    }))),
+    theaterContributions: resolvedTheaterContributions,
     theaterInboxSections: providers.flatMap((plugin) => (plugin.theaterInboxSections ?? []).map((descriptor) => ({
       ...descriptor,
       id: `${plugin.id}:${descriptor.id}`,

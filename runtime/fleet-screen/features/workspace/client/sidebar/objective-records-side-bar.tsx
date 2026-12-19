@@ -40,7 +40,7 @@ import { commodoreSidebarBuckets } from "../../../commodore/client/sidebar-secti
 import { setCommodoreAlias } from "../../../../core/client/src/integration/api.js";
 import { consumeSideBarAddTheater, openOnboarding } from "../../../../core/client/src/integration/store.js";
 import { useFeatureRegistry } from "../../../../core/client/src/integration/feature-registry.js";
-import { resolveTheaterInboxLanding, TheaterContributionMenuItems } from "../theater-contributions.js";
+import { resolveTheaterInboxAddress, TheaterContributionMenuItems } from "../theater-contributions.js";
 import { openTheaterInbox } from "../theater-inbox/store.js";
 import { resolveObjectiveActivity } from "../../../execution/client/objective-activity.js";
 import { ApprovalSidebarEntry } from "../../../execution/client/approval/panel.js";
@@ -470,9 +470,8 @@ export function ObjectiveRecordsSideBar({
       setZoneCommodore(commodoreId);
       selectBrowserSpaceForCommodore(commodoreId);
       if (openCommodoreConversation(commodoreId)) return;
-      const landing = resolveTheaterInboxLanding(registry.theaterContributions, commodoreId);
-      if (landing) openTheaterInbox({ theaterId: commodoreId, ...landing, returnFocus });
-      else openTheaterInbox({ theaterId: commodoreId, sectionId: "commodore:commodore", pageId: "conversation", returnFocus });
+      const address = resolveTheaterInboxAddress(registry.theaterContributions, commodoreId);
+      openTheaterInbox({ theaterId: commodoreId, ...address, returnFocus });
     },
     reselectCommodoreInConsole,
     syncCommodoreInWorld: (commodoreId) => {

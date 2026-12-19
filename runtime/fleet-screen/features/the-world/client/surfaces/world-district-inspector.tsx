@@ -15,6 +15,7 @@ import type {
   WorldVillageSpec,
 } from "../../shared/world-types.js";
 import { playDistrictHover, playDistrictSelect, playFlagPlant } from "../engine/world-audio.js";
+import type { WorldCommodoreInboxPageId, WorldSurfaceCommodoreInboxHandler } from "../deps.js";
 import { getWorldT, type TheWorldMessageKey } from "../i18n/index.js";
 import {
   cycleDistrictStyleVariant,
@@ -82,6 +83,7 @@ export interface WorldDistrictInspectorProps {
   readonly onToggleSharedArc?: ((theaterId: string) => void) | undefined;
   readonly onOpenDialogue: (actorId: string) => void;
   readonly onFocusCommodore: (actorId: string) => void;
+  readonly onOpenOwnerInbox?: WorldSurfaceCommodoreInboxHandler | undefined;
   readonly onOpenObjective: (commodoreActorId: string, objectiveId: string) => void;
   readonly onOrderObjective?: ((input: WorldDistrictOrderInput) => Promise<{ readonly ok: boolean; readonly error?: string | undefined }>) | undefined;
   readonly onSelectVillageBiome?: ((commodoreId: string, biome: WorldVillageBiome) => void) | undefined;
@@ -247,6 +249,7 @@ export const WorldDistrictInspector = memo(function WorldDistrictInspector({
   onOpenCoOwnerRoundtable,
   onToggleSharedArc,
   onFocusCommodore,
+  onOpenOwnerInbox,
   onOpenObjective,
   onOrderObjective,
   onSelectVillageBiome,
@@ -292,8 +295,12 @@ export const WorldDistrictInspector = memo(function WorldDistrictInspector({
   const orderFormRef = useRef<HTMLFormElement | null>(null);
   const orderTitleRef = useRef<HTMLInputElement | null>(null);
   const [biomeExpanded, setBiomeExpanded] = useState(false);
+  const [pendingInboxPage, setPendingInboxPage] = useState<WorldCommodoreInboxPageId | null>(null);
   const biomeSectionRef = useRef<HTMLDivElement | null>(null);
   const activeDistrictPillRef = useRef<HTMLButtonElement | null>(null);
+  const routinesBtnRef = useRef<HTMLButtonElement | null>(null);
+  const settingsBtnRef = useRef<HTMLButtonElement | null>(null);
+  const inboxOwnerPickerRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (!biomeExpanded) return;
@@ -323,7 +330,16 @@ export const WorldDistrictInspector = memo(function WorldDistrictInspector({
     setOrderAutoStart(true);
     setOrderBusy(false);
     setOrderError(null);
+    setPendingInboxPage(null);
   }, [district.commodoreId, district.id]);
+
+  useEffect(() => {
+    if (!pendingInboxPage) return;
+    const rafId = window.requestAnimationFrame(() => {
+      inboxOwnerPickerRef.current?.querySelector<HTMLButtonElement>("button")?.focus({ preventScroll: true });
+    });
+    return () => window.cancelAnimationFrame(rafId);
+  }, [pendingInboxPage]);
 
   useEffect(() => {
     activeDistrictPillRef.current?.scrollIntoView({ block: "nearest", inline: "center" });
@@ -360,6 +376,12 @@ export const WorldDistrictInspector = memo(function WorldDistrictInspector({
     outsidePolicy: "topmost",
     onDismiss: (reason, event) => {
       if (reason === "escape") {
+        if (pendingInboxPage !== null) {
+          const trigger = pendingInboxPage === "routines" ? routinesBtnRef.current : settingsBtnRef.current;
+          setPendingInboxPage(null);
+          trigger?.focus({ preventScroll: true });
+          return;
+        }
         const target = event?.target instanceof HTMLElement ? event.target : null;
         if (opFlagFormOpen && target && target === opFlagInputRef.current) {
           setOpFlagFormOpen(false);
@@ -753,41 +775,178 @@ export const WorldDistrictInspector = memo(function WorldDistrictInspector({
 
       <div className="the-world-district-body">
         {/* 담당 사령관 & 소속 마을 요약 칩 */}
-        <button
-          type="button"
-          className="the-world-district-owner"
-          aria-label={t("theWorld.district.commodoreAria", { name: district.commodoreName })}
-          onClick={() => onFocusCommodore(commodoreActorId)}
-        >
-          {commodoreActor ? (
-            <MongleAvatar
-              base={commodoreActor.baseId}
-              tone={commodoreActor.tone}
-              role={commodoreActor.role}
-              state={commodoreActor.state}
-              activity={commodoreActor.activity}
-              size={24}
-              label={commodoreActor.name}
-              decorative
-            />
-          ) : (
-            <span className="the-world-district-owner-fallback">
-              <WorldIcon name="commodore" size={14} tone="amber" />
-            </span>
-          )}
-          <div className="the-world-district-owner-meta">
-            <span className="the-world-district-owner-name">{district.commodoreName}</span>
-            {village ? (
-              <span className="the-world-district-owner-sub">
-                {t("theWorld.village.signSubtitle", {
-                  tier: village.overallTier,
-                  count: village.districts.length,
-                })}
+        <div className="the-world-district-owner-block">
+          <button
+            type="button"
+            className="the-world-district-owner"
+            aria-label={t("theWorld.district.commodoreAria", { name: district.commodoreName })}
+            onClick={() => onFocusCommodore(commodoreActorId)}
+          >
+            {commodoreActor ? (
+              <MongleAvatar
+                base={commodoreActor.baseId}
+                tone={commodoreActor.tone}
+                role={commodoreActor.role}
+                state={commodoreActor.state}
+                activity={commodoreActor.activity}
+                size={24}
+                label={commodoreActor.name}
+                decorative
+              />
+            ) : (
+              <span className="the-world-district-owner-fallback">
+                <WorldIcon name="commodore" size={14} tone="amber" />
               </span>
-            ) : null}
-          </div>
-          <WorldIcon name="approach" size={13} tone="cerulean" />
-        </button>
+            )}
+            <div className="the-world-district-owner-meta">
+              <span className="the-world-district-owner-name">{district.commodoreName}</span>
+              {village ? (
+                <span className="the-world-district-owner-sub">
+                  {t("theWorld.village.signSubtitle", {
+                    tier: village.overallTier,
+                    count: village.districts.length,
+                  })}
+                </span>
+              ) : null}
+            </div>
+            <WorldIcon name="approach" size={13} tone="cerulean" />
+          </button>
+
+          {onOpenOwnerInbox ? (
+            <div className="the-world-district-owner-inbox" role="group" aria-label={district.commodoreName}>
+              <button
+                ref={routinesBtnRef}
+                type="button"
+                className={`the-world-district-inbox-btn${pendingInboxPage === "routines" ? " is-active" : ""}`}
+                data-testid="world-district-open-routines"
+                data-world-detail-opener={`district:${district.id}:inbox:routines`}
+                aria-expanded={isSharedTheater ? pendingInboxPage === "routines" : undefined}
+                aria-label={t("theWorld.district.openConsoleRoutinesAria", { name: district.commodoreName })}
+                onClick={() => {
+                  if (isSharedTheater && sharedTheater) {
+                    setPendingInboxPage((prev) => (prev === "routines" ? null : "routines"));
+                    return;
+                  }
+                  onOpenOwnerInbox({
+                    commodoreId: district.commodoreId,
+                    pageId: "routines",
+                    openerKey: `district:${district.id}:inbox:routines`,
+                    fallbackSelector: ".the-world-district-inspector .the-world-district-owner",
+                  });
+                }}
+              >
+                <WorldIcon name="routine" size={12} tone="amber" />
+                <span>{t("theWorld.district.openConsoleRoutines")}</span>
+              </button>
+              <button
+                ref={settingsBtnRef}
+                type="button"
+                className={`the-world-district-inbox-btn${pendingInboxPage === "settings" ? " is-active" : ""}`}
+                data-testid="world-district-open-settings"
+                data-world-detail-opener={`district:${district.id}:inbox:settings`}
+                aria-expanded={isSharedTheater ? pendingInboxPage === "settings" : undefined}
+                aria-label={t("theWorld.district.openConsoleSettingsAria", { name: district.commodoreName })}
+                onClick={() => {
+                  if (isSharedTheater && sharedTheater) {
+                    setPendingInboxPage((prev) => (prev === "settings" ? null : "settings"));
+                    return;
+                  }
+                  onOpenOwnerInbox({
+                    commodoreId: district.commodoreId,
+                    pageId: "settings",
+                    openerKey: `district:${district.id}:inbox:settings`,
+                    fallbackSelector: ".the-world-district-inspector .the-world-district-owner",
+                  });
+                }}
+              >
+                <WorldIcon name="settings" size={12} tone="cerulean" />
+                <span>{t("theWorld.district.openConsoleSettings")}</span>
+              </button>
+            </div>
+          ) : null}
+
+          {onOpenOwnerInbox && isSharedTheater && sharedTheater && pendingInboxPage ? (
+            <div
+              ref={inboxOwnerPickerRef}
+              className="the-world-district-inbox-picker"
+              data-testid="world-district-inbox-owner-picker"
+              data-inbox-page={pendingInboxPage}
+              role="group"
+              aria-label={t(
+                pendingInboxPage === "routines"
+                  ? "theWorld.district.inboxOwnerPickerRoutines"
+                  : "theWorld.district.inboxOwnerPickerSettings",
+              )}
+            >
+              <div className="the-world-district-inbox-picker-head">
+                <span className="the-world-district-section-label">
+                  {t(
+                    pendingInboxPage === "routines"
+                      ? "theWorld.district.inboxOwnerPickerRoutines"
+                      : "theWorld.district.inboxOwnerPickerSettings",
+                  )}
+                </span>
+                <button
+                  type="button"
+                  className="the-world-district-inbox-cancel"
+                  onClick={() => {
+                    const trigger = pendingInboxPage === "routines" ? routinesBtnRef.current : settingsBtnRef.current;
+                    setPendingInboxPage(null);
+                    trigger?.focus({ preventScroll: true });
+                  }}
+                >
+                  {t("theWorld.district.inboxOwnerPickerCancel")}
+                </button>
+              </div>
+              <div className="the-world-district-inbox-owners">
+                {sharedTheater.owners.map((owner) => {
+                  const isCurrentOwner = owner.districtId === district.id;
+                  const ownerActor = actorByCommodoreId.get(owner.commodoreId);
+                  return (
+                    <button
+                      key={owner.commodoreId}
+                      type="button"
+                      className={`the-world-district-coowner-chip${isCurrentOwner ? " is-current" : ""}`}
+                      data-testid={`world-district-inbox-owner-${owner.commodoreId}`}
+                      data-tone={owner.villageTone}
+                      onClick={() => {
+                        const pageId = pendingInboxPage;
+                        setPendingInboxPage(null);
+                        onOpenOwnerInbox({
+                          commodoreId: owner.commodoreId,
+                          pageId,
+                          openerKey: `district:${district.id}:inbox:${pageId}`,
+                          fallbackSelector: ".the-world-district-inspector .the-world-district-owner",
+                        });
+                      }}
+                    >
+                      {ownerActor ? (
+                        <MongleAvatar
+                          base={ownerActor.baseId}
+                          tone={ownerActor.tone}
+                          role={ownerActor.role}
+                          state={ownerActor.state}
+                          activity={ownerActor.activity}
+                          size={15}
+                          label={ownerActor.name}
+                          decorative
+                        />
+                      ) : (
+                        <span className="the-world-tone-dot" data-tone={owner.villageTone} />
+                      )}
+                      <span className="the-world-district-coowner-name">{owner.commodoreName}</span>
+                      {isCurrentOwner ? (
+                        <span className="the-world-district-coowner-here">
+                          {t("theWorld.district.sharedOwnerCurrent")}
+                        </span>
+                      ) : null}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ) : null}
+        </div>
 
         {/* 공유 구역 공동 협업 섹션 (2명 이상 공동 담당 극장에서만 표시) */}
         {isSharedTheater && sharedTheater ? (

@@ -5622,6 +5622,94 @@ html[data-window-drag="true"] .the-world-root :is(
   min-height: 0;
 }
 
+.the-world-district-owner-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.the-world-district-owner-inbox {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.the-world-district-inbox-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 28px;
+  padding: 4px 8px;
+  border: 1px solid var(--world-read-border);
+  border-radius: var(--radius-md);
+  background: var(--world-read-card);
+  color: var(--world-hud-ink);
+  font-family: var(--font-ui);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+  transition: background var(--duration-fast) var(--ease-soft), border-color var(--duration-fast) var(--ease-soft);
+}
+
+.the-world-district-inbox-btn:hover {
+  background: var(--world-read-card-hover);
+  border-color: var(--world-glass-chip-active-border);
+}
+
+.the-world-district-inbox-btn.is-active {
+  border-color: color-mix(in oklab, var(--world-ink-amber) 62%, var(--world-read-border));
+  background: color-mix(in oklab, var(--world-ink-amber) 14%, var(--world-read-card));
+}
+
+.the-world-district-inbox-btn:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-face);
+}
+
+.the-world-district-inbox-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid color-mix(in oklab, var(--world-ink-amber) 45%, var(--world-read-border));
+  border-radius: var(--radius-md);
+  background: var(--world-read-card);
+}
+
+.the-world-district-inbox-picker-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.the-world-district-inbox-cancel {
+  border: none;
+  background: transparent;
+  color: var(--world-hud-ink-muted);
+  font-family: var(--font-ui);
+  font-size: var(--t-2xs);
+  cursor: pointer;
+  padding: 2px 4px;
+  border-radius: var(--radius-xs);
+}
+
+.the-world-district-inbox-cancel:hover {
+  color: var(--world-hud-ink);
+}
+
+.the-world-district-inbox-cancel:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-face);
+}
+
+.the-world-district-inbox-owners {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
 .the-world-district-owner {
   display: flex;
   align-items: center;
@@ -6215,8 +6303,39 @@ html[data-window-drag="true"] .the-world-root :is(
 }
 
 .the-world-qb-ask-inline {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
   padding-top: var(--space-1);
   border-top: 1px solid var(--world-read-divider);
+}
+
+.the-world-qb-ask-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.the-world-qb-ask-item + .the-world-qb-ask-item {
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--world-read-divider);
+}
+
+.the-world-qb-ask-item-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.the-world-qb-ask-item-summary {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--t-xs);
+  color: var(--world-hud-ink-muted);
 }
 
 .the-world-qb-card {

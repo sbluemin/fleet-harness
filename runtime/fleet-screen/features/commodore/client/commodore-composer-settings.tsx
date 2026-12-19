@@ -18,6 +18,7 @@ import {
   subscribeCommodoreComposerSettingsRequest,
   type CommodoreComposerSettingsSection,
 } from "./commodore-conversation-nav.js";
+import { clearTheaterInboxReturnCallback, consumeTheaterInboxReturnCallback } from "../../workspace/client/theater-inbox/store.js";
 import { commanderByJudgment, commanderCoordinates, commanderValue, commodoreCoordinates, commodoreValue } from "./commodore-controls.js";
 import { CommodoreJudgmentMark, CommodoreRoleInsignia } from "./commodore-glyphs.js";
 import { ProviderMark, useRoutingPoolData, type RoutingPoolData } from "./commodore-routing-pool.js";
@@ -230,15 +231,13 @@ export function CommodoreComposerSettings({ t, commodoreId, view, disabled = fal
     return () => window.cancelAnimationFrame(frame);
   }, [displayed, syncPlacement, place, panelRef]);
 
-  const close = useCallback((refocus: boolean) => {
+  const close = useCallback((refocus: boolean, returnToOpener = false) => {
     if (open === null || closingRef.current) return;
-    if (refocus) {
-      const targetChip = chipRefs.current.get(open);
-      if (targetChip) {
-        getOwnerWindow(targetChip)?.focus?.();
-        targetChip.focus({ preventScroll: true });
-      }
-    }
+    const finishReturn = () => {
+      if (returnToOpener) return consumeTheaterInboxReturnCallback("settings");
+      clearTheaterInboxReturnCallback();
+      return false;
+    };
     const panel = panelRef.current;
     if (rail || !panel || prefersReducedMotion() || typeof panel.animate !== "function") {
       motion.current.anim?.cancel();
@@ -246,12 +245,21 @@ export function CommodoreComposerSettings({ t, commodoreId, view, disabled = fal
       panel?.classList.remove("is-flowing");
       setPopoverSlide(false);
       setOpen(null);
+      const returned = finishReturn();
+      if (!returned && refocus) {
+        const targetChip = chipRefs.current.get(open);
+        if (targetChip) {
+          getOwnerWindow(targetChip)?.focus?.();
+          targetChip.focus({ preventScroll: true });
+        }
+      }
       return;
     }
     const m = motion.current;
     m.anim?.cancel();
     closingRef.current = true;
     setClosing(true);
+    const closedSection = open;
     const anim = panel.animate(
       [{ opacity: 1, transform: "none" }, { opacity: 0, transform: "translateY(6px) scale(0.98)" }],
       { duration: MOTION_MS.close, easing: CLOSE_EASE, fill: "forwards" },
@@ -264,6 +272,14 @@ export function CommodoreComposerSettings({ t, commodoreId, view, disabled = fal
       setClosing(false);
       setPopoverSlide(false);
       setOpen(null);
+      const returned = finishReturn();
+      if (!returned && refocus) {
+        const targetChip = chipRefs.current.get(closedSection);
+        if (targetChip) {
+          getOwnerWindow(targetChip)?.focus?.();
+          targetChip.focus({ preventScroll: true });
+        }
+      }
     };
   }, [open, rail, panelRef]);
 
@@ -281,7 +297,7 @@ export function CommodoreComposerSettings({ t, commodoreId, view, disabled = fal
 
   const toggle = (section: CommodoreComposerSettingsSection) => {
     if (closingRef.current) { reopen(section); return; }
-    if (open === section) { close(false); return; }
+    if (open === section) { close(false, true); return; }
     setPopoverSlide(open !== null);
     setOpen(section);
   };
@@ -341,7 +357,26 @@ export function CommodoreComposerSettings({ t, commodoreId, view, disabled = fal
     return () => { cancelAnimationFrame(frame); observer.disconnect(); };
   }, [open, flowHeight, panelRef, rail]);
 
-  // 바깥에서 온 열기 요청(빈 상태 「작전 구역 추가」 등) — 그 칸을 연다.
+  // 사령관이 바뀌거나 입력이 잠기면 즉시 닫는다. 새 사령관의 열기 요청과 같은 렌더에 겹쳐도 요청을 지우지 않도록 먼저 실행한다.
+  const dismiss = () => {
+    motion.current.anim?.cancel();
+    motion.current.anim = null;
+    panelRef.current?.classList.remove("is-flowing");
+    closingRef.current = false;
+    setClosing(false);
+    setPopoverSlide(false);
+    setOpen(null);
+  };
+  const previousCommodoreIdRef = useRef(commodoreId);
+  useEffect(() => {
+    if (previousCommodoreIdRef.current === commodoreId) return;
+    previousCommodoreIdRef.current = commodoreId;
+    clearTheaterInboxReturnCallback();
+    dismiss();
+  }, [commodoreId]);
+  useEffect(() => { if (disabled) dismiss(); }, [disabled]);
+
+  // 바깥에서 온 열기 요청(빈 상태 「작전 구역 추가」·더 월드 구역 인스펙터 설정 등) — 그 칸을 연다.
   const request = useSyncExternalStore(
     subscribeCommodoreComposerSettingsRequest,
     readCommodoreComposerSettingsRequest,
@@ -379,29 +414,16 @@ export function CommodoreComposerSettings({ t, commodoreId, view, disabled = fal
       if (reason === "outside") {
         // 칸이 연 미전환 body 포털(예: 셀렉트·모달) 안의 누름도 열어 둔다.
         if (target?.closest?.("[aria-modal='true'], .fc-select__popup, [role='menu'], [role='listbox'], [role='dialog']")) return;
-        close(false);
+        close(false, false);
         return;
       }
       if (reason === "escape") {
         if (target?.closest?.("[aria-modal='true'], .quota-popover, [role='menu']")) return;
         setTipMuted(true);
-        close(true);
+        close(true, true);
       }
     },
   });
-
-  // 사령관이 바뀌거나 입력이 잠기면 즉시 닫는다.
-  const dismiss = () => {
-    motion.current.anim?.cancel();
-    motion.current.anim = null;
-    panelRef.current?.classList.remove("is-flowing");
-    closingRef.current = false;
-    setClosing(false);
-    setPopoverSlide(false);
-    setOpen(null);
-  };
-  useEffect(dismiss, [commodoreId]);
-  useEffect(() => { if (disabled) dismiss(); }, [disabled]);
 
   const onChipKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     // 포털이 팝업 층에 서 있어도 Tab은 열린 창 안으로 들어간다 — 열린 동안 칩 줄 다음의 첫 조작으로 보낸다.
@@ -516,7 +538,7 @@ export function CommodoreComposerSettings({ t, commodoreId, view, disabled = fal
             <span className="commodore-settings-popover-scope"><b>{name}</b> · {t("commodore.composerSettings.scope")}</span>
           </span>
         </div>
-        <button type="button" className="commodore-composer-panel-close" aria-label={t("commodore.composerSettings.close")} title={t("commodore.composerSettings.close")} onClick={() => close(!rail)}>
+        <button type="button" className="commodore-composer-panel-close" aria-label={t("commodore.composerSettings.close")} title={t("commodore.composerSettings.close")} onClick={() => close(!rail, true)}>
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7" /></svg>
         </button>
       </div>

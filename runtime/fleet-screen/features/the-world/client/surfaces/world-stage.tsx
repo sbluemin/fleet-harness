@@ -33,7 +33,11 @@ import {
   type WorldWarRoomTab,
   type WorldWeatherMode,
 } from "../../shared/world-types.js";
-import type { TheWorldClientDeps, WorldSurfaceObjectiveDetailHandler } from "../deps.js";
+import type {
+  TheWorldClientDeps,
+  WorldSurfaceCommodoreInboxHandler,
+  WorldSurfaceObjectiveDetailHandler,
+} from "../deps.js";
 import {
   createWorldRuntime,
   type WorldActorLabelMeta,
@@ -3977,14 +3981,47 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     requestWorldTeleport(x, z);
   }, []);
 
-  const handleOpenDistrictDialogue = useCallback((actorId: string) => {
+  const handleOpenDistrictDialogue = useCallback((actorId: string, askId?: string | null) => {
+    if (askId) {
+      const targetActor = actorsRef.current.find((candidate) => candidate.id === actorId);
+      const commodoreId = targetActor?.commodoreId
+        ?? (actorId.startsWith("commodore:") ? actorId.slice("commodore:".length) : null);
+      if (commodoreId) {
+        deps.focusCommodoreAsk?.(commodoreId, askId);
+      }
+    } else {
+      deps.clearCommodoreAskFocus?.();
+    }
     approachActorAndArrive(actorId, {
       openMode: "chat",
       greet: "emote",
       impactSound: "select",
       closeModals: true,
     });
-  }, [approachActorAndArrive]);
+  }, [approachActorAndArrive, deps]);
+
+  const handleOpenDistrictOwnerInbox = useCallback<WorldSurfaceCommodoreInboxHandler>((request) => {
+    playDistrictSelect();
+    const onReturn = () => {
+      if (request.openerKey || request.fallbackSelector) {
+        setPendingDetailReturnFocus({
+          openerKey: request.openerKey ?? "",
+          fallbackSelector: request.fallbackSelector,
+        });
+      }
+      enterTheWorld({ reducedMotion: deps.isReducedMotion() });
+    };
+    if (deps.openCommodoreInboxInConsole) {
+      deps.openCommodoreInboxInConsole({
+        commodoreId: request.commodoreId,
+        pageId: request.pageId,
+        onReturn,
+      });
+      return;
+    }
+    deps.openCommodoreInConsole(request.commodoreId, request.pageId === "settings" ? { tab: "settings" } : undefined);
+    suspendTheWorld();
+  }, [deps]);
 
   const handleFocusDistrictCommodore = useCallback((actorId: string) => {
     approachActorAndArrive(actorId, {
@@ -4048,6 +4085,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       return;
     }
     deps.clearObjectiveDetailReturn?.();
+    deps.clearCommodoreInboxReturn?.();
     const target = store.pendingDetailReturnFocus;
     if (!target) return;
     consumePendingDetailReturnFocus();
@@ -4077,6 +4115,15 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     };
     applyReturnFocus(1);
   }, [deps, store.lifecycle, store.pendingDetailReturnFocus]);
+
+  const previousInteractionModeRef = useRef(store.interactionMode);
+  useEffect(() => {
+    const previous = previousInteractionModeRef.current;
+    previousInteractionModeRef.current = store.interactionMode;
+    if (previous !== "closed" && store.interactionMode === "closed") {
+      deps.clearCommodoreAskFocus?.();
+    }
+  }, [deps, store.interactionMode]);
 
   useEffect(() => () => {
     if (detailReturnFocusRafRef.current !== null) {
@@ -6705,6 +6752,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
               onToggleSharedArc={handleToggleSharedArc}
               onOpenDialogue={handleOpenDistrictDialogue}
               onFocusCommodore={handleFocusDistrictCommodore}
+              onOpenOwnerInbox={handleOpenDistrictOwnerInbox}
               onOpenObjective={handleOpenDistrictObjective}
               onOrderObjective={handleOrderDistrictObjective}
               onSelectVillageBiome={handleSelectVillageBiome}
