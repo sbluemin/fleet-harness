@@ -79,7 +79,7 @@ describe("experimental Admiral feature contract", () => {
     const events = createEventBus();
     const harness = createHttpHarness();
     let experiments: ConsoleExperimentSettings = { ...DEFAULT_EXPERIMENT_SETTINGS, admiral: false };
-    const expListeners = new Set<() => void>();
+    const expListeners = new Set<(settings: ConsoleExperimentSettings) => void>();
 
     const commodoreId = "11111111-1111-4111-8111-111111111111";
     const commodoreDir = path.join(dir, "commodore", commodoreId);
@@ -139,7 +139,7 @@ describe("experimental Admiral feature contract", () => {
 
     // 2. Enable Admiral: state route succeeds and direct commodore/message is blocked with 409 admiral_single_channel.
     experiments = { ...experiments, admiral: true };
-    for (const fn of expListeners) fn();
+    for (const fn of expListeners) fn(experiments);
 
     harness.setBody({});
     await stateRoute.handler({ req: harness.req("POST"), res: harness.res(), pathname: ADMIRAL_API_PATHS.state });
@@ -229,18 +229,20 @@ describe("experimental Admiral feature contract", () => {
             const checkTool = capturedTools.find((t) => t.name === "admiral_check_delegation")!;
             const updateTool = capturedTools.find((t) => t.name === "admiral_update_delegation")!;
 
-            options.onEvent({ kind: "tool-start", id: "c1", name: "admiral_list_commodores", input: {} });
-            const listed = await listTool.execute({});
-            options.onEvent({ kind: "tool-end", id: "c1", name: "admiral_list_commodores", isError: listed.isError });
+            const toolCtx = { cwd: dir };
+            type ToolRes = { readonly isError?: boolean; readonly structuredContent?: unknown };
+            options.onEvent?.({ kind: "tool-start", id: "c1", name: "admiral_list_commodores", input: {} });
+            const listed = await listTool.execute({}, toolCtx) as ToolRes;
+            options.onEvent?.({ kind: "tool-end", id: "c1", name: "admiral_list_commodores", isError: Boolean(listed.isError) });
 
-            options.onEvent({ kind: "tool-start", id: "c2", name: "admiral_delegate", input: { commodoreId } });
-            const delegated = await delegateTool.execute({ commodoreId, request: "Check backend status", summary: "Backend status check" });
-            options.onEvent({ kind: "tool-end", id: "c2", name: "admiral_delegate", isError: delegated.isError });
+            options.onEvent?.({ kind: "tool-start", id: "c2", name: "admiral_delegate", input: { commodoreId } });
+            const delegated = await delegateTool.execute({ commodoreId, request: "Check backend status", summary: "Backend status check" }, toolCtx) as ToolRes;
+            options.onEvent?.({ kind: "tool-end", id: "c2", name: "admiral_delegate", isError: Boolean(delegated.isError) });
             const delegationId = (delegated.structuredContent as { delegationId: string }).delegationId;
 
             // Simulate real Commodore reply arriving after dispatch.
             commodoreReplies = [{ seq: commodoreSeq + 1, at: Date.now(), kind: "text", text: "All backend checks green." }];
-            const checked = await checkTool.execute({ delegationId });
+            const checked = await checkTool.execute({ delegationId }, toolCtx) as ToolRes;
             expect(checked.isError).toBe(false);
 
             await updateTool.execute({
@@ -248,10 +250,10 @@ describe("experimental Admiral feature contract", () => {
               status: "completed",
               summary: "Alpha confirmed all backend checks green.",
               evidence: [{ kind: "commodore_reply", label: "Alpha reply", commodoreId }],
-            });
+            }, toolCtx);
 
-            options.onEvent({ kind: "text", text: "Alpha confirmed all backend checks are green." });
-            options.onEvent({ kind: "result", isError: false, source: "turn", usage: { inputTokens: 100, outputTokens: 50, costUsd: 0.01 } });
+            options.onEvent?.({ kind: "text", text: "Alpha confirmed all backend checks are green." });
+            options.onEvent?.({ kind: "result", isError: false, source: "message", usage: { inputTokens: 100, outputTokens: 50, costUsd: 0.01 } });
           },
           steer: () => false,
           cancel: () => undefined,
