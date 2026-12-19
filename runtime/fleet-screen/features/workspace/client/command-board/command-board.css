@@ -717,6 +717,7 @@
 .command-board-link-btn:focus-visible,
 .command-board-card:has(.command-board-card-title:focus-visible),
 .command-board-card-conversation:focus-visible,
+.command-board-card-retro-btn:focus-visible,
 .command-board-card-quick-btn:focus-visible,
 .command-board-dispatch-link:focus-visible,
 .command-board-narrow-col-btn:focus-visible,
@@ -1566,6 +1567,58 @@
 
 .command-board-card-recent-k {
   color: var(--text-tertiary);
+}
+
+/* 개시·완료 전 실제 반영된 지난 아쉬움 독립 버튼 — 칩 배경 없는 중립 워시 */
+.command-board-card-retro-row {
+  margin-top: 6px;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.command-board-card-retro-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  min-width: 0;
+  padding: 2px 6px;
+  margin-left: -6px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-ui);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  line-height: 1.4;
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--duration-fast), color var(--duration-fast);
+}
+
+.command-board-card-retro-btn:hover {
+  background: var(--wash-hover);
+  color: var(--text-primary);
+}
+
+.command-board-card-retro-btn svg {
+  width: 12px;
+  height: 12px;
+  flex: none;
+  color: var(--text-tertiary);
+}
+
+.command-board-card-retro-btn:hover svg {
+  color: var(--text-secondary);
+}
+
+.command-board-card-retro-btn span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* Row 3: 칩 배경 없는 글자·도트·여백 인라인 메타 줄 */
@@ -3650,6 +3703,7 @@
   .command-board-link-btn:focus-visible,
   .command-board-card:has(.command-board-card-title:focus-visible),
   .command-board-card-conversation:focus-visible,
+  .command-board-card-retro-btn:focus-visible,
   .command-board-card-quick-btn:focus-visible,
   .command-board-dispatch-link:focus-visible,
   .command-board-narrow-col-btn:focus-visible,

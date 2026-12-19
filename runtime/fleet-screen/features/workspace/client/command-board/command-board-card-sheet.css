@@ -535,6 +535,66 @@
   overflow-wrap: anywhere;
 }
 
+/* ── 반영된 지난 아쉬움 (브리핑 아래, 출처별 기존 Retrospective 재사용) ── */
+.command-board-sheet-retro-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.command-board-sheet-retro-source {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.command-board-sheet-retro-source + .command-board-sheet-retro-source {
+  padding-top: 10px;
+  border-top: 1px solid var(--surface-rule-soft);
+}
+
+.command-board-sheet-retro-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.command-board-sheet-retro-link {
+  margin-left: -6px;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.command-board-sheet-retro-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.command-board-sheet-retro-source .objectives-retro {
+  padding: 0;
+}
+
+.command-board-sheet-retro-state {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--t-xs);
+  color: var(--text-tertiary);
+  line-height: 1.45;
+}
+
+.command-board-sheet-retro-state.is-error {
+  color: var(--text-secondary);
+}
+
 /* ── ② 달성 기준 (평면 체크리스트 행 + 인라인 제안) ── */
 .command-board-sheet-criteria-list {
   margin: 0;

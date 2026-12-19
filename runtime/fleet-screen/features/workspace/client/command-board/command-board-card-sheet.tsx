@@ -44,6 +44,7 @@ import {
 } from "./command-board-detail-fold.js";
 import { ObjectiveFlowStrip } from "./command-board-flow-strip.js";
 import { cardDraftKey, getQuickDraft, type ConversationOpenRequest } from "./command-board-store.js";
+import { AppliedRetrospectivesList } from "./command-board-retro-refs.js";
 import { getT as getCommodoreT } from "../../../commodore/client/i18n/index.js";
 import { prefersReducedMotion } from "../../../commodore/client/motion.js";
 import { actorDid, criterionApproval } from "../../../objectives/client/actors.js";
@@ -596,6 +597,7 @@ function ObjectiveDetailBody({
   const members = objective.members ?? [];
   const results = objective.results ?? [];
   const attachments = objective.attachments ?? [];
+  const retroRefs = objective.retrospectiveRefs ?? [];
   const noteText = (typeof objective.note === "string" ? objective.note : item?.note ?? "").trim();
 
   const criteriaHold = !objective.removed ? livePersonHold(objective, "criteria") : null;
@@ -660,6 +662,7 @@ function ObjectiveDetailBody({
     forcedKeys = next.keys;
   }
   const sectionDefault = (key: DetailFoldSection): boolean => {
+    if (key === "retroRefs" && objective.commenced !== true && objective.done === null) return true;
     if (key === "criteria" && (criteriaProposals.length > 0 || criteriaHold)) return true;
     if (key === "followup" && followupHold) return true;
     return sectionFoldDefault(column, key);
@@ -762,10 +765,19 @@ function ObjectiveDetailBody({
   useEffect(() => {
     const raf = requestAnimationFrame(() => {
       if (decisionTarget && focusDecisionTarget(decisionTarget)) return;
+      if (section === "retroRefs") {
+        const retroToggle = mainScrollRef.current?.querySelector<HTMLElement>(
+          '[data-sheet-section="retroRefs"] .command-board-sheet-sec-toggle',
+        );
+        if (retroToggle) {
+          retroToggle.focus({ preventScroll: true });
+          return;
+        }
+      }
       if (autoFocusClose) closeRef.current?.focus({ preventScroll: true });
     });
     return () => cancelAnimationFrame(raf);
-  }, [autoFocusClose, decisionTarget, focusDecisionTarget, focusNonce]);
+  }, [autoFocusClose, decisionTarget, focusDecisionTarget, focusNonce, section]);
 
   const handleOpenChat = useCallback(() => {
     if (onOpenObjective === null) return;
@@ -1814,6 +1826,28 @@ function ObjectiveDetailBody({
             </div>
           </section>
           )}
+
+          {/* 반영된 지난 아쉬움 — 브리핑 아래, 실제 전달분이 있을 때만 표시(개시 후에도 원문 계속 열람). */}
+          {retroRefs.length > 0 ? (
+            <FoldSection
+              section="retroRefs"
+              glyph={<RetroGlyph />}
+              title={t("commandBoard.sheet.retroRefsTitle")}
+              meta={<span className="command-board-sheet-sec-meta">{retroRefs.length}</span>}
+              empty={false}
+              noneLabel={noneLabel}
+              open={sectionOpen("retroRefs")}
+              onToggle={() => toggleSection("retroRefs")}
+            >
+              <AppliedRetrospectivesList
+                objective={objective}
+                refs={retroRefs}
+                open={sectionOpen("retroRefs")}
+                language={language}
+                onOpenSource={handleOpenRelatedObjective}
+              />
+            </FoldSection>
+          ) : null}
 
           {/* ④ 구성원 */}
           <FoldSection section="members" glyph={<UsersGlyph />} title={ot("objectives.members.title")}

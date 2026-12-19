@@ -15,15 +15,15 @@ export const OBJECTIVE_DETAIL_FOLD_KEY = "fleet-console.objective-detail.fold";
 export const OBJECTIVE_DETAIL_FOLD_MAX = 200;
 const RETAIN_KEY = "workspace:objective-detail-fold";
 
-export type DetailFoldSection = "brief" | "members" | "criteria" | "missions" | "evidence" | "followup";
+export type DetailFoldSection = "brief" | "retroRefs" | "members" | "criteria" | "missions" | "evidence" | "followup";
 
 export type FoldOverrides = Readonly<Record<string, boolean>>;
 
 const SECTION_DEFAULTS: Readonly<Record<CommandBoardColumnId, Readonly<Record<DetailFoldSection, boolean>>>> = {
-  active: { brief: false, members: true, criteria: false, missions: true, evidence: false, followup: true },
-  review: { brief: false, members: true, criteria: true, missions: false, evidence: true, followup: true },
-  fresh: { brief: true, members: true, criteria: true, missions: true, evidence: false, followup: true },
-  done: { brief: false, members: true, criteria: true, missions: false, evidence: true, followup: true },
+  active: { brief: false, retroRefs: false, members: true, criteria: false, missions: true, evidence: false, followup: true },
+  review: { brief: false, retroRefs: false, members: true, criteria: true, missions: false, evidence: true, followup: true },
+  fresh: { brief: true, retroRefs: true, members: true, criteria: true, missions: true, evidence: false, followup: true },
+  done: { brief: false, retroRefs: false, members: true, criteria: true, missions: false, evidence: true, followup: true },
 };
 
 export function sectionFoldKey(section: DetailFoldSection): string {

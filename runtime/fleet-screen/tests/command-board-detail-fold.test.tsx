@@ -15,6 +15,8 @@ import { upsertObjectiveLocally } from "../features/objectives/client/objectives
 import { CommandBoardStage } from "../features/workspace/client/command-board/command-board.js";
 import { CommandBoardCardSheet } from "../features/workspace/client/command-board/command-board-card-sheet.js";
 import type { CommandBoardCardItem } from "../features/workspace/client/command-board/command-board-data.js";
+import { shouldShowCardRetroRefsButton } from "../features/workspace/client/command-board/command-board-retro-refs.js";
+import { installObjectiveState } from "../features/objectives/client/objectives-state.js";
 import {
   OBJECTIVE_DETAIL_FOLD_KEY,
   foldEntryKey,
@@ -209,4 +211,182 @@ it("opens a card's latest decision in the existing drawer and keeps consultation
   expect(drawer()?.textContent).toContain("Advice?");
   act(() => node.querySelector<HTMLButtonElement>('[data-command-board-card="decision"] .command-board-card-title')!.click());
   expect(drawer()?.querySelector('[role="switch"]')?.getAttribute("aria-checked")).toBe("true");
+});
+
+// 반영된 지난 아쉬움 계약: 출처별 선택 항목만 Retrospective로 표시하고, 소유자·인계 시각·소실·삭제·일시 실패를 구분한다.
+describe("applied retrospective refs in card detail", () => {
+  function installApi(handler: (path: string, body: Record<string, unknown>) => Promise<Response>) {
+    const subscribers = new Map<string, Set<(payload: unknown) => void>>();
+    const cleanup = installObjectiveState({
+      api: {
+        fetch: (path: string, init?: RequestInit) => handler(path, JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>),
+      },
+      consoleEvents: {
+        subscribe: (channel: string, listener: (payload: unknown) => void) => {
+          const set = subscribers.get(channel) ?? new Set();
+          set.add(listener);
+          subscribers.set(channel, set);
+          return () => { set.delete(listener); };
+        },
+      },
+      consoleState: {
+        getObjectiveRecords: () => [],
+        getActiveObjectiveId: () => null,
+        subscribe: () => () => undefined,
+      },
+      objectiveRecords: { focus: () => undefined },
+    } as never);
+    cleanups.push(cleanup);
+    return (channel: string, payload: unknown) => {
+      for (const fn of subscribers.get(channel) ?? []) fn(payload);
+    };
+  }
+
+  async function flushMicrotasks() {
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+  }
+
+  it("renders selected point/ifOnly per source, guards owner/handoff/delete transitions, and retries transient errors", async () => {
+    const archivedSource = makeObjective("src-archived", {
+      title: "Archived capture run",
+      archived: true,
+      done: { at: 1_500 },
+      handoff: {
+        by: "commander",
+        at: 1_000,
+        retrospective: {
+          wentWell: [{ point: "Fast build", because: "Cached workspace" }],
+          fellShort: [
+            { point: "Missed seed length", ifOnly: "Check long title seed before capture" },
+            { point: "Unselected miss", ifOnly: "Should not appear" },
+            { point: "Forgot consult before stop", ifOnly: "Consult before stopping isolated console" },
+          ],
+        },
+      },
+    });
+    const extendedSource = makeObjective("src-extended", {
+      title: "Extended popover run",
+      handoff: {
+        by: "commander",
+        at: 3_000,
+        retrospective: { wentWell: [], fellShort: [{ point: "Wrong round handoff", ifOnly: "Must not substitute" }] },
+      },
+      extensions: [{
+        n: 1, at: 2_500, context: "Round 2", missionIds: [], criterionIds: [],
+        previousHandoff: {
+          by: "commander",
+          at: 2_000,
+          retrospective: {
+            wentWell: [{ point: "Good motion", because: "Used FLIP" }],
+            fellShort: [{ point: "Short motion missed", ifOnly: "Record click and capture together" }],
+          },
+        },
+      }],
+    });
+    const otherOwnerSource = makeObjective("src-other-owner", {
+      commodoreId: "cmd-other",
+      title: "Secret other commodore",
+      done: { at: 4_500 },
+      handoff: { by: "commander", at: 4_000, retrospective: { wentWell: [], fellShort: [{ point: "Leaked point", ifOnly: "Leaked ifOnly" }] } },
+    });
+    const flakySource = makeObjective("src-flaky", {
+      title: "Flaky archived source",
+      archived: true,
+      done: { at: 5_500 },
+      handoff: { by: "commander", at: 5_000, retrospective: { wentWell: [], fellShort: [{ point: "Retry succeeded point", ifOnly: "Retry succeeded ifOnly" }] } },
+    });
+
+    const objectivesById = new Map<string, Objective>([
+      [archivedSource.id, archivedSource],
+      [extendedSource.id, extendedSource],
+      [otherOwnerSource.id, otherOwnerSource],
+      [flakySource.id, flakySource],
+    ]);
+    let flakyAttempts = 0;
+
+    const emit = installApi(async (path, body) => {
+      if (path !== "/objectives/objective/get") return Response.json({ error: "not_found" }, { status: 404 });
+      const id = String(body.objectiveId ?? "");
+      if (id === flakySource.id && flakyAttempts++ === 0) return Response.json({ error: "temporary_failure" }, { status: 503 });
+      const found = objectivesById.get(id);
+      return found ? Response.json({ objective: found }) : Response.json({ error: "unknown_objective" }, { status: 404 });
+    });
+
+    const target = makeObjective("obj-with-refs", {
+      commenced: false,
+      done: null,
+      planning: true,
+      retrospectiveRefs: [
+        { sourceObjectiveId: archivedSource.id, handoffAt: 1_000, index: 0 },
+        { sourceObjectiveId: archivedSource.id, handoffAt: 1_000, index: 2 },
+        { sourceObjectiveId: extendedSource.id, handoffAt: 2_000, index: 0 },
+        { sourceObjectiveId: extendedSource.id, handoffAt: 9_999, index: 0 },
+        { sourceObjectiveId: otherOwnerSource.id, handoffAt: 4_000, index: 0 },
+        { sourceObjectiveId: "src-deleted", handoffAt: 6_000, index: 0 },
+        { sourceObjectiveId: flakySource.id, handoffAt: 5_000, index: 0 },
+      ],
+    });
+    objectivesById.set(target.id, target);
+
+    const view = render(target, "active");
+    await flushMicrotasks();
+
+    const retroSection = section(view.node, "retroRefs");
+    expect(retroSection.dataset.fold).toBe("open");
+
+    const archivedEl = retroSection.querySelector<HTMLElement>('[data-retro-source="src-archived"]')!;
+    expect(archivedEl.textContent).toContain("Archived capture run");
+    expect(archivedEl.textContent).toContain("Missed seed length");
+    expect(archivedEl.textContent).toContain("Forgot consult before stop");
+    expect(archivedEl.textContent).not.toContain("Fast build");
+    expect(archivedEl.textContent).not.toContain("Unselected miss");
+
+    const extendedEl = retroSection.querySelector<HTMLElement>('[data-retro-source="src-extended"]')!;
+    expect(extendedEl.textContent).toContain("Short motion missed");
+    expect(extendedEl.textContent).not.toContain("Wrong round handoff");
+    expect(extendedEl.textContent).toContain("1 referenced item(s) could not be found.");
+
+    const otherEl = retroSection.querySelector<HTMLElement>('[data-retro-source="src-other-owner"]')!;
+    expect(otherEl.dataset.retroState).toBe("missing");
+    expect(otherEl.textContent).not.toContain("Secret other commodore");
+    expect(retroSection.querySelector<HTMLElement>('[data-retro-source="src-deleted"]')!.dataset.retroState).toBe("missing");
+
+    // Transient 503 recovers on Retry.
+    const flakyEl = retroSection.querySelector<HTMLElement>('[data-retro-source="src-flaky"]')!;
+    expect(flakyEl.dataset.retroState).toBe("error");
+    act(() => { flakyEl.querySelector<HTMLButtonElement>("button")!.click(); });
+    await flushMicrotasks();
+    expect(retroSection.querySelector<HTMLElement>('[data-retro-source="src-flaky"]')!.dataset.retroState).toBe("resolved");
+
+    // Deleting a hydrated source later transitions cleanly to missing instead of getting stuck in loading.
+    objectivesById.delete(archivedSource.id);
+    act(() => { emit("objectives:objective", { op: "remove", commodoreId: COMMODORE, objectiveId: archivedSource.id }); });
+    await flushMicrotasks();
+    expect(retroSection.querySelector<HTMLElement>('[data-retro-source="src-archived"]')!.dataset.retroState).toBe("missing");
+  });
+
+  it("hides card front trigger once commenced or empty while keeping detail accessible after commence", () => {
+    const preCommencePlanned = makeObjective("obj-pre", {
+      commenced: false, done: null, planning: true, hasSession: true,
+      commander: { started: true, sessionName: "cmd-pre" },
+      retrospectiveRefs: [{ sourceObjectiveId: "src-1", handoffAt: 1_000, index: 0 }],
+    });
+    const commenced = makeObjective("obj-live", {
+      commenced: true, done: null,
+      retrospectiveRefs: [{ sourceObjectiveId: "src-1", handoffAt: 1_000, index: 0 }],
+    });
+    const completed = makeObjective("obj-done", {
+      commenced: true, done: { at: 2_000 },
+      retrospectiveRefs: [{ sourceObjectiveId: "src-1", handoffAt: 1_000, index: 0 }],
+    });
+    const empty = makeObjective("obj-empty", { commenced: false, done: null, retrospectiveRefs: [] });
+
+    expect(shouldShowCardRetroRefsButton(preCommencePlanned)).toBe(true);
+    expect(shouldShowCardRetroRefsButton(commenced)).toBe(false);
+    expect(shouldShowCardRetroRefsButton(completed)).toBe(false);
+    expect(shouldShowCardRetroRefsButton(empty)).toBe(false);
+
+    expect(section(render(commenced, "active").node, "retroRefs").dataset.fold).toBe("closed");
+    expect(render(empty, "fresh").node.querySelector('[data-sheet-section="retroRefs"]')).toBeNull();
+  });
 });
