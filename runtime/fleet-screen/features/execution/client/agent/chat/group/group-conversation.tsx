@@ -17,7 +17,7 @@ import type { ServerStore } from "../../../../../../core/client/src/runtime/serv
 import { conversationActivityPhrase, useObjectiveMongleActivities } from "../../../avatar-activity.js";
 
 import { CommodoreMessageLinks } from "../../markdown-link-boundary.js";
-import { StreamedMarkdown } from "../../streamed-markdown.js";
+import { StreamedMarkdown, VirtualMarkdownCache } from "../../streamed-markdown.js";
 import { ChatDispatchAttachments, ReadMedia } from "../chat-dispatch-attachments.js";
 import { ChatReferenceContext, ChatReferenceText } from "../chat-reference.js";
 import { useCodeBlockCopy } from "../code-block-copy.js";
@@ -351,6 +351,10 @@ export function GroupConversation({ presence, snapshot, language, accessibleName
   const restoreSnapshot = pendingScrollRestoreRef.current?.snapshot ?? incomingSavedScroll;
 
   const virtualized = items.length > VIRTUALIZE_MIN_ITEMS && !findExpanded && !a11yExpanded;
+  const markdownCache = React.useMemo(
+    () => virtualized && scrollBindingId ? new Map<string, string>() : null,
+    [virtualized, scrollBindingId],
+  );
   const virtualizedRef = React.useRef(virtualized);
   virtualizedRef.current = virtualized;
 
@@ -1412,6 +1416,7 @@ export function GroupConversation({ presence, snapshot, language, accessibleName
           syncWindowForScroll(log, nextFollowing);
         }}
       >
+        <VirtualMarkdownCache.Provider value={markdownCache}>
         <div className="group-chat-column">
           {older ? (
             <button type="button" className="group-chat-link group-chat-older" disabled={older.loading} onClick={older.load}>{older.label}</button>
@@ -1454,6 +1459,7 @@ export function GroupConversation({ presence, snapshot, language, accessibleName
           })}
           {cards}
         </div>
+        </VirtualMarkdownCache.Provider>
       </div>
       <div
         ref={dockRef}

@@ -2210,10 +2210,14 @@ describe("Objectives contract", () => {
     const { store, add, events, objectiveRecords, objectiveRecordsHost, objectivesDir, savedObjective } = harness();
     add("pr-owner", { cwd: "/isolated/repository" }); add("also-owner", { cwd: "/isolated/repository" });
     const url = "https://github.com/example/project/pull/7";
+    expect(store.prTargets()).toEqual([]);
     const mission = store.missionAdd("pr-owner", { text: "Ready" }).missions[0]!;
     const first = store.missionDone("pr-owner", mission.id, ["Done"], [{ kind: "pr", url }]).results[0]!;
     const otherMission = store.missionAdd("also-owner", { text: "Ready" }).missions[0]!;
     store.missionDone("also-owner", otherMission.id, ["Done"], [{ kind: "pr", url }]);
+    const targetOrder = () => store.prTargets().map((entry) => entry.objectiveId);
+    const boardOrder = store.all().map((objective) => objective.id);
+    expect(targetOrder()).toEqual(boardOrder);
     store.handOff("pr-owner", { by: "human" });
     const handoff = store.find("pr-owner")!.handoff;
     const updatedAt = first.updatedAt;
@@ -2241,6 +2245,7 @@ describe("Objectives contract", () => {
       expect(observed().observation).toMatchObject({ state: "open", stale: false, title: "Review result" });
       expect(store.find("also-owner")!.results[0]).toHaveProperty("observation.state", "open");
       await objectiveRecordsHost.archive("also-owner");
+      expect(targetOrder()).toEqual(boardOrder);
       mode = "auth";
       await vi.advanceTimersByTimeAsync(RESULT_LIMITS.prRefreshMs);
       expect(observed().observation).toMatchObject({ state: "error", error: { code: "auth_required" }, lastSuccess: { state: "open" } });
@@ -2285,6 +2290,7 @@ describe("Objectives contract", () => {
       expect(savedObjective("pr-owner")).toEqual(durableSuccess);
       store.resultUpdate("pr-owner", first.id, { url: "https://github.com/example/project/pull/8" });
       store.resultRemove("also-owner", store.find("also-owner")!.results[0]!.id);
+      expect(store.prTargets().map(({ objectiveId, result }) => [objectiveId, result.url])).toEqual([["pr-owner", "https://github.com/example/project/pull/8"]]);
       finish!();
       await vi.advanceTimersByTimeAsync(0);
       expect(observed().observation.state).toBe("unchecked");

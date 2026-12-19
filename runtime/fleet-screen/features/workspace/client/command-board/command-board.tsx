@@ -480,24 +480,29 @@ function useCardFlipMotion(
 
     const stageRect = root.getBoundingClientRect();
     const visualRects = new Map<string, CardRectSnapshot>();
-    for (const [id, anim] of activeAnimsRef.current) {
+    for (const id of activeAnimsRef.current.keys()) {
       const el = elementsById.get(id);
       if (el) {
         const rect = el.getBoundingClientRect();
         visualRects.set(id, { left: rect.left - stageRect.left, top: rect.top - stageRect.top });
       }
-      anim.cancel();
     }
+    // 취소와 시작 모두 다음 카드의 위치 읽기 전에 레이아웃을 다시 계산시킬 수 있다.
+    // 움직이는 위치와 최종 위치를 각각 한 번에 읽고, 모든 읽기가 끝난 뒤 애니메이션을 시작한다.
+    for (const anim of activeAnimsRef.current.values()) anim.cancel();
     activeAnimsRef.current.clear();
 
     const nextRects = new Map<string, CardRectSnapshot>();
-    const reduced = prefersReducedMotion();
     for (const [id, el] of elementsById) {
       const rect = el.getBoundingClientRect();
-      const target = { left: rect.left - stageRect.left, top: rect.top - stageRect.top };
-      nextRects.set(id, target);
+      nextRects.set(id, { left: rect.left - stageRect.left, top: rect.top - stageRect.top });
+    }
+    prevRectsRef.current = nextRects;
 
-      if (!sameView || reduced || typeof el.animate !== "function") continue;
+    if (!sameView || prefersReducedMotion()) return;
+    for (const [id, el] of elementsById) {
+      if (typeof el.animate !== "function") continue;
+      const target = nextRects.get(id)!;
       const prev = visualRects.get(id) ?? prevRects.get(id);
       if (!prev) continue;
       const dx = prev.left - target.left;
@@ -521,8 +526,6 @@ function useCardFlipMotion(
         if (activeAnimsRef.current.get(id) === anim) activeAnimsRef.current.delete(id);
       };
     }
-
-    prevRectsRef.current = nextRects;
   }, [signature, stageRef, viewMode]);
 
   useEffect(() => () => {
