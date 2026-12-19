@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse, OutgoingHttpHeaders } from "node:http";
 import type { RouteHandler } from "@fleet-console/infra/http/routing";
-import { DESKTOP_BROWSER_VIEWER_EVENTS_PATH, DESKTOP_BROWSER_VIEWER_PATH, DESKTOP_BROWSER_VIEWER_QUALITY_PARAM, DESKTOP_BROWSER_VIEWER_STREAM_PATH, DESKTOP_BROWSER_FRAME_AT_HEADER, DESKTOP_BROWSER_FRAME_HEIGHT_HEADER, DESKTOP_BROWSER_FRAME_SEQ_HEADER, DESKTOP_BROWSER_FRAME_WIDTH_HEADER, commodoreOfBrowserSpace, isDesktopBrowserHandoffOutcome, viewerCaptureQualityOf, type BrowserExecutionHost, type BrowserSurfaceModeKind, type DesktopBrowserControl, type DesktopBrowserHandoffOutcome } from "@fleet-console/protocol/desktop";
+import { DESKTOP_BROWSER_OPEN_PATH, DESKTOP_BROWSER_VIEWER_EVENTS_PATH, DESKTOP_BROWSER_VIEWER_PATH, DESKTOP_BROWSER_VIEWER_QUALITY_PARAM, DESKTOP_BROWSER_VIEWER_STREAM_PATH, DESKTOP_BROWSER_FRAME_AT_HEADER, DESKTOP_BROWSER_FRAME_HEIGHT_HEADER, DESKTOP_BROWSER_FRAME_SEQ_HEADER, DESKTOP_BROWSER_FRAME_WIDTH_HEADER, commodoreOfBrowserSpace, isDesktopBrowserHandoffOutcome, isFleetBrowserOpenTarget, viewerCaptureQualityOf, type BrowserExecutionHost, type BrowserSurfaceModeKind, type DesktopBrowserControl, type DesktopBrowserHandoffOutcome, type FleetBrowserOpenTarget } from "@fleet-console/protocol/desktop";
 import { BrowserPolicyError, GLOBAL_BROWSER_OWNER_ID, type BrowserService } from "./service.js";
 import { ViewerFrameClosedError, ViewerFrameDisconnectedError, ViewerFrameTimeoutError, type DesktopEngine } from "./desktop-engine.js";
 import { serveViewerStream } from "./viewer-stream.js";
@@ -53,6 +53,8 @@ interface BrowserRouteDeps {
    * 원격 셸은 창 명령으로 여닫기만 하므로, 링크를 연 화면이 열린 셸을 닫지 않고 닫힌 셸만 열도록 이 값을 읽는다.
    */
   readonly remoteViewerOpen?: (req: IncomingMessage) => boolean;
+  /** 루프백 웹에서 실행 중인 관리 Desktop으로 플릿 브라우저 열기 핸드오프를 전달한다. */
+  readonly openDesktopBrowser?: (target: FleetBrowserOpenTarget) => boolean;
   readonly writeJson: (res: ServerResponse, status: number, body: unknown) => void;
   readonly readJsonBody: <T>(req: IncomingMessage, maxBytes?: number) => Promise<T | null>;
   readonly readUrl: (req: IncomingMessage) => URL;
@@ -91,6 +93,24 @@ export function createBrowserRouter(deps: BrowserRouteDeps): RouteHandler {
     if (req.method === "GET" && pathname === "/api/v1/browser") {
       const body = withSurface(req, browserService.status());
       writeJson(res, 200, body.surfaceMode === "remote" ? { ...body, viewerOpen: deps.remoteViewerOpen?.(req) ?? false } : body);
+      return true;
+    }
+    if (pathname === DESKTOP_BROWSER_OPEN_PATH) {
+      res.setHeader("Cache-Control", "no-store");
+      if (!isLoopbackListener(req)) { writeJson(res, 404, { error: "not_found" }); return true; }
+      if (!isExactConsoleOrigin(req)) { writeJson(res, 401, { error: "unauthorized" }); return true; }
+      if (req.method !== "POST") { writeJson(res, 405, { error: "method_not_allowed" }); return true; }
+      const body = await readJsonBody<unknown>(req, 4096);
+      if (!isFleetBrowserOpenTarget(body)) { writeJson(res, 400, { error: "invalid_request" }); return true; }
+      const target: FleetBrowserOpenTarget = {
+        ...(body.commodoreId !== undefined ? { commodoreId: body.commodoreId } : {}),
+        ...(body.objectiveId !== undefined ? { objectiveId: body.objectiveId } : {}),
+      };
+      if (!deps.openDesktopBrowser?.(target)) {
+        writeJson(res, 409, { error: "desktop_not_connected" });
+        return true;
+      }
+      res.writeHead(204, withSecurityHeaders({})).end();
       return true;
     }
     if (pathname === CHROME_PREVIEW_PATH) {

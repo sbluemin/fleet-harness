@@ -6,6 +6,7 @@ import {
   DESKTOP_BROWSER_COMMANDS_EVENT,
   DESKTOP_BROWSER_EVENT,
   DESKTOP_BROWSER_EVENTS_PATH,
+  DESKTOP_BROWSER_OPEN_EVENT,
   DESKTOP_BROWSER_OWNER_HEADER,
   DESKTOP_BROWSER_PATH,
   DESKTOP_BROWSER_RECORD,
@@ -16,6 +17,7 @@ import {
   isDesktopBrowserCommandsDelta,
   isDesktopBrowserRecordParams,
   isDesktopBrowserSnapshot,
+  isFleetBrowserOpenTarget,
   VIEWER_CAPTURE_PROFILES,
   type DesktopBrowserAccessPath,
   type DesktopBrowserCommandsDelta,
@@ -30,6 +32,7 @@ import {
   type DesktopBrowserSurfaceRelay,
   type DesktopRecordCommand,
   type DesktopRecordRegion,
+  type FleetBrowserOpenTarget,
   type ViewerCaptureProfile,
   type ViewerCaptureQuality,
 } from "@fleet-console/protocol/desktop";
@@ -143,6 +146,8 @@ export interface DesktopBrowserViewsDeps {
   readonly onRemoteWatch?: (viewId: string, watching: boolean) => void;
   /** 뷰가 닫히거나 떨어졌을 때 통합 송신기에 알린다. */
   readonly onViewClosed?: (viewId: string) => void;
+  /** 관리 Console이 웹→앱 플릿 브라우저 열기 핸드오프를 SSE로 전달했을 때 호출한다. */
+  readonly onBrowserOpenHandoff?: (target: FleetBrowserOpenTarget) => void;
   /** 뷰의 표시 크기·에뮬레이션 상태가 바뀌었을 때 통합 송신기에 알린다. */
   readonly onViewViewportChanged?: (viewId: string, info: {
     readonly cssWidth: number;
@@ -2040,6 +2045,9 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
     extraEvents: {
       [DESKTOP_BROWSER_COMMANDS_EVENT]: (payload) => {
         if (isDesktopBrowserCommandsDelta(payload)) applyCommandDelta(payload);
+      },
+      [DESKTOP_BROWSER_OPEN_EVENT]: (payload) => {
+        if (isFleetBrowserOpenTarget(payload)) deps.onBrowserOpenHandoff?.(payload);
       },
     },
     maxFrameChars: MAX_DESKTOP_BROWSER_SSE_BUFFER_CHARS,

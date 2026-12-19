@@ -30,6 +30,7 @@ import {
   type BridgeAppearanceInput,
   type BridgeAppearanceSurfaces,
   type BridgeAppUpdateState,
+  type BridgeBrowserOpenHandoffEvent,
   type BridgeComputerStreamTargetMeta,
   type BridgeConnectionRecord,
   type BridgeConnectionStatus,
@@ -111,6 +112,7 @@ export {
   type BridgeAppearanceInput,
   type BridgeAppearanceSurfaces,
   type BridgeAppUpdateState,
+  type BridgeBrowserOpenHandoffEvent,
   type BridgeConnectionRecord,
   type BridgeConnectionStatus,
   type BridgeConnectionsWakeEvent,
@@ -310,6 +312,7 @@ export interface DesktopBridgeClient {
     titleBarCutoutsChanged(listener: (payload: BridgeTitleBarCutouts) => void): BridgeUnsubscribe;
     managedTargetsChanged(listener: (payload: { readonly targets: readonly string[] }) => void): BridgeUnsubscribe;
     managedDetailsChanged(listener: (payload: BridgeManagedDetailsChangedEvent) => void): BridgeUnsubscribe;
+    openBrowserHandoff(listener: (payload: BridgeBrowserOpenHandoffEvent) => void): BridgeUnsubscribe;
     storagePrefixRemoved(listener: (payload: { readonly prefix: string }) => void): BridgeUnsubscribe;
     viewportChanged(listener: (payload: BridgePageViewport | null) => void): BridgeUnsubscribe;
     presentationChanged(listener: (payload: BridgePagePresentationEntry) => void): BridgeUnsubscribe;
@@ -545,6 +548,7 @@ export const PRELOAD_ON_TOPIC_MAPPINGS: readonly PreloadOnTopicMapping[] = Objec
   { clientMethod: "storagePrefixRemoved", preloadMethod: "shellStoragePrefixRemoved" },
   { clientMethod: "managedTargetsChanged", preloadMethod: "shellManagedTargetsChanged" },
   { clientMethod: "managedDetailsChanged", preloadMethod: "shellManagedDetailsChanged" },
+  { clientMethod: "openBrowserHandoff", preloadMethod: "shellOpenBrowserHandoff" },
   { clientMethod: "connectionsChanged", preloadMethod: "connectionsChanged" },
   { clientMethod: "connectionsExternalAdd", preloadMethod: "connectionsExternalAdd" },
   { clientMethod: "connectionsWake", preloadMethod: "connectionsWake" },
@@ -819,6 +823,7 @@ export interface MemoryDesktopBridgeController {
   emitCutouts(cutouts: BridgeTitleBarCutouts): void;
   emitManagedTargets(targets: readonly string[]): void;
   emitManagedDetails(target: string, details: BridgeManagedConsoleDetails | null): void;
+  emitBrowserOpenHandoff(payload: BridgeBrowserOpenHandoffEvent): void;
   setManagedDetails(target: string, details: BridgeManagedConsoleDetails | null): void;
   setWslDistros(distros: readonly BridgeWslDistro[]): void;
   setWsl2Unavailable(unavailable: boolean): void;
@@ -1127,6 +1132,7 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
   const titleBarCutoutsChanged = createTopicEmitter<BridgeTitleBarCutouts>();
   const managedTargetsChanged = createTopicEmitter<{ readonly targets: readonly string[] }>();
   const managedDetailsChanged = createTopicEmitter<BridgeManagedDetailsChangedEvent>();
+  const openBrowserHandoff = createTopicEmitter<BridgeBrowserOpenHandoffEvent>();
   const storagePrefixRemoved = createTopicEmitter<{ readonly prefix: string }>();
   const viewportChanged = createTopicEmitter<BridgePageViewport | null>();
   const presentationChanged = createTopicEmitter<BridgePagePresentationEntry>();
@@ -1936,6 +1942,7 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
       titleBarCutoutsChanged: titleBarCutoutsChanged.subscribe,
       managedTargetsChanged: managedTargetsChanged.subscribe,
       managedDetailsChanged: managedDetailsChanged.subscribe,
+      openBrowserHandoff: openBrowserHandoff.subscribe,
       storagePrefixRemoved: storagePrefixRemoved.subscribe,
       viewportChanged: viewportChanged.subscribe,
       presentationChanged: presentationChanged.subscribe,
@@ -2016,6 +2023,9 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
       if (details) managedDetailsMap.set(target, details);
       else managedDetailsMap.delete(target);
       managedDetailsChanged.emit({ target, details });
+    },
+    emitBrowserOpenHandoff(payload) {
+      openBrowserHandoff.emit(payload);
     },
     setManagedDetails(target, details) {
       if (details) managedDetailsMap.set(target, details);

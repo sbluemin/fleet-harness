@@ -1229,4 +1229,86 @@ describe("browser chrome bridge handler table & surface authorization", () => {
     expect(panCalls).toEqual([{ x: 10, y: 140 }, { x: 0, y: 0 }]);
     bundle.dispose();
   });
+
+  it("applies a space selected while the browser column was closed once the surface attaches and receives spaces", () => {
+    const HOME_ORIGIN = "http://127.0.0.1:41001";
+    const HOME_SURFACE: ChromeSurfaceRef = { connectionId: "home", surfaceId: "global" };
+    const TARGET_SPACE = "commodore:11111111-2222-3333-4444-555555555555";
+    const snapshots: Array<{ readonly spaceId: string }> = [];
+
+    const popupPools = createPopupLayerPoolRegistry<object>();
+    const pageSlots = createPageSlotController<object>({
+      popupPools,
+      getMainWindow: () => ({
+        windowId: "main",
+        pageHost: {
+          isDestroyed: () => false,
+          contentBounds: () => ({ x: 0, y: 0, width: 1200, height: 800 }),
+          scale: () => 1,
+          present: () => {},
+          park: () => {},
+          remove: () => {},
+          reclaimFocus: () => {},
+        },
+        getContentBounds: () => ({ x: 0, y: 0, width: 1200, height: 800 }),
+        getZoomFactor: () => 1,
+        isDestroyed: () => false,
+      }),
+      events: {
+        emitViewportChanged: () => {},
+        emitPresentationChanged: () => {},
+        emitHostRequest: () => {},
+        emitAttachment: () => {},
+      },
+    });
+
+    const controller = createOwnScreenChromeController({
+      platform: "darwin",
+      lang: () => "ko",
+      pageSlots,
+      getConnectionInfo: (id) =>
+        id === "home" ? { connectionId: "home", managed: true, origin: HOME_ORIGIN } : null,
+      fetchManagedConsole: async () => new Response("{}", { status: 200 }),
+      createRemoteFetch: () => (async () => new Response("{}", { status: 404 })) as typeof fetch,
+      getWindowMetrics: () => ({ zoom: 1, cutouts: null }),
+      emitHostRequest: () => {},
+      emitAttachment: () => {},
+      openExternal: () => {},
+    });
+
+    const detachMain = controller.attachMainWindow("main", (_topic, snap) => {
+      snapshots.push({ spaceId: snap.spaceId });
+    });
+
+    try {
+      // 1) Select Commodore space while browser surface is still closed (presentation === "none").
+      controller.handleSelectSpace(HOME_SURFACE, TARGET_SPACE);
+      expect(snapshots).toHaveLength(0);
+
+      // 2) Open browser column and receive managed chrome snapshot containing that Commodore space.
+      pageSlots.attach(
+        { connectionId: "home", surfaceId: "global", bounds: { x: 0, y: 0, width: 600, height: 500 } },
+        { sender: {}, role: "main", windowId: "main", surface: null },
+      );
+      controller.syncSurfacePresentation(HOME_SURFACE);
+      controller.applyManagedSurface(
+        HOME_SURFACE,
+        { id: "surf-1", browserId: "global", mode: "pane" },
+        makeChrome({
+          spaces: [
+            { id: "default", kind: "default", label: "기본", driving: false, agentTabIds: [], viewportPreset: "responsive" },
+            { id: TARGET_SPACE, kind: "commodore", label: "Beta", driving: false, agentTabIds: [], viewportPreset: "responsive" },
+          ],
+          tabs: [],
+          activeTabId: null,
+        }),
+        HOME_ORIGIN,
+      );
+
+      expect(snapshots.at(-1)?.spaceId).toBe(TARGET_SPACE);
+    } finally {
+      detachMain();
+      controller.dispose();
+    }
+  });
 });

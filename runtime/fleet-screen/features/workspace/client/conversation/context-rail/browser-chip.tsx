@@ -1,5 +1,12 @@
+import * as React from "react";
+import {
+  buildFleetBrowserDeepLink,
+  DESKTOP_BROWSER_OPEN_PATH,
+  parseFleetBrowserDeepLink,
+} from "@fleet-console/protocol/desktop/browser-surface";
 import { useConsoleLocale, useT } from "../../../../../core/client/src/i18n/index.js";
-import { useOptionalScreenSlots } from "../../../../../core/client/src/runtime/screen-context.js";
+import { getActiveServer } from "../../../../../core/client/src/runtime/server-bucket.js";
+import { useOptionalActiveServerStore, useOptionalScreenSlots } from "../../../../../core/client/src/runtime/screen-context.js";
 import { useBrowserEngine, type BrowserExecutionHost } from "../../../../browser/client/browser-engine.js";
 import {
   openBrowserHandoffTab,
@@ -136,14 +143,91 @@ export function BrowserRailChip({ model, handoff = false, guideOpen = false, onP
  * 이미 설치된 앱으로 전환·실행해 같은 대화 곁에서 브라우저를 여는 동선을 먼저 안내하고,
  * 설치가 필요한 경우 기존 공식 GitHub 최신 릴리스 다운로드 경로를 바로 제공한다.
  */
-export function BrowserDesktopEntryPanel({ executionStatus, onClose }: {
+export function BrowserDesktopEntryPanel({
+  executionStatus,
+  commodoreId = null,
+  objectiveId = null,
+  onClose,
+  onTriggerDeepLink,
+}: {
   readonly executionStatus: BrowserExecutionHost["status"] | null;
+  readonly commodoreId?: string | null;
+  readonly objectiveId?: string | null;
   readonly onClose: () => void;
+  /** 테스트에서 OS 딥링크 폴백 호출을 가로채기 위한 선택적 훅(기본값: window.location.assign). */
+  readonly onTriggerDeepLink?: (url: string) => void;
 }) {
   const t = getBrowserT(useConsoleLocale());
   const coreT = useT();
+  const contextServer = useOptionalActiveServerStore();
   const isConnected = executionStatus === "connected";
   const isDisconnected = executionStatus === "manager_disconnected";
+  const deepLinkUrl = React.useMemo(
+    () => buildFleetBrowserDeepLink({ commodoreId, objectiveId }),
+    [commodoreId, objectiveId],
+  );
+  const [feedback, setFeedback] = React.useState<{
+    readonly kind: "opening" | "opened" | "fallback" | "launched";
+    readonly message: string;
+  } | null>(null);
+  const openingRef = React.useRef(false);
+  const mountedRef = React.useRef(true);
+  React.useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
+
+  const triggerDeepLink = React.useCallback((url: string) => {
+    if (onTriggerDeepLink) {
+      onTriggerDeepLink(url);
+      return;
+    }
+    window.location.assign(url);
+  }, [onTriggerDeepLink]);
+
+  const handleOpenClick = React.useCallback((event: React.MouseEvent<HTMLAnchorElement>) => {
+    if (!isConnected) {
+      setFeedback({ kind: "launched", message: t("terminal.browser.desktopEntry.launchHint") });
+      if (onTriggerDeepLink) {
+        event.preventDefault();
+        onTriggerDeepLink(deepLinkUrl);
+      }
+      return;
+    }
+    event.preventDefault();
+    if (openingRef.current) return;
+    openingRef.current = true;
+    setFeedback({ kind: "opening", message: t("terminal.browser.desktopEntry.opening") });
+    const server = contextServer ?? getActiveServer();
+    const payload = parseFleetBrowserDeepLink(deepLinkUrl) ?? {};
+    const fallback = () => {
+      if (!mountedRef.current) return;
+      triggerDeepLink(deepLinkUrl);
+      setFeedback({ kind: "fallback", message: t("terminal.browser.desktopEntry.fallbackHint") });
+    };
+    if (!server) {
+      openingRef.current = false;
+      fallback();
+      return;
+    }
+    void server.request(DESKTOP_BROWSER_OPEN_PATH, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }).then((response) => {
+      openingRef.current = false;
+      if (!mountedRef.current) return;
+      if (response.ok) {
+        setFeedback({ kind: "opened", message: t("terminal.browser.desktopEntry.opened") });
+        return;
+      }
+      fallback();
+    }, () => {
+      openingRef.current = false;
+      fallback();
+    });
+  }, [contextServer, deepLinkUrl, isConnected, onTriggerDeepLink, t, triggerDeepLink]);
+
   const stepTitle = isConnected
     ? t("terminal.browser.desktopEntry.switchTitle")
     : isDisconnected
@@ -188,15 +272,34 @@ export function BrowserDesktopEntryPanel({ executionStatus, onClose }: {
 
         <div className="context-rail-browser-entry-group">
           <span className="context-rail-browser-entry-eyebrow">{t("terminal.browser.desktopEntry.installedLabel")}</span>
-          <div className="context-rail-browser-entry-step">
-            <span className="context-rail-browser-entry-icon" aria-hidden="true">
+          <a
+            className="context-rail-browser-entry-action"
+            data-browser-desktop-open="true"
+            href={deepLinkUrl}
+            aria-busy={feedback?.kind === "opening" || undefined}
+            onClick={handleOpenClick}
+          >
+            <span className="context-rail-browser-entry-icon is-action" aria-hidden="true">
               <DesktopAppGlyph />
             </span>
-            <div className="context-rail-browser-entry-copy">
+            <span className="context-rail-browser-entry-copy">
               <strong>{stepTitle}</strong>
-              <p>{stepDesc}</p>
-            </div>
-          </div>
+              <span>{stepDesc}</span>
+            </span>
+            <span className="context-rail-browser-entry-ext" aria-hidden="true">
+              <ExternalArrowGlyph />
+            </span>
+          </a>
+          {feedback ? (
+            <p
+              className={`context-rail-browser-entry-feedback${feedback.kind === "opened" ? " is-opened" : ""}`}
+              data-browser-desktop-feedback={feedback.kind}
+              role="status"
+              aria-live="polite"
+            >
+              {feedback.message}
+            </p>
+          ) : null}
         </div>
 
         <div className="context-rail-browser-entry-group is-divided">

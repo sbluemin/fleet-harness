@@ -6,6 +6,8 @@ import {
   DESKTOP_BROWSER_COMMANDS_EVENT,
   DESKTOP_BROWSER_EVENT,
   DESKTOP_BROWSER_EVENTS_PATH,
+  DESKTOP_BROWSER_OPEN_EVENT,
+  DESKTOP_BROWSER_OPEN_PATH,
   DESKTOP_BROWSER_PATH,
   DESKTOP_BROWSER_RECORD,
   DESKTOP_BROWSER_RECORD_CAPABILITY,
@@ -20,7 +22,8 @@ import {
 
 import { encodeSseData, withSecurityHeaders } from "../core/host/transport/http-infra.js";
 import { DesktopEngine } from "../features/browser/host/desktop-engine.js";
-import { createBrowserDesktopRouter, createDesktopBrowserSsePublisher, type DesktopBrowserSseSubscriber } from "../features/browser/host/desktop-routes.js";
+import { createBrowserDesktopRouter, createDesktopBrowserSsePublisher, publishDesktopBrowserOpenHandoff, type DesktopBrowserSseSubscriber } from "../features/browser/host/desktop-routes.js";
+import { createBrowserRouter } from "../features/browser/host/routes.js";
 import { BrowserService, GLOBAL_BROWSER_OWNER_ID } from "../features/browser/host/service.js";
 
 /**
@@ -449,5 +452,164 @@ describe("desktop native browser engine", () => {
     await expect(service.record(callerA, { command: { action: "stop", id: "rec-close" } })).rejects.toMatchObject({ code: "record_not_found" });
 
     await service.dispose();
+  });
+
+  it("gates POST /api/v1/browser/open-desktop to loopback + exact origin and relays to the connected managing Desktop SSE stream", async () => {
+    const subscribers = new Map<http.ServerResponse, DesktopBrowserSseSubscriber>();
+    let engineRef: DesktopEngine | null = null;
+    const publisher = createDesktopBrowserSsePublisher({
+      subscribers,
+      encodeSseData,
+      snapshot: () => engineRef!.snapshot(),
+    });
+    const engine = new DesktopEngine({ ...publisher, log: () => {} });
+    engineRef = engine;
+
+    const readJsonBody = async <T>(req: http.IncomingMessage): Promise<T | null> => {
+      const chunks: Buffer[] = [];
+      for await (const chunk of req) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+      try { return JSON.parse(Buffer.concat(chunks).toString("utf8")) as T; } catch { return null; }
+    };
+    const writeJson = (res: http.ServerResponse, status: number, body: unknown) => {
+      res.writeHead(status, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(body));
+    };
+
+    const desktopRouter = createBrowserDesktopRouter({
+      desktopEngine: engine,
+      browserService: { reconcile: () => {} } as never,
+      desktopBrowserSseSubscribers: subscribers,
+      isLoopbackListener: () => true,
+      managerGate: () => "ok",
+      readJsonBody,
+      writeJson,
+      writeNoContent: (res) => { res.writeHead(204); res.end(); },
+      withSecurityHeaders,
+      encodeSseData,
+    });
+
+    const browserRouter = createBrowserRouter({
+      browserService: {} as never,
+      desktopEngine: engine,
+      browserMcp: {},
+      objectiveRecords: { get: () => null },
+      isWriteAdmitted: () => true,
+      isLoopbackListener: (req) => req.headers["x-test-remote"] !== "1",
+      isExactConsoleOrigin: (req) => req.headers.origin === "http://127.0.0.1:4123",
+      isSameOriginConsoleRead: () => true,
+      surfaceMode: () => "viewer",
+      isNativeBrowserWrite: () => false,
+      isManagingDesktopProcess: () => false,
+      viewerFrameRead: () => "forbidden",
+      openDesktopBrowser: (target) => publishDesktopBrowserOpenHandoff({
+        desktopEngine: engine,
+        subscribers,
+        encodeSseData,
+        target,
+      }),
+      writeJson,
+      readJsonBody,
+      readUrl: (req) => new URL(req.url ?? "/", "http://127.0.0.1"),
+      withSecurityHeaders,
+    });
+
+    const server = http.createServer(async (req, res) => {
+      const url = new URL(req.url ?? "/", "http://127.0.0.1");
+      if (await desktopRouter({ req, res, pathname: url.pathname })) return;
+      if (await browserRouter({ req, res, pathname: url.pathname })) return;
+      res.writeHead(404);
+      res.end();
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+    const commodoreId = "11111111-2222-3333-4444-555555555555";
+    const objectiveId = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+
+    try {
+      // Remote listener is rejected with 404.
+      const remoteRes = await fetch(`${origin}${DESKTOP_BROWSER_OPEN_PATH}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: "http://127.0.0.1:4123", "x-test-remote": "1" },
+        body: JSON.stringify({ commodoreId }),
+      });
+      expect(remoteRes.status).toBe(404);
+
+      // Missing/foreign origin is rejected with 401.
+      const unauthRes = await fetch(`${origin}${DESKTOP_BROWSER_OPEN_PATH}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: "https://evil.example" },
+        body: JSON.stringify({ commodoreId }),
+      });
+      expect(unauthRes.status).toBe(401);
+
+      // Invalid payload is rejected with 400.
+      const badBodyRes = await fetch(`${origin}${DESKTOP_BROWSER_OPEN_PATH}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: "http://127.0.0.1:4123" },
+        body: JSON.stringify({ commodoreId: "not-a-uuid", token: "secret" }),
+      });
+      expect(badBodyRes.status).toBe(400);
+
+      // Disconnected managing Desktop returns 409 desktop_not_connected.
+      const disconnectedRes = await fetch(`${origin}${DESKTOP_BROWSER_OPEN_PATH}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: "http://127.0.0.1:4123" },
+        body: JSON.stringify({ commodoreId, objectiveId }),
+      });
+      expect(disconnectedRes.status).toBe(409);
+      expect(await disconnectedRes.json()).toEqual({ error: "desktop_not_connected" });
+
+      // Connected managing Desktop receives DESKTOP_BROWSER_OPEN_EVENT over its SSE stream.
+      const abort = new AbortController();
+      const frames: Array<{ readonly event: string; readonly data: unknown }> = [];
+      const sseRes = await fetch(`${origin}${DESKTOP_BROWSER_EVENTS_PATH}`, {
+        headers: { Accept: "text/event-stream" },
+        signal: abort.signal,
+      });
+      expect(sseRes.status).toBe(200);
+      const reader = sseRes.body!.getReader();
+      const decoder = new TextDecoder();
+      let buf = "";
+      const pump = (async () => {
+        try {
+          for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            buf += decoder.decode(value, { stream: true });
+            for (let idx; (idx = buf.indexOf("\n\n")) !== -1;) {
+              const raw = buf.slice(0, idx);
+              buf = buf.slice(idx + 2);
+              let ev = "";
+              const dataLines: string[] = [];
+              for (const line of raw.split("\n")) {
+                if (line.startsWith("event:")) ev = line.slice(6).trim();
+                else if (line.startsWith("data:")) dataLines.push(line.slice(5).trimStart());
+              }
+              if (ev && dataLines.length > 0) frames.push({ event: ev, data: JSON.parse(dataLines.join("\n")) });
+            }
+          }
+        } catch { /* aborted */ }
+      })();
+
+      try {
+        await vi.waitFor(() => expect(frames.length).toBeGreaterThanOrEqual(1));
+        const okRes = await fetch(`${origin}${DESKTOP_BROWSER_OPEN_PATH}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Origin: "http://127.0.0.1:4123" },
+          body: JSON.stringify({ commodoreId, objectiveId }),
+        });
+        expect(okRes.status).toBe(204);
+        await vi.waitFor(() => {
+          expect(frames.some((frame) => frame.event === DESKTOP_BROWSER_OPEN_EVENT)).toBe(true);
+        });
+        const handoffFrame = frames.find((frame) => frame.event === DESKTOP_BROWSER_OPEN_EVENT)!;
+        expect(handoffFrame.data).toEqual({ commodoreId, objectiveId });
+      } finally {
+        abort.abort();
+        await pump;
+      }
+    } finally {
+      server.close();
+    }
   });
 });

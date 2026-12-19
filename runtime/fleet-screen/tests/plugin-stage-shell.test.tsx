@@ -5,6 +5,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PopupLayerProvider } from "@fleet-console/ui/popup-layer";
 import { DEFAULT_EXPERIMENT_SETTINGS } from "@fleet-console/protocol/features/settings/shared/experiments";
+import { DESKTOP_BROWSER_OPEN_PATH } from "@fleet-console/protocol/desktop/browser-surface";
+import { BrowserDesktopEntryPanel } from "../features/workspace/client/conversation/context-rail/browser-chip.js";
 
 import { MemoryRouter } from "react-router-dom";
 import { ObjectiveSearch } from "../core/client/src/chrome/components/objective-search.js";
@@ -432,6 +434,8 @@ describe("plugin stage shell integration", () => {
     expect(browserChip.getAttribute("aria-expanded")).toBe("true");
     const entryPanel = mountNode!.querySelector<HTMLElement>('[data-browser-desktop-entry="true"]');
     expect(entryPanel).not.toBeNull();
+    const openLink = entryPanel!.querySelector<HTMLAnchorElement>('[data-browser-desktop-open="true"]');
+    expect(openLink?.getAttribute("href")).toBe("fleet://browser");
     const downloadLink = entryPanel!.querySelector<HTMLAnchorElement>('[data-browser-desktop-download="true"]');
     expect(downloadLink?.getAttribute("href")).toBe("https://github.com/sbluemin/fleet-harness/releases/latest");
     act(() => { browserChip.focus(); document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
@@ -998,5 +1002,100 @@ describe("plugin stage shell integration", () => {
       closeCommandBoard(store);
     });
     expect(document.activeElement).not.toBe(getComposer("c2"));
+  });
+
+  it("BrowserDesktopEntryPanel opens connected Desktop via POST, falls back to fleet://browser on failure, and uses deep link when disconnected", async () => {
+    const testStorage = bindTestStorage();
+    cleanups.push(() => testStorage.unbind());
+
+    const commodoreId = "11111111-2222-3333-4444-555555555555";
+    const objectiveId = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+    const requests: Array<{ path: string; method: string; body: unknown }> = [];
+    let nextStatus = 204;
+    const conn = createFakeServerConnection({
+      id: "srv-web",
+      kind: "home",
+      status: "open",
+      onRequest: (path, init) => {
+        if (path === DESKTOP_BROWSER_OPEN_PATH) {
+          requests.push({
+            path,
+            method: init?.method ?? "GET",
+            body: typeof init?.body === "string" ? JSON.parse(init.body) : null,
+          });
+          return nextStatus === 204
+            ? new Response(null, { status: 204 })
+            : Response.json({ error: "desktop_not_connected" }, { status: nextStatus });
+        }
+        return Response.json({});
+      },
+    });
+    const fake = createFakeScreenSlots({ connections: [conn], withPages: false });
+    cleanups.push(bindScreenSlotsForTest(fake.slots));
+    const serverRegistry = createServerStoreRegistry({ connections: fake.slots.connections, screenStorage: testStorage.storage });
+    const controller = createActiveServerController(serverRegistry);
+    const unbindController = bindActiveServerController(controller);
+    cleanups.push(() => {
+      unbindController();
+      controller.dispose();
+      serverRegistry.disposeAll();
+    });
+
+    const deepLinks: string[] = [];
+    const expectedDeepLink = `fleet://browser?commodoreId=${commodoreId}&objectiveId=${objectiveId}`;
+
+    // 1) Connected + 204: POST succeeds with inline confirmation and no deep-link fallback.
+    mountNode = document.createElement("div");
+    document.body.appendChild(mountNode);
+    root = createRoot(mountNode);
+    act(() => {
+      root!.render(
+        <BrowserDesktopEntryPanel
+          executionStatus="connected"
+          commodoreId={commodoreId}
+          objectiveId={objectiveId}
+          onClose={() => {}}
+          onTriggerDeepLink={(url) => deepLinks.push(url)}
+        />,
+      );
+    });
+    const openAction = mountNode.querySelector<HTMLAnchorElement>('[data-browser-desktop-open="true"]')!;
+    expect(openAction.getAttribute("href")).toBe(expectedDeepLink);
+    await act(async () => {
+      openAction.click();
+      await Promise.resolve();
+    });
+    expect(requests).toEqual([{ path: DESKTOP_BROWSER_OPEN_PATH, method: "POST", body: { commodoreId, objectiveId } }]);
+    expect(deepLinks).toEqual([]);
+    expect(mountNode.querySelector('[data-browser-desktop-feedback="opened"]')).not.toBeNull();
+
+    // 2) Connected + 409: falls back to fleet://browser deep link and shows fallback hint.
+    nextStatus = 409;
+    await act(async () => {
+      openAction.click();
+      await Promise.resolve();
+    });
+    expect(deepLinks).toEqual([expectedDeepLink]);
+    expect(mountNode.querySelector('[data-browser-desktop-feedback="fallback"]')).not.toBeNull();
+
+    // 3) Disconnected: directly invokes fleet://browser deep link and shows launch hint without POST.
+    deepLinks.length = 0;
+    requests.length = 0;
+    act(() => {
+      root!.render(
+        <BrowserDesktopEntryPanel
+          executionStatus="manager_disconnected"
+          commodoreId={commodoreId}
+          onClose={() => {}}
+          onTriggerDeepLink={(url) => deepLinks.push(url)}
+        />,
+      );
+    });
+    const disconnectedAction = mountNode.querySelector<HTMLAnchorElement>('[data-browser-desktop-open="true"]')!;
+    expect(disconnectedAction.getAttribute("href")).toBe(`fleet://browser?commodoreId=${commodoreId}`);
+    act(() => { disconnectedAction.click(); });
+    expect(requests).toEqual([]);
+    expect(deepLinks).toEqual([`fleet://browser?commodoreId=${commodoreId}`]);
+    expect(mountNode.querySelector('[data-browser-desktop-feedback="launched"]')).not.toBeNull();
   });
 });

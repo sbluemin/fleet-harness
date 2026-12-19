@@ -228,6 +228,18 @@ export interface ShellSlot {
   readonly managed: ManagedConsoleControls | null;
   /** Optional Desktop Companion controls (Desktop-only, experimental, off by default). Null/undefined outside Desktop. */
   readonly companion?: DesktopCompanionControls | null;
+  /**
+   * Optional web-to-app or OS deep-link (`fleet://browser`) handoff asking the screen to focus a conversation and open
+   * Fleet Browser. A handoff that arrived before any listener was attached is kept (latest one only) and delivered to the
+   * next listener attached. Null/undefined outside Desktop.
+   */
+  readonly onBrowserOpenHandoff?: ((listener: (payload: ShellBrowserOpenHandoff) => void) => () => void) | null;
+}
+
+export interface ShellBrowserOpenHandoff {
+  readonly connectionId?: string | null;
+  readonly commodoreId?: string;
+  readonly objectiveId?: string;
 }
 
 export type DesktopCompanionShortcutStatus = "registered" | "conflict" | "disabled";

@@ -64,6 +64,7 @@ import { connectFleetChrome } from "./fleet-chrome-connection.js";
 import { computerUseHelperConfiguration, createComputerUseHost } from "./computer-use-host.js";
 import { createBrowserPasswordPageAgent, type PasswordPrompt } from "./browser-password-page.js";
 import { createDesktopBrowserViews, type BrowserSurfaceHost } from "./browser-views.js";
+import { createBrowserOpenHandoffCoordinator, routeFleetProtocolLink } from "./browser-open-handoff.js";
 import { createManagedBrowserHost } from "./browser-host.js";
 import { createRecorder } from "./recorder.js";
 import { createBrowserRemoteShell } from "./browser-remote-shell.js";
@@ -740,6 +741,12 @@ async function boot(): Promise<void> {
     },
     relayExtras: () => remoteShell.relayExtras(),
     bindRelay: (flush) => remoteShell.setFlush(flush),
+    onBrowserOpenHandoff: (target) => {
+      ownScreenBrowserOpenHandoffHook?.({
+        connectionId: ownScreenResolveManagedConnectionIdHook?.(connection) ?? null,
+        ...target,
+      });
+    },
     /**
      * 창을 든 기계에서만 답할 수 있는 명령 — 이 기계의 Google Chrome 프로필과 그 쿠키. 뷰는 파티션에 격리되어
      * 있으므로 쿠키는 그 파티션의 세션에만 들어가고 창의 쿠키 저장소는 건드리지 않는다.
@@ -1068,6 +1075,8 @@ async function boot(): Promise<void> {
   let ownScreenDisposeHook: (() => void) | null = null;
   let ownScreenCutoutsHook: (() => void) | null = null;
   let ownScreenExternalAddHook: ((link: string) => void) | null = null;
+  let ownScreenBrowserOpenHandoffHook: ((payload: { readonly connectionId?: string | null; readonly commodoreId?: string; readonly objectiveId?: string }) => void) | null = null;
+  let ownScreenResolveManagedConnectionIdHook: ((connection: ManagedBrowserConnection) => string | null) | null = null;
   const createEntryView = (): WebContentsView => {
     const view = new WebContentsView({
       webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true, backgroundThrottling: false },
@@ -2336,6 +2345,12 @@ async function boot(): Promise<void> {
         overlayRefresher?.applyOverlay(mainOverlay());
         placeTrafficLights();
       },
+      onSignalReady: () => {
+        if (consoleShown) {
+          ownScreenExternalAdd.markDocumentReady();
+          ownScreenBrowserOpenHandoff.markDocumentReady();
+        }
+      },
       onLocaleChanged: (nextLocale) => {
         ownScreenRegistry.setLocale(nextLocale);
         ownScreenChrome?.notifyLocaleChanged();
@@ -2401,6 +2416,26 @@ async function boot(): Promise<void> {
       log: (message) => logger.info(message),
     });
     ownScreenExternalAddHook = (link) => ownScreenExternalAdd.enqueue(link);
+    const ownScreenBrowserOpenHandoff = createBrowserOpenHandoffCoordinator({
+      onBeforeDeliver: async () => {
+        if (process.platform === "darwin") app.focus({ steal: true });
+        await lifecycle.show();
+        if (process.platform === "darwin") app.focus({ steal: true });
+      },
+      emit: (payload) => {
+        screenBridge?.emit("shell.openBrowserHandoff", payload);
+      },
+      log: (message) => logger.info(message),
+    });
+    ownScreenBrowserOpenHandoffHook = (payload) => ownScreenBrowserOpenHandoff.enqueue(payload);
+    ownScreenResolveManagedConnectionIdHook = (connection) => {
+      if (connection.key === HOME_CONNECTION_KEY) return ownScreenRegistry.homeId();
+      if (isWslConnectionKey(connection.key)) {
+        const wslId = ownScreenRegistry.findByManagedKey(connection.key.slice("wsl:".length))?.id;
+        if (wslId) return wslId;
+      }
+      return ownScreenRegistry.listInternal().find((entry) => entry.origin === connection.origin)?.id ?? null;
+    };
     let detachScreenBridge: (() => void) | null = null;
     let detachOwnScreenCapture: (() => void) | null = null;
     let unbindOwnScreenWindow: (() => void) | null = null;
@@ -2412,6 +2447,9 @@ async function boot(): Promise<void> {
       ownScreenUpdateEmitHook = null;
       ownScreenExternalAdd.markDocumentNotReady();
       ownScreenExternalAddHook = null;
+      ownScreenBrowserOpenHandoff.markDocumentNotReady();
+      ownScreenBrowserOpenHandoffHook = null;
+      ownScreenResolveManagedConnectionIdHook = null;
       ownScreenManagedLifecycle.dispose();
       ownScreenDetachedPresence?.dispose();
       ownScreenSocketRelay.dispose();
@@ -2525,6 +2563,7 @@ async function boot(): Promise<void> {
         createdWindow.base.once("closed", () => {
           companionController.setMainWindowVisible(false);
           ownScreenExternalAdd.markDocumentNotReady();
+          ownScreenBrowserOpenHandoff.markDocumentNotReady();
           ownScreenRelay.cancelAll();
           ownScreenSocketRelay.closeForSender(createdWindow.consoleContents);
           detachOwnScreenCapture?.();
@@ -2596,13 +2635,17 @@ async function boot(): Promise<void> {
         unbindOwnScreenWindow = ownScreenController.bindWindow(createdWindow, screenBridge);
         createdWindow.consoleContents.on("did-start-navigation", createOwnScreenStartNavigationHandler({
           clearComputerCapture: () => { ownScreenComputerCapture.clear(); },
-          markDocumentNotReady: () => { ownScreenExternalAdd.markDocumentNotReady(); },
+          markDocumentNotReady: () => {
+            ownScreenExternalAdd.markDocumentNotReady();
+            ownScreenBrowserOpenHandoff.markDocumentNotReady();
+          },
           cancelAllRelays: () => { ownScreenRelay.cancelAll(); },
           closeSenderSockets: () => { ownScreenSocketRelay.closeForSender(createdWindow.consoleContents); },
         }));
         createdWindow.consoleContents.on("render-process-gone", () => {
           ownScreenComputerCapture.clear();
           ownScreenExternalAdd.markDocumentNotReady();
+          ownScreenBrowserOpenHandoff.markDocumentNotReady();
           ownScreenRelay.cancelAll();
           ownScreenSocketRelay.closeForSender(createdWindow.consoleContents);
         });
@@ -2663,6 +2706,7 @@ async function boot(): Promise<void> {
         const signaled = await ownScreenController.waitForSignalReady(3_000);
         logger.info(`own-screen signalReady ${signaled ? "received" : "timed out; continuing dismiss"}`);
         ownScreenExternalAdd.markDocumentReady();
+        ownScreenBrowserOpenHandoff.markDocumentReady();
       },
       dev: !isPackaged,
       lang: entryLanguage,
@@ -2700,6 +2744,7 @@ async function boot(): Promise<void> {
         placeTrafficLights();
         ownScreenController.notifyCutoutsChanged();
         ownScreenExternalAdd.markDocumentReady();
+        ownScreenBrowserOpenHandoff.markDocumentReady();
         if (pendingCompanionFocusTarget) {
           const target = pendingCompanionFocusTarget;
           pendingCompanionFocusTarget = null;
@@ -2987,7 +3032,10 @@ async function boot(): Promise<void> {
   await lifecycle.start();
   // 액세스 링크는 창을 하나 더 만들지 않고 새 셸(`--own-screen`) 메인 `add()` + `connections.externalAdd` 경로로 넘긴다.
   deliverAccessLink = (link) => {
-    ownScreenExternalAddHook?.(link);
+    routeFleetProtocolLink(link, {
+      onBrowserDeepLink: (target) => ownScreenBrowserOpenHandoffHook?.({ connectionId: null, ...target }),
+      onOtherLink: (other) => ownScreenExternalAddHook?.(other),
+    });
   };
   for (const link of pendingAccessLinks.splice(0)) deliverAccessLink(link);
   receiveAccessLink(findAccessLinkArgument(process.argv));

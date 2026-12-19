@@ -15,6 +15,7 @@ import type {
   ManagedConsoleControls,
   ManagedRemoteStreamSender,
   ManagedServerState,
+  ShellBrowserOpenHandoff,
   ShellSlot,
   TitleBar,
   WindowControls,
@@ -365,6 +366,16 @@ export function createShellSlot(
     },
   };
 
+  const browserOpenHandoffListeners = new Set<(payload: ShellBrowserOpenHandoff) => void>();
+  let pendingBrowserOpenHandoff: ShellBrowserOpenHandoff | null = null;
+  const unsubBrowserOpenHandoff = bridge.on.openBrowserHandoff((payload) => {
+    if (browserOpenHandoffListeners.size === 0) {
+      pendingBrowserOpenHandoff = payload;
+      return;
+    }
+    for (const listener of [...browserOpenHandoffListeners]) listener(payload);
+  });
+
   const slot: ShellSlot = {
     appVersion: bootstrap.appVersion,
     screenSource: "bundled",
@@ -386,6 +397,17 @@ export function createShellSlot(
     window: windowControls,
     managed,
     companion,
+    onBrowserOpenHandoff(listener) {
+      browserOpenHandoffListeners.add(listener);
+      if (pendingBrowserOpenHandoff !== null) {
+        const queued = pendingBrowserOpenHandoff;
+        pendingBrowserOpenHandoff = null;
+        listener(queued);
+      }
+      return () => {
+        browserOpenHandoffListeners.delete(listener);
+      };
+    },
   };
 
   return {
@@ -400,7 +422,10 @@ export function createShellSlot(
       unsubManagedTargets();
       unsubManagedDetails();
       unsubCompanionState();
+      unsubBrowserOpenHandoff();
       companionEnterListeners.clear();
+      browserOpenHandoffListeners.clear();
+      pendingBrowserOpenHandoff = null;
     },
   };
 }
