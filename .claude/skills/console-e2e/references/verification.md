@@ -13,6 +13,8 @@ Menus render in portals, so a container count missed them. A mounted node can al
 - A 390×844 browser still tested the desktop UI. For desktop theme controls use `/console/settings?section=appearance`. For [Fleet Mobile](mobile-shell.md), rotate the simulator or emulator and check the visible panes and theme in the native app. Browser width and DOM attributes can't verify them.
 - In [#2955](https://github.com/sbluemin/fleet-harness/pull/2955) resetting Fleet zoom helped. Non-default zoom exposed a CSS pixel vs DIP mismatch. Compare saved zoom, OS scaling and actual input separately: a replay didn't establish a native macOS click.
 
+A rapidly growing composer appeared stuck at 80 px because the sampling `requestAnimationFrame` ran before the frame that applied the `ResizeObserver` update. Record the height frame by frame and again 200 ms after the input (`settled_200ms`). Compare the sequence with that later reading to distinguish a delayed resize from a persistent limit.
+
 ## Measure from the source
 
 Record the revision, fixture, action and the actual value from the relevant field, event or image. A page mock is not a server event; an answered question is no longer the same seed. For storage, create via the reader/writer path rather than localStorage overwritten by hydration. Follow one record through edit, reload, restart and removal. For pagination cross the page boundary, checking gaps and duplicates. A silent hang, early close and overlapping replies stress different reconnect paths. For ConPTY, compare the toggle under repeated resizes on Windows itself.
@@ -22,6 +24,8 @@ Record the revision, fixture, action and the actual value from the relevant fiel
 Save the first frame before retrying. Distinguish first navigation in a new browser from first boot of a data slot. Match the original build, state, input, viewport, DPR, zoom, theme, language and relevant neighbors; rebuild and repeat on the target. Compare the inverse too. If the baseline never showed the problem, report that rather than calling it fixed.
 
 Before comparing apps, check that both builds can replay the same event. A real turn on one side and a synthetic event on the other aren't a matched pair. Before stopping either server, pair baseline and candidate evidence by scenario and flag gaps. Report rig-only results separately from app passes. In The World, we checked gifts and saves in the app. With camera, gaze and time fixed on the 3D rig, all 24 pairs matched in pixels and shader inputs. The Tori error was verified only on the rig: the baseline server was already down.
+
+A menu capture once showed the previous state because the sender had clicked but the receiving view still showed the old label. For an after-state screenshot, wait for the expected text to appear on the receiving side and check it in the saved image.
 
 For a brief effect, start recording before the trigger or capture at a visible onset signal. Inspect the **saved** frame for the cue: a selector wait can finish after it vanished. A headless reconnect can change target or size; compare actual PNG dimensions and content with the capturing page's CSS viewport and DPR. Compare detached previews by **content** size, not outer frames. For transparency include realistic content behind it; for crowded 3D scenes include the same neighbors. A convenient FPS scene can hide the visibility bug.
 
@@ -37,7 +41,9 @@ In [#3237](https://github.com/sbluemin/fleet-harness/pull/3237) we missed a blan
 
 ## Compare FPS on a shared GPU
 
-Check `agent-browser session list` for leftover animated pages before comparing FPS. [Close only your own stale sessions](agent-browser.md#cleanup). Alternate matched baseline and target samples without overlapping other rendering on that GPU. Keep duration and camera fixed. Both builds hitting a 60 Hz cap says little about underlying workload. Report frame timing separately from workload counters. For macOS focus-sensitive sampling, [with-owned-measurement](../scripts/with-owned-measurement.mjs) takes `--run-dir "$R" --scratch-dir <private-dir> --module <absolute.mjs>`; await all work in the default export. Exit 75 means another measurement is active, not a slow sample.
+For web FPS checks use [Fleet Browser](fleet-browser.md). Follow the [matched comparison](../../console-performance/SKILL.md#compare-matched-runs) for alternating samples, host load and cleanup. Keep the camera fixed and avoid overlapping other rendering on the same GPU. Both builds hitting a 60 Hz cap says little about underlying workload. Report frame timing separately from workload counters.
+
+For macOS focus-sensitive sampling, [with-owned-measurement](../scripts/with-owned-measurement.mjs) takes `--run-dir "$R" --scratch-dir <private-dir> --module <absolute.mjs>`. Await all work in the default export. Exit 75 means another measurement is active, not a slow sample.
 
 ## Compare against an approved mock
 

@@ -1,6 +1,15 @@
-# agent-browser fallback
+# agent-browser exceptions
 
-Use this when [Fleet Browser](fleet-browser.md) is unavailable or can't do the check. Record why. Each new local launch under a different session name starts another daemon and Chrome for Testing with its own helpers. On 2026-12-13, 16 unclosed sessions left 153 helpers using about 500% CPU in aggregate. Background 3D pages kept rendering with `--disable-renderer-backgrounding`; agent-browser 0.44.0 defaults to an hour of idle time.
+Use [Fleet Browser](fleet-browser.md) for web checks. Use agent-browser only when the test requires one of the following operations that Fleet Browser cannot perform. Record the reason.
+
+| Required operation | Where to start |
+|---|---|
+| Attach to the test Electron renderer over CDP | [Connect to Desktop](desktop/shell-cdp.md). On [Windows ARM64](platform-automation.md), check the driver architecture separately. |
+| Install a script or mock before page load | [Open with instrumentation](#open-with-instrumentation) or [mock responses](#mock-page-api-responses-before-navigation) before the app binds its handlers. |
+| Isolate cookies or login state in a separate profile | [Join a test listener](remote-access-testing.md#separate-guest-profile) without touching shared cookies. |
+| Collect a CDP trace | [Trace the interaction](../../console-performance/references/measurement.md). For an [Escape key flood or lost touch state](cdp-input.md) during a trace, check the input events. |
+
+Each extra Chrome instance and its helpers cost memory. Launch headless with a short idle timeout and close your session immediately after the check, even on failure. Attaching to Electron reuses the test app. On 2026-12-13, 16 unclosed sessions left 153 helpers using about 500% CPU in aggregate. Background 3D pages kept rendering with `--disable-renderer-backgrounding` and agent-browser 0.44.0 defaults to an hour of idle time.
 
 ## Open with instrumentation
 
@@ -20,7 +29,7 @@ agent-browser --session "$A" snapshot -i
 
 Across separate shells, omit the traps. Set `A` to the printed literal name in each shell, reuse `--session "$A"` and run `node "$S/close-owned-session.mjs" "$A"` on success or failure. Confirm that name disappeared from `agent-browser session list` before replacing it. Never close all sessions or guess ownership from a prefix. The timeout is a backstop: set it longer than gaps between CLI calls, including external CDP sampling. After expiry, relaunch with the original hooks before continuing.
 
-Use the port from [isolated-lock](setup.md#read-the-lock-without-the-token). The daemon keeps its original launch mode; use a new session with `--headed` for visible browser checks. Start full 3D scenes with browser defaults: the Companion replay's SwiftShader flags are specific to that check.
+Use the port from [isolated-lock](setup.md#read-the-lock-without-the-token). The daemon keeps its original launch mode. Use [Fleet Browser](fleet-browser.md) for visible web checks. Start full 3D scenes with browser defaults: the Companion replay's SwiftShader flags are specific to that check.
 
 `--init-script` only applied on the browser's **first** command. Omitting the `console.error` hook hid failures. Use [page-diagnostics.js](../scripts/page-diagnostics.js) first, then another `--init-script` for scenario logic (both ran in order on 0.27.0, 2026-10-23). A quoted heredoc keeps `$` and backticks intact. Before closing, read `window.__fleetE2E` errors, rejections, consoleErrors and sockets. Starting video can recreate the page and lose these hooks; establish the baseline after recorder setup.
 
@@ -64,4 +73,4 @@ Check `window.__fleetE2EMockHits` **and** the rendered state on a free request. 
 
 `node "$S/close-owned-session.mjs" "$A"` closes just this session. On 2026-12-13 the session vanished but `ps` returned `EPERM`; treating that as a live daemon blocked a replacement. The [helper](../scripts/close-owned-session.mjs) now probes the recorded PID with signal 0 when `ps` fails. `ESRCH` means gone. A live PID is a different result; don't kill it by number.
 
-For `Resource temporarily unavailable (os error 35)`, `daemon may be busy or unresponsive`, timeouts or an `Unidentified` key flood, save the symptoms, bound the stuck command and close that session. Replay in a **new** session with fresh hooks, or retry in [Fleet Browser](fleet-browser.md) if it now supports the check. A working control isolates a driver problem; it doesn't disprove the original report. Then [stop the test server](setup.md#run-lifetime-and-reclamation).
+For `Resource temporarily unavailable (os error 35)`, `daemon may be busy or unresponsive`, timeouts or an `Unidentified` key flood, save the symptoms, bound the stuck command and close that session. If the exception still applies, replay in a **new** session with fresh hooks. Otherwise retry in [Fleet Browser](fleet-browser.md). A working control isolates a driver problem; it doesn't disprove the original report. Then [stop the test server](setup.md#run-lifetime-and-reclamation).

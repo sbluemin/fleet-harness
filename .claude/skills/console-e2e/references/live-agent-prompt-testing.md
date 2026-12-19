@@ -8,6 +8,6 @@ The edited source and the running bundle once differed. Build from the absolute 
 
 ## Compare the picker with the launched CLI
 
-- In Console settings check the account and enabled models. Use [pre-navigation mocks](agent-browser.md#mock-page-api-responses-before-navigation) for picker-only checks; do not launch from a synthetic row. Scroll the combobox into view, find `[role=option]` under `aria-controls`, choose once and read the rendered label. A second click closes the list.
+- In Console settings check the account and enabled models. Use [Fleet Browser](fleet-browser.md) for normal web checks. For picker states that require [pre-navigation mocks](agent-browser.md#mock-page-api-responses-before-navigation), never launch from a synthetic row. Scroll the combobox into view, find `[role=option]` under `aria-controls`, choose once and read the rendered label. A second click closes the list.
 - For execution, compare the selected Fleet ID with the model and effort received by the CLI double. Codex CLI aliases need not equal the stored ID. A banner or successful picker change does not prove a launch. Use a synthetic [Theater](../../console-handoff/SKILL.md) owned by the test Commodore.
 - Switch accounts or providers and verify a new process and fresh CLI conversation. Check that Fleet records remain visible. Inspect only non-sensitive fields; never include auth data, raw prompts, tool arguments or full launch environments in reports.

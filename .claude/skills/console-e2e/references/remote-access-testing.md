@@ -22,9 +22,11 @@ Repeat with `stop` instead of `prepare` to stop and remove this pair. For existi
 
 A toggle missed a restart bug. Restart the remote Console on a different loopback port; the saved listener origin in `remote/listener.json` should survive. Retrying the **old** origin with the pairing cookie gave `ECONNREFUSED` when the listener moved, or `401` when the cookie name followed the wrong port. [Rotating identity](../scripts/rotate-remote-identity.mjs) on a disposable remote intentionally unpairs every device. Compare the new certificate on the wire and reload listener status.
 
-## Desktop shell
+## Separate guest profile
 
-Joining the remote listener requires a separate test profile, not shared Fleet Browser cookies. Use the [fallback session and cleanup](agent-browser.md#open-with-instrumentation). For the self-signed test endpoint only, start `agent-browser --session "$A" --idle-timeout 5m --headed false --ignore-https-errors open` on an empty page, load the private test jar with `cookies set --curl "$R/away-cookies.json" --url "$ORIGIN"`, then open the listener’s `/console/objectives` in that session. Compare `location.origin` and `.sidebar-emblem-status[data-connection="live"]`. The dot represents being away; a home owner under the control curtain is not away. End the guest session and check the handle returns to null.
+Use [Fleet Browser](fleet-browser.md) for ordinary web checks. Joining the remote listener requires a separate test profile to isolate guest cookies. Use the [agent-browser session and cleanup](agent-browser.md#open-with-instrumentation). For the self-signed test endpoint only, start `agent-browser --session "$A" --idle-timeout 5m --headed false --ignore-https-errors open about:blank`, load the private test jar with `cookies set --curl "$R/away-cookies.json" --url "$ORIGIN"`, then open the listener’s `/console/objectives` in that session. Compare `location.origin` and `.sidebar-emblem-status[data-connection="live"]`. The dot represents being away; a home owner under the control curtain is not away. End the guest session and check the handle returns to null. [Close the driver immediately](agent-browser.md#cleanup).
+
+## Desktop shell
 
 The [bundled Desktop](desktop.md) stays at `fleet-desktop://app` while switching. Add the issued link through the native server UI, compare the fingerprint and switch via the server section. Check the active remote store, live dot and its disappearance on returning home. Cookies and tokens stay out of renderer bootstrap and DOM. Legacy 0.49.x switches origin via its remote Commodore row; synthesizing a picker URL didn't exercise switching.
 
