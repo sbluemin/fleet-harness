@@ -2412,7 +2412,9 @@ async function boot(): Promise<void> {
     ownScreenExternalAddHook = (link) => ownScreenExternalAdd.enqueue(link);
     const ownScreenBrowserOpenHandoff = createBrowserOpenHandoffCoordinator({
       onBeforeDeliver: async () => {
+        if (process.platform === "darwin") app.focus({ steal: true });
         await lifecycle.show();
+        if (process.platform === "darwin") app.focus({ steal: true });
       },
       emit: (payload) => {
         screenBridge?.emit("shell.openBrowserHandoff", payload);

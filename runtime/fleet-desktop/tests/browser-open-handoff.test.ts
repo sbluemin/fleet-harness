@@ -63,14 +63,49 @@ describe("desktop browser open handoff", () => {
     expect(order).toEqual(["show", "emit"]);
     expect(emitted[0]).toEqual({ connectionId: "conn-wsl", commodoreId: COMMODORE_ID, objectiveId: OBJECTIVE_ID });
 
-    // Once document is not ready again, new handoffs wait until the next markDocumentReady().
+    // Once document is not ready again (closed window after initial boot), enqueue wakes the window via onBeforeDeliver
+    // and emits once markDocumentReady() fires after the reopened window finishes loading.
     coordinator.markDocumentNotReady();
+    const showsBeforeClose = order.filter((entry) => entry === "show").length;
     coordinator.enqueue({ connectionId: "conn-home", commodoreId: COMMODORE_ID });
-    await Promise.resolve();
+    await vi.waitFor(() => expect(order.filter((entry) => entry === "show").length).toBeGreaterThan(showsBeforeClose));
     expect(emitted).toHaveLength(1);
     coordinator.markDocumentReady();
     await vi.waitFor(() => expect(emitted).toHaveLength(2));
     expect(emitted[1]).toEqual({ connectionId: "conn-home", commodoreId: COMMODORE_ID });
+  });
+
+  it("wakes a closed main window via onBeforeDeliver without doing so during initial pre-ready boot", async () => {
+    const showCalls: string[] = [];
+    const emitted: BridgeBrowserOpenHandoffEvent[] = [];
+    const coordinator = createBrowserOpenHandoffCoordinator({
+      onBeforeDeliver: async () => {
+        showCalls.push("show");
+      },
+      emit: (payload) => emitted.push(payload),
+    });
+
+    // Before initial markDocumentReady(), enqueue only buffers and does not call onBeforeDeliver.
+    coordinator.enqueue({ connectionId: null, commodoreId: COMMODORE_ID });
+    await Promise.resolve();
+    expect(showCalls).toEqual([]);
+    expect(emitted).toEqual([]);
+
+    // First ready delivers the initial queued handoff.
+    coordinator.markDocumentReady();
+    await vi.waitFor(() => expect(emitted).toHaveLength(1));
+    expect(showCalls).toEqual(["show"]);
+
+    // Main window closes -> markDocumentNotReady(). A new handoff wakes the window via onBeforeDeliver,
+    // holds emission until the recreated window calls markDocumentReady(), and then delivers the latest payload.
+    coordinator.markDocumentNotReady();
+    coordinator.enqueue({ connectionId: "conn-home", commodoreId: COMMODORE_ID, objectiveId: OBJECTIVE_ID });
+    await vi.waitFor(() => expect(showCalls).toHaveLength(2));
+    expect(emitted).toHaveLength(1);
+
+    coordinator.markDocumentReady();
+    await vi.waitFor(() => expect(emitted).toHaveLength(2));
+    expect(emitted[1]).toEqual({ connectionId: "conn-home", commodoreId: COMMODORE_ID, objectiveId: OBJECTIVE_ID });
   });
 
   it("forwards DESKTOP_BROWSER_OPEN_EVENT from the managing Desktop SSE stream and ignores invalid payloads", async () => {

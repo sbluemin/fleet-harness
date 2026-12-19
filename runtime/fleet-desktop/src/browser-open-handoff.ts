@@ -43,8 +43,10 @@ export function createBrowserOpenHandoffCoordinator(
   deps: BrowserOpenHandoffCoordinatorDeps,
 ): BrowserOpenHandoffCoordinator {
   let documentReady = false;
+  let hasEverBeenReady = false;
   let pending: BridgeBrowserOpenHandoffEvent | null = null;
   let delivering = false;
+  let waking = false;
 
   const flush = async (): Promise<void> => {
     if (delivering) return;
@@ -74,9 +76,27 @@ export function createBrowserOpenHandoffCoordinator(
   return {
     enqueue(payload) {
       pending = payload;
-      if (documentReady) void flush();
+      if (documentReady) {
+        void flush();
+        return;
+      }
+      // 최초 부팅 완료 이후 메인 창이 닫혀 비준비 상태일 때는 창을 다시 띄워야 `markDocumentReady()`로 이어진다.
+      if (hasEverBeenReady && !waking && !delivering) {
+        waking = true;
+        void Promise.resolve(deps.onBeforeDeliver?.()).then(
+          () => {
+            waking = false;
+            if (documentReady && pending !== null) void flush();
+          },
+          (error) => {
+            waking = false;
+            deps.log?.(`browser-open-handoff wake failed: ${error instanceof Error ? error.message : String(error)}`);
+          },
+        );
+      }
     },
     markDocumentReady() {
+      hasEverBeenReady = true;
       documentReady = true;
       if (pending !== null) void flush();
     },
