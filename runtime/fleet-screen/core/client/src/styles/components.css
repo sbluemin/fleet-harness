@@ -3346,12 +3346,12 @@ html[data-viewport-resizing="true"] .objective-records-side-bar {
   position: relative;
   display: inline-grid;
   place-items: center;
-  width: 38px;
-  height: 38px;
+  width: 36px;
+  height: 34px;
   padding: 0;
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-md);
-  background: var(--control-rest);
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
   color: var(--text-secondary);
   cursor: pointer;
 }
@@ -3363,7 +3363,6 @@ html[data-viewport-resizing="true"] .objective-records-side-bar {
 
 .side-bar-command-board-compact.is-active {
   background: var(--surface-row-selected);
-  border-color: var(--hairline-strong);
   color: var(--text-primary);
 }
 

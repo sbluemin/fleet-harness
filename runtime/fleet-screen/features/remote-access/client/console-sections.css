@@ -74,7 +74,8 @@
 /* 닿지 않는 머신의 행은 마지막 목록을 흐리게 유지한다. */
 .side-bar-theater-section.is-unified-dim { opacity: 0.55; }
 /* 좁은 열의 통합 행 — 아바타만 둔다. */
-.unified-compact-row { display: flex; align-items: center; justify-content: center; width: 36px; height: 32px; padding: 0; border: 0; border-radius: 8px; background: none; cursor: pointer; }
+.unified-compact-row { display: flex; align-self: center; align-items: center; justify-content: center; width: 36px; height: 32px; padding: 0; border: 0; border-radius: 8px; background: none; cursor: pointer; }
+.unified-compact-row > .side-bar-theater-anchor.is-avatar { width: 32px; height: 32px; background: transparent; }
 .unified-compact-row:hover { background: var(--wash-hover); }
 .unified-compact-row:focus-visible { box-shadow: var(--focus-face); outline: none; }
 /* 칩을 누르면 나오는 머신 카드 — 이름·상태와 허용 동작. SectionMenu 오버레이 안에 선다. */
