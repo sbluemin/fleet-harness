@@ -300,7 +300,7 @@ export function createTaskforceStore(options: TaskforceStoreOptions): TaskforceS
    * 원장 append — seq를 찍어 덧붙이고 lastSeq·chain을 전진시킨 뒤
    * 원장 사건과 상태 사건(`ledger`)을 순서대로 낸다.
    */
-  const appendEntry = (
+  const appendToState = (
     current: TaskforceState,
     input: TaskforceAppendInput & { readonly previousTopic?: string },
     clientSendId?: string,
@@ -352,9 +352,12 @@ export function createTaskforceStore(options: TaskforceStoreOptions): TaskforceS
     return { state: validated, entry: parsed.data };
   };
 
+  const appendEntry: TaskforceStore["append"] = (taskforceId, input, clientSendId) =>
+    appendToState(load(taskforceId), input, clientSendId);
+
   /** 참여·연쇄 제한 같은 system 항목도 같은 원장에 남긴다. */
   const appendSystem = (taskforceId: string, code: TaskforceSystemCode, text: string, mentions: readonly string[] = []): { state: TaskforceState; entry: TaskforceLedgerEntry } =>
-    appendEntry(load(taskforceId), { speaker: { kind: "system", code }, text, mentions });
+    appendEntry(taskforceId, { speaker: { kind: "system", code }, text, mentions });
 
   const summaryOf = (state: TaskforceState): TaskforceSummary => {
     const preview = lastEntries.get(state.id) ?? readLedgerFile(state.id).at(-1) ?? null;
@@ -441,9 +444,7 @@ export function createTaskforceStore(options: TaskforceStoreOptions): TaskforceS
       // 만드는 말(주제)이 곧 `created` 항목이다 — 모든 성원이 판단 대상이다.
       return { state: load(id), entry: appendSystem(id, "created", topic).entry };
     },
-    append(taskforceId, input, clientSendId) {
-      return appendEntry(load(taskforceId), input, clientSendId);
-    },
+    append: appendEntry,
     advanceReadSeq(taskforceId, commodoreId, through) {
       const current = load(taskforceId);
       const next = Math.max(current.readSeq[commodoreId] ?? 0, Math.min(Math.floor(through), current.lastSeq));
@@ -465,7 +466,7 @@ export function createTaskforceStore(options: TaskforceStoreOptions): TaskforceS
       if (next.name === current.name && next.topic === current.topic && next.chain === current.chain) return current;
       if (next.topic !== current.topic) {
         // 변경 전 주제는 생성 글과 다를 수 있다. 원장과 함께 새 상태를 한 번만 방송한다.
-        return appendEntry(next, {
+        return appendToState(next, {
           speaker: { kind: "system", code: "topic-changed" }, text: next.topic, previousTopic: current.topic,
         }).state;
       }
