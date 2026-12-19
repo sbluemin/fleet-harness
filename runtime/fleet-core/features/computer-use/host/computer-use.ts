@@ -421,18 +421,19 @@ export class ComputerUseService {
     if (!this.deps.platform.supported()) return this.installation = "unsupported";
     return this.installation = await this.deps.platform.inspectInstallation() ? "available" : "missing";
   }
-  async readStatus(): Promise<ComputerUseSettingsStatus> {
+  async readStatus(options?: { freshPermissions?: boolean }): Promise<ComputerUseSettingsStatus> {
     const helperAvailable = await this.inspectInstallation() === "available";
-    const { enabled, supported } = this.status();
     const hello = this.helperInfo();
     let permissions: ComputerUsePermissions | null = null;
     if (helperAvailable) {
       const now = Date.now();
-      if (!this.permissionsRead || now - this.permissionsRead.at >= 5000) {
+      // 전송 시에는 설정 화면의 폴링 캐시로 방금 회수된 권한을 허용하지 않는다.
+      if (options?.freshPermissions || !this.permissionsRead || now - this.permissionsRead.at >= 5000) {
         this.permissionsRead = { at: now, result: this.deps.platform.readPermissions() };
       }
-      permissions = (await this.permissionsRead.result) ?? (hello ? { ...hello.permissions, ...(hello.permissionHolder ? { holder: hello.permissionHolder } : {}) } : null);
+      permissions = (await this.permissionsRead.result) ?? (!options?.freshPermissions && hello ? { ...hello.permissions, ...(hello.permissionHolder ? { holder: hello.permissionHolder } : {}) } : null);
     }
+    const { enabled, supported } = this.status();
     const missingPermissions = permissions ? COMPUTER_USE_PERMISSIONS.filter((permission) => !permissions[permission]) : null;
     const permissionHolder = permissions?.holder ?? hello?.permissionHolder ?? null;
     return { enabled, supported, helperAvailable, missingPermissions, permissionHolder, selfCheckFailed: enabled && helperAvailable && this.selfCheckFailed, ...(this.os === "win32" ? { os: this.os } : {}), host: this.host().status };

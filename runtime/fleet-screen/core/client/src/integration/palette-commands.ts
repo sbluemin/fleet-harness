@@ -9,9 +9,9 @@ import { resolveLocalizedText } from "@fleet-console/i18n/translate";
 import { CORE_SHORTCUT_COMMANDS } from "./shortcut-bindings.js";
 import { getDisplaySettingsStoreState, getGlobalSettingsStoreState } from "../../../../features/settings/client/global-settings-store.js";
 import { getT, type CoreMessageKey } from "../i18n/index.js";
-import { fuzzyMatchPaletteLabel, searchTokens, type PaletteCommandMatch } from "./palette-match.js";
+import { bestPaletteMatch, searchTokens } from "./palette-match.js";
 
-export { fuzzyMatchPaletteLabel, type PaletteCommandMatch } from "./palette-match.js";
+export { bestPaletteMatch, fuzzyMatchPaletteLabel, type PaletteCommandMatch } from "./palette-match.js";
 import { resolveObjectiveActivity } from "../../../../features/execution/client/objective-activity.js";
 import type { ConsoleState, ThemeId } from "./types.js";
 import { resolveConsoleLanguage } from "../../../../features/updates/client/whatsnew-i18n.js";
@@ -300,19 +300,6 @@ export function matchPaletteCommands(
     .map(({ command, score, exactTokens, matchedIndices }) => ({ command, score, exactTokens, matchedIndices }));
 }
 
-
-/** 라벨과 별칭 중 가장 잘 맞는 쪽. 하이라이트 인덱스는 라벨에 맞은 경우에만 의미가 있다. */
-export function bestPaletteMatch(command: PaletteCommandEntry, query: string): PaletteCommandMatch | null {
-  let best = fuzzyMatchPaletteLabel(command.label, query);
-  for (const aliasLabel of command.aliases) {
-    const candidate = fuzzyMatchPaletteLabel(aliasLabel, query);
-    if (!candidate) continue;
-    if (!best || candidate.exactTokens > best.exactTokens || (candidate.exactTokens === best.exactTokens && candidate.score > best.score)) {
-      best = { ...candidate, matchedIndices: [] };
-    }
-  }
-  return best;
-}
 
 function resolveActiveLocale() {
   const preference = getDisplaySettingsStoreState().state?.language ?? "auto";

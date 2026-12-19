@@ -35,7 +35,6 @@ import type { Translate } from "@fleet-console/i18n";
 
 import { useConsoleState } from "../../../core/client/src/hooks/use-store.js";
 import { useT as useCoreT } from "../../../core/client/src/i18n/index.js";
-import type { CommodoreBoardObjective as Objective } from "../../objectives/shared/commodore-board-client.js";
 import { useClusterIndex } from "../../workspace/client/objective-clusters.js";
 import { ClusterRowProgressRing, COMPACT_STATUS_CHIP_KEY, CompactObjectiveStatusChip, compactObjectiveTone } from "../../workspace/client/sidebar/side-bar-cluster-row.js";
 import { setGlobalSettingsField, useDeviceDisplaySettingsStore } from "../../settings/client/global-settings-store.js";
@@ -55,14 +54,12 @@ import { type CommodoreOutgoingReference, commodoreLanguage, setCommodoreCoordin
 import type { CommodoreMessageKey } from "./i18n/index.js";
 import { goToObjective, findFinishedObjective, finishedObjectives, finishedObjectivesLoaded, loadFinishedObjectives, readTheater, subscribeFinishedObjectivesStore, useObjectiveTheater, renderObjectiveAvatar } from "./board.js";
 import { CommodoreAvatar } from "./commodore-avatar.js";
-import { useCommodoreList, commodoreSectionLabel } from "./commodore-list.js";
+import { useReferenceGroups } from "./commodore-reference-groups.js";
 import { openCommodoreConversation } from "./commodore-conversation-nav.js";
 
 type T = Translate<CommodoreMessageKey>;
 
 export { MAX_COMMODORE_REFERENCES, MAX_COMMODORE_ENTITY_REFERENCES };
-
-const MAX_OBJECTIVE_ROWS = 40;
 
 export interface CommodoreReference {
   readonly id: string;
@@ -198,38 +195,6 @@ function enforceCommodoreRefLimits(nodes: readonly ComposerEditorNode[], threadO
     out.push(node);
   }
   return out;
-}
-
-/* ── 목표 후보 정렬 ────────────────────────────────────────────────── */
-
-type RowStatus = "running" | "review" | "pending" | "missionsDone" | "done";
-interface ObjectiveCandidate {
-  readonly objective: CommodoreReference;
-  readonly boardObjective: Objective;
-  readonly status: RowStatus;
-}
-
-function rowStatus(objective: Objective): RowStatus {
-  if (objective.done) return "done";
-  if (objective.awaitingReview) return "review";
-  if (!objective.commenced) return "pending";
-  if (objective.awaitingHandoff) return "missionsDone";
-  return "running";
-}
-
-type ObjectiveGroup = "active" | "pending" | "done";
-const OBJECTIVE_GROUP_ORDER: readonly ObjectiveGroup[] = ["active", "pending", "done"];
-function objectiveGroupOf(status: RowStatus): ObjectiveGroup {
-  return status === "done" ? "done" : status === "pending" ? "pending" : "active";
-}
-
-function objectiveCandidatesOf(objectives: readonly Objective[], query: string): readonly ObjectiveCandidate[] {
-  const needle = query.trim().toLowerCase();
-  const matched = objectives.filter(
-    (objective) => !objective.removed && (!needle || objective.title.toLowerCase().includes(needle) || objective.id.toLowerCase().startsWith(needle)),
-  );
-  const rows = matched.map((objective) => ({ objective: { id: objective.id, title: objective.title }, boardObjective: objective, status: rowStatus(objective) }));
-  return OBJECTIVE_GROUP_ORDER.flatMap((group) => rows.filter((row) => objectiveGroupOf(row.status) === group)).slice(0, MAX_OBJECTIVE_ROWS);
 }
 
 /**
@@ -516,23 +481,19 @@ function CommodoreReferenceDeck({
   const query = trigger.query;
 
   // 사령관·목표·클러스터·플러그인·파일·설정 데이터
-  const { objectives } = useObjectiveTheater(theaterId);
+  const { objectives } = useObjectiveTheater(slashOpen && !isTaskforce ? theaterId : null);
+  const { groups, abbreviated } = useReferenceGroups(theaterId, t("commodore.name"), atOpen ? query : null, isTaskforce, allowedCommodoreIds);
   const { view: commodoreView } = useCommodore(isTaskforce ? null : theaterId);
   const rawRoster = useCommodoreRoster("agent");
   const consoleState = useConsoleState();
   const clusterIndex = useClusterIndex();
   const idleArrivalIds = useSyncExternalStore(subscribeIdleArrival, getIdleArrivalIds, getIdleArrivalIds);
-  const commodores = useCommodoreList();
   const installedPlugins = useInstalledComposerPlugins("global", atOpen);
   const chatWidth = useCommodoreChatWidth();
   const deviceSettings = useDeviceDisplaySettingsStore();
   const activeTheme = deviceSettings.state?.theme ?? "dark";
   const panelState = useObjectivePanelState(isTaskforce ? null : theaterId);
   const { isDrawer: panelIsDrawer } = useObjectivePanelDrawerMode();
-
-  useEffect(() => {
-    if (atOpen && !isTaskforce) loadFinishedObjectives(theaterId);
-  }, [atOpen, isTaskforce, theaterId]);
 
   const objectiveRecordById = useMemo(
     () => new Map(consoleState.objectiveRecords.map((record) => [record.id, record] as const)),
@@ -570,7 +531,7 @@ function CommodoreReferenceDeck({
     setTrigger(null);
   }, [trigger, takenKeys, totalFull, entityFull, dismissedKeyRef, editorRef, setTrigger]);
 
-  // ── `@` 섹션: 추가 · 플러그인 · 대화 (빈 섹션 자동 숨김) ────────────
+  // ── `@` 섹션: 추가 · 플러그인 · 사령관 (빈 섹션 자동 숨김) ────────────
   const atSections = useMemo((): readonly UnifiedDeckSection[] => {
     if (!atOpen) return [];
     const sections: UnifiedDeckSection[] = [];
@@ -636,43 +597,39 @@ function CommodoreReferenceDeck({
       sections.push({ id: "plugins", title: ct("composer.deck.section.plugins"), items: pluginItems });
     }
 
-    // 3. 대화(동료 사령관 · 목표[사령관만])
-    const conversationItems: UnifiedDeckItem[] = [];
-    const allowed = allowedCommodoreIds ? new Set(allowedCommodoreIds) : null;
-    for (const row of commodores) {
-      if (row.commodoreId === theaterId) continue;
-      if (allowed ? !allowed.has(row.commodoreId) : !row.active) continue;
-      const title = commodoreSectionLabel(row, t("commodore.name"));
-      const description = row.theaters.map((theater) => theater.label).join(" · ");
-      const key = `commodore:${row.commodoreId}`;
+    // 3. 사령관과 소속 지휘관. 현재 사령관과 자식만 일치한 부모는 맥락 행이다.
+    const items: UnifiedDeckItem[] = [];
+    for (const { owner, match, children } of groups) {
+      const current = owner.id === theaterId;
+      const key = `commodore:${owner.id}`;
       const isTaken = takenKeys.has(key);
-      conversationItems.push({
+      const description = owner.description || t("commodore.name");
+      const currentLabel = current ? coreT("chrome.objectiveRecordSearch.current") : "";
+      items.push({
         id: key,
-        label: title,
-        desc: description || t("commodore.name"),
-        searchText: `${row.commodoreId} ${description}`,
+        label: owner.label,
+        matchedIndices: match?.matchedIndices,
+        desc: description,
         tone: "teal",
-        icon: <CommodoreAvatar commodoreId={row.commodoreId} state={row.run.phase === "turn" ? "running" : "idle"} size={16} label="" decorative />,
-        disabled: isTaken || totalFull || entityFull,
-        ariaLabel: [title, t("commodore.name"), description, isTaken ? t("commodore.reference.taken") : ""].filter(Boolean).join(", "),
+        icon: <CommodoreAvatar commodoreId={owner.id} state={owner.running ? "running" : "idle"} size={16} label="" decorative />,
+        disabled: current || (!!query && !match) || isTaken || totalFull || entityFull,
+        ariaLabel: [owner.label, t("commodore.name"), currentLabel, description, isTaken ? t("commodore.reference.taken") : ""].filter(Boolean).join(", "),
+        value: currentLabel,
         meta: isTaken ? <span className="objectives-commodore-ref-taken"><MenuCheckGlyph /> {t("commodore.reference.taken")}</span> : undefined,
         onSelect: () => pickInlineRef({
-          id: row.commodoreId,
-          label: title,
+          id: owner.id,
+          label: owner.label,
           kind: "commodore",
           tone: "teal",
           iconKey: "person",
         }),
       });
-    }
 
-    if (!isTaskforce) {
-      for (const candidate of objectiveCandidatesOf(objectives, query)) {
-        const { objective, boardObjective } = candidate;
-        const key = `objective:${objective.id}`;
+      for (const { objective, match: childMatch } of children) {
+        const key = current ? `objective:${objective.id}` : `peerObjective:${owner.id}:${objective.id}`;
         const isTaken = takenKeys.has(key);
-        const missions = boardObjective.missions?.length ?? 0;
-        const doneMissions = boardObjective.missions?.filter((mission) => mission.done).length ?? 0;
+        const missions = objective.missions?.length ?? 0;
+        const doneMissions = objective.missions?.filter((mission) => mission.done).length ?? 0;
         const clusterRow = clusterRowById.get(objective.id);
         const record = objectiveRecordById.get(objective.id);
         const mark = record
@@ -682,28 +639,29 @@ function CommodoreReferenceDeck({
             idleArrivalIds,
           })
           : undefined;
-        const fallbackState = boardObjective.done ? "done"
-          : boardObjective.awaitingReview ? "review"
-          : boardObjective.running ? "running"
-          : !boardObjective.commenced ? "fresh"
+        const fallbackState = objective.done ? "done"
+          : objective.awaitingReview ? "review"
+          : objective.running ? "running"
+          : !objective.commenced ? "fresh"
           : "idle";
         const rowState = clusterRow?.glyph ?? mark ?? fallbackState;
-        const toneSource = clusterRow ?? (boardObjective.inboxHolds.length > 0 ? { personTurnAt: boardObjective.inboxHolds[0]!.at } : undefined);
+        const toneSource = clusterRow ?? (objective.inboxHolds.length > 0 ? { personTurnAt: objective.inboxHolds[0]!.at } : undefined);
         const tone = compactObjectiveTone(toneSource, rowState);
         const chipLabel = coreT(COMPACT_STATUS_CHIP_KEY[tone]);
         const progress = clusterRow?.progress && clusterRow.progress.total > 0
           ? clusterRow.progress
           : missions > 0 ? { done: doneMissions, total: missions } : null;
 
-        conversationItems.push({
+        items.push({
           id: key,
           label: objective.title,
+          matchedIndices: childMatch?.matchedIndices,
+          indented: true,
           desc: chipLabel,
-          searchText: `${objective.id} ${chipLabel}`,
           tone: "amber",
-          icon: <ReferenceMark theaterId={theaterId} objectiveId={objective.id} size={16} />,
-          disabled: isTaken || totalFull || entityFull,
-          ariaLabel: [objective.title, t("commodore.reference.kindObjective"), chipLabel, progress ? `${progress.done}/${progress.total}` : "", isTaken ? t("commodore.reference.taken") : ""].filter(Boolean).join(", "),
+          icon: <ReferenceMark theaterId={owner.id} objectiveId={objective.id} size={16} />,
+          disabled: !current || isTaken || totalFull || entityFull,
+          ariaLabel: [objective.title, t("commodore.reference.kindObjective"), owner.label, chipLabel, progress ? `${progress.done}/${progress.total}` : "", isTaken ? t("commodore.reference.taken") : ""].filter(Boolean).join(", "),
           meta: isTaken ? (
             <span className="objectives-commodore-ref-taken"><MenuCheckGlyph /> {t("commodore.reference.taken")}</span>
           ) : progress ? (
@@ -713,7 +671,7 @@ function CommodoreReferenceDeck({
           ) : (
             <CompactObjectiveStatusChip tone={tone} label={chipLabel} />
           ),
-          onSelect: () => pickInlineRef({
+          onSelect: !current ? undefined : () => pickInlineRef({
             id: objective.id,
             label: objective.title,
             kind: "objective",
@@ -724,8 +682,14 @@ function CommodoreReferenceDeck({
       }
     }
 
-    if (conversationItems.length > 0) {
-      sections.push({ id: "conversations", title: ct("composer.deck.section.conversations"), items: conversationItems });
+    if (items.length > 0) {
+      sections.push({
+        id: "commodores",
+        title: ct("composer.deck.section.commodores"),
+        hint: abbreviated ? ct("composer.deck.searchAll") : undefined,
+        prefiltered: true,
+        items,
+      });
     }
 
     return sections;
@@ -735,10 +699,10 @@ function CommodoreReferenceDeck({
     onAttachQuote,
     isTaskforce,
     installedPlugins,
-    allowedCommodoreIds,
-    commodores,
+    groups,
+    abbreviated,
+    query,
     theaterId,
-    objectives,
     takenKeys,
     totalFull,
     entityFull,

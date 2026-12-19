@@ -127,7 +127,7 @@ function boardCalls(tools: readonly ConsoleMcpTool[]): Pick<ConsoleMcpTool, "exe
   return { execute: (args, context) => toolForAction(tools, (args as { action: unknown }).action).execute(args, context) };
 }
 
-function harness(routingOrigin: () => string | null = () => null, options?: { readonly reportQuietMs?: number; readonly commodoreCommander?: (commodoreId: string) => { readonly model: string; readonly effort?: string; readonly speed?: "standard" | "fast" | "ultrafast"; readonly fast?: boolean } | null; readonly commodoreSession?: (commodoreId: string) => { readonly model: string; readonly effort?: string } | null; readonly commodoreCoordinates?: (commodoreId: string) => { readonly model: string; readonly effort?: string } | null; readonly objectivePlugins?: () => readonly { readonly id: string; readonly label?: string }[]; readonly freshNotices?: Set<string> }) {
+function harness(routingOrigin: () => string | null = () => null, options?: { readonly reportQuietMs?: number; readonly commodoreCommander?: (commodoreId: string) => { readonly model: string; readonly effort?: string; readonly speed?: "standard" | "fast" | "ultrafast"; readonly fast?: boolean } | null; readonly commodoreSession?: (commodoreId: string) => { readonly model: string; readonly effort?: string } | null; readonly commodoreCoordinates?: (commodoreId: string) => { readonly model: string; readonly effort?: string } | null; readonly composerTools?: ObjectivesFeatureDeps["composerTools"]; readonly objectivePlugins?: () => readonly { readonly id: string; readonly label?: string }[]; readonly freshNotices?: Set<string> }) {
   // 실제 파일 저장소는 심볼릭 링크 경로를 거절한다 — macOS 의 /var 같은 임시 경로도 실경로로 고정한다.
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "fleet-objectives-")));
   dirs.push(dir);
@@ -368,6 +368,7 @@ title: input.title});
     ...(options?.commodoreCommander ? { commodoreCommander: options.commodoreCommander } : {}),
     ...(options?.commodoreSession ? { commodoreSession: options.commodoreSession } : {}),
     ...(options?.commodoreCoordinates ? { commodoreCoordinates: options.commodoreCoordinates } : {}),
+    composerTools: options?.composerTools,
     ...(options?.objectivePlugins ? { objectivePlugins: options.objectivePlugins } : {}),
     paths: { workspaceHash: () => "t1", resolveCommodoreTheaterPath: () => theaterPath, resolveObjectiveOwner: () => "c1", listCommodoreTheaters: () => [{ id: "t1", label: "Project" }], resolveObjectivePath: () => theaterPath },
   } as unknown as ObjectivesFeatureDeps;
@@ -4279,11 +4280,16 @@ describe("Objectives contract", () => {
     expect(h.markedFresh).toEqual([]);
   });
 
-  it("validates plugin contextReferences on commander/message and conversation/broadcast, rejects file references, and guards slash commands against fresh-notice and OpenUI wrappers", async () => {
+  it("validates plugin and Fleet contextReferences on commander/message and conversation/broadcast, rejects file references, and guards slash commands against fresh-notice and OpenUI wrappers", async () => {
     const freshNotices = new Set<string>();
     const h = harness(() => "http://console.invalid", {
       freshNotices,
       objectivePlugins: () => [{ id: "active@team", label: "Active Tool" }],
+      composerTools: {
+        browserAvailable: () => true,
+        tab: (id) => ({ spaceId: id === "here" ? "commodore:c1" : "commodore:other", title: "Private title" }),
+        computerStatus: async () => ({ enabled: true, supported: true, helperAvailable: true, missingPermissions: [], permissionHolder: null, selfCheckFailed: false, host: "connected" }),
+      },
     });
 
     const obj = await h.launch.create({ commodoreId: "c1", theaterId: "t1", title: "Context refs", missions: [{ text: "work" }] });
@@ -4308,15 +4314,25 @@ describe("Objectives contract", () => {
       contextReferences: [{ kind: "file", path: "src/index.ts", label: "index.ts" }],
     })).toMatchObject({ status: 400, value: { error: "invalid_request" } });
 
+    const before = h.sent.length;
+    expect(await h.route("conversation/broadcast", {
+      objectiveId: commander,
+      text: "wrong space",
+      contextReferences: [{ kind: "tab", id: "elsewhere" }],
+    })).toMatchObject({ status: 400, value: { error: "invalid_context_reference" } });
+    expect(h.sent).toHaveLength(before);
+
     // 검증된 플러그인 참조는 구조화 헤더로 전달된다.
     const validMsg = await h.route("commander/message", {
       objectiveId: commander,
       text: "inspect with plugin",
-      contextReferences: [{ kind: "plugin", id: "active@team", label: "spoofed" }],
+      contextReferences: [{ kind: "plugin", id: "active@team", label: "spoofed" }, { kind: "tab", id: "here", label: "spoofed" }],
     });
     expect(validMsg.status).toBe(200);
     const delivered = h.sent.at(-1)!.text;
     expect(delivered).toContain('{"id":"active@team","name":"Active Tool"}');
+    expect(delivered).toContain('{"tool":"fleet-browser","tabId":"here"}');
+    expect(delivered).not.toMatch(/spoofed|Private title/);
     expect(delivered).toContain("inspect with plugin");
     expect(h.deliveries.at(-1)?.display).toBe("inspect with plugin");
 
@@ -4324,10 +4340,11 @@ describe("Objectives contract", () => {
     const validBroadcast = await h.route("conversation/broadcast", {
       objectiveId: commander,
       text: "sync all",
-      contextReferences: [{ kind: "plugin", id: "active@team", label: "Active Tool" }],
+      contextReferences: [{ kind: "plugin", id: "active@team", label: "Active Tool" }, { kind: "tool", id: "computer" }],
     });
     expect(validBroadcast.status).toBe(200);
     expect(h.sent.at(-1)!.text).toContain('{"id":"active@team","name":"Active Tool"}');
+    expect(h.sent.at(-1)!.text).toContain('{"tool":"fleet-computer-use"}');
     expect(h.sent.at(-1)!.text).toContain("sync all");
 
     // 슬래시 명령 보호: fresh-notice(앞 추가)와 OpenUI 피드백(뒤 추가)이 `/` 명령을 오염시키거나 소비하지 않는다.

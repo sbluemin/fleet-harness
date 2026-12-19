@@ -9638,6 +9638,9 @@ button.fc-mention-chip:focus-visible { box-shadow: var(--focus-face); }
 .fc-unified-deck-section { position: relative; }
 .fc-unified-deck-section:first-child .fc-unified-deck-section-header { padding-top: 9px; }
 .fc-unified-deck-section-header {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
   position: sticky;
   top: 0;
   z-index: 2;
@@ -9647,6 +9650,13 @@ button.fc-mention-chip:focus-visible { box-shadow: var(--focus-face); }
   font-weight: var(--weight-medium);
   color: var(--text-tertiary);
   user-select: none;
+}
+.fc-unified-deck-section-hint {
+  margin-inline-start: auto;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-weight: var(--weight-regular);
 }
 .fc-unified-deck.has-submenu .fc-unified-deck-section-header { top: 34px; }
 .fc-unified-deck-row {
@@ -9668,6 +9678,7 @@ button.fc-mention-chip:focus-visible { box-shadow: var(--focus-face); }
   user-select: none;
   transition: background var(--motion-tap) ease;
 }
+.fc-unified-deck-row.is-indented { padding-inline-start: 35px; }
 .fc-unified-deck-row:hover:not(.is-dim) { background: var(--wash-hover); }
 .fc-unified-deck-row:focus-visible { background: var(--wash-hover); box-shadow: none; }
 .fc-unified-deck-row.is-active { background: var(--wash-selected); }
