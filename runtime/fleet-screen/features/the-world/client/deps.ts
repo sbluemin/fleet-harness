@@ -310,6 +310,10 @@ export interface TheWorldBridgeDeps {
     readonly onOpenCommodore?: ((commodoreId: string) => void) | undefined;
     readonly onClose: () => void;
   }) => ReactNode;
+  /** 인월드 목표 드로어 상단·콘솔 열기 접근 이름에 표시할 목표 제목 구독. */
+  readonly useObjectiveTitle?: ((objectiveId: string | null) => string | null) | undefined;
+  /** 목표 id만으로 소유 사령관 id를 동기 해소한다(보관·완료 목표 포함). */
+  readonly resolveObjectiveCommodoreId?: ((objectiveId: string) => string | null) | undefined;
   readonly renderCommodoreAsks: (
     commodoreId: string,
     askId?: string,

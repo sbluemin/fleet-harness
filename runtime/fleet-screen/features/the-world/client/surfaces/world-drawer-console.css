@@ -170,6 +170,90 @@
   box-shadow: var(--focus-face);
 }
 
+.the-world-root .the-world-drawer-objective-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--wdc-ink-strong);
+  font-family: var(--font-ui);
+  font-size: var(--t-sm);
+  font-weight: var(--weight-medium);
+}
+
+.the-world-root .world-objective-view-shell {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+}
+
+.the-world-root .world-objective-view-tabs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px var(--space-3);
+  border-bottom: 1px solid var(--wdc-border-subtle);
+  background: var(--wdc-glass-sub);
+  flex-shrink: 0;
+}
+
+.the-world-root .world-objective-view-tab {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--wdc-ink);
+  font-family: var(--font-ui);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+  transition:
+    background var(--duration-fast) var(--ease-soft),
+    border-color var(--duration-fast) var(--ease-soft),
+    color var(--duration-fast) var(--ease-soft);
+}
+
+.the-world-root .world-objective-view-tab:hover {
+  background: var(--wdc-chip-hover);
+  color: var(--wdc-ink-strong);
+}
+
+.the-world-root .world-objective-view-tab.is-active {
+  background: var(--wdc-glass-active-bg);
+  border-color: var(--wdc-glass-active-border);
+  color: var(--wdc-ink-strong);
+}
+
+.the-world-root .world-objective-view-tab:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-face);
+}
+
+.the-world-root .world-objective-detail-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.the-world-root .world-objective-detail-body .command-board-sheet {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.the-world-root .world-objective-detail-body .command-board-sheet:has(.command-board-sheet-body) > .command-board-sheet-topbar {
+  display: none;
+}
+
 /* ── 2. 실시간 콘솔 호스트 레이아웃 및 시간대별 시맨틱 토큰 매핑 ───────────── */
 
 .the-world-root .the-world-real-chat-host {

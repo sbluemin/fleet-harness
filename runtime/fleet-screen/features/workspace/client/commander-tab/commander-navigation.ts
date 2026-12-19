@@ -8,8 +8,10 @@ import { openFreshConversation } from "../../../objectives/client/fresh-conversa
 export function openCommanderConversation(commodoreId: string, objectiveId: string): void {
   closeCommandBoard();
   closeStageView();
-  const record = getState().objectiveRecords.find((item) => item.id === objectiveId && item.commodoreId === commodoreId);
-  if (!record) { openFreshConversation(objectiveId, undefined, commodoreId); return; }
+  const record = getState().objectiveRecords.find(
+    (item) => item.id === objectiveId && (!commodoreId || item.commodoreId === commodoreId),
+  );
+  if (!record) { openFreshConversation(objectiveId, undefined, commodoreId || undefined); return; }
   revealObjectiveStage();
   closeConversationSurface();
   selectNestedBody(objectiveId, null);

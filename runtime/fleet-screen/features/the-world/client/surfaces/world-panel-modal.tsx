@@ -466,6 +466,12 @@ export const WorldPanelModal = memo(function WorldPanelModal({
 
   const activeObjectiveId = inspectedObjectiveId
     ?? (!isCommodore ? (actor.rootObjectiveId ?? actor.objectiveId ?? null) : null);
+  const liveObjectiveTitle = deps.useObjectiveTitle?.(activeObjectiveId) ?? null;
+  const activeObjectiveTitle = activeObjectiveId
+    ? (liveObjectiveTitle ?? (!isCommodore ? (actor.objectiveTitle ?? null) : null))
+    : null;
+  const resolvedCommodoreId = actor.commodoreId
+    ?? (activeObjectiveId ? deps.resolveObjectiveCommodoreId?.(activeObjectiveId) ?? null : null);
 
   const subscribeChatDraft = useCallback(
     (listener: () => void) => (
@@ -524,9 +530,11 @@ export const WorldPanelModal = memo(function WorldPanelModal({
       ? formatCommodoreStatusLabel(commodoreStatus, locale)
       : t(STATE_LABEL_KEY[actor.state]);
 
-  const initialIntent: WorldConversationInitialIntent = isCommodore
-    ? (mode === "goals" ? "goals" : mode === "info" ? "map" : "chat")
-    : "chat";
+  const initialIntent: WorldConversationInitialIntent = mode === "goals"
+    ? "goals"
+    : isCommodore && mode === "info"
+      ? "map"
+      : "chat";
 
   useWorldDrawerComposerFocus({
     drawerRef,
@@ -548,16 +556,18 @@ export const WorldPanelModal = memo(function WorldPanelModal({
     openActorPanel(`commodore:${commodoreId}`, "chat", null);
   }, [commodoreActors, switchCommodoreActor]);
 
-  const canOpenInConsole = Boolean(actor.commodoreId && (isCommodore || activeObjectiveId));
+  const canOpenInConsole = Boolean(activeObjectiveId || (isCommodore && resolvedCommodoreId));
   const handleOpenInConsole = () => {
-    if (!actor.commodoreId) return;
     playDistrictSelect();
     if (activeObjectiveId) {
-      deps.openObjectiveInConsole(actor.commodoreId, activeObjectiveId);
-    } else if (isCommodore) {
-      deps.openCommodoreInConsole(actor.commodoreId, { tab: "log" });
+      deps.openObjectiveInConsole(resolvedCommodoreId ?? "", activeObjectiveId);
+      suspendTheWorld();
+      return;
     }
-    suspendTheWorld();
+    if (isCommodore && resolvedCommodoreId) {
+      deps.openCommodoreInConsole(resolvedCommodoreId, { tab: "log" });
+      suspendTheWorld();
+    }
   };
 
   return (
@@ -566,6 +576,7 @@ export const WorldPanelModal = memo(function WorldPanelModal({
       style={drawerResize.drawerStyle}
       className={`the-world-drawer is-chat-mode${drawerResize.hasCustomWidth ? " has-custom-width" : ""}${drawerResize.isResizing ? " is-resizing" : ""}${jumpPickerOpen ? " is-jump-picker-open" : ""}${approvalPanelOpen ? " is-approval-open" : ""}`}
       data-tone={actor.tone}
+      data-inspected-objective-id={activeObjectiveId ?? undefined}
       data-visible-chat-draft={isCommodore && !inspectedObjectiveId && hasSavedChatDraft ? "true" : undefined}
       role="dialog"
       aria-label={t("theWorld.drawer.aria", { name: actor.name })}
@@ -697,7 +708,8 @@ export const WorldPanelModal = memo(function WorldPanelModal({
             <button
               type="button"
               className="the-world-btn is-icon-only"
-              aria-label={t("theWorld.drawer.openInConsoleAria", { name: actor.name })}
+              data-testid="world-drawer-open-in-console"
+              aria-label={t("theWorld.drawer.openInConsoleAria", { name: activeObjectiveTitle ?? actor.name })}
               title={t("theWorld.drawer.openInConsole")}
               onClick={handleOpenInConsole}
             >
@@ -1022,18 +1034,29 @@ export const WorldPanelModal = memo(function WorldPanelModal({
         </nav>
       ) : null}
 
-      {/* 사령관 드로어 내 목표 인월드 드릴다운 복귀 바 */}
-      {isCommodore && inspectedObjectiveId ? (
+      {/* 사령관 드로어 내 목표 인월드 드릴다운 복귀 바 및 선택 목표 제목 */}
+      {(isCommodore && inspectedObjectiveId) || (activeObjectiveId && activeObjectiveTitle) ? (
         <div className="the-world-drawer-subbar" data-testid="world-drawer-objective-subbar">
-          <button
-            type="button"
-            className="the-world-drawer-back-btn"
-            data-testid="world-drawer-back-to-commodore"
-            onClick={() => setInspectedObjectiveId(null)}
-          >
-            <WorldIcon name="wheelBack" size={12} />
-            <span>{t("theWorld.drawer.backToCommodore")}</span>
-          </button>
+          {isCommodore && inspectedObjectiveId ? (
+            <button
+              type="button"
+              className="the-world-drawer-back-btn"
+              data-testid="world-drawer-back-to-commodore"
+              onClick={() => setInspectedObjectiveId(null)}
+            >
+              <WorldIcon name="wheelBack" size={12} />
+              <span>{t("theWorld.drawer.backToCommodore")}</span>
+            </button>
+          ) : null}
+          {activeObjectiveTitle ? (
+            <span
+              className="the-world-drawer-objective-title"
+              data-testid="world-drawer-objective-title"
+              title={activeObjectiveTitle}
+            >
+              {activeObjectiveTitle}
+            </span>
+          ) : null}
         </div>
       ) : null}
 

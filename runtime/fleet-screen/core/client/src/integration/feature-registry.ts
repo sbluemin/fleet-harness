@@ -23,6 +23,8 @@ import { TasksCommanderList } from "../../../../features/workspace/client/comman
 import { openCommanderConversation } from "../../../../features/workspace/client/commander-tab/commander-navigation.js";
 import { currentAvatarFuzz } from "../../../../features/workspace/client/components/mongle-3d-renderer.js";
 import { readCommodoreList, subscribeCommodoreList } from "../../../../features/commodore/client/commodore-list.js";
+import { setZoneCommodore } from "../../../../features/commodore/client/commodore-list.js";
+import { findAnyObjective } from "../../../../features/objectives/client/objectives-state.js";
 import { TASKFORCE_SURFACE_ID } from "../../../../features/commodore/client/taskforce/taskforce.js";
 import { getDisplaySettingsStoreState, getGlobalSettingsStoreState, subscribe as subscribeGlobalSettings } from "../../../../features/settings/client/global-settings-store.js";
 import { createTheWorldClient } from "../../../../features/the-world/client/index.js";
@@ -91,7 +93,13 @@ function createFeatureRegistry(plugins: readonly ClientFeatureDescriptor[]): Fea
       commodore.host.open(commodoreId, options);
     },
     openObjectiveInConsole: (commodoreId, objectiveId) => {
-      openCommanderConversation(commodoreId, objectiveId);
+      const resolvedCommodoreId =
+        commodoreId
+        || findAnyObjective(objectiveId)?.commodoreId
+        || getState().objectiveRecords.find((record) => record.id === objectiveId)?.commodoreId
+        || "";
+      if (resolvedCommodoreId) setZoneCommodore(resolvedCommodoreId);
+      openCommanderConversation(resolvedCommodoreId, objectiveId);
     },
     sendMessageToCommodore: async (commodoreId, text) => {
       if (!commodore.plugin.messageMentionTarget) return { ok: false, error: "unavailable" };
@@ -207,6 +215,8 @@ function createFeatureRegistry(plugins: readonly ClientFeatureDescriptor[]): Fea
         hasCommodoreChatDraft: bridge.hasCommodoreChatDraftInWorld,
         subscribeCommodoreChatDraft: bridge.subscribeCommodoreChatDraftInWorld,
         renderActorConversation: bridge.renderActorConversation,
+        useObjectiveTitle: bridge.useObjectiveTitleInWorld,
+        resolveObjectiveCommodoreId: bridge.resolveObjectiveCommodoreIdInWorld,
         renderCommodoreAsks: bridge.renderCommodoreAsks,
       };
     },
@@ -282,7 +292,7 @@ function createFeatureRegistry(plugins: readonly ClientFeatureDescriptor[]): Fea
   })));
   return {
     install(deps) {
-      const cleanups = [installConsoleExecution(deps), commodore.install({ chat: deps.chat, rail: deps.rail, api: deps.api, consoleEvents: deps.consoleEvents, consoleState: deps.consoleState, experiments: deps.experiments, models: deps.models, composer: deps.composer, conversation: deps.conversation, theaterInbox: deps.theaterInbox, objectiveRecords: deps.objectiveRecords, navigate: deps.navigate, tasksList: { List: TasksCommanderList }, worldRoundtable: { isEnabled: theWorld.isEnabled, subscribeEnabled: theWorld.subscribeEnabled, openTaskforce: theWorld.enterTaskforceRoundtable } }), objectives.install({ api: deps.api, consoleEvents: deps.consoleEvents, consoleState: deps.consoleState, objectiveRecords: deps.objectiveRecords, preferences: deps.preferences, runtime: deps.runtime, rail: deps.rail, conversation: deps.conversation, models: deps.models, navigate: deps.navigate, navigation: deps.navigation, composer: deps.composer, surfaces: deps.surfaces, notifications: deps.notifications }), installQuotaClient({ api: deps.api, settings: createSettingsDocumentApi("/api/v1/settings/quota") })];
+      const cleanups = [installConsoleExecution(deps), commodore.install({ chat: deps.chat, rail: deps.rail, api: deps.api, consoleEvents: deps.consoleEvents, consoleState: deps.consoleState, experiments: deps.experiments, models: deps.models, composer: deps.composer, conversation: deps.conversation, theaterInbox: deps.theaterInbox, objectiveRecords: deps.objectiveRecords, navigate: deps.navigate, tasksList: { List: TasksCommanderList }, worldRoundtable: { isEnabled: theWorld.isEnabled, subscribeEnabled: theWorld.subscribeEnabled, openTaskforce: theWorld.enterTaskforceRoundtable } }), objectives.install({ api: deps.api, consoleEvents: deps.consoleEvents, consoleState: deps.consoleState, objectiveRecords: deps.objectiveRecords, preferences: deps.preferences, runtime: deps.runtime, rail: deps.rail, conversation: deps.conversation, models: deps.models, navigate: deps.navigate, navigation: deps.navigation, composer: deps.composer, surfaces: deps.surfaces, notifications: deps.notifications, worldObjective: { isEnabled: theWorld.isEnabled, subscribeEnabled: theWorld.subscribeEnabled, openObjective: theWorld.enterObjectiveQuest } }), installQuotaClient({ api: deps.api, settings: createSettingsDocumentApi("/api/v1/settings/quota") })];
       return () => { for (const cleanup of cleanups.reverse()) cleanup(); };
     },
     objectives,
