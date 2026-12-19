@@ -1,33 +1,79 @@
 # Fleet 모바일 네이티브 앱
 
-이 디렉터리의 `ios/`(SwiftUI)와 `android/`(Kotlin · Jetpack Compose)는 **콘솔에 연결해 대화와 목표를 관리하는 개발용 앱**이다. 전체 제어로 연결하면 실제 메시지를 보내거나 목표를 시작·중지할 수 있으므로 검증에는 격리 콘솔과 합성 데이터만 쓴다. Debug는 개발용 ID를 유지하고 [테스터용 Release](../DISTRIBUTION.md)는 기존 배포판의 앱 ID를 승계한다. 각 하위 디렉터리만 복사해 빌드할 수 있어야 한다. Node, pnpm, Expo, React Native, WebView, `fleet-screen`, 콘솔 웹 번들, 실행 중인 서버는 빌드 입력이 아니다. 실행 중에는 콘솔의 HTTPS API만 사용한다.
+iOS와 Android 앱에서 연결한 콘솔의 사령관을 한 목록으로 보고 대화와 목표를 관리한다. 두 앱 모두 콘솔의 HTTPS API로 통신한다.
+
+전체 제어 권한으로는 실제 메시지를 보내거나 목표를 시작하고 중지할 수 있다. 검증에는 격리된 콘솔과 합성 데이터만 쓴다.
 
 ## 따로 빌드하기
 
-- **iOS:** `ios/`에서 Xcode로 `FleetNative.xcodeproj`를 열고 iOS 17 이상 시뮬레이터를 선택한다. 명령행에서는 아래처럼 시뮬레이터용 앱을 빌드한다. 테스트는 본인이 만든 시뮬레이터의 `id=<UDID>`를 목적지로 지정하고 `build` 대신 `test`를 사용한다.
+`ios/`(SwiftUI)와 `android/`(Kotlin · Jetpack Compose)는 각각 해당 디렉터리만 복사해 빌드할 수 있어야 한다. Node.js, pnpm, Expo, React Native, WebView, `fleet-screen`, 콘솔 웹 번들, 실행 중인 서버는 필요 없다.
 
-  ```sh
-  xcodebuild -project FleetNative.xcodeproj -scheme FleetNative -configuration Debug \
-    -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
-  ```
+Debug는 개발용 앱 ID를 쓴다. [테스터용 Release](../DISTRIBUTION.md)는 기존 배포판의 앱 ID를 이어받는다.
 
-  실기용 Release 빌드는 Xcode에 Metal Toolchain이 설치되어 있으면 `mongle.msl` 하나에서 두 아바타 셰이더를 미리 컴파일한다. 도구가 없는 환경과 시뮬레이터에서는 앱에 포함된 원본을 사용한다. 두 경우 모두 처음 아바타가 필요할 때 렌더링 파이프라인 두 개를 병렬로 준비한다.
+### iOS
 
-- **Android:** `android/`에서 [로컬 SDK와 Gradle을 준비](android/README.md)한 뒤 `gradle :app:testDebugUnitTest :app:assembleDebug`를 실행한다. API 26 이상 전용 AVD에 `app/build/outputs/apk/debug/app-debug.apk`를 설치한다. 상위 Expo 프로젝트에서 생성한 Gradle 래퍼를 사용하지 않는다.
+`ios/`에서 Xcode로 `FleetNative.xcodeproj`를 열고 iOS 17 이상 시뮬레이터를 선택한다. 터미널에서는 다음 명령으로 빌드한다.
+
+```sh
+xcodebuild -project FleetNative.xcodeproj -scheme FleetNative -configuration Debug \
+  -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
+```
+
+테스트할 때는 본인이 만든 시뮬레이터의 `id=<UDID>`를 목적지로 지정하고 `build` 대신 `test`를 쓴다.
+
+실기기용 Release 빌드는 Xcode에 Metal Toolchain이 있으면 `mongle.msl`에서 아바타 셰이더 두 개를 미리 컴파일한다. 도구가 없거나 시뮬레이터용으로 빌드하면 앱에 포함된 원본을 쓴다. 두 경우 모두 아바타를 처음 표시할 때 렌더링 파이프라인 두 개를 병렬로 준비한다.
+
+### Android
+
+`android/`에서 [로컬 SDK와 Gradle을 준비](android/README.md)한다. 상위 Expo 프로젝트에서 만든 Gradle 래퍼는 쓰지 않는다.
+
+```sh
+gradle :app:testDebugUnitTest :app:assembleDebug
+```
+
+API 26 이상 전용 AVD에 `app/build/outputs/apk/debug/app-debug.apk`를 설치한다.
 
 ## 연결 경계
 
-1. 기존 앱에서 업데이트해도 새 연결 링크가 필요하다. `fleet://join` 처리기를 등록하지 않는다. 콘솔에서 발급한 일회용 링크를 보안 입력란에 붙여넣거나 QR을 스캔한다. 카메라를 사용할 수 없으면 사진 한 장에서 QR을 읽거나 취소하고 링크로 연결한다. 링크·QR·토큰·지문·요청 헤더·쿠키는 로그나 캡처에 남기지 않는다.
-2. 링크의 HTTPS 원점에만 연결한다. 요청을 보내기 전에 TLS 1.2 이상, 유효 기간, 비 CA 리프, 정확한 DNS/IP SAN, 리프 DER의 SHA-256 지문을 검사한다. 인증서가 바뀌면 새 링크가 필요하다. HTTP 전환, 다른 원점으로 이동, 리디렉션, 신뢰 우회는 허용하지 않는다.
-3. 처음에는 `POST /api/v1/join`에 `token`과 `device`를 보낸다. 세션은 원점과 포트에 묶고 `Secure`, `HttpOnly`, `SameSite=Strict`, `Path=/`를 검증한다. 일회용 토큰과 세션 쿠키는 저장하지 않는다. 재접속에는 원점·포트·지문에 묶인 페어링 정보만 사용한다. iOS는 기기에 한정된 잠금 해제 시 접근 가능한 Keychain을, Android는 Keystore 키와 백업 제외 영역의 AES-GCM 암호문을 쓴다. 기존 앱의 저장소는 읽지 않는다.
-4. 전체 제어는 `POST /api/v1/commodore/list`로 명부를 읽고, 홈 개요와 목표 보드에서 사령관별 `POST /api/v1/objectives/state`로 진행 목표를 읽는다. 모니터링은 `GET /api/v1/contract`로 세션을 확인한 뒤 `GET /api/v1/console-roster`의 제한된 명부만 표시하며 목표를 요청하지 않는다. 콘솔을 바꾸거나 새 링크로 인증하면 이전 요청을 무효화하고 목록과 외형을 비운다. 조회만으로 대화나 에이전트를 시작하지 않는다.
-5. 목록 위의 콘솔 이름을 눌러 전환하거나 관리한다. 닫기는 이 기기에서 자동 재접속을 멈추고, 잊기는 이 기기의 저장 정보까지 지운다. 둘 다 서버의 기기 등록을 삭제하지 않는다. 콘솔에서 세션을 종료했다는 응답을 받으면 수동으로 다시 열어야 하며, 기기 등록 자체가 해제되면 새 링크가 필요하다.
+### 기기 연결
 
-무서명 iOS 시뮬레이터에서 Keychain 권한이 없으면 연결을 거부한다. 제품 앱에는 파일 대체 경로가 없다. 별도 검증 복사본의 저장소 주입 테스트는 실제 Keychain 영속화 검증을 대신하지 않는다.
+기존 앱에서 업데이트한 경우에도 새 연결 링크가 필요하다. 콘솔에서 발급한 일회용 링크를 보안 입력란에 붙여 넣거나 QR 코드를 스캔한다. 카메라를 쓸 수 없으면 사진 한 장에서 QR 코드를 읽거나 링크로 연결한다.
+
+앱은 `fleet://join` 처리기를 등록하지 않는다. 링크, QR 코드, 토큰, 지문, 요청 헤더, 쿠키는 로그나 캡처에 남기지 않는다.
+
+### 인증과 저장
+
+링크에 지정된 HTTPS 원점에만 연결한다. 요청 전에 TLS 1.2 이상, 인증서 유효 기간, 비 CA 리프, 정확한 DNS/IP SAN, 리프 DER의 SHA-256 지문을 확인한다. 인증서가 바뀌면 새 링크가 필요하다. HTTP 전환, 다른 원점으로 이동, 리디렉션, 신뢰 우회는 허용하지 않는다.
+
+처음 연결할 때 `POST /api/v1/join`으로 `token`과 `device`를 보낸다. 세션은 원점과 포트에 묶고 쿠키의 `Secure`, `HttpOnly`, `SameSite=Strict`, `Path=/`를 검증한다. 일회용 토큰과 세션 쿠키는 저장하지 않는다.
+
+재접속에는 원점·포트·지문에 묶인 페어링 정보만 쓴다. 기존 앱의 저장소는 읽지 않는다.
+
+- iOS는 기기 잠금을 해제해야 접근할 수 있는 기기 전용 Keychain에 저장한다. 무서명 시뮬레이터에서 Keychain 권한이 없으면 연결을 거부한다. 파일로 대체하지 않으며 저장소 주입 테스트와 실제 Keychain 영속화 검증을 구분한다.
+- Android는 Keystore 키로 암호화한 AES-GCM 암호문을 백업 제외 영역에 저장한다.
+
+### 권한별 조회
+
+- 전체 제어에서는 `POST /api/v1/commodore/list`로 사령관 목록을 읽는다. 홈 개요와 목표 보드에서는 사령관별로 `POST /api/v1/objectives/state`를 호출해 진행 중인 목표를 읽는다.
+- 모니터링에서는 `GET /api/v1/contract`로 세션을 확인한 뒤 `GET /api/v1/console-roster`의 제한된 목록만 표시한다. 목표는 요청하지 않는다.
+
+조회만으로 대화나 에이전트를 시작하지 않는다. 콘솔을 바꾸거나 새 링크로 인증하면 이전 요청을 무효화하고 목록과 외형을 비운다.
+
+### 콘솔 전환과 재접속
+
+목록 위의 콘솔 이름을 눌러 연결을 관리한다. 닫기는 이 기기의 자동 재접속을 멈춘다. 잊기는 저장한 정보까지 지운다. 두 경우 모두 서버의 기기 등록은 유지된다.
+
+콘솔이 세션을 종료하면 수동으로 다시 연다. 기기 등록이 해제되면 새 링크가 필요하다.
 
 ## 기능 대조표
 
-기준은 전환 전 `6272638ac`이다. 아래 경로는 해당 커밋의 `runtime/` 기준으로, `M`은 `fleet-mobile`, `C`는 `fleet-screen/core/client/src/chrome/mobile`, `F`는 `fleet-screen/features`다. 파일이 이동하거나 사라져도 `git show 6272638ac:runtime/<경로>`로 대조할 수 있다. iOS와 Android 열은 소스에 연결된 경로이며 기기 검증 결과가 아니다. 두 플랫폼에서 각각 동작을 확인하기 전까지 부분 구현은 동등한 것으로 보지 않는다.
+전환 전 커밋 `6272638ac`의 `runtime/`을 기준으로 삼는다. 이전 파일은 `git show 6272638ac:runtime/<경로>`로 확인할 수 있다.
+
+- `M`은 `fleet-mobile`
+- `C`는 `fleet-screen/core/client/src/chrome/mobile`
+- `F`는 `fleet-screen/features`
+
+iOS와 Android 열은 소스에서 확인한 구현 범위다. 기존 앱과 동등한지는 두 플랫폼에서 각각 동작을 검증한 뒤 판단한다.
 
 | 기존 사용자 동작 | 기준 코드 | iOS | Android | 전환 전 남은 확인 |
 | --- | --- | --- | --- | --- |
