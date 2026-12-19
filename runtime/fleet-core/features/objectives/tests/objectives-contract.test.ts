@@ -887,7 +887,7 @@ describe("Objectives contract", () => {
     expect(brought.find((member) => member.id === routedMember.id)).toMatchObject({ state: "launched" });
     expect(store.find(objective.id)!.members.find((member) => member.id === routedMember.id)!.launch).toBeNull();
     expect(JSON.parse(routingBodies[0] ?? "{}")).toMatchObject({
-      objectiveId: objective.id, judge: commodoreJudge, commander: { model: "opus[1m]", effort: "high" },
+      objectiveId: objective.id, target: "member", judge: commodoreJudge, commander: { model: "opus[1m]", effort: "high" },
       items: [expect.objectContaining({ key: routedMember.id })],
     });
     expect(objectiveRecords.get(objective.id)!.sessions?.find((child) => child.id === routedMember.id)?.session).toMatchObject({ model: "sonnet[1m]", effort: "low" });
@@ -2482,7 +2482,7 @@ describe("Objectives contract", () => {
     const refused = await again({ action: "plan", objectiveId: id });
     expect(refused.structuredContent).toMatchObject({ error: "gateway_models_unavailable", hint: "Automatic model routing could not assign a model." });
     expect(launches).toHaveLength(0);
-    expect(JSON.parse(routingBodies.at(-1) ?? "{}")).toMatchObject({ objectiveId: id, judge, items: [expect.objectContaining({ key: id })] });
+    expect(JSON.parse(routingBodies.at(-1) ?? "{}")).toMatchObject({ objectiveId: id, target: "commander", judge, items: [expect.objectContaining({ key: id })] });
     expect(JSON.parse(routingBodies.at(-1) ?? "{}")).not.toHaveProperty("commander");
     expect((await again({ action: "commence", objectiveId: id })).structuredContent.error).toBe("gateway_models_unavailable");
     expect((await again({ action: "plan", objectiveId: id, commanderEffort: "high" })).structuredContent.error).toBe("invalid_arguments");

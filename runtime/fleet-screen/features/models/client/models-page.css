@@ -98,7 +98,13 @@
 .models-pool-sub { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; padding-left: 23px; }
 .models-pool-substate { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; color: var(--text-tertiary); font-size: var(--t-xs); }
 
-.models-intel { padding-top: var(--space-5); border-top: 1px solid var(--hairline); }
+.models-recommendations { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3) var(--space-4); }
+.models-recommendations h3 { text-wrap: balance; display: flex; align-items: center; gap: 5px; margin: 0 0 var(--space-2); font-size: var(--t-sm); color: var(--text-primary); }
+.models-recommendations ul { display: grid; gap: var(--space-2); margin: 0; padding: 0; list-style: none; }
+.models-recommendations b { display: flex; align-items: center; gap: 5px; color: var(--text-primary); font-size: var(--t-sm); font-weight: var(--weight-medium); }
+.models-recommendations li > span, .models-recommendations p { margin: 0; color: var(--text-secondary); font-size: var(--t-xs); line-height: 1.55; }
+.models-recommendations > p { grid-column: 1 / -1; text-wrap: pretty; }
+.models-intel { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-5); padding-top: var(--space-5); border-top: 1px solid var(--hairline); }
 .models-intel .commodore-pool-intel { background: transparent; padding: 0; gap: var(--space-3); }
 .models-intel .commodore-pool-intel-axis > span { white-space: nowrap; }
 .models-intel .commodore-pool-intel-zone { background: transparent; top: -2px; bottom: -2px; }

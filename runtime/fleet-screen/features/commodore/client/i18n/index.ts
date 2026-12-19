@@ -875,10 +875,10 @@ export const commodoreEn = {
   "commodore.intel.insMaxOnly": "Recommended at MAX. Routing picks up to XHIGH on its own.",
   "commodore.intel.detailLead": "Commander pick · from {effort} ({n})",
   "commodore.intel.detailLeadMax": "Commander pick at MAX ({n}). Routing picks up to XHIGH on its own.",
-  "commodore.intel.detailNever": "Usable for member tasks.",
+  "commodore.intel.detailNever": "Below the Commander threshold. Still available for member tasks.",
   "commodore.intel.addLead": "Commander pick · from {effort}",
   "commodore.intel.addBest": "Best {n}",
-  "commodore.intel.source": "Intelligence scores: {name}, read {date}. They guide this screen; routing makes its own choice.",
+  "commodore.intel.source": "Intelligence scores: {name}, read {date}. Automatic Commander assignment uses recommended efforts up to XHIGH when available.",
 };
 
 export const commodoreKo: Record<keyof typeof commodoreEn, string> = {
@@ -1754,10 +1754,10 @@ export const commodoreKo: Record<keyof typeof commodoreEn, string> = {
   "commodore.intel.insMaxOnly": "MAX에서 추천 모델이에요. 라우팅은 XHIGH까지 스스로 골라요.",
   "commodore.intel.detailLead": "지휘관 추천 모델이에요 · {effort}부터 ({n})",
   "commodore.intel.detailLeadMax": "MAX에서 지휘관 추천 모델이에요 ({n}). 라우팅은 XHIGH까지 스스로 골라요.",
-  "commodore.intel.detailNever": "구성원 작업에 쓸 수 있어요.",
+  "commodore.intel.detailNever": "지휘관 추천 기준에는 못 미치지만 구성원 작업에는 쓸 수 있어요.",
   "commodore.intel.addLead": "지휘관 추천 · {effort}부터",
   "commodore.intel.addBest": "최고 {n}",
-  "commodore.intel.source": "지능 점수: {name} ({date} 기준). 화면 안내용이며, 라우팅은 자체 판단으로 골라요.",
+  "commodore.intel.source": "지능 점수: {name} ({date} 기준). 지휘관 자동 배정에는 사용 가능한 XHIGH 이하 추천 조합을 우선해요.",
 };
 
 export type CommodoreMessageKey = keyof typeof commodoreEn;

@@ -80,13 +80,13 @@ function seatEffort(
   difficulty: RoutingDifficulty | undefined,
   request: ModelAssignmentRequest,
 ): ModelReasoningEffort | undefined {
-  const ceiling = EFFORT_ORDER.indexOf("xhigh");
-  const rungs = ladder.filter((rung): rung is ModelReasoningEffort =>
-    (EFFORT_ORDER as readonly string[]).includes(rung));
-  const capped = rungs.filter(rung => EFFORT_ORDER.indexOf(rung) <= ceiling);
-  return nearestRung(capped.length > 0 ? capped : rungs, difficulty ?? requestTierEffort(request));
+  return nearestRung(ladder.filter(withinRoutingCeiling), difficulty ?? requestTierEffort(request));
 }
 
+export function withinRoutingCeiling(effort: string): effort is ModelReasoningEffort {
+  const index = (EFFORT_ORDER as readonly string[]).indexOf(effort);
+  return index >= 0 && index <= EFFORT_ORDER.indexOf("xhigh");
+}
 
 function routingPolicyLines(candidates: string): readonly string[] {
   return [

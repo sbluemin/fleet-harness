@@ -1,9 +1,10 @@
+import { lowestQualifyingEffort } from "@fleet-console/protocol/features/models/runtime/src/model-family";
 import { describe, expect, it } from "vitest";
 import { claudeAutoCompactTarget, claudeModelAutoCompactWindows, compactThresholdTokens } from "../src/context.js";
 import { loadoutMetrics } from "../src/fleet/model-loadout.js";
 import {
   applyClaudeNativeModels, catalogModelRuntime, catalogProviderDefault, findCatalogModel, catalogModelIntelligence, CATALOG_MODELS, CATALOG_ROLE_THRESHOLDS,
-  parseCatalogModelsRegistry, recommendedCatalogModelRole, recommendedModelRole, runtimeNativeModel,
+  catalogModelQualifiesForRole, parseCatalogModelsRegistry, recommendedCatalogModelRole, recommendedModelRole, runtimeNativeModel,
 } from "../src/models.js";
 
 describe("model catalog", () => {
@@ -138,11 +139,20 @@ describe("model catalog", () => {
     applyClaudeNativeModels([]);
   });
 
-  it("recommends the highest role whose threshold a model's score reaches", () => {
+  it("checks each role independently at the score of the selected effort", () => {
     const { lead, overseer } = CATALOG_ROLE_THRESHOLDS;
-    expect(recommendedModelRole(lead - 1)).toBeUndefined();
-    expect(recommendedModelRole(lead)).toBe("lead");
-    expect(recommendedModelRole(overseer)).toBe("overseer");
+    const scores = { low: 52, medium: 53, high: 56, xhigh: 57 };
+    const efforts = Object.keys(scores);
+    expect(lowestQualifyingEffort(scores, efforts, overseer)).toBe("medium");
+    expect(lowestQualifyingEffort(scores, efforts, lead)).toBe("xhigh");
+    expect(Object.values(scores).map(recommendedModelRole)).toEqual([undefined, "overseer", "overseer", "lead"]);
+
+    const model = "codex--gpt-6.3-astra";
+    expect(catalogModelQualifiesForRole(model, "medium", "lead")).toBe(false);
+    expect(catalogModelQualifiesForRole(model, "medium", "overseer")).toBe(true);
+    expect(catalogModelQualifiesForRole(model, "high", "lead")).toBe(true);
+    expect(catalogModelQualifiesForRole(model, "high", "overseer")).toBe(true);
+    expect(catalogModelQualifiesForRole("antigravity--gemini-pro-orchestrator-neon", "high", "lead")).toBe(false);
     expect(recommendedModelRole(undefined)).toBeUndefined();
     // Claude 가족은 단일 1M 카탈로그 id로 점수를 찾는다. 점수가 없는 강도는 추천하지 않는다.
     const opus = catalogModelIntelligence("claude--opus-1m");
@@ -179,7 +189,7 @@ function minimalRegistry() {
     version: 1,
     updatedAt: "2026-08-01T00:00:00Z",
     intelligenceIndex: { name: "Test Index", observedAt: "2026-08-01", note: "test fixture" },
-    roleThresholds: { lead: 50, overseer: 55 },
+    roleThresholds: { lead: 57, overseer: 53 },
     providers: {
       codex: { ...provider("Codex", "codex-model"), runtime: "codex" },
       antigravity: { ...provider("Antigravity", "gemini-4-neon"), runtime: "antigravity" },

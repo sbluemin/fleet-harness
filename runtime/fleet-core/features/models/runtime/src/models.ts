@@ -2,7 +2,7 @@ import modelsData from "../models.json" with { type: "json" };
 import { z } from "zod";
 
 import { canonicalModelId } from "@fleet-console/protocol/features/models/shared/models";
-import { CATALOG_MODEL_SUCCESSORS, recommendedRole, type ModelSpeed } from "@fleet-console/protocol/features/models/runtime/src/model-family";
+import { CATALOG_MODEL_SUCCESSORS, meetsRoleThreshold, recommendedRole, type ModelSpeed } from "@fleet-console/protocol/features/models/runtime/src/model-family";
 import type { QuotaScope } from "./quota/types.js";
 import { isQuotaScope, modelQuotaScope } from "./quota/windows.js";
 
@@ -376,7 +376,18 @@ export function catalogModelIntelligence(modelId: string): CatalogModelIntellige
 }
 
 /**
- * The highest role whose threshold the score reaches. Computed, never stored:
+ * Check one role independently of other roles, exposure and automatic effort limits.
+ */
+export function catalogModelQualifiesForRole(
+  modelId: string,
+  effort: ModelReasoningEffort,
+  role: CatalogRole,
+): boolean {
+  return meetsRoleThreshold(catalogModelIntelligence(modelId)?.scores[effort], CATALOG_ROLE_THRESHOLDS[role]);
+}
+
+/**
+ * The role with the highest qualifying threshold. Computed, never stored:
  * the registry holds only scores and thresholds.
  */
 export function recommendedModelRole(score: number | undefined): CatalogRole | undefined {

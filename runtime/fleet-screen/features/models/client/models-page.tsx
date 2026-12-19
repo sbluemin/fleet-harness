@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { PopupPortal } from "@fleet-console/ui/popup-layer";
-import { MODEL_OPT_IN_EFFORTS } from "@fleet-console/protocol/features/models/runtime/src/model-family";
+import { meetsRoleThreshold, MODEL_OPT_IN_EFFORTS, type ModelPoolRole, type ModelPoolRoleThresholds } from "@fleet-console/protocol/features/models/runtime/src/model-family";
 
 import { useConsoleLocale } from "../../../core/client/src/i18n/index.js";
 import { useStageViewOpen } from "../../workspace/client/conversation/stage-view-store.js";
@@ -155,16 +155,16 @@ export function ModelsStage(): ReactNode {
   useEffect(() => { if (tab === "pool") setProviderQuery(""); }, [tab]);
   const [provider, setProvider] = useState<ProviderFilter>("all");
   const [status, setStatus] = useState<PoolStatus>("all");
-  const [leadOnly, setLeadOnly] = useState(false);
+  const [roleFilter, setRoleFilter] = useState<ModelPoolRole | null>(null);
   const statuses: Record<PoolStatus, string> = {
     all: t("models.filterAll"), ok: t("models.usable"), rest: ct("commodore.pool.stateResting"), wait: ct("commodore.pool.stateWaiting"),
   };
-  const leadLabel = ct("commodore.intel.specZone", { t: pool.thresholds?.lead ?? 50 });
-  const summary = [provider !== "all" && launchProviderCaption(provider), status !== "all" && statuses[status], leadOnly && leadLabel].filter(Boolean).join(" · ");
-  const reset = () => { setProvider("all"); setStatus("all"); setLeadOnly(false); };
+  const thresholds = pool.thresholds;
+  const summary = [provider !== "all" && launchProviderCaption(provider), status !== "all" && statuses[status], roleFilter && thresholds && roleLabel(t, roleFilter, thresholds)].filter(Boolean).join(" · ");
+  const reset = () => { setProvider("all"); setStatus("all"); setRoleFilter(null); };
   const searchLabel = t(tab === "pool" ? "models.search" : "models.searchProviders");
   const visible = pool.entries.filter((item) => (provider === "all" || item.provider === provider)
-    && (status === "all" || item.status.kind === status) && (!leadOnly || item.lead)
+    && (status === "all" || item.status.kind === status) && (!roleFilter || !thresholds || recommendedEfforts(item, thresholds[roleFilter]).length > 0)
     && matchesModel(poolQuery, item.provider, item.name, item.entry.id));
   const idBase = useId();
   const headingId = `${idBase}-title`;
@@ -211,7 +211,11 @@ export function ModelsStage(): ReactNode {
                     {(Object.keys(statuses) as PoolStatus[]).map((kind) => (
                       <button key={kind} type="button" aria-pressed={status === kind} onClick={() => setStatus(kind)}>{statuses[kind]}</button>
                     ))}
-                    {pool.thresholds && <button type="button" aria-pressed={leadOnly} onClick={() => setLeadOnly(!leadOnly)}>{leadLabel}</button>}
+                    {thresholds && roles.map((role) => (
+                      <button key={role} type="button" aria-pressed={roleFilter === role} onClick={() => setRoleFilter(roleFilter === role ? null : role)}>
+                        {roleLabel(t, role, thresholds)}
+                      </button>
+                    ))}
                     <button type="button" onClick={() => { reset(); close(); }}>{t("models.reset")}</button>
                   </>}
                 </StagePopup>
@@ -226,6 +230,49 @@ export function ModelsStage(): ReactNode {
         </div>
       </div>
     </section>
+  );
+}
+
+const roles = ["overseer", "lead"] as const;
+
+function roleLabel(t: MT, role: ModelPoolRole, thresholds: ModelPoolRoleThresholds) {
+  return t(role === "overseer" ? "models.overseerPicks" : "models.leadPicks", { n: thresholds[role] });
+}
+
+function recommendedEfforts(item: PoolEntryView, threshold: number) {
+  return item.exposed.filter((level) => meetsRoleThreshold(item.scores[level], threshold));
+}
+
+function PoolRecommendations({ t, entries, thresholds }: {
+  readonly t: MT;
+  readonly entries: readonly PoolEntryView[];
+  readonly thresholds: ModelPoolRoleThresholds;
+}) {
+  return (
+    <div className="models-recommendations">
+      {roles.map((role) => {
+        const picks = entries.flatMap((item) => {
+          const levels = recommendedEfforts(item, thresholds[role]);
+          return levels.length ? [{ item, levels }] : [];
+        });
+        return (
+          <section key={role}>
+            <h3><RankMark role={role} />{roleLabel(t, role, thresholds)}</h3>
+            {picks.length ? (
+              <ul>
+                {picks.map(({ item, levels }) => (
+                  <li key={item.entry.id}>
+                    <b><ProviderMark provider={item.provider} />{item.name}</b>
+                    <span>{levels.map((level) => effortWord(level)).join(" · ")}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : <p>{t("models.noPicks")}</p>}
+          </section>
+        );
+      })}
+      <p>{t("models.picksHint")}</p>
+    </div>
   );
 }
 
@@ -315,11 +362,12 @@ function ModelsPoolView({ t, ct, pool, visible, query, provider }: {
                 </svg>
                 <span>{t("models.poolBaseHint")}</span>
               </p>
-              <p className="models-pool-foot-line models-pool-foot-sub">{ct("commodore.pool.detailEffortHint")}</p>
+              {!pool.thresholds && <p className="models-pool-foot-line models-pool-foot-sub">{ct("commodore.pool.detailEffortHint")}</p>}
             </div>
           </section>
-          {pool.thresholds && visible.length > 0 ? (
+          {pool.thresholds ? (
             <div className="models-intel">
+              <PoolRecommendations t={t} entries={visible} thresholds={pool.thresholds} />
               <PoolIntelligence t={ct} entries={visible} leadThreshold={pool.thresholds.lead} showSpread interactive />
             </div>
           ) : null}

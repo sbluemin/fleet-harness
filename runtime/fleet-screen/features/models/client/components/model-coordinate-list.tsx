@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useMemo, useRef, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { canonicalModelId, findRosterRow, resolveRosterCoordinate, type ModelRoster } from "@fleet-console/protocol/features/models/shared/models";
 import type { ObjectiveLaunchVariantRow } from "@fleet-console/protocol/features/objectives/shared/records/types";
-import type { ModelPoolRoleThresholds } from "@fleet-console/protocol/features/models/runtime/src/model-family";
+import { meetsRoleThreshold, type ModelPoolRoleThresholds } from "@fleet-console/protocol/features/models/runtime/src/model-family";
 import type { ConsoleLocale } from "@fleet-console/i18n";
 
 import { LOCALE_STORAGE_KEY } from "../../../../core/client/src/runtime/screen-storage.js";
@@ -351,7 +351,7 @@ export function ModelCoordinateList({
                                 auto={autoEffort ? labels.auto : null}
                                 ariaLabel={labels.effort}
                                 reconfirm={reconfirm}
-                                qualifies={guide ? (level) => (rowScores(row)[level] ?? -1) >= guide.threshold : null}
+                                qualifies={guide ? (level) => meetsRoleThreshold(rowScores(row)[level], guide.threshold) : null}
                                 scoreTitle={guide ? (level) => {
                                   const score = rowScores(row)[level];
                                   return typeof score === "number" ? ct("commodore.intel.effortTitle", { effort: effortWord(level), n: score }) : ct("commodore.intel.effortTitleNone", { effort: effortWord(level) });

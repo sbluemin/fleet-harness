@@ -4,7 +4,7 @@ import { getOwnerWindow, PopupPortal } from "@fleet-console/ui/popup-layer";
 
 import type { ProviderDto, QuotaWindow } from "@fleet-console/protocol/features/models/shared/quota";
 import { isProviderId } from "@fleet-console/protocol/features/quota/shared/provider-order";
-import { MODEL_OPT_IN_EFFORTS as OPT_IN, modelFamilyKey, canonicalEffortSelection, defaultEffortSelection, type ModelPoolRoleThresholds } from "@fleet-console/protocol/features/models/runtime/src/model-family";
+import { meetsRoleThreshold, MODEL_OPT_IN_EFFORTS as OPT_IN, modelFamilyKey, canonicalEffortSelection, defaultEffortSelection, type ModelPoolRoleThresholds } from "@fleet-console/protocol/features/models/runtime/src/model-family";
 import type { ConsoleLocale, Translate } from "@fleet-console/i18n";
 import { useStoreSnapshot } from "@fleet-console/ui/store";
 
@@ -779,7 +779,7 @@ function PoolDetailBox({ t, view, leadThreshold, saving, onToggleEffort, onToggl
         ) : (
           view.ladder.map((level) => {
             const score = view.scores[level];
-            const met = leadThreshold !== null && typeof score === "number" && score >= leadThreshold;
+            const met = leadThreshold !== null && meetsRoleThreshold(score, leadThreshold);
             const scoreTag = leadThreshold !== null ? <em className={`commodore-pool-opt-score${typeof score === "number" ? "" : " is-none"}`}>{typeof score === "number" ? score : "–"}</em> : null;
             if (BASE_EFFORTS.has(level)) {
               return <span key={level} className={`commodore-pool-opt is-fixed${met ? " is-met" : ""}`}>{level.toUpperCase()}{scoreTag}</span>;
@@ -944,7 +944,10 @@ export function PoolIntelligence({ t, entries, leadThreshold, showSpread, intera
   }, [activeView]);
 
   if (!showSpread || entries.length === 0) return null;
-  const ticks = [...new Set([10, 20, 30, 40, 50, 60, 70, leadThreshold])].sort((a, b) => a - b);
+  // 좁은 축에서 기준값과 이웃 눈금이 겹치지 않게 한 칸을 비운다.
+  const ticks = [10, 20, 30, 40, 50, 60, 70].filter((tick) => Math.abs(tick - leadThreshold) >= 10);
+  ticks.push(leadThreshold);
+  ticks.sort((a, b) => a - b);
   return (
     <section className="commodore-pool-intel" aria-label={t("commodore.intel.specTitle")}>
       <div className="commodore-pool-intel-head">
@@ -1014,7 +1017,7 @@ export function PoolIntelligence({ t, entries, leadThreshold, showSpread, intera
                   </>
                 )}
               </span>
-              <span className={`commodore-pool-intel-val${best !== null && best >= leadThreshold ? " is-met" : ""}`}>{best ?? "–"}</span>
+              <span className={`commodore-pool-intel-val${meetsRoleThreshold(best ?? undefined, leadThreshold) ? " is-met" : ""}`}>{best ?? "–"}</span>
             </div>
           );
         })}
@@ -1037,7 +1040,7 @@ export function PoolIntelligence({ t, entries, leadThreshold, showSpread, intera
                 <li key={entry.level} className="commodore-pool-intel-popover-item">
                   <i className={`commodore-pool-intel-key${entry.on ? "" : " is-off"}`} aria-hidden="true" />
                   <span className="commodore-pool-intel-popover-effort">{effortWord(entry.level)}</span>
-                  <span className={`commodore-pool-intel-popover-score${entry.score >= leadThreshold ? " is-met" : ""}`}>
+                  <span className={`commodore-pool-intel-popover-score${meetsRoleThreshold(entry.score, leadThreshold) ? " is-met" : ""}`}>
                     {t("commodore.intel.readScore", { n: entry.score })}
                   </span>
                   <span className="commodore-pool-intel-popover-state">{entry.on ? t("commodore.intel.specOn") : t("commodore.intel.specOff")}</span>

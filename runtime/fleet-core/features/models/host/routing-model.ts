@@ -20,6 +20,7 @@ export interface RoutingAssignment {
 }
 
 export interface RoutingAssignRequest {
+  readonly target: "commander" | "member";
   readonly objectiveId: string;
   readonly judge: RoutingAssignment;
   readonly commander?: RoutingAssignment;
@@ -32,7 +33,7 @@ export interface RoutingAssignRequest {
  */
 export function parseRoutingAssignRequest(body: unknown): RoutingAssignRequest | undefined {
   if (!body || typeof body !== "object") return undefined;
-  const record = body as { objectiveId?: unknown; judge?: unknown; commander?: unknown; items?: unknown };
+  const record = body as { objectiveId?: unknown; target?: unknown; judge?: unknown; commander?: unknown; items?: unknown };
   const objectiveId = routingObjectiveId(record.objectiveId);
   if (!objectiveId) return undefined;
   const judge = readAssignment(record.judge);
@@ -53,7 +54,10 @@ export function parseRoutingAssignRequest(body: unknown): RoutingAssignRequest |
     seen.add(key);
     items.push({ key, prompt });
   }
-  return { objectiveId, judge, ...(commander ? { commander } : {}), items };
+  // 구버전 요청은 역할을 추측하지 않고 이전과 같이 전체 후보를 쓴다.
+  const target = record.target === undefined ? "member" : record.target;
+  if (target !== "commander" && target !== "member") return undefined;
+  return { objectiveId, target, judge, ...(commander ? { commander } : {}), items };
 }
 
 function readAssignment(value: unknown): RoutingAssignment | undefined {

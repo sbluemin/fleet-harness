@@ -1,4 +1,4 @@
-import { lowestQualifyingEffort, type ModelPoolRole, type ModelPoolRoleThresholds } from "@fleet-console/protocol/features/models/runtime/src/model-family";
+import { lowestQualifyingEffort, meetsRoleThreshold, type ModelPoolRole, type ModelPoolRoleThresholds } from "@fleet-console/protocol/features/models/runtime/src/model-family";
 import type { Translate } from "@fleet-console/i18n";
 
 import type { ObjectiveLaunchVariantRow } from "@fleet-console/protocol/features/objectives/shared/records/types";
@@ -93,7 +93,7 @@ export function ScoreBars({ t, guide, ladder, scores }: {
         return (
           <i
             key={effort}
-            className={score >= guide.threshold ? "is-met" : undefined}
+            className={meetsRoleThreshold(score, guide.threshold) ? "is-met" : undefined}
             style={{ height: barHeight(score) }}
             title={t("commodore.intel.effortTitle", { effort: effortWord(effort), n: score })}
           />
@@ -154,7 +154,7 @@ export function ScoreReadout({ t, guide, row, effort }: {
       </p>
     );
   }
-  if (score >= guide.threshold) {
+  if (meetsRoleThreshold(score, guide.threshold)) {
     return (
       <p className="commodore-intel-read">
         <RankMark role={guide.role} />
