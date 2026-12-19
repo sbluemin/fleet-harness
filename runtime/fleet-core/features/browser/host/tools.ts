@@ -1,6 +1,6 @@
 import type { AgentToolCtx, AgentToolSpec } from "@fleet-console/agent-runtime/tools";
 import { DESKTOP_BROWSER_DEFAULT_SPACE_ID } from "@fleet-console/protocol/desktop";
-import { BROWSER_HANDOFF_MAX_MS, BrowserPolicyError, type BrowserCaller, type BrowserService, type HandoffObserveSpec } from "./service.js";
+import { BROWSER_HANDOFF_MAX_MS, BrowserPolicyError, HANDOFF_OBSERVE_ALLOWED_ATTRIBUTES, type BrowserCaller, type BrowserService, type HandoffObserveSpec } from "./service.js";
 import { PageDialogOpenError, type BrowserPageDialog } from "./desktop-engine.js";
 import { z } from "zod";
 import { actOnBrowser, batchStepConditionFailure, compareActionSnapshots, readActionSnapshot, compareTabsInBrowser, findInBrowser, waitForBrowser, type BrowserCompareExpect, type BrowserCompareKind, type BrowserCondition, type BrowserTarget } from "./semantic.js";
@@ -290,14 +290,14 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
   };
   const handoffObserveSchema = {
     type: "object",
-    description: "Optional narrow public element to re-read on the same tab and same document immediately after control returns (action:'request' only; excluded for login handoffs, changed documents, ambiguous targets, and form/sensitive inputs). Read-only; never chains follow-up actions.",
+    description: "Optional narrow public element to re-read on the same tab and same document immediately after control returns (action:'request' only; excluded for login handoffs, changed documents, ambiguous targets, and form/sensitive inputs). Observed URL/href strip userinfo, query, and hash; skipped responses omit URLs. Read-only; never chains follow-up actions.",
     properties: {
       target: handoffObserveTargetSchema,
       attributes: {
         type: "array",
         maxItems: 10,
         items: { type: "string", minLength: 1, maxLength: 64 },
-        description: 'Optional public DOM attributes to read (e.g. ["href"]). Sensitive/value attributes are excluded.',
+        description: `Optional allowlisted public DOM attributes only (${HANDOFF_OBSERVE_ALLOWED_ATTRIBUTES.join(", ")}). href returns public origin+pathname only (no userinfo, query, or hash); arbitrary/data/input attributes are rejected.`,
       },
     },
     required: ["target"],

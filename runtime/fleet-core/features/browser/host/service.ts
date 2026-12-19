@@ -328,7 +328,7 @@ export type HandoffPostReturnObservation =
   | {
       readonly status: "observed";
       readonly tabId: string;
-      readonly url: string;
+      readonly url?: string;
       readonly observedAt: string;
       readonly element: HandoffObservedElement;
     }
@@ -336,13 +336,74 @@ export type HandoffPostReturnObservation =
       readonly status: "skipped";
       readonly reason: HandoffObservationSkipReason;
       readonly tabId?: string;
-      readonly url?: string;
-      readonly previousUrl?: string;
       readonly matches?: number;
     };
 
 const HANDOFF_OBSERVE_MAX_ATTRIBUTES = 10;
-const HANDOFF_OBSERVE_SENSITIVE_ATTR_RE = /^(?:value|defaultvalue|autocomplete|srcdoc)$|secret|token|password|passwd|passcode|auth|cookie|session|csrf|nonce|api[_-]?key|credential|card|cvv|cvc|pin|otp/i;
+export const HANDOFF_OBSERVE_ALLOWED_ATTRIBUTES = [
+  "href",
+  "role",
+  "target",
+  "rel",
+  "open",
+  "disabled",
+  "hidden",
+  "lang",
+  "dir",
+  "aria-label",
+  "aria-current",
+  "aria-expanded",
+  "aria-selected",
+  "aria-pressed",
+  "aria-disabled",
+  "aria-busy",
+  "aria-invalid",
+  "aria-live",
+  "aria-haspopup",
+  "aria-level",
+  "aria-sort",
+  "title",
+  "alt",
+] as const;
+const HANDOFF_OBSERVE_ALLOWED_ATTRIBUTE_SET: ReadonlySet<string> = new Set(HANDOFF_OBSERVE_ALLOWED_ATTRIBUTES);
+
+/** 공개 URL(origin + pathname)만 남기고 사용자정보·쿼리·해시와 비공개 스킴을 제거한다. */
+function sanitizePublicUrl(raw: string, baseUrl?: string, options?: { readonly allowAbout?: boolean }): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (/^(?:javascript|data|vbscript|blob|mailto|tel|sms):/i.test(trimmed)) return null;
+  let parsed: URL;
+  try {
+    parsed = baseUrl ? new URL(trimmed, baseUrl) : new URL(trimmed);
+  } catch {
+    return null;
+  }
+  const protocol = parsed.protocol.toLowerCase();
+  if (protocol === "http:" || protocol === "https:") {
+    // WHATWG URL.origin은 username/password를 포함하지 않고 pathname은 search/hash를 포함하지 않는다.
+    return `${parsed.origin}${parsed.pathname}`.slice(0, 1000);
+  }
+  if (options?.allowAbout === true && protocol === "about:") {
+    const pathname = (parsed.pathname.split(/[?#]/, 1)[0] ?? "").slice(0, 128);
+    return `about:${pathname}`;
+  }
+  return null;
+}
+
+/** 공개 텍스트·라벨 안에 포함된 http(s) URL의 사용자정보·쿼리·해시만 제거한다. */
+function redactSensitiveUrlPartsInText(text: string): string {
+  return text.replace(/https?:\/\/[^\s"'<>]+/gi, (match) => {
+    const trailing = match.match(/[.,;:!?)\]]+$/)?.[0] ?? "";
+    const core = trailing ? match.slice(0, -trailing.length) : match;
+    try {
+      const parsed = new URL(core);
+      if (parsed.username || parsed.password || parsed.search || parsed.hash) {
+        return `${parsed.origin}${parsed.pathname}${trailing}`;
+      }
+    } catch { /* 비정상 URL 리터럴은 원문을 유지한다. */ }
+    return match;
+  });
+}
 
 function validateHandoffObserve(spec: unknown): { target: BrowserTarget; attributes: string[] } {
   if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
@@ -370,12 +431,15 @@ function validateHandoffObserve(spec: unknown): { target: BrowserTarget; attribu
       if (typeof raw !== "string") {
         throw new BrowserPolicyError("browser_handoff_observe_invalid", "observe.attributes entries must be non-empty strings.");
       }
-      const attr = raw.trim();
+      const attr = raw.trim().toLowerCase();
       if (!attr || attr.length > 64) {
         throw new BrowserPolicyError("browser_handoff_observe_invalid", "observe.attributes entries must be 1-64 characters.");
       }
-      if (HANDOFF_OBSERVE_SENSITIVE_ATTR_RE.test(attr)) {
-        throw new BrowserPolicyError("browser_handoff_observe_invalid", `observe.attributes cannot request sensitive or input-value attribute "${attr}".`);
+      if (!HANDOFF_OBSERVE_ALLOWED_ATTRIBUTE_SET.has(attr)) {
+        throw new BrowserPolicyError(
+          "browser_handoff_observe_invalid",
+          `observe.attributes only permits public attributes (${HANDOFF_OBSERVE_ALLOWED_ATTRIBUTES.join(", ")}); "${raw.trim()}" is not allowed.`,
+        );
       }
       if (!seen.has(attr)) {
         seen.add(attr);
@@ -2687,19 +2751,19 @@ export class BrowserService {
     if (space.control !== "agent") return { status: "skipped", reason: "unavailable", tabId: spec.tabId };
     const tab = op.tabs.get(spec.tabId);
     if (!tab || tab.spaceId !== space.id) return { status: "skipped", reason: "tab_closed", tabId: spec.tabId };
-    if (this.tabDialog(op.objectiveId, tab.id)) return { status: "skipped", reason: "dialog_open", tabId: tab.id, url: tab.url };
+    if (this.tabDialog(op.objectiveId, tab.id)) return { status: "skipped", reason: "dialog_open", tabId: tab.id };
     if (
       tab.documentGeneration !== spec.expectedDocumentGeneration
       || (spec.expectedLoaderId !== null && tab.loaderId !== spec.expectedLoaderId)
       || tab.url !== spec.expectedUrl
     ) {
-      return { status: "skipped", reason: "document_changed", tabId: tab.id, url: tab.url, previousUrl: spec.expectedUrl };
+      return { status: "skipped", reason: "document_changed", tabId: tab.id };
     }
     let client: CdpClient;
     try {
       client = await this.engineClient();
     } catch {
-      return { status: "skipped", reason: "unavailable", tabId: tab.id, url: tab.url };
+      return { status: "skipped", reason: "unavailable", tabId: tab.id };
     }
     if (spec.expectedUrl) {
       try {
@@ -2710,24 +2774,33 @@ export class BrowserService {
         );
         const liveUrl = typeof hrefEval.result?.value === "string" && hrefEval.result.value.length > 0 ? hrefEval.result.value : null;
         if (!hrefEval.exceptionDetails && liveUrl && liveUrl !== spec.expectedUrl) {
-          return { status: "skipped", reason: "document_changed", tabId: tab.id, url: liveUrl, previousUrl: spec.expectedUrl };
+          return { status: "skipped", reason: "document_changed", tabId: tab.id };
         }
       } catch { /* 폴백: 탭 기록 상태와 요소 평가 시점의 location.href를 계속 확인한다. */ }
     }
+    const priorRefKeys = new Set(tab.refs.keys());
+    const priorStaleRefs = new Set(tab.staleAfterUserControlRefs);
+    const rollbackNewRefs = () => {
+      for (const key of [...tab.refs.keys()]) {
+        if (!priorRefKeys.has(key)) tab.refs.delete(key);
+      }
+      for (const staleKey of priorStaleRefs) tab.staleAfterUserControlRefs.add(staleKey);
+    };
     let ref: string;
     try {
       ref = await this.resolveTargetRef(tab, client, spec.target);
     } catch (error) {
+      rollbackNewRefs();
       if (error instanceof BrowserPolicyError) {
         if (error.code === "browser_target_ambiguous") {
           const matches = typeof error.detail.matches === "number" ? error.detail.matches : undefined;
-          return { status: "skipped", reason: "target_ambiguous", tabId: tab.id, url: tab.url, ...(matches !== undefined ? { matches } : {}) };
+          return { status: "skipped", reason: "target_ambiguous", tabId: tab.id, ...(matches !== undefined ? { matches } : {}) };
         }
         if (error.code === "browser_target_missing") {
-          return { status: "skipped", reason: "target_missing", tabId: tab.id, url: tab.url };
+          return { status: "skipped", reason: "target_missing", tabId: tab.id };
         }
       }
-      return { status: "skipped", reason: "unavailable", tabId: tab.id, url: tab.url };
+      return { status: "skipped", reason: "unavailable", tabId: tab.id };
     }
     try {
       const { objectId } = await this.resolveRef(client, tab, ref);
@@ -2735,7 +2808,7 @@ export class BrowserService {
         result: {
           value?:
             | { ok: true; element: Omit<HandoffObservedElement, "ref"> }
-            | { ok: false; reason: "sensitive_excluded" | "document_changed"; url?: string };
+            | { ok: false; reason: "sensitive_excluded" | "document_changed" };
         };
         exceptionDetails?: unknown;
       }>("Runtime.callFunctionOn", {
@@ -2748,18 +2821,22 @@ export class BrowserService {
           const doc = el.ownerDocument || document;
           const liveUrl = doc && doc.location ? String(doc.location.href || '') : '';
           if (expectedUrl && liveUrl && liveUrl !== expectedUrl) {
-            return { ok: false, reason: 'document_changed', url: liveUrl };
+            return { ok: false, reason: 'document_changed' };
           }
           const tag = (el.tagName || '').toLowerCase();
           const role = (el.getAttribute && (el.getAttribute('role') || '').trim().toLowerCase()) || '';
-          const blockedTags = new Set(['input', 'textarea', 'select', 'option', 'optgroup']);
+          const blockedTags = new Set(['input', 'textarea', 'select', 'option', 'optgroup', 'iframe', 'frame', 'object', 'embed', 'script', 'style', 'meta', 'template', 'noscript']);
           const blockedRoles = new Set(['textbox', 'searchbox', 'combobox', 'listbox', 'spinbutton', 'slider', 'checkbox', 'radio', 'switch', 'menuitemcheckbox', 'menuitemradio']);
           const isEditable = Boolean(el.isContentEditable || (el.hasAttribute && el.hasAttribute('contenteditable') && (el.getAttribute('contenteditable') || '').trim().toLowerCase() !== 'false'));
           if (blockedTags.has(tag) || blockedRoles.has(role) || isEditable) {
             return { ok: false, reason: 'sensitive_excluded' };
           }
-          const nestedControl = el.querySelector && el.querySelector('input, textarea, select, [contenteditable="true"], [contenteditable=""], [contenteditable="plaintext-only"], [role="textbox"], [role="searchbox"], [role="combobox"]');
+          const nestedControl = el.querySelector && el.querySelector('input, textarea, select, option, [contenteditable="true"], [contenteditable=""], [contenteditable="plaintext-only"], [role="textbox"], [role="searchbox"], [role="combobox"], [role="listbox"], [role="spinbutton"], [role="slider"], [role="checkbox"], [role="radio"], [role="switch"], [role="menuitemcheckbox"], [role="menuitemradio"]');
           if (nestedControl) {
+            return { ok: false, reason: 'sensitive_excluded' };
+          }
+          const ownerForm = el.closest && el.closest('form');
+          if (ownerForm && ownerForm.querySelector && ownerForm.querySelector('input[type="password"], [autocomplete*="password" i], [autocomplete="one-time-code" i], [autocomplete^="cc-" i]')) {
             return { ok: false, reason: 'sensitive_excluded' };
           }
           const win = (doc && doc.defaultView) || window;
@@ -2774,6 +2851,7 @@ export class BrowserService {
             el.getAttribute && el.getAttribute('autocomplete'),
             el.getAttribute && el.getAttribute('placeholder'),
             el.getAttribute && el.getAttribute('aria-label'),
+            el.getAttribute && el.getAttribute('title'),
           ].filter(Boolean).join(' ');
           if (sensitiveRe.test(clues)) {
             return { ok: false, reason: 'sensitive_excluded' };
@@ -2784,17 +2862,16 @@ export class BrowserService {
             const s = String(val);
             if (name.toLowerCase() === 'href') {
               const trimmed = s.trim();
-              if (/^(?:javascript|data|vbscript):/i.test(trimmed)) return null;
+              if (!trimmed || /^(?:javascript|data|vbscript|blob|mailto|tel|sms):/i.test(trimmed)) return null;
               try {
                 const parsed = new URL(trimmed, liveUrl || undefined);
-                if (parsed.username || parsed.password) {
-                  parsed.username = '';
-                  parsed.password = '';
-                  return parsed.toString();
-                }
-              } catch { /* relative or non-standard href */ }
+                if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+                return (parsed.origin + parsed.pathname).slice(0, 1000);
+              } catch {
+                return null;
+              }
             }
-            return s.slice(0, 1000);
+            return s.slice(0, 500);
           };
           const attributes = Object.fromEntries(attrs.map((a) => [a, sanitizeAttr(a, el.getAttribute(a))]));
           return {
@@ -2811,13 +2888,16 @@ export class BrowserService {
         }`,
       }, tab.sessionId);
       const value = readRes.exceptionDetails ? undefined : readRes.result.value;
-      if (!value) return { status: "skipped", reason: "unavailable", tabId: tab.id, url: tab.url };
+      if (!value) {
+        rollbackNewRefs();
+        return { status: "skipped", reason: "unavailable", tabId: tab.id };
+      }
       if (!value.ok) {
+        rollbackNewRefs();
         if (value.reason === "sensitive_excluded") {
-          tab.refs.delete(ref);
-          return { status: "skipped", reason: "sensitive_excluded", tabId: tab.id, url: tab.url };
+          return { status: "skipped", reason: "sensitive_excluded", tabId: tab.id };
         }
-        return { status: "skipped", reason: "document_changed", tabId: tab.id, url: value.url || tab.url, previousUrl: spec.expectedUrl };
+        return { status: "skipped", reason: "document_changed", tabId: tab.id };
       }
       if (op.tabs.get(spec.tabId) !== tab) return { status: "skipped", reason: "tab_closed", tabId: spec.tabId };
       if (
@@ -2825,17 +2905,40 @@ export class BrowserService {
         || (spec.expectedLoaderId !== null && tab.loaderId !== spec.expectedLoaderId)
         || tab.url !== spec.expectedUrl
       ) {
-        return { status: "skipped", reason: "document_changed", tabId: tab.id, url: tab.url, previousUrl: spec.expectedUrl };
+        rollbackNewRefs();
+        return { status: "skipped", reason: "document_changed", tabId: tab.id };
       }
+      const rawAttributes = value.element.attributes && typeof value.element.attributes === "object" ? value.element.attributes : {};
+      const sanitizedAttributes: Record<string, string | null> = {};
+      for (const attr of spec.attributes) {
+        const rawVal = rawAttributes[attr];
+        if (rawVal === null || rawVal === undefined) {
+          sanitizedAttributes[attr] = null;
+        } else if (attr === "href") {
+          sanitizedAttributes[attr] = sanitizePublicUrl(String(rawVal), tab.url, { allowAbout: false });
+        } else {
+          sanitizedAttributes[attr] = redactSensitiveUrlPartsInText(String(rawVal).slice(0, 500));
+        }
+      }
+      const publicUrl = sanitizePublicUrl(tab.url, undefined, { allowAbout: true });
       return {
         status: "observed",
         tabId: tab.id,
-        url: tab.url,
+        ...(publicUrl ? { url: publicUrl } : {}),
         observedAt: new Date().toISOString(),
-        element: { ref, ...value.element },
+        element: {
+          ref,
+          tag: String(value.element.tag ?? ""),
+          connected: Boolean(value.element.connected),
+          visible: Boolean(value.element.visible),
+          enabled: Boolean(value.element.enabled),
+          text: redactSensitiveUrlPartsInText(String(value.element.text ?? "").trim().slice(0, 500)),
+          attributes: sanitizedAttributes,
+        },
       };
     } catch {
-      return { status: "skipped", reason: "unavailable", tabId: tab.id, url: tab.url };
+      rollbackNewRefs();
+      return { status: "skipped", reason: "unavailable", tabId: tab.id };
     }
   }
 

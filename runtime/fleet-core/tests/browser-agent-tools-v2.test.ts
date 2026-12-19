@@ -2438,12 +2438,23 @@ describe("browser agent tools v4 (A1~A3, F1, fixes #1~#3, C1/C3)", () => {
     }
   });
 
-  it("A2: handoff optional observe re-reads public element on same tab/document separate from outcome and skips on login, document change, ambiguity, sensitive input, or closed tab", async () => {
-    let liveHref = "https://example.org/docs";
+  it("A2: handoff optional observe re-reads public element on same tab/document separate from outcome, strips URL/href/attribute secrets, and skips without leaking URLs on login, document change, ambiguity, sensitive input, or closed tab", async () => {
+    let liveHref = "https://alice:secret@example.org:8443/docs?token=abc#access_token=xyz";
     let selectorSummary: { total: number; candidates: unknown[] } = { total: 1, candidates: [] };
     let elementEvalResult: unknown = {
       ok: true,
-      element: { tag: "a", connected: true, visible: true, enabled: true, text: "Learn more", attributes: { href: "https://iana.org/help/example-domains" } },
+      element: {
+        tag: "a",
+        connected: true,
+        visible: true,
+        enabled: true,
+        text: "Learn more https://u:p@iana.org/ref?tok=9#hash",
+        attributes: {
+          href: "https://bob:pw@iana.org/help/example-domains?code=123#frag",
+          title: "See https://user:pw@iana.org/guide?secret=1#h.",
+          "data-leak": "should-never-pass",
+        },
+      },
     };
     let observeEvalCalls = 0;
 
@@ -2487,23 +2498,27 @@ describe("browser agent tools v4 (A1~A3, F1, fixes #1~#3, C1/C3)", () => {
       const tab = await service.createTab(OBJECTIVE, null, "agent", { caller, show: true });
       desktop.emit({ method: "Page.frameNavigated", sessionId: "view-v3-1", params: { frame: { id: "main", loaderId: "L1", url: liveHref } } });
 
-      // 1) Invalid observe specs rejected upfront before handing control to person
+      // 1) Invalid observe specs and non-allowlisted arbitrary attributes rejected upfront before handing control to person
       for (const badArgs of [
         { action: "wait", observe: { target: { selector: "a" } } },
         { action: "request", reason: "확인", observe: { target: { ref: "ref_1" } } },
         { action: "request", reason: "확인", observe: { target: { selector: "a" }, attributes: ["value"] } },
         { action: "request", reason: "확인", observe: { target: { selector: "a" }, attributes: ["data-token"] } },
+        { action: "request", reason: "확인", observe: { target: { selector: "a" }, attributes: ["data-url"] } },
+        { action: "request", reason: "확인", observe: { target: { selector: "a" }, attributes: ["src"] } },
+        { action: "request", reason: "확인", observe: { target: { selector: "a" }, attributes: ["action"] } },
+        { action: "request", reason: "확인", observe: { target: { selector: "a" }, attributes: ["onclick"] } },
       ]) {
         const bad = await handoff.execute(badArgs, ctx) as { isError: boolean; content: { type: string; text?: string }[] };
         expect(bad.isError).toBe(true);
         expect(parseJson(bad).error).toBe("browser_handoff_observe_invalid");
       }
 
-      // 2) Same tab + same document public link observed on return (and via wait after timeout), separate from outcome; non-requester does not receive it
+      // 2) Same tab + same document public link observed on return (and via wait after timeout), separate from outcome; strips userinfo/query/hash
       const timedOut = parseJson(await handoff.execute({
         action: "request",
         reason: "안내 링크를 확인해 주세요.",
-        observe: { target: { selector: "a" }, attributes: ["href"] },
+        observe: { target: { selector: "a" }, attributes: ["HREF", "title"] },
         timeout_ms: 0,
       }, ctx) as { content: { type: string; text?: string }[] });
       expect(timedOut).toMatchObject({ returned: false, outcome: null });
@@ -2513,7 +2528,12 @@ describe("browser agent tools v4 (A1~A3, F1, fixes #1~#3, C1/C3)", () => {
       const otherWait = parseJson(await handoff.execute({ action: "wait" }, otherCtx) as { content: { type: string; text?: string }[] });
       expect(otherWait.observation).toBeUndefined();
 
-      const returnedPublic = parseJson(await handoff.execute({ action: "wait" }, ctx) as { content: { type: string; text?: string }[] });
+      const returnedPublicRaw = await handoff.execute({ action: "wait" }, ctx) as { content: { type: string; text?: string }[] };
+      const returnedPublicText = returnedPublicRaw.content[0]?.text ?? "";
+      for (const secret of ["alice", "secret", "token=abc", "access_token", "bob", "pw@", "code=123", "#frag", "tok=9", "#hash", "data-leak", "should-never-pass"]) {
+        expect(returnedPublicText).not.toContain(secret);
+      }
+      const returnedPublic = parseJson(returnedPublicRaw);
       expect(returnedPublic).toMatchObject({
         control: "agent",
         returned: true,
@@ -2521,25 +2541,53 @@ describe("browser agent tools v4 (A1~A3, F1, fixes #1~#3, C1/C3)", () => {
         observation: {
           status: "observed",
           tabId: tab.id,
-          url: liveHref,
+          url: "https://example.org:8443/docs",
           element: {
             ref: "ref_t801",
             tag: "a",
             connected: true,
             visible: true,
             enabled: true,
-            text: "Learn more",
-            attributes: { href: "https://iana.org/help/example-domains" },
+            text: "Learn more https://iana.org/ref",
+            attributes: {
+              href: "https://iana.org/help/example-domains",
+              title: "See https://iana.org/guide.",
+            },
           },
         },
       });
       expect((returnedPublic.observation as { element: Record<string, unknown> }).element.value).toBeUndefined();
+      expect((returnedPublic.observation as { element: { attributes: Record<string, unknown> } }).element.attributes["data-leak"]).toBeUndefined();
+
+      // Non-http(s) href schemes (mailto/javascript/data) are sanitized to null
+      elementEvalResult = {
+        ok: true,
+        element: { tag: "a", connected: true, visible: true, enabled: true, text: "Email", attributes: { href: "mailto:private@example.com?subject=pw" } },
+      };
+      const mailtoReq = handoff.execute({
+        action: "request",
+        reason: "연락처 링크를 확인해 주세요.",
+        observe: { target: { selector: "a" }, attributes: ["href"] },
+        timeout_ms: 60_000,
+      }, ctx);
+      service.setControl(OBJECTIVE, caller.spaceId, "return", undefined, "completed");
+      const mailtoRes = parseJson(await mailtoReq as { content: { type: string; text?: string }[] });
+      expect(mailtoRes).toMatchObject({
+        returned: true,
+        outcome: "completed",
+        observation: {
+          status: "observed",
+          tabId: tab.id,
+          url: "https://example.org:8443/docs",
+          element: { attributes: { href: null } },
+        },
+      });
 
       // Subsequent wait does not duplicate consumed observation
       const secondWait = parseJson(await handoff.execute({ action: "wait" }, ctx) as { content: { type: string; text?: string }[] });
       expect(secondWait.observation).toBeUndefined();
 
-      // 3) Login handoff excludes post-return observation with 0 CDP observation calls
+      // 3) Login handoff excludes post-return observation with 0 CDP observation calls and no URLs
       observeEvalCalls = 0;
       const loginReq = handoff.execute({
         action: "request",
@@ -2555,9 +2603,11 @@ describe("browser agent tools v4 (A1~A3, F1, fixes #1~#3, C1/C3)", () => {
         outcome: "completed",
         observation: { status: "skipped", reason: "login_excluded" },
       });
+      expect((loginRes.observation as Record<string, unknown>).url).toBeUndefined();
+      expect((loginRes.observation as Record<string, unknown>).previousUrl).toBeUndefined();
       expect(observeEvalCalls).toBe(0);
 
-      // 4) Document changed during handoff -> skipped with document_changed and 0 element observation calls
+      // 4) Document changed during handoff -> skipped with document_changed, 0 element observation calls, and NO url/previousUrl
       observeEvalCalls = 0;
       const navReq = handoff.execute({
         action: "request",
@@ -2565,24 +2615,23 @@ describe("browser agent tools v4 (A1~A3, F1, fixes #1~#3, C1/C3)", () => {
         observe: { target: { selector: "a" }, attributes: ["href"] },
         timeout_ms: 60_000,
       }, ctx);
-      liveHref = "https://example.org/other-page";
+      liveHref = "https://carol:pw@example.org/callback?code=oauth-secret#id_token=jwt";
       desktop.emit({ method: "Page.frameNavigated", sessionId: "view-v3-1", params: { frame: { id: "main", loaderId: "L2", url: liveHref } } });
       service.setControl(OBJECTIVE, caller.spaceId, "return", undefined, "completed");
-      const navRes = parseJson(await navReq as { content: { type: string; text?: string }[] });
-      expect(navRes).toMatchObject({
-        returned: true,
-        outcome: "completed",
-        observation: {
-          status: "skipped",
-          reason: "document_changed",
-          tabId: tab.id,
-          url: "https://example.org/other-page",
-          previousUrl: "https://example.org/docs",
-        },
+      const navRaw = await navReq as { content: { type: string; text?: string }[] };
+      const navRawText = navRaw.content[0]?.text ?? "";
+      for (const secret of ["carol", "oauth-secret", "id_token", "alice", "token=abc", "access_token", "example.org"]) {
+        expect(navRawText).not.toContain(secret);
+      }
+      const navRes = parseJson(navRaw);
+      expect(navRes.observation).toEqual({
+        status: "skipped",
+        reason: "document_changed",
+        tabId: tab.id,
       });
       expect(observeEvalCalls).toBe(0);
 
-      // 5) Ambiguous target -> skipped with target_ambiguous (never auto-picks first match)
+      // 5) Ambiguous target -> skipped with target_ambiguous (never auto-picks first match) and NO url
       selectorSummary = { total: 2, candidates: [{ role: "link", name: "Dup", selector: "a", visible: true, region: "main" }, { role: "link", name: "Dup", selector: "a", visible: true, region: "footer" }] };
       const ambigReq = handoff.execute({
         action: "request",
@@ -2592,13 +2641,9 @@ describe("browser agent tools v4 (A1~A3, F1, fixes #1~#3, C1/C3)", () => {
       }, ctx);
       service.setControl(OBJECTIVE, caller.spaceId, "return", undefined, "unknown");
       const ambigRes = parseJson(await ambigReq as { content: { type: string; text?: string }[] });
-      expect(ambigRes).toMatchObject({
-        returned: true,
-        outcome: "unknown",
-        observation: { status: "skipped", reason: "target_ambiguous", tabId: tab.id, matches: 2 },
-      });
+      expect(ambigRes.observation).toEqual({ status: "skipped", reason: "target_ambiguous", tabId: tab.id, matches: 2 });
 
-      // 6) Sensitive/form input target -> skipped with sensitive_excluded
+      // 6) Sensitive/form input target -> skipped with sensitive_excluded and NO url
       selectorSummary = { total: 1, candidates: [] };
       elementEvalResult = { ok: false, reason: "sensitive_excluded" };
       const sensReq = handoff.execute({
@@ -2609,13 +2654,9 @@ describe("browser agent tools v4 (A1~A3, F1, fixes #1~#3, C1/C3)", () => {
       }, ctx);
       service.setControl(OBJECTIVE, caller.spaceId, "return", undefined, "completed");
       const sensRes = parseJson(await sensReq as { content: { type: string; text?: string }[] });
-      expect(sensRes).toMatchObject({
-        returned: true,
-        outcome: "completed",
-        observation: { status: "skipped", reason: "sensitive_excluded", tabId: tab.id },
-      });
+      expect(sensRes.observation).toEqual({ status: "skipped", reason: "sensitive_excluded", tabId: tab.id });
 
-      // 7) Closed tab during handoff -> skipped with tab_closed
+      // 7) Closed tab during handoff -> skipped with tab_closed and NO url
       const closeReq = handoff.execute({
         action: "request",
         reason: "안내 링크를 확인해 주세요.",
@@ -2624,11 +2665,7 @@ describe("browser agent tools v4 (A1~A3, F1, fixes #1~#3, C1/C3)", () => {
       }, ctx);
       await service.closeTab(OBJECTIVE, tab.id);
       const closeRes = parseJson(await closeReq as { content: { type: string; text?: string }[] });
-      expect(closeRes).toMatchObject({
-        returned: true,
-        outcome: "unknown",
-        observation: { status: "skipped", reason: "tab_closed", tabId: tab.id },
-      });
+      expect(closeRes.observation).toEqual({ status: "skipped", reason: "tab_closed", tabId: tab.id });
     } finally {
       await service.dispose();
     }
