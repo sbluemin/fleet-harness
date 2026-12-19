@@ -74,7 +74,7 @@ let lastActiveGroupTitle = null;
 /** Per-chromeTabId promise tail to serialize concurrent operations on the same tab. */
 const tabQueues = new Map();
 
-let sessionLoaded = false;
+let sessionLoad;
 let listenersInstalled = false;
 
 function participantKey(owner, participant) {
@@ -107,7 +107,7 @@ function normalizeGroupColor(input) {
 
 function defaultCursorLabel(ownerState, participant) {
   if (ownerState && ownerState.title) return ownerState.title;
-  return participant && participant !== "*" ? participant : "Fleet";
+  return "Fleet";
 }
 
 function isAiOwnedGroupId(groupId) {
@@ -123,12 +123,6 @@ function updateActiveGroupCache() {
     const g = groupByOwner.get(control.owner);
     if (g?.title) {
       lastActiveGroupTitle = g.title;
-      return;
-    }
-  }
-  for (const entry of groupByOwner.values()) {
-    if (entry.title) {
-      lastActiveGroupTitle = entry.title;
       return;
     }
   }
@@ -154,8 +148,7 @@ async function persistSessionState() {
 }
 
 async function ensureSessionLoaded() {
-  if (sessionLoaded) return;
-  sessionLoaded = true;
+
   const storage = globalThis.chrome?.storage?.session;
   if (!storage || typeof storage.get !== "function") return;
   try {
@@ -219,7 +212,7 @@ function getOrCreateTabRecord(chromeTabId, defaults = {}) {
     const existing = tabsByOpaque.get(existingOpaque);
     if (existing) return existing;
   }
-  const opaqueId = `fc_tab_${nextOpaqueSeq++}`;
+  const opaqueId = `fc_${crypto.randomUUID().slice(0, 8)}_${nextOpaqueSeq++}`;
   const rec = {
     opaqueId,
     chromeTabId,
@@ -233,6 +226,7 @@ function getOrCreateTabRecord(chromeTabId, defaults = {}) {
 }
 
 function dropTabRecord(chromeTabId) {
+  releaseTabState(chromeTabId);
   const opaqueId = opaqueByChrome.get(chromeTabId);
   opaqueByChrome.delete(chromeTabId);
   controlByChromeTab.delete(chromeTabId);
@@ -306,13 +300,14 @@ async function withTabQueue(chromeTabId, fn) {
   const current = new Promise((resolve) => {
     releaseNext = resolve;
   });
-  tabQueues.set(chromeTabId, prev.then(() => current, () => current));
+  const tail = prev.then(() => current, () => current);
+  tabQueues.set(chromeTabId, tail);
   await prev.catch(() => undefined);
   try {
     return await fn();
   } finally {
     releaseNext();
-    if (tabQueues.get(chromeTabId) === current) {
+    if (tabQueues.get(chromeTabId) === tail) {
       tabQueues.delete(chromeTabId);
     }
   }
@@ -321,7 +316,7 @@ async function withTabQueue(chromeTabId, fn) {
 async function ensureAiGroupForTab(owner, rec, tab, input) {
   const requestedTitle = normalizeGroupTitle(input);
   const existingState = groupByOwner.get(owner) ?? null;
-  const title = requestedTitle ?? existingState?.title ?? null;
+  const title = requestedTitle ?? existingState?.title ?? "🚀 Fleet";
   const color = normalizeGroupColor(input ?? existingState);
 
   if (!title || !globalThis.chrome?.tabs?.group || !globalThis.chrome?.tabGroups?.update) {
@@ -423,7 +418,7 @@ async function releaseParticipantTabControl(owner, participant, keepTabIds = nul
   return toRelease.length;
 }
 
-function formatTabSummary(tab, rec, owner, groupTitles) {
+function formatTabSummary(tab, rec, owner, participant, groupTitles) {
   const ctrl = controlByChromeTab.get(tab.id) ?? null;
   const groupTitle = typeof tab.groupId === "number" && tab.groupId >= 0
     ? (groupTitles.get(tab.groupId) ?? null)
@@ -437,8 +432,7 @@ function formatTabSummary(tab, rec, owner, groupTitles) {
     groupId: typeof tab.groupId === "number" && tab.groupId >= 0 ? tab.groupId : null,
     groupTitle,
     owned: rec.createdByAi && rec.owner === owner,
-    busy: Boolean(ctrl && ctrl.owner !== owner),
-    controlledBy: ctrl && ctrl.owner === owner ? ctrl.participant : null,
+    busy: Boolean(ctrl && (ctrl.owner !== owner || ctrl.participant !== participant)),
   };
 }
 
@@ -458,7 +452,7 @@ async function loadGroupTitles() {
   return titles;
 }
 
-async function handleTabsContext(owner, participant) {
+async function handleTabsContext(owner, participant, all = false) {
   const [tabs, groupTitles] = await Promise.all([
     chrome.tabs.query({}),
     loadGroupTitles(),
@@ -470,7 +464,8 @@ async function handleTabsContext(owner, participant) {
     if (typeof tab?.id !== "number") continue;
     liveChromeIds.add(tab.id);
     const rec = getOrCreateTabRecord(tab.id);
-    formatted.push(formatTabSummary(tab, rec, owner, groupTitles));
+    if (!all && rec.owner !== owner && rec.groupedByOwner !== owner && rec.opaqueId !== currentOpaque) continue;
+    formatted.push(formatTabSummary(tab, rec, owner, participant, groupTitles));
   }
   for (const chromeTabId of Array.from(opaqueByChrome.keys())) {
     if (!liveChromeIds.has(chromeTabId)) {
@@ -489,6 +484,7 @@ async function handleTabsCreate(owner, participant, input) {
   const url = typeof input?.url === "string" && input.url.trim().length > 0
     ? input.url.trim()
     : undefined;
+  if (url && isRestrictedUrl(url)) throw new Error("chrome_restricted_url");
   const active = typeof input?.active === "boolean" ? input.active : false;
   const created = await chrome.tabs.create({ url, active });
   if (typeof created?.id !== "number") {
@@ -504,12 +500,12 @@ async function handleTabsCreate(owner, participant, input) {
 
   currentTabByParticipant.set(participantKey(owner, participant), rec.opaqueId);
   const groupState = await ensureAiGroupForTab(owner, rec, created, input);
-  const control = await acquireControlAndOverlay(owner, participant, created.id, created.url ?? url ?? "");
+  const control = await acquireControlAndOverlay(owner, participant, created.id, created.url || created.pendingUrl || url || "");
   await persistSessionState();
 
   return {
     tabId: rec.opaqueId,
-    url: created.url ?? url ?? "",
+    url: created.url || created.pendingUrl || url || "",
     title: created.title ?? "",
     active: Boolean(created.active),
     owned: true,
@@ -523,7 +519,7 @@ async function handleTabsSelect(owner, participant, input) {
   const { rec, tab } = await resolveTargetTab(owner, participant, input, { requireExplicit: true });
   assertTabControlAvailable(tab.id, owner, participant);
 
-  const shouldFocus = input?.focus !== false;
+  const shouldFocus = input?.show === true;
   const updated = shouldFocus
     ? await chrome.tabs.update(tab.id, { active: true })
     : tab;
@@ -555,8 +551,8 @@ async function handleTabsClose(owner, participant, input) {
   const { rec, tab } = await resolveTargetTab(owner, participant, input, { requireExplicit: true });
   assertTabControlAvailable(tab.id, owner, participant);
 
+  if (!rec.createdByAi && input.force !== true) throw new Error("chrome_user_tab_protected");
   await removeOverlay(tab.id);
-  releaseTabState(tab.id);
   dropTabRecord(tab.id);
   await chrome.tabs.remove(tab.id);
   updateActiveGroupCache();
@@ -594,7 +590,8 @@ async function handleCleanup(owner) {
     await Promise.all(
       userTabsToUngroup.map(async (chromeTabId) => {
         try {
-          await chrome.tabs.ungroup(chromeTabId);
+          const current = await chrome.tabs.get(chromeTabId);
+          if (current.groupId === groupByOwner.get(owner)?.groupId) await chrome.tabs.ungroup(chromeTabId);
         } catch {
           // Tab may already be closed or ungrouped.
         }
@@ -609,7 +606,6 @@ async function handleCleanup(owner) {
   let closedTabs = 0;
   for (const chromeTabId of ownedToClose) {
     await removeOverlay(chromeTabId);
-    releaseTabState(chromeTabId);
     dropTabRecord(chromeTabId);
     try {
       await chrome.tabs.remove(chromeTabId);
@@ -672,12 +668,17 @@ async function handlePageAction(owner, participant, action, input) {
 
   return await withTabQueue(tab.id, async () => {
     assertTabControlAvailable(tab.id, owner, participant);
+    if (!rec.createdByAi && rec.groupedByOwner !== owner && !controlByChromeTab.has(tab.id)) {
+      throw new Error("chrome_select_user_tab_first");
+    }
     currentTabByParticipant.set(participantKey(owner, participant), rec.opaqueId);
+    if (input.groupTitle) await ensureAiGroupForTab(owner, rec, tab, input);
     const control = await acquireControlAndOverlay(owner, participant, tab.id, tab.url ?? "");
 
     const rawResult = await runAction(tab.id, action, input ?? {});
     const { value, cursor } = extractCursorMeta(rawResult);
 
+    if (controlByChromeTab.get(tab.id) !== control) throw new Error("chrome_control_released");
     if (cursor) {
       const nextLabel = cursor.label ?? control.label;
       control.cursor = { x: cursor.x, y: cursor.y, kind: cursor.kind };
@@ -776,13 +777,35 @@ async function dispatchCommand(cmd) {
 
   switch (action) {
     case "tabs_context":
-      return await handleTabsContext(owner, participant);
+      return await handleTabsContext(owner, participant, input.all === true);
     case "tabs_create":
       return await handleTabsCreate(owner, participant, input);
     case "tabs_select":
       return await handleTabsSelect(owner, participant, input);
     case "tabs_close":
       return await handleTabsClose(owner, participant, input);
+    case "compare_tabs": {
+      if (input.left_tab_id === input.right_tab_id || (input.kind === "element_state" && !input.target)) {
+        throw new Error("chrome_compare_invalid");
+      }
+      const read = async (tabId) => {
+        const { rec, tab } = await resolveTargetTab(owner, participant, { tabId }, { requireExplicit: true });
+        assertTabControlAvailable(tab.id, owner, participant);
+        if (rec.owner !== owner && rec.groupedByOwner !== owner) throw new Error("chrome_select_user_tab_first");
+        const state = await runAction(tab.id, input.kind === "page_dimensions" ? "page_dimensions" : "observe", input);
+        const fields = input.fields?.length ? input.fields : Object.keys(state);
+        if (!fields.every((key) => Object.hasOwn(state, key))) throw new Error("chrome_compare_invalid");
+        return { tabId, observedAt: Date.now(), value: Object.fromEntries(fields.map(key => [key, state[key]])) };
+      };
+      const [left, right] = await Promise.all([read(input.left_tab_id), read(input.right_tab_id)]);
+      const equal = JSON.stringify(left.value) === JSON.stringify(right.value);
+      return { left, right, equal, matched: input.expect === "different" ? !equal : equal };
+    }
+    case "navigate":
+      if (!input.tabId && !currentTabByParticipant.has(participantKey(owner, participant)) && /^https?:\/\//iu.test(input.url)) {
+        return handleTabsCreate(owner, participant, input);
+      }
+      return handlePageAction(owner, participant, action, input);
     case "browser_batch":
       return await handleBatch(owner, participant, input);
     default:
@@ -871,7 +894,7 @@ export function getActiveGroup() {
  * Executes a Fleet Chrome command and returns a JSON-serializable value or throws Error(code).
  */
 export async function runCommand(cmd) {
-  await ensureSessionLoaded();
+  await (sessionLoad ??= ensureSessionLoaded());
   installChromeListeners();
   if (!cmd || typeof cmd !== "object" || typeof cmd.action !== "string" || !cmd.action.trim()) {
     throw new Error("invalid_command");
