@@ -38,7 +38,9 @@ import {
   isExcludedPresenceElement,
   isPointDisplayable,
   normalizedPointToClient,
+  RIPPLE_DURATION_MS,
   updateCursorLabel,
+  updateRipple,
   type PresenceClientPoint,
   type PresenceHitCheckTarget,
   type PresenceRectLike,
@@ -111,6 +113,8 @@ export interface PresencePointerControllerOptions {
 
 export interface PresencePointerController {
   registerAnchor(registration: PresenceAnchorRegistration): () => void;
+  beginPanelExit(): void;
+  cancelPanelExits(shouldRemove?: (anchor: PresenceAnchorRegistration, deviceId: string) => boolean): void;
   setLocalTarget(target: string | null): void;
   setAudienceTargets(targets: Iterable<string>): void;
   applyCursor(payload: PresenceCursorServerPayload): boolean;
@@ -147,9 +151,11 @@ interface RemoteCursorState {
   toY: number;
   lerpStartMs: number | null;
   lastMoveAtMs: number;
-  fadingOut: boolean;
-  fadeStartMs: number | null;
+  fade: { startMs: number; fromOpacity: number; fromScale: number; leaving: boolean } | null;
+  exitAnchor: PresenceAnchorRegistration | null;
+  pressStartMs: number | null;
   opacity: number;
+  scale: number;
   staleTimer: ReturnType<typeof globalThis.setTimeout> | null;
   node: HTMLDivElement | null;
 }
@@ -162,12 +168,12 @@ interface ClickRippleState {
   readonly point: PresencePoint;
   readonly startMs: number;
   readonly reducedMotion: boolean;
-  x: number;
-  y: number;
   timer: ReturnType<typeof globalThis.setTimeout> | null;
   node: HTMLDivElement | null;
 }
 
+const APPEAR_MS = 140;
+const PRESS_MS = 320;
 const CURSOR_MIN_INTERVAL_MS = Math.ceil(PRESENCE_RATE_LIMITS.cursor.minIntervalMs); // 84ms
 const CLICK_MIN_INTERVAL_MS = PRESENCE_RATE_LIMITS.click.minIntervalMs; // 250ms
 
@@ -393,8 +399,10 @@ export function createPresencePointerController(
   }
 
   function syncScrollResizeListeners(): void {
-    if (!win) return;
     const needed = !destroyed && (cursors.size > 0 || ripples.size > 0);
+    if (!needed) reprojectPending = false;
+    if (rafId !== null && !hasActiveAnimation()) stopFrame();
+    if (!win) return;
     if (needed && !scrollResizeAttached) {
       win.addEventListener("scroll", onScrollOrResize, { capture: true, passive: true });
       win.addEventListener("resize", onScrollOrResize, { passive: true });
@@ -432,7 +440,8 @@ export function createPresencePointerController(
 
   function updateCursorStyle(state: RemoteCursorState): void {
     if (!state.node) return;
-    state.node.style.transform = `translate3d(${state.currentX}px, ${state.currentY}px, 0)`;
+    const scale = state.scale === 1 ? "" : ` scale(${state.scale})`;
+    state.node.style.transform = `translate3d(${state.currentX}px, ${state.currentY}px, 0)${scale}`;
     state.node.style.opacity = String(state.opacity);
   }
 
@@ -465,9 +474,8 @@ export function createPresencePointerController(
     state.staleTimer = null;
     if (isReducedMotion() || !reqFrame) {
       removeCursorState(state.deviceId);
-    } else if (!state.fadingOut) {
-      state.fadingOut = true;
-      state.fadeStartMs = now();
+    } else if (!state.fade?.leaving) {
+      state.fade = { startMs: now(), fromOpacity: state.opacity, fromScale: state.scale, leaving: true };
       ensureFrameScheduled();
     }
   }
@@ -481,7 +489,10 @@ export function createPresencePointerController(
 
   function resolveInboundClientPoint(target: string, anchor: string, point: PresencePoint): PresenceClientPoint | null {
     const reg = resolveUniqueRegistration(target, anchor);
-    if (!reg) return null;
+    return reg ? projectPoint(reg, point) : null;
+  }
+
+  function projectPoint(reg: PresenceAnchorRegistration, point: PresencePoint): PresenceClientPoint | null {
     const client = normalizedPointToClient(point, reg.element.getBoundingClientRect());
     if (!client || !isPointDisplayable(client.x, client.y, reg, overlayRoot, doc, win)) return null;
     return client;
@@ -489,6 +500,7 @@ export function createPresencePointerController(
 
   function reprojectVisibleMarks(): void {
     for (const [deviceId, state] of cursors) {
+      if (state.exitAnchor) continue; // Validated on each exit frame, never moved to a different anchor.
       const client = resolveInboundClientPoint(state.target, state.anchor, state.point);
       if (!client) {
         removeCursorState(deviceId);
@@ -509,18 +521,14 @@ export function createPresencePointerController(
         removeRippleState(id);
         continue;
       }
-      ripple.x = client.x;
-      ripple.y = client.y;
-      if (ripple.node && ripple.reducedMotion) {
-        ripple.node.style.transform = `translate3d(${ripple.x}px, ${ripple.y}px, 0) translate(-50%, -50%) scale(1)`;
-      }
+      if (ripple.node) ripple.node.style.transform = `translate3d(${client.x}px, ${client.y}px, 0)`;
     }
   }
 
   function hasActiveAnimation(): boolean {
     if (reprojectPending) return true;
     for (const state of cursors.values()) {
-      if (state.lerpStartMs !== null || state.fadingOut) return true;
+      if (state.lerpStartMs !== null || state.fade || state.pressStartMs !== null) return true;
     }
     for (const ripple of ripples.values()) {
       if (!ripple.reducedMotion) return true;
@@ -557,30 +565,34 @@ export function createPresencePointerController(
           state.lerpStartMs = null;
         }
       }
-      if (state.fadingOut && state.fadeStartMs !== null) {
-        const t = Math.min(1, Math.max(0, currentMs - state.fadeStartMs) / PRESENCE_TIMINGS.cursorFadeOutMs);
-        state.opacity = 1 - t;
-        dirty = true;
-        if (t >= 1) {
+      if (state.fade) {
+        const { startMs, fromOpacity, fromScale, leaving } = state.fade;
+        const duration = leaving ? PRESENCE_TIMINGS.cursorFadeOutMs : APPEAR_MS;
+        const t = Math.min(1, Math.max(0, currentMs - startMs) / duration);
+        if ((leaving && t >= 1) || (state.exitAnchor && !canFinishExit(state, state.exitAnchor))) {
           removeCursorState(deviceId);
           continue;
         }
+        const eased = leaving ? t * t * (3 - 2 * t) : easeOutCubic(t);
+        state.opacity = fromOpacity + ((leaving ? 0 : 1) - fromOpacity) * eased;
+        state.scale = leaving ? fromScale * (1 - 0.3 * eased) : fromScale + (1 - fromScale) * eased;
+        if (t >= 1) state.fade = null;
+        dirty = true;
+      }
+      if (state.pressStartMs !== null) {
+        const t = Math.min(1, (currentMs - state.pressStartMs) / PRESS_MS);
+        const depth = t < 0.4 ? easeOutCubic(t / 0.4) : 1 - easeOutCubic((t - 0.4) / 0.6);
+        setPress(state, depth);
+        if (t >= 1) state.pressStartMs = null;
       }
       if (dirty) updateCursorStyle(state);
     }
 
     for (const [id, ripple] of ripples) {
       if (ripple.reducedMotion) continue;
-      const t = Math.min(1, Math.max(0, currentMs - ripple.startMs) / PRESENCE_TIMINGS.clickRippleMs);
-      if (t >= 1) {
-        removeRippleState(id);
-        continue;
-      }
-      if (ripple.node) {
-        const eased = easeOutCubic(t);
-        ripple.node.style.transform = `translate3d(${ripple.x}px, ${ripple.y}px, 0) translate(-50%, -50%) scale(${0.35 + eased * 1.5})`;
-        ripple.node.style.opacity = String(0.85 * (1 - eased));
-      }
+      const elapsed = currentMs - ripple.startMs;
+      if (elapsed >= RIPPLE_DURATION_MS) removeRippleState(id);
+      else if (ripple.node) updateRipple(ripple.node, elapsed);
     }
 
     if (hasActiveAnimation()) ensureFrameScheduled();
@@ -591,9 +603,41 @@ export function createPresencePointerController(
     rafId = reqFrame(onAnimationFrame);
   }
 
+  function setPress(state: RemoteCursorState, depth: number): void {
+    const arrow = state.node?.children[0] as SVGSVGElement | undefined;
+    if (arrow?.tagName.toLowerCase() === "svg") arrow.style.transform = depth ? `scale(${1 - 0.22 * depth})` : "";
+  }
+
+  function atTip(state: RemoteCursorState, point: PresenceClientPoint): boolean {
+    return Math.hypot(point.x - state.currentX, point.y - state.currentY) < PRESENCE_TIMINGS.cursorSnapEpsilonPx;
+  }
+
+  function canFinishExit(state: RemoteCursorState, anchor: PresenceAnchorRegistration): boolean {
+    if (doc?.hidden || isReducedMotion() || !anchor.element.isConnected) return false;
+    const point = projectPoint(anchor, state.point);
+    return !!point && atTip(state, point);
+  }
+
+  // Retain only the outgoing visual. The old panel releases its input bindings immediately.
+  function beginPanelExit(): void {
+    for (const state of cursors.values()) {
+      const anchor = resolveUniqueRegistration(state.target, state.anchor);
+      if (!anchor || !canFinishExit(state, anchor)) continue;
+      state.exitAnchor = anchor;
+      state.lerpStartMs = null;
+      fadeCursor(state);
+    }
+  }
+
+  function cancelPanelExits(shouldRemove?: (anchor: PresenceAnchorRegistration, deviceId: string) => boolean): void {
+    for (const [id, state] of cursors) {
+      if (state.exitAnchor && (!shouldRemove || shouldRemove(state.exitAnchor, id))) removeCursorState(id);
+    }
+  }
+
   function clearMarksForDisallowedTargets(): void {
     for (const [deviceId, state] of cursors) {
-      if (localTarget === null || !isSamePresenceTarget(localTarget, state.target)) removeCursorState(deviceId);
+      if (!state.exitAnchor && (localTarget === null || !isSamePresenceTarget(localTarget, state.target))) removeCursorState(deviceId);
     }
     for (const [id, ripple] of ripples) {
       if (localTarget === null || !isSamePresenceTarget(localTarget, ripple.target)) removeRippleState(id);
@@ -667,7 +711,7 @@ export function createPresencePointerController(
       }
       if (!resolveUniqueRegistration(registration.target, registration.anchor)) {
         for (const [deviceId, state] of cursors) {
-          if (state.target === registration.target && state.anchor === registration.anchor) removeCursorState(deviceId);
+          if (!state.exitAnchor && state.target === registration.target && state.anchor === registration.anchor) removeCursorState(deviceId);
         }
         for (const [id, ripple] of ripples) {
           if (ripple.target === registration.target && ripple.anchor === registration.anchor) removeRippleState(id);
@@ -727,8 +771,9 @@ export function createPresencePointerController(
       return false;
     }
 
+    cancelPanelExits();
     const currentMs = now();
-    const reduced = isReducedMotion();
+    const reduced = isReducedMotion() || !reqFrame;
     const existing = cursors.get(payload.deviceId);
 
     if (!existing) {
@@ -749,14 +794,17 @@ export function createPresencePointerController(
         toY: client.y,
         lerpStartMs: null,
         lastMoveAtMs: currentMs,
-        fadingOut: false,
-        fadeStartMs: null,
-        opacity: 1,
+        fade: reduced ? null : { startMs: currentMs, fromOpacity: 0, fromScale: 0.55, leaving: false },
+        exitAnchor: null,
+        pressStartMs: null,
+        opacity: reduced ? 1 : 0,
+        scale: reduced ? 1 : 0.55,
         staleTimer: null,
         node,
       };
       cursors.set(payload.deviceId, state);
       updateCursorStyle(state);
+      if (state.fade) ensureFrameScheduled();
       scheduleStaleTimer(state);
       syncScrollResizeListeners();
       return true;
@@ -769,11 +817,18 @@ export function createPresencePointerController(
     existing.anchor = payload.anchor;
     existing.point = { u: payload.point.u, v: payload.point.v };
     existing.lastMoveAtMs = currentMs;
-    existing.fadingOut = false;
-    existing.fadeStartMs = null;
-    existing.opacity = 1;
+    if (reduced) {
+      existing.fade = null;
+      existing.opacity = existing.scale = 1;
+    } else if (existing.fade?.leaving) {
+      existing.fade = { startMs: currentMs, fromOpacity: existing.opacity, fromScale: existing.scale, leaving: false };
+    }
+    if (existing.pressStartMs !== null && (reduced || !sameElement || !atTip(existing, client))) {
+      existing.pressStartMs = null;
+      setPress(existing, 0);
+    }
 
-    if (shouldLerp && Math.hypot(client.x - existing.currentX, client.y - existing.currentY) >= PRESENCE_TIMINGS.cursorSnapEpsilonPx) {
+    if (shouldLerp && !atTip(existing, client)) {
       existing.fromX = existing.currentX;
       existing.fromY = existing.currentY;
       existing.toX = client.x;
@@ -806,8 +861,18 @@ export function createPresencePointerController(
     const client = resolveInboundClientPoint(payload.target, payload.anchor, payload.point);
     if (!client) return false;
 
+    cancelPanelExits();
     const id = nextRippleId++;
-    const reduced = isReducedMotion();
+    const reduced = isReducedMotion() || !reqFrame;
+    const startMs = now();
+    const cursor = cursors.get(payload.deviceId);
+    if (cursor) {
+      // The paced cursor stream can lag behind a click. Never press a stale arrow.
+      const onTip = !reduced && !cursor.fade?.leaving && cursor.target === payload.target
+        && cursor.anchor === payload.anchor && cursor.lerpStartMs === null && atTip(cursor, client);
+      if (!onTip && cursor.pressStartMs !== null) setPress(cursor, 0);
+      cursor.pressStartMs = onTip ? startMs : null;
+    }
     const root = ensureOverlay();
     const node = root && doc
       ? createRippleElement(doc, root, payload.deviceId, client.x, client.y, reduced, options.getDeviceColor?.(payload.deviceId) ?? null)
@@ -818,10 +883,8 @@ export function createPresencePointerController(
       target: payload.target,
       anchor: payload.anchor,
       point: { u: payload.point.u, v: payload.point.v },
-      startMs: now(),
+      startMs,
       reducedMotion: reduced,
-      x: client.x,
-      y: client.y,
       timer: null,
       node,
     };
@@ -895,6 +958,8 @@ export function createPresencePointerController(
 
   return {
     registerAnchor,
+    beginPanelExit,
+    cancelPanelExits,
     setLocalTarget,
     setAudienceTargets,
     applyCursor,

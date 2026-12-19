@@ -425,7 +425,7 @@ describe("shared presence surface", () => {
     const view = { surface: "flow", target } as const;
     const peer = { v: 1, deviceId: "w1", ...view };
     const point = { anchor: "section:brief", point: { u: 0.5, v: 0.5 } };
-    vi.spyOn(section, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 100, 100));
+    const rect = vi.spyOn(section, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 100, 100));
     Object.defineProperty(document, "elementFromPoint", { configurable: true, value: () => section });
     try {
       const chat = layer.registerTarget({ surface: "flow", target: "conv:commander:a", element: root });
@@ -457,7 +457,21 @@ describe("shared presence surface", () => {
       emit(PRESENCE_EVENTS.cursor, { ...peer, seq: 4, visible: false });
       expect(layer.getStats().activeCursors).toBe(1);
       vi.advanceTimersByTime(500);
+      expect(layer.getStats()).toMatchObject({ activeCursors: 0, activeRipples: 1 });
+      vi.advanceTimersByTime(300);
       expect(layer.getStats()).toMatchObject({ activeCursors: 0, activeRipples: 0, hasScheduledFrame: false });
+      // Switching live panels releases input immediately. The old mark may finish only
+      // while its anchor still projects to the same visible position.
+      emit(PRESENCE_EVENTS.cursor, { ...peer, ...point, seq: 5, visible: true });
+      vi.advanceTimersByTime(160);
+      chat.activate();
+      vi.advanceTimersByTime(64);
+      expect(layer.getStats()).toMatchObject({ registeredAnchors: 0, outgoingListeners: 0, activeCursors: 1 });
+      rect.mockReturnValue(new DOMRect(0, 20, 100, 100));
+      vi.advanceTimersByTime(16);
+      expect(layer.getStats()).toMatchObject({ activeCursors: 0, hasScheduledFrame: false });
+      detail.activate();
+      vi.advanceTimersByTime(1100);
       detail.dispose();
       expect(sent.at(-1)?.data).toMatchObject({ target: "conv:commander:a", mode: "viewing" });
       const reopened = layer.registerTarget({ ...view, element: detailRoot });
