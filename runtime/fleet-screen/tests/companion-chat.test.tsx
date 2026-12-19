@@ -623,6 +623,8 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
         { seq: 4, at: 1_700_000_006_000, kind: "ask", askId: "ask-flow-1", reason: "Need scope check", objective: { id: "obj-flow-1", title: "Flow Target Objective" }, questions: [{ text: "Keep exchanges?", options: ["Yes"], multiSelect: false }] },
         { seq: 5, at: 1_700_000_007_000, kind: "ask-answered", askId: "ask-flow-1", answers: [{ question: "Keep exchanges?", selected: ["Yes"], text: "Keep them" }] },
         { seq: 6, at: 1_700_000_008_000, kind: "text", text: "Flow check reply ready." },
+        { seq: 7, at: 1_700_000_009_000, kind: "tool", name: "commodores", action: "create", ok: true, commodoreId: COMMODORE_B, alias: "Flow Alias" },
+        { seq: 8, at: 1_700_000_010_000, kind: "result", outcome: "error", error: "failed" },
       ],
     });
     const bundle = createFakeScreenSlots({
@@ -642,10 +644,12 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
     });
     await flushUi(100);
 
-    // No DispatchFlowBlock (expanded or collapsed), no individual board-action fallback row, no empty placeholder.
+    // Tools leave neither cards nor fallback rows. Runtime warnings stay visible.
+    expect(root.querySelector(".dispatch-alert")).not.toBeNull();
+    expect(root.textContent).not.toContain("Flow Alias");
     expect(root.querySelector(".dispatch-flow-steps")).toBeNull();
     expect(root.querySelector(".dispatch-flow-step")).toBeNull();
-    expect(root.querySelector(".group-chat-board-action")).toBeNull();
+    expect(root.querySelector(".group-chat-board")).toBeNull();
     expect(root.querySelector('[data-entry-id="c2"]')).toBeNull();
     expect(root.querySelector('[data-entry-id="c3"]')).toBeNull();
     expect(root.textContent).not.toContain("목표 흐름");

@@ -36,7 +36,7 @@ export interface CommodoreBoardObjective {
   }[];
   readonly running: boolean;
   readonly waiting: boolean;
-  /** 사령관 채팅의 인라인 목표 흐름 인스펙터가 `add`·`plan` 단계 상세로 읽는 브리핑·구상 요청 문구. */
+  /** 목표 상세 패널이 `add`·`plan` 단계 상세로 읽는 브리핑·구상 요청 문구. */
   readonly brief?: string;
   readonly planRequest?: string;
   readonly addedBy: { readonly objectiveId: string; readonly title: string | null } | Extract<CommodoreBoardActor, { kind: "commodore" }> | null;

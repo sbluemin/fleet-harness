@@ -56,6 +56,14 @@ function makeBoardAction(index: number, overrides: Partial<Extract<AgentConversa
   };
 }
 
+function makeConsult(index: number): AgentConversationEntry {
+  return {
+    kind: "delegation", via: "consult", id: `consult-${index}`,
+    at: 1_700_000_000_000 + index * 1_000,
+    sender: COMMANDER, recipients: [COMMODORE], text: "What next?", result: "", ok: true, received: true,
+  };
+}
+
 function makeSnapshot(entries: readonly AgentConversationEntry[], overrides: Partial<ConversationLogSnapshot> = {}): ConversationLogSnapshot {
   return {
     rootObjectiveId: "obj-root",
@@ -438,38 +446,38 @@ describe("GroupConversation mount-window integration contracts", () => {
     expect(chatRoot.hasAttribute("data-reading")).toBe(false);
   });
 
-  it("preserves both window-find (Cmd+F/G/F3 -> Escape) and off-screen reveal (with older paging & dispatch auto-expand) separately", () => {
+  it("preserves both window-find (Cmd+F/G/F3 -> Escape) and off-screen reveal (with older paging & consultation auto-expand) separately", () => {
     const recentEntries: AgentConversationEntry[] = [
       ...Array.from({ length: 80 }, (_, i) => makeMessage(100 + i)),
-      makeBoardAction(180),
+      makeConsult(180),
       ...Array.from({ length: 20 }, (_, i) => makeMessage(181 + i)),
     ];
     const applied = vi.fn();
     const { log, render, harness } = mountConversation({
       snapshot: makeSnapshot(recentEntries),
       language: "en",
-      boardActionFlow: true,
-      reveal: { entryId: "act-12", nonce: 1, applied },
+      commodoreExchanges: true,
+      reveal: { entryId: "consult-12", nonce: 1, applied },
     });
 
-    // 아직 이전 페이지에 있는 act-12 는 소비되지 않는다.
+    // 아직 이전 페이지에 있는 consult-12 는 소비되지 않는다.
     expect(applied).not.toHaveBeenCalled();
 
-    // 경로 A: 추가 페이지가 앞에 도착해 act-12 가 화면 밖(앞쪽)에 생기면 전체를 풀지 않고 해당 창만 마운트·이동·펼침 후 applied 호출.
+    // 경로 A: 추가 페이지가 앞에 도착해 consult-12 가 화면 밖(앞쪽)에 생기면 전체를 풀지 않고 해당 창만 마운트·이동·펼침 후 applied 호출.
     const olderPage: AgentConversationEntry[] = [
       ...Array.from({ length: 12 }, (_, i) => makeMessage(i)),
-      makeBoardAction(12),
+      makeConsult(12),
       ...Array.from({ length: 87 }, (_, i) => makeMessage(13 + i)),
     ];
     const allEntries = [...olderPage, ...recentEntries];
     render({
       snapshot: makeSnapshot(allEntries),
       language: "en",
-      boardActionFlow: true,
-      reveal: { entryId: "act-12", nonce: 1, applied },
+      commodoreExchanges: true,
+      reveal: { entryId: "consult-12", nonce: 1, applied },
     });
     expect(applied).toHaveBeenCalledTimes(1);
-    const revealedNode = log.querySelector<HTMLElement>('[data-entry-id="act-12"]');
+    const revealedNode = log.querySelector<HTMLElement>('[data-entry-id="consult-12"]');
     expect(revealedNode).not.toBeNull();
     expect(revealedNode!.classList.contains("is-revealed")).toBe(true);
     // reveal 경로는 전체 200+ 행을 풀지 않고 대상 주변 창만 마운트한다.
@@ -758,42 +766,42 @@ describe("GroupConversation mount-window integration contracts", () => {
     expect(log3.querySelector('[data-entry-id="msg-0"]')).not.toBeNull();
   });
 
-  it("exposes a discoverable screen-reader full-log control without changing AX log name or Tab order, and preserves DispatchFlowBlock expanded state off-screen", () => {
+  it("exposes a discoverable screen-reader full-log control without changing AX log name or Tab order, and preserves consultation expanded state off-screen", () => {
     const entries: AgentConversationEntry[] = [
       makeMessage(0, { text: "oldest hidden line" }),
-      makeBoardAction(1),
+      makeConsult(1),
       ...Array.from({ length: 80 }, (_, i) => makeMessage(2 + i)),
-      makeBoardAction(90),
+      makeConsult(90),
     ];
     const { log } = mountConversation({
       snapshot: makeSnapshot(entries),
       language: "ko",
-      boardActionFlow: true,
+      commodoreExchanges: true,
     });
 
     // 기준선과 동일한 AX log 이름('그룹 대화') 보존.
     expect(log.getAttribute("role")).toBe("log");
     expect(log.getAttribute("aria-label")).toBe("그룹 대화");
 
-    // 1) 위로 스크롤해 접혀 있던 과거 DispatchFlowBlock(act-1)을 펼친 뒤 다시 바닥으로 내려와도 펼쳐진 채 고정된다.
+    // 1) 위로 스크롤해 접혀 있던 과거 자문(consult-1)을 펼친 뒤 다시 바닥으로 내려와도 펼쳐진 채 고정된다.
     act(() => {
       log.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: -9000 }));
       log.scrollTop = 0;
       log.dispatchEvent(new Event("scroll"));
     });
-    const ribbon = log.querySelector<HTMLButtonElement>('[data-entry-id="act-1"] .dispatch-flow-ribbon')!;
+    const ribbon = log.querySelector<HTMLButtonElement>('[data-entry-id="consult-1"] .dispatch-flow-ribbon')!;
     expect(ribbon).not.toBeNull();
     act(() => {
       ribbon.click();
     });
-    expect(log.querySelector('[data-entry-ids="act-1"] .dispatch-flow-compact')).not.toBeNull();
+    expect(log.querySelector('.dispatch-exchange[data-entry-ids="consult-1"]')).not.toBeNull();
 
     act(() => {
       log.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: 9000 }));
       log.scrollTop = log.scrollHeight - log.clientHeight;
       log.dispatchEvent(new Event("scroll"));
     });
-    expect(log.querySelector('[data-entry-ids="act-1"] .dispatch-flow-compact')).not.toBeNull();
+    expect(log.querySelector('.dispatch-exchange[data-entry-ids="consult-1"]')).not.toBeNull();
 
     // 2) 스크린리더 읽기 커서가 aria-hidden spacer 너머 숨겨진 기록을 발견·확장할 수 있으며 tabIndex=-1 로 Tab 순서를 바꾸지 않는다.
     const earlierExpandBtn = log.querySelector<HTMLButtonElement>('[data-virtual-a11y-expand="earlier"]');

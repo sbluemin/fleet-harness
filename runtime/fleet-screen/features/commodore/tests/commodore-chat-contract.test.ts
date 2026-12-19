@@ -7,6 +7,7 @@ import {
   commodoreCliFailure,
   commodoreConsultationCutoff,
   commodoreConversationEntries,
+  commodoreConversationTarget,
   failureWord,
 } from "../client/commodore-chat.js";
 import {
@@ -65,7 +66,7 @@ import {
   toggleObjectivePanelSectionCollapsed,
 } from "../client/commodore-objective-panel-store.js";
 import { getT } from "../client/i18n/index.js";
-import { buildDispatchTimeline } from "../../execution/client/agent/chat/group/dispatch-flow-model.js";
+import { buildCommodoreTimeline, buildDispatchGroups } from "../../execution/client/agent/chat/group/dispatch-flow-model.js";
 
 const COMMODORE_CLEAR_VECTOR = JSON.parse(
   fs.readFileSync(
@@ -311,39 +312,21 @@ describe("commodore consultation cutoff and dispatch timeline contract", () => {
     ];
 
     const entries = commodoreConversationEntries(t, "c1", transcript, [], boardObjectives, undefined, null, "보리");
-    // 실패한 도구 호출(c3, c6)은 대화 본류에서 생략되고(펼친 턴 기록에만 유지), 성공한 commence(c4)는 5초 전 decision_update의 why를 잘못 상속하지 않는다.
-    const c2 = entries.find((entry) => entry.id === "c2" && entry.kind === "board-action");
-    const c3 = entries.find((entry) => entry.id === "c3");
-    const c4 = entries.find((entry) => entry.id === "c4" && entry.kind === "board-action");
-    const c6 = entries.find((entry) => entry.id === "c6");
-    expect(c2?.kind === "board-action" ? c2.text : "").toBe("격리 앱만 실행하도록 결정");
-    expect(c3).toBeUndefined();
-    expect(c4?.kind === "board-action" ? c4.text : "").toBe("");
-    expect(c6).toBeUndefined();
-
-    const timeline = buildDispatchTimeline(entries, "ko", false);
-    const groups = timeline.filter((item) => item.kind === "dispatch-group");
+    const split = projectCommodoreObjectiveSplit({ t, commodoreId: "c1", entries: transcript, live: [], objectives: boardObjectives });
+    const groups = buildDispatchGroups(split.byObjective.get("obj-1")!.boardActions, "ko");
+    expect(split.byObjective.get("obj-2")?.boardActions ?? []).toEqual([]);
+    const timeline = buildCommodoreTimeline(entries, "ko");
+    // 읽기 전용 기록 이동은 미래의 질문보다 해당 시각까지의 마지막 대화를 선택한다.
+    expect(commodoreConversationTarget(entries, 41_999)).toBe("c14");
+    expect(commodoreConversationTarget(entries, 0)).toBeNull();
     expect(groups).toHaveLength(1);
 
-    // 성공한 3단계만 obj-1 하나로 묶이며, 실패 시도만으로 빈 그룹이나 강제 펼침을 만들지 않는다.
-    const firstGroup = groups[0]!.group;
+    const firstGroup = groups[0]!;
     expect(firstGroup.targets).toHaveLength(1);
     expect(firstGroup.targets[0]!.steps.map((step) => step.id)).toEqual(["c1", "c2", "c4"]);
     expect(firstGroup.targets[0]!.liveStatus).toEqual({ text: "진행 중", tone: "active" });
-    expect(firstGroup.forceOpen).toBe(false);
-    expect(firstGroup.defaultExpanded).toBe(true);
-
-    // buildDispatchTimeline 자체도 실패한 board-action 엔트리를 만나면 그룹을 쪼개지 않고 건너뛴다.
-    const syntheticFailed: Extract<typeof entries[number], { kind: "board-action" }> = {
-      ...(c4 as Extract<typeof entries[number], { kind: "board-action" }>),
-      id: "c-fail",
-      at: 20_000,
-      status: { text: "실패", failed: true },
-    };
-    const withSyntheticFailed = buildDispatchTimeline([entries[0]!, entries[1]!, syntheticFailed, entries[2]!], "ko", false)
-      .filter((item) => item.kind === "dispatch-group");
-    expect(withSyntheticFailed).toHaveLength(1);
-    expect(withSyntheticFailed[0]!.group.targets[0]!.steps.map((step) => step.id)).toEqual(["c1", "c2", "c4"]);
+    expect(firstGroup.targets[0]!.steps[1]!.reason).toBe("격리 앱만 실행하도록 결정");
+    expect(firstGroup.targets[0]!.steps[2]!.reason).toBe("");
 
     // 중간 발화·다른 지휘관 자문이 끼어도 각 자문 쌍(con-1, con-2)은 correlationId 로 1쌍으로 답변 시각 자리에 통합되고,
     // 같은 askId 질문/답변 쌍(ask-1), 경고 노트(alert-note)가 구조화되며, 동시 열린 질문(ask-a, ask-b)은 분리 유지된다.
@@ -388,8 +371,7 @@ describe("commodore consultation cutoff and dispatch timeline contract", () => {
     ]);
     expect(exchanges.some((item) => item.exchange.entryIds.includes("c15") || item.exchange.entryIds.includes("c16"))).toBe(false);
 
-    // 목표당 단일 누적 카드 + 자율 기상(wake) 대화 본류 비노출 + 스트리밍 중 급접힘 방지:
-    // 같은 목표(obj-1)가 두 턴에 걸쳐 진행되면 1턴의 중복 카드는 사라지고 2턴의 단일 카드에 단계가 append 되며,
+    // 두 턴의 단계는 목표 상세에 순서대로 쌓이고 자율 기상은 대화에 표시되지 않는다.
     const multiTurnTranscript: CommodoreTranscriptEntry[] = [
       { seq: 1, at: 101_000, kind: "message", text: "진행해줘" },
       { seq: 2, at: 101_100, kind: "wake", reasons: ["message"] },
@@ -404,23 +386,15 @@ describe("commodore consultation cutoff and dispatch timeline contract", () => {
       { seq: 9, at: 103_000, kind: "wake", reasons: ["criteria:1", "planned:1"] },
       { seq: 10, at: 103_100, kind: "tool", name: "objective", ok: true, action: "commence", objectiveId: "obj-1", summary: "바로 착수" },
     ];
-    const liveEntries = commodoreConversationEntries(
-      t, "c1", multiTurnTranscript, [{ kind: "text-delta", text: "개시했어!" }], boardObjectives, undefined, null, "보리",
-    );
-    const liveTimeline = buildDispatchTimeline(liveEntries, "ko", true);
-    const consolidatedGroups = liveTimeline.filter((item) => item.kind === "dispatch-group");
+    const { mainEntries: liveEntries, byObjective } = projectCommodoreObjectiveSplit({
+      t, commodoreId: "c1", entries: multiTurnTranscript, live: [{ kind: "text-delta", text: "개시했어!" }], objectives: boardObjectives,
+    });
+    const consolidatedGroups = buildDispatchGroups(byObjective.get("obj-1")!.boardActions, "ko");
     expect(consolidatedGroups).toHaveLength(1);
-    const onlyGroup = consolidatedGroups[0]!.group;
-    expect(onlyGroup.entryIds).toEqual(["c3", "c4", "c10"]);
-    expect(onlyGroup.targets[0]!.turnCount).toBe(2);
-    expect(onlyGroup.targets[0]!.steps.map((step) => ({ id: step.id, earlier: step.isEarlier, reason: step.reason }))).toEqual([
-      { id: "c3", earlier: true, reason: "창을 닫은 macOS 앱의 업데이트 경로 정리" },
-      { id: "c4", earlier: true, reason: "단일 카드로 구상" },
-      { id: "c10", earlier: false, reason: "바로 착수" },
+    expect(consolidatedGroups[0]!.entryIds).toEqual(["c3", "c4", "c10"]);
+    expect(consolidatedGroups[0]!.targets[0]!.steps.map((step) => step.reason)).toEqual([
+      "창을 닫은 macOS 앱의 업데이트 경로 정리", "단일 카드로 구상", "바로 착수",
     ]);
-    // 스트리밍 말풍선(live)이 뒤에 붙어 있어도 턴 종료 전까지 isLive/forceOpen 이 유지된다.
-    expect(onlyGroup.isLive).toBe(true);
-    expect(onlyGroup.forceOpen).toBe(true);
     expect(liveEntries.some((entry) => entry.kind === "note" && (entry.id === "c7" || entry.id === "c9"))).toBe(false);
 
     // 1분 안에 따로 실행한 criteria_approve 호출은 서로의 기준 문구를 섞지 않고,
@@ -439,11 +413,8 @@ describe("commodore consultation cutoff and dispatch timeline contract", () => {
       { seq: 1, at: 10_000, kind: "tool", name: "objective", ok: true, action: "criteria_approve", objectiveId: "obj-1" },
       { seq: 2, at: 30_000, kind: "tool", name: "objective", ok: true, action: "criteria_approve", objectiveId: "obj-1" },
     ];
-    const criteriaEntries = commodoreConversationEntries(t, "c1", criteriaTranscript, [], criteriaObjectives, undefined, null, "보리");
-    const ca1Entry = criteriaEntries.find((entry) => entry.id === "c1" && entry.kind === "board-action");
-    const ca2Entry = criteriaEntries.find((entry) => entry.id === "c2" && entry.kind === "board-action");
-    expect(ca1Entry?.kind === "board-action" ? ca1Entry.text : "").toBe("기준 A");
-    expect(ca2Entry?.kind === "board-action" ? ca2Entry.text : "").toBe("- 기준 B\n- 기준 C");
+    const criteria = projectCommodoreObjectiveSplit({ t, commodoreId: "c1", entries: criteriaTranscript, live: [], objectives: criteriaObjectives });
+    expect(criteria.byObjective.get("obj-1")!.boardActions.map((entry) => entry.text)).toEqual(["기준 A", "- 기준 B\n- 기준 C"]);
   });
 
   it("renders legacy objective aliases and the 5 split board tools with identical activity labels, targets, and read summaries", () => {
@@ -487,13 +458,14 @@ describe("commodore consultation cutoff and dispatch timeline contract", () => {
       { seq: writePairs.length + 2, at: 12_000, kind: "result", outcome: "ok" },
     ];
 
-    const oldConv = commodoreConversationEntries(t, "c1", buildWrites("oldName"), [], boardObjectives, undefined, [], "보리");
-    const newConv = commodoreConversationEntries(t, "c1", buildWrites("newName"), [], boardObjectives, undefined, [], "보리");
-    expect(newConv).toEqual(oldConv);
-    expect(newConv.filter((entry) => entry.kind === "board-action").map((entry) => [entry.actionKey, entry.target?.id])).toEqual([
+    const panelActions = (entries: readonly CommodoreTranscriptEntry[]) =>
+      projectCommodoreObjectiveSplit({ t, commodoreId: "c1", entries, live: [], objectives: boardObjectives }).byObjective.get("obj-compat")!.boardActions;
+    const oldActions = panelActions(buildWrites("oldName"));
+    const newActions = panelActions(buildWrites("newName"));
+    expect(newActions).toEqual(oldActions);
+    expect(newActions.map((entry) => [entry.actionKey, entry.target?.id])).toEqual([
       ["add", "obj-compat"], ["edit", "obj-compat"], ["commence", "obj-compat"], ["criteria_approve", "obj-compat"], ["decision_update", "obj-compat"],
     ]);
-    expect(buildDispatchTimeline(newConv, "ko", false)).toEqual(buildDispatchTimeline(oldConv, "ko", false));
 
   });
 });
@@ -948,7 +920,7 @@ describe("commodore objective panel visibility split (main chat vs objective pan
 });
 
 describe("commodore archive report projection contract", () => {
-  it("integrates successful archive/remove into reply report goals while preserving deletions, other board actions, failures, and no-text fallbacks", () => {
+  it("merges archived goals into replies and hides standalone tool rows in main and read-only chat", () => {
     const t = getT("ko");
     const liveObjectives = [
       { id: "obj-new", title: "새 후속 목표", createdAt: 1_000, done: null, removed: null, commenced: false, planning: false, stopped: false, running: false, awaitingReview: false, awaitingHandoff: false, decisions: [], actions: [] },
@@ -981,16 +953,11 @@ describe("commodore archive report projection contract", () => {
       { seq: 17, at: 4_100, kind: "tool", name: "objective_manage", action: "remove", ok: true },
       { seq: 18, at: 4_200, kind: "text", text: "예전 방식으로 정리했어." },
       { seq: 19, at: 4_250, kind: "result", outcome: "ok" },
+      { seq: 20, at: 4_300, kind: "tool", name: "commodores", action: "create", ok: true, commodoreId: "c2", alias: "플릿 크롬" },
     ];
 
     const main = commodoreConversationEntries(t, "c1", transcript, [], liveObjectives, undefined, [], "보리");
-    const boardActions = main.filter((entry) => entry.kind === "board-action");
-
-    // 순수 보관 성공(c2, c7)은 별도 목표 정리/보관 카드로 나오지 않고, 다른 작업(c3)·혼합 삭제(c8)·순수 삭제(c9)·무응답 폴백(c14)·구버전(c17)은 보존된다.
-    expect(boardActions.map((entry) => entry.id)).toEqual(["c3", "c8", "c9", "c14", "c17"]);
-    expect(boardActions.find((entry) => entry.id === "c8")?.target).toEqual({ label: "혼합 삭제 대상" });
-    expect(boardActions.find((entry) => entry.id === "c9")?.target).toEqual({ label: "순수 삭제 대상" });
-    expect(boardActions.find((entry) => entry.id === "c14")).toMatchObject({ objectiveId: "obj-silent", target: { id: "obj-silent", label: "무응답 보관 목표" } });
+    expect(main.some((entry) => entry.kind === "board-action")).toBe(false);
 
     // 사령관 응답 말풍선 상단 report에 보관된 목표들이 `archive` 상태로 정확히 실린다(기존 무상태 report도 보강).
     const c4 = main.find((entry) => entry.id === "c4");
@@ -1004,9 +971,8 @@ describe("commodore archive report projection contract", () => {
     // 턴 실패 경고는 숨기지 않는다.
     expect(main.some((entry) => entry.kind === "note" && entry.id === "c15")).toBe(true);
 
-    // 데스크톱 분리 투영에서도 순수 삭제·혼합 삭제·무응답 폴백이 오른쪽 패널로 사라지지 않고 메인 대화에 유지된다.
     const split = projectCommodoreObjectiveSplit({ t, commodoreId: "c1", entries: transcript, live: [], objectives: liveObjectives, finished: [], name: "보리" });
-    expect(split.mainEntries.filter((entry) => entry.kind === "board-action").map((entry) => entry.id)).toEqual(["c8", "c9", "c14", "c17"]);
+    expect(split.mainEntries.some((entry) => entry.kind === "board-action")).toBe(false);
     expect(split.byObjective.get("obj-new")?.boardActions.map((entry) => entry.id)).toEqual(["c3"]);
 
     // 진행 중 턴에서 순수 보관 도구 직후 아직 응답이 오기 전에는 별도 '목표 정리' 카드가 깜빡이지 않는다.

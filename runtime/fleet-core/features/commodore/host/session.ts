@@ -884,7 +884,7 @@ function describeTool(rawName: string, input: unknown, boardWrites: ReadonlyMap<
     const called = str("action");
     const action = called && writes.has(called) ? called : undefined;
     // 보드 쓰기 중 지휘관에게 보낸 첨언(context)·사유(reason/why)는 기존 summary 슬롯(1000자 상한)에 마스킹해 남겨
-    // 사령관 채팅의 인라인 목표 흐름 인스펙터가 턴이 지난 뒤에도 판단 맥락을 열어 볼 수 있게 한다.
+    // 목표 상세 패널이 턴이 지난 뒤에도 판단 맥락을 열어 볼 수 있게 한다.
     const remarkKey =
       action === "plan" || action === "commence" || action === "steer" || action === "extend" ? "context"
       : action === "hand_to_person" || action === "archive" || action === "remove" || action === "merge" ? "reason"

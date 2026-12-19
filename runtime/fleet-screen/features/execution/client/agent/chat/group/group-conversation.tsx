@@ -25,8 +25,8 @@ import { getT } from "../../i18n/index.js";
 import type { ConversationMessageReport, ConversationParticipant, ConversationSpeaker, GroupTimelineEntry, GroupTimelineSnapshot } from "../../../../shared/conversation/types.js";
 import type { AgentConversationEntry, AgentConversationProps } from "../../../../shared/chat-renderer.js";
 import { getGroupT } from "./group-chat-i18n.js";
-import { DispatchAlertNote, DispatchExchangeCard, DispatchFlowBlock } from "./dispatch-flow.js";
-import { buildDispatchTimeline } from "./dispatch-flow-model.js";
+import { DispatchAlertNote, DispatchExchangeCard } from "./dispatch-flow.js";
+import { buildCommodoreTimeline } from "./dispatch-flow-model.js";
 import {
   bubbleShown,
   buildMountedSegments,
@@ -154,12 +154,10 @@ export interface GroupConversationProps {
   readonly onOpenUIDraft?: (draft: string, speaker: ConversationSpeaker) => void;
   /** 말풍선 옆 표식 — 주지 않으면 명부의 에이전트 수로 정한다. 전언 줄에만 서는 상대가 명부에 있는 1:1 대화는 false 를 준다. */
   readonly speakerMarks?: boolean;
-  /** 말풍선·디스패치 턴 위의 발화자 이름표(네임플레이트). 기본 true. 상단 아바타 헤더가 이미 화자를 밝히는 1:1 사령관 대화는 false 를 준다. */
+  /** 말풍선 위의 발화자 이름표(네임플레이트). 기본 true. 상단 아바타 헤더가 이미 화자를 밝히는 1:1 사령관 대화는 false 를 준다. */
   readonly speakerNames?: boolean;
-  /** 사령관 1:1 대화 등에서 연속 보드 행위·자문·질문을 중앙 텍스트 로그 대신 인라인 디스패치 플로우로 묶어 표시한다. */
-  readonly boardActionFlow?: boolean;
-  /** `boardActionFlow`가 켜진 상태에서 인라인 목표 흐름 블록(`dispatch-group`)만 생략하고 자문·질문·경고·일반 대화는 유지한다. */
-  readonly hideDispatchFlow?: boolean;
+  /** 사령관 대화의 자문·질문·경고를 카드로 표시한다. */
+  readonly commodoreExchanges?: boolean;
 }
 
 /** 사령관 기록을 그 행위의 자리로 여는 요청 — 임무 14의 `BoardActionRecordRequest` 와 같은 필드. */
@@ -181,7 +179,7 @@ const END_PIN_GRACE_MS = 600;
 const DEFER_LAYOUT_MIN_ITEMS = 100;
 const EAGER_TAIL_ITEMS = 8;
 
-export function GroupConversation({ presence, snapshot, language, accessibleNames, onOpenReportObjective, onOpenCommodoreRecord, cards, composer, inlineWorking: inlineWorkingRow = false, workingCapsule, composerTopEntries = false, composerLead = null, renderComposerWithWorking, boardActionLabel, empty, older, reveal, fold = false, overlay, decision = null, decisionInComposer = false, computerActor = null, commodoreActivity = null, onOpenUISend, onOpenUIDraft, speakerMarks, speakerNames = true, boardActionFlow = false, hideDispatchFlow = false }: GroupConversationProps) {
+export function GroupConversation({ presence, snapshot, language, accessibleNames, onOpenReportObjective, onOpenCommodoreRecord, cards, composer, inlineWorking: inlineWorkingRow = false, workingCapsule, composerTopEntries = false, composerLead = null, renderComposerWithWorking, boardActionLabel, empty, older, reveal, fold = false, overlay, decision = null, decisionInComposer = false, computerActor = null, commodoreActivity = null, onOpenUISend, onOpenUIDraft, speakerMarks, speakerNames = true, commodoreExchanges = false }: GroupConversationProps) {
   const t = getGroupT(language);
   const { onClick: onCodeCopyClick, announcement: codeCopyAnnouncement } = useCodeBlockCopy(getT(language));
   const relay = useRelayConversation();
@@ -229,15 +227,11 @@ export function GroupConversation({ presence, snapshot, language, accessibleName
   const nearBottomRef = React.useRef(true);
   const programmaticTop = React.useRef<number | null>(null);
 
-  // 그룹 루트는 진행 칩과 말풍선 머리 보고로 접고, 사령관 1:1 대화(`boardActionFlow`)는 연속 보드 행위·자문·질문을 인라인 디스패치 플로우로 묶는다.
   const items = React.useMemo<readonly GroupConversationItem[]>(() => {
-    if (boardActionFlow) {
-      const timeline = buildDispatchTimeline(entries, language ?? "en", snapshot.working.length > 0);
-      return hideDispatchFlow ? timeline.filter((item) => item.kind !== "dispatch-group") : timeline;
-    }
+    if (commodoreExchanges) return buildCommodoreTimeline(entries, language ?? "en");
     return fold ? foldTimeline(entries, snapshot.participants, snapshot.rootObjectiveId) : entries.map((entry): TimelineItem => ({ kind: "entry", entry }));
-  }, [boardActionFlow, hideDispatchFlow, entries, language, snapshot.working.length, fold, snapshot.participants, snapshot.rootObjectiveId]);
-  // 칩·플로우 블록은 말풍선 묶음을 끊는 자리(null)다. 시각 줄은 그 자리의 첫 항목(anchor)으로 센다.
+  }, [commodoreExchanges, entries, language, fold, snapshot.participants, snapshot.rootObjectiveId]);
+  // 칩·자문·질문·경고는 말풍선 묶음을 끊는 자리(null)다. 시각 줄은 그 자리의 첫 항목(anchor)으로 센다.
   const flow = React.useMemo(() => items.map((item) => item.kind === "entry" ? item.entry : null), [items]);
   const anchors = React.useMemo(() => items.map((item) => item.kind === "entry" ? item.entry : item.anchor), [items]);
   // 발화자마다 가장 최근 말풍선 묶음의 꼬리 — 그 표식만 발화자의 지금 상태를 보인다(지난 묶음은 쉼).
@@ -297,17 +291,7 @@ export function GroupConversation({ presence, snapshot, language, accessibleName
     return items.map((item, index) => {
       const anchor = anchors[index]!;
       const hasTimeBreak = breaks.has(anchor.id) && anchor.at !== null;
-      let hasDispatchHead = false;
-      if (item.kind === "dispatch-group") {
-        const prev = items[index - 1];
-        const sameSpeakerPrev =
-          !breaks.has(anchor.id) &&
-          prev?.kind === "entry" &&
-          prev.entry.kind === "message" &&
-          speakerKey(prev.entry.speaker) === speakerKey(item.group.hub);
-        hasDispatchHead = !sameSpeakerPrev;
-      }
-      return resolveCachedEstimatedHeight(cache, itemKeys[index]!, item, { hasTimeBreak, hasDispatchHead, fold, containerWidth });
+      return resolveCachedEstimatedHeight(cache, itemKeys[index]!, item, { hasTimeBreak, fold, containerWidth });
     });
   }, [items, itemKeys, anchors, breaks, fold, viewportMetrics.width]);
 
@@ -1233,33 +1217,6 @@ export function GroupConversation({ presence, snapshot, language, accessibleName
     let body: React.ReactNode;
     if (item.kind === "notes") {
       body = <TurnNotes item={item} language={language} rowKey={rowKey} onStickyStateChange={handleRowStickyChange} />;
-    } else if (item.kind === "dispatch-group") {
-      const prev = items[index - 1];
-      const sameSpeakerPrev =
-        !breaks.has(anchor.id) &&
-        prev?.kind === "entry" &&
-        prev.entry.kind === "message" &&
-        speakerKey(prev.entry.speaker) === speakerKey(item.group.hub);
-      body = (
-        <>
-          {!showName || sameSpeakerPrev ? null : (
-            <DispatchTurnHead
-              speaker={item.group.hub}
-              language={language}
-            />
-          )}
-          <DispatchFlowBlock
-            group={item.group}
-            language={language}
-            onOpenRecord={onOpenCommodoreRecord}
-            openLabel={boardActionLabel}
-            revealedEntryId={reveal?.entryId ?? null}
-            revealedNonce={reveal?.nonce ?? null}
-            rowKey={rowKey}
-            onStickyStateChange={handleRowStickyChange}
-          />
-        </>
-      );
     } else if (item.kind === "exchange") {
       body = (
         <DispatchExchangeCard
@@ -1277,18 +1234,11 @@ export function GroupConversation({ presence, snapshot, language, accessibleName
     } else if (item.kind === "alert-note") {
       body = <DispatchAlertNote entry={item.entry} language={language} />;
     } else {
-      const prevItem = items[index - 1];
-      const continuedAfterDispatch =
-        !breaks.has(item.entry.id) &&
-        prevItem?.kind === "dispatch-group" &&
-        item.entry.kind === "message" &&
-        speakerKey(item.entry.speaker) === speakerKey(prevItem.group.hub);
       body = (
         <TimelineEntry
           entry={item.entry}
           previous={flow[index - 1] ?? undefined}
           breakBefore={breaks.has(item.entry.id)}
-          continuedAfterDispatch={continuedAfterDispatch}
           tail={runTails.has(item.entry.id)}
           live={liveTails.has(item.entry.id)}
           participants={snapshot.participants}
@@ -1802,34 +1752,11 @@ function tailExcerpt(text: string, max: number): string {
   return last.length > max ? `…${last.slice(-max)}` : last;
 }
 
-/** 사령관 1:1 턴 통합 머리줄 — 디스패치 플로우와 이어지는 말풍선이 하나의 발화자 이름 아래로 묶이게 한다. */
-function DispatchTurnHead({
-  speaker: rawSpeaker,
-  language,
-}: {
-  readonly speaker: ConversationSpeaker;
-  readonly language: ConsoleLocale | undefined;
-}) {
-  const t = getGroupT(language);
-  const sectionOf = React.useContext(ConversationSpeakerSection);
-  const speaker = rawSpeaker.kind === "commodore"
-    ? { ...rawSpeaker, name: commodoreDisplayName(rawSpeaker.name, t("group.commodore")) }
-    : rawSpeaker;
-  const section = sectionOf?.(speaker) ?? null;
-  return (
-    <div className="dispatch-flow-turn-head">
-        <SpeakerName speaker={speaker} className="group-chat-agent-name" avatarTone section={section} />
-    </div>
-  );
-}
-
-const TimelineEntry = React.memo(function TimelineEntry({ entry, previous, breakBefore, continuedAfterDispatch = false, tail, live, participants, language, onOpenReportObjective, onOpenCommodoreRecord, boardActionLabel, capped = false, deferLayout, report, showMark = true, showName = true, onOpenRelay, onOpenUISend, onOpenUIDraft, rowKey, onStickyStateChange }: {
+const TimelineEntry = React.memo(function TimelineEntry({ entry, previous, breakBefore, tail, live, participants, language, onOpenReportObjective, onOpenCommodoreRecord, boardActionLabel, capped = false, deferLayout, report, showMark = true, showName = true, onOpenRelay, onOpenUISend, onOpenUIDraft, rowKey, onStickyStateChange }: {
   readonly entry: AgentConversationEntry;
   readonly previous: AgentConversationEntry | undefined;
   /** 이 말 앞에 가운데 시각 줄이 선다 — 같은 발화자의 이어진 말이어도 새 묶음의 머리다. */
   readonly breakBefore: boolean;
-  /** 바로 앞의 디스패치 플로우가 이미 같은 발화자의 턴 머리줄을 세웠다. */
-  readonly continuedAfterDispatch?: boolean;
   readonly tail: boolean;
   readonly live: boolean;
   readonly participants: GroupTimelineSnapshot["participants"];
@@ -1852,7 +1779,7 @@ const TimelineEntry = React.memo(function TimelineEntry({ entry, previous, break
   readonly onStickyStateChange?: ((rowKey: string, sticky: boolean) => void) | undefined;
 }) {
   switch (entry.kind) {
-    case "message": return <MessageBubble entry={entry} continued={(continuedAfterDispatch || sameSpeaker(previous, entry)) && !breakBefore} tail={tail} live={live} participants={participants} language={language} onOpenReportObjective={onOpenReportObjective} capped={capped} deferLayout={deferLayout} report={report} showMark={showMark} showName={showName} onOpenUISend={onOpenUISend} onOpenUIDraft={onOpenUIDraft} rowKey={rowKey} onStickyStateChange={onStickyStateChange} />;
+    case "message": return <MessageBubble entry={entry} continued={sameSpeaker(previous, entry) && !breakBefore} tail={tail} live={live} participants={participants} language={language} onOpenReportObjective={onOpenReportObjective} capped={capped} deferLayout={deferLayout} report={report} showMark={showMark} showName={showName} onOpenUISend={onOpenUISend} onOpenUIDraft={onOpenUIDraft} rowKey={rowKey} onStickyStateChange={onStickyStateChange} />;
     case "delegation": return <RelayLine entry={entry} language={language} onOpen={onOpenRelay} />;
     case "member-joined":
     case "member-left": return <MembershipLine entry={entry} language={language} />;
@@ -1864,7 +1791,7 @@ const TimelineEntry = React.memo(function TimelineEntry({ entry, previous, break
   }
 }, (before, after) => {
   if (before.entry !== after.entry || before.live !== after.live || before.language !== after.language || before.onOpenReportObjective !== after.onOpenReportObjective || before.onOpenCommodoreRecord !== after.onOpenCommodoreRecord || before.boardActionLabel !== after.boardActionLabel || before.onOpenRelay !== after.onOpenRelay || before.onOpenUISend !== after.onOpenUISend || before.onOpenUIDraft !== after.onOpenUIDraft || before.rowKey !== after.rowKey || before.onStickyStateChange !== after.onStickyStateChange) return false;
-  if (before.breakBefore !== after.breakBefore || before.continuedAfterDispatch !== after.continuedAfterDispatch || before.tail !== after.tail || before.capped !== after.capped || before.deferLayout !== after.deferLayout || before.report !== after.report || before.showMark !== after.showMark || before.showName !== after.showName) return false;
+  if (before.breakBefore !== after.breakBefore || before.tail !== after.tail || before.capped !== after.capped || before.deferLayout !== after.deferLayout || before.report !== after.report || before.showMark !== after.showMark || before.showName !== after.showName) return false;
   // 결정 답 줄은 받는 이(지휘관)를 참여자에서 읽는다 — 명부가 늦게 와도 그 표식이 선다.
   if (after.entry.kind === "decision-answer") {
     const commander = (participants: readonly ConversationParticipant[]) => participants.find((participant) => participant.speaker.kind === "commander")?.speaker;

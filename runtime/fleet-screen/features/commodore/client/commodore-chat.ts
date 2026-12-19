@@ -102,31 +102,7 @@ export function commodoreConversationEntries(t: T, theaterId: string, entries: r
   // 실패한 턴의 1줄 요약 — 바로 뒤의 재시도 예약(error 줄)이 같은 실패를 한 줄로 잇는다.
   let failureDetail: string | undefined;
   // 보관 성공 전용 archive/remove 도구는 후속 사령관 응답의 보고 목표 줄로 통합한다.
-  // 텍스트 없이 턴이 닫히면 기록이 사라지지 않게 보드 행위 줄로 폴백한다.
   let pendingArchiveTools: Extract<CommodoreTranscriptEntry, { kind: "tool" }>[] = [];
-  const flushUnreportedArchiveTools = () => {
-    if (pendingArchiveTools.length === 0) return;
-    for (const tool of pendingArchiveTools) {
-      const archived = tool.archived ?? [];
-      const reason = actionReason(theaterId, index, tool) ?? "";
-      const action = actionWord(t, tool.action!);
-      const multi = archived.length > 1;
-      for (const item of archived) {
-        out.push({
-          kind: "board-action",
-          id: multi ? `c${tool.seq}:${item.id}` : `c${tool.seq}`,
-          at: tool.at,
-          speaker: commodore,
-          objectiveId: item.id,
-          action,
-          actionKey: tool.action!,
-          target: { id: item.id, label: item.title },
-          text: reason,
-        });
-      }
-    }
-    pendingArchiveTools = [];
-  };
   for (const [position, entry] of entries.entries()) {
     switch (entry.kind) {
       case "message": {
@@ -178,17 +154,11 @@ export function commodoreConversationEntries(t: T, theaterId: string, entries: r
         replyTurn = entry.turnId;
         break;
       }
-      case "tool": {
-        if (isPureArchivedTool(entry)) {
-          pendingArchiveTools.push(entry);
-          break;
-        }
-        const boardAction = commodoreBoardActionFromTool(t, theaterId, index, commodore, entry);
-        if (boardAction) out.push(boardAction);
+      case "tool":
+        if (isPureArchivedTool(entry)) pendingArchiveTools.push(entry);
         break;
-      }
       case "result":
-        flushUnreportedArchiveTools();
+        pendingArchiveTools = [];
         if (entry.outcome === "error") {
           if (hiddenFailures.has(position)) { failureDetail = undefined; break; }
           // 바로 뒤의 재시도 예약(error 줄)이 같은 실패다 — 두 줄 경고 대신 그 한 줄에 요약을 실어 보낸다.
@@ -199,13 +169,13 @@ export function commodoreConversationEntries(t: T, theaterId: string, entries: r
         break;
       // 세션 교대 자체는 세우지 않고, 고른 모델 대신 다른 모델로 돈다는 안내만 남긴다 — 사람이 모델을 다시 골라야 할 수 있다.
       case "session": {
-        flushUnreportedArchiveTools();
+        pendingArchiveTools = [];
         const fallback = entry.reason ? fallbackWord(t, entry.reason) : "";
         if (fallback) out.push({ kind: "note", id: `c${entry.seq}`, at: entry.at, text: fallback });
         break;
       }
       case "error": {
-        flushUnreportedArchiveTools();
+        pendingArchiveTools = [];
         const detail = failureDetail ?? entry.detail;
         failureDetail = undefined;
         if (hiddenFailures.has(position)) break;
@@ -219,7 +189,7 @@ export function commodoreConversationEntries(t: T, theaterId: string, entries: r
       case "skipped":
         out.push({ kind: "note", id: `c${entry.seq}`, at: entry.at, tone: "warn", text: t("commodore.log.skipped", { reason: failureWord(t, entry.code, entry.detail) }) });
         break;
-      // 물음과 답은 보드 행위 줄과 같은 가운데 줄이다 — 물음은 사령관, 답은 사람이 낸 줄. 펼치면 이유·질문(답)이 선다.
+      // 질문과 답변은 correlationId로 연결해 한 카드에 표시한다.
       case "ask": {
         const status = askStatusWord(t, entry.askId, asks);
         const target = objectiveTarget(t, index, entry.objective?.id, entry.objective?.title);
@@ -233,7 +203,7 @@ export function commodoreConversationEntries(t: T, theaterId: string, entries: r
           action: t("commodore.board.ask.answered"), actionKey: "ask-answered", correlationId: entry.askId, target: {}, text: entry.answers.map((answer) => `${answer.question}\n\n→ ${answerWords(answer)}`).join("\n\n") });
         break;
       case "wake":
-        flushUnreportedArchiveTools();
+        pendingArchiveTools = [];
         break;
       case "compacted":
       case "thinking":
@@ -499,17 +469,11 @@ function actionReason(theaterId: string, index: CommodoreObjectiveIndex, tool: E
   return undefined;
 }
 
-/**
- * 곁 칸·목표 대화가 가리킨 시각의 줄 — 그 시각 뒤 1분 안의 첫 행위 줄(보드 행위 시각은 기록 줄보다 조금 앞선다), 없으면 그 시각
- * 이하의 마지막 줄. 기록 창이 그 시각까지 닿지 않으면 null 이다(더 읽어야 한다).
- */
+/** 가리킨 시각까지 표시된 마지막 대화 항목. 아직 없으면 이전 기록을 더 읽는다. */
 export function commodoreConversationTarget(entries: readonly AgentConversationEntry[], at: number): string | null {
-  const action = entries.find((entry) => entry.kind === "board-action" && !entry.status?.failed && entry.at !== null && entry.at >= at && entry.at - at <= 60_000);
-  if (action) return action.id;
   let found: string | null = null;
   for (const entry of entries) {
     if (entry.at === null) continue;
-    if (entry.kind === "board-action" && entry.status?.failed) continue;
     if (entry.at <= at) found = entry.id;
     else break;
   }
@@ -555,13 +519,11 @@ export function commodoreBoardActionFromTool(
   entry: Extract<CommodoreTranscriptEntry, { kind: "tool" }>,
 ): Extract<AgentConversationEntry, { kind: "board-action" }> | null {
   if (!entry.action || entry.ok === false) return null;
-  // 해낸 자문 답은 그 답의 말풍선(보드의 자문 기록)이 말한다 — 같은 행위를 가운데 줄로 겹쳐 세우지 않는다.
-  if (entry.action === "consult_answer") return null;
-  // 보관 성공 전용 archive/remove 는 별도 「목표 정리」 흐름 카드 대신 후속 사령관 응답의 보고 목표 줄로 통합한다.
-  if (isPureArchivedTool(entry)) return null;
-  const rawTarget = createdCommodoreTarget(entry) ?? objectiveTarget(t, index, entry.objectiveId, entry.title);
+  // 자문 답은 자문 기록에, 보관은 후속 응답의 보고 목표에 표시한다.
+  if (entry.action === "consult_answer" || entry.action === "archive" || entry.action === "remove" || isCreatedCommodoreTool(entry)) return null;
+  const rawTarget = objectiveTarget(t, index, entry.objectiveId, entry.title);
   const target = entry.deletedCount && !rawTarget.id && entry.title ? { label: entry.title } : rawTarget;
-  const targetState = createdCommodoreTarget(entry) ? undefined : objectiveLiveStatus(t, index, entry.objectiveId);
+  const targetState = objectiveLiveStatus(t, index, entry.objectiveId);
   return {
     kind: "board-action",
     id: `c${entry.seq}`,
@@ -576,8 +538,8 @@ export function commodoreBoardActionFromTool(
   };
 }
 
-export function isCreatedCommodoreTool(tool: Extract<CommodoreTranscriptEntry, { kind: "tool" }>): boolean {
-  return createdCommodoreTarget(tool) !== undefined;
+function isCreatedCommodoreTool(tool: Extract<CommodoreTranscriptEntry, { kind: "tool" }>): boolean {
+  return COMMODORES_TOOL_NAMES.has(tool.name) && tool.action === "create" && tool.ok !== false && !!tool.commodoreId && !!tool.alias;
 }
 
 /** 답의 첫 줄. 접힌 줄·메인 1줄 알림 요약에서 마크다운 기호를 걷고 한 줄만 뽑는다. */
@@ -589,12 +551,6 @@ export function plainFirstLine(text: string): string {
     .replace(/\*\*(.*?)\*\*/g, "$1")
     .replace(/`([^`]*)`/g, "$1")
     .trim();
-}
-
-/** 생성 결과의 사령관 참조. */
-function createdCommodoreTarget(tool: Extract<CommodoreTranscriptEntry, { kind: "tool" }>): ConversationReference | undefined {
-  return COMMODORES_TOOL_NAMES.has(tool.name) && tool.action === "create" && tool.ok !== false && tool.commodoreId && tool.alias
-    ? { id: `commodore:${tool.commodoreId}`, label: tool.alias } : undefined;
 }
 
 /**

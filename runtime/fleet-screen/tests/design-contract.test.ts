@@ -2515,9 +2515,7 @@ describe("Effort track interaction grammar", () => {
     }
 
     // 진행 중 표시(흐르는 선·패킷·노드 빛·펄스)·외곽선·연결선·임무 숫자는 --flow-accent* 채널을 소비한다.
-    expect(dispatchFlow).toMatch(/\.dispatch-flow-canvas \{[^}]*border: 1px solid var\(--flow-accent-rim\);/);
     expect(dispatchFlow).toMatch(/\.dispatch-flow-live-dot \{[^}]*background: var\(--flow-accent\);/);
-    expect(dispatchFlow).toMatch(/\.dispatch-flow-wire\.is-live \{[^}]*stroke: var\(--flow-accent\);/);
 
     expect(commanderFlow).toMatch(/\.commander-flow-shell \{[^}]*border: 1px solid var\(--flow-accent-rim\);/);
     expect(commanderFlow).toMatch(/\.commander-flow-spine-fill \{[^}]*var\(--flow-accent\)/);
@@ -2534,8 +2532,6 @@ describe("Effort track interaction grammar", () => {
     expect(missionDock).toMatch(/\.objectives-mission-dock-node\.is-running \.objectives-mission-dock-num \{[^}]*background: var\(--flow-accent\);[\s\S]*?color: var\(--flow-accent-on\);/);
 
     // 상태 신호(대기 청록·오류 빨강·경고 호박)와 상태 글자는 아바타 색으로 치환되지 않고 원 채널에 남는다.
-    expect(dispatchFlow).toMatch(/\.dispatch-flow-wire\.is-warn \{[^}]*var\(--warn\)/);
-    expect(dispatchFlow).toMatch(/\.dispatch-flow-wire\.is-fail \{[^}]*var\(--coral\)/);
     expect(dispatchFlow).toMatch(/\.dispatch-flow-state\.is-active,\s*\.dispatch-flow-state\.is-live \{[^}]*color: var\(--aurora-ink\);/);
     expect(dispatchFlow).toMatch(/\.dispatch-alert\.is-warn \.dispatch-alert-title \{[^}]*color: var\(--warn-ink\);/);
 

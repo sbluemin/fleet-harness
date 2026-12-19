@@ -89,8 +89,6 @@ export interface CommodoreChatPaneProps {
   readonly composerActions?: boolean | undefined;
   /** 메인 Console 데스크톱 사령관 대화에서 자문·목표 보드 동작을 오른쪽 목표 패널로 분리한다. */
   readonly separateObjectives?: boolean | undefined;
-  /** 컴패니언 사령관 채팅처럼 인라인 목표 흐름 카드(DispatchFlowBlock)만 숨기고 자문·질문·일반 대화는 유지한다. */
-  readonly hideDispatchFlow?: boolean | undefined;
   /** 호스트가 직접 주입할 대화 렌더러. 생략 시 `installCommodoreState`가 등록한 렌더러를 쓴다. */
   readonly Conversation?: ReturnType<typeof commodoreConversationRenderer> | undefined;
   /** 제어형 실패 한 줄(메인 창은 머리 pill 비우기 단추와 공유). */
@@ -131,7 +129,6 @@ export function CommodoreChatPane({
   chatWidth,
   composerActions = false,
   separateObjectives = false,
-  hideDispatchFlow = false,
   Conversation: conversationOverride,
   failure: controlledFailure,
   onFailureChange,
@@ -243,16 +240,17 @@ export function CommodoreChatPane({
     }
   }
 
-  // 곁 칸·목표 대화가 가리킨 시각이 읽은 창보다 앞이면, 그 시각에 닿을 때까지 이전 쪽을 읽는다(상한 있음).
+  // 도구만 있는 페이지는 가리킨 시각에 닿아도 표시할 대화가 없으므로 이전 쪽을 더 읽는다.
   const revealPages = useRef<{ nonce: number; pages: number }>({ nonce: -1, pages: 0 });
   useEffect(() => {
     if (!reveal || loadingOlder) return;
     const firstAt = entries[0]?.at;
     if (revealPages.current.nonce !== reveal.nonce) revealPages.current = { nonce: reveal.nonce, pages: 0 };
-    if (hasMore && (firstAt === undefined || firstAt > reveal.at) && revealPages.current.pages < REVEAL_PAGE_LIMIT) {
+    const needsOlder = firstAt === undefined || firstAt > reveal.at || (!target && reveal.match !== "message");
+    if (hasMore && needsOlder && revealPages.current.pages < REVEAL_PAGE_LIMIT) {
       revealPages.current.pages += 1;
       readOlder();
-    } else if (reveal.match === "message" && transcriptLoaded && !target) {
+    } else if (transcriptLoaded && !target) {
       onConsumeReveal?.(reveal.nonce);
     }
   }, [reveal, hasMore, entries, loadingOlder, readOlder, transcriptLoaded, target, onConsumeReveal]);
@@ -407,8 +405,7 @@ export function CommodoreChatPane({
                   reveal={revealEntry}
                   onOpenReportObjective={onOpenReportObjective}
                   openBoardAction={openBoardAction}
-                  boardActionFlow
-                  {...(hideDispatchFlow ? { hideDispatchFlow } : {})}
+                  commodoreExchanges
                   references={references}
                   openUIOpen={openUIOpen}
                   cards={readOnly ? null : <CommodoreCliFailureCard t={t} commodoreId={commodoreId} {...(view?.state.model ? { model: view.state.model } : {})} entries={entries} onFail={fail} />}

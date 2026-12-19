@@ -3374,7 +3374,7 @@ function CompanionCommodoreConversation({
   const openBoardAction = useMemo(() => ({
     label: t("commodore.trail.open"),
     open: (entry: { readonly objectiveId: string }) => {
-      if (entry.objectiveId && !entry.objectiveId.startsWith("commodore:")) {
+      if (entry.objectiveId) {
         onSelectObjective(entry.objectiveId);
       }
     },
@@ -3493,7 +3493,6 @@ function CompanionCommodoreConversation({
       alternateBody={mapScreen}
       inlineWorking
       composerSettings
-      hideDispatchFlow
       beforeComposer={chatOpen && !refreshingBoard && !objectiveDrawerOpen && !mapScreen ? (
         <RecentObjectiveLink store={store} commodoreId={commodoreId} host={dockHostEl} strings={strings} onSelect={onSelectObjective} />
       ) : null}
