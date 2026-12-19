@@ -83,17 +83,26 @@ export function createObjectiveActions(ctx: ObjectivesFeatureDeps, store: Object
   return {
     // 첨부 등 바이트를 받는 경계도 같은 실행 중 편집 규칙과 귀속을 쓴다.
     unlessBusy, steerable, edited, markEdited,
-    patch: steerable(({ patch }: Ref & { patch: PatchObjectiveInput }) => only(patch, ["title", "note", "launch"]), ({ objectiveId, patch }) => edited(objectiveId, [
-      ...(patch.title !== undefined ? ["title" as const] : []), ...(patch.note !== undefined ? ["note" as const] : []),
-    ], async () => {
+    patch: steerable(({ patch }: Ref & { patch: PatchObjectiveInput }) => only(patch, ["title", "note", "launch"]), async ({ objectiveId, patch }) => {
       const { title, launch: preset, ...own } = patch;
+      const before = store.find(objectiveId);
       if (title !== undefined) await launch.rename(objectiveId, title);
       if (preset) await launch.setPreset(objectiveId, preset);
-      if (Object.keys(own).length) return store.patch(objectiveId, { ...own, ...(own.planRequest !== undefined ? { planRequestBy: actor } : {}) });
-      const found = store.find(objectiveId);
-      if (!found) throw new ObjectiveStoreError("unknown_objective");
-      return found;
-    })),
+      const current = title !== undefined || preset ? store.find(objectiveId) : before;
+      if (!current) throw new ObjectiveStoreError("unknown_objective");
+      const kinds: ObjectiveEditKind[] = [];
+      if (title !== undefined) kinds.push("title");
+      if (own.note !== undefined) kinds.push("note");
+      // 제목·기동 좌표는 별도 경계에서 먼저 바뀐다. 보드에 쓸 내용이 있으면 편집 기록도 그 쓰기에 싣는다.
+      const changed = current === before
+        ? own.note !== undefined && own.note !== current.note
+        : kinds.length > 0 && !isDeepStrictEqual(boardContent(before), boardContent({ ...current, note: own.note ?? current.note }));
+      if (Object.keys(own).length) {
+        const input = { ...own, ...(own.planRequest !== undefined ? { planRequestBy: actor } : {}) };
+        return objective(store.patch(objectiveId, input, changed ? { kinds, by: actor } : undefined));
+      }
+      return objective(changed ? markEdited(objectiveId, kinds) : current);
+    }),
     editBrief: steerable(() => true, ({ objectiveId, brief, attachments }: Ref & { brief: string; attachments: readonly BriefAttachmentInput[] }) =>
       objective(store.briefEdit(objectiveId, brief, attachments, actor))),
     // 빈 선택 완료도 후속 선택을 끝낸다 — 완료된 목표에서는 더 이상 후속을 고르지 못하므로 넘긴 후속 선택을 함께 지키고,

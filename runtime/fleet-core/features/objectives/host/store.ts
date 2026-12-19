@@ -238,7 +238,7 @@ export interface ObjectiveStore {
   tidyMerge(targetId: string, sourceIds: readonly string[], by: TidyActor): Objective;
   /** 옛 정리 표시를 무손실 보관으로 이관했다 — Objective이 보관된 뒤에만 확정한다. */
   migratedRemoval(objectiveId: string): Objective;
-  patch(objectiveId: string, input: ObjectivePatch): Objective;
+  patch(objectiveId: string, input: ObjectivePatch, edit?: { kinds: readonly ObjectiveEditKind[]; by: ObjectiveActor }): Objective;
   /** Objective 쪽 값(제목·그룹·모델)이 바뀌었다 — 저장은 그대로, 합친 화면 모양만 다시 방송한다. */
   refresh(objectiveId: string): void;
   /** 현재 세션의 실패 ledger — 모델 턴이나 영속 목표 기록과 별개다. */
@@ -1492,13 +1492,16 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
       for (const id of sources) store.removePending(id);
       return result;
     },
-    patch: (objectiveId, input) => update(objectiveId, (stored) => ({
-      ...stored,
-      ...(input.note !== undefined ? { note: input.note } : {}),
-      ...(input.planRequest !== undefined ? { planRequest: input.planRequest, planRequestBy: input.planRequestBy ?? "human" } : {}),
-      ...(input.dueDate !== undefined ? { dueDate: input.dueDate ?? undefined } : {}),
-      ...(input.today !== undefined ? { today: input.today ? true as const : undefined } : {}),
-    })),
+    patch: (objectiveId, input, edit) => update(objectiveId, (stored) => {
+      const next = {
+        ...stored,
+        ...(input.note !== undefined ? { note: input.note } : {}),
+        ...(input.planRequest !== undefined ? { planRequest: input.planRequest, planRequestBy: input.planRequestBy ?? "human" } : {}),
+        ...(input.dueDate !== undefined ? { dueDate: input.dueDate ?? undefined } : {}),
+        ...(input.today !== undefined ? { today: input.today ? true as const : undefined } : {}),
+      };
+      return edit ? editedStored(next, edit.kinds, edit.by) : next;
+    }),
 
     memberFailure: (memberId) => storedFailure(storedMemberOf(memberId)?.failure),
     settleMemberFailure(memberId, failure) {

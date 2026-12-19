@@ -111,6 +111,23 @@ function isViewportResizing(): boolean {
 function isBrowserPanelMotion(): boolean {
   return typeof document !== "undefined" && document.documentElement.dataset.browserPanelMotion === "true";
 }
+
+function isStageMotionDisabled(): boolean {
+  if (prefersReducedMotion()) return true;
+  if (typeof document === "undefined") return false;
+  const motion = document.documentElement.dataset.stateMotion;
+  return motion === "stepped" || motion === "inactive";
+}
+
+function findObjectiveListRowFocusTarget(listEl: HTMLElement | null, objectiveId: string): HTMLElement | null {
+  if (!listEl) return null;
+  for (const item of listEl.querySelectorAll<HTMLElement>("[data-objective-panel-item]")) {
+    if (item.dataset.objectivePanelItem === objectiveId) {
+      return item.querySelector<HTMLElement>(".side-bar-cluster-row-main") ?? item;
+    }
+  }
+  return null;
+}
 const GoalsTabGlyph = () => (
   <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
     <circle cx="8" cy="8" r="5.5" />
@@ -880,12 +897,14 @@ export function CommodoreObjectivePanel({
     [t, commodoreId, entries, live, allGoals, view?.state.asks, index.finished, name, consultationCutoff],
   );
 
+  const lastRowRef = useRef<string | null>(null);
   const handleEscape = useCallback((event: globalThis.KeyboardEvent) => {
     event.preventDefault();
     if (panelState.expandedObjectiveId) {
       const closingId = panelState.expandedObjectiveId;
       setExpandedObjective(commodoreId, null);
       if (consumeObjectiveDetailReturn(closingId)) {
+        lastRowRef.current = null;
         event.stopPropagation();
       }
     } else if (isDrawerViewport) {
@@ -968,6 +987,7 @@ export function CommodoreObjectivePanel({
   const handleClosePanel = useCallback(() => {
     const closingId = panelState.expandedObjectiveId;
     if (closingId && consumeObjectiveDetailReturn(closingId)) {
+      lastRowRef.current = null;
       setExpandedObjective(commodoreId, null);
       return;
     }
@@ -979,6 +999,7 @@ export function CommodoreObjectivePanel({
     const closingId = panelState.expandedObjectiveId;
     closeObjectivePanelDrawer(commodoreId);
     if (closingId && consumeObjectiveDetailReturn(closingId)) {
+      lastRowRef.current = null;
       setExpandedObjective(commodoreId, null);
     }
   }, [commodoreId, panelState.expandedObjectiveId]);
@@ -995,6 +1016,27 @@ export function CommodoreObjectivePanel({
     return () => window.clearTimeout(timer);
   }, [expandedId, visible]);
   const shownId = expandedId ?? leavingId;
+  // 상세 진입 슬라이드가 끝난 뒤에는 inert 목록 본문과 아바타 마운트를 내려 반복 렌더를 줄이고,
+  // 목록 복귀 시에는 같은 커밋에서 즉시 마운트해 최신 상태·스크롤·포커스를 복원한다.
+  const detailOpen = expandedId !== null;
+  const [listOwner, setListOwner] = useState(detailOpen ? null : commodoreId);
+  const showList = !detailOpen || listOwner === commodoreId;
+  const listRef = useRef<HTMLDivElement | null>(null);
+  const listScroll = useRef({ commodoreId, top: 0 });
+
+  useLayoutEffect(() => {
+    if (!detailOpen) {
+      setListOwner(commodoreId);
+      return;
+    }
+    if (!showList || !visible || isStageMotionDisabled()) {
+      setListOwner(null);
+      return;
+    }
+    const timer = window.setTimeout(() => setListOwner(null), 350);
+    return () => window.clearTimeout(timer);
+  }, [commodoreId, detailOpen, showList, visible]);
+
   // 마운트·사령관 전환 시 이미 펼쳐진 목표 상세를 복원할 때는 사령관 입력창 포커스를 빼앗지 않는다.
   // 같은 사령관 화면에서 패널이 보인 채 사용자가 목표 상세로 새로 진입할 때만 뒤로 버튼으로 초점을 옮긴다.
   const [detailAutoFocus, setDetailAutoFocus] = useState<{
@@ -1013,13 +1055,24 @@ export function CommodoreObjectivePanel({
       active: visible && detailAutoFocus.commodoreId === commodoreId && expandedId !== null,
     });
   }
-  const lastRow = useRef<HTMLElement | null>(null);
+  // 사라지는 행의 DOM을 잡아 두지 않고, 같은 목록으로 돌아올 때만 위치와 초점을 복원한다.
   useLayoutEffect(() => {
-    if (!expandedId && lastRow.current?.isConnected) {
-      lastRow.current.focus({ preventScroll: true });
-      lastRow.current = null;
+    const list = listRef.current;
+    if (listScroll.current.commodoreId !== commodoreId) {
+      listScroll.current = { commodoreId, top: 0 };
+      lastRowRef.current = null;
     }
-  }, [expandedId]);
+    if (expandedId) {
+      if (lastRowRef.current !== expandedId) lastRowRef.current = null;
+      if (list?.firstElementChild) listScroll.current.top = list.scrollTop;
+      return;
+    }
+    if (list) list.scrollTop = listScroll.current.top;
+    if (lastRowRef.current) {
+      findObjectiveListRowFocusTarget(list, lastRowRef.current)?.focus({ preventScroll: true });
+      lastRowRef.current = null;
+    }
+  }, [commodoreId, expandedId]);
 
   const renderObjectiveItem = (item: SideBarRowItem) => {
     const objectiveId = commanderObjectiveId(item.layout.cluster);
@@ -1066,7 +1119,7 @@ export function CommodoreObjectivePanel({
             compactObjective={objectiveId !== null}
             trailing={trailingMark}
             onFocus={(id) => {
-              lastRow.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+              lastRowRef.current = id;
               setExpandedObjective(commodoreId, id);
             }}
             onContextMenu={(row, anchor, returnFocus, focusFirst) => openCommanderRowMenu({ item: row, anchor, returnFocus, focusFirst })}
@@ -1169,44 +1222,53 @@ export function CommodoreObjectivePanel({
             ) : null}
           </div>
           <div className="commodore-objective-panel-stage">
-            <div className="commodore-objective-panel-list" inert={!!expandedId}>
-              <div className="commodore-objective-panel-list-content">
-                {!hasAnyRows ? (
-                  <p className="commodore-objective-panel-empty">{t("commodore.panel.emptyList")}</p>
-                ) : !hasVisibleRows ? (
-                  <p className="commodore-objective-panel-empty">{t("commodore.panel.emptyFiltered")}</p>
-                ) : (
-                  <>
-                    {visibleActive.map(renderObjectiveItem)}
-                    {visibleFresh.length > 0 ? (
-                      <ObjectiveStatusSection
-                        key="not-started"
-                        section="not-started"
-                        idBase={sectionIdBase}
-                        label={t("commodore.panel.notStartedSection", { n: visibleFresh.length })}
-                        open={isSectionOpen("not-started")}
-                        onToggle={() => handleToggleSection("not-started")}
-                      >
-                        {visibleFresh.map(renderObjectiveItem)}
-                      </ObjectiveStatusSection>
-                    ) : null}
-                    {visibleCompleted.length > 0 ? (
-                      <ObjectiveStatusSection
-                        key="completed"
-                        section="completed"
-                        idBase={sectionIdBase}
-                        label={t("commodore.panel.completedSection", { n: visibleCompleted.length })}
-                        open={isSectionOpen("completed")}
-                        onToggle={() => handleToggleSection("completed")}
-                      >
-                        {visibleCompleted.map(renderObjectiveItem)}
-                      </ObjectiveStatusSection>
-                    ) : null}
-                  </>
-                )}
-              </div>
+            <div
+              ref={listRef}
+              className="commodore-objective-panel-list"
+              inert={detailOpen}
+              onTransitionEnd={(event) => {
+                if (detailOpen && event.target === event.currentTarget && event.propertyName === "transform") setListOwner(null);
+              }}
+            >
+              {showList ? (
+                <div className="commodore-objective-panel-list-content">
+                  {!hasAnyRows ? (
+                    <p className="commodore-objective-panel-empty">{t("commodore.panel.emptyList")}</p>
+                  ) : !hasVisibleRows ? (
+                    <p className="commodore-objective-panel-empty">{t("commodore.panel.emptyFiltered")}</p>
+                  ) : (
+                    <>
+                      {visibleActive.map(renderObjectiveItem)}
+                      {visibleFresh.length > 0 ? (
+                        <ObjectiveStatusSection
+                          key="not-started"
+                          section="not-started"
+                          idBase={sectionIdBase}
+                          label={t("commodore.panel.notStartedSection", { n: visibleFresh.length })}
+                          open={isSectionOpen("not-started")}
+                          onToggle={() => handleToggleSection("not-started")}
+                        >
+                          {visibleFresh.map(renderObjectiveItem)}
+                        </ObjectiveStatusSection>
+                      ) : null}
+                      {visibleCompleted.length > 0 ? (
+                        <ObjectiveStatusSection
+                          key="completed"
+                          section="completed"
+                          idBase={sectionIdBase}
+                          label={t("commodore.panel.completedSection", { n: visibleCompleted.length })}
+                          open={isSectionOpen("completed")}
+                          onToggle={() => handleToggleSection("completed")}
+                        >
+                          {visibleCompleted.map(renderObjectiveItem)}
+                        </ObjectiveStatusSection>
+                      ) : null}
+                    </>
+                  )}
+                </div>
+              ) : null}
             </div>
-            <div className="commodore-objective-panel-detail" inert={!expandedId}>
+            <div className="commodore-objective-panel-detail" inert={!detailOpen}>
               {shownId ? <CommandBoardCardSheet
                 key={shownId}
                 objectiveId={shownId}
@@ -1219,7 +1281,9 @@ export function CommodoreObjectivePanel({
                 autoFocusClose={detailAutoFocus.active || panelState.detailFocus?.autoFocus === true}
                 onClose={() => {
                   setExpandedObjective(commodoreId, null);
-                  consumeObjectiveDetailReturn(shownId);
+                  if (consumeObjectiveDetailReturn(shownId)) {
+                    lastRowRef.current = null;
+                  }
                 }}
                 onOpenCommodore={() => {
                   clearObjectiveDetailReturn();
