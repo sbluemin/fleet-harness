@@ -969,7 +969,7 @@ export function CommandBoardStage() {
       : { kind: "board", boardId: presenceOwner ?? "unified" }),
     [activeServer, inTriage, presenceOwner],
   );
-  const listedCount = inTriage ? board.items.length : board.items.filter((item) => !item.objective.archived).length;
+  const listedCount = board.items.filter((item) => !item.objective.archived).length;
   const trimmedSearch = searchQuery.trim();
   const query = trimmedSearch.toLowerCase();
   const filterItems = useCallback((ignoreCommodoreFilter: boolean): readonly CommandBoardCardItem[] => {
@@ -987,10 +987,11 @@ export function CommandBoardStage() {
     });
   }, [board.items, commodoreMap, onlyAttention, onlyDue, onlyOverdue, query, store.selectedCommodores]);
 
-  const allFiltered = useMemo(() => filterItems(true).filter((item) => inTriage || !item.objective.archived), [filterItems, inTriage]);
+  const allFilteredItems = useMemo(() => filterItems(true), [filterItems]);
+  const allFiltered = useMemo(() => allFilteredItems.filter((item) => !item.objective.archived), [allFilteredItems]);
   const matchingItems = useMemo(() => filterItems(false), [filterItems]);
-  const visibleItems = useMemo(() => inTriage ? matchingItems : matchingItems.filter((item) => !item.objective.archived), [inTriage, matchingItems]);
-  const doneVisible = useMemo(() => visibleItems.filter((item) => item.column === "done" && !item.objective.archived), [visibleItems]);
+  const visibleItems = useMemo(() => matchingItems.filter((item) => !item.objective.archived), [matchingItems]);
+  const doneVisible = useMemo(() => visibleItems.filter((item) => item.column === "done"), [visibleItems]);
   const boardOpenAsks = board.openAsks ?? [];
   const triageItems = useMemo(() => selectTriageItems(matchingItems), [matchingItems]);
   const triageAsks = useMemo(
@@ -1001,6 +1002,11 @@ export function CommandBoardStage() {
       onlyOverdue,
     }),
     [boardOpenAsks, onlyDue, onlyOverdue, searchQuery, store.selectedCommodores],
+  );
+  const allFilteredTriageItems = useMemo(() => selectTriageItems(allFilteredItems), [allFilteredItems]);
+  const allFilteredTriageAsks = useMemo(
+    () => selectTriageOpenAsks(boardOpenAsks, { searchQuery, onlyDue, onlyOverdue }),
+    [boardOpenAsks, onlyDue, onlyOverdue, searchQuery],
   );
   const personItems = triageItems.filter((item) => item.personHolds.length > 0);
   const commodoreItems = triageItems.filter((item) => !item.personHolds.length);
@@ -1059,6 +1065,8 @@ export function CommandBoardStage() {
   const unfilteredTriageTotal = typeof board.counts.attention === "number"
     ? board.counts.attention
     : selectTriageItems(board.items).length + boardOpenAsks.length;
+  const headerCount = inTriage ? filteredTriageTotal : visibleItems.length;
+  const scopeTotalCount = inTriage ? unfilteredTriageTotal : listedCount;
 
   const activeFilterCount = store.selectedCommodores.size
     + (onlyAttention ? 1 : 0)
@@ -1530,7 +1538,7 @@ export function CommandBoardStage() {
           <span className="command-board-shell-mark" aria-hidden="true"><CommandBoardGlyph size={15} /></span>
           <h2 className="command-board-title">{t("commandBoard.title")}</h2>
           {board.commodores.length > 0 ? (
-            <span className="command-board-count">{visibleItems.length}</span>
+            <span className="command-board-count">{headerCount}</span>
           ) : null}
         </div>
 
@@ -1701,7 +1709,10 @@ export function CommandBoardStage() {
                               ) : null}
                               {matched.map((comm) => {
                                 const checked = store.selectedCommodores.has(comm.id);
-                                const count = allFiltered.filter((item) => item.commodoreId === comm.id).length;
+                                const count = inTriage
+                                  ? allFilteredTriageItems.filter((item) => item.commodoreId === comm.id).length
+                                    + allFilteredTriageAsks.filter((ask) => ask.commodoreId === comm.id).length
+                                  : allFiltered.filter((item) => item.commodoreId === comm.id).length;
                                 return (
                                   <button
                                     key={comm.id}
@@ -1763,7 +1774,7 @@ export function CommandBoardStage() {
             <div className="command-board-active-filters" role="region" aria-label={t("commandBoard.filter.activeLabel")}>
               <div className="command-board-active-list">
                 <span className="command-board-active-label">
-                  {t("commandBoard.filter.scopeSummary", { shown: visibleItems.length, total: listedCount })}
+                  {t("commandBoard.filter.scopeSummary", { shown: headerCount, total: scopeTotalCount })}
                 </span>
                 {[...store.selectedCommodores].map((cid) => {
                   const comm = commodoreMap.get(cid);
