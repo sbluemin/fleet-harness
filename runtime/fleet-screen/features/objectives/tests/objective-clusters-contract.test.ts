@@ -1,9 +1,10 @@
 import fs from "node:fs";
 
 import type { Objective } from "@fleet-console/protocol/features/objectives/shared/types";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
-import { clustersOf } from "../client/clusters.js";
+import { clustersOf, objectiveSidebarRow } from "../client/clusters.js";
+import { isDueDateOverdue, localTodayIso, subscribeLocalToday } from "../client/local-date.js";
 import {
   findAnyObjective,
   finishedObjectives,
@@ -137,5 +138,127 @@ describe("objective clusters projection contract", () => {
     } finally {
       dispose();
     }
+  });
+
+  it("evaluates due dates against local calendar day across timezones and re-evaluates at local midnight and window return", () => {
+    const originalTz = process.env.TZ;
+    const withTimeZone = (tz: string, run: () => void) => {
+      process.env.TZ = tz;
+      try {
+        run();
+      } finally {
+        if (originalTz === undefined) delete process.env.TZ;
+        else process.env.TZ = originalTz;
+      }
+    };
+    const makeDueObjective = (id: string, dueDate: string, done = false): Objective => ({
+      ...OBJECTIVE_CLUSTERS_VECTOR.beforeDone,
+      id,
+      dueDate,
+      today: false,
+      done: done ? OBJECTIVE_CLUSTERS_VECTOR.afterDone.done : null,
+      removed: null,
+    });
+
+    // Asia/Seoul (UTC+9): 2026-12-18T15:30:00Z is local 2026-12-19 00:30 while UTC is still 2026-12-18.
+    withTimeZone("Asia/Seoul", () => {
+      const now = Date.parse("2026-12-18T15:30:00Z");
+      const today = localTodayIso(now);
+      expect(today).toBe("2026-12-19");
+      expect(isDueDateOverdue("2026-12-18", false, today)).toBe(true);
+      expect(isDueDateOverdue("2026-12-19", false, today)).toBe(false);
+      expect(isDueDateOverdue("2026-12-18", true, today)).toBe(false);
+
+      const yesterdayRow = objectiveSidebarRow(makeDueObjective("obj-y", "2026-12-18"), 0, [], false, false, undefined, undefined, false, now);
+      const todayRow = objectiveSidebarRow(makeDueObjective("obj-t", "2026-12-19"), 1, [], false, false, undefined, undefined, false, now);
+      expect(yesterdayRow?.due).toEqual({ date: "2026-12-18", overdue: true });
+      expect(yesterdayRow?.today).toBe(true);
+      expect(todayRow?.due).toEqual({ date: "2026-12-19", overdue: false });
+      expect(todayRow?.today).toBeUndefined();
+    });
+
+    // UTC: at the same instant (2026-12-18T15:30:00Z), today is 2026-12-18.
+    withTimeZone("UTC", () => {
+      const now = Date.parse("2026-12-18T15:30:00Z");
+      const today = localTodayIso(now);
+      expect(today).toBe("2026-12-18");
+      expect(isDueDateOverdue("2026-12-18", false, today)).toBe(false);
+      expect(isDueDateOverdue("2026-12-17", false, today)).toBe(true);
+
+      const dec18Row = objectiveSidebarRow(makeDueObjective("obj-u", "2026-12-18"), 0, [], false, false, undefined, undefined, false, now);
+      expect(dec18Row?.due).toEqual({ date: "2026-12-18", overdue: false });
+    });
+
+    // America/Los_Angeles (UTC-8): 2026-12-19T02:30:00Z is local 2026-12-18 18:30 after UTC already rolled to 2026-12-19.
+    withTimeZone("America/Los_Angeles", () => {
+      const now = Date.parse("2026-12-19T02:30:00Z");
+      const today = localTodayIso(now);
+      expect(today).toBe("2026-12-18");
+      expect(isDueDateOverdue("2026-12-18", false, today)).toBe(false);
+      expect(isDueDateOverdue("2026-12-17", false, today)).toBe(true);
+
+      const dec18Row = objectiveSidebarRow(makeDueObjective("obj-la", "2026-12-18"), 0, [], false, false, undefined, undefined, false, now);
+      expect(dec18Row?.due).toEqual({ date: "2026-12-18", overdue: false });
+    });
+
+    // Local midnight timer and window-return notification in Asia/Seoul.
+    withTimeZone("Asia/Seoul", () => {
+      vi.useFakeTimers();
+      const windowHandlers = new Map<string, Set<() => void>>();
+      const docHandlers = new Map<string, Set<() => void>>();
+      const prevWindow = (globalThis as { window?: unknown }).window;
+      const prevDocument = (globalThis as { document?: unknown }).document;
+      (globalThis as { window?: unknown }).window = {
+        addEventListener: (type: string, fn: () => void) => {
+          const set = windowHandlers.get(type) ?? new Set();
+          set.add(fn);
+          windowHandlers.set(type, set);
+        },
+        removeEventListener: (type: string, fn: () => void) => {
+          windowHandlers.get(type)?.delete(fn);
+        },
+      };
+      (globalThis as { document?: unknown }).document = {
+        visibilityState: "visible",
+        addEventListener: (type: string, fn: () => void) => {
+          const set = docHandlers.get(type) ?? new Set();
+          set.add(fn);
+          docHandlers.set(type, set);
+        },
+        removeEventListener: (type: string, fn: () => void) => {
+          docHandlers.get(type)?.delete(fn);
+        },
+      };
+      try {
+        // 5 seconds before Seoul midnight (2026-12-18 23:59:55 KST, UTC 14:59:55Z).
+        vi.setSystemTime(new Date("2026-12-18T14:59:55.000Z"));
+        const onDayChange = vi.fn();
+        const unsubscribe = subscribeLocalToday(onDayChange);
+        try {
+          expect(localTodayIso()).toBe("2026-12-18");
+          vi.advanceTimersByTime(5_000);
+          expect(localTodayIso()).toBe("2026-12-19");
+          expect(onDayChange).toHaveBeenCalledTimes(1);
+
+          // Simulate clock advancing past the next local midnight while sleeping, then returning to the window.
+          vi.setSystemTime(new Date("2026-12-19T15:05:00.000Z"));
+          for (const handler of windowHandlers.get("focus") ?? []) handler();
+          expect(localTodayIso()).toBe("2026-12-20");
+          expect(onDayChange).toHaveBeenCalledTimes(2);
+
+          // Same-day visibility return does not spuriously notify.
+          for (const handler of docHandlers.get("visibilitychange") ?? []) handler();
+          expect(onDayChange).toHaveBeenCalledTimes(2);
+        } finally {
+          unsubscribe();
+        }
+      } finally {
+        vi.useRealTimers();
+        if (prevWindow === undefined) delete (globalThis as { window?: unknown }).window;
+        else (globalThis as { window?: unknown }).window = prevWindow;
+        if (prevDocument === undefined) delete (globalThis as { document?: unknown }).document;
+        else (globalThis as { document?: unknown }).document = prevDocument;
+      }
+    });
   });
 });
