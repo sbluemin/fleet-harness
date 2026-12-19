@@ -67,7 +67,7 @@ export const pagesEn = {
   "settings.theWorld.title": "The World",
   "settings.theWorld.help": "Adds a 3D meadow village view for exploring your Commodores and objectives. While off, its sidebar entry and shortcut stay hidden.",
   "settings.admiral.title": "Admiral",
-  "settings.admiral.help": "Turns on Admiral as your single entry point. Requests sent to Admiral are routed to the right Commodore while progress and confirmations gather in the right activity rail.",
+  "settings.admiral.help": "Turns on Admiral as your single entry point. Requests sent to Admiral are routed to the right Commodore while progress and confirmations gather in the right activity panel.",
   "settings.desktopCompanion.title": "Desktop Companion",
   "settings.desktopCompanion.help": "Allows entering Desktop Companion from the hover chip on the “The World” sidebar row instead of launching immediately. Entering moves Fleet Desktop to the tray so 3D Commodores roam on your desktop; reopening Fleet Desktop exits Companion.",
   "settings.desktopCompanion.requiresTheWorld": "Turn on The World to enable Desktop Companion.",
