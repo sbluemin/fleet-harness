@@ -33,7 +33,7 @@ const KO_MESSAGES = {
   sectionAll: "전체",
   sectionPrs: "PR 현황",
   sectionEvidences: "봉인 결과물",
-  sectionFollowups: "열린 후속 안건",
+  sectionFollowups: "후속 안건",
 
   // Filters & search
   searchPlaceholder: "목표 제목·PR 번호·파일명·후속 안건 키워드 검색…",
@@ -54,7 +54,8 @@ const KO_MESSAGES = {
   headingPrs: "PR 현황",
   headingEvidences: "봉인 결과물",
   headingArtifacts: "외부 아티팩트",
-  headingFollowups: "열린 후속 안건 백로그",
+  headingFollowups: "열린 후속 안건",
+  headingFollowupBatches: "후속 목표",
 
   // Progressive pagination
   showingCount: "{shown} / {total} 표시 중",
@@ -69,7 +70,7 @@ const KO_MESSAGES = {
   emptySearch: "'{query}' 검색 조건에 맞는 전과가 없습니다.",
   emptyPrs: "표시할 PR이 없습니다.",
   emptyEvidences: "표시할 봉인 결과물이 없습니다.",
-  emptyFollowups: "처리 대기 중인 열린 후속 안건이 없습니다.",
+  emptyFollowups: "표시할 후속 안건이나 처리 기록이 없습니다.",
 
   // Objective card
   objectiveArchived: "보관됨",
@@ -136,18 +137,11 @@ const KO_MESSAGES = {
   followupEvidenceToggle: "근거·브리프 보기 ({count})",
   followupEvidenceHide: "근거·브리프 접기",
   followupBriefLabel: "후속 목표 브리프",
-  followupAdoptBtn: "1클릭 채택 · 목표화",
-  followupAdoptingBtn: "목표 생성 중…",
-  followupAdoptAria: "{title} 후속 안건 즉시 채택",
-  followupAdoptedStatus: "채택됨 · 후속 목표 생성",
-  followupOpenCreatedBtn: "새 목표 열기",
-  followupOpenCreatedAria: "생성된 후속 목표 열기",
+  followupAdoptBtn: "채택 · 후속 목표화",
+  followupAdoptingBtn: "채택 요청 중…",
+  followupAdoptAria: "{title} 후속 안건 채택",
   followupReviewOnBoardBtn: "후속 안건 검토",
   followupReviewOnBoardAria: "{title} 후속 안건 검토",
-  followupDiscardBtn: "보류",
-  followupDiscardingBtn: "보류 중…",
-  followupDiscardAria: "{title} 후속 안건 보류",
-  followupDiscardedStatus: "보류 처리됨",
   followupActionFailed: "처리에 실패했습니다: {error}",
   followupUnknownError: "알 수 없는 오류",
 } as const satisfies TrophyMessageMap;
@@ -192,7 +186,8 @@ const EN_MESSAGES: Readonly<Record<TrophyMessageKey, string>> = {
   headingPrs: "Pull Requests",
   headingEvidences: "Sealed Evidences",
   headingArtifacts: "External Artifacts",
-  headingFollowups: "Open Follow-up Backlog",
+  headingFollowups: "Open Follow-ups",
+  headingFollowupBatches: "Follow-up Objectives",
 
   // Progressive pagination
   showingCount: "Showing {shown} of {total}",
@@ -207,7 +202,7 @@ const EN_MESSAGES: Readonly<Record<TrophyMessageKey, string>> = {
   emptySearch: "No deliverables match '{query}'.",
   emptyPrs: "No pull requests to display.",
   emptyEvidences: "No sealed evidences to display.",
-  emptyFollowups: "No open follow-ups awaiting action.",
+  emptyFollowups: "No open follow-ups or batch results to display.",
 
   // Objective card
   objectiveArchived: "Archived",
@@ -275,17 +270,10 @@ const EN_MESSAGES: Readonly<Record<TrophyMessageKey, string>> = {
   followupEvidenceHide: "Hide evidence & brief",
   followupBriefLabel: "Follow-up objective brief",
   followupAdoptBtn: "Adopt as Objective",
-  followupAdoptingBtn: "Creating…",
+  followupAdoptingBtn: "Adopting…",
   followupAdoptAria: "Adopt follow-up {title} as an objective",
-  followupAdoptedStatus: "Adopted · Follow-up objective created",
-  followupOpenCreatedBtn: "Open new objective",
-  followupOpenCreatedAria: "Open newly created follow-up objective",
   followupReviewOnBoardBtn: "Review follow-up",
   followupReviewOnBoardAria: "Review follow-up {title}",
-  followupDiscardBtn: "Dismiss",
-  followupDiscardingBtn: "Dismissing…",
-  followupDiscardAria: "Dismiss follow-up {title}",
-  followupDiscardedStatus: "Dismissed",
   followupActionFailed: "Action failed: {error}",
   followupUnknownError: "Unknown error",
 };

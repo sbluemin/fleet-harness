@@ -201,19 +201,44 @@ export interface TheWorldBridgeDeps {
   readonly subscribeTrophyObjectives?: ((listener: () => void) => () => void) | undefined;
   /** 지정한 사령관들의 완료·보관 목표를 기존 공개 `/finished` API로 1회 수화한다. */
   readonly ensureFinishedObjectivesForCommodores?: ((commodoreIds: readonly string[]) => void) | undefined;
-  /** 기존 공개 `POST /api/v1/objectives/followup/adopt` API로 열린 후속 안건을 1클릭 채택한다. */
+  /** 기존 공개 `POST /api/v1/objectives/followup/adopt` API로 열린 후속 안건을 채택한다. */
   readonly adoptObjectiveFollowup?: ((
     objectiveId: string,
     candidateId: string,
     rev: number,
     language: ConsoleLocale,
   ) => Promise<WorldFollowupAdoptResult>) | undefined;
-  /** 기존 공개 `POST /api/v1/objectives/followup/discard` API로 열린 후속 안건을 보류·제외한다. */
+  /** 기존 공개 `POST /api/v1/objectives/followup/discard` API로 열린 후속 안건을 폐기한다. */
   readonly discardObjectiveFollowup?: ((
     objectiveId: string,
     candidateId: string,
     language: ConsoleLocale,
   ) => Promise<WorldMessageResult>) | undefined;
+  /** 기존 공개 `POST /api/v1/objectives/followup/retry` API로 실패·확인 중 후속 배치를 재시도/재확인한다. */
+  readonly retryObjectiveFollowup?: ((
+    objectiveId: string,
+    batchId: string,
+    candidateId: string,
+    language: ConsoleLocale,
+  ) => Promise<WorldMessageResult>) | undefined;
+  /** 공용 2단계 폐기 버튼(`FollowupDiscardButton`)을 인월드 전과관에 주입한다. */
+  readonly renderFollowupDiscardButton?: ((props: {
+    readonly candidateId: string;
+    readonly title: string;
+    readonly language: ConsoleLocale;
+    readonly disabled?: boolean | undefined;
+    readonly busy?: boolean | undefined;
+    readonly className?: string | undefined;
+    readonly onDiscard: () => void;
+  }) => ReactNode) | undefined;
+  /** 공용 후속 배치 결과(`FollowupBatchResults`)를 원본 목표 상태로 실시간 공유·렌더한다. */
+  readonly renderFollowupBatchResults?: ((props: {
+    readonly objectiveId: string;
+    readonly language: ConsoleLocale;
+    readonly onRetry: (batchId: string, candidateId: string) => void;
+    readonly onOpenObjective: (objectiveId: string) => void;
+    readonly getOpenTargetOpenerKey?: ((targetObjectiveId: string) => string | undefined) | undefined;
+  }) => ReactNode) | undefined;
   /** 기존 `EvidenceTextContent` 정화·마크다운 뷰어를 인월드 전과관 미리보기 포트로 제공한다. */
   readonly renderEvidencePreview?: ((props: {
     readonly objectiveId: string;

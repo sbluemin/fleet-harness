@@ -51,21 +51,46 @@ function FollowupEvidenceList({ evidence, t }: { readonly evidence: readonly Fol
 }
 
 /** 폐기 — 두 번 눌러 확정(첫 누름 뒤 3초 안). 키 반복 입력은 확정으로 치지 않는다. */
-function DiscardButton({ candidateId, t, onDiscard }: { readonly candidateId: string; readonly t: T; readonly onDiscard: (candidateId: string) => void }) {
+export function FollowupDiscardButton({
+  candidateId,
+  t,
+  onDiscard,
+  disabled = false,
+  busy = false,
+  className,
+  itemTitle,
+}: {
+  readonly candidateId: string;
+  readonly t: T;
+  readonly onDiscard: (candidateId: string) => void;
+  readonly disabled?: boolean | undefined;
+  readonly busy?: boolean | undefined;
+  readonly className?: string | undefined;
+  readonly itemTitle?: string | undefined;
+}) {
   const [armed, setArmed] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const suppressClick = useRef(false);
   useEffect(() => () => { if (timer.current !== null) clearTimeout(timer.current); }, []);
-  // 다른 후보를 펼치면 무장은 풀린다 — 오래된 무장이 엉뚱한 확정이 되지 않게.
-  useEffect(() => () => { if (timer.current !== null) clearTimeout(timer.current); }, [candidateId]);
+  // 다른 후보로 바뀌거나 비활성화되면 무장은 풀린다 — 오래된 무장이 엉뚱한 확정이 되지 않게.
+  useEffect(() => {
+    setArmed(false);
+    return () => { if (timer.current !== null) { clearTimeout(timer.current); timer.current = null; } };
+  }, [candidateId, disabled]);
+  const label = t(armed ? "objectives.followup.discardArmed" : "objectives.followup.discard");
+  const isDisabled = disabled || busy;
   return (
     <button
       type="button"
-      className={`objectives-btn objectives-followup-discard${armed ? " is-armed" : ""}`}
+      className={`${className ?? "objectives-btn"} objectives-followup-discard${armed ? " is-armed" : ""}`.trim()}
+      disabled={isDisabled}
+      aria-busy={busy ? "true" : undefined}
+      aria-label={itemTitle ? `${itemTitle} — ${label}` : undefined}
       onKeyDown={(event) => { if (event.repeat) { suppressClick.current = true; event.preventDefault(); event.stopPropagation(); } }}
       onKeyUp={(event) => { if (event.repeat) { suppressClick.current = true; event.preventDefault(); event.stopPropagation(); } }}
       onBlur={() => { suppressClick.current = false; }}
       onClick={() => {
+        if (isDisabled) return;
         if (suppressClick.current) { suppressClick.current = false; return; }
         if (!armed) {
           setArmed(true);
@@ -78,10 +103,12 @@ function DiscardButton({ candidateId, t, onDiscard }: { readonly candidateId: st
         onDiscard(candidateId);
       }}
     >
-      {t(armed ? "objectives.followup.discardArmed" : "objectives.followup.discard")}
+      {label}
     </button>
   );
 }
+
+const DiscardButton = FollowupDiscardButton;
 
 function FollowupCandidateItem({ candidate, selectable, checked, open, t, idPrefix, onToggleCheck, onToggleOpen, onDiscard, rowDiscard = false }: {
   readonly candidate: FollowupCandidate;
@@ -237,7 +264,7 @@ function batchTime(at: number, language: "en" | "ko"): string {
  * 완료 뒤 결과 — 머리 아래에 영속한다. 요약(선택·생성·실패)과 줄 상태(생성 중·생성됨·실패·확인 중·삭제됨),
  * 남긴 후보는 결과 아래 접힌 줄로 읽기만 한다. 묶음이 여러 개면 최신이 위로 온다.
  */
-export function FollowupBatchResults({ batches, leftover, historyTotal, language, t, onRetry, onOpenObjective }: {
+export function FollowupBatchResults({ batches, leftover, historyTotal, language, t, onRetry, onOpenObjective, getOpenTargetOpenerKey }: {
   readonly batches: readonly FollowupBatch[];
   /** 고르지 않아 원본에 남은 open 후보. */
   readonly leftover: readonly FollowupCandidate[];
@@ -246,6 +273,7 @@ export function FollowupBatchResults({ batches, leftover, historyTotal, language
   readonly t: T;
   readonly onRetry: (batchId: string, candidateId: string) => void;
   readonly onOpenObjective: (objectiveId: string) => void;
+  readonly getOpenTargetOpenerKey?: ((objectiveId: string) => string | undefined) | undefined;
 }) {
   const [leftoverOpen, setLeftoverOpen] = useState(false);
   if (batches.length === 0 && leftover.length === 0 && !historyTotal) return null;
@@ -268,7 +296,7 @@ export function FollowupBatchResults({ batches, leftover, historyTotal, language
                   <span className="objectives-followup-rt"><LinkText text={entry.snapshot.title} /></span>
                   {entry.state === "creating" ? <span className="objectives-followup-rstat is-wait"><i className="objectives-followup-spin" aria-hidden="true" />{t("objectives.followup.creating")}</span> : null}
                   {entry.state === "confirming" ? <span className="objectives-followup-rstat is-wait">{t("objectives.followup.confirming")}{why ? ` · ${why}` : ""} · <button type="button" onClick={() => onRetry(batch.id, entry.candidateId)}>{t("objectives.followup.recheck")}</button></span> : null}
-                  {entry.state === "created" ? <span className="objectives-followup-rstat is-ok">{t("objectives.followup.created")} · <button type="button" onClick={() => entry.objectiveId && onOpenObjective(entry.objectiveId)}>{t("objectives.followup.openTarget")}</button></span> : null}
+                  {entry.state === "created" ? <span className="objectives-followup-rstat is-ok">{t("objectives.followup.created")} · <button type="button" data-world-detail-opener={entry.objectiveId && getOpenTargetOpenerKey ? getOpenTargetOpenerKey(entry.objectiveId) : undefined} onClick={() => entry.objectiveId && onOpenObjective(entry.objectiveId)}>{t("objectives.followup.openTarget")}</button></span> : null}
                   {entry.state === "failed" ? <span className="objectives-followup-rstat is-fail">{t("objectives.followup.failed")}{why ? ` · ${why}` : ""} · <button type="button" onClick={() => onRetry(batch.id, entry.candidateId)}>{t("objectives.followup.retry")}</button></span> : null}
                   {entry.state === "deleted" ? <span className="objectives-followup-rstat is-gone">{t("objectives.followup.deleted")}</span> : null}
                   {entry.state === "abandoned" ? <span className="objectives-followup-rstat is-gone">{t("objectives.followup.abandoned")}</span> : null}

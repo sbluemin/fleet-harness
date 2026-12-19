@@ -924,6 +924,75 @@
   border-top: 1px solid var(--th-border-subtle);
 }
 
+.the-world-th-followup-card .objectives-followup-discard.is-armed {
+  border-color: var(--coral);
+  color: var(--coral-ink, var(--coral));
+  background: color-mix(in oklab, var(--coral) 14%, var(--th-chip));
+  font-weight: var(--weight-bold);
+}
+
+.the-world-th-followup-batch-card {
+  border-color: var(--th-border-subtle);
+}
+
+.the-world-th-followup-batch-body {
+  border-top: 1px solid var(--th-border-subtle);
+  padding-top: var(--space-1);
+}
+
+.the-world-th-followup-batch-body .objectives-followup-results {
+  padding: 0;
+  gap: var(--space-2);
+}
+
+.the-world-th-followup-batch-body .objectives-followup-batchat,
+.the-world-th-followup-batch-body .objectives-followup-sum,
+.the-world-th-followup-batch-body .objectives-followup-history {
+  margin-left: 0;
+  margin-right: 0;
+}
+
+.the-world-th-followup-batch-body .objectives-followup-batchat,
+.the-world-th-followup-batch-body .objectives-followup-history {
+  color: var(--th-ink-muted);
+}
+
+.the-world-th-followup-batch-body .objectives-followup-sum {
+  color: var(--th-ink);
+}
+
+.the-world-th-followup-batch-body .objectives-followup-res {
+  padding: 0;
+}
+
+.the-world-th-followup-batch-body .objectives-followup-rrow {
+  padding: 5px 8px;
+  border-radius: var(--radius-xs);
+  background: var(--th-field);
+  border: 1px solid var(--th-border-subtle);
+}
+
+.the-world-th-followup-batch-body .objectives-followup-rrow:hover {
+  background: var(--th-card-hover);
+}
+
+.the-world-th-followup-batch-body .objectives-followup-rt {
+  color: var(--th-ink-strong);
+}
+
+.the-world-th-followup-batch-body .objectives-followup-rstat.is-ok {
+  color: var(--positive-ink, var(--positive));
+}
+
+.the-world-th-followup-batch-body .objectives-followup-rstat.is-fail {
+  color: var(--coral-ink, var(--coral));
+}
+
+.the-world-th-followup-batch-body .objectives-followup-rstat.is-wait,
+.the-world-th-followup-batch-body .objectives-followup-rstat.is-gone {
+  color: var(--th-ink-muted);
+}
+
 .the-world-th-inline-status {
   display: inline-flex;
   flex-wrap: wrap;
@@ -933,18 +1002,6 @@
   border-radius: var(--radius-xs);
   font-size: var(--t-xs);
   font-weight: var(--weight-medium);
-}
-
-.the-world-th-inline-status.is-adopted {
-  background: color-mix(in oklab, var(--positive) 18%, var(--th-card));
-  border: 1px solid color-mix(in oklab, var(--positive) 46%, var(--th-border));
-  color: var(--th-ink-strong);
-}
-
-.the-world-th-inline-status.is-discarded {
-  background: var(--th-chip);
-  border: 1px solid var(--th-border);
-  color: var(--th-ink);
 }
 
 .the-world-th-inline-status.is-error {

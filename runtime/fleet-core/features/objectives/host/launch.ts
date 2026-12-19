@@ -1807,9 +1807,9 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
     }),
 
     retryFollowup(objectiveId, batchId, candidateId) {
-      const next = store.followupRetry(objectiveId, batchId, candidateId);
+      store.followupRetry(objectiveId, batchId, candidateId);
       service.resumeFollowups(objectiveId);
-      return next;
+      return objective(objectiveId);
     },
 
     followupTargetChanged(sessionId) {

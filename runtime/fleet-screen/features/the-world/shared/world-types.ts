@@ -567,6 +567,39 @@ export interface WorldTrophyVillageRollup {
   readonly hasTrophyContent: boolean;
 }
 
+export type WorldFollowupBatchItemState =
+  | "creating"
+  | "confirming"
+  | "created"
+  | "failed"
+  | "deleted"
+  | "abandoned";
+
+export interface WorldFollowupBatchItemSummary {
+  readonly candidateId: string;
+  readonly title: string;
+  readonly summary: string;
+  readonly userImpact: string;
+  readonly state: WorldFollowupBatchItemState;
+  readonly objectiveId: string | null;
+  readonly error: string | null;
+}
+
+export interface WorldTrophyFollowupBatchGroup {
+  readonly objectiveId: string;
+  readonly objectiveTitle: string;
+  readonly commodoreId: string;
+  readonly commodoreActorId: string | null;
+  readonly commodoreName: string;
+  readonly commodoreTone: IdentityTone;
+  readonly theaterId: string;
+  readonly theaterLabel: string;
+  readonly latestAt: number;
+  readonly itemCount: number;
+  readonly items: readonly WorldFollowupBatchItemSummary[];
+  readonly historyBatchCount: number;
+}
+
 export interface WorldTrophyHallData {
   readonly loading: boolean;
   readonly objectives: readonly WorldTrophyObjectiveItem[];
@@ -574,6 +607,7 @@ export interface WorldTrophyHallData {
   readonly evidences: readonly WorldDeliverableEvidenceItem[];
   readonly artifacts: readonly WorldDeliverableArtifactItem[];
   readonly openFollowups: readonly WorldOpenFollowupItem[];
+  readonly followupBatchGroups?: readonly WorldTrophyFollowupBatchGroup[] | undefined;
   readonly byCommodoreId: Readonly<Record<string, WorldTrophyVillageRollup>>;
   readonly totalCompletedCount: number;
   readonly totalPrCount: number;
