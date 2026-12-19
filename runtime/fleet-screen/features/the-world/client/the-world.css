@@ -19297,22 +19297,6 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   font-size: var(--t-2xs);
 }
 
-.the-world-root .the-world-standup-dock .the-world-asks-stack .group-card.is-decision:has(> .group-card-question):not(:has(> .group-card-question ~ .group-card-question)):not(:has(.group-card-error, .group-card-route, .group-card-send.is-quiet)) {
-  position: relative;
-}
-
-.the-world-root .the-world-standup-dock .the-world-asks-stack .group-card.is-decision:has(> .group-card-question):not(:has(> .group-card-question ~ .group-card-question)):not(:has(.group-card-error, .group-card-route, .group-card-send.is-quiet)) .group-card-own {
-  width: calc(100% - 82px);
-}
-
-.the-world-root .the-world-standup-dock .the-world-asks-stack .group-card.is-decision:has(> .group-card-question):not(:has(> .group-card-question ~ .group-card-question)):not(:has(.group-card-error, .group-card-route, .group-card-send.is-quiet)) .group-card-foot {
-  position: absolute;
-  right: 0;
-  bottom: 0;
-  margin: 0;
-  padding: 0;
-}
-
 .the-world-root .the-world-standup-review-row {
   border-color: color-mix(in oklab, var(--world-ink-amber) 34%, var(--world-read-border-subtle));
   background: var(--world-read-card);

@@ -1226,7 +1226,7 @@ button.group-relay-row:active .group-relay-chip { background-image: linear-gradi
 .group-card-timer { flex: none; font-variant-numeric: tabular-nums; color: var(--text-tertiary); }
 .group-card-timer.is-soon { color: var(--warn-ink); }
 .group-card-source { font-size: var(--t-xs); color: var(--text-secondary); overflow-wrap: anywhere; }
-.group-card-question { display: flex; flex-direction: column; gap: var(--space-1); }
+.group-card-question { display: flex; flex-direction: column; gap: var(--space-1); container-type: inline-size; }
 /* 질문 머리말 — 묻는 이가 붙인 짧은 이름표. 분류일 뿐이라 신호색 없이 옅은 면 위 무채색 잉크. */
 .group-card-header { align-self: flex-start; max-width: 100%; padding: 0 6px; border-radius: var(--radius-xs); background: var(--control-wash); font-size: var(--t-2xs); font-weight: var(--weight-medium); line-height: 18px; color: var(--text-secondary); overflow-wrap: anywhere; }
 .group-card-title { margin: 0 0 2px; font-size: var(--font-body-size); font-weight: var(--weight-bold); color: var(--text-primary); }
@@ -1283,6 +1283,30 @@ button.group-relay-row:active .group-relay-chip { background-image: linear-gradi
 }
 .group-card-choice-text { min-width: 0; }
 .group-card-choice-sub { padding-left: calc(18px + var(--space-2)); font-size: var(--t-xs); color: var(--text-tertiary); }
+.group-card-own-row {
+  display: flex;
+  align-items: stretch;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.group-card-own-row > .group-card-own {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.group-card-own-row > .group-card-send {
+  white-space: nowrap;
+}
+@container (max-width: 220px) {
+  .group-card.is-decision .group-card-own-row {
+    gap: var(--space-1);
+  }
+  .group-card.is-decision .group-card-own-row > .group-card-own {
+    padding-inline: var(--space-1);
+  }
+  .group-card.is-decision .group-card-own-row > .group-card-send {
+    padding-inline: 6px;
+  }
+}
 .group-card-own {
   padding: 7px var(--space-2);
   border: 1px solid var(--hairline);

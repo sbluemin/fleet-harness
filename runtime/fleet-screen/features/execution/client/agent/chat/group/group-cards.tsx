@@ -103,47 +103,18 @@ function DecisionForm({ decision, asker, language, onAnswered, scrollQuestions }
   };
 
   const many = decision.questions.length > 1;
+  const inlineSend = !scrollQuestions && decision.questions.length > 0;
+  const hasEvidence = decision.questions.some((q) => q.evidence);
+  const hasFoot = !inlineSend || failed || giveBackFailed || Boolean(decision.route) || hasEvidence || Boolean(giveBack);
+  const sendLabel = sending ? t("group.decision.sending") : t(many ? "group.decision.sendAll" : "group.decision.send");
+  const sendButton = (
+    <button type="button" className="group-card-send" disabled={!submitPath || !ready || busy} onClick={() => { void submit(); }}>
+      {sendLabel}
+    </button>
+  );
   const idBase = React.useId();
-  const questions = decision.questions.map((question, at) => (
-    <div key={question.id} className="group-card-question">
-      {question.header ? <span className="group-card-header">{question.header}</span> : null}
-      <div className="group-card-title">{many ? `${at + 1}. ` : ""}<CardMarkdown text={question.text} language={locale} lead /></div>
-      {question.evidence ? (
-        <div className="group-card-source">
-          {t("group.decision.source", {
-            answer: question.options.filter((option) => question.evidence!.selected.includes(option.id)).map((option) => option.label).join(", "),
-            date: new Date(question.evidence.at).toLocaleString(locale, { dateStyle: "medium", timeStyle: "short" }),
-            reason: question.evidence.reason,
-          })}
-        </div>
-      ) : null}
-      {question.options.map((option, optionAt) => {
-        const on = (picks[question.id] ?? []).includes(option.id);
-        const subId = `${idBase}-${question.id}-${option.id}`;
-        // 줄 전체가 선택지다 — 단추(이름)의 클릭·Enter·Space 도 여기로 올라와 한 번 고른다. 설명 속 조작 요소(링크·코드 복사
-        // 단추·펼침 머리 등)의 클릭은 고르지 않는다: 링크는 그대로 위로 흘려 링크 길이 열고, 나머지는 제 일만 한다.
-        const onRow = (event: React.MouseEvent<HTMLDivElement>) => {
-          if (busy) return;
-          const control = (event.target as Element).closest(ROW_CONTROLS);
-          if (control && control !== event.currentTarget && event.currentTarget.contains(control) && !control.classList.contains("group-card-choice-pick")) return;
-          toggle(question.id, option.id, question.multiSelect);
-        };
-        return (
-          <div key={option.id} className={`group-card-choice${on ? " is-on" : ""}${busy ? " is-disabled" : ""}`} onClick={onRow}>
-            <button
-              type="button"
-              className="group-card-choice-pick"
-              aria-pressed={on}
-              aria-describedby={option.description ? subId : undefined}
-              disabled={busy}
-            >
-              <span className="group-card-key" aria-hidden="true">{String.fromCharCode(65 + optionAt)}</span>
-              <span className="group-card-choice-text">{option.label}</span>
-            </button>
-            {option.description ? <div id={subId} className="group-card-choice-sub"><CardMarkdown text={option.description} language={locale} /></div> : null}
-          </div>
-        );
-      })}
+  const questions = decision.questions.map((question, at) => {
+    const ownInput = (
       <input
         className="group-card-own"
         type="text"
@@ -162,8 +133,57 @@ function DecisionForm({ decision, asker, language, onAnswered, scrollQuestions }
           void submit();
         }}
       />
-    </div>
-  ));
+    );
+    const isLast = at === decision.questions.length - 1;
+    return (
+      <div key={question.id} className="group-card-question">
+        {question.header ? <span className="group-card-header">{question.header}</span> : null}
+        <div className="group-card-title">{many ? `${at + 1}. ` : ""}<CardMarkdown text={question.text} language={locale} lead /></div>
+        {question.evidence ? (
+          <div className="group-card-source">
+            {t("group.decision.source", {
+              answer: question.options.filter((option) => question.evidence!.selected.includes(option.id)).map((option) => option.label).join(", "),
+              date: new Date(question.evidence.at).toLocaleString(locale, { dateStyle: "medium", timeStyle: "short" }),
+              reason: question.evidence.reason,
+            })}
+          </div>
+        ) : null}
+        {question.options.map((option, optionAt) => {
+          const on = (picks[question.id] ?? []).includes(option.id);
+          const subId = `${idBase}-${question.id}-${option.id}`;
+          // 줄 전체가 선택지다 — 단추(이름)의 클릭·Enter·Space 도 여기로 올라와 한 번 고른다. 설명 속 조작 요소(링크·코드 복사
+          // 단추·펼침 머리 등)의 클릭은 고르지 않는다: 링크는 그대로 위로 흘려 링크 길이 열고, 나머지는 제 일만 한다.
+          const onRow = (event: React.MouseEvent<HTMLDivElement>) => {
+            if (busy) return;
+            const control = (event.target as Element).closest(ROW_CONTROLS);
+            if (control && control !== event.currentTarget && event.currentTarget.contains(control) && !control.classList.contains("group-card-choice-pick")) return;
+            toggle(question.id, option.id, question.multiSelect);
+          };
+          return (
+            <div key={option.id} className={`group-card-choice${on ? " is-on" : ""}${busy ? " is-disabled" : ""}`} onClick={onRow}>
+              <button
+                type="button"
+                className="group-card-choice-pick"
+                aria-pressed={on}
+                aria-describedby={option.description ? subId : undefined}
+                disabled={busy}
+              >
+                <span className="group-card-key" aria-hidden="true">{String.fromCharCode(65 + optionAt)}</span>
+                <span className="group-card-choice-text">{option.label}</span>
+              </button>
+              {option.description ? <div id={subId} className="group-card-choice-sub"><CardMarkdown text={option.description} language={locale} /></div> : null}
+            </div>
+          );
+        })}
+        {inlineSend && isLast ? (
+          <div className="group-card-own-row">
+            {ownInput}
+            {sendButton}
+          </div>
+        ) : ownInput}
+      </div>
+    );
+  });
   return (
     <section className="group-card is-decision" aria-label={t("group.decision.badge")} onKeyDown={ignoreRepeat}>
       <div className="group-card-head">
@@ -176,21 +196,21 @@ function DecisionForm({ decision, asker, language, onAnswered, scrollQuestions }
         <div className="group-card-handed"><span className="group-card-handed-label">{text(handed.label)}</span><CardMarkdown text={handed.reason} language={locale} lead /></div>
       ) : null}
       {scrollQuestions ? <div className="group-card-questions">{questions}</div> : questions}
-      <div className="group-card-foot">
-        {failed ? <span className="group-card-error" role="alert">{t("group.decision.failed")}</span>
-          : giveBackFailed ? <span className="group-card-error" role="alert">{t("group.decision.giveBackFailed")}</span>
-          : decision.route ? <span className="group-card-route">{text(decision.route)}</span>
-          : <span />}
-        {decision.questions.some((q) => q.evidence) ? (
-          <button type="button" className="group-card-send is-quiet" disabled={busy || !canFill} onClick={fill}>{t("group.decision.fill")}</button>
-        ) : null}
-        {giveBack ? (
-          <button type="button" className="group-card-send is-quiet" disabled={busy} onClick={() => { void returnToHandler(); }}>{text(giveBack.label)}</button>
-        ) : null}
-        <button type="button" className="group-card-send" disabled={!submitPath || !ready || busy} onClick={() => { void submit(); }}>
-          {sending ? t("group.decision.sending") : t("group.decision.send")}
-        </button>
-      </div>
+      {hasFoot ? (
+        <div className="group-card-foot">
+          {failed ? <span className="group-card-error" role="alert">{t("group.decision.failed")}</span>
+            : giveBackFailed ? <span className="group-card-error" role="alert">{t("group.decision.giveBackFailed")}</span>
+            : decision.route ? <span className="group-card-route">{text(decision.route)}</span>
+            : <span />}
+          {hasEvidence ? (
+            <button type="button" className="group-card-send is-quiet" disabled={busy || !canFill} onClick={fill}>{t("group.decision.fill")}</button>
+          ) : null}
+          {giveBack ? (
+            <button type="button" className="group-card-send is-quiet" disabled={busy} onClick={() => { void returnToHandler(); }}>{text(giveBack.label)}</button>
+          ) : null}
+          {inlineSend ? null : sendButton}
+        </div>
+      ) : null}
     </section>
   );
 }
