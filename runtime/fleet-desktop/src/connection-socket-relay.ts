@@ -10,6 +10,10 @@ import {
   EVENTS_WS_PATH,
 } from "@fleet-console/protocol/foundation/events/contract";
 import {
+  PRESENCE_NEGOTIATION_HEADER,
+  formatPresenceNegotiationHeader,
+} from "@fleet-console/protocol/foundation/presence/contract";
+import {
   REMOTE_STREAM_MAX_PACKET_BYTES,
   REMOTE_STREAM_PUBLISHER_WS_PATH,
   REMOTE_STREAM_VIEWER_TICKET_PATH,
@@ -696,6 +700,9 @@ export function createConnectionSocketRelay(deps: ConnectionSocketRelayDeps): Co
     };
     if (isRemote && creds.cookieHeader) {
       ticketHeaders.Cookie = creds.cookieHeader;
+    }
+    if (input.kind === "events") {
+      ticketHeaders[PRESENCE_NEGOTIATION_HEADER] = formatPresenceNegotiationHeader("desktop");
     }
 
     const ticketPath = input.kind === "remote-stream"

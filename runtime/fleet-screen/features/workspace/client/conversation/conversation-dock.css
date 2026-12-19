@@ -201,6 +201,89 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* 접속 기기 읽기 전용 목록 — 협상 안 된 연결에서는 렌더되지 않으며, 많을 때는 높이를 제한한다. */
+.sidebar-emblem-presence {
+  padding: 2px 4px 4px;
+}
+.sidebar-emblem-presence-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 168px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.sidebar-emblem-presence-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  min-height: 30px;
+  padding: 3px 6px;
+  border-radius: var(--popover-row-radius);
+  font-size: var(--t-xs);
+  color: var(--text-secondary);
+}
+.sidebar-emblem-presence-row.is-away {
+  opacity: 0.6;
+}
+.sidebar-emblem-presence-icon {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  color: var(--text-tertiary);
+}
+.sidebar-emblem-presence-icon > svg {
+  width: 14px;
+  height: 14px;
+}
+.sidebar-emblem-presence-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.sidebar-emblem-presence-title {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.sidebar-emblem-presence-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-primary);
+}
+.sidebar-emblem-presence-self {
+  flex: none;
+  font-size: var(--t-xs);
+  color: var(--text-tertiary);
+}
+.sidebar-emblem-presence-detail {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-tertiary);
+}
+.sidebar-emblem-presence-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--text-tertiary);
+}
+.sidebar-emblem-presence-dot[data-presence-state="online"] {
+  background: var(--positive);
+}
 .sidebar-emblem-menu-sep {
   height: 1px;
   margin: 4px 6px;

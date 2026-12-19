@@ -389,6 +389,10 @@ export function createRequestGate(options: RequestGateOptions = {}): RequestGate
           }
         };
       },
+      sendPresence(frame): boolean {
+        if (closed || underlying === null) return false;
+        return underlying.sendPresence?.(frame) ?? false;
+      },
       state: {
         get: () => currentState,
         subscribe(listener: () => void): () => void {

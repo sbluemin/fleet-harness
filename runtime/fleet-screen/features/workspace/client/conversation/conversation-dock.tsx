@@ -1,7 +1,12 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { getOwnerDocument, usePopupDismiss } from "@fleet-console/ui/popup-layer";
 import { ChevronGlyph, useViewportFit } from "@fleet-console/ui/react";
 import { DESKTOP_BRAND_MARK_ATTRIBUTE } from "@fleet-console/protocol/desktop/brand";
+import type {
+  PresenceActivityMode,
+  PresenceDeviceKind,
+  PresenceSurface,
+} from "@fleet-console/protocol/foundation/presence/contract";
 import { useConsoleState } from "../../../../core/client/src/hooks/use-store.js";
 import { useT, type CoreMessageKey } from "../../../../core/client/src/i18n/index.js";
 import type { ConsoleState } from "../../../../core/client/src/integration/types.js";
@@ -16,6 +21,9 @@ import {
   useOptionalServerStores,
   useOptionalSlotValue,
 } from "../../../../core/client/src/runtime/screen-context.js";
+import { getServerStorePresence } from "../../../../core/client/src/runtime/server-presence.js";
+import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
+import type { PresenceListSnapshot } from "../../../../connection/index.js";
 import { useManagedServer } from "../../../../core/client/src/runtime/managed-server.js";
 import { openAddServerModal } from "../../../../core/client/src/runtime/server-navigation.js";
 import type { ConnectionStatus } from "../../../../slots/index.js";
@@ -56,6 +64,114 @@ function ConsoleKindGlyph({ kind }: { readonly kind: ConsoleKind }) {
       <rect x="2" y="2.6" width="12" height="8.2" rx="1.6" />
       <path d="M5.4 13.4h5.2M8 10.8v2.6" strokeLinecap="round" />
     </svg>
+  );
+}
+
+const EMPTY_PRESENCE_SNAPSHOT: PresenceListSnapshot = {
+  supported: false,
+  selfId: null,
+  devices: [],
+};
+
+const SUBSCRIBE_NOOP = () => () => undefined;
+
+function presenceSurfaceLabelKey(surface: PresenceSurface): CoreMessageKey {
+  if (surface === "world") return "chrome.presence.surface.world";
+  if (surface === "browser") return "chrome.presence.surface.browser";
+  if (surface === "companion") return "chrome.presence.surface.companion";
+  return "chrome.presence.surface.flow";
+}
+
+function presenceModeLabelKey(mode: PresenceActivityMode): CoreMessageKey {
+  if (mode === "editing") return "chrome.presence.mode.editing";
+  if (mode === "dragging") return "chrome.presence.mode.dragging";
+  if (mode === "driving") return "chrome.presence.mode.driving";
+  if (mode === "idle") return "chrome.presence.mode.idle";
+  return "chrome.presence.mode.viewing";
+}
+
+function PresenceDeviceGlyph({ kind }: { readonly kind: PresenceDeviceKind }) {
+  if (kind === "ios" || kind === "android") {
+    return (
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35" aria-hidden="true">
+        <rect x="4.5" y="1.8" width="7" height="12.4" rx="1.6" />
+        <path d="M7.2 12h1.6" strokeLinecap="round" />
+      </svg>
+    );
+  }
+  if (kind === "browser") {
+    return (
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35" aria-hidden="true">
+        <circle cx="8" cy="8" r="5.6" />
+        <path d="M2.6 8h10.8M8 2.4c1.7 1.5 2.4 3.4 2.4 5.6S9.7 12.1 8 13.6M8 2.4C6.3 3.9 5.6 5.8 5.6 8s.7 4.1 2.4 5.6" />
+      </svg>
+    );
+  }
+  return (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35" aria-hidden="true">
+      <rect x="2" y="2.6" width="12" height="8.2" rx="1.6" />
+      <path d="M5.4 13.4h5.2M8 10.8v2.6" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+/** Read-only connected-device list below the active console header. Subscribes for the store lifetime. */
+function SidebarEmblemPresenceSection({ store }: { readonly store: ServerStore | null }) {
+  const t = useT();
+  const client = useMemo(
+    () => (store ? getServerStorePresence(store) : null),
+    [store],
+  );
+  const snapshot = useSyncExternalStore(
+    client ? client.subscribe : SUBSCRIBE_NOOP,
+    client ? client.getSnapshot : () => EMPTY_PRESENCE_SNAPSHOT,
+    () => EMPTY_PRESENCE_SNAPSHOT,
+  );
+
+  if (!snapshot.supported || snapshot.devices.length === 0) {
+    return null;
+  }
+
+  return (
+    <div className="sidebar-emblem-presence" role="none" aria-label={t("chrome.presence.devicesLabel")}>
+      <ul className="sidebar-emblem-presence-list" role="list">
+        {snapshot.devices.map((device) => {
+          const stateLabel = t(device.state === "online" ? "chrome.presence.state.online" : "chrome.presence.state.away");
+          const activityText = device.activity
+            ? `${t(presenceSurfaceLabelKey(device.activity.surface))} · ${t(presenceModeLabelKey(device.activity.mode))}`
+            : null;
+          const secondary = activityText ?? stateLabel;
+          return (
+            <li
+              key={device.id}
+              className={`sidebar-emblem-presence-row${device.state === "away" ? " is-away" : ""}`}
+              data-presence-kind={device.kind}
+              data-presence-state={device.state}
+              data-presence-self={device.isSelf ? "true" : undefined}
+            >
+              <span className="sidebar-emblem-presence-icon" aria-hidden="true">
+                <PresenceDeviceGlyph kind={device.kind} />
+              </span>
+              <span className="sidebar-emblem-presence-body">
+                <span className="sidebar-emblem-presence-title">
+                  <span className="sidebar-emblem-presence-name">{device.name}</span>
+                  {device.isSelf ? (
+                    <span className="sidebar-emblem-presence-self">{t("chrome.presence.thisDevice")}</span>
+                  ) : null}
+                </span>
+                <span className="sidebar-emblem-presence-detail">{secondary}</span>
+              </span>
+              <span
+                className="sidebar-emblem-presence-dot"
+                data-presence-state={device.state}
+                title={stateLabel}
+                aria-label={stateLabel}
+              />
+            </li>
+          );
+        })}
+      </ul>
+    </div>
   );
 }
 
@@ -299,6 +415,7 @@ export function SidebarEmblemMenu() {
           <span className="sidebar-emblem-menu-head-dot" data-connection={active.dotConnection} aria-hidden="true" />
           <span className="sidebar-emblem-menu-head-text">{`${t(kindLabelKey(active.kind))} · ${active.name}`}</span>
         </div>
+        <SidebarEmblemPresenceSection store={active.store} />
         {active.store ? (
           <button
             type="button"

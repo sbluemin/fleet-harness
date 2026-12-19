@@ -8,11 +8,22 @@ import {
   judgeApiContract,
   type ApiContractInfo,
 } from "@fleet-console/protocol/api/contract";
-import { parseConsoleEventFrame } from "@fleet-console/protocol/foundation/events/contract";
+import {
+  EVENTS_WS_MAX_CLIENT_PAYLOAD_BYTES,
+  encodeConsoleEventFrame,
+  parseConsoleEventFrame,
+} from "@fleet-console/protocol/foundation/events/contract";
+import {
+  PRESENCE_EVENTS,
+  parsePresenceActivityClientPayload,
+  parsePresenceClickClientPayload,
+  parsePresenceCursorClientPayload,
+} from "@fleet-console/protocol/foundation/presence/contract";
 
 import type {
   ConnectionStatus,
   OpenedSocket,
+  PresenceClientFrame,
   ServerEventStream,
   SlotValue,
   SocketKind,
@@ -439,6 +450,10 @@ export const createConnection: CreateConnection = (
   let eventsRetryDelayMs = baseMs;
   let eventsAuthRetried = false;
   let eventsHeartbeatSeen = false;
+  // Cache only the latest `presence:devices` payload for the currently open socket so subscribers
+  // attaching after the socket already opened do not miss the initial device list.
+  // Never caches cursor or click frames; cleared on every close/reopen.
+  let lastPresenceDevicesData: string | null = null;
   let eventsFrameSeq = 0;
   let eventsLastFrameWallAt = 0;
   let eventsFreshnessTimer: unknown = null;
@@ -551,6 +566,7 @@ export const createConnection: CreateConnection = (
     eventsOpening = false;
     clearEventsFreshness();
     eventsHeartbeatSeen = false;
+    lastPresenceDevicesData = null;
     if (eventsSocket === null) return;
     const active = eventsSocket;
     eventsSocket = null;
@@ -1039,12 +1055,34 @@ export const createConnection: CreateConnection = (
     return inFlightIncompatibleRecheck;
   }
 
+  function utf8ByteLength(text: string): number {
+    let bytes = 0;
+    for (let i = 0; i < text.length; i += 1) {
+      const code = text.charCodeAt(i);
+      if (code < 0x80) bytes += 1;
+      else if (code < 0x800) bytes += 2;
+      else if (code >= 0xd800 && code <= 0xdbff && i + 1 < text.length) {
+        const next = text.charCodeAt(i + 1);
+        if (next >= 0xdc00 && next <= 0xdfff) {
+          bytes += 4;
+          i += 1;
+        } else {
+          bytes += 3;
+        }
+      } else {
+        bytes += 3;
+      }
+    }
+    return bytes;
+  }
+
   function createClosedEventStream(): ServerEventStream {
     // Only returned after `dispose()`, when the connection will never open again.
     const state = createSlotValue<"connecting" | "open" | "closed">("closed");
     return {
       state,
       on: () => () => undefined,
+      sendPresence: () => false,
       close: () => undefined,
     };
   }
@@ -1155,6 +1193,8 @@ export const createConnection: CreateConnection = (
           if (parsed.event === "heartbeat") {
             eventsHeartbeatSeen = true;
             scheduleEventsFreshnessCheck(STREAM_STALE_AFTER_MS, false, eventsFrameSeq, opened.socket);
+          } else if (parsed.event === PRESENCE_EVENTS.devices) {
+            lastPresenceDevicesData = parsed.data;
           }
           for (const subscriber of [...eventSubscribers]) {
             if (subscriber.closed) continue;
@@ -1240,9 +1280,49 @@ export const createConnection: CreateConnection = (
           subscriber.listenersByEvent.set(event, set);
         }
         set.add(listener);
+        if (event === PRESENCE_EVENTS.devices && eventsSocket !== null && lastPresenceDevicesData !== null) {
+          const cached = lastPresenceDevicesData;
+          listener(cached);
+        }
         return () => {
           set?.delete(listener);
         };
+      },
+      sendPresence(frame: PresenceClientFrame): boolean {
+        if (disposed || subscriber.closed || eventsSocket === null || eventsSocket.readyState !== 1) {
+          return false;
+        }
+        let sanitized: unknown = null;
+        if (frame.event === PRESENCE_EVENTS.activity) {
+          const parsed = parsePresenceActivityClientPayload(frame.data);
+          if (parsed.status !== "apply") return false;
+          sanitized = parsed.data;
+        } else if (frame.event === PRESENCE_EVENTS.cursor) {
+          const parsed = parsePresenceCursorClientPayload(frame.data);
+          if (parsed.status !== "apply") return false;
+          sanitized = parsed.data;
+        } else if (frame.event === PRESENCE_EVENTS.click) {
+          const parsed = parsePresenceClickClientPayload(frame.data);
+          if (parsed.status !== "apply") return false;
+          sanitized = parsed.data;
+        } else {
+          return false;
+        }
+        let encoded: string;
+        try {
+          encoded = encodeConsoleEventFrame(frame.event, sanitized);
+        } catch {
+          return false;
+        }
+        if (utf8ByteLength(encoded) > EVENTS_WS_MAX_CLIENT_PAYLOAD_BYTES) {
+          return false;
+        }
+        try {
+          eventsSocket.send(encoded);
+          return true;
+        } catch {
+          return false;
+        }
       },
       close: closeStream,
     };
