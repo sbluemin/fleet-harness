@@ -41,16 +41,16 @@ const RoutinesChipGlyph = () => (
   </svg>
 );
 
-/** 사령관 `commodoreContextSession`과 같은 측정(`measureOf`)·압축 안내로 제독 컨텍스트 세션을 구성한다. */
+/** 사령관 `commodoreContextSession`과 같은 측정(`measureOf`)·제독 전용 압축 안내로 제독 컨텍스트 세션을 구성한다. */
 export function admiralContextSession(
   name: string,
   context: AdmiralRunStatus["context"],
   language: AdmiralLanguage,
 ): ContextRailSession {
-  const ct = getCommodoreT(language);
+  const t = getAdmiralT(language);
   const measure = measureOf(context);
   const footnote = measure?.compactAt !== undefined
-    ? ct("commodore.context.foot", { percent: Math.round((measure.compactAt / measure.max) * 100) })
+    ? t("admiral.context.foot", { percent: Math.round((measure.compactAt / measure.max) * 100) })
     : undefined;
   return {
     id: ADMIRAL_CONTEXT_SESSION_ID,
@@ -62,7 +62,7 @@ export function admiralContextSession(
   };
 }
 
-function useAdmiralModelRoster(): ModelRoster | null {
+export function useAdmiralModelRoster(): ModelRoster | null {
   const models = getAdmiralModelsCapability();
   const subscribe = useCallback(
     (listener: () => void) => (models ? models.subscribe(listener) : () => undefined),
@@ -184,6 +184,10 @@ const AdmiralContextRail: ContextRailProvider = ({ scope, children }) => {
             online={snap.installed}
             language={language}
             routineTimeZone={state?.run.routineTimeZone}
+            emptyCopy={{
+              empty: t("admiral.routines.empty"),
+              example: t("admiral.routines.example"),
+            }}
             onToggle={toggleAdmiralRoutine}
             onRemove={removeAdmiralRoutine}
             onRunNow={async (_routine, prompt) => {
@@ -218,6 +222,7 @@ const AdmiralContextRail: ContextRailProvider = ({ scope, children }) => {
           <SingleRoleModelRailSettings
             name={name}
             title={t("admiral.composer.modelMenu")}
+            scopeNote={t("admiral.composer.modelScope")}
             language={language}
             roster={roster}
             value={{

@@ -835,6 +835,7 @@ export function SingleRoleModelRailSettings({
   roster,
   value,
   fallback,
+  scopeNote,
   disabled = false,
   testId,
   onPick,
@@ -845,6 +846,7 @@ export function SingleRoleModelRailSettings({
   readonly roster: ModelRoster | null;
   readonly value: ModelCoordinateValue;
   readonly fallback: ModelCoordinateValue;
+  readonly scopeNote?: string;
   readonly disabled?: boolean;
   readonly testId?: string;
   readonly onPick: (next: ModelCoordinateValue) => void;
@@ -1006,7 +1008,7 @@ export function SingleRoleModelRailSettings({
                         <CommodoreRoleInsignia role="commodore" className="commodore-settings-popover-insignia" />
                         {title}
                       </strong>
-                      <span className="commodore-settings-popover-scope"><b>{name}</b> · {t("commodore.composerSettings.scope")}</span>
+                      <span className="commodore-settings-popover-scope"><b>{name}</b> · {scopeNote ?? t("commodore.composerSettings.scope")}</span>
                     </span>
                   </div>
                   <button

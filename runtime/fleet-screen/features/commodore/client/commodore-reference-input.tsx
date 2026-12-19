@@ -26,7 +26,7 @@ import { getIdleArrivalIds, subscribeIdleArrival } from "../../execution/client/
 import { launchProviderFromGroupId } from "../../models/client/components/launch-provider-glyphs.js";
 import { compareModelProviders } from "../../models/client/model-provider-order.js";
 import { isObjectiveStarted } from "@fleet-console/protocol/features/objectives/shared/board-state";
-import { canonicalModelId } from "@fleet-console/protocol/features/models/shared/models";
+import { canonicalModelId, type ModelRoster } from "@fleet-console/protocol/features/models/shared/models";
 import {
   COMMODORE_EFFORTS,
   MAX_COMMODORE_ENTITY_REFERENCES,
@@ -105,6 +105,22 @@ export interface CommodoreReferenceInputHandle {
   placeCaretAtEnd: () => void;
 }
 
+export interface SlashCommandOverrides {
+  readonly roster?: ModelRoster | null;
+  readonly currentModelId?: string;
+  readonly currentEffort?: string;
+  readonly onSelectModel?: (model: string) => void;
+  readonly onSelectEffort?: (effort: (typeof COMMODORE_EFFORTS)[number]) => void;
+  readonly panelOpen?: boolean;
+  readonly onSetPanelOpen?: (open: boolean) => void;
+  readonly panelCopy?: {
+    readonly desc: string;
+    readonly openAction: string;
+    readonly closeAction: string;
+  };
+  readonly onSelectClear?: () => void;
+}
+
 export interface CommodoreReferenceInputProps {
   /** 목표 대화에서 자동으로 붙이는 참조. 편집기 밖에서 한 자리를 차지한다. */
   readonly threadObjectiveId?: string;
@@ -118,9 +134,12 @@ export interface CommodoreReferenceInputProps {
   readonly className: string;
   readonly placeholder: string;
   readonly ariaLabel: string;
+  readonly testId?: string;
   readonly ariaDescribedBy?: string;
-  /** 빠른 지시는 기존 토큰만 편집한다. 태스크포스는 인용·사령관 /clear·모델·패널 제어를 제외한다. */
-  readonly surface?: "commodore" | "taskforce" | "quick";
+  /** 빠른 지시는 기존 토큰만 편집한다. 태스크포스는 인용·사령관 /clear·모델·패널 제어를 제외한다. 제독은 `/` 슬래시 덱을 공유한다. */
+  readonly surface?: "commodore" | "taskforce" | "quick" | "admiral";
+  /** 제독 등 비사령관 표면이 공용 `/` 슬래시 덱(`/model`, `/effort`, `/panel`, `/clear`)을 연결할 때 사용한다. */
+  readonly slashOverrides?: SlashCommandOverrides;
   /** 목록이 열려 있지 않을 때의 키 — 보내기·/clear 확인. 처리했으면 preventDefault 한다. */
   readonly onKeyDown?: (event: KeyboardEvent<HTMLDivElement>) => void;
   readonly onKeyUp?: (event: KeyboardEvent<HTMLDivElement>) => void;
@@ -276,8 +295,10 @@ export const CommodoreReferenceInput = forwardRef<CommodoreReferenceInputHandle,
     className,
     placeholder,
     ariaLabel,
+    testId,
     ariaDescribedBy,
     surface,
+    slashOverrides,
     threadObjectiveId,
     allowedCommodoreIds,
     onAttachImage,
@@ -293,6 +314,7 @@ export const CommodoreReferenceInput = forwardRef<CommodoreReferenceInputHandle,
     isFile,
   } = props;
 
+  const isAdmiral = surface === "admiral";
   const isTaskforce = surface === "taskforce" || allowedCommodoreIds !== undefined;
   const editorRef = useRef<RichInlineEditorHandle | null>(null);
   const deckId = useId();
@@ -410,11 +432,12 @@ export const CommodoreReferenceInput = forwardRef<CommodoreReferenceInputHandle,
         disabled={disabled}
         placeholder={placeholder}
         ariaLabel={ariaLabel}
+        testId={testId}
         ariaDescribedBy={ariaDescribedBy}
         ariaControls={deckOpen ? deckId : undefined}
         ariaExpanded={deckOpen}
         ariaActiveDescendant={deckOpen ? activeDescendantId : undefined}
-        allowAt={surface !== "quick"}
+        allowAt={surface !== "quick" && !isAdmiral}
         allowSlash={surface !== "quick"}
         onFocus={() => props.onFocus?.()}
         onTriggerChange={handleTriggerChange}
@@ -442,7 +465,9 @@ export const CommodoreReferenceInput = forwardRef<CommodoreReferenceInputHandle,
             deckId={deckId}
             trigger={visibleTrigger}
             threadObjectiveId={threadObjectiveId}
+            isAdmiral={isAdmiral}
             isTaskforce={isTaskforce}
+            slashOverrides={slashOverrides}
             allowedCommodoreIds={allowedCommodoreIds}
             onAttachImage={onAttachImage}
             onAttachQuote={onAttachQuote}
@@ -470,7 +495,9 @@ function CommodoreReferenceDeck({
   deckId,
   trigger,
   threadObjectiveId,
+  isAdmiral,
   isTaskforce,
+  slashOverrides,
   allowedCommodoreIds,
   onAttachImage,
   onAttachQuote,
@@ -490,7 +517,9 @@ function CommodoreReferenceDeck({
   readonly deckId: string;
   readonly trigger: ComposerDeckTrigger;
   readonly threadObjectiveId: string | undefined;
+  readonly isAdmiral: boolean;
   readonly isTaskforce: boolean;
+  readonly slashOverrides?: SlashCommandOverrides | undefined;
   readonly allowedCommodoreIds?: readonly string[] | undefined;
   readonly onAttachImage?: (() => void) | undefined;
   readonly onAttachQuote?: (() => void) | undefined;
@@ -512,19 +541,19 @@ function CommodoreReferenceDeck({
   const query = trigger.query;
 
   // 사령관·목표·클러스터·플러그인·파일·설정 데이터
-  const { objectives } = useObjectiveTheater(slashOpen && !isTaskforce ? theaterId : null);
-  const { groups, abbreviated } = useReferenceGroups(theaterId, t("commodore.name"), atOpen ? query : null, isTaskforce, allowedCommodoreIds);
-  const { view: commodoreView } = useCommodore(isTaskforce ? null : theaterId);
+  const { objectives } = useObjectiveTheater(slashOpen && !isTaskforce && !isAdmiral ? theaterId : null);
+  const { groups, abbreviated } = useReferenceGroups(theaterId, t("commodore.name"), atOpen && !isAdmiral ? query : null, isTaskforce, allowedCommodoreIds);
+  const { view: commodoreView } = useCommodore(isTaskforce || isAdmiral ? null : theaterId);
   const rawRoster = useCommodoreRoster("agent");
   const consoleState = useConsoleState();
   const clusterIndex = useClusterIndex();
   const idleArrivalIds = useSyncExternalStore(subscribeIdleArrival, getIdleArrivalIds, getIdleArrivalIds);
-  const installedPlugins = useInstalledComposerPlugins("global", atOpen);
-  const tools = useComposerTools(isTaskforce ? null : theaterId, atOpen && !isTaskforce);
+  const installedPlugins = useInstalledComposerPlugins("global", atOpen && !isAdmiral);
+  const tools = useComposerTools(isTaskforce || isAdmiral ? null : theaterId, atOpen && !isTaskforce && !isAdmiral);
   const chatWidth = useCommodoreChatWidth();
   const deviceSettings = useDeviceDisplaySettingsStore();
   const activeTheme = deviceSettings.state?.theme ?? "dark";
-  const panelState = useObjectivePanelState(isTaskforce ? null : theaterId);
+  const panelState = useObjectivePanelState(isTaskforce || isAdmiral ? null : theaterId);
   const { isDrawer: panelIsDrawer } = useObjectivePanelDrawerMode();
 
   const objectiveRecordById = useMemo(
@@ -759,8 +788,8 @@ function CommodoreReferenceDeck({
     if (!slashOpen) return [];
     const sections: UnifiedDeckSection[] = [];
 
-    // 1. 명령 — 사령관만 `/clear` (태스크포스에는 절대 노출하지 않음!)
-    if (!isTaskforce && onPickSlashClear) {
+    // 1. 명령 — 사령관·제독 `/clear` (태스크포스에는 절대 노출하지 않음!)
+    if (!isTaskforce && (onPickSlashClear || (isAdmiral && slashOverrides?.onSelectClear))) {
       sections.push({
         id: "commands",
         title: ct("composer.deck.section.commands"),
@@ -773,6 +802,11 @@ function CommodoreReferenceDeck({
             icon: <ComposerRefIcon name="terminal" />,
             onSelect: () => {
               if (!trigger) return;
+              if (isAdmiral && slashOverrides?.onSelectClear) {
+                clearTriggerRange();
+                slashOverrides.onSelectClear();
+                return;
+              }
               dismissedKeyRef.current = `${trigger.mode}:${trigger.start}`;
               editorRef.current?.replaceRange(trigger.start, trigger.end, "/clear");
               setTrigger(null);
@@ -786,12 +820,18 @@ function CommodoreReferenceDeck({
     // 2. 설정(실제 제어 연결)
     const settingItems: UnifiedDeckItem[] = [];
 
-    if (!isTaskforce && commodoreView) {
-      const sortedRoster = rawRoster
-        ? [...rawRoster].sort((left, right) => compareModelProviders(launchProviderFromGroupId(left.id), launchProviderFromGroupId(right.id)))
+    const effectiveRoster = isAdmiral ? (slashOverrides?.roster ?? rawRoster) : rawRoster;
+    const currentModelId = isAdmiral
+      ? slashOverrides?.currentModelId
+      : commodoreView ? (commodoreView.state.model ?? commodoreView.defaults.model) : undefined;
+    const currentEffort = isAdmiral
+      ? slashOverrides?.currentEffort
+      : commodoreView ? (commodoreView.state.effort ?? commodoreView.defaults.effort) : undefined;
+
+    if (!isTaskforce && currentModelId && currentEffort) {
+      const sortedRoster = effectiveRoster
+        ? [...effectiveRoster].sort((left, right) => compareModelProviders(launchProviderFromGroupId(left.id), launchProviderFromGroupId(right.id)))
         : [];
-      const currentModelId = commodoreView.state.model ?? commodoreView.defaults.model;
-      const currentEffort = commodoreView.state.effort ?? commodoreView.defaults.effort;
       const canonicalCurrent = canonicalModelId(currentModelId);
       const allRows = sortedRoster.flatMap((group) => group.rows.map((row) => ({ groupLabel: group.label, row })));
       const currentRow = allRows.find(({ row }) => canonicalModelId(row.launch.model ?? row.id) === canonicalCurrent)?.row;
@@ -817,6 +857,11 @@ function CommodoreReferenceDeck({
               checked,
               onSelect: () => {
                 clearTriggerRange();
+                if (isAdmiral) {
+                  slashOverrides?.onSelectModel?.(targetModel);
+                  return;
+                }
+                if (!commodoreView) return;
                 const coords = commodoreCoordinates(commodoreView.state, commodoreView.defaults, { model: targetModel });
                 void setCommodoreCoordinates(theaterId, coords).catch((err) => onSettingError?.(err));
               },
@@ -844,6 +889,11 @@ function CommodoreReferenceDeck({
             checked: currentEffort === level,
             onSelect: () => {
               clearTriggerRange();
+              if (isAdmiral) {
+                slashOverrides?.onSelectEffort?.(level);
+                return;
+              }
+              if (!commodoreView) return;
               const coords = commodoreCoordinates(commodoreView.state, commodoreView.defaults, { effort: level });
               void setCommodoreCoordinates(theaterId, coords).catch((err) => onSettingError?.(err));
             },
@@ -885,38 +935,42 @@ function CommodoreReferenceDeck({
       ],
     });
 
-    if (!isTaskforce && !threadObjectiveId) {
-      const hasActive = hasActiveCommanderSession(objectives);
-      const panelOpen = isObjectivePanelVisible(theaterId, hasActive, panelIsDrawer);
+    if (!isTaskforce && !threadObjectiveId && (!isAdmiral || slashOverrides?.onSetPanelOpen)) {
+      const hasActive = isAdmiral ? false : hasActiveCommanderSession(objectives);
+      const panelOpen = isAdmiral
+        ? Boolean(slashOverrides?.panelOpen)
+        : isObjectivePanelVisible(theaterId, hasActive, panelIsDrawer);
+      const setPanel = (nextOpen: boolean) => {
+        clearTriggerRange();
+        if (isAdmiral) {
+          slashOverrides?.onSetPanelOpen?.(nextOpen);
+          return;
+        }
+        setObjectivePanelOpen(theaterId, nextOpen, panelIsDrawer);
+      };
       settingItems.push({
         id: "set:panel",
         label: "/panel",
-        searchText: "panel objectives",
-        desc: ct("composer.deck.setting.panel"),
+        searchText: "panel objectives activity",
+        desc: slashOverrides?.panelCopy?.desc ?? ct("composer.deck.setting.panel"),
         value: panelOpen ? ct("composer.deck.setting.panelOpen") : ct("composer.deck.setting.panelClose"),
         icon: <ComposerRefIcon name="sliders" />,
         children: [
           {
             id: "panel:open",
-            label: ct("composer.deck.setting.panelOpenAction"),
-            desc: ct("composer.deck.setting.panelOpenDesc"),
+            label: slashOverrides?.panelCopy?.openAction ?? ct("composer.deck.setting.panelOpenAction"),
+            desc: slashOverrides?.panelCopy?.openAction ?? ct("composer.deck.setting.panelOpenDesc"),
             icon: <ComposerRefIcon name="desktop" />,
             checked: panelOpen,
-            onSelect: () => {
-              clearTriggerRange();
-              setObjectivePanelOpen(theaterId, true, panelIsDrawer);
-            },
+            onSelect: () => setPanel(true),
           },
           {
             id: "panel:close",
-            label: ct("composer.deck.setting.panelCloseAction"),
+            label: slashOverrides?.panelCopy?.closeAction ?? ct("composer.deck.setting.panelCloseAction"),
             desc: ct("composer.deck.setting.panelCloseDesc"),
             icon: <ComposerRefIcon name="desktop" />,
             checked: !panelOpen,
-            onSelect: () => {
-              clearTriggerRange();
-              setObjectivePanelOpen(theaterId, false, panelIsDrawer);
-            },
+            onSelect: () => setPanel(false),
           },
         ],
       });
@@ -962,7 +1016,9 @@ function CommodoreReferenceDeck({
   }, [
     slashOpen,
     threadObjectiveId,
+    isAdmiral,
     isTaskforce,
+    slashOverrides,
     commodoreView,
     rawRoster,
     theaterId,

@@ -402,6 +402,7 @@ export function UnifiedComposerDeck({
                   type="button"
                   id={`${id}-opt-${idx}`}
                   data-deck-idx={idx}
+                  data-deck-item-id={item.id}
                   role="option"
                   tabIndex={-1}
                   aria-selected={isActive}
