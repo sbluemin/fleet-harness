@@ -2946,7 +2946,6 @@ async function boot(): Promise<void> {
           motionMode: "calm",
           roamRange: "edge-band",
           interactionsEnabled: true,
-          cursorYieldEnabled: false,
           bottomSafeMarginEnabled: false,
           remoteIndicatorEnabled: true,
           alwaysShowNametag: false,

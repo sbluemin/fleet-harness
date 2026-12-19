@@ -2452,7 +2452,7 @@ describe("desktop companion 3D actors", () => {
     runtime.dispose();
   });
 
-  it("supports hover-freeze, 2-person silent interaction, behaviorPreferences, cursor-yield, resetPositions, and badgeHovering guard (H1, P2, V1)", () => {
+  it("supports hover-freeze, 2-person silent interaction, behaviorPreferences, resetPositions, and badgeHovering guard (H1, P2, V1)", () => {
     const clock = createFakeClock();
     const { adapter } = createMockRendererAdapter();
     const observedMarkers: Array<readonly CompanionOverlayMarker[]> = [];
@@ -2531,25 +2531,18 @@ describe("desktop companion 3D actors", () => {
     clock.flushRaf(16);
     expect(runtime.getPerfStats().actors.find((a) => a.commodoreId === "cmd-a")?.hoverFrozen).toBe(false);
 
-    // 3. cursorYieldEnabled: 액터 가장자리 근접 빠른 스침 시 cursor-yield 발동.
+    // 3. 하단 안전 여백 적용으로 y가 상향 클램프됨을 확인.
     runtime.stopRoamNow();
     runtime.setBehaviorPreferences({
       ...DEFAULT_COMPANION_BEHAVIOR_PREFERENCES,
       interactionsEnabled: false,
-      cursorYieldEnabled: true,
       bottomSafeMarginEnabled: true,
     });
     clock.flushRaf(16);
     const targetB = runtime.getPerfStats().actors.find((a) => a.commodoreId === "cmd-b")!;
-    // 하단 안전 여백 적용으로 y가 상향 클램프됨을 확인.
     expect(targetB.y).toBeLessThanOrEqual(720 - 64);
-    runtime.handlePointerMove(targetB.hitX - targetB.hitRadius - 80, targetB.hitY);
-    clock.flushRaf(16);
-    runtime.handlePointerMove(targetB.hitX - targetB.hitRadius - 12, targetB.hitY);
-    expect(runtime.getPerfStats().actors.find((a) => a.commodoreId === "cmd-b")?.behaviorKind).toBe("cursor-yield");
 
     // 4. 개별 액터 고정(setActorPinned) + resetPositions 시 snappedEdge=null 및 pinned=false 초기화.
-    runtime.stopRoamNow();
     const keyA = buildCompanionActorKey("home-conn", "cmd-a");
     expect(runtime.setActorPinned(keyA, true)).toBe(true);
     expect(savedChanges.at(-1)?.pinned).toBe(true);
@@ -2600,7 +2593,6 @@ describe("desktop companion 3D actors", () => {
           motionMode: "calm",
           roamRange: "free",
           interactionsEnabled: true,
-          cursorYieldEnabled: false,
           bottomSafeMarginEnabled: false,
           remoteIndicatorEnabled: true,
           alwaysShowNametag: false,

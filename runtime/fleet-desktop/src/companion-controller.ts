@@ -1756,7 +1756,6 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         next.motionMode !== behaviorPreferences.motionMode
         || next.roamRange !== behaviorPreferences.roamRange
         || next.interactionsEnabled !== behaviorPreferences.interactionsEnabled
-        || next.cursorYieldEnabled !== behaviorPreferences.cursorYieldEnabled
         || next.bottomSafeMarginEnabled !== behaviorPreferences.bottomSafeMarginEnabled
         || next.remoteIndicatorEnabled !== behaviorPreferences.remoteIndicatorEnabled
         || next.alwaysShowNametag !== behaviorPreferences.alwaysShowNametag

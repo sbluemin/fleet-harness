@@ -57,7 +57,6 @@ export interface NativeMenuLabels {
   readonly companionRangeFree: string;
   readonly companionRangePinned: string;
   readonly companionInteractions: string;
-  readonly companionCursorYield: string;
   readonly companionBottomSafeMargin: string;
   readonly companionRemoteIndicator: string;
   readonly companionAlwaysShowNametag: string;
@@ -113,7 +112,6 @@ export function resolveNativeMenuLabels(locale?: string | null): NativeMenuLabel
       companionRangeFree: "화면 자유 배회",
       companionRangePinned: "현재 자리 고정",
       companionInteractions: "사령관끼리 상호작용",
-      companionCursorYield: "커서 근접 시 비켜주기",
       companionBottomSafeMargin: "하단 입력줄 안전 여백",
       companionRemoteIndicator: "원격 서버 미세 표식",
       companionAlwaysShowNametag: "사령관 이름 항상 표시",
@@ -163,7 +161,6 @@ export function resolveNativeMenuLabels(locale?: string | null): NativeMenuLabel
     companionRangeFree: "Free Roam",
     companionRangePinned: "Pinned in Place",
     companionInteractions: "Commodore Interactions",
-    companionCursorYield: "Yield Near Cursor",
     companionBottomSafeMargin: "Bottom Input Safe Margin",
     companionRemoteIndicator: "Remote Server Indicator",
     companionAlwaysShowNametag: "Always Show Commodore Names",
@@ -298,12 +295,6 @@ export function buildCompanionMenuItems(
         type: "checkbox",
         checked: prefs.interactionsEnabled,
         click: () => companion.setPreferences?.({ interactionsEnabled: !prefs.interactionsEnabled }),
-      });
-      items.push({
-        label: labels.companionCursorYield,
-        type: "checkbox",
-        checked: prefs.cursorYieldEnabled,
-        click: () => companion.setPreferences?.({ cursorYieldEnabled: !prefs.cursorYieldEnabled }),
       });
       items.push({
         label: labels.companionAlwaysShowNametag,

@@ -74,7 +74,6 @@ export interface CompanionBehaviorPreferences {
   readonly motionMode: CompanionMotionMode;
   readonly roamRange: CompanionRoamRange;
   readonly interactionsEnabled: boolean;
-  readonly cursorYieldEnabled: boolean;
   readonly bottomSafeMarginEnabled: boolean;
   readonly remoteIndicatorEnabled: boolean;
   readonly alwaysShowNametag: boolean;
@@ -89,7 +88,6 @@ export const DEFAULT_COMPANION_BEHAVIOR_PREFERENCES: CompanionBehaviorPreference
   motionMode: "calm",
   roamRange: "edge-band",
   interactionsEnabled: true,
-  cursorYieldEnabled: false,
   bottomSafeMarginEnabled: false,
   remoteIndicatorEnabled: true,
   alwaysShowNametag: false,
@@ -249,7 +247,7 @@ export interface CompanionOverlayBootstrapData {
   readonly commodoreGifts: WorldCommodoreGifts;
   /** 사령관별 저장된 드래그/스냅 위치(정규화 비율 0..1). */
   readonly actorPositions?: Readonly<Record<string, CompanionSavedActorPosition>>;
-  /** 우클릭/트레이 활동성·이동 범위·상호작용·비켜주기 영속 선호. */
+  /** 우클릭/트레이 활동성·이동 범위·상호작용 영속 선호. */
   readonly preferences?: CompanionBehaviorPreferences;
   /** 배터리 절전(`stillOnBattery`)으로 현재 가만히 모드가 강제 중인지 여부. */
   readonly batteryStillActive?: boolean;
@@ -501,7 +499,6 @@ export function normalizeCompanionBehaviorPreferences(
     motionMode: isValidCompanionMotionMode(raw.motionMode) ? raw.motionMode : fallback.motionMode,
     roamRange: isValidCompanionRoamRange(raw.roamRange) ? raw.roamRange : fallback.roamRange,
     interactionsEnabled: typeof raw.interactionsEnabled === "boolean" ? raw.interactionsEnabled : fallback.interactionsEnabled,
-    cursorYieldEnabled: typeof raw.cursorYieldEnabled === "boolean" ? raw.cursorYieldEnabled : fallback.cursorYieldEnabled,
     bottomSafeMarginEnabled: typeof raw.bottomSafeMarginEnabled === "boolean" ? raw.bottomSafeMarginEnabled : fallback.bottomSafeMarginEnabled,
     remoteIndicatorEnabled: typeof raw.remoteIndicatorEnabled === "boolean" ? raw.remoteIndicatorEnabled : fallback.remoteIndicatorEnabled,
     alwaysShowNametag: typeof raw.alwaysShowNametag === "boolean" ? raw.alwaysShowNametag : fallback.alwaysShowNametag,
@@ -514,12 +511,11 @@ export function normalizeCompanionBehaviorPreferences(
 function validateSetPreferencesArgs(raw: unknown): CompanionBehaviorPreferencesPatch | null {
   if (!isPlainRecord(raw)) return null;
   const keys = Object.keys(raw);
-  if (keys.length === 0 || keys.length > 10) return null;
+  if (keys.length === 0 || keys.length > 9) return null;
   const patch: {
     motionMode?: CompanionMotionMode;
     roamRange?: CompanionRoamRange;
     interactionsEnabled?: boolean;
-    cursorYieldEnabled?: boolean;
     bottomSafeMarginEnabled?: boolean;
     remoteIndicatorEnabled?: boolean;
     alwaysShowNametag?: boolean;
@@ -537,9 +533,6 @@ function validateSetPreferencesArgs(raw: unknown): CompanionBehaviorPreferencesP
     } else if (key === "interactionsEnabled") {
       if (typeof raw.interactionsEnabled !== "boolean") return null;
       patch.interactionsEnabled = raw.interactionsEnabled;
-    } else if (key === "cursorYieldEnabled") {
-      if (typeof raw.cursorYieldEnabled !== "boolean") return null;
-      patch.cursorYieldEnabled = raw.cursorYieldEnabled;
     } else if (key === "bottomSafeMarginEnabled") {
       if (typeof raw.bottomSafeMarginEnabled !== "boolean") return null;
       patch.bottomSafeMarginEnabled = raw.bottomSafeMarginEnabled;
