@@ -9,7 +9,7 @@ import { resolveObjectiveActivity } from "../../../execution/client/objective-ac
 import { commodoreSectionLabel, useCommodoreList, useCommodoreSidebarLayout, useSidebarOrder } from "../../../commodore/client/commodore-list.js";
 import { commodoreSidebarBuckets } from "../../../commodore/client/sidebar-sections.js";
 import { type CommodoreMessageReceipt, messageCommodore, openAsks, readCommodore, subscribeCommodore } from "../../../commodore/client/commodore-state.js";
-import { MAX_COMMODORE_REFERENCES } from "../../../commodore/client/commodore-reference-input.js";
+import { MAX_COMMODORE_REFERENCES, outgoingReference, type CommodoreReferenceValue } from "../../../commodore/client/commodore-reference-input.js";
 import type { ConsoleCommodoreSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
 import type { CommodoreAsk } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { ensureFinishedObjectives, finishedObjectives, finishedObjectivesRevision, loadBoard, objectivesApi, subscribeFinishedObjectivesStore, useAllObjectives } from "../../../objectives/client/objectives-state.js";
@@ -597,11 +597,13 @@ export function useCommandBoardCounts(): CommandBoardCounts {
   return useCommandBoardData(false).counts;
 }
 
-/** 단일 목표를 @참조로 붙여 소유 사령관에게 지시를 전송한다. */
-export async function dispatchObjectivePrompt(commodoreId: string, objectiveId: string, rawText: string) {
-  const clean = rawText.split(CONVERSATION_REFERENCE_MARK).join("").trim();
+/** 현재 목표는 첫 참조이자 대화 귀속이다. 나머지는 본문에 삽입한 순서를 유지한다. */
+export async function dispatchObjectivePrompt(commodoreId: string, objectiveId: string, prompt: string | CommodoreReferenceValue) {
+  const { text, references } = typeof prompt === "string" ? { text: prompt, references: [] } : prompt;
+  const clean = (references.length ? text : text.replaceAll(CONVERSATION_REFERENCE_MARK, "")).trim();
   if (!clean) throw new Error("empty_prompt");
-  return messageCommodore(commodoreId, `${CONVERSATION_REFERENCE_MARK} ${clean}`, undefined, [objectiveId], { threadObjectiveId: objectiveId });
+  return messageCommodore(commodoreId, `${CONVERSATION_REFERENCE_MARK} ${clean}`, undefined,
+    [objectiveId, ...references.map(outgoingReference)], { threadObjectiveId: objectiveId });
 }
 
 /** 완료 목표 여러 건을 사령관별로 묶어 참조 상한(MAX_COMMODORE_REFERENCES) 단위로 정리 지시를 전송한다. */

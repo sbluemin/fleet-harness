@@ -194,14 +194,6 @@ function firePointerDown(target: HTMLElement): Event {
   return event;
 }
 
-function setInputValue(input: HTMLInputElement, value: string): void {
-  const descriptor = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value");
-  act(() => {
-    descriptor?.set?.call(input, value);
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-  });
-}
-
 function ExternalModal({ open, onClose }: { readonly open: boolean; readonly onClose: () => void }) {
   const layerId = usePopupLayerId();
   const ref = useRef<HTMLDivElement | null>(null);
@@ -661,50 +653,54 @@ describe("feature-a usePopupDismiss layer registration (LIFO Escape + dismissAll
     // 2) Card inspector modal (selectedCardId): drawer collapses on outside pointerdown without intercepting clicks or losing drafts, single Escape closes; stacked modal obeys 2-Escape LIFO; dismissAllLayers closes
     const cardBtn = host.mountNode.querySelector<HTMLElement>(".command-board-card")!;
     act(() => { cardBtn.click(); });
-    const composer = host.mountNode.querySelector<HTMLInputElement>("[data-command-board-sheet] input[aria-controls]")!;
+    const composer = host.mountNode.querySelector<HTMLElement>('[data-command-board-sheet] [role="textbox"][contenteditable="true"]')!;
+    const drawerToggle = host.mountNode.querySelector<HTMLButtonElement>(".command-board-sheet-footer .command-board-chat-toggle")!;
     act(() => { composer.focus(); });
-    expect(composer.getAttribute("aria-expanded")).toBe("true");
-    setInputValue(composer, "keep this draft");
-    expect(composer.value).toBe("keep this draft");
+    expect(drawerToggle.getAttribute("aria-expanded")).toBe("true");
+    act(() => {
+      composer.textContent = "keep this draft";
+      composer.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(composer.textContent).toBe("keep this draft");
 
     // Clicking inside the sheet (drawer controls, topbar, or composer footer) keeps the drawer open.
     const filterSwitch = host.mountNode.querySelector<HTMLButtonElement>(".command-board-chat-filter")!;
     firePointerDown(filterSwitch);
     act(() => { filterSwitch.click(); });
-    expect(composer.getAttribute("aria-expanded")).toBe("true");
+    expect(drawerToggle.getAttribute("aria-expanded")).toBe("true");
     expect(filterSwitch.getAttribute("aria-checked")).toBe("true");
     firePointerDown(composer);
-    expect(composer.getAttribute("aria-expanded")).toBe("true");
+    expect(drawerToggle.getAttribute("aria-expanded")).toBe("true");
     const sheetTopbar = host.mountNode.querySelector<HTMLElement>(".command-board-sheet-topbar")!;
     firePointerDown(sheetTopbar);
-    expect(composer.getAttribute("aria-expanded")).toBe("true");
+    expect(drawerToggle.getAttribute("aria-expanded")).toBe("true");
 
     // Clicking outside the objective detail sheet collapses the drawer, lets the outside action run without stealing focus, and preserves the draft.
     const outsideEvent = firePointerDown(filterBtn);
     act(() => { filterBtn.focus(); filterBtn.click(); });
     expect(outsideEvent.defaultPrevented).toBe(false);
-    expect(composer.getAttribute("aria-expanded")).toBe("false");
+    expect(drawerToggle.getAttribute("aria-expanded")).toBe("false");
     expect(document.activeElement).toBe(filterBtn);
     expect(host.mountNode.querySelector(".command-board-popover")).not.toBeNull();
     expect(host.mountNode.querySelector("[data-command-board-sheet]")).not.toBeNull();
-    expect(composer.value).toBe("keep this draft");
+    expect(composer.textContent).toBe("keep this draft");
     pressEscape();
     expect(host.mountNode.querySelector(".command-board-popover")).toBeNull();
 
     // Reopening restores the draft, modal popups opened above keep the drawer open on inner clicks, and Escape still collapses the drawer before the detail sheet.
     act(() => { composer.focus(); });
-    expect(composer.getAttribute("aria-expanded")).toBe("true");
-    expect(composer.value).toBe("keep this draft");
+    expect(drawerToggle.getAttribute("aria-expanded")).toBe("true");
+    expect(composer.textContent).toBe("keep this draft");
     act(() => { setModalOpenRef?.(true); });
     const extModal = host.popupHost.querySelector<HTMLElement>("[data-test-ext-modal]")!;
     firePointerDown(extModal);
-    expect(composer.getAttribute("aria-expanded")).toBe("true");
+    expect(drawerToggle.getAttribute("aria-expanded")).toBe("true");
     pressEscape();
     expect(host.popupHost.querySelector("[data-test-ext-modal]")).toBeNull();
-    expect(composer.getAttribute("aria-expanded")).toBe("true");
+    expect(drawerToggle.getAttribute("aria-expanded")).toBe("true");
     pressEscape(composer);
-    expect(composer.getAttribute("aria-expanded")).toBe("false");
-    expect(composer.value).toBe("keep this draft");
+    expect(drawerToggle.getAttribute("aria-expanded")).toBe("false");
+    expect(composer.textContent).toBe("keep this draft");
     expect(host.mountNode.querySelector("[data-command-board-sheet]")).not.toBeNull();
     pressEscape();
     expect(host.mountNode.querySelector("[data-command-board-sheet]")).toBeNull();

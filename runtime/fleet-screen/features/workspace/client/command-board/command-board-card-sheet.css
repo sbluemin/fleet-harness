@@ -195,12 +195,13 @@
 }
 
 .command-board-sheet-composer {
+  position: relative;
+  border-radius: var(--radius-xl);
   display: flex;
   align-items: center;
   gap: 6px;
   margin: 10px 14px 14px;
   padding: 5px 5px 5px 12px;
-  border-radius: var(--radius-pill);
   background: var(--control-field);
   border: 1px solid var(--surface-capsule-rim, var(--hairline));
   transition: border-color var(--duration-fast);
@@ -214,6 +215,7 @@
 }
 
 .command-board-sheet-input {
+  max-height: min(120px, 22vh);
   flex: 1 1 auto;
   min-width: 0;
   border: 0;
@@ -228,9 +230,6 @@
 .command-board-sheet-input:focus-visible {
   box-shadow: none;
   outline: none;
-}
-.command-board-sheet-input::placeholder {
-  color: var(--text-tertiary);
 }
 
 .command-board-sheet-send {

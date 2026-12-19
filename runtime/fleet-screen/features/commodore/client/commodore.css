@@ -338,6 +338,14 @@
 }
 .objectives-commodore-ref-input[aria-disabled="true"] { color: var(--text-tertiary); cursor: default; }
 /* '@' 멘션 덱 — 좌측 사이드바와 같은 사령관·지휘관 표시 문법(사령관 영역 / divider / 지휘관 상태 칩·제목·진행 링). */
+.objectives-commodore-ref-layer { display: contents; }
+.objectives-commodore-ref-layer[inert] .objectives-commodore-ref-list { opacity: 0; transform: translateY(4px); }
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-state-motion="stepped"], [data-state-motion="inactive"]) .objectives-commodore-ref-list {
+    transition: opacity 140ms var(--ease-glide), transform 140ms var(--ease-glide);
+    @starting-style { opacity: 0; transform: translateY(4px); }
+  }
+}
 .fc-composer-deck.objectives-commodore-ref-list { left: 0; right: auto; width: var(--fc-mention-deck-width, 100%); z-index: 5; }
 .fc-composer-deck.objectives-commodore-ref-list .fc-composer-deck-list {
   grid-template-columns: calc(12px + 22px) minmax(0, 1fr) fit-content(38%);
