@@ -268,14 +268,14 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
     } catch { /* 세션이 없거나 게이트웨이가 닫혀도 보관은 남는다. */ }
   };
   /** routing-assign 한 번. 실패·409·모델 없는 항목은 맵에 없다. origin 이 없으면 null. 폴백 모델로 대신 채우지 않는다. */
-  const postRouting = async (origin: string, objectiveId: string, judge: { readonly model: string; readonly effort?: string }, items: readonly { readonly key: string; readonly prompt: string }[], signal?: AbortSignal, commander?: { readonly model: string; readonly effort?: string }): Promise<Map<string, RoutedSeat> | null> => {
+  const postRouting = async (origin: string, objectiveId: string, judge: RoutedSeat, target: "commander" | "member", items: readonly { readonly key: string; readonly prompt: string }[], signal?: AbortSignal, commander?: { readonly model: string; readonly effort?: string }): Promise<Map<string, RoutedSeat> | null> => {
     const timeout = AbortSignal.timeout(ROUTING_TIMEOUT_MS);
     try {
       const response = await fetch(`${origin}${ROUTING_ASSIGN_PATH}`, {
         method: "POST",
         headers: { "content-type": "application/json", origin, accept: "application/json" },
         body: JSON.stringify({
-          objectiveId,
+          objectiveId, target,
           judge: { model: judge.model, ...(judge.effort ? { effort: judge.effort } : {}) },
           ...(commander ? { commander } : {}),
           items,
@@ -299,7 +299,7 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
     } catch { return null; }
   };
   type RoutedSeats = (key: string) => RoutedSeat | undefined;
-  const assignRouting = async (current: Objective, judge: RoutedSeat, items: readonly { readonly key: string; readonly prompt: string }[], signal?: AbortSignal, commander?: RoutedSeat): Promise<RoutedSeats | null> => {
+  const assignRouting = async (current: Objective, judge: RoutedSeat, target: "commander" | "member", items: readonly { readonly key: string; readonly prompt: string }[], signal?: AbortSignal, commander?: RoutedSeat): Promise<RoutedSeats | null> => {
     const origin = ctx.server.origin();
     if (!origin || !items.length) return null;
     const request = { objectiveId: current.id, controller: new AbortController() };
@@ -316,7 +316,7 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
       for (let start = 0; start < items.length; start += ROUTING_ASSIGN_MAX_ITEMS) {
         if (!isCurrent()) return null;
         const chunk = items.slice(start, start + ROUTING_ASSIGN_MAX_ITEMS);
-        const seats = await postRouting(origin, current.id, judge, chunk, lifetime, commander);
+        const seats = await postRouting(origin, current.id, judge, target, chunk, lifetime, commander);
         if (!seats) continue;
         for (const [key, seat] of seats) decisions.set(key, seat);
       }
@@ -616,7 +616,7 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
     if (typeof options?.actor === "object" && options.actor.kind === "commodore") {
       const judge = routingJudge(current.commodoreId);
       if (!judge) throw routingUnavailable();
-      const decided = await assignRouting(current, judge, [{ key: objectiveId, prompt: commanderRoutingPrompt(current) }], options.signal);
+      const decided = await assignRouting(current, judge, "commander", [{ key: objectiveId, prompt: commanderRoutingPrompt(current) }], options.signal);
       const seat = decided?.(objectiveId);
       if (!seat) throw routingUnavailable();
       return { choice: seat };
@@ -831,7 +831,7 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
           const max = Math.floor(ROUTING_ASSIGN_MAX_PROMPT_SUM / chunk.length);
           for (const member of chunk) items.push({ key: member.id, prompt: memberRoutingPrompt(current, member, max) });
         }
-        routed = await assignRouting(current, judge, items, undefined, commander);
+        routed = await assignRouting(current, judge, "member", items, undefined, commander);
       }
     }
     const members: MusterMember[] = [];

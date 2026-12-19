@@ -1,8 +1,9 @@
-import { buildModelLoadout, buildEnabledModels, canonicalModelCandidateId } from "./model-loadout.js";
-import { evaluateModelCandidateModels, evaluateModelAllowance } from "./routing-allowance.js";
+import { buildRoutingLoadout, routingCandidates, canonicalModelCandidateId } from "./model-loadout.js";
+import { evaluateModelAllowance } from "./routing-allowance.js";
 import { visibleDelegationModels, type ModelAssignmentExposure } from "./routing-assignment.js";
-import { buildCatalogModelConstraints } from "../models.js";
-import { routingBatchInstructions, routingDifficulty, routingSeatEffort, type RoutingChoice } from "./routing-decision.js";
+import { exposedEffortLadder } from "./exposure.js";
+import { buildCatalogModelConstraints, catalogModelQualifiesForRole } from "../models.js";
+import { routingBatchInstructions, routingDifficulty, routingSeatEffort, withinRoutingCeiling, type RoutingChoice } from "./routing-decision.js";
 
 export interface ModelRoutingBatchItem { readonly key: string; readonly prompt: string }
 export interface ModelRoutingBatchDecision {
@@ -13,6 +14,7 @@ export interface ModelRoutingBatchDecision {
   readonly because: string;
 }
 export interface ModelRoutingBatchOptions {
+  readonly target?: "commander" | "member";
   readonly choose: (input: {
     readonly state: Readonly<Record<string, unknown>>;
     readonly instructions: readonly string[];
@@ -27,6 +29,18 @@ export interface ModelRoutingBatchOptions {
 }
 export class NoEnabledCatalogModelsError extends Error {}
 
+/** 쿼터를 통과한 조합 중 지휘관 추천이 하나라도 있을 때만 모델과 강도를 함께 좁힌다. */
+function routingPool(exposure: ModelAssignmentExposure, target: ModelRoutingBatchOptions["target"], now: number) {
+  const candidates = routingCandidates(exposure, now);
+  if (target !== "commander") return candidates;
+  const recommended = candidates.flatMap(candidate => {
+    const efforts = candidate.efforts.filter(effort =>
+      withinRoutingCeiling(effort) && catalogModelQualifiesForRole(candidate.model.id, effort, "lead"));
+    return efforts.length ? [{ ...candidate, efforts }] : [];
+  });
+  return recommended.length ? recommended : candidates;
+}
+
 /** 상위 세션 전용 배치. 하위 에이전트·Workflow 배정 정책에는 critical 폴백을 추가하지 않는다. */
 export async function decideModelRoutingBatch(
   items: readonly ModelRoutingBatchItem[], exposure: ModelAssignmentExposure, options: ModelRoutingBatchOptions,
@@ -35,9 +49,9 @@ export async function decideModelRoutingBatch(
   abort();
   const current = options.refreshExposure?.() ?? exposure;
   if (!visibleDelegationModels(current).length) throw new NoEnabledCatalogModelsError("no_enabled_models");
-  const candidates = evaluateModelCandidateModels(current);
-  const enabled = buildEnabledModels(current).models;
-  const sole = candidates.length === 1 && (enabled.find(row => row.model === canonicalModelCandidateId(candidates[0]!.model))?.efforts.length ?? 0) <= 1;
+  const now = Date.now();
+  const candidates = routingPool(current, options.target, now);
+  const sole = candidates.length === 1 && candidates[0]!.efforts.length <= 1;
   let choices: Readonly<Record<string, RoutingChoice>> = {};
   let reason = candidates.length ? "sole candidate" : "all enabled models are critical";
   if (candidates.length && !sole) {
@@ -46,7 +60,7 @@ export async function decideModelRoutingBatch(
       const commander = options.commanderAssignment;
       choices = await options.choose({
         state: {
-          model_pool: buildModelLoadout(current), tasks,
+          model_pool: buildRoutingLoadout(current, candidates, now), tasks,
           ...(commander ? { commanderAssignment: { model: commander.model, ...(commander.effort ? { effort: commander.effort } : {}) } } : {}),
         },
         instructions: routingBatchInstructions, difficulty: routingDifficulty,
@@ -63,20 +77,21 @@ export async function decideModelRoutingBatch(
   const latest = options.refreshExposure?.() ?? current;
   const visible = visibleDelegationModels(latest);
   if (!visible.length) throw new NoEnabledCatalogModelsError("no_enabled_models");
-  const allowed = evaluateModelCandidateModels(latest);
-  const rows = buildEnabledModels(latest).models;
+  const allowed = routingPool(latest, options.target, Date.now());
   const decisions = items.map((item, index): ModelRoutingBatchDecision => {
     const choice = choices[`t${index}`];
     const selected = sole ? candidates[0]?.model : candidates.find((_, n) => choice?.seat === `c${n}`)?.model;
-    const routed = selected && allowed.some(entry => entry.model.id === selected.id) ? selected : undefined;
-    const rule = allowed[0]?.model;
+    const routed = allowed.find(entry => entry.model.id === selected?.id);
+    const rule = allowed[0];
     const leastUsed = () => visible.reduce((best, model) => {
       const remaining = (candidate: typeof model) => evaluateModelAllowance(latest.quota?.[candidate.provider], buildCatalogModelConstraints(candidate)).remainingPercent ?? -1;
       return remaining(model) > remaining(best) ? model : best;
     });
-    const model = routed ?? rule ?? leastUsed();
+    const candidate = routed ?? rule;
+    const model = candidate?.model ?? leastUsed();
     const id = canonicalModelCandidateId(model);
-    const effort = routingSeatEffort(rows.find(row => row.model === id)?.efforts ?? [], routed ? choice?.difficulty : undefined);
+    const efforts = candidate?.efforts ?? exposedEffortLadder(model.id, buildCatalogModelConstraints(model).effortLadder, latest.effortExposure);
+    const effort = routingSeatEffort(efforts, routed ? choice?.difficulty : undefined);
     return { key: item.key, model: id, ...(effort ? { effort } : {}), via: routed ? "route" : rule ? "rule" : "least-used", because: routed ? (sole ? "sole candidate" : "AI model") : reason };
   });
   abort();

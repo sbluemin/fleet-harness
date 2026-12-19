@@ -2,7 +2,7 @@ import {
   buildCatalogModelConstraints, buildCatalogModelQuota, catalogModelIntelligence, catalogModelSummary, toClaudeModelId,
   type CatalogModel, type CatalogModelIntelligence, type ModelReasoningEffort,
 } from "../models.js";
-import { delegationCandidateModels, visibleDelegationModels } from "./routing-assignment.js";
+import { visibleDelegationModels } from "./routing-assignment.js";
 import { normalizeRoutingQuota, type RoutingQuota } from "./routing-quota.js";
 import { catalogModelContextWindow } from "../settings/index.js";
 import { exposedEffortLadder } from "./exposure.js";
@@ -64,14 +64,25 @@ export function loadoutMetrics(efforts: readonly ModelReasoningEffort[], intelli
   return metrics;
 }
 
-/** AI 판단용 model_pool. 지표 배열은 노출한 efforts 순서에 맞추고 관측값이 하나도 없으면 생략한다. */
+export function routingCandidates(exposure: ModelAssignmentExposure, now: number) {
+  return evaluateModelCandidateModels(exposure, now).map(({ model, constraints }) => ({
+    model, constraints,
+    efforts: exposedEffortLadder(model.id, constraints.effortLadder, exposure.effortExposure),
+  }));
+}
+
 export function buildModelLoadout(exposure: ModelAssignmentExposure, now = Date.now()) {
+  return buildRoutingLoadout(exposure, routingCandidates(exposure, now), now);
+}
+
+/** AI 판단용 model_pool. 지표 배열은 노출한 efforts 순서에 맞추고 관측값이 하나도 없으면 생략한다. */
+export function buildRoutingLoadout(
+  exposure: ModelAssignmentExposure, candidates: ReturnType<typeof routingCandidates>, now: number,
+) {
   const quotaPools: Record<string, RoutingQuota> = {};
   const preference = [...new Set(exposure.providerPriority ?? [])];
-  const models = delegationCandidateModels(exposure, now)
-    .map(model => {
-      const constraints = buildCatalogModelConstraints(model);
-      const efforts = exposedEffortLadder(model.id, constraints.effortLadder, exposure.effortExposure);
+  const models = candidates
+    .map(({ model, constraints, efforts }) => {
       const providerQuota = exposure.quota?.[model.provider];
       const liveScopes = new Set((providerQuota?.windows ?? []).flatMap((window) => (window.scope === undefined ? [] : [window.scope])));
       // 풀 이름은 실제로 관측된 범위 가운데 가장 좁은 것을 쓴다 — 자기 하위 한도가 있으면 그 풀(Argon),

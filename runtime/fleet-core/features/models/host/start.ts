@@ -337,6 +337,7 @@ export function startModelPool(ctx: ModelHostContext) {
     const assignmentSignal = routingAssignmentSignal(input.objectiveId, input.judge, controller.signal);
     try {
       const decisions = await decideModelRoutingBatch(input.items, currentExposure(runtimes), {
+        target: input.target,
         choose: (question, signal) => chooseRoutingModels({
           ...question, ...(signal ? { signal } : {}), objectiveId: input.objectiveId, judge: input.judge,
           readProviderStatuses, openJudge, readRevision: readJudgeRevision,
