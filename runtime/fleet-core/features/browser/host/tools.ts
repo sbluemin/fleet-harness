@@ -80,7 +80,7 @@ const TAB_ID = { type: "string" };
  */
 export const BROWSER_MCP_INSTRUCTIONS = [
   "Use fleet-browser for fresh or public browsing. For the user's open tabs or existing sign-in, use fleet-chrome alone. Never switch on disconnect.",
-  "All spaces share cookies and logins. Each commodore shares tabs with its objectives. Omit tabId for your private selection (last opened, navigated or selected, cleared on close). Only tabs_select(show:true) reveals it.",
+  "All spaces share cookies and logins. Each commodore shares tabs with its objectives. Omit tabId for your private selection (last opened, navigated or selected; closing falls back only to another tab you own, else clears). Only tabs_select(show:true) reveals it.",
   "Tabs in other spaces and others' default-space tabs require explicit tabId and are read-only (no JS). Others' tabs in your space block writes. Only override ownership deliberately via force on tabs_close or resize_window.",
   "Check tabs_context for writesBlocked. Human control blocks writes and JS on the handoff tab or the whole space for login/manual control. Manual takeover interrupts wait_for. After control returns or a row changes, refresh refs with observe before acting.",
 ].join("\n");
@@ -388,10 +388,10 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
     return text({ ok: result.ok, error, tab: { tabId: result.tab.id, url: result.tab.url, title: result.tab.title }, ...tabsContext(objectiveId, caller) }, !result.ok);
   });
 
-  const computer = spec("computer", "Click/hover by observed ref or coordinate, scroll_to by ref. Use viewport CSS [x,y] from capture, applying scale then crop offset. Drag from start_coordinate to coordinate. Pass text for type (newline presses Enter) or key (xdotool chord). Only Fleet Browser requires dialog_id from tabs_context or refusal to accept/dismiss dialogs. Verify effects via capture or Fleet Browser observe (delta for changes).", {
+  const computer = spec("computer", "Click/tap/hover by observed ref or coordinate, scroll_to by ref. Use viewport CSS [x,y] from capture, applying scale then crop offset. Drag from start_coordinate to coordinate. Pass text for type (newline presses Enter) or key (xdotool chord). Only Fleet Browser requires dialog_id from tabs_context or refusal to accept/dismiss dialogs. Verify effects via capture or Fleet Browser observe (delta for changes).", {
     type: "object", properties: {
       observe: { type: "string", enum: ["none", "snapshot", "delta", "screenshot"] },
-      action: { type: "string", enum: ["screenshot", "left_click", "right_click", "double_click", "triple_click", "type", "key", "scroll", "scroll_to", "left_click_drag", "hover", "wait", "zoom", "accept_dialog", "dismiss_dialog"] },
+      action: { type: "string", enum: ["screenshot", "left_click", "right_click", "double_click", "triple_click", "tap", "type", "key", "scroll", "scroll_to", "left_click_drag", "hover", "wait", "zoom", "accept_dialog", "dismiss_dialog"] },
       coordinate: { type: "array", items: { type: "number" }, minItems: 2, maxItems: 2 },
       geometry_version: { type: "string", description: "From capture to reject stale coordinates." },
       start_coordinate: { type: "array", items: { type: "number" }, minItems: 2, maxItems: 2 },
@@ -427,6 +427,18 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
           : await service.clickAt(objectiveId, xy(args.coordinate).x, xy(args.coordinate).y, { button, clickCount, signal }, tabId);
         const hit = dispatched.hit ? ` hit=${dispatched.hit.selector || dispatched.hit.tag}${dispatched.hit.disabled ? " disabled=true" : ""}${dispatched.hit.text ? ` text=${JSON.stringify(dispatched.hit.text)}` : ""}` : " hit=(none)";
         dispatchSummary = `${args.action}: input dispatched at [${dispatched.x}, ${dispatched.y}]${dispatched.ref ? ` ref=${dispatched.ref}` : ""}${hit}.${dispatched.note ? ` ${dispatched.note}` : ""} This reports pointer dispatch only — confirm with the screenshot or page state; do not assume the control activated.`;
+        break;
+      }
+      case "tap": {
+        const hasRef = typeof args.ref === "string" && args.ref.length > 0;
+        const hasCoordinate = Array.isArray(args.coordinate);
+        if (hasRef && hasCoordinate) throw new BrowserPolicyError("browser_click_target_ambiguous", "Pass either ref or coordinate for tap, not both.");
+        if (!hasRef && !hasCoordinate) throw new BrowserPolicyError("browser_click_target_required", "tap requires ref (from observe/read_page/find) or coordinate from the latest screenshot.");
+        const dispatched = hasRef
+          ? await service.tapRef(objectiveId, String(args.ref), { signal }, tabId)
+          : await service.tapAt(objectiveId, xy(args.coordinate).x, xy(args.coordinate).y, { signal }, tabId);
+        const hit = dispatched.hit ? ` hit=${dispatched.hit.selector || dispatched.hit.tag}${dispatched.hit.disabled ? " disabled=true" : ""}${dispatched.hit.text ? ` text=${JSON.stringify(dispatched.hit.text)}` : ""}` : " hit=(none)";
+        dispatchSummary = `tap: touch input dispatched at [${dispatched.x}, ${dispatched.y}]${dispatched.ref ? ` ref=${dispatched.ref}` : ""}${hit}.${dispatched.note ? ` ${dispatched.note}` : ""} This reports touch dispatch only — confirm with the screenshot or page state; do not assume the control activated.`;
         break;
       }
       case "hover": {
@@ -540,14 +552,14 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
     type: "object", properties: { code: { type: "string", minLength: 1, maxLength: 20_000 }, tabId: TAB_ID }, required: ["code"], additionalProperties: false,
   }, "write", async (args, objectiveId) => { const result = await service.evaluate(objectiveId, String(args.code), args.tabId ?? null); return result.error ? text({ error: "javascript_failed", message: result.error }, true) : text(result.value === undefined ? "undefined" : result.value); });
 
-  const resizeWindow = spec("resize_window", "Resize the entire space unless tabId targets one tab. Use mobile (375x812), tablet (768x1024), desktop (native) or explicit CSS width and height, plus optional colorScheme or reducedMotion. force overrides others' tab ownership.", {
-    type: "object", properties: { preset: { type: "string", enum: ["mobile", "tablet", "desktop"] }, width: { type: "number" }, height: { type: "number" }, colorScheme: { type: "string", enum: ["light", "dark", "system"] }, reducedMotion: { type: "string", enum: ["reduce", "no-preference", "system"] }, tabId: TAB_ID, force: { type: "boolean" } }, additionalProperties: false,
+  const resizeWindow = spec("resize_window", "Resize the entire space unless tabId targets one tab. Use mobile (375x812, touch), tablet (768x1024, touch), desktop (native) or explicit CSS width and height (explicit dimensions override preset defaults), plus optional touch emulation, colorScheme or reducedMotion. force overrides others' tab ownership.", {
+    type: "object", properties: { preset: { type: "string", enum: ["mobile", "tablet", "desktop"] }, width: { type: "number" }, height: { type: "number" }, touch: { type: "boolean", description: "Enable or disable touch emulation (defaults to true for mobile/tablet presets, false for desktop/custom)." }, colorScheme: { type: "string", enum: ["light", "dark", "system"] }, reducedMotion: { type: "string", enum: ["reduce", "no-preference", "system"] }, tabId: TAB_ID, force: { type: "boolean" } }, additionalProperties: false,
   }, "change", async (args, objectiveId, _signal, caller) => {
     const preset = args.preset === "desktop" ? "responsive" : args.preset;
     const targetTabId = typeof args.tabId === "string" && args.tabId ? args.tabId : undefined;
     if (targetTabId) service.assertOwnTab(objectiveId, caller, targetTabId, { checkOwnership: true, force: args.force === true, action: "resize" });
     else service.assertSpaceResizeAllowed?.(objectiveId, caller, { force: args.force === true });
-    const viewport = await service.setViewport(objectiveId, { preset, width: typeof args.width === "number" ? args.width : undefined, height: typeof args.height === "number" ? args.height : undefined, colorScheme: args.colorScheme === "system" ? null : args.colorScheme, reducedMotion: args.reducedMotion === "system" ? null : args.reducedMotion }, "agent", caller.spaceId, targetTabId ? { tabId: targetTabId } : undefined);
+    const viewport = await service.setViewport(objectiveId, { preset, width: typeof args.width === "number" ? args.width : undefined, height: typeof args.height === "number" ? args.height : undefined, touch: typeof args.touch === "boolean" ? args.touch : undefined, colorScheme: args.colorScheme === "system" ? null : args.colorScheme, reducedMotion: args.reducedMotion === "system" ? null : args.reducedMotion }, "agent", caller.spaceId, targetTabId ? { tabId: targetTabId } : undefined);
     return text({ viewport, ...(targetTabId ? { tabId: targetTabId, scope: "tab" } : { scope: "space" }) });
   });
 
