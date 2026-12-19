@@ -6437,14 +6437,8 @@ html[data-window-drag="true"] .the-world-root :is(
   color: oklch(83% 0.012 255);
 }
 
-.the-world-qb-progress-pill {
-  padding: 1px 6px;
-  border-radius: var(--radius-pill);
-  background: oklch(17% 0.022 258 / 92%);
-  border: 1px solid oklch(100% 0 none / 14%);
-  font-family: var(--font-code);
-  font-size: var(--t-2xs);
-  color: oklch(92% 0.008 85);
+.the-world-qb-progress {
+  flex-shrink: 0;
 }
 
 .the-world-qb-card-actions {
@@ -21037,11 +21031,16 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
 }
 
 .the-world-root .the-world-qb-tab-count,
-.the-world-root .the-world-qb-section-count,
-.the-world-root .the-world-qb-progress-pill {
+.the-world-root .the-world-qb-section-count {
   background: var(--world-glass-pill-meta);
   border-color: var(--world-glass-pill-meta-border);
   color: var(--world-hud-ink);
+}
+
+.the-world-root .the-world-qb-progress {
+  --text-primary: var(--world-hud-ink-strong);
+  --text-secondary: var(--world-hud-ink);
+  --text-tertiary: var(--world-hud-ink-muted);
 }
 
 .the-world-root .the-world-panel-tab .the-world-qb-tab-count {
