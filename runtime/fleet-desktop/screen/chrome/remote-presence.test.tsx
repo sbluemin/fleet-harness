@@ -368,4 +368,126 @@ describe("remote-presence geometry, fail-closed gating, and RemoteFrameStage lif
     expect(panels[1]!.dispose).toHaveBeenCalledTimes(1);
     expect(layer.dispose).not.toHaveBeenCalled();
   });
+
+  it("maps H.264 remoteFit clicks and wheel to the rendered 506x748 viewport instead of stale 1280x800 CSS while keeping presence aligned", async () => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root: Root = createRoot(host);
+    cleanups.push(() => {
+      act(() => root.unmount());
+      host.remove();
+    });
+
+    let lastFrame = {
+      width: 1012,
+      height: 1496,
+      cssWidth: 1280,
+      cssHeight: 800,
+      capturedAtMs: 1,
+      renderedAtMs: 2,
+      seq: 1,
+      streamEpoch: 1,
+      mode: "h264" as const,
+    };
+    const sessionListeners = new Set<(snap: unknown) => void>();
+    const session = {
+      getSnapshot: () => ({
+        phase: "streaming-video" as const,
+        target: { channel: "browser" as const, targetId: "tab-1" },
+        mode: "h264" as const,
+        quality: "balanced" as const,
+        hasFrame: true,
+        lastFrame,
+        fallbackReason: null,
+        endReason: null,
+      }),
+      subscribe: (listener: (snap: unknown) => void) => {
+        sessionListeners.add(listener);
+        return () => sessionListeners.delete(listener);
+      },
+      attachCanvas: vi.fn(),
+      updateCapabilities: vi.fn(),
+      subscribeTarget: vi.fn(),
+      unsubscribeTarget: vi.fn(),
+      setQuality: vi.fn(),
+      requestKeyframe: vi.fn(),
+      handlePacket: vi.fn(),
+      handleTransportDisconnected: vi.fn(),
+      handleTransportConnected: vi.fn(),
+      revoke: vi.fn(),
+      dispose: vi.fn(),
+    };
+    const packet: RemoteFramePacket = { tabId: "tab-1", src: null, meta: { cssWidth: 1280, cssHeight: 800 } };
+    const remoteFrames: RemoteFrameSource = {
+      getCurrent: () => packet,
+      subscribe: () => () => {},
+      getSession: () => session as unknown as ReturnType<NonNullable<RemoteFrameSource["getSession"]>>,
+    };
+    const { layer } = createMockPresenceLayer();
+    const actions = createMockActions();
+    const t = createChromeTranslator("en");
+    const snapshot = makeRemoteSnapshot();
+
+    act(() => {
+      root.render(
+        <RemoteFrameStage
+          state={snapshot}
+          t={t}
+          actions={actions}
+          remoteFrames={remoteFrames}
+          presenceLayer={layer}
+        />,
+      );
+    });
+
+    const stage = host.querySelector<HTMLElement>(".fc-remote-stage")!;
+    const canvas = host.querySelector<HTMLCanvasElement>("canvas.fc-frame")!;
+    const viewportEl = host.querySelector<HTMLElement>(".fc-presence-viewport")!;
+    canvas.width = 1012;
+    canvas.height = 1496;
+    const rect = { left: 774, top: 52, width: 506, height: 748, right: 1280, bottom: 800, x: 774, y: 52, toJSON: () => ({}) };
+    vi.spyOn(stage, "getBoundingClientRect").mockReturnValue(rect);
+    vi.spyOn(canvas, "getBoundingClientRect").mockReturnValue(rect);
+    Object.defineProperty(stage, "clientWidth", { configurable: true, value: 506 });
+    Object.defineProperty(stage, "clientHeight", { configurable: true, value: 748 });
+
+    act(() => {
+      for (const listener of sessionListeners) listener(session.getSnapshot());
+    });
+    expect(viewportEl.style.width).toBe("506px");
+    expect(viewportEl.style.height).toBe("748px");
+
+    // Even with stale 1280x800 frame meta, clicking (774+300, 52+371) maps to (300, 371) in the 506x748 remoteFit viewport.
+    const sentEvents = () =>
+      (actions.sendRemoteInput as ReturnType<typeof vi.fn>).mock.calls.flatMap(
+        (call) => (call[0] as { events: Array<Record<string, unknown>> }).events,
+      );
+    act(() => {
+      viewportEl.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0, clientX: 1074, clientY: 423 }));
+    });
+    await vi.waitFor(() =>
+      expect(sentEvents().some((ev) => ev.kind === "mouse" && ev.type === "down")).toBe(true),
+    );
+    expect(sentEvents().find((ev) => ev.kind === "mouse" && ev.type === "down")).toMatchObject({
+      kind: "mouse",
+      type: "down",
+      x: 300,
+      y: 371,
+    });
+
+    // When live session updates CSS to 506x748, wheel maps to the exact same 506x748 coordinate space.
+    lastFrame = { ...lastFrame, cssWidth: 506, cssHeight: 748, seq: 2 };
+    act(() => {
+      viewportEl.dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY: 120, clientX: 1074, clientY: 423 }));
+    });
+    await vi.waitFor(() =>
+      expect(sentEvents().some((ev) => ev.kind === "mouse" && ev.type === "wheel")).toBe(true),
+    );
+    expect(sentEvents().find((ev) => ev.kind === "mouse" && ev.type === "wheel")).toMatchObject({
+      kind: "mouse",
+      type: "wheel",
+      x: 300,
+      y: 371,
+    });
+  });
 });

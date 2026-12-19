@@ -258,6 +258,7 @@ interface BrowserFrameSubscriptionState {
   readonly contents: SubscribableWebContents;
   firstVideoTimer: ReturnType<typeof setTimeout> | null;
   bootstrapTimer: ReturnType<typeof setTimeout> | null;
+  viewportSyncTimer: ReturnType<typeof setTimeout> | null;
   pacingTimer: ReturnType<typeof setTimeout> | null;
   sentDecoderConfigForEpoch: boolean;
   sentUsableKeyframeForEpoch: boolean;
@@ -351,6 +352,10 @@ export function createRemoteStreamPublisher(deps: RemoteStreamPublisherDeps): Re
     if (sub.bootstrapTimer !== null) {
       cancel(sub.bootstrapTimer);
       sub.bootstrapTimer = null;
+    }
+    if (sub.viewportSyncTimer !== null) {
+      cancel(sub.viewportSyncTimer);
+      sub.viewportSyncTimer = null;
     }
     if (sub.pacingTimer !== null) {
       cancel(sub.pacingTimer);
@@ -615,6 +620,7 @@ export function createRemoteStreamPublisher(deps: RemoteStreamPublisherDeps): Re
       contents: wc,
       firstVideoTimer: null,
       bootstrapTimer: null,
+      viewportSyncTimer: null,
       pacingTimer: null,
       sentDecoderConfigForEpoch: false,
       sentUsableKeyframeForEpoch: false,
@@ -656,6 +662,10 @@ export function createRemoteStreamPublisher(deps: RemoteStreamPublisherDeps): Re
         if (sub.bootstrapTimer !== null) {
           cancel(sub.bootstrapTimer);
           sub.bootstrapTimer = null;
+        }
+        if (sub.viewportSyncTimer !== null) {
+          cancel(sub.viewportSyncTimer);
+          sub.viewportSyncTimer = null;
         }
         // in-flight 1건이 진행 중이면 변환(resize/toBitmap) 없이 최신 1장만 유지한다.
         if (inFlightRawFrame !== null) {
@@ -1757,6 +1767,42 @@ export function createRemoteStreamPublisher(deps: RemoteStreamPublisherDeps): Re
           cssWidth: info.cssWidth,
           cssHeight: info.cssHeight,
         });
+        const sub = slot.browserSub;
+        if (sub && !(typeof sub.contents.isDestroyed === "function" && sub.contents.isDestroyed())) {
+          try {
+            sub.contents.invalidate?.();
+          } catch {
+            // ignore destroyed/already-unsubscribed WebContents
+          }
+          if (typeof sub.contents.capturePage === "function") {
+            if (sub.viewportSyncTimer !== null) {
+              cancel(sub.viewportSyncTimer);
+              sub.viewportSyncTimer = null;
+            }
+            const seqAtChange = sub.nextFrameSeq;
+            sub.viewportSyncTimer = schedule(() => {
+              sub.viewportSyncTimer = null;
+              if (disposed || slot.browserSub !== sub || sub.nextFrameSeq !== seqAtChange || sub.pendingImage !== null) {
+                return;
+              }
+              if (!isSubscriptionAuthorized(connSlot, slot, sub)) return;
+              void sub.contents.capturePage!({ x: 0, y: 0, width: 0, height: 0 }, { stayHidden: false, stayAwake: true })
+                .then((image) => {
+                  if (disposed || slot.browserSub !== sub || sub.nextFrameSeq !== seqAtChange) return;
+                  const currentInfo = isSubscriptionAuthorized(connSlot, slot, sub);
+                  if (!currentInfo) return;
+                  const nativeImg = image as unknown as SubscribableNativeImage;
+                  if (!nativeImg || (typeof nativeImg.isEmpty === "function" && nativeImg.isEmpty())) return;
+                  if (inFlightRawFrame !== null) {
+                    if (sub.pendingImage === null) sub.pendingImage = nativeImg;
+                    return;
+                  }
+                  dispatchNativeImage(connSlot, slot, sub, nativeImg, currentInfo);
+                })
+                .catch(() => undefined);
+            }, INITIAL_BROWSER_FRAME_BOOTSTRAP_MS);
+          }
+        }
       }
     },
 

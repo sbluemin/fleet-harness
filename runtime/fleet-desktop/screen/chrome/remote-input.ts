@@ -74,6 +74,41 @@ export function contentRect(
   return { x, y, width, height };
 }
 
+const ASPECT_MATCH_TOLERANCE = 0.02;
+
+function hasMatchingAspectRatio(a: CssSize, b: CssSize): boolean {
+  if (!(a.width > 0 && a.height > 0 && b.width > 0 && b.height > 0)) return false;
+  const ratioA = a.width / a.height;
+  const ratioB = b.width / b.height;
+  return Math.abs(ratioA - ratioB) / Math.max(ratioA, ratioB) <= ASPECT_MATCH_TOLERANCE;
+}
+
+/**
+ * Resolve the remote viewport CSS size that matches the actually painted frame geometry.
+ *
+ * When a stale session/native CSS header conflicts with the painted frame's aspect ratio
+ * (for example, during responsive `remoteFit` before metadata catches up or against an older host),
+ * select the first fallback viewport candidate whose aspect ratio matches the painted frame.
+ */
+export function resolveInputCssSize(
+  frameCss: CssSize | null,
+  renderedSize: CssSize | null,
+  fallbacks: readonly (CssSize | null | undefined)[] = [],
+): CssSize | null {
+  if (!renderedSize || !(renderedSize.width > 0 && renderedSize.height > 0)) {
+    return frameCss;
+  }
+  if (frameCss && hasMatchingAspectRatio(frameCss, renderedSize)) {
+    return frameCss;
+  }
+  for (const candidate of fallbacks) {
+    if (candidate && hasMatchingAspectRatio(candidate, renderedSize)) {
+      return candidate;
+    }
+  }
+  return frameCss;
+}
+
 /** Map client coordinates over the stage image into remote viewport CSS px, clamping letterbox clicks to edges. */
 export function toViewportPoint(
   clientX: number,
@@ -81,8 +116,10 @@ export function toViewportPoint(
   box: ViewportBox,
   css: CssSize,
   align: ContentAlign = { x: "center", y: "center" },
+  rendered?: CssSize | null,
 ): { readonly x: number; readonly y: number } {
-  const content = contentRect(box, css, align);
+  const aspectSize = rendered && rendered.width > 0 && rendered.height > 0 ? rendered : css;
+  const content = contentRect(box, aspectSize, align);
   if (!(content.width > 0 && content.height > 0)) return { x: 0, y: 0 };
   const clamp = (value: number, min: number, max: number): number => Math.min(max, Math.max(min, value));
   return {

@@ -502,6 +502,9 @@ interface LiveView {
   parkViewport: ParkViewport;
   lastBounds: { x: number; y: number; width: number; height: number } | null;
   lastReportedSize: { width: number; height: number } | null;
+  /** CDP `Emulation.setDeviceMetricsOverride` 로 적용된 논리 뷰포트 CSS 크기(원격 맞춤·프리셋 포함). */
+  deviceMetrics: { readonly width: number; readonly height: number } | null;
+  lastStreamMetrics: { readonly emulated: boolean; readonly cssWidth: number; readonly cssHeight: number } | null;
   /**
    * 에이전트가 방금 이 뷰로 보낸 키(CDP `Input.dispatchKeyEvent`). 글자가 없는 키(rawKeyDown)와 keyUp 은 사람의 키와 똑같이 `before-input-event` 를
    * 지나므로, 잠긴 동안에는 여기 적힌 것만 통과시킨다. 오래된 것은 버린다.
@@ -1034,12 +1037,44 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
     return lastChrome.viewport ?? null;
   };
 
+  const parseDeviceMetricsSize = (
+    params: Record<string, unknown>,
+  ): { readonly width: number; readonly height: number } | null => {
+    const width = Number(params.width);
+    const height = Number(params.height);
+    if (!Number.isFinite(width) || !Number.isFinite(height) || width < 1 || height < 1 || width > 10_000 || height > 10_000) {
+      return null;
+    }
+    return { width: Math.round(width), height: Math.round(height) };
+  };
+
   const viewStreamMetrics = (entry: LiveView): { readonly emulated: boolean; readonly cssWidth: number; readonly cssHeight: number } => {
     const vp = emulatedViewportFor(entry.spec.id);
     const emulated = vp !== null && vp.preset !== "responsive" && vp.width > 0 && vp.height > 0;
-    const cssWidth = Math.max(1, Math.round(emulated ? vp.width : (entry.lastBounds?.width ?? entry.parkViewport.width)));
-    const cssHeight = Math.max(1, Math.round(emulated ? vp.height : (entry.lastBounds?.height ?? entry.parkViewport.height)));
+    const cssWidth = Math.max(
+      1,
+      Math.round(entry.deviceMetrics?.width ?? (emulated ? vp.width : (entry.lastBounds?.width ?? entry.parkViewport.width))),
+    );
+    const cssHeight = Math.max(
+      1,
+      Math.round(entry.deviceMetrics?.height ?? (emulated ? vp.height : (entry.lastBounds?.height ?? entry.parkViewport.height))),
+    );
     return { emulated, cssWidth, cssHeight };
+  };
+
+  const notifyViewViewportIfChanged = (entry: LiveView): void => {
+    const next = viewStreamMetrics(entry);
+    const prev = entry.lastStreamMetrics;
+    if (
+      prev !== null
+      && prev.emulated === next.emulated
+      && prev.cssWidth === next.cssWidth
+      && prev.cssHeight === next.cssHeight
+    ) {
+      return;
+    }
+    entry.lastStreamMetrics = next;
+    deps.onViewViewportChanged?.(entry.spec.id, next);
   };
 
   const getViewForStream = (viewId: string): BrowserViewStreamInfo | null => {
@@ -1101,7 +1136,11 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
       reportSize(entry.spec.id, reportedTarget);
     }
     if (sizeChanged || viewportChanged) {
-      deps.onViewViewportChanged?.(entry.spec.id, viewStreamMetrics(entry));
+      const next = viewStreamMetrics(entry);
+      entry.lastStreamMetrics = next;
+      deps.onViewViewportChanged?.(entry.spec.id, next);
+    } else {
+      notifyViewViewportIfChanged(entry);
     }
     if (presented) wake(entry);
     const wasPresented = entry.presented === true;
@@ -1228,6 +1267,8 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
       parkViewport,
       lastBounds: null,
       lastReportedSize: null,
+      deviceMetrics: null,
+      lastStreamMetrics: null,
       agentKeys: [],
     };
     live.set(spec.id, entry);
@@ -1716,6 +1757,15 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
       const result = await entry.view.webContents.debugger.sendCommand(method, params);
       if (method === focusMethod) entry.focusEmulated = params.enabled === true;
       if (method === "Page.startScreencast" || method === "Page.stopScreencast") entry.casting = method === "Page.startScreencast";
+      if (live.get(command.viewId) === entry) {
+        if (method === "Emulation.setDeviceMetricsOverride") {
+          entry.deviceMetrics = parseDeviceMetricsSize(params);
+          notifyViewViewportIfChanged(entry);
+        } else if (method === "Emulation.clearDeviceMetricsOverride") {
+          entry.deviceMetrics = null;
+          notifyViewViewportIfChanged(entry);
+        }
+      }
       return result;
     };
     dispatch().finally(release)

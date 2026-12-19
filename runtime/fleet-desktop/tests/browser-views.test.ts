@@ -1280,4 +1280,74 @@ describe("V1 emulated viewport fit and Fix #3 prompt dialog holding", () => {
       views.stop();
     }
   });
+
+  it("tracks CDP Emulation.setDeviceMetricsOverride for stream CSS metrics during responsive remoteFit and restores native bounds on clear", async () => {
+    const shell = { isDestroyed: () => false, contentBounds: () => ({ x: 0, y: 0, width: 1280, height: 800 }), park: vi.fn(), present: vi.fn(), remove: vi.fn(), scale: () => 2, reclaimFocus: vi.fn() } satisfies PageHost;
+    const created: Array<{ partition: string; closed: boolean; commands: string[]; contents: EventEmitter }> = [];
+    const viewportUpdates: Array<{ viewId: string; cssWidth: number; cssHeight: number; emulated: boolean }> = [];
+    let lifetime: DesktopBrowserSnapshot = {
+      generation: 1,
+      epoch: "run-remotefit",
+      views: [{ ...view("view-fit"), visible: false }],
+      commands: [],
+    };
+    const streams: ReadableStreamDefaultController<Uint8Array>[] = [];
+    const fetch = vi.fn(async (input: string) => {
+      const url = new URL(input);
+      if (url.pathname === DESKTOP_BROWSER_PATH) return new Response(JSON.stringify(lifetime), { status: 200 });
+      if (url.pathname === DESKTOP_BROWSER_EVENTS_PATH) {
+        return new Response(new ReadableStream<Uint8Array>({ start(controller) { streams.push(controller); } }), { status: 200 });
+      }
+      if (url.pathname === DESKTOP_BROWSER_RELAY_PATH) return new Response(null, { status: 204 });
+      throw new Error(`unexpected ${url.pathname}`);
+    });
+    const views = createDesktopBrowserViews({
+      shell: () => shell,
+      consoleContents: () => null,
+      surface: { apply: vi.fn(), target: () => null, lastPage: () => ({ width: 1280, height: 800 }), inputLocked: () => false, refresh: vi.fn(), dispose: vi.fn() },
+      createView: (partition) => fakeView(partition, created),
+      product: () => "Chrome/150.0",
+      userAgent: () => "Mozilla/5.0 Chrome/150.0",
+      onViewViewportChanged: (viewId, info) => viewportUpdates.push({ viewId, ...info }),
+      fetch: fetch as typeof globalThis.fetch,
+    });
+    const publish = (next: DesktopBrowserSnapshot): void => {
+      lifetime = next;
+      streams.at(-1)!.enqueue(new TextEncoder().encode(`event: ${DESKTOP_BROWSER_EVENT}\ndata: ${JSON.stringify(lifetime)}\n\n`));
+    };
+    try {
+      await views.start(ORIGIN);
+      await vi.waitFor(() => expect(created).toHaveLength(1));
+      expect(views.getViewForStream?.("view-fit")).toMatchObject({ emulated: false, cssWidth: 1280, cssHeight: 800 });
+
+      publish({
+        ...lifetime,
+        generation: 2,
+        commands: [
+          {
+            id: 1,
+            viewId: "view-fit",
+            method: "Emulation.setDeviceMetricsOverride",
+            params: { width: 506, height: 748, deviceScaleFactor: 0, mobile: false, screenWidth: 506, screenHeight: 748 },
+          },
+        ],
+      });
+      await vi.waitFor(() =>
+        expect(views.getViewForStream?.("view-fit")).toMatchObject({ emulated: false, cssWidth: 506, cssHeight: 748 }),
+      );
+      expect(viewportUpdates.at(-1)).toEqual({ viewId: "view-fit", emulated: false, cssWidth: 506, cssHeight: 748 });
+
+      publish({
+        ...lifetime,
+        generation: 3,
+        commands: [{ id: 2, viewId: "view-fit", method: "Emulation.clearDeviceMetricsOverride", params: {} }],
+      });
+      await vi.waitFor(() =>
+        expect(views.getViewForStream?.("view-fit")).toMatchObject({ emulated: false, cssWidth: 1280, cssHeight: 800 }),
+      );
+      expect(viewportUpdates.at(-1)).toEqual({ viewId: "view-fit", emulated: false, cssWidth: 1280, cssHeight: 800 });
+    } finally {
+      views.stop();
+    }
+  });
 });
