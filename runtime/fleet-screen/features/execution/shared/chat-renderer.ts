@@ -1,3 +1,4 @@
+import type { ConversationPosition } from "@fleet-console/protocol/desktop/companion-resume";
 import type { OpenUIDraftPort, OpenUIOpenPort, OpenUIResolvedEntity } from "@fleet-console/markdown/openui";
 export type { OpenUIDraftPort, OpenUIOpenPort, OpenUIOpenTarget, OpenUIResolvedEntity } from "@fleet-console/markdown/openui";
 import type { PresenceConversationScope } from "@fleet-console/protocol/foundation/presence/contract";
@@ -58,6 +59,7 @@ export type AgentConversationEntry =
     };
 
 export interface AgentConversationProps {
+  readonly readingPosition?: ConversationPosition | undefined;
   /** Only the conversation owner can identify the ledger. A speaker may belong to many rooms. */
   readonly presence?: { readonly scope: PresenceConversationScope; readonly conversationId: string };
   readonly entries: readonly AgentConversationEntry[];
