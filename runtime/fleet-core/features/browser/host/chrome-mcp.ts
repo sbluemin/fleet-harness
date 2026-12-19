@@ -1,0 +1,837 @@
+import { randomUUID } from "node:crypto";
+import { createEmbeddedMcpServer, defineTool, type ClaudeMcpServer } from "@fleet-console/agent-runtime/claude";
+import { createExecutorSessionManager, createServedMcpEndpoint, type McpHttpTransport } from "@fleet-console/agent-runtime/mcp";
+import { createMcpToolRegistry, createMcpToolSnapshotStore } from "@fleet-console/agent-runtime/tools";
+import {
+  FLEET_CHROME_LIMIT,
+  commodoreBrowserSpaceId,
+  commodoreOfBrowserSpace,
+  type FleetChromeCommand,
+  type FleetChromeResult,
+} from "@fleet-console/protocol/desktop";
+import { z } from "zod";
+import type { ConsoleMcpTool } from "../../execution/shared/tools.js";
+import { objectiveIdFromSessionLabel } from "../../computer-use/host/mcp.js";
+import { GLOBAL_BROWSER_OWNER_ID } from "./service.js";
+import {
+  SESSION_BROWSER_OWNER_PREFIX,
+  describeArgumentIssue,
+  normalizeBrowserToolArgs,
+  type BrowserMcpConnection,
+  type BrowserMcpDeps,
+  type BrowserPluginConnection,
+  type BrowserPluginOptions,
+} from "./mcp.js";
+
+export const FLEET_CHROME_MCP_SERVER = "fleet-chrome";
+export const SESSION_CHROME_OWNER_PREFIX = "plugin-chrome:";
+
+export interface FleetChromeBridge {
+  connected(): boolean;
+  run(cmd: FleetChromeCommand, signal?: AbortSignal): Promise<FleetChromeResult>;
+}
+
+export interface ChromeMcpDeps extends BrowserMcpDeps {
+  readonly chrome: FleetChromeBridge;
+}
+
+/**
+ * First line pairs fleet-chrome with fleet-browser for model selection.
+ * Tool descriptions only state differences from fleet-browser to minimize token overhead.
+ */
+export const CHROME_MCP_INSTRUCTIONS = [
+  "Use fleet-chrome for the user's logged-in Chrome tabs; use fleet-browser for isolated browsing. Never switch browsers on disconnect.",
+  "Same action names/args as fleet-browser; only differences are listed. Omitted tabId uses your active tab in your Chrome group. Pass groupTitle (emoji + task name) on tabs_create/navigate/tabs_select. User tabs are never closed by cleanup. For login/2FA/CAPTCHA, ask the user directly (no handoff tool).",
+].join("\n");
+
+const TAB_ID = { type: "string" } as const;
+const GROUP_TITLE = { type: "string", maxLength: 80 } as const;
+
+const COMPACT_SCOPE = {
+  type: "object",
+  properties: {
+    ref: { type: "string" },
+    selector: { type: "string" },
+    role: { type: "string" },
+    name: { type: "string" },
+    exact: { type: "boolean" },
+  },
+  additionalProperties: false,
+} as const;
+
+const COMPACT_TARGET = {
+  type: "object",
+  properties: {
+    ref: { type: "string" },
+    selector: { type: "string" },
+    role: { type: "string" },
+    name: { type: "string" },
+    exact: { type: "boolean" },
+    within: {
+      ...COMPACT_SCOPE,
+      properties: {
+        ...COMPACT_SCOPE.properties,
+        cells: { type: "array", minItems: 1, maxItems: 10, items: { type: "string", minLength: 1 } },
+      },
+    },
+  },
+  additionalProperties: false,
+} as const;
+
+const COMPACT_CONDITION = {
+  type: "object",
+  properties: {
+    target: COMPACT_TARGET,
+    state: { type: "string", enum: ["visible", "hidden", "enabled", "disabled", "checked", "unchecked"] },
+    attribute: { type: "string" },
+    equals: { type: "string" },
+    value: { type: "string" },
+    text: { type: "string" },
+    text_contains: { type: "string" },
+    url: { type: "string" },
+    url_prefix: { type: "string" },
+    url_contains: { type: "string" },
+  },
+  additionalProperties: false,
+} as const;
+
+const COMPACT_WAIT_CONDITION = {
+  type: "object",
+  properties: {
+    ...COMPACT_CONDITION.properties,
+    network_url_contains: { type: "string" },
+    status_min: { type: "integer", minimum: 100, maximum: 599 },
+    status_max: { type: "integer", minimum: 100, maximum: 599 },
+    network_idle_ms: { type: "integer", minimum: 0, maximum: 10000 },
+  },
+  additionalProperties: false,
+} as const;
+
+interface ChromeToolSpec {
+  readonly id: string;
+  readonly description: string;
+  readonly parameters: Readonly<Record<string, unknown>>;
+}
+
+/**
+ * 20 Chrome-applicable tools reusing fleet-browser names and compact schemas.
+ * handoff is omitted because the user directly controls their own Chrome window.
+ */
+export const CHROME_TOOL_SPECS: readonly ChromeToolSpec[] = [
+  {
+    id: "observe",
+    description: "Same as fleet-browser observe (snapshot/delta via since/element state/form_errors) on Chrome tab.",
+    parameters: {
+      type: "object",
+      properties: {
+        target: COMPACT_TARGET,
+        within: COMPACT_TARGET,
+        since: { type: "string" },
+        form_errors: { type: "boolean" },
+        filter: { type: "string", enum: ["interactive", "all"] },
+        max_depth: { type: "integer", minimum: 0, maximum: 100 },
+        max_chars: { type: "integer", minimum: 200, maximum: 50000 },
+        attributes: { type: "array", maxItems: 20, items: { type: "string" } },
+        tabId: TAB_ID,
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    id: "act",
+    description: "Same as fleet-browser act on Chrome tab. upload requires Chrome file-URL access if local.",
+    parameters: {
+      type: "object",
+      properties: {
+        action: { type: "string", enum: ["click", "fill", "select", "check", "uncheck", "hover", "press", "upload"] },
+        target: COMPACT_TARGET,
+        value: { type: "string" },
+        submit_key: { type: "string" },
+        files: { type: "array", minItems: 1, maxItems: 10, items: { type: "string" } },
+        expect: COMPACT_CONDITION,
+        timeout_ms: { type: "integer", minimum: 0, maximum: 30000 },
+        observe: { type: "string", enum: ["none", "snapshot", "delta", "screenshot"] },
+        observe_within: COMPACT_SCOPE,
+        observe_max_chars: { type: "integer", minimum: 200, maximum: 50000 },
+        tabId: TAB_ID,
+      },
+      required: ["action", "target"],
+      additionalProperties: false,
+    },
+  },
+  {
+    id: "wait_for",
+    description: "Same as fleet-browser wait_for on Chrome tab.",
+    parameters: {
+      type: "object",
+      properties: {
+        condition: COMPACT_WAIT_CONDITION,
+        timeout_ms: { type: "integer", minimum: 0, maximum: 30000 },
+        require_match: { type: "boolean" },
+        tabId: TAB_ID,
+      },
+      required: ["condition"],
+      additionalProperties: false,
+    },
+  },
+  {
+    id: "capture",
+    description: "JPEG screenshot of Chrome tab (optional [x,y,w,h] region).",
+    parameters: {
+      type: "object",
+      properties: {
+        tabId: TAB_ID,
+        region: { type: "array", items: { type: "number" }, minItems: 4, maxItems: 4 },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    id: "navigate",
+    description: "Same as fleet-browser navigate. Opens a grouped Chrome tab if none active; accepts groupTitle (emoji + task name).",
+    parameters: {
+      type: "object",
+      properties: {
+        url: { type: "string" },
+        groupTitle: GROUP_TITLE,
+        tabId: TAB_ID,
+      },
+      required: ["url"],
+      additionalProperties: false,
+    },
+  },
+  {
+    id: "computer",
+    description: "Same as fleet-browser computer on Chrome tab via CDP.",
+    parameters: {
+      type: "object",
+      properties: {
+        action: { type: "string", enum: ["screenshot", "left_click", "right_click", "double_click", "triple_click", "type", "key", "scroll", "scroll_to", "left_click_drag", "hover", "wait", "zoom", "accept_dialog", "dismiss_dialog"] },
+        coordinate: { type: "array", items: { type: "number" }, minItems: 2, maxItems: 2 },
+        start_coordinate: { type: "array", items: { type: "number" }, minItems: 2, maxItems: 2 },
+        text: { type: "string" },
+        scroll_direction: { type: "string", enum: ["up", "down", "left", "right"] },
+        scroll_amount: { type: "number" },
+        ref: { type: "string" },
+        duration: { type: "number" },
+        region: { type: "array", items: { type: "number" }, minItems: 4, maxItems: 4 },
+        prompt_text: { type: "string" },
+        tabId: TAB_ID,
+      },
+      required: ["action"],
+      additionalProperties: false,
+    },
+  },
+  {
+    id: "read_page",
+    description: "Same as fleet-browser read_page on Chrome tab.",
+    parameters: {
+      type: "object",
+      properties: {
+        filter: { type: "string", enum: ["interactive", "all"] },
+        since: { type: "string" },
+        max_chars: { type: "number" },
+        tabId: TAB_ID,
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    id: "find",
+    description: "Same as fleet-browser find (query or ref) on Chrome tab.",
+    parameters: {
+      type: "object",
+      properties: {
+        query: { type: "string", minLength: 1, maxLength: 400 },
+        ref: { type: "string", minLength: 1, maxLength: 128 },
+        tabId: TAB_ID,
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    id: "form_input",
+    description: "Same as fleet-browser form_input on Chrome tab.",
+    parameters: {
+      type: "object",
+      properties: {
+        ref: { type: "string" },
+        value: { type: "string" },
+        tabId: TAB_ID,
+      },
+      required: ["ref", "value"],
+      additionalProperties: false,
+    },
+  },
+  {
+    id: "get_page_text",
+    description: "Same as fleet-browser get_page_text on Chrome tab.",
+    parameters: {
+      type: "object",
+      properties: { tabId: TAB_ID },
+      additionalProperties: false,
+    },
+  },
+  {
+    id: "read_console_messages",
+    description: "Same as fleet-browser read_console_messages (captures after debugger attach).",
+    parameters: {
+      type: "object",
+      properties: {
+        pattern: { type: "string" },
+        limit: { type: "number" },
+        tabId: TAB_ID,
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    id: "read_network_requests",
+    description: "Same as fleet-browser read_network_requests (captures after debugger attach).",
+    parameters: {
+      type: "object",
+      properties: {
+        pattern: { type: "string" },
+        resourceType: { type: "string" },
+        errors_only: { type: "boolean" },
+        includeDataUrls: { type: "boolean" },
+        limit: { type: "number" },
+        requestId: { type: "string" },
+        tabId: TAB_ID,
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    id: "javascript_tool",
+    description: "Same as fleet-browser javascript_tool on Chrome tab.",
+    parameters: {
+      type: "object",
+      properties: {
+        code: { type: "string", minLength: 1, maxLength: 20_000 },
+        tabId: TAB_ID,
+      },
+      required: ["code"],
+      additionalProperties: false,
+    },
+  },
+  {
+    id: "resize_window",
+    description: "Emulate viewport/colorScheme on one Chrome tab via CDP.",
+    parameters: {
+      type: "object",
+      properties: {
+        preset: { type: "string", enum: ["mobile", "tablet", "desktop"] },
+        width: { type: "number" },
+        height: { type: "number" },
+        colorScheme: { type: "string", enum: ["light", "dark", "system"] },
+        tabId: TAB_ID,
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    id: "tabs_context",
+    description: "List Chrome tabs (opaque tabId, url, title, group, ownedByYou, active). all includes non-group user tabs (read-only unless selected).",
+    parameters: {
+      type: "object",
+      properties: { all: { type: "boolean" } },
+      additionalProperties: false,
+    },
+  },
+  {
+    id: "tabs_create",
+    description: "Create a Chrome tab in your AI group. Pass groupTitle (emoji + task name).",
+    parameters: {
+      type: "object",
+      properties: {
+        url: { type: "string" },
+        groupTitle: GROUP_TITLE,
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    id: "tabs_close",
+    description: "Close an owned Chrome tab. Refuses user tabs unless force:true.",
+    parameters: {
+      type: "object",
+      properties: {
+        tabId: { type: "string" },
+        force: { type: "boolean" },
+      },
+      required: ["tabId"],
+      additionalProperties: false,
+    },
+  },
+  {
+    id: "tabs_select",
+    description: "Select active Chrome tab for this participant; show reveals it, groupTitle updates group name.",
+    parameters: {
+      type: "object",
+      properties: {
+        tabId: { type: "string" },
+        show: { type: "boolean" },
+        groupTitle: GROUP_TITLE,
+      },
+      required: ["tabId"],
+      additionalProperties: false,
+    },
+  },
+  {
+    id: "compare_tabs",
+    description: "Same as fleet-browser compare_tabs on two Chrome tabs.",
+    parameters: {
+      type: "object",
+      properties: {
+        left_tab_id: { type: "string", minLength: 1 },
+        right_tab_id: { type: "string", minLength: 1 },
+        kind: { type: "string", enum: ["element_state", "page_dimensions"] },
+        target: COMPACT_TARGET,
+        attributes: { type: "array", maxItems: 20, items: { type: "string" } },
+        fields: { type: "array", maxItems: 20, items: { type: "string" } },
+        expect: { type: "string", enum: ["equal", "different"] },
+      },
+      required: ["left_tab_id", "right_tab_id", "kind"],
+      additionalProperties: false,
+    },
+  },
+  {
+    id: "browser_batch",
+    description: "Run [{name,input}] sequentially on Chrome in one round trip; stops on first error. Optional compact_tabs.",
+    parameters: {
+      type: "object",
+      properties: {
+        actions: {
+          type: "array",
+          minItems: 1,
+          maxItems: 20,
+          items: {
+            type: "object",
+            properties: {
+              name: { type: "string" },
+              input: { type: "object" },
+            },
+            required: ["name"],
+            additionalProperties: false,
+          },
+        },
+        compact_tabs: { type: "boolean" },
+      },
+      required: ["actions"],
+      additionalProperties: false,
+    },
+  },
+];
+
+type ChromeRefusal = "caller_unresolved" | "chrome_disconnected";
+type ContentBlock = { type: "text"; text: string } | { type: "image"; data: string; mimeType: "image/jpeg" };
+type ToolResult = { content: ContentBlock[]; isError?: boolean };
+
+const REFUSAL_INSTRUCTION: Record<ChromeRefusal, string> = {
+  caller_unresolved: "This session has no active Console binding, so fleet-chrome cannot answer. Do not retry.",
+  chrome_disconnected: "Fleet Chrome extension is disconnected. Do NOT switch to fleet-browser or retry automatically; inform the user.",
+};
+
+const REFUSAL_MESSAGE: Record<ChromeRefusal, Record<"en" | "ko", string>> = {
+  caller_unresolved: {
+    en: "This session has no active Console binding for Fleet Chrome.",
+    ko: "이 세션에는 활성 Fleet Chrome 연결이 없습니다.",
+  },
+  chrome_disconnected: {
+    en: "Fleet Chrome is disconnected. Ask the user to reconnect Chrome in Settings -> Browser.",
+    ko: "Fleet Chrome 연결이 끊어졌습니다. 설정 → 브라우저에서 크롬을 다시 연결하도록 안내하세요.",
+  },
+};
+
+function refuse(reason: ChromeRefusal, language: "en" | "ko"): ToolResult {
+  return {
+    content: [{
+      type: "text",
+      text: JSON.stringify({
+        error: reason,
+        reason,
+        retryable: false,
+        agentInstruction: REFUSAL_INSTRUCTION[reason],
+        message: REFUSAL_MESSAGE[reason][language],
+      }),
+    }],
+    isError: true,
+  };
+}
+
+function stripCallerFields(input: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(input)) {
+    if (k === "owner" || k === "participant") continue;
+    out[k] = v;
+  }
+  return out;
+}
+
+function formatChromeValue(
+  deps: ChromeMcpDeps,
+  toolId: string,
+  owner: string,
+  value: unknown,
+  screenshotDelivery: "file" | "inline",
+  signal?: AbortSignal,
+): ToolResult {
+  if (
+    toolId === "capture"
+    && value
+    && typeof value === "object"
+    && !Array.isArray(value)
+    && typeof (value as { data?: unknown }).data === "string"
+  ) {
+    const shot = value as { data: string; mimeType?: string; width?: number; height?: number; viewport?: { width: number; height: number }; offset?: [number, number] };
+    const geometry = `Chrome screenshot ${shot.width ?? 0}x${shot.height ?? 0} CSS px. Viewport ${shot.viewport?.width ?? 0}x${shot.viewport?.height ?? 0}. Offset [${shot.offset?.[0] ?? 0}, ${shot.offset?.[1] ?? 0}].`;
+    if (signal?.aborted) return { content: [{ type: "text", text: geometry }], isError: false };
+    if (screenshotDelivery === "inline") {
+      return { content: [{ type: "text", text: geometry }, { type: "image", data: shot.data, mimeType: "image/jpeg" }], isError: false };
+    }
+    try {
+      const filePath = deps.screenshots.save(owner, Buffer.from(shot.data, "base64"), "jpg");
+      return { content: [{ type: "text", text: `${geometry}\nSaved locally: ${filePath}` }], isError: false };
+    } catch {
+      return { content: [{ type: "text", text: `${geometry}\nCould not write image file locally.` }], isError: false };
+    }
+  }
+
+  const encoded = typeof value === "string" ? value : JSON.stringify(value ?? null);
+  if (Buffer.byteLength(encoded, "utf8") > FLEET_CHROME_LIMIT) {
+    return {
+      content: [{ type: "text", text: JSON.stringify({ error: "response_too_large", limitBytes: FLEET_CHROME_LIMIT }) }],
+      isError: true,
+    };
+  }
+  return { content: [{ type: "text", text: encoded }], isError: false };
+}
+
+function scopeOf(deps: ChromeMcpDeps, objectiveId: string): { readonly contextId: string; readonly participantId: string } {
+  return deps.useContext?.(objectiveId) ?? { contextId: objectiveId, participantId: objectiveId };
+}
+
+function resolveObjectiveCaller(deps: ChromeMcpDeps, sessionLabel: string | undefined): { owner: string; participant: string; spaceId: string } | null {
+  const id = objectiveIdFromSessionLabel(sessionLabel);
+  if (!id || id === GLOBAL_BROWSER_OWNER_ID || id.startsWith(SESSION_BROWSER_OWNER_PREFIX) || id.startsWith(SESSION_CHROME_OWNER_PREFIX)) {
+    return null;
+  }
+  const objective = deps.resolveObjective?.(id) ?? deps.objectiveRecords().find((op) => op.id === id);
+  if (!objective) return null;
+  const scope = scopeOf(deps, objective.id);
+  const root = scope.contextId === objective.id
+    ? objective
+    : deps.resolveObjective?.(scope.contextId) ?? deps.objectiveRecords().find((op) => op.id === scope.contextId);
+  if (!root) return null;
+  const commodoreId = typeof root.commodoreId === "string" && root.commodoreId ? root.commodoreId : null;
+  const spaceId = commodoreId && deps.commodoreExists?.(commodoreId) !== false ? commodoreBrowserSpaceId(commodoreId) : "default";
+  return { owner: root.id, participant: scope.participantId, spaceId };
+}
+
+/**
+ * Separate MCP host for the user's own Chrome via Fleet Chrome extension.
+ * Never falls back to Fleet Browser on disconnect or error.
+ */
+export function createChromeMcpHost(deps: ChromeMcpDeps) {
+  const connections = new Set<BrowserMcpConnection>();
+  const pluginOwners = new Map<string, string>();
+  const pluginConnections = new Map<string, BrowserPluginConnection>();
+  const activeCallsByParticipant = new Map<string, Set<AbortController>>();
+  const ownerByParticipant = new Map<string, string>();
+  const ownerKey = (pluginId: string, scopeId: string) => JSON.stringify([pluginId, scopeId]);
+  const language = () => deps.language?.() ?? "en";
+
+  const commodoreScope = (pluginId: string, scopeId: string): string | null => {
+    if (pluginId !== "commodore") return null;
+    const commodoreId = commodoreOfBrowserSpace(scopeId);
+    return commodoreId && deps.commodoreExists?.(commodoreId) !== false ? commodoreBrowserSpaceId(commodoreId) : null;
+  };
+
+  const trackCall = (participant: string, owner: string, call: AbortController) => {
+    ownerByParticipant.set(participant, owner);
+    let set = activeCallsByParticipant.get(participant);
+    if (!set) {
+      set = new Set();
+      activeCallsByParticipant.set(participant, set);
+    }
+    set.add(call);
+  };
+
+  const untrackCall = (participant: string, call: AbortController) => {
+    const set = activeCallsByParticipant.get(participant);
+    if (!set) return;
+    set.delete(call);
+    if (set.size === 0) activeCallsByParticipant.delete(participant);
+  };
+
+  const fireRelease = (owner: string, participant: string, reason = "turn") => {
+    const calls = activeCallsByParticipant.get(participant);
+    if (calls) {
+      for (const call of calls) call.abort();
+      activeCallsByParticipant.delete(participant);
+    }
+    if (!deps.chrome.connected()) return;
+    void deps.chrome.run({ action: "release", input: { reason }, owner, participant }).catch(() => {
+      // Best-effort release must not throw.
+    });
+  };
+
+  const executeTool = async (
+    spec: ChromeToolSpec,
+    parsedArgs: Record<string, unknown>,
+    caller: { owner: string; participant: string },
+    screenshotDelivery: "file" | "inline",
+    signal?: AbortSignal,
+  ): Promise<ToolResult> => {
+    if (!deps.chrome.connected()) return refuse("chrome_disconnected", language());
+    const call = new AbortController();
+    trackCall(caller.participant, caller.owner, call);
+    const combinedSignal = signal ? AbortSignal.any([call.signal, signal]) : call.signal;
+    try {
+      const result = await deps.chrome.run({
+        action: spec.id,
+        input: stripCallerFields(parsedArgs),
+        owner: caller.owner,
+        participant: caller.participant,
+      }, combinedSignal);
+      if (call.signal.aborted || signal?.aborted) {
+        return {
+          content: [{ type: "text", text: JSON.stringify({ error: "chrome_call_interrupted", retryable: false }) }],
+          isError: true,
+        };
+      }
+      if (result.error) {
+        const isDisconnect = /disconnect|not_connected|closed/i.test(result.error);
+        if (isDisconnect) return refuse("chrome_disconnected", language());
+        return {
+          content: [{ type: "text", text: JSON.stringify({ error: result.error, retryable: false }) }],
+          isError: true,
+        };
+      }
+      return formatChromeValue(deps, spec.id, caller.owner, result.value, screenshotDelivery, combinedSignal);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (/disconnect|not_connected/i.test(message)) return refuse("chrome_disconnected", language());
+      if (call.signal.aborted || signal?.aborted || /abort/i.test(message)) {
+        return {
+          content: [{ type: "text", text: JSON.stringify({ error: "chrome_call_interrupted", retryable: false }) }],
+          isError: true,
+        };
+      }
+      return {
+        content: [{ type: "text", text: JSON.stringify({ error: "chrome_tool_failed", message, retryable: false }) }],
+        isError: true,
+      };
+    } finally {
+      untrackCall(caller.participant, call);
+    }
+  };
+
+  let disposed = false;
+
+  return {
+    connect(): BrowserMcpConnection {
+      if (disposed) throw new Error("Chrome MCP host is disposed");
+      const controller = new AbortController();
+      const registry = createMcpToolRegistry();
+      const snapshotStore = createMcpToolSnapshotStore();
+      for (const spec of CHROME_TOOL_SPECS) {
+        const schema = z.fromJSONSchema(spec.parameters as Parameters<typeof z.fromJSONSchema>[0]);
+        registry.registerAgentTool({
+          ...spec,
+          tag: spec.id,
+          title: spec.id,
+          promptSnippet: "",
+          whenToUse: [],
+          whenNotToUse: [],
+          usageGuidelines: [],
+          execute: (args, context) => {
+            const normalized = normalizeBrowserToolArgs(spec.id, args);
+            const parsed = schema.safeParse(normalized);
+            if (!parsed.success || !context.sessionLabel || controller.signal.aborted) {
+              return Promise.resolve({
+                content: [{
+                  type: "text",
+                  text: JSON.stringify({
+                    error: "chrome_arguments_invalid",
+                    issues: parsed.success ? [] : parsed.error.issues.map((issue) => describeArgumentIssue(normalized, issue)),
+                  }),
+                }],
+                isError: true,
+              });
+            }
+            const caller = resolveObjectiveCaller(deps, context.sessionLabel);
+            if (!caller) return Promise.resolve(refuse("caller_unresolved", language()));
+            const signals = [controller.signal, ...(context.signal ? [context.signal] : [])];
+            return executeTool(spec, parsed.data as Record<string, unknown>, caller, deps.screenshotDelivery ?? "file", AbortSignal.any(signals));
+          },
+        });
+      }
+      const server = createServedMcpEndpoint({
+        transport: deps.transport as McpHttpTransport | undefined,
+        serverInfo: { name: FLEET_CHROME_MCP_SERVER },
+        instructions: CHROME_MCP_INSTRUCTIONS,
+        toolSnapshotStore: snapshotStore,
+      });
+      const manager = createExecutorSessionManager({
+        runtimes: [{ name: FLEET_CHROME_MCP_SERVER, runtime: { registry, snapshotStore, server, onFailure: deps.onFailure } }],
+      });
+      let closed = false;
+      let closing: Promise<void> | null = null;
+      const connection: BrowserMcpConnection = {
+        recordCaller: (label) => {
+          if (closed || !deps.chrome.connected()) return null;
+          const caller = resolveObjectiveCaller(deps, label);
+          return caller ? { browserId: FLEET_CHROME_MCP_SERVER, spaceId: caller.spaceId, ownerId: caller.owner, participantId: caller.participant } : null;
+        },
+        getEndpoint: async () => {
+          if (closed) throw new Error("Chrome MCP disposed");
+          return manager.getEndpoint();
+        },
+        issueSessionToken: (request) => {
+          if (closed) throw new Error("Chrome MCP disposed");
+          if (!deps.chrome.connected()) return [];
+          return manager.issueSessionToken(request);
+        },
+        cancelSession: (label) => {
+          const id = objectiveIdFromSessionLabel(label);
+          const scope = scopeOf(deps, id);
+          fireRelease(scope.contextId, scope.participantId, "cancelled");
+        },
+        releaseSessionToken: (label) => {
+          const id = objectiveIdFromSessionLabel(label);
+          const scope = scopeOf(deps, id);
+          fireRelease(scope.contextId, scope.participantId, "released");
+          manager.releaseSessionToken(label);
+        },
+        cleanup: () => { manager.cleanup(); },
+        dispose: () => {
+          if (closing) return closing;
+          closed = true;
+          controller.abort();
+          manager.cleanup();
+          connections.delete(connection);
+          closing = server.stop();
+          return closing;
+        },
+      };
+      connections.add(connection);
+      return connection;
+    },
+
+    connectPlugin(options: BrowserPluginOptions): BrowserPluginConnection {
+      if (disposed) throw new Error("Chrome MCP host is disposed");
+      if (!options.pluginId || !options.scopeId || options.scopeId.length > 256) throw new Error("chrome_scope_invalid");
+      const key = ownerKey(options.pluginId, options.scopeId);
+      const commodore = commodoreScope(options.pluginId, options.scopeId);
+      const owner = commodore ?? pluginOwners.get(key) ?? `${SESSION_CHROME_OWNER_PREFIX}${randomUUID()}`;
+      if (options.pluginId === "commodore" && !commodore) throw new Error("chrome_scope_invalid");
+      const spaceId = commodore ?? "default";
+      const participant = commodore ? `${options.pluginId}-session:${options.scopeId}` : owner;
+      if (pluginConnections.has(participant)) throw new Error("chrome_scope_in_use");
+
+      const controller = new AbortController();
+      let closed = false;
+      let closing: Promise<void> | null = null;
+      const endTurn = () => { fireRelease(owner, participant, "turn"); };
+
+      const handlers = CHROME_TOOL_SPECS.map((spec) => {
+        const schema = z.fromJSONSchema(spec.parameters as Parameters<typeof z.fromJSONSchema>[0]) as z.ZodObject;
+        const run = async (args: unknown, context?: { readonly signal?: AbortSignal }): Promise<ToolResult> => {
+          if (closed || controller.signal.aborted || context?.signal?.aborted || !options.enabled()) {
+            return refuse("caller_unresolved", language());
+          }
+          const normalized = normalizeBrowserToolArgs(spec.id, args);
+          const parsed = schema.safeParse(normalized);
+          if (!parsed.success) {
+            return {
+              content: [{
+                type: "text",
+                text: JSON.stringify({
+                  error: "chrome_arguments_invalid",
+                  issues: parsed.error.issues.map((issue) => describeArgumentIssue(normalized, issue)),
+                }),
+              }],
+              isError: true,
+            };
+          }
+          const signals = [controller.signal, ...(context?.signal ? [context.signal] : [])];
+          return executeTool(spec, parsed.data as Record<string, unknown>, { owner, participant }, "inline", AbortSignal.any(signals));
+        };
+        return { spec, schema, run };
+      });
+
+      const connection: BrowserPluginConnection = {
+        recordCaller: () => (!closed && options.enabled() && deps.chrome.connected()
+          ? { browserId: FLEET_CHROME_MCP_SERVER, participantId: participant, spaceId, ownerId: owner }
+          : null),
+        embeddedServer: createEmbeddedMcpServer({
+          name: FLEET_CHROME_MCP_SERVER,
+          tools: handlers.map(({ spec, schema, run }) => defineTool(spec.id, spec.description, schema.shape, (args) => run(args))),
+          instructions: CHROME_MCP_INSTRUCTIONS,
+        }) as ClaudeMcpServer,
+        tools: handlers.map(({ spec, run }): ConsoleMcpTool => ({
+          name: spec.id,
+          description: spec.description,
+          inputSchema: spec.parameters,
+          execute: (args, context) => run(args, context) as Promise<{ content: readonly Readonly<Record<string, unknown>>[]; isError?: boolean }>,
+        })),
+        toolNames: CHROME_TOOL_SPECS.map((spec) => spec.id),
+        instructions: CHROME_MCP_INSTRUCTIONS,
+        endTurn,
+        dispose() {
+          if (closing) return closing;
+          closed = true;
+          controller.abort();
+          endTurn();
+          if (commodore) {
+            pluginConnections.delete(participant);
+            closing = Promise.resolve();
+            return closing;
+          }
+          deps.screenshots?.release(owner);
+          closing = deps.chrome.connected()
+            ? deps.chrome.run({ action: "cleanup", input: {}, owner, participant }).catch(() => undefined).then(() => { pluginConnections.delete(participant); })
+            : Promise.resolve().then(() => { pluginConnections.delete(participant); });
+          return closing;
+        },
+      };
+      if (!commodore) pluginOwners.set(key, owner);
+      pluginConnections.set(participant, connection);
+      return connection;
+    },
+
+    async revokeObjective(objectiveId: string): Promise<void> {
+      for (const [participant, owner] of ownerByParticipant) {
+        if (owner !== objectiveId) continue;
+        const calls = activeCallsByParticipant.get(participant);
+        if (calls) {
+          for (const call of calls) call.abort();
+          activeCallsByParticipant.delete(participant);
+        }
+        ownerByParticipant.delete(participant);
+      }
+      deps.screenshots?.release(objectiveId);
+      if (!deps.chrome.connected()) return;
+      await deps.chrome.run({ action: "cleanup", input: {}, owner: objectiveId, participant: objectiveId }).catch(() => undefined);
+    },
+
+    endAgentSession(objectiveId: string): void {
+      const scope = scopeOf(deps, objectiveId);
+      fireRelease(scope.contextId, scope.participantId, "turn");
+    },
+
+    toolNames: CHROME_TOOL_SPECS.map((spec) => spec.id),
+
+    async dispose(): Promise<void> {
+      disposed = true;
+      await Promise.all([...connections, ...pluginConnections.values()].map((connection) => connection.dispose()));
+      pluginOwners.clear();
+      activeCallsByParticipant.clear();
+      ownerByParticipant.clear();
+    },
+  };
+}
+
+export type ChromeMcpHost = ReturnType<typeof createChromeMcpHost>;

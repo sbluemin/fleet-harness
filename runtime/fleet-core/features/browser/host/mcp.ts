@@ -129,7 +129,7 @@ function stripNullKeys(value: unknown): unknown {
   return out;
 }
 
-function normalizeBrowserToolArgs(toolId: string, raw: unknown): unknown {
+export function normalizeBrowserToolArgs(toolId: string, raw: unknown): unknown {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
   const cleaned = stripNullKeys(raw) as Record<string, unknown>;
   if ((toolId === "act" || toolId === "form_input") && (typeof cleaned.value === "boolean" || typeof cleaned.value === "number")) {
@@ -142,7 +142,7 @@ function normalizeBrowserToolArgs(toolId: string, raw: unknown): unknown {
  * 대상의 모든 갈래가 어긋나면 zod 는 그 자리에 「Invalid input」만 남긴다. 모델이 무엇을 섞었는지 알도록
  * 받은 필드를 담은 문구로 바꾼다. 거부 여부는 그대로다.
  */
-function describeArgumentIssue(args: unknown, issue: { code: string; path: PropertyKey[]; message: string }): string {
+export function describeArgumentIssue(args: unknown, issue: { code: string; path: PropertyKey[]; message: string }): string {
   const path = issue.path.map(String);
   const last = path.at(-1);
   if ((issue.code === "invalid_union" || issue.code === "unrecognized_keys") && (last === "target" || last === "within" || last === "observe_within")) {
