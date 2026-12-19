@@ -144,6 +144,7 @@ import com.dotobokuri.fleet.nativeapp.attachments.AttachmentStrings
 import com.dotobokuri.fleet.nativeapp.attachments.AttachmentTransport
 import com.dotobokuri.fleet.nativeapp.attention.AttentionQuestionCard
 import com.dotobokuri.fleet.nativeapp.attention.LocalAttentionUiBridge
+import com.dotobokuri.fleet.nativeapp.chatfile.LocalChatFileLinks
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleEntry
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleSessionHandle
 import com.dotobokuri.fleet.nativeapp.openui.MarkdownBody
@@ -271,6 +272,7 @@ private fun CommodoreConversationBody(
   onOpenCommodore: ((commodoreId: String) -> Unit)?,
 ) {
   val readOnly = session.accessGrade != "full"
+  val chatFileLinks = LocalChatFileLinks.current
   val context = LocalContext.current
   val configuration = LocalConfiguration.current
   val density = LocalDensity.current
@@ -708,6 +710,10 @@ private fun CommodoreConversationBody(
                       open = openUiNavigator::open,
                       resolveObjective = resolveObjective,
                       imageLoader = session,
+                      // Desktop commodore-chat-pane: only this commodore's own finished replies on a full-access login.
+                      openFile = if (!readOnly && sessionWritable && !item.isHuman && !item.isStreaming) {
+                        chatFileLinks?.openerFor(scopeKey.commodoreId)
+                      } else null,
                     ),
                     commodoreId = scopeKey.commodoreId,
                     commodoreName = uiState.commodoreDisplayName,

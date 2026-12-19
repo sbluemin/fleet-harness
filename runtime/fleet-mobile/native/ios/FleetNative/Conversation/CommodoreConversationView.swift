@@ -294,6 +294,8 @@ private struct ConversationBody: View {
   let ownerObjectiveIds: (@MainActor () -> Set<String>)?
   let resolveObjective: (@MainActor (String) -> ObjectiveLinkPreview?)?
   @Environment(\.locale) private var locale
+  @State private var chatFile: ChatFileSelection?
+  @Environment(\.chatFiles) private var chatFiles
   @Environment(\.conversationCommodoreOpener) private var commodoreOpener
   @Environment(\.attentionFocusedAskId) private var envFocusedAskId
 
@@ -416,7 +418,10 @@ private struct ConversationBody: View {
         }
       },
       resolveObjective: resolveObj.map { resolver in { id in resolver(id) } },
-      imageLoader: imageLoader
+      imageLoader: imageLoader,
+      openFile: showHistory && canSend && chatFiles?.session === session
+        ? chatFiles?.opener(for: vm.scopeKey.commodoreId, members: { [vm.scopeKey.commodoreId] }, selection: $chatFile)
+        : nil
     )
   }
 
@@ -757,6 +762,7 @@ private struct ConversationBody: View {
         }
       }
     }
+    .modifier(ChatFilePresentation(selection: $chatFile, members: [viewModel.scopeKey.commodoreId]))
     .onAppear {
       isVisible = true
       if let attentionStore {
@@ -1156,6 +1162,7 @@ private struct ConversationRowView: View {
         let spokenGoals = hasInteractiveObjectives ? [] : objectives.map(strings.reportObjectiveText)
         let spokenText = spokenGoals.isEmpty ? text : (spokenGoals + [text]).filter { !$0.isEmpty }.joined(separator: ", ")
         // An OpenUI reply exposes its own buttons and fields; VoiceOver must not read the source.
+        let hasFileLinks = !isStreaming && openUIPorts.openFile != nil && text.contains("[")
         let hasOpenUI = !text.isEmpty && OpenUIMessageSplitter.openUISegments(text, openUI: true) != nil
         HStack(spacing: 0) {
           VStack(alignment: .leading, spacing: 8) {
@@ -1222,8 +1229,8 @@ private struct ConversationRowView: View {
           .frame(maxWidth: 680, alignment: .leading)
           Spacer(minLength: 36)
         }
-        .accessibilityElement(children: hasInteractiveObjectives || hasOpenUI ? .contain : .combine)
-        .accessibilityLabel(hasOpenUI
+        .accessibilityElement(children: hasInteractiveObjectives || hasOpenUI || hasFileLinks ? .contain : .combine)
+        .accessibilityLabel(hasOpenUI || hasFileLinks
           ? "\(strings.commodoreName), \(strings.clockTime(ms: at))"
           : "\(strings.commodoreName), \(strings.clockTime(ms: at)), \(spokenText)")
 

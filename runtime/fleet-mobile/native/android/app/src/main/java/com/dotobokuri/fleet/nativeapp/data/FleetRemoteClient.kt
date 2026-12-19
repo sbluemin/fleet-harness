@@ -652,6 +652,7 @@ internal class FleetRemoteClient(
     internal const val MAX_RESPONSE_BODY_BYTES = 2 * 1024 * 1024
     internal const val MAX_LARGE_JSON_RESPONSE_BYTES = 32 * 1024 * 1024
     internal const val MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024
+    internal const val MAX_CHAT_FILE_RESPONSE_BYTES = 8 * 1024 * 1024
     private val ALLOWED_ATTACHMENT_MIME_TYPES = setOf("image/png", "image/jpeg", "image/gif", "image/webp")
     private const val MAX_AVATAR_ENTRIES = 5000
     private val AVATAR_KEY_REGEX = Regex("^(?:theater|objective):[A-Za-z0-9._:-]{1,160}$")
@@ -662,6 +663,8 @@ internal class FleetRemoteClient(
       ConsoleRoute.TRANSCRIPT,
       ConsoleRoute.COMMODORE_MEMORY,
       ConsoleRoute.TASK_FORCE_READ -> MAX_LARGE_JSON_RESPONSE_BYTES
+      // A 4 MiB image as base64, or 1 MiB of text after JSON escaping.
+      ConsoleRoute.CHAT_FILE_PREVIEW -> MAX_CHAT_FILE_RESPONSE_BYTES
       else -> MAX_RESPONSE_BODY_BYTES
     }
 

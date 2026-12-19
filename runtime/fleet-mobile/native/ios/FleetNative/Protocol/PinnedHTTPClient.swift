@@ -99,6 +99,8 @@ final class PinnedHTTPClient: @unchecked Sendable {
 
   static func maxBodyBytes(for route: ConsoleRoute) -> Int {
     switch route {
+    // Base64 for a 4 MiB image or a JSON-escaped 1 MiB text file.
+    case .chatFilePreview: return 6 * 1024 * 1024 + 1024
     case .objectivesState, .objectiveGet, .transcript, .commodoreMemory, .taskForceRead:
       return maxLargeJSONBodyBytes
     default:

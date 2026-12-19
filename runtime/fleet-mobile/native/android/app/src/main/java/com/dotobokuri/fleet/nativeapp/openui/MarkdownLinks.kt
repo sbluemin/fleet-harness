@@ -133,6 +133,62 @@ fun parseFileRef(text: String): FileRef? {
   return FileRef(path = normalizedPath, line = line, column = column)
 }
 
+/**
+ * 마크다운 링크 주소(href)를 파일 참조로 해석한다 — 데스크톱 `chat-file-links.ts` `resolveLink`와 같은 순서.
+ * `#`·`?`·`//`로 시작하면 파일이 아니다. 퍼센트 인코딩은 `decodeURIComponent`처럼 엄격히 풀고, 잘못된
+ * 인코딩(`%zz`, 깨진 UTF-8)은 파일 참조로 보지 않는다. 중계·제어 경로(`/s/`·`/_multi/`)는 풀기 전 원문에서도 막는다.
+ */
+fun resolveFileLinkHref(href: String): FileRef? {
+  if (href.startsWith("#") || href.startsWith("?") || href.startsWith("//")) return null
+  if (isBlockedConsoleRelayPath(href.trim().replace('\\', '/'))) return null
+  val decoded = strictPercentDecode(href) ?: return null
+  return parseFileRef(decoded)
+}
+
+/** 데스크톱 `isAbsolute`: `/…` 또는 `C:/…`. [FileRef.path]는 이미 `/` 구분자로 정규화돼 있다. */
+fun FileRef.isAbsolutePath(): Boolean = path.startsWith("/") || FILE_REF_ABSOLUTE_DRIVE.containsMatchIn(path)
+
+private val FILE_REF_ABSOLUTE_DRIVE = Regex("^[a-z]:/", RegexOption.IGNORE_CASE)
+
+/** `decodeURIComponent`: `%XX`만 바이트로 풀고 `+`는 그대로 둔다. 잘못된 인코딩이나 UTF-8이면 null. */
+internal fun strictPercentDecode(value: String): String? {
+  if (!value.contains('%')) return value
+  val out = StringBuilder(value.length)
+  val bytes = java.io.ByteArrayOutputStream()
+  val decoder = StandardCharsets.UTF_8.newDecoder()
+    .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+    .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+  fun flush(): Boolean {
+    if (bytes.size() == 0) return true
+    val text = try {
+      decoder.reset().decode(java.nio.ByteBuffer.wrap(bytes.toByteArray())).toString()
+    } catch (_: java.nio.charset.CharacterCodingException) {
+      return false
+    }
+    out.append(text)
+    bytes.reset()
+    return true
+  }
+  var i = 0
+  while (i < value.length) {
+    val c = value[i]
+    if (c == '%') {
+      if (i + 2 >= value.length) return null
+      val hi = Character.digit(value[i + 1], 16)
+      val lo = Character.digit(value[i + 2], 16)
+      if (hi < 0 || lo < 0) return null
+      bytes.write(hi * 16 + lo)
+      i += 3
+      continue
+    }
+    if (!flush()) return null
+    out.append(c)
+    i++
+  }
+  if (!flush()) return null
+  return out.toString()
+}
+
 /** 파일 참조를 `path`, `path:line`, `path:line:col` 문자열로 포맷한다. */
 fun formatFileRef(ref: FileRef): String = buildString {
   append(ref.path)

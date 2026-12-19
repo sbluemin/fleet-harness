@@ -95,6 +95,7 @@ enum class ConsoleRoute(internal val path: String) {
   UPDATES_CHECK("/api/v1/updates/check"),
   COMMODORE_STATE("/api/v1/commodore/state"),
   COMMODORE_ASK_ANSWER("/api/v1/commodore/ask/answer"),
+  CHAT_FILE_PREVIEW(com.dotobokuri.fleet.nativeapp.chatfile.ChatFileContract.PATH),
 }
 
 class ConsoleJSONResponse(val status: Int, val body: ByteArray)

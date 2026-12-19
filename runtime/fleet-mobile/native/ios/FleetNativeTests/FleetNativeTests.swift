@@ -6,6 +6,50 @@ import XCTest
 @testable import FleetNative
 
 final class FleetNativeTests: XCTestCase {
+  func testChatFileRequestStaysWithinSpeakingMemberScope() throws {
+    let one = CommodoreTheaterSummary(theaterId: "one", label: "One", status: "available")
+    let other = CommodoreTheaterSummary(theaterId: "other", label: "Other", status: "unavailable")
+    func owner(_ id: String, _ theaters: [CommodoreTheaterSummary]) -> CommodoreSummary {
+      CommodoreSummary(commodoreId: id, alias: nil, label: id, theaters: theaters, active: true,
+                       run: .init(phase: "idle", step: nil, reason: nil, nextWakeAt: nil), last: nil)
+    }
+    let roster = [owner("a", [one]), owner("b", [one, other])]
+    let file = try XCTUnwrap(MarkdownFileRef.parse("README:7:1"))
+    let absolute = try XCTUnwrap(MarkdownFileRef.parse("C:/src/a.swift"))
+    XCTAssertNil(ChatFileScope.speaker("a", access: .monitoring, members: ["a"], roster: roster))
+    XCTAssertNil(ChatFileScope.speaker("a", access: .full, members: ["b"], roster: roster))
+    let scope = try XCTUnwrap(ChatFileScope.speaker("b", access: .full, members: ["a", "b"], roster: roster))
+    XCTAssertNil(scope.body(for: file))
+    XCTAssertNil(ChatFileScope.commodore("b", [other]).body(for: absolute))
+    XCTAssertEqual(scope.body(for: absolute), ["commodoreId": "b", "path": "C:/src/a.swift"])
+    XCTAssertEqual(ChatFileScope.commodore("a", [one]).body(for: file),
+                   ["commodoreId": "a", "theaterId": "one", "path": "README"])
+    XCTAssertEqual(ChatFileScope.objective("o").body(for: file), ["objectiveId": "o", "path": "README"])
+  }
+
+  func testRemoteChatFilePreviewBoundaries() throws {
+    func decode(_ json: String, status: Int = 200) -> ChatFilePreview {
+      ChatFilePreview.decode(.init(status: status, body: Data(json.utf8)))
+    }
+    func issue(_ preview: ChatFilePreview) -> ChatFileIssue? {
+      if case .issue(let result) = preview { return result }
+      return nil
+    }
+    guard case .text(let source, let lines) = decode(#"{"kind":"text","text":"<svg>\r\n[x](README)"}"#)
+    else { return XCTFail("Expected literal source") }
+    XCTAssertEqual(source, "<svg>\r\n[x](README)")
+    XCTAssertEqual(lines, ["<svg>", "[x](README)"])
+    XCTAssertEqual(issue(decode(#"{"kind":"document","canonicalPath":"/private/doc.pdf"}"#)), .localOnly)
+    XCTAssertEqual(issue(decode(#"{"kind":"error","reason":"not_found"}"#)), .notFound)
+    XCTAssertEqual(issue(decode("", status: 403)), .outsideTheater)
+    XCTAssertEqual(issue(decode(#"{"error":"monitoring_read_only"}"#, status: 403)), .readOnly)
+    XCTAssertEqual(issue(decode("", status: 500)), .unsupported)
+    XCTAssertEqual(issue(decode("invalid")), .failed)
+    XCTAssertEqual(issue(decode(#"{"kind":"image","mime":"image/png","base64":"R0lGODlh"}"#)), .unsupported)
+    let oversized = Data(repeating: 0, count: 4 * 1024 * 1024 + 1).base64EncodedString()
+    XCTAssertEqual(issue(decode(#"{"kind":"image","mime":"image/png","base64":"\#(oversized)"}"#)), .tooLarge)
+  }
+
   func testAccessLinkParserValidAndInvalid() throws {
     let payload: [String: Any] = [
       "v": 1,

@@ -37,6 +37,11 @@ class OpenUiPorts(
   val resolveObjective: (String) -> ObjectiveLinkPreview? = { null },
   /** 페어링된 콘솔 출처 이미지 로더. null이면 콘솔 상대 이미지는 불러오지 않는다. */
   val imageLoader: MarkdownImageLoader? = null,
+  /**
+   * 대화 속 파일 링크를 연다. 화면이 발화자·작업공간 소유 범위를 확인한 메시지에만 준다.
+   * null이면 파일 링크는 경로·행·열을 보존한 비클릭 코드 표기로 남는다(비대화 마크다운 포함).
+   */
+  val openFile: ((FileRef) -> Unit)? = null,
 )
 
 enum class OpenUiOpenRoute {

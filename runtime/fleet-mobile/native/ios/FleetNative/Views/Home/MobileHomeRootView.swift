@@ -763,6 +763,7 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
       }
     )
     .id(visit.token)
+    .environment(\.chatFiles, chatFileContext)
   }
 
   var body: some View {
@@ -1394,6 +1395,7 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
         .id("\(scopeKey.activeConsoleId)::\(scopeKey.accountKey)::\(selected.commodoreId)")
         .environment(\.attentionFocusedAskId, store.focusedQuestionAskId)
         .environment(\.conversationCommodoreOpener, conversationCommodoreOpener)
+        .environment(\.chatFiles, chatFileContext)
         .environment(\.scenePhase, mounted ? scenePhase : .inactive)
       }
     }
@@ -1584,6 +1586,7 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
       .id("\(scopeKey.activeConsoleId)::\(scopeKey.accountKey)::\(selected.commodoreId)")
       .environment(\.attentionFocusedAskId, store.focusedQuestionAskId)
       .environment(\.conversationCommodoreOpener, conversationCommodoreOpener)
+      .environment(\.chatFiles, chatFileContext)
     } else {
       MobileHomeSplitOverviewView(
         console: console,
@@ -1901,6 +1904,11 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
       validCommodoreIds: validIds
     )
     archiveSearchAssembler.updateAccessContext(context)
+  }
+
+  private var chatFileContext: ChatFileContext? {
+    guard isScopeAligned, isRosterVerified, session.isValid, session.accessGrade == .full else { return nil }
+    return ChatFileContext(session: session, roster: commodores)
   }
 
   /// OpenUI `@Open commodore:<id>` from a conversation: only an owner on the verified roster

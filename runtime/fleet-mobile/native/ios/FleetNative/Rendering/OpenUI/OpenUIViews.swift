@@ -54,6 +54,10 @@ struct FleetMessageBodyView<Prose: View>: View {
       }
     }
     .environment(\.openURL, OpenURLAction { url in
+      if url.scheme == MarkdownFileRef.linkScheme {
+        if let file = MarkdownFileRef.fromLink(url) { ports.openFile?(file) }
+        return .handled
+      }
       if let objId = MarkdownLinkClassifier.objectiveId(fromInternalURL: url) {
         let target = "objective:\(objId)"
         if ports.canOpen(target) {
@@ -1360,7 +1364,13 @@ enum MarkdownInlineText {
     guard raw.rangeOfCharacter(from: syntax) != nil || raw.contains("@") || raw.contains("www.") || raw.contains("http") || raw.lowercased().contains("objective:") else {
       return Text(verbatim: raw)
     }
-    if let attributed = MarkdownInline.attributed(raw, ports: ports) { return Text(attributed) }
+    if var attributed = MarkdownInline.attributed(raw, ports: ports) {
+      for run in attributed.runs where run.link?.scheme == MarkdownFileRef.linkScheme {
+        attributed[run.range].underlineStyle = .single
+        attributed[run.range].foregroundColor = .accentColor
+      }
+      return Text(attributed)
+    }
     return Text(verbatim: raw)
   }
 }
@@ -1370,6 +1380,9 @@ enum MarkdownInlineText {
 extension FleetMessageBodyView where Prose == MarkdownProseView {
   /// 사령관·지휘관·TF AI 본문의 공통 렌더러. 글은 MarkdownProseView가, 표·OpenUI·코드는 같은 래퍼가 그린다.
   init(raw: String, isStreaming: Bool, openui: Bool, isKorean: Bool, fontSize: CGFloat, foreground: Color = .primary, ports: OpenUIPorts = OpenUIPorts()) {
+    // 스트리밍 도중에는 아직 확정되지 않은 경로를 열지 않는다.
+    var ports = ports
+    if isStreaming { ports.openFile = nil }
     let labels = OpenUILabels(korean: isKorean)
     // 맨 앞 머리말은 카드로 떼고, 참조형 링크 정의는 표·OpenUI로 나뉜 조각 모두에 넘긴다.
     let front = MarkdownFrontmatter.extract(raw)
@@ -1463,7 +1476,9 @@ struct MarkdownBlocksView: View {
           .padding(.vertical, 2)
 
         case .list(let items):
-          VStack(alignment: .leading, spacing: fontSize * 0.35) {
+          // 촘촘한 목록에서는 인접한 SwiftUI 링크의 탭 영역이 겹쳐 앞 항목을 열 수 없다.
+          let spacing = ports.openFile == nil ? fontSize * 0.35 : max(9, fontSize * 0.55)
+          VStack(alignment: .leading, spacing: spacing) {
             ForEach(Array(items.enumerated()), id: \.offset) { _, item in
               let singleParagraph: String? = {
                 if item.blocks.count == 1, case .paragraph(let text) = item.blocks[0] { return text }

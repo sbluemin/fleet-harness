@@ -85,6 +85,8 @@ struct TaskForceRoomView: View {
   @State private var isNearBottom = true
   @State private var scrollAnchorSeq: Int?
   @State private var scrollToBottomToken: UInt64 = 0
+  @Environment(\.chatFiles) private var chatFiles
+  @State private var chatFile: ChatFileSelection?
   @State private var previewImage: TaskForceImagePreviewRequest?
 
   private struct TaskForceImagePreviewRequest: Identifiable, Equatable {
@@ -118,11 +120,14 @@ struct TaskForceRoomView: View {
         detailsSheetTab = nil
         showMentionPicker = false
         previewImage = nil
+        chatFile = nil
       }
     }
     .onChange(of: viewModel.roomId) { _, _ in
       previewImage = nil
+      chatFile = nil
     }
+    .modifier(ChatFilePresentation(selection: $chatFile, members: viewModel.isVisible ? members : []))
     .sheet(item: $previewImage) { req in
       TaskForceImagePreviewSheet(
         title: req.image.name,
@@ -517,7 +522,10 @@ struct TaskForceRoomView: View {
                     !action.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
               return ObjectiveLinkPreview(title: action.title)
             },
-            imageLoader: viewModel.markdownImageLoader
+            imageLoader: viewModel.markdownImageLoader,
+            openFile: entry.kind == "commodore" ? chatFiles?.opener(
+              for: speakerId, members: { viewModel.currentMemberIds }, selection: $chatFile
+            ) : nil
           )
           FleetMessageBodyView(
             raw: entry.text, isStreaming: false, openui: true, isKorean: strings.isKorean,

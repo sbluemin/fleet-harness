@@ -1219,6 +1219,7 @@ struct OpenUIPorts {
   var resolveObjective: ((String) -> ObjectiveLinkPreview?)?
   /// 페어링된 콘솔 출처 이미지 로더(외부 제3자 호스트에는 사용하지 않는다).
   var imageLoader: MarkdownImageLoader?
+  var openFile: ((MarkdownFileRef) -> Void)?
 
   init(
     send: ((String) -> Void)? = nil,
@@ -1226,7 +1227,8 @@ struct OpenUIPorts {
     canOpen: @escaping (String) -> Bool = { _ in false },
     open: @escaping (String) -> Void = { _ in },
     resolveObjective: ((String) -> ObjectiveLinkPreview?)? = nil,
-    imageLoader: MarkdownImageLoader? = nil
+    imageLoader: MarkdownImageLoader? = nil,
+    openFile: ((MarkdownFileRef) -> Void)? = nil
   ) {
     self.send = send
     self.draft = draft
@@ -1234,6 +1236,7 @@ struct OpenUIPorts {
     self.open = open
     self.resolveObjective = resolveObjective
     self.imageLoader = imageLoader
+    self.openFile = openFile
   }
 }
 
