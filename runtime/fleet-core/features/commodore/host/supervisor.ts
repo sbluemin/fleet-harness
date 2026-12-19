@@ -698,7 +698,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
       if (wait?.kind !== "commodore") continue;
       for (const [taskforceId, blockers] of wait.blockers) {
         const judging = tfJudging.get(taskforceId);
-        for (const blocker of blockers) if (judging?.has(blocker)) pending.add(blocker);
+        for (const blocker of blockers) if (judging?.get(blocker)?.blocksPeers) pending.add(blocker);
       }
     }
     return false;
@@ -713,7 +713,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
     // 재지목이나 앞선 턴 종료로 누적된 대기가 순환할 때, 나를 기다리는 동료만 제외한다.
     for (const [taskforceId, members] of wait.blockers) {
       for (const member of members) {
-        if (!tfJudging.get(taskforceId)?.has(member)) continue;
+        if (!tfJudging.get(taskforceId)?.get(member)?.blocksPeers) continue;
         if (waitsForTurn(member, runner.commodoreId)) members.delete(member);
         else judging = true;
       }
@@ -926,7 +926,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
    * 원장에서 판단 중만 다시 세운다(결과는 비어 있을 수 있다).
    */
   // 성원별 마지막 지목 seq를 보관해, 앞선 턴이 끝나도 그 뒤에 온 지목은 대기에 남긴다.
-  const tfJudging = new Map<string, Map<string, { seq: number; reviewing: boolean }>>();
+  const tfJudging = new Map<string, Map<string, { seq: number; reviewing: boolean; blocksPeers: boolean }>>();
   const tfOutcomes = new Map<string, Map<string, { readonly outcome: "spoke" | "silent" | "failed"; readonly at: number }>>();
   const tfSnapshot = (taskforceId: string): TaskforceJudgingStatus => {
     const pending = tfJudging.get(taskforceId);
@@ -959,7 +959,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
     if (!members) { members = new Map(); tfJudging.set(taskforceId, members); }
     const current = members.get(member);
     if (current && (current.seq > seq || (current.seq === seq && (current.reviewing || !reviewing)))) return;
-    members.set(member, { seq, reviewing });
+    members.set(member, { seq, reviewing, blocksPeers: current?.seq === seq ? current.blocksPeers : true });
     tfOutcomes.get(taskforceId)?.delete(member);
     publishTfJudging(taskforceId);
   };
@@ -971,7 +971,11 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
     if (!isTfMember(taskforceId, member)) { judgingDropQuiet(taskforceId, member); return; }
     const members = tfJudging.get(taskforceId);
     const current = members?.get(member);
-    if (current && current.seq > (through ?? 0)) return;
+    if (current && current.seq > (through ?? 0)) {
+      // 앞선 판단을 기다리던 동료는 이제 진행할 수 있다. 다음 지목은 화면에만 대기로 남긴다.
+      if (outcome !== "failed") current.blocksPeers = false;
+      return;
+    }
     // 실패·취소된 항목은 재시도에 남긴다. 새 지목이나 다음 실행이 실패 표시를 걷는다.
     if (outcome === "failed" && current) current.reviewing = false;
     else members?.delete(member);
@@ -2012,9 +2016,10 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
     }
     // 그 외 system 항목은 깨우지 않는다 — 다음 판단에 함께 실린다.
     // 앞선 지목으로 이미 판단 중이어도 이번 발언을 함께 받는 성원끼리는 서로 기다리지 않는다.
-    const blockers = new Set(tfJudging.get(event.taskforceId)?.keys());
-    // 방금 답한 성원의 다음 지목이 대기에 남아도 그 답을 받을 동료는 이미 끝난 판단을 기다리지 않는다.
-    if (speaker) blockers.delete(speaker);
+    const blockers = new Set<string>();
+    for (const [member, status] of tfJudging.get(event.taskforceId) ?? []) {
+      if (status.blocksPeers) blockers.add(member);
+    }
     for (const member of targets) blockers.delete(member);
     const tfKind = entry.speaker.kind === "person" ? "person" : entry.speaker.kind === "commodore" ? "commodore" : null;
     // 재개 기록은 원래 지목을 전달한다. 대기와 턴 종료 모두 그 원문의 번호를 기준으로 삼는다.
