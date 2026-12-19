@@ -341,6 +341,26 @@ describe("global settings routes", () => {
     worldFeature.dispose();
   });
 
+  it("keeps Admiral experiment off by default, preserves opt-in across partial saves, and rejects non-boolean input", async () => {
+    expect(DEFAULT_EXPERIMENT_SETTINGS.admiral).toBe(false);
+    const settings = createRouterHarness({ body: { experiments: { admiral: true } } });
+    await settings.router({ req: jsonReq("GET"), res: res(), pathname: "/api/v1/settings/global" });
+    expect(settings.writes[0]?.body).toMatchObject({ experiments: { admiral: false } });
+
+    await settings.router({ req: jsonReq("PUT"), res: res(), pathname: "/api/v1/settings/global" });
+    expect(settings.writes[1]?.status).toBe(200);
+    expect(settings.currentGeneral()?.experiments?.admiral).toBe(true);
+
+    settings.setBody({ experiments: { theWorld: false } });
+    await settings.router({ req: jsonReq("PUT"), res: res(), pathname: "/api/v1/settings/global" });
+    expect(settings.writes[2]?.status).toBe(200);
+    expect(settings.currentGeneral()?.experiments?.admiral).toBe(true);
+
+    const invalidAdmiral = createRouterHarness({ body: { experiments: { admiral: "yes" } } });
+    await invalidAdmiral.router({ req: jsonReq("PUT"), res: res(), pathname: "/api/v1/settings/global" });
+    expect(invalidAdmiral.writes[0]).toEqual({ status: 400, body: { error: "invalid_experiments" } });
+  });
+
   it("migrates retired theme ids to dark/light on stored reads and PUT bodies", async () => {
     // 테마가 다크·라이트 둘로 줄었다. 퇴역 id는 거부하지 않고 극성대로 옮겨야 업그레이드 직후 저장값과 낡은 화면이 모두 산다.
     expect(sanitizeConsoleSettingsData({ version: 1, general: { theme: "maritime" } }).general?.theme).toBe("dark");

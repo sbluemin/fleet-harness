@@ -447,6 +447,14 @@ export function buildSettingsSearchItems(input: BuildSettingsSearchItemsInput): 
     const aiCardLabel = t("settings.experiments.aiCard");
     items.push(
       makeItem({
+        id: "experiments-admiral",
+        sectionId: "experiments",
+        label: t("settings.admiral.title"),
+        path: `${experimentsLabel} › ${aiCardLabel}`,
+        directAliases: ["Admiral", "제독"],
+        keywords: ["single entry routing activity rail 단일 창구 활동 레일"],
+      }),
+      makeItem({
         id: "experiments-the-world",
         sectionId: "experiments",
         label: t("settings.theWorld.title"),

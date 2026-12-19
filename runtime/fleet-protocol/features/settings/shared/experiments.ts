@@ -52,6 +52,8 @@ export interface ConsoleExperimentSettings {
   readonly commandBoard: boolean;
   /** 더 월드(The World) — 3D 초원 마을 인터페이스. 옵트인이며 기본 꺼짐이다. */
   readonly theWorld: boolean;
+  /** Admiral — 사람의 단일 접점이 되어 사령관에게 업무를 라우팅·조율하는 1급 개인 에이전트. 옵트인이며 기본 꺼짐이다. */
+  readonly admiral: boolean;
 }
 
 /**
@@ -74,6 +76,7 @@ export const DEFAULT_EXPERIMENT_SETTINGS: ConsoleExperimentSettings = {
   taskforce: true,
   commandBoard: true,
   theWorld: false,
+  admiral: false,
 };
 
 /**
@@ -121,6 +124,7 @@ export function resolveExperimentSettings(value: unknown): ConsoleExperimentSett
     taskforce: true,
     commandBoard: true,
     theWorld: record.theWorld === true,
+    admiral: record.admiral === true,
   };
 }
 

@@ -54,6 +54,9 @@ import { useClusterIndex, useObjectiveClusters } from "../objective-clusters.js"
 import { commanderOwnerOf } from "../commander-tab/commander-rows.js";
 import { ObjectiveChipCommodore } from "./objective-chip-commodore.js";
 import { openCommodoreConversation } from "../../../commodore/client/commodore-conversation.js";
+import { COMMODORE_SURFACE_ID } from "../../../commodore/client/commodore-conversation-nav.js";
+import { ADMIRAL_SURFACE_ID, openAdmiralConversation, useAdmiralExperimentEnabled } from "../../../admiral/client/index.js";
+import { getAdmiralT } from "../../../admiral/client/i18n.js";
 import { CommanderObjectivePanel } from "../../../commodore/client/commodore-objective-panel.js";
 import {
   setActiveCommanderPanelHost,
@@ -1395,6 +1398,25 @@ function ConversationBoardReturnChip() {
   );
 }
 
+/** Admiral 실험 켜짐 시 Objective/Flow 드릴다운 화면에서 1클릭으로 Admiral로 복귀하는 칩. */
+function ConversationAdmiralReturnChip({ language }: { readonly language: "en" | "ko" }) {
+  const t = getAdmiralT(language);
+  const aria = t("admiral.returnChipAria");
+  return (
+    <button
+      type="button"
+      className="conversation-board-return-chip"
+      data-testid="admiral-return-button"
+      aria-label={aria}
+      title={aria}
+      onClick={() => { openAdmiralConversation(); }}
+    >
+      <span aria-hidden="true">←</span>
+      <span>{t("admiral.returnChip")}</span>
+    </button>
+  );
+}
+
 /**
  * 가운데 칸의 플러그인 대화 — 머리 pill 은 호스트가, 본문은 플러그인이 그린다.
  * 머리 pill 클릭은 아바타·이름 편집이 가능한 표면에서 정체성 프로필 팝오버를 연다.
@@ -1412,6 +1434,7 @@ function ConversationSurfaceColumn({ descriptor, selection, language, theme, sup
   readonly tools: (lead?: ReactNode, tail?: ReactNode) => ReactNode;
 }) {
   const t = useT();
+  const admiralEnabled = useAdmiralExperimentEnabled();
   useConversationSurfaceHead(descriptor);
   // 대신하는 Objective 이 있으면 그 입력창을 문맥에 싣는다 — 플러그인은 자리만 고르고, 입력창은 호스트의 그룹 입력창이다.
   const standInId = useConversationStandIn();
@@ -1509,6 +1532,9 @@ function ConversationSurfaceColumn({ descriptor, selection, language, theme, sup
     <>
     <div className={`conversation-column${surfaceHeaderConfig ? " has-avatar-header" : ""}`}>
       <div className="conversation-pill-row" ref={pillRowRef}>
+        {admiralEnabled && descriptor.id !== ADMIRAL_SURFACE_ID && descriptor.id !== COMMODORE_SURFACE_ID ? (
+          <ConversationAdmiralReturnChip language={language} />
+        ) : null}
         {showBoardReturn ? <ConversationBoardReturnChip /> : null}
         {surfaceHeaderConfig ? (
           <ConversationAvatarHeader
@@ -1575,6 +1601,7 @@ function ConversationColumn({ state, objectiveRecord, language, objectiveRecordK
   readonly tools: (lead?: ReactNode, tail?: ReactNode) => ReactNode;
 }) {
   const t = useT();
+  const admiralEnabled = useAdmiralExperimentEnabled();
   const capabilities = useHostCapabilities();
   const clusterIndex = useClusterIndex();
   const bodyRenderer = useConversationBodyRenderer();
@@ -1795,6 +1822,7 @@ function ConversationColumn({ state, objectiveRecord, language, objectiveRecordK
   return (
     <div className={`conversation-column${isObjectiveCluster ? " has-avatar-header" : ""}`}>
       <div className="conversation-pill-row" ref={pillRowRef}>
+        {admiralEnabled ? <ConversationAdmiralReturnChip language={language} /> : null}
         {showBoardReturn ? <ConversationBoardReturnChip /> : null}
         {clusterHeaderConfig ? (
           <ConversationAvatarHeader

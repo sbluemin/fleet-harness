@@ -131,6 +131,7 @@ export const CLIENT_STORE_CLASSIFICATION: readonly ClientStoreClassificationEntr
   { path: "features/workspace/client/sidebar/unified-sidebar.ts", category: "per-server", owner: "feature-a", retainKey: "workspace:unified-sidebar", note: "homeStore.retain('workspace:unified-sidebar') 다중 서버 통합 배치 컨트롤러" },
 
   // ── (다) 미분리 기능 스토어 — 전환 시 동기 초기화 대상 (기능 B 소유, M3·M4 이관 예정) ──
+  { path: "features/admiral/client/admiral-state.ts", category: "reset-on-switch", owner: "feature-b", note: "registerConnectionSwitchReset('admiral:state') 등록" },
   { path: "features/browser/client/browser-engine.ts", category: "reset-on-switch", owner: "feature-b", note: "registerConnectionSwitchReset('browser:engine') 등록" },
   { path: "features/browser/client/fleet-chrome-card.tsx", category: "reset-on-switch", owner: "feature-b", note: "registerConnectionSwitchReset('browser:fleet-chrome') 등록" },
   { path: "features/browser/client/suggestion-settings.ts", category: "reset-on-switch", owner: "feature-b", note: "registerConnectionSwitchReset('browser:suggestion-settings') 등록" },

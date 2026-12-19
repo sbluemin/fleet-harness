@@ -282,6 +282,9 @@ export function buildCoreSettingsSections(t: T, state: GlobalSettingsState | nul
       help: t("settings.experiments.intro"),
       entries: [
         t("settings.experiments.aiCard"),
+        t("settings.admiral.title"),
+        "Admiral",
+        "제독",
         t("settings.theWorld.title"),
         "The World",
         "더 월드",

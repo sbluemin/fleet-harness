@@ -8,6 +8,8 @@ Package ownership and dependency boundaries live in the root `AGENTS.md` and in 
 
 One launcher boundary is easy to miss: the `fleet` launcher under `runtime/fleet-core/cli` keeps argv dispatch, process lifecycle, and host adapters, and must not own PTY, TUI, terminal I/O interception, host-agnostic infrastructure internals, or generic MCP transport internals.
 
+**Internal runtime vs. user-facing experimental Admiral:** Existing internal names such as the execution host's Admiral runtime (`runtime/fleet-core/features/execution/host/agent/routes.ts`) and Admiral MCP registry remain unchanged for backward compatibility. The user-facing experimental **Admiral** feature (`experiments.admiral`, default `false`, under `runtime/fleet-core/features/admiral/` and `runtime/fleet-screen/features/admiral/`) is a Console product feature layered on top of those execution ports and Commodore contracts, not a replacement for the internal execution host.
+
 ## 2. Allowed Dependency Direction
 
 ```text
@@ -45,7 +47,7 @@ Forbidden patterns:
 
 1. Ask whether the behavior belongs to host assembly, generic infrastructure, or generic MCP transport.
 2. Keep shared Fleet execution policy under `runtime/fleet-core/foundation/agent-runtime/src/fleet/`, and model exposure and routing under `runtime/fleet-core/features/models/`. Fleet hooks and agent registration use the SDK's in-process ports; no Fleet hook asset or routing Mod is shipped.
-3. Keep the Admiral runtime boot explicit in the Console execution host (`runtime/fleet-core/features/execution/host/agent/routes.ts`).
+3. Keep the internal Admiral execution runtime boot explicit in the Console execution host (`runtime/fleet-core/features/execution/host/agent/routes.ts`); the experimental user-facing Admiral feature (`runtime/fleet-core/features/admiral/`) reuses that host through `AgentHost` and `registerMcp` without booting a second runtime.
 4. Keep the routing decision in Console, not in a prompt or a hook: Console selects the model for a roster seat before starting its CLI. The CLI owns nested subagent calls. Workflow stage-by-stage model assignment is retired. Never gate a hook on `Skill(<name>)` — Claude Code evaluates `if` as a permission rule whose content match needs the tool's `preparePermissionMatcher`, which the Skill tool lacks, so such a hook is silently skipped forever.
 5. Keep graph mechanics in the live Workflow tool contract rather than restating them in Fleet documentation; after meaningful returns, prune branches that can no longer change the host decision.
 6. Keep implementation on the host by default; delegate only fully specified, mechanical, disjoint, independently checkable batches in isolated worktrees.

@@ -1,0 +1,154 @@
+import type { ApiCatalogEntry } from "@fleet-console/infra/http/catalog";
+import type { HttpPort, HttpSecurityPort } from "@fleet-console/infra/http/host-ports";
+import type { RouteHandler } from "@fleet-console/infra/http/routing";
+import {
+  ADMIRAL_API_PATHS,
+  MAX_ADMIRAL_TRANSCRIPT_PAGE,
+  MAX_ADMIRAL_TRANSCRIPT_TEXT,
+} from "@fleet-console/protocol/features/admiral/shared/contracts";
+import { AGENT_EFFORTS } from "@fleet-console/protocol/features/models/shared/models";
+import { isExperimentModelId } from "@fleet-console/protocol/features/settings/shared/experiments";
+import { z } from "zod";
+import type { AdmiralRuntime } from "./runtime.js";
+import type { AdmiralStore } from "./store.js";
+
+export interface AdmiralRoute {
+  readonly path: string;
+  readonly handler: RouteHandler;
+  readonly catalog: readonly ApiCatalogEntry[];
+}
+
+export interface AdmiralRoutesDeps {
+  readonly isEnabled: () => boolean;
+  readonly store: AdmiralStore;
+  readonly runtime: AdmiralRuntime;
+  readonly http: HttpPort;
+  readonly security: HttpSecurityPort;
+}
+
+const languageSchema = z.enum(["en", "ko"]).optional();
+
+const stateSchema = z.object({ language: languageSchema }).strict();
+const transcriptSchema = z.object({
+  limit: z.number().int().min(1).max(MAX_ADMIRAL_TRANSCRIPT_PAGE).optional(),
+  before: z.number().int().min(1).optional(),
+}).strict();
+const messageSchema = z.object({
+  text: z.string().trim().min(1).max(MAX_ADMIRAL_TRANSCRIPT_TEXT),
+  language: languageSchema,
+}).strict();
+const coordinatesSchema = z.object({
+  model: z.string().refine(isExperimentModelId).nullable(),
+  effort: z.enum(AGENT_EFFORTS).nullable(),
+  speed: z.enum(["standard", "fast", "ultrafast"]).optional(),
+}).strict();
+const emptySchema = z.object({}).strict();
+
+export function createAdmiralRoutes(deps: AdmiralRoutesDeps): readonly AdmiralRoute[] {
+  const post = <S extends z.ZodTypeAny>(
+    routePath: string,
+    summary: string,
+    schema: S,
+    run: (body: z.output<S>) => Promise<unknown> | unknown,
+  ): AdmiralRoute => {
+    const handler: RouteHandler = async ({ req, res, pathname }) => {
+      if (pathname !== routePath) return false;
+      if (req.method !== "POST") {
+        deps.http.writeJson(res, 405, { error: "method_not_allowed" });
+        return true;
+      }
+      if (!deps.security.isTerminalAuthorized(req)) {
+        deps.http.writeJson(res, 401, { error: "unauthorized" });
+        return true;
+      }
+      if (!deps.isEnabled()) {
+        deps.http.writeJson(res, 403, { error: "admiral_disabled" });
+        return true;
+      }
+      const raw = await deps.http.readJsonBody<unknown>(req);
+      const parsed = schema.safeParse(raw ?? {});
+      if (!parsed.success) {
+        deps.http.writeJson(res, 400, { error: "invalid_request" });
+        return true;
+      }
+      try {
+        const result = await run(parsed.data);
+        deps.http.writeJson(res, 200, result ?? { ok: true });
+      } catch (error) {
+        const code = error instanceof Error ? error.message : "admiral_failed";
+        const status = code === "invalid_request" ? 400 : code === "admiral_disabled" ? 403 : 500;
+        deps.http.writeJson(res, status, { error: code });
+      }
+      return true;
+    };
+    return {
+      path: routePath,
+      handler,
+      catalog: [
+        {
+          method: "POST",
+          path: routePath,
+          summary,
+          category: "Admiral",
+          gate: "origin-write",
+          transport: "http",
+        },
+      ],
+    };
+  };
+
+  return [
+    post(
+      ADMIRAL_API_PATHS.state,
+      "Read Admiral experimental state, star 4-state, delegation ledger, activity rail, and Commodore sidebar summaries.",
+      stateSchema,
+      ({ language }) => {
+        if (language) deps.store.setLanguage(language);
+        return deps.runtime.stateView();
+      },
+    ),
+    post(
+      ADMIRAL_API_PATHS.transcript,
+      "Read paginated persistent Admiral conversation transcript.",
+      transcriptSchema,
+      ({ limit, before }) => deps.store.transcriptRead({ ...(limit !== undefined ? { limit } : {}), ...(before !== undefined ? { before } : {}) }),
+    ),
+    post(
+      ADMIRAL_API_PATHS.message,
+      "Send the person's message to Admiral (single-channel entry while Admiral experiment is enabled).",
+      messageSchema,
+      ({ text, language }) => deps.runtime.sendMessage(text, language),
+    ),
+    post(
+      ADMIRAL_API_PATHS.coordinates,
+      "Set or clear Admiral's model and effort coordinates.",
+      coordinatesSchema,
+      ({ model, effort, speed }) => {
+        if ((model === null) !== (effort === null) || (model === null && speed !== undefined)) {
+          throw new Error("invalid_request");
+        }
+        return deps.runtime.setCoordinates(
+          model !== null && effort !== null ? { model, effort, ...(speed !== undefined ? { speed } : {}) } : null,
+        );
+      },
+    ),
+    post(
+      ADMIRAL_API_PATHS.stop,
+      "Stop Admiral's active turn without clearing transcript or delegations.",
+      emptySchema,
+      () => deps.runtime.stopTurn(),
+    ),
+    post(
+      ADMIRAL_API_PATHS.clear,
+      "Clear Admiral's conversation transcript and reset the live session context.",
+      emptySchema,
+      () => deps.runtime.clear(),
+    ),
+    post(
+      ADMIRAL_API_PATHS.acknowledge,
+      "Acknowledge Admiral's complete star state so it settles back to idle.",
+      emptySchema,
+      () => deps.runtime.acknowledge(),
+    ),
+  ];
+}
