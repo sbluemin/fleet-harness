@@ -341,8 +341,8 @@
 .taskforce-status-item.is-reviewing .taskforce-status-label { color: var(--aurora-ink); }
 .taskforce-status-item.is-waiting .taskforce-status-label { color: var(--text-secondary); }
 .taskforce-status-item.is-failed .taskforce-status-label { color: var(--coral-ink); }
-/* 답변 없이 끝난 성원은 가장 조용하게 — 이름까지 3티어로 눌러 꼭 필요한 정보만 남긴다. */
-.taskforce-status-item.is-silent .taskforce-status-names,
+/* 답변 없이 끝난 성원은 가장 조용하게 — 이름은 읽히도록 2티어, 라벨은 3티어·보통 굵기로 눌러 꼭 필요한 정보만 남긴다. */
+.taskforce-status-item.is-silent .taskforce-status-names { color: var(--text-secondary); font-weight: var(--weight-regular); }
 .taskforce-status-item.is-silent .taskforce-status-label { color: var(--text-tertiary); font-weight: var(--weight-regular); }
 .taskforce-composer-actions { display: inline-flex; flex: 0 1 auto; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px; min-width: 0; max-width: 100%; margin-left: auto; }
 .taskforce-tray-action {
@@ -366,7 +366,7 @@
 .taskforce-unread-jump { color: var(--brass-ink); font-weight: var(--weight-medium); font-variant-numeric: tabular-nums; }
 /* 활성 대체 — 글리프 · 「대체 중 · 발췌」 · 닫기 글리프를 한 단추로. 누르면 즉시 해제된다. 긴 발췌는 말줄임. */
 .taskforce-supersede-active { max-width: min(320px, 100%); padding-right: 5px; background: var(--wash-selected); color: var(--brass-ink); font-weight: var(--weight-medium); }
-.taskforce-supersede-dismiss { position: relative; z-index: 1; flex: none; display: inline-grid; place-items: center; width: 14px; height: 14px; border-radius: 50%; color: var(--text-tertiary); transition: color var(--duration-fast) var(--ease-glide), background var(--duration-fast) var(--ease-glide); }
+.taskforce-supersede-dismiss { position: relative; z-index: 1; flex: none; display: inline-grid; place-items: center; width: 14px; height: 14px; border-radius: 50%; color: var(--text-secondary); transition: color var(--duration-fast) var(--ease-glide), background var(--duration-fast) var(--ease-glide); }
 .taskforce-supersede-dismiss svg { width: 10px; height: 10px; }
 @media (hover: hover) {
   .taskforce-supersede-active:hover { background: var(--wash-selected); }

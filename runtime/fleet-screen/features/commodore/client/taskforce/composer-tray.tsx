@@ -51,6 +51,12 @@ export function TaskforceComposerTray({ content, onJumpToUnread, onCancelSuperse
   const [mounted, setMounted] = useState(open);
   const [expanded, setExpanded] = useState(open);
 
+  // 초점이 트레이 안에 있으면 같은 캡슐의 입력으로 돌려준다 — 누른 단추가 사라져도 초점이 BODY 로 빠지지 않는다.
+  const returnFocusToInput = () => {
+    const root = rootRef.current;
+    if (root && root.contains(document.activeElement)) root.closest(".fc-composer-capsule")?.querySelector<HTMLElement>(".fc-composer-input")?.focus({ preventScroll: true });
+  };
+
   // 열림: 0fr 로 먼저 그린 뒤(스타일 확정) 다음 프레임에 1fr 로 바꿔 전환이 반드시 돈다. 닫히던 중이면 그 자리에서 되돌아 펼친다.
   useLayoutEffect(() => {
     if (!open) return;
@@ -66,13 +72,18 @@ export function TaskforceComposerTray({ content, onJumpToUnread, onCancelSuperse
   useEffect(() => {
     if (open || !mounted) return;
     setExpanded(false);
-    // 트레이 안 단추(대체 해제 등)를 누른 채 닫히면 초점이 사라지지 않게 같은 캡슐의 입력으로 돌려준다.
-    const root = rootRef.current;
-    if (root && root.contains(document.activeElement)) root.closest(".fc-composer-capsule")?.querySelector<HTMLElement>(".fc-composer-input")?.focus({ preventScroll: true });
+    // 트레이 안 단추를 누른 채 트레이 전체가 닫히면 초점이 사라지지 않게 같은 캡슐의 입력으로 돌려준다.
+    returnFocusToInput();
     if (prefersReducedMotion()) { setMounted(false); return; }
     const timer = window.setTimeout(() => setMounted(false), TRAY_CLOSE_FALLBACK_MS);
     return () => window.clearTimeout(timer);
   }, [open, mounted]);
+
+  // 대체 해제는 트레이가 계속 열려 있어도(상태·새 답변이 남아) 그 단추를 거두므로, 해제 전에 초점부터 입력으로 옮긴다.
+  const cancelSupersede = () => {
+    returnFocusToInput();
+    onCancelSupersede();
+  };
 
   const onTransitionEnd = (event: TransitionEvent<HTMLDivElement>) => {
     if (open || event.target !== event.currentTarget || event.propertyName !== "grid-template-rows") return;
@@ -105,16 +116,17 @@ export function TaskforceComposerTray({ content, onJumpToUnread, onCancelSuperse
             </div>
           ) : null}
           {shown.unread || shown.supersede ? (
+            // 새 답변 이동을 오른쪽 끝에 둔다 — 대체를 켜고 꺼도 그 단추는 제자리를 지킨다.
             <div className="taskforce-composer-actions">
+              {shown.supersede ? (
+                <button type="button" className="taskforce-tray-action taskforce-supersede-active" aria-label={shown.supersede.ariaLabel} onClick={cancelSupersede}>
+                  <TrayFace key={shown.supersede.label} quiet={quiet} mark={<SupersedeGlyph />}>{shown.supersede.label}</TrayFace>
+                  <span className="taskforce-supersede-dismiss" aria-hidden="true"><DismissGlyph /></span>
+                </button>
+              ) : null}
               {shown.unread ? (
                 <button type="button" className="taskforce-tray-action taskforce-unread-jump" aria-label={shown.unread.ariaLabel} onClick={onJumpToUnread}>
                   <TrayFace key={shown.unread.label} quiet={quiet} mark={<UnreadGlyph />}>{shown.unread.label}</TrayFace>
-                </button>
-              ) : null}
-              {shown.supersede ? (
-                <button type="button" className="taskforce-tray-action taskforce-supersede-active" aria-label={shown.supersede.ariaLabel} onClick={onCancelSupersede}>
-                  <TrayFace key={shown.supersede.label} quiet={quiet} mark={<SupersedeGlyph />}>{shown.supersede.label}</TrayFace>
-                  <span className="taskforce-supersede-dismiss" aria-hidden="true"><DismissGlyph /></span>
                 </button>
               ) : null}
             </div>
