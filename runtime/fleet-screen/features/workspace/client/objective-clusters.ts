@@ -1,4 +1,4 @@
-import { useMemo, useSyncExternalStore } from "react";
+import { useSyncExternalStore } from "react";
 
 import type { ObjectiveCluster, ObjectiveClusterMember, ObjectiveClusterProgress } from "../../objectives/shared/objective-clusters.js";
 
@@ -82,10 +82,17 @@ function laidOut(cluster: ObjectiveCluster, counts: (member: ObjectiveClusterMem
   };
 }
 
+const layoutCache = new WeakMap<ObjectiveCluster, ClusterLayout>();
+const indexCache = new WeakMap<readonly ObjectiveCluster[], ClusterIndex>();
+
 export function layoutCluster(cluster: ObjectiveCluster): ClusterLayout {
+  const cached = layoutCache.get(cluster);
+  if (cached) return cached;
   const all = laidOut(cluster, () => true);
   const formation = cluster.members.some((member) => member.pending) ? laidOut(cluster, (member) => !member.pending) : all;
-  return { cluster, ...all, formation };
+  const layout = { cluster, ...all, formation };
+  layoutCache.set(cluster, layout);
+  return layout;
 }
 
 /** 묶음 안에서 가장 급한 진행 — 상태 축에서 묶음 전체가 서는 칸을 정한다. */
@@ -119,6 +126,8 @@ export function commanderObjectiveId(cluster: ObjectiveCluster): string | null {
 
 export function indexClusters(clusters: readonly ObjectiveCluster[]): ClusterIndex {
   if (clusters.length === 0) return EMPTY_INDEX;
+  const cached = indexCache.get(clusters);
+  if (cached) return cached;
   const layouts = new Map<string, ClusterLayout>();
   const rootOf = new Map<string, ClusterLayout>();
   const rows: ClusterLayout[] = [];
@@ -138,7 +147,9 @@ export function indexClusters(clusters: readonly ObjectiveCluster[]): ClusterInd
       for (const objectiveId of [...(root === undefined ? [] : [root]), ...cluster.row.fold]) if (!rowOf.has(objectiveId)) rowOf.set(objectiveId, layout);
     }
   }
-  return { clusters, layouts, rootOf, rows, rowOf };
+  const index = { clusters, layouts, rootOf, rows, rowOf };
+  indexCache.set(clusters, index);
+  return index;
 }
 
 export function useObjectiveClusters(): readonly ObjectiveCluster[] {
@@ -147,6 +158,5 @@ export function useObjectiveClusters(): readonly ObjectiveCluster[] {
 }
 
 export function useClusterIndex(): ClusterIndex {
-  const clusters = useObjectiveClusters();
-  return useMemo(() => indexClusters(clusters), [clusters]);
+  return indexClusters(useObjectiveClusters());
 }

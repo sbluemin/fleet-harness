@@ -3,7 +3,14 @@ import fs from "node:fs";
 import type { Objective } from "@fleet-console/protocol/features/objectives/shared/types";
 import { describe, expect, it, vi } from "vitest";
 
-import { clustersOf, objectiveSidebarRow } from "../client/clusters.js";
+import type { LocalizedText } from "@fleet-console/i18n";
+import type { ConsoleObjectiveSummary } from "../../execution/shared/client-contract.js";
+import type { GroupBoardActions } from "../../execution/shared/conversation/types.js";
+import type { ObjectiveCluster, ObjectiveClusterRow } from "../shared/objective-clusters.js";
+import * as state from "../client/objectives-state.js";
+import * as fresh from "../client/fresh-conversation.js";
+import { commodoreBoardOf, installCommodoreHost } from "../client/commodore-host.js";
+import { clustersOf, objectiveSidebarRow, objectivesClusterSource } from "../client/clusters.js";
 import { isDueDateOverdue, localTodayIso, subscribeLocalToday } from "../client/local-date.js";
 import {
   findAnyObjective,
@@ -26,6 +33,19 @@ const OBJECTIVE_CLUSTERS_VECTOR = JSON.parse(
   readonly beforeDone: Objective;
   readonly afterDone: Objective;
 };
+
+// 이전 전체 배열 서명을 독립적인 대조 기준으로 고정한다. 함수로 주어진 문구도 같은 언어로 비교한다.
+const rowSignature = (row: ObjectiveClusterRow | undefined) => (row ? [row.order, row.fold, row.glyph ?? "", row.today === true, row.due ?? null, row.personTurnAt ?? 0, row.personItems ?? 0, row.personNote ? resolveText(row.personNote) : "", row.commodore === true, row.progress ?? null, row.followup ?? null, row.notes?.map((note) => note.kind ?? "") ?? [], row.selected === true,
+  // 출처 글은 영어로 풀어 비교한다 — 손·행위·경과 칸이 바뀌면 글이 바뀐다(로케일 전환은 호스트가 다시 그린다).
+  row.provenance?.map((part) => [resolveText(part.text), part.tone ?? ""]) ?? [], row.mark ? [row.mark.square, row.mark.emphasized === true, resolveText(row.mark.label), row.mark.toggle?.pressed ?? null, row.mark.toggle ? resolveText(row.mark.toggle.label) : ""] : null] : null);
+const resolveText = (text: LocalizedText): string => (typeof text === "string" ? text : text("en"));
+// 보드 동작의 글도 함수다 — 칩·안내·자리표시를 영어로 풀어 비교한다(상태 사다리가 바뀌면 글이나 칩이 바뀐다).
+const boardSignature = (board: GroupBoardActions | undefined) => (board ? [
+  board.suggestions.map((action) => [action.id, resolveText(action.label), action.detail ? resolveText(action.detail) : "", action.context ? resolveText(action.context.placeholder) : "", action.unavailable ? resolveText(action.unavailable) : ""]),
+  board.note ? [resolveText(board.note.text), board.note.reveal ? resolveText(board.note.reveal.label) : ""] : null, board.hint ? resolveText(board.hint) : "",
+  board.commanderOnly === true, board.actionsOnly === true,
+] : null);
+const legacySignature = (clusters: readonly ObjectiveCluster[]) => JSON.stringify(clusters.map((cluster) => [cluster.id, cluster.commodoreId ?? null, cluster.root ?? null, cluster.title, cluster.conversation ?? null, boardSignature(cluster.conversation?.actions?.board), rowSignature(cluster.row), cluster.members.map((member) => [member.objectiveId, member.pending ?? false, member.name ?? "", member.tone ?? "", member.order ?? -1, member.label, member.missionNumber ?? null, member.after, member.progress, member.awaitingInput ?? null, member.result ?? ""])]));
 
 describe("objective clusters projection contract", () => {
   it("reports member awaitingInput separately from blocked and done mission progress", () => {
@@ -53,6 +73,152 @@ describe("objective clusters projection contract", () => {
       progress: "done",
       awaitingInput: true,
     });
+  });
+
+  it("publishes the same ordered snapshots as the full signature across board, runtime, selection and clock changes", () => {
+    const base = OBJECTIVE_CLUSTERS_VECTOR.beforeDone;
+    let now = new Date(2026, 11, 18, 23, 50).getTime();
+    let current: Objective = { ...base, boardUpdatedAt: now - 26 * 60_000 };
+    const other: Objective = { ...base, id: "other", title: "Other", members: [], missions: [], actions: [] };
+    let owner = { objectives: [current, other], loaded: true, launchAvailable: true };
+    let archived: Objective = { ...other, id: "archived", archived: true, done: { at: now } };
+    let finishedRevision = 0;
+    let selected: string | null = null;
+    let viewed = base.commodoreId;
+    let ready = true;
+    let listed: ConsoleObjectiveSummary[] = [base.id, ...base.members.map((member) => member.id)].map((id) => ({
+      id, title: id, theaterId: base.theaterId, commodoreId: base.commodoreId, type: "agent", activity: "idle",
+    }));
+    let summaries = listed;
+    let active = false;
+    let alias: string | null = null;
+    let stalled: string[] = [];
+    let notify = () => {};
+    const dispose = installCommodoreHost({
+      read: () => ({ active, stalled, view: { state: { alias } } }),
+      ids: () => [base.commodoreId],
+      subscribe: (handler: () => void) => { notify = handler; return () => {}; },
+      subscribeConversation: () => () => {},
+    } as never);
+    try {
+      vi.spyOn(Date, "now").mockImplementation(() => now);
+      vi.spyOn(state, "readAllTheaters").mockImplementation(() => [owner]);
+      vi.spyOn(state, "readBoard").mockImplementation(() => owner);
+      vi.spyOn(state, "viewedCommodoreId").mockImplementation(() => viewed);
+      vi.spyOn(state, "objectiveRecordSummaries").mockImplementation(() => summaries);
+      vi.spyOn(state, "listedObjectiveSummaries").mockImplementation(() => listed);
+      vi.spyOn(state, "runtimeHydration").mockImplementation(() => ready ? "ready" : "degraded");
+      vi.spyOn(state, "finishedObjectivesRevision").mockImplementation(() => finishedRevision);
+      vi.spyOn(state, "findAnyObjective").mockImplementation((id) => id === archived.id ? archived : null);
+      vi.spyOn(fresh, "freshConversationObjectiveId").mockImplementation(() => selected);
+
+      let previous: readonly ObjectiveCluster[] = [];
+      let published: readonly ObjectiveCluster[] = [];
+      let signature = "";
+      const check = (step: string) => {
+        const full = clustersOf(owner.objectives, new Map(summaries.map((s) => [s.id, s.activity])),
+          (o) => o.commodoreId === viewed && o.id === selected, commodoreBoardOf, (id) => {
+            const summary = listed.find((s) => s.id === id);
+            if (!ready || !summary) return null;
+            const activity = summary.ownActivity ?? summary.activity;
+            return { lifecycle: activity === "ended" ? "dormant" : "live", activity };
+          }, now);
+        if (selected === archived.id && archived.done) {
+          const { row, ...standIn } = clustersOf([archived], new Map())[0]!;
+          full.push(standIn);
+        }
+        const nextSignature = legacySignature(full);
+        const changed = signature !== nextSignature;
+        if (changed) published = full;
+        const actual = objectivesClusterSource.get();
+        expect(actual !== previous, step).toBe(changed);
+        expect(legacySignature(actual), step).toBe(nextSignature);
+        expect(JSON.stringify(actual), step).toBe(JSON.stringify(published));
+        expect(objectivesClusterSource.get(), step).toBe(actual);
+        signature = nextSignature;
+        previous = actual;
+        return actual;
+      };
+      const update = (step: string, patch: Partial<Objective>) => {
+        current = { ...current, ...patch };
+        owner = { ...owner, objectives: [current, other] };
+        return check(step);
+      };
+      const initial = check("initial");
+      summaries = [...listed, { ...listed[0]!, id: "unrelated" }];
+      check("unrelated describe");
+      update("memo", { note: "updated" });
+      update("activity timestamp alone", { boardUpdatedAt: now - 27 * 60_000 });
+      selected = other.id;
+      check("publish pending timestamp with selection");
+      selected = null;
+      check("clear selection");
+      const beforeTitle = previous;
+      expect(update("title", { title: "Changed" })[1]).toBe(beforeTitle[1]);
+      expect(previous[0]).not.toBe(initial[0]);
+      const [first, second, third] = base.missions;
+      update("mission", { missions: [{ ...first!, text: "Investigate" }, second!, third!] });
+      update("prerequisites", { missions: [current.missions[0]!, { ...second!, prerequisites: [] }, third!] });
+      update("member order", { members: [...base.members].reverse() });
+      update("failure", { members: [{ ...base.members[1]!, failure: { error: "rate_limit", consecutiveFailures: 1 } }, base.members[0]!] });
+      update("acknowledge", { members: base.members });
+      update("today", { today: true });
+      update("clear today", { today: false });
+      now += 5 * 60_000;
+      check("stall tick");
+      update("due", { dueDate: localTodayIso(now) });
+      now += 5 * 60_000;
+      check("local midnight");
+      update("recent action", { actions: [{ id: "edit", at: now - 4 * 60_000, by: "human", kind: "edit" }] });
+      now += 60_000;
+      notify();
+      check("action age changes within one tick");
+      ready = false;
+      check("untrusted observations");
+      ready = true;
+      check("hydrated");
+      summaries = listed = listed.map((s, i) => i === 0 ? { ...s, ownActivity: "running" } : s);
+      check("commander own activity");
+      summaries = listed = listed.map((s, i) => i === 0 ? { ...s, ownActivity: "idle" } : i === 1 ? { ...s, activity: "awaiting" } : s);
+      check("member awaits input");
+      listed = listed.slice(0, 1);
+      summaries = [...summaries];
+      check("describe only members");
+      summaries = listed;
+      check("missing members");
+      owner = { ...owner, launchAvailable: false };
+      check("launch unavailable");
+      selected = current.id;
+      check("selected");
+      viewed = "another";
+      check("view switch");
+      active = true;
+      notify();
+      check("board enabled");
+      stalled = [base.id];
+      notify();
+      check("board stalled");
+      alias = "Atlas";
+      notify();
+      check("alias");
+      notify();
+      check("unrelated revision");
+      update("review", { awaitingReview: true });
+      update("complete", { awaitingReview: false, done: { at: now } });
+      update("completion timestamp alone", { done: { at: now + 1 } });
+      owner = { ...owner, objectives: [other, current] };
+      check("reorder");
+      selected = archived.id;
+      check("archived conversation");
+      archived = { ...archived, title: "Renamed archive" };
+      finishedRevision++;
+      check("finished revision");
+      selected = null;
+      check("close archive");
+    } finally {
+      vi.restoreAllMocks();
+      dispose();
+    }
   });
 
   it("retains a fetched incomplete archived objective across finished-list reloads and reconciles it on reconnect", async () => {

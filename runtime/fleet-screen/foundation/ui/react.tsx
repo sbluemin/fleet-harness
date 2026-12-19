@@ -567,11 +567,9 @@ export function SegmentedThumb({
  * 여러 줄 입력으로 크롬이 자라면 따라 적는다. `measure`가 없으면 `source`의 테두리 상자 높이다. 상자가 없는 원천(`display: contents`·
  * `display: none`)은 0이다. 원천이나 대상이 나중에 마운트·교체되면(조건부 머리) 다음 커밋에서 다시 붙고, 사라지면 속성을 지운다.
  *
- * 이 훅을 쓰는 컴포넌트의 커밋마다 그 레이아웃 단계에서 다시 재서 적는다 — 붙는 순간(첫 그림)과 그 커밋이 바꾼 크롬(막대 숨김·조건부 머리·
- * 탭 전환)은 같은 그림에서 여백이 맞는다. 크롬이 다른 컴포넌트의 상태로 바뀌면 그 상태를 이 컴포넌트도 구독해 같은 커밋에 서게 한다.
- * React 밖의 크기 변화(글자 배율·입력창 성장·창 크기)는 관찰자 알림을 받은 다음 프레임에 적는다 — 알림 안에서 적으면 바뀐 여백이 같은
- * 프레임에 원천과 같은 깊이의 관찰 대상(예: 목차가 보는 문서 스크롤 영역)의 크기를 바꿔, 브라우저가 그 알림을 넘기지 못하고
- * `ResizeObserver loop completed with undelivered notifications` 오류를 낸다. 값이 그대로면 적지 않는다.
+ * 처음 연결하거나 원천·대상·속성·측정 방식이 바뀌면 첫 그리기 전에 잰다. 이후에는 크기 변화를 다음 프레임에
+ * 모아 반영한다. 관찰자 안에서 바로 여백을 바꾸면 같은 깊이의 다른 관찰 대상도 크기가 바뀌어
+ * `ResizeObserver loop completed with undelivered notifications` 오류가 날 수 있다. 값이 그대로면 적지 않는다.
  */
 export function useChromeHeightProperty(
   source: React.RefObject<HTMLElement | null>,
@@ -581,19 +579,19 @@ export function useChromeHeightProperty(
 ): void {
   const measureRef = React.useRef(measure);
   measureRef.current = measure;
-  const bound = React.useRef<{ readonly node: HTMLElement; readonly host: HTMLElement; readonly property: `--${string}`; readonly sync: () => void; readonly release: () => void } | null>(null);
+  const bound = React.useRef<{ readonly node: HTMLElement; readonly host: HTMLElement; readonly property: `--${string}`; readonly custom: boolean; readonly sync: () => void; readonly release: () => void } | null>(null);
   const release = React.useCallback(() => {
     bound.current?.release();
     bound.current = null;
   }, []);
-  // 매 커밋 뒤 원천·대상의 정체를 견준다 — 관찰자가 붙은 기본 측정은 크기 변동 시 ResizeObserver가
-  // 갱신하므로 매 리렌더마다 동기 getBoundingClientRect() 강제 레이아웃을 일으키지 않는다.
+  // 관찰자가 있으면 같은 연결의 스트리밍·입력 커밋에서 레이아웃을 다시 읽지 않는다.
   React.useLayoutEffect(() => {
     const node = source.current;
     const host = target.current;
     const current = bound.current;
-    if (current && current.node === node && current.host === host && current.property === property) {
-      if (typeof ResizeObserver === "undefined" || measureRef.current) current.sync();
+    const custom = !!measureRef.current;
+    if (current && current.node === node && current.host === host && current.property === property && current.custom === custom) {
+      if (typeof ResizeObserver === "undefined") current.sync();
       return;
     }
     release();
@@ -612,8 +610,11 @@ export function useChromeHeightProperty(
       apply(height);
     };
     write();
+    const schedule = () => {
+      if (frame === null) frame = requestAnimationFrame(write);
+    };
     const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver((entries) => {
-      if (!measureRef.current) {
+      if (!custom) {
         const block = entries[entries.length - 1]?.borderBoxSize?.[0]?.blockSize;
         if (typeof block === "number") {
           if (frame !== null) cancelAnimationFrame(frame);
@@ -621,18 +622,29 @@ export function useChromeHeightProperty(
           return;
         }
       }
-      if (frame === null) frame = requestAnimationFrame(write);
+      schedule();
     });
-    observer?.observe(node);
+    const view = getOwnerWindow(node);
+    if (custom) {
+      // 독의 위치는 독과 대상의 크기, 창 크기가 바뀔 때 다시 잰다.
+      observer?.observe(node, { box: "border-box" });
+      observer?.observe(host, { box: "border-box" });
+      if (!observer) node.addEventListener("input", write);
+      view?.addEventListener("resize", observer ? schedule : write);
+    } else {
+      observer?.observe(node);
+    }
     bound.current = {
       node,
       host,
       property,
-      sync: () => {
-        if (frame !== null) cancelAnimationFrame(frame);
-        write();
-      },
+      custom,
+      sync: write,
       release: () => {
+        if (custom) {
+          if (!observer) node.removeEventListener("input", write);
+          view?.removeEventListener("resize", observer ? schedule : write);
+        }
         observer?.disconnect();
         if (frame !== null) cancelAnimationFrame(frame);
         host.style.removeProperty(property);

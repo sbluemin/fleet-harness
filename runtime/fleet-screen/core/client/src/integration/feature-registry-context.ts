@@ -91,6 +91,8 @@ export function combineClusterSources(
   sources: readonly { readonly pluginId: string; readonly source: ObjectiveClusterSource }[],
 ): ObjectiveClusterSource {
   if (sources.length === 0) return EMPTY_CLUSTER_SOURCE;
+  // 다른 묶음이 바뀌어도 같은 공급자의 같은 묶음은 호스트 id를 붙인 뒤에도 참조를 유지한다.
+  const scoped = sources.map(() => new WeakMap<ObjectiveCluster, ObjectiveCluster>());
   let seen: readonly (readonly ObjectiveCluster[])[] = [];
   let combined: readonly ObjectiveCluster[] = NO_CLUSTERS;
   return {
@@ -106,10 +108,14 @@ export function combineClusterSources(
       });
       if (current.length === seen.length && current.every((list, index) => list === seen[index])) return combined;
       seen = current;
-      combined = current.flatMap((list, index) => list.map((cluster) => ({
-        ...cluster,
-        id: objectiveRecordClusterId(sources[index]!.pluginId, cluster.id),
-      })));
+      combined = current.flatMap((list, index) => list.map((cluster) => {
+        const cache = scoped[index]!;
+        const hit = cache.get(cluster);
+        if (hit) return hit;
+        const named = { ...cluster, id: objectiveRecordClusterId(sources[index]!.pluginId, cluster.id) };
+        cache.set(cluster, named);
+        return named;
+      }));
       return combined;
     },
   };
