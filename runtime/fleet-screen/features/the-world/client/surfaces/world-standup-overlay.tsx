@@ -939,28 +939,31 @@ export const WorldStandupOverlay = memo(function WorldStandupOverlay({
                   aria-selected={isSelected}
                   data-standup-commodore={entry.commodoreId}
                   data-standup-approvals={entry.pendingApprovalsCount > 0 ? entry.pendingApprovalsCount : undefined}
+                  data-tone={entry.tone}
                   className={`the-world-standup-roster-pill${isSelected ? " is-active" : ""}${isCleared ? " is-cleared" : ""}${entry.attentionCount > 0 && !isCleared ? " is-attention" : ""}${hasApproval ? " has-approval" : ""}${isCelebrated ? " is-celebrated" : ""}`}
                   onClick={() => {
                     if (showingSummary) setShowingSummary(false);
                     onSelectCommodore(entry.commodoreId);
                   }}
                 >
-                  {entry.baseId !== undefined ? (
-                    <MongleAvatar
-                      base={entry.baseId}
-                      tone={entry.tone}
-                      role="commodore"
-                      state={entry.avatarState ?? "idle"}
-                      activity={entry.avatarActivity ?? null}
-                      size={15}
-                      label={entry.name}
-                      hideBadge
-                      placement="transcript"
-                      decorative
-                    />
-                  ) : (
-                    <span className="the-world-tone-dot" data-tone={entry.tone} />
-                  )}
+                  <span className="the-world-standup-roster-portrait" data-tone={entry.tone}>
+                    {entry.baseId !== undefined ? (
+                      <MongleAvatar
+                        base={entry.baseId}
+                        tone={entry.tone}
+                        role="commodore"
+                        state={entry.avatarState ?? "idle"}
+                        activity={entry.avatarActivity ?? null}
+                        size={15}
+                        label={entry.name}
+                        hideBadge
+                        placement="transcript"
+                        decorative
+                      />
+                    ) : (
+                      <span className="the-world-tone-dot" data-tone={entry.tone} />
+                    )}
+                  </span>
                   <span className="the-world-standup-roster-name">{entry.name}</span>
                   {isCleared ? (
                     <span className="the-world-standup-roster-check" aria-hidden="true">✓</span>
