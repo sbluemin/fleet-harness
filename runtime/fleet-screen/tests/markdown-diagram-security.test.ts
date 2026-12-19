@@ -377,7 +377,8 @@ it("strips raw HTML forms, buttons, inputs, and form attributes while preserving
 
   // 장식이 만든 코드 블록 복사 단추(`pre.code-block > .code-block-toolbar > button.copy-code`)만 남고 원시 위조 버튼은 0건이다.
   const preHydrateButtons = [...container.querySelectorAll<HTMLButtonElement>("button")];
-  expect(preHydrateButtons).toHaveLength(2);
+  expect(preHydrateButtons).toHaveLength(1);
+  expect(container.querySelector(".openui-block button")).toBeNull();
   for (const button of preHydrateButtons) {
     expect(button.classList.contains("copy-code")).toBe(true);
     expect(button.dataset.action).toBe("copy-code");
@@ -484,7 +485,7 @@ it("strips app-origin /s/ and /_multi/ relay/control paths from Markdown href/sr
 });
 
 // OpenUI — 사령관·지휘관 말풍선의 생성형 UI는 원문을 HTML로 해석하지 않는다. 화이트리스트 컴포넌트만 고정 태그로 그리고,
-// 틀린 요소만 빼고 나머지를 그리며, 그릴 것이 남지 않은 확정 블록은 원문 코드 없이 숨긴다. 답·열기 단추는 사람의 클릭으로만 전송·열기 포트에 닿는다.
+// 틀린 요소만 빼고 나머지를 그리며, 그릴 것이 남지 않은 확정 블록은 접힌 텍스트로 남긴다. 답·열기 단추는 사람의 클릭으로만 전송·열기 포트에 닿는다.
 describe("openui hydrator containment", () => {
   const ALLOWED_TAGS = new Set(["DIV", "SECTION", "P", "SPAN", "TABLE", "THEAD", "TBODY", "TR", "TH", "TD", "svg", "path"]);
   const ALLOWED_ATTRIBUTES = new Set(["class", "role", "aria-label", "aria-busy", "aria-hidden", "data-openui-owned", "viewBox", "preserveAspectRatio", "d", "fill", "vector-effect", "focusable"]);
@@ -508,7 +509,7 @@ describe("openui hydrator containment", () => {
     const { installOpenUIHydrator } = await import("@fleet-console/markdown/openui");
     installOpenUIHydrator(container, undefined, options.reply, options.open, options.draft);
     const blocks = [...container.querySelectorAll<HTMLElement>(".openui-block")];
-    await waitFor(() => blocks.every((block) => block.dataset.openuiState === "hidden" || (block.dataset.openuiState === "rendered" && block.querySelector("section.openui") !== null)), 5000);
+    await waitFor(() => blocks.every((block) => (block.dataset.openuiState === "fallback" && block.querySelector(".openui-recovery") !== null) || (block.dataset.openuiState === "rendered" && block.querySelector("section.openui") !== null)), 5000);
     return blocks;
   }
 
@@ -608,10 +609,14 @@ describe("openui hydrator containment", () => {
     expect(view.querySelector(".openui-progress-note")?.textContent).toBe("<iframe src=//evil.example>");
   });
 
-  it("draws the valid parts and hides blocks with nothing left to draw", async () => {
+  it("keeps valid siblings and exposes failed cards only as collapsed, inert text", async () => {
+    const source = 'root = Card("x", [Html("<script>alert(1)</script><button>Run</button>"), Button("X", @ToAssistant("/clear"))])\n[link](https://example.com/)';
+    const reply = vi.fn();
+    const draft = vi.fn();
+    const open = { accepts: () => true, open: vi.fn() };
     const blocks = await hydrated([
       "```openui-lang",
-      'root = Card("x", [Html("<script>alert(1)</script>")])',
+      source,
       "```",
       "",
       ...[
@@ -622,15 +627,26 @@ describe("openui hydrator containment", () => {
       "```openui-lang",
       'root = Card("x", [kpi])',
       'kpi = Stats([Stat("목표", "3"), Stat("결정", ',
-    ].join("\n"));
+    ].join("\n"), { reply, draft, open });
 
-    expect(blocks.map((block) => block.dataset.openuiState)).toEqual(["hidden", "hidden", "hidden", "rendered", "rendered"]);
+    expect(blocks.map((block) => block.dataset.openuiState)).toEqual(["fallback", "fallback", "fallback", "rendered", "rendered"]);
     for (const block of blocks.slice(0, 3)) {
-      expect(block.querySelector("[data-openui-owned]")).toBeNull();
-      expect(block.textContent).not.toContain("Drawing");
+      const details = block.querySelector("details")!;
+      expect(details.open).toBe(false);
+      details.querySelector("summary")!.click();
+      expect(details.open).toBe(true);
+      expect(block.querySelector("a, button, [href], [data-action], input, form, script, img, [contenteditable]")).toBeNull();
+      expect(details.querySelector("pre")!.childElementCount).toBe(0);
+      details.querySelector("pre")!.click();
     }
-    expect(blocks[0]!.querySelector("script")).toBeNull();
-    // 틀린 단추·태그만 빠지고 형제는 남는다. 잘린 마지막 Stat 도 그것만 빠진다. 원문은 어느 블록에서도 보이지 않는다.
+    expect(blocks[0]!.querySelector("pre")!.textContent).toBe(source + "\n");
+    expect(reply).not.toHaveBeenCalled();
+    expect(draft).not.toHaveBeenCalled();
+    expect(open.open).not.toHaveBeenCalled();
+    // 틀린 단추·태그만 빠지고 형제는 남는다. 잘린 마지막 Stat 도 그것만 빠진다.
+    expect(blocks[3]!.querySelector(".openui-omitted")?.textContent).toContain("2");
+    expect(blocks[4]!.querySelector(".openui-omitted")?.textContent).toContain("1");
+    expect(blocks.slice(3).some((block) => block.querySelector("details, pre"))).toBe(false);
     expect(blocks[3]!.querySelector(".openui-callout-text")?.textContent).toBe("남는다");
     expect(blocks[3]!.querySelector("[data-openui-owned] button")).toBeNull();
     expect([...blocks[3]!.querySelectorAll(".openui-tags .openui-tag")].map((tag) => tag.textContent)).toEqual(["a"]);
@@ -642,6 +658,25 @@ describe("openui hydrator containment", () => {
     expect(openUIFeedbackNote(["```openui-lang", 'root = Card("x", [Callout("남는다")])', "```"].join("\n"))).toBeNull();
     // 켜지 않은 대화(구성원·일반 채팅)에서는 자리표시자조차 생기지 않는다.
     expect(renderMarkdown("```openui-lang\nroot = Card(\"x\", [])\n```").html).not.toContain("openui-block");
+  });
+
+  it("reports lost items only after finalization, excluding presentation corrections and empty parents", async () => {
+    const sources = [
+      'root = Card("점검", [Progress("검사", 12, 10), Callout("보관")])',
+      'root = Card("한도", [Stats([Stat("가",1),Stat("나",2),Stat("다",3),Stat("라",4),Stat("마",5)])])',
+      'root = Card("표현", [Callout("유지", "neutral")])',
+      'root = Card("정상", [Callout("정상")])',
+      'root = Card("중첩", [Callout("유지"), Sparklines([Sparkline("x", [1])])])',
+    ];
+    const blocks = await hydrated(sources.map((source) => ["```openui-lang", source, "```"].join("\n")).join("\n\n"));
+    expect(blocks.map((block) => block.querySelector(".openui-omitted")?.textContent?.match(/\d+/)?.[0])).toEqual(["1", "1", undefined, undefined, "1"]);
+    expect(blocks[0]!.querySelector(".openui-callout-text")?.textContent).toBe("보관");
+    expect(blocks[1]!.querySelectorAll(".openui-stat-label")).toHaveLength(4);
+    expect(blocks[2]!.querySelector(".openui-callout-text")?.textContent).toBe("유지");
+    const [streaming] = await hydrated(["```openui-lang", sources[0]].join("\n"), { streaming: true });
+    expect(streaming!.querySelector(".openui-omitted, details")).toBeNull();
+    streaming!.setAttribute("data-openui-final", "1");
+    await waitFor(() => !!streaming!.querySelector(".openui-omitted"));
   });
 
   // 답 전송은 사람의 클릭으로만 일어나야 한다 — 그리기·스크립트 click·흐르는 중 블록은 포트에 닿지 않는다.
@@ -679,9 +714,9 @@ describe("openui hydrator containment", () => {
       ["```openui-lang", 'root = Card("x", [Button("멘션", @ToAssistant("확인 @누군가"))])', "```"].join("\n"),
       ["```openui-lang", `root = Card("x", [Button("긴 답", @ToAssistant("${"가".repeat(201)}"))])`, "```"].join("\n"),
     ].join("\n\n"));
-    const [hidden] = await hydrated(['```openui-lang', 'root = Card("x", [Button("요약", @ToAssistant("요약해 주세요", "숨은 문맥"))])', '```'].join("\n"), { reply });
-    expect(hidden!.dataset.openuiState).toBe("hidden");
-    expect(refused.map((block) => block.dataset.openuiState)).toEqual(["hidden", "hidden", "hidden"]);
+    const [failed] = await hydrated(['```openui-lang', 'root = Card("x", [Button("요약", @ToAssistant("요약해 주세요", "숨은 문맥"))])', '```'].join("\n"), { reply });
+    expect(failed!.dataset.openuiState).toBe("fallback");
+    expect(refused.map((block) => block.dataset.openuiState)).toEqual(["fallback", "fallback", "fallback"]);
     expect(reply).not.toHaveBeenCalled();
 
     // 말 속 원시 HTML의 표식을 정제가 걷는다. 정제를 우회해 소유 칸 안에 들어온 위조 단추도 React 클릭 클로저가 없다.
@@ -734,7 +769,7 @@ describe("openui hydrator containment", () => {
       expect(candidate.querySelector("[data-openui-owned] button, a, [href]")).toBeNull();
       expect(candidate.querySelector<HTMLElement>(".openui-inert")?.title).toBe(targets[i]);
     }
-    expect(refused.slice(targets.length).every((candidate) => candidate.dataset.openuiState === "hidden")).toBe(true);
+    expect(refused.slice(targets.length).every((candidate) => candidate.dataset.openuiState === "fallback")).toBe(true);
     inertTargets.forEach((candidate) => candidate.querySelector<HTMLElement>(".openui-inert")!.click());
     expect(open.open).not.toHaveBeenCalled();
 
@@ -805,7 +840,7 @@ describe("openui hydrator containment", () => {
     ].map((template) => ["```openui-lang", `root = Card("x", [Form([Input("pr", "PR")], "${template}", "보내기")])`, "```"].join("\n")).concat([
       ["```openui-lang", 'root = Card("x", [Form([Input("a", "A")], "A {a}", "보내기"), Form([Input("pr", "PR")], "PR {pr}", "보내기")])', "```"].join("\n"),
     ]).join("\n\n"));
-    expect(refused.map((candidate) => candidate.dataset.openuiState)).toEqual(["hidden", "hidden", "hidden", "hidden", "hidden", "rendered"]);
+    expect(refused.map((candidate) => candidate.dataset.openuiState)).toEqual(["fallback", "fallback", "fallback", "fallback", "fallback", "rendered"]);
     expect(refused[5]!.querySelectorAll(".openui-form")).toHaveLength(1);
   });
 
@@ -821,9 +856,11 @@ describe("openui hydrator containment", () => {
     blocks[1]!.replaceWith(document.createElement("p"));
     await waitFor(() => views[1]!.childNodes.length === 0);
     blocks[2]!.setAttribute("data-openui-source", encodeMermaidSource('root = Card("빠짐", [Html("x")])'));
-    await waitFor(() => blocks[2]!.dataset.openuiState === "hidden" && views[2]!.childNodes.length === 0);
+    await waitFor(() => !!views[2]!.querySelector("details") && !views[2]!.querySelector("section.openui"));
+    blocks[2]!.setAttribute("data-openui-source", encodeMermaidSource('root = Card("복구", [Callout("OK")])'));
+    await waitFor(() => !!views[2]!.querySelector("section.openui") && !views[2]!.querySelector("details"));
     container.innerHTML = markdown;
-    await waitFor(() => views[3]!.childNodes.length === 0);
+    await waitFor(() => views[2]!.childNodes.length === 0 && views[3]!.childNodes.length === 0);
 
     container.innerHTML = renderMarkdown(markdown, { openui: true }).html;
     await waitFor(() => container.querySelector("section.openui") !== null);
@@ -900,8 +937,8 @@ describe("openui hydrator containment", () => {
     expect(draftBtn.disabled).toBe(true);
     expect(draftBtn.getAttribute("aria-disabled")).toBe("true");
 
-    // @OpenUrl + "draft" 조합은 거부되어 블록이 숨겨진다.
-    expect(refusedDraftOpen!.dataset.openuiState).toBe("hidden");
+    // @OpenUrl + "draft" 조합은 거부되어 원문만 펼칠 수 있다.
+    expect(refusedDraftOpen!.dataset.openuiState).toBe("fallback");
     // Tabs 안의 중첩 Collapsible·Form 은 정제에서 제거되고 안전한 Callout 만 남는다.
     expect(nestedDisclosure!.dataset.openuiState).toBe("rendered");
     expect(nestedDisclosure!.querySelector(".openui-collapsible, .openui-form")).toBeNull();
@@ -909,8 +946,8 @@ describe("openui hydrator containment", () => {
     // 카드당 Checklist 는 최대 1개만 허용한다.
     expect(doubleChecklist!.dataset.openuiState).toBe("rendered");
     expect(doubleChecklist!.querySelectorAll(".openui-checklist")).toHaveLength(1);
-    // 합이 0이거나 음수 세그먼트를 담은 Breakdown 은 거부되어 블록이 숨겨진다.
-    expect(zeroBreakdown!.dataset.openuiState).toBe("hidden");
+    // 합이 0이거나 음수 세그먼트를 담은 Breakdown 은 거부되어 원문만 펼칠 수 있다.
+    expect(zeroBreakdown!.dataset.openuiState).toBe("fallback");
   });
 });
 

@@ -1,13 +1,14 @@
 /**
  * OpenUI 하이드레이터 — 정제된 자리표시자 옆의 소유 칸에 블록별 React 루트를 둔다.
- * 원문·확정 여부가 바뀌면 같은 루트를 갱신하고, 숨김·블록 제거·호스트 해제 때 루트를 걷는다.
- * 렌더러에는 정제한 원문만 넘긴다. 그릴 것이 남지 않은 확정 블록은 원문 코드도 안내 문구도 없이 숨긴다.
+ * 원문·확정 여부가 바뀌면 같은 루트를 갱신하고, 블록 제거·호스트 해제 때 루트를 걷는다.
+ * 렌더러에는 정제한 원문만 넘긴다. 확정 실패 시에만 원문을 읽기 전용 텍스트로 펼칠 수 있다.
  * 렌더러는 처음 블록을 만날 때 지연 로드한다. 모듈 상태는 이 번들 안에서만 쓰며 다른 번들과 조율하지 않는다.
  * 전송·초안·열기 포트는 설치 root마다 주입하고 React 컴포넌트의 클릭 클로저로만 건넨다. DOM 속성은 행동의 권한이 아니다.
  */
 
 import { decodeMermaidSource } from "@fleet-console/markdown/core";
-import { createElement } from "react";
+import { FeatureErrorBoundary } from "@fleet-console/ui/react";
+import { createElement, Fragment } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 
@@ -16,6 +17,9 @@ import type { OpenUIRenderLabels, OpenUIState, OpenUITone } from "./openui-libra
 export interface OpenUIHydratorLabels extends OpenUIRenderLabels {
   /** 뿌리 문장이 아직 오지 않은 블록의 한 줄 보조 글자. */
   readonly pending: string;
+  readonly unavailableCard: string;
+  readonly viewSource: string;
+  readonly omitted: (count: number) => string;
 }
 
 export type { OpenUIRenderLabels, OpenUIState, OpenUITone };
@@ -25,11 +29,15 @@ export { composeChecklistDraft, composeDraft, parseOpenUIOpenTarget, sendableDra
 export type { OpenUIDraftPort, OpenUIEntityBadgeTone, OpenUIIdentityTone, OpenUIOpenPort, OpenUIOpenTarget, OpenUIResolvedEntity, OpenUISendPort } from "@fleet-console/openui/actions";
 
 type Library = typeof import("./openui-library.js");
+interface Content {
+  readonly original: string;
+  readonly final: boolean;
+  readonly card: { library: Library; source: string; omitted: number } | null;
+}
 interface Mounted {
   readonly root: Root;
   readonly view: HTMLElement;
-  source: string;
-  final: boolean;
+  content: Content;
 }
 interface Installation {
   configure(labels: OpenUIHydratorLabels, send: OpenUISendPort | null, open: OpenUIOpenPort | null, draft: OpenUIDraftPort | null): void;
@@ -40,6 +48,9 @@ const BLOCK_SELECTOR = ".openui-block[data-openui-source]";
 const OWNED_SELECTOR = ":scope > [data-openui-owned]";
 export const DEFAULT_OPENUI_LABELS: OpenUIHydratorLabels = {
   pending: "Drawing…",
+  unavailableCard: "Couldn’t display this card.",
+  viewSource: "View source",
+  omitted: (count) => count === 1 ? "1 item omitted" : `${count} items omitted`,
   states: { todo: "Queued", running: "Running", waiting: "Waiting", done: "Done", blocked: "Blocked" },
   tones: { good: "Good", warn: "Caution", bad: "Problem" },
   open: "Open",
@@ -88,18 +99,27 @@ export function installOpenUIHydrator(root: Element, nextLabels?: OpenUIHydrator
     mine.delete(block);
     // StrictMode 해제→재설치가 같은 컨테이너에 createRoot를 두 번 걸지 않도록 소유 칸은 즉시 뗀다.
     mounted.view.remove();
-    if (block.getAttribute("data-openui-state") === "rendered") block.removeAttribute("data-openui-state");
+    block.removeAttribute("data-openui-state");
     // 바깥 React 루트의 커밋 중일 수 있으므로 실제 unmount는 다음 마이크로태스크에 한다.
     queueMicrotask(() => mounted.root.unmount());
   };
-  const paint = (mounted: Mounted, library: Library) => {
-    mounted.root.render(createElement(library.OpenUIView, { source: mounted.source, final: mounted.final, labels, send: port, open: openPort, draft: draftPort }));
-  };
-  // 원문(코드 블록)도 보조 글자도 남기지 않는다. 무엇이 왜 빠졌는지는 화면이 아니라 다음 턴 입력으로 모델에게만 간다.
-  const hide = (block: HTMLElement) => {
-    release(block);
-    block.querySelector(OWNED_SELECTOR)?.remove();
-    block.setAttribute("data-openui-state", "hidden");
+  const paint = ({ root, content }: Mounted) => {
+    const { original, final, card } = content;
+    // 원문은 React 텍스트 노드 하나로만 출력한다. 마크다운·코드 도구 모음·행동 포트를 거치지 않는다.
+    const fallback = final ? createElement("div", { className: "openui-recovery" },
+      labels.unavailableCard,
+      original && createElement("details", { key: original },
+        createElement("summary", null, labels.viewSource),
+        createElement("pre", null, original)),
+    ) : createElement("span", { className: "openui-pending" }, labels.pending);
+    if (!card) return root.render(fallback);
+    root.render(createElement(FeatureErrorBoundary, {
+      key: final ? original : "streaming",
+      fallback,
+      children: createElement(Fragment, null,
+        createElement(card.library.OpenUIView, { source: card.source, final, labels, send: port, open: openPort, draft: draftPort }),
+        card.omitted > 0 && createElement("div", { className: "openui-omitted" }, labels.omitted(card.omitted))),
+    }));
   };
   async function hydrate(block: HTMLElement): Promise<void> {
     const generation = (generations.get(block) ?? 0) + 1;
@@ -108,34 +128,38 @@ export function installOpenUIHydrator(root: Element, nextLabels?: OpenUIHydrator
     let source: string;
     try { source = decodeMermaidSource(block.getAttribute("data-openui-source") ?? ""); } catch { source = ""; }
     if (!block.hasAttribute("data-openui-state")) showPending(block, labels);
-    let library: Library;
-    try { library = await loadLibrary(); }
-    catch {
-      if (!disposed && generations.get(block) === generation && final) hide(block);
-      return;
+    let card: Content["card"] = null;
+    try {
+      const library = await loadLibrary();
+      if (disposed || generations.get(block) !== generation || !root.contains(block) || !block.isConnected) return;
+      const verdict = library.judge(source, final);
+      if (verdict.kind === "render") card = { library, source: verdict.source, omitted: verdict.omitted };
+    } catch {
+      // 청크를 못 읽거나 판정에 실패해도 확정된 원문은 남긴다.
     }
     if (disposed || generations.get(block) !== generation || !root.contains(block) || !block.isConnected) return;
-    const verdict = library.judge(source, final);
-    if (verdict.kind === "hide") return hide(block);
-    if (verdict.kind === "hold") return; // 지난 그림(또는 보조 글자)을 지킨다.
-    source = verdict.source;
     const mounted = roots.get(block);
+    if (!card && !final) {
+      // 아직 완성되지 않은 블록은 직전 스트리밍 그림 또는 대기 문구를 유지한다.
+      if (mounted?.content.final) { release(block); showPending(block, labels); }
+      return;
+    }
+    const content = { original: source, final, card };
     if (!mounted) {
       const view = owned(block);
       view.replaceChildren();
-      const created: Mounted = { root: createRoot(view, { identifierPrefix: "openui-" }), view, source, final };
+      const created: Mounted = { root: createRoot(view, { identifierPrefix: "openui-" }), view, content };
       roots.set(block, created);
       mine.add(block);
       // await loadLibrary() 뒤라 설치 effect·옵저버의 호출 스택(React 커밋 포함)을 이미 벗어났다.
       // 첫 그림은 브라우저가 빈 칸을 그리기 전에 커밋하고, 그 뒤에만 rendered 표식을 세운다.
-      flushSync(() => paint(created, library));
+      flushSync(() => paint(created));
     } else {
-      mounted.source = source;
-      mounted.final = final;
+      mounted.content = content;
       // 살아 있는 루트는 이전 DOM이 남아 있으므로 흐르는 중 갱신을 동기로 강제하지 않는다.
-      paint(mounted, library);
+      paint(mounted);
     }
-    block.setAttribute("data-openui-state", "rendered");
+    block.setAttribute("data-openui-state", card ? "rendered" : "fallback");
   }
 
   const observer = new MutationObserver((mutations) => {
@@ -161,14 +185,10 @@ export function installOpenUIHydrator(root: Element, nextLabels?: OpenUIHydrator
       port = send;
       openPort = open;
       draftPort = draft;
-      if (!mine.size) return;
-      void loadLibrary().then((library) => {
-        if (disposed) return;
-        for (const block of mine) {
-          const mounted = roots.get(block);
-          if (mounted) paint(mounted, library);
-        }
-      });
+      for (const block of mine) {
+        const mounted = roots.get(block);
+        if (mounted) paint(mounted);
+      }
     },
     dispose() {
       disposed = true;

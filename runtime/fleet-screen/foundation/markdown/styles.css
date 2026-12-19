@@ -855,9 +855,34 @@ code.hljs {
 .openui-block { min-width: 0; margin: var(--space-3) 0; }
 .openui-block:first-child { margin-top: 0; }
 .openui-block:last-child { margin-bottom: 0; }
-/* 원문 코드는 어떤 상태에서도 보이지 않는다. 그릴 것이 남지 않은 확정 블록은 자리째 숨긴다. */
-.openui-block > pre, .openui-block[data-openui-state="hidden"] { display: none; }
 .openui-pending { margin: 0; font-size: var(--t-sm); color: var(--openui-muted); }
+.openui-omitted, .openui-recovery {
+  font-size: var(--t-sm);
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+.openui-omitted { margin-top: var(--space-2); }
+.openui-recovery summary {
+  width: fit-content;
+  margin-top: var(--space-1);
+  border-radius: var(--radius-xs);
+  color: var(--text-primary);
+  cursor: pointer;
+}
+.openui-recovery summary:hover { background: var(--wash-hover); }
+.openui-recovery summary:focus-visible { box-shadow: var(--focus-face); outline: none; }
+@media (forced-colors: active) {
+  .openui-recovery summary:focus-visible { outline: revert; }
+}
+.openui-recovery pre {
+  margin: var(--space-2) 0 0;
+  max-height: 16em;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: var(--font-code-size)/1.5 var(--font-code);
+  user-select: text;
+}
 
 @keyframes openui-enter {
   from { opacity: 0; }
