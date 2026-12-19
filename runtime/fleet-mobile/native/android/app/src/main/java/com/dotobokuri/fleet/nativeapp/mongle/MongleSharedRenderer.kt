@@ -337,17 +337,23 @@ class MongleSharedRenderer private constructor(
       if (!covered) {
         if (pose.advance(frozen, nowMs)) slot.needsRedraw = true
         pose.nextPendingSwitchAtMs()?.let { earliestPendingSwitchMs = minOf(earliestPendingSwitchMs, it) }
-        if (!frozen) needsNextFrame = true
       }
       val due = slot.frames.needsLook(slot.input) || slot.needsRedraw ||
         (!frozen && isAnimationDue(slot, nowMs))
-      if (!due) return@drawMongleFrames
-      val preset = spec.preset(slot.input.baseId)
-      val program = ensureProgramOnGlThread(preset.isQuaker)
-      val success = program != null && drawSlotOnGlThread(slot, preset, program, elapsedSec, frozen)
-      slot.frames.record(slot.input, nowMs, success)
-      slot.needsRedraw = !success
-      if (!success && !covered && slot.frames.canPrewarm(slot.input)) needsNextFrame = true
+      if (due) {
+        val preset = spec.preset(slot.input.baseId)
+        val program = ensureProgramOnGlThread(preset.isQuaker)
+        val success = program != null && drawSlotOnGlThread(slot, preset, program, elapsedSec, frozen)
+        slot.frames.record(slot.input, nowMs, success)
+        slot.needsRedraw = !success
+        if (!success) {
+          // Only compilation failures are permanent. A transient EGL failure still needs a retry.
+          val compileFailed = if (preset.isQuaker) quakerCompileFailed else mongleCompileFailed
+          if (compileFailed) return@drawMongleFrames
+          if (!covered && slot.frames.canPrewarm(slot.input)) needsNextFrame = true
+        }
+      }
+      if (!covered && !frozen) needsNextFrame = true
     }
 
     glHandler.removeCallbacks(pendingWakeRunnable)

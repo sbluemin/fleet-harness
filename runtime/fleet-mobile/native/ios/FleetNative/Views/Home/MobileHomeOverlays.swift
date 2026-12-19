@@ -52,27 +52,22 @@ extension EnvironmentValues {
   @Entry var drawerPlaybackReady = false
 }
 
-private struct DrawerAvatarSlot<Avatar: View>: View {
+private struct DrawerAvatarPlayback: ViewModifier {
   @Environment(\.scenePhase) private var appPhase
   @Environment(\.drawerPlaybackReady) private var ready
   @State private var inViewport = false
-  @ViewBuilder let avatar: Avatar
 
-  var body: some View {
-    avatar
+  func body(content: Content) -> some View {
+    content
       .environment(\.scenePhase, MobileHomeDrawerAvatarVisibility.effectiveScenePhase(
         appPhase: appPhase, horizontallyReady: ready, verticallyVisible: inViewport
       ))
-      .frame(width: 44, height: 44)
-      .scaleEffect(30.0 / 44.0)
-      .frame(width: 30, height: 30)
       .onGeometryChange(for: Bool.self) { geometry in
         guard let clip = geometry.bounds(of: .scrollView) else { return false }
         return MobileHomeDrawerAvatarVisibility.isVerticallyVisible(
           minY: -clip.minY, maxY: geometry.size.height - clip.minY, viewportHeight: clip.height
         )
       } action: { inViewport = $0 }
-      .accessibilityHidden(true)
   }
 }
 
@@ -213,7 +208,12 @@ struct MobileHomeGlassDrawerView<Avatar: View>: View {
                     onSelectCommodore(commodore)
                   } label: {
                     HStack(spacing: 14) {
-                      DrawerAvatarSlot { avatar(commodore) }
+                      avatar(commodore)
+                        .frame(width: 44, height: 44)
+                        .scaleEffect(30.0 / 44.0)
+                        .frame(width: 30, height: 30)
+                        .modifier(DrawerAvatarPlayback())
+                        .accessibilityHidden(true)
 
                       Text(commodore.displayName)
                         .fleetFont(.body, weight: isSelected ? .semibold : .regular)
@@ -261,6 +261,7 @@ struct MobileHomeGlassDrawerView<Avatar: View>: View {
                       strings: tfStrings,
                       onOpen: { id in onSelectTaskForce(id, boundGeneration) }
                     )
+                    .modifier(DrawerAvatarPlayback())
                     .padding(.horizontal, 10)
                     .padding(.vertical, 2)
                     .accessibilityAction(.escape, onClose)

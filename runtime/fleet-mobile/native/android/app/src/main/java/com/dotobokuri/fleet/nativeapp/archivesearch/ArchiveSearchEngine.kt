@@ -118,20 +118,18 @@ object ArchiveSearchEngine {
       )
     }
 
-    val recentItems = buildRecentItems(
-      commodores = input.commodores,
-      activeObjectives = input.activeObjectives,
-    )
-    val showRecentRail = needle.isEmpty() &&
-      filter == UnifiedSearchFilter.ALL &&
-      recentItems.isNotEmpty()
+    val recentItems = if (needle.isEmpty() && filter == UnifiedSearchFilter.ALL) {
+      buildRecentItems(input.commodores, input.activeObjectives)
+    } else {
+      emptyList()
+    }
 
     return UnifiedSearchResults(
       query = query,
       normalizedNeedle = needle,
       filter = filter,
       recentItems = recentItems,
-      showRecentRail = showRecentRail,
+      showRecentRail = recentItems.isNotEmpty(),
       commodores = foundCommodores,
       taskForces = foundTaskForces,
       activeObjectives = foundObjectives,
@@ -202,12 +200,13 @@ object ArchiveSearchEngine {
     locallyRestoredIds: Set<String>,
   ): List<ArchivedRecordItem> {
     val ready = archiveState as? ArchiveSnapshotState.Ready ?: return emptyList()
-    return sortArchiveEntries(ready.entries).filter { entry ->
+    val matches = ready.entries.filter { entry ->
       val isHidden = entry.targetId in locallyRestoredIds ||
         entry.rootObjectiveId in locallyRestoredIds
       if (isHidden) return@filter false
       needle.isEmpty() || entry.title.lowercase(Locale.ROOT).contains(needle)
     }
+    return sortArchiveEntries(matches)
   }
 
   private fun buildRecentItems(

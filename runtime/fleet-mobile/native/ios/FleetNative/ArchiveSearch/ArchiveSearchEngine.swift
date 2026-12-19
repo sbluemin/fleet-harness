@@ -182,11 +182,12 @@ enum ArchiveSearchEngine {
   ) -> [ArchiveEntryInput] {
     guard context.canReadAndAct, let snapshot else { return [] }
     let needle = normalizeQuery(query)
-    return sortedArchiveEntries(snapshot.entries).filter { entry in
+    let matches = snapshot.entries.filter { entry in
       guard !restoredTargetIds.contains(entry.targetId) else { return false }
       guard !needle.isEmpty else { return true }
       return entry.title.lowercased().contains(needle)
     }
+    return sortedArchiveEntries(matches)
   }
 
   /// Verified read-only list of directly archived completed objectives for one commodore.
