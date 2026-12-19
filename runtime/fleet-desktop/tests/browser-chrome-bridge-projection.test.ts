@@ -846,4 +846,64 @@ describe("ChromeSnapshotPublisher", () => {
     });
     expect(otherTabIdle.control?.activeAction).toBeUndefined();
   });
+
+  it("whitelists tab pageEpoch and presenceMask while stripping unexpected fields", () => {
+    const rawTab = {
+      id: "tab-1",
+      spaceId: "default",
+      title: "Sign In",
+      url: "https://example.org/login",
+      favicon: null,
+      loading: false,
+      canGoBack: false,
+      canGoForward: false,
+      pageEpoch: 7,
+      extraServerField: "must-be-dropped",
+      presenceMask: {
+        pageEpoch: 7,
+        state: "ready" as const,
+        extraMaskField: "must-be-dropped",
+        regions: [
+          {
+            x: 0.1,
+            y: 0.2,
+            width: 0.3,
+            height: 0.15,
+            selector: "input[type=password]",
+            value: "secret-value",
+          },
+        ],
+      },
+    } as unknown as DesktopBrowserChrome["tabs"][number];
+
+    const projected = projectChromeSnapshot({
+      surface: { connectionId: "remote-1", surfaceId: "s-1" },
+      lang: "en",
+      platform: "darwin",
+      mode: "pane",
+      chrome: sampleChrome({ tabs: [rawTab] }),
+      spaceId: "default",
+      pinned: false,
+      orientation: "vertical",
+      autoExpand: false,
+      zoom: 1,
+      busy: false,
+      notice: null,
+      info: null,
+      suggest: null,
+      draft: null,
+    });
+
+    const tab = projected.chrome?.tabs[0];
+    expect(tab?.pageEpoch).toBe(7);
+    expect(tab?.presenceMask).toEqual({
+      pageEpoch: 7,
+      state: "ready",
+      regions: [{ x: 0.1, y: 0.2, width: 0.3, height: 0.15 }],
+    });
+    const serialized = JSON.stringify(projected);
+    expect(serialized).not.toContain("must-be-dropped");
+    expect(serialized).not.toContain("input[type=password]");
+    expect(serialized).not.toContain("secret-value");
+  });
 });

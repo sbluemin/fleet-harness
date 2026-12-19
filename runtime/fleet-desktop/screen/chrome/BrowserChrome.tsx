@@ -61,6 +61,7 @@ import { TabsContextMenu } from "./popups/TabsContextMenu.js";
 import { TabStrip } from "./TabStrip.js";
 import type { ChromePopupPool } from "../slots/popups.js";
 import type {
+  BrowserPresenceSurfaceLayer,
   ChromeLocalModalRequest,
   ChromePopoverRequest,
   PopupLayerSlot,
@@ -99,6 +100,7 @@ export interface BrowserChromeProps {
   readonly chromePool?: ChromePopupPool | null;
   readonly onPageAreaElement: (element: HTMLElement | null) => void;
   readonly remoteFrames?: RemoteFrameSource | null;
+  readonly presenceLayer?: BrowserPresenceSurfaceLayer | null;
   readonly onPopoverChange?: (popover: ChromePopoverRequest | null) => void;
   readonly onModalChange?: (modal: ChromeLocalModalRequest | null) => void;
   readonly initialPopover?: ChromePopoverRequest | null;
@@ -120,6 +122,7 @@ function BrowserChromeInner({
   chromePool = null,
   onPageAreaElement,
   remoteFrames,
+  presenceLayer,
   onPopoverChange,
   onModalChange,
   initialPopover = null,
@@ -716,6 +719,7 @@ function BrowserChromeInner({
             actions={actions}
             onPageAreaElement={handlePageAreaRef}
             remoteFrames={remoteFrames}
+            presenceLayer={presenceLayer}
           />
         </>
       ) : (
@@ -763,6 +767,7 @@ function BrowserChromeInner({
               actions={actions}
               onPageAreaElement={handlePageAreaRef}
               remoteFrames={remoteFrames}
+              presenceLayer={presenceLayer}
             />
           </div>
         </>

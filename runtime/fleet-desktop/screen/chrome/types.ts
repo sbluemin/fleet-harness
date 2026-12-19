@@ -11,8 +11,24 @@ import type { PopupLayerSlot } from "@fleet-console/screen/slots";
 import type { ChromeBridgeClient, ChromeImportSources, ChromeSnapshot } from "../../bridge/chrome.js";
 import type { ChromePopupPool } from "../slots/popups.js";
 import type { RemoteFrameMeta, RemoteFramePacket, RemoteFrameSource } from "./remote-input.js";
+import type {
+  BrowserPresenceActivityMode,
+  BrowserPresenceAnchorRegistration,
+  BrowserPresenceSurfaceLayer,
+  BrowserPresenceTargetHandle,
+} from "./remote-presence.js";
 
-export type { ChromePopupPool, PopupLayerSlot, RemoteFrameMeta, RemoteFramePacket, RemoteFrameSource };
+export type {
+  BrowserPresenceActivityMode,
+  BrowserPresenceAnchorRegistration,
+  BrowserPresenceSurfaceLayer,
+  BrowserPresenceTargetHandle,
+  ChromePopupPool,
+  PopupLayerSlot,
+  RemoteFrameMeta,
+  RemoteFramePacket,
+  RemoteFrameSource,
+};
 
 /** Popover triggers owned by the chrome surface and portaled into `PopupLayerSlot`. */
 export type ChromePopoverRequest =
@@ -54,6 +70,8 @@ export interface MountBrowserChromeDeps {
   readonly waitForDockPaint?: boolean;
   /** Optional remote frame stream source for view-only / remote-control modes. */
   readonly remoteFrames?: RemoteFrameSource | null;
+  /** Optional shared window-level presence surface layer (never disposed by browser chrome). */
+  readonly presenceLayer?: BrowserPresenceSurfaceLayer | null;
   /** Optional observer hook for popover state changes (useful in tests and preview). */
   readonly onPopoverChange?: (popover: ChromePopoverRequest | null) => void;
 }
