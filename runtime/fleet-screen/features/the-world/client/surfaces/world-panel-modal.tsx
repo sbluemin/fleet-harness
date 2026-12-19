@@ -62,9 +62,9 @@ type DrawerStatusKind = "approval" | "attention" | "working" | "error" | "idle";
 type JumpFilterKind = "all" | "approval" | "attention" | "working";
 
 function resolveDrawerStatusKind(status: ResolvedCommodoreStatus): DrawerStatusKind {
-  if (status.kind === "decision") return "attention";
-  if (status.kind === "running" || status.kind === "queued") return "working";
   if (status.kind === "error") return "error";
+  if (status.kind === "decision") return "attention";
+  if (status.kind === "running") return "working";
   return "idle";
 }
 
@@ -328,12 +328,7 @@ export const WorldPanelModal = memo(function WorldPanelModal({
         if (!cluster.commodoreId || cluster.row?.glyph === "done") continue;
         const rootRec = cluster.root ? recordById.get(cluster.root) : undefined;
         const rootLive = cluster.root ? deps.getSessionWorkStep?.(cluster.root) : undefined;
-        const clusterRowActive =
-          cluster.row !== undefined
-          && cluster.row.glyph !== "fresh"
-          && cluster.row.glyph !== "review"
-          && cluster.row.personTurnAt === undefined;
-        if (rootRec?.status === "running" || rootLive?.working === true || clusterRowActive) {
+        if (rootRec?.status === "running" || rootLive?.working === true) {
           working.add(cluster.commodoreId);
           continue;
         }

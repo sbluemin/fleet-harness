@@ -176,6 +176,8 @@ export interface WorldDistrictSpec {
   readonly linkedObjectiveIds: readonly string[];
   /** 이 구역(또는 소속 사령관)이 현재 수행 중인 작업 단계(`edit`·`run`·`think` 등). */
   readonly activeWorkStep: string | null;
+  /** 이 구역에 실제 실행 중인 세션(소속 팀 또는 단독 구역 사령관 턴)이 있는지 여부. */
+  readonly hasRunningWork?: boolean | undefined;
   readonly needsAttention: boolean;
   readonly hasError: boolean;
   /** 같은 Theater를 공동 소유한 사령관 수(2 이상이면 공유 구역). */
@@ -245,9 +247,21 @@ export interface WorldVillageSpec {
   readonly deliverablePrCount?: number | undefined;
   /** 이 마을 사령관의 봉인 결과물 수(전과관·3D 기념비 연계). */
   readonly deliverableEvidenceCount?: number | undefined;
-  /** 현재 진행 중 목표 수. */
+  /** 현재 미완료 목표 수(시작 전·검토 포함). */
   readonly activeObjectiveCount: number;
-  /** 사령관 실시간 작업 단계(`edit`·`run`·`think`·`delegate` 등). 대기 시 null. */
+  /** 실제 실행 중인 지휘관·구성원 세션이 있는 소속 목표 수. */
+  readonly runningObjectiveCount?: number | undefined;
+  /** 사령관 본인의 실시간 턴 실행 여부(`run.phase === "turn"`). */
+  readonly commodoreRunning?: boolean | undefined;
+  /** 사령관 본인의 전달 대기 여부. */
+  readonly commodoreQueued?: boolean | undefined;
+  /** 사령관 본인의 재시도 대기 여부(`run.phase === "retrying"`). */
+  readonly isRetrying?: boolean | undefined;
+  /** 소속 목표의 지휘관·구성원 중 실제 실행 중인 팀 세션이 있는지 여부. */
+  readonly teamWorking?: boolean | undefined;
+  /** 소속 팀의 실시간 작업 단계(`edit`·`run`·`think` 등). 없으면 null. */
+  readonly teamWorkStep?: string | null | undefined;
+  /** 사령관 본인의 실시간 작업 단계(`edit`·`run`·`think` 등). 대기 또는 미지정 시 null. */
   readonly workStep: string | null;
   readonly needsAttention: boolean;
   readonly hasError: boolean;
@@ -614,6 +628,8 @@ export interface WorldActorSpec extends WorldActorAppearance {
   readonly state: MongleState;
   readonly activity: MongleActivity | null;
   readonly workStep?: string | null | undefined;
+  /** 사령관 본인이 재시도 대기(`run.phase === "retrying"`) 중인지 여부. */
+  readonly isRetrying?: boolean | undefined;
   /** 작업 중(`running`)일 때만 채워지는 1줄 현장 작업 티커 메타. */
   readonly workTicker?: WorldWorkTicker | null | undefined;
   readonly needsAttention: boolean;

@@ -6,9 +6,9 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState, type MouseEven
 import {
   formatCommodoreStatusLabel,
   formatCommodoreStepLabel,
-  isCommodoreActivelyWorking,
   resolveCommodoreStatusFromActor,
 } from "../../shared/commodore-status-projection.js";
+import { resolveVillageWorkSource } from "../village-aura-state.js";
 import {
   type WorldCameraMode,
   type WorldPlayerEmote,
@@ -376,11 +376,10 @@ export const WorldHud = memo(function WorldHud({
     () => snapshot.actors.filter((a) => {
       if (a.role !== "commodore") return false;
       const village = a.commodoreId ? villageByCommodoreId.get(a.commodoreId) : undefined;
-      return isCommodoreActivelyWorking({
-        actor: a,
-        villageWorkStep: village?.workStep,
-        districtActiveWorkSteps: village?.districts.map((d) => d.activeWorkStep),
-      });
+      if (village) {
+        return resolveVillageWorkSource(village, snapshot.actors) !== "none";
+      }
+      return a.state === "running";
     }),
     [snapshot.actors, villageByCommodoreId],
   );
@@ -602,9 +601,14 @@ export const WorldHud = memo(function WorldHud({
                           const sole = workingActors[0]!;
                           const status = resolveCommodoreStatusFromActor(sole);
                           const village = sole.commodoreId ? villageByCommodoreId.get(sole.commodoreId) : undefined;
-                          const label = status.kind === "running"
-                            ? formatCommodoreStatusLabel(status, locale)
-                            : formatCommodoreStepLabel(village?.workStep ?? sole.workStep, locale);
+                          const workSource = village
+                            ? resolveVillageWorkSource(village, snapshot.actors)
+                            : (status.isRunning ? "commodore" : "none");
+                          const label = workSource === "team"
+                            ? t("theWorld.fastTravel.statusTeamWorking")
+                            : status.isRunning
+                              ? formatCommodoreStatusLabel(status, locale)
+                              : formatCommodoreStepLabel(village?.workStep ?? sole.workStep, locale);
                           return `${sole.name} · ${label}`;
                         })()
                       : t("theWorld.hud.workingMulti", { count: workingActors.length })}

@@ -1,16 +1,23 @@
-import {
-  COMMODORE_STATUS_PRIORITY,
-  type CommodoreStatusKind,
-} from "../shared/commodore-status-projection.js";
+import type { CommodoreStatusKind } from "../shared/commodore-status-projection.js";
 import type { WorldActorSpec, WorldVillageSpec } from "../shared/world-types.js";
 
 /**
  * 마을 작업 상태 오라 분류 (P2-4 Living Village Aura).
  *
- * P0-2 통일 상태 투영(`shared/commodore-status-projection.ts`)의
- * 우선순위(`decision > running > queued > error > idle`)에 직결한다.
+ * 기본 콘솔(`commodoreMongleState`)과 동일한 우선순위
+ * (`error/retrying > attention > working > idle`)로 마을 오라와 항공 핀을 투영한다.
+ * 시작 전(`fresh`)·유휴 목표 수나 전달 대기(`queued`)는 `working`으로 승격하지 않는다.
  */
 export type VillageAuraWorkState = "error" | "attention" | "working" | "idle";
+
+export type VillageWorkSource = "none" | "commodore" | "team" | "both";
+
+export interface ResolvedVillageSkyPinStatus {
+  readonly auraState: VillageAuraWorkState;
+  readonly kind: CommodoreStatusKind;
+  readonly isRetrying: boolean;
+  readonly workSource: VillageWorkSource;
+}
 
 export type VillageAuraSignalTone = "coral" | "warn" | "aurora" | "muted";
 
@@ -131,103 +138,150 @@ const VILLAGE_AURA_PALETTES: Readonly<Record<VillageAuraWorkState, VillageAuraPa
 };
 
 const SKY_PIN_PRIORITY: Readonly<Record<VillageAuraWorkState, number>> = {
-  attention: 0,
-  working: 1,
-  error: 2,
+  error: 0,
+  attention: 1,
+  working: 2,
   idle: 3,
 };
 
 function mapCommodoreKindToAuraState(kind: CommodoreStatusKind): VillageAuraWorkState {
   switch (kind) {
+    case "error":
+      return "error";
     case "decision":
       return "attention";
     case "running":
-    case "queued":
       return "working";
-    case "error":
-      return "error";
+    case "queued":
     case "idle":
       return "idle";
   }
 }
 
 function resolveActorStatusKind(actor: WorldActorSpec): CommodoreStatusKind {
+  if (actor.state === "error" || actor.isRetrying === true) return "error";
   const askCount = actor.askCount ?? 0;
   if (actor.needsAttention === true || actor.state === "decision" || askCount > 0) {
     return "decision";
   }
   if (actor.state === "running") return "running";
   if (actor.state === "awaiting") return "queued";
-  if (actor.state === "error") return "error";
   return "idle";
 }
 
 /**
- * 마을 스펙과 (선택적) 액터 목록으로부터 Living Village Aura 작업 상태를 판별한다.
- * P0-2 통일 우선순위: 확인 필요(`decision`) > 작업 중/전달 대기(`running`/`queued`) > 오류(`error`) > 대기(`idle`).
+ * 마을의 실제 작업 주체(사령관 본인 턴 vs 소속 팀 실행 중 세션)를 분리 판별한다.
+ * 시작 전(`fresh`)·유휴 미완료 목표 수(`activeObjectiveCount`)와 전달 대기(`queued`)는 작업 중으로 보지 않는다.
  */
-export function resolveVillageAuraState(
+export function resolveVillageWorkSource(
   village: WorldVillageSpec,
   actors?: readonly WorldActorSpec[],
-): VillageAuraWorkState {
-  let highestKind: CommodoreStatusKind = "idle";
-  let highestPrio = COMMODORE_STATUS_PRIORITY.idle;
+): VillageWorkSource {
+  let commodoreWorking = village.commodoreRunning === true || Boolean(village.workStep);
+  let teamWorking = village.teamWorking === true || Boolean(village.teamWorkStep);
+
+  if (!teamWorking) {
+    for (let i = 0; i < village.districts.length; i += 1) {
+      const d = village.districts[i]!;
+      if (d.hasRunningWork === true || Boolean(d.activeWorkStep)) {
+        // 단독 구역에서 사령관 본인의 workStep만 투영된 경우와 소속 팀 작업을 구분한다.
+        const isSoloCommodoreMirror =
+          village.districts.length === 1
+          && commodoreWorking
+          && d.activeWorkStep === village.workStep
+          && !village.teamWorking
+          && !village.teamWorkStep;
+        if (!isSoloCommodoreMirror) {
+          teamWorking = true;
+          break;
+        }
+      }
+    }
+  }
 
   if (actors) {
     for (let i = 0; i < actors.length; i += 1) {
       const a = actors[i]!;
       if (a.commodoreId !== village.commodoreId) continue;
-      const cand = resolveActorStatusKind(a);
-      const prio = COMMODORE_STATUS_PRIORITY[cand];
-      if (prio > highestPrio) {
-        highestPrio = prio;
-        highestKind = cand;
-        if (cand === "decision") return "attention";
+      if (a.role === "commodore") {
+        if (a.state === "running" || Boolean(a.workStep)) {
+          commodoreWorking = true;
+        }
+      } else if (a.state === "running") {
+        teamWorking = true;
       }
     }
   }
 
-  if (village.needsAttention || village.openAsksCount > 0) {
-    return "attention";
-  }
+  if (commodoreWorking && teamWorking) return "both";
+  if (commodoreWorking) return "commodore";
+  if (teamWorking) return "team";
+  return "none";
+}
+
+/**
+ * 마을 스펙과 (선택적) 액터 목록으로부터 항공 핀 및 오라의 상세 상태를 판별한다.
+ * 오류·재시도(`error`/`retrying`) > 확인 필요(`decision`) > 실제 작업(`running`, 본인/팀 구분) > 전달 대기(`queued`)·대기(`idle`).
+ */
+export function resolveVillageSkyPinStatus(
+  village: WorldVillageSpec,
+  actors?: readonly WorldActorSpec[],
+): ResolvedVillageSkyPinStatus {
+  const workSource = resolveVillageWorkSource(village, actors);
+
+  let hasError = village.hasError || village.isRetrying === true;
+  let isRetrying = village.isRetrying === true;
+  let hasAttention = village.needsAttention || village.openAsksCount > 0;
+  let isQueued = village.commodoreQueued === true;
+
   for (let i = 0; i < village.districts.length; i += 1) {
-    if (village.districts[i]!.needsAttention) {
-      return "attention";
+    const d = village.districts[i]!;
+    if (d.hasError) hasError = true;
+    if (d.needsAttention) hasAttention = true;
+  }
+
+  if (actors) {
+    for (let i = 0; i < actors.length; i += 1) {
+      const a = actors[i]!;
+      if (a.commodoreId !== village.commodoreId) continue;
+      if (a.role === "commodore" && a.isRetrying === true) isRetrying = true;
+      const cand = resolveActorStatusKind(a);
+      if (cand === "error") hasError = true;
+      else if (cand === "decision") hasAttention = true;
+      else if (cand === "queued" && a.role === "commodore") isQueued = true;
     }
   }
 
-  if (highestPrio < COMMODORE_STATUS_PRIORITY.running) {
-    let hasRunning = Boolean(village.workStep) || village.activeObjectiveCount > 0;
-    if (!hasRunning) {
-      for (let i = 0; i < village.districts.length; i += 1) {
-        if (village.districts[i]!.activeWorkStep) {
-          hasRunning = true;
-          break;
-        }
-      }
-    }
-    if (hasRunning) {
-      highestPrio = COMMODORE_STATUS_PRIORITY.running;
-      highestKind = "running";
-    }
+  let kind: CommodoreStatusKind;
+  if (hasError) {
+    kind = "error";
+  } else if (hasAttention) {
+    kind = "decision";
+  } else if (workSource !== "none") {
+    kind = "running";
+  } else if (isQueued) {
+    kind = "queued";
+  } else {
+    kind = "idle";
   }
 
-  if (highestPrio < COMMODORE_STATUS_PRIORITY.error) {
-    let hasErr = village.hasError;
-    if (!hasErr) {
-      for (let i = 0; i < village.districts.length; i += 1) {
-        if (village.districts[i]!.hasError) {
-          hasErr = true;
-          break;
-        }
-      }
-    }
-    if (hasErr) {
-      highestKind = "error";
-    }
-  }
+  return {
+    auraState: mapCommodoreKindToAuraState(kind),
+    kind,
+    isRetrying: kind === "error" && isRetrying,
+    workSource,
+  };
+}
 
-  return mapCommodoreKindToAuraState(highestKind);
+/**
+ * 마을 스펙과 (선택적) 액터 목록으로부터 Living Village Aura 작업 상태를 판별한다.
+ * 기본 콘솔 우선순위: 오류·재시도(`error`) > 확인 필요(`attention`) > 실제 작업 중(`working`) > 대기(`idle`).
+ */
+export function resolveVillageAuraState(
+  village: WorldVillageSpec,
+  actors?: readonly WorldActorSpec[],
+): VillageAuraWorkState {
+  return resolveVillageSkyPinStatus(village, actors).auraState;
 }
 
 export function getVillageAuraPalette(state: VillageAuraWorkState): VillageAuraPalette {

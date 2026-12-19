@@ -15,7 +15,6 @@ import {
   formatCommodoreStatusLabel,
   formatCommodoreStepLabel,
   isCommodoreRunStep,
-  type CommodoreStatusKind,
 } from "../../shared/commodore-status-projection.js";
 import type {
   WorldCameraMode,
@@ -31,7 +30,7 @@ import type {
 import { setWorldPerfSkyPins } from "../engine/village-aura-controller.js";
 import { formatActorInteractAria, getWorldT } from "../i18n/index.js";
 import type { StandupCommodoreEntry } from "../standup/standup-status-adapter.js";
-import { resolveVillageAuraState, type VillageAuraWorkState } from "../village-aura-state.js";
+import { resolveVillageSkyPinStatus } from "../village-aura-state.js";
 import { resolvePlayerCurrentZone } from "../world-projection.js";
 import { setCurrentZone } from "../world-store.js";
 import { WorldIcon, type WorldIconName, type WorldIconTone } from "./world-icons.js";
@@ -46,13 +45,6 @@ import "./world-live-ticker.css";
  * - 원거리 말풍선(≥32m) 숨김, 원거리 마을 배지(≥55m) 페이드/축소, 화면 가장자리 안전 여백,
  *   상단 HUD 침범 방지 페이드, 2D 바운딩 겹침 회피(근거리 우선)를 0-GC로 수행한다.
  */
-
-const AURA_TO_STATUS_KIND: Readonly<Record<VillageAuraWorkState, CommodoreStatusKind>> = {
-  attention: "decision",
-  working: "running",
-  error: "error",
-  idle: "idle",
-};
 
 const POS_DEADZONE_PX = 0.5;
 const LOD_EPSILON = 0.02;
@@ -2855,7 +2847,16 @@ export const WorldLabelsOverlay = memo(
         {showWorldSigns
           ? villages.map((village) => {
             if (overviewMode) {
-              const auraState = resolveVillageAuraState(village);
+              const pinStatus = resolveVillageSkyPinStatus(village);
+              const auraState = pinStatus.auraState;
+              const pinStateLabel =
+                pinStatus.kind === "running" && pinStatus.workSource === "team"
+                  ? t("theWorld.fastTravel.statusTeamWorking")
+                  : formatCommodoreStatusLabel(
+                      { kind: pinStatus.kind, step: null, isRetrying: pinStatus.isRetrying },
+                      locale,
+                      { includeStep: false },
+                    );
               return (
                 <div
                   key={village.id}
@@ -2870,11 +2871,7 @@ export const WorldLabelsOverlay = memo(
                     aria-label={t("theWorld.skyPin.aria", {
                       name: village.label,
                       tier: village.overallTier,
-                      state: formatCommodoreStatusLabel(
-                        { kind: AURA_TO_STATUS_KIND[auraState], step: null, isRetrying: false },
-                        locale,
-                        { includeStep: false },
-                      ),
+                      state: pinStateLabel,
                     })}
                     onPointerDown={(e) => onVillageSignPointerDown(village, e)}
                     onClick={() => onVillageSignClick(village)}
@@ -3083,8 +3080,7 @@ export const WorldLabelsOverlay = memo(
               const isCelebrated = standupEntry.commodoreId === standupCelebratedId;
               const isWorking =
                 standupEntry.status === "running"
-                || standupEntry.status === "queued"
-                || standupEntry.inProgressCount > 0;
+                || standupEntry.teamWorking === true;
               const isFullCard = standupFullCardIds.has(standupEntry.commodoreId);
               return (
                 <Fragment key={lbl.actorId}>

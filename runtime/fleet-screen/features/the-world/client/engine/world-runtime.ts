@@ -133,6 +133,7 @@ import {
 import {
   getVillageSkyPinPriority,
   resolveVillageAuraState,
+  resolveVillageWorkSource,
 } from "../village-aura-state.js";
 import {
   playBarrelRoll,
@@ -4731,10 +4732,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       // 실시간 작업 중 사령관 마을 상공 홀로그램 설계도 + 공방 불꽃 FX 동기화
       const workingVillages: WorkingVillageFxInput[] = [];
       for (const v of snapshot.villages) {
-        const hasWorkingActor = snapshot.actors.some(
-          (a) => a.commodoreId === v.commodoreId && (a.state === "running" || a.activity !== null),
-        );
-        if (v.workStep !== null || hasWorkingActor) {
+        if (resolveVillageWorkSource(v, snapshot.actors) !== "none") {
           workingVillages.push({
             id: v.id,
             x: v.x,
