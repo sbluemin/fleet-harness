@@ -23,6 +23,7 @@ import type { ServerStore } from "../../../../core/client/src/runtime/server-sto
 import { commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { useAvatarAccent } from "../avatar-accent.js";
 import { revealCommodoreTurn } from "../../../commodore/client/commodore-conversation-nav.js";
+import { openTaskforceRequest } from "../../../commodore/client/taskforce/taskforce.js";
 import { useCommodore } from "../../../commodore/client/commodore-state.js";
 import { commodoreConsultationCutoff } from "../../../commodore/client/commodore-chat.js";
 import { projectCommodoreObjectiveSplit, type ObjectivePanelTimeline } from "../../../commodore/client/commodore-objective-timeline.js";
@@ -532,6 +533,26 @@ function FoldSection({ ref, section, glyph, title, meta, tools, empty, noneLabel
       </div>
       {always}
     </section>
+  );
+}
+
+function BriefRequestLink({ taskforceId, seq }: { taskforceId: string; seq: number }) {
+  const t = useT();
+  const [status, setStatus] = useState<"idle" | "loading" | "failed">("idle");
+  const open = async (event: ReactMouseEvent<HTMLButtonElement>) => {
+    const button = event.currentTarget;
+    setStatus("loading");
+    const opened = await openTaskforceRequest(taskforceId, seq, () => button.isConnected && !button.closest("[inert]"));
+    setStatus(opened ? "idle" : "failed");
+  };
+  return (
+    <span className="command-board-sheet-sec-tools">
+      <button type="button" className="command-board-link-btn" onClick={open} disabled={status === "loading"}>
+        <span aria-live="polite">{status === "failed" ? t("commandBoard.sheet.requestUnavailable")
+          : status === "loading" ? t("commandBoard.sheet.requestLoading") : t("commandBoard.sheet.requestSource")}</span>
+        <ExternalGlyph />
+      </button>
+    </span>
   );
 }
 
@@ -1703,6 +1724,10 @@ function ObjectiveDetailBody({
   const criteriaEmpty = criteria.length === 0 && criteriaProposals.length === 0 && !criteriaHold;
   const evidenceEmpty = results.length === 0 && !sharedFolder.failed && sharedFolder.list !== null && sharedGroups.length === 0;
   const followupEmpty = !objective.handoff && !followupHold && followupOpenList.length === 0 && followupBatches.length === 0 && !followupHistory;
+  const source = objective.requestSource;
+  const requestLink = source?.kind === "taskforce" && source.taskforceId && source.seq !== undefined
+    && Number.isSafeInteger(source.seq) && source.seq > 0
+    ? <BriefRequestLink key={objective.id} taskforceId={source.taskforceId} seq={source.seq} /> : null;
   const briefOpen = sectionOpen("brief");
   const briefEmpty = !noteText && attachments.length === 0 && !followupOrigin;
 
@@ -1775,6 +1800,7 @@ function ObjectiveDetailBody({
                   <h4 className="command-board-sheet-sec-title">{ot("objectives.objective.memo")}</h4>
                   <span className="command-board-sheet-sec-none">{noneLabel}</span>
                 </div>
+                {requestLink}
               </div>
             </section>
           ) : (
@@ -1790,6 +1816,7 @@ function ObjectiveDetailBody({
                   </button>
                 </h4>
                 <span className="command-board-sheet-sec-fill" />
+                {requestLink}
                 {attachments.length > 0 ? (
                   <span className="command-board-sheet-sec-meta">{ot("objectives.brief.images", { count: attachments.length })}</span>
                 ) : null}
@@ -1802,6 +1829,7 @@ function ObjectiveDetailBody({
                   <h4 className="command-board-sheet-sec-title">{ot("objectives.objective.memo")}</h4>
                 </div>
                 <span className="command-board-sheet-sec-fill" />
+                {requestLink}
                 {attachments.length > 0 ? (
                   <span className="command-board-sheet-sec-meta">{ot("objectives.brief.images", { count: attachments.length })}</span>
                 ) : null}

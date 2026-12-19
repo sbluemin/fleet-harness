@@ -129,6 +129,28 @@ export function openTaskforce(id: string, options: { readonly focusComposer?: bo
   conversation?.open(SURFACE, { taskforceId: id, ...options });
   void loadTaskforce(id);
 }
+
+/** 목표를 떠나기 전에 원문을 확인한다. 페이지를 더 읽을 수 없거나 목표를 닫았으면 이동하지 않는다. */
+export async function openTaskforceRequest(id: string, seq: number, isCurrent: () => boolean): Promise<boolean> {
+  const server = getActiveServer();
+  let before = Infinity;
+  while (isCurrent() && server === getActiveServer()) {
+    await loadTaskforce(id, before !== Infinity, server);
+    if (!isCurrent() || server !== getActiveServer() || wasTaskforceRemoved(id)) return false;
+    const { entries, error, hasMore } = readTaskforce(id);
+    if (error) return false;
+    const entry = entries.find((row) => row.seq === seq);
+    if (entry) {
+      if (entry.speaker.kind === "system" || (!entry.text.trim() && !entry.images?.length)) return false;
+      return conversation?.open(SURFACE, { taskforceId: id, requestSeq: seq, focusComposer: false }) ?? false;
+    }
+    const first = entries[0]?.seq;
+    if (!hasMore || first === undefined || first <= seq || first >= before) return false;
+    before = first;
+  }
+  return false;
+}
+
 /**
  * 공용 컴포저(사령관 입력창)의 TF 첨부 포트 — 사령관 채팅과 같은 붙여넣기·드롭·첨부 버튼 길로 들어와 post 때 base64로 실린다.
  * 저장 위치·크기 제한은 사령관 채팅의 기존 규칙을 재사용한다: 한 번에 15장, 장당 8 MiB, png/jpeg/gif/webp.
@@ -580,6 +602,7 @@ function TaskforceTopicHistoryLine({
 const STATUS_KIND_ORDER: readonly TaskforceMemberStatusKind[] = ["reviewing", "waiting", "failed", "silent"];
 
 export interface TaskforceBodyProps {
+  readonly request?: { readonly seq: number } | undefined;
   readonly id: string;
   readonly language: "ko" | "en";
   readonly chatWidth?: CommodoreChatWidth | undefined;
@@ -587,7 +610,7 @@ export interface TaskforceBodyProps {
   readonly onOpenBoardAction?: (commodoreId: string, objectiveId: string) => void;
 }
 
-export function TaskforceBody({ id, language, chatWidth, onOpenReportDetail, onOpenBoardAction = openReferencedObjective }: TaskforceBodyProps) {
+export function TaskforceBody({ id, language, chatWidth, request, onOpenReportDetail, onOpenBoardAction = openReferencedObjective }: TaskforceBodyProps) {
   const t = taskforceT(language);
   const snapshot = useTaskforce(id); const { state, entries, judging, reviewing, outcomes } = snapshot;
   const cursor = useTaskforceCursor(id);
@@ -700,6 +723,13 @@ export function TaskforceBody({ id, language, chatWidth, onOpenReportDetail, onO
     }
   }, [pendingJumpSeq, bySeq, entries, snapshot.hasMore, id, requestReveal, supersedes.foldedEntryToTarget]);
 
+  const handledRequest = useRef<TaskforceBodyProps["request"]>(undefined);
+  useEffect(() => {
+    if (!request || handledRequest.current === request) return;
+    handledRequest.current = request;
+    jumpToSeq(request.seq);
+  }, [request, jumpToSeq]);
+
   const measureVisibleReadRef = useRef<() => void>(() => undefined);
   measureVisibleReadRef.current = () => {
     if (awaitingBoundaryRevealRef.current) return;
@@ -745,7 +775,7 @@ export function TaskforceBody({ id, language, chatWidth, onOpenReportDetail, onO
         setEntryBoundarySeq(initialCursor.seq);
         const resolvedServer = activeServer ?? getActiveServer();
         const saved = resolvedServer ? getServerScrollMemory(resolvedServer).read(`surface-chat:${SURFACE}:${id}`) : null;
-        if (!saved || saved.following) {
+        if (!request && (!saved || saved.following)) {
           awaitingBoundaryRevealRef.current = true;
           requestReveal(TASKFORCE_UNREAD_BOUNDARY_ID, "top", () => {
             awaitingBoundaryRevealRef.current = false;
@@ -764,7 +794,7 @@ export function TaskforceBody({ id, language, chatWidth, onOpenReportDetail, onO
         setEntryBoundarySeq(cursor.seq);
       }
     }
-  }, [snapshot.loaded, id, activeServer, entries, entryBoundarySeq, unreadCount, cursor, requestReveal, scheduleMeasureRead]);
+  }, [snapshot.loaded, request, id, activeServer, entries, entryBoundarySeq, unreadCount, cursor, requestReveal, scheduleMeasureRead]);
 
   // 스크롤·크기 변화·탭 복귀 시 실제로 화면에 들어온 답변까지만 읽음 커서를 전진시킨다.
   useEffect(() => {
@@ -1194,7 +1224,12 @@ export function TaskforceDetails({ id, tab, language, onOpenCommodore }: Taskfor
 
 function TaskforceSurfaceBody({ id, language }: { readonly id: string; readonly language: "ko" | "en" }) {
   const chatWidth = useCommodoreChatWidth();
-  return <TaskforceBody key={id} id={id} language={language} chatWidth={chatWidth} />;
+  const surface = useConversationSurface();
+  const request = useMemo(() => {
+    const params = surface?.params;
+    return params?.taskforceId === id && typeof params.requestSeq === "number" ? { seq: params.requestSeq } : undefined;
+  }, [surface, id]);
+  return <TaskforceBody key={id} id={id} language={language} chatWidth={chatWidth} request={request} />;
 }
 
 function RoundtableContinueGlyph() {
