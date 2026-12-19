@@ -496,11 +496,6 @@
   flex-direction: column;
 }
 
-.companion-chat-shell .objectives-commodore-retry {
-  margin: var(--space-2) var(--space-3) 0;
-  border: 0;
-}
-
 .companion-chat-empty {
   flex: 1 1 auto;
   display: flex;

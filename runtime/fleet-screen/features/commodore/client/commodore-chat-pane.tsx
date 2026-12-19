@@ -342,45 +342,55 @@ export function CommodoreChatPane({
     clearFailure,
   };
 
+  const retryCard = !readOnly && (run?.phase === "retrying" || run?.phase === "error") && commodoreCliCause(run.reason) === null ? (
+    <div className="objectives-commodore-retry" role="status">
+      <span className="objectives-commodore-retry-label">{run.reason ? errorWord(t, run.reason) : t("commodore.meta.error")}</span>
+      <div className="objectives-commodore-retry-actions">
+        <button
+          type="button"
+          className="objectives-commodore-text-button"
+          onClick={() => {
+            clearFailure();
+            void retryCommodore(commodoreId).catch(fail);
+          }}
+        >
+          {t("commodore.drawer.retryNow")}
+        </button>
+        <button
+          type="button"
+          className="objectives-commodore-text-button"
+          onClick={() => {
+            clearFailure();
+            void retryCommodoreNewSession(commodoreId).catch(fail);
+          }}
+        >
+          {t("commodore.drawer.retryNewSession")}
+        </button>
+        {run.failedMessage ? (
+          <button
+            type="button"
+            className="objectives-commodore-text-button"
+            onClick={() => {
+              clearFailure();
+              void skipCommodoreFailed(commodoreId).catch(fail);
+            }}
+          >
+            {t("commodore.drawer.skipFailed")}
+          </button>
+        ) : null}
+      </div>
+    </div>
+  ) : null;
+
+  const conversationCards = readOnly ? null : (
+    <>
+      {retryCard}
+      <CommodoreCliFailureCard t={t} commodoreId={commodoreId} {...(view?.state.model ? { model: view.state.model } : {})} entries={entries} onFail={fail} />
+    </>
+  );
+
   const conversationNode = (
     <div className="objectives-commodore-conversation" data-chat-width={chatWidth}>
-      {(run?.phase === "retrying" || run?.phase === "error") && commodoreCliCause(run.reason) === null ? (
-        <div className="objectives-commodore-retry">
-          <span>{run.reason ? errorWord(t, run.reason) : t("commodore.meta.error")}</span>
-          <button
-            type="button"
-            className="objectives-commodore-text-button"
-            onClick={() => {
-              clearFailure();
-              void retryCommodore(commodoreId).catch(fail);
-            }}
-          >
-            {t("commodore.drawer.retryNow")}
-          </button>
-          <button
-            type="button"
-            className="objectives-commodore-text-button"
-            onClick={() => {
-              clearFailure();
-              void retryCommodoreNewSession(commodoreId).catch(fail);
-            }}
-          >
-            {t("commodore.drawer.retryNewSession")}
-          </button>
-          {run.failedMessage ? (
-            <button
-              type="button"
-              className="objectives-commodore-text-button"
-              onClick={() => {
-                clearFailure();
-                void skipCommodoreFailed(commodoreId).catch(fail);
-              }}
-            >
-              {t("commodore.drawer.skipFailed")}
-            </button>
-          ) : null}
-        </div>
-      ) : null}
       <div className="objectives-commodore-conversation-stage">
         {showChat ? (
           <div className="objectives-commodore-conversation-chat" inert={chatInert} aria-hidden={chatInert || undefined}>
@@ -408,7 +418,7 @@ export function CommodoreChatPane({
                   commodoreExchanges
                   references={references}
                   openUIOpen={openUIOpen}
-                  cards={readOnly ? null : <CommodoreCliFailureCard t={t} commodoreId={commodoreId} {...(view?.state.model ? { model: view.state.model } : {})} entries={entries} onFail={fail} />}
+                  cards={conversationCards}
                   decision={dock}
                   decisionInComposer={decisionShell}
                   composer={renderComposer()}
@@ -417,7 +427,12 @@ export function CommodoreChatPane({
                   composerTopEntries={composerTopEntries}
                   {...(readOnly ? {} : { onOpenUISend: sendOpenUI, onOpenUIDraft: draftOpenUI })}
                 />
-              ) : renderComposer()}
+              ) : (
+                <>
+                  {retryCard}
+                  {renderComposer()}
+                </>
+              )}
             </div>
             {typeof afterLog === "function" ? afterLog(paneState) : afterLog}
           </div>
