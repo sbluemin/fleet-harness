@@ -58,6 +58,8 @@
 		A60000000000000000000003 /* ConversationComposerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B60000000000000000000003 /* ConversationComposerView.swift */; };
 		A60000000000000000000004 /* ConversationLocalization.swift in Sources */ = {isa = PBXBuildFile; fileRef = B60000000000000000000004 /* ConversationLocalization.swift */; };
 		A60000000000000000000005 /* ConversationModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = B60000000000000000000005 /* ConversationModels.swift */; };
+		A6CF00000000000000000002 /* ChatFileViewer.swift in Sources */ = {isa = PBXBuildFile; fileRef = B6CF00000000000000000002 /* ChatFileViewer.swift */; };
+		A6CF00000000000000000001 /* ChatFilePreview.swift in Sources */ = {isa = PBXBuildFile; fileRef = B6CF00000000000000000001 /* ChatFilePreview.swift */; };
 		A60000000000000000000006 /* ConversationPersistence.swift in Sources */ = {isa = PBXBuildFile; fileRef = B60000000000000000000006 /* ConversationPersistence.swift */; };
 		A60000000000000000000007 /* ConversationSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = B60000000000000000000007 /* ConversationSession.swift */; };
 		A60000000000000000000008 /* PinnedEventSocket.swift in Sources */ = {isa = PBXBuildFile; fileRef = B60000000000000000000008 /* PinnedEventSocket.swift */; };
@@ -217,6 +219,8 @@
 		B60000000000000000000003 /* ConversationComposerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationComposerView.swift; sourceTree = "<group>"; };
 		B60000000000000000000004 /* ConversationLocalization.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationLocalization.swift; sourceTree = "<group>"; };
 		B60000000000000000000005 /* ConversationModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationModels.swift; sourceTree = "<group>"; };
+		B6CF00000000000000000002 /* ChatFileViewer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatFileViewer.swift; sourceTree = "<group>"; };
+		B6CF00000000000000000001 /* ChatFilePreview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatFilePreview.swift; sourceTree = "<group>"; };
 		B60000000000000000000006 /* ConversationPersistence.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationPersistence.swift; sourceTree = "<group>"; };
 		B60000000000000000000007 /* ConversationSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationSession.swift; sourceTree = "<group>"; };
 		B60000000000000000000008 /* PinnedEventSocket.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PinnedEventSocket.swift; sourceTree = "<group>"; };
@@ -567,6 +571,8 @@
 				B60000000000000000000003 /* ConversationComposerView.swift */,
 				B60000000000000000000004 /* ConversationLocalization.swift */,
 				B60000000000000000000005 /* ConversationModels.swift */,
+				B6CF00000000000000000002 /* ChatFileViewer.swift */,
+				B6CF00000000000000000001 /* ChatFilePreview.swift */,
 				B60000000000000000000006 /* ConversationPersistence.swift */,
 				B60000000000000000000007 /* ConversationSession.swift */,
 			);
@@ -809,6 +815,8 @@
 				A60000000000000000000003 /* ConversationComposerView.swift in Sources */,
 				A60000000000000000000004 /* ConversationLocalization.swift in Sources */,
 				A60000000000000000000005 /* ConversationModels.swift in Sources */,
+				A6CF00000000000000000002 /* ChatFileViewer.swift in Sources */,
+				A6CF00000000000000000001 /* ChatFilePreview.swift in Sources */,
 				A60000000000000000000006 /* ConversationPersistence.swift in Sources */,
 				A60000000000000000000007 /* ConversationSession.swift in Sources */,
 				A60000000000000000000008 /* PinnedEventSocket.swift in Sources */,

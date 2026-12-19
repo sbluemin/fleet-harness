@@ -394,6 +394,66 @@ private struct ExternalResultViewerView: View {
 
 // MARK: - Remote Image Viewer
 
+struct ZoomableFileImage: View {
+  let image: UIImage
+  @State private var scale: CGFloat = 1
+  @State private var steadyScale: CGFloat = 1
+  @State private var offset: CGSize = .zero
+  @State private var steadyOffset: CGSize = .zero
+
+  var body: some View {
+    GeometryReader { _ in
+      Image(uiImage: image)
+        .resizable()
+        .scaledToFit()
+        .scaleEffect(scale)
+        .offset(offset)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .gesture(
+          MagnificationGesture()
+            .onChanged { value in
+              scale = min(max(steadyScale * value, 1), 4)
+            }
+            .onEnded { _ in
+              steadyScale = scale
+              if scale <= 1.01 {
+                scale = 1
+                steadyScale = 1
+                offset = .zero
+                steadyOffset = .zero
+              }
+            }
+        )
+        .simultaneousGesture(
+          DragGesture()
+            .onChanged { value in
+              guard scale > 1.01 else { return }
+              offset = CGSize(
+                width: steadyOffset.width + value.translation.width,
+                height: steadyOffset.height + value.translation.height
+              )
+            }
+            .onEnded { _ in
+              steadyOffset = offset
+            }
+        )
+        .onTapGesture(count: 2) {
+          withAnimation(.easeInOut(duration: 0.2)) {
+            if scale > 1.1 {
+              scale = 1
+              steadyScale = 1
+              offset = .zero
+              steadyOffset = .zero
+            } else {
+              scale = 2.5
+              steadyScale = 2.5
+            }
+          }
+        }
+    }
+  }
+}
+
 private struct RemoteImageResultViewerView: View {
   let title: String
   let subtitle: String
@@ -408,10 +468,6 @@ private struct RemoteImageResultViewerView: View {
   @State private var decodedImage: UIImage?
   @State private var errorMessage: String?
   @State private var reloadTick = 0
-  @State private var scale: CGFloat = 1
-  @State private var steadyScale: CGFloat = 1
-  @State private var offset: CGSize = .zero
-  @State private var steadyOffset: CGSize = .zero
   @State private var shareFileURL: URL?
 
   var body: some View {
@@ -428,55 +484,7 @@ private struct RemoteImageResultViewerView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
       } else if let image = decodedImage {
-        GeometryReader { _ in
-          Image(uiImage: image)
-            .resizable()
-            .scaledToFit()
-            .scaleEffect(scale)
-            .offset(offset)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .gesture(
-              MagnificationGesture()
-                .onChanged { value in
-                  scale = min(max(steadyScale * value, 1), 4)
-                }
-                .onEnded { _ in
-                  steadyScale = scale
-                  if scale <= 1.01 {
-                    scale = 1
-                    steadyScale = 1
-                    offset = .zero
-                    steadyOffset = .zero
-                  }
-                }
-            )
-            .simultaneousGesture(
-              DragGesture()
-                .onChanged { value in
-                  guard scale > 1.01 else { return }
-                  offset = CGSize(
-                    width: steadyOffset.width + value.translation.width,
-                    height: steadyOffset.height + value.translation.height
-                  )
-                }
-                .onEnded { _ in
-                  steadyOffset = offset
-                }
-            )
-            .onTapGesture(count: 2) {
-              withAnimation(.easeInOut(duration: 0.2)) {
-                if scale > 1.1 {
-                  scale = 1
-                  steadyScale = 1
-                  offset = .zero
-                  steadyOffset = .zero
-                } else {
-                  scale = 2.5
-                  steadyScale = 2.5
-                }
-              }
-            }
-        }
+        ZoomableFileImage(image: image)
       } else {
         VStack(spacing: 12) {
           Image(systemName: "exclamationmark.triangle")
@@ -548,10 +556,6 @@ private struct RemoteImageResultViewerView: View {
     rawData = nil
     decodedImage = nil
     errorMessage = nil
-    scale = 1
-    steadyScale = 1
-    offset = .zero
-    steadyOffset = .zero
     defer { isLoading = false }
 
     guard let transport, transport.isValid else {

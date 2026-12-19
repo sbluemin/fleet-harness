@@ -218,6 +218,28 @@ struct MarkdownFileRef: Equatable, Sendable {
   let line: Int?
   let column: Int?
 
+  var isAbsolute: Bool {
+    path.hasPrefix("/") || path.range(of: "^[A-Za-z]:/", options: .regularExpression) != nil
+  }
+
+  // 내부 링크에는 원래 목적지만 담는다. 발화자와 권한은 항상 대화 화면에서 결정한다.
+  static let linkScheme = "fleet-chat-file"
+
+  static func fromLink(_ url: URL) -> Self? {
+    guard url.scheme == linkScheme,
+          let data = Data(base64Encoded: String(url.absoluteString.dropFirst(linkScheme.count + 1))),
+          let raw = String(data: data, encoding: .utf8) else { return nil }
+    return parse(raw)
+  }
+
+  private static func blocked(_ value: String) -> Bool {
+    let path = value.replacingOccurrences(of: "\\", with: "/")
+    if path.hasPrefix("#") || path.hasPrefix("?") || path.hasPrefix("//") { return true }
+    guard path.hasPrefix("/") else { return false }
+    let first = path.dropFirst().prefix { !"/?#".contains($0) }.lowercased()
+    return first == "s" || first == "_multi"
+  }
+
   /// `path`, `path:line`, `path:line:col` 형태로 보존한다.
   var formattedCoordinate: String {
     if let line, let column {
@@ -255,8 +277,10 @@ struct MarkdownFileRef: Equatable, Sendable {
 
   /// `runtime/fleet-screen/foundation/markdown/file-ref.ts`의 `parseFileRef`와 같은 규칙.
   static func parse(_ raw: String) -> MarkdownFileRef? {
-    var value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !value.isEmpty,
+    let href = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !blocked(href), let decoded = href.removingPercentEncoding else { return nil }
+    var value = decoded.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !value.isEmpty, !blocked(value),
           !value.unicodeScalars.contains(where: { $0.value <= 0x1F || $0.value == 0x7F }) else {
       return nil
     }
@@ -308,8 +332,11 @@ struct MarkdownFileRef: Equatable, Sendable {
       }
       let parsedLine = groupInt(1) ?? groupInt(3) ?? groupInt(5)
       let parsedCol = groupInt(2) ?? groupInt(4) ?? groupInt(6)
-      guard let validLine = parsedLine, validLine >= 1 else { return nil }
-      if let validCol = parsedCol, validCol < 1 { return nil }
+      let valid = 1...9_007_199_254_740_991
+      guard let validLine = parsedLine, valid.contains(validLine) else { return nil }
+      if [2, 4, 6].contains(where: { match.range(at: $0).location != NSNotFound }) {
+        guard let parsedCol, valid.contains(parsedCol) else { return nil }
+      }
       line = validLine
       column = parsedCol
       value = ns.substring(to: match.range.location).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -322,16 +349,7 @@ struct MarkdownFileRef: Equatable, Sendable {
     if hasScheme && !isWindowsDrive { return nil }
 
     let normalizedPath = value.replacingOccurrences(of: "\\", with: "/")
-    // 파일 링크로 볼 만한 형태인지 확인(경로 구분자, 확장자, 또는 좌표가 있어야 함)
-    let looksLikeFile = normalizedPath.contains("/") || line != nil
-      || normalizedPath.range(of: "\\.[A-Za-z0-9]{1,10}$", options: .regularExpression) != nil
-    guard looksLikeFile else { return nil }
-    // 앱 중계 경로(/s/, /_multi/)는 파일 링크로도 다루지 않는다.
-    if normalizedPath.hasPrefix("/s/") || normalizedPath == "/s"
-        || normalizedPath.hasPrefix("/_multi/") || normalizedPath == "/_multi" {
-      return nil
-    }
-
+    guard !blocked(normalizedPath) else { return nil }
     return MarkdownFileRef(path: normalizedPath, line: line, column: column)
   }
 }

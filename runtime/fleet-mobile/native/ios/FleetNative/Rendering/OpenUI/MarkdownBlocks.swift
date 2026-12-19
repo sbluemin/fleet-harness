@@ -678,13 +678,14 @@ enum MarkdownInline {
   /// 해석에 실패하면 nil(호출부는 글자 그대로 그린다).
   static func attributed(_ raw: String, ports: OpenUIPorts = OpenUIPorts()) -> AttributedString? {
     let normalized = normalizeBreaks(raw)
-    let prepared = preprocessInlineLinks(normalized, ports: ports)
+    var fileLinks = Set<URL>()
+    let prepared = preprocessInlineLinks(normalized, ports: ports, fileLinks: &fileLinks)
     let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace, failurePolicy: .returnPartiallyParsedIfPossible)
     guard var attributed = try? AttributedString(markdown: prepared, options: options) else { return nil }
     for run in attributed.runs {
       if let link = run.link {
         let isInternalObj = MarkdownLinkClassifier.objectiveId(fromInternalURL: link) != nil
-        if !isInternalObj && !isSafeLink(link) {
+        if !isInternalObj && !fileLinks.contains(link) && !isSafeLink(link) {
           attributed[run.range].link = nil
         }
       }
@@ -695,7 +696,7 @@ enum MarkdownInline {
   }
 
   /// 코드 구간 밖의 인라인 링크(`[label](dest)`), 맨 주소 `objective:<uuid>`, `[[wiki:...]]`를 전처리한다.
-  private static func preprocessInlineLinks(_ text: String, ports: OpenUIPorts) -> String {
+  private static func preprocessInlineLinks(_ text: String, ports: OpenUIPorts, fileLinks: inout Set<URL>) -> String {
     guard text.contains("[") || text.lowercased().contains("objective:") else { return text }
     let chars = Array(text)
     var out = ""
@@ -761,9 +762,14 @@ enum MarkdownInline {
           continue
         }
         if let fileRef = MarkdownFileRef.parse(dest) {
-          // 기준 3(결정 f8b44f2a): 파일 링크는 경로·행·열을 보존하는 비클릭 코드 표기로 남긴다.
-          let display = fileRef.displayText(label: parsed.label)
-          out += inlineCodeSpan(display)
+          let display = inlineCodeSpan(fileRef.displayText(label: parsed.label))
+          if ports.openFile != nil,
+             let url = URL(string: "\(MarkdownFileRef.linkScheme):\(Data(dest.utf8).base64EncodedString())") {
+            fileLinks.insert(url)
+            out += "[\(display)](\(url.absoluteString))"
+          } else {
+            out += display
+          }
           i = parsed.nextIndex
           continue
         }
@@ -809,8 +815,9 @@ enum MarkdownInline {
 
   private static func inlineCodeSpan(_ text: String) -> String {
     let cleaned = text.replacingOccurrences(of: "\n", with: " ")
-    if !cleaned.contains("`") { return "`\(cleaned)`" }
-    return "`` \(cleaned) ``"
+    let longest = cleaned.split(omittingEmptySubsequences: true) { $0 != "`" }.map(\.count).max() ?? 0
+    let fence = String(repeating: "`", count: longest + 1)
+    return "\(fence) \(cleaned) \(fence)"
   }
 
   /// GFM 자동 링크 — `http(s)://` 뒤 공백·`<` 전까지, 끝의 구두점(?!.,:*_~'")과 짝 없는 `)`는 뺀다.

@@ -785,7 +785,7 @@ final class OpenUIMessageTests: XCTestCase {
       "fleet-objective://\(allowedId)",
       "https://github.com/org/repo/blob/main/very-long-segment-name-for-shortening.swift",
     ])
-    // 파일 링크는 경로·행·열을 보존하고 클릭 링크가 아니다.
+    // 파일 열기 권한이 없으면 좌표만 남긴다.
     XCTAssertTrue(plain.contains("runtime/ios/View.swift:42:7"))
     // 미해결 위키 링크 원문 보존
     XCTAssertTrue(plain.contains("[[wiki:design-doc]]"))
@@ -797,6 +797,16 @@ final class OpenUIMessageTests: XCTestCase {
     XCTAssertEqual(MarkdownFileRef.parse("src/App.swift(12, 4)"), MarkdownFileRef(path: "src/App.swift", line: 12, column: 4))
     XCTAssertNil(MarkdownFileRef.parse("https://example.com/a.swift"))
     XCTAssertNil(MarkdownFileRef.parse("/s/token/secret.swift"))
+
+    let chat = try XCTUnwrap(MarkdownInline.attributed(
+      "[소스](src/My%20View.swift%3A42%3A7) [차단](%2F_multi%2Fsecret) [위조](fleet-chat-file:YS50eHQ=)",
+      ports: OpenUIPorts(openFile: { _ in })
+    ))
+    XCTAssertEqual(chat.runs.compactMap(\.link).compactMap(MarkdownFileRef.fromLink),
+                   [MarkdownFileRef(path: "src/My View.swift", line: 42, column: 7)])
+    for blocked in ["%23index.md", "?help.md", "//host/share", "/%73/token", "bad%ZZ.md", "README:2:9007199254740992"] {
+      XCTAssertNil(MarkdownFileRef.parse(blocked), blocked)
+    }
 
     // 목적지 미리보기 추출(중복 제거, 지원 링크만)
     let destinations = MarkdownLinkClassifier.extractDestinations(from: raw, ports: ports)

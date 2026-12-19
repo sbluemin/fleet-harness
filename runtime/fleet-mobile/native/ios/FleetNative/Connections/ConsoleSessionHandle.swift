@@ -11,6 +11,7 @@ enum ConsoleReadRoute: String, Sendable {
 }
 
 enum ConsoleRoute: String, Sendable {
+  case chatFilePreview = "/api/v1/theaters/chat-file-preview"
   case transcript = "/api/v1/commodore/transcript"
   case message = "/api/v1/commodore/message"
   case taskForceList = "/api/v1/taskforce/list"
