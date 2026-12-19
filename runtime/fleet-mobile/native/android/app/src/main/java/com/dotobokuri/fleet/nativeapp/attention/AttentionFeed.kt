@@ -15,6 +15,9 @@ internal data class AttentionFeedEntry(
   val title: String,
   val detail: String,
   val destination: AttentionDestination,
+  val ownerName: String? = null,
+  val badgeLabel: String? = null,
+  val isReview: Boolean = false,
 ) {
   val ownerId get() = when (destination) {
     is AttentionDestination.Commander -> destination.ownerId
@@ -72,7 +75,19 @@ internal class AttentionFeed(
     for (entry in entries) {
       if (ownerId != null && entry.ownerId != ownerId) continue
       val key = "plugin:${entry.entryId}:${entry.itemId}"
-      if (seen.add(key)) rows += AttentionRow(key, entry.title, entry.detail, null, entry.destination)
+      if (seen.add(key)) {
+        rows += AttentionRow(
+          id = key,
+          title = entry.title,
+          detail = entry.detail,
+          expiresAt = null,
+          destination = entry.destination,
+          ownerId = entry.ownerId,
+          ownerName = entry.ownerName,
+          badgeLabel = entry.badgeLabel,
+          isReview = entry.isReview,
+        )
+      }
     }
     return rows
   }

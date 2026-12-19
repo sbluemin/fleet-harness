@@ -49,6 +49,8 @@ data class HomeActiveObjectiveItem(
   val memberRoles: Map<String, String> = emptyMap(),
   val waitingParticipant: String? = null,
   val needsReview: Boolean = false,
+  val reviewKind: String? = null,
+  val reviewReason: String? = null,
 ) {
   fun withWaitingSessions(ids: Set<String>) = copy(
     waitingParticipant = if (id in ids) id else memberRoles.keys.filter { it in ids }.minOrNull(),
@@ -112,6 +114,7 @@ internal object HomeActiveObjectivesCodec {
       val criteriaHeld = hasPendingCriteria(obj)
       if (!awaitingReview && !criteriaHeld && !commanderStarted && !obj.optBoolean("hasSession")) continue
 
+      val (reviewKind, reviewReason) = resolvePendingReview(obj, awaitingReview, criteriaHeld)
       val missions = obj.optJSONArray("missions")
       val progressLabel = resolveProgressLabel(missions)
       val commenced = obj.optBoolean("commenced", false)
@@ -142,6 +145,8 @@ internal object HomeActiveObjectivesCodec {
           activityAt = activityAt,
           memberRoles = participantRoles(obj.optJSONArray("members")),
           needsReview = awaitingReview || criteriaHeld,
+          reviewKind = reviewKind,
+          reviewReason = reviewReason,
         ),
       )
     }
@@ -183,6 +188,56 @@ internal object HomeActiveObjectivesCodec {
       if (hold.optString("target") == "criteria") return hold.isNull("settled")
     }
     return false
+  }
+
+  private fun resolvePendingReview(
+    obj: JSONObject,
+    awaitingReview: Boolean,
+    criteriaHeld: Boolean,
+  ): Pair<String?, String?> {
+    if (!awaitingReview && !criteriaHeld) return null to null
+    val holds = obj.optJSONArray("personHolds")
+    val followups = obj.optJSONArray("followups")
+    var hasOpenFollowup = false
+    if (followups != null) {
+      for (i in 0 until followups.length()) {
+        if (followups.optJSONObject(i)?.optString("state") == "open") {
+          hasOpenFollowup = true
+          break
+        }
+      }
+    }
+    var bestKind: String? = null
+    var bestReason: String? = null
+    val priority = mapOf("followup" to 0, "review" to 1, "criteria" to 2)
+    if (holds != null) {
+      for (i in 0 until holds.length()) {
+        val hold = holds.optJSONObject(i) ?: continue
+        if (!hold.isNull("settled")) continue
+        val target = hold.optString("target").trim()
+        val stands = when (target) {
+          "criteria" -> criteriaHeld
+          "review" -> awaitingReview
+          "followup" -> awaitingReview && hasOpenFollowup
+          else -> false
+        }
+        if (!stands) continue
+        val rank = priority[target] ?: continue
+        val bestRank = priority[bestKind] ?: Int.MAX_VALUE
+        if (rank < bestRank) {
+          bestKind = target
+          bestReason = hold.optString("reason").trim().takeIf { it.isNotEmpty() && !hold.isNull("reason") }
+        }
+      }
+    }
+    if (bestKind == null) {
+      bestKind = when {
+        criteriaHeld -> "criteria"
+        hasOpenFollowup -> "followup"
+        else -> "review"
+      }
+    }
+    return bestKind to bestReason
   }
 }
 

@@ -88,6 +88,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.dotobokuri.fleet.nativeapp.attention.AttentionCountBadge
 import com.dotobokuri.fleet.nativeapp.attention.AttentionReturnOrigin
 import com.dotobokuri.fleet.nativeapp.attention.AttentionSplitSummarySection
 import com.dotobokuri.fleet.nativeapp.attention.LocalAttentionUiBridge
@@ -139,6 +140,8 @@ internal fun HomeGlassDrawerOverlay(
   onOpenCreate: (() -> Unit)? = null,
   connectedDeviceCount: Int? = null,
   onOpenConnectedDevices: (() -> Unit)? = null,
+  moreBadgeCount: Int = 0,
+  moreBadgeUrgent: Boolean = false,
   modifier: Modifier = Modifier,
 ) {
   val palette = rememberHomePalette()
@@ -150,7 +153,12 @@ internal fun HomeGlassDrawerOverlay(
   val density = LocalDensity.current
   val drawerWidthPx = with(density) { drawerWidthDp.toPx() }
   val drawerWashBrush = remember(palette) {
-    Brush.linearGradient(listOf(palette.canvas.copy(alpha = 0.86f), palette.drawerGlass))
+    Brush.linearGradient(
+      listOf(
+        palette.drawerGlass,
+        palette.drawerGlass.copy(alpha = if (palette.isDark) 0.94f else 0.97f),
+      ),
+    )
   }
 
   Box(modifier = modifier.fillMaxSize()) {
@@ -238,6 +246,8 @@ internal fun HomeGlassDrawerOverlay(
             icon = Icons.Outlined.GridView,
             label = HomeTab.MORE.label(isKorean),
             isSelected = activeTab == HomeTab.MORE,
+            badgeCount = moreBadgeCount,
+            badgeUrgent = moreBadgeUrgent,
             onClick = onSelectMore,
           )
 
@@ -443,6 +453,8 @@ private fun DrawerPrimaryRow(
   isSelected: Boolean,
   onClick: () -> Unit,
   modifier: Modifier = Modifier,
+  badgeCount: Int = 0,
+  badgeUrgent: Boolean = false,
 ) {
   val palette = rememberHomePalette()
   Row(
@@ -475,7 +487,15 @@ private fun DrawerPrimaryRow(
       color = palette.primaryText,
       maxLines = 1,
       overflow = TextOverflow.Ellipsis,
+      modifier = Modifier.weight(1f),
     )
+    if (badgeCount > 0) {
+      Spacer(modifier = Modifier.width(8.dp))
+      AttentionCountBadge(
+        count = badgeCount,
+        urgent = badgeUrgent,
+      )
+    }
   }
 }
 

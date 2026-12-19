@@ -3,6 +3,8 @@ package com.dotobokuri.fleet.nativeapp.attention
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.compositionLocalOf
 
+import com.dotobokuri.fleet.nativeapp.data.AvatarLook
+
 internal enum class AttentionReturnOrigin {
   HOME,
   MORE,
@@ -28,6 +30,7 @@ internal data class AttentionUiBridge(
   val openApprovalPanel: () -> Unit,
   val submitDecision: (AttentionSelection, AttentionDecision) -> Unit,
   val clearFocusedAsk: () -> Unit,
+  val avatarLooks: Map<String, AvatarLook> = emptyMap(),
 )
 
 internal val LocalAttentionUiBridge = compositionLocalOf<AttentionUiBridge?> { null }

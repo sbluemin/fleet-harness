@@ -7,6 +7,7 @@ import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -55,8 +56,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.disabled
@@ -516,41 +519,58 @@ fun MoreDrawerFooterActions(
     controller.snapshotStamp(session, MoreKeys.SETTINGS_RAIL_ENTRY_ID, displayEpoch)
   }
 
+  val tokens = com.dotobokuri.fleet.nativeapp.ui.LocalFleetTokens.current
   Row(
     modifier = modifier,
-    horizontalArrangement = Arrangement.spacedBy(4.dp),
+    horizontalArrangement = Arrangement.spacedBy(10.dp),
     verticalAlignment = Alignment.CenterVertically,
   ) {
     if (drawerProjection.showSearchButton) {
-      IconButton(
+      Surface(
         onClick = {
           if (controller.queueDrawerSearchTap(searchDisplayStamp, liveSession, liveRegistrations)) {
             onRequestCloseDrawer()
           }
         },
-        modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
+        modifier = Modifier
+          .size(44.dp)
+          .semantics { contentDescription = strings.searchTitle },
+        shape = CircleShape,
+        color = tokens.surfaceCapsule,
+        border = BorderStroke(1.dp, tokens.hairline),
       ) {
-        Icon(
-          imageVector = MoreIconKey.SEARCH.toImageVector(),
-          contentDescription = strings.searchTitle,
-          tint = MaterialTheme.colorScheme.onSurface,
-        )
+        Box(contentAlignment = Alignment.Center) {
+          Icon(
+            imageVector = MoreIconKey.SEARCH.toImageVector(),
+            contentDescription = null,
+            tint = tokens.textPrimary,
+            modifier = Modifier.size(19.dp),
+          )
+        }
       }
     }
     if (drawerProjection.showSettingsButton) {
-      IconButton(
+      Surface(
         onClick = {
           if (controller.queueDrawerSettingsTap(settingsDisplayStamp, liveSession, liveRegistrations)) {
             onRequestCloseDrawer()
           }
         },
-        modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
+        modifier = Modifier
+          .size(44.dp)
+          .semantics { contentDescription = strings.settingsAria },
+        shape = CircleShape,
+        color = tokens.surfaceCapsule,
+        border = BorderStroke(1.dp, tokens.hairline),
       ) {
-        Icon(
-          imageVector = MoreIconKey.SETTINGS.toImageVector(),
-          contentDescription = strings.settingsAria,
-          tint = MaterialTheme.colorScheme.onSurface,
-        )
+        Box(contentAlignment = Alignment.Center) {
+          Icon(
+            imageVector = MoreIconKey.SETTINGS.toImageVector(),
+            contentDescription = null,
+            tint = tokens.textPrimary,
+            modifier = Modifier.size(19.dp),
+          )
+        }
       }
     }
   }
@@ -564,28 +584,44 @@ private fun MorePhoneTopBar(
   onOpenDrawer: () -> Unit,
   onOpenSettings: () -> Unit,
 ) {
+  val tokens = com.dotobokuri.fleet.nativeapp.ui.LocalFleetTokens.current
   Row(
     modifier = Modifier
       .fillMaxWidth()
       .statusBarsPadding()
-      .padding(horizontal = 12.dp, vertical = 8.dp),
+      .padding(horizontal = 16.dp, vertical = 10.dp),
     horizontalArrangement = Arrangement.spacedBy(8.dp),
     verticalAlignment = Alignment.CenterVertically,
   ) {
     Surface(
+      onClick = onOpenDrawer,
+      modifier = Modifier
+        .size(44.dp)
+        .semantics { contentDescription = strings.openDrawerAria },
       shape = CircleShape,
-      color = MaterialTheme.colorScheme.surface,
-      border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+      color = tokens.surfaceCapsule,
+      border = BorderStroke(1.dp, tokens.hairline),
     ) {
-      IconButton(
-        onClick = onOpenDrawer,
-        modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
-      ) {
-        Icon(
-          imageVector = MoreIconKey.MENU.toImageVector(),
-          contentDescription = strings.openDrawerAria,
-          tint = MaterialTheme.colorScheme.onSurface,
-        )
+      Box(contentAlignment = Alignment.Center) {
+        Canvas(modifier = Modifier.size(18.dp)) {
+          val stroke = 1.9.dp.toPx()
+          val y1 = size.height * 0.34f
+          val y2 = size.height * 0.66f
+          drawLine(
+            color = tokens.textPrimary,
+            start = Offset(size.width * 0.12f, y1),
+            end = Offset(size.width * 0.88f, y1),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round,
+          )
+          drawLine(
+            color = tokens.textPrimary,
+            start = Offset(size.width * 0.12f, y2),
+            end = Offset(size.width * 0.68f, y2),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round,
+          )
+        }
       }
     }
 
@@ -598,18 +634,20 @@ private fun MorePhoneTopBar(
 
     if (showSettingsButton) {
       Surface(
+        onClick = onOpenSettings,
+        modifier = Modifier
+          .size(44.dp)
+          .semantics { contentDescription = strings.settingsAria },
         shape = CircleShape,
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        color = tokens.surfaceCapsule,
+        border = BorderStroke(1.dp, tokens.hairline),
       ) {
-        IconButton(
-          onClick = onOpenSettings,
-          modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
-        ) {
+        Box(contentAlignment = Alignment.Center) {
           Icon(
             imageVector = MoreIconKey.SETTINGS.toImageVector(),
-            contentDescription = strings.settingsAria,
-            tint = MaterialTheme.colorScheme.onSurface,
+            contentDescription = null,
+            tint = tokens.textPrimary,
+            modifier = Modifier.size(20.dp),
           )
         }
       }

@@ -343,7 +343,7 @@ internal fun ArchiveRecordRow(
 
       Column(
         modifier = Modifier.weight(1f),
-        verticalArrangement = Arrangement.spacedBy(2.dp),
+        verticalArrangement = Arrangement.spacedBy(3.dp),
       ) {
         Text(
           text = entry.title,
@@ -353,14 +353,31 @@ internal fun ArchiveRecordRow(
           maxLines = 2,
           overflow = TextOverflow.Ellipsis,
         )
-        if (subMeta.isNotEmpty()) {
-          Text(
-            text = subMeta,
-            color = palette.mutedText,
-            fontSize = 12.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-          )
+        val ownerName = entry.ownerDisplayName?.takeIf(String::isNotBlank)
+        if (ownerName != null || subMeta.isNotEmpty()) {
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
+            if (ownerName != null) {
+              avatarSlots.CommodoreAvatar(
+                commodoreId = entry.commodoreId,
+                displayName = ownerName,
+                size = 16.dp,
+              )
+            }
+            val metaLine = listOfNotNull(
+              ownerName,
+              subMeta.takeIf(String::isNotEmpty),
+            ).joinToString(" · ")
+            Text(
+              text = metaLine,
+              color = palette.mutedText,
+              fontSize = 12.sp,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
         }
       }
 

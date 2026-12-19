@@ -167,6 +167,7 @@ data class ArchivedRecordItem(
   val rootObjectiveId: String,
   val commodoreId: String,
   val title: String,
+  val ownerDisplayName: String? = null,
   val theaterId: String? = null,
   val theaterLabel: String? = null,
   val archivedAt: Long = 0L,

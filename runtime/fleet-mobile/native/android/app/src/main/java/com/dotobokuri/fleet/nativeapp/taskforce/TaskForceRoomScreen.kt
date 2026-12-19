@@ -114,7 +114,7 @@ import androidx.compose.ui.window.PopupProperties
 import com.dotobokuri.fleet.nativeapp.data.AvatarLook
 import com.dotobokuri.fleet.nativeapp.mongle.MongleAvatarView
 import com.dotobokuri.fleet.nativeapp.conversation.CHAT_MAX_BUBBLE_DP
-import com.dotobokuri.fleet.nativeapp.conversation.ChatBubbleShape
+import com.dotobokuri.fleet.nativeapp.conversation.chatBubbleShape
 import com.dotobokuri.fleet.nativeapp.conversation.CommodoreOpenUiNavigator
 import com.dotobokuri.fleet.nativeapp.conversation.ComposerCapsule
 import com.dotobokuri.fleet.nativeapp.conversation.ConversationAccent
@@ -848,7 +848,7 @@ private fun TaskForceLedgerItem(
       Column(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalAlignment = Alignment.End) {
         Box {
           Surface(
-            shape = ChatBubbleShape,
+            shape = chatBubbleShape(LocalFleetDarkTheme.current),
             color = accent.bubble,
             modifier = Modifier
               .widthIn(max = humanMaxWidth)
@@ -969,7 +969,7 @@ private fun TaskForceLedgerItem(
             }
             Box {
               Surface(
-                shape = ChatBubbleShape,
+                shape = chatBubbleShape(LocalFleetDarkTheme.current),
                 color = agentFill,
                 modifier = Modifier
                   .widthIn(max = maxCommodoreBubbleWidth)

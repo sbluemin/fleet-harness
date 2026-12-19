@@ -147,7 +147,7 @@ data class ArchiveSearchStrings(
       kindObjective = "목표",
       kindArchived = "보관됨",
       labelCommodore = "사령관",
-      labelTaskForce = "TaskForce",
+      labelTaskForce = "태스크포스",
       labelCluster = "목표 대화",
       labelConversation = "대화",
       labelFresh = "시작 전",

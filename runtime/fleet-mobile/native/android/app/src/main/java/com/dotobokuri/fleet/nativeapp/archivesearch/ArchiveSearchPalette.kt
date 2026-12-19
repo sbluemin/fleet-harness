@@ -64,6 +64,7 @@ internal data class ArchiveSearchPalette(
   val faintText: Color,
   val statusRunning: Color,
   val statusAwaiting: Color,
+  val statusReview: Color,
   val statusDone: Color,
   val statusEnded: Color,
   val statusError: Color,
@@ -75,56 +76,32 @@ internal data class ArchiveSearchPalette(
 internal fun rememberArchiveSearchPalette(): ArchiveSearchPalette {
   val scheme = MaterialTheme.colorScheme
   val isDark = scheme.background.luminance() < 0.5f
-  return remember(isDark, scheme) {
-    if (isDark) {
-      ArchiveSearchPalette(
-        isDark = true,
-        canvas = Color(0xFF0B0B0E),
-        surface = Color(0xFF17171C),
-        subtleSurface = Color(0xFF141419),
-        selectedBg = Color(0xFF1C1C23),
-        chipBg = Color(0xFF202028),
-        chipSelectedBg = Color(0xFFF4F4F6),
-        chipSelectedText = Color(0xFF141419),
-        hairline = Color(0xFF26262F),
-        hairlineStrong = Color(0xFF343440),
-        primaryText = Color(0xFFF4F4F6),
-        secondaryText = Color(0xFFB4B4BF),
-        mutedText = Color(0xFF8E8E9B),
-        faintText = Color(0xFF6B6B78),
-        statusRunning = Color(0xFF22C55E),
-        statusAwaiting = Color(0xFFF59E0B),
-        statusDone = Color(0xFF4ADE80),
-        statusEnded = Color(0xFF71717A),
-        statusError = Color(0xFFF87171),
-        avatarBg = Color(0xFF23232D),
-        avatarTint = Color(0xFFD4D4DF),
-      )
-    } else {
-      ArchiveSearchPalette(
-        isDark = false,
-        canvas = Color(0xFFFFFFFF),
-        surface = Color(0xFFFFFFFF),
-        subtleSurface = Color(0xFFF7F7F9),
-        selectedBg = Color(0xFFF2F2F6),
-        chipBg = Color(0xFFF1F1F5),
-        chipSelectedBg = Color(0xFF1C1C1E),
-        chipSelectedText = Color(0xFFFFFFFF),
-        hairline = Color(0xFFE8E8EE),
-        hairlineStrong = Color(0xFFDDDDE5),
-        primaryText = Color(0xFF18181B),
-        secondaryText = Color(0xFF52525B),
-        mutedText = Color(0xFF71717A),
-        faintText = Color(0xFF9A9AA6),
-        statusRunning = Color(0xFF16A34A),
-        statusAwaiting = Color(0xFFD97706),
-        statusDone = Color(0xFF16A34A),
-        statusEnded = Color(0xFFA1A1AA),
-        statusError = Color(0xFFDC2626),
-        avatarBg = Color(0xFFEEEEF4),
-        avatarTint = Color(0xFF3F3F46),
-      )
-    }
+  val tokens = com.dotobokuri.fleet.nativeapp.ui.fleetTokens(isDark)
+  return remember(tokens) {
+    ArchiveSearchPalette(
+      isDark = tokens.isDark,
+      canvas = tokens.canvas,
+      surface = tokens.surfacePanel,
+      subtleSurface = tokens.surfaceRaised,
+      selectedBg = tokens.rowSelected,
+      chipBg = tokens.surfaceRaised,
+      chipSelectedBg = tokens.brass,
+      chipSelectedText = tokens.onBrass,
+      hairline = tokens.hairline,
+      hairlineStrong = tokens.hairlineStrong,
+      primaryText = tokens.textPrimary,
+      secondaryText = tokens.textSecondary,
+      mutedText = tokens.textTertiary,
+      faintText = tokens.textTertiary,
+      statusRunning = tokens.auroraInk,
+      statusAwaiting = tokens.warnInk,
+      statusReview = tokens.apexInk,
+      statusDone = tokens.positiveInk,
+      statusEnded = tokens.textTertiary,
+      statusError = tokens.coralInk,
+      avatarBg = tokens.surfaceRaised,
+      avatarTint = tokens.textSecondary,
+    )
   }
 }
 
@@ -219,7 +196,8 @@ interface ArchiveSearchAvatarSlots {
         val palette = rememberArchiveSearchPalette()
         val tint = when (face) {
           ObjectiveSearchFace.RUNNING -> palette.statusRunning
-          ObjectiveSearchFace.AWAITING, ObjectiveSearchFace.REVIEW -> palette.statusAwaiting
+          ObjectiveSearchFace.REVIEW -> palette.statusReview
+          ObjectiveSearchFace.AWAITING -> palette.statusAwaiting
           ObjectiveSearchFace.DONE -> palette.statusDone
           ObjectiveSearchFace.ENDED -> palette.statusEnded
           else -> palette.avatarTint

@@ -218,6 +218,23 @@ internal fun ObjectivesBrowserScreen(
   var activeColumnName by rememberSaveable(session.sessionKey) {
     mutableStateOf(ObjectiveBoardColumn.FRESH.name)
   }
+  var userPickedColumn by rememberSaveable(session.sessionKey) {
+    mutableStateOf(false)
+  }
+  // Prefer Review -> In Progress -> Not Started -> Done on initial board load until the user picks a tab.
+  LaunchedEffect(boardState, selectedCommodoreFilterId, userPickedColumn) {
+    if (userPickedColumn) return@LaunchedEffect
+    val content = boardState as? ObjectivesBoardUiState.Content ?: return@LaunchedEffect
+    val filtered = content.aggregate.objectivesFor(selectedCommodoreFilterId)
+    val preferred = when {
+      filtered.any { it.boardColumn == ObjectiveBoardColumn.REVIEW } -> ObjectiveBoardColumn.REVIEW
+      filtered.any { it.boardColumn == ObjectiveBoardColumn.ACTIVE } -> ObjectiveBoardColumn.ACTIVE
+      filtered.any { it.boardColumn == ObjectiveBoardColumn.FRESH } -> ObjectiveBoardColumn.FRESH
+      filtered.any { it.boardColumn == ObjectiveBoardColumn.DONE } -> ObjectiveBoardColumn.DONE
+      else -> ObjectiveBoardColumn.FRESH
+    }
+    activeColumnName = preferred.name
+  }
   var selectedDetailCommodoreId by rememberSaveable(session.sessionKey, initialSelection?.commodoreId) {
     mutableStateOf(initialSelection?.commodoreId?.trim()?.takeIf(String::isNotEmpty))
   }
@@ -300,7 +317,10 @@ internal fun ObjectivesBrowserScreen(
         restoreFocusKey = restoreFocusKey,
         onFocusRestored = { pendingFocusRestore = false },
         onSelectCommodoreFilter = { selectedCommodoreFilterId = it },
-        onSelectColumn = { activeColumnName = it.name },
+        onSelectColumn = {
+          userPickedColumn = true
+          activeColumnName = it.name
+        },
         onBack = onBack,
         onRefresh = controller::refresh,
         onRetry = controller::retry,
@@ -323,6 +343,7 @@ internal fun ObjectivesBrowserScreen(
             note = note,
           )
           activeColumnName = ObjectiveBoardColumn.FRESH.name
+          userPickedColumn = true
         },
       )
     } else {
@@ -637,9 +658,8 @@ private fun AllObjectivesListScreen(
             )
           }
 
-          // 2. 4 Neutral-ink underlined status count tabs (Not started [default] · In progress · Review · Done).
-          // Uses natural-width scrollable row so English "Done 0" never clips at 1x font scale while
-          // staying horizontally scrollable at larger font scales.
+          // 2. 4 status count tabs with Console semantic dots (Not started · In progress · Review · Done).
+          val tokens = com.dotobokuri.fleet.nativeapp.ui.LocalFleetTokens.current
           Column(modifier = Modifier.fillMaxWidth()) {
             Row(
               modifier = Modifier
@@ -653,10 +673,16 @@ private fun AllObjectivesListScreen(
                 val count = itemsByColumn[column]?.size ?: 0
                 val selected = column == activeColumn
                 val label = strings.columnLabel(column)
+                val statusAccent = when (column) {
+                  ObjectiveBoardColumn.ACTIVE -> tokens.aurora
+                  ObjectiveBoardColumn.REVIEW -> tokens.apex
+                  ObjectiveBoardColumn.DONE -> tokens.positive
+                  ObjectiveBoardColumn.FRESH -> tokens.textTertiary
+                }
                 val tabTextColor = if (selected) {
-                  MaterialTheme.colorScheme.onBackground
+                  tokens.textPrimary
                 } else {
-                  MaterialTheme.colorScheme.onSurfaceVariant
+                  tokens.textSecondary
                 }
                 Column(
                   modifier = Modifier
@@ -675,8 +701,14 @@ private fun AllObjectivesListScreen(
                   Row(
                     modifier = Modifier.padding(top = 12.dp, bottom = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
                   ) {
+                    Box(
+                      modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(statusAccent),
+                    )
                     Text(
                       text = label,
                       style = MaterialTheme.typography.bodyMedium.copy(
@@ -701,7 +733,11 @@ private fun AllObjectivesListScreen(
                       .fillMaxWidth()
                       .height(2.dp)
                       .background(
-                        if (selected) MaterialTheme.colorScheme.onBackground else Color.Transparent,
+                        if (selected) {
+                          if (column == ObjectiveBoardColumn.FRESH) tokens.textPrimary else statusAccent
+                        } else {
+                          Color.Transparent
+                        },
                       ),
                   )
                 }
@@ -745,7 +781,8 @@ private fun AllObjectivesListScreen(
               LazyColumn(
                 state = tabListState,
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(bottom = 24.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
               ) {
                 if (failedCount > 0) {
                   item(key = "__partial_failure__") {
@@ -971,9 +1008,26 @@ private fun ObjectiveFlatRow(
   val progressFraction = objective.progressFraction
   val initial = commodoreName.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "F"
 
-  Column(
+  val tokens = com.dotobokuri.fleet.nativeapp.ui.LocalFleetTokens.current
+  val progressColor = when (objective.boardColumn) {
+    ObjectiveBoardColumn.ACTIVE -> tokens.aurora
+    ObjectiveBoardColumn.REVIEW -> tokens.apex
+    ObjectiveBoardColumn.DONE -> tokens.positive
+    ObjectiveBoardColumn.FRESH -> tokens.textTertiary
+  }
+  val reviewKind = if (objective.boardColumn == ObjectiveBoardColumn.REVIEW) objective.primaryReviewKind else null
+  val reviewKindLabel = when (reviewKind) {
+    "followup" -> if (strings.isKorean) "후속 선택" else "Pick follow-up"
+    "criteria" -> if (strings.isKorean) "기준 승인" else "Approve criteria"
+    "review" -> if (strings.isKorean) "완료 검토" else "Review completion"
+    else -> null
+  }
+  val reviewReason = if (reviewKind != null) objective.primaryReviewReason else null
+
+  Surface(
     modifier = modifier
       .fillMaxWidth()
+      .clip(RoundedCornerShape(14.dp))
       .clickable(role = Role.Button, onClick = onClick)
       .semantics(mergeDescendants = true) {
         stateDescription = buildList {
@@ -982,12 +1036,15 @@ private fun ObjectiveFlatRow(
           if (progressLabel != null) add(strings.missionsSummary(objective.missionsDoneCount, objective.missionsTotalCount))
         }.joinToString(", ")
       },
+    shape = RoundedCornerShape(14.dp),
+    color = tokens.surfacePanel,
+    border = androidx.compose.foundation.BorderStroke(1.dp, tokens.hairline),
   ) {
     Column(
       modifier = Modifier
         .fillMaxWidth()
-        .padding(horizontal = 20.dp, vertical = 16.dp),
-      verticalArrangement = Arrangement.spacedBy(6.dp),
+        .padding(horizontal = 16.dp, vertical = 14.dp),
+      verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
       // 1. Title (+ optional root-record archive menu on conversable rows)
       Row(
@@ -997,7 +1054,7 @@ private fun ObjectiveFlatRow(
         Text(
           text = objective.title,
           style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-          color = MaterialTheme.colorScheme.onBackground,
+          color = tokens.textPrimary,
           maxLines = 2,
           overflow = TextOverflow.Ellipsis,
           modifier = Modifier.weight(1f),
@@ -1012,7 +1069,7 @@ private fun ObjectiveFlatRow(
                 imageVector = Icons.Outlined.MoreVert,
                 contentDescription = if (strings.isKorean) "작업 메뉴" else "Objective menu",
                 modifier = Modifier.size(18.dp),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                tint = tokens.textSecondary,
               )
             }
             DropdownMenu(
@@ -1031,7 +1088,50 @@ private fun ObjectiveFlatRow(
         }
       }
 
-      // 2. Relative time (and optional progress only when present)
+      // 2. Review turn callout matching Console's left-bar --apex callout
+      if (reviewKindLabel != null) {
+        Row(
+          modifier = Modifier
+            .fillMaxWidth()
+            .height(IntrinsicSize.Min)
+            .clip(RoundedCornerShape(8.dp))
+            .background(tokens.apexGlow)
+            .padding(end = 10.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Box(
+            modifier = Modifier
+              .width(3.dp)
+              .fillMaxSize()
+              .background(tokens.apex),
+          )
+          Column(
+            modifier = Modifier
+              .weight(1f)
+              .padding(horizontal = 10.dp, vertical = 7.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+          ) {
+            Text(
+              text = "${strings.personTurnBadge} · $reviewKindLabel",
+              style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+              color = tokens.apexInk,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+            if (!reviewReason.isNullOrBlank()) {
+              Text(
+                text = reviewReason,
+                style = MaterialTheme.typography.bodySmall,
+                color = tokens.textSecondary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+              )
+            }
+          }
+        }
+      }
+
+      // 3. Relative time (and optional progress only when present)
       if (relativeTime.isNotEmpty() || progressLabel != null) {
         Row(
           verticalAlignment = Alignment.CenterVertically,
@@ -1041,7 +1141,7 @@ private fun ObjectiveFlatRow(
             Text(
               text = relativeTime,
               style = MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              color = tokens.textSecondary,
               maxLines = 1,
             )
           }
@@ -1049,23 +1149,23 @@ private fun ObjectiveFlatRow(
             LinearProgressIndicator(
               progress = { progressFraction.coerceIn(0f, 1f) },
               modifier = Modifier
-                .width(56.dp)
+                .width(64.dp)
                 .height(4.dp)
                 .clip(RoundedCornerShape(999.dp)),
-              color = MaterialTheme.colorScheme.onBackground,
-              trackColor = MaterialTheme.colorScheme.surfaceVariant,
+              color = progressColor,
+              trackColor = tokens.surfaceRaised,
             )
             Text(
               text = progressLabel,
               style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              color = tokens.textSecondary,
               maxLines = 1,
             )
           }
         }
       }
 
-      // 3. Affiliation (Mongle icon + Commodore name)
+      // 4. Affiliation (Mongle icon + Commodore name)
       if (affiliation.isNotEmpty()) {
         Row(
           modifier = Modifier.padding(top = 2.dp),
@@ -1083,19 +1183,13 @@ private fun ObjectiveFlatRow(
           Text(
             text = affiliation,
             style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = tokens.textSecondary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
           )
         }
       }
     }
-
-    HorizontalDivider(
-      modifier = Modifier.padding(horizontal = 20.dp),
-      thickness = 0.5.dp,
-      color = MaterialTheme.colorScheme.outlineVariant,
-    )
   }
 }
 
@@ -1494,35 +1588,44 @@ internal fun ObjectiveDetailScreen(
               }
             }
 
-            if (canMutate && boardController != null) {
-              item(key = "action_bar") {
-                DetailActionBar(
-                  objective = objective,
-                  launchAvailable = boardController.isLaunchAvailable(objective.commodoreId),
+            if (canMutate && boardController != null && objective.livePersonHoldTargets.isNotEmpty()) {
+              item(key = "person_hold_banner") {
+                DetailPersonHoldSection(
+                  targets = objective.livePersonHoldTargets,
+                  reasons = objective.livePersonHoldReasons,
                   isMutating = isMutating,
                   strings = strings,
-                  onCommence = { pendingConfirm = DetailConfirmKind.COMMENCE },
-                  onSteer = { activeInputDialog = DetailInputKind.STEER },
-                  onPlan = { activeInputDialog = DetailInputKind.PLAN },
-                  onHandOff = { pendingConfirm = DetailConfirmKind.HAND_OFF },
-                  onComplete = { pendingConfirm = DetailConfirmKind.COMPLETE },
-                  onStop = { pendingConfirm = DetailConfirmKind.STOP },
-                  onExtend = { activeInputDialog = DetailInputKind.EXTEND },
+                  onReturn = { holdTarget ->
+                    pendingReturnHoldTarget = holdTarget
+                    pendingConfirm = DetailConfirmKind.RETURN_HOLD
+                  },
                 )
               }
+            }
 
-              if (objective.livePersonHoldTargets.isNotEmpty()) {
-                item(key = "person_hold_banner") {
-                  DetailPersonHoldSection(
-                    targets = objective.livePersonHoldTargets,
-                    isMutating = isMutating,
-                    strings = strings,
-                    onReturn = { holdTarget ->
-                      pendingReturnHoldTarget = holdTarget
-                      pendingConfirm = DetailConfirmKind.RETURN_HOLD
-                    },
-                  )
-                }
+            if (objective.criteriaProposals.isNotEmpty()) {
+              item(key = "proposals_section") {
+                DetailProposalsSection(
+                  objective = objective,
+                  strings = strings,
+                  canMutate = canMutate && !objective.isDone,
+                  isMutating = isMutating,
+                  onApprove = { proposalId ->
+                    runMutation {
+                      boardController!!.approveCriterionProposal(session!!, objective.selectionKey, proposalId)
+                    }
+                  },
+                  onReject = { proposalId ->
+                    runMutation {
+                      boardController!!.rejectCriterionProposal(session!!, objective.selectionKey, proposalId)
+                    }
+                  },
+                  onApproveAll = {
+                    runMutation {
+                      boardController!!.approveAllCriterionProposals(session!!, objective.selectionKey)
+                    }
+                  },
+                )
               }
             }
 
@@ -1564,6 +1667,24 @@ internal fun ObjectiveDetailScreen(
               }
             }
 
+            if (canMutate && boardController != null) {
+              item(key = "action_bar") {
+                DetailActionBar(
+                  objective = objective,
+                  launchAvailable = boardController.isLaunchAvailable(objective.commodoreId),
+                  isMutating = isMutating,
+                  strings = strings,
+                  onCommence = { pendingConfirm = DetailConfirmKind.COMMENCE },
+                  onSteer = { activeInputDialog = DetailInputKind.STEER },
+                  onPlan = { activeInputDialog = DetailInputKind.PLAN },
+                  onHandOff = { pendingConfirm = DetailConfirmKind.HAND_OFF },
+                  onComplete = { pendingConfirm = DetailConfirmKind.COMPLETE },
+                  onStop = { pendingConfirm = DetailConfirmKind.STOP },
+                  onExtend = { activeInputDialog = DetailInputKind.EXTEND },
+                )
+              }
+            }
+
             if (objective.note.isNotBlank() || objective.criteriaTotalCount > 0) {
               item(key = "overview") {
                 DetailOverviewSection(
@@ -1582,32 +1703,6 @@ internal fun ObjectiveDetailScreen(
                   criteria = objective.criteria,
                   metCount = objective.criteriaMetCount,
                   strings = strings,
-                )
-              }
-            }
-
-            if (objective.criteriaProposals.isNotEmpty()) {
-              item(key = "proposals_section") {
-                DetailProposalsSection(
-                  objective = objective,
-                  strings = strings,
-                  canMutate = canMutate && !objective.isDone,
-                  isMutating = isMutating,
-                  onApprove = { proposalId ->
-                    runMutation {
-                      boardController!!.approveCriterionProposal(session!!, objective.selectionKey, proposalId)
-                    }
-                  },
-                  onReject = { proposalId ->
-                    runMutation {
-                      boardController!!.rejectCriterionProposal(session!!, objective.selectionKey, proposalId)
-                    }
-                  },
-                  onApproveAll = {
-                    runMutation {
-                      boardController!!.approveAllCriterionProposals(session!!, objective.selectionKey)
-                    }
-                  },
                 )
               }
             }
@@ -2765,7 +2860,7 @@ private fun InlineErrorBanner(
 
 @Composable
 private fun successAccentColor(): Color =
-  if (LocalFleetDarkTheme.current) Color(0xFF4ADE80) else Color(0xFF15803D)
+  com.dotobokuri.fleet.nativeapp.ui.LocalFleetTokens.current.positive
 
 private fun blockedCopy(
   reason: ObjectivesBlockReason,
@@ -2896,11 +2991,14 @@ private fun DetailActionBar(
           }
         }
         if (objective.commanderStarted) {
-          OutlinedButton(
+          TextButton(
             onClick = onStop,
             enabled = !isMutating,
           ) {
-            Text(strings.stopAction, color = MaterialTheme.colorScheme.error)
+            Text(
+              strings.stopAction,
+              color = com.dotobokuri.fleet.nativeapp.ui.LocalFleetTokens.current.coral,
+            )
           }
         }
       }
@@ -3062,25 +3160,28 @@ private fun DetailFollowupsSection(
 @Composable
 private fun DetailPersonHoldSection(
   targets: List<String>,
+  reasons: Map<String, String>,
   isMutating: Boolean,
   strings: ObjectivesStrings,
   onReturn: (String) -> Unit,
 ) {
+  val tokens = com.dotobokuri.fleet.nativeapp.ui.LocalFleetTokens.current
   Surface(
-    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-    shape = RoundedCornerShape(10.dp),
+    color = tokens.apexGlow,
+    shape = RoundedCornerShape(12.dp),
+    border = androidx.compose.foundation.BorderStroke(1.dp, tokens.apex.copy(alpha = 0.35f)),
     modifier = Modifier.fillMaxWidth(),
   ) {
     Column(
       modifier = Modifier
         .fillMaxWidth()
-        .padding(horizontal = 12.dp, vertical = 10.dp),
+        .padding(horizontal = 14.dp, vertical = 12.dp),
       verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
       Text(
         text = strings.personHoldBannerTitle,
         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        color = tokens.apexInk,
       )
       targets.forEach { target ->
         Row(
@@ -3088,11 +3189,21 @@ private fun DetailPersonHoldSection(
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-          Text(
-            text = strings.personHoldTargetLabel(target),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurface,
-          )
+          Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+              text = strings.personHoldTargetLabel(target),
+              style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+              color = tokens.textPrimary,
+            )
+            reasons[target]?.takeIf { it.isNotBlank() }?.let { reason ->
+              Text(
+                text = reason,
+                style = MaterialTheme.typography.bodySmall,
+                color = tokens.textSecondary,
+              )
+            }
+          }
+          Spacer(modifier = Modifier.width(8.dp))
           OutlinedButton(
             onClick = { onReturn(target) },
             enabled = !isMutating,

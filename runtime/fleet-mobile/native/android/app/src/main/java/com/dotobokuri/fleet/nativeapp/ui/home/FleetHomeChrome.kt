@@ -99,6 +99,7 @@ internal data class HomePalette(
   val drawerBorder: Color,
   val scrim: Color,
   val monogramBg: Color,
+  val monogramText: Color,
   val primaryText: Color,
   val secondaryText: Color,
   val mutedText: Color,
@@ -106,6 +107,14 @@ internal data class HomePalette(
   val statusWaiting: Color,
   val statusError: Color,
   val statusOffline: Color,
+  val statusAurora: Color,
+  val statusAuroraBg: Color,
+  val statusApex: Color,
+  val statusApexBg: Color,
+  val statusPositive: Color,
+  val statusPositiveBg: Color,
+  val statusWarn: Color,
+  val statusWarnBg: Color,
   val summaryBadgeBg: Color,
   val summaryBadgeIcon: Color,
 )
@@ -114,56 +123,40 @@ internal data class HomePalette(
 internal fun rememberHomePalette(): HomePalette {
   val scheme = MaterialTheme.colorScheme
   val isDark = scheme.background.luminance() < 0.5f
-  return remember(isDark, scheme) {
-    if (isDark) {
-      HomePalette(
-        isDark = true,
-        canvas = Color(0xFF0B0B0E),
-        floatingSurface = Color(0xFF17171C),
-        subtleSurface = Color(0xFF141419),
-        selectedRowBg = Color(0xFF1C1C23),
-        tabIndicatorBg = Color(0xFF202028),
-        hairline = Color(0xFF26262F),
-        hairlineStrong = Color(0xFF343440),
-        drawerGlass = Color(0xE515151B),
-        drawerBorder = Color(0xFF2B2B36),
-        scrim = Color(0x7A000000),
-        monogramBg = Color(0xFF5D649C),
-        primaryText = Color(0xFFF4F4F6),
-        secondaryText = Color(0xFFB4B4BF),
-        mutedText = Color(0xFF8E8E9B),
-        statusLive = Color(0xFF22C55E),
-        statusWaiting = Color(0xFFF59E0B),
-        statusError = Color(0xFFF87171),
-        statusOffline = Color(0xFF71717A),
-        summaryBadgeBg = Color(0xFF1F2D27),
-        summaryBadgeIcon = Color(0xFF4ADE80),
-      )
-    } else {
-      HomePalette(
-        isDark = false,
-        canvas = Color(0xFFFFFFFF),
-        floatingSurface = Color(0xFFFFFFFF),
-        subtleSurface = Color(0xFFF7F7F9),
-        selectedRowBg = Color(0xFFF6F6F8),
-        tabIndicatorBg = Color(0xFFF4F4F6),
-        hairline = Color(0xFFE8E8EE),
-        hairlineStrong = Color(0xFFDDDDE5),
-        drawerGlass = Color(0xE6FAFAFC),
-        drawerBorder = Color(0xFFE5E5EC),
-        scrim = Color(0x33000000),
-        monogramBg = Color(0xFF4F5588),
-        primaryText = Color(0xFF18181B),
-        secondaryText = Color(0xFF52525B),
-        mutedText = Color(0xFF71717A),
-        statusLive = Color(0xFF16A34A),
-        statusWaiting = Color(0xFFD97706),
-        statusError = Color(0xFFDC2626),
-        statusOffline = Color(0xFFA1A1AA),
-        summaryBadgeBg = Color(0xFFEAF3EE),
-        summaryBadgeIcon = Color(0xFF1E6B47),
-      )
-    }
+  val tokens = com.dotobokuri.fleet.nativeapp.ui.fleetTokens(isDark)
+  return remember(tokens) {
+    HomePalette(
+      isDark = tokens.isDark,
+      canvas = tokens.canvas,
+      floatingSurface = tokens.surfaceCapsule,
+      subtleSurface = tokens.surfacePanel,
+      selectedRowBg = tokens.rowSelected,
+      tabIndicatorBg = tokens.surfaceRaised,
+      hairline = tokens.hairline,
+      hairlineStrong = tokens.hairlineStrong,
+      drawerGlass = tokens.drawerGlass,
+      drawerBorder = tokens.drawerRim,
+      scrim = tokens.scrim,
+      monogramBg = tokens.surfaceRaised,
+      monogramText = tokens.textPrimary,
+      primaryText = tokens.textPrimary,
+      secondaryText = tokens.textSecondary,
+      mutedText = tokens.textTertiary,
+      statusLive = tokens.positive,
+      statusWaiting = tokens.warn,
+      statusError = tokens.coral,
+      statusOffline = tokens.textTertiary,
+      statusAurora = tokens.auroraInk,
+      statusAuroraBg = tokens.auroraGlow,
+      statusApex = tokens.apexInk,
+      statusApexBg = tokens.apexGlow,
+      statusPositive = tokens.positiveInk,
+      statusPositiveBg = tokens.positiveGlow,
+      statusWarn = tokens.warnInk,
+      statusWarnBg = tokens.warnGlow,
+      summaryBadgeBg = tokens.positiveGlow,
+      summaryBadgeIcon = tokens.positiveInk,
+    )
   }
 }
 
@@ -312,7 +305,7 @@ internal fun HomeConsolePill(
       ) {
         Text(
           text = initial,
-          color = Color.White,
+          color = palette.monogramText,
           fontSize = 12.sp,
           fontWeight = FontWeight.SemiBold,
           maxLines = 1,
@@ -663,6 +656,9 @@ internal fun HomeCommodoreRow(
       }
 
       if (!compact && objectiveChips.isNotEmpty() && onOpenObjective != null) {
+        val displayedChips = remember(objectiveChips) {
+          prioritizeHomeObjectiveChips(objectiveChips, HOME_OBJECTIVE_CHIP_LIMIT)
+        }
         Column(
           modifier = Modifier
             .fillMaxWidth()
@@ -673,7 +669,7 @@ internal fun HomeCommodoreRow(
             ),
           verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-          objectiveChips.take(HOME_OBJECTIVE_CHIP_LIMIT).forEach { chip ->
+          displayedChips.forEach { chip ->
             HomeCommodoreObjectiveChip(
               item = chip,
               onClick = { onOpenObjective(chip.commodoreId, chip.id) },
@@ -702,6 +698,29 @@ internal fun HomeCommodoreRow(
 
 private const val HOME_OBJECTIVE_CHIP_LIMIT = 3
 
+/**
+ * Guarantee running objectives surface ahead of review-queued items so active work
+ * (e.g. an in-progress objective) is never hidden behind a 3-item review backlog.
+ */
+internal fun prioritizeHomeObjectiveChips(
+  items: List<HomeActiveObjectiveItem>,
+  limit: Int = HOME_OBJECTIVE_CHIP_LIMIT,
+): List<HomeActiveObjectiveItem> {
+  if (items.size <= limit) {
+    val running = items.filter { it.tone == HomeObjectiveTone.RUNNING }
+    val others = items.filterNot { it.tone == HomeObjectiveTone.RUNNING }
+    return running + others
+  }
+  val running = items.filter { it.tone == HomeObjectiveTone.RUNNING }
+  val review = items.filter { it.tone == HomeObjectiveTone.AWAITING }
+  val idle = items.filter { it.tone == HomeObjectiveTone.IDLE }
+  val out = ArrayList<HomeActiveObjectiveItem>(limit)
+  out.addAll(running.take(limit))
+  if (out.size < limit) out.addAll(review.take(limit - out.size))
+  if (out.size < limit) out.addAll(idle.take(limit - out.size))
+  return out
+}
+
 @Composable
 internal fun HomeFlowObjectivesCard(
   activeObjectivesState: HomeActiveObjectivesState,
@@ -714,13 +733,27 @@ internal fun HomeFlowObjectivesCard(
   val flowTitle = if (isKorean) "플로우" else "Flow"
   val allObjectivesLabel = if (isKorean) "전체 목표" else "All objectives"
   val readyItems = (activeObjectivesState as? HomeActiveObjectivesState.Ready)?.items.orEmpty()
+  val runningCount = remember(readyItems) { readyItems.count { it.tone == HomeObjectiveTone.RUNNING } }
+  val reviewCount = remember(readyItems) { readyItems.count { it.tone == HomeObjectiveTone.AWAITING } }
+  val displayedItems = remember(readyItems) {
+    prioritizeHomeObjectiveChips(readyItems, HOME_OBJECTIVE_CHIP_LIMIT)
+  }
   val subtitle = when (activeObjectivesState) {
     HomeActiveObjectivesState.Loading ->
       if (isKorean) "진행 중인 목표를 확인하는 중…" else "Checking active objectives…"
     is HomeActiveObjectivesState.Error -> allObjectivesLabel
     is HomeActiveObjectivesState.Ready -> when {
       readyItems.isEmpty() -> allObjectivesLabel
-      isKorean -> "진행 중 ${readyItems.size}건 · $allObjectivesLabel"
+      runningCount > 0 && reviewCount > 0 ->
+        if (isKorean) "진행 중 ${runningCount}건 · 검토 대기 ${reviewCount}건"
+        else "$runningCount in progress · $reviewCount in review"
+      runningCount > 0 ->
+        if (isKorean) "진행 중 ${runningCount}건 · $allObjectivesLabel"
+        else "$runningCount in progress · $allObjectivesLabel"
+      reviewCount > 0 ->
+        if (isKorean) "검토 대기 ${reviewCount}건 · $allObjectivesLabel"
+        else "$reviewCount in review · $allObjectivesLabel"
+      isKorean -> "활성 목표 ${readyItems.size}건 · $allObjectivesLabel"
       else -> "${readyItems.size} active · $allObjectivesLabel"
     }
     HomeActiveObjectivesState.Unavailable -> allObjectivesLabel
@@ -738,8 +771,8 @@ internal fun HomeFlowObjectivesCard(
         .fillMaxWidth()
         .heightIn(min = 56.dp)
         .semantics { contentDescription = allObjectivesLabel },
-      shape = RoundedCornerShape(18.dp),
-      color = palette.floatingSurface,
+      shape = RoundedCornerShape(16.dp),
+      color = palette.subtleSurface,
       border = BorderStroke(1.dp, palette.hairline),
     ) {
       Row(
@@ -752,7 +785,7 @@ internal fun HomeFlowObjectivesCard(
           modifier = Modifier
             .size(36.dp)
             .clip(RoundedCornerShape(10.dp))
-            .background(palette.subtleSurface),
+            .background(palette.tabIndicatorBg),
           contentAlignment = Alignment.Center,
         ) {
           Icon(
@@ -788,8 +821,8 @@ internal fun HomeFlowObjectivesCard(
       }
     }
 
-    if (readyItems.isNotEmpty() && onOpenObjective != null) {
-      readyItems.take(HOME_OBJECTIVE_CHIP_LIMIT).forEach { item ->
+    if (displayedItems.isNotEmpty() && onOpenObjective != null) {
+      displayedItems.forEach { item ->
         HomeCommodoreObjectiveChip(
           item = item,
           isKorean = isKorean,
@@ -809,10 +842,15 @@ private fun HomeCommodoreObjectiveChip(
   showOwnerName: Boolean = false,
 ) {
   val palette = rememberHomePalette()
-  val dotColor = when (item.tone) {
-    HomeObjectiveTone.AWAITING -> palette.statusWaiting
-    HomeObjectiveTone.RUNNING -> palette.statusLive
-    HomeObjectiveTone.IDLE -> palette.statusOffline
+  val (pillLabel, pillBg, pillFg) = when {
+    item.tone == HomeObjectiveTone.RUNNING ->
+      Triple(if (isKorean) "진행" else "Active", palette.statusAuroraBg, palette.statusAurora)
+    item.tone == HomeObjectiveTone.AWAITING && item.reviewKind == "criteria" ->
+      Triple(if (isKorean) "응답" else "Criteria", palette.statusPositiveBg, palette.statusPositive)
+    item.tone == HomeObjectiveTone.AWAITING ->
+      Triple(if (isKorean) "검토" else "Review", palette.statusApexBg, palette.statusApex)
+    else ->
+      Triple(if (isKorean) "대기" else "Idle", palette.tabIndicatorBg, palette.secondaryText)
   }
   val toneLabel = item.tone.label(isKorean)
   val a11yText = buildList {
@@ -830,7 +868,7 @@ private fun HomeCommodoreObjectiveChip(
       .semantics { contentDescription = a11yText },
     shape = RoundedCornerShape(12.dp),
     color = palette.subtleSurface,
-    border = BorderStroke(0.5.dp, palette.hairline),
+    border = BorderStroke(1.dp, palette.hairline),
   ) {
     Row(
       modifier = Modifier
@@ -839,12 +877,21 @@ private fun HomeCommodoreObjectiveChip(
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-      Box(
-        modifier = Modifier
-          .size(7.dp)
-          .clip(CircleShape)
-          .background(dotColor),
-      )
+      Surface(
+        shape = RoundedCornerShape(6.dp),
+        color = pillBg,
+      ) {
+        Text(
+          text = pillLabel,
+          style = MaterialTheme.typography.labelSmall.copy(
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 11.sp,
+          ),
+          color = pillFg,
+          maxLines = 1,
+          modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+        )
+      }
       Text(
         text = item.title,
         style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),

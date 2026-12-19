@@ -73,7 +73,12 @@ internal class AttentionWire(
             options, q.get("multiSelect") as Boolean)
         }
         if (questions.isEmpty()) return@mapNotNull null
-        AttentionRequest(id, ownerId, AttentionRequest.Payload.Ask(requireNotNull(ask.string("reason")), questions))
+        val objectiveId = ask.string("objectiveId")?.takeIf { it.isNotEmpty() }
+        AttentionRequest(
+          id,
+          ownerId,
+          AttentionRequest.Payload.Ask(requireNotNull(ask.string("reason")), questions, objectiveId),
+        )
       }
     }
 
