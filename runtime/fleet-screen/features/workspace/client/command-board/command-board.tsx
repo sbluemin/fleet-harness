@@ -72,11 +72,14 @@ import {
   toggleCommandBoardCommodoreFilter,
   toggleCommandBoardLaneCollapsed,
   useCommandBoardState,
+  type ConversationOpenRequest,
 } from "./command-board-store.js";
 import { CommandBoardGlyph } from "../components/command-board-glyph.js";
 import "./command-board.css";
 
 export { CommandBoardGlyph };
+
+type CardTarget = PersonHoldTarget | ConversationOpenRequest;
 
 const BoardColumnsGlyph = () => (
   <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -611,7 +614,8 @@ export function CommandBoardStage() {
 
   const [triageMode, setTriageMode] = useState<"list" | "packet">(store.resumeReview?.mode ?? "list");
   const [packetFocus, setPacketFocus] = useState<{ readonly id: string | null; readonly nonce: number }>({ id: null, nonce: 0 });
-  const [decisionTarget, setDecisionTarget] = useState<PersonHoldTarget>();
+  const [cardTarget, setCardTarget] = useState<CardTarget>();
+  const conversationRequest = typeof cardTarget === "object" ? cardTarget : undefined;
   const [sheetMoveMenuOpen, setSheetMoveMenuOpen] = useState(false);
   useEffect(() => { setSheetMoveMenuOpen(false); }, [selectedCardId]);
   const { beginDispatch, dispatchFor } = useCardDispatches(activeServer, store.moves);
@@ -1223,11 +1227,11 @@ export function CommandBoardStage() {
     toggleCommandBoardLaneCollapsed(commodoreId);
   }, []);
 
-  const handleOpenCard = useCallback((cardId: string, trigger: HTMLElement | null, target?: PersonHoldTarget) => {
+  const handleOpenCard = useCallback((cardId: string, trigger: HTMLElement | null, target?: CardTarget) => {
     if (canvasScrollRef.current && beforeDetailLeft.current === null) {
       beforeDetailLeft.current = canvasScrollRef.current.scrollLeft;
     }
-    setDecisionTarget(target);
+    setCardTarget(target);
     lastOpenedCardTriggerRef.current = trigger;
     setPendingMove(null);
     setMoveBarError(null);
@@ -2437,10 +2441,11 @@ export function CommandBoardStage() {
             <CommandBoardCardSheet
               key={desktopSheet.presented.card.id}
               item={desktopSheet.presented.card}
-              decisionTarget={decisionTarget}
+              decisionTarget={typeof cardTarget === "string" ? cardTarget : undefined}
+              conversationRequest={conversationRequest}
               objectiveId={desktopSheet.presented.card.id}
               language={language}
-              autoFocusClose
+              autoFocusClose={!conversationRequest}
               onClose={() => {
                 setCommandBoardSelectedCardId(null);
               }}
@@ -2448,7 +2453,7 @@ export function CommandBoardStage() {
               onOpenCommodore={() => handleOpenCommodoreChat(desktopSheet.presented!.card.commodoreId)}
               onSelectObjective={(nextId) => {
                 if (!itemMap.has(nextId)) return false;
-                setDecisionTarget(undefined);
+                setCardTarget(undefined);
                 setCommandBoardSelectedCardId(nextId);
                 return true;
               }}
@@ -2747,7 +2752,7 @@ function CommandBoardCard({
   readonly onQuickDispatch?: (value: CommodoreReferenceValue) => Promise<void>;
   /** 트레이 닫힘 모션이 끝나 언마운트될 때 — 형제 카드 FLIP 복귀 신호. */
   readonly onQuickTrayExited?: () => void;
-  readonly onSelect: (trigger: HTMLElement | null, target?: PersonHoldTarget) => void;
+  readonly onSelect: (trigger: HTMLElement | null, target?: CardTarget) => void;
   readonly onOpenPacket?: () => void;
   readonly onMoveTo?: (to: CommandBoardColumnId) => void;
   readonly onSettleEnd?: () => void;
@@ -2781,6 +2786,12 @@ function CommandBoardCard({
   const recentCompletion = item.column === "active" && !showColumnBadge && !dispatching
     ? latestCompletedMissionTitle(item.objective.missions)
     : null;
+  const summary = item.conversationSummary;
+  const conversationLine = summary ? [
+    summary.consultations && t("commandBoard.card.consultations", { n: summary.consultations }),
+    summary.steers && t("commandBoard.card.steers", { n: summary.steers }),
+    summary.decisions && (summary.latestTitle || t("commandBoard.chat.decision")),
+  ].filter(Boolean).join(" · ") : null;
   const showRunningTag = item.column === "active" && item.mongleState === "running";
   const showAwaitingTag = item.column === "active" && item.mongleState === "awaiting";
   const showNoteBadge = Boolean(item.note) && item.column !== "done";
@@ -2901,6 +2912,21 @@ function CommandBoardCard({
           <span className="command-board-review-dot" aria-hidden="true" />
           <span className="command-board-review-text">{item.reviewNote}</span>
         </div>
+      ) : null}
+
+      {summary && conversationLine ? (
+        <button
+          type="button"
+          className="command-board-card-conversation"
+          title={conversationLine}
+          aria-label={[conversationLine, t("commandBoard.chat.open"), summary.decisions && t("commandBoard.chat.only")].filter(Boolean).join(" · ")}
+          onClick={(event) => {
+            event.stopPropagation();
+            onSelect(event.currentTarget, { decisionsOnly: summary.decisions > 0 });
+          }}
+        >
+          {conversationLine}
+        </button>
       ) : null}
 
       {/* Row 3: 칩 없는 글자·도트·여백 메타 줄 */}

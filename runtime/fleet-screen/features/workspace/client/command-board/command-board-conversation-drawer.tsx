@@ -18,7 +18,7 @@ import { getT } from "../../../objectives/client/i18n/index.js";
 import { LinkText } from "../../../objectives/client/link-text.js";
 import { projectObjectiveConversation, type ConversationDecision } from "./command-board-conversation.js";
 import { dispatchObjectivePrompt } from "./command-board-data.js";
-import { cardDraftKey, getQuickDraft } from "./command-board-store.js";
+import { cardDraftKey, getQuickDraft, type ConversationOpenRequest } from "./command-board-store.js";
 import "./command-board-conversation-drawer.css";
 
 function DecisionRow({ item, objective, language, time, expanded, toggle, visit }: {
@@ -68,7 +68,8 @@ function DecisionRow({ item, objective, language, time, expanded, toggle, visit 
   </div>;
 }
 
-export function CommandBoardConversationDrawer({ objective, language, onDispatch, onVisitMission, boundaryRef, flow }: {
+export function CommandBoardConversationDrawer({ objective, language, onDispatch, onVisitMission, boundaryRef, flow, openRequest }: {
+  openRequest?: ConversationOpenRequest;
   onVisitMission: (missionId: string, returnToDecision: () => void) => void;
   objective: Objective; language: "en" | "ko"; onDispatch?: (value: CommodoreReferenceValue) => Promise<void>;
   boundaryRef?: RefObject<HTMLElement | null>;
@@ -117,6 +118,16 @@ export function CommandBoardConversationDrawer({ objective, language, onDispatch
     void loadCommodore(commodoreId);
     if (transcriptNeeded(commodoreId)) void loadTranscript(commodoreId);
   }, [commodoreId, server]);
+
+  // 같은 목표를 다시 눌러도 요청마다 한 번만 적용한다. 이후 필터 변경과 접힘은 그대로 둔다.
+  useLayoutEffect(() => {
+    if (!openRequest) return;
+    drawer.setOpen(true, openRequest);
+    const frame = requestAnimationFrame(() => {
+      if (drawer.read().open) list.current?.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [drawer, openRequest]);
 
   // 첫 열기 전에는 숨겨진 마크다운과 아바타를 만들지 않는다. 복원 시에도 상세보다 나중에 Esc 층을 등록한다.
   useLayoutEffect(() => { if (open) setActivated(true); }, [open]);
@@ -210,8 +221,7 @@ export function CommandBoardConversationDrawer({ objective, language, onDispatch
     const { text, sending } = draft.read();
     if (!(preset ?? text).trim() || sending) return;
     setError(null);
-    drawer.setDecisionsOnly(false);
-    drawer.setOpen(true);
+    drawer.setOpen(true, { decisionsOnly: false });
     input.current?.focus({ preventScroll: true });
     try {
       await draft.send(onDispatch ?? (async (body) => { await dispatchObjectivePrompt(commodoreId, id, body); }), preset);

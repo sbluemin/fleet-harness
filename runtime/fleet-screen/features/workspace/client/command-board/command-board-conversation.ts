@@ -9,6 +9,12 @@ import { actorName } from "../../../objectives/client/actors.js";
 import { decisionAnswerText } from "../../../objectives/client/decisions.js";
 import { getT } from "../../../objectives/client/i18n/index.js";
 
+export function conversationDecisionText(decision: Decision, language: "en" | "ko") {
+  const answer = decisionAnswerText(decision, getT(language)("objectives.decisions.declined"));
+  const title = plainFirstLine(decision.question.header ?? "") || plainFirstLine(answer) || plainFirstLine(decision.question.text);
+  return { title, answer };
+}
+
 interface ConversationLine {
   readonly id: string;
   readonly at: number;
@@ -108,8 +114,7 @@ export function projectObjectiveConversation({ objective, entries, live, asks, n
     });
   }
   for (const decision of objective.decisions ?? []) {
-    const answer = decisionAnswerText(decision, t("objectives.decisions.declined"));
-    const title = plainFirstLine(decision.question.header ?? "") || plainFirstLine(answer) || plainFirstLine(decision.question.text);
+    const { title, answer } = conversationDecisionText(decision, language);
     lines.push({ kind: "decision", id: `decision:${decision.id}`, at: decision.at, speaker: speakerOf(decision.by), title, answer, decision });
   }
   lines.sort((a, b) => a.at - b.at);

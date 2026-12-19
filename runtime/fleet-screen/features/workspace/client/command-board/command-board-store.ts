@@ -89,6 +89,10 @@ export function cardDraftKey(commodoreId: string, objectiveId: string): string {
   return `card:${encodeURIComponent(commodoreId)}:${encodeURIComponent(objectiveId)}`;
 }
 
+export interface ConversationOpenRequest {
+  readonly decisionsOnly: boolean;
+}
+
 // 접거나 시트를 나가도 각각 읽던 자리를 유지한다. 스크롤은 렌더링을 일으키지 않는다.
 // 목표 흐름 줄은 처음 열 때 펼쳐 둔다. 사람이 접거나 대화 서랍을 열면 그 값을 같은 서버 세션 동안 유지한다.
 function createConversationDrawer() {
@@ -106,7 +110,8 @@ function createConversationDrawer() {
       return () => { subscribers.delete(notify); };
     },
     // 목표 흐름 줄과 대화 서랍은 하나만 열린다: 대화를 열면 흐름이 접히고, 흐름을 펼치면 대화가 닫힌다.
-    setOpen: (open: boolean) => update(open ? { open, seen: true, flowOpen: false } : { open }),
+    setOpen: (open: boolean, request?: ConversationOpenRequest) =>
+      update(open ? { open, decisionsOnly: request?.decisionsOnly ?? current.decisionsOnly, seen: true, flowOpen: false } : { open }),
     setFlowOpen: (flowOpen: boolean) => update(flowOpen ? { flowOpen, open: false } : { flowOpen }),
     setDecisionsOnly: (decisionsOnly: boolean) => update({ decisionsOnly }),
     toggleDecision(id: string) {

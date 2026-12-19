@@ -1522,6 +1522,24 @@
   color: var(--text-secondary);
 }
 
+.command-board-card-conversation {
+  min-width: 0;
+  width: 100%;
+  padding: 2px 0;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  font-family: var(--font-ui);
+  text-align: left;
+  cursor: pointer;
+}
+
+.command-board-card-conversation:is(:hover, :focus-visible) {
+  background: var(--wash-hover);
+  color: var(--text-primary);
+}
+
+.command-board-card-conversation,
 .command-board-card-recent {
   margin-top: 5px;
   color: var(--text-secondary);
@@ -2948,7 +2966,7 @@
     align-items: start;
   }
 
-  .command-board-triage-list :is(.command-board-card-col-badge, .command-board-card-title, .command-board-review-pill, .command-board-holds-stack) {
+  .command-board-triage-list :is(.command-board-card-col-badge, .command-board-card-title, .command-board-card-conversation, .command-board-review-pill, .command-board-holds-stack) {
     grid-column: 1;
     justify-self: stretch;
     margin-block: 0;

@@ -19,6 +19,7 @@ import { isDueDateOverdue, useLocalTodayIso } from "../../../objectives/client/l
 import { missionTitle, type Objective, type ObjectiveMission, type ObjectivePersonHold, type PersonHoldTarget } from "@fleet-console/protocol/features/objectives/shared/types";
 import type { ObjectiveCluster } from "../../../objectives/shared/objective-clusters.js";
 import type { MongleState } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import { conversationDecisionText } from "./command-board-conversation.js";
 import { reconcileCommandBoardMoves } from "./command-board-store.js";
 import { useClusterIndex } from "../objective-clusters.js";
 
@@ -172,6 +173,22 @@ export interface CommandBoardSectionBucket {
   readonly commodores: readonly CommandBoardCommodore[];
 }
 
+function cardConversationSummary(
+  objective: Pick<Objective, "consultations" | "actions" | "actionCounts" | "decisions">,
+  language: "en" | "ko",
+) {
+  const consultations = objective.consultations.length;
+  const steers = objective.actionCounts?.steer ?? objective.actions?.filter((action) => action.kind === "steer").length ?? 0;
+  const decisions = objective.decisions.length;
+  if (!consultations && !steers && !decisions) return null;
+
+  let latest: Objective["decisions"][number] | undefined;
+  for (const decision of objective.decisions) {
+    if (!latest || (decision.updatedAt ?? decision.at) >= (latest.updatedAt ?? latest.at)) latest = decision;
+  }
+  return { consultations, steers, decisions, latestTitle: latest ? conversationDecisionText(latest, language).title : null };
+}
+
 export interface CommandBoardCardItem {
   readonly id: string;
   readonly commodoreId: string;
@@ -186,6 +203,7 @@ export interface CommandBoardCardItem {
   readonly needsAttention: boolean;
   readonly reviewNote: string | null;
   readonly personHolds: readonly ObjectivePersonHold[];
+  readonly conversationSummary: ReturnType<typeof cardConversationSummary>;
   readonly activityLine: string | null;
   readonly mongleState: MongleState;
   readonly objective: Objective;
@@ -510,6 +528,7 @@ export function useCommandBoardData(hydrate = true): {
         needsAttention,
         reviewNote,
         personHolds: holds,
+        conversationSummary: cardConversationSummary(objective, language),
         activityLine,
         mongleState,
         objective,

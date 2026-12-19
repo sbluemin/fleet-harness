@@ -233,6 +233,11 @@
     .command-board-chat-layer[data-open="true"] { transition-delay: 0s; }
     .command-board-chat-scrim { transition: opacity 230ms var(--ease-glide); }
     .command-board-chat:not([data-dragging]) { transition: transform 260ms cubic-bezier(.22, 1, .36, 1); }
+    /* 플로우에서 상세와 서랍이 같은 프레임에 나타나도 기존 열기 모션을 재생한다. */
+    @starting-style {
+      .command-board-detail-dock .command-board-chat-layer[data-open="true"] .command-board-chat { transform: translateY(100%); }
+      .command-board-detail-dock .command-board-chat-layer[data-open="true"] .command-board-chat-scrim { opacity: 0; }
+    }
     .command-board-chat-filter span::after { transition: transform var(--duration-fast) var(--ease-glide); }
     .command-board-chat-reason { transition: grid-template-rows var(--duration-base) var(--ease-glide); }
   }
