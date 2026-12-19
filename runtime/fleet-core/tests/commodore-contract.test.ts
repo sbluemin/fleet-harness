@@ -3459,7 +3459,7 @@ describe("commodore supervisor", () => {
     const id = ownership.create(); const peer = ownership.create();
     const store = createHostStore({ dirOf: entities.dirOf, commodoreIds: entities.ids, theatersOf: entities.theatersOf, theaterIdsOf: ownership.theaterIds, emit: () => {} });
     const taskforce = createTaskforceStore({ root: path.join(dir, "taskforce"), emit: () => {} });
-    const tf = taskforce.create({ name: "TF", topic: "topic", members: [id, peer] });
+    const tf = taskforce.create({ name: "TF", topic: "topic", members: [id, peer], initialQuestion: { text: "두 사령관 모두 확인해 주세요" } });
     const RATE = "API Error: 429 {\"type\":\"rate_limit_error\"}";
     let failure: string | null = null;
     const sent: string[] = [];

@@ -112,10 +112,11 @@ export function createTaskforceRoutes(
 
   return [
     { name: TASKFORCE_ROUTE_NAMES.list, method: "POST", summary: "List TaskForces with their last ledger preview.", handler: json(z.object({}).strict(), () => ({ taskforces: store.list() })) },
-    { name: TASKFORCE_ROUTE_NAMES.create, method: "POST", summary: "Create a TaskForce with at least two participating Commodores; the topic is posted as the created entry.", handler: json(taskforceCreateSchema, ({ name, topic, members }) => {
-      for (const member of members) known(member);
-      const { state, entry } = store.create({ name, topic, members });
-      return { taskforce: state, entry };
+    { name: TASKFORCE_ROUTE_NAMES.create, method: "POST", summary: "Create a TaskForce with at least two Commodores and optionally ask a first question.", handler: json(taskforceCreateSchema, (input, req) => {
+      for (const member of input.members) known(member);
+      const clientSendId = z.uuid().safeParse(req.headers?.["x-fleet-client-send"]).data;
+      const { state, ...entries } = store.create(input, clientSendId);
+      return { taskforce: state, ...entries };
     }) },
     { name: TASKFORCE_ROUTE_NAMES.read, method: "POST", summary: "Read a TaskForce with a page of its ledger, newest last.", handler: json(taskforceReadSchema, ({ taskforceId, limit, before }) => {
       const taskforce = read(taskforceId);

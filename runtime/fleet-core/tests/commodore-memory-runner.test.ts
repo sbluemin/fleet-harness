@@ -47,7 +47,7 @@ import {
 } from "../features/commodore/host/memory-consolidation-types.js";
 import { MEMORY_CONSOLIDATION_PROMPT } from "../features/commodore/host/prompt.js";
 import { createCommodoreStore } from "../features/commodore/host/store.js";
-import { COALESCE_MS, createCommodoreSupervisor } from "../features/commodore/host/supervisor.js";
+import { COALESCE_MS, TF_PERSON_QUIET_MS, createCommodoreSupervisor } from "../features/commodore/host/supervisor.js";
 import { createTaskforceStore } from "../features/commodore/host/taskforce/store.js";
 import { createCommodoreTools } from "../features/commodore/host/tools.js";
 import {
@@ -725,8 +725,9 @@ describe("commodore fleet-memory consolidation execution policy", () => {
 
     // 24시간 경과 + 5건 변경이지만 조용한 TaskForce 전용 턴 -> 유휴 정리를 깨우지 않는다.
     clock += CONSOLIDATION_INTERVAL_MS;
-    tfStore.create({ name: "Ops", topic: "Triage", members: [commodoreId, peerCommodoreId] });
-    await vi.advanceTimersByTimeAsync(COALESCE_MS + 50);
+    tfStore.create({ name: "Ops", topic: "Triage", members: [commodoreId, peerCommodoreId], initialQuestion: { text: "Triage check" } });
+    clock += TF_PERSON_QUIET_MS;
+    await vi.advanceTimersByTimeAsync(TF_PERSON_QUIET_MS + 50);
     expect(residentTurns).toBe(2);
     expect(isolatedCalls).toHaveLength(0);
 

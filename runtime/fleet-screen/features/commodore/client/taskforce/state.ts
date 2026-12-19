@@ -434,14 +434,15 @@ export function loadTaskforce(id: string, older = false, targetServer?: ServerSt
 export async function mutateTaskforce(route: Exclude<keyof typeof TASKFORCE_ROUTE_NAMES, "list" | "read" | "image">, body: unknown, onEntry?: (entry: TaskforceLedgerEntry) => void, clientSendId?: string): Promise<TaskforceState | undefined> {
   const { bucket, server } = resolveBucket();
   const owner = installedDeps;
-  const result = await taskforceRequestWithDeps<{ taskforce?: TaskforceState; entry?: TaskforceLedgerEntry; deleted?: string }>(owner, route, body, clientSendId);
+  const result = await taskforceRequestWithDeps<{ taskforce?: TaskforceState; entry?: TaskforceLedgerEntry; initialEntry?: TaskforceLedgerEntry; deleted?: string }>(owner, route, body, clientSendId);
   if (bucket.disposed || installedDeps !== owner) return;
   if (result.taskforce) {
     const id = result.taskforce.id;
     if ((readBucketTaskforce(bucket, id).state?.lastSeq ?? -1) <= (result.taskforce.lastSeq ?? 0)) rememberState(bucket, server, result.taskforce);
     if (result.entry) {
-      if (!bucket.snapshots.get(id)?.entries.some((entry) => entry.seq === result.entry?.seq)) noteSentBubbleEcho(clientSendId, String(result.entry.seq));
-      rememberEntries(bucket, id, [result.entry]);
+      const sent = result.initialEntry ?? result.entry;
+      if (sent.speaker.kind === "person" && !bucket.snapshots.get(id)?.entries.some((entry) => entry.seq === sent.seq)) noteSentBubbleEcho(clientSendId, String(sent.seq));
+      rememberEntries(bucket, id, result.initialEntry ? [result.entry, result.initialEntry] : [result.entry]);
       onEntry?.(result.entry);
     }
   }

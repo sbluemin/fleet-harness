@@ -34,6 +34,18 @@
 .taskforce-dialog small { color: var(--text-tertiary); font-size: var(--t-sm); }
 .taskforce-dialog footer { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 16px 12px 22px; border-top: 1px solid var(--hairline); }
 .taskforce-dialog footer > span { display: flex; gap: 8px; }
+.taskforce-create-mode, .taskforce-create-recipients { display: flex; gap: 4px; min-width: 0; }
+.taskforce-create-mode { padding: 3px; border-radius: var(--taskforce-radius-row); background: var(--wash-hover); }
+.taskforce-create-mode button, .taskforce-create-recipients button { padding: 7px 10px; border: 0; border-radius: var(--taskforce-radius-member); background: transparent; color: var(--text-secondary); font: inherit; font-size: var(--t-sm); cursor: pointer; }
+.taskforce-create-mode button { flex: 1; }
+.taskforce-create-mode button[aria-pressed="true"] { background: var(--surface-panel); color: var(--text-primary); font-weight: var(--weight-bold); }
+.taskforce-create-hint { margin-top: -8px; text-align: center; }
+.taskforce-create-recipients { flex-wrap: wrap; }
+.taskforce-create-recipients button { max-width: 100%; overflow-wrap: anywhere; }
+.taskforce-create-recipients button[aria-pressed="true"] { background: var(--wash-hover); color: var(--text-primary); font-weight: var(--weight-medium); }
+.taskforce-create-recipients button::before { content: "✓"; margin-right: 5px; visibility: hidden; }
+.taskforce-create-recipients button[aria-pressed="true"]::before { visibility: visible; }
+.taskforce-create-mode button:hover:not(:disabled), .taskforce-create-recipients button:hover:not(:disabled) { box-shadow: var(--focus-face); }
 /* 만들기 footer — 확인 팝업과 같은 반반 알약 두 개. 좌우 여백은 본문(22px)과 맞춘다. */
 .taskforce-create-foot { padding: 12px 22px; }
 /* 직접 자식인 단추는 basis에 자기 padding이 들어가 반쪽이 넓어진다 — 두 반 모두 span으로
