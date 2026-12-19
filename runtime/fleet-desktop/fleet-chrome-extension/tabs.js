@@ -663,7 +663,6 @@ function extractCursorMeta(result) {
         x: raw.x,
         y: raw.y,
         kind: raw.kind === "click" ? "click" : "move",
-        label: typeof raw.label === "string" ? raw.label : undefined,
       },
     };
   }
@@ -688,16 +687,14 @@ async function handlePageAction(owner, participant, action, input) {
 
     if (controlByChromeTab.get(tab.id) !== control) throw new Error("chrome_control_released");
     if (cursor) {
-      const nextLabel = control.label;
       control.cursor = { x: cursor.x, y: cursor.y, kind: cursor.kind };
-      control.label = nextLabel;
       const latestTab = await getChromeTabSafe(tab.id);
       const sync = await syncOverlay(tab.id, {
         url: latestTab?.url,
         x: cursor.x,
         y: cursor.y,
         kind: cursor.kind,
-        label: nextLabel,
+        label: control.label,
       });
       control.overlayActive = sync.active;
       control.overlayReason = sync.active ? null : (sync.reason ?? "overlay_failed");
