@@ -44,7 +44,7 @@ export interface WslHost {
 const DISTRO_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/u;
 /** Utility distributions other products keep for themselves; they have no user to run a Console as. */
 const UTILITY_DISTRO = /^(docker-desktop|rancher-desktop)/u;
-const LIST_TIMEOUT_MS = 5_000;
+export const WSL_LIST_TIMEOUT_MS = 5_000;
 const DEFAULT_TIMEOUT_MS = 30_000;
 const QUOTE_FREE = /^[A-Za-z0-9 _./:=@&>|+-]+$/u;
 
@@ -130,12 +130,12 @@ export function createWslHost(platform: NodeJS.Platform = process.platform, env:
   }
 
   async function listDistros(): Promise<readonly WslDistro[] | null> {
-    const listed = await run(["--list", "--verbose"], {}, LIST_TIMEOUT_MS, "utf16le");
+    const listed = await run(["--list", "--verbose"], {}, WSL_LIST_TIMEOUT_MS, "utf16le");
     return listed.code === 0 ? parseWslDistroList(listed.stdout) : null;
   }
 
   async function wsl2Unavailable(): Promise<boolean> {
-    const status = await run(["--status"], {}, LIST_TIMEOUT_MS, "utf16le");
+    const status = await run(["--status"], {}, WSL_LIST_TIMEOUT_MS, "utf16le");
     return isWsl2UnavailableStatus(`${status.stdout}\n${status.stderr}`);
   }
 

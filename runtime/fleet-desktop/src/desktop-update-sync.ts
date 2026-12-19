@@ -13,6 +13,8 @@ import { isLoopbackConsoleOrigin } from "./console-links.js";
 import { consumeDesktopSse, parseDesktopSseEvent } from "./desktop-event-stream.js";
 import { HOME_REQUIRED_API_MINOR, parseApiContractInfo } from "./home-contract.js";
 import { followLegacyHomeUpdate } from "./legacy-home-update.js";
+import { MANAGED_PROOF_GRACE_MS } from "./managed-connections.js";
+import { WSL_LIST_TIMEOUT_MS } from "./wsl-host.js";
 
 export interface DelegatedUpdate {
   readonly kind: "delegated";
@@ -34,6 +36,8 @@ interface SubscriptionDeps {
 }
 interface Subscription {
   connection: ManagedBrowserConnection;
+  prove(): void;
+  retain?(): boolean;
   stop(): void;
   flush?(): Promise<void>;
 }
@@ -88,7 +92,7 @@ function offer(value: unknown, lease: UpdateManagerLease, version: string): valu
     && typeof data.size === "number" && Number.isSafeInteger(data.size) && data.size > 0 && typeof data.sha256 === "string" && /^[a-f0-9]{64}$/i.test(data.sha256);
 }
 
-/** 브라우저 호스팅의 유예 기간과 무관하다. 이번에 증명된 연결만 매번 넘긴다. */
+/** 새 구독과 업데이트 실행은 이번에 증명된 연결에만 허용한다. */
 export function createManagedUpdateSubscriptions(deps: SubscriptionDeps) {
   const instanceId = randomUUID();
   const fetcher = deps.fetch ?? globalThis.fetch;
@@ -106,9 +110,29 @@ export function createManagedUpdateSubscriptions(deps: SubscriptionDeps) {
     let backoff = 1_000;
     let attempt: AbortController | undefined;
     const consumed = new Set<string>();
-    const sub: Subscription = { connection, stop() { clearTimeout(retry); attempt?.abort(); } };
+    let expiry: NodeJS.Timeout | undefined;
+    let provenAt = 0;
+    let retained = false;
+    let proofGeneration = 0;
+    function expire() {
+      if (!current()) return;
+      subscriptions.delete(key);
+      sub.stop();
+    }
+    const sub: Subscription = {
+      connection,
+      prove() {
+        retained = false;
+        if (role !== "wsl") return;
+        provenAt = now();
+        clearTimeout(expiry);
+        expiry = setTimeout(expire, MANAGED_PROOF_GRACE_MS);
+      },
+      stop() { clearTimeout(expiry); clearTimeout(retry); attempt?.abort(); },
+    };
     subscriptions.set(key, sub);
     const current = () => !stopped && subscriptions.get(key) === sub;
+    sub.prove();
     async function connect() {
       if (!current()) return;
       const controller = attempt = new AbortController();
@@ -164,6 +188,19 @@ export function createManagedUpdateSubscriptions(deps: SubscriptionDeps) {
           headers: { ...managedBrowserHeaders(connection), [UPDATE_MANAGER_LEASE_HEADER]: held.leaseId, Accept: "text/event-stream" } });
         if (!live() || response.status !== 200 || !response.body) throw new Error("manager_unavailable");
         backoff = 1_000;
+        // 열린 스트림만 유예할 수 있다. 임대 갱신과 실패 보고는 계속하되 새 작업은 받지 않는다.
+        if (role === "wsl") sub.retain = () => {
+          if (!live()) return false;
+          // 세 번째 15초 주기 조회가 끝나도록 마지막 증명부터 목록 조회 한 번만 더 기다린다.
+          // 45초를 넘겨 실패가 관측되면 settle에서 빠져 이 타이머보다 먼저 종료한다.
+          if (!retained) {
+            clearTimeout(expiry);
+            expiry = setTimeout(expire, provenAt + MANAGED_PROOF_GRACE_MS + WSL_LIST_TIMEOUT_MS - now());
+          }
+          retained = true;
+          proofGeneration++;
+          return true;
+        };
         sub.flush = async () => {
           const entry = pending.get(key);
           if (!live() || !entry || entry.serverId !== serverId) return;
@@ -173,6 +210,9 @@ export function createManagedUpdateSubscriptions(deps: SubscriptionDeps) {
         };
         void sub.flush().catch(() => controller.abort());
         async function execute(data: UpdateManagerOffer) {
+          // 재증명되더라도 유예 전의 늦은 승인 응답으로 작업을 계속하지 않는다.
+          const proof = proofGeneration;
+          const authorized = () => proof === proofGeneration && live();
           const { operationId, generation, targetVersion, size, sha256 } = data;
           const binding = { operationId, generation, claimId: randomUUID(), leaseId: held.leaseId };
           const claimDeadline = now() + data.remainingMs;
@@ -182,22 +222,23 @@ export function createManagedUpdateSubscriptions(deps: SubscriptionDeps) {
             const budget = step === "stopping" ? UPDATE_MANAGER_STOP_ACK_MS : UPDATE_MANAGER_COMMIT_MS;
             const start = now();
             const ack = await send("progress", { ...binding, step, seq }, budget);
-            if (!live() || now() - start >= budget || ack.ok !== true || ack.operationId !== operationId || ack.generation !== generation || ack.seq !== seq) throw new Error("handoff_aborted");
+            if (!authorized() || now() - start >= budget || ack.ok !== true || ack.operationId !== operationId || ack.generation !== generation || ack.seq !== seq) throw new Error("handoff_aborted");
           };
           let reason: UpdateManagerFailure | undefined;
           try {
+            if (retained) throw new Error("handoff_aborted");
             await deps.run({ kind: "delegated", connection, serverId, fromVersion: version, targetVersion, artifact: { size, sha256 },
               async claim() {
                 await proveServer(false);
-                if (!live() || claimed || now() >= claimDeadline) throw new Error("handoff_aborted");
+                if (!authorized() || claimed || now() >= claimDeadline) throw new Error("handoff_aborted");
                 const decision = await send("claim", binding);
-                if (!live() || decision.decision !== "commit" || decision.operationId !== operationId || decision.generation !== generation) throw new Error("handoff_aborted");
+                if (!authorized() || decision.decision !== "commit" || decision.operationId !== operationId || decision.generation !== generation) throw new Error("handoff_aborted");
                 claimed = true;
                 await advance("downloading", 1);
               },
               async permit() {
                 await proveServer(false);
-                if (!live() || !claimed || permitted) throw new Error("handoff_aborted");
+                if (!authorized() || !claimed || permitted) throw new Error("handoff_aborted");
                 await advance("stopping", 2);
                 permitted = true;
               },
@@ -230,6 +271,12 @@ export function createManagedUpdateSubscriptions(deps: SubscriptionDeps) {
       finally {
         controller.abort();
         clearTimeout(renew); clearTimeout(idle);
+        // 이미 열린 WSL 스트림이 끊기면 다음 증명에서만 다시 시작한다.
+        if (current() && sub.retain) {
+          subscriptions.delete(key);
+          sub.stop();
+        }
+        delete sub.retain;
         delete sub.flush;
         const held = lease as UpdateManagerLease | undefined;
         if (held) void managerRequest(`${origin}${UPDATE_MANAGER_PATH}/lease`, {
@@ -244,12 +291,13 @@ export function createManagedUpdateSubscriptions(deps: SubscriptionDeps) {
     }
     void connect();
   }
-  function sync(proven: readonly ManagedBrowserConnection[]) {
+  function sync(proven: readonly ManagedBrowserConnection[], retainedWsl: readonly ManagedBrowserConnection[] = []) {
     if (stopped || paused) return;
     const wanted = new Map(proven.filter((c) => isLoopbackConsoleOrigin(c.origin) && (c.key === "home" ? c.accessPath === "loopback" : c.accessPath === "wsl" && c.key.startsWith("wsl:"))).map((c) => [c.key, c]));
     for (const [key, sub] of subscriptions) {
       const next = wanted.get(key);
-      if (next && same(sub.connection, next)) continue;
+      if (next && same(sub.connection, next)) { sub.prove(); continue; }
+      if (!next && retainedWsl.some((c) => c.key === key && same(sub.connection, c)) && sub.retain?.()) continue;
       subscriptions.delete(key); sub.stop();
     }
     for (const [key, connection] of wanted) if (!subscriptions.has(key)) start(connection);
