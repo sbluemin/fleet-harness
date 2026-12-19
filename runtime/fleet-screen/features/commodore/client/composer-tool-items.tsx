@@ -27,7 +27,7 @@ export function composerToolItems(
     return {
       id, label, desc: detail,
       title: `${label} · ${detail}`,
-      searchText: ref.kind === "tab" ? "tab 탭" : ref.id === "browser" ? "fleet browser 플릿 브라우저" : "fleet computer 플릿 컴퓨터",
+      searchText: ref.kind === "tab" ? "tab 탭" : ref.id === "browser" ? "fleetbrowser 플릿브라우저" : "fleetcomputer 플릿컴퓨터",
       tone: inline.tone,
       icon: ref.kind === "tab" ? <ComposerPluginIcon iconUrl={favicon} fallback="browser" /> : <ComposerRefIcon name={inline.iconKey} />,
       disabled: !!reason || full || checked,
