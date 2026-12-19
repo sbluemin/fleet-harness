@@ -1,10 +1,13 @@
 import {
   ACESFilmicToneMapping,
   AdditiveBlending,
+  BackSide,
+  BasicDepthPacking,
   BufferAttribute,
   BufferGeometry,
   CircleGeometry,
   Color,
+  DataTexture,
   DoubleSide,
   DynamicDrawUsage,
   GLSL3,
@@ -15,6 +18,7 @@ import {
   Matrix4,
   Mesh,
   MeshBasicMaterial,
+  MeshDepthMaterial,
   MeshLambertMaterial,
   MeshStandardMaterial,
   NormalBlending,
@@ -326,6 +330,8 @@ export interface WorldRuntimeConfig {
   /** WebGL 컨텍스트 유실/복구 시 UI 복구 안내와 동기화한다. */
   readonly onContextLost?: (() => void) | undefined;
   readonly onContextRestored?: (() => void) | undefined;
+  /** 초기 셰이더 예열 시작("compiling") 및 첫 WebGL 프레임 완료("ready") 상태를 UI 베일과 동기화한다. */
+  readonly onBootStateChange?: ((state: "compiling" | "ready") => void) | undefined;
 }
 
 export interface WorldRuntimeHandle {
@@ -756,8 +762,6 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
   renderer.info.autoReset = false;
   // 프로덕션 번들에서는 Three.js 공식 권장대로 셰이더 컴파일마다 동기 GPU 플러시(getProgramInfoLog)를 유발하는 디버그 검증을 끈다.
   renderer.debug.checkShaderErrors = Boolean((import.meta as { readonly env?: { readonly DEV?: boolean } }).env?.DEV);
-  // 최초 발걸음 rAF에서 macOS CoreAudio HAL 동기 초기화(~140ms)가 튀지 않도록 웜홀 진입 시 1회 예열한다.
-  prewarmWorldAudio();
 
   // 중첩 런타임(StrictMode·빠른 재진입·재시도)에서 먼저 끝난 런타임이 공용 풀을 해제하지 못하도록 참조를 잡는다.
   acquireSharedMongleRigResources();
@@ -769,13 +773,19 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
   camera.position.set(0, 5.2, 16.5);
   camera.lookAt(0, 1.1, 4.0);
 
-  // PMREM 기반 IBL 환경맵: 돌·목재·기와·금속 PBR 재질에 은은한 하늘 반사와 깊이감을 부여한다.
-  const pmremGenerator = new PMREMGenerator(renderer);
-  const envRoom = new RoomEnvironment();
-  const envRT = pmremGenerator.fromScene(envRoom, 0.04);
-  envRoom.dispose();
-  scene.environment = envRT.texture;
-  scene.environmentIntensity = 0.42;
+  // PMREM 기반 IBL 환경맵은 React 커밋 useEffect에서 동기 GetProgramiv 스톨을 일으키지 않도록
+  // 첫 양보 프레임(ensureEnvironmentMap)에서 1회 생성한 뒤 셰이더 예열을 시작한다.
+  let pmremGenerator: PMREMGenerator | null = null;
+  let envRT: WebGLRenderTarget | null = null;
+  const ensureEnvironmentMap = (): void => {
+    if (disposed || contextLost || envRT) return;
+    pmremGenerator = new PMREMGenerator(renderer);
+    const envRoom = new RoomEnvironment();
+    envRT = pmremGenerator.fromScene(envRoom, 0.04);
+    envRoom.dispose();
+    scene.environment = envRT.texture;
+    scene.environmentIntensity = 0.42;
+  };
 
   // EffectComposer + 2x MSAA HalfFloat + 5단 UnrealBloomPass:
   // 절전(eco) 모드에서는 할당을 건너뛰어 VRAM을 절감하고, 일반/고품질 모드에서는 진입 시
@@ -820,6 +830,25 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
   let contextLost = false;
   let currentGraphicsQuality: WorldGraphicsQuality = "auto";
   let prewarmTimeoutId: number | null = null;
+  let bootStepRafId: number | null = null;
+  let bootStepTimerId: number | null = null;
+  let tier2PrewarmTimerId: number | null = null;
+  let audioPrewarmTimerId: number | null = null;
+  let bootGeneration = 0;
+  let bootSnapshotReady = false;
+  let pendingBootSnapshot: WorldSnapshot | null = null;
+  let pendingBootSpawnVillage: WorldVillageSpec | null = null;
+  let prewarmCompleted = false;
+  // 선컴파일된 셰이더 프로그램이 Three.js onMaterialDispose의 gl.deleteProgram으로 즉시 회수되지 않도록
+  // 더미 머티리얼은 컨텍스트 유실 또는 dispose() 시점까지 유지한다.
+  const retainedPrewarmDisposables: (() => void)[] = [];
+  const flushRetainedPrewarmDisposables = (): void => {
+    while (retainedPrewarmDisposables.length > 0) {
+      const fn = retainedPrewarmDisposables.pop();
+      fn?.();
+    }
+  };
+  let firstFrameNotified = false;
   let bloomPrewarmed = false;
   let loopStarted = false;
   let renderedFrames = 0;
@@ -834,6 +863,44 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
   } = { calls: 0, triangles: 0, geometries: 0, textures: 0, programs: 0, bloomEnabled: false };
   let occluderRefreshQueued = false;
 
+  const cancelBootTimers = (): void => {
+    if (prewarmTimeoutId !== null) {
+      window.clearTimeout(prewarmTimeoutId);
+      prewarmTimeoutId = null;
+    }
+    if (bootStepRafId !== null) {
+      window.cancelAnimationFrame(bootStepRafId);
+      bootStepRafId = null;
+    }
+    if (bootStepTimerId !== null) {
+      window.clearTimeout(bootStepTimerId);
+      bootStepTimerId = null;
+    }
+    if (tier2PrewarmTimerId !== null) {
+      window.clearTimeout(tier2PrewarmTimerId);
+      tier2PrewarmTimerId = null;
+    }
+    if (audioPrewarmTimerId !== null) {
+      window.clearTimeout(audioPrewarmTimerId);
+      audioPrewarmTimerId = null;
+    }
+  };
+
+  const scheduleNextBootTick = (fn: () => void): void => {
+    if (disposed || contextLost) return;
+    if (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function" && !document.hidden) {
+      bootStepRafId = window.requestAnimationFrame(() => {
+        bootStepRafId = null;
+        if (!disposed && !contextLost) fn();
+      });
+    } else {
+      bootStepTimerId = window.setTimeout(() => {
+        bootStepTimerId = null;
+        if (!disposed && !contextLost) fn();
+      }, 0);
+    }
+  };
+
   const scheduleCameraOccluderRefresh = (): void => {
     if (disposed || occluderRefreshQueued) return;
     occluderRefreshQueued = true;
@@ -844,16 +911,29 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     });
   };
 
-  const prewarmObjectShaders = (object: Object3D): void => {
-    if (disposed || contextLost) return;
+  const compileObjectShaders = (object: Object3D): Promise<void> => {
+    if (disposed || contextLost) return Promise.resolve();
     const prevTarget = renderer.getRenderTarget();
     renderer.setRenderTarget(null);
-    void renderer.compileAsync(object, camera, scene).catch(() => {});
+    const compileTasks: Promise<unknown>[] = [
+      renderer.compileAsync(object, camera, scene).catch(() => {}),
+    ];
     if (currentGraphicsQuality !== "eco" && bloomPipeline) {
       renderer.setRenderTarget(bloomPipeline.msaaTarget);
-      void renderer.compileAsync(object, camera, scene).catch(() => {});
+      compileTasks.push(renderer.compileAsync(object, camera, scene).catch(() => {}));
     }
     renderer.setRenderTarget(prevTarget);
+    // 비정상 드라이버에서 compileAsync가 영구 대기하지 않도록 상한을 둔다.
+    return Promise.race([
+      Promise.all(compileTasks).then(() => undefined),
+      new Promise<void>((resolve) => {
+        window.setTimeout(resolve, 8_000);
+      }),
+    ]);
+  };
+
+  const onAssetMounted = (_object: Object3D): void => {
+    if (disposed || contextLost) return;
     if (meadow.getCameraOccluderObjects().length > 0) {
       scheduleCameraOccluderRefresh();
     }
@@ -861,7 +941,9 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
 
   const skyLighting = createSkyAndLighting(scene);
   const meadow = createMeadowScene(scene, {
-    onAssetMounted: prewarmObjectShaders,
+    onAssetMounted,
+    compileObject: compileObjectShaders,
+    isBootReady: () => prewarmCompleted,
     isReducedMotion: config.isReducedMotion,
   }) as MeadowSceneS8;
   skyLighting.setGroundHeightSampler(meadow.getGroundHeight);
@@ -1173,7 +1255,6 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
 
   let currentLifecycle: WorldLifecycleState = "diving";
   let currentResumeDive = false;
-  let prewarmCompleted = false;
   let currentTimeMode: WorldTimeMode = "day";
   let currentCameraMode: WorldCameraMode = "follow";
   let currentInteractionMode: WorldInteractionMode = "closed";
@@ -4478,6 +4559,10 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       renderer.render(scene, camera);
     }
     renderedFrames += 1;
+    if (!firstFrameNotified) {
+      firstFrameNotified = true;
+      config.onBootStateChange?.("ready");
+    }
     lastRenderStats.calls = renderer.info.render.calls;
     lastRenderStats.triangles = renderer.info.render.triangles;
     lastRenderStats.geometries = renderer.info.memory.geometries;
@@ -4572,98 +4657,401 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
   };
   document.addEventListener("visibilitychange", onDocVisibilityChange);
 
+  const collectPrewarmTiers = (): { readonly tier1: Object3D[]; readonly tier2: Object3D[] } => {
+    const tier1Keys = new Set<string>();
+    const tier1: Object3D[] = [];
+    const tier2Map = new Map<string, Object3D>();
+
+    const visit = (obj: Object3D, parentVisible: boolean): void => {
+      const effectiveVisible = parentVisible && obj.visible;
+      const renderable = obj as Object3D & {
+        readonly isMesh?: boolean;
+        readonly isInstancedMesh?: boolean;
+        readonly isSkinnedMesh?: boolean;
+        readonly isPoints?: boolean;
+        readonly isLine?: boolean;
+        readonly isSprite?: boolean;
+        readonly material?: { readonly id: number } | readonly { readonly id: number }[];
+        readonly geometry?: BufferGeometry;
+        readonly instanceColor?: InstancedBufferAttribute | null;
+      };
+      if (
+        (renderable.isMesh || renderable.isPoints || renderable.isLine || renderable.isSprite)
+        && renderable.material
+      ) {
+        const mats = Array.isArray(renderable.material) ? renderable.material : [renderable.material];
+        const isInst = renderable.isInstancedMesh ? 1 : 0;
+        const hasInstColor = renderable.isInstancedMesh && renderable.instanceColor != null ? 1 : 0;
+        const hasVertColor = renderable.geometry?.getAttribute("color") ? 1 : 0;
+        const isSkinned = renderable.isSkinnedMesh ? 1 : 0;
+        const recvShadow = obj.receiveShadow ? 1 : 0;
+        const castShadow = obj.castShadow ? 1 : 0;
+        let needsTier1 = false;
+        const tier2Keys: string[] = [];
+        for (let i = 0; i < mats.length; i += 1) {
+          const mat = mats[i];
+          if (!mat) continue;
+          const key = `${mat.id}|${isInst}|${hasInstColor}|${hasVertColor}|${isSkinned}|${recvShadow}|${castShadow}|${obj.type}`;
+          if (effectiveVisible) {
+            if (!tier1Keys.has(key)) {
+              tier1Keys.add(key);
+              tier2Map.delete(key);
+              needsTier1 = true;
+            }
+          } else if (!tier1Keys.has(key) && !tier2Map.has(key)) {
+            tier2Keys.push(key);
+          }
+        }
+        if (needsTier1) {
+          tier1.push(obj);
+        } else if (tier2Keys.length > 0) {
+          for (let i = 0; i < tier2Keys.length; i += 1) {
+            tier2Map.set(tier2Keys[i]!, obj);
+          }
+        }
+      }
+      const children = obj.children;
+      for (let i = 0; i < children.length; i += 1) {
+        visit(children[i]!, effectiveVisible);
+      }
+    };
+
+    visit(scene, true);
+    return { tier1, tier2: [...new Set(tier2Map.values())] };
+  };
+
   const prewarmAllShaders = (): void => {
     if (disposed || contextLost) return;
+    const gen = ++bootGeneration;
+    cancelBootTimers();
+    config.onBootStateChange?.("compiling");
+
+    // 1단계: PMREM 환경맵 + 하늘 텍스처 초기화 + 첫 프레임 가시성 사전 동기화를 마운트 직후 양보 프레임에서 분리 실행한다.
+    ensureEnvironmentMap();
     for (const tex of skyLighting.getPrewarmTextures()) {
       renderer.initTexture(tex);
     }
-    // 완료 축하 연출(전령 광선·풍등·파티클)이 최초 발동 시 사용하는 비인스턴스 표준 머티리얼 변형을
-    // 웜홀 진입 중에 비동기 선컴파일해 목표 완료 순간의 getProgramInfoLog 스톨을 제거한다.
-    const fxPrewarmGeo = new SphereGeometry(0.01, 4, 3);
-    const fxPrewarmStdMat = new MeshStandardMaterial({
-      color: 0xfbbf24,
-      emissive: 0xfbbf24,
-      emissiveIntensity: 1.15,
-      roughness: 0.3,
-    });
-    const fxPrewarmStdTransMat = new MeshStandardMaterial({
-      color: 0xffd27d,
-      emissive: 0xff9f38,
-      emissiveIntensity: 1.4,
-      roughness: 0.4,
-      transparent: true,
-      opacity: 0.9,
-    });
-    const fxPrewarmBasicMat = new MeshBasicMaterial({ color: 0xffffff });
-    const fxPrewarmGroup = new Group();
-    fxPrewarmGroup.visible = false;
-    fxPrewarmGroup.add(
-      new Mesh(fxPrewarmGeo, fxPrewarmStdMat),
-      new Mesh(fxPrewarmGeo, fxPrewarmStdTransMat),
-      new Mesh(fxPrewarmGeo, fxPrewarmBasicMat),
+    // 첫 tick() 진입 시 각 서브시스템 update()·프러스텀 동기화가 visible을 뒤집어
+    // 1차 컴파일을 우회하는 일이 없도록 dt=0으로 초기 가시 상태를 맞춘다.
+    playerPosVec.set(playerCtrl.player.x, playerCtrl.player.y, playerCtrl.player.z);
+    skyLighting.update(0, 0, currentTimeMode, playerPosVec, commanderPositions, camera.quaternion, camera.position);
+    livingWorkflowCtx.nightFactor = skyLighting.nightFactor;
+    livingWorkflowCtx.snowFactor = currentWeather === "snow" ? 1 : 0;
+    livingWorkflowCtx.flightAltitude = playerCtrl.player.flightAlt;
+    livingWorkflowCtx.reducedMotion = config.isReducedMotion();
+    livingWorkflowCamScratch.x = camera.position.x;
+    livingWorkflowCamScratch.z = camera.position.z;
+    livingWorkflowFx.update(0, 0, currentVillages, currentActors, livingWorkflowCtx);
+    meadow.update(
+      0,
+      0,
+      skyLighting.nightFactor,
+      skyLighting.sunDir,
+      camera.quaternion,
+      getLiveActorPosition,
+      camera.position,
+      playerCtrl.player.flightAlt,
     );
-    scene.add(fxPrewarmGroup);
-
-    const prevTarget = renderer.getRenderTarget();
-    renderer.setRenderTarget(null);
-    const tasks: Promise<unknown>[] = [
-      renderer.compileAsync(scene, camera).catch(() => {}),
-    ];
-    // 주간 최초 진입 시에는 직접 렌더(renderTarget=null)만 사용하므로 HalfFloat MSAA 블룸 셰이더 2중 컴파일과
-    // 동기 composer.render() PSO 스톨을 생략하고, 야간·블룸 진입 시 지연 선컴파일한다.
-    let warmBloom: BloomComposerPipeline | null = null;
-    if (currentGraphicsQuality !== "eco" && skyLighting.nightFactor > 0.02) {
-      bloomPrewarmed = true;
-      warmBloom = ensureBloomPipeline();
-      tasks.push(prewarmBloomShaders(warmBloom));
+    villageAura.update(
+      0,
+      0,
+      skyLighting.nightFactor,
+      camera.quaternion,
+      currentVillages,
+      currentActors,
+      camera.position,
+      playerCtrl.player.flightAlt,
+    );
+    syncViewProjAndDecorFrustum();
+    aoBlobInstanced.visible = true;
+    if (actorRigs.size > 0) {
+      farActorProxyInst.visible = true;
     }
-    scene.remove(fxPrewarmGroup);
-    renderer.setRenderTarget(prevTarget);
 
-    if (prewarmTimeoutId !== null) {
-      window.clearTimeout(prewarmTimeoutId);
-      prewarmTimeoutId = null;
-    }
-    let finished = false;
-    let bloomPsoWarmed = false;
-    const warmBloomPso = (): void => {
-      if (bloomPsoWarmed || disposed || contextLost || !warmBloom || currentGraphicsQuality === "eco") return;
-      bloomPsoWarmed = true;
-      // HalfFloat 2x MSAA 렌더타겟과 Metal/ANGLE PSO를 비동기 선컴파일 완료 직후 1회 선구축해
-      // 최초 노을·야간·블룸 전환 시 드라이버 PSO 생성 스톨과 타임아웃 중 미컴파일 셰이더 동기 스톨을 모두 제거한다.
-      try {
-        warmBloom.bloomPass.enabled = true;
-        warmBloom.composer.render();
-        warmBloom.bloomPass.enabled = false;
-      } catch {
-        // 컨텍스트 유실 등 비정상 상태는 일반 렌더 루프로 위임한다.
+    // 다음 프레임으로 양보해 2D 웜홀 애니메이션이 끊기지 않게 유지한 뒤 2단계(가시 셰이더 청크 컴파일)를 시작한다.
+    scheduleNextBootTick(() => {
+      if (disposed || contextLost || gen !== bootGeneration) return;
+
+      const { tier1, tier2 } = collectPrewarmTiers();
+      const tasks: Promise<unknown>[] = [];
+
+      // 그림자 깊이 셰이더(MeshDepthMaterial, WebGL2 PCFShadowMap의 BasicDepthPacking)는
+      // renderer.compileAsync(scene)이 컴파일하지 않아 첫 프레임 WebGLShadowMap.render()와 GLB 마운트 시
+      // 동기 GetProgramiv 스톨(600~1400ms)을 유발한다.
+      // targetScene=scene을 전달해 USE_SHADOWMAP·SHADOWMAP_TYPE_PCF 매크로를 일치시킨 뒤
+      // BackSide/DoubleSide × map(alphaTest) × Mesh/InstancedMesh(+instanceColor) 변형을 청크로 선컴파일한다.
+      const depthPrewarmGeo = new SphereGeometry(0.01, 4, 3);
+      const depthAlphaTex = new DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
+      depthAlphaTex.needsUpdate = true;
+      const depthRT = renderer.shadowMap.enabled ? new WebGLRenderTarget(1, 1) : null;
+      const depthCam = new OrthographicCamera(-1, 1, 1, -1, 0.1, 10);
+      const depthPrewarmSet = new Set<Object3D>();
+      const depthPrewarmMats: MeshDepthMaterial[] = [];
+      const depthPrewarmInsts: InstancedMesh[] = [];
+      const depthColor = new Color(1, 1, 1);
+      const depthSides = [BackSide, DoubleSide] as const;
+      const depthAlphaModes = [false, true] as const;
+      const depthKindModes = ["mesh", "inst", "instColor"] as const;
+      if (renderer.shadowMap.enabled) {
+        for (const side of depthSides) {
+          for (const useAlpha of depthAlphaModes) {
+            for (const kind of depthKindModes) {
+              const mat = new MeshDepthMaterial(
+                useAlpha
+                  ? { depthPacking: BasicDepthPacking, side, map: depthAlphaTex }
+                  : { depthPacking: BasicDepthPacking, side },
+              );
+              depthPrewarmMats.push(mat);
+              if (kind === "mesh") {
+                const mesh = new Mesh(depthPrewarmGeo, mat);
+                depthPrewarmSet.add(mesh);
+                tier1.push(mesh);
+              } else {
+                const inst = new InstancedMesh(depthPrewarmGeo, mat, 1);
+                if (kind === "instColor") {
+                  inst.setColorAt(0, depthColor);
+                }
+                depthPrewarmInsts.push(inst);
+                depthPrewarmSet.add(inst);
+                tier1.push(inst);
+              }
+            }
+          }
+        }
       }
-    };
-    const finish = (shadersReady: boolean): void => {
-      if (finished) return;
-      finished = true;
-      prewarmCompleted = true;
-      if (prewarmTimeoutId !== null) {
-        window.clearTimeout(prewarmTimeoutId);
-        prewarmTimeoutId = null;
+      let depthPrewarmTempDisposed = false;
+      const disposeDepthPrewarmTemp = (): void => {
+        if (depthPrewarmTempDisposed) return;
+        depthPrewarmTempDisposed = true;
+        for (let i = 0; i < depthPrewarmInsts.length; i += 1) {
+          depthPrewarmInsts[i]!.dispose();
+        }
+        depthRT?.dispose();
+        depthPrewarmGeo.dispose();
+      };
+      retainedPrewarmDisposables.push(() => {
+        disposeDepthPrewarmTemp();
+        for (let i = 0; i < depthPrewarmMats.length; i += 1) {
+          depthPrewarmMats[i]!.dispose();
+        }
+        depthAlphaTex.dispose();
+      });
+
+      // 주간 최초 진입 시에는 직접 렌더(renderTarget=null)만 사용하므로 HalfFloat MSAA 블룸 셰이더 2중 컴파일과
+      // 동기 composer.render() PSO 스톨을 생략하고, 야간·블룸 진입 시 지연 선컴파일한다.
+      let warmBloom: BloomComposerPipeline | null = null;
+      if (currentGraphicsQuality !== "eco" && skyLighting.nightFactor > 0.02) {
+        bloomPrewarmed = true;
+        warmBloom = ensureBloomPipeline();
+        tasks.push(prewarmBloomShaders(warmBloom));
       }
-      if (shadersReady) {
-        warmBloomPso();
-      }
-      startLoop();
-    };
-    prewarmTimeoutId = window.setTimeout(() => finish(false), 900);
-    void Promise.all(tasks).finally(() => {
-      fxPrewarmGeo.dispose();
-      fxPrewarmStdMat.dispose();
-      fxPrewarmStdTransMat.dispose();
-      fxPrewarmBasicMat.dispose();
-      if (!finished) {
-        finish(true);
-      } else {
-        // 타임아웃으로 루프가 먼저 시작된 경우, 컴파일 완료 후 다음 유휴 틱에 PSO만 1회 선구축한다.
-        window.setTimeout(warmBloomPso, 0);
-      }
+
+      let finished = false;
+      let bloomPsoWarmed = false;
+      const warmBloomPso = (): void => {
+        if (bloomPsoWarmed || disposed || contextLost || gen !== bootGeneration || !warmBloom || currentGraphicsQuality === "eco") return;
+        bloomPsoWarmed = true;
+        try {
+          warmBloom.bloomPass.enabled = true;
+          warmBloom.composer.render();
+          warmBloom.bloomPass.enabled = false;
+        } catch {
+          // 컨텍스트 유실 등 비정상 상태는 일반 렌더 루프로 위임한다.
+        }
+      };
+
+      const startTier2BackgroundPrewarm = (): void => {
+        if (disposed || contextLost || gen !== bootGeneration) return;
+        // 완료 축하 연출(전령 광선·풍등·파티클)용 비인스턴스 표준 머티리얼 3종 + 진입 시 비가시 FX 셰이더를
+        // 첫 프레임 렌더 이후 유휴 간격으로 1개씩 비동기 컴파일해 진입 지연과 후속 상호작용 스톨을 모두 방지한다.
+        const fxPrewarmGeo = new SphereGeometry(0.01, 4, 3);
+        const fxPrewarmStdMat = new MeshStandardMaterial({
+          color: 0xfbbf24,
+          emissive: 0xfbbf24,
+          emissiveIntensity: 1.15,
+          roughness: 0.3,
+        });
+        const fxPrewarmStdTransMat = new MeshStandardMaterial({
+          color: 0xffd27d,
+          emissive: 0xff9f38,
+          emissiveIntensity: 1.4,
+          roughness: 0.4,
+          transparent: true,
+          opacity: 0.9,
+        });
+        const fxPrewarmBasicMat = new MeshBasicMaterial({ color: 0xffffff });
+        const fxPrewarmMeshes: Object3D[] = [
+          new Mesh(fxPrewarmGeo, fxPrewarmStdMat),
+          new Mesh(fxPrewarmGeo, fxPrewarmStdTransMat),
+          new Mesh(fxPrewarmGeo, fxPrewarmBasicMat),
+        ];
+        const isLightShaderObj = (obj: Object3D): number => {
+          const mat = (obj as Object3D & { readonly material?: unknown }).material;
+          const primary = Array.isArray(mat) ? mat[0] : mat;
+          return primary instanceof ShaderMaterial || primary instanceof MeshBasicMaterial ? 0 : 1;
+        };
+        const queue: Object3D[] = [
+          ...[...tier2].sort((a, b) => isLightShaderObj(a) - isLightShaderObj(b)),
+          ...fxPrewarmMeshes,
+        ];
+        let idx = 0;
+
+        let fxGeoDisposed = false;
+        const disposeFxPrewarmGeo = (): void => {
+          if (fxGeoDisposed) return;
+          fxGeoDisposed = true;
+          fxPrewarmGeo.dispose();
+        };
+        retainedPrewarmDisposables.push(() => {
+          disposeFxPrewarmGeo();
+          fxPrewarmStdMat.dispose();
+          fxPrewarmStdTransMat.dispose();
+          fxPrewarmBasicMat.dispose();
+        });
+
+        const pumpNext = (): void => {
+          tier2PrewarmTimerId = null;
+          if (disposed || contextLost || gen !== bootGeneration) {
+            disposeFxPrewarmGeo();
+            return;
+          }
+          if (document.hidden) {
+            tier2PrewarmTimerId = window.setTimeout(pumpNext, 250);
+            return;
+          }
+          if (idx >= queue.length) {
+            disposeFxPrewarmGeo();
+            return;
+          }
+          const batchPromises: Promise<unknown>[] = [];
+          const prevTarget = renderer.getRenderTarget();
+          renderer.setRenderTarget(null);
+          for (let b = 0; b < 2 && idx < queue.length; b += 1) {
+            const target = queue[idx]!;
+            idx += 1;
+            batchPromises.push(renderer.compileAsync(target, camera, scene).catch(() => {}));
+          }
+          renderer.setRenderTarget(prevTarget);
+          void Promise.all(batchPromises).finally(() => {
+            if (disposed || contextLost || gen !== bootGeneration) {
+              disposeFxPrewarmGeo();
+              return;
+            }
+            if (idx >= queue.length) {
+              disposeFxPrewarmGeo();
+              return;
+            }
+            tier2PrewarmTimerId = window.setTimeout(pumpNext, 24);
+          });
+        };
+
+        tier2PrewarmTimerId = window.setTimeout(pumpNext, 200);
+      };
+
+      const finish = (shadersReady: boolean): void => {
+        if (finished || disposed || contextLost || gen !== bootGeneration) return;
+        finished = true;
+        prewarmCompleted = true;
+        if (prewarmTimeoutId !== null) {
+          window.clearTimeout(prewarmTimeoutId);
+          prewarmTimeoutId = null;
+        }
+        if (shadersReady) {
+          warmBloomPso();
+        }
+        startLoop();
+        meadow.notifyBootReady();
+        if (audioPrewarmTimerId === null) {
+          audioPrewarmTimerId = window.setTimeout(() => {
+            audioPrewarmTimerId = null;
+            if (!disposed) prewarmWorldAudio();
+          }, 1_500);
+        }
+        startTier2BackgroundPrewarm();
+      };
+
+      // 기존 900ms 조기 타임아웃은 ANGLE/D3D11 병렬 셰이더 컴파일 도중 renderer.render()를 강제해
+      // GetProgramiv(ACTIVE_UNIFORMS) 3~8초 메인스레드 프리징을 유발했다.
+      // 가시 셰이더만 청크 compileAsync 완료를 대기하되 비정상 드라이버 보호 상한(10s)만 둔다.
+      prewarmTimeoutId = window.setTimeout(() => finish(false), 10_000);
+
+      let submitIdx = 0;
+      const TIER1_BATCH_BUDGET_MS = 3.5;
+      const TIER1_MAX_OBJECTS_PER_FRAME = 2;
+      // 동일 Material 인스턴스를 공유하는 서로 다른 변형(Mesh vs InstancedMesh 등)을 같은 프레임에 연달아
+      // compileAsync 하면 Three.js properties.currentProgram이 덮어씌워져 앞선 변형 완료 폴링을 놓친다.
+      // 동일 material.id가 이미 대기 중이면 직렬 대기하도록 체인한다.
+      const matCompileChain = new Map<number, Promise<unknown>>();
+
+      const submitSingleObject = (obj: Object3D): Promise<unknown> => {
+        const renderable = obj as Object3D & {
+          readonly material?: { readonly id: number } | readonly { readonly id: number }[];
+        };
+        const mats = renderable.material
+          ? (Array.isArray(renderable.material) ? renderable.material : [renderable.material])
+          : [];
+        const prevPromises: Promise<unknown>[] = [];
+        for (let i = 0; i < mats.length; i += 1) {
+          const prev = mats[i] ? matCompileChain.get(mats[i]!.id) : undefined;
+          if (prev) prevPromises.push(prev);
+        }
+        const runCompile = (): Promise<unknown> => {
+          if (disposed || contextLost || gen !== bootGeneration || finished) return Promise.resolve();
+          const prevTarget = renderer.getRenderTarget();
+          const isDepth = depthPrewarmSet.has(obj);
+          const prevFog = isDepth ? scene.fog : undefined;
+          if (isDepth) {
+            scene.fog = null;
+          }
+          renderer.setRenderTarget(isDepth ? depthRT : null);
+          const p = renderer.compileAsync(obj, isDepth ? depthCam : camera, scene).catch(() => {});
+          renderer.setRenderTarget(prevTarget);
+          if (isDepth && prevFog !== undefined) {
+            scene.fog = prevFog;
+          }
+          return p;
+        };
+        const chained = prevPromises.length > 0
+          ? Promise.all(prevPromises).then(runCompile)
+          : runCompile();
+        for (let i = 0; i < mats.length; i += 1) {
+          if (mats[i]) matCompileChain.set(mats[i]!.id, chained);
+        }
+        return chained;
+      };
+
+      const submitNextBatch = (): void => {
+        if (disposed || contextLost || gen !== bootGeneration || finished) {
+          disposeDepthPrewarmTemp();
+          return;
+        }
+        const batchStart = performance.now();
+        let submitted = 0;
+        while (submitIdx < tier1.length && submitted < TIER1_MAX_OBJECTS_PER_FRAME) {
+          const obj = tier1[submitIdx]!;
+          submitIdx += 1;
+          tasks.push(submitSingleObject(obj));
+          submitted += 1;
+          if (performance.now() - batchStart >= TIER1_BATCH_BUDGET_MS) break;
+        }
+
+        if (submitIdx < tier1.length) {
+          scheduleNextBootTick(submitNextBatch);
+          return;
+        }
+
+        void Promise.all(tasks).finally(() => {
+          disposeDepthPrewarmTemp();
+          if (disposed || contextLost || gen !== bootGeneration) return;
+          if (!finished) {
+            finish(true);
+          } else {
+            window.setTimeout(warmBloomPso, 0);
+          }
+        });
+      };
+
+      submitNextBatch();
     });
   };
 
@@ -4671,11 +5059,21 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     event.preventDefault();
     if (disposed || contextLost) return;
     contextLost = true;
+    bootGeneration += 1;
     stopLoop();
+    cancelBootTimers();
+    flushRetainedPrewarmDisposables();
+    prewarmCompleted = false;
+    firstFrameNotified = false;
     bloomPrewarmed = false;
-    if (prewarmTimeoutId !== null) {
-      window.clearTimeout(prewarmTimeoutId);
-      prewarmTimeoutId = null;
+    scene.environment = null;
+    if (envRT) {
+      envRT.dispose();
+      envRT = null;
+    }
+    if (pmremGenerator) {
+      pmremGenerator.dispose();
+      pmremGenerator = null;
     }
     config.onContextLost?.();
   };
@@ -4689,159 +5087,241 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
   config.canvas.addEventListener("webglcontextlost", onContextLost, false);
   config.canvas.addEventListener("webglcontextrestored", onContextRestored, false);
 
-  // React 마운트 커밋의 초기 setGraphicsQuality · applySnapshot 직후
-  // 2D 웜홀 진입 연출 동안 KHR_parallel_shader_compile로 모든 셰이더 변형을 비동기 선컴파일한다.
-  queueMicrotask(prewarmAllShaders);
+  const syncActorRigSpec = (spec: WorldActorSpec): void => {
+    const roleScale = spec.role === "commodore" ? 0.96 : spec.role === "commander" ? 0.82 : 0.70;
+    const sig = buildWorldActorRigSignature(spec);
+    const existing = actorRigs.get(spec.id);
+    if (existing && existing.sig === sig) {
+      applyGiftHatForSpec(spec, existing.rig);
+      return;
+    }
+    if (existing) {
+      scene.remove(existing.rig.group);
+      existing.rig.dispose();
+    }
+    const rig = createMongleActorRig({
+      baseId: spec.baseId,
+      shape: spec.shape,
+      tone: spec.tone,
+      quaker: spec.quaker,
+      role: spec.role,
+      scale: roleScale,
+    });
+    applyGiftHatForSpec(spec, rig);
+    scene.add(rig.group);
+    actorRigs.set(spec.id, {
+      sig,
+      rig,
+      shadowEnabled: true,
+      poseInitialized: false,
+      lodStage: "full",
+      bodyVisible: true,
+      farProxyIndex: -1,
+      camDist: 0,
+      bodyScreenX: Number.NaN,
+      bodyScreenY: Number.NaN,
+      bodyInViewport: false,
+    });
+  };
 
-  return {
-    applySnapshot(snapshot) {
-      currentVillages = snapshot.villages;
-      cinemaStopsDirty = true;
-      currentActors = snapshot.actors;
-      if (cachedVillageSkyPinPrio.length < snapshot.villages.length) {
-        cachedVillageSkyPinPrio = new Int32Array(Math.max(snapshot.villages.length, cachedVillageSkyPinPrio.length * 2));
-      }
-      for (let i = 0; i < snapshot.villages.length; i += 1) {
-        cachedVillageSkyPinPrio[i] = getVillageSkyPinPriority(
-          resolveVillageAuraState(snapshot.villages[i]!, snapshot.actors),
-        );
-      }
-      const zonesRebuilt = meadow.syncZones(snapshot.zones, snapshot.villages);
-      if (zonesRebuilt) markShadowDirty(4);
-      director.setNavGrid(meadow.getNavGrid());
-      playerCtrl.setVillageHints(snapshot.villages);
-      playerCtrl.setCameraOccluders(meadow.getCameraOccluderObjects());
-      meadow.syncVillageBiomeParticles(
-        snapshot.villages.map((v) => ({
+  const applySnapshotZonesPhase = (snapshot: WorldSnapshot): void => {
+    currentVillages = snapshot.villages;
+    cinemaStopsDirty = true;
+    currentActors = snapshot.actors;
+    if (cachedVillageSkyPinPrio.length < snapshot.villages.length) {
+      cachedVillageSkyPinPrio = new Int32Array(Math.max(snapshot.villages.length, cachedVillageSkyPinPrio.length * 2));
+    }
+    for (let i = 0; i < snapshot.villages.length; i += 1) {
+      cachedVillageSkyPinPrio[i] = getVillageSkyPinPriority(
+        resolveVillageAuraState(snapshot.villages[i]!, snapshot.actors),
+      );
+    }
+    const zonesRebuilt = meadow.syncZones(snapshot.zones, snapshot.villages);
+    if (zonesRebuilt) markShadowDirty(4);
+    director.setNavGrid(meadow.getNavGrid());
+    playerCtrl.setVillageHints(snapshot.villages);
+    playerCtrl.setCameraOccluders(meadow.getCameraOccluderObjects());
+    meadow.syncVillageBiomeParticles(
+      snapshot.villages.map((v) => ({
+        x: v.x,
+        z: v.z,
+        radius: v.radius,
+        biome: v.biome,
+      })),
+    );
+    skyLighting.setStreetlampAnchors(meadow.streetlampAnchors);
+  };
+
+  const applySnapshotDecorAndFxPhase = (snapshot: WorldSnapshot): void => {
+    christmasDecor.syncLayout(snapshot.villages, meadow.streetlampPoles);
+    skyLighting.setWarmGlowAnchors(
+      meadow.lampGroundAnchors,
+      meadow.campfireGroundAnchors,
+      meadow.windowGroundAnchors,
+    );
+    director.syncActors(snapshot.actors);
+    director.syncVillagePatrols(snapshot.villages, snapshot.zones);
+
+    // 실시간 작업 중 사령관 마을 상공 홀로그램 설계도 + 공방 불꽃 FX 동기화
+    const workingVillages: WorkingVillageFxInput[] = [];
+    for (const v of snapshot.villages) {
+      if (resolveVillageWorkSource(v, snapshot.actors) !== "none") {
+        workingVillages.push({
+          id: v.id,
           x: v.x,
           z: v.z,
           radius: v.radius,
-          biome: v.biome,
-        })),
-      );
-      skyLighting.setStreetlampAnchors(meadow.streetlampAnchors);
-      christmasDecor.syncLayout(snapshot.villages, meadow.streetlampPoles);
-      skyLighting.setWarmGlowAnchors(
-        meadow.lampGroundAnchors,
-        meadow.campfireGroundAnchors,
-        meadow.windowGroundAnchors,
-      );
-      director.syncActors(snapshot.actors);
-      director.syncVillagePatrols(snapshot.villages, snapshot.zones);
-
-      // 실시간 작업 중 사령관 마을 상공 홀로그램 설계도 + 공방 불꽃 FX 동기화
-      const workingVillages: WorkingVillageFxInput[] = [];
-      for (const v of snapshot.villages) {
-        if (resolveVillageWorkSource(v, snapshot.actors) !== "none") {
-          workingVillages.push({
-            id: v.id,
-            x: v.x,
-            z: v.z,
-            radius: v.radius,
-            accentHex: resolveToneHex(v.tone),
-          });
-        }
-      }
-      livingWorkflowFx.syncWorkingVillages(workingVillages);
-
-      // Objective `done` 신규 전환 & 신규 Ask 감지 → 축포 + 제독에게 직접 날아오는 황금 전령 배달 연출
-      let celebratedAny = false;
-      let askCourierAny = false;
-      const en = isEnglishDoc();
-      for (const v of snapshot.villages) {
-        const prevDone = prevVillageDoneCounts.get(v.id);
-        const prevAsks = prevVillageOpenAsks.get(v.id);
-        const accentHex = resolveToneHex(v.tone);
-        if (snapshotPrimed && prevDone !== undefined && v.completedObjectiveCount > prevDone) {
-          director.celebrateObjectiveDone(v.x, v.z, accentHex);
-          livingWorkflowFx.triggerVillageFirework(v.x, v.z, accentHex);
-          // 완료 보고 전령 광선이 마을에서 제독에게 직접 날아와 축포 보고
-          director.spawnCourierArc(v.x, v.z, playerCtrl.player.x, playerCtrl.player.z, 0xfbbf24);
-          const ownerActorId = `commodore:${v.commodoreId}`;
-          director.triggerCommandReaction(ownerActorId, "cheer");
-          director.applySpeech(
-            ownerActorId,
-            en ? "[quest] Objective delivered to the Admiral!" : "[quest] 제독님! 작전 완료 보고를 전달했어요!",
-          );
-          celebratedAny = true;
-        }
-        if (snapshotPrimed && prevAsks !== undefined && v.openAsksCount > prevAsks) {
-          director.spawnCourierArc(v.x, v.z, playerCtrl.player.x, playerCtrl.player.z, accentHex);
-          const ownerActorId = `commodore:${v.commodoreId}`;
-          director.applySpeech(
-            ownerActorId,
-            en ? "[ask] Sent a decision dispatch to the Admiral!" : "[ask] 제독님께 결정 전령을 보냈어요!",
-          );
-          askCourierAny = true;
-        }
-        prevVillageDoneCounts.set(v.id, v.completedObjectiveCount);
-        prevVillageOpenAsks.set(v.id, v.openAsksCount);
-      }
-      if (celebratedAny) {
-        playFireworkBurst();
-        playLevelUpFanfare();
-        rainbowLookTimer = Math.max(rainbowLookTimer, 10);
-        skyLighting.triggerRainbow(10);
-      } else if (askCourierAny) {
-        playMongleChirp(2);
-      }
-      if (prevVillageDoneCounts.size > snapshot.villages.length) {
-        const validVillageIds = new Set(snapshot.villages.map((v) => v.id));
-        for (const id of [...prevVillageDoneCounts.keys()]) {
-          if (!validVillageIds.has(id)) {
-            prevVillageDoneCounts.delete(id);
-            prevVillageOpenAsks.delete(id);
-          }
-        }
-      }
-      snapshotPrimed = true;
-
-      const validIds = new Set(snapshot.actors.map((a) => a.id));
-      for (const [id, entry] of [...actorRigs.entries()]) {
-        if (!validIds.has(id)) {
-          scene.remove(entry.rig.group);
-          entry.rig.dispose();
-          actorRigs.delete(id);
-          actorPoseSprings.delete(id);
-        }
-      }
-
-      for (const spec of snapshot.actors) {
-        const roleScale = spec.role === "commodore" ? 0.96 : spec.role === "commander" ? 0.82 : 0.70;
-        const sig = buildWorldActorRigSignature(spec);
-        const existing = actorRigs.get(spec.id);
-        if (existing && existing.sig === sig) {
-          applyGiftHatForSpec(spec, existing.rig);
-          continue;
-        }
-        if (existing) {
-          scene.remove(existing.rig.group);
-          existing.rig.dispose();
-        }
-        const rig = createMongleActorRig({
-          baseId: spec.baseId,
-          shape: spec.shape,
-          tone: spec.tone,
-          quaker: spec.quaker,
-          role: spec.role,
-          scale: roleScale,
-        });
-        applyGiftHatForSpec(spec, rig);
-        scene.add(rig.group);
-        actorRigs.set(spec.id, {
-          sig,
-          rig,
-          shadowEnabled: true,
-          poseInitialized: false,
-          lodStage: "full",
-          bodyVisible: true,
-          farProxyIndex: -1,
-          camDist: 0,
-          bodyScreenX: Number.NaN,
-          bodyScreenY: Number.NaN,
-          bodyInViewport: false,
+          accentHex: resolveToneHex(v.tone),
         });
       }
+    }
+    livingWorkflowFx.syncWorkingVillages(workingVillages);
+
+    // Objective `done` 신규 전환 & 신규 Ask 감지 → 축포 + 제독에게 직접 날아오는 황금 전령 배달 연출
+    let celebratedAny = false;
+    let askCourierAny = false;
+    const en = isEnglishDoc();
+    for (const v of snapshot.villages) {
+      const prevDone = prevVillageDoneCounts.get(v.id);
+      const prevAsks = prevVillageOpenAsks.get(v.id);
+      const accentHex = resolveToneHex(v.tone);
+      if (snapshotPrimed && prevDone !== undefined && v.completedObjectiveCount > prevDone) {
+        director.celebrateObjectiveDone(v.x, v.z, accentHex);
+        livingWorkflowFx.triggerVillageFirework(v.x, v.z, accentHex);
+        director.spawnCourierArc(v.x, v.z, playerCtrl.player.x, playerCtrl.player.z, 0xfbbf24);
+        const ownerActorId = `commodore:${v.commodoreId}`;
+        director.triggerCommandReaction(ownerActorId, "cheer");
+        director.applySpeech(
+          ownerActorId,
+          en ? "[quest] Objective delivered to the Admiral!" : "[quest] 제독님! 작전 완료 보고를 전달했어요!",
+        );
+        celebratedAny = true;
+      }
+      if (snapshotPrimed && prevAsks !== undefined && v.openAsksCount > prevAsks) {
+        director.spawnCourierArc(v.x, v.z, playerCtrl.player.x, playerCtrl.player.z, accentHex);
+        const ownerActorId = `commodore:${v.commodoreId}`;
+        director.applySpeech(
+          ownerActorId,
+          en ? "[ask] Sent a decision dispatch to the Admiral!" : "[ask] 제독님께 결정 전령을 보냈어요!",
+        );
+        askCourierAny = true;
+      }
+      prevVillageDoneCounts.set(v.id, v.completedObjectiveCount);
+      prevVillageOpenAsks.set(v.id, v.openAsksCount);
+    }
+    if (celebratedAny) {
+      playFireworkBurst();
+      playLevelUpFanfare();
+      rainbowLookTimer = Math.max(rainbowLookTimer, 10);
+      skyLighting.triggerRainbow(10);
+    } else if (askCourierAny) {
+      playMongleChirp(2);
+    }
+    if (prevVillageDoneCounts.size > snapshot.villages.length) {
+      const validVillageIds = new Set(snapshot.villages.map((v) => v.id));
+      for (const id of [...prevVillageDoneCounts.keys()]) {
+        if (!validVillageIds.has(id)) {
+          prevVillageDoneCounts.delete(id);
+          prevVillageOpenAsks.delete(id);
+        }
+      }
+    }
+    snapshotPrimed = true;
+
+    const validIds = new Set(snapshot.actors.map((a) => a.id));
+    for (const [id, entry] of [...actorRigs.entries()]) {
+      if (!validIds.has(id)) {
+        scene.remove(entry.rig.group);
+        entry.rig.dispose();
+        actorRigs.delete(id);
+        actorPoseSprings.delete(id);
+      }
+    }
+  };
+
+  const applySnapshotImmediate = (snapshot: WorldSnapshot): void => {
+    applySnapshotZonesPhase(snapshot);
+    applySnapshotDecorAndFxPhase(snapshot);
+    for (const spec of snapshot.actors) {
+      syncActorRigSpec(spec);
+    }
+  };
+
+  const applySpawnAtVillageImmediate = (village: WorldVillageSpec): void => {
+    lastDiveFromSky = false;
+    const entryDist = Math.max(2.35, Math.min(village.radius - 2.65, village.radius * 0.42));
+    playerCtrl.player.x = village.x + Math.cos(village.gateAngle) * entryDist;
+    playerCtrl.player.z = village.z + Math.sin(village.gateAngle) * entryDist;
+    playerCtrl.teleportTo(village.x, village.z, meadow.getGroundHeight, meadow.resolveMovement, {
+      lookAtX: village.x,
+      lookAtZ: village.z,
+      snapCamera: true,
+    });
+    prevPlayerX = playerCtrl.player.x;
+    prevPlayerZ = playerCtrl.player.z;
+  };
+
+  // React 마운트 커밋 직후 같은 프레임에 몰아 실행하지 않고 프레임 경계로 분산해
+  // 2D 웜홀 진입 애니메이션을 부드럽게 유지하며 구역→장식→액터 리그(4명/프레임)→PMREM→가시 셰이더 예열 순으로 진행한다.
+  scheduleNextBootTick(() => {
+    if (disposed || contextLost) return;
+    const snap = pendingBootSnapshot;
+    pendingBootSnapshot = null;
+    if (!snap) {
+      bootSnapshotReady = true;
+      scheduleNextBootTick(prewarmAllShaders);
+      return;
+    }
+    applySnapshotZonesPhase(snap);
+    const spawnVillage = pendingBootSpawnVillage;
+    pendingBootSpawnVillage = null;
+    if (spawnVillage) {
+      applySpawnAtVillageImmediate(spawnVillage);
+    }
+    scheduleNextBootTick(() => {
+      if (disposed || contextLost) return;
+      applySnapshotDecorAndFxPhase(snap);
+      const actorsToBuild = snap.actors;
+      let actorIdx = 0;
+      const ACTORS_PER_BOOT_FRAME = 4;
+      const buildActorBatch = (): void => {
+        if (disposed || contextLost) return;
+        const start = performance.now();
+        let built = 0;
+        while (actorIdx < actorsToBuild.length && built < ACTORS_PER_BOOT_FRAME) {
+          syncActorRigSpec(actorsToBuild[actorIdx]!);
+          actorIdx += 1;
+          built += 1;
+          if (performance.now() - start >= 8) break;
+        }
+        if (actorIdx < actorsToBuild.length) {
+          scheduleNextBootTick(buildActorBatch);
+          return;
+        }
+        bootSnapshotReady = true;
+        const newerSnap = pendingBootSnapshot;
+        pendingBootSnapshot = null;
+        if (newerSnap && newerSnap !== snap) {
+          applySnapshotImmediate(newerSnap);
+        }
+        const newerSpawn = pendingBootSpawnVillage;
+        pendingBootSpawnVillage = null;
+        if (newerSpawn) {
+          applySpawnAtVillageImmediate(newerSpawn);
+        }
+        scheduleNextBootTick(prewarmAllShaders);
+      };
+      scheduleNextBootTick(buildActorBatch);
+    });
+  });
+
+  return {
+    applySnapshot(snapshot) {
+      if (!bootSnapshotReady) {
+        pendingBootSnapshot = snapshot;
+        return;
+      }
+      applySnapshotImmediate(snapshot);
     },
     setMode(opts) {
       const prevLifecycle = currentLifecycle;
@@ -5677,17 +6157,11 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       );
     },
     spawnAtVillage(village) {
-      lastDiveFromSky = false;
-      const entryDist = Math.max(2.35, Math.min(village.radius - 2.65, village.radius * 0.42));
-      playerCtrl.player.x = village.x + Math.cos(village.gateAngle) * entryDist;
-      playerCtrl.player.z = village.z + Math.sin(village.gateAngle) * entryDist;
-      playerCtrl.teleportTo(village.x, village.z, meadow.getGroundHeight, meadow.resolveMovement, {
-        lookAtX: village.x,
-        lookAtZ: village.z,
-        snapCamera: true,
-      });
-      prevPlayerX = playerCtrl.player.x;
-      prevPlayerZ = playerCtrl.player.z;
+      if (!bootSnapshotReady) {
+        pendingBootSpawnVillage = village;
+        return;
+      }
+      applySpawnAtVillageImmediate(village);
     },
     diveToPoint(x, z, options) {
       lastDiveFromSky = playerCtrl.isOverviewMode() || playerCtrl.player.flying || playerCtrl.player.flightAlt > 1.5;
@@ -6072,11 +6546,12 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     dispose() {
       if (disposed) return;
       disposed = true;
+      bootGeneration += 1;
       loopStarted = false;
-      if (prewarmTimeoutId !== null) {
-        window.clearTimeout(prewarmTimeoutId);
-        prewarmTimeoutId = null;
-      }
+      pendingBootSnapshot = null;
+      pendingBootSpawnVillage = null;
+      cancelBootTimers();
+      flushRetainedPrewarmDisposables();
       cancelAnimationFrame(rafId);
       updateSpatialAmbience({
         brookDist: 999,
@@ -6148,8 +6623,14 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       meadow.dispose();
       skyLighting.dispose();
       scene.environment = null;
-      envRT.dispose();
-      pmremGenerator.dispose();
+      if (envRT) {
+        envRT.dispose();
+        envRT = null;
+      }
+      if (pmremGenerator) {
+        pmremGenerator.dispose();
+        pmremGenerator = null;
+      }
       if (bloomPipeline) {
         bloomPipeline.renderPass.dispose();
         bloomPipeline.bloomPass.dispose();

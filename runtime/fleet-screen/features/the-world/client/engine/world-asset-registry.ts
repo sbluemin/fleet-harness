@@ -196,6 +196,8 @@ export interface WorldAssetRegistry {
   setSnowFactor(snowFactor: number): void;
   /** 향후 동적으로 마운트될 수 있는 GLB 슬롯의 템플릿·셰이더를 백그라운드로 사전 예열한다. */
   prewarmSlots(slots: readonly WorldModelSlot[]): void;
+  /** 초기 1차 가시 셰이더 부트가 끝나면 대기 중인 GLB 컴파일·마운트 큐를 즉시 개방한다. */
+  notifyBootReady(): void;
   update(dt: number): void;
   clearActiveMixers(): void;
   dispose(): void;
@@ -969,7 +971,11 @@ const TMP_NORM_MAT = new Matrix4();
 const TMP_TRANS_MAT = new Matrix4();
 
 export function createWorldAssetRegistry(
-  options?: { readonly onAssetMounted?: (object: Object3D) => void },
+  options?: {
+    readonly onAssetMounted?: (object: Object3D) => void;
+    readonly compileObject?: (object: Object3D) => Promise<void>;
+    readonly isBootReady?: () => boolean;
+  },
 ): WorldAssetRegistry {
   const loader = new GLTFLoader();
   const cache = new Map<WorldModelSlot, Promise<LoadedTemplate | null>>();
@@ -1072,6 +1078,8 @@ export function createWorldAssetRegistry(
 
   let lastNightFactor = 0;
   let disposed = false;
+  let bootReady = options?.isBootReady ? options.isBootReady() : true;
+  const deferredPrewarmSlots: WorldModelSlot[] = [];
 
   // 프레임 분산 점진적 GLB 마운트 큐 (초기 진입 시 48종 동시 마운트/셰이더 컴파일 프리징 방지)
   const PRIORITY_PLAZA_SLOTS: ReadonlySet<WorldModelSlot> = new Set([
@@ -1085,17 +1093,65 @@ export function createWorldAssetRegistry(
     "starlight-pond-rim",
     "bridge",
   ]);
+
+  // 동시 GLB 파싱·지오메트리 병합 상한: 1차 가시 셰이더 부트가 끝난 뒤 빠르게 스트리밍해
+  // 진입 직후 46종 일괄 경합은 피하면서도 3~7s 내 전체 GLB 교체를 마쳐 후속 상호작용 지연 전가를 막는다.
+  const MAX_CONCURRENT_GLB_LOADS = 4;
+  let activeGlbLoads = 0;
+  const pendingLoadQueue: { readonly priority: number; readonly start: () => void }[] = [];
+
+  function pumpLoadQueue(): void {
+    if (disposed || !bootReady || activeGlbLoads >= MAX_CONCURRENT_GLB_LOADS || pendingLoadQueue.length === 0) return;
+    pendingLoadQueue.sort((a, b) => a.priority - b.priority);
+    while (!disposed && bootReady && activeGlbLoads < MAX_CONCURRENT_GLB_LOADS && pendingLoadQueue.length > 0) {
+      const next = pendingLoadQueue.shift()!;
+      activeGlbLoads += 1;
+      next.start();
+    }
+  }
+
+  // GLB 셰이더 컴파일 제한 큐: 동시 컴파일을 2개로 제한해 커맨드 버퍼 Flush 스톨 없이 빠르게 완료한다.
+  const MAX_CONCURRENT_GLB_COMPILES = 2;
+  let activeGlbCompiles = 0;
+  const pendingCompileQueue: { readonly object: Object3D; readonly resolve: () => void }[] = [];
+
+  function enqueueCompileObject(object: Object3D): Promise<void> {
+    if (disposed || !options?.compileObject) return Promise.resolve();
+    return new Promise<void>((resolve) => {
+      pendingCompileQueue.push({ object, resolve });
+      pumpCompileQueue();
+    });
+  }
+
+  function pumpCompileQueue(): void {
+    if (disposed || !options?.compileObject) return;
+    while (!disposed && activeGlbCompiles < MAX_CONCURRENT_GLB_COMPILES && pendingCompileQueue.length > 0) {
+      activeGlbCompiles += 1;
+      const item = pendingCompileQueue.shift()!;
+      void options.compileObject(item.object).finally(() => {
+        activeGlbCompiles = Math.max(0, activeGlbCompiles - 1);
+        item.resolve();
+        if (disposed || pendingCompileQueue.length === 0) return;
+        if (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") {
+          window.requestAnimationFrame(() => pumpCompileQueue());
+        } else {
+          pumpCompileQueue();
+        }
+      });
+    }
+  }
+
   interface PendingMountTask {
     readonly priority: number;
     readonly run: () => void;
   }
   const pendingMountQueue: PendingMountTask[] = [];
   let mountDrainRafId: number | null = null;
-  const MOUNT_FRAME_BUDGET_MS = 4.5;
-  const MAX_MOUNTS_PER_FRAME = 3;
+  const MOUNT_FRAME_BUDGET_MS = 4.0;
+  const MAX_MOUNTS_PER_FRAME = 2;
 
   function scheduleMountDrain(): void {
-    if (disposed || mountDrainRafId !== null || pendingMountQueue.length === 0) return;
+    if (disposed || !bootReady || mountDrainRafId !== null || pendingMountQueue.length === 0) return;
     if (typeof window === "undefined" || typeof window.requestAnimationFrame !== "function") {
       while (pendingMountQueue.length > 0) {
         pendingMountQueue.shift()!.run();
@@ -1108,6 +1164,7 @@ export function createWorldAssetRegistry(
         pendingMountQueue.length = 0;
         return;
       }
+      if (!bootReady) return;
       pendingMountQueue.sort((a, b) => a.priority - b.priority);
       const start = performance.now();
       let executed = 0;
@@ -1123,10 +1180,10 @@ export function createWorldAssetRegistry(
     });
   }
 
-  function enqueueProgressiveMount(slot: WorldModelSlot, run: () => void): void {
+  function enqueueProgressiveMount(slot: WorldModelSlot, run: () => void, priorityOverride?: number): void {
     if (disposed) return;
     pendingMountQueue.push({
-      priority: PRIORITY_PLAZA_SLOTS.has(slot) ? 0 : 1,
+      priority: priorityOverride ?? (PRIORITY_PLAZA_SLOTS.has(slot) ? 0 : 1),
       run,
     });
     scheduleMountDrain();
@@ -1784,26 +1841,45 @@ export function createWorldAssetRegistry(
     const url = SLOT_URL_MAP.get(slot);
     if (!url) return Promise.resolve(null);
 
-    const promise = loader
-      .loadAsync(url)
-      .then((gltf) => {
-        if (disposed) {
-          disposeFullTemplate(gltf.scene);
-          return null;
-        }
-        const anims = gltf.animations ?? [];
-        const registered = registerTemplateResources(slot, gltf.scene, anims.length > 0);
-        const entry: LoadedTemplate = {
-          ...registered,
-          animations: anims,
-        };
-        loadedTemplates.push(entry);
-        return entry;
-      })
-      .catch((error: unknown) => {
-        console.warn(`[the-world] Failed to load custom GLB for slot "${slot}":`, error);
-        return null;
+    const promise = new Promise<LoadedTemplate | null>((resolve) => {
+      pendingLoadQueue.push({
+        priority: PRIORITY_PLAZA_SLOTS.has(slot) ? 0 : 1,
+        start: () => {
+          if (disposed) {
+            activeGlbLoads = Math.max(0, activeGlbLoads - 1);
+            resolve(null);
+            pumpLoadQueue();
+            return;
+          }
+          loader
+            .loadAsync(url)
+            .then((gltf) => {
+              if (disposed) {
+                disposeFullTemplate(gltf.scene);
+                return null;
+              }
+              const anims = gltf.animations ?? [];
+              const registered = registerTemplateResources(slot, gltf.scene, anims.length > 0);
+              const entry: LoadedTemplate = {
+                ...registered,
+                animations: anims,
+              };
+              loadedTemplates.push(entry);
+              return entry;
+            })
+            .catch((error: unknown) => {
+              console.warn(`[the-world] Failed to load custom GLB for slot "${slot}":`, error);
+              return null;
+            })
+            .then((result) => {
+              activeGlbLoads = Math.max(0, activeGlbLoads - 1);
+              resolve(result);
+              pumpLoadQueue();
+            });
+        },
       });
+      pumpLoadQueue();
+    });
 
     cache.set(slot, promise);
     return promise;
@@ -2086,8 +2162,6 @@ export function createWorldAssetRegistry(
         if (disposed || !template || !isContainerAttached(container)) return;
         enqueueProgressiveMount(slot, () => {
           if (disposed || !isContainerAttached(container)) return;
-          container.remove(fallbackGroup);
-          disposeNonSharedTree(fallbackGroup);
           const instance = prepareClonedInstance(template, {
             slot,
             targetHeight,
@@ -2096,10 +2170,28 @@ export function createWorldAssetRegistry(
             castShadow,
             receiveShadow,
           });
-          container.add(instance.root);
-          options?.onAssetMounted?.(instance.root);
-          if (instance.mixer) activeMixers.add(instance.mixer);
-          onMounted?.(instance);
+          const revealInstance = (): void => {
+            if (disposed || !isContainerAttached(container)) return;
+            container.remove(fallbackGroup);
+            disposeNonSharedTree(fallbackGroup);
+            instance.root.visible = true;
+            if (instance.mixer) activeMixers.add(instance.mixer);
+            options?.onAssetMounted?.(instance.root);
+            onMounted?.(instance);
+          };
+          if (options?.compileObject) {
+            // 비동기 셰이더 컴파일 완료 전까지 fallback을 유지하고 GLB는 숨겨
+            // tick()의 동기 GetProgramiv(ACTIVE_UNIFORMS) 스파이크를 차단한다.
+            instance.root.visible = false;
+            container.add(instance.root);
+            void enqueueCompileObject(instance.root).finally(() => {
+              if (disposed || !isContainerAttached(container)) return;
+              enqueueProgressiveMount(slot, revealInstance, -1);
+            });
+          } else {
+            container.add(instance.root);
+            revealInstance();
+          }
         });
       });
     },
@@ -2119,17 +2211,43 @@ export function createWorldAssetRegistry(
         if (disposed || !template || !isContainerAttached(opts.container)) return;
         enqueueProgressiveMount(opts.slot, () => {
           if (disposed || !isContainerAttached(opts.container)) return;
-          if (fallbackGroup) {
-            opts.container.remove(fallbackGroup);
-            disposeNonSharedTree(fallbackGroup);
-            fallbackGroup = null;
-          }
           const meshes = buildInstancedMeshes(template, opts);
-          for (const m of meshes) {
-            opts.container.add(m);
-            options?.onAssetMounted?.(m);
+          const revealMeshes = (): void => {
+            if (disposed || !isContainerAttached(opts.container)) return;
+            if (fallbackGroup) {
+              opts.container.remove(fallbackGroup);
+              disposeNonSharedTree(fallbackGroup);
+              fallbackGroup = null;
+            }
+            for (const m of meshes) {
+              m.visible = true;
+              options?.onAssetMounted?.(m);
+            }
+            opts.onMounted?.(meshes);
+          };
+          if (options?.compileObject && meshes.length > 0) {
+            const seenMatKeys = new Set<string>();
+            const compilePromises: Promise<void>[] = [];
+            for (const m of meshes) {
+              m.visible = false;
+              opts.container.add(m);
+              const mat = Array.isArray(m.material) ? m.material[0] : m.material;
+              const key = `${mat?.id ?? 0}:${m.instanceColor ? 1 : 0}:${m.castShadow ? 1 : 0}:${m.receiveShadow ? 1 : 0}`;
+              if (!seenMatKeys.has(key)) {
+                seenMatKeys.add(key);
+                compilePromises.push(enqueueCompileObject(m));
+              }
+            }
+            void Promise.all(compilePromises).finally(() => {
+              if (disposed || !isContainerAttached(opts.container)) return;
+              enqueueProgressiveMount(opts.slot, revealMeshes, -1);
+            });
+          } else {
+            for (const m of meshes) {
+              opts.container.add(m);
+            }
+            revealMeshes();
           }
-          opts.onMounted?.(meshes);
         });
       });
     },
@@ -2148,6 +2266,14 @@ export function createWorldAssetRegistry(
       glbWeatherUniforms.uSnow.value = clamped;
     },
     prewarmSlots(slots) {
+      if (!bootReady) {
+        for (const slot of slots) {
+          if (SLOT_URL_MAP.has(slot) && !deferredPrewarmSlots.includes(slot)) {
+            deferredPrewarmSlots.push(slot);
+          }
+        }
+        return;
+      }
       for (const slot of slots) {
         if (!SLOT_URL_MAP.has(slot)) continue;
         void loadTemplate(slot).then((template) => {
@@ -2159,8 +2285,22 @@ export function createWorldAssetRegistry(
               child.receiveShadow = true;
             }
           });
-          options?.onAssetMounted?.(template.scene);
+          if (options?.compileObject) {
+            void enqueueCompileObject(template.scene);
+          } else {
+            options?.onAssetMounted?.(template.scene);
+          }
         });
+      }
+    },
+    notifyBootReady() {
+      if (disposed || bootReady) return;
+      bootReady = true;
+      pumpLoadQueue();
+      scheduleMountDrain();
+      if (deferredPrewarmSlots.length > 0) {
+        const toWarm = deferredPrewarmSlots.splice(0, deferredPrewarmSlots.length);
+        this.prewarmSlots(toWarm);
       }
     },
     update(dt) {
@@ -2177,7 +2317,12 @@ export function createWorldAssetRegistry(
     },
     dispose() {
       disposed = true;
+      pendingLoadQueue.length = 0;
       pendingMountQueue.length = 0;
+      while (pendingCompileQueue.length > 0) {
+        pendingCompileQueue.shift()!.resolve();
+      }
+      deferredPrewarmSlots.length = 0;
       if (mountDrainRafId !== null && typeof window !== "undefined") {
         window.cancelAnimationFrame(mountDrainRafId);
         mountDrainRafId = null;

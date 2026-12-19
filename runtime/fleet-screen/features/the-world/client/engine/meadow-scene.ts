@@ -393,6 +393,8 @@ export interface MeadowSceneHandle {
   getNearestBrookDist(x: number, z: number): number;
   /** 좌표에서 가장 가까운 숲 군락까지의 거리(m, 공간 음향용)를 반환한다. */
   getNearestForestDist(x: number, z: number): number;
+  /** 초기 1차 가시 셰이더 부트 완료를 에셋 레지스트리에 알려 대기 중인 GLB 컴파일·마운트를 개시한다. */
+  notifyBootReady(): void;
   /** 중앙 광장 함대 소집 종(Parade Bell)을 약 2.2초간 경쾌하게 흔든다. */
   ringParadeBell(): void;
   /** 중앙 광장 3D 함대 우체통의 미확인 편지 깃발·황금 스파클 알림을 전환한다. */
@@ -556,6 +558,8 @@ export function createMeadowScene(
   scene: Scene,
   options?: {
     readonly onAssetMounted?: (object: Object3D) => void;
+    readonly compileObject?: (object: Object3D) => Promise<void>;
+    readonly isBootReady?: () => boolean;
     readonly isReducedMotion?: () => boolean;
   },
 ): MeadowSceneHandle {
@@ -13798,6 +13802,9 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         activeDistricts: activeGitPulseDistrictCount,
         pennantCount: activeGitPulsePennants.length,
       };
+    },
+    notifyBootReady() {
+      assetRegistry.notifyBootReady();
     },
     dispose() {
       disposed = true;
