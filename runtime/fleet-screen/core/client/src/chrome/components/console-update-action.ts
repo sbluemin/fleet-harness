@@ -35,6 +35,13 @@ export function updateDetail(profile: Profile, t: ReturnType<typeof useT>): stri
   if (update.checking) return t("chrome.system.version.checking");
   if (update.preparing) return t("chrome.system.update.requestingTitle");
   if (outcome === "completed" || outcome === "connected") return t(outcome === "completed" ? "chrome.target.complete" : "chrome.target.connected", { version: update.targetVersion ?? "" });
+  // 설치 중에는 Console이 응답하지 않아도 관리 중인 Desktop에서 진행 단계를 알 수 있다.
+  if (update.watching && profile.store.connection.accessPath === "wsl" && profile.managed.isManaged) {
+    const { phase, state } = profile.managed;
+    if (phase === "updating" || phase === "installing") return t("chrome.target.managerProgress");
+    if (update.reconnecting && state?.management === "this-desktop" && !state.unverified
+      && state.lifecycle === "running" && state.version && state.version === update.targetVersion) return t("chrome.target.verifying");
+  }
   if (update.silentPastReturn) return `${t("chrome.target.silent")} ${t(op?.executor === "worker" || policy?.installation === "standalone" ? "chrome.target.workerRecovery" : "chrome.target.managerRecovery")}`;
   if (update.reconnecting) return t("chrome.target.wait");
   if (error || outcome === "failed" || outcome === "unconfirmed") {

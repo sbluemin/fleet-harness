@@ -16,6 +16,7 @@ import {
 import { createServerStoreRegistry } from "../../../core/client/src/runtime/server-store.js";
 import { ScreenRuntimeProvider } from "../../../core/client/src/runtime/screen-context.js";
 import { UpdateCurtain } from "./update-curtain.js";
+import { ConsoleManagementSurface } from "../../../core/client/src/chrome/components/console-management-surface.js";
 import { ConsoleUpdateNotice, UpdateNoticeBubble } from "../../../core/client/src/chrome/components/update-notice-bubble.js";
 import { getServerUpdateStore } from "./update-progress-store.js";
 
@@ -136,6 +137,7 @@ describe("target-bound console update actions", () => {
     act(() => root!.render(<ScreenRuntimeProvider value={{ slots: fake.slots, servers, storage: storage.storage }}>
       <ConsoleUpdateNotice suppressed={false} onEscape={() => {}} />
       <UpdateCurtain store={store} />
+      <ConsoleManagementSurface store={store} onClose={() => {}} />
     </ScreenRuntimeProvider>));
     const click = (selector: string) => act(async () => container!.querySelector<HTMLButtonElement>(selector)!.click());
     const confirm = ".command-band-update-bubble .is-primary";
@@ -154,7 +156,12 @@ describe("target-bound console update actions", () => {
     act(() => servers.select(wsl.id));
     expect(container.textContent).toContain(operation.targetVersion);
     expect(wsl.requests).toHaveLength(0);
-    await click(confirm);
+    // Reopen the same postponed offer in management and explicitly confirm it there.
+    await click(".command-band-update-bubble .wsl-update-actions button:first-child");
+    expect(container.querySelector(confirm)).toBeNull();
+    await click(".console-management .is-primary");
+    expect(apply()).toHaveLength(0);
+    await click(".console-management .is-primary");
     expect(apply()).toHaveLength(1);
     expect(apply()[0]).toEqual({ offerId: offered.offerId, requestId: expect.any(String) });
     expect(container.querySelector(".update-curtain")).not.toBeNull();
@@ -170,6 +177,8 @@ describe("target-bound console update actions", () => {
     act(() => servers.select(wsl.id));
     act(() => { vi.advanceTimersByTime(UPDATE_FAILED_CONSOLE_RETURN_MS); });
     expect(getServerUpdateStore(store).getSnapshot().silentPastReturn).toBe(true);
+    expect(container.querySelector(".console-management [role=alert]")).not.toBeNull();
+    expect(container.querySelector(".console-management [role=status]")).toBeNull();
     await click(".update-curtain .is-primary");
     expect(getServerUpdateStore(store).getSnapshot()).toMatchObject({ silentPastReturn: false, reconnecting: true, watching: true });
     expect(managed.runCalls).toEqual([{ target: wsl.id, action: "start" }]);
@@ -180,6 +189,7 @@ describe("target-bound console update actions", () => {
     });
     expect(getServerUpdateStore(store).getSnapshot().outcome).toBe("failed");
     await click(".command-band-update-bubble-action");
+    expect(container.querySelector(confirm)).not.toBeNull();
     expect(apply()).toHaveLength(1);
     await click(confirm);
     expect(apply()).toHaveLength(2);

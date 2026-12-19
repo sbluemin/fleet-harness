@@ -25,10 +25,10 @@ export function ConsoleUpdateNotice({ suppressed, onEscape }: { suppressed: bool
   const [dismissed, setDismissed] = useState<string[]>([]);
   const storage = getScreenStorage();
   const device = storage.boundedMap(storage.device, "fleet-console.update-notices", 32);
-  const candidate = `${state.updateServerId}:${state.latestVersion}`;
+  const keyFor = (version: string | null) => `console:${store?.id}:${state.updateServerId}:${version}`;
   const app = shellUpdate.version ?? shellUpdate.stage;
   const visible = (token: string) => !dismissed.includes(token) && device.get(token) !== "dismissed";
-  const consoleKey = `console:${store?.id}:${candidate}`;
+  const consoleKey = keyFor(state.latestVersion);
   const appKey = `desktop:${app}`;
   const showConsole = !!store && !update.watching && !update.minimized
     && (update.error || update.outcome === "failed" || state.updateAvailable && visible(consoleKey));
@@ -39,8 +39,14 @@ export function ConsoleUpdateNotice({ suppressed, onEscape }: { suppressed: bool
     setDismissed((prev) => [...prev, key]);
     device.set(key, "dismissed");
   };
+  // 미뤘던 버전을 직접 설치했다가 실패한 뒤 다시 확인하면 그 후보의 동의 버튼도 다시 연다.
+  const resumeOffer = () => {
+    const key = keyFor(update.targetVersion ?? state.latestVersion);
+    device.delete(key);
+    setDismissed(prev => prev.filter(token => token !== key));
+  };
   return <div className="command-band-update-bubble" role="status" aria-live="polite">
-    {showConsole && store ? <UpdateNoticeBubble key={store.id} store={store} onDismiss={() => dismiss(consoleKey)} onEscape={onEscape} /> : null}
+    {showConsole && store ? <UpdateNoticeBubble key={store.id} store={store} onRetry={resumeOffer} onDismiss={() => dismiss(consoleKey)} onEscape={onEscape} /> : null}
     {showDesktop ? <DesktopNotice update={shellUpdate} onDismiss={() => dismiss(appKey)} onEscape={onEscape} /> : null}
   </div>;
 }
@@ -70,7 +76,7 @@ function Notice({ title, detail, onDismiss, onEscape, children }: NoticeProps & 
   </div>;
 }
 
-export function UpdateNoticeBubble({ store, ...props }: NoticeProps & { store: ServerStore }) {
+export function UpdateNoticeBubble({ store, onRetry, ...props }: NoticeProps & { store: ServerStore; onRetry?: () => void }) {
   const t = useT();
   const runtime = useOptionalScreenRuntime();
   const action = useConsoleUpdateAction(store);
@@ -108,7 +114,10 @@ export function UpdateNoticeBubble({ store, ...props }: NoticeProps & { store: S
       {t(action.armed ? "common.cancel" : "chrome.updateNotice.releaseNotes")}
     </button>
     <button type="button" className="command-band-update-bubble-action" disabled={action.disabled}
-      onClick={localWsl ? () => getServerUpdateStore(store).refresh(true) : action.apply}>
+      onClick={localWsl ? () => {
+        if (update.outcome === "failed" || update.error) onRetry?.();
+        void getServerUpdateStore(store).refresh(true);
+      } : action.apply}>
       {localWsl && !action.busy ? t("screen.status.checkAgain") : action.label}
     </button>
   </Notice>;

@@ -46,6 +46,8 @@ export function ConsoleManagementSurface({ store, onClose, onPair, onSwitch }: P
   const offline = status === "closed" || status === "incompatible";
   // A non-running managed Console with no update news would only repeat the generic offline hint (and an empty version line); its lifecycle buttons say what to do.
   const idle = !!managed.label && action.detail === t("chrome.target.offline");
+  const { update } = action.profile;
+  const showDetail = !idle && !(failure && (update.watching || update.outcome === "unconfirmed"));
   const cancelUpdate = <button type="button" className="is-quiet" onClick={action.cancel}>{t("common.cancel")}</button>;
   const showApply = ready && !confirm;
   const lifecycle = local ? managed.actions : [];
@@ -63,7 +65,7 @@ export function ConsoleManagementSurface({ store, onClose, onPair, onSwitch }: P
         <button type="button" className="is-primary" onClick={action.apply} disabled={action.disabled || busy}>{action.label}</button>
       </div>}
     </div>}
-    {!idle && !(failure && action.profile.update.outcome === "unconfirmed") && <p role="status" className={action.armed || action.profile.update.error ? "is-warn" : undefined}>{action.detail}</p>}
+    {showDetail && <p role="status" className={action.armed || action.profile.update.error ? "is-warn" : undefined}>{action.detail}</p>}
     {failure && <p role="alert">{t(failure === "build-tools" ? "chrome.consoles.failure.buildTools" : failure === "other-owner" ? "chrome.consoles.failure.otherOwner" : `chrome.consoles.failure.${failure}`)}</p>}
     {failed && <p role="alert">{t("chrome.consoles.editFailed")}</p>}
     {action.armed ? (!showApply && <div className="console-management-buttons">{cancelUpdate}</div>)
