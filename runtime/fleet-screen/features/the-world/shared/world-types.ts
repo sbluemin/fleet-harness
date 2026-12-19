@@ -910,6 +910,12 @@ export interface WorldMemoryConsolidationAuraInput {
 
 export type WorldGraphicsQuality = "auto" | "high" | "eco";
 
+/** 더 월드 상단 HUD · 미니맵 · 보고 화면 확대 단계 (`default` 기본 / `large` 크게). */
+export type WorldDisplayScale = "default" | "large";
+
+/** 더 월드 HUD · 미니맵 · 패널 바탕 대비 모드 (`default` 기본 / `high` 높음). */
+export type WorldDisplayContrast = "default" | "high";
+
 export interface WorldSnapshot {
   readonly zones: readonly WorldZoneSpec[];
   readonly villages: readonly WorldVillageSpec[];

@@ -55,6 +55,8 @@ import {
   togglePhotoMode,
   toggleSoundMuted,
   toggleStampBook,
+  toggleWorldDisplayContrast,
+  toggleWorldDisplayScale,
   triggerSkyLanternFestival,
   triggerWorldChoreography,
   useWorldStore,
@@ -993,6 +995,58 @@ export const WorldHud = memo(function WorldHud({
                     />
                     <span className="the-world-tools-item-label">
                       {store.soundMuted ? t("theWorld.hud.soundOffLabel") : t("theWorld.hud.soundOnLabel")}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    className={`the-world-tools-item${store.displayScale === "large" ? " is-active" : ""}`}
+                    data-tools-action="display-scale"
+                    aria-label={t("theWorld.display.scaleAria")}
+                    aria-pressed={store.displayScale === "large"}
+                    onClick={() => {
+                      playDistrictHover();
+                      toggleWorldDisplayScale();
+                    }}
+                  >
+                    <WorldIcon
+                      name="zoomIn"
+                      size={14}
+                      tone={store.displayScale === "large" ? "amber" : "cerulean"}
+                    />
+                    <span className="the-world-tools-item-label">{t("theWorld.display.scaleLabel")}</span>
+                    <span className="the-world-tools-meta">
+                      {t(
+                        store.displayScale === "large"
+                          ? "theWorld.display.scaleLarge"
+                          : "theWorld.display.scaleDefault",
+                      )}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    className={`the-world-tools-item${store.displayContrast === "high" ? " is-active" : ""}`}
+                    data-tools-action="display-contrast"
+                    aria-label={t("theWorld.display.contrastAria")}
+                    aria-pressed={store.displayContrast === "high"}
+                    onClick={() => {
+                      playDistrictHover();
+                      toggleWorldDisplayContrast();
+                    }}
+                  >
+                    <WorldIcon
+                      name="contrast"
+                      size={14}
+                      tone={store.displayContrast === "high" ? "amber" : "teal"}
+                    />
+                    <span className="the-world-tools-item-label">{t("theWorld.display.contrastLabel")}</span>
+                    <span className="the-world-tools-meta">
+                      {t(
+                        store.displayContrast === "high"
+                          ? "theWorld.display.contrastHigh"
+                          : "theWorld.display.contrastDefault",
+                      )}
                     </span>
                   </button>
 
