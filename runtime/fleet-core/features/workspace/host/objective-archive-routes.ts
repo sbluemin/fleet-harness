@@ -1,4 +1,5 @@
 import type http from "node:http";
+import { OBJECTIVE_DESCRIPTIONS_LIMIT, OBJECTIVE_DESCRIPTIONS_PATH, type ObjectiveDescriptionsResponse } from "@fleet-console/protocol/features/objectives/shared/records/archive";
 import type { ObjectiveAccessIntent, ObjectiveAccessResult, ObjectiveDescription, ObjectivePurgeConfirmation } from "@fleet-console/protocol/features/objectives/shared/records/archive";
 import type { ObjectiveRecord } from "@fleet-console/protocol/features/objectives/shared/records/types";
 import type { ApiCatalogEntry } from "@fleet-console/infra/http/catalog";
@@ -8,6 +9,7 @@ import { ObjectiveArchiveError } from "./objective-archive-storage.js";
 export const OBJECTIVE_ARCHIVE_API_CATALOG: readonly ApiCatalogEntry[] = [
   { method: "GET", path: "/api/v1/objectives/records/archive", summary: "List archived Objectives without restoring them.", category: "Objectives", gate: "loopback", transport: "http" },
   { method: "GET", path: "/api/v1/objectives/records/:objectiveId/describe", summary: "Read Objective metadata in either location.", category: "Objectives", gate: "loopback", transport: "http" },
+  { method: "GET", path: OBJECTIVE_DESCRIPTIONS_PATH, summary: "Read Objective metadata in request order by repeated objectiveId.", category: "Objectives", gate: "loopback", transport: "http" },
   { method: "POST", path: "/api/v1/objectives/records/:objectiveId/archive", summary: "Archive an Objective and its descendants without purging data.", category: "Objectives", gate: "origin-write", transport: "http" },
   { method: "POST", path: "/api/v1/objectives/records/:objectiveId/access", summary: "Restore the complete Cluster for explicit use.", category: "Objectives", gate: "origin-write", transport: "http" },
   { method: "POST", path: "/api/v1/objectives/records/:objectiveId/restore", summary: "Restore the complete Cluster without starting processes; chats are live/idle and terminals are dormant.", category: "Objectives", gate: "origin-write", transport: "http" },
@@ -29,6 +31,7 @@ export function createObjectiveArchiveRouter(deps: {
   const description = (value: ObjectiveDescription | null) => value ? { ...value, objectiveRecord: deps.sanitize(value.objectiveRecord) } : null;
   const access = (value: ObjectiveAccessResult) => ({ ...value, objectiveRecords: value.objectiveRecords.map(deps.sanitize) });
   return async ({ req, res, pathname }: { req: http.IncomingMessage; res: http.ServerResponse; pathname: string }): Promise<boolean> => {
+    const descriptions = pathname === OBJECTIVE_DESCRIPTIONS_PATH;
     const batchPreview = pathname === "/api/v1/objectives/records/archive/purge-preview";
     const batchRestore = pathname === "/api/v1/objectives/records/archive/restore";
     const purgeUndo = pathname === "/api/v1/objectives/records/archive/purge-undo";
@@ -37,15 +40,23 @@ export function createObjectiveArchiveRouter(deps: {
     const collection = pathname === "/api/v1/objectives/records/archive";
     const undo = pathname === "/api/v1/objectives/records/archive/undo";
     const purge = pathname === "/api/v1/objectives/records/archive/purge";
-    if (!item && !preview && !collection && !undo && !purge && !batchPreview && !batchRestore && !purgeUndo) return false;
-    const read = collection || !!preview || item?.[2] === "describe";
+    if (!descriptions && !item && !preview && !collection && !undo && !purge && !batchPreview && !batchRestore && !purgeUndo) return false;
+    const read = descriptions || collection || !!preview || item?.[2] === "describe";
     if (req.method !== (read ? "GET" : "POST")) { deps.writeJson(res, 405, { error: "method_not_allowed" }); return true; }
     if (!read && !deps.isAuthorized(req)) { deps.writeJson(res, 401, { error: "unauthorized" }); return true; }
     try {
       const id = item || preview ? decodeURIComponent((item ?? preview)![1]!) : "";
       if ((item || preview) && (!id || id.length > 128)) throw new ObjectiveArchiveError(400, "invalid_archive_request");
       let result: unknown;
-      if (collection) {
+      if (descriptions) {
+        const ids = new URL(req.url ?? "/", "http://localhost").searchParams.getAll("objectiveId");
+        if (!ids.length || ids.length > OBJECTIVE_DESCRIPTIONS_LIMIT || ids.some((id) => !id || id.length > 128)) {
+          throw new ObjectiveArchiveError(400, "invalid_archive_request");
+        }
+        result = {
+          descriptions: ids.map((objectiveId) => ({ objectiveId, description: description(deps.archive.describe(objectiveId)) })),
+        } satisfies ObjectiveDescriptionsResponse;
+      } else if (collection) {
         const theaterId = new URL(req.url ?? "/", "http://localhost").searchParams.get("theaterId") ?? undefined;
         const snapshot = deps.archive.listArchived(theaterId);
         result = { ...snapshot, entries: snapshot.entries.map((entry) => description(entry)) };

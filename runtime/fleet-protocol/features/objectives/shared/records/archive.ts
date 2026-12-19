@@ -2,6 +2,14 @@ import type { ObjectiveRecord } from "./types.js";
 
 /** 보관은 별도 저장소에 있다. 기본 Objective 목록과 get의 의미는 바꾸지 않는다. */
 export const OBJECTIVE_ARCHIVE_PATH = "/api/v1/objectives/records/archive";
+export const OBJECTIVE_DESCRIPTIONS_PATH = `${OBJECTIVE_ARCHIVE_PATH}/descriptions`;
+export const OBJECTIVE_DESCRIPTIONS_LIMIT = 48;
+
+export interface ObjectiveDescriptionsResponse {
+  /** One result per objectiveId query parameter, in request order. */
+  readonly descriptions: readonly { readonly objectiveId: string; readonly description: ObjectiveDescription | null }[];
+}
+
 export const OBJECTIVE_ARCHIVE_CHANGED_EVENT = "objective:archive-changed";
 export const OBJECTIVE_ARCHIVED_EVENT = "objective:archived";
 export const OBJECTIVE_PURGED_EVENT = "objective:purged";
