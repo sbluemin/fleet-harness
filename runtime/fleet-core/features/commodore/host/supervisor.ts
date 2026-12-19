@@ -682,20 +682,45 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
    * 성원의 판단이 끝날 때까지(최대 90초) 모은다. 다른 이유가 함께 있으면 기본 묶음 시간을 쓴다.
    */
   const tfWaits = new Map<string, { kind: "person" | "commodore"; first: number; last: number; blockers: Map<string, Set<string>> }>();
+  const taskforceWait = (runner: Runner) => runner.pending.size === 1 && runner.pending.has("taskforce") ? tfWaits.get(runner.commodoreId) : undefined;
+  // 한 턴은 여러 TF를 함께 처리한다. 실제로 턴 시작을 미룬 동료의 대기만 따라간다.
+  // 진행 중인 동료에게 쌓인 다음 턴의 지목이나 사람 발언 묶음은 지금의 대기가 아니다.
+  const waitsForTurn = (member: string, target: string): boolean => {
+    const pending = new Set([member]);
+    for (const id of pending) {
+      if (id === target) return true;
+      const peer = runners.get(id);
+      if (!peer?.coalesce || peer.turning || peer.inflight) continue;
+      const wait = taskforceWait(peer);
+      if (wait?.kind !== "commodore") continue;
+      for (const [taskforceId, blockers] of wait.blockers) {
+        const judging = tfJudging.get(taskforceId);
+        for (const blocker of blockers) if (judging?.has(blocker)) pending.add(blocker);
+      }
+    }
+    return false;
+  };
   const coalesceDelay = (runner: Runner): number => {
-    const wait = tfWaits.get(runner.commodoreId);
-    if (!wait || runner.pending.size !== 1 || !runner.pending.has("taskforce")) return COALESCE_MS;
+    const wait = taskforceWait(runner);
+    if (!wait) return COALESCE_MS;
     const t = now();
     if (wait.kind === "person") return Math.max(0, Math.min(wait.last + TF_PERSON_QUIET_MS, wait.first + TF_PERSON_MAX_MS) - t);
     const due = wait.first + TF_COMMODORE_MAX_MS - t;
     let judging = false;
-    for (const [taskforceId, members] of wait.blockers) for (const member of members) if (tfJudging.get(taskforceId)?.has(member)) judging = true;
+    // 재지목이나 앞선 턴 종료로 누적된 대기가 순환할 때, 나를 기다리는 동료만 제외한다.
+    for (const [taskforceId, members] of wait.blockers) {
+      for (const member of members) {
+        if (!tfJudging.get(taskforceId)?.has(member)) continue;
+        if (waitsForTurn(member, runner.commodoreId)) members.delete(member);
+        else judging = true;
+      }
+    }
     if (!judging) return Math.max(0, wait.last + COALESCE_MS - t);
     return Math.max(0, Math.min(due, TF_COMMODORE_POLL_MS));
   };
   const scheduleTurn = (runner: Runner) => schedule(runner, "coalesce", coalesceDelay(runner), () => {
     // 기다릴 이유가 남았으면(판단 중인 성원·새 사람 발언) 다시 잰다.
-    if (runner.pending.size && !runner.inflight && tfWaits.has(runner.commodoreId) && runner.pending.size === 1 && runner.pending.has("taskforce") && coalesceDelay(runner) > 0) { scheduleTurn(runner); return; }
+    if (!runner.inflight && taskforceWait(runner) && coalesceDelay(runner) > 0) { scheduleTurn(runner); return; }
     void runTurn(runner);
   });
 

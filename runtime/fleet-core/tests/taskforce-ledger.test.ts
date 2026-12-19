@@ -1178,6 +1178,48 @@ describe("taskforce mention wake", () => {
     } finally { vi.useRealTimers(); }
   });
 
+  it("breaks a cycle across single mentions while keeping the later recipient waiting for the first turn", async () => {
+    vi.useFakeTimers();
+    const h = runtimeHarness();
+    try {
+      const { a, b } = h.ids;
+      const { state } = h.taskforce.create({ name: "단독 지목", topic: "검토", members: [a, b] });
+      h.taskforce.update(state.id, { chainLimit: null });
+      h.supervisor.sync("started");
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 10);
+      for (const session of h.sessions) session.finish();
+      await vi.advanceTimersByTimeAsync(10);
+      const speaker = randomUUID();
+      const other = randomUUID();
+      h.taskforce.addMembers(state.id, [speaker, other]);
+      const post = (commodoreId: string, target: string, text: string) => h.taskforce.append(state.id, {
+        speaker: { kind: "commodore", commodoreId }, text, mentions: [target],
+      }).entry;
+      const first = post(speaker, a, "첫 검토 요청");
+      await vi.advanceTimersByTimeAsync(1_000);
+      const second = post(other, b, "별도 검토 요청");
+      await vi.advanceTimersByTimeAsync(1_000);
+      const third = post(speaker, a, "추가 검토 요청");
+
+      const receiver = h.sessions.find((session) => session.name.includes("Alpha"))!;
+      const follower = h.sessions.find((session) => session.name.includes("Beta"))!;
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 10);
+      expect(receiver.sent).toHaveLength(2);
+      expect(receiver.sent[1]).toContain(`[seq ${first.seq}]`);
+      expect(receiver.sent[1]).toContain(`[seq ${third.seq}]`);
+      expect(follower.sent).toHaveLength(1);
+      receiver.finish();
+      await vi.advanceTimersByTimeAsync(COALESCE_MS);
+      expect(follower.sent).toHaveLength(2);
+      expect(follower.sent[1]).toContain(`[seq ${second.seq}]`);
+    } finally {
+      for (const session of h.sessions) session.finish();
+      await vi.advanceTimersByTimeAsync(10);
+      await h.supervisor.dispose();
+      vi.useRealTimers();
+    }
+  });
+
   it("does not re-wake an unmentioned member after a mention overlapping its turn, and carries it into its next wake", async () => {
     vi.useFakeTimers();
     try {
