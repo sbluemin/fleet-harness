@@ -1157,7 +1157,9 @@ function syncDevicePrefsIntoBucket(bucket: WorldBucket): void {
   };
 }
 
+type WorldForegroundExitListener = (server: ServerStore | null) => void;
 const activeListeners = new Set<() => void>();
+const foregroundExitListeners = new Set<WorldForegroundExitListener>();
 const retainedServerBuckets = new WeakMap<ServerStore, WorldBucket>();
 const liveWorldBuckets = new Map<WorldBucket, ServerStore | null>();
 let unboundBucket: WorldBucket | null = null;
@@ -1736,6 +1738,18 @@ export function enterTheWorld(options?: { readonly reducedMotion?: boolean; read
   }
 }
 
+function notifyForegroundExit(server: ServerStore | null): void {
+  for (const listener of [...foregroundExitListeners]) listener(server);
+}
+
+/** 더 월드가 포그라운드(`diving`/`open`/`escaping`)에서 콘솔(`suspended`/`closed`)로 전환될 때 1회 알린다. */
+export function onWorldExitToConsole(listener: WorldForegroundExitListener): () => void {
+  foregroundExitListeners.add(listener);
+  return () => {
+    foregroundExitListeners.delete(listener);
+  };
+}
+
 /**
  * 더 월드의 3D 씬·WebGL 리소스를 메모리에 유지한 채 포그라운드만 즉시 콘솔(`"console"`)로 전환한다.
  * 백그라운드 동안 rAF·오디오·단축키·구독은 일시 정지된다.
@@ -1757,12 +1771,18 @@ export function suspendTheWorld(): void {
     sidebarFocusRequest: null,
   };
   emitBucket(bucket, server);
+  notifyForegroundExit(server);
 }
 
-function closeWorldBucketImmediate(bucket: WorldBucket, server: ServerStore | null): void {
+function closeWorldBucketImmediate(
+  bucket: WorldBucket,
+  server: ServerStore | null,
+  options?: { readonly notifyExit?: boolean },
+): void {
   if (bucket.disposed) return;
   clearBucketTransitionTimer(bucket);
   if (bucket.state.lifecycle === "closed") return;
+  const wasForeground = isWorldForegroundLifecycle(bucket.state.lifecycle);
   bucket.state = {
     ...bucket.state,
     ...CLOSED_HUD_POPOVERS,
@@ -1808,6 +1828,9 @@ function closeWorldBucketImmediate(bucket: WorldBucket, server: ServerStore | nu
     lastFishCatch: null,
   };
   emitBucket(bucket, server);
+  if (wasForeground && options?.notifyExit !== false) {
+    notifyForegroundExit(server);
+  }
 }
 
 /** 명시적 종료(월드 재우기·실험 OFF·컴패니언 진입 등): 3D 씬과 WebGL 리소스를 즉시 완전 언로드한다. */
@@ -1822,7 +1845,7 @@ export function unloadTheWorld(onUnloaded?: () => void): void {
 export function unloadAllTheWorlds(): void {
   for (const [bucket, server] of [...liveWorldBuckets.entries()]) {
     if (bucket.disposed || bucket.state.lifecycle === "closed") continue;
-    closeWorldBucketImmediate(bucket, server);
+    closeWorldBucketImmediate(bucket, server, { notifyExit: false });
   }
 }
 
@@ -1920,6 +1943,7 @@ export function exitTheWorld(options?: { readonly reducedMotion?: boolean; reado
         lastFishCatch: null,
       };
       emitBucket(bucket, server);
+      notifyForegroundExit(server);
       options?.onExited?.();
     }, duration);
   }

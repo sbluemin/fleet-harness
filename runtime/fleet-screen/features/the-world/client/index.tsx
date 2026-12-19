@@ -270,8 +270,8 @@ export function createTheWorldClient(deps: TheWorldBootstrapDeps): TheWorldClien
       || deps.clusters.get().find((cluster) => cluster.root === objectiveId || cluster.id === objectiveId)?.commodoreId
       || deps.readObjectiveRecords().find((record) => record.id === objectiveId)?.commodoreId
       || "";
-    deps.closeCommandBoard?.();
     if (!isActive()) {
+      deps.closeCommandBoard?.();
       closeActorInteraction();
       enterTheWorld({ reducedMotion: deps.isReducedMotion() });
     }
@@ -285,8 +285,8 @@ export function createTheWorldClient(deps: TheWorldBootstrapDeps): TheWorldClien
 
   function enterTaskforceRoundtable(taskforceId: string): void {
     if (!deps.isEnabled() || !taskforceId) return;
-    deps.closeCommandBoard?.();
     if (!isActive()) {
+      deps.closeCommandBoard?.();
       closeActorInteraction();
       enterTheWorld({ reducedMotion: deps.isReducedMotion() });
     }

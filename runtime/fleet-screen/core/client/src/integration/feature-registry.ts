@@ -29,8 +29,12 @@ import { findAnyObjective } from "../../../../features/objectives/client/objecti
 import { TASKFORCE_SURFACE_ID } from "../../../../features/commodore/client/taskforce/taskforce.js";
 import { getDisplaySettingsStoreState, getGlobalSettingsStoreState, subscribe as subscribeGlobalSettings } from "../../../../features/settings/client/global-settings-store.js";
 import { createTheWorldClient } from "../../../../features/the-world/client/index.js";
-import { unloadAllTheWorlds } from "../../../../features/the-world/client/world-store.js";
-import { closeCommandBoard } from "../../../../features/workspace/client/command-board/command-board-store.js";
+import { onWorldExitToConsole, unloadAllTheWorlds } from "../../../../features/the-world/client/world-store.js";
+import {
+  clearCommandBoardWorldReturn,
+  restoreCommandBoardFromWorld,
+  suspendCommandBoardForWorld,
+} from "../../../../features/workspace/client/command-board/command-board-store.js";
 import { getConversationSurface } from "../../../../features/workspace/client/conversation/conversation-surface-store.js";
 import { closeStageView } from "../../../../features/workspace/client/conversation/stage-view-store.js";
 import { getState, subscribe } from "./store.js";
@@ -97,9 +101,11 @@ function createFeatureRegistry(plugins: readonly ClientFeatureDescriptor[]): Fea
     isLowerUnfocusedFrameRate: () => getDisplaySettingsStoreState().state?.lowerUnfocusedFrameRate !== false,
     getAvatarFuzz: currentAvatarFuzz,
     openCommodoreInConsole: (commodoreId, options) => {
+      clearCommandBoardWorldReturn();
       commodore.host.open(commodoreId, options);
     },
     openObjectiveInConsole: (commodoreId, objectiveId) => {
+      clearCommandBoardWorldReturn();
       const resolvedCommodoreId =
         commodoreId
         || findAnyObjective(objectiveId)?.commodoreId
@@ -129,7 +135,7 @@ function createFeatureRegistry(plugins: readonly ClientFeatureDescriptor[]): Fea
         return { ok: false, error: err instanceof Error ? err.message : String(err) };
       }
     },
-    closeCommandBoard: () => { closeCommandBoard(); closeStageView(); },
+    closeCommandBoard: () => { suspendCommandBoardForWorld(); closeStageView(); },
     desktopCompanion: {
       isEnabled: () =>
         getGlobalSettingsStoreState().state?.experiments.theWorld === true
@@ -304,6 +310,7 @@ function createFeatureRegistry(plugins: readonly ClientFeatureDescriptor[]): Fea
   return {
     install(deps) {
       const cleanups = [
+        onWorldExitToConsole((server) => { restoreCommandBoardFromWorld(server); }),
         installConsoleExecution(deps),
         admiral.install({ api: deps.api, consoleEvents: deps.consoleEvents, models: deps.models, conversation: deps.conversation }),
         commodore.install({ chat: deps.chat, rail: deps.rail, api: deps.api, consoleEvents: deps.consoleEvents, consoleState: deps.consoleState, experiments: deps.experiments, models: deps.models, composer: deps.composer, conversation: deps.conversation, theaterInbox: deps.theaterInbox, objectiveRecords: deps.objectiveRecords, navigate: deps.navigate, tasksList: { List: TasksCommanderList }, worldRoundtable: { isEnabled: theWorld.isEnabled, subscribeEnabled: theWorld.subscribeEnabled, openTaskforce: theWorld.enterTaskforceRoundtable } }),
