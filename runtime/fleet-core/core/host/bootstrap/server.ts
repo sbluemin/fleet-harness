@@ -38,8 +38,10 @@ import { RemotePreviewHub, createRemotePreviewRouter, receivesRemotePreviewState
 import { createComputerUseRemoteStreamAdapter } from "../../../features/computer-use/host/remote-stream-adapter.js";
 import { REMOTE_STREAM_PUBLISHER_WS_PATH, REMOTE_STREAM_VIEWER_TICKET_PATH, REMOTE_STREAM_VIEWER_WS_PATH, type RemoteStreamChannel } from "@fleet-console/protocol/foundation/remote-stream/contract";
 import { EVENTS_HEARTBEAT_INTERVAL_MS, EVENTS_TICKET_PATH, EVENTS_WS_MAX_BUFFERED_BYTES, EVENTS_WS_PATH, encodeConsoleEventFrame } from "@fleet-console/protocol/foundation/events/contract";
+import { PRESENCE_NEGOTIATION_HEADER_LOWER, parsePresenceAnchor, parsePresenceNegotiationHeader, parsePresenceTarget } from "@fleet-console/protocol/foundation/presence/contract";
 import { RemoteStreamHub, createRemoteStreamTicketRegistry, createRemoteStreamTransport } from "../../../foundation/remote-stream/index.js";
 import { createEventsTicketRegistry, createEventsWsTransport, type EventsWsClientKind, type EventsWsSocket } from "../transport/events-ws.js";
+import { createPresenceHub } from "../transport/presence-hub.js";
 import { DESKTOP_OFFSCREEN_PREVIEW_STILL_PATH, DESKTOP_REMOTE_PREVIEW_FRAME_PATH, REMOTE_PREVIEW_FRAME_PATH, REMOTE_PREVIEW_STATE_EVENT, REMOTE_PREVIEW_STATE_PATH, REMOTE_PREVIEW_VIEWERS_EVENT } from "@fleet-console/protocol/features/computer-use/shared/remote-preview";
 import { createRemoteAdminRoutes } from "../../../features/remote-access/host/admin-routes.js";
 import { createPairingRoutes } from "../../../features/remote-access/host/pairing-routes.js";
@@ -689,6 +691,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
         try { forgetShellOwner(handle); } catch (error) { recordFailure("session_shell_forget_failed", error); }
         try { remotePreview.forgetSession(handle); } catch (error) { recordFailure("remote_preview_forget_failed", error); }
         try { eventsTickets.invalidateForSession(handle); } catch (error) { recordFailure("events_ticket_invalidate_failed", error); }
+        try { presenceHub.revokeSession(handle); } catch (error) { recordFailure("presence_session_revoke_failed", error); }
         try { remoteStreamTickets.invalidateForSession(handle); } catch (error) { recordFailure("remote_stream_ticket_invalidate_failed", error); }
         try { remoteStreamHub.forgetSession(handle); } catch (error) { recordFailure("remote_stream_forget_failed", error); }
         // 원격 세션이 끝나면 그 세션이 선언한 시청 맞춤만 걷고 다른 원격 세션의 맞춤은 유지한다.
@@ -717,6 +720,48 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
   const experimentListeners = new Set<(settings: ConsoleExperimentSettings) => void>();
   const consoleEventSubscribers = new Set<ConsoleEventSubscriber>();
   const eventsTickets = createEventsTicketRegistry();
+  const PRESENCE_CONGESTION_BUFFERED_BYTES = 256 * 1024;
+  function isLivePresenceCommodore(id: string): boolean {
+    return Boolean(ownership && !ownership.isDeleting(id) && ownership.entities.ids().includes(id));
+  }
+  const presenceHub = createPresenceHub({
+    canViewTarget: (context, target) => {
+      if (!context.isLive()) return false;
+      const parsed = parsePresenceTarget(target);
+      if (!parsed) return false;
+      switch (parsed.kind) {
+        case "objective": {
+          const record = objectiveRecords.get(parsed.objectiveId);
+          return Boolean(record && !(record.commodoreId && ownership?.isDeleting(record.commodoreId)));
+        }
+        case "board":
+          return parsed.boardId === "unified" || isLivePresenceCommodore(parsed.boardId);
+        case "review-queue":
+          return parsed.scopeId === "all" || parsed.scopeId === "unified" || isLivePresenceCommodore(parsed.scopeId);
+        case "conversation":
+          if (parsed.scope === "commander") return isLivePresenceCommodore(parsed.conversationId);
+          // Group conversations are verified only on activity target transitions and cleared on taskforce-removed.
+          return Boolean(commodore?.taskforce.read(parsed.conversationId));
+        case "browser-tab":
+        case "world-room":
+        case "world-mailbox":
+          // Fail closed until product-specific server registries expose verifiable viewer/epoch state.
+          return false;
+      }
+    },
+    canUseAnchor: (_context, target, anchor) => {
+      const parsedTarget = parsePresenceTarget(target);
+      const parsedAnchor = parsePresenceAnchor(anchor);
+      if (!parsedTarget || !parsedAnchor) return false;
+      if (parsedTarget.kind === "board" && parsedAnchor.kind === "card") {
+        const record = objectiveRecords.get(parsedAnchor.cardId);
+        if (!record || (record.commodoreId && ownership?.isDeleting(record.commodoreId))) return false;
+        if (parsedTarget.boardId !== "unified" && record.commodoreId !== parsedTarget.boardId) return false;
+        return true;
+      }
+      return true;
+    },
+  });
   const remoteStreamTickets = createRemoteStreamTicketRegistry();
   const remoteStreamHub = new RemoteStreamHub({ onFailure: recordFailure });
   let lastBroadcastPreviewViewers = 0;
@@ -1943,9 +1988,16 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       const viewId = req.headers[DESKTOP_BROWSER_VIEW_HEADER];
       const objectiveRecordView = typeof viewId === "string" && Boolean(desktopEngine.viewOwner(viewId));
       const client = objectiveRecordView ? "objective-browser" : clientKindOf(req);
+      const negotiated = parsePresenceNegotiationHeader(req.headers[PRESENCE_NEGOTIATION_HEADER_LOWER]);
+      const presence = negotiated.status === "supported"
+        ? (negotiated.profileKey !== undefined
+          ? { kind: negotiated.kind, profileKey: negotiated.profileKey }
+          : { kind: negotiated.kind })
+        : null;
       if (listener.audience === "remote") {
         const session = access.resolveSession(readSessionCookie(req.headers, listener.port), listener.audience);
         if (session === null) return { ok: false, status: 401, error: "unauthorized" };
+        const pairedDevice = session.pairingId ? pairedDeviceStore.find(session.pairingId) : null;
         return {
           ok: true,
           context: {
@@ -1954,6 +2006,9 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
             access: session.access,
             client,
             remoteDesktop: session.access === "full" && client === "desktop",
+            pairingId: session.pairingId,
+            deviceName: pairedDevice?.device ?? null,
+            presence,
           },
         };
       }
@@ -1965,6 +2020,9 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
           access: null,
           client,
           remoteDesktop: false,
+          pairingId: null,
+          deviceName: null,
+          presence,
         },
       };
     },
@@ -1995,16 +2053,41 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
         writeConsoleEvent(subscriber, "heartbeat", {});
       }, EVENTS_HEARTBEAT_INTERVAL_MS);
       heartbeat.unref();
+      let presenceSocketId: number | null = null;
+      if (context.presence && context.client !== "objective-browser") {
+        presenceSocketId = presenceHub.register({
+          audience: context.audience,
+          sessionHandle: context.sessionHandle,
+          pairingId: context.pairingId ?? null,
+          access: context.access,
+          kind: context.presence.kind,
+          ...(context.presence.profileKey !== undefined ? { profileKey: context.presence.profileKey } : {}),
+          deviceName: context.deviceName ?? null,
+          send: (event, payload) => writeConsoleEvent(subscriber, event, payload),
+          isLive: () => {
+            if (!consoleEventSubscribers.has(subscriber)) return false;
+            if (subscriber.audience === "remote") {
+              access.prune();
+              return subscriber.sessionHandle !== null && access.isSessionLive(subscriber.sessionHandle);
+            }
+            return true;
+          },
+          isCongested: () => subscriber.ws.bufferedAmount > PRESENCE_CONGESTION_BUFFERED_BYTES,
+        });
+      }
       let cleanedUp = false;
       const cleanup = () => {
         if (cleanedUp) return;
         cleanedUp = true;
         clearInterval(heartbeat);
+        if (presenceSocketId !== null) presenceHub.disconnect(presenceSocketId);
         if (consoleEventSubscribers.delete(subscriber)) browserService.reconcile();
       };
       ws.on("close", cleanup);
       ws.on("error", cleanup);
-      ws.on("message", () => {});
+      ws.on("message", (data) => {
+        if (presenceSocketId !== null) presenceHub.handleMessage(presenceSocketId, data);
+      });
       // 붙기 전에 시작된 콘솔·컴퓨터 사용과 허용 요청 스냅샷을 즉시 보낸다.
       writeConsoleEvent(subscriber, OBJECTIVE_USE_STATE_EVENT, context.audience === "local" ? localObjectiveUseSnapshot(undefined, surfaceModeOf(subscriber) === "native") : objectiveRecordUseSnapshot());
       writeConsoleEvent(subscriber, APPROVAL_CHANNEL, approvals.snapshot());
@@ -2034,6 +2117,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
   upgradeRegistry.register(REMOTE_STREAM_PUBLISHER_WS_PATH, remoteStreamTransport.handlePublisherUpgrade);
   featureCleanupCallbacks.add(() => {
     eventsWsTransport.close();
+    presenceHub.dispose();
     for (const subscriber of [...consoleEventSubscribers]) {
       if (subscriber.transport !== "ws") continue;
       consoleEventSubscribers.delete(subscriber);
@@ -2841,6 +2925,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
   }
 
   function broadcastObjectiveRemoved(objectiveId: string): void {
+    presenceHub.invalidateTarget(`objective:${objectiveId}`);
     if (consoleEventSubscribers.size === 0) return;
     broadcastConsoleEvent(OBJECTIVE_REMOVED_SSE_EVENT, { objectiveId });
     scheduleObjectiveUseBroadcast();
@@ -3417,7 +3502,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
 
   const { handleAccessJoin } = createPairingRoutes({ access, pairedDeviceStore, remoteJoinGuard, listenerForRequest, readJsonBody, writeJson, withSecurityHeaders });
 
-  const { handleRemoteAccessStatus, handleAccessLinkRevoke, handleAccessSessionRevoke, handlePairedDeviceRevoke, handleRemoteIdentityRotation, handleAccessLinkIssue } = createRemoteAdminRoutes({ access, pairedDeviceStore, remoteJoinGuard, remoteIdentityStore, remoteEndpointStore, consoleSettingsStore, readListenerState: () => ({ listeners, remoteFingerprint, remoteLastError }), isLoopbackListener, isAccessAdminAuthorized, writeJson, withSecurityHeaders, reconcileRemoteIdentity, consoleLabel });
+  const { handleRemoteAccessStatus, handleAccessLinkRevoke, handleAccessSessionRevoke, handlePairedDeviceRevoke, handleRemoteIdentityRotation, handleAccessLinkIssue } = createRemoteAdminRoutes({ access, pairedDeviceStore, remoteJoinGuard, remoteIdentityStore, remoteEndpointStore, consoleSettingsStore, readListenerState: () => ({ listeners, remoteFingerprint, remoteLastError }), isLoopbackListener, isAccessAdminAuthorized, writeJson, withSecurityHeaders, reconcileRemoteIdentity, consoleLabel, onPairingRevoked: (pairingId) => presenceHub.revokePairing(pairingId) });
 
   const { handleRemoteHosts, handleLocalConsoles } = createRemoteHostsRoutes({ remoteHostStore, readListeners: () => listeners, listLocalConsoles, isLoopbackListener, isRemoteHostWriteAuthorized, readJsonBody, writeJson, writeNoContent });
 
@@ -3739,6 +3824,10 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       // 플러그인이 붙은 뒤에 복원 사실을 알린다 — 부팅 순서상 이보다 앞서 알리면
       // 아직 구독하지 않은 플러그인이 그 Theater들을 영영 못 본다.
         commodore.sync();
+      const unsubscribePresenceTaskforce = commodore.taskforce.subscribe((event) => {
+        if (event.op === "taskforce-removed") presenceHub.invalidateTarget(`conv:group:${event.taskforceId}`);
+      });
+      featureCleanupCallbacks.add(unsubscribePresenceTaskforce);
       objectiveRecordArchive.flushEvents();
       deletionCoordinator.sweepExpired();
       // 지난 프로세스의 잔재 회수는 lock 소유자만 한다 — lock을 쓰기 전에 지우면 lock에서 질 프로세스가

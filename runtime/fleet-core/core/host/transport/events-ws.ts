@@ -11,9 +11,15 @@ import {
   EVENTS_WS_MAX_CLIENT_PAYLOAD_BYTES,
   EVENTS_WS_PATH,
 } from "@fleet-console/protocol/foundation/events/contract";
+import type { PresenceDeviceKind } from "@fleet-console/protocol/foundation/presence/contract";
 import type { RouteHandler, UpgradeHandler } from "@fleet-console/infra/http/routing";
 
 export type EventsWsClientKind = "desktop" | "browser" | "objective-browser";
+
+export interface EventsWsPresenceNegotiation {
+  readonly kind: PresenceDeviceKind;
+  readonly profileKey?: string;
+}
 
 export interface EventsWsTicket {
   readonly ticket: string;
@@ -27,6 +33,9 @@ export interface EventsWsTicketContext {
   readonly access: "full" | "monitoring" | null;
   readonly client: EventsWsClientKind;
   readonly remoteDesktop: boolean;
+  readonly pairingId?: string | null;
+  readonly deviceName?: string | null;
+  readonly presence?: EventsWsPresenceNegotiation | null;
 }
 
 export interface EventsWsTicketRegistryDeps {

@@ -22,9 +22,10 @@ interface RemoteAdminDeps {
   readonly withSecurityHeaders: (extra: http.OutgoingHttpHeaders) => http.OutgoingHttpHeaders;
   readonly reconcileRemoteIdentity: () => Promise<void>;
   readonly consoleLabel: () => string;
+  readonly onPairingRevoked?: (pairingId: string) => void;
 }
 export function createRemoteAdminRoutes(deps: RemoteAdminDeps) {
-  const { access, pairedDeviceStore, remoteJoinGuard, remoteIdentityStore, remoteEndpointStore, consoleSettingsStore, readListenerState, isLoopbackListener, isAccessAdminAuthorized, writeJson, withSecurityHeaders, reconcileRemoteIdentity, consoleLabel } = deps;
+  const { access, pairedDeviceStore, remoteJoinGuard, remoteIdentityStore, remoteEndpointStore, consoleSettingsStore, readListenerState, isLoopbackListener, isAccessAdminAuthorized, writeJson, withSecurityHeaders, reconcileRemoteIdentity, consoleLabel, onPairingRevoked } = deps;
   function handleRemoteAccessStatus(req: http.IncomingMessage, res: http.ServerResponse): void {
     /**
      * 읽기는 루프백이라는 사실만 요구한다 — 형제인 remote-hosts GET과 같은 선례다. Origin까지
@@ -134,6 +135,7 @@ export function createRemoteAdminRoutes(deps: RemoteAdminDeps) {
     // 자격을 거두면서 그 자격으로 열려 있던 접속을 남겨 두면, 회수는 다음 요청까지만 참이다.
     // 끊긴 화면에는 회수로 알린다. 채널과 집 주소는 이 회수가 내는 종료 신호가 함께 닫는다.
     access.revokeSessionsByPairing(removed.id, "reclaimed");
+    onPairingRevoked?.(removed.id);
     // 페어링이 사라지면 그 페어링에 남은 끝난 사유도 조회할 키가 없다 — 함께 걷는다.
     access.clearSessionEnd(removed.id);
     res.writeHead(204, withSecurityHeaders({}));
@@ -175,7 +177,10 @@ export function createRemoteAdminRoutes(deps: RemoteAdminDeps) {
     }
     await remoteIdentityStore.rotate(advertisedHost);
     access.revokeGrants("remote");
-    for (const device of pairedDeviceStore.list("remote")) access.clearSessionEnd(device.id);
+    for (const device of pairedDeviceStore.list("remote")) {
+      access.clearSessionEnd(device.id);
+      onPairingRevoked?.(device.id);
+    }
     pairedDeviceStore.revokeAll("remote");
     remoteEndpointStore.forget();
     await reconcileRemoteIdentity();
