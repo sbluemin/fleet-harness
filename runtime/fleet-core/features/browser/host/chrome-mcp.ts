@@ -22,13 +22,14 @@ import {
   type BrowserPluginConnection,
   type BrowserPluginOptions,
 } from "./mcp.js";
+import type { ChromePreviewContext } from "./chrome-preview.js";
 
 export const FLEET_CHROME_MCP_SERVER = "fleet-chrome";
 export const SESSION_CHROME_OWNER_PREFIX = "plugin-chrome:";
 
 export interface FleetChromeBridge {
   connected(): boolean;
-  run(cmd: FleetChromeCommand, signal?: AbortSignal): Promise<FleetChromeResult>;
+  run(cmd: FleetChromeCommand, signal?: AbortSignal, context?: ChromePreviewContext): Promise<FleetChromeResult>;
 }
 
 export interface ChromeMcpDeps extends BrowserMcpDeps {
@@ -654,31 +655,32 @@ export function createChromeMcpHost(deps: ChromeMcpDeps) {
     signal?: AbortSignal,
   ): Promise<ToolResult> => {
     if (!deps.chrome.connected()) return refuse("chrome_disconnected", language());
-    let sanitizedInput: Record<string, unknown>;
-    try {
-      sanitizedInput = await sanitizeChromeInput(deps, caller, spec.id, parsedArgs);
-    } catch (error) {
-      if (error instanceof BrowserPolicyError) {
-        return {
-          content: [{ type: "text", text: JSON.stringify({ error: error.code, message: error.message, retryable: false }) }],
-          isError: true,
-        };
-      }
-      return {
-        content: [{ type: "text", text: JSON.stringify({ error: "chrome_arguments_invalid", message: error instanceof Error ? error.message : String(error), retryable: false }) }],
-        isError: true,
-      };
-    }
     const call = new AbortController();
     trackCall(caller.participant, caller.owner, call);
     const combinedSignal = signal ? AbortSignal.any([call.signal, signal]) : call.signal;
     try {
+      let sanitizedInput: Record<string, unknown>;
+      try {
+        sanitizedInput = await sanitizeChromeInput(deps, caller, spec.id, parsedArgs);
+      } catch (error) {
+        if (error instanceof BrowserPolicyError) {
+          return {
+            content: [{ type: "text", text: JSON.stringify({ error: error.code, message: error.message, retryable: false }) }],
+            isError: true,
+          };
+        }
+        return {
+          content: [{ type: "text", text: JSON.stringify({ error: "chrome_arguments_invalid", message: error instanceof Error ? error.message : String(error), retryable: false }) }],
+          isError: true,
+        };
+      }
+      combinedSignal.throwIfAborted();
       const result = await deps.chrome.run({
         action: spec.id,
         input: sanitizedInput,
         owner: caller.owner,
         participant: caller.participant,
-      }, combinedSignal);
+      }, combinedSignal, { spaceId: caller.spaceId, actorLabel: deps.service.resolveActorLabel(caller.participant) });
       if (call.signal.aborted || signal?.aborted) {
         return {
           content: [{ type: "text", text: JSON.stringify({ error: "chrome_call_interrupted", retryable: false }) }],
@@ -718,6 +720,7 @@ export function createChromeMcpHost(deps: ChromeMcpDeps) {
     connect(): BrowserMcpConnection {
       if (disposed) throw new Error("Chrome MCP host is disposed");
       const controller = new AbortController();
+      const callers = new Map<string, { owner: string; participant: string }>();
       const registry = createMcpToolRegistry();
       const snapshotStore = createMcpToolSnapshotStore();
       for (const spec of CHROME_TOOL_SPECS) {
@@ -747,6 +750,7 @@ export function createChromeMcpHost(deps: ChromeMcpDeps) {
             }
             const caller = resolveObjectiveCaller(deps, context.sessionLabel);
             if (!caller) return Promise.resolve(refuse("caller_unresolved", language()));
+            callers.set(context.sessionLabel, caller);
             const signals = [controller.signal, ...(context.signal ? [context.signal] : [])];
             return executeTool(spec, parsed.data as Record<string, unknown>, caller, deps.screenshotDelivery ?? "file", AbortSignal.any(signals));
           },
@@ -763,6 +767,19 @@ export function createChromeMcpHost(deps: ChromeMcpDeps) {
       });
       let closed = false;
       let closing: Promise<void> | null = null;
+      const releaseCaller = (label: string, reason: string) => {
+        const caller = callers.get(label);
+        callers.delete(label);
+        if (caller) fireRelease(caller.owner, caller.participant, reason);
+        else {
+          const scope = scopeOf(deps, objectiveIdFromSessionLabel(label));
+          fireRelease(scope.contextId, scope.participantId, reason);
+        }
+      };
+      const cleanup = () => {
+        for (const label of callers.keys()) releaseCaller(label, "released");
+        manager.cleanup();
+      };
       const connection: BrowserMcpConnection = {
         recordCaller: (label) => {
           if (closed || !deps.chrome.connected()) return null;
@@ -778,23 +795,17 @@ export function createChromeMcpHost(deps: ChromeMcpDeps) {
           if (!deps.chrome.connected()) return [];
           return manager.issueSessionToken(request);
         },
-        cancelSession: (label) => {
-          const id = objectiveIdFromSessionLabel(label);
-          const scope = scopeOf(deps, id);
-          fireRelease(scope.contextId, scope.participantId, "cancelled");
-        },
+        cancelSession: (label) => releaseCaller(label, "cancelled"),
         releaseSessionToken: (label) => {
-          const id = objectiveIdFromSessionLabel(label);
-          const scope = scopeOf(deps, id);
-          fireRelease(scope.contextId, scope.participantId, "released");
+          releaseCaller(label, "released");
           manager.releaseSessionToken(label);
         },
-        cleanup: () => { manager.cleanup(); },
+        cleanup,
         dispose: () => {
           if (closing) return closing;
           closed = true;
           controller.abort();
-          manager.cleanup();
+          cleanup();
           connections.delete(connection);
           closing = server.stop();
           return closing;

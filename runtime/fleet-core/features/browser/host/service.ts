@@ -1051,7 +1051,7 @@ export class BrowserService {
   private pointerSeq = 0;
   private actionSeq = 0;
 
-  private resolveActorLabel(participantId: string | null | undefined): string {
+  resolveActorLabel(participantId: string | null | undefined): string {
     if (!participantId) return "";
     try { return (this.deps.actorLabel?.(participantId) ?? "").slice(0, 120); } catch { return ""; }
   }
