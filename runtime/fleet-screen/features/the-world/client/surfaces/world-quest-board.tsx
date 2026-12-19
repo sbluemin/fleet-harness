@@ -1,6 +1,6 @@
 import { PopupPortal, usePopupDismiss } from "@fleet-console/ui/popup-layer";
 import { ChevronGlyph, MenuCheckGlyph, useSelect, type SelectOption } from "@fleet-console/ui/react";
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 
 import { MongleAvatar } from "../../../workspace/client/components/mongle-avatar.js";
 import type {
@@ -30,6 +30,7 @@ import { WorldIcon, type WorldIconName, type WorldIconTone } from "./world-icons
 import { WorldTrophyHall } from "./world-trophy-hall.js";
 
 type VisibleQuestBoardTab = Exclude<WorldQuestBoardTab, "routines">;
+type ActiveOpsView = "running" | "dormant";
 type UrgentFilterType = "all" | "approvals" | "asks" | "reviews";
 
 function normalizeQuestBoardTab(
@@ -204,8 +205,37 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
   const [urgentCommodoreId, setUrgentCommodoreId] = useState<string | null>(null);
   const [urgentSearchQuery, setUrgentSearchQuery] = useState("");
   const urgentSearchInputRef = useRef<HTMLInputElement | null>(null);
+  const [activeOpsView, setActiveOpsView] = useState<ActiveOpsView | null>(null);
+  const effectiveActiveOpsView: ActiveOpsView = activeOpsView
+    ?? (runningMissions.length > 0 ? "running" : dormantMissions.length > 0 ? "dormant" : "running");
+  const bodyRef = useRef<HTMLDivElement | null>(null);
+  const runningSubtabRef = useRef<HTMLButtonElement | null>(null);
+  const dormantSubtabRef = useRef<HTMLButtonElement | null>(null);
   const hasExpiringApproval = tab === "urgent" && data.pendingApprovals.some((item) => item.expiresAt !== undefined);
   const approvalNow = useApprovalClock(hasExpiringApproval);
+
+  const selectActiveOpsView = (next: ActiveOpsView) => {
+    playDistrictSelect();
+    setActiveOpsView(next);
+    if (bodyRef.current) {
+      bodyRef.current.scrollTop = 0;
+    }
+  };
+
+  const handleActiveSubtabKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    let next: ActiveOpsView | null = null;
+    if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
+      next = effectiveActiveOpsView === "running" ? "dormant" : "running";
+    } else if (event.key === "Home") {
+      next = "running";
+    } else if (event.key === "End") {
+      next = "dormant";
+    }
+    if (!next) return;
+    event.preventDefault();
+    selectActiveOpsView(next);
+    (next === "running" ? runningSubtabRef : dormantSubtabRef).current?.focus();
+  };
 
   const backdropRef = useRef<HTMLDivElement | null>(null);
   const panelRef = useRef<HTMLElement | null>(null);
@@ -675,7 +705,51 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
           </div>
         </header>
 
-        <div className="the-world-panel-body the-world-qb-body">
+        {tab === "active" && totalOpenOpsCount > 0 ? (
+          <div className="the-world-qb-active-nav" data-testid="world-quest-active-nav">
+            <div
+              className="the-world-qb-active-tabs"
+              role="tablist"
+              aria-label={t("theWorld.questBoard.activeSectionTabsAria")}
+              onKeyDown={handleActiveSubtabKeyDown}
+            >
+              <button
+                ref={runningSubtabRef}
+                id="world-quest-active-subtab-running"
+                type="button"
+                role="tab"
+                aria-selected={effectiveActiveOpsView === "running"}
+                aria-controls="world-quest-active-panel-running"
+                tabIndex={effectiveActiveOpsView === "running" ? 0 : -1}
+                data-testid="world-quest-active-subtab-running"
+                className={`the-world-qb-active-tab is-running${effectiveActiveOpsView === "running" ? " is-active" : ""}${runningMissions.length === 0 ? " is-zero" : ""}`}
+                onClick={() => selectActiveOpsView("running")}
+              >
+                <WorldIcon name="sparkle" size={13} tone="cerulean" />
+                <span>{t("theWorld.questBoard.runningHeading")}</span>
+                <span className="the-world-qb-active-tab-count">{runningMissions.length}</span>
+              </button>
+              <button
+                ref={dormantSubtabRef}
+                id="world-quest-active-subtab-dormant"
+                type="button"
+                role="tab"
+                aria-selected={effectiveActiveOpsView === "dormant"}
+                aria-controls="world-quest-active-panel-dormant"
+                tabIndex={effectiveActiveOpsView === "dormant" ? 0 : -1}
+                data-testid="world-quest-active-subtab-dormant"
+                className={`the-world-qb-active-tab is-dormant${effectiveActiveOpsView === "dormant" ? " is-active" : ""}${dormantMissions.length === 0 ? " is-zero" : ""}`}
+                onClick={() => selectActiveOpsView("dormant")}
+              >
+                <WorldIcon name="questMap" size={13} tone="moss" />
+                <span>{t("theWorld.questBoard.dormantHeading")}</span>
+                <span className="the-world-qb-active-tab-count">{dormantMissions.length}</span>
+              </button>
+            </div>
+          </div>
+        ) : null}
+
+        <div ref={bodyRef} className="the-world-panel-body the-world-qb-body">
           {tab === "urgent" ? (
             data.totalUrgentCount === 0 ? (
               <div className="the-world-qb-empty">
@@ -1050,32 +1124,35 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
                   ) : null}
                 </div>
               ) : (
-                <>
-                  {runningMissions.length > 0 ? (
-                    <div className="the-world-qb-section">
-                      <h3 className="the-world-qb-section-title">
-                        <WorldIcon name="sparkle" size={13} tone="cerulean" />
-                        <span>{t("theWorld.questBoard.runningHeading")}</span>
-                        <span className="the-world-qb-section-count">{runningMissions.length}</span>
-                      </h3>
+                <div
+                  role="tabpanel"
+                  id={`world-quest-active-panel-${effectiveActiveOpsView}`}
+                  aria-labelledby={`world-quest-active-subtab-${effectiveActiveOpsView}`}
+                  className="the-world-qb-section"
+                  data-testid={`world-quest-active-section-${effectiveActiveOpsView}`}
+                >
+                  {effectiveActiveOpsView === "running" ? (
+                    runningMissions.length > 0 ? (
                       <div className="the-world-qb-stack">
                         {runningMissions.map((m) => renderMissionCard(m, "active"))}
                       </div>
-                    </div>
-                  ) : null}
-                  {dormantMissions.length > 0 ? (
-                    <div className="the-world-qb-section">
-                      <h3 className="the-world-qb-section-title">
-                        <WorldIcon name="questMap" size={13} tone="moss" />
-                        <span>{t("theWorld.questBoard.dormantHeading")}</span>
-                        <span className="the-world-qb-section-count">{dormantMissions.length}</span>
-                      </h3>
-                      <div className="the-world-qb-stack">
-                        {dormantMissions.map((m) => renderMissionCard(m, "dormant"))}
+                    ) : (
+                      <div className="the-world-qb-empty" data-testid="world-quest-active-running-empty">
+                        <WorldIcon name="sparkle" size={22} tone="cerulean" />
+                        <span>{t("theWorld.questBoard.runningEmpty")}</span>
                       </div>
+                    )
+                  ) : dormantMissions.length > 0 ? (
+                    <div className="the-world-qb-stack">
+                      {dormantMissions.map((m) => renderMissionCard(m, "dormant"))}
                     </div>
-                  ) : null}
-                </>
+                  ) : (
+                    <div className="the-world-qb-empty" data-testid="world-quest-active-dormant-empty">
+                      <WorldIcon name="questMap" size={22} tone="moss" />
+                      <span>{t("theWorld.questBoard.dormantEmpty")}</span>
+                    </div>
+                  )}
+                </div>
               )}
             </>
           ) : (

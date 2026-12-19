@@ -6242,6 +6242,82 @@ html[data-window-drag="true"] .the-world-root :is(
   color: var(--text-on-brass);
 }
 
+.the-world-qb-active-nav {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  padding: var(--space-2) var(--space-4);
+  border-bottom: 1px solid oklch(100% 0 none / 12%);
+  background: oklch(16% 0.02 258 / 64%);
+}
+
+.the-world-qb-active-tabs {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 3px;
+  border-radius: var(--radius-pill);
+  border: 1px solid oklch(100% 0 none / 14%);
+  background: oklch(14% 0.018 258 / 58%);
+}
+
+.the-world-qb-active-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 11px;
+  border-radius: var(--radius-pill);
+  border: 1px solid transparent;
+  background: transparent;
+  color: oklch(82% 0.01 255);
+  font-family: var(--font-ui);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background var(--duration-fast) var(--ease-soft), border-color var(--duration-fast) var(--ease-soft), color var(--duration-fast) var(--ease-soft), opacity var(--duration-fast) var(--ease-soft);
+}
+
+.the-world-qb-active-tab:hover {
+  background: oklch(100% 0 none / 8%);
+  color: oklch(97% 0.006 85);
+}
+
+.the-world-qb-active-tab:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-face);
+}
+
+.the-world-qb-active-tab.is-active {
+  background: oklch(26% 0.024 258 / 92%);
+  border-color: oklch(100% 0 none / 22%);
+  color: oklch(98% 0.006 85);
+  font-weight: var(--weight-bold);
+}
+
+.the-world-qb-active-tab.is-zero:not(.is-active) {
+  opacity: 0.62;
+}
+
+.the-world-qb-active-tab-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: var(--radius-pill);
+  background: oklch(22% 0.014 255 / 90%);
+  color: oklch(84% 0.008 255);
+  font-family: var(--font-code);
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-bold);
+  font-variant-numeric: tabular-nums;
+}
+
 .the-world-qb-body {
   display: flex;
   flex-direction: column;
@@ -21120,6 +21196,50 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   border-color: color-mix(in oklab, var(--world-ink-moss) 40%, transparent);
   background: color-mix(in oklab, var(--world-ink-moss) 12%, var(--world-read-card));
   color: var(--world-ink-moss);
+}
+
+.the-world-root .the-world-qb-active-nav {
+  background: var(--world-read-glass-sub);
+  border-bottom-color: var(--world-read-border-subtle);
+}
+
+.the-world-root .the-world-qb-active-tabs {
+  border-color: var(--world-read-border-subtle);
+  background: color-mix(in oklab, var(--world-read-card) 58%, transparent);
+}
+
+.the-world-root .the-world-qb-active-tab {
+  color: var(--world-hud-ink-muted);
+}
+
+.the-world-root .the-world-qb-active-tab:hover {
+  background: color-mix(in oklab, var(--world-read-card) 72%, transparent);
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-qb-active-tab.is-active {
+  background: var(--world-modal-pill-active-bg, var(--world-read-card));
+  border-color: var(--world-modal-pill-active-border, var(--world-read-border));
+  box-shadow: var(--world-modal-pill-active-shadow, inset 0 1px 0 var(--world-read-highlight));
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-qb-active-tab.is-running.is-active {
+  border-color: color-mix(in oklab, var(--world-ink-cerulean) 44%, var(--world-modal-pill-active-border, var(--world-read-border)));
+}
+
+.the-world-root .the-world-qb-active-tab.is-dormant.is-active {
+  border-color: color-mix(in oklab, var(--world-ink-moss) 44%, var(--world-modal-pill-active-border, var(--world-read-border)));
+}
+
+.the-world-root .the-world-qb-active-tab-count {
+  background: color-mix(in oklab, var(--world-glass-pill-meta) 72%, transparent);
+  color: var(--world-hud-ink-muted);
+}
+
+.the-world-root .the-world-qb-active-tab.is-active .the-world-qb-active-tab-count {
+  background: color-mix(in oklab, var(--world-hud-ink-strong) 10%, transparent);
+  color: var(--world-hud-ink-strong);
 }
 
 .the-world-root .the-world-qb-urgent-toolbar {
