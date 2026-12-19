@@ -369,6 +369,8 @@ function defaultRefIcon(ref: ComposerInlineRef): ReactNode {
     case "member": return <ComposerRefIcon name="person" />;
     case "broadcast": return <ComposerRefIcon name="users" />;
     case "agent": return <ComposerRefIcon name="spark" />;
+    case "tool": return <ComposerRefIcon name={ref.id === "computer" ? "desktop" : ref.id === "chrome" ? "chrome" : "browser"} />;
+    case "tab": return <ComposerRefIcon name="browser" />;
   }
 }
 

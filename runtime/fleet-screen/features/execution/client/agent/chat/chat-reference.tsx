@@ -22,13 +22,14 @@ export function ChatReferenceText({ text, references }: { readonly text: string;
         if (part.kind === "tab" || part.kind === "tool" || part.kind === "peerObjective") {
           const peer = part.kind === "peerObjective";
           const computer = part.kind === "tool" && part.id === "computer";
+          const chrome = part.kind === "tool" && part.id === "chrome";
           return (
             <InlineRefToken
               key={index}
               label={part.label}
               title={part.label}
               tone={peer ? "amber" : computer ? "violet" : "blue"}
-              icon={peer && host?.mark ? host.mark(part.id, part.commodoreId) : <ComposerRefIcon name={peer ? "target" : computer ? "desktop" : "browser"} />}
+              icon={peer && host?.mark ? host.mark(part.id, part.commodoreId) : <ComposerRefIcon name={peer ? "target" : computer ? "desktop" : chrome ? "chrome" : "browser"} />}
             />
           );
         }
