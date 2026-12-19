@@ -14,6 +14,7 @@ import { consumeDesktopSse, parseDesktopSseEvent } from "./desktop-event-stream.
 import { HOME_REQUIRED_API_MINOR, parseApiContractInfo } from "./home-contract.js";
 import { followLegacyHomeUpdate } from "./legacy-home-update.js";
 import { MANAGED_PROOF_GRACE_MS } from "./managed-connections.js";
+import { WSL_LIST_TIMEOUT_MS } from "./wsl-host.js";
 
 export interface DelegatedUpdate {
   readonly kind: "delegated";
@@ -110,19 +111,22 @@ export function createManagedUpdateSubscriptions(deps: SubscriptionDeps) {
     let attempt: AbortController | undefined;
     const consumed = new Set<string>();
     let expiry: NodeJS.Timeout | undefined;
+    let provenAt = 0;
     let retained = false;
     let proofGeneration = 0;
+    function expire() {
+      if (!current()) return;
+      subscriptions.delete(key);
+      sub.stop();
+    }
     const sub: Subscription = {
       connection,
       prove() {
         retained = false;
         if (role !== "wsl") return;
+        provenAt = now();
         clearTimeout(expiry);
-        expiry = setTimeout(() => {
-          if (!current()) return;
-          subscriptions.delete(key);
-          sub.stop();
-        }, MANAGED_PROOF_GRACE_MS);
+        expiry = setTimeout(expire, MANAGED_PROOF_GRACE_MS);
       },
       stop() { clearTimeout(expiry); clearTimeout(retry); attempt?.abort(); },
     };
@@ -187,6 +191,12 @@ export function createManagedUpdateSubscriptions(deps: SubscriptionDeps) {
         // 열린 스트림만 유예할 수 있다. 임대 갱신과 실패 보고는 계속하되 새 작업은 받지 않는다.
         if (role === "wsl") sub.retain = () => {
           if (!live()) return false;
+          // 세 번째 15초 주기 조회가 끝나도록 마지막 증명부터 목록 조회 한 번만 더 기다린다.
+          // 45초를 넘겨 실패가 관측되면 settle에서 빠져 이 타이머보다 먼저 종료한다.
+          if (!retained) {
+            clearTimeout(expiry);
+            expiry = setTimeout(expire, provenAt + MANAGED_PROOF_GRACE_MS + WSL_LIST_TIMEOUT_MS - now());
+          }
           retained = true;
           proofGeneration++;
           return true;

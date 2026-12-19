@@ -2,7 +2,7 @@ import http from "node:http";
 import { randomUUID } from "node:crypto";
 import { expect, it, vi } from "vitest";
 import { createManagedUpdateSubscriptions, type DelegatedUpdate } from "../src/desktop-update-sync.js";
-import { MANAGED_PROOF_GRACE_MS } from "../src/managed-connections.js";
+import { createManagedConnections, type ManagedLookupResult } from "../src/managed-connections.js";
 import { managedBrowserHeaders } from "../src/browser-connection.js";
 
 const home = { key: "home", accessPath: "loopback" as const, origin: "http://127.0.0.1:41001", token: "home", ownerId: "desktop" };
@@ -103,17 +103,22 @@ it("preserves only an open WSL stream on list failure and waits for proof after 
       stopRequests.push(body.operationId);
       // A late stop ACK cannot cross an intervening loss of proof, even after recovery.
       failedList();
-      subscriptions.sync([wsl]);
+      prove();
     }
     if (body.step === "failed") failures.push(body.operationId);
     return Response.json({ ...body, decision: "commit", ok: true });
   } });
-  const failedList = () => subscriptions.sync([], [wsl]);
+  const managed = createManagedConnections();
+  const settle = (entries: ManagedLookupResult["entries"]) =>
+    managed.settle([{ owns: (key) => key === wsl.key, entries }]).connections;
+  const prove = () => subscriptions.sync(settle([{ kind: "proven", connection: wsl }]));
+  const failedList = () => subscriptions.sync([], settle("failed"));
+  const heartbeat = new TextEncoder().encode(": heartbeat\n\n");
   try {
     failedList();
     await vi.advanceTimersByTimeAsync(0);
     expect(streams).toHaveLength(0);
-    subscriptions.sync([wsl]);
+    prove();
     await vi.advanceTimersByTimeAsync(0);
     const first = streams[0]!;
     failedList();
@@ -123,7 +128,7 @@ it("preserves only an open WSL stream on list failure and waits for proof after 
     await vi.advanceTimersByTimeAsync(10_000);
     expect(run).not.toHaveBeenCalled();
     expect(leases).toEqual([undefined, lease.leaseId]);
-    subscriptions.sync([wsl]);
+    prove();
     expect(first.signal.aborted).toBe(false);
     const retry = { ...offer, operationId: randomUUID() };
     first.controller.enqueue(new TextEncoder().encode(`event: offer\ndata: ${JSON.stringify(retry)}\n\n`));
@@ -138,29 +143,58 @@ it("preserves only an open WSL stream on list failure and waits for proof after 
     expect(streams).toHaveLength(1);
     expect(leases).toHaveLength(2);
 
-    subscriptions.sync([wsl]);
+    prove();
     await vi.advanceTimersByTimeAsync(0);
     const second = streams[1]!;
-    failedList();
+    // Two list timeouts. The third poll proves the same Console 82 ms past the 45 s boundary.
     await vi.advanceTimersByTimeAsync(20_000);
-    second.controller.enqueue(new TextEncoder().encode(": heartbeat\n\n"));
     failedList();
-    await vi.advanceTimersByTimeAsync(MANAGED_PROOF_GRACE_MS - 20_001);
+    second.controller.enqueue(heartbeat);
+    await vi.advanceTimersByTimeAsync(15_000);
+    failedList();
+    await vi.advanceTimersByTimeAsync(10_082);
     expect(second.signal.aborted).toBe(false);
-    await vi.advanceTimersByTimeAsync(1);
+    const late = { ...offer, operationId: randomUUID() };
+    second.controller.enqueue(new TextEncoder().encode(`event: offer\ndata: ${JSON.stringify(late)}\n\n`));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(failures).toContain(late.operationId);
+    expect(run).toHaveBeenCalledOnce();
+    prove();
+
+    // A failed observation past 45 s still drops the stream immediately.
+    await vi.advanceTimersByTimeAsync(15_000);
+    failedList();
+    second.controller.enqueue(heartbeat);
+    await vi.advanceTimersByTimeAsync(15_000);
+    failedList();
+    second.controller.enqueue(heartbeat);
+    await vi.advanceTimersByTimeAsync(15_001);
+    expect(second.signal.aborted).toBe(false);
+    failedList();
     expect(second.signal.aborted).toBe(true);
 
-    subscriptions.sync([wsl]);
+    // Without another observation, even a responsive stream gets at most one list timeout.
+    prove();
+    await vi.advanceTimersByTimeAsync(25_000);
+    const third = streams[2]!;
+    third.controller.enqueue(heartbeat);
+    failedList();
+    await vi.advanceTimersByTimeAsync(24_999);
+    expect(third.signal.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(third.signal.aborted).toBe(true);
+
+    prove();
     await vi.advanceTimersByTimeAsync(0);
     failedList();
-    subscriptions.sync([]); // A successful empty list ends management immediately.
-    expect(streams[2]!.signal.aborted).toBe(true);
+    subscriptions.sync(settle([])); // A successful empty list ends management immediately.
+    expect(streams[3]!.signal.aborted).toBe(true);
 
     // A lookup failure during the contract probe cannot complete a new subscription.
-    subscriptions.sync([wsl]);
+    prove();
     failedList();
     await vi.advanceTimersByTimeAsync(5_000);
-    expect(streams).toHaveLength(3);
+    expect(streams).toHaveLength(4);
   } finally { subscriptions.stop(); vi.useRealTimers(); }
 });
 
