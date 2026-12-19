@@ -11,7 +11,7 @@ import { withoutSidebarCommodore } from "@fleet-console/protocol/features/commod
 import { CONSOLE_ROSTER_PATH, UNIFIED_SIDEBAR_PATH, isUnifiedSidebarLayout } from "@fleet-console/protocol/desktop/console-section";
 import { consoleRosterCommanders, consoleRosterRun, rosterCommanderIncluded } from "../../../features/commodore/host/roster.js";
 import { livePersonHold } from "@fleet-console/protocol/features/objectives/shared/board-state";
-import { PERSON_HOLD_TARGETS, type Objective } from "@fleet-console/protocol/features/objectives/shared/types";
+import { OBJECTIVE_CHANNEL, PERSON_HOLD_TARGETS, type Objective, type ObjectiveEvent } from "@fleet-console/protocol/features/objectives/shared/types";
 import { COMMODORE_CHANNEL, type CommodoreEvent } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { createRemoteHostsRoutes } from "../../../features/remote-access/host/host-routes.js";
 import { createWorkspaceActions } from "../../../features/workspace/host/actions.js";
@@ -724,16 +724,18 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
   function isLivePresenceCommodore(id: string): boolean {
     return Boolean(ownership && !ownership.isDeleting(id) && ownership.entities.ids().includes(id));
   }
+  function presenceObjectiveOwner(id: string): string | null {
+    const owner = objectiveRecords.get(id)?.commodoreId ?? archiveStorage.pendingBoardOwner(id);
+    return owner && isLivePresenceCommodore(owner) ? owner : null;
+  }
   const presenceHub = createPresenceHub({
     canViewTarget: (context, target) => {
       if (!context.isLive()) return false;
       const parsed = parsePresenceTarget(target);
       if (!parsed) return false;
       switch (parsed.kind) {
-        case "objective": {
-          const record = objectiveRecords.get(parsed.objectiveId);
-          return Boolean(record && !(record.commodoreId && ownership?.isDeleting(record.commodoreId)));
-        }
+        case "objective":
+          return presenceObjectiveOwner(parsed.objectiveId) !== null;
         case "board":
           return parsed.boardId === "unified" || isLivePresenceCommodore(parsed.boardId);
         case "review-queue":
@@ -755,10 +757,8 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       const parsedAnchor = parsePresenceAnchor(anchor);
       if (!parsedTarget || !parsedAnchor) return false;
       if (parsedTarget.kind === "board" && parsedAnchor.kind === "card") {
-        const record = objectiveRecords.get(parsedAnchor.cardId);
-        if (!record || (record.commodoreId && ownership?.isDeleting(record.commodoreId))) return false;
-        if (parsedTarget.boardId !== "unified" && record.commodoreId !== parsedTarget.boardId) return false;
-        return true;
+        const owner = presenceObjectiveOwner(parsedAnchor.cardId);
+        return owner !== null && (parsedTarget.boardId === "unified" || owner === parsedTarget.boardId);
       }
       return true;
     },
@@ -3791,6 +3791,12 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
         refusal: "not_commander",
         alwaysLoad: true,
         instructions: COMMANDER_MODELS_INSTRUCTIONS,
+      }));
+      featureCleanupCallbacks.add(consoleFeaturePorts.events.subscribe(OBJECTIVE_CHANNEL, payload => {
+        const event = payload as ObjectiveEvent;
+        if (event.op === "remove" || event.objective?.removed) {
+          presenceHub.invalidateTarget(`objective:${event.objectiveId}`);
+        }
       }));
       releaseObjectivesBoard = commodore.host.registerBoard(objectives.board);
       for (const route of objectives.routes) {
