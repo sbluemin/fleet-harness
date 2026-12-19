@@ -219,6 +219,8 @@ export type TaskforceCreateInput = {
   name: string;
   topic: string;
   members: string[];
+  /** 생략하면 방만 만든다. 첫 질문에 지목이 없으면 전원에게 묻는다. */
+  initialQuestion?: Pick<TaskforcePostInput, "text" | "mentions">;
 };
 
 export type TaskforcePostInput = {

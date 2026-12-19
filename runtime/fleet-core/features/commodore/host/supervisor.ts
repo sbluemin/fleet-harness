@@ -1085,10 +1085,10 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
    * 자기 발언·렌더용 보드 묶음만으로는 깨우지 않는다.
    * 사람 발언은 지목이 없으면 전원, 있으면 지목된 성원만 깨운다.
    * 사령관 발언은 지목(to)된 성원만 깨운다 — 빈 지목(to: "none")은 아무도 깨우지 않는다.
-   * 시스템 항목은 `created`만 모든 성원의 판단 대상이다. 읽음 커서는 성공한 턴만 전진시킨다.
+   * 읽음 커서가 0인 옛 방에서도 시스템 항목은 판단 대상이 아니다.
    */
   const tfNeedsJudgment = (entry: TaskforceLedgerEntry, commodoreId: string): boolean => {
-    if (entry.speaker.kind === "system") return entry.speaker.code === "created";
+    if (entry.speaker.kind === "system") return false;
     if (entry.actions?.length && !entry.text) return false;
     if (entry.speaker.kind === "person") return !entry.mentions.length || entry.mentions.includes(commodoreId);
     const speakerId = entry.speaker.commodoreId;
@@ -2011,10 +2011,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
       for (const member of state.members) if (!mentioned.size || mentioned.has(member)) targets.add(member);
     } else if (entry.speaker.kind === "commodore") {
       if (!paused) for (const member of mentioned) targets.add(member);
-    } else if (entry.speaker.code === "created") {
-      for (const member of state.members) targets.add(member);
     }
-    // 그 외 system 항목은 깨우지 않는다 — 다음 판단에 함께 실린다.
     // 앞선 지목으로 이미 판단 중이어도 이번 발언을 함께 받는 성원끼리는 서로 기다리지 않는다.
     const blockers = new Set<string>();
     for (const [member, status] of tfJudging.get(event.taskforceId) ?? []) {

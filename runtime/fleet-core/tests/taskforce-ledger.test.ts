@@ -33,6 +33,12 @@ function harness() {
   const events: TaskforceEvent[] = [];
   let clock = 1_000;
   const store = createTaskforceStore({ root: path.join(consoleDataDir, "taskforce"), emit: (event) => events.push(event), now: () => clock++ });
+  const reopen = (): TaskforceStore =>
+    createTaskforceStore({ root: path.join(consoleDataDir, "taskforce"), emit: () => undefined, now: () => clock++ });
+  return { consoleDataDir, events, store, route: routesFor(store), reopen };
+}
+
+function routesFor(store: TaskforceStore) {
   let routeBody: unknown = {};
   let routeResult: { status: number; value: unknown } = { status: 0, value: null };
   const ctx = {
@@ -41,7 +47,7 @@ function harness() {
       http: { readJsonBody: async () => routeBody, writeJson: (_res: unknown, status: number, value: unknown) => { routeResult = { status, value }; } },
     },
   } as unknown as TaskforceRouteContext;
-  const route = async (
+  return async (
     name: string,
     body: Record<string, unknown>,
     headers?: Record<string, string>,
@@ -53,9 +59,6 @@ function harness() {
     await target.handler({ req: { method: target.method, headers } as never, res: {} as never, pathname: `/api/v1/${name}` });
     return routeResult as { status: number; value: Record<string, unknown> };
   };
-  const reopen = (): TaskforceStore =>
-    createTaskforceStore({ root: path.join(consoleDataDir, "taskforce"), emit: () => undefined, now: () => clock++ });
-  return { consoleDataDir, events, store, route, reopen };
 }
 
 describe("taskforce ledger", () => {
@@ -370,7 +373,7 @@ describe("taskforce runtime", () => {
       const beta = await post("Beta", "Beta의 동시 응답");
       // 보드 쓰기 묶음 역시 읽음 커서를 건너뛰게 하면 안 된다.
       h.taskforce.appendActions(taskforceId, b, { actions: [{ kind: "add", objectiveId: "o1", title: "공유 작업" }], replyTo: beta.seq });
-      expect(h.taskforce.read(taskforceId)?.readSeq).toMatchObject({ [a]: 0, [b]: 0 });
+      expect(h.taskforce.read(taskforceId)?.readSeq).toMatchObject({ [a]: 1, [b]: 1 });
       sessionOf("Alpha").finish();
       sessionOf("Beta").finish();
       await vi.advanceTimersByTimeAsync(TF_PERSON_QUIET_MS + 10);
@@ -1026,6 +1029,31 @@ describe("taskforce runtime", () => {
 });
 
 describe("taskforce runtime empty wakes", () => {
+  it("keeps new rooms and restored rooms with unread creation entries idle", async () => {
+    vi.useFakeTimers();
+    const h = runtimeHarness();
+    try {
+      const { a, b } = h.ids;
+      const room = { name: "빈 방", topic: "주제", members: [a, b] };
+      const { state } = h.taskforce.create(room);
+      const file = path.join(h.consoleDataDir, "taskforce", state.id, "state.json");
+      fs.writeFileSync(file, JSON.stringify({ ...state, readSeq: { [a]: 0, [b]: 0 } }));
+      h.taskforce.forget(state.id);
+      h.supervisor.sync("started");
+      const created = await routesFor(h.taskforce)("taskforce/create", room);
+      expect(created.status).toBe(200);
+      const id = (created.value.taskforce as { id: string }).id;
+      for (const member of room.members) expect(h.taskforce.pending(id, member)).toEqual([]);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(h.tfEvents.filter((event) => event.op === "taskforce-judging")).toEqual([]);
+      expect(h.sessions).toHaveLength(0);
+      for (const member of room.members) expect(h.supervisor.status(member)).toMatchObject({ phase: "idle" });
+    } finally {
+      await h.supervisor.dispose();
+      vi.useRealTimers();
+    }
+  });
+
   it("does not start a turn for a taskforce wake with no unread items", async () => {
     vi.useFakeTimers();
     try {
@@ -1160,15 +1188,47 @@ describe("taskforce runtime board actions", () => {
 });
 
 describe("taskforce mention wake", () => {
+  it("rejects nonmembers before creation and delivers the first question only to its recipient", async () => {
+    vi.useFakeTimers();
+    const h = runtimeHarness();
+    try {
+      h.supervisor.sync("started");
+      const { a, b } = h.ids;
+      const route = routesFor(h.taskforce);
+      const room = { name: "첫 질문", topic: "검토", members: [a, b] };
+      const text = "확인해 주세요";
+      const rejected = await route("taskforce/create", { ...room, initialQuestion: { text, mentions: [randomUUID()] } });
+      expect(rejected.status).toBe(400);
+      expect(h.taskforce.availableTaskforces()).toEqual([]);
+
+      const clientSendId = randomUUID();
+      const created = await route("taskforce/create", { ...room, initialQuestion: { text, mentions: [a] } }, { "x-fleet-client-send": clientSendId });
+      expect(created).toMatchObject({ status: 200, value: {
+        taskforce: { lastSeq: 2, counts: { person: 1 } },
+        entry: { seq: 1, speaker: { kind: "system", code: "created" } },
+        initialEntry: { seq: 2, speaker: { kind: "person" }, text, mentions: [a] },
+      } });
+      expect(h.tfEvents.findLast((event) => event.op === "taskforce-ledger")).toMatchObject({ clientSendId, entry: created.value.initialEntry });
+      await vi.advanceTimersByTimeAsync(TF_PERSON_QUIET_MS + 10);
+      expect(h.sessions).toMatchObject([{ name: expect.stringContaining("Alpha"), sent: [expect.stringContaining(text)] }]);
+      h.sessions[0]!.finish();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(h.sessions.flatMap((session) => session.sent)).toHaveLength(1);
+    } finally {
+      await h.supervisor.dispose();
+      vi.useRealTimers();
+    }
+  });
+
   it("delivers overlapping group mentions in one turn per recipient without waiting on each other", async () => {
     vi.useFakeTimers();
     try {
       const h = runtimeHarness();
       const { a, b } = h.ids;
-      const { state } = h.taskforce.create({ name: "그룹 지목", topic: "검토", members: [a, b] });
+      const { state } = h.taskforce.create({ name: "그룹 지목", topic: "검토", members: [a, b], initialQuestion: { text: "검토 준비" } });
       h.taskforce.update(state.id, { chainLimit: null });
       h.supervisor.sync("started");
-      await vi.advanceTimersByTimeAsync(COALESCE_MS + 10);
+      await vi.advanceTimersByTimeAsync(TF_PERSON_QUIET_MS + 10);
       for (const session of h.sessions) session.finish();
       await vi.advanceTimersByTimeAsync(10);
 
@@ -1200,10 +1260,10 @@ describe("taskforce mention wake", () => {
     const h = runtimeHarness();
     try {
       const { a, b } = h.ids;
-      const { state } = h.taskforce.create({ name: "단독 지목", topic: "검토", members: [a, b] });
+      const { state } = h.taskforce.create({ name: "단독 지목", topic: "검토", members: [a, b], initialQuestion: { text: "검토 준비" } });
       h.taskforce.update(state.id, { chainLimit: null });
       h.supervisor.sync("started");
-      await vi.advanceTimersByTimeAsync(COALESCE_MS + 10);
+      await vi.advanceTimersByTimeAsync(TF_PERSON_QUIET_MS + 10);
       for (const session of h.sessions) session.finish();
       await vi.advanceTimersByTimeAsync(10);
       const speaker = randomUUID();
@@ -1242,11 +1302,11 @@ describe("taskforce mention wake", () => {
     try {
       const h = runtimeHarness();
       const { a, b } = h.ids;
-      const { state } = h.taskforce.create({ name: "지목 TF", topic: "지목", members: [a, b] });
+      const { state } = h.taskforce.create({ name: "지목 TF", topic: "지목", members: [a, b], initialQuestion: { text: "시작" } });
       h.supervisor.sync("started");
       const finishAll = async (failed?: StubSession) => { for (const session of h.sessions) session.finish(session === failed); await vi.advanceTimersByTimeAsync(100); };
       const sentOf = (alias: string) => h.sessions.filter((session) => session.name.includes(alias)).flatMap((session) => session.sent);
-      await vi.advanceTimersByTimeAsync(COALESCE_MS + 10);
+      await vi.advanceTimersByTimeAsync(TF_PERSON_QUIET_MS + 10);
       await finishAll();
       const status = () => h.taskforce.read(state.id)!.judging!;
       const initialSilentAt = status().outcomes[a]!.at;
@@ -1297,14 +1357,15 @@ describe("taskforce mention wake", () => {
     try {
       const h = runtimeHarness();
       const { a, b } = h.ids;
-      const { state } = h.taskforce.create({ name: "수신자 TF", topic: "수신자 주제", members: [a, b] });
-      const taskforceId = state.id;
       h.supervisor.sync("started");
+      const created = await routesFor(h.taskforce)("taskforce/create", {
+        name: "수신자 TF", topic: "수신자 주제", members: [a, b], initialQuestion: { text: "초기 지시" },
+      });
+      const taskforceId = (created.value.taskforce as { id: string }).id;
       const sessionOf = (alias: string) => h.sessions.filter((session) => session.name.includes(alias)).at(-1)!;
       const sentOf = (alias: string) => h.sessions.filter((session) => session.name.includes(alias)).flatMap((session) => session.sent);
 
-      // 1) 사람 발언(멘션 없음) → Alpha, Beta 전원 깨움.
-      h.taskforce.append(taskforceId, { speaker: { kind: "person" }, text: "초기 지시" });
+      // 1) 생성 시 첫 질문(지목 없음) → Alpha, Beta 전원 깨움.
       await vi.advanceTimersByTimeAsync(TF_PERSON_QUIET_MS + 10);
       expect(sentOf("Alpha")).toHaveLength(1);
       expect(sentOf("Beta")).toHaveLength(1);

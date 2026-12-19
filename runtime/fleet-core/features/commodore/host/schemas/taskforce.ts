@@ -127,12 +127,6 @@ export const taskforceStateSchema = z.object({
 
 const uniqueMembers = (members: readonly string[]): boolean => new Set(members).size === members.length;
 
-export const taskforceCreateSchema = z.object({
-  name: z.string().trim().min(1).max(MAX_TASKFORCE_NAME),
-  topic: z.string().trim().min(1).max(MAX_TASKFORCE_TOPIC),
-  members: z.array(memberId).min(2).max(MAX_TASKFORCE_MEMBERS).refine(uniqueMembers, "duplicate_members"),
-}).strict();
-
 export const taskforceReadSchema = z.object({
   taskforceId: taskforceIdSchema,
   limit: z.number().int().min(1).max(MAX_TASKFORCE_LEDGER_PAGE).optional(),
@@ -154,6 +148,14 @@ export const taskforcePostSchema = z.object({
   images: z.array(taskforcePostImageSchema).max(MAX_TASKFORCE_IMAGES).optional(),
   contextReferences: z.array(taskforcePluginReferenceSchema).max(MAX_COMPOSER_CONTEXT_REFERENCES).optional(),
 }).strict();
+
+export const taskforceCreateSchema = z.object({
+  name: z.string().trim().min(1).max(MAX_TASKFORCE_NAME),
+  topic: z.string().trim().min(1).max(MAX_TASKFORCE_TOPIC),
+  members: z.array(memberId).min(2).max(MAX_TASKFORCE_MEMBERS).refine(uniqueMembers, "duplicate_members"),
+  initialQuestion: taskforcePostSchema.pick({ text: true, mentions: true }).optional(),
+}).strict().refine(({ members, initialQuestion }) =>
+  (initialQuestion?.mentions ?? []).every((id) => members.includes(id)), "invalid_recipient");
 
 export const taskforceUpdateSchema = z.object({
   taskforceId: taskforceIdSchema,

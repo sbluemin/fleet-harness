@@ -24,6 +24,7 @@ import {
   type TaskforceSystemCode,
 } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
 import {
+  taskforceCreateSchema,
   taskforceJudgingSnapshotSchema,
   taskforceLedgerEntrySchema,
   taskforceStateSchema,
@@ -61,6 +62,7 @@ export interface TaskforceCreateInput {
   readonly name: string;
   readonly topic: string;
   readonly members: readonly string[];
+  readonly initialQuestion?: { readonly text: string; readonly mentions?: readonly string[] };
 }
 
 export interface TaskforceAppendInput {
@@ -94,7 +96,7 @@ export interface TaskforceStore {
   readLedger(taskforceId: string, options?: { readonly limit?: number; readonly before?: number }): { readonly entries: readonly TaskforceLedgerEntry[]; readonly hasMore: boolean };
   /** 성원 commodore가 아직 읽지 않은 항목 — 판단 턴이 싣는다. */
   pending(taskforceId: string, commodoreId: string): readonly TaskforceLedgerEntry[];
-  create(input: TaskforceCreateInput): { readonly state: TaskforceState; readonly entry: TaskforceLedgerEntry };
+  create(input: TaskforceCreateInput, clientSendId?: string): { readonly state: TaskforceState; readonly entry: TaskforceLedgerEntry; readonly initialEntry?: TaskforceLedgerEntry };
   /** 사람·사령관의 말 — 원장에 덧붙이고 성원에게 알린다. */
   append(taskforceId: string, input: TaskforceAppendInput, clientSendId?: string): { readonly state: TaskforceState; readonly entry: TaskforceLedgerEntry };
   /** 판단 턴이 성공한 뒤 부른다 — 읽은 위치를 전진시킨다. */
@@ -329,8 +331,10 @@ export function createTaskforceStore(options: TaskforceStoreOptions): TaskforceS
       : input.speaker.kind === "commodore"
         ? { ...current.chain, count: current.chain.count + 1 }
         : current.chain;
-    // 발언은 읽음 확인이 아니다 — 동시 판단 중 들어온 다른 성원의 말을 건너뛰지 않는다.
-    const readSeq = current.readSeq;
+    // 방을 만든 주제까지만 읽은 상태로 시작한다. 이후 발언은 읽음 확인이 아니다.
+    const readSeq = current.lastSeq === 0 && input.speaker.kind === "system" && input.speaker.code === "created"
+      ? Object.fromEntries(current.members.map((member) => [member, parsed.data.seq]))
+      : current.readSeq;
     // 말 수 — system 항목은 세지 않고, 보드 쓰기 묶음(빈 본문)도 세지 않는다.
     const baseCounts = current.counts ?? { person: 0, commodore: 0 };
     const counts = input.speaker.kind !== "system" && input.text.trim()
@@ -423,12 +427,11 @@ export function createTaskforceStore(options: TaskforceStoreOptions): TaskforceS
       const through = state.readSeq[commodoreId] ?? 0;
       return readLedgerFile(taskforceId).filter((entry) => entry.seq > through);
     },
-    create(input) {
-      const members = [...new Set(input.members)];
-      if (members.length < 2 || input.members.length !== members.length) throw new TaskforceStoreError("invalid_request");
-      const name = input.name.trim();
-      const topic = input.topic.trim();
-      if (!name || !topic) throw new TaskforceStoreError("invalid_request");
+    create(input, clientSendId) {
+      // 첫 질문과 지목까지 검증한 뒤에만 방을 만든다.
+      const parsed = taskforceCreateSchema.safeParse(input);
+      if (!parsed.success) throw new TaskforceStoreError("invalid_request");
+      const { name, topic, members, initialQuestion } = parsed.data;
       const id = randomUUID();
       if (!TASKFORCE_ID.test(id)) throw new TaskforceStoreError("invalid_request");
       const dir = path.join(base, id);
@@ -441,8 +444,10 @@ export function createTaskforceStore(options: TaskforceStoreOptions): TaskforceS
         counts: { person: 0, commodore: 0 },
       };
       commit(id, state, "created");
-      // 만드는 말(주제)이 곧 `created` 항목이다 — 모든 성원이 판단 대상이다.
-      return { state: load(id), entry: appendSystem(id, "created", topic).entry };
+      const created = appendSystem(id, "created", topic);
+      if (!initialQuestion) return created;
+      const question = appendEntry(id, { speaker: { kind: "person" }, ...initialQuestion }, clientSendId);
+      return { state: question.state, entry: created.entry, initialEntry: question.entry };
     },
     append: appendEntry,
     advanceReadSeq(taskforceId, commodoreId, through) {

@@ -5,7 +5,7 @@ import type { ContextRailExtraItem } from "../../../workspace/shared/context-rai
 import type { ClientConversationCapability, ConversationSurfaceDescriptor } from "../../../workspace/shared/conversation-surfaces.js";
 import type { ConversationParticipant, ConversationReportObjectiveState, ConversationSpeaker } from "../../../execution/shared/conversation/types.js";
 import type { AgentConversationEntry, AgentConversationProps } from "../../../execution/shared/chat-renderer.js";
-import { MAX_TASKFORCE_MEMBERS, MAX_TASKFORCE_NAME, MAX_TASKFORCE_TOPIC, MAX_TASKFORCE_IMAGES, MAX_TASKFORCE_IMAGE_BYTES, TASKFORCE_ROUTE_NAMES, type TaskforceAction, type TaskforceLedgerEntry, type TaskforcePluginReference } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
+import { MAX_TASKFORCE_MEMBERS, MAX_TASKFORCE_NAME, MAX_TASKFORCE_TOPIC, MAX_TASKFORCE_TEXT, MAX_TASKFORCE_IMAGES, MAX_TASKFORCE_IMAGE_BYTES, TASKFORCE_ROUTE_NAMES, type TaskforceAction, type TaskforceCreateInput, type TaskforceLedgerEntry, type TaskforcePluginReference } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
 import { removeReportObjective, reportObjectiveStateForAction, upsertReportObjective } from "@fleet-console/protocol/features/commodore/shared/report-objectives";
 import { commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { mongleBase } from "@fleet-console/protocol/features/workspace/shared/avatars";
@@ -295,7 +295,7 @@ export function TaskforceCreateDialog({ preselected, preselectedMembers, initial
   readonly onClose: () => void;
   readonly adapter?: {
     readonly candidates: readonly MemberPickerCandidate[];
-    readonly create: (input: { readonly topic: string; readonly name: string; readonly members: readonly string[] }) => Promise<unknown>;
+    readonly create: (input: TaskforceCreateInput) => Promise<unknown>;
   };
 }) {
   const language = useConsoleLocale(); const t = taskforceT(language);
@@ -316,26 +316,48 @@ export function TaskforceCreateDialog({ preselected, preselectedMembers, initial
         : [];
     return [...new Set(seeded)].slice(0, MAX_TASKFORCE_MEMBERS);
   });
+  const [askNow, setAskNow] = useState(false);
+  const [question, setQuestion] = useState("");
+  // null만 전원이다. 마지막 지목 대상이 빠져도 전원에게 보내지 않는다.
+  const [recipients, setRecipients] = useState<readonly string[] | null>(null);
   const [picking, setPicking] = useState(false);
   const addRef = useRef<HTMLButtonElement | null>(null);
   const [busy, setBusy] = useState(false); const [failed, setFailed] = useState(false);
   const currentMembers = members.filter((id) => commodores.some((row) => row.id === id));
   const candidates = commodores.filter((row) => !currentMembers.includes(row.id));
-  const reason = !topic.trim() ? t("taskforce.topicRequired") : !name.trim() ? t("taskforce.nameRequired") : currentMembers.length < 2 ? t("taskforce.minimum") : null;
+  const selected = currentMembers.filter((id) => recipients?.includes(id));
+  const count = recipients === null ? currentMembers.length : selected.length;
+  const removeMember = (id: string) => {
+    setMembers(currentMembers.filter((member) => member !== id));
+    if (recipients !== null) setRecipients(selected.filter((member) => member !== id));
+  };
+  const reason = !topic.trim() ? t("taskforce.topicRequired")
+    : !name.trim() ? t("taskforce.nameRequired")
+    : currentMembers.length < 2 ? t("taskforce.minimum")
+    : askNow && !question.trim() ? t("taskforce.questionRequired")
+    : askNow && !count ? t("taskforce.recipientRequired")
+    : null;
+  const action = !askNow ? t("taskforce.create")
+    : !count ? t("taskforce.askNow")
+    : count === 1 ? t("taskforce.askOne") : t("taskforce.askMany", { n: count });
   const submit = async () => {
-    if (busy || !topic.trim() || !name.trim() || currentMembers.length < 2) return;
+    if (busy || reason !== null) return;
     setBusy(true); setFailed(false);
     try {
-      const input = { topic: topic.trim(), name: name.trim(), members: currentMembers };
+      const input: TaskforceCreateInput = { topic: topic.trim(), name: name.trim(), members: currentMembers };
+      if (askNow) input.initialQuestion = { text: question.trim(), mentions: selected };
       if (adapter) { await adapter.create(input); onClose(); }
-      else { const state = await mutateTaskforce("create", input); if (state) { onClose(); if (onCreated) onCreated(state.id); else openTaskforce(state.id); } }
+      else {
+        const state = await mutateTaskforce("create", input, undefined, askNow ? crypto.randomUUID() : undefined);
+        if (state) { onClose(); if (onCreated) onCreated(state.id); else openTaskforce(state.id); }
+      }
     } catch { setFailed(true); } finally { setBusy(false); }
   };
   return <Dialog title={t("taskforce.createTitle")} appearance={appearance} onClose={() => { if (!busy) onClose(); }}><form onSubmit={(event) => { event.preventDefault(); void submit(); }}>
     <div className="taskforce-dialog-body">
       <label>{t("taskforce.topic")}<textarea required maxLength={MAX_TASKFORCE_TOPIC} rows={3} value={topic} placeholder={t("taskforce.topicPlaceholder")} onChange={(event) => { const value = event.target.value; setTopic(value); if (!editedName) setName(value.trim().split("\n")[0]!.slice(0, MAX_TASKFORCE_NAME)); }} /></label>
       <fieldset><legend>{t("taskforce.members")}</legend>
-        {currentMembers.length ? <div className="taskforce-picked">{currentMembers.map((id) => <div className="taskforce-member" key={id}><span className="taskforce-member-picked">{avatar(id)}<strong>{person(id)?.name}</strong></span><button type="button" className="taskforce-text-button taskforce-member-remove" disabled={busy} onClick={() => setMembers(currentMembers.filter((member) => member !== id))}>{t("taskforce.remove")}</button></div>)}</div> : null}
+        {currentMembers.length ? <div className="taskforce-picked">{currentMembers.map((id) => <div className="taskforce-member" key={id}><span className="taskforce-member-picked">{avatar(id)}<strong>{person(id)?.name}</strong></span><button type="button" className="taskforce-text-button taskforce-member-remove" disabled={busy} onClick={() => removeMember(id)}>{t("taskforce.remove")}</button></div>)}</div> : null}
         <button ref={addRef} type="button" className="commodore-theaters-add" disabled={busy || currentMembers.length >= MAX_TASKFORCE_MEMBERS} aria-expanded={picking} onClick={() => setPicking(!picking)}><span className="objectives-row-ic objectives-plus" aria-hidden="true"><PlusGlyph /></span><span>{t("taskforce.add")}</span></button>
         {picking ? (
           <MemberPicker
@@ -365,8 +387,27 @@ export function TaskforceCreateDialog({ preselected, preselectedMembers, initial
         ) : null}
       </fieldset>
       <label>{t("taskforce.name")}<input required maxLength={MAX_TASKFORCE_NAME} value={name} placeholder={t("taskforce.namePlaceholder")} onChange={(event) => { setEditedName(true); setName(event.target.value); }} /></label>
+      <div className="taskforce-create-mode" role="group" aria-label={t("taskforce.createMode")}>
+        <button type="button" disabled={busy} aria-pressed={!askNow} onClick={() => setAskNow(false)}>{t("taskforce.create")}</button>
+        <button type="button" disabled={busy} aria-pressed={askNow} onClick={() => setAskNow(true)}>{t("taskforce.askNow")}</button>
+      </div>
+      {askNow ? <>
+        <label>{t("taskforce.firstQuestion")}<textarea required maxLength={MAX_TASKFORCE_TEXT} rows={3} value={question} onChange={(event) => setQuestion(event.target.value)} /></label>
+        <fieldset disabled={busy}>
+          <legend>{t("taskforce.respondents")}</legend>
+          <div className="taskforce-create-recipients">
+            <button type="button" aria-pressed={recipients === null} onClick={() => setRecipients(null)}>{t("taskforce.everyone")}</button>
+            {currentMembers.map((id) => {
+              const active = selected.includes(id);
+              return <button key={id} type="button" aria-pressed={active} onClick={() => setRecipients(active ? selected.filter((member) => member !== id) : [...selected, id])}>
+                {person(id)?.name}
+              </button>;
+            })}
+          </div>
+        </fieldset>
+      </> : <small className="taskforce-create-hint">{t("taskforce.createHint")}</small>}
       {failed ? <p className="taskforce-error" role="alert">{t("taskforce.failed")}</p> : null}
-    </div><footer className="taskforce-create-foot"><span className="taskforce-create-half"><button type="button" className="fc-confirm__button fc-confirm__button--cancel" onClick={onClose} disabled={busy}>{t("taskforce.cancel")}</button></span><span className="taskforce-create-tip" tabIndex={reason ? 0 : undefined} aria-describedby={reason ? "taskforce-create-reason" : undefined}><button type="submit" className="fc-confirm__button fc-confirm__button--action" disabled={busy || reason !== null}>{t("taskforce.create")}</button>{reason ? <span id="taskforce-create-reason" role="tooltip">{reason}</span> : null}</span></footer>
+    </div><footer className="taskforce-create-foot"><span className="taskforce-create-half"><button type="button" className="fc-confirm__button fc-confirm__button--cancel" onClick={onClose} disabled={busy}>{t("taskforce.cancel")}</button></span><span className="taskforce-create-tip" tabIndex={reason ? 0 : undefined} aria-describedby={reason ? "taskforce-create-reason" : undefined}><button type="submit" className="fc-confirm__button fc-confirm__button--action" disabled={busy || reason !== null}>{action}</button>{reason ? <span id="taskforce-create-reason" role="tooltip">{reason}</span> : null}</span></footer>
   </form></Dialog>;
 }
 
