@@ -6,6 +6,7 @@
  * 그 프로젝트 스킬과 어느 폴더의 CLAUDE.md·규칙도 싣지 않는다.
  */
 
+import { toolReferencePrompt } from "../../execution/host/composer-tools.js";
 import { CONVERSATION_REFERENCE_MARK } from "@fleet-console/protocol/features/execution/shared/conversation/references";
 import type { CommodoreMessageReference } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 
@@ -132,7 +133,7 @@ export function messageNote(messages: readonly string[]): string {
 /**
  * 사람의 메시지 한 건을 턴에 싣는 문면 — 그룹 대화의 '@사령관'이 가리킨 목표(`objective`)나 목표 패널 입력(`threadObjective`/`threadObjectiveId`)은
  * 맥락 줄로, 본문 속 지휘관 참조는 본문의 그 자리를 `[@n]` 으로 바꾸고 앞에 n·id·제목 블록을 세운다. 상태·임무 같은 나머지는 사령관이
- * 보드 도구로 읽는다. 제목은 사람이·사령관이 쓴 글이라 JSON 문자열로 감싸 본문과 섞이지 않게 한다.
+ * 자기 보드 도구로 읽는다. 동료 목표는 소유자를 명시하고 보드 열람·중계 대상에서 분리한다. 제목은 JSON 문자열로 감싼다.
  */
 export function messagePromptText(entry: {
   readonly text: string;
@@ -154,15 +155,20 @@ export function messagePromptText(entry: {
   let body = entry.text;
   if (references.length) {
     const prefixOf = (kind: CommodoreMessageReference["kind"]): string =>
-      kind === "commodore" ? "c" : kind === "plugin" ? "p" : kind === "file" ? "f" : "";
+      kind === "commodore" ? "c" : kind === "plugin" ? "p" : kind === "file" ? "f"
+        : kind === "peerObjective" ? "peer" : kind === "tool" || kind === "tab" ? "t" : "";
     const token = (index: number) => `[@${prefixOf(references[index]?.kind)}${index + 1}]`;
     const objectives = references.flatMap((reference, index) => !reference.kind ? [`${token(index)} ${JSON.stringify({ id: reference.id, title: reference.title })}`] : []);
     const commodores = references.flatMap((reference, index) => reference.kind === "commodore" ? [`${token(index)} ${JSON.stringify({ id: reference.id, alias: reference.title })}`] : []);
+    const peerObjectives = references.flatMap((ref, index) => ref.kind === "peerObjective" ? [`${token(index)} ${JSON.stringify({ commodoreId: ref.commodoreId, objectiveId: ref.id, title: ref.title })}`] : []);
+    const tools = references.flatMap((ref, index) => ref.kind === "tool" || ref.kind === "tab" ? [`${token(index)} ${toolReferencePrompt(ref)}`] : []);
     const plugins = references.flatMap((reference, index) => reference.kind === "plugin" ? [`${token(index)} ${JSON.stringify({ id: reference.id, name: reference.title })}`] : []);
     // 레거시 저장 기록 읽기 호환 전용 — 신규 입력에서는 `kind: "file"` 참조를 생성하지 않는다.
     const files = references.flatMap((reference, index) => reference.kind === "file" ? [`${token(index)} ${JSON.stringify({ path: reference.path ?? reference.id, name: reference.title })}`] : []);
     if (objectives.length) lines.push("Objectives the person referenced inline as [@n] (read them with your board tools):", ...objectives);
     if (commodores.length) lines.push("Commodores the person mentioned inline as [@cn]; relay what they ask with commodores message:", ...commodores);
+    if (peerObjectives.length) lines.push("Commanders of other Commodores referenced inline. These references give no board access. Do not relay a message solely because of a reference.", ...peerObjectives);
+    if (tools.length) lines.push("Fleet tools and tabs referenced inline as [@tn]:", ...tools);
     if (plugins.length) lines.push("Installed plugins the person referenced inline as [@pn]:", ...plugins);
     if (files.length) lines.push("Theater files the person referenced inline as [@fn] (relative paths only; read them yourself if needed):", ...files);
     let index = 0;

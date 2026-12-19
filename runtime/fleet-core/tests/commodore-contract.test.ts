@@ -1039,7 +1039,7 @@ function harness(now?: () => number, maxRetainedImageBytes?: number) {
     },
   } as unknown as CommodoreRouteContext;
   let clock = 1_000;
-  const store = createCommodoreStore({ dirOf: (theaterId) => (theaterId === "t1" ? objectivesDir : null), emit: (event) => events.push(event), now: now ?? (() => clock++), ...(maxRetainedImageBytes !== undefined ? { maxRetainedImageBytes } : {}) });
+  const store = createCommodoreStore({ dirOf: (theaterId) => (theaterId === "t1" ? objectivesDir : theaterId === "peer" ? path.join(dir, "peer") : null), emit: (event) => events.push(event), now: now ?? (() => clock++), ...(maxRetainedImageBytes !== undefined ? { maxRetainedImageBytes } : {}) });
   const route = async (name: string, body: Record<string, unknown>, hooks: CommodoreRouteHooks = {}, method?: string, headers?: Record<string, string>) => {
     routeBody = body;
     routeResult = { status: 0, value: null };
@@ -1255,7 +1255,7 @@ describe("commodore theater state", () => {
     expect((await h.route("commodore/retry", { commodoreId: "t1" }))).toMatchObject({ status: 409, value: { error: "commodore_not_retrying" } });
   });
 
-  it("validates installed plugin references on commodore/message, rejects new file references, and preserves legacy [@f] prompt read compatibility", async () => {
+  it("validates scoped inline references before recording a Commodore message and preserves legacy file prompts", async () => {
     const h = harness();
     const plugins = {
       listGlobal: () => ["helper@team", "lint@team"],
@@ -1264,9 +1264,38 @@ describe("commodore theater state", () => {
     const hooks: CommodoreRouteHooks = {
       acceptsMessage: () => true,
       run: () => ({ phase: "idle" }),
-      objective: (id) => ({ id, commodoreId: "t1", title: `Obj ${id}` }),
+      objective: (id) => ({ id, commodoreId: id === "other" ? "peer" : "t1", title: `Obj ${id}` }),
+      composerTools: {
+        browserAvailable: () => true,
+        tab: (id) => id === "closed" ? null : { spaceId: id === "live" ? "commodore:t1" : "commodore:peer", title: "Page title" },
+        computerStatus: async () => ({ enabled: true, supported: true, helperAvailable: true, missingPermissions: ["accessibility"], permissionHolder: null, selfCheckFailed: false }),
+      },
       plugins,
     };
+
+    const peerObjective = { kind: "peerObjective", id: "other", commodoreId: "peer" };
+    const send = (...references: unknown[]) => h.route("commodore/message", { commodoreId: "t1", text: MARK.repeat(references.length), references }, hooks);
+    expect((await send({ ...peerObjective, id: "o1" })).value.error).toBe("objective_owner_mismatch");
+    expect((await send({ ...peerObjective, commodoreId: "t1" })).value.error).toBe("self_target");
+    expect((await send("o1", "o2", "o3", peerObjective)).value.error).toBe("invalid_request");
+    expect((await send({ kind: "tool", id: "computer" })).value.error).toBe("invalid_context_reference");
+    expect((await send({ kind: "tab", id: "other-space" })).value.error).toBe("invalid_context_reference");
+    expect((await send({ kind: "tab", id: "closed" })).value.error).toBe("invalid_context_reference");
+    expect((await send({ kind: "tab", id: "live", title: "spoof" })).value.error).toBe("invalid_request");
+    expect(h.store.transcriptRead("t1").entries).toHaveLength(0);
+    expect((await send(peerObjective, { kind: "tool", id: "browser" }, { kind: "tab", id: "live" })).status).toBe(200);
+    const recorded = createCommodoreStore({ dirOf: () => h.objectivesDir, emit: () => undefined }).transcriptRead("t1").entries.at(-1);
+    if (recorded?.kind !== "message") throw new Error("expected a recorded message");
+    expect(recorded.references).toEqual([
+      { ...peerObjective, title: "Obj other" },
+      { kind: "tool", id: "browser", title: "Fleet Browser" },
+      { kind: "tab", id: "live", title: "Page title" },
+    ]);
+    const rendered = messagePromptText(recorded);
+    expect(rendered).toContain('"commodoreId":"peer","objectiveId":"other"');
+    expect(rendered).toContain('{"tool":"fleet-browser","tabId":"live"}');
+    expect(rendered).not.toMatch(/Page title|read them with your board tools|relay what they ask|Installed plugins/);
+    expect(h.store.transcriptRead("peer").entries).toHaveLength(0);
 
     // 미설치 플러그인 거절.
     expect(await h.route("commodore/message", {

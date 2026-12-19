@@ -6,19 +6,29 @@
  * 표식 글자는 유니코드 「객체 대체 문자」(U+FFFC)다 — 본래 뜻이 「글자 자리에 선 다른 객체」이고, 사람이 칠 일이 없는 글자다.
  */
 /** `"file"` 은 기존 저장 기록 읽기·표시 호환 전용이며 신규 입력에서는 생성하지 않는다. */
-export type ConversationReferenceKind = "objective" | "commodore" | "plugin" | "file" | "member" | "broadcast" | "agent";
+export type ConversationReferenceKind = "objective" | "peerObjective" | "commodore" | "plugin" | "tool" | "tab" | "file" | "member" | "broadcast" | "agent";
 
 export interface ConversationReference {
   readonly id: string;
   /** 토큰에 보이는 이름(목표 제목·플러그인 이름 등). */
   readonly label: string;
   readonly kind?: ConversationReferenceKind;
+  /** 동료 지휘관의 목표를 소유한 사령관. */
+  readonly commodoreId?: string;
   /** 기존 기록의 파일 참조 상대 경로 등 보조 메타(절대 경로 미포함). */
   readonly detail?: string;
 }
 
-/** 비수신 인라인 컨텍스트 참조 — 실제 설치된 플러그인만 허용한다. */
-export type ComposerContextReference = { readonly kind: "plugin"; readonly id: string; readonly label: string };
+/** 설치 플러그인과 구분하는 Console 내장 도구 및 그 대화의 브라우저 탭. */
+export type ComposerToolReference =
+  | { readonly kind: "tool"; readonly id: "browser" | "computer" }
+  | { readonly kind: "tab"; readonly id: string };
+
+/** 비수신 인라인 컨텍스트 참조 — 표시 이름은 전송 시 서버가 다시 정한다. */
+export type ComposerContextReference = (
+  | { readonly kind: "plugin"; readonly id: string }
+  | ComposerToolReference
+) & { readonly label: string };
 
 export const MAX_COMPOSER_CONTEXT_REFERENCES = 12;
 

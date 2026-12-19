@@ -50,6 +50,7 @@ import type { ApprovalCore } from "@fleet-console/approval";
 import { bindDescriptionProposals, type DescriptionProposalBinding } from "./description-proposals.js";
 
 export interface CommodoreFeatureDeps {
+  readonly composerTools?: import("../../execution/host/composer-tools.js").ComposerTools;
   readonly listPluginHomes?: () => Promise<readonly { provider: "codex" | "antigravity"; home: string }[]>;
   readonly folderGrants?: Pick<FolderGrantStore, "consume">;
   readonly deletion?: CommodoreDeletionHost;
@@ -331,6 +332,7 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
     changed: () => deps.events.publish(COMMODORE_SIDEBAR_CHANNEL, { op: "changed" }),
   });
   const commodoreRoutes = createCommodoreRoutes(context, store, {
+    composerTools: deps.composerTools,
     ...(deps.models ? { models: deps.models } : {}),
     sidebar, plugins, pluginAuth, pluginsChanged, globalPluginsChanged, globalPluginReachChanged, deletion, assertWritable: ownership.assertWritable,
     ...(deps.readCliStatus ? { cliStatus: (id) => deps.readCliStatus!(supervisor.coordinates(id)?.model ?? "") } : {}),
