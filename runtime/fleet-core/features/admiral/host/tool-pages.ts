@@ -27,18 +27,24 @@ export function preview(value: string | undefined, length: number) {
   return chars.length <= length ? value : chars.slice(0, length).join("") + "…";
 }
 
-export function listPage<T>(key: string, items: readonly T[], offset: number, project: (item: T) => unknown) {
+export function listPage<T>(
+  key: string, items: readonly T[], offset: number, project: (item: T) => unknown,
+  metadata: Record<string, unknown> = {},
+) {
   const rows: unknown[] = [];
-  let remaining = MAX_RESULT_BYTES - 128;
+  const header = { ...metadata, total: items.length };
+  const capacity = MAX_RESULT_BYTES - bytes({ ...header, [key]: [] });
+  let used = 0;
   for (let i = offset; i < items.length; i++) {
     const row = project(items[i]!);
-    remaining -= bytes(row) + 1;
-    if (remaining < 0) break;
+    const continuation = i + 1 < items.length ? bytes({ nextOffset: i + 1 }) - 1 : 0;
+    used += bytes(row) + (rows.length ? 1 : 0);
+    if (used + continuation > capacity) break;
     rows.push(row);
   }
   const next = offset + rows.length;
   if (!rows.length && next < items.length) throw new Error("oversized_summary");
-  return { [key]: rows, total: items.length, ...(next < items.length ? { nextOffset: next } : {}) };
+  return { ...metadata, [key]: rows, total: items.length, ...(next < items.length ? { nextOffset: next } : {}) };
 }
 
 // Split only oversized subtrees. Each part names its original field and

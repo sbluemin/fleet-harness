@@ -452,9 +452,9 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
         const routine = routines.find((item) => item.id === routineId);
         return routine ? okResult(detailPage({ timeZone, routine }, offset)) : errorResult("unknown_routine");
       }
-      return okResult({ timeZone, ...listPage("routines", routines, offset, (item) => ({
+      return okResult(listPage("routines", routines, offset, (item) => ({
         ...item, task: preview(item.task, 64),
-      })) });
+      }), { timeZone }));
     },
   );
 
