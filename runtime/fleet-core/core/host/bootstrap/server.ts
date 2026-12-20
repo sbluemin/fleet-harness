@@ -6,6 +6,7 @@ import { createObjectiveStorage, createObjectivesFeature, type ObjectivesFeature
 import { createQuotaFeature } from "../../../features/quota/host/index.js";
 import { createTheWorldFeature } from "../../../features/the-world/host/index.js";
 import { createAdmiralFeature } from "../../../features/admiral/host/index.js";
+import { ADMIRAL_BROWSER_SCOPE_ID } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import { migrateCommodoreAliases, prepareTheaterRegistryRetirement, createCommodoreOwnership, createCommodoreFeature, type CommodoreFeature } from "../../../features/commodore/host/index.js";
 import { resolveConsoleFonts } from "../../../features/settings/host/settings-domain.js";
 import { withoutSidebarCommodore } from "@fleet-console/protocol/features/commodore/shared/contracts/sidebar-layout";
@@ -1228,9 +1229,12 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
         return {};
       }
     },
-    // 에이전트 커서에 붙는 이름 — 사령관 세션은 그 사령관의 이름, Objective 세션(지휘관·구성원)은 그 세션의 표시 이름이다.
+    // 에이전트 커서에 붙는 이름 — 제독·사령관 세션은 각 이름, Objective 세션(지휘관·구성원)은 그 세션의 표시 이름이다.
     actorLabel: (participantId) => {
       try {
+        if (participantId === `admiral-session:${ADMIRAL_BROWSER_SCOPE_ID}`) {
+          return consoleSettingsStore.load().general?.language === "ko" ? "제독" : "Admiral";
+        }
         const scope = /^commodore-session:(.+)$/u.exec(participantId)?.[1];
         const commodoreId = scope ? commodoreOfBrowserSpace(scope) : null;
         if (commodoreId) return commodore?.label(commodoreId) ?? "";
@@ -3975,7 +3979,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
           computerUseMcp,
           recordMcp,
           chromeMcp: { connectPlugin: (options) => chrome.connected() ? chromeMcp.connectPlugin({ ...options, pluginId: "admiral" }) : null },
-          browserMcp: { connectPlugin: (options) => browserMcp.connectPlugin({ ...options, pluginId: "admiral" }) },
+          browserMcp: { connectPlugin: (options) => browserMcp.connectAdmiralPlugin(options) },
           spawnProcess: createAgentProcessSpawner(ownedProcesses, recordFailure),
           resolveExecutablePath: async () => {
             const executable = await resolveClaudeExecutable?.();
