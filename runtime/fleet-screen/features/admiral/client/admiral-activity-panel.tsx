@@ -93,6 +93,18 @@ function delegationStatusLabel(status: AdmiralDelegationStatus, language: Admira
   }
 }
 
+function attentionLabel(reason: string | null, language: AdmiralLanguage) {
+  const t = getAdmiralT(language);
+  switch (reason) {
+    case "commodore_unavailable": return t("admiral.rail.commodoreUnavailable");
+    case "objective_unavailable": return t("admiral.rail.objectiveUnavailable");
+    case "objective_archived": return t("admiral.rail.objectiveArchived");
+    case "commodore_turn_failed": return t("admiral.rail.turnFailed");
+    case "commodore_undelivered": return t("admiral.rail.undelivered");
+    default: return reason;
+  }
+}
+
 function taskStatusLabel(task: AdmiralTask, language: AdmiralLanguage): string {
   const t = getAdmiralT(language);
   return t(`admiral.rail.taskStatus.${task.status}`);
@@ -728,7 +740,7 @@ function AdmiralTaskDetailSheet({
 
                         {branch.attentionReason ? (
                           <p className="admiral-sheet-item-meta admiral-sheet-attention-copy">
-                            {branch.attentionReason}
+                            {attentionLabel(branch.attentionReason, language)}
                           </p>
                         ) : null}
 
@@ -782,7 +794,7 @@ function AdmiralTaskDetailSheet({
                               <div key={res.delegationId} className="admiral-sheet-result-entry">
                                 {res.attentionReason && res.attentionReason !== branch.attentionReason ? (
                                   <p className="admiral-sheet-item-meta admiral-sheet-attention-copy">
-                                    {res.attentionReason}
+                                    {attentionLabel(res.attentionReason, language)}
                                   </p>
                                 ) : null}
                                 {res.summary ? (
@@ -1283,7 +1295,7 @@ export function AdmiralActivityPanel({ language }: AdmiralActivityPanelProps) {
         ? t("admiral.rail.filterAttention")
         : option === "active"
           ? t("admiral.rail.filterActive")
-          : t("admiral.rail.filterRecent")
+          : t(isSearching ? "admiral.rail.finished" : "admiral.rail.filterRecent")
   );
 
   const renderTaskItem = (row: (typeof taskRows)[number]) => {
@@ -1331,7 +1343,7 @@ export function AdmiralActivityPanel({ language }: AdmiralActivityPanelProps) {
             {branches.map((branch) => {
               const firstAsk = branch.openAsks[0];
               const directPreview = branch.objectives.length === 0
-                ? (branch.attentionReason || branch.directSummary || branch.latestReply || delegationStatusLabel(branch.status, language))
+                ? (attentionLabel(branch.attentionReason, language) || branch.directSummary || branch.latestReply || delegationStatusLabel(branch.status, language))
                 : null;
               return (
                 <li
@@ -1548,7 +1560,7 @@ export function AdmiralActivityPanel({ language }: AdmiralActivityPanelProps) {
                       <ObjectiveStatusSection
                         section="recent"
                         idBase={sectionIdBase}
-                        label={`${t("admiral.rail.section.recent")} (${recentRows.length})`}
+                        label={`${t(isSearching ? "admiral.rail.finished" : "admiral.rail.section.recent")} (${recentRows.length})`}
                         open={sectionOpenState.recent}
                         onToggle={() => toggleSection("recent")}
                       >
