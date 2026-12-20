@@ -95,14 +95,14 @@ const TAB_ID = { type: "string" };
  * 다른 스페이스와, 디폴트 스페이스에서 남이 연 탭은 읽기만 된다.
  */
 export const BROWSER_MCP_INSTRUCTIONS = [
-  "Use fleet-browser for fresh or public browsing. For the user's open tabs or existing sign-in, use fleet-chrome alone. Never switch on disconnect.",
+  "Use fleet-browser for fresh or public browsing and existing Fleet Browser logins. Use fleet-chrome alone for external Chrome tabs and logins. Never switch browsers on disconnect.",
   "All spaces share cookies and logins. Each commodore shares tabs with its objectives. Omit tabId for your private selection (last opened, navigated or selected; closing falls back only to another tab you own, else clears). Only tabs_select(show:true) reveals it.",
   "Tabs in other spaces and others' default-space tabs require explicit tabId and are read-only (no JS). Others' tabs in your space block writes. Only override ownership deliberately via force on tabs_close or resize_window.",
   "Check tabs_context for writesBlocked. Human control blocks writes and JS on the handoff tab or the whole space for login/manual control. Manual takeover interrupts wait_for. After control returns or a row changes, refresh refs with observe before acting.",
 ].join("\n");
 
 export const ADMIRAL_BROWSER_MCP_INSTRUCTIONS = [
-  "Use fleet-browser for Fleet Browser browsing, including collaborating on the user's tabs in the default space. For the user's external Chrome tabs or existing Chrome sign-in, use fleet-chrome alone. Never switch on disconnect.",
+  "Use fleet-browser for fresh or public browsing, existing Fleet Browser logins and collaboration on the user's default-space tabs. Use fleet-chrome alone for external Chrome tabs and logins. Never switch browsers on disconnect.",
   "All spaces share cookies and logins. In the default space, user-opened tabs (owner: \"user\") appear in tabs_context without all:true and can be selected, revealed, navigated, interacted with, resized, and closed without force, while keeping user ownership on session cleanup. Omit tabId for your private selection (last opened, navigated or selected; closing falls back only to another tab you own, else clears). Only tabs_select(show:true) reveals it.",
   "Tabs in other spaces and other sessions' default-space tabs require explicit tabId and are read-only (no JS). Other active participants' tabs block writes. Only override another participant's ownership deliberately via force on tabs_close or resize_window.",
   "Check tabs_context for writesBlocked. Explicit human control blocks writes, JS, and close on the handoff tab or the whole space for login/manual control; ordinary user tab selection does not lock. Manual takeover interrupts wait_for. After control returns or a row changes, refresh refs with observe before acting.",
@@ -406,7 +406,7 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
     type: "object", properties: { tabId: TAB_ID, region: { type: "array", items: { type: "number" }, minItems: 4, maxItems: 4 } }, additionalProperties: false,
   }, "read", async (args, objectiveId, signal, caller) => ({ content: await screenshotBlock(objectiveId, args.tabId, signal, args.region ? { x: args.region[0], y: args.region[1], width: args.region[2], height: args.region[3] } : undefined, caller), isError: false }));
 
-  const navigate = spec("navigate", "Open an absolute HTTP(S) URL for fresh/public browsing, or pass back, forward or reload. A URL creates a tab if none targeted or selected.", {
+  const navigate = spec("navigate", "Open an absolute HTTP(S) URL in Fleet Browser, or pass back, forward or reload. A URL creates a tab if none targeted or selected.", {
     type: "object", properties: { url: { type: "string" }, tabId: TAB_ID }, required: ["url"], additionalProperties: false,
   }, "open", async (args, objectiveId, _signal, caller) => {
     const result = await service.navigate(objectiveId, String(args.url), "agent", args.tabId ?? null, caller);
@@ -595,8 +595,8 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
   });
 
   const tabsContextTool = spec("tabs_context", defaultCollab
-    ? "List Fleet tabs you can work on (including the user's default-space tabs), selection, owners and control locks. all includes other spaces and other sessions' read-only tabs. For external Chrome tabs use fleet-chrome tabs_context(all:true)."
-    : "List Fleet tabs, selection, owners and control locks. all includes other spaces. For the user's open tabs use fleet-chrome tabs_context(all:true) only.", { type: "object", properties: { all: { type: "boolean" } }, additionalProperties: false }, "none", async (args, objectiveId, _signal, caller) => text(tabsContext(objectiveId, caller, args.all === true)));
+    ? "List Fleet tabs (including the user's default-space tabs), selection, owners and locks. all:true adds other spaces and other sessions' read-only tabs. For external Chrome tabs use fleet-chrome tabs_context(all:true)."
+    : "List Fleet tabs, selection, owners and locks. all:true adds other spaces and read-only default-space tabs. For external Chrome tabs use fleet-chrome tabs_context(all:true).", { type: "object", properties: { all: { type: "boolean" } }, additionalProperties: false }, "none", async (args, objectiveId, _signal, caller) => text(tabsContext(objectiveId, caller, args.all === true)));
   const tabsCreate = spec("tabs_create", "Open a blank Fleet tab and return its tabId. Prefer navigate for known URLs.", { type: "object", properties: {}, additionalProperties: false }, "change", async (_args, objectiveId, _signal, caller) => { const tab = await service.createTab(objectiveId, null, "agent", { caller }); return text({ tabId: tab.id }); });
   const tabsClose = spec("tabs_close", defaultCollab
     ? "Close your tab or a user-opened tab in the default space without force (blocked only under active user control). force overrides another participant's ownership or active use."
