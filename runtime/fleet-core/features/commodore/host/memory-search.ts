@@ -376,17 +376,17 @@ export function searchCommodoreLedger(
     if (floor !== null && floor < (prev ?? Number.POSITIVE_INFINITY)) nextFloors[src] = floor;
   };
 
-  // 본인 1:1 기록 — transcriptRead가 clear 경계(transcriptClearedThrough) 뒤만 돌려준다.
+  // 본인 1:1 기록 — transcriptScan이 clear 경계(transcriptClearedThrough) 뒤만 돌려준다.
   // 이어읽기(advancing)에서는 바닥이 남은 원장만, cursor 재현에서는 그 스캔에 든 원장만 읽는다.
   const readOwn = (target === "own" || target === "all")
     && (!advancing || continued?.resume["own"] !== undefined)
     && (!continued?.scanned || continued.scanned.includes("own"));
   if (readOwn) {
-    const clearedThrough = deps.store.read(callerId)?.transcriptClearedThrough ?? 0;
+    const page = deps.store.transcriptScan(callerId, MEMORY_SEARCH_SCAN_PER_SOURCE, continued?.resume["own"]);
+    const { clearedThrough } = page;
     const source: SourceRef = { kind: "own", id: callerId, name: callerAlias ?? callerId };
-    const entries = scanOwn(deps.store, callerId, continued?.resume["own"]);
     let matched = 0;
-    for (const entry of entries.items) {
+    for (const entry of page.entries) {
       const hit = ownHit(entry, callerId, callerAlias);
       if (!hit) continue;
       if (!inTime(entry.at) || !wantRole(hit.role) || !wantText(hit.text)) continue;
@@ -401,10 +401,10 @@ export function searchCommodoreLedger(
       });
     }
     pushSource({
-      source, status: entries.complete ? "complete" : "partial", scanned: entries.items.length, matched,
+      source, status: page.hasMore ? "partial" : "complete", scanned: page.entries.length, matched,
       ...(clearedThrough > 0 ? { clearedThrough } : {}),
     });
-    noteFloor("own", entries.floor, continued?.resume["own"]);
+    if (page.hasMore) noteFloor("own", page.entries[0]?.seq ?? null, continued?.resume["own"]);
   }
 
   // TaskForce 원장 — 참여한 구간만. 호스트가 닫았으면 명시 지정은 거절하고
@@ -524,34 +524,6 @@ export function searchCommodoreLedger(
     ...(notes.length ? { notes } : {}),
     sources,
   };
-}
-
-function scanOwn(
-  store: CommodoreStore,
-  callerId: string,
-  prevFloor?: number,
-): { readonly items: readonly CommodoreTranscriptEntry[]; readonly complete: boolean; readonly floor: number | null } {
-  const items: CommodoreTranscriptEntry[] = [];
-  // 본인 기록은 권한 걷기가 필요 없어 바닥부터 바로 잇는다.
-  let before = prevFloor;
-  let complete = true;
-  let floor: number | null = null;
-  for (;;) {
-    const page = store.transcriptRead(callerId, { limit: 500, ...(before === undefined ? {} : { before }) });
-    items.push(...page.entries);
-    for (const entry of page.entries) {
-      if (floor === null || entry.seq < floor) floor = entry.seq;
-    }
-    if (!page.hasMore) break;
-    if (items.length >= MEMORY_SEARCH_SCAN_PER_SOURCE) {
-      complete = false;
-      break;
-    }
-    const oldest = page.entries[0]?.seq;
-    if (oldest === undefined) break;
-    before = oldest;
-  }
-  return { items, complete, floor: complete ? null : (floor ?? prevFloor ?? null) };
 }
 
 function readTaskforceScope(
@@ -696,10 +668,10 @@ function anchorRead(
   const qLower = query?.toLowerCase();
 
   if (anchor.source === "own") {
-    const clearedThrough = deps.store.read(callerId)?.transcriptClearedThrough ?? 0;
+    const page = deps.store.transcriptScan(callerId, beforeN + afterN + 1, anchor.seq + afterN + 1);
+    const { clearedThrough } = page;
     const source: SourceRef = { kind: "own", id: callerId, name: callerAlias ?? callerId };
     const lo = Math.max(anchor.seq - beforeN, clearedThrough + 1);
-    const page = deps.store.transcriptRead(callerId, { limit: beforeN + afterN + 1, before: anchor.seq + afterN + 1 });
     const inRange = page.entries.filter((entry) => entry.seq >= lo && entry.seq <= anchor.seq + afterN).sort((a, b) => a.seq - b.seq);
     const items = inRange.map((entry) => {
       const hit = ownHit(entry, callerId, callerAlias);

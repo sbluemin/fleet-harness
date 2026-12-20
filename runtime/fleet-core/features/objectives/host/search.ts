@@ -11,8 +11,8 @@ import { MAX_RETRO_PAIRS, type Objective, type Retrospective } from "@fleet-cons
 
 export const SEARCH_PARTS = ["title", "brief", "mission", "criteria", "decision", "remark", "handoff", "ref", "followup"] as const;
 export type SearchPart = typeof SEARCH_PARTS[number];
-/** 동률인 대표 칸을 고르는 순서 — 결정·회고처럼 짧고 판단이 담긴 칸이 긴 브리핑보다 앞선다. */
-const PART_PRIORITY: readonly SearchPart[] = ["title", "decision", "handoff", "criteria", "mission", "remark", "ref", "followup", "brief"];
+/** 제목은 모든 결과에 따로 실리므로 동점이면 본문을 보여 준다. */
+const PART_PRIORITY: readonly SearchPart[] = ["decision", "handoff", "criteria", "mission", "remark", "ref", "followup", "brief", "title"];
 export const SEARCH_STATUSES = ["open", "done", "archived", "any"] as const;
 type SearchStatus = Exclude<typeof SEARCH_STATUSES[number], "any">;
 
@@ -54,7 +54,7 @@ export interface SearchPage {
   readonly nextCursor: string | null;
 }
 
-const fold = (value: string) => value.normalize("NFKC").toLocaleLowerCase("en-US");
+const fold = (value: string) => value.normalize("NFKC").toLowerCase();
 const statusOf = (objective: Objective): SearchStatus => objective.archived ? "archived" : objective.done ? "done" : "open";
 const updatedAt = (objective: Objective) => objective.boardUpdatedAt ?? objective.done?.at ?? objective.createdAt;
 const dayOf = (at: number) => new Date(at).toISOString().slice(0, 10);
@@ -113,33 +113,45 @@ function snippetOf(text: string, terms: readonly string[]): string {
 }
 
 /** 일치하는 목표마다 대표 칸 하나. 대표: 맞은 단어 수 → 부분 우선순위 → 칸 시각 최신 → 원본 순서. */
-function hitOf(objective: Objective, terms: readonly string[], parts: ReadonlySet<SearchPart>): SearchHit | null {
-  const prs = () => objective.results.flatMap((result) => result.kind === "pr" ? [{ number: result.number, url: result.url }] : []);
-  // 상태만 조회하면 본문을 훑지 않고 제목으로 대표한다. 검색어와 일치한 칸은 없다.
-  if (!terms.length) return {
-    objectiveId: objective.id, title: objective.title, status: statusOf(objective), date: dayOf(updatedAt(objective)),
-    part: "title", where: "title", snippet: objective.title, matchedParts: [], prs: prs(),
-  };
-  const cells = cellsOf(objective).filter((cell) => parts.has(cell.part));
-  const folded = cells.map((cell) => fold(cell.text));
-  if (!terms.every((term) => folded.some((value) => value.includes(term)))) return null;
-  let best = -1, bestScore = 0;
+interface Match {
+  readonly objective: Objective;
+  readonly best?: Cell;
+  readonly matchedParts: readonly SearchPart[];
+}
+
+function matchOf(objective: Objective, terms: readonly string[], parts: ReadonlySet<SearchPart>): Match | null {
+  if (!terms.length) return { objective, matchedParts: [] };
+  const matchedTerms = new Set<string>();
   const matchedParts = new Set<SearchPart>();
-  cells.forEach((cell, index) => {
-    const score = terms.filter((term) => folded[index]!.includes(term)).length;
-    if (!score) return;
+  let best: Cell | undefined, bestScore = 0;
+  for (const cell of cellsOf(objective)) {
+    if (!parts.has(cell.part)) continue;
+    const value = fold(cell.text);
+    let score = 0;
+    for (const term of terms) {
+      if (!value.includes(term)) continue;
+      matchedTerms.add(term);
+      score++;
+    }
+    if (!score) continue;
     matchedParts.add(cell.part);
-    const current = cells[best];
-    const better = score > bestScore || (score === bestScore && current !== undefined && (PART_PRIORITY.indexOf(cell.part) < PART_PRIORITY.indexOf(current.part)
-      || (cell.part === current.part && cell.at > current.at)));
-    if (best < 0 || better) { best = index; bestScore = score; }
-  });
-  const cell = cells[best]!;
+    if (!best || score > bestScore || (score === bestScore && (PART_PRIORITY.indexOf(cell.part) < PART_PRIORITY.indexOf(best.part)
+      || (cell.part === best.part && cell.at > best.at)))) {
+      best = cell;
+      bestScore = score;
+    }
+  }
+  if (!best || matchedTerms.size !== terms.length) return null;
+  return { objective, best, matchedParts: PART_PRIORITY.filter((part) => matchedParts.has(part)) };
+}
+
+// 조각·PR 목록은 실제로 내보낼 쪽만 만든다. 상태만 조회하면 본문을 훑지 않고 제목으로 대표한다.
+function hitOf({ objective, best, matchedParts }: Match, terms: readonly string[]): SearchHit {
   return {
     objectiveId: objective.id, title: objective.title, status: statusOf(objective), date: dayOf(updatedAt(objective)),
-    part: cell.part, where: cell.where, snippet: snippetOf(cell.text, terms),
-    matchedParts: PART_PRIORITY.filter((part) => matchedParts.has(part)),
-    prs: prs(),
+    part: best?.part ?? "title", where: best?.where ?? "title",
+    snippet: best ? snippetOf(best.text, terms) : objective.title, matchedParts,
+    prs: objective.results.flatMap((result) => result.kind === "pr" ? [{ number: result.number, url: result.url }] : []),
   };
 }
 
@@ -149,16 +161,23 @@ export function searchObjectives(objectives: readonly Objective[], input: Search
   const terms = [...new Set(fold(input.query).split(/\s+/).filter(Boolean))];
   const parts = new Set<SearchPart>(input.parts ?? SEARCH_PARTS);
   const status = input.status ?? "any";
-  const matched = objectives
-    .filter((objective) => !objective.removed && (status === "any" || statusOf(objective) === status))
-    .filter((objective) => { const date = dayOf(updatedAt(objective)); return (!input.since || date >= input.since) && (!input.until || date <= input.until); })
-    .sort((a, b) => updatedAt(b) - updatedAt(a) || a.id.localeCompare(b.id))
-    .flatMap((objective) => { const hit = hitOf(objective, terms, parts); return hit ? [hit] : []; });
+  const matched: Match[] = [];
+  for (const objective of objectives) {
+    if (objective.removed || (status !== "any" && statusOf(objective) !== status)) continue;
+    if (input.since || input.until) {
+      const date = dayOf(updatedAt(objective));
+      if ((input.since && date < input.since) || (input.until && date > input.until)) continue;
+    }
+    const match = matchOf(objective, terms, parts);
+    if (match) matched.push(match);
+  }
+  matched.sort(({ objective: a }, { objective: b }) => updatedAt(b) - updatedAt(a) || a.id.localeCompare(b.id));
   const offset = Math.min(Number(input.cursor ?? 0), matched.length);
   const limit = input.limit ?? 10;
   const hits: SearchHit[] = [];
   const frame = (entries: readonly SearchHit[]): SearchPage => ({ query: input.query, total: matched.length, hits: entries, nextCursor: offset + entries.length < matched.length ? String(offset + entries.length) : null });
-  for (const hit of matched.slice(offset, offset + limit)) {
+  for (const match of matched.slice(offset, offset + limit)) {
+    const hit = hitOf(match, terms);
     const next = frame([...hits, hit]);
     // 대표 칸 하나는 조각 길이로 묶여 예산 안에 든다 — 넘치면 다음 쪽으로 미룬다.
     if (hits.length && Buffer.byteLength(JSON.stringify(next), "utf8") > RESPONSE_BYTES) break;

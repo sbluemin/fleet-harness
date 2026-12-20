@@ -2503,6 +2503,17 @@ describe("commodore fleet-memory", () => {
     expect(cleared.results).toEqual([]);
     expect(cleared.partial).toBe(false);
     expect(cleared.sources[0]!.clearedThrough).toBeGreaterThan(0);
+
+    // 다음 구간을 판별할 때는 깨진 줄과 삭제 경계 안쪽을 세지 않는다. 첫 구간의 맨 앞과 다음 구간이 겹치지 않는다.
+    const boundary = cleared.sources[0]!.clearedThrough;
+    const ledger = path.join(h.objectivesDir, "transcript.jsonl");
+    const line = (seq: number) => JSON.stringify({ seq, at: now, kind: "message", text: "marker" });
+    fs.writeFileSync(ledger, [line(boundary), line(boundary + 1), "{", ...Array.from({ length: 2000 }, (_, i) => line(boundary + 2 + i))].join("\n"));
+    const recent = (await search({ target: "own", query: "marker", until: now })).structuredContent;
+    expect(recent).toMatchObject({ partial: true, nextScan: expect.any(String), sources: [{ scanned: 2000 }] });
+    const older = (await search({ target: "own", query: "marker", until: now, scan: recent.nextScan })).structuredContent;
+    expect(older).toMatchObject({ partial: false, results: [{ seq: boundary + 1 }] });
+    expect(older.nextScan).toBeUndefined();
   });
 
   it("ignores commodore files that escape their directories", async () => {

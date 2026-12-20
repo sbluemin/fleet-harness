@@ -118,6 +118,8 @@ export interface CommodoreStore {
   delegationEntries(commodoreId: string, delegationId: string, afterSeq: number): readonly CommodoreTranscriptEntry[];
   /** `person`이면 사람의 1:1 대화로 읽는다 — 제독 위임 턴의 줄은 원장에만 두고 싣지 않는다. 내부 소비자는 원장 전체를 읽는다. */
   transcriptRead(commodoreId: string, options?: { readonly limit?: number; readonly before?: number; readonly person?: boolean }): CommodoreTranscriptPage;
+  /** 원장 검색용. 화면의 턴 경계 확장 없이 before 미만의 최근 limit개만 검증해 돌려준다. */
+  transcriptScan(commodoreId: string, limit: number, before?: number): CommodoreTranscriptPage;
   /** 삭제 경계 뒤의 해당 요청과 그 턴의 공개 답변·결과만 돌려준다. */
   transcriptRequest(commodoreId: string, requestSeq: number): readonly CommodoreTranscriptEntry[];
   /** 마지막 세션이 듣지 못한 깨움 — 화면 페이지를 거슬러 올라가며 같은 파일을 다시 읽지 않는다. */
@@ -629,6 +631,23 @@ export function createCommodoreStore(options: CommodoreStoreOptions): CommodoreS
         || ((entry.kind === "skipped" || entry.kind === "undelivered" || entry.kind === "requeued") && entry.seqs.includes(afterSeq))
       ));
     },
+    transcriptScan(commodoreId, limit, before = Infinity) {
+      const clearedThrough = load(commodoreId).transcriptClearedThrough ?? 0;
+      const file = transcriptFile(commodoreId);
+      const raw = readContainedFile(path.dirname(file), file, "transcript") ?? "";
+      const entries: CommodoreTranscriptEntry[] = [];
+      // 한 번 읽은 원장을 뒤에서부터 검증한다. 잘못된 줄은 세지 않고, 유효한 한 줄을 더 찾아야 다음 구간이 있다.
+      let end = raw.length;
+      while (end > 0) {
+        const start = raw.lastIndexOf("\n", end - 1) + 1;
+        const entry = parseTranscriptLine(raw.slice(start, end));
+        end = start - 1;
+        if (!entry || entry.seq <= clearedThrough || entry.seq >= before) continue;
+        if (entries.length === limit) return { entries: entries.reverse(), hasMore: true, clearedThrough };
+        entries.push(entry);
+      }
+      return { entries: entries.reverse(), hasMore: false, clearedThrough };
+    },
     transcriptRead(commodoreId, pageOptions) {
       const limit = Math.max(1, Math.min(MAX_TRANSCRIPT_PAGE, pageOptions?.limit ?? DEFAULT_PAGE));
       const clearedThrough = load(commodoreId).transcriptClearedThrough ?? 0;
@@ -883,14 +902,19 @@ function readTranscriptFile(file: string): CommodoreTranscriptEntry[] {
   return raw === null ? [] : parseTranscript(raw);
 }
 
+function parseTranscriptLine(line: string): CommodoreTranscriptEntry | undefined {
+  if (!line.trim()) return;
+  try {
+    const parsed = commodoreTranscriptEntrySchema.safeParse(JSON.parse(line));
+    if (parsed.success) return parsed.data;
+  } catch { /* 손상된 줄은 건너뛴다. */ }
+}
+
 function parseTranscript(raw: string): CommodoreTranscriptEntry[] {
   const entries: CommodoreTranscriptEntry[] = [];
   for (const line of raw.split("\n")) {
-    if (!line.trim()) continue;
-    try {
-      const parsed = commodoreTranscriptEntrySchema.safeParse(JSON.parse(line));
-      if (parsed.success) entries.push(parsed.data);
-    } catch { /* 건너뛴다 */ }
+    const entry = parseTranscriptLine(line);
+    if (entry) entries.push(entry);
   }
   return entries;
 }
