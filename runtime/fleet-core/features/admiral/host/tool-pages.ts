@@ -1,6 +1,6 @@
 // agy can replace a large result with a file URI. Budget the serialized JSON
 // text, including escapes, independently of the provider's changing threshold.
-const MAX_BYTES = 8_000;
+export const MAX_RESULT_BYTES = 8_000;
 const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
 
 export function preview(value: string | undefined, length: number) {
@@ -11,9 +11,9 @@ export function preview(value: string | undefined, length: number) {
 
 export function listPage<T>(key: string, items: readonly T[], offset: number, project: (item: T) => unknown) {
   const rows: unknown[] = [];
-  let remaining = MAX_BYTES - 128;
-  for (const item of items.slice(offset, offset + 20)) {
-    const row = project(item);
+  let remaining = MAX_RESULT_BYTES - 128;
+  for (let i = offset; i < items.length; i++) {
+    const row = project(items[i]!);
     remaining -= bytes(row) + 1;
     if (remaining < 0) break;
     rows.push(row);
@@ -28,13 +28,13 @@ export function listPage<T>(key: string, items: readonly T[], offset: number, pr
 type Part = { path: (string | number)[]; value: unknown; start?: number };
 function* parts(value: unknown, path: Part["path"]): Generator<Part> {
   if (value === undefined) return;
-  if (bytes(value) <= MAX_BYTES - 512) {
+  if (bytes(value) <= MAX_RESULT_BYTES - 512) {
     yield { path, value };
   } else if (typeof value === "string") {
     const chars = Array.from(value);
     for (let start = 0; start < chars.length;) {
-      let end = Math.min(chars.length, start + MAX_BYTES - 512);
-      while (bytes(chars.slice(start, end).join("")) > MAX_BYTES - 512) end = Math.floor((start + end) / 2);
+      let end = Math.min(chars.length, start + MAX_RESULT_BYTES - 512);
+      while (bytes(chars.slice(start, end).join("")) > MAX_RESULT_BYTES - 512) end = Math.floor((start + end) / 2);
       yield { path, start, value: chars.slice(start, end).join("") };
       start = end;
     }
@@ -45,15 +45,18 @@ function* parts(value: unknown, path: Part["path"]): Generator<Part> {
   }
 }
 
-export function detailPage(value: unknown, offset: number) {
-  if (offset === 0 && bytes(value) <= MAX_BYTES) return value;
+export function detailPage<T>(value: T, offset: number) {
+  if (offset === 0 && bytes(value) <= MAX_RESULT_BYTES) return value;
   const page: Part[] = [];
   let index = 0;
-  let remaining = MAX_BYTES - 128;
+  let remaining = MAX_RESULT_BYTES - 128;
   for (const part of parts(value, [])) {
     if (index++ < offset) continue;
     remaining -= bytes(part) + 1;
-    if (remaining < 0) return { parts: page, nextOffset: offset + page.length };
+    if (remaining < 0) {
+      if (!page.length) throw new Error("oversized_part");
+      return { parts: page, nextOffset: offset + page.length };
+    }
     page.push(part);
   }
   return { parts: page };

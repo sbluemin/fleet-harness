@@ -97,6 +97,7 @@ export interface AdmiralToolDeps {
   readonly inHumanTurn: () => boolean;
   readonly reporting: () => boolean;
   readonly onChecked: (id: string) => void;
+  readonly delegationPages: Map<string, { detail: object; next: number; token?: string }>;
   readonly onDelegationChanged: (delegation: AdmiralDelegation, activity: {
     readonly kind: "delegation_created" | "delegation_updated" | "delegation_completed" | "delegation_attention" | "commodore_reply";
     readonly title: string;
@@ -110,6 +111,7 @@ export interface AdmiralToolDeps {
 
 const DELEGATION_STATUSES = ["queued", "working", "waiting_input", "completed", "failed", "cancelled"] as const satisfies readonly AdmiralDelegationStatus[];
 
+const keyword = z.string().trim().min(1).max(200).optional();
 const idSchema = z.string().min(1).max(128);
 const evidenceSchema = z.object({
   kind: z.enum(["objective", "commodore_reply", "note"]),
@@ -126,8 +128,8 @@ function delegationSummary(item: AdmiralDelegation) {
   return {
     delegationId: id, status, commodoreId, commodoreAlias, recoveredBy,
     request: preview(item.request, 100),
-    summary: preview(item.summary, 220),
-    latestReply: item.latestReply !== item.summary ? preview(item.latestReply, 220) : undefined,
+    summary: item.summary !== item.latestReply ? preview(item.summary, 220) : undefined,
+    latestReply: preview(item.latestReply, 220),
     updatedAt: item.updatedAt,
     attentionReason,
     ...(item.openAsks?.length ? { askCount: item.openAsks.length } : {}),
@@ -152,7 +154,7 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
   const listCommodores = makeTool(
     "admiral_list_commodores",
     "Roster. Search full roles, names or Theaters by one keyword. One match includes projects and goals. Pass commodoreId for full details.",
-    z.object({ query: z.string().trim().min(1).max(200).optional(), commodoreId: idSchema.optional(), offset }).strict(),
+    z.object({ query: keyword, commodoreId: idSchema.optional(), offset }).strict(),
     ({ query, commodoreId, offset = 0 }) => {
       const needle = query?.toLowerCase();
       const role = (description?: string) => {
@@ -172,12 +174,13 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
       if (match && (commodoreId || (needle && rows.length === 1))) {
         const { openAsks: _privateAsks, description, theaters, ...profile } = match;
         const owned = deps.objectives.listObjectives(match.commodoreId).filter((o) => o.commodoreId === match.commodoreId);
+        const delegations = deps.store.listDelegations().filter((d) => d.commodoreId === match.commodoreId);
         if (!commodoreId) {
           return okResult(detailPage({
             ...profile, role: role(description), theaters, objectives: owned.map(objectiveSummary),
+            openAskCount: delegations.reduce((n, d) => n + (d.openAsks?.length ?? 0), 0),
           }, offset));
         }
-        const delegations = deps.store.listDelegations().filter((d) => d.commodoreId === match.commodoreId);
         // Only expose the ledger's questions here. Reading a conversation is a separate request.
         return okResult(detailPage({
           ...profile, theaters,
@@ -266,44 +269,64 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
 
   const checkDelegation = makeTool(
     "admiral_check_delegation",
-    "Delegated work and results. Omit ID for summaries. Pass delegationId for details, replies and asks.",
+    "Verified work status and replies. Optional query by request keyword or name. Use delegationId only for missing details, evidence or asks.",
     z.object({
-      delegationId: idSchema.optional(), offset,
+      delegationId: idSchema.optional(), query: keyword, offset,
       waitForReply: z.boolean().optional(),
       timeoutMs: z.number().int().min(500).max(90_000).optional(),
     }).strict(),
     async (input) => {
       if (!input.delegationId) {
         // A refresh can reorder the ledger by updatedAt. Page in creation order.
-        const list = [...deps.store.listDelegations()].sort((a, b) => b.createdAt - a.createdAt || a.id.localeCompare(b.id));
+        const needle = input.query?.toLowerCase();
+        const list = deps.store.listDelegations()
+          .filter((d) => !needle || d.request.toLowerCase().includes(needle) || d.commodoreAlias.toLowerCase().includes(needle))
+          .sort((a, b) => b.createdAt - a.createdAt || a.id.localeCompare(b.id));
         return okResult(listPage("delegations", list, input.offset ?? 0,
           (item) => delegationSummary(refreshDelegationFromLive(item).delegation)));
       }
-      const initial = deps.store.getDelegation(input.delegationId);
+      const id = input.delegationId;
+      const initial = deps.store.getDelegation(id);
       if (!initial) return errorResult("unknown_delegation");
 
-      let snapshot = refreshDelegationFromLive(initial);
-      if (input.waitForReply && !snapshot.delegation.latestReply && !snapshot.delegation.needsAttention && snapshot.delegation.status !== "completed" && !deps.stopping()) {
-        const deadline = Date.now() + (input.timeoutMs ?? 30_000);
-        while (Date.now() < deadline && !deps.stopping()) {
-          await sleep(500);
-          const current = deps.store.getDelegation(input.delegationId);
-          if (!current) break;
-          snapshot = refreshDelegationFromLive(current);
-          if (snapshot.delegation.latestReply || snapshot.openAsks.length || snapshot.delegation.needsAttention || snapshot.delegation.status === "completed") break;
-          if (snapshot.commodorePhase === "error" || snapshot.commodorePhase === "off") break;
-        }
+      const page = deps.delegationPages.get(id);
+      // A refresh can settle the task. Subsequent refreshes no longer carry
+      // its replies, so finish this turn's verified snapshot consecutively.
+      if (input.offset && (!page || page.next !== input.offset || page.token !== deps.store.tracking(id).pending)) {
+        return errorResult("restart_from_first_page");
       }
-      const { objectives, openAsks: _asks, ...rest } = snapshot.delegation;
-      const delegation = objectives?.every((item) => snapshot.objectives.some((o) => o.objectiveId === item.objectiveId))
-        ? rest : { ...rest, objectives };
-      const detail = {
-        delegation, commodorePhase: snapshot.commodorePhase, openAsks: snapshot.openAsks,
-        objectives: snapshot.objectives, replies: snapshot.replies,
-      };
+      let detail: object;
+      if (input.offset && page) {
+        detail = page.detail;
+      } else {
+        let snapshot = refreshDelegationFromLive(initial);
+        if (input.waitForReply && !snapshot.delegation.latestReply && !snapshot.delegation.needsAttention && snapshot.delegation.status !== "completed" && !deps.stopping()) {
+          const deadline = Date.now() + (input.timeoutMs ?? 30_000);
+          while (Date.now() < deadline && !deps.stopping()) {
+            await sleep(500);
+            const current = deps.store.getDelegation(input.delegationId);
+            if (!current) break;
+            snapshot = refreshDelegationFromLive(current);
+            if (snapshot.delegation.latestReply || snapshot.openAsks.length || snapshot.delegation.needsAttention || snapshot.delegation.status === "completed") break;
+            if (snapshot.commodorePhase === "error" || snapshot.commodorePhase === "off") break;
+          }
+        }
+        const { objectives, openAsks: _asks, ...rest } = snapshot.delegation;
+        const delegation = objectives?.every((item) => snapshot.objectives.some((o) => o.objectiveId === item.objectiveId))
+          ? rest : { ...rest, objectives };
+        detail = {
+          delegation, commodorePhase: snapshot.commodorePhase, openAsks: snapshot.openAsks,
+          objectives: snapshot.objectives, replies: snapshot.replies,
+        };
+      }
+      if (deps.stopping() || deps.reporting()) return errorResult("admiral_read_only");
       const result = detailPage(detail, input.offset ?? 0);
-      // Only a complete snapshot may acknowledge a pending automatic report.
-      if (result === detail) deps.onChecked(input.delegationId);
+      if ("nextOffset" in result && typeof result.nextOffset === "number") {
+        deps.delegationPages.set(id, { detail, next: result.nextOffset, token: deps.store.tracking(id).pending });
+      } else {
+        deps.delegationPages.delete(id);
+        deps.onChecked(id);
+      }
       return okResult(result);
     },
   );
@@ -322,7 +345,7 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
       const { alias, phase, step, acceptsMessage, entries, openAsks } = read;
       return okResult(detailPage({
         commodoreId, alias, phase, step, acceptsMessage,
-        entries: [...entries].sort((a, b) => b.seq - a.seq), openAsks,
+        openAsks, entries: [...entries].sort((a, b) => b.seq - a.seq),
       }, offset));
     },
   );

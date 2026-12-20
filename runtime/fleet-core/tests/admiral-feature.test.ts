@@ -259,13 +259,30 @@ describe("experimental Admiral feature contract", () => {
             const delegationId = (delegated.structuredContent as { delegationId: string }).delegationId;
 
             // Simulate real Commodore reply arriving after dispatch.
+            const longReply = "긴 답변🌱".repeat(1200);
             commodoreReplies = [
+              { seq: ++commodoreSeq, at: Date.now(), kind: "text", text: longReply, admiralDelegationId: delegationId },
               { seq: ++commodoreSeq, at: Date.now(), kind: "text", text: "All backend checks green.", admiralDelegationId: delegationId },
               { seq: ++commodoreSeq, at: Date.now(), kind: "result", outcome: "ok", admiralDelegationId: delegationId,
                 delegationReport: { status: "completed", summary: "All backend checks green." } },
             ];
-            const checked = await checkTool.execute({ delegationId }, toolCtx) as ToolRes;
-            expect(checked.isError).toBe(false);
+            let offset = 0;
+            let reply = "";
+            do {
+              const checked = await checkTool.execute({ delegationId, offset }, toolCtx) as ToolRes;
+              expect(checked.isError).toBe(false);
+              const page = checked.structuredContent as {
+                parts: { path: (string | number)[]; value: string }[];
+                nextOffset?: number;
+              };
+              for (const part of page.parts) {
+                if (part.path.join(".") === "replies.0.text") reply += part.value;
+              }
+              if (page.nextOffset === undefined) break;
+              expect(page.nextOffset).toBeGreaterThan(offset);
+              offset = page.nextOffset;
+            } while (true);
+            expect(reply).toBe(longReply);
 
             await updateTool.execute({
               delegationId,
