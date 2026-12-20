@@ -438,6 +438,7 @@ private fun SettingsListContent(
   uiState: SettingsUiState,
 ) {
   val extrasState = coordinator.extrasController?.state?.collectAsState()?.value
+  val admiral = com.dotobokuri.fleet.nativeapp.admiral.LocalAdmiral.current
   val projected = remember(uiState, extrasState) { coordinator.projectList(uiState) }
   val strings = projected.strings
   val listState = rememberLazyListState(
@@ -503,6 +504,13 @@ private fun SettingsListContent(
               )
             },
           )
+        }
+      }
+
+      val search = uiState.listViewState.searchQuery.trim()
+      if (admiral != null && "제독 Admiral 실험 기능 Experiments".contains(search, ignoreCase = true)) {
+        item(key = "admiral_experiment") {
+          com.dotobokuri.fleet.nativeapp.admiral.AdmiralSetting(admiral)
         }
       }
 

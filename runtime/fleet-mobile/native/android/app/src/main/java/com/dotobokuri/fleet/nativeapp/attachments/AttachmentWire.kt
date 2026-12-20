@@ -31,6 +31,9 @@ sealed interface AttachmentEndpoint {
     override val method: String = "GET"
     override val pathAndQuery: String
       get() = when (target) {
+        is AttachmentPreviewTarget.Admiral ->
+          "/api/v1/admiral/attachment?messageId=${AttachmentWire.encodeQuery(target.messageId)}" +
+            "&attachmentId=${AttachmentWire.encodeQuery(target.attachmentId)}"
         is AttachmentPreviewTarget.Commodore -> buildString {
           append("/api/v1/commodore/attachment?commodoreId=")
           append(AttachmentWire.encodeQuery(target.commodoreId))

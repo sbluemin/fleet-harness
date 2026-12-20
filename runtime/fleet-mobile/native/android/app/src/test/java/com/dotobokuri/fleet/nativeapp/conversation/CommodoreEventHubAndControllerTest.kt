@@ -1,5 +1,7 @@
 package com.dotobokuri.fleet.nativeapp.conversation
 
+import com.dotobokuri.fleet.nativeapp.admiral.AdmiralFeed
+import com.dotobokuri.fleet.nativeapp.admiral.AdmiralLive
 import com.dotobokuri.fleet.nativeapp.connections.HomeRosterEvent
 import com.dotobokuri.fleet.nativeapp.data.FleetErrorCode
 import com.dotobokuri.fleet.nativeapp.data.FleetException
@@ -27,6 +29,23 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CommodoreEventHubAndControllerTest {
+
+  @Test
+  fun admiralEchoAndOlderPageCannotDuplicateOrRecoverClearedMessages() {
+    val message = org.json.JSONObject("""{"kind":"message","seq":9,"text":"hello"}""")
+    val page = org.json.JSONObject("""{"entries":[{"seq":8,"kind":"text"}],"hasMore":true,"clearedThrough":0}""")
+    val feed = AdmiralFeed().append(message).append(message).page(page, older = true)
+    assertEquals(listOf(8L, 9L), feed.entries.map { it.optLong("seq") })
+    val delta = org.json.JSONObject("""{"kind":"text-delta","turnId":"new","text":"answer"}""")
+    val live = AdmiralLive().delta(delta)
+    val report = org.json.JSONObject("""{"kind":"text","turnId":"previous","seq":10,"reportDelegationIds":["d"]}""")
+    val streamed = feed.copy(live = live).append(report)
+    assertEquals("answer", streamed.live.text)
+    val cleared = streamed.clearThrough(11).page(page, older = true).append(message)
+    assertTrue(cleared.entries.isEmpty())
+    assertFalse(cleared.hasMore)
+    assertEquals(AdmiralLive(), cleared.live)
+  }
 
   private suspend fun waitUntil(timeoutMs: Long = 2_000L, predicate: () -> Boolean) {
     val deadline = System.currentTimeMillis() + timeoutMs

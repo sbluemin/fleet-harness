@@ -101,6 +101,8 @@ internal fun archiveChange(data: JSONObject?): ArchiveFrame? {
 
 internal class PhoneHandoffFrame(val handoff: ObjectiveHandoff) : ConversationEvent
 
+internal class AdmiralFrame(val data: JSONObject?, val enabled: Boolean? = null) : ConversationEvent
+
 internal data class TaskForceFrame(val event: TaskForceEvent) : ConversationEvent
 
 internal fun commodoreFrame(data: JSONObject): ConversationEvent? {
@@ -120,6 +122,11 @@ internal fun ConsoleSessionHandle.commodoreEvents(): Flow<ConversationEvent> = f
       is ConsoleEventFrame.Text -> {
         val envelope = JSONObject(frame.value)
         when (envelope.optString("event")) {
+          "admiral" -> envelope.optJSONObject("data")?.let { emit(AdmiralFrame(it)) }
+          "settings:experiments" -> {
+            val enabled = envelope.optJSONObject("data")?.optJSONObject("experiments")?.opt("admiral")
+            if (enabled is Boolean) emit(AdmiralFrame(null, enabled))
+          }
           "commodore" -> commodoreFrame(envelope.getJSONObject("data"))?.let { emit(it) }
           "session:updated", "session:attention" -> {
             val id = envelope.optJSONObject("data")?.optJSONObject("session")?.opt("sessionId") as? String

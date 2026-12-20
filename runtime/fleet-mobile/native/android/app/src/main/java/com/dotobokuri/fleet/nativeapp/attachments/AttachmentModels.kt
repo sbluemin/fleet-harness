@@ -101,6 +101,14 @@ sealed interface AttachmentPreviewTarget {
   val attachmentId: String
   val cacheKey: String
 
+  data class Admiral(
+    val messageId: String,
+    override val attachmentId: String,
+    val sessionKey: String,
+  ) : AttachmentPreviewTarget {
+    override val cacheKey get() = "admiral:$sessionKey:$messageId:$attachmentId"
+  }
+
   data class Commodore(
     val commodoreId: String,
     val messageId: String,

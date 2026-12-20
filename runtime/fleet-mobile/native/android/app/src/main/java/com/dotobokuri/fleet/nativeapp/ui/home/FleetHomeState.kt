@@ -82,6 +82,32 @@ class HomeScopeState(
   var selectedCommodoreId: String? by mutableStateOf(initialSelectedCommodoreId)
     private set
 
+  var admiralSelected by mutableStateOf(false)
+    private set
+  private var returnToAdmiral by mutableStateOf(false)
+
+  fun openAdmiral() {
+    selectedCommodoreId = null
+    admiralSelected = true
+    returnToAdmiral = false
+    closeSearch()
+    activeTab = HomeTab.CONVERSATION
+  }
+
+  fun rememberAdmiralOrigin() {
+    returnToAdmiral = true
+  }
+
+  fun leaveConversation() {
+    if (returnToAdmiral) openAdmiral() else returnToHome()
+  }
+
+  fun disableAdmiral() {
+    if (admiralSelected && activeTab == HomeTab.CONVERSATION) returnToHome()
+    admiralSelected = false
+    returnToAdmiral = false
+  }
+
   var isSearchOpen: Boolean by mutableStateOf(false)
     private set
 
@@ -99,10 +125,13 @@ class HomeScopeState(
   )
 
   fun selectTab(tab: HomeTab) {
+    if (tab != HomeTab.CONVERSATION) returnToAdmiral = false
     activeTab = tab
   }
 
   fun openCommodoreConversation(commodoreId: String) {
+    admiralSelected = false
+    returnToAdmiral = false
     selectedCommodoreId = commodoreId
     isSearchOpen = false
     searchQuery = ""
@@ -160,6 +189,7 @@ class HomeNavigationStore {
         state.homeListState.firstVisibleItemScrollOffset.toString(),
         state.splitOverviewListState.firstVisibleItemIndex.toString(),
         state.splitOverviewListState.firstVisibleItemScrollOffset.toString(),
+        state.admiralSelected.toString(),
       )
     }
 
@@ -169,7 +199,7 @@ class HomeNavigationStore {
       val key = HomeScopeKey(activeConsoleId = row[0], accountKey = row[1])
       val tab = runCatching { HomeTab.valueOf(row[2]) }.getOrDefault(HomeTab.HOME)
       val selectedId = row[3].ifEmpty { null }
-      scopes[key] = HomeScopeState(
+      val restored = HomeScopeState(
         scopeKey = key,
         initialTab = tab,
         initialSelectedCommodoreId = selectedId,
@@ -178,6 +208,11 @@ class HomeNavigationStore {
         initialSplitOverviewIndex = row[6].toIntOrNull()?.coerceAtLeast(0) ?: 0,
         initialSplitOverviewOffset = row[7].toIntOrNull()?.coerceAtLeast(0) ?: 0,
       )
+      if (row.getOrNull(8) == "true") {
+        restored.openAdmiral()
+        restored.selectTab(tab)
+      }
+      scopes[key] = restored
     }
   }
 

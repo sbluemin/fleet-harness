@@ -102,6 +102,20 @@ internal class CommodoreEventHub(
   }
 
   // A null payload signals a readiness change. This observer never leases a second socket.
+  private val admiralObservers = mutableSetOf<(AdmiralFrame?) -> Unit>()
+
+  fun watchAdmiral(receive: (AdmiralFrame?) -> Unit): () -> Unit {
+    if (!valid) return {}
+    admiralObservers.add(receive)
+    return { admiralObservers.remove(receive) }
+  }
+
+  private fun notifyAdmiral(frame: AdmiralFrame? = null) {
+    for (receive in admiralObservers.toList()) {
+      if (valid && receive in admiralObservers) receive(frame)
+    }
+  }
+
   private val roomObservers = mutableSetOf<(TaskForceEvent?) -> Unit>()
 
   fun watchTaskForces(receive: (TaskForceEvent?) -> Unit): () -> Unit {
@@ -184,9 +198,11 @@ internal class CommodoreEventHub(
                   notifySubscribers(HubSignal.Ready)
                   notifyAttention(AttentionHubSignal.Ready)
                   notifyRooms()
+                  if (isReady) notifyAdmiral()
                   if (isReady) notifyArchive(ArchiveSocketSignal.Reconnected)
                 }
                 is ArchiveFrame -> if (isReady) notifyArchive(frame.signal)
+                is AdmiralFrame -> if (isReady) notifyAdmiral(frame)
                 is TaskForceFrame -> if (isReady) notifyRooms(frame)
                 is ConversationEvent.AgentChanged -> if (isReady) {
                   for (observer in observers.toList()) {
@@ -415,6 +431,7 @@ internal class CommodoreEventHub(
     attentionSubscribers.clear()
     observers.clear()
     roomObservers.clear()
+    admiralObservers.clear()
     archiveObservers.clear()
     leases.clear()
     clearPending()
