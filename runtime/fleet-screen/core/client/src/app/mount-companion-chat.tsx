@@ -3739,6 +3739,7 @@ function CompanionServerBody({
   readonly onOpenMainWindow?: OpenMainWindow | null;
   readonly onSelectCommodore: (commodoreId: string, displayLabel: string | null, connectionId?: string | null) => void;
 }) {
+  const runtime = useScreenRuntime();
   const status = useSlotValue(store.connection.status);
   const strings = companionStrings(locale);
   // Keep the active commodore conversation mounted across hide/show cycles of the hidden chat window
@@ -3765,7 +3766,17 @@ function CompanionServerBody({
         onSelect={(id, label) => onSelectCommodore(id, label, store.id)}
         onOpenObjective={(objectiveId, commodoreId) => {
           const owner = commodoreId ?? findAnyObjective(objectiveId)?.commodoreId ?? null;
-          if (owner) onOpenObjective(owner, objectiveId, store.id);
+          if (owner) {
+            onOpenObjective(owner, objectiveId, store.id);
+            return;
+          }
+          const capturedEpoch = readAdmiralSnapshot().connectionEpoch;
+          void loadObjective(objectiveId, store).then((loaded) => {
+            if (runtime.serverAccess?.active() !== store) return;
+            if (readAdmiralSnapshot().connectionEpoch !== capturedEpoch) return;
+            const resolvedOwner = loaded?.commodoreId ?? findAnyObjective(objectiveId)?.commodoreId ?? null;
+            if (resolvedOwner) onOpenObjective(resolvedOwner, objectiveId, store.id);
+          }).catch(() => undefined);
         }}
         onOpenTaskforce={(taskforceId) => onOpenTaskforce(taskforceId, store.id)}
         switcher={<CompanionCommodoreSwitcher
