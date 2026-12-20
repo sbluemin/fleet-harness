@@ -1,3 +1,16 @@
+import { isWorldAdmiralHat, type WorldAdmiralHat } from "@fleet-console/protocol/features/workspace/shared/avatars";
+
+/** 손상되거나 잘못된 `world` 필드는 안전 폴백으로 정리해 기존 사령관 상태를 보존한다. 산타모자는 절대 허용하지 않는다. */
+function sanitizeCommodoreWorld(raw: unknown): { giftHat: WorldAdmiralHat | null } | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const world = raw as Record<string, unknown>;
+  if (!Object.hasOwn(world, "giftHat") || world.giftHat === undefined) return undefined;
+  if (world.giftHat === null || isWorldAdmiralHat(world.giftHat)) {
+    return { giftHat: world.giftHat };
+  }
+  return undefined;
+}
+
 /** 옛 자동 운영·간격·종료 예약은 버린다. 옛 `directive` 키는 `description` 으로 접는다. 나머지는 각 reader의 strict 스키마가 검증한다. */
 export function migrateCommodoreState(value: unknown): unknown {
   if (!value || typeof value !== "object" || Array.isArray(value)) return value;
@@ -5,14 +18,19 @@ export function migrateCommodoreState(value: unknown): unknown {
   // 이관 D: 지휘관 라우팅(`commanderRouting`)은 판단기와 함께 사라졌다. 이관 E: 구형 `intel`·`sources`는 메모리로 이관 후 제거됐다. 선택 없음으로 읽는다(멱등).
   // 이관 F: 사령관별 도구 제한 해제(`unrestrictedTools`)는 옵션과 함께 사라졌다. 모든 사령관이 제한 도구로 연다(멱등).
   // 이관 G: 사령관별 `plugins`·`objectiveExcluded`는 전역 목록(`commodore-plugins/global.json`)으로 이관 후 제거됐다. 읽기 시 걷어낸다(멱등).
-  const { autonomy: _autonomy, patrolMinutes: _patrol, stopAt: _stop, directive: _directive, description: _description, commanderRouting: _routing, intel: _intel, sources: _sources, unrestrictedTools: _unrestricted, autoMemoryEnabled: _autoMemory, plugins: _plugins, objectiveExcluded: _objectiveExcluded, routines, ...rest } = record;
+  const { autonomy: _autonomy, patrolMinutes: _patrol, stopAt: _stop, directive: _directive, description: _description, commanderRouting: _routing, intel: _intel, sources: _sources, unrestrictedTools: _unrestricted, autoMemoryEnabled: _autoMemory, plugins: _plugins, objectiveExcluded: _objectiveExcluded, routines, world: rawWorld, ...rest } = record;
   // 이관 C: 사람 요청 출처(`requestedBy`)는 보드 보관 권한과 함께 사라졌다. 옛 루틴에서 걷어낸다(멱등).
   const migratedRoutines = Array.isArray(routines) ? routines.map((entry) => {
     if (!entry || typeof entry !== "object" || Array.isArray(entry) || !("requestedBy" in entry)) return entry;
     const { requestedBy: _drop, ...kept } = entry as Record<string, unknown>;
     return kept;
   }) : routines;
-  const state = { ...rest, ...(routines !== undefined ? { routines: migratedRoutines } : {}) };
+  const world = sanitizeCommodoreWorld(rawWorld);
+  const state = {
+    ...rest,
+    ...(routines !== undefined ? { routines: migratedRoutines } : {}),
+    ...(world !== undefined ? { world } : {}),
+  };
   // 저장 이관 B: `directive` 만 있으면 `description` 으로 옮기고, 둘 다 있으면 `description` 을 지키고 `directive` 를 버린다.
   // 이미 접힌 값은 그대로다(멱등). 새 파일에는 `description` 만 남는다.
   if (_description !== undefined) return { ...state, description: _description };

@@ -284,7 +284,7 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
     const active = board !== null && (isEnabled ? isEnabled() : commodoreActive(context, store, commodoreId));
     const last = store.transcriptLast(commodoreId);
     const lastResponse = store.transcriptLast(commodoreId, "commodore");
-    return { commodoreId, ...(state.alias ? { alias: state.alias } : {}), label: state.alias ?? theaters[0]?.label ?? "Commodore", theaters, active, run: { ...(supervisor.status(commodoreId) ?? { phase: active ? "idle" : "off" }), totals: state.run ?? EMPTY_RUN_TOTALS }, ...(last ? { last } : {}), ...(lastResponse ? { lastResponse } : {}) };
+    return { commodoreId, ...(state.alias ? { alias: state.alias } : {}), label: state.alias ?? theaters[0]?.label ?? "Commodore", theaters, active, run: { ...(supervisor.status(commodoreId) ?? { phase: active ? "idle" : "off" }), totals: state.run ?? EMPTY_RUN_TOTALS }, ...(last ? { last } : {}), ...(lastResponse ? { lastResponse } : {}), ...(state.world ? { world: state.world } : {}) };
   };
   /**
    * 좌측 목록 한 줄의 순서 — 사령관과 TF가 한 모델에 산다. 저장된 순서는 두 종류의 id를

@@ -1,6 +1,7 @@
 import type { ComposerToolReference } from "../../../execution/shared/conversation/references.js";
 import { AGENT_EFFORTS, type AgentEffort } from "../../../models/shared/models.js";
 import type { ExperimentAideSelection } from "../../../settings/shared/experiments.js";
+import type { WorldAdmiralHat } from "../../../workspace/shared/avatars.js";
 import type { ContextSources, ContextRowOrigin, ContextRowOriginKind } from "../../../workspace/shared/context-origin.js";
 
 /**
@@ -106,6 +107,11 @@ export interface CommodoreAsk {
   readAt?: number | undefined;
 }
 
+export interface CommodoreWorldState {
+  /** 더 월드에서 사령관에게 선물한 영속 모자(`null`은 기본 외형; 산타모자는 절대 저장하지 않는다). */
+  giftHat?: WorldAdmiralHat | null | undefined;
+}
+
 export interface CommodoreState {
   /** 사람이 지정한 사령관 이름. Theater 연결과는 독립된 UUID의 속성이다. */
   alias?: string | undefined;
@@ -144,6 +150,8 @@ export interface CommodoreState {
     costUsd: number;
     actions: number;
   } | undefined;
+  /** 더 월드 공유 외형 상태(선물 모자 등). 기존 `commodoreEntitySchema` 호환을 유지하는 선택 필드다. */
+  world?: CommodoreWorldState | undefined;
 }
 
 export type CommodoreRunTotals = NonNullable<CommodoreState["run"]>;
@@ -422,7 +430,7 @@ export type CommodoreEvent =
    */
   | { readonly op: "global-plugins"; readonly commodoreId: string; readonly theaterIds: readonly string[]; readonly plugins: readonly string[] };
 
-export type CommodoreStateChange = "order" | "created" | "theaters" | "alias" | "description" | "coordinates" | "commander" | "routines" | "language" | "run" | "clear" | "asks";
+export type CommodoreStateChange = "order" | "created" | "theaters" | "alias" | "description" | "coordinates" | "commander" | "routines" | "language" | "run" | "clear" | "asks" | "world";
 
 export interface CommodoreStateView {
   /** 보드 어댑터의 실행 가능 여부. */

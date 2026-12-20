@@ -3,9 +3,7 @@ import "./companion-overlay.css";
 
 import {
   isCompanionAppearanceInvalidationKind,
-  sanitizeWorldCommodoreGifts,
   type CompanionAppearanceInvalidationKind,
-  type WorldCommodoreGifts,
 } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import {
   COMPANION_ADMIRAL_ACTOR_ID,
@@ -65,7 +63,6 @@ export interface CompanionOverlayBootstrapData {
   readonly selectedAdmiral?: boolean | undefined;
   readonly selectedConnectionId?: string | null | undefined;
   readonly overlayVisible?: boolean | undefined;
-  readonly commodoreGifts?: WorldCommodoreGifts | undefined;
   readonly actorPositions?: Readonly<Record<string, CompanionSavedActorPosition>> | undefined;
   readonly preferences?: CompanionBehaviorPreferences | undefined;
   readonly batteryStillActive?: boolean | undefined;
@@ -159,7 +156,6 @@ export interface CompanionOverlayBridgeApi {
     readonly companionChatTargetChanged?: ((listener: (payload: CompanionChatTargetChangedPayload) => void) => () => void) | undefined;
     readonly companionThemeChanged?: ((listener: (payload: { readonly theme: "dark" | "light" } | "dark" | "light") => void) => () => void) | undefined;
     readonly companionLocaleChanged?: ((listener: (payload: { readonly locale: string } | string) => void) => () => void) | undefined;
-    readonly companionCommodoreGiftsChanged?: ((listener: (payload: { readonly commodoreGifts: WorldCommodoreGifts }) => void) => () => void) | undefined;
     readonly companionAppearanceInvalidated?: ((listener: (payload: { readonly kind: CompanionAppearanceInvalidationKind }) => void) => () => void) | undefined;
     readonly companionPointerChanged?: ((listener: (payload: CompanionPointerChangedPayload) => void) => () => void) | undefined;
     readonly companionRoomAnchorRequested?: (listener: (payload: CompanionRoomAnchorRequest) => void) => () => void;
@@ -354,7 +350,6 @@ export function mountCompanionOverlayDocument(
     ? (bootstrap.selectedAdmiral ? COMPANION_ADMIRAL_ACTOR_ID : bootstrap.selectedCommodoreId)
     : null;
   const initialSelectedConnectionId = bootstrap.chatOpen ? (bootstrap.selectedConnectionId ?? bootstrap.homeConnectionId) : null;
-  const initialCommodoreGifts = sanitizeWorldCommodoreGifts(bootstrap.commodoreGifts);
 
   applyDocumentMeta(initialTheme, initialLocale);
 
@@ -427,7 +422,6 @@ export function mountCompanionOverlayDocument(
       locale: initialLocale,
       selectedCommodoreId: initialSelectedId,
       selectedConnectionId: initialSelectedConnectionId,
-      commodoreGifts: initialCommodoreGifts,
       actorPositions: bootstrap.actorPositions,
       behaviorPreferences: bootstrap.preferences ?? DEFAULT_COMPANION_BEHAVIOR_PREFERENCES,
       batteryStillActive: bootstrap.batteryStillActive === true,
@@ -593,15 +587,6 @@ export function mountCompanionOverlayDocument(
           document.documentElement.setAttribute("lang", nextLocale);
         }
         mount.update({ locale: nextLocale });
-      }),
-    );
-  }
-
-  if (typeof bridge.on.companionCommodoreGiftsChanged === "function") {
-    cleanups.push(
-      bridge.on.companionCommodoreGiftsChanged((payload) => {
-        const nextGifts = sanitizeWorldCommodoreGifts(isRecord(payload) ? payload.commodoreGifts : undefined);
-        mount.update({ commodoreGifts: nextGifts });
       }),
     );
   }

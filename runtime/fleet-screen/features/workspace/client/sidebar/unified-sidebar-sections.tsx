@@ -27,6 +27,7 @@ import { IDENTITY_TONES, isIdentityTone } from "@fleet-console/protocol/features
 import { commodoreAvatarKey, fallbackMongleBase } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { requestCommodoreCreate } from "../../../commodore/client/commodore-create-modal.js";
 import { MongleAvatar } from "../components/mongle-avatar.js";
+import { useCommodoreEffectiveHat } from "../../../the-world/client/world-store.js";
 import { openCommanderConversation } from "../commander-tab/commander-navigation.js";
 import { openObjectiveDetail } from "../../../objectives/client/unified-detail-nav.js";
 import { useFeatureRegistry } from "../../../../core/client/src/integration/feature-registry.js";
@@ -481,6 +482,7 @@ function UnifiedCommodoreRow({ rowKey, row, screenStore, screenActive, compact, 
   const look = row.look ?? { base: fallbackMongleBase(commodoreAvatarKey(row.commodoreId)), tone: null };
   const tone = look.tone !== null && isIdentityTone(look.tone) ? look.tone : null;
   const avatarState = row.run === "waiting" ? "awaiting" : row.run === "working" ? "running" : "idle";
+  const effectiveHat = useCommodoreEffectiveHat(row.commodoreId, homeHere ? undefined : screenStore);
   // 서 있는 콘솔의 행에만 기존 사령관 동작을 둔다 — 별칭 입력은 행 머리에, 나머지는 ⋯ 메뉴의 통합 이동 아래에.
   const standingRow = standingHere && standingMenu ? row : null;
   // 대화가 없는 사령관은 둘째 줄을 비운다 — 이름 한 줄로 서고, 작업 중 물결은 이름이 그대로 진다.
@@ -511,7 +513,7 @@ function UnifiedCommodoreRow({ rowKey, row, screenStore, screenActive, compact, 
         onClick={() => open(null)}
         onContextMenu={(event) => { event.preventDefault(); event.stopPropagation(); openMenu(new DOMRect(event.clientX, event.clientY, 0, 0), null); }}>
         <span className="side-bar-theater-anchor is-avatar" aria-hidden="true">
-          <MongleAvatar base={look.base} tone={tone} role="commodore" state={avatarState} size={32} label={row.name} decorative />
+          <MongleAvatar base={look.base} tone={tone} role="commodore" state={avatarState} hat={effectiveHat} size={32} label={row.name} decorative />
         </span>
       </button>
       {menu ? <UnifiedRowMenu anchor={menu} focusFirst={menuFocusFirst} opener={null} label={row.name} unified={unified} rowKey={rowKey} onClose={closeMenu} standingRow={standingRow} standingMenu={standingMenu} /> : null}
@@ -553,7 +555,7 @@ function UnifiedCommodoreRow({ rowKey, row, screenStore, screenActive, compact, 
         }}
       />
       <span className="side-bar-theater-anchor is-avatar" aria-hidden="true">
-        <MongleAvatar base={look.base} tone={tone} role="commodore" state={avatarState} size={32} label={row.name} decorative />
+        <MongleAvatar base={look.base} tone={tone} role="commodore" state={avatarState} hat={effectiveHat} size={32} label={row.name} decorative />
       </span>
       <span className="side-bar-theater-text">
         <span className="unified-row-line">

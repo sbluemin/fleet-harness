@@ -4,6 +4,7 @@ import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
 import { canonicalModelId } from "@fleet-console/protocol/features/models/shared/models";
+import { isWorldAdmiralHat, type WorldAdmiralHat } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { createCommodoreImages } from "./images.js";
 import { hasPendingLegacyIntel, preservePendingLegacyIntel } from "./intel-migration.js";
 import { createCommodoreMemory, writeFileAtomic, type CommodoreMemory } from "./memory.js";
@@ -66,6 +67,12 @@ export interface CommodoreStore {
   setTheaters(commodoreId: string, rows: readonly { readonly path: string }[]): CommodoreState;
   announceCreated(commodoreId: string): void;
   setAlias(commodoreId: string, alias: string | null): CommodoreState;
+  /** 더 월드 공유 외형(`world.giftHat`) 원자 병합 저장. 산타모자는 거부하며 사령관 턴을 깨우지 않는다. */
+  setWorld(
+    commodoreId: string,
+    patch: { readonly giftHat?: WorldAdmiralHat | null },
+    options?: { readonly ifUnset?: boolean },
+  ): { readonly state: CommodoreState; readonly changed: boolean };
   routineAdd(commodoreId: string, input: RoutineInput): CommodoreRoutine;
   routineUpdate(commodoreId: string, routineId: string, input: RoutineUpdate, actor: "person" | "commodore"): CommodoreState;
   routineRemove(commodoreId: string, routineId: string, actor: "person" | "commodore"): CommodoreState;
@@ -329,6 +336,24 @@ export function createCommodoreStore(options: CommodoreStoreOptions): CommodoreS
       if ((current.alias ?? null) === alias) return current;
       const { alias: _alias, ...rest } = current;
       return commit(commodoreId, alias === null ? rest : { ...rest, alias }, "alias");
+    },
+    setWorld(commodoreId, patch, setOptions) {
+      const current = load(commodoreId);
+      if (!Object.hasOwn(patch, "giftHat") || patch.giftHat === undefined) {
+        return { state: current, changed: false };
+      }
+      if (patch.giftHat !== null && !isWorldAdmiralHat(patch.giftHat)) {
+        throw new CommodoreStoreError("invalid_request");
+      }
+      if (setOptions?.ifUnset && current.world?.giftHat !== undefined) {
+        return { state: current, changed: false };
+      }
+      if (current.world?.giftHat === patch.giftHat) {
+        return { state: current, changed: false };
+      }
+      const nextWorld = { ...(current.world ?? {}), giftHat: patch.giftHat };
+      const saved = commit(commodoreId, { ...current, world: nextWorld }, "world", undefined, { wake: false });
+      return { state: saved, changed: true };
     },
     routineAdd(commodoreId, input) {
       const current = load(commodoreId);

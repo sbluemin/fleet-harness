@@ -16,13 +16,23 @@ import {
   type Objective,
 } from "@fleet-console/protocol/features/objectives/shared/types";
 import {
+  DEFAULT_WORLD_WEATHER_MODE,
+  THE_WORLD_CHANNEL,
+  THE_WORLD_STATE_PATH,
+  THE_WORLD_STATE_VERSION,
+  sanitizeWorldWeatherMode,
+  type WorldWeatherMode,
+} from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
+import {
   AVATARS_API_PATH,
   DEFAULT_AVATAR_FUZZ,
   commodoreAvatarKey,
   isPlainMongleBaseId,
   isPromotedBaseId,
+  isWorldAdmiralHat,
   type AvatarBook,
   type MongleLook,
+  type WorldAdmiralHat,
 } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import {
   APPROVAL_CHANNEL,
@@ -50,6 +60,10 @@ export interface HarnessTransportController {
   getRoster(): HarnessRoster;
   getCommodoreState(commodoreId: string): HarnessCommodoreStateKind;
   setCommodoreState(commodoreId: string, kind: HarnessCommodoreStateKind): void;
+  getCommodoreGiftHat(commodoreId: string): WorldAdmiralHat | null;
+  setCommodoreGiftHat(commodoreId: string, giftHat: WorldAdmiralHat | null): void;
+  getWeatherMode(): WorldWeatherMode;
+  setWeatherMode(mode: WorldWeatherMode): void;
   setRoster(roster: HarnessRoster): void;
   resetStates(): void;
   closeStreams(): void;
@@ -149,19 +163,26 @@ function buildOpenAsks(commodoreId: string, kind: HarnessCommodoreStateKind, seq
 function buildCommodoreState(
   label: string,
   asks: readonly CommodoreAsk[],
+  giftHat: WorldAdmiralHat | null = null,
 ): CommodoreState {
   return {
     alias: label,
     description: { text: "", rev: 0, updatedAt: 0 },
     asks: [...asks],
+    world: { giftHat },
   };
 }
+
+const DEFAULT_HOME_CONNECTION_ID = "companion-harness-local";
 
 export function createHarnessTransport(initialRoster: HarnessRoster): HarnessTransportController {
   let roster: HarnessRoster = initialRoster;
   const states = new Map<string, HarnessCommodoreStateKind>();
   const asksByCommodore = new Map<string, readonly CommodoreAsk[]>();
-  const eventSockets = new Set<SocketLike & { deliver(frame: string): void; forceClose(): void }>();
+  const giftHatsByCommodore = new Map<string, WorldAdmiralHat | null>();
+  let weatherMode: WorldWeatherMode = DEFAULT_WORLD_WEATHER_MODE;
+  let weatherUpdatedAt = Date.now();
+  const eventSockets = new Set<SocketLike & { readonly connectionId: string; deliver(frame: string): void; forceClose(): void }>();
   let askSeq = 0;
   let admiral: AdmiralStarState | null = null;
   const admiralSnapshot = () => ({
@@ -176,17 +197,20 @@ export function createHarnessTransport(initialRoster: HarnessRoster): HarnessTra
     roster = next;
     states.clear();
     asksByCommodore.clear();
+    giftHatsByCommodore.clear();
     for (const entry of roster.commodores) {
       states.set(entry.commodoreId, "idle");
       asksByCommodore.set(entry.commodoreId, []);
+      giftHatsByCommodore.set(entry.commodoreId, null);
     }
   };
 
   initRosterState(initialRoster);
 
-  const pushEvent = (eventName: string, payload: unknown): void => {
+  const pushEvent = (eventName: string, payload: unknown, targetConnectionId = DEFAULT_HOME_CONNECTION_ID): void => {
     const frame = encodeConsoleEventFrame(eventName, payload);
     for (const sock of [...eventSockets]) {
+      if (sock.connectionId !== targetConnectionId) continue;
       try {
         sock.deliver(frame);
       } catch {
@@ -198,6 +222,7 @@ export function createHarnessTransport(initialRoster: HarnessRoster): HarnessTra
   const buildCommodoreList = (): CommodoreListResponse => {
     const commodores: ConsoleCommodoreSummary[] = roster.commodores.map((entry) => {
       const kind = states.get(entry.commodoreId) ?? "idle";
+      const giftHat = giftHatsByCommodore.get(entry.commodoreId) ?? null;
       return {
         commodoreId: entry.commodoreId,
         alias: entry.label,
@@ -205,6 +230,7 @@ export function createHarnessTransport(initialRoster: HarnessRoster): HarnessTra
         theaters: [],
         active: true,
         run: buildRunStatus(kind),
+        world: { giftHat },
       };
     });
     return {
@@ -287,6 +313,19 @@ export function createHarnessTransport(initialRoster: HarnessRoster): HarnessTra
         return jsonResponse({ avatars: buildAvatarBook() });
       }
 
+      if (path === THE_WORLD_STATE_PATH) {
+        const mode = isRemote ? DEFAULT_WORLD_WEATHER_MODE : weatherMode;
+        return jsonResponse({
+          state: {
+            version: THE_WORLD_STATE_VERSION,
+            weatherMode: mode,
+            updatedAt: weatherUpdatedAt,
+          },
+          persisted: !isRemote,
+          updatedAt: weatherUpdatedAt,
+        });
+      }
+
       if (path === GLOBAL_SETTINGS_API_PATH) {
         return jsonResponse({ avatarFuzz: DEFAULT_AVATAR_FUZZ, experiments: { admiral: admiral !== null } });
       }
@@ -321,20 +360,22 @@ export function createHarnessTransport(initialRoster: HarnessRoster): HarnessTra
         const commodoreId = parseRequestedCommodoreId(init);
         const entry = roster.commodores.find((row) => row.commodoreId === commodoreId);
         const asks = commodoreId ? (asksByCommodore.get(commodoreId) ?? []) : [];
+        const giftHat = commodoreId ? (giftHatsByCommodore.get(commodoreId) ?? null) : null;
         const openCount = asks.filter((ask) => !ask.settled).length;
         return jsonResponse({
           commodoreId: commodoreId ?? "",
           asks: { open: openCount, objectives: {} },
-          state: buildCommodoreState(entry?.label ?? "", asks),
+          state: buildCommodoreState(entry?.label ?? "", asks, giftHat),
         });
       }
 
       return jsonResponse({ error: `Unhandled harness contract path: ${path}` }, 404);
     },
 
-    async openEventsSocket() {
+    async openEventsSocket(connectionId) {
       let state: 0 | 1 | 2 | 3 = 1;
-      const sock: SocketLike & { deliver(frame: string): void; forceClose(): void } = {
+      const sock: SocketLike & { readonly connectionId: string; deliver(frame: string): void; forceClose(): void } = {
+        connectionId,
         get readyState() {
           return state;
         },
@@ -406,7 +447,7 @@ export function createHarnessTransport(initialRoster: HarnessRoster): HarnessTra
         commodoreId,
         theaterIds: [],
         change: "asks",
-        state: buildCommodoreState(entry.label, nextAsks),
+        state: buildCommodoreState(entry.label, nextAsks, giftHatsByCommodore.get(commodoreId) ?? null),
       });
       if (kind === "approval" || kind === "both") {
         pushEvent(OBJECTIVE_CHANNEL, {
@@ -425,14 +466,65 @@ export function createHarnessTransport(initialRoster: HarnessRoster): HarnessTra
       pushEvent(APPROVAL_CHANNEL, buildApprovalSnapshot());
     },
 
+    getCommodoreGiftHat(commodoreId) {
+      return giftHatsByCommodore.get(commodoreId) ?? null;
+    },
+
+    setCommodoreGiftHat(commodoreId, giftHat) {
+      const entry = roster.commodores.find((row) => row.commodoreId === commodoreId);
+      if (!entry) return;
+      const sanitized: WorldAdmiralHat | null = isWorldAdmiralHat(giftHat) ? giftHat : null;
+      giftHatsByCommodore.set(commodoreId, sanitized);
+      pushEvent(COMMODORE_CHANNEL, {
+        op: "state",
+        commodoreId,
+        theaterIds: [],
+        change: "world",
+        state: buildCommodoreState(entry.label, asksByCommodore.get(commodoreId) ?? [], sanitized),
+      });
+    },
+
+    getWeatherMode() {
+      return weatherMode;
+    },
+
+    setWeatherMode(mode) {
+      const sanitized = sanitizeWorldWeatherMode(mode, DEFAULT_WORLD_WEATHER_MODE);
+      weatherMode = sanitized;
+      weatherUpdatedAt = Date.now();
+      pushEvent(THE_WORLD_CHANNEL, {
+        op: "state",
+        state: {
+          version: THE_WORLD_STATE_VERSION,
+          weatherMode: sanitized,
+          updatedAt: weatherUpdatedAt,
+        },
+        persisted: true,
+        updatedAt: weatherUpdatedAt,
+      });
+    },
+
     setRoster(nextRoster) {
       initRosterState(nextRoster);
     },
 
     resetStates() {
+      weatherMode = DEFAULT_WORLD_WEATHER_MODE;
+      weatherUpdatedAt = Date.now();
+      pushEvent(THE_WORLD_CHANNEL, {
+        op: "state",
+        state: {
+          version: THE_WORLD_STATE_VERSION,
+          weatherMode,
+          updatedAt: weatherUpdatedAt,
+        },
+        persisted: true,
+        updatedAt: weatherUpdatedAt,
+      });
       for (const entry of roster.commodores) {
         states.set(entry.commodoreId, "idle");
         asksByCommodore.set(entry.commodoreId, []);
+        giftHatsByCommodore.set(entry.commodoreId, null);
         pushEvent(COMMODORE_CHANNEL, {
           op: "run",
           commodoreId: entry.commodoreId,
@@ -444,7 +536,14 @@ export function createHarnessTransport(initialRoster: HarnessRoster): HarnessTra
           commodoreId: entry.commodoreId,
           theaterIds: [],
           change: "asks",
-          state: buildCommodoreState(entry.label, []),
+          state: buildCommodoreState(entry.label, [], null),
+        });
+        pushEvent(COMMODORE_CHANNEL, {
+          op: "state",
+          commodoreId: entry.commodoreId,
+          theaterIds: [],
+          change: "world",
+          state: buildCommodoreState(entry.label, [], null),
         });
         pushEvent(OBJECTIVE_CHANNEL, {
           op: "remove",

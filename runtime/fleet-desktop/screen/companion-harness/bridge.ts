@@ -1,7 +1,5 @@
 import {
-  sanitizeWorldCommodoreGifts,
   type CompanionAppearanceInvalidationKind,
-  type WorldCommodoreGifts,
 } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import {
   DEFAULT_COMPANION_BEHAVIOR_PREFERENCES,
@@ -54,7 +52,6 @@ export interface HarnessBridgeSnapshot {
   } | null;
   readonly pointerPassthrough: boolean;
   readonly lastExternalPointer: CompanionPointerChangedPayload | null;
-  readonly commodoreGifts: WorldCommodoreGifts;
   readonly actorPositions: Readonly<Record<string, CompanionSavedActorPosition>>;
   readonly preferences: CompanionBehaviorPreferences;
   readonly displays: readonly CompanionDisplayDescriptor[];
@@ -80,7 +77,6 @@ export interface HarnessBridgeController {
   emitLocaleChanged(locale: string): void;
   emitChatTargetChanged(payload: CompanionChatTargetChangedPayload): void;
   emitStateChanged(payload: CompanionStateChangedPayload): void;
-  emitCommodoreGiftsChanged(commodoreGifts: WorldCommodoreGifts): void;
   emitAppearanceInvalidated(kind: CompanionAppearanceInvalidationKind): void;
   emitLayoutCommand(command: CompanionLayoutCommandPayload["command"]): void;
   getSnapshot(): HarnessBridgeSnapshot;
@@ -119,7 +115,6 @@ export function createHarnessBridge(options: HarnessBridgeOptions): HarnessBridg
   const chatTargetChanged = createTopic<CompanionChatTargetChangedPayload>();
   const themeChanged = createTopic<{ readonly theme: "dark" | "light" } | "dark" | "light">();
   const localeChanged = createTopic<{ readonly locale: string } | string>();
-  const commodoreGiftsChanged = createTopic<{ readonly commodoreGifts: WorldCommodoreGifts }>();
   const appearanceInvalidated = createTopic<{ readonly kind: CompanionAppearanceInvalidationKind }>();
   const pointerChanged = createTopic<CompanionPointerChangedPayload>();
   const summonRequested = createTopic<CompanionSummonRequestedPayload>();
@@ -135,7 +130,6 @@ export function createHarnessBridge(options: HarnessBridgeOptions): HarnessBridg
   let chatAnchor: HarnessBridgeSnapshot["chatAnchor"] = null;
   let pointerPassthrough = true;
   let lastExternalPointer: CompanionPointerChangedPayload | null = null;
-  let commodoreGifts: WorldCommodoreGifts = {};
   let actorPositions: Readonly<Record<string, CompanionSavedActorPosition>> = {};
   let preferences: CompanionBehaviorPreferences = { ...DEFAULT_COMPANION_BEHAVIOR_PREFERENCES };
   let displays: readonly CompanionDisplayDescriptor[] = options.displays ?? DEFAULT_HARNESS_DISPLAYS;
@@ -152,7 +146,6 @@ export function createHarnessBridge(options: HarnessBridgeOptions): HarnessBridg
     chatAnchor,
     pointerPassthrough,
     lastExternalPointer,
-    commodoreGifts,
     actorPositions,
     preferences,
     displays,
@@ -181,7 +174,6 @@ export function createHarnessBridge(options: HarnessBridgeOptions): HarnessBridg
     chatOpen: false,
     selectedCommodoreId: null,
     overlayVisible: true,
-    commodoreGifts,
     preferences,
   };
 
@@ -302,7 +294,6 @@ export function createHarnessBridge(options: HarnessBridgeOptions): HarnessBridg
       companionChatTargetChanged: chatTargetChanged.subscribe,
       companionThemeChanged: themeChanged.subscribe,
       companionLocaleChanged: localeChanged.subscribe,
-      companionCommodoreGiftsChanged: commodoreGiftsChanged.subscribe,
       companionAppearanceInvalidated: appearanceInvalidated.subscribe,
       companionPointerChanged: pointerChanged.subscribe,
       companionLayoutCommand: layoutCommand.subscribe,
@@ -343,12 +334,6 @@ export function createHarnessBridge(options: HarnessBridgeOptions): HarnessBridg
       stateChanged.emit(payload);
       notifySnapshot();
     },
-    emitCommodoreGiftsChanged(nextGifts) {
-      const sanitized = sanitizeWorldCommodoreGifts(nextGifts);
-      commodoreGifts = sanitized;
-      commodoreGiftsChanged.emit({ commodoreGifts: sanitized });
-      notifySnapshot();
-    },
     emitAppearanceInvalidated(kind) {
       appearanceInvalidated.emit({ kind });
     },
@@ -373,12 +358,10 @@ export function createHarnessBridge(options: HarnessBridgeOptions): HarnessBridg
       chatAnchor = null;
       pointerPassthrough = true;
       lastExternalPointer = null;
-      commodoreGifts = {};
       actorPositions = {};
       preferences = { ...DEFAULT_COMPANION_BEHAVIOR_PREFERENCES };
       displays = options.displays ?? DEFAULT_HARNESS_DISPLAYS;
       powerPaused = false;
-      commodoreGiftsChanged.emit({ commodoreGifts: {} });
       preferencesChanged.emit({ preferences });
       powerPausedTopic.emit({ paused: false });
       notifySnapshot();

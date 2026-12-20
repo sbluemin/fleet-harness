@@ -3920,6 +3920,8 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       }
       const theWorldFeature = createTheWorldFeature({
         isEnabled: () => readExperimentSettings(consoleSettingsStore).theWorld === true,
+        consoleDataDir: durablePaths.dir,
+        events: consoleFeaturePorts.events,
         listCommodoreTheaters: (commodoreId) => {
           if (!ownership) return [];
           const ids = commodoreId ? [commodoreId] : ownership.entities.ids();

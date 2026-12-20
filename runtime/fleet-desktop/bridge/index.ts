@@ -293,7 +293,6 @@ type NonMainEventTopic =
   | "companion.chatTargetChanged"
   | "companion.themeChanged"
   | "companion.localeChanged"
-  | "companion.commodoreGiftsChanged"
   | "companion.appearanceInvalidated"
   | "companion.pointerChanged"
   | "companion.roomAnchorRequested"

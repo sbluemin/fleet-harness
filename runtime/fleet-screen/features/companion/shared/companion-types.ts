@@ -1,4 +1,5 @@
 import type { AdmiralStarState, AdmiralStyle } from "@fleet-console/protocol/features/admiral/shared/contracts";
+import type { WorldWeatherMode } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
 import type { MongleState } from "@fleet-console/protocol/features/workspace/shared/avatars";
 
 import type { SocketLike } from "../../../slots/index.js";
@@ -125,6 +126,7 @@ export type CompanionActorSpec = Omit<WorldCommodoreActorSpec, "role"> & (
   readonly approvalCount?: number | undefined;
   readonly hasObjectiveAttention?: boolean | undefined;
   readonly hasErrorState?: boolean | undefined;
+  readonly weatherMode?: WorldWeatherMode | undefined;
   readonly lastCommandReaction?: CompanionCommandReactionEvent | null | undefined;
 };
 
@@ -216,6 +218,7 @@ export interface CompanionActorPerfEntry {
   readonly hasObjectiveAttention?: boolean | undefined;
   readonly hasErrorState?: boolean | undefined;
   readonly hat?: WorldAdmiralHat | null | undefined;
+  readonly weatherMode?: WorldWeatherMode | undefined;
   readonly dragging: boolean;
   readonly snappedEdge: CompanionSnapEdge | null;
   readonly pinned?: boolean | undefined;

@@ -46,6 +46,11 @@ vi.mock("three", async (importOriginal) => {
 });
 
 import {
+  THE_WORLD_CHANNEL,
+  THE_WORLD_STATE_PATH,
+  THE_WORLD_STATE_VERSION,
+} from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
+import {
   AVATARS_API_PATH,
   commodoreAvatarKey,
   DEFAULT_AVATAR_FUZZ,
@@ -180,6 +185,7 @@ function makeActorSpec(overrides: Partial<TestCommodore> = {}): TestCommodore {
     ...(overrides.approvalCount !== undefined ? { approvalCount: overrides.approvalCount } : {}),
     ...(overrides.hasObjectiveAttention !== undefined ? { hasObjectiveAttention: overrides.hasObjectiveAttention } : {}),
     ...(overrides.hasErrorState !== undefined ? { hasErrorState: overrides.hasErrorState } : {}),
+    ...(overrides.weatherMode !== undefined ? { weatherMode: overrides.weatherMode } : {}),
     ...(overrides.connectionKind !== undefined ? { connectionKind: overrides.connectionKind } : {}),
     ...(overrides.connectionLabel !== undefined ? { connectionLabel: overrides.connectionLabel } : {}),
     ...(overrides.lastCommandReaction !== undefined ? { lastCommandReaction: overrides.lastCommandReaction } : {}),
@@ -3080,5 +3086,229 @@ describe("desktop companion 3D actors", () => {
     });
 
     source.dispose();
+  });
+
+  it("isolates per-bucket weatherMode and giftHat across home and remote connections and applies live the-world/commodore events", async () => {
+    const socketsByConn = new Map<string, (chunk: string) => void>();
+
+    const transport: CompanionHostTransport = {
+      async request(connectionId, contractPath, init) {
+        if (contractPath === THE_WORLD_STATE_PATH) {
+          if (connectionId === "home-1") {
+            return new Response(JSON.stringify({
+              state: { version: THE_WORLD_STATE_VERSION, weatherMode: "snow", updatedAt: 100 },
+              persisted: true,
+              updatedAt: 100,
+            }), { status: 200, headers: { "Content-Type": "application/json" } });
+          }
+          // Remote server error must safely fall back to "clear" without affecting home.
+          return new Response("error", { status: 500 });
+        }
+        if (contractPath === COMMODORE_ROUTES.list) {
+          if (connectionId === "home-1") {
+            const list: ConsoleCommodoreSummary[] = [
+              {
+                commodoreId: "cmd-shared",
+                alias: "Home Shared",
+                label: "Home Shared",
+                theaters: [],
+                active: true,
+                run: { phase: "idle", totals: EMPTY_RUN_TOTALS },
+                world: { giftHat: "crown" },
+              },
+              {
+                commodoreId: "cmd-plain",
+                alias: "Home Plain",
+                label: "Home Plain",
+                theaters: [],
+                active: true,
+                run: { phase: "idle", totals: EMPTY_RUN_TOTALS },
+              },
+            ];
+            return new Response(JSON.stringify({ commodores: list, order: ["cmd-shared", "cmd-plain"] }), {
+              status: 200,
+              headers: { "Content-Type": "application/json" },
+            });
+          }
+          const remoteList: ConsoleCommodoreSummary[] = [
+            {
+              commodoreId: "cmd-shared",
+              alias: "Remote Shared",
+              label: "Remote Shared",
+              theaters: [],
+              active: true,
+              run: { phase: "idle", totals: EMPTY_RUN_TOTALS },
+            },
+          ];
+          return new Response(JSON.stringify({ commodores: remoteList, order: ["cmd-shared"] }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        if (contractPath === "/api/v1/commodore/state") {
+          const body = typeof init?.body === "string" ? JSON.parse(init.body) as { commodoreId?: string } : {};
+          const world = connectionId === "remote-1" && body.commodoreId === "cmd-shared"
+            ? { giftHat: "explorer" as const }
+            : undefined;
+          return new Response(JSON.stringify({
+            asks: { open: 0 },
+            state: {
+              alias: "",
+              description: { text: "", rev: 0, updatedAt: 0 },
+              asks: [],
+              ...(world ? { world } : {}),
+            },
+          }), { status: 200, headers: { "Content-Type": "application/json" } });
+        }
+        if (contractPath === "/api/v1/objectives/state") {
+          return new Response(JSON.stringify({ objectives: [] }), { status: 200, headers: { "Content-Type": "application/json" } });
+        }
+        if (contractPath === AVATARS_API_PATH) {
+          return new Response(JSON.stringify({ avatars: {} }), { status: 200, headers: { "Content-Type": "application/json" } });
+        }
+        if (contractPath === `/api/v1/${APPROVAL_LIST_ROUTE}`) {
+          return new Response(JSON.stringify({ requests: [] }), { status: 200, headers: { "Content-Type": "application/json" } });
+        }
+        return new Response(JSON.stringify({ avatarFuzz: DEFAULT_AVATAR_FUZZ }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      },
+      async openEventsSocket(connectionId) {
+        const fake = createFakeCompanionEventsSocket();
+        socketsByConn.set(connectionId, fake.push);
+        return fake.socket;
+      },
+    };
+
+    const source = createCompanionCommodoreSource({
+      homeConnectionId: "home-1",
+      connections: [
+        { id: "home-1", kind: "home", label: "Home" },
+        { id: "remote-1", kind: "remote", label: "Remote" },
+      ],
+      transport,
+      locale: "ko",
+    });
+
+    await vi.waitFor(() => {
+      const actors = source.getActors();
+      const homeShared = actors.find((a) => a.connectionId === "home-1" && a.commodoreId === "cmd-shared");
+      const homePlain = actors.find((a) => a.connectionId === "home-1" && a.commodoreId === "cmd-plain");
+      const remoteShared = actors.find((a) => a.connectionId === "remote-1" && a.commodoreId === "cmd-shared");
+      expect(homeShared?.hat).toBe("crown");
+      expect(homeShared?.weatherMode).toBe("snow");
+      expect(homePlain?.hat).toBeNull();
+      expect(homePlain?.weatherMode).toBe("snow");
+      expect(remoteShared?.hat).toBe("explorer");
+      expect(remoteShared?.weatherMode).toBe("clear");
+      expect(socketsByConn.has("home-1")).toBe(true);
+      expect(socketsByConn.has("remote-1")).toBe(true);
+    });
+
+    // Live the-world event on remote-1 changes only remote-1 weatherMode.
+    socketsByConn.get("remote-1")!(
+      `event: ${THE_WORLD_CHANNEL}\ndata: ${JSON.stringify({
+        op: "state",
+        state: { version: THE_WORLD_STATE_VERSION, weatherMode: "snow", updatedAt: 200 },
+        persisted: true,
+        updatedAt: 200,
+      })}\n\n`,
+    );
+    await vi.waitFor(() => {
+      const actors = source.getActors();
+      expect(actors.find((a) => a.connectionId === "remote-1")?.weatherMode).toBe("snow");
+      expect(actors.find((a) => a.connectionId === "home-1")?.weatherMode).toBe("snow");
+    });
+
+    // Live commodore world event on home-1 clears home-1 cmd-shared giftHat without touching remote-1 cmd-shared.
+    socketsByConn.get("home-1")!(
+      `event: ${COMMODORE_CHANNEL}\ndata: ${JSON.stringify({
+        op: "state",
+        commodoreId: "cmd-shared",
+        theaterIds: [],
+        change: "world",
+        state: {
+          alias: "Home Shared",
+          description: { text: "", rev: 0, updatedAt: 0 },
+          asks: [],
+          world: { giftHat: null },
+        },
+      })}\n\n`,
+    );
+    // Live the-world event on home-1 switches only home-1 back to "clear".
+    socketsByConn.get("home-1")!(
+      `event: ${THE_WORLD_CHANNEL}\ndata: ${JSON.stringify({
+        op: "state",
+        state: { version: THE_WORLD_STATE_VERSION, weatherMode: "clear", updatedAt: 300 },
+        persisted: true,
+        updatedAt: 300,
+      })}\n\n`,
+    );
+    await vi.waitFor(() => {
+      const actors = source.getActors();
+      const homeShared = actors.find((a) => a.connectionId === "home-1" && a.commodoreId === "cmd-shared");
+      const remoteShared = actors.find((a) => a.connectionId === "remote-1" && a.commodoreId === "cmd-shared");
+      expect(homeShared?.hat).toBeNull();
+      expect(homeShared?.weatherMode).toBe("clear");
+      expect(remoteShared?.hat).toBe("explorer");
+      expect(remoteShared?.weatherMode).toBe("snow");
+    });
+
+    source.dispose();
+  });
+
+  it("computes overlay marker hasHat clearance for snow Santa hats and preserves gift-hat priority across weather transitions", () => {
+    const clock = createFakeClock();
+    const { adapter } = createMockRendererAdapter();
+    const observedMarkers: Array<readonly CompanionOverlayMarker[]> = [];
+
+    const runtime = createCompanion3dRuntime({
+      canvas: makeFakeCanvas(),
+      workArea: { x: 0, y: 0, width: 1280, height: 720, scaleFactor: 1 },
+      visible: true,
+      initialRoamDelayMs: 60_000,
+      roamConfig: { restMinMs: 60_000, restMaxMs: 60_000 },
+      createRendererAdapter: () => adapter,
+      requestAnimationFrameImpl: clock.requestAnimationFrameImpl,
+      cancelAnimationFrameImpl: clock.cancelAnimationFrameImpl,
+      setTimeoutImpl: clock.setTimeoutImpl,
+      clearTimeoutImpl: clock.clearTimeoutImpl,
+      nowImpl: clock.nowImpl,
+      exposeWindowPerf: false,
+      onOverlayMarkersChange: (markers) => observedMarkers.push(markers),
+    });
+
+    runtime.syncActors([
+      makeActorSpec({ commodoreId: "cmd-santa", name: "산타", hat: null, weatherMode: "snow", needsAttention: true, askCount: 1 }),
+      makeActorSpec({ commodoreId: "cmd-gift", name: "선물", hat: "crown", weatherMode: "snow", needsAttention: true, askCount: 1 }),
+      makeActorSpec({ commodoreId: "cmd-none", name: "벗김", hat: "none", weatherMode: "snow", needsAttention: true, askCount: 1 }),
+      makeActorSpec({ commodoreId: "cmd-clear", name: "맑음", hat: null, weatherMode: "clear", needsAttention: true, askCount: 1 }),
+    ]);
+
+    clock.flushRaf(16);
+    const snowMarkers = observedMarkers.at(-1) ?? [];
+    expect(snowMarkers.find((m) => m.commodoreId === "cmd-santa")?.hasHat).toBe(true);
+    expect(snowMarkers.find((m) => m.commodoreId === "cmd-gift")?.hasHat).toBe(true);
+    expect(snowMarkers.find((m) => m.commodoreId === "cmd-none")?.hasHat).toBe(false);
+    expect(snowMarkers.find((m) => m.commodoreId === "cmd-clear")?.hasHat).toBe(false);
+    expect(runtime.getPerfStats().actors.find((a) => a.commodoreId === "cmd-gift")?.hat).toBe("crown");
+
+    // Transition cmd-santa from snow -> clear: must immediately dirty, re-render, and drop hasHat to false.
+    runtime.syncActors([
+      makeActorSpec({ commodoreId: "cmd-santa", name: "산타", hat: null, weatherMode: "clear", needsAttention: true, askCount: 1 }),
+      makeActorSpec({ commodoreId: "cmd-gift", name: "선물", hat: "crown", weatherMode: "clear", needsAttention: true, askCount: 1 }),
+      makeActorSpec({ commodoreId: "cmd-none", name: "벗김", hat: "none", weatherMode: "clear", needsAttention: true, askCount: 1 }),
+      makeActorSpec({ commodoreId: "cmd-clear", name: "맑음", hat: null, weatherMode: "snow", needsAttention: true, askCount: 1 }),
+    ]);
+
+    clock.flushRaf(32);
+    const toggledMarkers = observedMarkers.at(-1) ?? [];
+    expect(toggledMarkers.find((m) => m.commodoreId === "cmd-santa")?.hasHat).toBe(false);
+    expect(toggledMarkers.find((m) => m.commodoreId === "cmd-gift")?.hasHat).toBe(true);
+    expect(toggledMarkers.find((m) => m.commodoreId === "cmd-none")?.hasHat).toBe(false);
+    expect(toggledMarkers.find((m) => m.commodoreId === "cmd-clear")?.hasHat).toBe(true);
+
+    runtime.dispose();
   });
 });

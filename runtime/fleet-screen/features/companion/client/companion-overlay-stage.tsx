@@ -7,7 +7,6 @@ import {
 
 import "./companion-overlay.css";
 import { useRoundtables } from "./companion-roundtables.js";
-import type { WorldCommodoreGifts } from "../../the-world/shared/world-actor-identity.js";
 import {
   COMPANION_ADMIRAL_ACTOR_ID,
   buildCompanionActorKey,
@@ -385,7 +384,6 @@ export interface CompanionOverlayStageProps {
   readonly locale: string;
   readonly selectedCommodoreId: string | null;
   readonly selectedConnectionId?: string | null | undefined;
-  readonly commodoreGifts?: WorldCommodoreGifts | undefined;
   readonly actorPositions?: Readonly<Record<string, CompanionSavedActorPosition>> | undefined;
   readonly behaviorPreferences?: CompanionBehaviorPreferences | undefined;
   readonly batteryStillActive?: boolean | undefined;
@@ -408,7 +406,6 @@ export function CompanionOverlayStage({
   locale,
   selectedCommodoreId,
   selectedConnectionId,
-  commodoreGifts,
   actorPositions,
   behaviorPreferences,
   batteryStillActive = false,
@@ -475,7 +472,6 @@ export function CompanionOverlayStage({
     locale,
     selectedCommodoreId,
     selectedConnectionId,
-    commodoreGifts,
     actorPositions,
     behaviorPreferences: effectivePreferences,
     batteryStillActive,
@@ -772,7 +768,6 @@ export function CompanionOverlayStage({
       transport: initial.transport,
       locale: initial.locale,
       visible: initial.visible,
-      commodoreGifts: initial.commodoreGifts,
       onRoomsChanged: tables.setRooms,
       onActorsChanged(actors) {
         const commodores = actors.filter(actor => actor.actorKind !== "admiral");
@@ -980,10 +975,6 @@ export function CompanionOverlayStage({
   useEffect(() => {
     runtimeRef.current?.setSelectedCommodore(selectedCommodoreId, selectedConnectionId);
   }, [selectedCommodoreId, selectedConnectionId]);
-
-  useEffect(() => {
-    sourceRef.current?.setCommodoreGifts(commodoreGifts);
-  }, [commodoreGifts]);
 
   useEffect(() => {
     if (actorPositions !== undefined) {
@@ -1669,7 +1660,6 @@ export interface CompanionOverlayMountState {
   readonly locale: string;
   readonly selectedCommodoreId: string | null;
   readonly selectedConnectionId?: string | null | undefined;
-  readonly commodoreGifts?: WorldCommodoreGifts | undefined;
   readonly actorPositions?: Readonly<Record<string, CompanionSavedActorPosition>> | undefined;
   readonly behaviorPreferences?: CompanionBehaviorPreferences | undefined;
   readonly batteryStillActive?: boolean | undefined;
@@ -1742,7 +1732,6 @@ export function mountCompanionOverlay(
         locale={state.locale}
         selectedCommodoreId={state.selectedCommodoreId}
         selectedConnectionId={state.selectedConnectionId}
-        commodoreGifts={state.commodoreGifts}
         actorPositions={state.actorPositions}
         behaviorPreferences={state.behaviorPreferences}
         batteryStillActive={state.batteryStillActive}

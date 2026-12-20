@@ -19,6 +19,9 @@ import {
   DEFAULT_ADMIRAL_STYLE,
 } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import {
+  hasCommodoreHatClearance,
+} from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
+import {
   DEFAULT_AVATAR_FUZZ,
   sanitizeAvatarFuzz,
 } from "@fleet-console/protocol/features/workspace/shared/avatars";
@@ -229,6 +232,7 @@ interface RigEntry {
   readonly signature: string;
   readonly rig: MongleActorRig;
   hat: WorldAdmiralHat | null;
+  snowWeather: number;
   style?: CompanionActorSpec["admiralStyle"];
 }
 
@@ -343,18 +347,30 @@ function createThreeCompanionRendererAdapter(
           role: "commodore",
           scale: actorScale,
         });
-        if (style) rig.setAdmiralStyle(style.tone, style.hat, style.cape);
-        else rig.setHat(pose.spec.hat);
+        const snowWeather = !style && pose.spec.weatherMode === "snow" ? 1 : 0;
+        if (style) {
+          rig.setAdmiralStyle(style.tone, style.hat, style.cape);
+        } else {
+          rig.setHat(pose.spec.hat);
+          rig.setSnowWeather(snowWeather);
+        }
         scene.add(rig.group);
-        rigs.set(id, { signature: sig, rig, hat: pose.spec.hat, style });
+        rigs.set(id, { signature: sig, rig, hat: pose.spec.hat, snowWeather, style });
       } else if (style) {
         if (!existing.style || !areAdmiralStylesEqual(existing.style, style)) {
           existing.rig.setAdmiralStyle(style.tone, style.hat, style.cape);
           existing.style = style;
         }
-      } else if (existing.hat !== pose.spec.hat) {
-        existing.rig.setHat(pose.spec.hat);
-        existing.hat = pose.spec.hat;
+      } else {
+        if (existing.hat !== pose.spec.hat) {
+          existing.rig.setHat(pose.spec.hat);
+          existing.hat = pose.spec.hat;
+        }
+        const snowWeather = pose.spec.weatherMode === "snow" ? 1 : 0;
+        if (existing.snowWeather !== snowWeather) {
+          existing.rig.setSnowWeather(snowWeather);
+          existing.snowWeather = snowWeather;
+        }
       }
     }
 
@@ -529,7 +545,7 @@ function createThreeCompanionRendererAdapter(
         }
 
         const centerY = worldPos.wy + scaledLiftY + 0.62 * actorScale;
-        const hasHat = pose.spec.hat !== null && pose.spec.hat !== "none";
+        const hasHat = hasCommodoreHatClearance(pose.spec.hat, pose.spec.weatherMode);
         const topHeightFactor = hasHat ? 1.44 : 1.28;
         centerScratch.set(worldPos.wx, centerY, worldPos.wz).project(camera);
         topScratch.set(worldPos.wx, worldPos.wy + scaledLiftY + topHeightFactor * actorScale, worldPos.wz).project(camera);
@@ -802,7 +818,7 @@ export function createCompanion3dRuntime(
       const showRemoteIndicator = prefs.remoteIndicatorEnabled
         && Boolean(pose.spec.connectionKind && pose.spec.connectionKind !== "home");
       const showAlwaysNametag = prefs.alwaysShowNametag && !isSelected;
-      const hasHat = pose.spec.hat !== null && pose.spec.hat !== "none";
+      const hasHat = hasCommodoreHatClearance(pose.spec.hat, pose.spec.weatherMode);
       const attentionKind: CompanionAttentionKind | null = !needsAttention
         ? null
         : askCount > 0 && hasSecondaryAttention
@@ -1382,6 +1398,7 @@ export function createCompanion3dRuntime(
         hasObjectiveAttention: pose.spec.hasObjectiveAttention === true,
         hasErrorState: pose.spec.hasErrorState === true || pose.spec.state === "error",
         hat: pose.spec.hat,
+        weatherMode: pose.spec.weatherMode,
         dragging: pose.dragging,
         snappedEdge: pose.snappedEdge,
         pinned: meta.pinned,

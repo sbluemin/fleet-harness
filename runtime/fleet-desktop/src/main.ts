@@ -122,7 +122,6 @@ import { createManagedLifecycleBridge, createManagedWslPort } from "./managed-li
 import {
   createOwnScreenController,
   createOwnScreenStartNavigationHandler,
-  readHomeCommodoreGiftsFromStorage,
   toBridgeAppUpdateState,
   toBridgeConnectionRecords,
   toCompanionConnections,
@@ -1316,10 +1315,6 @@ async function boot(): Promise<void> {
       onRemoveStoragePrefix: (prefix) => {
         ownScreenDeviceStorage.removePrefix(prefix);
         screenBridge?.emit("shell.storagePrefixRemoved", { prefix });
-        const homeId = ownScreenRegistry.homeId();
-        if (homeId !== null && prefix === `c:${homeId}:`) {
-          companionControllerRef?.setCommodoreGifts(readHomeCommodoreGiftsFromStorage(ownScreenDeviceStorage, homeId));
-        }
       },
       log: (message) => logger.info(message),
     });
@@ -2118,7 +2113,6 @@ async function boot(): Promise<void> {
       initialHomeConnectionId: ownScreenRegistry.homeId(),
       initialConnections: toCompanionConnections(ownScreenRegistry, ownScreenManagedLifecycle.cachedDetails),
       initialMainWindowVisible: true,
-      readHomeCommodoreGifts: (homeId) => readHomeCommodoreGiftsFromStorage(ownScreenDeviceStorage, homeId),
       displays: createElectronCompanionDisplaySource(screen),
       activateApp: () => {
         if (process.platform === "darwin") {
