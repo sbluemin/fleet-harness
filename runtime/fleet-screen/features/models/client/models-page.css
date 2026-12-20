@@ -99,9 +99,11 @@
 .models-pool-substate { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; color: var(--text-tertiary); font-size: var(--t-xs); }
 
 .models-recommendations { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3) var(--space-4); }
+.models-recommendations.is-three-col { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.models-recommendations > section { min-width: 0; }
 .models-recommendations h3 { text-wrap: balance; display: flex; align-items: center; gap: 5px; margin: 0 0 var(--space-2); font-size: var(--t-sm); color: var(--text-primary); }
 .models-recommendations ul { display: grid; gap: var(--space-2); margin: 0; padding: 0; list-style: none; }
-.models-recommendations b { display: flex; align-items: center; gap: 5px; color: var(--text-primary); font-size: var(--t-sm); font-weight: var(--weight-medium); }
+.models-recommendations b { display: flex; align-items: center; gap: 5px; min-width: 0; color: var(--text-primary); font-size: var(--t-sm); font-weight: var(--weight-medium); }
 .models-recommendations li > span, .models-recommendations p { margin: 0; color: var(--text-secondary); font-size: var(--t-xs); line-height: 1.55; }
 .models-recommendations > p { grid-column: 1 / -1; text-wrap: pretty; }
 .models-intel { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-5); padding-top: var(--space-5); border-top: 1px solid var(--hairline); }
@@ -162,9 +164,14 @@
   .models-stage-scroll { padding-inline: var(--space-4); }
   .models-tabs { width: 100%; flex-wrap: nowrap; }
   .models-tab { min-height: 40px; height: auto; padding: 4px 8px; line-height: 1.25; }
+  .models-recommendations.is-three-col { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .models-intel .commodore-pool-intel-row { grid-template-columns: minmax(0, 32%) minmax(0, 1fr) 2em; gap: 6px; }
   .models-add-row { gap: 5px; padding-inline: 2px; }
   .models-add-intel { max-width: 30%; overflow: hidden; text-overflow: ellipsis; }
+}
+@container models (max-width: 380px) {
+  .models-recommendations,
+  .models-recommendations.is-three-col { grid-template-columns: minmax(0, 1fr); }
 }
 @media (forced-colors: active) {
   .models-search:focus-within, .models-stage button:focus-visible { outline: 2px solid Highlight; }
