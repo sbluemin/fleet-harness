@@ -681,7 +681,6 @@ function ObjectiveDetailBody({
 
   const sheetRootRef = useRef<HTMLDivElement | null>(null);
   const mainScrollRef = useRef<HTMLDivElement | null>(null);
-  const wideScrollRef = useRef<HTMLDivElement | null>(null);
   const sheetServer = activeServer ?? getActiveServer();
   const presenceServer = closing ? null : sheetServer;
   const presence = useMemo(
@@ -689,14 +688,6 @@ function ObjectiveDetailBody({
     [presenceServer, objective.id],
   );
   useLayoutEffect(() => presence?.mount(sheetRootRef.current), [presence]);
-  const detailScroll = useCallback(() => {
-    const wide = wideScrollRef.current;
-    if (wide) {
-      const overflowY = typeof window !== "undefined" ? window.getComputedStyle?.(wide).overflowY : "";
-      if (overflowY === "auto" || overflowY === "scroll" || wide.scrollHeight > wide.clientHeight) return wide;
-    }
-    return mainScrollRef.current;
-  }, []);
   const closeRef = useRef<HTMLButtonElement | null>(null);
   const pendingAnchorRef = useRef<{ readonly key: string; readonly top: number } | null>(null);
   const viewerOpenRef = useRef(false);
@@ -844,13 +835,13 @@ function ObjectiveDetailBody({
   }, [noteText]);
 
   const scrollToDetail = useCallback((target: HTMLElement) => {
-    const scroll = detailScroll();
+    const scroll = mainScrollRef.current;
     if (!scroll) return;
     scroll.scrollTo?.({
       top: scroll.scrollTop + target.getBoundingClientRect().top - scroll.getBoundingClientRect().top - 12,
       behavior: prefersReducedMotion() ? "auto" : "smooth",
     });
-  }, [detailScroll]);
+  }, []);
   const missionRef = useRef<HTMLLIElement | null>(null);
   const missionReady = !!focusMissionId && missionById.has(focusMissionId);
   useLayoutEffect(() => {
@@ -1109,7 +1100,7 @@ function ObjectiveDetailBody({
   useLayoutEffect(() => {
     if (!activePreviewKey || viewerOpenRef.current) return;
     const row = findPreviewRow(activePreviewKey);
-    const scroll = detailScroll();
+    const scroll = mainScrollRef.current;
     const anchor = pendingAnchorRef.current;
     pendingAnchorRef.current = null;
     if (!row || !scroll) return;
@@ -1124,7 +1115,7 @@ function ObjectiveDetailBody({
     }
 
     return startRowReveal(row, scroll, true);
-  }, [activePreviewKey, detailScroll, findPreviewRow, startRowReveal]);
+  }, [activePreviewKey, findPreviewRow, startRowReveal]);
 
   const handleToggleInlinePreview = useCallback((next: InlinePreview) => {
     const nextKey = inlinePreviewKey(next)!;
@@ -1144,7 +1135,7 @@ function ObjectiveDetailBody({
   }, [activePreviewKey, findPreviewRow, inlinePreview, stopReveal]);
 
   const viewerCallbacks = (syncInline = true): EvidenceViewerCallbacks => {
-    const scroll = detailScroll();
+    const scroll = mainScrollRef.current;
     const openedTop = scroll?.scrollTop ?? 0;
     const openedKey = activePreviewKey;
     let latestKey = openedKey;
@@ -1166,7 +1157,7 @@ function ObjectiveDetailBody({
       onClose: () => {
         viewerOpenRef.current = false;
         requestAnimationFrame(() => {
-          const activeScroll = scroll?.isConnected ? scroll : detailScroll();
+          const activeScroll = scroll?.isConnected ? scroll : mainScrollRef.current;
           if (!activeScroll?.isConnected) return;
           if (!syncInline || latestKey === openedKey) {
             activeScroll.scrollTop = openedTop;
@@ -1828,7 +1819,7 @@ function ObjectiveDetailBody({
           <ObjectiveMainRefs timeline={conversationTimeline} commodoreId={commodoreId} language={language} onOpenCommodore={onOpenCommodore} />
           </div>
         </aside>
-        <div className="command-board-sheet-main" ref={wideScrollRef}>
+        <div className="command-board-sheet-main">
           {/* 사람 차례 요약 띠 + review personHold 제자리 처리 (접힘 밖) */}
           {activeHolds.length > 0 ? (
             <div className={`command-board-sheet-hold-banner${reviewHold ? " is-review" : ""}`} role="region" aria-label={t("commandBoard.sheet.personTurn")}>
