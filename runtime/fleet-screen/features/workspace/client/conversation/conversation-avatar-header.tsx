@@ -21,11 +21,11 @@ import { setContextFlyout, useContextRailState } from "./context-rail/store.js";
 const LEAD_AVATAR_SIZE = 80;
 
 /** 첫 등장 전환 — 무대가 떠난 자리에서 제자리로 오르고, 이름표는 무대가 거의 닿을 무렵 피어난다. */
-const ENTRANCE_RISE_MS = 640;
-const ENTRANCE_PILL_DELAY_MS = 380;
+const ENTRANCE_RISE_MS = 720;
+const ENTRANCE_PILL_DELAY_MS = 440;
 const ENTRANCE_PILL_MS = 320;
-/** `--ease-spring` 과 같은 곡선 — Web Animations 는 CSS 변수를 읽지 못해 값으로 둔다. */
-const ENTRANCE_EASING = "cubic-bezier(0.16, 1, 0.3, 1)";
+/** `--ease-glide` 와 같은 곡선 — 천천히 떠올라 고르게 내려앉는다. Web Animations 는 CSS 변수를 읽지 못해 값으로 둔다. */
+const ENTRANCE_EASING = "cubic-bezier(0.4, 0.14, 0.2, 1)";
 
 function entranceReduced(doc: Document): boolean {
   if (doc.documentElement.dataset.reduceMotion === "on") return true;
