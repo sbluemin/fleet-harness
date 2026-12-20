@@ -76,6 +76,7 @@ export const MAX_KEPT_ASKS = 20;
 export const MAX_ASK_REASON = 300;
 
 export interface CommodoreAsk {
+  readonly admiralDelegationId?: string;
   id: string;
   at: number;
   reason: string;
@@ -185,8 +186,16 @@ export type CommodoreRunStep = "think" | "read" | "edit" | "run" | "fetch" | "de
 /** 사령관 턴의 기원 — 사람 입력(`human`), 감시자/보드 깨움(`wake`), 둘이 묶이거나 중도 steer로 섞인 턴(`mixed`). */
 export type CommodoreTurnSource = "human" | "wake" | "mixed";
 
+/** 사령관이 위임 턴에서 명시한 결과. 연결된 목표의 실제 완료 여부는 보드에서 확인한다. */
+export interface CommodoreDelegationReport {
+  readonly status: "completed" | "working" | "blocked" | "failed";
+  readonly summary: string;
+  readonly objectiveIds?: readonly string[];
+}
+
 /** 턴 기원·목표 패널 귀속 선택 메타 — 옛 JSONL에는 없으며, 새 턴의 wake·wake-scope·text·thinking·tool·result·ask와 라이브 사건에 실린다. */
 export interface CommodoreTranscriptTurnMeta {
+  readonly admiralDelegationId?: string;
   readonly turnId?: string;
   readonly source?: CommodoreTurnSource;
   readonly threadObjectiveId?: string;
@@ -306,13 +315,13 @@ export type CommodoreTranscriptEntry =
   | CommodoreTranscriptBase & CommodoreTranscriptTurnMeta & { readonly kind: "read-media"; readonly id: string; readonly recording?: true }
   | CommodoreTranscriptBase & CommodoreTranscriptTurnMeta & { readonly kind: "tool"; readonly name: string; readonly summary?: string; readonly ok?: boolean; readonly action?: string; readonly objectiveId?: string; readonly title?: string; readonly archived?: readonly { readonly id: string; readonly title: string }[]; readonly restored?: readonly { readonly id: string; readonly title: string }[]; readonly deletedCount?: number; readonly commodoreId?: string; readonly alias?: string; readonly error?: string }
   /** `error`는 정규화된 실패 코드이고, `detail`은 원문을 가려 한 줄로 접은 요약이다. 옛 기록에는 `detail`이 없다. */
-  | CommodoreTranscriptBase & CommodoreTranscriptTurnMeta & { readonly kind: "result"; readonly outcome: "ok" | "error" | "cancelled"; readonly costUsd?: number; readonly inputTokens?: number; readonly outputTokens?: number; readonly error?: string; readonly detail?: string }
+  | CommodoreTranscriptBase & CommodoreTranscriptTurnMeta & { readonly kind: "result"; readonly delegationReport?: CommodoreDelegationReport; readonly outcome: "ok" | "error" | "cancelled"; readonly costUsd?: number; readonly inputTokens?: number; readonly outputTokens?: number; readonly error?: string; readonly detail?: string }
   /** `resumed`는 이전 버전 기록 읽기 호환용이다. 새 세션은 이 사건을 기록하지 않는다. */
   /** 열린 세션(`stopped` 가 아닌 줄)에는 그 세션이 실제로 도는 모델·강도가 실린다 — 설정값이 아니라 로스터 폴백까지 푼 좌표다. */
   | CommodoreTranscriptBase & { readonly kind: "session"; readonly event: "opened" | "resumed" | "replaced" | "restarted" | "stopped"; readonly reason?: string; readonly model?: string; readonly effort?: string }
   /** 세션이 대화를 요약해 같은 세션으로 이어 갔다 — 압축 전후의 문맥 토큰(실행기가 말한 그대로). */
   | CommodoreTranscriptBase & { readonly kind: "compacted"; readonly trigger: "auto" | "manual"; readonly preTokens: number; readonly postTokens?: number }
-  | CommodoreTranscriptBase & { readonly kind: "message"; readonly text: string; readonly messageId?: string; readonly attachments?: readonly { readonly id: string; readonly preview?: true }[]; readonly imageBytes?: number; readonly objective?: { readonly id: string; readonly title: string }; readonly threadObjectiveId?: string; readonly references?: readonly CommodoreMessageReference[] }
+  | CommodoreTranscriptBase & { readonly kind: "message"; readonly admiralDelegationId?: string; readonly text: string; readonly messageId?: string; readonly attachments?: readonly { readonly id: string; readonly preview?: true }[]; readonly imageBytes?: number; readonly objective?: { readonly id: string; readonly title: string }; readonly threadObjectiveId?: string; readonly references?: readonly CommodoreMessageReference[] }
   | CommodoreTranscriptBase & { readonly kind: "sent"; readonly messageId: string; readonly to: CommodorePeer; readonly text: string; readonly replyTo?: string; readonly ok: boolean; readonly error?: string; readonly attachments?: readonly { readonly id: string; readonly preview?: true }[]; readonly imageBytes?: number }
   | CommodoreTranscriptBase & { readonly kind: "received"; readonly messageId: string; readonly from: CommodorePeer; readonly text: string; readonly replyTo?: string; readonly attachments?: readonly { readonly id: string; readonly preview?: true }[]; readonly imageBytes?: number }
   /** 받은 사령관 연락을 성공한 턴이 처리했다. 재시작 때 이 줄이 없는 연락만 다시 싣는다. */

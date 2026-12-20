@@ -88,6 +88,7 @@ export interface CommodoreStore {
   /** fleet-memory 정리 저장소 — 후보 선별·더티/재시도 상태·가역 보관·CAS·복구·로컬 기록의 단일 소유자. */
   readonly memoryConsolidation: CommodoreMemoryConsolidation;
   transcriptAppend(commodoreId: string, input: CommodoreTranscriptInput, clientSendId?: string): CommodoreTranscriptEntry;
+  delegationEntries(commodoreId: string, delegationId: string, afterSeq: number): readonly CommodoreTranscriptEntry[];
   transcriptRead(commodoreId: string, options?: { readonly limit?: number; readonly before?: number }): CommodoreTranscriptPage;
   /** 삭제 경계 뒤의 해당 요청과 그 턴의 공개 답변·결과만 돌려준다. */
   transcriptRequest(commodoreId: string, requestSeq: number): readonly CommodoreTranscriptEntry[];
@@ -441,6 +442,13 @@ export function createCommodoreStore(options: CommodoreStoreOptions): CommodoreS
       cache.set(commodoreId, last);
       return last;
     },
+    delegationEntries(commodoreId, delegationId, afterSeq) {
+      const floor = Math.max(afterSeq, load(commodoreId).transcriptClearedThrough ?? 0);
+      return readForRecovery(commodoreId, true).filter((entry) => entry.seq > floor && (
+        ("admiralDelegationId" in entry && entry.admiralDelegationId === delegationId)
+        || ((entry.kind === "skipped" || entry.kind === "undelivered" || entry.kind === "requeued") && entry.seqs.includes(afterSeq))
+      ));
+    },
     transcriptRead(commodoreId, pageOptions) {
       const limit = Math.max(1, Math.min(MAX_TRANSCRIPT_PAGE, pageOptions?.limit ?? DEFAULT_PAGE));
       const clearedThrough = load(commodoreId).transcriptClearedThrough ?? 0;
@@ -532,11 +540,12 @@ export function createCommodoreStore(options: CommodoreStoreOptions): CommodoreS
       const shape = (questions: readonly AskQuestionInput[]) =>
         questions.map((question) => ({ ...(question.header ? { header: question.header } : {}), text: question.text, options: question.options.map((option) => ({ label: option.label, ...(option.description ? { description: option.description } : {}) })), multiSelect: question.options.length > 0 && question.multiSelect === true }));
       const objectiveId = input.objective?.id ?? null;
-      const same = asks.find((ask) => !ask.settled && ask.objectiveId === objectiveId && isDeepStrictEqual(shape(ask.questions), shape(input.questions)));
+      const same = asks.find((ask) => !ask.settled && ask.admiralDelegationId === input.turnMeta?.admiralDelegationId && ask.objectiveId === objectiveId && isDeepStrictEqual(shape(ask.questions), shape(input.questions)));
       if (same) return { state: current, ask: same, reused: true };
       if (asks.filter((ask) => !ask.settled).length >= MAX_OPEN_ASKS) throw new CommodoreStoreError("too_many_asks", undefined, { limit: MAX_OPEN_ASKS });
       const ask: CommodoreAsk = {
         id: `a_${randomUUID()}`, at: now(), reason, objectiveId,
+        ...(input.turnMeta?.admiralDelegationId ? { admiralDelegationId: input.turnMeta.admiralDelegationId } : {}),
         ...(objectiveId && input.blockingMissionId ? { blockingMissionId: input.blockingMissionId } : {}),
         questions: shape(input.questions).map((question, index) => {
           const { previousAskId } = input.questions[index]!;
@@ -549,7 +558,7 @@ export function createCommodoreStore(options: CommodoreStoreOptions): CommodoreS
       };
       const state = commit(commodoreId, { ...current, asks: keptAsks([...asks, ask]) }, "asks");
       const turnMeta = input.turnMeta
-        ? { ...(input.turnMeta.turnId ? { turnId: input.turnMeta.turnId } : {}), ...(input.turnMeta.source ? { source: input.turnMeta.source } : {}), ...(input.turnMeta.threadObjectiveId ? { threadObjectiveId: input.turnMeta.threadObjectiveId } : {}) }
+        ? { ...(input.turnMeta.admiralDelegationId ? { admiralDelegationId: input.turnMeta.admiralDelegationId } : {}), ...(input.turnMeta.turnId ? { turnId: input.turnMeta.turnId } : {}), ...(input.turnMeta.source ? { source: input.turnMeta.source } : {}), ...(input.turnMeta.threadObjectiveId ? { threadObjectiveId: input.turnMeta.threadObjectiveId } : {}) }
         : {};
       append(commodoreId, { kind: "ask", ...turnMeta, askId: ask.id, reason, questions: ask.questions.map((question) => ({ text: question.text, options: question.options.map((option) => option.label), multiSelect: question.multiSelect })), ...(input.objective ? { objective: { id: input.objective.id, title: input.objective.title.slice(0, 200) } } : {}) });
       return { state, ask, reused: false };

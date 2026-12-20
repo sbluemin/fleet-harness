@@ -1,16 +1,8 @@
-import type { AdmiralCommodoreObjectiveSummary } from "@fleet-console/protocol/features/admiral/shared/contracts";
+import type { AdmiralCommodoreObjectiveSummary, AdmiralOpenAsk } from "@fleet-console/protocol/features/admiral/shared/contracts";
+import type { CommodoreTranscriptEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 
-export interface AdmiralCommodoreOpenAsk {
-  readonly id: string;
-  readonly reason: string;
-  readonly objectiveId?: string | null;
-  readonly questions: readonly {
-    readonly id: string;
-    readonly header?: string;
-    readonly text: string;
-    readonly multiSelect?: boolean;
-    readonly options: readonly { readonly id: string; readonly label: string; readonly description?: string }[];
-  }[];
+export interface AdmiralCommodoreOpenAsk extends AdmiralOpenAsk {
+  readonly admiralDelegationId?: string;
 }
 
 export interface AdmiralCommodoreRecord {
@@ -25,10 +17,8 @@ export interface AdmiralCommodoreRecord {
   readonly theaters: readonly { readonly theaterId: string; readonly label: string }[];
 }
 
-export type AdmiralCommodoreTranscriptSnippet =
-  | { readonly seq: number; readonly at: number; readonly kind: "text"; readonly text: string }
-  | { readonly seq: number; readonly at: number; readonly kind: "message"; readonly text: string }
-  | { readonly seq: number; readonly at: number; readonly kind: "result"; readonly outcome: "ok" | "error" | "cancelled"; readonly error?: string; readonly detail?: string };
+export type AdmiralCommodoreTranscriptSnippet = Extract<CommodoreTranscriptEntry,
+  { kind: "message" | "text" | "result" | "tool" | "skipped" | "undelivered" | "requeued" | "wake" }>;
 
 export interface AdmiralCommodoreReadResult {
   readonly commodoreId: string;
@@ -43,14 +33,15 @@ export interface AdmiralCommodoreReadResult {
 }
 
 export interface AdmiralCommodorePort {
+  resolveGlobalPlugin?(pluginId: string): { readonly id: string; readonly label: string } | null;
   listCommodores(): readonly AdmiralCommodoreRecord[];
-  dispatchToCommodore(commodoreId: string, text: string): {
+  dispatchToCommodore(commodoreId: string, text: string, delegationId: string): {
     readonly commodoreId: string;
     readonly commodoreAlias: string;
     readonly seq: number;
     readonly at: number;
   };
-  readCommodore(commodoreId: string, options?: { readonly requestSeq?: number; readonly afterSeq?: number; readonly limit?: number }): AdmiralCommodoreReadResult | null;
+  readCommodore(commodoreId: string, options?: { readonly requestSeq?: number; readonly afterSeq?: number; readonly stateOnly?: boolean; readonly delegationId?: string; readonly limit?: number }): AdmiralCommodoreReadResult | null;
   answerCommodoreAsk(
     commodoreId: string,
     askId: string,
@@ -60,7 +51,9 @@ export interface AdmiralCommodorePort {
 
 export interface AdmiralObjectiveDetail extends AdmiralCommodoreObjectiveSummary {
   readonly commodoreId: string;
-  readonly results?: readonly { readonly label: string; readonly note?: string; readonly kind: string }[];
+  readonly results?: readonly { readonly label: string; readonly note?: string; readonly kind: string; readonly url?: string }[];
+  readonly latestRecord?: readonly string[];
+  readonly attention?: "failed" | "stopped" | "review";
   readonly criteriaTotal: number;
   readonly criteriaMet: number;
 }
