@@ -143,14 +143,23 @@ export function createDelegationMonitor(deps: {
       : item.latestReply;
     const latestReplyAt = replies.at(-1)?.at ?? item.latestReplyAt;
 
+    const memberById = new Map(read.members.map((m) => [m.commodoreId, m]));
+    const isTerminallyFailed = (commodoreId: string): boolean => {
+      const outcome = read.outcomes[commodoreId];
+      if (outcome?.outcome !== "failed" || outcome.at < item.createdAt) return false;
+      const phase = memberById.get(commodoreId)?.phase;
+      return phase !== "turn" && phase !== "retrying";
+    };
+
     const targeted = item.taskforceMentions?.length
       ? read.members.filter((m) => m.inRoom && item.taskforceMentions!.includes(m.commodoreId))
       : read.members.filter((m) => m.inRoom);
     const hasUnreadTarget = !read.chain.paused && targeted.some((m) =>
-      m.readSeq < startSeq && (read.outcomes[m.commodoreId]?.at ?? 0) < item.createdAt,
+      !isTerminallyFailed(m.commodoreId)
+      && m.readSeq < startSeq && (read.outcomes[m.commodoreId]?.at ?? 0) < item.createdAt,
     );
-    const hasJudging = read.judging.length > 0;
-    const hasPendingJudgment = read.pendingJudgmentMembers.length > 0;
+    const hasJudging = read.judging.some((id) => !isTerminallyFailed(id));
+    const hasPendingJudgment = read.pendingJudgmentMembers.some((id) => !isTerminallyFailed(id));
     const speakingMembersInTurn = read.members.some((m) => latestByMember.has(m.commodoreId) && m.phase === "turn");
     const hasUnreadAnsweredAsk = read.members.some((m) => m.unreadAnsweredTfAsks > 0);
     const settledAsk = !!item.openAsks?.length && !openAsks.length;
@@ -163,7 +172,7 @@ export function createDelegationMonitor(deps: {
     const hasActiveWork = hasJudging || hasPendingJudgment || hasUnreadTarget || speakingMembersInTurn || hasUnreadAnsweredAsk || postAskMemberWorking;
 
     const allTargetsFailed = targeted.length > 0 && !replies.length && !ids.size && !hasActiveWork
-      && targeted.every((m) => read.outcomes[m.commodoreId]?.outcome === "failed" && read.outcomes[m.commodoreId]!.at >= item.createdAt);
+      && targeted.every((m) => isTerminallyFailed(m.commodoreId));
 
     const missing = ids.size !== objectives.length;
     const archived = objectives.some((row) => row.status === "archived");

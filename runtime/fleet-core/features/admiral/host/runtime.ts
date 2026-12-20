@@ -1030,7 +1030,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       }
     } else if (event.op === "removed" || (event.op === "state" && event.change === "asks")) {
       reconcile((item) => item.commodoreId === event.commodoreId || (item.targetKind === "taskforce" && (item.taskforceMemberIds?.includes(event.commodoreId) ?? true)), true);
-    } else if (event.op === "run" && (event.run.phase === "idle" || event.run.phase === "error")) {
+    } else if (event.op === "run" && (event.run.phase === "idle" || event.run.phase === "error" || event.run.phase === "off")) {
       reconcile((item) => item.targetKind === "taskforce" && (item.taskforceMemberIds?.includes(event.commodoreId) ?? true));
     }
   });

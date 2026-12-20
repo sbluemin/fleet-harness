@@ -1720,8 +1720,9 @@ describe("experimental Admiral feature contract", () => {
     }[] = [{ seq: 1, at: Date.now() - 10_000, speaker: { kind: "system", code: "created" }, text: "API design", mentions: [] }];
     let judging: string[] = [];
     let pendingJudgmentMembers: string[] = [];
+    let outcomes: Record<string, { outcome: "spoke" | "silent" | "failed"; at: number }> = {};
     let readSeq: Record<string, number> = { [commA]: 1, [commB]: 1 };
-    let memberPhase: Record<string, "idle" | "turn"> = { [commA]: "idle", [commB]: "idle" };
+    let memberPhase: Record<string, "idle" | "turn" | "retrying" | "error" | "off"> = { [commA]: "idle", [commB]: "idle" };
     let memberAsks: Record<string, {
       id: string;
       taskforceId?: string;
@@ -1810,7 +1811,7 @@ describe("experimental Admiral feature contract", () => {
             })),
             judging,
             reviewing: [],
-            outcomes: {},
+            outcomes,
             pendingJudgmentMembers,
             chain: { count: 0, limit: 15, paused: false },
             lastSeq: tfSeq,
@@ -1847,6 +1848,7 @@ describe("experimental Admiral feature contract", () => {
     const listTool = capturedTools.find((t) => t.name === "admiral_list_commodores")!;
     const delegateTool = capturedTools.find((t) => t.name === "admiral_delegate")!;
     const tfTool = capturedTools.find((t) => t.name === "admiral_taskforce")!;
+    const traceTool = capturedTools.find((t) => t.name === "admiral_trace_delegation")!;
 
     // 1. Discovery: admiral_list_commodores returns both commodores and taskforces.
     const listed = await listTool.execute({}, { cwd: dir }) as {
@@ -1930,6 +1932,55 @@ describe("experimental Admiral feature contract", () => {
       needsAttention: false,
     });
     expect(admiral.store.getDelegation(delId)?.summary).toContain("default 50");
+
+    // 8. Second delegation in same room: retrying failure keeps active; terminal error surfaces failed even while judging/pending retain members.
+    const delegated2 = await delegateTool.execute({
+      task: { title: "Follow-up audit", description: "Audit error codes in TF", emoji: "🔍" },
+      delegations: [{ taskforceId: tfId, request: "Audit error code format." }],
+    }, { cwd: dir }) as {
+      readonly structuredContent: { readonly delegations: readonly { readonly delegationId: string }[] };
+    };
+    const delId2 = delegated2.structuredContent.delegations[0]!.delegationId;
+    const failedAt = Date.now();
+    outcomes = { [commA]: { outcome: "failed", at: failedAt }, [commB]: { outcome: "failed", at: failedAt } };
+    memberPhase[commA] = "retrying";
+    memberPhase[commB] = "error";
+    events.publish("commodore", { op: "taskforce-judging", taskforceId: tfId, judging, outcomes, at: failedAt });
+    expect(admiral.store.getDelegation(delId2)?.status).not.toBe("failed");
+
+    memberPhase[commA] = "error";
+    events.publish("commodore", { op: "run", commodoreId: commA, theaterIds: [], run: { phase: "error", session: 1, inFlight: false, turn: null, updatedAt: Date.now(), error: "boom" } });
+    expect(admiral.store.getDelegation(delId2)).toMatchObject({
+      status: "failed",
+      needsAttention: true,
+      attentionReason: "taskforce_delivery_failed",
+    });
+
+    // 9. Tracing the first delegation must stay bounded before the second delegation's replies and asks.
+    tfEntries.push({ seq: ++tfSeq, at: Date.now(), speaker: { kind: "commodore", commodoreId: commA, alias: "Alpha" }, text: "Second delegation reply only.", mentions: [] });
+    memberAsks[commA]!.push({
+      id: "ask-tf-2",
+      taskforceId: tfId,
+      commodoreId: commA,
+      commodoreAlias: "Alpha",
+      reason: "Second delegation question",
+      objectiveId: null,
+      questions: [{ id: "q2", text: "Error code prefix?", options: [{ id: "p1", label: "E_" }] }],
+    });
+    const traced1 = await traceTool.execute({ delegationId: delId }, { cwd: dir }) as {
+      readonly structuredContent: {
+        readonly delegations: readonly {
+          readonly taskforce?: {
+            readonly replies: readonly { readonly text: string }[];
+            readonly openAsks: readonly { readonly id: string }[];
+          };
+        }[];
+      };
+    };
+    const match1 = traced1.structuredContent.delegations[0]?.taskforce;
+    expect(match1?.replies.some((r) => r.text.includes("Second delegation reply"))).toBe(false);
+    expect(match1?.replies.some((r) => r.text.includes("default 50"))).toBe(true);
+    expect(match1?.openAsks.some((a) => a.id === "ask-tf-2")).toBe(false);
 
     await admiral.dispose();
   });

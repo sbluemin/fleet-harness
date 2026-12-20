@@ -607,6 +607,12 @@ export function traceAdmiralDelegation(raw: AdmiralTraceDelegationInput, deps: A
     })();
 
     if (delegation.targetKind === "taskforce" && delegation.taskforceId) {
+      const startSeq = delegation.taskforceMessageSeq ?? 0;
+      const allDelegations = deps.store.listDelegations();
+      const nextDelegationSeq = allDelegations
+        .filter((other) => other.id !== delegation.id && other.targetKind === "taskforce" && other.taskforceId === delegation.taskforceId
+          && (other.taskforceMessageSeq ?? 0) > startSeq)
+        .reduce((min, other) => Math.min(min, other.taskforceMessageSeq ?? Infinity), Infinity);
       const tfRead = deps.commodores.readTaskforce?.(delegation.taskforceId, {
         afterSeq: Math.max(0, (delegation.taskforceMessageSeq ?? 1) - 1),
         limit: 200,
@@ -614,7 +620,7 @@ export function traceAdmiralDelegation(raw: AdmiralTraceDelegationInput, deps: A
       const anchorFound = tfRead?.entries.some((entry) => entry.seq === delegation.taskforceMessageSeq && entry.speaker.kind === "admiral") ?? false;
       const tfReplies = tfRead && anchorFound
         ? tfRead.entries
-          .filter((entry) => entry.seq > (delegation.taskforceMessageSeq ?? 0) && entry.speaker.kind === "commodore" && entry.text.trim())
+          .filter((entry) => entry.seq > startSeq && entry.seq < nextDelegationSeq && entry.speaker.kind === "commodore" && entry.text.trim())
           .map((entry) => ({
             seq: entry.seq,
             at: stamp(entry.at),
@@ -634,11 +640,11 @@ export function traceAdmiralDelegation(raw: AdmiralTraceDelegationInput, deps: A
       const verifiedObjectiveIds = new Set(verifiedObjectives.map((item) => item.objectiveId));
       const verifiedObjective = verifiedObjectives[0] ?? null;
       const relevantOpenAsks = tfRead
-        ? tfRead.members.flatMap((m) => m.openAsks.filter((ask) =>
-          ask.admiralDelegationId === delegation.id
-          || ask.taskforceId === delegation.taskforceId
-          || (ask.objectiveId ? verifiedObjectiveIds.has(ask.objectiveId) : false),
-        ))
+        ? tfRead.members.flatMap((m) => m.openAsks.filter((ask) => {
+          if (ask.admiralDelegationId) return ask.admiralDelegationId === delegation.id;
+          if (ask.objectiveId && verifiedObjectiveIds.has(ask.objectiveId)) return true;
+          return ask.taskforceId === delegation.taskforceId && nextDelegationSeq === Infinity;
+        }))
         : [];
       return {
         delegation: {
