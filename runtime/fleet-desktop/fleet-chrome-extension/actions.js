@@ -1360,20 +1360,95 @@ async function handleNetworkRequests(tabId, input) {
   return { requests: entries.slice(-limit), debuggerAttached: state.attached };
 }
 
+function cdpExceptionMessage(details) {
+  if (details?.exception?.description) return details.exception.description;
+  if (details?.exception && "value" in details.exception && details.exception.value !== undefined) {
+    return typeof details.exception.value === "string"
+      ? details.exception.value
+      : JSON.stringify(details.exception.value);
+  }
+  return details?.text || "evaluation_failed";
+}
+
+function extractCdpRemoteValue(obj) {
+  if (!obj || obj.type === "undefined") return undefined;
+  if ("value" in obj) return obj.value;
+  return obj.unserializableValue ?? obj.description;
+}
+
+// Match parse-time top-level `return` errors only; runtime throws/evals include stack frames.
+function isParseTimeIllegalReturn(details) {
+  const desc = details?.exception?.description || details?.text || "";
+  const lines = desc.split("\n");
+  const firstLine = (lines[0] || "").replace(/^Uncaught\s+/, "");
+  if (firstLine !== "SyntaxError: Illegal return statement") return false;
+  if (details?.stackTrace?.callFrames?.length) return false;
+  const firstFrameLine = lines[1] || "";
+  if (firstFrameLine && !firstFrameLine.includes("(node:inspector:")) return false;
+  return true;
+}
+
 async function handleJavaScript(tabId, input) {
   const code = String(input.code ?? "");
   if (!code.trim() || code.length > 20000) throw new Error("chrome_arguments_invalid");
   await ensureDebugger(tabId);
   const res = await cdpSend(tabId, "Runtime.evaluate", {
-    expression: `(async () => { ${code} })()`,
+    expression: code,
     awaitPromise: true,
-    returnByValue: true,
+    returnByValue: false,
+    replMode: true,
+    userGesture: true,
   });
   if (res?.exceptionDetails) {
-    const msg = res.exceptionDetails.exception?.description || res.exceptionDetails.text || "evaluation_failed";
-    throw new Error(`chrome_eval_failed: ${msg}`);
+    if (isParseTimeIllegalReturn(res.exceptionDetails)) {
+      const wrapped = await cdpSend(tabId, "Runtime.evaluate", {
+        expression: `(async () => {\n${code}\n})()`,
+        awaitPromise: true,
+        returnByValue: true,
+        userGesture: true,
+      });
+      if (wrapped?.exceptionDetails) {
+        throw new Error(`chrome_eval_failed: ${cdpExceptionMessage(wrapped.exceptionDetails)}`);
+      }
+      const wrappedVal = extractCdpRemoteValue(wrapped?.result);
+      return { value: wrappedVal === undefined ? null : wrappedVal };
+    }
+    throw new Error(`chrome_eval_failed: ${cdpExceptionMessage(res.exceptionDetails)}`);
   }
-  return { value: res?.result?.value === undefined ? null : res.result.value };
+  const obj = res?.result;
+  if (obj?.type === "object" && obj.subtype === "promise" && obj.objectId) {
+    try {
+      const awaited = await cdpSend(tabId, "Runtime.awaitPromise", {
+        promiseObjectId: obj.objectId,
+        returnByValue: true,
+      });
+      if (awaited?.exceptionDetails) {
+        throw new Error(`chrome_eval_failed: ${cdpExceptionMessage(awaited.exceptionDetails)}`);
+      }
+      const awaitedVal = extractCdpRemoteValue(awaited?.result);
+      return { value: awaitedVal === undefined ? null : awaitedVal };
+    } finally {
+      await cdpSend(tabId, "Runtime.releaseObject", { objectId: obj.objectId }).catch(() => {});
+    }
+  }
+  if (obj?.objectId) {
+    try {
+      const byValue = await cdpSend(tabId, "Runtime.callFunctionOn", {
+        objectId: obj.objectId,
+        functionDeclaration: "function() { return this; }",
+        returnByValue: true,
+      });
+      if (byValue?.exceptionDetails) {
+        throw new Error(`chrome_eval_failed: ${cdpExceptionMessage(byValue.exceptionDetails)}`);
+      }
+      const val = extractCdpRemoteValue(byValue?.result);
+      return { value: val === undefined ? null : val };
+    } finally {
+      await cdpSend(tabId, "Runtime.releaseObject", { objectId: obj.objectId }).catch(() => {});
+    }
+  }
+  const value = extractCdpRemoteValue(obj);
+  return { value: value === undefined ? null : value };
 }
 
 async function handleResizeWindow(tabId, input) {

@@ -5788,9 +5788,10 @@ export class BrowserService {
     const op = this.objectiveRecord(objectiveId);
     const tab = this.tab(op, tabId);
     const client = await this.engineClient();
-    const result = await client.send<{ result: { value?: T; description?: string; type: string }; exceptionDetails?: { text?: string; exception?: { description?: string } } }>("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true, userGesture: true }, tab.sessionId);
-    if (result.exceptionDetails) return { value: undefined, error: result.exceptionDetails.exception?.description ?? result.exceptionDetails.text ?? "evaluation failed" };
-    return { value: result.result.value ?? (result.result.type === "undefined" ? undefined : result.result.description as T | undefined), error: null };
+    return evaluateCdpJavaScript<T>(
+      (method, params) => client.send(method, params, tab.sessionId),
+      expression,
+    );
   }
 
   async pageText(objectiveId: string, tabId?: string | null): Promise<string> {
@@ -7957,5 +7958,124 @@ async function browserIdentity(client: CdpClient): Promise<{ userAgent: string; 
   return { userAgent, metadata };
 }
 
+
+type CdpRemoteObject<T = unknown> = {
+  value?: T;
+  unserializableValue?: string;
+  description?: string;
+  type: string;
+  subtype?: string;
+  objectId?: string;
+};
+
+type CdpExceptionDetails = {
+  text?: string;
+  stackTrace?: { callFrames?: readonly { url?: string }[] };
+  exception?: { value?: unknown; description?: string };
+};
+
+type CdpEvalResponse<T = unknown> = {
+  result?: CdpRemoteObject<T>;
+  exceptionDetails?: CdpExceptionDetails;
+};
+
+function cdpExceptionMessage(details: CdpExceptionDetails): string {
+  if (details.exception?.description) return details.exception.description;
+  if (details.exception && "value" in details.exception && details.exception.value !== undefined) {
+    return typeof details.exception.value === "string"
+      ? details.exception.value
+      : JSON.stringify(details.exception.value);
+  }
+  return details.text ?? "evaluation failed";
+}
+
+function extractCdpRemoteValue<T>(obj: CdpRemoteObject<T> | undefined): T | undefined {
+  if (!obj || obj.type === "undefined") return undefined;
+  if ("value" in obj) return obj.value;
+  return (obj.unserializableValue ?? obj.description) as T | undefined;
+}
+
+/**
+ * 파싱 단계의 최상위 `return` 오류만 식별한다. 런타임에 `eval("return 1")`이나
+ * `throw new SyntaxError("Illegal return statement")`가 던진 오류는 스택 프레임이
+ * 있으므로 폴백으로 재실행하지 않는다.
+ */
+function isParseTimeIllegalReturn(details: CdpExceptionDetails): boolean {
+  const desc = details.exception?.description ?? details.text ?? "";
+  const lines = desc.split("\n");
+  const firstLine = lines[0]?.replace(/^Uncaught\s+/, "") ?? "";
+  if (firstLine !== "SyntaxError: Illegal return statement") return false;
+  if (details.stackTrace?.callFrames?.length) return false;
+  const firstFrameLine = lines[1] ?? "";
+  if (firstFrameLine && !firstFrameLine.includes("(node:inspector:")) return false;
+  return true;
+}
+
+/**
+ * CDP `Runtime.evaluate`로 페이지 스크립트를 실행한다.
+ * - `replMode: true`로 최상위 `await`(단일 표현식·복수 문장·`for await` 등)와 동기 코드를 모두 실행한다.
+ * - `replMode`는 최종 표현식이 Promise(예: async IIFE)를 반환할 때 이를 자동으로 await 하지 않으므로,
+ *   `returnByValue: false`로 받은 뒤 Promise는 `Runtime.awaitPromise`로, 일반 객체는 `Runtime.callFunctionOn`으로 직렬화한다.
+ * - 최상위 `return`이 포함된 스크립트는 파싱 단계에서 `Illegal return statement`로 중단되므로
+ *   부수 효과 없이 `(async () => {\n...\n})()`로 한 번만 폴백한다.
+ */
+async function evaluateCdpJavaScript<T = unknown>(
+  send: <R = unknown>(method: string, params?: Record<string, unknown>) => Promise<R>,
+  expression: string,
+): Promise<{ value: T | undefined; error: string | null }> {
+  const result = await send<CdpEvalResponse<T>>("Runtime.evaluate", {
+    expression,
+    awaitPromise: true,
+    returnByValue: false,
+    replMode: true,
+    userGesture: true,
+  });
+  if (result.exceptionDetails) {
+    if (isParseTimeIllegalReturn(result.exceptionDetails)) {
+      const wrapped = await send<CdpEvalResponse<T>>("Runtime.evaluate", {
+        expression: `(async () => {\n${expression}\n})()`,
+        awaitPromise: true,
+        returnByValue: true,
+        userGesture: true,
+      });
+      if (wrapped.exceptionDetails) {
+        return { value: undefined, error: cdpExceptionMessage(wrapped.exceptionDetails) };
+      }
+      return { value: extractCdpRemoteValue(wrapped.result), error: null };
+    }
+    return { value: undefined, error: cdpExceptionMessage(result.exceptionDetails) };
+  }
+  const obj = result.result;
+  if (obj?.type === "object" && obj.subtype === "promise" && obj.objectId) {
+    try {
+      const awaited = await send<CdpEvalResponse<T>>("Runtime.awaitPromise", {
+        promiseObjectId: obj.objectId,
+        returnByValue: true,
+      });
+      if (awaited.exceptionDetails) {
+        return { value: undefined, error: cdpExceptionMessage(awaited.exceptionDetails) };
+      }
+      return { value: extractCdpRemoteValue(awaited.result), error: null };
+    } finally {
+      await send("Runtime.releaseObject", { objectId: obj.objectId }).catch(() => undefined);
+    }
+  }
+  if (obj?.objectId) {
+    try {
+      const byValue = await send<CdpEvalResponse<T>>("Runtime.callFunctionOn", {
+        objectId: obj.objectId,
+        functionDeclaration: "function() { return this; }",
+        returnByValue: true,
+      });
+      if (byValue.exceptionDetails) {
+        return { value: undefined, error: cdpExceptionMessage(byValue.exceptionDetails) };
+      }
+      return { value: extractCdpRemoteValue(byValue.result), error: null };
+    } finally {
+      await send("Runtime.releaseObject", { objectId: obj.objectId }).catch(() => undefined);
+    }
+  }
+  return { value: extractCdpRemoteValue(obj), error: null };
+}
 
 function clamp(value: number, min: number, max: number): number { return Math.min(max, Math.max(min, Math.round(value))); }

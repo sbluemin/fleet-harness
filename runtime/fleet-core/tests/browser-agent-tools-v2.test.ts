@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import inspector from "node:inspector/promises";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -3132,6 +3133,79 @@ describe("browser agent tools v4 (A1~A3, F1, fixes #1~#3, C1/C3)", () => {
       expect(navFallback).toMatchObject({ fallback: "full", fallbackReason: "document_changed" });
     } finally {
       await service.dispose();
+    }
+  });
+
+  it("javascript_tool supports top-level await, top-level return, sync code, async IIFEs, and error propagation without retrying runtime throws", async () => {
+    const session = new inspector.Session();
+    session.connect();
+    const desktop = Object.assign(createV3StubDesktop((method, params) => {
+      if (
+        method === "Runtime.evaluate"
+        || method === "Runtime.awaitPromise"
+        || method === "Runtime.callFunctionOn"
+        || method === "Runtime.releaseObject"
+      ) {
+        return session.post(method, params) as Promise<unknown>;
+      }
+      return undefined;
+    }), { deactivate: () => undefined });
+    const service = new BrowserService({
+      enabled: () => true,
+      availability: () => ({ available: true, reason: null, host: "manager" }),
+      log: () => {},
+      desktop: desktop as unknown as DesktopEngine,
+      defaultProfile: { read: () => null, write: () => {} },
+    });
+    const jsTool = createBrowserToolSpecs({ service, screenshots: {} as never }).find((s) => s.id === "javascript_tool")!;
+    const caller = { participantId: "js-user", spaceId: "commodore:js", ownerId: "obj-js" };
+    const ctx = { sessionLabel: OBJECTIVE, ...caller, signal: new AbortController().signal } as never;
+    const run = async (code: string) =>
+      jsTool.execute({ code }, ctx) as Promise<{ isError: boolean; content: { type: string; text?: string }[] }>;
+
+    try {
+      await service.createTab(OBJECTIVE, null, "agent", { caller, show: true });
+
+      expect(await run("await Promise.resolve(42)")).toMatchObject({ isError: false, content: [{ text: "42" }] });
+      expect(await run("await (Promise.resolve(42))")).toMatchObject({ isError: false, content: [{ text: "42" }] });
+      expect(await run("const __tlaX = await Promise.resolve(10); const __tlaY = await Promise.resolve(32); __tlaX + __tlaY"))
+        .toMatchObject({ isError: false, content: [{ text: "42" }] });
+      expect(await run('const __tlaR = await Promise.resolve("hello"); return __tlaR + " world"; // trailing comment'))
+        .toMatchObject({ isError: false, content: [{ text: "hello world" }] });
+      expect(parseJson(await run("({ a: await Promise.resolve(1), b: 2 })"))).toEqual({ a: 1, b: 2 });
+      expect(await run("let __tlaS = 0; for await (const v of [Promise.resolve(1), Promise.resolve(2)]) { __tlaS += v; } __tlaS"))
+        .toMatchObject({ isError: false, content: [{ text: "3" }] });
+      expect(await run("const __tlaP = await Promise.resolve(1); Promise.resolve(__tlaP + 1)"))
+        .toMatchObject({ isError: false, content: [{ text: "2" }] });
+      expect(await run("await Promise.resolve();")).toMatchObject({ isError: false, content: [{ text: "undefined" }] });
+      expect(await run("null")).toMatchObject({ isError: false, content: [{ text: "null" }] });
+
+      // Existing sync expressions, sync statements, top-level return, and async IIFE keep working
+      expect(await run("1 + 2")).toMatchObject({ isError: false, content: [{ text: "3" }] });
+      expect(await run("const __syncA = 5; const __syncB = 7; __syncA * __syncB"))
+        .toMatchObject({ isError: false, content: [{ text: "35" }] });
+      expect(await run("const __syncR = 5; return __syncR * 2;"))
+        .toMatchObject({ isError: false, content: [{ text: "10" }] });
+      expect(await run("(async () => { const v = await Promise.resolve(99); return v; })()"))
+        .toMatchObject({ isError: false, content: [{ text: "99" }] });
+
+      // Async rejection, sync throw, and runtime Illegal return statement propagate without re-execution
+      const asyncErr = await run('await Promise.reject(new Error("boom_async"))');
+      expect(asyncErr.isError).toBe(true);
+      expect(String(parseJson(asyncErr).message)).toContain("boom_async");
+
+      const syncErr = await run('(() => { throw new Error("boom_sync"); })()');
+      expect(syncErr.isError).toBe(true);
+      expect(String(parseJson(syncErr).message)).toContain("boom_sync");
+
+      const runtimeIllegalReturn = await run('globalThis.__jsToolEvalCount = (globalThis.__jsToolEvalCount || 0) + 1; eval("return 1")');
+      expect(runtimeIllegalReturn.isError).toBe(true);
+      expect(String(parseJson(runtimeIllegalReturn).message)).toContain("Illegal return statement");
+      expect(await run("globalThis.__jsToolEvalCount")).toMatchObject({ isError: false, content: [{ text: "1" }] });
+      await run("delete globalThis.__jsToolEvalCount");
+    } finally {
+      await service.dispose();
+      session.disconnect();
     }
   });
 });
