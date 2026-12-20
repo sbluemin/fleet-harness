@@ -6,6 +6,7 @@ import {
 } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
 import { MONGLE_SDF_MATH_GLSL, PLUSH_VIVID_TONES, type MongleRgb } from "@fleet-console/ui/mongle-3d-glsl";
+import { ADMIRAL_HATS_SDF_GLSL } from "@fleet-console/ui/mongle-3d-hat-glsl";
 
 /**
  * 더 월드 별빛 요정(`mongle-actor-rig.ts`, `ACTOR_KIND == 2`) + 5종 모자(`uHat`)·5종 망토(`uCape`) 기반
@@ -665,16 +666,6 @@ float sdSleepyEyeLine(vec2 p) {
   return length(q - vec2(xC, yC)) - 0.017;
 }
 
-// 왕관 5회 대칭 접기 (mongle-actor-rig.ts SSOT)
-vec2 foldPetal(vec2 p) {
-  const vec2 n72 = vec2(-0.9510565, 0.3090170);
-  const vec2 n36 = vec2(-0.5877853, 0.8090170);
-  p.y = abs(p.y);
-  p -= 2.0 * max(dot(p, n72), 0.0) * n72;
-  p.y = abs(p.y);
-  return p - 2.0 * max(dot(p, n36), 0.0) * n36;
-}
-
 vec3 toPoseDir(vec3 q, AnimRig rig) {
   q.xz = rot2(-rig.yawAdd) * q.xz;
   q.xy = rot2(-rig.roll) * q.xy;
@@ -779,118 +770,7 @@ float sdStarlightCape(vec3 q, float t, AnimRig rig) {
   return sdRoundBox(cp, vec3(cape.halfW, halfH, 0.005), 0.032) * 0.65;
 }
 
-// 제독 4종 착용 모자 SDF (mongle-actor-rig.ts mapAdmiralHats SSOT)
-vec2 mapAdmiralHats(vec2 res, vec3 hatOrigin, float hb, float sMin, int hatCode) {
-  if (hatCode == 0) {
-    // 해군 제독모 (Admiral Cap)
-    vec3 cp = hatOrigin - vec3(0.0, hb, 0.0);
-    cp.yz = rot2(-0.14 - hb * 0.65) * cp.yz;
-
-    vec2 bandXZ = cp.xz / vec2(0.410, 0.390);
-    float rBand = (length(bandXZ) - 1.0) * 0.390;
-    float hBand = abs(cp.y - 0.012) - 0.072;
-    float band = length(max(vec2(rBand, hBand), 0.0)) + min(max(rBand, hBand), 0.0) - 0.022;
-
-    float crownBase = sdEllipsoid(cp - vec3(0.0, 0.098, -0.01), vec3(0.455, 0.095, 0.432));
-    float crownTop = smin(
-      sdEllipsoid(cp - vec3(0.0, 0.188, -0.02), vec3(0.555, 0.140, 0.500)),
-      sdEllipsoid(cp - vec3(0.0, 0.228,  0.20), vec3(0.275, 0.105, 0.235)),
-      0.095
-    );
-    float crown = smin(crownBase, crownTop, 0.065);
-    res = opU(res, vec2(crown * sMin, 3.0));
-    res = opU(res, vec2(band * sMin, 5.0));
-
-    vec3 vp = cp - vec3(0.0, -0.052, 0.265);
-    vp.yz = rot2(0.19) * vp.yz;
-    float visorArch = 0.18 * vp.x * vp.x;
-    float visor = sdEllipsoid(vec3(vp.x, vp.y + visorArch, vp.z), vec3(0.361, 0.026, 0.251)) * 0.85 - 0.0034;
-    res = opU(res, vec2(visor * sMin, 2.0));
-
-    vec3 ap = cp - vec3(0.0, 0.034, 0.420);
-    float ancShaft = sdCapsule(ap, vec3(0.0, -0.044, 0.0), vec3(0.0, 0.042, 0.0), 0.012);
-    float ancCross = sdCapsule(ap, vec3(-0.036, 0.020, 0.0), vec3(0.036, 0.020, 0.0), 0.010);
-    float ancRing = sdSphere(ap - vec3(0.0, 0.050, 0.0), 0.014);
-    float flukeX = clamp(ap.x, -0.042, 0.042);
-    float flukeY = -0.044 + (flukeX * flukeX) * 14.0;
-    float ancFluke = length(ap - vec3(flukeX, flukeY, 0.0)) - 0.011;
-    float anc = min(min(ancShaft, ancCross), min(ancRing, ancFluke));
-
-    vec3 side = vec3(abs(cp.x), cp.yz);
-    vec2 dir = side.xz / vec2(0.437, 0.418);
-    dir *= inversesqrt(max(dot(dir, dir), 1e-8));
-    const vec2 endDir = vec2(sin(1.02), cos(1.02));
-    if (dir.y < endDir.y) dir = endDir;
-    vec3 cordPt = vec3(dir.x * 0.437, -0.020 - 0.016 * dir.y, dir.y * 0.418);
-    vec3 buttonPt = vec3(endDir.x * 0.437, -0.020 - 0.016 * endDir.y, endDir.y * 0.418);
-    float cord = length(side - cordPt) - 0.015;
-    float buttons = sdSphere(side - buttonPt, 0.024);
-    res = opU(res, vec2(min(anc, min(cord, buttons)) * sMin, 4.0));
-  } else if (hatCode == 1) {
-    // 황금 왕관 (Crown)
-    vec3 crp = hatOrigin - vec3(0.0, 0.02 + hb, 0.0);
-    crp.yz = rot2(-0.10 - hb * 0.65) * crp.yz;
-    float band = sdEllipsoid(crp - vec3(0.0, 0.03, 0.0), vec3(0.36, 0.11, 0.34));
-    float rim = sdEllipsoid(crp - vec3(0.0, -0.05, 0.0), vec3(0.39, 0.055, 0.37));
-    vec3 sp = crp;
-    sp.xz = foldPetal(sp.xz);
-    float spike = sdRoundCone(sp, vec3(0.30, 0.05, 0.0), vec3(0.34, 0.27, 0.0), 0.075, 0.027);
-    float orb = sdSphere(sp - vec3(0.34, 0.30, 0.0), 0.042);
-    res = opU(res, vec2(min(min(band, rim), spike) * sMin, 4.0));
-    res = opU(res, vec2(orb * sMin, 6.0));
-  } else if (hatCode == 2) {
-    // 탐험가 챙모자 (Explorer Hat)
-    vec3 epHat = hatOrigin - vec3(0.0, 0.01 + hb, 0.0);
-    epHat.yz = rot2(-0.12 - hb * 0.65) * epHat.yz;
-    float brim = sdEllipsoid(epHat - vec3(0.0, -0.04, 0.02), vec3(0.68, 0.055, 0.64));
-    float dome = sdEllipsoid(epHat - vec3(0.0, 0.14, 0.0), vec3(0.39, 0.23, 0.37));
-    float leather = smin(brim, dome, 0.045);
-    res = opU(res, vec2(leather * sMin, 8.0));
-    float hatBand = sdEllipsoid(epHat - vec3(0.0, 0.025, 0.0), vec3(0.415, 0.052, 0.395));
-    res = opU(res, vec2(hatBand * sMin, 4.0));
-    vec3 fp = epHat - vec3(0.36, 0.21, -0.04);
-    fp.xy = rot2(-0.48 - hb * 1.1) * fp.xy;
-    float feather = sdEllipsoid(fp, vec3(0.045, 0.19, 0.085));
-    res = opU(res, vec2(feather * sMin, 3.0));
-  } else if (hatCode == 4) {
-    // 들꽃 화관 (Flower Crown)
-    vec3 fp = hatOrigin - vec3(0.0, 0.005 + hb, 0.0);
-    fp.yz = rot2(-0.14 - hb * 0.65) * fp.yz;
-    float aFl = atan(fp.z, fp.x);
-    float rEll = length(fp.xz / vec2(1.03, 0.96));
-    float vineWaveY = sin(aFl * 8.0) * 0.011;
-    float vineWaveR = cos(aFl * 8.0) * 0.007;
-    vec2 qTorus = vec2(rEll - (0.318 + vineWaveR), fp.y - (0.012 + vineWaveY));
-    float vine = (length(qTorus) - 0.026) * 0.85;
-    res = opU(res, vec2(vine * sMin, 13.0));
-
-    float sector = 0.7853982;
-    float flIdxF = floor((aFl + 3.1415926) / sector);
-    float isAlt = mod(flIdxF, 2.0);
-    float seg = mod(aFl + 3.1415926, sector) - sector * 0.5;
-    float rLocal = length(fp.xz);
-    vec3 sf = vec3(cos(seg) * rLocal, fp.y, sin(seg) * rLocal);
-    float flScale = mix(1.0, 0.82, isAlt);
-    float flRad = mix(0.352, 0.340, isAlt);
-    float flY = mix(0.044, 0.022, isAlt);
-    vec3 fc = (sf - vec3(flRad, flY, 0.0)) / flScale;
-    fc.xy = rot2(-0.34) * fc.xy;
-    vec3 pf = vec3(fc.x, foldPetal(fc.yz));
-    pf.x -= pf.y * pf.y * 1.9;
-    float petals = sdEllipsoid(pf - vec3(0.006, 0.038, 0.0), vec3(0.020, 0.036, 0.029)) * flScale * 0.82;
-    float bud = sdSphere(fc - vec3(0.024, 0.0, 0.0), 0.023) * flScale;
-
-    vec3 sl = sf;
-    sl.xz = rot2(sector * 0.5) * vec2(sf.x, abs(sf.z));
-    vec3 lf = sl - vec3(0.334, 0.022, 0.0);
-    lf.xy = rot2(-0.28) * lf.xy;
-    float leaf = sdEllipsoid(lf, vec3(0.020, 0.020, 0.060)) * 0.82;
-    res = opU(res, vec2(petals * sMin, 14.0));
-    res = opU(res, vec2(bud * sMin, 4.0));
-    res = opU(res, vec2(leaf * sMin, 12.0));
-  }
-  return res;
-}
+${ADMIRAL_HATS_SDF_GLSL}
 
 vec3 mapScene(vec3 p, AnimRig rig) {
   vec3 q = toLocal(p, rig);

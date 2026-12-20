@@ -57,6 +57,8 @@ export type HarnessCommodoreStateKind =
 export interface HarnessTransportController {
   readonly transport: CompanionHostTransport;
   setAdmiral(state: AdmiralStarState | null): void;
+  getAdmiralHat(): WorldAdmiralHat;
+  setAdmiralHat(hat: WorldAdmiralHat): void;
   getRoster(): HarnessRoster;
   getCommodoreState(commodoreId: string): HarnessCommodoreStateKind;
   setCommodoreState(commodoreId: string, kind: HarnessCommodoreStateKind): void;
@@ -185,9 +187,10 @@ export function createHarnessTransport(initialRoster: HarnessRoster): HarnessTra
   const eventSockets = new Set<SocketLike & { readonly connectionId: string; deliver(frame: string): void; forceClose(): void }>();
   let askSeq = 0;
   let admiral: AdmiralStarState | null = null;
+  let admiralHat: WorldAdmiralHat = "admiral";
   const admiralSnapshot = () => ({
     star: { state: admiral },
-    style: { tone: "amber", hat: "crown", cape: "starlight", trail: "stardust" },
+    style: { tone: "amber", hat: admiralHat, cape: "starlight", trail: "stardust" },
     delegations: admiral === "attention"
       ? [{ id: "demo", commodoreId: roster.commodores[0]?.commodoreId, openAsks: [{ id: "demo-ask" }] }]
       : [],
@@ -416,6 +419,17 @@ export function createHarnessTransport(initialRoster: HarnessRoster): HarnessTra
       if (wasEnabled !== (state !== null)) {
         pushEvent("settings:experiments", { experiments: { admiral: state !== null } });
       } else if (state) {
+        pushEvent(ADMIRAL_CHANNEL, { op: "state", state: admiralSnapshot() });
+      }
+    },
+
+    getAdmiralHat() {
+      return admiralHat;
+    },
+
+    setAdmiralHat(hat) {
+      admiralHat = hat;
+      if (admiral !== null) {
         pushEvent(ADMIRAL_CHANNEL, { op: "state", state: admiralSnapshot() });
       }
     },

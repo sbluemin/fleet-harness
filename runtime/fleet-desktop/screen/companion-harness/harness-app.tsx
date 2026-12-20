@@ -144,6 +144,7 @@ export function HarnessApp() {
   );
   const [injectedStates, setInjectedStates] = useState<Readonly<Record<string, HarnessCommodoreStateKind>>>({});
   const [injectedGifts, setInjectedGifts] = useState<Readonly<Record<string, WorldAdmiralHat>>>({});
+  const [admiralHat, setAdmiralHat] = useState<WorldAdmiralHat>("admiral");
   const [weatherMode, setWeatherMode] = useState<WorldWeatherMode>(DEFAULT_WORLD_WEATHER_MODE);
 
   const [bridgeSnapshot, setBridgeSnapshot] = useState<HarnessBridgeSnapshot>({
@@ -831,6 +832,24 @@ export function HarnessApp() {
               </button>
             ))}
           </div>
+          <label className="companion-harness-field">
+            <span>{isKo ? "제독 모자" : "Admiral Hat"}</span>
+            <select
+              data-testid="harness-admiral-hat"
+              value={admiralHat}
+              onChange={(event) => {
+                const next = event.target.value as WorldAdmiralHat;
+                setAdmiralHat(next);
+                transportRef.current?.setAdmiralHat(next);
+              }}
+            >
+              {WORLD_ADMIRAL_HATS.map((hat) => (
+                <option key={hat} value={hat}>
+                  {isKo ? GIFT_HAT_LABELS[hat].ko : GIFT_HAT_LABELS[hat].en} ({hat})
+                </option>
+              ))}
+            </select>
+          </label>
         </section>
 
         <section className="companion-harness-section">

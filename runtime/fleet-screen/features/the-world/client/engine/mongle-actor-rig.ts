@@ -19,6 +19,7 @@ import {
   Vector4,
 } from "three";
 
+import { ADMIRAL_HATS_SDF_GLSL } from "@fleet-console/ui/mongle-3d-hat-glsl";
 import {
   MONGLE_ACTIVITY_CODE,
   MONGLE_BODY_GLSL,
@@ -355,141 +356,13 @@ float sdStarlightCape(vec3 q, float t, AnimRig rig) {
 }
 #endif
 
-// 왕관 꼭지와 꽃잎의 5회 대칭: 72°, 36° 축에 차례로 접어 각도 변환 없이 가장 가까운 한 조각만 계산한다.
-vec2 foldPetal(vec2 p) {
-  const vec2 n72 = vec2(-0.9510565, 0.3090170);
-  const vec2 n36 = vec2(-0.5877853, 0.8090170);
-  p.y = abs(p.y);
-  p -= 2.0 * max(dot(p, n72), 0.0) * n72;
-  p.y = abs(p.y);
-  return p - 2.0 * max(dot(p, n36), 0.0) * n36;
-}
-
 // 직물에 고정한 짧은 결은 가까울 때만 남겨 원경에서 점무늬가 튀지 않게 한다.
 float clothNap(vec3 weave, float camDist) {
   if (camDist >= 20.0) return 0.0;
   return (noise3(weave) - 0.5) * (1.0 - smoothstep(11.0, 20.0, camDist));
 }
 
-vec2 mapAdmiralHats(vec2 res, vec3 hatOrigin, float hb, float sMin, int hatCode) {
-  if (hatCode == 0) {
-    vec3 cp = hatOrigin - vec3(0.0, hb, 0.0); cp.yz = rot2(-0.14 - hb * 0.65) * cp.yz;
-
-    // 남색 밴드: 위아래가 오목하게 파이지 않는 직립 타원 원통으로 크라운·챙을 자연스럽게 연결
-    vec2 bandXZ = cp.xz / vec2(0.410, 0.390);
-    float rBand = (length(bandXZ) - 1.0) * 0.390;
-    float hBand = abs(cp.y - 0.012) - 0.072;
-    float band = length(max(vec2(rBand, hBand), 0.0)) + min(max(rBand, hBand), 0.0) - 0.022;
-
-    // 흰 크라운: 밴드 상단에 밀착된 칼라에서 부드럽게 퍼지는 제독모 실루엣
-    float crownBase = sdEllipsoid(cp - vec3(0.0, 0.098, -0.01), vec3(0.455, 0.095, 0.432));
-    float crownTop = smin(
-      sdEllipsoid(cp - vec3(0.0, 0.188, -0.02), vec3(0.555, 0.140, 0.500)),
-      sdEllipsoid(cp - vec3(0.0, 0.228,  0.20), vec3(0.275, 0.105, 0.235)),
-      0.095
-    );
-    float crown = smin(crownBase, crownTop, 0.065);
-    res = opU(res, vec2(crown * sMin, 3.0));
-    res = opU(res, vec2(band * sMin, 5.0));
-
-    // 챙(바이저): 남색 밴드 하단 전면에서 자연스럽게 이어지며 좌우로 완만히 휘어지는 곡면 챙
-    vec3 vp = cp - vec3(0.0, -0.052, 0.265);
-    vp.yz = rot2(0.19) * vp.yz;
-    float visorArch = 0.18 * vp.x * vp.x;
-    float visor = sdEllipsoid(vec3(vp.x, vp.y + visorArch, vp.z), vec3(0.361, 0.026, 0.251)) * 0.85 - 0.0034;
-    res = opU(res, vec2(visor * sMin, 2.0));
-
-    // 전면 금색 닻 휘장: 세로축·가로대·상단 고리·하단 곡면 닻날
-    vec3 ap = cp - vec3(0.0, 0.034, 0.420);
-    float ancShaft = sdCapsule(ap, vec3(0.0, -0.044, 0.0), vec3(0.0, 0.042, 0.0), 0.012);
-    float ancCross = sdCapsule(ap, vec3(-0.036, 0.020, 0.0), vec3(0.036, 0.020, 0.0), 0.010);
-    float ancRing = sdSphere(ap - vec3(0.0, 0.050, 0.0), 0.014);
-    float flukeX = clamp(ap.x, -0.042, 0.042);
-    float flukeY = -0.044 + (flukeX * flukeX) * 14.0;
-    float ancFluke = length(ap - vec3(flukeX, flukeY, 0.0)) - 0.011;
-    float anc = min(min(ancShaft, ancCross), min(ancRing, ancFluke));
-
-    // 남색 밴드 전면 곡면을 따라 밀착된 곡면 금줄(관통 돌기 제거) + 양측 금단추
-    // 좌우 대칭을 접고, 타원 위 단위 방향을 단추 각도에서 잘라 금줄 양끝을 고정한다.
-    vec3 side = vec3(abs(cp.x), cp.yz);
-    vec2 dir = side.xz / vec2(0.437, 0.418);
-    dir *= inversesqrt(max(dot(dir, dir), 1e-8));
-    const vec2 endDir = vec2(sin(1.02), cos(1.02));
-    if (dir.y < endDir.y) dir = endDir;
-    vec3 cordPt = vec3(dir.x * 0.437, -0.020 - 0.016 * dir.y, dir.y * 0.418);
-    vec3 buttonPt = vec3(endDir.x * 0.437, -0.020 - 0.016 * endDir.y, endDir.y * 0.418);
-    float cord = length(side - cordPt) - 0.015;
-    float buttons = sdSphere(side - buttonPt, 0.024);
-    res = opU(res, vec2(min(anc, min(cord, buttons)) * sMin, 4.0));
-  } else if (hatCode == 1) {
-    // 황금 왕관 (Crown + 2차 바운스)
-    vec3 crp = hatOrigin - vec3(0.0, 0.02 + hb, 0.0);
-    crp.yz = rot2(-0.10 - hb * 0.65) * crp.yz;
-    float band = sdEllipsoid(crp - vec3(0.0, 0.03, 0.0), vec3(0.36, 0.11, 0.34));
-    float rim = sdEllipsoid(crp - vec3(0.0, -0.05, 0.0), vec3(0.39, 0.055, 0.37));
-    vec3 sp = crp;
-    sp.xz = foldPetal(sp.xz);
-    float spike = sdRoundCone(sp, vec3(0.30, 0.05, 0.0), vec3(0.34, 0.27, 0.0), 0.075, 0.027);
-    float orb = sdSphere(sp - vec3(0.34, 0.30, 0.0), 0.042);
-    res = opU(res, vec2(min(min(band, rim), spike) * sMin, 4.0));
-    res = opU(res, vec2(orb * sMin, 6.0));
-  } else if (hatCode == 2) {
-    // 탐험가 챙모자 (Explorer Hat + 2차 바운스)
-    vec3 epHat = hatOrigin - vec3(0.0, 0.01 + hb, 0.0);
-    epHat.yz = rot2(-0.12 - hb * 0.65) * epHat.yz;
-    float brim = sdEllipsoid(epHat - vec3(0.0, -0.04, 0.02), vec3(0.68, 0.055, 0.64));
-    float dome = sdEllipsoid(epHat - vec3(0.0, 0.14, 0.0), vec3(0.39, 0.23, 0.37));
-    float leather = smin(brim, dome, 0.045);
-    res = opU(res, vec2(leather * sMin, 8.0));
-    float hatBand = sdEllipsoid(epHat - vec3(0.0, 0.025, 0.0), vec3(0.415, 0.052, 0.395));
-    res = opU(res, vec2(hatBand * sMin, 4.0));
-    vec3 fp = epHat - vec3(0.36, 0.21, -0.04);
-    fp.xy = rot2(-0.48 - hb * 1.1) * fp.xy;
-    float feather = sdEllipsoid(fp, vec3(0.045, 0.19, 0.085));
-    res = opU(res, vec2(feather * sMin, 3.0));
-  } else if (hatCode == 4) {
-    // 지브리 들꽃 화관 (Flower Crown: 머리 곡면에 밀착된 슬림 덩굴 리스 + 8송이 다층 파스텔 들꽃·잔잎)
-    vec3 fp = hatOrigin - vec3(0.0, 0.005 + hb, 0.0);
-    fp.yz = rot2(-0.14 - hb * 0.65) * fp.yz;
-    float aFl = atan(fp.z, fp.x);
-    float rEll = length(fp.xz / vec2(1.03, 0.96));
-    // 자연스러운 유기 굴곡이 들어간 가느다란 초록 덩굴 링 (mId == 13)
-    float vineWaveY = sin(aFl * 8.0) * 0.011;
-    float vineWaveR = cos(aFl * 8.0) * 0.007;
-    vec2 qTorus = vec2(rEll - (0.318 + vineWaveR), fp.y - (0.012 + vineWaveY));
-    float vine = (length(qTorus) - 0.026) * 0.85;
-    res = opU(res, vec2(vine * sMin, 13.0));
-
-    // 8방위 극좌표 반복: 대·소 5잎 컵형 들꽃이 번갈아 피어나며 덩굴 바깥으로 은은히 감쌈
-    float sector = 0.7853982;
-    float flIdxF = floor((aFl + 3.1415926) / sector);
-    float isAlt = mod(flIdxF, 2.0);
-    float seg = mod(aFl + 3.1415926, sector) - sector * 0.5;
-    float rLocal = length(fp.xz);
-    vec3 sf = vec3(cos(seg) * rLocal, fp.y, sin(seg) * rLocal);
-    float flScale = mix(1.0, 0.82, isAlt);
-    float flRad = mix(0.352, 0.340, isAlt);
-    float flY = mix(0.044, 0.022, isAlt);
-    vec3 fc = (sf - vec3(flRad, flY, 0.0)) / flScale;
-    fc.xy = rot2(-0.34) * fc.xy;
-    vec3 pf = vec3(fc.x, foldPetal(fc.yz));
-    // 끝만 살짝 바깥으로 말린 컵 모양의 도톰한 꽃잎
-    pf.x -= pf.y * pf.y * 1.9;
-    float petals = sdEllipsoid(pf - vec3(0.006, 0.038, 0.0), vec3(0.020, 0.036, 0.029)) * flScale * 0.82;
-    float bud = sdSphere(fc - vec3(0.024, 0.0, 0.0), 0.023) * flScale;
-
-    // 꽃 사이 덩굴을 감싸는 가느다란 초록 잎사귀 (mId == 12)
-    vec3 sl = sf;
-    sl.xz = rot2(sector * 0.5) * vec2(sf.x, abs(sf.z));
-    vec3 lf = sl - vec3(0.334, 0.022, 0.0);
-    lf.xy = rot2(-0.28) * lf.xy;
-    float leaf = sdEllipsoid(lf, vec3(0.020, 0.020, 0.060)) * 0.82;
-    res = opU(res, vec2(petals * sMin, 14.0));
-    res = opU(res, vec2(bud * sMin, 4.0));
-    res = opU(res, vec2(leaf * sMin, 12.0));
-  }
-  return res;
-}
+${ADMIRAL_HATS_SDF_GLSL}
 
 #if ACTOR_KIND != 2
 // 눈 날씨 사령관 전용 산타 모자(mId == 17: 진홍 벨벳 고깔, mId == 18: 푹신한 흰 털 테두리·방울):
@@ -866,14 +739,15 @@ vec2 mapRainLeafUmbrella(vec2 res, vec3 q, float topY, float stemClearX, float h
   return res;
 }
 
-vec2 mapScene(vec3 p, AnimRig rig) {
+#if ACTOR_KIND == 2
+vec3 mapScene(vec3 p, AnimRig rig) {
   vec3 q = toLocal(p, rig);
   float sMin = min(rig.scale.x, min(rig.scale.y, rig.scale.z));
   float t = uTime + uPhase;
 
-#if ACTOR_KIND == 2
   // mId == 11: 몽글몽글 소프트 새틴 쿠션 마리오 스타
-  vec2 res = vec2(sdMarioStar(q, rig) * sMin, 11.0);
+  float starD = sdMarioStar(q, rig) * sMin;
+  vec2 res = vec2(starD, 11.0);
 
   // 등 뒤에서만 펄럭이는 3종 미니 망토 (uCape == 3이면 망토 없음)
   if (uCape != 3) {
@@ -897,8 +771,15 @@ vec2 mapScene(vec3 p, AnimRig rig) {
     float stemClearX = (uHat == 3) ? 0.0 : ((uHat == 2) ? 0.74 : ((uHat == 0) ? 0.62 : 0.48));
     res = mapRainLeafUmbrella(res, q, umbTop, stemClearX, hb, sMin, t);
   }
-  return res;
-#elif ACTOR_KIND == 1
+  return vec3(res, starD);
+}
+#else
+vec2 mapScene(vec3 p, AnimRig rig) {
+  vec3 q = toLocal(p, rig);
+  float sMin = min(rig.scale.x, min(rig.scale.y, rig.scale.z));
+  float t = uTime + uPhase;
+
+#if ACTOR_KIND == 1
   vec2 res = vec2(sdQuakerBody(q) * sMin, 0.0);
   vec3 pq = q - vec3(0.0, 0.08, 0.0);
   res = opU(res, vec2(sdQuakerWings(pq, rig) * sMin, 7.0));
@@ -992,6 +873,7 @@ vec2 mapScene(vec3 p, AnimRig rig) {
   return res;
 #endif
 }
+#endif
 
 vec3 toLinear(vec3 c) { return pow(max(c, vec3(0.0005)), vec3(2.2)); }
 
@@ -1110,7 +992,11 @@ void main() {
       break;
     }
 
+#if ACTOR_KIND == 2
+    vec3 h = mapScene(evalP, rig);
+#else
     vec2 h = mapScene(evalP, rig);
+#endif
 
     if (phase == 0) {
       if (h.y != 10.0 && h.x < minOutlineD) {
@@ -1119,8 +1005,8 @@ void main() {
         minOutlineMat = h.y;
       }
 #if ACTOR_KIND == 2
-      if (h.y == 11.0 && h.x < minPlushD) {
-        minPlushD = h.x;
+      if (h.z < minPlushD) {
+        minPlushD = h.z;
         minPlushT = t;
       }
 #else
@@ -1869,14 +1755,18 @@ void main() {
     }
   }
 
+  bool usePlushDepth = false;
 #if ACTOR_KIND == 2
   if (uAdmiralState >= 0) {
     float glow = clamp(rig.auraBoost, 0.0, 1.0);
     vec3 aura = uAdmiralState == 1 ? vec3(0.70, 0.91, 1.0)
               : uAdmiralState == 2 ? vec3(0.60, 1.0, 0.72)
               : uAdmiralState == 3 ? vec3(1.0, 0.68, 0.16) : vec3(1.0, 0.88, 0.40);
-    float edge = 1.0 - smoothstep(0.0, 0.16 + 0.13 * glow, max(0.0, minOutlineD - 0.025));
-    float auraAlpha = edge * (0.14 + 0.52 * glow);
+    // 별 본체 SDF(minPlushD) 기준으로 후광을 계산하고 바운딩 구 경계에서 부드럽게 감쇠한다.
+    float effHaloD = max(0.0, minPlushD - furLen * 0.35);
+    float edge = 1.0 - smoothstep(0.0, 0.16 + 0.13 * glow, effHaloD);
+    float sphereEdgeFade = smoothstep(0.0, 0.32, disc / (sphereR * sphereR));
+    float auraAlpha = pow(edge, 1.45) * (0.14 + 0.52 * glow) * sphereEdgeFade;
     // 이동 중 등 뒤로 흐르는 작은 잔광도 같은 볼륨 패스에서 합성한다.
     if (uTrail != 0 && uMoveSpeed > 0.01) {
       vec3 nearP = ro + rd * (-b);
@@ -1889,12 +1779,13 @@ void main() {
         vec3 tint = uTrail == 2 ? vec3(1.0, 0.66, 0.80) : uTrail == 3
           ? 0.74 + 0.26 * cos(6.28318 * f + vec3(0.0, 2.1, 4.2)) : vec3(1.0, 0.92, 0.62);
         aura = mix(aura, tint, spark);
-        auraAlpha = max(auraAlpha, spark);
+        auraAlpha = max(auraAlpha, spark * sphereEdgeFade);
       }
     }
     if (auraAlpha > outlineAlpha) {
       outlineAlpha = auraAlpha;
       outlineColLin = toLinear(aura);
+      usePlushDepth = true;
     }
   }
 #endif
@@ -1967,7 +1858,7 @@ void main() {
   vec3 pre = breathColLin * breathAlpha + basePre * (1.0 - breathAlpha);
   vec3 outLin = pre / outA;
 
-  float bodyDepthT = (hitMat >= 0.0) ? tHit : ((furAlpha > 0.01) ? minPlushT : minOutlineT);
+  float bodyDepthT = (hitMat >= 0.0) ? tHit : ((furAlpha > 0.01 || usePlushDepth) ? minPlushT : minOutlineT);
   float depthT = (baseA > 0.02) ? bodyDepthT : breathT;
   vec3 worldHit = localToWorldPos(ro + rd * depthT);
   vec4 clip = uViewProj * vec4(worldHit, 1.0);

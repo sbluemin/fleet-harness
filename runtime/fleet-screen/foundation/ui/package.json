@@ -41,6 +41,10 @@
     "./mongle-3d-glsl": {
       "types": "./mongle-3d-glsl.ts",
       "default": "./mongle-3d-glsl.ts"
+    },
+    "./mongle-3d-hat-glsl": {
+      "types": "./mongle-3d-hat-glsl.ts",
+      "default": "./mongle-3d-hat-glsl.ts"
     }
   },
   "dependencies": {
