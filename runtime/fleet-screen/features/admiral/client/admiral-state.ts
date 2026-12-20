@@ -158,6 +158,22 @@ let deps: AdmiralRuntimeDeps | null = null;
 let snapshot: AdmiralClientSnapshot = INITIAL_SNAPSHOT;
 const listeners = new Set<() => void>();
 let autoSettleTimer: ReturnType<typeof setTimeout> | null = null;
+const MAX_LIVE_RECEIVED_AT_ENTRIES = 500;
+const liveEntryReceivedAt = new Map<string, number>();
+const liveReportTurnReceivedAt = new Map<string, number>();
+
+function rememberLiveTimestamp(map: Map<string, number>, key: string, at: number): void {
+  if (!map.has(key) && map.size >= MAX_LIVE_RECEIVED_AT_ENTRIES) {
+    const oldest = map.keys().next().value;
+    if (oldest !== undefined) map.delete(oldest);
+  }
+  map.set(key, at);
+}
+
+/** 실시간 SSE로 도착한 위임·자동 보고 항목의 수신 시각 — 과거 기록에는 undefined를 돌려 등장 애니메이션이 재실행되지 않게 한다. */
+export function getAdmiralEntryReceivedAt(entryId: string): number | undefined {
+  return liveEntryReceivedAt.get(entryId);
+}
 
 function emit(): void {
   for (const listener of [...listeners]) listener();
@@ -522,8 +538,25 @@ function handleAdmiralEvent(raw: unknown): void {
       break;
     }
     case "transcript": {
-      const nextTranscript = appendTranscript(snapshot.transcript, event.entry);
-      const resetLive = shouldResetLiveForTranscript(snapshot.live, event.entry);
+      const entry = event.entry;
+      const alreadyRecorded = entry.kind !== "clear" && snapshot.transcript.some((existing) => existing.seq === entry.seq);
+      if (entry.kind === "clear") {
+        liveEntryReceivedAt.clear();
+        liveReportTurnReceivedAt.clear();
+      } else if (!alreadyRecorded) {
+        const entryId = `a${entry.seq}`;
+        if (entry.kind === "delegation") {
+          rememberLiveTimestamp(liveEntryReceivedAt, entryId, Date.now());
+        } else if (entry.kind === "text" && entry.reportDelegationIds?.length) {
+          const fromLive = entry.turnId ? liveReportTurnReceivedAt.get(entry.turnId) : undefined;
+          rememberLiveTimestamp(liveEntryReceivedAt, entryId, fromLive ?? Date.now());
+        }
+      }
+      const nextTranscript = appendTranscript(snapshot.transcript, entry);
+      const resetLive = shouldResetLiveForTranscript(snapshot.live, entry);
+      if (resetLive) {
+        liveEntryReceivedAt.delete("admiral:live:text");
+      }
       update({
         transcript: nextTranscript,
         ...(snapshot.state && event.lastAcknowledgedAt !== undefined
@@ -536,6 +569,20 @@ function handleAdmiralEvent(raw: unknown): void {
     case "live": {
       const nextLive = applyLiveEvent(snapshot.live, event.event);
       if (nextLive !== snapshot.live) {
+        if (nextLive.reportDelegationIds?.length) {
+          const now = Date.now();
+          if (nextLive.turnId) {
+            const firstAt = liveReportTurnReceivedAt.get(nextLive.turnId) ?? now;
+            if (!liveReportTurnReceivedAt.has(nextLive.turnId)) {
+              rememberLiveTimestamp(liveReportTurnReceivedAt, nextLive.turnId, firstAt);
+            }
+            rememberLiveTimestamp(liveEntryReceivedAt, "admiral:live:text", firstAt);
+          } else if (!liveEntryReceivedAt.has("admiral:live:text")) {
+            rememberLiveTimestamp(liveEntryReceivedAt, "admiral:live:text", now);
+          }
+        } else {
+          liveEntryReceivedAt.delete("admiral:live:text");
+        }
         update({ live: nextLive });
       }
       break;
@@ -562,6 +609,9 @@ function handleAdmiralEvent(raw: unknown): void {
             clearedThrough: 0,
             updatedAt: Date.now(),
           };
+      if (event.run.phase !== "turn") {
+        liveEntryReceivedAt.delete("admiral:live:text");
+      }
       update({
         state: nextState,
         ...(event.run.phase !== "turn" ? { live: EMPTY_LIVE } : {}),
@@ -621,6 +671,8 @@ function handleAdmiralEvent(raw: unknown): void {
     }
     case "cleared": {
       delegationLookupSeq += 1;
+      liveEntryReceivedAt.clear();
+      liveReportTurnReceivedAt.clear();
       const nextState = snapshot.state
         ? { ...snapshot.state, clearedThrough: event.clearedThrough, star: event.star, updatedAt: Date.now() }
         : null;
@@ -1209,6 +1261,8 @@ registerConnectionSwitchReset("admiral:state", () => {
   draft.attachments.dispose({ remoteDiscard: false });
   draft = createAdmiralDraft();
   clearAutoSettle();
+  liveEntryReceivedAt.clear();
+  liveReportTurnReceivedAt.clear();
   delegationLookupSeq += 1;
   styleMutationSeq += 1;
   inFlightStyleLoad = null;

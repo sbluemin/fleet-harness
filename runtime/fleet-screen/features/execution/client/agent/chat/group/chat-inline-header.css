@@ -1,0 +1,189 @@
+/* 대화 인라인 헤더 — 사령관·TF 목표 보고, 제독 위임, 제독 자동 보고가 공유하는 2단 색 문법과 3단 등장 애니메이션.
+   정착 상태는 배경 없이 작은 문양과 대상 시그니처 톤 이름·상태만 남기고, 실시간 등장 시에만
+   약 600ms 스프링 펼침과 1s 배경 강조 소거를 수행하며 본문 좌표를 0px 고정한다. */
+.chat-inline-header-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 4px 12px;
+  min-width: 0;
+  margin-bottom: 6px;
+}
+
+.chat-inline-header-item {
+  --chat-inline-header-tone: var(--id-teal);
+  --chat-inline-header-face: var(--mongle-teal);
+  --chat-inline-header-ink: color-mix(in oklch, var(--chat-inline-header-tone) 35%, var(--chat-inline-header-face));
+  --chat-inline-header-highlight: color-mix(in oklch, var(--chat-inline-header-face) 16%, transparent);
+  position: relative;
+  isolation: isolate;
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 5px;
+  max-width: 100%;
+  min-width: 0;
+  appearance: none;
+  border: 0;
+  background: none;
+  margin: 0;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+  padding: 2px 0;
+  color: var(--chat-inline-header-ink);
+  font-size: var(--t-sm);
+  font-weight: var(--weight-medium);
+  line-height: 1.4;
+}
+
+.chat-inline-header-item:disabled { cursor: default; }
+.chat-inline-header-item:enabled:hover .chat-inline-header-label { text-decoration: underline; text-underline-offset: 2px; }
+.chat-inline-header-item:focus-visible { border-radius: var(--radius-xs); box-shadow: var(--focus-face); }
+
+.chat-inline-header-item.is-tone-crimson { --chat-inline-header-tone: var(--id-crimson); --chat-inline-header-face: var(--mongle-crimson); }
+.chat-inline-header-item.is-tone-teal { --chat-inline-header-tone: var(--id-teal); --chat-inline-header-face: var(--mongle-teal); }
+.chat-inline-header-item.is-tone-indigo { --chat-inline-header-tone: var(--id-indigo); --chat-inline-header-face: var(--mongle-indigo); }
+.chat-inline-header-item.is-tone-cerulean { --chat-inline-header-tone: var(--id-cerulean); --chat-inline-header-face: var(--mongle-cerulean); }
+.chat-inline-header-item.is-tone-plum { --chat-inline-header-tone: var(--id-plum); --chat-inline-header-face: var(--mongle-plum); }
+.chat-inline-header-item.is-tone-moss { --chat-inline-header-tone: var(--id-moss); --chat-inline-header-face: var(--mongle-moss); }
+.chat-inline-header-item.is-tone-rose { --chat-inline-header-tone: var(--id-rose); --chat-inline-header-face: var(--mongle-rose); }
+.chat-inline-header-item.is-tone-amber { --chat-inline-header-tone: var(--id-amber); --chat-inline-header-face: var(--mongle-amber); }
+
+:root[data-theme="light"] .chat-inline-header-item {
+  --chat-inline-header-ink: color-mix(in oklch, var(--chat-inline-header-tone) 82%, var(--text-primary));
+  --chat-inline-header-highlight: color-mix(in oklch, var(--chat-inline-header-tone) 13%, transparent);
+}
+
+.chat-inline-header-bg {
+  position: absolute;
+  inset: -1px -6px;
+  z-index: 0;
+  border-radius: var(--radius-md);
+  background: var(--chat-inline-header-highlight);
+  pointer-events: none;
+}
+
+.chat-inline-header-glyph-wrap {
+  position: relative;
+  z-index: 1;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 13px;
+  height: 13px;
+  margin-top: 2px;
+}
+
+.chat-inline-header-glyph {
+  display: block;
+  width: 13px;
+  height: 13px;
+}
+
+.chat-inline-header-label {
+  position: relative;
+  z-index: 1;
+  min-width: 0;
+  white-space: normal;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
+.chat-inline-header-state {
+  position: relative;
+  z-index: 1;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  line-height: 1.55;
+  white-space: nowrap;
+  color: var(--text-secondary);
+}
+
+.chat-inline-header-state-sep {
+  color: var(--text-tertiary);
+}
+
+.chat-inline-header-state.is-state-active {
+  color: var(--aurora-ink);
+}
+
+.chat-inline-header-state.is-state-warn {
+  color: var(--warn-ink);
+}
+
+.chat-inline-header-state.is-state-error {
+  color: var(--coral-ink);
+}
+
+.chat-inline-header-item.is-entering .chat-inline-header-bg {
+  animation: chat-inline-header-bg-highlight 1000ms var(--ease-spring) both;
+}
+
+.chat-inline-header-item.is-entering .chat-inline-header-glyph-wrap {
+  animation: chat-inline-header-glyph-in 320ms var(--ease-spring) both;
+}
+
+.chat-inline-header-item.is-entering .chat-inline-header-label,
+.chat-inline-header-item.is-entering .chat-inline-header-state {
+  animation: chat-inline-header-label-unfold 600ms ease-in-out both;
+}
+
+@keyframes chat-inline-header-glyph-in {
+  0% { opacity: 0.45; transform: scale(0.76); }
+  65% { opacity: 1; transform: scale(1.06); }
+  100% { opacity: 1; transform: scale(1); }
+}
+
+@keyframes chat-inline-header-label-unfold {
+  0% {
+    opacity: 0;
+    transform: translateX(-6px);
+    clip-path: inset(0 100% 0 0);
+  }
+  18% { opacity: 1; }
+  60% { transform: translateX(1px); clip-path: inset(-2px); }
+  82% { transform: translateX(-0.25px); }
+  100% { opacity: 1; transform: none; clip-path: none; }
+}
+
+@keyframes chat-inline-header-bg-highlight {
+  0% {
+    opacity: 0.95;
+    clip-path: inset(0 calc(100% - 24px) calc(100% - 22px) 0 round var(--radius-md));
+  }
+  58% {
+    opacity: 1;
+    clip-path: inset(0 0 0 0 round var(--radius-md));
+  }
+  72% {
+    opacity: 0.92;
+    clip-path: inset(0 0 0 0 round var(--radius-md));
+  }
+  100% {
+    opacity: 0;
+    clip-path: inset(0 0 0 0 round var(--radius-md));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chat-inline-header-item.is-entering .chat-inline-header-bg {
+    animation: none;
+    opacity: 0;
+  }
+  .chat-inline-header-item.is-entering .chat-inline-header-glyph-wrap,
+  .chat-inline-header-item.is-entering .chat-inline-header-label,
+  .chat-inline-header-item.is-entering .chat-inline-header-state {
+    animation: none;
+  }
+}
+
+@container group-chat (max-width: 420px) {
+  .chat-inline-header-row {
+    gap: 4px 10px;
+  }
+}

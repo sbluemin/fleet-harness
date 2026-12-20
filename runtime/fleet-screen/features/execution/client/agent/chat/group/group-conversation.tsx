@@ -61,6 +61,7 @@ import { RelayConversation, RelayLine, deliveryFailure, useRelayConversation, ty
 import { MentionChip } from "../../../composer-primitives/mention-chip.js";
 import { SentBubbleContext, useSentBubble } from "../../../composer-primitives/sent-bubble.js";
 import { WorkingCapsule, type WorkingGlyph } from "./working-capsule.js";
+import { ChatInlineHeaderItem, ChatInlineHeaderRow } from "./chat-inline-header.js";
 import { ConversationCommodoreContext, ConversationSpeakerSection, LiveSpeakerMark, SpeakerMark, SpeakerName, commodoreDisplayName, speakerKey, speakerNameStyle, speakerTone, useCommodoreSpeakerKey } from "./speaker-mark.js";
 import { CHROME_DISCONNECTED_CODE } from "../../../../../browser/client/fleet-chrome-recovery.js";
 import { FleetChromeRecoveryNote } from "../../../../../browser/client/fleet-chrome-recovery-note.js";
@@ -2104,13 +2105,9 @@ function MessageBubble({ entry, continued, tail, live, participants, language, o
   );
 }
 
-const REPORT_GOAL_SETTLE_MS = 1120;
-const REPORT_GOAL_STAGGER_STEP_MS = 60;
-const REPORT_GOAL_STAGGER_MAX_MS = 120;
-
 function ReportGoalGlyph() {
   return (
-    <svg className="group-chat-goal-glyph" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.45" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
+    <svg className="chat-inline-header-glyph group-chat-goal-glyph" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.45" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
       <path d="M12.9 6.6A5.2 5.2 0 1 1 9.4 3.1" />
       <circle cx="8" cy="8" r="2.2" />
       <path d="M8 8 13.4 2.6" />
@@ -2132,52 +2129,31 @@ function CommodoreReportGoals({ report, owner, open, language }: {
   const toneOf = useAvatarToneOf();
   const t = getGroupT(language);
   return (
-    <div className="group-chat-goal-row">
+    <ChatInlineHeaderRow className="group-chat-goal-row">
       {report.objectives.map((objective, index) => {
         const receivedAt = objective.receivedAt ?? report.receivedAt;
         const stateLabel = objective.state ? t(`group.goal.state.${objective.state}`) : undefined;
-        return <ReportGoal key={`${report.blockId}:${objective.id}:${receivedAt ?? ""}`}
-          objectiveId={objective.id} title={objective.title} state={objective.state} stateLabel={stateLabel} tone={toneOf(objectiveRecordAvatarKey(objective.id))}
-          index={index} receivedAt={receivedAt} onOpen={open ? () => open(objective.id, owner) : undefined} />;
+        const active = isActiveReportObjectiveState(objective.state);
+        return (
+          <ChatInlineHeaderItem
+            key={`${report.blockId}:${objective.id}:${receivedAt ?? ""}`}
+            className="group-chat-goal-item"
+            labelClassName="group-chat-goal-label"
+            labelDataAttributes={{ "data-objective-title": objective.id }}
+            stateClassName={objective.state ? `group-chat-goal-state is-state-${objective.state}` : "group-chat-goal-state"}
+            dataAttributes={objective.state ? { "data-goal-state": objective.state } : undefined}
+            glyph={<ReportGoalGlyph />}
+            label={objective.title}
+            stateLabel={stateLabel}
+            stateTone={active ? "active" : "default"}
+            tone={toneOf(objectiveRecordAvatarKey(objective.id))}
+            index={index}
+            receivedAt={receivedAt}
+            onClick={open ? () => open(objective.id, owner) : undefined}
+          />
+        );
       })}
-    </div>
-  );
-}
-
-function ReportGoal({ objectiveId, title, state, stateLabel, tone, index, receivedAt, onOpen }: {
-  readonly title: string;
-  readonly objectiveId: string;
-  readonly state: ConversationMessageReport["objectives"][number]["state"];
-  readonly stateLabel: string | undefined;
-  readonly tone: string;
-  readonly index: number;
-  readonly receivedAt: number | undefined;
-  readonly onOpen: (() => void) | undefined;
-}) {
-  const [elapsedMs] = React.useState<number | null>(() => (
-    typeof receivedAt === "number" && Number.isFinite(receivedAt) ? Math.max(0, Date.now() - receivedAt) : null
-  ));
-  const entering = elapsedMs !== null && elapsedMs < REPORT_GOAL_SETTLE_MS;
-  const delayStyle = entering
-    ? { animationDelay: `${Math.min(index * REPORT_GOAL_STAGGER_STEP_MS, REPORT_GOAL_STAGGER_MAX_MS) - elapsedMs}ms` }
-    : undefined;
-  return (
-    <button type="button" disabled={!onOpen} onClick={onOpen}
-      data-goal-state={state}
-      className={`group-chat-goal-item is-tone-${tone}${entering ? " is-entering" : ""}`}>
-      {entering ? <span className="group-chat-goal-bg" aria-hidden="true" style={delayStyle} /> : null}
-      <span className="group-chat-goal-glyph-wrap" aria-hidden="true" style={delayStyle}>
-        <ReportGoalGlyph />
-      </span>
-      <span className="group-chat-goal-label" data-objective-title={objectiveId} style={delayStyle}>{title}</span>
-      {state && stateLabel ? (
-        <span className={`group-chat-goal-state is-state-${state}${isActiveReportObjectiveState(state) ? " is-state-active" : ""}`} style={delayStyle}>
-          <span className="group-chat-goal-state-sep" aria-hidden="true">·</span>
-          {" "}
-          {stateLabel}
-        </span>
-      ) : null}
-    </button>
+    </ChatInlineHeaderRow>
   );
 }
 /**

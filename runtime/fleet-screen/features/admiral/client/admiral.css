@@ -150,40 +150,26 @@
   justify-content: space-between;
   gap: 10px;
   width: 100%;
-  padding: 6px 0;
-  border-top: 1px solid var(--hairline);
-  border-bottom: 1px solid var(--hairline);
+  padding: 4px 2px;
 }
 
-.admiral-delegation-strip {
+.admiral-delegation-main {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   gap: 8px;
   flex: 1;
   min-width: 0;
-  padding: 4px 6px;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--text-primary);
-  text-align: left;
-  cursor: pointer;
-  outline: none;
 }
 
-.admiral-delegation-strip:hover { background: var(--wash-hover); }
-.admiral-delegation-strip:focus-visible { background: var(--focus-face); }
-
-.admiral-delegation-strip-title {
-  font-size: var(--t-sm);
-  font-weight: var(--weight-medium, 500);
-  color: var(--text-primary);
-  flex-shrink: 0;
+.admiral-delegation-strip {
+  flex: none;
 }
 
 .admiral-delegation-strip-summary {
+  flex: 0 1 auto;
+  min-width: 0;
   font-size: var(--t-xs);
-  color: var(--text-secondary);
+  color: var(--text-tertiary);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -199,7 +185,7 @@
 .admiral-delegation-drill-btn {
   padding: 4px 10px;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   background: transparent;
   color: var(--text-secondary);
   font-size: var(--t-xs);
@@ -214,79 +200,39 @@
 }
 
 .admiral-delegation-drill-btn:hover { background: var(--wash-hover); color: var(--text-primary); }
-.admiral-delegation-drill-btn:focus-visible { background: var(--focus-face); }
-
-.admiral-report-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 10px;
-  margin-bottom: 8px;
-  padding-bottom: 6px;
-  border-bottom: 1px solid var(--hairline);
-}
-
-.admiral-report-label {
-  font-size: var(--t-xs);
-  font-weight: var(--weight-medium, 500);
-  color: var(--text-tertiary);
-  flex-shrink: 0;
-}
-
-.admiral-report-links {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 8px;
-  min-width: 0;
-}
+.admiral-delegation-drill-btn:focus-visible { box-shadow: var(--focus-face); }
 
 .admiral-report-link-group {
   display: inline-flex;
-  align-items: center;
-  gap: 4px;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 8px;
   min-width: 0;
+  max-width: 100%;
 }
 
-.admiral-report-link,
 .admiral-report-decide {
   display: inline-flex;
   align-items: center;
   gap: 5px;
   padding: 2px 6px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--radius-xs);
   background: transparent;
+  color: var(--conversation-accent);
   font-size: var(--t-xs);
   font-weight: var(--weight-medium, 500);
   cursor: pointer;
   outline: none;
 }
 
-.admiral-report-link {
-  color: var(--text-secondary);
-  max-width: 240px;
-}
-
-.admiral-report-link-text {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.admiral-report-decide {
-  color: var(--conversation-accent);
-}
-
-.admiral-report-link:hover,
 .admiral-report-decide:hover {
   background: var(--wash-hover);
   color: var(--text-primary);
 }
 
-.admiral-report-link:focus-visible,
 .admiral-report-decide:focus-visible {
-  background: var(--focus-face);
+  box-shadow: var(--focus-face);
 }
 
 .admiral-activity-search .commodore-objective-panel-filter-btn.is-active,
