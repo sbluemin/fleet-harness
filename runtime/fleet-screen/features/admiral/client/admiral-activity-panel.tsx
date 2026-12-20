@@ -1,10 +1,8 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   isTaskVisibleByDefault,
-  type AdmiralActivityItem,
   type AdmiralCommodoreObjectiveSummary,
   type AdmiralDelegation,
-  type AdmiralDelegationEvidence,
   type AdmiralDelegationStatus,
   type AdmiralOpenAsk,
   type AdmiralStarStatus,
@@ -35,11 +33,6 @@ import {
 } from "../../workspace/client/sidebar/side-bar-cluster-row.js";
 import { COMPACT_STATUS_CHIP_KEY, objectiveSummaryChipTone } from "../../objectives/client/objective-status-chip.js";
 import { SidebarToolUseTitle } from "../../workspace/client/sidebar/tool-use-title.js";
-import {
-  CommandBoardSheetFrame,
-  FoldSection,
-} from "../../workspace/client/command-board/command-board-card-sheet.js";
-import { BriefMarkdown } from "@fleet-console/markdown/brief";
 import { openCommodoreConversation } from "../../commodore/client/commodore-conversation-nav.js";
 import { openTaskforce, TaskforceStack } from "../../commodore/client/taskforce/taskforce.js";
 import { useTaskforces } from "../../commodore/client/taskforce/state.js";
@@ -55,18 +48,14 @@ import { admiralAccent } from "./admiral-accent.js";
 import { useAdmiralNavigation } from "./admiral-nav-context.js";
 import {
   acknowledgeAdmiral,
-  cacheAdmiralHistoryEntry,
-  hasUnacknowledgedTasks,
-  toggleAdmiralTaskExpanded,
   closeAdmiralRailDrawer,
   fetchAdmiralTaskHistory,
   focusAdmiralAsk,
+  hasUnacknowledgedTasks,
   isAdmiralRailVisible,
-  fetchAdmiralTaskSources,
   nextAdmiralTaskExpiryDelayMs,
-  openAdmiralRailOverview,
-  openAdmiralTaskDetail,
   setAdmiralRailOpen,
+  setAdmiralTaskExpanded,
   useAdmiralSnapshot,
 } from "./admiral-state.js";
 import { formatAdmiralRelativeTime, getAdmiralT, type AdmiralLanguage } from "./i18n.js";
@@ -133,11 +122,6 @@ function attentionLabel(reason: string | null, language: AdmiralLanguage) {
     case "commodore_undelivered": return t("admiral.rail.undelivered");
     default: return reason;
   }
-}
-
-function taskStatusLabel(task: AdmiralTask, language: AdmiralLanguage): string {
-  const t = getAdmiralT(language);
-  return t(`admiral.rail.taskStatus.${task.status}`);
 }
 
 function isExcludedDelegation(delegation: AdmiralDelegation): boolean {
@@ -217,7 +201,6 @@ export interface TaskCommodoreBranch {
   readonly directSummary: string | null;
   readonly latestReply: string | null;
   readonly results: readonly TaskDelegationResult[];
-  readonly evidence: readonly AdmiralDelegationEvidence[];
 }
 
 export type ResolvedSourceMessage =
@@ -320,8 +303,6 @@ export function buildTaskCommodoreBranches(
     const askSeen = new Set<string>();
     const openAsks: TaskOpenAskRef[] = [];
     const objectivesById = new Map<string, ResolvedTaskObjective>();
-    const evidenceSeen = new Set<string>();
-    const evidence: AdmiralDelegationEvidence[] = [];
     const results: TaskDelegationResult[] = [];
     const seenResultCopy = new Set<string>();
 
@@ -384,7 +365,6 @@ export function buildTaskCommodoreBranches(
 
       const delAttentionReason = delegation.attentionReason?.trim() || null;
       if (excluded || summaryCandidate || replyCandidate || delAttentionReason) {
-        // 대체 이력과 현재 결과는 따로 남긴다. 같은 문구는 branchDetail이 현재 결과를 먼저 보고 이력에서 지운다.
         const dedupKey = `${excluded ? "ex" : delegation.recoveredBy ? "rec" : "in"}\u0000${delegation.excludedByMessageSeq ?? ""}\u0000${summaryCandidate ?? ""}\u0000${replyCandidate ?? ""}\u0000${delAttentionReason ?? ""}`;
         if (!seenResultCopy.has(dedupKey)) {
           seenResultCopy.add(dedupKey);
@@ -403,16 +383,9 @@ export function buildTaskCommodoreBranches(
           });
         }
       }
-
-      for (const ev of delegation.evidence ?? []) {
-        const key = `${ev.kind}:${ev.objectiveId ?? ""}:${ev.commodoreId ?? ""}:${ev.label}:${ev.detail ?? ""}`;
-        if (evidenceSeen.has(key)) continue;
-        evidenceSeen.add(key);
-        evidence.push(ev);
-      }
     }
 
-    // 최신 결과를 먼저 보이고, 대체된 위임의 결과는 뒤로 보내 이력으로 접는다.
+    // 최신 결과를 먼저 보이고, 대체된 위임의 결과는 뒤로 보낸다.
     results.sort((a, b) => Number(a.recovered) - Number(b.recovered) || b.at - a.at);
 
     const isTaskforce = first.targetKind === "taskforce" && Boolean(first.taskforceId);
@@ -436,7 +409,6 @@ export function buildTaskCommodoreBranches(
       directSummary,
       latestReply,
       results,
-      evidence,
     });
   }
 
@@ -591,96 +563,6 @@ function AdmiralCompactObjectiveRow({
   );
 }
 
-function activityLabel(item: AdmiralActivityItem, language: AdmiralLanguage) {
-  const t = getAdmiralT(language);
-  switch (item.kind) {
-    case "delegation_created": return t("admiral.rail.delegated");
-    case "commodore_reply": return t("admiral.rail.replied");
-    case "commodore_ask": return t("admiral.status.waiting_input");
-    case "objective_update": return t("admiral.rail.objectiveUpdated");
-    case "turn_started": return t("admiral.status.working");
-    case "turn_completed":
-    case "delegation_completed": return t("admiral.status.completed");
-    case "turn_error": return t("admiral.status.failed");
-    default: return item.status ? delegationStatusLabel(item.status, language)
-      : t(item.kind === "delegation_attention" ? "admiral.rail.taskStatus.attention" : "admiral.rail.updated");
-  }
-}
-
-function activityTitle(item: AdmiralActivityItem, language: AdmiralLanguage) {
-  const name = item.kind === "objective_update" ? item.objectiveTitle : item.commodoreAlias;
-  return [name, activityLabel(item, language)].filter(Boolean).join(" · ");
-}
-
-interface MergedActivityRow extends AdmiralActivityItem {
-  readonly count: number;
-}
-
-function mergeRepeatedActivity(items: readonly AdmiralActivityItem[]): readonly MergedActivityRow[] {
-  const merged: MergedActivityRow[] = [];
-  for (const item of items) {
-    const prev = merged.at(-1);
-    const repeated = prev && prev.kind === item.kind && prev.status === item.status
-      && prev.delegationId === item.delegationId && prev.objectiveId === item.objectiveId
-      && prev.commodoreId === item.commodoreId && prev.title === item.title;
-    if (repeated) merged.pop();
-    merged.push({ ...item, count: repeated ? prev.count + 1 : 1 });
-  }
-  return merged;
-}
-
-/** 근거에는 목표 결과와 최근 응답의 앞 400자가 다시 들어온다. 원본과 제외 이력은 보존한다. */
-function branchDetail(branch: TaskCommodoreBranch, description: string) {
-  const titles = branch.objectives.flatMap((obj) => obj.title ? [obj.title] : []);
-  const singleTitle = branch.objectives.length === 1 ? titles[0] : null;
-  const seen = new Set([description.trim(), ...titles, ...branch.openAsks.flatMap(({ ask }) => [ask.reason, ask.questions[0]?.text])]);
-  function unique(text: string | null) {
-    if (!text || seen.has(text)) return null;
-    seen.add(text);
-    return text;
-  }
-  const attentionReason = unique(branch.attentionReason);
-  const results = branch.results.flatMap((result) => {
-    if (result.excluded) return [result];
-    // 여러 목표의 결과는 각각 어느 목표에 속하는지 알 수 있도록 제목을 유지한다.
-    const summary = unique(singleTitle && result.summary?.startsWith(singleTitle + " · ")
-      ? result.summary.slice(singleTitle.length + 3) : result.summary);
-    const latestReply = unique(result.latestReply);
-    const reason = unique(result.attentionReason);
-    return summary || latestReply || reason ? [{ ...result, summary, latestReply, attentionReason: reason }] : [];
-  });
-
-  const objectiveIds = new Set(branch.objectives.map((obj) => obj.objectiveId));
-  const copy = branch.results.flatMap((r) => [r.summary, r.latestReply]).filter((text): text is string => !!text);
-  const parts = copy.flatMap((text) => text.split(/\n| · /));
-  const replyPreviews = new Set(copy.map((text) => text.slice(0, 400).trim()));
-  const evidence = branch.evidence.flatMap((ev) => {
-    const target = ev.commodoreId ?? branch.commodoreId;
-    const linked = ev.objectiveId
-      ? objectiveIds.has(ev.objectiveId)
-      : (Boolean(ev.taskforceId) && ev.taskforceId === branch.taskforceId) || target === branch.commodoreId;
-    if (ev.objectiveId) objectiveIds.add(ev.objectiveId);
-    let detail = ev.detail?.trim();
-    if (ev.kind === "objective" && detail) {
-      // 목표 요약은 제목·기록·결과 순서, 근거는 상태·결과·기록 순서다.
-      const fields = detail.replace(/^(?:open|done|archived)(?: · |$)/, "").split(" · ");
-      detail = fields.filter((field, i) => {
-        if (parts.includes(field) || titles.includes(field)) return false;
-        const clipped = ev.detail?.length === 400 && i === fields.length - 1;
-        return !clipped || !parts.some((part) => part.startsWith(field));
-      }).join(" · ");
-    }
-    if (ev.kind === "commodore_reply" && detail) {
-      const replyDetail = detail;
-      if (replyPreviews.has(replyDetail) || copy.some((text) => text.includes(replyDetail))) detail = "";
-    }
-    const label = !linked ? ev.label : ev.kind === "note" ? unique(ev.label) : null;
-    const body = unique(detail || null);
-    return label || body ? [{ ...ev, label, detail: body, linked, target }] : [];
-  });
-  return { attentionReason, results, evidence };
-}
-
 const ActivityTabGlyph = () => (
   <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     <path d="M2 8.5h2.7l1.6-4.2 2.4 7.4 1.7-3.2H14" />
@@ -692,486 +574,6 @@ const RowChevronGlyph = () => (
     <path d="m6 4.2 4 3.8-4 3.8" />
   </svg>
 );
-
-const SourceQuoteGlyph = () => (
-  <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    <path d="M3 4.5h10v7H6.5L3 13.5v-9Z" />
-  </svg>
-);
-
-const TimelineGlyph = () => (
-  <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    <circle cx="8" cy="8" r="5.5" />
-    <path d="M8 5v3l2.2 1.3" />
-  </svg>
-);
-
-const ObjectiveGlyph = () => (
-  <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    <circle cx="8" cy="8" r="5.5" />
-    <circle cx="8" cy="8" r="2.2" />
-  </svg>
-);
-
-const AskGlyph = () => (
-  <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    <circle cx="8" cy="8" r="5.5" />
-    <path d="M8 5.2v3.3M8 11h.01" />
-  </svg>
-);
-
-function ExternalGlyph() {
-  return (
-    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M6.5 3.5h6v6M12.5 3.5 5.5 10.5M3.5 6.5v6h6" />
-    </svg>
-  );
-}
-
-function AdmiralTaskDetailSheet({
-  task,
-  branches,
-  liveObjectiveRowsById,
-  sourceMessages,
-  timeline,
-  language,
-  onClose,
-  onOpenObjective,
-  onDecide,
-}: {
-  readonly task: AdmiralTask;
-  readonly branches: readonly TaskCommodoreBranch[];
-  readonly liveObjectiveRowsById: ReadonlyMap<string, SideBarRowItem>;
-  readonly sourceMessages: readonly ResolvedSourceMessage[];
-  readonly timeline: readonly MergedActivityRow[];
-  readonly language: AdmiralLanguage;
-  readonly onClose: () => void;
-  readonly onOpenObjective: (objectiveId: string, commodoreId: string) => void;
-  readonly onDecide: (delegationId: string, askId: string) => void;
-}) {
-  const t = getAdmiralT(language);
-  const nav = useAdmiralNavigation();
-  const [sectionsOpen, setSectionsOpen] = useState<Readonly<Record<string, boolean>>>({
-    asks: true,
-    delegations: true,
-    source: false,
-    timeline: false,
-  });
-  const toggleSection = (key: string) => {
-    setSectionsOpen((prev) => ({ ...prev, [key]: !(prev[key] ?? true) }));
-  };
-
-  const allAsks = useMemo(
-    () => branches.flatMap((branch) => branch.openAsks),
-    [branches],
-  );
-  const totalObjectives = useMemo(
-    () => branches.reduce((acc, branch) => acc + branch.objectives.length, 0),
-    [branches],
-  );
-  const noneLabel = language === "ko" ? "없음" : "None";
-  const statusText = taskStatusLabel(task, language);
-  const commodoreBranchCount = branches.filter((b) => b.targetKind !== "taskforce").length;
-  const taskforceBranchCount = branches.filter((b) => b.targetKind === "taskforce").length;
-  const commodoreText = commodoreBranchCount === 1
-    ? t("admiral.rail.commodoreCountOne")
-    : commodoreBranchCount > 1
-      ? t("admiral.rail.commodoreCount", { n: commodoreBranchCount })
-      : null;
-  const taskforceText = taskforceBranchCount === 1
-    ? t("admiral.rail.taskforceCountOne")
-    : taskforceBranchCount > 1
-      ? t("admiral.rail.taskforceCount", { n: taskforceBranchCount })
-      : null;
-  const metaParts = [
-    statusText,
-    task.archivedAt !== undefined ? t("admiral.rail.archivedTag") : null,
-    commodoreText,
-    taskforceText,
-    totalObjectives === 1 ? t("admiral.rail.objectiveCountOne")
-      : totalObjectives > 0 ? t("admiral.rail.objectiveCount", { n: totalObjectives }) : null,
-    formatAdmiralRelativeTime(task.completedAt ?? task.updatedAt, language),
-  ].filter(Boolean);
-
-  // 원문만 별도로 읽어 대화의 스크롤 위치와 이전 페이지 커서를 유지한다.
-  const [sources, setSources] = useState<readonly AdmiralTranscriptEntry[]>([]);
-  const [more, setMore] = useState(true);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState(false);
-  const loadSources = async () => {
-    setLoading(true);
-    setError(false);
-    try {
-      const page = await fetchAdmiralTaskSources(task.id, sources[0]?.seq);
-      setSources((items) => [...page.entries, ...items]);
-      setMore(page.hasMore);
-    } catch {
-      setError(true);
-    } finally {
-      setLoading(false);
-    }
-  };
-  const retrieved = new Map(sources.map((item) => [item.seq, item]));
-  const hasClearedSource = sourceMessages.some((item) => item.kind === "cleared");
-  const hasUnloadedSource = sourceMessages.some((item) => item.kind === "unloaded" && !retrieved.has(item.seq));
-  const resolvedSources = sourceMessages.flatMap((item) => {
-    if (item.kind === "resolved") return [item];
-    const entry = retrieved.get(item.seq);
-    return item.kind === "unloaded" && entry?.kind === "message"
-      ? [{ seq: entry.seq, text: entry.text, at: entry.at }] : [];
-  });
-  const excludedSourceSeqs = useMemo(() => {
-    const set = new Set<number>();
-    for (const branch of branches) {
-      for (const res of branch.results) {
-        if (res.excluded && res.excludedByMessageSeq !== undefined) {
-          set.add(res.excludedByMessageSeq);
-        }
-      }
-    }
-    return set;
-  }, [branches]);
-  const sourceList = useRef<HTMLDivElement>(null);
-  const [sourceTarget, setSourceTarget] = useState<number | null>(null);
-  const revealSourceSeq = (seq: number) => {
-    setSourceTarget(seq);
-    setSectionsOpen((prev) => ({ ...prev, source: true }));
-    const missing = sourceMessages.some((item) => item.seq === seq && item.kind === "unloaded" && !retrieved.has(seq));
-    if (missing && more && !loading) {
-      void loadSources();
-    }
-  };
-  useEffect(() => {
-    if (sourceTarget === null || !sectionsOpen.source || loading) return;
-    const frame = window.requestAnimationFrame(() => {
-      const source = sourceList.current?.querySelector(`[data-source-seq="${sourceTarget}"]`);
-      (source ?? sourceList.current)?.scrollIntoView?.({ block: "nearest" });
-      if (source) setSourceTarget(null);
-    });
-    return () => window.cancelAnimationFrame(frame);
-  }, [sourceTarget, sectionsOpen.source, loading]);
-
-  return (
-    <CommandBoardSheetFrame
-      sheetId={`task:${task.id}`}
-      detailHost="admiral"
-      title={`${task.emoji} ${task.title}`.trim()}
-      backLabel={t("admiral.rail.backAria")}
-      backTitle={t("admiral.rail.backAria")}
-      onClose={onClose}
-      testId="admiral-activity-detail"
-    >
-      <div className="command-board-sheet-body">
-        <div className="command-board-sheet-columns" data-detail-scroll="">
-          <aside className="command-board-sheet-context">
-            <div className="command-board-sheet-summary">
-              <div className="command-board-sheet-context-head">
-                <span className="command-board-sheet-context-meta">
-                  {metaParts.join(" · ")}
-                </span>
-              </div>
-            </div>
-          </aside>
-
-          <div className="command-board-sheet-main admiral-detail-main">
-            {task.description.trim() && task.description.trim() !== task.title.trim() ? (
-              <BriefMarkdown
-                text={task.description}
-                role="group"
-                aria-label={t("admiral.rail.summaryHeading")}
-                className="admiral-detail-summary"
-                data-testid="admiral-task-summary-text"
-              />
-            ) : null}
-
-            {allAsks.length > 0 ? (
-              <FoldSection
-                section="asks"
-                glyph={<AskGlyph />}
-                title={t("admiral.rail.asksHeading")}
-                meta={<span className="command-board-sheet-sec-meta">{allAsks.length}</span>}
-                empty={false}
-                noneLabel={noneLabel}
-                open={sectionsOpen.asks ?? true}
-                onToggle={() => toggleSection("asks")}
-              >
-                <ul className="admiral-sheet-list" data-testid="admiral-detail-asks-list">
-                  {allAsks.map(({ delegationId, commodoreAlias, taskforceName, ask }) => (
-                    <li key={`${delegationId}:${ask.id}`} className="admiral-sheet-item">
-                      <div className="admiral-sheet-item-head">
-                        <div className="admiral-sheet-ask">
-                          <span>{taskforceName ? `${taskforceName} · ${commodoreAlias}` : commodoreAlias}</span>
-                          <BriefMarkdown text={ask.questions[0]?.text || ask.reason} />
-                        </div>
-                        <button
-                          type="button"
-                          className="admiral-sheet-item-action"
-                          data-testid={`admiral-detail-ask-decide-${ask.id}`}
-                          onClick={() => onDecide(delegationId, ask.id)}
-                        >
-                          {t("admiral.rail.action.decide")}
-                        </button>
-                      </div>
-                      {ask.reason && ask.reason !== ask.questions[0]?.text ? (
-                        <BriefMarkdown className="admiral-sheet-item-meta" text={ask.reason} />
-                      ) : null}
-                    </li>
-                  ))}
-                </ul>
-              </FoldSection>
-            ) : null}
-
-            {branches.length > 0 ? (
-              <FoldSection
-                section="delegations"
-                glyph={<ObjectiveGlyph />}
-                title={t("admiral.rail.delegationsHeading")}
-                empty={false}
-                noneLabel={noneLabel}
-                open={sectionsOpen.delegations ?? true}
-                onToggle={() => toggleSection("delegations")}
-              >
-                <ul className="admiral-sheet-list" data-testid="admiral-detail-delegations-list">
-                  {branches.map((branch) => {
-                    const { attentionReason, results, evidence } = branchDetail(branch, task.description);
-                    const renderResult = (res: (typeof results)[number]) => (
-                      <div
-                        key={res.delegationId}
-                        className={`admiral-sheet-result-entry${res.excluded ? " is-excluded" : ""}`}
-                        data-delegation-excluded={res.excluded ? "true" : undefined}
-                      >
-                        {res.excluded ? (
-                          <div className="admiral-sheet-excluded-row">
-                            <span className="admiral-sheet-excluded-tag" data-testid="admiral-excluded-badge">
-                              {t("admiral.status.excluded")}
-                            </span>
-                            {res.excludedByMessageSeq !== undefined ? (
-                              <button
-                                type="button"
-                                className="admiral-sheet-item-action"
-                                data-testid={`admiral-excluded-source-link-${res.excludedByMessageSeq}`}
-                                onClick={() => revealSourceSeq(res.excludedByMessageSeq!)}
-                              >
-                                {t("admiral.rail.excludedSourceLink")}
-                              </button>
-                            ) : null}
-                          </div>
-                        ) : null}
-                        {res.attentionReason ? (
-                          <BriefMarkdown
-                            className={`admiral-sheet-item-meta${res.excluded || res.recovered ? "" : " admiral-sheet-attention-copy"}`}
-                            text={attentionLabel(res.attentionReason, language)!}
-                          />
-                        ) : null}
-                        {res.summary ? (
-                          <BriefMarkdown className={res.excluded || res.recovered ? "admiral-sheet-item-meta" : "admiral-sheet-branch-copy"} text={res.summary} />
-                        ) : null}
-                        {res.latestReply ? <BriefMarkdown className="admiral-sheet-item-meta" text={res.latestReply} /> : null}
-                      </div>
-                    );
-                    const branchStatusText = branch.allExcluded
-                      ? t("admiral.status.excluded")
-                      : branch.recovered && branch.status === "completed"
-                        ? t(branch.retried ? "admiral.status.recovered" : "admiral.status.superseded")
-                        : delegationStatusLabel(branch.status, language);
-                    return (
-                      <li
-                        key={branch.commodoreId}
-                        className="admiral-sheet-item admiral-sheet-branch"
-                        data-admiral-branch-commodore={branch.commodoreId}
-                      >
-                        <div className="admiral-sheet-item-head">
-                          <button
-                            type="button"
-                            className="admiral-sheet-branch-name admiral-sheet-identity"
-                            data-testid="admiral-drilldown-link"
-                            title={branch.targetKind === "taskforce" ? t("admiral.rail.action.openTaskforce") : t("admiral.rail.action.openCommodore")}
-                            onClick={() => {
-                              if (branch.targetKind === "taskforce" && branch.taskforceId) {
-                                if (nav?.openTaskforce) nav.openTaskforce(branch.taskforceId);
-                                else openTaskforce(branch.taskforceId);
-                              } else if (nav?.openCommodore) {
-                                nav.openCommodore(branch.commodoreId);
-                              } else {
-                                openCommodoreConversation(branch.commodoreId);
-                              }
-                            }}
-                          >
-                            {branch.targetKind === "taskforce" && branch.taskforceMemberIds?.length ? (
-                              <TaskforceStack members={branch.taskforceMemberIds} size={22} />
-                            ) : (
-                              <KeyedAvatar
-                                avatarKey={commodoreAvatarKey(branch.commodoreId)}
-                                role="commodore"
-                                state={branchMongleState(branch)}
-                                size={22}
-                                label={branch.commodoreAlias}
-                                decorative
-                                className="admiral-sheet-branch-avatar"
-                              />
-                            )}
-                            <span className="admiral-sheet-item-title">{branch.commodoreAlias}</span>
-                            <span className="admiral-sheet-branch-status">{branchStatusText}</span>
-                          </button>
-                        </div>
-
-                        {attentionReason ? (
-                          <BriefMarkdown
-                            className="admiral-sheet-item-meta admiral-sheet-attention-copy"
-                            text={attentionLabel(attentionReason, language)!}
-                          />
-                        ) : null}
-
-                        {branch.objectives.length > 0 ? (
-                          <ul className="admiral-sheet-sublist" data-testid="admiral-detail-objectives-list">
-                            {branch.objectives.map((objective) => (
-                              <li
-                                key={objective.objectiveId}
-                                className="admiral-sheet-subitem"
-                                data-admiral-objective-item={objective.objectiveId}
-                              >
-                                <AdmiralCompactObjectiveRow
-                                  objective={objective}
-                                  liveItem={liveObjectiveRowsById.get(objective.objectiveId) ?? null}
-                                  language={language}
-                                  onOpen={() => onOpenObjective(objective.objectiveId, objective.commodoreId ?? branch.commodoreId)}
-                                />
-                              </li>
-                            ))}
-                          </ul>
-                        ) : (
-                          <p className="admiral-sheet-item-meta">
-                            {t("admiral.rail.directResult")}
-                          </p>
-                        )}
-
-                        {results.length > 0 ? (
-                          <div className="admiral-sheet-results" data-testid="admiral-branch-results">
-                            {results.filter((res) => !res.recovered).map(renderResult)}
-                            {results.some((res) => res.recovered) ? (
-                              <details className="admiral-sheet-history" data-testid="admiral-superseded-history">
-                                <summary className="admiral-sheet-item-meta">
-                                  {t("admiral.rail.supersededHistory", { n: results.filter((res) => res.recovered).length })}
-                                </summary>
-                                {results.filter((res) => res.recovered).map(renderResult)}
-                              </details>
-                            ) : null}
-                          </div>
-                        ) : null}
-
-                        {evidence.map((ev, idx) => (
-                          <div key={`${ev.kind}-${idx}`} className="admiral-sheet-item-meta">
-                            {ev.label && (ev.linked ? <BriefMarkdown text={ev.label} /> : (
-                              <button
-                                type="button"
-                                className="admiral-sheet-item-action admiral-evidence-link"
-                                data-testid="admiral-drilldown-link"
-                                onClick={() => ev.objectiveId
-                                  ? onOpenObjective(ev.objectiveId, ev.target)
-                                  : nav?.openCommodore
-                                    ? nav.openCommodore(ev.target)
-                                    : openCommodoreConversation(ev.target)}
-                              >
-                                {ev.label}
-                                <ExternalGlyph />
-                              </button>
-                            ))}
-                            {ev.detail && <BriefMarkdown text={ev.detail} />}
-                          </div>
-                        ))}
-                      </li>
-                    );
-                  })}
-                </ul>
-              </FoldSection>
-            ) : null}
-
-            {sourceMessages.length > 0 ? (
-              <FoldSection
-                section="source"
-                glyph={<SourceQuoteGlyph />}
-                title={t("admiral.rail.sourceRequestHeading")}
-                meta={resolvedSources.length > 0 ? <span className="command-board-sheet-sec-meta">{resolvedSources.length}</span> : undefined}
-                empty={false}
-                noneLabel={noneLabel}
-                open={sectionsOpen.source ?? false}
-                onToggle={() => toggleSection("source")}
-              >
-                <div ref={sourceList} className="admiral-source-list" data-testid="admiral-task-source-requests">
-                  {resolvedSources.map((msg) => (
-                    <blockquote
-                      key={msg.seq}
-                      id={`admiral-source-seq-${msg.seq}`}
-                      data-source-seq={msg.seq}
-                      className="admiral-source-quote"
-                    >
-                      <p className="admiral-source-quote-text">{msg.text}</p>
-                      <footer className="admiral-source-quote-meta">
-                        {excludedSourceSeqs.has(msg.seq)
-                          ? `${t("admiral.status.excluded")} · ${formatAdmiralRelativeTime(msg.at, language)}`
-                          : formatAdmiralRelativeTime(msg.at, language)}
-                      </footer>
-                    </blockquote>
-                  ))}
-                  {hasClearedSource ? (
-                    <p className="admiral-sheet-item-meta" data-testid="admiral-source-cleared-note">
-                      {t("admiral.rail.sourceRequestCleared")}
-                    </p>
-                  ) : null}
-                  {hasUnloadedSource ? (
-                    <div className="admiral-source-unloaded">
-                      {!more || error ? <p className="admiral-sheet-item-meta">{t("admiral.rail.sourceRequestUnavailable")}</p> : null}
-                      {more ? (
-                        <button
-                          type="button"
-                          className="admiral-sheet-item-action"
-                          disabled={loading}
-                          onClick={() => void loadSources()}
-                        >
-                          {loading ? t("admiral.conversation.loadingOlder") : t("admiral.rail.sourceRequestLoadOlder")}
-                        </button>
-                      ) : null}
-                    </div>
-                  ) : null}
-                </div>
-              </FoldSection>
-            ) : null}
-
-            {timeline.length > 0 ? (
-              <FoldSection
-                section="timeline"
-                glyph={<TimelineGlyph />}
-                title={t("admiral.rail.timelineHeading")}
-                meta={<span className="command-board-sheet-sec-meta">{timeline.length}</span>}
-                empty={false}
-                noneLabel={noneLabel}
-                open={sectionsOpen.timeline ?? false}
-                onToggle={() => toggleSection("timeline")}
-              >
-                <ol className="admiral-timeline-list">
-                  {timeline.map((row) => (
-                    <li key={row.id} className="admiral-timeline-row">
-                      <span className="admiral-timeline-dot" aria-hidden="true" />
-                      <div className="admiral-timeline-body">
-                        <div className="admiral-timeline-head">
-                          <span className="admiral-timeline-title">{activityTitle(row, language)}</span>
-                          <span className="admiral-timeline-time">
-                            {formatAdmiralRelativeTime(row.at, language)}
-                            {row.count > 1 ? ` ${t("admiral.rail.repeatCount", { n: row.count })}` : ""}
-                          </span>
-                        </div>
-                      </div>
-                    </li>
-                  ))}
-                </ol>
-              </FoldSection>
-            ) : null}
-          </div>
-        </div>
-      </div>
-    </CommandBoardSheetFrame>
-  );
-}
 
 /**
  * 제독 우측 활동 패널.
@@ -1227,6 +629,31 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
   const [historyLoadingMore, setHistoryLoadingMore] = useState(false);
   const searchSeqRef = useRef(0);
   const prevConnectionEpochRef = useRef(snap.connectionEpoch);
+  const prevRailOpenNonceRef = useRef(snap.railOpenRequestNonce);
+  const listContainerRef = useRef<HTMLDivElement | null>(null);
+  const [revealedTaskId, setRevealedTaskId] = useState<string | null>(null);
+
+  // 대화 위임 링크 등으로 특정 태스크 노출이 요청되면 검색·필터·접힌 섹션을 풀어 해당 태스크를 보여 준다.
+  useEffect(() => {
+    if (snap.railOpenRequestNonce === prevRailOpenNonceRef.current) return;
+    prevRailOpenNonceRef.current = snap.railOpenRequestNonce;
+    const targetId = snap.revealTaskId;
+    if (!targetId) return;
+    setQuery("");
+    setFilter("all");
+    setSectionOpenState({ attention: true, active: true, recent: true });
+    setRevealedTaskId(targetId);
+    const frame = window.requestAnimationFrame(() => {
+      const items = listContainerRef.current?.querySelectorAll("[data-admiral-task-item]") ?? [];
+      for (const el of items) {
+        if (el.getAttribute("data-admiral-task-item") === targetId) {
+          el.scrollIntoView?.({ block: "nearest" });
+          break;
+        }
+      }
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [snap.railOpenRequestNonce, snap.revealTaskId]);
 
   // 켜둔 화면에서도 완료·취소 24시간 경과 시 자동으로 목록을 갱신한다.
   const tasks = state?.tasks ?? [];
@@ -1256,6 +683,7 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
     setHistoryNextOffset(undefined);
     setHistoryLoading(false);
     setHistoryLoadingMore(false);
+    setRevealedTaskId(null);
   }, [snap.connectionEpoch]);
 
   // 검색어 입력 시 디바운스 후 서버 과거 기록(200건 밖 포함)을 조회한다. 응답 역전·clear·연결 전환 유출을 차단한다.
@@ -1330,10 +758,9 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
   const delegationsById = useMemo(() => {
     const map = new Map<string, AdmiralDelegation>();
     for (const item of historySearchDelegations) map.set(item.id, item);
-    for (const item of snap.historyDelegations) map.set(item.id, item);
     for (const item of delegations) map.set(item.id, item);
     return map;
-  }, [delegations, snap.historyDelegations, historySearchDelegations]);
+  }, [delegations, historySearchDelegations]);
 
   const commodoreObjectiveMap = useMemo(() => {
     const map = new Map<string, AdmiralCommodoreObjectiveSummary>();
@@ -1439,18 +866,6 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
     return out;
   }, [isSearching, historySearchTasks, localTaskIds, buildRow, finishedRevision]);
 
-  const cachedHistoryRows = useMemo(() => {
-    void finishedRevision;
-    const seen = new Set(localTaskIds);
-    const out: ReturnType<typeof buildRow>[] = [];
-    for (const task of snap.historyTasks) {
-      if (seen.has(task.id)) continue;
-      seen.add(task.id);
-      out.push(buildRow(task, false));
-    }
-    return out;
-  }, [snap.historyTasks, localTaskIds, buildRow, finishedRevision]);
-
   const matchesQuery = useCallback((row: (typeof taskRows)[number]): boolean => {
     if (!normalizedQuery) return true;
     const { task, branches, sourceMessages } = row;
@@ -1477,8 +892,8 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
   const candidateRows = useMemo(
     () => (isSearching
       ? [...taskRows.filter(matchesQuery), ...historySearchRows]
-      : taskRows.filter((row) => row.visibleByDefault)),
-    [taskRows, historySearchRows, isSearching, matchesQuery],
+      : taskRows.filter((row) => row.visibleByDefault || row.task.id === revealedTaskId)),
+    [taskRows, historySearchRows, isSearching, matchesQuery, revealedTaskId],
   );
 
   const localHiddenCount = useMemo(
@@ -1510,46 +925,11 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
     + (showRecent ? recentRows.length : 0);
   const baseTotalCount = isSearching ? candidateRows.length : (taskRows.length - localHiddenCount);
 
-  const detailTaskId = snap.railView.kind === "task" ? snap.railView.taskId : null;
-  const selectedRow = detailTaskId !== null
-    ? (taskRows.find((row) => row.task.id === detailTaskId)
-      ?? historySearchRows.find((row) => row.task.id === detailTaskId)
-      ?? cachedHistoryRows.find((row) => row.task.id === detailTaskId)
-      ?? null)
-    : null;
-  const detailOpen = selectedRow !== null;
-
-  const detailTimeline = useMemo(() => {
-    if (!selectedRow || !state) return [];
-    const delegationIds = new Set(selectedRow.task.delegationIds);
-    const objectiveIds = new Set(
-      selectedRow.branches.flatMap((branch) => branch.objectives.map((obj) => obj.objectiveId)),
-    );
-    const matching = state.activity
-      .filter((item) =>
-        (item.delegationId !== undefined && delegationIds.has(item.delegationId))
-        || (item.objectiveId !== undefined && objectiveIds.has(item.objectiveId)),
-      )
-      .slice()
-      .reverse();
-    return mergeRepeatedActivity(matching);
-  }, [selectedRow, state]);
-
   const handleDecideAsk = useCallback((delegationId: string, askId: string) => {
     if (isEmbedded) onEmbeddedClose?.();
     else if (isDrawerViewport) closeAdmiralRailDrawer();
     focusAdmiralAsk(delegationId, askId);
   }, [isDrawerViewport, isEmbedded, onEmbeddedClose]);
-
-  const handleOpenTaskRow = useCallback((row: (typeof taskRows)[number]) => {
-    if (!localTaskIds.has(row.task.id)) {
-      const rowDelegations = row.task.delegationIds
-        .map((id) => delegationsById.get(id))
-        .filter((item): item is AdmiralDelegation => item !== undefined);
-      cacheAdmiralHistoryEntry(row.task, rowDelegations);
-    }
-    openAdmiralTaskDetail(row.task.id, isDrawerViewport);
-  }, [localTaskIds, delegationsById, isDrawerViewport]);
 
   const handleOpenObjective = useCallback((objectiveId: string, commodoreId: string) => {
     if (isEmbedded) onEmbeddedClose?.();
@@ -1569,16 +949,12 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
   const handleEscape = useCallback((event: globalThis.KeyboardEvent) => {
     event.preventDefault();
     event.stopPropagation();
-    if (detailOpen) {
-      openAdmiralRailOverview(isDrawerViewport);
-      return;
-    }
     if (isEmbedded) {
       onEmbeddedClose?.();
       return;
     }
     setAdmiralRailOpen(false, isDrawerViewport);
-  }, [detailOpen, isDrawerViewport, isEmbedded, onEmbeddedClose]);
+  }, [isDrawerViewport, isEmbedded, onEmbeddedClose]);
 
   const toggleSection = useCallback((section: ActivitySectionKey) => {
     setSectionOpenState((prev) => ({ ...prev, [section]: !prev[section] }));
@@ -1598,11 +974,14 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
     const { task, branches, attention, visibleByDefault } = row;
     const isArchivedMatch = !visibleByDefault;
     const dotClass = taskDotClass(task, attention, branches);
-    const foldable = task.status === "completed" && !attention
+    const defaultCollapsed = task.status === "completed" && !attention
       && (task.completedAt ?? task.updatedAt) <= (state?.lastAcknowledgedAt ?? 0);
-    const collapsed = foldable && !snap.expandedTaskIds.has(task.id);
-    const conclusion = collapsed ? taskConclusion(branches, language) : null;
-    const subtext = collapsed ? conclusion : task.description;
+    const foldOverride = snap.taskFoldOverrides.get(task.id);
+    const collapsed = foldOverride !== undefined ? !foldOverride : defaultCollapsed;
+    const conclusion = collapsed && task.status === "completed" && !attention
+      ? taskConclusion(branches, language)
+      : null;
+    const subtext = conclusion ?? task.description;
     const timeText = formatAdmiralRelativeTime(task.completedAt ?? task.updatedAt, language, now);
     const metaLabel = isArchivedMatch
       ? `${t("admiral.rail.archivedTag")} · ${timeText}`
@@ -1615,44 +994,31 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
         data-admiral-task-item={task.id}
         data-task-status={task.status}
       >
-        <div className="admiral-task-heading">
-          <button
-            type="button"
-            className="admiral-task-head"
-            data-testid="admiral-task-row"
-            aria-expanded={foldable ? !collapsed : undefined}
-            title={collapsed ? `${task.title} · ${conclusion} · ${metaLabel}` : undefined}
-            onClick={() => foldable ? toggleAdmiralTaskExpanded(task.id) : handleOpenTaskRow(row)}
-          >
-            <span className="admiral-task-emoji-wrap" aria-hidden="true">
-              <span className="admiral-task-emoji">{task.emoji}</span>
-              <span className={`admiral-task-status-pin admiral-rail-status-dot ${dotClass}`} />
+        <button
+          type="button"
+          className="admiral-task-head"
+          data-testid="admiral-task-row"
+          aria-expanded={!collapsed}
+          title={collapsed && subtext ? `${task.title} · ${subtext} · ${metaLabel}` : undefined}
+          onClick={() => setAdmiralTaskExpanded(task.id, collapsed)}
+        >
+          <span className="admiral-task-emoji-wrap" aria-hidden="true">
+            <span className="admiral-task-emoji">{task.emoji}</span>
+            <span className={`admiral-task-status-pin admiral-rail-status-dot ${dotClass}`} />
+          </span>
+          <span className="admiral-task-head-text">
+            <span className="admiral-task-title-line">
+              <span className="admiral-task-title">{task.title}</span>
+              <span className="admiral-task-time">{metaLabel}</span>
             </span>
-            <span className="admiral-task-head-text">
-              <span className="admiral-task-title-line">
-                <span className="admiral-task-title">{task.title}</span>
-                <span className="admiral-task-time">{metaLabel}</span>
-              </span>
-              {subtext ? (
-                <span className="admiral-task-desc">{subtext}</span>
-              ) : null}
-            </span>
-            <span className="commodore-objective-panel-chevron" aria-hidden="true">
-              <RowChevronGlyph />
-            </span>
-          </button>
-          {foldable && !collapsed ? (
-            <button
-              type="button"
-              className="admiral-task-detail-link"
-              aria-label={t("admiral.rail.viewDetails", { title: task.title })}
-              title={t("admiral.rail.viewDetails", { title: task.title })}
-              onClick={() => handleOpenTaskRow(row)}
-            >
-              {t("admiral.rail.details")}
-            </button>
-          ) : null}
-        </div>
+            {subtext ? (
+              <span className="admiral-task-desc">{subtext}</span>
+            ) : null}
+          </span>
+          <span className="commodore-objective-panel-chevron" aria-hidden="true">
+            <RowChevronGlyph />
+          </span>
+        </button>
 
         {!collapsed && branches.length > 0 ? (
           <ul className="admiral-task-tree" aria-label={t("admiral.rail.delegationsHeading")}>
@@ -1715,13 +1081,12 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
                         {t("admiral.rail.action.decideShort")}
                       </button>
                     ) : directPreview ? (
-                      <button
-                        type="button"
+                      <span
                         className="admiral-task-direct-preview"
-                        onClick={() => openAdmiralTaskDetail(task.id, isDrawerViewport, branch.delegations[0]?.id)}
+                        title={stripMarkdownToPlainText(directPreview)}
                       >
                         {stripMarkdownToPlainText(directPreview)}
-                      </button>
+                      </span>
                     ) : null}
                   </div>
 
@@ -1761,7 +1126,7 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
       areaWidth={areaWidth}
       language={language}
       accent={admiralAccent}
-      panelMode={detailOpen ? "detail" : "list"}
+      panelMode="list"
       closeButtonRef={closeButtonRef}
       onCloseDrawer={handleClose}
       onEscape={handleEscape}
@@ -1844,7 +1209,7 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
           </div>
 
           <div className="commodore-objective-panel-stage">
-            <div className="commodore-objective-panel-list" inert={detailOpen}>
+            <div ref={listContainerRef} className="commodore-objective-panel-list">
               <div className="commodore-objective-panel-list-content">
                 {visibleCount === 0 ? (
                   <div className="admiral-panel-empty-wrap">
@@ -1927,23 +1292,6 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
                   </div>
                 ) : null}
               </div>
-            </div>
-
-            <div className="commodore-objective-panel-detail" inert={!detailOpen}>
-              {selectedRow ? (
-                <AdmiralTaskDetailSheet
-                  key={`${snap.connectionEpoch}:${clearedThrough}:${selectedRow.task.id}`}
-                  task={selectedRow.task}
-                  branches={selectedRow.branches}
-                  liveObjectiveRowsById={liveObjectiveRowsById}
-                  sourceMessages={selectedRow.sourceMessages}
-                  timeline={detailTimeline}
-                  language={language}
-                  onClose={() => openAdmiralRailOverview(isDrawerViewport)}
-                  onOpenObjective={handleOpenObjective}
-                  onDecide={handleDecideAsk}
-                />
-              ) : null}
             </div>
           </div>
         </>
