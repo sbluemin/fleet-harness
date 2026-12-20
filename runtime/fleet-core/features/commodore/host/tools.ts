@@ -1,4 +1,4 @@
-import { nextRoutineAt } from "../shared/routines.js";
+import { nextRoutineAt } from "../../execution/host/agent/resident-routines.js";
 
 import type { ConsoleMcpTool } from "../../execution/shared/tools.js";
 import { defineConsoleTool } from "../../execution/shared/actions.js";

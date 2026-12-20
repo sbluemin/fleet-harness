@@ -16,7 +16,7 @@ import {
   type AdmiralStyleResponse,
 } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import { OBJECTIVE_CHANNEL } from "@fleet-console/protocol/features/objectives/shared/types";
-import { COMMODORE_CHANNEL, type CommodoreTranscriptEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
+import { COMMODORE_CHANNEL, type CommodoreEvent, type CommodoreTranscriptEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { DEFAULT_EXPERIMENT_SETTINGS, type ConsoleExperimentSettings } from "@fleet-console/protocol/features/settings/shared/experiments";
 import { createAdmiralFeature, type AdmiralCommodorePort, type AdmiralObjectivesPort } from "../features/admiral/host/index.js";
 import { createCommodoreRoutes } from "../features/commodore/host/routes.js";
@@ -25,8 +25,8 @@ import type { ConsoleResidentAgentHost, ConsoleResidentOptions } from "../featur
 import type { AgentInput } from "../features/execution/shared/agent.js";
 import { createLaunchAttachmentStore } from "../features/execution/host/agent/launch-attachments.js";
 import type { ConsoleMcpTool } from "../features/execution/shared/tools.js";
-import { ADMIRAL_QUERY_BUILTINS, admiralQueryPrompt, createAdmiralQueryRunner } from "../features/commodore/host/admiral-query.js";
-import { createCommodoreTools } from "../features/commodore/host/tools.js";
+import { createAdmiralMailbox } from "../features/commodore/host/admiral-query.js";
+import { COALESCE_MS, createCommodoreSupervisor } from "../features/commodore/host/supervisor.js";
 import { createCommodoreManagementTools } from "../features/commodore/host/console-tools.js";
 import { QUESTION_TTL_MS } from "../features/admiral/host/commodore-questions.js";
 
@@ -871,6 +871,92 @@ describe("experimental Admiral feature contract", () => {
     await host.dispose();
   });
 
+  it("backs off unsent turns in order, cancels retries, and retires only idle Admiral sessions", async () => {
+    vi.useFakeTimers();
+    const harness = createHttpHarness();
+    const sessions: ConsoleResidentOptions[] = [];
+    const closed: number[] = [];
+    const sent: string[] = [];
+    let release: (() => void) | undefined;
+    const host = createAdmiralFeature({
+      consoleDataDir: makeTempDir(), events: createEventBus(), http: harness.http, security: harness.security,
+      experiments: { read: () => ({ ...DEFAULT_EXPERIMENT_SETTINGS, admiral: true }) },
+      objectives: { listObjectives: () => [] },
+      commodores: {
+        listCommodores: () => [], readCommodore: () => null,
+        dispatchToCommodore: () => { throw new Error("unexpected"); },
+        answerCommodoreAsk: () => { throw new Error("unexpected"); },
+      },
+      agentHost: { async createSession(options) {
+        const id = sessions.push(options);
+        const emit = options.onEvent!;
+        return {
+          async send(input) {
+            const text = String(input).split("\n\n").at(-1)!;
+            sent.push(text);
+            if (text === "hold") {
+              await new Promise<void>((resolve) => { release = resolve; });
+              return;
+            }
+            if (text === "acted") emit({ kind: "tool-start", name: "admiral_delegate", input: {} });
+            if (sent.length <= 2 || text === "cancel retry" || text === "acted") {
+              emit({ kind: "result", source: "message", isError: true, detail: "network" });
+              return;
+            }
+            emit({ kind: "result", source: "message", isError: false });
+          },
+          steer(_input, id) {
+            emit({ kind: "input-cancelled", id });
+            return true;
+          },
+          cancel() { emit({ kind: "cancelled" }); release?.(); },
+          async dispose() { closed.push(id); },
+        };
+      } },
+    });
+    const { runtime } = host;
+    try {
+      runtime.sendMessage("first");
+      await runtime.waitForIdle();
+      runtime.sendMessage("next");
+      await vi.advanceTimersByTimeAsync(59_999);
+      expect(sent).toEqual(["first"]);
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(sent).toEqual(["first", "first"]);
+      expect(sessions).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(closed).toEqual([1]);
+      expect(sent).toEqual(["first", "first", "first", "next"]);
+      expect(runtime.stateView().run.phase).toBe("idle");
+
+      // A late end from the previous process cannot evict the current session.
+      sessions[0]!.onEvent?.({ kind: "session-ended" });
+      sessions[1]!.onEvent?.({ kind: "background-tasks", active: true });
+      await vi.advanceTimersByTimeAsync(3_600_001);
+      expect(closed).toEqual([1]);
+      sessions[1]!.onEvent?.({ kind: "background-tasks", active: false });
+      await vi.advanceTimersByTimeAsync(1);
+      expect(closed).toEqual([1, 2]);
+
+      runtime.sendMessage("hold");
+      await vi.advanceTimersByTimeAsync(0);
+      runtime.sendMessage("queued");
+      expect(sent.at(-1)).toBe("hold");
+      await runtime.stopTurn();
+      expect(host.store.transcriptRead().entries.at(-1)).toMatchObject({ kind: "result", outcome: "cancelled" });
+      runtime.sendMessage("cancel retry");
+      await runtime.waitForIdle();
+      await runtime.stopTurn();
+      await vi.advanceTimersByTimeAsync(60_000);
+      runtime.sendMessage("acted");
+      await runtime.waitForIdle();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(sent.slice(4)).toEqual(["hold", "cancel retry", "acted"]);
+    } finally {
+      await host.dispose();
+    }
+  });
+
   it("keeps image follow-ups in order across an active turn and refreshes global plugins", async () => {
     const dir = makeTempDir();
     const harness = createHttpHarness();
@@ -996,16 +1082,18 @@ describe("experimental Admiral feature contract", () => {
   });
 
   it("wires star voice prompt with OpenUI guide, rotates session on language change, attaches browser scope, reports context usage, and runs scheduled routines", async () => {
+    vi.useFakeTimers();
     const dir = makeTempDir();
     const events = createEventBus();
     const harness = createHttpHarness();
-    const experiments: ConsoleExperimentSettings = { ...DEFAULT_EXPERIMENT_SETTINGS, admiral: true };
+    let experiments: ConsoleExperimentSettings = { ...DEFAULT_EXPERIMENT_SETTINGS, admiral: true };
 
     const capturedSessions: {
       readonly systemPrompt: string;
       readonly browserScopeId?: string;
     }[] = [];
     const sentPrompts: string[] = [];
+    let duringTurn: (() => Promise<void>) | undefined;
     let capturedTools: readonly ConsoleMcpTool[] = [];
 
     const fakeAgentHost: ConsoleResidentAgentHost = {
@@ -1018,6 +1106,7 @@ describe("experimental Admiral feature contract", () => {
         return {
           send: async (input) => {
             sentPrompts.push(typeof input === "string" ? input : JSON.stringify(input));
+            await duringTurn?.();
             options.onEvent?.({ kind: "thinking", text: "Checking starlight route." });
             options.onEvent?.({ kind: "tool-start", id: "tool_u1", name: "admiral_list_routines", input: {} });
             const listRoutinesTool = capturedTools.find((t) => t.name === "admiral_list_routines")!;
@@ -1096,7 +1185,7 @@ describe("experimental Admiral feature contract", () => {
     await msgRoute.handler({ req: harness.req("POST"), res: harness.res(), pathname: ADMIRAL_API_PATHS.message });
     await admiral.runtime.waitForIdle();
     // Allow async contextUsage() microtask to settle.
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await vi.advanceTimersByTimeAsync(10);
 
     expect(admiral.store.transcriptRead().entries[0]).toMatchObject({
       kind: "message", text, references: [
@@ -1169,20 +1258,48 @@ describe("experimental Admiral feature contract", () => {
     expect(harness.writes.at(-1)?.status).toBe(200);
     expect((harness.writes.at(-1)?.body as AdmiralStateView).routines).toHaveLength(0);
 
-    // Scheduled `once` routine fires automatically and wakes Admiral.
+    // Missed routines share one turn on re-enable. A routine cannot answer on the person's behalf.
     const promptsBefore = sentPrompts.length;
+    const hour = 60 * 60_000;
+    const start = Date.now();
     await upsertTool.execute({
       name: "Quick check",
       task: "Verify deployment health",
-      schedule: { kind: "once", at: Date.now() + 25 },
+      schedule: { kind: "once", at: start + hour },
     }, toolCtx);
-    await new Promise((resolve) => setTimeout(resolve, 60));
+    await upsertTool.execute({
+      name: "Hourly check",
+      task: "Review incidents",
+      schedule: { kind: "every", minutes: 60 },
+    }, toolCtx);
+    experiments = { ...experiments, admiral: false };
+    await admiral.runtime.syncEnabled(false);
+    await vi.advanceTimersByTimeAsync(2 * hour + 1);
+    expect(sentPrompts).toHaveLength(promptsBefore);
+
+    let answer: unknown;
+    duringTurn = async () => {
+      answer = await capturedTools.find((t) => t.name === "admiral_answer_commodore_ask")!.execute({
+        askId: "ask", answers: [{ questionId: "q", selectedOptionIds: ["a"], text: "" }],
+      }, toolCtx);
+    };
+    experiments = { ...experiments, admiral: true };
+    await admiral.runtime.syncEnabled(true);
+    await vi.advanceTimersByTimeAsync(1);
     await admiral.runtime.waitForIdle();
-    expect(sentPrompts.length).toBeGreaterThan(promptsBefore);
+    expect(sentPrompts).toHaveLength(promptsBefore + 1);
     expect(sentPrompts.at(-1)).toContain("Quick check");
     expect(sentPrompts.at(-1)).toContain("Verify deployment health");
-    // One-shot routine is cleared after running.
-    expect(admiral.runtime.stateView().routines).toHaveLength(0);
+    expect(sentPrompts.at(-1)).toContain("Review incidents");
+    expect(answer).toMatchObject({ structuredContent: { error: "human_answer_required" } });
+    const resumed = admiral.runtime.stateView();
+    expect(resumed.routines).toMatchObject([{ name: "Hourly check", lastRunAt: expect.any(Number) }]);
+    expect(resumed.run.routineNextRuns).toEqual({ [resumed.routines[0]!.id]: start + 3 * hour });
+    await vi.advanceTimersByTimeAsync(start + 3 * hour - Date.now());
+    await admiral.runtime.waitForIdle();
+    expect(sentPrompts).toHaveLength(promptsBefore + 2);
+    expect(sentPrompts.at(-1)).toContain("Review incidents");
+    expect(sentPrompts.at(-1)).not.toContain("Quick check");
 
     await admiral.dispose();
   });
@@ -2096,7 +2213,7 @@ describe("experimental Admiral feature contract", () => {
 
     await admiral.dispose();
   });
-  it("answers Commodore questions asynchronously in a read-only session without tasks, 1:1 chat traces or a main-turn wake", async () => {
+  it("queues Admiral questions behind the current Commodore turn in the same session without 1:1 output", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     const dir = makeTempDir();
     const events = createEventBus();
@@ -2104,40 +2221,46 @@ describe("experimental Admiral feature contract", () => {
     const commodoreId = "33333333-3333-4333-8333-333333333333";
     const commodoreDir = path.join(dir, "commodore", commodoreId);
     fs.mkdirSync(commodoreDir, { recursive: true });
-    const theaterDir = path.join(dir, "theater");
-    fs.mkdirSync(path.join(theaterDir, "src"), { recursive: true });
-    fs.writeFileSync(path.join(theaterDir, "src", "store.ts"), "export {}\nconst ADMIRAL_TASK_RECENT_MS = 86_400_000;\n");
-    fs.writeFileSync(path.join(dir, "secret.txt"), "ADMIRAL_TASK_RECENT_MS outside");
-    fs.symlinkSync(path.join(dir, "secret.txt"), path.join(theaterDir, "escape.txt"));
-    const commodoreEvents: unknown[] = [];
-    const commodoreStore = createCommodoreStore({ dirOf: (id) => (id === commodoreId ? commodoreDir : null), theatersOf: () => [], theaterIdsOf: () => [], emit: (event) => { commodoreEvents.push(event); } });
+    const commodoreEvents: CommodoreEvent[] = [];
+    const emit = (event: CommodoreEvent) => { commodoreEvents.push(event); };
+    const commodoreStore = createCommodoreStore({ dirOf: (id) => (id === commodoreId ? commodoreDir : null), theatersOf: () => [], theaterIdsOf: () => [], emit });
     commodoreStore.setAlias(commodoreId, "Keeper");
-    commodoreStore.transcriptAppend(commodoreId, { kind: "message", text: "person talks to Keeper" });
-    const chatBefore = commodoreStore.transcriptRead(commodoreId, { limit: 100 }).entries;
-    commodoreEvents.length = 0;
 
-    // 질의 세션 — 회신은 사령관 자신의 commodores 도구로만, 응답 시점은 테스트가 정한다.
-    const querySessions: { options: ConsoleResidentOptions; prompt?: string; finish: () => void }[] = [];
-    const runner = createAdmiralQueryRunner({
-      store: commodoreStore,
-      agent: { createSession: async (options) => {
-        let finish!: () => void;
-        const done = new Promise<void>((resolve) => { finish = resolve; });
-        const row: (typeof querySessions)[number] = { options, finish };
-        querySessions.push(row);
-        return { send: async (input: AgentInput) => { row.prompt = String(input); await done; }, steer: () => false, cancel: () => undefined, dispose: async () => undefined } as never;
-      } },
-      acceptsMessage: () => true,
-      assertWritable: () => undefined,
-      spec: async (id, query) => ({
-        cwd: commodoreDir, model: "opus", systemPrompt: "Keeper", additionalDirectories: [theaterDir], theaters: [{ theaterId: "th-1", label: "theater", root: theaterDir }],
-        tools: [
-          ...createCommodoreTools({ commodoreId: id, theaterRoot: commodoreDir, store: commodoreStore, onDelegationReport: () => undefined }),
-          ...createCommodoreManagementTools({ stopping: () => false, list: () => [], create: () => { throw new Error("unexpected"); },
-            message: (input) => input.to === "admiral" ? runner.reply(id, input) : { delivered: true } }),
-        ],
-        prompt: admiralQueryPrompt(query, { memory: "", theaters: "", alias: "" }),
+    // 실제 감독자와 세션을 거치되 모델의 턴 종료 시점은 테스트가 정한다.
+    const sessions: ConsoleResidentOptions[] = [];
+    const turns: { prompt: string; finish: () => void }[] = [];
+    const steer = vi.fn(() => false);
+    const cancel = vi.fn();
+    const supervisor = createCommodoreSupervisor({
+      store: commodoreStore, cwd: () => commodoreDir, theaterIds: () => [], theater: () => null, emit,
+      experiments: () => ({ ...DEFAULT_EXPERIMENT_SETTINGS, commodore: true }),
+      board: () => ({
+        tools: () => [], objective: () => null,
+        watch: () => ({ dispose() {}, recount: () => new Map(), empty: () => false, scope: () => null, brief: () => null, attribute: (tool) => tool }),
       }),
+      managementTools: (id, turn) => createCommodoreManagementTools({
+        stopping: turn.stopping, list: () => [], create: () => { throw new Error("unexpected"); },
+        message: (input) => {
+          if (input.to !== "admiral") throw new Error("unexpected recipient");
+          return mailbox.reply(id, input);
+        },
+      }),
+      agent: { createSession: async (options) => {
+        sessions.push(options);
+        return {
+          send: (input) => new Promise<void>((resolve) => {
+            turns.push({ prompt: String(input), finish: () => {
+              options.onEvent?.({ kind: "result", isError: false, source: "message" });
+              resolve();
+            } });
+          }),
+          steer, cancel, dispose: async () => undefined,
+        };
+      } },
+    });
+    const mailbox = createAdmiralMailbox({
+      store: commodoreStore, assertWritable: () => undefined, acceptsMessage: (id) => supervisor.acceptsMessage(id),
+      enqueue: (id, request) => supervisor.enqueueAdmiralQuery(id, request),
     });
 
     const admiralPrompts: string[] = [];
@@ -2153,8 +2276,8 @@ describe("experimental Admiral feature contract", () => {
         dispatchToCommodore: () => { throw new Error("unexpected delegation"); },
         readCommodore: () => null,
         answerCommodoreAsk: () => { throw new Error("unexpected"); },
-        askCommodore: (id, query) => runner.ask(id, query),
-        connectQueryInbox: (inbox) => runner.connect(inbox),
+        askCommodore: (id, query) => mailbox.ask(id, query),
+        connectQueryInbox: (inbox) => mailbox.connect(inbox),
       },
       agentHost: { createSession: async (options) => {
         admiralTools = options.tools?.custom?.[0]?.tools ?? [];
@@ -2172,73 +2295,82 @@ describe("experimental Admiral feature contract", () => {
       } },
     });
 
-    admiral.runtime.sendMessage("How often are tasks deleted?", "en");
-    await admiral.runtime.waitForIdle();
-    await vi.advanceTimersByTimeAsync(0);
-    // 즉시 반환 — 태스크·위임 없이 대기 상태로 돌아온다.
-    expect(asked).toMatchObject({ status: "pending", queryId: expect.any(String) });
-    expect(admiral.store.listTasks()).toEqual([]);
-    expect(admiral.store.listDelegations()).toEqual([]);
+    const tick = () => vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
+    const ask = async () => {
+      admiral.runtime.sendMessage("How often are tasks deleted?", "en");
+      await admiral.runtime.waitForIdle();
+      await tick();
+      expect(asked).toMatchObject({ status: "pending", queryId: expect.any(String) });
+    };
+    const readLedger = () => JSON.parse(fs.readFileSync(path.join(dir, "admiral", "commodore-questions.json"), "utf8")) as {
+      questions: { status: string; answer?: string; notifiedAt?: number }[];
+    };
+    commodoreStore.transcriptAppend(commodoreId, { kind: "message", text: "person talks to Keeper" });
+    await tick();
+    expect(turns[0]?.prompt).toContain("person talks to Keeper");
+    await ask();
+    expect(turns).toHaveLength(1);
+    expect(steer).not.toHaveBeenCalled();
+    expect(cancel).not.toHaveBeenCalled();
+    const session = sessions[0]!;
+    session.onEvent?.({ kind: "text", text: "Hello there." });
+    turns[0]!.finish();
+    await tick();
+    expect(sessions).toHaveLength(1);
+    expect(turns[1]?.prompt).toContain(asked.queryId);
+    expect(turns[1]?.prompt).toContain("How often are tasks deleted?");
+    expect(turns[1]?.prompt).not.toContain("person talks to Keeper");
 
-    // 질의 세션 구성 — 읽기 내장만, 브라우저·컴퓨터 사용·플러그인 없음, 쓰기 action과 다른 수신자는 거절.
-    const query = querySessions[0]!;
-    expect(query.options.tools?.builtins).toEqual([...ADMIRAL_QUERY_BUILTINS]);
-    expect(query.options.tools?.browser).toBeUndefined();
-    expect(query.options.tools?.computerUse).toBeUndefined();
-    expect(query.options.workspace).toEqual({ additionalDirectories: [theaterDir] });
-    expect(query.options.inheritMcp).toBe(false);
-    expect(query.prompt).toContain(asked.queryId);
-    const queryTools = Object.fromEntries((query.options.tools?.custom?.[0]?.tools ?? []).map((tool) => [tool.name, tool]));
-    expect(queryTools.ask).toBeUndefined();
-    expect(queryTools.admiral_report).toBeUndefined();
-    const call = (name: string, args: object) => queryTools[name]!.execute(args, { cwd: commodoreDir }) as Promise<{ isError?: boolean; structuredContent?: { error?: string } }>;
-    expect((await call("memory", { action: "list" })).isError).toBe(false);
-    // Theater 읽기 도구 — 루트 안만, 검색은 file:line, 밖(../·링크)은 거절.
-    expect((await call("theater_files", { action: "search", pattern: "admiral_task_recent_ms" })).structuredContent).toMatchObject({ theaterId: "th-1", matches: ["src/store.ts:2: const ADMIRAL_TASK_RECENT_MS = 86_400_000;"] });
-    for (const args of [{ action: "read", path: "../secret.txt" }, { action: "read", path: "escape.txt" }, { action: "list", path: ".." }]) {
-      expect((await call("theater_files", args)).structuredContent?.error).toBe("outside_theater");
-    }
-    for (const [name, args] of [
-      ["memory", { action: "save", branch: "fleet", topic: "t", slug: "s", title: "x", description: "x", why: "x", how: "x" }],
-      ["routines", { action: "remove", routineId: "r", reason: "x" }],
-      ["commodores", { action: "message", to: "44444444-4444-4444-8444-444444444444", text: "leak" }],
-      ["commodores", { action: "message", to: "admiral", replyTo: "other-query", text: "wrong id" }],
-      ["commodores", { action: "create", alias: "Spawn", theaters: [], description: "", handoff: "hi" }],
-    ] as const) expect((await call(name, args)).structuredContent?.error).toBe("admiral_query_read_only");
-
-    // 회신 — replyTo로 연결되어 제독을 깨우고, 두 번째 회신은 거절된다.
+    // 질의 중 모델이 채팅 출력을 내도 기록·스트리밍·미읽음에는 보내지 않는다.
+    const chat = () => commodoreStore.transcriptRead(commodoreId, { limit: 100 }).entries;
+    const chatBefore = chat();
+    expect(chatBefore.at(-1)).toMatchObject({ kind: "result", outcome: "ok" });
+    expect(commodoreStore.transcriptLast(commodoreId)).toMatchObject({ text: "Hello there." });
+    expect(JSON.stringify([chatBefore, commodoreEvents])).not.toContain("How often are tasks deleted?");
+    commodoreEvents.length = 0;
+    session.onEvent?.({ kind: "thinking", text: "private reasoning" });
+    session.onEvent?.({ kind: "text", text: "private draft" });
+    session.onEvent?.({ kind: "tool-start", id: "read", name: "Read", input: { path: "private path" } });
+    session.onEvent?.({ kind: "tool-end", id: "read", isError: false });
+    const tool = session.tools!.custom!.flatMap((group) => group.tools).find((item) => item.name === "commodores")!;
+    const reply = (text: string, replyTo = asked.queryId) => tool.execute({ action: "message", to: "admiral", replyTo, text }, { cwd: commodoreDir });
     const answer = "Kept 30 days, then pruned at startup (features/admiral/host/store.ts:812).";
-    expect((await call("commodores", { action: "message", to: "admiral", replyTo: asked.queryId, text: answer })).isError).toBe(false);
-    expect((await call("commodores", { action: "message", to: "admiral", replyTo: asked.queryId, text: "again" })).isError).toBe(true);
-    await vi.advanceTimersByTimeAsync(0);
+    expect(await reply("wrong id", randomUUID())).toMatchObject({ isError: true });
+    expect(await reply(answer)).toMatchObject({ isError: false });
+    expect(await reply("again")).toMatchObject({ isError: true });
+    turns[1]!.finish();
+    await tick();
     await admiral.runtime.waitForIdle();
-    expect(admiralPrompts.at(-1)).toContain("[Commodore answer");
     // 전달 턴이 실패하면 전달 확정하지 않고 다시 전한다.
-    const readLedger = () => JSON.parse(fs.readFileSync(path.join(dir, "admiral", "commodore-questions.json"), "utf8")) as { questions: { status: string; answer?: string; notifiedAt?: number }[] };
+    expect(readLedger().questions[0]).toMatchObject({ status: "answered", answer, tools: [{ name: "Read", ok: true }, { name: "commodores", ok: true }] });
     expect(readLedger().questions[0]?.notifiedAt).toBeUndefined();
     await vi.advanceTimersByTimeAsync(30_000);
     await admiral.runtime.waitForIdle();
     expect(readLedger().questions[0]?.notifiedAt).toEqual(expect.any(Number));
-    expect(admiralPrompts.at(-1)).toContain("store.ts:812");
-    query.finish();
+    expect(admiralPrompts.filter((prompt) => prompt.includes("store.ts:812"))).toHaveLength(2);
 
-    // 만료 — 답하지 않는 질의는 만료로 끝나고 제독을 깨운다.
-    admiral.runtime.sendMessage("How often are tasks deleted?", "en");
+    // 회신 없이 턴이 끝나면 즉시 실패, 끝나지 않으면 원장이 만료시킨다.
+    await ask();
+    turns[2]!.finish();
+    await tick();
     await admiral.runtime.waitForIdle();
+    expect(admiralPrompts.at(-1)).toContain("commodore_no_reply");
+    await ask();
     await vi.advanceTimersByTimeAsync(QUESTION_TTL_MS + 1);
     await admiral.runtime.waitForIdle();
     expect(admiralPrompts.at(-1)).toContain('"status":"expired"');
-    const ledger = readLedger();
-    expect(ledger.questions.map((row) => row.status)).toEqual(["answered", "expired"]);
-    expect(ledger.questions[0]?.answer).toBe(answer);
-
-    // 사령관 1:1 채팅방은 그대로다 — 질문·생각·글·회신·방송·미읽음 없음, 메인 러너를 깨울 기록도 없다.
-    expect(commodoreStore.transcriptRead(commodoreId, { limit: 100 }).entries).toEqual(chatBefore);
-    expect(commodoreEvents).toEqual([]);
-    expect(events.published.some(({ channel }) => channel === COMMODORE_CHANNEL)).toBe(false);
+    expect(await reply("late answer")).toMatchObject({ isError: true });
+    turns[3]!.finish();
+    await tick();
+    expect(readLedger().questions.map((row) => row.status)).toEqual(["answered", "failed", "expired"]);
+    expect(chat()).toEqual(chatBefore);
+    expect(commodoreStore.transcriptLast(commodoreId)).toMatchObject({ text: "Hello there." });
+    expect(commodoreEvents.filter(({ op }) => op === "live" || op === "transcript")).toEqual([]);
+    expect(JSON.stringify(commodoreEvents)).not.toMatch(/private|How often|store.ts:812/);
     expect(admiral.store.listTasks()).toEqual([]);
-    querySessions[1]?.finish();
+    expect(admiral.store.listDelegations()).toEqual([]);
     await admiral.dispose();
-    await runner.dispose();
+    mailbox.dispose();
+    await supervisor.dispose();
   });
 });

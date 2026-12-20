@@ -1,7 +1,6 @@
 import { buildAdmiralStartupContext, isClearedDelegation, isClearedTask } from "./memory-search.js";
 import { randomUUID } from "node:crypto";
 import type { EventPort } from "@fleet-console/infra/http/host-ports";
-import { findCatalogModel } from "@fleet-console/models";
 import { openUIFeedbackNote } from "@fleet-console/openui/feedback";
 import { createDelegationMonitor, linkedIds } from "./delegations.js";
 import { fallbackReport, maskSensitiveText, reportPrompt, type ReportBatch } from "./reports.js";
@@ -11,7 +10,6 @@ import type {
   AdmiralActivityItem,
   AdmiralAskAnswer,
   AdmiralCommodoreSummary,
-  AdmiralContextDetail,
   AdmiralCoordinates,
   AdmiralDelegation,
   AdmiralEvent,
@@ -37,11 +35,12 @@ import {
 } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import { COMMODORE_CHANNEL, commodoreCompactAt, type CommodoreEvent, type CommodoreMessageReference } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import type { TaskforceEvent } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
-import { canonicalModelId } from "@fleet-console/protocol/features/models/shared/models";
 import { OBJECTIVE_CHANNEL, type ObjectiveEvent } from "@fleet-console/protocol/features/objectives/shared/types";
-import { contextSources } from "@fleet-console/protocol/features/workspace/shared/context-origin";
-import { nextRoutineAt } from "../../commodore/shared/routines.js";
-import { MAX_COMMODORE_MESSAGE_IMAGE_BYTES, MAX_COMMODORE_SESSION_IMAGE_BASE64_BYTES } from "@fleet-console/protocol/features/commodore/shared/contracts/attachment-budget";
+import { ResidentRoutineScheduler } from "../../execution/host/agent/resident-routines.js";
+import { contextWindowForModel, createResidentEvents, noteResidentUsage, refreshResidentContext, type ResidentContext, type ResidentTurnSummary } from "../../execution/host/agent/resident-events.js";
+import { readClaimedImages } from "../../execution/host/agent/resident-attachments.js";
+import { ResidentSupervisor, residentFailureCode } from "../../execution/host/agent/resident-supervisor.js";
+import { MAX_COMMODORE_MESSAGE_IMAGE_BYTES } from "@fleet-console/protocol/features/commodore/shared/contracts/attachment-budget";
 import type { AgentEvent, AgentInputBlock, AttachmentHost } from "../../execution/shared/agent.js";
 import { CLAUDE_AUTO_COMPACT_RESERVE } from "../../execution/host/agent/agent-session.js";
 import type { ConsoleResidentAgentHost, ConsoleResidentSession } from "../../execution/host/agent/console-resident.js";
@@ -53,14 +52,8 @@ import { delegationNeedsAttention, isDelegationActive } from "./tasks.js";
 import { createAdmiralPluginTool, createAdmiralTools } from "./tools.js";
 import { createCommodoreQuestions, type CommodoreQuestions } from "./commodore-questions.js";
 
-const MCP_PREFIX = /^mcp__[^_]+(?:_[^_]+)*__/;
-
-function contextWindowForModel(model: string): number {
-  const id = canonicalModelId(model);
-  const declared = findCatalogModel(id)?.contextWindow;
-  if (declared) return declared;
-  if (/\[1m\]/i.test(id) || id === "fable" || id === "opus" || id === "sonnet" || id === "haiku") return 1_000_000;
-  return 200_000;
+interface AdmiralSession extends ConsoleResidentSession {
+  takeSummary(): ResidentTurnSummary;
 }
 
 export interface AdmiralRuntimeDeps {
@@ -135,22 +128,26 @@ function summarizeToolInput(input: unknown): string | undefined {
   return parts.length ? parts.join(" · ") : undefined;
 }
 
+interface PendingTurn {
+  readonly prompt: string;
+  readonly human: boolean;
+  readonly sourceMessageSeq?: number;
+  readonly images?: AdmiralMessageImages;
+  readonly done?: (delivered: boolean) => void;
+}
+
+// 새 입력을 무한정 막지 않는다. 질문 회신과 자동 보고는 각각 원장과 대체 보고가 맡는다.
+const RETRY_DELAYS = [60_000, 120_000, 240_000];
+const TERMINAL_FAILURES = new Set(["agent_cli_unavailable", "agent_signed_out", "attachment_not_found",
+  "image_too_large", "invalid_request", "payload_too_large", "prompt_too_long"]);
+
 export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
   const now = deps.now ?? Date.now;
-  let session: ConsoleResidentSession | null = null;
+  const resident = new ResidentSupervisor<AdmiralSession, PendingTurn>(now);
   const globalPlugins = deps.commodores.globalPlugins;
-  let sessionPluginRevision: number | undefined;
-  let sessionAccountRevision: number | undefined;
-  let sessionModel: string | null = null;
-  const sessionInputsCurrent = () => sessionModel !== null
-    && sessionPluginRevision === globalPlugins?.revision()
-    && sessionAccountRevision === deps.accountRevision?.(sessionModel);
-  let sessionEffort: string | undefined;
-  let sessionLanguage: "en" | "ko" | null = null;
-  let contextWindow = 0;
-  let lastInputTokens = 0;
-  let compactAt: number | null = null;
-  let contextDetail: AdmiralContextDetail | null = null;
+  let backgroundTasks = false;
+  let replaySafe = false;
+  let residentContext: ResidentContext = { contextWindow: 0, lastInputTokens: 0, compactAt: null, contextDetail: null };
   let phase: AdmiralRunPhase = deps.isEnabled() ? "idle" : "off";
   let currentStep: string | null = null;
   let lastError: string | undefined;
@@ -163,16 +160,15 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
   let disposed = false;
   let textBuffer = "";
   let thinkingBuffer = "";
-  let sessionImageBase64Bytes = 0;
-  const pendingQueue: { prompt: string; human: boolean; sourceMessageSeq?: number; images?: AdmiralMessageImages; done?: (delivered: boolean) => void }[] = [];
+  const pendingQueue: PendingTurn[] = [];
   const clearQueue = () => {
+    resident.hosted.clear();
+    resident.resetRetry();
     for (const { images, done } of pendingQueue.splice(0)) {
       if (images) deps.attachments?.release("admiral", images.messageId);
       done?.(false);
     }
   };
-  /** 직전 runSingleTurn 이 정상 결말(ok)로 끝났는가 — 큐 항목의 전달 확정에 쓴다. */
-  let lastTurnOk = false;
   let questions: CommodoreQuestions | null = null;
   let activeReport: ReportBatch = [];
   let activeHuman = false;
@@ -183,9 +179,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
   let reportTimer: ReturnType<typeof setTimeout> | null = null;
   let reportDue = false;
   let reportWindow: "normal" | "urgent" | "peers" = "normal";
-  let drainPromise: Promise<void> | null = null;
-  const routineTimes = new Map<string, { readonly at: number; readonly revision: string }>();
-  let routineTimer: ReturnType<typeof setTimeout> | null = null;
+  const routineScheduler = new ResidentRoutineScheduler();
 
   const emit = (event: AdmiralEvent) => {
     deps.events.publish(ADMIRAL_CHANNEL, event);
@@ -293,13 +287,15 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
   const buildRunStatus = (): AdmiralRunStatus => {
     const persisted = deps.store.readState();
     const resolved = resolveCoordinates();
+    const sessionModel = resident.coordinates?.model;
+    const sessionEffort = resident.coordinates?.effort;
+    const { contextWindow, lastInputTokens, compactAt, contextDetail } = residentContext;
     return {
       phase: deps.isEnabled() ? phase : "off",
       step: currentStep,
       ...(lastError ? { error: lastError } : {}),
       ...(lastDetail ? { detail: lastDetail } : {}),
-      routineTimeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-      routineNextRuns: Object.fromEntries([...routineTimes].map(([id, value]) => [id, value.at])),
+      ...routineScheduler.status(),
       ...(contextWindow > 0 && (lastInputTokens > 0 || contextDetail !== null)
         ? {
             context: {
@@ -388,46 +384,23 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
     appendTranscript({ kind: "thinking", text: trimmed, ...(activeTurnId ? { turnId: activeTurnId } : {}) });
   };
 
-  const clearRoutineTimer = () => {
-    if (routineTimer !== null) {
-      clearTimeout(routineTimer);
-      routineTimer = null;
-    }
+  const clearContext = () => {
+    backgroundTasks = false;
+    residentContext = { contextWindow: 0, lastInputTokens: 0, compactAt: null, contextDetail: null };
   };
-
-  const closeSession = async () => {
-    const active = session;
-    session = null;
-    sessionModel = null;
-    sessionEffort = undefined;
-    sessionLanguage = null;
-    contextWindow = 0;
-    lastInputTokens = 0;
-    compactAt = null;
-    contextDetail = null;
-    if (active) {
-      try { await active.dispose(); } catch { /* ignore cleanup errors */ }
-    }
+  const closeSession = () => {
+    clearContext();
+    return resident.close();
   };
+  const scheduleIdle = () => resident.scheduleIdle({
+    eligible: () => !disposed && !stopping && deps.isEnabled() && !turnActive && !backgroundTasks
+      && !pendingQueue.length && !reportDue && !activeReport.length,
+    reclaimed: () => { clearContext(); emitRun(); },
+  });
 
   const refreshContextDetail = (activeSession: ConsoleResidentSession) => {
-    if (!activeSession.contextUsage || stopping || disposed) return;
-    void activeSession.contextUsage().then((usage) => {
-      if (!usage || session !== activeSession || disposed) return;
-      if (usage.max > 0) contextWindow = usage.max;
-      if (usage.compactAt !== undefined) compactAt = usage.compactAt;
-      contextDetail = {
-        ...contextSources(usage),
-        total: usage.total,
-        max: usage.max,
-        ...(usage.reserved !== undefined ? { reserved: usage.reserved } : {}),
-        slices: usage.slices,
-        memoryFiles: usage.memoryFiles,
-        mcpTools: usage.mcpTools,
-        skills: usage.skills,
-      };
-      emitRun();
-    }, () => undefined);
+    if (stopping || disposed) return;
+    refreshResidentContext(residentContext, activeSession, () => resident.session === activeSession && !disposed, emitRun);
   };
 
   let scheduleRoutinesRef: (publishState?: boolean) => void = () => undefined;
@@ -510,28 +483,77 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
     },
   });
 
-  const ensureSession = async (): Promise<ConsoleResidentSession> => {
+  const sessionInputs = () => {
     const coords = resolveCoordinates();
-    const language = deps.store.readState().language;
-    if (
-      session
-      && sessionInputsCurrent()
-      && sessionModel === coords.model
-      && sessionEffort === coords.effort
-      && sessionLanguage === language
-    ) {
-      return session;
+    return {
+      ...coords, language: deps.store.readState().language, pluginRevision: globalPlugins?.revision(),
+      accountRevision: deps.accountRevision?.(coords.model),
+    };
+  };
+
+  const ensureSession = async (bytes: number, encoded: number): Promise<AdmiralSession> => {
+    if (resident.session && !resident.rotation(!resident.matches(sessionInputs()), bytes, encoded, backgroundTasks).event) {
+      return resident.session;
     }
     await closeSession();
-    const pendingTools = new Map<string, { readonly name: string; readonly input: unknown }>();
-    let turnCostUsd: number | undefined;
-    let turnInputTokens: number | undefined;
-    let turnOutputTokens: number | undefined;
-    let turnError: { readonly code: string; readonly detail?: string } | null = null;
-    let turnCancelled = false;
+    if (stopping || disposed || !deps.isEnabled()) throw new Error("admiral_disabled");
+    const coords = sessionInputs();
+    let session: AdmiralSession | undefined;
+    const events = createResidentEvents({
+      flush() {
+        flushThinking();
+        flushText();
+      },
+      onToolStart(event, cleanName) {
+        const detail = summarizeToolInput(event.input);
+        currentStep = cleanName;
+        emit({
+          op: "live",
+          event: {
+            kind: "tool-start",
+            name: cleanName,
+            ...(event.id ? { toolUseId: event.id } : {}),
+            ...(detail ? { detail } : {}),
+            ...(activeTurnId ? { turnId: activeTurnId } : {}),
+          },
+        });
+        emitRun();
+      },
+      onToolEnd(event, cleanName, pending) {
+        const ok = !event.isError;
+        deps.store.addRunTotals({ actions: 1 });
+        appendTranscript({
+          kind: "tool",
+          name: cleanName,
+          ...(pending ? { detail: summarizeToolInput(pending.input) } : {}),
+          ok,
+          ...(event.isError && event.error ? { error: event.error } : {}),
+          ...(event.id ? { toolUseId: event.id } : {}),
+          ...(activeTurnId ? { turnId: activeTurnId } : {}),
+        });
+        emit({
+          op: "live",
+          event: {
+            kind: "tool-end",
+            name: cleanName,
+            ok,
+            ...(event.id ? { toolUseId: event.id } : {}),
+            ...(activeTurnId ? { turnId: activeTurnId } : {}),
+          },
+        });
+      },
+      onFailure(event) {
+        const raw = event.detail ?? "admiral_turn_failed";
+        const detail = maskSensitiveText(raw).slice(0, 300);
+        deps.recordFailure?.("admiral_turn_error", new Error(detail));
+        return { code: "admiral_turn_failed", detail };
+      },
+      onResult: (event) => noteResidentUsage(residentContext, event.usage),
+    });
 
     const onEvent = (event: AgentEvent) => {
-      if (disposed || !deps.isEnabled()) return;
+      if (!session || resident.session !== session || disposed || !deps.isEnabled()) return;
+      if (event.kind === "tool-start" || event.kind === "tool-end" || event.kind === "text") replaySafe = false;
       switch (event.kind) {
         case "text":
           if (turnActive && !outdatedReport()) {
@@ -546,96 +568,36 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
             emit({ op: "live", event: { kind: "thinking-delta", text: event.text, ...(activeTurnId ? { turnId: activeTurnId } : {}) } });
           }
           return;
-        case "tool-start": {
-          flushThinking();
-          flushText();
-          const cleanName = event.name.replace(MCP_PREFIX, "");
-          const detail = summarizeToolInput(event.input);
-          currentStep = cleanName;
-          if (event.id) pendingTools.set(event.id, { name: cleanName, input: event.input });
-          emit({
-            op: "live",
-            event: {
-              kind: "tool-start",
-              name: cleanName,
-              ...(event.id ? { toolUseId: event.id } : {}),
-              ...(detail ? { detail } : {}),
-              ...(activeTurnId ? { turnId: activeTurnId } : {}),
-            },
-          });
-          emitRun();
-          return;
-        }
-        case "tool-end": {
-          flushThinking();
-          flushText();
-          const pending = event.id ? pendingTools.get(event.id) : undefined;
-          if (event.id) pendingTools.delete(event.id);
-          const cleanName = pending?.name ?? (event.name ? event.name.replace(MCP_PREFIX, "") : "tool");
-          const ok = !event.isError;
-          deps.store.addRunTotals({ actions: 1 });
-          appendTranscript({
-            kind: "tool",
-            name: cleanName,
-            ...(pending ? { detail: summarizeToolInput(pending.input) } : {}),
-            ok,
-            ...(event.isError && event.error ? { error: event.error } : {}),
-            ...(event.id ? { toolUseId: event.id } : {}),
-            ...(activeTurnId ? { turnId: activeTurnId } : {}),
-          });
-          emit({
-            op: "live",
-            event: {
-              kind: "tool-end",
-              name: cleanName,
-              ok,
-              ...(event.id ? { toolUseId: event.id } : {}),
-              ...(activeTurnId ? { turnId: activeTurnId } : {}),
-            },
-          });
-          return;
-        }
-        case "result": {
-          flushThinking();
-          flushText();
-          if (event.usage) {
-            turnCostUsd = event.usage.costUsd;
-            turnInputTokens = event.usage.inputTokens;
-            turnOutputTokens = event.usage.outputTokens;
-            lastInputTokens = event.usage.contextTokens ?? event.usage.inputTokens;
-            if (event.usage.context) {
-              if (event.usage.context.window !== null) contextWindow = event.usage.context.window;
-              compactAt = event.usage.context.compactAt;
-            }
-          }
-          if (event.isError) {
-            const raw = event.detail ?? "admiral_turn_failed";
-            const safeDetail = maskSensitiveText(raw).slice(0, 300);
-            turnError = { code: "admiral_turn_failed", detail: safeDetail };
-            deps.recordFailure?.("admiral_turn_error", new Error(safeDetail));
+        case "input-started": {
+          const item = resident.takeInput(event.id);
+          if (item) {
+            activeSourceMessageSeq = item.sourceMessageSeq;
+            replaySafe = false;
           }
           return;
         }
-        case "cancelled":
-          flushThinking();
-          flushText();
-          turnCancelled = true;
+        case "input-cancelled": {
+          const item = resident.takeInput(event.id);
+          if (!item || stopping) return;
+          const at = pendingQueue.findIndex((other) => (other.sourceMessageSeq ?? Infinity) > (item.sourceMessageSeq ?? 0));
+          pendingQueue.splice(at < 0 ? pendingQueue.length : at, 0, item);
+          return;
+        }
+        case "background-tasks":
+          backgroundTasks = event.active;
+          if (event.active) resident.cancelIdle();
+          else scheduleIdle();
           return;
         case "session-ended":
-          session = null;
-          sessionModel = null;
-          sessionEffort = undefined;
-          sessionLanguage = null;
+          resident.rotateNext = "replaced";
+          if (!turnActive) void closeSession();
           return;
         default:
-          return;
+          events.observe(event);
       }
     };
 
     const requestedCompactAt = commodoreCompactAt(coords.contextWindow);
-    // 열기 도중 변경된 경우에도 다음 턴에서 다시 열도록 조립 시점의 버전을 보관한다.
-    const pluginRevision = globalPlugins?.revision();
-    const accountRevision = deps.accountRevision?.(coords.model);
     const plugin = createAdmiralPluginTool();
     const created = await deps.agent.createSession({
       model: coords.model,
@@ -644,7 +606,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       ...(requestedCompactAt ? { compactAt: requestedCompactAt } : {}),
       sessionName: "admiral-primary",
       callerSessionId: "admiral:primary",
-      systemPrompt: admiralSystemPrompt(language),
+      systemPrompt: admiralSystemPrompt(coords.language),
       autoMemoryEnabled: false,
       settlement: "result",
       cwd: deps.store.dataDir,
@@ -652,7 +614,18 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       tools: {
         builtins: [],
         browser: { scopeId: ADMIRAL_BROWSER_SCOPE_ID },
-        custom: [{ name: FLEET_ADMIRAL_TOOL_GROUP, tools: [...tools, ...(questions ? [questions.tool] : []), plugin.tool], alwaysLoad: true }],
+        custom: [{
+          name: FLEET_ADMIRAL_TOOL_GROUP,
+          alwaysLoad: true,
+          // 일부 런타임은 도구 시작 이벤트보다 먼저 실제 호출을 전달한다.
+          tools: [...tools, ...(questions ? [questions.tool] : []), plugin.tool].map((tool) => ({
+            ...tool,
+            execute(args, context) {
+              replaySafe = false;
+              return tool.execute(args, context);
+            },
+          })),
+        }],
       },
       onEvent,
     });
@@ -660,49 +633,19 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       await created.dispose().catch(() => undefined);
       throw new Error("admiral_disabled");
     }
-    session = created;
-    sessionImageBase64Bytes = 0;
-    sessionPluginRevision = pluginRevision;
-    sessionAccountRevision = accountRevision;
+    session = { ...created, takeSummary: events.takeSummary };
+    resident.opened(session, coords);
     needsStartupContext = true;
-    sessionModel = coords.model;
-    sessionEffort = coords.effort;
-    sessionLanguage = language;
-    contextWindow = coords.contextWindow;
-    compactAt = requestedCompactAt ?? Math.max(0, coords.contextWindow - CLAUDE_AUTO_COMPACT_RESERVE);
+    residentContext.contextWindow = coords.contextWindow;
+    residentContext.compactAt = requestedCompactAt ?? Math.max(0, coords.contextWindow - CLAUDE_AUTO_COMPACT_RESERVE);
     deps.store.addRunTotals({ sessions: 1 });
 
-    // 턴 결말 수집용 핸들을 세션 객체에 묶지 않고 클로저 헬퍼로 반환한다.
-    (created as unknown as {
-      __takeTurnSummary?: () => {
-        readonly costUsd?: number;
-        readonly inputTokens?: number;
-        readonly outputTokens?: number;
-        readonly error: { readonly code: string; readonly detail?: string } | null;
-        readonly cancelled: boolean;
-      };
-    }).__takeTurnSummary = () => {
-      const summary = {
-        ...(turnCostUsd !== undefined ? { costUsd: turnCostUsd } : {}),
-        ...(turnInputTokens !== undefined ? { inputTokens: turnInputTokens } : {}),
-        ...(turnOutputTokens !== undefined ? { outputTokens: turnOutputTokens } : {}),
-        error: turnError,
-        cancelled: turnCancelled,
-      };
-      turnCostUsd = undefined;
-      turnInputTokens = undefined;
-      turnOutputTokens = undefined;
-      turnError = null;
-      turnCancelled = false;
-      return summary;
-    };
-
-    return created;
+    return session;
   };
 
   const runSingleTurn = async (promptText: string, human: boolean, batch: ReportBatch = [], sourceMessageSeq?: number, images?: AdmiralMessageImages) => {
     const turnId = `adm_${randomUUID()}`;
-    lastTurnOk = false;
+    replaySafe = true;
     activeTurnId = turnId;
     activeSourceMessageSeq = sourceMessageSeq;
     activeReport = batch;
@@ -711,7 +654,6 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
     turnText.length = 0;
     if (batch.length) deps.store.markReporting(batch, turnId);
     turnActive = true;
-    stopping = false;
     phase = "turn";
     currentStep = "thinking";
     lastError = undefined;
@@ -726,25 +668,25 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
     });
 
     let reportRecorded = false;
-    let activeSession: ConsoleResidentSession | null = null;
+    let activeSession: AdmiralSession | null = null;
     try {
       const blocks: AgentInputBlock[] = [];
       let imageBytes = 0;
+      let encoded = 0;
       if (images) {
-        const files = deps.attachments?.read("admiral", images.messageId);
-        if (!files || files.length !== images.attachmentIds.length || files.some((file, i) => file.id !== images.attachmentIds[i])) {
-          throw new Error("attachment_not_found");
-        }
+        const files = readClaimedImages(deps.attachments, "admiral", images.messageId, images.attachmentIds);
         for (const file of files) {
           const data = Buffer.from(file.bytes).toString("base64");
-          imageBytes += data.length;
+          imageBytes += file.bytes.byteLength;
+          encoded += data.length;
           blocks.push({ type: "image", source: { type: "base64", media_type: file.mime, data } });
         }
-        if (sessionImageBase64Bytes + imageBytes > MAX_COMMODORE_SESSION_IMAGE_BASE64_BYTES) await closeSession();
-        if (stopping || disposed || !deps.isEnabled()) return;
       }
-      activeSession = await ensureSession();
-      if (stopping || disposed || !deps.isEnabled() || outdatedReport()) return;
+      do {
+        activeSession = await ensureSession(imageBytes, encoded);
+        if (stopping || disposed || !deps.isEnabled() || outdatedReport()) return;
+        // 기동 대기 중 계정·모델·언어가 바뀌었으면 입력을 건네기 전에 다시 연다.
+      } while (!resident.matches(sessionInputs()));
       const state = deps.store.readState();
       const visible = human ? deps.store.listDelegations().filter((item) => !isClearedDelegation(item, state)) : [];
       const asks = human ? visible.flatMap((item) => item.openAsks?.length
@@ -769,24 +711,20 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       const imageIds = images?.preview ? "attachmentIds: " + images.attachmentIds.join(", ") : "";
       const prompt = [startupContext, openUIFeedback, context, retries, promptText, imageIds].filter(Boolean).join("\n\n");
       openUIFeedback = null;
-      sessionImageBase64Bytes += imageBytes;
+      resident.recordImages(imageBytes, encoded);
       await activeSession.send(blocks.length ? [{ type: "text", text: prompt }, ...blocks] : prompt);
       flushThinking();
       flushText();
 
-      const summaryFn = (activeSession as unknown as {
-        __takeTurnSummary?: () => {
-          readonly costUsd?: number;
-          readonly inputTokens?: number;
-          readonly outputTokens?: number;
-          readonly error: { readonly code: string; readonly detail?: string } | null;
-          readonly cancelled: boolean;
-        };
-      }).__takeTurnSummary;
-      const summary = summaryFn?.() ?? { error: null, cancelled: stopping };
+      const summary = activeSession.takeSummary();
 
       if (summary.costUsd !== undefined) {
         deps.store.addRunTotals({ costUsd: summary.costUsd });
+      }
+      if (summary.cancelled || stopping || disposed) {
+        phase = "idle";
+        appendTranscript({ kind: "result", outcome: "cancelled", turnId });
+        return;
       }
       if (summary.error) {
         phase = "error";
@@ -808,12 +746,9 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
           detail: summary.error.detail ?? summary.error.code,
           needsAttention: true,
         });
-      } else if (summary.cancelled || stopping) {
-        phase = "idle";
-        appendTranscript({ kind: "result", outcome: "cancelled", turnId });
+        return { failure: residentFailureCode(summary.error.detail ?? "turn_failed") };
       } else {
         phase = "idle";
-        lastTurnOk = true;
         if (turnText.length && !outdatedReport()) {
           const text = turnText.join("\n\n");
           if (batch.length) {
@@ -837,8 +772,11 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
           kind: "turn_completed",
           title: "Admiral response ready",
         });
+        return { delivered: true };
       }
     } catch (error) {
+      activeSession?.takeSummary();
+      if (stopping || disposed || !deps.isEnabled()) return;
       flushThinking();
       flushText();
       const raw = error instanceof Error ? error.message : "admiral_turn_failed";
@@ -854,7 +792,10 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
         detail: safeDetail,
         needsAttention: true,
       });
+      return { failure: residentFailureCode(raw) };
     } finally {
+      resident.finished();
+      resident.hosted.clear();
       if (batch.length && !disposed && deps.isEnabled()) {
         if (reportRecorded) deps.store.markReporting(batch);
         else if (!outdatedReport()) deliverFallback(batch, turnId);
@@ -868,58 +809,69 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       activeSourceMessageSeq = undefined;
       currentStep = null;
       emitRun();
-      if (activeSession && session === activeSession && !stopping && !disposed) {
+      if (activeSession && resident.session === activeSession && !stopping && !disposed) {
         refreshContextDetail(activeSession);
       }
     }
   };
 
-  const drainQueue = () => {
-    if (drainPromise) return drainPromise;
-    drainPromise = (async () => {
-      try {
-        while ((pendingQueue.length || reportDue) && !disposed && !stopping && deps.isEnabled()) {
-          const next = pendingQueue.shift();
-          if (next) {
-            let delivered = false;
-            try { await runSingleTurn(next.prompt, next.human, [], next.sourceMessageSeq, next.images); delivered = lastTurnOk; }
-            finally { if (next.images) deps.attachments?.release("admiral", next.images.messageId); next.done?.(delivered); }
-          } else {
-            reportDue = false;
-            const batch = deps.store.pendingReports()
-              .sort((a, b) => Number(b.delegation.needsAttention) - Number(a.delegation.needsAttention)).slice(0, 8);
-            if (batch.length) {
-              let prompt: string | undefined;
-              try { prompt = maskSensitiveText(reportPrompt(batch, monitor, deps.store.listTasks())); }
-              catch (error) { deps.recordFailure?.("admiral_report_failed", error); }
-              if (prompt) await runSingleTurn(prompt, false, batch);
-              else deliverFallback(batch);
-            }
-            scheduleReports();
-          }
-        }
-      } finally {
-        drainPromise = null;
+  const hasWork = () => !disposed && !stopping && deps.isEnabled() && !resident.retrying && (!!pendingQueue.length || reportDue);
+
+  const runNext = async () => {
+    if (!hasWork()) return;
+    const next = pendingQueue.shift();
+    if (!next) {
+      reportDue = false;
+      const batch = deps.store.pendingReports()
+        .sort((a, b) => Number(b.delegation.needsAttention) - Number(a.delegation.needsAttention)).slice(0, 8);
+      if (batch.length) {
+        let prompt: string | undefined;
+        try { prompt = maskSensitiveText(reportPrompt(batch, monitor, deps.store.listTasks())); }
+        catch (error) { deps.recordFailure?.("admiral_report_failed", error); }
+        if (prompt) await runSingleTurn(prompt, false, batch);
+        else deliverFallback(batch);
       }
-    })();
-    return drainPromise;
+      scheduleReports();
+      return;
+    }
+
+    let delivered = false;
+    let retained = false;
+    try {
+      const result = await runSingleTurn(next.prompt, next.human, [], next.sourceMessageSeq, next.images);
+      delivered = !!result?.delivered;
+      if (result?.failure && !stopping && !disposed && deps.isEnabled()) {
+        resident.failed(result.failure);
+        // 위임·도구 실행이나 출력이 이미 시작된 턴은 반복하지 않는다.
+        if (!next.done && replaySafe && !TERMINAL_FAILURES.has(result.failure) && resident.attempts < RETRY_DELAYS.length) {
+          pendingQueue.unshift(next);
+          retained = true;
+          resident.retry(() => { void drainQueue(); }, RETRY_DELAYS);
+        }
+      }
+    } finally {
+      if (!retained) {
+        resident.resetRetry();
+        if (next.images) deps.attachments?.release("admiral", next.images.messageId);
+        next.done?.(delivered);
+      }
+    }
+  };
+
+  const drainQueue = () => {
+    if (hasWork()) return resident.drain(runNext, scheduleIdle, hasWork);
+    return resident.inflight;
   };
 
   const triggerDueRoutines = () => {
-    routineTimer = null;
     if (disposed || !deps.isEnabled()) return;
     const currentNow = now();
-    const routines = deps.store.listRoutines();
-    const due = routines.filter((routine) => {
-      if (!routine.enabled) return false;
-      const scheduled = routineTimes.get(routine.id);
-      return scheduled !== undefined && scheduled.at <= currentNow;
-    });
+    const due = routineScheduler.due(deps.store.listRoutines(), () => currentNow);
     if (due.length === 0) {
       scheduleRoutines(false);
       return;
     }
-    for (const routine of due) routineTimes.delete(routine.id);
+    routineScheduler.consume(due);
     deps.store.markRoutinesRun(due.map((routine) => routine.id));
     const routinePrompt = [
       `[scheduled routine wake] ${due.map((routine) => routine.name).join(", ")}`,
@@ -931,30 +883,12 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
   };
 
   const scheduleRoutines = (publishState = false) => {
-    clearRoutineTimer();
     const routines = deps.store.listRoutines();
-    const enabledIds = new Set(routines.filter((r) => r.enabled).map((r) => r.id));
-    for (const id of routineTimes.keys()) {
-      if (!enabledIds.has(id)) routineTimes.delete(id);
-    }
-    if (!disposed && deps.isEnabled()) {
-      const currentNow = now();
-      for (const routine of routines) {
-        if (!routine.enabled) continue;
-        const revision = JSON.stringify([routine.updatedAt, routine.schedule]);
-        if (routineTimes.get(routine.id)?.revision === revision) continue;
-        const at = nextRoutineAt(routine, currentNow);
-        if (at !== null) routineTimes.set(routine.id, { at, revision });
-      }
-      const times = [...routineTimes.values()].map((item) => item.at);
-      const nextAt = times.length ? Math.min(...times) : undefined;
-      if (nextAt !== undefined) {
-        const delay = Math.min(Math.max(0, nextAt - currentNow), 2_147_483_647);
-        routineTimer = setTimeout(() => {
-          triggerDueRoutines();
-        }, delay);
-      }
-    }
+    const currentNow = !disposed && deps.isEnabled() ? now() : null;
+    routineScheduler.schedule(routines, currentNow === null ? null : {
+      now: () => currentNow,
+      onTimer: triggerDueRoutines,
+    });
     if (publishState) {
       emit({ op: "state", state: buildStateView() });
     }
@@ -1005,7 +939,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
         reportTimer.unref?.();
         return;
       }
-      if (turnActive && urgent) deliverFallback(waiting.filter(({ delegation }) => delegation.needsAttention));
+      if ((turnActive || resident.retrying) && urgent) deliverFallback(waiting.filter(({ delegation }) => delegation.needsAttention));
       if (!deps.store.pendingReports().some(({ token }) => !activeReport.some((entry) => entry.token === token))) return;
       reportDue = true;
       void drainQueue();
@@ -1084,7 +1018,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
 
   const applyLanguage = (language: "en" | "ko") => {
     deps.store.setLanguage(language);
-    if (session && sessionLanguage !== language && !turnActive) {
+    if (resident.session && resident.coordinates?.language !== language && !turnActive) {
       void closeSession();
     }
   };
@@ -1138,10 +1072,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
           throw error;
         }
         try {
-          const files = host.read("admiral", messageId);
-          if (files.length !== attachmentIds.length || files.some((file, i) => file.id !== attachmentIds[i])) {
-            throw new Error("attachment_not_found");
-          }
+          const files = readClaimedImages(host, "admiral", messageId, attachmentIds);
           images = { messageId, attachmentIds, preview: deps.store.images.save("admiral", messageId, files) };
           entry = appendTranscript({ kind: "message", text, references, images });
         } catch (error) {
@@ -1155,11 +1086,11 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
         entry = appendTranscript({ kind: "message", text, references });
       }
       // 이미지는 별도 턴에서 보낸다. 뒤따르는 설명이 대기 중인 이미지보다 먼저 전달되지 않도록 한다.
-      const steered = !images && pendingQueue.length === 0 && turnActive && activeHuman && sessionInputsCurrent()
+      const item = { prompt, human: true, sourceMessageSeq: entry.seq, ...(images ? { images } : {}) };
+      const steered = !images && pendingQueue.length === 0 && turnActive && activeHuman && resident.matches(sessionInputs())
         && !deps.store.listDelegations().some((item) => item.openAsks?.length)
-        && session?.steer?.(prompt, `steer_${entry.seq}`);
-      if (steered) activeSourceMessageSeq = entry.seq;
-      else pendingQueue.push({ prompt, human: true, sourceMessageSeq: entry.seq, ...(images ? { images } : {}) });
+        && resident.steer(`steer_${entry.seq}`, item, (session, id) => session.steer(prompt, id));
+      if (!steered) pendingQueue.push(item);
       void drainQueue();
       return { entry, star: computeStar(), run: buildRunStatus() };
     },
@@ -1180,14 +1111,11 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
     async stopTurn(): Promise<AdmiralStateView> {
       stopping = true;
       clearQueue();
-      if (turnActive && session) {
-        try { session.cancel(); } catch { /* ignore */ }
-      }
-      if (drainPromise) {
-        try { await drainPromise; } catch { /* ignore */ }
-      }
+      try { resident.cancel(); } catch { /* 이미 종료된 세션 */ }
+      await resident.inflight?.catch(() => undefined);
       stopping = false;
       if (deps.isEnabled()) phase = "idle";
+      scheduleIdle();
       emitRun();
       return buildStateView();
     },
@@ -1224,7 +1152,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
     },
     async syncEnabled(enabled: boolean): Promise<void> {
       if (!enabled) {
-        clearRoutineTimer();
+        routineScheduler.cancel();
         clearReportTimer();
         await this.stopTurn();
         if (deps.isEnabled() || disposed) return;
@@ -1233,9 +1161,10 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
         phase = "off";
         emit({ op: "state", state: buildStateView() });
       } else {
-        if (stopping && drainPromise) await drainPromise;
+        if (stopping) await resident.inflight;
         if (!deps.isEnabled() || disposed) return;
         if (phase === "off") phase = "idle";
+        void drainQueue();
         deps.store.recoverReports();
         reconcile(() => true);
         scheduleRoutines(false);
@@ -1244,21 +1173,20 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
     },
     /** 테스트에서 진행 중인 턴 큐가 끝날 때까지 기다릴 때만 쓴다. */
     waitForIdle: async () => {
-      if (drainPromise) await drainPromise;
+      await resident.inflight;
     },
     async dispose(): Promise<void> {
       if (disposed) return;
       disposed = true;
-      clearRoutineTimer();
+      routineScheduler.cancel();
       clearReportTimer();
       questions?.dispose();
       unsubCommodore();
       unsubObjectives();
       clearQueue();
-      if (turnActive && session) {
-        try { session.cancel("close"); } catch { /* ignore */ }
-      }
+      try { resident.cancel("close"); } catch { /* 이미 종료된 세션 */ }
       await closeSession();
+      await resident.inflight?.catch(() => undefined);
     },
   };
 }
