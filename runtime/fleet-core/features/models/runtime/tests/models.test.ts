@@ -194,7 +194,7 @@ function minimalRegistry() {
     version: 1,
     updatedAt: "2026-08-01T00:00:00Z",
     intelligenceIndex: { name: "Test Index", observedAt: "2026-08-01", note: "test fixture" },
-    roleThresholds: { lead: 57, overseer: 53 },
+    roleThresholds: { lead: 57, overseer: 53, admiral: 48 },
     providers: {
       codex: { ...provider("Codex", "codex-model"), runtime: "codex" },
       antigravity: { ...provider("Antigravity", "gemini-4-neon"), runtime: "antigravity" },
