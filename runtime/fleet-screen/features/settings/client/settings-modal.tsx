@@ -36,9 +36,11 @@ import {
 } from "./sections.js";
 import {
   closeSettingsModal,
+  getSettingsSurfaceIntent,
   openSettingsModal,
   setSettingsModalSection,
   SettingsModalHeaderAction,
+  SettingsReturnToWork,
   SettingsSectionEscape,
   useSettingsModal,
 } from "./settings-door.js";
@@ -82,7 +84,10 @@ export function SettingsModalHost({ visible }: {
     }
   }, [railActive]);
 
-  return visible && modal.open ? <SettingsModal section={modal.section} /> : null;
+  const intent = getSettingsSurfaceIntent();
+  return visible && modal.open
+    ? <SettingsModal section={modal.section} reveal={intent.reveal} returnConversationId={intent.returnConversationId} />
+    : null;
 }
 
 const SEARCH_HIT_DURATION_MS = 2300;
@@ -104,7 +109,11 @@ function highlightQueryMatch(text: string, query: string): ReactNode {
   );
 }
 
-function SettingsModal({ section }: { readonly section: string | null }) {
+function SettingsModal({ section, reveal, returnConversationId }: {
+  readonly section: string | null;
+  readonly reveal: { readonly itemId: string; readonly seq: number } | null;
+  readonly returnConversationId: string | null;
+}) {
   const t = useT();
   const locale = useConsoleLocale();
   const registry = useFeatureRegistry();
@@ -128,6 +137,7 @@ function SettingsModal({ section }: { readonly section: string | null }) {
   const id = useId();
   const layerId = usePopupLayerId();
   const sectionEscape = useRef<(() => boolean) | null>(null);
+  const [engagedConversationId, setEngagedConversationId] = useState<string | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -149,9 +159,12 @@ function SettingsModal({ section }: { readonly section: string | null }) {
     const screenDoc = typeof document !== "undefined" ? document : null;
     const active = popupDoc?.activeElement ?? screenDoc?.activeElement ?? null;
     const returnTo = active instanceof HTMLElement ? active : null;
-    const returnComposerConversationId = getEngagedStageComposerConversationId(activeServer);
+    const engaged = getEngagedStageComposerConversationId(activeServer);
+    setEngagedConversationId(engaged);
     navRef.current?.querySelector<HTMLElement>('[role=tab][aria-selected="true"]')?.focus({ preventScroll: true });
     return () => {
+      // 연 쪽이 대화를 말했으면(복구 바로가기) 그 대화가 우선이다 — 버튼이 입력창 포커스를 가져간 뒤에 열렸을 수 있다.
+      const returnComposerConversationId = getSettingsSurfaceIntent().returnConversationId ?? engaged;
       if (returnComposerConversationId !== null && restoreStageComposerFocus(returnComposerConversationId, activeServer)) {
         return;
       }
@@ -248,6 +261,17 @@ function SettingsModal({ section }: { readonly section: string | null }) {
       setSettingsModalSection(item.sectionId);
     }
   }, [activeId]);
+
+  // 바깥 입구(복구 바로가기)가 항목을 말하며 열면 검색 점프와 같은 길로 그 항목을 펼쳐 강조한다.
+  useEffect(() => {
+    if (reveal === null) return;
+    revealSeqRef.current += 1;
+    setRevealRequest({ seq: revealSeqRef.current, sectionId: activeId, itemId: reveal.itemId });
+    // activeId 가 바뀔 때마다 다시 부르지 않는다 — 같은 seq 는 한 번만 펼친다.
+  }, [reveal?.seq]);
+
+  const returnTarget = returnConversationId ?? engagedConversationId;
+  const returnToWork = useMemo(() => (returnTarget !== null ? () => closeSettingsModal() : null), [returnTarget]);
 
   // 검색 점프 요청이 현재 활성 섹션에 도착하면 React.lazy/Suspense 마운트·접힘 전개 완료까지
   // MutationObserver로 기다린 뒤 대상 항목이 가시 영역에 안착하도록 스크롤·강조·포커스한다.
@@ -576,7 +600,9 @@ function SettingsModal({ section }: { readonly section: string | null }) {
                 <SettingsSectionEscape.Provider value={sectionEscape}>
                   <SettingsModalHeaderAction.Provider value={registerHeaderAction}>
                     <SettingsRevealContext.Provider value={revealRequest}>
-                      {renderSettingsSection(activeId, state, saving, pluginSections, t, displaySettings)}
+                      <SettingsReturnToWork.Provider value={returnToWork}>
+                        {renderSettingsSection(activeId, state, saving, pluginSections, t, displaySettings)}
+                      </SettingsReturnToWork.Provider>
                     </SettingsRevealContext.Provider>
                   </SettingsModalHeaderAction.Provider>
                 </SettingsSectionEscape.Provider>

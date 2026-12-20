@@ -38,6 +38,8 @@ import {
 } from "./commander-flow-virtual.js";
 import { getGroupT } from "./group-chat-i18n.js";
 import { SpeakerMark, SpeakerName, speakerKey, speakerNameStyle, speakerTone } from "./speaker-mark.js";
+import { CHROME_DISCONNECTED_CODE } from "../../../../../browser/client/fleet-chrome-recovery.js";
+import { FleetChromeRecoveryAction } from "../../../../../browser/client/fleet-chrome-recovery-note.js";
 import "@fleet-console/markdown/styles.css";
 import "../chat.css";
 import "./group-chat.css";
@@ -1509,6 +1511,7 @@ function FlowErrorCard({
         </span>
       </div>
       <div className="commander-flow-alert-detail">{error.detail}</div>
+      {error.code === CHROME_DISCONNECTED_CODE ? <FleetChromeRecoveryAction language={language === "ko" ? "ko" : "en"} /> : null}
     </div>
   );
 }

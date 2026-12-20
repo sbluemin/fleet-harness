@@ -460,6 +460,10 @@
 .group-chat-custom-note { display: flex; flex-direction: column; align-items: center; min-width: 0; }
 .group-chat-note-text { min-width: 0; overflow-wrap: anywhere; }
 .group-chat-note.is-warn { color: var(--warn-ink); }
+/* 플릿 크롬 끊김 줄의 설정 바로가기 — 글자 동작이라 면은 hover 때만 서고, 잉크는 본문 한 단계 위다. */
+.fc-chrome-recovery-link { flex: none; padding: 0 var(--space-1); border: 0; border-radius: var(--radius-xs); background: none; font: inherit; color: var(--text-primary); cursor: pointer; }
+.fc-chrome-recovery-link:hover { background: var(--control-wash-hover); }
+.fc-chrome-recovery-link:focus-visible { box-shadow: var(--focus-face); }
 /* 이전 기록 읽기 — 칼럼 맨 위 가운데 글자 단추. */
 .group-chat-older { align-self: center; }
 .group-chat-older:disabled { color: var(--text-tertiary); cursor: default; }

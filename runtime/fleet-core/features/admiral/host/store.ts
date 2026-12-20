@@ -308,7 +308,7 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
           case "thinking":
             return { seq, at, kind: "thinking", text: clipText(input.text, MAX_ADMIRAL_TRANSCRIPT_TEXT), ...(input.turnId ? { turnId: input.turnId } : {}) };
           case "tool":
-            return { seq, at, kind: "tool", name: input.name, ...(input.detail ? { detail: clipText(input.detail, 400) } : {}), ...(input.ok !== undefined ? { ok: input.ok } : {}), ...(input.toolUseId ? { toolUseId: input.toolUseId } : {}), ...(input.turnId ? { turnId: input.turnId } : {}) };
+            return { seq, at, kind: "tool", name: input.name, ...(input.detail ? { detail: clipText(input.detail, 400) } : {}), ...(input.ok !== undefined ? { ok: input.ok } : {}), ...(input.error ? { error: input.error } : {}), ...(input.toolUseId ? { toolUseId: input.toolUseId } : {}), ...(input.turnId ? { turnId: input.turnId } : {}) };
           case "delegation":
             return { seq, at, kind: "delegation", delegationId: input.delegationId, commodoreId: input.commodoreId, commodoreAlias: input.commodoreAlias, status: input.status, summary: clipText(input.summary, 600), ...(input.objectiveId ? { objectiveId: input.objectiveId } : {}), ...(input.turnId ? { turnId: input.turnId } : {}) };
           case "result":

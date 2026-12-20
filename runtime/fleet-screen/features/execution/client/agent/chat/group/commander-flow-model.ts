@@ -7,6 +7,8 @@ import type {
   GroupTimelineEntry,
   GroupTimelineSnapshot,
 } from "../../../../shared/conversation/types.js";
+import { CHROME_DISCONNECTED_CODE } from "../../../../../browser/client/fleet-chrome-recovery.js";
+import { getT as getBrowserT } from "../../../../../browser/client/i18n.js";
 import { getGroupT } from "./group-chat-i18n.js";
 import { deliveryFailure } from "./group-relay.js";
 import { speakerKey } from "./speaker-mark.js";
@@ -746,6 +748,22 @@ export function buildCommanderFlow(
             at: entry.at,
           });
         }
+        continue;
+      }
+
+      if (entry.kind === "session-error" && entry.code === CHROME_DISCONNECTED_CODE) {
+        // 세션 고장이 아니라 도구 하나가 플릿 크롬 끊김으로 거절된 자리다 — 지휘관·구성원을 실패로 칠하지 않고
+        // 경고 카드 한 장만 세운다(카드가 설정 → 브라우저 바로가기를 단다).
+        errors.push({
+          id: `err:${entry.id}`,
+          entryId: entry.id,
+          severity: "warn",
+          speaker: entry.speaker,
+          code: entry.code,
+          title: getBrowserT(options.language)("terminal.browser.chrome.recovery.disconnected"),
+          detail: entry.speaker.name,
+          at: entry.at,
+        });
         continue;
       }
 

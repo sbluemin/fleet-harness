@@ -56,7 +56,7 @@ import type { CommodoreMessageKey } from "./i18n/index.js";
 import { goToObjective, findFinishedObjective, finishedObjectives, finishedObjectivesLoaded, loadFinishedObjectives, readTheater, subscribeFinishedObjectivesStore, useObjectiveTheater, renderObjectiveAvatar } from "./board.js";
 import { CommodoreAvatar } from "./commodore-avatar.js";
 import type { CommodoreMessageReferenceInput } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
-import { useComposerTools } from "./composer-tools.js";
+import { useComposerTools, withChromeShortcutDismiss } from "./composer-tools.js";
 import { composerToolItems, inlineToolRef } from "./composer-tool-items.js";
 import { useReferenceGroups } from "./commodore-reference-groups.js";
 import { openCommodoreConversation } from "./commodore-conversation-nav.js";
@@ -632,7 +632,7 @@ function CommodoreReferenceDeck({
     }
 
     // 2. 내장 도구와 설치 플러그인은 같은 섹션에 표시하되 참조 종류를 구분한다.
-    const builtins = isTaskforce ? { plugins: [], tabs: [] } : composerToolItems(tools, ct, takenKeys, totalFull, pickInlineRef);
+    const builtins = isTaskforce ? { plugins: [], tabs: [] } : composerToolItems(withChromeShortcutDismiss(tools, clearTriggerRange), ct, takenKeys, totalFull, pickInlineRef);
     if (builtins.plugins.length || installedPlugins.length) {
       const pluginItems: UnifiedDeckItem[] = installedPlugins.map((plugin) => {
         const key = `plugin:${plugin.id}`;

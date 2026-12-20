@@ -249,13 +249,26 @@ export interface ComposerNoticeProps {
   readonly tone?: "info" | "warn" | "danger";
   readonly dismissLabel?: string;
   readonly onDismiss?: () => void;
+  /** 안내가 가리키는 해결 자리로 가는 한 번의 동작(예: 설정 → 브라우저). 누르는 동안 입력 포커스를 빼앗지 않는다. */
+  readonly action?: { readonly label: string; readonly ariaLabel?: string; readonly onClick: () => void };
 }
 
 /** 입력창 바로 위 한 줄 안내 — 끝의 「닫기」로 걷는다. 실패는 alert, 그 밖은 status 로 읽힌다. */
-export function ComposerNotice({ text, tone = "info", dismissLabel, onDismiss }: ComposerNoticeProps) {
+export function ComposerNotice({ text, tone = "info", dismissLabel, onDismiss, action }: ComposerNoticeProps) {
   return (
     <div className={`fc-composer-notice is-${tone}`} role={tone === "danger" ? "alert" : "status"}>
       <span>{text}</span>
+      {action ? (
+        <button
+          type="button"
+          className="fc-composer-notice__dismiss fc-composer-notice__action"
+          aria-label={action.ariaLabel}
+          onMouseDown={(event) => { if (event.button === 0) event.preventDefault(); }}
+          onClick={action.onClick}
+        >
+          {action.label}
+        </button>
+      ) : null}
       {onDismiss && dismissLabel ? <button type="button" className="fc-composer-notice__dismiss" onClick={onDismiss}>{dismissLabel}</button> : null}
     </div>
   );

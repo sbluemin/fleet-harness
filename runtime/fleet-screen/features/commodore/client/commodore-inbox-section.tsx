@@ -22,6 +22,7 @@ import { SyncedTextarea } from "../../execution/client/composer-primitives/input
 import { closeUnifiedViewer, getUnifiedViewerState } from "../../../core/client/src/chrome/media-viewer/unified-media-viewer-store.js";
 import { screenshotSource, type CapturedTab } from "../../browser/client/browser-page-slot.js";
 import { confirmScreenshotTab, useScreenshotTab } from "../../browser/client/browser-surface.js";
+import { CHROME_DISCONNECTED_CODE, isChromeSendFailure, useOpenFleetChromeSettings } from "../../browser/client/fleet-chrome-recovery.js";
 import { CONVERSATION_REFERENCE_MARK, referencePlainText } from "@fleet-console/protocol/features/execution/shared/conversation/references";
 import { registerComposerDraft } from "./commodore-composer-bridge.js";
 import type { Translate } from "@fleet-console/i18n";
@@ -363,9 +364,14 @@ interface CommodoreComposerDraft {
   readonly references: readonly CommodoreReference[];
   readonly textRevision: number;
   readonly sending: boolean;
-  /** 입력창 위 안내 줄 — 사령관만의 거절(합계 8 MiB). 그 밖 첨부 안내는 공유 스토어가 가진다. */
-  readonly budgetNotice: string | null;
+  /**
+   * 입력창 위 안내 줄 — 사령관만의 거절(합계 8 MiB·참조). 그 밖 첨부 안내는 공유 스토어가 가진다.
+   * `chromeDisconnected` 는 플릿 크롬 칩이 끊김으로 거절된 자리라 설정 → 브라우저 바로가기를 단다.
+   */
+  readonly budgetNotice: string | { readonly kind: "chromeDisconnected" } | null;
 }
+
+const CHROME_REFERENCE_NOTICE = { kind: "chromeDisconnected" } as const;
 
 export const COMMODORE_DRAFTS_RETAIN_KEY = "commodore:drafts";
 
@@ -768,7 +774,8 @@ function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running
     draft.update({ text: next.text, references, textRevision: previous.textRevision + 1 });
   };
   const setSending = (value: boolean) => draft.update({ sending: value });
-  const setBudgetNotice = (value: string | null) => draft.update({ budgetNotice: value });
+  const setBudgetNotice = (value: CommodoreComposerDraft["budgetNotice"]) => draft.update({ budgetNotice: value });
+  const openChromeSettings = useOpenFleetChromeSettings();
   const composing = useRef(false);
   const inputRef = useRef<CommodoreReferenceInputHandle | null>(null);
   const capsuleRef = useRef<HTMLDivElement>(null);
@@ -994,8 +1001,14 @@ function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running
       finish();
       if (draft.attachments.noteSendFailure(error, ids) === "expired") return;
       if (error instanceof Error && error.message === "attachment_budget_exceeded") setBudgetNotice(ct("composer.attach.commodoreBudget"));
-      else if (error instanceof Error && error.message === "invalid_context_reference") setBudgetNotice(ct("composer.deck.invalidReference"));
+      else if (error instanceof Error && (error.message === "invalid_context_reference" || error.message === CHROME_DISCONNECTED_CODE)) {
+        // 크롬 칩이 끊김으로 거절됐으면 일반 참조 안내 대신 크롬 전용 안내와 설정 바로가기를 단다.
+        return isChromeSendFailure(error.message, outgoingReferences, server).then((chrome) => {
+          setBudgetNotice(chrome ? CHROME_REFERENCE_NOTICE : ct("composer.deck.invalidReference"));
+        });
+      }
       else if (mounted.current) onFail(error);
+      return undefined;
     }).finally(() => {
       setSending(false);
       if (mounted.current) inputRef.current?.focus({ preventScroll: true });
@@ -1078,7 +1091,13 @@ function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running
   );
   return (
     <>
-    {(budgetNotice ?? composerAttachmentNoticeText(attachmentSnap.notice, ct)) ? <ComposerNotice tone="warn" text={budgetNotice ?? composerAttachmentNoticeText(attachmentSnap.notice, ct) ?? ""} dismissLabel={ct("composer.notice.dismiss")} onDismiss={() => { setBudgetNotice(null); draft.attachments.clearNotice(); inputRef.current?.focus(); }} /> : null}
+    {typeof budgetNotice === "object" && budgetNotice !== null ? <ComposerNotice
+      tone="warn"
+      text={ct("composer.deck.chromeReferenceDisconnected")}
+      action={{ label: ct("composer.deck.chromeSettings"), onClick: openChromeSettings }}
+      dismissLabel={ct("composer.notice.dismiss")}
+      onDismiss={() => { setBudgetNotice(null); inputRef.current?.focus(); }}
+    /> : (budgetNotice ?? composerAttachmentNoticeText(attachmentSnap.notice, ct)) ? <ComposerNotice tone="warn" text={budgetNotice ?? composerAttachmentNoticeText(attachmentSnap.notice, ct) ?? ""} dismissLabel={ct("composer.notice.dismiss")} onDismiss={() => { setBudgetNotice(null); draft.attachments.clearNotice(); inputRef.current?.focus(); }} /> : null}
     {decisionShell ? null : decisionDock?.card}
     {decisionShell ? null : decisionDock?.line}
     {cliGate && cli.status ? <CommodoreCliGate t={t} status={cli.status} checking={cli.checking} recheck={cli.recheck} /> : null}

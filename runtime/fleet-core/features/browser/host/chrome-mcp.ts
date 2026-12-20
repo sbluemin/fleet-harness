@@ -792,7 +792,7 @@ export function createChromeMcpHost(deps: ChromeMcpDeps) {
         },
         issueSessionToken: (request) => {
           if (closed) throw new Error("Chrome MCP disposed");
-          if (!deps.chrome.connected()) return [];
+          // The runtime keeps its launch-time tool list. Check the live relay in executeTool.
           return manager.issueSessionToken(request);
         },
         cancelSession: (label) => releaseCaller(label, "cancelled"),

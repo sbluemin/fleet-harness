@@ -1,6 +1,8 @@
 import { promises as fs } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import type { BrowserMcpHost } from "../../../browser/host/mcp.js";
+import type { ChromeMcpHost } from "../../../browser/host/chrome-mcp.js";
 import type { AgentContextBreakdown, AgentInput, AgentSession } from "../../shared/agent.js";
 import { createAgentSessionHost, type AgentSessionHostDeps, type InternalAgentSession, type InternalSessionOptions } from "./agent-session.js";
 
@@ -18,6 +20,24 @@ export interface ConsoleResidentAgentHost {
   createSession(options: ConsoleResidentOptions): Promise<ConsoleResidentSession>;
 }
 export type ConsoleResidentAgentDeps = AgentSessionHostDeps & { readonly resolveExecutablePath: () => Promise<string> };
+
+/** 두 브라우저 모두 세션을 열 때 등록한다. Chrome 연결 여부는 도구를 호출할 때마다 확인한다. */
+export function residentBrowserBindings(
+  pluginId: "commodore" | "admiral",
+  hosts: {
+    browserMcp: Pick<BrowserMcpHost, "connectPlugin" | "connectAdmiralPlugin">;
+    chromeMcp: Pick<ChromeMcpHost, "connectPlugin">;
+  },
+): Required<Pick<AgentSessionHostDeps, "browserMcp" | "chromeMcp">> {
+  return {
+    browserMcp: {
+      connectPlugin: (options) => pluginId === "admiral"
+        ? hosts.browserMcp.connectAdmiralPlugin(options)
+        : hosts.browserMcp.connectPlugin({ ...options, pluginId }),
+    },
+    chromeMcp: { connectPlugin: (options) => hosts.chromeMcp.connectPlugin({ ...options, pluginId }) },
+  };
+}
 
 /** 단기 격리 세션 옵션 — 도구·작업 폴더·사용자 홈·상주 세션과 분리된 단발 실행만 허용한다. */
 export interface ConsoleIsolatedOptions extends Pick<InternalSessionOptions, "model" | "effort" | "systemPrompt" | "sessionName" | "timeoutMs" | "maxTurns" | "maxBudgetUsd" | "onEvent"> {

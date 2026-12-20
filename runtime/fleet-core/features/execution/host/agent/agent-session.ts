@@ -19,7 +19,7 @@ export { CLAUDE_AUTO_COMPACT_RESERVE };
 export interface AgentSessionHostDeps extends AgentRuntimeDeps {
   /** 컴퓨터 사용 서버. 없는 호스트(테스트·실험 없는 구성)나 실험이 꺼진 동안에는 `tools.computerUse` 요청이 조용히 빠진다. */
   readonly computerUseMcp?: { connectPlugin(options: ComputerUsePluginOptions): ComputerUsePluginConnection | null };
-  readonly chromeMcp?: { connectPlugin(options: Omit<BrowserPluginOptions, "pluginId">): BrowserPluginConnection | null };
+  readonly chromeMcp?: { connectPlugin(options: Omit<BrowserPluginOptions, "pluginId">): BrowserPluginConnection };
   readonly browserMcp?: { connectPlugin(options: Omit<BrowserPluginOptions, "pluginId">): BrowserPluginConnection };
   readonly recordMcp?: Pick<import("../../../record/host/mcp.js").RecordMcpHost, "bindCommodore">;
 }
@@ -171,7 +171,8 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
             const image = options.saveReadImage && policy.workspace && !closed && !cancelled && event.status === "success" && event.readImage && !event.parentToolCallId
               ? await captureReadImage(event.readImage, [cwd, ...(options.workspace?.additionalDirectories ?? [])]) : null;
             if (image && !closed && !cancelled) options.saveReadImage?.(image);
-            emit({ kind: "tool-end", id: event.callId, ...(name === undefined ? {} : { name }), isError: event.status !== "success" });
+            const error = event.status !== "success" ? toolEndErrorCode(event.output) : undefined;
+            emit({ kind: "tool-end", id: event.callId, ...(name === undefined ? {} : { name }), isError: event.status !== "success", ...(error ? { error } : {}) });
             break;
           }
           case "compaction":
@@ -365,7 +366,7 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
           enabled: () => !closed && active && !cancelled && !turnController?.signal.aborted,
         };
         browserConnection = deps.browserMcp.connectPlugin(binding);
-        chromeConnection = deps.chromeMcp?.connectPlugin(binding) ?? undefined;
+        chromeConnection = deps.chromeMcp?.connectPlugin(binding);
         if (chromeConnection) embeddedServers.push({ name: FLEET_CHROME_MCP_SERVER, server: chromeConnection.embeddedServer, toolNames: chromeConnection.toolNames, tools: chromeConnection.tools, ...(chromeConnection.instructions ? { instructions: chromeConnection.instructions } : {}) });
         embeddedServers.push({ name: FLEET_BROWSER_MCP_SERVER, server: browserConnection.embeddedServer, toolNames: browserConnection.toolNames, tools: browserConnection.tools, ...(browserConnection.instructions ? { instructions: browserConnection.instructions } : {}) });
       }
@@ -509,4 +510,32 @@ function agentResultOf(result: RuntimeTurnResult): AgentEvent | null {
   if (reason === "error" || code === "disconnected" || (code === "incomplete" && reason === undefined)) return null;
   const source = reason === "watchdog" ? "watchdog" as const : reason === "incomplete" ? "incomplete" as const : "message" as const;
   return { kind: "result", isError: true, ...(lastMessage === undefined ? {} : { detail: lastMessage }), source, ...(usage ? { usage } : {}) };
+}
+
+/** 실패한 도구 출력(JSON 문자열·콘텐츠 블록·객체)에서 정규화된 snake_case 오류 코드만 추출한다. */
+function toolEndErrorCode(output: unknown): string | undefined {
+  const safeCode = (value: unknown): string | undefined =>
+    typeof value === "string" && /^[a-z0-9_]{1,64}$/.test(value) ? value : undefined;
+  const readCode = (value: unknown, depth: number): string | undefined => {
+    if (depth > 3 || value === null || value === undefined) return undefined;
+    if (typeof value === "string") {
+      try { return safeCode((JSON.parse(value) as { error?: unknown })?.error); } catch { return undefined; }
+    }
+    if (Array.isArray(value)) {
+      for (const item of value) {
+        const block = item as { type?: unknown; text?: unknown } | null;
+        if (block?.type === "text" && typeof block.text === "string") {
+          const code = readCode(block.text, depth + 1);
+          if (code) return code;
+        }
+      }
+      return undefined;
+    }
+    if (typeof value === "object") {
+      const obj = value as { error?: unknown; structuredContent?: { error?: unknown }; content?: unknown };
+      return safeCode(obj.structuredContent?.error) ?? safeCode(obj.error) ?? (obj.content !== undefined ? readCode(obj.content, depth + 1) : undefined);
+    }
+    return undefined;
+  };
+  return readCode(output, 0);
 }

@@ -1154,7 +1154,7 @@ const ChatTurn = React.memo(function ChatTurn({
             {turn.dispatch.text
               ? turn.dispatch.format === "markdown"
                 ? <StreamedMarkdown text={turn.dispatch.text} streaming={false} className="agent-chat-dispatch-md" language={language} />
-                : <span className="agent-chat-dispatch-text"><ChatReferenceText text={turn.dispatch.text} references={turn.dispatch.references} /></span>
+                : <span className="agent-chat-dispatch-text"><ChatReferenceText text={turn.dispatch.text} references={turn.dispatch.references} language={language} /></span>
               : null}
           </div>
         </div>
@@ -1452,7 +1452,7 @@ function InjectLine({
       {item.attachments?.length ? <ChatDispatchAttachments attachments={item.attachments} language={language} /> : null}
       {item.format === "markdown"
         ? <StreamedMarkdown text={item.text ?? ""} streaming={false} className="agent-chat-turn-inject-body agent-chat-dispatch-md" language={language} />
-        : item.text ? <div className="agent-chat-turn-inject-body"><ChatReferenceText text={item.text} references={item.references} /></div> : null}
+        : item.text ? <div className="agent-chat-turn-inject-body"><ChatReferenceText text={item.text} references={item.references} language={language} /></div> : null}
     </div>
   );
 }

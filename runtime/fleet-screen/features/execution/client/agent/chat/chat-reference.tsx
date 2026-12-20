@@ -1,6 +1,7 @@
 import type { AgentChatReferenceHost } from "../../../shared/chat-renderer.js";
 import { ComposerRefIcon, InlineRefToken, pluginRefTone } from "../../composer-primitives/inline-ref-icons.js";
 import { MentionChip } from "../../composer-primitives/mention-chip.js";
+import { composerT } from "../../composer-primitives/messages.js";
 import { splitReferenceText, type ConversationReference } from "@fleet-console/protocol/features/execution/shared/conversation/references";
 import * as React from "react";
 
@@ -12,8 +13,15 @@ import * as React from "react";
  */
 export const ChatReferenceContext = React.createContext<AgentChatReferenceHost | null>(null);
 
-export function ChatReferenceText({ text, references }: { readonly text: string; readonly references: readonly ConversationReference[] | undefined }) {
+export function ChatReferenceText({ text, references, language }: {
+  readonly text: string;
+  readonly references: readonly ConversationReference[] | undefined;
+  /** 보는 사람의 언어 — 내장 도구 칩 이름을 이 언어로 부른다. */
+  readonly language?: "en" | "ko" | undefined;
+}) {
   const host = React.useContext(ChatReferenceContext);
+  // 내장 도구 칩의 이름은 서버가 정본(영문)으로 기록한다 — 보는 사람의 언어로 다시 부른다(「@플릿 크롬」).
+  const ct = composerT(language);
   const parts = splitReferenceText(text, references);
   return (
     <>
@@ -23,11 +31,15 @@ export function ChatReferenceText({ text, references }: { readonly text: string;
           const peer = part.kind === "peerObjective";
           const computer = part.kind === "tool" && part.id === "computer";
           const chrome = part.kind === "tool" && part.id === "chrome";
+          const label = part.kind !== "tool" ? part.label
+            : computer ? ct("composer.deck.computer")
+              : chrome ? ct("composer.deck.chrome")
+                : part.id === "browser" ? ct("composer.deck.browser") : part.label;
           return (
             <InlineRefToken
               key={index}
-              label={part.label}
-              title={part.label}
+              label={label}
+              title={label}
               tone={peer ? "amber" : computer ? "violet" : "blue"}
               icon={peer && host?.mark ? host.mark(part.id, part.commodoreId) : <ComposerRefIcon name={peer ? "target" : computer ? "desktop" : chrome ? "chrome" : "browser"} />}
             />

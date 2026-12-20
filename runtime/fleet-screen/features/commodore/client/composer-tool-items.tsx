@@ -67,7 +67,7 @@ export function composerToolItems(
     item({ kind: "tool", id: "browser" }, browser, t("composer.deck.browserDesc"), tools.browser.disabledReason),
     ...(tools.chrome.connected
       ? [item({ kind: "tool", id: "chrome" }, t("composer.deck.chrome"), t("composer.deck.chromeDesc"), null)]
-      : []),
+      : chromeSettingsItems(tools.chrome, t)),
     item({ kind: "tool", id: "computer" }, t("composer.deck.computer"), t("composer.deck.computerDesc"), tools.computer.disabledReason),
   ];
   const tabs = tools.tabs.map((tab) => {
@@ -91,4 +91,27 @@ export function composerToolItems(
     );
   });
   return { plugins, tabs: tabs.length ? [{ id: "tabs", title: t("composer.deck.section.tabs"), items: tabs }] : [] };
+}
+
+/**
+ * 끊겼거나 아직 연결하지 않은 플릿 크롬은 목록에서 사라지지 않는다 — 사유를 말하고, 고르면 칩 대신 설정 → 브라우저를 연다.
+ * 이 Console 에 플릿 크롬 경로가 없으면(사유 없음) 줄을 세우지 않는다.
+ */
+function chromeSettingsItems(chrome: ComposerTools["chrome"], t: ReturnType<typeof composerT>): UnifiedDeckItem[] {
+  const reason = chrome.disabledReason;
+  if (reason === null) return [];
+  const label = t("composer.deck.chrome");
+  const inline = inlineToolRef({ kind: "tool", id: "chrome" }, label);
+  return [{
+    id: "tool:chrome",
+    label,
+    desc: reason,
+    title: `${label} · ${reason}`,
+    ariaLabel: t("composer.deck.chromeSettingsAria", { name: label, reason }),
+    searchText: "fleetchrome 플릿크롬 chrome 크롬 settings 설정 reconnect 재연결",
+    tone: inline.tone,
+    icon: <ComposerRefIcon name={inline.iconKey} />,
+    value: t("composer.deck.chromeSettings"),
+    onSelect: chrome.openSettings,
+  }];
 }

@@ -14,6 +14,7 @@ export type ClaudeExecutionEvent =
       readonly id?: string;
       readonly name?: string;
       readonly isError: boolean;
+      readonly output?: unknown;
       readonly readImage?: { readonly base64: string };
     }
   | {
@@ -185,6 +186,7 @@ function decodeUser(
       ...(id === undefined ? {} : { id }),
       ...(name === undefined ? {} : { name }),
       isError: block.is_error === true,
+      ...(block.is_error === true && block.content !== undefined ? { output: block.content } : {}),
       ...(name === "Read" && !block.is_error && !message.parent_tool_use_id ? claudeReadImage(block.content) : {}),
     });
   }

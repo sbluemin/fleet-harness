@@ -446,6 +446,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
             name: cleanName,
             ...(pending ? { detail: summarizeToolInput(pending.input) } : {}),
             ok,
+            ...(event.isError && event.error ? { error: event.error } : {}),
             ...(event.id ? { toolUseId: event.id } : {}),
             ...(activeTurnId ? { turnId: activeTurnId } : {}),
           });

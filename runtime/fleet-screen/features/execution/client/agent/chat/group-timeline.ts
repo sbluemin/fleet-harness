@@ -1,4 +1,5 @@
 import type { ConversationParticipant, ConversationPreview, ConversationSpeaker, GroupTimelineEntry, GroupTimelineSnapshot, ObjectiveClusterConversation } from "../../../shared/conversation/types.js";
+import { CHROME_DISCONNECTED_CODE, isChromeDisconnectedResult } from "../../../../browser/client/fleet-chrome-recovery.js";
 import { isPersonQueueEntry, OBJECTIVE_MESSAGE_TOOLS, reduceContextLive, reduceContextSnapshot, rosterAddress, type AgentChatContext, type AgentChatJournalEvent, type AgentChatQueueEntry } from "./chat-events.js";
 
 const ENTRY_CAP = 600;
@@ -139,6 +140,14 @@ export function reduceConversationJournal(state: ConversationJournal, row: Agent
       break;
     }
     case "tool-result": {
+      // 플릿 크롬이 끊겨 도구가 거절됐으면 그 턴에 한 줄만 세운다 — 화면이 그 자리에 설정 → 브라우저 바로가기를 단다.
+      // `turn` 을 달지 않는다: 턴 실패(turn_failed) 판정은 이 줄과 무관하다.
+      if (!event.ok && isChromeDisconnectedResult(event.summary)) {
+        const chromeId = `session-error:${objectiveId}:${CHROME_DISCONNECTED_CODE}:${turn ?? row.seq}`;
+        if (entries.some((entry) => entry.id === chromeId)) return state;
+        entries.push({ kind: "session-error", id: chromeId, at, objectiveId, speaker, code: CHROME_DISCONNECTED_CODE });
+        break;
+      }
       const target = `delegation:${objectiveId}:${event.id}`;
       if (!entries.some((entry) => entry.kind === "delegation" && entry.id === target)) return state;
       const result = event.toolDetail?.sections.filter((section) => section.kind === "result").map((section) => section.text).join("\n") || event.summary;

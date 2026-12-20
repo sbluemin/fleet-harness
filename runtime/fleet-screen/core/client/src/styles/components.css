@@ -9169,6 +9169,8 @@ button.fc-mention-chip:focus-visible { box-shadow: var(--focus-face); }
 /* 채팅 글자 동작의 hover 는 발화자 이름과 같은 면이다 — 밑줄을 쓰지 않는다. */
 .fc-composer-notice__dismiss:hover { background: var(--control-wash-hover); color: var(--text-primary); }
 .fc-composer-notice__dismiss:focus-visible { border-radius: var(--radius-xs); box-shadow: var(--focus-face); }
+/* 안내의 해결 동작(설정으로 가기)은 닫기보다 한 단계 진한 잉크다 — 색 채널은 쓰지 않는다. */
+.fc-composer-notice__action { color: var(--text-primary); }
 
 /* 끌어다 놓는 동안 — brass는 위치 채널이라 "여기 놓으라"에 맞다. */
 .fc-composer-capsule.is-dragover { border-color: var(--brass); }

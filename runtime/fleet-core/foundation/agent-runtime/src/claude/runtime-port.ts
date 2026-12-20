@@ -700,7 +700,7 @@ async function openLoop(
       }
       case "tool-end":
         if (event.id === undefined) return;
-        emit({ kind: "tool-end", turnId: current.id, callId: event.id, status: event.isError ? "failed" : "success", ...(event.readImage ? { readImage: event.readImage } : {}) });
+        emit({ kind: "tool-end", turnId: current.id, callId: event.id, status: event.isError ? "failed" : "success", ...(event.readImage ? { readImage: event.readImage } : {}), ...(event.output === undefined ? {} : { output: event.output }) });
         return;
       case "result": {
         const usage = event.usage ? { inputTokens: event.usage.inputTokens, outputTokens: event.usage.outputTokens,

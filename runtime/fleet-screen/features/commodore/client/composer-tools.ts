@@ -1,10 +1,12 @@
-import { useEffect, useMemo, useState } from "react";
-import { isFleetChromeStatus } from "@fleet-console/protocol/desktop/fleet-chrome";
+import { useContext, useEffect, useMemo, useState } from "react";
 import { getT, useConsoleLocale } from "../../../core/client/src/i18n/index.js";
 import { getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
 import { useOptionalActiveServerStore, useOptionalSlotValue } from "../../../core/client/src/runtime/screen-context.js";
 import { useBrowserEngine } from "../../browser/client/browser-engine.js";
 import { useCommodoreBrowserTabs, type CommodoreBrowserTab } from "../../browser/client/browser-surface.js";
+import { openFleetChromeSettings, readFleetChromeAvailability, type FleetChromeAvailability } from "../../browser/client/fleet-chrome-recovery.js";
+import { composerT } from "../../execution/client/composer-primitives/messages.js";
+import { ConversationStageComposerContext } from "../../workspace/client/conversation/conversation-composer-focus.js";
 import { getT as getBrowserT } from "../../browser/client/i18n.js";
 import { computerUseNotice, useComputerUseStatus, type ComputerUseReadStatus } from "../../computer-use/client/use-computer-use-status.js";
 
@@ -14,11 +16,19 @@ export interface ComposerTool {
 
 export type ComposerBrowserTab = CommodoreBrowserTab;
 
-const CHROME_STATUS_ENDPOINT = "/api/v1/browser/chrome/status";
+/**
+ * 플릿 크롬 줄. 끊겼거나 아직 연결하지 않았으면 `disabledReason` 이 사유를 말하고, 줄을 고르면 칩 대신 `openSettings` 가
+ * 설정 → 브라우저를 연다. 이 Console 에 플릿 크롬 경로가 없으면(`unavailable`) 줄을 세우지 않는다.
+ */
+export interface ComposerChromeTool extends ComposerTool {
+  readonly connected: boolean;
+  readonly availability: FleetChromeAvailability;
+  readonly openSettings: () => void;
+}
 
 export interface ComposerTools {
   readonly browser: ComposerTool;
-  readonly chrome: { readonly connected: boolean };
+  readonly chrome: ComposerChromeTool;
   readonly computer: ComposerTool;
   readonly tabs: readonly ComposerBrowserTab[];
 }
@@ -47,29 +57,27 @@ export function useComposerTools(commodoreId: string | null | undefined, active:
   const engine = useBrowserEngine();
   const ready = active && !!commodoreId && connection === "open";
   const serverId = server?.id ?? null;
-  const [chromeState, setChromeState] = useState<{ readonly serverId: string | null; readonly connected: boolean }>({ serverId: null, connected: false });
+  const conversationId = useContext(ConversationStageComposerContext);
+  const [chromeState, setChromeState] = useState<{ readonly serverId: string | null; readonly availability: FleetChromeAvailability }>({ serverId: null, availability: "unavailable" });
 
   useEffect(() => {
     if (!ready || !server || serverId === null) {
-      setChromeState((prev) => (prev.serverId === null && !prev.connected ? prev : { serverId: null, connected: false }));
+      setChromeState((prev) => (prev.serverId === null && prev.availability === "unavailable" ? prev : { serverId: null, availability: "unavailable" }));
       return;
     }
     let cancelled = false;
-    setChromeState((prev) => (prev.serverId === serverId ? prev : { serverId, connected: false }));
-    void server.request(CHROME_STATUS_ENDPOINT, { cache: "no-store" })
-      .then(async (response) => {
-        if (!response.ok) return false;
-        const data: unknown = await response.json();
-        return isFleetChromeStatus(data) && data.connected;
-      })
-      .catch(() => false)
-      .then((connected) => {
-        if (!cancelled) setChromeState({ serverId, connected });
-      });
+    setChromeState((prev) => (prev.serverId === serverId ? prev : { serverId, availability: "unavailable" }));
+    void readFleetChromeAvailability(server).then((availability) => {
+      if (!cancelled) setChromeState({ serverId, availability });
+    });
     return () => { cancelled = true; };
   }, [ready, server, serverId]);
 
-  const chromeConnected = ready && chromeState.serverId === serverId && chromeState.connected;
+  const chromeAvailability: FleetChromeAvailability = ready && chromeState.serverId === serverId ? chromeState.availability : "unavailable";
+  const ct = composerT(locale);
+  const chromeReason = chromeAvailability === "disconnected" ? ct("composer.deck.chromeDisconnected")
+    : chromeAvailability === "notConnected" ? ct("composer.deck.chromeNotConnected")
+      : null;
   const { status } = useComputerUseStatus(ready ? server : null, 5000);
   const unavailable = !commodoreId ? t("composer.tools.noOwner")
     : connection !== "open" ? t("settings.computerUse.connectionFailed") : null;
@@ -80,8 +88,28 @@ export function useComposerTools(commodoreId: string | null | undefined, active:
   const tabs = useCommodoreBrowserTabs(ready && !browserReason ? commodoreId : null, browserT("terminal.browser.preview.untitled"));
   return useMemo(() => ({
     browser: { disabledReason: browserReason },
-    chrome: { connected: chromeConnected },
+    chrome: {
+      connected: chromeAvailability === "connected",
+      availability: chromeAvailability,
+      disabledReason: chromeReason,
+      openSettings: () => openFleetChromeSettings(conversationId),
+    },
     computer: { disabledReason: computerReason },
     tabs,
-  }), [browserReason, chromeConnected, computerReason, tabs]);
+  }), [browserReason, chromeAvailability, chromeReason, conversationId, computerReason, tabs]);
+}
+
+/** `@` 덱에서 플릿 크롬 설정 바로가기를 고르면 칩을 넣지 않고 `@검색어`를 걷어 덱을 닫은 뒤 설정 → 브라우저를 연다. */
+export function withChromeShortcutDismiss(tools: ComposerTools, dismiss: () => void): ComposerTools {
+  const openSettings = tools.chrome.openSettings;
+  return {
+    ...tools,
+    chrome: {
+      ...tools.chrome,
+      openSettings: () => {
+        dismiss();
+        openSettings();
+      },
+    },
+  };
 }

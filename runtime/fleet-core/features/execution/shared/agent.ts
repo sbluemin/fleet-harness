@@ -36,7 +36,7 @@ export type AgentEvent =
   | { readonly kind: "text"; readonly text: string }
   | { readonly kind: "thinking"; readonly text: string }
   | { readonly kind: "tool-start"; readonly id?: string; readonly name: string; readonly input: unknown }
-  | { readonly kind: "tool-end"; readonly id?: string; readonly name?: string; readonly isError: boolean }
+  | { readonly kind: "tool-end"; readonly id?: string; readonly name?: string; readonly isError: boolean; readonly error?: string }
   | { readonly kind: "result"; readonly isError: boolean; readonly detail?: string; readonly source: "message" | "incomplete" | "watchdog"; readonly usage?: AgentUsage }
   | { readonly kind: "cancelled" }
   /** 세션이 대화를 요약해 같은 세션으로 이어 갔다. 턴 시작에도, 도구 루프 중간에도 올 수 있다. 모르는 소비자는 무시한다. */

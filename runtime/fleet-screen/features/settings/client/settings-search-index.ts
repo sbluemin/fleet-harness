@@ -378,6 +378,14 @@ export function buildSettingsSearchItems(input: BuildSettingsSearchItemsInput): 
         keywords: ["browser google address 플릿 브라우저 주소 자동완성"],
       }),
       makeItem({
+        id: "browser-fleet-chrome",
+        sectionId: "browser",
+        label: browserT("terminal.browser.chrome.title"),
+        path: `${browserLabel} › ${browserT("terminal.browser.chrome.title")}`,
+        directAliases: ["플릿 크롬", "Fleet Chrome", "크롬", "chrome"],
+        keywords: ["확장 extension 연결 connect 재연결 reconnect 다시 연결 끊김 disconnected chrome://extensions 로그인된 signed-in"],
+      }),
+      makeItem({
         id: "browser-password-offer",
         sectionId: "browser",
         label: browserT("terminal.browser.passwords.offer"),
