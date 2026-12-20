@@ -89,7 +89,6 @@ export interface CreateAdmiralDelegationInput {
   readonly theaterLabel?: string;
   readonly objectiveId?: string;
   readonly objectiveTitle?: string;
-  readonly objectiveLinkSource?: "explicit" | "legacy";
   readonly request: string;
   readonly status?: AdmiralDelegationStatus;
   readonly needsAttention?: boolean;
@@ -114,7 +113,6 @@ export interface UpdateAdmiralDelegationInput {
   readonly latestReplyAt?: number;
   readonly objectiveId?: string;
   readonly objectiveTitle?: string;
-  readonly objectiveLinkSource?: "explicit" | "legacy";
   readonly transcriptSeq?: number;
   readonly lastCheckedSeq?: number;
   readonly evidence?: readonly AdmiralDelegationEvidence[];
@@ -791,7 +789,6 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
         ...(input.theaterLabel ? { theaterLabel: input.theaterLabel } : {}),
         ...(input.objectiveId ? { objectiveId: input.objectiveId } : {}),
         ...(input.objectiveTitle ? { objectiveTitle: input.objectiveTitle } : {}),
-        ...(input.objectiveLinkSource ? { objectiveLinkSource: input.objectiveLinkSource } : {}),
         request: clipText(input.request, 2_000),
         status: input.status ?? "working",
         needsAttention: input.needsAttention ?? false,
@@ -834,7 +831,6 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
         ...(patch.latestReply !== undefined ? { latestReply: clipText(patch.latestReply, 2_000) } : {}),
         ...(patch.objectiveId !== undefined ? { objectiveId: patch.objectiveId } : {}),
         ...(patch.objectiveTitle !== undefined ? { objectiveTitle: patch.objectiveTitle } : {}),
-        ...(patch.objectiveLinkSource !== undefined ? { objectiveLinkSource: patch.objectiveLinkSource } : {}),
         ...(patch.transcriptSeq !== undefined ? { transcriptSeq: patch.transcriptSeq } : {}),
         ...(patch.lastCheckedSeq !== undefined ? { lastCheckedSeq: patch.lastCheckedSeq } : {}),
         ...(patch.evidence !== undefined ? { evidence: patch.evidence } : {}),

@@ -259,7 +259,7 @@ describe("experimental Admiral feature contract", () => {
             options.onEvent?.({ kind: "tool-end", id: "c1", name: "admiral_list_commodores", isError: Boolean(listed.isError) });
 
             options.onEvent?.({ kind: "tool-start", id: "c2", name: "admiral_delegate", input: { commodoreId } });
-            const delegated = await delegateTool.execute({ task: releaseTask, delegations: [{ commodoreId, request: "Check backend status", summary: "Backend status check" }] }, toolCtx) as ToolRes;
+            const delegated = await delegateTool.execute({ task: releaseTask, delegations: [{ commodoreId, request: "Check backend status" }] }, toolCtx) as ToolRes;
             options.onEvent?.({ kind: "tool-end", id: "c2", name: "admiral_delegate", isError: Boolean(delegated.isError) });
             const delegationId = (delegated.structuredContent as DispatchResult).delegations[0]!.delegationId;
 
@@ -302,7 +302,7 @@ describe("experimental Admiral feature contract", () => {
             await updateTool.execute({
               action: "update", delegationId,
               summary: "Alpha confirmed all backend checks green.",
-              evidence: [{ kind: "commodore_reply", label: "Alpha reply", commodoreId }],
+              note: "Alpha reply",
             }, toolCtx);
 
             options.onEvent?.({ kind: "text", text: "Alpha confirmed all backend checks are green." });
@@ -570,7 +570,7 @@ describe("experimental Admiral feature contract", () => {
     host.runtime.sendMessage("Busy turn");
     await vi.advanceTimersByTimeAsync(0);
     const split = await manage({ action: "split", taskId: batch.taskId, delegationIds: [b],
-      newTask: { ...releaseTask, title: "Direct verification" } });
+      ...releaseTask, title: "Direct verification" });
     expect(split).toMatchObject({ isError: false });
     const other = host.store.getDelegation(b)!.taskId;
     expect(other).not.toBe(batch.taskId);
@@ -914,11 +914,11 @@ describe("experimental Admiral feature contract", () => {
     const commodoreId = "33333333-3333-4333-8333-333333333333";
 
     let commodoreSeq = 20;
-    let commodoreTranscript: (
+    let commodoreTranscript: ((
       | { readonly seq: number; readonly at: number; readonly kind: "message"; readonly text: string }
       | { readonly seq: number; readonly at: number; readonly kind: "text"; readonly text: string }
       | { readonly seq: number; readonly at: number; readonly kind: "result"; readonly outcome: "ok" | "error" | "cancelled" }
-    )[] = [];
+    ) & { readonly admiralDelegationId?: string })[] = [];
 
     const commodoresPort: AdmiralCommodorePort = {
       listCommodores: () => [{
@@ -931,10 +931,10 @@ describe("experimental Admiral feature contract", () => {
         openAsks: [],
         theaters: [{ theaterId: "th-o", label: "fleet-harness" }],
       }],
-      dispatchToCommodore: (id, text) => {
+      dispatchToCommodore: (id, text, admiralDelegationId) => {
         const seq = ++commodoreSeq;
         const at = Date.now();
-        commodoreTranscript.push({ seq, at, kind: "message", text });
+        commodoreTranscript.push({ seq, at, kind: "message", text, admiralDelegationId });
         return { commodoreId: id, commodoreAlias: "Orion", seq, at };
       },
       readCommodore: (id, opts) => {
@@ -991,13 +991,13 @@ describe("experimental Admiral feature contract", () => {
               const updateTool = capturedTools.find((t) => t.name === "admiral_manage_task")!;
               const res = await delegateTool.execute({
                 task: releaseTask,
-                delegations: [{ commodoreId, objectiveId: "obj-orion-1", request: "Verify release gate for v2.1", summary: "Verify v2.1 release gate" }],
+                delegations: [{ commodoreId, objectiveIds: ["obj-orion-1"], request: "Verify release gate for v2.1" }],
               }, toolCtx) as { readonly structuredContent: DispatchResult };
               createdDelegationId = res.structuredContent.delegations[0]!.delegationId;
 
               // Commodore replies to this delegation, ends turn, then receives an unrelated turn later.
               commodoreTranscript.push(
-                { seq: ++commodoreSeq, at: Date.now(), kind: "text", text: "v2.1 release gate passed with zero blockers." },
+                { seq: ++commodoreSeq, at: Date.now(), kind: "text", admiralDelegationId: createdDelegationId, text: "v2.1 release gate passed with zero blockers." },
                 { seq: ++commodoreSeq, at: Date.now(), kind: "result", outcome: "ok" },
                 { seq: ++commodoreSeq, at: Date.now(), kind: "message", text: "Unrelated follow-up request" },
                 { seq: ++commodoreSeq, at: Date.now(), kind: "text", text: "UNRELATED_LATER_REPLY_MUST_NOT_LEAK" },
@@ -1007,7 +1007,6 @@ describe("experimental Admiral feature contract", () => {
               await updateTool.execute({
                 action: "update", delegationId: createdDelegationId,
                 summary: "Waiting final signoff on v2.1 gate",
-                evidence: [{ kind: "objective", label: "Gate report", commodoreId, objectiveId: "obj-orion-1" }],
               }, toolCtx);
 
               options.onEvent?.({ kind: "text", text: "Orion checked the v2.1 release gate and found zero blockers." });
@@ -1284,14 +1283,14 @@ describe("experimental Admiral feature contract", () => {
     expect(crossStoreSearch.structuredContent.results).toEqual([]);
 
     // 2. Anti-mislinking: cross-commodore objectiveId rejected on delegate/update, and same-commodore other objectiveId rejected in evidence.
-    const badDelegate = await delegateTool.execute({ task: releaseTask, delegations: [{ commodoreId: commodoreA, objectiveId: "obj-b-1", request: "cross-link" }] }, { cwd: dirA }) as {
+    const badDelegate = await delegateTool.execute({ task: releaseTask, delegations: [{ commodoreId: commodoreA, objectiveIds: ["obj-b-1"], request: "cross-link" }] }, { cwd: dirA }) as {
       readonly isError?: boolean;
       readonly structuredContent: { readonly error: string };
     };
     expect(badDelegate.isError).toBe(true);
     expect(badDelegate.structuredContent.error).toBe("unknown_objective");
 
-    const goodDelegate = await delegateTool.execute({ task: releaseTask, delegations: [{ commodoreId: commodoreA, objectiveId: "obj-a-1", request: "alpha task" }] }, { cwd: dirA }) as {
+    const goodDelegate = await delegateTool.execute({ task: releaseTask, delegations: [{ commodoreId: commodoreA, objectiveIds: ["obj-a-1"], request: "alpha task" }] }, { cwd: dirA }) as {
       readonly isError?: boolean;
       readonly structuredContent: DispatchResult;
     };
@@ -1303,9 +1302,9 @@ describe("experimental Admiral feature contract", () => {
       evidence: [{ kind: "objective", label: "Wrong obj", commodoreId: commodoreA, objectiveId: "obj-a-other" }],
     }, { cwd: dirA }) as { readonly isError?: boolean; readonly structuredContent: { readonly error: string } };
     expect(badEvidence.isError).toBe(true);
-    expect(badEvidence.structuredContent.error).toBe("invalid_evidence_link");
+    expect(badEvidence.structuredContent.error).toBe("invalid_arguments");
 
-    // 3. Truncated Commodore window & unrelated openAsk are excluded; legacy objective link is flagged unconfirmed.
+    // 3. Truncated Commodore window & unrelated openAsk are excluded; a standalone display link cannot establish ownership.
     const tracedTruncated = await traceTool.execute({ delegationId: delId }, { cwd: dirA }) as {
       readonly structuredContent: {
         readonly delegations: readonly {
@@ -1320,21 +1319,21 @@ describe("experimental Admiral feature contract", () => {
     expect(tracedTruncated.structuredContent.delegations[0]?.commodore.openAsks).toEqual([]);
     expect(tracedTruncated.structuredContent.delegations[0]?.delegation.latestReply).toBeUndefined();
 
-    const legacyDel = admiralA.store.createDelegation({
+    const unverifiedDel = admiralA.store.createDelegation({
       task: releaseTask,
       commodoreId: commodoreA,
       commodoreAlias: "Alpha",
       objectiveId: "obj-a-1",
-      request: "legacy auto-linked task",
+      request: "Unverified link",
       status: "completed",
     });
-    const tracedLegacy = await traceTool.execute({ delegationId: legacyDel.id }, { cwd: dirA }) as {
+    const tracedUnverified = await traceTool.execute({ delegationId: unverifiedDel.id }, { cwd: dirA }) as {
       readonly structuredContent: {
         readonly delegations: readonly { readonly grounding: { readonly objectiveLinkStatus: string }; readonly objective: unknown }[];
       };
     };
-    expect(tracedLegacy.structuredContent.delegations[0]?.grounding.objectiveLinkStatus).toBe("unconfirmed_legacy");
-    expect(tracedLegacy.structuredContent.delegations[0]?.objective).toBeNull();
+    expect(tracedUnverified.structuredContent.delegations[0]?.grounding.objectiveLinkStatus).toBe("mismatch");
+    expect(tracedUnverified.structuredContent.delegations[0]?.objective).toBeNull();
 
     // 4. Deletion boundary: clear() removes conversation from search/anchor AND prevents trace/startup resurrection.
     harness.setBody({});

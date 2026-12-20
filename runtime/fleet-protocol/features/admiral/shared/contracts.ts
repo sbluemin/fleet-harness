@@ -177,7 +177,7 @@ export interface AdmiralDelegation {
   /** 명시적으로 다시 맡긴 건만 연결한다. 성공한 재시도는 원래 실패 이력을 바꾸지 않는다. */
   readonly retryOf?: string;
   readonly recoveredBy?: string;
-  /** 명시적으로 연결한 목표 전체. 구버전의 단일 목표 필드는 첫 항목을 가리킨다. */
+  /** 명시적으로 연결한 목표 전체. 첫 항목을 대화의 대표 링크로 쓴다. */
   readonly objectives?: readonly AdmiralCommodoreObjectiveSummary[];
   readonly openAsks?: readonly AdmiralOpenAsk[];
   readonly id: string;
@@ -187,7 +187,6 @@ export interface AdmiralDelegation {
   readonly theaterLabel?: string;
   readonly objectiveId?: string;
   readonly objectiveTitle?: string;
-  readonly objectiveLinkSource?: "explicit" | "legacy";
   readonly request: string;
   readonly status: AdmiralDelegationStatus;
   readonly needsAttention: boolean;

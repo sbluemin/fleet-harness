@@ -44,7 +44,7 @@ export const ADMIRAL_SEARCH_CONVERSATION_DESCRIPTION =
   'Find retained messages by literal query or since/until (epoch ms). Read context with {"anchor":{"seq":42},"before":5,"after":5}. Replace 42 with the hit’s seq. Omit source, kind, id and limit.';
 
 export const ADMIRAL_TRACE_DELEGATION_DESCRIPTION =
-  "Read replies, outcomes and evidence using exactly one known delegationId, messageSeq or turnId. Search keywords first. Never pass query here.";
+  "Replies and evidence by exactly one known delegationId, messageSeq or turnId. Search keywords first.";
 
 export const admiralSearchConversationInputSchema = z.object({
   query: z.string().min(1).max(MEMORY_SEARCH_MAX_QUERY).optional(),
@@ -79,8 +79,7 @@ export type BoundedReplyStatus =
   | "confirmed"
   | "no_reply_yet"
   | "unconfirmed_no_anchor"
-  | "unconfirmed_anchor_not_visible"
-  | "ambiguous_interleaved";
+  | "unconfirmed_anchor_not_visible";
 
 export interface BoundedCommodoreReplies {
   readonly status: BoundedReplyStatus;
@@ -118,14 +117,14 @@ export function isClearedDelegation(delegation: AdmiralDelegation, state: Admira
 }
 
 /**
- * 위임의 명시적 목표 연결만 검증한다. 과거 자동 추정(legacy)이나 타 사령관 목표는 미확인으로 분리한다.
+ * 위임의 명시적 목표 연결만 검증한다. 사령관과 연결 목록이 일치해야 한다.
  */
 export function resolveDelegationObjective(
   delegation: AdmiralDelegation,
   commodoreObjectives: readonly AdmiralObjectiveDetail[],
-): { readonly status: "verified" | "unconfirmed_legacy" | "mismatch" | "none"; readonly objective: AdmiralObjectiveDetail | null } {
+): { readonly status: "verified" | "mismatch" | "none"; readonly objective: AdmiralObjectiveDetail | null } {
   if (!delegation.objectiveId) return { status: "none", objective: null };
-  if (delegation.objectiveLinkSource !== "explicit") return { status: "unconfirmed_legacy", objective: null };
+  if (delegation.objectives?.[0]?.objectiveId !== delegation.objectiveId) return { status: "mismatch", objective: null };
   const found = commodoreObjectives.find((item) => item.commodoreId === delegation.commodoreId && item.objectiveId === delegation.objectiveId) ?? null;
   return found ? { status: "verified", objective: found } : { status: "mismatch", objective: null };
 }
@@ -182,15 +181,10 @@ export function readDelegationWindow(port: AdmiralCommodorePort, delegation: Adm
   return read?.commodoreId === delegation.commodoreId ? read : null;
 }
 
-/**
- * 같은 사령관의 원장에서 원 요청(`seq === commodoreMessageSeq, kind === "message"`)이
- * 현재 보이는 창 안에 존재하는지 먼저 확인하고, 그 직후부터 첫 `result` 또는
- * 다음 무관한 요청(`message`)·다음 위임 직전까지의 응답만 잘라낸다.
- */
+/** 요청 순번과 위임 키를 모두 확인한 뒤 같은 키로 전송된 응답만 인용한다. */
 export function extractBoundedCommodoreReplies(
   entries: readonly AdmiralCommodoreTranscriptSnippet[],
   delegation: AdmiralDelegation,
-  allDelegations: readonly AdmiralDelegation[],
 ): BoundedCommodoreReplies {
   if (delegation.commodoreMessageSeq === undefined) {
     return {
@@ -202,7 +196,7 @@ export function extractBoundedCommodoreReplies(
 
   const ordered = [...entries].sort((a, b) => a.seq - b.seq);
   const anchor = ordered.find((entry) => entry.seq === delegation.commodoreMessageSeq);
-  if (anchor?.kind !== "message" || (anchor.admiralDelegationId && anchor.admiralDelegationId !== delegation.id)) {
+  if (anchor?.kind !== "message" || anchor.admiralDelegationId !== delegation.id) {
     return {
       status: "unconfirmed_anchor_not_visible",
       replies: [],
@@ -210,49 +204,10 @@ export function extractBoundedCommodoreReplies(
     };
   }
 
-  // 새 기록은 메시지 사이의 거리 대신 위임 키로 후속 답변까지 구분한다. 기존 기록에는 아래 경계를 유지한다.
-  if (anchor.admiralDelegationId) {
-    const own = ordered.filter((entry) => entry.seq > anchor.seq && "admiralDelegationId" in entry && entry.admiralDelegationId === delegation.id);
-    const replies = own.flatMap((entry) => entry.kind === "text" ? [{ seq: entry.seq, at: entry.at, text: entry.text }] : []);
-    const lastResult = own.findLast((entry) => entry.kind === "result");
-    return { status: replies.length ? "confirmed" : "no_reply_yet", replies, ...(lastResult ? { lastResult } : {}), lastSeq: own.at(-1)?.seq ?? anchor.seq };
-  }
-  let nextDelegationSeq = Number.POSITIVE_INFINITY;
-  for (const other of allDelegations) {
-    if (other.id === delegation.id || other.commodoreId !== delegation.commodoreId) continue;
-    if (other.commodoreMessageSeq !== undefined && other.commodoreMessageSeq > delegation.commodoreMessageSeq) {
-      if (other.commodoreMessageSeq < nextDelegationSeq) nextDelegationSeq = other.commodoreMessageSeq;
-    }
-  }
-
-  const replies: { readonly seq: number; readonly at: number; readonly text: string }[] = [];
-  let lastResult: Extract<AdmiralCommodoreTranscriptSnippet, { readonly kind: "result" }> | undefined;
-  let lastSeq = delegation.lastCheckedSeq ?? delegation.commodoreMessageSeq;
-  let sawSubsequentMessage = false;
-
-  for (const entry of ordered) {
-    if (entry.seq <= delegation.commodoreMessageSeq) continue;
-    if (entry.seq >= nextDelegationSeq || entry.kind === "message") {
-      sawSubsequentMessage = true;
-      break;
-    }
-    if (entry.seq > lastSeq) lastSeq = entry.seq;
-    if (entry.kind === "text") {
-      replies.push({ seq: entry.seq, at: entry.at, text: entry.text });
-    } else if (entry.kind === "result") {
-      lastResult = entry;
-      // 첫 result에서 턴 경계를 닫아 이후 깨움·다른 턴 답변 혼입을 막는다.
-      break;
-    }
-  }
-
-  if (replies.length > 0) {
-    return { status: "confirmed", replies, ...(lastResult ? { lastResult } : {}), lastSeq };
-  }
-  if (sawSubsequentMessage) {
-    return { status: "ambiguous_interleaved", replies: [], ...(lastResult ? { lastResult } : {}), lastSeq };
-  }
-  return { status: "no_reply_yet", replies: [], ...(lastResult ? { lastResult } : {}), lastSeq };
+  const own = ordered.filter((entry) => entry.seq > anchor.seq && "admiralDelegationId" in entry && entry.admiralDelegationId === delegation.id);
+  const replies = own.flatMap((entry) => entry.kind === "text" ? [{ seq: entry.seq, at: entry.at, text: entry.text }] : []);
+  const lastResult = own.findLast((entry) => entry.kind === "result");
+  return { status: replies.length ? "confirmed" : "no_reply_yet", replies, ...(lastResult ? { lastResult } : {}), lastSeq: own.at(-1)?.seq ?? anchor.seq };
 }
 
 function entryHit(entry: AdmiralTranscriptEntry): {
@@ -297,7 +252,7 @@ interface LinkedDelegationBrief {
   readonly commodoreAlias: string;
   readonly status: AdmiralDelegation["status"];
   readonly objectiveId?: string;
-  readonly objectiveLinkStatus: "explicit" | "unconfirmed_legacy" | "none";
+  readonly objectiveLinkStatus: "explicit" | "none";
   readonly summary?: string;
   readonly hasEvidence: boolean;
   readonly linkBasis: "sourceMessageSeq" | "transcriptDelegation" | "sourceTurnId";
@@ -312,7 +267,7 @@ function linkedDelegationsForEntry(
   const add = (delegation: AdmiralDelegation, linkBasis: LinkedDelegationBrief["linkBasis"]) => {
     if (seen.has(delegation.id)) return;
     seen.add(delegation.id);
-    const explicitObj = delegation.objectiveId && delegation.objectiveLinkSource === "explicit";
+    const explicitObj = delegation.objectives?.[0]?.objectiveId;
     found.push({
       taskId: delegation.taskId,
       delegationId: delegation.id,
@@ -320,7 +275,7 @@ function linkedDelegationsForEntry(
       commodoreAlias: delegation.commodoreAlias,
       status: delegation.status,
       ...(explicitObj ? { objectiveId: delegation.objectiveId } : {}),
-      objectiveLinkStatus: explicitObj ? "explicit" : delegation.objectiveId ? "unconfirmed_legacy" : "none",
+      objectiveLinkStatus: explicitObj ? "explicit" : "none",
       ...(delegation.summary ? { summary: clipInline(delegation.summary, 200) } : {}),
       hasEvidence: (delegation.evidence?.length ?? 0) > 0,
       linkBasis,
@@ -637,7 +592,7 @@ export function traceAdmiralDelegation(raw: AdmiralTraceDelegationInput, deps: A
     const liveRead = readDelegationWindow(deps.commodores, delegation);
 
     const bounded = liveRead
-      ? extractBoundedCommodoreReplies(liveRead.entries, delegation, allDelegations)
+      ? extractBoundedCommodoreReplies(liveRead.entries, delegation)
       : {
           status: delegation.commodoreMessageSeq === undefined ? "unconfirmed_no_anchor" as const : "unconfirmed_anchor_not_visible" as const,
           replies: [],
@@ -695,7 +650,7 @@ export function traceAdmiralDelegation(raw: AdmiralTraceDelegationInput, deps: A
         sourceTranscriptCleared: delegation.sourceMessageSeq !== undefined && delegation.sourceMessageSeq <= clearedThrough,
         replyBoundary: bounded.status,
         objectiveLinkStatus: objResolved.status,
-        ...(objResolved.status === "unconfirmed_legacy" || objResolved.status === "mismatch"
+        ...(objResolved.status === "mismatch"
           ? { unconfirmedObjectiveId: delegation.objectiveId }
           : {}),
         ...(unconfirmedEvidenceCount > 0 ? { unconfirmedEvidenceCount } : {}),
@@ -759,7 +714,7 @@ export function buildAdmiralStartupContext(
     c.openAsks.filter((ask) => activeDelegations.some((d) =>
       d.commodoreId === c.commodoreId && (ask.admiralDelegationId
         ? d.id === ask.admiralDelegationId
-        : !!ask.objectiveId && d.objectiveLinkSource === "explicit" && (d.objectiveId === ask.objectiveId || d.objectives?.some((row) => row.objectiveId === ask.objectiveId))),
+        : !!ask.objectiveId && d.objectives?.some((row) => row.objectiveId === ask.objectiveId)),
     )).map((ask) => ({ commodoreAlias: c.alias ?? c.label, askId: ask.id, reason: ask.reason })),
   );
 
@@ -778,7 +733,7 @@ export function buildAdmiralStartupContext(
   for (const delegation of activeDelegations.slice(0, 5)) {
     const task = tasks.get(delegation.taskId);
     const tag = delegation.needsAttention ? `${delegation.status},attention` : delegation.status;
-    const objPart = delegation.objectiveId && delegation.objectiveLinkSource === "explicit"
+    const objPart = delegation.objectives?.[0]?.objectiveId
       ? ` obj=${delegation.objectiveId}`
       : "";
     const body = clipInline(delegation.attentionReason ?? task?.title ?? delegation.summary ?? "", 80);

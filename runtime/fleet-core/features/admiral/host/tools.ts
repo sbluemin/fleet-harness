@@ -90,7 +90,7 @@ export function createAdmiralPluginTool() {
   const onPluginInjection: OnInjection = (...args) => { current = args; };
   const tool = makeTool(
     "admiral_plugin",
-    "Call with {} to list this session's Fleet plugin MCP servers and skills. Pass a skill index to read its SKILL.md, then offset=nextOffset if returned.",
+    "{} lists Fleet MCP servers and skills. Read SKILL.md by skill index.",
     z.object({ skill: z.number().int().nonnegative().optional(), offset: z.number().int().nonnegative().optional() }).strict(),
     async ({ skill, offset }) => {
       if (!current) return errorResult("plugins_unavailable");
@@ -142,14 +142,6 @@ const taskMetadataSchema = z.object({
 const taskInputSchema = taskMetadataSchema.partial().extend({ id: idSchema.optional() })
   .refine((value) => value.id || (value.title && value.description && value.emoji),
     { message: "New tasks require title, description and emoji. Extend with id." });
-
-const evidenceSchema = z.object({
-  kind: z.enum(["objective", "commodore_reply", "note"]),
-  label: z.string().trim().min(1).max(200),
-  commodoreId: idSchema.optional(),
-  objectiveId: idSchema.optional(),
-  detail: z.string().max(400).optional(),
-}).strict();
 
 const offset = z.number().int().min(0).max(1_000_000).optional();
 
@@ -258,7 +250,7 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
 
   const listCommodores = makeTool(
     "admiral_list_commodores",
-    "Roster. Search full roles, names or Theaters by one keyword. One match includes projects and goals. Pass commodoreId for full details.",
+    "{} lists everyone. One keyword searches roles, names or Theaters. Details by commodoreId.",
     z.object({ query: keyword, commodoreId: idSchema.optional(), offset }).strict(),
     ({ query, commodoreId, offset = 0 }) => {
       const needle = query?.toLowerCase();
@@ -308,14 +300,12 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
     retryOf: idSchema.optional(),
     request: z.string().trim().min(1).max(4000),
     theaterId: idSchema.optional(),
-    objectiveId: idSchema.optional(),
     objectiveIds: z.array(idSchema).max(20).optional(),
-    summary: z.string().trim().max(400).optional(),
   }).strict();
 
   const delegate = makeTool(
     "admiral_delegate",
-    "Send one task to one or more Commodores. New: {title,description,emoji}. Follow-up: {id} plus any revised fields.",
+    "Batch one task. New {title,description,emoji} or {id} with optional revisions.",
     z.object({
       task: taskInputSchema,
       delegations: z.array(delegationItemSchema).min(1).max(20),
@@ -341,7 +331,6 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
         readonly commodoreId: string;
         readonly retryOf?: string;
         readonly request: string;
-        readonly summary?: string;
         readonly theater: (typeof commodores)[number]["theaters"][number] | undefined;
         readonly objectives: ReturnType<typeof selectedObjectives>;
         readonly objective: ReturnType<typeof selectedObjectives>[number] | undefined;
@@ -355,10 +344,7 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
           ? target.theaters.find((row) => row.theaterId === item.theaterId)
           : target.theaters[0];
         if (item.theaterId && !theater) return errorResult("unknown_theater", { index, commodoreId: item.commodoreId });
-        const objectives = selectedObjectives(item.commodoreId, [
-          ...(item.objectiveId ? [item.objectiveId] : []),
-          ...(item.objectiveIds ?? []),
-        ]);
+        const objectives = selectedObjectives(item.commodoreId, item.objectiveIds ?? []);
         if (item.retryOf) {
           if (seenRetries.has(item.retryOf)) return errorResult("invalid_retry", { index, commodoreId: item.commodoreId });
           seenRetries.add(item.retryOf);
@@ -401,10 +387,9 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
             commodoreId: dispatched.commodoreId,
             commodoreAlias: dispatched.commodoreAlias,
             ...(item.theater ? { theaterId: item.theater.theaterId, theaterLabel: item.theater.label } : {}),
-            ...(item.objective ? { objectiveId: item.objective.objectiveId, objectiveTitle: item.objective.title, objectiveLinkSource: "explicit" } : {}),
+            ...(item.objective ? { objectiveId: item.objective.objectiveId, objectiveTitle: item.objective.title } : {}),
             request: item.request,
             status: "queued",
-            ...(item.summary ? { summary: item.summary } : {}),
             commodoreMessageSeq: dispatched.seq,
           });
           resolvedTaskId = delegation.taskId;
@@ -412,12 +397,12 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
 
           let postDispatchError: string | undefined;
           try {
-            const transcriptSeq = deps.onTranscriptDelegation(delegation, item.summary ?? item.request.slice(0, 200));
+            const transcriptSeq = deps.onTranscriptDelegation(delegation, item.request.slice(0, 200));
             deps.store.updateDelegation(delegation.id, { transcriptSeq });
             deps.onDelegationChanged(delegation, {
               kind: "delegation_created",
               title: `Delegated to ${delegation.commodoreAlias}`,
-              detail: item.summary ?? item.request.slice(0, 200),
+              detail: item.request.slice(0, 200),
             });
             deps.monitor.refresh(deps.store.getDelegation(delegation.id)!, true);
           } catch (sideEffectError) {
@@ -467,7 +452,7 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
 
   const tasks = makeTool(
     "admiral_tasks",
-    "Tasks and delegations. {} lists active and recent (24h) tasks. query or includeArchived=true searches archived/older tasks. Pass taskId or delegationId only for full details or asks.",
+    "{} active and recent (24h). query or includeArchived covers history. ID for details and asks.",
     z.object({
       taskId: idSchema.optional(),
       delegationId: idSchema.optional(),
@@ -561,7 +546,7 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
 
   const manageTask = makeTool(
     "admiral_manage_task",
-    "Manage tasks (update, merge, split, archive settled only, restore) or explicit delegation links/notes/summary.",
+    "Merge into taskId. Split delegationIds with title, description and emoji. Archive settled only.",
     z.object({
       action: z.enum(["update", "merge", "split", "archive", "restore"]),
       taskId: idSchema.optional(),
@@ -570,12 +555,10 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
       emoji: taskEmojiSchema.optional(),
       sourceTaskIds: z.array(idSchema).min(1).max(20).optional(),
       delegationIds: z.array(idSchema).min(1).max(50).optional(),
-      newTask: taskMetadataSchema.optional(),
       delegationId: idSchema.optional(),
       summary: z.string().max(1000).optional(),
-      objectiveId: idSchema.optional(),
       objectiveIds: z.array(idSchema).max(20).optional(),
-      evidence: z.array(evidenceSchema).max(20).optional(),
+      note: z.string().trim().min(1).max(400).optional(),
     }).strict(),
     (input) => {
       const { state, delegationsById } = activeContext();
@@ -617,13 +600,14 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
       }
 
       if (input.action === "split") {
-        if (!input.taskId || !input.delegationIds?.length || !input.newTask) return errorResult("invalid_arguments");
+        const nextTask = taskMetadataSchema.safeParse(metadataPatch);
+        if (!input.taskId || !input.delegationIds?.length || !nextTask.success) return errorResult("invalid_arguments");
         if (!visibleTask(input.taskId)) return errorResult("unknown_task");
         if (input.delegationIds.some((id) => {
           const item = deps.store.getDelegation(id);
           return !item || isClearedDelegation(item, state);
         })) return errorResult("unknown_delegation");
-        const { source, created } = deps.store.splitTask(input.taskId, input.delegationIds, input.newTask);
+        const { source, created } = deps.store.splitTask(input.taskId, input.delegationIds, nextTask.data);
         deps.onTasksChanged();
         return okResult({
           sourceTaskId: source.id,
@@ -636,7 +620,7 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
       // action === "update"
       const hasTaskUpdate = Boolean(input.taskId && hasMetadataPatch);
       const hasDelegationUpdate = Boolean(
-        input.delegationId && (input.summary !== undefined || input.objectiveId || input.objectiveIds?.length || input.evidence),
+        input.delegationId && (input.summary !== undefined || input.objectiveIds?.length || input.note),
       );
       if (!hasTaskUpdate && !hasDelegationUpdate) return errorResult("invalid_arguments");
 
@@ -644,7 +628,6 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
 
       let preparedDelegation: {
         readonly current: AdmiralDelegation;
-        readonly ids: string[];
         readonly objectives: ReturnType<typeof selectedObjectives>;
       } | null = null;
       if (hasDelegationUpdate) {
@@ -652,16 +635,11 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
         if (!current || isClearedDelegation(current, state)) return errorResult("unknown_delegation");
         if (input.taskId && current.taskId !== input.taskId) return errorResult("task_mismatch");
         if (current.recoveredBy) return errorResult("delegation_closed");
-        if ((current.status === "completed" || current.status === "cancelled") && (input.objectiveId || input.objectiveIds?.length)) {
+        if ((current.status === "completed" || current.status === "cancelled") && input.objectiveIds?.length) {
           return errorResult("delegation_closed");
         }
-        const ids = [...linkedIds(current), ...(input.objectiveId ? [input.objectiveId] : []), ...(input.objectiveIds ?? [])];
-        const objectives = selectedObjectives(current.commodoreId, ids);
-        if (input.evidence?.some((entry) => (entry.commodoreId && entry.commodoreId !== current.commodoreId)
-          || (entry.objectiveId && !ids.includes(entry.objectiveId)))) {
-          return errorResult("invalid_evidence_link");
-        }
-        preparedDelegation = { current, ids, objectives };
+        const objectives = selectedObjectives(current.commodoreId, [...linkedIds(current), ...(input.objectiveIds ?? [])]);
+        preparedDelegation = { current, objectives };
       }
 
       let updatedTask: AdmiralTask | undefined;
@@ -677,13 +655,15 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
             objectives,
             objectiveId: objectives[0]?.objectiveId,
             objectiveTitle: objectives[0]?.title,
-            objectiveLinkSource: "explicit",
           });
         }
         const live = deps.monitor.refresh(deps.store.getDelegation(current.id)!).delegation;
         const updated = deps.store.updateDelegation(current.id, {
           ...(input.summary !== undefined ? { summary: input.summary } : {}),
-          ...(input.evidence ? { evidence: [...(live.evidence ?? []).filter((entry) => entry.kind !== "note"), ...input.evidence.filter((entry) => entry.kind === "note")] } : {}),
+          ...(input.note ? { evidence: [
+            ...(live.evidence ?? []).filter((entry) => entry.kind !== "note"),
+            { kind: "note", label: input.note },
+          ] } : {}),
         });
         if (!updated) return errorResult("unknown_delegation");
         updatedDelegation = updated;

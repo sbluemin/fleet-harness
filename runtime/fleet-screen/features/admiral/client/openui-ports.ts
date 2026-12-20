@@ -37,9 +37,9 @@ export interface NormalizedDelegationObjective {
   readonly updatedAt?: number;
 }
 
-/** 위임에 연결된 목표 전체를 정규화한다(신규 `objectives[]` 우선, 구버전 `objectiveId` 폴백). */
+/** 위임에 명시적으로 연결된 목표만 한 번씩 표시한다. */
 export function delegationObjectives(
-  delegation: Pick<AdmiralDelegation, "objectives" | "objectiveId" | "objectiveTitle">,
+  delegation: Pick<AdmiralDelegation, "objectives">,
 ): readonly NormalizedDelegationObjective[] {
   const out: NormalizedDelegationObjective[] = [];
   const seen = new Set<string>();
@@ -56,13 +56,6 @@ export function delegationObjectives(
         updatedAt: item.updatedAt,
       });
     }
-  }
-  if (delegation.objectiveId && !seen.has(delegation.objectiveId)) {
-    seen.add(delegation.objectiveId);
-    out.unshift({
-      objectiveId: delegation.objectiveId,
-      title: cleanLabel(delegation.objectiveTitle),
-    });
   }
   return out;
 }
