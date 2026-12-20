@@ -28,13 +28,12 @@ import { KeyedAvatar } from "../../workspace/client/avatars.js";
 import { commanderObjectiveId, useClusterIndex } from "../../workspace/client/objective-clusters.js";
 import {
   ClusterRowProgressRing,
-  COMPACT_STATUS_CHIP_KEY,
   CompactObjectiveStatusChip,
   SideBarClusterRow,
-  type CompactObjectiveTone,
   type SideBarEntry,
   type SideBarRowItem,
 } from "../../workspace/client/sidebar/side-bar-cluster-row.js";
+import { COMPACT_STATUS_CHIP_KEY, objectiveSummaryChipTone } from "../../objectives/client/objective-status-chip.js";
 import { SidebarToolUseTitle } from "../../workspace/client/sidebar/tool-use-title.js";
 import {
   CommandBoardSheetFrame,
@@ -169,6 +168,8 @@ export interface ResolvedTaskObjective {
   readonly commodoreId?: string;
   readonly title: string | null;
   readonly status: "open" | "done" | "archived";
+  /** 보관 여부 — 작업 상태와 독립이다. 완료 후 보관해도 `status` 는 `done` 으로 남는다. */
+  readonly archived?: boolean;
   readonly missionsDone: number;
   readonly missionsTotal: number;
   readonly updatedAt: number;
@@ -227,6 +228,7 @@ function resolveObjectiveSummary(
     readonly commodoreId?: string;
     readonly title: string | null;
     readonly status?: "open" | "done" | "archived";
+    readonly archived?: boolean;
     readonly missionsDone?: number;
     readonly missionsTotal?: number;
     readonly updatedAt?: number;
@@ -250,12 +252,14 @@ function resolveObjectiveSummary(
       ...(ownerId ? { commodoreId: ownerId } : {}),
       title: live.title?.trim() || base.title || summary?.title?.trim() || null,
       status,
+      ...(live.archived ? { archived: true } : {}),
       missionsDone,
       missionsTotal,
       updatedAt: Math.max(base.updatedAt ?? 0, summary?.updatedAt ?? 0),
     };
   }
   const status = summary?.status ?? base.status ?? "open";
+  const archived = summary ? summary.archived === true : base.archived === true;
   const missionsTotal = summary?.missionsTotal ?? base.missionsTotal ?? 0;
   const missionsDone = summary?.missionsDone ?? base.missionsDone ?? 0;
   return {
@@ -263,6 +267,7 @@ function resolveObjectiveSummary(
     ...(ownerId ? { commodoreId: ownerId } : {}),
     title: summary?.title?.trim() || base.title || null,
     status,
+    ...(archived ? { archived: true } : {}),
     missionsDone,
     missionsTotal,
     updatedAt: Math.max(base.updatedAt ?? 0, summary?.updatedAt ?? 0),
@@ -488,12 +493,6 @@ function branchMongleState(branch: TaskCommodoreBranch): MongleState {
   return "idle";
 }
 
-function fallbackObjectiveTone(status: ResolvedTaskObjective["status"]): CompactObjectiveTone {
-  if (status === "done") return "done";
-  if (status === "archived") return "idle";
-  return "running";
-}
-
 /**
  * 제독 활동 트리·상세 시트의 목표 한 줄.
  * 좌측 사이드바 컴팩트 목표 행(`SideBarClusterRow`, `compactObjective`, `showCommanderAvatar={false}`)과
@@ -532,10 +531,8 @@ function AdmiralCompactObjectiveRow({
   }
 
   const title = objective.title || admiralT("admiral.rail.action.openObjective");
-  const tone = fallbackObjectiveTone(objective.status);
-  const chipLabel = objective.status === "archived"
-    ? admiralT("admiral.rail.objectiveChip.archived")
-    : consoleT(COMPACT_STATUS_CHIP_KEY[tone]);
+  const tone = objectiveSummaryChipTone(objective);
+  const chipLabel = consoleT(COMPACT_STATUS_CHIP_KEY[tone]);
   const progress = objective.missionsTotal > 0
     ? { done: objective.missionsDone, total: objective.missionsTotal }
     : null;

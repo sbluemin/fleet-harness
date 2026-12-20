@@ -3,6 +3,7 @@ import type { OpenUIOpenPort, OpenUIOpenTarget, OpenUIResolvedEntity } from "../
 import { missionTitle, type Objective } from "@fleet-console/protocol/features/objectives/shared/types";
 import { goToObjective } from "./fresh-conversation.js";
 import { findAnyObjective, findFinishedObjective, viewedCommodoreId } from "./objectives-state.js";
+import { liveObjectiveEntityState, objectiveEntityBadge } from "./objective-status-chip.js";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -44,29 +45,7 @@ export function objectiveOpenUIPort(theaterId: string, objective?: Objective, op
       const subtitle = missions.length > 0
         ? (ko ? `목표 · 임무 ${doneCount}/${missions.length}` : `Objective · ${doneCount}/${missions.length} missions`)
         : (title === defaultTitle ? "" : defaultTitle);
-      const hasOpenHold = Array.isArray(obj.personHolds) && obj.personHolds.some((hold) => hold.settled === null);
-      const badge = obj.done
-        ? (ko ? "완료" : "Done")
-        : obj.awaitingReview
-          ? (ko ? "검토 대기" : "Review")
-          : obj.awaitingHandoff
-            ? (ko ? "인계 대기" : "Handoff")
-            : hasOpenHold
-              ? (ko ? "확인 대기" : "Waiting")
-              : obj.stoppedAt !== null
-                ? (ko ? "중지됨" : "Stopped")
-                : obj.planning
-                  ? (ko ? "구상 중" : "Planning")
-                  : obj.commenced
-                    ? (ko ? "진행 중" : "Running")
-                    : undefined;
-      const badgeTone = obj.done
-        ? "good" as const
-        : obj.awaitingReview || obj.awaitingHandoff || hasOpenHold
-          ? "wait" as const
-          : obj.stoppedAt === null && (obj.planning || obj.commenced)
-            ? "warn" as const
-            : undefined;
+      const { badge, badgeTone } = objectiveEntityBadge(obj, liveObjectiveEntityState(obj), ko ? "ko" : "en");
       return {
         title,
         subtitle,

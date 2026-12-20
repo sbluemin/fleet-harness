@@ -24,6 +24,8 @@ import {
 } from "../../../../features/admiral/client/admiral-state.js";
 import { getAdmiralT, type AdmiralLanguage } from "../../../../features/admiral/client/i18n.js";
 import { delegationObjectives } from "../../../../features/admiral/client/openui-ports.js";
+import { COMPACT_STATUS_CHIP_KEY, objectiveSummaryChipTone } from "../../../../features/objectives/client/objective-status-chip.js";
+import { getT as getConsoleT } from "../i18n/index.js";
 import { getGlobalSettingsStoreState, subscribe as subscribeSettings, useGlobalSettingsStore } from "../../../../features/settings/client/global-settings-store.js";
 import { ConversationDockHost } from "../../../../features/workspace/client/conversation/conversation-dock-height.js";
 import type { ServerStore } from "../runtime/server-store.js";
@@ -137,6 +139,7 @@ function DelegationBranch({ branch, language, onSelect }: {
   readonly onSelect: (id: string, label: string) => void;
 }) {
   const t = getAdmiralT(language);
+  const consoleT = getConsoleT(language);
   const objectives = delegationObjectives(branch);
   const asks = branch.excludedAt === undefined ? branch.openAsks : undefined;
   const status = branch.excludedAt !== undefined ? "excluded" : branch.recoveredBy ? "recovered" : branch.status;
@@ -150,9 +153,10 @@ function DelegationBranch({ branch, language, onSelect }: {
       {objectives.map(objective => (
         <div className="companion-admiral-line" key={objective.objectiveId}>
           <span>{objective.title || objective.objectiveId}</span>
-          <span>{objective.missionsTotal
-            ? t("admiral.rail.missionProgress", { done: objective.missionsDone ?? 0, total: objective.missionsTotal })
-            : objective.status && t(`admiral.rail.objectiveStatus.${objective.status}`)}</span>
+          <span>{[
+            objective.status && consoleT(COMPACT_STATUS_CHIP_KEY[objectiveSummaryChipTone(objective)]),
+            objective.missionsTotal ? t("admiral.rail.missionProgress", { done: objective.missionsDone ?? 0, total: objective.missionsTotal }) : null,
+          ].filter(Boolean).join(" · ")}</span>
         </div>
       ))}
       {!objectives.length && branch.objectiveTitle && <p>{branch.objectiveTitle}</p>}

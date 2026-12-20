@@ -209,6 +209,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
         objectiveId: objective.objectiveId,
         title: objective.title,
         status: objective.status,
+        ...(objective.archived ? { archived: true } : {}),
         missionsDone: objective.missionsDone,
         missionsTotal: objective.missionsTotal,
         updatedAt: objective.updatedAt,
@@ -1036,10 +1037,25 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       reconcile((item) => item.targetKind === "taskforce" && (item.taskforceMemberIds?.includes(event.commodoreId) ?? true));
     }
   });
+  // 목표별 마지막으로 본 보관 여부 — 보관·복원 전이에서만 스냅샷을 다시 방송한다.
+  const archivedSeen = new Map<string, boolean>();
   const unsubObjectives = deps.events.subscribe(OBJECTIVE_CHANNEL, (payload) => {
     const event = payload as ObjectiveEvent;
     if (!event) return;
     reconcile((item) => (item.commodoreId === event.commodoreId || item.targetKind === "taskforce") && linkedIds(item).includes(event.objectiveId), true);
+    if (!event.objective || !deps.isEnabled() || disposed) return;
+    const archived = event.objective.archived === true;
+    const seen = archivedSeen.get(event.objectiveId);
+    archivedSeen.set(event.objectiveId, archived);
+    if (seen === archived) return;
+    // 끝난 위임 카드·보고 데이터도 최신 보관 여부를 싣는다. 추적은 그대로라 보고 턴은 깨우지 않는다.
+    let synced = false;
+    for (const delegation of monitor.syncArchived(event.objectiveId)) {
+      emit({ op: "delegation", delegation, star: computeStar() });
+      synced = true;
+    }
+    if (synced) emitTasks();
+    emit({ op: "state", state: buildStateView() });
   });
   deps.store.recoverReports();
   reconcile(() => true);

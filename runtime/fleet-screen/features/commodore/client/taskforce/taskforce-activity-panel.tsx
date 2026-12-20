@@ -20,13 +20,12 @@ import { openCommanderConversation } from "../../../workspace/client/commander-t
 import { commanderObjectiveId, useClusterIndex } from "../../../workspace/client/objective-clusters.js";
 import {
   ClusterRowProgressRing,
-  COMPACT_STATUS_CHIP_KEY,
   CompactObjectiveStatusChip,
   SideBarClusterRow,
-  type CompactObjectiveTone,
   type SideBarEntry,
   type SideBarRowItem,
 } from "../../../workspace/client/sidebar/side-bar-cluster-row.js";
+import { COMPACT_STATUS_CHIP_KEY, objectiveChipTone, type CompactObjectiveTone } from "../../../objectives/client/objective-status-chip.js";
 import { SidebarToolUseTitle } from "../../../workspace/client/sidebar/tool-use-title.js";
 import { CommodoreAvatar } from "../commodore-avatar.js";
 import { openCommodoreConversation } from "../commodore-conversation-nav.js";
@@ -429,10 +428,8 @@ function TaskforceCompactObjectiveRow({
   }
 
   const title = objective.title.trim() || t("taskforce.activity.openObjective");
-  const tone = fallbackToneForColumn(column);
-  const chipLabel = objective.archived && !objective.done
-    ? t("taskforce.activity.archivedChip")
-    : consoleT(COMPACT_STATUS_CHIP_KEY[tone]);
+  const tone = objectiveChipTone(objective, fallbackToneForColumn(column));
+  const chipLabel = consoleT(COMPACT_STATUS_CHIP_KEY[tone]);
   const progress = missionsTotal > 0 ? { done: missionsDone, total: missionsTotal } : null;
   const ariaLabel = [
     title,

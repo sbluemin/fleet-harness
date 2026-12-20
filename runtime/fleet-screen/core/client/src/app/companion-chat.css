@@ -1220,8 +1220,8 @@
 
 .companion-objective-archived-copy {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
+  align-items: center;
+  gap: 6px;
   min-width: 0;
   flex: 1 1 auto;
 }

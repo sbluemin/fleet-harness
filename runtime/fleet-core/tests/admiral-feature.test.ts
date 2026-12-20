@@ -98,7 +98,7 @@ describe("experimental Admiral feature contract", () => {
       const harness = createHttpHarness();
       const commodoreId = "alpha";
       const objective = {
-        objectiveId: "one", title: "Build", commodoreId, status: "open" as "open" | "done", commenced: false,
+        objectiveId: "one", title: "Build", commodoreId, status: "open" as "open" | "done" | "archived", archived: false, commenced: false,
         missionsDone: 0, missionsTotal: 4, criteriaTotal: 1, criteriaMet: 0, updatedAt: 1,
       };
       const openAsks: { id: string; admiralDelegationId: string; reason: string; questions: [] }[] = [];
@@ -185,10 +185,33 @@ describe("experimental Admiral feature contract", () => {
       await setLevel(reportLevel);
       update();
       check(false);
-      objective.status = "done";
+      // 끝나지 않은 채 보관하면 위임은 objective_archived 로 멈추고, 복원하면 회복한다.
+      Object.assign(objective, { status: "archived", archived: true });
       update();
-      expect(host.store.getDelegation(id)?.status).toBe("completed");
+      expect(host.store.getDelegation(id)).toMatchObject({ status: "failed", attentionReason: "objective_archived" });
+      check(true);
+      Object.assign(objective, { status: "open", archived: false });
+      update();
+      expect(host.store.getDelegation(id)).toMatchObject({ status: "working", needsAttention: false });
+      check(milestones);
+      // 완료 후 보관은 실패가 아니다 — 완료를 지키고 위임의 목표 줄에 보관 여부를 싣는다.
+      Object.assign(objective, { status: "done", archived: true });
+      update();
+      expect(host.store.getDelegation(id)).toMatchObject({ status: "completed", needsAttention: false });
+      expect(host.runtime.stateView().delegations[0]?.objectives?.[0]).toMatchObject({ status: "done", archived: true });
       check(reportLevel !== "attention_only");
+      // 끝난 위임도 보관·복원을 보고 턴 없이 따라간다.
+      const toggleArchive = (archived: boolean) => {
+        objective.archived = archived;
+        events.publish(OBJECTIVE_CHANNEL, { op: "upsert", commodoreId, objectiveId: objective.objectiveId, objective: { id: objective.objectiveId, archived } });
+      };
+      toggleArchive(false);
+      expect(host.store.getDelegation(id)?.status).toBe("completed");
+      expect(host.runtime.stateView().delegations[0]?.objectives?.[0]?.archived).toBeUndefined();
+      check(false);
+      toggleArchive(true);
+      expect(host.runtime.stateView().delegations[0]?.objectives?.[0]?.archived).toBe(true);
+      check(false);
       await host.dispose();
     },
   );

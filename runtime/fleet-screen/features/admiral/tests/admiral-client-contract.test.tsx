@@ -31,7 +31,8 @@ import {
   setAdmiralRailOpen,
   toggleAdmiralRail,
 } from "../client/admiral-state.js";
-import { AdmiralActivityPanel } from "../client/admiral-activity-panel.js";
+import { AdmiralActivityPanel, buildTaskCommodoreBranches } from "../client/admiral-activity-panel.js";
+import { objectiveSummaryChipTone } from "../../objectives/client/objective-status-chip.js";
 import { AdmiralAvatar } from "../client/admiral-avatar.js";
 import { collectAdmiralAskItems } from "../client/admiral-decision-dock.js";
 import { delegationObjectives } from "../client/openui-ports.js";
@@ -274,6 +275,20 @@ describe("admiral client state, ask answering, proactive report, and @-reference
     const asks = collectAdmiralAskItems([delegation]);
     expect(asks).toHaveLength(1);
     expect(asks[0]?.objectiveTitle).toBe("목표 2");
+
+    // 완료 후 보관한 목표는 작업 카드에서 「보관」 칩으로 서고, 복원 스냅샷이 오면 원래 「완료」로 돌아온다.
+    const doneId = "11111111-1111-1111-1111-111111111111";
+    const task: AdmiralTask = {
+      id: "task-multi", title: "두 목표", description: "", emoji: "", delegationIds: [delegation.id], sourceMessageSeqs: [1],
+      status: "active", createdAt: 50, updatedAt: 200,
+    };
+    const chipTones = (archived: boolean) => {
+      const summary = { ...delegation.objectives![0]!, ...(archived ? { archived: true } : {}) };
+      const branches = buildTaskCommodoreBranches(task, new Map([[delegation.id, delegation]]), new Map([[doneId, summary]]), new Map());
+      return branches[0]!.objectives.map((objective) => objectiveSummaryChipTone(objective));
+    };
+    expect(chipTones(true)).toEqual(["archived", "running"]);
+    expect(chipTones(false)).toEqual(["done", "running"]);
   });
 
   it("keeps Admiral activity drawer closed on narrow viewports (895px) initially and across resize while allowing explicit user open/close", () => {

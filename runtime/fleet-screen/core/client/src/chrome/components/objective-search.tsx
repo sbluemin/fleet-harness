@@ -53,7 +53,8 @@ import { noteCommandRun, readRecentCommandIds, recentObjectiveRank } from "../..
 import { PaletteActionGlyph, PaletteCommandGlyph, PaletteRailIcon } from "./palette-glyphs.js";
 import { resolveObjectiveActivity, resolveObjectiveDisplayActivity, resolveObjectiveMarkVisual } from "../../../../../features/execution/client/objective-activity.js";
 import { useClusterIndex } from "../../../../../features/workspace/client/objective-clusters.js";
-import { ClusterRowProgressRing, COMPACT_STATUS_CHIP_KEY, CompactObjectiveStatusChip, compactObjectiveTone } from "../../../../../features/workspace/client/sidebar/side-bar-cluster-row.js";
+import { ClusterRowProgressRing, CompactObjectiveStatusChip, compactObjectiveTone } from "../../../../../features/workspace/client/sidebar/side-bar-cluster-row.js";
+import { COMPACT_STATUS_CHIP_KEY } from "../../../../../features/objectives/client/objective-status-chip.js";
 import { CONVERSATION_ROW_PHRASE } from "../../../../../features/workspace/client/sidebar/side-bar-row-style.js";
 import { archiveObjectiveFromUi, type ArchiveOutcome } from "../../integration/objective-actions.js";
 import { openCommandBoard } from "../../../../../features/workspace/client/command-board/command-board-store.js";

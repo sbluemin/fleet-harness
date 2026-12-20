@@ -6,6 +6,7 @@ import { finishedObjectives, readTheater } from "./board.js";
 import { openReferencedObjective, useCommodoreObjectiveIndex } from "./commodore-reference-input.js";
 import { readCommodoreList, useCommodoreList } from "./commodore-list.js";
 import { commodoreLanguage, openAsks } from "./commodore-state.js";
+import { objectiveEntityBadge, type ObjectiveEntityState } from "../../objectives/client/objective-status-chip.js";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -94,28 +95,15 @@ export function useCommodoreOpenUIPort(theaterId: string, openObjective?: (id: s
         const subtitle = missions.length > 0
           ? (ko ? `목표 · 임무 ${doneCount}/${missions.length}` : `Objective · ${doneCount}/${missions.length} missions`)
           : (title === defaultTitle ? "" : defaultTitle);
-        const badge = obj.done
-          ? (ko ? "완료" : "Done")
-          : obj.awaitingReview
-            ? (ko ? "검토 대기" : "Review")
-            : obj.awaitingHandoff
-              ? (ko ? "인계 대기" : "Handoff")
-              : obj.waiting
-                ? (ko ? "확인 대기" : "Waiting")
-                : obj.running
-                  ? (ko ? "진행 중" : "Running")
-                  : obj.planning
-                    ? (ko ? "구상 중" : "Planning")
-                    : obj.stopped
-                      ? (ko ? "중지됨" : "Stopped")
-                      : undefined;
-        const badgeTone = obj.done
-          ? "good" as const
-          : obj.awaitingReview || obj.awaitingHandoff || obj.waiting
-            ? "wait" as const
-            : obj.running || obj.planning
-              ? "warn" as const
-              : undefined;
+        const state: ObjectiveEntityState | undefined = obj.done ? "done"
+          : obj.awaitingReview ? "review"
+          : obj.awaitingHandoff ? "handoff"
+          : obj.waiting ? "waiting"
+          : obj.running ? "running"
+          : obj.planning ? "planning"
+          : obj.stopped ? "stopped"
+          : undefined;
+        const { badge, badgeTone } = objectiveEntityBadge(obj, state, ko ? "ko" : "en");
         return {
           title,
           subtitle,
