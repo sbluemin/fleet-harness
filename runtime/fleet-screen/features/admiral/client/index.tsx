@@ -5,6 +5,7 @@ import type { ClientApiCapability } from "@fleet-console/protocol/foundation/inf
 import type { ClientConsoleEventsCapability } from "../../workspace/shared/navigation-ports.js";
 import type { ClientModelsCapability } from "../../models/shared/model-ports.js";
 import type { ClientConversationCapability } from "../../workspace/shared/conversation-surfaces.js";
+import { CHROME_DISCONNECTED_CODE } from "../../browser/client/fleet-chrome-recovery.js";
 import { isCurrentObjectivePanelDrawerLayout } from "../../commodore/client/commodore-objective-panel-store.js";
 import { AdmiralActivityPanel } from "./admiral-activity-panel.js";
 import { AdmiralAvatar } from "./admiral-avatar.js";
@@ -18,6 +19,7 @@ import {
   openAdmiralConversation,
   readAdmiralSnapshot,
   subscribeAdmiral,
+  type AdmiralClientSnapshot,
 } from "./admiral-state.js";
 import { getAdmiralT } from "./i18n.js";
 import "./admiral.css";
@@ -41,11 +43,23 @@ export interface AdmiralClient {
   readonly open: () => boolean;
 }
 
+function hasVisibleAdmiralTranscript(snap: AdmiralClientSnapshot): boolean {
+  if (snap.live.text) return true;
+  return snap.transcript.some((entry) => {
+    if (entry.kind === "message" || entry.kind === "delegation") return true;
+    if (entry.kind === "text") return entry.text.trim().length > 0;
+    if (entry.kind === "result") return entry.outcome === "error" || entry.outcome === "cancelled";
+    if (entry.kind === "tool") return entry.ok === false && entry.error === CHROME_DISCONNECTED_CODE;
+    return false;
+  });
+}
+
 const admiralConversationSurface: ConversationSurfaceDescriptor = {
   id: ADMIRAL_SURFACE_ID,
   title: (ctx) => getAdmiralT(ctx.language)("admiral.name"),
   avatarHeader: (ctx) => {
     const snap = readAdmiralSnapshot();
+    if (!hasVisibleAdmiralTranscript(snap)) return null;
     const state = snap.state;
     const starState = state?.star.state ?? "idle";
     const attentionTone = state?.run.phase === "error" || state?.star.reason === "admiral_turn_error" ? "coral" : "warn";

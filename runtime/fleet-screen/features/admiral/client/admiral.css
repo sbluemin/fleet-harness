@@ -948,10 +948,269 @@
   .admiral-report-link:focus-visible,
   .admiral-report-decide:focus-visible,
   .admiral-sheet-identity:focus-visible,
-  .admiral-sheet-item-action:focus-visible {
+  .admiral-sheet-item-action:focus-visible,
+  .admiral-thought-bubble:focus-visible {
     outline: 2px solid Highlight;
     outline-offset: 2px;
   }
+}
+
+/* ── 4. 제독 첫 화면 (빈 대화 상태) ───────────────────────────────────────── */
+
+.admiral-welcome {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  max-width: 460px;
+  margin: auto;
+  padding: clamp(20px, 5vh, 48px) var(--space-4) clamp(24px, 6vh, 52px);
+  text-align: center;
+}
+
+.admiral-welcome-stage {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+}
+
+.admiral-thought-wrap {
+  --admiral-thought-face: color-mix(in oklab, var(--surface-panel-raised) 88%, var(--text-primary) 12%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  transform: translateX(-22px);
+  transition: transform 200ms ease;
+}
+
+:root[data-theme="light"] .admiral-thought-wrap {
+  --admiral-thought-face: var(--surface-panel-raised);
+}
+
+.admiral-thought-wrap:has(.admiral-thought-bubble:hover) {
+  --admiral-thought-face: color-mix(in oklab, var(--surface-panel-raised) 80%, var(--text-primary) 20%);
+}
+
+:root[data-theme="light"] .admiral-thought-wrap:has(.admiral-thought-bubble:hover) {
+  --admiral-thought-face: color-mix(in oklab, var(--surface-panel-raised) 92%, var(--text-primary) 8%);
+}
+
+.admiral-thought-wrap:has(.admiral-thought-bubble:focus-visible) {
+  --admiral-thought-face: color-mix(in oklab, var(--surface-panel-raised) 76%, var(--text-primary) 24%);
+}
+
+:root[data-theme="light"] .admiral-thought-wrap:has(.admiral-thought-bubble:focus-visible) {
+  --admiral-thought-face: color-mix(in oklab, var(--surface-panel-raised) 88%, var(--text-primary) 12%);
+}
+
+.admiral-thought-bubble {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  max-width: min(300px, calc(100vw - 64px));
+  min-height: 46px;
+  padding: 11px 18px;
+  border: 0;
+  border-radius: var(--radius-xl);
+  background: var(--admiral-thought-face);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: var(--t-md);
+  font-weight: var(--weight-medium);
+  line-height: 1.45;
+  text-align: center;
+  text-wrap: balance;
+  word-break: keep-all;
+  cursor: pointer;
+  outline: none;
+  transition: background 180ms ease, transform 180ms ease;
+}
+
+.admiral-thought-bubble:active {
+  transform: scale(0.985);
+}
+
+.admiral-thought-text {
+  display: inline-block;
+  opacity: 1;
+  filter: blur(0);
+  transform: translateY(0) scale(1);
+  transition: opacity 280ms ease, filter 280ms ease, transform 280ms ease;
+}
+
+.admiral-thought-text.is-swapping {
+  opacity: 0;
+  filter: blur(5px);
+  transform: translateY(2px) scale(0.985);
+}
+
+.admiral-thought-lobe,
+.admiral-thought-bead {
+  display: block;
+  border-radius: 50%;
+  background: var(--admiral-thought-face);
+  pointer-events: none;
+  transition: background 180ms ease;
+}
+
+.admiral-thought-lobe {
+  width: 18px;
+  height: 18px;
+  margin-top: -9px;
+  margin-left: 34px;
+}
+
+.admiral-thought-bead {
+  width: 10px;
+  height: 10px;
+  margin-top: 4px;
+  margin-left: 50px;
+}
+
+.admiral-welcome-avatar-slot {
+  position: relative;
+  display: grid;
+  place-items: center;
+  margin-top: 4px;
+}
+
+.admiral-welcome-aura {
+  position: absolute;
+  width: 148px;
+  height: 148px;
+  border-radius: 50%;
+  background: radial-gradient(
+    circle,
+    color-mix(in oklab, var(--identity-admiral-star) 18%, transparent) 0%,
+    color-mix(in oklab, var(--identity-admiral-star) 6%, transparent) 46%,
+    transparent 74%
+  );
+  pointer-events: none;
+}
+
+:root[data-theme="light"] .admiral-welcome-aura {
+  background: radial-gradient(
+    circle,
+    color-mix(in oklab, var(--identity-admiral-star) 22%, transparent) 0%,
+    color-mix(in oklab, var(--identity-admiral-star) 8%, transparent) 46%,
+    transparent 74%
+  );
+}
+
+.admiral-welcome-avatar-float {
+  position: relative;
+  display: grid;
+  place-items: center;
+  animation: admiral-welcome-float 4.2s ease-in-out infinite;
+  will-change: transform;
+}
+
+.admiral-welcome-avatar {
+  display: block;
+}
+
+@keyframes admiral-welcome-float {
+  0%, 100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-6px);
+  }
+}
+
+.admiral-welcome-title {
+  margin: 22px 0 0;
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: var(--t-xl);
+  font-weight: var(--weight-bold);
+  line-height: 1.3;
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+  word-break: keep-all;
+}
+
+.admiral-welcome-body {
+  margin: 10px 0 0;
+  max-width: 38ch;
+  color: var(--text-secondary);
+  font-family: var(--font-ui);
+  font-size: var(--t-base);
+  font-weight: var(--weight-regular);
+  line-height: 1.6;
+  text-wrap: balance;
+  word-break: keep-all;
+  white-space: pre-line;
+}
+
+@container group-chat (max-width: 440px) {
+  .admiral-welcome {
+    padding: var(--space-4) var(--space-3) var(--space-5);
+  }
+
+  .admiral-thought-wrap {
+    transform: none;
+  }
+
+  .admiral-thought-bubble {
+    max-width: min(268px, 100%);
+    min-height: 40px;
+    padding: 9px 15px;
+    font-size: var(--t-sm);
+  }
+
+  .admiral-thought-lobe {
+    margin-left: 10px;
+  }
+
+  .admiral-thought-bead {
+    margin-left: 22px;
+  }
+
+  .admiral-welcome-avatar-slot {
+    transform: scale(0.82);
+    margin-top: 0;
+  }
+
+  .admiral-welcome-title {
+    margin-top: 10px;
+    font-size: var(--t-lg);
+  }
+
+  .admiral-welcome-body {
+    margin-top: 8px;
+    font-size: var(--t-sm);
+  }
+}
+
+@media (max-width: 640px) {
+  .admiral-thought-wrap {
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .admiral-welcome-avatar-float {
+    animation: none;
+  }
+
+  .admiral-thought-text {
+    transition: none;
+    filter: none;
+  }
+}
+
+.admiral-welcome[data-reduced-motion="true"] .admiral-welcome-avatar-float {
+  animation: none;
+}
+
+.admiral-welcome[data-reduced-motion="true"] .admiral-thought-text {
+  transition: none;
+  filter: none;
 }
 
 .admiral-report-option {

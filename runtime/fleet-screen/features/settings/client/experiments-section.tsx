@@ -2,8 +2,10 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import { ExperimentalBadge, SettingsToggle } from "./preferences-context.js";
 import {
+  takeAdmiralRowHighlight,
   takeDesktopCompanionRowHighlight,
   takeTheWorldRowHighlight,
+  useAdmiralRowHighlight,
   useDesktopCompanionRowHighlight,
   useTheWorldRowHighlight,
 } from "./taskforce-highlight.js";
@@ -213,6 +215,7 @@ function DesktopExperiments({ state, saving }: { readonly state: GlobalSettingsS
   const homeConnectionId = slots?.connections.home?.id ?? null;
   const isHomeServer = homeConnectionId === null || activeServer === null || activeServer.id === homeConnectionId;
   const save = (next: ConsoleExperimentSettings) => void setGlobalSettingsField("experiments", next);
+  const admiralTarget = useExperimentRowFlash(useAdmiralRowHighlight, takeAdmiralRowHighlight);
   const theWorldTarget = useExperimentRowFlash(useTheWorldRowHighlight, takeTheWorldRowHighlight);
   const [companionTargetActive, setCompanionTargetActive] = useState(false);
   const highlightTheWorld = theWorldTarget || (!experiments.theWorld && companionTargetActive);
@@ -224,7 +227,7 @@ function DesktopExperiments({ state, saving }: { readonly state: GlobalSettingsS
         {t("settings.experiments.aiCard")}
         <ExperimentalBadge>{t("common.experimental")}</ExperimentalBadge>
       </h3>
-      <div className="global-settings-row experiments-row" data-admiral-row="" data-settings-item="experiments-admiral" data-testid="experiment-admiral-row">
+      <div className={`global-settings-row experiments-row${admiralTarget ? " is-experiment-target" : ""}`} data-admiral-row="" data-settings-item="experiments-admiral" data-testid="experiment-admiral-row">
         <div className="global-settings-row-text">
           <p className="global-settings-resp-title">
             {t("settings.admiral.title")}
