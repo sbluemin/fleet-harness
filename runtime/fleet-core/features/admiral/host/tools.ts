@@ -252,7 +252,7 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
     return { ids, ...(messageSeq !== undefined ? { messageSeq } : {}) };
   };
 
-  // 재시도는 같은 태스크·같은 대상의 완료되지 않은 위임만 잇는다. 기존 목표 링크는 자동으로 이어받는다.
+  // 재시도는 같은 태스크·같은 대상의 완료되지 않은 위임만 잇는다. 기존 목표 링크는 모두 이어받는다.
   const retryTarget = (retryOf: string, taskInput: AdmiralDelegationTaskInput, seen: Set<string>, sameTarget: (row: AdmiralDelegation) => boolean) => {
     if (seen.has(retryOf)) return null;
     seen.add(retryOf);
@@ -470,8 +470,8 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
             return errorResult("invalid_retry", { index, taskforceId: item.taskforceId });
           }
           const owns = (id: string) => allObjectives.find((candidate) => candidate.objectiveId === id && memberIds.has(candidate.commodoreId));
-          const inherited = previous ? linkedIds(previous).filter((id) => owns(id)) : [];
-          const objectives = [...new Set([...(item.objectiveIds ?? []), ...inherited])].map((id) => {
+          // 이어받은 목표가 사라졌다면 범위를 조용히 줄이지 않고 거부한다.
+          const objectives = [...new Set([...(item.objectiveIds ?? []), ...(previous ? linkedIds(previous) : [])])].map((id) => {
             const row = owns(id);
             if (!row) throw new Error("unknown_objective");
             return objectiveSummary(row);
@@ -503,12 +503,8 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
         if (previous === null || (previous && input.excludeIds?.includes(previous.id))) {
           return errorResult("invalid_retry", { index, commodoreId });
         }
-        const owned = new Set(deps.objectives.listObjectives(commodoreId)
-          .filter((row) => row.commodoreId === commodoreId).map((row) => row.objectiveId));
-        const objectives = selectedObjectives(commodoreId, [
-          ...(item.objectiveIds ?? []),
-          ...(previous ? linkedIds(previous).filter((id) => owned.has(id)) : []),
-        ]);
+        // 이어받은 목표가 사라졌다면 범위를 조용히 줄이지 않고 unknown_objective로 거부한다.
+        const objectives = selectedObjectives(commodoreId, [...(item.objectiveIds ?? []), ...(previous ? linkedIds(previous) : [])]);
         const images = forwardImages(index, item.attachmentIds);
         if ("error" in images) return images.error;
         prepared.push({ kind: "commodore", commodoreId, ...(item.retryOf ? { retryOf: item.retryOf } : {}), request: item.request, images: images.images, theater, objectives, objective: objectives[0] });
