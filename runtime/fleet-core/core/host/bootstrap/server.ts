@@ -881,6 +881,8 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     log: (message) => process.stdout.write(`[fleet-browser] ${message}\n`),
   });
   const pluginSseChannels = new Set<string>();
+  // 브라우저로 나가는 사건만 거르는 채널별 투영 — in-process 구독자는 원래 사건을 받는다.
+  const pluginSseProjections = new Map<string, (payload: unknown) => unknown | null>();
   let commodore: CommodoreFeature | null = null;
   let objectives: ObjectivesFeature | null = null;
   let releaseObjectivesBoard: (() => void) | null = null;
@@ -894,7 +896,10 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     // 이벤트를 흘리면 서버 내부 채널이 그대로 브라우저 계약이 되고, 그중 하나는
     // 언젠가 민감한 필드를 싣는다.
     if (!pluginSseChannels.has(channel) || consoleEventSubscribers.size === 0) return;
-    broadcastConsoleEvent(channel, payload);
+    const project = pluginSseProjections.get(channel);
+    const projected = project ? project(payload) : payload;
+    if (projected === null) return;
+    broadcastConsoleEvent(channel, projected);
   }
   const deletionCoordinator = createDeferredDeletionCoordinator({
     objectiveRecords,
@@ -1563,10 +1568,12 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
        * 코어가 Objective 스트림을 소유하므로 플러그인은 두 번째 EventSource를 열지
        * 않고 같은 연결에 올라탄다 — 연결이 하나면 재접속·순서·생명주기도 하나다.
        */
-      registerSseChannel: (channel: string) => {
+      registerSseChannel: (channel: string, project?: (payload: unknown) => unknown | null) => {
         pluginSseChannels.add(channel);
+        if (project) pluginSseProjections.set(channel, project);
         return () => {
           pluginSseChannels.delete(channel);
+          if (project && pluginSseProjections.get(channel) === project) pluginSseProjections.delete(channel);
         };
       },
     },

@@ -364,20 +364,17 @@ describe("commodore consultation cutoff and dispatch timeline contract", () => {
     expect(exchanges.some((item) => item.exchange.kind === "ask" && item.exchange.entryIds.join(",") === "c10" && item.exchange.answerEntry === null)).toBe(true);
     expect(exchanges.some((item) => item.exchange.kind === "ask" && item.exchange.entryIds.join(",") === "c11" && item.exchange.askEntry === null && item.exchange.answerText?.includes("A에 대한 답"))).toBe(true);
     expect(timeline.some((item) => item.kind === "alert-note" && item.entry.id === "c12")).toBe(true);
-    // 사령관과 제독의 전언은 exchange 카드로 가로채지 않고 원본 delegation entry로 통과해 RelayLine으로 그린다.
+    // 사령관 사이의 전언은 exchange 카드로 가로채지 않고 원본 delegation entry로 통과해 RelayLine으로 그린다.
     const peerEntries = timeline.filter((item) => item.kind === "entry" && item.entry.kind === "delegation");
     expect(peerEntries.map((item) => item.kind === "entry" && item.entry.kind === "delegation"
       ? { id: item.id, via: item.entry.via, received: item.entry.received, ok: item.entry.ok }
       : null)).toEqual([
       { id: "c15", via: "sent", received: false, ok: false },
       { id: "c16", via: undefined, received: true, ok: true },
-      { id: "c18", via: undefined, received: true, ok: true },
     ]);
     expect(entries.find((entry) => entry.id === "c17")).toMatchObject({ kind: "message", speaker: { kind: "human" } });
-    expect(entries.find((entry) => entry.id === "c18")).toMatchObject({
-      sender: { commodoreId: "admiral" }, recipients: [{ commodoreId: "c1" }], text: "배포 상태 확인 부탁해",
-    });
-    expect(entries.find((entry) => entry.id === "c19")).toMatchObject({ kind: "message", speaker: { commodoreId: "c1" } });
+    // 제독 위임 턴(요청·답)은 제독 화면의 몫이라 사람의 1:1에 세우지 않는다.
+    expect(entries.some((entry) => entry.id === "c18" || entry.id === "c19")).toBe(false);
     expect(exchanges.some((item) => item.exchange.entryIds.includes("c15") || item.exchange.entryIds.includes("c16"))).toBe(false);
 
     // 두 턴의 단계는 목표 상세에 순서대로 쌓이고 자율 기상은 대화에 표시되지 않는다.

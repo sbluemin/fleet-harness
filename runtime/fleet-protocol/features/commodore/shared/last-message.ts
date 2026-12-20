@@ -1,5 +1,5 @@
 import type { CommodoreLastMessage } from "./contracts/theaters.js";
-import type { CommodoreTranscriptEntry } from "./contracts/types.js";
+import { isAdmiralDelegationEntry, type CommodoreTranscriptEntry } from "./contracts/types.js";
 import { stripCommodoreReportMarkers } from "./report-markers.js";
 import { splitQuotedPrompt } from "../../execution/client/composer-primitives/quotes.js";
 
@@ -102,10 +102,10 @@ function personPreviewWords(text: string): string {
 
 /**
  * 기록 한 줄이 대화의 마지막 말이 되는가 — 사람의 메시지(`message`)와 사령관의 답(`text`)만 그렇다.
- * 도구·깨움·세션 같은 운영 줄은 미리보기가 되지 않는다. 코드 울타리(OpenUI 블록 포함)와 인라인 마크다운 기호는 빼고 글자는 유지한 채 공백을 한 칸으로 접는다.
+ * 도구·깨움·세션 같은 운영 줄과 1:1 대화에 싣지 않는 제독 위임 턴의 줄은 미리보기가 되지 않는다. 코드 울타리(OpenUI 블록 포함)와 인라인 마크다운 기호는 빼고 글자는 유지한 채 공백을 한 칸으로 접는다.
  */
 export function commodoreLastMessage(entry: CommodoreTranscriptEntry): CommodoreLastMessage | null {
-  if (entry.kind !== "message" && entry.kind !== "text") return null;
+  if ((entry.kind !== "message" && entry.kind !== "text") || isAdmiralDelegationEntry(entry)) return null;
   const text = previewPlainText(entry.kind === "message" ? personPreviewWords(entry.text) : stripCommodoreReportMarkers(entry.text));
   if (!text) return null;
   return { at: entry.at, text, from: entry.kind === "message" ? "person" : "commodore" };

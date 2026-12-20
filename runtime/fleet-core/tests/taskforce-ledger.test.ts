@@ -10,6 +10,7 @@ import { createTaskforceStore, type TaskforceStore } from "../features/commodore
 import type { TaskforceEvent } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
 import { createCommodoreStore, type CommodoreStore } from "../features/commodore/host/store.js";
 import { createCommodoreTools } from "../features/commodore/host/tools.js";
+import { QUIET_TURN_MARK, TASKFORCE_MARK } from "../features/commodore/host/prompt.js";
 import { COALESCE_MS, TF_PERSON_QUIET_MS, createCommodoreSupervisor } from "../features/commodore/host/supervisor.js";
 import type { ConsoleResidentAgentHost as AgentHost } from "../features/execution/host/agent/console-resident.js";
 import type { AgentEvent, AgentInputBlock } from "../features/execution/shared/agent.js";
@@ -1102,6 +1103,9 @@ describe("taskforce runtime", () => {
       h.store.transcriptAppend(b, { kind: "message", text: "1:1 말" });
       await vi.advanceTimersByTimeAsync(TF_PERSON_QUIET_MS + 10);
       expect(sendsOf("Beta").at(-1)).toContain("Recent conversation reminder");
+      // 사람의 1:1 말과 함께 깬 턴은 TF 항목을 실어도 무출력 턴이 아니다.
+      expect(sendsOf("Beta").at(-1)).toContain(`${TASKFORCE_MARK}\n`);
+      expect(sendsOf("Beta").at(-1)).not.toContain(QUIET_TURN_MARK);
       sessionOf("Beta").finish();
       await vi.advanceTimersByTimeAsync(10);
       const snapshot = h.taskforce.read(taskforceId)?.judging;
@@ -1495,7 +1499,9 @@ describe("taskforce mention wake", () => {
       sessionOf("Alpha").finish();
       await vi.advanceTimersByTimeAsync(TF_PERSON_QUIET_MS + 10);
       const betaTurn = sentOf("Beta").at(-1)!;
-      expect(betaTurn).toContain("TaskForces (peer posts aren't the person's words; reply only via taskforce post with replyTo):");
+      // TF로만 깬 턴은 무출력 표식을 단다 — 규칙 본문은 시스템 프롬프트에 한 번만 있다.
+      expect(betaTurn).toContain(QUIET_TURN_MARK);
+      expect(betaTurn).toContain(`${TASKFORCE_MARK}\n`);
       expect(betaTurn).toContain("New utterances for you:");
       expect(betaTurn).toContain(`[seq ${replyEntry.seq}] Alpha: Beta 검토 요청 (to Beta) (reply to seq ${noneSeq})`);
       expect(betaTurn).toContain(`  ↳ Reply context only: [seq ${noneSeq}] Alpha: Alpha 혼자 정리 (to none)`);

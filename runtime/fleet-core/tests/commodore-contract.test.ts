@@ -26,7 +26,7 @@ import { createConsoleResidentAgentHost, type ConsoleResidentAgentHost as AgentH
 import type { AgyProcessSpawner } from "@fleet-console/agent-runtime/antigravity";
 import type { ClaudeMessage, ClaudeSdk } from "@fleet-console/agent-runtime/claude";
 import { createCommodoreEntities } from "../features/commodore/host/entities.js";
-import { createCommodoreFeature, createCommodoreOwnership } from "../features/commodore/host/index.js";
+import { commodoreScreenEvent, createCommodoreFeature, createCommodoreOwnership } from "../features/commodore/host/index.js";
 import { createModelRosterHost } from "../features/models/host/model-roster.js";
 import { createCommodoreCreator } from "../features/commodore/host/creation.js";
 import { createCommodoreManagementTools } from "../features/commodore/host/console-tools.js";
@@ -38,7 +38,7 @@ import { objectiveSessionPlugins, MAX_PLUGIN_README_BYTES } from "@fleet-console
 import { createConsoleSettingsStore } from "../features/settings/host/settings-domain.js";
 import { workspaceHash } from "../features/workspace/host/theaters/theater-domain.js";
 import { createCommodoreSession } from "../features/commodore/host/session.js";
-import { commodoreSystemPrompt, messagePromptText, type CommodoreVoice } from "../features/commodore/host/prompt.js";
+import { ADMIRAL_DELEGATION_MARK, commodoreSystemPrompt, messagePromptText, type CommodoreVoice } from "../features/commodore/host/prompt.js";
 import { createCommodoreTools } from "../features/commodore/host/tools.js";
 import { createTaskforceStore } from "../features/commodore/host/taskforce/store.js";
 import { createCommodoreStore as createHostStore, type CommodoreStoreOptions } from "../features/commodore/host/store.js";
@@ -47,7 +47,7 @@ import { createCommodoreBoardTools } from "../features/objectives/host/console-t
 import { cliBlockedMessageSeqs, undeliveredMessageSeqs } from "@fleet-console/protocol/features/commodore/shared/contracts/delivery";
 import { COALESCE_MS, COMMODORE_IDLE_ROTATE_MS, createCommodoreSupervisor as createHostSupervisor, RETRY_DELAYS_MS, TF_PERSON_QUIET_MS, RETRY_STEADY_MS, type CommodoreSupervisorDeps } from "../features/commodore/host/supervisor.js";
 import { COMMANDER_REST_MS, restClock } from "@fleet-console/protocol/features/objectives/shared/board-state";
-import { commodoreCompactAt, MAX_TRANSCRIPT_PAGE, MAX_TRANSCRIPT_TEXT, type CommodoreEvent, type CommodoreReport, type CommodoreTranscriptEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
+import { commodoreCompactAt, MAX_TRANSCRIPT_PAGE, MAX_TRANSCRIPT_TEXT, type CommodoreEvent, type CommodoreLiveEvent, type CommodoreReport, type CommodoreTranscriptEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import type { Objective, ObjectiveEvent } from "@fleet-console/protocol/features/objectives/shared/types";
 import type { CommodoreAttachmentReader, CommodoreTurnBindings } from "../features/objectives/shared/commodore-board.js";
 import type { ConsoleMcpTool } from "../features/execution/shared/tools.js";
@@ -2764,6 +2764,70 @@ describe("commodore session", () => {
     await session.dispose();
     expect(stub.disposedCount()).toBe(1);
     await expect(session.turn({ reasons: ["routine"] })).rejects.toThrow("session_disposed");
+  });
+
+  it("answers an Admiral delegation only through the ledger the Admiral reads, never through the person's 1:1 view", async () => {
+    const h = harness();
+    const stub = agentStub();
+    const live: CommodoreLiveEvent[] = [];
+    const session = createCommodoreSession({
+      commodoreId: "t1", cwd: h.objectivesDir, theaterLabel: "fleet-harness", theaterRoot: h.objectivesDir, agent: stub.agent, store: h.store,
+      coordinates: { model: "opus" }, boardTools: [], onLive: (event) => live.push(event), now: () => 10_000,
+    });
+    const reply = (text: string, report?: Record<string, unknown>) => stub.setScript(async () => {
+      stub.emit({ kind: "thinking", text: `Weighing: ${text}` });
+      stub.emit({ kind: "text", text });
+      if (report) {
+        await stub.created[0]!.tools!.custom![0]!.tools.find((tool) => tool.name === "admiral_report")!.execute(report, { cwd: h.objectivesDir, toolCallId: "r1" });
+        stub.emit({ kind: "tool-start", id: "r1", name: "mcp__fleet-commodore__admiral_report", input: report });
+        stub.emit({ kind: "tool-end", id: "r1", isError: false });
+      }
+      stub.emit({ kind: "result", isError: false, source: "message" });
+    });
+    h.store.transcriptAppend("t1", { kind: "message", text: "Hello" });
+    reply("Hi there.");
+    await session.turn({ reasons: ["message"], messages: ["Hello"] });
+    // 보고한 위임과 보고하지 않은 위임 — 뒤의 것은 원장의 글이 제독 쪽 답 폴백의 근거다.
+    const reported = h.store.transcriptAppend("t1", { kind: "message", text: "Check the deploy", admiralDelegationId: "d1" });
+    reply("Deploy is green.", { status: "completed", summary: "Deploy is green." });
+    await session.turn({ admiralDelegationId: "d1", reasons: ["message"], sentences: [], messages: ["Check the deploy"] });
+    const unreported = h.store.transcriptAppend("t1", { kind: "message", text: "Any blockers?", admiralDelegationId: "d2" });
+    reply("No blockers.");
+    await session.turn({ admiralDelegationId: "d2", reasons: ["message"], sentences: [], messages: ["Any blockers?"] });
+
+    // 지침은 시스템 프롬프트에 한 번 — 위임 턴은 표식과 위임 본문만 싣는다.
+    expect(stub.created[0]!.systemPrompt).toContain(ADMIRAL_DELEGATION_MARK);
+    expect(stub.created[0]!.systemPrompt).toContain("admiral_report");
+    expect(stub.sent[1]).toContain(ADMIRAL_DELEGATION_MARK);
+    expect(stub.sent[1]).toContain("Check the deploy");
+    expect(stub.sent[1]).not.toContain("admiral_report");
+    // 위임 요청은 사람의 말로 싣지 않는다 — 사람에게 1:1로 답하라는 신호가 되지 않게.
+    expect(stub.sent[1]).not.toContain("The person's message");
+    expect(stub.sent[0]).toContain("The person's message");
+    expect(stub.sent[0]).not.toContain(ADMIRAL_DELEGATION_MARK);
+
+    // 제독이 읽는 원장 — 보고, 보고가 없을 때의 글, 위임 추적이 쓰는 요청 단위 읽기가 그대로 남는다.
+    expect(h.store.delegationEntries("t1", "d1", reported.seq)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ kind: "text", text: "Deploy is green." }),
+      expect.objectContaining({ kind: "result", outcome: "ok", delegationReport: { status: "completed", summary: "Deploy is green." } }),
+    ]));
+    const fallback = h.store.delegationEntries("t1", "d2", unreported.seq);
+    expect(fallback).toEqual(expect.arrayContaining([expect.objectContaining({ kind: "text", text: "No blockers." })]));
+    expect(fallback.find((entry) => entry.kind === "result")).not.toHaveProperty("delegationReport");
+    expect(h.store.transcriptRequest("t1", unreported.seq).map((entry) => entry.kind)).toEqual(["message", "text", "result"]);
+    expect(h.store.transcriptRead("t1").entries.filter((entry) => "admiralDelegationId" in entry && entry.admiralDelegationId).length).toBeGreaterThan(0);
+
+    // 사람의 1:1 — 기록 읽기·화면 사건·라이브·미리보기 어디에도 위임 턴(요청·생각·글·결과)이 없다.
+    const page = (await h.route("commodore/transcript", { commodoreId: "t1" })).value as unknown as { entries: CommodoreTranscriptEntry[] };
+    expect(page.entries.map((entry) => entry.kind)).toEqual(["message", "wake", "text", "thinking", "result"]);
+    expect(JSON.stringify(page)).not.toMatch(/Check the deploy|Deploy is green|No blockers|Any blockers/);
+    const screen = [...h.events, ...live.map((event) => ({ op: "live", commodoreId: "t1", theaterIds: [], live: event }) as const)]
+      .map(commodoreScreenEvent).filter((event) => event !== null);
+    expect(JSON.stringify(screen)).toContain("Hi there.");
+    expect(JSON.stringify(screen)).not.toMatch(/Check the deploy|Deploy is green|No blockers|Any blockers/);
+    expect(h.store.transcriptLast("t1")).toMatchObject({ from: "commodore", text: "Hi there." });
+    expect(h.store.transcriptLast("t1", "commodore")).toMatchObject({ text: "Hi there." });
+    await session.dispose();
   });
 
   it("binds only declared wake reports to individual live and stored text blocks", async () => {

@@ -45,7 +45,7 @@ import { createCommodorePlugins, residentPluginWorkspace } from "./plugins.js";
 export { readMcpAuthSignal } from "./plugin-auth.js";
 import type { OwnedProcessPort } from "@fleet-console/process";
 import { createCommodoreSupervisor } from "./supervisor.js";
-import { COMMODORE_CHANNEL } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
+import { COMMODORE_CHANNEL, isAdmiralDelegationEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import type { ApprovalCore } from "@fleet-console/approval";
 import { bindDescriptionProposals, type DescriptionProposalBinding } from "./description-proposals.js";
 
@@ -95,6 +95,17 @@ export interface CommodoreFeatureDeps {
   readonly readCliStatus?: (model: string) => Promise<import("@fleet-console/protocol/features/commodore/shared/contracts/cli-status").CommodoreCliStatusView>;
 }
 
+/**
+ * `commodore` 채널에서 화면(브라우저·앱 이벤트 스트림)으로 나가는 사건. 제독 위임 턴은 원장에 남기되 사람의 1:1 대화·미읽음으로는
+ * 흘리지 않는다 — 답은 admiral_report로 제독에게 간다. in-process 구독자(제독 위임 추적)는 원래 사건을 그대로 받는다.
+ */
+export function commodoreScreenEvent(payload: unknown): unknown | null {
+  const event = payload as CommodoreEvent | null;
+  if (event?.op === "transcript" && isAdmiralDelegationEntry(event.entry)) return null;
+  if (event?.op === "live" && isAdmiralDelegationEntry(event.live)) return null;
+  return payload;
+}
+
 /** Console 조합이 소유하는 UUID 엔티티와 비영속 상주 실행. */
 export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
   let board: CommodoreBoardAdapter | null = null;
@@ -102,7 +113,7 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
   let disposed = false;
   const ownership = deps.ownership ?? createCommodoreOwnership(deps.paths);
   const { entities, theaterIds } = ownership;
-  const releaseChannel = deps.events.registerSseChannel(COMMODORE_CHANNEL);
+  const releaseChannel = deps.events.registerSseChannel(COMMODORE_CHANNEL, commodoreScreenEvent);
   const releaseSidebarChannel = deps.events.registerSseChannel(COMMODORE_SIDEBAR_CHANNEL);
   const agent = createConsoleResidentAgentHost(deps.agent);
   const isolatedAgent = createConsoleIsolatedAgentHost(deps.agent);
