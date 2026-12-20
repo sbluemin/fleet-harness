@@ -1,5 +1,16 @@
 export const MEMORY_BRANCHES = ["person", "theater", "lessons", "crew"] as const;
-export type MemoryBranch = (typeof MEMORY_BRANCHES)[number];
+export type DefaultMemoryBranch = (typeof MEMORY_BRANCHES)[number];
+export type MemoryBranch = string;
+
+export function isDefaultMemoryBranch(branch: string): branch is DefaultMemoryBranch {
+  return MEMORY_BRANCHES.some((key) => key === branch);
+}
+
+/** 기본 갈래는 원래 순서로, 그 뒤에 이 목록에서 발견한 갈래만 키 순으로 둔다. */
+export function memoryBranches(entries: readonly { readonly branch: MemoryBranch }[]): MemoryBranch[] {
+  const extra = new Set(entries.map(({ branch }) => branch).filter((branch) => !isDefaultMemoryBranch(branch)));
+  return [...MEMORY_BRANCHES, ...[...extra].sort()];
+}
 
 export interface MemorySource {
   readonly objectiveId: string;

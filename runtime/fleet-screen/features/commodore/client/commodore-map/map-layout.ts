@@ -1,4 +1,4 @@
-import type { MapBranchKey, MapGraph, MapNodeKind } from "./map-graph.js";
+import { MAP_SECTORS, type MapBranchKey, type MapGraph, type MapNodeKind } from "./map-graph.js";
 import { rng32 } from "./map-random.js";
 
 /**
@@ -21,18 +21,6 @@ export interface MapLayout {
   /** 맞춤 보기·클리핑이 읽는 전체 bounds. */
   readonly bounds: { readonly minX: number; readonly maxX: number; readonly minY: number; readonly maxY: number };
 }
-
-/** 시안 갈래 각도(도, 0° = +x, y는 아래가 +) — 설명·기억 4갈래를 균등하게 둔다. */
-const MOCKUP_ANGLE: Record<MapBranchKey, number> = {
-  description: -90,
-  theater: -18,
-  lessons: 54,
-  crew: 126,
-  person: 198,
-};
-
-const DEG = Math.PI / 180;
-const limbOf = (branch: MapBranchKey): number => (MOCKUP_ANGLE[branch] ?? 0) * DEG;
 
 /** 시안 단위 → 배치 단위. 렌더러가 단위를 바꾸지 않아도 되게 시안 비율 그대로 둔다. */
 const MOCKUP_UNIT = 280;
@@ -67,8 +55,7 @@ function springOf(fromKind: MapNodeKind, toKind: MapNodeKind, edgeKind: string):
 }
 
 /** 시안 앵커 [구역 각도, 반경, 당김] — 갈래마다 구역을 잡는다. */
-function anchorOf(kind: MapNodeKind, branch: MapBranchKey | null): readonly [number, number, number] | null {
-  const angle = (key: MapBranchKey): number => limbOf(key);
+function anchorOf(kind: MapNodeKind, branch: MapBranchKey | null, angle: (key: MapBranchKey) => number): readonly [number, number, number] | null {
   switch (kind) {
     case "core": return null;
     case "description": return [angle("description"), 104, 0.08];
@@ -81,6 +68,9 @@ function anchorOf(kind: MapNodeKind, branch: MapBranchKey | null): readonly [num
 
 /** 지름 ≈ 무대 폭 35~40%까지 퍼지는 시안 힘 배치. */
 export function layoutMapGraph(graph: MapGraph, options: { readonly seed?: number } = {}): MapLayout {
+  const sectors = [...new Set<string>([...MAP_SECTORS, ...Object.keys(graph.branchCounts)])];
+  const angles = new Map(sectors.map((key, i) => [key, (-90 + i * 360 / sectors.length) * Math.PI / 180]));
+  const angle = (key: string) => angles.get(key)!;
   const rand = rng32(options.seed ?? 20261117);
   interface Body { x: number; y: number; vx: number; vy: number; fx: number; fy: number }
   const bodies = new Map<string, Body>();
@@ -89,7 +79,7 @@ export function layoutMapGraph(graph: MapGraph, options: { readonly seed?: numbe
   for (const node of graph.nodes) {
     const body: Body = { x: 0, y: 0, vx: 0, vy: 0, fx: 0, fy: 0 };
     if (node.id !== "core") {
-      const anchor = anchorOf(node.kind, node.branch);
+      const anchor = anchorOf(node.kind, node.branch, angle);
       const baseX = anchor ? Math.cos(anchor[0]) * anchor[1] : 0;
       const baseY = anchor ? Math.sin(anchor[0]) * anchor[1] : 0;
       body.x = baseX + (rand() - 0.5) * 30;
@@ -147,7 +137,7 @@ export function layoutMapGraph(graph: MapGraph, options: { readonly seed?: numbe
     for (const [id, body] of bodies) {
       const node = byId.get(id);
       if (!node || node.id === "core") continue;
-      const anchor = anchorOf(node.kind, node.branch);
+      const anchor = anchorOf(node.kind, node.branch, angle);
       if (anchor) {
         const ax = Math.cos(anchor[0]) * anchor[1];
         const ay = Math.sin(anchor[0]) * anchor[1];

@@ -1,3 +1,4 @@
+import { isDefaultMemoryBranch } from "@fleet-console/protocol/features/commodore/shared/contracts/memory";
 import type { CommodoreListResponse, ConsoleCommodoreSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
 import { CONSOLE_ROSTER_MAX_COMMANDERS, CONSOLE_ROSTER_MAX_COMMODORES, CONSOLE_ROSTER_PATH, type ConsoleRosterCommodore, type ConsoleRosterCommander, type ConsoleRosterSummary } from "@fleet-console/protocol/desktop/console-section";
 import { consoleRosterLook, consoleRosterPreview, consoleRosterSections, consoleRosterTitle } from "./roster.js";
@@ -481,9 +482,11 @@ export function createCommodoreRoutes(ctx: CommodoreRouteContext, store: Commodo
       return view(commodoreId, read(commodoreId));
     }) },
     // fleet-memory 는 사령관만 쓴다 — 사람 화면은 이 읽기 하나로 목록 전체를 받는다(항목 상한이 작아 쪽 나눔이 없다).
-    { name: "commodore/memory", method: "POST", summary: "Read a Commodore's fleet-memory: every entry with its branch, topic, text, sources, links and timestamps. Read-only; only the Commodore writes it.", handler: json(commodoreRef, ({ commodoreId }) => {
+    { name: "commodore/memory", method: "POST", summary: "Read a Commodore's fleet-memory: set dynamicBranches for entries beyond the four built-in branches. Read-only; only the Commodore writes it.", handler: json(commodoreRef.extend({ dynamicBranches: z.boolean().optional() }), ({ commodoreId, dynamicBranches }) => {
       read(commodoreId);
-      return { commodoreId, entries: store.memory.list(commodoreId) };
+      // 이전 앱은 모르는 갈래 하나만 있어도 응답 전체를 읽지 못한다.
+      const entries = store.memory.list(commodoreId);
+      return { commodoreId, entries: dynamicBranches ? entries : entries.filter((entry) => isDefaultMemoryBranch(entry.branch)) };
     }) },
     { name: "commodore/memory/consolidate", method: "POST", summary: "Request one fleet-memory consolidation run for this Commodore when idle; no model call when unsupported or no candidates.", handler: json(commodoreRef.strict(), ({ commodoreId }) => {
       read(commodoreId);

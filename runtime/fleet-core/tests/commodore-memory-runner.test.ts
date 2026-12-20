@@ -1320,8 +1320,8 @@ describe("commodore fleet-memory consolidation execution policy", () => {
       now: () => clock,
     });
 
-    for (const branch of ["person", "theater", "lessons", "crew"] as const) {
-      for (let i = 1; i <= 3; i += 1) {
+    for (const branch of ["person", "theater", "lessons", "crew", "sales", "design"] as const) {
+      for (let i = 1; i <= (["crew", "sales", "design"].includes(branch) ? 1 : 3); i += 1) {
         splitStore.memory.save("c1", {
           branch,
           topic: "ops",
@@ -1384,12 +1384,13 @@ describe("commodore fleet-memory consolidation execution policy", () => {
     expect(splitConsolidator.requestManual("c1").status).toBe("started");
     await vi.waitFor(() => expect(splitConsolidator.isRunning("c1")).toBe(false));
 
-    expect(splitPayloads.map((p) => p.parsed.scope)).toEqual(["person", "theater", "lessons", "crew"]);
+    expect(splitPayloads.map((p) => p.parsed.scope)).toEqual(["person", "theater", "lessons", "crew", "all"]);
     expect(splitPayloads.map((p) => p.parsed.batch)).toEqual([
-      { index: 1, total: 4 },
-      { index: 2, total: 4 },
-      { index: 3, total: 4 },
-      { index: 4, total: 4 },
+      { index: 1, total: 5 },
+      { index: 2, total: 5 },
+      { index: 3, total: 5 },
+      { index: 4, total: 5 },
+      { index: 5, total: 5 },
     ]);
     for (const payload of splitPayloads) {
       expect(Buffer.byteLength(payload.raw, "utf8")).toBeLessThanOrEqual(branchSplitBudget);
@@ -1406,7 +1407,7 @@ describe("commodore fleet-memory consolidation execution policy", () => {
     expect(plan.candidates).toHaveLength(12);
     expect(plan.citedEvidence).toHaveLength(1);
     expect(plan.citedEvidence[0]!.id).toBe("objective:obj-cross");
-    expect([...plan.citedEvidence[0]!.refs].sort()).toEqual(["crew/ops/crew-1", "lessons/ops/lessons-1", "theater/ops/theater-1"]);
+    expect([...plan.citedEvidence[0]!.refs].sort()).toEqual(["crew/ops/crew-1", "design/ops/design-1", "lessons/ops/lessons-1", "theater/ops/theater-1"]);
     const actionRefs = plan.actions.flatMap((a) => (a.op === "merge" ? [a.targetRef, ...a.sourceRefs] : [a.ref]));
     expect(actionRefs).toHaveLength(12);
     expect(new Set(actionRefs).size).toBe(12);
