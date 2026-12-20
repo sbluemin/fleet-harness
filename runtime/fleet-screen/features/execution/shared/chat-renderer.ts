@@ -59,6 +59,8 @@ export type AgentConversationEntry =
     };
 
 export interface AgentConversationProps {
+  /** Inherit the surface's conversation colors when its identity is independent of its speakers. */
+  readonly inheritAccent?: boolean;
   readonly readingPosition?: ConversationPosition | undefined;
   /** Only the conversation owner can identify the ledger. A speaker may belong to many rooms. */
   readonly presence?: { readonly scope: PresenceConversationScope; readonly conversationId: string };

@@ -122,6 +122,31 @@
 
 /* ── 2. 제독 대화 본문 안 위임 행 및 인용 트레이 ──────────────────────────── */
 
+/* Doctrine: 제독의 인용·결정 동작과 선택 상태만 별빛으로 표시한다.
+   진행·주의·오류 신호와 입력창의 중립 포커스 테두리는 공용 규칙을 유지한다. */
+.admiral-conversation-shell .fc-composer-input:focus {
+  caret-color: var(--conversation-accent);
+}
+
+.admiral-quote-tray-wrap .fc-composer-quote,
+.admiral-conversation-shell .commodore-decision-quick.is-primary,
+.admiral-conversation-shell .commodore-decision-card .group-card-choice.is-on {
+  background: color-mix(in oklab, var(--conversation-accent) 12%, transparent);
+  color: var(--conversation-accent);
+}
+
+.admiral-quote-tray-wrap .fc-composer-quote__kind,
+.admiral-quote-tray-wrap .fc-composer-quote__open:hover:not(:disabled) .fc-composer-quote__excerpt,
+.admiral-conversation-shell .commodore-decision-kind.is-ask,
+.admiral-conversation-shell .commodore-decision-title-chev {
+  color: var(--conversation-accent);
+}
+
+.admiral-conversation-shell .commodore-decision-card .group-card-send:not(.is-quiet) {
+  background: var(--brass);
+  color: var(--text-on-brass);
+}
+
 .admiral-quote-tray-wrap {
   width: 100%;
   flex-basis: 100%;
@@ -193,7 +218,7 @@
 }
 
 .admiral-delegation-drill-btn.is-decide {
-  color: var(--warn-ink);
+  color: var(--conversation-accent);
 }
 
 .admiral-delegation-drill-btn:hover { background: var(--wash-hover); color: var(--text-primary); }
@@ -258,7 +283,7 @@
 }
 
 .admiral-report-decide {
-  color: var(--warn-ink);
+  color: var(--conversation-accent);
 }
 
 .admiral-report-link:hover,
@@ -270,6 +295,32 @@
 .admiral-report-link:focus-visible,
 .admiral-report-decide:focus-visible {
   background: var(--focus-face);
+}
+
+/* 활동 탭은 패널 본문 밖에 있어 대화 변수를 상속받지 않는다. */
+.commodore-objective-panel-tab[data-objective-panel-tab="activity"][aria-selected="true"],
+.admiral-activity-search .commodore-objective-panel-filter-btn.is-active,
+.admiral-activity-search .commodore-objective-panel-filter-chip.is-active,
+.admiral-activity-search .commodore-objective-panel-active-filter-chip {
+  color: var(--identity-admiral-star-ink);
+  background: color-mix(in oklab, var(--identity-admiral-star-ink) 12%, transparent);
+}
+
+.commodore-objective-panel-tab[data-objective-panel-tab="activity"][aria-selected="true"] .commodore-objective-panel-tab-icon {
+  color: inherit;
+}
+
+.admiral-activity-search .commodore-objective-panel-active-filter-chip,
+.admiral-activity-search .commodore-objective-panel-filter-chip.is-active {
+  border-color: color-mix(in oklab, var(--conversation-accent) 36%, var(--hairline));
+}
+
+.admiral-activity-search .commodore-objective-panel-filter-dot {
+  background: var(--conversation-accent);
+}
+
+.admiral-detail-topbar-actions .command-board-link-btn {
+  color: var(--conversation-accent);
 }
 
 /* ── 3. 우측 활동 패널 (태스크 → 사령관 → 목표 계층 · 상세 시트) ───────── */
@@ -451,8 +502,8 @@
   padding: 2px 7px;
   border: 0;
   border-radius: 6px;
-  background: var(--warn-glow);
-  color: var(--warn-ink);
+  background: var(--brass-glow);
+  color: var(--conversation-accent);
   font-size: var(--t-xs);
   font-weight: var(--weight-medium, 500);
   cursor: pointer;
@@ -540,7 +591,7 @@
   border: 0;
   border-radius: 6px;
   background: transparent;
-  color: var(--text-secondary);
+  color: var(--conversation-accent);
   font-size: var(--t-xs);
   font-weight: var(--weight-medium, 500);
   cursor: pointer;
@@ -718,7 +769,7 @@
   border: 0;
   border-radius: 6px;
   background: transparent;
-  color: var(--text-secondary);
+  color: var(--conversation-accent);
   font-size: var(--t-xs);
   font-weight: var(--weight-medium, 500);
   cursor: pointer;
@@ -772,7 +823,7 @@
   border: 0;
   border-radius: 6px;
   background: transparent;
-  color: var(--link-ink, var(--text-primary));
+  color: var(--conversation-accent);
   font-size: var(--t-xs);
   font-weight: var(--weight-medium, 500);
   cursor: pointer;
