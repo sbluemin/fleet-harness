@@ -19,6 +19,8 @@ import { createAdmiralFeature, type AdmiralCommodorePort, type AdmiralObjectives
 import { createCommodoreRoutes } from "../features/commodore/host/routes.js";
 import { createCommodoreStore } from "../features/commodore/host/store.js";
 import type { ConsoleResidentAgentHost, ConsoleResidentOptions } from "../features/execution/host/agent/console-resident.js";
+import type { AgentInput } from "../features/execution/shared/agent.js";
+import { createLaunchAttachmentStore } from "../features/execution/host/agent/launch-attachments.js";
 import type { ConsoleMcpTool } from "../features/execution/shared/tools.js";
 
 const releaseTask = { title: "Release readiness", description: "Check service health and deployment gates.", emoji: "🚀" };
@@ -685,11 +687,14 @@ describe("experimental Admiral feature contract", () => {
     await host.dispose();
   });
 
-  it("finishes an active Admiral turn before using refreshed global plugins for an inline request", async () => {
+  it("keeps image follow-ups in order across an active turn and refreshes global plugins", async () => {
     const dir = makeTempDir();
     const harness = createHttpHarness();
     const sessions: ConsoleResidentOptions[] = [];
-    const sent: string[] = [];
+    const sent: AgentInput[] = [];
+    const uploads = createLaunchAttachmentStore({ dataDir: dir });
+    const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
+    const { id } = uploads.save(png);
     const steer = vi.fn(() => true);
     const dispose = vi.fn(async () => undefined);
     let release!: () => void;
@@ -697,6 +702,7 @@ describe("experimental Admiral feature contract", () => {
     let revision = 0;
     const admiral = createAdmiralFeature({
       consoleDataDir: dir, events: createEventBus(), http: harness.http, security: harness.security,
+      attachments: uploads.forPlugin("admiral"),
       experiments: { read: () => ({ ...DEFAULT_EXPERIMENT_SETTINGS, admiral: true }) },
       commodores: {
         globalPlugins: {
@@ -715,7 +721,7 @@ describe("experimental Admiral feature contract", () => {
           return {
             steer, dispose, cancel: () => undefined,
             async send(input) {
-              sent.push(String(input));
+              sent.push(input);
               if (sent.length === 1) await pending;
               options.onEvent?.({ kind: "result", isError: false, source: "message" });
             },
@@ -727,22 +733,34 @@ describe("experimental Admiral feature contract", () => {
       admiral.runtime.sendMessage("First");
       await vi.waitFor(() => expect(sent).toHaveLength(1));
       expect(sessions[0]?.workspace?.plugins?.[0]?.path).toBe(path.join(dir, "0"));
-      revision++;
       const route = admiral.routes.find((r) => r.path === ADMIRAL_API_PATHS.message)!;
-      harness.setBody({ text: "Use \uFFFC", references: [{ kind: "plugin", id: "demo@test" }] });
+      harness.setBody({ text: "Use \uFFFC", attachmentIds: [id], references: [{ kind: "plugin", id: "demo@test" }] });
       await route.handler({ req: harness.req(), res: harness.res(), pathname: route.path });
+      admiral.runtime.sendMessage("Describe the previous image");
       expect(steer).not.toHaveBeenCalled();
+      revision++;
       expect(dispose).not.toHaveBeenCalled();
       release();
       await admiral.runtime.waitForIdle();
       expect(dispose).toHaveBeenCalledOnce();
-      expect(sent[1]).toContain('[@p1] {"id":"demo@test","name":"Demo"}');
+      expect(sent[1]).toEqual([
+        { type: "text", text: expect.stringContaining('[@p1] {"id":"demo@test","name":"Demo"}') },
+        { type: "image", source: { type: "base64", media_type: "image/png", data: png.toString("base64") } },
+      ]);
+      expect(sent[2]).toContain("Describe the previous image");
+      const message = admiral.store.transcriptRead().entries.find((entry) => entry.kind === "message" && entry.images);
+      const messageId = message?.kind === "message" && message.images?.messageId;
+      if (!messageId) throw new Error("missing image owner");
+      expect(admiral.store.images.read("admiral", messageId, id)?.bytes).toEqual(png);
+      expect(() => uploads.resolve([id])).toThrow();
       expect(sessions[1]?.workspace).toMatchObject({ additionalDirectories: [], plugins: [{ path: path.join(dir, "1") }] });
       expect(sessions[1]?.tools?.builtins).toEqual([]);
       expect(sessions[1]?.tools?.custom?.[0]?.tools.some((tool) => tool.name === "admiral_plugin")).toBe(true);
       admiral.runtime.sendMessage("Continue");
       await admiral.runtime.waitForIdle();
       expect(sessions).toHaveLength(2);
+      await admiral.runtime.clear();
+      expect(admiral.store.images.read("admiral", messageId, id)).toBeNull();
     } finally {
       release();
       await admiral.dispose();

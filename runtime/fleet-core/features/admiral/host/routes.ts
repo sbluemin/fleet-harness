@@ -1,4 +1,5 @@
 import type http from "node:http";
+import { MAX_COMMODORE_MESSAGE_IMAGES } from "@fleet-console/protocol/features/commodore/shared/contracts/attachment-budget";
 import { messageReferencesSchema } from "../../commodore/host/message-references.js";
 import { computerReferenceAllowed } from "../../execution/host/composer-tools.js";
 import { resolveAdmiralMessage, type AdmiralReferencePorts } from "./references.js";
@@ -47,6 +48,7 @@ const messageSchema = z.object({
   taskId: z.string().min(1).max(128).optional(),
   delegationId: z.string().min(1).max(128).optional(),
   references: messageReferencesSchema.optional(),
+  attachmentIds: z.array(z.uuid()).max(MAX_COMMODORE_MESSAGE_IMAGES).optional(),
   text: z.string().trim().min(1).max(MAX_ADMIRAL_TRANSCRIPT_TEXT),
   language: languageSchema,
 }).strict();
@@ -66,6 +68,9 @@ const emptySchema = z.object({}).strict();
 
 function routeErrorStatus(code: string): number {
   if (["invalid_request", "invalid_routine", "invalid_answers", "invalid_context_reference", "objective_owner_mismatch"].includes(code)) return 400;
+  if (code === "attachment_not_found") return 404;
+  if (code === "attachment_limit" || code === "attachment_budget_exceeded") return 413;
+  if (code === "attachments_unavailable" || code === "admiral_stopping") return 409;
   if (code === "admiral_disabled") return 403;
   if (["unknown_routine", "unknown_delegation", "unknown_ask", "unknown_commodore", "unknown_objective", "plugin_not_found"].includes(code)) return 404;
   if (["commodore_unavailable", "ask_withdrawn", "ask_already_answered", "routine_paused_by_person", "routine_limit", "routine_name_taken"].includes(code)) return 409;
@@ -125,7 +130,30 @@ export function createAdmiralRoutes(deps: AdmiralRoutesDeps): readonly AdmiralRo
     };
   };
 
+  const imageQuery = z.object({ messageId: z.uuid(), attachmentId: z.uuid() }).strict();
+  const path = ADMIRAL_API_PATHS.attachment;
   return [
+    {
+      path,
+      catalog: [{ method: "GET", path, summary: "Read a preserved Admiral message image.", category: "Admiral", gate: "origin-strict", transport: "http" }],
+      handler: ({ req, res, pathname }) => {
+        if (pathname !== path) return false;
+        const reject = (status: number, error: string) => {
+          deps.http.writeJson(res, status, { error });
+          return true;
+        };
+        if (req.method !== "GET") return reject(405, "method_not_allowed");
+        if (!deps.security.isTerminalAuthorized(req)) return reject(401, "unauthorized");
+        if (!deps.isEnabled()) return reject(403, "admiral_disabled");
+        const query = imageQuery.safeParse(Object.fromEntries(new URL(req.url ?? "/", "http://localhost").searchParams));
+        if (!query.success) return reject(400, "invalid_request");
+        const image = deps.store.images.read("admiral", query.data.messageId, query.data.attachmentId);
+        if (!image) return reject(404, "attachment_not_found");
+        res.writeHead(200, { "Content-Type": image.mime, "Content-Length": image.bytes.byteLength, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
+        res.end(image.bytes);
+        return true;
+      },
+    },
     post(
       ADMIRAL_API_PATHS.state,
       "Read Admiral experimental state, star 4-state, delegation ledger, activity rail, and Commodore sidebar summaries.",
@@ -171,9 +199,9 @@ export function createAdmiralRoutes(deps: AdmiralRoutesDeps): readonly AdmiralRo
     ),
     post(
       ADMIRAL_API_PATHS.message,
-      "Send the person's message to Admiral with optional inline references to Commodores, their Objectives, installed plugins, tools or default-space tabs.",
+      "Send the person's message to Admiral with optional images and inline references to Commodores, their Objectives, installed plugins, tools or default-space tabs.",
       messageSchema,
-      async ({ text, language, references = [], taskId, delegationId }, req) => {
+      async ({ text, language, references = [], taskId, delegationId, attachmentIds }, req) => {
         if (references.some((ref) => typeof ref !== "string" && ref.kind === "tool" && ref.id === "computer")) {
           if (!await computerReferenceAllowed(deps.composerTools, req)) throw new Error("invalid_context_reference");
           if (!deps.isEnabled()) throw new Error("admiral_disabled");
@@ -188,7 +216,7 @@ export function createAdmiralRoutes(deps: AdmiralRoutesDeps): readonly AdmiralRo
             throw new Error("invalid_context_reference");
           }
         }
-        return deps.runtime.sendMessage(message.text, language, message.references, taskId ? { taskId, delegationId } : undefined);
+        return deps.runtime.sendMessage(message.text, language, message.references, taskId ? { taskId, delegationId } : undefined, attachmentIds);
       },
     ),
     post(
