@@ -2005,10 +2005,20 @@ export function useWorldAdmiralLive(): WorldAdmiralLiveState {
   const snap = useAdmiralSnapshot();
   const locale = activeLocale();
 
+  const attemptedLoadEpochRef = useRef<number | null>(null);
   useEffect(() => {
-    if (!enabled || !snap.installed || snap.loaded || snap.loading) return;
+    if (!enabled || !snap.installed) {
+      attemptedLoadEpochRef.current = null;
+      return;
+    }
+    if (snap.loaded) {
+      attemptedLoadEpochRef.current = snap.connectionEpoch;
+      return;
+    }
+    if (snap.loading || attemptedLoadEpochRef.current === snap.connectionEpoch) return;
+    attemptedLoadEpochRef.current = snap.connectionEpoch;
     void loadAdmiralState(locale);
-  }, [enabled, locale, snap.installed, snap.loaded, snap.loading]);
+  }, [enabled, locale, snap.connectionEpoch, snap.installed, snap.loaded, snap.loading]);
 
   const seenRef = useRef<{
     initialized: boolean;
@@ -2191,15 +2201,12 @@ function WorldAdmiralConversationHost({
     };
   }, []);
 
-  // 대화 본문 내 위임 스트립을 눌러 특정 태스크 상세가 선택되면 활동 슬라이드를 자동으로 연다.
-  const prevRailTaskRef = useRef<string | null>(
-    snap.railView.kind === "task" ? snap.railView.taskId : null,
-  );
+  // 대화 본문 내 위임 스트립을 눌러 특정 태스크 상세가 선택되면 같은 태스크 재선택이어도 활동 슬라이드를 다시 연다.
+  const prevRailViewRef = useRef(snap.railView);
   useEffect(() => {
-    const nextTaskId = snap.railView.kind === "task" ? snap.railView.taskId : null;
-    const prevTaskId = prevRailTaskRef.current;
-    prevRailTaskRef.current = nextTaskId;
-    if (nextTaskId && nextTaskId !== prevTaskId && !activityOpen) {
+    if (snap.railView === prevRailViewRef.current) return;
+    prevRailViewRef.current = snap.railView;
+    if (snap.railView.kind === "task" && !activityOpen) {
       onToggleActivity();
     }
   }, [activityOpen, onToggleActivity, snap.railView]);
