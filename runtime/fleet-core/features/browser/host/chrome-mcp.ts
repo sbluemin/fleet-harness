@@ -41,7 +41,7 @@ export interface ChromeMcpDeps extends BrowserMcpDeps {
  * Tool descriptions only state differences from fleet-browser to minimize token overhead.
  */
 export const CHROME_MCP_INSTRUCTIONS = [
-  "Use fleet-chrome alone for the user's open tabs or existing sign-in. Use fleet-browser for fresh or public browsing. Never switch on disconnect.",
+  "Use fleet-chrome alone for external Chrome tabs and logins. Use fleet-browser for fresh or public browsing and existing Fleet Browser logins. Never switch browsers on disconnect.",
   "Same action names/args as fleet-browser; only differences are listed. Omitted tabId uses your active tab in your Chrome group. Pass groupTitle (emoji + task name) on tabs_create/navigate/tabs_select. User tabs are never closed by cleanup. For login/2FA/CAPTCHA, ask the user directly (no handoff tool).",
 ].join("\n");
 
@@ -189,7 +189,7 @@ export const CHROME_TOOL_SPECS: readonly ChromeToolSpec[] = [
   },
   {
     id: "navigate",
-    description: "Use the user's existing Chrome session. A URL opens a grouped tab if none selected. For fresh browsing use fleet-browser.",
+    description: "Use the user's external Chrome session. A URL opens a grouped tab if none selected. Use fleet-browser for fresh or public browsing.",
     parameters: {
       type: "object",
       properties: {
@@ -333,7 +333,7 @@ export const CHROME_TOOL_SPECS: readonly ChromeToolSpec[] = [
   },
   {
     id: "tabs_context",
-    description: "Find a tab the user already has open, including signed-in or internal pages. Use all:true, then tabs_select. Do not search both browsers.",
+    description: "Find the user's tabs in external Chrome with all:true, then use tabs_select. Do not search both browsers.",
     parameters: {
       type: "object",
       properties: { all: { type: "boolean" } },
@@ -342,7 +342,7 @@ export const CHROME_TOOL_SPECS: readonly ChromeToolSpec[] = [
   },
   {
     id: "tabs_create",
-    description: "Open a tab using the user's Chrome session. Pass groupTitle (emoji + task). Use fleet-browser for independent work.",
+    description: "Open an external Chrome tab. Pass groupTitle (emoji + task). Use fleet-browser for fresh or public browsing.",
     parameters: {
       type: "object",
       properties: {
