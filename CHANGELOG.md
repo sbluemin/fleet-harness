@@ -5,6 +5,32 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [1.362.0] - 2026-12-20
+
+### fleet-console
+
+#### Added
+- Admiral now answers questions about how your projects or Fleet behave by asking the right Commodore in the background and relaying a source-cited answer, without creating a task or touching that Commodore's chat; change requests are still delegated.
+- The Admiral can pass images you sent it along with a delegation, so the Commodore or TaskForce sees the original screenshot instead of a text summary.
+- Persist shared The World progress (aurora, stamps, fishing log, operation flag, pinned destinations, mailbox read state, and daily focus sessions) and Commodore village customization (biomes, landmarks, emblems, district styles, and notes) across sessions with live sync, keeping audio and display preferences per device and automatically migrating existing local progress.
+- Share gifted Commodore hats and snow-weather Santa hats across The World, Console avatars, and Desktop Companion with live sync, keeping gifted hats during snow and automatically migrating existing local hat and weather choices.
+
+#### Changed
+- Admiral can now archive tasks that need attention or are still running, drop unfinished delegations from a task, and retry blocked or queued work; archived tasks leave the list and stop raising attention badges while their work keeps running.
+- Work Admiral delegates to a Commodore now stays out of your 1:1 chat with that Commodore; its answer goes back to Admiral instead.
+
+#### Fixed
+- Admiral tasks no longer stay in Needs attention after a later delegation to the same Commodore or TaskForce completes; the earlier blocked or failed attempt is kept as folded history below the latest result, and the task can be archived.
+- Archived objectives now show an Archived status chip instead of Done across the Admiral work cards and reports, TaskForce rooms, Commodore conversations, the flow board and objective screens, and Desktop Companion, and return to their original status when restored.
+
+#### Removed
+- Removed the Admiral activity panel's "Adjust task" and per-Commodore "Adjust" buttons, along with the task quote they placed in the Admiral composer; ask Admiral about a task directly in the conversation instead.
+
+### fleet-desktop
+
+#### Removed
+- Removed the "Adjust" button from delegated Commodore cards in the Desktop Companion's Admiral drawer.
+
 ## [1.361.0] - 2026-12-20
 
 ### fleet-console
