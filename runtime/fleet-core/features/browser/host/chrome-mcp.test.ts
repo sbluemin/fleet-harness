@@ -12,7 +12,7 @@ import type { ClaudeSdk, ClaudeSessionRequest } from "@fleet-console/agent-runti
 import { ADMIRAL_BROWSER_SCOPE_ID } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import { createConsoleResidentAgentHost, residentBrowserBindings } from "../../execution/host/agent/console-resident.js";
 import { createBrowserMcpHost } from "./mcp.js";
-import { FLEET_CHROME_LIMIT, FLEET_CHROME_PATH, type FleetChromeRequest, type FleetChromeCommand, type FleetChromeResult } from "@fleet-console/protocol/desktop";
+import { FLEET_CHROME_LIMIT, FLEET_CHROME_PATH, isFleetChromeRequest, type FleetChromeRequest, type FleetChromeCommand, type FleetChromeResult } from "@fleet-console/protocol/desktop";
 import { createChromeRelay } from "./chrome-relay.js";
 import { createChromeMcpHost, type FleetChromeBridge } from "./chrome-mcp.js";
 import type { BrowserService } from "./service.js";
@@ -20,6 +20,7 @@ import type { BrowserScreenshotStore } from "./screenshot-store.js";
 
 function makeFixture(options: {
   connected?: boolean;
+  language?: "ko" | "en";
   allowedUploadRoots?: readonly string[];
   accessPath?: "loopback" | "wsl";
   platform?: "darwin" | "win32" | "linux";
@@ -69,10 +70,13 @@ function makeFixture(options: {
     screenshots,
     objectiveRecords: () => [
       { id: "obj-a", commodoreId: "cmd-1" } as any,
-      { id: "obj-b", commodoreId: "cmd-1" } as any,
+      { id: "member", commodoreId: "cmd-2" } as any,
+      { id: "obj-b", commodoreId: "deleted" } as any,
     ],
-    useContext: (id) => ({ contextId: id, participantId: `part:${id}` }),
-    language: () => "en",
+    useContext: (id) => ({ contextId: id === "member" ? "obj-a" : id, participantId: `part:${id}` }),
+    commodoreExists: (id) => id === "cmd-1" || id === "cmd-2",
+    commodoreLabel: () => "크롬",
+    language: () => options.language ?? "en",
   });
   return { host, chrome, calls, service, screenshots, setConnected: (v: boolean) => { connected = v; } };
 }
@@ -84,15 +88,20 @@ function execTool(tool: { execute: (args: unknown, context: { readonly cwd: stri
 }
 
 describe("fleet-chrome MCP host", () => {
-  it("isolates concurrent participants and strips model-supplied owner/participant", async () => {
+  it("binds group authority to verified callers and rejects spoofed scopes and arguments", async () => {
     const { host, calls } = makeFixture();
+    const enabled = () => true;
+    expect(() => host.connectPlugin({ pluginId: "admiral", scopeId: ADMIRAL_BROWSER_SCOPE_ID, enabled })).toThrow("chrome_scope_invalid");
+    expect(() => host.connectAdmiralPlugin({ scopeId: "commodore:cmd-1", enabled })).toThrow("chrome_scope_invalid");
+    expect(() => host.connectPlugin({ pluginId: "commodore", scopeId: "commodore:deleted", enabled })).toThrow("chrome_scope_invalid");
     const p1 = host.connectPlugin({ pluginId: "commodore", scopeId: "commodore:cmd-1", enabled: () => true });
-    const p2 = host.connectPlugin({ pluginId: "task", scopeId: "session-2", enabled: () => true });
+    const p2 = host.connectPlugin({ pluginId: "task", scopeId: ADMIRAL_BROWSER_SCOPE_ID, enabled: () => true });
     expect(p1.toolNames).not.toContain("preview");
     const nav1 = p1.tools.find((t) => t.name === "navigate")!;
     const nav2 = p2.tools.find((t) => t.name === "navigate")!;
 
-    const evilRes = await execTool(nav1, { url: "https://a.example", groupTitle: "🔍 Check A", owner: "evil", participant: "evil" });
+    const evilRes = await execTool(nav1, { url: "https://a.example", groupTitle: "🔍 Check A", owner: "evil", participant: "evil",
+      groupKey: ADMIRAL_BROWSER_SCOPE_ID, groupLabel: "Admiral", restrictToGroup: false, spaceId: "default" });
     expect(evilRes.isError).toBe(true);
     expect(JSON.parse(String(evilRes.content[0]?.text)).error).toBe("chrome_arguments_invalid");
     expect(calls).toHaveLength(0);
@@ -105,8 +114,15 @@ describe("fleet-chrome MCP host", () => {
       input: { url: "https://a.example", groupTitle: "🔍 Check A" },
       owner: "commodore:cmd-1",
       participant: "commodore-session:commodore:cmd-1",
+      groupKey: "commodore:cmd-1", groupLabel: "크롬", restrictToGroup: false,
     });
-    expect(calls[1]?.owner).not.toBe(calls[0]?.owner);
+    expect(calls[1]?.owner).toMatch(/^plugin-chrome:/);
+    expect(calls[1]?.groupKey).toBe(calls[1]?.owner);
+    const request = (extra: object) => isFleetChromeRequest({ id: "r", command: { ...calls[0], ...extra } });
+    expect(request({})).toBe(true);
+    expect(request({ groupKey: 1 })).toBe(false);
+    expect(request({ groupLabel: "a".repeat(257) })).toBe(false);
+    expect(request({ restrictToGroup: "false" })).toBe(false);
     expect(calls[1]?.participant).not.toBe(calls[0]?.participant);
     expect(calls[1]?.input).toEqual({ url: "https://b.example", groupTitle: "🧪 Check B" });
 
@@ -114,11 +130,14 @@ describe("fleet-chrome MCP host", () => {
     await new Promise((r) => setTimeout(r, 0));
     expect(calls[2]).toMatchObject({ action: "release", owner: "commodore:cmd-1", participant: "commodore-session:commodore:cmd-1" });
 
+    await host.revokeCommodore("cmd-1");
+    expect(calls.at(-1)).toMatchObject({ action: "cleanup", input: { scope: "group" }, groupKey: "commodore:cmd-1" });
+    expect((await execTool(nav1, { url: "https://a.example" })).isError).toBe(true);
     await host.dispose();
   });
 
   it("keeps Commodore and Admiral Chrome tools callable across turns after an offline start", async () => {
-    const { host, service, screenshots, calls, setConnected } = makeFixture({ connected: false });
+    const { host, service, screenshots, calls, setConnected } = makeFixture({ connected: false, language: "ko" });
     const browser = createBrowserMcpHost({ service, screenshots, objectiveRecords: () => [] });
     const cwd = await fs.mkdtemp(path.join(os.tmpdir(), "fleet-chrome-resident-"));
     try {
@@ -173,8 +192,16 @@ describe("fleet-chrome MCP host", () => {
           expect(replies[1]).toMatchObject({ isError: false, body: { ok: true, action: "tabs_context" } });
           expect(events).toContainEqual({ kind: "tool-end", id: "tc-2", name: "mcp__fleet-chrome__tabs_context", isError: false });
           expect(openSession).toHaveBeenCalledTimes(1);
+          expect(calls[before]).toMatchObject({
+            groupKey: scopeId, groupLabel: role === "admiral" ? "제독" : "크롬", restrictToGroup: false,
+            owner: role === "admiral" ? expect.stringMatching(/^plugin-chrome:/) : scopeId,
+            participant: `${role}-session:${scopeId}`,
+          });
         } finally {
           await agent.dispose();
+          if (role === "admiral") {
+            expect(calls.at(-1)).toMatchObject({ action: "cleanup", input: {}, groupKey: scopeId, owner: expect.stringMatching(/^plugin-chrome:/) });
+          }
           await client.close();
         }
       }
@@ -184,16 +211,16 @@ describe("fleet-chrome MCP host", () => {
   });
 
   it("keeps the Objective MCP token issued offline usable when Chrome reconnects", async () => {
-    const { host, setConnected } = makeFixture({ connected: false });
+    const { host, setConnected, calls } = makeFixture({ connected: false });
     const connection = host.connect();
     try {
       const [endpoint] = (await connection.getEndpoint()).servers;
       const [session] = connection.issueSessionToken({ label: "chat:obj-a", cwd: process.cwd() });
       expect(session?.name).toBe("fleet-chrome");
-      const call = async () => {
+      const call = async (token = session!.token) => {
         const response = await fetch(endpoint!.url, {
           method: "POST",
-          headers: { "Content-Type": "application/json", Authorization: `Bearer ${session!.token}` },
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
           body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "tabs_context", arguments: {} } }),
         });
         const { result } = await response.json() as { result: { content: [{ text: string }] } };
@@ -202,6 +229,14 @@ describe("fleet-chrome MCP host", () => {
       expect(await call()).toMatchObject({ error: "chrome_disconnected" });
       setConnected(true);
       expect(await call()).toMatchObject({ ok: true, action: "tabs_context" });
+      const shared = { owner: "obj-a", groupKey: "commodore:cmd-1", groupLabel: "크롬", restrictToGroup: true };
+      expect(calls.at(-1)).toMatchObject({ ...shared, participant: "part:obj-a" });
+      const [member] = connection.issueSessionToken({ label: "chat:member", cwd: process.cwd() });
+      await call(member!.token);
+      expect(calls.at(-1)).toMatchObject({ ...shared, participant: "part:member" });
+      const [orphan] = connection.issueSessionToken({ label: "chat:obj-b", cwd: process.cwd() });
+      await call(orphan!.token);
+      expect(calls.at(-1)).toMatchObject({ owner: "obj-b", groupKey: "objective:obj-b", restrictToGroup: true });
     } finally {
       await host.dispose();
     }
@@ -285,7 +320,7 @@ describe("fleet-chrome MCP host", () => {
 
       // Batch with nested caller-field injection or nested browser_batch is rejected.
       const batchEvilRes = await execTool(batch, {
-        actions: [{ name: "navigate", input: { url: "https://example.com", owner: "spoof" } }],
+        actions: [{ name: "navigate", input: { url: "https://example.com", groupKey: "commodore:cmd-1", restrictToGroup: false } }],
       });
       expect(batchEvilRes.isError).toBe(true);
       expect(JSON.parse(String(batchEvilRes.content[0]?.text)).error).toBe("chrome_arguments_invalid");

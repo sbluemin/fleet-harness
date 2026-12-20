@@ -24,6 +24,10 @@ export interface FleetChromeCommand {
   input: Record<string, unknown>;
   owner: string;
   participant: string;
+  /** Host-derived group identity, display name and access policy. Legacy callers group by owner. */
+  groupKey?: string;
+  groupLabel?: string;
+  restrictToGroup?: boolean;
 }
 
 export interface FleetChromeResult {
@@ -43,7 +47,10 @@ function record(value: unknown): value is Record<string, unknown> {
 export function isFleetChromeRequest(value: unknown): value is FleetChromeRequest {
   if (!record(value) || typeof value.id !== "string" || !record(value.command)) return false;
   const cmd = value.command;
-  return typeof cmd.action === "string" && typeof cmd.owner === "string" && typeof cmd.participant === "string" && record(cmd.input);
+  return typeof cmd.action === "string" && typeof cmd.owner === "string" && typeof cmd.participant === "string" && record(cmd.input)
+    && (cmd.groupKey === undefined || typeof cmd.groupKey === "string" && cmd.groupKey.trim().length > 0 && cmd.groupKey.length <= 256)
+    && (cmd.groupLabel === undefined || typeof cmd.groupLabel === "string" && cmd.groupLabel.length <= 256)
+    && (cmd.restrictToGroup === undefined || typeof cmd.restrictToGroup === "boolean");
 }
 
 export function isFleetChromeStatus(value: unknown): value is FleetChromeStatus {

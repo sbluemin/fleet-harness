@@ -26,7 +26,7 @@ export function residentBrowserBindings(
   pluginId: "commodore" | "admiral",
   hosts: {
     browserMcp: Pick<BrowserMcpHost, "connectPlugin" | "connectAdmiralPlugin">;
-    chromeMcp: Pick<ChromeMcpHost, "connectPlugin">;
+    chromeMcp: Pick<ChromeMcpHost, "connectPlugin" | "connectAdmiralPlugin">;
   },
 ): Required<Pick<AgentSessionHostDeps, "browserMcp" | "chromeMcp">> {
   return {
@@ -35,7 +35,11 @@ export function residentBrowserBindings(
         ? hosts.browserMcp.connectAdmiralPlugin(options)
         : hosts.browserMcp.connectPlugin({ ...options, pluginId }),
     },
-    chromeMcp: { connectPlugin: (options) => hosts.chromeMcp.connectPlugin({ ...options, pluginId }) },
+    chromeMcp: {
+      connectPlugin: (options) => pluginId === "admiral"
+        ? hosts.chromeMcp.connectAdmiralPlugin(options)
+        : hosts.chromeMcp.connectPlugin({ ...options, pluginId }),
+    },
   };
 }
 

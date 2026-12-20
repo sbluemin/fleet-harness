@@ -1310,7 +1310,10 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     commodoreExists: (commodoreId) => !ownership?.isDeleting(commodoreId) && ownership?.entities.dirOf(commodoreId) != null,
   };
   const browserMcp = createBrowserMcpHost(browserDeps);
-  const chromeMcp = createChromeMcpHost({ ...browserDeps, chrome });
+  const chromeMcp = createChromeMcpHost({
+    ...browserDeps, chrome,
+    commodoreLabel: (commodoreId) => commodore?.label(commodoreId),
+  });
   // WSL에서는 Core가 아니라 실제로 이 Console을 관리하는 Desktop의 플랫폼을 따른다.
   const recordMcp = desktop?.owner.kind === "desktop" ? createRecordMcpHost({
     transport: mcpHttp.transport,
@@ -3760,6 +3763,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
             await objectiveRecordArchive.settled();
             for (const node of ownerRecords(id).flatMap(archiveSessionNodes)) await execution.stopForArchive(node, false);
             await browserService.closeSpace(commodoreBrowserSpaceId(id));
+            await chromeMcp.revokeCommodore(id);
           },
           detachObjectives: (id) => {
             const previous = objectiveRecords.list(), tombstones = deletionCoordinator.list();
