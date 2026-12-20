@@ -33,16 +33,18 @@ const POLL_TIMEOUT_MS = 20_000;
  * @param {string} worktree absolute path
  */
 export function selectOwnedDesktop(psOutput, worktree) {
-  const needle = path.join(worktree, 'runtime', 'fleet-desktop');
+  const prefix = path.join(worktree, 'runtime', 'fleet-desktop') + path.sep;
   const rows = [];
   for (const line of psOutput.split('\n')) {
     const match = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line);
     if (!match) continue;
     const [, pid, ppid, command] = match;
-    if (!command.includes(needle)) continue;
+    // A shell or launch gate can carry the entire app path in argv. Match the
+    // leading path (including spaces), never a later argument or sibling tree.
+    if (!command.startsWith(prefix)) continue;
     rows.push({ pid: Number(pid), ppid: Number(ppid), command });
   }
-  // The app main is reparented to init; helpers and the `open` wrapper are not.
+  // The app main is reparented to init; its helpers are not.
   const mains = rows.filter((row) => row.ppid === 1);
   const mainPids = new Set(mains.map((row) => row.pid));
   return { mains, helpers: rows.filter((row) => !mainPids.has(row.pid)), all: rows };
