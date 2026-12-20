@@ -66,7 +66,7 @@ export function admiralQueryPrompt(query: AdmiralQuery, context: { readonly memo
   return [
     `[Admiral question · read-only · queryId ${query.queryId}]`,
     "The Admiral (the person's agent) asks you a question about your Theaters or Fleet behavior. This is not the person's message, a delegation, or a task: create nothing, change nothing. Writes are refused.",
-    "Investigate with Read/Glob/Grep and your read-only tools, then answer exactly once with commodores {\"action\":\"message\",\"to\":\"admiral\",\"replyTo\":\"" + query.queryId + "\",\"text\":…} — your only output; write no chat text.",
+    "Investigate with your file read/search tools (names vary by runtime) and read-only Fleet tools, then answer exactly once with commodores {\"action\":\"message\",\"to\":\"admiral\",\"replyTo\":\"" + query.queryId + "\",\"text\":…} — your only output; write no chat text.",
     `Answer: conclusion first, then evidence as file:line (relative to the Theater root) for each claim; under ${MAX_ADMIRAL_QUERY_REPLY} characters. If unsure or not found, say so plainly instead of guessing.`,
     context.memory,
     context.theaters,
@@ -195,7 +195,8 @@ export function createAdmiralQueryRunner(deps: {
       if (current.replied) throw new Error("query_already_answered");
       if (input.text.length > MAX_ADMIRAL_QUERY_REPLY) throw new Error("reply_too_long");
       if (!inbox) throw new Error("admiral_unavailable");
-      inbox.reply({ commodoreId: from, queryId, text: input.text, tools: [...current.trail] });
+      // 회신 도구 자신의 tool-end는 이 호출 뒤에 오므로 성공 줄을 여기서 남긴다.
+      inbox.reply({ commodoreId: from, queryId, text: input.text, tools: [...current.trail, { name: "commodores", ok: true }] });
       current.replied = true;
       return { to: "admiral", replyTo: queryId, delivered: true };
     },
