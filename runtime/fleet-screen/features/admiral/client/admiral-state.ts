@@ -39,7 +39,14 @@ import { toWireCommodoreReferences, type CommodoreOutgoingReference } from "../.
 import type { CommodoreReferenceInputProps, CommodoreReferenceValue } from "../../commodore/client/commodore-reference-input.js";
 import { createComposerAttachments } from "../../execution/client/composer-primitives/attachment-store.js";
 import { discardComposerAttachment, uploadComposerAttachment } from "../../execution/client/composer-primitives/attachments.js";
-import { getOptionalScreenStorage } from "../../../core/client/src/runtime/screen-runtime.js";
+import {
+  getOptionalScreenStorage,
+  subscribeScreenRuntimeHost,
+} from "../../../core/client/src/runtime/screen-runtime.js";
+import {
+  ADMIRAL_ACTIVITY_SECTIONS_KEY,
+  type SubscribableKeyValueStore,
+} from "../../../core/client/src/runtime/screen-storage.js";
 import { registerConnectionSwitchReset } from "../../../core/client/src/runtime/store-classification.js";
 import { CHROME_DISCONNECTED_CODE } from "../../browser/client/fleet-chrome-recovery.js";
 
@@ -77,6 +84,20 @@ export interface AdmiralAskFocusRequest {
   readonly nonce: number;
 }
 
+export type AdmiralActivitySectionKey = "attention" | "active" | "recent";
+
+export interface AdmiralActivitySectionCollapsed {
+  readonly attention: boolean;
+  readonly active: boolean;
+  readonly recent: boolean;
+}
+
+const DEFAULT_ACTIVITY_SECTION_COLLAPSED: AdmiralActivitySectionCollapsed = Object.freeze({
+  attention: false,
+  active: false,
+  recent: false,
+});
+
 export interface AdmiralClientSnapshot {
   readonly installed: boolean;
   readonly connectionEpoch: number;
@@ -101,6 +122,8 @@ export interface AdmiralClientSnapshot {
   readonly railOpenRequestNonce: number;
   /** 위임 링크 클릭 시 활동 패널 목록에서 강제 노출·스크롤할 대상 태스크 ID. */
   readonly revealTaskId: string | null;
+  /** 영속 활동 패널 섹션 접힘 상태 (`ADMIRAL_ACTIVITY_SECTIONS_KEY` 동기화). 기본 모두 펼침(`false`). */
+  readonly activitySectionCollapsed: AdmiralActivitySectionCollapsed;
   /** 태스크별 사용자 접기/펼치기 재정의(`true` 펼침, `false` 접힘). 미등록 태스크는 기본 규칙을 따른다. */
   readonly taskFoldOverrides: ReadonlyMap<string, boolean>;
   readonly requestedAsk: AdmiralAskFocusRequest | null;
@@ -133,6 +156,7 @@ const INITIAL_SNAPSHOT: AdmiralClientSnapshot = Object.freeze({
   railDrawerOpen: false,
   railOpenRequestNonce: 0,
   revealTaskId: null,
+  activitySectionCollapsed: DEFAULT_ACTIVITY_SECTION_COLLAPSED,
   taskFoldOverrides: new Map<string, boolean>(),
   requestedAsk: null,
   focusComposerNonce: 0,
@@ -153,6 +177,78 @@ interface AdmiralRuntimeDeps {
 let deps: AdmiralRuntimeDeps | null = null;
 let snapshot: AdmiralClientSnapshot = INITIAL_SNAPSHOT;
 const listeners = new Set<() => void>();
+let boundDevice: SubscribableKeyValueStore | null = null;
+let activitySectionsUnsubscribe: (() => void) | null = null;
+
+function readDeviceStorage(): SubscribableKeyValueStore | null {
+  return getOptionalScreenStorage()?.device ?? null;
+}
+
+function parseActivitySectionCollapsed(raw: string | null): AdmiralActivitySectionCollapsed {
+  if (!raw) return DEFAULT_ACTIVITY_SECTION_COLLAPSED;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return DEFAULT_ACTIVITY_SECTION_COLLAPSED;
+    }
+    const record = parsed as Record<string, unknown>;
+    const attention = typeof record.attention === "boolean"
+      ? record.attention
+      : DEFAULT_ACTIVITY_SECTION_COLLAPSED.attention;
+    const active = typeof record.active === "boolean"
+      ? record.active
+      : DEFAULT_ACTIVITY_SECTION_COLLAPSED.active;
+    const recent = typeof record.recent === "boolean"
+      ? record.recent
+      : DEFAULT_ACTIVITY_SECTION_COLLAPSED.recent;
+    if (
+      attention === DEFAULT_ACTIVITY_SECTION_COLLAPSED.attention
+      && active === DEFAULT_ACTIVITY_SECTION_COLLAPSED.active
+      && recent === DEFAULT_ACTIVITY_SECTION_COLLAPSED.recent
+    ) {
+      return DEFAULT_ACTIVITY_SECTION_COLLAPSED;
+    }
+    return { attention, active, recent };
+  } catch {
+    return DEFAULT_ACTIVITY_SECTION_COLLAPSED;
+  }
+}
+
+function syncActivitySectionsFromDevice(device: SubscribableKeyValueStore | null, notify: boolean): void {
+  const next = device
+    ? parseActivitySectionCollapsed(device.get(ADMIRAL_ACTIVITY_SECTIONS_KEY))
+    : DEFAULT_ACTIVITY_SECTION_COLLAPSED;
+  const current = snapshot.activitySectionCollapsed;
+  if (
+    current.attention === next.attention
+    && current.active === next.active
+    && current.recent === next.recent
+  ) {
+    return;
+  }
+  snapshot = { ...snapshot, activitySectionCollapsed: next };
+  if (notify) emit();
+}
+
+function hydrateActivitySectionsIfNeeded(notify = false): void {
+  const device = readDeviceStorage();
+  if (device === boundDevice) return;
+  activitySectionsUnsubscribe?.();
+  activitySectionsUnsubscribe = null;
+  boundDevice = device;
+  syncActivitySectionsFromDevice(device, notify);
+  if (device) {
+    activitySectionsUnsubscribe = device.subscribe(ADMIRAL_ACTIVITY_SECTIONS_KEY, () => {
+      if (boundDevice !== device) return;
+      syncActivitySectionsFromDevice(device, true);
+    });
+  }
+}
+
+hydrateActivitySectionsIfNeeded(false);
+subscribeScreenRuntimeHost(() => {
+  hydrateActivitySectionsIfNeeded(true);
+});
 let autoSettleTimer: ReturnType<typeof setTimeout> | null = null;
 const MAX_LIVE_RECEIVED_AT_ENTRIES = 500;
 const liveEntryReceivedAt = new Map<string, number>();
@@ -220,6 +316,25 @@ function clearAutoSettle(): void {
     clearTimeout(autoSettleTimer);
     autoSettleTimer = null;
   }
+}
+
+export function setAdmiralActivitySectionCollapsed(
+  section: AdmiralActivitySectionKey,
+  collapsed: boolean,
+): void {
+  hydrateActivitySectionsIfNeeded(false);
+  if (snapshot.activitySectionCollapsed[section] === collapsed) return;
+  const nextSections: AdmiralActivitySectionCollapsed = {
+    ...snapshot.activitySectionCollapsed,
+    [section]: collapsed,
+  };
+  update({ activitySectionCollapsed: nextSections });
+  readDeviceStorage()?.set(ADMIRAL_ACTIVITY_SECTIONS_KEY, JSON.stringify(nextSections));
+}
+
+export function toggleAdmiralActivitySectionCollapsed(section: AdmiralActivitySectionKey): void {
+  hydrateActivitySectionsIfNeeded(false);
+  setAdmiralActivitySectionCollapsed(section, !snapshot.activitySectionCollapsed[section]);
 }
 
 export function setAdmiralTaskExpanded(taskId: string, expanded: boolean): void {
@@ -1190,10 +1305,12 @@ registerConnectionSwitchReset("admiral:state", () => {
   liveReportTurnReceivedAt.clear();
   styleMutationSeq += 1;
   inFlightStyleLoad = null;
+  hydrateActivitySectionsIfNeeded(false);
   snapshot = {
     ...INITIAL_SNAPSHOT,
     installed: deps !== null,
     connectionEpoch: snapshot.connectionEpoch + 1,
+    activitySectionCollapsed: snapshot.activitySectionCollapsed,
   };
   emit();
   if (deps !== null && isAdmiralStyleSyncEnabled()) {

@@ -54,9 +54,12 @@ import {
   hasUnacknowledgedTasks,
   isAdmiralRailVisible,
   nextAdmiralTaskExpiryDelayMs,
+  setAdmiralActivitySectionCollapsed,
   setAdmiralRailOpen,
   setAdmiralTaskExpanded,
+  toggleAdmiralActivitySectionCollapsed,
   useAdmiralSnapshot,
+  type AdmiralActivitySectionKey,
 } from "./admiral-state.js";
 import { formatAdmiralRelativeTime, getAdmiralT, type AdmiralLanguage } from "./i18n.js";
 import { delegationObjectives, delegationRecoveryStatus } from "./openui-ports.js";
@@ -70,7 +73,7 @@ export interface AdmiralActivityPanelProps {
 }
 
 type ActivityFilter = "all" | "attention" | "active" | "recent";
-type ActivitySectionKey = "attention" | "active" | "recent";
+type ActivitySectionKey = AdmiralActivitySectionKey;
 
 export function resolveStarStatusPhrase(
   star: AdmiralStarStatus | undefined,
@@ -617,11 +620,7 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<ActivityFilter>("all");
   const [filterOpen, setFilterOpen] = useState(false);
-  const [sectionOpenState, setSectionOpenState] = useState<Readonly<Record<ActivitySectionKey, boolean>>>({
-    attention: true,
-    active: true,
-    recent: true,
-  });
+  const [searchSectionOverrides, setSearchSectionOverrides] = useState<Readonly<Partial<Record<ActivitySectionKey, boolean>>>>({});
   const [historySearchTasks, setHistorySearchTasks] = useState<readonly AdmiralTask[]>([]);
   const [historySearchDelegations, setHistorySearchDelegations] = useState<readonly AdmiralDelegation[]>([]);
   const [historyNextOffset, setHistoryNextOffset] = useState<number | undefined>(undefined);
@@ -632,28 +631,6 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
   const prevRailOpenNonceRef = useRef(snap.railOpenRequestNonce);
   const listContainerRef = useRef<HTMLDivElement | null>(null);
   const [revealedTaskId, setRevealedTaskId] = useState<string | null>(null);
-
-  // 대화 위임 링크 등으로 특정 태스크 노출이 요청되면 검색·필터·접힌 섹션을 풀어 해당 태스크를 보여 준다.
-  useEffect(() => {
-    if (snap.railOpenRequestNonce === prevRailOpenNonceRef.current) return;
-    prevRailOpenNonceRef.current = snap.railOpenRequestNonce;
-    const targetId = snap.revealTaskId;
-    if (!targetId) return;
-    setQuery("");
-    setFilter("all");
-    setSectionOpenState({ attention: true, active: true, recent: true });
-    setRevealedTaskId(targetId);
-    const frame = window.requestAnimationFrame(() => {
-      const items = listContainerRef.current?.querySelectorAll("[data-admiral-task-item]") ?? [];
-      for (const el of items) {
-        if (el.getAttribute("data-admiral-task-item") === targetId) {
-          el.scrollIntoView?.({ block: "nearest" });
-          break;
-        }
-      }
-    });
-    return () => window.cancelAnimationFrame(frame);
-  }, [snap.railOpenRequestNonce, snap.revealTaskId]);
 
   // 켜둔 화면에서도 완료·취소 24시간 경과 시 자동으로 목록을 갱신한다.
   const tasks = state?.tasks ?? [];
@@ -671,6 +648,12 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
   const trimmedQuery = query.trim();
   const isSearching = trimmedQuery.length > 0;
   const normalizedQuery = trimmedQuery.toLowerCase();
+
+  useEffect(() => {
+    if (!isSearching) {
+      setSearchSectionOverrides({});
+    }
+  }, [isSearching]);
 
   // 연결 전환 시 검색어·원격 과거 검색 결과와 진행 중 요청을 모두 초기화한다.
   useEffect(() => {
@@ -847,6 +830,43 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
     void expiryTick;
     return tasks.map((task) => buildRow(task));
   }, [tasks, buildRow, finishedRevision, expiryTick]);
+  const taskRowsRef = useRef(taskRows);
+  taskRowsRef.current = taskRows;
+
+  // 대화 위임 링크 등으로 특정 태스크 노출이 요청되면 검색·필터·해당 섹션 접힘을 풀어 태스크를 보여 준다.
+  useEffect(() => {
+    if (snap.railOpenRequestNonce === prevRailOpenNonceRef.current) return;
+    prevRailOpenNonceRef.current = snap.railOpenRequestNonce;
+    const targetId = snap.revealTaskId;
+    if (!targetId) return;
+    setQuery("");
+    setFilter("all");
+    setSearchSectionOverrides({});
+    const targetRow = taskRowsRef.current.find((row) => row.task.id === targetId);
+    if (targetRow) {
+      const targetSection: ActivitySectionKey = targetRow.attention
+        ? "attention"
+        : targetRow.task.status === "active"
+          ? "active"
+          : "recent";
+      setAdmiralActivitySectionCollapsed(targetSection, false);
+    } else {
+      setAdmiralActivitySectionCollapsed("attention", false);
+      setAdmiralActivitySectionCollapsed("active", false);
+      setAdmiralActivitySectionCollapsed("recent", false);
+    }
+    setRevealedTaskId(targetId);
+    const frame = window.requestAnimationFrame(() => {
+      const items = listContainerRef.current?.querySelectorAll("[data-admiral-task-item]") ?? [];
+      for (const el of items) {
+        if (el.getAttribute("data-admiral-task-item") === targetId) {
+          el.scrollIntoView?.({ block: "nearest" });
+          break;
+        }
+      }
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [snap.railOpenRequestNonce, snap.revealTaskId]);
 
   const localTaskIds = useMemo(
     () => new Set(tasks.map((task) => task.id)),
@@ -956,9 +976,19 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
     setAdmiralRailOpen(false, isDrawerViewport);
   }, [isDrawerViewport, isEmbedded, onEmbeddedClose]);
 
+  const isSectionOpen = useCallback((section: ActivitySectionKey): boolean => (
+    isSearching
+      ? !(searchSectionOverrides[section] ?? false)
+      : !snap.activitySectionCollapsed[section]
+  ), [isSearching, searchSectionOverrides, snap.activitySectionCollapsed]);
+
   const toggleSection = useCallback((section: ActivitySectionKey) => {
-    setSectionOpenState((prev) => ({ ...prev, [section]: !prev[section] }));
-  }, []);
+    if (isSearching) {
+      setSearchSectionOverrides((prev) => ({ ...prev, [section]: !(prev[section] ?? false) }));
+      return;
+    }
+    toggleAdmiralActivitySectionCollapsed(section);
+  }, [isSearching]);
 
   const filterLabel = (option: ActivityFilter) => (
     option === "all"
@@ -1228,7 +1258,7 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
                         section="attention"
                         idBase={sectionIdBase}
                         label={`${t("admiral.rail.section.attention")} (${attentionRows.length})`}
-                        open={sectionOpenState.attention}
+                        open={isSectionOpen("attention")}
                         onToggle={() => toggleSection("attention")}
                       >
                         {attentionRows.map(renderTaskItem)}
@@ -1240,7 +1270,7 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
                         section="active"
                         idBase={sectionIdBase}
                         label={`${t("admiral.rail.section.active")} (${activeRows.length})`}
-                        open={sectionOpenState.active}
+                        open={isSectionOpen("active")}
                         onToggle={() => toggleSection("active")}
                       >
                         {activeRows.map(renderTaskItem)}
@@ -1252,7 +1282,7 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
                         section="recent"
                         idBase={sectionIdBase}
                         label={`${t(isSearching ? "admiral.rail.finished" : "admiral.rail.section.recent")} (${recentRows.length})`}
-                        action={!isSearching && sectionOpenState.recent && state && hasUnacknowledgedTasks(state) ? (
+                        action={!isSearching && isSectionOpen("recent") && state && hasUnacknowledgedTasks(state) ? (
                           <button
                             type="button"
                             className="admiral-task-acknowledge"
@@ -1261,7 +1291,7 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
                             {t("admiral.rail.acknowledgeAll")}
                           </button>
                         ) : null}
-                        open={sectionOpenState.recent}
+                        open={isSectionOpen("recent")}
                         onToggle={() => toggleSection("recent")}
                       >
                         {recentRows.map(renderTaskItem)}

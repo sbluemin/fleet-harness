@@ -14,6 +14,8 @@ export const COMMANDER_OBJECTIVE_PANEL_OPEN_KEY = "fleet-console.commander.objec
 export const TASKFORCE_ACTIVITY_PANEL_OPEN_KEY = "fleet-console.taskforce.activityPanelOpen";
 /** 사령관 목표 패널 섹션 접힘 상태 기기 키 (JSON `{ "not-started"?: boolean, "completed"?: boolean }`). */
 export const OBJECTIVE_PANEL_SECTIONS_KEY = "fleet-console.commodore.objectivePanelSections";
+/** 제독 활동 패널 섹션 접힘 상태 기기 키 (JSON `{ attention?: boolean, active?: boolean, recent?: boolean }`). */
+export const ADMIRAL_ACTIVITY_SECTIONS_KEY = "fleet-console.admiral.activityPanelSections";
 /** 사령관 목표 패널 필터 상태 기기 키 (JSON `{ filter: "all" | "active" | "waiting", filterOpen: boolean }`). */
 export const OBJECTIVE_PANEL_FILTER_KEY = "fleet-console.commodore.objectivePanelFilter";
 /** 사령관 목표 패널 기본 폭 (CSS px). */
