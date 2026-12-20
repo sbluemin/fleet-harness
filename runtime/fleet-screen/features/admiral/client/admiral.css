@@ -38,6 +38,7 @@
 
 .admiral-sidebar-entry.is-compact {
   justify-content: center;
+  gap: 0;
   height: 40px;
   padding: 0;
   position: relative;
@@ -111,12 +112,12 @@
 }
 
 .admiral-sidebar-entry.is-compact .admiral-sidebar-attention-badge {
-  position: absolute;
-  top: 2px;
-  right: 2px;
+  /* 자릿수가 늘어도 왕관을 덮지 않도록 숫자 폭을 행 배치에 포함한다. */
+  align-self: flex-start;
+  margin: 2px 0 0 -5px;
   min-width: 16px;
   height: 16px;
-  padding: 0 4px;
+  padding: 0 3px;
 }
 
 /* ── 2. 제독 대화 본문 안 위임 행 및 인용 트레이 ──────────────────────────── */
