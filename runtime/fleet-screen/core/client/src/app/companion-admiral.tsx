@@ -22,9 +22,8 @@ import {
   setAdmiralRailOpen,
   useAdmiralSnapshot,
 } from "../../../../features/admiral/client/admiral-state.js";
-import { delegationRecoveryStatus } from "../../../../features/admiral/client/openui-ports.js";
 import { getAdmiralT, type AdmiralLanguage } from "../../../../features/admiral/client/i18n.js";
-import { delegationObjectives } from "../../../../features/admiral/client/openui-ports.js";
+import { delegationObjectives, delegationRecoveryStatus } from "../../../../features/admiral/client/openui-ports.js";
 import { COMPACT_STATUS_CHIP_KEY, objectiveSummaryChipTone } from "../../../../features/objectives/client/objective-status-chip.js";
 import { getT as getConsoleT } from "../i18n/index.js";
 import { getGlobalSettingsStoreState, subscribe as subscribeSettings, useGlobalSettingsStore } from "../../../../features/settings/client/global-settings-store.js";
