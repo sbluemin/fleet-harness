@@ -147,7 +147,28 @@ export interface AdmiralAskAnswer {
   readonly answers: readonly { readonly questionId: string; readonly selectedOptionIds: readonly string[]; readonly text: string }[];
 }
 
+export const ADMIRAL_TASK_RECENT_MS = 24 * 60 * 60 * 1000;
+
+export interface AdmiralTaskMetadata {
+  readonly title: string;
+  readonly description: string;
+  readonly emoji: string;
+}
+
+/** 실제 위임 원장에서 계산한다. 정리는 작업 취소와 독립적이다. */
+export interface AdmiralTask extends AdmiralTaskMetadata {
+  readonly id: string;
+  readonly delegationIds: readonly string[];
+  readonly sourceMessageSeqs: readonly number[];
+  readonly status: "active" | "attention" | "completed" | "cancelled";
+  readonly createdAt: number;
+  readonly updatedAt: number;
+  readonly completedAt?: number;
+  readonly archivedAt?: number;
+}
+
 export interface AdmiralDelegation {
+  readonly taskId: string;
   /** 명시적으로 다시 맡긴 건만 연결한다. 성공한 재시도는 원래 실패 이력을 바꾸지 않는다. */
   readonly retryOf?: string;
   readonly recoveredBy?: string;
@@ -268,6 +289,7 @@ export interface AdmiralStateView {
   readonly star: AdmiralStarStatus;
   readonly run: AdmiralRunStatus;
   readonly routines: readonly AdmiralRoutine[];
+  readonly tasks: readonly AdmiralTask[];
   readonly delegations: readonly AdmiralDelegation[];
   readonly activity: readonly AdmiralActivityItem[];
   readonly commodores: readonly AdmiralCommodoreSummary[];
@@ -276,6 +298,7 @@ export interface AdmiralStateView {
 }
 
 export type AdmiralEvent =
+  | { readonly op: "tasks"; readonly tasks: readonly AdmiralTask[]; readonly star: AdmiralStarStatus }
   | { readonly op: "state"; readonly state: AdmiralStateView }
   | { readonly op: "transcript"; readonly entry: AdmiralTranscriptEntry }
   | { readonly op: "live"; readonly event: AdmiralLiveEvent }
