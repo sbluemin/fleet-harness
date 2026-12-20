@@ -816,6 +816,38 @@ describe("experimental Admiral feature contract", () => {
     expect(host.store.getDelegation(stale)?.recoveredBy).toBeUndefined();
     expect(host.store.getTask(staleTask)).toMatchObject({ status: "completed", title: "Staging only" });
     expect(host.runtime.stateView().star.attentionCount).toBe(0);
+
+    // A later completion for the same task and Commodore supersedes an earlier blocked delegation in an already saved
+    // ledger, keeping its history. A delegation with a live question is never superseded.
+    await host.dispose();
+    const ledgerFile = path.join(dir, "admiral", "tasks.json");
+    const ledger = JSON.parse(fs.readFileSync(ledgerFile, "utf8"));
+    const at = Date.now();
+    const row = (id: string, taskId: string, status: string, createdAt: number, extra: object = {}) => ({
+      id, taskId, commodoreId, commodoreAlias: "Alpha", request: id, status, needsAttention: status === "waiting_input",
+      createdAt, updatedAt: createdAt, ...extra,
+    });
+    for (const id of ["blocked_task", "asking_task"]) {
+      ledger.tasks.push({ id, title: id, description: id, emoji: "⏰", sourceMessageSeqs: [], createdAt: at, updatedAt: at });
+    }
+    ledger.delegations.push(
+      row("blocked", "blocked_task", "waiting_input", at, { attentionReason: "Cannot register", summary: "Cannot register", openAsks: [] }),
+      row("registered", "blocked_task", "completed", at + 1, { summary: "Registered", completedAt: at + 2 }),
+      row("asking", "asking_task", "waiting_input", at, { openAsks: [{ id: "live", admiralDelegationId: "asking", reason: "Pick?", questions }] }),
+      row("answered", "asking_task", "completed", at + 1, { completedAt: at + 2 }),
+    );
+    ledger.tracking.blocked = { outcome: "blocked", issue: "Cannot register" };
+    fs.writeFileSync(ledgerFile, JSON.stringify(ledger));
+    asks = [{ id: "live", admiralDelegationId: "asking", reason: "Pick?", questions }];
+    host = start();
+    expect(host.store.getDelegation("blocked")).toMatchObject({
+      status: "waiting_input", recoveredBy: "registered", needsAttention: false, summary: "Cannot register",
+    });
+    expect(host.store.getTask("blocked_task")?.status).toBe("completed");
+    expect(host.store.archiveTask("blocked_task", true).archivedAt).toBeDefined();
+    expect(host.store.getDelegation("asking")?.recoveredBy).toBeUndefined();
+    expect(host.store.getTask("asking_task")?.status).toBe("attention");
+    expect(() => host.store.archiveTask("asking_task", true)).toThrow("task_not_archivable");
     await host.dispose();
   });
 

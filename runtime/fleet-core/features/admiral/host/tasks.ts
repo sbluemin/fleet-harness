@@ -104,14 +104,68 @@ export function normalizeSourceMessageSeqs(seqs: readonly (number | undefined)[]
   return [...unique].sort((a, b) => a - b);
 }
 
-export function isDelegationUnresolved(delegation: Pick<AdmiralDelegation, "status" | "needsAttention" | "recoveredBy" | "excludedAt">): boolean {
-  return (
-    delegation.status === "queued"
-    || delegation.status === "working"
-    || delegation.status === "waiting_input"
-    || delegation.needsAttention
-    || (delegation.status === "failed" && !delegation.recoveredBy && delegation.excludedAt === undefined)
-  );
+type DelegationAttentionFields = Pick<AdmiralDelegation, "status" | "needsAttention" | "recoveredBy" | "excludedAt">;
+
+/** 대체(recoveredBy)·범위 제외(excludedAt)된 위임은 이력으로만 남고 진행·주의 집계에서 빠진다. */
+export function isDelegationHistory(delegation: Pick<AdmiralDelegation, "recoveredBy" | "excludedAt">): boolean {
+  return !!delegation.recoveredBy || delegation.excludedAt !== undefined;
+}
+
+export function delegationNeedsAttention(delegation: DelegationAttentionFields): boolean {
+  return !isDelegationHistory(delegation)
+    && (delegation.needsAttention || delegation.status === "waiting_input" || delegation.status === "failed");
+}
+
+/** 진행 중인 위임. 확인 대기도 대체·제외되지 않았다면 아직 진행 중으로 본다. */
+export function isDelegationActive(delegation: DelegationAttentionFields): boolean {
+  return !isDelegationHistory(delegation)
+    && (delegation.status === "queued" || delegation.status === "working" || delegation.status === "waiting_input");
+}
+
+export function isDelegationUnresolved(delegation: DelegationAttentionFields): boolean {
+  return isDelegationActive(delegation) || delegationNeedsAttention(delegation);
+}
+
+/** 열린 질문 없이 멈춘 실패·확인 대기 위임. 재시도·범위 제외·대체의 대상이다. */
+export function isDelegationStalled(delegation: Pick<AdmiralDelegation, "status" | "recoveredBy" | "excludedAt" | "openAsks">): boolean {
+  return (delegation.status === "failed" || delegation.status === "waiting_input")
+    && !isDelegationHistory(delegation) && !delegation.openAsks?.length;
+}
+
+const delegationTarget = (item: AdmiralDelegation) =>
+  item.targetKind === "taskforce" ? `taskforce:${item.taskforceId ?? ""}` : `commodore:${item.commodoreId}`;
+
+/**
+ * 같은 태스크·같은 대상에 나중에 맡긴 위임이 완료되면, 그보다 먼저 맡겨 열린 질문 없이 멈춘 위임을
+ * 그 완료 위임으로 대체됨(recoveredBy) 처리한다. 상태·근거·답변 이력은 그대로 둔다.
+ * 순수·멱등 함수이며 바뀐 것이 없으면 입력 배열을 그대로 돌려준다.
+ */
+export function supersedeDelegations(delegations: readonly AdmiralDelegation[]): {
+  readonly delegations: readonly AdmiralDelegation[];
+  readonly superseded: readonly AdmiralDelegation[];
+} {
+  const order = delegations
+    .map((item, index) => ({ item, index }))
+    .sort((a, b) => a.item.createdAt - b.item.createdAt || a.index - b.index);
+  const next = [...delegations];
+  const superseded: AdmiralDelegation[] = [];
+  order.forEach(({ item, index }, position) => {
+    if (!isDelegationStalled(item)) return;
+    const target = delegationTarget(item);
+    const successor = order.slice(position + 1).find(({ item: later }) =>
+      later.status === "completed" && later.taskId === item.taskId && delegationTarget(later) === target)?.item;
+    if (!successor) return;
+    const { attentionReason: _reason, ...history } = item;
+    const updated: AdmiralDelegation = {
+      ...history,
+      recoveredBy: successor.id,
+      needsAttention: false,
+      updatedAt: Math.max(item.updatedAt, successor.completedAt ?? successor.updatedAt),
+    };
+    next[index] = updated;
+    superseded.push(updated);
+  });
+  return superseded.length ? { delegations: next, superseded } : { delegations, superseded };
 }
 
 export function isTaskUnresolved(task: Pick<AdmiralTask, "status">): boolean {
@@ -143,16 +197,14 @@ export function deriveAdmiralTask(
     status = record.lastStatus ?? "completed";
     completedAt = record.completedAt ?? record.updatedAt;
   } else {
-    const hasAttention = owned.some(
-      (item) => item.needsAttention || item.status === "waiting_input" || (item.status === "failed" && !item.recoveredBy && item.excludedAt === undefined),
-    );
-    const hasActive = owned.some((item) => item.status === "queued" || item.status === "working");
+    const hasAttention = owned.some(delegationNeedsAttention);
+    const hasActive = owned.some(isDelegationActive);
     if (hasAttention) {
       status = "attention";
     } else if (hasActive) {
       status = "active";
     } else {
-      const terminal = owned.filter((item) => !item.recoveredBy && item.excludedAt === undefined);
+      const terminal = owned.filter((item) => !isDelegationHistory(item));
       status = !terminal.length ? "closed" : terminal.some((item) => item.status === "cancelled") ? "cancelled" : "completed";
       completedAt = Math.max(...owned.map((item) => item.excludedAt ?? item.completedAt ?? item.updatedAt));
     }

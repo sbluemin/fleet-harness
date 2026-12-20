@@ -38,6 +38,7 @@ import {
 import { commodoreRoutineSchema, routineInputSchema } from "../../commodore/host/schemas/types.js";
 import {
   deriveAdmiralTask,
+  isDelegationStalled,
   isDelegationUnresolved,
   isExistingTaskRef,
   isTaskUnresolved,
@@ -45,6 +46,7 @@ import {
   normalizeTaskMetadata,
   normalizeTaskMetadataPatch,
   normalizeTaskTitleKey,
+  supersedeDelegations,
   type AdmiralDelegationTaskInput,
   type PersistedAdmiralTask,
 } from "./tasks.js";
@@ -384,7 +386,16 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
   let lastSeq = transcript.reduce((max, entry) => Math.max(max, entry.seq), state.clearedThrough);
   const initialLedger = loadLedger();
   let tasks = initialLedger.tasks;
-  let delegations = initialLedger.delegations;
+  let delegations: AdmiralDelegation[] = initialLedger.delegations;
+  // 이전 버전에서 저장된 대체 대상(완료된 후속 위임이 있는 확인 대기·실패)도 로드 때 이력으로 정리한다.
+  const supersede = () => {
+    const result = supersedeDelegations(delegations);
+    if (!result.superseded.length) return result.superseded;
+    delegations = [...result.delegations];
+    for (const item of result.superseded) tracking.delete(item.id);
+    return result.superseded;
+  };
+  supersede();
   let cachedTasks: readonly AdmiralTask[] | null = null;
   let activity = loadActivity();
   let routines = loadRoutines();
@@ -485,8 +496,8 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
       throw new Error("invalid_scope_change");
     }
     const rows = delegations.filter((item) => ids.has(item.id));
-    if (!ids.size || rows.length !== ids.size || rows.some((item) => item.taskId !== taskId || item.status !== "failed"
-      || item.recoveredBy || item.excludedAt !== undefined || item.openAsks?.length || item.sourceMessageSeq === exclusion.messageSeq)) {
+    if (!ids.size || rows.length !== ids.size || rows.some((item) => item.taskId !== taskId || !isDelegationStalled(item)
+      || item.sourceMessageSeq === exclusion.messageSeq)) {
       throw new Error("invalid_scope_change");
     }
     delegations = delegations.map((item) => {
@@ -1000,19 +1011,8 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
         delegations[index] = next;
       }
       if (patch.tracking) tracking.set(id, patch.tracking);
-      // 성공과 해제를 같은 원장에 한 번에 기록한다. 연달아 실패한 재시도도 명시된 사슬만 따라간다.
-      if (nextStatus === "completed" && current.retryOf) {
-        let priorId: string | undefined = current.retryOf;
-        while (priorId) {
-          const atIndex = delegations.findIndex((entry) => entry.id === priorId);
-          const previous = delegations[atIndex];
-          if (!previous || previous.status !== "failed" || previous.recoveredBy || previous.excludedAt !== undefined || previous.commodoreId !== current.commodoreId) break;
-          const { attentionReason: _reason, ...history } = previous;
-          delegations[atIndex] = { ...history, recoveredBy: id, needsAttention: false, updatedAt: at };
-          tracking.delete(previous.id);
-          priorId = previous.retryOf;
-        }
-      }
+      // 성공과 대체를 같은 원장에 한 번에 기록한다. 같은 태스크·대상의 앞선 실패·확인 대기만 이력으로 돌린다.
+      if (nextStatus === "completed") supersede();
       // 진행·확인 필요 상태가 된 위임이 속한 태스크는 보관 상태를 자동 해제한다.
       const taskIndex = tasks.findIndex((item) => item.id === current.taskId);
       if (taskIndex !== -1 && tasks[taskIndex]!.archivedAt !== undefined) {

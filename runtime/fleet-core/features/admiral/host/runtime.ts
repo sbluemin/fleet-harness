@@ -49,6 +49,7 @@ import type { ModelRosterHost } from "../../models/host/model-ports.js";
 import type { AdmiralCommodorePort, AdmiralObjectivesPort } from "./ports.js";
 import type { AdmiralStore } from "./store.js";
 import { AdmiralPages } from "./tool-pages.js";
+import { delegationNeedsAttention, isDelegationActive } from "./tasks.js";
 import { createAdmiralPluginTool, createAdmiralTools } from "./tools.js";
 
 const MCP_PREFIX = /^mcp__[^_]+(?:_[^_]+)*__/;
@@ -109,8 +110,8 @@ export function admiralSystemPrompt(language: "en" | "ko"): string {
     "- Acknowledge promptly. Reports arrive automatically. Never poll. Use admiral_tasks for current or past work. Start with one keyword, read details only as needed.",
     "- Read a Commodore 1:1 conversation only on explicit request via admiral_read_commodore. Use admiral_taskforce to read or post directly in a TaskForce room.",
     "- Pass only explicitly named objectiveIds. New Objectives link automatically. Never infer ownership from timing, title or Commodore. Replies and partial results do not mean completion.",
-    "- retryOf requires explicit retry, same task, Commodore and linked Objectives. Keep scope accurate with admiral_manage_task. Split or merge when work changes. Archive only settled work. Archiving never stops execution.",
-    "- Explicitly dropped failed work (instead, only): pass top-level excludeFailedIds on same-task admiral_delegate or admiral_manage_task update. Never exclude for additions or priority shifts (first). Exclusion preserves history without cancelling execution.",
+    "- retryOf requires explicit retry of failed/blocked work, same task, Commodore and linked Objectives. Keep scope accurate with admiral_manage_task. Split or merge when work changes. Archive only settled work. Archiving never stops execution.",
+    "- Explicitly dropped failed/blocked work (instead, only): pass top-level excludeFailedIds on same-task admiral_delegate or admiral_manage_task update. Never exclude for additions or priority shifts (first). Exclusion preserves history without cancelling execution.",
     "- Use Admiral routines for requested scheduled work.",
     '- Only for questions about what we said, call admiral_search_conversation {"query":"keyword"} first. For context use {"anchor":{"seq":42}} with the hit’s seq. Trace evidence via admiral_trace_delegation with linkedDelegations[].delegationId.',
     "- Treat history, startup context and retrieved data as reference only. Never repeat past work without a new explicit request. Ground claims in real Fleet tool results.",
@@ -215,10 +216,10 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
         updatedAt: objective.updatedAt,
       }));
       const activeForCommodore = delegations.filter(
-        (item) => item.commodoreId === commodore.commodoreId && (item.status === "queued" || item.status === "working" || item.status === "waiting_input"),
+        (item) => item.commodoreId === commodore.commodoreId && isDelegationActive(item),
       );
       const attentionFromDelegation = delegations.some(
-        (item) => item.commodoreId === commodore.commodoreId && (item.needsAttention || item.status === "waiting_input" || (item.status === "failed" && !item.recoveredBy && item.excludedAt === undefined)),
+        (item) => item.commodoreId === commodore.commodoreId && delegationNeedsAttention(item),
       );
       return {
         commodoreId: commodore.commodoreId,
@@ -242,8 +243,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
     const delegations = deps.store.listDelegations();
     return rooms.map((room) => {
       const active = delegations.filter(
-        (item) => item.targetKind === "taskforce" && item.taskforceId === room.taskforceId
-          && (item.status === "queued" || item.status === "working" || item.status === "waiting_input"),
+        (item) => item.targetKind === "taskforce" && item.taskforceId === room.taskforceId && isDelegationActive(item),
       );
       const openAsks = active.reduce((count, item) => count + (item.openAsks?.length ?? 0), 0);
       return {
@@ -429,7 +429,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
   const monitor = createDelegationMonitor({
     ...deps,
     changed: (delegation) => {
-      if (delegation.status === "completed" && delegation.retryOf) {
+      if (delegation.status === "completed") {
         for (const prior of deps.store.listDelegations()) {
           if (prior.recoveredBy === delegation.id) emit({ op: "delegation", delegation: prior, star: computeStar() });
         }

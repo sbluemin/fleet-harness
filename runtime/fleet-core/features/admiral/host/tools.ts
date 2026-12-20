@@ -31,6 +31,7 @@ import {
   MAX_ADMIRAL_TASK_DESCRIPTION,
   MAX_ADMIRAL_TASK_EMOJI,
   MAX_ADMIRAL_TASK_TITLE,
+  isDelegationStalled,
   searchAdmiralTasks,
 } from "./tasks.js";
 import { detailPage, listPage, preview, type AdmiralPages } from "./tool-pages.js";
@@ -242,8 +243,7 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
     const state = deps.store.readState();
     for (const id of ids) {
       const row = deps.store.getDelegation(id);
-      if (!row || row.taskId !== taskId || row.status !== "failed" || row.excludedAt !== undefined || row.recoveredBy
-        || row.openAsks?.length || row.sourceMessageSeq === messageSeq || isClearedDelegation(row, state)) {
+      if (!row || row.taskId !== taskId || !isDelegationStalled(row) || row.sourceMessageSeq === messageSeq || isClearedDelegation(row, state)) {
         throw new Error("invalid_scope_change");
       }
     }
@@ -463,8 +463,8 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
             const previous = deps.store.getDelegation(item.retryOf);
             const sameTask = "id" in taskInput && previous !== null && taskInput.id === previous.taskId;
             if (!deps.inHumanTurn() || !previous || isClearedDelegation(previous, state) || !sameTask
-              || previous.targetKind !== "taskforce" || previous.taskforceId !== item.taskforceId || previous.status !== "failed"
-              || previous.recoveredBy || previous.excludedAt !== undefined || input.excludeFailedIds?.includes(previous.id)
+              || previous.targetKind !== "taskforce" || previous.taskforceId !== item.taskforceId
+              || !isDelegationStalled(previous) || input.excludeFailedIds?.includes(previous.id)
               || linkedIds(previous).some((id) => !objectives.some((row) => row.objectiveId === id))) {
               return errorResult("invalid_retry", { index, taskforceId: item.taskforceId });
             }
@@ -497,8 +497,8 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
           seenRetries.add(item.retryOf);
           const previous = deps.store.getDelegation(item.retryOf);
           const sameTask = "id" in taskInput && previous !== null && taskInput.id === previous.taskId;
-          if (!deps.inHumanTurn() || !previous || isClearedDelegation(previous, state) || !sameTask || previous.commodoreId !== commodoreId || previous.status !== "failed"
-            || previous.recoveredBy || previous.excludedAt !== undefined || input.excludeFailedIds?.includes(previous.id) || linkedIds(previous).some((id) => !objectives.some((row) => row.objectiveId === id))) {
+          if (!deps.inHumanTurn() || !previous || isClearedDelegation(previous, state) || !sameTask || previous.commodoreId !== commodoreId
+            || !isDelegationStalled(previous) || input.excludeFailedIds?.includes(previous.id) || linkedIds(previous).some((id) => !objectives.some((row) => row.objectiveId === id))) {
             return errorResult("invalid_retry", { index, commodoreId });
           }
         }

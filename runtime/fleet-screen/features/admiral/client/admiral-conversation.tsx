@@ -121,7 +121,8 @@ function AdmiralDelegationEntry({
   const needsAttention = excluded
     ? false
     : (liveDelegation?.needsAttention ?? (status === "waiting_input" || status === "failed"));
-  const dotState = delegationDotState(status, needsAttention, openAsks.length > 0, excluded);
+  // 나중 위임의 완료로 대체된 위임은 확인 대기·실패 대신 완료 이력으로 표시한다.
+  const dotState = liveDelegation?.recoveredBy ? "complete" : delegationDotState(status, needsAttention, openAsks.length > 0, excluded);
   const taskforceId = liveDelegation?.taskforceId ?? entry.taskforceId;
   const isTaskforce = liveDelegation?.targetKind === "taskforce" || Boolean(taskforceId);
   const objectives = liveDelegation
