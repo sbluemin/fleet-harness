@@ -15,7 +15,7 @@ import {
   Vector3,
   WebGLRenderer,
 } from "three";
-import type { MapBranchKey, MapNode } from "../map-graph.js";
+import { MAP_SECTORS as SECTOR_BRANCHES, type MapNode } from "../map-graph.js";
 import { mapPaletteToRgb, type MapPalette } from "../map-palette.js";
 import { rng32 } from "../map-random.js";
 import {
@@ -90,7 +90,6 @@ const EDGE_SEGMENTS = 12;
 
 // ── 셰이더 ───────────────────────────────────────────────────────────────────
 
-const SECTOR_BRANCHES: readonly MapBranchKey[] = ["description", "theater", "lessons", "crew", "person"];
 
 /** Layer 0a: 갈래별 성운과 사령관 정체성 톤 중앙 광원. */
 const BACKDROP_PLANE_VERTEX = /* glsl */ `

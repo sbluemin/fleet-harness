@@ -90,15 +90,17 @@ struct MemoryStrings: Sendable {
     case .theater: return isKorean ? "작전 구역" : "Theater"
     case .lessons: return isKorean ? "교훈" : "Lessons"
     case .crew: return isKorean ? "편성" : "Crew"
+    default: return branch.rawValue
     }
   }
 
-  func branchHint(_ branch: MemoryBranch) -> String {
+  func branchHint(_ branch: MemoryBranch) -> String? {
     switch branch {
     case .person: return isKorean ? "선호 · 결정 · 상시 지시" : "Preferences · decisions · standing orders"
     case .theater: return isKorean ? "환경 · 사실" : "Environment · facts"
     case .lessons: return isKorean ? "목표에서 얻은 것" : "What objectives taught"
     case .crew: return isKorean ? "구성 · 검증 경험" : "Lineups · verification"
+    default: return nil
     }
   }
 

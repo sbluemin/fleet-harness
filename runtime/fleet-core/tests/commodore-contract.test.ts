@@ -2232,6 +2232,18 @@ describe("commodore fleet-memory", () => {
     expect((await h.route("commodore/memory", { commodoreId: "t1" })).value).toMatchObject({ entries: [{ ref: saved.ref, why: entry.why, how: entry.how, sources: entry.sources }] });
     expect((await h.route("commodore/memory", { commodoreId: "unknown" })).status).toBe(404);
 
+    const original = fs.readFileSync(file);
+    const extra = h.store.memory.save("t1", { ...entry, branch: "release-ops", links: [saved.ref] });
+    expect((await h.route("commodore/memory", { commodoreId: "t1" })).value).toMatchObject({ entries: [saved] });
+    expect((await h.route("commodore/memory", { commodoreId: "t1", dynamicBranches: true })).value)
+      .toMatchObject({ entries: [saved, extra] });
+    expect(h.store.memory.read("t1", extra.ref)).toMatchObject({ links: [saved.ref], sources: entry.sources });
+    h.store.memory.remove("t1", extra.ref);
+    expect(fs.readFileSync(file)).toEqual(original);
+    for (const branch of ["..", "all", "con", "Release"]) {
+      expect(() => h.store.memory.save("t1", { ...entry, branch })).toThrow("invalid_ref");
+    }
+
     // 같은 자리·규칙 밖 이름·비밀 값은 쓰기 전에 거절된다.
     expect(() => h.store.memory.save("t1", entry)).toThrow("memory_exists");
     expect(() => h.store.memory.save("t1", { ...entry, topic: "..", slug: "x" })).toThrow("invalid_ref");
@@ -2254,8 +2266,8 @@ describe("commodore fleet-memory", () => {
     expect(() => h.store.memory.save("t1", { ...entry, branch: "lessons", topic: "planted", slug: "planted" })).toThrow("invalid_ref");
     expect(fs.readdirSync(outside)).toEqual(["planted.md"]);
     // 갈래 자체가 밖을 가리키면 그 아래 주제 디렉터리도 만들지 않는다.
-    fs.symlinkSync(outside, path.join(root, "crew"), "dir");
-    expect(() => h.store.memory.save("t1", { ...entry, branch: "crew", topic: "lineups", slug: "x" })).toThrow("invalid_ref");
+    fs.symlinkSync(outside, path.join(root, "outside"), "dir");
+    expect(() => h.store.memory.save("t1", { ...entry, branch: "outside", topic: "lineups", slug: "x" })).toThrow("invalid_ref");
     expect(fs.readdirSync(outside)).toEqual(["planted.md"]);
 
     // 필드 없는 갱신은 다시 확인한 것 — 검증 시각만 오른다. 삭제는 빈 주제를 걷고 인덱스를 비운다.
@@ -2264,7 +2276,7 @@ describe("commodore fleet-memory", () => {
     h.store.memory.remove("t1", saved.ref);
     expect(fs.existsSync(path.dirname(file))).toBe(false);
     expect(fs.readFileSync(path.join(root, "MEMORY.md"), "utf8")).toBe("");
-    expect(h.events.flatMap((event) => (event.op === "memory" ? [event.change] : []))).toEqual(["save", "save", "delete", "verify", "delete"]);
+    expect(h.events.flatMap((event) => (event.op === "memory" ? [event.change] : []))).toEqual(["save", "save", "delete", "save", "delete", "verify", "delete"]);
   });
 
   it("refuses an over-long taskforce post with a code and hint the model receives, and validates required to", async () => {
@@ -2628,15 +2640,15 @@ describe("commodore session", () => {
     expect(h.store.read("t1")?.routines).toEqual([]);
 
     // fleet-memory — 사령관 도구로만 쓰고, 다음 깨움부터 인덱스가 턴에 실린다. 출처는 이 Theater 보드의 목표만 받는다.
-    expect((await call("memory", { action: "save", branch: "lessons", topic: "Console E2E", slug: "offline-keeps-sse", title: "Offline keeps SSE", description: "CDP offline leaves an open EventSource alive.", why: "A reconnect repro stayed connected.", how: "Fire onerror on a hooked EventSource.", sourceObjectiveIds: ["elsewhere"] })).structuredContent).toMatchObject({ error: "unknown_objective" });
-    expect((await call("memory", { action: "save", branch: "lessons", topic: "Console E2E", slug: "offline-keeps-sse", title: "Offline keeps SSE", description: "CDP offline leaves an open EventSource alive.", why: "A reconnect repro stayed connected.", how: "Fire onerror on a hooked EventSource." })).structuredContent).toMatchObject({ ref: "lessons/Console E2E/offline-keeps-sse" });
-    expect((await call("memory", { action: "list" })).structuredContent).toMatchObject({ entries: [{ ref: "lessons/Console E2E/offline-keeps-sse" }] });
+    expect((await call("memory", { action: "save", branch: "quality", topic: "Console E2E", slug: "offline-keeps-sse", title: "Offline keeps SSE", description: "CDP offline leaves an open EventSource alive.", why: "A reconnect repro stayed connected.", how: "Fire onerror on a hooked EventSource.", sourceObjectiveIds: ["elsewhere"] })).structuredContent).toMatchObject({ error: "unknown_objective" });
+    expect((await call("memory", { action: "save", branch: "quality", topic: "Console E2E", slug: "offline-keeps-sse", title: "Offline keeps SSE", description: "CDP offline leaves an open EventSource alive.", why: "A reconnect repro stayed connected.", how: "Fire onerror on a hooked EventSource." })).structuredContent).toMatchObject({ ref: "quality/Console E2E/offline-keeps-sse" });
+    expect((await call("memory", { action: "list" })).structuredContent).toMatchObject({ entries: [{ ref: "quality/Console E2E/offline-keeps-sse" }] });
 
     // 턴 오류는 결말로 돌아오고 기록에 남는다; 폐기는 세션을 닫는다.
     stub.setScript(async () => { throw new Error("rate limit exceeded (429)"); });
     expect(await session.turn({ reasons: ["routine"] })).toMatchObject({ outcome: "error", error: "rate_limited" });
     expect(stub.sent[1]).toContain("Your fleet-memory index (ref = prefix/slug; use memory view or list):");
-    expect(stub.sent[1]).toContain("lessons/Console E2E\noffline-keeps-sse Offline keeps SSE");
+    expect(stub.sent[1]).toContain("quality/Console E2E\noffline-keeps-sse Offline keeps SSE");
     expect(stub.sent[1]).not.toContain("CDP offline leaves an open EventSource alive.");
     expect(h.store.transcriptRead("t1").entries.at(-1)).toMatchObject({ kind: "result", outcome: "error", error: "rate_limited" });
     // 최종 응답의 OpenUI 진단은 다음 모델 입력에 한 번만 싣고, 공개 기록·미리보기에는 남기지 않는다.

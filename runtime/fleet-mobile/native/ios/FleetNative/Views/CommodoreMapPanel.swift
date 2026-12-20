@@ -159,10 +159,11 @@ struct CommodoreMapPanel<Avatar: View>: View {
       }
     }
     section(title: s.byBranch) {
-      let counts = MemoryBranch.allCases.map { branch in filtered.filter { $0.branch == branch }.count }
+      let branches = context.fullGraph.memoryBranches
+      let counts = branches.map { branch in filtered.filter { $0.branch == branch }.count }
       let maxCount = max(1, counts.max() ?? 1)
       VStack(spacing: 8) {
-        ForEach(Array(MemoryBranch.allCases.enumerated()), id: \.element) { index, branch in
+        ForEach(Array(branches.enumerated()), id: \.element) { index, branch in
           HStack(spacing: 8) {
             Button(context.memoryStrings.branchLabel(branch)) { onSelect("mem:\(branch.rawValue)") }
               .fleetFont(.subheadline)
@@ -368,7 +369,9 @@ struct CommodoreMapPanel<Avatar: View>: View {
     let topics = Array(Set(shown.map(\.topic))).sorted()
     nav([crumbTop, Crumb(label: m.branchLabel(branch), target: nil)])
     Text(m.branchLabel(branch)).fleetFont(.title3, weight: .bold).accessibilityAddTraits(.isHeader)
-    Text(m.branchHint(branch)).fleetFont(.subheadline).foregroundStyle(.secondary)
+    if let hint = m.branchHint(branch) {
+      Text(hint).fleetFont(.subheadline).foregroundStyle(.secondary)
+    }
     HStack(spacing: 6) {
       statTile(value: all.count, label: s.statMemory, active: false, tint: nil)
       statTile(value: Set(all.map(\.topic)).count, label: s.statTopics, active: false, tint: nil)

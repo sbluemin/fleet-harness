@@ -1,5 +1,5 @@
 import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
-import { MEMORY_BRANCHES, MEMORY_STALE_MS, type MemoryBranch, type MemoryEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/memory";
+import { memoryBranches, MEMORY_STALE_MS, type MemoryBranch, type MemoryEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/memory";
 import type { CommodoreState } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 
 /**
@@ -12,8 +12,8 @@ import type { CommodoreState } from "@fleet-console/protocol/features/commodore/
 
 export type MapBranchKey = "description" | MemoryBranch;
 
-/** 갈래 칩·물리 구역이 함께 쓰는 순서 — 설명·기억 4갈래. */
-export const MAP_BRANCH_ORDER: readonly MapBranchKey[] = ["description", ...MEMORY_BRANCHES];
+/** 기본 색이 있는 구역 순서. 추가 갈래는 그 뒤에 배치한다. */
+export const MAP_SECTORS = ["description", "theater", "lessons", "crew", "person"] as const;
 
 /** 상태 신호 — 이 안에 갱신됐으면 `fresh`. */
 export const MAP_RECENT_MS = 7 * 24 * 60 * 60 * 1000;
@@ -164,8 +164,8 @@ export function buildMapGraph(input: MapGraphInput): MapGraph {
   });
   link("core", "desc", "tree");
 
-  // 기억 4갈래 — 허브 → 주제 → 항목. 결정 d9c36b41: 기억끼리는 links·같은 목표로만.
-  for (const branch of MEMORY_BRANCHES) {
+  // 기억 갈래 — 허브 → 주제 → 항목. 결정 d9c36b41: 기억끼리는 links·같은 목표로만.
+  for (const branch of memoryBranches(input.memories)) {
     nodes.push({ id: `mem:${branch}`, kind: "branch", branch, label: labels.branch(branch), text: "", fresh: false, stale: false });
     link("core", `mem:${branch}`, "tree");
   }
@@ -233,9 +233,9 @@ export function buildMapGraph(input: MapGraphInput): MapGraph {
     adjacent.get(edge.to)?.push(edge.from);
   }
   const frozenAdjacent = new Map<string, readonly string[]>([...adjacent].map(([id, list]) => [id, Object.freeze([...new Set(list)].sort())] as const));
-  const branchCounts = { description: 0, person: 0, theater: 0, lessons: 0, crew: 0 } as Record<MapBranchKey, number>;
+  const branchCounts: Record<MapBranchKey, number> = Object.create(null);
   for (const node of nodes) {
-    if (node.branch !== null) branchCounts[node.branch] += 1;
+    if (node.branch !== null) branchCounts[node.branch] = (branchCounts[node.branch] ?? 0) + 1;
   }
   return {
     nodes: Object.freeze(nodes), edges: Object.freeze(edges), byId,
@@ -254,7 +254,7 @@ export function matchMapQuery(graph: MapGraph, query: string): ReadonlySet<strin
   return hits;
 }
 
-/** 종류 단추 — 갈래 여섯, 같은 목표 노드, 명시 링크. */
+/** 종류 단추 — 갈래, 같은 목표 노드, 명시 링크. */
 export type MapChipKey = MapBranchKey | "objective" | "link";
 
 /**

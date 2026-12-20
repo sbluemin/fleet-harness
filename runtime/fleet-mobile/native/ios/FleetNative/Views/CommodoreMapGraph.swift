@@ -6,29 +6,27 @@ import Foundation
 // radial placement in `orbit/map-orbit-renderer.ts` (`placeGraph`). Pure value code: the
 // screen builds it once per data or filter change, never per frame.
 
-/// Branch chips and orbit sectors share this order — description, then the four memory branches.
-enum CommodoreMapBranch: String, CaseIterable, Hashable, Sendable {
-  case description, person, theater, lessons, crew
+/// Branch chips and orbit sectors share this order — description, the four built-in memory branches,
+/// then any custom branches sorted lexicographically.
+enum CommodoreMapBranch: Hashable, Sendable {
+  case description
+  case memory(MemoryBranch)
 
-  /// `MAP_BRANCH_ORDER` = ["description", ...MEMORY_BRANCHES].
-  static let order: [CommodoreMapBranch] = [.description, .person, .theater, .lessons, .crew]
+  var rawValue: String {
+    switch self {
+    case .description: "description"
+    case .memory(let branch): branch.rawValue
+    }
+  }
 
   init(_ memory: MemoryBranch) {
-    switch memory {
-    case .person: self = .person
-    case .theater: self = .theater
-    case .lessons: self = .lessons
-    case .crew: self = .crew
-    }
+    self = .memory(memory)
   }
 
   var memoryBranch: MemoryBranch? {
     switch self {
     case .description: nil
-    case .person: .person
-    case .theater: .theater
-    case .lessons: .lessons
-    case .crew: .crew
+    case .memory(let branch): branch
     }
   }
 }
@@ -73,13 +71,17 @@ final class CommodoreMapGraph {
   let nodes: [CommodoreMapNode]
   let edges: [CommodoreMapEdge]
   let adjacent: [String: [String]]
+  let memoryBranches: [MemoryBranch]
+  let branchOrder: [CommodoreMapBranch]
   /// Nodes per branch (core excluded).
   let branchCounts: [CommodoreMapBranch: Int]
   private let index: [String: Int]
 
-  init(nodes: [CommodoreMapNode], edges: [CommodoreMapEdge]) {
+  init(nodes: [CommodoreMapNode], edges: [CommodoreMapEdge], memoryBranches: [MemoryBranch] = MemoryBranch.builtIn) {
     self.nodes = nodes
     self.edges = edges
+    self.memoryBranches = memoryBranches
+    self.branchOrder = [.description] + memoryBranches.map(CommodoreMapBranch.init)
     var index: [String: Int] = [:]
     for (offset, node) in nodes.enumerated() { index[node.id] = offset }
     self.index = index
@@ -91,7 +93,7 @@ final class CommodoreMapGraph {
     }
     self.adjacent = adjacent.mapValues { Array(Set($0)).sorted() }
     var counts: [CommodoreMapBranch: Int] = [:]
-    for branch in CommodoreMapBranch.order { counts[branch] = 0 }
+    for branch in self.branchOrder { counts[branch] = 0 }
     for node in nodes { if let branch = node.branch { counts[branch, default: 0] += 1 } }
     self.branchCounts = counts
   }
@@ -139,7 +141,8 @@ enum CommodoreMapGraphBuilder {
     ))
     link("core", "desc", .tree)
 
-    for branch in MemoryBranch.allCases {
+    let memoryBranches = MemoryBranch.ordered(from: input.entries, includeEmptyBuiltIns: true)
+    for branch in memoryBranches {
       nodes.append(CommodoreMapNode(
         id: "mem:\(branch.rawValue)", kind: .branch, branch: CommodoreMapBranch(branch),
         label: input.branchLabel(branch), text: "", fresh: false, stale: false
@@ -210,7 +213,7 @@ enum CommodoreMapGraphBuilder {
       for entry in unique.sorted(by: { $0.ref < $1.ref }) { link(id, "mem:\(entry.ref)", .objective) }
     }
 
-    return CommodoreMapGraph(nodes: nodes, edges: edges)
+    return CommodoreMapGraph(nodes: nodes, edges: edges, memoryBranches: memoryBranches)
   }
 
   /// `resolveMapDetailNode` — also resolves an objective cited by a single memory (no dot on the map).
@@ -349,13 +352,15 @@ enum CommodoreMapOrbit {
   static let objectiveRadius = 4.1
 
   static func sectors(_ graph: CommodoreMapGraph) -> [CommodoreMapBranch: CommodoreMapSector] {
-    let counts = CommodoreMapBranch.order.map { Double(max(1, graph.branchCounts[$0] ?? 0)) }
+    let order = graph.branchOrder
+    let counts = order.map { Double(max(1, graph.branchCounts[$0] ?? 0)) }
     let total = counts.reduce(0, +)
-    let free = Double.pi * 2 - minSector * Double(CommodoreMapBranch.order.count)
+    let minAngle = min(minSector, (Double.pi * 2) / Double(max(1, order.count)))
+    let free = max(0, Double.pi * 2 - minAngle * Double(order.count))
     var out: [CommodoreMapBranch: CommodoreMapSector] = [:]
     var cursor = -Double.pi / 2
-    for (index, branch) in CommodoreMapBranch.order.enumerated() {
-      let span = minSector + free * counts[index] / total
+    for (index, branch) in order.enumerated() {
+      let span = minAngle + free * counts[index] / total
       out[branch] = CommodoreMapSector(start: cursor, end: cursor + span)
       cursor += span
     }
@@ -387,7 +392,7 @@ enum CommodoreMapOrbit {
     }
 
     var leafIndex = 0
-    for branch in CommodoreMapBranch.order where branch != .description {
+    for branch in graph.branchOrder where branch != .description {
       let sector = sectorOf(branch)
       let topics = topicsByBranch[branch] ?? []
       let span = sector.end - sector.start
@@ -422,7 +427,7 @@ enum CommodoreMapOrbit {
         sy += point.y / safe
         count += 1
       }
-      let angle = count > 0 ? atan2(sy, sx) : sectorOf(node.branch ?? .person).mid
+      let angle = count > 0 ? atan2(sy, sx) : sectorOf(node.branch ?? .memory(.person)).mid
       objectives.append((node, angle))
     }
     objectives.sort { $0.angle != $1.angle ? $0.angle < $1.angle : $0.node.id < $1.node.id }
@@ -474,6 +479,7 @@ struct CommodoreMapPalette: Equatable {
   let theater: CommodoreMapRGB
   let lessons: CommodoreMapRGB
   let crew: CommodoreMapRGB
+  let customBranch: CommodoreMapRGB
   let ink: CommodoreMapRGB
   let inkDim: CommodoreMapRGB
   let hair: CommodoreMapRGB
@@ -499,6 +505,7 @@ struct CommodoreMapPalette: Equatable {
         objective: .init(hex: 0x8F9AA3), link: .init(hex: 0xACB9C3),
         person: .init(hex: 0xF1B45E), theater: .init(hex: 0x69B4F9),
         lessons: .init(hex: 0xD295EB), crew: .init(hex: 0xBDCE76),
+        customBranch: .init(hex: 0x9BA6B0),
         // Phone text tokens carry alpha that the web colour probe drops, so ink and inkDim match.
         ink: .init(hex: 0xF5F5F5), inkDim: .init(hex: 0xF5F5F5), hair: .init(hex: 0x3D3D3D),
         stageCore: .init(hex: 0x10161A), stageEdge: .init(hex: 0x050709),
@@ -511,6 +518,7 @@ struct CommodoreMapPalette: Equatable {
       objective: .init(hex: 0x616A73), link: .init(hex: 0x545F68),
       person: .init(hex: 0xAF6700), theater: .init(hex: 0x0065B1),
       lessons: .init(hex: 0x84419D), crew: .init(hex: 0x587C18),
+      customBranch: .init(hex: 0x68727B),
       ink: .init(hex: 0x1C1C1C), inkDim: .init(hex: 0x1C1C1C), hair: .init(hex: 0xD3D3D3),
       stageCore: .init(hex: 0xFDFCFA), stageEdge: .init(hex: 0xE8ECF0),
       stageGrid: .init(hex: 0x2A343D), stageGridAlpha: 0.07,
@@ -530,10 +538,11 @@ struct CommodoreMapPalette: Equatable {
   func branch(_ branch: CommodoreMapBranch) -> CommodoreMapRGB {
     switch branch {
     case .description: description
-    case .person: person
-    case .theater: theater
-    case .lessons: lessons
-    case .crew: crew
+    case .memory(.person): person
+    case .memory(.theater): theater
+    case .memory(.lessons): lessons
+    case .memory(.crew): crew
+    case .memory(_): customBranch
     }
   }
 

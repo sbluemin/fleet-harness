@@ -119,6 +119,7 @@ export function createCommodoreTools(options: CommodoreToolsOptions): readonly C
     updated: stamp(entry.updated), verified: stamp(entry.verified),
     ...(now() - entry.verified > MEMORY_STALE_MS ? { stale: true } : {}),
   });
+  const branchField = memoryBranchSchema.describe("Reuse from index/list. Create a short lowercase key for a distinct recurring domain. Put specifics in topic.");
   const memoryFields = {
     title: z.string().trim().min(1).max(MAX_MEMORY_TITLE),
     description: z.string().trim().min(1).max(MAX_MEMORY_DESCRIPTION),
@@ -136,9 +137,9 @@ export function createCommodoreTools(options: CommodoreToolsOptions): readonly C
     name: "console_memory",
     description: "Private fleet-memory: save durable facts absent from other records; recheck before relying on them. Commanders cannot read it; pass relevant context in remarks.",
     actions: {
-      list: { kind: "read", callers: ["commodore"], input: z.object({ branch: memoryBranchSchema.optional().describe("Filter by branch."), topic: z.string().trim().min(1).max(40).optional().describe("Filter by exact topic.") }) },
+      list: { kind: "read", callers: ["commodore"], input: z.object({ branch: branchField.optional(), topic: z.string().trim().min(1).max(40).optional().describe("Filter by exact topic.") }) },
       view: { kind: "read", callers: ["commodore"], input: z.object({ ref: memoryRefSchema.describe("Entry ref (branch/topic/slug). stale marks entries needing a recheck.") }) },
-      save: { kind: "write", callers: ["commodore"], input: z.object({ branch: memoryBranchSchema.describe("person: preferences; theater: Theater facts; lessons: what objectives taught; crew: lineups."), topic: z.string().min(1).max(40).describe("Group name, as written."), slug: z.string().min(1).max(64).describe("Lowercase-hyphen name, unique in its topic; no secrets."), ...memoryFields, sourceObjectiveIds: memoryFields.sourceObjectiveIds.optional(), links: memoryFields.links.optional() }) },
+      save: { kind: "write", callers: ["commodore"], input: z.object({ branch: branchField, topic: z.string().min(1).max(40).describe("Group name, as written."), slug: z.string().min(1).max(64).describe("Lowercase-hyphen name, unique in its topic; no secrets."), ...memoryFields, sourceObjectiveIds: memoryFields.sourceObjectiveIds.optional(), links: memoryFields.links.optional() }) },
       update: { kind: "write", callers: ["commodore"], input: z.object({ ref: memoryRefSchema.describe("Entry ref to change; alone records a recheck."), title: memoryFields.title.optional(), description: memoryFields.description.optional(), why: memoryFields.why.optional(), how: memoryFields.how.optional(), sourceObjectiveIds: memoryFields.sourceObjectiveIds.optional(), links: memoryFields.links.optional() }) },
       delete: { kind: "write", callers: ["commodore"], input: z.object({ ref: memoryRefSchema.describe("Entry ref to delete."), reason: z.string().trim().min(1).max(200).describe("Why it no longer applies. Deletion is permanent.") }) },
       consolidate: { kind: "write", callers: ["commodore"], input: z.object({}) },

@@ -21,6 +21,8 @@ import {
   memoryContentVersion,
   parseMemoryRef,
   prepareMemoryDirectory,
+  pruneEmptyMemoryDirs,
+  memoryDirectory,
   rebuildMemoryIndex,
   resolveMemoryTopicDir,
   serializeMemoryEntry,
@@ -442,8 +444,8 @@ function appendContainedJsonl(root: string, file: string, record: unknown): void
 export function createCommodoreMemoryConsolidation(options: CommodoreMemoryConsolidationOptions): CommodoreMemoryConsolidation {
   const writeFile = options.writeFile ?? writeFileAtomic;
 
-  const memoryRootFor = (commodoreId: string) => path.join(options.dirFor(commodoreId), "memory");
-  const maintRootFor = (commodoreId: string) => path.join(options.dirFor(commodoreId), MAINT_DIR);
+  const memoryRootFor = (commodoreId: string) => memoryDirectory(options.dirFor(commodoreId), "memory");
+  const maintRootFor = (commodoreId: string) => memoryDirectory(options.dirFor(commodoreId), MAINT_DIR);
   const stateFileFor = (commodoreId: string) => path.join(maintRootFor(commodoreId), STATE_FILE);
   const runsFileFor = (commodoreId: string) => path.join(maintRootFor(commodoreId), RUNS_FILE);
   const changesFileFor = (commodoreId: string) => path.join(maintRootFor(commodoreId), CHANGES_FILE);
@@ -529,7 +531,7 @@ export function createCommodoreMemoryConsolidation(options: CommodoreMemoryConso
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
       throw error;
     }
-    try { fs.rmdirSync(path.dirname(file)); } catch { /* 비어 있지 않으면 그대로 */ }
+    pruneEmptyMemoryDirs(file);
     return true;
   };
 

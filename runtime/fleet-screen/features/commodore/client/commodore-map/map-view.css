@@ -896,6 +896,7 @@
 }
 
 .commodore-map-dot {
+  background: var(--text-primary);
   width: 9px;
   height: 9px;
   border-radius: var(--radius-pill);
@@ -1174,6 +1175,7 @@
 }
 
 .commodore-map-bar {
+  --c: var(--text-primary);
   display: grid;
   grid-template-columns: 72px 1fr 28px;
   gap: 8px;
@@ -1186,6 +1188,8 @@
 .commodore-map-bar[data-branch="crew"] { --c: var(--map-branch-crew); }
 
 .commodore-map-bar .commodore-map-crumb-link {
+  overflow-wrap: anywhere;
+  min-width: 0;
   justify-self: start;
   text-align: left;
 }

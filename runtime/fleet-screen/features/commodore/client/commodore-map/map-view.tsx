@@ -6,7 +6,7 @@ import { PlusGlyph } from "@fleet-console/ui/react";
 import { useAvatarToneOf } from "../../../workspace/client/avatar-accent.js";
 import { commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import type { CommodoreState } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
-import type { MemoryBranch, MemoryEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/memory";
+import { isDefaultMemoryBranch, memoryBranches, type MemoryBranch, type MemoryEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/memory";
 import { loadCommodoreMemory, useCommodoreMemory } from "../commodore-state.js";
 import { MEMORY_BRANCH_LABEL } from "../commodore-memory.js";
 import type { CommodoreMessageKey } from "../i18n/index.js";
@@ -146,7 +146,7 @@ function focusHubClearance(hub: HubOrb): number {
 
 function branchChipLabel(t: T, branch: MapBranchKey): string {
   if (branch === "description") return t("commodore.description.label");
-  return t(MEMORY_BRANCH_LABEL[branch]);
+  return isDefaultMemoryBranch(branch) ? t(MEMORY_BRANCH_LABEL[branch]) : branch;
 }
 
 /**
@@ -254,7 +254,7 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
   const reducedRef = useRef(reduced);
   reducedRef.current = reduced;
 
-  const branchName = useCallback((branch: MemoryBranch): string => t(MEMORY_BRANCH_LABEL[branch]), [t]);
+  const branchName = useCallback((branch: MemoryBranch): string => isDefaultMemoryBranch(branch) ? t(MEMORY_BRANCH_LABEL[branch]) : branch, [t]);
   const labels = useMemo(() => mapDisplayLabels(t, branchName), [t, branchName]);
   // 배치는 링크까지 든 전체 그래프로 한 번만 잡는다 — 종류를 골라 링크가 빠져도 점이 튀어 옮겨 가지 않는다.
   const fullGraph = useMemo(
@@ -276,10 +276,18 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
     [paletteTick, coreTone],
   );
   // 칩 숫자는 노드 수가 아니라 기억·설명 개수다. 목표·링크는 전체 그래프 기준이다.
+  const branches = useMemo(() => memoryBranches(memory.entries), [memory.entries]);
+  useEffect(() => {
+    setPicks((current) => {
+      const valid = new Set([...branches, "description", "link", "objective"]);
+      const next = new Set([...current].filter((key) => valid.has(key)));
+      return next.size === current.size ? current : next;
+    });
+  }, [branches]);
   const chipCounts = useMemo(() => {
-    const counts: Record<MapBranchKey, number> = { description: 0, person: 0, theater: 0, lessons: 0, crew: 0 };
+    const counts: Record<MapBranchKey, number> = Object.create(null);
     counts.description = state.description.text === "" ? 0 : 1;
-    for (const entry of memory.entries) counts[entry.branch] += 1;
+    for (const entry of memory.entries) counts[entry.branch] = (counts[entry.branch] ?? 0) + 1;
     return counts;
   }, [state.description.text, memory.entries]);
   const objectiveCount = useMemo(() => fullGraph.nodes.filter((node) => node.kind === "objective").length, [fullGraph]);
@@ -1609,7 +1617,7 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
                     <span className="commodore-map-n" aria-hidden="true">✕</span>
                   </button>
                 ) : null}
-                {(["person", "theater", "lessons", "crew", "description"] as const).map((branch) => (
+                {[...branches, "description"].map((branch) => (
                   <button
                     key={branch}
                     type="button"
@@ -1622,7 +1630,7 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
                       style={{
                         "--c": branch === "description"
                           ? palette.core
-                          : `var(--map-branch-${branch})`,
+                          : `var(--map-branch-${branch}, var(--text-primary))`,
                       } as React.CSSProperties}
                       aria-hidden="true"
                     />

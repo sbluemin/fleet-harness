@@ -4,7 +4,7 @@ import path from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { MEMORY_BRANCHES, MEMORY_STALE_MS, type MemoryBranch, type MemoryEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/memory";
+import { MEMORY_BRANCHES, MEMORY_STALE_MS, type DefaultMemoryBranch, type MemoryBranch, type MemoryEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/memory";
 import { renderMemoryIndex, writeFileAtomic } from "../features/commodore/host/memory.js";
 import {
   createCommodoreMemoryConsolidation,
@@ -89,7 +89,7 @@ function createHarness(now: () => number = () => 10_000_000) {
 
 /** 고정 합성 66개(32/9/25/0) 모양 — 운영 데이터 없이 크기·노출 계약을 검증한다. */
 function buildSynthetic66Entries(): MemoryEntry[] {
-  const topicsByBranch: Record<Exclude<MemoryBranch, "crew">, readonly string[]> = {
+  const topicsByBranch: Record<Exclude<DefaultMemoryBranch, "crew">, readonly string[]> = {
     person: ["색상 카드", "지도 기호", "점검 순서", "분류 표지", "기본 도형", "공간 배치", "기록 양식"],
     theater: ["색상 카드", "지도 기호", "점검 순서"],
     lessons: ["색상 카드", "지도 기호", "점검 순서", "분류 표지", "기본 도형"],
@@ -112,7 +112,7 @@ function buildSynthetic66Entries(): MemoryEntry[] {
     "soft-shadow",
     "rising-arch",
   ];
-  const counts: Record<Exclude<MemoryBranch, "crew">, number> = { person: 32, theater: 9, lessons: 25 };
+  const counts: Record<Exclude<DefaultMemoryBranch, "crew">, number> = { person: 32, theater: 9, lessons: 25 };
   const entries: MemoryEntry[] = [];
   for (const branch of ["person", "theater", "lessons"] as const) {
     const topics = topicsByBranch[branch];
@@ -198,6 +198,12 @@ describe("commodore wake memory index budget", () => {
     expect(overflow.text).toContain("memory list");
     expect(overflow.text).toContain("memory view");
     expect(overflow.text).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/);
+
+    const distinct = many.map((entry, i) => ({ ...entry, branch: `domain-${String(i).padStart(7, "0")}` }));
+    const crowded = renderWakeMemoryNote(renderMemoryIndex(distinct));
+    expect(crowded.bytes).toBeLessThanOrEqual(MAX_WAKE_MEMORY_BYTES);
+    expect(crowded.totalEntries).toBe(distinct.length);
+    for (const { branch } of distinct) expect(crowded.text).toContain(branch);
 
     const medium = many.slice(0, 60).map((entry, idx) => ({
       ...entry,

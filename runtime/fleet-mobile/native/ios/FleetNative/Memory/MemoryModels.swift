@@ -1,12 +1,74 @@
 import Foundation
 
-/// Canonical fleet-memory branches matching `MEMORY_BRANCHES` in
-/// `runtime/fleet-protocol/features/commodore/shared/contracts/memory.ts`.
-enum MemoryBranch: String, CaseIterable, Codable, Hashable, Sendable {
-  case person
-  case theater
-  case lessons
-  case crew
+/// Validated fleet-memory branch key.
+/// Built-in branches keep their canonical order (`person`, `theater`, `lessons`, `crew`);
+/// additional dynamic branches must be 1–14 lowercase ASCII chars starting with `[a-z]`,
+/// containing `[a-z0-9]` or single internal hyphens, and excluding reserved UI/OS names.
+struct MemoryBranch: RawRepresentable, Codable, Hashable, Sendable {
+  let rawValue: String
+
+  static let person = MemoryBranch(validated: "person")
+  static let theater = MemoryBranch(validated: "theater")
+  static let lessons = MemoryBranch(validated: "lessons")
+  static let crew = MemoryBranch(validated: "crew")
+
+  static let builtIn: [MemoryBranch] = [.person, .theater, .lessons, .crew]
+
+  private static let branchPattern = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/
+  private static let reservedPattern = /^(?:all|description|objective|link|con|prn|aux|nul|com[1-9]|lpt[1-9])$/
+
+  private init(validated: String) {
+    self.rawValue = validated
+  }
+
+  init?(rawValue: String) {
+    guard Self.isValid(rawValue) else { return nil }
+    self.rawValue = rawValue
+  }
+
+  init(from decoder: Decoder) throws {
+    let container = try decoder.singleValueContainer()
+    let raw = try container.decode(String.self)
+    guard let parsed = MemoryBranch(rawValue: raw) else {
+      throw DecodingError.dataCorruptedError(
+        in: container,
+        debugDescription: "Invalid memory branch: \(raw)"
+      )
+    }
+    self = parsed
+  }
+
+  func encode(to encoder: Encoder) throws {
+    var container = encoder.singleValueContainer()
+    try container.encode(rawValue)
+  }
+
+  var isBuiltIn: Bool {
+    Self.builtIn.contains(self)
+  }
+
+  static func isValid(_ value: String) -> Bool {
+    (1...14).contains(value.count)
+      && value.wholeMatch(of: branchPattern) != nil
+      && value.wholeMatch(of: reservedPattern) == nil
+  }
+
+  /// Built-in branches in canonical order, followed by any custom branches present in `entries`
+  /// sorted lexicographically by raw wire key.
+  static func ordered(from entries: [MemoryEntry], includeEmptyBuiltIns: Bool = true) -> [MemoryBranch] {
+    var custom: Set<MemoryBranch> = []
+    var seenBuiltIn: Set<MemoryBranch> = []
+    for entry in entries {
+      if entry.branch.isBuiltIn {
+        seenBuiltIn.insert(entry.branch)
+      } else {
+        custom.insert(entry.branch)
+      }
+    }
+    let head = includeEmptyBuiltIns ? builtIn : builtIn.filter { seenBuiltIn.contains($0) }
+    let tail = custom.sorted { $0.rawValue < $1.rawValue }
+    return head + tail
+  }
 }
 
 enum MemoryStatusFilter: String, CaseIterable, Hashable, Sendable {
@@ -99,11 +161,48 @@ struct MemoryEntry: Codable, Hashable, Identifiable, Sendable {
 
 struct CommodoreMemoryRequest: Encodable, Sendable {
   let commodoreId: String
+  let dynamicBranches: Bool
+
+  init(commodoreId: String, dynamicBranches: Bool = true) {
+    self.commodoreId = commodoreId
+    self.dynamicBranches = dynamicBranches
+  }
+}
+
+private struct FilteredMemoryEntry: Decodable {
+  let entry: MemoryEntry?
+
+  init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: MemoryEntry.CodingKeys.self)
+    _ = try container.decode(String.self, forKey: .ref)
+    let rawBranch = try container.decode(String.self, forKey: .branch)
+    guard MemoryBranch.isValid(rawBranch) else {
+      self.entry = nil
+      return
+    }
+    self.entry = try MemoryEntry(from: decoder)
+  }
 }
 
 struct CommodoreMemoryResponse: Decodable, Sendable {
   let commodoreId: String?
   let entries: [MemoryEntry]
+
+  enum CodingKeys: String, CodingKey {
+    case commodoreId, entries
+  }
+
+  init(commodoreId: String?, entries: [MemoryEntry]) {
+    self.commodoreId = commodoreId
+    self.entries = entries
+  }
+
+  init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    self.commodoreId = try container.decodeIfPresent(String.self, forKey: .commodoreId)
+    let raw = try container.decode([FilteredMemoryEntry].self, forKey: .entries)
+    self.entries = raw.compactMap(\.entry)
+  }
 }
 
 struct MemoryTopicGroup: Hashable, Identifiable, Sendable {
@@ -305,7 +404,7 @@ enum MemoryProjection {
     let visible = entries.filter { entry in
       matchesStatus(entry, filter: statusFilter, nowMs: nowMs) && matchesQuery(entry, query: query)
     }
-    return MemoryBranch.allCases.compactMap { branch in
+    return MemoryBranch.ordered(from: visible, includeEmptyBuiltIns: false).compactMap { branch in
       let inBranch = visible.filter { $0.branch == branch }
       guard !inBranch.isEmpty else { return nil }
       var seenTopics: [String] = []

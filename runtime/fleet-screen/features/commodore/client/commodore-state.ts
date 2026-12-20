@@ -880,7 +880,7 @@ export function loadCommodoreMemory(commodoreId: string): Promise<void> {
   if (!bucket.memories.has(commodoreId)) bucket.memories.set(commodoreId, EMPTY_MEMORY);
   const ticket = (bucket.memoryRequests.get(commodoreId) ?? 0) + 1;
   bucket.memoryRequests.set(commodoreId, ticket);
-  return post<{ readonly entries: readonly MemoryEntry[] }>(client, "/commodore/memory", withBucketLanguage(bucket, { commodoreId }))
+  return post<{ readonly entries: readonly MemoryEntry[] }>(client, "/commodore/memory", withBucketLanguage(bucket, { commodoreId, dynamicBranches: true }))
     .then((page) => ({ entries: page.entries, loaded: true, failed: false }) as CommodoreMemoryView | null)
     .catch((error) => {
       if (bucket.disposed || isConnectionSwitchedError(error)) return null;

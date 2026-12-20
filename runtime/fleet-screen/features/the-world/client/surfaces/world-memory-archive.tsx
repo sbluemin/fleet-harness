@@ -1,6 +1,8 @@
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import {
-  MEMORY_BRANCHES,
+  isDefaultMemoryBranch,
+  memoryBranches,
+  type DefaultMemoryBranch,
   MEMORY_STALE_MS,
 } from "@fleet-console/protocol/features/commodore/shared/contracts/memory";
 import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
@@ -162,7 +164,7 @@ function useEmptyCommodoreMemories(): Readonly<Record<string, WorldCommodoreMemo
   return EMPTY_MEMORY_MAP;
 }
 
-const BRANCH_LABEL_KEYS: Readonly<Record<MemoryBranchFilter, TheWorldMessageKey>> = {
+const BRANCH_LABEL_KEYS: Readonly<Record<"all" | DefaultMemoryBranch, TheWorldMessageKey>> = {
   all: "theWorld.memory.branchAll",
   person: "theWorld.memory.branchPerson",
   theater: "theWorld.memory.branchTheater",
@@ -517,13 +519,8 @@ export const WorldMemoryArchiveContent = memo(function WorldMemoryArchiveContent
     const items: FlattenedMemoryItem[] = [];
     let loaded = 0;
     let failed = 0;
-    const counts: Record<MemoryBranchFilter, number> = {
-      all: 0,
-      person: 0,
-      theater: 0,
-      lessons: 0,
-      crew: 0,
-    };
+    const counts: Record<MemoryBranchFilter, number> = Object.create(null);
+    counts.all = 0;
 
     for (const c of commodores) {
       const state = memoryByCommodore[c.commodoreId];
@@ -541,7 +538,7 @@ export const WorldMemoryArchiveContent = memo(function WorldMemoryArchiveContent
         });
         if (selectedCommodoreId === "all" || selectedCommodoreId === c.commodoreId) {
           counts.all += 1;
-          counts[entry.branch] += 1;
+          counts[entry.branch] = (counts[entry.branch] ?? 0) + 1;
         }
       }
     }
@@ -554,6 +551,12 @@ export const WorldMemoryArchiveContent = memo(function WorldMemoryArchiveContent
       branchCounts: counts,
     };
   }, [commodores, memoryByCommodore, selectedCommodoreId]);
+
+  const branches = useMemo(() => memoryBranches(Object.keys(branchCounts)
+    .filter((key) => key !== "all").map((branch) => ({ branch }))), [branchCounts]);
+  useEffect(() => {
+    if (selectedBranch !== "all" && !branches.includes(selectedBranch)) setSelectedBranch("all");
+  }, [branches, selectedBranch]);
 
   const normalizedQuery = searchQuery.trim().toLowerCase();
 
@@ -592,7 +595,7 @@ export const WorldMemoryArchiveContent = memo(function WorldMemoryArchiveContent
   const handleQuote = useCallback(
     (commodoreId: string, entry: WorldMemoryEntry) => {
       playDistrictSelect();
-      const branchLabel = t(BRANCH_LABEL_KEYS[entry.branch]);
+      const branchLabel = isDefaultMemoryBranch(entry.branch) ? t(BRANCH_LABEL_KEYS[entry.branch]) : entry.branch;
       const draft = buildMemoryQuoteDraft(entry, branchLabel, t("theWorld.memory.quotePrefix"));
       deps.fillCommodoreChatDraft?.(commodoreId, draft, { preserveExisting: true });
       onQuoteToCommodore?.(commodoreId);
@@ -664,7 +667,7 @@ export const WorldMemoryArchiveContent = memo(function WorldMemoryArchiveContent
     const showConsolidateAction = options?.showConsolidateAction ?? true;
     const theaterMatched = options?.theaterMatched ?? false;
     const allowAvatar = options?.allowAvatar ?? false;
-    const branchLabel = t(BRANCH_LABEL_KEYS[entry.branch]);
+    const branchLabel = isDefaultMemoryBranch(entry.branch) ? t(BRANCH_LABEL_KEYS[entry.branch]) : entry.branch;
     const dateLabel = formatShortDate(entry.updated || entry.created, locale);
     const isStale =
       Number.isFinite(entry.verified)
@@ -892,11 +895,12 @@ export const WorldMemoryArchiveContent = memo(function WorldMemoryArchiveContent
 
             <MemorySelect
               ariaLabel={t("theWorld.memory.filterBranchAria")}
+              className="the-world-memory-branch-select"
               testId="world-memory-branch-select"
               value={selectedBranch}
-              options={(["all", ...MEMORY_BRANCHES] as const).map((branch) => ({
+              options={["all", ...branches].map((branch) => ({
                 value: branch,
-                label: `${t(BRANCH_LABEL_KEYS[branch])} (${branchCounts[branch]})`,
+                label: `${branch === "all" || isDefaultMemoryBranch(branch) ? t(BRANCH_LABEL_KEYS[branch]) : branch} (${branchCounts[branch] ?? 0})`,
               }))}
               onChange={(next) => {
                 playDistrictHover();

@@ -1,4 +1,5 @@
-import { MAX_MEMORY_INDEX_PROMPT, MEMORY_BRANCHES, type MemoryBranch } from "./memory.js";
+import { memoryBranches } from "@fleet-console/protocol/features/commodore/shared/contracts/memory";
+import { MAX_MEMORY_INDEX_PROMPT, memoryBranchSchema, type MemoryBranch } from "./memory.js";
 
 /**
  * 깨움 턴용 fleet-memory 목차 렌더러.
@@ -39,7 +40,6 @@ interface TopicGroup {
   readonly items: readonly WakeMemoryIndexItem[];
 }
 
-const BRANCH_SET: ReadonlySet<string> = new Set(MEMORY_BRANCHES);
 const INDEX_ITEM_LINE = /^- \[([^\]]*)\]\(([^/]+)\/[^/]+\/([a-z0-9][a-z0-9-]{0,63})\.md\) — /;
 
 const utf8Bytes = (text: string): number => Buffer.byteLength(text, "utf8");
@@ -55,7 +55,7 @@ export function parseMemoryIndexMarkdown(raw: string): WakeMemoryIndexItem[] | n
   for (const line of normalized.split("\n")) {
     if (line.startsWith("## ")) {
       const candidate = line.slice(3).trim();
-      branch = BRANCH_SET.has(candidate) ? (candidate as MemoryBranch) : null;
+      branch = memoryBranchSchema.safeParse(candidate).success ? candidate : null;
       topic = null;
       continue;
     }
@@ -79,7 +79,7 @@ function groupByBranchAndTopic(items: readonly WakeMemoryIndexItem[]): {
 } {
   const groups: TopicGroup[] = [];
   const byBranch = new Map<MemoryBranch, WakeMemoryIndexItem[]>();
-  for (const branch of MEMORY_BRANCHES) {
+  for (const branch of memoryBranches(items)) {
     const inBranch = items.filter((item) => item.branch === branch);
     if (!inBranch.length) continue;
     byBranch.set(branch, inBranch);
@@ -120,8 +120,8 @@ function renderKeyOnly(groups: readonly TopicGroup[]): string {
 function renderBranchSummary(
   byBranch: ReadonlyMap<MemoryBranch, readonly WakeMemoryIndexItem[]>,
   maxBytes: number,
-): { readonly text: string; readonly exposedEntries: number } {
-  const branches = MEMORY_BRANCHES.filter((branch) => (byBranch.get(branch)?.length ?? 0) > 0);
+): { readonly text: string; readonly exposedEntries: number; readonly exposedBranches: readonly string[] } {
+  const branches = [...byBranch.keys()];
   const fullHeader = "Your fleet-memory index (overflow summary; filter with memory list(branch, topic) and read with memory view):";
   const compactHeader = "Fleet-memory summary (use memory list/view):";
 
@@ -140,6 +140,19 @@ function renderBranchSummary(
 
   const emptyReps = new Map<MemoryBranch, string[]>(branches.map((branch) => [branch, []]));
   const header = utf8Bytes(build(fullHeader, emptyReps)) <= maxBytes ? fullHeader : compactHeader;
+
+  // 최대 200갈래도 이름과 건수를 한 줄씩 전부 싣는다. 더 작은 사용자 예산에서는 완전한 행만 노출한다.
+  if (utf8Bytes(build(header, emptyReps)) > maxBytes) {
+    let text = truncateUtf8Safe(compactHeader, maxBytes);
+    const exposedBranches: string[] = [];
+    for (const branch of branches) {
+      const line = `\n${branch} ${byBranch.get(branch)!.length}`;
+      if (utf8Bytes(text) + utf8Bytes(line) > maxBytes) break;
+      text += line;
+      exposedBranches.push(branch);
+    }
+    return { text, exposedEntries: 0, exposedBranches };
+  }
 
   // 비어 있지 않은 모든 갈래가 공평하게 대표 키를 받도록 라운드 로빈으로 추가한다.
   const cursors = new Map<MemoryBranch, number>(branches.map((branch) => [branch, 0]));
@@ -168,12 +181,7 @@ function renderBranchSummary(
     }
   }
 
-  let text = build(header, emptyReps);
-  if (utf8Bytes(text) > maxBytes) {
-    // 극단적으로 작은 예산에서도 모든 갈래 이름과 건수는 UTF-8 안전 경계 안에서 유지한다.
-    text = truncateUtf8Safe(text, maxBytes);
-  }
-  return { text, exposedEntries };
+  return { text: build(header, emptyReps), exposedEntries, exposedBranches: branches };
 }
 
 /** 코드포인트·서로게이트 쌍을 절대 가리지 않고 UTF-8 바이트 상한 이하로 자른다. */
@@ -237,7 +245,7 @@ export function renderWakeMemoryNote(
   }
 
   const { groups, byBranch } = groupByBranchAndTopic(items);
-  const exposedBranches = MEMORY_BRANCHES.filter((branch) => (byBranch.get(branch)?.length ?? 0) > 0);
+  const exposedBranches = [...byBranch.keys()];
 
   const tier1 = renderTitleKey(groups);
   const tier1Bytes = utf8Bytes(tier1);
@@ -258,6 +266,6 @@ export function renderWakeMemoryNote(
     bytes: utf8Bytes(tier3.text),
     totalEntries: items.length,
     exposedEntries: tier3.exposedEntries,
-    exposedBranches,
+    exposedBranches: tier3.exposedBranches,
   };
 }

@@ -1,6 +1,6 @@
 import { useMemo, useState, type ReactNode } from "react";
 
-import { MEMORY_STALE_MS, type MemoryBranch, type MemoryEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/memory";
+import { memoryBranches, type DefaultMemoryBranch, MEMORY_STALE_MS, type MemoryBranch, type MemoryEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/memory";
 import { useCommodoreMemory } from "./commodore-state.js";
 import type { CommodoreMessageKey } from "./i18n/index.js";
 
@@ -11,15 +11,13 @@ import type { CommodoreMessageKey } from "./i18n/index.js";
  * 지난 항목은 상태 잉크(warn) 점 하나로만 말한다(풀이는 점의 이름표).
  */
 
-/** 서버 `MEMORY_BRANCHES` 와 같은 순서 — 서버 모듈은 파일시스템을 쓰므로 값은 여기 둔다. */
-export const MEMORY_BRANCHES: readonly MemoryBranch[] = ["person", "theater", "lessons", "crew"];
-export const MEMORY_BRANCH_LABEL: Record<MemoryBranch, CommodoreMessageKey> = {
+export const MEMORY_BRANCH_LABEL: Record<DefaultMemoryBranch, CommodoreMessageKey> = {
   person: "commodore.memory.branch.person",
   theater: "commodore.memory.branch.theater",
   lessons: "commodore.memory.branch.lessons",
   crew: "commodore.memory.branch.crew",
 };
-export const MEMORY_BRANCH_HINT: Record<MemoryBranch, CommodoreMessageKey> = {
+export const MEMORY_BRANCH_HINT: Record<DefaultMemoryBranch, CommodoreMessageKey> = {
   person: "commodore.memory.hint.person",
   theater: "commodore.memory.hint.theater",
   lessons: "commodore.memory.hint.lessons",
@@ -100,7 +98,7 @@ export function useCommodoreMemoryTree(theaterId: string, query: string) {
   const now = Date.now();
   const stale = (entry: MemoryEntry) => now - entry.verified > MEMORY_STALE_MS;
   const visible = useMemo(() => memory.entries.filter((entry) => matches(entry, query)), [memory.entries, query]);
-  const branches = useMemo(() => MEMORY_BRANCHES.map((branch) => {
+  const branches = useMemo(() => memoryBranches(visible).map((branch) => {
     const inBranch = visible.filter((entry) => entry.branch === branch);
     const topics = [...new Set(inBranch.map((entry) => entry.topic))].map((topic) => ({ topic, entries: inBranch.filter((entry) => entry.topic === topic) }));
     return { branch, count: inBranch.length, topics };

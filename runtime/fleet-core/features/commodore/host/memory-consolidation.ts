@@ -3,7 +3,7 @@ import { Buffer } from "node:buffer";
 
 import { z } from "zod";
 
-import { MEMORY_BRANCHES, MEMORY_STALE_MS, type MemoryBranch, type MemoryEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/memory";
+import { isDefaultMemoryBranch, MEMORY_BRANCHES, MEMORY_STALE_MS, type MemoryBranch, type MemoryEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/memory";
 import type { ConsoleIsolatedAgentHost } from "../../execution/host/agent/console-resident.js";
 import type { InternalAgentSession } from "../../execution/host/agent/agent-session.js";
 import type { AgentEvent } from "../../execution/shared/agent.js";
@@ -870,8 +870,10 @@ function buildBoundedModelInput(
 
   const splitBudget = Math.max(0, maxInputBytes - BATCH_META_RESERVE_BYTES);
   const rawBatches: PlannedConsolidationBatch[] = [];
-  for (const branch of MEMORY_BRANCHES) {
-    const branchCandidates = candidates.filter((candidate) => candidate.entry.branch === branch);
+  // 작은 사용자 갈래마다 전체 목차와 모델 호출이 반복되지 않도록 하나의 묶음으로 분할한다.
+  for (const branch of [...MEMORY_BRANCHES, "all"]) {
+    const branchCandidates = candidates.filter(({ entry }) =>
+      branch === "all" ? !isDefaultMemoryBranch(entry.branch) : entry.branch === branch);
     if (!branchCandidates.length) continue;
 
     const withFullIndex = packSingleBatch({ ...base, scope: branch }, branchCandidates, gathered, splitBudget);

@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Translate } from "@fleet-console/i18n";
 import { PlusGlyph } from "@fleet-console/ui/react";
 
-import { MEMORY_BRANCHES, MEMORY_STALE_MS, type MemoryBranch, type MemoryEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/memory";
+import { isDefaultMemoryBranch, memoryBranches, MEMORY_STALE_MS, type MemoryBranch, type MemoryEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/memory";
 import type { CommodoreRunStatus, CommodoreState } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import {
   MAP_RECENT_MS,
@@ -232,7 +232,8 @@ function CommanderSummary({
     : countMapExplicitLinks(entries);
   const objectives = statsGraph.nodes.filter((node) => node.kind === "objective").length;
   const filteredEntries = statusFilter ? entries.filter((entry) => matchesStatusFilter(entry, statusFilter, now)) : entries;
-  const max = Math.max(1, ...MEMORY_BRANCHES.map((branch) => filteredEntries.filter((entry) => entry.branch === branch).length));
+  const branches = memoryBranches(entries);
+  const max = Math.max(1, ...branches.map((branch) => filteredEntries.filter((entry) => entry.branch === branch).length));
   const name = (state.alias ?? "").trim() || "commodore";
   const metaLine = [
     facts.model,
@@ -330,7 +331,7 @@ function CommanderSummary({
       <section className="commodore-map-sec" aria-label={t("commodore.map.summary.byBranch")}>
         <h3>{t("commodore.map.summary.byBranch")}</h3>
         <div className="commodore-map-bars">
-          {MEMORY_BRANCHES.map((branch) => {
+          {branches.map((branch) => {
             const count = filteredEntries.filter((entry) => entry.branch === branch).length;
             return (
               <div key={branch} className="commodore-map-bar" data-branch={branch}>
@@ -717,7 +718,7 @@ export function MapPanel({
       <>
         <PanelNav trail={[crumbTop, { label: branchName(node.branch) }]} closeLabel={closeLabel} onSelect={onSelect} onClose={onClose} />
         <h2>{branchName(node.branch)}</h2>
-        <p className="commodore-map-panel-lead">{t(MEMORY_BRANCH_HINT[node.branch])}</p>
+        {isDefaultMemoryBranch(node.branch) && <p className="commodore-map-panel-lead">{t(MEMORY_BRANCH_HINT[node.branch])}</p>}
         <div className="commodore-map-stats">
           {[
             { label: t("commodore.map.stat.memory"), value: branchEntries.length },
