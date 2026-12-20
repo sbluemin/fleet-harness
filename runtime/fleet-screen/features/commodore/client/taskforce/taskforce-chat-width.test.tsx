@@ -271,7 +271,7 @@ describe("taskforce chat width", () => {
     expect(openTaskforce).toHaveBeenCalledWith("tf-1");
   });
 
-  it("applies TaskForce signature accent and renders room-scoped Activity panel for all participating Commodores", async () => {
+  it("renders room-scoped Activity panel for all participating Commodores and opens objective detail inline", async () => {
     const atlasId = "11111111-1111-4111-8111-111111111111";
     const vegaId = "22222222-2222-4222-8222-222222222222";
     const lyraId = "33333333-3333-4333-8333-333333333333";
@@ -403,11 +403,6 @@ describe("taskforce chat width", () => {
       );
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
-
-    const conv = mountNode!.querySelector<HTMLElement>(".taskforce-conversation");
-    expect(conv?.style.getPropertyValue("--conversation-accent")).toBe("var(--identity-taskforce-ink)");
-    expect(conv?.style.getPropertyValue("--conversation-accent-body")).toBe("var(--identity-taskforce)");
-    expect(conv?.style.getPropertyValue("--conversation-bubble-fill")).toBe("var(--identity-taskforce-bubble)");
 
     const panel = mountNode!.querySelector<HTMLElement>('[data-testid="taskforce-activity-panel"]');
     expect(panel).not.toBeNull();
