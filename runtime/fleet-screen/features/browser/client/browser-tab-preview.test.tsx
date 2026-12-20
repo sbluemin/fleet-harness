@@ -1398,8 +1398,8 @@ it("keeps composer tab references in the conversation owner’s space as browser
   await flushMicrotasks();
   const tabs = () => JSON.parse(node.textContent!);
   expect(tabs()).toEqual([
-    { id: "two", title: "Home", domain: "docs.example.com" },
-    { id: "one", title: "Docs", domain: "docs.example.com", faviconUrl: expect.stringMatching(/^fake-media:\/\/srv-local\/api\/v1\/browser\/objectives\/global\/favicon\?tabId=one/) },
+    { id: "two", title: "Home", domain: "docs.example.com", active: true },
+    { id: "one", title: "Docs", domain: "docs.example.com", active: false, faviconUrl: expect.stringMatching(/^fake-media:\/\/srv-local\/api\/v1\/browser\/objectives\/global\/favicon\?tabId=one/) },
   ]);
   expect(node.textContent).not.toContain("private");
   act(() => emitChannel("browser:state", { ...state, tabs: [other, { ...current, title: "Updated" }] }));
