@@ -311,7 +311,6 @@ export function createShellSlot(
     enabled: companionEnabled,
     shortcut: companionShortcut,
     enter() { void bridge.companion.enter().catch(() => undefined); },
-    resume(request) { void bridge.companion.enter({ resume: request }).catch(() => undefined); },
     setEnabled(enabled) {
       const normalized = enabled === true;
       const previous = companionEnabled.get();

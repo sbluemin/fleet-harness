@@ -242,7 +242,6 @@ export type OwnScreenCompanionPort = Pick<
   | "selectDisplay"
   | "setPointerPassthrough"
   | "selectCommodore"
-  | "resolveRoomAnchor"
   | "saveActorPosition"
   | "closeChat"
   | "openMainWindow"
@@ -781,7 +780,7 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
       };
     },
 
-    "companion.enter": ({ resume }) => deps.companion?.enter(resume) ?? { ok: true },
+    "companion.enter": () => deps.companion?.enter() ?? { ok: true },
     "companion.setEnabled": ({ enabled }): CompanionStateSnapshot => {
       if (deps.companion) return deps.companion.setEnabled(enabled);
       return {
@@ -830,8 +829,6 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
         return { ok: false as const, reason };
       }
     },
-
-    "companion.resolveRoomAnchor": (args) => deps.companion?.resolveRoomAnchor(args) ?? { ok: true as const },
 
     "companion.saveActorPosition": (args) => {
       if (deps.companion) return deps.companion.saveActorPosition(args);

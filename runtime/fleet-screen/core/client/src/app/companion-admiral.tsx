@@ -11,7 +11,6 @@ import {
   type AdmiralStyle,
   type AdmiralStyleResponse,
 } from "@fleet-console/protocol/features/admiral/shared/contracts";
-import type { ConversationPosition } from "@fleet-console/protocol/desktop/companion-resume";
 import { AdmiralConversationBody } from "../../../../features/admiral/client/admiral-conversation.js";
 import { collectAdmiralAskItems } from "../../../../features/admiral/client/admiral-decision-dock.js";
 import {
@@ -183,13 +182,12 @@ function DelegationBranch({ branch, branches, language, onSelect }: {
   );
 }
 
-export function CompanionAdmiralChat({ language, switcher, onSelect, onConsole, askNonce, readingPosition }: {
+export function CompanionAdmiralChat({ language, switcher, onSelect, onConsole, askNonce }: {
   readonly language: AdmiralLanguage;
   readonly switcher: ReactNode;
   readonly onSelect: (id: string, label: string) => void;
   readonly onConsole?: () => void;
   readonly askNonce: number;
-  readonly readingPosition?: ConversationPosition;
 }) {
   const snap = useAdmiralSnapshot();
   const settings = useGlobalSettingsStore();
@@ -246,7 +244,7 @@ export function CompanionAdmiralChat({ language, switcher, onSelect, onConsole, 
         <ConversationDockHost.Provider value={host}>
           <div className="conversation-body is-surface">
             {enabled && snap.installed
-              ? <AdmiralConversationBody quickAnswersWhenExpanded language={language} readingPosition={readingPosition} />
+              ? <AdmiralConversationBody quickAnswersWhenExpanded language={language} />
               : <p className="companion-chat-empty" role="status">{settings.loadStatus === "pending"
                 ? t("admiral.rail.loadingMore")
                 : language === "ko" ? "이 서버에서 제독을 사용할 수 없습니다." : "Admiral is unavailable on this server."}</p>}

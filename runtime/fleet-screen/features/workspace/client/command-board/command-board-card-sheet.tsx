@@ -15,11 +15,9 @@ import {
 import type { SharedFolderEntry } from "@fleet-console/protocol/features/objectives/shared/shared-folder";
 
 import { useT } from "../../../../core/client/src/i18n/index.js";
-import { useCompanionResume } from "../../../../core/client/src/integration/companion-resume.js";
 import { useFeatureRegistry } from "../../../../core/client/src/integration/feature-registry-context.js";
 import { useOptionalActiveServerStore } from "../../../../core/client/src/runtime/screen-context.js";
 import { CaptionTipHost, CaptionWorldGlyph } from "../components/caption-actions.js";
-import { CompanionResumeGlyph } from "../components/companion-resume-button.js";
 import { getActiveServer } from "../../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
 import { commodoreAvatarKey, objectiveRecordAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
@@ -637,7 +635,6 @@ function ObjectiveDetailBody({
   const openBriefLink = useObjectiveBriefOpenLink();
   const activeServer = useOptionalActiveServerStore();
   const { theWorld, conversationSurfaces } = useFeatureRegistry();
-  const resume = useCompanionResume();
   const subscribeWorldEnabled = useCallback(
     (listener: () => void) => (theWorld?.subscribeEnabled ? theWorld.subscribeEnabled(listener) : () => {}),
     [theWorld],
@@ -2252,7 +2249,6 @@ function ObjectiveDetailBody({
     && theWorldEnabled
     && !theWorldActive
     && typeof theWorld?.enterObjectiveQuest === "function";
-  const resumeLabel = t("conversation.pill.resumeInCompanion");
   const worldQuestLabel = t("conversation.pill.openInWorld");
   const worldQuestAria = t("conversation.pill.openInWorldAria", { title: objective.title });
 
@@ -2286,18 +2282,6 @@ function ObjectiveDetailBody({
                 onClick={() => { theWorld.enterObjectiveQuest(commodoreId, objective.id); }}
               >
                 <CaptionWorldGlyph />
-              </button>
-            </CaptionTipHost>
-          ) : null}
-          {resume && !hideWorldShortcut && !theWorldActive ? (
-            <CaptionTipHost label={resumeLabel}>
-              <button
-                type="button"
-                className="command-board-icon-btn command-board-companion-btn"
-                aria-label={resumeLabel}
-                onClick={() => resume({ kind: "objective", commodoreId, objectiveId: objective.id })}
-              >
-                <CompanionResumeGlyph />
               </button>
             </CaptionTipHost>
           ) : null}

@@ -9,7 +9,6 @@
  * - Zero Node or Electron imports (Contract R4).
  */
 import { API_CONTRACT_MAJOR, API_CONTRACT_MINOR } from "@fleet-console/protocol/api/contract";
-import type { CompanionResumeRequest } from "@fleet-console/protocol/desktop/companion-resume";
 import type { JoinCause } from "@fleet-console/screen/connection";
 import type { RemoteStreamCapabilities } from "@fleet-console/protocol/foundation/remote-stream/contract";
 import type { ChromeBridgeClient, ChromeSnapshot } from "../bridge/chrome.js";
@@ -281,7 +280,7 @@ export interface DesktopBridgeClient {
   };
   readonly companion: {
     getState(): Promise<CompanionStateSnapshot>;
-    enter(input?: { readonly resume: CompanionResumeRequest }): Promise<{ readonly ok: true }>;
+    enter(): Promise<{ readonly ok: true }>;
     setEnabled(input: { readonly enabled: boolean }): Promise<CompanionStateSnapshot>;
     setShortcut(input: CompanionSetShortcutInput): Promise<CompanionStateSnapshot>;
     summonChat(): Promise<{ readonly ok: true }>;
@@ -1800,8 +1799,8 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
         record("companion.getState", {});
         return companionState;
       },
-      async enter(input) {
-        record("companion.enter", input ?? {});
+      async enter() {
+        record("companion.enter", {});
         if (companionState.enabled) {
           companionState = { ...companionState, overlayVisible: true, mainWindowVisible: false };
           companionStateChanged.emit(companionState);
