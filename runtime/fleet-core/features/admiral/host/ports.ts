@@ -1,14 +1,11 @@
 import type { AdmiralQuery, AdmiralQueryInbox } from "../../commodore/host/admiral-query.js";
+import type { ResidentImage } from "../../execution/host/agent/resident-attachments.js";
 import type { AgentWorkspace } from "../../execution/host/agent/console-resident.js";
 import type { AdmiralCommodoreObjectiveSummary, AdmiralOpenAsk } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import type { CommodoreTranscriptEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 
 /** 위임에 함께 실을 사람 이미지 — 제독 기록의 보존 사본에서 읽은 바이트다. */
-export interface AdmiralForwardImage {
-  readonly id: string;
-  readonly mime: "image/png" | "image/jpeg" | "image/gif" | "image/webp";
-  readonly bytes: Uint8Array;
-}
+export type AdmiralForwardImage = ResidentImage;
 
 export interface AdmiralCommodoreOpenAsk extends AdmiralOpenAsk {
   readonly admiralDelegationId?: string;
