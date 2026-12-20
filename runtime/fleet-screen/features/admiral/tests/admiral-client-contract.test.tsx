@@ -664,6 +664,8 @@ describe("admiral client state, ask answering, proactive report, and @-reference
     );
     let serverStyle: AdmiralStyle = DEFAULT_ADMIRAL_STYLE;
     let serverPersisted = false;
+    let holdNextStyleGet = false;
+    let releaseHeldStyleGet: (() => void) | null = null;
     const stylePosts: Record<string, unknown>[] = [];
     let channelHandler: ((event: unknown) => void) | null = null;
 
@@ -675,6 +677,14 @@ describe("admiral client state, ask answering, proactive report, and @-reference
       api: {
         fetch: async (path: string, init?: RequestInit) => {
           if (path === "/admiral/style" && (!init?.method || init.method === "GET")) {
+            if (holdNextStyleGet) {
+              holdNextStyleGet = false;
+              const snapshotResponse = { style: { ...serverStyle }, persisted: serverPersisted, updatedAt: 1000 };
+              await new Promise<void>((resolve) => {
+                releaseHeldStyleGet = resolve;
+              });
+              return Response.json(snapshotResponse);
+            }
             return Response.json({ style: serverStyle, persisted: serverPersisted, updatedAt: 1000 });
           }
           if (path === "/admiral/style" && init?.method === "POST") {
@@ -794,5 +804,27 @@ describe("admiral client state, ask answering, proactive report, and @-reference
     expect(readAdmiralStyle()).toEqual(serverStyle);
     expect(sharedCanvas().dataset.starHat).toBe("admiral");
     expect(sharedCanvas().dataset.starTone).toBe("moss");
+
+    // 4. Stale in-flight GET completing after a live SSE style update must NOT revert the live update
+    holdNextStyleGet = true;
+    const staleLoad = loadAdmiralStyle();
+    await vi.waitFor(() => {
+      expect(releaseHeldStyleGet).not.toBeNull();
+    });
+    act(() => {
+      channelHandler?.({
+        op: "style",
+        style: { tone: "teal", hat: "explorer", cape: "forest", trail: "stardust" },
+        persisted: true,
+        updatedAt: 4000,
+      });
+    });
+    await act(async () => {
+      releaseHeldStyleGet?.();
+      await staleLoad;
+    });
+    expect(readAdmiralStyle()).toEqual({ tone: "teal", hat: "explorer", cape: "forest", trail: "stardust" });
+    expect(sharedCanvas().dataset.starHat).toBe("explorer");
+    expect(getWorldStoreSnapshot().admiralStyle.hat).toBe("explorer");
   });
 });

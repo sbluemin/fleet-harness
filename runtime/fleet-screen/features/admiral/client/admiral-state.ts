@@ -493,6 +493,12 @@ function handleAdmiralEvent(raw: unknown): void {
       const nextStyle = event.state.style ? sanitizeAdmiralStyle(event.state.style) : snapshot.style;
       const nextStylePersisted = event.state.stylePersisted ?? snapshot.stylePersisted;
       const shouldAdoptStyle = event.state.style !== undefined && (nextStylePersisted || !snapshot.styleLoaded);
+      if (shouldAdoptStyle) {
+        styleMutationSeq += 1;
+        if (nextStylePersisted) {
+          clearLegacyAdmiralStyle();
+        }
+      }
       update({
         state: event.state,
         loaded: true,
@@ -503,6 +509,10 @@ function handleAdmiralEvent(raw: unknown): void {
       break;
     }
     case "style": {
+      styleMutationSeq += 1;
+      if (event.persisted) {
+        clearLegacyAdmiralStyle();
+      }
       const nextStyle = sanitizeAdmiralStyle(event.style);
       applyStyleSnapshot(nextStyle, event.persisted, true);
       break;
