@@ -1041,8 +1041,10 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       } else {
         entry = appendTranscript({ kind: "message", text, references });
       }
-      // 이미지가 있는 요청은 별도 턴에서 보낸다. 텍스트 전용 조향 경로에서 첨부를 잃지 않는다.
-      const steered = !images && turnActive && activeHuman && sessionInputsCurrent() && !deps.store.listDelegations().some((item) => item.openAsks?.length) && session?.steer?.(prompt, `steer_${entry.seq}`);
+      // 이미지는 별도 턴에서 보낸다. 뒤따르는 설명이 대기 중인 이미지보다 먼저 전달되지 않도록 한다.
+      const steered = !images && pendingQueue.length === 0 && turnActive && activeHuman && sessionInputsCurrent()
+        && !deps.store.listDelegations().some((item) => item.openAsks?.length)
+        && session?.steer?.(prompt, `steer_${entry.seq}`);
       if (steered) activeSourceMessageSeq = entry.seq;
       else pendingQueue.push({ prompt, human: true, sourceMessageSeq: entry.seq, ...(images ? { images } : {}) });
       void drainQueue();

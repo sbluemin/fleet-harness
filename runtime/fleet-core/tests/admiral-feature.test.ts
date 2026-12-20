@@ -687,7 +687,7 @@ describe("experimental Admiral feature contract", () => {
     await host.dispose();
   });
 
-  it("finishes an active Admiral turn before using refreshed global plugins for an inline request with an image", async () => {
+  it("keeps image follow-ups in order across an active turn and refreshes global plugins", async () => {
     const dir = makeTempDir();
     const harness = createHttpHarness();
     const sessions: ConsoleResidentOptions[] = [];
@@ -733,11 +733,12 @@ describe("experimental Admiral feature contract", () => {
       admiral.runtime.sendMessage("First");
       await vi.waitFor(() => expect(sent).toHaveLength(1));
       expect(sessions[0]?.workspace?.plugins?.[0]?.path).toBe(path.join(dir, "0"));
-      revision++;
       const route = admiral.routes.find((r) => r.path === ADMIRAL_API_PATHS.message)!;
       harness.setBody({ text: "Use \uFFFC", attachmentIds: [id], references: [{ kind: "plugin", id: "demo@test" }] });
       await route.handler({ req: harness.req(), res: harness.res(), pathname: route.path });
+      admiral.runtime.sendMessage("Describe the previous image");
       expect(steer).not.toHaveBeenCalled();
+      revision++;
       expect(dispose).not.toHaveBeenCalled();
       release();
       await admiral.runtime.waitForIdle();
@@ -746,7 +747,8 @@ describe("experimental Admiral feature contract", () => {
         { type: "text", text: expect.stringContaining('[@p1] {"id":"demo@test","name":"Demo"}') },
         { type: "image", source: { type: "base64", media_type: "image/png", data: png.toString("base64") } },
       ]);
-      const message = admiral.store.transcriptRead().entries.findLast((entry) => entry.kind === "message");
+      expect(sent[2]).toContain("Describe the previous image");
+      const message = admiral.store.transcriptRead().entries.find((entry) => entry.kind === "message" && entry.images);
       const messageId = message?.kind === "message" && message.images?.messageId;
       if (!messageId) throw new Error("missing image owner");
       expect(admiral.store.images.read("admiral", messageId, id)?.bytes).toEqual(png);
