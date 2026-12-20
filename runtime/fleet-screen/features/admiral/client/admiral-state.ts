@@ -492,11 +492,12 @@ function handleAdmiralEvent(raw: unknown): void {
     case "state": {
       const nextStyle = event.state.style ? sanitizeAdmiralStyle(event.state.style) : snapshot.style;
       const nextStylePersisted = event.state.stylePersisted ?? snapshot.stylePersisted;
+      const shouldAdoptStyle = event.state.style !== undefined && (nextStylePersisted || !snapshot.styleLoaded);
       update({
         state: event.state,
         loaded: true,
         error: null,
-        ...(event.state.style ? { style: nextStyle, stylePersisted: nextStylePersisted, styleLoaded: true } : {}),
+        ...(shouldAdoptStyle ? { style: nextStyle, stylePersisted: nextStylePersisted } : {}),
       });
       scheduleAutoSettleIfComplete(event.state);
       break;
@@ -680,20 +681,22 @@ export function installAdmiralState(nextDeps: AdmiralRuntimeDeps): () => void {
 
 export async function loadAdmiralState(language?: "en" | "ko"): Promise<AdmiralStateView | null> {
   if (!deps || !isAdmiralExperimentEnabled()) return null;
+  const seqBefore = styleMutationSeq;
   update({ loading: true, error: null });
   try {
     const state = await postAdmiralJson<AdmiralStateView>(
       ADMIRAL_API_PATHS.state,
       language ? { language } : {},
     );
-    const nextStyle = state.style ? sanitizeAdmiralStyle(state.style) : snapshot.style;
-    const nextStylePersisted = state.stylePersisted ?? snapshot.stylePersisted;
+    const canAdoptStyle = seqBefore === styleMutationSeq && state.style !== undefined && (state.stylePersisted === true || !snapshot.styleLoaded);
+    const nextStyle = canAdoptStyle ? sanitizeAdmiralStyle(state.style) : snapshot.style;
+    const nextStylePersisted = canAdoptStyle ? (state.stylePersisted ?? snapshot.stylePersisted) : snapshot.stylePersisted;
     update({
       state,
       loaded: true,
       loading: false,
       error: null,
-      ...(state.style ? { style: nextStyle, stylePersisted: nextStylePersisted, styleLoaded: true } : {}),
+      ...(canAdoptStyle ? { style: nextStyle, stylePersisted: nextStylePersisted } : {}),
     });
     scheduleAutoSettleIfComplete(state);
     return state;
@@ -710,6 +713,7 @@ export async function loadAdmiralStyle(): Promise<AdmiralStyle | null> {
   if (inFlightStyleLoad && inFlightStyleLoad.epoch === epoch) {
     return inFlightStyleLoad.promise;
   }
+  const seqBefore = styleMutationSeq;
   let promise: Promise<AdmiralStyle | null> | null = null;
   promise = (async (): Promise<AdmiralStyle | null> => {
     try {
@@ -722,6 +726,7 @@ export async function loadAdmiralStyle(): Promise<AdmiralStyle | null> {
         if (legacyRaw !== null) {
           clearLegacyAdmiralStyle();
         }
+        if (seqBefore !== styleMutationSeq) return snapshot.style;
         applyStyleSnapshot(serverStyle, true, true);
         return serverStyle;
       }
@@ -735,6 +740,10 @@ export async function loadAdmiralStyle(): Promise<AdmiralStyle | null> {
         }
         if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
           const migrated = sanitizeAdmiralStyle(parsed);
+          if (seqBefore !== styleMutationSeq) {
+            clearLegacyAdmiralStyle();
+            return snapshot.style;
+          }
           try {
             const saved = await postAdmiralJson<AdmiralStyleResponse>(ADMIRAL_API_PATHS.style, {
               ...migrated,
@@ -742,11 +751,12 @@ export async function loadAdmiralStyle(): Promise<AdmiralStyle | null> {
             });
             if (epoch !== snapshot.connectionEpoch) return null;
             clearLegacyAdmiralStyle();
+            if (seqBefore !== styleMutationSeq) return snapshot.style;
             const finalStyle = sanitizeAdmiralStyle(saved.style);
             applyStyleSnapshot(finalStyle, saved.persisted, true);
             return finalStyle;
           } catch {
-            if (epoch !== snapshot.connectionEpoch) return null;
+            if (epoch !== snapshot.connectionEpoch || seqBefore !== styleMutationSeq) return null;
             applyStyleSnapshot(migrated, false, true);
             return migrated;
           }
@@ -755,6 +765,7 @@ export async function loadAdmiralStyle(): Promise<AdmiralStyle | null> {
         }
       }
 
+      if (seqBefore !== styleMutationSeq) return snapshot.style;
       applyStyleSnapshot(serverStyle, false, true);
       return serverStyle;
     } catch {
