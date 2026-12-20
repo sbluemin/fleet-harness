@@ -63,15 +63,15 @@ const ButtonProps = z.object({ label: z.string(), action: z.union([steps.OpenUrl
 const ActionsProps = z.object({ items: z.array(ButtonProps) });
 const FormProps = z.object({ fields: z.array(z.union([InputProps, SelectProps])), template: z.string(), submit: z.string() });
 
-// Tabs·Collapsible 안에는 중첩 컨테이너와 Form/Checklist 를 두지 않는다 — 평탄하고 예측 가능한 깊이를 지킨다.
+// Tab 안에서만 한 단계 더 접을 수 있다. Collapsible 은 잎 요소만 받아 재귀 중첩을 막는다.
 const LeafChildUnion = z.union([
   StatsProps, StepsProps, BarsProps, TableProps, FactsProps, CalloutProps, ProgressProps,
   TimelineProps, CompareProps, TagsProps, SparklinesProps, EntityCardProps, EntityListProps,
   SnippetProps, BreakdownProps, ActionsProps, ButtonProps,
 ]);
-const TabProps = z.object({ label: z.string(), children: z.array(LeafChildUnion) });
-const TabsProps = z.object({ items: z.array(TabProps) });
 const CollapsibleProps = z.object({ label: z.string(), children: z.array(LeafChildUnion), open: z.boolean().optional() });
+const TabProps = z.object({ label: z.string(), children: z.array(z.union([LeafChildUnion, CollapsibleProps])) });
+const TabsProps = z.object({ items: z.array(TabProps) });
 
 const CardProps = z.object({
   title: z.string(),
@@ -132,6 +132,7 @@ export const LEAF_CHILD_NAMES = [
   "Timeline", "Compare", "Tags", "Sparklines", "EntityCard", "EntityList",
   "Snippet", "Breakdown", "Actions", "Button",
 ] as const;
+export const TAB_CHILD_NAMES = [...LEAF_CHILD_NAMES, "Collapsible"] as const;
 export const CARD_CHILD_NAMES = [
   ...LEAF_CHILD_NAMES, "Choices", "Form", "Checklist", "Tabs", "Collapsible",
 ] as const;
@@ -241,7 +242,7 @@ const LIMITS: Readonly<Record<string, z.ZodType>> = {
   Checklist: z.object({ items: z.array(element("CheckItem")).min(2).max(8), template: z.string(), submit: line(24) }),
   CheckItem: checkItemLimit,
   Tabs: z.object({ items: z.array(element("Tab")).min(2).max(4) }),
-  Tab: z.object({ label: short(24), children: z.array(element(...LEAF_CHILD_NAMES)).min(1).max(4) }),
+  Tab: z.object({ label: short(24), children: z.array(element(...TAB_CHILD_NAMES)).min(1).max(4) }),
   Collapsible: z.object({ label: line(60), children: z.array(element(...LEAF_CHILD_NAMES)).min(1).max(4), open: z.boolean().nullish() }),
   Snippet: z.object({ label: line(60), code: multiline(1200, 16), kind: z.enum(SNIPPET_KINDS).nullish() }),
   Breakdown: z.object({ label: line(80), segments: z.array(element("Segment")).min(2).max(6), note: text.nullish() }),

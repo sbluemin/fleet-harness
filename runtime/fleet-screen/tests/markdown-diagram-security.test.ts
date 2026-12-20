@@ -924,6 +924,25 @@ describe("openui hydrator containment", () => {
     expect(container.querySelector("[data-openui-owned]")).toBeNull();
   });
 
+  it("keeps the activity card when the first tab contains only expandable details", async () => {
+    const [block] = await hydrated([
+      "```openui-lang",
+      'root = Card("활동", [Tabs([Tab("진행 중 3", [Collapsible("🚀 플릿 정식 릴리스", [Facts([Fact("보리", "목표 2개 진행 중")]), Progress("정식 버전 배포", 4, 5), Progress("모바일 테스터 배포", 2, 3)], true), Collapsible("🧠 사령관 메모리 자율화", [Facts([Fact("보리", "코어 설계 및 구현"), Fact("모바일", "모바일 호환성 검증")]), Progress("메모리 분류 자율화", 5, 9), Progress("모바일 신경망 호환", 1, 3)], true), Collapsible("🔎 경쟁 제품 리서치", [Facts([Fact("웹사이트 리서처", "자료 수집 중")])], false)]), Tab("최근 완료", [Callout("제독 도구 토큰 최적화 · 56.3% 절감", "good"), Callout("브라우저 로그인 지침 개선", "good")])])])',
+      "```",
+    ].join("\n"));
+    expect(block!.dataset.openuiState).toBe("rendered");
+    const tabs = block!.querySelectorAll<HTMLButtonElement>('[role="tab"]');
+    expect(Array.from(tabs, (tab) => tab.textContent)).toEqual(["진행 중 3", "최근 완료"]);
+    const details = block!.querySelectorAll(".openui-collapsible-trigger");
+    expect(Array.from(details, (item) => item.getAttribute("aria-expanded"))).toEqual(["true", "true", "false"]);
+    expect(Array.from(block!.querySelectorAll(".openui-progress .openui-bar-value"), (item) => item.textContent)).toEqual(["4/5", "2/3", "5/9", "1/3"]);
+    tabs[1]!.click();
+    await waitFor(() => tabs[1]!.getAttribute("aria-selected") === "true");
+    expect(Array.from(block!.querySelectorAll(".openui-callout-text"), (item) => item.textContent)).toEqual([
+      "제독 도구 토큰 최적화 · 56.3% 절감", "브라우저 로그인 지침 개선",
+    ]);
+  });
+
   // 새 컴포넌트(EntityCard·Actions·Checklist·Tabs·Collapsible·Snippet·Breakdown)의 보안·포함·초안 경계.
   it("contains entity resolution, draft port separation, checklists, disclosure nesting, snippets, and breakdowns", async () => {
     const { composeChecklistDraft } = await import("@fleet-console/markdown/openui");
@@ -956,7 +975,7 @@ describe("openui hydrator containment", () => {
         "```",
       ].join("\n"),
       ["```openui-lang", 'root = Card("x", [Button("잘못된 초안", @OpenUrl("https://example.com/"), "draft")])', "```"].join("\n"),
-      ["```openui-lang", 'root = Card("중첩", [Tabs([Tab("A", [Collapsible("안쪽", [Callout("차단")]), Callout("유지")]), Tab("B", [Form([Input("a", "A")], "A {a}", "보내기"), Callout("유지2")])])])', "```"].join("\n"),
+      ["```openui-lang", 'root = Card("중첩", [Tabs([Tab("A", [Collapsible("바깥", [Collapsible("안쪽", [Callout("차단")]), Callout("유지")]), Form([Input("a", "A")], "A {a}", "보내기"), Tabs([Tab("X", [Callout("X")]), Tab("Y", [Callout("Y")])])]), Tab("B", [Callout("유지2")])])])', "```"].join("\n"),
       ["```openui-lang", 'root = Card("체크", [Checklist([CheckItem("A", null, true), CheckItem("B", null, false)], "1: {selected}", "보내기"), Checklist([CheckItem("C", null, true), CheckItem("D", null, false)], "2: {selected}", "보내기")])', "```"].join("\n"),
       ["```openui-lang", 'root = Card("분포", [Breakdown("비어 있음", [Segment("A", 0, "good"), Segment("B", -1, "bad")])])', "```"].join("\n"),
     ].join("\n\n"), { reply, draft, open });
@@ -987,9 +1006,10 @@ describe("openui hydrator containment", () => {
 
     // @OpenUrl + "draft" 조합은 거부되어 원문만 펼칠 수 있다.
     expect(refusedDraftOpen!.dataset.openuiState).toBe("fallback");
-    // Tabs 안의 중첩 Collapsible·Form 은 정제에서 제거되고 안전한 Callout 만 남는다.
+    // Tab 안의 Form·Tabs 와 두 번째 깊이의 Collapsible 만 제거한다.
     expect(nestedDisclosure!.dataset.openuiState).toBe("rendered");
-    expect(nestedDisclosure!.querySelector(".openui-collapsible, .openui-form")).toBeNull();
+    expect(nestedDisclosure!.querySelectorAll(".openui-collapsible")).toHaveLength(1);
+    expect(nestedDisclosure!.querySelector(".openui-tabpanel .openui-tabs, .openui-form")).toBeNull();
     expect(nestedDisclosure!.querySelector(".openui-callout-text")?.textContent).toBe("유지");
     // 카드당 Checklist 는 최대 1개만 허용한다.
     expect(doubleChecklist!.dataset.openuiState).toBe("rendered");

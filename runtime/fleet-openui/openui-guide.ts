@@ -27,8 +27,8 @@ export const OPENUI_GUIDE = `# Visual blocks
   Timeline(items: Moment[]); Moment(time, label, state?, note?)   // up to 12 timed events
   Tags(items: Tag[]); Tag(label, tone?)   // up to 12 labels, each <= 32 chars
   Snippet(label, code, kind?: "path" | "command" | "diff" | "code")   // copyable path, command or short diff (<= 16 lines, <= 1200 chars)
-  Tabs(items: Tab[]); Tab(label, children[])   // 2-4 tabs, each 1-4 static children (no nested Tabs/Collapsible/Form/Checklist)
-  Collapsible(label, children[], open?: boolean)   // expandable detail section, 1-4 static children
+  Tabs(items: Tab[]); Tab(label, children[])   // 2-4 tabs, 1-4 static items each. Prefer Facts/Progress directly in Tab.
+  Collapsible(label, children[], open?: boolean)   // 1-4 static items. Keep Tabs, Form and Checklist at Card level; for mobile keep Collapsible there too.
   Checklist(items: CheckItem[], template, submit); CheckItem(label, value?, checked?: boolean, note?)   // 2-8 items; template <= 160 chars uses {selected} once, never / or @
   Form(fields: (Input | Select)[], template, submit); Input(name, label, placeholder?); Select(name, label, options: string[])   // one Form per card; 1-4 fields with unique names matching [a-z][a-z0-9_]{0,15}; template <= 160 chars uses every field as {name}, never / or @; never ask for secrets
 - Optional prose may be omitted, null or blank; use null to skip other optional arguments, not an empty enum/action.
