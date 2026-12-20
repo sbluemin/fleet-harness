@@ -13,6 +13,7 @@ import {
 import {
   computeVillageTrophyStatuePos,
   computeVillageWindmillPos,
+  WORLD_ADMIRAL_ACTOR_ID,
   WORLD_CAMPFIRE_BENCH_POS,
   WORLD_GUILD_HALL_POS,
   WORLD_ROUNDTABLE_POS,
@@ -21,6 +22,7 @@ import {
   type WorldActorPanelMode,
   type WorldActorSpec,
   type WorldAdmiralHat,
+  type WorldAdmiralLiveState,
   type WorldAdmiralStyle,
   type WorldCommodoreMemoryState,
   type WorldDevelopmentTier,
@@ -102,7 +104,9 @@ import {
   suspendTheWorld,
   openActorDialogue,
   openActorPanel,
+  openActorPanelFromAdmiral,
   openActorRadialMenu,
+  openAdmiralCommandRoom,
   openAdmiralCustomizer,
   openDistrictContextMenu,
   openGazette,
@@ -552,6 +556,24 @@ export const WorldPondCard = memo(function WorldPondCard({
 
 const NOOP_SUBSCRIBE = () => () => {};
 
+const FALLBACK_ADMIRAL_LIVE_STATE: WorldAdmiralLiveState = Object.freeze({
+  enabled: false,
+  starState: "idle",
+  starReason: null,
+  hasError: false,
+  activeTasks: 0,
+  working: false,
+  openAsksCount: 0,
+  openAsksByCommodoreId: Object.freeze({}),
+  openAsks: Object.freeze([]),
+  workingCommodoreIds: Object.freeze([]),
+  latestBeam: null,
+});
+
+function useFallbackAdmiralLive(): WorldAdmiralLiveState {
+  return FALLBACK_ADMIRAL_LIVE_STATE;
+}
+
 export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps }) {
   const store = useWorldStore();
   const isSuspended = store.lifecycle === "suspended";
@@ -559,7 +581,9 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   const currentZone = useCurrentZone();
   const mailboxReadKeys = useMailboxReadKeys();
   const releasedFishIds = useReleasedFishIds();
-  const snapshot = useWorldSnapshot(deps, isForeground);
+  const readAdmiralLive = deps.useWorldAdmiralLive ?? useFallbackAdmiralLive;
+  const admiralLive = readAdmiralLive();
+  const snapshot = useWorldSnapshot(deps, isForeground, admiralLive.openAsksByCommodoreId);
   const questBoardData = deps.useWorldQuestBoard(snapshot.actors);
   const readTaskforces = deps.useWorldTaskforces ?? useFallbackTaskforces;
   const taskforces = readTaskforces();
@@ -2286,6 +2310,45 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     runtimeRef.current?.setAdmiralStyle(store.admiralStyle);
   }, [store.admiralStyle]);
 
+  // 단일 제독(`playerRig` = 제독) 4상태 오라·위임 openAsks·유휴 트릭 억제 상태 동기화
+  useEffect(() => {
+    runtimeRef.current?.setAdmiralLiveState({
+      enabled: admiralLive.enabled,
+      starState: admiralLive.starState,
+      hasError: admiralLive.hasError,
+      openAsksCount: admiralLive.openAsksCount,
+      openAsksByCommodoreId: admiralLive.openAsksByCommodoreId,
+      workingCommodoreIds: admiralLive.workingCommodoreIds,
+      suppressIdleTricks: store.sittingAtCampfire || store.photoMode || store.overviewMode,
+    });
+  }, [
+    admiralLive.enabled,
+    admiralLive.hasError,
+    admiralLive.openAsksByCommodoreId,
+    admiralLive.openAsksCount,
+    admiralLive.starState,
+    admiralLive.workingCommodoreIds,
+    store.overviewMode,
+    store.photoMode,
+    store.sittingAtCampfire,
+  ]);
+
+  const lastLiveBeamNonceRef = useRef(0);
+  useEffect(() => {
+    const beam = admiralLive.latestBeam;
+    if (!beam || beam.nonce === lastLiveBeamNonceRef.current) return;
+    lastLiveBeamNonceRef.current = beam.nonce;
+    runtimeRef.current?.triggerAdmiralDelegationBeam(beam.commodoreId, beam.kind);
+  }, [admiralLive.latestBeam]);
+
+  const lastStoreBeamNonceRef = useRef(0);
+  useEffect(() => {
+    const beam = store.admiralDelegationBeam;
+    if (!beam || beam.nonce === lastStoreBeamNonceRef.current) return;
+    lastStoreBeamNonceRef.current = beam.nonce;
+    runtimeRef.current?.triggerAdmiralDelegationBeam(beam.commodoreId, beam.kind);
+  }, [store.admiralDelegationBeam]);
+
   useEffect(() => {
     runtimeRef.current?.setCommodoreGifts(store.commodoreGifts);
   }, [store.commodoreGifts]);
@@ -3485,6 +3548,48 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     }
   }, [store.interactionMode]);
 
+  const handleOpenAdmiralCommandRoom = useCallback(() => {
+    if (!admiralLive.enabled) return;
+    openAdmiralCommandRoom();
+  }, [admiralLive.enabled]);
+
+  const handleOpenAdmiralAsk = useCallback((delegationId: string, askId: string) => {
+    deps.focusAdmiralDelegatedAsk?.(delegationId, askId);
+    openAdmiralCommandRoom();
+  }, [deps]);
+
+  const handleDrilldownFromAdmiral = useCallback((
+    commodoreId: string,
+    options?: { readonly askId?: string | undefined; readonly objectiveId?: string | undefined },
+  ) => {
+    const actorId = `commodore:${commodoreId}`;
+    openActorPanelFromAdmiral(actorId, "chat", options?.objectiveId ?? null);
+    if (options?.askId) {
+      deps.focusCommodoreAsk?.(commodoreId, options.askId);
+    }
+    const approached = runtimeRef.current?.approachActor(actorId, { animate: true }) ?? false;
+    if (!approached) {
+      const village = snapshot.villages.find((v) => v.commodoreId === commodoreId);
+      if (village) {
+        runtimeRef.current?.teleportToVillage(village);
+      }
+    }
+  }, [deps, snapshot.villages]);
+
+  const handleOpenObjectiveFromAdmiral = useCallback((objectiveId: string, commodoreId?: string | null) => {
+    const resolvedCid = commodoreId ?? deps.resolveObjectiveCommodoreId?.(objectiveId) ?? null;
+    if (resolvedCid) {
+      handleDrilldownFromAdmiral(resolvedCid, { objectiveId });
+      return;
+    }
+    deps.openObjectiveInConsole("", objectiveId);
+    suspendTheWorld();
+  }, [deps, handleDrilldownFromAdmiral]);
+
+  const handleOpenTaskforceFromAdmiral = useCallback((taskforceId: string) => {
+    openRoundtableMeeting(taskforceId);
+  }, []);
+
   // 전역 키보드 단축키 (`use-world-shortcuts.ts`)
   useWorldShortcuts({
     enabled: isForeground,
@@ -3505,6 +3610,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     onOpenRoundtable: handleOpenRoundtable,
     onOpenWindmill: handleOpenWindmillRoutineBoard,
     onOpenTrophyStatue: handleOpenTrophyStatue,
+    onOpenAdmiralCommandRoom: admiralLive.enabled ? handleOpenAdmiralCommandRoom : undefined,
     onStartFishing: handleStartFishing,
     onReelFishing: handleReelFishing,
     onCancelFishing: handleCancelFishing,
@@ -4017,7 +4123,13 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       return;
     }
 
-    // 클릭 우선순위: 1. 캐릭터 → 2. 3D 퀘스트 게시판 → 3. 3D 함대 우체통 → 4. 모닥불 벤치 → 5. 길드 회관(상황실) → 6. Theater 구역 → 7. 빈 땅 해제
+    // 클릭 우선순위: 0. 내 캐릭터(단일 제독 활성 시 제독 지휘실) → 1. 캐릭터 → 2. 3D 퀘스트 게시판 → 3. 3D 함대 우체통 → 4. 모닥불 벤치 → 5. 길드 회관(상황실) → 6. Theater 구역 → 7. 빈 땅 해제
+    if (admiralLive.enabled && runtimeRef.current?.pickPlayerAt(e.clientX, e.clientY)) {
+      playDistrictSelect();
+      openAdmiralCommandRoom();
+      return;
+    }
+
     const hitActorId = runtimeRef.current?.pickActorAt(e.clientX, e.clientY) ?? null;
     if (hitActorId) {
       playMongleChirp();
@@ -5620,7 +5732,8 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     }
   }, [activeRoundtableLive, activeRoundtableTaskforceId, roundtableParticipants, store.lifecycle]);
 
-  const panelMode = selectedActor !== null ? resolveDrawerMode(store.interactionMode) : null;
+  const isAdmiralSelected = admiralLive.enabled && store.selectedActorId === WORLD_ADMIRAL_ACTOR_ID;
+  const panelMode = (selectedActor !== null || isAdmiralSelected) ? resolveDrawerMode(store.interactionMode) : null;
   /** 좌측(사이드바 오른쪽) 풀하이트 인월드 드로어(사령관 작전 수첩·원탁 회의) 중 하나가 열려 있는지. */
   const worldDrawerOpen = panelMode !== null || roundtableMeetingOpen;
   const activeDrawerVillage = useMemo(() => {
@@ -5907,7 +6020,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     && selectedDistrict === null;
   const tacticalMapOpen = minimapVisible && store.minimapMode === "expanded";
   const approvalCardVisible =
-    questBoardData.pendingApprovals.length > 0
+    (questBoardData.pendingApprovals.length > 0 || (admiralLive.enabled && admiralLive.openAsks.length > 0))
     && !approvalCardCollapsed
     && !approvalsOpen
     && !anyModalOpen
@@ -6775,8 +6888,10 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
           {approvalCardVisible ? (
             <WorldApprovalCard
               approvals={questBoardData.pendingApprovals}
+              admiralOpenAsks={admiralLive.enabled ? admiralLive.openAsks : undefined}
               deps={deps}
               onOpenDrawer={handleOpenApprovals}
+              onOpenAdmiralAsk={handleOpenAdmiralAsk}
               onFocusActor={handleFocusApprovalActor}
               onCollapse={handleCollapseApprovalCard}
             />
@@ -6784,6 +6899,8 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
           <WorldHud
             snapshot={snapshot}
             locale={locale}
+            admiralLive={admiralLive}
+            onOpenAdmiralCommandRoom={handleOpenAdmiralCommandRoom}
             reducedMotion={deps.isReducedMotion()}
             toastMessage={celebrationToast ?? toastMessage}
             toastKind={celebrationToast ? "celebration" : "info"}
@@ -6940,6 +7057,8 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
             actors={snapshot.actors}
             sharedTheaters={theaterAggregation.sharedTheaters}
             deps={deps}
+            admiralEnabled={admiralLive.enabled}
+            onOpenAdmiralCommandRoom={handleOpenAdmiralCommandRoom}
             hidden={
               panelMode !== null
               || approvalsOpen
@@ -7265,16 +7384,20 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
               onClose={handleCloseMailbox}
             />
           ) : null}
-          {panelMode && selectedActor ? (
+          {panelMode && (selectedActor || isAdmiralSelected) ? (
             <WorldPanelModal
-              actor={selectedActor}
+              actor={isAdmiralSelected ? null : selectedActor}
               actors={snapshot.actors}
               mode={panelMode}
               inspectedObjectiveId={store.inspectedObjectiveId}
               deps={deps}
+              admiralLive={admiralLive}
               pendingApprovals={questBoardData.pendingApprovals}
               onOpenAllApprovals={handleOpenApprovals}
               onSwitchActor={handleSwitchPanelActor}
+              onDrilldownFromAdmiral={handleDrilldownFromAdmiral}
+              onOpenObjectiveFromAdmiral={handleOpenObjectiveFromAdmiral}
+              onOpenTaskforceFromAdmiral={handleOpenTaskforceFromAdmiral}
               onStatusBanner={pushToast}
             />
           ) : null}

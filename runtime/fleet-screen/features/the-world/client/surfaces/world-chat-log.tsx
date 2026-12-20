@@ -23,7 +23,12 @@ import {
 import { getOptionalScreenStorage } from "../../../../core/client/src/runtime/screen-runtime.js";
 import { MongleAvatar } from "../../../workspace/client/components/mongle-avatar.js";
 import { resolveCommodoreStatusFromActor } from "../../shared/commodore-status-projection.js";
-import type { WorldActorSpec, WorldChatChannel, WorldChatFeedEntry } from "../../shared/world-types.js";
+import {
+  WORLD_ADMIRAL_ACTOR_ID,
+  type WorldActorSpec,
+  type WorldChatChannel,
+  type WorldChatFeedEntry,
+} from "../../shared/world-types.js";
 import type { WorldUniqueTheaterEntry } from "../../shared/world-theater-aggregation.js";
 import type { TheWorldClientDeps } from "../deps.js";
 import { getWorldT, type TheWorldMessageKey } from "../i18n/index.js";
@@ -1141,6 +1146,8 @@ interface WorldChatComposerProps {
   readonly nearActor: WorldActorSpec | null;
   readonly chatActive: boolean;
   readonly pendingChatMention: ReturnType<typeof useWorldStore>["pendingChatMention"];
+  readonly admiralEnabled?: boolean | undefined;
+  readonly onOpenAdmiralCommandRoom?: (() => void) | undefined;
   readonly deps: TheWorldClientDeps;
   readonly t: Translate<TheWorldMessageKey>;
   readonly onStatusBanner: (msg: string) => void;
@@ -1160,6 +1167,8 @@ const WorldChatComposer = memo(forwardRef<WorldChatComposerHandle, WorldChatComp
   nearActor,
   chatActive,
   pendingChatMention,
+  admiralEnabled = false,
+  onOpenAdmiralCommandRoom,
   deps,
   t,
   onStatusBanner,
@@ -1297,6 +1306,7 @@ const WorldChatComposer = memo(forwardRef<WorldChatComposerHandle, WorldChatComp
     () => actors.filter((a) => a.role === "commodore" && Boolean(a.commodoreId)),
     [actors],
   );
+  const admiralSelected = Boolean(admiralEnabled && mentionIds.includes(WORLD_ADMIRAL_ACTOR_ID));
   const broadcastMentionActive = mentionIds.includes(MENTION_ALL_ID) && commodoreActors.length > 0;
 
   // 상황실 `@all`과 동일한 `sharedTheaters` 집계를 재사용해 2명 이상 공동 담당 공유 구역 묶음을 구성한다.
@@ -1340,7 +1350,7 @@ const WorldChatComposer = memo(forwardRef<WorldChatComposerHandle, WorldChatComp
   const selectedMentionTokens = useMemo<readonly SelectedMentionToken[]>(() => {
     const tokens: SelectedMentionToken[] = [];
     for (const id of mentionIds) {
-      if (id === MENTION_ALL_ID) continue;
+      if (id === MENTION_ALL_ID || id === WORLD_ADMIRAL_ACTOR_ID) continue;
       if (id.startsWith(MENTION_SHARED_PREFIX)) {
         const group = sharedGroupById.get(id);
         if (group) tokens.push({ kind: "shared", id, group });
@@ -1631,7 +1641,8 @@ const WorldChatComposer = memo(forwardRef<WorldChatComposerHandle, WorldChatComp
     const body = inline.matched.length > 0 ? inline.body : raw;
     if (!body) return;
 
-    if (recipients.length === 0) {
+    const sendToAdmiral = Boolean(admiralSelected && deps.sendMessageToAdmiral);
+    if (recipients.length === 0 && !sendToAdmiral) {
       if (nearActor) {
         recipients.push(nearActor);
       } else {
@@ -1645,8 +1656,26 @@ const WorldChatComposer = memo(forwardRef<WorldChatComposerHandle, WorldChatComp
     const prevMentionIds = mentionIds;
     const sendAt = Date.now();
     const senderLabel = t("theWorld.chat.admiralSender");
+    const admiralLabel = t("theWorld.admiral.chipLabel");
     const pendingByRecipient = new Map<string, WorldChatFeedEntry>();
     const newOptimistic: WorldChatFeedEntry[] = [];
+    if (sendToAdmiral) {
+      optimisticSeqRef.current += 1;
+      const optEntry: WorldChatFeedEntry = {
+        id: `optimistic-player-${sendAt}-${optimisticSeqRef.current}`,
+        channel: "chat",
+        kind: "player",
+        actorId: "player",
+        actorName: senderLabel,
+        actorRole: "commodore",
+        actorTone: "amber",
+        targetName: admiralLabel,
+        text: body,
+        at: sendAt,
+      };
+      pendingByRecipient.set(WORLD_ADMIRAL_ACTOR_ID, optEntry);
+      newOptimistic.push(optEntry);
+    }
     for (const recipient of recipients) {
       optimisticSeqRef.current += 1;
       const optEntry: WorldChatFeedEntry = {
@@ -1682,6 +1711,16 @@ const WorldChatComposer = memo(forwardRef<WorldChatComposerHandle, WorldChatComp
       const delivered: string[] = [];
       const failed: string[] = [];
       const failedIds = new Set<string>();
+      if (sendToAdmiral && deps.sendMessageToAdmiral) {
+        const result = await deps.sendMessageToAdmiral(body);
+        if (result.ok) {
+          delivered.push(admiralLabel);
+        } else {
+          const opt = pendingByRecipient.get(WORLD_ADMIRAL_ACTOR_ID);
+          if (opt) failedIds.add(opt.id);
+          failed.push(`${admiralLabel} (${result.error ?? "unknown"})`);
+        }
+      }
       for (const recipient of recipients) {
         const result = recipient.role === "commodore" && recipient.commodoreId
           ? await deps.sendMessageToCommodore(recipient.commodoreId, body)
@@ -2032,6 +2071,27 @@ const WorldChatComposer = memo(forwardRef<WorldChatComposerHandle, WorldChatComp
         aria-label={t("theWorld.chat.quickDirectivesAria")}
         aria-hidden={!quickDirectivesVisible}
       >
+        {admiralEnabled ? (
+          <button
+            type="button"
+            tabIndex={quickDirectivesVisible ? 0 : -1}
+            className={`the-world-chat-quick-chip${admiralSelected ? " is-active" : ""}`}
+            data-testid="world-chat-target-admiral"
+            aria-pressed={admiralSelected}
+            onClick={() => {
+              setMentionIds((prev) => {
+                const cleaned = prev.filter((id) => id !== MENTION_ALL_ID);
+                return cleaned.includes(WORLD_ADMIRAL_ACTOR_ID)
+                  ? cleaned.filter((id) => id !== WORLD_ADMIRAL_ACTOR_ID)
+                  : [WORLD_ADMIRAL_ACTOR_ID, ...cleaned];
+              });
+              window.requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }));
+            }}
+          >
+            <WorldIcon name="sparkle" size={11} tone="amber" />
+            <span>@{t("theWorld.admiral.chipLabel")}</span>
+          </button>
+        ) : null}
         {QUICK_DIRECTIVE_PRESETS.map((preset) => (
           <button
             key={preset.labelKey}
@@ -2047,6 +2107,17 @@ const WorldChatComposer = memo(forwardRef<WorldChatComposerHandle, WorldChatComp
             <span>{t(preset.labelKey)}</span>
           </button>
         ))}
+        {admiralEnabled && onOpenAdmiralCommandRoom ? (
+          <button
+            type="button"
+            tabIndex={quickDirectivesVisible ? 0 : -1}
+            className="the-world-chat-quick-chip the-world-chat-admiral-continue"
+            data-testid="world-chat-continue-admiral"
+            onClick={() => onOpenAdmiralCommandRoom()}
+          >
+            <span>{t("theWorld.admiral.chatContinue")}</span>
+          </button>
+        ) : null}
       </div>
 
       <div className="the-world-chat-composer">
@@ -2075,6 +2146,21 @@ const WorldChatComposer = memo(forwardRef<WorldChatComposerHandle, WorldChatComp
                 className="the-world-chat-mention-chip-x"
                 aria-label={t("theWorld.chat.mentionAllRemoveAria")}
                 onClick={() => setMentionIds((prev) => prev.filter((id) => id !== MENTION_ALL_ID))}
+              >
+                <WorldIcon name="close" size={10} />
+              </button>
+            </span>
+          ) : null}
+          {admiralSelected ? (
+            <span className="the-world-chat-mention-chip is-admiral" data-testid="world-chat-admiral-chip">
+              <WorldIcon name="sparkle" size={11} tone="amber" />
+              <span className="the-world-chat-mention-chip-label">@{t("theWorld.admiral.chipLabel")}</span>
+              <button
+                type="button"
+                tabIndex={chatActive ? 0 : -1}
+                className="the-world-chat-mention-chip-x"
+                aria-label={t("theWorld.chat.mentionRemoveAria", { name: t("theWorld.admiral.chipLabel") })}
+                onClick={() => setMentionIds((prev) => prev.filter((id) => id !== WORLD_ADMIRAL_ACTOR_ID))}
               >
                 <WorldIcon name="close" size={10} />
               </button>
@@ -2350,6 +2436,8 @@ export const WorldChatLog = memo(function WorldChatLog({
   sharedTheaters,
   feed: feedProp,
   deps,
+  admiralEnabled = false,
+  onOpenAdmiralCommandRoom,
   hidden = false,
   onStatusBanner,
   onFocusActor,
@@ -2359,6 +2447,8 @@ export const WorldChatLog = memo(function WorldChatLog({
   readonly sharedTheaters?: readonly WorldUniqueTheaterEntry[] | undefined;
   readonly feed?: readonly WorldChatFeedEntry[] | undefined;
   readonly deps: TheWorldClientDeps;
+  readonly admiralEnabled?: boolean | undefined;
+  readonly onOpenAdmiralCommandRoom?: (() => void) | undefined;
   readonly hidden?: boolean | undefined;
   readonly onStatusBanner: (msg: string) => void;
   readonly onFocusActor?: ((actorId: string) => void) | undefined;
@@ -3393,6 +3483,8 @@ export const WorldChatLog = memo(function WorldChatLog({
                 nearActor={nearActor}
                 chatActive={chatActive}
                 pendingChatMention={store.pendingChatMention}
+                admiralEnabled={admiralEnabled}
+                onOpenAdmiralCommandRoom={onOpenAdmiralCommandRoom}
                 deps={deps}
                 t={t}
                 onStatusBanner={onStatusBanner}

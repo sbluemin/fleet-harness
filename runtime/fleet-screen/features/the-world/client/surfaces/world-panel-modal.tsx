@@ -10,10 +10,12 @@ import {
 } from "react";
 
 import { MongleAvatar } from "../../../workspace/client/components/mongle-avatar.js";
-import type {
-  WorldActorPanelMode,
-  WorldActorSpec,
-  WorldQuestApprovalSummary,
+import {
+  WORLD_ADMIRAL_ACTOR_ID,
+  type WorldActorPanelMode,
+  type WorldActorSpec,
+  type WorldAdmiralLiveState,
+  type WorldQuestApprovalSummary,
 } from "../../shared/world-types.js";
 import type {
   TheWorldClientDeps,
@@ -26,10 +28,16 @@ import {
   addCompanionActorId,
   closeActorInteraction,
   closeAllHudPopovers,
-  suspendTheWorld,
   openActorPanel,
+  openActorPanelFromAdmiral,
+  openAdmiralCommandRoom,
+  openRoundtableMeeting,
   removeCompanionActorId,
+  returnToAdmiralCommandRoom,
+  setAdmiralActivityOpen,
   setInspectedObjectiveId,
+  suspendTheWorld,
+  toggleAdmiralActivityOpen,
   useWorldStore,
 } from "../world-store.js";
 import {
@@ -130,14 +138,21 @@ export function guardDrawerDraft(
 }
 
 export interface WorldPanelModalProps {
-  readonly actor: WorldActorSpec;
+  readonly actor: WorldActorSpec | null;
   readonly actors?: readonly WorldActorSpec[] | undefined;
   readonly mode: WorldActorPanelMode;
   readonly inspectedObjectiveId: string | null;
   readonly deps: TheWorldClientDeps;
+  readonly admiralLive?: WorldAdmiralLiveState | null | undefined;
   readonly pendingApprovals?: readonly WorldQuestApprovalSummary[] | undefined;
   readonly onOpenAllApprovals?: (() => void) | undefined;
   readonly onSwitchActor?: ((actor: WorldActorSpec, mode: WorldActorPanelMode) => void) | undefined;
+  readonly onDrilldownFromAdmiral?: ((
+    commodoreId: string,
+    options?: { readonly askId?: string | undefined; readonly objectiveId?: string | undefined },
+  ) => void) | undefined;
+  readonly onOpenObjectiveFromAdmiral?: ((objectiveId: string, commodoreId?: string | null) => void) | undefined;
+  readonly onOpenTaskforceFromAdmiral?: ((taskforceId: string) => void) | undefined;
   readonly onStatusBanner?: ((msg: string) => void) | undefined;
 }
 
@@ -153,15 +168,22 @@ export const WorldPanelModal = memo(function WorldPanelModal({
   mode,
   inspectedObjectiveId,
   deps,
+  admiralLive,
   pendingApprovals,
   onOpenAllApprovals,
   onSwitchActor,
+  onDrilldownFromAdmiral,
+  onOpenObjectiveFromAdmiral,
+  onOpenTaskforceFromAdmiral,
   onStatusBanner,
 }: WorldPanelModalProps) {
   const locale = deps.commodore.language();
   const t = getWorldT(locale);
   const store = useWorldStore();
-  const isCompanion = store.companionActorIds.includes(actor.id);
+  const isAdmiralMode = actor === null || actor.id === WORLD_ADMIRAL_ACTOR_ID;
+  const admiralEnabled = Boolean(admiralLive?.enabled);
+  const actorId = isAdmiralMode ? WORLD_ADMIRAL_ACTOR_ID : actor.id;
+  const isCompanion = !isAdmiralMode && store.companionActorIds.includes(actor.id);
   const [jumpPickerOpen, setJumpPickerOpen] = useState(false);
   const [approvalPanelOpen, setApprovalPanelOpen] = useState(false);
   const [jumpQuery, setJumpQuery] = useState("");
@@ -212,6 +234,10 @@ export const WorldPanelModal = memo(function WorldPanelModal({
           setApprovalPanelOpen(false);
           return;
         }
+        if (isAdmiralMode && store.admiralActivityOpen) {
+          setAdmiralActivityOpen(false);
+          return;
+        }
       }
       handleCloseDrawer();
     },
@@ -221,11 +247,12 @@ export const WorldPanelModal = memo(function WorldPanelModal({
     () => (actors ?? []).filter((a) => a.role === "commodore" && Boolean(a.commodoreId)),
     [actors],
   );
-  const isCommodore = actor.role === "commodore" && Boolean(actor.commodoreId);
+  const isCommodore = !isAdmiralMode && actor.role === "commodore" && Boolean(actor.commodoreId);
   const showQuickSwitch = isCommodore && commodoreActors.length >= 2;
+  const showSwitchStrip = (isAdmiralMode || isCommodore) && (admiralEnabled ? commodoreActors.length >= 1 : commodoreActors.length >= 2);
   const currentCommodoreIndex = useMemo(
-    () => (showQuickSwitch ? commodoreActors.findIndex((a) => a.id === actor.id) : -1),
-    [actor.id, commodoreActors, showQuickSwitch],
+    () => (showQuickSwitch ? commodoreActors.findIndex((a) => a.id === actorId) : -1),
+    [actorId, commodoreActors, showQuickSwitch],
   );
   const hasHudPopoverOpen =
     store.toolsMenuOpen
@@ -289,14 +316,25 @@ export const WorldPanelModal = memo(function WorldPanelModal({
 
   const switchCommodoreActor = useCallback((target: WorldActorSpec) => {
     setJumpPickerOpen(false);
-    if (target.id === actor.id) return;
+    if (target.id === actorId) return;
     if (!guardDrawerDraft(drawerRef.current, onStatusBanner, t)) {
       return;
     }
     playDistrictHover();
     if (onSwitchActor) onSwitchActor(target, "chat");
     else openActorPanel(target.id, "chat", null);
-  }, [actor.id, onStatusBanner, onSwitchActor, t]);
+  }, [actorId, onStatusBanner, onSwitchActor, t]);
+
+  const switchToAdmiralCommandRoom = useCallback(() => {
+    setJumpPickerOpen(false);
+    setApprovalPanelOpen(false);
+    if (isAdmiralMode) return;
+    if (!guardDrawerDraft(drawerRef.current, onStatusBanner, t)) {
+      return;
+    }
+    playDistrictHover();
+    openAdmiralCommandRoom();
+  }, [isAdmiralMode, onStatusBanner, t]);
 
   const handleSelectJumpCommodore = useCallback((target: WorldActorSpec) => {
     switchCommodoreActor(target);
@@ -435,11 +473,11 @@ export const WorldPanelModal = memo(function WorldPanelModal({
 
   const handleStepCommodore = useCallback((delta: -1 | 1) => {
     if (!showQuickSwitch) return;
-    const idx = commodoreActors.findIndex((a) => a.id === actor.id);
+    const idx = commodoreActors.findIndex((a) => a.id === actorId);
     if (idx < 0) return;
     const next = commodoreActors[(idx + delta + commodoreActors.length) % commodoreActors.length]!;
     switchCommodoreActor(next);
-  }, [actor.id, commodoreActors, showQuickSwitch, switchCommodoreActor]);
+  }, [actorId, commodoreActors, showQuickSwitch, switchCommodoreActor]);
 
   useEffect(() => {
     if (!showQuickSwitch) return;
@@ -454,7 +492,7 @@ export const WorldPanelModal = memo(function WorldPanelModal({
           return;
         }
       }
-      const idx = commodoreActors.findIndex((a) => a.id === actor.id);
+      const idx = commodoreActors.findIndex((a) => a.id === actorId);
       if (idx < 0) return;
       event.preventDefault();
       event.stopPropagation();
@@ -462,41 +500,44 @@ export const WorldPanelModal = memo(function WorldPanelModal({
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [actor.id, commodoreActors, handleStepCommodore, showQuickSwitch]);
+  }, [actorId, commodoreActors, handleStepCommodore, showQuickSwitch]);
 
-  const activeObjectiveId = inspectedObjectiveId
-    ?? (!isCommodore ? (actor.rootObjectiveId ?? actor.objectiveId ?? null) : null);
+  const activeObjectiveId = isAdmiralMode
+    ? null
+    : (inspectedObjectiveId ?? (!isCommodore ? (actor.rootObjectiveId ?? actor.objectiveId ?? null) : null));
   const liveObjectiveTitle = deps.useObjectiveTitle?.(activeObjectiveId) ?? null;
   const activeObjectiveTitle = activeObjectiveId
-    ? (liveObjectiveTitle ?? (!isCommodore ? (actor.objectiveTitle ?? null) : null))
+    ? (liveObjectiveTitle ?? (!isAdmiralMode && !isCommodore ? (actor.objectiveTitle ?? null) : null))
     : null;
-  const resolvedCommodoreId = actor.commodoreId
-    ?? (activeObjectiveId ? deps.resolveObjectiveCommodoreId?.(activeObjectiveId) ?? null : null);
+  const resolvedCommodoreId = isAdmiralMode
+    ? null
+    : (actor.commodoreId
+      ?? (activeObjectiveId ? deps.resolveObjectiveCommodoreId?.(activeObjectiveId) ?? null : null));
 
   const subscribeChatDraft = useCallback(
     (listener: () => void) => (
-      isCommodore && actor.commodoreId && deps.subscribeCommodoreChatDraft
+      isCommodore && actor?.commodoreId && deps.subscribeCommodoreChatDraft
         ? deps.subscribeCommodoreChatDraft(actor.commodoreId, listener)
         : () => undefined
     ),
-    [actor.commodoreId, deps, isCommodore],
+    [actor?.commodoreId, deps, isCommodore],
   );
   const readChatDraft = useCallback(
-    () => Boolean(isCommodore && actor.commodoreId && deps.hasCommodoreChatDraft?.(actor.commodoreId)),
-    [actor.commodoreId, deps, isCommodore],
+    () => Boolean(isCommodore && actor?.commodoreId && deps.hasCommodoreChatDraft?.(actor.commodoreId)),
+    [actor?.commodoreId, deps, isCommodore],
   );
   const hasSavedChatDraft = useSyncExternalStore(subscribeChatDraft, readChatDraft, readChatDraft);
-  const commodoreStatus = isCommodore ? resolveCommodoreStatusFromActor(actor) : null;
+  const commodoreStatus = isCommodore && actor ? resolveCommodoreStatusFromActor(actor) : null;
   const activeActorApprovalCount =
-    isCommodore && actor.commodoreId
+    isCommodore && actor?.commodoreId
       ? (pendingApprovalCountByCommodoreId.get(actor.commodoreId) ?? 0)
       : 0;
   const actorPendingApprovals = useMemo(() => {
-    if (!isCommodore || !actor.commodoreId || !pendingApprovals || pendingApprovals.length === 0) {
+    if (!isCommodore || !actor?.commodoreId || !pendingApprovals || pendingApprovals.length === 0) {
       return [];
     }
     return pendingApprovals.filter((approval) => resolveApprovalCommodoreId(approval) === actor.commodoreId);
-  }, [actor.commodoreId, isCommodore, pendingApprovals]);
+  }, [actor?.commodoreId, isCommodore, pendingApprovals]);
   const activeActorHasPendingApproval = activeActorApprovalCount > 0;
   const approvalNow = useApprovalClock(
     approvalPanelOpen && actorPendingApprovals.some((item) => item.expiresAt !== undefined),
@@ -504,31 +545,52 @@ export const WorldPanelModal = memo(function WorldPanelModal({
 
   useEffect(() => {
     setApprovalPanelOpen(false);
-  }, [actor.id]);
+  }, [actorId]);
 
   useEffect(() => {
     if (approvalPanelOpen && actorPendingApprovals.length === 0) {
       setApprovalPanelOpen(false);
     }
   }, [actorPendingApprovals.length, approvalPanelOpen]);
-  const statusKind: DrawerStatusKind = activeActorHasPendingApproval
-    ? "approval"
-    : commodoreStatus
-      ? resolveDrawerStatusKind(commodoreStatus)
-      : actor.state === "error"
-        ? "error"
-        : actor.needsAttention
-          ? "attention"
-          : actor.state === "running"
-            ? "working"
-            : "idle";
-  const statusLabel = activeActorHasPendingApproval
-    ? (activeActorApprovalCount > 1
-        ? t("theWorld.fastTravel.statusApprovalCount", { count: activeActorApprovalCount })
-        : t("theWorld.fastTravel.statusApproval"))
-    : commodoreStatus
-      ? formatCommodoreStatusLabel(commodoreStatus, locale)
-      : t(STATE_LABEL_KEY[actor.state]);
+  const statusKind: DrawerStatusKind = isAdmiralMode
+    ? (admiralLive?.hasError
+      ? "error"
+      : admiralLive?.starState === "attention" || (admiralLive?.openAsksCount ?? 0) > 0
+        ? "attention"
+        : admiralLive?.starState === "working"
+          ? "working"
+          : "idle")
+    : activeActorHasPendingApproval
+      ? "approval"
+      : commodoreStatus
+        ? resolveDrawerStatusKind(commodoreStatus)
+        : actor.state === "error"
+          ? "error"
+          : actor.needsAttention
+            ? "attention"
+            : actor.state === "running"
+              ? "working"
+              : "idle";
+  const admiralStarState = admiralLive?.starState ?? "idle";
+  const admiralStatusLabel = admiralLive?.hasError
+    ? t("theWorld.admiral.state.error")
+    : admiralStarState === "attention"
+      ? t("theWorld.admiral.state.attention")
+      : admiralStarState === "working"
+        ? t("theWorld.admiral.state.working")
+        : admiralStarState === "complete"
+          ? t("theWorld.admiral.state.complete")
+          : t("theWorld.admiral.state.idle");
+  const admiralActivityBadgeCount = (admiralLive?.openAsksCount ?? 0) + (admiralLive?.activeTasks ?? 0);
+  const statusLabel = isAdmiralMode
+    ? admiralStatusLabel
+    : activeActorHasPendingApproval
+      ? (activeActorApprovalCount > 1
+          ? t("theWorld.fastTravel.statusApprovalCount", { count: activeActorApprovalCount })
+          : t("theWorld.fastTravel.statusApproval"))
+      : commodoreStatus
+        ? formatCommodoreStatusLabel(commodoreStatus, locale)
+        : t(STATE_LABEL_KEY[actor.state]);
 
   const initialIntent: WorldConversationInitialIntent = mode === "goals"
     ? "goals"
@@ -539,8 +601,8 @@ export const WorldPanelModal = memo(function WorldPanelModal({
   useWorldDrawerComposerFocus({
     drawerRef,
     enabled: mode !== "info",
-    blocked: jumpPickerOpen || approvalPanelOpen,
-    focusKey: `${actor.id}:${inspectedObjectiveId ?? ""}:${mode}:${store.drawerFocusSeq}`,
+    blocked: jumpPickerOpen || approvalPanelOpen || (isAdmiralMode && store.admiralActivityOpen),
+    focusKey: `${actorId}:${inspectedObjectiveId ?? ""}:${mode}:${store.drawerFocusSeq}`,
   });
 
   const handleOpenObjectiveInDrawer = useCallback((objectiveId: string) => {
@@ -556,9 +618,62 @@ export const WorldPanelModal = memo(function WorldPanelModal({
     openActorPanel(`commodore:${commodoreId}`, "chat", null);
   }, [commodoreActors, switchCommodoreActor]);
 
-  const canOpenInConsole = Boolean(activeObjectiveId || (isCommodore && resolvedCommodoreId));
+  const handleDrilldownCommodoreFromAdmiral = useCallback((
+    commodoreId: string,
+    options?: { readonly askId?: string | undefined; readonly objectiveId?: string | undefined },
+  ) => {
+    playDistrictSelect();
+    if (onDrilldownFromAdmiral) {
+      onDrilldownFromAdmiral(commodoreId, options);
+      return;
+    }
+    openActorPanelFromAdmiral(`commodore:${commodoreId}`, "chat", options?.objectiveId ?? null);
+    if (options?.askId) {
+      deps.focusCommodoreAsk?.(commodoreId, options.askId);
+    }
+  }, [deps, onDrilldownFromAdmiral]);
+
+  const handleOpenObjectiveFromAdmiral = useCallback((objectiveId: string, commodoreId?: string | null) => {
+    playDistrictSelect();
+    if (onOpenObjectiveFromAdmiral) {
+      onOpenObjectiveFromAdmiral(objectiveId, commodoreId);
+      return;
+    }
+    const resolvedCid = commodoreId ?? deps.resolveObjectiveCommodoreId?.(objectiveId) ?? null;
+    if (resolvedCid) {
+      openActorPanelFromAdmiral(`commodore:${resolvedCid}`, "chat", objectiveId);
+      return;
+    }
+    deps.openObjectiveInConsole("", objectiveId);
+    suspendTheWorld();
+  }, [deps, onOpenObjectiveFromAdmiral]);
+
+  const handleOpenTaskforceFromAdmiral = useCallback((taskforceId: string) => {
+    playDistrictSelect();
+    if (onOpenTaskforceFromAdmiral) {
+      onOpenTaskforceFromAdmiral(taskforceId);
+      return;
+    }
+    openRoundtableMeeting(taskforceId);
+  }, [onOpenTaskforceFromAdmiral]);
+
+  const handleReturnToAdmiralCommandRoom = useCallback(() => {
+    if (!guardDrawerDraft(drawerRef.current, onStatusBanner, t)) {
+      return;
+    }
+    playDistrictHover();
+    returnToAdmiralCommandRoom();
+  }, [onStatusBanner, t]);
+
+  const canOpenInConsole = isAdmiralMode
+    ? Boolean(deps.openAdmiralInConsole)
+    : Boolean(activeObjectiveId || (isCommodore && resolvedCommodoreId));
   const handleOpenInConsole = () => {
     playDistrictSelect();
+    if (isAdmiralMode) {
+      deps.openAdmiralInConsole?.();
+      return;
+    }
     if (activeObjectiveId) {
       deps.openObjectiveInConsole(resolvedCommodoreId ?? "", activeObjectiveId);
       suspendTheWorld();
@@ -570,16 +685,22 @@ export const WorldPanelModal = memo(function WorldPanelModal({
     }
   };
 
+  const drawerTone = isAdmiralMode ? store.admiralStyle.tone : actor.tone;
+  const drawerDisplayName = isAdmiralMode ? t("theWorld.admiral.commandRoom") : actor.name;
+
   return (
     <aside
       ref={drawerRef}
       style={drawerResize.drawerStyle}
-      className={`the-world-drawer is-chat-mode${drawerResize.hasCustomWidth ? " has-custom-width" : ""}${drawerResize.isResizing ? " is-resizing" : ""}${jumpPickerOpen ? " is-jump-picker-open" : ""}${approvalPanelOpen ? " is-approval-open" : ""}`}
-      data-tone={actor.tone}
+      className={`the-world-drawer is-chat-mode${isAdmiralMode ? " is-admiral-mode" : ""}${drawerResize.hasCustomWidth ? " has-custom-width" : ""}${drawerResize.isResizing ? " is-resizing" : ""}${jumpPickerOpen ? " is-jump-picker-open" : ""}${approvalPanelOpen ? " is-approval-open" : ""}`}
+      data-tone={drawerTone}
+      data-admiral-mode={isAdmiralMode ? "true" : undefined}
+      data-admiral-star-state={isAdmiralMode ? admiralStarState : undefined}
       data-inspected-objective-id={activeObjectiveId ?? undefined}
       data-visible-chat-draft={isCommodore && !inspectedObjectiveId && hasSavedChatDraft ? "true" : undefined}
+      data-testid={isAdmiralMode ? "world-drawer-admiral" : undefined}
       role="dialog"
-      aria-label={t("theWorld.drawer.aria", { name: actor.name })}
+      aria-label={t("theWorld.drawer.aria", { name: drawerDisplayName })}
       onPointerDown={(e) => e.stopPropagation()}
       onWheel={(e) => e.stopPropagation()}
     >
@@ -612,21 +733,30 @@ export const WorldPanelModal = memo(function WorldPanelModal({
       {/* 슬림 1행 헤더 */}
       <header className="the-world-drawer-head">
         <div className="the-world-drawer-identity">
-          <div className="the-world-drawer-portrait" data-tone={actor.tone}>
-            <MongleAvatar
-              base={actor.baseId}
-              tone={actor.tone}
-              role={actor.role}
-              state={actor.state}
-              activity={actor.activity}
-              size={34}
-              label={actor.name}
-              decorative
-            />
-          </div>
+          {isAdmiralMode ? (
+            <div
+              className={`the-world-drawer-portrait is-admiral-star is-star-${admiralStarState}${admiralLive?.hasError ? " is-error" : ""}`}
+              data-tone={drawerTone}
+            >
+              <WorldIcon name="sparkle" size={18} tone="amber" />
+            </div>
+          ) : (
+            <div className="the-world-drawer-portrait" data-tone={actor.tone}>
+              <MongleAvatar
+                base={actor.baseId}
+                tone={actor.tone}
+                role={actor.role}
+                state={actor.state}
+                activity={actor.activity}
+                size={34}
+                label={actor.name}
+                decorative
+              />
+            </div>
+          )}
           <div className="the-world-drawer-identity-meta">
             <div className="the-world-drawer-title-row">
-              {showQuickSwitch && currentCommodoreIndex >= 0 ? (
+              {!isAdmiralMode && showQuickSwitch && currentCommodoreIndex >= 0 ? (
                 <button
                   ref={nameTriggerRef}
                   type="button"
@@ -648,9 +778,20 @@ export const WorldPanelModal = memo(function WorldPanelModal({
                   <span className="the-world-drawer-name-caret" aria-hidden="true">▾</span>
                 </button>
               ) : (
-                <span className="the-world-drawer-name">{actor.name}</span>
+                <span className="the-world-drawer-name" data-testid={isAdmiralMode ? "world-drawer-admiral-title" : undefined}>
+                  {drawerDisplayName}
+                </span>
               )}
-              {statusKind === "approval" && actorPendingApprovals.length > 0 ? (
+              {isAdmiralMode ? (
+                <span
+                  className={`the-world-rpg-status is-admiral-star-${admiralStarState}${admiralLive?.hasError ? " is-error" : statusKind !== "idle" ? ` is-${statusKind}` : ""}`}
+                  data-testid="world-drawer-admiral-status"
+                  data-star-state={admiralStarState}
+                >
+                  <span className="the-world-rpg-status-dot" aria-hidden="true" />
+                  <span>{admiralStatusLabel}</span>
+                </span>
+              ) : statusKind === "approval" && actorPendingApprovals.length > 0 ? (
                 <button
                   ref={approvalTriggerRef}
                   type="button"
@@ -685,7 +826,27 @@ export const WorldPanelModal = memo(function WorldPanelModal({
         </div>
 
         <div className="the-world-drawer-controls">
-          {isCommodore ? (
+          {isAdmiralMode ? (
+            <button
+              type="button"
+              className={`the-world-btn the-world-drawer-admiral-activity-btn${store.admiralActivityOpen ? " is-active" : ""}${(admiralLive?.openAsksCount ?? 0) > 0 ? " is-attention" : ""}`}
+              data-testid="world-drawer-admiral-activity-toggle"
+              aria-pressed={store.admiralActivityOpen}
+              aria-label={t("theWorld.admiral.activityAria")}
+              onClick={() => {
+                playDistrictHover();
+                toggleAdmiralActivityOpen();
+              }}
+            >
+              <WorldIcon name="questBoard" size={13} tone={store.admiralActivityOpen ? "brass" : "amber"} />
+              <span>{t("theWorld.admiral.activityLabel")}</span>
+              {admiralActivityBadgeCount > 0 ? (
+                <span className="the-world-hud-badge" data-testid="world-drawer-admiral-activity-count">
+                  {admiralActivityBadgeCount}
+                </span>
+              ) : null}
+            </button>
+          ) : isCommodore ? (
             <button
               type="button"
               className={`the-world-btn${isCompanion ? " is-active" : ""}`}
@@ -709,7 +870,9 @@ export const WorldPanelModal = memo(function WorldPanelModal({
               type="button"
               className="the-world-btn is-icon-only"
               data-testid="world-drawer-open-in-console"
-              aria-label={t("theWorld.drawer.openInConsoleAria", { name: activeObjectiveTitle ?? actor.name })}
+              aria-label={isAdmiralMode
+                ? t("theWorld.admiral.openInConsoleAria")
+                : t("theWorld.drawer.openInConsoleAria", { name: activeObjectiveTitle ?? drawerDisplayName })}
               title={t("theWorld.drawer.openInConsole")}
               onClick={handleOpenInConsole}
             >
@@ -834,7 +997,7 @@ export const WorldPanelModal = memo(function WorldPanelModal({
                 </div>
               ) : (
                 filteredJumpEntries.map((entry, idx) => {
-                  const isCurrent = entry.actor.id === actor.id;
+                  const isCurrent = entry.actor.id === actorId;
                   const isHighlighted = idx === jumpActiveIndex;
                   return (
                     <button
@@ -937,9 +1100,9 @@ export const WorldPanelModal = memo(function WorldPanelModal({
                     ? approval.objectiveId
                     : null;
                   const jumpCommodoreId = !jumpObjectiveId
-                    ? (approval.targetId && approval.targetId !== actor.commodoreId
+                    ? (approval.targetId && approval.targetId !== actor?.commodoreId
                         ? approval.targetId
-                        : approval.proposerId && approval.proposerId !== actor.commodoreId
+                        : approval.proposerId && approval.proposerId !== actor?.commodoreId
                           ? approval.proposerId
                           : null)
                     : null;
@@ -993,20 +1156,44 @@ export const WorldPanelModal = memo(function WorldPanelModal({
         ) : null}
       </header>
 
-      {/* 사령관 빠른 전환 스트립 (드로어 닫지 않고 탭 유지 + 카메라 자동 글라이드) */}
-      {showQuickSwitch ? (
+      {/* 빠른 전환 스트립 (제독 활성 시 맨 앞 [제독] 고정 + 사령관 칩) */}
+      {showSwitchStrip ? (
         <nav
           className="the-world-drawer-switch-strip"
           aria-label={t("theWorld.drawer.switchStripAria")}
         >
+          {admiralEnabled ? (
+            <button
+              type="button"
+              className={`the-world-drawer-switch-pill is-admiral-chip is-star-${admiralStarState}${isAdmiralMode ? " is-active" : ""}${(admiralLive?.openAsksCount ?? 0) > 0 || admiralStarState === "attention" ? " is-attention" : ""}${admiralLive?.hasError ? " is-error" : ""}`}
+              data-testid="world-drawer-switch-admiral"
+              data-star-state={admiralStarState}
+              aria-current={isAdmiralMode ? "true" : undefined}
+              aria-label={(admiralLive?.openAsksCount ?? 0) > 0
+                ? t("theWorld.admiral.hudAriaWithAsks", { count: admiralLive?.openAsksCount ?? 0 })
+                : t("theWorld.admiral.hudAria")}
+              onClick={switchToAdmiralCommandRoom}
+            >
+              <span className={`the-world-admiral-star-ring is-${admiralStarState}${admiralLive?.hasError ? " is-error" : ""}`} aria-hidden="true">
+                <WorldIcon name="sparkle" size={11} tone="amber" />
+              </span>
+              <span className="the-world-drawer-switch-name">{t("theWorld.admiral.chipLabel")}</span>
+              {(admiralLive?.openAsksCount ?? 0) > 0 ? (
+                <span className="the-world-admiral-ask-pill" data-testid="world-drawer-switch-admiral-asks">
+                  ?{admiralLive!.openAsksCount > 1 ? admiralLive!.openAsksCount : ""}
+                </span>
+              ) : null}
+            </button>
+          ) : null}
           {commodoreActors.map((item) => {
-            const isCurrent = item.id === actor.id;
+            const isCurrent = item.id === actorId;
             const itemStatus = resolveDrawerStatusKind(resolveCommodoreStatusFromActor(item));
+            const delegatedAsks = item.commodoreId ? (admiralLive?.openAsksByCommodoreId[item.commodoreId] ?? 0) : 0;
             return (
               <button
                 key={item.id}
                 type="button"
-                className={`the-world-drawer-switch-pill${isCurrent ? " is-active" : ""}${itemStatus === "attention" ? " is-attention" : ""}`}
+                className={`the-world-drawer-switch-pill${isCurrent ? " is-active" : ""}${itemStatus === "attention" || delegatedAsks > 0 ? " is-attention" : ""}`}
                 data-tone={item.tone}
                 aria-current={isCurrent ? "true" : undefined}
                 aria-label={t("theWorld.drawer.switchToAria", { name: item.name })}
@@ -1025,7 +1212,9 @@ export const WorldPanelModal = memo(function WorldPanelModal({
                   decorative
                 />
                 <span className="the-world-drawer-switch-name">{item.name}</span>
-                {itemStatus !== "idle" ? (
+                {delegatedAsks > 0 ? (
+                  <span className="the-world-admiral-ask-pill" aria-hidden="true">?</span>
+                ) : itemStatus !== "idle" ? (
                   <span className={`the-world-drawer-switch-dot is-${itemStatus}`} aria-hidden="true" />
                 ) : null}
               </button>
@@ -1034,9 +1223,20 @@ export const WorldPanelModal = memo(function WorldPanelModal({
         </nav>
       ) : null}
 
-      {/* 사령관 드로어 내 목표 인월드 드릴다운 복귀 바 및 선택 목표 제목 */}
-      {(isCommodore && inspectedObjectiveId) || (activeObjectiveId && activeObjectiveTitle) ? (
+      {/* 제독 지휘실 드릴다운 복귀 바 또는 사령관 목표 복귀 바 */}
+      {(!isAdmiralMode && store.admiralReturnAvailable) || (isCommodore && inspectedObjectiveId) || (activeObjectiveId && activeObjectiveTitle) ? (
         <div className="the-world-drawer-subbar" data-testid="world-drawer-objective-subbar">
+          {!isAdmiralMode && store.admiralReturnAvailable ? (
+            <button
+              type="button"
+              className="the-world-drawer-back-btn is-admiral-return"
+              data-testid="world-drawer-back-to-admiral"
+              onClick={handleReturnToAdmiralCommandRoom}
+            >
+              <WorldIcon name="wheelBack" size={12} />
+              <span>{t("theWorld.admiral.backToCommandRoom")}</span>
+            </button>
+          ) : null}
           {isCommodore && inspectedObjectiveId ? (
             <button
               type="button"
@@ -1060,16 +1260,28 @@ export const WorldPanelModal = memo(function WorldPanelModal({
         </div>
       ) : null}
 
-      {/* 드로어 본문: 사령관(대화·신경망·우측 카드) / 지휘관·구성원(플로우·우측 카드) 공용 콘솔 표면 */}
+      {/* 드로어 본문: 제독 지휘실 / 사령관(대화·신경망·우측 카드) / 지휘관·구성원(플로우·우측 카드) 공용 콘솔 표면 */}
       <div className="the-world-drawer-body is-chat">
-        {deps.renderActorConversation({
-          actor,
-          inspectedObjectiveId,
-          initialIntent,
-          onOpenObjective: handleOpenObjectiveInDrawer,
-          onOpenCommodore: handleOpenCommodoreInDrawer,
-          onClose: handleCloseDrawer,
-        })}
+        {isAdmiralMode ? (
+          deps.renderAdmiralConversation?.({
+            activityOpen: store.admiralActivityOpen,
+            onToggleActivity: toggleAdmiralActivityOpen,
+            onCloseActivity: () => setAdmiralActivityOpen(false),
+            onOpenCommodore: handleDrilldownCommodoreFromAdmiral,
+            onOpenObjective: handleOpenObjectiveFromAdmiral,
+            onOpenTaskforce: handleOpenTaskforceFromAdmiral,
+            onClose: handleCloseDrawer,
+          }) ?? null
+        ) : (
+          deps.renderActorConversation({
+            actor,
+            inspectedObjectiveId,
+            initialIntent,
+            onOpenObjective: handleOpenObjectiveInDrawer,
+            onOpenCommodore: handleOpenCommodoreInDrawer,
+            onClose: handleCloseDrawer,
+          })
+        )}
       </div>
     </aside>
   );

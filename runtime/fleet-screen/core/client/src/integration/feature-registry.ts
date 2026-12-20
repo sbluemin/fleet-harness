@@ -235,6 +235,13 @@ function createFeatureRegistry(plugins: readonly ClientFeatureDescriptor[]): Fea
         useObjectiveTitle: bridge.useObjectiveTitleInWorld,
         resolveObjectiveCommodoreId: bridge.resolveObjectiveCommodoreIdInWorld,
         renderCommodoreAsks: bridge.renderCommodoreAsks,
+        useWorldAdmiralLive: bridge.useWorldAdmiralLive,
+        renderAdmiralConversation: bridge.renderAdmiralConversation,
+        sendMessageToAdmiral: bridge.sendMessageToAdmiralInWorld,
+        answerAdmiralDelegatedAsk: bridge.answerAdmiralDelegatedAskInWorld,
+        focusAdmiralDelegatedAsk: bridge.focusAdmiralDelegatedAskInWorld,
+        acknowledgeAdmiral: bridge.acknowledgeAdmiralInWorld,
+        openAdmiralInConsole: bridge.openAdmiralInConsole,
       };
     },
   });

@@ -11,6 +11,7 @@ import { commodoreDecisionCardRenderer } from "../../commodore/client/commodore-
 import { getT as getCommodoreT } from "../../commodore/client/i18n/index.js";
 import { openTaskforce } from "../../commodore/client/taskforce/taskforce.js";
 import { openObjectiveDetail } from "../../objectives/client/unified-detail-nav.js";
+import { useAdmiralNavigation } from "./admiral-nav-context.js";
 import {
   answerAdmiralAsk,
   type AdmiralAskFocusRequest,
@@ -92,6 +93,7 @@ function AdmiralAskDecisionCard({
 }) {
   const t = getAdmiralT(language);
   const ct = getCommodoreT(language);
+  const nav = useAdmiralNavigation();
   const Card = commodoreDecisionCardRenderer();
   const ref = useRef<HTMLDivElement | null>(null);
   const appliedFocusNonceRef = useRef<number | null>(null);
@@ -149,16 +151,24 @@ function AdmiralAskDecisionCard({
 
   const openObjective = useCallback(() => {
     if (!item.objectiveId) return;
+    if (nav?.openObjective) {
+      nav.openObjective(item.objectiveId, askingCommodoreId);
+      return;
+    }
     openObjectiveDetail({
       objectiveId: item.objectiveId,
       commodoreId: askingCommodoreId,
     });
-  }, [item.objectiveId, askingCommodoreId]);
+  }, [item.objectiveId, askingCommodoreId, nav]);
 
   const openRoom = useCallback(() => {
     if (!taskforceId) return;
+    if (nav?.openTaskforce) {
+      nav.openTaskforce(taskforceId);
+      return;
+    }
     openTaskforce(taskforceId);
-  }, [taskforceId]);
+  }, [taskforceId, nav]);
 
   const decision = useMemo<ConversationDecision>(() => ({
     draft,
@@ -302,6 +312,7 @@ export function useAdmiralDecisionDock({
 }): AdmiralDecisionDock | null {
   const t = getAdmiralT(language);
   const ct = getCommodoreT(language);
+  const nav = useAdmiralNavigation();
   const draftsRef = useRef(new Map<string, DecisionDraft>());
   const [answeredKeys, setAnsweredKeys] = useState<readonly string[]>([]);
   const [focus, setFocus] = useState<{ readonly key: string | null; readonly index: number }>({ key: null, index: 0 });

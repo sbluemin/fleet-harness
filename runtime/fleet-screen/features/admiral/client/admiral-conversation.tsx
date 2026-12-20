@@ -43,6 +43,7 @@ import { openCommodoreConversation } from "../../commodore/client/commodore-conv
 import { openTaskforce } from "../../commodore/client/taskforce/taskforce.js";
 import { openObjectiveDetail } from "../../objectives/client/unified-detail-nav.js";
 import { admiralAccent } from "./admiral-accent.js";
+import { useAdmiralNavigation } from "./admiral-nav-context.js";
 import { useAdmiralModelRoster } from "./admiral-context-rail.js";
 import { useAdmiralDecisionDock } from "./admiral-decision-dock.js";
 import {
@@ -137,6 +138,7 @@ function AdmiralDelegationEntry({
   readonly language: AdmiralLanguage;
 }) {
   const t = getAdmiralT(language);
+  const nav = useAdmiralNavigation();
   const excluded = liveDelegation?.excludedAt !== undefined;
   const status = liveDelegation?.status ?? entry.status;
   const openAsks = excluded ? [] : (liveDelegation?.openAsks ?? []);
@@ -187,12 +189,20 @@ function AdmiralDelegationEntry({
             if (objectives.length > 1) {
               openAdmiralDelegationDetail(entry.delegationId);
             } else if (objectives.length === 1) {
-              openObjectiveDetail({
-                objectiveId: objectives[0]!.objectiveId,
-                ...(objectives[0]!.commodoreId ? { commodoreId: objectives[0]!.commodoreId } : !isTaskforce ? { commodoreId: entry.commodoreId } : {}),
-              });
+              const targetCommodoreId = objectives[0]!.commodoreId ?? (!isTaskforce ? entry.commodoreId : undefined);
+              if (nav?.openObjective) {
+                nav.openObjective(objectives[0]!.objectiveId, targetCommodoreId ?? null);
+              } else {
+                openObjectiveDetail({
+                  objectiveId: objectives[0]!.objectiveId,
+                  ...(targetCommodoreId ? { commodoreId: targetCommodoreId } : {}),
+                });
+              }
             } else if (isTaskforce && taskforceId) {
-              openTaskforce(taskforceId);
+              if (nav?.openTaskforce) nav.openTaskforce(taskforceId);
+              else openTaskforce(taskforceId);
+            } else if (nav?.openCommodore) {
+              nav.openCommodore(entry.commodoreId);
             } else {
               openCommodoreConversation(entry.commodoreId);
             }
@@ -421,7 +431,16 @@ export function AdmiralConversationBody({ language, readingPosition, quickAnswer
     () => createChatLinkInterceptor(linkOpen.choose, () => false),
     [linkOpen.choose],
   );
-  const openUIOpen = useAdmiralOpenUIPort(language);
+  const nav = useAdmiralNavigation();
+  const openUIOpenOverrides = useMemo(
+    () => (nav ? {
+      ...(nav.openCommodore ? { openCommodore: (commodoreId: string) => nav.openCommodore!(commodoreId) } : {}),
+      ...(nav.openObjective ? { openObjective: (objectiveId: string, commodoreId?: string) => nav.openObjective!(objectiveId, commodoreId ?? null) } : {}),
+      ...(nav.openTaskforce ? { openTaskforce: (taskforceId: string) => nav.openTaskforce!(taskforceId) } : {}),
+    } : undefined),
+    [nav],
+  );
+  const openUIOpen = useAdmiralOpenUIPort(language, openUIOpenOverrides);
   const decisionDock = useAdmiralDecisionDock({
     delegations,
     language,
@@ -599,18 +618,23 @@ export function AdmiralConversationBody({ language, readingPosition, quickAnswer
     open: (id: string) => {
       if (id.startsWith("plugin:") || id.startsWith("file:")) return;
       if (id.startsWith("commodore:")) {
-        openCommodoreConversation(id.slice("commodore:".length));
+        const commodoreId = id.slice("commodore:".length);
+        if (nav?.openCommodore) nav.openCommodore(commodoreId);
+        else openCommodoreConversation(commodoreId);
         return;
       }
       if (id.startsWith("taskforce:")) {
-        openTaskforce(id.slice("taskforce:".length));
+        const taskforceId = id.slice("taskforce:".length);
+        if (nav?.openTaskforce) nav.openTaskforce(taskforceId);
+        else openTaskforce(taskforceId);
         return;
       }
-      openObjectiveDetail({ objectiveId: id });
+      if (nav?.openObjective) nav.openObjective(id);
+      else openObjectiveDetail({ objectiveId: id });
     },
     mark: (id: string, owner = "") => <ReferenceMark theaterId={owner} objectiveId={id} size={16} />,
     describe: (reference) => ct("commodore.reference.open", { title: reference.label }),
-  }), [ct]);
+  }), [ct, nav]);
 
   const handleKeyDown = useCallback((event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key === "Enter" && !event.shiftKey && !composingRef.current && !event.nativeEvent.isComposing && event.keyCode !== 229) {
@@ -787,7 +811,11 @@ export function AdmiralConversationBody({ language, readingPosition, quickAnswer
                 } : null}
                 messageContent={messageContent}
                 onOpenReportObjective={(objectiveId, commodoreId) => {
-                  openObjectiveDetail({ objectiveId, ...(commodoreId ? { commodoreId } : {}) });
+                  if (nav?.openObjective) {
+                    nav.openObjective(objectiveId, commodoreId ?? null);
+                  } else {
+                    openObjectiveDetail({ objectiveId, ...(commodoreId ? { commodoreId } : {}) });
+                  }
                 }}
                 openUIOpen={openUIOpen}
                 references={referenceHost}

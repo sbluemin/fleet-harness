@@ -187,6 +187,7 @@ export interface UseWorldShortcutsOptions {
   readonly onOpenRoundtable?: (() => void) | undefined;
   readonly onOpenWindmill?: (() => void) | undefined;
   readonly onOpenTrophyStatue?: (() => void) | undefined;
+  readonly onOpenAdmiralCommandRoom?: (() => void) | undefined;
   readonly onStartFishing: () => void;
   readonly onReelFishing: () => void;
   readonly onCancelFishing: () => void;
@@ -275,6 +276,7 @@ export function useWorldShortcuts({
   onOpenRoundtable,
   onOpenWindmill,
   onOpenTrophyStatue,
+  onOpenAdmiralCommandRoom,
   onStartFishing,
   onReelFishing,
   onCancelFishing,
@@ -713,6 +715,12 @@ export function useWorldShortcuts({
             onStartFishing();
             return;
           }
+          if (target === null && onOpenAdmiralCommandRoom) {
+            event.preventDefault();
+            playDistrictSelect();
+            onOpenAdmiralCommandRoom();
+            return;
+          }
         }
       }
 
@@ -806,6 +814,7 @@ export function useWorldShortcuts({
     onOpenRoundtable,
     onOpenTrophyStatue,
     onOpenWindmill,
+    onOpenAdmiralCommandRoom,
     onReelFishing,
     onRingParadeBell,
     onStartFishing,
