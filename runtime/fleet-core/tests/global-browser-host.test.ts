@@ -524,8 +524,17 @@ describe("session browser host contract", () => {
       const limited = { participantId: "limited", spaceId: commodoreBrowserSpaceId("limited"), ownerId: commodoreBrowserSpaceId("limited") };
       for (let index = 0; index < DESKTOP_BROWSER_TAB_LIMITS.commodore; index += 1) await service.createTab(BROWSER_GLOBAL_ID, null, "agent", { caller: limited });
       await expect(service.createTab(BROWSER_GLOBAL_ID, null, "agent", { caller: limited })).rejects.toMatchObject({ code: "browser_tab_limit", detail: { limit: DESKTOP_BROWSER_TAB_LIMITS.commodore } });
+      // 탭 없는 목표의 첫 진입 한 자리만 허용한다. 동시 요청과 같은 목표의 다른 참가자는 그 자리를 늘리지 못한다.
+      const newcomer = { ...limited, participantId: "new", ownerId: "new" };
+      const enter = () => service.createTab(BROWSER_GLOBAL_ID, null, "agent", { caller: newcomer });
+      const arrivals = await Promise.allSettled([enter(), enter()]);
+      expect(arrivals.filter((item) => item.status === "fulfilled")).toHaveLength(1);
+      await expect(enter()).rejects.toMatchObject({ code: "browser_tab_limit" });
+      await service.closeOwner(newcomer.ownerId);
+      await expect(service.createTab(BROWSER_GLOBAL_ID, null, "agent", { caller: { ...limited, participantId: "member" } })).rejects.toMatchObject({ code: "browser_tab_limit" });
       const fill = await Promise.allSettled(Array.from({ length: DESKTOP_BROWSER_TAB_LIMITS.total }, (_, index) => service.createTab(BROWSER_GLOBAL_ID, null, "user", { spaceId: commodoreBrowserSpaceId(`fill-${index}`) })));
       expect(service.state(BROWSER_GLOBAL_ID).tabs).toHaveLength(DESKTOP_BROWSER_TAB_LIMITS.total);
+      await expect(enter()).rejects.toMatchObject({ code: "browser_tab_limit", detail: { limit: DESKTOP_BROWSER_TAB_LIMITS.total } });
       expect(fill.filter((result) => result.status === "rejected").every((result) => result.reason.code === "browser_tab_limit")).toBe(true);
       for (const spaceId of service.state(BROWSER_GLOBAL_ID).spaces.map((space) => space.id)) if (spaceId !== commodoreBrowserSpaceId("other")) await service.closeSpace(spaceId);
 
