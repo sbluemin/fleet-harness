@@ -40,7 +40,8 @@ import { __resetConversationComposerFocusForTests, focusComposerDomElement, useR
 import { registerContextRailProvider } from "../features/workspace/client/conversation/context-rail/registry.js";
 import { getContextRailState } from "../features/workspace/client/conversation/context-rail/store.js";
 import { ConversationRightRail, ConversationShellHost, ConversationStage } from "../features/workspace/client/conversation/conversation-shell.js";
-import { openConversationSurface } from "../features/workspace/client/conversation/conversation-surface-store.js";
+import { getConversationSurface, openConversationSurface } from "../features/workspace/client/conversation/conversation-surface-store.js";
+import { ADMIRAL_SURFACE_ID } from "../features/admiral/client/index.js";
 import { __resetStageViewStoreForTests, isStageViewOpen, openStageView } from "../features/workspace/client/conversation/stage-view-store.js";
 import { createSidebarContextNavigator, dispatchSidebarObjectiveSelection } from "../features/workspace/client/sidebar/sidebar-context-navigator.js";
 import {
@@ -751,6 +752,32 @@ describe("plugin stage shell integration", () => {
     expect(getState().activeObjectiveId).toBe("obj-beta");
     expect(getState().nestedBodySelection["obj-beta"]).toBe("mem-beta");
     expect(fake.pages!.selectedSpaces.at(-1)).toEqual({ surface: browserSurface, spaceId: `commodore:${cmdBeta}` });
+
+    // 3. Admiral entry: hidden while experiments.admiral is off, shown in default list and matched by both "제독" and "Admiral" once enabled.
+    act(() => { openObjectiveSearch(); });
+    expect(popupHost!.querySelector('[id="objective-search-option-admiral"]')).toBeNull();
+    act(() => { closeObjectiveSearch(); });
+
+    act(() => {
+      hydrateGlobalSettings({
+        experiments: { ...DEFAULT_EXPERIMENT_SETTINGS, commodore: true, commandBoard: true, theWorld: true, admiral: true },
+        shortcuts: {},
+      } as unknown as Parameters<typeof hydrateGlobalSettings>[0], store);
+    });
+
+    act(() => { openObjectiveSearch(); });
+    expect(popupHost!.querySelector('[id="objective-search-option-admiral"]')).not.toBeNull();
+    act(() => { closeObjectiveSearch(); });
+
+    act(() => { openObjectiveSearch("제독"); });
+    expect(popupHost!.querySelector('[id="objective-search-option-admiral"]')).not.toBeNull();
+    act(() => { closeObjectiveSearch(); });
+
+    act(() => { openObjectiveSearch("Admiral"); });
+    const admiralOption = popupHost!.querySelector<HTMLButtonElement>('[id="objective-search-option-admiral"]');
+    expect(admiralOption).not.toBeNull();
+    act(() => { admiralOption!.click(); });
+    expect(getConversationSurface()?.surfaceId).toBe(ADMIRAL_SURFACE_ID);
 
     act(() => { closeObjectiveSearch(); });
   });

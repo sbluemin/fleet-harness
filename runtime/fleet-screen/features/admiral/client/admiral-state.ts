@@ -1325,11 +1325,14 @@ export function setAdmiralError(error: string | null): void {
   update({ error });
 }
 
-export function openAdmiralConversation(): boolean {
-  if (deps?.conversation) {
-    return deps.conversation.open(ADMIRAL_SURFACE_ID, {});
+export function openAdmiralConversation(options?: { readonly focusComposer?: boolean }): boolean {
+  const opened = deps?.conversation
+    ? deps.conversation.open(ADMIRAL_SURFACE_ID, {})
+    : openConversationSurface(ADMIRAL_SURFACE_ID, {});
+  if (opened && options?.focusComposer) {
+    update({ focusComposerNonce: snapshot.focusComposerNonce + 1 });
   }
-  return openConversationSurface(ADMIRAL_SURFACE_ID, {});
+  return opened;
 }
 
 export function getFallbackAdmiralRun() {

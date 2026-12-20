@@ -1205,6 +1205,7 @@ type SwitcherItem = SwitcherCommodoreItem | (Omit<SwitcherCommodoreItem, "commod
   readonly commodoreId: null;
   readonly star: AdmiralStarState;
   readonly admiralStyle: AdmiralStyle;
+  readonly searchAliases?: readonly string[];
 });
 
 interface SwitcherCommodoreItem {
@@ -1359,9 +1360,12 @@ function buildSwitcherItems(
     const admiral = rosterStore.admirals.get(store);
     if (admiral) {
       const { star, style, asks } = admiral;
+      const otherAdmiralName = getAdmiralT(locale === "ko" ? "en" : "ko")("admiral.name");
+      const admiralName = admiralT("admiral.name");
       admirals.push({
         key: `${store.id}::admiral`, connectionId: store.id, connectionKind: meta.kind,
-        connectionLabel: meta.label, commodoreId: null, label: admiralT("admiral.name"), star, admiralStyle: style,
+        connectionLabel: meta.label, commodoreId: null, label: admiralName, star, admiralStyle: style,
+        ...(otherAdmiralName !== admiralName ? { searchAliases: [otherAdmiralName] } : {}),
         statusText: admiralT(`admiral.sidebarSubtitle.${star}`),
         statusTone: star === "working" ? "live" : star === "attention" ? "warn" : "idle",
         needsAttention: !!asks.size || star === "attention", askCount: asks.size,
@@ -1883,6 +1887,7 @@ function CompanionCommodoreSwitcher({
       if (!normalizedQuery) return true;
       return (
         item.label.toLowerCase().includes(normalizedQuery)
+        || (item.commodoreId === null && item.searchAliases?.some((alias) => alias.toLowerCase().includes(normalizedQuery)) === true)
         || item.connectionLabel.toLowerCase().includes(normalizedQuery)
       );
     });
