@@ -8014,8 +8014,10 @@ function isParseTimeIllegalReturn(details: CdpExceptionDetails): boolean {
 /**
  * CDP `Runtime.evaluate`로 페이지 스크립트를 실행한다.
  * - `replMode: true`로 최상위 `await`(단일 표현식·복수 문장·`for await` 등)와 동기 코드를 모두 실행한다.
- * - `replMode`는 최종 표현식이 Promise(예: async IIFE)를 반환할 때 이를 자동으로 await 하지 않으므로,
- *   `returnByValue: false`로 받은 뒤 Promise는 `Runtime.awaitPromise`로, 일반 객체는 `Runtime.callFunctionOn`으로 직렬화한다.
+ * - `replMode`는 최종 표현식이 Promise나 non-native thenable(예: async IIFE, jQuery Deferred)을 반환할 때
+ *   이를 자동으로 await 하지 않으므로, `returnByValue: false`로 받은 객체 핸들을
+ *   `Runtime.callFunctionOn("async function() { return this; }", { awaitPromise: true, returnByValue: true })`로
+ *   동화·직렬화한다.
  * - 최상위 `return`이 포함된 스크립트는 파싱 단계에서 `Illegal return statement`로 중단되므로
  *   부수 효과 없이 `(async () => {\n...\n})()`로 한 번만 폴백한다.
  */
@@ -8046,25 +8048,12 @@ async function evaluateCdpJavaScript<T = unknown>(
     return { value: undefined, error: cdpExceptionMessage(result.exceptionDetails) };
   }
   const obj = result.result;
-  if (obj?.type === "object" && obj.subtype === "promise" && obj.objectId) {
-    try {
-      const awaited = await send<CdpEvalResponse<T>>("Runtime.awaitPromise", {
-        promiseObjectId: obj.objectId,
-        returnByValue: true,
-      });
-      if (awaited.exceptionDetails) {
-        return { value: undefined, error: cdpExceptionMessage(awaited.exceptionDetails) };
-      }
-      return { value: extractCdpRemoteValue(awaited.result), error: null };
-    } finally {
-      await send("Runtime.releaseObject", { objectId: obj.objectId }).catch(() => undefined);
-    }
-  }
   if (obj?.objectId) {
     try {
       const byValue = await send<CdpEvalResponse<T>>("Runtime.callFunctionOn", {
         objectId: obj.objectId,
-        functionDeclaration: "function() { return this; }",
+        functionDeclaration: "async function() { return this; }",
+        awaitPromise: true,
         returnByValue: true,
       });
       if (byValue.exceptionDetails) {

@@ -436,7 +436,6 @@ it("evaluates javascript_tool with fleet-browser parity for top-level await, ret
   w.sendCommand.mockImplementation(async (_target: unknown, method: string, params?: Record<string, unknown>) => {
     if (
       method === "Runtime.evaluate"
-      || method === "Runtime.awaitPromise"
       || method === "Runtime.callFunctionOn"
       || method === "Runtime.releaseObject"
     ) {
@@ -456,7 +455,11 @@ it("evaluates javascript_tool with fleet-browser parity for top-level await, ret
     expect(await w.call("javascript_tool", { code: "1 + 2" })).toEqual({ value: 3 });
     expect(await w.call("javascript_tool", { code: "(async () => { const v = await Promise.resolve(99); return v; })()" }))
       .toEqual({ value: 99 });
+    expect(await w.call("javascript_tool", { code: "({ then(resolve) { resolve(42); } })" }))
+      .toEqual({ value: 42 });
     expect(await w.call("javascript_tool", { code: "await Promise.resolve();" })).toEqual({ value: null });
+    await expect(w.call("javascript_tool", { code: '({ then(_res, reject) { reject(new Error("boom_thenable")); } })' }))
+      .rejects.toThrow(/chrome_eval_failed:.*boom_thenable/);
     await expect(w.call("javascript_tool", { code: 'await Promise.reject(new Error("boom_chrome"))' }))
       .rejects.toThrow(/chrome_eval_failed:.*boom_chrome/);
     await expect(w.call("javascript_tool", { code: 'globalThis.__fcEvalCount = (globalThis.__fcEvalCount || 0) + 1; eval("return 1")' }))

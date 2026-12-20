@@ -3142,7 +3142,6 @@ describe("browser agent tools v4 (A1~A3, F1, fixes #1~#3, C1/C3)", () => {
     const desktop = Object.assign(createV3StubDesktop((method, params) => {
       if (
         method === "Runtime.evaluate"
-        || method === "Runtime.awaitPromise"
         || method === "Runtime.callFunctionOn"
         || method === "Runtime.releaseObject"
       ) {
@@ -3188,11 +3187,17 @@ describe("browser agent tools v4 (A1~A3, F1, fixes #1~#3, C1/C3)", () => {
         .toMatchObject({ isError: false, content: [{ text: "10" }] });
       expect(await run("(async () => { const v = await Promise.resolve(99); return v; })()"))
         .toMatchObject({ isError: false, content: [{ text: "99" }] });
+      expect(await run("({ then(resolve) { resolve(42); } })"))
+        .toMatchObject({ isError: false, content: [{ text: "42" }] });
 
-      // Async rejection, sync throw, and runtime Illegal return statement propagate without re-execution
+      // Async rejection, thenable rejection, sync throw, and runtime Illegal return statement propagate without re-execution
       const asyncErr = await run('await Promise.reject(new Error("boom_async"))');
       expect(asyncErr.isError).toBe(true);
       expect(String(parseJson(asyncErr).message)).toContain("boom_async");
+
+      const thenableErr = await run('({ then(_res, reject) { reject(new Error("boom_thenable")); } })');
+      expect(thenableErr.isError).toBe(true);
+      expect(String(parseJson(thenableErr).message)).toContain("boom_thenable");
 
       const syncErr = await run('(() => { throw new Error("boom_sync"); })()');
       expect(syncErr.isError).toBe(true);

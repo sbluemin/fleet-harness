@@ -1416,26 +1416,12 @@ async function handleJavaScript(tabId, input) {
     throw new Error(`chrome_eval_failed: ${cdpExceptionMessage(res.exceptionDetails)}`);
   }
   const obj = res?.result;
-  if (obj?.type === "object" && obj.subtype === "promise" && obj.objectId) {
-    try {
-      const awaited = await cdpSend(tabId, "Runtime.awaitPromise", {
-        promiseObjectId: obj.objectId,
-        returnByValue: true,
-      });
-      if (awaited?.exceptionDetails) {
-        throw new Error(`chrome_eval_failed: ${cdpExceptionMessage(awaited.exceptionDetails)}`);
-      }
-      const awaitedVal = extractCdpRemoteValue(awaited?.result);
-      return { value: awaitedVal === undefined ? null : awaitedVal };
-    } finally {
-      await cdpSend(tabId, "Runtime.releaseObject", { objectId: obj.objectId }).catch(() => {});
-    }
-  }
   if (obj?.objectId) {
     try {
       const byValue = await cdpSend(tabId, "Runtime.callFunctionOn", {
         objectId: obj.objectId,
-        functionDeclaration: "function() { return this; }",
+        functionDeclaration: "async function() { return this; }",
+        awaitPromise: true,
         returnByValue: true,
       });
       if (byValue?.exceptionDetails) {
