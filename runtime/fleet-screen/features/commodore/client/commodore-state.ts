@@ -1189,8 +1189,24 @@ export interface CommodoreMessageReceipt {
   readonly at: number;
 }
 
-/** 태스크포스는 설치 플러그인의 표시 이름도 사용한다. 사령관 요청은 프로토콜 좌표만 보낸다. */
+/** 태스크포스는 설치 플러그인의 표시 이름도 사용한다. 사령관·제독 요청은 프로토콜 좌표만 보낸다. */
 export type CommodoreOutgoingReference = string | (Exclude<CommodoreMessageReferenceInput, string> & { readonly label?: string });
+
+/** 송신용 참조에서 표시 전용 필드(`label` 등)를 떼고 엄격한 프로토콜 좌표만 남긴다. */
+export function toWireCommodoreReferences(
+  references?: readonly CommodoreOutgoingReference[],
+): readonly CommodoreMessageReferenceInput[] | undefined {
+  if (!references || references.length === 0) return undefined;
+  return references.map((reference): CommodoreMessageReferenceInput => {
+    if (typeof reference === "string") return reference;
+    if (reference.kind === "peerObjective") return { kind: reference.kind, id: reference.id, commodoreId: reference.commodoreId };
+    if (reference.kind === "tool") return { kind: "tool", id: reference.id };
+    if (reference.kind === "tab" && reference.sourceDocumentId) {
+      return { kind: "tab", id: reference.id, sourceDocumentId: reference.sourceDocumentId };
+    }
+    return { kind: reference.kind, id: reference.id };
+  });
+}
 
 /** 본문의 표식 순서를 지킨다. 서버가 소속·실재·도구 가용성을 전송 시 검증한다. */
 export async function messageCommodore(
@@ -1203,15 +1219,7 @@ export async function messageCommodore(
   const client = api();
   const { bucket, server } = resolveBucket();
   if (!client || !commodoreId) throw new Error("not_installed");
-  const wireReferences = references?.map((reference): CommodoreMessageReferenceInput => {
-    if (typeof reference === "string") return reference;
-    if (reference.kind === "peerObjective") return { kind: reference.kind, id: reference.id, commodoreId: reference.commodoreId };
-    if (reference.kind === "tool") return { kind: "tool", id: reference.id };
-    if (reference.kind === "tab" && reference.sourceDocumentId) {
-      return { kind: "tab", id: reference.id, sourceDocumentId: reference.sourceDocumentId };
-    }
-    return { kind: reference.kind, id: reference.id };
-  });
+  const wireReferences = toWireCommodoreReferences(references);
   const result = await post<{ readonly commodoreId?: string; readonly entry?: CommodoreTranscriptEntry }>(
     client,
     "/commodore/message",

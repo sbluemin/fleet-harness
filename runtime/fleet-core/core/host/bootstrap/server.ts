@@ -5,6 +5,7 @@ import type { ConsoleHostPorts } from "./host-ports.js";
 import { createObjectiveStorage, createObjectivesFeature, type ObjectivesFeature } from "../../../features/objectives/host/index.js";
 import { createQuotaFeature } from "../../../features/quota/host/index.js";
 import { createTheWorldFeature } from "../../../features/the-world/host/index.js";
+import { admiralObjectiveDetail } from "../../../features/admiral/host/objectives.js";
 import { createAdmiralFeature } from "../../../features/admiral/host/index.js";
 import { ADMIRAL_BROWSER_SCOPE_ID } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import { migrateCommodoreAliases, prepareTheaterRegistryRetirement, createCommodoreOwnership, createCommodoreFeature, type CommodoreFeature } from "../../../features/commodore/host/index.js";
@@ -3949,31 +3950,12 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
         security: consoleFeaturePorts.security,
         models: consoleFeaturePorts.models,
         commodores: commodore.admiralBridge,
+        composerTools,
         objectives: {
           listObjectives: (commodoreId) => (objectives?.listAll() ?? [])
             .filter((item) => !item.removed && (!commodoreId || item.commodoreId === commodoreId))
             .sort((a, b) => (b.boardUpdatedAt ?? b.createdAt) - (a.boardUpdatedAt ?? a.createdAt))
-            .map((item) => {
-              const status: "open" | "done" | "archived" = item.archived ? "archived" : item.done ? "done" : "open";
-              const missionsDone = item.missions.filter((m) => m.done).length;
-              const criteriaMet = item.criteria.filter((c) => Boolean(c.met)).length;
-              return {
-                objectiveId: item.id,
-                commodoreId: item.commodoreId,
-                title: item.title,
-                status,
-                missionsDone,
-                missionsTotal: item.missions.length,
-                criteriaTotal: item.criteria.length,
-                criteriaMet,
-                updatedAt: item.boardUpdatedAt ?? item.createdAt,
-                results: item.results.slice(0, 10).map((r) => ({
-                  kind: r.kind,
-                  label: r.label ?? r.kind,
-                  ...(r.note ? { note: r.note } : {}),
-                })),
-              };
-            }),
+            .map(admiralObjectiveDetail),
         },
         agentDeps: {
           computerUseMcp,

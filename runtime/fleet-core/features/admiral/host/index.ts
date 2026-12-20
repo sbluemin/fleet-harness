@@ -4,22 +4,20 @@ import { DEFAULT_EXPERIMENT_SETTINGS } from "@fleet-console/protocol/features/se
 import { createConsoleResidentAgentHost, type ConsoleResidentAgentDeps, type ConsoleResidentAgentHost } from "../../execution/host/agent/console-resident.js";
 import type { ModelRosterHost } from "../../models/host/model-ports.js";
 import type { ExperimentsHost } from "../../settings/shared/experiment-ports.js";
-import type { AdmiralCommodorePort, AdmiralObjectivesPort } from "./ports.js";
+import type { AdmiralReferencePorts } from "./references.js";
 import { createAdmiralRoutes } from "./routes.js";
 import { createAdmiralRuntime } from "./runtime.js";
 import { createAdmiralStore } from "./store.js";
 
 export type { AdmiralCommodorePort, AdmiralObjectiveDetail, AdmiralObjectivesPort } from "./ports.js";
 
-export interface AdmiralFeatureDeps {
+export interface AdmiralFeatureDeps extends AdmiralReferencePorts {
   readonly consoleDataDir: string;
   readonly events: EventPort;
   readonly experiments?: ExperimentsHost;
   readonly http: HttpPort;
   readonly security: HttpSecurityPort;
   readonly models?: Pick<ModelRosterHost, "resolve">;
-  readonly commodores: AdmiralCommodorePort;
-  readonly objectives: AdmiralObjectivesPort;
   /** 테스트에서 커스텀 상주 호스트를 직접 주입할 때 쓴다. 생략하면 `agentDeps`로 생성한다. */
   readonly agentHost?: ConsoleResidentAgentHost & { dispose?: () => Promise<void> };
   readonly agentDeps?: ConsoleResidentAgentDeps;
@@ -61,6 +59,9 @@ export function createAdmiralFeature(deps: AdmiralFeatureDeps) {
     runtime,
     http: deps.http,
     security: deps.security,
+    commodores: deps.commodores,
+    objectives: deps.objectives,
+    composerTools: deps.composerTools,
   });
 
   let disposed = false;

@@ -11,12 +11,14 @@ import { registerContextRailProvider, type ContextRailProvider } from "../../wor
 import type { ContextRailExtraItem, ContextRailSession } from "../../workspace/shared/context-rail.js";
 import { measureOf } from "../../commodore/client/commodore-context.js";
 import { SingleRoleModelRailSettings } from "../../commodore/client/commodore-composer-settings.js";
+import { useObjectivePanelDrawerMode } from "../../commodore/client/commodore-objective-panel-store.js";
 import { SharedRoutinesPanel } from "../../commodore/client/commodore-routines.js";
 import { getT as getCommodoreT } from "../../commodore/client/i18n/index.js";
 import { AdmiralAvatar } from "./admiral-avatar.js";
 import {
   ADMIRAL_SURFACE_ID,
   getAdmiralModelsCapability,
+  isAdmiralRailVisible,
   removeAdmiralRoutine,
   sendAdmiralMessage,
   setAdmiralCoordinates,
@@ -109,6 +111,8 @@ const AdmiralContextRail: ContextRailProvider = ({ scope, children }) => {
   const ct = getCommodoreT(language);
   const snap = useAdmiralSnapshot();
   const roster = useAdmiralModelRoster();
+  const { isDrawer: isDrawerViewport } = useObjectivePanelDrawerMode();
+  const railVisible = isAdmiralRailVisible(snap, isDrawerViewport);
 
   const isAdmiralScope = scope.kind === "surface" && scope.surfaceId === ADMIRAL_SURFACE_ID;
   const state = snap.state;
@@ -154,13 +158,13 @@ const AdmiralContextRail: ContextRailProvider = ({ scope, children }) => {
   const extras: ContextRailExtraItem[] = [
     {
       id: "activity",
-      label: snap.railOpen ? t("admiral.rail.closeToggle") : t("admiral.rail.openToggle"),
+      label: railVisible ? t("admiral.rail.closeToggle") : t("admiral.rail.openToggle"),
       icon: <ActivityChipGlyph />,
       value: t("admiral.edge.activity"),
       badge: attentionCount > 0 ? attentionCount : undefined,
       dot: attentionCount === 0 && (activeDelegations > 0 || starState === "working" || starState === "complete"),
-      pressed: snap.railOpen,
-      onPress: toggleAdmiralRail,
+      pressed: railVisible,
+      onPress: () => toggleAdmiralRail(isDrawerViewport),
       bubbleTitle: activityBubbleTitle,
       bubbleDetail: activityBubbleDetail,
       panelTitle: t("admiral.rail.title"),

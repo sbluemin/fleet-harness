@@ -12,22 +12,41 @@ import { diagramHydratorLabels, getT, openUIHydratorLabels } from "./i18n/index.
 
 const STREAM_RENDER_DELAY_MS = 32;
 const OBJECTIVE_MARKDOWN_HREF = /^objective:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
+const COMMODORE_MARKDOWN_HREF = /^commodore:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
 
-function resolveObjectiveMarkdownLink(href: string, port: OpenUIOpenPort): MarkdownLinkTarget | null {
-  const match = OBJECTIVE_MARKDOWN_HREF.exec(href.trim());
-  if (!match) return null;
-  const id = match[1]!.toLowerCase();
-  const target = { kind: "objective" as const, id };
-  if (!port.accepts(target)) return null;
-  const resolved = port.resolve?.(target) ?? null;
-  const destination = resolved
-    ? [resolved.title, resolved.subtitle, resolved.badge].filter(Boolean).join(" · ")
-    : undefined;
-  return {
-    kind: "objective",
-    data: { objectiveId: id },
-    ...(destination ? { destination } : {}),
-  };
+function resolveInternalMarkdownLink(href: string, port: OpenUIOpenPort): MarkdownLinkTarget | null {
+  const trimmed = href.trim();
+  const objMatch = OBJECTIVE_MARKDOWN_HREF.exec(trimmed);
+  if (objMatch) {
+    const id = objMatch[1]!.toLowerCase();
+    const target = { kind: "objective" as const, id };
+    if (!port.accepts(target)) return null;
+    const resolved = port.resolve?.(target) ?? null;
+    const destination = resolved
+      ? [resolved.title, resolved.subtitle, resolved.badge].filter(Boolean).join(" · ")
+      : undefined;
+    return {
+      kind: "objective",
+      data: { objectiveId: id },
+      ...(destination ? { destination } : {}),
+    };
+  }
+  const cmdMatch = COMMODORE_MARKDOWN_HREF.exec(trimmed);
+  if (cmdMatch) {
+    const id = cmdMatch[1]!.toLowerCase();
+    const target = { kind: "commodore" as const, id };
+    if (!port.accepts(target)) return null;
+    const resolved = port.resolve?.(target) ?? null;
+    const destination = resolved
+      ? [resolved.title, resolved.subtitle, resolved.badge].filter(Boolean).join(" · ")
+      : undefined;
+    return {
+      kind: "commodore",
+      data: { commodoreId: id },
+      ...(destination ? { destination } : {}),
+    };
+  }
+  return null;
 }
 
 function markdownCopyOptions(locale: ConsoleLocale) {
@@ -149,11 +168,11 @@ export const StreamedMarkdown = React.memo(function StreamedMarkdown({
 }) {
   const inheritedResolveLink = useMarkdownLinkResolver();
   const openPort = useOpenUIOpenPort();
-  const objectivePort = /objective:/i.test(text) ? openPort : null;
+  const internalPort = /(?:objective|commodore):/i.test(text) ? openPort : null;
   const resolveLink = React.useMemo<RenderMarkdownOptions["resolveLink"]>(() => {
-    if (!objectivePort) return inheritedResolveLink;
-    return (href: string) => resolveObjectiveMarkdownLink(href, objectivePort) ?? inheritedResolveLink?.(href) ?? null;
-  }, [inheritedResolveLink, objectivePort]);
+    if (!internalPort) return inheritedResolveLink;
+    return (href: string) => resolveInternalMarkdownLink(href, internalPort) ?? inheritedResolveLink?.(href) ?? null;
+  }, [inheritedResolveLink, internalPort]);
   const resolveLinkRef = React.useRef(resolveLink);
   resolveLinkRef.current = resolveLink;
   const openPortRef = React.useRef(openPort);
@@ -262,7 +281,6 @@ export const StreamedMarkdown = React.memo(function StreamedMarkdown({
     const target = root.current;
     if (!target || !hasOpenPort) return;
     return bindMarkdownLinkActivation(target, (kind, data, event) => {
-      if (kind !== "objective" || !data.objectiveId) return;
       const port = openPortRef.current;
       if (!port) return;
       const anchor = event.target instanceof Element ? event.target.closest<HTMLElement>("a[data-md-link-kind]") : null;
@@ -272,8 +290,12 @@ export const StreamedMarkdown = React.memo(function StreamedMarkdown({
         : rect
           ? { x: rect.left + rect.width / 2, y: rect.bottom }
           : { x: 0, y: 0 };
-      port.open({ kind: "objective", id: data.objectiveId }, at);
-    }, (kind) => kind === "objective");
+      if (kind === "objective" && data.objectiveId) {
+        port.open({ kind: "objective", id: data.objectiveId }, at);
+      } else if (kind === "commodore" && data.commodoreId) {
+        port.open({ kind: "commodore", id: data.commodoreId }, at);
+      }
+    }, (kind) => kind === "objective" || kind === "commodore");
   }, [hasOpenPort]);
   const reply = React.useRef(onOpenUISend);
   reply.current = onOpenUISend;

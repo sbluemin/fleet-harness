@@ -158,13 +158,14 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
       }
     } catch (error) { console.warn(`[objectives] taskforce sidebar membership cleanup failed: ${error instanceof Error ? error.message : String(error)}`); }
   };
+  const resolveGlobalPlugin = (pluginId: string) => {
+    if (!plugins.listGlobal().includes(pluginId)) return null;
+    return { id: pluginId, label: plugins.displayName(pluginId) || plugins.resolve([pluginId])[0]?.name || splitPluginId(pluginId).plugin };
+  };
   const taskforce = createTaskforceFeature({
     consoleDataDir: deps.paths.consoleDataDir, events: deps.events, http: deps.http, security: deps.security,
     isKnownCommodore: (id) => entities.ids().includes(id),
-    resolveGlobalPlugin: (pluginId) => {
-      if (!plugins.listGlobal().includes(pluginId)) return null;
-      return { id: pluginId, label: plugins.displayName(pluginId) || plugins.resolve([pluginId])[0]?.name || splitPluginId(pluginId).plugin };
-    },
+    resolveGlobalPlugin,
     onDeleted: forgetTaskforceRow,
   });
   const createFromCommodore = createCommodoreCreator({ ownership, store, sendMessage: (from, input) => messageFromCommodore(from, input), ...(deps.models ? { models: deps.models } : {}), ...(deps.created ? { created: deps.created } : {}) });
@@ -443,6 +444,7 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
      * `features/admiral`은 `features/commodore/host`를 직접 import하지 않고 조립부(`server.ts`)가 이 포트를 주입한다.
      */
     admiralBridge: {
+      resolveGlobalPlugin,
       listCommodores: () => orderedIds().filter((id) => entities.dirOf(id) !== null).map((id) => {
         const state = store.read(id);
         const theaters = ownership.theaterSummaries(id).map((theater) => ({
@@ -452,6 +454,7 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
         const run = supervisor.status(id);
         const openAsks = (state?.asks ?? []).filter((ask) => !ask.settled).map((ask) => ({
           id: ask.id,
+          ...(ask.admiralDelegationId ? { admiralDelegationId: ask.admiralDelegationId } : {}),
           reason: ask.reason,
           objectiveId: ask.objectiveId,
           questions: ask.questions.map((question) => ({
@@ -474,12 +477,12 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
           theaters,
         };
       }),
-      dispatchToCommodore: (commodoreId: string, text: string) => {
+      dispatchToCommodore: (commodoreId: string, text: string, delegationId: string) => {
         ownership.assertWritable(commodoreId);
         const state = store.read(commodoreId);
         if (!state) throw new CommodoreStoreError("unknown_commodore");
         if (!supervisor.acceptsMessage(commodoreId)) throw new CommodoreStoreError("commodore_unavailable");
-        const entry = store.transcriptAppend(commodoreId, { kind: "message", text });
+        const entry = store.transcriptAppend(commodoreId, { kind: "message", text, admiralDelegationId: delegationId });
         return {
           commodoreId,
           commodoreAlias: state.alias ?? ownership.theaterSummaries(commodoreId)[0]?.label ?? "Commodore",
@@ -487,27 +490,26 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
           at: entry.at,
         };
       },
-      readCommodore: (commodoreId: string, options?: { readonly requestSeq?: number; readonly afterSeq?: number; readonly limit?: number }) => {
+      readCommodore: (commodoreId: string, options?: { readonly requestSeq?: number; readonly afterSeq?: number; readonly stateOnly?: boolean; readonly limit?: number; readonly delegationId?: string }) => {
         const state = store.read(commodoreId);
         if (!state) return null;
-        const source = options?.requestSeq !== undefined
-          ? store.transcriptRequest(commodoreId, options.requestSeq)
-          : store.transcriptRead(commodoreId, { limit: Math.min(Math.max(options?.limit ?? 40, 1), 100) }).entries;
         const afterSeq = options?.afterSeq ?? 0;
-        const entries: (
-          | { readonly seq: number; readonly at: number; readonly kind: "text"; readonly text: string }
-          | { readonly seq: number; readonly at: number; readonly kind: "message"; readonly text: string }
-          | { readonly seq: number; readonly at: number; readonly kind: "result"; readonly outcome: "ok" | "error" | "cancelled"; readonly error?: string; readonly detail?: string }
-        )[] = [];
-        for (const entry of source) {
-          if (entry.seq <= afterSeq) continue;
-          if (entry.kind === "text") entries.push({ seq: entry.seq, at: entry.at, kind: "text", text: entry.text });
-          else if (entry.kind === "message") entries.push({ seq: entry.seq, at: entry.at, kind: "message", text: entry.text });
-          else if (entry.kind === "result") entries.push({ seq: entry.seq, at: entry.at, kind: "result", outcome: entry.outcome, ...(entry.error ? { error: entry.error } : {}), ...(entry.detail ? { detail: entry.detail } : {}) });
-        }
+        const entries = options?.stateOnly ? [] : options?.delegationId
+          ? store.delegationEntries(commodoreId, options.delegationId, afterSeq)
+            .filter((entry) => entry.kind === "text" || entry.kind === "result" || entry.kind === "tool" || entry.kind === "wake"
+              || entry.kind === "skipped" || entry.kind === "undelivered" || entry.kind === "requeued")
+          : (options?.requestSeq !== undefined
+            ? store.transcriptRequest(commodoreId, options.requestSeq)
+            : store.transcriptRead(commodoreId, { limit: Math.min(Math.max(options?.limit ?? 40, 1), 100) }).entries)
+            .filter((entry) => entry.kind === "text" || entry.kind === "message" || entry.kind === "result")
+            .filter((entry) => entry.seq > afterSeq)
+            .map((entry) => entry.kind === "result"
+              ? { kind: entry.kind, seq: entry.seq, at: entry.at, admiralDelegationId: entry.admiralDelegationId, outcome: entry.outcome, error: entry.error, detail: entry.detail }
+              : { kind: entry.kind, seq: entry.seq, at: entry.at, admiralDelegationId: entry.admiralDelegationId, text: entry.text });
         const run = supervisor.status(commodoreId);
         const openAsks = (state.asks ?? []).filter((ask) => !ask.settled).map((ask) => ({
           id: ask.id,
+          ...(ask.admiralDelegationId ? { admiralDelegationId: ask.admiralDelegationId } : {}),
           reason: ask.reason,
           objectiveId: ask.objectiveId,
           questions: ask.questions.map((question) => ({

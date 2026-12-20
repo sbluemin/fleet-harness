@@ -284,7 +284,7 @@ it("delegates only host-classified Markdown links without trusting source metada
   expect(renderMarkdown("[file](src/main.ts)").html).not.toContain("data-md-link-kind");
   expect(renderMarkdown("[coord](server.ts:10)").html).not.toContain('href="server.ts:10"');
   const unclassified = document.createElement("div");
-  unclassified.innerHTML = renderMarkdown(`[drive](<${windows}>) [goal](objective:01234567-89ab-cdef-0123-456789abcdef)`).html;
+  unclassified.innerHTML = renderMarkdown(`[drive](<${windows}>) [goal](objective:01234567-89ab-cdef-0123-456789abcdef) [cmd](commodore:01234567-89ab-cdef-0123-456789abcdef)`).html;
   for (const anchor of unclassified.querySelectorAll("a")) {
     expect(anchor.hasAttribute("href")).toBe(false);
     expect(anchor.hasAttribute("data-md-link-kind")).toBe(false);
@@ -297,33 +297,47 @@ it("delegates only host-classified Markdown links without trusting source metada
   const inner = document.createElement("div");
   mixed.append(inner);
   inner.innerHTML = renderMarkdown(
-    `[goal](objective:${goalId}) [foreign](objective:${foreignId}) [file](src/main.ts) <a data-md-link-kind="objective" data-md-objective-id="${goalId}">forged-goal</a>`,
+    `[goal](objective:${goalId}) [cmd](commodore:${goalId}) [foreign](objective:${foreignId}) [foreign-cmd](commodore:${foreignId}) [file](src/main.ts) <a data-md-link-kind="objective" data-md-objective-id="${goalId}">forged-goal</a> <a data-md-link-kind="commodore" data-md-commodore-id="${goalId}">forged-cmd</a>`,
     {
       resolveLink: (href) => href === `objective:${goalId}`
         ? { kind: "objective", data: { objectiveId: goalId }, destination: "회고 반영 · 목표 · 완료" }
-        : ports.resolveLink(href),
+        : href === `commodore:${goalId}`
+          ? { kind: "commodore", data: { commodoreId: goalId }, destination: "보리 · 사령관" }
+          : ports.resolveLink(href),
       siteLinks: true,
     },
   ).html;
   const disposeOuter = bindMarkdownLinkActivation(mixed, ports.onActivate);
-  const disposeInner = bindMarkdownLinkActivation(inner, goalActivated, (kind) => kind === "objective");
+  const disposeInner = bindMarkdownLinkActivation(inner, goalActivated, (kind) => kind === "objective" || kind === "commodore");
   const goalLink = [...inner.querySelectorAll("a")].find((anchor) => anchor.textContent === "goal")!;
+  const cmdLink = [...inner.querySelectorAll("a")].find((anchor) => anchor.textContent === "cmd")!;
   const foreignLink = [...inner.querySelectorAll("a")].find((anchor) => anchor.textContent === "foreign")!;
+  const foreignCmdLink = [...inner.querySelectorAll("a")].find((anchor) => anchor.textContent === "foreign-cmd")!;
   const mixedFileLink = [...inner.querySelectorAll("a")].find((anchor) => anchor.textContent === "file")!;
   const forgedGoal = [...inner.querySelectorAll("a")].find((anchor) => anchor.textContent === "forged-goal")!;
+  const forgedCmd = [...inner.querySelectorAll("a")].find((anchor) => anchor.textContent === "forged-cmd")!;
   expect(goalLink.getAttribute("data-md-link-kind")).toBe("objective");
   expect(goalLink.dataset.mdDestination).toBe("회고 반영 · 목표 · 완료");
+  expect(cmdLink.getAttribute("data-md-link-kind")).toBe("commodore");
+  expect(cmdLink.dataset.mdDestination).toBe("보리 · 사령관");
   expect(foreignLink.hasAttribute("href")).toBe(false);
   expect(foreignLink.hasAttribute("data-md-link-kind")).toBe(false);
+  expect(foreignCmdLink.hasAttribute("href")).toBe(false);
+  expect(foreignCmdLink.hasAttribute("data-md-link-kind")).toBe(false);
   expect(forgedGoal.hasAttribute("data-md-link-kind")).toBe(false);
+  expect(forgedCmd.hasAttribute("data-md-link-kind")).toBe(false);
   const goalClick = new MouseEvent("click", { bubbles: true, cancelable: true });
   goalLink.dispatchEvent(goalClick);
   expect(goalClick.defaultPrevented).toBe(true);
   expect(goalActivated).toHaveBeenCalledWith("objective", { objectiveId: goalId }, expect.any(MouseEvent));
+  const cmdClick = new MouseEvent("click", { bubbles: true, cancelable: true });
+  cmdLink.dispatchEvent(cmdClick);
+  expect(cmdClick.defaultPrevented).toBe(true);
+  expect(goalActivated).toHaveBeenCalledWith("commodore", { commodoreId: goalId }, expect.any(MouseEvent));
   const openFileCallsBefore = openFile.mock.calls.length;
   mixedFileLink.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
   expect(openFile.mock.calls.length).toBe(openFileCallsBefore + 1);
-  expect(goalActivated).toHaveBeenCalledTimes(1);
+  expect(goalActivated).toHaveBeenCalledTimes(2);
   disposeInner();
   disposeOuter();
   await Promise.resolve();
@@ -801,6 +815,39 @@ describe("openui hydrator containment", () => {
       replaceCommodoreList([{ commodoreId: target.id } as never]);
       const [outside] = await hydrated(onlyCommodore, { open: objectiveOpenUIPort("source") });
       expect(outside!.querySelector("[data-openui-owned] button")).toBeNull();
+
+      // 제독 OpenUI 포트도 실존 사령관·목표만 수락하고 라이브 이름·아바타 톤을 해석하며 mission:N 및 미존재 UUID는 거절한다.
+      const { useAdmiralOpenUIPort } = await import("../features/admiral/client/openui-ports.js");
+      const openAdmiralCommodore = vi.fn();
+      const openAdmiralObjective = vi.fn();
+      let admiralNav: OpenUIOpenPort | undefined;
+      function AdmiralProbe() {
+        admiralNav = useAdmiralOpenUIPort("ko", {
+          openCommodore: openAdmiralCommodore,
+          openObjective: openAdmiralObjective,
+        });
+        return null;
+      }
+      replaceCommodoreList([{
+        commodoreId: target.id,
+        alias: "보리",
+        label: "보리",
+        theaters: [{ theaterId: "t1", label: "fleet-harness" }],
+        run: { phase: "idle" },
+      } as never]);
+      renderToStaticMarkup(createElement(AdmiralProbe));
+      expect(admiralNav!.accepts(target)).toBe(true);
+      expect(admiralNav!.accepts({ kind: "commodore", id: "ffffffff-ffff-ffff-ffff-ffffffffffff" })).toBe(false);
+      expect(admiralNav!.accepts({ kind: "objective", id: "ffffffff-ffff-ffff-ffff-ffffffffffff" })).toBe(false);
+      expect(admiralNav!.accepts({ kind: "mission", number: 1 })).toBe(false);
+      const resolvedCommodore = admiralNav!.resolve?.(target);
+      expect(resolvedCommodore?.title).toBe("보리");
+      expect(resolvedCommodore?.subtitle).toBe("fleet-harness");
+      expect(resolvedCommodore?.avatarTone).toBeTruthy();
+      admiralNav!.open(target, { x: 0, y: 0 });
+      expect(openAdmiralCommodore).toHaveBeenCalledExactlyOnceWith(target.id);
+      replaceCommodoreList([]);
+      expect(admiralNav!.accepts(target)).toBe(false);
     } finally { replaceCommodoreList(before); }
   });
 

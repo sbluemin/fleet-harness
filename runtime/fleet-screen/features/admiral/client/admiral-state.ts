@@ -5,6 +5,7 @@ import {
   ADMIRAL_DEFAULT_COORDINATES,
   EMPTY_ADMIRAL_RUN_TOTALS,
   type AdmiralActivityItem,
+  type AdmiralAskAnswer,
   type AdmiralCoordinates,
   type AdmiralDelegation,
   type AdmiralEvent,
@@ -13,12 +14,16 @@ import {
   type AdmiralTranscriptEntry,
   type AdmiralTranscriptPage,
 } from "@fleet-console/protocol/features/admiral/shared/contracts";
+import type { CommodoreMessageReferenceInput } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
+import { CONVERSATION_REFERENCE_MARK } from "@fleet-console/protocol/features/execution/shared/conversation/references";
 import type { ClientApiCapability } from "@fleet-console/protocol/foundation/infra/src/http/client-ports";
 import type { ClientConsoleEventsCapability } from "../../workspace/shared/navigation-ports.js";
 import type { ClientModelsCapability } from "../../models/shared/model-ports.js";
 import type { ClientConversationCapability } from "../../workspace/shared/conversation-surfaces.js";
 import { getGlobalSettingsStoreState, subscribe as subscribeGlobalSettings } from "../../settings/client/global-settings-store.js";
 import { openConversationSurface } from "../../workspace/client/conversation/conversation-surface-store.js";
+import { isCurrentObjectivePanelDrawerLayout } from "../../commodore/client/commodore-objective-panel-store.js";
+import { toWireCommodoreReferences, type CommodoreOutgoingReference } from "../../commodore/client/commodore-state.js";
 import { registerConnectionSwitchReset } from "../../../core/client/src/runtime/store-classification.js";
 
 export const ADMIRAL_SURFACE_ID = "admiral" as const;
@@ -38,6 +43,14 @@ export interface AdmiralSteerQuote {
 export interface AdmiralLiveStream {
   readonly text: string;
   readonly thinking: string;
+  readonly turnId?: string;
+  readonly reportDelegationIds?: readonly string[];
+}
+
+export interface AdmiralAskFocusRequest {
+  readonly delegationId: string;
+  readonly askId: string;
+  readonly nonce: number;
 }
 
 export interface AdmiralClientSnapshot {
@@ -52,9 +65,13 @@ export interface AdmiralClientSnapshot {
   readonly live: AdmiralLiveStream;
   readonly sending: boolean;
   readonly error: string | null;
+  /** 도킹(넓은 화면) 활동 패널 열림 여부. */
   readonly railOpen: boolean;
+  /** 좁은 화면(`<900px` 또는 도킹 불가 스테이지) 드로어 열림 여부(도킹과 독립, 기본 닫힘). */
+  readonly railDrawerOpen: boolean;
   readonly railView: AdmiralRailView;
   readonly steerQuote: AdmiralSteerQuote | null;
+  readonly requestedAsk: AdmiralAskFocusRequest | null;
   readonly focusComposerNonce: number;
   readonly pendingDraft: { readonly text: string; readonly nonce: number } | null;
 }
@@ -77,8 +94,10 @@ const INITIAL_SNAPSHOT: AdmiralClientSnapshot = Object.freeze({
   sending: false,
   error: null,
   railOpen: true,
+  railDrawerOpen: false,
   railView: { kind: "overview" } as AdmiralRailView,
   steerQuote: null,
+  requestedAsk: null,
   focusComposerNonce: 0,
   pendingDraft: null,
 });
@@ -209,19 +228,58 @@ function appendTranscript(
 ): readonly AdmiralTranscriptEntry[] {
   if (entry.kind === "clear") return [];
   if (list.some((existing) => existing.seq === entry.seq)) return list;
-  return [...list, entry];
+  const last = list[list.length - 1];
+  if (!last || entry.seq > last.seq) return [...list, entry];
+  return [...list, entry].sort((a, b) => a.seq - b.seq);
 }
 
 function applyLiveEvent(live: AdmiralLiveStream, event: AdmiralLiveEvent): AdmiralLiveStream {
   switch (event.kind) {
-    case "text-delta":
-      return { ...live, text: live.text + event.text };
-    case "thinking-delta":
-      return { ...live, thinking: live.thinking + event.text };
+    case "text-delta": {
+      const sameTurn = !event.turnId || !live.turnId || event.turnId === live.turnId;
+      const baseText = sameTurn ? live.text : "";
+      const baseThinking = sameTurn ? live.thinking : "";
+      const baseReportIds = sameTurn ? live.reportDelegationIds : undefined;
+      const nextIds = event.reportDelegationIds && event.reportDelegationIds.length > 0
+        ? [...new Set([...(baseReportIds ?? []), ...event.reportDelegationIds])]
+        : baseReportIds;
+      const turnId = event.turnId ?? (sameTurn ? live.turnId : undefined);
+      return {
+        text: baseText + event.text,
+        thinking: baseThinking,
+        ...(turnId ? { turnId } : {}),
+        ...(nextIds && nextIds.length > 0 ? { reportDelegationIds: nextIds } : {}),
+      };
+    }
+    case "thinking-delta": {
+      const sameTurn = !event.turnId || !live.turnId || event.turnId === live.turnId;
+      const turnId = event.turnId ?? (sameTurn ? live.turnId : undefined);
+      return {
+        text: sameTurn ? live.text : "",
+        thinking: (sameTurn ? live.thinking : "") + event.text,
+        ...(turnId ? { turnId } : {}),
+        ...(sameTurn && live.reportDelegationIds?.length ? { reportDelegationIds: live.reportDelegationIds } : {}),
+      };
+    }
     case "tool-start":
     case "tool-end":
       return live;
   }
+}
+
+function shouldResetLiveForTranscript(live: AdmiralLiveStream, entry: AdmiralTranscriptEntry): boolean {
+  if (entry.kind === "clear") return true;
+  if (entry.kind !== "text" && entry.kind !== "result") return false;
+  if (live.turnId && entry.turnId && live.turnId !== entry.turnId) return false;
+  if (
+    entry.kind === "text"
+    && entry.reportDelegationIds?.length
+    && live.text.length > 0
+    && !live.reportDelegationIds?.length
+  ) {
+    return false;
+  }
+  return true;
 }
 
 function handleAdmiralEvent(raw: unknown): void {
@@ -234,7 +292,7 @@ function handleAdmiralEvent(raw: unknown): void {
       break;
     case "transcript": {
       const nextTranscript = appendTranscript(snapshot.transcript, event.entry);
-      const resetLive = event.entry.kind === "text" || event.entry.kind === "result" || event.entry.kind === "clear";
+      const resetLive = shouldResetLiveForTranscript(snapshot.live, event.entry);
       update({
         transcript: nextTranscript,
         ...(resetLive ? { live: EMPTY_LIVE } : {}),
@@ -375,8 +433,12 @@ export async function loadAdmiralTranscript(limit = 50): Promise<void> {
   if (!deps || !isAdmiralExperimentEnabled()) return;
   try {
     const page = await postAdmiralJson<AdmiralTranscriptPage>(ADMIRAL_API_PATHS.transcript, { limit });
+    const latestFetchedSeq = page.entries[page.entries.length - 1]?.seq ?? page.clearedThrough;
+    const minSeq = Math.max(page.clearedThrough, latestFetchedSeq);
+    const seen = new Set(page.entries.map((entry) => entry.seq));
+    const newerLive = snapshot.transcript.filter((entry) => entry.kind !== "clear" && entry.seq > minSeq && !seen.has(entry.seq));
     update({
-      transcript: page.entries,
+      transcript: newerLive.length > 0 ? [...page.entries, ...newerLive] : page.entries,
       transcriptLoaded: true,
       hasMoreTranscript: page.hasMore,
     });
@@ -411,26 +473,70 @@ export async function loadOlderAdmiralTranscript(limit = 50): Promise<void> {
   }
 }
 
-export async function sendAdmiralMessage(rawText: string, language?: "en" | "ko"): Promise<boolean> {
+export async function sendAdmiralMessage(
+  rawText: string,
+  language?: "en" | "ko",
+  options?: {
+    readonly includeSteerQuote?: boolean;
+    readonly references?: readonly CommodoreOutgoingReference[];
+  },
+): Promise<boolean> {
   const trimmed = rawText.trim();
   if (!trimmed || !deps || !isAdmiralExperimentEnabled()) return false;
-  const quote = snapshot.steerQuote;
-  const payloadText = quote
-    ? `[${quote.label}]\n${trimmed}`
+  const useQuote = options?.includeSteerQuote !== false;
+  const quote = useQuote ? snapshot.steerQuote : null;
+  const safeQuoteLabel = quote ? quote.label.replaceAll(CONVERSATION_REFERENCE_MARK, "").trim() : "";
+  const payloadText = safeQuoteLabel
+    ? `[${safeQuoteLabel}]\n${trimmed}`
     : trimmed;
+  const wireReferences = toWireCommodoreReferences(options?.references)
+    ?.filter((item): item is Exclude<CommodoreMessageReferenceInput, string> => typeof item !== "string");
   clearAutoSettle();
-  update({ sending: true, error: null, steerQuote: null });
+  update({ sending: true, error: null, ...(useQuote ? { steerQuote: null } : {}) });
   try {
     await postAdmiralJson(ADMIRAL_API_PATHS.message, {
       text: payloadText,
       ...(language ? { language } : {}),
+      ...(wireReferences && wireReferences.length > 0 ? { references: wireReferences } : {}),
     });
     update({ sending: false });
     return true;
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    update({ sending: false, error: message, steerQuote: quote });
+    update({
+      sending: false,
+      error: message,
+      ...(useQuote && snapshot.steerQuote === null ? { steerQuote: quote } : {}),
+    });
     return false;
+  }
+}
+
+const STALE_ASK_ERRORS: ReadonlySet<string> = new Set([
+  "ask_withdrawn",
+  "ask_already_answered",
+  "unknown_ask",
+  "unknown_delegation",
+]);
+
+export async function answerAdmiralAsk(payload: AdmiralAskAnswer): Promise<AdmiralStateView> {
+  if (!deps || !isAdmiralExperimentEnabled()) throw new Error("admiral_disabled");
+  clearAutoSettle();
+  try {
+    const state = await postAdmiralJson<AdmiralStateView>(ADMIRAL_API_PATHS.answerAsk, {
+      delegationId: payload.delegationId,
+      askId: payload.askId,
+      answers: payload.answers,
+    });
+    update({ state, error: null });
+    scheduleAutoSettleIfComplete(state);
+    return state;
+  } catch (err) {
+    const code = err instanceof Error ? err.message : String(err);
+    if (STALE_ASK_ERRORS.has(code)) {
+      void loadAdmiralState();
+    }
+    throw err;
   }
 }
 
@@ -513,35 +619,70 @@ export function clearAdmiralPendingDraft(nonce: number): void {
   }
 }
 
-export function setAdmiralRailOpen(open: boolean): void {
+/** 현재 뷰포트 모드(도킹 vs 드로어)에서 제독 활동 패널이 보여야 하는지 판정한다. */
+export function isAdmiralRailVisible(
+  snap: Pick<AdmiralClientSnapshot, "railOpen" | "railDrawerOpen">,
+  isDrawerViewport: boolean,
+): boolean {
+  return isDrawerViewport ? snap.railDrawerOpen : snap.railOpen;
+}
+
+export function setAdmiralRailOpen(
+  open: boolean,
+  isDrawerViewport = isCurrentObjectivePanelDrawerLayout(),
+): void {
+  if (isDrawerViewport) {
+    if (snapshot.railDrawerOpen === open) return;
+    update({ railDrawerOpen: open });
+    return;
+  }
   if (snapshot.railOpen === open) return;
   update({ railOpen: open });
 }
 
-export function toggleAdmiralRail(): void {
+export function closeAdmiralRailDrawer(): void {
+  if (!snapshot.railDrawerOpen) return;
+  update({ railDrawerOpen: false });
+}
+
+export function toggleAdmiralRail(
+  isDrawerViewport = isCurrentObjectivePanelDrawerLayout(),
+): void {
   if (snapshot.state?.star.state === "complete") {
     void acknowledgeAdmiral();
   }
-  if (!snapshot.railOpen) {
-    update({ railOpen: true, railView: { kind: "overview" } });
+  const visible = isAdmiralRailVisible(snapshot, isDrawerViewport);
+  if (!visible) {
+    update(isDrawerViewport
+      ? { railDrawerOpen: true, railView: { kind: "overview" } }
+      : { railOpen: true, railView: { kind: "overview" } });
     return;
   }
   if (snapshot.railView.kind === "detail") {
     update({ railView: { kind: "overview" } });
     return;
   }
-  update({ railOpen: false });
+  update(isDrawerViewport ? { railDrawerOpen: false } : { railOpen: false });
 }
 
-export function openAdmiralRailOverview(): void {
+export function openAdmiralRailOverview(
+  isDrawerViewport = isCurrentObjectivePanelDrawerLayout(),
+): void {
   if (snapshot.state?.star.state === "complete") {
     void acknowledgeAdmiral();
   }
-  update({ railOpen: true, railView: { kind: "overview" } });
+  update(isDrawerViewport
+    ? { railDrawerOpen: true, railView: { kind: "overview" } }
+    : { railOpen: true, railView: { kind: "overview" } });
 }
 
-export function openAdmiralDelegationDetail(delegationId: string): void {
-  update({ railOpen: true, railView: { kind: "detail", delegationId } });
+export function openAdmiralDelegationDetail(
+  delegationId: string,
+  isDrawerViewport = isCurrentObjectivePanelDrawerLayout(),
+): void {
+  update(isDrawerViewport
+    ? { railDrawerOpen: true, railView: { kind: "detail", delegationId } }
+    : { railOpen: true, railView: { kind: "detail", delegationId } });
 }
 
 export function setAdmiralSteerQuote(quote: AdmiralSteerQuote | null): void {
@@ -549,6 +690,20 @@ export function setAdmiralSteerQuote(quote: AdmiralSteerQuote | null): void {
     steerQuote: quote,
     focusComposerNonce: quote ? snapshot.focusComposerNonce + 1 : snapshot.focusComposerNonce,
   });
+}
+
+export function focusAdmiralAsk(delegationId: string, askId: string): void {
+  update({
+    requestedAsk: {
+      delegationId,
+      askId,
+      nonce: (snapshot.requestedAsk?.nonce ?? 0) + 1,
+    },
+  });
+}
+
+export function setAdmiralError(error: string | null): void {
+  update({ error });
 }
 
 export function openAdmiralConversation(): boolean {

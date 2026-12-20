@@ -2,7 +2,7 @@ import fs from "node:fs";
 import type http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ADMIRAL_API_PATHS,
   ADMIRAL_BROWSER_SCOPE_ID,
@@ -10,7 +10,8 @@ import {
   type AdmiralEvent,
   type AdmiralStateView,
 } from "@fleet-console/protocol/features/admiral/shared/contracts";
-import { COMMODORE_CHANNEL } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
+import { OBJECTIVE_CHANNEL } from "@fleet-console/protocol/features/objectives/shared/types";
+import { COMMODORE_CHANNEL, type CommodoreTranscriptEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { DEFAULT_EXPERIMENT_SETTINGS, type ConsoleExperimentSettings } from "@fleet-console/protocol/features/settings/shared/experiments";
 import { createAdmiralFeature, type AdmiralCommodorePort, type AdmiralObjectivesPort } from "../features/admiral/host/index.js";
 import { createCommodoreRoutes } from "../features/commodore/host/routes.js";
@@ -20,6 +21,7 @@ import type { ConsoleMcpTool } from "../features/execution/shared/tools.js";
 
 const tempDirs: string[] = [];
 afterEach(() => {
+  vi.useRealTimers();
   while (tempDirs.length) {
     const dir = tempDirs.pop()!;
     fs.rmSync(dir, { recursive: true, force: true });
@@ -171,8 +173,9 @@ describe("experimental Admiral feature contract", () => {
     const commodoreId = "22222222-2222-4222-8222-222222222222";
     const dispatchedMessages: { readonly commodoreId: string; readonly text: string; readonly seq: number }[] = [];
     let commodoreSeq = 10;
-    let commodoreReplies: { readonly seq: number; readonly at: number; readonly kind: "text"; readonly text: string }[] = [];
+    let commodoreReplies: NonNullable<ReturnType<AdmiralCommodorePort["readCommodore"]>>["entries"] = [];
     let openAsks: {
+      readonly admiralDelegationId?: string;
       readonly id: string;
       readonly reason: string;
       readonly questions: readonly { readonly id: string; readonly text: string; readonly options: readonly { readonly id: string; readonly label: string }[] }[];
@@ -250,7 +253,11 @@ describe("experimental Admiral feature contract", () => {
             const delegationId = (delegated.structuredContent as { delegationId: string }).delegationId;
 
             // Simulate real Commodore reply arriving after dispatch.
-            commodoreReplies = [{ seq: commodoreSeq + 1, at: Date.now(), kind: "text", text: "All backend checks green." }];
+            commodoreReplies = [
+              { seq: ++commodoreSeq, at: Date.now(), kind: "text", text: "All backend checks green.", admiralDelegationId: delegationId },
+              { seq: ++commodoreSeq, at: Date.now(), kind: "result", outcome: "ok", admiralDelegationId: delegationId,
+                delegationReport: { status: "completed", summary: "All backend checks green." } },
+            ];
             const checked = await checkTool.execute({ delegationId }, toolCtx) as ToolRes;
             expect(checked.isError).toBe(false);
 
@@ -302,6 +309,8 @@ describe("experimental Admiral feature contract", () => {
     expect(stateAfterTurn.delegations).toHaveLength(1);
     expect(stateAfterTurn.delegations[0]?.status).toBe("completed");
     expect(stateAfterTurn.delegations[0]?.summary).toContain("Alpha confirmed");
+    expect(stateAfterTurn.delegations[0]?.objectives).toEqual([]);
+    expect(admiral.store.pendingReports()).toHaveLength(0);
     expect(stateAfterTurn.activity.length).toBeGreaterThanOrEqual(3);
 
     // Acknowledge settles star from complete -> idle.
@@ -318,11 +327,9 @@ describe("experimental Admiral feature contract", () => {
       commodoreMessageSeq: commodoreSeq + 5,
     });
     expect(admiral.runtime.stateView().star.state).toBe("working");
+    openAsks = [{ id: "ask-1", admiralDelegationId: activeDelegation.id, reason: "Need deploy approval", questions: [] }];
     events.publish(COMMODORE_CHANNEL, {
-      op: "state",
-      commodoreId,
-      theaterIds: [],
-      state: { asks: [{ id: "ask-1", reason: "Need deploy approval", settled: null, questions: [] }] },
+      op: "state", change: "asks", commodoreId, theaterIds: [], state: { asks: openAsks },
     });
     expect(admiral.store.getDelegation(activeDelegation.id)?.status).toBe("waiting_input");
     expect(admiral.runtime.stateView().star.state).toBe("attention");
@@ -350,6 +357,205 @@ describe("experimental Admiral feature contract", () => {
     expect(restoredState.activity.length).toBeGreaterThanOrEqual(3);
     expect(restarted.store.transcriptRead().entries.some((entry) => entry.kind === "text" && entry.text.includes("Alpha confirmed"))).toBe(true);
     await restarted.dispose();
+  });
+
+  it("keeps concurrent asks and replies scoped, combines verified outcomes and recovers undelivered reports once", async () => {
+    vi.useFakeTimers();
+    const dir = makeTempDir();
+    const events = createEventBus();
+    const harness = createHttpHarness();
+    const commodoreId = "alpha";
+    const history: Extract<CommodoreTranscriptEntry, { kind: "text" | "result" }>[] = [];
+    const questions = [{ id: "q", text: "Pick?", options: [{ id: "a", label: "A" }] }];
+    let asks: { id: string; admiralDelegationId?: string; reason: string; questions: typeof questions }[] = [];
+    let enabled = true;
+    let tools: readonly ConsoleMcpTool[] = [];
+    const prompts: string[] = [];
+    const answered: string[] = [];
+    let release: (() => void) | undefined;
+    const agentHost: ConsoleResidentAgentHost = {
+      createSession: async (options) => {
+        tools = options.tools!.custom![0]!.tools;
+        return {
+          async send(input) {
+            const prompt = String(input);
+            prompts.push(prompt);
+            if (prompt.includes("Freight calculated")) {
+              options.onEvent?.({ kind: "text", text: "Incomplete introduction" });
+              options.onEvent?.({ kind: "result", isError: true, source: "message" });
+              return;
+            }
+            if (prompt.includes("Busy turn")) await new Promise<void>((resolve) => { release = resolve; });
+            options.onEvent?.({ kind: "text", text: prompts.length === 1
+              ? "First\n```openui-lang\nroot = Invalid(1)\n```"
+              : "Summary\n```openui-lang\nroot = Card(\"Results\", [Callout(\"Proof\")])\n```" });
+            options.onEvent?.({ kind: "result", source: "message", isError: false });
+          },
+          steer: () => false, cancel() {}, async dispose() {},
+        };
+      },
+    };
+    const objectives = ["one", "two", "unrelated"].map((id) => ({
+      objectiveId: id, title: id, commodoreId, status: "open" as "open" | "done",
+      missionsDone: 0, missionsTotal: 1, criteriaTotal: 1, criteriaMet: 0, updatedAt: Date.now(),
+      results: [{ kind: "pr", label: "PR", url: "https://github.com/fleet/" + id }],
+    }));
+    const start = () => createAdmiralFeature({
+      consoleDataDir: dir, events, agentHost, http: harness.http, security: harness.security,
+      experiments: { read: () => ({ ...DEFAULT_EXPERIMENT_SETTINGS, admiral: enabled }) },
+      objectives: { listObjectives: () => objectives },
+      commodores: {
+        listCommodores: () => [{ commodoreId, label: "Alpha", phase: "idle", acceptsMessage: true, openAsks: asks, theaters: [] }],
+        dispatchToCommodore: () => ({ commodoreId, commodoreAlias: "Alpha", seq: 1, at: Date.now() }),
+        readCommodore: () => ({ commodoreId, alias: "Alpha", phase: "idle", acceptsMessage: true, openAsks: asks, entries: history, theaters: [] }),
+        answerCommodoreAsk: (_, id) => {
+          answered.push(id);
+          asks = asks.filter((ask) => ask.id !== id);
+          return { askId: id, repeated: false };
+        },
+      },
+    });
+    let host = start();
+    host.runtime.sendMessage("Delegate");
+    await host.runtime.waitForIdle();
+    const delegate = async (request: string, objectiveIds?: string[]) => {
+      const result = await tools.find((tool) => tool.name === "admiral_delegate")!.execute({ commodoreId, request, objectiveIds }, { cwd: dir });
+      return (result as { structuredContent: { delegationId: string } }).structuredContent.delegationId;
+    };
+    const a = await delegate("linked", ["one", "two"]);
+    const b = await delegate("unlinked");
+    const publish = (entry: typeof history[number]) => events.publish(COMMODORE_CHANNEL, { op: "transcript", commodoreId, entry });
+    const complete = (id: string, seq: number, summary: string) => {
+      const result = { kind: "result", outcome: "ok", admiralDelegationId: id, seq, at: Date.now(), delegationReport: { status: "completed", summary } } as const;
+      history.unshift(result);
+      publish(result);
+      publish(result);
+    };
+    history.push({ kind: "text", seq: 2, at: Date.now(), text: "direct-only-payload" }, { kind: "result", seq: 3, at: Date.now(), outcome: "ok" });
+    const simple = { kind: "result", seq: 4, at: Date.now(), outcome: "ok", admiralDelegationId: b } as const;
+    history.push(simple);
+    publish(simple);
+    expect(host.store.getDelegation(b)).toMatchObject({ status: "working", objectives: [] });
+    expect(host.store.getDelegation(b)?.latestReply).toBeUndefined();
+    complete(a, 5, "Linked proof");
+    const update = (n: number) => {
+      objectives[n]!.status = "done";
+      events.publish(OBJECTIVE_CHANNEL, { op: "upsert", commodoreId, objectiveId: objectives[n]!.objectiveId });
+    };
+    update(0);
+    expect(host.store.getDelegation(a)?.status).toBe("working");
+    asks = [{ id: "direct", reason: "direct-only-payload", questions }, { id: "ask-b", admiralDelegationId: b, reason: "Confirm B", questions }];
+    events.publish(COMMODORE_CHANNEL, { op: "state", change: "asks", commodoreId });
+    await vi.advanceTimersByTimeAsync(250);
+    expect(prompts).toHaveLength(2);
+    expect(prompts[1]).toContain("Confirm B");
+    expect(prompts[1]).toContain("https://github.com/fleet/one");
+    expect(prompts[1]).not.toMatch(/unrelated|direct-only-payload/);
+    expect(prompts[1]).toContain("Invalid");
+    expect(host.store.getDelegation(a)?.needsAttention).toBe(false);
+    const answer = async (delegationId: string) => {
+      harness.setBody({ delegationId, askId: "ask-b", answers: [{ questionId: "q", selectedOptionIds: ["a"], text: "" }] });
+      await host.routes.find((r) => r.path === ADMIRAL_API_PATHS.answerAsk)!.handler({ req: harness.req("POST"), res: harness.res(), pathname: ADMIRAL_API_PATHS.answerAsk });
+      return harness.writes.at(-1)?.status;
+    };
+    expect(await answer(a)).toBe(404);
+    expect(await answer(b)).toBe(200);
+    expect(await answer(b)).toBe(404);
+    expect(answered).toEqual(["ask-b"]);
+    expect(host.store.getDelegation(b)).toMatchObject({ status: "working", needsAttention: false, openAsks: [] });
+
+    // A new question must reach chat before an unrelated foreground turn finishes.
+    host.runtime.sendMessage("Busy turn");
+    await vi.advanceTimersByTimeAsync(0);
+    asks.push({ id: "urgent", admiralDelegationId: b, reason: "Confirm deadline", questions });
+    events.publish(COMMODORE_CHANNEL, { op: "state", change: "asks", commodoreId });
+    await vi.advanceTimersByTimeAsync(250);
+    expect(host.store.transcriptRead().entries.at(-1)).toMatchObject({
+      kind: "text", reportDelegationIds: [b], text: expect.stringContaining("Confirm deadline"),
+    });
+    expect(host.store.transcriptRead().entries.at(-1)).not.toMatchObject({ text: expect.stringContaining("unlinked") });
+    host.runtime.answerAsk({ delegationId: b, askId: "urgent", answers: [{ questionId: "q", selectedOptionIds: ["a"], text: "" }] });
+    release!();
+    await host.runtime.waitForIdle();
+    enabled = false;
+    await host.runtime.syncEnabled(false);
+    update(1);
+    complete(b, 7, "B is done");
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(prompts).toHaveLength(3);
+    enabled = true;
+    await host.runtime.syncEnabled(true);
+    expect(host.store.getDelegation(a)).toMatchObject({ status: "completed", summary: "Linked proof" });
+    expect(host.store.getDelegation(b)?.latestReply).toBe("B is done");
+    await host.dispose();
+    host = start();
+    publish(simple);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(prompts).toHaveLength(4);
+    const report = host.store.transcriptRead().entries.findLast((row) => row.kind === "text");
+    expect(report).toMatchObject({ reportDelegationIds: [a, b], text: expect.stringContaining("openui-lang") });
+    expect(host.store.pendingReports()).toHaveLength(0);
+    await host.dispose();
+    host = start();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(prompts).toHaveLength(4);
+
+    // A second answer from the same dispatch can finish after the normal coalescing window.
+    host.runtime.sendMessage("Busy turn");
+    await vi.advanceTimersByTimeAsync(0);
+    const left = await delegate("Stock");
+    const right = await delegate("Delivery");
+    release!();
+    await host.runtime.waitForIdle();
+    complete(left, 9, "Stock ready");
+    await vi.advanceTimersByTimeAsync(8500);
+    expect(prompts).toHaveLength(5);
+    complete(right, 10, "Delivery ready");
+    await vi.advanceTimersByTimeAsync(10);
+    expect(prompts).toHaveLength(6);
+    expect(host.store.transcriptRead().entries.findLast((row) => row.kind === "text")).toMatchObject({
+      reportDelegationIds: [left, right],
+    });
+
+    const failed = await delegate("Freight");
+    const failure = { kind: "result", outcome: "ok", admiralDelegationId: failed, seq: 11, at: Date.now(),
+      delegationReport: { status: "failed", summary: "Missing freight file" } } as const;
+    history.push(failure);
+    publish(failure);
+    expect(host.runtime.stateView().star.attentionCount).toBe(1);
+    host.runtime.sendMessage("Busy turn retry");
+    await vi.advanceTimersByTimeAsync(0);
+    const retry = await tools.find((tool) => tool.name === "admiral_delegate")!.execute({
+      commodoreId, request: "Check freight again", retryOf: failed,
+    }, { cwd: dir }) as { structuredContent: { delegationId: string } };
+    release!();
+    await host.runtime.waitForIdle();
+    const recovered = retry.structuredContent.delegationId;
+    expect(host.runtime.stateView().star.attentionCount).toBe(1);
+    complete(recovered, 12, "Freight calculated");
+    publish(failure);
+    expect(host.store.getDelegation(failed)).toMatchObject({ status: "failed", recoveredBy: recovered, needsAttention: false });
+    expect(host.runtime.stateView().star.attentionCount).toBe(0);
+
+    await vi.advanceTimersByTimeAsync(5000);
+    const fallback = host.store.transcriptRead().entries.filter((entry) =>
+      entry.kind === "text" && entry.reportDelegationIds?.includes(recovered));
+    expect(fallback).toEqual([expect.objectContaining({ text: expect.stringContaining("Freight calculated") })]);
+    expect(host.store.pendingReports()).toHaveLength(0);
+    const linked = await delegate("Check gates", ["unrelated"]);
+    const progress = { kind: "result", outcome: "ok", admiralDelegationId: linked, seq: 13, at: Date.now(),
+      delegationReport: { status: "working", summary: "One gate remains" } } as const;
+    history.push(progress);
+    publish(progress);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(host.store.getDelegation(linked)).toMatchObject({ status: "working", latestReplyAt: progress.at });
+    expect(prompts.at(-1)).toContain("One gate remains");
+    Object.assign(objectives[2]!, { completion: { at: Date.now(), by: "human" } });
+    update(2);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(host.store.getDelegation(linked)?.status).toBe("completed");
+    expect(prompts.at(-1)).toContain('"by":"human"');
+    await host.dispose();
   });
 
   it("wires star voice prompt with OpenUI guide, rotates session on language change, attaches browser scope, reports context usage, and runs scheduled routines", async () => {
@@ -416,12 +622,22 @@ describe("experimental Admiral feature contract", () => {
       http: harness.http,
       security: harness.security,
       commodores: {
-        listCommodores: () => [],
+        listCommodores: () => ["north", "south"].map((commodoreId) => ({
+          commodoreId, label: commodoreId, phase: "idle", acceptsMessage: true, openAsks: [], theaters: [],
+        })),
         dispatchToCommodore: () => { throw new Error("unexpected"); },
         readCommodore: () => null,
         answerCommodoreAsk: () => { throw new Error("unexpected"); },
       },
-      objectives: { listObjectives: () => [] },
+      objectives: { listObjectives: () => ["north", "south"].map((commodoreId) => ({
+        commodoreId, objectiveId: `o-${commodoreId}`, title: "Release", status: "open",
+        missionsDone: 0, missionsTotal: 1, criteriaMet: 0, criteriaTotal: 1, updatedAt: 1,
+      })) },
+      composerTools: {
+        browserAvailable: () => true,
+        computerStatus: async () => null,
+        tab: (id) => ({ spaceId: id === "mine" ? "default" : "commodore:north", title: "Document title", documentId: "v2" }),
+      },
       agentHost: fakeAgentHost,
     });
 
@@ -430,12 +646,31 @@ describe("experimental Admiral feature contract", () => {
     const removeRoute = admiral.routes.find((r) => r.path === ADMIRAL_API_PATHS.routineRemove)!;
 
     // 1. Korean turn: verifies star voice, OpenUI guide, browser scopeId, thinking/toolUseId transcript, and run.context.
-    harness.setBody({ text: "안녕 제독", language: "ko" });
+    const target = { kind: "peerObjective", id: "o-south", commodoreId: "south" };
+    for (const reference of [{ ...target, commodoreId: "north" }, { kind: "tab", id: "foreign" }, { kind: "tab", id: "mine", sourceDocumentId: "v1" }]) {
+      harness.setBody({ text: "Check \uFFFC", references: [reference] });
+      await msgRoute.handler({ req: harness.req(), res: harness.res(), pathname: ADMIRAL_API_PATHS.message });
+      expect(harness.writes.at(-1)?.status).toBe(400);
+    }
+    expect(admiral.store.transcriptRead().entries).toHaveLength(0);
+    expect(capturedSessions).toHaveLength(0);
+    const text = "안녕 제독 \uFFFC \uFFFC \uFFFC";
+    harness.setBody({ text, language: "ko", references: [{ kind: "commodore", id: "south" }, target, { kind: "tab", id: "mine", sourceDocumentId: "v2" }] });
     await msgRoute.handler({ req: harness.req("POST"), res: harness.res(), pathname: ADMIRAL_API_PATHS.message });
     await admiral.runtime.waitForIdle();
     // Allow async contextUsage() microtask to settle.
     await new Promise((resolve) => setTimeout(resolve, 10));
 
+    expect(admiral.store.transcriptRead().entries[0]).toMatchObject({
+      kind: "message", text, references: [
+        { kind: "commodore", id: "south", title: "south" }, { ...target, title: "Release" },
+        { kind: "tab", id: "mine", title: "Document title" },
+      ],
+    });
+    expect(sentPrompts[0]).toContain('[@peer2] {"commodoreId":"south","objectiveId":"o-south","title":"Release"}');
+    expect(sentPrompts[0]).toContain('[@t3] {"tool":"fleet-browser","tabId":"mine"}');
+    expect(sentPrompts[0]).toContain("안녕 제독 [@c1] [@peer2] [@t3]");
+    expect(sentPrompts[0]).not.toContain("Document title");
     expect(capturedSessions).toHaveLength(1);
     expect(capturedSessions[0]?.systemPrompt).toContain("# Character & Voice");
     expect(capturedSessions[0]?.systemPrompt).toContain("제독");

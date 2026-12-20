@@ -1,6 +1,6 @@
 import type http from "node:http";
 import { z } from "zod";
-import { commodoreBrowserSpaceId } from "@fleet-console/protocol/desktop";
+import { commodoreBrowserSpaceId, DESKTOP_BROWSER_DEFAULT_SPACE_ID } from "@fleet-console/protocol/desktop";
 import type { ComputerUseSettingsStatus } from "@fleet-console/protocol/features/computer-use/shared/status";
 import type { ComposerToolReference } from "@fleet-console/protocol/features/execution/shared/conversation/references";
 
@@ -24,14 +24,15 @@ export async function computerReferenceAllowed(tools: ComposerTools | undefined,
 }
 
 /** 비동기 권한 확인 이후 현재 탭을 검증한다. 제목은 표시용이며 모델에게 전달하지 않는다. */
-export function toolReferenceTitle(tools: ComposerTools | undefined, commodoreId: string, ref: ComposerToolReference & { readonly sourceDocumentId?: string }): string | null {
+export function toolReferenceTitle(tools: ComposerTools | undefined, commodoreId: string | null, ref: ComposerToolReference & { readonly sourceDocumentId?: string }): string | null {
   if (!tools) return null;
   if (ref.kind === "tool" && ref.id === "computer") return "Fleet Computer";
   if (ref.kind === "tool" && ref.id === "chrome") return tools.chromeAvailable?.() ? "Fleet Chrome" : null;
   if (!tools.browserAvailable()) return null;
   if (ref.kind === "tool") return "Fleet Browser";
   const tab = tools.tab(ref.id);
-  if (tab?.spaceId !== commodoreBrowserSpaceId(commodoreId)) return null;
+  const spaceId = commodoreId === null ? DESKTOP_BROWSER_DEFAULT_SPACE_ID : commodoreBrowserSpaceId(commodoreId);
+  if (tab?.spaceId !== spaceId) return null;
   if (ref.sourceDocumentId !== undefined && tab.documentId !== ref.sourceDocumentId) return null;
   return tab.title.trim().slice(0, 200) || "Fleet Browser";
 }

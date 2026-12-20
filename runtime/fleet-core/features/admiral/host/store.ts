@@ -50,7 +50,22 @@ export interface AdmiralPersistedState {
   readonly updatedAt: number;
 }
 
+/** 공개 원장과 같은 파일에 저장해 재기동 때 아직 전달하지 않은 변화만 다시 보낸다. */
+export interface DelegationTracking {
+  readonly signature?: string;
+  readonly pending?: string;
+  readonly reportingTurn?: string;
+  readonly outcome?: "completed" | "working" | "blocked" | "failed" | "cancelled" | "reply";
+  readonly issue?: string;
+  readonly resultSeq?: number;
+  readonly pendingTurn?: boolean;
+  readonly answeredDuringTurn?: boolean;
+}
+
 export interface CreateAdmiralDelegationInput {
+  readonly retryOf?: string;
+  readonly id?: string;
+  readonly objectives?: AdmiralDelegation["objectives"];
   readonly commodoreId: string;
   readonly commodoreAlias: string;
   readonly theaterId?: string;
@@ -71,11 +86,15 @@ export interface CreateAdmiralDelegationInput {
 }
 
 export interface UpdateAdmiralDelegationInput {
+  readonly objectives?: AdmiralDelegation["objectives"];
+  readonly openAsks?: AdmiralDelegation["openAsks"];
+  readonly tracking?: DelegationTracking;
   readonly status?: AdmiralDelegationStatus;
   readonly needsAttention?: boolean;
   readonly attentionReason?: string | null;
   readonly summary?: string;
   readonly latestReply?: string;
+  readonly latestReplyAt?: number;
   readonly objectiveId?: string;
   readonly objectiveTitle?: string;
   readonly objectiveLinkSource?: "explicit" | "legacy";
@@ -193,9 +212,13 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
     }
   };
 
+  const tracking = new Map<string, DelegationTracking>();
   const loadDelegations = (): AdmiralDelegation[] => {
-    const raw = readJsonSafe<{ version?: number; delegations?: unknown }>(delegationsFile);
+    const raw = readJsonSafe<{ version?: number; delegations?: unknown; tracking?: Record<string, DelegationTracking> }>(delegationsFile);
     if (!raw || raw.version !== STATE_VERSION || !Array.isArray(raw.delegations)) return [];
+    for (const [id, saved] of Object.entries(raw.tracking ?? {})) {
+      if (saved && typeof saved === "object") tracking.set(id, saved);
+    }
     return raw.delegations.filter(
       (item): item is AdmiralDelegation =>
         typeof item === "object" && item !== null && typeof (item as AdmiralDelegation).id === "string" && typeof (item as AdmiralDelegation).commodoreId === "string",
@@ -236,9 +259,12 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
 
   const persistDelegations = () => {
     if (delegations.length > MAX_ADMIRAL_DELEGATIONS) {
-      delegations = delegations.slice(-MAX_ADMIRAL_DELEGATIONS);
+      const removable = delegations.filter((item) => !tracking.get(item.id)?.pending && (item.status === "completed" || item.status === "cancelled" || item.recoveredBy));
+      const expired = new Set(removable.slice(0, delegations.length - MAX_ADMIRAL_DELEGATIONS).map((item) => item.id));
+      delegations = delegations.filter((item) => !expired.has(item.id));
+      for (const id of expired) tracking.delete(id);
     }
-    writeFileAtomic(delegationsFile, JSON.stringify({ version: STATE_VERSION, delegations }, null, 2));
+    writeFileAtomic(delegationsFile, JSON.stringify({ version: STATE_VERSION, delegations, tracking: Object.fromEntries(tracking) }, null, 2));
   };
 
   const persistActivity = () => {
@@ -302,9 +328,9 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
       const entry: AdmiralTranscriptEntry = (() => {
         switch (input.kind) {
           case "message":
-            return { seq, at, kind: "message", text: clipText(input.text, MAX_ADMIRAL_TRANSCRIPT_TEXT), ...(input.turnId ? { turnId: input.turnId } : {}) };
+            return { seq, at, kind: "message", ...(input.references?.length ? { references: input.references } : {}), text: clipText(input.text, MAX_ADMIRAL_TRANSCRIPT_TEXT), ...(input.turnId ? { turnId: input.turnId } : {}) };
           case "text":
-            return { seq, at, kind: "text", text: clipText(input.text, MAX_ADMIRAL_TRANSCRIPT_TEXT), ...(input.turnId ? { turnId: input.turnId } : {}) };
+            return { seq, at, kind: "text", ...(input.reportDelegationIds ? { reportDelegationIds: input.reportDelegationIds } : {}), text: clipText(input.text, MAX_ADMIRAL_TRANSCRIPT_TEXT), ...(input.turnId ? { turnId: input.turnId } : {}) };
           case "thinking":
             return { seq, at, kind: "thinking", text: clipText(input.text, MAX_ADMIRAL_TRANSCRIPT_TEXT), ...(input.turnId ? { turnId: input.turnId } : {}) };
           case "tool":
@@ -347,6 +373,37 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
       });
       return { clearedThrough, state };
     },
+    tracking(id: string): DelegationTracking {
+      return tracking.get(id) ?? {};
+    },
+    /** 같은 제독 턴에서 실제로 보낸 위임끼리만 기다린다. 시각이나 사령관 이름으로 추측하지 않는다. */
+    hasPendingPeer(batch: readonly { delegation: AdmiralDelegation }[]): boolean {
+      const pending = new Set(batch.map(({ delegation }) => delegation.id));
+      const turns = new Set(batch.map(({ delegation }) => delegation.sourceTurnId));
+      return delegations.some((item) => item.sourceTurnId && turns.has(item.sourceTurnId)
+        && !pending.has(item.id) && (item.status === "queued" || item.status === "working"));
+    },
+    pendingReports() {
+      return delegations.flatMap((delegation) => {
+        const saved = tracking.get(delegation.id);
+        if (!saved?.pending) return [];
+        return [{ delegation, token: saved.pending }];
+      });
+    },
+    markReporting(batch: readonly { delegation: AdmiralDelegation; token: string }[], turnId?: string) {
+      for (const { delegation, token } of batch) {
+        const saved = tracking.get(delegation.id);
+        if (saved?.pending !== token) continue;
+        const { pending, reportingTurn: _previous, ...rest } = saved;
+        tracking.set(delegation.id, turnId ? { ...rest, pending, reportingTurn: turnId } : rest);
+      }
+      persistDelegations();
+    },
+    recoverReports() {
+      const delivered = new Set(transcript.flatMap((entry) => entry.kind === "text" && entry.reportDelegationIds && entry.turnId ? [entry.turnId] : []));
+      const recovered = this.pendingReports().filter(({ delegation }) => delivered.has(tracking.get(delegation.id)?.reportingTurn ?? ""));
+      if (recovered.length) this.markReporting(recovered);
+    },
     listDelegations(): readonly AdmiralDelegation[] {
       return [...delegations].sort((a, b) => b.updatedAt - a.updatedAt);
     },
@@ -356,7 +413,9 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
     createDelegation(input: CreateAdmiralDelegationInput): AdmiralDelegation {
       const at = now();
       const delegation: AdmiralDelegation = {
-        id: randomUUID(),
+        id: input.id ?? randomUUID(),
+        ...(input.retryOf ? { retryOf: input.retryOf } : {}),
+        ...(input.objectives ? { objectives: input.objectives } : {}),
         commodoreId: input.commodoreId,
         commodoreAlias: input.commodoreAlias,
         ...(input.theaterId ? { theaterId: input.theaterId } : {}),
@@ -392,13 +451,17 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
       const current = delegations[index]!;
       const at = now();
       const nextStatus = patch.status ?? current.status;
-      const completedAt = nextStatus === "completed" ? (current.completedAt ?? at) : current.completedAt;
+      const { completedAt: previousCompletedAt, ...base } = current;
+      const completedAt = nextStatus === "completed" ? (previousCompletedAt ?? at) : undefined;
       const next: AdmiralDelegation = {
-        ...current,
+        ...base,
+        ...(patch.objectives ? { objectives: patch.objectives } : {}),
+        ...(patch.openAsks ? { openAsks: patch.openAsks } : {}),
         status: nextStatus,
         needsAttention: patch.needsAttention !== undefined ? patch.needsAttention : (nextStatus === "waiting_input" || nextStatus === "failed" ? true : nextStatus === "completed" || nextStatus === "cancelled" ? false : current.needsAttention),
         ...(patch.attentionReason === null ? {} : patch.attentionReason !== undefined ? { attentionReason: clipText(patch.attentionReason, 240) } : current.attentionReason && nextStatus !== "completed" && nextStatus !== "cancelled" ? { attentionReason: current.attentionReason } : {}),
         ...(patch.summary !== undefined ? { summary: clipText(patch.summary, 1_000) } : {}),
+        ...(patch.latestReplyAt !== undefined ? { latestReplyAt: patch.latestReplyAt } : {}),
         ...(patch.latestReply !== undefined ? { latestReply: clipText(patch.latestReply, 2_000) } : {}),
         ...(patch.objectiveId !== undefined ? { objectiveId: patch.objectiveId } : {}),
         ...(patch.objectiveTitle !== undefined ? { objectiveTitle: patch.objectiveTitle } : {}),
@@ -416,11 +479,25 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
       } else {
         delegations[index] = next;
       }
+      if (patch.tracking) tracking.set(id, patch.tracking);
+      // 성공과 해제를 같은 원장에 한 번에 기록한다. 연달아 실패한 재시도도 명시된 사슬만 따라간다.
+      if (nextStatus === "completed" && current.retryOf) {
+        let priorId: string | undefined = current.retryOf;
+        while (priorId) {
+          const atIndex = delegations.findIndex((entry) => entry.id === priorId);
+          const previous = delegations[atIndex];
+          if (!previous || previous.status !== "failed" || previous.recoveredBy || previous.commodoreId !== current.commodoreId) break;
+          const { attentionReason: _reason, ...history } = previous;
+          delegations[atIndex] = { ...history, recoveredBy: id, needsAttention: false, updatedAt: at };
+          tracking.delete(previous.id);
+          priorId = previous.retryOf;
+        }
+      }
       persistDelegations();
-      if (nextStatus === "completed") {
+      if (nextStatus === "completed" && current.status !== "completed") {
         persistState({ ...state, lastCompletedAt: Math.max(state.lastCompletedAt, at), updatedAt: at });
       }
-      return delegations[index]!;
+      return delegations.find((entry) => entry.id === id) ?? next;
     },
     listActivity(): readonly AdmiralActivityItem[] {
       return [...activity].sort((a, b) => b.at - a.at);

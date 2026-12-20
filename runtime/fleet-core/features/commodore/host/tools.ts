@@ -19,13 +19,13 @@ import { askAnswerLines, type CommodoreStore } from "./store.js";
 import type { CommodoreDescriptionProposals } from "./description-proposals.js";
 import type { MemoryConsolidationRequestResult } from "./memory-consolidation-types.js";
 import { MEMORY_STALE_MS } from "@fleet-console/protocol/features/commodore/shared/contracts/memory";
-import { MAX_ASK_REASON, MAX_DESCRIPTION, type CommodoreAsk, type CommodoreTranscriptTurnMeta } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
-import { routineScheduleSchema } from "./schemas/types.js";
+import { MAX_ASK_REASON, MAX_DESCRIPTION, type CommodoreAsk, type CommodoreDelegationReport, type CommodoreTranscriptTurnMeta } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
+import { delegationReportSchema, routineScheduleSchema } from "./schemas/types.js";
 
 /**
  * 사령관 전용 도구 — `fleet-commodore` 묶음으로 사령관 세션에만 실린다. 다른 세션에는 없다.
  *
- * 일곱 도구다: description·memory·conversation·ask·routines·taskforce와
+ * 기본 도구는 일곱이다: description·memory·conversation·ask·routines·taskforce와
  * 사령관 연락·생성의 commodores(console-tools). 바꾸는 일은 같은 도구의
  * action 입력으로 고른다. 되돌리기 어려운 일(memory 지움)은 그 입력에 밝힌다.
  * 설명은 여기서만 읽힌다(시스템 프롬프트·깨움 턴에 싣지 않는다). Theater 는 Agent SDK 내장 도구(Bash·Glob·Grep·Read)로
@@ -59,6 +59,7 @@ export interface CommodoreToolsOptions {
   /** 사령관 대화 턴 안에서 수동 메모리 정리를 다음 유휴 작업으로 예약한다. 없으면 거절한다. */
   readonly requestMemoryConsolidation?: () => MemoryConsolidationRequestResult;
   /** 지금 도는 턴의 기원·목표 패널 귀속 메타 — `ask` 기록 줄에 싣는다. */
+  readonly onDelegationReport?: (report: CommodoreDelegationReport) => void;
   readonly turnMeta?: () => CommodoreTranscriptTurnMeta | undefined;
 }
 
@@ -308,12 +309,18 @@ export function createCommodoreTools(options: CommodoreToolsOptions): readonly C
           return text({ askId: created.id, reused, open: openCount() });
         }
         if (call.action === "withdraw") {
+          const owner = options.turnMeta?.()?.admiralDelegationId;
+          if (!state().asks?.some((ask) => ask.id === call.askId && ask.admiralDelegationId === owner)) return refuse("unknown_ask");
           const { withdrawn } = options.store.askWithdraw(options.commodoreId, call.askId);
           return text({ askId: call.askId, withdrawn, open: openCount() });
         }
-        const asks = [...(state().asks ?? [])].reverse().slice(0, call.limit ?? 20);
+        const delegationId = options.turnMeta?.()?.admiralDelegationId;
+        const asks = [...(state().asks ?? [])].reverse()
+          .filter((ask) => ask.admiralDelegationId === delegationId)
+          .slice(0, call.limit ?? 20);
         const answered = asks.filter((entry) => entry.settled?.outcome === "answered" && entry.readAt === undefined).map((entry) => entry.id);
-        if (answered.length) options.store.askRead(options.commodoreId, answered);
+        // 위임 후속 턴은 성공한 뒤에만 해당 답을 소비한다. 종료·실패 중이면 다음 기동이 다시 전달한다.
+        if (!delegationId && answered.length) options.store.askRead(options.commodoreId, answered);
         return text({ asks: asks.map(askView), open: openCount() });
       } catch (error) { return fail(error); }
     },
@@ -512,7 +519,24 @@ export function createCommodoreTools(options: CommodoreToolsOptions): readonly C
     },
   }, caller));
 
-  return [description, memory, conversation, ask, routines, taskforce];
+  const tools = [description, memory, conversation, ask, routines, taskforce];
+  if (options.onDelegationReport) {
+    const { $schema: _drop, ...inputSchema } = z.toJSONSchema(delegationReportSchema, { target: "draft-7" });
+    tools.push({
+      name: "admiral_report",
+      description: "Only during an Admiral delegation, report the actual outcome of this request. Include all and only its Objective IDs. Never mark partial work completed.",
+      inputSchema,
+      async execute(raw) {
+        if (!options.turnMeta?.()?.admiralDelegationId) return refuse("no_active_delegation");
+        const parsed = delegationReportSchema.safeParse(raw);
+        if (!parsed.success) return refuse("invalid_report");
+        if (parsed.data.objectiveIds?.some((id) => !options.objective?.(id))) return refuse("unknown_objective");
+        options.onDelegationReport?.(parsed.data);
+        return text({ recorded: true });
+      },
+    });
+  }
+  return tools;
 }
 
 const stamp = (ms: number) => new Date(ms).toISOString();

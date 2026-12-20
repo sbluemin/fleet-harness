@@ -60,6 +60,7 @@ const askOption = z.object({ id: ids, label: z.string().min(1).max(MAX_DECISION_
 const askQuestion = z.object({ id: ids, previousAskId: ids.nullable().optional(), header: storedDecisionHeader.optional(), text: z.string().min(1).max(MAX_DECISION_QUESTION), options: z.array(askOption).max(MAX_DECISION_OPTIONS), multiSelect: z.boolean() }).strict();
 const askAnswer = z.object({ questionId: ids, selectedOptionIds: z.array(ids).max(MAX_DECISION_OPTIONS), text: z.string().max(MAX_DECISION_ANSWER) }).strict();
 export const commodoreAskSchema = z.object({
+  admiralDelegationId: ids.optional(),
   id: ids,
   at: z.number().int().nonnegative(),
   reason: z.string().min(1).max(MAX_ASK_REASON),
@@ -128,7 +129,12 @@ const messageReference = z.union([
 ]);
 const transcriptBase = { seq: z.number().int().nonnegative(), at: z.number().int().nonnegative() };
 const turnSource = z.enum(["human", "wake", "mixed"]);
-const transcriptTurnMeta = { turnId: ids.optional(), source: turnSource.optional(), threadObjectiveId: ids.optional() };
+export const delegationReportSchema = z.object({
+  status: z.enum(["completed", "working", "blocked", "failed"]),
+  summary: z.string().trim().min(1).max(2000),
+  objectiveIds: z.array(ids).max(20).optional(),
+}).strict();
+const transcriptTurnMeta = { admiralDelegationId: ids.optional(), turnId: ids.optional(), source: turnSource.optional(), threadObjectiveId: ids.optional() };
 const text = z.string().max(MAX_TRANSCRIPT_TEXT);
 const scopeItem = z.object({ id: z.string().min(1).max(128), operator: z.enum(["commodore", "human"]).optional(), codes: z.array(z.string().max(32)).max(32) }).strict();
 const reportObjectiveState = z.enum(COMMODORE_REPORT_OBJECTIVE_STATES);
@@ -148,11 +154,11 @@ export const commodoreTranscriptEntrySchema = z.discriminatedUnion("kind", [
   // 거절은 코드 한 낱말만(`error`) — 도구 결과의 나머지(입력·힌트)는 싣지 않는다.
   z.object({ ...transcriptBase, ...transcriptTurnMeta, kind: z.literal("read-media"), id: z.string().uuid(), recording: z.literal(true).optional() }).strict(),
   z.object({ ...transcriptBase, ...transcriptTurnMeta, kind: z.literal("tool"), name: z.string().max(128), summary: z.string().max(1_000).optional(), ok: z.boolean().optional(), action: z.string().max(64).optional(), objectiveId: z.string().max(128).optional(), title: z.string().max(200).optional(), archived: z.array(archivedObjective).min(1).max(MAX_SCOPE_ITEMS).optional(), restored: z.array(archivedObjective).min(1).max(MAX_SCOPE_ITEMS).optional(), deletedCount: z.number().int().positive().optional(), commodoreId: ids.optional(), alias: z.string().max(200).optional(), error: z.string().max(64).optional() }).strict(),
-  z.object({ ...transcriptBase, ...transcriptTurnMeta, kind: z.literal("result"), outcome: z.enum(["ok", "error", "cancelled"]), costUsd: z.number().nonnegative().optional(), inputTokens: z.number().int().nonnegative().optional(), outputTokens: z.number().int().nonnegative().optional(), error: z.string().max(200).optional(), detail: z.string().max(MAX_TRANSCRIPT_DETAIL).optional() }).strict(),
+  z.object({ ...transcriptBase, ...transcriptTurnMeta, kind: z.literal("result"), delegationReport: delegationReportSchema.optional(), outcome: z.enum(["ok", "error", "cancelled"]), costUsd: z.number().nonnegative().optional(), inputTokens: z.number().int().nonnegative().optional(), outputTokens: z.number().int().nonnegative().optional(), error: z.string().max(200).optional(), detail: z.string().max(MAX_TRANSCRIPT_DETAIL).optional() }).strict(),
   z.object({ ...transcriptBase, kind: z.literal("session"), event: z.enum(["opened", "resumed", "replaced", "restarted", "stopped"]), reason: z.string().max(200).optional(), model: z.string().min(1).max(200).optional(), effort: z.string().min(1).max(32).optional() }).strict(),
   // 압축 — 이 낱말을 모르는 옛 판은 깨진 줄처럼 건너뛴다.
   z.object({ ...transcriptBase, kind: z.literal("compacted"), trigger: z.enum(["auto", "manual"]), preTokens: z.number().int().nonnegative(), postTokens: z.number().int().nonnegative().optional() }).strict(),
-  z.object({ ...transcriptBase, kind: z.literal("message"), text, messageId: ids.optional(), attachments: z.array(z.object({ id: ids, preview: z.literal(true).optional() }).strict()).max(MAX_COMMODORE_MESSAGE_IMAGES).optional(), imageBytes: z.number().int().nonnegative().optional(), objective: z.object({ id: ids, title: z.string().max(200) }).strict().optional(), threadObjectiveId: ids.optional(),
+  z.object({ ...transcriptBase, kind: z.literal("message"), admiralDelegationId: ids.optional(), text, messageId: ids.optional(), attachments: z.array(z.object({ id: ids, preview: z.literal(true).optional() }).strict()).max(MAX_COMMODORE_MESSAGE_IMAGES).optional(), imageBytes: z.number().int().nonnegative().optional(), objective: z.object({ id: ids, title: z.string().max(200) }).strict().optional(), threadObjectiveId: ids.optional(),
     // 본문 속 참조 — 이 낱말을 모르는 옛 판은 이 줄을 깨진 줄처럼 건너뛴다. `kind: "file"`·`path`는 레거시 저장 기록 읽기 호환 전용이다.
     references: z.array(messageReference).min(1).max(MAX_COMMODORE_REFERENCES).optional() }).strict(),
   z.object({ ...transcriptBase, kind: z.literal("sent"), messageId: ids, to: peer, text, replyTo: ids.optional(), ok: z.boolean(), error: z.string().max(64).optional(), attachments: z.array(z.object({ id: ids, preview: z.literal(true).optional() }).strict()).max(MAX_COMMODORE_MESSAGE_IMAGES).optional(), imageBytes: z.number().int().nonnegative().optional() }).strict(),

@@ -18,7 +18,7 @@ import { COMMODORES_TOOL_NAMES, FLEET_COMMODORE_TOOL_GROUP } from "@fleet-consol
 import { createCommodoreTools, type CommodoreTaskforceLedger } from "./tools.js";
 import type { TaskforceRefRegistry } from "./taskforce-refs.js";
 import type { MemoryConsolidationRequestResult } from "./memory-consolidation-types.js";
-import { MAX_SCOPE_ITEMS, MAX_TRANSCRIPT_DETAIL, MAX_TRANSCRIPT_TEXT, type CommodoreLiveEvent, type CommodoreReport, type CommodoreReportObjective, type CommodoreReportObjectiveState, type CommodoreTranscriptEntry, type CommodoreTranscriptInput, type CommodoreTranscriptTurnMeta, type CommodoreTurnSource } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
+import { MAX_SCOPE_ITEMS, MAX_TRANSCRIPT_DETAIL, MAX_TRANSCRIPT_TEXT, type CommodoreDelegationReport, type CommodoreLiveEvent, type CommodoreReport, type CommodoreReportObjective, type CommodoreReportObjectiveState, type CommodoreTranscriptEntry, type CommodoreTranscriptInput, type CommodoreTranscriptTurnMeta, type CommodoreTurnSource } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { createReportMarkerParser, type ReportMarkerEvent, type ReportMarkerParser } from "@fleet-console/protocol/features/commodore/shared/report-markers";
 import { mergeReportObjectiveState, removeReportObjective, reportObjectiveStateForAction, upsertReportObjective } from "@fleet-console/protocol/features/commodore/shared/report-objectives";
 
@@ -122,6 +122,7 @@ export interface CommodoreTurnInput {
   readonly quietText?: boolean;
   /** 턴 식별자 — 감독자가 부여한다. 생략하면 세션이 부여한다. */
   readonly turnId?: string;
+  readonly admiralDelegationId?: string;
   /** 턴 기원(`human` | `wake` | `mixed`). */
   readonly source?: CommodoreTurnSource;
   /** 단일 목표 패널에 귀속된 턴이면 그 목표 id. */
@@ -200,9 +201,11 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
   let turnActions = 0;
   let turnResult: CommodoreTurnOutcome | null = null;
   let compactionFailed = false;
+  let delegationReport: CommodoreDelegationReport | undefined;
   let currentTurnMeta: CommodoreTranscriptTurnMeta = {};
   const steeredMeta = new Map<string, { readonly threadObjectiveId?: string }>();
   const turnMeta = (): CommodoreTranscriptTurnMeta => ({
+    ...(currentTurnMeta.admiralDelegationId ? { admiralDelegationId: currentTurnMeta.admiralDelegationId } : {}),
     ...(currentTurnMeta.turnId ? { turnId: currentTurnMeta.turnId } : {}),
     ...(currentTurnMeta.source ? { source: currentTurnMeta.source } : {}),
     ...(currentTurnMeta.threadObjectiveId ? { threadObjectiveId: currentTurnMeta.threadObjectiveId } : {}),
@@ -538,7 +541,7 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
         const failure = event.isError ? classifyFailure(raw) : null;
         if (failure) logTurnFailure("commodore_turn_error", failure, raw || `result:${event.source}`);
         turnResult = { outcome: event.isError ? "error" : "ok", ...(event.usage ? { usage: event.usage } : {}), ...(failure ? { error: failure.code, ...(failure.detail ? { detail: failure.detail } : {}) } : {}), ...(compactionFailed ? { compactionFailed: true as const } : {}), actions: turnActions };
-        record({ kind: "result", ...turnMeta(), outcome: turnResult.outcome, ...(event.usage?.costUsd !== undefined ? { costUsd: event.usage.costUsd } : {}), ...(event.usage ? { inputTokens: event.usage.inputTokens, outputTokens: event.usage.outputTokens } : {}), ...(failure ? { error: failure.code, ...(failure.detail ? { detail: failure.detail } : {}) } : {}) });
+        record({ kind: "result", ...turnMeta(), outcome: turnResult.outcome, ...(delegationReport && !event.isError ? { delegationReport } : {}), ...(event.usage?.costUsd !== undefined ? { costUsd: event.usage.costUsd } : {}), ...(event.usage ? { inputTokens: event.usage.inputTokens, outputTokens: event.usage.outputTokens } : {}), ...(failure ? { error: failure.code, ...(failure.detail ? { detail: failure.detail } : {}) } : {}) });
         return;
       }
       case "compact-failed": compactionFailed = true; return;
@@ -601,7 +604,7 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
     // 세션을 여는 순간의 Theater 들 — 추가 폴더로 주어 파일을 읽게 한다. 그 프로젝트 스킬은 싣지 않는다. 뒤에 더한 Theater 는 다음 세션부터 폴더로 붙는다.
     // Theater 의 `.mcp.json` 서버는 싣지 않는다 — Theater 에서 하는 실무는 그 목표의 지휘관·구성원 몫이다.
     const roots = [...new Set((options.theaters?.() ?? []).flatMap(({ root }) => (root ? [root] : [])))];
-    const tools = createCommodoreTools({ commodoreId: options.commodoreId, theaterRoot: options.theaterRoot, cwd: options.cwd, store: options.store, now, turnMeta: () => (turnActive ? turnMeta() : undefined), ...(options.taskforce ? { taskforce: options.taskforce } : {}), ...(options.taskforceRefs ? { taskforceRefs: options.taskforceRefs } : {}), ...(options.objective ? { objective: options.objective } : {}), ...(options.proposals ? { proposals: options.proposals } : {}), ...(options.requestMemoryConsolidation ? { requestMemoryConsolidation: options.requestMemoryConsolidation } : {}) });
+    const tools = createCommodoreTools({ commodoreId: options.commodoreId, theaterRoot: options.theaterRoot, cwd: options.cwd, store: options.store, now, onDelegationReport: (report) => { delegationReport = report; }, turnMeta: () => (turnActive && !turnResult ? turnMeta() : undefined), ...(options.taskforce ? { taskforce: options.taskforce } : {}), ...(options.taskforceRefs ? { taskforceRefs: options.taskforceRefs } : {}), ...(options.objective ? { objective: options.objective } : {}), ...(options.proposals ? { proposals: options.proposals } : {}), ...(options.requestMemoryConsolidation ? { requestMemoryConsolidation: options.requestMemoryConsolidation } : {}) });
     // Fleet 관리 플러그인의 MCP는 실행 때 명시하고, 로컬 플러그인의 중복 탐색은 skipMcp로 막는다.
     // 사용자 설정·훅·스킬은 CLI가 자기 홈에서 직접 읽는다.
     const selected = options.plugins?.() ?? [];
@@ -672,7 +675,7 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
     coordinates: options.coordinates,
     ...(options.taskforceRefs ? { taskforceRefs: options.taskforceRefs } : {}),
     steer(message, id, meta) {
-      if (disposed || !turnActive || !session?.steer) return false;
+      if (disposed || !turnActive || currentTurnMeta.admiralDelegationId || !session?.steer) return false;
       // 깨움 턴의 메시지와 같은 머리로 건넨다 — 모델에게는 「사람의 말」 한 덩이로 읽힌다.
       const accepted = session.steer(messageNote([message]), id);
       if (accepted) steeredMeta.set(id, meta ?? {});
@@ -710,7 +713,9 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
           ? input.scope.woke[0]!.id
           : undefined
       );
+      delegationReport = undefined;
       currentTurnMeta = {
+        ...(input.admiralDelegationId ? { admiralDelegationId: input.admiralDelegationId } : {}),
         turnId,
         source: inferredSource,
         ...(initialThreadObjectiveId ? { threadObjectiveId: initialThreadObjectiveId } : {}),
@@ -733,6 +738,9 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
       const note = [
         ...(input.replacementSummary ? [replacementNote(input.replacementSummary)] : []),
         wakeNote(new Date(now()), input.sentences ?? input.reasons),
+        ...(input.admiralDelegationId ? [
+          "This is a single Admiral delegation. Address only this request or the specified ask continuation. Use ask send for a needed human decision. Before finishing, call admiral_report with a factual outcome, impact, proof/links, remaining work and ALL related objectiveIds. Use completed only for fully delivered results, including a fully answered question. Acknowledgment, starting work and partial delivery are working. Do not include unrelated conversations.",
+        ] : []),
         ...(input.openUIFeedback ? [input.openUIFeedback] : []),
         ...(input.board ? [input.board] : []),
         ...(canLinkReport ? ["This turn only: start each report with a line [[report:id1,id2]] naming only reported objectives."] : []),
@@ -787,7 +795,7 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
       try { options.store.addRunTotals(options.commodoreId, { ...(result.usage?.costUsd ? { costUsd: result.usage.costUsd } : {}), ...(result.actions ? { actions: result.actions } : {}) }); }
       catch (error) { console.warn(`[objectives] commodore totals failed: ${error instanceof Error ? error.message : String(error)}`); }
       // 도구 앞 블록까지 포함한 턴 전체 원문을 판정한다. 실패·취소는 이전 진단도 비운다.
-      options.onOpenUIFeedback?.(result.outcome === "ok" ? openUIFeedbackNote(turnTextBlocks.join("\n\n")) : null);
+      if (!input.admiralDelegationId) options.onOpenUIFeedback?.(result.outcome === "ok" ? openUIFeedbackNote(turnTextBlocks.join("\n\n")) : null);
       return result;
     },
     cancel(mode) { if (turnActive) session?.cancel(mode); },

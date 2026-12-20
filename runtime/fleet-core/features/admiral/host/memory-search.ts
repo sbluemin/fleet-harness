@@ -136,7 +136,7 @@ export function resolveDelegationObjective(
 export function partitionDelegationEvidence(
   evidence: readonly AdmiralDelegationEvidence[] | undefined,
   commodoreId: string,
-  verifiedObjectiveId: string | undefined,
+  verifiedObjectiveIds: ReadonlySet<string>,
 ): { readonly verified: readonly AdmiralDelegationEvidence[]; readonly unconfirmedCount: number } {
   const verified: AdmiralDelegationEvidence[] = [];
   let unconfirmedCount = 0;
@@ -145,7 +145,7 @@ export function partitionDelegationEvidence(
       unconfirmedCount += 1;
       continue;
     }
-    if (item.objectiveId && item.objectiveId !== verifiedObjectiveId) {
+    if (item.objectiveId && !verifiedObjectiveIds.has(item.objectiveId)) {
       unconfirmedCount += 1;
       continue;
     }
@@ -156,19 +156,20 @@ export function partitionDelegationEvidence(
 
 /**
  * 사령관의 openAsks 중 이 위임과 무관한 질문은 제외한다.
- * objectiveId가 있는 ask는 검증된 동일 목표일 때만, 없는 ask는 이 위임이 해당 사령관의 유일한 활성 위임일 때만 포함한다.
+ * 위임 키가 우선이다. 키 없는 질문은 검증된 목표에서만 찾고, 무목표 추정은 이전 형식에만 적용한다.
  */
 export function filterRelevantOpenAsks(
   openAsks: readonly AdmiralCommodoreOpenAsk[],
   delegation: AdmiralDelegation,
-  verifiedObjectiveId: string | undefined,
+  verifiedObjectiveIds: ReadonlySet<string>,
   allDelegations: readonly AdmiralDelegation[],
 ): readonly AdmiralCommodoreOpenAsk[] {
   const activeForCommodore = allDelegations.filter((d) => d.commodoreId === delegation.commodoreId && isActiveDelegation(d));
   const isSoleActive = isActiveDelegation(delegation) && activeForCommodore.length === 1 && activeForCommodore[0]?.id === delegation.id;
   return openAsks.filter((ask) => {
-    if (ask.objectiveId) return verifiedObjectiveId !== undefined && ask.objectiveId === verifiedObjectiveId;
-    return isSoleActive;
+    if (ask.admiralDelegationId) return ask.admiralDelegationId === delegation.id;
+    if (ask.objectiveId) return verifiedObjectiveIds.has(ask.objectiveId);
+    return !delegation.objectives && isSoleActive;
   });
 }
 
@@ -199,8 +200,8 @@ export function extractBoundedCommodoreReplies(
   }
 
   const ordered = [...entries].sort((a, b) => a.seq - b.seq);
-  const anchorVisible = ordered.some((entry) => entry.seq === delegation.commodoreMessageSeq && entry.kind === "message");
-  if (!anchorVisible) {
+  const anchor = ordered.find((entry) => entry.seq === delegation.commodoreMessageSeq);
+  if (anchor?.kind !== "message" || (anchor.admiralDelegationId && anchor.admiralDelegationId !== delegation.id)) {
     return {
       status: "unconfirmed_anchor_not_visible",
       replies: [],
@@ -208,6 +209,13 @@ export function extractBoundedCommodoreReplies(
     };
   }
 
+  // 새 기록은 메시지 사이의 거리 대신 위임 키로 후속 답변까지 구분한다. 기존 기록에는 아래 경계를 유지한다.
+  if (anchor.admiralDelegationId) {
+    const own = ordered.filter((entry) => entry.seq > anchor.seq && "admiralDelegationId" in entry && entry.admiralDelegationId === delegation.id);
+    const replies = own.flatMap((entry) => entry.kind === "text" ? [{ seq: entry.seq, at: entry.at, text: entry.text }] : []);
+    const lastResult = own.findLast((entry) => entry.kind === "result");
+    return { status: replies.length ? "confirmed" : "no_reply_yet", replies, ...(lastResult ? { lastResult } : {}), lastSeq: own.at(-1)?.seq ?? anchor.seq };
+  }
   let nextDelegationSeq = Number.POSITIVE_INFINITY;
   for (const other of allDelegations) {
     if (other.id === delegation.id || other.commodoreId !== delegation.commodoreId) continue;
@@ -626,16 +634,20 @@ export function traceAdmiralDelegation(raw: AdmiralTraceDelegationInput, deps: A
     const commodoreObjectives = deps.objectives.listObjectives(delegation.commodoreId);
     const objResolved = resolveDelegationObjective(delegation, commodoreObjectives);
     const verifiedObjective = objResolved.objective;
-    const verifiedObjectiveId = verifiedObjective?.objectiveId;
+    const linked = new Set(delegation.objectives?.map((item) => item.objectiveId));
+    if (verifiedObjective) linked.add(verifiedObjective.objectiveId);
+    const verifiedObjectives = commodoreObjectives.filter((item) =>
+      item.commodoreId === delegation.commodoreId && linked.has(item.objectiveId));
+    const verifiedObjectiveIds = new Set(verifiedObjectives.map((item) => item.objectiveId));
 
     const { verified: verifiedEvidence, unconfirmedCount: unconfirmedEvidenceCount } = partitionDelegationEvidence(
       delegation.evidence,
       delegation.commodoreId,
-      verifiedObjectiveId,
+      verifiedObjectiveIds,
     );
 
     const relevantOpenAsks = liveRead
-      ? filterRelevantOpenAsks(liveRead.openAsks, delegation, verifiedObjectiveId, allDelegations)
+      ? filterRelevantOpenAsks(liveRead.openAsks, delegation, verifiedObjectiveIds, allDelegations)
       : [];
 
     const confirmedLatestReply = bounded.status === "confirmed"
@@ -699,6 +711,7 @@ export function traceAdmiralDelegation(raw: AdmiralTraceDelegationInput, deps: A
             ...(verifiedObjective.results?.length ? { results: verifiedObjective.results } : {}),
           }
         : null,
+      objectives: verifiedObjectives.map(({ objectiveId, title, status }) => ({ objectiveId, title, status })),
       evidence: verifiedEvidence,
     };
   });
@@ -725,12 +738,14 @@ export function buildAdmiralStartupContext(
   const state = deps.store.readState();
   const activeDelegations = deps.store.listDelegations().filter(
     (d) => !isClearedDelegation(d, state)
-      && (isActiveDelegation(d) || d.status === "failed" || d.needsAttention),
+      && !d.recoveredBy && (isActiveDelegation(d) || d.status === "failed" || d.needsAttention),
   );
   if (!activeDelegations.length) return null;
   const openAsks = deps.commodores.listCommodores().flatMap((c) =>
-    c.openAsks.filter((ask) => ask.objectiveId && activeDelegations.some((d) =>
-      d.commodoreId === c.commodoreId && d.objectiveLinkSource === "explicit" && d.objectiveId === ask.objectiveId,
+    c.openAsks.filter((ask) => activeDelegations.some((d) =>
+      d.commodoreId === c.commodoreId && (ask.admiralDelegationId
+        ? d.id === ask.admiralDelegationId
+        : !!ask.objectiveId && d.objectiveLinkSource === "explicit" && (d.objectiveId === ask.objectiveId || d.objectives?.some((row) => row.objectiveId === ask.objectiveId))),
     )).map((ask) => ({ commodoreAlias: c.alias ?? c.label, askId: ask.id, reason: ask.reason })),
   );
 
