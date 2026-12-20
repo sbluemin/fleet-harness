@@ -1851,7 +1851,7 @@ describe("Objectives contract", () => {
     // 요청의 뒤 결과물이 거절돼도 앞 PR·완료·기록은 남지 않는다.
     const beforeRejected = store.find(objective.id);
     const beforeRejectedBytes = fs.readFileSync(objectiveFile(objective.id)); const beforeRejectedEvents = events.length;
-    expect((await call("complete_mission", { ...completion, n: 2, results: [{ kind: "pr", url: "https://github.com/example/project/pull/99" }, { kind: "evidence", evidenceId: "12345678-1234-4123-8123-123456789012" }] }, commander)).structuredContent.error).toBe("unknown_evidence");
+    expect((await call("complete_mission", { ...completion, n: 2, results: [{ kind: "pr", url: "https://github.com/example/project/pull/99" }, { kind: "evidence", evidenceId: "12345678-1234-4123-8123-123456789012" }] }, commander)).structuredContent).toMatchObject({ error: "unknown_evidence", resultIndex: 1 });
     expect((await call("complete_mission", { ...completion, n: 2, results: [resultInput] }, commander)).structuredContent).toMatchObject({ error: "result_exists", resultId });
     expect((await call("complete_mission", { ...completion, n: 2, results: [{ kind: "pr", url: "https://github.com/example/project/pull/99" }, { kind: "pr", url: "https://github.com/Example/Project/pull/99/" }] }, commander)).structuredContent.error).toBe("result_exists");
     expect(store.find(objective.id)).toEqual(beforeRejected);
@@ -1908,7 +1908,10 @@ describe("Objectives contract", () => {
     const sealed = await seal(ownFile);
     expect(sealed.isError).toBe(false);
     const otherMission = store.missionAdd(other, { text: "Foreign evidence" }).missions[0]!;
-    expect((await call("complete_mission", { objectiveId: other, missionId: otherMission.id, summary: ["Foreign"], results: [{ kind: "evidence", evidenceId: sealed.structuredContent.evidenceId }] }, other)).structuredContent.error).toBe("unknown_evidence");
+    const rejected = async (evidenceId: string) => (await call("complete_mission", { objectiveId: other, missionId: otherMission.id, summary: ["Foreign"], results: [{ kind: "evidence", evidenceId }] }, other)).structuredContent;
+    const foreignError = await rejected(sealed.structuredContent.evidenceId as string);
+    expect(foreignError).toEqual({ error: "unknown_evidence", resultIndex: 0, hint: expect.any(String) });
+    expect(foreignError).toEqual(await rejected("12345678-1234-4123-8123-123456789012"));
     expect((await call("complete_mission", { ...completion, results: [{ kind: "evidence", evidenceId: sealed.structuredContent.evidenceId }] }, member.id)).structuredContent.error).toBe("not_commander");
     // 사람이 선행 없이 더한 임무는 미분류 — 지휘관이 자리를 정하기 전까지 준비되지 않는다.
     launch.missionAdded(objective.id, { text: "missed" }, { by: "human" });

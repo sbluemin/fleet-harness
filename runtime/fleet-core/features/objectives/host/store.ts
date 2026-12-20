@@ -1769,13 +1769,21 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
       const parsed = completionResultsSchema.safeParse(rawResults);
       if (!parsed.success) throw new ObjectiveStoreError("invalid_arguments");
       const identities = new Set<string>();
-      const added = parsed.data.map((raw) => {
+      const added = parsed.data.map((raw, index) => {
         const input = resultChecked(() => checkedResultInput({ ...raw, sourceMissionId: missionId }));
         assertResultTarget(stored, input);
         const identity = resultIdentity(input);
         if (identities.has(identity)) throw new ObjectiveStoreError("result_exists");
         identities.add(identity);
-        return resultChecked(() => makeResult(objectiveId, input));
+        try {
+          return resultChecked(() => makeResult(objectiveId, input));
+        } catch (error) {
+          if (!(error instanceof ObjectiveStoreError) || error.code !== "unknown_evidence") throw error;
+          throw new ObjectiveStoreError(error.code, undefined, {
+            resultIndex: index,
+            hint: `Check results[${index}].evidenceId against this objective's original result_seal response. Nothing was attached. Retry the full batch with the original IDs.`,
+          });
+        }
       });
       const results = added.length ? checkedResults([...(stored.results ?? []), ...added]) : stored.results;
       const records = mission.records ?? [];
