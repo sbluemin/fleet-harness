@@ -22,7 +22,7 @@ import { CaptionTipHost, CaptionWorldGlyph } from "../components/caption-actions
 import { CompanionResumeGlyph } from "../components/companion-resume-button.js";
 import { getActiveServer } from "../../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
-import { commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import { commodoreAvatarKey, objectiveRecordAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { useAvatarAccent } from "../avatar-accent.js";
 import { revealCommodoreTurn } from "../../../commodore/client/commodore-conversation-nav.js";
 import { openTaskforceRequest, TASKFORCE_SURFACE_ID } from "../../../commodore/client/taskforce/taskforce.js";
@@ -657,7 +657,10 @@ function ObjectiveDetailBody({
   const now = useNow();
 
   const commodoreId = item?.commodoreId ?? objective.commodoreId;
-  const accent = useAvatarAccent(commodoreAvatarKey(commodoreId));
+  const detailHost = item ? "flow" : hideBack ? "commander" : "commodore";
+  const accent = useAvatarAccent(
+    detailHost === "commander" ? objectiveRecordAvatarKey(objective.id) : commodoreAvatarKey(commodoreId),
+  );
   const ownerSummary = objectiveSummaries.find((summary) => summary.id === objective.id);
   const column = item?.column ?? classifyObjectiveColumn(objective, null, ownerSummary ? (ownerSummary.ownActivity ?? ownerSummary.activity) : null);
 
@@ -2253,7 +2256,7 @@ function ObjectiveDetailBody({
     <CommandBoardSheetFrame
       rootRef={sheetRootRef}
       sheetId={objective.id}
-      detailHost={item ? "flow" : hideBack ? "commander" : "commodore"}
+      detailHost={detailHost}
       title={objective.title}
       accent={accent}
       hideBack={hideBack}

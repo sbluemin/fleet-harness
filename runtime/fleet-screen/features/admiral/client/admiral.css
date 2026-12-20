@@ -297,17 +297,11 @@
   background: var(--focus-face);
 }
 
-/* 활동 탭은 패널 본문 밖에 있어 대화 변수를 상속받지 않는다. */
-.commodore-objective-panel-tab[data-objective-panel-tab="activity"][aria-selected="true"],
 .admiral-activity-search .commodore-objective-panel-filter-btn.is-active,
 .admiral-activity-search .commodore-objective-panel-filter-chip.is-active,
 .admiral-activity-search .commodore-objective-panel-active-filter-chip {
-  color: var(--identity-admiral-star-ink);
-  background: color-mix(in oklab, var(--identity-admiral-star-ink) 12%, transparent);
-}
-
-.commodore-objective-panel-tab[data-objective-panel-tab="activity"][aria-selected="true"] .commodore-objective-panel-tab-icon {
-  color: inherit;
+  color: var(--conversation-accent);
+  background: color-mix(in oklab, var(--conversation-accent) 12%, transparent);
 }
 
 .admiral-activity-search .commodore-objective-panel-active-filter-chip,

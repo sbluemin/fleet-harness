@@ -283,13 +283,19 @@ html[data-window-drag="true"] .commodore-objective-panel-scrim {
 }
 
 .commodore-objective-panel-tab[aria-selected="true"] {
-  background: var(--wash-selected);
-  color: var(--text-primary);
+  --objective-panel-tab-accent: var(--conversation-accent, var(--text-primary));
+  --objective-panel-tab-ink: var(--objective-panel-tab-accent);
+  background: color-mix(in oklab, var(--objective-panel-tab-accent) 12%, transparent);
+  color: var(--objective-panel-tab-ink);
   font-weight: var(--weight-bold);
 }
 
+:root[data-theme="light"] .commodore-objective-panel-tab[aria-selected="true"] {
+  --objective-panel-tab-ink: color-mix(in oklab, var(--objective-panel-tab-accent) 85%, var(--text-primary));
+}
+
 .commodore-objective-panel-tab[aria-selected="true"]:hover {
-  background: color-mix(in oklch, var(--text-primary) 13%, transparent);
+  background: color-mix(in oklab, var(--objective-panel-tab-accent) 16%, transparent);
 }
 
 .commodore-objective-panel-tab:focus-visible {
@@ -312,7 +318,11 @@ html[data-window-drag="true"] .commodore-objective-panel-scrim {
   height: 14px;
 }
 
-.commodore-objective-panel-tab:is(:hover, :focus-visible) .commodore-objective-panel-tab-icon {
+.commodore-objective-panel-tab[aria-selected="true"] .commodore-objective-panel-tab-icon {
+  color: inherit;
+}
+
+.commodore-objective-panel-tab:not([aria-selected="true"]):is(:hover, :focus-visible) .commodore-objective-panel-tab-icon {
   color: var(--text-primary);
 }
 
@@ -699,7 +709,8 @@ html:is([data-viewport-resizing="true"], [data-browser-panel-motion="true"], [da
 }
 
 @media (forced-colors: active) {
-  .commodore-objective-panel-tab[aria-selected="true"] {
+  .commodore-objective-panel-tab[aria-selected="true"],
+  .commodore-objective-panel-tab[aria-selected="true"]:hover {
     background: SelectedItem;
     color: SelectedItemText;
   }
