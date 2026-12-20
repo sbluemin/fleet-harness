@@ -5,6 +5,7 @@ import { runtimeRevision } from "../../execution/host/agent/runtime-port.js";
 import { createConsoleResidentAgentHost, type ConsoleResidentAgentDeps, type ConsoleResidentAgentHost } from "../../execution/host/agent/console-resident.js";
 import type { ModelRosterHost } from "../../models/host/model-ports.js";
 import type { ExperimentsHost } from "../../settings/shared/experiment-ports.js";
+import type { AttachmentHost } from "../../execution/shared/agent.js";
 import type { AdmiralReferencePorts } from "./references.js";
 import { createAdmiralRoutes } from "./routes.js";
 import { createAdmiralRuntime } from "./runtime.js";
@@ -13,6 +14,7 @@ import { createAdmiralStore } from "./store.js";
 export type { AdmiralCommodorePort, AdmiralObjectiveDetail, AdmiralObjectivesPort } from "./ports.js";
 
 export interface AdmiralFeatureDeps extends AdmiralReferencePorts {
+  readonly attachments?: AttachmentHost | undefined;
   readonly consoleDataDir: string;
   readonly events: EventPort;
   readonly experiments?: ExperimentsHost;
@@ -41,6 +43,7 @@ export function createAdmiralFeature(deps: AdmiralFeatureDeps) {
   const runtime = createAdmiralRuntime({
     store,
     agent,
+    attachments: deps.attachments,
     accountRevision: (model) => runtimeRevision(deps.agentDeps?.runtimes, model),
     events: deps.events,
     isEnabled,

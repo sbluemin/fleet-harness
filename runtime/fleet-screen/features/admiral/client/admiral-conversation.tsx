@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import {
+  ADMIRAL_API_PATHS,
   ADMIRAL_DEFAULT_COORDINATES,
   type AdmiralDelegation,
   type AdmiralDelegationStatus,
@@ -12,8 +13,11 @@ import { createComposerQuotes, type ComposerQuotes } from "@fleet-console/protoc
 import type { AgentChatReferenceHost, AgentConversationEntry, AgentConversationProps } from "../../execution/shared/chat-renderer.js";
 import type { ConversationParticipant, ConversationSpeaker } from "../../execution/shared/conversation/types.js";
 import { createChatLinkInterceptor, useLinkOpenChoice } from "../../execution/client/agent/link-open.js";
-import { ComposerSendButton } from "../../execution/client/composer-primitives/attachment-surface.js";
-import { composerT } from "../../execution/client/composer-primitives/messages.js";
+import { ComposerAttachmentMenu } from "../../commodore/client/composer-attachment-menu.js";
+import { useComposerAttachmentSnapshot } from "../../execution/client/composer-primitives/attachment-input.js";
+import { isComposerAttachmentCandidate } from "../../execution/client/composer-primitives/attachments.js";
+import { ComposerAttachmentTray, ComposerNotice, ComposerSendButton } from "../../execution/client/composer-primitives/attachment-surface.js";
+import { composerAttachmentNoticeText, composerT } from "../../execution/client/composer-primitives/messages.js";
 import { ComposerQuoteTray } from "../../execution/client/composer-primitives/quote-tray.js";
 import { CaptionTipHost } from "../../workspace/client/components/caption-actions.js";
 import { focusComposerDomElement, useRegisterStageComposer } from "../../workspace/client/conversation/conversation-composer-focus.js";
@@ -27,7 +31,6 @@ import {
   outgoingReference,
   ReferenceMark,
   type CommodoreReferenceInputHandle,
-  type CommodoreReferenceValue,
   type SlashCommandOverrides,
 } from "../../commodore/client/commodore-reference-input.js";
 import { commodoreConversationRenderer } from "../../commodore/client/commodore-state.js";
@@ -38,6 +41,7 @@ import { openObjectiveDetail } from "../../objectives/client/unified-detail-nav.
 import { useAdmiralModelRoster } from "./admiral-context-rail.js";
 import { useAdmiralDecisionDock } from "./admiral-decision-dock.js";
 import {
+  useAdmiralDraft,
   clearAdmiralPendingDraft,
   clearAdmiralTranscript,
   fillAdmiralComposerDraft,
@@ -319,7 +323,13 @@ export function AdmiralConversationBody({ language }: AdmiralConversationBodyPro
   const railVisible = isAdmiralRailVisible(snap, isDrawerViewport);
   const chatWidth = useCommodoreChatWidth();
   const Conversation = commodoreConversationRenderer();
-  const [draftValue, setDraftValue] = useState<CommodoreReferenceValue>(EMPTY_REFERENCE_VALUE);
+  const { draft, value: draftValue } = useAdmiralDraft();
+  const attachments = useComposerAttachmentSnapshot(draft.attachments);
+  const notice = composerAttachmentNoticeText(attachments.notice, compT);
+  const fileRef = useRef<HTMLInputElement | null>(null);
+  const addFiles = (files: readonly File[]) => {
+    if (!snap.sending) draft.attachments.add(files, (file) => file.name.trim() ? file.name : compT("composer.attach.pasted"));
+  };
   const inputRef = useRef<CommodoreReferenceInputHandle | null>(null);
   const composingRef = useRef(false);
   const dockRef = useRef<HTMLElement | null>(null);
@@ -357,13 +367,14 @@ export function AdmiralConversationBody({ language }: AdmiralConversationBodyPro
     const pending = snap.pendingDraft;
     if (!pending) return;
     const safeText = pending.text.replaceAll(CONVERSATION_REFERENCE_MARK, "");
-    setDraftValue((prev) => ({
+    const prev = draft.read();
+    draft.set({
       text: prev.text.trim() ? `${prev.text}\n${safeText}` : safeText,
       references: prev.references,
-    }));
+    });
     clearAdmiralPendingDraft(pending.nonce);
     inputRef.current?.focus({ preventScroll: true });
-  }, [snap.pendingDraft]);
+  }, [draft, snap.pendingDraft]);
 
   useRegisterStageComposer({
     focus: () => {
@@ -428,6 +439,10 @@ export function AdmiralConversationBody({ language }: AdmiralConversationBodyPro
       switch (entry.kind) {
         case "message": {
           const references = toConversationReferences(entry.references);
+          const images = entry.images;
+          const attachments = images?.attachmentIds.map((id) => images.preview
+            ? { preview: { id, url: `${ADMIRAL_API_PATHS.attachment}?${new URLSearchParams({ messageId: images.messageId, attachmentId: id })}` } }
+            : { reference: id });
           out.push({
             kind: "message",
             id: `a${entry.seq}`,
@@ -436,6 +451,7 @@ export function AdmiralConversationBody({ language }: AdmiralConversationBodyPro
             speaker: humanSpeaker,
             text: entry.text,
             ...(references ? { references } : {}),
+            ...(attachments?.length ? { attachments } : {}),
             streaming: false,
           });
           break;
@@ -548,17 +564,18 @@ export function AdmiralConversationBody({ language }: AdmiralConversationBodyPro
 
   const handleSend = useCallback(async () => {
     const text = draftValue.text.trim();
-    if (!text || snap.sending) return;
-    const references = draftValue.references.map(outgoingReference);
-    const previousDraft = draftValue;
-    setDraftValue(EMPTY_REFERENCE_VALUE);
+    const sent = draft.attachments.read();
+    if (!text || snap.sending || sent.uploading) return;
     const ok = await sendAdmiralMessage(text, language, {
-      ...(references.length > 0 ? { references } : {}),
+      references: draftValue.references.map(outgoingReference),
+      attachmentIds: draft.attachments.ids(),
     });
-    if (!ok) {
-      setDraftValue((current) => (current.text.length === 0 && current.references.length === 0 ? previousDraft : current));
+    if (ok) {
+      draft.attachments.releaseSent(sent.items.map((item) => item.key));
+      if (draft.read() === draftValue) draft.set(EMPTY_REFERENCE_VALUE);
     }
-  }, [draftValue, language, snap.sending]);
+    inputRef.current?.focus({ preventScroll: true });
+  }, [draft, draftValue, language, snap.sending]);
 
   const referenceHost = useMemo<AgentChatReferenceHost>(() => ({
     open: (id: string) => {
@@ -619,16 +636,17 @@ export function AdmiralConversationBody({ language }: AdmiralConversationBodyPro
     fillAdmiralComposerDraft(text);
   }, []);
 
-  const armed = draftValue.text.trim().length > 0 && !snap.sending;
-  const stopMode = isTurning && !armed;
+  const armed = draftValue.text.trim().length > 0 && !snap.sending && !attachments.uploading;
+  const stopMode = isTurning && !draftValue.text.trim() && !attachments.items.length && !snap.sending;
 
   const composerNode = (
     <footer ref={dockRef} className="objectives-commodore-foot">
       {snap.error ? (
         <p className="objectives-commodore-failure" role="alert">
-          {t("admiral.conversation.errorPrefix")} {snap.error}
+          {snap.error === "attachment_budget_exceeded" ? compT("composer.attach.commodoreBudget") : `${t("admiral.conversation.errorPrefix")} ${snap.error}`}
         </p>
       ) : null}
+      {notice ? <ComposerNotice tone="warn" text={notice} dismissLabel={compT("composer.notice.dismiss")} onDismiss={() => draft.attachments.clearNotice()} /> : null}
       {decisionShell && decisionDock ? (
         <div
           className="commodore-decision-shell"
@@ -641,7 +659,7 @@ export function AdmiralConversationBody({ language }: AdmiralConversationBodyPro
         </div>
       ) : null}
       <div
-        className="fc-composer-capsule objectives-commodore-composer"
+        className={`fc-composer-capsule objectives-commodore-composer${attachments.items.length ? " has-attachments" : ""}`}
         onClick={(event) => {
           if (event.target === event.currentTarget) inputRef.current?.focus();
         }}
@@ -656,8 +674,14 @@ export function AdmiralConversationBody({ language }: AdmiralConversationBodyPro
             />
           </div>
         ) : null}
+        <ComposerAttachmentTray store={draft.attachments} t={compT} disabled={snap.sending} />
+        <ComposerAttachmentMenu t={ct} ct={compT} disabled={snap.sending} fileRef={fileRef} inputRef={inputRef} addFiles={addFiles} />
         <CommodoreReferenceInput
           ref={inputRef}
+          selectionMemory={draft.selectionMemory}
+          onFiles={addFiles}
+          isFile={isComposerAttachmentCandidate}
+          onAttachImage={() => fileRef.current?.click()}
           t={ct}
           theaterId="admiral"
           surface="admiral"
@@ -668,7 +692,7 @@ export function AdmiralConversationBody({ language }: AdmiralConversationBodyPro
           placeholder={snap.steerQuote ? t("admiral.composer.steerPlaceholder") : t("admiral.composer.placeholder")}
           ariaLabel={t("admiral.composer.aria")}
           testId="admiral-composer-input"
-          onChange={setDraftValue}
+          onChange={(next) => { draft.set(next); if (attachments.notice) draft.attachments.clearNotice(); }}
           onCompositionStart={() => { composingRef.current = true; }}
           onCompositionEnd={() => { composingRef.current = false; }}
           onKeyDown={handleKeyDown}

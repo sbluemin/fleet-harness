@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { createCommodoreImages } from "../../commodore/host/images.js";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -337,6 +338,13 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
 
   let state = loadState();
   let transcript = loadTranscript();
+  const imageSeqs = () => new Map(transcript.flatMap((entry) =>
+    entry.kind === "message" && entry.images ? [[entry.images.messageId, entry.seq] as const] : []));
+  const images = createCommodoreImages(() => dir, { messageSeqs: imageSeqs });
+  const pruneImages = () => {
+    try { images.prune("admiral", new Set(imageSeqs().keys())); }
+    catch { console.warn("[admiral] image cleanup deferred"); }
+  };
   let lastSeq = transcript.reduce((max, entry) => Math.max(max, entry.seq), state.clearedThrough);
   const initialLedger = loadLedger();
   let tasks = initialLedger.tasks;
@@ -457,16 +465,14 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
     writeFileAtomic(routinesFile, JSON.stringify({ version: STATE_VERSION, routines }, null, 2));
   };
 
-  const rewriteTranscript = () => {
-    if (transcript.length > MAX_TRANSCRIPT_LINES) {
-      transcript = transcript.slice(-Math.floor(MAX_TRANSCRIPT_LINES / 2));
-    }
-    const content = transcript.map((entry) => JSON.stringify(entry)).join("\n") + (transcript.length ? "\n" : "");
+  const rewriteTranscript = (entries: AdmiralTranscriptEntry[]) => {
+    const content = entries.map((entry) => JSON.stringify(entry)).join("\n") + "\n";
     writeFileAtomic(transcriptFile, content);
   };
 
   return {
     dataDir: dir,
+    images,
     readState: (): AdmiralPersistedState => state,
     setLanguage(language: "en" | "ko"): AdmiralPersistedState {
       if (state.language === language) return state;
@@ -504,7 +510,7 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
       const entry: AdmiralTranscriptEntry = (() => {
         switch (input.kind) {
           case "message":
-            return { seq, at, kind: "message", ...(input.references?.length ? { references: input.references } : {}), text: clipText(input.text, MAX_ADMIRAL_TRANSCRIPT_TEXT), ...(input.turnId ? { turnId: input.turnId } : {}) };
+            return { seq, at, kind: "message", ...(input.images ? { images: input.images } : {}), ...(input.references?.length ? { references: input.references } : {}), text: clipText(input.text, MAX_ADMIRAL_TRANSCRIPT_TEXT), ...(input.turnId ? { turnId: input.turnId } : {}) };
           case "text":
             return { seq, at, kind: "text", ...(input.reportDelegationIds ? { reportDelegationIds: input.reportDelegationIds } : {}), text: clipText(input.text, MAX_ADMIRAL_TRANSCRIPT_TEXT), ...(input.turnId ? { turnId: input.turnId } : {}) };
           case "thinking":
@@ -519,12 +525,15 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
             return { seq, at, kind: "clear" };
         }
       })();
-      transcript.push(entry);
-      if (transcript.length > MAX_TRANSCRIPT_LINES) {
-        rewriteTranscript();
+      if (transcript.length >= MAX_TRANSCRIPT_LINES) {
+        const kept = [...transcript, entry].slice(-Math.floor(MAX_TRANSCRIPT_LINES / 2));
+        rewriteTranscript(kept);
+        transcript = kept;
+        pruneImages();
       } else {
         fs.mkdirSync(dir, { recursive: true });
         fs.appendFileSync(transcriptFile, `${JSON.stringify(entry)}\n`, { encoding: "utf8", mode: 0o600 });
+        transcript.push(entry);
       }
       return entry;
     },
@@ -540,8 +549,9 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
     },
     transcriptClear(): { readonly clearedThrough: number; readonly state: AdmiralPersistedState } {
       const clearedThrough = ++lastSeq;
-      transcript = [];
       writeFileAtomic(transcriptFile, "");
+      transcript = [];
+      pruneImages();
       const at = now();
       persistState({
         ...state,

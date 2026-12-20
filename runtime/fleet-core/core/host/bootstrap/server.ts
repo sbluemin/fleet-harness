@@ -3947,6 +3947,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
         executionApiCatalog.push(...route.catalog);
       }
       const admiralFeature = createAdmiralFeature({
+        attachments: attachmentsForPlugin?.("admiral"),
         consoleDataDir: durablePaths.dir,
         events: consoleFeaturePorts.events,
         experiments: consoleFeaturePorts.experiments,

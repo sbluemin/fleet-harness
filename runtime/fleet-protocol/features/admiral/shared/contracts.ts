@@ -32,6 +32,7 @@ export const ADMIRAL_API_PATHS = {
   taskHistory: "/api/v1/admiral/task-history",
   transcript: "/api/v1/admiral/transcript",
   message: "/api/v1/admiral/message",
+  attachment: "/api/v1/admiral/attachment",
   answerAsk: "/api/v1/admiral/answer-ask",
   coordinates: "/api/v1/admiral/coordinates",
   stop: "/api/v1/admiral/stop",
@@ -259,8 +260,14 @@ export interface AdmiralCommodoreSummary {
   readonly objectives: readonly AdmiralCommodoreObjectiveSummary[];
 }
 
+export interface AdmiralMessageImages {
+  readonly messageId: string;
+  readonly attachmentIds: readonly string[];
+  readonly preview: boolean;
+}
+
 export type AdmiralTranscriptEntry =
-  | { readonly seq: number; readonly at: number; readonly kind: "message"; readonly text: string; readonly references?: readonly CommodoreMessageReference[]; readonly turnId?: string }
+  | { readonly seq: number; readonly at: number; readonly kind: "message"; readonly text: string; readonly images?: AdmiralMessageImages; readonly references?: readonly CommodoreMessageReference[]; readonly turnId?: string }
   | { readonly seq: number; readonly at: number; readonly kind: "text"; readonly reportDelegationIds?: readonly string[]; readonly text: string; readonly turnId?: string }
   | { readonly seq: number; readonly at: number; readonly kind: "thinking"; readonly text: string; readonly turnId?: string }
   | { readonly seq: number; readonly at: number; readonly kind: "tool"; readonly name: string; readonly detail?: string; readonly ok?: boolean; readonly error?: string; readonly toolUseId?: string; readonly turnId?: string }
@@ -269,7 +276,7 @@ export type AdmiralTranscriptEntry =
   | { readonly seq: number; readonly at: number; readonly kind: "clear" };
 
 export type AdmiralTranscriptInput =
-  | { readonly kind: "message"; readonly text: string; readonly references?: readonly CommodoreMessageReference[]; readonly turnId?: string }
+  | { readonly kind: "message"; readonly text: string; readonly images?: AdmiralMessageImages; readonly references?: readonly CommodoreMessageReference[]; readonly turnId?: string }
   | { readonly kind: "text"; readonly reportDelegationIds?: readonly string[]; readonly text: string; readonly turnId?: string }
   | { readonly kind: "thinking"; readonly text: string; readonly turnId?: string }
   | { readonly kind: "tool"; readonly name: string; readonly detail?: string; readonly ok?: boolean; readonly error?: string; readonly toolUseId?: string; readonly turnId?: string }

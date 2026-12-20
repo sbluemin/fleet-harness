@@ -28,6 +28,9 @@ import { getGlobalSettingsStoreState, subscribe as subscribeGlobalSettings } fro
 import { openConversationSurface } from "../../workspace/client/conversation/conversation-surface-store.js";
 import { isCurrentObjectivePanelDrawerLayout } from "../../commodore/client/commodore-objective-panel-store.js";
 import { toWireCommodoreReferences, type CommodoreOutgoingReference } from "../../commodore/client/commodore-state.js";
+import type { CommodoreReferenceInputProps, CommodoreReferenceValue } from "../../commodore/client/commodore-reference-input.js";
+import { createComposerAttachments } from "../../execution/client/composer-primitives/attachment-store.js";
+import { discardComposerAttachment, uploadComposerAttachment } from "../../execution/client/composer-primitives/attachments.js";
 import { registerConnectionSwitchReset } from "../../../core/client/src/runtime/store-classification.js";
 
 export const ADMIRAL_SURFACE_ID = "admiral" as const;
@@ -154,6 +157,41 @@ function emit(): void {
 function update(patch: Partial<AdmiralClientSnapshot>): void {
   snapshot = { ...snapshot, ...patch };
   emit();
+}
+
+// 화면을 닫아도 초안은 연결에 남는다. 타이핑할 때 대화 전체의 구독자를 깨우지 않는다.
+function createAdmiralDraft() {
+  let value: CommodoreReferenceValue = { text: "", references: [] };
+  const selectionMemory: NonNullable<CommodoreReferenceInputProps["selectionMemory"]> = { current: null };
+  const subscribers = new Set<() => void>();
+  const request = (path: string, init: RequestInit) => {
+    if (!deps) throw new Error("admiral_not_installed");
+    return deps.api.fetch(path, init);
+  };
+  return {
+    selectionMemory,
+    attachments: createComposerAttachments({
+      upload: (file) => uploadComposerAttachment(file, request),
+      discard: (id) => discardComposerAttachment(id, request),
+    }),
+    read: () => value,
+    subscribe(listener: () => void) {
+      subscribers.add(listener);
+      return () => { subscribers.delete(listener); };
+    },
+    set(next: CommodoreReferenceValue) {
+      value = next;
+      selectionMemory.current = null;
+      for (const listener of subscribers) listener();
+    },
+  };
+}
+
+let draft = createAdmiralDraft();
+
+export function useAdmiralDraft() {
+  const value = useSyncExternalStore(draft.subscribe, draft.read, draft.read);
+  return { draft, value };
 }
 
 function clearAutoSettle(): void {
@@ -546,11 +584,13 @@ export async function sendAdmiralMessage(
   language?: "en" | "ko",
   options?: {
     readonly includeSteerQuote?: boolean;
+    readonly attachmentIds?: readonly string[];
     readonly references?: readonly CommodoreOutgoingReference[];
   },
 ): Promise<boolean> {
   const trimmed = rawText.trim();
-  if (!trimmed || !deps || !isAdmiralExperimentEnabled()) return false;
+  if (!trimmed || snapshot.sending || !deps || !isAdmiralExperimentEnabled()) return false;
+  const epoch = snapshot.connectionEpoch;
   const useQuote = options?.includeSteerQuote !== false;
   const quote = useQuote ? snapshot.steerQuote : null;
   const safeQuoteLabel = quote ? quote.label.replaceAll(CONVERSATION_REFERENCE_MARK, "").trim() : "";
@@ -564,6 +604,7 @@ export async function sendAdmiralMessage(
   try {
     await postAdmiralJson(ADMIRAL_API_PATHS.message, {
       text: payloadText,
+      ...(options?.attachmentIds?.length ? { attachmentIds: options.attachmentIds } : {}),
       ...(language ? { language } : {}),
       ...(quote?.taskId
         ? {
@@ -573,9 +614,15 @@ export async function sendAdmiralMessage(
         : {}),
       ...(wireReferences && wireReferences.length > 0 ? { references: wireReferences } : {}),
     });
+    if (epoch !== snapshot.connectionEpoch) return false;
     update({ sending: false });
     return true;
   } catch (err) {
+    if (epoch !== snapshot.connectionEpoch) return false;
+    if (options?.attachmentIds?.length && draft.attachments.noteSendFailure(err, options.attachmentIds) === "expired") {
+      update({ sending: false, ...(useQuote && !snapshot.steerQuote ? { steerQuote: quote } : {}) });
+      return false;
+    }
     const message = err instanceof Error ? err.message : String(err);
     update({
       sending: false,
@@ -876,6 +923,8 @@ export function getFallbackAdmiralRun() {
 }
 
 registerConnectionSwitchReset("admiral:state", () => {
+  draft.attachments.dispose({ remoteDiscard: false });
+  draft = createAdmiralDraft();
   clearAutoSettle();
   delegationLookupSeq += 1;
   snapshot = {

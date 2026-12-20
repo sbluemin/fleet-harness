@@ -16,8 +16,8 @@ import { agentChatAttachmentPreviewUrl } from "../api.js";
 import { getT } from "../i18n/index.js";
 import type { AgentChatAttachment } from "./chat-events.js";
 
-/** 미리보기가 열 수 있는 계약 API 경로 — 목표·사령관·태스크포스 첨부 경로만 허용하고, 검사 뒤 `ServerStore.mediaUrl`로 해석한다. */
-const PREVIEW_PREFIXES = ["/api/v1/objectives/attachment/file?", "/api/v1/commodore/attachment?", "/api/v1/taskforce/image?"] as const;
+/** 미리보기가 열 수 있는 계약 API 경로 — 목표·사령관·제독·태스크포스 첨부 경로만 허용하고, 검사 뒤 `ServerStore.mediaUrl`로 해석한다. */
+const PREVIEW_PREFIXES = ["/api/v1/objectives/attachment/file?", "/api/v1/commodore/attachment?", "/api/v1/admiral/attachment?", "/api/v1/taskforce/image?"] as const;
 
 let chatAttachmentViewerSessionSeq = 0;
 

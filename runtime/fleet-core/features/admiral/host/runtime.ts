@@ -15,6 +15,7 @@ import type {
   AdmiralCoordinates,
   AdmiralDelegation,
   AdmiralEvent,
+  AdmiralMessageImages,
   AdmiralRunPhase,
   AdmiralRunStatus,
   AdmiralStarStatus,
@@ -34,7 +35,8 @@ import { canonicalModelId } from "@fleet-console/protocol/features/models/shared
 import { OBJECTIVE_CHANNEL, type ObjectiveEvent } from "@fleet-console/protocol/features/objectives/shared/types";
 import { contextSources } from "@fleet-console/protocol/features/workspace/shared/context-origin";
 import { nextRoutineAt } from "../../commodore/shared/routines.js";
-import type { AgentEvent } from "../../execution/shared/agent.js";
+import { MAX_COMMODORE_MESSAGE_IMAGE_BYTES, MAX_COMMODORE_SESSION_IMAGE_BASE64_BYTES } from "@fleet-console/protocol/features/commodore/shared/contracts/attachment-budget";
+import type { AgentEvent, AgentInputBlock, AttachmentHost } from "../../execution/shared/agent.js";
 import { CLAUDE_AUTO_COMPACT_RESERVE } from "../../execution/host/agent/agent-session.js";
 import type { ConsoleResidentAgentHost, ConsoleResidentSession } from "../../execution/host/agent/console-resident.js";
 import type { ModelRosterHost } from "../../models/host/model-ports.js";
@@ -56,6 +58,7 @@ function contextWindowForModel(model: string): number {
 export interface AdmiralRuntimeDeps {
   readonly store: AdmiralStore;
   readonly agent: ConsoleResidentAgentHost;
+  readonly attachments?: AttachmentHost | undefined;
   readonly accountRevision?: (model: string) => number;
   readonly events: Pick<EventPort, "publish" | "subscribe">;
   readonly isEnabled: () => boolean;
@@ -151,7 +154,13 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
   let disposed = false;
   let textBuffer = "";
   let thinkingBuffer = "";
-  const pendingQueue: { prompt: string; human: boolean; sourceMessageSeq?: number }[] = [];
+  let sessionImageBase64Bytes = 0;
+  const pendingQueue: { prompt: string; human: boolean; sourceMessageSeq?: number; images?: AdmiralMessageImages }[] = [];
+  const clearQueue = () => {
+    for (const { images } of pendingQueue.splice(0)) {
+      if (images) deps.attachments?.release("admiral", images.messageId);
+    }
+  };
   let activeReport: ReportBatch = [];
   let activeHuman = false;
   let openUIFeedback: string | null = null;
@@ -600,6 +609,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       throw new Error("admiral_disabled");
     }
     session = created;
+    sessionImageBase64Bytes = 0;
     sessionPluginRevision = pluginRevision;
     sessionAccountRevision = accountRevision;
     needsStartupContext = true;
@@ -638,7 +648,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
     return created;
   };
 
-  const runSingleTurn = async (promptText: string, human: boolean, batch: ReportBatch = [], sourceMessageSeq?: number) => {
+  const runSingleTurn = async (promptText: string, human: boolean, batch: ReportBatch = [], sourceMessageSeq?: number, images?: AdmiralMessageImages) => {
     const turnId = `adm_${randomUUID()}`;
     activeTurnId = turnId;
     activeSourceMessageSeq = sourceMessageSeq;
@@ -665,6 +675,21 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
     let reportRecorded = false;
     let activeSession: ConsoleResidentSession | null = null;
     try {
+      const blocks: AgentInputBlock[] = [];
+      let imageBytes = 0;
+      if (images) {
+        const files = deps.attachments?.read("admiral", images.messageId);
+        if (!files || files.length !== images.attachmentIds.length || files.some((file, i) => file.id !== images.attachmentIds[i])) {
+          throw new Error("attachment_not_found");
+        }
+        for (const file of files) {
+          const data = Buffer.from(file.bytes).toString("base64");
+          imageBytes += data.length;
+          blocks.push({ type: "image", source: { type: "base64", media_type: file.mime, data } });
+        }
+        if (sessionImageBase64Bytes + imageBytes > MAX_COMMODORE_SESSION_IMAGE_BASE64_BYTES) await closeSession();
+        if (stopping || disposed || !deps.isEnabled()) return;
+      }
       activeSession = await ensureSession();
       if (stopping || disposed || !deps.isEnabled() || outdatedReport()) return;
       const state = deps.store.readState();
@@ -682,7 +707,8 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       if (human) needsStartupContext = false;
       const prompt = [startupContext, openUIFeedback, context, retries, promptText].filter(Boolean).join("\n\n");
       openUIFeedback = null;
-      await activeSession.send(prompt);
+      sessionImageBase64Bytes += imageBytes;
+      await activeSession.send(blocks.length ? [{ type: "text", text: prompt }, ...blocks] : prompt);
       flushThinking();
       flushText();
 
@@ -791,8 +817,10 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       try {
         while ((pendingQueue.length || reportDue) && !disposed && !stopping && deps.isEnabled()) {
           const next = pendingQueue.shift();
-          if (next) await runSingleTurn(next.prompt, next.human, [], next.sourceMessageSeq);
-          else {
+          if (next) {
+            try { await runSingleTurn(next.prompt, next.human, [], next.sourceMessageSeq, next.images); }
+            finally { if (next.images) deps.attachments?.release("admiral", next.images.messageId); }
+          } else {
             reportDue = false;
             const batch = deps.store.pendingReports()
               .sort((a, b) => Number(b.delegation.needsAttention) - Number(a.delegation.needsAttention)).slice(0, 8);
@@ -977,15 +1005,46 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       language?: "en" | "ko",
       references?: readonly CommodoreMessageReference[],
       selection?: { taskId: string; delegationId?: string },
+      attachmentIds: readonly string[] = [],
     ): { readonly entry: AdmiralTranscriptEntry; readonly star: AdmiralStarStatus; readonly run: AdmiralRunStatus } {
+      if (stopping || disposed) throw new Error("admiral_stopping");
       if (language) applyLanguage(language);
       deps.store.markAcknowledged(now());
       const message = admiralMessagePrompt(text, references);
       const prompt = selection ? "Selected task: " + JSON.stringify(selection) + "\n" + message : message;
-      const entry = appendTranscript({ kind: "message", text, references });
-      const steered = turnActive && activeHuman && sessionInputsCurrent() && !deps.store.listDelegations().some((item) => item.openAsks?.length) && session?.steer?.(prompt, `steer_${entry.seq}`);
+      let images: AdmiralMessageImages | undefined;
+      let entry: AdmiralTranscriptEntry;
+      if (attachmentIds.length) {
+        const host = deps.attachments;
+        if (!host) throw new Error("attachments_unavailable");
+        const messageId = randomUUID();
+        try { host.claim("admiral", messageId, attachmentIds, MAX_COMMODORE_MESSAGE_IMAGE_BYTES); }
+        catch (error) {
+          const code = (error as { code?: string }).code;
+          if (code?.startsWith("attachment_")) throw new Error(code);
+          throw error;
+        }
+        try {
+          const files = host.read("admiral", messageId);
+          if (files.length !== attachmentIds.length || files.some((file, i) => file.id !== attachmentIds[i])) {
+            throw new Error("attachment_not_found");
+          }
+          images = { messageId, attachmentIds, preview: deps.store.images.save("admiral", messageId, files) };
+          entry = appendTranscript({ kind: "message", text, references, images });
+        } catch (error) {
+          host.rollbackClaim("admiral", messageId);
+          if (images?.preview) {
+            try { deps.store.images.remove("admiral", messageId); } catch { /* 다음 정리 때 회수한다. */ }
+          }
+          throw error;
+        }
+      } else {
+        entry = appendTranscript({ kind: "message", text, references });
+      }
+      // 이미지가 있는 요청은 별도 턴에서 보낸다. 텍스트 전용 조향 경로에서 첨부를 잃지 않는다.
+      const steered = !images && turnActive && activeHuman && sessionInputsCurrent() && !deps.store.listDelegations().some((item) => item.openAsks?.length) && session?.steer?.(prompt, `steer_${entry.seq}`);
       if (steered) activeSourceMessageSeq = entry.seq;
-      else pendingQueue.push({ prompt, human: true, sourceMessageSeq: entry.seq });
+      else pendingQueue.push({ prompt, human: true, sourceMessageSeq: entry.seq, ...(images ? { images } : {}) });
       void drainQueue();
       return { entry, star: computeStar(), run: buildRunStatus() };
     },
@@ -1005,7 +1064,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
     },
     async stopTurn(): Promise<AdmiralStateView> {
       stopping = true;
-      pendingQueue.length = 0;
+      clearQueue();
       if (turnActive && session) {
         try { session.cancel(); } catch { /* ignore */ }
       }
@@ -1073,7 +1132,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       clearReportTimer();
       unsubCommodore();
       unsubObjectives();
-      pendingQueue.length = 0;
+      clearQueue();
       if (turnActive && session) {
         try { session.cancel("close"); } catch { /* ignore */ }
       }
