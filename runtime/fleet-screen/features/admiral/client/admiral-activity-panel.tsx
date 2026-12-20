@@ -384,7 +384,8 @@ export function buildTaskCommodoreBranches(
 
       const delAttentionReason = delegation.attentionReason?.trim() || null;
       if (excluded || summaryCandidate || replyCandidate || delAttentionReason) {
-        const dedupKey = `${excluded ? "ex" : "in"}\u0000${delegation.excludedByMessageSeq ?? ""}\u0000${summaryCandidate ?? ""}\u0000${replyCandidate ?? ""}\u0000${delAttentionReason ?? ""}`;
+        // 대체 이력과 현재 결과는 따로 남긴다. 같은 문구는 branchDetail이 현재 결과를 먼저 보고 이력에서 지운다.
+        const dedupKey = `${excluded ? "ex" : delegation.recoveredBy ? "rec" : "in"}\u0000${delegation.excludedByMessageSeq ?? ""}\u0000${summaryCandidate ?? ""}\u0000${replyCandidate ?? ""}\u0000${delAttentionReason ?? ""}`;
         if (!seenResultCopy.has(dedupKey)) {
           seenResultCopy.add(dedupKey);
           results.push({
