@@ -186,7 +186,7 @@ describe("experimental Admiral feature contract", () => {
         commodoreId,
         alias: "Alpha",
         label: "Alpha",
-        description: "Core backend specialist",
+        description: "Back end ".repeat(600) + "routing specialist",
         phase: "idle",
         step: null,
         acceptsMessage: true,
@@ -245,6 +245,12 @@ describe("experimental Admiral feature contract", () => {
             type ToolRes = { readonly isError?: boolean; readonly structuredContent?: unknown };
             options.onEvent?.({ kind: "tool-start", id: "c1", name: "admiral_list_commodores", input: {} });
             const listed = await listTool.execute({}, toolCtx) as ToolRes;
+            expect(listed.structuredContent).toMatchObject({ total: 1, commodores: [{ commodoreId, label: "Alpha" }] });
+            const match = await listTool.execute({ query: "routing specialist" }, toolCtx) as ToolRes;
+            expect(match.structuredContent).toMatchObject({
+              commodoreId, theaters: [{ theaterId: "th-1" }], objectives: [{ objectiveId: "obj-1" }],
+              role: expect.stringContaining("routing specialist"),
+            });
             options.onEvent?.({ kind: "tool-end", id: "c1", name: "admiral_list_commodores", isError: Boolean(listed.isError) });
 
             options.onEvent?.({ kind: "tool-start", id: "c2", name: "admiral_delegate", input: { commodoreId } });
