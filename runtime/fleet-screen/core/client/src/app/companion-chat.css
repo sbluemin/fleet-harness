@@ -1448,3 +1448,179 @@
     max-height: max(96px, var(--decision-cap, 40vh));
   }
 }
+
+/* Keep long hints on one line without changing the editable text's wrapping. */
+.companion-chat-body .objectives-commodore-ref-input.is-empty {
+  position: relative;
+}
+
+.companion-chat-body .objectives-commodore-ref-input.is-empty::before {
+  position: absolute;
+  inset-inline: 0;
+  height: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The floating window keeps quick replies available even below the phone breakpoint. */
+.companion-admiral .commodore-decision-quick.is-option {
+  display: block;
+}
+
+.companion-admiral .fc-composer-capsule:has(> .admiral-quote-tray-wrap) {
+  flex-wrap: wrap;
+}
+
+.companion-chat-identity .companion-chat-switcher-menu {
+  pointer-events: auto;
+}
+
+.companion-admiral .companion-chat-head {
+  position: relative;
+  z-index: 20;
+  gap: var(--space-1);
+  font-size: var(--t-sm);
+}
+
+.companion-admiral .companion-chat-identity {
+  position: static;
+  align-items: flex-start;
+  pointer-events: auto;
+}
+
+.companion-admiral .companion-chat-switcher-trigger {
+  white-space: nowrap;
+  box-sizing: border-box;
+}
+
+.companion-admiral .companion-chat-server-badge {
+  flex-shrink: 1;
+  margin: 0;
+}
+
+.companion-admiral-return,
+.companion-admiral .companion-chat-head > button,
+.companion-admiral-drawer button {
+  color: var(--text-secondary);
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-md);
+  padding: var(--space-2);
+  font-size: var(--t-sm);
+  text-align: start;
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+}
+
+.companion-chat-body > .companion-chat-pill-row:has(.companion-admiral-return) {
+  padding-inline: 64px;
+}
+
+.companion-admiral-return {
+  position: absolute;
+  top: 0;
+  left: var(--space-1);
+  padding-inline: var(--space-1);
+  white-space: nowrap;
+}
+
+@media (max-width: 400px) {
+  .companion-chat-body > .companion-chat-pill-row:has(.companion-admiral-return) {
+    padding-inline: 36px;
+  }
+
+  .companion-admiral-return {
+    width: 32px;
+    text-align: center;
+  }
+
+  .companion-admiral-return span {
+    display: none;
+  }
+}
+
+.companion-admiral-return:is(:hover, :focus-visible),
+.companion-admiral .companion-chat-head > button:is(:hover, :focus-visible),
+.companion-admiral-drawer button:is(:hover, :focus-visible) {
+  background: var(--wash-hover);
+  color: var(--text-primary);
+}
+
+.companion-admiral-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  display: flex;
+  justify-content: flex-end;
+  background: var(--dialog-scrim);
+}
+
+.companion-admiral-drawer {
+  width: min(340px, 92%);
+  box-sizing: border-box;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--surface-panel);
+  box-shadow: var(--shadow-floating);
+  padding: var(--space-3) var(--space-4);
+  color: var(--text-secondary);
+  font-size: var(--t-sm);
+  overflow-wrap: anywhere;
+}
+
+.companion-admiral-drawer ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.companion-admiral-drawer strong {
+  color: var(--text-primary);
+}
+
+.companion-admiral-branch {
+  margin-block: var(--space-4);
+  display: grid;
+  gap: var(--space-2);
+}
+
+.companion-admiral-branch p {
+  margin: 0;
+  line-height: 1.5;
+}
+
+.companion-admiral-line,
+.companion-admiral-actions {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  justify-content: space-between;
+}
+
+.companion-admiral-line > span:last-child {
+  flex: none;
+  font-size: var(--t-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.companion-admiral-actions {
+  justify-content: flex-start;
+  flex-wrap: wrap;
+  margin-inline-start: calc(-1 * var(--space-2));
+}
+
+.companion-admiral-drawer [data-attention="true"] {
+  color: var(--warn);
+}
+
+@keyframes companion-admiral-slide {
+  from { transform: translateX(100%); }
+  to { transform: translateX(0); }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-reduce-motion="on"]) .companion-admiral-drawer {
+    animation: companion-admiral-slide var(--duration-base) var(--ease-soft);
+  }
+}

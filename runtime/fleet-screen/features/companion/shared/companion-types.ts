@@ -1,3 +1,4 @@
+import type { AdmiralStarState, AdmiralStyle } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import type { MongleState } from "@fleet-console/protocol/features/workspace/shared/avatars";
 
 import type { SocketLike } from "../../../slots/index.js";
@@ -25,6 +26,7 @@ export interface CompanionConnectionDescriptor {
   readonly label: string;
 }
 
+export const COMPANION_ADMIRAL_ACTOR_ID = "__admiral__" as const;
 export const COMPANION_ACTOR_KEY_SEPARATOR = "::";
 
 export function buildCompanionActorKey(connectionId: string, commodoreId: string): string {
@@ -68,6 +70,7 @@ export interface CompanionDisplayDescriptor {
 }
 
 export interface CompanionBehaviorPreferences {
+  readonly hideAdmiral?: boolean | undefined;
   readonly motionMode: CompanionMotionMode;
   readonly roamRange: CompanionRoamRange;
   readonly interactionsEnabled: boolean;
@@ -82,6 +85,7 @@ export interface CompanionBehaviorPreferences {
 export type CompanionBehaviorPreferencesPatch = Partial<CompanionBehaviorPreferences>;
 
 export const DEFAULT_COMPANION_BEHAVIOR_PREFERENCES: CompanionBehaviorPreferences = {
+  hideAdmiral: false,
   motionMode: "calm",
   roamRange: "edge-band",
   interactionsEnabled: true,
@@ -98,6 +102,7 @@ export type CompanionCommandReactionKind = ActorCommandReactionKind;
 export type CompanionCommandReactionEvent = ActorCommandReactionEvent;
 
 export interface CompanionActorSelection {
+  readonly admiral?: boolean | undefined;
   readonly commodoreId: string;
   readonly connectionId: string;
   readonly anchor: CompanionAnchorPoint;
@@ -108,7 +113,12 @@ export interface CompanionActorSelection {
   readonly targetId?: string | undefined;
 }
 
-export interface CompanionActorSpec extends WorldCommodoreActorSpec {
+export type CompanionActorSpec = Omit<WorldCommodoreActorSpec, "role"> & (
+  | { readonly role: "commodore"; readonly actorKind?: "commodore" | undefined }
+  | { readonly role: "admiral"; readonly actorKind: "admiral" }
+) & {
+  readonly admiralStarState?: AdmiralStarState | undefined;
+  readonly admiralStyle?: AdmiralStyle | undefined;
   readonly connectionId: string;
   readonly connectionKind?: CompanionConnectionKind | undefined;
   readonly connectionLabel?: string | undefined;
@@ -116,7 +126,7 @@ export interface CompanionActorSpec extends WorldCommodoreActorSpec {
   readonly hasObjectiveAttention?: boolean | undefined;
   readonly hasErrorState?: boolean | undefined;
   readonly lastCommandReaction?: CompanionCommandReactionEvent | null | undefined;
-}
+};
 
 export type CompanionRenderState =
   | "moving"
@@ -170,6 +180,9 @@ export type CompanionBehaviorKind =
   | "wave"
   | "cheer"
   | "spin"
+  | "star_hop"
+  | "tumble"
+  | "barrel_roll"
   | "twirl"
   | "clap"
   | "sit"
@@ -298,7 +311,7 @@ export interface CompanionOverlayHostCallbacks {
   readonly onPointerPassthroughChange?: ((passthrough: boolean) => void) | undefined;
   readonly onSelectCommodore?: ((selection: CompanionActorSelection) => void) | undefined;
   readonly onActorPositionChange?: ((change: CompanionActorPositionChange) => void) | undefined;
-  readonly onOpenConsole?: ((connectionId: string, commodoreId: string) => void) | undefined;
+  readonly onOpenConsole?: ((connectionId: string, commodoreId: string, admiral?: boolean) => void) | undefined;
   readonly onSnooze?: (() => void) | undefined;
   readonly onGatherToEdge?: (() => void) | undefined;
   readonly onResetPositions?: (() => void) | undefined;

@@ -1,3 +1,4 @@
+import type { AdmiralStarState } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import {
   BackSide,
   BoxGeometry,
@@ -32,7 +33,7 @@ import {
 import type { MongleActivity, MongleRole, MongleShape, MongleState, QuakerMorph } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { GLSL3_TONEMAP_AND_COLORSPACE } from "./meadow-shaders.js";
 import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
-import type { WorldAdmiralCape, WorldAdmiralHat } from "../../shared/world-types.js";
+import type { WorldAdmiralCape, WorldAdmiralHat, WorldAdmiralTrail } from "../../shared/world-types.js";
 
 /**
  * `mongle-3d-glsl.ts` (현행 2D 사이드바 아바타와 동일 SSOT) 기반 360° 3D 월드 볼류메트릭 캐릭터 메쉬.
@@ -88,6 +89,10 @@ uniform int uRole;
 uniform int uHat;
 uniform int uGiftHat;
 uniform int uCape;
+#if ACTOR_KIND == 2
+uniform int uAdmiralState; // -1은 기존 월드 플레이어
+uniform int uTrail;
+#endif
 uniform int uWorldAnim;
 uniform int uPrevWorldAnim;
 uniform float uAnimPhase;
@@ -1201,7 +1206,11 @@ void main() {
         vec2 ep = q.xy - vec2(0.0, eyeY) - rig.eyeShift * 0.58;
         vec2 eL = ep - vec2(-0.132, 0.0);
         vec2 eR = ep - vec2( 0.132, 0.0);
-        if (expr == 1) {
+        if (expr == 5) {
+          float dWink = min(sdRoundedBox2(eL, vec2(0.044, 0.124), 0.042), sdHappyEyeArc(eR));
+          eyeMask = (1.0 - smoothstep(-0.007, 0.008, dWink)) * frontFade;
+          eyeGlint = (1.0 - smoothstep(0.015, 0.027, length(eL - vec2(-0.009, 0.056)))) * eyeMask;
+        } else if (expr == 1) {
           // happy (^ ^ 반달 웃는 눈)
           float dArc = min(sdHappyEyeArc(eL), sdHappyEyeArc(eR));
           eyeMask = (1.0 - smoothstep(-0.007, 0.008, dArc)) * frontFade;
@@ -1860,6 +1869,35 @@ void main() {
     }
   }
 
+#if ACTOR_KIND == 2
+  if (uAdmiralState >= 0) {
+    float glow = clamp(rig.auraBoost, 0.0, 1.0);
+    vec3 aura = uAdmiralState == 1 ? vec3(0.70, 0.91, 1.0)
+              : uAdmiralState == 2 ? vec3(0.60, 1.0, 0.72)
+              : uAdmiralState == 3 ? vec3(1.0, 0.68, 0.16) : vec3(1.0, 0.88, 0.40);
+    float edge = 1.0 - smoothstep(0.0, 0.16 + 0.13 * glow, max(0.0, minOutlineD - 0.025));
+    float auraAlpha = edge * (0.14 + 0.52 * glow);
+    // 이동 중 등 뒤로 흐르는 작은 잔광도 같은 볼륨 패스에서 합성한다.
+    if (uTrail != 0 && uMoveSpeed > 0.01) {
+      vec3 nearP = ro + rd * (-b);
+      for (int i = 0; i < 3; i++) {
+        float f = fract(tAnim * 1.3 + float(i) / 3.0);
+        vec3 mote = vec3(sin(tAnim * 3.0 + float(i)) * 0.18, -0.14 + f * 0.38, -0.52 - f * 0.84);
+        vec3 delta = nearP - mote;
+        float radius = length(delta - rd * dot(delta, rd));
+        float spark = (1.0 - smoothstep(0.02, 0.10, radius)) * sin(f * 3.14159);
+        vec3 tint = uTrail == 2 ? vec3(1.0, 0.66, 0.80) : uTrail == 3
+          ? 0.74 + 0.26 * cos(6.28318 * f + vec3(0.0, 2.1, 4.2)) : vec3(1.0, 0.92, 0.62);
+        aura = mix(aura, tint, spark);
+        auraAlpha = max(auraAlpha, spark);
+      }
+    }
+    if (auraAlpha > outlineAlpha) {
+      outlineAlpha = auraAlpha;
+      outlineColLin = toLinear(aura);
+    }
+  }
+#endif
   float haloA = outlineAlpha * (1.0 - bodyA);
   float baseA = bodyA + haloA;
 
@@ -1966,7 +2004,10 @@ export type WorldAnimMode =
   | "twirl"
   | "fish-cast"
   | "fish-wait"
-  | "fish-bite";
+  | "fish-bite"
+  | "tumble"
+  | "barrel_roll"
+  | "star_hop";
 
 export type WorldExpression = "normal" | "happy" | "sleepy" | "surprised" | "focused";
 
@@ -2013,6 +2054,8 @@ export interface MongleActorRig {
     readonly sunDir: Vector3;
     readonly worldTint: Vector3;
     readonly viewProj: import("three").Matrix4;
+    readonly admiralStarState?: AdmiralStarState | undefined;
+    readonly admiralTrail?: WorldAdmiralTrail | undefined;
     readonly worldAnim?: WorldAnimMode | undefined;
     readonly expression?: WorldExpression | undefined;
     readonly animPhase?: number | undefined;
@@ -2228,6 +2271,14 @@ const WORLD_ANIM_CODE: Readonly<Record<WorldAnimMode, number>> = {
   "fish-cast": 25,
   "fish-wait": 26,
   "fish-bite": 27,
+  tumble: 28,
+  barrel_roll: 29,
+  star_hop: 30,
+};
+
+const STAR_CODE: Record<AdmiralStarState, number> = { idle: 0, working: 1, complete: 2, attention: 3 };
+const TRAIL_CODE: Record<WorldAdmiralTrail, number> = {
+  none: 0, stardust: 1, sakura: 2, rainbow: 3,
 };
 
 const WORLD_EXPRESSION_CODE: Readonly<Record<WorldExpression, number>> = {
@@ -2369,6 +2420,76 @@ interface ActorAnimInputs {
   readonly moveSpeed: number;
   readonly jumpVel: number;
   readonly hatBounce: number;
+}
+
+/** 별빛 요정의 보행을 유지하고 제독의 유한 트릭만 정규화된 위상으로 계산한다. */
+function applyAdmiralRig(rig: ActorAnimRig, star: AdmiralStarState, mode: WorldAnimMode, phase: number): void {
+  const u = clampNum(phase, 0, 1);
+  const arc = Math.sin(Math.PI * u);
+  const turn = smoothstepNum(0, 1, u) * Math.PI * 2;
+  rig.auraBoost = 0.14;
+  if (star === "working") {
+    rig.auraBoost = 0.56;
+    rig.wingFlapL += 0.24;
+    rig.wingFlapR -= 0.14;
+  } else if (star === "complete") {
+    rig.fightPose = 0.82;
+    rig.hatBounce += 0.035;
+    rig.auraBoost = 0.72;
+  } else if (star === "attention") {
+    rig.roll -= 0.15;
+    rig.eyeY = 0.03;
+    rig.wingFlapL += 0.36;
+    rig.wingFlapR += 0.36;
+    rig.auraBoost = 0.88;
+  } else if (mode === "wave") {
+    const w = clampNum((u - 0.32) / 0.68, 0, 1);
+    const sweep = Math.sin(Math.min(u / 0.32, 1) * Math.PI * 2);
+    const raise = Math.sin(w * Math.PI);
+    rig.yawAdd += sweep * 0.28;
+    rig.eyeX = sweep * 0.058;
+    rig.wingFlapR += (1.45 + Math.sin(w * 18) * 0.76) * raise;
+    rig.roll -= raise * 0.15;
+    rig.hatBounce += raise * 0.045;
+    rig.auraBoost += raise * 0.36;
+    if (raise > 0.36) rig.exprMode = 5;
+  } else if (mode === "spin" || mode === "barrel_roll") {
+    if (mode === "spin") {
+      rig.yawAdd += turn;
+      rig.wingFlapL += arc * 0.65;
+      rig.wingFlapR += arc * 0.65;
+    } else {
+      rig.roll += turn;
+      rig.pitchAdd += arc * 0.34;
+      rig.supermanPose = 0.72 * arc;
+      rig.offX += Math.sin(u * Math.PI * 2) * 0.085;
+      if (u > 0.54 && u < 0.9) rig.exprMode = 5;
+    }
+    rig.offY += arc * 0.16;
+    rig.scaleX -= arc * 0.08;
+    rig.scaleY += arc * 0.12;
+    rig.hatBounce += arc * 0.08;
+    rig.auraBoost += arc * 0.56;
+  } else if (mode === "tumble" || mode === "star_hop") {
+    const air = clampNum((u - 0.16) / 0.68, 0, 1);
+    const squash = Math.sin(Math.PI * Math.min(1, u / 0.16, (1 - u) / 0.16));
+    let hop = Math.sin(air * Math.PI);
+    if (mode === "tumble") {
+      rig.pitchAdd += smoothstepNum(0, 1, air) * Math.PI * 2;
+      rig.legStride = Math.sin(air * Math.PI * 2) * 0.45;
+    } else {
+      hop = air < 0.55 ? Math.sin(air / 0.55 * Math.PI) : Math.sin((air - 0.55) / 0.45 * Math.PI) * 0.72;
+      rig.fightPose = Math.min(1, hop * 1.8) - squash * 0.24;
+      rig.roll += Math.sin(air * Math.PI * 2) * 0.14;
+    }
+    rig.offY += hop * 0.23 - squash * 0.08;
+    rig.scaleX += squash * 0.15 - hop * 0.08;
+    rig.scaleY += hop * 0.12 - squash * 0.17;
+    rig.scaleZ += squash * 0.12;
+    rig.hatBounce += hop * 0.085 + squash * (u < 0.5 ? -0.025 : 0.055);
+    rig.auraBoost += hop * 0.62;
+    if (u < 0.16) rig.exprMode = 4;
+  }
 }
 
 function computeActorAnimRigFor(
@@ -3020,6 +3141,8 @@ export function createMongleActorRig(params: MongleActorRigParams): MongleActorR
       uHat: { value: isQuaker ? QUAKER_DEFAULT_HAT_CODE : 0 },
       uGiftHat: { value: -1 },
       uCape: { value: 0 },
+      uAdmiralState: { value: -1 },
+      uTrail: { value: 0 },
       uWorldAnim: { value: 0 },
       uPrevWorldAnim: { value: 0 },
       uAnimPhase: { value: 0 },
@@ -3223,7 +3346,12 @@ export function createMongleActorRig(params: MongleActorRigParams): MongleActorR
         else if (opts.worldAnim === "work-edit") activity = "edit";
       }
       const nextActivityCode = activity ? MONGLE_ACTIVITY_CODE[activity] : 0;
-      const nextWorldAnimCode = opts.worldAnim ? WORLD_ANIM_CODE[opts.worldAnim] : 0;
+      const star = isStarlight ? opts.admiralStarState : undefined;
+      mat.uniforms["uAdmiralState"]!.value = star ? STAR_CODE[star] : -1;
+      mat.uniforms["uTrail"]!.value = star ? TRAIL_CODE[opts.admiralTrail ?? "stardust"] : 0;
+      // 제독의 spin/wave는 기존 월드 동작 위에 중첩하지 않고 기본 포즈에서 한 번만 합성한다.
+      const baseAnim = star && (opts.worldAnim === "spin" || opts.worldAnim === "wave") ? "idle" : opts.worldAnim;
+      const nextWorldAnimCode = baseAnim ? WORLD_ANIM_CODE[baseAnim] : 0;
 
       const isFirstPose = !poseInitialized;
       if (isFirstPose) {
@@ -3290,7 +3418,8 @@ export function createMongleActorRig(params: MongleActorRigParams): MongleActorR
       const hatBounce = opts.hatBounce ?? 0;
       const flightRoll = opts.flightRoll ?? 0;
       const flightPitch = opts.flightPitch ?? 0;
-      const tAnim = opts.elapsed + phaseVal;
+      const elapsed = star && isRigReducedMotion() ? 0 : opts.elapsed;
+      const tAnim = elapsed + phaseVal;
       animInputsScratch.expression = exprCode;
       animInputsScratch.animPhase = animPhase;
       animInputsScratch.moveSpeed = moveSpeed;
@@ -3326,6 +3455,11 @@ export function createMongleActorRig(params: MongleActorRigParams): MongleActorR
         rigCurr.auraBoost = mixNum(rigPrev.auraBoost, rigCurr.auraBoost, k);
         rigCurr.blushAdd = mixNum(rigPrev.blushAdd, rigCurr.blushAdd, k);
         rigCurr.exprMode = k < 0.5 ? rigPrev.exprMode : rigCurr.exprMode;
+      }
+
+      if (star) {
+        rigCurr.exprMode = exprCode;
+        applyAdmiralRig(rigCurr, star, opts.worldAnim ?? "idle", animPhase);
       }
 
       // 비행 뱅킹/배럴롤(±2π 전체 지원) · 피치 기울기 (player-controller 물리 연동)
@@ -3397,7 +3531,7 @@ export function createMongleActorRig(params: MongleActorRigParams): MongleActorR
 
       mat.uniforms["uViewProj"]!.value = opts.viewProj;
       mat.uniforms["uCharYaw"]!.value = opts.yaw;
-      mat.uniforms["uTime"]!.value = opts.elapsed;
+      mat.uniforms["uTime"]!.value = elapsed;
       mat.uniforms["uFuzz"]!.value = opts.fuzz;
       mat.uniforms["uState"]!.value = nextStateCode;
       mat.uniforms["uActivity"]!.value = nextActivityCode;

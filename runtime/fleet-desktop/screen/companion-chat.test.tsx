@@ -375,6 +375,16 @@ describe("Desktop Companion chat entry (companion-chat.html)", () => {
     ]);
     expect(fake.cycleAttentionCalls).toBe(1);
 
+    const admiral = { open: true, commodoreId: null, admiral: true, connectionId: "remote-lab", openAsk: true };
+    fake.emitTargetChanged(admiral);
+    expect(targetUpdates.at(-1)).toMatchObject(admiral);
+    captured.options?.onSelectAdmiral?.("remote-lab", true);
+    captured.options?.onOpenMainWindow?.(null, null, "remote-lab", { surface: "admiral" });
+    expect(fake.selectCommodoreCalls.at(-1)).toEqual({
+      commodoreId: null, admiral: true, connectionId: "remote-lab", openMode: "ask",
+    });
+    expect(fake.openMainWindowCalls.at(-1)).toEqual({ connectionId: "remote-lab", surface: "admiral" });
+
     // Phase 4: openMode ("objectives", "approvals") forwards cleanly.
     fake.emitTargetChanged({
       open: true,

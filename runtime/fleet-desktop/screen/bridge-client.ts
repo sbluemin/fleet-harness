@@ -15,6 +15,7 @@ import type { RemoteStreamCapabilities } from "@fleet-console/protocol/foundatio
 import type { ChromeBridgeClient, ChromeSnapshot } from "../bridge/chrome.js";
 import {
   bridgeRejectionError,
+  COMPANION_BRIDGE_ACTIONS,
   DEFAULT_COMPANION_SHORTCUT_ACCELERATOR,
   DEFAULT_DEVICE_STORAGE_MAX_BYTES,
   isValidCompanionShortcutAccelerator,
@@ -1817,6 +1818,7 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
           enabled: input.enabled,
           overlayVisible: input.enabled && companionState.overlayVisible,
           chatOpen: input.enabled ? companionState.chatOpen : false,
+          selectedAdmiral: input.enabled && companionState.selectedAdmiral === true,
           selectedCommodoreId: input.enabled ? companionState.selectedCommodoreId : null,
         };
         companionStateChanged.emit(companionState);
@@ -1824,13 +1826,14 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
       },
       async selectCommodore(input) {
         record("companion.selectCommodore", input);
-        if (typeof input?.commodoreId !== "string" || input.commodoreId.length === 0) {
+        if (!COMPANION_BRIDGE_ACTIONS.selectCommodore.validate(input)) {
           throw createBridgeRejectionError("invalid_args");
         }
         if (!companionState.overlayVisible) return { ok: true };
         companionState = {
           ...companionState,
           chatOpen: true,
+          selectedAdmiral: input.admiral === true,
           selectedCommodoreId: input.commodoreId,
         };
         companionStateChanged.emit(companionState);
@@ -1841,6 +1844,7 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
         companionState = {
           ...companionState,
           chatOpen: false,
+          selectedAdmiral: false,
           selectedCommodoreId: null,
         };
         companionStateChanged.emit(companionState);
@@ -1874,7 +1878,7 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
         companionState = {
           ...companionState,
           mainWindowVisible: true,
-          overlayVisible: false, chatOpen: false, selectedCommodoreId: null,
+          overlayVisible: false, chatOpen: false, selectedCommodoreId: null, selectedAdmiral: false,
         };
         companionStateChanged.emit(companionState);
         if (input?.connectionId || input?.commodoreId || input?.objectiveId || input?.surface) {

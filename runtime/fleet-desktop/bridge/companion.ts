@@ -78,6 +78,7 @@ export interface CompanionBehaviorPreferences {
   readonly bottomSafeMarginEnabled: boolean;
   readonly remoteIndicatorEnabled: boolean;
   readonly alwaysShowNametag: boolean;
+  readonly hideAdmiral?: boolean;
   readonly hideOnFullScreen: boolean;
   readonly stillOnBattery: boolean;
   readonly commandReactionsEnabled: boolean;
@@ -92,6 +93,7 @@ export const DEFAULT_COMPANION_BEHAVIOR_PREFERENCES: CompanionBehaviorPreference
   bottomSafeMarginEnabled: false,
   remoteIndicatorEnabled: true,
   alwaysShowNametag: false,
+  hideAdmiral: false,
   hideOnFullScreen: false,
   stillOnBattery: false,
   commandReactionsEnabled: true,
@@ -155,6 +157,7 @@ export interface CompanionStateSnapshot {
   readonly connections?: readonly CompanionConnectionDescriptor[];
   readonly displays?: readonly CompanionDisplayDescriptor[];
   readonly chatOpen: boolean;
+  readonly selectedAdmiral?: boolean;
   readonly selectedCommodoreId: string | null;
   readonly selectedConnectionId?: string | null;
   readonly shortcut?: CompanionShortcutState;
@@ -166,6 +169,7 @@ export interface CompanionChatTarget {
   readonly readingPosition?: ConversationPosition;
   readonly open: boolean;
   readonly commodoreId: string | null;
+  readonly admiral?: boolean;
   readonly taskforceId?: string;
   readonly connectionId: string | null;
   readonly anchor: CompanionAnchor | null;
@@ -187,6 +191,7 @@ export interface CompanionRoomAnchorReply extends CompanionRoomAnchorRequest {
 
 export interface CompanionSelectCommodoreInput {
   readonly commodoreId: string | null;
+  readonly admiral?: boolean;
   readonly taskforceId?: string;
   readonly connectionId?: string;
   readonly anchor?: CompanionAnchor;
@@ -197,8 +202,8 @@ export interface CompanionSelectCommodoreInput {
   readonly targetId?: string;
 }
 
-/** 메인 창에서 사령관·목표 대신 세울 화면. 지금은 모델 페이지뿐이다(`section`은 그 탭). */
-export type CompanionMainWindowSurface = "models";
+/** 메인 창에서 사령관·목표 대신 세울 화면. `section`은 모델 페이지에만 적용한다. */
+export type CompanionMainWindowSurface = "models" | "admiral";
 export type CompanionModelsSection = "pool" | "providers";
 
 type DraftReference = Required<Pick<ConversationReference, "id" | "label" | "kind">> & Pick<ConversationReference, "commodoreId">;
@@ -213,7 +218,7 @@ export interface CompanionOpenMainWindowInput {
   readonly askId?: string;
   /** 주면 메인 창이 그 화면을 연다 — 컴패니언 「설정」 카드의 「모델에서 담기」가 모델 페이지를 연다. */
   readonly surface?: CompanionMainWindowSurface;
-  /** `surface`가 있을 때만 받는 그 화면의 탭. */
+  /** 모델 페이지의 탭. */
   readonly section?: CompanionModelsSection;
 }
 
@@ -253,6 +258,7 @@ export interface CompanionOverlayBootstrapData {
   readonly displays?: readonly CompanionDisplayDescriptor[];
   readonly workArea: CompanionWorkArea;
   readonly chatOpen: boolean;
+  readonly selectedAdmiral?: boolean;
   readonly selectedCommodoreId: string | null;
   readonly selectedConnectionId?: string | null;
   /** 홈 서버 스코프 사령관 선물 모자 선호(읽기 전용, 전역 storage dump 금지). */
@@ -279,6 +285,7 @@ export interface CompanionChatBootstrapData {
   readonly connections?: readonly CompanionConnectionDescriptor[];
   readonly open: boolean;
   readonly commodoreId: string | null;
+  readonly admiral?: boolean;
   readonly taskforceId?: string;
   readonly connectionId?: string | null;
   readonly anchor: CompanionAnchor | null;
@@ -362,6 +369,10 @@ function validateEnterArgs(raw: unknown): { readonly resume?: CompanionResumeReq
   const position = parseConversationPosition(target.position);
   if (target.position !== undefined && !position) return null;
   const reading = position ? { position } : {};
+  if (kind === "admiral") {
+    if (commodoreId !== undefined || taskforceId !== undefined || objectiveId !== undefined) return null;
+    return { resume: { connectionId, target: { kind, ...reading } } };
+  }
   if (kind === "taskforce") {
     if (typeof taskforceId !== "string" || !TASKFORCE_ID.test(taskforceId) || commodoreId !== undefined || objectiveId !== undefined) return null;
     return { resume: { connectionId, target: { kind, taskforceId, ...reading } } };
@@ -453,9 +464,13 @@ const MAX_NEARBY_ANCHORS = 32;
 function validateSelectCommodoreArgs(raw: unknown): CompanionSelectCommodoreInput | null {
   if (!isPlainRecord(raw)) return null;
   const room = raw.taskforceId;
+  const admiral = raw.admiral;
+  if (admiral !== undefined && typeof admiral !== "boolean") return null;
+  if (admiral && (raw.commodoreId !== null || room !== undefined || raw.targetId !== undefined
+    || (raw.openMode !== undefined && raw.openMode !== "chat" && raw.openMode !== "ask"))) return null;
   if (room !== undefined && (typeof room !== "string" || !TASKFORCE_ID.test(room) || raw.commodoreId !== null
     || raw.connectionId === undefined || raw.anchor === undefined || raw.openMode !== undefined || raw.openAsk !== undefined)) return null;
-  if (room === undefined && !isValidCompanionCommodoreId(raw.commodoreId)) return null;
+  if (!admiral && room === undefined && !isValidCompanionCommodoreId(raw.commodoreId)) return null;
   let connectionId: string | undefined;
   if (raw.connectionId !== undefined) {
     if (!isValidConnectionId(raw.connectionId)) return null;
@@ -504,6 +519,7 @@ function validateSelectCommodoreArgs(raw: unknown): CompanionSelectCommodoreInpu
   }
   return {
     commodoreId: typeof raw.commodoreId === "string" ? raw.commodoreId : null,
+    ...(admiral ? { admiral: true } : {}),
     ...(room !== undefined ? { taskforceId: room } : {}),
     ...(connectionId !== undefined ? { connectionId } : {}),
     ...(anchor ? { anchor } : {}),
@@ -546,6 +562,7 @@ export function normalizeCompanionBehaviorPreferences(
     bottomSafeMarginEnabled: typeof raw.bottomSafeMarginEnabled === "boolean" ? raw.bottomSafeMarginEnabled : fallback.bottomSafeMarginEnabled,
     remoteIndicatorEnabled: typeof raw.remoteIndicatorEnabled === "boolean" ? raw.remoteIndicatorEnabled : fallback.remoteIndicatorEnabled,
     alwaysShowNametag: typeof raw.alwaysShowNametag === "boolean" ? raw.alwaysShowNametag : fallback.alwaysShowNametag,
+    hideAdmiral: typeof raw.hideAdmiral === "boolean" ? raw.hideAdmiral : fallback.hideAdmiral ?? false,
     hideOnFullScreen: typeof raw.hideOnFullScreen === "boolean" ? raw.hideOnFullScreen : fallback.hideOnFullScreen,
     stillOnBattery: typeof raw.stillOnBattery === "boolean" ? raw.stillOnBattery : fallback.stillOnBattery,
     commandReactionsEnabled: typeof raw.commandReactionsEnabled === "boolean" ? raw.commandReactionsEnabled : fallback.commandReactionsEnabled,
@@ -555,7 +572,7 @@ export function normalizeCompanionBehaviorPreferences(
 function validateSetPreferencesArgs(raw: unknown): CompanionBehaviorPreferencesPatch | null {
   if (!isPlainRecord(raw)) return null;
   const keys = Object.keys(raw);
-  if (keys.length === 0 || keys.length > 9) return null;
+  if (keys.length === 0 || keys.length > 10) return null;
   const patch: {
     motionMode?: CompanionMotionMode;
     roamRange?: CompanionRoamRange;
@@ -563,6 +580,7 @@ function validateSetPreferencesArgs(raw: unknown): CompanionBehaviorPreferencesP
     bottomSafeMarginEnabled?: boolean;
     remoteIndicatorEnabled?: boolean;
     alwaysShowNametag?: boolean;
+    hideAdmiral?: boolean;
     hideOnFullScreen?: boolean;
     stillOnBattery?: boolean;
     commandReactionsEnabled?: boolean;
@@ -586,6 +604,9 @@ function validateSetPreferencesArgs(raw: unknown): CompanionBehaviorPreferencesP
     } else if (key === "alwaysShowNametag") {
       if (typeof raw.alwaysShowNametag !== "boolean") return null;
       patch.alwaysShowNametag = raw.alwaysShowNametag;
+    } else if (key === "hideAdmiral") {
+      if (typeof raw.hideAdmiral !== "boolean") return null;
+      patch.hideAdmiral = raw.hideAdmiral;
     } else if (key === "hideOnFullScreen") {
       if (typeof raw.hideOnFullScreen !== "boolean") return null;
       patch.hideOnFullScreen = raw.hideOnFullScreen;
@@ -729,7 +750,7 @@ function validateOpenMainWindowArgs(raw: unknown): CompanionOpenMainWindowInput 
       draftText = raw.draftText;
     } else if (key === "surface") {
       if (raw.surface === undefined) continue;
-      if (raw.surface !== "models") return null;
+      if (raw.surface !== "models" && raw.surface !== "admiral") return null;
       surface = raw.surface;
     } else if (key === "section") {
       if (raw.section === undefined) continue;
@@ -739,8 +760,8 @@ function validateOpenMainWindowArgs(raw: unknown): CompanionOpenMainWindowInput 
       return null;
     }
   }
-  // 탭은 화면에 딸린 값이다 — 화면 없이 온 탭은 받지 않는다.
-  if (section !== undefined && surface === undefined) return null;
+  if (section !== undefined && surface !== "models") return null;
+  if (surface === "admiral" && (commodoreId || objectiveId)) return null;
   if (askId && (!connectionId || !commodoreId || objectiveId || surface || draftText)) return null;
   if (!draftText && (raw.draftObjectiveId !== undefined || raw.draftReferences !== undefined)) return null;
   if (draftText && (!connectionId || !commodoreId || raw.draftObjectiveId !== objectiveId || surface)) return null;

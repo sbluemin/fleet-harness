@@ -9,6 +9,7 @@ export type {
 
 export {
   COMPANION_ACTOR_KEY_SEPARATOR,
+  COMPANION_ADMIRAL_ACTOR_ID,
   DEFAULT_COMPANION_BEHAVIOR_PREFERENCES,
   buildCompanionActorKey,
   parseCompanionActorKey,
@@ -42,6 +43,7 @@ export {
 } from "../shared/companion-types.js";
 
 export {
+  COMPANION_BOTTOM_SAFE_MARGIN_PX,
   COMPANION_EDGE_SNAP_THRESHOLD_PX,
   COMPANION_SIZE_DIVISOR,
   computeSafeRoamBounds,

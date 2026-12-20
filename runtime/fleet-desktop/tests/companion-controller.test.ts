@@ -603,6 +603,19 @@ describe("companion controller: default off, overlay visibility, click-through, 
     controller.selectCommodore({ commodoreId: "comm-beta-2" });
     expect(controller.getChatBootstrapData().readingPosition).toBeUndefined();
 
+    const admiral = { kind: "admiral" as const, position };
+    await expect(enter("home", { ...target, kind: "admiral" })).rejects.toThrow("bridge_rejected:invalid_args");
+    controller.enter({ connectionId: "home", target: admiral });
+    expect(controller.getChatBootstrapData()).toMatchObject({
+      admiral: true, open: true, commodoreId: null, connectionId: "home", readingPosition: position,
+    });
+    expect(controller.getState().selectedAdmiral).toBe(true);
+    const select = COMPANION_BRIDGE_ACTIONS.selectCommodore.validate;
+    const ask = { admiral: true, commodoreId: null, connectionId: "home", openMode: "ask" };
+    expect(select(ask)).toEqual(ask);
+    expect(select({ ...ask, commodoreId: target.commodoreId })).toBeNull();
+    expect(select({ ...ask, taskforceId })).toBeNull();
+
     // Room entry waits for placement, without forwarding the reading position to the overlay.
     controller.setMainWindowVisible(true);
     const room = { connectionId: "home", target: { kind: "taskforce" as const, taskforceId, position } };
@@ -1855,6 +1868,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
         bottomSafeMarginEnabled: true,
         remoteIndicatorEnabled: false,
         alwaysShowNametag: true,
+        hideAdmiral: false,
         hideOnFullScreen: false,
         stillOnBattery: false,
         commandReactionsEnabled: true,
@@ -2361,6 +2375,8 @@ describe("companion.openMainWindow argument validation", () => {
     expect(validate({ connectionId: "home", surface: "models", section: "pool" })).toEqual({ connectionId: "home", surface: "models", section: "pool" });
     expect(validate({ surface: "models", section: "providers" })).toEqual({ surface: "models", section: "providers" });
     expect(validate({ surface: "models" })).toEqual({ surface: "models" });
+    expect(validate({ connectionId: "home", surface: "admiral" })).toEqual({ connectionId: "home", surface: "admiral" });
+    expect(validate({ surface: "admiral", section: "pool" })).toBeNull();
     expect(validate({ commodoreId: "comm-1", objectiveId: "obj-42" })).toEqual({ commodoreId: "comm-1", objectiveId: "obj-42" });
   });
 

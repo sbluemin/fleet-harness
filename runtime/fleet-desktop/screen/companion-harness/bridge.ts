@@ -22,12 +22,14 @@ import type {
   CompanionOverlayBridgeApi,
   CompanionPointerChangedPayload,
   CompanionStateChangedPayload,
+  CompanionSummonRequestedPayload,
 } from "../companion-overlay";
 
 export interface HarnessSelectionRecord {
   readonly seq: number;
   readonly commodoreId: string | null;
   readonly taskforceId?: string;
+  readonly admiral?: boolean;
   readonly connectionId?: string | undefined;
   readonly displayLabel: string;
   readonly anchor: { readonly x: number; readonly y: number };
@@ -39,7 +41,7 @@ export interface HarnessSelectionRecord {
 }
 
 export interface HarnessBridgeSnapshot {
-  readonly lastConsoleTarget: { connectionId: string; commodoreId: string } | null;
+  readonly lastConsoleTarget: { connectionId: string; commodoreId?: string; surface?: "admiral" } | null;
   readonly selectionRequests: readonly HarnessSelectionRecord[];
   readonly selectionCount: number;
   readonly lastSelectedCommodoreId: string | null;
@@ -71,6 +73,7 @@ export interface HarnessBridgeOptions {
 export interface HarnessBridgeController {
   readonly bridge: CompanionOverlayBridgeApi;
   readonly emitPointerChanged: (payload: CompanionPointerChangedPayload) => void;
+  summon(): void;
   emitDisplayChanged(workArea: CompanionWorkArea, displays?: readonly CompanionDisplayDescriptor[]): void;
   emitPowerPaused(paused: boolean): void;
   emitThemeChanged(theme: "dark" | "light"): void;
@@ -119,6 +122,7 @@ export function createHarnessBridge(options: HarnessBridgeOptions): HarnessBridg
   const commodoreGiftsChanged = createTopic<{ readonly commodoreGifts: WorldCommodoreGifts }>();
   const appearanceInvalidated = createTopic<{ readonly kind: CompanionAppearanceInvalidationKind }>();
   const pointerChanged = createTopic<CompanionPointerChangedPayload>();
+  const summonRequested = createTopic<CompanionSummonRequestedPayload>();
   const layoutCommand = createTopic<CompanionLayoutCommandPayload>();
   const preferencesChanged = createTopic<{ readonly preferences: CompanionBehaviorPreferences }>();
   const powerPausedTopic = createTopic<{ readonly paused: boolean }>();
@@ -225,6 +229,7 @@ export function createHarnessBridge(options: HarnessBridgeOptions): HarnessBridg
         const record: HarnessSelectionRecord = {
           seq,
           commodoreId: args.commodoreId,
+          ...(args.admiral ? { admiral: true } : {}),
           connectionId: connId,
           ...(args.taskforceId ? { taskforceId: args.taskforceId } : {}),
           displayLabel: args.displayLabel ?? args.commodoreId ?? "",
@@ -242,6 +247,7 @@ export function createHarnessBridge(options: HarnessBridgeOptions): HarnessBridg
         emitChatTargetChanged({
           open: true,
           commodoreId: args.commodoreId,
+          ...(args.admiral ? { admiral: true } : {}),
           connectionId: connId,
           anchor: record.anchor,
           displayLabel: record.displayLabel,
@@ -290,6 +296,7 @@ export function createHarnessBridge(options: HarnessBridgeOptions): HarnessBridg
       },
     },
     on: {
+      companionSummonRequested: summonRequested.subscribe,
       companionStateChanged: stateChanged.subscribe,
       companionDisplayChanged: displayChanged.subscribe,
       companionChatTargetChanged: chatTargetChanged.subscribe,
@@ -326,6 +333,7 @@ export function createHarnessBridge(options: HarnessBridgeOptions): HarnessBridg
     emitLocaleChanged(locale) {
       localeChanged.emit({ locale });
     },
+    summon() { summonRequested.emit({ lastCommodoreId: getSnapshot().lastSelectedCommodoreId }); },
     emitChatTargetChanged,
     emitStateChanged(payload) {
       selectedCommodoreId = payload.chatOpen ? payload.selectedCommodoreId : null;

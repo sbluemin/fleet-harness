@@ -256,6 +256,91 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
     document.documentElement.removeAttribute("lang");
   });
 
+  it("answers a remote Admiral question and follows its delegation without changing servers", async () => {
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => window.setTimeout(() => cb(performance.now()), 16));
+    vi.stubGlobal("cancelAnimationFrame", (id: number) => window.clearTimeout(id));
+    const home = createCompanionFixture();
+    const answers: unknown[] = [];
+    const ask = {
+      id: "ask", reason: "Review",
+      questions: [{ id: "choice", text: "Proceed?", options: [{ id: "yes", label: "Yes" }, { id: "no", label: "No" }] }],
+    };
+    const branch = {
+      id: "branch", taskId: "task", commodoreId: COMMODORE_B, commodoreAlias: "Beta", request: "Report",
+      status: "working", objectives: [{ objectiveId: "obj", title: "Review", missionsDone: 1, missionsTotal: 2 }],
+    };
+    const state = () => ({
+      enabled: true, star: { state: "working" }, run: { phase: "idle", totals: {} }, tasks: [], routines: [],
+      delegations: [{ ...branch, openAsks: answers.length ? [] : [ask] }], activity: [], commodores: [],
+    });
+    const remote = createFakeServerConnection({
+      id: "lab", kind: "remote", label: "Lab", status: "open", access: "full",
+      onRequest: async (path, init) => {
+        if (path === "/api/v1/settings/global") return jsonResponse(makeGlobalSettingsState({ experiments: { admiral: true } }));
+        if (path === "/api/v1/admiral/state") return jsonResponse(state());
+        if (path === "/api/v1/admiral/answer-ask") {
+          answers.push(JSON.parse(String(init?.body)));
+          return jsonResponse(state());
+        }
+        if (path === "/api/v1/admiral/transcript" || path === "/api/v1/commodore/transcript") {
+          return jsonResponse({ entries: [], clearedThrough: 0, hasMore: false });
+        }
+        if (path === "/api/v1/commodore/list") return jsonResponse({ commodores: [
+          { commodoreId: COMMODORE_B, alias: "Beta", label: "Beta", theaters: [] },
+        ] });
+        if (path === "/api/v1/objectives/state") return jsonResponse({ objectives: [], launch: { available: true } });
+        if (path === "/api/v1/commodore/state") return jsonResponse(makeCommodoreView(COMMODORE_B, "Beta", THEATER_B));
+        return jsonResponse({ error: "not_found" }, 404);
+      },
+    });
+    const { slots } = createFakeScreenSlots({ connections: [home.connection, remote], home: home.connection, preferred: "home" });
+    const onSelectCommodore = vi.fn();
+    const onSelectAdmiral = vi.fn();
+    const onOpenMainWindow = vi.fn();
+    act(() => {
+      handle = mountCompanionChat(root, slots, {
+        initialTarget: { open: true, commodoreId: COMMODORE_A, connectionId: "home" },
+        onClose: vi.fn(), onSelectCommodore, onSelectAdmiral, onOpenMainWindow,
+      });
+    });
+    await flushUi();
+    act(() => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true })); });
+    // Inactive servers load settings after the foreground request gate opens.
+    await vi.waitFor(async () => {
+      await flushUi(20);
+      expect(root.querySelector('[data-companion-switcher-item="admiral"] [data-badge-kind="ask"]')).toBeTruthy();
+    });
+    const click = (selector: string) => act(() => { root.querySelector<HTMLElement>(selector)!.click(); });
+    expect(root.querySelector("[data-companion-switcher-item]")?.getAttribute("data-connection-id")).toBe("lab");
+    click('[data-companion-switcher-item="admiral"] [data-badge-kind="ask"]');
+    await flushUi();
+    expect(onSelectAdmiral).toHaveBeenCalledWith("lab", true);
+    expect(root.querySelector('[data-testid="admiral-decision-toggle"]')?.getAttribute("aria-expanded")).toBe("true");
+    click('[data-testid="admiral-quick-option-yes"]');
+    await flushUi();
+    expect(answers).toEqual([{
+      delegationId: "branch", askId: "ask", answers: [{ questionId: "choice", selectedOptionIds: ["yes"], text: "" }],
+    }]);
+    act(() => remote.emitEvent("admiral", JSON.stringify({
+      op: "transcript", entry: { kind: "text", seq: 1, at: Date.now(), text: "Remote report" },
+    })));
+    await flushUi();
+    expect(root.textContent).toContain("Remote report");
+    click(".companion-admiral header > button[aria-expanded]");
+    expect(root.querySelector('[role="dialog"]')?.textContent).toContain("1/2");
+    click(".companion-admiral-actions button:last-child");
+    await flushUi();
+    expect(onSelectCommodore).toHaveBeenCalledWith(COMMODORE_B, "Beta", "lab");
+    click(".companion-admiral-return");
+    await flushUi();
+    click(".companion-admiral header > button:last-child");
+    expect(onOpenMainWindow).toHaveBeenCalledWith(null, null, "lab", { surface: "admiral" });
+    act(() => handle!.setTarget({ open: true, commodoreId: COMMODORE_A, connectionId: "home" }));
+    await flushUi();
+    expect(root.textContent).not.toContain("Remote report");
+    expect(home.requestedPaths.some(({ path }) => path.startsWith("/api/v1/admiral/"))).toBe(false);
+  });
+
   it("recovers initial selection from bootstrap, sends to the selected commodoreId, receives live SSE replies, and writes no settings or host storage", async () => {
     const fixture = createCompanionFixture();
     const bundle = createFakeScreenSlots({

@@ -6,6 +6,7 @@ export interface ConversationPosition {
 }
 
 export type CompanionResumeTarget =
+  | { readonly kind: "admiral"; readonly position?: ConversationPosition }
   | { readonly kind: "commodore"; readonly commodoreId: string; readonly position?: ConversationPosition }
   | { readonly kind: "objective"; readonly commodoreId: string; readonly objectiveId: string }
   | { readonly kind: "taskforce"; readonly taskforceId: string; readonly position?: ConversationPosition };

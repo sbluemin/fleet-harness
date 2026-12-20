@@ -1,3 +1,4 @@
+import type { AdmiralStarState } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import type { MongleActivity, MongleState } from "@fleet-console/protocol/features/workspace/shared/avatars";
 
 import type { CommodoreStatusKind } from "../../shared/commodore-status-projection.js";
@@ -20,7 +21,8 @@ import type { WorldAnimMode, WorldExpression } from "./mongle-actor-rig.js";
  *   정적 상태(`talk`/`work-*`/`idle` 등) 갱신 직후 연속 rAF 루프를 중단할 수 있다.
  */
 
-export type ActorEmoteKind = "wave" | "cheer" | "spin" | "sit" | "doze" | "clap" | "twirl";
+export type AdmiralTrick = "tumble" | "spin" | "barrel_roll" | "star_hop" | "wave";
+export type ActorEmoteKind = AdmiralTrick | "cheer" | "sit" | "doze" | "clap" | "twirl";
 export type ActorEmoteTrigger = "greet" | "cheer" | "highfive";
 export type ActorCommandReactionKind = "cheer" | "clap" | "wave";
 
@@ -87,6 +89,14 @@ const SHARED_IDLE_AUTONOMOUS_EMOTES: readonly ActorIdleEmoteSpec[] = [
   { kind: "sit", durationSec: 2.20, hopBoost: 0 },
   { kind: "doze", durationSec: 3.55, hopBoost: 0 },
 ];
+
+const ADMIRAL_TRICKS = [
+  { kind: "tumble", durationSec: 1.20, hopBoost: 0 },
+  { kind: "spin", durationSec: 1.05, hopBoost: 0 },
+  { kind: "barrel_roll", durationSec: 1.25, hopBoost: 0 },
+  { kind: "star_hop", durationSec: 1.15, hopBoost: 0 },
+  { kind: "wave", durationSec: 1.45, hopBoost: 0 },
+] as const satisfies readonly (ActorIdleEmoteSpec & { kind: AdmiralTrick })[];
 
 /** 더 월드 보행 → 전력 질주(`sprint`) 전환 속도 임계값(m/s). */
 export const WORLD_ACTOR_SPRINT_SPEED = 3.35;
@@ -247,6 +257,7 @@ export function resolveRoundtablePresentationPose(
 }
 
 export interface ActorPresentationInput {
+  readonly admiralStarState?: AdmiralStarState | undefined;
   readonly state: MongleState;
   readonly activity?: MongleActivity | null | undefined;
   readonly workStep?: string | null | undefined;
@@ -449,6 +460,7 @@ export function resolveActorPresentationInto(
   input: ActorPresentationInput,
   out: MutableActorPresentation,
 ): MutableActorPresentation {
+  if (input.admiralStarState) return resolveAdmiralPresentation(input, input.admiralStarState, out);
   const working = isActorWorking(input);
   const focused = Boolean(input.focused || input.conversing);
   const attentionBeckon =
@@ -535,6 +547,40 @@ export function resolveActorPresentationInto(
   return out;
 }
 
+/** 제독 트릭은 유휴 시에만 0..1로 진행하며 종료 즉시 기본 포즈로 돌아간다. */
+function resolveAdmiralPresentation(
+  input: ActorPresentationInput,
+  star: AdmiralStarState,
+  out: MutableActorPresentation,
+): MutableActorPresentation {
+  out.working = star === "working";
+  out.attentionBeckon = star === "attention" && !input.focused;
+  out.animPhase = 0;
+  out.worldAnim = input.moving ? (input.sprinting ? "sprint" : "walk") : "idle";
+  if (star === "working") {
+    out.expression = "focused";
+    out.blush = 0.12;
+    if (!input.moving) out.worldAnim = mapActorWorkToAnim(input.workStep, input.activity);
+  } else if (star === "attention") {
+    out.expression = "surprised";
+    out.blush = 0.48;
+  } else if (star === "complete") {
+    out.expression = "happy";
+    out.blush = 0.78;
+  } else {
+    const remaining = input.emoteRemainingSec ?? 0;
+    const trick = remaining > 0 && !input.moving && ADMIRAL_TRICKS.find(item => item.kind === input.emoteKind);
+    out.expression = input.surprised ? "surprised" : trick || input.focused ? "happy" : "normal";
+    out.blush = trick ? 0.72 : input.focused ? ACTOR_CONVERSING_BLUSH : 0.28;
+    if (trick) {
+      const elapsed = Math.max(0, input.emoteElapsedSec ?? 0);
+      out.worldAnim = trick.kind;
+      out.animPhase = elapsed / (elapsed + remaining);
+    }
+  }
+  return out;
+}
+
 export function resolveActorPresentation(input: ActorPresentationInput): ActorPresentation {
   return resolveActorPresentationInto(input, {
     worldAnim: "idle",
@@ -613,37 +659,48 @@ export function resolveActorAttentionPulsePreset(): ActorEmotePresetSpec {
 function pickSharedAutonomousIdleEmote(
   roll: number,
   previousKind?: ActorEmoteKind | null,
+  presets: readonly ActorIdleEmoteSpec[] = SHARED_IDLE_AUTONOMOUS_EMOTES,
 ): ActorIdleEmoteSpec {
   const candidates = previousKind
-    ? SHARED_IDLE_AUTONOMOUS_EMOTES.filter((item) => item.kind !== previousKind)
-    : SHARED_IDLE_AUTONOMOUS_EMOTES;
-  const list = candidates.length > 0 ? candidates : SHARED_IDLE_AUTONOMOUS_EMOTES;
+    ? presets.filter((item) => item.kind !== previousKind)
+    : presets;
+  const list = candidates.length > 0 ? candidates : presets;
   const normalized = Number.isFinite(roll) ? Math.max(0, Math.min(0.999999, roll - Math.floor(roll))) : 0;
   return list[Math.floor(normalized * list.length)]!;
 }
 
-export function actorLeisurePreset(kind: ActorEmoteKind): ActorIdleEmoteSpec {
-  return SHARED_IDLE_AUTONOMOUS_EMOTES.find((preset) => preset.kind === kind)!;
+export function actorLeisurePreset(kind: ActorEmoteKind, admiral = false): ActorIdleEmoteSpec | undefined {
+  const presets = admiral ? ADMIRAL_TRICKS : SHARED_IDLE_AUTONOMOUS_EMOTES;
+  return presets.find((preset) => preset.kind === kind);
 }
 
 export type ActorAutonomousBeat =
   | { kind: "move"; sprint: boolean }
-  | { kind: "look" | "work" }
+  | { kind: "look" | "work" | "rest" }
   | { kind: "emote"; preset: ActorIdleEmoteSpec; attention: boolean };
 
 /** The actor chooses intent; each surface owns when a beat is due and where it can travel. */
 export function chooseActorAutonomousBeat(
-  actor: ActorWorkContext & { needsAttention?: boolean | undefined },
+  actor: ActorWorkContext & {
+    needsAttention?: boolean | undefined;
+    actorKind?: "admiral" | "commodore" | undefined;
+    admiralStarState?: AdmiralStarState | undefined;
+  },
   previous: "move" | "look" | "emote" | null,
   lastEmote: ActorEmoteKind | null,
   random: () => number,
 ): ActorAutonomousBeat {
+  if (actor.admiralStarState && actor.admiralStarState !== "idle") {
+    return { kind: actor.admiralStarState === "working" ? "work" : "rest" };
+  }
   if (actor.needsAttention) return { kind: "emote", preset: resolveActorAttentionPulsePreset(), attention: true };
   if (isActorWorking(actor)) return { kind: "work" };
   const roll = random();
   if (previous !== "move" && roll < 0.44) return { kind: "move", sprint: roll >= 0.30 };
   if (previous !== "look" && roll < 0.58) return { kind: "look" };
-  return { kind: "emote", preset: pickSharedAutonomousIdleEmote(random(), lastEmote), attention: false };
+  const admiral = actor.actorKind === "admiral" || actor.admiralStarState !== undefined;
+  const preset = pickSharedAutonomousIdleEmote(random(), lastEmote, admiral ? ADMIRAL_TRICKS : undefined);
+  return { kind: "emote", preset, attention: false };
 }
 
 /**

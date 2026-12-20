@@ -347,6 +347,7 @@ export function createShellSlot(
     },
     onFocusCommodore(listener) {
       return bridge.on.companionFocusCommodore(({ commodoreId, objectiveId, connectionId, surface, section, draft, askId }) => {
+        if (surface === "admiral") return listener(null, null, connectionId ?? null, { surface });
         const screen = surface ? { surface, ...(section ? { section } : {}) } : null;
         if (askId) return listener(commodoreId ?? null, null, connectionId ?? null, null, undefined, askId);
         if (!draft) return listener(commodoreId ?? null, objectiveId ?? null, connectionId ?? null, screen);

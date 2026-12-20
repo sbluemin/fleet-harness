@@ -48,7 +48,7 @@ import {
   type BridgeSocketOpenResult,
 } from "../bridge/connections.js";
 import type { ConversationPosition } from "@fleet-console/protocol/desktop/companion-resume";
-import { parseConversationPosition } from "../bridge/companion.js";
+import { parseConversationPosition, type CompanionSelectCommodoreInput } from "../bridge/companion.js";
 import { bridgeRejectionError, type CompanionOpenMainWindowInput } from "../bridge/index.js";
 import {
   createBridgeSocketByteTransport,
@@ -78,6 +78,7 @@ export interface CompanionChatBootstrapData {
   readonly connections?: readonly CompanionConnectionDescriptor[];
   readonly open: boolean;
   readonly commodoreId: string | null;
+  readonly admiral?: boolean;
   readonly taskforceId?: string;
   readonly connectionId?: string | null;
   readonly anchor: CompanionChatAnchor | null;
@@ -91,6 +92,7 @@ export interface CompanionChatBootstrapData {
 export interface CompanionChatTargetChangedEvent {
   readonly open: boolean;
   readonly commodoreId: string | null;
+  readonly admiral?: boolean;
   readonly taskforceId?: string;
   readonly connectionId?: string | null;
   readonly anchor?: CompanionChatAnchor | null;
@@ -110,24 +112,9 @@ export interface CompanionChatBridgeClient {
   readonly bootstrap: CompanionChatBootstrapData;
   readonly companion: {
     closeChat(): Promise<{ readonly ok: true }>;
-    readonly openMainWindow?: (args?: {
-      readonly draftText?: string;
-      readonly draftObjectiveId?: string;
-      readonly draftReferences?: CompanionOpenMainWindowInput["draftReferences"];
-      readonly connectionId?: string | null;
-      readonly commodoreId?: string | null;
-      readonly objectiveId?: string | null;
-      readonly surface?: "models";
-      readonly section?: "pool" | "providers";
-    }) => Promise<{ readonly ok: true; readonly draftAccepted?: boolean }>;
+    readonly openMainWindow?: (args?: CompanionOpenMainWindowInput) => Promise<{ readonly ok: true; readonly draftAccepted?: boolean }>;
     readonly openExternal?: (args: { readonly url: string }) => Promise<unknown>;
-    readonly selectCommodore?: (args: {
-      readonly commodoreId: string;
-      readonly connectionId?: string | null;
-      readonly displayLabel?: string | null;
-      readonly openAsk?: boolean;
-      readonly openMode?: CompanionChatOpenMode;
-    }) => Promise<unknown>;
+    readonly selectCommodore?: (args: CompanionSelectCommodoreInput) => Promise<unknown>;
     readonly cycleAttention?: () => Promise<{ readonly ok: true }>;
   };
   readonly connections?: {
@@ -292,6 +279,7 @@ function normalizeBootstrap(raw: unknown): CompanionChatBootstrapData {
   const displayLabel = typeof rec.displayLabel === "string" && rec.displayLabel.trim().length > 0
     ? rec.displayLabel.trim()
     : null;
+  const admiral = rec.admiral === true && rec.commodoreId === null && rec.taskforceId === undefined && connectionId !== null;
   const taskforceId = !commodoreId && connectionId && typeof rec.taskforceId === "string" && COMMODORE_UUID_RE.test(rec.taskforceId)
     ? rec.taskforceId : null;
   const openMode = normalizeOpenMode(rec.openMode);
@@ -308,6 +296,7 @@ function normalizeBootstrap(raw: unknown): CompanionChatBootstrapData {
     ...(connections !== undefined ? { connections } : {}),
     open: rec.open === true,
     commodoreId,
+    ...(admiral ? { admiral: true } : {}),
     ...(taskforceId ? { taskforceId } : {}),
     ...(connectionId !== null ? { connectionId } : {}),
     anchor: normalizeAnchor(rec.anchor),
@@ -328,13 +317,15 @@ function normalizeTargetPayload(raw: unknown): CompanionChatTargetChangedEvent {
   const displayLabel = typeof rec.displayLabel === "string" && rec.displayLabel.trim().length > 0
     ? rec.displayLabel.trim()
     : null;
+  const admiral = rec.admiral === true && rec.commodoreId === null && rec.taskforceId === undefined && connectionId !== null;
   const taskforceId = !commodoreId && connectionId && typeof rec.taskforceId === "string" && COMMODORE_UUID_RE.test(rec.taskforceId)
     ? rec.taskforceId : null;
   const openMode = normalizeOpenMode(rec.openMode);
   const readingPosition = connectionId && parseConversationPosition(rec.readingPosition);
   return {
-    open: rec.open === true && (commodoreId !== null || taskforceId !== null),
+    open: rec.open === true && (admiral || commodoreId !== null || taskforceId !== null),
     commodoreId,
+    ...(admiral ? { admiral: true } : {}),
     ...(taskforceId ? { taskforceId } : {}),
     connectionId,
     anchor: normalizeAnchor(rec.anchor),
@@ -350,21 +341,9 @@ export interface MemoryCompanionChatBridge {
   readonly bridge: CompanionChatBridgeClient;
   readonly closeCalls: number;
   readonly cycleAttentionCalls: number;
-  readonly openMainWindowCalls: ReadonlyArray<{
-    readonly connectionId?: string | null;
-    readonly commodoreId?: string | null;
-    readonly objectiveId?: string | null;
-    readonly surface?: "models";
-    readonly section?: "pool" | "providers";
-  }>;
+  readonly openMainWindowCalls: ReadonlyArray<CompanionOpenMainWindowInput>;
   readonly openExternalCalls: ReadonlyArray<{ readonly url: string }>;
-  readonly selectCommodoreCalls: ReadonlyArray<{
-    readonly commodoreId: string;
-    readonly connectionId?: string | null;
-    readonly displayLabel?: string | null;
-    readonly openAsk?: boolean;
-    readonly openMode?: CompanionChatOpenMode;
-  }>;
+  readonly selectCommodoreCalls: ReadonlyArray<CompanionSelectCommodoreInput>;
   emitTargetChanged(payload: CompanionChatTargetChangedEvent): void;
   emitThemeChanged(theme: CompanionChatTheme): void;
   emitLocaleChanged(locale: string): void;
@@ -392,6 +371,7 @@ export function createMemoryCompanionChatBridge(
     ...(overrides.connections !== undefined ? { connections: overrides.connections } : {}),
     open: overrides.open ?? false,
     commodoreId: overrides.commodoreId ?? null,
+    ...(overrides.admiral ? { admiral: true } : {}),
     ...(overrides.connectionId !== undefined ? { connectionId: overrides.connectionId } : {}),
     anchor: overrides.anchor ?? null,
     displayLabel: overrides.displayLabel ?? null,
@@ -403,19 +383,9 @@ export function createMemoryCompanionChatBridge(
 
   let closeCalls = 0;
   let cycleAttentionCalls = 0;
-  const openMainWindowCalls: Array<{
-    readonly connectionId?: string | null;
-    readonly commodoreId?: string | null;
-    readonly objectiveId?: string | null;
-  }> = [];
+  const openMainWindowCalls: Array<CompanionOpenMainWindowInput> = [];
   const openExternalCalls: Array<{ readonly url: string }> = [];
-  const selectCommodoreCalls: Array<{
-    readonly commodoreId: string;
-    readonly connectionId?: string | null;
-    readonly displayLabel?: string | null;
-    readonly openAsk?: boolean;
-    readonly openMode?: CompanionChatOpenMode;
-  }> = [];
+  const selectCommodoreCalls: Array<CompanionSelectCommodoreInput> = [];
   const targetListeners = new Set<(payload: CompanionChatTargetChangedEvent) => void>();
   const themeListeners = new Set<(payload: { readonly theme: CompanionChatTheme }) => void>();
   const localeListeners = new Set<(payload: { readonly locale: string }) => void>();
@@ -428,13 +398,7 @@ export function createMemoryCompanionChatBridge(
     },
     ...(options.includeOpenMainWindow !== false
       ? {
-          async openMainWindow(args?: {
-            readonly connectionId?: string | null;
-            readonly commodoreId?: string | null;
-            readonly objectiveId?: string | null;
-            readonly surface?: "models";
-            readonly section?: "pool" | "providers";
-          }) {
+          async openMainWindow(args?: CompanionOpenMainWindowInput) {
             openMainWindowCalls.push(args ?? {});
             return { ok: true };
           },
@@ -450,13 +414,7 @@ export function createMemoryCompanionChatBridge(
       : {}),
     ...(options.includeSelectCommodore !== false
       ? {
-          async selectCommodore(args: {
-            readonly commodoreId: string;
-            readonly connectionId?: string | null;
-            readonly displayLabel?: string | null;
-            readonly openAsk?: boolean;
-            readonly openMode?: CompanionChatOpenMode;
-          }) {
+          async selectCommodore(args: CompanionSelectCommodoreInput) {
             selectCommodoreCalls.push(args);
             return { ok: true };
           },
@@ -571,13 +529,7 @@ export function resolveCompanionChatBridge(
     : undefined;
 
   const selectCommodoreFn = typeof rawCompanion.selectCommodore === "function"
-    ? (rawCompanion.selectCommodore as (args: {
-        readonly commodoreId: string;
-        readonly connectionId?: string | null;
-        readonly displayLabel?: string | null;
-        readonly openAsk?: boolean;
-        readonly openMode?: CompanionChatOpenMode;
-      }) => Promise<unknown>)
+    ? (rawCompanion.selectCommodore as (args: CompanionSelectCommodoreInput) => Promise<unknown>)
     : undefined;
 
   const cycleAttentionFn = typeof rawCompanion.cycleAttention === "function"
@@ -1123,7 +1075,7 @@ export function mountDesktopCompanionChat(
   // Recover initial selection from bootstrap even if the first target event fired before mount.
   let initialCommodoreId = bootstrap.commodoreId;
   let initialConnectionId = bootstrap.connectionId ?? null;
-  if (!bootstrap.taskforceId && initialCommodoreId === null && bootstrap.open && typeof window !== "undefined") {
+  if (!bootstrap.admiral && !bootstrap.taskforceId && initialCommodoreId === null && bootstrap.open && typeof window !== "undefined") {
     const params = new URLSearchParams(window.location.search);
     const fromQuery = params.get("commodoreId");
     if (fromQuery && COMMODORE_UUID_RE.test(fromQuery.trim())) {
@@ -1139,14 +1091,16 @@ export function mountDesktopCompanionChat(
   }
 
   const initialOpenMode = normalizeOpenMode(bootstrap.openMode);
+  const sameConnection = initialConnectionId === bootstrap.connectionId;
   const initialTarget: CompanionChatTarget = {
-    open: bootstrap.open && (initialCommodoreId !== null || (!!bootstrap.taskforceId && initialConnectionId === bootstrap.connectionId)),
+    open: bootstrap.open && (initialCommodoreId !== null || (sameConnection && !!(bootstrap.taskforceId || bootstrap.admiral))),
+    ...(bootstrap.admiral && sameConnection ? { admiral: true } : {}),
     ...(bootstrap.taskforceId ? { taskforceId: bootstrap.taskforceId } : {}),
     commodoreId: initialCommodoreId,
     ...(initialConnectionId !== null ? { connectionId: initialConnectionId } : {}),
     displayLabel: bootstrap.displayLabel,
     anchor: bootstrap.anchor,
-    ...(bootstrap.readingPosition && initialConnectionId === bootstrap.connectionId ? { readingPosition: bootstrap.readingPosition } : {}),
+    ...(bootstrap.readingPosition && sameConnection ? { readingPosition: bootstrap.readingPosition } : {}),
     ...(bootstrap.targetId ? { targetId: bootstrap.targetId } : {}),
     ...(bootstrap.openAsk === true ? { openAsk: true } : {}),
     ...(initialOpenMode !== undefined ? { openMode: initialOpenMode } : {}),
@@ -1155,6 +1109,7 @@ export function mountDesktopCompanionChat(
   const openMainWindow: NonNullable<CompanionChatOptions["onOpenMainWindow"]> | null = typeof bridge.companion.openMainWindow === "function"
     ? (commodoreId, objectiveId, connectionId, screen, draft, askId) => {
         const allowed = connectionId && slotsHandle.isAllowedConnectionId(connectionId);
+        if (screen?.surface === "admiral" && !allowed) return;
         if (askId && (!allowed || !commodoreId || objectiveId || screen || draft)) return;
         if (draft && (!allowed || !commodoreId || (objectiveId ?? undefined) !== draft.objectiveId || screen)) return;
         const args: CompanionOpenMainWindowInput = {
@@ -1202,7 +1157,15 @@ export function mountDesktopCompanionChat(
       void bridge.companion.closeChat().catch(() => undefined);
     },
     ...(openMainWindow ? { onOpenMainWindow: openMainWindow } : {}),
-    ...(selectCommodore ? { onSelectCommodore: selectCommodore } : {}),
+    ...(selectCommodore ? {
+      onSelectCommodore: selectCommodore,
+      onSelectAdmiral(connectionId: string, openAsk: boolean) {
+        if (!slotsHandle.isAllowedConnectionId(connectionId)) return;
+        void bridge.companion.selectCommodore?.({
+          commodoreId: null, admiral: true, connectionId, openMode: openAsk ? "ask" : "chat",
+        }).catch(() => undefined);
+      },
+    } : {}),
     ...(cycleAttention ? { onCycleAttention: cycleAttention } : {}),
   });
 
@@ -1215,6 +1178,7 @@ export function mountDesktopCompanionChat(
     handle.setTarget({
       open: next.open,
       commodoreId: next.commodoreId,
+      ...(next.admiral ? { admiral: true } : {}),
       ...(next.taskforceId ? { taskforceId: next.taskforceId } : {}),
       ...(next.connectionId !== null && next.connectionId !== undefined ? { connectionId: next.connectionId } : {}),
       displayLabel: next.displayLabel ?? null,

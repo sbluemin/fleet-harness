@@ -47,6 +47,11 @@ import { CommodoreAvatar } from "../../../../features/commodore/client/commodore
 import { actionFailureWord, errorWord } from "../../../../features/commodore/client/commodore-chat.js";
 import { focusCommodoreComposer } from "../../../../features/commodore/client/commodore-composer-bridge.js";
 import { installTaskforces } from "../../../../features/commodore/client/taskforce/state.js";
+import { ADMIRAL_CHANNEL, type AdmiralStarState, type AdmiralStyle } from "@fleet-console/protocol/features/admiral/shared/contracts";
+import { AdmiralAvatar } from "../../../../features/admiral/client/admiral-avatar.js";
+import { getAdmiralT } from "../../../../features/admiral/client/i18n.js";
+import { installAdmiralState, readAdmiralSnapshot, subscribeAdmiral, useAdmiralSnapshot } from "../../../../features/admiral/client/admiral-state.js";
+import { CompanionAdmiralChat, createAdmiralRoster } from "./companion-admiral.js";
 import { CompanionRoomChat } from "./companion-room-chat.js";
 import { registerCommodoreContextRail } from "../../../../features/commodore/client/commodore-context-rail.js";
 import {
@@ -216,6 +221,7 @@ export interface CompanionChatAnchor {
 
 export interface CompanionChatTarget {
   readonly readingPosition?: ConversationPosition;
+  readonly admiral?: boolean;
   readonly taskforceId?: string;
   readonly open: boolean;
   readonly commodoreId: string | null;
@@ -235,6 +241,7 @@ export interface CompanionChatOptions {
   readonly connectionMetaById?: Readonly<Record<string, CompanionConnectionMeta>>;
   readonly onClose: () => void;
   readonly onOpenMainWindow?: OpenMainWindow | null;
+  readonly onSelectAdmiral?: (connectionId: string, openAsk: boolean) => void;
   readonly onSelectCommodore?: ((commodoreId: string, displayLabel: string | null, connectionId?: string | null) => void) | null;
   readonly onCycleAttention?: (() => void) | null;
 }
@@ -248,6 +255,8 @@ export interface CompanionChatHandle extends ScreenHandle {
 
 interface CompanionUiSnapshot {
   readonly readingPosition: ConversationPosition | undefined;
+  readonly admiral: boolean;
+  readonly returnToAdmiral: boolean;
   readonly taskforceId: string | null;
   readonly open: boolean;
   readonly commodoreId: string | null;
@@ -319,12 +328,15 @@ function createCompanionUiStore(initial: {
   const initialConnId = normalizeConnectionId(initial.target.connectionId);
   const initialMode = normalizeOpenMode(initial.target.openMode, initial.target.openAsk);
   const initialRoom = initialId || !initialConnId ? null : normalizeCommodoreId(initial.target.taskforceId);
-  const initialOpen = initial.target.open && (initialId !== null || initialRoom !== null);
+  const initialAdmiral = initial.target.admiral === true && !initialId && !initialRoom;
+  const initialOpen = initial.target.open && (initialAdmiral || initialId !== null || initialRoom !== null);
   let snapshot: CompanionUiSnapshot = {
     open: initialOpen,
     readingPosition: initialOpen ? initial.target.readingPosition : undefined,
     commodoreId: initialId,
     taskforceId: initialRoom,
+    admiral: initialOpen && initialAdmiral,
+    returnToAdmiral: false,
     connectionId: initialConnId,
     displayLabel: normalizeDisplayLabel(initial.target.displayLabel),
     askId: initialOpen && initialMode === "ask" ? initial.target.targetId ?? null : null,
@@ -353,7 +365,8 @@ function createCompanionUiStore(initial: {
       const nextMode = normalizeOpenMode(next.openMode, next.openAsk);
       const nextId = normalizeCommodoreId(next.commodoreId);
       const nextRoom = nextId || !next.connectionId ? null : normalizeCommodoreId(next.taskforceId);
-      const nextOpen = next.open && (nextId !== null || nextRoom !== null);
+      const admiral = next.open && next.admiral === true && !nextId && !nextRoom;
+      const nextOpen = admiral || (next.open && (nextId !== null || nextRoom !== null));
       const nextConnId = next.connectionId !== undefined
         ? normalizeConnectionId(next.connectionId)
         : (nextOpen ? snapshot.connectionId : null);
@@ -377,6 +390,7 @@ function createCompanionUiStore(initial: {
       }
       if (
         snapshot.open === nextOpen
+        && snapshot.admiral === admiral
         && snapshot.taskforceId === nextRoom
         && snapshot.commodoreId === nextId
         && snapshot.connectionId === nextConnId
@@ -395,6 +409,9 @@ function createCompanionUiStore(initial: {
         readingPosition: nextOpen ? next.readingPosition : undefined,
         commodoreId: nextId,
         taskforceId: nextRoom,
+        admiral,
+        returnToAdmiral: nextOpen && !!nextId && snapshot.connectionId === nextConnId
+          && (snapshot.admiral || (snapshot.returnToAdmiral && snapshot.commodoreId === nextId)),
         connectionId: nextConnId,
         displayLabel: nextLabel,
         askId: nextOpen && nextMode === "ask" ? next.targetId ?? null : null,
@@ -570,6 +587,7 @@ function createCompanionApprovalStore(): CompanionApprovalStore {
 }
 
 interface CompanionMultiServerRosterStore {
+  readonly admirals: ReturnType<typeof createAdmiralRoster>;
   subscribe(listener: () => void): () => void;
   hasListFor(connectionId: string): boolean;
   listFor(connectionId: string): readonly ConsoleCommodoreSummary[];
@@ -590,7 +608,7 @@ const EMPTY_ROSTER: readonly ConsoleCommodoreSummary[] = [];
 const EMPTY_ASKS: readonly CommodoreAsk[] = [];
 const EMPTY_OBJECTIVES: readonly Objective[] = [];
 
-function createCompanionMultiServerRosterStore(): CompanionMultiServerRosterStore {
+function createCompanionMultiServerRosterStore(selectAdmiral: (connectionId: string, ask: boolean) => void): CompanionMultiServerRosterStore {
   const byServer = new Map<string, readonly ConsoleCommodoreSummary[]>();
   const viewsByKey = new Map<string, CommodoreStateView>();
   const objectivesByKey = new Map<string, readonly Objective[]>();
@@ -703,6 +721,7 @@ function createCompanionMultiServerRosterStore(): CompanionMultiServerRosterStor
       listeners.add(listener);
       return () => { listeners.delete(listener); };
     },
+    admirals: createAdmiralRoster(emit, selectAdmiral),
     hasListFor(connectionId) {
       return byServer.has(connectionId);
     },
@@ -1186,6 +1205,12 @@ function companionStrings(locale: CompanionChatLocale, platform: CompanionChatPl
   } as const;
 }
 
+type SwitcherItem = SwitcherCommodoreItem | (Omit<SwitcherCommodoreItem, "commodoreId" | "mongleState"> & {
+  readonly commodoreId: null;
+  readonly star: AdmiralStarState;
+  readonly admiralStyle: AdmiralStyle;
+});
+
 interface SwitcherCommodoreItem {
   readonly key: string;
   readonly connectionId: string;
@@ -1327,12 +1352,26 @@ function buildSwitcherItems(
   approvalStore: CompanionApprovalStore,
   rosterStore: CompanionMultiServerRosterStore,
   locale: CompanionChatLocale,
-): readonly SwitcherCommodoreItem[] {
+): readonly SwitcherItem[] {
   const t = getCommodoreT(locale);
+  const admiralT = getAdmiralT(locale);
+  const admirals: SwitcherItem[] = [];
   const items: SwitcherCommodoreItem[] = [];
   for (const store of servers) {
     const isActiveServer = activeServerId !== null && store.id === activeServerId;
     const meta = resolveConnectionMeta(store, connectionMetaById);
+    const admiral = rosterStore.admirals.get(store);
+    if (admiral) {
+      const { star, style, asks } = admiral;
+      admirals.push({
+        key: `${store.id}::admiral`, connectionId: store.id, connectionKind: meta.kind,
+        connectionLabel: meta.label, commodoreId: null, label: admiralT("admiral.name"), star, admiralStyle: style,
+        statusText: admiralT(`admiral.sidebarSubtitle.${star}`),
+        statusTone: star === "working" ? "live" : star === "attention" ? "warn" : "idle",
+        needsAttention: !!asks.size || star === "attention", askCount: asks.size,
+        approvalCount: 0, objectiveAttentionCount: 0, hasError: false,
+      });
+    }
     const list = readServerCommodoreList(store, isActiveServer, rosterStore);
     const serverApprovals = approvalStore.itemsFor(store.id);
     for (const row of list) {
@@ -1397,7 +1436,7 @@ function buildSwitcherItems(
     if (item.needsAttention) attention.push(item);
     else normal.push(item);
   }
-  return [...attention, ...normal];
+  return [...admirals, ...attention, ...normal];
 }
 
 type SwitcherFilterMode = "others" | "all" | "approvals" | "attention" | "working";
@@ -1776,7 +1815,7 @@ function CompanionCommodoreSwitcher({
   approvalStore,
   rosterStore,
   commodoreId,
-  displayLabel,
+  header,
   view,
   locale,
   platform,
@@ -1789,8 +1828,8 @@ function CompanionCommodoreSwitcher({
   readonly connectionMetaById: Readonly<Record<string, CompanionConnectionMeta>>;
   readonly approvalStore: CompanionApprovalStore;
   readonly rosterStore: CompanionMultiServerRosterStore;
-  readonly commodoreId: string;
-  readonly displayLabel: string | null;
+  readonly commodoreId: string | null;
+  readonly header?: ReturnType<typeof useCommodoreAvatarHeaderConfig>;
   readonly view: CommodoreStateView | null;
   readonly locale: CompanionChatLocale;
   readonly platform: CompanionChatPlatform;
@@ -1800,7 +1839,7 @@ function CompanionCommodoreSwitcher({
 }) {
   const runtime = useScreenRuntime();
   useSwitcherRosterRevision(approvalStore, rosterStore);
-  const { config: avatarHeaderConfig, title } = useCommodoreAvatarHeaderConfig(commodoreId, locale, displayLabel);
+  const admiralT = getAdmiralT(locale);
   const t = useT();
   const strings = companionStrings(locale, platform);
   const [open, setOpen] = useState(false);
@@ -1813,7 +1852,7 @@ function CompanionCommodoreSwitcher({
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
-  const contextOpen = useContextRailState().flyout === commodoreId;
+  const contextOpen = useContextRailState().flyout === commodoreId && commodoreId !== null;
   const restoreInput = useRef<HTMLElement | null>(null);
   useLayoutEffect(() => {
     if (contextOpen) return;
@@ -1832,7 +1871,12 @@ function CompanionCommodoreSwitcher({
     () => items.reduce((sum, item) => sum + item.approvalCount, 0),
     [items],
   );
-  const currentKey = `${connectionId}::${commodoreId}`;
+  const currentKey = `${connectionId}::${commodoreId ?? "admiral"}`;
+  const current = items.find(item => item.key === currentKey);
+  const choose = useCallback((item: SwitcherItem) => {
+    if (item.commodoreId === null) rosterStore.admirals.select(item.connectionId, item.askCount > 0);
+    else if (item.key !== currentKey) onSelectCommodore(item.commodoreId, item.label, item.connectionId);
+  }, [rosterStore, currentKey, onSelectCommodore]);
   const otherAttention = items.filter(
     (item) => item.key !== currentKey && item.needsAttention,
   );
@@ -1863,8 +1907,16 @@ function CompanionCommodoreSwitcher({
     });
   }, [objectives, filterMode, normalizedQuery]);
   const totalSelectableCount = filteredItems.length + filteredObjectives.length;
-  const canSwitch = items.length > 1 || objectives.length > 0;
+  const canSwitch = !commodoreId || items.some(item => item.key !== currentKey) || objectives.length > 0;
   const headerBadge = formatConnectionBadge(connectionMeta, strings);
+
+  const admiralRailDrawerOpen = useAdmiralSnapshot().railDrawerOpen;
+  useEffect(() => {
+    if (admiralRailDrawerOpen) {
+      setOpen(false);
+      setProfileOpen(false);
+    }
+  }, [admiralRailDrawerOpen]);
 
   useEffect(() => {
     setOpen(false);
@@ -1981,9 +2033,7 @@ function CompanionCommodoreSwitcher({
         setSearchQuery("");
         if (highlightedIndex < filteredItems.length) {
           const chosen = filteredItems[highlightedIndex] ?? filteredItems[0];
-          if (chosen && chosen.key !== currentKey) {
-            onSelectCommodore(chosen.commodoreId, chosen.label, chosen.connectionId);
-          }
+          if (chosen) choose(chosen);
         } else {
           const objIdx = highlightedIndex - filteredItems.length;
           const chosenObj = filteredObjectives[objIdx] ?? filteredObjectives[0];
@@ -1999,7 +2049,7 @@ function CompanionCommodoreSwitcher({
       document.removeEventListener("pointerdown", onPointerDown, true);
       window.removeEventListener("keydown", onKeyDown, true);
     };
-  }, [open, filteredItems, filteredObjectives, totalSelectableCount, highlightedIndex, currentKey, onSelectCommodore, onOpenObjective]);
+  }, [open, filteredItems, filteredObjectives, totalSelectableCount, highlightedIndex, choose, onOpenObjective]);
 
   return (
     <div
@@ -2011,66 +2061,86 @@ function CompanionCommodoreSwitcher({
         restoreInput.current = active instanceof HTMLElement && active.matches('[contenteditable="true"], textarea, input') ? active : null;
       }}
     >
-      <ConversationAvatarHeader
-        config={avatarHeaderConfig}
-        title={title}
-        takeover={null}
-        externalOverlayOpen={profileOpen || open}
-        leadTrigger={{
-          label: strings.profileButtonLabel,
-          expanded: profileOpen,
-          active: profileOpen,
-          buttonRef: triggerRef,
-          testAttr: "data-companion-profile-trigger",
-          onPress: () => {
-            setOpen(false);
-            setContextFlyout(null);
-            setProfileOpen((prev) => !prev);
-          },
-          badge: otherAttention.length > 0 ? (
-            <button
-              type="button"
-              className="companion-chat-attention-dot"
-              data-companion-switcher-attention="true"
-              aria-label={strings.otherAttentionLabel(otherAttention.length)}
-              title={strings.otherAttentionLabel(otherAttention.length)}
-              onClick={() => {
+      {commodoreId && header ? (
+        <>
+          <ConversationAvatarHeader
+            config={header.config}
+            title={header.title}
+            takeover={null}
+            externalOverlayOpen={profileOpen || open}
+            leadTrigger={{
+              label: strings.profileButtonLabel,
+              expanded: profileOpen,
+              active: profileOpen,
+              buttonRef: triggerRef,
+              testAttr: "data-companion-profile-trigger",
+              onPress: () => {
+                setOpen(false);
                 setContextFlyout(null);
-                setProfileOpen(false);
-                const [only] = otherAttention;
-                if (only && otherAttention.length === 1) {
-                  setOpen(false);
-                  onSelectCommodore(only.commodoreId, only.label, only.connectionId);
-                  return;
-                }
-                setSearchQuery("");
-                setFilterMode("others");
-                setHighlightedIndex(0);
-                setOpen(true);
-              }}
-            />
-          ) : null,
-        }}
-        hostAccessory={headerBadge ? (
-          <span
-            className="companion-chat-server-badge"
-            data-companion-server-badge="header"
-            data-connection-kind={connectionMeta.kind}
-            title={headerBadge}
-          >
-            {headerBadge}
-          </span>
-        ) : null}
-      />
-      <CompanionProfilePopover
-        commodoreId={commodoreId}
-        title={title}
-        view={view}
-        locale={locale}
-        open={profileOpen}
-        onSwitch={canSwitch ? openMenu : null}
-        onClose={() => setProfileOpen(false)}
-      />
+                setProfileOpen((prev) => !prev);
+              },
+              badge: otherAttention.length > 0 ? (
+                <button
+                  type="button"
+                  className="companion-chat-attention-dot"
+                  data-companion-switcher-attention="true"
+                  aria-label={strings.otherAttentionLabel(otherAttention.length)}
+                  title={strings.otherAttentionLabel(otherAttention.length)}
+                  onClick={() => {
+                    setContextFlyout(null);
+                    setProfileOpen(false);
+                    const [only] = otherAttention;
+                    if (only && otherAttention.length === 1) {
+                      setOpen(false);
+                      choose(only);
+                      return;
+                    }
+                    setSearchQuery("");
+                    setFilterMode("others");
+                    setHighlightedIndex(0);
+                    setOpen(true);
+                  }}
+                />
+              ) : null,
+            }}
+            hostAccessory={headerBadge ? (
+              <span
+                className="companion-chat-server-badge"
+                data-companion-server-badge="header"
+                data-connection-kind={connectionMeta.kind}
+                title={headerBadge}
+              >
+                {headerBadge}
+              </span>
+            ) : null}
+          />
+          <CompanionProfilePopover
+            commodoreId={commodoreId}
+            title={header.title}
+            view={view}
+            locale={locale}
+            open={profileOpen}
+            onSwitch={canSwitch ? openMenu : null}
+            onClose={() => setProfileOpen(false)}
+          />
+        </>
+      ) : (
+        <button type="button" ref={triggerRef} className="companion-chat-switcher-trigger"
+          aria-haspopup="listbox" aria-expanded={open} data-companion-admiral-trigger="true"
+          onClick={openMenu}>
+          <AdmiralAvatar
+            decorative
+            size={32}
+            state={current?.commodoreId === null ? current.star : "idle"}
+            tone={current?.commodoreId === null ? current.admiralStyle.tone : undefined}
+            hat={current?.commodoreId === null ? current.admiralStyle.hat : undefined}
+            cape={current?.commodoreId === null ? current.admiralStyle.cape : undefined}
+          />
+          <span>{admiralT("admiral.name")}</span>
+          {headerBadge && <span className="companion-chat-server-badge">{headerBadge}</span>}
+          <span aria-hidden="true">⌄</span>
+        </button>
+      )}
       {open ? (
         <div
           className="companion-chat-switcher-menu"
@@ -2152,26 +2222,31 @@ function CompanionCommodoreSwitcher({
                   role="option"
                   aria-selected={isCurrent}
                   className={`companion-chat-switcher-item${isCurrent ? " is-current" : ""}${isHighlighted ? " is-highlighted" : ""}${item.needsAttention ? " is-attention" : ""}`}
-                  data-companion-switcher-item={item.commodoreId}
+                  data-companion-switcher-item={item.commodoreId ?? "admiral"}
                   data-connection-id={item.connectionId}
                   data-needs-attention={item.needsAttention ? "true" : "false"}
                   onMouseEnter={() => setHighlightedIndex(idx)}
                   onClick={() => {
                     setOpen(false);
                     setSearchQuery("");
-                    if (!isCurrent) {
-                      onSelectCommodore(item.commodoreId, item.label, item.connectionId);
-                    }
+                    choose(item);
                   }}
                 >
-                  <CommodoreAvatar
+                  {item.commodoreId === null ? <AdmiralAvatar
+                    decorative
+                    state={item.star}
+                    tone={item.admiralStyle.tone}
+                    hat={item.admiralStyle.hat}
+                    cape={item.admiralStyle.cape}
+                    size={20}
+                  /> : <CommodoreAvatar
                     commodoreId={item.commodoreId}
                     state={item.mongleState}
                     size={20}
                     label={item.label}
                     decorative
                     figure
-                  />
+                  />}
                   <span className="companion-chat-switcher-item-text">
                     <span className="companion-chat-switcher-item-name-row">
                       <span className="companion-chat-switcher-item-name" title={item.label}>{item.label}</span>
@@ -2198,7 +2273,7 @@ function CompanionCommodoreSwitcher({
                         data-badge-kind="ask"
                         title={strings.switcherBadgeAskTitle}
                       >
-                        {strings.switcherBadgeAsk(item.askCount)}
+                        {item.commodoreId === null ? "?" : strings.switcherBadgeAsk(item.askCount)}
                       </span>
                     ) : null}
                     {item.approvalCount > 0 ? (
@@ -3140,6 +3215,7 @@ function CompanionCommodoreConversation({
   askId,
   openMode,
   readingPosition,
+  returnToAdmiral,
   chatOpen,
   selectionNonce,
   locale,
@@ -3167,6 +3243,7 @@ function CompanionCommodoreConversation({
   readonly askId: string | null;
   readonly openMode: CompanionChatOpenMode;
   readonly readingPosition: ConversationPosition | undefined;
+  readonly returnToAdmiral: boolean;
   readonly chatOpen: boolean;
   readonly selectionNonce: number;
   readonly locale: CompanionChatLocale;
@@ -3185,6 +3262,7 @@ function CompanionCommodoreConversation({
   readonly onSelectCommodore: (commodoreId: string, displayLabel: string | null, connectionId: string) => void;
 }) {
   useSwitcherRosterRevision(approvalStore, rosterStore);
+  const header = useCommodoreAvatarHeaderConfig(commodoreId, locale, displayLabel);
   const { view } = useCommodore(commodoreId);
   const objectiveBoard = useObjectiveBoard(commodoreId);
   // While another connection is active only the switcher receives this server's updates.
@@ -3305,6 +3383,17 @@ function CompanionCommodoreConversation({
         inert={objectiveDrawerOpen || undefined}
         aria-hidden={objectiveDrawerOpen || undefined}
       >
+        {returnToAdmiral && rosterStore.admirals.get(store) && (
+          <button
+            type="button"
+            className="companion-admiral-return"
+            aria-label={locale === "ko" ? "제독으로 복귀" : "Back to Admiral"}
+            title={locale === "ko" ? "제독으로 복귀" : "Back to Admiral"}
+            onClick={() => rosterStore.admirals.select(store.id, false)}
+          >
+            ← <span>{getAdmiralT(locale)("admiral.name")}</span>
+          </button>
+        )}
         <CompanionCommodoreSwitcher
           connectionId={store.id}
           connectionMeta={connectionMeta}
@@ -3312,7 +3401,7 @@ function CompanionCommodoreConversation({
           approvalStore={approvalStore}
           rosterStore={rosterStore}
           commodoreId={commodoreId}
-          displayLabel={displayLabel}
+          header={header}
           view={view}
           locale={locale}
           platform={platform}
@@ -3459,12 +3548,12 @@ function CompanionChatApp({
     if (!ui.open) {
       setSearchOpen(false);
     }
-    if (!ui.open || ui.commodoreId === null) {
+    if (!ui.open || (!ui.admiral && ui.commodoreId === null)) {
       resetUnifiedViewer();
       closeConversationSurface();
       blurFocusedElement(shellRef.current);
     }
-  }, [ui.open, ui.commodoreId]);
+  }, [ui.open, ui.admiral, ui.commodoreId]);
 
   const handleClose = useCallback(() => {
     blurFocusedElement(shellRef.current);
@@ -3484,7 +3573,7 @@ function CompanionChatApp({
         event.stopPropagation();
         const snap = uiStore.get();
         const currentConnId = activeServer?.id ?? snap.connectionId;
-        const currentKey = currentConnId && snap.commodoreId ? `${currentConnId}::${snap.commodoreId}` : null;
+        const currentKey = currentConnId ? `${currentConnId}::${snap.admiral ? "admiral" : snap.commodoreId}` : null;
         const activeServerId = activeServer?.id ?? runtime.servers.activeId.get();
         const allItems = buildSwitcherItems(runtime.servers.all.get(), activeServerId, snap.connectionMetaById, approvalStore, rosterStore, snap.locale);
         const attentionItems = allItems.filter((item) => item.needsAttention);
@@ -3494,7 +3583,8 @@ function CompanionChatApp({
             ? attentionItems[(currentIndex + 1) % attentionItems.length]!
             : attentionItems[0]!;
           if (nextItem.key !== currentKey) {
-            onSelectCommodore(nextItem.commodoreId, nextItem.label, nextItem.connectionId);
+            if (nextItem.commodoreId === null) rosterStore.admirals.select(nextItem.connectionId, nextItem.askCount > 0);
+            else onSelectCommodore(nextItem.commodoreId, nextItem.label, nextItem.connectionId);
             return;
           }
         }
@@ -3598,7 +3688,7 @@ function CompanionChatApp({
               onClose={handleClose}
               onOpenObjective={(owner, id) => handleOpenObjectiveFromSwitcher(owner, id, activeServer.id)}
             />
-          ) : activeServer && !ui.taskforceId ? (
+          ) : activeServer && !ui.taskforceId && (!ui.admiral || !ui.connectionId || activeServer.id === ui.connectionId) ? (
             <CompanionServerBody
               store={activeServer}
               approvalStore={approvalStore}
@@ -3679,6 +3769,33 @@ function CompanionServerBody({
     ? ui.displayLabel
     : (retainedRef.current?.displayLabel ?? null);
 
+  if (ui.admiral) {
+    return (
+      <CompanionAdmiralChat
+        key={store.id}
+        language={locale}
+        askNonce={ui.openAsk ? ui.selectionNonce : 0}
+        readingPosition={ui.readingPosition}
+        onSelect={(id, label) => onSelectCommodore(id, label, store.id)}
+        onConsole={onOpenMainWindow ? () => onOpenMainWindow(null, null, store.id, { surface: "admiral" }) : undefined}
+        switcher={<CompanionCommodoreSwitcher
+          connectionId={store.id}
+          connectionMeta={resolveConnectionMeta(store, ui.connectionMetaById)}
+          connectionMetaById={ui.connectionMetaById}
+          approvalStore={approvalStore}
+          rosterStore={rosterStore}
+          commodoreId={null}
+          view={null}
+          locale={locale}
+          platform={platform}
+          chatOpen={ui.open}
+          onSelectCommodore={onSelectCommodore}
+          onOpenObjective={onOpenObjective}
+        />}
+      />
+    );
+  }
+
   if (effectiveCommodoreId === null) {
     return (
       <section className="companion-chat-empty" data-companion-chat-state="idle">
@@ -3729,6 +3846,7 @@ function CompanionServerBody({
       askId={ui.askId}
       openAsk={ui.openAsk}
       openMode={ui.openMode}
+      returnToAdmiral={ui.returnToAdmiral}
       readingPosition={store.id === ui.connectionId ? ui.readingPosition : undefined}
       chatOpen={ui.open}
       selectionNonce={ui.selectionNonce}
@@ -3808,13 +3926,28 @@ export function mountCompanionChat(
     uiStore.setConnection(next);
   });
   const approvalStore = createCompanionApprovalStore();
-  const rosterStore = createCompanionMultiServerRosterStore();
+  const rosterStore = createCompanionMultiServerRosterStore((connectionId, openAsk) => {
+    const store = serverRegistry.get(connectionId);
+    if (!store || !rosterStore.admirals.get(store)) return;
+    syncActiveServerForConnection(connectionId);
+    uiStore.setTarget({ open: true, admiral: true, commodoreId: null, connectionId, openAsk });
+    options.onSelectAdmiral?.(connectionId, openAsk);
+  });
+
+  let installedFor: ServerStore | null = null;
+  let releaseAdmiral: (() => void) | undefined;
 
   const switchActiveServer = (nextStore: ServerStore | null): void => {
     if (activeServerController.active() === nextStore) return;
+    // Disconnecting SSE also emits a UI update. Suspend first so it cannot reinstall the old Admiral.
     activeServerController.suspendForSwitch();
+    releaseAdmiral?.();
+    releaseAdmiral = undefined;
+    installedFor = null;
+    sseHub.connect(null);
     resetUnmigratedStoresForConnectionSwitch();
     activeServerController.commitSwitch(nextStore);
+    sseHub.connect(nextStore);
   };
 
   const syncActiveServerForConnection = (requestedConnectionId: string | null | undefined): void => {
@@ -3898,6 +4031,11 @@ export function mountCompanionChat(
         );
       };
 
+      onJson(ADMIRAL_CHANNEL, payload => rosterStore.admirals.event(store, payload));
+      onJson("settings:experiments", () => { void loadGlobalSettings(undefined, store); });
+      streamOffs.push(nextStream.state.subscribe(() => {
+        if (nextStream.state.get() === "open") void rosterStore.admirals.refresh(store);
+      }));
       onJson("commodore", (payload) => rosterStore.applyCommodoreEvent(store, payload));
       onJson("objectives:objective", (payload) => rosterStore.applyObjectiveEvent(store, payload));
       onJson(APPROVAL_CHANNEL, (payload) => approvalStore.applySnapshotFor(store.id, payload));
@@ -3981,7 +4119,8 @@ export function mountCompanionChat(
         }
       };
       const off = store.subscribeStatus(() => onStatus());
-      watchedStoreCleanups.set(store.id, off);
+      const offAdmiral = rosterStore.admirals.watch(store, () => installedFor === store);
+      watchedStoreCleanups.set(store.id, () => { off(); offAdmiral(); });
       onStatus();
     }
     syncBackgroundSse();
@@ -3995,6 +4134,14 @@ export function mountCompanionChat(
   cleanups.push(serverRegistry.all.subscribe(syncWatchedServers));
   cleanups.push(serverRegistry.activeId.subscribe(syncBackgroundSse));
 
+  cleanups.push(sseHub.subscribe(ADMIRAL_CHANNEL, payload => {
+    const store = activeServerController.active();
+    if (store) rosterStore.admirals.event(store, payload);
+  }));
+  cleanups.push(sseHub.subscribe("settings:experiments", () => {
+    const store = activeServerController.active();
+    if (store) void loadGlobalSettings(undefined, store);
+  }));
   // Subscribe to APPROVAL_CHANNEL and APPROVAL_NOTICE_CHANNEL on the active server SSE hub.
   cleanups.push(
     sseHub.subscribe(APPROVAL_CHANNEL, (payload) => {
@@ -4034,6 +4181,7 @@ export function mountCompanionChat(
       const store = activeServerController.active();
       if (store) {
         approvalStore.fetchFor(store);
+        if (installedFor !== store) void rosterStore.admirals.refresh(store);
         hydrateObjectiveRecordsForStore(store);
         void loadGlobalSettings(undefined, store).catch(() => undefined);
       }
@@ -4058,6 +4206,53 @@ export function mountCompanionChat(
     subscribe: (listener: () => void) => subscribeModelRoster(listener),
     refresh: () => refreshModelRoster(),
   };
+
+  // Only the selected Admiral needs the transcript and reconnect handlers.
+  const syncAdmiral = (): void => {
+    const ui = uiStore.get();
+    const active = activeServerController.active();
+    const store = ui.admiral && active && (!ui.connectionId || ui.connectionId === active.id) ? active : null;
+    if (store === installedFor) return;
+    releaseAdmiral?.();
+    releaseAdmiral = undefined;
+    installedFor = store;
+    if (!store) return;
+    const epoch = readAdmiralSnapshot().connectionEpoch;
+    const uninstall = installAdmiralState({
+      api: {
+        ...baseCaps.api,
+        async fetch(path, init) {
+          if (activeServerController.active() !== store || epoch !== readAdmiralSnapshot().connectionEpoch) throw new Error("admiral_disabled");
+          const response = await baseCaps.api.fetch(path, init);
+          // The relay can deliver headers before the body. Check the epoch after both arrive.
+          const body = response.body && await response.arrayBuffer();
+          if (epoch !== readAdmiralSnapshot().connectionEpoch) throw new Error("admiral_disabled");
+          return new Response(body, response);
+        },
+      },
+      consoleEvents,
+      models: companionModels,
+    });
+    let previous = readAdmiralSnapshot().state;
+    let previousStyle = readAdmiralSnapshot().style;
+    const unsubscribe = subscribeAdmiral(() => {
+      if (activeServerController.active() !== store) return;
+      const snap = readAdmiralSnapshot();
+      if (snap.state && snap.state !== previous) {
+        previous = snap.state;
+        rosterStore.admirals.update(store, snap.state);
+      }
+      if ((snap.styleLoaded || snap.state?.style !== undefined) && snap.style !== previousStyle) {
+        previousStyle = snap.style;
+        rosterStore.admirals.updateStyle(store, snap.style);
+      }
+    });
+    releaseAdmiral = () => { unsubscribe(); uninstall(); };
+  };
+  cleanups.push(() => releaseAdmiral?.());
+  cleanups.push(uiStore.subscribe(syncAdmiral));
+  cleanups.push(serverRegistry.activeId.subscribe(syncAdmiral));
+  syncAdmiral();
 
   const handleSelectCommodore = (
     commodoreId: string,
@@ -4208,12 +4403,13 @@ export function mountCompanionChat(
     notifications: baseCaps.notifications,
   };
 
-  const openObjectiveInDrawer = (objectiveId?: string | null): void => {
+  const openObjectiveInDrawer = (objectiveId?: string | null, ownerId?: string): void => {
     const normalizedId = typeof objectiveId === "string" && objectiveId.trim().length > 0 ? objectiveId.trim() : null;
     if (normalizedId) {
       const existing = findAnyObjective(normalizedId);
-      if (existing && existing.commodoreId !== uiStore.get().commodoreId) {
-        handleSelectCommodore(existing.commodoreId, null, activeServerController.active()?.id ?? uiStore.get().connectionId);
+      const owner = existing?.commodoreId ?? ownerId;
+      if (owner && owner !== uiStore.get().commodoreId) {
+        handleSelectCommodore(owner, null, activeServerController.active()?.id ?? uiStore.get().connectionId);
       }
       uiStore.openObjectiveDrawer(normalizedId);
       if (!existing) {
@@ -4250,7 +4446,7 @@ export function mountCompanionChat(
     }),
   );
   cleanups.push(registerCommodoreContextRail());
-  cleanups.push(registerObjectiveDetailOpener((request) => openObjectiveInDrawer(request.objectiveId)));
+  cleanups.push(registerObjectiveDetailOpener((request) => openObjectiveInDrawer(request.objectiveId, request.commodoreId)));
 
   syncWatchedServers();
 

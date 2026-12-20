@@ -9,6 +9,7 @@ import "./companion-overlay.css";
 import { useRoundtables } from "./companion-roundtables.js";
 import type { WorldCommodoreGifts } from "../../the-world/shared/world-actor-identity.js";
 import {
+  COMPANION_ADMIRAL_ACTOR_ID,
   buildCompanionActorKey,
   DEFAULT_COMPANION_BEHAVIOR_PREFERENCES,
   type CompanionActorPositionChange,
@@ -447,6 +448,14 @@ export function CompanionOverlayStage({
     }
   }, [behaviorPreferences]);
   const effectivePreferences = behaviorPreferences ?? localPreferences;
+  const hideAdmiral = effectivePreferences.hideAdmiral === true;
+  const hideAdmiralRef = useRef(hideAdmiral);
+  useLayoutEffect(() => {
+    if (hideAdmiralRef.current === hideAdmiral) return;
+    hideAdmiralRef.current = hideAdmiral;
+    const actors = sourceRef.current?.getActors() ?? [];
+    runtimeRef.current?.syncActors(hideAdmiral ? actors.filter(actor => actor.actorKind !== "admiral") : actors);
+  }, [hideAdmiral]);
 
   const applyPreferencesPatch = (patch: CompanionBehaviorPreferencesPatch): void => {
     const next: CompanionBehaviorPreferences = { ...effectivePreferences, ...patch };
@@ -766,10 +775,11 @@ export function CompanionOverlayStage({
       commodoreGifts: initial.commodoreGifts,
       onRoomsChanged: tables.setRooms,
       onActorsChanged(actors) {
-        tables.setActors(actors);
-        runtime.syncActors(actors);
+        const commodores = actors.filter(actor => actor.actorKind !== "admiral");
+        tables.setActors(commodores);
+        runtime.syncActors(hideAdmiralRef.current ? commodores : actors);
         const next = new Map<string, ReturnType<CompanionCommodoreSource["getWaitingActions"]>>();
-        for (const actor of actors) {
+        for (const actor of commodores) {
           if (actor.askCount || actor.hasObjectiveAttention) {
             next.set(buildCompanionActorKey(actor.connectionId, actor.commodoreId), source.getWaitingActions(actor.connectionId, actor.commodoreId));
           }
@@ -1026,6 +1036,7 @@ export function CompanionOverlayStage({
     ? buildCompanionActorKey(selectedConnectionId ?? homeConnectionId ?? "", selectedCommodoreId)
     : null;
 
+  const isAdmiral = contextMenu?.target.commodoreId === COMPANION_ADMIRAL_ACTOR_ID;
   const isTargetActorPinned = (() => {
     if (!contextMenu) return false;
     const stats = runtimeRef.current?.getPerfStats();
@@ -1339,13 +1350,28 @@ export function CompanionOverlayStage({
                 onClick={() => {
                   const { connectionId, commodoreId } = contextMenu.target;
                   closeContextMenu();
-                  callbacks.onOpenConsole?.(connectionId, commodoreId);
+                  if (isAdmiral) callbacks.onOpenConsole?.(connectionId, commodoreId, true);
+                  else callbacks.onOpenConsole?.(connectionId, commodoreId);
                 }}
               >
                 {t("companion.menu.openConsole")}
               </button>
             )}
-            {tables.menu(contextMenu.target, locale)}
+            {!isAdmiral && tables.menu(contextMenu.target, locale)}
+            {(isAdmiral || hideAdmiral) && (
+              <button
+                type="button"
+                role="menuitem"
+                className="companion-overlay-menu-item"
+                data-companion-menu-action={hideAdmiral ? "show-admiral" : "hide-admiral"}
+                onClick={() => {
+                  closeContextMenu();
+                  applyPreferencesPatch({ hideAdmiral: !hideAdmiral });
+                }}
+              >
+                {t(hideAdmiral ? "companion.menu.showAdmiral" : "companion.menu.hideAdmiral")}
+              </button>
+            )}
             <div className="companion-overlay-menu-sep" role="separator" />
             <button
               ref={motionTriggerRef}
@@ -1533,7 +1559,9 @@ export function CompanionOverlayStage({
                   runtimeRef.current?.setActorPinned(targetKey, !isTargetActorPinned);
                 }}
               >
-                <span>{t("companion.menu.pinActor")}</span>
+                <span>{isAdmiral
+                  ? t(isTargetActorPinned ? "companion.menu.unpinAdmiral" : "companion.menu.pinAdmiral")
+                  : t("companion.menu.pinActor")}</span>
                 <span className="companion-overlay-menu-check" aria-hidden="true">
                   {isTargetActorPinned ? "✓" : ""}
                 </span>
@@ -1661,6 +1689,7 @@ export interface CompanionOverlayMountHandle {
   syncExternalPointer(pointer: { readonly x: number; readonly y: number } | null): void;
   gatherToEdge(): void;
   resetPositions(): void;
+  getSummonAdmiral(waitForSettings?: boolean): ReturnType<CompanionCommodoreSource["getSummonAdmiral"]>;
   getPerfStats(): CompanionRenderPerfStats | null;
   unmount(): void;
 }
@@ -1776,6 +1805,9 @@ export function mountCompanionOverlay(
     resetPositions() {
       if (unmounted) return;
       activeRuntime?.resetPositions();
+    },
+    getSummonAdmiral(waitForSettings) {
+      return activeSource?.getSummonAdmiral(waitForSettings);
     },
     getPerfStats() {
       if (typeof window === "undefined") return null;

@@ -676,6 +676,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   let detachChatBridge: (() => void) | null = null;
   let chatLoaded = false;
   let chatOpen = false;
+  let selectedAdmiral = false;
   let selectedTaskforceId: string | null = null;
   let selectedCommodoreId: string | null = null;
   let selectedConnectionId: string | null = null;
@@ -902,6 +903,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     displays: listDisplaysInternal(),
     chatOpen,
     selectedCommodoreId,
+    selectedAdmiral,
     selectedConnectionId,
     shortcut: currentShortcutState(),
     preferences: effectivePreferences(),
@@ -910,6 +912,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
 
   const currentChatTarget = (): CompanionChatTarget => ({
     open: chatOpen,
+    ...(selectedAdmiral ? { admiral: true } : {}),
     ...(selectedTaskforceId ? { taskforceId: selectedTaskforceId } : {}),
     commodoreId: selectedCommodoreId,
     connectionId: selectedConnectionId ?? homeConnectionId,
@@ -1229,6 +1232,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     chatOpen = false;
     selectedCommodoreId = null;
     selectedTaskforceId = null;
+    selectedAdmiral = false;
     selectedConnectionId = null;
     selectedAnchor = null;
     selectedNearbyAnchors = [];
@@ -1415,7 +1419,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   };
 
   const ensureAndShowChatWindow = (waitForFrontmostCapture: Promise<void> | null = null): void => {
-    if (!sessionActive || quitting || disposed || !chatOpen || (!selectedCommodoreId && !selectedTaskforceId)) return;
+    if (!sessionActive || quitting || disposed || !chatOpen || (!selectedAdmiral && !selectedCommodoreId && !selectedTaskforceId)) return;
     chatShowGeneration += 1;
     const showGen = chatShowGeneration;
     workArea = resolveActiveWorkArea(false);
@@ -1692,6 +1696,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         if (!sessionActive || quitting || disposed || chatOpen) return;
         pendingSummonOnOverlayLoad = false;
         chatOpen = true;
+        selectedAdmiral = false;
+        selectedTaskforceId = null;
         selectedCommodoreId = fallbackId;
         selectedConnectionId = fallbackConnId;
         selectedAnchor = null;
@@ -1720,6 +1726,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
             if (fallback.connectionId !== undefined && connId === null) return;
             pendingSummonOnOverlayLoad = false;
             chatOpen = true;
+            selectedAdmiral = false;
+            selectedTaskforceId = null;
             selectedCommodoreId = fallback.commodoreId;
             selectedConnectionId = connId;
             lastSelectedCommodoreId = fallback.commodoreId;
@@ -1798,6 +1806,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         || next.bottomSafeMarginEnabled !== behaviorPreferences.bottomSafeMarginEnabled
         || next.remoteIndicatorEnabled !== behaviorPreferences.remoteIndicatorEnabled
         || next.alwaysShowNametag !== behaviorPreferences.alwaysShowNametag
+        || next.hideAdmiral !== behaviorPreferences.hideAdmiral
         || next.hideOnFullScreen !== behaviorPreferences.hideOnFullScreen
         || next.stillOnBattery !== behaviorPreferences.stillOnBattery
         || next.commandReactionsEnabled !== behaviorPreferences.commandReactionsEnabled;
@@ -1858,6 +1867,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         workArea,
         chatOpen,
         selectedCommodoreId,
+        selectedAdmiral,
         selectedConnectionId,
         commodoreGifts: { ...commodoreGifts },
         ...(Object.keys(actorPositions).length > 0 ? { actorPositions: { ...actorPositions } } : {}),
@@ -2058,6 +2068,9 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         }
         if (resume) {
           const { connectionId, target } = resume;
+          if (target.kind === "admiral") {
+            return this.selectCommodore({ connectionId, commodoreId: null, admiral: true, openMode: "chat" }, target.position);
+          }
           if (target.kind === "taskforce") {
             resumeRoom(connectionId, target.taskforceId, (anchor) => {
               this.selectCommodore({
@@ -2104,6 +2117,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       const captureWait = !hadOpenChat && platform === "darwin" ? captureFrontmostBeforeActivate() : null;
       // 창 생성/로드 전에 권위 상태를 먼저 갱신해 첫 선택·재선택 부트스트랩 경합을 제거한다.
       chatOpen = true;
+      selectedAdmiral = input.admiral === true;
       selectedCommodoreId = input.commodoreId;
       selectedConnectionId = targetConnectionId;
       selectedTaskforceId = input.taskforceId ?? null;

@@ -265,6 +265,11 @@ describe("mountScreen thin vertical slice", () => {
     expect(getActiveStageViewId()).toBe(MODELS_STAGE_ID);
     expect(getRequestedModelsSection()).toEqual({ section: "providers", revision: before + 1 });
 
+    act(() => { focus!(null, null, null, { surface: "admiral" }); });
+    expect(getActiveStageViewId()).toBeNull();
+    expect(getConversationSurface()?.surfaceId).toBe("admiral");
+    act(() => { focus!(null, null, null, { surface: "models" }); });
+
     // Focusing an objective from Companion closes Models/Command Board/Commodore chat and lands on that objective.
     const targetCommodoreId = "0f1d2c3b-4a59-4687-9a1b-2c3d4e5f6a7b";
     const targetObjectiveId = "obj-target-1";
