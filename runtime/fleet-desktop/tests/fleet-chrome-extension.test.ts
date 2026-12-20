@@ -335,4 +335,13 @@ it("applies and restores the active-control favicon across release, navigation, 
   ops.length = 0;
   onDetach({ tabId: 1 });
   await vi.waitFor(() => expect(ops).toContainEqual({ tabId: 1, op: "restore" }));
+
+  // Initial load with empty url + HTTP pendingUrl reports loading instead of restricted_page.
+  const pending = addTab("", undefined);
+  (pending as { pendingUrl?: string }).pendingUrl = "https://example.org/loading";
+  pending.groupId = tabs.get(1)!.groupId;
+  const { tabs: listed } = await runCommand({ action: "tabs_context", input: {}, ...commodore });
+  const pendingSummary = listed.find((t: { url: string }) => t.url === "");
+  const selected = await runCommand({ action: "tabs_select", input: { tabId: pendingSummary.id }, ...commodore });
+  expect(selected).toMatchObject({ overlayActive: false, overlayReason: "loading" });
 });

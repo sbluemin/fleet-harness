@@ -429,6 +429,16 @@ async function acquireControlAndOverlay(caller, rec, requireSelection = false) {
   await releasing;
   if (controlByChromeTab.get(chromeTabId) !== entry) throw new Error("chrome_control_released");
 
+  const pendingUrl = typeof tab.pendingUrl === "string" ? tab.pendingUrl : "";
+  const isInitialLoad = (!url || url === "about:blank") && pendingUrl.length > 0 && !isRestrictedUrl(pendingUrl);
+  if (isInitialLoad) {
+    entry.overlayActive = false;
+    entry.overlayReason = "loading";
+    updateActiveGroupCache();
+    void persistSessionState();
+    return entry;
+  }
+
   const [sync] = await Promise.all([
     syncOverlay(chromeTabId, {
       url,

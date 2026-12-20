@@ -50,7 +50,7 @@ interface ChromeCaller extends Pick<FleetChromeCommand, "owner" | "participant" 
  */
 export const CHROME_MCP_INSTRUCTIONS = [
   "Use fleet-chrome alone for external Chrome tabs and logins. Use fleet-browser for fresh or public browsing and existing Fleet Browser logins. Never switch browsers on disconnect.",
-  "Commodores share a Chrome group with their Commanders and members, who can only access tabs in that group. Other AI groups are private. Omit tabId to use your selected tab.",
+  "Commodores share a Chrome group with their Commanders and members, who can only access tabs in that group. Other AI groups are private. Omit tabId to use your selected tab; on chrome_tab_outside_group, call tabs_context to see permitted tabs.",
   "Pass only the task as groupTitle on tabs_create/navigate/tabs_select. Fleet adds the prefix (Fleet · <name> · <task>). Cleanup preserves user tabs. Ask the user directly for login/2FA/CAPTCHA.",
 ].join("\n");
 
