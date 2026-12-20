@@ -292,8 +292,10 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
     textBuffer = "";
     if (!trimmed || outdatedReport()) return;
     turnText.push(trimmed);
-    appendTranscript({ kind: "text", text: trimmed,
-      ...(activeReport.length ? { reportDelegationIds: activeReport.map(({ delegation }) => delegation.id) } : {}), ...(activeTurnId ? { turnId: activeTurnId } : {}) });
+    // 자동 보고의 델타는 실시간으로만 보인다. 복구 시 전달 근거가 되는 원장에는 완성된 본문만 쓴다.
+    if (!activeReport.length) {
+      appendTranscript({ kind: "text", text: trimmed, ...(activeTurnId ? { turnId: activeTurnId } : {}) });
+    }
   };
 
   const flushThinking = () => {
@@ -621,6 +623,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       detail: batch.length ? batch.map(({ delegation }) => delegation.commodoreAlias).join(", ") : promptText.slice(0, 180),
     });
 
+    let reportRecorded = false;
     let activeSession: ConsoleResidentSession | null = null;
     try {
       activeSession = await ensureSession();
@@ -683,8 +686,13 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
         appendTranscript({ kind: "result", outcome: "cancelled", turnId });
       } else {
         phase = "idle";
-        if (turnText.length) {
-          openUIFeedback = openUIFeedbackNote(turnText.join("\n\n"));
+        if (turnText.length && !outdatedReport()) {
+          const text = turnText.join("\n\n");
+          if (batch.length) {
+            appendTranscript({ kind: "text", text, turnId, reportDelegationIds: batch.map(({ delegation }) => delegation.id) });
+            reportRecorded = true;
+          }
+          openUIFeedback = openUIFeedbackNote(text);
           const delivered = deps.store.pendingReports().filter(({ delegation, token }) => checked.get(delegation.id) === token);
           if (delivered.length) deps.store.markReporting(delivered);
         }
@@ -720,7 +728,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       });
     } finally {
       if (batch.length && !disposed && deps.isEnabled()) {
-        if (turnText.length) deps.store.markReporting(batch);
+        if (reportRecorded) deps.store.markReporting(batch);
         else if (!outdatedReport()) deliverFallback(batch, turnId);
         // 합성 중 바뀐 원장은 새 토큰으로 대기한다. 아직 유효한 다른 항목도 다음 묶음에서 함께 보고한다.
       }

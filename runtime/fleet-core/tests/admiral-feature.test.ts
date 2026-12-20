@@ -380,6 +380,11 @@ describe("experimental Admiral feature contract", () => {
           async send(input) {
             const prompt = String(input);
             prompts.push(prompt);
+            if (prompt.includes("Freight calculated")) {
+              options.onEvent?.({ kind: "text", text: "Incomplete introduction" });
+              options.onEvent?.({ kind: "result", isError: true, source: "message" });
+              return;
+            }
             if (prompt.includes("Busy turn")) await new Promise<void>((resolve) => { release = resolve; });
             options.onEvent?.({ kind: "text", text: prompts.length === 1
               ? "First\n```openui-lang\nroot = Invalid(1)\n```"
@@ -533,6 +538,10 @@ describe("experimental Admiral feature contract", () => {
     expect(host.runtime.stateView().star.attentionCount).toBe(0);
 
     await vi.advanceTimersByTimeAsync(5000);
+    const fallback = host.store.transcriptRead().entries.filter((entry) =>
+      entry.kind === "text" && entry.reportDelegationIds?.includes(recovered));
+    expect(fallback).toEqual([expect.objectContaining({ text: expect.stringContaining("Freight calculated") })]);
+    expect(host.store.pendingReports()).toHaveLength(0);
     const linked = await delegate("Check gates", ["unrelated"]);
     const progress = { kind: "result", outcome: "ok", admiralDelegationId: linked, seq: 13, at: Date.now(),
       delegationReport: { status: "working", summary: "One gate remains" } } as const;
