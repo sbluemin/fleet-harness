@@ -39,7 +39,7 @@ import { createCommodoreRoutes, commodoreActive } from "./routes.js";
 import { createCommodoreStore } from "./store.js";
 import { createTaskforceFeature } from "./taskforce/index.js";
 import { appendAdmiralDelegation, appendAdmiralTaskforceDelegation, createCommodoreMessenger, type ForwardedImage } from "./messaging.js";
-import { createAdmiralQueryRunner, type AdmiralQuery, type AdmiralQueryInbox } from "./admiral-query.js";
+import { createAdmiralMailbox, type AdmiralQuery, type AdmiralQueryInbox } from "./admiral-query.js";
 import { createCommodoreCreator } from "./creation.js";
 import { createCommodoreManagementTools } from "./console-tools.js";
 import { createCommodorePlugins, residentPluginWorkspace } from "./plugins.js";
@@ -199,7 +199,7 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
       stopping: turn.stopping,
       list: () => orderedIds().filter((id) => entities.dirOf(id) !== null).map((id) => ({ commodoreId: id, alias: store.read(id)?.alias, theaters: entities.theatersOf(id) })),
       create: (input) => createFromCommodore(commodoreId, input),
-      message: (input) => input.to === "admiral" ? admiralQueries.reply(commodoreId, input) : messageFromCommodore(commodoreId, input, turn),
+      message: (input) => input.to === "admiral" ? admiralMailbox.reply(commodoreId, input) : messageFromCommodore(commodoreId, input, turn),
     }),
     plugins: resolveGlobalPlugins,
     ...(deps.modelTools ? { modelTools: deps.modelTools } : {}),
@@ -259,7 +259,10 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
     },
   });
   const messageFromCommodore = createCommodoreMessenger({ store, assertWritable: ownership.assertWritable, acceptsMessage: (id) => supervisor.acceptsMessage(id) });
-  const admiralQueries = createAdmiralQueryRunner({ store, agent, assertWritable: ownership.assertWritable, acceptsMessage: (id) => supervisor.acceptsMessage(id), spec: (id, query) => supervisor.admiralQuerySpec(id, query) });
+  const admiralMailbox = createAdmiralMailbox({
+    store, assertWritable: ownership.assertWritable, acceptsMessage: (id) => supervisor.acceptsMessage(id),
+    enqueue: (id, request) => supervisor.enqueueAdmiralQuery(id, request),
+  });
   const host: CommodoreBoardHost = {
     registerBoard(adapter) {
       if (disposed) throw new Error("commodore_disposed");
@@ -516,9 +519,9 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
           at: entry.at,
         };
       },
-      /** 제독의 읽기 전용 질문 — 사령관 1:1 기록·메인 세션과 분리된 단명 세션에서 답한다. */
-      askCommodore: (commodoreId: string, query: AdmiralQuery) => admiralQueries.ask(commodoreId, query),
-      connectQueryInbox: (inbox: AdmiralQueryInbox) => admiralQueries.connect(inbox),
+      /** 제독의 읽기 전용 질문 — 사령관 본체가 1:1 기록을 남기지 않는 별도 턴에서 답한다. */
+      askCommodore: (commodoreId: string, query: AdmiralQuery) => admiralMailbox.ask(commodoreId, query),
+      connectQueryInbox: (inbox: AdmiralQueryInbox) => admiralMailbox.connect(inbox),
       readCommodore: (commodoreId: string, options?: { readonly requestSeq?: number; readonly afterSeq?: number; readonly stateOnly?: boolean; readonly limit?: number; readonly delegationId?: string }) => {
         const state = store.read(commodoreId);
         if (!state) return null;
@@ -729,7 +732,7 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
     async dispose() {
       if (disposed) return;
       disposed = true;
-      try { await admiralQueries.dispose(); await supervisor.dispose(); } finally { proposals?.dispose(); await pluginAuth.dispose().catch(() => undefined); await isolatedAgent.dispose().catch(() => undefined); await agent.dispose(); releaseChannel(); releaseSidebarChannel(); }
+      try { admiralMailbox.dispose(); await supervisor.dispose(); } finally { proposals?.dispose(); await pluginAuth.dispose().catch(() => undefined); await isolatedAgent.dispose().catch(() => undefined); await agent.dispose(); releaseChannel(); releaseSidebarChannel(); }
     },
   };
 }

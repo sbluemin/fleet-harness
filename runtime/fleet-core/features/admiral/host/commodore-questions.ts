@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
+import type { AdmiralQueryToolTrail } from "../../commodore/host/admiral-query.js";
 import type { ConsoleMcpTool } from "../../execution/shared/tools.js";
 import type { AdmiralCommodorePort } from "./ports.js";
 import { errorResult, makeTool, okResult } from "./tools.js";
@@ -32,8 +33,8 @@ export interface AdmiralCommodoreQuestion {
   readonly answer?: string;
   readonly settledAt?: number;
   readonly failure?: string;
-  /** 질의 세션이 부른 도구(이름·성공) — 관측용. */
-  readonly tools?: readonly { readonly name: string; readonly ok: boolean }[];
+  /** 질문 턴이 부른 도구(이름·성공) — 관측용. */
+  readonly tools?: readonly AdmiralQueryToolTrail[];
   /** 제독이 결과를 전한 턴이 끝난 시각. 없으면 재시작 뒤에도 다시 전한다. */
   readonly notifiedAt?: number;
 }
@@ -162,7 +163,7 @@ export function createCommodoreQuestions(deps: CommodoreQuestionsDeps) {
     },
   });
 
-  // 재시작 — 회신 경로(질의 세션)는 프로세스와 함께 사라졌다. 대기분은 실패로 닫고, 전하지 못한 결말은 다시 전한다.
+  // 재시작 — 질문 큐와 회신 경로는 프로세스와 함께 사라졌다. 대기분은 실패로 닫고, 전하지 못한 결말은 다시 전한다.
   for (const row of items) if (row.status === "pending") update(row.id, { status: "failed", failure: "console_restarted", settledAt: now() });
   // 조립이 끝난 뒤 전한다 — 생성 도중 제독 큐를 돌리지 않는다.
   setTimeout(notify, 0).unref?.();
