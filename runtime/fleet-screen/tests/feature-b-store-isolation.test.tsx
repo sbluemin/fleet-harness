@@ -1281,7 +1281,10 @@ describe("feature-b (다) store multi-server isolation", () => {
     const worldPosts: Array<Record<string, unknown>> = [];
     const commodorePosts: Array<Record<string, unknown>> = [];
     const deferredLateGet = createDeferred<Response>();
+    let deferredAuroraPost: ReturnType<typeof createDeferred<Response>> | null = null;
+    let deferredBiomePost: ReturnType<typeof createDeferred<Response>> | null = null;
     let getCount = 0;
+    let failFirstMigration = true;
 
     let serverWorldState: Record<string, unknown> = {
       version: 1,
@@ -1317,6 +1320,15 @@ describe("feature-b (다) store multi-server isolation", () => {
           const body = JSON.parse(String(init.body ?? "{}")) as Record<string, unknown>;
           worldPosts.push(body);
           const isIfUnset = body.ifUnset === true;
+          if (isIfUnset && failFirstMigration) {
+            failFirstMigration = false;
+            return new Response(JSON.stringify({ error: "transient_failure" }), { status: 500 });
+          }
+          if (!isIfUnset && body.auroraEnabled === false && deferredAuroraPost) {
+            const p = deferredAuroraPost;
+            deferredAuroraPost = null;
+            return p.promise;
+          }
           for (const [k, v] of Object.entries(body)) {
             if (k === "ifUnset" || v === undefined) continue;
             if (isIfUnset && serverPersistedFields.has(k)) continue;
@@ -1333,6 +1345,11 @@ describe("feature-b (다) store multi-server isolation", () => {
         if (path === "/api/v1/commodore/world" && init?.method === "POST") {
           const body = JSON.parse(String(init.body ?? "{}")) as Record<string, unknown>;
           commodorePosts.push(body);
+          if (body.ifUnset !== true && body.villageBiome === "autumn" && deferredBiomePost) {
+            const p = deferredBiomePost;
+            deferredBiomePost = null;
+            return p.promise;
+          }
           const world: Record<string, unknown> = {};
           for (const field of ["giftHat", "villageBiome", "villageLandmark", "villageEmblem", "districtStyle", "districtNote"]) {
             if (field in body) {
@@ -1409,9 +1426,21 @@ describe("feature-b (다) store multi-server isolation", () => {
       updatedAt: 100,
     }));
 
+    // First migration POST returns transient 500 -> attempt markers clear so retry on settings/reconnect succeeds
     await vi.waitFor(() => {
-      const migrationPost = worldPosts.find((p) => p.ifUnset === true);
-      expect(migrationPost).toBeDefined();
+      expect(worldPosts.filter((p) => p.ifUnset === true)).toHaveLength(1);
+    });
+    expect(store.storage.get("fleet.theWorld.unlockedStamps.v1")).not.toBeNull();
+    act(() => {
+      hydrateGlobalSettings(makeGlobalSettings({
+        experiments: { ...DEFAULT_EXPERIMENT_SETTINGS, theWorld: true },
+      }));
+    });
+
+    await vi.waitFor(() => {
+      const migrationPosts = worldPosts.filter((p) => p.ifUnset === true);
+      expect(migrationPosts).toHaveLength(2);
+      const migrationPost = migrationPosts[1];
       expect(migrationPost?.weatherMode).toBeUndefined();
       expect(migrationPost?.auroraEnabled).toBe(false);
       expect(migrationPost?.unlockedStamps).toEqual(["first_dive"]);
@@ -1421,6 +1450,7 @@ describe("feature-b (다) store multi-server isolation", () => {
       expect(migrationPost?.mailboxReadKeys).toEqual(["mail-1"]);
       expect(migrationPost?.focusDailySessions).toEqual({ date: today, count: 3 });
       expect((migrationPost?.operationFlag as { label?: string } | undefined)?.label).toBe("Flag Alpha");
+      expect(store.storage.get("fleet.theWorld.unlockedStamps.v1")).toBeNull();
     });
 
     // Local mutation survived late GET, and legacy keys were cleared
@@ -1487,6 +1517,60 @@ describe("feature-b (다) store multi-server isolation", () => {
     expect(probe.current().unlockedStamps).toEqual(["first_dive", "photo_snap"]);
     expect(probe.current().villageBiomes["comm-1"]).toBe("citadel");
     expect(probe.current().districtNotes["district:comm-1:th-1"]).toBe("Synced memo");
+
+    // Pending write + newer concurrent SSE from another client must reconcile once the older POST finishes
+    const auroraDeferred = createDeferred<Response>();
+    const biomeDeferred = createDeferred<Response>();
+    deferredAuroraPost = auroraDeferred;
+    deferredBiomePost = biomeDeferred;
+    act(() => {
+      setAuroraEnabled(false);
+      setVillageBiome("comm-1", "autumn");
+    });
+    expect(probe.current().auroraEnabled).toBe(false);
+    expect(probe.current().villageBiomes["comm-1"]).toBe("autumn");
+    act(() => {
+      conn.emitEvent("the-world", JSON.stringify({
+        op: "state",
+        state: { ...serverWorldState, auroraEnabled: true },
+        persisted: true,
+        persistedFields: [...serverPersistedFields, "auroraEnabled"],
+        updatedAt: 1001,
+      }));
+      conn.emitEvent("commodore", JSON.stringify({
+        op: "state",
+        commodoreId: "comm-1",
+        theaterIds: ["th-1"],
+        change: "world",
+        state: {
+          description: { text: "", rev: 0, updatedAt: 1 },
+          world: { villageBiome: "snow" },
+        },
+      }));
+    });
+    // Still shows optimistic local state while POSTs are in-flight, then reconciles to newer SSE once POSTs settle
+    auroraDeferred.resolve(Response.json({
+      state: { ...serverWorldState, auroraEnabled: false },
+      persisted: true,
+      persistedFields: [...serverPersistedFields, "auroraEnabled"],
+      updatedAt: 1000,
+    }));
+    biomeDeferred.resolve(Response.json({
+      commodoreId: "comm-1",
+      theaterIds: ["th-1"],
+      state: { description: { text: "", rev: 0, updatedAt: 1 }, world: { villageBiome: "autumn" } },
+      boardReady: true,
+      enabled: true,
+      defaults: {},
+      active: true,
+      run: { phase: "idle", totals: { session: 0, costUsd: 0, actions: 0 } },
+      asks: { open: 0, objectives: {} },
+      changed: true,
+    }));
+    await vi.waitFor(() => {
+      expect(probe.current().auroraEnabled).toBe(true);
+      expect(probe.current().villageBiomes["comm-1"]).toBe("snow");
+    });
 
     // resetWorldProgressData syncs resets to both endpoints while keeping the 7 device prefs
     const worldPostsBeforeReset = worldPosts.length;

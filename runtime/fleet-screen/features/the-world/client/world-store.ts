@@ -1197,6 +1197,18 @@ function createZeroWorldFieldRecord(): Record<TheWorldPersistedField, number> {
   };
 }
 
+interface PendingSseWorldState {
+  readonly event: TheWorldEvent;
+  readonly deferredFields: Set<TheWorldPersistedField>;
+  readonly seqAtReceive: Partial<Record<TheWorldPersistedField, number>>;
+}
+
+interface PendingSseCommodoreWorldState {
+  readonly world: CommodoreWorldState;
+  readonly deferredFields: Set<CommodoreWorldField>;
+  readonly seqAtReceive: Partial<Record<CommodoreWorldField, number>>;
+}
+
 interface WorldBucket {
   state: WorldStoreSnapshot;
   focusDailySessions: WorldFocusDailySessions | null;
@@ -1211,10 +1223,12 @@ interface WorldBucket {
   readonly migratedWorldFields: Set<TheWorldPersistedField>;
   readonly worldFieldSeq: Record<TheWorldPersistedField, number>;
   readonly worldFieldInflight: Record<TheWorldPersistedField, number>;
+  pendingSseWorldState: PendingSseWorldState | null;
   worldStateLoadPromise: Promise<TheWorldPersistedState | null> | null;
   readonly migratedCommodoreFields: Set<string>;
   readonly commodoreWorldSeq: Map<string, number>;
   readonly commodoreWorldInflight: Map<string, number>;
+  readonly pendingSseCommodoreWorld: Map<string, PendingSseCommodoreWorldState>;
   readonly syncCleanups: (() => void)[];
   readonly listeners: Set<() => void>;
   disposed: boolean;
@@ -1512,6 +1526,13 @@ function applyTheWorldFieldsToBucket(
   for (const field of options.fieldsToApply) {
     if (options.fromSse) {
       if (bucket.worldFieldInflight[field] > 0) continue;
+      if (
+        options.expectedSeqs
+        && options.expectedSeqs[field] !== undefined
+        && bucket.worldFieldSeq[field] !== options.expectedSeqs[field]
+      ) {
+        continue;
+      }
       bucket.worldFieldSeq[field] += 1;
     } else if (
       options.expectedSeqs
@@ -1606,6 +1627,34 @@ function applyTheWorldFieldsToBucket(
   }
 }
 
+function reconcilePendingSseWorldState(server: ServerStore, bucket: WorldBucket): void {
+  if (bucket.disposed || !bucket.pendingSseWorldState) return;
+  const pending = bucket.pendingSseWorldState;
+  const readyFields: TheWorldPersistedField[] = [];
+  for (const field of pending.deferredFields) {
+    if (bucket.worldFieldInflight[field] === 0) {
+      readyFields.push(field);
+    }
+  }
+  if (readyFields.length === 0) return;
+  for (const field of readyFields) {
+    pending.deferredFields.delete(field);
+  }
+  if (pending.deferredFields.size === 0) {
+    bucket.pendingSseWorldState = null;
+  }
+  const persistedFields = resolvePersistedFieldsFromResponse(pending.event);
+  applyTheWorldFieldsToBucket(server, bucket, pending.event.state, persistedFields, {
+    fieldsToApply: readyFields,
+    expectedSeqs: pending.seqAtReceive,
+    fromSse: true,
+  });
+}
+
+function isRetryableMigrationStatus(status: number): boolean {
+  return status === 0 || status === 403 || status === 408 || status === 429 || status >= 500;
+}
+
 async function persistWorldStatePatchToServer(
   server: ServerStore,
   bucket: WorldBucket,
@@ -1656,6 +1705,7 @@ async function persistWorldStatePatchToServer(
     for (const field of touchedFields) {
       bucket.worldFieldInflight[field] = Math.max(0, bucket.worldFieldInflight[field] - 1);
     }
+    reconcilePendingSseWorldState(server, bucket);
   }
 }
 
@@ -1706,6 +1756,13 @@ function applyCommodoreWorldToBucket(
     if (!hasField && !options?.clearUnset) continue;
     if (options?.fromSse) {
       if (getCommodoreWorldInflight(bucket, commodoreId, field) > 0) continue;
+      if (
+        options.expectedSeqs
+        && options.expectedSeqs[field] !== undefined
+        && getCommodoreWorldSeq(bucket, commodoreId, field) !== options.expectedSeqs[field]
+      ) {
+        continue;
+      }
       bumpCommodoreWorldSeq(bucket, commodoreId, field);
     } else if (
       options?.expectedSeqs
@@ -1819,12 +1876,41 @@ function applyCommodoreWorldToBucket(
   }
 }
 
+function reconcilePendingSseCommodoreWorld(
+  server: ServerStore,
+  bucket: WorldBucket,
+  commodoreId: string,
+): void {
+  if (bucket.disposed) return;
+  const pending = bucket.pendingSseCommodoreWorld.get(commodoreId);
+  if (!pending) return;
+  const readyFields: CommodoreWorldField[] = [];
+  for (const field of pending.deferredFields) {
+    if (getCommodoreWorldInflight(bucket, commodoreId, field) === 0) {
+      readyFields.push(field);
+    }
+  }
+  if (readyFields.length === 0) return;
+  for (const field of readyFields) {
+    pending.deferredFields.delete(field);
+  }
+  if (pending.deferredFields.size === 0) {
+    bucket.pendingSseCommodoreWorld.delete(commodoreId);
+  }
+  applyCommodoreWorldToBucket(server, bucket, commodoreId, pending.world, {
+    fieldsToApply: readyFields,
+    expectedSeqs: pending.seqAtReceive,
+    fromSse: true,
+  });
+}
+
 function pruneRemovedCommodoreFromBucket(
   server: ServerStore,
   bucket: WorldBucket,
   commodoreId: string,
 ): void {
   if (bucket.disposed || !commodoreId) return;
+  bucket.pendingSseCommodoreWorld.delete(commodoreId);
   for (const field of COMMODORE_WORLD_FIELDS) {
     bumpCommodoreWorldSeq(bucket, commodoreId, field);
     clearLegacyCommodoreField(server, commodoreId, field);
@@ -1843,12 +1929,14 @@ async function persistCommodoreWorldPatchToServer(
     readonly ifUnset?: boolean;
     readonly expectedSeqs?: Partial<Record<CommodoreWorldField, number>>;
   },
-): Promise<CommodoreWorldResponse | null> {
-  if (bucket.disposed || !commodoreId || !server.isOpen() || server.isReadOnly()) return null;
+): Promise<{ readonly response: CommodoreWorldResponse | null; readonly status: number }> {
+  if (bucket.disposed || !commodoreId || !server.isOpen() || server.isReadOnly()) {
+    return { response: null, status: 0 };
+  }
   const touchedFields = COMMODORE_WORLD_FIELDS.filter(
     (field) => Object.hasOwn(patch, field) && patch[field] !== undefined,
   );
-  if (touchedFields.length === 0) return null;
+  if (touchedFields.length === 0) return { response: null, status: 0 };
 
   const expectedSeqs: Partial<Record<CommodoreWorldField, number>> = {};
   for (const field of touchedFields) {
@@ -1866,18 +1954,18 @@ async function persistCommodoreWorldPatchToServer(
       headers: { "Content-Type": "application/json", Accept: "application/json" },
       body: JSON.stringify(body),
     });
-    if (!res.ok || bucket.disposed) return null;
+    if (!res.ok || bucket.disposed) return { response: null, status: res.status };
     const data = await res.json() as CommodoreWorldResponse;
-    if (bucket.disposed) return null;
+    if (bucket.disposed) return { response: null, status: res.status };
     bucket.commodoreWorldServerAvailable = true;
     applyCommodoreWorldToBucket(server, bucket, commodoreId, data?.state?.world, {
       fieldsToApply: touchedFields,
       expectedSeqs,
     });
-    return data;
+    return { response: data, status: res.status };
   } catch {
     // 네트워크·읽기 전용·404 환경에서는 로컬 상태를 유지한다.
-    return null;
+    return { response: null, status: 0 };
   } finally {
     for (const field of touchedFields) {
       const key = commodoreFieldKey(commodoreId, field);
@@ -1885,6 +1973,7 @@ async function persistCommodoreWorldPatchToServer(
       if (next === 0) bucket.commodoreWorldInflight.delete(key);
       else bucket.commodoreWorldInflight.set(key, next);
     }
+    reconcilePendingSseCommodoreWorld(server, bucket, commodoreId);
   }
 }
 
@@ -1952,7 +2041,7 @@ async function loadWorldServerState(
             { ifUnset: true, expectedSeqs: seqBefore },
           );
           if (bucket.disposed) return null;
-          if (!saved && status === 403) {
+          if (!saved && isRetryableMigrationStatus(status)) {
             for (const field of eligibleFields) {
               bucket.migratedWorldFields.delete(field);
             }
@@ -2086,7 +2175,13 @@ function syncCommodoreWorldFromServerList(server: ServerStore, bucket: WorldBuck
         row.commodoreId,
         migrationPatch as CommodoreWorldPatchInput,
         { ifUnset: true, expectedSeqs },
-      );
+      ).then(({ response, status }) => {
+        if (!bucket.disposed && !response && isRetryableMigrationStatus(status)) {
+          for (const field of migrationFields) {
+            bucket.migratedCommodoreFields.delete(commodoreFieldKey(row.commodoreId, field));
+          }
+        }
+      });
     }
   }
 }
@@ -2110,6 +2205,21 @@ function attachWorldBucketSync(server: ServerStore, bucket: WorldBucket): void {
         const fieldsToApply = THE_WORLD_PERSISTED_FIELDS.filter(
           (field) => persistedSet.has(field) || !(Object.hasOwn(legacyPatch, field) && legacyPatch[field] !== undefined),
         );
+        const deferredFields = new Set<TheWorldPersistedField>(bucket.pendingSseWorldState?.deferredFields ?? []);
+        const seqAtReceive: Partial<Record<TheWorldPersistedField, number>> = {
+          ...(bucket.pendingSseWorldState?.seqAtReceive ?? {}),
+        };
+        for (const field of fieldsToApply) {
+          if (bucket.worldFieldInflight[field] > 0) {
+            deferredFields.add(field);
+            seqAtReceive[field] = bucket.worldFieldSeq[field];
+          } else {
+            deferredFields.delete(field);
+          }
+        }
+        bucket.pendingSseWorldState = deferredFields.size > 0
+          ? { event, deferredFields, seqAtReceive }
+          : null;
         applyTheWorldFieldsToBucket(server, bucket, event.state, persistedFields, {
           fieldsToApply,
           fromSse: true,
@@ -2131,6 +2241,29 @@ function attachWorldBucketSync(server: ServerStore, bucket: WorldBucket): void {
         if (event.op !== "state" || !event.commodoreId) return;
         if (event.state?.world) {
           bucket.commodoreWorldServerAvailable = true;
+          const prevPending = bucket.pendingSseCommodoreWorld.get(event.commodoreId);
+          const deferredFields = new Set<CommodoreWorldField>(prevPending?.deferredFields ?? []);
+          const seqAtReceive: Partial<Record<CommodoreWorldField, number>> = {
+            ...(prevPending?.seqAtReceive ?? {}),
+          };
+          for (const field of COMMODORE_WORLD_FIELDS) {
+            if (!Object.hasOwn(event.state.world, field) || event.state.world[field] === undefined) continue;
+            if (getCommodoreWorldInflight(bucket, event.commodoreId, field) > 0) {
+              deferredFields.add(field);
+              seqAtReceive[field] = getCommodoreWorldSeq(bucket, event.commodoreId, field);
+            } else {
+              deferredFields.delete(field);
+            }
+          }
+          if (deferredFields.size > 0) {
+            bucket.pendingSseCommodoreWorld.set(event.commodoreId, {
+              world: event.state.world,
+              deferredFields,
+              seqAtReceive,
+            });
+          } else {
+            bucket.pendingSseCommodoreWorld.delete(event.commodoreId);
+          }
           applyCommodoreWorldToBucket(server, bucket, event.commodoreId, event.state.world, {
             fromSse: true,
           });
@@ -2207,10 +2340,12 @@ function createWorldBucket(server: ServerStore | null): WorldBucket {
     migratedWorldFields: new Set(),
     worldFieldSeq: createZeroWorldFieldRecord(),
     worldFieldInflight: createZeroWorldFieldRecord(),
+    pendingSseWorldState: null,
     worldStateLoadPromise: null,
     migratedCommodoreFields: new Set(),
     commodoreWorldSeq: new Map(),
     commodoreWorldInflight: new Map(),
+    pendingSseCommodoreWorld: new Map(),
     syncCleanups: [],
     listeners: new Set(),
     disposed: false,
