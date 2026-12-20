@@ -2970,6 +2970,8 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
     await flushUi(80);
     const restoreBtn = root.querySelector<HTMLButtonElement>('[data-companion-objective-restore="obj-archived-1"]');
     expect(restoreBtn).not.toBeNull();
+    // 보관 탭의 행은 다른 표면과 같은 상태 칩 해석기의 「보관」 톤으로 선다.
+    expect(root.querySelector('[data-companion-archived-item="obj-archived-1"] [data-compact-tone="archived"]')).not.toBeNull();
     act(() => {
       restoreBtn?.click();
     });
