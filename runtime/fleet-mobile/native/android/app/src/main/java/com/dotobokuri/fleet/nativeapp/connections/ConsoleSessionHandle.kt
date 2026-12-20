@@ -49,6 +49,7 @@ enum class ConsoleRoute(internal val path: String) {
   ADMIRAL_ROUTINE_TOGGLE("/api/v1/admiral/routine-toggle"),
   ADMIRAL_ROUTINE_REMOVE("/api/v1/admiral/routine-remove"),
   ADMIRAL_STATE("/api/v1/admiral/state"),
+  ADMIRAL_STYLE("/api/v1/admiral/style"),
   ADMIRAL_TRANSCRIPT("/api/v1/admiral/transcript"),
   ADMIRAL_MESSAGE("/api/v1/admiral/message"),
   ADMIRAL_STOP("/api/v1/admiral/stop"),

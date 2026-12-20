@@ -42,13 +42,63 @@ enum AdmiralIdentityTone: String, Codable, CaseIterable, Equatable, Hashable, Se
   }
 }
 
+enum AdmiralHat: String, Codable, CaseIterable, Equatable, Hashable, Sendable {
+  case admiral
+  case crown
+  case explorer
+  case flowerCrown = "flower_crown"
+  case none
+}
+
+enum AdmiralCape: String, Codable, CaseIterable, Equatable, Hashable, Sendable {
+  case starlight
+  case hero
+  case forest
+  case aurora
+  case none
+}
+
+enum AdmiralTrail: String, Codable, CaseIterable, Equatable, Hashable, Sendable {
+  case stardust
+  case sakura
+  case rainbow
+  case none
+}
+
 struct AdmiralStyle: Equatable, Sendable {
   let tone: AdmiralIdentityTone
   let hat: String
   let cape: String
   let trail: String
 
-  static let `default` = AdmiralStyle(tone: .amber, hat: "admiral", cape: "starlight", trail: "stardust")
+  var hatKind: AdmiralHat { AdmiralHat(rawValue: hat) ?? .admiral }
+  var capeKind: AdmiralCape { AdmiralCape(rawValue: cape) ?? .starlight }
+  var trailKind: AdmiralTrail { AdmiralTrail(rawValue: trail) ?? .stardust }
+
+  init(tone: AdmiralIdentityTone, hat: String, cape: String, trail: String) {
+    self.tone = tone
+    self.hat = (AdmiralHat(rawValue: hat) ?? .admiral).rawValue
+    self.cape = (AdmiralCape(rawValue: cape) ?? .starlight).rawValue
+    self.trail = (AdmiralTrail(rawValue: trail) ?? .stardust).rawValue
+  }
+
+  init(tone: AdmiralIdentityTone, hat: AdmiralHat, cape: AdmiralCape, trail: AdmiralTrail) {
+    self.tone = tone
+    self.hat = hat.rawValue
+    self.cape = cape.rawValue
+    self.trail = trail.rawValue
+  }
+
+  var wirePayload: [String: Any] {
+    [
+      "tone": tone.rawValue,
+      "hat": hat,
+      "cape": cape,
+      "trail": trail,
+    ]
+  }
+
+  static let `default` = AdmiralStyle(tone: .amber, hat: .admiral, cape: .starlight, trail: .stardust)
 }
 
 // MARK: - Star, Run, Report Level, Coordinates
@@ -483,9 +533,9 @@ enum AdmiralWire {
   static func decodeStyle(_ obj: [String: Any]?) -> AdmiralStyle {
     guard let obj else { return .default }
     let tone = (obj["tone"] as? String).flatMap(AdmiralIdentityTone.init(rawValue:)) ?? .amber
-    let hat = (obj["hat"] as? String) ?? "admiral"
-    let cape = (obj["cape"] as? String) ?? "starlight"
-    let trail = (obj["trail"] as? String) ?? "stardust"
+    let hat = (obj["hat"] as? String).flatMap(AdmiralHat.init(rawValue:)) ?? .admiral
+    let cape = (obj["cape"] as? String).flatMap(AdmiralCape.init(rawValue:)) ?? .starlight
+    let trail = (obj["trail"] as? String).flatMap(AdmiralTrail.init(rawValue:)) ?? .stardust
     return AdmiralStyle(tone: tone, hat: hat, cape: cape, trail: trail)
   }
 

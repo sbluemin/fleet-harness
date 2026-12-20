@@ -3,6 +3,7 @@ package com.dotobokuri.fleet.nativeapp.admiral
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
@@ -10,6 +11,10 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.dotobokuri.fleet.nativeapp.settings.isAppKorean
@@ -37,10 +42,17 @@ internal fun Boolean.word(ko: String, en: String) = if (this) ko else en
 @Composable
 internal fun AdmiralSetting(store: AdmiralStore) {
   val ko = isAppKorean()
+  val state = store.state
   Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surfaceContainer,
     contentColor = MaterialTheme.colorScheme.onSurface) {
     Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-      Starlight(store.state.tone, 40.dp)
+      AdmiralAvatarView(
+        style = state.style,
+        state = state.status,
+        activity = state.activityStep,
+        attentionTone = state.attentionTone,
+        sizeDp = 42.dp,
+      )
       Column(Modifier.weight(1f)) {
         Text(ko.word("제독 · 실험 기능", "Admiral · Experimental"), fontWeight = FontWeight.SemiBold)
         Text(ko.word("이 콘솔의 사령관에게 일을 맡기고 보고를 한곳에서 받아요.", "Delegate work and review reports across this console."),
@@ -87,7 +99,11 @@ internal fun Starlight(tone: String, sizeDp: Dp) {
 
 internal fun AdmiralState.subtitle(ko: Boolean) = when (status) {
   "working" -> ko.word("진행 중", "Working")
-  "attention" -> ko.word("확인 필요", "Needs attention")
+  "attention" -> if (star.str("reason") == "admiral_turn_error" || phase == "error") {
+    ko.word("응답 오류", "Response error")
+  } else {
+    ko.word("확인 필요", "Needs attention")
+  }
   "complete" -> ko.word("보고 완료", "Report ready")
   else -> ko.word("대기 중", "Ready")
 }
@@ -121,7 +137,13 @@ internal fun LazyListScope.admiralEntry(nav: AdmiralNavigation?) {
       .background(Brush.horizontalGradient(listOf(tint.copy(.18f), tint.copy(.05f))), RoundedCornerShape(22.dp))
       .clickable(onClick = nav.open).padding(12.dp),
       verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-      Starlight(state.tone, 46.dp)
+      AdmiralAvatarView(
+        style = state.style,
+        state = state.status,
+        activity = state.activityStep,
+        attentionTone = state.attentionTone,
+        sizeDp = 46.dp,
+      )
       Column(Modifier.weight(1f)) {
         Text(ko.word("제독", "Admiral"), style = MaterialTheme.typography.titleMedium,
           fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
@@ -134,8 +156,14 @@ internal fun LazyListScope.admiralEntry(nav: AdmiralNavigation?) {
 }
 
 @Composable
-internal fun AdmiralWelcome(store: AdmiralStore, reducedMotion: Boolean, modifier: Modifier) {
+internal fun AdmiralWelcome(
+  store: AdmiralStore,
+  reducedMotion: Boolean,
+  modifier: Modifier,
+  onEditLook: (() -> Unit)? = null,
+) {
   val ko = isAppKorean()
+  val state = store.state
   val prompts = remember(ko) {
     if (ko) listOf(
       "알맞은 사령관을 찾아 일을 나눠 맡겨 드려요" to "알맞은 사령관에게 이 작업을 위임하고 진행 상황을 알려 줘. ",
@@ -166,7 +194,31 @@ internal fun AdmiralWelcome(store: AdmiralStore, reducedMotion: Boolean, modifie
         Text(prompts[i].first, Modifier.padding(16.dp), textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium)
       }
     }
-    Starlight(store.state.tone, 124.dp)
+    val lookLabel = ko.word("제독 외형 꾸미기", "Customize Admiral look")
+    Box(
+      modifier = Modifier
+        .padding(vertical = 4.dp)
+        .clip(CircleShape)
+        .then(
+          if (onEditLook != null) {
+            Modifier
+              .clickable(role = Role.Button, onClick = onEditLook)
+              .semantics { contentDescription = lookLabel }
+          } else {
+            Modifier
+          },
+        ),
+      contentAlignment = Alignment.Center,
+    ) {
+      AdmiralAvatarView(
+        style = state.style,
+        state = state.status,
+        activity = state.activityStep,
+        attentionTone = state.attentionTone,
+        sizeDp = 124.dp,
+        reducedMotion = reducedMotion,
+      )
+    }
     Text(ko.word("제독을 만나보세요", "Meet your Admiral"), style = MaterialTheme.typography.headlineSmall,
       fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
     Text(ko.word("요청을 맡기고 진행 상황과 결정을\n한곳에서 확인하세요.", "Delegate work and follow progress and decisions in one place."),

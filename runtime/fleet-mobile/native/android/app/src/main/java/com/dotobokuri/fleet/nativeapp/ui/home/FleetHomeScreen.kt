@@ -85,6 +85,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.dotobokuri.fleet.nativeapp.admiral.LocalAdmiralReducedMotion
 import com.dotobokuri.fleet.nativeapp.attention.AttentionCountBadge
 import com.dotobokuri.fleet.nativeapp.attention.AttentionFullScreen
 import com.dotobokuri.fleet.nativeapp.attention.AttentionPhoneSummarySection
@@ -298,7 +299,10 @@ internal fun FleetHomeScreen(
       )
     }
 
-    CompositionLocalProvider(LocalAttentionPorts provides providedAttentionPorts) {
+    CompositionLocalProvider(
+      LocalAttentionPorts provides providedAttentionPorts,
+      LocalAdmiralReducedMotion provides reducedMotion,
+    ) {
     val currentAttentionPorts = LocalAttentionPorts.current
     val boundAttention = remember(currentAttentionPorts) {
       currentAttentionPorts?.let { ports ->

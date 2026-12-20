@@ -288,6 +288,76 @@ struct AdmiralStrings: Equatable, Sendable {
   var contextTitle: String { isKorean ? "컨텍스트 사용량" : "Context window" }
   var contextEmpty: String { isKorean ? "아직 대화 기록이 없어요." : "No context recorded yet." }
 
+  // MARK: - Admiral Look Sheet
+
+  var lookTitle: String { isKorean ? "제독 외형" : "Admiral look" }
+  var lookEntrySubtitle: String { isKorean ? "모자 · 톤 · 망토 · 궤적 꾸미기" : "Customize hat, tone, cape & trail" }
+  var lookSave: String { isKorean ? "저장" : "Save" }
+  var lookReset: String { isKorean ? "기본값" : "Reset" }
+  var lookSaveFailed: String { isKorean ? "제독 외형을 저장하지 못했어요." : "Couldn't save Admiral look." }
+  var lookPreviewLabel: String { isKorean ? "미리보기 상태" : "Preview state" }
+  var lookTapHint: String { isKorean ? "탭해서 제독 외형 꾸미기" : "Tap to customize Admiral look" }
+  var lookToneSection: String { isKorean ? "별빛 톤" : "Body Tone" }
+  var lookHatSection: String { isKorean ? "모자" : "Headwear" }
+  var lookCapeSection: String { isKorean ? "망토 스타일" : "Cape Style" }
+  var lookTrailSection: String { isKorean ? "발걸음 궤적" : "Footstep Trail" }
+  var lookTrailNote: String {
+    isKorean
+      ? "발걸음 궤적은 더 월드에서 이동할 때 적용돼요."
+      : "Footstep trails appear when moving in The World."
+  }
+
+  func lookPreviewStateName(_ state: AdmiralStarState) -> String {
+    switch state {
+    case .idle: return isKorean ? "대기" : "Idle"
+    case .working: return isKorean ? "작업 중" : "Working"
+    case .complete: return isKorean ? "완료" : "Done"
+    case .attention: return isKorean ? "주의" : "Alert"
+    }
+  }
+
+  func toneName(_ tone: AdmiralIdentityTone) -> String {
+    switch tone {
+    case .crimson: return isKorean ? "크림슨 레드" : "Crimson"
+    case .amber: return isKorean ? "별빛 앰버" : "Amber"
+    case .moss: return isKorean ? "초원 그린" : "Moss Green"
+    case .teal: return isKorean ? "에메랄드 틸" : "Teal"
+    case .cerulean: return isKorean ? "하늘 세룰리안" : "Cerulean"
+    case .indigo: return isKorean ? "밤하늘 인디고" : "Indigo"
+    case .plum: return isKorean ? "라벤더 플럼" : "Plum"
+    case .rose: return isKorean ? "벚꽃 로즈" : "Rose"
+    }
+  }
+
+  func hatName(_ hat: AdmiralHat) -> String {
+    switch hat {
+    case .admiral: return isKorean ? "제독 모자" : "Admiral Cap"
+    case .crown: return isKorean ? "황금 왕관" : "Gold Crown"
+    case .explorer: return isKorean ? "탐험가 모자" : "Explorer Hat"
+    case .flowerCrown: return isKorean ? "들꽃 화관" : "Wildflower Crown"
+    case .none: return isKorean ? "모자 없음" : "No Hat"
+    }
+  }
+
+  func capeName(_ cape: AdmiralCape) -> String {
+    switch cape {
+    case .starlight: return isKorean ? "별빛 망토" : "Starlight"
+    case .hero: return isKorean ? "영웅 망토" : "Hero Crimson"
+    case .forest: return isKorean ? "숲의 망토" : "Forest Moss"
+    case .aurora: return isKorean ? "오로라 망토" : "Aurora Cape"
+    case .none: return isKorean ? "망토 없음" : "No Cape"
+    }
+  }
+
+  func trailName(_ trail: AdmiralTrail) -> String {
+    switch trail {
+    case .stardust: return isKorean ? "별가루" : "Stardust"
+    case .sakura: return isKorean ? "벚꽃 잎" : "Sakura"
+    case .rainbow: return isKorean ? "무지개" : "Rainbow"
+    case .none: return isKorean ? "끔" : "Off"
+    }
+  }
+
   func contextFootnote(percent: Int) -> String {
     isKorean
       ? "대화가 창의 \(percent)%에 닿으면 같은 세션에서 자동 요약을 요청해요."

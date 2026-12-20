@@ -177,8 +177,10 @@ internal class AdmiralStore(
         replay = null
         val version = revision
         try {
-          val style = session.readAdmiralStyle().json().getJSONObject("style")
-          if (version == revision) state = state.copy(tone = style.str("tone"))
+          val styleJson = session.readAdmiralStyle().json().optJSONObject("style")
+          if (version == revision && styleJson != null) {
+            state = state.copy(style = AdmiralStyle.parse(styleJson, state.style))
+          }
         } catch (e: CancellationException) {
           throw e
         } catch (_: Exception) {
@@ -260,6 +262,22 @@ internal class AdmiralStore(
         attachments.clearSentAttachments(ids)
       }
     }
+  }
+
+  suspend fun readStyle(): AdmiralStyle {
+    if (enabled != true || !session.isValid) throw CancellationException()
+    val res = session.readAdmiralStyle().json()
+    val parsed = AdmiralStyle.parse(res.optJSONObject("style"), state.style)
+    state = state.copy(style = parsed)
+    return parsed
+  }
+
+  suspend fun saveStyle(style: AdmiralStyle): AdmiralStyle {
+    if (enabled != true || !session.isValid) throw CancellationException()
+    val res = post(ConsoleRoute.ADMIRAL_STYLE, style.toJson())
+    val saved = AdmiralStyle.parse(res.optJSONObject("style"), style)
+    state = state.copy(style = saved)
+    return saved
   }
 
   fun change(route: ConsoleRoute, body: JSONObject = JSONObject()) {

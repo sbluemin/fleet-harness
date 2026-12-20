@@ -1,3 +1,4 @@
+import Metal
 import XCTest
 @testable import FleetNative
 
@@ -123,5 +124,43 @@ final class AdmiralContractTests: XCTestCase {
     let target = AttachmentPreviewTarget.admiral(messageId: "m-1", attachmentId: "a-2")
     let path = AttachmentEndpoint.preview(target).pathAndQuery
     XCTAssertEqual(path, "/api/v1/admiral/attachment?messageId=m-1&attachmentId=a-2")
+  }
+
+  func testAdmiralStyleSanitizationAndLookDraftContract() {
+    let sanitized = AdmiralWire.decodeStyle([
+      "tone": "invalid-tone",
+      "hat": "unknown-hat",
+      "cape": "unknown-cape",
+      "trail": "unknown-trail",
+    ])
+    XCTAssertEqual(sanitized, .default)
+
+    var draft = AdmiralLookDraft(style: .default)
+    XCTAssertFalse(draft.isDirty)
+    XCTAssertTrue(draft.isDefault)
+    draft.tone = .cerulean
+    draft.hat = .flowerCrown
+    draft.cape = .aurora
+    draft.trail = .sakura
+    XCTAssertTrue(draft.isDirty)
+    XCTAssertFalse(draft.isDefault)
+    XCTAssertEqual(draft.currentStyle.wirePayload["hat"] as? String, "flower_crown")
+    XCTAssertEqual(draft.currentStyle.wirePayload["cape"] as? String, "aurora")
+    XCTAssertEqual(draft.currentStyle.wirePayload["trail"] as? String, "sakura")
+    draft.resetToDefault()
+    XCTAssertEqual(draft.currentStyle, .default)
+  }
+
+  func testAdmiralMetalUniformLayoutAndShaderCompilation() throws {
+    // 10 x 16-byte SIMD fields = 160 bytes matching admiral.msl AdmiralUniforms exactly.
+    XCTAssertEqual(MemoryLayout<AdmiralMetalUniforms>.stride, 160)
+    XCTAssertEqual(Admiral3DSpecMath.resolveStarRgb(tone: .amber), SIMD3<Float>(1.0, 0.86, 0.22))
+    XCTAssertEqual(Admiral3DSpecMath.hatCode("flower_crown"), 4)
+    XCTAssertEqual(Admiral3DSpecMath.capeCode("aurora"), 4)
+
+    if let device = MTLCreateSystemDefaultDevice() {
+      let pipeline = AdmiralMetalEngine.compilePipeline(device: device, bundle: Bundle(for: AdmiralStore.self))
+      XCTAssertNotNil(pipeline, "admiral.msl must compile cleanly on Metal")
+    }
   }
 }

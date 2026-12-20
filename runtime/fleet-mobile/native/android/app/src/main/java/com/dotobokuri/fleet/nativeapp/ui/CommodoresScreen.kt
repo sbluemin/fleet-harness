@@ -63,6 +63,7 @@ import com.dotobokuri.fleet.nativeapp.connections.ConnectionsStrings
 import com.dotobokuri.fleet.nativeapp.conversation.CommodoreConversationScreen
 import com.dotobokuri.fleet.nativeapp.conversation.RosterPrivacy
 import com.dotobokuri.fleet.nativeapp.handoff.ObjectiveHandoffBanner
+import com.dotobokuri.fleet.nativeapp.admiral.BindAdmiralRendererLifecycle
 import com.dotobokuri.fleet.nativeapp.mongle.BindMongleRendererLifecycle
 import com.dotobokuri.fleet.nativeapp.mongle.MongleAvatarView
 import com.dotobokuri.fleet.nativeapp.mongle.MongleSharedRenderer
@@ -168,6 +169,7 @@ private class SettingsHomeActionBridge {
 @Composable
 fun CommodoresScreen(state: FleetUiState.Connected, vm: FleetViewModel) {
   BindMongleRendererLifecycle()
+  BindAdmiralRendererLifecycle()
   // The manager stays outside the roster boundary; only its QR photo picker borrows the window's trip.
   val pickerTrip = remember { com.dotobokuri.fleet.nativeapp.attachments.SystemPickerTripRelay() }
   androidx.compose.runtime.CompositionLocalProvider(

@@ -168,6 +168,9 @@
 		AD0000000000000000000006 /* AdmiralSheetsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD0000000000000000000006 /* AdmiralSheetsView.swift */; };
 		AD0000000000000000000007 /* AdmiralConversationView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD0000000000000000000007 /* AdmiralConversationView.swift */; };
 		AD0000000000000000000008 /* AdmiralContractTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD0000000000000000000008 /* AdmiralContractTests.swift */; };
+		AD0000000000000000000009 /* AdmiralMetalEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD0000000000000000000009 /* AdmiralMetalEngine.swift */; };
+		AD000000000000000000000A /* AdmiralLookSheetView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD000000000000000000000A /* AdmiralLookSheetView.swift */; };
+		AD000000000000000000000B /* admiral.msl in Resources */ = {isa = PBXBuildFile; fileRef = BD000000000000000000000B /* admiral.msl */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -345,6 +348,9 @@
 		BD0000000000000000000006 /* AdmiralSheetsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Admiral/AdmiralSheetsView.swift"; sourceTree = "<group>"; };
 		BD0000000000000000000007 /* AdmiralConversationView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Admiral/AdmiralConversationView.swift"; sourceTree = "<group>"; };
 		BD0000000000000000000008 /* AdmiralContractTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AdmiralContractTests.swift; sourceTree = "<group>"; };
+		BD0000000000000000000009 /* AdmiralMetalEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Admiral/AdmiralMetalEngine.swift"; sourceTree = "<group>"; };
+		BD000000000000000000000A /* AdmiralLookSheetView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Admiral/AdmiralLookSheetView.swift"; sourceTree = "<group>"; };
+		BD000000000000000000000B /* admiral.msl */ = {isa = PBXFileReference; lastKnownFileType = text; path = admiral.msl; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -385,6 +391,8 @@
 				BD0000000000000000000005 /* AdmiralDecisionDockView.swift */,
 				BD0000000000000000000006 /* AdmiralSheetsView.swift */,
 				BD0000000000000000000007 /* AdmiralConversationView.swift */,
+				BD0000000000000000000009 /* AdmiralMetalEngine.swift */,
+				BD000000000000000000000A /* AdmiralLookSheetView.swift */,
 				8AB04EA285E881AA595A4BDB /* AttachmentModels.swift */,
 				3D68FE6E0A2F6B6D96A46FBF /* AttachmentStrings.swift */,
 				3BFA687037C7862C959F8B3E /* AttachmentViews.swift */,
@@ -582,6 +590,7 @@
 			isa = PBXGroup;
 			children = (
 				G100000B0000000000000001 /* Mongle */,
+				G100000C0000000000000001 /* Admiral */,
 			);
 			path = Resources;
 			sourceTree = "<group>";
@@ -593,6 +602,14 @@
 				B10000110000000000000001 /* mongle.msl */,
 			);
 			path = Mongle;
+			sourceTree = "<group>";
+		};
+		G100000C0000000000000001 /* Admiral */ = {
+			isa = PBXGroup;
+			children = (
+				BD000000000000000000000B /* admiral.msl */,
+			);
+			path = Admiral;
 			sourceTree = "<group>";
 		};
 		G40000000000000000000001 /* Connections */ = {
@@ -774,6 +791,7 @@
 				AE1EA5E00000000000000002 /* PrivacyInfo.xcprivacy in Resources */,
 				A100000F0000000000000001 /* spec.json in Resources */,
 				A10000100000000000000001 /* mongle.msl in Resources */,
+				AD000000000000000000000B /* admiral.msl in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -939,6 +957,8 @@
 				AD0000000000000000000005 /* AdmiralDecisionDockView.swift in Sources */,
 				AD0000000000000000000006 /* AdmiralSheetsView.swift in Sources */,
 				AD0000000000000000000007 /* AdmiralConversationView.swift in Sources */,
+				AD0000000000000000000009 /* AdmiralMetalEngine.swift in Sources */,
+				AD000000000000000000000A /* AdmiralLookSheetView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

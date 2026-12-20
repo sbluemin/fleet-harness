@@ -67,6 +67,7 @@ enum ConsoleRoute: String, Sendable {
   case commodoreState = "/api/v1/commodore/state"
   case commodoreAskAnswer = "/api/v1/commodore/ask/answer"
   case admiralState = "/api/v1/admiral/state"
+  case admiralStyle = "/api/v1/admiral/style"
   case admiralTaskHistory = "/api/v1/admiral/task-history"
   case admiralTranscript = "/api/v1/admiral/transcript"
   case admiralMessage = "/api/v1/admiral/message"

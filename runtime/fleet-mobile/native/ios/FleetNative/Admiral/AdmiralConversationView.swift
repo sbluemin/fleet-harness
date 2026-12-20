@@ -17,6 +17,7 @@ struct AdmiralConversationView: View {
   @State private var draftText: String = ""
   @State private var isActivitySheetPresented = false
   @State private var isToolsSheetPresented = false
+  @State private var isLookSheetPresented = false
   @State private var thoughtIndex: Int = 0
   @State private var expandedThinkingSeqs: Set<Int> = []
   @FocusState private var composerFocused: Bool
@@ -60,6 +61,10 @@ struct AdmiralConversationView: View {
 
   private var attentionIsError: Bool {
     store.run.phase == .error || store.star.reason == "admiral_turn_error"
+  }
+
+  private var isShowingWelcomeHero: Bool {
+    !store.hasVisibleTranscript && !store.loading
   }
 
   private var openUIPorts: OpenUIPorts {
@@ -116,7 +121,7 @@ struct AdmiralConversationView: View {
       topHeaderBar
 
       ZStack {
-        if !store.hasVisibleTranscript && !store.loading {
+        if isShowingWelcomeHero {
           welcomeHeroView
         } else {
           transcriptScrollView
@@ -176,6 +181,14 @@ struct AdmiralConversationView: View {
       .presentationDetents([.medium, .large])
       .presentationDragIndicator(.visible)
     }
+    .sheet(isPresented: $isLookSheetPresented) {
+      AdmiralLookSheetView(
+        store: store,
+        onDismiss: { isLookSheetPresented = false }
+      )
+      .presentationDetents([.large])
+      .presentationDragIndicator(.visible)
+    }
     .task(id: reduceMotion || store.hasVisibleTranscript) {
       guard !reduceMotion, !store.hasVisibleTranscript else { return }
       while !Task.isCancelled {
@@ -216,29 +229,45 @@ struct AdmiralConversationView: View {
         }
       }
 
-      HStack(spacing: 10) {
-        AdmiralStarAvatarView(
-          style: store.style,
-          starState: store.star.state,
-          attentionIsError: attentionIsError,
-          size: 34
-        )
-        VStack(alignment: .leading, spacing: 1) {
-          Text(strings.admiralName)
-            .fleetFont(.subheadline, weight: .bold)
-            .foregroundStyle(FleetPalette.text)
-            .lineLimit(1)
-          Text(strings.starSubtitle(star: store.star, run: store.run))
-            .fleetFont(.caption2, weight: .medium)
-            .foregroundStyle(
-              store.star.state == .attention
-                ? (attentionIsError ? FleetPalette.coral : FleetPalette.warn)
-                : FleetPalette.secondary
+      if isShowingWelcomeHero {
+        Spacer(minLength: 0)
+      } else {
+        Button {
+          composerFocused = false
+          isLookSheetPresented = true
+        } label: {
+          HStack(spacing: 10) {
+            AdmiralStarAvatarView(
+              style: store.style,
+              starState: store.star.state,
+              activity: store.run.step,
+              attentionIsError: attentionIsError,
+              size: 36
             )
-            .lineLimit(1)
+            VStack(alignment: .leading, spacing: 1) {
+              Text(strings.admiralName)
+                .fleetFont(.subheadline, weight: .bold)
+                .foregroundStyle(FleetPalette.text)
+                .lineLimit(1)
+              Text(strings.starSubtitle(star: store.star, run: store.run))
+                .fleetFont(.caption2, weight: .medium)
+                .foregroundStyle(
+                  store.star.state == .attention
+                    ? (attentionIsError ? FleetPalette.coral : FleetPalette.warn)
+                    : FleetPalette.secondary
+                )
+                .lineLimit(1)
+            }
+          }
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .accessibilityLabel(strings.admiralName)
+        .accessibilityHint(strings.lookTapHint)
+        .accessibilityIdentifier("admiralHeaderAvatarButton")
+        .transition(.opacity.combined(with: .move(edge: .top)))
       }
-      .frame(maxWidth: .infinity, alignment: .leading)
 
       // Activity button with badge/dot
       Button {
@@ -297,6 +326,7 @@ struct AdmiralConversationView: View {
     .padding(.top, 8)
     .padding(.bottom, 8)
     .background(FleetPalette.canvas.opacity(0.96))
+    .animation(reduceMotion ? nil : .easeInOut(duration: 0.24), value: isShowingWelcomeHero)
   }
 
   // MARK: - Welcome Hero (5 rotating thought bubbles)
@@ -341,12 +371,23 @@ struct AdmiralConversationView: View {
         .transition(.opacity)
         .accessibilityIdentifier("admiralWelcomeThoughtBubble")
 
-        AdmiralStarAvatarView(
-          style: store.style,
-          starState: store.star.state,
-          attentionIsError: attentionIsError,
-          size: 84
-        )
+        Button {
+          composerFocused = false
+          isLookSheetPresented = true
+        } label: {
+          AdmiralStarAvatarView(
+            style: store.style,
+            starState: store.star.state,
+            activity: store.run.step,
+            attentionIsError: attentionIsError,
+            size: 112
+          )
+          .contentShape(Circle())
+        }
+        .buttonStyle(MobileHomePressScaleStyle())
+        .accessibilityLabel(strings.lookTitle)
+        .accessibilityHint(strings.lookTapHint)
+        .accessibilityIdentifier("admiralWelcomeAvatarButton")
 
         VStack(spacing: 8) {
           Text(strings.welcomeTitle)

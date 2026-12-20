@@ -152,8 +152,14 @@ internal fun DecisionSheet(nav: AdmiralNavigation, selected: AskKey, choose: (As
     item {
       key(ask) {
         val session = store.session
+        val localizedRequest = if (ask.payload.reason.isNotBlank()) {
+          val reason = localizeAdmiralText(ask.payload.reason, ko)
+          if (reason != ask.payload.reason) ask.request.copy(payload = ask.payload.copy(reason = reason)) else ask.request
+        } else {
+          ask.request
+        }
         val selection = AttentionSelection(AttentionScope(session.activeConsoleId, session.accountKey, session.sessionKey),
-          ask.request, revision = 0L)
+          localizedRequest, revision = 0L)
         AttentionQuestionCard(
           selection = selection,
           draft = drafts.getOrPut(ask) { QuestionDraft() },

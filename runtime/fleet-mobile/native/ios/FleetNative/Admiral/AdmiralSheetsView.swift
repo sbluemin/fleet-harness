@@ -444,6 +444,7 @@ struct AdmiralToolsSheetView: View {
   @Environment(\.colorScheme) private var colorScheme
   @State private var reportLevelError = false
   @State private var showClearConfirm = false
+  @State private var isLookSheetPresented = false
 
   private var strings: AdmiralStrings { AdmiralStrings() }
 
@@ -452,6 +453,7 @@ struct AdmiralToolsSheetView: View {
     NavigationStack {
       ScrollView {
         VStack(alignment: .leading, spacing: 20) {
+          appearanceSection(accent: accent)
           contextSection(accent: accent)
           reportLevelSection(accent: accent)
           coordinatesSection(accent: accent)
@@ -470,6 +472,14 @@ struct AdmiralToolsSheetView: View {
       }
       .task {
         await store.loadAgentModelsIfNeeded()
+      }
+      .sheet(isPresented: $isLookSheetPresented) {
+        AdmiralLookSheetView(
+          store: store,
+          onDismiss: { isLookSheetPresented = false }
+        )
+        .presentationDetents([.large])
+        .presentationDragIndicator(.visible)
       }
       .confirmationDialog(
         strings.clearConfirmTitle,
@@ -514,6 +524,40 @@ struct AdmiralToolsSheetView: View {
         RoundedRectangle(cornerRadius: 18, style: .continuous)
           .strokeBorder(MobileHomePalette.hairline, lineWidth: 1)
       )
+    }
+  }
+
+  private func appearanceSection(accent: Color) -> some View {
+    sectionCard(title: strings.lookTitle) {
+      Button {
+        isLookSheetPresented = true
+      } label: {
+        HStack(spacing: 12) {
+          AdmiralStarAvatarView(
+            style: store.style,
+            starState: store.star.state,
+            activity: store.run.step,
+            attentionIsError: store.run.phase == .error || store.star.reason == "admiral_turn_error",
+            size: 48
+          )
+          VStack(alignment: .leading, spacing: 2) {
+            Text(strings.lookTitle)
+              .fleetFont(.subheadline, weight: .bold)
+              .foregroundStyle(FleetPalette.text)
+            Text("\(strings.hatName(store.style.hatKind)) · \(strings.capeName(store.style.capeKind)) · \(strings.toneName(store.style.tone))")
+              .fleetFont(.caption1)
+              .foregroundStyle(FleetPalette.secondary)
+              .lineLimit(1)
+          }
+          .frame(maxWidth: .infinity, alignment: .leading)
+          Image(systemName: "chevron.right")
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(FleetPalette.tertiary)
+        }
+        .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+      .accessibilityIdentifier("admiralToolsLookButton")
     }
   }
 

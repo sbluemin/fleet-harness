@@ -19,8 +19,8 @@ struct AdmiralFourPointStarShape: Shape {
   }
 }
 
-/// Native starlight avatar reflecting `/api/v1/admiral/style` tone and 4 star states.
-struct AdmiralStarAvatarView: View {
+/// 2D starlight fallback used when Metal is unavailable or before the first 3D frame arrives.
+struct AdmiralStar2DFallbackView: View {
   let style: AdmiralStyle
   let starState: AdmiralStarState
   var attentionIsError: Bool = false
@@ -114,6 +114,80 @@ struct AdmiralStarAvatarView: View {
   }
 }
 
+/// Native 3D Starlight Fairy Admiral avatar backed by the shared offscreen Metal renderer.
+/// Respects `lightMotion` / Reduce Motion (crisp static 3D pose) and falls back to 2D if Metal is unavailable.
+struct AdmiralStarAvatarView: View {
+  let style: AdmiralStyle
+  let starState: AdmiralStarState
+  var activity: String? = nil
+  var attentionIsError: Bool = false
+  var size: CGFloat = 44
+  var staticPreview: Bool = false
+
+  @ObservedObject private var engine = AdmiralMetalEngine.shared
+  @Environment(\.scenePhase) private var scenePhase
+  @Environment(\.colorScheme) private var colorScheme
+  @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+  @Environment(\.fleetAppLightMotion) private var appLightMotion
+
+  @State private var isVisible = false
+  @State private var hasDrawnFirstFrame = false
+
+  private var reduceMotion: Bool { systemReduceMotion || appLightMotion }
+  private var isReady: Bool { engine.state == .ready }
+
+  private var renderSpec: Admiral3DRenderSpec {
+    Admiral3DRenderSpec(
+      style: style,
+      state: starState,
+      activity: starState == .working ? activity : nil,
+      attentionIsError: attentionIsError,
+      size: size,
+      isLightBg: colorScheme == .light,
+      frozen: reduceMotion || staticPreview
+    )
+  }
+
+  var body: some View {
+    ZStack {
+      Color.clear
+
+      if !isReady || !hasDrawnFirstFrame {
+        AdmiralStar2DFallbackView(
+          style: style,
+          starState: starState,
+          attentionIsError: attentionIsError,
+          size: size
+        )
+      }
+
+      if engine.state != .failed {
+        Admiral3DAvatarCanvasView(
+          spec: renderSpec,
+          isActive: isVisible && scenePhase == .active,
+          onFirstFrame: {
+            if !hasDrawnFirstFrame {
+              hasDrawnFirstFrame = true
+            }
+          }
+        )
+        .opacity(hasDrawnFirstFrame ? 1 : 0)
+        .allowsHitTesting(false)
+      }
+    }
+    .frame(width: size, height: size)
+    .contentShape(Rectangle())
+    .onAppear {
+      isVisible = true
+      engine.ensureCompiled()
+    }
+    .onDisappear {
+      isVisible = false
+    }
+    .accessibilityHidden(true)
+  }
+}
+
 /// Home screen top entry card placed above the Commodore list when `experiments.admiral` is enabled.
 struct AdmiralHomeEntryCard: View {
   let style: AdmiralStyle
@@ -161,8 +235,9 @@ struct AdmiralHomeEntryCard: View {
         AdmiralStarAvatarView(
           style: style,
           starState: star.state,
+          activity: run.step,
           attentionIsError: attentionIsError,
-          size: 46
+          size: 50
         )
 
         VStack(alignment: .leading, spacing: 3) {
@@ -265,8 +340,9 @@ struct AdmiralDrawerEntryRow: View {
         AdmiralStarAvatarView(
           style: style,
           starState: star.state,
+          activity: run.step,
           attentionIsError: attentionIsError,
-          size: 32
+          size: 36
         )
 
         VStack(alignment: .leading, spacing: 2) {

@@ -90,7 +90,7 @@ internal data class AdmiralFeed(
 internal data class AdmiralState(
   val star: JSONObject = JSONObject(),
   val run: JSONObject = JSONObject(),
-  val tone: String = "amber",
+  val style: AdmiralStyle = AdmiralStyle.DEFAULT,
   val tasks: List<JSONObject> = emptyList(),
   val delegations: Map<String, JSONObject> = emptyMap(),
   val activity: List<JSONObject> = emptyList(),
@@ -99,8 +99,11 @@ internal data class AdmiralState(
   val details: JSONObject = JSONObject(),
 ) {
   val asks by lazy { collectAsks(delegations.values) }
+  val tone get() = style.tone
   val phase get() = run.str("phase")
   val status get() = star.str("state").ifEmpty { "idle" }
+  val activityStep get() = run.str("step").ifBlank { null }
+  val attentionTone get() = if (phase == "error" || star.str("reason") == "admiral_turn_error") "coral" else "warn"
   val unread get() = tasks.any {
     it.str("status") == "completed" && it.optLong("completedAt", it.optLong("updatedAt")) > lastAcknowledgedAt
   }
@@ -108,7 +111,7 @@ internal data class AdmiralState(
   fun snapshot(state: JSONObject) = AdmiralState(
     star = state.optJSONObject("star") ?: star,
     run = state.optJSONObject("run") ?: run,
-    tone = state.optJSONObject("style")?.str("tone") ?: tone,
+    style = AdmiralStyle.parse(state.optJSONObject("style"), style),
     tasks = state.rows("tasks"),
     delegations = state.rows("delegations").associateBy { it.str("id") },
     activity = state.rows("activity"),
@@ -121,7 +124,7 @@ internal data class AdmiralState(
     val next = event.optJSONObject("star") ?: star
     return when (event.str("op")) {
       "state" -> event.optJSONObject("state")?.let(::snapshot) ?: this
-      "style" -> copy(tone = event.optJSONObject("style")?.str("tone") ?: tone)
+      "style" -> copy(style = AdmiralStyle.parse(event.optJSONObject("style"), style))
       "tasks" -> {
         val list = event.rows("tasks")
         val ids = list.flatMap { it.ids("delegationIds") }.toSet()

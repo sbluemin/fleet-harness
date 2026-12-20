@@ -30,6 +30,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.dotobokuri.fleet.nativeapp.admiral.AdmiralVisibilityGroup
 import com.dotobokuri.fleet.nativeapp.data.AvatarLook
 import com.dotobokuri.fleet.nativeapp.ui.LocalFleetDarkTheme
 
@@ -90,7 +91,9 @@ internal fun MongleVisibilityGroup(covered: Boolean, content: @Composable () -> 
   val renderer = remember(context) { MongleSharedRenderer.getInstance(context) }
   val group = remember(renderer) { MongleRenderGroup(covered) }
   LaunchedEffect(group, covered) { renderer.setCovered(group, covered) }
-  CompositionLocalProvider(LocalMongleGroup provides group, content = content)
+  CompositionLocalProvider(LocalMongleGroup provides group) {
+    AdmiralVisibilityGroup(covered = covered, content = content)
+  }
 }
 
 @Composable
