@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import com.dotobokuri.fleet.nativeapp.admiral.admiralEntry
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
@@ -114,6 +115,7 @@ import org.json.JSONObject
 
 @Composable
 internal fun HomeGlassDrawerOverlay(
+  admiralNav: com.dotobokuri.fleet.nativeapp.admiral.AdmiralNavigation?,
   progress: () -> Float,
   drawerWidthDp: Dp,
   reducedMotion: Boolean,
@@ -294,6 +296,7 @@ internal fun HomeGlassDrawerOverlay(
             .fillMaxWidth(),
           contentPadding = PaddingValues(top = 8.dp, bottom = 16.dp),
         ) {
+          admiralEntry(admiralNav)
           if (showConversationPickHint) {
             item(key = "__drawer_pick_hint__") {
               Surface(

@@ -1075,7 +1075,7 @@ private fun sentBubbleMotion(
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
-private fun MessageBubbleRow(
+internal fun MessageBubbleRow(
   item: ConversationTimelineItem.MessageBubble,
   commodoreId: String,
   commodoreName: String,
@@ -1090,6 +1090,7 @@ private fun MessageBubbleRow(
   onQuote: ((ConversationQuote) -> Unit)? = null,
   openUiPorts: OpenUiPorts = OpenUiPorts(),
   modifier: Modifier = Modifier,
+  admiralSessionKey: String? = null,
 ) {
   val clipboard = LocalClipboardManager.current
   var menuExpanded by remember { mutableStateOf(false) }
@@ -1125,10 +1126,13 @@ private fun MessageBubbleRow(
       .padding(top = if (item.isContinuedFromSameSpeaker && !item.isHuman) 0.dp else 6.dp),
     horizontalAlignment = if (item.isHuman) Alignment.End else Alignment.Start,
   ) {
-    val previewTargets = remember(item.messageId, item.attachments, commodoreId) {
+    val previewTargets = remember(item.messageId, item.attachments, commodoreId, admiralSessionKey) {
       val msgId = item.messageId
       if (!msgId.isNullOrBlank() && item.attachments.isNotEmpty()) {
-        item.attachments.map { AttachmentPreviewTarget.Commodore(commodoreId, msgId, it.id) }
+        item.attachments.map {
+          if (admiralSessionKey != null) AttachmentPreviewTarget.Admiral(msgId, it.id, admiralSessionKey)
+          else AttachmentPreviewTarget.Commodore(commodoreId, msgId, it.id)
+        }
       } else emptyList()
     }
     val hasBubbleActions = item.text.isNotBlank() && (!item.isStreaming)
@@ -1734,6 +1738,7 @@ internal fun ComposerCapsule(
   attachmentState: AttachmentComposerState? = null,
   attachmentStrings: AttachmentStrings = AttachmentStrings(),
   onLaunchPicker: ((remainingSlots: Int) -> Unit)? = null,
+  maxLines: Int = 6,
   onSend: () -> Unit,
 ) {
   val dark = LocalFleetDarkTheme.current
@@ -1765,7 +1770,7 @@ internal fun ComposerCapsule(
           value = value,
           onValueChange = onValueChange,
           enabled = enabled,
-          maxLines = 6,
+          maxLines = maxLines,
           textStyle = MaterialTheme.typography.bodyMedium.copy(
             color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
             lineHeight = 22.sp,

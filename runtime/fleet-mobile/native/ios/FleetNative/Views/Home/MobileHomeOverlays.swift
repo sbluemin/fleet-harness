@@ -95,6 +95,10 @@ struct MobileHomeGlassDrawerView<Avatar: View>: View {
   var selectedTaskForceId: String? = nil
   var avatarBook: [String: MongleLook] = [:]
   var onSelectTaskForce: ((_ id: String, _ generation: UUID) -> Void)? = nil
+  var admiralEnabled: Bool = false
+  var admiralStore: AdmiralStore? = nil
+  var isAdmiralSelected: Bool = false
+  var onOpenAdmiral: (() -> Void)? = nil
   let avatar: (CommodoreSummary) -> Avatar
 
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -199,6 +203,17 @@ struct MobileHomeGlassDrawerView<Avatar: View>: View {
       ScrollViewReader { proxy in
         ScrollView {
           VStack(alignment: .leading, spacing: 4) {
+            if admiralEnabled, let admiralStore, let onOpenAdmiral {
+              AdmiralDrawerEntryRowHost(
+                store: admiralStore,
+                isSelected: isAdmiralSelected,
+                onOpen: onOpenAdmiral,
+                onCloseDrawer: onClose
+              )
+              .padding(.top, 4)
+              .padding(.bottom, 6)
+            }
+
             if !commodores.isEmpty {
               HStack(spacing: 8) {
                 Text(FleetAppLanguage.isKorean ? "사령관" : "Commodores")

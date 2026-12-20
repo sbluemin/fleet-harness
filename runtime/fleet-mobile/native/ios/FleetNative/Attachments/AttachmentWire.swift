@@ -46,6 +46,14 @@ enum AttachmentEndpoint: Equatable, Sendable {
           URLQueryItem(name: "imageId", value: imageId),
         ]
         return components.string ?? "/api/v1/taskforce/image"
+      case .admiral(let messageId, let attachmentId):
+        var components = URLComponents()
+        components.path = "/api/v1/admiral/attachment"
+        components.queryItems = [
+          URLQueryItem(name: "messageId", value: messageId),
+          URLQueryItem(name: "attachmentId", value: attachmentId),
+        ]
+        return components.string ?? "/api/v1/admiral/attachment"
       }
     }
   }

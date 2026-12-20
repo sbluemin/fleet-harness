@@ -1,0 +1,187 @@
+package com.dotobokuri.fleet.nativeapp.admiral
+
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.dotobokuri.fleet.nativeapp.connections.ConsoleRoute
+import com.dotobokuri.fleet.nativeapp.settings.isAppKorean
+import org.json.JSONObject
+import com.dotobokuri.fleet.nativeapp.profile.*
+import com.dotobokuri.fleet.nativeapp.routines.*
+import kotlinx.coroutines.CancellationException
+import kotlin.math.roundToInt
+
+private fun JSONObject.coordinateLabel(ko: Boolean) = listOf(
+  str("model"), str("effort"), when (str("speed")) {
+    "fast" -> ko.word("빠르게", "Fast")
+    "ultrafast" -> ko.word("매우 빠르게", "Ultrafast")
+    else -> ko.word("표준", "Standard")
+  },
+).joinToString(" · ")
+
+internal fun coordinatePatch(model: String?, effort: String?, speed: String?) = JSONObject().apply {
+  put("model", model ?: JSONObject.NULL)
+  put("effort", effort ?: JSONObject.NULL)
+  if (model != null && speed != null) put("speed", speed)
+}
+
+@Composable
+internal fun ToolsSheet(store: AdmiralStore, close: () -> Unit, clear: () -> Unit) {
+  val ko = isAppKorean()
+  val state = store.state
+  val settings = state.details
+  val current = settings.optJSONObject("coordinates")
+  val defaults = settings.optJSONObject("defaults")
+  val run = state.run
+  val routines = settings.rows("routines").mapNotNull { RoutinesWire.decodeRoutine(it) }
+  val strings = RoutinesStrings(ko)
+  val idle = store.pending == null
+  var edit by remember { mutableStateOf(false) }
+  var roster by remember { mutableStateOf<List<ProfileModelGroup>?>(null) }
+  var attempt by remember { mutableIntStateOf(0) }
+  var failed by remember { mutableStateOf(false) }
+  LaunchedEffect(store, attempt) {
+    failed = false
+    try {
+      roster = ProfileApi(store.session).loadModelRoster("agent")
+      failed = roster.isNullOrEmpty()
+    } catch (e: CancellationException) {
+      throw e
+    } catch (_: Exception) {
+      failed = true
+    }
+  }
+
+  val modelTitle = ko.word("모델 · 강도 · 속도", "Model, effort and speed")
+  val levels = listOf(
+    "attention_only" to ko.word("결정·실패만", "Decisions and failures"),
+    "outcomes" to ko.word("완료·결정", "Outcomes and decisions"),
+    "milestones" to ko.word("주요 진행", "Milestones"),
+    "detailed" to ko.word("세부 진행", "Detailed progress"),
+  )
+  val level = settings.str("reportLevel").ifBlank { "milestones" }
+  AdmiralSheet(ko.word("제독 도구", "Admiral tools"), store, close) {
+    item {
+      Column {
+        SectionTitle(ko.word("자동 보고 수준", "Automatic reports"))
+        levels.forEach { (id, label) ->
+          Row(Modifier.fillMaxWidth().clickable(enabled = idle && level != id) {
+            store.change(ConsoleRoute.ADMIRAL_REPORT_LEVEL, JSONObject().put("reportLevel", id))
+          }, verticalAlignment = Alignment.CenterVertically) {
+            Text(label, Modifier.weight(1f))
+            RadioButton(level == id, onClick = null, modifier = Modifier.padding(12.dp))
+          }
+        }
+      }
+    }
+    item {
+      Column {
+        SectionTitle(modelTitle)
+        Row(Modifier.fillMaxWidth().clickable(enabled = idle && defaults != null && roster != null) { edit = true }
+          .heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+          Text((current ?: defaults)?.coordinateLabel(ko) ?: strings.loading, Modifier.weight(1f))
+          Icon(Icons.Rounded.ChevronRight, ko.word("모델 변경", "Change model"), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (failed) TextButton(onClick = { attempt++ }) { Text(ko.word("모델 목록 다시 불러오기", "Reload models")) }
+        if (current != null) TextButton(enabled = idle, onClick = {
+          store.change(ConsoleRoute.ADMIRAL_COORDINATES, coordinatePatch(null, null, null))
+        }) { Text(ko.word("기본값 복원", "Restore defaults")) }
+      }
+    }
+    item { ContextGauge(run.optJSONObject("context")) }
+    item { SectionTitle(strings.title) }
+    if (routines.isEmpty()) item {
+      Text(ko.word("제독에게 정기적으로 할 일을 요청해 보세요.", "Ask your Admiral to schedule a recurring check."))
+    }
+    items(routines, key = { it.id }) { routine ->
+      val zone = run.str("routineTimeZone")
+      val next = run.optJSONObject("routineNextRuns")?.optLong(routine.id)?.takeIf { it > 0 }
+      var confirm by remember(routine) { mutableStateOf(false) }
+      Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.onSurface) {
+        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+          Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(routine.name, Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+            Switch(routine.enabled, onCheckedChange = { value ->
+              store.change(ConsoleRoute.ADMIRAL_ROUTINE_TOGGLE, JSONObject().put("routineId", routine.id).put("enabled", value))
+            }, enabled = idle)
+          }
+          Text(routine.task, style = MaterialTheme.typography.bodyMedium)
+          Text(RoutinesFormatter.scheduleWord(routine, strings, zone), style = MaterialTheme.typography.bodySmall)
+          if (next != null && routine.enabled) Text(
+            strings.nextRunLabel + " · " + RoutinesFormatter.timeWord(next, strings, zone) + " " + zone,
+            style = MaterialTheme.typography.bodySmall,
+          )
+          Row {
+            TextButton(enabled = idle && routine.enabled, onClick = {
+              store.send(strings.runNowPrompt(routine), fromComposer = false)
+              close()
+            }) { Text(strings.runNow) }
+            TextButton(enabled = idle, onClick = { confirm = true }) {
+              Text(strings.remove, color = MaterialTheme.colorScheme.error)
+            }
+          }
+        }
+      }
+      if (confirm) AlertDialog(
+        onDismissRequest = { confirm = false },
+        title = { Text(ko.word("루틴을 삭제할까요?", "Remove routine?")) },
+        text = { Text(routine.name) },
+        confirmButton = { TextButton(enabled = idle, onClick = {
+          confirm = false
+          store.change(ConsoleRoute.ADMIRAL_ROUTINE_REMOVE, JSONObject().put("routineId", routine.id))
+        }) { Text(strings.remove, color = MaterialTheme.colorScheme.error) } },
+        dismissButton = { TextButton(onClick = { confirm = false }) { Text(ko.word("취소", "Cancel")) } },
+      )
+    }
+    item {
+      TextButton(onClick = clear, enabled = idle, modifier = Modifier.fillMaxWidth()) {
+        Text(ko.word("대화 기록 지우기", "Clear conversation"), color = MaterialTheme.colorScheme.error)
+      }
+    }
+  }
+
+  if (edit) ProfileModelPickerDialog(
+    title = modelTitle, groups = roster.orEmpty(),
+    currentModel = current?.str("model"), currentEffort = current?.str("effort"),
+    currentSpeed = current?.str("speed")?.ifEmpty { "standard" },
+    fallbackLabel = defaults?.coordinateLabel(ko).orEmpty(), resetTitle = ko.word("기본값 복원", "Restore defaults"),
+    strings = ProfileStrings(ko.word("ko", "en")), isSaving = !idle,
+    onDismiss = { edit = false },
+    onApply = { model, effort, speed ->
+      edit = false
+      store.change(ConsoleRoute.ADMIRAL_COORDINATES, coordinatePatch(model, effort, speed))
+    },
+  )
+}
+
+@Composable
+private fun ContextGauge(context: JSONObject?) {
+  val ko = isAppKorean()
+  Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    SectionTitle(ko.word("컨텍스트 사용량", "Context usage"))
+    val window = context?.optLong("window") ?: 0L
+    if (context == null || window <= 0L) {
+      Text(ko.word("사용량이 아직 없어요.", "No context usage yet."), style = MaterialTheme.typography.bodySmall)
+    } else {
+      val used = context.optLong("inputTokens")
+      val ratio = (used.toFloat() / window).coerceIn(0f, 1f)
+      Text("${(ratio * 100).roundToInt()}%  ·  $used / $window " + ko.word("토큰", "tokens"))
+      LinearProgressIndicator(progress = { ratio }, modifier = Modifier.fillMaxWidth())
+      if (context.has("compactAt")) {
+        val percent = (100.0 * context.optLong("compactAt") / window).roundToInt()
+        Text(ko.word("$percent%에 도달하면 대화를 압축해요.", "Context compacts at $percent%."),
+          style = MaterialTheme.typography.bodySmall)
+      }
+    }
+  }
+}

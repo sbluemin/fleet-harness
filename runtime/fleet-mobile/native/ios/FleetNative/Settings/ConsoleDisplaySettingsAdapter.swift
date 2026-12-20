@@ -96,6 +96,7 @@ final class SettingsSessionEnvironment: ObservableObject {
   private var unregisterInvalidations: [@Sendable () -> Void] = []
   private var autoLoadTask: Task<Void, Never>?
   private var extrasLoadTask: Task<Void, Never>?
+  private var stopExperimentsWatch: (() -> Void)?
   private var cancellables: Set<AnyCancellable> = []
 
   init(
@@ -169,6 +170,8 @@ final class SettingsSessionEnvironment: ObservableObject {
 
     for unregister in unregisterInvalidations { unregister() }
     unregisterInvalidations.removeAll()
+    stopExperimentsWatch?()
+    stopExperimentsWatch = nil
     autoLoadTask?.cancel()
     autoLoadTask = nil
     extrasLoadTask?.cancel()
@@ -220,7 +223,10 @@ final class SettingsSessionEnvironment: ObservableObject {
         await self?.displayStore.loadIfNeeded()
       }
     }
-    if activeValid?.accessGrade == .full {
+    if let activeValid, activeValid.accessGrade == .full {
+      stopExperimentsWatch = activeValid.conversationEvents.watchExperiments { [weak self] enabled in
+        self?.displayStore.applyRemoteAdmiralExperiment(enabled)
+      }
       extrasLoadTask = Task { [weak self] in
         guard let self else { return }
         async let statusLoad: Void = self.extrasStore.loadConsoleStatus(force: false)
@@ -406,6 +412,21 @@ final class SettingsSessionEnvironment: ObservableObject {
       #endif
     }
 
+    let experimentsBody: SettingsSectionBodyProvider = { [weak self] _ in
+      #if os(iOS)
+      guard let self else { return AnyView(EmptyView()) }
+      return AnyView(
+        SettingsExperimentsDetailView(
+          appearanceStore: self.appearanceStore,
+          displayStore: self.displayStore,
+          deviceLocaleIdentifier: self.deviceLocaleIdentifier()
+        )
+      )
+      #else
+      return AnyView(EmptyView())
+      #endif
+    }
+
     let sections: [SettingsRegisteredSection] = [
       SettingsRegisteredSection(
         id: "commodore:models",
@@ -440,6 +461,20 @@ final class SettingsSessionEnvironment: ObservableObject {
         keywords: SettingsStrings.connectivityKeywords,
         isAuthorized: isAuthorizedFull,
         handler: .detail(phoneBody: connectivityBody, splitBody: connectivityBody)
+      ),
+      SettingsRegisteredSection(
+        id: "experiments",
+        group: .use,
+        order: 20,
+        title: strings.experimentsTitle,
+        value: displayStore.admiralExperimentProvided
+          ? (displayStore.admiralEnabled ? strings.experimentsAdmiralTitle : strings.experimentsOff)
+          : nil,
+        valueInline: true,
+        icon: .flask,
+        keywords: SettingsStrings.experimentsKeywords,
+        isAuthorized: isAuthorizedFull,
+        handler: .detail(phoneBody: experimentsBody, splitBody: experimentsBody)
       ),
       SettingsRegisteredSection(
         id: "whatsnew",

@@ -32,6 +32,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 internal enum class ConsoleReadRoute(val path: String) {
+  ADMIRAL_STYLE("/api/v1/admiral/style"),
   STATUS("/api/v1/status"),
   QUOTA("/api/v1/quota/summary"),
   REFRESHED_QUOTA("/api/v1/quota/summary?force=1"),
@@ -42,6 +43,18 @@ internal enum class ConsoleReadRoute(val path: String) {
 }
 
 enum class ConsoleRoute(internal val path: String) {
+  ADMIRAL_ANSWER_ASK("/api/v1/admiral/answer-ask"),
+  ADMIRAL_REPORT_LEVEL("/api/v1/admiral/report-level"),
+  ADMIRAL_COORDINATES("/api/v1/admiral/coordinates"),
+  ADMIRAL_ROUTINE_TOGGLE("/api/v1/admiral/routine-toggle"),
+  ADMIRAL_ROUTINE_REMOVE("/api/v1/admiral/routine-remove"),
+  ADMIRAL_STATE("/api/v1/admiral/state"),
+  ADMIRAL_TRANSCRIPT("/api/v1/admiral/transcript"),
+  ADMIRAL_MESSAGE("/api/v1/admiral/message"),
+  ADMIRAL_STOP("/api/v1/admiral/stop"),
+  ADMIRAL_CLEAR("/api/v1/admiral/clear"),
+  ADMIRAL_ACKNOWLEDGE("/api/v1/admiral/acknowledge"),
+  ADMIRAL_TASK_HISTORY("/api/v1/admiral/task-history"),
   TRANSCRIPT("/api/v1/commodore/transcript"),
   MESSAGE("/api/v1/commodore/message"),
   TASK_FORCE_LIST("/api/v1/taskforce/list"),
@@ -254,6 +267,17 @@ class ConsoleSessionHandle internal constructor(
       503 -> throw FleetException(FleetErrorCode.SERVER_BUSY, httpStatus = 503)
       else -> throw FleetException(FleetErrorCode.UNREACHABLE, httpStatus = status)
     }
+  }
+
+  internal suspend fun readAdmiralStyle() = consoleRead(ConsoleReadRoute.ADMIRAL_STYLE)
+
+  // Preserve the other experiments. The server replaces omitted model preferences with defaults.
+  internal suspend fun setAdmiralEnabled(enabled: Boolean): ConsoleJSONResponse {
+    val current = readDisplaySettings()
+    if (current.status !in 200..299) return current
+    val experiments = JSONObject(current.body.decodeToString()).getJSONObject("experiments")
+    experiments.put("admiral", enabled)
+    return displaySettings(JSONObject().put("experiments", experiments).toString())
   }
 
   internal suspend fun readConsoleStatus() = consoleRead(ConsoleReadRoute.STATUS)

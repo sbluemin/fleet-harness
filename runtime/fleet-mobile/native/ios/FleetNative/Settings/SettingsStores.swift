@@ -89,6 +89,7 @@ final class DisplaySettingsStore: ObservableObject {
   @Published private(set) var state: DisplaySettingsValue?
   @Published private(set) var languageProvided: Bool = false
   @Published private(set) var lightMotionProvided: Bool = false
+  @Published private(set) var admiralExperimentProvided: Bool = false
   @Published private(set) var savingFields: Set<DisplaySettingsField> = []
   @Published private(set) var fieldErrors: [DisplaySettingsField: String] = [:]
   @Published private(set) var retryablePayloads: [DisplaySettingsField: DisplaySettingsMutationPayload] = [:]
@@ -113,7 +114,7 @@ final class DisplaySettingsStore: ObservableObject {
   var isSaving: Bool { !savingFields.isEmpty }
 
   var latestError: String? {
-    fieldErrors[.language] ?? fieldErrors[.lightMotion] ?? loadError
+    fieldErrors[.language] ?? fieldErrors[.lightMotion] ?? fieldErrors[.admiralExperiment] ?? loadError
   }
 
   var isReadOnlyOwner: Bool {
@@ -129,6 +130,23 @@ final class DisplaySettingsStore: ObservableObject {
   var appLightMotion: Bool? {
     guard loadStatus == .ready, let state else { return nil }
     return state.lightMotion
+  }
+
+  var admiralEnabled: Bool {
+    guard loadStatus == .ready, let state else { return false }
+    return state.admiralExperiment
+  }
+
+  /// Applies a real-time `settings:experiments` WebSocket update without clobbering an in-flight save.
+  func applyRemoteAdmiralExperiment(_ enabled: Bool) {
+    guard loadStatus == .ready, !savingFields.contains(.admiralExperiment) else { return }
+    if var current = state {
+      if current.admiralExperiment != enabled {
+        current.admiralExperiment = enabled
+        state = current
+      }
+      admiralExperimentProvided = true
+    }
   }
 
   var moreSnapshotLightMotion: Bool { appLightMotion ?? false }
@@ -151,7 +169,11 @@ final class DisplaySettingsStore: ObservableObject {
     guard loadStatus == .ready, state != nil else { return false }
     guard let session = boundSession, session.canAccessDisplaySettings else { return false }
     guard !savingFields.contains(field) else { return false }
-    return field == .language ? languageProvided : lightMotionProvided
+    switch field {
+    case .language: return languageProvided
+    case .lightMotion: return lightMotionProvided
+    case .admiralExperiment: return admiralExperimentProvided
+    }
   }
 
   func syncOwner(
@@ -227,6 +249,7 @@ final class DisplaySettingsStore: ObservableObject {
         self.state = decoded.value
         self.languageProvided = decoded.languageProvided
         self.lightMotionProvided = decoded.lightMotionProvided
+        self.admiralExperimentProvided = decoded.admiralExperimentProvided
         if decoded.languageProvided {
           FleetAppLanguage.recordConfirmedPreference(decoded.value.language)
         }
@@ -268,6 +291,14 @@ final class DisplaySettingsStore: ObservableObject {
   }
 
   @discardableResult
+  func setAdmiralExperiment(
+    _ enabled: Bool,
+    expectedEpoch: UInt64? = nil
+  ) async -> Bool {
+    await saveField(.admiralExperiment(enabled), expectedEpoch: expectedEpoch)
+  }
+
+  @discardableResult
   func retry(
     _ field: DisplaySettingsField,
     expectedEpoch: UInt64? = nil
@@ -299,11 +330,13 @@ final class DisplaySettingsStore: ObservableObject {
 
     let previousLanguage = currentState.language
     let previousLightMotion = currentState.lightMotion
+    let previousAdmiral = currentState.admiralExperiment
 
     var optimistic = currentState
     switch payload {
     case .language(let nextLanguage): optimistic.language = nextLanguage
     case .lightMotion(let nextLightMotion): optimistic.lightMotion = nextLightMotion
+    case .admiralExperiment(let nextAdmiral): optimistic.admiralExperiment = nextAdmiral
     }
     state = optimistic
     savingFields.insert(field)
@@ -337,6 +370,7 @@ final class DisplaySettingsStore: ObservableObject {
             merged.language = confirmedLanguage
             FleetAppLanguage.recordConfirmedPreference(confirmedLanguage)
           case .lightMotion(let confirmedLightMotion): merged.lightMotion = confirmedLightMotion
+          case .admiralExperiment(let confirmedAdmiral): merged.admiralExperiment = confirmedAdmiral
           }
           self.state = merged
         }
@@ -356,6 +390,7 @@ final class DisplaySettingsStore: ObservableObject {
           switch field {
           case .language: reverted.language = previousLanguage
           case .lightMotion: reverted.lightMotion = previousLightMotion
+          case .admiralExperiment: reverted.admiralExperiment = previousAdmiral
           }
           self.state = reverted
         }
@@ -386,6 +421,7 @@ final class DisplaySettingsStore: ObservableObject {
     state = nil
     languageProvided = false
     lightMotionProvided = false
+    admiralExperimentProvided = false
     FleetAppLanguage.clearSessionPreference()
     savingFields = []
     fieldErrors = [:]

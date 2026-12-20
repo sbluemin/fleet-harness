@@ -160,6 +160,14 @@
 		CBAD422526D1F525D90FA363 /* CommodoreMapView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A076CB88049CC671D8B4E3A3 /* CommodoreMapView.swift */; };
 		BB0BF718F3116FEDB2327BB8 /* CommodoreMapGraph.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA8ABDA5702E2343C7402112 /* CommodoreMapGraph.swift */; };
 		5A30275F40423E4D9C4EA942 /* CommodoreSessionsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 48B5AB53142AC1F52B119252 /* CommodoreSessionsTests.swift */; };
+		AD0000000000000000000001 /* AdmiralModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD0000000000000000000001 /* AdmiralModels.swift */; };
+		AD0000000000000000000002 /* AdmiralStrings.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD0000000000000000000002 /* AdmiralStrings.swift */; };
+		AD0000000000000000000003 /* AdmiralStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD0000000000000000000003 /* AdmiralStore.swift */; };
+		AD0000000000000000000004 /* AdmiralStarAvatarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD0000000000000000000004 /* AdmiralStarAvatarView.swift */; };
+		AD0000000000000000000005 /* AdmiralDecisionDockView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD0000000000000000000005 /* AdmiralDecisionDockView.swift */; };
+		AD0000000000000000000006 /* AdmiralSheetsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD0000000000000000000006 /* AdmiralSheetsView.swift */; };
+		AD0000000000000000000007 /* AdmiralConversationView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD0000000000000000000007 /* AdmiralConversationView.swift */; };
+		AD0000000000000000000008 /* AdmiralContractTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD0000000000000000000008 /* AdmiralContractTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -329,6 +337,14 @@
 		A076CB88049CC671D8B4E3A3 /* CommodoreMapView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Views/CommodoreMapView.swift"; sourceTree = "<group>"; };
 		AA8ABDA5702E2343C7402112 /* CommodoreMapGraph.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Views/CommodoreMapGraph.swift"; sourceTree = "<group>"; };
 		48B5AB53142AC1F52B119252 /* CommodoreSessionsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommodoreSessionsTests.swift; sourceTree = "<group>"; };
+		BD0000000000000000000001 /* AdmiralModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Admiral/AdmiralModels.swift"; sourceTree = "<group>"; };
+		BD0000000000000000000002 /* AdmiralStrings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Admiral/AdmiralStrings.swift"; sourceTree = "<group>"; };
+		BD0000000000000000000003 /* AdmiralStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Admiral/AdmiralStore.swift"; sourceTree = "<group>"; };
+		BD0000000000000000000004 /* AdmiralStarAvatarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Admiral/AdmiralStarAvatarView.swift"; sourceTree = "<group>"; };
+		BD0000000000000000000005 /* AdmiralDecisionDockView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Admiral/AdmiralDecisionDockView.swift"; sourceTree = "<group>"; };
+		BD0000000000000000000006 /* AdmiralSheetsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Admiral/AdmiralSheetsView.swift"; sourceTree = "<group>"; };
+		BD0000000000000000000007 /* AdmiralConversationView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Admiral/AdmiralConversationView.swift"; sourceTree = "<group>"; };
+		BD0000000000000000000008 /* AdmiralContractTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AdmiralContractTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -362,6 +378,13 @@
 			isa = PBXGroup;
 			children = (
 				0222E34A71BF536AA7B41975 /* AttachmentComposerStore.swift */,
+				BD0000000000000000000001 /* AdmiralModels.swift */,
+				BD0000000000000000000002 /* AdmiralStrings.swift */,
+				BD0000000000000000000003 /* AdmiralStore.swift */,
+				BD0000000000000000000004 /* AdmiralStarAvatarView.swift */,
+				BD0000000000000000000005 /* AdmiralDecisionDockView.swift */,
+				BD0000000000000000000006 /* AdmiralSheetsView.swift */,
+				BD0000000000000000000007 /* AdmiralConversationView.swift */,
 				8AB04EA285E881AA595A4BDB /* AttachmentModels.swift */,
 				3D68FE6E0A2F6B6D96A46FBF /* AttachmentStrings.swift */,
 				3BFA687037C7862C959F8B3E /* AttachmentViews.swift */,
@@ -515,6 +538,7 @@
 				B70000000000000000000009 /* ObjectiveFilesTests.swift */,
 				B1534DFB9ABD534BC92F1ADB /* MoreTests.swift */,
 				9DB3570BB8A76E6E6022F5ED /* SettingsTests.swift */,
+				BD0000000000000000000008 /* AdmiralContractTests.swift */,
 				B20000010000000000000001 /* FleetNativeTests.swift */,
 			);
 			path = FleetNativeTests;
@@ -908,6 +932,13 @@
 				A70000000000000000000005 /* ObjectiveDetailView.swift in Sources */,
 				A70000000000000000000007 /* ObjectiveFiles.swift in Sources */,
 				A70000000000000000000008 /* ObjectiveFilesView.swift in Sources */,
+				AD0000000000000000000001 /* AdmiralModels.swift in Sources */,
+				AD0000000000000000000002 /* AdmiralStrings.swift in Sources */,
+				AD0000000000000000000003 /* AdmiralStore.swift in Sources */,
+				AD0000000000000000000004 /* AdmiralStarAvatarView.swift in Sources */,
+				AD0000000000000000000005 /* AdmiralDecisionDockView.swift in Sources */,
+				AD0000000000000000000006 /* AdmiralSheetsView.swift in Sources */,
+				AD0000000000000000000007 /* AdmiralConversationView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -932,6 +963,7 @@
 				A70000000000000000000009 /* ObjectiveFilesTests.swift in Sources */,
 				E147B8422D895CB8B2692151 /* MoreTests.swift in Sources */,
 				1983ECF1EE889A670EFC659D /* SettingsTests.swift in Sources */,
+				AD0000000000000000000008 /* AdmiralContractTests.swift in Sources */,
 				A20000010000000000000001 /* FleetNativeTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

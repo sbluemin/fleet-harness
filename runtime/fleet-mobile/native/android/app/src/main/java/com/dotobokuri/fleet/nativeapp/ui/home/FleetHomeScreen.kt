@@ -1,6 +1,7 @@
 package com.dotobokuri.fleet.nativeapp.ui.home
 
 import androidx.activity.compose.PredictiveBackHandler
+import com.dotobokuri.fleet.nativeapp.admiral.*
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.EnterTransition
@@ -25,6 +26,10 @@ import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -61,6 +66,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -266,6 +272,10 @@ internal fun FleetHomeScreen(
   key(model.scopeKey) {
     val scopeState = remember(navigationStore, model.scopeKey) {
       navigationStore.scopeFor(model.scopeKey)
+    }
+    val admiral = LocalAdmiral.current
+    LaunchedEffect(admiral, admiral?.enabled) {
+      if (admiral == null || admiral.enabled == false) scopeState.disableAdmiral()
     }
     val reducedMotion = systemReducedMotion || (morePorts?.display?.lightMotion == true)
     val haptic = LocalHapticFeedback.current
@@ -564,7 +574,7 @@ internal fun FleetHomeScreen(
             )
           }
           skipNextConversationPopAnim = true
-          scopeState.returnToHome()
+          scopeState.leaveConversation()
           conversationBackAnimatable.snapTo(0f)
         } catch (_: CancellationException) {
           val current = conversationBackAnimatable.value
@@ -630,7 +640,7 @@ internal fun FleetHomeScreen(
       val handleCloseTaskForce: (TaskForceVisit) -> Unit = { visit ->
         if (onCloseTaskForce?.invoke(visit) == true) {
           clearFocusAndKeyboard()
-          scopeState.returnToHome()
+          scopeState.leaveConversation()
         }
       }
 
@@ -648,6 +658,35 @@ internal fun FleetHomeScreen(
           drawerController.close(reducedMotion = reducedMotion)
         }
       }
+
+      val admiralNav = if (admiral?.enabled == true) AdmiralNavigation(
+        store = admiral,
+        open = open@{
+          if (activeTaskForceVisit != null && onCloseTaskForce?.invoke(activeTaskForceVisit) != true) return@open
+          if (isCoveredByOverlay) onDismissOverlay?.invoke()
+          if (attentionBridge?.isFullListOpen == true) attentionBridge.closeFullList()
+          moreController.cancelPendingDrawerAction()
+          clearFocusAndKeyboard()
+          scopeState.openAdmiral()
+          if (drawerController.isVisible) drawerController.close(reducedMotion = reducedMotion)
+        },
+        commodore = { id ->
+          val owner = model.commodores.firstOrNull { it.id == id }
+          if (owner != null && session.isValid) {
+            handleSelectCommodore(owner)
+            scopeState.rememberAdmiralOrigin()
+          } else admiral.error = "unavailable"
+        },
+        taskforce = { id ->
+          if (tfGeneration != null && handleOpenTaskForce(id, tfGeneration)) {
+            scopeState.rememberAdmiralOrigin()
+          } else admiral.error = "unavailable"
+        },
+        objective = { cid, oid ->
+          clearFocusAndKeyboard()
+          if (onOpenObjective?.invoke(cid, oid) != true) admiral.error = "unavailable"
+        },
+      ) else null
 
       val handleOpenCommodoreFromTaskForce: (TaskForceVisit, String) -> Unit = { visit, commodoreId ->
         model.commodores.firstOrNull { it.id == commodoreId }?.let { owner ->
@@ -768,7 +807,7 @@ internal fun FleetHomeScreen(
           HomeTab.CONVERSATION -> {
             if (activeTaskForceVisit != null) {
               // Keep active TaskForce room visible when tapping Conversation tab.
-            } else if (selectedCommodore != null) {
+            } else if (selectedCommodore != null || scopeState.admiralSelected) {
               scopeState.selectTab(HomeTab.CONVERSATION)
             } else {
               clearFocusAndKeyboard()
@@ -863,6 +902,7 @@ internal fun FleetHomeScreen(
                 )
               } else {
                 SplitHomeLayout(
+                  admiralNav = admiralNav,
                   model = model,
                   scopeState = scopeState,
                   selectedCommodore = selectedCommodore,
@@ -910,12 +950,13 @@ internal fun FleetHomeScreen(
                   onOpenObjective = handleOpenObjectiveFromHome,
                   onReturnToHome = {
                     clearFocusAndKeyboard()
-                    scopeState.returnToHome()
+                    scopeState.leaveConversation()
                   },
                 )
               }
             } else {
               SinglePaneHomeLayout(
+                admiralNav = admiralNav,
                 model = model,
                 scopeState = scopeState,
                 selectedCommodore = selectedCommodore,
@@ -957,7 +998,7 @@ internal fun FleetHomeScreen(
                 onOpenObjective = handleOpenObjectiveFromHome,
                 onReturnToHome = {
                   clearFocusAndKeyboard()
-                  scopeState.returnToHome()
+                  scopeState.leaveConversation()
                 },
               )
             }
@@ -1039,6 +1080,7 @@ internal fun FleetHomeScreen(
         }
         MongleVisibilityGroup(covered = !drawerVisible || avatarsOffscreen) {
           HomeGlassDrawerOverlay(
+            admiralNav = admiralNav,
             modifier = Modifier
               .graphicsLayer {
                 translationX = if (drawerVisible) 0f else -size.width
@@ -1065,7 +1107,7 @@ internal fun FleetHomeScreen(
               drawerController.close(reducedMotion = reducedMotion)
             },
             onSelectConversation = {
-              if (activeTaskForceVisit != null || selectedCommodore != null) {
+              if (activeTaskForceVisit != null || selectedCommodore != null || scopeState.admiralSelected) {
                 moreController.cancelPendingDrawerAction()
                 handleSelectTab(HomeTab.CONVERSATION)
                 drawerController.close(reducedMotion = reducedMotion)
@@ -1416,6 +1458,7 @@ private fun HomeConversationPane(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SinglePaneHomeLayout(
+  admiralNav: AdmiralNavigation?,
   model: HomeUiModel,
   scopeState: HomeScopeState,
   selectedCommodore: CommodoreItem?,
@@ -1502,19 +1545,29 @@ private fun SinglePaneHomeLayout(
       ) { tab ->
         when (tab) {
           HomeTab.HOME -> {
-            Box(modifier = Modifier.fillMaxSize()) {
+            // The bar owns the status inset and its measured height, including a scaled console pill.
+            // Keep the scroll viewport below it even when a fold restores a nonzero list offset.
+            Column(
+              Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
+            ) {
+              HomeFloatingTopBar(
+                consoleLabel = model.consoleLabel,
+                connectionStatus = model.connectionStatus,
+                onOpenDrawer = onOpenDrawer,
+                onOpenConsoleManager = onOpenConsoleManager,
+                onOpenCreate = onOpenCreate,
+              )
               PullToRefreshBox(
                 isRefreshing = model.isRefreshing,
                 onRefresh = onRefresh,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.weight(1f).fillMaxWidth().clipToBounds(),
               ) {
                 LazyColumn(
                   state = scopeState.homeListState,
-                  modifier = Modifier
-                    .fillMaxSize()
-                    .statusBarsPadding(),
-                  contentPadding = PaddingValues(top = 64.dp, bottom = 24.dp),
+                  modifier = Modifier.fillMaxSize(),
+                  contentPadding = PaddingValues(bottom = 24.dp),
                 ) {
+                  admiralEntry(admiralNav)
                   if (attention != null && attentionRows.isNotEmpty()) {
                     item(key = "__home_attention_summary__") {
                       AttentionPhoneSummarySection(
@@ -1573,21 +1626,14 @@ private fun SinglePaneHomeLayout(
                   )
                 }
               }
-
-              HomeFloatingTopBar(
-                consoleLabel = model.consoleLabel,
-                connectionStatus = model.connectionStatus,
-                onOpenDrawer = onOpenDrawer,
-                onOpenConsoleManager = onOpenConsoleManager,
-                onOpenCreate = onOpenCreate,
-                modifier = Modifier.align(Alignment.TopCenter),
-              )
             }
           }
 
           HomeTab.CONVERSATION -> {
             val active = selectedCommodore
-            if (active != null) {
+            if (scopeState.admiralSelected) {
+              admiralNav?.let { AdmiralConversation(it, reducedMotion, onReturnToHome, onOpenDrawer) }
+            } else if (active != null) {
               HomeConversationPane(
                 consoleId = model.activeConsoleId,
                 commodore = active,
@@ -1635,7 +1681,7 @@ private fun SinglePaneHomeLayout(
     }
 
     // Under a conversation the bar continues the chat page without a seam, as in 6272638ac.
-    val underConversation = scopeState.activeTab == HomeTab.CONVERSATION && selectedCommodore != null
+    val underConversation = scopeState.activeTab == HomeTab.CONVERSATION && (selectedCommodore != null || scopeState.admiralSelected)
     HomeBottomTabBar(
       activeTab = scopeState.activeTab,
       reducedMotion = reducedMotion,
@@ -1652,6 +1698,7 @@ private fun SinglePaneHomeLayout(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SplitHomeLayout(
+  admiralNav: AdmiralNavigation?,
   model: HomeUiModel,
   scopeState: HomeScopeState,
   selectedCommodore: CommodoreItem?,
@@ -1763,6 +1810,7 @@ private fun SplitHomeLayout(
           modifier = Modifier.fillMaxSize(),
           contentPadding = PaddingValues(top = 4.dp, bottom = 16.dp),
         ) {
+          admiralEntry(admiralNav)
           homeCommodoreListItems(
             model = model,
             selectedCommodoreId = selectedCommodore?.id,
@@ -1835,6 +1883,9 @@ private fun SplitHomeLayout(
                 onLaunchHoistedPicker = onLaunchTaskForcePicker,
               )
             }
+          }
+          scopeState.activeTab == HomeTab.CONVERSATION && scopeState.admiralSelected -> {
+            admiralNav?.let { AdmiralConversation(it, reducedMotion, onReturnToHome, onOpenDrawer) }
           }
           scopeState.activeTab == HomeTab.CONVERSATION && selectedCommodore != null -> {
             HomeConversationPane(
