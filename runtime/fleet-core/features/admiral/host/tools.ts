@@ -20,7 +20,7 @@ import type {
 import { routineScheduleSchema } from "../../commodore/host/schemas/types.js";
 import { nextRoutineAt } from "../../commodore/shared/routines.js";
 import type { AdmiralCommodorePort, AdmiralObjectivesPort } from "./ports.js";
-import { detailPage, listPage, preview } from "./tool-pages.js";
+import { detailPage, listPage, preview, type AdmiralPages } from "./tool-pages.js";
 import type { AdmiralStore } from "./store.js";
 
 function okResult(value: unknown) {
@@ -97,7 +97,7 @@ export interface AdmiralToolDeps {
   readonly inHumanTurn: () => boolean;
   readonly reporting: () => boolean;
   readonly onChecked: (id: string) => void;
-  readonly delegationPages: Map<string, { detail: object; next: number; token?: string }>;
+  readonly pages: AdmiralPages;
   readonly onDelegationChanged: (delegation: AdmiralDelegation, activity: {
     readonly kind: "delegation_created" | "delegation_updated" | "delegation_completed" | "delegation_attention" | "commodore_reply";
     readonly title: string;
@@ -133,7 +133,7 @@ function delegationSummary(item: AdmiralDelegation) {
     updatedAt: item.updatedAt,
     attentionReason,
     ...(item.openAsks?.length ? { askCount: item.openAsks.length } : {}),
-    ...(item.objectives?.length ? { objectiveCount: item.objectives.length } : {}),
+    ...(item.objectives?.length ? { objectiveCount: item.objectives.length, objective: item.objectives[0] } : {}),
   };
 }
 
@@ -282,14 +282,18 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
         const list = deps.store.listDelegations()
           .filter((d) => !needle || d.request.toLowerCase().includes(needle) || d.commodoreAlias.toLowerCase().includes(needle))
           .sort((a, b) => b.createdAt - a.createdAt || a.id.localeCompare(b.id));
-        return okResult(listPage("delegations", list, input.offset ?? 0,
-          (item) => delegationSummary(refreshDelegationFromLive(item).delegation)));
+        return okResult(listPage("delegations", list, input.offset ?? 0, (item) => {
+          const { delegation, replies } = refreshDelegationFromLive(item);
+          // Once settled, the monitor returns only the persisted summary.
+          if (replies.length && delegation.status === "completed") deps.pages.replies.set(item.id, replies);
+          return delegationSummary(delegation);
+        }));
       }
       const id = input.delegationId;
       const initial = deps.store.getDelegation(id);
       if (!initial) return errorResult("unknown_delegation");
 
-      const page = deps.delegationPages.get(id);
+      const page = deps.pages.delegations.get(id);
       // A refresh can settle the task. Subsequent refreshes no longer carry
       // its replies, so finish this turn's verified snapshot consecutively.
       if (input.offset && (!page || page.next !== input.offset || page.token !== deps.store.tracking(id).pending)) {
@@ -316,15 +320,15 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
           ? rest : { ...rest, objectives };
         detail = {
           delegation, commodorePhase: snapshot.commodorePhase, openAsks: snapshot.openAsks,
-          objectives: snapshot.objectives, replies: snapshot.replies,
+          objectives: snapshot.objectives, replies: deps.pages.replies.get(id) ?? snapshot.replies,
         };
       }
       if (deps.stopping() || deps.reporting()) return errorResult("admiral_read_only");
       const result = detailPage(detail, input.offset ?? 0);
       if ("nextOffset" in result && typeof result.nextOffset === "number") {
-        deps.delegationPages.set(id, { detail, next: result.nextOffset, token: deps.store.tracking(id).pending });
+        deps.pages.delegations.set(id, { detail, next: result.nextOffset, token: deps.store.tracking(id).pending });
       } else {
-        deps.delegationPages.delete(id);
+        deps.pages.delegations.delete(id);
         deps.onChecked(id);
       }
       return okResult(result);
@@ -340,13 +344,23 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
       limit: z.number().int().min(1).max(100).optional(),
     }).strict(),
     ({ commodoreId, offset = 0, ...options }) => {
-      const read = deps.commodores.readCommodore(commodoreId, options);
+      const key = JSON.stringify([commodoreId, options.afterSeq, options.limit]);
+      const page = deps.pages.conversations.get(key);
+      if (offset && page?.next !== offset) return errorResult("restart_from_first_page");
+      const read = deps.commodores.readCommodore(commodoreId, offset ? { stateOnly: true } : options);
       if (!read) return errorResult("unknown_commodore");
       const { alias, phase, step, acceptsMessage, entries, openAsks } = read;
-      return okResult(detailPage({
+      const detail = offset && page ? page.detail : {
         commodoreId, alias, phase, step, acceptsMessage,
         openAsks, entries: [...entries].sort((a, b) => b.seq - a.seq),
-      }, offset));
+      };
+      const result = detailPage(detail, offset);
+      if ("nextOffset" in result && typeof result.nextOffset === "number") {
+        deps.pages.conversations.set(key, { detail, next: result.nextOffset });
+      } else {
+        deps.pages.conversations.delete(key);
+      }
+      return okResult(result);
     },
   );
 

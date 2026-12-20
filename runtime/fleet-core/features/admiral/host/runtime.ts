@@ -39,7 +39,8 @@ import type { ConsoleResidentAgentHost, ConsoleResidentSession } from "../../exe
 import type { ModelRosterHost } from "../../models/host/model-ports.js";
 import type { AdmiralCommodorePort, AdmiralObjectivesPort } from "./ports.js";
 import type { AdmiralStore } from "./store.js";
-import { createAdmiralPluginTool, createAdmiralTools, type AdmiralToolDeps } from "./tools.js";
+import { AdmiralPages } from "./tool-pages.js";
+import { createAdmiralPluginTool, createAdmiralTools } from "./tools.js";
 
 const MCP_PREFIX = /^mcp__[^_]+(?:_[^_]+)*__/;
 
@@ -153,7 +154,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
   let openUIFeedback: string | null = null;
   const turnText: string[] = [];
   const checked = new Map<string, string>();
-  const delegationPages: AdmiralToolDeps["delegationPages"] = new Map();
+  const pages = new AdmiralPages();
   let reportTimer: ReturnType<typeof setTimeout> | null = null;
   let reportDue = false;
   let reportWindow: "normal" | "urgent" | "peers" = "normal";
@@ -390,7 +391,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
     currentSourceMessageSeq: () => activeSourceMessageSeq,
     reporting: () => activeReport.length > 0,
     inHumanTurn: () => activeHuman,
-    delegationPages,
+    pages,
     onChecked: (id) => {
       const token = deps.store.tracking(id).pending;
       if (activeHuman && token) checked.set(id, token);
@@ -753,7 +754,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       activeReport = [];
       activeHuman = false;
       turnActive = false;
-      delegationPages.clear();
+      pages.clear();
       activeTurnId = undefined;
       activeSourceMessageSeq = undefined;
       currentStep = null;

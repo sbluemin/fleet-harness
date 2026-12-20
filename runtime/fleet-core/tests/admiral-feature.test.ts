@@ -266,23 +266,33 @@ describe("experimental Admiral feature contract", () => {
               { seq: ++commodoreSeq, at: Date.now(), kind: "result", outcome: "ok", admiralDelegationId: delegationId,
                 delegationReport: { status: "completed", summary: "All backend checks green." } },
             ];
-            let offset = 0;
-            let reply = "";
-            do {
-              const checked = await checkTool.execute({ delegationId, offset }, toolCtx) as ToolRes;
-              expect(checked.isError).toBe(false);
-              const page = checked.structuredContent as {
-                parts: { path: (string | number)[]; value: string }[];
-                nextOffset?: number;
-              };
-              for (const part of page.parts) {
-                if (part.path.join(".") === "replies.0.text") reply += part.value;
+            // A list refresh can be the first observer of completion.
+            await checkTool.execute({}, toolCtx);
+            const readLongText = async (tool: ConsoleMcpTool, args: object, field: string, afterFirst?: () => void) => {
+              let offset = 0;
+              let text = "";
+              for (;;) {
+                const result = await tool.execute({ ...args, offset }, toolCtx) as ToolRes;
+                expect(result.isError).toBe(false);
+                const page = result.structuredContent as {
+                  parts: { path: (string | number)[]; value: string }[];
+                  nextOffset?: number;
+                };
+                for (const part of page.parts) {
+                  if (part.path.join(".") === field) text += part.value;
+                }
+                if (page.nextOffset === undefined) return text;
+                if (!offset) afterFirst?.();
+                expect(page.nextOffset).toBeGreaterThan(offset);
+                offset = page.nextOffset;
               }
-              if (page.nextOffset === undefined) break;
-              expect(page.nextOffset).toBeGreaterThan(offset);
-              offset = page.nextOffset;
-            } while (true);
-            expect(reply).toBe(longReply);
+            };
+            expect(await readLongText(checkTool, { delegationId }, "replies.0.text")).toBe(longReply);
+            const readTool = capturedTools.find((t) => t.name === "admiral_read_commodore")!;
+            const original = await readLongText(readTool, { commodoreId }, "entries.2.text", () => {
+              commodoreReplies = [{ kind: "text", seq: ++commodoreSeq, at: Date.now(), text: "newer ".repeat(1800) }];
+            });
+            expect(original).toBe(longReply);
 
             await updateTool.execute({
               delegationId,

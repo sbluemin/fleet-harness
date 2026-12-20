@@ -1,3 +1,21 @@
+import type { DelegationMonitor } from "./delegations.js";
+
+type PendingPage = { detail: object; next: number };
+
+// Only the current Admiral turn can resume a snapshot. No transcript data
+// is written to disk or encoded into a caller-controlled continuation.
+export class AdmiralPages {
+  readonly delegations = new Map<string, PendingPage & { token?: string }>();
+  readonly replies = new Map<string, ReturnType<DelegationMonitor["refresh"]>["replies"]>();
+  readonly conversations = new Map<string, PendingPage>();
+
+  clear() {
+    this.delegations.clear();
+    this.replies.clear();
+    this.conversations.clear();
+  }
+}
+
 // agy can replace a large result with a file URI. Budget the serialized JSON
 // text, including escapes, independently of the provider's changing threshold.
 export const MAX_RESULT_BYTES = 8_000;
