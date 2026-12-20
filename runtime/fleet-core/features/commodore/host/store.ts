@@ -5,6 +5,19 @@ import { isDeepStrictEqual } from "node:util";
 
 import { canonicalModelId } from "@fleet-console/protocol/features/models/shared/models";
 import { isWorldAdmiralHat, type WorldAdmiralHat } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import {
+  isWorldDistrictStyleVariant,
+  isWorldVillageBiome,
+  isWorldVillageEmblem,
+  isWorldVillageLandmark,
+  MAX_COMMODORE_WORLD_DISTRICTS,
+  MAX_DISTRICT_NOTE_LEN,
+  MAX_WORLD_DISTRICT_KEY_LEN,
+  type WorldDistrictStyleVariant,
+  type WorldVillageBiome,
+  type WorldVillageEmblem,
+  type WorldVillageLandmark,
+} from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
 import { createCommodoreImages } from "./images.js";
 import { hasPendingLegacyIntel, preservePendingLegacyIntel } from "./intel-migration.js";
 import { createCommodoreMemory, writeFileAtomic, type CommodoreMemory } from "./memory.js";
@@ -18,7 +31,7 @@ import { migrateCommodoreState } from "./state-migration.js";
 import type { CommodoreLastMessage } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
 import { unheardWakes, type CommodoreUnheardWakes } from "@fleet-console/protocol/features/commodore/shared/contracts/delivery";
 import { commodoreLastMessage } from "@fleet-console/protocol/features/commodore/shared/last-message";
-import { EMPTY_COMMODORE_STATE, EMPTY_RUN_TOTALS, MAX_DESCRIPTION, MAX_KEPT_ASKS, MAX_OPEN_ASKS, MAX_ASK_REASON, MAX_TRANSCRIPT_PAGE, type CommodoreAsk, type CommodoreCoordinates, type CommodoreEvent, type CommodoreRoutine, type RoutineInput, type RoutineUpdate, MAX_ROUTINES, type CommodoreRunTotals, type CommodoreState, type CommodoreStateChange, type CommodoreTranscriptEntry, type CommodoreTranscriptInput, type CommodoreTranscriptTurnMeta } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
+import { EMPTY_COMMODORE_STATE, EMPTY_RUN_TOTALS, MAX_DESCRIPTION, MAX_KEPT_ASKS, MAX_OPEN_ASKS, MAX_ASK_REASON, MAX_TRANSCRIPT_PAGE, type CommodoreAsk, type CommodoreCoordinates, type CommodoreEvent, type CommodoreRoutine, type RoutineInput, type RoutineUpdate, MAX_ROUTINES, type CommodoreRunTotals, type CommodoreState, type CommodoreStateChange, type CommodoreTranscriptEntry, type CommodoreTranscriptInput, type CommodoreTranscriptTurnMeta, type CommodoreWorldState } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { commodoreStateSchema, commodoreTranscriptEntrySchema, routineInputSchema } from "./schemas/types.js";
 
 /**
@@ -67,10 +80,17 @@ export interface CommodoreStore {
   setTheaters(commodoreId: string, rows: readonly { readonly path: string }[]): CommodoreState;
   announceCreated(commodoreId: string): void;
   setAlias(commodoreId: string, alias: string | null): CommodoreState;
-  /** 더 월드 공유 외형(`world.giftHat`) 원자 병합 저장. 산타모자는 거부하며 사령관 턴을 깨우지 않는다. */
+  /** 더 월드 공유 외형·마을 꾸미기(`world.*`) 원자 병합 저장. 산타모자는 거부하며 사령관 턴을 깨우지 않는다. */
   setWorld(
     commodoreId: string,
-    patch: { readonly giftHat?: WorldAdmiralHat | null },
+    patch: {
+      readonly giftHat?: WorldAdmiralHat | null | undefined;
+      readonly villageBiome?: WorldVillageBiome | null | undefined;
+      readonly villageLandmark?: WorldVillageLandmark | null | undefined;
+      readonly villageEmblem?: WorldVillageEmblem | null | undefined;
+      readonly districtStyle?: Readonly<Record<string, WorldDistrictStyleVariant | null>> | null | undefined;
+      readonly districtNote?: Readonly<Record<string, string | null>> | null | undefined;
+    },
     options?: { readonly ifUnset?: boolean },
   ): { readonly state: CommodoreState; readonly changed: boolean };
   routineAdd(commodoreId: string, input: RoutineInput): CommodoreRoutine;
@@ -339,19 +359,137 @@ export function createCommodoreStore(options: CommodoreStoreOptions): CommodoreS
     },
     setWorld(commodoreId, patch, setOptions) {
       const current = load(commodoreId);
-      if (!Object.hasOwn(patch, "giftHat") || patch.giftHat === undefined) {
+      const prevWorld: CommodoreWorldState = current.world ?? {};
+      const nextWorld: CommodoreWorldState = {
+        ...prevWorld,
+        ...(prevWorld.districtStyle ? { districtStyle: { ...prevWorld.districtStyle } } : {}),
+        ...(prevWorld.districtNote ? { districtNote: { ...prevWorld.districtNote } } : {}),
+      };
+      let changed = false;
+
+      if (Object.hasOwn(patch, "giftHat") && patch.giftHat !== undefined) {
+        if (patch.giftHat !== null && !isWorldAdmiralHat(patch.giftHat)) {
+          throw new CommodoreStoreError("invalid_request");
+        }
+        if (!(setOptions?.ifUnset && prevWorld.giftHat !== undefined) && prevWorld.giftHat !== patch.giftHat) {
+          nextWorld.giftHat = patch.giftHat;
+          changed = true;
+        }
+      }
+      if (Object.hasOwn(patch, "villageBiome") && patch.villageBiome !== undefined) {
+        if (patch.villageBiome !== null && !isWorldVillageBiome(patch.villageBiome)) {
+          throw new CommodoreStoreError("invalid_request");
+        }
+        if (!(setOptions?.ifUnset && prevWorld.villageBiome !== undefined) && prevWorld.villageBiome !== patch.villageBiome) {
+          nextWorld.villageBiome = patch.villageBiome;
+          changed = true;
+        }
+      }
+      if (Object.hasOwn(patch, "villageLandmark") && patch.villageLandmark !== undefined) {
+        if (patch.villageLandmark !== null && !isWorldVillageLandmark(patch.villageLandmark)) {
+          throw new CommodoreStoreError("invalid_request");
+        }
+        if (!(setOptions?.ifUnset && prevWorld.villageLandmark !== undefined) && prevWorld.villageLandmark !== patch.villageLandmark) {
+          nextWorld.villageLandmark = patch.villageLandmark;
+          changed = true;
+        }
+      }
+      if (Object.hasOwn(patch, "villageEmblem") && patch.villageEmblem !== undefined) {
+        if (patch.villageEmblem !== null && !isWorldVillageEmblem(patch.villageEmblem)) {
+          throw new CommodoreStoreError("invalid_request");
+        }
+        if (!(setOptions?.ifUnset && prevWorld.villageEmblem !== undefined) && prevWorld.villageEmblem !== patch.villageEmblem) {
+          nextWorld.villageEmblem = patch.villageEmblem;
+          changed = true;
+        }
+      }
+      if (Object.hasOwn(patch, "districtStyle") && patch.districtStyle !== undefined) {
+        if (patch.districtStyle === null) {
+          if (!(setOptions?.ifUnset && prevWorld.districtStyle !== undefined)) {
+            if (prevWorld.districtStyle === undefined || Object.keys(prevWorld.districtStyle).length > 0) {
+              nextWorld.districtStyle = {};
+              changed = true;
+            }
+          }
+        } else {
+          if (typeof patch.districtStyle !== "object" || Array.isArray(patch.districtStyle)) {
+            throw new CommodoreStoreError("invalid_request");
+          }
+          for (const [key, value] of Object.entries(patch.districtStyle)) {
+            if (key.length === 0 || key.length > MAX_WORLD_DISTRICT_KEY_LEN) {
+              throw new CommodoreStoreError("invalid_request");
+            }
+            if (value !== null && !isWorldDistrictStyleVariant(value)) {
+              throw new CommodoreStoreError("invalid_request");
+            }
+          }
+          if (!(setOptions?.ifUnset && prevWorld.districtStyle !== undefined)) {
+            const merged: Record<string, WorldDistrictStyleVariant> = { ...(prevWorld.districtStyle ?? {}) };
+            for (const [key, value] of Object.entries(patch.districtStyle)) {
+              if (value === null) {
+                delete merged[key];
+              } else {
+                merged[key] = value;
+              }
+            }
+            if (Object.keys(merged).length > MAX_COMMODORE_WORLD_DISTRICTS) {
+              throw new CommodoreStoreError("invalid_request");
+            }
+            if (prevWorld.districtStyle === undefined || !isDeepStrictEqual(prevWorld.districtStyle, merged)) {
+              nextWorld.districtStyle = merged;
+              changed = true;
+            }
+          }
+        }
+      }
+      if (Object.hasOwn(patch, "districtNote") && patch.districtNote !== undefined) {
+        if (patch.districtNote === null) {
+          if (!(setOptions?.ifUnset && prevWorld.districtNote !== undefined)) {
+            if (prevWorld.districtNote === undefined || Object.keys(prevWorld.districtNote).length > 0) {
+              nextWorld.districtNote = {};
+              changed = true;
+            }
+          }
+        } else {
+          if (typeof patch.districtNote !== "object" || Array.isArray(patch.districtNote)) {
+            throw new CommodoreStoreError("invalid_request");
+          }
+          for (const [key, value] of Object.entries(patch.districtNote)) {
+            if (key.length === 0 || key.length > MAX_WORLD_DISTRICT_KEY_LEN) {
+              throw new CommodoreStoreError("invalid_request");
+            }
+            if (value !== null && typeof value !== "string") {
+              throw new CommodoreStoreError("invalid_request");
+            }
+          }
+          if (!(setOptions?.ifUnset && prevWorld.districtNote !== undefined)) {
+            const merged: Record<string, string> = { ...(prevWorld.districtNote ?? {}) };
+            for (const [key, value] of Object.entries(patch.districtNote)) {
+              if (value === null) {
+                delete merged[key];
+              } else {
+                const trimmed = value.trim().slice(0, MAX_DISTRICT_NOTE_LEN);
+                if (trimmed) {
+                  merged[key] = trimmed;
+                } else {
+                  delete merged[key];
+                }
+              }
+            }
+            if (Object.keys(merged).length > MAX_COMMODORE_WORLD_DISTRICTS) {
+              throw new CommodoreStoreError("invalid_request");
+            }
+            if (prevWorld.districtNote === undefined || !isDeepStrictEqual(prevWorld.districtNote, merged)) {
+              nextWorld.districtNote = merged;
+              changed = true;
+            }
+          }
+        }
+      }
+
+      if (!changed) {
         return { state: current, changed: false };
       }
-      if (patch.giftHat !== null && !isWorldAdmiralHat(patch.giftHat)) {
-        throw new CommodoreStoreError("invalid_request");
-      }
-      if (setOptions?.ifUnset && current.world?.giftHat !== undefined) {
-        return { state: current, changed: false };
-      }
-      if (current.world?.giftHat === patch.giftHat) {
-        return { state: current, changed: false };
-      }
-      const nextWorld = { ...(current.world ?? {}), giftHat: patch.giftHat };
       const saved = commit(commodoreId, { ...current, world: nextWorld }, "world", undefined, { wake: false });
       return { state: saved, changed: true };
     },

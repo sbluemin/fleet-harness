@@ -349,7 +349,7 @@ export function installCommodoreList(events: ClientConsoleEventsCapability): () 
       if (idx !== -1) {
         const current = bucket.commodores[idx]!;
         const nextWorld = event.state.world;
-        if (current.world?.giftHat !== nextWorld?.giftHat) {
+        if (JSON.stringify(current.world ?? null) !== JSON.stringify(nextWorld ?? null)) {
           const nextRows = bucket.commodores.slice();
           nextRows[idx] = nextWorld ? { ...current, world: nextWorld } : { ...current, world: undefined };
           bucket.commodores = nextRows;

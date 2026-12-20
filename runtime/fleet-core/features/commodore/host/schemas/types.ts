@@ -4,6 +4,14 @@ import { isExperimentModelId } from "@fleet-console/protocol/features/settings/s
 import { normalizeCommodoreAlias } from "@fleet-console/protocol/features/commodore/shared/alias";
 import { WORLD_ADMIRAL_HATS } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import {
+  MAX_COMMODORE_WORLD_DISTRICTS,
+  MAX_DISTRICT_NOTE_LEN,
+  MAX_WORLD_DISTRICT_KEY_LEN,
+  WORLD_VILLAGE_BIOMES,
+  WORLD_VILLAGE_EMBLEMS,
+  WORLD_VILLAGE_LANDMARKS,
+} from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
+import {
   MAX_DECISION_ANSWER,
   MAX_DECISION_DESCRIPTION,
   MAX_DECISION_LABEL,
@@ -81,8 +89,20 @@ export const commodoreAskSchema = z.object({
   readAt: z.number().int().nonnegative().optional(),
 }).strict();
 
+const worldDistrictKey = z.string().min(1).max(MAX_WORLD_DISTRICT_KEY_LEN);
+const worldDistrictStyleVariant = z.union([z.literal(0), z.literal(1), z.literal(2)]);
+
 export const commodoreWorldSchema = z.object({
   giftHat: z.enum(WORLD_ADMIRAL_HATS).nullable().optional(),
+  villageBiome: z.enum(WORLD_VILLAGE_BIOMES).nullable().optional(),
+  villageLandmark: z.enum(WORLD_VILLAGE_LANDMARKS).nullable().optional(),
+  villageEmblem: z.enum(WORLD_VILLAGE_EMBLEMS).nullable().optional(),
+  districtStyle: z.record(worldDistrictKey, worldDistrictStyleVariant)
+    .refine((rec) => Object.keys(rec).length <= MAX_COMMODORE_WORLD_DISTRICTS, "too_many_districts")
+    .optional(),
+  districtNote: z.record(worldDistrictKey, z.string().min(1).max(MAX_DISTRICT_NOTE_LEN))
+    .refine((rec) => Object.keys(rec).length <= MAX_COMMODORE_WORLD_DISTRICTS, "too_many_districts")
+    .optional(),
 }).strict();
 
 export const commodoreStateSchema = z.object({

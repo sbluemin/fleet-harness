@@ -5,15 +5,12 @@
  * Three.js 의존성 없는 타입·상수만 분리한다.
  */
 
-export type WorldFishId =
-  | "meadow_minnow"
-  | "golden_koi"
-  | "starlight_trout"
-  | "cherry_loach"
-  | "moon_jelly"
-  | "rainbow_carp"
-  | "star_shell"
-  | "message_bottle";
+import {
+  WORLD_FISH_IDS,
+  type WorldFishId,
+} from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
+
+export { WORLD_FISH_IDS, type WorldFishId };
 
 export type WorldFishRarity = "common" | "rare" | "legendary";
 
@@ -37,5 +34,3 @@ export const WORLD_FISH_SPECS: readonly WorldFishSpec[] = [
   { id: "rainbow_carp", rarity: "legendary", weight: 5, colorHex: 0x34d399 },
   { id: "message_bottle", rarity: "legendary", weight: 6, colorHex: 0xfef08a },
 ];
-
-export const WORLD_FISH_IDS: readonly WorldFishId[] = WORLD_FISH_SPECS.map((s) => s.id);

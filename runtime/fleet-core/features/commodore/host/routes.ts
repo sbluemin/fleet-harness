@@ -36,6 +36,14 @@ import type { CommodoreStore } from "./store.js";
 import type { MemoryConsolidationRequestResult } from "./memory-consolidation-types.js";
 import { COMMODORE_EFFORTS, EMPTY_RUN_TOTALS, MAX_DESCRIPTION, MAX_TRANSCRIPT_PAGE, MAX_TRANSCRIPT_TEXT, type CommodoreRunStatus, type CommodoreState } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { WORLD_ADMIRAL_HATS } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import {
+  MAX_COMMODORE_WORLD_DISTRICTS,
+  MAX_DISTRICT_NOTE_LEN,
+  MAX_WORLD_DISTRICT_KEY_LEN,
+  WORLD_VILLAGE_BIOMES,
+  WORLD_VILLAGE_EMBLEMS,
+  WORLD_VILLAGE_LANDMARKS,
+} from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
 import type { CommodoreCliStatusView } from "@fleet-console/protocol/features/commodore/shared/contracts/cli-status";
 
 /**
@@ -246,9 +254,32 @@ export function createCommodoreRoutes(ctx: CommodoreRouteContext, store: Commodo
       return hooks.deletion.remove(commodoreId, alias, language);
     }, false) },
     { name: "commodore/alias", method: "POST", summary: "Set or clear a Commodore alias by UUID, independently of autonomous work.", handler: json(commodoreRef.extend({ alias: z.union([z.string(), z.null()]).transform(normalizeCommodoreAlias).pipe(z.string().nullable()) }).strict(), ({ commodoreId, alias }) => { read(commodoreId); return view(commodoreId, store.setAlias(commodoreId, alias)); }) },
-    { name: "commodore/world", method: "POST", summary: "Update a Commodore's shared The World state (e.g. giftHat; Santa hat is rejected) with optional ifUnset one-time migration guard.", handler: json(commodoreRef.extend({ giftHat: z.enum(WORLD_ADMIRAL_HATS).nullable(), ifUnset: z.boolean().optional() }).strict(), ({ commodoreId, giftHat, ifUnset }) => {
+    { name: "commodore/world", method: "POST", summary: "Update a Commodore's shared The World state (giftHat, villageBiome, villageLandmark, villageEmblem, districtStyle, districtNote; Santa hat rejected) with optional ifUnset one-time migration guard.", handler: json(commodoreRef.extend({
+      giftHat: z.enum(WORLD_ADMIRAL_HATS).nullable().optional(),
+      villageBiome: z.enum(WORLD_VILLAGE_BIOMES).nullable().optional(),
+      villageLandmark: z.enum(WORLD_VILLAGE_LANDMARKS).nullable().optional(),
+      villageEmblem: z.enum(WORLD_VILLAGE_EMBLEMS).nullable().optional(),
+      districtStyle: z.record(
+        z.string().min(1).max(MAX_WORLD_DISTRICT_KEY_LEN),
+        z.union([z.literal(0), z.literal(1), z.literal(2)]).nullable(),
+      ).refine((rec) => Object.keys(rec).length <= MAX_COMMODORE_WORLD_DISTRICTS, "too_many_districts").nullable().optional(),
+      districtNote: z.record(
+        z.string().min(1).max(MAX_WORLD_DISTRICT_KEY_LEN),
+        z.string().max(MAX_DISTRICT_NOTE_LEN).nullable(),
+      ).refine((rec) => Object.keys(rec).length <= MAX_COMMODORE_WORLD_DISTRICTS, "too_many_districts").nullable().optional(),
+      ifUnset: z.boolean().optional(),
+    }).strict().refine(
+      (data) =>
+        data.giftHat !== undefined
+        || data.villageBiome !== undefined
+        || data.villageLandmark !== undefined
+        || data.villageEmblem !== undefined
+        || data.districtStyle !== undefined
+        || data.districtNote !== undefined,
+      "empty_world_patch",
+    ), ({ commodoreId, ifUnset, ...worldPatch }) => {
       read(commodoreId);
-      const { state, changed } = store.setWorld(commodoreId, { giftHat }, ifUnset ? { ifUnset: true } : undefined);
+      const { state, changed } = store.setWorld(commodoreId, worldPatch, ifUnset ? { ifUnset: true } : undefined);
       return { ...view(commodoreId, state), changed };
     }, false) },
     { name: CONSOLE_ROSTER_PATH.slice("/api/v1/".length), method: "GET", summary: "Read the minimized sidebar roster without opening a remote session.", handler: ({ req, res }) => {

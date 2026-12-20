@@ -2,6 +2,12 @@ import type { ComposerToolReference } from "../../../execution/shared/conversati
 import { AGENT_EFFORTS, type AgentEffort } from "../../../models/shared/models.js";
 import type { ExperimentAideSelection } from "../../../settings/shared/experiments.js";
 import type { WorldAdmiralHat } from "../../../workspace/shared/avatars.js";
+import type {
+  WorldDistrictStyleVariant,
+  WorldVillageBiome,
+  WorldVillageEmblem,
+  WorldVillageLandmark,
+} from "../../../the-world/shared/world-state-contract.js";
 import type { ContextSources, ContextRowOrigin, ContextRowOriginKind } from "../../../workspace/shared/context-origin.js";
 
 /**
@@ -110,6 +116,16 @@ export interface CommodoreAsk {
 export interface CommodoreWorldState {
   /** 더 월드에서 사령관에게 선물한 영속 모자(`null`은 기본 외형; 산타모자는 절대 저장하지 않는다). */
   giftHat?: WorldAdmiralHat | null | undefined;
+  /** 사령관 마을 바이옴 테마(`null`은 기본 자동 배정 복귀). */
+  villageBiome?: WorldVillageBiome | null | undefined;
+  /** 사령관 마을 중앙 랜드마크(`null`은 기본값). */
+  villageLandmark?: WorldVillageLandmark | null | undefined;
+  /** 사령관 마을 문장 아이콘(`null`은 기본값). */
+  villageEmblem?: WorldVillageEmblem | null | undefined;
+  /** 소속 Theater 구역별 건축 양식 바리에이션(`theaterId -> 0 | 1 | 2`). */
+  districtStyle?: Record<string, WorldDistrictStyleVariant> | undefined;
+  /** 소속 Theater 구역별 제독 메모(`theaterId -> note`). */
+  districtNote?: Record<string, string> | undefined;
 }
 
 export interface CommodoreState {

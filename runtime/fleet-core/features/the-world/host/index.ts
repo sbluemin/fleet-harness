@@ -8,10 +8,22 @@ import {
   type WorldMetricsResponse,
 } from "@fleet-console/protocol/features/the-world/shared/world-metrics-contract";
 import {
+  isWorldFishId,
+  MAX_CAUGHT_FISH_COUNT,
+  MAX_FOCUS_DAILY_SESSIONS,
+  MAX_MAILBOX_READ_KEY_LEN,
+  MAX_MAILBOX_READ_KEYS,
+  MAX_PINNED_DESTINATION_LEN,
+  MAX_PINNED_DESTINATIONS,
+  MAX_RELEASED_FISH_COUNT,
   THE_WORLD_CHANNEL,
+  THE_WORLD_PERSISTED_FIELDS,
   THE_WORLD_STATE_PATH,
+  WORLD_FISH_IDS,
+  WORLD_STAMP_IDS,
   WORLD_WEATHER_MODES,
   type TheWorldEvent,
+  type TheWorldStatePatch,
 } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
 import { createTheWorldStateStore, type TheWorldStateStore } from "./state-store.js";
 import {
@@ -78,10 +90,45 @@ const metricsQuerySchema = z.object({
   refresh: z.enum(["0", "1"]).optional(),
 }).strict();
 
-const stateUpdateSchema = z.object({
-  weatherMode: z.enum(WORLD_WEATHER_MODES),
-  ifUnset: z.boolean().optional(),
+const operationFlagSchema = z.object({
+  id: z.string().trim().min(1).max(80),
+  villageId: z.string().trim().min(1).max(160),
+  districtId: z.string().trim().min(1).max(200).optional(),
+  commodoreId: z.string().trim().min(1).max(128),
+  commodoreName: z.string().trim().min(1).max(120),
+  label: z.string().trim().max(80),
+  directive: z.string().max(240),
+  x: z.number().finite(),
+  z: z.number().finite(),
+  createdAt: z.number().finite().nonnegative(),
 }).strict();
+
+const focusDailySessionsSchema = z.object({
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  count: z.number().int().min(0).max(MAX_FOCUS_DAILY_SESSIONS),
+}).strict();
+
+const stateUpdateSchema = z.object({
+  weatherMode: z.enum(WORLD_WEATHER_MODES).optional(),
+  auroraEnabled: z.boolean().optional(),
+  unlockedStamps: z.array(z.enum(WORLD_STAMP_IDS)).max(WORLD_STAMP_IDS.length).optional(),
+  caughtFishCounts: z.record(
+    z.string(),
+    z.number().int().min(1).max(MAX_CAUGHT_FISH_COUNT),
+  ).refine(
+    (rec) => Object.keys(rec).every((key) => isWorldFishId(key)),
+    "invalid_fish_id",
+  ).optional(),
+  releasedFishIds: z.array(z.enum(WORLD_FISH_IDS)).max(MAX_RELEASED_FISH_COUNT).optional(),
+  operationFlag: operationFlagSchema.nullable().optional(),
+  pinnedDestinations: z.array(z.string().trim().min(1).max(MAX_PINNED_DESTINATION_LEN)).max(MAX_PINNED_DESTINATIONS).optional(),
+  mailboxReadKeys: z.array(z.string().min(1).max(MAX_MAILBOX_READ_KEY_LEN)).max(MAX_MAILBOX_READ_KEYS).optional(),
+  focusDailySessions: focusDailySessionsSchema.nullable().optional(),
+  ifUnset: z.boolean().optional(),
+}).strict().refine(
+  (data) => THE_WORLD_PERSISTED_FIELDS.some((field) => data[field] !== undefined),
+  "empty_world_state_patch",
+);
 
 export function createTheWorldFeature(deps: TheWorldFeatureDeps) {
   const scanner = createTheaterMetricsScanner(deps.scanner);
@@ -155,16 +202,19 @@ export function createTheWorldFeature(deps: TheWorldFeatureDeps) {
       deps.http.writeJson(res, 400, { error: "invalid_request" });
       return true;
     }
+    const { ifUnset, ...patchFields } = parsed.data;
+    const patch: TheWorldStatePatch = patchFields;
     try {
       const { response, changed } = stateStore.setState(
-        { weatherMode: parsed.data.weatherMode },
-        parsed.data.ifUnset ? { ifUnset: true } : undefined,
+        patch,
+        ifUnset ? { ifUnset: true } : undefined,
       );
       if (changed && deps.events) {
         const event: TheWorldEvent = {
           op: "state",
           state: response.state,
           persisted: response.persisted,
+          persistedFields: response.persistedFields,
           updatedAt: response.updatedAt,
         };
         deps.events.publish(THE_WORLD_CHANNEL, event);

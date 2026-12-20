@@ -17,7 +17,13 @@ import type {
   WorldTheaterMetrics,
   WorldTheaterStatus,
 } from "@fleet-console/protocol/features/the-world/shared/world-metrics-contract";
-import type { WorldWeatherMode } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
+import type {
+  WorldDistrictStyleVariant,
+  WorldVillageBiome,
+  WorldVillageEmblem,
+  WorldVillageLandmark,
+  WorldWeatherMode,
+} from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
 import type {
   ResolvedWorldActorAppearance,
   WorldActorAppearance,
@@ -58,7 +64,13 @@ export type WorldForegroundContext = "console" | "world";
 
 export type WorldTimeMode = "realtime" | "day" | "sunset" | "night" | "cycle";
 
-export type { WorldWeatherMode };
+export type {
+  WorldDistrictStyleVariant,
+  WorldVillageBiome,
+  WorldVillageEmblem,
+  WorldVillageLandmark,
+  WorldWeatherMode,
+};
 
 export type WorldPlayerEmote = "wave" | "cheer" | "jump";
 
@@ -235,7 +247,7 @@ export interface WorldDistrictSpec {
   readonly tier: WorldDevelopmentTier;
   readonly tierCode: WorldDevelopmentTierCode;
   /** 같은 Tier 안에서의 건축 양식 바리에이션 인덱스 (`0` 기본 / `1` B형 / `2` C형). */
-  readonly styleVariant?: 0 | 1 | 2 | undefined;
+  readonly styleVariant?: WorldDistrictStyleVariant | undefined;
   readonly progress01: number;
   readonly remainingToNext: number;
   readonly nextTierThreshold: number | null;
@@ -253,21 +265,6 @@ export interface WorldDistrictSpec {
   /** 읽기 전용 bounded Git 펄스 요약(브랜치·dirty·워크트리·최근 커밋, 원시 경로 미노출). */
   readonly git?: WorldTheaterGitPulse | undefined;
 }
-
-/** 사령관 마을 분위기(바이옴) 테마. */
-export type WorldVillageBiome = "meadow" | "sakura" | "citadel" | "autumn" | "snow";
-
-/** 사령관 마을 중앙 랜드마크 커스터마이징 종류. */
-export type WorldVillageLandmark =
-  | "default"
-  | "fountain"
-  | "pavilion"
-  | "clocktower"
-  | "campfire-lounge"
-  | "trophy";
-
-/** 사령관 마을 문장(Emblem) 아이콘 종류. */
-export type WorldVillageEmblem = "star" | "compass" | "sword" | "book" | "gear" | "crown";
 
 /** Theater 구역에 꽂는 제독 작전 깃발. */
 export interface WorldDispatchFlag {

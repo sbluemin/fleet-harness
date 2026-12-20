@@ -1,14 +1,60 @@
-import { isWorldAdmiralHat, type WorldAdmiralHat } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import type { CommodoreWorldState } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
+import {
+  isWorldVillageBiome,
+  isWorldVillageEmblem,
+  isWorldVillageLandmark,
+  sanitizeCommodoreDistrictNotes,
+  sanitizeCommodoreDistrictStyles,
+} from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
+import { isWorldAdmiralHat } from "@fleet-console/protocol/features/workspace/shared/avatars";
 
-/** 손상되거나 잘못된 `world` 필드는 안전 폴백으로 정리해 기존 사령관 상태를 보존한다. 산타모자는 절대 허용하지 않는다. */
-function sanitizeCommodoreWorld(raw: unknown): { giftHat: WorldAdmiralHat | null } | undefined {
+/** 손상되거나 잘못된 `world` 필드는 필드별로 안전 폴백해 기존 사령관 상태와 다른 정상 필드를 보존한다. 산타모자는 절대 허용하지 않는다. */
+function sanitizeCommodoreWorld(raw: unknown): CommodoreWorldState | undefined {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
   const world = raw as Record<string, unknown>;
-  if (!Object.hasOwn(world, "giftHat") || world.giftHat === undefined) return undefined;
-  if (world.giftHat === null || isWorldAdmiralHat(world.giftHat)) {
-    return { giftHat: world.giftHat };
+  const out: CommodoreWorldState = {};
+  let hasAny = false;
+
+  if (Object.hasOwn(world, "giftHat") && world.giftHat !== undefined) {
+    if (world.giftHat === null || isWorldAdmiralHat(world.giftHat)) {
+      out.giftHat = world.giftHat;
+      hasAny = true;
+    }
   }
-  return undefined;
+  if (Object.hasOwn(world, "villageBiome") && world.villageBiome !== undefined) {
+    if (world.villageBiome === null || isWorldVillageBiome(world.villageBiome)) {
+      out.villageBiome = world.villageBiome;
+      hasAny = true;
+    }
+  }
+  if (Object.hasOwn(world, "villageLandmark") && world.villageLandmark !== undefined) {
+    if (world.villageLandmark === null || isWorldVillageLandmark(world.villageLandmark)) {
+      out.villageLandmark = world.villageLandmark;
+      hasAny = true;
+    }
+  }
+  if (Object.hasOwn(world, "villageEmblem") && world.villageEmblem !== undefined) {
+    if (world.villageEmblem === null || isWorldVillageEmblem(world.villageEmblem)) {
+      out.villageEmblem = world.villageEmblem;
+      hasAny = true;
+    }
+  }
+  if (Object.hasOwn(world, "districtStyle") && world.districtStyle !== undefined) {
+    const sanitized = sanitizeCommodoreDistrictStyles(world.districtStyle);
+    if (sanitized !== undefined) {
+      out.districtStyle = sanitized;
+      hasAny = true;
+    }
+  }
+  if (Object.hasOwn(world, "districtNote") && world.districtNote !== undefined) {
+    const sanitized = sanitizeCommodoreDistrictNotes(world.districtNote);
+    if (sanitized !== undefined) {
+      out.districtNote = sanitized;
+      hasAny = true;
+    }
+  }
+
+  return hasAny ? out : undefined;
 }
 
 /** 옛 자동 운영·간격·종료 예약은 버린다. 옛 `directive` 키는 `description` 으로 접는다. 나머지는 각 reader의 strict 스키마가 검증한다. */
