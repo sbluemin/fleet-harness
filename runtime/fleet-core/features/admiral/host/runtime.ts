@@ -38,6 +38,7 @@ import type { TaskforceEvent } from "@fleet-console/protocol/features/commodore/
 import { OBJECTIVE_CHANNEL, type ObjectiveEvent } from "@fleet-console/protocol/features/objectives/shared/types";
 import { ResidentRoutineScheduler } from "../../execution/host/agent/resident-routines.js";
 import { contextWindowForModel, createResidentEvents, noteResidentUsage, refreshResidentContext, type ResidentContext, type ResidentTurnSummary } from "../../execution/host/agent/resident-events.js";
+import { readClaimedImages } from "../../execution/host/agent/resident-attachments.js";
 import { MAX_COMMODORE_MESSAGE_IMAGE_BYTES, MAX_COMMODORE_SESSION_IMAGE_BASE64_BYTES } from "@fleet-console/protocol/features/commodore/shared/contracts/attachment-budget";
 import type { AgentEvent, AgentInputBlock, AttachmentHost } from "../../execution/shared/agent.js";
 import { CLAUDE_AUTO_COMPACT_RESERVE } from "../../execution/host/agent/agent-session.js";
@@ -638,10 +639,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       const blocks: AgentInputBlock[] = [];
       let imageBytes = 0;
       if (images) {
-        const files = deps.attachments?.read("admiral", images.messageId);
-        if (!files || files.length !== images.attachmentIds.length || files.some((file, i) => file.id !== images.attachmentIds[i])) {
-          throw new Error("attachment_not_found");
-        }
+        const files = readClaimedImages(deps.attachments, "admiral", images.messageId, images.attachmentIds);
         for (const file of files) {
           const data = Buffer.from(file.bytes).toString("base64");
           imageBytes += data.length;
@@ -1012,10 +1010,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
           throw error;
         }
         try {
-          const files = host.read("admiral", messageId);
-          if (files.length !== attachmentIds.length || files.some((file, i) => file.id !== attachmentIds[i])) {
-            throw new Error("attachment_not_found");
-          }
+          const files = readClaimedImages(host, "admiral", messageId, attachmentIds);
           images = { messageId, attachmentIds, preview: deps.store.images.save("admiral", messageId, files) };
           entry = appendTranscript({ kind: "message", text, references, images });
         } catch (error) {

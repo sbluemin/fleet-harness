@@ -6,6 +6,7 @@ import { commodoreSidebarCommandSchema } from "./schemas/sidebar-layout.js";
 import type { createCommodoreSidebar } from "./sidebar-layout.js";
 import type { HttpSecurityPort } from "@fleet-console/infra/http/host-ports";
 import type { HttpPort } from "@fleet-console/infra/http/host-ports";
+import { readClaimedImages } from "../../execution/host/agent/resident-attachments.js";
 import type { AttachmentHost } from "../../execution/shared/agent.js";
 import type { ExperimentsHost } from "../../settings/shared/experiment-ports.js";
 import type http from "node:http";
@@ -471,8 +472,8 @@ export function createCommodoreRoutes(ctx: CommodoreRouteContext, store: Commodo
       let preview = false;
       if (attachmentIds.length) {
         try {
-          const images = ctx.host.attachments!.read(commodoreId, messageId);
-          if (images.length === attachmentIds.length && images.every((image, index) => image.id === attachmentIds[index])) preview = store.images.save(commodoreId, messageId, images);
+          const images = readClaimedImages(ctx.host.attachments, commodoreId, messageId, attachmentIds);
+          preview = store.images.save(commodoreId, messageId, images);
         } catch { /* 전달용 원본의 수명은 감독자가 그대로 소유한다. */ }
       }
       try {

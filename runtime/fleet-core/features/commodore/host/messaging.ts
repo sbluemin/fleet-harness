@@ -1,13 +1,13 @@
 import { randomUUID } from "node:crypto";
-import { MAX_TRANSCRIPT_TEXT } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
+import { MAX_TRANSCRIPT_TEXT, type CommodoreTranscriptInput } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { MAX_COMMODORE_MESSAGE_IMAGE_BYTES, MAX_COMMODORE_MESSAGE_IMAGES } from "@fleet-console/protocol/features/commodore/shared/contracts/attachment-budget";
-import type { AttachmentHost } from "../../execution/shared/agent.js";
+import { imageByteLength, matchesAttachmentIds, type ResidentImage } from "../../execution/host/agent/resident-attachments.js";
+import { validCommodoreImageId } from "./images.js";
 import { safeErrorCode } from "./errors.js";
 import type { CommodoreStore } from "./store.js";
 import type { TaskforceStore } from "./taskforce/store.js";
 
-type SendableImage = ReturnType<AttachmentHost["read"]>[number];
-export type ForwardedImage = SendableImage;
+export type ForwardedImage = ResidentImage;
 
 export interface CommodoreMessageInput {
   readonly to: string;
@@ -17,11 +17,27 @@ export interface CommodoreMessageInput {
 }
 
 export interface CommodoreMessageTurn {
-  readonly readAttachments: (ids: readonly string[]) => readonly SendableImage[];
-  readonly readBriefImages: (ids: readonly string[]) => readonly SendableImage[];
+  readonly readAttachments: (ids: readonly string[]) => readonly ForwardedImage[];
+  readonly readBriefImages: (ids: readonly string[]) => readonly ForwardedImage[];
 }
 
-const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** 제독 위임과 사령관 연락은 수신 기록이 깨움을 일으키기 전에 사본부터 확보한다. */
+function appendWithImages(
+  store: CommodoreStore,
+  recipient: string,
+  entry: Extract<CommodoreTranscriptInput, { kind: "message" | "received" }> & { messageId: string; imageBytes: number },
+  images: readonly ForwardedImage[],
+  fail: (code: string) => never = (code) => { throw new Error(code); },
+) {
+  if (!store.images.admit(recipient, entry.imageBytes)) return fail("attachment_budget_exceeded");
+  if (!store.images.save(recipient, entry.messageId, images)) return fail("attachment_not_available");
+  try {
+    return store.transcriptAppend(recipient, entry);
+  } catch (error) {
+    try { store.images.remove(recipient, entry.messageId); } catch { /* 다음 정리 때 다시 거둔다. */ }
+    throw error;
+  }
+}
 
 /** 사람 메시지 API와 분리된 사령관 연락. 출처는 호출 세션의 귀속으로 정하고, 받는 기록이 깨움의 원천이다. */
 export function createCommodoreMessenger(deps: {
@@ -37,17 +53,21 @@ export function createCommodoreMessenger(deps: {
     const attachmentIds = input.attachmentIds ?? [];
     if (attachmentIds.length > MAX_COMMODORE_MESSAGE_IMAGES) throw new Error("attachment_limit");
     if (new Set(attachmentIds).size !== attachmentIds.length) throw new Error("duplicate_attachment");
-    if (attachmentIds.some((id) => !ID.test(id))) throw new Error("attachment_not_available");
+    if (attachmentIds.some((id) => !validCommodoreImageId(id))) throw new Error("attachment_not_available");
     const messageId = randomUUID();
     const recipient = deps.store.read(input.to);
     const to = { id: input.to, alias: recipient?.alias ?? "Commodore" };
-    const requestedAttachments = attachmentIds.length ? attachmentIds.map((id) => ({ id })) : undefined;
+    const body = {
+      messageId, text: input.text, ...(input.replyTo ? { replyTo: input.replyTo } : {}),
+      ...(attachmentIds.length ? { attachments: attachmentIds.map((id) => ({ id })) } : {}),
+    };
+    let imageBytes: number | undefined;
     const fail = (code: string): never => {
-      deps.store.transcriptAppend(from, { kind: "sent", messageId, text: input.text, ...(input.replyTo ? { replyTo: input.replyTo } : {}), ...(requestedAttachments ? { attachments: requestedAttachments } : {}), to, ok: false, error: code });
+      deps.store.transcriptAppend(from, { kind: "sent", ...body, ...(imageBytes !== undefined ? { imageBytes } : {}), to, ok: false, error: code });
       throw new Error(code);
     };
     // 자기 목표 이미지·이번 턴 첨부·이 사령관이 사람에게 받은 이전 턴 첨부만 보낼 수 있다. 남의 사령관 첨부·TaskForce·남의 목표·임의 경로는 거부한다.
-    let images: readonly SendableImage[] = [];
+    let images: readonly ForwardedImage[] = [];
     if (attachmentIds.length) {
       if (!turn) fail("attachment_not_available");
       try {
@@ -55,53 +75,29 @@ export function createCommodoreMessenger(deps: {
       } catch (error) {
         fail(safeErrorCode(error instanceof Error ? error.message : "", "attachment_not_available"));
       }
-      if (images.length !== attachmentIds.length || images.some((image, index) => image.id !== attachmentIds[index])) fail("attachment_not_available");
-      if (images.reduce((sum, image) => sum + image.bytes.byteLength, 0) > MAX_COMMODORE_MESSAGE_IMAGE_BYTES) fail("attachment_budget_exceeded");
+      if (!matchesAttachmentIds(images, attachmentIds)) fail("attachment_not_available");
+      const bytes = imageByteLength(images);
+      if (bytes > MAX_COMMODORE_MESSAGE_IMAGE_BYTES) fail("attachment_budget_exceeded");
+      imageBytes = bytes;
     }
-    const attachments = attachmentIds.length ? attachmentIds.map((id) => ({ id })) : undefined;
-    const imageBytes = images.length ? images.reduce((sum, image) => sum + image.bytes.byteLength, 0) : undefined;
-    const body = { messageId, text: input.text, ...(input.replyTo ? { replyTo: input.replyTo } : {}), ...(attachments ? { attachments } : {}), ...(imageBytes !== undefined ? { imageBytes } : {}) };
-    let error: string | undefined;
-    if (from === input.to) error = "self_target";
-    else if (!recipient) error = "unknown_commodore";
-    else {
-      try { deps.assertWritable(input.to); }
-      catch { error = "commodore_stopping"; }
-      if (!error && !deps.acceptsMessage(input.to)) error = "commodore_unavailable";
-    }
-    if (error) {
-      deps.store.transcriptAppend(from, { kind: "sent", ...body, to, ok: false, error });
-      throw new Error(error);
-    }
-    // 수신자별 전달 대기 총량 — 보관 상한을 넘으면 이미지 저장·수신 기록 전에 거절한다(고아·성공 기록 없음).
-    if (images.length && imageBytes !== undefined && !deps.store.images.admit(input.to, imageBytes)) {
-      deps.store.transcriptAppend(from, { kind: "sent", ...body, to, ok: false, error: "attachment_budget_exceeded" });
-      throw new Error("attachment_budget_exceeded");
-    }
-    // 사본을 먼저 저장한다. 대상 검증 뒤이므로 실패한 송신이 고아를 남기지 않게, 기록 실패 때는 거둔다.
-    let saved = false;
-    if (images.length) {
-      saved = deps.store.images.save(input.to, messageId, images);
-      if (!saved) {
-        deps.store.transcriptAppend(from, { kind: "sent", ...body, to, ok: false, error: "attachment_not_available" });
-        throw new Error("attachment_not_available");
-      }
-    }
-    try {
-      // 수신 기록을 먼저 확정한다. 수신 append 실패를 성공 영수증이나 송신 성공 줄로 남기지 않는다.
-      deps.store.transcriptAppend(input.to, { kind: "received", ...body, from: { id: from, alias: sender.alias ?? "Commodore" } });
-    } catch (error) {
-      if (saved) { try { deps.store.images.remove(input.to, messageId); } catch { /* 다음 정리 때 다시 거둔다. */ } }
-      throw error;
-    }
-    deps.store.transcriptAppend(from, { kind: "sent", ...body, to, ok: true });
+    if (from === input.to) fail("self_target");
+    if (!recipient) fail("unknown_commodore");
+    try { deps.assertWritable(input.to); }
+    catch { fail("commodore_stopping"); }
+    if (!deps.acceptsMessage(input.to)) fail("commodore_unavailable");
+
+    // 수신 기록이 확정된 뒤에만 송신 성공 줄과 영수증을 남긴다.
+    const received = { kind: "received" as const, ...body, from: { id: from, alias: sender.alias ?? "Commodore" } };
+    if (imageBytes === undefined) deps.store.transcriptAppend(input.to, received);
+    else appendWithImages(deps.store, input.to, { ...received, imageBytes }, images, fail);
+    deps.store.transcriptAppend(from, { kind: "sent", ...body, ...(imageBytes !== undefined ? { imageBytes } : {}), to, ok: true });
     return { messageId, to: input.to, delivered: true };
   };
 }
 
 /** 이번 턴 첨부를 먼저, 자기 목표 이미지를 다음에 — 한 ID는 한 곳에서만 찾는다. */
-function resolveSendableImages(turn: CommodoreMessageTurn, ids: readonly string[]): readonly SendableImage[] {
-  const found: SendableImage[] = [];
+function resolveSendableImages(turn: CommodoreMessageTurn, ids: readonly string[]): readonly ForwardedImage[] {
+  const found: ForwardedImage[] = [];
   const missing: string[] = [];
   for (const id of ids) {
     try {
@@ -131,20 +127,11 @@ export function appendAdmiralDelegation(
   input: { readonly text: string; readonly delegationId: string; readonly images?: readonly ForwardedImage[] },
 ) {
   const images = input.images ?? [];
-  if (!images.length) return store.transcriptAppend(commodoreId, { kind: "message", text: input.text, admiralDelegationId: input.delegationId });
-  const messageId = randomUUID();
-  const imageBytes = images.reduce((sum, image) => sum + image.bytes.byteLength, 0);
-  if (!store.images.admit(commodoreId, imageBytes)) throw new Error("attachment_budget_exceeded");
-  if (!store.images.save(commodoreId, messageId, images)) throw new Error("attachment_not_available");
-  try {
-    return store.transcriptAppend(commodoreId, {
-      kind: "message", text: input.text, admiralDelegationId: input.delegationId,
-      messageId, attachments: images.map((image) => ({ id: image.id, preview: true as const })), imageBytes,
-    });
-  } catch (error) {
-    try { store.images.remove(commodoreId, messageId); } catch { /* 다음 정리 때 다시 거둔다. */ }
-    throw error;
-  }
+  const entry = { kind: "message" as const, text: input.text, admiralDelegationId: input.delegationId };
+  if (!images.length) return store.transcriptAppend(commodoreId, entry);
+  return appendWithImages(store, commodoreId, {
+    ...entry, messageId: randomUUID(), attachments: images.map(({ id }) => ({ id, preview: true as const })), imageBytes: imageByteLength(images),
+  }, images);
 }
 
 /** 제독 TaskForce 위임 — 사람 게시와 같은 순서로 사본을 먼저 두고 원장을 덧붙인다. seq가 어긋나면 옮기고, append가 거절하면 거둔다. */

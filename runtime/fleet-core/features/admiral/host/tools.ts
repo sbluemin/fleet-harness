@@ -23,6 +23,7 @@ import type { AgentWorkspace } from "../../execution/host/agent/console-resident
 import type { ConsoleMcpTool } from "../../execution/shared/tools.js";
 import { routineScheduleSchema } from "../../commodore/host/schemas/types.js";
 import { nextRoutineAt } from "../../commodore/shared/routines.js";
+import { imageByteLength } from "../../execution/host/agent/resident-attachments.js";
 import type { AdmiralCommodorePort, AdmiralForwardImage, AdmiralObjectivesPort } from "./ports.js";
 import { MAX_COMMODORE_MESSAGE_IMAGE_BYTES, MAX_COMMODORE_MESSAGE_IMAGES } from "@fleet-console/protocol/features/commodore/shared/contracts/attachment-budget";
 import type { AdmiralStore, ScopeExclusion } from "./store.js";
@@ -420,7 +421,7 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
           imageCache.set(id, image);
           images.push(image);
         }
-        if (images.reduce((sum, image) => sum + image.bytes.byteLength, 0) > MAX_COMMODORE_MESSAGE_IMAGE_BYTES) {
+        if (imageByteLength(images) > MAX_COMMODORE_MESSAGE_IMAGE_BYTES) {
           return { error: errorResult("attachment_budget_exceeded", { index }) };
         }
         return { images };
