@@ -6366,6 +6366,11 @@ button.side-bar-cluster-row-glyph.is-actionable:focus-visible {
   --compact-status-ink: var(--positive-ink);
 }
 
+/* 보관 — 작업 상태와 독립된 축이라 상태 잉크를 싣지 않고, 대기보다 한 단 가라앉은 중립으로 선다. */
+.side-bar-cluster-row-status-chip[data-compact-tone="archived"] {
+  --compact-status-ink: color-mix(in oklab, var(--text-tertiary) 80%, var(--text-secondary));
+}
+
 .side-bar-cluster-row-progress-static {
   display: inline-flex;
   flex: none;

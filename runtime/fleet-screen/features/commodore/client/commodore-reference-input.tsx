@@ -38,7 +38,8 @@ import type { Translate } from "@fleet-console/i18n";
 import { useConsoleState } from "../../../core/client/src/hooks/use-store.js";
 import { useT as useCoreT } from "../../../core/client/src/i18n/index.js";
 import { useClusterIndex } from "../../workspace/client/objective-clusters.js";
-import { ClusterRowProgressRing, COMPACT_STATUS_CHIP_KEY, CompactObjectiveStatusChip, compactObjectiveTone } from "../../workspace/client/sidebar/side-bar-cluster-row.js";
+import { ClusterRowProgressRing, CompactObjectiveStatusChip, compactObjectiveTone } from "../../workspace/client/sidebar/side-bar-cluster-row.js";
+import { COMPACT_STATUS_CHIP_KEY, objectiveChipTone } from "../../objectives/client/objective-status-chip.js";
 import { setGlobalSettingsField, useDeviceDisplaySettingsStore } from "../../settings/client/global-settings-store.js";
 import { selectConsoleTheme } from "../../settings/client/sections.js";
 import type { CommodoreObjectiveIndex } from "./commodore-chat.js";
@@ -727,7 +728,7 @@ function CommodoreReferenceDeck({
           ?? (!objective.done && !objective.awaitingReview && !started ? "fresh" : mark)
           ?? fallbackState;
         const toneSource = clusterRow ?? (objective.inboxHolds.length > 0 ? { personTurnAt: objective.inboxHolds[0]!.at } : undefined);
-        const tone = compactObjectiveTone(toneSource, rowState);
+        const tone = objectiveChipTone(objective, compactObjectiveTone(toneSource, rowState));
         const chipLabel = coreT(COMPACT_STATUS_CHIP_KEY[tone]);
         const progress = clusterRow?.progress && clusterRow.progress.total > 0
           ? clusterRow.progress

@@ -19,6 +19,7 @@ import { getT as getCommodoreT } from "../../../../../commodore/client/i18n/inde
 import { livePersonHolds } from "../../../../../objectives/client/board-commodore.js";
 import { findAnyObjective, subscribeObjectiveOrFinished } from "../../../../../objectives/client/objectives-state.js";
 import { openObjectiveDetail } from "../../../../../objectives/client/unified-detail-nav.js";
+import { objectiveStatusLabel } from "../../../../../objectives/client/objective-status-chip.js";
 import type { AgentChatContext } from "../chat-events.js";
 import { useGroupClusters, useGroupConversationStatus, useParticipantContexts } from "../group-timeline-store.js";
 
@@ -113,11 +114,11 @@ const ObjectiveContextRail: ContextRailProvider = ({ scope, children }) => {
     const panelOpen = isCommanderObjectivePanelVisible(isDrawerViewport);
     const missions = liveObjective?.missions ?? [];
     const doneMissions = missions.filter((mission) => mission.done !== null).length;
-    const statusText = liveObjective?.done
+    const statusText = objectiveStatusLabel(liveObjective, liveObjective?.done
       ? ct("commodore.panel.statusDone")
       : liveObjective?.awaitingReview
         ? ct("commodore.panel.statusReview")
-        : ct("commodore.panel.statusRunning");
+        : ct("commodore.panel.statusRunning"), language);
     const bubbleDetail = missions.length > 0
       ? `${statusText} · ${ct("commodore.panel.missionsCount", { done: doneMissions, total: missions.length })}`
       : statusText;

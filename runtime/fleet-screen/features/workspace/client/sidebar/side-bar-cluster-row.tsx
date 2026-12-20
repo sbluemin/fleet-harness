@@ -24,6 +24,7 @@ import { CONVERSATION_ROW_PHRASE } from "./side-bar-row-style.js";
 import { ComputerUseStopButton, useObjectiveComputerOperators, useObjectivesToolUse, type ComputerUseOperator, type ObjectiveUseTool } from "../../../computer-use/client/computer-screen-share.js";
 import { CaptionBrowserUseGlyph, CaptionComputerUseGlyph } from "../components/caption-actions.js";
 import { SidebarToolUseTitle } from "./tool-use-title.js";
+import { COMPACT_STATUS_CHIP_KEY, type CompactObjectiveTone } from "../../../objectives/client/objective-status-chip.js";
 
 /**
  * 묶음 줄 — 플러그인이 `row` 로 선언한 묶음(목표)이 사령관의 지휘관 목록에 서는 한 줄.
@@ -194,9 +195,10 @@ interface SideBarClusterRowProps {
   readonly trailing?: ReactNode;
 }
 
-export type CompactObjectiveTone = "done" | "review" | "stalled" | "awaiting" | "running" | "unseen" | "idle";
-
-/** 컴팩트 목표 행 상태 칩의 시그니처 상태 톤 — 완료·검토·정체·사람 차례·시작 전·입력 대기·새 답·진행 순으로 정한다. */
+/**
+ * 컴팩트 목표 행 상태 칩의 시그니처 상태 톤 — 완료·검토·정체·사람 차례·시작 전·입력 대기·새 답·진행 순으로 정한다.
+ * 보관된 목표는 줄로 서지 않는다. 보관 여부를 아는 표면은 이 결과를 `objectiveChipTone` 에 원래 톤으로 넘긴다.
+ */
 export function compactObjectiveTone(
   row: Pick<ObjectiveClusterRow, "notes" | "personTurnAt"> | null | undefined,
   state: ObjectiveClusterRowGlyph | ObjectiveMarkVisual,
@@ -210,16 +212,6 @@ export function compactObjectiveTone(
   if (state === "unseen") return "unseen";
   return "running";
 }
-
-export const COMPACT_STATUS_CHIP_KEY = {
-  done: "commanderTab.chip.done",
-  review: "commanderTab.chip.review",
-  stalled: "commanderTab.chip.stalled",
-  awaiting: "commanderTab.chip.awaiting",
-  running: "commanderTab.chip.running",
-  unseen: "commanderTab.chip.running",
-  idle: "commanderTab.chip.idle",
-} as const satisfies Record<CompactObjectiveTone, string>;
 
 /** 좌측 사이드바·'@' 멘션·CMD+K가 공유하는 지휘관 상태 칩. */
 export function CompactObjectiveStatusChip({ tone, label, title }: {

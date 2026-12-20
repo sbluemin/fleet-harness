@@ -117,7 +117,6 @@ const en = {
   "taskforce.activity.openObjective": "Open objective",
   "taskforce.activity.backToList": "Back to activity list",
   "taskforce.activity.treeAria": "Participating Commodores and room objectives",
-  "taskforce.activity.archivedChip": "Archived",
 } as const;
 
 const ko: Record<keyof typeof en, string> = {
@@ -237,7 +236,6 @@ const ko: Record<keyof typeof en, string> = {
   "taskforce.activity.openObjective": "목표 열기",
   "taskforce.activity.backToList": "활동 목록으로 돌아가기",
   "taskforce.activity.treeAria": "참여 사령관 및 이 방의 목표",
-  "taskforce.activity.archivedChip": "보관",
 };
 
 export const taskforceT = (language: string) => createTranslator({ ko, en }, language === "ko" ? "ko" : "en");

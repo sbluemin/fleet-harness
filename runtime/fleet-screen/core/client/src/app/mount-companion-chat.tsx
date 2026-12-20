@@ -171,11 +171,11 @@ import {
 } from "../../../../features/workspace/client/conversation/conversation-surface-store.js";
 import {
   ClusterRowProgressRing,
-  COMPACT_STATUS_CHIP_KEY,
   CompactObjectiveStatusChip,
   compactObjectiveTone,
 } from "../../../../features/workspace/client/sidebar/side-bar-cluster-row.js";
-import { setDeviceLocale, useConsoleLocale, useT } from "../i18n/index.js";
+import { COMPACT_STATUS_CHIP_KEY, objectiveChipTone } from "../../../../features/objectives/client/objective-status-chip.js";
+import { getT, setDeviceLocale, useConsoleLocale, useT } from "../i18n/index.js";
 import { UnifiedMediaViewerHost } from "../chrome/media-viewer/unified-media-viewer.js";
 import { resetUnifiedViewer } from "../chrome/media-viewer/unified-media-viewer-store.js";
 import { fetchObjectiveRecords } from "../integration/api.js";
@@ -1775,10 +1775,10 @@ function buildSwitcherObjectives(
           : !isObjectiveStarted(obj)
             ? "fresh"
             : mark;
-        const tone = compactObjectiveTone(
+        const tone = objectiveChipTone(obj, compactObjectiveTone(
           needsAttention ? { personTurnAt: obj.boardUpdatedAt ?? obj.createdAt } : null,
           rowGlyph,
-        );
+        ));
         const missions = Array.isArray(obj.missions) ? obj.missions : [];
         const progress = missions.length > 0
           ? { done: missions.filter((m) => m.done).length, total: missions.length }
@@ -2834,15 +2834,15 @@ function CompanionObjectivesListBody({
   const visibleDone = showAllDone || normalizedSearch.length > 0 ? sortedObjectives.done : sortedObjectives.done.slice(0, 5);
   const hiddenDoneCount = Math.max(0, sortedObjectives.done.length - visibleDone.length);
   const visibleArchived = useMemo(() => {
-    const byId = new Map<string, { readonly id: string; readonly title: string; readonly done: boolean }>();
+    const byId = new Map<string, { readonly id: string; readonly title: string; readonly done: boolean; readonly archived: true }>();
     for (const entry of archivedEntries ?? []) {
       const rec = entry.objectiveRecord;
       if (!rec || rec.commodoreId !== commodoreId) continue;
-      byId.set(rec.id, { id: rec.id, title: rec.title, done: false });
+      byId.set(rec.id, { id: rec.id, title: rec.title, done: false, archived: true });
     }
     for (const obj of finished) {
       if (!obj || obj.removed || !obj.archived) continue;
-      byId.set(obj.id, { id: obj.id, title: obj.title, done: Boolean(obj.done) });
+      byId.set(obj.id, { id: obj.id, title: obj.title, done: Boolean(obj.done), archived: true });
     }
     const list = [...byId.values()];
     if (!normalizedSearch) return list;
@@ -2997,10 +2997,11 @@ function CompanionObjectivesListBody({
                 data-companion-archived-item={item.id}
               >
                 <div className="companion-objective-archived-copy">
+                  {(() => {
+                    const tone = objectiveChipTone(item, item.done ? "done" : "idle");
+                    return <CompactObjectiveStatusChip tone={tone} label={getT(locale)(COMPACT_STATUS_CHIP_KEY[tone])} />;
+                  })()}
                   <span className="companion-objective-item-title">{item.title}</span>
-                  {item.done ? (
-                    <span className="companion-objective-item-meta">{strings.objectivesStatusDone}</span>
-                  ) : null}
                 </div>
                 <button
                   type="button"

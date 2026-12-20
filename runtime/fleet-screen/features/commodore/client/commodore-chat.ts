@@ -17,6 +17,7 @@ import { commodoreLanguage, readCommodore } from "./commodore-state.js";
 import type { AskCardEntry } from "../../execution/shared/conversation/ask-card.js";
 import { ENDED_ASK_CODES } from "./commodore-ask.js";
 import { commodoreEn, type CommodoreMessageKey } from "./i18n/index.js";
+import { objectiveChipTone, objectiveStatusLabel } from "../../objectives/client/objective-status-chip.js";
 
 export const clockTime = (at: number): string => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
 
@@ -447,6 +448,10 @@ function objectiveLiveStatus(
 ): { readonly text: string; readonly tone: "active" | "done" | "warn" | "fail" | "neutral" } | undefined {
   const objective = findIndexedObjective(index, objectiveId);
   if (!objective || objective.removed) return undefined;
+  // 보관은 작업 상태보다 먼저 선다 — 라벨은 상태 칩 해석기가 정하고, 진행 신호가 아니므로 중립 톤이다.
+  if (objectiveChipTone(objective, "idle") === "archived") {
+    return { text: objectiveStatusLabel(objective, t("commodore.status.done"), commodoreLanguage() ?? "en"), tone: "neutral" };
+  }
   if (objective.done) return { text: t("commodore.status.done"), tone: "done" };
   if (objective.awaitingReview) return { text: t("commodore.status.review"), tone: "warn" };
   if (objective.awaitingHandoff) return { text: t("commodore.status.handoff"), tone: "warn" };

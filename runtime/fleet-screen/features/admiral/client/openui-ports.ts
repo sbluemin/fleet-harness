@@ -23,6 +23,7 @@ import { openTaskforce, TaskforceStack } from "../../commodore/client/taskforce/
 import { findAnyObjective, findFinishedObjective } from "../../objectives/client/objectives-state.js";
 import { openObjectiveDetail } from "../../objectives/client/unified-detail-nav.js";
 import { readAdmiralSnapshot, useAdmiralSnapshot } from "./admiral-state.js";
+import { liveObjectiveEntityState, objectiveEntityBadge } from "../../objectives/client/objective-status-chip.js";
 import type { AdmiralLanguage } from "./i18n.js";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -38,6 +39,7 @@ export interface NormalizedDelegationObjective {
   readonly commodoreId?: string;
   readonly title: string | null;
   readonly status?: "open" | "done" | "archived";
+  readonly archived?: boolean;
   readonly missionsDone?: number;
   readonly missionsTotal?: number;
   readonly updatedAt?: number;
@@ -58,6 +60,7 @@ export function delegationObjectives(
         ...(item.commodoreId ? { commodoreId: item.commodoreId } : {}),
         title: cleanLabel(item.title),
         status: item.status,
+        ...(item.archived ? { archived: true } : {}),
         missionsDone: item.missionsDone,
         missionsTotal: item.missionsTotal,
         updatedAt: item.updatedAt,
@@ -115,6 +118,7 @@ function resolveObjectiveLookup(objectiveId: string): ObjectiveLookup | null {
             objectiveId: match.objectiveId,
             title: match.title ?? "",
             status: match.status,
+            ...(match.archived ? { archived: true } : {}),
             missionsDone: match.missionsDone,
             missionsTotal: match.missionsTotal,
             updatedAt: match.updatedAt ?? delegation.updatedAt,
@@ -358,42 +362,16 @@ export function useAdmiralOpenUIPort(
         }
         const subtitle = parts.join(" · ");
 
-        let badge: string | undefined;
-        let badgeTone: OpenUIResolvedEntity["badgeTone"];
-        if (live) {
-          const hasOpenHold = Array.isArray(live.personHolds) && live.personHolds.some((hold) => hold.settled === null);
-          if (live.done) {
-            badge = ko ? "완료" : "Done";
-            badgeTone = "good";
-          } else if (live.awaitingReview) {
-            badge = ko ? "검토 대기" : "Review";
-            badgeTone = "wait";
-          } else if (live.awaitingHandoff) {
-            badge = ko ? "인계 대기" : "Handoff";
-            badgeTone = "wait";
-          } else if (hasOpenHold) {
-            badge = ko ? "확인 대기" : "Waiting";
-            badgeTone = "wait";
-          } else if (live.stoppedAt !== null) {
-            badge = ko ? "중지됨" : "Stopped";
-          } else if (live.planning) {
-            badge = ko ? "구상 중" : "Planning";
-            badgeTone = "warn";
-          } else if (live.commenced) {
-            badge = ko ? "진행 중" : "Running";
-            badgeTone = "warn";
-          }
-        } else if (summary) {
-          if (summary.status === "done") {
-            badge = ko ? "완료" : "Done";
-            badgeTone = "good";
-          } else if (summary.status === "archived") {
-            badge = ko ? "보관됨" : "Archived";
-          } else {
-            badge = ko ? "진행 중" : "Running";
-            badgeTone = "warn";
-          }
-        }
+        // 라이브·끝난 목표가 있으면 그 보관 여부와 작업 상태를, 없으면 제독 요약을 읽는다. 보관 우선은 해석기가 정한다.
+        const { badge, badgeTone } = live
+          ? objectiveEntityBadge(live, liveObjectiveEntityState(live), language)
+          : summary
+            ? objectiveEntityBadge(
+              { archived: summary.archived || summary.status === "archived" },
+              summary.status === "done" ? "done" : "running",
+              language,
+            )
+            : {};
 
         return {
           title,

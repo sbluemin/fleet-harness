@@ -21,6 +21,8 @@ export interface CommodoreBoardObjective {
   readonly createdAt: number;
   readonly done: object | null;
   readonly removed: object | null;
+  /** 보관됨 — 완료와 독립이다. 끝난 목표 목록에는 완료 후 보관한 목표도 들어 있다. */
+  readonly archived?: boolean;
   readonly commenced: boolean;
   readonly started?: boolean;
   readonly planning?: boolean;

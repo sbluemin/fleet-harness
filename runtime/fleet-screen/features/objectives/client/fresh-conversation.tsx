@@ -21,6 +21,7 @@ import { MissionDockSplit } from "../../execution/client/agent/chat/group/missio
 import { memberMongleState, ObjectiveAvatar } from "./objective-avatar.js";
 import { openObjectiveDetail } from "./unified-detail-nav.js";
 import { FRESH_SURFACE_ID } from "./surface-ids.js";
+import { objectiveStatusLabel } from "./objective-status-chip.js";
 import { loadObjective, findAnyObjective, subscribeFinishedObjectivesStore, focusObjective, listedObjectiveSummaries, subscribeObjective, subscribeObjectiveOrFinished } from "./objectives-state.js";
 
 /**
@@ -279,7 +280,9 @@ function FreshObjectiveBody({ objectiveId, language, onClose, composer }: { read
             <div className="objectives-fresh-head-row">
               <div className="objectives-fresh-badges">
                 <span className="objectives-fresh-label">
-                  {objective.done ? t("objectives.graph.state.done") : objective.archived ? t("objectives.members.archived") : <><span className="objectives-fresh-ring" aria-hidden="true" />{t("objectives.state.fresh")}</>}
+                  {objective.archived || objective.done
+                    ? objectiveStatusLabel(objective, t("objectives.graph.state.done"), language)
+                    : <><span className="objectives-fresh-ring" aria-hidden="true" />{t("objectives.state.fresh")}</>}
                 </span>
                 {dueLabel && dueDate ? (
                   <span className={`objectives-fresh-due${overdue ? " is-overdue" : ""}`} title={dueDate}>
@@ -395,7 +398,7 @@ export const freshConversationSurface: ConversationSurfaceDescriptor = {
   title: (ctx) => findObjective(objectiveIdOf(ctx.params))?.title ?? getT(ctx.language)("objectives.state.fresh"),
   subtitle: (ctx) => {
     const objective = findObjective(objectiveIdOf(ctx.params));
-    return getT(ctx.language)(objective?.done ? "objectives.graph.state.done" : objective?.archived ? "objectives.members.archived" : "objectives.state.fresh");
+    return objectiveStatusLabel(objective, getT(ctx.language)(objective?.done ? "objectives.graph.state.done" : "objectives.state.fresh"), ctx.language);
   },
   // 얼굴은 사이드바 줄의 표식과 같은 지휘관 아바타다(줄이 `avatarObjectiveId` 로 고르는 키).
   avatar: (ctx) => {

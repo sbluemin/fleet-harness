@@ -56,6 +56,7 @@ import { getT as getCommodoreT } from "../../../commodore/client/i18n/index.js";
 import { prefersReducedMotion } from "../../../commodore/client/motion.js";
 import { actorDid, criterionApproval } from "../../../objectives/client/actors.js";
 import { NoteAttachments } from "../../../objectives/client/attachments.js";
+import { objectiveStatusLabel } from "../../../objectives/client/objective-status-chip.js";
 import { bandReason } from "../../../objectives/client/board-action-reasons.js";
 import { livePersonHolds } from "../../../objectives/client/board-commodore.js";
 import { resultFileUrl, sharedFileUrl } from "../../../objectives/client/file-urls.js";
@@ -764,8 +765,8 @@ function ObjectiveDetailBody({
   const missionsPct = missions.length > 0 ? Math.round((doneMissionsCount / missions.length) * 100) : 0;
   const evidenceTotalCount = results.length + sharedEntries.length;
 
-  const statusLabel = ct(column === "done" ? "commodore.panel.statusDone" : column === "review" ? "commodore.panel.statusReview"
-    : column === "fresh" ? "commodore.panel.statusFresh" : "commodore.panel.statusRunning");
+  const statusLabel = objectiveStatusLabel(objective, ct(column === "done" ? "commodore.panel.statusDone" : column === "review" ? "commodore.panel.statusReview"
+    : column === "fresh" ? "commodore.panel.statusFresh" : "commodore.panel.statusRunning"), language);
   // ── 접힘: 상태별 기본값 + 사람이 바꾼 것만 저장 + 딥링크 대상 강제 펼침 ──
   const [foldOverrides, writeFoldOverrides] = useFoldOverrides(foldEntryKey(commodoreId, objective.id));
   const deepLinkKey = `${objective.id}|${focusNonce ?? ""}|${section ?? ""}|${focusMissionId ?? ""}|${decisionTarget ?? ""}`;
