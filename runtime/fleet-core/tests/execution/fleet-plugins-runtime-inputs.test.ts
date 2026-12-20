@@ -13,6 +13,7 @@ import { contextBreakdownOf } from "../../features/execution/host/agent/context-
 import {
   openAgentRuntime,
   openChatRuntime,
+  type AgentRuntimeRequest,
   type SessionMcpRelayOpenRequest,
   type SessionMcpRelayPort,
 } from "../../features/execution/host/agent/runtime-port.js";
@@ -147,6 +148,7 @@ describe("Per-session skills-only and MCP-only injection across Claude, Codex, a
 
     let captured: { options: ClaudeSdkOptions; request: Record<string, unknown> } | undefined;
     let manifest: SessionInjectionManifest | undefined;
+    let readSkill!: Parameters<NonNullable<AgentRuntimeRequest["onInjectionManifest"]>>[1];
     const session = await openAgentRuntime({
       createSdk: async (options) => ({
         dispose: vi.fn(async () => undefined),
@@ -188,7 +190,7 @@ describe("Per-session skills-only and MCP-only injection across Claude, Codex, a
         },
         env: { LINEAR_KEY: "secret-key-value" },
       },
-      onInjectionManifest: (next) => { manifest = next; },
+      onInjectionManifest: (next, read) => { manifest = next; readSkill = read; },
     });
     const events = session.events[Symbol.asyncIterator]();
     await session.send({ id: "turn-1", content: "ping" });
@@ -204,6 +206,9 @@ describe("Per-session skills-only and MCP-only injection across Claude, Codex, a
     // The SDK reads this namespace even for installs that only ship marketplace.json.
     expect(JSON.parse(fs.readFileSync(path.join(stagedDir, ".claude-plugin", "plugin.json"), "utf8")).name).toBe("linear");
     expect(fs.existsSync(path.join(stagedDir, "skills", "triage", "SKILL.md"))).toBe(true);
+    writeFile(path.join(linearPlugin, "skills", "triage", "SKILL.md"), "A newer install");
+    expect((await readSkill(0, 0))?.text).toContain("Use triage.");
+    expect(await readSkill(1, 0)).toBeNull();
     expect(fs.existsSync(path.join(stagedDir, "hooks"))).toBe(false);
     expect(fs.existsSync(path.join(stagedDir, "commands"))).toBe(false);
     expect(fs.existsSync(path.join(stagedDir, "agents"))).toBe(false);
@@ -259,6 +264,7 @@ describe("Per-session skills-only and MCP-only injection across Claude, Codex, a
     await session.close();
     expect(releaseSpy).toHaveBeenCalledTimes(1);
     expect(fs.existsSync(stagedDir)).toBe(false);
+    expect(await readSkill(0, 0)).toBeNull();
   });
 
   it("injects skills (.agents/skills) and relayed MCP into agy, skips Figma, runs prepareHome/commitHome with leaseId, and cleans up", async () => {

@@ -52,6 +52,8 @@ export interface AgentWorkspace {
   readonly plugins?: readonly ClaudeLocalPlugin[];
   /** 컨텍스트 창 MCP·스킬 출처 분류용 메타(서버 전용, 브라우저 미전송). */
   readonly contextProvenance?: ContextProvenance;
+  /** 공급자별 제외·충돌 처리가 끝난 세션의 목록과 격리한 스킬 본문만 제공한다. */
+  readonly onPluginInjection?: AgentRuntimeRequest["onInjectionManifest"];
 }
 
 type PublicComputerUse = NonNullable<NonNullable<AgentSessionOptions["tools"]>["computerUse"]>;
@@ -401,7 +403,10 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
           ...(options.workspace?.plugins?.length ? { plugins: options.workspace.plugins } : {}),
           ...(options.workspace ? { additionalDirectories: [...options.workspace.additionalDirectories] } : {}),
         },
-        onInjectionManifest: (manifest) => { injectionManifest = manifest; },
+        onInjectionManifest: (manifest, readSkill) => {
+          injectionManifest = manifest;
+          options.workspace?.onPluginInjection?.(manifest, readSkill);
+        },
       };
       const opened = await openAgentRuntime({ ...deps, ...(options.modelSpeed ? { modelSpeed: options.modelSpeed } : {}) }, request);
       // 여는 사이 접혔으면 방금 연 자식을 여기서 거둔다 — 접는 쪽은 아직 이 세션을 몰랐다.

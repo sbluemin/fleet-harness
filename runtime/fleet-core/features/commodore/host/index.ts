@@ -41,7 +41,7 @@ import { createTaskforceFeature } from "./taskforce/index.js";
 import { createCommodoreMessenger } from "./messaging.js";
 import { createCommodoreCreator } from "./creation.js";
 import { createCommodoreManagementTools } from "./console-tools.js";
-import { createCommodorePlugins, type ResolvedPlugin } from "./plugins.js";
+import { createCommodorePlugins, residentPluginWorkspace } from "./plugins.js";
 export { readMcpAuthSignal } from "./plugin-auth.js";
 import type { OwnedProcessPort } from "@fleet-console/process";
 import { createCommodoreSupervisor } from "./supervisor.js";
@@ -158,6 +158,8 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
       }
     } catch (error) { console.warn(`[objectives] taskforce sidebar membership cleanup failed: ${error instanceof Error ? error.message : String(error)}`); }
   };
+  const resolveGlobalPlugins = () => plugins.resolve(plugins.listGlobal());
+  let globalPluginRevision = 0;
   const resolveGlobalPlugin = (pluginId: string) => {
     if (!plugins.listGlobal().includes(pluginId)) return null;
     return { id: pluginId, label: plugins.displayName(pluginId) || plugins.resolve([pluginId])[0]?.name || splitPluginId(pluginId).plugin };
@@ -187,7 +189,7 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
       create: (input) => createFromCommodore(commodoreId, input),
       message: (input) => messageFromCommodore(commodoreId, input, turn),
     }),
-    plugins: () => plugins.resolve(plugins.listGlobal()),
+    plugins: resolveGlobalPlugins,
     ...(deps.modelTools ? { modelTools: deps.modelTools } : {}),
     ...(deps.voiceOf ? { voiceOf: deps.voiceOf } : {}),
     emit,
@@ -204,6 +206,7 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
   const pluginsChanged = (pluginIds: readonly string[]) => {
     const global = new Set(plugins.listGlobal());
     if (!pluginIds.some((id) => global.has(id))) return;
+    globalPluginRevision++;
     for (const commodoreId of entities.ids()) supervisor.replaceSessionNext(commodoreId);
   };
   /**
@@ -211,6 +214,7 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
    * 사건만 낸다(하단 알약이 목록을 다시 읽는다). 목표 세션은 어느 쪽이든 다음 실행부터 받는다.
    */
   const announceGlobalPlugins = (next: readonly string[], rotate: boolean) => {
+    if (rotate) globalPluginRevision++;
     const list = [...next];
     for (const commodoreId of entities.ids()) {
       if (rotate) supervisor.replaceSessionNext(commodoreId);
@@ -445,6 +449,10 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
      */
     admiralBridge: {
       resolveGlobalPlugin,
+      globalPlugins: {
+        revision: () => globalPluginRevision,
+        workspace: () => residentPluginWorkspace(resolveGlobalPlugins()),
+      },
       listCommodores: () => orderedIds().filter((id) => entities.dirOf(id) !== null).map((id) => {
         const state = store.read(id);
         const theaters = ownership.theaterSummaries(id).map((theater) => ({

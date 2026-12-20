@@ -108,7 +108,7 @@ export async function openCodex(host: StdioHost, home: string, request: AgentRun
         ...(prompt && prompt.mode !== "preset" ? { instructions: prompt } : {}),
         ...(request.effort ? { effort: request.effort } : {}), ...(request.signal ? { signal: request.signal } : {}),
       });
-      request.onInjectionManifest?.(injected.manifest);
+      request.onInjectionManifest?.(injected.manifest, injected.readSkill);
       // Codex 0.177.4 loads only "- mcp__<server>" names (no tool descriptions/schemas) and omits
       // skill descriptions/bodies. Count the short catalog entry for each selected plugin skill.
       const fleetMcp = built.mcp

@@ -29,7 +29,7 @@ import type { AgentToolGroup } from "../../shared/agent.js";
 import type { ConsoleMcpTool } from "../../shared/tools.js";
 import { buildAntigravityRuntimeInputs, type ClaudeSessionInputs } from "../runtime-inputs/antigravity.js";
 import type { SessionMcpRelayPort } from "../runtime-inputs/mcp-relay-port.js";
-import { prepareSessionPluginInjection } from "../runtime-inputs/plugin-injection.js";
+import { prepareSessionPluginInjection, type PreparedSessionPluginInjection } from "../runtime-inputs/plugin-injection.js";
 import type { RuntimeHomes } from "../../../models/host/runtime-homes.js";
 import { delegate, unavailableTransport } from "./runtime-session.js";
 import { openCodex } from "./codex-runtime.js";
@@ -304,7 +304,7 @@ async function openAntigravity(host: StdioHost & { readonly geminiDir: string },
   readonly plugins?: readonly ClaudeLocalPlugin[];
   readonly pluginHomes?: RuntimeHosts["pluginHomes"];
   readonly mcpRelay?: RuntimeHosts["mcpRelay"];
-  readonly onInjectionManifest?: (manifest: SessionInjectionManifest) => void;
+  readonly onInjectionManifest?: (manifest: SessionInjectionManifest, readSkill: PreparedSessionPluginInjection["readSkill"]) => void;
   readonly label: string;
   readonly env: Readonly<Record<string, string | undefined>>;
   /** 런타임 중립 호출자 신원. agy acp 자식 환경에만 싣고, 플러그인 변환·`${VAR}` 치환에는 넘기지 않는다. */
@@ -372,7 +372,7 @@ async function openAntigravity(host: StdioHost & { readonly geminiDir: string },
         ...(built.mcp.length > 0 ? { mcp: built.mcp } : {}),
         ...(request.signal ? { signal: request.signal } : {}),
       });
-      request.onInjectionManifest?.(injected.manifest);
+      request.onInjectionManifest?.(injected.manifest, injected.readSkill);
       // agy는 도구 설명·스키마와 스킬 본문을 나중에 읽는다. 실제 내준 서버와 카탈로그 이름만 센다.
       const groups = new Map(request.inputs.embeddedToolGroups?.map((group) => [group.name, group.tools]));
       const served = new Set(request.inputs.servedMcpServers?.map((server) => server.name));
@@ -486,7 +486,7 @@ export interface AgentRuntimeRequest {
   readonly builtins: readonly string[];
   readonly inputs: RuntimeSessionInputs;
   /** 비밀값 없는 세션 주입 목록 보고 콜백(컨텍스트 내역 출처 판별용). */
-  readonly onInjectionManifest?: (manifest: SessionInjectionManifest) => void;
+  readonly onInjectionManifest?: (manifest: SessionInjectionManifest, readSkill: PreparedSessionPluginInjection["readSkill"]) => void;
 }
 
 /** 에이전트 호스트의 세션 하나를 연다. 돌려받은 세션을 닫는 것은 호출자의 몫이다. */
@@ -595,7 +595,7 @@ export async function openAgentRuntime(deps: AgentRuntimeDeps, request: AgentRun
       ...(request.sessionName === undefined ? {} : { title: request.sessionName }),
       instructions: request.instructions,
     } satisfies RuntimeOpenRequest);
-    request.onInjectionManifest?.(injected.manifest);
+    request.onInjectionManifest?.(injected.manifest, injected.readSkill);
     const wrapped = claudeOnly(opened, request.model, deps.runtimes);
     return delegate(wrapped, {
       async close() {

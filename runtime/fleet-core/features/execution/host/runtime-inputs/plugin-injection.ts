@@ -69,6 +69,8 @@ export interface PreparedSessionPluginInjection {
   readonly agyAdditionalRoots: readonly string[];
   /** Secret-free manifest describing injected skills, MCP servers, skips, and duplicate notices. */
   readonly manifest: SessionInjectionManifest;
+  /** Only staged SKILL.md files, addressed by this manifest's skill index. */
+  readSkill(index: number, offset: number): Promise<{ text: string; nextOffset?: number } | null>;
   /** Idempotent cleanup: revokes relay lease and removes temporary staged skill directories. */
   dispose(): Promise<void>;
 }
@@ -530,6 +532,12 @@ export async function prepareSessionPluginInjection(
     const codexSkillRoots: string[] = [];
     const agyAdditionalRoots: string[] = [];
 
+    const stagedFiles = new Map<DiscoveredSkill, string>();
+    const stageSkill = async (skill: DiscoveredSkill, skillsRoot: string) => {
+      const destination = path.join(skillsRoot, skill.name);
+      await copyContainedTree(skill.sourceDir, destination, skill.pluginDir);
+      stagedFiles.set(skill, path.join(destination, "SKILL.md"));
+    };
     if (allSkills.length > 0) {
       const tempDir = await fsp.mkdtemp(path.join(request.tempRoot ?? os.tmpdir(), `fleet-${request.runtime}-skills-`));
       cleanups.push(() => fsp.rm(tempDir, { recursive: true, force: true }));
@@ -560,7 +568,7 @@ export async function prepareSessionPluginInjection(
             { mode: 0o600 },
           );
           for (const skill of skills) {
-            await copyContainedTree(skill.sourceDir, path.join(skillsDir, skill.name), plugin.dir);
+            await stageSkill(skill, skillsDir);
           }
           const legacy = legacySkillNamespace(plugin.dir);
           claudePlugins.push({
@@ -571,21 +579,13 @@ export async function prepareSessionPluginInjection(
       } else if (request.runtime === "codex") {
         const skillsRoot = path.join(realTemp, "skills");
         await fsp.mkdir(skillsRoot, { recursive: true, mode: 0o700 });
-        for (const skill of allSkills) {
-          const owner = parsedPlugins.find((p) => p.dir === skill.pluginDir);
-          if (!owner) continue;
-          await copyContainedTree(skill.sourceDir, path.join(skillsRoot, skill.name), owner.dir);
-        }
+        for (const skill of allSkills) await stageSkill(skill, skillsRoot);
         codexSkillRoots.push(skillsRoot);
       } else {
         const workspaceRoot = path.join(realTemp, "workspace");
         const skillsRoot = path.join(workspaceRoot, ".agents", "skills");
         await fsp.mkdir(skillsRoot, { recursive: true, mode: 0o700 });
-        for (const skill of allSkills) {
-          const owner = parsedPlugins.find((p) => p.dir === skill.pluginDir);
-          if (!owner) continue;
-          await copyContainedTree(skill.sourceDir, path.join(skillsRoot, skill.name), owner.dir);
-        }
+        for (const skill of allSkills) await stageSkill(skill, skillsRoot);
         agyAdditionalRoots.push(workspaceRoot);
       }
     }
@@ -617,6 +617,28 @@ export async function prepareSessionPluginInjection(
       codexSkillRoots,
       agyAdditionalRoots,
       manifest,
+      async readSkill(index, offset) {
+        const skill = allSkills[index];
+        const file = skill && stagedFiles.get(skill);
+        if (!file || disposing || !Number.isSafeInteger(offset) || offset < 0) return null;
+        try {
+          // The staging root is real, and copies contain no symlinks. Reject replacements.
+          if (await fsp.realpath(file) !== file) return null;
+          const handle = await fsp.open(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+          try {
+            const stat = await handle.stat();
+            if (!stat.isFile() || offset > stat.size) return null;
+            const buffer = Buffer.alloc(32 * 1024);
+            const { bytesRead } = await handle.read(buffer, 0, buffer.length, offset);
+            const more = offset + bytesRead < stat.size;
+            const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true })
+              .decode(buffer.subarray(0, bytesRead), { stream: more });
+            return more ? { text, nextOffset: offset + Buffer.byteLength(text) } : { text };
+          } finally {
+            await handle.close();
+          }
+        } catch { return null; }
+      },
       dispose,
     };
   } catch (error) {

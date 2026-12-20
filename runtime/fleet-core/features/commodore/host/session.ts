@@ -1,8 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { openUIFeedbackNote } from "@fleet-console/openui/feedback";
-import { mergePluginEnv, type ResolvedPlugin } from "./plugins.js";
+import { residentPluginWorkspace, type ResolvedPlugin } from "./plugins.js";
 import type { ModelSpeedChoice } from "@fleet-console/models";
-import type { ClaudeExternalMcpServer } from "@fleet-console/agent-runtime/claude";
 import type { AgentWorkStep } from "../../execution/host/agent/types.js";
 import { createChatStepReporter, type ChatStepReporter } from "../../execution/host/agent/chat-step.js";
 import type { CommodoreToolTheater } from "./tools.js";
@@ -605,35 +604,6 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
     // Theater 의 `.mcp.json` 서버는 싣지 않는다 — Theater 에서 하는 실무는 그 목표의 지휘관·구성원 몫이다.
     const roots = [...new Set((options.theaters?.() ?? []).flatMap(({ root }) => (root ? [root] : [])))];
     const tools = createCommodoreTools({ commodoreId: options.commodoreId, theaterRoot: options.theaterRoot, cwd: options.cwd, store: options.store, now, onDelegationReport: (report) => { delegationReport = report; }, turnMeta: () => (turnActive && !turnResult ? turnMeta() : undefined), ...(options.taskforce ? { taskforce: options.taskforce } : {}), ...(options.taskforceRefs ? { taskforceRefs: options.taskforceRefs } : {}), ...(options.objective ? { objective: options.objective } : {}), ...(options.proposals ? { proposals: options.proposals } : {}), ...(options.requestMemoryConsolidation ? { requestMemoryConsolidation: options.requestMemoryConsolidation } : {}) });
-    // Fleet 관리 플러그인의 MCP는 실행 때 명시하고, 로컬 플러그인의 중복 탐색은 skipMcp로 막는다.
-    // 사용자 설정·훅·스킬은 CLI가 자기 홈에서 직접 읽는다.
-    const selected = options.plugins?.() ?? [];
-    const servers: Record<string, ClaudeExternalMcpServer> = {};
-    // 이름이 같은 플러그인(마켓플레이스만 다름)이나 도구 이름으로 정규화해 겹치는 서버는 먼저 고른 쪽만 싣는다 — 목표 세션의 자식도 같다.
-    // 서버 이름은 `plugin:<플러그인>:<서버>`로 전달한다. 실행기가 중계 대상과 Claude 전용 인증을 분리한다.
-    // 키는 선언에 펼치지 않고 자식 환경에 얹는다 — 자식이 `${VAR}`를 펼친다.
-    const taken = new Set<string>();
-    for (const plugin of selected) for (const [name, config] of Object.entries(plugin.mcpServers)) {
-      const prefix = name.replace(/[^a-zA-Z0-9_-]/g, "_");
-      if (taken.has(prefix)) continue;
-      taken.add(prefix);
-      servers[name] = config;
-    }
-    const env = mergePluginEnv(selected);
-    const plugins = selected.map((plugin) => ({ path: plugin.path, skipMcp: true }));
-    const fleetPluginMcpServers = selected.flatMap((plugin) => {
-      const prefix = `plugin:${plugin.name}:`;
-      return Object.keys(plugin.mcpServers).map((name) => ({
-        plugin: plugin.name,
-        server: name.startsWith(prefix) ? name.slice(prefix.length) : name,
-        name,
-      }));
-    });
-    const contextProvenance = {
-      fleetPlugins: selected.map((plugin) => plugin.name),
-      fleetPluginDirs: selected.map((plugin) => plugin.path),
-      fleetPluginMcpServers,
-    };
     const state = options.store.read(options.commodoreId);
     const created = await options.agent.createSession({
       model: options.coordinates.model,
@@ -653,7 +623,7 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
         record({ kind: "read-media", ...turnMeta(), id: image.id, ...(image.recording ? { recording: true } : {}) });
       },
       ...(options.coordinates.compactAt ? { compactAt: options.coordinates.compactAt } : {}),
-      workspace: { additionalDirectories: roots, ...(Object.keys(servers).length ? { mcpServers: servers } : {}), ...(Object.keys(env).length ? { env } : {}), ...(plugins.length ? { plugins } : {}), contextProvenance },
+      workspace: { ...residentPluginWorkspace(options.plugins?.() ?? []), additionalDirectories: roots },
       tools: {
         builtins: ["WebSearch", "WebFetch", "Read", "Bash", "Glob", "Grep", "Skill"],
         browser: { scopeId: `commodore:${options.commodoreId}` },

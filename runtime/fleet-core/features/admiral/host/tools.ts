@@ -11,6 +11,7 @@ import { MAX_ADMIRAL_DELEGATIONS } from "@fleet-console/protocol/features/admira
 import { z } from "zod";
 import { decisionAnswersSchema } from "../../commodore/host/schemas/questions.js";
 import { linkedIds, objectiveSummary, type DelegationMonitor } from "./delegations.js";
+import type { AgentWorkspace } from "../../execution/host/agent/console-resident.js";
 import type { ConsoleMcpTool } from "../../execution/shared/tools.js";
 import type {
   AdmiralDelegation,
@@ -62,6 +63,26 @@ function makeTool<S extends z.ZodTypeAny>(
       }
     },
   };
+}
+
+/** 한 세션의 실제 주입 결과만 보여 준다. 모델이 파일 경로를 지정할 수 없다. */
+export function createAdmiralPluginTool() {
+  type OnInjection = NonNullable<AgentWorkspace["onPluginInjection"]>;
+  let current: Parameters<OnInjection> | undefined;
+  const onPluginInjection: OnInjection = (...args) => { current = args; };
+  const tool = makeTool(
+    "admiral_plugin",
+    "Call with {} to list this session's Fleet plugin MCP servers and skills. Pass a skill index to read its SKILL.md, then offset=nextOffset if returned.",
+    z.object({ skill: z.number().int().nonnegative().optional(), offset: z.number().int().nonnegative().optional() }).strict(),
+    async ({ skill, offset }) => {
+      if (!current) return errorResult("plugins_unavailable");
+      const [{ skills, mcpServers }, readSkill] = current;
+      if (skill === undefined) return okResult({ skills: skills.map((entry, index) => ({ ...entry, index })), mcpServers });
+      const page = await readSkill(skill, offset ?? 0);
+      return page ? okResult({ ...skills[skill], ...page }) : errorResult("skill_unavailable");
+    },
+  );
+  return { tool, onPluginInjection };
 }
 
 export interface AdmiralToolDeps {

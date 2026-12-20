@@ -5,6 +5,7 @@ import path from "node:path";
 import type { OwnedProcessPort } from "@fleet-console/process";
 import type { ClaudeExternalMcpServer } from "@fleet-console/agent-runtime/claude";
 
+import type { AgentWorkspace } from "../../execution/host/agent/console-resident.js";
 import { inside, staysInside } from "./contained-path.js";
 import { createPluginHomes, type PluginHome } from "./plugin-homes.js";
 import { CommodoreStoreError } from "./errors.js";
@@ -1650,6 +1651,45 @@ export function mergePluginEnv(plugins: readonly Pick<ResolvedPlugin, "env">[]):
   const env: Record<string, string> = {};
   for (const plugin of plugins) for (const [key, value] of Object.entries(plugin.env)) if (!(key in env)) env[key] = value;
   return env;
+}
+
+/** 사령관·제독의 공통 전역 플러그인 입력. 작업 폴더는 호스트가 별도로 정한다. */
+export function residentPluginWorkspace(selected: readonly ResolvedPlugin[]): AgentWorkspace {
+  // Fleet 관리 플러그인의 MCP는 실행 때 명시하고, 로컬 플러그인의 중복 탐색은 skipMcp로 막는다.
+  // 사용자 설정·훅·스킬은 CLI가 자기 홈에서 직접 읽는다.
+  const servers: Record<string, ClaudeExternalMcpServer> = {};
+  // 이름이 같은 플러그인(마켓플레이스만 다름)이나 도구 이름으로 정규화해 겹치는 서버는 먼저 고른 쪽만 싣는다 — 목표 세션의 자식도 같다.
+  // 서버 이름은 `plugin:<플러그인>:<서버>`로 전달한다. 실행기가 중계 대상과 Claude 전용 인증을 분리한다.
+  // 키는 선언에 펼치지 않고 자식 환경에 얹는다 — 자식이 `${VAR}`를 펼친다.
+  const taken = new Set<string>();
+  for (const plugin of selected) for (const [name, config] of Object.entries(plugin.mcpServers)) {
+    const prefix = name.replace(/[^a-zA-Z0-9_-]/g, "_");
+    if (taken.has(prefix)) continue;
+    taken.add(prefix);
+    servers[name] = config;
+  }
+  const env = mergePluginEnv(selected);
+  const plugins = selected.map((plugin) => ({ path: plugin.path, skipMcp: true }));
+  const fleetPluginMcpServers = selected.flatMap((plugin) => {
+    const prefix = `plugin:${plugin.name}:`;
+    return Object.keys(plugin.mcpServers).map((name) => ({
+      plugin: plugin.name,
+      server: name.startsWith(prefix) ? name.slice(prefix.length) : name,
+      name,
+    }));
+  });
+  const contextProvenance = {
+    fleetPlugins: selected.map((plugin) => plugin.name),
+    fleetPluginDirs: selected.map((plugin) => plugin.path),
+    fleetPluginMcpServers,
+  };
+  return {
+    additionalDirectories: [],
+    ...(Object.keys(servers).length ? { mcpServers: servers } : {}),
+    ...(Object.keys(env).length ? { env } : {}),
+    ...(plugins.length ? { plugins } : {}),
+    contextProvenance,
+  };
 }
 
 /** 플러그인 폴더의 plugin.json — 없거나 형식이 틀리면 빈 객체다. */
