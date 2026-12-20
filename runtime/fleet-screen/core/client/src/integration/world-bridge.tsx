@@ -98,6 +98,10 @@ import {
   subscribeObjectivePanel,
 } from "../../../../features/commodore/client/commodore-objective-panel-store.js";
 import { normalizeWorldObjectiveId } from "../../../../features/the-world/shared/world-theater-aggregation.js";
+import {
+  projectWorldAdmiralActor,
+  readWorldAdmiralSnapshot,
+} from "../../../../features/the-world/shared/world-admiral-actor.js";
 import { useCommodoreOpenUIPort } from "../../../../features/commodore/client/openui-ports.js";
 import { BrowserActivityLines } from "../../../../features/browser/client/browser-activity.js";
 import { useBrowserHandoffs } from "../../../../features/browser/client/browser-surface.js";
@@ -2135,7 +2139,8 @@ export function useWorldAdmiralLive(): WorldAdmiralLiveState {
       }
     }
 
-    const starState = state?.star.state ?? "idle";
+    const sharedAdmiralActor = projectWorldAdmiralActor(readWorldAdmiralSnapshot(state));
+    const starState = sharedAdmiralActor.admiralStarState;
     const starReason = state?.star.reason ?? null;
     const hasError = starReason === "admiral_turn_error" || Boolean(snap.error);
     const activeTasks = state?.star.activeTasks

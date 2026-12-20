@@ -2003,6 +2003,20 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
             });
           }
         },
+        onAdmiralTrickStatusChange: (status) => {
+          const el = rootRef.current;
+          if (!el) return;
+          if (status.activeTrick) {
+            el.dataset.admiralActiveTrick = status.activeTrick;
+          } else {
+            delete el.dataset.admiralActiveTrick;
+          }
+          if (status.controlPriorityActive) {
+            el.dataset.admiralControlPriority = "true";
+          } else {
+            delete el.dataset.admiralControlPriority;
+          }
+        },
       });
     } catch (err) {
       setRuntimeError(err instanceof Error ? err.message : String(err));
@@ -6048,6 +6062,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       data-display-contrast={store.displayContrast}
       data-tactical-map-open={tacticalMapOpen ? "true" : undefined}
       data-approval-card-open={approvalCardVisible ? "true" : undefined}
+      data-admiral-star-state={admiralLive.enabled ? admiralLive.starState : undefined}
       data-motion-scope="independent"
       aria-hidden={isSuspended || undefined}
       role="region"
@@ -6174,6 +6189,8 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
           totalUrgentCount={questBoardData.totalUrgentCount}
           taskforceCount={taskforces.length}
           locale={locale}
+          admiralLiveState={admiralLive}
+          onOpenAdmiralCommandRoom={admiralLive.enabled ? handleOpenAdmiralCommandRoom : undefined}
           onOpenAdmiralCustomizer={handleOpenAdmiralCustomizer}
           onVillageSignPointerDown={handleVillageSignPointerDown}
           onVillageSignClick={handleVillageSignClick}

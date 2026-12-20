@@ -65,6 +65,7 @@ import {
   type WorldAdmiralHat,
   type WorldAdmiralIdleTrick,
   type WorldAdmiralRuntimeState,
+  type WorldAdmiralStarState,
   type WorldAdmiralStyle,
   type WorldAdmiralTrail,
   type WorldAdmiralTrickStatus,
@@ -1607,6 +1608,8 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     warmLightStrength: 0,
     rainUmbrella: 0,
     snowWeather: 0,
+    admiralStarState: undefined as WorldAdmiralStarState | undefined,
+    admiralTrail: undefined as WorldAdmiralTrail | undefined,
   };
   const commanderPosPool: Vector3[] = Array.from({ length: 16 }, () => new Vector3());
   const commanderPositions: Vector3[] = [];
@@ -3836,19 +3839,24 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     ) {
       emitAdmiralTrickStatus();
     }
+    poseScratch.admiralStarState = undefined;
+    poseScratch.admiralTrail = undefined;
     if (admiralRuntimeState.enabled) {
       applyPlayerAdmiralRigPresentation(
         playerRig,
         poseScratch,
         admiralRuntimeState.starState,
         admiralTrickScheduler.getActiveTrick(),
-        admiralTrickScheduler.getTrickProgress01(),
+        admiralTrickScheduler.getTrickElapsedSec(),
+        admiralTrickScheduler.getTrickRemainingSec(),
         currentAdmiralTrail,
         userControlActive,
       );
     }
 
     playerRig.updatePose(poseScratch);
+    poseScratch.admiralStarState = undefined;
+    poseScratch.admiralTrail = undefined;
 
     // 단일 제독 4상태 별빛 오라 링 (조작·이동·이모트 중에도 playerRig 발밑/주변에 중첩 유지)
     admiralAuraFx.update({

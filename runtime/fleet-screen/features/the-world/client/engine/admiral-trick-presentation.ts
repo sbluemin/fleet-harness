@@ -6,24 +6,35 @@ import {
   type WorldAdmiralTrail,
   type WorldAdmiralTrickStatus,
 } from "../../shared/world-types.js";
+import {
+  actorLeisurePreset,
+  resolveActorPresentationInto,
+  type AdmiralTrick,
+  type MutableActorPresentation,
+} from "./actor-presentation-policy.js";
 import type { MongleActorRig, WorldAnimMode, WorldExpression } from "./mongle-actor-rig.js";
 
 /**
- * 단일 제독(`playerRig`) 5초 유휴 대기 트릭 스케줄러 및 리그 프레젠테이션 헬퍼.
+ * 단일 제독(`playerRig`) 5초 유휴 대기 트릭 스케줄러 및 공용 3D 리그 직결 헬퍼.
  *
  * - 이동·점프·비행·클릭 이동·이모트 종료 후 `WORLD_ADMIRAL_IDLE_TRICK_DELAY_MS`(5,000ms) 유휴 시
- *   공용 5종 트릭(`tumble` | `spin` | `barrel_roll` | `star_hop` | `wave`)을 순환 재생한다.
- * - 사용자 입력 시 즉시 트릭을 중단하고 조작을 우선하며, 4상태 오라·배지는 별도로 중첩 유지된다.
- * - PR #3642 직결 대비: `applyPlayerAdmiralRigPresentation` 단일 진입점만 PR #3642의
- *   `WorldAnimMode` 5종 트릭 및 `rig.update({ admiralStarState, admiralTrail })`로 교체하면 된다.
+ *   데스크톱 컴패니언(PR #3642)과 공유하는 5종 트릭(`tumble` | `spin` | `barrel_roll` | `star_hop` | `wave`)을 순환 재생한다.
+ * - 각 트릭의 지속 시간과 4상태 표정·트릭 포즈는 `actor-presentation-policy.ts`의 `actorLeisurePreset` ·
+ *   `resolveActorPresentationInto`와 `mongle-actor-rig.ts`의 `admiralStarState` · `admiralTrail` · `WorldAnimMode`를 단일 원천으로 직결한다.
+ * - 사용자 직접 조작(이동·점프·비행·이모트) 입력 시 즉시 트릭을 중단하고 조작을 우선하며,
+ *   4상태 별빛 후광(`uAdmiralState`)·오라 링·배지는 그대로 중첩 유지된다.
  */
 
+function resolveSharedTrickDurationSec(trick: AdmiralTrick): number {
+  return actorLeisurePreset(trick, true)?.durationSec ?? 1.2;
+}
+
 export const ADMIRAL_TRICK_DURATIONS_SEC: Readonly<Record<WorldAdmiralIdleTrick, number>> = {
-  tumble: 1.45,
-  spin: 1.4,
-  barrel_roll: 1.35,
-  star_hop: 1.5,
-  wave: 1.75,
+  tumble: resolveSharedTrickDurationSec("tumble"),
+  spin: resolveSharedTrickDurationSec("spin"),
+  barrel_roll: resolveSharedTrickDurationSec("barrel_roll"),
+  star_hop: resolveSharedTrickDurationSec("star_hop"),
+  wave: resolveSharedTrickDurationSec("wave"),
 };
 
 export interface AdmiralIdleTrickStepInput {
@@ -41,6 +52,8 @@ export interface AdmiralIdleTrickScheduler {
   resetIdleTimer(): void;
   getActiveTrick(): WorldAdmiralIdleTrick | null;
   getTrickProgress01(): number;
+  getTrickElapsedSec(): number;
+  getTrickRemainingSec(): number;
   getStatus(): WorldAdmiralTrickStatus;
 }
 
@@ -79,7 +92,7 @@ export function createAdmiralIdleTrickScheduler(): AdmiralIdleTrickScheduler {
   function startTrick(trick: WorldAdmiralIdleTrick): void {
     activeTrick = trick;
     trickElapsedSec = 0;
-    trickDurationSec = ADMIRAL_TRICK_DURATIONS_SEC[trick];
+    trickDurationSec = resolveSharedTrickDurationSec(trick);
     idleElapsedMs = 0;
   }
 
@@ -161,6 +174,15 @@ export function createAdmiralIdleTrickScheduler(): AdmiralIdleTrickScheduler {
       return Math.max(0, Math.min(1, trickElapsedSec / trickDurationSec));
     },
 
+    getTrickElapsedSec() {
+      return activeTrick === null ? 0 : Math.max(0, trickElapsedSec);
+    },
+
+    getTrickRemainingSec() {
+      if (activeTrick === null || trickDurationSec <= 0) return 0;
+      return Math.max(0, trickDurationSec - trickElapsedSec);
+    },
+
     getStatus() {
       statusScratch.activeTrick = activeTrick;
       statusScratch.controlPriorityActive = controlPriorityActive;
@@ -180,93 +202,69 @@ export interface MutablePlayerAdmiralPose {
   flightRoll: number;
   flightPitch: number;
   needsAttention: boolean;
+  isSelected: boolean;
+  admiralStarState?: WorldAdmiralStarState | undefined;
+  admiralTrail?: WorldAdmiralTrail | undefined;
 }
 
+const sharedPresentationScratch: MutableActorPresentation = {
+  worldAnim: "idle",
+  expression: "normal",
+  animPhase: 0,
+  blush: 0,
+  working: false,
+  attentionBeckon: false,
+};
+
 /**
- * PR #3642 직결 단일 봉합점:
- * 현재 `mongle-actor-rig.ts`의 `updatePose` 입력에 5종 대기 트릭과 4상태 제독 표현을 투영한다.
- * PR #3642 병합 직후 이 함수 본문만 `rig.update({ admiralStarState, admiralTrail })` 및
- * 공용 `WorldAnimMode` 5종 트릭으로 교체하면 된다.
+ * PR #3642 공용 3D 리그(`mongle-actor-rig.ts`) · 정책(`actor-presentation-policy.ts`) 직결 진입점.
+ *
+ * - `admiralStarState` · `admiralTrail`을 항상 `pose`에 실어 `uAdmiralState`(0..3)·`uTrail` 4상태 후광을
+ *   직접 조작(이동·이모트) 중에도 중첩 유지한다.
+ * - 사용자 직접 조작 중에는 이동/이모트 포즈를 덮어쓰지 않고 즉시 우선한다.
+ * - 유휴 시에는 `resolveActorPresentationInto({ admiralStarState })`로 4상태 표정·블러시와
+ *   공용 5종 `WorldAnimMode` 트릭(`tumble`/`spin`/`barrel_roll`/`star_hop`/`wave`)을 단일 원천으로 반영한다.
  */
 export function applyPlayerAdmiralRigPresentation(
   _rig: MongleActorRig,
   pose: MutablePlayerAdmiralPose,
   starState: WorldAdmiralStarState,
   activeTrick: WorldAdmiralIdleTrick | null,
-  trickProgress01: number,
-  _trail: WorldAdmiralTrail,
+  trickElapsedSec: number,
+  trickRemainingSec: number,
+  trail: WorldAdmiralTrail,
   userControlActive: boolean,
 ): void {
-  // 사용자 직접 조작(이동·점프·비행·이모트)이 우선할 때는 포즈를 덮어쓰지 않는다.
+  // 4상태 후광(`uAdmiralState`)과 궤적(`uTrail`)은 조작 중에도 중첩 유지한다.
+  pose.admiralStarState = starState;
+  pose.admiralTrail = trail;
+  pose.needsAttention = starState === "attention";
+
+  // 사용자 직접 조작(이동·점프·비행·이모트)이 우선할 때는 이동/이모트 포즈를 덮어쓰지 않는다.
   if (userControlActive) {
     return;
   }
 
-  if (activeTrick !== null) {
-    const p = Math.max(0, Math.min(1, trickProgress01));
-    const arc = Math.sin(p * Math.PI);
-    switch (activeTrick) {
-      case "tumble": {
-        pose.worldAnim = "spin";
-        pose.expression = "happy";
-        pose.animPhase = p;
-        pose.liftY += arc * 0.42;
-        pose.flightPitch += p * Math.PI * 2;
-        pose.hatBounce = Math.max(pose.hatBounce, arc * 0.14);
-        pose.blush = Math.max(pose.blush, 0.62);
-        break;
-      }
-      case "spin": {
-        pose.worldAnim = "twirl";
-        pose.expression = "happy";
-        pose.animPhase = p;
-        pose.liftY += arc * 0.34;
-        pose.yaw += p * Math.PI * 2;
-        pose.hatBounce = Math.max(pose.hatBounce, arc * 0.12);
-        pose.blush = Math.max(pose.blush, 0.72);
-        break;
-      }
-      case "barrel_roll": {
-        pose.worldAnim = "jump";
-        pose.expression = "happy";
-        pose.animPhase = p;
-        pose.liftY += arc * 0.46;
-        pose.flightRoll += p * Math.PI * 2;
-        pose.hatBounce = Math.max(pose.hatBounce, arc * 0.15);
-        pose.blush = Math.max(pose.blush, 0.68);
-        break;
-      }
-      case "star_hop": {
-        const doubleHop = Math.abs(Math.sin(p * Math.PI * 2));
-        pose.worldAnim = "cheer";
-        pose.expression = "happy";
-        pose.animPhase = p;
-        pose.liftY += doubleHop * 0.48;
-        pose.hatBounce = Math.max(pose.hatBounce, doubleHop * 0.16);
-        pose.blush = Math.max(pose.blush, 0.78);
-        break;
-      }
-      case "wave": {
-        pose.worldAnim = "wave";
-        pose.expression = "happy";
-        pose.animPhase = p;
-        pose.blush = Math.max(pose.blush, 0.65);
-        break;
-      }
-    }
+  // 비유휴(모닥불 착석·낚시 등 특수 포즈) 상태에서는 공용 유휴 포즈로 덮어쓰지 않는다.
+  if (pose.worldAnim !== "idle") {
     return;
   }
 
-  // 트릭이 없는 유휴 상태에서는 4상태 표정만 은은하게 반영한다.
-  if (pose.worldAnim === "idle") {
-    if (starState === "working") {
-      pose.expression = "focused";
-    } else if (starState === "complete") {
-      pose.expression = "happy";
-      pose.blush = Math.max(pose.blush, 0.32);
-    } else if (starState === "attention") {
-      pose.expression = "surprised";
-      pose.blush = Math.max(pose.blush, 0.25);
-    }
-  }
+  const pres = resolveActorPresentationInto(
+    {
+      admiralStarState: starState,
+      state: "idle",
+      moving: false,
+      focused: pose.isSelected,
+      emoteKind: activeTrick,
+      emoteElapsedSec: trickElapsedSec,
+      emoteRemainingSec: trickRemainingSec,
+    },
+    sharedPresentationScratch,
+  );
+
+  pose.worldAnim = pres.worldAnim;
+  pose.expression = pres.expression;
+  pose.animPhase = pres.animPhase;
+  pose.blush = Math.max(pose.blush, pres.blush);
 }
