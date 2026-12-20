@@ -23,13 +23,24 @@ struct AdmiralStrings: Equatable, Sendable {
     }
   }
 
+  func localizedStep(_ raw: String?) -> String? {
+    guard let raw = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return nil }
+    switch raw.lowercased() {
+    case "thinking", "reasoning": return thinking
+    case "working", "turn": return isKorean ? "요청 처리 중…" : "Working…"
+    case "tool", "tools": return isKorean ? "도구 실행 중…" : "Running tools…"
+    case "synthesizing": return isKorean ? "결과 종합 중…" : "Synthesizing results…"
+    default: return raw
+    }
+  }
+
   func starSubtitle(star: AdmiralStarStatus, run: AdmiralRunStatus) -> String {
     switch star.state {
     case .idle:
       return isKorean ? "대기 중" : "Idle"
     case .working:
       if run.phase == .turn {
-        if let step = run.step, !step.isEmpty { return step }
+        if let step = localizedStep(run.step) { return step }
         return star.activeTasks > 0
           ? (isKorean ? "결과 종합 중" : "Synthesizing results")
           : (isKorean ? "요청 파악 중" : "Understanding request")

@@ -913,7 +913,7 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
               openAdmiralConversation()
             }
             .padding(.trailing, 14)
-            .padding(.top, 54)
+            .padding(.top, 98)
           }
           Spacer()
         }

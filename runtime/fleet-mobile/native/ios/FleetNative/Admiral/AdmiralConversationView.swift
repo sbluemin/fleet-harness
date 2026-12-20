@@ -439,7 +439,7 @@ struct AdmiralConversationView: View {
           } else if store.run.phase == .turn {
             HStack(spacing: 8) {
               ProgressView().controlSize(.small)
-              Text(store.run.step ?? strings.thinking)
+              Text(strings.localizedStep(store.run.step) ?? strings.thinking)
                 .fleetFont(.caption1)
                 .foregroundStyle(FleetPalette.secondary)
             }
@@ -453,8 +453,12 @@ struct AdmiralConversationView: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
       }
+      .defaultScrollAnchor(.bottom)
       .scrollDismissesKeyboard(.interactively)
-      .onChange(of: store.visibleTranscript.last?.seq) { _, _ in
+      .onAppear {
+        proxy.scrollTo("admiralBottomAnchor", anchor: .bottom)
+      }
+      .onChange(of: store.visibleTranscript.last?.seq, initial: true) { _, _ in
         withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) {
           proxy.scrollTo("admiralBottomAnchor", anchor: .bottom)
         }
@@ -477,7 +481,11 @@ struct AdmiralConversationView: View {
             let targets = images.attachmentIds.map {
               AttachmentPreviewTarget.admiral(messageId: images.messageId, attachmentId: $0)
             }
-            AttachmentMessageStripView(targets: targets, transport: session)
+            HStack(spacing: 0) {
+              Spacer(minLength: 0)
+              AttachmentMessageStripView(targets: targets, transport: session)
+                .fixedSize(horizontal: targets.count <= 2, vertical: false)
+            }
           }
           if !text.isEmpty {
             Text(verbatim: text)

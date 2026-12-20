@@ -309,7 +309,7 @@ struct AdmiralActivitySheetView: View {
   }
 
   private func delegationBranchRow(_ del: AdmiralDelegation) -> some View {
-    VStack(alignment: .leading, spacing: 6) {
+    VStack(alignment: .leading, spacing: 8) {
       HStack(spacing: 8) {
         Image(systemName: del.isTaskForce ? "person.3.fill" : "person.fill")
           .font(.system(size: 12, weight: .semibold))
@@ -318,13 +318,25 @@ struct AdmiralActivitySheetView: View {
           .fleetFont(.footnote, weight: .semibold)
           .foregroundStyle(FleetPalette.text)
           .lineLimit(1)
+        Spacer(minLength: 6)
         Text(strings.delegationStatusLabel(del.status))
           .fleetFont(.caption2, weight: .semibold)
           .foregroundStyle(statusColor(del.status))
-          .padding(.horizontal, 7)
-          .padding(.vertical, 2)
+          .lineLimit(1)
+          .fixedSize(horizontal: true, vertical: false)
+          .padding(.horizontal, 8)
+          .padding(.vertical, 3)
           .background(statusColor(del.status).opacity(0.14), in: Capsule())
-        Spacer(minLength: 4)
+      }
+
+      if let summary = del.summary, !summary.isEmpty {
+        Text(summary)
+          .fleetFont(.caption1)
+          .foregroundStyle(FleetPalette.secondary)
+          .lineLimit(2)
+      }
+
+      HStack(spacing: 8) {
         if let firstAsk = del.openAsks.first {
           Button {
             onDecideAsk(del.id, firstAsk.id)
@@ -332,8 +344,10 @@ struct AdmiralActivitySheetView: View {
             Text(strings.decideShort)
               .fleetFont(.caption2, weight: .bold)
               .foregroundStyle(FleetPalette.inverse)
-              .padding(.horizontal, 9)
-              .padding(.vertical, 4)
+              .lineLimit(1)
+              .fixedSize(horizontal: true, vertical: false)
+              .padding(.horizontal, 10)
+              .padding(.vertical, 5)
               .background(FleetPalette.warn, in: Capsule())
           }
           .buttonStyle(.plain)
@@ -348,18 +362,14 @@ struct AdmiralActivitySheetView: View {
           Text(del.isTaskForce ? strings.openTaskforce : strings.openCommodore)
             .fleetFont(.caption2, weight: .semibold)
             .foregroundStyle(FleetPalette.text)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
             .background(FleetPalette.raised, in: Capsule())
         }
         .buttonStyle(.plain)
-      }
-
-      if let summary = del.summary, !summary.isEmpty {
-        Text(summary)
-          .fleetFont(.caption1)
-          .foregroundStyle(FleetPalette.secondary)
-          .lineLimit(2)
+        Spacer(minLength: 0)
       }
 
       // Objective progress rows with drilldown
