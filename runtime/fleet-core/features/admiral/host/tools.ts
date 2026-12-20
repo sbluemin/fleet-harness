@@ -380,7 +380,7 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
 
   const delegate = makeTool(
     "admiral_delegate",
-    "Batch one task to Commodores or TaskForces. New {title,description,emoji} or {id} with optional revisions. attachmentIds forwards the person's images; don't describe them instead.",
+    "Send a request's items in delegations[] under one task ({title,description,emoji} or {id} + revisions) to Commodores/TaskForces. Forward images via attachmentIds, not descriptions.",
     z.object({
       task: taskInputSchema,
       excludeIds,
@@ -730,7 +730,7 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
 
   const manageTask = makeTool(
     "admiral_manage_task",
-    "Merge into taskId. Split delegationIds with title, description and emoji. Archive any task.",
+    "Update/archive/restore task, merge into taskId, or split delegationIds (explicit request only; requires title, description, emoji).",
     z.object({
       action: z.enum(["update", "merge", "split", "archive", "restore"]),
       taskId: idSchema.optional(),
