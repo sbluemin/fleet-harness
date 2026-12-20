@@ -50,7 +50,7 @@ export interface AdmiralCommodorePort {
     readonly seq: number;
     readonly at: number;
   };
-  readCommodore(commodoreId: string, options?: { readonly afterSeq?: number; readonly limit?: number }): AdmiralCommodoreReadResult | null;
+  readCommodore(commodoreId: string, options?: { readonly requestSeq?: number; readonly afterSeq?: number; readonly limit?: number }): AdmiralCommodoreReadResult | null;
   answerCommodoreAsk(
     commodoreId: string,
     askId: string,

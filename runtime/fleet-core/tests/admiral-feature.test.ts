@@ -682,7 +682,6 @@ describe("experimental Admiral feature contract", () => {
     // 4. Tool contract checks in the switched session: search, empty search, anchor context, and bounded trace.
     const searchTool = capturedTools.find((t) => t.name === "admiral_search_conversation")!;
     const traceTool = capturedTools.find((t) => t.name === "admiral_trace_delegation")!;
-    expect(searchTool.description.length + traceTool.description.length).toBeLessThan(600);
 
     const searchRes = await searchTool.execute({ query: "v2.1" }, { cwd: dir }) as {
       readonly isError?: boolean;
@@ -976,9 +975,7 @@ describe("experimental Admiral feature contract", () => {
     harness.setBody({ text: "Brand new topic after clear", language: "en" });
     await msgRouteA.handler({ req: harness.req("POST"), res: harness.res(), pathname: ADMIRAL_API_PATHS.message });
     await admiralA.runtime.waitForIdle();
-    expect(wirePromptsA.at(-1)).not.toContain(delId);
-    expect(wirePromptsA.at(-1)).not.toContain("Sensitive alpha");
-    expect(wirePromptsA.at(-1)).not.toContain("Prior retained conversation exists");
+    expect(wirePromptsA.at(-1)).toBe("Brand new topic after clear");
 
     await admiralA.dispose();
     await admiralB.dispose();

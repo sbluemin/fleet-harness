@@ -14,6 +14,7 @@ import {
   admiralSearchConversationInputSchema,
   admiralTraceDelegationInputSchema,
   extractBoundedCommodoreReplies,
+  readDelegationWindow,
   filterRelevantOpenAsks,
   partitionDelegationEvidence,
   resolveDelegationObjective,
@@ -104,12 +105,7 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
     readonly replies: readonly { readonly seq: number; readonly at: number; readonly text: string }[];
     readonly objectives: readonly unknown[];
   } => {
-    const read = delegation.commodoreMessageSeq !== undefined
-      ? deps.commodores.readCommodore(delegation.commodoreId, {
-          afterSeq: Math.max(0, delegation.commodoreMessageSeq - 1),
-          limit: 100,
-        })
-      : deps.commodores.readCommodore(delegation.commodoreId, { limit: 1 });
+    const read = readDelegationWindow(deps.commodores, delegation);
     const objectives = deps.objectives.listObjectives(delegation.commodoreId);
     if (!read) {
       return { delegation, commodorePhase: "off", openAsks: [], replies: [], objectives };
@@ -222,7 +218,7 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
         ? target.theaters.find((row) => row.theaterId === input.theaterId)
         : target.theaters[0];
       const objective = input.objectiveId
-        ? deps.objectives.listObjectives(input.commodoreId).find((row) => row.objectiveId === input.objectiveId)
+        ? deps.objectives.listObjectives(input.commodoreId).find((row) => row.commodoreId === input.commodoreId && row.objectiveId === input.objectiveId)
         : undefined;
       if (input.objectiveId && !objective) return errorResult("unknown_objective");
 
@@ -330,7 +326,7 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
       const commodoreObjectives = deps.objectives.listObjectives(existing.commodoreId);
       let verifiedObjectiveTitle = input.objectiveTitle;
       if (input.objectiveId !== undefined) {
-        const owned = commodoreObjectives.find((row) => row.objectiveId === input.objectiveId);
+        const owned = commodoreObjectives.find((row) => row.commodoreId === existing.commodoreId && row.objectiveId === input.objectiveId);
         if (!owned) return errorResult("unknown_objective");
         verifiedObjectiveTitle = input.objectiveTitle ?? owned.title;
       }

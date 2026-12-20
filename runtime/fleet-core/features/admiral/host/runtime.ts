@@ -32,7 +32,7 @@ import { CLAUDE_AUTO_COMPACT_RESERVE } from "../../execution/host/agent/agent-se
 import type { ConsoleResidentAgentHost, ConsoleResidentSession } from "../../execution/host/agent/console-resident.js";
 import type { ModelRosterHost } from "../../models/host/model-ports.js";
 import type { AdmiralCommodorePort, AdmiralObjectivesPort } from "./ports.js";
-import { buildAdmiralStartupContext } from "./memory-search.js";
+import { buildAdmiralStartupContext, extractBoundedCommodoreReplies, readDelegationWindow } from "./memory-search.js";
 import type { AdmiralStore } from "./store.js";
 import { createAdmiralTools } from "./tools.js";
 
@@ -109,7 +109,7 @@ function summarizeToolInput(input: unknown): string | undefined {
   if (!input || typeof input !== "object") return undefined;
   const record = input as Record<string, unknown>;
   const parts: string[] = [];
-  for (const key of ["commodoreId", "delegationId", "status", "waitForReply", "query", "messageSeq", "turnId"]) {
+  for (const key of ["commodoreId", "delegationId", "status", "waitForReply"]) {
     if (record[key] !== undefined) parts.push(`${key}=${String(record[key])}`);
   }
   return parts.length ? parts.join(" · ") : undefined;
@@ -588,8 +588,6 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
         const startupContext = buildAdmiralStartupContext({
           store: deps.store,
           commodores: deps.commodores,
-          objectives: deps.objectives,
-          ...(item.sourceMessageSeq !== undefined ? { excludeMessageSeq: item.sourceMessageSeq } : {}),
         });
         if (startupContext) wirePrompt = `${startupContext}\n\n${promptText}`;
       }
@@ -762,12 +760,14 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
     if (activeDelegations.length === 0) return;
 
     if (event.op === "transcript" && event.entry.kind === "text") {
-      // 동시 활성 위임이 여러 개면 어느 위임의 응답인지 단정하지 않는다.
-      const eligible = activeDelegations.filter(
-        (delegation) => delegation.commodoreMessageSeq !== undefined && event.entry.seq > delegation.commodoreMessageSeq,
-      );
-      if (eligible.length !== 1) return;
-      const delegation = eligible[0]!;
+      const entry = event.entry;
+      const delegation = activeDelegations.find((item) => {
+        if (!item.commodoreMessageSeq || entry.seq <= item.commodoreMessageSeq) return false;
+        const read = readDelegationWindow(deps.commodores, item);
+        return read && extractBoundedCommodoreReplies(read.entries, item, activeDelegations)
+          .replies.some((reply) => reply.seq === entry.seq);
+      });
+      if (!delegation) return;
       const updated = deps.store.updateDelegation(delegation.id, {
         latestReply: event.entry.text,
         lastCheckedSeq: event.entry.seq,
@@ -788,8 +788,11 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
     }
 
     if (event.op === "state" && event.state?.asks?.some((ask) => !ask.settled)) {
-      const openAsk = event.state.asks.find((ask) => !ask.settled)!;
       for (const delegation of activeDelegations) {
+        const openAsk = event.state.asks.find((ask) => !ask.settled && (ask.objectiveId
+          ? delegation.objectiveLinkSource === "explicit" && ask.objectiveId === delegation.objectiveId
+          : activeDelegations.length === 1));
+        if (!openAsk) continue;
         if (delegation.status === "waiting_input" && delegation.attentionReason === openAsk.reason) continue;
         const updated = deps.store.updateDelegation(delegation.id, {
           status: "waiting_input",

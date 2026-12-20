@@ -487,18 +487,30 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
           at: entry.at,
         };
       },
-      readCommodore: (commodoreId: string, options?: { readonly afterSeq?: number; readonly limit?: number }) => {
+      readCommodore: (commodoreId: string, options?: { readonly requestSeq?: number; readonly afterSeq?: number; readonly limit?: number }) => {
         const state = store.read(commodoreId);
         if (!state) return null;
-        const page = store.transcriptRead(commodoreId, { limit: Math.min(Math.max(options?.limit ?? 40, 1), 100) });
+        // 위임 추적은 최근 대화가 아니라 원 요청부터 읽는다. 삭제 경계는 저장소가 적용한다.
+        const limit = Math.min(Math.max(options?.limit ?? 40, 1), 100);
+        const requestSeq = options?.requestSeq;
+        const page = store.transcriptRead(commodoreId, { limit, ...(requestSeq !== undefined ? { before: requestSeq + limit } : {}) });
         const afterSeq = options?.afterSeq ?? 0;
         const entries: (
           | { readonly seq: number; readonly at: number; readonly kind: "text"; readonly text: string }
           | { readonly seq: number; readonly at: number; readonly kind: "message"; readonly text: string }
           | { readonly seq: number; readonly at: number; readonly kind: "result"; readonly outcome: "ok" | "error" | "cancelled"; readonly error?: string; readonly detail?: string }
         )[] = [];
+        let replyTurn: string | undefined;
         for (const entry of page.entries) {
           if (entry.seq <= afterSeq) continue;
+          if (requestSeq !== undefined && entry.seq > requestSeq) {
+            if (entry.kind === "wake") {
+              if (replyTurn || entry.source === "wake") break;
+              replyTurn = entry.turnId;
+            }
+            if ((entry.kind === "skipped" || entry.kind === "undelivered" || entry.kind === "requeued") && entry.seqs.includes(requestSeq)) break;
+            if ((entry.kind === "text" || entry.kind === "result") && entry.turnId !== replyTurn) break;
+          }
           if (entry.kind === "text") entries.push({ seq: entry.seq, at: entry.at, kind: "text", text: entry.text });
           else if (entry.kind === "message") entries.push({ seq: entry.seq, at: entry.at, kind: "message", text: entry.text });
           else if (entry.kind === "result") entries.push({ seq: entry.seq, at: entry.at, kind: "result", outcome: entry.outcome, ...(entry.error ? { error: entry.error } : {}), ...(entry.detail ? { detail: entry.detail } : {}) });
