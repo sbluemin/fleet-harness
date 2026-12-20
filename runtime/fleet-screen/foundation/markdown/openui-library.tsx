@@ -33,6 +33,7 @@ import {
   sourceAction,
   SPECS,
   STATES,
+  TAB_CHILD_NAMES,
   TONES,
   type Node,
   type SafeAction,
@@ -65,6 +66,7 @@ export interface OpenUIRenderLabels {
 const MAX_TEXT = 200;
 const MAX_UNIT = 8;
 const CARD_CHILD_SET: ReadonlySet<string> = new Set(CARD_CHILD_NAMES.filter((name) => name !== "Choices"));
+const TAB_CHILD_SET: ReadonlySet<string> = new Set(TAB_CHILD_NAMES);
 const LEAF_CHILD_SET: ReadonlySet<string> = new Set(LEAF_CHILD_NAMES);
 const DEFAULT_ENTITY_KINDS: Readonly<Record<OpenUIOpenTarget["kind"], string>> = {
   commodore: "Commodore",
@@ -788,7 +790,7 @@ function TabsView({ items, renderNode }: { readonly items: readonly Node[]; read
   const [active, setActive] = React.useState(0);
   const safeIndex = active < items.length ? active : 0;
   const current = items[safeIndex];
-  const children = current ? list(current.props.children).filter((child) => isNode(child) && LEAF_CHILD_SET.has(child.typeName)) : [];
+  const children = current ? list(current.props.children).filter((child) => isNode(child) && TAB_CHILD_SET.has(child.typeName)) : [];
   const onTabKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>, index: number) => {
     const last = items.length - 1;
     let next: number | null = null;
