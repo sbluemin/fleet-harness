@@ -7,6 +7,8 @@ import {
   ADMIRAL_DEFAULT_REPORT_LEVEL,
   ADMIRAL_REPORT_LEVELS,
   ADMIRAL_TASK_RECENT_MS,
+  areAdmiralStylesEqual,
+  DEFAULT_ADMIRAL_STYLE,
   EMPTY_ADMIRAL_RUN_TOTALS,
   isTaskVisibleByDefault,
   MAX_ADMIRAL_ACTIVITY,
@@ -14,6 +16,7 @@ import {
   MAX_ADMIRAL_ROUTINES,
   MAX_ADMIRAL_TRANSCRIPT_PAGE,
   MAX_ADMIRAL_TRANSCRIPT_TEXT,
+  sanitizeAdmiralStyle,
   type AdmiralActivityItem,
   type AdmiralCoordinates,
   type AdmiralDelegation,
@@ -23,6 +26,9 @@ import {
   type AdmiralRoutine,
   type AdmiralRoutineInput,
   type AdmiralRunTotals,
+  type AdmiralStyle,
+  type AdmiralStylePatch,
+  type AdmiralStyleResponse,
   type AdmiralTask,
   type AdmiralTaskMetadata,
   type AdmiralTranscriptEntry,
@@ -68,6 +74,7 @@ export interface AdmiralPersistedState {
   readonly clearedAt?: number;
   readonly lastCompletedAt: number;
   readonly lastAcknowledgedAt: number;
+  readonly style?: AdmiralStyle;
   readonly updatedAt: number;
 }
 
@@ -170,6 +177,16 @@ function clipText(value: string, max: number): string {
   return value.length <= max ? value : `${value.slice(0, Math.max(0, max - 1))}…`;
 }
 
+function parsePersistedStyle(raw: unknown): AdmiralStyle | undefined {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    return undefined;
+  }
+  const record = raw as Record<string, unknown>;
+  const hasKnownKey = "tone" in record || "hat" in record || "cape" in record || "trail" in record;
+  if (!hasKnownKey) return undefined;
+  return sanitizeAdmiralStyle(record, DEFAULT_ADMIRAL_STYLE);
+}
+
 export function createAdmiralStore(options: AdmiralStoreOptions) {
   const now = options.now ?? Date.now;
   const dir = path.join(options.consoleDataDir, "admiral");
@@ -183,7 +200,7 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
 
   const loadState = (): AdmiralPersistedState => {
     const raw = readJsonSafe<Partial<AdmiralPersistedState>>(stateFile);
-    if (!raw || raw.version !== STATE_VERSION) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw) || raw.version !== STATE_VERSION) {
       return {
         version: STATE_VERSION,
         language: "ko",
@@ -196,6 +213,7 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
         updatedAt: now(),
       };
     }
+    const style = parsePersistedStyle((raw as Record<string, unknown>).style);
     return {
       version: STATE_VERSION,
       reportLevel: ADMIRAL_REPORT_LEVELS.find((level) => level === raw.reportLevel) ?? ADMIRAL_DEFAULT_REPORT_LEVEL,
@@ -219,6 +237,7 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
       ...(typeof raw.clearedAt === "number" && Number.isFinite(raw.clearedAt) ? { clearedAt: raw.clearedAt } : {}),
       lastCompletedAt: typeof raw.lastCompletedAt === "number" && Number.isFinite(raw.lastCompletedAt) ? raw.lastCompletedAt : 0,
       lastAcknowledgedAt: typeof raw.lastAcknowledgedAt === "number" && Number.isFinite(raw.lastAcknowledgedAt) ? raw.lastAcknowledgedAt : 0,
+      ...(style ? { style } : {}),
       updatedAt: typeof raw.updatedAt === "number" && Number.isFinite(raw.updatedAt) ? raw.updatedAt : now(),
     };
   };
@@ -373,7 +392,16 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
 
   const persistState = (next: AdmiralPersistedState) => {
     state = next;
-    writeFileAtomic(stateFile, JSON.stringify(state, null, 2));
+    const rawDisk = readJsonSafe<unknown>(stateFile);
+    const merged: Record<string, unknown> = (
+      typeof rawDisk === "object"
+      && rawDisk !== null
+      && !Array.isArray(rawDisk)
+      && (rawDisk as Record<string, unknown>).version === STATE_VERSION
+    )
+      ? { ...(rawDisk as Record<string, unknown>), ...state }
+      : { ...state };
+    writeFileAtomic(stateFile, JSON.stringify(merged, null, 2));
   };
 
   const persistLedger = () => {
@@ -482,6 +510,39 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
     dataDir: dir,
     images,
     readState: (): AdmiralPersistedState => state,
+    readStyle(): AdmiralStyleResponse {
+      return {
+        style: state.style ?? DEFAULT_ADMIRAL_STYLE,
+        persisted: state.style !== undefined,
+        updatedAt: state.updatedAt,
+      };
+    },
+    setStyle(
+      patch: AdmiralStylePatch,
+      options?: { readonly ifUnset?: boolean },
+    ): { readonly response: AdmiralStyleResponse; readonly changed: boolean } {
+      if (options?.ifUnset && state.style !== undefined) {
+        return {
+          response: { style: state.style, persisted: true, updatedAt: state.updatedAt },
+          changed: false,
+        };
+      }
+      const base = state.style ?? DEFAULT_ADMIRAL_STYLE;
+      const nextStyle = sanitizeAdmiralStyle({ ...base, ...patch }, base);
+      const alreadyPersisted = state.style !== undefined;
+      if (alreadyPersisted && areAdmiralStylesEqual(base, nextStyle)) {
+        return {
+          response: { style: state.style!, persisted: true, updatedAt: state.updatedAt },
+          changed: false,
+        };
+      }
+      const at = now();
+      persistState({ ...state, style: nextStyle, updatedAt: at });
+      return {
+        response: { style: nextStyle, persisted: true, updatedAt: at },
+        changed: true,
+      };
+    },
     setLanguage(language: "en" | "ko"): AdmiralPersistedState {
       if (state.language === language) return state;
       persistState({ ...state, language, updatedAt: now() });

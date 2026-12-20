@@ -8,9 +8,11 @@ import {
   ADMIRAL_BROWSER_SCOPE_ID,
   ADMIRAL_CHANNEL,
   ADMIRAL_TASK_RECENT_MS,
+  DEFAULT_ADMIRAL_STYLE,
   isTaskVisibleByDefault,
   type AdmiralEvent,
   type AdmiralStateView,
+  type AdmiralStyleResponse,
 } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import { OBJECTIVE_CHANNEL } from "@fleet-console/protocol/features/objectives/shared/types";
 import { COMMODORE_CHANNEL, type CommodoreTranscriptEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
@@ -1551,5 +1553,148 @@ describe("experimental Admiral feature contract", () => {
 
     await admiralA.dispose();
     await admiralB.dispose();
+  });
+
+  it("shares Admiral style via admiral/state.json with atomic merge, theWorld-only access, ifUnset migration guard, SSE sync, and safe fallback", async () => {
+    const dir = makeTempDir();
+    const stateFile = path.join(dir, "admiral", "state.json");
+    fs.mkdirSync(path.dirname(stateFile), { recursive: true });
+    fs.writeFileSync(
+      stateFile,
+      JSON.stringify({
+        version: 1,
+        language: "en",
+        coordinates: { model: "opus[1m]", effort: "high" },
+        runTotals: { sessions: 3, costUsd: 1.5, actions: 7, delegations: 2 },
+        clearedThrough: 4,
+        lastCompletedAt: 1000,
+        lastAcknowledgedAt: 900,
+        updatedAt: 1100,
+        extraFutureField: "keep-me",
+      }, null, 2),
+      "utf8",
+    );
+
+    const events = createEventBus();
+    const harness = createHttpHarness();
+    let experiments: ConsoleExperimentSettings = { ...DEFAULT_EXPERIMENT_SETTINGS, admiral: false, theWorld: false };
+
+    const createInstance = () => createAdmiralFeature({
+      consoleDataDir: dir,
+      events,
+      experiments: { read: () => experiments },
+      http: harness.http,
+      security: harness.security,
+      commodores: {
+        listCommodores: () => [],
+        dispatchToCommodore: () => { throw new Error("unexpected"); },
+        readCommodore: () => null,
+        answerCommodoreAsk: () => { throw new Error("unexpected"); },
+      },
+      objectives: { listObjectives: () => [] },
+      agentHost: { createSession: async () => { throw new Error("unexpected"); } },
+    });
+
+    const admiral = createInstance();
+    const styleRoute = admiral.routes.find((r) => r.path === ADMIRAL_API_PATHS.style)!;
+    const stateRoute = admiral.routes.find((r) => r.path === ADMIRAL_API_PATHS.state)!;
+
+    // 1. Both flags off -> fail closed (403).
+    await styleRoute.handler({ req: harness.req("GET"), res: harness.res(), pathname: ADMIRAL_API_PATHS.style });
+    expect(harness.writes.at(-1)).toEqual({ status: 403, body: { error: "admiral_disabled" } });
+
+    // 2. theWorld only -> style API opens while Admiral state API remains 403.
+    experiments = { ...experiments, theWorld: true };
+    await stateRoute.handler({ req: harness.req("POST"), res: harness.res(), pathname: ADMIRAL_API_PATHS.state });
+    expect(harness.writes.at(-1)).toEqual({ status: 403, body: { error: "admiral_disabled" } });
+
+    await styleRoute.handler({ req: harness.req("GET"), res: harness.res(), pathname: ADMIRAL_API_PATHS.style });
+    expect(harness.writes.at(-1)?.status).toBe(200);
+    expect((harness.writes.at(-1)?.body as AdmiralStyleResponse)).toMatchObject({
+      style: DEFAULT_ADMIRAL_STYLE,
+      persisted: false,
+    });
+
+    // 3. One-time migration write (ifUnset) merges into state.json without losing existing fields and broadcasts SSE.
+    harness.setBody({ tone: "teal", hat: "explorer", cape: "forest", trail: "sakura", ifUnset: true });
+    await styleRoute.handler({ req: harness.req("POST"), res: harness.res(), pathname: ADMIRAL_API_PATHS.style });
+    expect(harness.writes.at(-1)?.status).toBe(200);
+    expect((harness.writes.at(-1)?.body as AdmiralStyleResponse)).toMatchObject({
+      style: { tone: "teal", hat: "explorer", cape: "forest", trail: "sakura" },
+      persisted: true,
+    });
+
+    const onDisk = JSON.parse(fs.readFileSync(stateFile, "utf8")) as Record<string, unknown>;
+    expect(onDisk).toMatchObject({
+      version: 1,
+      language: "en",
+      coordinates: { model: "opus[1m]", effort: "high" },
+      runTotals: { sessions: 3, costUsd: 1.5, actions: 7, delegations: 2 },
+      clearedThrough: 4,
+      lastCompletedAt: 1000,
+      lastAcknowledgedAt: 900,
+      extraFutureField: "keep-me",
+      style: { tone: "teal", hat: "explorer", cape: "forest", trail: "sakura" },
+    });
+    expect(events.published.filter((e) => e.channel === ADMIRAL_CHANNEL).at(-1)?.payload).toMatchObject({
+      op: "style",
+      style: { tone: "teal", hat: "explorer", cape: "forest", trail: "sakura" },
+      persisted: true,
+    });
+
+    // 4. Second ifUnset write must NOT overwrite existing persisted style.
+    const eventCountBefore = events.published.length;
+    harness.setBody({ hat: "crown", ifUnset: true });
+    await styleRoute.handler({ req: harness.req("POST"), res: harness.res(), pathname: ADMIRAL_API_PATHS.style });
+    expect((harness.writes.at(-1)?.body as AdmiralStyleResponse).style.hat).toBe("explorer");
+    expect(events.published.length).toBe(eventCountBefore);
+
+    // 5. Partial update merges over existing style & rejects invalid payload.
+    harness.setBody({ hat: "flower_crown" });
+    await styleRoute.handler({ req: harness.req("POST"), res: harness.res(), pathname: ADMIRAL_API_PATHS.style });
+    expect((harness.writes.at(-1)?.body as AdmiralStyleResponse).style).toEqual({
+      tone: "teal",
+      hat: "flower_crown",
+      cape: "forest",
+      trail: "sakura",
+    });
+
+    harness.setBody({ hat: "invalid_hat" });
+    await styleRoute.handler({ req: harness.req("POST"), res: harness.res(), pathname: ADMIRAL_API_PATHS.style });
+    expect(harness.writes.at(-1)).toEqual({ status: 400, body: { error: "invalid_request" } });
+
+    await admiral.dispose();
+
+    // 6. Restart with partially corrupt style in state.json keeps valid fields and safely falls back invalid ones.
+    fs.writeFileSync(
+      stateFile,
+      JSON.stringify({ ...onDisk, style: { tone: "indigo", hat: "bogus", cape: 42, trail: "rainbow" } }, null, 2),
+      "utf8",
+    );
+    const restartedPartial = createInstance();
+    expect(restartedPartial.runtime.readStyle().style).toEqual({
+      tone: "indigo",
+      hat: DEFAULT_ADMIRAL_STYLE.hat,
+      cape: DEFAULT_ADMIRAL_STYLE.cape,
+      trail: "rainbow",
+    });
+    await restartedPartial.dispose();
+
+    // 7. Malformed JSON or missing file safely falls back to DEFAULT_ADMIRAL_STYLE.
+    fs.writeFileSync(stateFile, "{ broken-json", "utf8");
+    const restartedCorrupt = createInstance();
+    expect(restartedCorrupt.runtime.readStyle()).toMatchObject({
+      style: DEFAULT_ADMIRAL_STYLE,
+      persisted: false,
+    });
+    await restartedCorrupt.dispose();
+
+    fs.rmSync(stateFile, { force: true });
+    const restartedMissing = createInstance();
+    expect(restartedMissing.runtime.readStyle()).toMatchObject({
+      style: DEFAULT_ADMIRAL_STYLE,
+      persisted: false,
+    });
+    await restartedMissing.dispose();
   });
 });
