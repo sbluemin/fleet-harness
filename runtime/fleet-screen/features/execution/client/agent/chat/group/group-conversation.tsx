@@ -120,7 +120,7 @@ export interface GroupConversationProps {
   /** 사령관 행위 줄의 링크 낱말 — 주지 않으면 「사령관 기록에서 보기」. */
   readonly boardActionLabel?: string;
   /** 빈 대화의 문구 — 주지 않으면 그룹 대화의 문구. */
-  readonly empty?: string;
+  readonly empty?: React.ReactNode;
   /** 첫 줄 위에 이전 기록이 있다 — 칼럼 맨 위 글자 단추가 읽는다. 앞에 붙어도 보던 자리를 지킨다. */
   readonly older?: { readonly label: string; readonly loading: boolean; readonly load: () => void } | null;
   /** 이 줄을 보이는 자리로 데려와 잠깐 표시한다. 같은 줄을 다시 부르면 nonce 가 오른다. */
@@ -1503,7 +1503,9 @@ export function GroupConversation({ inheritAccent, presence, snapshot, language,
             </p>
           ) : null}
           {items.length === 0 ? (
-            <p className="group-chat-empty">{snapshot.loading ? t("group.loading") : empty ?? t("group.empty")}</p>
+            snapshot.loading || empty === undefined || typeof empty === "string"
+              ? <p className="group-chat-empty">{snapshot.loading ? t("group.loading") : empty ?? t("group.empty")}</p>
+              : <div className="group-chat-empty-surface">{empty}</div>
           ) : segments.map((segment, segIdx) => {
             if (segment.kind !== "spacer") return renderItemAt(segment.index);
             const isLeading = segIdx === 0;

@@ -12,6 +12,7 @@ import type { DesktopCompanionControls } from "../../../slots/index.js";
 import { useGlobalSettingsStore } from "../../settings/client/global-settings-store.js";
 import { readCommodoreList } from "../../commodore/client/commodore-list.js";
 import {
+  ADMIRAL_INTRO_SEEN_KEY,
   DESKTOP_COMPANION_INTRO_SEEN_KEY,
   FLEET_CHROME_INTRO_SEEN_KEY,
   OBJECTIVE_PANEL_INTRO_SEEN_KEY,
@@ -22,6 +23,7 @@ import {
   THE_WORLD_INTRO_SEEN_KEY,
   rememberSeen,
 } from "./seen-store.js";
+import { AdmiralIntroCard, AdmiralIntroLink } from "./admiral-intro.js";
 import { TaskforceIntroCard, TaskforceIntroLink } from "./taskforce-intro.js";
 import { QuakerPromotionCard, QuakerPromotionLink } from "./quaker-promotion-card.js";
 import { ObjectivesBoardIntroCard, ObjectivesBoardIntroLink } from "./objectives-board-intro.js";
@@ -112,6 +114,13 @@ export const FEATURE_CARDS: readonly FeatureCard[] = [
     autoShow: shouldShowFleetChromeIntro,
     Content: FleetChromeIntroCard,
     Link: FleetChromeIntroLink,
+  },
+  {
+    seenKey: ADMIRAL_INTRO_SEEN_KEY,
+    // 이미 제독 실험 기능을 켠 사람에게는 첫 실행에 띄우지 않고 본 기록만 조용히 남긴다.
+    autoShow: (settings) => settings.experiments.admiral !== true,
+    Content: AdmiralIntroCard,
+    Link: AdmiralIntroLink,
   },
 ];
 

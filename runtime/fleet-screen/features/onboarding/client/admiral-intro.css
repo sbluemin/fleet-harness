@@ -1,0 +1,235 @@
+/* 제독(실험 기능) 소개 카드 무대 — 중앙 부유 3D 제독 별 아바타와 순환 생각 말풍선을
+   Console 테마 토큰과 심리스 미니멀리즘 톤으로 구성한다. */
+
+.tfi-stage.admiral-intro-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  aspect-ratio: auto;
+  min-height: 256px;
+  padding: 22px 20px 16px;
+}
+
+.admiral-intro-thought {
+  --admiral-intro-face: color-mix(in oklab, var(--surface-panel-raised) 86%, var(--text-primary) 14%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  transform: translateX(-16px);
+}
+
+:root[data-theme="light"] .admiral-intro-thought {
+  --admiral-intro-face: var(--surface-panel);
+  /* Doctrine: 무채색 그림자 리터럴(깊이 예외) — 밝은 무대 위 말풍선과 꼬리 윤곽을 하나로 묶어 구분. */
+  filter: drop-shadow(0 2px 6px oklch(28% 0 0 / 10%));
+}
+
+.admiral-intro-thought:has(.admiral-intro-bubble:hover) {
+  --admiral-intro-face: color-mix(in oklab, var(--surface-panel-raised) 78%, var(--text-primary) 22%);
+}
+
+:root[data-theme="light"] .admiral-intro-thought:has(.admiral-intro-bubble:hover) {
+  --admiral-intro-face: color-mix(in oklab, var(--surface-panel) 94%, var(--text-primary) 6%);
+}
+
+.admiral-intro-thought:has(.admiral-intro-bubble:focus-visible) {
+  --admiral-intro-face: color-mix(in oklab, var(--surface-panel-raised) 74%, var(--text-primary) 26%);
+}
+
+:root[data-theme="light"] .admiral-intro-thought:has(.admiral-intro-bubble:focus-visible) {
+  --admiral-intro-face: color-mix(in oklab, var(--surface-panel) 90%, var(--text-primary) 10%);
+}
+
+.admiral-intro-bubble {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  max-width: min(300px, 100%);
+  min-height: 42px;
+  padding: 10px 16px;
+  border: 0;
+  border-radius: var(--radius-xl);
+  background: var(--admiral-intro-face);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: var(--t-md);
+  font-weight: var(--weight-medium);
+  line-height: 1.4;
+  text-align: center;
+  text-wrap: balance;
+  word-break: keep-all;
+  cursor: pointer;
+  outline: none;
+  transition: background 180ms ease, transform 160ms ease;
+}
+
+.admiral-intro-bubble:active {
+  transform: scale(0.985);
+}
+
+.admiral-intro-bubble-text {
+  display: inline-block;
+  opacity: 1;
+  filter: blur(0);
+  transform: translateY(0) scale(1);
+  transition: opacity 240ms ease, filter 240ms ease, transform 240ms ease;
+}
+
+.admiral-intro-bubble-text.is-swapping {
+  opacity: 0;
+  filter: blur(5px);
+  transform: translateY(2px) scale(0.985);
+}
+
+.admiral-intro-lobe,
+.admiral-intro-bead {
+  display: block;
+  border-radius: 50%;
+  background: var(--admiral-intro-face);
+  pointer-events: none;
+  transition: background 180ms ease;
+}
+
+.admiral-intro-lobe {
+  width: 16px;
+  height: 16px;
+  margin-top: -8px;
+  margin-left: 30px;
+}
+
+.admiral-intro-bead {
+  width: 9px;
+  height: 9px;
+  margin-top: 4px;
+  margin-left: 44px;
+}
+
+.admiral-intro-avatar-slot {
+  position: relative;
+  display: grid;
+  place-items: center;
+  margin-top: 2px;
+}
+
+.admiral-intro-aura {
+  position: absolute;
+  width: 128px;
+  height: 128px;
+  border-radius: 50%;
+  background: radial-gradient(
+    circle,
+    color-mix(in oklab, var(--identity-admiral-star) 20%, transparent) 0%,
+    color-mix(in oklab, var(--identity-admiral-star) 6%, transparent) 48%,
+    transparent 74%
+  );
+  pointer-events: none;
+}
+
+.admiral-intro-avatar-float {
+  position: relative;
+  display: grid;
+  place-items: center;
+  animation: admiral-intro-float 4.2s ease-in-out infinite;
+  will-change: transform;
+}
+
+.tfi-stage.admiral-intro-stage .admiral-intro-avatar {
+  position: relative;
+  inset: auto;
+  display: block;
+  width: 96px;
+  height: 96px;
+}
+
+@keyframes admiral-intro-float {
+  0%, 100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-5px);
+  }
+}
+
+.admiral-intro-steps {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.admiral-intro-step {
+  width: 7px;
+  height: 7px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--text-tertiary);
+  opacity: 0.4;
+  cursor: pointer;
+  outline: none;
+  transition: opacity 160ms ease, width 180ms ease, background 160ms ease;
+}
+
+.admiral-intro-step:hover {
+  opacity: 0.72;
+}
+
+.admiral-intro-step:focus-visible {
+  background: var(--focus-face);
+  opacity: 1;
+}
+
+.admiral-intro-step.is-current {
+  width: 18px;
+  background: var(--text-primary);
+  opacity: 0.88;
+}
+
+@media (max-width: 520px) {
+  .tfi-stage.admiral-intro-stage {
+    min-height: 232px;
+    padding: 18px 14px 14px;
+  }
+
+  .admiral-intro-thought {
+    transform: none;
+  }
+
+  .admiral-intro-lobe {
+    margin-left: 10px;
+  }
+
+  .admiral-intro-bead {
+    margin-left: 22px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .admiral-intro-avatar-float {
+    animation: none;
+  }
+
+  .admiral-intro-bubble-text {
+    transition: none;
+    filter: none;
+  }
+}
+
+.admiral-intro-stage[data-reduced-motion="true"] .admiral-intro-avatar-float {
+  animation: none;
+}
+
+.admiral-intro-stage[data-reduced-motion="true"] .admiral-intro-bubble-text {
+  transition: none;
+  filter: none;
+}
+
+@media (forced-colors: active) {
+  .admiral-intro-bubble:focus-visible,
+  .admiral-intro-step:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+}

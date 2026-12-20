@@ -46,6 +46,7 @@ import { admiralAccent } from "./admiral-accent.js";
 import { useAdmiralNavigation } from "./admiral-nav-context.js";
 import { useAdmiralModelRoster } from "./admiral-context-rail.js";
 import { useAdmiralDecisionDock } from "./admiral-decision-dock.js";
+import { AdmiralWelcomeHero } from "./admiral-welcome.js";
 import {
   useAdmiralDraft,
   clearAdmiralPendingDraft,
@@ -682,6 +683,17 @@ export function AdmiralConversationBody({ language, readingPosition, quickAnswer
     fillAdmiralComposerDraft(text);
   }, []);
 
+  const handleSelectWelcomePrompt = useCallback((prompt: string) => {
+    if (snap.sending) return;
+    const safeText = prompt.replaceAll(CONVERSATION_REFERENCE_MARK, "");
+    draft.set({ text: safeText, references: [] });
+    if (attachments.notice) draft.attachments.clearNotice();
+    inputRef.current?.focus({ preventScroll: true });
+  }, [attachments.notice, draft, snap.sending]);
+
+  const starState = state?.star.state ?? "idle";
+  const starAttentionTone = state?.run.phase === "error" || state?.star.reason === "admiral_turn_error" ? "coral" : "warn";
+
   const armed = draftValue.text.trim().length > 0 && !snap.sending && !attachments.uploading;
   const stopMode = isTurning && !draftValue.text.trim() && !attachments.items.length && !snap.sending;
 
@@ -803,7 +815,14 @@ export function AdmiralConversationBody({ language, readingPosition, quickAnswer
                 working={working}
                 language={language}
                 loading={!snap.transcriptLoaded}
-                empty={t("admiral.conversation.emptyBody")}
+                empty={(
+                  <AdmiralWelcomeHero
+                    language={language}
+                    starState={starState}
+                    attentionTone={starAttentionTone}
+                    onSelectPrompt={handleSelectWelcomePrompt}
+                  />
+                )}
                 older={snap.hasMoreTranscript ? {
                   label: t("admiral.conversation.loadOlder"),
                   loading: snap.loadingOlder,
