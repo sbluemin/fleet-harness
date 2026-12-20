@@ -51,7 +51,7 @@ import {
   setTaskforceActivityFilter,
   setTaskforceActivityPanelOpen,
   setTaskforceActivitySearchQuery,
-  toggleTaskforceActivityCompletedCollapsed,
+  toggleTaskforceActivityCompleted,
   toggleTaskforceActivityFilterOpen,
   useTaskforceActivityPanelState,
   type TaskforceActivityFilter,
@@ -513,7 +513,23 @@ export function TaskforceActivityFlyout({
   readonly onOpenObjective: (commodoreId: string, objectiveId: string) => void;
 }) {
   const t = taskforceT(language);
+  const sectionIdBase = useId();
   const summary = useTaskforceActivitySummary(id, undefined, language);
+  const [expandedCompleted, setExpandedCompleted] = useState<ReadonlySet<string>>(() => new Set());
+
+  useEffect(() => {
+    setExpandedCompleted(new Set());
+  }, [id]);
+
+  const toggleCompleted = useCallback((commodoreId: string) => {
+    setExpandedCompleted((current) => {
+      const next = new Set(current);
+      if (next.has(commodoreId)) next.delete(commodoreId);
+      else next.add(commodoreId);
+      return next;
+    });
+  }, []);
+
   if (summary.branches.length === 0) {
     return (
       <div className="taskforce-activity-flyout workspace-avatar-panel" style={taskforceAccent}>
@@ -525,32 +541,62 @@ export function TaskforceActivityFlyout({
     <div className="taskforce-activity-flyout workspace-avatar-panel" style={taskforceAccent}>
       <ul className="taskforce-activity-tree" aria-label={t("taskforce.activity.treeAria")}>
         {summary.branches.map((branch) => {
-          const allObjectives = [...branch.openObjectives, ...branch.completedObjectives];
+          const hasBranchContent = branch.openObjectives.length > 0 || branch.completedObjectives.length > 0;
           return (
             <li
               key={branch.commodoreId}
-              className="taskforce-activity-branch"
+              className={`taskforce-activity-branch${!hasBranchContent ? " is-empty" : ""}`}
               data-taskforce-activity-commodore={branch.commodoreId}
             >
               <TaskforceActivityCommodoreRow
                 commodoreId={branch.commodoreId}
                 name={branch.name}
-                quiet={allObjectives.length === 0}
+                quiet={!hasBranchContent}
                 language={language}
                 onOpen={onOpenCommodore}
               />
-              {allObjectives.length > 0 ? (
-                <ul className="taskforce-activity-objectives">
-                  {allObjectives.map((item) => (
-                    <li key={item.objective.id} className="taskforce-activity-objective-li">
-                      <TaskforceCompactObjectiveRow
-                        item={item}
-                        language={language}
-                        onSelect={(objectiveId) => onOpenObjective(branch.commodoreId, objectiveId)}
-                      />
-                    </li>
-                  ))}
-                </ul>
+              {hasBranchContent ? (
+                <div className="taskforce-activity-branch-body">
+                  {branch.openObjectives.length > 0 ? (
+                    <ul className="taskforce-activity-objectives">
+                      {branch.openObjectives.map((item) => (
+                        <li key={item.objective.id} className="taskforce-activity-objective-li">
+                          <TaskforceCompactObjectiveRow
+                            item={item}
+                            language={language}
+                            onSelect={(objectiveId) => onOpenObjective(branch.commodoreId, objectiveId)}
+                          />
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
+                  {branch.completedObjectives.length > 0 ? (
+                    <div
+                      className="taskforce-activity-completed"
+                      data-taskforce-activity-completed={branch.commodoreId}
+                    >
+                      <ObjectiveStatusSection
+                        section={`completed-${branch.commodoreId}`}
+                        idBase={sectionIdBase}
+                        label={t("taskforce.activity.completedSection", { n: branch.completedObjectives.length })}
+                        open={expandedCompleted.has(branch.commodoreId)}
+                        onToggle={() => toggleCompleted(branch.commodoreId)}
+                      >
+                        <ul className="taskforce-activity-objectives">
+                          {branch.completedObjectives.map((item) => (
+                            <li key={item.objective.id} className="taskforce-activity-objective-li">
+                              <TaskforceCompactObjectiveRow
+                                item={item}
+                                language={language}
+                                onSelect={(objectiveId) => onOpenObjective(branch.commodoreId, objectiveId)}
+                              />
+                            </li>
+                          ))}
+                        </ul>
+                      </ObjectiveStatusSection>
+                    </div>
+                  ) : null}
+                </div>
               ) : null}
             </li>
           );
@@ -578,8 +624,8 @@ export function TaskforceActivityPanel({
     searchQuery: query,
     filter,
     filterOpen,
-    completedCollapsed,
-    searchCompletedCollapsed,
+    expandedCompletedCommodores,
+    searchCompletedOpenOverrides,
     expandedObjectiveId,
   } = panelState;
   const visible = isTaskforceActivityPanelVisible(isDrawerViewport);
@@ -590,20 +636,15 @@ export function TaskforceActivityPanel({
   const normalizedQuery = query.trim().toLowerCase();
   const searchActive = normalizedQuery.length > 0;
 
-  const { visibleOpenBranches, visibleCompletedBranches, visibleOpenCount, visibleCompletedCount } = useMemo(() => {
-    const openBranches: {
+  const { visibleBranches, visibleObjectiveCount } = useMemo(() => {
+    const branches: {
       readonly commodoreId: string;
       readonly name: string;
-      readonly objectives: readonly TaskforceActivityObjectiveItem[];
+      readonly openObjectives: readonly TaskforceActivityObjectiveItem[];
+      readonly completedObjectives: readonly TaskforceActivityObjectiveItem[];
       readonly hasAnyRoomObjectives: boolean;
     }[] = [];
-    const completedBranches: {
-      readonly commodoreId: string;
-      readonly name: string;
-      readonly objectives: readonly TaskforceActivityObjectiveItem[];
-    }[] = [];
-    let openTotal = 0;
-    let completedTotal = 0;
+    let objectiveTotal = 0;
 
     for (const branch of summary.branches) {
       const nameMatches = searchActive && branch.name.toLowerCase().includes(normalizedQuery);
@@ -614,54 +655,38 @@ export function TaskforceActivityPanel({
         (item) => (filter === "all" || filter === "done") && (nameMatches || objectiveMatchesQuery(item, normalizedQuery)),
       );
 
-      const showBranchInOpen = filter !== "done" && (
-        (!searchActive && filter === "all")
-        || nameMatches
-        || matchingOpen.length > 0
-      );
-      if (showBranchInOpen) {
-        openBranches.push({
+      const showBranch = filter === "done"
+        ? matchingCompleted.length > 0
+        : (!searchActive && filter === "all")
+          || nameMatches
+          || matchingOpen.length > 0
+          || matchingCompleted.length > 0;
+
+      if (showBranch) {
+        branches.push({
           commodoreId: branch.commodoreId,
           name: branch.name,
-          objectives: matchingOpen,
+          openObjectives: matchingOpen,
+          completedObjectives: matchingCompleted,
           hasAnyRoomObjectives: branch.openObjectives.length > 0 || branch.completedObjectives.length > 0,
         });
-        openTotal += matchingOpen.length;
-      }
-
-      if (matchingCompleted.length > 0) {
-        completedBranches.push({
-          commodoreId: branch.commodoreId,
-          name: branch.name,
-          objectives: matchingCompleted,
-        });
-        completedTotal += matchingCompleted.length;
+        objectiveTotal += matchingOpen.length + matchingCompleted.length;
       }
     }
 
-    completedBranches.sort((left, right) => {
-      const leftLatest = left.objectives[0]?.doneAt ?? left.objectives[0]?.updatedAt ?? 0;
-      const rightLatest = right.objectives[0]?.doneAt ?? right.objectives[0]?.updatedAt ?? 0;
-      return rightLatest - leftLatest;
-    });
+    if (filter === "done") {
+      branches.sort((left, right) => {
+        const leftLatest = left.completedObjectives[0]?.doneAt ?? left.completedObjectives[0]?.updatedAt ?? 0;
+        const rightLatest = right.completedObjectives[0]?.doneAt ?? right.completedObjectives[0]?.updatedAt ?? 0;
+        return rightLatest - leftLatest;
+      });
+    }
 
     return {
-      visibleOpenBranches: openBranches,
-      visibleCompletedBranches: completedBranches,
-      visibleOpenCount: openTotal,
-      visibleCompletedCount: completedTotal,
+      visibleBranches: branches,
+      visibleObjectiveCount: objectiveTotal,
     };
   }, [filter, normalizedQuery, searchActive, summary.branches]);
-
-  const completedOpen = filter === "done"
-    ? true
-    : searchActive
-      ? !(searchCompletedCollapsed ?? false)
-      : !completedCollapsed;
-
-  const visibleObjectiveCount = filter === "done"
-    ? visibleCompletedCount
-    : visibleOpenCount + visibleCompletedCount;
 
   const lastRowRef = useRef<string | null>(null);
   const detailOpen = expandedObjectiveId !== null;
@@ -797,9 +822,7 @@ export function TaskforceActivityPanel({
   );
 
   const hasEmptyMembers = summary.branches.length === 0;
-  const hasVisibleContent = filter === "done"
-    ? visibleCompletedBranches.length > 0
-    : visibleOpenBranches.length > 0 || visibleCompletedBranches.length > 0;
+  const hasVisibleContent = visibleBranches.length > 0;
 
   return (
     <ObjectivePanelShell
@@ -914,113 +937,86 @@ export function TaskforceActivityPanel({
                         : t("taskforce.activity.emptyFiltered")}
                     </p>
                   ) : (
-                    <>
-                      {filter !== "done" && visibleOpenBranches.length > 0 ? (
-                        <ul className="taskforce-activity-tree" aria-label={t("taskforce.activity.treeAria")}>
-                          {visibleOpenBranches.map((branch) => (
-                            <li
-                              key={branch.commodoreId}
-                              className={`taskforce-activity-branch${branch.objectives.length === 0 ? " is-empty" : ""}`}
-                              data-taskforce-activity-commodore={branch.commodoreId}
-                            >
-                              <TaskforceActivityCommodoreRow
-                                commodoreId={branch.commodoreId}
-                                name={branch.name}
-                                quiet={!branch.hasAnyRoomObjectives}
-                                language={language}
-                                onOpen={handleOpenCommodore}
-                              />
-                              {branch.objectives.length > 0 ? (
-                                <ul className="taskforce-activity-objectives">
-                                  {branch.objectives.map((item) => (
-                                    <li key={item.objective.id} className="taskforce-activity-objective-li">
-                                      <TaskforceCompactObjectiveRow
-                                        item={item}
-                                        language={language}
-                                        onSelect={handleSelectObjective}
-                                      />
-                                    </li>
-                                  ))}
-                                </ul>
-                              ) : null}
-                            </li>
-                          ))}
-                        </ul>
-                      ) : null}
-
-                      {filter === "done" && visibleCompletedBranches.length > 0 ? (
-                        <ul className="taskforce-activity-tree is-completed" aria-label={t("taskforce.activity.completedSection", { n: visibleCompletedCount })}>
-                          {visibleCompletedBranches.map((branch) => (
-                            <li
-                              key={branch.commodoreId}
-                              className="taskforce-activity-branch"
-                              data-taskforce-activity-commodore={branch.commodoreId}
-                              data-taskforce-activity-completed-branch=""
-                            >
-                              <TaskforceActivityCommodoreRow
-                                commodoreId={branch.commodoreId}
-                                name={branch.name}
-                                quiet={false}
-                                language={language}
-                                onOpen={handleOpenCommodore}
-                              />
-                              <ul className="taskforce-activity-objectives">
-                                {branch.objectives.map((item) => (
-                                  <li key={item.objective.id} className="taskforce-activity-objective-li">
-                                    <TaskforceCompactObjectiveRow
-                                      item={item}
-                                      language={language}
-                                      onSelect={handleSelectObjective}
-                                    />
-                                  </li>
-                                ))}
-                              </ul>
-                            </li>
-                          ))}
-                        </ul>
-                      ) : null}
-
-                      {filter !== "done" && visibleCompletedBranches.length > 0 ? (
-                        <ObjectiveStatusSection
-                          key="completed"
-                          section="completed"
-                          idBase={sectionIdBase}
-                          label={t("taskforce.activity.completedSection", { n: visibleCompletedCount })}
-                          open={completedOpen}
-                          onToggle={() => toggleTaskforceActivityCompletedCollapsed(searchActive)}
-                        >
-                          <ul className="taskforce-activity-tree is-completed">
-                            {visibleCompletedBranches.map((branch) => (
-                              <li
-                                key={branch.commodoreId}
-                                className="taskforce-activity-branch"
-                                data-taskforce-activity-commodore={branch.commodoreId}
-                                data-taskforce-activity-completed-branch=""
-                              >
-                                <TaskforceActivityCommodoreRow
-                                  commodoreId={branch.commodoreId}
-                                  name={branch.name}
-                                  quiet={false}
-                                  language={language}
-                                  onOpen={handleOpenCommodore}
-                                />
-                                <ul className="taskforce-activity-objectives">
-                                  {branch.objectives.map((item) => (
-                                    <li key={item.objective.id} className="taskforce-activity-objective-li">
-                                      <TaskforceCompactObjectiveRow
-                                        item={item}
-                                        language={language}
-                                        onSelect={handleSelectObjective}
-                                      />
-                                    </li>
-                                  ))}
-                                </ul>
-                              </li>
-                            ))}
-                          </ul>
-                        </ObjectiveStatusSection>
-                      ) : null}
-                    </>
+                    <ul className="taskforce-activity-tree" aria-label={t("taskforce.activity.treeAria")}>
+                      {visibleBranches.map((branch) => {
+                        const hasBranchContent = branch.openObjectives.length > 0 || branch.completedObjectives.length > 0;
+                        const completedOpen = searchActive
+                          ? (searchCompletedOpenOverrides.get(branch.commodoreId) ?? true)
+                          : expandedCompletedCommodores.has(branch.commodoreId);
+                        return (
+                          <li
+                            key={branch.commodoreId}
+                            className={`taskforce-activity-branch${!hasBranchContent ? " is-empty" : ""}`}
+                            data-taskforce-activity-commodore={branch.commodoreId}
+                          >
+                            <TaskforceActivityCommodoreRow
+                              commodoreId={branch.commodoreId}
+                              name={branch.name}
+                              quiet={!branch.hasAnyRoomObjectives}
+                              language={language}
+                              onOpen={handleOpenCommodore}
+                            />
+                            {hasBranchContent ? (
+                              <div className="taskforce-activity-branch-body">
+                                {branch.openObjectives.length > 0 ? (
+                                  <ul className="taskforce-activity-objectives">
+                                    {branch.openObjectives.map((item) => (
+                                      <li key={item.objective.id} className="taskforce-activity-objective-li">
+                                        <TaskforceCompactObjectiveRow
+                                          item={item}
+                                          language={language}
+                                          onSelect={handleSelectObjective}
+                                        />
+                                      </li>
+                                    ))}
+                                  </ul>
+                                ) : null}
+                                {branch.completedObjectives.length > 0 ? (
+                                  filter === "done" ? (
+                                    <ul className="taskforce-activity-objectives">
+                                      {branch.completedObjectives.map((item) => (
+                                        <li key={item.objective.id} className="taskforce-activity-objective-li">
+                                          <TaskforceCompactObjectiveRow
+                                            item={item}
+                                            language={language}
+                                            onSelect={handleSelectObjective}
+                                          />
+                                        </li>
+                                      ))}
+                                    </ul>
+                                  ) : (
+                                    <div
+                                      className="taskforce-activity-completed"
+                                      data-taskforce-activity-completed={branch.commodoreId}
+                                    >
+                                      <ObjectiveStatusSection
+                                        section={`completed-${branch.commodoreId}`}
+                                        idBase={sectionIdBase}
+                                        label={t("taskforce.activity.completedSection", { n: branch.completedObjectives.length })}
+                                        open={completedOpen}
+                                        onToggle={() => toggleTaskforceActivityCompleted(id, branch.commodoreId, searchActive)}
+                                      >
+                                        <ul className="taskforce-activity-objectives">
+                                          {branch.completedObjectives.map((item) => (
+                                            <li key={item.objective.id} className="taskforce-activity-objective-li">
+                                              <TaskforceCompactObjectiveRow
+                                                item={item}
+                                                language={language}
+                                                onSelect={handleSelectObjective}
+                                              />
+                                            </li>
+                                          ))}
+                                        </ul>
+                                      </ObjectiveStatusSection>
+                                    </div>
+                                  )
+                                ) : null}
+                              </div>
+                            ) : null}
+                          </li>
+                        );
+                      })}
+                    </ul>
                   )}
                 </div>
               ) : null}

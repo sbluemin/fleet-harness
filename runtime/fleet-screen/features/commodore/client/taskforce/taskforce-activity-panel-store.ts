@@ -21,10 +21,10 @@ export interface TaskforceActivityPanelSnapshot {
   readonly searchQuery: string;
   readonly filter: TaskforceActivityFilter;
   readonly filterOpen: boolean;
-  /** 기본(비검색) 완료 섹션 접힘 여부. 기본 `true`(접힘). */
-  readonly completedCollapsed: boolean;
-  /** 검색 중 임시 완료 섹션 접힘 오버라이드(비영속). */
-  readonly searchCompletedCollapsed: boolean | null;
+  /** 비검색 상태에서 완료 아코디언이 펼쳐진 사령관 id 집합(기본 빈 집합 = 모두 접힘). */
+  readonly expandedCompletedCommodores: ReadonlySet<string>;
+  /** 검색 중 완료 아코디언의 사령관별 수동 열림/접힘 오버라이드(비영속, 미설정 시 매칭 항목 자동 펼침). */
+  readonly searchCompletedOpenOverrides: ReadonlyMap<string, boolean>;
   /** 현재 태스크포스 방에서 펼쳐진 목표 상세 id. */
   readonly expandedObjectiveId: string | null;
 }
@@ -35,8 +35,6 @@ interface TaskforceActivitySharedUi {
   readonly searchQuery: string;
   readonly filter: TaskforceActivityFilter;
   readonly filterOpen: boolean;
-  readonly completedCollapsed: boolean;
-  readonly searchCompletedCollapsed: boolean | null;
 }
 
 const DEFAULT_SHARED_UI: TaskforceActivitySharedUi = {
@@ -45,17 +43,22 @@ const DEFAULT_SHARED_UI: TaskforceActivitySharedUi = {
   searchQuery: "",
   filter: "all",
   filterOpen: false,
-  completedCollapsed: true,
-  searchCompletedCollapsed: null,
 };
+
+const EMPTY_COMPLETED_SET: ReadonlySet<string> = new Set();
+const EMPTY_SEARCH_OVERRIDES: ReadonlyMap<string, boolean> = new Map();
 
 const EMPTY_SNAPSHOT: TaskforceActivityPanelSnapshot = {
   ...DEFAULT_SHARED_UI,
+  expandedCompletedCommodores: EMPTY_COMPLETED_SET,
+  searchCompletedOpenOverrides: EMPTY_SEARCH_OVERRIDES,
   expandedObjectiveId: null,
 };
 
 let sharedUi: TaskforceActivitySharedUi = DEFAULT_SHARED_UI;
 const expandedByTaskforce = new Map<string, string>();
+const completedExpandedByTaskforce = new Map<string, ReadonlySet<string>>();
+const searchCompletedOverridesByTaskforce = new Map<string, ReadonlyMap<string, boolean>>();
 const snapshotCache = new Map<string, TaskforceActivityPanelSnapshot>();
 const listeners = new Set<() => void>();
 
@@ -114,15 +117,19 @@ function updateSharedUi(updater: (current: TaskforceActivitySharedUi) => Taskfor
 }
 
 function resetServerScopedState(): void {
-  const hadExpanded = expandedByTaskforce.size > 0;
+  const hadPerRoom =
+    expandedByTaskforce.size > 0
+    || completedExpandedByTaskforce.size > 0
+    || searchCompletedOverridesByTaskforce.size > 0;
   const hadEphemeral =
     sharedUi.drawerOpen
     || sharedUi.searchQuery !== ""
     || sharedUi.filter !== "all"
-    || sharedUi.filterOpen
-    || sharedUi.searchCompletedCollapsed !== null;
-  if (!hadExpanded && !hadEphemeral) return;
+    || sharedUi.filterOpen;
+  if (!hadPerRoom && !hadEphemeral) return;
   expandedByTaskforce.clear();
+  completedExpandedByTaskforce.clear();
+  searchCompletedOverridesByTaskforce.clear();
   snapshotCache.clear();
   if (hadEphemeral) {
     sharedUi = {
@@ -131,14 +138,16 @@ function resetServerScopedState(): void {
       searchQuery: "",
       filter: "all",
       filterOpen: false,
-      searchCompletedCollapsed: null,
     };
   }
   emit();
 }
 
 subscribeTaskforceRemoved((taskforceId) => {
-  if (!expandedByTaskforce.delete(taskforceId)) return;
+  const removedExpanded = expandedByTaskforce.delete(taskforceId);
+  const removedCompleted = completedExpandedByTaskforce.delete(taskforceId);
+  const removedOverrides = searchCompletedOverridesByTaskforce.delete(taskforceId);
+  if (!removedExpanded && !removedCompleted && !removedOverrides) return;
   snapshotCache.delete(taskforceId);
   emit();
 });
@@ -163,6 +172,8 @@ export function readTaskforceActivityPanelState(taskforceId: string | null): Tas
   if (cached) return cached;
   const built: TaskforceActivityPanelSnapshot = {
     ...sharedUi,
+    expandedCompletedCommodores: completedExpandedByTaskforce.get(taskforceId) ?? EMPTY_COMPLETED_SET,
+    searchCompletedOpenOverrides: searchCompletedOverridesByTaskforce.get(taskforceId) ?? EMPTY_SEARCH_OVERRIDES,
     expandedObjectiveId: expandedByTaskforce.get(taskforceId) ?? null,
   };
   snapshotCache.set(taskforceId, built);
@@ -224,14 +235,15 @@ export function setTaskforceActivityExpandedObjective(taskforceId: string, objec
 }
 
 export function setTaskforceActivitySearchQuery(query: string): void {
-  updateSharedUi((current) => {
-    if (current.searchQuery === query && current.searchCompletedCollapsed === null) return current;
-    return {
-      ...current,
-      searchQuery: query,
-      searchCompletedCollapsed: null,
-    };
-  });
+  const hadOverrides = searchCompletedOverridesByTaskforce.size > 0;
+  if (sharedUi.searchQuery === query && !hadOverrides) return;
+  if (hadOverrides) searchCompletedOverridesByTaskforce.clear();
+  hydrateDeviceIfNeeded(false);
+  if (sharedUi.searchQuery !== query) {
+    sharedUi = { ...sharedUi, searchQuery: query };
+  }
+  snapshotCache.clear();
+  emit();
 }
 
 export function setTaskforceActivityFilter(filter: TaskforceActivityFilter): void {
@@ -242,22 +254,33 @@ export function toggleTaskforceActivityFilterOpen(): void {
   updateSharedUi((current) => ({ ...current, filterOpen: !current.filterOpen }));
 }
 
-export function toggleTaskforceActivityCompletedCollapsed(searchActive: boolean): void {
+export function toggleTaskforceActivityCompleted(
+  taskforceId: string,
+  commodoreId: string,
+  searchActive: boolean,
+): void {
   if (searchActive) {
-    updateSharedUi((current) => ({
-      ...current,
-      searchCompletedCollapsed: !(current.searchCompletedCollapsed ?? false),
-    }));
-    return;
+    const prev = searchCompletedOverridesByTaskforce.get(taskforceId);
+    const currentOpen = prev?.get(commodoreId) ?? true;
+    const next = new Map(prev);
+    next.set(commodoreId, !currentOpen);
+    searchCompletedOverridesByTaskforce.set(taskforceId, next);
+  } else {
+    const prev = completedExpandedByTaskforce.get(taskforceId);
+    const next = new Set(prev);
+    if (next.has(commodoreId)) next.delete(commodoreId);
+    else next.add(commodoreId);
+    if (next.size === 0) completedExpandedByTaskforce.delete(taskforceId);
+    else completedExpandedByTaskforce.set(taskforceId, next);
   }
-  updateSharedUi((current) => ({
-    ...current,
-    completedCollapsed: !current.completedCollapsed,
-  }));
+  snapshotCache.delete(taskforceId);
+  emit();
 }
 
 export function resetTaskforceActivityPanelForTest(): void {
   expandedByTaskforce.clear();
+  completedExpandedByTaskforce.clear();
+  searchCompletedOverridesByTaskforce.clear();
   snapshotCache.clear();
   sharedUi = DEFAULT_SHARED_UI;
   emit();

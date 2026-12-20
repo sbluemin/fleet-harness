@@ -16,7 +16,7 @@ import type { ConversationSurfaceContext } from "../../../workspace/shared/conve
 import type { CommodoreClientDeps } from "../deps.js";
 import { installTaskforces } from "./state.js";
 import { connectTaskforceRoundtable, TaskforceBody, taskforceConversationSurface } from "./taskforce.js";
-import { resetTaskforceActivityPanelForTest } from "./taskforce-activity-panel-store.js";
+import { setTaskforceActivityFilter, setTaskforceActivitySearchQuery, resetTaskforceActivityPanelForTest } from "./taskforce-activity-panel-store.js";
 import { installObjectiveState, upsertObjectiveLocally } from "../../../objectives/client/objectives-state.js";
 import type { Objective } from "@fleet-console/protocol/features/objectives/shared/types";
 
@@ -333,6 +333,13 @@ describe("taskforce chat width", () => {
         ],
       }),
       makeObjective({
+        id: "obj-atlas-done",
+        commodoreId: atlasId,
+        title: "Atlas Completed Goal",
+        requestSource: { kind: "taskforce", taskforceId: "tf-1", seq: 1 },
+        done: { at: 2500, by: "human" },
+      }),
+      makeObjective({
         id: "obj-done",
         commodoreId: vegaId,
         title: "Room Completed Goal",
@@ -406,7 +413,7 @@ describe("taskforce chat width", () => {
 
     const panel = mountNode!.querySelector<HTMLElement>('[data-testid="taskforce-activity-panel"]');
     expect(panel).not.toBeNull();
-    // All participating Commodores appear even when a member has zero objectives in this room.
+    // All participating Commodores appear once in a single tree even when a member has zero objectives in this room.
     expect([...panel!.querySelectorAll("[data-taskforce-activity-commodore-link]")].map((el) => el.getAttribute("data-taskforce-activity-commodore-link")))
       .toEqual([atlasId, vegaId, lyraId]);
     // Only objectives created from tf-1 appear; direct and other-TF objectives are excluded.
@@ -414,15 +421,39 @@ describe("taskforce chat width", () => {
     expect(panel!.textContent).toContain("1/2");
     expect(panel!.textContent).not.toContain("Direct Goal Must Hide");
     expect(panel!.textContent).not.toContain("Other TF Goal Must Hide");
-    // Completed objectives start collapsed in the Completed section.
-    expect(panel!.textContent).toContain("최근 완료 (1)");
+    // No bottom shared completed section; each Commodore with completed objectives has its own collapsed accordion.
+    expect(panel!.querySelector('[data-objective-panel-section="completed"]')).toBeNull();
+    expect(panel!.querySelector(`[data-taskforce-activity-completed="${atlasId}"]`)).not.toBeNull();
+    expect(panel!.querySelector(`[data-taskforce-activity-completed="${vegaId}"]`)).not.toBeNull();
+    expect(panel!.querySelector(`[data-taskforce-activity-completed="${lyraId}"]`)).toBeNull();
+    expect(panel!.querySelector('[data-taskforce-activity-item="obj-atlas-done"]')).toBeNull();
     expect(panel!.querySelector('[data-taskforce-activity-item="obj-done"]')).toBeNull();
 
-    // Expanding completed reveals the completed objective, and clicking an objective opens detail inline.
-    const completedToggle = [...panel!.querySelectorAll<HTMLButtonElement>("button")].find((btn) => btn.textContent?.includes("최근 완료 (1)"));
-    expect(completedToggle).toBeDefined();
-    await act(async () => { completedToggle!.click(); });
+    // Expanding Vega's completed accordion reveals only Vega's completed objective while Atlas stays collapsed.
+    const vegaCompletedToggle = panel!.querySelector<HTMLButtonElement>(`[data-taskforce-activity-completed="${vegaId}"] [data-objective-panel-section-toggle]`);
+    expect(vegaCompletedToggle?.textContent).toContain("최근 완료 (1)");
+    await act(async () => { vegaCompletedToggle!.click(); });
     expect(panel!.querySelector('[data-taskforce-activity-item="obj-done"]')).not.toBeNull();
+    expect(panel!.querySelector('[data-taskforce-activity-item="obj-atlas-done"]')).toBeNull();
+
+    // Done filter renders completed objectives directly without per-Commodore accordion toggles.
+    await act(async () => { setTaskforceActivityFilter("done"); });
+    expect(panel!.querySelector("[data-taskforce-activity-completed]")).toBeNull();
+    expect(panel!.querySelector('[data-taskforce-activity-item="obj-done"]')).not.toBeNull();
+    expect(panel!.querySelector('[data-taskforce-activity-item="obj-atlas-done"]')).not.toBeNull();
+    expect(panel!.querySelector('[data-taskforce-activity-item="obj-active"]')).toBeNull();
+
+    // Search auto-expands matching completed accordions and allows per-Commodore manual collapse.
+    await act(async () => {
+      setTaskforceActivityFilter("all");
+      setTaskforceActivitySearchQuery("Atlas Completed");
+    });
+    expect(panel!.querySelector('[data-taskforce-activity-item="obj-atlas-done"]')).not.toBeNull();
+    const atlasSearchToggle = panel!.querySelector<HTMLButtonElement>(`[data-taskforce-activity-completed="${atlasId}"] [data-objective-panel-section-toggle]`);
+    expect(atlasSearchToggle?.getAttribute("aria-expanded")).toBe("true");
+    await act(async () => { atlasSearchToggle!.click(); });
+    expect(atlasSearchToggle?.getAttribute("aria-expanded")).toBe("false");
+    await act(async () => { setTaskforceActivitySearchQuery(""); });
 
     const activeRowBtn = panel!.querySelector<HTMLButtonElement>('[data-taskforce-activity-item="obj-active"] .side-bar-cluster-row-main');
     expect(activeRowBtn).not.toBeNull();
