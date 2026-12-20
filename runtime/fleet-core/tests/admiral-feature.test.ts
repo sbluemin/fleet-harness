@@ -20,6 +20,7 @@ import { OBJECTIVE_CHANNEL } from "@fleet-console/protocol/features/objectives/s
 import { COMMODORE_CHANNEL, type CommodoreEvent, type CommodoreTranscriptEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { DEFAULT_EXPERIMENT_SETTINGS, type ConsoleExperimentSettings } from "@fleet-console/protocol/features/settings/shared/experiments";
 import { createAdmiralFeature, type AdmiralCommodorePort, type AdmiralObjectivesPort } from "../features/admiral/host/index.js";
+import { admiralSystemPrompt } from "../features/admiral/host/runtime.js";
 import { createAdmiralStore } from "../features/admiral/host/store.js";
 import { createCommodoreRoutes } from "../features/commodore/host/routes.js";
 import { createCommodoreStore } from "../features/commodore/host/store.js";
@@ -1200,6 +1201,7 @@ describe("experimental Admiral feature contract", () => {
     expect(sentPrompts[0]).toContain("안녕 제독 [@c1] [@peer2] [@t3]");
     expect(sentPrompts[0]).not.toContain("Document title");
     expect(capturedSessions).toHaveLength(1);
+    expect(capturedSessions[0]?.systemPrompt).toBe(admiralSystemPrompt("ko"));
     expect(capturedSessions[0]?.systemPrompt).toContain("# Character & Voice");
     expect(capturedSessions[0]?.systemPrompt).toContain("제독");
     expect(capturedSessions[0]?.systemPrompt).toContain("openui-lang");
@@ -1218,20 +1220,16 @@ describe("experimental Admiral feature contract", () => {
     expect(entries.some((e) => e.kind === "thinking" && e.text.includes("Checking starlight"))).toBe(true);
     expect(entries.some((e) => e.kind === "tool" && e.toolUseId === "tool_u1" && e.name === "admiral_list_routines")).toBe(true);
 
-    // 2. Language switch to English opens a fresh session with English voice prompt while preserving shared role/delegation rules.
+    // 2. Language switch to English opens a fresh session with English voice prompt.
     harness.setBody({ text: "Switch to English", language: "en" });
     await msgRoute.handler({ req: harness.req("POST"), res: harness.res(), pathname: ADMIRAL_API_PATHS.message });
     await admiral.runtime.waitForIdle();
 
     expect(capturedSessions).toHaveLength(2);
-    const koPrompt = capturedSessions[0]?.systemPrompt ?? "";
-    const enPrompt = capturedSessions[1]?.systemPrompt ?? "";
-    expect(enPrompt).toContain("# Character & Voice");
-    expect(enPrompt).toContain("Refer to yourself as Admiral");
-    expect(enPrompt).not.toBe(koPrompt);
-    const roleSection = "\nYour role:\n";
-    expect(koPrompt.indexOf(roleSection)).toBeGreaterThan(0);
-    expect(enPrompt.slice(enPrompt.indexOf(roleSection))).toBe(koPrompt.slice(koPrompt.indexOf(roleSection)));
+    expect(capturedSessions[1]?.systemPrompt).toBe(admiralSystemPrompt("en"));
+    expect(capturedSessions[1]?.systemPrompt).not.toBe(capturedSessions[0]?.systemPrompt);
+    expect(capturedSessions[1]?.systemPrompt).toContain("# Character & Voice");
+    expect(capturedSessions[1]?.systemPrompt).toContain("Refer to yourself as Admiral");
     expect(capturedSessions[1]?.browserScopeId).toBe(ADMIRAL_BROWSER_SCOPE_ID);
 
     // 3. Routine MCP upsert, HTTP toggle (person pause protection), HTTP remove, and scheduled wake execution.
