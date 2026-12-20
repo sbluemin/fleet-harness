@@ -35,6 +35,7 @@ import { decisionAnswersSchema } from "./schemas/questions.js";
 import type { CommodoreStore } from "./store.js";
 import type { MemoryConsolidationRequestResult } from "./memory-consolidation-types.js";
 import { COMMODORE_EFFORTS, EMPTY_RUN_TOTALS, MAX_DESCRIPTION, MAX_TRANSCRIPT_PAGE, MAX_TRANSCRIPT_TEXT, type CommodoreRunStatus, type CommodoreState } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
+import { WORLD_ADMIRAL_HATS } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import type { CommodoreCliStatusView } from "@fleet-console/protocol/features/commodore/shared/contracts/cli-status";
 
 /**
@@ -245,6 +246,11 @@ export function createCommodoreRoutes(ctx: CommodoreRouteContext, store: Commodo
       return hooks.deletion.remove(commodoreId, alias, language);
     }, false) },
     { name: "commodore/alias", method: "POST", summary: "Set or clear a Commodore alias by UUID, independently of autonomous work.", handler: json(commodoreRef.extend({ alias: z.union([z.string(), z.null()]).transform(normalizeCommodoreAlias).pipe(z.string().nullable()) }).strict(), ({ commodoreId, alias }) => { read(commodoreId); return view(commodoreId, store.setAlias(commodoreId, alias)); }) },
+    { name: "commodore/world", method: "POST", summary: "Update a Commodore's shared The World state (e.g. giftHat; Santa hat is rejected) with optional ifUnset one-time migration guard.", handler: json(commodoreRef.extend({ giftHat: z.enum(WORLD_ADMIRAL_HATS).nullable(), ifUnset: z.boolean().optional() }).strict(), ({ commodoreId, giftHat, ifUnset }) => {
+      read(commodoreId);
+      const { state, changed } = store.setWorld(commodoreId, { giftHat }, ifUnset ? { ifUnset: true } : undefined);
+      return { ...view(commodoreId, state), changed };
+    }, false) },
     { name: CONSOLE_ROSTER_PATH.slice("/api/v1/".length), method: "GET", summary: "Read the minimized sidebar roster without opening a remote session.", handler: ({ req, res }) => {
       if (req.method !== "GET" && req.method !== "HEAD") { ctx.host.http.writeJson(res, 405, { error: "method_not_allowed" }); return true; }
       if (!ctx.host.security.isTerminalAuthorized(req)) { ctx.host.http.writeJson(res, 401, { error: "unauthorized" }); return true; }

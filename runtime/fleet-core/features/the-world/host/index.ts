@@ -1,5 +1,5 @@
 import type { ApiCatalogEntry } from "@fleet-console/infra/http/catalog";
-import type { HttpPort, HttpSecurityPort } from "@fleet-console/infra/http/host-ports";
+import type { EventPort, HttpPort, HttpSecurityPort } from "@fleet-console/infra/http/host-ports";
 import type { RouteHandler } from "@fleet-console/infra/http/routing";
 import { z } from "zod";
 
@@ -7,6 +7,13 @@ import {
   THE_WORLD_METRICS_PATH,
   type WorldMetricsResponse,
 } from "@fleet-console/protocol/features/the-world/shared/world-metrics-contract";
+import {
+  THE_WORLD_CHANNEL,
+  THE_WORLD_STATE_PATH,
+  WORLD_WEATHER_MODES,
+  type TheWorldEvent,
+} from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
+import { createTheWorldStateStore, type TheWorldStateStore } from "./state-store.js";
 import {
   createTheaterMetricsScanner,
   type TheaterMetricsScannerOptions,
@@ -32,9 +39,33 @@ export const THE_WORLD_API_CATALOG: readonly ApiCatalogEntry[] = [
   },
 ];
 
+export const THE_WORLD_STATE_API_CATALOG: readonly ApiCatalogEntry[] = [
+  {
+    method: "GET",
+    path: THE_WORLD_STATE_PATH,
+    summary: "Read shared The World state persisted in the-world/state.json (safe fallback when missing or corrupt).",
+    category: "The World",
+    gate: "origin-strict",
+    transport: "http",
+  },
+  {
+    method: "POST",
+    path: THE_WORLD_STATE_PATH,
+    summary: "Update shared The World state in the-world/state.json with atomic merge and broadcast live realtime sync.",
+    category: "The World",
+    gate: "origin-write",
+    transport: "http",
+  },
+];
+
 export interface TheWorldFeatureDeps {
-  /** 실험 기능(`experiments.theWorld`) 활성 여부. 주입 시 꺼져 있으면 403으로 차단한다. */
+  /** 실험 기능(`experiments.theWorld`) 활성 여부. 주입 시 꺼져 있으면 지표 조회·상태 변경을 403으로 차단한다. */
   readonly isEnabled?: () => boolean;
+  /** Console 데이터 디렉터리(`<consoleDataDir>/the-world/state.json` 영속화용). */
+  readonly consoleDataDir?: string;
+  /** 실시간 동기화 이벤트 버스(`the-world` 채널 방송용). */
+  readonly events?: EventPort;
+  readonly now?: () => number;
   /** 사령관별 배정 Theater 좌표 조회 포트(코어가 commodore ownership에서 주입). */
   readonly listCommodoreTheaters: (commodoreId?: string) => readonly TheaterScanTarget[];
   readonly http: HttpPort;
@@ -47,8 +78,22 @@ const metricsQuerySchema = z.object({
   refresh: z.enum(["0", "1"]).optional(),
 }).strict();
 
+const stateUpdateSchema = z.object({
+  weatherMode: z.enum(WORLD_WEATHER_MODES),
+  ifUnset: z.boolean().optional(),
+}).strict();
+
 export function createTheWorldFeature(deps: TheWorldFeatureDeps) {
   const scanner = createTheaterMetricsScanner(deps.scanner);
+  const stateStore: TheWorldStateStore | null = deps.consoleDataDir
+    ? createTheWorldStateStore({
+        consoleDataDir: deps.consoleDataDir,
+        ...(deps.now ? { now: deps.now } : {}),
+      })
+    : null;
+  const releaseChannel = stateStore && deps.events
+    ? deps.events.registerSseChannel(THE_WORLD_CHANNEL)
+    : null;
 
   const handleMetrics: RouteHandler = async ({ req, res, pathname }) => {
     if (pathname !== THE_WORLD_METRICS_PATH) return false;
@@ -85,7 +130,49 @@ export function createTheWorldFeature(deps: TheWorldFeatureDeps) {
     return true;
   };
 
-  const routes: readonly {
+  const handleState: RouteHandler = async ({ req, res, pathname }) => {
+    if (pathname !== THE_WORLD_STATE_PATH || !stateStore) return false;
+    if (req.method !== "GET" && req.method !== "POST") {
+      deps.http.writeJson(res, 405, { error: "method_not_allowed" });
+      return true;
+    }
+    if (!deps.security.isTerminalAuthorized(req)) {
+      deps.http.writeJson(res, 401, { error: "unauthorized" });
+      return true;
+    }
+    // GET은 experiments.theWorld 꺼짐/켜짐 모두 안전하게 응답해 콘솔·컴패니언이 403 없이 동기화한다.
+    if (req.method === "GET") {
+      deps.http.writeJson(res, 200, stateStore.readState());
+      return true;
+    }
+    if (deps.isEnabled && !deps.isEnabled()) {
+      deps.http.writeJson(res, 403, { error: "the_world_disabled" });
+      return true;
+    }
+    const raw = await deps.http.readJsonBody<unknown>(req);
+    const parsed = stateUpdateSchema.safeParse(raw ?? {});
+    if (!parsed.success) {
+      deps.http.writeJson(res, 400, { error: "invalid_request" });
+      return true;
+    }
+    const { response, changed } = stateStore.setState(
+      { weatherMode: parsed.data.weatherMode },
+      parsed.data.ifUnset ? { ifUnset: true } : undefined,
+    );
+    if (changed && deps.events) {
+      const event: TheWorldEvent = {
+        op: "state",
+        state: response.state,
+        persisted: response.persisted,
+        updatedAt: response.updatedAt,
+      };
+      deps.events.publish(THE_WORLD_CHANNEL, event);
+    }
+    deps.http.writeJson(res, 200, response);
+    return true;
+  };
+
+  const routes: {
     readonly path: string;
     readonly handler: RouteHandler;
     readonly catalog: readonly ApiCatalogEntry[];
@@ -96,11 +183,22 @@ export function createTheWorldFeature(deps: TheWorldFeatureDeps) {
       catalog: THE_WORLD_API_CATALOG,
     },
   ];
+  if (stateStore) {
+    routes.push({
+      path: THE_WORLD_STATE_PATH,
+      handler: handleState,
+      catalog: THE_WORLD_STATE_API_CATALOG,
+    });
+  }
 
   return {
     routes,
+    stateStore,
     invalidatePath: scanner.invalidatePath,
-    dispose: scanner.dispose,
+    dispose() {
+      releaseChannel?.();
+      scanner.dispose();
+    },
   };
 }
 

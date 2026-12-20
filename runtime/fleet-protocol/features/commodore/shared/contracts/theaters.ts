@@ -1,5 +1,6 @@
-import type { CommodoreRunStatus } from "./types.js";
+import type { CommodoreRunStatus, CommodoreWorldState } from "./types.js";
 import type { CommodoreSidebarLayout } from "./sidebar-layout.js";
+import type { WorldAdmiralHat } from "../../../workspace/shared/avatars.js";
 
 /** Browser projection. Filesystem coordinates stay on the host. */
 export interface CommodoreTheaterSummary {
@@ -23,6 +24,8 @@ export interface ConsoleCommodoreSummary {
   readonly last?: CommodoreLastMessage;
   /** Latest commodore reply, independent of the person’s most recent message. */
   readonly lastResponse?: CommodoreLastMessage;
+  /** Shared The World appearance state (e.g., gifted hat; Santa hat is never persisted). */
+  readonly world?: CommodoreWorldState;
 }
 export interface CommodoreListResponse {
   readonly commodores: readonly ConsoleCommodoreSummary[];
@@ -39,10 +42,16 @@ export interface CommodoreCreateResponse { readonly commodoreId: string; readonl
 export interface CommodoreTheaterInput { readonly commodoreId: string; readonly theaterId: string }
 export interface CommodoreTheaterAddInput { readonly commodoreId: string; readonly folderGrantId: string; readonly claudeTrustConsent?: boolean }
 export interface CommodoreTheaterResponse { readonly commodore: ConsoleCommodoreSummary }
+export interface CommodoreWorldInput {
+  readonly commodoreId: string;
+  readonly giftHat: WorldAdmiralHat | null;
+  readonly ifUnset?: boolean;
+}
 export const COMMODORE_ROUTES = {
   list: "/api/v1/commodore/list",
   order: "/api/v1/commodore/order",
   create: "/api/v1/commodore/create",
   addTheater: "/api/v1/commodore/theaters/add",
   removeTheater: "/api/v1/commodore/theaters/remove",
+  world: "/api/v1/commodore/world",
 } as const;

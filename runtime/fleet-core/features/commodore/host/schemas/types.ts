@@ -2,6 +2,7 @@ import { z } from "zod";
 import { tabReferenceSchema, toolReferenceSchema } from "../../../execution/host/composer-tools.js";
 import { isExperimentModelId } from "@fleet-console/protocol/features/settings/shared/experiments";
 import { normalizeCommodoreAlias } from "@fleet-console/protocol/features/commodore/shared/alias";
+import { WORLD_ADMIRAL_HATS } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import {
   MAX_DECISION_ANSWER,
   MAX_DECISION_DESCRIPTION,
@@ -80,6 +81,10 @@ export const commodoreAskSchema = z.object({
   readAt: z.number().int().nonnegative().optional(),
 }).strict();
 
+export const commodoreWorldSchema = z.object({
+  giftHat: z.enum(WORLD_ADMIRAL_HATS).nullable().optional(),
+}).strict();
+
 export const commodoreStateSchema = z.object({
   /** 사람이 지정한 사령관 이름. Theater 연결과는 독립된 UUID의 속성이다. */
   alias: z.string().refine((value) => normalizeCommodoreAlias(value) === value).optional(),
@@ -118,6 +123,8 @@ export const commodoreStateSchema = z.object({
     costUsd: z.number().nonnegative(),
     actions: z.number().int().nonnegative(),
   }).strict().optional(),
+  /** 더 월드 공유 외형 상태(선물 모자 등). 기존 `commodoreEntitySchema` 호환을 유지하는 선택 필드다. */
+  world: commodoreWorldSchema.optional(),
 }).strict();
 
 const peer = z.object({ id: ids, alias: z.string().max(200) }).strict();
