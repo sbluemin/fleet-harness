@@ -994,7 +994,7 @@ function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running
           return source && <ScreenshotTabAction key={item.key} itemKey={item.key} draft={draft} theaterId={theaterId} source={source} t={t} />;
         }}
       />
-      <ComposerAttachmentMenu t={t} ct={ct} disabled={!usable || sending || clear.busy} fileRef={fileRef} inputRef={inputRef} addFiles={addFiles} />
+      <ComposerAttachmentMenu id={`commodore-composer-menu-${storageKey}`} t={t} ct={ct} disabled={!usable || sending || clear.busy} fileRef={fileRef} inputRef={inputRef} addFiles={addFiles} />
       {/* 본문 속 지휘관 참조('@')를 품는 입력 — 높이는 CSS 가 내용만큼 자라게 하고(max-height 에서 멈춤), 맞춤법 밑줄은 채팅·새 세션
           입력처럼 끈다. 한글 조합 중 Enter 는 보내지 않는다(조합 상태는 이 컴포저도 따로 센다). */}
       <CommodoreReferenceInput

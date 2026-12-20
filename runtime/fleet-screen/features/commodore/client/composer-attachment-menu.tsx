@@ -6,15 +6,17 @@ import type { composerT } from "../../execution/client/composer-primitives/messa
 import type { CommodoreReferenceInputHandle } from "./commodore-reference-input.js";
 import type { getT } from "./i18n/index.js";
 
-export function ComposerAttachmentMenu({ t, ct, disabled, fileRef, inputRef, addFiles }: {
+export function ComposerAttachmentMenu({ t, ct, id, disabled, fileRef, inputRef, addFiles }: {
   readonly t: ReturnType<typeof getT>;
   readonly ct: ReturnType<typeof composerT>;
+  readonly id?: string;
   readonly disabled: boolean;
   readonly fileRef: RefObject<HTMLInputElement | null>;
   readonly inputRef: RefObject<CommodoreReferenceInputHandle | null>;
   readonly addFiles: (files: readonly File[]) => void;
 }) {
-  const menuId = useId();
+  const generatedId = useId();
+  const menuId = id ?? generatedId;
   const [menuOpen, setMenuOpen] = useState(false);
   const plusRootRef = useRef<HTMLDivElement | null>(null);
   const plusRef = useRef<HTMLButtonElement | null>(null);
