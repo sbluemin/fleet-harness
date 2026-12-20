@@ -1,6 +1,6 @@
 import { findCatalogModel } from "@fleet-console/models";
 import { randomUUID } from "node:crypto";
-import { nextRoutineAt } from "../shared/routines.js";
+import { ResidentRoutineScheduler } from "../../execution/host/agent/resident-routines.js";
 import { BOARD_WRITE_TOOL_NAMES } from "@fleet-console/protocol/features/commodore/shared/tool-names";
 import type { ConsoleIsolatedAgentHost, ConsoleResidentAgentHost } from "../../execution/host/agent/console-resident.js";
 import { createCommodoreMemoryConsolidator } from "./memory-consolidation.js";
@@ -302,8 +302,7 @@ interface Runner {
   /** 격리 뒤 후속 메시지를 재시도 간격 없이 바로 다음 턴으로 넘긴다 — 턴이 도는 중이면 그 턴이 끝난 뒤. */
   immediateNext: boolean;
   coalesce: ReturnType<typeof setTimeout> | null;
-  routineTimer: ReturnType<typeof setTimeout> | null;
-  routineTimes: Map<string, { at: number; revision: string }>;
+  readonly routineScheduler: ResidentRoutineScheduler;
   retry: ReturnType<typeof setTimeout> | null;
   idleTimer: ReturnType<typeof setTimeout> | null;
   retryAttempt: number;
@@ -585,7 +584,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
     ...(deps.recordFailure ? { recordFailure: deps.recordFailure } : {}),
   });
 
-  const statusOf = (runner: Runner): Omit<CommodoreRunStatus, "totals"> => ({ phase: runner.phase, ...(runner.step ? { step: runner.step } : {}), ...(runner.phase === "turn" && runner.currentTurn ? { turn: runner.currentTurn } : {}), routineTimeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, routineNextRuns: Object.fromEntries([...runner.routineTimes].map(([id, value]) => [id, value.at])), ...(runner.reason ? { reason: runner.reason } : {}), ...(runner.nextWakeAt ? { nextWakeAt: runner.nextWakeAt } : {}), ...(runner.stalledReported.size ? { stalled: [...runner.stalledReported] } : {}), ...(runner.contextWindow > 0 && (runner.lastInputTokens > 0 || runner.contextDetail !== null) ? { context: { window: runner.contextWindow, inputTokens: runner.lastInputTokens, ...(runner.compactAt !== null ? { compactAt: runner.compactAt } : {}), ...(runner.contextDetail ? { detail: runner.contextDetail } : {}) } } : {}), ...(runner.session && runner.coordinates ? { session: { model: runner.coordinates.model, ...(runner.coordinates.effort ? { effort: runner.coordinates.effort } : {}) } } : {}), ...((() => { const failed = runner.failedBatch !== null ? runner.messages.find((message) => message.seq === runner.failedBatch) ?? runner.messages[0] : undefined; return (runner.phase === "retrying" || runner.phase === "error") && failed ? { failedMessage: { seq: failed.seq, code: runner.reason ?? "turn_failed" } } : {}; })()) });
+  const statusOf = (runner: Runner): Omit<CommodoreRunStatus, "totals"> => ({ phase: runner.phase, ...(runner.step ? { step: runner.step } : {}), ...(runner.phase === "turn" && runner.currentTurn ? { turn: runner.currentTurn } : {}), ...runner.routineScheduler.status(), ...(runner.reason ? { reason: runner.reason } : {}), ...(runner.nextWakeAt ? { nextWakeAt: runner.nextWakeAt } : {}), ...(runner.stalledReported.size ? { stalled: [...runner.stalledReported] } : {}), ...(runner.contextWindow > 0 && (runner.lastInputTokens > 0 || runner.contextDetail !== null) ? { context: { window: runner.contextWindow, inputTokens: runner.lastInputTokens, ...(runner.compactAt !== null ? { compactAt: runner.compactAt } : {}), ...(runner.contextDetail ? { detail: runner.contextDetail } : {}) } } : {}), ...(runner.session && runner.coordinates ? { session: { model: runner.coordinates.model, ...(runner.coordinates.effort ? { effort: runner.coordinates.effort } : {}) } } : {}), ...((() => { const failed = runner.failedBatch !== null ? runner.messages.find((message) => message.seq === runner.failedBatch) ?? runner.messages[0] : undefined; return (runner.phase === "retrying" || runner.phase === "error") && failed ? { failedMessage: { seq: failed.seq, code: runner.reason ?? "turn_failed" } } : {}; })()) });
   const publish = (runner: Runner) => {
     const totals = deps.store.read(runner.commodoreId)?.run ?? EMPTY_RUN_TOTALS;
     deps.emit({ op: "run", commodoreId: runner.commodoreId, theaterIds: deps.theaterIds(runner.commodoreId), run: { ...statusOf(runner), totals } });
@@ -614,12 +613,12 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
     record(runner, { kind: "error", code, ...(detail ? { detail } : {}) });
     setPhase(runner, "error", code);
   };
-  const clearTimer = (runner: Runner, key: "coalesce" | "routineTimer" | "retry" | "idleTimer") => {
+  const clearTimer = (runner: Runner, key: "coalesce" | "retry" | "idleTimer") => {
     const timer = runner[key];
     if (timer) clearTimeout(timer);
     runner[key] = null;
   };
-  const schedule = (runner: Runner, key: "coalesce" | "routineTimer" | "retry" | "idleTimer", delayMs: number, run: () => void) => {
+  const schedule = (runner: Runner, key: "coalesce" | "retry" | "idleTimer", delayMs: number, run: () => void) => {
     clearTimer(runner, key);
     const timer = setTimeout(() => { runner[key] = null; if (!runner.stopping && !disposed) run(); }, Math.max(0, delayMs));
     timer.unref?.();
@@ -796,25 +795,21 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
   };
 
   const scheduleRoutines = (runner: Runner) => {
-    clearTimer(runner, "routineTimer");
-    if (runner.stopping || !canRun(runner.commodoreId)) return;
-    const routines = deps.store.read(runner.commodoreId)?.routines ?? [];
-    const enabled = new Set(routines.filter((r) => r.enabled).map((r) => r.id));
-    for (const id of runner.routineTimes.keys()) if (!enabled.has(id)) runner.routineTimes.delete(id);
-    for (const routine of routines) {
-      if (!routine.enabled) continue;
-      const revision = JSON.stringify([routine.updatedAt, routine.schedule]);
-      if (runner.routineTimes.get(routine.id)?.revision === revision) continue;
-      const at = nextRoutineAt(routine, now());
-      if (at !== null) runner.routineTimes.set(routine.id, { at, revision });
+    if (runner.stopping || !canRun(runner.commodoreId)) {
+      runner.routineScheduler.cancel();
+      return;
     }
-    const times = [...runner.routineTimes.values()].map((r) => r.at);
-    const at = times.length ? Math.min(...times) : undefined;
-    if (!runner.retry) runner.nextWakeAt = at;
-    if (at !== undefined) schedule(runner, "routineTimer", Math.min(Math.max(0, at - now()), 2_147_483_647), () => {
-      if (at > now()) { scheduleRoutines(runner); return; }
-      wake(runner, "routine");
+    const routines = deps.store.read(runner.commodoreId)?.routines ?? [];
+    const nextAt = runner.routineScheduler.schedule(routines, {
+      now,
+      unref: true,
+      onTimer: (at) => {
+        if (runner.stopping || disposed) return;
+        if (at > now()) { scheduleRoutines(runner); return; }
+        wake(runner, "routine");
+      },
     });
+    if (!runner.retry) runner.nextWakeAt = nextAt;
     publish(runner);
   };
 
@@ -1508,7 +1503,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
       // (모인 동안 사령관 자신이 완료한 목표는 빠진다); 그새 사라진 대기 상태는 이유에서 내린다.
       const digest = runner.board?.recount() ?? new Map();
       const routines = deps.store.read(runner.commodoreId)?.routines ?? [];
-      const due = admiralDelegationId ? [] : routines.filter((r) => r.enabled && (runner.routineTimes.get(r.id)?.at ?? Infinity) <= now());
+      const due = admiralDelegationId ? [] : runner.routineScheduler.due(routines, now);
       if (due.length && !runner.pending.has("routine")) runner.pending.set("routine", { details: [] });
       // 위임·답변 각각을 단독 턴으로 처리한다. 보드·메일·직접 대화는 다음 턴까지 보류한다.
       const selectedReasons = admiralDelegationId
@@ -1540,11 +1535,10 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
         return;
       }
       if (due.length) {
-        const previous = new Map(runner.routineTimes);
-        for (const routine of due) runner.routineTimes.delete(routine.id);
+        const restore = runner.routineScheduler.consume(due);
         try { deps.store.routinesRun(runner.commodoreId, due.map((r) => r.id)); }
         catch (error) {
-          runner.routineTimes = previous;
+          restore();
           for (const [code, reason] of pending) runner.pending.set(code, reason);
           scheduleRetry(runner, failureCode(error, "routine_save_failed"));
           return;
@@ -1902,7 +1896,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
     if (runner && !runner.stopping) return;
     // 기동 자체는 깨움이 아니다 — 지난 종료가 듣지 못했다고 남긴 보드 깨움만 다시 본다. Clear 는 지우기 전에 읽어 건넨다.
     const unheard = carried !== undefined ? carried : unheardOf(commodoreId);
-    runner = { commodoreId, contextDetail: null, session: null, sessionFirstTurn: false, phase: "idle", step: null, currentTurn: null, pending: new Map(), messages: [], admiralAnswers: new Map(), mail: [], tfPosts: [], turnSent: new Set(), hosted: new Map(), turnMessages: [], turnMail: [], sessionImageBytes: 0, sessionImageBase64Bytes: 0, transientFailures: 0, failedBatch: null, cliUndelivered: new Set(), immediateNext: false, coalesce: null, routineTimer: null, routineTimes: new Map(), retry: null, idleTimer: null, retryAttempt: 0, inflight: null, reclaiming: null, turning: false, stopping: false, turnStopRequested: false, postStopMessageArrived: false, lastTurnAt: null, sessionOpenedAt: null, idleReclaimed: false, lastInputTokens: 0, contextWindow: 0, compactAt: 0, coordinates: null, language: "en", rotateNext: reason === "restart" ? "restarted" : null, recentActions: restoreRecentActions(commodoreId), board: null, stalledReported: new Set(), unheard: { codes: new Set(), ids: new Set(), all: false } };
+    runner = { commodoreId, contextDetail: null, session: null, sessionFirstTurn: false, phase: "idle", step: null, currentTurn: null, pending: new Map(), messages: [], admiralAnswers: new Map(), mail: [], tfPosts: [], turnSent: new Set(), hosted: new Map(), turnMessages: [], turnMail: [], sessionImageBytes: 0, sessionImageBase64Bytes: 0, transientFailures: 0, failedBatch: null, cliUndelivered: new Set(), immediateNext: false, coalesce: null, routineScheduler: new ResidentRoutineScheduler(), retry: null, idleTimer: null, retryAttempt: 0, inflight: null, reclaiming: null, turning: false, stopping: false, turnStopRequested: false, postStopMessageArrived: false, lastTurnAt: null, sessionOpenedAt: null, idleReclaimed: false, lastInputTokens: 0, contextWindow: 0, compactAt: 0, coordinates: null, language: "en", rotateNext: reason === "restart" ? "restarted" : null, recentActions: restoreRecentActions(commodoreId), board: null, stalledReported: new Set(), unheard: { codes: new Set(), ids: new Set(), all: false } };
     const current = runner;
     current.board = deps.board()?.watch(commodoreId, {
       automatic: () => !current.stopping && canRun(commodoreId),
@@ -1973,7 +1967,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
     runner.stopping = true;
     consolidator.cancel(commodoreId, { clearManualQueue: true });
     runner.board?.dispose();
-    clearTimer(runner, "coalesce"); clearTimer(runner, "routineTimer"); clearTimer(runner, "retry"); clearTimer(runner, "idleTimer");
+    clearTimer(runner, "coalesce"); runner.routineScheduler.cancel(); clearTimer(runner, "retry"); clearTimer(runner, "idleTimer");
     keepUnheard(runner, runner.pending);
     runner.pending.clear();
     runner.nextWakeAt = undefined;

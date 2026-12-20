@@ -40,7 +40,7 @@ import type { TaskforceEvent } from "@fleet-console/protocol/features/commodore/
 import { canonicalModelId } from "@fleet-console/protocol/features/models/shared/models";
 import { OBJECTIVE_CHANNEL, type ObjectiveEvent } from "@fleet-console/protocol/features/objectives/shared/types";
 import { contextSources } from "@fleet-console/protocol/features/workspace/shared/context-origin";
-import { nextRoutineAt } from "../../commodore/shared/routines.js";
+import { ResidentRoutineScheduler } from "../../execution/host/agent/resident-routines.js";
 import { MAX_COMMODORE_MESSAGE_IMAGE_BYTES, MAX_COMMODORE_SESSION_IMAGE_BASE64_BYTES } from "@fleet-console/protocol/features/commodore/shared/contracts/attachment-budget";
 import type { AgentEvent, AgentInputBlock, AttachmentHost } from "../../execution/shared/agent.js";
 import { CLAUDE_AUTO_COMPACT_RESERVE } from "../../execution/host/agent/agent-session.js";
@@ -184,8 +184,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
   let reportDue = false;
   let reportWindow: "normal" | "urgent" | "peers" = "normal";
   let drainPromise: Promise<void> | null = null;
-  const routineTimes = new Map<string, { readonly at: number; readonly revision: string }>();
-  let routineTimer: ReturnType<typeof setTimeout> | null = null;
+  const routineScheduler = new ResidentRoutineScheduler();
 
   const emit = (event: AdmiralEvent) => {
     deps.events.publish(ADMIRAL_CHANNEL, event);
@@ -298,8 +297,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       step: currentStep,
       ...(lastError ? { error: lastError } : {}),
       ...(lastDetail ? { detail: lastDetail } : {}),
-      routineTimeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-      routineNextRuns: Object.fromEntries([...routineTimes].map(([id, value]) => [id, value.at])),
+      ...routineScheduler.status(),
       ...(contextWindow > 0 && (lastInputTokens > 0 || contextDetail !== null)
         ? {
             context: {
@@ -386,13 +384,6 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
     thinkingBuffer = "";
     if (!trimmed) return;
     appendTranscript({ kind: "thinking", text: trimmed, ...(activeTurnId ? { turnId: activeTurnId } : {}) });
-  };
-
-  const clearRoutineTimer = () => {
-    if (routineTimer !== null) {
-      clearTimeout(routineTimer);
-      routineTimer = null;
-    }
   };
 
   const closeSession = async () => {
@@ -906,20 +897,14 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
   };
 
   const triggerDueRoutines = () => {
-    routineTimer = null;
     if (disposed || !deps.isEnabled()) return;
     const currentNow = now();
-    const routines = deps.store.listRoutines();
-    const due = routines.filter((routine) => {
-      if (!routine.enabled) return false;
-      const scheduled = routineTimes.get(routine.id);
-      return scheduled !== undefined && scheduled.at <= currentNow;
-    });
+    const due = routineScheduler.due(deps.store.listRoutines(), () => currentNow);
     if (due.length === 0) {
       scheduleRoutines(false);
       return;
     }
-    for (const routine of due) routineTimes.delete(routine.id);
+    routineScheduler.consume(due);
     deps.store.markRoutinesRun(due.map((routine) => routine.id));
     const routinePrompt = [
       `[scheduled routine wake] ${due.map((routine) => routine.name).join(", ")}`,
@@ -931,30 +916,12 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
   };
 
   const scheduleRoutines = (publishState = false) => {
-    clearRoutineTimer();
     const routines = deps.store.listRoutines();
-    const enabledIds = new Set(routines.filter((r) => r.enabled).map((r) => r.id));
-    for (const id of routineTimes.keys()) {
-      if (!enabledIds.has(id)) routineTimes.delete(id);
-    }
-    if (!disposed && deps.isEnabled()) {
-      const currentNow = now();
-      for (const routine of routines) {
-        if (!routine.enabled) continue;
-        const revision = JSON.stringify([routine.updatedAt, routine.schedule]);
-        if (routineTimes.get(routine.id)?.revision === revision) continue;
-        const at = nextRoutineAt(routine, currentNow);
-        if (at !== null) routineTimes.set(routine.id, { at, revision });
-      }
-      const times = [...routineTimes.values()].map((item) => item.at);
-      const nextAt = times.length ? Math.min(...times) : undefined;
-      if (nextAt !== undefined) {
-        const delay = Math.min(Math.max(0, nextAt - currentNow), 2_147_483_647);
-        routineTimer = setTimeout(() => {
-          triggerDueRoutines();
-        }, delay);
-      }
-    }
+    const currentNow = !disposed && deps.isEnabled() ? now() : null;
+    routineScheduler.schedule(routines, currentNow === null ? null : {
+      now: () => currentNow,
+      onTimer: triggerDueRoutines,
+    });
     if (publishState) {
       emit({ op: "state", state: buildStateView() });
     }
@@ -1224,7 +1191,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
     },
     async syncEnabled(enabled: boolean): Promise<void> {
       if (!enabled) {
-        clearRoutineTimer();
+        routineScheduler.cancel();
         clearReportTimer();
         await this.stopTurn();
         if (deps.isEnabled() || disposed) return;
@@ -1249,7 +1216,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
     async dispose(): Promise<void> {
       if (disposed) return;
       disposed = true;
-      clearRoutineTimer();
+      routineScheduler.cancel();
       clearReportTimer();
       questions?.dispose();
       unsubCommodore();
