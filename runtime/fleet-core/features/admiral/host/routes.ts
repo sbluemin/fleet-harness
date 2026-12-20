@@ -90,8 +90,8 @@ function routeErrorStatus(code: string): number {
   if (code === "attachment_limit" || code === "attachment_budget_exceeded") return 413;
   if (code === "attachments_unavailable" || code === "admiral_stopping") return 409;
   if (code === "admiral_disabled") return 403;
-  if (["unknown_routine", "unknown_delegation", "unknown_ask", "unknown_commodore", "unknown_objective", "plugin_not_found"].includes(code)) return 404;
-  if (["commodore_unavailable", "ask_withdrawn", "ask_already_answered", "routine_paused_by_person", "routine_limit", "routine_name_taken"].includes(code)) return 409;
+  if (["unknown_routine", "unknown_delegation", "unknown_ask", "unknown_commodore", "unknown_taskforce", "unknown_objective", "plugin_not_found"].includes(code)) return 404;
+  if (["commodore_unavailable", "taskforce_empty", "taskforce_unavailable", "ask_withdrawn", "ask_already_answered", "routine_paused_by_person", "routine_limit", "routine_name_taken"].includes(code)) return 409;
   return 500;
 }
 

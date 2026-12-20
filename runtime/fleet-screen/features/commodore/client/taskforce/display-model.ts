@@ -158,7 +158,7 @@ export function analyzeTaskforceSupersedes(entries: readonly TaskforceLedgerEntr
 function latestRoundCutoffFor(entries: readonly TaskforceLedgerEntry[], memberId: string): number {
   let cutoff = 0;
   for (const entry of entries) {
-    if (entry.speaker.kind === "person") {
+    if (entry.speaker.kind === "person" || entry.speaker.kind === "admiral") {
       if (entry.at > cutoff) cutoff = entry.at;
     } else if (entry.speaker.kind === "commodore") {
       if (entry.speaker.commodoreId === memberId || entry.mentions.includes(memberId)) {

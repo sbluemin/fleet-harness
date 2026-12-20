@@ -71,6 +71,7 @@ export interface TaskforceAppendInput {
   readonly replyTo?: number;
   readonly respondingTo?: number;
   readonly supersedes?: number;
+  readonly admiralDelegationId?: string;
   readonly actions?: readonly TaskforceAction[];
   readonly images?: readonly TaskforceLedgerImage[];
   readonly contextReferences?: readonly TaskforcePluginReference[];
@@ -329,7 +330,7 @@ export function createTaskforceStore(options: TaskforceStoreOptions): TaskforceS
     const { speaker } = input;
     const resumed = speaker.kind === "system" && speaker.code === "chain-resumed";
     let chain = current.chain;
-    if (speaker.kind === "person" || resumed) {
+    if (speaker.kind === "person" || speaker.kind === "admiral" || resumed) {
       chain = { count: 0, limit: chain.limit, paused: false };
     } else if (speaker.kind === "commodore") {
       chain = { ...chain, count: chain.count + 1 };
@@ -349,9 +350,9 @@ export function createTaskforceStore(options: TaskforceStoreOptions): TaskforceS
     const readSeq = current.lastSeq === 0 && input.speaker.kind === "system" && input.speaker.code === "created"
       ? Object.fromEntries(current.members.map((member) => [member, parsed.data.seq]))
       : current.readSeq;
-    // 말 수 — system 항목은 세지 않고, 보드 쓰기 묶음(빈 본문)도 세지 않는다.
+    // 말 수 — system·admiral 항목은 세지 않고, 보드 쓰기 묶음(빈 본문)도 세지 않는다.
     const baseCounts = current.counts ?? { person: 0, commodore: 0 };
-    const counts = input.speaker.kind !== "system" && input.text.trim()
+    const counts = (input.speaker.kind === "person" || input.speaker.kind === "commodore") && input.text.trim()
       ? { ...baseCounts, [input.speaker.kind]: baseCounts[input.speaker.kind] + 1 }
       : baseCounts;
     const next: TaskforceState = { ...current, chain, readSeq, counts, lastSeq: parsed.data.seq };
@@ -449,7 +450,7 @@ export function createTaskforceStore(options: TaskforceStoreOptions): TaskforceS
       if (!entries.some((entry) => entry.deferred)) return entries;
       const resumed = new Set<number>();
       for (const entry of entries) {
-        if (entry.speaker.kind === "person") resumed.clear();
+        if (entry.speaker.kind === "person" || entry.speaker.kind === "admiral") resumed.clear();
         if (entry.speaker.kind === "system" && entry.speaker.code === "chain-resumed" && entry.replyTo && entry.mentions.includes(commodoreId)) {
           resumed.add(entry.replyTo);
         }

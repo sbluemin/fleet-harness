@@ -18,7 +18,9 @@ export function reportPrompt(batch: ReportBatch, monitor: DelegationMonitor, tas
   const facts = batch.map(({ delegation: item }) => ({
     taskId: item.taskId,
     delegationId: item.id,
-    commodore: { id: item.commodoreId, name: item.commodoreAlias },
+    ...(item.targetKind === "taskforce" && item.taskforceId
+      ? { taskforce: { id: item.taskforceId, name: item.taskforceName ?? item.commodoreAlias } }
+      : { commodore: { id: item.commodoreId, name: item.commodoreAlias } }),
     request: item.request,
     verifiedStatus: item.status,
     retryOf: item.retryOf,
@@ -39,7 +41,7 @@ export function reportPrompt(batch: ReportBatch, monitor: DelegationMonitor, tas
     "Scope this message strictly to the supplied delegation IDs. Ignore all prior conversation, including previously open questions, prior results, and acknowledgements. Never infer, mention or recap any other assignment, even to say it is still pending. Only openAsks in this snapshot are live questions. Lead with current human decisions and exact questions/options. The live answer controls are provided by Console. For a board decision link the Objective. Group by task. Only task status completed means the whole request is complete.",
     "Objective completion.at and replyAt are Unix milliseconds. A later completion supersedes an earlier in-progress reply. State who closed the Objective when known (human means the person), retaining earlier facts as historical context. Do not present a normal transition as a conflict or assume work beyond what the evidence establishes.",
     "For each request explain what changed, impact, concrete proof and working links, remaining work and next action. Identify failures, recovery and uncertainty. verifiedStatus is authoritative. Only completed means fully delivered. Do not confuse a reply, one mission or a subset of Objectives with completion.",
-    "Include a valid openui-lang Card with EntityCard links to the affected objective:<uuid> or commodore:<uuid> and available HTTPS evidence. Use a short plain-text lead without Markdown emphasis, then put details in the card once. Omit internal IDs, tool names and delivery mechanics from prose.",
+    "Include a valid openui-lang Card with EntityCard links to the affected objective:<uuid>, taskforce:<uuid> or commodore:<uuid> and available HTTPS evidence. Use a short plain-text lead without Markdown emphasis, then put details in the card once. Omit internal IDs, tool names and delivery mechanics from prose.",
     JSON.stringify({ tasks: groups, changes: facts }),
   ].join("\n");
 }

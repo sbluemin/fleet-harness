@@ -61,6 +61,7 @@ import { useComposerTools, withChromeShortcutDismiss } from "./composer-tools.js
 import { composerToolItems, inlineToolRef } from "./composer-tool-items.js";
 import { useReferenceGroups } from "./commodore-reference-groups.js";
 import { openCommodoreConversation } from "./commodore-conversation-nav.js";
+import { useTaskforces } from "./taskforce/state.js";
 
 type T = Translate<CommodoreMessageKey>;
 
@@ -69,7 +70,7 @@ export { MAX_COMMODORE_REFERENCES, MAX_COMMODORE_ENTITY_REFERENCES };
 export type CommodoreReference = {
   readonly title: string;
 } & (
-  | { readonly id: string; readonly kind?: "commodore" | "plugin"; readonly iconUrl?: string }
+  | { readonly id: string; readonly kind?: "commodore" | "taskforce" | "plugin"; readonly iconUrl?: string }
   | { readonly id: string; readonly kind: "peerObjective"; readonly commodoreId: string }
   | Extract<CommodoreMessageReferenceInput, { kind: "tool" | "tab" }>
 );
@@ -82,6 +83,7 @@ export function outgoingReference(reference: CommodoreReference): CommodoreOutgo
     ...(reference.sourceDocumentId ? { sourceDocumentId: reference.sourceDocumentId } : {}),
   };
   if (reference.kind === "commodore") return { kind: "commodore", id: reference.id };
+  if (reference.kind === "taskforce") return { kind: "taskforce", id: reference.id };
   if (reference.kind === "plugin") return { kind: "plugin", id: reference.id, label: reference.title };
   return reference.id;
 }
@@ -90,7 +92,7 @@ const referenceKey = (ref: CommodoreReference): string => ref.kind === "peerObje
   ? `peerObjective:${ref.commodoreId}:${ref.id}` : `${ref.kind ?? "objective"}:${ref.id}`;
 
 const isEntityReference = (ref: CommodoreReference): boolean =>
-  ref.kind === undefined || ref.kind === "commodore" || ref.kind === "peerObjective";
+  ref.kind === undefined || ref.kind === "commodore" || ref.kind === "taskforce" || ref.kind === "peerObjective";
 
 export interface CommodoreReferenceValue {
   readonly text: string;
@@ -182,6 +184,9 @@ function toInlineRef(ref: CommodoreReference): ComposerInlineRef {
   if (ref.kind === "commodore") {
     return { id: ref.id, label: ref.title, kind: "commodore", tone: "teal", iconKey: "person" };
   }
+  if (ref.kind === "taskforce") {
+    return { id: ref.id, label: ref.title, kind: "taskforce", tone: "indigo", iconKey: "users" };
+  }
   if (ref.kind === "plugin") {
     return {
       id: ref.id,
@@ -200,6 +205,7 @@ export function fromInlineRef(ref: ComposerInlineRef): CommodoreReference | null
   if (ref.kind === "tool" && (ref.id === "browser" || ref.id === "chrome" || ref.id === "computer")) return { id: ref.id, title: ref.label, kind: ref.kind };
   if (ref.kind === "tab") return { id: ref.id, title: ref.label, kind: ref.kind };
   if (ref.kind === "commodore") return { id: ref.id, title: ref.label, kind: "commodore" };
+  if (ref.kind === "taskforce") return { id: ref.id, title: ref.label, kind: "taskforce" };
   if (ref.kind === "plugin") {
     return { id: ref.id, title: ref.label, kind: "plugin", ...(ref.iconUrl ? { iconUrl: ref.iconUrl } : {}) };
   }
@@ -595,6 +601,7 @@ function CommodoreReferenceDeck({
     setTrigger(null);
   }, [trigger, takenKeys, totalFull, entityFull, dismissedKeyRef, editorRef, setTrigger]);
 
+  const taskforces = useTaskforces();
   // ── `@` 섹션: 추가 · 플러그인 · 사령관 (빈 섹션 자동 숨김) ────────────
   const atSections = useMemo((): readonly UnifiedDeckSection[] => {
     if (!atOpen) return [];
@@ -750,6 +757,32 @@ function CommodoreReferenceDeck({
       }
     }
 
+    if (isAdmiral && taskforces.length > 0) {
+      const needle = query.trim().toLowerCase();
+      for (const tf of taskforces) {
+        if (needle && !tf.name.toLowerCase().includes(needle) && !tf.topic.toLowerCase().includes(needle)) continue;
+        const key = `taskforce:${tf.id}`;
+        const isTaken = takenKeys.has(key);
+        items.push({
+          id: key,
+          label: tf.name,
+          desc: tf.topic,
+          tone: "indigo",
+          icon: <ComposerRefIcon name="users" />,
+          disabled: isTaken || totalFull || entityFull,
+          ariaLabel: [tf.name, tf.topic, isTaken ? t("commodore.reference.taken") : ""].filter(Boolean).join(", "),
+          meta: isTaken ? <span className="objectives-commodore-ref-taken"><MenuCheckGlyph /> {t("commodore.reference.taken")}</span> : undefined,
+          onSelect: () => pickInlineRef({
+            id: tf.id,
+            label: tf.name,
+            kind: "taskforce",
+            tone: "indigo",
+            iconKey: "users",
+          }),
+        });
+      }
+    }
+
     if (items.length > 0) {
       sections.push({
         id: "commodores",
@@ -769,6 +802,7 @@ function CommodoreReferenceDeck({
     isTaskforce,
     installedPlugins,
     groups,
+    taskforces,
     abbreviated,
     query,
     theaterId,

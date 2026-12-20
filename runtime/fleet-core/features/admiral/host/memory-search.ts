@@ -606,6 +606,104 @@ export function traceAdmiralDelegation(raw: AdmiralTraceDelegationInput, deps: A
       return { seq: entry.seq, at: stamp(entry.at), text: entry.text };
     })();
 
+    if (delegation.targetKind === "taskforce" && delegation.taskforceId) {
+      const startSeq = delegation.taskforceMessageSeq ?? 0;
+      const allDelegations = deps.store.listDelegations();
+      const nextDelegationSeq = allDelegations
+        .filter((other) => other.id !== delegation.id && other.targetKind === "taskforce" && other.taskforceId === delegation.taskforceId
+          && (other.taskforceMessageSeq ?? 0) > startSeq)
+        .reduce((min, other) => Math.min(min, other.taskforceMessageSeq ?? Infinity), Infinity);
+      const tfRead = deps.commodores.readTaskforce?.(delegation.taskforceId, {
+        afterSeq: Math.max(0, (delegation.taskforceMessageSeq ?? 1) - 1),
+        limit: 200,
+      }) ?? null;
+      const anchorFound = tfRead?.entries.some((entry) => entry.seq === delegation.taskforceMessageSeq && entry.speaker.kind === "admiral") ?? false;
+      const tfReplies = tfRead && anchorFound
+        ? tfRead.entries
+          .filter((entry) => entry.seq > startSeq && entry.seq < nextDelegationSeq && entry.speaker.kind === "commodore" && entry.text.trim())
+          .map((entry) => ({
+            seq: entry.seq,
+            at: stamp(entry.at),
+            commodoreId: entry.speaker.kind === "commodore" ? entry.speaker.commodoreId : "",
+            alias: entry.speaker.kind === "commodore" ? entry.speaker.alias : "",
+            text: entry.text,
+          }))
+        : [];
+      const replyBoundary: BoundedReplyStatus = delegation.taskforceMessageSeq === undefined
+        ? "unconfirmed_no_anchor"
+        : !anchorFound
+          ? "unconfirmed_anchor_not_visible"
+          : tfReplies.length ? "confirmed" : "no_reply_yet";
+      const allObjs = deps.objectives.listObjectives();
+      const linked = new Set(delegation.objectives?.map((item) => item.objectiveId));
+      const verifiedObjectives = allObjs.filter((item) => linked.has(item.objectiveId));
+      const verifiedObjectiveIds = new Set(verifiedObjectives.map((item) => item.objectiveId));
+      const verifiedObjective = verifiedObjectives[0] ?? null;
+      const relevantOpenAsks = tfRead
+        ? tfRead.members.flatMap((m) => m.openAsks.filter((ask) => {
+          if (ask.admiralDelegationId) return ask.admiralDelegationId === delegation.id;
+          if (ask.objectiveId && verifiedObjectiveIds.has(ask.objectiveId)) return true;
+          return ask.taskforceId === delegation.taskforceId && nextDelegationSeq === Infinity;
+        }))
+        : [];
+      return {
+        delegation: {
+          taskId: delegation.taskId,
+          id: delegation.id,
+          targetKind: "taskforce" as const,
+          taskforceId: delegation.taskforceId,
+          taskforceName: delegation.taskforceName ?? delegation.commodoreAlias,
+          excludedByMessageSeq: delegation.excludedByMessageSeq,
+          ...(verifiedObjective ? { objectiveId: verifiedObjective.objectiveId, objectiveTitle: verifiedObjective.title } : {}),
+          request: delegation.request,
+          status: delegation.status,
+          needsAttention: delegation.needsAttention,
+          ...(delegation.attentionReason ? { attentionReason: delegation.attentionReason } : {}),
+          ...(delegation.summary ? { summary: delegation.summary } : {}),
+          ...(delegation.sourceMessageSeq !== undefined ? { sourceMessageSeq: delegation.sourceMessageSeq } : {}),
+          ...(delegation.sourceTurnId ? { sourceTurnId: delegation.sourceTurnId } : {}),
+          ...(delegation.taskforceMessageSeq !== undefined ? { taskforceMessageSeq: delegation.taskforceMessageSeq } : {}),
+          createdAt: stamp(delegation.createdAt),
+          updatedAt: stamp(delegation.updatedAt),
+          ...(delegation.completedAt !== undefined ? { completedAt: stamp(delegation.completedAt) } : {}),
+        },
+        grounding: {
+          linkBasis,
+          sourceTranscriptCleared: delegation.sourceMessageSeq !== undefined && delegation.sourceMessageSeq <= clearedThrough,
+          replyBoundary,
+          objectiveLinkStatus: verifiedObjective ? "verified" as const : "none" as const,
+        },
+        sourceMessage,
+        taskforce: tfRead
+          ? {
+              taskforceId: tfRead.taskforceId,
+              name: tfRead.name,
+              topic: tfRead.topic,
+              judging: tfRead.judging,
+              chainPaused: tfRead.chain.paused,
+              openAsks: relevantOpenAsks,
+              replyBoundary,
+              replies: tfReplies,
+            }
+          : null,
+        objective: verifiedObjective
+          ? {
+              objectiveId: verifiedObjective.objectiveId,
+              title: verifiedObjective.title,
+              status: verifiedObjective.status,
+              missionsDone: verifiedObjective.missionsDone,
+              missionsTotal: verifiedObjective.missionsTotal,
+              criteriaMet: verifiedObjective.criteriaMet,
+              criteriaTotal: verifiedObjective.criteriaTotal,
+              updatedAt: stamp(verifiedObjective.updatedAt),
+              ...(verifiedObjective.results?.length ? { results: verifiedObjective.results } : {}),
+            }
+          : null,
+        objectives: verifiedObjectives.map(({ objectiveId, commodoreId, title, status }) => ({ objectiveId, commodoreId, title, status })),
+        evidence: delegation.evidence ?? [],
+      };
+    }
+
     const liveRead = readDelegationWindow(deps.commodores, delegation);
 
     const bounded = liveRead
@@ -730,9 +828,14 @@ export function buildAdmiralStartupContext(
   if (!activeDelegations.length) return null;
   const openAsks = deps.commodores.listCommodores().flatMap((c) =>
     c.openAsks.filter((ask) => activeDelegations.some((d) =>
-      d.commodoreId === c.commodoreId && (ask.admiralDelegationId
+      (d.targetKind === "taskforce" && d.taskforceId && (
+        ask.taskforceId === d.taskforceId
+        || ask.admiralDelegationId === d.id
+        || (!!ask.objectiveId && d.objectives?.some((row) => row.objectiveId === ask.objectiveId))
+      ))
+      || (d.commodoreId === c.commodoreId && (ask.admiralDelegationId
         ? d.id === ask.admiralDelegationId
-        : !!ask.objectiveId && d.objectives?.some((row) => row.objectiveId === ask.objectiveId)),
+        : !!ask.objectiveId && d.objectives?.some((row) => row.objectiveId === ask.objectiveId))),
     )).map((ask) => ({ commodoreAlias: c.alias ?? c.label, askId: ask.id, reason: ask.reason })),
   );
 

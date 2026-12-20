@@ -5614,7 +5614,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
         if (speakerActorId) {
           hook.onParticipantSpeak(speakerActorId, clipSpeech(entry.text), mentionedActorIds);
         }
-      } else if (entry.speakerKind === "person") {
+      } else if (entry.speakerKind === "person" || entry.speakerKind === "admiral") {
         hook.onPersonDirective(participantActorIds, mentionedActorIds);
       }
     }

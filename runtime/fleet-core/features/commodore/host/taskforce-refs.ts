@@ -286,6 +286,7 @@ export function formatTaskforceEntryLine(
     return aliasOf(id);
   };
   const speaker = entry.speaker.kind === "person" ? "person"
+    : entry.speaker.kind === "admiral" ? "Admiral"
     : entry.speaker.kind === "system" ? `system(${entry.speaker.code})` : labelOf(entry.speaker.commodoreId);
   const parts = [`[seq ${entry.seq}] ${entry.images?.length ? `(image ×${entry.images.length}) ` : ""}${speaker}: ${entry.text}`];
   if (entry.speaker.kind === "commodore") parts.push(entry.mentions.length ? `(to ${entry.mentions.map(labelOf).join(", ")})` : "(to none)");

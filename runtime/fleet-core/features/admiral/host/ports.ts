@@ -4,6 +4,7 @@ import type { CommodoreTranscriptEntry } from "@fleet-console/protocol/features/
 
 export interface AdmiralCommodoreOpenAsk extends AdmiralOpenAsk {
   readonly admiralDelegationId?: string;
+  readonly taskforceId?: string;
 }
 
 export interface AdmiralCommodoreRecord {
@@ -15,7 +16,64 @@ export interface AdmiralCommodoreRecord {
   readonly step?: string | null;
   readonly acceptsMessage: boolean;
   readonly openAsks: readonly AdmiralCommodoreOpenAsk[];
+  readonly unreadAnsweredTaskforceIds?: readonly string[];
   readonly theaters: readonly { readonly theaterId: string; readonly label: string }[];
+}
+
+export interface AdmiralTaskforceRecord {
+  readonly taskforceId: string;
+  readonly name: string;
+  readonly topic: string;
+  readonly members: readonly { readonly commodoreId: string; readonly label: string; readonly acceptsMessage: boolean }[];
+  readonly judging: readonly string[];
+  readonly chainPaused: boolean;
+  readonly lastSeq: number;
+  readonly createdAt: number;
+}
+
+export interface AdmiralTaskforceEntry {
+  readonly seq: number;
+  readonly at: number;
+  readonly speaker:
+    | { readonly kind: "person" }
+    | { readonly kind: "admiral" }
+    | { readonly kind: "commodore"; readonly commodoreId: string; readonly alias: string }
+    | { readonly kind: "system"; readonly code: string };
+  readonly text: string;
+  readonly mentions: readonly string[];
+  readonly replyTo?: number;
+  readonly admiralDelegationId?: string;
+  readonly actions?: readonly { readonly kind: string; readonly objectiveId: string; readonly title: string }[];
+}
+
+export interface AdmiralTaskforceReadResult {
+  readonly taskforceId: string;
+  readonly name: string;
+  readonly topic: string;
+  readonly members: readonly {
+    readonly commodoreId: string;
+    readonly label: string;
+    readonly inRoom: boolean;
+    readonly phase: "off" | "idle" | "turn" | "retrying" | "error";
+    readonly acceptsMessage: boolean;
+    readonly readSeq: number;
+    readonly openAsks: readonly AdmiralCommodoreOpenAsk[];
+    readonly unreadAnsweredTfAsks: number;
+  }[];
+  readonly judging: readonly string[];
+  readonly reviewing: readonly string[];
+  readonly outcomes: Readonly<Record<string, { readonly outcome: "spoke" | "silent" | "failed"; readonly at: number }>>;
+  readonly pendingJudgmentMembers: readonly string[];
+  readonly chain: {
+    readonly count: number;
+    readonly limit: number | null;
+    readonly paused: boolean;
+    readonly pauseSeq?: number;
+    readonly pendingTargets?: readonly string[];
+  };
+  readonly lastSeq: number;
+  readonly entries: readonly AdmiralTaskforceEntry[];
+  readonly hasMore: boolean;
 }
 
 export type AdmiralCommodoreTranscriptSnippet = Extract<CommodoreTranscriptEntry,
@@ -52,6 +110,29 @@ export interface AdmiralCommodorePort {
     askId: string,
     answers: readonly { readonly questionId: string; readonly selectedOptionIds: readonly string[]; readonly text: string }[],
   ): { readonly askId: string; readonly repeated: boolean };
+  listTaskforces?(): readonly AdmiralTaskforceRecord[];
+  dispatchToTaskforce?(taskforceId: string, text: string, delegationId: string, mentions?: readonly string[]): {
+    readonly taskforceId: string;
+    readonly taskforceName: string;
+    readonly memberIds: readonly string[];
+    readonly seq: number;
+    readonly at: number;
+  };
+  postToTaskforce?(taskforceId: string, text: string, options?: {
+    readonly mentions?: readonly string[];
+    readonly replyTo?: number;
+    readonly delegationId?: string;
+  }): {
+    readonly taskforceId: string;
+    readonly taskforceName: string;
+    readonly seq: number;
+    readonly at: number;
+  };
+  readTaskforce?(taskforceId: string, options?: {
+    readonly afterSeq?: number;
+    readonly limit?: number;
+    readonly stateOnly?: boolean;
+  }): AdmiralTaskforceReadResult | null;
 }
 
 export interface AdmiralObjectiveDetail extends AdmiralCommodoreObjectiveSummary {

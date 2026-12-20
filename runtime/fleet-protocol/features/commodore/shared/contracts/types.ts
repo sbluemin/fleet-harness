@@ -77,6 +77,8 @@ export const MAX_ASK_REASON = 300;
 
 export interface CommodoreAsk {
   readonly admiralDelegationId?: string;
+  /** 태스크포스 방 판단 턴에서 발생한 질문이면 그 방의 UUID. */
+  readonly taskforceId?: string;
   id: string;
   at: number;
   reason: string;
@@ -196,6 +198,7 @@ export interface CommodoreDelegationReport {
 /** 턴 기원·목표 패널 귀속 선택 메타 — 옛 JSONL에는 없으며, 새 턴의 wake·wake-scope·text·thinking·tool·result·ask와 라이브 사건에 실린다. */
 export interface CommodoreTranscriptTurnMeta {
   readonly admiralDelegationId?: string;
+  readonly taskforceId?: string;
   readonly turnId?: string;
   readonly source?: CommodoreTurnSource;
   readonly threadObjectiveId?: string;
@@ -380,14 +383,14 @@ export interface CommodorePeer { readonly id: string; readonly alias: string }
 /** 문자열은 수신 사령관 소유 목표에만 쓴다. 동료 지휘관은 소유자를 함께 지정한다. */
 export type CommodoreMessageReferenceInput =
   | string
-  | { readonly kind: "commodore" | "plugin"; readonly id: string }
+  | { readonly kind: "commodore" | "taskforce" | "plugin"; readonly id: string }
   | { readonly kind: "peerObjective"; readonly id: string; readonly commodoreId: string }
   | Extract<ComposerToolReference, { kind: "tool" }>
   | (Extract<ComposerToolReference, { kind: "tab" }> & { readonly sourceDocumentId?: string });
 
 /** `"file"` 과 상대 경로는 저장 기록 읽기·표시 호환 전용이다. */
 export type CommodoreMessageReference = (
-  | { readonly id: string; readonly kind?: "commodore" | "plugin" | "file"; readonly path?: string }
+  | { readonly id: string; readonly kind?: "commodore" | "taskforce" | "plugin" | "file"; readonly path?: string }
   | { readonly kind: "peerObjective"; readonly id: string; readonly commodoreId: string }
   | ComposerToolReference
 ) & { readonly title: string };

@@ -1099,7 +1099,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
   const tfNeedsJudgment = (entry: TaskforceLedgerEntry, commodoreId: string): boolean => {
     if (entry.speaker.kind === "system") return false;
     if (entry.deferred || (entry.actions?.length && !entry.text)) return false;
-    if (entry.speaker.kind === "person") return !entry.mentions.length || entry.mentions.includes(commodoreId);
+    if (entry.speaker.kind === "person" || entry.speaker.kind === "admiral") return !entry.mentions.length || entry.mentions.includes(commodoreId);
     const speakerId = entry.speaker.commodoreId;
     if (speakerId === commodoreId) return false;
     const mentioned = entry.mentions.filter((id) => id !== speakerId);
@@ -1204,7 +1204,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
           };
           for (const entry of pendingEntries) {
             if (!tfNeedsJudgment(entry, commodoreId)) {
-              if ((entry.speaker.kind === "person" || (entry.speaker.kind === "commodore" && entry.speaker.commodoreId !== commodoreId)) && entry.text.trim()) {
+              if ((entry.speaker.kind === "person" || entry.speaker.kind === "admiral" || (entry.speaker.kind === "commodore" && entry.speaker.commodoreId !== commodoreId)) && entry.text.trim()) {
                 omittedCandidates.push(entry);
               }
               consumedSeqs.push(entry.seq);
@@ -1603,7 +1603,15 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
         for (const [tfId, seqs] of tfJudgedSeqs) {
           if (seqs.length) judgingAdd(tfId, runner.commodoreId, seqs.at(-1)!, true);
         }
-        outcome = await session.turn({ turnId, ...(admiralDelegationId ? { admiralDelegationId } : {}), source: turnSource, hasNonObjectiveWake, ...(turnThreadObjectiveId ? { threadObjectiveId: turnThreadObjectiveId } : {}), reasons, sentences, ...(openUIFeedback ? { openUIFeedback } : {}), ...(scope ? { scope } : {}), ...(board ? { board } : {}), ...(admiralDelegationId ? {} : firstTurnSummary(runner)), ...(messages.length ? { messages: preparedMessages } : {}), ...(mail.length ? { mail: preparedMail } : {}), ...(mailImages.length ? { mailImages } : {}), ...(tfPrompt.length ? { taskforce: tfPrompt } : {}), ...(tfImages.length ? { taskforceImages: tfImages } : {}), ...(quiet ? { quietText: true as const } : {}) });
+        const judgedTfIds = [...tfJudgedSeqs.entries()].filter(([, seqs]) => seqs.length > 0).map(([tfId]) => tfId);
+        let turnTaskforceId = judgedTfIds.length === 1 ? judgedTfIds[0] : undefined;
+        if (!turnTaskforceId && !admiralDelegationId && pending.some(([code]) => code === "answered")) {
+          const unreadTfIds = [...new Set((deps.store.read(runner.commodoreId)?.asks ?? [])
+            .filter((ask) => ask.settled?.outcome === "answered" && ask.readAt === undefined && ask.taskforceId)
+            .map((ask) => ask.taskforceId!))];
+          if (unreadTfIds.length === 1) turnTaskforceId = unreadTfIds[0];
+        }
+        outcome = await session.turn({ turnId, ...(admiralDelegationId ? { admiralDelegationId } : {}), ...(turnTaskforceId ? { taskforceId: turnTaskforceId } : {}), source: turnSource, hasNonObjectiveWake, ...(turnThreadObjectiveId ? { threadObjectiveId: turnThreadObjectiveId } : {}), reasons, sentences, ...(openUIFeedback ? { openUIFeedback } : {}), ...(scope ? { scope } : {}), ...(board ? { board } : {}), ...(admiralDelegationId ? {} : firstTurnSummary(runner)), ...(messages.length ? { messages: preparedMessages } : {}), ...(mail.length ? { mail: preparedMail } : {}), ...(mailImages.length ? { mailImages } : {}), ...(tfPrompt.length ? { taskforce: tfPrompt } : {}), ...(tfImages.length ? { taskforceImages: tfImages } : {}), ...(quiet ? { quietText: true as const } : {}) });
         stoppedByPerson = runner.turnStopRequested && outcome.outcome !== "ok";
         if (answer && (outcome.outcome === "ok" || stoppedByPerson)) {
           deps.store.askRead(runner.commodoreId, [answer[0]]);
@@ -1860,12 +1868,15 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
     return results.slice(-RECENT_ACTIONS);
   };
 
-  const wakeAnswer = (runner: Runner, id: string, question: string, delegationId?: string) => {
-    if (delegationId) {
+  const wakeAnswer = (runner: Runner, id: string, question: string, delegationId?: string, taskforceId?: string) => {
+    if (delegationId && !taskforceId) {
       runner.admiralAnswers.set(id, delegationId);
       wake(runner, "answered");
     } else {
-      wake(runner, "answered", { bump: true, detail: askDetail(question) });
+      const detail = taskforceId
+        ? `${askDetail(question)} (TaskForce ${taskforceId}; read with ask list and continue in that TaskForce via taskforce post)`
+        : askDetail(question);
+      wake(runner, "answered", { bump: true, detail });
     }
   };
 
@@ -1898,7 +1909,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
     requeueMail(runner);
     requeueTaskforce(runner);
     // 자율 운영이 꺼진 동안 사람이 답한 질문 — 사령관이 아직 읽지 않았다.
-    for (const ask of deps.store.read(commodoreId)?.asks ?? []) if (ask.settled?.outcome === "answered" && ask.readAt === undefined) wakeAnswer(runner, ask.id, ask.questions[0]?.text ?? ask.id, ask.admiralDelegationId);
+    for (const ask of deps.store.read(commodoreId)?.asks ?? []) if (ask.settled?.outcome === "answered" && ask.readAt === undefined) wakeAnswer(runner, ask.id, ask.questions[0]?.text ?? ask.id, ask.admiralDelegationId, ask.taskforceId);
   };
 
   /**
@@ -2012,7 +2023,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
     if (event.op === "transcript" && event.entry.kind === "ask-answered" && runner) {
       const { askId, answers } = event.entry;
       const ask = deps.store.read(event.commodoreId)?.asks?.find((item) => item.id === askId);
-      wakeAnswer(runner, askId, answers[0]?.question ?? askId, ask?.admiralDelegationId);
+      wakeAnswer(runner, askId, answers[0]?.question ?? askId, ask?.admiralDelegationId, ask?.taskforceId);
       return;
     }
     if (event.op === "transcript" && event.entry.kind === "sent" && event.entry.ok && runner?.phase === "turn") runner.turnSent.add(event.entry.to.id);
@@ -2062,7 +2073,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
     // 사람 발언: 지목이 있으면 지목된 성원만, 없으면 전원.
     // 사령관 발언: 지목(to)된 성원만 깨운다 — 빈 지목(to: "none")은 아무도 깨우지 않는다.
     const mentioned = new Set(entry.mentions.filter((id) => state!.members.includes(id) && id !== speaker));
-    if (entry.speaker.kind === "person") {
+    if (entry.speaker.kind === "person" || entry.speaker.kind === "admiral") {
       for (const member of state.members) if (!mentioned.size || mentioned.has(member)) targets.add(member);
     } else if (entry.speaker.kind === "commodore") {
       if (!paused) for (const member of mentioned) targets.add(member);
@@ -2076,7 +2087,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
       if (status.blocksPeers) blockers.add(member);
     }
     for (const member of targets) blockers.delete(member);
-    const tfKind = entry.speaker.kind === "person" ? "person" : entry.speaker.kind === "commodore" ? "commodore" : null;
+    const tfKind = entry.speaker.kind === "person" || entry.speaker.kind === "admiral" ? "person" : entry.speaker.kind === "commodore" ? "commodore" : null;
     // 재개 기록은 원래 지목을 전달한다. 대기와 턴 종료 모두 그 원문의 번호를 기준으로 삼는다.
     const requestSeq = entry.speaker.kind === "system" && entry.speaker.code === "chain-resumed" ? entry.replyTo ?? entry.seq : entry.seq;
     for (const member of targets) {

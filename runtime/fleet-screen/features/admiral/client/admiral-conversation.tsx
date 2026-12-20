@@ -13,6 +13,7 @@ import { createComposerQuotes, type ComposerQuotes } from "@fleet-console/protoc
 import type { AgentChatReferenceHost, AgentConversationEntry, AgentConversationProps } from "../../execution/shared/chat-renderer.js";
 import type { ConversationParticipant, ConversationSpeaker } from "../../execution/shared/conversation/types.js";
 import { createChatLinkInterceptor, useLinkOpenChoice } from "../../execution/client/agent/link-open.js";
+import { OpenUIEntityAvatarContext } from "../../execution/client/agent/openui-boundary.js";
 import { ComposerAttachmentMenu } from "../../commodore/client/composer-attachment-menu.js";
 import { useComposerAttachmentSnapshot } from "../../execution/client/composer-primitives/attachment-input.js";
 import { isComposerAttachmentCandidate } from "../../execution/client/composer-primitives/attachments.js";
@@ -37,6 +38,7 @@ import { commodoreConversationRenderer } from "../../commodore/client/commodore-
 import { useObjectivePanelDrawerMode } from "../../commodore/client/commodore-objective-panel-store.js";
 import { getT as getCommodoreT } from "../../commodore/client/i18n/index.js";
 import { openCommodoreConversation } from "../../commodore/client/commodore-conversation-nav.js";
+import { openTaskforce } from "../../commodore/client/taskforce/taskforce.js";
 import { openObjectiveDetail } from "../../objectives/client/unified-detail-nav.js";
 import { admiralAccent } from "./admiral-accent.js";
 import { useAdmiralModelRoster } from "./admiral-context-rail.js";
@@ -62,7 +64,7 @@ import {
   type AdmiralSteerQuote,
 } from "./admiral-state.js";
 import { getAdmiralT, type AdmiralLanguage } from "./i18n.js";
-import { delegationObjectives, useAdmiralOpenUIPort } from "./openui-ports.js";
+import { delegationObjectives, renderAdmiralOpenUIEntityAvatar, useAdmiralOpenUIPort } from "./openui-ports.js";
 
 export interface AdmiralConversationBodyProps {
   readonly language: AdmiralLanguage;
@@ -76,6 +78,7 @@ function toConversationReferences(
     if (ref.kind === "peerObjective") return { id: ref.id, label: ref.title, kind: ref.kind, commodoreId: ref.commodoreId };
     if (ref.kind === "tool" || ref.kind === "tab") return { id: ref.id, label: ref.title, kind: ref.kind };
     if (ref.kind === "commodore") return { id: `commodore:${ref.id}`, label: ref.title, kind: "commodore" };
+    if (ref.kind === "taskforce") return { id: `taskforce:${ref.id}`, label: ref.title, kind: "taskforce" };
     if (ref.kind === "plugin") return { id: `plugin:${ref.id}`, label: ref.title, kind: "plugin" };
     if (ref.kind === "file") {
       const path = typeof ref.path === "string" ? ref.path : ref.id;
@@ -137,9 +140,11 @@ function AdmiralDelegationEntry({
     ? false
     : (liveDelegation?.needsAttention ?? (status === "waiting_input" || status === "failed"));
   const dotState = delegationDotState(status, needsAttention, openAsks.length > 0, excluded);
+  const taskforceId = liveDelegation?.taskforceId ?? entry.taskforceId;
+  const isTaskforce = liveDelegation?.targetKind === "taskforce" || Boolean(taskforceId);
   const objectives = liveDelegation
     ? delegationObjectives(liveDelegation)
-    : (entry.objectiveId ? [{ objectiveId: entry.objectiveId, title: null }] : []);
+    : (entry.objectiveId ? [{ objectiveId: entry.objectiveId, title: null, commodoreId: undefined }] : []);
   const summaryText = excluded
     ? t("admiral.status.excluded")
     : liveDelegation?.recoveredBy
@@ -178,7 +183,12 @@ function AdmiralDelegationEntry({
             if (objectives.length > 1) {
               openAdmiralDelegationDetail(entry.delegationId);
             } else if (objectives.length === 1) {
-              openObjectiveDetail({ objectiveId: objectives[0]!.objectiveId, commodoreId: entry.commodoreId });
+              openObjectiveDetail({
+                objectiveId: objectives[0]!.objectiveId,
+                ...(objectives[0]!.commodoreId ? { commodoreId: objectives[0]!.commodoreId } : !isTaskforce ? { commodoreId: entry.commodoreId } : {}),
+              });
+            } else if (isTaskforce && taskforceId) {
+              openTaskforce(taskforceId);
             } else {
               openCommodoreConversation(entry.commodoreId);
             }
@@ -188,7 +198,9 @@ function AdmiralDelegationEntry({
             ? t("admiral.rail.objectiveCount", { n: objectives.length })
             : objectives.length === 1
               ? t("admiral.rail.action.openObjective")
-              : t("admiral.rail.action.openCommodore")}
+              : isTaskforce
+                ? t("admiral.rail.action.openTaskforce")
+                : t("admiral.rail.action.openCommodore")}
         </button>
       </div>
     </div>
@@ -585,6 +597,10 @@ export function AdmiralConversationBody({ language }: AdmiralConversationBodyPro
         openCommodoreConversation(id.slice("commodore:".length));
         return;
       }
+      if (id.startsWith("taskforce:")) {
+        openTaskforce(id.slice("taskforce:".length));
+        return;
+      }
       openObjectiveDetail({ objectiveId: id });
     },
     mark: (id: string, owner = "") => <ReferenceMark theaterId={owner} objectiveId={id} size={16} />,
@@ -741,6 +757,7 @@ export function AdmiralConversationBody({ language }: AdmiralConversationBodyPro
       <div className="objectives-commodore-conversation-stage" data-testid="admiral-conversation">
         <div className="objectives-commodore-conversation-chat">
           <div className="objectives-commodore-conversation-log" onClick={onLinkClick}>
+            <OpenUIEntityAvatarContext.Provider value={renderAdmiralOpenUIEntityAvatar}>
             {Conversation ? (
               <Conversation
                 inheritAccent
@@ -775,6 +792,7 @@ export function AdmiralConversationBody({ language }: AdmiralConversationBodyPro
             ) : (
               composerNode
             )}
+            </OpenUIEntityAvatarContext.Provider>
           </div>
           {linkOpen.card}
         </div>

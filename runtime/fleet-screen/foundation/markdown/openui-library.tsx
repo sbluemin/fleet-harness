@@ -76,6 +76,7 @@ const TAB_CHILD_SET: ReadonlySet<string> = new Set(TAB_CHILD_NAMES);
 const LEAF_CHILD_SET: ReadonlySet<string> = new Set(LEAF_CHILD_NAMES);
 const DEFAULT_ENTITY_KINDS: Readonly<Record<OpenUIOpenTarget["kind"], string>> = {
   commodore: "Commodore",
+  taskforce: "TaskForce",
   objective: "Objective",
   mission: "Mission",
   https: "Link",
@@ -473,11 +474,13 @@ function EntitySurface({
     ? <span className={`openui-entity-avatar is-${target.kind} is-custom`} aria-hidden="true">{customAvatar}</span>
     : target.kind === "commodore"
       ? <MongleMark tone={resolved?.avatarTone} />
-      : target.kind === "objective"
-        ? <span className="openui-entity-avatar is-objective" aria-hidden="true"><TargetIcon /></span>
-        : target.kind === "mission"
-          ? <span className="openui-entity-avatar is-mission" aria-hidden="true"><FlagIcon /></span>
-          : <span className="openui-entity-avatar is-https" aria-hidden="true"><GlobeIcon /></span>;
+      : target.kind === "taskforce"
+        ? <span className="openui-entity-avatar is-taskforce" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round"><path d="M9.5 5a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0ZM2 13c0-4.8 10-4.8 10 0m-.5-10a2.4 2.4 0 0 1 0 4.5M13 9.4q2 .8 2 3.4" /></svg></span>
+        : target.kind === "objective"
+          ? <span className="openui-entity-avatar is-objective" aria-hidden="true"><TargetIcon /></span>
+          : target.kind === "mission"
+            ? <span className="openui-entity-avatar is-mission" aria-hidden="true"><FlagIcon /></span>
+            : <span className="openui-entity-avatar is-https" aria-hidden="true"><GlobeIcon /></span>;
 
   const safe: SafeAction = { type: "open", url: rawTarget };
   return (

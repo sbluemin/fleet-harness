@@ -1697,4 +1697,291 @@ describe("experimental Admiral feature contract", () => {
     });
     await restartedMissing.dispose();
   });
+
+  it("discovers, delegates to, participates in, and answers questions from a TaskForce room", async () => {
+    const dir = makeTempDir();
+    const events = createEventBus();
+    const harness = createHttpHarness();
+    const experiments = { ...DEFAULT_EXPERIMENT_SETTINGS, admiral: true };
+
+    const tfId = "11111111-2222-4333-8444-555555555555";
+    const commA = "aaaaaaaa-1111-4111-8111-111111111111";
+    const commB = "bbbbbbbb-2222-4222-8222-222222222222";
+    let tfSeq = 1;
+    let tfEntries: {
+      seq: number;
+      at: number;
+      speaker: { kind: "person" } | { kind: "admiral" } | { kind: "commodore"; commodoreId: string; alias: string } | { kind: "system"; code: string };
+      text: string;
+      mentions: string[];
+      replyTo?: number;
+      admiralDelegationId?: string;
+      actions?: { kind: string; objectiveId: string; title: string }[];
+    }[] = [{ seq: 1, at: Date.now() - 10_000, speaker: { kind: "system", code: "created" }, text: "API design", mentions: [] }];
+    let judging: string[] = [];
+    let pendingJudgmentMembers: string[] = [];
+    let outcomes: Record<string, { outcome: "spoke" | "silent" | "failed"; at: number }> = {};
+    let readSeq: Record<string, number> = { [commA]: 1, [commB]: 1 };
+    let memberPhase: Record<string, "idle" | "turn" | "retrying" | "error" | "off"> = { [commA]: "idle", [commB]: "idle" };
+    let memberAsks: Record<string, {
+      id: string;
+      taskforceId?: string;
+      commodoreId: string;
+      commodoreAlias: string;
+      reason: string;
+      objectiveId: string | null;
+      questions: { id: string; text: string; options: { id: string; label: string }[] }[];
+      settled?: boolean;
+      readAt?: number;
+    }[]> = { [commA]: [], [commB]: [] };
+    const answeredCalls: { commodoreId: string; askId: string }[] = [];
+
+    let capturedTools: readonly ConsoleMcpTool[] = [];
+    const reportPrompts: string[] = [];
+    const admiral = createAdmiralFeature({
+      consoleDataDir: dir,
+      events,
+      experiments: { read: () => experiments },
+      http: harness.http,
+      security: harness.security,
+      commodores: {
+        listCommodores: () => [
+          { commodoreId: commA, alias: "Alpha", label: "Alpha", phase: memberPhase[commA]!, step: null, acceptsMessage: true, openAsks: memberAsks[commA]!.filter((a) => !a.settled), theaters: [] },
+          { commodoreId: commB, alias: "Beta", label: "Beta", phase: memberPhase[commB]!, step: null, acceptsMessage: true, openAsks: memberAsks[commB]!.filter((a) => !a.settled), theaters: [] },
+        ],
+        dispatchToCommodore: () => { throw new Error("unexpected_1to1_dispatch"); },
+        readCommodore: () => null,
+        answerCommodoreAsk: (commodoreId, askId) => {
+          answeredCalls.push({ commodoreId, askId });
+          const ask = memberAsks[commodoreId]?.find((a) => a.id === askId);
+          if (!ask) throw new Error("unknown_ask");
+          ask.settled = true;
+          return { askId, repeated: false };
+        },
+        listTaskforces: () => [{
+          taskforceId: tfId,
+          name: "API Review TF",
+          topic: "Design unified REST & SSE contracts",
+          members: [
+            { commodoreId: commA, label: "Alpha", acceptsMessage: true },
+            { commodoreId: commB, label: "Beta", acceptsMessage: true },
+          ],
+          judging,
+          chainPaused: false,
+          lastSeq: tfSeq,
+          createdAt: Date.now() - 10_000,
+        }],
+        dispatchToTaskforce: (id, text, delegationId, mentions = []) => {
+          if (id !== tfId) throw new Error("unknown_taskforce");
+          const seq = ++tfSeq;
+          const at = Date.now();
+          tfEntries.push({ seq, at, speaker: { kind: "admiral" }, text, mentions: [...mentions], admiralDelegationId: delegationId });
+          judging = mentions.length ? [...mentions] : [commA, commB];
+          pendingJudgmentMembers = [...judging];
+          return { taskforceId: tfId, taskforceName: "API Review TF", memberIds: [commA, commB], seq, at };
+        },
+        postToTaskforce: (id, text, opts) => {
+          if (id !== tfId) throw new Error("unknown_taskforce");
+          const seq = ++tfSeq;
+          const at = Date.now();
+          tfEntries.push({
+            seq, at, speaker: { kind: "admiral" }, text,
+            mentions: [...(opts?.mentions ?? [])],
+            ...(opts?.replyTo ? { replyTo: opts.replyTo } : {}),
+            ...(opts?.delegationId ? { admiralDelegationId: opts.delegationId } : {}),
+          });
+          return { taskforceId: tfId, taskforceName: "API Review TF", seq, at };
+        },
+        readTaskforce: (id, opts) => {
+          if (id !== tfId) return null;
+          const afterSeq = opts?.afterSeq ?? 0;
+          return {
+            taskforceId: tfId,
+            name: "API Review TF",
+            topic: "Design unified REST & SSE contracts",
+            members: [commA, commB].map((cid) => ({
+              commodoreId: cid,
+              label: cid === commA ? "Alpha" : "Beta",
+              inRoom: true,
+              phase: memberPhase[cid]!,
+              acceptsMessage: true,
+              readSeq: readSeq[cid]!,
+              openAsks: memberAsks[cid]!.filter((a) => !a.settled),
+              unreadAnsweredTfAsks: memberAsks[cid]!.filter((a) => a.settled && a.readAt === undefined && a.taskforceId === tfId).length,
+            })),
+            judging,
+            reviewing: [],
+            outcomes,
+            pendingJudgmentMembers,
+            chain: { count: 0, limit: 15, paused: false },
+            lastSeq: tfSeq,
+            entries: opts?.stateOnly ? [] : tfEntries.filter((e) => e.seq > afterSeq),
+            hasMore: false,
+          };
+        },
+      },
+      objectives: { listObjectives: () => [] },
+      agentHost: {
+        createSession: async (options) => {
+          capturedTools = options.tools?.custom?.[0]?.tools ?? [];
+          return {
+            send: async (input) => {
+              const text = typeof input === "string" ? input : JSON.stringify(input);
+              if (text.includes("[Automatic delegation report")) reportPrompts.push(text);
+              options.onEvent?.({ kind: "text", text: "Acknowledged." });
+              options.onEvent?.({ kind: "result", isError: false, source: "message" });
+            },
+            steer: () => false,
+            cancel: () => undefined,
+            dispose: async () => undefined,
+          };
+        },
+      },
+    });
+
+    const msgRoute = admiral.routes.find((r) => r.path === ADMIRAL_API_PATHS.message)!;
+    const answerRoute = admiral.routes.find((r) => r.path === ADMIRAL_API_PATHS.answerAsk)!;
+    harness.setBody({ text: "Check our TaskForce rooms and delegate API review", language: "en" });
+    await msgRoute.handler({ req: harness.req("POST"), res: harness.res(), pathname: ADMIRAL_API_PATHS.message });
+    await admiral.runtime.waitForIdle();
+
+    const listTool = capturedTools.find((t) => t.name === "admiral_list_commodores")!;
+    const delegateTool = capturedTools.find((t) => t.name === "admiral_delegate")!;
+    const tfTool = capturedTools.find((t) => t.name === "admiral_taskforce")!;
+    const traceTool = capturedTools.find((t) => t.name === "admiral_trace_delegation")!;
+
+    // 1. Discovery: admiral_list_commodores returns both commodores and taskforces.
+    const listed = await listTool.execute({}, { cwd: dir }) as {
+      readonly structuredContent: { readonly taskforces: readonly { readonly taskforceId: string; readonly name: string }[] };
+    };
+    expect(listed.structuredContent.taskforces).toEqual([expect.objectContaining({ taskforceId: tfId, name: "API Review TF" })]);
+
+    // 2. Delegation to TaskForce room creates a tracked taskforce delegation.
+    const delegated = await delegateTool.execute({
+      task: { title: "API contract review", description: "Align REST and SSE contracts in TF", emoji: "🤝" },
+      delegations: [{ taskforceId: tfId, request: "Please align REST and SSE schemas." }],
+    }, { cwd: dir }) as {
+      readonly isError?: boolean;
+      readonly structuredContent: { readonly taskId: string; readonly delegations: readonly { readonly delegationId: string; readonly taskforceId: string }[] };
+    };
+    expect(delegated.isError).toBe(false);
+    const delId = delegated.structuredContent.delegations[0]!.delegationId;
+    expect(delegated.structuredContent.delegations[0]?.taskforceId).toBe(tfId);
+    expect(admiral.store.getDelegation(delId)).toMatchObject({
+      targetKind: "taskforce",
+      taskforceId: tfId,
+      commodoreAlias: "API Review TF",
+      status: "queued",
+    });
+
+    // 3. Direct participation: read and post in the TaskForce room.
+    const postRes = await tfTool.execute({ action: "post", taskforceId: tfId, text: "Prioritize backward compatibility.", delegationId: delId }, { cwd: dir }) as {
+      readonly isError?: boolean;
+      readonly structuredContent: { readonly seq: number };
+    };
+    expect(postRes.isError).toBe(false);
+    const readRes = await tfTool.execute({ action: "read", taskforceId: tfId }, { cwd: dir }) as {
+      readonly isError?: boolean;
+      readonly structuredContent: { readonly entries: readonly { readonly speaker: string; readonly text: string }[] };
+    };
+    expect(readRes.isError).toBe(false);
+    expect(readRes.structuredContent.entries.some((e) => e.speaker === "admiral" && e.text.includes("backward compatibility"))).toBe(true);
+
+    // 4. Multi-member handoff: Alpha speaks and mentions Beta; judging momentarily empty while Beta still has pendingJudgmentMembers -> must NOT complete prematurely!
+    tfEntries.push({ seq: ++tfSeq, at: Date.now(), speaker: { kind: "commodore", commodoreId: commA, alias: "Alpha" }, text: "I propose v1 cursor pagination.", mentions: [commB] });
+    readSeq[commA] = tfSeq;
+    judging = [];
+    pendingJudgmentMembers = [commB];
+    events.publish("commodore", { op: "taskforce-judging", taskforceId: tfId, judging: [], outcomes: {}, at: Date.now() });
+    expect(admiral.store.getDelegation(delId)?.status).toBe("working");
+
+    // 5. Question from Beta in the TaskForce room surfaces into Admiral's delegation openAsks and decision flow.
+    memberAsks[commB]!.push({
+      id: "ask-tf-1",
+      taskforceId: tfId,
+      commodoreId: commB,
+      commodoreAlias: "Beta",
+      reason: "Choose pagination default",
+      objectiveId: null,
+      questions: [{ id: "q1", text: "Default page size?", options: [{ id: "o1", label: "50" }, { id: "o2", label: "100" }] }],
+    });
+    judging = [];
+    pendingJudgmentMembers = [];
+    readSeq[commB] = tfSeq;
+    events.publish("commodore", { op: "state", commodoreId: commB, theaterIds: [], state: { description: { text: "", rev: 0, updatedAt: 0 } }, change: "asks" });
+    expect(admiral.store.getDelegation(delId)).toMatchObject({
+      status: "waiting_input",
+      needsAttention: true,
+      openAsks: [expect.objectContaining({ id: "ask-tf-1", commodoreId: commB, commodoreAlias: "Beta", taskforceId: tfId })],
+    });
+
+    // 6. Person answers via Admiral's answer-ask route -> routed to Beta, stays "working" while Beta hasn't read/finished post-answer turn!
+    harness.setBody({ delegationId: delId, askId: "ask-tf-1", answers: [{ questionId: "q1", selectedOptionIds: ["o1"], text: "" }] });
+    await answerRoute.handler({ req: harness.req("POST"), res: harness.res(), pathname: ADMIRAL_API_PATHS.answerAsk });
+    expect(answeredCalls).toEqual([{ commodoreId: commB, askId: "ask-tf-1" }]);
+    expect(admiral.store.getDelegation(delId)?.status).toBe("working");
+
+    // 7. Beta reads answer, posts final consensus, finishes turn -> delegation completes cleanly!
+    memberAsks[commB]![0]!.readAt = Date.now();
+    tfEntries.push({ seq: ++tfSeq, at: Date.now(), speaker: { kind: "commodore", commodoreId: commB, alias: "Beta" }, text: "Consensus: v1 cursor pagination with default 50.", mentions: [] });
+    readSeq[commB] = tfSeq;
+    memberPhase[commB] = "idle";
+    events.publish("commodore", { op: "taskforce-ledger", taskforceId: tfId, entry: tfEntries.at(-1)! });
+    expect(admiral.store.getDelegation(delId)).toMatchObject({
+      status: "completed",
+      needsAttention: false,
+    });
+    expect(admiral.store.getDelegation(delId)?.summary).toContain("default 50");
+
+    // 8. Second delegation in same room: retrying failure keeps active; terminal error surfaces failed even while judging/pending retain members.
+    const delegated2 = await delegateTool.execute({
+      task: { title: "Follow-up audit", description: "Audit error codes in TF", emoji: "🔍" },
+      delegations: [{ taskforceId: tfId, request: "Audit error code format." }],
+    }, { cwd: dir }) as {
+      readonly structuredContent: { readonly delegations: readonly { readonly delegationId: string }[] };
+    };
+    const delId2 = delegated2.structuredContent.delegations[0]!.delegationId;
+    const failedAt = Date.now();
+    outcomes = { [commA]: { outcome: "failed", at: failedAt }, [commB]: { outcome: "failed", at: failedAt } };
+    memberPhase[commA] = "retrying";
+    memberPhase[commB] = "error";
+    events.publish("commodore", { op: "taskforce-judging", taskforceId: tfId, judging, outcomes, at: failedAt });
+    expect(admiral.store.getDelegation(delId2)?.status).not.toBe("failed");
+
+    memberPhase[commA] = "error";
+    events.publish("commodore", { op: "run", commodoreId: commA, theaterIds: [], run: { phase: "error", session: 1, inFlight: false, turn: null, updatedAt: Date.now(), error: "boom" } });
+    expect(admiral.store.getDelegation(delId2)).toMatchObject({
+      status: "failed",
+      needsAttention: true,
+      attentionReason: "taskforce_delivery_failed",
+    });
+
+    // 9. Tracing the first delegation must stay bounded before the second delegation's replies and asks.
+    tfEntries.push({ seq: ++tfSeq, at: Date.now(), speaker: { kind: "commodore", commodoreId: commA, alias: "Alpha" }, text: "Second delegation reply only.", mentions: [] });
+    memberAsks[commA]!.push({
+      id: "ask-tf-2",
+      taskforceId: tfId,
+      commodoreId: commA,
+      commodoreAlias: "Alpha",
+      reason: "Second delegation question",
+      objectiveId: null,
+      questions: [{ id: "q2", text: "Error code prefix?", options: [{ id: "p1", label: "E_" }] }],
+    });
+    const traced1 = await traceTool.execute({ delegationId: delId }, { cwd: dir }) as {
+      readonly structuredContent: {
+        readonly delegations: readonly {
+          readonly taskforce?: {
+            readonly replies: readonly { readonly text: string }[];
+            readonly openAsks: readonly { readonly id: string }[];
+          };
+        }[];
+      };
+    };
+    const match1 = traced1.structuredContent.delegations[0]?.taskforce;
+    expect(match1?.replies.some((r) => r.text.includes("Second delegation reply"))).toBe(false);
+    expect(match1?.replies.some((r) => r.text.includes("default 50"))).toBe(true);
+    expect(match1?.openAsks.some((a) => a.id === "ask-tf-2")).toBe(false);
+
+    await admiral.dispose();
+  });
 });

@@ -321,7 +321,7 @@ export interface WorldTaskforceSummary {
 export interface WorldTaskforceLedgerEvent {
   readonly seq: number;
   readonly at: number;
-  readonly speakerKind: "person" | "commodore" | "system";
+  readonly speakerKind: "person" | "admiral" | "commodore" | "system";
   readonly commodoreId?: string | undefined;
   readonly systemCode?: string | undefined;
   readonly text: string;

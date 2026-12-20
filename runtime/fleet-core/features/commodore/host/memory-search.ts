@@ -653,11 +653,12 @@ function scanTaskforce(
 }
 
 function tfSpeaker(
-  speaker: { readonly kind: "person" | "commodore" | "system"; readonly commodoreId?: string; readonly code?: string },
+  speaker: { readonly kind: "person" | "admiral" | "commodore" | "system"; readonly commodoreId?: string; readonly code?: string },
   callerId: string,
   store: CommodoreStore,
 ): { readonly role: Role; readonly kind: string; readonly view: Record<string, unknown> } {
   if (speaker.kind === "person") return { role: "person", kind: "person", view: { role: "person", kind: "person" } };
+  if (speaker.kind === "admiral") return { role: "other", kind: "admiral", view: { role: "other", kind: "admiral" } };
   if (speaker.kind === "system") {
     return { role: "system", kind: "system", view: { role: "system", kind: "system", ...(speaker.code ? { code: speaker.code } : {}) } };
   }
