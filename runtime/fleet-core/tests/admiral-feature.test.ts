@@ -84,6 +84,112 @@ function createHttpHarness() {
 }
 
 describe("experimental Admiral feature contract", () => {
+  it.each(["attention_only", "outcomes", "milestones", "detailed"] as const)(
+    "keeps the ledger live and queues only %s reports across restarts",
+    async (reportLevel) => {
+      vi.useFakeTimers();
+      const dir = makeTempDir();
+      fs.mkdirSync(path.join(dir, "admiral"));
+      fs.writeFileSync(path.join(dir, "admiral/state.json"), JSON.stringify({ version: 1, language: "en" }));
+      const events = createEventBus();
+      const harness = createHttpHarness();
+      const commodoreId = "alpha";
+      const objective = {
+        objectiveId: "one", title: "Build", commodoreId, status: "open" as "open" | "done", commenced: false,
+        missionsDone: 0, missionsTotal: 4, criteriaTotal: 1, criteriaMet: 0, updatedAt: 1,
+      };
+      const openAsks: { id: string; admiralDelegationId: string; reason: string; questions: [] }[] = [];
+      const entries: Extract<CommodoreTranscriptEntry, { kind: "tool" | "result" | "wake" }>[] = [];
+      const start = () => createAdmiralFeature({
+        consoleDataDir: dir, events, http: harness.http, security: harness.security,
+        experiments: { read: () => ({ ...DEFAULT_EXPERIMENT_SETTINGS, admiral: true }) },
+        agentHost: { createSession: async () => { throw new Error("unexpected turn"); } },
+        objectives: { listObjectives: () => [objective] },
+        commodores: {
+          listCommodores: () => [],
+          readCommodore: () => ({ commodoreId, alias: "Alpha", phase: "idle", acceptsMessage: true, openAsks, entries, theaters: [] }),
+          dispatchToCommodore: () => { throw new Error(); },
+          answerCommodoreAsk: () => { throw new Error(); },
+        },
+      });
+      let host = start();
+      expect(host.runtime.stateView()).toMatchObject({ language: "en", reportLevel: "milestones" });
+      const pathname = ADMIRAL_API_PATHS.reportLevel;
+      const setLevel = async (value: string) => {
+        harness.setBody({ reportLevel: value });
+        await host.routes.find((r) => r.path === pathname)!.handler({ req: harness.req("POST"), res: harness.res(), pathname });
+        return harness.writes.at(-1)?.status;
+      };
+      expect(await setLevel("all")).toBe(400);
+      expect(await setLevel(reportLevel)).toBe(200);
+      const { id } = host.store.createDelegation({
+        task: releaseTask, commodoreId, commodoreAlias: "Alpha", request: "Build", status: "queued", commodoreMessageSeq: 1,
+      });
+      await host.dispose();
+      host = start();
+      expect(host.runtime.stateView().reportLevel).toBe(reportLevel);
+      const detailed = reportLevel === "detailed";
+      const milestones = detailed || reportLevel === "milestones";
+      const check = (expected: boolean) => {
+        const batch = host.store.pendingReports();
+        expect(batch).toHaveLength(expected ? 1 : 0);
+        if (batch.length) host.store.markReporting(batch);
+      };
+      const send = (entry: typeof entries[number]) => {
+        entries.push(entry);
+        events.publish(COMMODORE_CHANNEL, { op: "transcript", commodoreId, entry });
+      };
+      const update = () => events.publish(OBJECTIVE_CHANNEL, { op: "upsert", commodoreId, objectiveId: objective.objectiveId });
+      const meta = { admiralDelegationId: id, at: 1 };
+      check(false);
+      send({ ...meta, kind: "wake", reasons: [], seq: 2 });
+      check(detailed);
+      send({ ...meta, kind: "tool", name: "objective", action: "add", ok: true, objectiveId: "one", seq: 3 });
+      check(detailed);
+      objective.commenced = true;
+      update();
+      check(detailed);
+      send({ ...meta, kind: "result", seq: 4, outcome: "ok", delegationReport: { status: "working", summary: "Building" } });
+      check(milestones);
+      openAsks.push({ id: "ask", admiralDelegationId: id, reason: "Confirm", questions: [] });
+      update();
+      check(true);
+      openAsks.pop();
+      update();
+      check(false);
+      objective.criteriaMet++;
+      update();
+      check(milestones);
+      for (const count of [1, 2, 4]) {
+        objective.missionsDone = count;
+        update();
+        check(count === 4 ? milestones : detailed);
+        expect(host.runtime.stateView().delegations[0]?.objectives?.[0]?.missionsDone).toBe(count);
+        objective.updatedAt++;
+        update();
+        check(false);
+      }
+      send({ ...meta, kind: "result", seq: 5, outcome: "error", error: "build failed" });
+      check(true);
+      send({ ...meta, kind: "result", seq: 6, outcome: "ok", delegationReport: { status: "working", summary: "Recovered" } });
+      check(milestones);
+      send({ ...meta, kind: "result", seq: 7, outcome: "cancelled" });
+      check(reportLevel !== "attention_only");
+      send({ ...meta, kind: "result", seq: 8, outcome: "ok", delegationReport: { status: "working", summary: "Resumed" } });
+      if (milestones) expect(host.store.pendingReports()).toHaveLength(1);
+      await setLevel("attention_only");
+      check(false);
+      await setLevel(reportLevel);
+      update();
+      check(false);
+      objective.status = "done";
+      update();
+      expect(host.store.getDelegation(id)?.status).toBe("completed");
+      check(reportLevel !== "attention_only");
+      await host.dispose();
+    },
+  );
+
   it("fails closed when experiments.admiral is false and allows direct commodore/message alongside Admiral when enabled", async () => {
     const dir = makeTempDir();
     const events = createEventBus();

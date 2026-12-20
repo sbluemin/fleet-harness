@@ -3,6 +3,7 @@ import {
   ADMIRAL_API_PATHS,
   ADMIRAL_CHANNEL,
   ADMIRAL_DEFAULT_COORDINATES,
+  ADMIRAL_DEFAULT_REPORT_LEVEL,
   ADMIRAL_TASK_RECENT_MS,
   EMPTY_ADMIRAL_RUN_TOTALS,
   isTaskVisibleByDefault,
@@ -12,6 +13,7 @@ import {
   type AdmiralDelegation,
   type AdmiralEvent,
   type AdmiralLiveEvent,
+  type AdmiralReportLevel,
   type AdmiralStateView,
   type AdmiralTask,
   type AdmiralTaskHistoryPage,
@@ -384,6 +386,7 @@ function handleAdmiralEvent(raw: unknown): void {
         : {
             enabled: true,
             language: "ko",
+            reportLevel: ADMIRAL_DEFAULT_REPORT_LEVEL,
             coordinates: null,
             defaults: ADMIRAL_DEFAULT_COORDINATES,
             star: event.star,
@@ -659,6 +662,11 @@ export async function answerAdmiralAsk(payload: AdmiralAskAnswer): Promise<Admir
     }
     throw err;
   }
+}
+
+export async function setAdmiralReportLevel(reportLevel: AdmiralReportLevel): Promise<void> {
+  const state = await postAdmiralJson<AdmiralStateView>(ADMIRAL_API_PATHS.reportLevel, { reportLevel });
+  update({ state, error: null });
 }
 
 export async function setAdmiralCoordinates(coordinates: AdmiralCoordinates | null): Promise<boolean> {

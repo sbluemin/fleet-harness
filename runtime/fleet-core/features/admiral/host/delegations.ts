@@ -1,7 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
-import type {
-  AdmiralAskAnswer, AdmiralCommodoreObjectiveSummary, AdmiralDelegation, AdmiralDelegationEvidence,
-  AdmiralDelegationStatus, AdmiralOpenAsk,
+import {
+  ADMIRAL_REPORT_LEVELS,
+  type AdmiralAskAnswer, type AdmiralCommodoreObjectiveSummary, type AdmiralDelegation, type AdmiralDelegationEvidence,
+  type AdmiralDelegationStatus, type AdmiralOpenAsk, type AdmiralReportLevel,
 } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import type { AdmiralCommodorePort, AdmiralObjectiveDetail, AdmiralObjectivesPort } from "./ports.js";
 import { maskSensitiveText } from "./reports.js";
@@ -12,8 +13,8 @@ export function linkedIds(item: AdmiralDelegation): string[] {
 }
 
 export function objectiveSummary(row: AdmiralObjectiveDetail): AdmiralCommodoreObjectiveSummary {
-  const { objectiveId, title, status, missionsDone, missionsTotal, updatedAt } = row;
-  return { objectiveId, title, status, missionsDone, missionsTotal, updatedAt };
+  const { objectiveId, title, status, commenced, missionsDone, missionsTotal, updatedAt } = row;
+  return { objectiveId, title, status, commenced, missionsDone, missionsTotal, updatedAt };
 }
 
 function visibleAsk(ask: AdmiralOpenAsk): AdmiralOpenAsk {
@@ -21,9 +22,13 @@ function visibleAsk(ask: AdmiralOpenAsk): AdmiralOpenAsk {
   return { id, reason, objectiveId, questions };
 }
 
-// 시각·순서·실행 단계·임무별 진척 방송만으로 보고를 다시 열지 않는다.
+// 시각이나 방송 횟수만으로 보고를 다시 열지 않는다.
 function fingerprint(value: unknown): string {
   return createHash("sha256").update(JSON.stringify(value)).digest("hex");
+}
+
+function progressFingerprint(rows: readonly AdmiralCommodoreObjectiveSummary[]): string {
+  return fingerprint(rows.map((row) => [row.objectiveId, row.commenced, row.missionsDone, row.missionsTotal]));
 }
 
 export function createDelegationMonitor(deps: {
@@ -135,7 +140,8 @@ export function createDelegationMonitor(deps: {
       return item.objectives?.filter((old) => old.objectiveId === id) ?? [];
     });
     const done = objectives.filter((row) => row.status === "done");
-    const doneChanged = done.length !== (item.objectives?.filter((row) => row.status === "done").length ?? 0);
+    const previouslyDone = new Set(item.objectives?.filter((row) => row.status === "done").map((row) => row.objectiveId));
+    const newlyDone = done.some((row) => !previouslyDone.has(row.objectiveId));
     const evidence: AdmiralDelegationEvidence[] = [
       ...objectives.map((row) => ({
         kind: "objective" as const, label: row.title, objectiveId: row.objectiveId, commodoreId: item.commodoreId,
@@ -147,34 +153,60 @@ export function createDelegationMonitor(deps: {
     // 실제로 모두 끝난 뒤 도착한 사령관의 완료 보고에는 제목만으로 알 수 없는 선택과 결과가 담긴다.
     if (status === "completed" && outcome === "completed" && latestReply) {
       summary = latestReply;
-    } else if (done.length && (allDone || doneChanged)) {
+    } else if (done.length && (allDone || newlyDone)) {
       summary = done.map((row) => [row.title, row.latestRecord?.[0], row.results?.[0]?.label].filter(Boolean).join(" · ")).join("\n");
     }
-    const signature = fingerprint([
-      status === "queued" ? "working" : status, attentionReason, openAsks.map((ask) => ask.id), asking ? null : latestReply?.slice(0, 2000),
-      objectives.map((row) => [row.objectiveId, row.status, row.attention, row.results, row.criteriaMet,
-        row.missionsTotal > 0 && row.missionsDone === row.missionsTotal]),
-    ]);
+    // 원장은 보고 수준과 무관하게 갱신한다. 각 단계의 변화는 따로 비교해 설정 변경이나
+    // 기존 질문·결과물이 무관한 진행 방송을 새 보고로 만들지 않게 한다.
+    const attentionSignature = fingerprint([status, attentionReason, openAsks.map((ask) => ask.id),
+      objectives.filter((row) => row.attention).map((row) => [row.objectiveId, row.attention])]);
+    const milestones = objectives.flatMap((row) => {
+      const finished = row.missionsTotal > 0 && row.missionsDone === row.missionsTotal;
+      return row.results?.length || row.criteriaMet || finished
+        ? [[row.objectiveId, row.results, row.criteriaMet, finished]] : [];
+    });
+    const milestoneSignature = fingerprint(milestones);
+    const changed = attentionSignature !== saved.attentionSignature || milestoneSignature !== saved.milestoneSignature
+      || latestReply !== item.latestReply;
     const lastCheckedSeq = Math.max(item.lastCheckedSeq ?? 0, entries.at(-1)?.seq ?? 0);
-    const changed = signature !== saved.signature;
-    const important = changed && (needsAttention || status === "completed" || status === "cancelled"
-      || (!settledAsk && !answeredDuringTurn && !!latestReply && latestReply !== item.latestReply && (outcome === "reply" || outcome === "working" || outcome === "completed"))
-      || (saved.signature && !settledAsk && (item.needsAttention || doneChanged
-        || objectives.some((row) => row.results?.length || row.criteriaMet > 0 || (row.missionsTotal > 0 && row.missionsDone === row.missionsTotal)))));
+    const level = store.readState().reportLevel;
+    const detailed = level === "detailed" && ((item.status === "queued" && status === "working")
+      || progressFingerprint(objectiveRows) !== progressFingerprint(item.objectives ?? []));
+    const replyChanged = !asking && !answeredDuringTurn && !!latestReply && latestReply !== item.latestReply
+      && (outcome === "reply" || outcome === "working" || outcome === "completed");
+    const milestoneChanged = milestones.length > 0 && saved.milestoneSignature !== undefined
+      && saved.milestoneSignature !== milestoneSignature;
+    const attentionChanged = saved.attentionSignature !== undefined
+      ? saved.attentionSignature !== attentionSignature : !item.needsAttention || item.status !== status || item.attentionReason !== attentionReason
+        || JSON.stringify(item.openAsks ?? []) !== JSON.stringify(openAsks);
+    const terminal = (status === "completed" || status === "cancelled") && item.status !== status;
+    const recovered = item.needsAttention && !needsAttention;
+    const trigger: AdmiralReportLevel | undefined = needsAttention && attentionChanged ? "attention_only"
+      : terminal || newlyDone ? "outcomes"
+      : settledAsk ? undefined
+      : replyChanged || milestoneChanged || recovered ? "milestones"
+      : detailed ? "detailed" : undefined;
+    const important = trigger && ADMIRAL_REPORT_LEVELS.indexOf(trigger) <= ADMIRAL_REPORT_LEVELS.indexOf(level);
+    const clearPending = settledAsk || recovered || terminal;
+    // 여러 변화가 한 보고로 합쳐지면 가장 낮은 수준에서도 필요한 사건을 보존한다.
+    const previous = clearPending ? undefined : saved.pendingLevel;
+    const pendingLevel = important && (!previous || ADMIRAL_REPORT_LEVELS.indexOf(trigger) < ADMIRAL_REPORT_LEVELS.indexOf(previous))
+      ? trigger : previous;
     const tracking: DelegationTracking = {
-      signature, pendingTurn, answeredDuringTurn, outcome: settledAsk && outcome === "blocked" ? "working" : outcome, resultSeq,
+      attentionSignature, milestoneSignature, pendingLevel,
+      pendingTurn, answeredDuringTurn, outcome: settledAsk && outcome === "blocked" ? "working" : outcome, resultSeq,
       ...(issue && !settledAsk ? { issue } : {}),
-      ...(important ? { pending: randomUUID() } : settledAsk ? {} : { pending: saved.pending, reportingTurn: saved.reportingTurn }),
+      ...(important ? { pending: randomUUID() } : clearPending ? {} : { pending: saved.pending, reportingTurn: saved.reportingTurn }),
     };
     const objectivesChanged = JSON.stringify(item.objectives ?? []) !== JSON.stringify(objectiveRows);
-    if (!changed && item.status === status && lastCheckedSeq === item.lastCheckedSeq
+    if (!important && !changed && lastCheckedSeq === item.lastCheckedSeq
       && !objectivesChanged && resultSeq === saved.resultSeq) return snapshot(item);
     const next = store.updateDelegation(item.id, {
       tracking, status, needsAttention, attentionReason: attentionReason ? maskSensitiveText(attentionReason) : null,
       openAsks, latestReply, latestReplyAt, lastCheckedSeq, objectives: objectiveRows,
       objectiveId: objectiveRows[0]?.objectiveId, objectiveTitle: objectiveRows[0]?.title, evidence, summary: summary && maskSensitiveText(summary),
     })!;
-    if (changed || item.status !== status || item.latestReply !== next.latestReply || objectivesChanged) deps.changed(next);
+    if (changed || objectivesChanged) deps.changed(next);
     return snapshot(next);
   };
 

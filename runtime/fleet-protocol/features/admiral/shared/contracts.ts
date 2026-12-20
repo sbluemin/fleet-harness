@@ -27,6 +27,10 @@ export type AdmiralRoutineUpdate = RoutineUpdate;
 export type AdmiralRoutine = CommodoreRoutine;
 export type AdmiralContextDetail = CommodoreContextDetail;
 
+export const ADMIRAL_REPORT_LEVELS = ["attention_only", "outcomes", "milestones", "detailed"] as const;
+export type AdmiralReportLevel = typeof ADMIRAL_REPORT_LEVELS[number];
+export const ADMIRAL_DEFAULT_REPORT_LEVEL: AdmiralReportLevel = "milestones";
+
 export const ADMIRAL_API_PATHS = {
   state: "/api/v1/admiral/state",
   taskHistory: "/api/v1/admiral/task-history",
@@ -34,6 +38,7 @@ export const ADMIRAL_API_PATHS = {
   message: "/api/v1/admiral/message",
   attachment: "/api/v1/admiral/attachment",
   answerAsk: "/api/v1/admiral/answer-ask",
+  reportLevel: "/api/v1/admiral/report-level",
   coordinates: "/api/v1/admiral/coordinates",
   stop: "/api/v1/admiral/stop",
   clear: "/api/v1/admiral/clear",
@@ -241,6 +246,7 @@ export interface AdmiralCommodoreObjectiveSummary {
   readonly objectiveId: string;
   readonly title: string;
   readonly status: "open" | "done" | "archived";
+  readonly commenced?: boolean;
   readonly missionsDone: number;
   readonly missionsTotal: number;
   readonly updatedAt: number;
@@ -303,6 +309,7 @@ export interface AdmiralTaskHistoryPage {
 }
 
 export interface AdmiralStateView {
+  readonly reportLevel: AdmiralReportLevel;
   readonly historyCount: number;
   readonly enabled: boolean;
   readonly language: "en" | "ko";
