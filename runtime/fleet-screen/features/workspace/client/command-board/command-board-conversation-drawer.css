@@ -1,6 +1,6 @@
-/* 한 열에서는 본문 위, 넓은 상세에서는 입력창이 있는 마지막 열 위에만 겹친다. */
+/* 본문 영역(첫 행) 위에 겹친다. position: absolute에서는 끝 선(2 / 2)을 명시해야 하단 입력창 행을 덮지 않는다. */
 .command-board-chat-layer {
-  grid-area: 1 / -2 / 2 / -1;
+  grid-area: 1 / 1 / 2 / 2;
   position: absolute;
   inset: 0;
   overflow: clip;
@@ -12,11 +12,8 @@
   visibility: visible;
   pointer-events: auto;
 }
-.command-board-sheet-columns:has(+ .command-board-chat-layer[data-open="true"]) .command-board-sheet-context {
+.command-board-sheet-columns:has(+ .command-board-chat-layer[data-open="true"]) {
   interactivity: inert;
-}
-@container objective-detail (width < 630px) {
-  .command-board-sheet-columns:has(+ .command-board-chat-layer[data-open="true"]) { interactivity: inert; }
 }
 .command-board-chat-scrim {
   position: absolute;
