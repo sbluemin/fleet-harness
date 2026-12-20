@@ -696,6 +696,8 @@ export function traceAdmiralDelegation(raw: AdmiralTraceDelegationInput, deps: A
               objectiveId: verifiedObjective.objectiveId,
               title: verifiedObjective.title,
               status: verifiedObjective.status,
+            ...(verifiedObjective.archived ? { archived: true } : {}),
+              ...(verifiedObjective.archived ? { archived: true } : {}),
               missionsDone: verifiedObjective.missionsDone,
               missionsTotal: verifiedObjective.missionsTotal,
               criteriaMet: verifiedObjective.criteriaMet,
@@ -704,7 +706,7 @@ export function traceAdmiralDelegation(raw: AdmiralTraceDelegationInput, deps: A
               ...(verifiedObjective.results?.length ? { results: verifiedObjective.results } : {}),
             }
           : null,
-        objectives: verifiedObjectives.map(({ objectiveId, commodoreId, title, status }) => ({ objectiveId, commodoreId, title, status })),
+        objectives: verifiedObjectives.map(({ objectiveId, commodoreId, title, status, archived }) => ({ objectiveId, commodoreId, title, status, ...(archived ? { archived: true } : {}) })),
         evidence: delegation.evidence ?? [],
       };
     }
@@ -793,6 +795,7 @@ export function traceAdmiralDelegation(raw: AdmiralTraceDelegationInput, deps: A
             objectiveId: verifiedObjective.objectiveId,
             title: verifiedObjective.title,
             status: verifiedObjective.status,
+            ...(verifiedObjective.archived ? { archived: true } : {}),
             missionsDone: verifiedObjective.missionsDone,
             missionsTotal: verifiedObjective.missionsTotal,
             criteriaMet: verifiedObjective.criteriaMet,
@@ -801,7 +804,7 @@ export function traceAdmiralDelegation(raw: AdmiralTraceDelegationInput, deps: A
             ...(verifiedObjective.results?.length ? { results: verifiedObjective.results } : {}),
           }
         : null,
-      objectives: verifiedObjectives.map(({ objectiveId, title, status }) => ({ objectiveId, title, status })),
+      objectives: verifiedObjectives.map(({ objectiveId, title, status, archived }) => ({ objectiveId, title, status, ...(archived ? { archived: true } : {}) })),
       evidence: verifiedEvidence,
     };
   });

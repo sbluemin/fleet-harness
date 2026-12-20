@@ -13,8 +13,16 @@ export function linkedIds(item: AdmiralDelegation): string[] {
 }
 
 export function objectiveSummary(row: AdmiralObjectiveDetail): AdmiralCommodoreObjectiveSummary {
-  const { objectiveId, commodoreId, title, status, commenced, missionsDone, missionsTotal, updatedAt } = row;
-  return { objectiveId, commodoreId, title, status, commenced, missionsDone, missionsTotal, updatedAt };
+  const { objectiveId, commodoreId, title, status, archived, commenced, missionsDone, missionsTotal, updatedAt } = row;
+  return { objectiveId, commodoreId, title, status, ...(archived ? { archived: true } : {}), commenced, missionsDone, missionsTotal, updatedAt };
+}
+
+/**
+ * 끝나지 않은 채 보관된 목표 — 위임이 더는 진행할 수 없으므로 `objective_archived` 로 실패한다.
+ * 완료 후 보관한 목표(`done` + `archived`)는 완료 근거가 남아 있으므로 여기에 들지 않는다.
+ */
+export function abandonedByArchive(row: Pick<AdmiralCommodoreObjectiveSummary, "status" | "archived">): boolean {
+  return row.status !== "done" && (row.archived === true || row.status === "archived");
 }
 
 function visibleAsk(ask: AdmiralOpenAsk): AdmiralOpenAsk {
@@ -35,6 +43,7 @@ function fingerprint(value: unknown): string {
   return createHash("sha256").update(JSON.stringify(value)).digest("hex");
 }
 
+// 보관·복원은 진행이 아니다 — `archived` 는 일부러 빼서 보관 전이가 자세한 보고 턴을 다시 깨우지 않게 한다.
 function progressFingerprint(rows: readonly AdmiralCommodoreObjectiveSummary[]): string {
   return fingerprint(rows.map((row) => [row.objectiveId, row.commenced, row.missionsDone, row.missionsTotal]));
 }
@@ -175,7 +184,7 @@ export function createDelegationMonitor(deps: {
       && targeted.every((m) => isTerminallyFailed(m.commodoreId));
 
     const missing = ids.size !== objectives.length;
-    const archived = objectives.some((row) => row.status === "archived");
+    const archived = objectives.some(abandonedByArchive);
     const failedObj = objectives.find((row) => row.attention === "failed" || row.attention === "stopped");
     const reviewObj = objectives.find((row) => row.attention === "review");
     const allDone = ids.size > 0 && !missing && objectives.every((row) => row.status === "done");
@@ -395,7 +404,7 @@ export function createDelegationMonitor(deps: {
       delegation, commodorePhase: read?.phase ?? "off", openAsks, replies, objectives,
     });
     const missing = ids.size !== objectives.length;
-    const archived = objectives.some((row) => row.status === "archived");
+    const archived = objectives.some(abandonedByArchive);
     const failed = objectives.find((row) => row.attention === "failed" || row.attention === "stopped");
     const review = objectives.find((row) => row.attention === "review");
     const allDone = ids.size > 0 && !missing && objectives.every((row) => row.status === "done");
@@ -502,7 +511,31 @@ export function createDelegationMonitor(deps: {
     refresh(store.getDelegation(item.id)!);
     return result;
   };
-  return { refresh, details, answer };
+  /**
+   * 목표의 보관·복원을 위임 원장의 목표 줄에 옮긴다. `refresh` 가 다시 읽지 않는 끝난 위임(완료·제외·복구됨)도 포함한다.
+   * 추적·상태·보고 대기는 건드리지 않으므로 보고 턴을 깨우지 않고, 바뀐 위임만 돌려준다.
+   */
+  const syncArchived = (objectiveId: string): AdmiralDelegation[] => {
+    const changedItems: AdmiralDelegation[] = [];
+    let current: AdmiralObjectiveDetail | null | undefined;
+    for (const item of store.listDelegations()) {
+      const rows = item.objectives;
+      if (!rows?.some((row) => row.objectiveId === objectiveId)) continue;
+      current ??= deps.objectives.listObjectives().find((row) => row.objectiveId === objectiveId) ?? null;
+      if (!current) return changedItems;
+      const archived = current.archived === true;
+      if (rows.every((row) => row.objectiveId !== objectiveId || (row.archived === true) === archived)) continue;
+      const objectives = rows.map((row) => {
+        if (row.objectiveId !== objectiveId) return row;
+        const { archived: _drop, ...rest } = row;
+        return archived ? { ...rest, archived: true } : rest;
+      });
+      const next = store.updateDelegation(item.id, { objectives, needsAttention: item.needsAttention });
+      if (next) changedItems.push(next);
+    }
+    return changedItems;
+  };
+  return { refresh, details, answer, syncArchived };
 }
 
 export type DelegationMonitor = ReturnType<typeof createDelegationMonitor>;

@@ -344,7 +344,10 @@ export interface AdmiralCommodoreObjectiveSummary {
   readonly objectiveId: string;
   readonly commodoreId?: string;
   readonly title: string;
+  /** 작업 상태. 완료가 보관보다 앞서므로 `archived` 는 끝나지 않은 채 보관된 목표에만 선다(옛 스냅샷 호환). */
   readonly status: "open" | "done" | "archived";
+  /** 보관 여부 — 작업 상태와 독립이다. 완료 후 보관한 목표도 `status: "done"` 과 함께 싣고, 복원하면 빠진다. */
+  readonly archived?: boolean;
   readonly commenced?: boolean;
   readonly missionsDone: number;
   readonly missionsTotal: number;

@@ -29,6 +29,7 @@ export function admiralObjectiveDetail(item: Objective): AdmiralObjectiveDetail 
     commodoreId: item.commodoreId,
     title: item.title,
     status,
+    ...(item.archived ? { archived: true } : {}),
     commenced: item.commenced,
     missionsDone,
     missionsTotal: item.missions.length,
