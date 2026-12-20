@@ -137,6 +137,45 @@ final class FleetNativeTests: XCTestCase {
     XCTAssertThrowsError(try PinnedHTTPClient.parseHTTPResponse(raw, maxBodyBytes: PinnedHTTPClient.maxBodyBytes(for: .commodoreList)))
   }
 
+  func testDynamicMemoryBranchesRequestDecodeAndMixedOrder() throws {
+    let reqData = try JSONEncoder().encode(CommodoreMemoryRequest(commodoreId: "c1"))
+    let reqObj = try XCTUnwrap(JSONSerialization.jsonObject(with: reqData) as? [String: Any])
+    XCTAssertEqual(reqObj["commodoreId"] as? String, "c1")
+    XCTAssertEqual(reqObj["dynamicBranches"] as? Bool, true)
+
+    let raw = Data("""
+    {
+      "commodoreId": "c1",
+      "entries": [
+        {"ref":"zeta/t1/s1","branch":"zeta","topic":"t1","slug":"s1","title":"Zeta note"},
+        {"ref":"person/p/s2","branch":"person","topic":"p","slug":"s2","title":"Person note"},
+        {"ref":"alpha-1/t2/s3","branch":"alpha-1","topic":"t2","slug":"s3","title":"Alpha note"},
+        {"ref":"bad/1","branch":"description","topic":"t","slug":"s","title":"Reserved"}
+      ]
+    }
+    """.utf8)
+
+    let response = try JSONDecoder().decode(CommodoreMemoryResponse.self, from: raw)
+    XCTAssertEqual(response.entries.map(\.ref), ["zeta/t1/s1", "person/p/s2", "alpha-1/t2/s3"])
+
+    let groups = MemoryProjection.groupBranches(entries: response.entries, query: "", statusFilter: nil, nowMs: 0)
+    XCTAssertEqual(groups.map(\.branch.rawValue), ["person", "alpha-1", "zeta"])
+
+    let graph = CommodoreMapGraphBuilder.build(.init(
+      alias: "Bori",
+      descriptionText: "Role",
+      descriptionUpdatedAt: 0,
+      entries: response.entries,
+      nowMs: 0,
+      descriptionLabel: "Description",
+      branchLabel: { $0.rawValue }
+    ))
+    XCTAssertEqual(graph.memoryBranches.map(\.rawValue), ["person", "theater", "lessons", "crew", "alpha-1", "zeta"])
+    let points = CommodoreMapOrbit.place(graph)
+    XCTAssertTrue(graph.nodes.allSatisfy { points[$0.id] != nil })
+    XCTAssertThrowsError(try JSONDecoder().decode(CommodoreMemoryResponse.self, from: Data(#"{"commodoreId":"c1"}"#.utf8)))
+  }
+
   func testCertificatePinningRejectsPinMismatchAndAcceptsMatchingLeaf() throws {
     let der = Self.makeSelfSignedLeafDER(ipBytes: [127, 0, 0, 1], isCA: false)
     let actualPin = CertificatePinning.sha256Hex(der)

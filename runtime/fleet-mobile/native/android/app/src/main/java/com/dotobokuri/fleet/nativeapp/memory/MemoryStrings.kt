@@ -79,13 +79,15 @@ class MemoryStrings(val isKorean: Boolean) {
     MemoryBranch.THEATER -> if (isKorean) "작전 구역" else "Theater"
     MemoryBranch.LESSONS -> if (isKorean) "교훈" else "Lessons"
     MemoryBranch.CREW -> if (isKorean) "편성" else "Crew"
+    else -> branch.wireValue
   }
 
-  fun branchHint(branch: MemoryBranch): String = when (branch) {
+  fun branchHint(branch: MemoryBranch): String? = when (branch) {
     MemoryBranch.PERSON -> if (isKorean) "선호 · 결정 · 상시 지시" else "Preferences · decisions · standing orders"
     MemoryBranch.THEATER -> if (isKorean) "환경 · 사실" else "Environment · facts"
     MemoryBranch.LESSONS -> if (isKorean) "목표에서 얻은 것" else "What objectives taught"
     MemoryBranch.CREW -> if (isKorean) "구성 · 검증 경험" else "Lineups · verification"
+    else -> null
   }
 
   fun excerptFieldLabel(field: MemoryExcerptField): String = when (field) {

@@ -547,11 +547,13 @@ private fun MemoryBranchSection(
               )
             }
           }
-          Text(
-            text = strings.branchHint(group.branch),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-          )
+          strings.branchHint(group.branch)?.let { hint ->
+            Text(
+              text = hint,
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
         }
         Icon(
           imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,

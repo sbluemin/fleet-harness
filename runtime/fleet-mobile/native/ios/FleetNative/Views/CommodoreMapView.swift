@@ -88,6 +88,14 @@ struct CommodoreMapView: View {
     .environment(\.commodoreMapCoreColor, Color(cgColor: derived.layout.palette.core.cg()))
     .onAppear { memory.start() }
     .onChange(of: query) { _, _ in searchDetailOpen = false }
+    .onChange(of: derived.fullGraph.branchOrder) { _, order in
+      let valid = Set(order)
+      let pruned = picks.filter { chip in
+        if case .branch(let b) = chip { return valid.contains(b) }
+        return true
+      }
+      if pruned != picks { picks = pruned }
+    }
     .onChange(of: picks) { _, _ in dropHiddenSelection(derived) }
     .onChange(of: statusFilter) { _, _ in dropHiddenSelection(derived) }
     .accessibilityIdentifier("commodoreMapView")
@@ -243,7 +251,7 @@ struct CommodoreMapView: View {
         self.statusFilter = nil
       }
     }
-    ForEach([CommodoreMapBranch.person, .theater, .lessons, .crew, .description], id: \.self) { branch in
+    ForEach(derived.fullGraph.memoryBranches.map(CommodoreMapBranch.init) + [.description], id: \.self) { branch in
       chip(
         label: branch == .description ? strings.descriptionLabel : memoryStrings.branchLabel(branch.memoryBranch ?? .person),
         count: derived.chipCounts[branch] ?? 0,
@@ -330,7 +338,7 @@ struct CommodoreMapView: View {
       if legendOpen {
         legendRow(.core, strings.legendCore)
         legendRow(.diamond, strings.legendDescription)
-        legendRow(.dot(.theater), strings.legendEntry)
+        legendRow(.dot(.memory(.theater)), strings.legendEntry)
         legendRow(.ring, strings.legendObjective)
         legendRow(.line, strings.legendLink)
         legendRow(.line, strings.legendShared, dashed: true)
@@ -533,7 +541,12 @@ final class CommodoreMapCache {
       linklessGraph = nil
     }
     let full = fullGraph!
-    let showLinks = input.picks.isEmpty || input.picks.contains(.link)
+    let validBranches = Set(full.branchOrder)
+    let activePicks = input.picks.filter { chip in
+      if case .branch(let b) = chip { return validBranches.contains(b) }
+      return true
+    }
+    let showLinks = activePicks.isEmpty || activePicks.contains(.link)
     let graph: CommodoreMapGraph
     if showLinks {
       graph = full
@@ -546,7 +559,7 @@ final class CommodoreMapCache {
       layoutKey = (ObjectIdentifier(graph), input.dark, input.tone)
     }
     let hits = CommodoreMapGraphBuilder.match(graph, query: input.query)
-    let visible = CommodoreMapGraphBuilder.visibleIds(graph, picks: input.picks, hits: hits, statusFilter: input.statusFilter)
+    let visible = CommodoreMapGraphBuilder.visibleIds(graph, picks: activePicks, hits: hits, statusFilter: input.statusFilter)
     var chipCounts: [CommodoreMapBranch: Int] = [.description: input.descriptionText.isEmpty ? 0 : 1]
     for entry in input.entries { chipCounts[CommodoreMapBranch(entry.branch), default: 0] += 1 }
     let derived = Derived(

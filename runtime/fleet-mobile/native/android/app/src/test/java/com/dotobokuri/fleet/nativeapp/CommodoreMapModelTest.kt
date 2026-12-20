@@ -2,6 +2,8 @@ package com.dotobokuri.fleet.nativeapp
 
 import com.dotobokuri.fleet.nativeapp.memory.MemoryBranch
 import com.dotobokuri.fleet.nativeapp.memory.MemoryEntry
+import com.dotobokuri.fleet.nativeapp.memory.MemoryJsonParser
+import com.dotobokuri.fleet.nativeapp.memory.MemoryProjection
 import com.dotobokuri.fleet.nativeapp.memory.MemorySource
 import com.dotobokuri.fleet.nativeapp.memory.MemoryStatusFilter
 import com.dotobokuri.fleet.nativeapp.ui.home.MapChipKey
@@ -13,6 +15,7 @@ import com.dotobokuri.fleet.nativeapp.ui.home.matchMapQuery
 import com.dotobokuri.fleet.nativeapp.ui.home.placeOrbitGraph
 import com.dotobokuri.fleet.nativeapp.ui.home.resolveMapDetailNode
 import com.dotobokuri.fleet.nativeapp.ui.home.visibleMapIds
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -88,5 +91,40 @@ class CommodoreMapModelTest {
     val searched = visibleMapIds(graph, emptySet(), hits, null)
     assertTrue("mem:c" in searched && "topic:theater:repo" in searched && "core" in searched)
     assertFalse("mem:a" in searched)
+  }
+
+  @Test
+  fun dynamicBranchesRequestDecodeAndMixedOrder() {
+    val req = JSONObject(MemoryJsonParser.encodeRequest("c1").decodeToString())
+    assertEquals("c1", req.getString("commodoreId"))
+    assertTrue(req.getBoolean("dynamicBranches"))
+
+    val raw = """
+      {
+        "commodoreId": "c1",
+        "entries": [
+          {"ref":"zeta/t1/s1","branch":"zeta","topic":"t1","slug":"s1","title":"Zeta note"},
+          {"ref":"person/p/s2","branch":"person","topic":"p","slug":"s2","title":"Person note"},
+          {"ref":"alpha-1/t2/s3","branch":"alpha-1","topic":"t2","slug":"s3","title":"Alpha note"},
+          {"ref":"bad/1","branch":"description","topic":"t","slug":"s","title":"Reserved"}
+        ]
+      }
+    """.trimIndent().encodeToByteArray()
+
+    val payload = MemoryJsonParser.parseResponse(raw)
+    assertEquals(listOf("zeta/t1/s1", "person/p/s2", "alpha-1/t2/s3"), payload.entries.map { it.ref })
+
+    val groups = MemoryProjection.groupBranches(payload.entries, query = "", statusFilter = null, nowMs = now)
+    assertEquals(listOf("person", "alpha-1", "zeta"), groups.map { it.branch.wireValue })
+
+    val mixedGraph = buildMapGraph(
+      MapGraphInput(alias = "Bori", descriptionText = "Role", descriptionUpdatedAt = now, memories = payload.entries, now = now),
+    )
+    assertEquals(
+      listOf("person", "theater", "lessons", "crew", "alpha-1", "zeta"),
+      mixedGraph.memoryBranches.map { it.wireValue },
+    )
+    val points = placeOrbitGraph(mixedGraph)
+    assertTrue(mixedGraph.nodes.all { points[it.id] != null })
   }
 }

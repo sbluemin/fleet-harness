@@ -339,9 +339,11 @@ struct CommodoreMemoryView: View {
                 .padding(.vertical, 2)
                 .background(Color(uiColor: .tertiarySystemFill), in: Capsule())
             }
-            Text(store.strings.branchHint(group.branch))
-              .fleetFont(.caption1)
-              .foregroundStyle(.secondary)
+            if let hint = store.strings.branchHint(group.branch) {
+              Text(hint)
+                .fleetFont(.caption1)
+                .foregroundStyle(.secondary)
+            }
           }
           Spacer()
           Image(systemName: "chevron.right")

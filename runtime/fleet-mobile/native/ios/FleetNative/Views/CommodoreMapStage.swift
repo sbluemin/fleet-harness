@@ -452,12 +452,13 @@ final class CommodoreMapStageView: UIView, UIGestureRecognizerDelegate {
         (0.55, rgb.core, (light ? 0.025 : 0.04) * fade),
         (1, rgb.core, 0),
       ], clip: nil)
-      for branch in CommodoreMapBranch.order {
+      for branch in graph.branchOrder {
         guard let sector = layout.sectors[branch] else { continue }
         let color = rgb.branch(branch)
+        let pad = min(0.03, (sector.end - sector.start) * 0.15)
         let path = CGMutablePath()
         path.move(to: core)
-        path.addArc(center: core, radius: outerR * 1.06, startAngle: sector.start + 0.03, endAngle: sector.end - 0.03, clockwise: false)
+        path.addArc(center: core, radius: outerR * 1.06, startAngle: sector.start + pad, endAngle: sector.end - pad, clockwise: false)
         path.closeSubpath()
         radial(ctx, center: core, r0: outerR * 0.08, r1: outerR * 1.06, stops: [
           (0, color, 0),
