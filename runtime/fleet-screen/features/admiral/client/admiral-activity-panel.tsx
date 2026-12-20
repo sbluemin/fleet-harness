@@ -830,6 +830,8 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
     void expiryTick;
     return tasks.map((task) => buildRow(task));
   }, [tasks, buildRow, finishedRevision, expiryTick]);
+  const taskRowsRef = useRef(taskRows);
+  taskRowsRef.current = taskRows;
 
   // 대화 위임 링크 등으로 특정 태스크 노출이 요청되면 검색·필터·해당 섹션 접힘을 풀어 태스크를 보여 준다.
   useEffect(() => {
@@ -840,7 +842,7 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
     setQuery("");
     setFilter("all");
     setSearchSectionOverrides({});
-    const targetRow = taskRows.find((row) => row.task.id === targetId);
+    const targetRow = taskRowsRef.current.find((row) => row.task.id === targetId);
     if (targetRow) {
       const targetSection: ActivitySectionKey = targetRow.attention
         ? "attention"
@@ -864,7 +866,7 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
       }
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [snap.railOpenRequestNonce, snap.revealTaskId, taskRows]);
+  }, [snap.railOpenRequestNonce, snap.revealTaskId]);
 
   const localTaskIds = useMemo(
     () => new Set(tasks.map((task) => task.id)),
