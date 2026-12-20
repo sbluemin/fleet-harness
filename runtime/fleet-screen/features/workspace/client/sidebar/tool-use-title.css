@@ -14,6 +14,9 @@
   display: block;
   min-width: 0;
   overflow: hidden;
+  font: inherit;
+  line-height: inherit;
+  letter-spacing: inherit;
   text-overflow: ellipsis;
   white-space: nowrap;
   transition: color var(--duration-slow) var(--ease-soft);
