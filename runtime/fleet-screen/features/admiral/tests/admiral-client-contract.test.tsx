@@ -38,6 +38,7 @@ function makeState(overrides: Partial<AdmiralStateView> = {}): AdmiralStateView 
   return {
     enabled: true,
     language: "ko",
+    reportLevel: "milestones",
     coordinates: null,
     defaults: ADMIRAL_DEFAULT_COORDINATES,
     star: { state: "idle", activeTasks: 0, attentionCount: 0, updatedAt: 1000 },

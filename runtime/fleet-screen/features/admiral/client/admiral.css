@@ -903,3 +903,35 @@
     outline-offset: 2px;
   }
 }
+
+.admiral-report-option {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  padding: 10px;
+  border-radius: 8px;
+  color: var(--text-primary);
+  font-size: var(--t-sm);
+  font-weight: var(--weight-medium);
+  line-height: 1.5;
+  cursor: pointer;
+}
+
+.admiral-report-option:hover { background: var(--wash-hover); }
+.admiral-report-option:has(:focus-visible) { background: var(--focus-face); }
+.admiral-report-option:has(:checked) { color: var(--conversation-add-ink, var(--identity-admiral-star-ink)); }
+
+.admiral-report-option input {
+  margin: 3px 0 0;
+  accent-color: var(--conversation-add-ink, var(--identity-admiral-star-ink));
+  cursor: inherit;
+}
+
+.admiral-report-option small {
+  display: block;
+  margin-top: 2px;
+  color: var(--text-secondary);
+  font-size: var(--t-xs);
+  font-weight: normal;
+  word-break: keep-all;
+}

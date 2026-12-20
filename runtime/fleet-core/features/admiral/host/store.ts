@@ -4,6 +4,8 @@ import fs from "node:fs";
 import path from "node:path";
 
 import {
+  ADMIRAL_DEFAULT_REPORT_LEVEL,
+  ADMIRAL_REPORT_LEVELS,
   ADMIRAL_TASK_RECENT_MS,
   EMPTY_ADMIRAL_RUN_TOTALS,
   isTaskVisibleByDefault,
@@ -17,6 +19,7 @@ import {
   type AdmiralDelegation,
   type AdmiralDelegationEvidence,
   type AdmiralDelegationStatus,
+  type AdmiralReportLevel,
   type AdmiralRoutine,
   type AdmiralRoutineInput,
   type AdmiralRunTotals,
@@ -58,6 +61,7 @@ const MAX_TRANSCRIPT_LINES = 2_000;
 export interface AdmiralPersistedState {
   readonly version: 1;
   readonly language: "en" | "ko";
+  readonly reportLevel: AdmiralReportLevel;
   readonly coordinates: AdmiralCoordinates | null;
   readonly runTotals: AdmiralRunTotals;
   readonly clearedThrough: number;
@@ -69,7 +73,9 @@ export interface AdmiralPersistedState {
 
 /** 공개 원장과 같은 파일에 저장해 재기동 때 아직 전달하지 않은 변화만 다시 보낸다. */
 export interface DelegationTracking {
-  readonly signature?: string;
+  readonly attentionSignature?: string;
+  readonly milestoneSignature?: string;
+  readonly pendingLevel?: AdmiralReportLevel;
   readonly pending?: string;
   readonly reportingTurn?: string;
   readonly outcome?: "completed" | "working" | "blocked" | "failed" | "cancelled" | "reply";
@@ -181,6 +187,7 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
       return {
         version: STATE_VERSION,
         language: "ko",
+        reportLevel: ADMIRAL_DEFAULT_REPORT_LEVEL,
         coordinates: null,
         runTotals: EMPTY_ADMIRAL_RUN_TOTALS,
         clearedThrough: 0,
@@ -191,6 +198,7 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
     }
     return {
       version: STATE_VERSION,
+      reportLevel: ADMIRAL_REPORT_LEVELS.find((level) => level === raw.reportLevel) ?? ADMIRAL_DEFAULT_REPORT_LEVEL,
       language: raw.language === "en" ? "en" : "ko",
       coordinates: raw.coordinates && typeof raw.coordinates.model === "string" && typeof raw.coordinates.effort === "string"
         ? {
@@ -479,6 +487,17 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
       persistState({ ...state, language, updatedAt: now() });
       return state;
     },
+    setReportLevel(reportLevel: AdmiralReportLevel) {
+      if (state.reportLevel === reportLevel) return;
+      persistState({ ...state, reportLevel, updatedAt: now() });
+      // 이미 모아 둔 보고도 낮춘 수준을 즉시 따른다.
+      const suppressed = this.pendingReports().filter(({ delegation }) => {
+        const level = tracking.get(delegation.id)?.pendingLevel
+          ?? (delegation.needsAttention ? "attention_only" : delegation.completedAt ? "outcomes" : "milestones");
+        return ADMIRAL_REPORT_LEVELS.indexOf(level) > ADMIRAL_REPORT_LEVELS.indexOf(reportLevel);
+      });
+      if (suppressed.length) this.markReporting(suppressed);
+    },
     setCoordinates(coordinates: AdmiralCoordinates | null): AdmiralPersistedState {
       persistState({ ...state, coordinates, updatedAt: now() });
       return state;
@@ -583,8 +602,8 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
       for (const { delegation, token } of batch) {
         const saved = tracking.get(delegation.id);
         if (saved?.pending !== token) continue;
-        const { pending, reportingTurn: _previous, ...rest } = saved;
-        tracking.set(delegation.id, turnId ? { ...rest, pending, reportingTurn: turnId } : rest);
+        const { pending, pendingLevel, reportingTurn: _previous, ...rest } = saved;
+        tracking.set(delegation.id, turnId ? { ...rest, pending, pendingLevel, reportingTurn: turnId } : rest);
       }
       persistLedger();
     },

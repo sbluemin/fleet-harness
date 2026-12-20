@@ -2,6 +2,9 @@ import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import {
   ADMIRAL_BROWSER_SCOPE_ID,
   ADMIRAL_DEFAULT_COORDINATES,
+  ADMIRAL_DEFAULT_REPORT_LEVEL,
+  ADMIRAL_REPORT_LEVELS,
+  type AdmiralReportLevel,
   isTaskVisibleByDefault,
   type AdmiralRunStatus,
   type AdmiralSpeedChoice,
@@ -25,6 +28,7 @@ import {
   removeAdmiralRoutine,
   sendAdmiralMessage,
   setAdmiralCoordinates,
+  setAdmiralReportLevel,
   toggleAdmiralRail,
   toggleAdmiralRoutine,
   useAdmiralSnapshot,
@@ -38,6 +42,47 @@ const ActivityChipGlyph = () => (
     <path d="M2 8.5h2.7l1.6-4.2 2.4 7.4 1.7-3.2H14" />
   </svg>
 );
+
+function ReportLevelPanel({ language }: { readonly language: AdmiralLanguage }) {
+  const t = getAdmiralT(language);
+  const { state, installed } = useAdmiralSnapshot();
+  const [saving, setSaving] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const select = async (level: AdmiralReportLevel) => {
+    if (saving) return;
+    setSaving(true);
+    setFailed(false);
+    try {
+      await setAdmiralReportLevel(level);
+    } catch {
+      setFailed(true);
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <div className="commodore-edge-panel workspace-avatar-panel" style={admiralAccent}>
+      <div role="radiogroup" aria-label={t("admiral.reports.title")} aria-busy={saving}>
+        {ADMIRAL_REPORT_LEVELS.map((level) => (
+          <label key={level} className="admiral-report-option">
+            <input
+              type="radio"
+              name="admiral-report-level"
+              checked={state?.reportLevel === level}
+              disabled={!installed || !state}
+              onChange={() => void select(level)}
+            />
+            <span>
+              {t(`admiral.reports.${level}`)}
+              <small>{t(`admiral.reports.${level}.detail`)}</small>
+            </span>
+          </label>
+        ))}
+      </div>
+      {failed && <span role="alert">{t("admiral.reports.failed")}</span>}
+    </div>
+  );
+}
 
 const RoutinesChipGlyph = () => (
   <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -106,7 +151,7 @@ function nextAdmiralRoutineWord(
 
 /**
  * 제독 대화의 우측 컨텍스트 레일 제공자.
- * 사령관 `CommodoreContextRail`과 같은 구조(모델 설정 칩 · 활동 카드 · 루틴 카드 · 브라우저 칩 · 쿼터 링)를 공유한다.
+ * 사령관 `CommodoreContextRail`과 같은 구조(모델 설정 칩 · 활동 카드 · 루틴 카드 · 보고 카드 · 브라우저 칩 · 쿼터 링)를 공유한다.
  */
 const AdmiralContextRail: ContextRailProvider = ({ scope, children }) => {
   const language: AdmiralLanguage = useConsoleLocale() === "ko" ? "ko" : "en";
@@ -167,6 +212,9 @@ const AdmiralContextRail: ContextRailProvider = ({ scope, children }) => {
     : ct("commodore.tasks.routines");
   const routinesBubbleDetail = nextRoutine ?? ct("commodore.edge.routinesEmpty");
 
+  const reportLevel = state?.reportLevel ?? ADMIRAL_DEFAULT_REPORT_LEVEL;
+  const reportTitle = t("admiral.reports.title");
+  const reportSummary = t(`admiral.reports.${reportLevel}`);
   const extras: ContextRailExtraItem[] = [
     {
       id: "activity",
@@ -213,6 +261,21 @@ const AdmiralContextRail: ContextRailProvider = ({ scope, children }) => {
           />
         </div>
       ),
+    },
+    {
+      id: "reports",
+      label: `${reportTitle} · ${reportSummary}`,
+      icon: (
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M3 11.5h10l-1.2-2V6a3.8 3.8 0 0 0-7.6 0v3.5zM7 13.6a1.4 1.4 0 0 0 2 0" />
+        </svg>
+      ),
+      value: t("admiral.reports.chip"),
+      bubbleTitle: reportTitle,
+      bubbleDetail: reportSummary,
+      panelTitle: reportTitle,
+      panelSubtitle: name,
+      render: () => <ReportLevelPanel language={language} />,
     },
   ];
 

@@ -8,6 +8,7 @@ import type { HttpPort, HttpSecurityPort } from "@fleet-console/infra/http/host-
 import type { RouteHandler } from "@fleet-console/infra/http/routing";
 import {
   ADMIRAL_API_PATHS,
+  ADMIRAL_REPORT_LEVELS,
   type AdmiralTaskHistoryPage,
   isTaskVisibleByDefault,
   MAX_ADMIRAL_TRANSCRIPT_PAGE,
@@ -228,6 +229,12 @@ export function createAdmiralRoutes(deps: AdmiralRoutesDeps): readonly AdmiralRo
         answers: decisionAnswersSchema.shape.answers,
       }).strict(),
       (input) => deps.runtime.answerAsk(input),
+    ),
+    post(
+      ADMIRAL_API_PATHS.reportLevel,
+      "Set Admiral's automatic delegation report level.",
+      z.object({ reportLevel: z.enum(ADMIRAL_REPORT_LEVELS) }).strict(),
+      ({ reportLevel }) => deps.runtime.setReportLevel(reportLevel),
     ),
     post(
       ADMIRAL_API_PATHS.coordinates,

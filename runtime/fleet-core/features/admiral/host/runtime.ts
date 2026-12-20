@@ -16,6 +16,7 @@ import type {
   AdmiralDelegation,
   AdmiralEvent,
   AdmiralMessageImages,
+  AdmiralReportLevel,
   AdmiralRunPhase,
   AdmiralRunStatus,
   AdmiralStarStatus,
@@ -287,6 +288,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
     return {
       enabled,
       language: persisted.language,
+      reportLevel: persisted.reportLevel,
       coordinates: persisted.coordinates,
       defaults: ADMIRAL_DEFAULT_COORDINATES,
       star: computeStar(),
@@ -1090,6 +1092,12 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       const state = buildStateView();
       emit({ op: "state", state });
       return { clearedThrough: result.clearedThrough, state };
+    },
+    setReportLevel(reportLevel: AdmiralReportLevel): AdmiralStateView {
+      deps.store.setReportLevel(reportLevel);
+      const state = buildStateView();
+      emit({ op: "state", state });
+      return state;
     },
     setCoordinates(coordinates: AdmiralCoordinates | null): AdmiralStateView {
       deps.store.setCoordinates(coordinates);
