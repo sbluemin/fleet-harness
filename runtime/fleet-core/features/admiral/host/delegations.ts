@@ -167,15 +167,16 @@ export function createDelegationMonitor(deps: {
       ...(issue && !settledAsk ? { issue } : {}),
       ...(important ? { pending: randomUUID() } : settledAsk ? {} : { pending: saved.pending, reportingTurn: saved.reportingTurn }),
     };
+    const objectivesChanged = JSON.stringify(item.objectives ?? []) !== JSON.stringify(objectiveRows);
     if (!changed && item.status === status && lastCheckedSeq === item.lastCheckedSeq
-      && JSON.stringify(item.objectives) === JSON.stringify(objectiveRows) && resultSeq === saved.resultSeq) return snapshot(item);
+      && !objectivesChanged && resultSeq === saved.resultSeq) return snapshot(item);
     const next = store.updateDelegation(item.id, {
       tracking, status, needsAttention, attentionReason: attentionReason ? maskSensitiveText(attentionReason) : null,
       openAsks, latestReply, latestReplyAt, lastCheckedSeq, objectives: objectiveRows,
       ...(objectiveRows.length ? { objectiveLinkSource: "explicit" as const } : {}),
       objectiveId: objectiveRows[0]?.objectiveId, objectiveTitle: objectiveRows[0]?.title, evidence, summary: summary && maskSensitiveText(summary),
     })!;
-    if (changed || item.status !== status || item.latestReply !== next.latestReply) deps.changed(next);
+    if (changed || item.status !== status || item.latestReply !== next.latestReply || objectivesChanged) deps.changed(next);
     return snapshot(next);
   };
 
