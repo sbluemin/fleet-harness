@@ -4,6 +4,7 @@ import { residentPluginWorkspace, type ResolvedPlugin } from "./plugins.js";
 import type { ModelSpeedChoice } from "@fleet-console/models";
 import type { AgentWorkStep } from "../../execution/host/agent/types.js";
 import { createChatStepReporter, type ChatStepReporter } from "../../execution/host/agent/chat-step.js";
+import { createResidentEvents, residentToolName } from "../../execution/host/agent/resident-events.js";
 import type { CommodoreToolTheater } from "./tools.js";
 import type { AgentContextBreakdown, AgentEffort, AgentEvent, AgentInputBlock, AgentUsage } from "../../execution/shared/agent.js";
 import type { ConsoleResidentAgentHost, ConsoleResidentSession } from "../../execution/host/agent/console-resident.js";
@@ -152,6 +153,8 @@ export interface CommodoreSession {
   steer(message: string, id: string, meta?: { readonly threadObjectiveId?: string }): boolean;
   /** 한 턴 — 세션의 턴은 순서대로 돈다. 세션 오류는 결말로 돌아오고 던지지 않는다(폐기된 세션만 던진다). */
   turn(input: CommodoreTurnInput): Promise<CommodoreTurnOutcome>;
+  /** 제독 질문은 같은 세션의 단독 턴으로 보내며 1:1 기록과 방송을 만들지 않는다. */
+  query(prompt: string, onTool: (name: string, ok: boolean) => void): Promise<void>;
   /** 기본은 턴만 중단한다. 전체 종료 때는 자식도 즉시 닫되 입력 정산은 받는다. */
   cancel(mode?: "close"): void;
   /** 세션이 지금 쓰는 문맥 창의 내역. 턴이 도는 동안이거나 세션이 말하지 못하면 null. */
@@ -163,7 +166,6 @@ export interface CommodoreSession {
   dispose(): Promise<void>;
 }
 
-const MCP_PREFIX = /^mcp__[^_]+(?:_[^_]+)*__/;
 const MAX_SUMMARY = 200;
 const MAX_BOARD_REMARK_SUMMARY = 600;
 /** errors.jsonl 한 항목의 상한 — 원인 원문은 남기되 무한히 크지 않게 자른다. */
@@ -192,7 +194,7 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
   let quietText = false;
   const turnTextBlocks: string[] = [];
   let thinkingBuffer = "";
-  const pendingTools = new Map<string, { readonly name: string; readonly input: unknown }>();
+  let queryEvents: ReturnType<typeof createResidentEvents> | null = null;
   // 거절 코드 — 세션 이벤트(tool-end)는 결과를 싣지 않으므로, 도구를 감싸 결과의 `error` 한 낱말만 호출 id·이름으로 기억한다.
   const toolErrors = new Map<string, string>();
   // 보드 쓰기 실행 결과 — `add`/`plan`/`commence`/`archive`/`remove` 의 실제 성공·실패와 대상 정보를 호출 id 우선·FIFO 예비로 잇는다.
@@ -377,6 +379,7 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
   const observed = (tool: ConsoleMcpTool): ConsoleMcpTool => ({
     ...tool,
     execute: async (args, context) => {
+      if (queryEvents) return tool.execute(args, context);
       const beforeTitles = new Map<string, string>();
       const callObj = args && typeof args === "object" && !Array.isArray(args)
         ? args as { action?: unknown; objectiveId?: unknown; objectiveIds?: unknown; into?: unknown; from?: unknown; title?: unknown }
@@ -505,12 +508,34 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
       return result;
     },
   });
-  const flushTools = () => {
-    for (const [id, pending] of pendingTools) recordTool(pending.name, pending.input, undefined, id);
-    pendingTools.clear();
-  };
+  const events = createResidentEvents({
+    flush: flushText,
+    steps: stepReporter,
+    onUnfinishedTool: (start) => recordTool(start.name, start.input, undefined, start.id || undefined),
+    onToolStart: (_, name) => options.onLive?.({ kind: "tool-start", ...turnMeta(), name }),
+    onToolEnd: (event, _, start) => recordTool(start?.name ?? event.name ?? "tool", start?.input, !event.isError, event.id, event.error),
+    onFailure(event) {
+      const raw = event.detail ?? "";
+      const failure = classifyFailure(raw);
+      logTurnFailure("commodore_turn_error", failure, raw || `result:${event.source}`);
+      return failure;
+    },
+    onResult(event, failure, totals) {
+      const outcome = event.isError ? "error" : "ok";
+      const error = failure ? { error: failure.code, ...(failure.detail ? { detail: failure.detail } : {}) } : {};
+      turnResult = { outcome, ...(event.usage ? { usage: event.usage } : {}), ...error, ...(compactionFailed ? { compactionFailed: true as const } : {}), actions: turnActions };
+      record({ kind: "result", ...turnMeta(), outcome, ...(delegationReport && !event.isError ? { delegationReport } : {}), ...totals, ...error });
+    },
+    onCancelled() {
+      if (!turnResult) { turnResult = { outcome: "cancelled", actions: turnActions }; record({ kind: "result", ...turnMeta(), outcome: "cancelled" }); }
+    },
+  });
   const onEvent = (event: AgentEvent) => {
     if (disposed) return;
+    if (queryEvents && event.kind !== "background-tasks" && event.kind !== "session-ended") {
+      queryEvents.observe(event);
+      return;
+    }
     switch (event.kind) {
       case "text":
         if (turnActive && !turnResult) {
@@ -519,33 +544,6 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
         }
         return;
       case "thinking": thinkingBuffer += event.text; return;
-      case "tool-start":
-        flushText();
-        if (event.id) pendingTools.set(event.id, { name: event.name, input: event.input });
-        else recordTool(event.name, event.input, undefined);
-        options.onLive?.({ kind: "tool-start", ...turnMeta(), name: event.name.replace(MCP_PREFIX, "") });
-        // 계열 판정은 원시 이름으로 — 바깥 도구(`mcp__…`)는 그 접두로 안다. id가 없으면 완성줄 형태로 본다.
-        if (event.id !== undefined) stepReporter?.observe({ kind: "tool-start", id: event.id, name: event.name });
-        else stepReporter?.observe({ kind: "tool", name: event.name, detail: "" });
-        return;
-      case "tool-end": {
-        flushText();
-        const pending = event.id ? pendingTools.get(event.id) : undefined;
-        if (event.id) pendingTools.delete(event.id);
-        recordTool(pending?.name ?? event.name ?? "tool", pending?.input, !event.isError, event.id, event.error);
-        if (event.id !== undefined) stepReporter?.observe({ kind: "tool-result", id: event.id, ok: !event.isError, summary: "" });
-        return;
-      }
-      case "result": {
-        flushText(); flushTools();
-        // 업스트림 원문을 정규화 코드와 안전한 1줄 요약으로 가른다 — 화면은 코드별 문구를, 원문은 로그를 쓴다.
-        const raw = event.detail ?? "";
-        const failure = event.isError ? classifyFailure(raw) : null;
-        if (failure) logTurnFailure("commodore_turn_error", failure, raw || `result:${event.source}`);
-        turnResult = { outcome: event.isError ? "error" : "ok", ...(event.usage ? { usage: event.usage } : {}), ...(failure ? { error: failure.code, ...(failure.detail ? { detail: failure.detail } : {}) } : {}), ...(compactionFailed ? { compactionFailed: true as const } : {}), actions: turnActions };
-        record({ kind: "result", ...turnMeta(), outcome: turnResult.outcome, ...(delegationReport && !event.isError ? { delegationReport } : {}), ...(event.usage?.costUsd !== undefined ? { costUsd: event.usage.costUsd } : {}), ...(event.usage ? { inputTokens: event.usage.inputTokens, outputTokens: event.usage.outputTokens } : {}), ...(failure ? { error: failure.code, ...(failure.detail ? { detail: failure.detail } : {}) } : {}) });
-        return;
-      }
       case "compact-failed": compactionFailed = true; return;
       case "input-started": {
         // 중도 steer 직전까지 쌓인 텍스트는 기존 턴 귀속으로 먼저 확정하고, 이후 출력부터 혼합·메인 귀속으로 전환한다.
@@ -582,17 +580,13 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
         stepReporter?.observe({ kind: "command-progress", phase: "compacting" });
         record({ kind: "compacted", trigger: event.trigger, preTokens: Math.round(event.preTokens), ...(event.postTokens !== undefined ? { postTokens: Math.round(event.postTokens) } : {}) });
         return;
-      case "cancelled":
-        flushText(); flushTools();
-        if (!turnResult) { turnResult = { outcome: "cancelled", actions: turnActions }; record({ kind: "result", ...turnMeta(), outcome: "cancelled" }); }
-        return;
       case "session-ended":
         if (!ended) {
           ended = true;
           options.onSessionEnded?.();
         }
         return;
-      default: return;
+      default: events.observe(event);
     }
   };
 
@@ -644,6 +638,11 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
     session = created;
   };
 
+  const addRunTotals = (costUsd?: number, actions?: number) => {
+    try { options.store.addRunTotals(options.commodoreId, { ...(costUsd ? { costUsd } : {}), ...(actions ? { actions } : {}) }); }
+    catch (error) { console.warn(`[objectives] commodore totals failed: ${error instanceof Error ? error.message : String(error)}`); }
+  };
+
   return {
     coordinates: options.coordinates,
     ...(options.taskforceRefs ? { taskforceRefs: options.taskforceRefs } : {}),
@@ -659,7 +658,7 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
       return starting ??= open();
     },
     async contextUsage() {
-      if (disposed || turnActive || !session?.contextUsage) return null;
+      if (disposed || turnActive || queryEvents || !session?.contextUsage) return null;
       try { return await session.contextUsage(); } catch { return null; }
     },
     hasBackgroundTasks() {
@@ -673,7 +672,7 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
       if (!session) await this.start();
       if (!session) throw new Error("session_disposed");
       // 결말은 턴마다 하나 — 전 턴의 잔재가 이번 결말이 되지 않게 비운다.
-      turnActions = 0; turnResult = null; compactionFailed = false; textBuffer = ""; pendingExplicitReport = undefined; activeTextReport = undefined; pendingBoardObjectives.length = 0; quietText = !!input.quietText; turnTextBlocks.length = 0; thinkingBuffer = ""; pendingTools.clear(); toolErrors.clear(); observedBoardResults.length = 0; createdCommodores.length = 0; steeredMeta.clear();
+      turnActions = 0; turnResult = null; compactionFailed = false; textBuffer = ""; pendingExplicitReport = undefined; activeTextReport = undefined; pendingBoardObjectives.length = 0; quietText = !!input.quietText; turnTextBlocks.length = 0; thinkingBuffer = ""; events.reset(); toolErrors.clear(); observedBoardResults.length = 0; createdCommodores.length = 0; steeredMeta.clear();
       const turnId = input.turnId ?? `t_${randomUUID()}`;
       const inferredSource: CommodoreTurnSource = input.source ?? inferTurnSource(input);
       const canLinkReport = inferredSource === "wake" && !input.hasNonObjectiveWake && !quietText && !!input.scope?.woke.length;
@@ -747,7 +746,7 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
       try {
         await session.send(prompt);
       } catch (error) {
-        flushText(); flushTools();
+        flushText(); events.flushTools();
         // 예외도 원문은 로그에, 화면에는 코드와 1줄 요약만 — 같은 예외가 다음 턴에 되풀이될 때 비교할 근거가 남는다.
         const failure = classifyFailure(error);
         logTurnFailure("commodore_turn_failed", failure, errorMessage(error), error);
@@ -764,13 +763,27 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
       if (!turnResult) record({ kind: "result", ...turnMeta(), outcome: "error", error: "no_result" });
       currentTurnMeta = {};
       steeredMeta.clear();
-      try { options.store.addRunTotals(options.commodoreId, { ...(result.usage?.costUsd ? { costUsd: result.usage.costUsd } : {}), ...(result.actions ? { actions: result.actions } : {}) }); }
-      catch (error) { console.warn(`[objectives] commodore totals failed: ${error instanceof Error ? error.message : String(error)}`); }
+      addRunTotals(result.usage?.costUsd, result.actions);
       // 도구 앞 블록까지 포함한 턴 전체 원문을 판정한다. 실패·취소는 이전 진단도 비운다.
       if (!input.admiralDelegationId) options.onOpenUIFeedback?.(result.outcome === "ok" ? openUIFeedbackNote(turnTextBlocks.join("\n\n")) : null);
       return result;
     },
-    cancel(mode) { if (turnActive) session?.cancel(mode); },
+    async query(prompt, onTool) {
+      if (disposed) throw new Error("session_disposed");
+      if (!session) await this.start();
+      if (!session) throw new Error("session_disposed");
+      // 감독자가 일반 턴과 직렬화한다. turnActive를 열지 않아 steer·읽은 이미지 저장도 받지 않는다.
+      const quiet = createResidentEvents({ onToolEnd: (event, name) => onTool(name, !event.isError) });
+      queryEvents = quiet;
+      try {
+        await session.send(prompt);
+      } finally {
+        queryEvents = null;
+        const { costUsd } = quiet.takeSummary();
+        if (costUsd) addRunTotals(costUsd);
+      }
+    },
+    cancel(mode) { if (turnActive || queryEvents) session?.cancel(mode); },
     dispose() {
       if (disposing) return disposing;
       disposed = true;
@@ -854,7 +867,7 @@ interface ToolDescription {
 /** 도구 호출을 기록 한 줄로 — 이름과 사람이 읽을 한 조각만. 입력 전체는 싣지 않는다. */
 function describeTool(rawName: string, input: unknown, boardWrites: ReadonlyMap<string, ReadonlySet<string>>): ToolDescription {
   const isCommodoreServer = !rawName.startsWith("mcp__") || rawName.startsWith(`mcp__${FLEET_COMMODORE_TOOL_GROUP}__`);
-  const name = rawName.replace(MCP_PREFIX, "");
+  const name = residentToolName(rawName);
   const args = input && typeof input === "object" && !Array.isArray(input) ? input as Record<string, unknown> : {};
   const str = (key: string) => (typeof args[key] === "string" ? clip(args[key] as string, MAX_SUMMARY) : undefined);
   // 연락은 보드 행위가 아니다. 송수신 원문은 별도 transcript 줄이 소유한다.

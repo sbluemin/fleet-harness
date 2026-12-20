@@ -1,4 +1,3 @@
-import { findCatalogModel } from "@fleet-console/models";
 import { randomUUID } from "node:crypto";
 import { ResidentRoutineScheduler } from "../../execution/host/agent/resident-routines.js";
 import { BOARD_WRITE_TOOL_NAMES } from "@fleet-console/protocol/features/commodore/shared/tool-names";
@@ -11,7 +10,7 @@ import { Buffer } from "node:buffer";
 import type { AgentInputBlock, AttachmentHost } from "../../execution/shared/agent.js";
 import type { McpServerTools } from "../../execution/shared/admiral-mcp.js";
 import type { ConsoleMcpTool } from "../../execution/shared/tools.js";
-import { canonicalModelId, isAgentEffort } from "@fleet-console/protocol/features/models/shared/models";
+import { isAgentEffort } from "@fleet-console/protocol/features/models/shared/models";
 import type { ModelRosterHost } from "../../models/host/model-ports.js";
 import { DEFAULT_EXPERIMENT_SETTINGS, experimentAideSelection, type ConsoleExperimentSettings } from "@fleet-console/protocol/features/settings/shared/experiments";
 
@@ -29,8 +28,8 @@ import { COMMODORE_CLI_FAILURE_CODES } from "@fleet-console/protocol/features/co
 import { MAX_COMMODORE_MESSAGE_IMAGE_BYTES, MAX_COMMODORE_TURN_IMAGE_BYTES, MAX_COMMODORE_TURN_MESSAGE_CHARS } from "@fleet-console/protocol/features/commodore/shared/contracts/attachment-budget";
 import type { TaskforceAction, TaskforceEvent, TaskforceJudgingStatus, TaskforceLedgerEntry, TaskforceState } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
 import type { TaskforceStore } from "./taskforce/store.js";
-import { contextSources } from "@fleet-console/protocol/features/workspace/shared/context-origin";
-import { commodoreCompactAt, EMPTY_RUN_TOTALS, type CommodoreContextDetail, MAX_SCOPE_ITEMS, MAX_TRANSCRIPT_PAGE, type CommodoreEvent, type CommodoreRunStatus, type CommodoreRunTurn, type CommodoreTranscriptEntry, type CommodoreTurnSource } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
+import { contextWindowForModel, noteResidentUsage, refreshResidentContext, type ResidentContext } from "../../execution/host/agent/resident-events.js";
+import { commodoreCompactAt, EMPTY_RUN_TOTALS, MAX_SCOPE_ITEMS, MAX_TRANSCRIPT_PAGE, type CommodoreEvent, type CommodoreRunStatus, type CommodoreRunTurn, type CommodoreTranscriptEntry, type CommodoreTurnSource } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 
 /**
  * 사령관별 감독자. 사건과 켜진 루틴만 깨우며 고정 주기는 없다.
@@ -243,7 +242,7 @@ interface QueuedMessage {
 
 type ReceivedMessage = Extract<CommodoreTranscriptEntry, { kind: "received" }>;
 
-interface Runner {
+interface Runner extends ResidentContext {
   readonly commodoreId: string;
   readonly resident: ResidentSupervisor<CommodoreSession, QueuedMessage>;
   readonly queries: AdmiralQueryRequest[];
@@ -289,14 +288,6 @@ interface Runner {
   turnStopRequested: boolean;
   /** 중지 요청 이후 새로 도착한 사람 메시지가 있다 — 정산이 끝나면 다음 턴을 예약한다. */
   postStopMessageArrived: boolean;
-  /** 마지막 턴이 끝났을 때의 대화 크기(마지막 호출의 입력 토큰). */
-  lastInputTokens: number;
-  /** 지금 세션의 모델 창. 마지막 입력 토큰과 짝이다. */
-  contextWindow: number;
-  /** 지금 세션이 대화를 요약할 지점(토큰). 실행 경로가 정하는데 호스트도 모르면 null 이다. */
-  compactAt: number | null;
-  /** 마지막 턴이 끝난 뒤 세션에서 얻은 범주별 문맥 내역. 새 세션을 열면 비운다. */
-  contextDetail: CommodoreContextDetail | null;
   recentActions: string[];
   /** 실제 첫 턴까지 붙든다 — 보드 사유가 사라져 방금 연 세션이 쉬어도 요약을 잃지 않는다. */
   replacementSummary?: readonly string[];
@@ -494,7 +485,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
   const resolveCoordinates = (commodoreId: string): RunCoordinates => {
     const state = deps.store.read(commodoreId);
     const stored = state?.model && state.effort ? { model: state.model, effort: state.effort } : experimentAideSelection(settings(), "commodore");
-    if (!deps.models) return { model: stored.model, effort: stored.effort, contextWindow: contextWindow(stored.model) };
+    if (!deps.models) return { model: stored.model, effort: stored.effort, contextWindow: contextWindowForModel(stored.model) };
     const resolved = deps.models.resolve(stored, "agent");
     // 사람이 고른 속도는 그 모델이 그대로 설 때만 싣는다 — 폴백 모델이나 그 등급을 받지 않는 모델에는 명시하지 않는다(설정을 따른다).
     const selectedSpeed = state?.speed ?? (state?.fast === true ? "fast" : state?.fast === false ? "standard" : undefined);
@@ -510,7 +501,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
       model: resolved.wireModel,
       ...(isAgentEffort(resolved.effort) ? { effort: resolved.effort } : {}),
       ...(speed ? { speed } : {}),
-      contextWindow: resolved.row?.contextWindow ?? contextWindow(resolved.model),
+      contextWindow: resolved.row?.contextWindow ?? contextWindowForModel(resolved.model),
       // 실행 기록에는 사유와 실제로 도는 모델 id만 남긴다.
       ...(resolved.fallback ? { fallback: `fallback:${resolved.reason ?? "model_off"}:${resolved.model}` } : {}),
     };
@@ -1736,14 +1727,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
 
   const noteOutcome = (runner: Runner, outcome: CommodoreTurnOutcome) => {
     runner.resident.finished();
-    // 대화 크기는 마지막 호출의 입력이다 — 턴 합계는 도구를 쓴 만큼 부풀고 압축으로 줄어든 대화를 말하지 못한다.
-    if (outcome.usage) runner.lastInputTokens = outcome.usage.contextTokens ?? outcome.usage.inputTokens;
-    // 카탈로그 모델 세션의 압축 지점(모델 정책과 요청 상한 중 이른 쪽)은 호스트가 토큰과 같은 단위로 알려 주면 그것을 쓴다.
-    const context = outcome.usage?.context;
-    if (context) {
-      if (context.window !== null) runner.contextWindow = context.window;
-      runner.compactAt = context.compactAt;
-    }
+    noteResidentUsage(runner, outcome.usage);
     // 교대 요약의 재료 — 이 턴의 보드 행위 수와 결말만. 내용은 사령관이 도구로 다시 읽는다.
     const at = new Date(now()).toISOString();
     runner.recentActions.push(`${at}: ${outcome.outcome}${outcome.error ? ` (${outcome.error})` : ""}, ${outcome.actions} board action${outcome.actions === 1 ? "" : "s"}`.slice(0, 200));
@@ -1757,18 +1741,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
   const refreshContextDetail = (runner: Runner) => {
     const session = runner.resident.session;
     if (!session || runner.stopping || disposed) return;
-    void session.contextUsage().then((usage) => {
-      if (!usage || runner.resident.session !== session || disposed) return;
-      // 세션이 직접 보고한 창과 압축 기준은 시작 시점의 기본값보다 정확하다.
-      if (usage.max > 0) runner.contextWindow = usage.max;
-      if (usage.compactAt !== undefined) runner.compactAt = usage.compactAt;
-      runner.contextDetail = {
-        ...contextSources(usage),
-        total: usage.total, max: usage.max, ...(usage.reserved !== undefined ? { reserved: usage.reserved } : {}),
-        slices: usage.slices, memoryFiles: usage.memoryFiles, mcpTools: usage.mcpTools, skills: usage.skills,
-      };
-      publish(runner);
-    }, () => undefined);
+    refreshResidentContext(runner, session, () => runner.resident.session === session && !disposed, () => publish(runner));
   };
 
   const coordinatesChanged = (runner: Runner) => {
@@ -2180,16 +2153,6 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
     },
   };
 
-}
-
-
-/** 모델 문맥 — 네 Claude 가족(정준·bare)은 1M, 그 밖 bare 모델은 200k(압축 지점과 문맥 미터에만 쓴다). */
-function contextWindow(model: string): number {
-  const id = canonicalModelId(model);
-  const declared = findCatalogModel(id)?.contextWindow;
-  if (declared) return declared;
-  if (/\[1m\]/i.test(id) || id === "fable" || id === "opus" || id === "sonnet" || id === "haiku") return 1_000_000;
-  return 200_000;
 }
 
 function failureCode(error: unknown, fallback: string): string {
