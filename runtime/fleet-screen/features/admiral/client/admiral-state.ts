@@ -946,10 +946,12 @@ export async function loadOlderAdmiralTranscript(limit = 50): Promise<void> {
       ...page.entries.filter((e) => !existingSeqs.has(e.seq)),
       ...snapshot.transcript,
     ];
-    const truncated = merged.length > MAX_HELD_ENTRIES;
+    const trimmed = merged.length > MAX_HELD_ENTRIES
+      ? merged.slice(0, MAX_HELD_ENTRIES)
+      : merged;
     update({
-      transcript: truncated ? merged.slice(-MAX_HELD_ENTRIES) : merged,
-      hasMoreTranscript: page.hasMore || truncated,
+      transcript: trimmed,
+      hasMoreTranscript: page.hasMore,
       loadingOlder: false,
     });
   } catch {

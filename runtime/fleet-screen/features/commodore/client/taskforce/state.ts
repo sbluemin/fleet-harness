@@ -345,18 +345,22 @@ function rememberEntries(
   entries: readonly TaskforceLedgerEntry[],
   receivedAt?: number,
   forceStoreEntries = false,
+  keepOldest = false,
 ): boolean {
   if (bucket.removed.has(id)) return false;
   const old = readBucketTaskforce(bucket, id);
   const merged = mergeEntries(old.entries, entries, receivedAt);
-  let truncated = false;
+  let truncatedOlder = false;
   if (forceStoreEntries || old.loaded) {
-    truncated = merged.length > MAX_HELD_ENTRIES;
-    const nextEntries = truncated ? merged.slice(-MAX_HELD_ENTRIES) : merged;
+    const overCap = merged.length > MAX_HELD_ENTRIES;
+    const nextEntries = overCap
+      ? (keepOldest ? merged.slice(0, MAX_HELD_ENTRIES) : merged.slice(-MAX_HELD_ENTRIES))
+      : merged;
+    truncatedOlder = overCap && !keepOldest;
     bucket.snapshots.set(id, {
       ...old,
       entries: nextEntries,
-      ...(truncated ? { hasMore: true } : {}),
+      ...(truncatedOlder ? { hasMore: true } : {}),
     });
   }
   const newestSeq = merged.at(-1)?.seq ?? -1;
@@ -365,7 +369,7 @@ function rememberEntries(
   if (last) bucket.summaries = bucket.summaries.map((summary) => summary.id === id && (summary.preview?.seq ?? -1) <= newestSeq
     ? { ...summary, preview: { seq: last.seq, at: last.at, text: last.text, speaker: last.speaker } } : summary)
     .sort((a, b) => (b.preview?.at ?? b.createdAt) - (a.preview?.at ?? a.createdAt));
-  return truncated;
+  return truncatedOlder;
 }
 
 function rememberJudging(bucket: TaskforcesBucket, status: TaskforceJudgingStatus): void {
@@ -463,14 +467,14 @@ export function loadTaskforce(id: string, older = false, targetServer?: ServerSt
       const currentLastSeq = current.state?.lastSeq ?? -1;
       const incomingLastSeq = result.taskforce.lastSeq ?? 0;
       if ((current.state === oldState && currentLastSeq <= incomingLastSeq) || currentLastSeq < incomingLastSeq) rememberState(bucket, server, result.taskforce);
-      const truncated = rememberEntries(bucket, id, result.entries, undefined, true);
+      const truncatedOlder = rememberEntries(bucket, id, result.entries, undefined, true, older);
       if (result.judging && (readBucketTaskforce(bucket, id).judging === oldJudging || result.judging.at >= readBucketTaskforce(bucket, id).judgingAt)) rememberJudging(bucket, result.judging);
       const updated = readBucketTaskforce(bucket, id);
       bucket.snapshots.set(id, {
         ...updated,
         loaded: true,
         error: false,
-        hasMore: (older || !updated.loaded ? result.hasMore : updated.hasMore) || truncated,
+        hasMore: (older || !updated.loaded ? result.hasMore : updated.hasMore) || truncatedOlder,
       });
       touchTaskforceLedgerLru(bucket, id);
     }).catch(() => { if (!bucket.disposed && installedDeps === owner && !bucket.removed.has(id)) bucket.snapshots.set(id, { ...readBucketTaskforce(bucket, id), error: true }); })
