@@ -3,7 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { encodeMermaidSource, renderBriefMarkdown, renderMarkdown } from "@fleet-console/markdown/core";
-import type { OpenUIOpenPort } from "@fleet-console/markdown/openui";
+import type { OpenUIEntityAvatarRenderer, OpenUIOpenPort } from "@fleet-console/markdown/openui";
 import { bindMarkdownLinkActivation } from "@fleet-console/markdown/link-activation";
 import examples from "../../../tests/fixtures/openui/parity.json";
 import { createChatFileLinkPorts } from "../features/execution/client/agent/chat-file-links.js";
@@ -515,13 +515,13 @@ describe("openui hydrator containment", () => {
     await Promise.resolve();
   });
 
-  async function hydrated(markdown: string, options: { readonly streaming?: boolean; readonly reply?: (text: string) => void; readonly open?: OpenUIOpenPort; readonly draft?: (text: string) => void } = {}): Promise<HTMLElement[]> {
+  async function hydrated(markdown: string, options: { readonly streaming?: boolean; readonly reply?: (text: string) => void; readonly open?: OpenUIOpenPort; readonly draft?: (text: string) => void; readonly renderEntityAvatar?: OpenUIEntityAvatarRenderer } = {}): Promise<HTMLElement[]> {
     const container = document.createElement("div");
     container.innerHTML = renderMarkdown(markdown, { openui: true, ...(options.streaming ? { deferUnclosedMermaid: true } : {}) }).html;
     document.body.append(container);
     containers.add(container);
     const { installOpenUIHydrator } = await import("@fleet-console/markdown/openui");
-    installOpenUIHydrator(container, undefined, options.reply, options.open, options.draft);
+    installOpenUIHydrator(container, undefined, options.reply, options.open, options.draft, options.renderEntityAvatar);
     const blocks = [...container.querySelectorAll<HTMLElement>(".openui-block")];
     await waitFor(() => blocks.every((block) => (block.dataset.openuiState === "fallback" && block.querySelector(".openui-recovery") !== null) || (block.dataset.openuiState === "rendered" && block.querySelector("section.openui") !== null)), 5000);
     return blocks;
@@ -844,6 +844,17 @@ describe("openui hydrator containment", () => {
       expect(resolvedCommodore?.title).toBe("보리");
       expect(resolvedCommodore?.subtitle).toBe("fleet-harness");
       expect(resolvedCommodore?.avatarTone).toBeTruthy();
+      expect(resolvedCommodore?.avatarState).toBe("idle");
+      expect(navigation!.resolve?.(target)?.avatarState).toBe("idle");
+      replaceCommodoreList([{
+        commodoreId: target.id,
+        alias: "보리",
+        label: "보리",
+        theaters: [{ theaterId: "t1", label: "fleet-harness" }],
+        run: { phase: "turn" },
+      } as never]);
+      expect(admiralNav!.resolve?.(target)?.avatarState).toBe("running");
+      expect(navigation!.resolve?.(target)?.avatarState).toBe("running");
       admiralNav!.open(target, { x: 0, y: 0 });
       expect(openAdmiralCommodore).toHaveBeenCalledExactlyOnceWith(target.id);
       replaceCommodoreList([]);
@@ -991,7 +1002,33 @@ describe("openui hydrator containment", () => {
     const entityBtn = rich!.querySelector<HTMLButtonElement>("button.openui-entity")!;
     expect(entityBtn.textContent).toContain("페이퍼컷");
     expect(entityBtn.textContent).not.toContain("01234567");
+    expect(entityBtn.querySelector(".openui-entity-avatar.is-mongle")).not.toBeNull();
     expect(rich!.querySelector<HTMLElement>(".openui-inert.openui-entity")?.title).toBe("javascript:alert(1)");
+
+    // 콘솔 아바타 렌더러가 주입되면 EntityCard와 자동 승격된 사령관 Button 모두 실제 사령관 아바타를 렌더링하고, 거부 대상은 폴백 아이콘을 유지한다.
+    const { renderOpenUIEntityAvatar } = await import("../features/execution/client/agent/openui-boundary.js");
+    const runningOpen: OpenUIOpenPort = {
+      ...open,
+      resolve: (target) => target.kind === "commodore"
+        ? { title: "페이퍼컷", subtitle: "사령관", badge: "작업 중", badgeTone: "warn", avatarTone: "amber", avatarState: "running" }
+        : null,
+    };
+    const [withAvatar] = await hydrated([
+      "```openui-lang",
+      'root = Card("사령관", [EntityList([EntityCard("commodore:01234567-89ab-cdef-0123-456789abcdef", "Fallback"), EntityCard("commodore:ffffffff-ffff-ffff-ffff-ffffffffffff", "없는 사령관")]), Button("사령관 열기", @OpenUrl("commodore:01234567-89ab-cdef-0123-456789abcdef"))])',
+      "```",
+    ].join("\n"), { open: runningOpen, renderEntityAvatar: renderOpenUIEntityAvatar });
+    const renderedButtons = [...withAvatar!.querySelectorAll<HTMLButtonElement>("button.openui-entity")];
+    expect(renderedButtons).toHaveLength(2);
+    for (const button of renderedButtons) {
+      expect(button.querySelector(".openui-entity-avatar.is-mongle")).toBeNull();
+      const canvas = button.querySelector<HTMLCanvasElement>(".openui-entity-avatar.is-commodore.is-custom canvas.mongle-avatar");
+      expect(canvas).not.toBeNull();
+      expect(canvas!.classList.contains("is-commodore")).toBe(true);
+      expect(canvas!.classList.contains("is-running")).toBe(true);
+    }
+    expect(withAvatar!.querySelector(".openui-inert.openui-entity .openui-entity-avatar.is-unavailable")).not.toBeNull();
+    expect(withAvatar!.querySelector(".openui-inert.openui-entity canvas.mongle-avatar")).toBeNull();
     // 합성 클릭은 전송·초안·열기 어느 포트에도 닿지 않는다.
     for (const button of rich!.querySelectorAll<HTMLButtonElement>("button")) button.click();
     expect(reply).not.toHaveBeenCalled();

@@ -1,4 +1,4 @@
-import { useOpenUIOpenPort } from "./openui-boundary.js";
+import { useOpenUIEntityAvatarRenderer, useOpenUIOpenPort } from "./openui-boundary.js";
 import { bindChatLinkTooltip } from "./chat-link-tooltip.js";
 import { useMarkdownLinkResolver } from "./markdown-link-boundary.js";
 import { renderMarkdown, type RenderMarkdownOptions } from "@fleet-console/markdown/core";
@@ -168,6 +168,7 @@ export const StreamedMarkdown = React.memo(function StreamedMarkdown({
 }) {
   const inheritedResolveLink = useMarkdownLinkResolver();
   const openPort = useOpenUIOpenPort();
+  const renderEntityAvatar = useOpenUIEntityAvatarRenderer();
   const internalPort = /(?:objective|commodore):/i.test(text) ? openPort : null;
   const resolveLink = React.useMemo<RenderMarkdownOptions["resolveLink"]>(() => {
     if (!internalPort) return inheritedResolveLink;
@@ -308,8 +309,8 @@ export const StreamedMarkdown = React.memo(function StreamedMarkdown({
   React.useEffect(() => {
     const target = root.current;
     if (!target || !openui) return;
-    installOpenUIHydrator(target, openUIHydratorLabels(language), hasReply ? replyPort : null, openPort, hasDraft ? draftPort : null);
-  }, [openui, language, hasReply, replyPort, openPort, hasDraft, draftPort]);
+    installOpenUIHydrator(target, openUIHydratorLabels(language), hasReply ? replyPort : null, openPort, hasDraft ? draftPort : null, renderEntityAvatar);
+  }, [openui, language, hasReply, replyPort, openPort, hasDraft, draftPort, renderEntityAvatar]);
   React.useEffect(() => {
     const target = root.current;
     if (!target || !openui) return;

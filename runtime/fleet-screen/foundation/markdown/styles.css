@@ -1177,6 +1177,10 @@ code.hljs {
   background: var(--control-wash);
   color: var(--text-secondary);
 }
+.openui-entity-avatar.is-custom {
+  background: transparent;
+  overflow: visible;
+}
 .openui-entity-avatar.is-mongle { background: var(--mongle-teal); color: var(--mongle-face); }
 .openui-entity-avatar.is-mongle.is-tone-crimson { background: var(--mongle-crimson); }
 .openui-entity-avatar.is-mongle.is-tone-amber { background: var(--mongle-amber); }

@@ -7,6 +7,7 @@ export type OpenUISendPort = (text: string) => void;
 export type OpenUIDraftPort = (text: string) => void;
 export type OpenUIEntityBadgeTone = "good" | "warn" | "bad" | "wait";
 export type OpenUIIdentityTone = "crimson" | "amber" | "moss" | "teal" | "cerulean" | "indigo" | "plum" | "rose";
+export type OpenUIEntityAvatarState = "idle" | "running" | "decision" | "error";
 export interface OpenUIResolvedEntity {
   /** 사람이 읽는 대상 이름(사령관 별칭·목표 제목·미션 제목·사이트 이름). */
   readonly title: string;
@@ -15,8 +16,10 @@ export interface OpenUIResolvedEntity {
   /** 짧은 상태 배지. */
   readonly badge?: string;
   readonly badgeTone?: OpenUIEntityBadgeTone;
-  /** 사령관 몽글 아바타 톤. */
+  /** 사령관 몽글 아바타 톤(단독 폴백용). */
   readonly avatarTone?: OpenUIIdentityTone;
+  /** 사령관 아바타 상태(선택). 없으면 기본(idle). */
+  readonly avatarState?: OpenUIEntityAvatarState;
   /** 오른쪽 이동 라벨(예: "열기", "보드"). 없으면 기본 열기 라벨. */
   readonly actionLabel?: string;
 }

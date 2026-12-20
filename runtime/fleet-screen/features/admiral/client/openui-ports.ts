@@ -240,12 +240,21 @@ export function useAdmiralOpenUIPort(
                 ? "warn" as const
                 : undefined;
 
+        const avatarState = phase === "error" || phase === "retrying"
+          ? "error" as const
+          : openAsks > 0
+            ? "decision" as const
+            : phase === "turn"
+              ? "running" as const
+              : "idle" as const;
+
         return {
           title,
           subtitle,
           ...(badge ? { badge } : {}),
           ...(badgeTone ? { badgeTone } : {}),
           avatarTone: toneOf(commodoreAvatarKey(target.id)),
+          avatarState,
         };
       }
 

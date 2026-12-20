@@ -12,7 +12,7 @@ import { createElement, Fragment } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 
-import type { OpenUIRenderLabels, OpenUIState, OpenUITone } from "./openui-library.js";
+import type { OpenUIEntityAvatarRenderer, OpenUIRenderLabels, OpenUIState, OpenUITone } from "./openui-library.js";
 
 export interface OpenUIHydratorLabels extends OpenUIRenderLabels {
   /** 뿌리 문장이 아직 오지 않은 블록의 한 줄 보조 글자. */
@@ -22,11 +22,11 @@ export interface OpenUIHydratorLabels extends OpenUIRenderLabels {
   readonly omitted: (count: number) => string;
 }
 
-export type { OpenUIRenderLabels, OpenUIState, OpenUITone };
+export type { OpenUIEntityAvatarRenderer, OpenUIRenderLabels, OpenUIState, OpenUITone };
 
 import type { OpenUIDraftPort, OpenUIOpenPort, OpenUISendPort } from "@fleet-console/openui/actions";
 export { composeChecklistDraft, composeDraft, parseOpenUIOpenTarget, sendableDraft, sendableReply } from "@fleet-console/openui/actions";
-export type { OpenUIDraftPort, OpenUIEntityBadgeTone, OpenUIIdentityTone, OpenUIOpenPort, OpenUIOpenTarget, OpenUIResolvedEntity, OpenUISendPort } from "@fleet-console/openui/actions";
+export type { OpenUIDraftPort, OpenUIEntityAvatarState, OpenUIEntityBadgeTone, OpenUIIdentityTone, OpenUIOpenPort, OpenUIOpenTarget, OpenUIResolvedEntity, OpenUISendPort } from "@fleet-console/openui/actions";
 
 type Library = typeof import("./openui-library.js");
 interface Content {
@@ -40,7 +40,7 @@ interface Mounted {
   content: Content;
 }
 interface Installation {
-  configure(labels: OpenUIHydratorLabels, send: OpenUISendPort | null, open: OpenUIOpenPort | null, draft: OpenUIDraftPort | null): void;
+  configure(labels: OpenUIHydratorLabels, send: OpenUISendPort | null, open: OpenUIOpenPort | null, draft: OpenUIDraftPort | null, renderEntityAvatar: OpenUIEntityAvatarRenderer | null): void;
   dispose(): void;
 }
 
@@ -78,16 +78,17 @@ function loadLibrary(): Promise<Library> {
 }
 
 /** 같은 root에 다시 설치하면 라벨·포트만 갱신해 단추 노드와 초점을 지킨다. */
-export function installOpenUIHydrator(root: Element, nextLabels?: OpenUIHydratorLabels, send?: OpenUISendPort | null, open?: OpenUIOpenPort | null, draft?: OpenUIDraftPort | null): void {
+export function installOpenUIHydrator(root: Element, nextLabels?: OpenUIHydratorLabels, send?: OpenUISendPort | null, open?: OpenUIOpenPort | null, draft?: OpenUIDraftPort | null, renderEntityAvatar?: OpenUIEntityAvatarRenderer | null): void {
   const existing = installations.get(root);
   if (existing) {
-    existing.configure(nextLabels ?? DEFAULT_OPENUI_LABELS, send ?? null, open ?? null, draft ?? null);
+    existing.configure(nextLabels ?? DEFAULT_OPENUI_LABELS, send ?? null, open ?? null, draft ?? null, renderEntityAvatar ?? null);
     return;
   }
   let labels = nextLabels ?? DEFAULT_OPENUI_LABELS;
   let port = send ?? null;
   let openPort = open ?? null;
   let draftPort = draft ?? null;
+  let entityAvatarRenderer = renderEntityAvatar ?? null;
   let disposed = false;
   const generations = new WeakMap<HTMLElement, number>();
   // 제거된 블록도 찾을 수 있도록 설치마다 소유 블록을 추적한다. 전역 맵은 약한 참조만 갖는다.
@@ -117,7 +118,7 @@ export function installOpenUIHydrator(root: Element, nextLabels?: OpenUIHydrator
       key: final ? original : "streaming",
       fallback,
       children: createElement(Fragment, null,
-        createElement(card.library.OpenUIView, { source: card.source, final, labels, send: port, open: openPort, draft: draftPort }),
+        createElement(card.library.OpenUIView, { source: card.source, final, labels, send: port, open: openPort, draft: draftPort, renderEntityAvatar: entityAvatarRenderer }),
         card.omitted > 0 && createElement("div", { className: "openui-omitted" }, labels.omitted(card.omitted))),
     }));
   };
@@ -180,11 +181,12 @@ export function installOpenUIHydrator(root: Element, nextLabels?: OpenUIHydrator
   });
   observer.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-openui-source", "data-openui-final"] });
   installations.set(root, {
-    configure(next, send, open, draft) {
+    configure(next, send, open, draft, nextEntityAvatar) {
       labels = next;
       port = send;
       openPort = open;
       draftPort = draft;
+      entityAvatarRenderer = nextEntityAvatar;
       for (const block of mine) {
         const mounted = roots.get(block);
         if (mounted) paint(mounted);
