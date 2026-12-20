@@ -15,7 +15,7 @@ Before scoping a visual bug, compare the affected view side by side with a worki
 |---|---|
 | Browser UI | [Build and serve](references/setup.md) → [Fleet Browser](references/fleet-browser.md). Only use [agent-browser](references/agent-browser.md) for the listed exceptions. Record which capability the check needs. |
 | Electron windows, native input, packaged app | [Desktop](references/desktop.md). A web pass missed bugs in the native view layered above the page. |
-| An existing board, conversation, large group or first boot | [Seed profiles](references/seed.md) or [migration and onboarding](references/setup.md#first-start-with-existing-data) |
+| An existing board, Admiral task or question, conversation, large group or first boot | [Seed profiles](references/seed.md) or [migration and onboarding](references/setup.md#first-start-with-existing-data) |
 | Agent launch, tools or provider traffic | [Claude state](references/claude-state.md), [fake turns](references/setup.md#no-cost-fake-claude), [real routing](references/live-agent-prompt-testing.md) |
 | A transient frame, wrong hit, theme or FPS difference | [Compare what the person saw](references/verification.md) |
 | Fleet Mobile on iOS or Android | [Build, launch and pair the native app](references/mobile-shell.md). A narrow browser doesn't exercise it. |

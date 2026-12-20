@@ -6,6 +6,28 @@ Observe the starting state, perform the action and verify its effect. Close only
 
 If Fleet Browser is unavailable, retry when available or report the gap. A failed check or missing observation alone never justifies switching. Use [agent-browser](agent-browser.md) only for the four operations Fleet Browser cannot perform.
 
+## A late response overwrites a newer event
+
+Use two tabs on the same isolated Console. Leave the shared cookie alone. A normal write first confirms both views update. Then hold one **response** in A after the server has read or committed the old value. Delaying the request itself can reverse the writes.
+
+For example, with the [Admiral seed](seed.md#restore-an-admiral-question), POST `{"cape":"aurora"}` to `/api/v1/admiral/style` in B. In A open Seed 1. To pause just the next `POST /api/v1/admiral/state` result while events keep flowing, run this in A, then return to Admiral.
+
+```js
+const read = Response.prototype.json;
+Response.prototype.json = async function (...args) {
+  if (!this.url.endsWith("/api/v1/admiral/state")) return read.apply(this, args);
+  Response.prototype.json = read;
+  const state = await read.apply(this, args);
+  window.heldCape = state.style.cape;
+  await new Promise(resolve => { window.releaseState = resolve; });
+  return state;
+};
+```
+
+Confirm `window.heldCape` is `aurora`.
+
+In B save `hero` through the same style route. Before releasing A, observe its `style` event and the new `data-star-cape` on the avatar. Call `window.releaseState()`, then compare both tabs and a fresh GET of the style **before** reloading. A reload alone can hide the rollback. Reload A after the check to discard the hook even if the request never fired. For an in-flight save, hold its acknowledgement instead. For retry behavior, fail one request transiently and check eventual agreement.
+
 ## Two local presence peers
 
 Two tabs on the same loopback Console appeared as one device. For two rendered views of distinct local peers, connect the first tab, expire only this test run's `fleet_presence_<port>` cookie at `Path=/console`, then open the second tab to generate a fresh key. Look for distinct `selfId` values in the two `presence:devices` frames after connecting or reconnecting. The cookie is shared, so a reconnect can collapse the pair again.

@@ -22,8 +22,9 @@ export const PROFILES = {
   details: { ...objectives, objectives: 1, activity: true, details: true },
   // Person inbox: one criteria proposal, one review, one open follow-up, one ask. No section, no transcript.
   inbox: { commodores: 1, theaters: 1, objectives: 0, inbox: true },
+  admiral: { commodores: 1, theaters: 0, objectives: 0, offline: true },
   // Restored reply links in both conversations; two unlaunched boards, no agent turn.
-  replies: { commodores: 2, theaters: 0, objectives: 0, replies: true },
+  replies: { commodores: 2, theaters: 0, objectives: 0, offline: true },
   // Two commodores, one taskforce, no theater. Creation wakes members, so the owned fake agent is required.
   taskforce: { commodores: 2, theaters: 0, objectives: 0, taskforce: true },
   // Fixed shape: 1 commodore, 1 theater, commenced objectives with synthetic commander and member turns (ledger.mjs). No count overrides.

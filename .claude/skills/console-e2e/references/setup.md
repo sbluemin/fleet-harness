@@ -20,6 +20,12 @@ node "$S/isolated-env.mjs" --run-dir "$R" --fresh \
 
 Run `serve` as a managed background command. `--fresh` catches a previous pass's state; omit it for later commands on that slot, including a restart or launch after offline seeding. The short path matters: on macOS a deeply nested `TMPDIR` truncated the Unix socket used by `tsx` and concurrent helpers collided. On 2026-12-13 a long scratch path produced `listen EINVAL` at `tsx-501/<pid>.pipe` even for `--dry-run`. `node --import tsx` loaded the same onboarding keys without that CLI socket. Keep probes and screenshots in the scratchpad.
 
+Running `serve --help` starts a server. The entry point in `runtime/fleet-core/core/host/bootstrap/console-lifecycle.ts` handles `serve` before parsing options. Run help inside the wrapper on an initialized test run or a separate directory so the seed's `--fresh` check still passes.
+
+```bash
+node "$S/isolated-env.mjs" --run-dir "$R" -- node "$W/runtime/fleet-console/dist/cli.mjs" --help
+```
+
 ### Keep the real home out
 
 Changing only `FLEET_CONSOLE_DATA_DIR` left `FLEET_DATA_DIR` pointing at the person's store. First access can **move** legacy settings. The [wrapper](../scripts/isolated-env.mjs) sets `HOME`, `TMPDIR`, Fleet root, Console, Desktop and Claude directories together. `--check` previews them. It links just Node, requested `--bin` tools and system paths; add `--bin pnpm` for workspace helpers. This also keeps interactive shell history in the run. It isn't a network or Keychain sandbox. See [Claude state](claude-state.md) and `docs/fleet-development-reference.md` §5.

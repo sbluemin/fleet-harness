@@ -4,6 +4,8 @@ Read reviews, inline and top-level comments, the editable summary and PR-body re
 
 Documentation-only diffs skip waiting (`docs_only`); for other work see [measured verification](#measured-verification-route). Examples in prose count as documentation; bundled executable scripts and config changes don't. Consider findings already present using [review judgment](judgment.md).
 
+If expected checks never appear, or the base moves during the wait, refresh `gh pr view <number> --json headRefOid,mergeable,mergeStateStatus` before another long poll. A conflict kept checks from starting for ten minutes. Follow the [mergeability guidance](merge-and-cleanup.md#a-textually-clean-merge-can-break-a-consumer) for that head.
+
 ## Measured-verification route
 
 Completed Objective verification can also skip waiting (`measured_verification`). Map affected criteria to the checked revision, real execution, raw sources and results. A mock isn't a real-app check; a document walkthrough isn't a representative model run. Check coverage again after edits.
