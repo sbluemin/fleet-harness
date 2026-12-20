@@ -60,6 +60,7 @@ export interface NativeMenuLabels {
   readonly companionBottomSafeMargin: string;
   readonly companionRemoteIndicator: string;
   readonly companionAlwaysShowNametag: string;
+  readonly companionHideAdmiral: string;
   readonly companionHideOnFullScreen: string;
   readonly companionStillOnBattery: string;
   readonly companionCommandReactions: string;
@@ -115,6 +116,7 @@ export function resolveNativeMenuLabels(locale?: string | null): NativeMenuLabel
       companionBottomSafeMargin: "하단 입력줄 안전 여백",
       companionRemoteIndicator: "원격 서버 미세 표식",
       companionAlwaysShowNametag: "사령관 이름 항상 표시",
+      companionHideAdmiral: "제독 숨기기",
       companionHideOnFullScreen: "전체화면 앱 위에서 자동 숨기기",
       companionStillOnBattery: "배터리 사용 시 가만히 전환",
       companionCommandReactions: "지휘 이벤트 반응",
@@ -164,6 +166,7 @@ export function resolveNativeMenuLabels(locale?: string | null): NativeMenuLabel
     companionBottomSafeMargin: "Bottom Input Safe Margin",
     companionRemoteIndicator: "Remote Server Indicator",
     companionAlwaysShowNametag: "Always Show Commodore Names",
+    companionHideAdmiral: "Hide Admiral",
     companionHideOnFullScreen: "Auto-Hide Over Full-Screen Apps",
     companionStillOnBattery: "Switch to Still on Battery",
     companionCommandReactions: "Command Event Reactions",
@@ -313,6 +316,12 @@ export function buildCompanionMenuItems(
         type: "checkbox",
         checked: prefs.remoteIndicatorEnabled,
         click: () => companion.setPreferences?.({ remoteIndicatorEnabled: !prefs.remoteIndicatorEnabled }),
+      });
+      items.push({
+        label: labels.companionHideAdmiral,
+        type: "checkbox",
+        checked: prefs.hideAdmiral === true,
+        click: () => companion.setPreferences?.({ hideAdmiral: !prefs.hideAdmiral }),
       });
       items.push({
         label: labels.companionHideOnFullScreen,

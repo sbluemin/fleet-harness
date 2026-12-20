@@ -252,11 +252,10 @@ export interface DesktopCompanionShortcutState {
   readonly status: DesktopCompanionShortcutStatus;
 }
 
-/** 컴패니언에서 메인 창을 열 때 사령관·목표 대신 세울 화면 — 지금은 모델 페이지(그 탭)뿐이다. */
-export interface DesktopCompanionMainWindowScreen {
-  readonly surface: "models";
-  readonly section?: "pool" | "providers";
-}
+/** 컴패니언에서 메인 창을 열 때 사령관·목표 대신 세울 화면. */
+export type DesktopCompanionMainWindowScreen =
+  | { readonly surface: "models"; readonly section?: "pool" | "providers" }
+  | { readonly surface: "admiral" };
 
 export interface DesktopCompanionDraft {
   readonly text: string;

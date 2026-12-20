@@ -291,11 +291,13 @@ export function useAdmiralDecisionDock({
   delegations,
   language,
   requestedAsk = null,
+  quickAnswersWhenExpanded = false,
   onEnded,
 }: {
   readonly delegations: readonly AdmiralDelegation[];
   readonly language: AdmiralLanguage;
   readonly requestedAsk?: AdmiralAskFocusRequest | null;
+  readonly quickAnswersWhenExpanded?: boolean;
   readonly onEnded?: (message: string) => void;
 }): AdmiralDecisionDock | null {
   const t = getAdmiralT(language);
@@ -467,7 +469,7 @@ export function useAdmiralDecisionDock({
         <span className="commodore-decision-title-text">{open ? collapseLabel : heading}</span>
         <ChevronGlyph direction="up" className="commodore-decision-title-chev" />
       </button>
-      {!open ? (
+      {!open || quickAnswersWhenExpanded ? (
         <AdmiralQuickAnswer
           key={current.key}
           item={current}

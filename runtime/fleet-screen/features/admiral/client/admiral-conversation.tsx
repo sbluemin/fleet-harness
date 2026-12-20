@@ -22,6 +22,8 @@ import { composerAttachmentNoticeText, composerT } from "../../execution/client/
 import { ComposerQuoteTray } from "../../execution/client/composer-primitives/quote-tray.js";
 import { CaptionTipHost } from "../../workspace/client/components/caption-actions.js";
 import { focusComposerDomElement, useRegisterStageComposer } from "../../workspace/client/conversation/conversation-composer-focus.js";
+import { captureConversationPosition } from "../../execution/client/agent/chat/group/conversation-position.js";
+import { CompanionResumeButton } from "../../workspace/client/components/companion-resume-button.js";
 import { useConversationDockHeight } from "../../workspace/client/conversation/conversation-dock-height.js";
 import { CHROME_DISCONNECTED_CODE } from "../../browser/client/fleet-chrome-recovery.js";
 import { FleetChromeRecoveryNote } from "../../browser/client/fleet-chrome-recovery-note.js";
@@ -67,6 +69,8 @@ import { getAdmiralT, type AdmiralLanguage } from "./i18n.js";
 import { delegationObjectives, renderAdmiralOpenUIEntityAvatar, useAdmiralOpenUIPort } from "./openui-ports.js";
 
 export interface AdmiralConversationBodyProps {
+  readonly quickAnswersWhenExpanded?: boolean;
+  readonly readingPosition?: AgentConversationProps["readingPosition"];
   readonly language: AdmiralLanguage;
 }
 
@@ -326,7 +330,7 @@ function AdmiralClearButton({
  * `.objectives-commodore-conversation`·`useCommodoreChatWidth()`·`CommodoreChatWidthButton`·
  * 공용 슬래시 덱 입력(`CommodoreReferenceInput`)·컴포저 프리미티브(`ComposerSendButton`, `ComposerQuoteTray`, `useConversationDockHeight`)를 공유한다.
  */
-export function AdmiralConversationBody({ language }: AdmiralConversationBodyProps) {
+export function AdmiralConversationBody({ language, readingPosition, quickAnswersWhenExpanded }: AdmiralConversationBodyProps) {
   const t = getAdmiralT(language);
   const ct = getCommodoreT(language);
   const compT = composerT(language);
@@ -422,6 +426,7 @@ export function AdmiralConversationBody({ language }: AdmiralConversationBodyPro
     delegations,
     language,
     requestedAsk: snap.requestedAsk,
+    quickAnswersWhenExpanded,
     onEnded: (message) => setAdmiralError(message),
   });
   const decisionShell = Conversation !== undefined && Conversation !== null;
@@ -715,6 +720,11 @@ export function AdmiralConversationBody({ language }: AdmiralConversationBodyPro
           onKeyDown={handleKeyDown}
         />
         <div className="objectives-commodore-composer-actions">
+          <CompanionResumeButton target={(button) => {
+            const log = button.closest(".admiral-conversation-shell")?.querySelector<HTMLElement>('[role="log"]');
+            const position = log && captureConversationPosition(log);
+            return position && /^a\d+$/u.test(position.entryId) ? { kind: "admiral", position } : { kind: "admiral" };
+          }} />
           <AdmiralClearButton
             language={language}
             disabled={snap.transcript.length === 0 || snap.sending}
@@ -762,6 +772,7 @@ export function AdmiralConversationBody({ language }: AdmiralConversationBodyPro
               <Conversation
                 inheritAccent
                 entries={entries}
+                readingPosition={readingPosition}
                 participants={participants}
                 speakerMarks={false}
                 speakerNames={false}
