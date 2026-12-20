@@ -2286,7 +2286,7 @@ export async function sendMessageToAdmiralInWorld(text: string): Promise<{ reado
   const trimmed = text.trim();
   if (!trimmed) return { ok: false, error: "empty" };
   try {
-    const ok = await sendAdmiralMessage(trimmed, activeLocale(), { includeSteerQuote: false });
+    const ok = await sendAdmiralMessage(trimmed, activeLocale());
     if (ok) return { ok: true };
     return { ok: false, error: readAdmiralSnapshot().error ?? "send_failed" };
   } catch (err) {

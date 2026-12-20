@@ -29,7 +29,6 @@ import {
   readAdmiralStyle,
   sendAdmiralMessage,
   setAdmiralRailOpen,
-  setAdmiralSteerQuote,
   toggleAdmiralRail,
 } from "../client/admiral-state.js";
 import { AdmiralActivityPanel } from "../client/admiral-activity-panel.js";
@@ -147,9 +146,8 @@ describe("admiral client state, ask answering, proactive report, and @-reference
     expect(calls.filter((c) => c.path === "/admiral/state").length).toBeGreaterThan(stateCallsBefore);
   });
 
-  it("sends @-references with U+FFFC intact, omits empty references, isolates OpenUI replies from steerQuote, and restores quote on rejection", async () => {
+  it("sends @-references with U+FFFC intact and omits empty references", async () => {
     const sentBodies: Record<string, unknown>[] = [];
-    let shouldFail = false;
 
     setupHarness(async (path, init) => {
       const body = init?.body ? JSON.parse(String(init.body)) as Record<string, unknown> : {};
@@ -158,7 +156,6 @@ describe("admiral client state, ask answering, proactive report, and @-reference
       }
       if (path === "/admiral/message") {
         sentBodies.push(body);
-        if (shouldFail) return Response.json({ error: "invalid_request" }, { status: 400 });
         return Response.json({ ok: true });
       }
       return Response.json(makeState());
@@ -169,8 +166,7 @@ describe("admiral client state, ask answering, proactive report, and @-reference
     expect(sentBodies[0]).toEqual({ text: "상태 알려줘", language: "ko" });
     expect("references" in sentBodies[0]!).toBe(false);
 
-    // 2. Message with @-references preserves U+FFFC, normalizes wire references (strips plugin `label`), and strips U+FFFC from steer quote
-    setAdmiralSteerQuote({ label: `보리 ${CONVERSATION_REFERENCE_MARK} 작업`, delegationId: "del-q" });
+    // 2. Message with @-references preserves U+FFFC and normalizes wire references (strips plugin `label`)
     const refText = `${CONVERSATION_REFERENCE_MARK} 와 ${CONVERSATION_REFERENCE_MARK} 그리고 ${CONVERSATION_REFERENCE_MARK} 확인해 줘`;
     expect(await sendAdmiralMessage(refText, "ko", {
       references: [
@@ -180,7 +176,7 @@ describe("admiral client state, ask answering, proactive report, and @-reference
       ],
     })).toBe(true);
     expect(sentBodies[1]).toEqual({
-      text: `[보리  작업]\n${refText}`,
+      text: refText,
       language: "ko",
       references: [
         { kind: "commodore", id: "01234567-89ab-cdef-0123-456789abcdef" },
@@ -189,27 +185,6 @@ describe("admiral client state, ask answering, proactive report, and @-reference
       ],
     });
     expect(String(sentBodies[1]!.text).split(CONVERSATION_REFERENCE_MARK).length - 1).toBe(3);
-
-    // 3. Steer quote with taskId sends top-level taskId & delegationId while preserving visible [label] text
-    setAdmiralSteerQuote({ label: "🔐 인증 체계 정비", taskId: "task-1", delegationId: "del-1" });
-    expect(await sendAdmiralMessage("범위 조정해 줘", "ko")).toBe(true);
-    expect(sentBodies[2]).toEqual({
-      text: "[🔐 인증 체계 정비]\n범위 조정해 줘",
-      language: "ko",
-      taskId: "task-1",
-      delegationId: "del-1",
-    });
-
-    // 4. OpenUI button reply (`includeSteerQuote: false`) never gets polluted by an active steerQuote
-    setAdmiralSteerQuote({ label: "보리 · 작업 조정", taskId: "task-1", delegationId: "del-1" });
-    expect(await sendAdmiralMessage("옵션 A로 진행", "ko", { includeSteerQuote: false })).toBe(true);
-    expect(sentBodies[3]).toEqual({ text: "옵션 A로 진행", language: "ko" });
-    expect(readAdmiralSnapshot().steerQuote?.delegationId).toBe("del-1");
-
-    // 5. Rejection restores steerQuote so user does not lose context
-    shouldFail = true;
-    expect(await sendAdmiralMessage("조정 요청", "ko")).toBe(false);
-    expect(readAdmiralSnapshot().steerQuote?.delegationId).toBe("del-1");
   });
 
   it("tracks proactive report delegation IDs across live streaming and confirmed transcript, and normalizes multi-objective delegations & asks", async () => {

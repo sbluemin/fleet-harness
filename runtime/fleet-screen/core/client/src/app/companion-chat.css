@@ -1468,10 +1468,6 @@
   display: block;
 }
 
-.companion-admiral .fc-composer-capsule:has(> .admiral-quote-tray-wrap) {
-  flex-wrap: wrap;
-}
-
 .companion-chat-identity .companion-chat-switcher-menu {
   pointer-events: auto;
 }

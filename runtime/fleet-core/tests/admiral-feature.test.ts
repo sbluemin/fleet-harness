@@ -1231,14 +1231,6 @@ describe("experimental Admiral feature contract", () => {
     expect(admiral.store.transcriptRead({ taskId: chosen }).entries).toEqual([
       expect.objectContaining({ kind: "message", text: "Please check the v2.1 release gate with Orion" }),
     ]);
-    harness.setBody({ text: "Adjust the release date", taskId: chosen, delegationId: "wrong" });
-    await msgRoute.handler({ req: harness.req("POST"), res: harness.res(), pathname: ADMIRAL_API_PATHS.message });
-    expect(harness.writes.at(-1)?.status).toBe(400);
-    harness.setBody({ text: "Adjust the release date", taskId: chosen, delegationId: createdDelegationId });
-    await msgRoute.handler({ req: harness.req("POST"), res: harness.res(), pathname: ADMIRAL_API_PATHS.message });
-    await admiral.runtime.waitForIdle();
-    expect(sentWirePrompts.at(-1)).toContain(chosen);
-    expect(admiral.store.transcriptRead().entries.findLast((row) => row.kind === "message")?.text).toBe("Adjust the release date");
 
     // 4. Tool contract checks in the switched session: search, empty search, anchor context, and bounded trace.
     const searchTool = capturedTools.find((t) => t.name === "admiral_search_conversation")!;

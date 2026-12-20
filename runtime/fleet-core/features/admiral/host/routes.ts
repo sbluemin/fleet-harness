@@ -53,8 +53,6 @@ const transcriptSchema = z.object({
   before: z.number().int().min(1).optional(),
 }).strict();
 const messageSchema = z.object({
-  taskId: z.string().min(1).max(128).optional(),
-  delegationId: z.string().min(1).max(128).optional(),
   references: messageReferencesSchema.optional(),
   attachmentIds: z.array(z.uuid()).max(MAX_COMMODORE_MESSAGE_IMAGES).optional(),
   text: z.string().trim().min(1).max(MAX_ADMIRAL_TRANSCRIPT_TEXT),
@@ -260,22 +258,13 @@ export function createAdmiralRoutes(deps: AdmiralRoutesDeps): readonly AdmiralRo
       ADMIRAL_API_PATHS.message,
       "Send the person's message to Admiral with optional images and inline references to Commodores, their Objectives, installed plugins, tools or default-space tabs.",
       messageSchema,
-      async ({ text, language, references = [], taskId, delegationId, attachmentIds }, req) => {
+      async ({ text, language, references = [], attachmentIds }, req) => {
         if (references.some((ref) => typeof ref !== "string" && ref.kind === "tool" && ref.id === "computer")) {
           if (!await computerReferenceAllowed(deps.composerTools, req)) throw new Error("invalid_context_reference");
           if (!deps.isEnabled()) throw new Error("admiral_disabled");
         }
         const message = resolveAdmiralMessage(deps, text, references);
-        if (delegationId && !taskId) throw new Error("invalid_context_reference");
-        if (taskId) {
-          const task = deps.store.getTask(taskId);
-          const byId = new Map(deps.store.listDelegations().map((item) => [item.id, item]));
-          if (!task || isClearedTask(task, byId, deps.store.readState())
-            || (delegationId && !task.delegationIds.includes(delegationId))) {
-            throw new Error("invalid_context_reference");
-          }
-        }
-        return deps.runtime.sendMessage(message.text, language, message.references, taskId ? { taskId, delegationId } : undefined, attachmentIds);
+        return deps.runtime.sendMessage(message.text, language, message.references, attachmentIds);
       },
     ),
     post(

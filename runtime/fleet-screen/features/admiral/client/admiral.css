@@ -128,15 +128,12 @@
   caret-color: var(--conversation-accent);
 }
 
-.admiral-quote-tray-wrap .fc-composer-quote,
 .admiral-conversation-shell .commodore-decision-quick.is-primary,
 .admiral-conversation-shell .commodore-decision-card .group-card-choice.is-on {
   background: color-mix(in oklab, var(--conversation-accent) 12%, transparent);
   color: var(--conversation-accent);
 }
 
-.admiral-quote-tray-wrap .fc-composer-quote__kind,
-.admiral-quote-tray-wrap .fc-composer-quote__open:hover:not(:disabled) .fc-composer-quote__excerpt,
 .admiral-conversation-shell .commodore-decision-kind.is-ask,
 .admiral-conversation-shell .commodore-decision-title-chev {
   color: var(--conversation-accent);
@@ -145,11 +142,6 @@
 .admiral-conversation-shell .commodore-decision-card .group-card-send:not(.is-quiet) {
   background: var(--brass);
   color: var(--text-on-brass);
-}
-
-.admiral-quote-tray-wrap {
-  width: 100%;
-  flex-basis: 100%;
 }
 
 .admiral-entry--delegation {
@@ -311,10 +303,6 @@
 
 .admiral-activity-search .commodore-objective-panel-filter-dot {
   background: var(--conversation-accent);
-}
-
-.admiral-detail-topbar-actions .command-board-link-btn {
-  color: var(--conversation-accent);
 }
 
 /* ── 3. 우측 활동 패널 (태스크 → 사령관 → 목표 계층 · 상세 시트) ───────── */
@@ -637,12 +625,6 @@
 .admiral-rail-status-dot.is-attention { background: var(--warn); }
 .admiral-rail-status-dot.is-failed { background: var(--coral); }
 .admiral-rail-status-dot.is-cancelled { background: var(--text-tertiary); }
-
-.admiral-detail-topbar-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
 
 .admiral-detail-summary,
 .admiral-sheet-ask {
