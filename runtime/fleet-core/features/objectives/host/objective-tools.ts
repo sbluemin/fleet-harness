@@ -359,7 +359,7 @@ export function createObjectiveMcpTools(ctx: ObjectivesFeatureDeps, store: Objec
             ...(args.members ? { members: stored.members.map(({ id, role, brief, launch }) => ({ id, role, ...(brief ? { brief: storedText(brief) } : {}), launch })) } : {}),
           } } : {}) });
       }),
-    commanderTool("add_mission", `Add a mission — title, text, prerequisites (each an n or missionId on the board, with optional why), and optionally its member by roster id or role; none means the Commander. A mission added without prerequisites is ready at once. The returned n is its number until the Commander's next read. ${BOARD_REFERENCES}`,
+    commanderTool("add_mission", `Add a mission — title (max ${missionTitleSchema.maxLength} chars), text (max ${missionTextSchema.maxLength} chars), prerequisites (each an n or missionId on the board, with optional why), and optionally its member by roster id or role; none means the Commander. A mission added without prerequisites is ready at once. The returned n is its number until the Commander's next read. ${BOARD_REFERENCES}`,
       z.object({ title: missionTitleSchema, text: missionTextSchema, prerequisites: z.array(prerequisiteRef).max(MAX_PREREQUISITES).optional(), member: memberReference.optional() }).strict(),
       (args, objective) => {
         const prerequisites = prerequisitesOf(objective, args.prerequisites ?? []);
@@ -393,7 +393,7 @@ export function createObjectiveMcpTools(ctx: ObjectivesFeatureDeps, store: Objec
         const placed = store.consultAsk(objective.id, { question: args.question, ...(args.missionId ? { missionId: args.missionId } : {}) });
         return text({ ok: true, consultId: placed.consultation.id });
       }),
-    commanderTool("enlist", `Add members to the roster, each a role and an optional brief. A new member has no session until mustered. The person's launch selections are protected; do not enlist a replacement to bypass them — use consult_ask instead.`,
+    commanderTool("enlist", `Add members to the roster, each a role and an optional brief (max ${memberBriefSchema.maxLength} chars). A new member has no session until mustered. The person's launch selections are protected; do not enlist a replacement to bypass them — use consult_ask instead.`,
       z.object({ members: z.array(rosterMember).min(1).max(MAX_MEMBERS) }).strict(),
       async ({ members }, before, _caller, context) => {
         // 모델 제안을 모두 확인한 뒤에 더한다 — 한 명이라도 거절되면 아무도 더하지 않는다.
