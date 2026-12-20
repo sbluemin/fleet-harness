@@ -7,6 +7,7 @@ import {
 import type { AdmiralCommodorePort, AdmiralObjectiveDetail, AdmiralObjectivesPort } from "./ports.js";
 import { maskSensitiveText } from "./reports.js";
 import type { AdmiralStore, DelegationTracking } from "./store.js";
+import { isDelegationHistory } from "./tasks.js";
 
 export function linkedIds(item: AdmiralDelegation): string[] {
   return item.objectives?.map((row) => row.objectiveId) ?? [];
@@ -398,7 +399,7 @@ export function createDelegationMonitor(deps: {
       ? ask.admiralDelegationId === item.id
       : !!ask.objectiveId && ids.has(ask.objectiveId)
         && !store.listDelegations().some((other) => other.id !== item.id && other.commodoreId === item.commodoreId
-          && other.status !== "completed" && other.status !== "cancelled" && linkedIds(other).includes(ask.objectiveId!))
+          && other.status !== "completed" && other.status !== "cancelled" && !isDelegationHistory(other) && linkedIds(other).includes(ask.objectiveId!))
     ).map(visibleAsk);
     const snapshot = (delegation: AdmiralDelegation) => ({
       delegation, commodorePhase: read?.phase ?? "off", openAsks, replies, objectives,

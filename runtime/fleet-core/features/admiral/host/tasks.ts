@@ -126,7 +126,7 @@ export function isDelegationUnresolved(delegation: DelegationAttentionFields): b
   return isDelegationActive(delegation) || delegationNeedsAttention(delegation);
 }
 
-/** 열린 질문 없이 멈춘 실패·확인 대기 위임. 재시도·범위 제외·대체의 대상이다. */
+/** 열린 질문 없이 멈춘 실패·확인 대기 위임. 같은 대상의 나중 완료로 자동 대체되는 대상이다. */
 export function isDelegationStalled(delegation: Pick<AdmiralDelegation, "status" | "recoveredBy" | "excludedAt" | "openAsks">): boolean {
   return (delegation.status === "failed" || delegation.status === "waiting_input")
     && !isDelegationHistory(delegation) && !delegation.openAsks?.length;
