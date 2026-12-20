@@ -20,6 +20,66 @@ import { setContextFlyout, useContextRailState } from "./context-rail/store.js";
 /** 데스크톱 아바타 헤더의 대표(사령관·지휘관·태스크포스) 무대 크기. */
 const LEAD_AVATAR_SIZE = 80;
 
+/** 첫 등장 전환 — 무대가 떠난 자리에서 제자리로 오르고, 이름표는 무대가 거의 닿을 무렵 피어난다. */
+const ENTRANCE_RISE_MS = 720;
+const ENTRANCE_PILL_DELAY_MS = 440;
+const ENTRANCE_PILL_MS = 320;
+/** `--ease-glide` 와 같은 곡선 — 천천히 떠올라 고르게 내려앉는다. Web Animations 는 CSS 변수를 읽지 못해 값으로 둔다. */
+const ENTRANCE_EASING = "cubic-bezier(0.4, 0.14, 0.2, 1)";
+
+function entranceReduced(doc: Document): boolean {
+  if (doc.documentElement.dataset.reduceMotion === "on") return true;
+  const win = doc.defaultView;
+  return typeof win?.matchMedia === "function" && win.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
+/**
+ * 헤더가 처음 설 때 한 번 — `entranceFrom` 이 준 자리·크기에서 무대를 제자리로 옮기고(FLIP: transform 만 쓰고 배치는 건드리지 않는다),
+ * 아래 이름표를 이어서 피워 낸다. 출발 자리는 마운트 때 한 번만 읽고 붙들어 둔다(개발 모드의 효과 재실행에도 같은 자리에서 다시 시작한다).
+ */
+function useAvatarHeaderEntrance(headerRef: RefObject<HTMLDivElement | null>, entranceFrom: ConversationAvatarHeaderConfig["entranceFrom"]): void {
+  const readOrigin = useRef(entranceFrom);
+  readOrigin.current = entranceFrom;
+  const origin = useRef<DOMRectReadOnly | null | undefined>(undefined);
+  useLayoutEffect(() => {
+    const header = headerRef.current;
+    if (!header) return;
+    if (origin.current === undefined) {
+      try {
+        origin.current = readOrigin.current?.() ?? null;
+      } catch {
+        origin.current = null;
+      }
+    }
+    const from = origin.current;
+    if (from === null || from.width <= 0 || from.height <= 0 || typeof header.animate !== "function" || entranceReduced(header.ownerDocument)) return;
+    const stage = header.querySelector<HTMLElement>(":scope > .conversation-avatar-stage");
+    if (!stage) return;
+    const to = stage.getBoundingClientRect();
+    if (to.width <= 0 || to.height <= 0) return;
+    const dx = from.left + from.width / 2 - (to.left + to.width / 2);
+    const dy = from.top + from.height / 2 - (to.top + to.height / 2);
+    const scale = from.width / to.width;
+    if (Math.abs(dx) < 1 && Math.abs(dy) < 1 && Math.abs(scale - 1) < 0.01) return;
+    const animations: Animation[] = [
+      stage.animate(
+        [{ transform: `translate(${dx}px, ${dy}px) scale(${scale})` }, { transform: "none" }],
+        { duration: ENTRANCE_RISE_MS, easing: ENTRANCE_EASING },
+      ),
+    ];
+    const pill = header.querySelector<HTMLElement>(":scope > .conversation-pill");
+    if (pill) {
+      animations.push(pill.animate(
+        [{ opacity: 0, transform: "translateY(-6px) scale(0.94)" }, { opacity: 1, transform: "none" }],
+        { duration: ENTRANCE_PILL_MS, delay: ENTRANCE_PILL_DELAY_MS, easing: ENTRANCE_EASING, fill: "backwards" },
+      ));
+    }
+    return () => {
+      for (const animation of animations) animation.cancel();
+    };
+  }, [headerRef]);
+}
+
 export interface ResolvedObjectiveRosterMember {
   readonly id: string;
   readonly name: string;
@@ -313,6 +373,7 @@ export function ConversationAvatarHeader({
   const headerRef = useRef<HTMLDivElement | null>(null);
   const rosterTriggerRef = useRef<HTMLButtonElement | null>(null);
   const contextRailFlyout = useContextRailState().flyout;
+  useAvatarHeaderEntrance(headerRef, config.entranceFrom);
 
   const closeRoster = useCallback(() => setRosterOpen(false), []);
   const toggleRoster = useCallback(() => {

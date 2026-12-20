@@ -42,6 +42,7 @@ import { createComposerAttachments } from "../../execution/client/composer-primi
 import { discardComposerAttachment, uploadComposerAttachment } from "../../execution/client/composer-primitives/attachments.js";
 import { getOptionalScreenStorage } from "../../../core/client/src/runtime/screen-runtime.js";
 import { registerConnectionSwitchReset } from "../../../core/client/src/runtime/store-classification.js";
+import { CHROME_DISCONNECTED_CODE } from "../../browser/client/fleet-chrome-recovery.js";
 
 export const ADMIRAL_SURFACE_ID = "admiral" as const;
 
@@ -279,6 +280,21 @@ export function getAdmiralModelsCapability(): ClientModelsCapability | null {
 
 export function readAdmiralSnapshot(): AdmiralClientSnapshot {
   return snapshot;
+}
+
+/**
+ * 대화 칸에 보이는 기록이 있는가 — 없으면 본문은 첫 화면(`AdmiralWelcomeHero`)을 세우고, 머리 칩·레일의 제독 컨텍스트 카드는 걷는다.
+ * 본문의 빈 상태 판정과 같은 기준이어야 아바타가 첫 화면에서 머리로 올라가는 순간이 한 번에 맞는다.
+ */
+export function hasVisibleAdmiralTranscript(snap: AdmiralClientSnapshot): boolean {
+  if (snap.live.text) return true;
+  return snap.transcript.some((entry) => {
+    if (entry.kind === "message" || entry.kind === "delegation") return true;
+    if (entry.kind === "text") return entry.text.trim().length > 0;
+    if (entry.kind === "result") return entry.outcome === "error" || entry.outcome === "cancelled";
+    if (entry.kind === "tool") return entry.ok === false && entry.error === CHROME_DISCONNECTED_CODE;
+    return false;
+  });
 }
 
 export function subscribeAdmiral(listener: () => void): () => void {

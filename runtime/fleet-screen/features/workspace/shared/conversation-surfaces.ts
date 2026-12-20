@@ -74,6 +74,11 @@ export interface ConversationAvatarHeaderConfig {
   readonly section?: string | null;
   /** 이름에 대표 아바타의 시그니처 색상(말풍선 머리 `SpeakerName` 과 같은 식)을 입힌다. */
   readonly titleTone?: boolean;
+  /**
+   * 헤더가 처음 설 때 아바타 무대가 떠날 자리(뷰포트 좌표의 사각형, 예: 첫 화면 가운데 아바타). 호스트는 헤더가 마운트될 때 한 번만 읽어
+   * 무대를 그 자리·크기에서 제자리로 옮기고(FLIP), 아래 이름표는 이어서 피어나게 한다. 줄인 모션(OS 설정·가벼운 모션)이거나 null 이면 그대로 선다.
+   */
+  readonly entranceFrom?: () => DOMRectReadOnly | null;
 }
 
 export interface ConversationSurfaceDescriptor {
@@ -97,6 +102,11 @@ export interface ConversationSurfaceDescriptor {
    * 생략하거나 null 을 돌려주면 기존 알약 칩(`ConversationPill`)을 그대로 쓴다.
    */
   readonly avatarHeader?: (ctx: ConversationSurfaceContext) => ConversationAvatarHeaderConfig | null;
+  /**
+   * 머리 알약을 걷는다 — 첫 화면처럼 본문이 스스로 주인을 소개하는 동안. 머리 줄의 도구모음·복귀 칩·창 끌기 자리는 그대로 남고,
+   * 본문이 알약을 빌려 쓰는 동안(takeover)이나 알약에 실을 동작(`actions`)·전환 칩이 있으면 알약은 다시 선다. `avatarHeader` 가 서면 무시한다.
+   */
+  readonly headerHidden?: (ctx: ConversationSurfaceContext) => boolean;
   /**
    * 오른쪽 패널 머리의 이름(`title`)을 고치는 길. 함수를 돌려주면 호스트가 그 이름을 Objective 대화 머리와 같은 문법(같은 자리 캐럿 편집,
    * Enter·blur 확정, Esc 취소)으로 고칠 수 있게 하고, 앞뒤 공백을 걷어 비지 않았고 지금 이름과 다른 새 이름만 넘긴다.
