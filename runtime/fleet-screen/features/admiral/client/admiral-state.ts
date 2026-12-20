@@ -3,7 +3,9 @@ import {
   ADMIRAL_API_PATHS,
   ADMIRAL_CHANNEL,
   ADMIRAL_DEFAULT_COORDINATES,
+  ADMIRAL_TASK_RECENT_MS,
   EMPTY_ADMIRAL_RUN_TOTALS,
+  isTaskVisibleByDefault,
   type AdmiralActivityItem,
   type AdmiralAskAnswer,
   type AdmiralCoordinates,
@@ -11,6 +13,7 @@ import {
   type AdmiralEvent,
   type AdmiralLiveEvent,
   type AdmiralStateView,
+  type AdmiralTask,
   type AdmiralTranscriptEntry,
   type AdmiralTranscriptPage,
 } from "@fleet-console/protocol/features/admiral/shared/contracts";
@@ -30,14 +33,34 @@ export const ADMIRAL_SURFACE_ID = "admiral" as const;
 
 export type AdmiralRailView =
   | { readonly kind: "overview" }
-  | { readonly kind: "detail"; readonly delegationId: string };
+  | { readonly kind: "task"; readonly taskId: string; readonly focusDelegationId?: string };
 
 export interface AdmiralSteerQuote {
   readonly label: string;
+  readonly taskId?: string;
   readonly commodoreId?: string;
   readonly commodoreAlias?: string;
   readonly objectiveId?: string;
   readonly delegationId?: string;
+}
+
+const MAX_TIMEOUT_MS = 2_147_483_647;
+
+/** 켜둔 화면에서 완료·취소 태스크가 24시간 경계를 넘는 가장 가까운 시점까지의 대기 시간(ms). */
+export function nextAdmiralTaskExpiryDelayMs(tasks: readonly AdmiralTask[], now = Date.now()): number | null {
+  let nearest: number | null = null;
+  for (const task of tasks) {
+    if (!isTaskVisibleByDefault(task, now)) continue;
+    if (task.status !== "completed" && task.status !== "cancelled") continue;
+    const settledAt = task.completedAt ?? task.updatedAt;
+    const remaining = settledAt + ADMIRAL_TASK_RECENT_MS - now;
+    if (remaining <= 0) continue;
+    if (nearest === null || remaining < nearest) {
+      nearest = remaining;
+    }
+  }
+  if (nearest === null) return null;
+  return Math.min(MAX_TIMEOUT_MS, Math.max(1000, nearest + 250));
 }
 
 export interface AdmiralLiveStream {
@@ -318,6 +341,7 @@ function handleAdmiralEvent(raw: unknown): void {
             star: event.star,
             run: event.run,
             routines: [],
+            tasks: [],
             delegations: [],
             activity: [],
             commodores: [],
@@ -328,6 +352,18 @@ function handleAdmiralEvent(raw: unknown): void {
         state: nextState,
         ...(event.run.phase !== "turn" ? { live: EMPTY_LIVE } : {}),
       });
+      scheduleAutoSettleIfComplete(nextState);
+      break;
+    }
+    case "tasks": {
+      if (!snapshot.state) break;
+      const nextState: AdmiralStateView = {
+        ...snapshot.state,
+        tasks: event.tasks,
+        star: event.star,
+        updatedAt: Date.now(),
+      };
+      update({ state: nextState });
       scheduleAutoSettleIfComplete(nextState);
       break;
     }
@@ -658,7 +694,7 @@ export function toggleAdmiralRail(
       : { railOpen: true, railView: { kind: "overview" } });
     return;
   }
-  if (snapshot.railView.kind === "detail") {
+  if (snapshot.railView.kind !== "overview") {
     update({ railView: { kind: "overview" } });
     return;
   }
@@ -676,13 +712,34 @@ export function openAdmiralRailOverview(
     : { railOpen: true, railView: { kind: "overview" } });
 }
 
+export function openAdmiralTaskDetail(
+  taskId: string,
+  isDrawerViewport = isCurrentObjectivePanelDrawerLayout(),
+  focusDelegationId?: string,
+): void {
+  const railView: AdmiralRailView = focusDelegationId
+    ? { kind: "task", taskId, focusDelegationId }
+    : { kind: "task", taskId };
+  update(isDrawerViewport
+    ? { railDrawerOpen: true, railView }
+    : { railOpen: true, railView });
+}
+
 export function openAdmiralDelegationDetail(
   delegationId: string,
   isDrawerViewport = isCurrentObjectivePanelDrawerLayout(),
 ): void {
-  update(isDrawerViewport
-    ? { railDrawerOpen: true, railView: { kind: "detail", delegationId } }
-    : { railOpen: true, railView: { kind: "detail", delegationId } });
+  const state = snapshot.state;
+  const owningTask = state?.tasks.find((task) => task.delegationIds.includes(delegationId))
+    ?? (() => {
+      const delegation = state?.delegations.find((item) => item.id === delegationId);
+      return delegation?.taskId ? state?.tasks.find((task) => task.id === delegation.taskId) : undefined;
+    })();
+  if (owningTask) {
+    openAdmiralTaskDetail(owningTask.id, isDrawerViewport, delegationId);
+    return;
+  }
+  openAdmiralRailOverview(isDrawerViewport);
 }
 
 export function setAdmiralSteerQuote(quote: AdmiralSteerQuote | null): void {
