@@ -59,7 +59,7 @@ import {
   loadAdmiralState,
   loadAdmiralTranscript,
   loadOlderAdmiralTranscript,
-  openAdmiralDelegationDetail,
+  openAdmiralDelegationInRail,
   sendAdmiralMessage,
   setAdmiralCoordinates,
   setAdmiralError,
@@ -194,6 +194,29 @@ function AdmiralDelegationEntry({
       : liveDelegation?.attentionReason || liveDelegation?.summary || entry.summary;
   const summaryText = rawSummary && rawSummary !== stateInfo.label ? rawSummary : "";
 
+  const openTarget = () => {
+    if (objectives.length > 1) {
+      openAdmiralDelegationInRail(entry.delegationId);
+    } else if (objectives.length === 1) {
+      const targetCommodoreId = objectives[0]!.commodoreId ?? (!isTaskforce ? entry.commodoreId : undefined);
+      if (nav?.openObjective) {
+        nav.openObjective(objectives[0]!.objectiveId, targetCommodoreId ?? null);
+      } else {
+        openObjectiveDetail({
+          objectiveId: objectives[0]!.objectiveId,
+          ...(targetCommodoreId ? { commodoreId: targetCommodoreId } : {}),
+        });
+      }
+    } else if (isTaskforce && taskforceId) {
+      if (nav?.openTaskforce) nav.openTaskforce(taskforceId);
+      else openTaskforce(taskforceId);
+    } else if (nav?.openCommodore) {
+      nav.openCommodore(entry.commodoreId);
+    } else {
+      openCommodoreConversation(entry.commodoreId);
+    }
+  };
+
   return (
     <div className="admiral-entry--delegation" data-delegation-status={status}>
       <div className="admiral-delegation-main">
@@ -205,7 +228,7 @@ function AdmiralDelegationEntry({
           stateTone={stateInfo.tone}
           tone={targetTone}
           receivedAt={receivedAt}
-          onClick={() => openAdmiralDelegationDetail(entry.delegationId)}
+          onClick={openTarget}
         />
         {summaryText ? (
           <span className="admiral-delegation-strip-summary">{summaryText}</span>
@@ -226,28 +249,7 @@ function AdmiralDelegationEntry({
           type="button"
           className="admiral-delegation-drill-btn"
           data-testid="admiral-drilldown-link"
-          onClick={() => {
-            if (objectives.length > 1) {
-              openAdmiralDelegationDetail(entry.delegationId);
-            } else if (objectives.length === 1) {
-              const targetCommodoreId = objectives[0]!.commodoreId ?? (!isTaskforce ? entry.commodoreId : undefined);
-              if (nav?.openObjective) {
-                nav.openObjective(objectives[0]!.objectiveId, targetCommodoreId ?? null);
-              } else {
-                openObjectiveDetail({
-                  objectiveId: objectives[0]!.objectiveId,
-                  ...(targetCommodoreId ? { commodoreId: targetCommodoreId } : {}),
-                });
-              }
-            } else if (isTaskforce && taskforceId) {
-              if (nav?.openTaskforce) nav.openTaskforce(taskforceId);
-              else openTaskforce(taskforceId);
-            } else if (nav?.openCommodore) {
-              nav.openCommodore(entry.commodoreId);
-            } else {
-              openCommodoreConversation(entry.commodoreId);
-            }
-          }}
+          onClick={openTarget}
         >
           {objectives.length > 1
             ? t("admiral.rail.objectiveCount", { n: objectives.length })
@@ -278,6 +280,7 @@ function AdmiralAutoReportHeader({
   readonly language: AdmiralLanguage;
 }) {
   const t = getAdmiralT(language);
+  const nav = useAdmiralNavigation();
   const toneOf = useAvatarToneOf();
   const linked = delegationIds
     .map((id) => delegationsById.get(id))
@@ -300,6 +303,29 @@ function AdmiralAutoReportHeader({
             : objectives[0]?.title
               ? `${delegation.commodoreAlias} · ${objectives[0].title}`
               : delegation.commodoreAlias;
+          const isTaskforce = delegation.targetKind === "taskforce" || Boolean(delegation.taskforceId);
+          const openReportTarget = () => {
+            if (objectives.length > 1) {
+              openAdmiralDelegationInRail(delegation.id);
+            } else if (objectives.length === 1) {
+              const targetCommodoreId = objectives[0]!.commodoreId ?? (!isTaskforce ? delegation.commodoreId : undefined);
+              if (nav?.openObjective) {
+                nav.openObjective(objectives[0]!.objectiveId, targetCommodoreId ?? null);
+              } else {
+                openObjectiveDetail({
+                  objectiveId: objectives[0]!.objectiveId,
+                  ...(targetCommodoreId ? { commodoreId: targetCommodoreId } : {}),
+                });
+              }
+            } else if (isTaskforce && delegation.taskforceId) {
+              if (nav?.openTaskforce) nav.openTaskforce(delegation.taskforceId);
+              else openTaskforce(delegation.taskforceId);
+            } else if (nav?.openCommodore) {
+              nav.openCommodore(delegation.commodoreId);
+            } else {
+              openCommodoreConversation(delegation.commodoreId);
+            }
+          };
           return (
             <span key={delegation.id} className="admiral-report-link-group">
               <ChatInlineHeaderItem
@@ -312,7 +338,7 @@ function AdmiralAutoReportHeader({
                 tone={targetTone}
                 index={index}
                 receivedAt={receivedAt}
-                onClick={() => openAdmiralDelegationDetail(delegation.id)}
+                onClick={openReportTarget}
               />
               {openAsks.length > 0 ? (
                 <button

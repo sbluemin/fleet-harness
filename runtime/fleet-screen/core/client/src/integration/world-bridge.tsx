@@ -2201,15 +2201,15 @@ function WorldAdmiralConversationHost({
     };
   }, []);
 
-  // 대화 본문 내 위임 스트립을 눌러 특정 태스크 상세가 선택되면 같은 태스크 재선택이어도 활동 슬라이드를 다시 연다.
-  const prevRailViewRef = useRef(snap.railView);
+  // 대화 본문 내 위임 스트립·자동 보고에서 활동 패널 열기를 요청하면 닫혀 있던 활동 슬라이드를 연다.
+  const prevRailOpenNonceRef = useRef(snap.railOpenRequestNonce);
   useEffect(() => {
-    if (snap.railView === prevRailViewRef.current) return;
-    prevRailViewRef.current = snap.railView;
-    if (snap.railView.kind === "task" && !activityOpen) {
+    if (snap.railOpenRequestNonce === prevRailOpenNonceRef.current) return;
+    prevRailOpenNonceRef.current = snap.railOpenRequestNonce;
+    if (!activityOpen) {
       onToggleActivity();
     }
-  }, [activityOpen, onToggleActivity, snap.railView]);
+  }, [activityOpen, onToggleActivity, snap.railOpenRequestNonce]);
 
   const railScope = useMemo<ContextRailScope>(
     () => ({

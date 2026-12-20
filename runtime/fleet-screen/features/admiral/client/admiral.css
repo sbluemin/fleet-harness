@@ -251,7 +251,7 @@
   background: var(--conversation-accent);
 }
 
-/* ── 3. 우측 활동 패널 (태스크 → 사령관 → 목표 계층 · 상세 시트) ───────── */
+/* ── 3. 우측 활동 패널 (태스크 → 사령관 → 목표 계층) ────────────────────── */
 
 .admiral-task-group {
   display: flex;
@@ -268,13 +268,7 @@
   opacity: 0.78;
 }
 
-.admiral-task-heading {
-  display: flex;
-  align-items: center;
-}
-
-.admiral-task-acknowledge,
-.admiral-task-detail-link {
+.admiral-task-acknowledge {
   display: inline-flex;
   align-items: center;
   margin-left: auto;
@@ -289,10 +283,8 @@
   outline: none;
 }
 
-.admiral-task-acknowledge:hover,
-.admiral-task-detail-link:hover { background: var(--wash-hover); }
-.admiral-task-acknowledge:focus-visible,
-.admiral-task-detail-link:focus-visible { background: var(--focus-face); }
+.admiral-task-acknowledge:hover { background: var(--wash-hover); }
+.admiral-task-acknowledge:focus-visible { background: var(--focus-face); }
 
 .admiral-task-head[aria-expanded="true"] .commodore-objective-panel-chevron {
   transform: rotate(90deg);
@@ -426,8 +418,7 @@
   flex-shrink: 0;
 }
 
-.admiral-task-commodore-avatar,
-.admiral-sheet-branch-avatar {
+.admiral-task-commodore-avatar {
   flex-shrink: 0;
 }
 
@@ -444,21 +435,13 @@
   flex: 1;
   min-width: 0;
   padding: 2px 4px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
   color: var(--text-secondary);
   font-size: var(--t-xs);
   text-align: right;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  cursor: pointer;
-  outline: none;
 }
-
-.admiral-task-direct-preview:hover { background: var(--wash-hover); color: var(--text-primary); }
-.admiral-task-direct-preview:focus-visible { background: var(--focus-face); }
 
 .admiral-task-decide-btn {
   padding: 2px 7px;
@@ -490,7 +473,7 @@
   min-width: 0;
 }
 
-/* 제독 활동(태스크 트리·상세 시트)에서 좌측 사이드바 컴팩트 목표 행(showCommanderAvatar={false})과 동일한 2열 구조를 유지한다. */
+/* 제독 활동 태스크 트리에서 좌측 사이드바 컴팩트 목표 행(showCommanderAvatar={false})과 동일한 2열 구조를 유지한다. */
 .admiral-objective-row-list {
   list-style: none;
   margin: 0;
@@ -572,297 +555,15 @@
 .admiral-rail-status-dot.is-failed { background: var(--coral); }
 .admiral-rail-status-dot.is-cancelled { background: var(--text-tertiary); }
 
-.admiral-detail-summary,
-.admiral-sheet-ask {
-  min-width: 0;
-  font-size: var(--t-sm);
-  line-height: 1.6;
-  color: var(--text-primary);
-}
-
-.admiral-sheet-ask > span {
-  font-size: var(--t-xs);
-  color: var(--text-secondary);
-}
-
-.admiral-detail-main .command-board-sheet-sec-title {
-  font-size: var(--t-sm);
-}
-
-.admiral-detail-main :is([data-sheet-section="source"], [data-sheet-section="timeline"]) .command-board-sheet-sec-title {
-  font-weight: var(--weight-medium);
-  color: var(--text-secondary);
-}
-
-.admiral-detail-main .command-board-sheet-sec[data-fold="closed"] {
-  gap: 0;
-}
-
-.admiral-sheet-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-}
-
-.admiral-sheet-item {
-  padding: 8px 0;
-  border-bottom: 1px solid var(--hairline);
-}
-
-.admiral-sheet-item:last-child { border-bottom: 0; }
-
-.admiral-sheet-item-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.admiral-sheet-branch-name {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  flex: 1;
-}
-
-.admiral-sheet-branch-status {
-  font-size: var(--t-xs);
-  color: var(--text-tertiary);
-  flex-shrink: 0;
-}
-
-.admiral-sheet-identity {
-  flex: 0 1 auto;
-  margin-left: -4px;
-  padding: 4px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  cursor: pointer;
-  outline: none;
-}
-
-.admiral-sheet-identity:hover { background: var(--wash-hover); }
-.admiral-sheet-identity:focus-visible { background: var(--focus-face); }
-
-.admiral-sheet-results {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin-top: 6px;
-}
-
-.admiral-sheet-result-entry {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.admiral-sheet-result-entry.is-excluded {
-  opacity: 0.78;
-}
-
-.admiral-sheet-history {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  opacity: 0.78;
-}
-
-.admiral-sheet-history > summary {
-  cursor: pointer;
-}
-
-.admiral-sheet-excluded-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.admiral-sheet-excluded-tag {
-  font-size: var(--t-xs);
-  font-weight: var(--weight-medium, 500);
-  color: var(--text-tertiary);
-}
-
-.admiral-sheet-branch-copy {
-  margin: 0;
-  font-size: var(--t-sm);
-  color: var(--text-primary);
-  line-height: 1.5;
-}
-
-.admiral-sheet-sublist {
-  list-style: none;
-  margin: 6px 0 0 11px;
-  padding: 2px 0 0 10px;
-  border-left: 1px solid var(--hairline);
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.admiral-sheet-subitem {
-  min-width: 0;
-}
-
-.admiral-source-list {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.admiral-source-quote {
-  margin: 0;
-  padding: 2px 0 2px 10px;
-  border-left: 2px solid var(--hairline);
-}
-
-.admiral-source-quote-text {
-  margin: 0;
-  font-size: var(--t-xs);
-  color: var(--text-secondary);
-  line-height: 1.5;
-  white-space: pre-wrap;
-  word-break: break-word;
-}
-
-.admiral-source-quote-meta {
-  margin-top: 2px;
-  font-size: var(--t-xs);
-  color: var(--text-tertiary);
-}
-
-.admiral-source-unloaded {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.admiral-sheet-item-title {
-  font-size: var(--t-sm);
-  font-weight: var(--weight-medium, 500);
-  color: var(--text-primary);
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.admiral-sheet-item-action {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 2px 6px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--conversation-accent);
-  font-size: var(--t-xs);
-  font-weight: var(--weight-medium, 500);
-  cursor: pointer;
-  outline: none;
-  flex-shrink: 0;
-}
-
-.admiral-sheet-item-action:hover { background: var(--wash-hover); color: var(--text-primary); }
-.admiral-sheet-item-action:focus-visible { background: var(--focus-face); }
-
-.admiral-sheet-item-meta {
-  line-height: 1.6;
-  margin: 4px 0 0;
-  font-size: var(--t-xs);
-  color: var(--text-secondary);
-}
-
-.admiral-sheet-attention-copy {
-  color: var(--warn-ink);
-}
-
-.admiral-rail-result-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--text-secondary);
-  flex-shrink: 0;
-}
-
-.admiral-rail-result-icon.is-complete { color: var(--positive); }
-
-.admiral-detail-main .brief-markdown a,
-.admiral-detail-main .admiral-evidence-link {
-  color: var(--conversation-accent);
-}
-
-.admiral-timeline-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.admiral-timeline-row {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-}
-
-.admiral-timeline-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: var(--radius-pill);
-  background: var(--text-tertiary);
-  margin-top: 6px;
-  flex-shrink: 0;
-}
-
-.admiral-timeline-body {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-  flex: 1;
-}
-
-.admiral-timeline-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.admiral-timeline-title {
-  overflow-wrap: anywhere;
-  font-size: var(--t-xs);
-  color: var(--text-primary);
-}
-
-.admiral-timeline-time {
-  font-size: var(--t-xs);
-  color: var(--text-tertiary);
-  flex-shrink: 0;
-}
-
 @media (forced-colors: active) {
   .admiral-sidebar-entry:focus-visible,
   .admiral-task-acknowledge:focus-visible,
-  .admiral-task-detail-link:focus-visible,
   .admiral-task-head:focus-visible,
   .admiral-task-commodore-link:focus-visible,
-  .admiral-task-direct-preview:focus-visible,
   .admiral-task-decide-btn:focus-visible,
   .admiral-history-search-btn:focus-visible,
   .admiral-report-link:focus-visible,
   .admiral-report-decide:focus-visible,
-  .admiral-sheet-identity:focus-visible,
-  .admiral-sheet-item-action:focus-visible,
   .admiral-thought-bubble:focus-visible {
     outline: 2px solid Highlight;
     outline-offset: 2px;

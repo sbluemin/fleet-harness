@@ -23,8 +23,7 @@ import {
   installAdmiralState,
   isAdmiralRailVisible,
   loadAdmiralStyle,
-  openAdmiralDelegationDetail,
-  openAdmiralTaskDetail,
+  openAdmiralDelegationInRail,
   readAdmiralSnapshot,
   readAdmiralStyle,
   sendAdmiralMessage,
@@ -344,8 +343,8 @@ describe("admiral client state, ask answering, proactive report, and @-reference
     act(() => { closeBtn!.click(); });
     expect(readAdmiralSnapshot().railDrawerOpen).toBe(false);
 
-    // 4. Delegation detail request at 895px opens drawer, resizing wide -> narrow resets drawer so it does not cover composer
-    act(() => { openAdmiralDelegationDetail("del-1", true); });
+    // 4. Delegation rail request at 895px opens drawer, resizing wide -> narrow resets drawer so it does not cover composer
+    act(() => { openAdmiralDelegationInRail("del-1", true); });
     expect(readAdmiralSnapshot().railDrawerOpen).toBe(true);
     setViewport(1480, 1206);
     expect(readAdmiralSnapshot().railDrawerOpen).toBe(false);
@@ -358,7 +357,7 @@ describe("admiral client state, ask answering, proactive report, and @-reference
     expect(isAdmiralRailVisible(readAdmiralSnapshot(), true)).toBe(false);
   });
 
-  it("renders task→commodore→objective hierarchy without duplicate objectives, auto-hides after 24h, reveals archived items on search, and separates summary from cleared-bounded source requests", async () => {
+  it("renders task→commodore→objective hierarchy without duplicate objectives, toggles fold on click, auto-hides after 24h, and reveals archived items on search", async () => {
     vi.useFakeTimers();
     const baseNow = 1_800_000_000_000;
     vi.setSystemTime(baseNow);
@@ -575,27 +574,23 @@ describe("admiral client state, ask answering, proactive report, and @-reference
     expect(readAdmiralSnapshot().state?.delegations.map((d) => d.id)).toEqual(["del-b"]);
     expect(readAdmiralSnapshot().state?.historyCount).toBe(3);
 
-    // 7. Old conversation delegation link resolves via { delegationId } and opens detail without empty delegation noise
-    await act(async () => {
-      openAdmiralDelegationDetail("del-old-pruned", false);
-      await Promise.resolve();
-      await Promise.resolve();
-    });
-    expect(historyCalls.some((c) => c.delegationId === "del-old-pruned")).toBe(true);
-    expect(host.querySelector('[data-testid="admiral-task-summary-text"]')?.textContent).toContain("이미 정리된 캐시 점검 태스크");
-    expect(host.querySelector('[data-testid="admiral-detail-delegations-list"]')).toBeNull();
+    // 7. Clicking a task row toggles fold/expand without opening any detail sheet or showing a detail button
+    const activeRowBtn = host.querySelector<HTMLButtonElement>('[data-admiral-task-item="task-active"] [data-testid="admiral-task-row"]')!;
+    expect(activeRowBtn.getAttribute("aria-expanded")).toBe("true");
+    expect(host.querySelector(".admiral-task-detail-link")).toBeNull();
+    expect(host.querySelector('[data-testid="admiral-activity-detail"]')).toBeNull();
+    act(() => { activeRowBtn.click(); });
+    expect(activeRowBtn.getAttribute("aria-expanded")).toBe("false");
+    expect(host.querySelector('[data-admiral-task-item="task-active"] .admiral-task-tree')).toBeNull();
+    expect(host.querySelector('[data-testid="admiral-activity-detail"]')).toBeNull();
 
-    // 8. Opening active task detail separates Admiral summary from original request and respects clearedThrough
-    act(() => { openAdmiralTaskDetail("task-active", false); });
-    expect(host.querySelector('[data-testid="admiral-task-summary-text"]')?.textContent).toContain("보리 사령관이 인증 개편 목표를 진행 중");
-    const sourceBox = host.querySelector('[data-testid="admiral-task-source-requests"]');
-    expect(sourceBox?.textContent).toContain("인증 흐름 전체 점검하고 고쳐줘");
-    expect(sourceBox?.textContent).not.toContain("지워진 이전 요청");
-    expect(host.querySelector('[data-testid="admiral-source-cleared-note"]')).not.toBeNull();
+    // Opening via delegation link re-expands the owning task in the activity list
+    act(() => { openAdmiralDelegationInRail("del-b", false); });
+    expect(activeRowBtn.getAttribute("aria-expanded")).toBe("true");
+    expect(host.querySelector('[data-admiral-task-item="task-active"] .admiral-task-tree')).not.toBeNull();
 
-    // 9. Excluded failed delegation stays failed in raw status but is shown as "범위에서 제외",
-    // does not trigger attention or pollute latest Commodore result, links to excludedByMessageSeq,
-    // and sole-excluded "closed" tasks filter as finished rather than attention.
+    // 8. Excluded failed delegation stays failed in raw status but is shown as non-interactive "범위에서 제외",
+    // does not trigger attention, and sole-excluded "closed" tasks filter as finished rather than attention.
     const delExcluded: AdmiralDelegation = {
       id: "del-excluded",
       taskId: "task-closed",
@@ -623,22 +618,22 @@ describe("admiral client state, ask answering, proactive report, and @-reference
       updatedAt: baseNow + 6000,
       completedAt: baseNow + 6000,
     };
-    emit({ op: "transcript", entry: { seq: 12, at: baseNow + 6000, kind: "message", text: "그 작업은 빼고 진행해" } });
-    emit({
-      op: "state",
-      state: makeState({
-        tasks: [closedTask],
-        historyCount: 0,
-        delegations: [delExcluded],
-        clearedThrough: 5,
-      }),
+    act(() => {
+      emit({
+        op: "state",
+        state: makeState({
+          tasks: [closedTask],
+          historyCount: 0,
+          delegations: [delExcluded],
+          clearedThrough: 5,
+        }),
+      });
     });
-    act(() => { openAdmiralTaskDetail("task-closed", false); });
     expect(host.querySelector('[data-admiral-task-item="task-closed"]')?.classList.contains("is-attention")).toBe(false);
-    expect(host.querySelector('[data-admiral-task-item="task-closed"]')?.textContent).toContain("범위에서 제외");
-    expect(host.querySelector('[data-testid="admiral-excluded-badge"]')?.textContent).toBe("범위에서 제외");
-    expect(host.querySelector('[data-testid="admiral-excluded-source-link-12"]')).not.toBeNull();
-    expect(host.querySelector('[data-source-seq="12"]')?.textContent).toContain("그 작업은 빼고 진행해");
+    const directPreview = host.querySelector('[data-admiral-task-item="task-closed"] .admiral-task-direct-preview');
+    expect(directPreview?.tagName).toBe("SPAN");
+    expect(directPreview?.textContent).toBe("범위에서 제외");
+    expect(historyCalls.every((c) => !("delegationId" in c))).toBe(true);
   });
 
   it("syncs shared Admiral style across The World and Console avatars, migrates legacy localStorage once, and respects explicit overrides", async () => {
