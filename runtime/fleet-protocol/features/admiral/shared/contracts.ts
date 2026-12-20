@@ -310,6 +310,7 @@ export interface AdmiralTaskHistoryPage {
 
 export interface AdmiralStateView {
   readonly reportLevel: AdmiralReportLevel;
+  readonly lastAcknowledgedAt: number;
   readonly historyCount: number;
   readonly enabled: boolean;
   readonly language: "en" | "ko";
@@ -329,7 +330,7 @@ export interface AdmiralStateView {
 export type AdmiralEvent =
   | { readonly op: "tasks"; readonly historyCount: number; readonly tasks: readonly AdmiralTask[]; readonly star: AdmiralStarStatus }
   | { readonly op: "state"; readonly state: AdmiralStateView }
-  | { readonly op: "transcript"; readonly entry: AdmiralTranscriptEntry }
+  | { readonly op: "transcript"; readonly entry: AdmiralTranscriptEntry; readonly lastAcknowledgedAt?: number }
   | { readonly op: "live"; readonly event: AdmiralLiveEvent }
   | { readonly op: "run"; readonly run: AdmiralRunStatus; readonly star: AdmiralStarStatus }
   | { readonly op: "delegation"; readonly delegation: AdmiralDelegation; readonly star: AdmiralStarStatus }
