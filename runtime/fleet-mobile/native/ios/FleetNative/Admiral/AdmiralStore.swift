@@ -33,6 +33,7 @@ final class AdmiralStore: ObservableObject {
   @Published private(set) var loadingModels: Bool = false
   @Published private(set) var savingReportLevel: Bool = false
   @Published private(set) var savingCoordinates: Bool = false
+  @Published private(set) var savingStyle: Bool = false
   @Published private(set) var busyRoutineIds: Set<String> = []
   @Published var focusedAskKey: String?
 
@@ -327,6 +328,27 @@ final class AdmiralStore: ObservableObject {
       guard (200..<300).contains(response.status) else { return false }
       if var current = state {
         current.coordinates = coordinates
+        state = current
+      }
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  @discardableResult
+  func saveStyle(_ next: AdmiralStyle) async -> Bool {
+    guard !savingStyle, let session, session.isValid, session.accessGrade == .full else { return false }
+    savingStyle = true
+    defer { savingStyle = false }
+    do {
+      let body = try JSONSerialization.data(withJSONObject: next.wirePayload)
+      let response = try await session.post(.admiralStyle, body: body)
+      guard (200..<300).contains(response.status) else { return false }
+      let saved = (try? AdmiralWire.decodeStyleResponse(from: response.body)) ?? next
+      style = saved
+      if var current = state {
+        current.style = saved
         state = current
       }
       return true
