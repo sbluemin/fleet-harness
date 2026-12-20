@@ -549,6 +549,26 @@ it("delivers Admiral-forwarded person images to 1:1 and TaskForce turns as copya
   } finally { await supervisor.dispose(); vi.useRealTimers(); }
 });
 
+it("keeps an Admiral-forwarded image protected until its delegation turn consumes it", () => {
+  // 받는 쪽 사본이 유일한 원본이다 — 종료로 끊겨 미배달로 다시 줄을 선 위임은 회수 대상이 되면 안 된다.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-commodore-admiral-image-protect-")); dirs.push(dir);
+  const ownership = createCommodoreOwnership({ consoleDataDir: dir, workspaceHash } as never);
+  const { entities } = ownership;
+  const to = ownership.create();
+  const store = createHostStore({ dirOf: entities.dirOf, commodoreIds: entities.ids, theatersOf: entities.theatersOf, theaterIdsOf: ownership.theaterIds, emit: () => {}, maxRetainedImageBytes: 10 });
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const delegationId = randomUUID();
+  const entry = appendAdmiralDelegation(store, to, { text: "화면", delegationId, images: [{ id: randomUUID(), mime: "image/png", bytes: png }] });
+  const protectedNow = () => !store.images.admit(to, 10 - png.byteLength + 1);
+  expect(protectedNow()).toBe(true);
+  store.transcriptAppend(to, { kind: "result", outcome: "cancelled", admiralDelegationId: delegationId });
+  store.transcriptAppend(to, { kind: "undelivered", seqs: [entry.seq] });
+  expect(protectedNow()).toBe(true);
+  store.transcriptAppend(to, { kind: "requeued", seqs: [entry.seq] });
+  store.transcriptAppend(to, { kind: "result", outcome: "ok", admiralDelegationId: delegationId });
+  expect(protectedNow()).toBe(false);
+});
+
 it("shares the turn image budget across human and commodore mail", async () => {
   // 혼합 예산 대표 — 사람 5MiB + mail 5MiB는 한 턴 8MiB를 넘으므로 두 턴에 나눈다. 각 턴 raw·세션 한도 안.
   vi.useFakeTimers();
