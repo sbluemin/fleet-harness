@@ -3,6 +3,7 @@ package com.dotobokuri.fleet.nativeapp.admiral
 import androidx.compose.runtime.*
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
+import com.dotobokuri.fleet.nativeapp.attention.AttentionDecision
 import com.dotobokuri.fleet.nativeapp.attachments.AttachmentComposerState
 import com.dotobokuri.fleet.nativeapp.attachments.AttachmentStrings
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleJSONResponse
@@ -16,12 +17,14 @@ import org.json.JSONObject
 internal val LocalAdmiral = staticCompositionLocalOf<AdmiralStore?> { null }
 
 @Composable
-internal fun rememberAdmiral(session: ConsoleSessionHandle): AdmiralStore? {
+internal fun rememberAdmiral(
+  session: ConsoleSessionHandle,
+  bind: (ConsoleSessionHandle, AttachmentStrings) -> AdmiralStore,
+): AdmiralStore? {
   val hub = session.conversationEvents ?: return null
   return key(session) {
     val locale = rememberAppLocale()
-    val scope = rememberCoroutineScope()
-    val store = remember { AdmiralStore(session, scope, AttachmentStrings(locale)) }
+    val store = remember(session) { bind(session, AttachmentStrings(locale)) }
     SideEffect { store.ko = locale.language == "ko" }
     DisposableEffect(store) {
       val detach = hub.watchAdmiral { frame ->
@@ -69,6 +72,8 @@ internal class AdmiralStore(
     private set
   var pending by mutableStateOf<ConsoleRoute?>(null)
     private set
+  private var settled by mutableStateOf(emptySet<AskKey>())
+  val asks get() = state.asks.filterNot { it.key in settled }
   var error by mutableStateOf<String?>(null)
   private var generation = 0L
   private var settingsRevision = 0L
@@ -137,6 +142,7 @@ internal class AdmiralStore(
       state = AdmiralState()
       feed = AdmiralFeed()
       pending = null
+      settled = emptySet()
       error = null
     }
   }
@@ -219,7 +225,10 @@ internal class AdmiralStore(
     state = state.apply(event)
     when (event.str("op")) {
       "transcript" -> event.optJSONObject("entry")?.let { feed = feed.append(it) }
-      "state" -> feed = feed.clearThrough(state.details.optLong("clearedThrough"))
+      "state" -> {
+        feed = feed.clearThrough(state.details.optLong("clearedThrough"))
+        if (state.phase != "turn") feed = feed.copy(live = AdmiralLive())
+      }
       "run" -> if (state.phase != "turn") feed = feed.copy(live = AdmiralLive())
       "cleared" -> feed = feed.clearThrough(event.optLong("clearedThrough"))
     }
@@ -238,6 +247,7 @@ internal class AdmiralStore(
       val ids = if (fromComposer) attachments.prepareAttachmentIdsForSend() else emptyList()
       val body = JSONObject().put("text", message).put("language", language)
       if (ids.isNotEmpty()) body.put("attachmentIds", JSONArray(ids))
+      if (fromComposer && attachments.items.value.map { it.uploadedId } != ids) throw AdmiralFailure("attachment_changed")
       val version = revision
       val receipt = post(ConsoleRoute.ADMIRAL_MESSAGE, body)
       if (version == revision) state = state.copy(
@@ -246,19 +256,39 @@ internal class AdmiralStore(
       )
       receipt.optJSONObject("entry")?.let { feed = feed.append(it) }
       if (fromComposer) {
-        if (draft == original) fill("")
+        if (draft.text == original.text) fill("")
         attachments.clearSentAttachments(ids)
       }
     }
   }
 
-  fun change(route: ConsoleRoute, body: JSONObject = JSONObject(), success: () -> Unit = {}) {
+  fun change(route: ConsoleRoute, body: JSONObject = JSONObject()) {
     execute(route) {
       val version = revision
       val result = post(route, body)
       if (route == ConsoleRoute.ADMIRAL_CLEAR) feed = feed.clearThrough(result.optLong("clearedThrough"))
-      if (revision == version) accept(result.optJSONObject("state") ?: result)
-      success()
+      val snapshot = result.optJSONObject("state") ?: result
+      if (revision == version) accept(snapshot)
+      else if (snapshot.optLong("updatedAt") > state.details.optLong("updatedAt")) reload()
+    }
+  }
+
+  fun answer(ask: AdmiralAsk, decision: AttentionDecision) {
+    if (ask !in asks) return
+    val body = ask.answerBody(decision) ?: return
+    execute(ConsoleRoute.ADMIRAL_ANSWER_ASK) {
+      val version = revision
+      try {
+        val result = post(ConsoleRoute.ADMIRAL_ANSWER_ASK, body)
+        if (version == revision) accept(result)
+        settled = (settled + ask.key).toList().takeLast(200).toSet()
+      } catch (e: AdmiralFailure) {
+        if (e.code in staleAsks) {
+          settled = (settled + ask.key).toList().takeLast(200).toSet()
+          reload()
+        }
+        throw e
+      }
     }
   }
 

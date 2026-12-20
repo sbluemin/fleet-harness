@@ -675,6 +675,11 @@ internal class FleetRemoteClient(
     internal fun maxResponseBytesFor(route: ConsoleRoute): Int = when (route) {
       ConsoleRoute.OBJECTIVES_STATE,
       ConsoleRoute.OBJECTIVE_GET,
+      ConsoleRoute.ADMIRAL_ANSWER_ASK,
+      ConsoleRoute.ADMIRAL_REPORT_LEVEL,
+      ConsoleRoute.ADMIRAL_COORDINATES,
+      ConsoleRoute.ADMIRAL_ROUTINE_TOGGLE,
+      ConsoleRoute.ADMIRAL_ROUTINE_REMOVE,
       ConsoleRoute.ADMIRAL_STATE,
       ConsoleRoute.ADMIRAL_TRANSCRIPT,
       ConsoleRoute.ADMIRAL_MESSAGE,

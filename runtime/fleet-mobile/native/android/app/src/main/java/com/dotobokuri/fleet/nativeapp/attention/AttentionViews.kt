@@ -1506,6 +1506,11 @@ internal fun AttentionDescriptionCard(
 
 // --- 6. Commodore Question Card (all questions, options + free text <= 150 chars, reset on new revision) ---
 
+internal class QuestionDraft {
+  val selected = mutableStateMapOf<String, List<String>>()
+  val text = mutableStateMapOf<String, String>()
+}
+
 @Composable
 internal fun AttentionQuestionCard(
   selection: AttentionSelection,
@@ -1518,6 +1523,7 @@ internal fun AttentionQuestionCard(
   clock: () -> Long = { System.currentTimeMillis() },
   strings: AttentionStrings = rememberAttentionStrings(),
   palette: AttentionPalette = rememberAttentionPalette(),
+  draft: QuestionDraft? = null,
 ) {
   // Capture the exact rendered selection; never rebind by request ID on submit.
   // key(renderedSelection) cancels any in-flight pointer gesture and resets all drafts on any scope/content/revision change.
@@ -1526,12 +1532,9 @@ internal fun AttentionQuestionCard(
 
   key(renderedSelection) {
     // In-memory only (never persisted to OS storage or logs). Any scope/content/revision change resets all drafts.
-    val selectedOptionIdsByQuestion = remember(renderedSelection) {
-      mutableStateMapOf<String, List<String>>()
-    }
-    val customTextByQuestion = remember(renderedSelection) {
-      mutableStateMapOf<String, String>()
-    }
+    val answers = draft ?: remember(renderedSelection) { QuestionDraft() }
+    val selectedOptionIdsByQuestion = answers.selected
+    val customTextByQuestion = answers.text
 
     val effectiveReadOnly = readOnly || status == AttentionCardStatus.READ_ONLY
     val isInteractive = !effectiveReadOnly && status == AttentionCardStatus.IDLE

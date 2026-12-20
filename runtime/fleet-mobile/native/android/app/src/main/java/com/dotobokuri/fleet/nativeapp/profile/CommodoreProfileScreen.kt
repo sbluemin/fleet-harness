@@ -766,7 +766,7 @@ private fun ProfileAliasDialog(
 // MARK: - Model Picker Dialog
 
 @Composable
-private fun ProfileModelPickerDialog(
+internal fun ProfileModelPickerDialog(
   title: String,
   groups: List<ProfileModelGroup>,
   currentModel: String?,

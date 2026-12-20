@@ -98,6 +98,7 @@ internal data class AdmiralState(
   val lastAcknowledgedAt: Long = 0,
   val details: JSONObject = JSONObject(),
 ) {
+  val asks by lazy { collectAsks(delegations.values) }
   val phase get() = run.str("phase")
   val status get() = star.str("state").ifEmpty { "idle" }
   val unread get() = tasks.any {

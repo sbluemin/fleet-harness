@@ -28,6 +28,8 @@ import com.dotobokuri.fleet.nativeapp.settings.rememberAppLocale
 import com.dotobokuri.fleet.nativeapp.ui.LocalFleetDarkTheme
 import com.dotobokuri.fleet.nativeapp.ui.home.chatPageColor
 
+private enum class Panel { ACTIVITY, TOOLS }
+
 @Composable
 internal fun AdmiralConversation(nav: AdmiralNavigation, reduced: Boolean, back: () -> Unit, drawer: () -> Unit) {
   val store = nav.store
@@ -37,7 +39,14 @@ internal fun AdmiralConversation(nav: AdmiralNavigation, reduced: Boolean, back:
   val accent = conversationAccent(state.tone, dark)
   val focus = LocalFocusManager.current
   var clear by remember { mutableStateOf(false) }
-  var decision by remember { mutableStateOf<JSONObject?>(null) }
+  var panel by remember { mutableStateOf<Panel?>(null) }
+  var decision by remember { mutableStateOf<AskKey?>(null) }
+  val openDecision: (AskKey) -> Unit = {
+    focus.clearFocus()
+    panel = null
+    decision = it
+  }
+  val close: () -> Unit = { panel = null; decision = null }
   val strings = ConversationStrings(rememberAppLocale())
   val imageStrings = AttachmentStrings(rememberAppLocale())
 
@@ -52,7 +61,9 @@ internal fun AdmiralConversation(nav: AdmiralNavigation, reduced: Boolean, back:
     .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top))
     .imePadding(), contentAlignment = Alignment.TopCenter) {
     val compact = maxHeight < 320.dp
-    val showHeader = maxHeight >= 180.dp
+    val showHeader = maxHeight >= 220.dp
+    // Reserve an editable line even with the IME open on a short landscape display.
+    val extrasHeight = (maxHeight - if (showHeader) 156.dp else 64.dp).coerceIn(0.dp, 296.dp)
     Column(Modifier.widthIn(max = 760.dp).fillMaxSize().padding(horizontal = 12.dp)) {
       if (showHeader) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = back) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, ko.word("뒤로", "Back")) }
@@ -61,10 +72,14 @@ internal fun AdmiralConversation(nav: AdmiralNavigation, reduced: Boolean, back:
           Text(ko.word("제독", "Admiral"), fontWeight = FontWeight.Bold, maxLines = 1)
           Text(state.subtitle(ko), style = MaterialTheme.typography.labelSmall, maxLines = 1)
         }
-        if (state.status == "complete") IconButton(onClick = { store.change(ConsoleRoute.ADMIRAL_ACKNOWLEDGE) }) {
-          Icon(Icons.Rounded.DoneAll, ko.word("모두 확인", "Mark all read"))
+        IconButton(onClick = { focus.clearFocus(); panel = Panel.ACTIVITY }) {
+          BadgedBox(badge = { if (state.status != "idle") StatusDot(state) }) {
+            Icon(Icons.Rounded.Timeline, ko.word("활동", "Activity"))
+          }
         }
-        IconButton(onClick = { clear = true }) { Icon(Icons.Rounded.DeleteOutline, ko.word("기록 지우기", "Clear history")) }
+        IconButton(onClick = { focus.clearFocus(); panel = Panel.TOOLS }) {
+          Icon(Icons.Rounded.Tune, ko.word("제독 도구", "Admiral tools"))
+        }
       }
 
       val feed = store.feed
@@ -75,17 +90,20 @@ internal fun AdmiralConversation(nav: AdmiralNavigation, reduced: Boolean, back:
         }
         feed.entries.isEmpty() && feed.live == AdmiralLive() && state.phase != "turn" ->
           AdmiralWelcome(store, reduced, content)
-        else -> Transcript(nav, content) { decision = it }
+        else -> Transcript(nav, content, openDecision)
       }
-      if (state.phase == "turn") Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(ko.word("제독이 처리 중이에요", "Admiral is working"), Modifier.weight(1f), style = MaterialTheme.typography.labelMedium)
-        TextButton(enabled = store.pending == null, onClick = { store.change(ConsoleRoute.ADMIRAL_STOP) }) {
-          Icon(Icons.Rounded.Stop, null)
-          Text(ko.word("중지", "Stop"))
+      Column(Modifier.heightIn(max = extrasHeight).verticalScroll(rememberScrollState())) {
+        if (state.phase == "turn") Row(verticalAlignment = Alignment.CenterVertically) {
+          Text(ko.word("제독이 처리 중이에요", "Admiral is working"), Modifier.weight(1f), style = MaterialTheme.typography.labelMedium)
+          TextButton(enabled = store.pending == null, onClick = { store.change(ConsoleRoute.ADMIRAL_STOP) }) {
+            Icon(Icons.Rounded.Stop, null)
+            Text(ko.word("중지", "Stop"))
+          }
         }
+        if (panel == null && decision == null) ErrorNotice(store)
+        DecisionDock(store, compact, openDecision)
+        AttachmentDraftStrip(store.attachments, imageStrings)
       }
-      ErrorNotice(store)
-      AttachmentDraftStrip(store.attachments, imageStrings, Modifier.heightIn(max = if (compact) 54.dp else 128.dp))
       Box(Modifier.padding(vertical = 6.dp)) {
         ComposerCapsule(
           accent = accent, value = store.draft, onValueChange = { if (it.text.length <= 16000) store.draft = it },
@@ -95,6 +113,7 @@ internal fun AdmiralConversation(nav: AdmiralNavigation, reduced: Boolean, back:
           composerAria = ko.word("제독에게 보낼 메시지", "Message to Admiral"),
           sendAria = strings.sendAria, sendingAria = strings.sendingAria,
           attachmentState = store.attachments, attachmentStrings = imageStrings,
+          maxLines = if (compact) 1 else 4,
           onSend = { store.send() },
         )
       }
@@ -114,12 +133,11 @@ internal fun AdmiralConversation(nav: AdmiralNavigation, reduced: Boolean, back:
     },
     dismissButton = { TextButton(onClick = { clear = false }) { Text(ko.word("취소", "Cancel")) } },
   )
-  decision?.let { ask ->
-    LaunchedEffect(ask) { focus.clearFocus() }
-    AlertDialog(onDismissRequest = { decision = null },
-      title = { Text(ko.word("확인 필요", "Decision needed")) },
-      text = { Text(ask.rows("questions").joinToString("\n") { it.str("text") }) },
-      confirmButton = { TextButton(onClick = { decision = null }) { Text(ko.word("닫기", "Close")) } })
+  decision?.let { DecisionSheet(nav, it, openDecision, close) }
+  when (panel) {
+    Panel.ACTIVITY -> ActivitySheet(nav, openDecision, close)
+    Panel.TOOLS -> ToolsSheet(store, close) { close(); clear = true }
+    null -> Unit
   }
 }
 
@@ -127,6 +145,9 @@ internal fun AdmiralConversation(nav: AdmiralNavigation, reduced: Boolean, back:
 internal fun ErrorNotice(store: AdmiralStore) {
   val ko = isAppKorean()
   val message = when (store.error ?: return) {
+    in staleAsks -> ko.word("이미 답했거나 철회된 질문이에요.", "That question was answered or withdrawn.")
+    "invalid_answers" -> ko.word("각 질문에 답했는지 확인해 주세요.", "Check your answers to each question.")
+    "attachment_changed" -> ko.word("첨부한 이미지가 바뀌었어요. 확인 후 다시 보내 주세요.", "Attachments changed. Review them and send again.")
     "attachment_not_found" -> ko.word("이미지가 만료됐어요. 다시 첨부해 주세요.", "Image expired. Attach it again.")
     "unavailable" -> ko.word("지금은 열 수 없어요.", "This destination is unavailable.")
     else -> ko.word("요청을 처리하지 못했어요.", "Couldn’t complete the request.")
@@ -139,7 +160,7 @@ internal fun ErrorNotice(store: AdmiralStore) {
 }
 
 @Composable
-private fun Transcript(nav: AdmiralNavigation, modifier: Modifier, decision: (JSONObject) -> Unit) {
+private fun Transcript(nav: AdmiralNavigation, modifier: Modifier, decision: (AskKey) -> Unit) {
   val store = nav.store
   val feed = store.feed
   val live = feed.live
@@ -241,7 +262,7 @@ private fun AdmiralBubble(nav: AdmiralNavigation, text: String, entry: JSONObjec
 }
 
 @Composable
-private fun ReportLinks(nav: AdmiralNavigation, ids: List<String>, decision: (JSONObject) -> Unit) {
+private fun ReportLinks(nav: AdmiralNavigation, ids: List<String>, decision: (AskKey) -> Unit) {
   if (ids.isEmpty()) return
   Text(isAppKorean().word("자동 보고", "Automatic report"), style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(8.dp))
   ids.forEach { DelegationStrip(nav, it, null, decision) }
@@ -252,7 +273,7 @@ internal fun DelegationStrip(
   nav: AdmiralNavigation,
   id: String,
   fallback: JSONObject?,
-  decision: (JSONObject) -> Unit,
+  decision: (AskKey) -> Unit,
 ) {
   val store = nav.store
   val ko = isAppKorean()
@@ -274,7 +295,12 @@ internal fun DelegationStrip(
     return
   }
   val cid = row.str("commodoreId")
-  val tf = row.str("taskforceId")
+  val tf = row.str("taskforceId").ifBlank { cid.removePrefix("taskforce:").takeIf { it != cid }.orEmpty() }
+  val roster = store.state.details.rows("commodores")
+  fun goalOwner(id: String, explicit: String): String {
+    val known = roster.firstOrNull { owner -> owner.rows("objectives").any { it.str("objectiveId") == id } }
+    return explicit.ifBlank { known?.str("commodoreId") ?: cid.takeUnless { it.startsWith("taskforce:") }.orEmpty() }
+  }
   val name = if (tf.isEmpty()) row.str("commodoreAlias") else row.str("taskforceName").ifEmpty {
     store.state.details.rows("taskforces").firstOrNull { it.str("taskforceId") == tf }?.str("name")
       ?: ko.word("태스크포스", "TaskForce")
@@ -284,7 +310,13 @@ internal fun DelegationStrip(
       Row(Modifier.fillMaxWidth().clickable { if (tf.isNotEmpty()) nav.taskforce(tf) else nav.commodore(cid) }
         .heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(name, Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
-        Text(when (row.str("status")) {
+        val status = when {
+          row.has("excludedAt") -> "excluded"
+          row.has("recoveredBy") -> "completed"
+          else -> row.str("status")
+        }
+        Text(when (status) {
+          "excluded" -> ko.word("범위 제외", "Excluded")
           "completed" -> ko.word("완료", "Completed")
           "failed" -> ko.word("실패", "Failed")
           "cancelled" -> ko.word("취소됨", "Cancelled")
@@ -294,21 +326,41 @@ internal fun DelegationStrip(
         }, style = MaterialTheme.typography.labelMedium)
         Icon(Icons.Rounded.ChevronRight, null)
       }
-      val summary = row.str("summary").ifEmpty { row.str("request") }
+      val summary = row.str("summary").ifEmpty { row.str("latestReply") }.ifEmpty { row.str("request") }
       if (summary.isNotEmpty()) Text(summary, style = MaterialTheme.typography.bodySmall, maxLines = 3, overflow = TextOverflow.Ellipsis)
       val goals = row.rows("objectives")
+      if (tf.isNotEmpty()) {
+        val members = row.ids("taskforceMemberIds")
+        Row(Modifier.horizontalScroll(rememberScrollState())) {
+          roster.filter { it.str("commodoreId") in members }.forEach { member ->
+            TextButton(onClick = { nav.commodore(member.str("commodoreId")) }) {
+              Text(member.str("label").ifBlank { member.str("alias") })
+            }
+          }
+        }
+      }
       goals.forEach { goal ->
-        val owner = goal.str("commodoreId").ifEmpty { cid }
+        val owner = goalOwner(goal.str("objectiveId"), goal.str("commodoreId"))
         val total = goal.optInt("missionsTotal")
-        TextButton(onClick = { nav.objective(owner, goal.str("objectiveId")) }) {
+        if (total > 0) LinearProgressIndicator(
+          progress = { (goal.optInt("missionsDone").toFloat() / total).coerceIn(0f, 1f) },
+          modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+        )
+        TextButton(enabled = owner.isNotBlank(), onClick = { nav.objective(owner, goal.str("objectiveId")) }) {
           Text(goal.str("title") + if (total > 0) " · ${goal.optInt("missionsDone")}/$total" else "")
         }
       }
-      if (goals.isEmpty() && row.str("objectiveId").isNotEmpty()) TextButton(onClick = { nav.objective(cid, row.str("objectiveId")) }) {
-        Text(row.str("objectiveTitle").ifEmpty { ko.word("목표 보기", "Open objective") })
+      if (goals.isEmpty() && row.str("objectiveId").isNotEmpty()) {
+        val owner = goalOwner(row.str("objectiveId"), "")
+        TextButton(enabled = owner.isNotBlank(), onClick = { nav.objective(owner, row.str("objectiveId")) }) {
+          Text(row.str("objectiveTitle").ifEmpty { ko.word("목표 보기", "Open objective") })
+        }
       }
-      if (!row.has("excludedAt")) row.rows("openAsks").forEach { ask ->
-        TextButton(onClick = { decision(ask) }) { Text(ko.word("결정 열기", "Review decision")) }
+      store.asks.filter { it.key.delegationId == id }.forEach { ask ->
+        TextButton(onClick = { decision(ask.key) }) {
+          Text(ko.word("결정 열기", "Review decision") + " · " + ask.payload.questions.first().text,
+            maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
       }
     }
   }

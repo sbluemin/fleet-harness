@@ -4,6 +4,10 @@ import android.app.Application
 import android.os.Build
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.dotobokuri.fleet.nativeapp.admiral.AdmiralStore
+import com.dotobokuri.fleet.nativeapp.attachments.AttachmentStrings
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.job
 import com.dotobokuri.fleet.nativeapp.attention.AttentionSessionRegistry
 import com.dotobokuri.fleet.nativeapp.attention.AttentionStore
 import com.dotobokuri.fleet.nativeapp.connections.ConnectionsStrings
@@ -88,6 +92,16 @@ class FleetViewModel(application: Application) : AndroidViewModel(application) {
   )
 
   val uiState: StateFlow<FleetUiState> = coordinator.uiState
+  // Keep the draft and any in-flight send through Activity recreation, scoped to this exact login.
+  private var admiral: AdmiralStore? = null
+  internal fun bindAdmiral(session: ConsoleSessionHandle, strings: AttachmentStrings): AdmiralStore {
+    admiral?.takeIf { it.session === session }?.let { return it }
+    val context = viewModelScope.coroutineContext
+    val job = SupervisorJob(context.job)
+    session.onInvalidate { job.cancel() }
+    return AdmiralStore(session, CoroutineScope(context + job), strings).also { admiral = it }
+  }
+
   private val attentionRegistry = AttentionSessionRegistry()
   internal val attentionStore: StateFlow<AttentionStore?> = attentionRegistry.attentionStore
 
@@ -124,6 +138,7 @@ class FleetViewModel(application: Application) : AndroidViewModel(application) {
     viewModelScope.launch {
       uiState.collect { state ->
         val connected = state as? FleetUiState.Connected
+        if (admiral?.session !== connected?.session) admiral = null
         attentionRegistry.syncSession(connected?.session)
         if (
           connected != null &&

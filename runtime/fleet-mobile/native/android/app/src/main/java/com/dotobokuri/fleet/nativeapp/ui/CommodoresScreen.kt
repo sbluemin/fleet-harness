@@ -870,7 +870,7 @@ private fun ConnectedHome(
 
   CompositionLocalProvider(
     com.dotobokuri.fleet.nativeapp.admiral.LocalAdmiral provides
-      com.dotobokuri.fleet.nativeapp.admiral.rememberAdmiral(session),
+      com.dotobokuri.fleet.nativeapp.admiral.rememberAdmiral(session, vm::bindAdmiral),
     LocalAttentionUiBridge provides attentionBridge.takeIf { projection != null && !it.readOnly },
     LocalCommodoreSessionEntries provides sessionEntries.takeIf { !state.isReadOnly },
   ) {

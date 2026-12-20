@@ -107,7 +107,7 @@ internal object RoutinesWire {
     }
   }
 
-  private fun decodeRoutine(obj: JSONObject): CommodoreRoutine? {
+  fun decodeRoutine(obj: JSONObject): CommodoreRoutine? {
     val id = obj.optString("id").ifBlank { return null }
     val name = obj.optString("name")
     val task = obj.optString("task")

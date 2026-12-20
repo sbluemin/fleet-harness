@@ -43,6 +43,11 @@ internal enum class ConsoleReadRoute(val path: String) {
 }
 
 enum class ConsoleRoute(internal val path: String) {
+  ADMIRAL_ANSWER_ASK("/api/v1/admiral/answer-ask"),
+  ADMIRAL_REPORT_LEVEL("/api/v1/admiral/report-level"),
+  ADMIRAL_COORDINATES("/api/v1/admiral/coordinates"),
+  ADMIRAL_ROUTINE_TOGGLE("/api/v1/admiral/routine-toggle"),
+  ADMIRAL_ROUTINE_REMOVE("/api/v1/admiral/routine-remove"),
   ADMIRAL_STATE("/api/v1/admiral/state"),
   ADMIRAL_TRANSCRIPT("/api/v1/admiral/transcript"),
   ADMIRAL_MESSAGE("/api/v1/admiral/message"),

@@ -1,5 +1,7 @@
 package com.dotobokuri.fleet.nativeapp.attention
 
+import com.dotobokuri.fleet.nativeapp.admiral.collectAsks
+import org.json.JSONObject
 import com.dotobokuri.fleet.nativeapp.data.CommodoreItem
 import com.dotobokuri.fleet.nativeapp.data.CommodoreStatus
 import com.dotobokuri.fleet.nativeapp.ui.home.HomeActiveObjectiveItem
@@ -17,6 +19,30 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AttentionTest {
+  @Test fun admiralTaskForceDecisionKeepsAskingOwnerAndRequiresAllAnswers() {
+    val delegation = JSONObject("""
+      {"id":"d1","commodoreId":"lead","taskforceId":"room","openAsks":[
+        {"id":"a1","commodoreId":"member","questions":[
+          {"id":"q1","multiSelect":true,"options":[{"id":"a"},{"id":"b"}]},
+          {"id":"q2","options":[]}
+        ]}
+      ]}
+    """)
+    val ask = collectAsks(listOf(delegation)).single()
+    assertEquals("member", ask.owner)
+    val choices = AttentionAnswer("q1", listOf("a", "b"), "")
+    assertNull(ask.answerBody(AttentionDecision.Answers(listOf(choices))))
+    val body = requireNotNull(ask.answerBody(AttentionDecision.Answers(listOf(
+      choices, AttentionAnswer("q2", emptyList(), "  done  "),
+    ))))
+    assertEquals(setOf("delegationId", "askId", "answers"), body.keys().asSequence().toSet())
+    assertEquals("d1", body.getString("delegationId"))
+    assertEquals("a1", body.getString("askId"))
+    assertEquals(2, body.getJSONArray("answers").getJSONObject(0).getJSONArray("selectedOptionIds").length())
+    assertEquals("  done  ", body.getJSONArray("answers").getJSONObject(1).getString("text"))
+    assertTrue(collectAsks(listOf(delegation.put("excludedAt", 1))).isEmpty())
+  }
+
   @Test fun homeProjectsValidatedMemberAskAndReviewWithoutInventingAnApproval() {
     val login = AttentionScope("local", "person", "generation")
     val owner = CommodoreItem("owner", "Owner", CommodoreStatus.IDLE)

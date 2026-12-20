@@ -1738,6 +1738,7 @@ internal fun ComposerCapsule(
   attachmentState: AttachmentComposerState? = null,
   attachmentStrings: AttachmentStrings = AttachmentStrings(),
   onLaunchPicker: ((remainingSlots: Int) -> Unit)? = null,
+  maxLines: Int = 6,
   onSend: () -> Unit,
 ) {
   val dark = LocalFleetDarkTheme.current
@@ -1769,7 +1770,7 @@ internal fun ComposerCapsule(
           value = value,
           onValueChange = onValueChange,
           enabled = enabled,
-          maxLines = 6,
+          maxLines = maxLines,
           textStyle = MaterialTheme.typography.bodyMedium.copy(
             color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
             lineHeight = 22.sp,

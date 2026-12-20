@@ -84,7 +84,8 @@ class HomeScopeState(
 
   var admiralSelected by mutableStateOf(false)
     private set
-  private var returnToAdmiral by mutableStateOf(false)
+  internal var returnToAdmiral by mutableStateOf(false)
+    private set
 
   fun openAdmiral() {
     selectedCommodoreId = null
@@ -190,6 +191,7 @@ class HomeNavigationStore {
         state.splitOverviewListState.firstVisibleItemIndex.toString(),
         state.splitOverviewListState.firstVisibleItemScrollOffset.toString(),
         state.admiralSelected.toString(),
+        state.returnToAdmiral.toString(),
       )
     }
 
@@ -212,6 +214,7 @@ class HomeNavigationStore {
         restored.openAdmiral()
         restored.selectTab(tab)
       }
+      if (row.getOrNull(9) == "true") restored.rememberAdmiralOrigin()
       scopes[key] = restored
     }
   }
