@@ -134,6 +134,7 @@ export interface AdmiralDelegation {
   readonly theaterLabel?: string;
   readonly objectiveId?: string;
   readonly objectiveTitle?: string;
+  readonly objectiveLinkSource?: "explicit" | "legacy";
   readonly request: string;
   readonly status: AdmiralDelegationStatus;
   readonly needsAttention: boolean;
@@ -141,6 +142,9 @@ export interface AdmiralDelegation {
   readonly summary?: string;
   readonly latestReply?: string;
   readonly evidence?: readonly AdmiralDelegationEvidence[];
+  readonly sourceMessageSeq?: number;
+  readonly sourceTurnId?: string;
+  readonly transcriptSeq?: number;
   readonly commodoreMessageSeq?: number;
   readonly lastCheckedSeq?: number;
   readonly createdAt: number;

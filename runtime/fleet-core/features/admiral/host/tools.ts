@@ -8,6 +8,19 @@ import type {
 import { routineScheduleSchema } from "../../commodore/host/schemas/types.js";
 import { nextRoutineAt } from "../../commodore/shared/routines.js";
 import type { AdmiralCommodorePort, AdmiralObjectivesPort } from "./ports.js";
+import {
+  ADMIRAL_SEARCH_CONVERSATION_DESCRIPTION,
+  ADMIRAL_TRACE_DELEGATION_DESCRIPTION,
+  admiralSearchConversationInputSchema,
+  admiralTraceDelegationInputSchema,
+  extractBoundedCommodoreReplies,
+  readDelegationWindow,
+  filterRelevantOpenAsks,
+  partitionDelegationEvidence,
+  resolveDelegationObjective,
+  searchAdmiralConversation,
+  traceAdmiralDelegation,
+} from "./memory-search.js";
 import type { AdmiralStore } from "./store.js";
 
 function okResult(value: unknown) {
@@ -59,12 +72,13 @@ export interface AdmiralToolDeps {
   readonly objectives: AdmiralObjectivesPort;
   readonly stopping: () => boolean;
   readonly currentTurnId: () => string | undefined;
+  readonly currentSourceMessageSeq?: () => number | undefined;
   readonly onDelegationChanged: (delegation: AdmiralDelegation, activity: {
     readonly kind: "delegation_created" | "delegation_updated" | "delegation_completed" | "delegation_attention" | "commodore_reply";
     readonly title: string;
     readonly detail?: string;
   }) => void;
-  readonly onTranscriptDelegation: (delegation: AdmiralDelegation, summary: string) => void;
+  readonly onTranscriptDelegation: (delegation: AdmiralDelegation, summary: string) => number | void;
   readonly onRoutinesChanged?: () => void;
   readonly now?: () => number;
   readonly sleep?: (ms: number) => Promise<void>;
@@ -91,46 +105,38 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
     readonly replies: readonly { readonly seq: number; readonly at: number; readonly text: string }[];
     readonly objectives: readonly unknown[];
   } => {
-    const read = deps.commodores.readCommodore(delegation.commodoreId, {
-      afterSeq: delegation.commodoreMessageSeq ?? 0,
-      limit: 40,
-    });
+    const read = readDelegationWindow(deps.commodores, delegation);
     const objectives = deps.objectives.listObjectives(delegation.commodoreId);
     if (!read) {
       return { delegation, commodorePhase: "off", openAsks: [], replies: [], objectives };
     }
-    const replies = read.entries
-      .filter((entry): entry is Extract<typeof entry, { kind: "text" }> => entry.kind === "text")
-      .map((entry) => ({ seq: entry.seq, at: entry.at, text: entry.text }));
-    const lastResult = [...read.entries].reverse().find((entry): entry is Extract<typeof entry, { kind: "result" }> => entry.kind === "result");
+    const allDelegations = deps.store.listDelegations();
+    const bounded = extractBoundedCommodoreReplies(read.entries, delegation, allDelegations);
+    const replies = bounded.replies;
+    const lastResult = bounded.lastResult;
     const latestReply = replies[replies.length - 1];
-    const latestSeq = read.entries.reduce((max, entry) => Math.max(max, entry.seq), delegation.lastCheckedSeq ?? delegation.commodoreMessageSeq ?? 0);
+    const latestSeq = bounded.lastSeq;
+    const verifiedObjectiveId = resolveDelegationObjective(delegation, objectives).objective?.objectiveId;
+    const relevantOpenAsks = filterRelevantOpenAsks(read.openAsks, delegation, verifiedObjectiveId, allDelegations);
 
     let updated = delegation;
-    const hasOpenAsk = read.openAsks.length > 0;
+    const hasOpenAsk = relevantOpenAsks.length > 0;
     const patch: {
       latestReply?: string;
       lastCheckedSeq?: number;
       status?: AdmiralDelegationStatus;
       needsAttention?: boolean;
       attentionReason?: string;
-      objectiveId?: string;
-      objectiveTitle?: string;
     } = {};
 
     if (latestSeq > (delegation.lastCheckedSeq ?? 0)) patch.lastCheckedSeq = latestSeq;
-    if (latestReply && latestReply.text !== delegation.latestReply) patch.latestReply = latestReply.text;
-    if (!delegation.objectiveId && objectives.length > 0) {
-      const newest = objectives[0]!;
-      if (newest.updatedAt >= delegation.createdAt) {
-        patch.objectiveId = newest.objectiveId;
-        patch.objectiveTitle = newest.title;
-      }
+    if (bounded.status === "confirmed" && latestReply && latestReply.text !== delegation.latestReply) {
+      patch.latestReply = latestReply.text;
     }
     if (hasOpenAsk && delegation.status !== "completed" && delegation.status !== "cancelled") {
       patch.status = "waiting_input";
       patch.needsAttention = true;
-      patch.attentionReason = read.openAsks[0]?.reason ?? "commodore_ask_waiting";
+      patch.attentionReason = relevantOpenAsks[0]?.reason ?? "commodore_ask_waiting";
     } else if (lastResult?.outcome === "error" && read.phase !== "turn" && delegation.status === "working") {
       patch.status = "failed";
       patch.needsAttention = true;
@@ -159,7 +165,7 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
     return {
       delegation: updated,
       commodorePhase: read.phase,
-      openAsks: read.openAsks,
+      openAsks: relevantOpenAsks,
       replies,
       objectives: objectives.slice(0, 10),
     };
@@ -212,21 +218,29 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
         ? target.theaters.find((row) => row.theaterId === input.theaterId)
         : target.theaters[0];
       const objective = input.objectiveId
-        ? deps.objectives.listObjectives(input.commodoreId).find((row) => row.objectiveId === input.objectiveId)
+        ? deps.objectives.listObjectives(input.commodoreId).find((row) => row.commodoreId === input.commodoreId && row.objectiveId === input.objectiveId)
         : undefined;
+      if (input.objectiveId && !objective) return errorResult("unknown_objective");
 
       const dispatched = deps.commodores.dispatchToCommodore(input.commodoreId, input.request);
+      const sourceMessageSeq = deps.currentSourceMessageSeq?.();
+      const sourceTurnId = deps.currentTurnId();
       const delegation = deps.store.createDelegation({
         commodoreId: dispatched.commodoreId,
         commodoreAlias: dispatched.commodoreAlias,
         ...(theater ? { theaterId: theater.theaterId, theaterLabel: theater.label } : {}),
-        ...(objective ? { objectiveId: objective.objectiveId, objectiveTitle: objective.title } : {}),
+        ...(objective ? { objectiveId: objective.objectiveId, objectiveTitle: objective.title, objectiveLinkSource: "explicit" as const } : {}),
         request: input.request,
         status: "working",
         ...(input.summary ? { summary: input.summary } : {}),
+        ...(sourceMessageSeq !== undefined ? { sourceMessageSeq } : {}),
+        ...(sourceTurnId ? { sourceTurnId } : {}),
         commodoreMessageSeq: dispatched.seq,
       });
-      deps.onTranscriptDelegation(delegation, input.summary ?? input.request.slice(0, 200));
+      const transcriptSeq = deps.onTranscriptDelegation(delegation, input.summary ?? input.request.slice(0, 200));
+      if (typeof transcriptSeq === "number") {
+        deps.store.updateDelegation(delegation.id, { transcriptSeq });
+      }
       deps.onDelegationChanged(delegation, {
         kind: "delegation_created",
         title: `Delegated to ${delegation.commodoreAlias}`,
@@ -307,13 +321,33 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
       evidence: z.array(evidenceSchema).max(20).optional(),
     }).strict(),
     (input) => {
+      const existing = deps.store.getDelegation(input.delegationId);
+      if (!existing) return errorResult("unknown_delegation");
+      const commodoreObjectives = deps.objectives.listObjectives(existing.commodoreId);
+      let verifiedObjectiveTitle = input.objectiveTitle;
+      if (input.objectiveId !== undefined) {
+        const owned = commodoreObjectives.find((row) => row.commodoreId === existing.commodoreId && row.objectiveId === input.objectiveId);
+        if (!owned) return errorResult("unknown_objective");
+        verifiedObjectiveTitle = input.objectiveTitle ?? owned.title;
+      }
+      if (input.evidence !== undefined) {
+        const effectiveObjectiveId = input.objectiveId !== undefined
+          ? input.objectiveId
+          : resolveDelegationObjective(existing, commodoreObjectives).objective?.objectiveId;
+        const { unconfirmedCount } = partitionDelegationEvidence(
+          input.evidence as readonly AdmiralDelegationEvidence[],
+          existing.commodoreId,
+          effectiveObjectiveId,
+        );
+        if (unconfirmedCount > 0) return errorResult("invalid_evidence_link");
+      }
       const updated = deps.store.updateDelegation(input.delegationId, {
         ...(input.status !== undefined ? { status: input.status } : {}),
         ...(input.summary !== undefined ? { summary: input.summary } : {}),
         ...(input.needsAttention !== undefined ? { needsAttention: input.needsAttention } : {}),
         ...(input.attentionReason !== undefined ? { attentionReason: input.attentionReason } : {}),
-        ...(input.objectiveId !== undefined ? { objectiveId: input.objectiveId } : {}),
-        ...(input.objectiveTitle !== undefined ? { objectiveTitle: input.objectiveTitle } : {}),
+        ...(input.objectiveId !== undefined ? { objectiveId: input.objectiveId, objectiveLinkSource: "explicit" as const } : {}),
+        ...(verifiedObjectiveTitle !== undefined ? { objectiveTitle: verifiedObjectiveTitle } : {}),
         ...(input.evidence !== undefined ? { evidence: input.evidence as readonly AdmiralDelegationEvidence[] } : {}),
       });
       if (!updated) return errorResult("unknown_delegation");
@@ -416,6 +450,20 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
     },
   );
 
+  const memoryDeps = { store: deps.store, commodores: deps.commodores, objectives: deps.objectives };
+  const searchConversation = makeTool(
+    "admiral_search_conversation",
+    ADMIRAL_SEARCH_CONVERSATION_DESCRIPTION,
+    admiralSearchConversationInputSchema,
+    (input) => okResult(searchAdmiralConversation(input, memoryDeps)),
+  );
+  const traceDelegation = makeTool(
+    "admiral_trace_delegation",
+    ADMIRAL_TRACE_DELEGATION_DESCRIPTION,
+    admiralTraceDelegationInputSchema,
+    (input) => okResult(traceAdmiralDelegation(input, memoryDeps)),
+  );
+
   return [
     listCommodores,
     delegate,
@@ -426,5 +474,7 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
     listRoutines,
     upsertRoutine,
     removeRoutine,
+    searchConversation,
+    traceDelegation,
   ];
 }

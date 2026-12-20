@@ -487,17 +487,19 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
           at: entry.at,
         };
       },
-      readCommodore: (commodoreId: string, options?: { readonly afterSeq?: number; readonly limit?: number }) => {
+      readCommodore: (commodoreId: string, options?: { readonly requestSeq?: number; readonly afterSeq?: number; readonly limit?: number }) => {
         const state = store.read(commodoreId);
         if (!state) return null;
-        const page = store.transcriptRead(commodoreId, { limit: Math.min(Math.max(options?.limit ?? 40, 1), 100) });
+        const source = options?.requestSeq !== undefined
+          ? store.transcriptRequest(commodoreId, options.requestSeq)
+          : store.transcriptRead(commodoreId, { limit: Math.min(Math.max(options?.limit ?? 40, 1), 100) }).entries;
         const afterSeq = options?.afterSeq ?? 0;
         const entries: (
           | { readonly seq: number; readonly at: number; readonly kind: "text"; readonly text: string }
           | { readonly seq: number; readonly at: number; readonly kind: "message"; readonly text: string }
           | { readonly seq: number; readonly at: number; readonly kind: "result"; readonly outcome: "ok" | "error" | "cancelled"; readonly error?: string; readonly detail?: string }
         )[] = [];
-        for (const entry of page.entries) {
+        for (const entry of source) {
           if (entry.seq <= afterSeq) continue;
           if (entry.kind === "text") entries.push({ seq: entry.seq, at: entry.at, kind: "text", text: entry.text });
           else if (entry.kind === "message") entries.push({ seq: entry.seq, at: entry.at, kind: "message", text: entry.text });

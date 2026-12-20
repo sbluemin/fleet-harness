@@ -79,10 +79,11 @@ function fail(code: string): never {
 
 const stamp = (ms: number): string => new Date(ms).toISOString();
 
-const clip = (text: string): { text: string; truncated: true } | { text: string; truncated?: undefined } =>
+export const clipSearchText = (text: string): { text: string; truncated: true } | { text: string; truncated?: undefined } =>
   text.length > MEMORY_SEARCH_TEXT_CLIP
     ? { text: `${text.slice(0, MEMORY_SEARCH_TEXT_CLIP - 1)}…`, truncated: true }
     : { text };
+const clip = clipSearchText;
 
 /** 호출자가 읽을 수 있는 자기 별칭 — 남의 별칭은 저장소에서 그때 읽는다. */
 const aliasOf = (store: CommodoreStore, commodoreId: string): string | null => {
@@ -233,11 +234,34 @@ interface SourceReport {
   readonly participationUncertain?: true;
 }
 
-function fingerprint(params: readonly (string | number | null)[]): string {
+export function searchFingerprint(params: readonly (string | number | null)[]): string {
   return createHash("sha256").update(JSON.stringify(params)).digest("hex").slice(0, 32);
 }
+const fingerprint = searchFingerprint;
 
-function decodeCursor(cursor: string, expected: string): { readonly at: number; readonly src: string; readonly seq: number; readonly resume: Readonly<Record<string, number>>; readonly scanned: readonly string[] | null } {
+export function encodeSearchCursor(payload: {
+  readonly f: string;
+  readonly last: { readonly at: number; readonly src: string; readonly seq: number };
+  readonly resume?: Readonly<Record<string, number>>;
+  readonly scanned?: readonly string[];
+}): string {
+  return Buffer.from(JSON.stringify({
+    v: 1,
+    f: payload.f,
+    last: payload.last,
+    ...(payload.resume && Object.keys(payload.resume).length ? { resume: payload.resume } : {}),
+    ...(payload.scanned ? { scanned: payload.scanned } : {}),
+  })).toString("base64url");
+}
+
+export function encodeSearchScan(payload: {
+  readonly f: string;
+  readonly resume: Readonly<Record<string, number>>;
+}): string {
+  return Buffer.from(JSON.stringify({ v: 2, f: payload.f, resume: payload.resume })).toString("base64url");
+}
+
+export function decodeSearchCursor(cursor: string, expected: string): { readonly at: number; readonly src: string; readonly seq: number; readonly resume: Readonly<Record<string, number>>; readonly scanned: readonly string[] | null } {
   try {
     const parsed = JSON.parse(Buffer.from(cursor, "base64url").toString("utf8")) as {
       v?: unknown; f?: unknown; last?: { at?: unknown; src?: unknown; seq?: unknown }; resume?: unknown; scanned?: unknown;
@@ -272,7 +296,7 @@ function decodeCursor(cursor: string, expected: string): { readonly at: number; 
   }
 }
 
-function decodeScan(scan: string, expected: string): { readonly resume: Readonly<Record<string, number>>; readonly scanned: null } {
+export function decodeSearchScan(scan: string, expected: string): { readonly resume: Readonly<Record<string, number>>; readonly scanned: null } {
   try {
     const parsed = JSON.parse(Buffer.from(scan, "base64url").toString("utf8")) as {
       v?: unknown; f?: unknown; resume?: unknown;
@@ -327,9 +351,9 @@ export function searchCommodoreLedger(
   const expectedPrint = fingerprint([callerId, target, raw.taskforceId ?? null, query ?? null, raw.since ?? null, raw.until ?? null, raw.speaker ?? null]);
   // cursor는 자신이 나온 스캔을 통째로 재현하고, scan은 더 오래된 쪽으로만 나아간다(완료된 원장은 다시 읽지 않는다).
   const advancing = raw.scan !== undefined;
-  const keyset = raw.cursor !== undefined ? decodeCursor(raw.cursor, expectedPrint) : null;
+  const keyset = raw.cursor !== undefined ? decodeSearchCursor(raw.cursor, expectedPrint) : null;
   const continued = raw.scan !== undefined
-    ? decodeScan(raw.scan, expectedPrint)
+    ? decodeSearchScan(raw.scan, expectedPrint)
     : keyset ? { resume: keyset.resume, scanned: keyset.scanned } : null;
 
   const inTime = (at: number): boolean =>
@@ -476,16 +500,16 @@ export function searchCommodoreLedger(
   const cursorResume = continued?.resume ?? {};
   const cursorScanned = sources.map((entry) => entry.source.kind === "own" ? "own" : entry.source.id);
   const nextCursor = hasMore
-    ? Buffer.from(JSON.stringify({
-      v: 1, f: expectedPrint,
+    ? encodeSearchCursor({
+      f: expectedPrint,
       last: { at: last.at, src: last.src, seq: last.seq },
-      ...(Object.keys(cursorResume).length ? { resume: cursorResume } : {}),
+      resume: cursorResume,
       scanned: cursorScanned,
-    })).toString("base64url")
+    })
     : undefined;
   // 이어읽기 토큰은 위치만 옮긴다 — 다음 호출도 같은 질의·권한으로 다시 가린다.
   const nextScan = Object.keys(nextFloors).length
-    ? Buffer.from(JSON.stringify({ v: 2, f: expectedPrint, resume: nextFloors })).toString("base64url")
+    ? encodeSearchScan({ f: expectedPrint, resume: nextFloors })
     : undefined;
 
   return {

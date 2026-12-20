@@ -44,6 +44,7 @@ export interface AdmiralPersistedState {
   readonly coordinates: AdmiralCoordinates | null;
   readonly runTotals: AdmiralRunTotals;
   readonly clearedThrough: number;
+  readonly clearedAt?: number;
   readonly lastCompletedAt: number;
   readonly lastAcknowledgedAt: number;
   readonly updatedAt: number;
@@ -56,11 +57,15 @@ export interface CreateAdmiralDelegationInput {
   readonly theaterLabel?: string;
   readonly objectiveId?: string;
   readonly objectiveTitle?: string;
+  readonly objectiveLinkSource?: "explicit" | "legacy";
   readonly request: string;
   readonly status?: AdmiralDelegationStatus;
   readonly needsAttention?: boolean;
   readonly attentionReason?: string;
   readonly summary?: string;
+  readonly sourceMessageSeq?: number;
+  readonly sourceTurnId?: string;
+  readonly transcriptSeq?: number;
   readonly commodoreMessageSeq?: number;
   readonly evidence?: readonly AdmiralDelegationEvidence[];
 }
@@ -73,6 +78,8 @@ export interface UpdateAdmiralDelegationInput {
   readonly latestReply?: string;
   readonly objectiveId?: string;
   readonly objectiveTitle?: string;
+  readonly objectiveLinkSource?: "explicit" | "legacy";
+  readonly transcriptSeq?: number;
   readonly lastCheckedSeq?: number;
   readonly evidence?: readonly AdmiralDelegationEvidence[];
 }
@@ -160,6 +167,7 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
         delegations: typeof raw.runTotals?.delegations === "number" && Number.isFinite(raw.runTotals.delegations) ? raw.runTotals.delegations : 0,
       },
       clearedThrough: typeof raw.clearedThrough === "number" && Number.isInteger(raw.clearedThrough) && raw.clearedThrough >= 0 ? raw.clearedThrough : 0,
+      ...(typeof raw.clearedAt === "number" && Number.isFinite(raw.clearedAt) ? { clearedAt: raw.clearedAt } : {}),
       lastCompletedAt: typeof raw.lastCompletedAt === "number" && Number.isFinite(raw.lastCompletedAt) ? raw.lastCompletedAt : 0,
       lastAcknowledgedAt: typeof raw.lastAcknowledgedAt === "number" && Number.isFinite(raw.lastAcknowledgedAt) ? raw.lastAcknowledgedAt : 0,
       updatedAt: typeof raw.updatedAt === "number" && Number.isFinite(raw.updatedAt) ? raw.updatedAt : now(),
@@ -333,6 +341,7 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
       persistState({
         ...state,
         clearedThrough,
+        clearedAt: at,
         lastAcknowledgedAt: Math.max(state.lastAcknowledgedAt, at),
         updatedAt: at,
       });
@@ -354,12 +363,16 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
         ...(input.theaterLabel ? { theaterLabel: input.theaterLabel } : {}),
         ...(input.objectiveId ? { objectiveId: input.objectiveId } : {}),
         ...(input.objectiveTitle ? { objectiveTitle: input.objectiveTitle } : {}),
+        ...(input.objectiveLinkSource ? { objectiveLinkSource: input.objectiveLinkSource } : {}),
         request: clipText(input.request, 2_000),
         status: input.status ?? "working",
         needsAttention: input.needsAttention ?? false,
         ...(input.attentionReason ? { attentionReason: clipText(input.attentionReason, 240) } : {}),
         ...(input.summary ? { summary: clipText(input.summary, 1_000) } : {}),
         ...(input.evidence?.length ? { evidence: input.evidence } : {}),
+        ...(input.sourceMessageSeq !== undefined ? { sourceMessageSeq: input.sourceMessageSeq } : {}),
+        ...(input.sourceTurnId ? { sourceTurnId: input.sourceTurnId } : {}),
+        ...(input.transcriptSeq !== undefined ? { transcriptSeq: input.transcriptSeq } : {}),
         ...(input.commodoreMessageSeq !== undefined ? { commodoreMessageSeq: input.commodoreMessageSeq, lastCheckedSeq: input.commodoreMessageSeq } : {}),
         createdAt: at,
         updatedAt: at,
@@ -389,6 +402,8 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
         ...(patch.latestReply !== undefined ? { latestReply: clipText(patch.latestReply, 2_000) } : {}),
         ...(patch.objectiveId !== undefined ? { objectiveId: patch.objectiveId } : {}),
         ...(patch.objectiveTitle !== undefined ? { objectiveTitle: patch.objectiveTitle } : {}),
+        ...(patch.objectiveLinkSource !== undefined ? { objectiveLinkSource: patch.objectiveLinkSource } : {}),
+        ...(patch.transcriptSeq !== undefined ? { transcriptSeq: patch.transcriptSeq } : {}),
         ...(patch.lastCheckedSeq !== undefined ? { lastCheckedSeq: patch.lastCheckedSeq } : {}),
         ...(patch.evidence !== undefined ? { evidence: patch.evidence } : {}),
         updatedAt: at,
