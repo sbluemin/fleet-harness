@@ -236,6 +236,10 @@
 .settings-pane .fc-chrome-status-dot.is-connected { background: var(--brass); }
 .settings-pane .fc-chrome-status-dot.is-waiting { background: var(--text-secondary); animation: fc-chrome-pulse 1.4s ease-in-out infinite; }
 .settings-pane .fc-chrome-feedback { margin: 0; font: var(--t-xs)/1.4 var(--font-ui); color: var(--text-secondary); }
+/* 다시 연결 점검 목록 — 번호가 순서를 말하므로 줄마다 면을 두르지 않는다. 복사 단추는 그 줄 끝에 선다. */
+.settings-pane .fc-chrome-checklist { margin: 0; padding-left: 18px; display: grid; gap: 6px; font: var(--t-sm)/1.45 var(--font-ui); color: var(--text-secondary); }
+.settings-pane .fc-chrome-checklist > li { padding-left: 2px; overflow-wrap: anywhere; }
+.settings-pane .fc-chrome-checklist > li > .fc-chrome-secondary-btn { margin-left: 8px; vertical-align: baseline; }
 .settings-pane .fc-chrome-feedback.is-error { color: var(--coral); }
 @keyframes fc-chrome-pulse { 0%, 100% { opacity: 0.35; } 50% { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .settings-pane .fc-chrome-status-dot.is-waiting { animation: none; } }

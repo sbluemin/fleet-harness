@@ -62,6 +62,8 @@ import { MentionChip } from "../../../composer-primitives/mention-chip.js";
 import { SentBubbleContext, useSentBubble } from "../../../composer-primitives/sent-bubble.js";
 import { WorkingCapsule, type WorkingGlyph } from "./working-capsule.js";
 import { ConversationCommodoreContext, ConversationSpeakerSection, LiveSpeakerMark, SpeakerMark, SpeakerName, commodoreDisplayName, speakerKey, speakerNameStyle, speakerTone, useCommodoreSpeakerKey } from "./speaker-mark.js";
+import { CHROME_DISCONNECTED_CODE } from "../../../../../browser/client/fleet-chrome-recovery.js";
+import { FleetChromeRecoveryNote } from "../../../../../browser/client/fleet-chrome-recovery-note.js";
 import "@fleet-console/markdown/styles.css";
 import "../chat.css";
 import "./group-chat.css";
@@ -1864,7 +1866,9 @@ const TimelineEntry = React.memo(function TimelineEntry({ entry, previous, break
     case "board-action": return <BoardActionLine entry={entry} language={language} onOpenRecord={onOpenCommodoreRecord} label={boardActionLabel} />;
     case "decision-answer": return <DecisionAnswerLine entry={entry} asker={participants.find((participant) => participant.speaker.kind === "commander")?.speaker ?? null} language={language} />;
     case "plugin-notice": return <RelayLine entry={entry} language={language} onOpen={onOpenRelay} />;
-    case "session-error": return <NoteLine entry={{ kind: "note", id: entry.id, at: entry.at, tone: "warn", text: `${entry.speaker.name} · ${entry.code}` }} language={language} />;
+    case "session-error": return entry.code === CHROME_DISCONNECTED_CODE
+      ? <FleetChromeRecoveryNote language={language === "ko" ? "ko" : "en"} />
+      : <NoteLine entry={{ kind: "note", id: entry.id, at: entry.at, tone: "warn", text: `${entry.speaker.name} · ${entry.code}` }} language={language} />;
     case "note": return <NoteLine entry={entry} language={language} />;
   }
 }, (before, after) => {
@@ -1993,7 +1997,7 @@ function MessageBubble({ entry, continued, tail, live, participants, language, o
           ) : null}
           {content?.body ?? (entry.format === "markdown"
             ? <StreamedMarkdown text={entry.text} streaming={false} className="agent-chat-dispatch-md" language={language} />
-            : <ChatReferenceText text={entry.text} references={entry.references} />)}
+            : <ChatReferenceText text={entry.text} references={entry.references} language={language === "ko" ? "ko" : "en"} />)}
           {content?.footer}
         </div>
         {entry.pending ? <span className="group-chat-pending">{t("group.pending")}</span> : null}

@@ -13,6 +13,8 @@ import { ComposerQuoteTray } from "../../execution/client/composer-primitives/qu
 import { CaptionTipHost } from "../../workspace/client/components/caption-actions.js";
 import { focusComposerDomElement, useRegisterStageComposer } from "../../workspace/client/conversation/conversation-composer-focus.js";
 import { useConversationDockHeight } from "../../workspace/client/conversation/conversation-dock-height.js";
+import { CHROME_DISCONNECTED_CODE } from "../../browser/client/fleet-chrome-recovery.js";
+import { FleetChromeRecoveryNote } from "../../browser/client/fleet-chrome-recovery-note.js";
 import { CommodoreChatWidthButton, useCommodoreChatWidth } from "../../commodore/client/commodore-chat-width.js";
 import {
   CommodoreReferenceInput,
@@ -256,6 +258,7 @@ export function AdmiralConversationBody({ language }: AdmiralConversationBodyPro
 
   const entries = useMemo<readonly AgentConversationEntry[]>(() => {
     const out: AgentConversationEntry[] = [];
+    let chromeNoteTurn: string | undefined;
     for (const entry of snap.transcript) {
       switch (entry.kind) {
         case "message":
@@ -283,8 +286,18 @@ export function AdmiralConversationBody({ language }: AdmiralConversationBodyPro
             });
           }
           break;
-        // 사령관 대화와 같이 도구 호출 행은 채팅 로그에 표시하지 않는다.
+        // 사령관 대화와 같이 일반 도구 호출 행은 숨기고, 플릿 크롬 단절 거절만 턴당 1회 복구 줄로 표시한다.
         case "tool":
+          if (entry.ok === false && entry.error === CHROME_DISCONNECTED_CODE && chromeNoteTurn !== (entry.turnId ?? `seq:${entry.seq}`)) {
+            chromeNoteTurn = entry.turnId ?? `seq:${entry.seq}`;
+            out.push({
+              kind: "note",
+              id: `a${entry.seq}`,
+              at: entry.at,
+              text: getCommodoreT(language)("commodore.log.chromeDisconnected"),
+              render: <FleetChromeRecoveryNote language={language} />,
+            });
+          }
           break;
         case "delegation":
           out.push({

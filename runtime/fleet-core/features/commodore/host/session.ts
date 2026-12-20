@@ -314,7 +314,7 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
     if (byNameIndex >= 0) return observedBoardResults.splice(byNameIndex, 1)[0];
     return undefined;
   };
-  const recordTool = (name: string, input: unknown, ok: boolean | undefined, id?: string) => {
+  const recordTool = (name: string, input: unknown, ok: boolean | undefined, id?: string, eventError?: string) => {
     const isCommodoreServer = !name.startsWith("mcp__") || name.startsWith(`mcp__${FLEET_COMMODORE_TOOL_GROUP}__`);
     const described = describeTool(name, input, boardWrites);
     // 실제 보드 쓰기 실행 결과 — 호출 id 우선, 호출 id가 다를 수 있는 경로(served MCP)는 같은 도구·action 의 FIFO 순으로 잇는다.
@@ -327,7 +327,7 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
     const effectiveOk = ok === false || observedResult?.ok === false ? false : ok;
     const action = described.action ?? (observedResult?.action && writes?.has(observedResult.action) ? observedResult.action : undefined);
     if (described.counts && effectiveOk !== false) turnActions += 1;
-    const error = effectiveOk === false ? (id && toolErrors.get(id)) || (isCommodoreServer ? toolErrors.get(`name:${described.name}`) : undefined) : undefined;
+    const error = effectiveOk === false ? (id && toolErrors.get(id)) || (isCommodoreServer ? toolErrors.get(`name:${described.name}`) : undefined) || eventError : undefined;
     const resultInfo = effectiveOk !== false ? observedResult?.info : undefined;
     if (id) toolErrors.delete(id);
     if (isCommodoreServer) toolErrors.delete(`name:${described.name}`);
@@ -527,7 +527,7 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
         flushText();
         const pending = event.id ? pendingTools.get(event.id) : undefined;
         if (event.id) pendingTools.delete(event.id);
-        recordTool(pending?.name ?? event.name ?? "tool", pending?.input, !event.isError, event.id);
+        recordTool(pending?.name ?? event.name ?? "tool", pending?.input, !event.isError, event.id, event.error);
         if (event.id !== undefined) stepReporter?.observe({ kind: "tool-result", id: event.id, ok: !event.isError, summary: "" });
         return;
       }

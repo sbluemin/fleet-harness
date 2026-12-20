@@ -133,6 +133,11 @@ const en = {
   "composer.deck.effort.xhigh": "Extended reasoning budget",
   "composer.deck.effort.persistent": "Keep working on long-running tasks",
   "composer.deck.effort.max": "Maximum reasoning budget",
+  "composer.deck.chromeDisconnected": "Disconnected · Reconnect in Settings → Browser",
+  "composer.deck.chromeNotConnected": "Not connected · Set up in Settings → Browser",
+  "composer.deck.chromeSettings": "Settings → Browser",
+  "composer.deck.chromeSettingsAria": "{name}, {reason}. Opens Settings → Browser",
+  "composer.deck.chromeReferenceDisconnected": "Fleet Chrome is disconnected, so this message wasn't sent. Reconnect it in Settings → Browser and send again.",
 } as const;
 
 export type ComposerMessageKey = keyof typeof en;
@@ -261,6 +266,11 @@ const ko: Record<ComposerMessageKey, string> = {
   "composer.deck.effort.xhigh": "확장 추론 예산 사용",
   "composer.deck.effort.persistent": "오래 걸리는 작업을 계속 진행",
   "composer.deck.effort.max": "최대 추론 예산 사용",
+  "composer.deck.chromeDisconnected": "연결 끊김 · 설정 → 브라우저에서 다시 연결",
+  "composer.deck.chromeNotConnected": "미연결 · 설정 → 브라우저에서 연결",
+  "composer.deck.chromeSettings": "설정 → 브라우저",
+  "composer.deck.chromeSettingsAria": "{name}, {reason}. 설정 → 브라우저 열기",
+  "composer.deck.chromeReferenceDisconnected": "플릿 크롬 연결이 끊겨 메시지를 보내지 못했어요. 설정 → 브라우저에서 다시 연결한 뒤 보내 주세요.",
 };
 
 const translators: Record<ConsoleLocale, Translate<ComposerMessageKey>> = {

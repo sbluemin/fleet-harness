@@ -1,4 +1,7 @@
+import { createElement } from "react";
 import type { AgentChatTranscriptAttachment, AgentConversationEntry } from "../../execution/shared/chat-renderer.js";
+import { CHROME_DISCONNECTED_CODE } from "../../browser/client/fleet-chrome-recovery.js";
+import { FleetChromeRecoveryNote } from "../../browser/client/fleet-chrome-recovery-note.js";
 import { splitQuotedPrompt } from "@fleet-console/protocol/features/execution/client/composer-primitives/quotes";
 import { CONVERSATION_REFERENCE_MARK, type ConversationReference } from "@fleet-console/protocol/features/execution/shared/conversation/references";
 import { type ConversationSpeaker } from "../../execution/shared/conversation/types.js";
@@ -10,7 +13,7 @@ import { COMMODORES_TOOL_NAMES } from "@fleet-console/protocol/features/commodor
 import { stripCommodoreReportMarkers } from "@fleet-console/protocol/features/commodore/shared/report-markers";
 import type { CommodoreAsk, CommodoreLiveEvent, CommodoreMessageReference, CommodoreReport, CommodoreTranscriptEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import type { CommodoreBoardObjective as Objective } from "../../objectives/shared/commodore-board-client.js";
-import { readCommodore } from "./commodore-state.js";
+import { commodoreLanguage, readCommodore } from "./commodore-state.js";
 import type { AskCardEntry } from "../../execution/shared/conversation/ask-card.js";
 import { ENDED_ASK_CODES } from "./commodore-ask.js";
 import { commodoreEn, type CommodoreMessageKey } from "./i18n/index.js";
@@ -104,6 +107,7 @@ export function commodoreConversationEntries(t: T, theaterId: string, entries: r
   let failureDetail: string | undefined;
   // 보관 성공 전용 archive/remove 도구는 후속 사령관 응답의 보고 목표 줄로 통합한다.
   let pendingArchiveTools: Extract<CommodoreTranscriptEntry, { kind: "tool" }>[] = [];
+  let chromeNoteTurn: string | undefined;
   for (const [position, entry] of entries.entries()) {
     switch (entry.kind) {
       case "message": {
@@ -157,6 +161,14 @@ export function commodoreConversationEntries(t: T, theaterId: string, entries: r
       }
       case "tool":
         if (isPureArchivedTool(entry)) pendingArchiveTools.push(entry);
+        // 플릿 크롬이 끊겨 거절된 도구는 그 턴에 한 줄만 세우고, 그 줄이 설정 → 브라우저 바로가기를 단다.
+        if (entry.ok === false && entry.error === CHROME_DISCONNECTED_CODE && chromeNoteTurn !== (entry.turnId ?? `seq:${entry.seq}`)) {
+          chromeNoteTurn = entry.turnId ?? `seq:${entry.seq}`;
+          out.push({
+            kind: "note", id: `c${entry.seq}`, at: entry.at, text: t("commodore.log.chromeDisconnected"),
+            render: createElement(FleetChromeRecoveryNote, { language: commodoreLanguage() }),
+          });
+        }
         break;
       case "result":
         pendingArchiveTools = [];

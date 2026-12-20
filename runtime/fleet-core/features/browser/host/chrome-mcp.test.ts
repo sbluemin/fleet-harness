@@ -3,7 +3,15 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { PassThrough } from "node:stream";
 import { describe, expect, it, vi } from "vitest";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { ClaudeSdk, ClaudeSessionRequest } from "@fleet-console/agent-runtime/claude";
+import { ADMIRAL_BROWSER_SCOPE_ID } from "@fleet-console/protocol/features/admiral/shared/contracts";
+import { createConsoleResidentAgentHost, residentBrowserBindings } from "../../execution/host/agent/console-resident.js";
+import { createBrowserMcpHost } from "./mcp.js";
 import { FLEET_CHROME_LIMIT, FLEET_CHROME_PATH, type FleetChromeRequest, type FleetChromeCommand, type FleetChromeResult } from "@fleet-console/protocol/desktop";
 import { createChromeRelay } from "./chrome-relay.js";
 import { createChromeMcpHost, type FleetChromeBridge } from "./chrome-mcp.js";
@@ -44,7 +52,11 @@ function makeFixture(options: {
     allowedUploadRoots: vi.fn(() => options.allowedUploadRoots ?? []),
     agentCall: vi.fn(),
     navigate: vi.fn(),
-    closeOwner: vi.fn(),
+    interrupt: vi.fn(),
+    endAgentSession: vi.fn(),
+    forgetParticipant: vi.fn(),
+    dispose: vi.fn(),
+    closeOwner: vi.fn(async () => {}),
   } as unknown as BrowserService;
   const screenshots = {
     save: vi.fn(() => "/tmp/chrome-shot.jpg"),
@@ -105,21 +117,86 @@ describe("fleet-chrome MCP host", () => {
     await host.dispose();
   });
 
-  it("refuses disconnected calls without falling back to fleet-browser", async () => {
-    const { host, service, calls, setConnected } = makeFixture({ connected: false });
-    const p = host.connectPlugin({ pluginId: "task", scopeId: "s1", enabled: () => true });
-    const obs = p.tools.find((t) => t.name === "observe")!;
+  it("keeps Commodore and Admiral Chrome tools callable across turns after an offline start", async () => {
+    const { host, service, screenshots, calls, setConnected } = makeFixture({ connected: false });
+    const browser = createBrowserMcpHost({ service, screenshots, objectiveRecords: () => [] });
+    const cwd = await fs.mkdtemp(path.join(os.tmpdir(), "fleet-chrome-resident-"));
+    try {
+      for (const [role, scopeId] of [["commodore", "commodore:cmd-1"], ["admiral", ADMIRAL_BROWSER_SCOPE_ID]] as const) {
+        setConnected(false);
+        const client = new Client({ name: "chrome-contract", version: "1" });
+        const prompts = new PassThrough({ objectMode: true });
+        const replies: unknown[] = [];
+        const openSession = vi.fn(async (request: ClaudeSessionRequest) => {
+          expect(request.allowedTools).toContain("mcp__fleet-chrome__tabs_context");
+          const server = request.mcpServers?.["fleet-chrome"] as unknown as { instance: McpServer };
+          const [caller, receiver] = InMemoryTransport.createLinkedPair();
+          await server.instance.connect(receiver);
+          await client.connect(caller);
+          expect((await client.listTools()).tools.map((tool) => tool.name)).toContain("tabs_context");
+          return {
+            send: (input: string) => prompts.write(input),
+            close: () => prompts.end(),
+            async *[Symbol.asyncIterator]() {
+              for await (const _ of prompts) {
+                const result = await client.callTool({ name: "tabs_context", arguments: {} });
+                replies.push({ isError: result.isError, body: JSON.parse((result.content as { text: string }[])[0]!.text) });
+                yield { type: "result", is_error: false };
+              }
+            },
+          };
+        });
+        const agent = createConsoleResidentAgentHost({
+          ...residentBrowserBindings(role, { browserMcp: browser, chromeMcp: host }),
+          runtimes: { homes: { resolve: async () => ({ home: cwd }), revision: () => 0 } },
+          resolveExecutablePath: async () => "/unused/claude",
+          createSdk: async () => ({ openSession, dispose: async () => {} }) as unknown as ClaudeSdk,
+        });
+        try {
+          const session = await agent.createSession({
+            model: "sonnet", systemPrompt: "test", settlement: "result", cwd, callerSessionId: scopeId, tools: { browser: { scopeId } },
+          });
+          const before = calls.length;
+          await session.send("offline");
+          expect(replies[0]).toMatchObject({ isError: true, body: { error: "chrome_disconnected", retryable: false } });
+          expect(calls).toHaveLength(before);
+          expect(service.agentCall).not.toHaveBeenCalled();
+          setConnected(true);
+          await session.send("connected");
+          expect(replies[1]).toMatchObject({ isError: false, body: { ok: true, action: "tabs_context" } });
+          expect(openSession).toHaveBeenCalledTimes(1);
+        } finally {
+          await agent.dispose();
+          await client.close();
+        }
+      }
+    } finally {
+      await Promise.all([browser.dispose(), host.dispose(), fs.rm(cwd, { recursive: true, force: true })]);
+    }
+  });
 
-    const res = await execTool(obs, {});
-    expect(res.isError).toBe(true);
-    const body = JSON.parse(String(res.content[0]?.text));
-    expect(body.error).toBe("chrome_disconnected");
-    expect(body.retryable).toBe(false);
-    expect(calls).toHaveLength(0);
-    expect((service as any).agentCall).not.toHaveBeenCalled();
-
-    setConnected(true);
-    await p.dispose();
+  it("keeps the Objective MCP token issued offline usable when Chrome reconnects", async () => {
+    const { host, setConnected } = makeFixture({ connected: false });
+    const connection = host.connect();
+    try {
+      const [endpoint] = (await connection.getEndpoint()).servers;
+      const [session] = connection.issueSessionToken({ label: "chat:obj-a", cwd: process.cwd() });
+      expect(session?.name).toBe("fleet-chrome");
+      const call = async () => {
+        const response = await fetch(endpoint!.url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${session!.token}` },
+          body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "tabs_context", arguments: {} } }),
+        });
+        const { result } = await response.json() as { result: { content: [{ text: string }] } };
+        return JSON.parse(result.content[0].text);
+      };
+      expect(await call()).toMatchObject({ error: "chrome_disconnected" });
+      setConnected(true);
+      expect(await call()).toMatchObject({ ok: true, action: "tabs_context" });
+    } finally {
+      await host.dispose();
+    }
   });
 
   it("cleans up only the revoked objective owner and forwards browser_batch", async () => {

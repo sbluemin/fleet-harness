@@ -261,7 +261,7 @@ export function buildCoreSettingsSections(t: T, state: GlobalSettingsState | nul
       id: "browser" as const,
       group: "machine" as const,
       label: t("settings.core.browser.label"),
-      entries: [t("settings.core.browser.keywords"), "비밀번호", "자동완성", "검색어 제안", "Google", "Fleet Browser", "Fleet Chrome", "Chrome", "크롬", "확장", "password", "autofill"],
+      entries: [t("settings.core.browser.keywords"), "비밀번호", "자동완성", "검색어 제안", "Google", "Fleet Browser", "Fleet Chrome", "플릿 크롬", "Chrome", "크롬", "확장", "재연결", "extension", "reconnect", "password", "autofill"],
     }] : []),
     {
       id: "computer-use",

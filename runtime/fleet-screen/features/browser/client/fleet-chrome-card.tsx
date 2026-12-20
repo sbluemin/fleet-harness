@@ -1,4 +1,4 @@
-import { useEffect, useSyncExternalStore } from "react";
+import { useContext, useEffect, useRef, useSyncExternalStore } from "react";
 import { isFleetChromeStatus, type FleetChromeStatus } from "@fleet-console/protocol/desktop/fleet-chrome";
 
 import { useConsoleLocale } from "../../../core/client/src/i18n/index.js";
@@ -6,6 +6,7 @@ import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/s
 import { getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
 import { registerConnectionSwitchReset } from "../../../core/client/src/runtime/store-classification.js";
 import { SettingsGroup, SettingsItem } from "../../settings/client/preferences-context.js";
+import { SettingsReturnToWork } from "../../settings/client/settings-door.js";
 import { getT as getBrowserT } from "./i18n.js";
 
 const STATUS_ENDPOINT = "/api/v1/browser/chrome/status";
@@ -242,9 +243,23 @@ function renderKeyHint(text: string, keys: string) {
 export function FleetChromeCard() {
   const t = getBrowserT(useConsoleLocale());
   const { status, loading, busy, copying, unavailable, guideStep, feedback } = useFleetChromeStatus();
+  const returnToWork = useContext(SettingsReturnToWork);
+  const returnRef = useRef<HTMLButtonElement | null>(null);
 
   const updateAvailable = status !== null && isFleetChromeUpdateAvailable(status);
   const isConnected = status?.connected === true;
+
+  // 다시 연결되는 순간 안내가 접히며 그 안의 포커스가 사라진다 — 같은 자리의 「작업으로 돌아가기」로 옮겨 한 번에 돌아가게 한다.
+  const wasConnected = useRef(isConnected);
+  useEffect(() => {
+    if (isConnected && !wasConnected.current) returnRef.current?.focus({ preventScroll: true });
+    wasConnected.current = isConnected;
+  }, [isConnected]);
+  const returnButton = isConnected && returnToWork ? (
+    <button ref={returnRef} type="button" className="fc-chrome-primary-btn" onClick={returnToWork}>
+      {t("terminal.browser.chrome.action.returnToWork")}
+    </button>
+  ) : null;
   const connectedClean = isConnected && !updateAvailable;
   const activeStep: FleetChromeGuideStep | null = isConnected ? null : guideStep;
 
@@ -308,14 +323,17 @@ export function FleetChromeCard() {
     }
     if (connectedClean) {
       return (
-        <button
-          type="button"
-          className="settings-device-fonts-button"
-          disabled={copying || loading}
-          onClick={() => { void copyFleetChromeFolder(); }}
-        >
-          {t("terminal.browser.chrome.action.copyFolder")}
-        </button>
+        <>
+          <button
+            type="button"
+            className="settings-device-fonts-button"
+            disabled={copying || loading}
+            onClick={() => { void copyFleetChromeFolder(); }}
+          >
+            {t("terminal.browser.chrome.action.copyFolder")}
+          </button>
+          {returnButton}
+        </>
       );
     }
     if (updateAvailable) {
@@ -339,6 +357,7 @@ export function FleetChromeCard() {
           >
             {t("terminal.browser.chrome.action.update")}
           </button>
+          {returnButton}
         </>
       );
     }
@@ -421,6 +440,23 @@ export function FleetChromeCard() {
                 : t(`terminal.browser.chrome.guide.step${activeStep}.hint`)}
             </p>
           </div>
+
+          {activeStep === 4 ? (
+            <ol className="fc-chrome-checklist" aria-label={t("terminal.browser.chrome.reconnect.aria")}>
+              <li>{t("terminal.browser.chrome.reconnect.check1")}</li>
+              <li>{t("terminal.browser.chrome.reconnect.check2")}</li>
+              <li>
+                <span>{t("terminal.browser.chrome.reconnect.check3")}</span>
+                <button
+                  type="button"
+                  className="fc-chrome-secondary-btn"
+                  onClick={() => { void copyChromeExtensionsUrl(); }}
+                >
+                  {t("terminal.browser.chrome.action.copyExtensionsUrl")}
+                </button>
+              </li>
+            </ol>
+          ) : null}
 
           {feedbackText !== null ? (
             <p className={`fc-chrome-feedback${feedbackIsError ? " is-error" : ""}`} role={feedbackIsError ? "alert" : "status"}>

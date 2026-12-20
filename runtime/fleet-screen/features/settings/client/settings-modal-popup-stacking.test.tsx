@@ -227,3 +227,110 @@ describe("settings modal Select popup stacking inside PopupLayerProvider", () =>
     });
   }
 });
+
+describe("settings modal Fleet Chrome reconnect returns to work", () => {
+  it("opens the Fleet Chrome card from a conversation, guides the reconnect checklist, and returns focus to the composer", async () => {
+    const { useRef } = await import("react");
+    const {
+      ConversationStageComposerContext,
+      __resetConversationComposerFocusForTests,
+      focusComposerDomElement,
+      useRegisterStageComposer,
+    } = await import("../../workspace/client/conversation/conversation-composer-focus.js");
+    const { FleetChromeRecoveryNote } = await import("../../browser/client/fleet-chrome-recovery-note.js");
+    const { loadFleetChromeStatus } = await import("../../browser/client/fleet-chrome-card.js");
+
+    const testStorage = bindTestStorage();
+    cleanups.push(() => testStorage.unbind());
+    const settings = {
+      consolePortMode: "dynamic", consoleStaticPort: null, seenFeatureTours: [], theme: "dark", language: "en",
+      sideBarDoubleClickOpen: false, lightMotion: false, avatarFuzz: 0.5, sidebarCommanderAvatar: true,
+      commodoreChatWidth: "full", lowerUnfocusedFrameRate: true, taskforceBubbleColor: false, uiFont: null,
+      remoteAccess: { enabled: false },
+    } as unknown as GlobalSettingsState;
+    let connected = false;
+    const conn = createFakeServerConnection({
+      id: "srv-chrome-return",
+      kind: "home",
+      status: "open",
+      onRequest: (path) => {
+        if (path === "/api/v1/settings/global") return Response.json(settings);
+        if (path === "/api/v1/browser/chrome/status") {
+          return Response.json({ installed: true, connected, version: "1.2.0", availableVersion: "1.2.0", platform: "darwin", activeGroup: null, error: null });
+        }
+        return Response.json({});
+      },
+    });
+    const server = createServerStore({ connection: conn, screenStorage: testStorage.storage });
+    cleanups.push(() => server.dispose());
+    cleanups.push(bindActiveServerForTest(server));
+    hydrateGlobalSettings(settings);
+    const fake = createFakeScreenSlots({ connections: [conn], withPages: true, withManaged: true });
+    cleanups.push(bindScreenSlotsForTest(fake.slots));
+    cleanups.push(() => __resetConversationComposerFocusForTests(server));
+    const writeText = vi.fn(async () => undefined);
+    const clipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    cleanups.push(() => {
+      if (clipboard) Object.defineProperty(navigator, "clipboard", clipboard);
+      else delete (navigator as { clipboard?: unknown }).clipboard;
+    });
+
+    function StageComposer() {
+      const ref = useRef<HTMLTextAreaElement | null>(null);
+      useRegisterStageComposer({
+        focus: () => focusComposerDomElement(ref.current),
+        isFocused: () => document.activeElement === ref.current,
+        contains: (node) => !!node && !!ref.current?.contains(node),
+      });
+      return <textarea ref={ref} aria-label="composer" />;
+    }
+
+    mountNode = document.createElement("div");
+    document.body.append(mountNode);
+    root = createRoot(mountNode);
+    await act(async () => {
+      root!.render(
+        <>
+          <ConversationStageComposerContext.Provider value="conv-chrome">
+            <FleetChromeRecoveryNote language="en" />
+            <StageComposer />
+          </ConversationStageComposerContext.Provider>
+          <SettingsModalHost visible />
+        </>,
+      );
+    });
+    const flush = async () => { for (let i = 0; i < 6; i += 1) await act(async () => { await Promise.resolve(); }); };
+    const composer = mountNode.querySelector<HTMLTextAreaElement>("textarea")!;
+
+    // 대화 속 끊김 줄의 바로가기가 설정 → 브라우저의 플릿 크롬 카드로 간다.
+    await act(async () => { mountNode!.querySelector<HTMLButtonElement>(".fc-chrome-recovery-link")!.click(); });
+    await flush();
+    const modal = document.querySelector<HTMLElement>(".settings-modal")!;
+    expect(modal.querySelector(".settings-modal-scroll")?.getAttribute("data-section")).toBe("browser");
+    const card = modal.querySelector<HTMLElement>('[data-settings-item="browser-fleet-chrome"]')!;
+    expect(card.textContent).toContain("Disconnected");
+
+    // 「다시 연결」은 실제 복구 행동을 차례로 보이고, 주소 복사는 결과를 말한다.
+    const reconnect = [...modal.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent === "Reconnect")!;
+    await act(async () => { reconnect.click(); });
+    await flush();
+    const checklist = modal.querySelector<HTMLOListElement>(".fc-chrome-checklist")!;
+    expect(checklist.querySelectorAll("li")).toHaveLength(3);
+    await act(async () => { checklist.querySelector<HTMLButtonElement>("button")!.click(); });
+    expect(writeText).toHaveBeenCalledWith("chrome://extensions");
+    expect(modal.querySelector(".fc-chrome-feedback")?.textContent).toBe("Copied chrome://extensions.");
+
+    // 다시 연결되면 「작업으로 돌아가기」가 서고, 누르면 설정이 닫히며 연 대화의 입력창으로 포커스가 돌아온다.
+    connected = true;
+    await act(async () => { await loadFleetChromeStatus(); });
+    await flush();
+    const back = [...modal.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent === "Return to work")!;
+    expect(back).toBeDefined();
+    await act(async () => { back.click(); });
+    await act(async () => { await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined))); });
+    expect(document.querySelector(".settings-modal")).toBeNull();
+    expect(document.activeElement).toBe(composer);
+  });
+});
+

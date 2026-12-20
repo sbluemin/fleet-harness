@@ -53,7 +53,8 @@ import { selectConsoleTheme } from "../../../../../settings/client/sections.js";
 import { useModelRoster } from "../../../../../models/client/model-roster-store.js";
 import { launchProviderFromGroupId } from "../../../../../models/client/components/launch-provider-glyphs.js";
 import { compareModelProviders } from "../../../../../models/client/model-provider-order.js";
-import { useComposerTools } from "../../../../../commodore/client/composer-tools.js";
+import { useComposerTools, withChromeShortcutDismiss } from "../../../../../commodore/client/composer-tools.js";
+import { isChromeSendFailure, useOpenFleetChromeSettings } from "../../../../../browser/client/fleet-chrome-recovery.js";
 import { composerToolItems } from "../../../../../commodore/client/composer-tool-items.js";
 import { useComposerPluginIconUrl, useInstalledComposerPlugins } from "../../../../../commodore/client/installed-composer-plugins.js";
 import { claimComposerKeyboardFocus } from "../composer-keyboard-focus.js";
@@ -82,7 +83,8 @@ type Candidate =
   | { readonly kind: "all" }
   | { readonly kind: "commodore" };
 
-type Notice = { readonly tone: "info" | "warn"; readonly text: string };
+/** `action` — 안내가 가리키는 해결 자리. `chromeSettings` 는 플릿 크롬 칩이 끊김으로 거절된 안내에 설정 → 브라우저 바로가기를 단다. */
+type Notice = { readonly tone: "info" | "warn"; readonly text: string; readonly action?: "chromeSettings" };
 
 export interface GroupComposerProps {
   readonly rootObjectiveId: string;
@@ -431,6 +433,7 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
   const t = getGroupT(language);
   const cliT = getCommodoreT(language);
   const ct = composerT(language);
+  const openChromeSettings = useOpenFleetChromeSettings();
   const draft = groupDraft(rootObjectiveId, activeServer ?? undefined);
   const { text, nodes, target: storedTarget, busy, notice, mode, incoming } = React.useSyncExternalStore(draft.subscribe, draft.read, draft.read);
 
@@ -988,6 +991,10 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
     } catch (error) {
       if (draft.attachments.noteSendFailure(error, ids) === "expired") return;
       const code = error instanceof Error ? error.message : "";
+      if (await isChromeSendFailure(code, sentContextRefs, activeServer)) {
+        setNotice({ tone: "warn", text: ct("composer.deck.chromeReferenceDisconnected"), action: "chromeSettings" });
+        return;
+      }
       setNotice({ tone: "warn", text: code === "invalid_context_reference" ? ct("composer.deck.invalidReference")
         : code === "attachment_budget_exceeded" ? ct("composer.attach.commodoreBudget") : /commodore_(?:inactive|disabled|stopping)/.test(code) ? t("group.notice.commodoreOff") : t("group.notice.failedSend") });
     } finally {
@@ -1059,7 +1066,13 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
         onCancel={() => incoming.finish(false)}
         onConfirm={() => acceptDraft(true)}
       /> : null}
-      {notice ? <ComposerNotice tone={notice.tone} text={notice.text} dismissLabel={ct("composer.notice.dismiss")} onDismiss={() => setNotice(null)} />
+      {notice ? <ComposerNotice
+        tone={notice.tone}
+        text={notice.text}
+        {...(notice.action === "chromeSettings" ? { action: { label: ct("composer.deck.chromeSettings"), onClick: openChromeSettings } } : {})}
+        dismissLabel={ct("composer.notice.dismiss")}
+        onDismiss={() => setNotice(null)}
+      />
         : composerAttachmentNoticeText(attachmentSnap.notice, ct) ? <ComposerNotice tone="warn" text={composerAttachmentNoticeText(attachmentSnap.notice, ct) ?? ""} dismissLabel={ct("composer.notice.dismiss")} onDismiss={() => { draft.attachments.clearNotice(); editorRef.current?.focus(); }} /> : null}
       {stopMenuOpen ? (
         <div ref={stopMenuRef} className="group-composer-pop is-stop" role="menu" aria-label={t("group.stop.heading")}>
@@ -1361,7 +1374,7 @@ function GroupComposerDeck({
     ];
     sections.push({ id: "add", title: ct("composer.deck.section.add"), items: addItems });
 
-    const builtins = composerToolItems(tools, ct, takenContextKeys, contextFull, pickNonRecipientRef);
+    const builtins = composerToolItems(withChromeShortcutDismiss(tools, clearTriggerRange), ct, takenContextKeys, contextFull, pickNonRecipientRef);
     const pluginItems = installedPlugins.map((plugin): UnifiedDeckItem => {
       const key = `plugin:${plugin.id}`;
       const isTaken = takenContextKeys.has(key);

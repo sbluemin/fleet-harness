@@ -55,6 +55,7 @@ import { CHAT_FILE_PREVIEW_PATH } from "@fleet-console/protocol/features/workspa
 import { createWorkspaceRoutes } from "../../../features/workspace/host/routes.js";
 import { createMcpHttpTransport } from "../transport/mcp-http.js";
 import { createChatHistoryStore } from "../../../features/execution/host/agent/chat-history/index.js";
+import { residentBrowserBindings } from "../../../features/execution/host/agent/console-resident.js";
 import { consoleRuntimeHosts } from "../../../features/execution/host/agent/runtime-port.js";
 import { createConsoleRuntimeContext } from "../transport/runtime-context.js";
 import type { RequestLifetime } from "../../../features/execution/host/context.js";
@@ -3848,8 +3849,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
         agent: {
           computerUseMcp,
           recordMcp,
-          chromeMcp: { connectPlugin: (options) => chrome.connected() ? chromeMcp.connectPlugin({ ...options, pluginId: "commodore" }) : null },
-          browserMcp: { connectPlugin: (options) => browserMcp.connectPlugin({ ...options, pluginId: "commodore" }) },
+          ...residentBrowserBindings("commodore", { browserMcp, chromeMcp }),
           spawnProcess: createAgentProcessSpawner(ownedProcesses, recordFailure),
           resolveExecutablePath: async () => {
             const executable = await resolveClaudeExecutable?.();
@@ -3978,8 +3978,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
         agentDeps: {
           computerUseMcp,
           recordMcp,
-          chromeMcp: { connectPlugin: (options) => chrome.connected() ? chromeMcp.connectPlugin({ ...options, pluginId: "admiral" }) : null },
-          browserMcp: { connectPlugin: (options) => browserMcp.connectAdmiralPlugin(options) },
+          ...residentBrowserBindings("admiral", { browserMcp, chromeMcp }),
           spawnProcess: createAgentProcessSpawner(ownedProcesses, recordFailure),
           resolveExecutablePath: async () => {
             const executable = await resolveClaudeExecutable?.();

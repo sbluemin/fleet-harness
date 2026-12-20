@@ -236,6 +236,91 @@ describe("unified @ and / composer contracts", () => {
       .toEqual(["Worker A", "Fleet Browser", "Untrusted page title"]);
   });
 
+  it("keeps a disconnected Fleet Chrome reachable from @ and a stale chip, routing both to Settings → Browser without a chip", async () => {
+    const { bindActiveServerForTest, bindScreenSlotsForTest, createFakeServerConnection } = await import("../../core/client/src/runtime/fake-slots.js");
+    const { createServerStore } = await import("../../core/client/src/runtime/server-store.js");
+    const { closeSettingsModal, getSettingsModalSnapshot, getSettingsSurfaceIntent } = await import("../../features/settings/client/settings-door.js");
+    const { ChatReferenceText } = await import("../../features/execution/client/agent/chat/chat-reference.js");
+    const { CONVERSATION_REFERENCE_MARK } = await import("@fleet-console/protocol/features/execution/shared/conversation/references");
+    const commodoreId = "22222222-2222-4222-8222-222222222222";
+    const fake = createFakeScreenSlots({ storageInitial: { "fleet-console.locale": "en" } });
+    const storage = createScreenStorage({ backend: fake.slots.shell.storage });
+    const unbindStorage = bindScreenStorageForTest(storage);
+    const unbindSlots = bindScreenSlotsForTest(fake.slots);
+    // 설치된 판이 있는데 연결이 없다 — 「연결 끊김」.
+    const connection = createFakeServerConnection({
+      id: "srv-chrome", kind: "home", status: "open",
+      onRequest: async (path) => path.endsWith("/browser/chrome/status")
+        ? Response.json({ installed: true, connected: false, version: "1.2.0", availableVersion: "1.2.0", platform: "darwin", activeGroup: null, error: null })
+        : new Response(null, { status: 404 }),
+    });
+    const store = createServerStore({ connection, screenStorage: storage });
+    const unbindServer = bindActiveServerForTest(store);
+    cleanups.push(() => { closeSettingsModal(); unbindServer(); store.dispose(); unbindSlots(); unbindStorage(); storage.dispose(); });
+    const flush = async () => { for (let i = 0; i < 6; i += 1) await act(async () => { await Promise.resolve(); }); };
+
+    const send = vi.fn(async () => undefined);
+    const host = mount(createElement(CommodoreComposer, {
+      t: getCommodoreT("en"), theaterId: commodoreId, active: true, onFail: vi.fn(), onClear: vi.fn(), sender: send,
+    }));
+    const field = host.querySelector<HTMLElement>(".objectives-commodore-composer-input")!;
+    act(() => { field.focus(); });
+    act(() => {
+      field.textContent = "@chr";
+      const range = document.createRange();
+      range.setStart(field.firstChild!, 4);
+      range.collapse(true);
+      window.getSelection()?.removeAllRanges();
+      window.getSelection()?.addRange(range);
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await flush();
+
+    // 끊긴 플릿 크롬은 사라지지 않고 사유와 설정 바로가기를 단 채 고를 수 있다.
+    const row = host.querySelector<HTMLButtonElement>('[data-deck-item-id="tool:chrome"]')!;
+    expect(row).not.toBeNull();
+    expect(row.getAttribute("aria-disabled")).toBeNull();
+    expect(row.querySelector(".fc-unified-deck-desc")?.textContent).toMatch(/^Disconnected/);
+    expect(row.querySelector(".fc-unified-deck-value")?.textContent).toBe("Settings → Browser");
+    act(() => { row.click(); });
+    expect(field.querySelector(".fc-inline-ref")).toBeNull();
+    expect(field.textContent).toBe("");
+    // 덱은 닫힘 전환 동안만 inert 로 남는다.
+    expect(host.querySelector(".objectives-commodore-ref-layer")?.hasAttribute("inert")).toBe(true);
+    expect(getSettingsModalSnapshot()).toEqual({ open: true, section: "browser" });
+    expect(getSettingsSurfaceIntent().reveal?.itemId).toBe("browser-fleet-chrome");
+    act(() => { closeSettingsModal(); });
+
+    // 끊기기 전에 넣은 크롬 칩이 참조 오류로 거절되면 일반 안내 대신 크롬 전용 안내와 바로가기가 선다.
+    act(() => {
+      const pasteEvent = new Event("paste", { bubbles: true, cancelable: true }) as Event & { clipboardData: { files: readonly File[]; getData: (type: string) => string } };
+      pasteEvent.clipboardData = {
+        files: [],
+        getData: (type: string) => (type === FLEET_COMPOSER_CLIPBOARD_MIME
+          ? JSON.stringify([{ type: "text", text: "check " }, { type: "mention", ref: { id: "chrome", kind: "tool", label: "Fleet Chrome" } }])
+          : ""),
+      };
+      field.dispatchEvent(pasteEvent);
+    });
+    send.mockRejectedValueOnce(new Error("invalid_context_reference"));
+    await act(async () => { field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })); });
+    await flush();
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ references: [{ kind: "tool", id: "chrome" }] }));
+    const notice = host.querySelector<HTMLElement>(".fc-composer-notice")!;
+    expect(notice.textContent).toContain("Fleet Chrome is disconnected");
+    act(() => { notice.querySelector<HTMLButtonElement>(".fc-composer-notice__action")!.click(); });
+    expect(getSettingsModalSnapshot()).toEqual({ open: true, section: "browser" });
+    expect(field.querySelector<HTMLElement>(".fc-inline-ref")?.dataset.refId).toBe("chrome");
+
+    // 서버는 도구 칩 이름을 영문 정본으로 기록한다 — 한국어 화면의 말풍선은 「플릿 크롬」으로 부른다.
+    const bubble = mount(createElement(ChatReferenceText, {
+      text: `${CONVERSATION_REFERENCE_MARK} 열어 줘`,
+      references: [{ id: "chrome", kind: "tool", label: "Fleet Chrome" }],
+      language: "ko",
+    }));
+    expect(bubble.querySelector(".fc-inline-ref-label")?.textContent).toBe("플릿 크롬");
+  });
+
   it("isolates Taskforce composer from Commodore /clear confirmation and omits file items from @ deck", async () => {
     const { slots } = createFakeScreenSlots({ storageInitial: { "fleet-console.locale": "en" } });
     const storage = createScreenStorage({ backend: slots.shell.storage });
