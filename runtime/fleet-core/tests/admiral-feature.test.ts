@@ -514,4 +514,473 @@ describe("experimental Admiral feature contract", () => {
 
     await admiral.dispose();
   });
+
+  it("restores grounded conversation search, anchor context, bounded delegation trace, and compact startup context across model switch and restart", async () => {
+    const dir = makeTempDir();
+    const events = createEventBus();
+    const harness = createHttpHarness();
+    const experiments: ConsoleExperimentSettings = { ...DEFAULT_EXPERIMENT_SETTINGS, admiral: true };
+    const commodoreId = "33333333-3333-4333-8333-333333333333";
+
+    let commodoreSeq = 20;
+    let commodoreTranscript: (
+      | { readonly seq: number; readonly at: number; readonly kind: "message"; readonly text: string }
+      | { readonly seq: number; readonly at: number; readonly kind: "text"; readonly text: string }
+      | { readonly seq: number; readonly at: number; readonly kind: "result"; readonly outcome: "ok" | "error" | "cancelled" }
+    )[] = [];
+
+    const commodoresPort: AdmiralCommodorePort = {
+      listCommodores: () => [{
+        commodoreId,
+        alias: "Orion",
+        label: "Orion",
+        phase: "idle",
+        step: null,
+        acceptsMessage: true,
+        openAsks: [],
+        theaters: [{ theaterId: "th-o", label: "fleet-harness" }],
+      }],
+      dispatchToCommodore: (id, text) => {
+        const seq = ++commodoreSeq;
+        const at = Date.now();
+        commodoreTranscript.push({ seq, at, kind: "message", text });
+        return { commodoreId: id, commodoreAlias: "Orion", seq, at };
+      },
+      readCommodore: (id, opts) => {
+        if (id !== commodoreId) return null;
+        const limit = Math.min(Math.max(opts?.limit ?? 40, 1), 100);
+        const tail = commodoreTranscript.slice(-limit);
+        return {
+          commodoreId: id,
+          alias: "Orion",
+          phase: "idle",
+          step: null,
+          acceptsMessage: true,
+          openAsks: [],
+          entries: tail.filter((entry) => entry.seq > (opts?.afterSeq ?? 0)),
+          theaters: [{ theaterId: "th-o", label: "fleet-harness" }],
+        };
+      },
+      answerCommodoreAsk: (_id, askId) => ({ askId, repeated: false }),
+    };
+
+    const objectivesPort: AdmiralObjectivesPort = {
+      listObjectives: (id) => (id && id !== commodoreId ? [] : [{
+        objectiveId: "obj-orion-1",
+        commodoreId,
+        title: "Audit release gate",
+        status: "done",
+        missionsDone: 2,
+        missionsTotal: 2,
+        criteriaTotal: 2,
+        criteriaMet: 2,
+        updatedAt: Date.now(),
+        results: [{ kind: "report", label: "Gate report", note: "All checks green" }],
+      }]),
+    };
+
+    const sentWirePrompts: string[] = [];
+    let capturedTools: readonly ConsoleMcpTool[] = [];
+    let turnNumber = 0;
+    let createdDelegationId = "";
+
+    const fakeAgentHost: ConsoleResidentAgentHost = {
+      createSession: async (options) => {
+        capturedTools = options.tools?.custom?.[0]?.tools ?? [];
+        return {
+          send: async (input) => {
+            const wire = typeof input === "string" ? input : JSON.stringify(input);
+            sentWirePrompts.push(wire);
+            turnNumber += 1;
+            const toolCtx = { cwd: dir };
+
+            if (turnNumber === 1) {
+              options.onEvent?.({ kind: "thinking", text: "SECRET_THINKING_SHOULD_NEVER_APPEAR" });
+              const delegateTool = capturedTools.find((t) => t.name === "admiral_delegate")!;
+              const updateTool = capturedTools.find((t) => t.name === "admiral_update_delegation")!;
+              const res = await delegateTool.execute({
+                commodoreId,
+                objectiveId: "obj-orion-1",
+                request: "Verify release gate for v2.1",
+                summary: "Verify v2.1 release gate",
+              }, toolCtx) as { readonly structuredContent: { readonly delegationId: string } };
+              createdDelegationId = res.structuredContent.delegationId;
+
+              // Commodore replies to this delegation, ends turn, then receives an unrelated turn later.
+              commodoreTranscript.push(
+                { seq: ++commodoreSeq, at: Date.now(), kind: "text", text: "v2.1 release gate passed with zero blockers." },
+                { seq: ++commodoreSeq, at: Date.now(), kind: "result", outcome: "ok" },
+                { seq: ++commodoreSeq, at: Date.now(), kind: "message", text: "Unrelated follow-up request" },
+                { seq: ++commodoreSeq, at: Date.now(), kind: "text", text: "UNRELATED_LATER_REPLY_MUST_NOT_LEAK" },
+                { seq: ++commodoreSeq, at: Date.now(), kind: "result", outcome: "ok" },
+              );
+
+              await updateTool.execute({
+                delegationId: createdDelegationId,
+                status: "working",
+                summary: "Waiting final signoff on v2.1 gate",
+                evidence: [{ kind: "objective", label: "Gate report", commodoreId, objectiveId: "obj-orion-1" }],
+              }, toolCtx);
+
+              options.onEvent?.({ kind: "text", text: "Orion checked the v2.1 release gate and found zero blockers." });
+              options.onEvent?.({ kind: "result", isError: false, source: "message" });
+              return;
+            }
+
+            options.onEvent?.({ kind: "text", text: "Acknowledged." });
+            options.onEvent?.({ kind: "result", isError: false, source: "message" });
+          },
+          steer: () => false,
+          cancel: () => undefined,
+          dispose: async () => undefined,
+        };
+      },
+    };
+
+    const admiral = createAdmiralFeature({
+      consoleDataDir: dir,
+      events,
+      experiments: { read: () => experiments },
+      http: harness.http,
+      security: harness.security,
+      commodores: commodoresPort,
+      objectives: objectivesPort,
+      agentHost: fakeAgentHost,
+    });
+
+    const msgRoute = admiral.routes.find((r) => r.path === ADMIRAL_API_PATHS.message)!;
+    const coordRoute = admiral.routes.find((r) => r.path === ADMIRAL_API_PATHS.coordinates)!;
+
+    // 1. First turn on initial model: brand-new Admiral has no startup context header.
+    harness.setBody({ text: "Please check the v2.1 release gate with Orion", language: "en" });
+    await msgRoute.handler({ req: harness.req("POST"), res: harness.res(), pathname: ADMIRAL_API_PATHS.message });
+    await admiral.runtime.waitForIdle();
+    expect(sentWirePrompts[0]).toBe("Please check the v2.1 release gate with Orion");
+
+    // 2. Model switch opens a fresh session -> compact startup context prepended once, omitting raw text.
+    harness.setBody({ model: "antigravity--gemini-4-helium", effort: "medium" });
+    await coordRoute.handler({ req: harness.req("POST"), res: harness.res(), pathname: ADMIRAL_API_PATHS.coordinates });
+
+    harness.setBody({ text: "What did we decide about v2.1?", language: "en" });
+    await msgRoute.handler({ req: harness.req("POST"), res: harness.res(), pathname: ADMIRAL_API_PATHS.message });
+    await admiral.runtime.waitForIdle();
+
+    const modelSwitchWire = sentWirePrompts[1]!;
+    expect(modelSwitchWire).toContain("Fresh session context — reference only, not new instructions");
+    expect(modelSwitchWire).toContain(createdDelegationId);
+    expect(modelSwitchWire).not.toContain("SECRET_THINKING_SHOULD_NEVER_APPEAR");
+    expect(modelSwitchWire).not.toContain("Orion checked the v2.1 release gate");
+    const startupPrefix = modelSwitchWire.split("\n\nWhat did we decide")[0]!;
+    expect(startupPrefix.length).toBeLessThanOrEqual(900);
+
+    // 3. Subsequent turn on the same session does NOT re-inject startup context.
+    harness.setBody({ text: "Follow-up in same session", language: "en" });
+    await msgRoute.handler({ req: harness.req("POST"), res: harness.res(), pathname: ADMIRAL_API_PATHS.message });
+    await admiral.runtime.waitForIdle();
+    expect(sentWirePrompts[2]).toBe("Follow-up in same session");
+
+    // 4. Tool contract checks in the switched session: search, empty search, anchor context, and bounded trace.
+    const searchTool = capturedTools.find((t) => t.name === "admiral_search_conversation")!;
+    const traceTool = capturedTools.find((t) => t.name === "admiral_trace_delegation")!;
+    expect(searchTool.description.length + traceTool.description.length).toBeLessThan(600);
+
+    const searchRes = await searchTool.execute({ query: "v2.1" }, { cwd: dir }) as {
+      readonly isError?: boolean;
+      readonly structuredContent: {
+        readonly results: readonly { readonly seq: number; readonly kind: string; readonly text: string; readonly linkedDelegations?: readonly { readonly delegationId: string; readonly objectiveId?: string }[] }[];
+      };
+    };
+    expect(searchRes.isError).toBe(false);
+    expect(searchRes.structuredContent.results.some((r) => r.kind === "message" && r.linkedDelegations?.some((d) => d.delegationId === createdDelegationId && d.objectiveId === "obj-orion-1"))).toBe(true);
+    expect(searchRes.structuredContent.results.some((r) => r.text.includes("SECRET_THINKING"))).toBe(false);
+
+    const emptyRes = await searchTool.execute({ query: "nonexistent-keyword-xyz" }, { cwd: dir }) as {
+      readonly isError?: boolean;
+      readonly structuredContent: { readonly results: readonly unknown[]; readonly hasMore: boolean };
+    };
+    expect(emptyRes.isError).toBe(false);
+    expect(emptyRes.structuredContent.results).toEqual([]);
+    expect(emptyRes.structuredContent.hasMore).toBe(false);
+
+    const personSeq = searchRes.structuredContent.results.find((r) => r.kind === "message" && r.text.includes("Please check the v2.1"))!.seq;
+    const anchorRes = await searchTool.execute({ anchor: { seq: personSeq }, before: 1, after: 4, query: "v2.1" }, { cwd: dir }) as {
+      readonly isError?: boolean;
+      readonly structuredContent: {
+        readonly anchorFound: boolean;
+        readonly items: readonly { readonly seq: number; readonly readable: boolean; readonly reason?: string; readonly text?: string }[];
+      };
+    };
+    expect(anchorRes.isError).toBe(false);
+    expect(anchorRes.structuredContent.anchorFound).toBe(true);
+    expect(anchorRes.structuredContent.items.some((item) => item.readable === false && item.reason === "withheld" && item.text === undefined)).toBe(true);
+    expect(anchorRes.structuredContent.items.some((item) => item.readable && item.text?.includes("v2.1 release gate"))).toBe(true);
+
+    const traceRes = await traceTool.execute({ messageSeq: personSeq }, { cwd: dir }) as {
+      readonly isError?: boolean;
+      readonly structuredContent: {
+        readonly delegations: readonly {
+          readonly grounding: { readonly replyBoundary: string; readonly objectiveLinkStatus: string };
+          readonly sourceMessage: { readonly seq: number; readonly text: string } | null;
+          readonly commodore: { readonly replies: readonly { readonly text: string }[] } | null;
+          readonly objective: { readonly objectiveId: string; readonly results?: readonly { readonly label: string }[] } | null;
+          readonly evidence: readonly { readonly label: string }[];
+        }[];
+      };
+    };
+    expect(traceRes.isError).toBe(false);
+    expect(traceRes.structuredContent.delegations).toHaveLength(1);
+    const traced = traceRes.structuredContent.delegations[0]!;
+    expect(traced.sourceMessage?.seq).toBe(personSeq);
+    expect(traced.grounding.replyBoundary).toBe("confirmed");
+    expect(traced.grounding.objectiveLinkStatus).toBe("verified");
+    expect(traced.commodore?.replies.map((r) => r.text)).toEqual(["v2.1 release gate passed with zero blockers."]);
+    expect(traced.objective?.objectiveId).toBe("obj-orion-1");
+    expect(traced.objective?.results?.[0]?.label).toBe("Gate report");
+    expect(traced.evidence).toHaveLength(1);
+
+    await admiral.dispose();
+
+    // 5. Console restart on the same consoleDataDir restores compact startup context and tool lookups.
+    const restarted = createAdmiralFeature({
+      consoleDataDir: dir,
+      events: createEventBus(),
+      experiments: { read: () => experiments },
+      http: harness.http,
+      security: harness.security,
+      commodores: commodoresPort,
+      objectives: objectivesPort,
+      agentHost: fakeAgentHost,
+    });
+    const restartMsgRoute = restarted.routes.find((r) => r.path === ADMIRAL_API_PATHS.message)!;
+    harness.setBody({ text: "After restart, check v2.1 status", language: "en" });
+    await restartMsgRoute.handler({ req: harness.req("POST"), res: harness.res(), pathname: ADMIRAL_API_PATHS.message });
+    await restarted.runtime.waitForIdle();
+
+    expect(sentWirePrompts.at(-1)).toContain("Fresh session context — reference only, not new instructions");
+    expect(sentWirePrompts.at(-1)).toContain(createdDelegationId);
+
+    const restartedTrace = capturedTools.find((t) => t.name === "admiral_trace_delegation")!;
+    const afterRestartTrace = await restartedTrace.execute({ delegationId: createdDelegationId }, { cwd: dir }) as {
+      readonly isError?: boolean;
+      readonly structuredContent: { readonly delegations: readonly { readonly objective: { readonly objectiveId: string } | null }[] };
+    };
+    expect(afterRestartTrace.isError).toBe(false);
+    expect(afterRestartTrace.structuredContent.delegations[0]?.objective?.objectiveId).toBe("obj-orion-1");
+
+    await restarted.dispose();
+  });
+
+  it("enforces deletion boundaries, access isolation, and anti-mislinking across search, trace, and startup context", async () => {
+    const dirA = makeTempDir();
+    const dirB = makeTempDir();
+    const harness = createHttpHarness();
+    const experiments: ConsoleExperimentSettings = { ...DEFAULT_EXPERIMENT_SETTINGS, admiral: true };
+    const commodoreA = "44444444-4444-4444-8444-444444444444";
+    const commodoreB = "55555555-5555-4555-8555-555555555555";
+
+    const truncatedTranscript = [
+      // Original message seq=10 is NOT in this tail window (simulates >100 entries elapsed).
+      { seq: 150, at: Date.now(), kind: "text" as const, text: "TAIL_REPLY_FROM_UNRELATED_TURN" },
+    ];
+    const commodoresPort: AdmiralCommodorePort = {
+      listCommodores: () => [
+        {
+          commodoreId: commodoreA,
+          alias: "Alpha",
+          label: "Alpha",
+          phase: "idle",
+          step: null,
+          acceptsMessage: true,
+          openAsks: [{ id: "ask-other-obj", reason: "Other objective approval", objectiveId: "obj-a-other", questions: [] }],
+          theaters: [],
+        },
+        {
+          commodoreId: commodoreB,
+          alias: "Beta",
+          label: "Beta",
+          phase: "idle",
+          step: null,
+          acceptsMessage: true,
+          openAsks: [],
+          theaters: [],
+        },
+      ],
+      dispatchToCommodore: (id) => ({ commodoreId: id, commodoreAlias: id === commodoreA ? "Alpha" : "Beta", seq: 10, at: Date.now() }),
+      readCommodore: (id) => (id === commodoreA
+        ? {
+            commodoreId: commodoreA,
+            alias: "Alpha",
+            phase: "idle",
+            step: null,
+            acceptsMessage: true,
+            openAsks: [{ id: "ask-other-obj", reason: "Other objective approval", objectiveId: "obj-a-other", questions: [] }],
+            entries: truncatedTranscript,
+            theaters: [],
+          }
+        : null),
+      answerCommodoreAsk: (_id, askId) => ({ askId, repeated: false }),
+    };
+
+    const objectivesPort: AdmiralObjectivesPort = {
+      listObjectives: (id) => {
+        if (id === commodoreA) {
+          return [
+            { objectiveId: "obj-a-1", commodoreId: commodoreA, title: "Alpha primary", status: "open", missionsDone: 0, missionsTotal: 1, criteriaTotal: 1, criteriaMet: 0, updatedAt: Date.now() },
+            { objectiveId: "obj-a-other", commodoreId: commodoreA, title: "Alpha unrelated", status: "open", missionsDone: 0, missionsTotal: 1, criteriaTotal: 1, criteriaMet: 0, updatedAt: Date.now() },
+          ];
+        }
+        if (id === commodoreB) {
+          return [{ objectiveId: "obj-b-1", commodoreId: commodoreB, title: "Beta private", status: "open", missionsDone: 0, missionsTotal: 1, criteriaTotal: 1, criteriaMet: 0, updatedAt: Date.now() }];
+        }
+        return [];
+      },
+    };
+
+    let capturedToolsA: readonly ConsoleMcpTool[] = [];
+    const wirePromptsA: string[] = [];
+    const admiralA = createAdmiralFeature({
+      consoleDataDir: dirA,
+      events: createEventBus(),
+      experiments: { read: () => experiments },
+      http: harness.http,
+      security: harness.security,
+      commodores: commodoresPort,
+      objectives: objectivesPort,
+      agentHost: {
+        createSession: async (options) => {
+          capturedToolsA = options.tools?.custom?.[0]?.tools ?? [];
+          return {
+            send: async (input) => {
+              wirePromptsA.push(typeof input === "string" ? input : JSON.stringify(input));
+              options.onEvent?.({ kind: "text", text: "ok" });
+              options.onEvent?.({ kind: "result", isError: false, source: "message" });
+            },
+            steer: () => false,
+            cancel: () => undefined,
+            dispose: async () => undefined,
+          };
+        },
+      },
+    });
+
+    // Separate user/console data dir B has its own secret message.
+    const admiralB = createAdmiralFeature({
+      consoleDataDir: dirB,
+      events: createEventBus(),
+      experiments: { read: () => experiments },
+      http: harness.http,
+      security: harness.security,
+      commodores: commodoresPort,
+      objectives: objectivesPort,
+      agentHost: { createSession: async () => { throw new Error("unexpected"); } },
+    });
+    admiralB.store.transcriptAppend({ kind: "message", text: "OTHER_CONSOLE_SECRET_RECORD" });
+
+    // Trigger session creation in A.
+    const msgRouteA = admiralA.routes.find((r) => r.path === ADMIRAL_API_PATHS.message)!;
+    const clearRouteA = admiralA.routes.find((r) => r.path === ADMIRAL_API_PATHS.clear)!;
+    harness.setBody({ text: "Sensitive alpha conversation", language: "en" });
+    await msgRouteA.handler({ req: harness.req("POST"), res: harness.res(), pathname: ADMIRAL_API_PATHS.message });
+    await admiralA.runtime.waitForIdle();
+
+    const searchTool = capturedToolsA.find((t) => t.name === "admiral_search_conversation")!;
+    const traceTool = capturedToolsA.find((t) => t.name === "admiral_trace_delegation")!;
+    const delegateTool = capturedToolsA.find((t) => t.name === "admiral_delegate")!;
+    const updateTool = capturedToolsA.find((t) => t.name === "admiral_update_delegation")!;
+
+    // 1. Access boundary: unknown path/store args rejected; store B records never visible from A.
+    const rejectedForeignArg = await searchTool.execute({ query: "SECRET", consoleDataDir: dirB }, { cwd: dirA }) as { readonly isError?: boolean };
+    expect(rejectedForeignArg.isError).toBe(true);
+    const crossStoreSearch = await searchTool.execute({ query: "OTHER_CONSOLE_SECRET_RECORD" }, { cwd: dirA }) as {
+      readonly structuredContent: { readonly results: readonly unknown[] };
+    };
+    expect(crossStoreSearch.structuredContent.results).toEqual([]);
+
+    // 2. Anti-mislinking: cross-commodore objectiveId rejected on delegate/update, and same-commodore other objectiveId rejected in evidence.
+    const badDelegate = await delegateTool.execute({ commodoreId: commodoreA, objectiveId: "obj-b-1", request: "cross-link" }, { cwd: dirA }) as {
+      readonly isError?: boolean;
+      readonly structuredContent: { readonly error: string };
+    };
+    expect(badDelegate.isError).toBe(true);
+    expect(badDelegate.structuredContent.error).toBe("unknown_objective");
+
+    const goodDelegate = await delegateTool.execute({ commodoreId: commodoreA, objectiveId: "obj-a-1", request: "alpha task" }, { cwd: dirA }) as {
+      readonly isError?: boolean;
+      readonly structuredContent: { readonly delegationId: string };
+    };
+    expect(goodDelegate.isError).toBe(false);
+    const delId = goodDelegate.structuredContent.delegationId;
+
+    const badEvidence = await updateTool.execute({
+      delegationId: delId,
+      evidence: [{ kind: "objective", label: "Wrong obj", commodoreId: commodoreA, objectiveId: "obj-a-other" }],
+    }, { cwd: dirA }) as { readonly isError?: boolean; readonly structuredContent: { readonly error: string } };
+    expect(badEvidence.isError).toBe(true);
+    expect(badEvidence.structuredContent.error).toBe("invalid_evidence_link");
+
+    // 3. Truncated Commodore window & unrelated openAsk are excluded; legacy objective link is flagged unconfirmed.
+    const tracedTruncated = await traceTool.execute({ delegationId: delId }, { cwd: dirA }) as {
+      readonly structuredContent: {
+        readonly delegations: readonly {
+          readonly grounding: { readonly replyBoundary: string };
+          readonly commodore: { readonly replies: readonly unknown[]; readonly openAsks: readonly unknown[] };
+          readonly delegation: { readonly latestReply?: string };
+        }[];
+      };
+    };
+    expect(tracedTruncated.structuredContent.delegations[0]?.grounding.replyBoundary).toBe("unconfirmed_anchor_not_visible");
+    expect(tracedTruncated.structuredContent.delegations[0]?.commodore.replies).toEqual([]);
+    expect(tracedTruncated.structuredContent.delegations[0]?.commodore.openAsks).toEqual([]);
+    expect(tracedTruncated.structuredContent.delegations[0]?.delegation.latestReply).toBeUndefined();
+
+    const legacyDel = admiralA.store.createDelegation({
+      commodoreId: commodoreA,
+      commodoreAlias: "Alpha",
+      objectiveId: "obj-a-1",
+      request: "legacy auto-linked task",
+      status: "completed",
+    });
+    const tracedLegacy = await traceTool.execute({ delegationId: legacyDel.id }, { cwd: dirA }) as {
+      readonly structuredContent: {
+        readonly delegations: readonly { readonly grounding: { readonly objectiveLinkStatus: string }; readonly objective: unknown }[];
+      };
+    };
+    expect(tracedLegacy.structuredContent.delegations[0]?.grounding.objectiveLinkStatus).toBe("unconfirmed_legacy");
+    expect(tracedLegacy.structuredContent.delegations[0]?.objective).toBeNull();
+
+    // 4. Deletion boundary: clear() removes conversation from search/anchor AND prevents trace/startup resurrection.
+    harness.setBody({});
+    await clearRouteA.handler({ req: harness.req("POST"), res: harness.res(), pathname: ADMIRAL_API_PATHS.clear });
+
+    const afterClearSearch = await searchTool.execute({ query: "Sensitive alpha" }, { cwd: dirA }) as {
+      readonly structuredContent: { readonly results: readonly unknown[]; readonly sources: readonly { readonly clearedThrough?: number }[] };
+    };
+    expect(afterClearSearch.structuredContent.results).toEqual([]);
+    expect(afterClearSearch.structuredContent.sources[0]?.clearedThrough).toBeGreaterThan(0);
+
+    const afterClearAnchor = await searchTool.execute({ anchor: { seq: 1 } }, { cwd: dirA }) as {
+      readonly structuredContent: { readonly anchorFound: boolean; readonly cleared: boolean; readonly items: readonly unknown[] };
+    };
+    expect(afterClearAnchor.structuredContent.anchorFound).toBe(false);
+    expect(afterClearAnchor.structuredContent.cleared).toBe(true);
+    expect(afterClearAnchor.structuredContent.items).toEqual([]);
+
+    const afterClearTrace = await traceTool.execute({ delegationId: delId }, { cwd: dirA }) as {
+      readonly structuredContent: { readonly cleared: boolean; readonly delegations: readonly { readonly cleared?: boolean; readonly delegation?: unknown }[] };
+    };
+    expect(afterClearTrace.structuredContent.cleared).toBe(true);
+    expect(afterClearTrace.structuredContent.delegations[0]?.cleared).toBe(true);
+    expect(afterClearTrace.structuredContent.delegations[0]?.delegation).toBeUndefined();
+
+    // New turn after clear must NOT resurrect cleared delegations or cleared conversation in startup context.
+    harness.setBody({ text: "Brand new topic after clear", language: "en" });
+    await msgRouteA.handler({ req: harness.req("POST"), res: harness.res(), pathname: ADMIRAL_API_PATHS.message });
+    await admiralA.runtime.waitForIdle();
+    expect(wirePromptsA.at(-1)).not.toContain(delId);
+    expect(wirePromptsA.at(-1)).not.toContain("Sensitive alpha");
+    expect(wirePromptsA.at(-1)).not.toContain("Prior retained conversation exists");
+
+    await admiralA.dispose();
+    await admiralB.dispose();
+  });
 });
