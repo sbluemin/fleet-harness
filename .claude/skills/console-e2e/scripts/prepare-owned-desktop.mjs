@@ -7,7 +7,7 @@
  * composed launch command for the caller to copy.
  *
  *   node prepare-owned-desktop.mjs <worktree> --run-dir <abs-owned-run> \
- *     --cdp-port <n> --inspector-port <n> --agent-cli fake|absent [--dry-run] [--json]
+ *     --cdp-port <n> --inspector-port <n> --agent-cli fake|fake-auth|absent [--dry-run] [--json]
  *
  * --dry-run checks the slot and ports without launching. The inspector port is reserved
  * for a manual --inspect launch; this shortcut enables only renderer CDP.
@@ -25,7 +25,7 @@ const scripts = fileURLToPath(new URL('.', import.meta.url));
 const isolatedEnv = path.join(scripts, 'isolated-env.mjs');
 const gate = path.join(scripts, 'launch-owned-desktop.mjs');
 const SYSTEM_PATH = ['/usr/bin', '/bin', '/usr/sbin', '/sbin'];
-const AGENT_CLI = ['fake', 'absent'];
+const AGENT_CLI = ['fake', 'fake-auth', 'absent'];
 
 function refuse(message) {
   const error = new Error(message);
@@ -143,7 +143,7 @@ function ownedPathbin(plan) {
 }
 
 function agentChoice(opts, plan, worktree) {
-  if (opts['--agent-cli'] === 'fake') {
+  if (opts['--agent-cli'] === 'fake' || opts['--agent-cli'] === 'fake-auth') {
     const claudeBin = path.join(worktree, '.claude/skills/console-e2e/scripts/fake-claude.mjs');
     if (!existsSync(claudeBin)) refuse('fake-claude.mjs is missing under the worktree');
     return {
@@ -174,6 +174,7 @@ function launchCommand(plan, opts, choice) {
     `CLAUDE_CONFIG_DIR=${plan.owned.claude}`,
     `CLAUDE_BIN=${choice.claudeBin}`,
     ...(choice.fakeDir ? [`FAKE_CLAUDE_DIR=${choice.fakeDir}`] : []),
+    ...(opts['--agent-cli'] === 'fake-auth' ? ['FAKE_CLAUDE_AUTH_MODE=success'] : []),
     `CODEX_BIN=${choice.codexBin}`,
     'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1',
   ];

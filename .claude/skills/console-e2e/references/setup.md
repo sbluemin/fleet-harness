@@ -2,9 +2,10 @@
 
 ## Isolate the Console
 
-Keep fixture Theaters outside the checkout: even a nested Git repository can load ancestor instructions. A relative `cli.mjs` started the main checkout after the shell changed directories. The startup log looked identical. Start from the target worktree, use absolute paths, and keep the printed run path for subsequent commands. For seeds that send turns or a message delivery check, include the [fake account setting](#fake-account-for-live-turns) when starting `serve`. Examples below use `W`, `S` and `R` from this shell; in a new shell set them again to those same paths.
+Keep fixture Theaters outside the checkout: even a nested Git repository can load ancestor instructions. A relative `cli.mjs` started the main checkout after the shell changed directories. The startup log looked identical. Set `W` to the absolute target worktree root and keep the printed run path for subsequent commands. For seeds that send turns or a message delivery check, include the [fake account setting](#fake-account-for-live-turns) when starting `serve`. Examples below use `W`, `S` and `R` from this shell; in a new shell restore those paths and run `cd "$W" || exit 1` again. Even with absolute script paths, the wrapper resolves a value like `--set FAKE_CLAUDE_AUTH_MODE=success` against the current directory when checking for protected stores.
 
 ```bash
+cd "${W:?Set W to the absolute target worktree root}" || exit 1
 W=$(pwd -P)
 S="$W/.claude/skills/console-e2e/scripts"
 pnpm --filter @dotobokuri/fleet-console... build

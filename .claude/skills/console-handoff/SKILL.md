@@ -11,6 +11,19 @@ Give the person a working scene, not a server to configure. For a check you run 
 
 Use the [isolated build and launch](../console-e2e/references/setup.md#isolate-the-console) from the target checkout. Keep `serve` running long enough for the trial. A relative launch once served the main checkout; changing only the Console slot still inherited the person's Fleet root. Use the wrapper, not the person's Console, `~/.fleet`, credentials or canary on 47470.
 
+If the launching shell will exit during review, detach the **wrapper** on macOS. With a fresh `R` from setup, use this **instead of** its managed `serve` command. It starts a separate session and redirects all three streams so the terminal can close. For message delivery include the [fake account setting](../console-e2e/references/setup.md#fake-account-for-live-turns) with the other `--set` flags.
+
+```bash
+cd "${W:?Set W to the absolute target worktree root}" || exit 1
+node -e 'require("node:child_process").spawn(process.execPath, process.argv.slice(1),
+  {detached: true, stdio: ["ignore", 1, 2]}).unref()' \
+  "$S/isolated-env.mjs" --run-dir "$R" --fresh \
+  --set CLAUDE_BIN="$S/fake-claude.mjs" --set FAKE_CLAUDE_DIR="$R/fake-claude" \
+  -- node "$W/runtime/fleet-console/dist/cli.mjs" serve >>"$R/serve.log" 2>&1
+```
+
+The parent exits before readiness. Read the [test lock](../console-e2e/references/setup.md#read-the-lock-without-the-token) from a new shell and check the served build. This separates shell lifetimes but a runner can still reap descendants. Keep the same `W`, `S` and `R` for [stop and cleanup](../console-e2e/references/setup.md#run-lifetime-and-reclamation).
+
 Give the scenario a throwaway Theater in the scratchpad with two or three useful files. With `W` and `R` from setup and `THEATER` set to that folder:
 
 ```bash
