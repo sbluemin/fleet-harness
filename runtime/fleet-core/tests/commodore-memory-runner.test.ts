@@ -1307,7 +1307,7 @@ describe("commodore fleet-memory consolidation execution policy", () => {
     expect(store.memoryConsolidation.listRuns("c1").at(-1)).toMatchObject({ outcome: "ok", counts: { deleted: 1, merged: 1, updated: 1 } });
     await singleConsolidator.dispose();
 
-    // 2) 상한을 초과하면 갈래별(person -> theater -> lessons -> crew)로 나눠 모든 기억을 빠짐없이 돌고,
+    // 2) 상한을 초과하면 기본 갈래와 사용자 갈래 묶음으로 나눠 모든 기억을 빠짐없이 돌고,
     //    공유 근거 ID 중복 제거·각 ref 1회 검증·단일 applyPlan 적용이 보장된다.
     const splitDir = makeTempDir("fleet-commodore-branch-split-");
     const splitCommDir = path.join(splitDir, "comm-split");

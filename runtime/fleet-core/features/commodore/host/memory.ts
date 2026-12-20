@@ -152,11 +152,16 @@ export function isSafeMemoryLocator(locator: string): boolean {
 
 /** ref 를 갈래·주제·slug 로 — 규칙 밖이면 `invalid_ref`. 디렉터리 이름은 NFC 로 맞춘다. */
 export function parseMemoryRef(ref: string): { readonly branch: MemoryBranch; readonly topic: string; readonly slug: string } {
-  const parts = ref.normalize("NFC").split("/");
+  if (typeof ref !== "string") throw new CommodoreStoreError("invalid_ref");
+  const parts = ref.split("/");
   if (parts.length !== 3) throw new CommodoreStoreError("invalid_ref");
-  const branch = memoryBranchSchema.safeParse(parts[0]);
-  const topic = memoryTopicSchema.safeParse(parts[1]);
-  const slug = memorySlugSchema.safeParse(parts[2]);
+  return parseMemoryParts(parts[0], parts[1], parts[2]);
+}
+
+function parseMemoryParts(branchKey: unknown, topicName: unknown, slugName: unknown) {
+  const branch = memoryBranchSchema.safeParse(branchKey);
+  const topic = memoryTopicSchema.safeParse(topicName);
+  const slug = memorySlugSchema.safeParse(slugName);
   if (!branch.success || !topic.success || !slug.success) throw new CommodoreStoreError("invalid_ref");
   return { branch: branch.data, topic: topic.data, slug: slug.data };
 }
@@ -241,7 +246,7 @@ export function createCommodoreMemory(options: CommodoreMemoryOptions): Commodor
     timestamps?: Pick<MemoryEntry, "created" | "updated" | "verified">,
     source: MemoryChangeMeta["source"] = "normal",
   ): MemoryEntry => {
-    const { branch, topic, slug } = parseMemoryRef(refOf(input.branch, input.topic, input.slug));
+    const { branch, topic, slug } = parseMemoryParts(input.branch, input.topic, input.slug);
     const ref = refOf(branch, topic, slug);
     checkText([branch, input.title, input.description, input.why, input.how, topic, slug, ...(input.links ?? []), ...(input.sources ?? []).map((src) => src.title)]);
     // 복사는 이미 읽힌 How의 본문 제목까지 보존한다. Why는 다음 절과 구분해야 한다.
