@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   isTaskVisibleByDefault,
   type AdmiralCommodoreObjectiveSummary,
@@ -15,7 +15,8 @@ import { getT as getConsoleT } from "../../../core/client/src/i18n/index.js";
 import { stripMarkdownToPlainText } from "../../execution/client/agent/chat/group/commander-flow-virtual.js";
 import { resolveObjectiveActivity, resolveObjectiveMarkVisual } from "../../execution/client/objective-activity.js";
 import { getIdleArrivalIds, subscribeIdleArrival } from "../../execution/client/objective-marks.js";
-import { openObjectiveDetail } from "../../objectives/client/unified-detail-nav.js";
+import { CommandBoardCardSheet } from "../../workspace/client/command-board/command-board-card-sheet.js";
+import { prefersReducedMotion } from "../../commodore/client/motion.js";
 import {
   findFinishedObjective,
   finishedObjectivesRevision,
@@ -631,6 +632,10 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
   const prevRailOpenNonceRef = useRef(snap.railOpenRequestNonce);
   const listContainerRef = useRef<HTMLDivElement | null>(null);
   const [revealedTaskId, setRevealedTaskId] = useState<string | null>(null);
+  const [expandedObjectiveId, setExpandedObjectiveId] = useState<string | null>(null);
+  const [leavingObjectiveId, setLeavingObjectiveId] = useState<string | null>(null);
+  const listScrollTopRef = useRef(0);
+  const lastObjectiveRowRef = useRef<string | null>(null);
 
   // 켜둔 화면에서도 완료·취소 24시간 경과 시 자동으로 목록을 갱신한다.
   const tasks = state?.tasks ?? [];
@@ -667,6 +672,10 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
     setHistoryLoading(false);
     setHistoryLoadingMore(false);
     setRevealedTaskId(null);
+    setExpandedObjectiveId(null);
+    setLeavingObjectiveId(null);
+    listScrollTopRef.current = 0;
+    lastObjectiveRowRef.current = null;
   }, [snap.connectionEpoch]);
 
   // 검색어 입력 시 디바운스 후 서버 과거 기록(200건 밖 포함)을 조회한다. 응답 역전·clear·연결 전환 유출을 차단한다.
@@ -839,6 +848,8 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
     prevRailOpenNonceRef.current = snap.railOpenRequestNonce;
     const targetId = snap.revealTaskId;
     if (!targetId) return;
+    setExpandedObjectiveId(null);
+    setLeavingObjectiveId(null);
     setQuery("");
     setFilter("all");
     setSearchSectionOverrides({});
@@ -951,12 +962,67 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
     focusAdmiralAsk(delegationId, askId);
   }, [isDrawerViewport, isEmbedded, onEmbeddedClose]);
 
-  const handleOpenObjective = useCallback((objectiveId: string, commodoreId: string) => {
-    if (isEmbedded) onEmbeddedClose?.();
-    else if (isDrawerViewport) closeAdmiralRailDrawer();
-    if (nav?.openObjective) nav.openObjective(objectiveId, commodoreId);
-    else openObjectiveDetail({ objectiveId, commodoreId });
-  }, [isDrawerViewport, isEmbedded, nav, onEmbeddedClose]);
+  const handleOpenObjective = useCallback((objectiveId: string) => {
+    lastObjectiveRowRef.current = objectiveId;
+    setExpandedObjectiveId(objectiveId);
+  }, []);
+
+  const handleBackToList = useCallback(() => {
+    setExpandedObjectiveId(null);
+  }, []);
+
+  const handleSelectRelatedObjective = useCallback((targetId: string) => {
+    setExpandedObjectiveId(targetId);
+    return true;
+  }, []);
+
+  // 닫힐 때만 이전 목표 상세 DOM을 슬라이드가 끝날 때까지 보존한다.
+  useLayoutEffect(() => {
+    if (expandedObjectiveId || !railVisible || prefersReducedMotion()) {
+      setLeavingObjectiveId(expandedObjectiveId);
+      return;
+    }
+    const timer = window.setTimeout(() => setLeavingObjectiveId(null), 350);
+    return () => window.clearTimeout(timer);
+  }, [expandedObjectiveId, railVisible]);
+
+  const shownObjectiveId = expandedObjectiveId ?? leavingObjectiveId;
+  const detailOpen = expandedObjectiveId !== null;
+
+  const [detailAutoFocus, setDetailAutoFocus] = useState<{
+    readonly expandedId: string | null;
+    readonly active: boolean;
+  }>(() => ({ expandedId: expandedObjectiveId, active: false }));
+  if (
+    detailAutoFocus.expandedId !== expandedObjectiveId
+    || (!railVisible && detailAutoFocus.active)
+  ) {
+    setDetailAutoFocus({
+      expandedId: expandedObjectiveId,
+      active: railVisible && expandedObjectiveId !== null,
+    });
+  }
+
+  // 목록으로 돌아올 때 직전 스크롤 위치와 클릭한 목표 행 초점을 복원한다.
+  useLayoutEffect(() => {
+    const list = listContainerRef.current;
+    if (expandedObjectiveId) {
+      if (list) listScrollTopRef.current = list.scrollTop;
+      return;
+    }
+    if (list) list.scrollTop = listScrollTopRef.current;
+    if (lastObjectiveRowRef.current) {
+      const targetId = lastObjectiveRowRef.current;
+      lastObjectiveRowRef.current = null;
+      const items = list?.querySelectorAll<HTMLElement>("[data-admiral-objective-item]") ?? [];
+      for (const item of items) {
+        if (item.dataset.admiralObjectiveItem === targetId) {
+          (item.querySelector<HTMLElement>(".side-bar-cluster-row-main") ?? item).focus({ preventScroll: true });
+          break;
+        }
+      }
+    }
+  }, [expandedObjectiveId]);
 
   const handleClose = useCallback(() => {
     if (isEmbedded) {
@@ -969,12 +1035,16 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
   const handleEscape = useCallback((event: globalThis.KeyboardEvent) => {
     event.preventDefault();
     event.stopPropagation();
+    if (expandedObjectiveId !== null) {
+      setExpandedObjectiveId(null);
+      return;
+    }
     if (isEmbedded) {
       onEmbeddedClose?.();
       return;
     }
     setAdmiralRailOpen(false, isDrawerViewport);
-  }, [isDrawerViewport, isEmbedded, onEmbeddedClose]);
+  }, [expandedObjectiveId, isDrawerViewport, isEmbedded, onEmbeddedClose]);
 
   const isSectionOpen = useCallback((section: ActivitySectionKey): boolean => (
     isSearching
@@ -1132,7 +1202,7 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
                             objective={objective}
                             liveItem={liveObjectiveRowsById.get(objective.objectiveId) ?? null}
                             language={language}
-                            onOpen={() => handleOpenObjective(objective.objectiveId, objective.commodoreId ?? branch.commodoreId)}
+                            onOpen={() => handleOpenObjective(objective.objectiveId)}
                           />
                         </li>
                       ))}
@@ -1156,7 +1226,7 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
       areaWidth={areaWidth}
       language={language}
       accent={admiralAccent}
-      panelMode="list"
+      panelMode={detailOpen ? "detail" : "list"}
       closeButtonRef={closeButtonRef}
       onCloseDrawer={handleClose}
       onEscape={handleEscape}
@@ -1239,7 +1309,7 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
           </div>
 
           <div className="commodore-objective-panel-stage">
-            <div ref={listContainerRef} className="commodore-objective-panel-list">
+            <div ref={listContainerRef} className="commodore-objective-panel-list" inert={detailOpen}>
               <div className="commodore-objective-panel-list-content">
                 {visibleCount === 0 ? (
                   <div className="admiral-panel-empty-wrap">
@@ -1322,6 +1392,31 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
                   </div>
                 ) : null}
               </div>
+            </div>
+            <div
+              className="commodore-objective-panel-detail"
+              inert={!detailOpen}
+              onTransitionEnd={(event) => {
+                if (!detailOpen && event.target === event.currentTarget && event.propertyName === "transform") {
+                  setLeavingObjectiveId(null);
+                }
+              }}
+            >
+              {shownObjectiveId ? (
+                <CommandBoardCardSheet
+                  key={shownObjectiveId}
+                  objectiveId={shownObjectiveId}
+                  accent={admiralAccent}
+                  closing={!railVisible || !detailOpen}
+                  language={language}
+                  hideWorldShortcut={isEmbedded}
+                  backLabel={t("admiral.rail.backAria")}
+                  autoFocusClose={detailAutoFocus.active}
+                  onClose={handleBackToList}
+                  onOpenObjective={null}
+                  onSelectObjective={handleSelectRelatedObjective}
+                />
+              ) : null}
             </div>
           </div>
         </>

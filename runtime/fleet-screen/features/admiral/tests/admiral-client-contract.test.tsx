@@ -31,6 +31,8 @@ import {
   toggleAdmiralRail,
 } from "../client/admiral-state.js";
 import { AdmiralActivityPanel, buildTaskCommodoreBranches } from "../client/admiral-activity-panel.js";
+import { AdmiralNavigationContext } from "../client/admiral-nav-context.js";
+import { applyObjectiveResponse } from "../../objectives/client/objectives-state.js";
 import { objectiveSummaryChipTone } from "../../objectives/client/objective-status-chip.js";
 import { AdmiralAvatar } from "../client/admiral-avatar.js";
 import { collectAdmiralAskItems } from "../client/admiral-decision-dock.js";
@@ -721,6 +723,147 @@ describe("admiral client state, ask answering, proactive report, and @-reference
     expect(directPreview?.tagName).toBe("SPAN");
     expect(directPreview?.textContent).toBe("범위에서 제외");
     expect(historyCalls.every((c) => !("delegationId" in c))).toBe(true);
+  });
+
+  it("slides into reused objective detail without chat jump links and restores accordion and scroll on panel back", () => {
+    const testStorage = bindTestStorage();
+    cleanups.push(() => { testStorage.unbind(); });
+
+    const baseNow = Date.now();
+    const openObjectiveSpy = vi.fn();
+    const { emit } = setupHarness(async (path) => {
+      if (path === "/admiral/transcript") {
+        return Response.json({ entries: [], hasMore: false, clearedThrough: 0 });
+      }
+      return Response.json(makeState());
+    });
+
+    applyObjectiveResponse({
+      id: "obj-slide",
+      commodoreId: "comm-slide",
+      theaterId: "th-slide",
+      title: "슬라이드 대상 목표",
+      brief: "패널 내부에서 바로 확인하는 목표 상세",
+      createdAt: baseNow,
+      updatedAt: baseNow,
+      boardUpdatedAt: baseNow,
+      removed: null,
+      done: null,
+      archived: false,
+      commenced: true,
+      pending: false,
+      missions: [],
+      criteria: [],
+      results: [],
+      consultations: [],
+      members: [],
+    } as never);
+
+    const activeTask: AdmiralTask = {
+      id: "task-slide-active",
+      title: "진행 중 태스크",
+      description: "하위 목표를 눌러 패널 상세로 진입",
+      emoji: "🌊",
+      delegationIds: ["del-slide-1"],
+      sourceMessageSeqs: [1],
+      status: "active",
+      createdAt: baseNow,
+      updatedAt: baseNow,
+    };
+    const recentTask: AdmiralTask = {
+      id: "task-slide-recent",
+      title: "최근 완료 태스크",
+      description: "아코디언 접힘 상태 유지 검증",
+      emoji: "⭐",
+      delegationIds: [],
+      sourceMessageSeqs: [2],
+      status: "completed",
+      createdAt: baseNow - 1000,
+      updatedAt: baseNow - 500,
+      completedAt: baseNow - 500,
+    };
+    const delegation: AdmiralDelegation = {
+      id: "del-slide-1",
+      taskId: "task-slide-active",
+      commodoreId: "comm-slide",
+      commodoreAlias: "보리",
+      request: "목표 실행",
+      status: "working",
+      needsAttention: false,
+      objectives: [{
+        objectiveId: "obj-slide",
+        commodoreId: "comm-slide",
+        title: "슬라이드 대상 목표",
+        status: "open",
+        missionsDone: 1,
+        missionsTotal: 2,
+        updatedAt: baseNow,
+      }],
+      createdAt: baseNow,
+      updatedAt: baseNow,
+    };
+
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    cleanups.push(() => {
+      act(() => { root.unmount(); });
+      host.remove();
+    });
+
+    act(() => {
+      emit({
+        op: "state",
+        state: makeState({
+          tasks: [activeTask, recentTask],
+          delegations: [delegation],
+        }),
+      });
+      root.render(
+        createElement(
+          AdmiralNavigationContext.Provider,
+          { value: { openObjective: openObjectiveSpy } },
+          createElement(AdmiralActivityPanel, { language: "ko" }),
+        ),
+      );
+    });
+
+    const panel = host.querySelector<HTMLElement>('[data-testid="admiral-activity-panel"]')!;
+    const listEl = host.querySelector<HTMLElement>(".commodore-objective-panel-list")!;
+    const recentToggle = host.querySelector<HTMLButtonElement>('[data-objective-panel-section-toggle="recent"]')!;
+    expect(panel.getAttribute("data-panel-mode")).toBe("list");
+
+    // Collapse "recent" accordion and set list scrollTop before clicking the objective row
+    act(() => { recentToggle.click(); });
+    expect(recentToggle.getAttribute("aria-expanded")).toBe("false");
+    listEl.scrollTop = 180;
+
+    const historyLenBefore = window.history.length;
+    const objBtn = host.querySelector<HTMLButtonElement>('[data-admiral-objective-item="obj-slide"] .side-bar-cluster-row-main')!;
+    act(() => { objBtn.click(); });
+
+    expect(openObjectiveSpy).not.toHaveBeenCalled();
+    expect(window.history.length).toBe(historyLenBefore);
+    expect(panel.getAttribute("data-panel-mode")).toBe("detail");
+    const sheet = host.querySelector<HTMLElement>('[data-command-board-sheet="obj-slide"]');
+    expect(sheet).not.toBeNull();
+    expect(sheet?.querySelector(".command-board-sheet-open-link")).toBeNull();
+    expect(sheet?.querySelector(".command-board-sheet-mainref-btn")).toBeNull();
+
+    // Panel back button returns to list while preserving collapsed accordion & scrollTop
+    const backBtn = sheet!.querySelector<HTMLButtonElement>('button[aria-label="활동 목록으로 돌아가기"]')!;
+    act(() => { backBtn.click(); });
+
+    expect(panel.getAttribute("data-panel-mode")).toBe("list");
+    expect(host.querySelector<HTMLButtonElement>('[data-objective-panel-section-toggle="recent"]')?.getAttribute("aria-expanded")).toBe("false");
+    expect(listEl.scrollTop).toBe(180);
+
+    // Task row still toggles fold/expand without opening detail
+    const taskRowBtn = host.querySelector<HTMLButtonElement>('[data-admiral-task-item="task-slide-active"] [data-testid="admiral-task-row"]')!;
+    expect(taskRowBtn.getAttribute("aria-expanded")).toBe("true");
+    act(() => { taskRowBtn.click(); });
+    expect(taskRowBtn.getAttribute("aria-expanded")).toBe("false");
+    expect(panel.getAttribute("data-panel-mode")).toBe("list");
   });
 
   it("syncs shared Admiral style across The World and Console avatars, migrates legacy localStorage once, and respects explicit overrides", async () => {
