@@ -37,15 +37,21 @@ adb -s "$SERIAL" shell am start -W -n com.dotobokuri.fleet.nativeapp/.MainActivi
 
 Use `xcrun simctl create` with a compatible installed iOS 17+ runtime and device type, then `boot` and `bootstatus` on the resulting UDID. CI checks for SDKs 27 or newer. Use fresh derived data and install the simulator product from that build, not a device archive.
 
+For [pairing](#pair-the-right-device), replace `CODE_SIGNING_ALLOWED=NO` below with `CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=-` on the first simulator build. The project disables signing by default. An unsigned build can launch but refuse pairing if Keychain access is unavailable. A substitute store doesn't verify persistence. Check the ad hoc signature with `codesign -dv "$APP"` after building.
+
 ```bash
 (cd runtime/fleet-mobile/native/ios && xcodebuild -project FleetNative.xcodeproj -scheme FleetNative \
   -configuration Release -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
   -derivedDataPath "$R/ios-build" CODE_SIGNING_ALLOWED=NO build)
-xcrun simctl install "$UDID" "$R/ios-build/Build/Products/Release-iphonesimulator/FleetNative.app"
-xcrun simctl launch "$UDID" com.dotobokuri.fleet.mobile.native
+APP="$R/ios-build/Build/Products/Release-iphonesimulator/FleetNative.app"
+ID=$(plutil -extract CFBundleIdentifier raw "$APP/Info.plist")
+xcrun simctl install "$UDID" "$APP"
+xcrun simctl launch "$UDID" "$ID"
 ```
 
-An unsigned build can launch but refuse pairing if Keychain access is unavailable. A substitute store doesn't verify persistence. On iOS 26.5 after install, `simctl terminate` exited 3 (`found nothing to terminate`); the app was already stopped. `XCUIApplication.activate()` can preserve the prior screen. For localization, shell `LANG` didn't change SpringBoard: set `AppleLanguages` and `AppleLocale` in the test simulator's global defaults and reboot it. Clean up with `simctl shutdown` and `delete` on that UDID only.
+Release uses `com.dotobokuri.fleet.mobile`. For Debug change both the configuration and product directory to Debug and read the ID again (`com.dotobokuri.fleet.mobile.native`).
+
+On iOS 26.5 after install, `simctl terminate` exited 3 (`found nothing to terminate`); the app was already stopped. `XCUIApplication.activate()` can preserve the prior screen. For localization, shell `LANG` didn't change SpringBoard: set `AppleLanguages` and `AppleLocale` in the test simulator's global defaults and reboot it. Clean up with `simctl shutdown` and `delete` on that UDID only.
 
 ## Conversation vs empty home
 
