@@ -87,6 +87,7 @@ export const terminalEn = {
   "terminal.markdown.openui.cardView": "Cards",
   "terminal.markdown.openui.tableView": "Table",
   "terminal.markdown.openui.entity.commodore": "Commodore",
+  "terminal.markdown.openui.entity.taskforce": "TaskForce",
   "terminal.markdown.openui.entity.objective": "Objective",
   "terminal.markdown.openui.entity.mission": "Mission",
   "terminal.markdown.openui.entity.https": "Link",
@@ -427,6 +428,7 @@ export const terminalKo: Record<keyof typeof terminalEn, string> = {
   "terminal.markdown.openui.cardView": "카드",
   "terminal.markdown.openui.tableView": "표",
   "terminal.markdown.openui.entity.commodore": "사령관",
+  "terminal.markdown.openui.entity.taskforce": "태스크포스",
   "terminal.markdown.openui.entity.objective": "목표",
   "terminal.markdown.openui.entity.mission": "임무",
   "terminal.markdown.openui.entity.https": "링크",
@@ -834,6 +836,7 @@ export function openUIHydratorLabels(locale: ConsoleLocale | undefined): OpenUIH
     tableView: t("terminal.markdown.openui.tableView"),
     entityKinds: {
       commodore: t("terminal.markdown.openui.entity.commodore"),
+      taskforce: t("terminal.markdown.openui.entity.taskforce"),
       objective: t("terminal.markdown.openui.entity.objective"),
       mission: t("terminal.markdown.openui.entity.mission"),
       https: t("terminal.markdown.openui.entity.https"),

@@ -11,7 +11,7 @@ export const OPENUI_GUIDE = `# Visual blocks
 - Keep detail in the block without repeating it outside. Use 2-3 child kinds and 1-3 standalone sentences for the conclusion and required action.
 - One statement per line, \`root = Card(...)\` first, positional arguments, double-quoted strings. Only these render:
   Card(title, children[], subtitle?)   // at most 10 children
-  EntityCard(target, title?, subtitle?, badge?, tone?); EntityList(items: EntityCard[])   // up to 6 rich links; target is "commodore:<uuid>" | "objective:<uuid>" | "mission:<1-999>" | canonical "https://..."; Console resolves live name, avatar and status automatically
+  EntityCard(target, title?, subtitle?, badge?, tone?); EntityList(items: EntityCard[])   // up to 6 rich links; target is "commodore:<uuid>" | "taskforce:<uuid>" | "objective:<uuid>" | "mission:<1-999>" | canonical "https://..."; Console resolves live name, avatar and status automatically
   Actions(items: Button[])   // horizontal row of 1-4 buttons
   Button(label, action?, variant?: "primary" | "draft")   // @OpenUrl(target) or @ToAssistant("message"); variant "draft" fills the person's input box without sending immediately; https URLs canonical, no credentials/port, lowercase domain
   Stats(items: Stat[]); Stat(label, value, note?, tone?: "good" | "warn" | "bad")

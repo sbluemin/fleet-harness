@@ -61,6 +61,7 @@ const askQuestion = z.object({ id: ids, previousAskId: ids.nullable().optional()
 const askAnswer = z.object({ questionId: ids, selectedOptionIds: z.array(ids).max(MAX_DECISION_OPTIONS), text: z.string().max(MAX_DECISION_ANSWER) }).strict();
 export const commodoreAskSchema = z.object({
   admiralDelegationId: ids.optional(),
+  taskforceId: ids.optional(),
   id: ids,
   at: z.number().int().nonnegative(),
   reason: z.string().min(1).max(MAX_ASK_REASON),
@@ -122,7 +123,7 @@ export const commodoreStateSchema = z.object({
 const peer = z.object({ id: ids, alias: z.string().max(200) }).strict();
 const referenceTitle = z.string().max(200);
 const messageReference = z.union([
-  z.object({ id: z.string().min(1).max(1024), title: referenceTitle, kind: z.enum(["commodore", "plugin", "file"]).optional(), path: z.string().min(1).max(1024).optional() }).strict(),
+  z.object({ id: z.string().min(1).max(1024), title: referenceTitle, kind: z.enum(["commodore", "taskforce", "plugin", "file"]).optional(), path: z.string().min(1).max(1024).optional() }).strict(),
   z.object({ kind: z.literal("peerObjective"), id: ids, commodoreId: ids, title: referenceTitle }).strict(),
   toolReferenceSchema.extend({ title: referenceTitle }),
   tabReferenceSchema.extend({ title: referenceTitle }),
@@ -134,7 +135,7 @@ export const delegationReportSchema = z.object({
   summary: z.string().trim().min(1).max(2000),
   objectiveIds: z.array(ids).max(20).optional(),
 }).strict();
-const transcriptTurnMeta = { admiralDelegationId: ids.optional(), turnId: ids.optional(), source: turnSource.optional(), threadObjectiveId: ids.optional() };
+const transcriptTurnMeta = { admiralDelegationId: ids.optional(), taskforceId: ids.optional(), turnId: ids.optional(), source: turnSource.optional(), threadObjectiveId: ids.optional() };
 const text = z.string().max(MAX_TRANSCRIPT_TEXT);
 const scopeItem = z.object({ id: z.string().min(1).max(128), operator: z.enum(["commodore", "human"]).optional(), codes: z.array(z.string().max(32)).max(32) }).strict();
 const reportObjectiveState = z.enum(COMMODORE_REPORT_OBJECTIVE_STATES);

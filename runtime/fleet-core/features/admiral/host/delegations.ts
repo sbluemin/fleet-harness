@@ -13,13 +13,21 @@ export function linkedIds(item: AdmiralDelegation): string[] {
 }
 
 export function objectiveSummary(row: AdmiralObjectiveDetail): AdmiralCommodoreObjectiveSummary {
-  const { objectiveId, title, status, commenced, missionsDone, missionsTotal, updatedAt } = row;
-  return { objectiveId, title, status, commenced, missionsDone, missionsTotal, updatedAt };
+  const { objectiveId, commodoreId, title, status, commenced, missionsDone, missionsTotal, updatedAt } = row;
+  return { objectiveId, commodoreId, title, status, commenced, missionsDone, missionsTotal, updatedAt };
 }
 
 function visibleAsk(ask: AdmiralOpenAsk): AdmiralOpenAsk {
-  const { id, reason, objectiveId, questions } = ask;
-  return { id, reason, objectiveId, questions };
+  const { id, reason, objectiveId, commodoreId, commodoreAlias, taskforceId, questions } = ask;
+  return {
+    id,
+    reason,
+    objectiveId,
+    ...(commodoreId ? { commodoreId } : {}),
+    ...(commodoreAlias ? { commodoreAlias } : {}),
+    ...(taskforceId ? { taskforceId } : {}),
+    questions,
+  };
 }
 
 // 시각이나 방송 횟수만으로 보고를 다시 열지 않는다.
@@ -40,8 +48,269 @@ export function createDelegationMonitor(deps: {
   const { store } = deps;
   const details = (item: AdmiralDelegation) => {
     if (!linkedIds(item).length) return [];
-    const owned = deps.objectives.listObjectives(item.commodoreId);
-    return linkedIds(item).flatMap((id) => owned.filter((row) => row.objectiveId === id && row.commodoreId === item.commodoreId));
+    const owned = item.targetKind === "taskforce"
+      ? deps.objectives.listObjectives()
+      : deps.objectives.listObjectives(item.commodoreId);
+    return linkedIds(item).flatMap((id) => owned.filter((row) =>
+      row.objectiveId === id && (item.targetKind === "taskforce" || row.commodoreId === item.commodoreId)));
+  };
+
+  const refreshTaskforce = (item: AdmiralDelegation) => {
+    const saved = store.tracking(item.id);
+    const tfId = item.taskforceId!;
+    const read = deps.commodores.readTaskforce?.(tfId, {
+      afterSeq: item.taskforceMessageSeq ?? 0,
+      limit: 200,
+    }) ?? null;
+
+    const allObjectives = new Map(deps.objectives.listObjectives().map((row) => [row.objectiveId, row]));
+    const ids = new Set(linkedIds(item));
+
+    if (!read) {
+      const objectives = [...ids].flatMap((id) => allObjectives.get(id) ?? []);
+      const status: AdmiralDelegationStatus = "failed";
+      const attentionReason = "taskforce_unavailable";
+      const attentionSignature = fingerprint([status, attentionReason]);
+      const changed = attentionSignature !== saved.attentionSignature;
+      const tracking: DelegationTracking = {
+        attentionSignature,
+        milestoneSignature: saved.milestoneSignature,
+        pendingLevel: changed ? "attention_only" : saved.pendingLevel,
+        outcome: "failed",
+        issue: attentionReason,
+        ...(changed ? { pending: randomUUID() } : { pending: saved.pending, reportingTurn: saved.reportingTurn }),
+      };
+      if (!changed && item.status === status) {
+        return { delegation: item, commodorePhase: "off", openAsks: [], replies: [], objectives };
+      }
+      const next = store.updateDelegation(item.id, {
+        tracking,
+        status,
+        needsAttention: true,
+        attentionReason,
+        openAsks: [],
+      })!;
+      deps.changed(next);
+      return { delegation: next, commodorePhase: "off", openAsks: [], replies: [], objectives };
+    }
+
+    const startSeq = item.taskforceMessageSeq ?? 0;
+    const nextDelegationSeq = store.listDelegations()
+      .filter((other) => other.id !== item.id && other.targetKind === "taskforce" && other.taskforceId === tfId
+        && (other.taskforceMessageSeq ?? 0) > startSeq)
+      .reduce((min, other) => Math.min(min, other.taskforceMessageSeq ?? Infinity), Infinity);
+    const scopedEntries = read.entries
+      .filter((entry) => entry.seq > startSeq && entry.seq < nextDelegationSeq)
+      .sort((a, b) => a.seq - b.seq);
+
+    const replies = scopedEntries.flatMap((entry) =>
+      entry.speaker.kind === "commodore" && entry.text.trim()
+        ? [{ seq: entry.seq, at: entry.at, commodoreId: entry.speaker.commodoreId, alias: entry.speaker.alias, rawText: entry.text, text: `[${entry.speaker.alias}] ${entry.text}` }]
+        : [],
+    );
+
+    for (const entry of scopedEntries) {
+      if (entry.speaker.kind !== "commodore" || !entry.actions?.length) continue;
+      for (const action of entry.actions) {
+        const obj = allObjectives.get(action.objectiveId);
+        if (obj && obj.commodoreId === entry.speaker.commodoreId) ids.add(action.objectiveId);
+      }
+    }
+
+    const objectives = [...ids].flatMap((id) => allObjectives.get(id) ?? []);
+    const activeSameRoomNewer = store.listDelegations().some((other) =>
+      other.id !== item.id && other.targetKind === "taskforce" && other.taskforceId === tfId
+      && other.excludedAt === undefined && !other.recoveredBy
+      && other.status !== "completed" && other.status !== "cancelled"
+      && (other.taskforceMessageSeq ?? 0) > startSeq,
+    );
+
+    const openAsks = read.members.flatMap((member) =>
+      member.openAsks.filter((ask) => {
+        if (ask.admiralDelegationId) return ask.admiralDelegationId === item.id;
+        if (ask.objectiveId && ids.has(ask.objectiveId)) return true;
+        return ask.taskforceId === tfId && !activeSameRoomNewer;
+      }),
+    ).map(visibleAsk);
+
+    const latestByMember = new Map<string, (typeof replies)[number]>();
+    for (const reply of replies) latestByMember.set(reply.commodoreId, reply);
+    const formattedReplies = [...latestByMember.values()]
+      .sort((a, b) => a.seq - b.seq)
+      .map((reply) => `[${reply.alias}] ${reply.rawText}`);
+    let latestReply = formattedReplies.length
+      ? maskSensitiveText(formattedReplies.join("\n\n")).slice(0, 2000)
+      : item.latestReply;
+    const latestReplyAt = replies.at(-1)?.at ?? item.latestReplyAt;
+
+    const targeted = item.taskforceMentions?.length
+      ? read.members.filter((m) => m.inRoom && item.taskforceMentions!.includes(m.commodoreId))
+      : read.members.filter((m) => m.inRoom);
+    const hasUnreadTarget = !read.chain.paused && targeted.some((m) =>
+      m.readSeq < startSeq && (read.outcomes[m.commodoreId]?.at ?? 0) < item.createdAt,
+    );
+    const hasJudging = read.judging.length > 0;
+    const hasPendingJudgment = read.pendingJudgmentMembers.length > 0;
+    const speakingMembersInTurn = read.members.some((m) => latestByMember.has(m.commodoreId) && m.phase === "turn");
+    const hasUnreadAnsweredAsk = read.members.some((m) => m.unreadAnsweredTfAsks > 0);
+    const settledAsk = !!item.openAsks?.length && !openAsks.length;
+    const hadAskedMemberIds = new Set((item.openAsks ?? []).flatMap((ask) => ask.commodoreId ? [ask.commodoreId] : []));
+    const awaitingPostAsk = settledAsk || (saved.answeredDuringTurn === true);
+    const postAskMemberWorking = awaitingPostAsk && read.members.some((m) =>
+      (hadAskedMemberIds.size === 0 || hadAskedMemberIds.has(m.commodoreId))
+      && (m.phase === "turn" || m.phase === "retrying" || m.unreadAnsweredTfAsks > 0),
+    );
+    const hasActiveWork = hasJudging || hasPendingJudgment || hasUnreadTarget || speakingMembersInTurn || hasUnreadAnsweredAsk || postAskMemberWorking;
+
+    const allTargetsFailed = targeted.length > 0 && !replies.length && !ids.size && !hasActiveWork
+      && targeted.every((m) => read.outcomes[m.commodoreId]?.outcome === "failed" && read.outcomes[m.commodoreId]!.at >= item.createdAt);
+
+    const missing = ids.size !== objectives.length;
+    const archived = objectives.some((row) => row.status === "archived");
+    const failedObj = objectives.find((row) => row.attention === "failed" || row.attention === "stopped");
+    const reviewObj = objectives.find((row) => row.attention === "review");
+    const allDone = ids.size > 0 && !missing && objectives.every((row) => row.status === "done");
+    const asking = openAsks[0];
+
+    const status: AdmiralDelegationStatus = asking ? "waiting_input"
+      : missing || archived || failedObj ? "failed"
+      : reviewObj ? "waiting_input"
+      : read.chain.paused ? "waiting_input"
+      : allTargetsFailed ? "failed"
+      : hasActiveWork ? (replies.length > 0 || read.reviewing.length > 0 || item.status !== "queued" ? "working" : "queued")
+      : ids.size > 0 ? (allDone ? "completed" : "working")
+      : "completed";
+
+    const needsAttention = status === "failed" || status === "waiting_input";
+    const attentionReason = !needsAttention ? null
+      : asking?.reason
+        ?? (missing ? "objective_unavailable"
+          : archived ? "objective_archived"
+          : failedObj ? failedObj.title + " · " + failedObj.attention
+          : reviewObj ? reviewObj.latestRecord?.[0] ?? reviewObj.title
+          : read.chain.paused ? "taskforce_chain_paused"
+          : "taskforce_delivery_failed");
+
+    const objectiveRows = [...ids].flatMap((id) => {
+      const row = allObjectives.get(id);
+      if (row) return [objectiveSummary(row)];
+      return item.objectives?.filter((old) => old.objectiveId === id) ?? [];
+    });
+    const done = objectives.filter((row) => row.status === "done");
+    const previouslyDone = new Set(item.objectives?.filter((row) => row.status === "done").map((row) => row.objectiveId));
+    const newlyDone = done.some((row) => !previouslyDone.has(row.objectiveId));
+
+    let summary = item.summary;
+    if (status === "completed") {
+      const doneText = done.length
+        ? done.map((row) => [row.title, row.latestRecord?.[0], row.results?.[0]?.label].filter(Boolean).join(" · ")).join("\n")
+        : "";
+      summary = [doneText, latestReply].filter(Boolean).join("\n\n") || summary;
+    } else if (latestReply) {
+      summary = latestReply;
+    } else if (attentionReason) {
+      summary = attentionReason;
+    }
+
+    const evidence: AdmiralDelegationEvidence[] = [
+      ...objectives.map((row) => ({
+        kind: "objective" as const,
+        label: row.title,
+        objectiveId: row.objectiveId,
+        commodoreId: row.commodoreId,
+        taskforceId: tfId,
+        detail: maskSensitiveText([row.status, row.results?.[0]?.label, row.latestRecord?.[0]].filter(Boolean).join(" · ")).slice(0, 400),
+      })),
+      ...[...latestByMember.values()].map((reply) => ({
+        kind: "commodore_reply" as const,
+        label: reply.alias,
+        commodoreId: reply.commodoreId,
+        taskforceId: tfId,
+        detail: maskSensitiveText(reply.rawText).slice(0, 400),
+      })),
+      ...(item.evidence ?? []).filter((entry) => entry.kind === "note"),
+    ];
+
+    const attentionSignature = fingerprint([
+      status,
+      attentionReason,
+      openAsks.map((ask) => ask.id),
+      objectives.filter((row) => row.attention).map((row) => [row.objectiveId, row.attention]),
+    ]);
+    const milestones = objectives.flatMap((row) => {
+      const finished = row.missionsTotal > 0 && row.missionsDone === row.missionsTotal;
+      return row.results?.length || row.criteriaMet || finished
+        ? [[row.objectiveId, row.results, row.criteriaMet, finished]] : [];
+    });
+    const milestoneSignature = fingerprint(milestones);
+    const changed = attentionSignature !== saved.attentionSignature
+      || milestoneSignature !== saved.milestoneSignature
+      || latestReply !== item.latestReply;
+    const lastCheckedSeq = Math.max(item.lastCheckedSeq ?? 0, scopedEntries.at(-1)?.seq ?? 0);
+    const level = store.readState().reportLevel;
+    const detailed = level === "detailed" && ((item.status === "queued" && status === "working")
+      || progressFingerprint(objectiveRows) !== progressFingerprint(item.objectives ?? []));
+    const replyChanged = !asking && !postAskMemberWorking && !!latestReply && latestReply !== item.latestReply;
+    const milestoneChanged = milestones.length > 0 && saved.milestoneSignature !== undefined
+      && saved.milestoneSignature !== milestoneSignature;
+    const attentionChanged = saved.attentionSignature !== undefined
+      ? saved.attentionSignature !== attentionSignature
+      : !item.needsAttention || item.status !== status || item.attentionReason !== attentionReason
+        || JSON.stringify(item.openAsks ?? []) !== JSON.stringify(openAsks);
+    const terminal = status === "completed" && item.status !== status;
+    const recovered = item.needsAttention && !needsAttention;
+    const trigger: AdmiralReportLevel | undefined = needsAttention && attentionChanged ? "attention_only"
+      : terminal || newlyDone ? "outcomes"
+      : settledAsk ? undefined
+      : replyChanged || milestoneChanged || recovered ? "milestones"
+      : detailed ? "detailed" : undefined;
+    const important = trigger && ADMIRAL_REPORT_LEVELS.indexOf(trigger) <= ADMIRAL_REPORT_LEVELS.indexOf(level);
+    const clearPending = settledAsk || recovered || terminal;
+    const previous = clearPending ? undefined : saved.pendingLevel;
+    const pendingLevel = important && (!previous || ADMIRAL_REPORT_LEVELS.indexOf(trigger) < ADMIRAL_REPORT_LEVELS.indexOf(previous))
+      ? trigger : previous;
+    const stillAwaitingPostAsk = hasUnreadAnsweredAsk || postAskMemberWorking;
+    const tracking: DelegationTracking = {
+      attentionSignature,
+      milestoneSignature,
+      pendingLevel,
+      pendingTurn: hasActiveWork,
+      answeredDuringTurn: stillAwaitingPostAsk,
+      outcome: status === "completed" ? "completed" : status === "failed" ? "failed" : status === "waiting_input" ? "blocked" : "working",
+      resultSeq: lastCheckedSeq,
+      ...(attentionReason && !settledAsk ? { issue: attentionReason } : {}),
+      ...(important ? { pending: randomUUID() } : clearPending ? {} : { pending: saved.pending, reportingTurn: saved.reportingTurn }),
+    };
+
+    const inRoomIds = read.members.filter((m) => m.inRoom).map((m) => m.commodoreId);
+    const membersChanged = JSON.stringify(item.taskforceMemberIds ?? []) !== JSON.stringify(inRoomIds) || item.taskforceName !== read.name;
+    const objectivesChanged = JSON.stringify(item.objectives ?? []) !== JSON.stringify(objectiveRows);
+    const commodorePhase = hasActiveWork ? "turn" : read.chain.paused ? "idle" : "idle";
+    const replyList = replies.map(({ seq, at, text }) => ({ seq, at, text }));
+
+    if (!important && !changed && lastCheckedSeq === item.lastCheckedSeq
+      && !objectivesChanged && !membersChanged && lastCheckedSeq === saved.resultSeq) {
+      return { delegation: item, commodorePhase, openAsks, replies: replyList, objectives };
+    }
+    const next = store.updateDelegation(item.id, {
+      tracking,
+      status,
+      needsAttention,
+      attentionReason: attentionReason ? maskSensitiveText(attentionReason) : null,
+      openAsks,
+      latestReply,
+      latestReplyAt,
+      lastCheckedSeq,
+      objectives: objectiveRows,
+      objectiveId: objectiveRows[0]?.objectiveId,
+      objectiveTitle: objectiveRows[0]?.title,
+      taskforceName: read.name,
+      taskforceMemberIds: inRoomIds,
+      evidence,
+      summary: summary && maskSensitiveText(summary),
+    })!;
+    if (changed || objectivesChanged || membersChanged) deps.changed(next);
+    return { delegation: next, commodorePhase, openAsks, replies: replyList, objectives };
   };
 
   // 사건은 새로 읽으라는 힌트다. 지연·역전된 payload로 현재 원장을 덮어쓰지 않는다.
@@ -51,6 +320,9 @@ export function createDelegationMonitor(deps: {
     const saved = store.tracking(item.id);
     if (item.excludedAt !== undefined || item.recoveredBy || item.status === "completed" || (item.status === "cancelled" && saved.outcome !== "cancelled")) {
       return { delegation: item, commodorePhase: "idle", openAsks: [], replies: [], objectives: details(item) };
+    }
+    if (item.targetKind === "taskforce" && item.taskforceId) {
+      return refreshTaskforce(item);
     }
     const read = deps.commodores.readCommodore(item.commodoreId, {
       stateOnly, delegationId: item.id, afterSeq: item.commodoreMessageSeq ?? 0,
@@ -215,7 +487,9 @@ export function createDelegationMonitor(deps: {
     if (!item) throw new Error("unknown_delegation");
     const ask = refresh(item).openAsks.find((row) => row.id === input.askId);
     if (!ask) throw new Error("unknown_ask");
-    const result = deps.commodores.answerCommodoreAsk(item.commodoreId, ask.id, input.answers);
+    const targetCommodoreId = item.targetKind === "taskforce" ? ask.commodoreId : item.commodoreId;
+    if (!targetCommodoreId) throw new Error("unknown_commodore");
+    const result = deps.commodores.answerCommodoreAsk(targetCommodoreId, ask.id, input.answers);
     refresh(store.getDelegation(item.id)!);
     return result;
   };

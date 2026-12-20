@@ -463,6 +463,7 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
         const openAsks = (state?.asks ?? []).filter((ask) => !ask.settled).map((ask) => ({
           id: ask.id,
           ...(ask.admiralDelegationId ? { admiralDelegationId: ask.admiralDelegationId } : {}),
+          ...(ask.taskforceId ? { taskforceId: ask.taskforceId } : {}),
           reason: ask.reason,
           objectiveId: ask.objectiveId,
           questions: ask.questions.map((question) => ({
@@ -473,6 +474,9 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
             options: question.options.map((option) => ({ id: option.id, label: option.label, description: option.description })),
           })),
         }));
+        const unreadAnsweredTaskforceIds = [...new Set((state?.asks ?? [])
+          .filter((ask) => ask.settled?.outcome === "answered" && ask.readAt === undefined && ask.taskforceId)
+          .map((ask) => ask.taskforceId!))];
         return {
           commodoreId: id,
           ...(state?.alias ? { alias: state.alias } : {}),
@@ -482,6 +486,7 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
           step: run?.step ?? null,
           acceptsMessage: supervisor.acceptsMessage(id),
           openAsks,
+          ...(unreadAnsweredTaskforceIds.length ? { unreadAnsweredTaskforceIds } : {}),
           theaters,
         };
       }),
@@ -518,6 +523,7 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
         const openAsks = (state.asks ?? []).filter((ask) => !ask.settled).map((ask) => ({
           id: ask.id,
           ...(ask.admiralDelegationId ? { admiralDelegationId: ask.admiralDelegationId } : {}),
+          ...(ask.taskforceId ? { taskforceId: ask.taskforceId } : {}),
           reason: ask.reason,
           objectiveId: ask.objectiveId,
           questions: ask.questions.map((question) => ({
@@ -546,6 +552,152 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
         if (!state) throw new CommodoreStoreError("unknown_commodore");
         const result = store.askAnswer(commodoreId, askId, answers);
         return { askId: result.ask.id, repeated: result.repeated };
+      },
+      listTaskforces: () => {
+        const labelOf = (commodoreId: string) => store.read(commodoreId)?.alias ?? ownership.theaterSummaries(commodoreId)[0]?.label ?? "Commodore";
+        return taskforce.store.list().map((summary) => ({
+          taskforceId: summary.id,
+          name: summary.name,
+          topic: summary.topic,
+          members: summary.members.map((commodoreId) => ({
+            commodoreId,
+            label: labelOf(commodoreId),
+            acceptsMessage: supervisor.acceptsMessage(commodoreId),
+          })),
+          judging: [...summary.judging],
+          chainPaused: summary.chainPaused === true,
+          lastSeq: summary.lastSeq,
+          createdAt: summary.createdAt,
+        }));
+      },
+      dispatchToTaskforce: (taskforceId: string, text: string, delegationId: string, mentions: readonly string[] = []) => {
+        const state = taskforce.store.read(taskforceId);
+        if (!state) throw new CommodoreStoreError("unknown_taskforce");
+        if (!state.members.length) throw new CommodoreStoreError("taskforce_empty");
+        const uniqueMentions = [...new Set(mentions)];
+        if (uniqueMentions.some((id) => !state.members.includes(id))) throw new CommodoreStoreError("invalid_request");
+        const targets = uniqueMentions.length ? uniqueMentions : state.members;
+        if (!targets.some((id) => supervisor.acceptsMessage(id))) throw new CommodoreStoreError("commodore_unavailable");
+        const { state: next, entry } = taskforce.store.append(taskforceId, {
+          speaker: { kind: "admiral" },
+          text,
+          mentions: uniqueMentions,
+          admiralDelegationId: delegationId,
+        });
+        return {
+          taskforceId: next.id,
+          taskforceName: next.name,
+          memberIds: [...next.members],
+          seq: entry.seq,
+          at: entry.at,
+        };
+      },
+      postToTaskforce: (taskforceId: string, text: string, options?: { readonly mentions?: readonly string[]; readonly replyTo?: number; readonly delegationId?: string }) => {
+        const state = taskforce.store.read(taskforceId);
+        if (!state) throw new CommodoreStoreError("unknown_taskforce");
+        if (!state.members.length) throw new CommodoreStoreError("taskforce_empty");
+        const uniqueMentions = [...new Set(options?.mentions ?? [])];
+        if (uniqueMentions.some((id) => !state.members.includes(id))) throw new CommodoreStoreError("invalid_request");
+        const { state: next, entry } = taskforce.store.append(taskforceId, {
+          speaker: { kind: "admiral" },
+          text,
+          mentions: uniqueMentions,
+          ...(options?.replyTo !== undefined ? { replyTo: options.replyTo } : {}),
+          ...(options?.delegationId ? { admiralDelegationId: options.delegationId } : {}),
+        });
+        return {
+          taskforceId: next.id,
+          taskforceName: next.name,
+          seq: entry.seq,
+          at: entry.at,
+        };
+      },
+      readTaskforce: (taskforceId: string, options?: { readonly afterSeq?: number; readonly limit?: number; readonly stateOnly?: boolean }) => {
+        const state = taskforce.store.read(taskforceId);
+        if (!state) return null;
+        const labelOf = (commodoreId: string) => store.read(commodoreId)?.alias ?? ownership.theaterSummaries(commodoreId)[0]?.label ?? "Commodore";
+        const afterSeq = options?.afterSeq ?? 0;
+        const limit = Math.min(Math.max(options?.limit ?? 60, 1), 200);
+        const page = options?.stateOnly ? { entries: [], hasMore: false } : taskforce.store.readLedger(taskforceId, { limit });
+        const entries = page.entries
+          .filter((entry) => entry.seq > afterSeq)
+          .map((entry) => ({
+            seq: entry.seq,
+            at: entry.at,
+            speaker: entry.speaker.kind === "commodore"
+              ? { kind: "commodore" as const, commodoreId: entry.speaker.commodoreId, alias: labelOf(entry.speaker.commodoreId) }
+              : entry.speaker,
+            text: entry.text,
+            mentions: [...entry.mentions],
+            ...(entry.replyTo !== undefined ? { replyTo: entry.replyTo } : {}),
+            ...(entry.admiralDelegationId ? { admiralDelegationId: entry.admiralDelegationId } : {}),
+            ...(entry.actions?.length ? { actions: entry.actions.map((action) => ({ kind: action.kind, objectiveId: action.objectiveId, title: action.title })) } : {}),
+          }));
+        const pendingJudgmentMembers = state.chain.paused ? [] : state.members.filter((memberId) => {
+          try {
+            return taskforce.store.pending(taskforceId, memberId).some((entry) => {
+              if (entry.speaker.kind === "system" || entry.deferred || (entry.actions?.length && !entry.text)) return false;
+              if (entry.speaker.kind === "person" || entry.speaker.kind === "admiral") return !entry.mentions.length || entry.mentions.includes(memberId);
+              return entry.speaker.commodoreId !== memberId && entry.mentions.includes(memberId);
+            });
+          } catch {
+            return false;
+          }
+        });
+        const memberSet = new Set([
+          ...state.members,
+          ...entries.flatMap((entry) => entry.speaker.kind === "commodore" ? [entry.speaker.commodoreId] : []),
+        ]);
+        const members = [...memberSet].map((commodoreId) => {
+          const cState = store.read(commodoreId);
+          const run = supervisor.status(commodoreId);
+          const openAsks = (cState?.asks ?? []).filter((ask) => !ask.settled).map((ask) => ({
+            id: ask.id,
+            ...(ask.admiralDelegationId ? { admiralDelegationId: ask.admiralDelegationId } : {}),
+            ...(ask.taskforceId ? { taskforceId: ask.taskforceId } : {}),
+            commodoreId,
+            commodoreAlias: labelOf(commodoreId),
+            reason: ask.reason,
+            objectiveId: ask.objectiveId,
+            questions: ask.questions.map((question) => ({
+              id: question.id,
+              header: question.header,
+              text: question.text,
+              multiSelect: question.multiSelect,
+              options: question.options.map((option) => ({ id: option.id, label: option.label, description: option.description })),
+            })),
+          }));
+          const unreadAnsweredTfAsks = (cState?.asks ?? []).filter((ask) => ask.taskforceId === taskforceId && ask.settled?.outcome === "answered" && ask.readAt === undefined).length;
+          return {
+            commodoreId,
+            label: labelOf(commodoreId),
+            inRoom: state.members.includes(commodoreId),
+            phase: run?.phase ?? (board !== null ? "idle" : "off"),
+            acceptsMessage: supervisor.acceptsMessage(commodoreId),
+            readSeq: state.readSeq[commodoreId] ?? 0,
+            openAsks,
+            unreadAnsweredTfAsks,
+          };
+        });
+        return {
+          taskforceId: state.id,
+          name: state.name,
+          topic: state.topic,
+          members,
+          judging: state.chain.paused ? [] : [...(state.judging?.judging ?? [])],
+          reviewing: state.chain.paused ? [] : [...(state.judging?.reviewing ?? [])],
+          outcomes: { ...(state.judging?.outcomes ?? {}) },
+          pendingJudgmentMembers,
+          chain: {
+            count: state.chain.count,
+            limit: state.chain.limit,
+            paused: state.chain.paused,
+            ...(state.chain.pause ? { pauseSeq: state.chain.pause.seq, pendingTargets: [...state.chain.pause.targets] } : {}),
+          },
+          lastSeq: state.lastSeq,
+          entries,
+          hasMore: page.hasMore,
+        };
       },
     },
     routes,

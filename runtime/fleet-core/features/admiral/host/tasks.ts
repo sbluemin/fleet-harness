@@ -209,6 +209,7 @@ export function searchAdmiralTasks(
       return owned.some((item) =>
         item.request.toLowerCase().includes(needle)
         || item.commodoreAlias.toLowerCase().includes(needle)
+        || (item.taskforceName?.toLowerCase().includes(needle) ?? false)
         || (item.summary?.toLowerCase().includes(needle) ?? false)
         || (item.latestReply?.toLowerCase().includes(needle) ?? false)
         || (item.objectiveTitle?.toLowerCase().includes(needle) ?? false)

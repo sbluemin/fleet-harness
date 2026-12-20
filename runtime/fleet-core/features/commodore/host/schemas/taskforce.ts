@@ -45,6 +45,7 @@ export const taskforceSystemCodeSchema = z.enum(TASKFORCE_SYSTEM_CODES);
 
 export const taskforceSpeakerSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("person") }).strict(),
+  z.object({ kind: z.literal("admiral") }).strict(),
   z.object({ kind: z.literal("commodore"), commodoreId: memberId }).strict(),
   z.object({ kind: z.literal("system"), code: taskforceSystemCodeSchema }).strict(),
 ]);
@@ -83,6 +84,7 @@ export const taskforceLedgerEntrySchema = z.object({
   respondingTo: z.number().int().positive().optional(),
   previousTopic: z.string().max(MAX_TASKFORCE_TOPIC).optional(),
   deferred: z.boolean().optional(),
+  admiralDelegationId: ids.optional(),
   actions: z.array(taskforceActionSchema).max(MAX_TASKFORCE_ACTIONS).optional(),
   images: z.array(taskforceLedgerImageSchema).max(MAX_TASKFORCE_IMAGES).optional(),
   contextReferences: z.array(taskforcePluginReferenceSchema).max(MAX_COMPOSER_CONTEXT_REFERENCES).optional(),

@@ -216,6 +216,7 @@ export interface AdmiralDelegationEvidence {
   readonly kind: "objective" | "commodore_reply" | "note";
   readonly label: string;
   readonly commodoreId?: string;
+  readonly taskforceId?: string;
   readonly objectiveId?: string;
   readonly detail?: string;
 }
@@ -224,6 +225,10 @@ export interface AdmiralOpenAsk {
   readonly id: string;
   readonly reason: string;
   readonly objectiveId?: string | null;
+  /** 태스크포스 방 위임처럼 여러 사령관이 질문할 수 있을 때 실제 질문한 사령관. */
+  readonly commodoreId?: string;
+  readonly commodoreAlias?: string;
+  readonly taskforceId?: string;
   readonly questions: readonly {
     readonly id: string;
     readonly header?: string;
@@ -276,6 +281,13 @@ export interface AdmiralDelegation {
   readonly objectives?: readonly AdmiralCommodoreObjectiveSummary[];
   readonly openAsks?: readonly AdmiralOpenAsk[];
   readonly id: string;
+  /** 생략 시 기존 1:1 사령관 위임("commodore"). */
+  readonly targetKind?: "commodore" | "taskforce";
+  readonly taskforceId?: string;
+  readonly taskforceName?: string;
+  readonly taskforceMessageSeq?: number;
+  readonly taskforceMentions?: readonly string[];
+  readonly taskforceMemberIds?: readonly string[];
   readonly commodoreId: string;
   readonly commodoreAlias: string;
   readonly theaterId?: string;
@@ -320,6 +332,7 @@ export interface AdmiralActivityItem {
   readonly detail?: string;
   readonly commodoreId?: string;
   readonly commodoreAlias?: string;
+  readonly taskforceId?: string;
   readonly delegationId?: string;
   readonly objectiveId?: string;
   readonly objectiveTitle?: string;
@@ -329,6 +342,7 @@ export interface AdmiralActivityItem {
 
 export interface AdmiralCommodoreObjectiveSummary {
   readonly objectiveId: string;
+  readonly commodoreId?: string;
   readonly title: string;
   readonly status: "open" | "done" | "archived";
   readonly commenced?: boolean;
@@ -351,6 +365,18 @@ export interface AdmiralCommodoreSummary {
   readonly objectives: readonly AdmiralCommodoreObjectiveSummary[];
 }
 
+export interface AdmiralTaskforceSummary {
+  readonly taskforceId: string;
+  readonly name: string;
+  readonly topic: string;
+  readonly members: readonly { readonly commodoreId: string; readonly label: string }[];
+  readonly judgingCount: number;
+  readonly chainPaused: boolean;
+  readonly activeDelegationCount: number;
+  readonly openAsks: number;
+  readonly lastSeq: number;
+}
+
 export interface AdmiralMessageImages {
   readonly messageId: string;
   readonly attachmentIds: readonly string[];
@@ -362,7 +388,7 @@ export type AdmiralTranscriptEntry =
   | { readonly seq: number; readonly at: number; readonly kind: "text"; readonly reportDelegationIds?: readonly string[]; readonly text: string; readonly turnId?: string }
   | { readonly seq: number; readonly at: number; readonly kind: "thinking"; readonly text: string; readonly turnId?: string }
   | { readonly seq: number; readonly at: number; readonly kind: "tool"; readonly name: string; readonly detail?: string; readonly ok?: boolean; readonly error?: string; readonly toolUseId?: string; readonly turnId?: string }
-  | { readonly seq: number; readonly at: number; readonly kind: "delegation"; readonly delegationId: string; readonly commodoreId: string; readonly commodoreAlias: string; readonly status: AdmiralDelegationStatus; readonly summary: string; readonly objectiveId?: string; readonly turnId?: string }
+  | { readonly seq: number; readonly at: number; readonly kind: "delegation"; readonly delegationId: string; readonly commodoreId: string; readonly commodoreAlias: string; readonly taskforceId?: string; readonly status: AdmiralDelegationStatus; readonly summary: string; readonly objectiveId?: string; readonly turnId?: string }
   | { readonly seq: number; readonly at: number; readonly kind: "result"; readonly outcome: "ok" | "error" | "cancelled"; readonly error?: string; readonly detail?: string; readonly costUsd?: number; readonly inputTokens?: number; readonly outputTokens?: number; readonly turnId?: string }
   | { readonly seq: number; readonly at: number; readonly kind: "clear" };
 
@@ -371,7 +397,7 @@ export type AdmiralTranscriptInput =
   | { readonly kind: "text"; readonly reportDelegationIds?: readonly string[]; readonly text: string; readonly turnId?: string }
   | { readonly kind: "thinking"; readonly text: string; readonly turnId?: string }
   | { readonly kind: "tool"; readonly name: string; readonly detail?: string; readonly ok?: boolean; readonly error?: string; readonly toolUseId?: string; readonly turnId?: string }
-  | { readonly kind: "delegation"; readonly delegationId: string; readonly commodoreId: string; readonly commodoreAlias: string; readonly status: AdmiralDelegationStatus; readonly summary: string; readonly objectiveId?: string; readonly turnId?: string }
+  | { readonly kind: "delegation"; readonly delegationId: string; readonly commodoreId: string; readonly commodoreAlias: string; readonly taskforceId?: string; readonly status: AdmiralDelegationStatus; readonly summary: string; readonly objectiveId?: string; readonly turnId?: string }
   | { readonly kind: "result"; readonly outcome: "ok" | "error" | "cancelled"; readonly error?: string; readonly detail?: string; readonly costUsd?: number; readonly inputTokens?: number; readonly outputTokens?: number; readonly turnId?: string }
   | { readonly kind: "clear" };
 
@@ -410,6 +436,7 @@ export interface AdmiralStateView {
   readonly delegations: readonly AdmiralDelegation[];
   readonly activity: readonly AdmiralActivityItem[];
   readonly commodores: readonly AdmiralCommodoreSummary[];
+  readonly taskforces?: readonly AdmiralTaskforceSummary[];
   readonly clearedThrough: number;
   readonly updatedAt: number;
 }

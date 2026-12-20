@@ -47,6 +47,7 @@ export type TaskforceSystemCode = (typeof TASKFORCE_SYSTEM_CODES)[number];
 
 export type TaskforceSpeaker =
   | { kind: "person" }
+  | { kind: "admiral" }
   | { kind: "commodore"; commodoreId: string }
   | { kind: "system"; code: TaskforceSystemCode };
 
@@ -87,6 +88,8 @@ export type TaskforceLedgerEntry = {
   supersedes?: number;
   /** topic-changed의 변경 전 주제. 변경 후 주제는 text에 남긴다. */
   previousTopic?: string;
+  /** 제독 위임으로 시작한 발언(또는 해당 위임과 연결된 제독 발언)의 위임 ID. */
+  admiralDelegationId?: string;
   actions?: TaskforceAction[];
   images?: TaskforceLedgerImage[];
   contextReferences?: TaskforcePluginReference[];

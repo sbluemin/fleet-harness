@@ -102,6 +102,12 @@ export interface CreateAdmiralDelegationInput {
   readonly exclusion?: ScopeExclusion;
   readonly retryOf?: string;
   readonly id?: string;
+  readonly targetKind?: "commodore" | "taskforce";
+  readonly taskforceId?: string;
+  readonly taskforceName?: string;
+  readonly taskforceMessageSeq?: number;
+  readonly taskforceMentions?: readonly string[];
+  readonly taskforceMemberIds?: readonly string[];
   readonly objectives?: AdmiralDelegation["objectives"];
   readonly commodoreId: string;
   readonly commodoreAlias: string;
@@ -124,6 +130,8 @@ export interface CreateAdmiralDelegationInput {
 export interface UpdateAdmiralDelegationInput {
   readonly objectives?: AdmiralDelegation["objectives"];
   readonly openAsks?: AdmiralDelegation["openAsks"];
+  readonly taskforceName?: string;
+  readonly taskforceMemberIds?: readonly string[];
   readonly tracking?: DelegationTracking;
   readonly status?: AdmiralDelegationStatus;
   readonly needsAttention?: boolean;
@@ -144,6 +152,7 @@ export interface AppendAdmiralActivityInput {
   readonly detail?: string;
   readonly commodoreId?: string;
   readonly commodoreAlias?: string;
+  readonly taskforceId?: string;
   readonly delegationId?: string;
   readonly objectiveId?: string;
   readonly objectiveTitle?: string;
@@ -598,7 +607,7 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
           case "tool":
             return { seq, at, kind: "tool", name: input.name, ...(input.detail ? { detail: clipText(input.detail, 400) } : {}), ...(input.ok !== undefined ? { ok: input.ok } : {}), ...(input.error ? { error: input.error } : {}), ...(input.toolUseId ? { toolUseId: input.toolUseId } : {}), ...(input.turnId ? { turnId: input.turnId } : {}) };
           case "delegation":
-            return { seq, at, kind: "delegation", delegationId: input.delegationId, commodoreId: input.commodoreId, commodoreAlias: input.commodoreAlias, status: input.status, summary: clipText(input.summary, 600), ...(input.objectiveId ? { objectiveId: input.objectiveId } : {}), ...(input.turnId ? { turnId: input.turnId } : {}) };
+            return { seq, at, kind: "delegation", delegationId: input.delegationId, commodoreId: input.commodoreId, commodoreAlias: input.commodoreAlias, ...(input.taskforceId ? { taskforceId: input.taskforceId } : {}), status: input.status, summary: clipText(input.summary, 600), ...(input.objectiveId ? { objectiveId: input.objectiveId } : {}), ...(input.turnId ? { turnId: input.turnId } : {}) };
           case "result":
             return { seq, at, kind: "result", outcome: input.outcome, ...(input.error ? { error: input.error } : {}), ...(input.detail ? { detail: clipText(input.detail, 400) } : {}), ...(input.costUsd !== undefined ? { costUsd: input.costUsd } : {}), ...(input.inputTokens !== undefined ? { inputTokens: input.inputTokens } : {}), ...(input.outputTokens !== undefined ? { outputTokens: input.outputTokens } : {}), ...(input.turnId ? { turnId: input.turnId } : {}) };
           case "clear":
@@ -900,6 +909,12 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
       const delegation: AdmiralDelegation = {
         id: input.id ?? randomUUID(),
         taskId,
+        ...(input.targetKind ? { targetKind: input.targetKind } : {}),
+        ...(input.taskforceId ? { taskforceId: input.taskforceId } : {}),
+        ...(input.taskforceName ? { taskforceName: input.taskforceName } : {}),
+        ...(input.taskforceMessageSeq !== undefined ? { taskforceMessageSeq: input.taskforceMessageSeq } : {}),
+        ...(input.taskforceMentions?.length ? { taskforceMentions: input.taskforceMentions } : {}),
+        ...(input.taskforceMemberIds?.length ? { taskforceMemberIds: input.taskforceMemberIds } : {}),
         ...(input.retryOf ? { retryOf: input.retryOf } : {}),
         ...(input.objectives ? { objectives: input.objectives } : {}),
         commodoreId: input.commodoreId,
@@ -917,7 +932,11 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
         ...(input.sourceMessageSeq !== undefined ? { sourceMessageSeq: input.sourceMessageSeq } : {}),
         ...(input.sourceTurnId ? { sourceTurnId: input.sourceTurnId } : {}),
         ...(input.transcriptSeq !== undefined ? { transcriptSeq: input.transcriptSeq } : {}),
-        ...(input.commodoreMessageSeq !== undefined ? { commodoreMessageSeq: input.commodoreMessageSeq, lastCheckedSeq: input.commodoreMessageSeq } : {}),
+        ...(input.commodoreMessageSeq !== undefined
+          ? { commodoreMessageSeq: input.commodoreMessageSeq, lastCheckedSeq: input.commodoreMessageSeq }
+          : input.taskforceMessageSeq !== undefined
+            ? { lastCheckedSeq: input.taskforceMessageSeq }
+            : {}),
         createdAt: at,
         updatedAt: at,
       };
@@ -942,6 +961,8 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
         ...base,
         ...(patch.objectives ? { objectives: patch.objectives } : {}),
         ...(patch.openAsks ? { openAsks: patch.openAsks } : {}),
+        ...(patch.taskforceName !== undefined ? { taskforceName: patch.taskforceName, commodoreAlias: patch.taskforceName } : {}),
+        ...(patch.taskforceMemberIds !== undefined ? { taskforceMemberIds: patch.taskforceMemberIds } : {}),
         status: nextStatus,
         needsAttention: patch.needsAttention !== undefined ? patch.needsAttention : (nextStatus === "waiting_input" || nextStatus === "failed" ? true : nextStatus === "completed" || nextStatus === "cancelled" ? false : current.needsAttention),
         ...(patch.attentionReason === null ? {} : patch.attentionReason !== undefined ? { attentionReason: clipText(patch.attentionReason, 240) } : current.attentionReason && nextStatus !== "completed" && nextStatus !== "cancelled" ? { attentionReason: current.attentionReason } : {}),
@@ -1004,6 +1025,7 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
         ...(input.detail ? { detail: clipText(input.detail, 400) } : {}),
         ...(input.commodoreId ? { commodoreId: input.commodoreId } : {}),
         ...(input.commodoreAlias ? { commodoreAlias: input.commodoreAlias } : {}),
+        ...(input.taskforceId ? { taskforceId: input.taskforceId } : {}),
         ...(input.delegationId ? { delegationId: input.delegationId } : {}),
         ...(input.objectiveId ? { objectiveId: input.objectiveId } : {}),
         ...(input.objectiveTitle ? { objectiveTitle: input.objectiveTitle } : {}),

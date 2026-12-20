@@ -122,6 +122,8 @@ export interface CommodoreTurnInput {
   /** 턴 식별자 — 감독자가 부여한다. 생략하면 세션이 부여한다. */
   readonly turnId?: string;
   readonly admiralDelegationId?: string;
+  /** 단일 TaskForce 판단·질문 후속 턴이면 그 방의 UUID(질문 ask에 귀속). */
+  readonly taskforceId?: string;
   /** 턴 기원(`human` | `wake` | `mixed`). */
   readonly source?: CommodoreTurnSource;
   /** 단일 목표 패널에 귀속된 턴이면 그 목표 id. */
@@ -205,6 +207,7 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
   const steeredMeta = new Map<string, { readonly threadObjectiveId?: string }>();
   const turnMeta = (): CommodoreTranscriptTurnMeta => ({
     ...(currentTurnMeta.admiralDelegationId ? { admiralDelegationId: currentTurnMeta.admiralDelegationId } : {}),
+    ...(currentTurnMeta.taskforceId ? { taskforceId: currentTurnMeta.taskforceId } : {}),
     ...(currentTurnMeta.turnId ? { turnId: currentTurnMeta.turnId } : {}),
     ...(currentTurnMeta.source ? { source: currentTurnMeta.source } : {}),
     ...(currentTurnMeta.threadObjectiveId ? { threadObjectiveId: currentTurnMeta.threadObjectiveId } : {}),
@@ -686,6 +689,7 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
       delegationReport = undefined;
       currentTurnMeta = {
         ...(input.admiralDelegationId ? { admiralDelegationId: input.admiralDelegationId } : {}),
+        ...(input.taskforceId ? { taskforceId: input.taskforceId } : {}),
         turnId,
         source: inferredSource,
         ...(initialThreadObjectiveId ? { threadObjectiveId: initialThreadObjectiveId } : {}),

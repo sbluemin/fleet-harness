@@ -42,6 +42,8 @@ import {
 } from "../../workspace/client/command-board/command-board-card-sheet.js";
 import { BriefMarkdown } from "@fleet-console/markdown/brief";
 import { openCommodoreConversation } from "../../commodore/client/commodore-conversation-nav.js";
+import { openTaskforce, TaskforceStack } from "../../commodore/client/taskforce/taskforce.js";
+import { useTaskforces } from "../../commodore/client/taskforce/state.js";
 import {
   CloseGlyph,
   FilterGlyph,
@@ -119,6 +121,9 @@ function attentionLabel(reason: string | null, language: AdmiralLanguage) {
   const t = getAdmiralT(language);
   switch (reason) {
     case "commodore_unavailable": return t("admiral.rail.commodoreUnavailable");
+    case "taskforce_unavailable": return t("admiral.rail.taskforceUnavailable");
+    case "taskforce_chain_paused": return t("admiral.rail.taskforceChainPaused");
+    case "taskforce_delivery_failed": return t("admiral.rail.taskforceDeliveryFailed");
     case "objective_unavailable": return t("admiral.rail.objectiveUnavailable");
     case "objective_archived": return t("admiral.rail.objectiveArchived");
     case "commodore_turn_failed": return t("admiral.rail.turnFailed");
@@ -157,6 +162,7 @@ type LiveObjective = ReturnType<typeof useAllObjectives>[number];
 
 export interface ResolvedTaskObjective {
   readonly objectiveId: string;
+  readonly commodoreId?: string;
   readonly title: string | null;
   readonly status: "open" | "done" | "archived";
   readonly missionsDone: number;
@@ -168,6 +174,7 @@ export interface TaskOpenAskRef {
   readonly delegationId: string;
   readonly commodoreId: string;
   readonly commodoreAlias: string;
+  readonly taskforceName?: string;
   readonly ask: AdmiralOpenAsk;
 }
 
@@ -186,6 +193,9 @@ export interface TaskDelegationResult {
 }
 
 export interface TaskCommodoreBranch {
+  readonly targetKind: "commodore" | "taskforce";
+  readonly taskforceId?: string;
+  readonly taskforceMemberIds?: readonly string[];
   readonly commodoreId: string;
   readonly commodoreAlias: string;
   readonly delegations: readonly AdmiralDelegation[];
@@ -210,6 +220,7 @@ export type ResolvedSourceMessage =
 function resolveObjectiveSummary(
   base: {
     readonly objectiveId: string;
+    readonly commodoreId?: string;
     readonly title: string | null;
     readonly status?: "open" | "done" | "archived";
     readonly missionsDone?: number;
@@ -221,6 +232,7 @@ function resolveObjectiveSummary(
 ): ResolvedTaskObjective {
   const live = liveObjectivesById.get(base.objectiveId) ?? findFinishedObjective(base.objectiveId);
   const summary = commodoreObjectiveMap.get(base.objectiveId);
+  const ownerId = live?.commodoreId ?? base.commodoreId ?? summary?.commodoreId;
   if (live) {
     const missionsTotal = Array.isArray(live.missions) ? live.missions.length : 0;
     const missionsDone = Array.isArray(live.missions) ? live.missions.filter((m) => Boolean(m.done)).length : 0;
@@ -231,6 +243,7 @@ function resolveObjectiveSummary(
         : "open";
     return {
       objectiveId: base.objectiveId,
+      ...(ownerId ? { commodoreId: ownerId } : {}),
       title: live.title?.trim() || base.title || summary?.title?.trim() || null,
       status,
       missionsDone,
@@ -243,6 +256,7 @@ function resolveObjectiveSummary(
   const missionsDone = summary?.missionsDone ?? base.missionsDone ?? 0;
   return {
     objectiveId: base.objectiveId,
+    ...(ownerId ? { commodoreId: ownerId } : {}),
     title: summary?.title?.trim() || base.title || null,
     status,
     missionsDone,
@@ -320,8 +334,9 @@ export function buildTaskCommodoreBranches(
           askSeen.add(ask.id);
           openAsks.push({
             delegationId: delegation.id,
-            commodoreId: delegation.commodoreId,
-            commodoreAlias: delegation.commodoreAlias,
+            commodoreId: ask.commodoreId ?? delegation.commodoreId,
+            commodoreAlias: ask.commodoreAlias ?? delegation.commodoreAlias,
+            ...(delegation.targetKind === "taskforce" ? { taskforceName: delegation.taskforceName ?? delegation.commodoreAlias } : {}),
             ask,
           });
         }
@@ -384,9 +399,14 @@ export function buildTaskCommodoreBranches(
       }
     }
 
+    const isTaskforce = first.targetKind === "taskforce" && Boolean(first.taskforceId);
+    const taskforceMemberIds = list.find((d) => d.taskforceMemberIds?.length)?.taskforceMemberIds;
     branches.push({
+      targetKind: isTaskforce ? "taskforce" : "commodore",
+      ...(isTaskforce && first.taskforceId ? { taskforceId: first.taskforceId } : {}),
+      ...(taskforceMemberIds ? { taskforceMemberIds } : {}),
       commodoreId,
-      commodoreAlias: first.commodoreAlias,
+      commodoreAlias: isTaskforce ? (first.taskforceName ?? first.commodoreAlias) : first.commodoreAlias,
       delegations: list,
       status,
       recovered,
@@ -626,7 +646,9 @@ function branchDetail(branch: TaskCommodoreBranch, description: string) {
   const replyPreviews = new Set(copy.map((text) => text.slice(0, 400).trim()));
   const evidence = branch.evidence.flatMap((ev) => {
     const target = ev.commodoreId ?? branch.commodoreId;
-    const linked = ev.objectiveId ? objectiveIds.has(ev.objectiveId) : target === branch.commodoreId;
+    const linked = ev.objectiveId
+      ? objectiveIds.has(ev.objectiveId)
+      : (Boolean(ev.taskforceId) && ev.taskforceId === branch.taskforceId) || target === branch.commodoreId;
     if (ev.objectiveId) objectiveIds.add(ev.objectiveId);
     let detail = ev.detail?.trim();
     if (ev.kind === "objective" && detail) {
@@ -638,7 +660,10 @@ function branchDetail(branch: TaskCommodoreBranch, description: string) {
         return !clipped || !parts.some((part) => part.startsWith(field));
       }).join(" · ");
     }
-    if (ev.kind === "commodore_reply" && detail && replyPreviews.has(detail)) detail = "";
+    if (ev.kind === "commodore_reply" && detail) {
+      const replyDetail = detail;
+      if (replyPreviews.has(replyDetail) || copy.some((text) => text.includes(replyDetail))) detail = "";
+    }
     const label = !linked ? ev.label : ev.kind === "note" ? unique(ev.label) : null;
     const body = unique(detail || null);
     return label || body ? [{ ...ev, label, detail: body, linked, target }] : [];
@@ -748,13 +773,23 @@ function AdmiralTaskDetailSheet({
   );
   const noneLabel = language === "ko" ? "없음" : "None";
   const statusText = taskStatusLabel(task, language);
-  const commodoreText = branches.length === 1
+  const commodoreBranchCount = branches.filter((b) => b.targetKind !== "taskforce").length;
+  const taskforceBranchCount = branches.filter((b) => b.targetKind === "taskforce").length;
+  const commodoreText = commodoreBranchCount === 1
     ? t("admiral.rail.commodoreCountOne")
-    : t("admiral.rail.commodoreCount", { n: branches.length });
+    : commodoreBranchCount > 1
+      ? t("admiral.rail.commodoreCount", { n: commodoreBranchCount })
+      : null;
+  const taskforceText = taskforceBranchCount === 1
+    ? t("admiral.rail.taskforceCountOne")
+    : taskforceBranchCount > 1
+      ? t("admiral.rail.taskforceCount", { n: taskforceBranchCount })
+      : null;
   const metaParts = [
     statusText,
     task.archivedAt !== undefined ? t("admiral.rail.archivedTag") : null,
-    branches.length > 0 ? commodoreText : null,
+    commodoreText,
+    taskforceText,
     totalObjectives === 1 ? t("admiral.rail.objectiveCountOne")
       : totalObjectives > 0 ? t("admiral.rail.objectiveCount", { n: totalObjectives }) : null,
     formatAdmiralRelativeTime(task.completedAt ?? task.updatedAt, language),
@@ -877,11 +912,11 @@ function AdmiralTaskDetailSheet({
                 onToggle={() => toggleSection("asks")}
               >
                 <ul className="admiral-sheet-list" data-testid="admiral-detail-asks-list">
-                  {allAsks.map(({ delegationId, commodoreAlias, ask }) => (
+                  {allAsks.map(({ delegationId, commodoreAlias, taskforceName, ask }) => (
                     <li key={`${delegationId}:${ask.id}`} className="admiral-sheet-item">
                       <div className="admiral-sheet-item-head">
                         <div className="admiral-sheet-ask">
-                          <span>{commodoreAlias}</span>
+                          <span>{taskforceName ? `${taskforceName} · ${commodoreAlias}` : commodoreAlias}</span>
                           <BriefMarkdown text={ask.questions[0]?.text || ask.reason} />
                         </div>
                         <button
@@ -932,18 +967,25 @@ function AdmiralTaskDetailSheet({
                             type="button"
                             className="admiral-sheet-branch-name admiral-sheet-identity"
                             data-testid="admiral-drilldown-link"
-                            title={t("admiral.rail.action.openCommodore")}
-                            onClick={() => openCommodoreConversation(branch.commodoreId)}
+                            title={branch.targetKind === "taskforce" ? t("admiral.rail.action.openTaskforce") : t("admiral.rail.action.openCommodore")}
+                            onClick={() => {
+                              if (branch.targetKind === "taskforce" && branch.taskforceId) openTaskforce(branch.taskforceId);
+                              else openCommodoreConversation(branch.commodoreId);
+                            }}
                           >
-                            <KeyedAvatar
-                              avatarKey={commodoreAvatarKey(branch.commodoreId)}
-                              role="commodore"
-                              state={branchMongleState(branch)}
-                              size={22}
-                              label={branch.commodoreAlias}
-                              decorative
-                              className="admiral-sheet-branch-avatar"
-                            />
+                            {branch.targetKind === "taskforce" && branch.taskforceMemberIds?.length ? (
+                              <TaskforceStack members={branch.taskforceMemberIds} size={22} />
+                            ) : (
+                              <KeyedAvatar
+                                avatarKey={commodoreAvatarKey(branch.commodoreId)}
+                                role="commodore"
+                                state={branchMongleState(branch)}
+                                size={22}
+                                label={branch.commodoreAlias}
+                                decorative
+                                className="admiral-sheet-branch-avatar"
+                              />
+                            )}
                             <span className="admiral-sheet-item-title">{branch.commodoreAlias}</span>
                             <span className="admiral-sheet-branch-status">{branchStatusText}</span>
                           </button>
@@ -975,7 +1017,7 @@ function AdmiralTaskDetailSheet({
                                   objective={objective}
                                   liveItem={liveObjectiveRowsById.get(objective.objectiveId) ?? null}
                                   language={language}
-                                  onOpen={() => onOpenObjective(objective.objectiveId, branch.commodoreId)}
+                                  onOpen={() => onOpenObjective(objective.objectiveId, objective.commodoreId ?? branch.commodoreId)}
                                 />
                               </li>
                             ))}
@@ -1150,6 +1192,11 @@ export function AdmiralActivityPanel({ language }: AdmiralActivityPanelProps) {
   const consoleState = useConsoleState();
   const clusterIndex = useClusterIndex();
   const idleArrivalIds = useSyncExternalStore(subscribeIdleArrival, getIdleArrivalIds, getIdleArrivalIds);
+  const liveTaskforces = useTaskforces();
+  const taskforceMembersById = useMemo(
+    () => new Map(liveTaskforces.map((tf) => [tf.id, tf.members] as const)),
+    [liveTaskforces],
+  );
   const allLiveObjectives = useAllObjectives();
   const finishedRevision = useSyncExternalStore(
     subscribeFinishedObjectivesStore,
@@ -1644,18 +1691,26 @@ export function AdmiralActivityPanel({ language }: AdmiralActivityPanelProps) {
                       className="admiral-task-commodore-link"
                       onClick={() => {
                         if (isDrawerViewport) closeAdmiralRailDrawer();
-                        openCommodoreConversation(branch.commodoreId);
+                        if (branch.targetKind === "taskforce" && branch.taskforceId) openTaskforce(branch.taskforceId);
+                        else openCommodoreConversation(branch.commodoreId);
                       }}
                     >
-                      <KeyedAvatar
-                        avatarKey={commodoreAvatarKey(branch.commodoreId)}
-                        role="commodore"
-                        state={branchMongleState(branch)}
-                        size={22}
-                        label={branch.commodoreAlias}
-                        decorative
-                        className="admiral-task-commodore-avatar"
-                      />
+                      {branch.targetKind === "taskforce" ? (
+                        <TaskforceStack
+                          members={branch.taskforceMemberIds ?? (branch.taskforceId ? taskforceMembersById.get(branch.taskforceId) : undefined) ?? []}
+                          size={22}
+                        />
+                      ) : (
+                        <KeyedAvatar
+                          avatarKey={commodoreAvatarKey(branch.commodoreId)}
+                          role="commodore"
+                          state={branchMongleState(branch)}
+                          size={22}
+                          label={branch.commodoreAlias}
+                          decorative
+                          className="admiral-task-commodore-avatar"
+                        />
+                      )}
                       <span className="admiral-task-commodore-name">{branch.commodoreAlias}</span>
                     </button>
 
@@ -1691,7 +1746,7 @@ export function AdmiralActivityPanel({ language }: AdmiralActivityPanelProps) {
                             objective={objective}
                             liveItem={liveObjectiveRowsById.get(objective.objectiveId) ?? null}
                             language={language}
-                            onOpen={() => handleOpenObjective(objective.objectiveId, branch.commodoreId)}
+                            onOpen={() => handleOpenObjective(objective.objectiveId, objective.commodoreId ?? branch.commodoreId)}
                           />
                         </li>
                       ))}

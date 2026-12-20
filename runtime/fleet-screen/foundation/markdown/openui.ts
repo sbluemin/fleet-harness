@@ -65,7 +65,7 @@ export const DEFAULT_OPENUI_LABELS: OpenUIHydratorLabels = {
   selectOneHint: "Select at least one item",
   cardView: "Cards",
   tableView: "Table",
-  entityKinds: { commodore: "Commodore", objective: "Objective", mission: "Mission", https: "Link" },
+  entityKinds: { commodore: "Commodore", taskforce: "TaskForce", objective: "Objective", mission: "Mission", https: "Link" },
 };
 
 const installations = new WeakMap<Element, Installation>();

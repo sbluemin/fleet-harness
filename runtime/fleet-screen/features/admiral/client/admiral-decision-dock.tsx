@@ -9,6 +9,7 @@ import { createDecisionDraft, type DecisionDraft } from "../../execution/shared/
 import type { ConversationDecision, ConversationSpeaker } from "../../execution/shared/conversation/types.js";
 import { commodoreDecisionCardRenderer } from "../../commodore/client/commodore-state.js";
 import { getT as getCommodoreT } from "../../commodore/client/i18n/index.js";
+import { openTaskforce } from "../../commodore/client/taskforce/taskforce.js";
 import { openObjectiveDetail } from "../../objectives/client/unified-detail-nav.js";
 import {
   answerAdmiralAsk,
@@ -89,6 +90,7 @@ function AdmiralAskDecisionCard({
   readonly onEnded: (error: unknown) => void;
   readonly onAnswered: (key: string) => void;
 }) {
+  const t = getAdmiralT(language);
   const ct = getCommodoreT(language);
   const Card = commodoreDecisionCardRenderer();
   const ref = useRef<HTMLDivElement | null>(null);
@@ -130,22 +132,33 @@ function AdmiralAskDecisionCard({
     return () => window.cancelAnimationFrame(rafId);
   }, [focusNonce]);
 
+  const askingCommodoreId = item.ask.commodoreId ?? item.delegation.commodoreId;
+  const askingCommodoreAlias = item.ask.commodoreAlias ?? item.delegation.commodoreAlias;
+  const isTaskforce = item.delegation.targetKind === "taskforce" && Boolean(item.delegation.taskforceId);
+  const taskforceId = item.delegation.taskforceId ?? null;
+  const taskforceTitle = item.delegation.taskforceName ?? item.delegation.commodoreAlias;
+
   const asker = useMemo<ConversationSpeaker>(
     () => ({
       kind: "commodore",
-      name: item.delegation.commodoreAlias,
-      commodoreId: item.delegation.commodoreId,
+      name: askingCommodoreAlias,
+      commodoreId: askingCommodoreId,
     }),
-    [item.delegation.commodoreAlias, item.delegation.commodoreId],
+    [askingCommodoreAlias, askingCommodoreId],
   );
 
   const openObjective = useCallback(() => {
     if (!item.objectiveId) return;
     openObjectiveDetail({
       objectiveId: item.objectiveId,
-      commodoreId: item.delegation.commodoreId,
+      commodoreId: askingCommodoreId,
     });
-  }, [item.objectiveId, item.delegation.commodoreId]);
+  }, [item.objectiveId, askingCommodoreId]);
+
+  const openRoom = useCallback(() => {
+    if (!taskforceId) return;
+    openTaskforce(taskforceId);
+  }, [taskforceId]);
 
   const decision = useMemo<ConversationDecision>(() => ({
     draft,
@@ -168,7 +181,7 @@ function AdmiralAskDecisionCard({
       label: ct("commodore.board.ask.reason"),
       reason: item.ask.reason,
     },
-    ...(item.objectiveId ? { open: openObjective } : {}),
+    ...(item.objectiveId ? { open: openObjective } : isTaskforce ? { open: openRoom } : {}),
     answer: async (answers) => {
       try {
         await answerAdmiralAsk({
@@ -185,7 +198,7 @@ function AdmiralAskDecisionCard({
         throw error;
       }
     },
-  }), [draft, item.ask, item.delegation.id, item.objectiveId, ct, openObjective, onEnded]);
+  }), [draft, item.ask, item.delegation.id, item.objectiveId, isTaskforce, ct, openObjective, openRoom, onEnded]);
 
   if (!Card) return null;
 
@@ -200,17 +213,17 @@ function AdmiralAskDecisionCard({
       data-fade-bottom={fadeBottom ? "" : undefined}
       onScroll={syncFade}
     >
-      {item.objectiveId ? (
+      {item.objectiveId || isTaskforce ? (
         <div className="commodore-decision-card-head">
           <span className="commodore-decision-card-title">
-            {item.objectiveTitle ?? item.delegation.commodoreAlias}
+            {item.objectiveId ? (item.objectiveTitle ?? askingCommodoreAlias) : taskforceTitle}
           </span>
           <button
             type="button"
             className="group-chat-link commodore-person-inbox-open"
-            onClick={openObjective}
+            onClick={item.objectiveId ? openObjective : openRoom}
           >
-            {ct("commodore.inbox.open")}
+            {item.objectiveId ? ct("commodore.inbox.open") : t("admiral.rail.action.openTaskforce")}
           </button>
         </div>
       ) : null}
@@ -218,7 +231,7 @@ function AdmiralAskDecisionCard({
         decision={decision}
         asker={asker}
         language={language}
-        commodoreId={item.delegation.commodoreId}
+        commodoreId={askingCommodoreId}
         onAnswered={() => onAnswered(item.key)}
       />
     </div>
@@ -405,9 +418,13 @@ export function useAdmiralDecisionDock({
   };
 
   const singleQuestionText = current.ask.questions.length === 1 ? current.ask.questions[0]!.text.trim() : "";
+  const isCurrentTaskforce = current.delegation.targetKind === "taskforce";
+  const currentSource = isCurrentTaskforce && current.ask.commodoreAlias
+    ? `${current.delegation.taskforceName ?? current.delegation.commodoreAlias} (${current.ask.commodoreAlias})`
+    : current.ask.commodoreAlias ?? current.delegation.commodoreAlias;
   const heading = singleQuestionText
-    ? `${current.delegation.commodoreAlias} · ${singleQuestionText}`
-    : `${current.delegation.commodoreAlias} · ${current.ask.reason}`;
+    ? `${currentSource} · ${singleQuestionText}`
+    : `${currentSource} · ${current.ask.reason}`;
   const collapseLabel = ct("commodore.decision.collapse");
   const kindLabel = ct("commodore.inbox.kind.ask");
   const showCard = open || shownKey === current.key;

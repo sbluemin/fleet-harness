@@ -9,6 +9,7 @@ import type { ConsoleState } from "../../../../../../core/client/src/integration
 import { KeyedAvatar, objectiveRecordMongleState } from "../../../../../workspace/client/avatars.js";
 import { resolveMongleLook, useAvatarBook } from "../../../../../workspace/client/avatar-events.js";
 import { useConversationClusters, useConversationSubject } from "../../../../../workspace/client/conversation/conversation-slots.js";
+import { AdmiralAvatar } from "../../../../../admiral/client/admiral-avatar.js";
 import { getGroupT } from "./group-chat-i18n.js";
 
 /**
@@ -60,6 +61,9 @@ export function SpeakerMark({ speaker, size = "md", state = "idle", acting = fal
 }) {
   const commodoreKey = useCommodoreSpeakerKey();
   const sizeClass = size === "md" ? " group-chat-mark" : ` group-chat-mark is-${size}`;
+  if (speaker.kind === "commodore" && speaker.commodoreId === "admiral") {
+    return <AdmiralAvatar state={state === "running" ? "working" : state === "error" ? "attention" : "idle"} hat="crown" size={MARK_PX[size]} decorative className={sizeClass.trim()} />;
+  }
   const key = speaker.kind === "commodore" ? (speaker.commodoreId ? commodoreAvatarKey(speaker.commodoreId) : commodoreKey) : speaker.kind !== "human" && speaker.objectiveId ? objectiveRecordAvatarKey(speaker.objectiveId) : null;
   if (key) {
     const role: MongleRole = speaker.kind === "commodore" ? "commodore" : speaker.kind === "member" ? "member" : "commander";

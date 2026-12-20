@@ -1,8 +1,9 @@
-import { useMemo } from "react";
+import { createElement, useMemo } from "react";
 import type {
   AdmiralCommodoreObjectiveSummary,
   AdmiralCommodoreSummary,
   AdmiralDelegation,
+  AdmiralTaskforceSummary,
 } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import { commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import type {
@@ -10,11 +11,15 @@ import type {
   OpenUIOpenTarget,
   OpenUIResolvedEntity,
 } from "../../execution/shared/chat-renderer.js";
+import type { OpenUIEntityAvatarRenderer } from "@fleet-console/markdown/openui";
 import { getState } from "../../../core/client/src/integration/store.js";
 import { useConsoleState } from "../../../core/client/src/hooks/use-store.js";
 import { useAvatarToneOf } from "../../workspace/client/avatar-accent.js";
+import { renderOpenUIEntityAvatar } from "../../execution/client/agent/openui-boundary.js";
 import { openCommodoreConversation } from "../../commodore/client/commodore-conversation-nav.js";
 import { readCommodoreList, useCommodoreList } from "../../commodore/client/commodore-list.js";
+import { readTaskforces, useTaskforces } from "../../commodore/client/taskforce/state.js";
+import { openTaskforce, TaskforceStack } from "../../commodore/client/taskforce/taskforce.js";
 import { findAnyObjective, findFinishedObjective } from "../../objectives/client/objectives-state.js";
 import { openObjectiveDetail } from "../../objectives/client/unified-detail-nav.js";
 import { readAdmiralSnapshot, useAdmiralSnapshot } from "./admiral-state.js";
@@ -30,6 +35,7 @@ function cleanLabel(value?: string | null): string | null {
 
 export interface NormalizedDelegationObjective {
   readonly objectiveId: string;
+  readonly commodoreId?: string;
   readonly title: string | null;
   readonly status?: "open" | "done" | "archived";
   readonly missionsDone?: number;
@@ -49,6 +55,7 @@ export function delegationObjectives(
       seen.add(item.objectiveId);
       out.push({
         objectiveId: item.objectiveId,
+        ...(item.commodoreId ? { commodoreId: item.commodoreId } : {}),
         title: cleanLabel(item.title),
         status: item.status,
         missionsDone: item.missionsDone,
@@ -144,14 +151,36 @@ function resolveObjectiveLookup(objectiveId: string): ObjectiveLookup | null {
   };
 }
 
+function findAdmiralTaskforce(
+  taskforceId: string,
+  taskforces: readonly AdmiralTaskforceSummary[] | undefined,
+): AdmiralTaskforceSummary | undefined {
+  return taskforces?.find((item) => item.taskforceId === taskforceId);
+}
+
+/** 제독 OpenUI 엔티티 아바타 렌더러 — `taskforce:<uuid>`에 실제 성원 스택 아바타를 그린다. */
+export const renderAdmiralOpenUIEntityAvatar: OpenUIEntityAvatarRenderer = (target, resolved) => {
+  if (target.kind === "taskforce") {
+    const live = readTaskforces().find((item) => item.id === target.id);
+    const admiralRow = findAdmiralTaskforce(target.id, readAdmiralSnapshot().state?.taskforces);
+    const memberIds = live?.members ?? admiralRow?.members.map((m) => m.commodoreId) ?? [];
+    if (memberIds.length > 0) {
+      return createElement(TaskforceStack, { members: memberIds, size: 32 });
+    }
+    return null;
+  }
+  return renderOpenUIEntityAvatar(target, resolved);
+};
+
 export interface AdmiralOpenUIPortOverrides {
   readonly openObjective?: (objectiveId: string, commodoreId?: string) => void;
   readonly openCommodore?: (commodoreId: string) => void;
+  readonly openTaskforce?: (taskforceId: string) => void;
 }
 
 /**
  * 제독 대화의 OpenUI·인라인 링크 열기 포트.
- * 제독이 관할하는 실제 사령관(`commodore:<uuid>`)과 목표(`objective:<uuid>`)만 허용하고
+ * 제독이 관할하는 실제 사령관(`commodore:<uuid>`), 태스크포스(`taskforce:<uuid>`), 목표(`objective:<uuid>`)만 허용하고
  * 라이브 이름·상태·아바타 톤을 해석한다. 단일 목표 표면이 아니므로 `mission:N`은 받지 않는다.
  */
 export function useAdmiralOpenUIPort(
@@ -160,10 +189,12 @@ export function useAdmiralOpenUIPort(
 ): OpenUIOpenPort {
   const admiralSnap = useAdmiralSnapshot();
   const commodores = useCommodoreList();
+  const taskforces = useTaskforces();
   const consoleState = useConsoleState();
   const toneOf = useAvatarToneOf();
   const openObjective = overrides?.openObjective;
   const openCommodore = overrides?.openCommodore;
+  const openTaskforceOverride = overrides?.openTaskforce;
 
   return useMemo(() => {
     const ko = language === "ko";
@@ -174,6 +205,10 @@ export function useAdmiralOpenUIPort(
         if (listHit) return true;
         const admiralState = readAdmiralSnapshot().state;
         return Boolean(admiralState?.commodores.some((item) => item.commodoreId === target.id));
+      }
+      if (target.kind === "taskforce") {
+        if (readTaskforces().some((item) => item.id === target.id)) return true;
+        return Boolean(readAdmiralSnapshot().state?.taskforces?.some((item) => item.taskforceId === target.id));
       }
       if (target.kind === "objective") {
         return resolveObjectiveLookup(target.id) !== null;
@@ -255,6 +290,47 @@ export function useAdmiralOpenUIPort(
           ...(badgeTone ? { badgeTone } : {}),
           avatarTone: toneOf(commodoreAvatarKey(target.id)),
           avatarState,
+        };
+      }
+
+      if (target.kind === "taskforce") {
+        const liveRow = readTaskforces().find((item) => item.id === target.id);
+        const admiralRow = findAdmiralTaskforce(target.id, readAdmiralSnapshot().state?.taskforces);
+        if (!liveRow && !admiralRow) return null;
+
+        const defaultTitle = ko ? "태스크포스" : "TaskForce";
+        const title = cleanLabel(liveRow?.name) ?? cleanLabel(admiralRow?.name) ?? defaultTitle;
+        const memberNames = admiralRow?.members.length
+          ? admiralRow.members.map((m) => cleanLabel(m.label)).filter((label): label is string => label !== null)
+          : (liveRow?.members ?? []).map((memberId) => {
+              const row = readCommodoreList().find((item) => item.commodoreId === memberId);
+              return cleanLabel(row?.alias) ?? cleanLabel(row?.label);
+            }).filter((label): label is string => label !== null);
+        const subtitle = memberNames.length > 0
+          ? memberNames.slice(0, 3).join(" · ") + (memberNames.length > 3 ? ` +${memberNames.length - 3}` : "")
+          : defaultTitle;
+
+        const openAsks = admiralRow?.openAsks ?? 0;
+        const chainPaused = liveRow?.chainPaused ?? admiralRow?.chainPaused ?? false;
+        const judgingCount = liveRow?.judging.length ?? admiralRow?.judgingCount ?? 0;
+        const badge = openAsks > 0
+          ? (ko ? "확인 대기" : "Waiting")
+          : chainPaused
+            ? (ko ? "일시정지" : "Paused")
+            : judgingCount > 0
+              ? (ko ? "논의 중" : "Discussing")
+              : undefined;
+        const badgeTone = openAsks > 0 || chainPaused
+          ? "wait" as const
+          : judgingCount > 0
+            ? "warn" as const
+            : undefined;
+
+        return {
+          title,
+          subtitle,
+          ...(badge ? { badge } : {}),
+          ...(badgeTone ? { badgeTone } : {}),
         };
       }
 
@@ -340,6 +416,11 @@ export function useAdmiralOpenUIPort(
           else openCommodoreConversation(target.id);
           return;
         }
+        if (target.kind === "taskforce") {
+          if (openTaskforceOverride) openTaskforceOverride(target.id);
+          else openTaskforce(target.id);
+          return;
+        }
         if (target.kind === "objective") {
           const lookup = resolveObjectiveLookup(target.id);
           if (openObjective) {
@@ -357,9 +438,12 @@ export function useAdmiralOpenUIPort(
     language,
     openObjective,
     openCommodore,
+    openTaskforceOverride,
     admiralSnap.state?.commodores,
+    admiralSnap.state?.taskforces,
     admiralSnap.state?.delegations,
     commodores,
+    taskforces,
     consoleState.objectiveRecords,
     toneOf,
   ]);

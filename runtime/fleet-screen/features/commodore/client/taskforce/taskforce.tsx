@@ -896,7 +896,12 @@ export function TaskforceBody({ id, language, chatWidth, request, readingPositio
         }
       }
     }
-    return [{ kind: "message", id: String(entry.seq), at: entry.at, objectiveId: id, speaker: entry.speaker.kind === "person" ? { kind: "human", name: "" } : speaker(entry.speaker.commodoreId), text: entry.text, streaming: false,
+    const entrySpeaker: ConversationSpeaker = entry.speaker.kind === "person"
+      ? { kind: "human", name: "" }
+      : entry.speaker.kind === "admiral"
+        ? { kind: "commodore", commodoreId: "admiral", name: language === "ko" ? "제독" : "Admiral", mark: { number: 0, tone: "amber" } }
+        : speaker(entry.speaker.commodoreId);
+    return [{ kind: "message", id: String(entry.seq), at: entry.at, objectiveId: id, speaker: entrySpeaker, text: entry.text, streaming: false,
       // 뒤늦은 목표 추가 전후로 같은 가상 행 키를 유지한다.
       ...(entry.speaker.kind === "commodore" ? { report: { blockId: `${id}:${entry.seq}`, objectives } } : {}),
       ...(entry.images?.length ? {
@@ -1019,7 +1024,11 @@ export function TaskforceBody({ id, language, chatWidth, request, readingPositio
     return groups;
   }, [memberStatuses, language, commodores]);
 
-  const participants: readonly ConversationParticipant[] = [...new Set([...(state?.members ?? []), ...entries.flatMap((entry) => entry.speaker.kind === "commodore" ? [entry.speaker.commodoreId] : [])])].map((memberId) => ({ speaker: speaker(memberId), activity: reviewing.includes(memberId) ? "running" : "idle" }));
+  const hasAdmiralEntry = entries.some((entry) => entry.speaker.kind === "admiral");
+  const participants: readonly ConversationParticipant[] = [
+    ...(hasAdmiralEntry ? [{ speaker: { kind: "commodore" as const, commodoreId: "admiral", name: language === "ko" ? "제독" : "Admiral", mark: { number: 0, tone: "amber" } }, activity: "idle" as const }] : []),
+    ...[...new Set([...(state?.members ?? []), ...entries.flatMap((entry) => entry.speaker.kind === "commodore" ? [entry.speaker.commodoreId] : [])])].map((memberId) => ({ speaker: speaker(memberId), activity: reviewing.includes(memberId) ? "running" as const : "idle" as const })),
+  ];
   const resume = async () => {
     if (busy || !state?.chain.paused) return;
     setBusy(true);
@@ -1034,7 +1043,7 @@ export function TaskforceBody({ id, language, chatWidth, request, readingPositio
     const entry = bySeq.get(Number(message.id)); if (!entry) return;
     const owner = entry.speaker.kind === "commodore" ? entry.speaker.commodoreId : undefined;
     let header: ReactNode = undefined;
-    if (entry.speaker.kind === "commodore") {
+    if (entry.speaker.kind === "commodore" || entry.speaker.kind === "admiral") {
       const sourceSeq = replySourceSeq(entry);
       if (sourceSeq !== undefined) {
         const source = bySeq.get(sourceSeq);
@@ -1068,8 +1077,11 @@ export function TaskforceBody({ id, language, chatWidth, request, readingPositio
         </button>
       );
     }
-    // 지목 칩은 사람 말풍선(일반 글)에만 덧그린다. 사령관 말은 지목이 있어도 마크다운·OpenUI 본문을 그대로 쓴다 — 일부 성원을 지목한 경우에만 하단 별도 구분에 아바타·이름으로 세운다.
-    const recipients = owner && shouldShowTaskforceRecipients(owner, entry.mentions, state?.members) ? <TaskforceRecipients mentions={entry.mentions} language={language} /> : null;
+    // 지목 칩은 사람 말풍선(일반 글)에만 덧그린다. 사령관·제독 말은 일부 성원을 지목한 경우에만 하단 별도 구분에 아바타·이름으로 세운다.
+    const showAdmiralRecipients = entry.speaker.kind === "admiral" && entry.mentions.length > 0 && (!state?.members.length || entry.mentions.length < state.members.length);
+    const recipients = (owner && shouldShowTaskforceRecipients(owner, entry.mentions, state?.members)) || showAdmiralRecipients
+      ? <TaskforceRecipients mentions={entry.mentions} language={language} />
+      : null;
     return {
       fileTarget: owner && state?.members.includes(owner) ? commodoreFileTarget(owner) : undefined,
       ...(header ? { header } : {}),

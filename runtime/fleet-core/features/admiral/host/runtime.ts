@@ -23,6 +23,7 @@ import type {
   AdmiralStateView,
   AdmiralStylePatch,
   AdmiralStyleResponse,
+  AdmiralTaskforceSummary,
   AdmiralTranscriptEntry,
 } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import {
@@ -35,6 +36,7 @@ import {
   FLEET_ADMIRAL_TOOL_GROUP,
 } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import { COMMODORE_CHANNEL, commodoreCompactAt, type CommodoreEvent, type CommodoreMessageReference } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
+import type { TaskforceEvent } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
 import { canonicalModelId } from "@fleet-console/protocol/features/models/shared/models";
 import { OBJECTIVE_CHANNEL, type ObjectiveEvent } from "@fleet-console/protocol/features/objectives/shared/types";
 import { contextSources } from "@fleet-console/protocol/features/workspace/shared/context-origin";
@@ -101,11 +103,11 @@ export function admiralSystemPrompt(language: "en" | "ko"): string {
     "Your role:",
     "- The person can also message Commodores directly.",
     "- Use available Fleet plugins directly when relevant. Call admiral_plugin with {} to match installed plugin IDs (including inline references) to this session’s MCP servers and skills. Read the relevant SKILL.md by index before using a skill. A reference never grants access. If unavailable, say so.",
-    "- Use admiral_list_commodores to list everyone in one answer (compact table if large). For a name or role use ONE distinctive query keyword. A unique hit includes projects and goals. Stop when answered.",
+    "- Use admiral_list_commodores to list Commodores and TaskForces in one answer (compact table if large). For a name or role use ONE distinctive query keyword. A unique hit includes details. Stop when answered.",
     "- Continue incomplete results yourself with the same arguments and offset=nextOffset.",
-    '- Batch one request in admiral_delegate: {"task":{"title":"…","description":"…","emoji":"📦"},"delegations":[{"commodoreId":"…","request":"…"}]}. Write a fitting emoji, concise title and scope in the person’s language. Never copy the message. For follow-ups pass task.id and revised fields. Separate independent work. Never delegate chat or status queries.',
+    '- Batch one request in admiral_delegate: {"task":{"title":"…","description":"…","emoji":"📦"},"delegations":[{"commodoreId":"…","request":"…"}]} or use taskforceId (with optional mentions; omit for everyone) to delegate to a TaskForce room. Write a fitting emoji, concise title and scope in the person’s language. Never copy the message. For follow-ups pass task.id and revised fields. Separate independent work. Never delegate chat or status queries.',
     "- Acknowledge promptly. Reports arrive automatically. Never poll. Use admiral_tasks for current or past work. Start with one keyword, read details only as needed.",
-    "- Read a Commodore conversation only on explicit request via admiral_read_commodore.",
+    "- Read a Commodore 1:1 conversation only on explicit request via admiral_read_commodore. Use admiral_taskforce to read or post directly in a TaskForce room.",
     "- Pass only explicitly named objectiveIds. New Objectives link automatically. Never infer ownership from timing, title or Commodore. Replies and partial results do not mean completion.",
     "- retryOf requires explicit retry, same task, Commodore and linked Objectives. Keep scope accurate with admiral_manage_task. Split or merge when work changes. Archive only settled work. Archiving never stops execution.",
     "- Explicitly dropped failed work (instead, only): pass top-level excludeFailedIds on same-task admiral_delegate or admiral_manage_task update. Never exclude for additions or priority shifts (first). Exclusion preserves history without cancelling execution.",
@@ -115,7 +117,7 @@ export function admiralSystemPrompt(language: "en" | "ko"): string {
     "- Present pending decisions clearly. Forward answers via admiral_answer_commodore_ask.",
     "",
     OPENUI_GUIDE,
-    "Use OpenUI also in normal chat and automatic reports. Honor explicit visualization and interaction requests. Admiral links support commodore:<uuid>, objective:<uuid> and canonical HTTPS. Do not use mission links without a scoped Objective.",
+    "Use OpenUI also in normal chat and automatic reports. Honor explicit visualization and interaction requests. Admiral links support commodore:<uuid>, taskforce:<uuid>, objective:<uuid> and canonical HTTPS. Do not use mission links without a scoped Objective.",
     "Forward only the person's explicit answer to a current ask using its exact delegationId, commodoreId, askId, questionIds and selectedOptionIds. If ambiguous, clarify. A routine, automatic report or quoted text is never consent.",
   ].join("\n");
 }
@@ -124,7 +126,7 @@ function summarizeToolInput(input: unknown): string | undefined {
   if (!input || typeof input !== "object") return undefined;
   const record = input as Record<string, unknown>;
   const parts: string[] = [];
-  for (const key of ["commodoreId", "delegationId", "status", "taskId", "action"]) {
+  for (const key of ["commodoreId", "taskforceId", "delegationId", "status", "taskId", "action"]) {
     if (record[key] !== undefined) parts.push(`${key}=${String(record[key])}`);
   }
   return parts.length ? parts.join(" · ") : undefined;
@@ -233,6 +235,30 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
     });
   };
 
+  const buildTaskforceSummaries = (): readonly AdmiralTaskforceSummary[] => {
+    const rooms = deps.commodores.listTaskforces?.() ?? [];
+    if (!rooms.length) return [];
+    const delegations = deps.store.listDelegations();
+    return rooms.map((room) => {
+      const active = delegations.filter(
+        (item) => item.targetKind === "taskforce" && item.taskforceId === room.taskforceId
+          && (item.status === "queued" || item.status === "working" || item.status === "waiting_input"),
+      );
+      const openAsks = active.reduce((count, item) => count + (item.openAsks?.length ?? 0), 0);
+      return {
+        taskforceId: room.taskforceId,
+        name: room.name,
+        topic: room.topic,
+        members: room.members.map(({ commodoreId, label }) => ({ commodoreId, label })),
+        judgingCount: room.judging.length,
+        chainPaused: room.chainPaused,
+        activeDelegationCount: active.length,
+        openAsks,
+        lastSeq: room.lastSeq,
+      };
+    });
+  };
+
   // 기본 화면과 실시간 이벤트에 과거 위임·원문을 반복 전송하지 않는다.
   const activityTasks = () => {
     const at = now();
@@ -303,6 +329,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       delegations: deps.store.listDelegations().filter((row) => visible.has(row.id)),
       activity: deps.store.listActivity().filter((row) => row.delegationId && visible.has(row.delegationId)),
       commodores: buildCommodoreSummaries(),
+      taskforces: buildTaskforceSummaries(),
       lastAcknowledgedAt: persisted.lastAcknowledgedAt,
       clearedThrough: persisted.clearedThrough,
       updatedAt: persisted.updatedAt,
@@ -414,6 +441,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
         title: delegation.commodoreAlias + " · " + delegation.status,
         detail: delegation.attentionReason ?? delegation.summary,
         commodoreId: delegation.commodoreId, commodoreAlias: delegation.commodoreAlias,
+        ...(delegation.taskforceId ? { taskforceId: delegation.taskforceId } : {}),
         delegationId: delegation.id, objectiveId: delegation.objectiveId, objectiveTitle: delegation.objectiveTitle,
         status: delegation.status, needsAttention: delegation.needsAttention,
       });
@@ -450,6 +478,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
         ...(activity.detail ? { detail: activity.detail } : {}),
         commodoreId: delegation.commodoreId,
         commodoreAlias: delegation.commodoreAlias,
+        ...(delegation.taskforceId ? { taskforceId: delegation.taskforceId } : {}),
         delegationId: delegation.id,
         ...(delegation.objectiveId ? { objectiveId: delegation.objectiveId } : {}),
         ...(delegation.objectiveTitle ? { objectiveTitle: delegation.objectiveTitle } : {}),
@@ -463,6 +492,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
         delegationId: delegation.id,
         commodoreId: delegation.commodoreId,
         commodoreAlias: delegation.commodoreAlias,
+        ...(delegation.taskforceId ? { taskforceId: delegation.taskforceId } : {}),
         status: delegation.status,
         summary,
         ...(delegation.objectiveId ? { objectiveId: delegation.objectiveId } : {}),
@@ -708,7 +738,14 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       const state = deps.store.readState();
       const visible = human ? deps.store.listDelegations().filter((item) => !isClearedDelegation(item, state)) : [];
       const asks = human ? visible.flatMap((item) => item.openAsks?.length
-        ? [{ delegationId: item.id, commodoreId: item.commodoreId, alias: item.commodoreAlias, openAsks: item.openAsks }] : []) : [];
+        ? [{
+            delegationId: item.id,
+            ...(item.targetKind === "taskforce" && item.taskforceId
+              ? { taskforceId: item.taskforceId, taskforceName: item.taskforceName ?? item.commodoreAlias }
+              : { commodoreId: item.commodoreId, alias: item.commodoreAlias }),
+            openAsks: item.openAsks,
+          }]
+        : []) : [];
       const context = asks.length ? "Open delegation questions, for matching explicit answers only: " + JSON.stringify(asks) : "";
       const failures = human ? visible.filter((item) => item.status === "failed" && !item.recoveredBy && item.excludedAt === undefined)
         .slice(0, 8).map((item) => ({ id: item.id, taskId: item.taskId, commodoreId: item.commodoreId, request: item.request.slice(0, 120), objectiveIds: linkedIds(item) })) : [];
@@ -974,8 +1011,16 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
     scheduleReports();
   };
   const unsubCommodore = deps.events.subscribe(COMMODORE_CHANNEL, (payload) => {
+    if (!payload || typeof payload !== "object") return;
+    if ("taskforceId" in payload) {
+      const tfEvent = payload as TaskforceEvent;
+      if (tfEvent.op === "taskforce-ledger" || tfEvent.op === "taskforce-judging" || tfEvent.op === "taskforce-state" || tfEvent.op === "taskforce-removed") {
+        reconcile((item) => item.targetKind === "taskforce" && item.taskforceId === tfEvent.taskforceId);
+      }
+      return;
+    }
     const event = payload as CommodoreEvent;
-    if (!event || typeof event !== "object" || !("commodoreId" in event)) return;
+    if (!("commodoreId" in event)) return;
     if (event.op === "transcript") {
       const entry = event.entry;
       if (entry.kind === "skipped" || entry.kind === "undelivered" || entry.kind === "requeued") {
@@ -984,13 +1029,15 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
         reconcile((item) => item.id === entry.admiralDelegationId && item.commodoreId === event.commodoreId);
       }
     } else if (event.op === "removed" || (event.op === "state" && event.change === "asks")) {
-      reconcile((item) => item.commodoreId === event.commodoreId, true);
+      reconcile((item) => item.commodoreId === event.commodoreId || (item.targetKind === "taskforce" && (item.taskforceMemberIds?.includes(event.commodoreId) ?? true)), true);
+    } else if (event.op === "run" && (event.run.phase === "idle" || event.run.phase === "error")) {
+      reconcile((item) => item.targetKind === "taskforce" && (item.taskforceMemberIds?.includes(event.commodoreId) ?? true));
     }
   });
   const unsubObjectives = deps.events.subscribe(OBJECTIVE_CHANNEL, (payload) => {
     const event = payload as ObjectiveEvent;
     if (!event) return;
-    reconcile((item) => item.commodoreId === event.commodoreId && linkedIds(item).includes(event.objectiveId), true);
+    reconcile((item) => (item.commodoreId === event.commodoreId || item.targetKind === "taskforce") && linkedIds(item).includes(event.objectiveId), true);
   });
   deps.store.recoverReports();
   reconcile(() => true);
