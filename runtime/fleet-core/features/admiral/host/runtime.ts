@@ -39,7 +39,7 @@ import type { ConsoleResidentAgentHost, ConsoleResidentSession } from "../../exe
 import type { ModelRosterHost } from "../../models/host/model-ports.js";
 import type { AdmiralCommodorePort, AdmiralObjectivesPort } from "./ports.js";
 import type { AdmiralStore } from "./store.js";
-import { createAdmiralTools } from "./tools.js";
+import { createAdmiralPluginTool, createAdmiralTools } from "./tools.js";
 
 const MCP_PREFIX = /^mcp__[^_]+(?:_[^_]+)*__/;
 
@@ -54,6 +54,7 @@ function contextWindowForModel(model: string): number {
 export interface AdmiralRuntimeDeps {
   readonly store: AdmiralStore;
   readonly agent: ConsoleResidentAgentHost;
+  readonly accountRevision?: (model: string) => number;
   readonly events: Pick<EventPort, "publish" | "subscribe">;
   readonly isEnabled: () => boolean;
   readonly commodores: AdmiralCommodorePort;
@@ -90,6 +91,7 @@ export function admiralSystemPrompt(language: "en" | "ko"): string {
     "",
     "Your role:",
     "- The person can also message Commodores directly.",
+    "- Use available Fleet plugins directly when relevant. Call admiral_plugin with {} to match installed plugin IDs (including inline references) to this session’s MCP servers and skills. Read the relevant SKILL.md by index before using a skill. A reference never grants access. If unavailable, say so.",
     "- Understand the person's request and context, inspect available Commodores with `admiral_list_commodores`, and delegate domain work to the appropriate Commodore via `admiral_delegate`.",
     "- Results, questions and important changes are reported automatically. Acknowledge dispatch promptly without polling, waiting or scheduling reminders. Use admiral_check_delegation for explicit progress requests. Use admiral_read_commodore only for an explicit request about that conversation.",
     "- Link only Objectives the person explicitly identified with objectiveIds. New Objectives created for a delegation are tracked automatically. Never infer ownership from timing, title or Commodore alone. A reply or partial result does not complete a task.",
@@ -120,7 +122,13 @@ function summarizeToolInput(input: unknown): string | undefined {
 export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
   const now = deps.now ?? Date.now;
   let session: ConsoleResidentSession | null = null;
+  const globalPlugins = deps.commodores.globalPlugins;
+  let sessionPluginRevision: number | undefined;
+  let sessionAccountRevision: number | undefined;
   let sessionModel: string | null = null;
+  const sessionInputsCurrent = () => sessionModel !== null
+    && sessionPluginRevision === globalPlugins?.revision()
+    && sessionAccountRevision === deps.accountRevision?.(sessionModel);
   let sessionEffort: string | undefined;
   let sessionLanguage: "en" | "ko" | null = null;
   let contextWindow = 0;
@@ -423,6 +431,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
     const language = deps.store.readState().language;
     if (
       session
+      && sessionInputsCurrent()
       && sessionModel === coords.model
       && sessionEffort === coords.effort
       && sessionLanguage === language
@@ -540,6 +549,10 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
     };
 
     const requestedCompactAt = commodoreCompactAt(coords.contextWindow);
+    // 열기 도중 변경된 경우에도 다음 턴에서 다시 열도록 조립 시점의 버전을 보관한다.
+    const pluginRevision = globalPlugins?.revision();
+    const accountRevision = deps.accountRevision?.(coords.model);
+    const plugin = createAdmiralPluginTool();
     const created = await deps.agent.createSession({
       model: coords.model,
       ...(coords.speed ? { modelSpeed: { model: coords.model, speed: coords.speed } } : {}),
@@ -551,10 +564,11 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       autoMemoryEnabled: false,
       settlement: "result",
       cwd: deps.store.dataDir,
+      ...(globalPlugins ? { workspace: { ...globalPlugins.workspace(), onPluginInjection: plugin.onPluginInjection } } : {}),
       tools: {
         builtins: [],
         browser: { scopeId: ADMIRAL_BROWSER_SCOPE_ID },
-        custom: [{ name: FLEET_ADMIRAL_TOOL_GROUP, tools, alwaysLoad: true }],
+        custom: [{ name: FLEET_ADMIRAL_TOOL_GROUP, tools: [...tools, plugin.tool], alwaysLoad: true }],
       },
       onEvent,
     });
@@ -563,6 +577,8 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       throw new Error("admiral_disabled");
     }
     session = created;
+    sessionPluginRevision = pluginRevision;
+    sessionAccountRevision = accountRevision;
     needsStartupContext = true;
     sessionModel = coords.model;
     sessionEffort = coords.effort;
@@ -937,7 +953,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       deps.store.markAcknowledged(now());
       const prompt = admiralMessagePrompt(text, references);
       const entry = appendTranscript({ kind: "message", text, references });
-      const steered = turnActive && activeHuman && !deps.store.listDelegations().some((item) => item.openAsks?.length) && session?.steer?.(prompt, `steer_${entry.seq}`);
+      const steered = turnActive && activeHuman && sessionInputsCurrent() && !deps.store.listDelegations().some((item) => item.openAsks?.length) && session?.steer?.(prompt, `steer_${entry.seq}`);
       if (steered) activeSourceMessageSeq = undefined;
       else pendingQueue.push({ prompt, human: true, sourceMessageSeq: entry.seq });
       void drainQueue();

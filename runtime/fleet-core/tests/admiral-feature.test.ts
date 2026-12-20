@@ -16,7 +16,7 @@ import { DEFAULT_EXPERIMENT_SETTINGS, type ConsoleExperimentSettings } from "@fl
 import { createAdmiralFeature, type AdmiralCommodorePort, type AdmiralObjectivesPort } from "../features/admiral/host/index.js";
 import { createCommodoreRoutes } from "../features/commodore/host/routes.js";
 import { createCommodoreStore } from "../features/commodore/host/store.js";
-import type { ConsoleResidentAgentHost } from "../features/execution/host/agent/console-resident.js";
+import type { ConsoleResidentAgentHost, ConsoleResidentOptions } from "../features/execution/host/agent/console-resident.js";
 import type { ConsoleMcpTool } from "../features/execution/shared/tools.js";
 
 const tempDirs: string[] = [];
@@ -556,6 +556,70 @@ describe("experimental Admiral feature contract", () => {
     expect(host.store.getDelegation(linked)?.status).toBe("completed");
     expect(prompts.at(-1)).toContain('"by":"human"');
     await host.dispose();
+  });
+
+  it("finishes an active Admiral turn before using refreshed global plugins for an inline request", async () => {
+    const dir = makeTempDir();
+    const harness = createHttpHarness();
+    const sessions: ConsoleResidentOptions[] = [];
+    const sent: string[] = [];
+    const steer = vi.fn(() => true);
+    const dispose = vi.fn(async () => undefined);
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => { release = resolve; });
+    let revision = 0;
+    const admiral = createAdmiralFeature({
+      consoleDataDir: dir, events: createEventBus(), http: harness.http, security: harness.security,
+      experiments: { read: () => ({ ...DEFAULT_EXPERIMENT_SETTINGS, admiral: true }) },
+      commodores: {
+        globalPlugins: {
+          revision: () => revision,
+          workspace: () => ({ additionalDirectories: [], plugins: [{ path: path.join(dir, String(revision)), skipMcp: true }] }),
+        },
+        resolveGlobalPlugin: (id) => id === "demo@test" ? { id, label: "Demo" } : null,
+        listCommodores: () => [], readCommodore: () => null,
+        dispatchToCommodore: () => { throw new Error("unexpected"); },
+        answerCommodoreAsk: () => { throw new Error("unexpected"); },
+      },
+      objectives: { listObjectives: () => [] },
+      agentHost: {
+        async createSession(options) {
+          sessions.push(options);
+          return {
+            steer, dispose, cancel: () => undefined,
+            async send(input) {
+              sent.push(String(input));
+              if (sent.length === 1) await pending;
+              options.onEvent?.({ kind: "result", isError: false, source: "message" });
+            },
+          };
+        },
+      },
+    });
+    try {
+      admiral.runtime.sendMessage("First");
+      await vi.waitFor(() => expect(sent).toHaveLength(1));
+      expect(sessions[0]?.workspace?.plugins?.[0]?.path).toBe(path.join(dir, "0"));
+      revision++;
+      const route = admiral.routes.find((r) => r.path === ADMIRAL_API_PATHS.message)!;
+      harness.setBody({ text: "Use \uFFFC", references: [{ kind: "plugin", id: "demo@test" }] });
+      await route.handler({ req: harness.req(), res: harness.res(), pathname: route.path });
+      expect(steer).not.toHaveBeenCalled();
+      expect(dispose).not.toHaveBeenCalled();
+      release();
+      await admiral.runtime.waitForIdle();
+      expect(dispose).toHaveBeenCalledOnce();
+      expect(sent[1]).toContain('[@p1] {"id":"demo@test","name":"Demo"}');
+      expect(sessions[1]?.workspace).toMatchObject({ additionalDirectories: [], plugins: [{ path: path.join(dir, "1") }] });
+      expect(sessions[1]?.tools?.builtins).toEqual([]);
+      expect(sessions[1]?.tools?.custom?.[0]?.tools.some((tool) => tool.name === "admiral_plugin")).toBe(true);
+      admiral.runtime.sendMessage("Continue");
+      await admiral.runtime.waitForIdle();
+      expect(sessions).toHaveLength(2);
+    } finally {
+      release();
+      await admiral.dispose();
+    }
   });
 
   it("wires star voice prompt with OpenUI guide, rotates session on language change, attaches browser scope, reports context usage, and runs scheduled routines", async () => {

@@ -1,6 +1,7 @@
 import type { EventPort, HttpPort, HttpSecurityPort } from "@fleet-console/infra/http/host-ports";
 import { ADMIRAL_CHANNEL } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import { DEFAULT_EXPERIMENT_SETTINGS } from "@fleet-console/protocol/features/settings/shared/experiments";
+import { runtimeRevision } from "../../execution/host/agent/runtime-port.js";
 import { createConsoleResidentAgentHost, type ConsoleResidentAgentDeps, type ConsoleResidentAgentHost } from "../../execution/host/agent/console-resident.js";
 import type { ModelRosterHost } from "../../models/host/model-ports.js";
 import type { ExperimentsHost } from "../../settings/shared/experiment-ports.js";
@@ -40,6 +41,7 @@ export function createAdmiralFeature(deps: AdmiralFeatureDeps) {
   const runtime = createAdmiralRuntime({
     store,
     agent,
+    accountRevision: (model) => runtimeRevision(deps.agentDeps?.runtimes, model),
     events: deps.events,
     isEnabled,
     commodores: deps.commodores,

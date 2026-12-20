@@ -1,3 +1,4 @@
+import type { AgentWorkspace } from "../../execution/host/agent/console-resident.js";
 import type { AdmiralCommodoreObjectiveSummary, AdmiralOpenAsk } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import type { CommodoreTranscriptEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 
@@ -33,6 +34,10 @@ export interface AdmiralCommodoreReadResult {
 }
 
 export interface AdmiralCommodorePort {
+  readonly globalPlugins?: {
+    revision(): number;
+    workspace(): AgentWorkspace;
+  };
   resolveGlobalPlugin?(pluginId: string): { readonly id: string; readonly label: string } | null;
   listCommodores(): readonly AdmiralCommodoreRecord[];
   dispatchToCommodore(commodoreId: string, text: string, delegationId: string): {
