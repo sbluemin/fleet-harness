@@ -161,7 +161,7 @@ export interface AdmiralTask extends AdmiralTaskMetadata {
   readonly id: string;
   readonly delegationIds: readonly string[];
   readonly sourceMessageSeqs: readonly number[];
-  readonly status: "active" | "attention" | "completed" | "cancelled";
+  readonly status: "active" | "attention" | "completed" | "cancelled" | "closed";
   readonly createdAt: number;
   readonly updatedAt: number;
   readonly completedAt?: number;
@@ -178,6 +178,9 @@ export interface AdmiralDelegation {
   /** 명시적으로 다시 맡긴 건만 연결한다. 성공한 재시도는 원래 실패 이력을 바꾸지 않는다. */
   readonly retryOf?: string;
   readonly recoveredBy?: string;
+  /** 실패 자체는 남기고, 범위에서 제외하라는 사용자 메시지를 가리킨다. */
+  readonly excludedByMessageSeq?: number;
+  readonly excludedAt?: number;
   /** 명시적으로 연결한 목표 전체. 첫 항목을 대화의 대표 링크로 쓴다. */
   readonly objectives?: readonly AdmiralCommodoreObjectiveSummary[];
   readonly openAsks?: readonly AdmiralOpenAsk[];

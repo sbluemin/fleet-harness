@@ -643,6 +643,7 @@ export function traceAdmiralDelegation(raw: AdmiralTraceDelegationInput, deps: A
       delegation: {
         taskId: delegation.taskId,
         id: delegation.id,
+        excludedByMessageSeq: delegation.excludedByMessageSeq,
         commodoreId: delegation.commodoreId,
         commodoreAlias: delegation.commodoreAlias,
         ...(delegation.theaterId ? { theaterId: delegation.theaterId } : {}),
@@ -724,7 +725,7 @@ export function buildAdmiralStartupContext(
   const state = deps.store.readState();
   const activeDelegations = deps.store.listDelegations().filter(
     (d) => !isClearedDelegation(d, state)
-      && !d.recoveredBy && (isActiveDelegation(d) || d.status === "failed" || d.needsAttention),
+      && !d.recoveredBy && d.excludedAt === undefined && (isActiveDelegation(d) || d.status === "failed" || d.needsAttention),
   );
   if (!activeDelegations.length) return null;
   const openAsks = deps.commodores.listCommodores().flatMap((c) =>

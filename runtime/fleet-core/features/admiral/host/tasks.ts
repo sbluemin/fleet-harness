@@ -104,13 +104,13 @@ export function normalizeSourceMessageSeqs(seqs: readonly (number | undefined)[]
   return [...unique].sort((a, b) => a - b);
 }
 
-export function isDelegationUnresolved(delegation: Pick<AdmiralDelegation, "status" | "needsAttention" | "recoveredBy">): boolean {
+export function isDelegationUnresolved(delegation: Pick<AdmiralDelegation, "status" | "needsAttention" | "recoveredBy" | "excludedAt">): boolean {
   return (
     delegation.status === "queued"
     || delegation.status === "working"
     || delegation.status === "waiting_input"
     || delegation.needsAttention
-    || (delegation.status === "failed" && !delegation.recoveredBy)
+    || (delegation.status === "failed" && !delegation.recoveredBy && delegation.excludedAt === undefined)
   );
 }
 
@@ -133,18 +133,18 @@ export function deriveAdmiralTask(
 
   const sourceMessageSeqs = normalizeSourceMessageSeqs([
     ...record.sourceMessageSeqs,
-    ...owned.map((item) => item.sourceMessageSeq),
+    ...owned.flatMap((item) => [item.sourceMessageSeq, item.excludedByMessageSeq]),
   ]);
 
   let status: AdmiralTask["status"];
   let completedAt: number | undefined;
 
   if (owned.length === 0) {
-    status = record.lastStatus === "cancelled" ? "cancelled" : "completed";
+    status = record.lastStatus ?? "completed";
     completedAt = record.completedAt ?? record.updatedAt;
   } else {
     const hasAttention = owned.some(
-      (item) => item.needsAttention || item.status === "waiting_input" || (item.status === "failed" && !item.recoveredBy),
+      (item) => item.needsAttention || item.status === "waiting_input" || (item.status === "failed" && !item.recoveredBy && item.excludedAt === undefined),
     );
     const hasActive = owned.some((item) => item.status === "queued" || item.status === "working");
     if (hasAttention) {
@@ -152,9 +152,9 @@ export function deriveAdmiralTask(
     } else if (hasActive) {
       status = "active";
     } else {
-      const terminal = owned.filter((item) => !item.recoveredBy);
-      status = terminal.some((item) => item.status === "cancelled") ? "cancelled" : "completed";
-      completedAt = Math.max(...(terminal.length ? terminal : owned).map((item) => item.completedAt ?? item.updatedAt));
+      const terminal = owned.filter((item) => !item.recoveredBy && item.excludedAt === undefined);
+      status = !terminal.length ? "closed" : terminal.some((item) => item.status === "cancelled") ? "cancelled" : "completed";
+      completedAt = Math.max(...owned.map((item) => item.excludedAt ?? item.completedAt ?? item.updatedAt));
     }
   }
 

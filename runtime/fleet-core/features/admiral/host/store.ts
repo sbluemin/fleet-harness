@@ -78,8 +78,14 @@ export interface DelegationTracking {
   readonly answeredDuringTurn?: boolean;
 }
 
+export interface ScopeExclusion {
+  readonly failedIds: readonly string[];
+  readonly messageSeq: number;
+}
+
 export interface CreateAdmiralDelegationInput {
   readonly task: AdmiralDelegationTaskInput;
+  readonly exclusion?: ScopeExclusion;
   readonly retryOf?: string;
   readonly id?: string;
   readonly objectives?: AdmiralDelegation["objectives"];
@@ -275,7 +281,7 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
         ...(typeof candidate.archivedAt === "number" && Number.isFinite(candidate.archivedAt)
           ? { archivedAt: candidate.archivedAt }
           : {}),
-        ...(candidate.lastStatus === "active" || candidate.lastStatus === "attention" || candidate.lastStatus === "completed" || candidate.lastStatus === "cancelled"
+        ...(candidate.lastStatus === "closed" || candidate.lastStatus === "completed" || candidate.lastStatus === "cancelled"
           ? { lastStatus: candidate.lastStatus }
           : {}),
         ...(typeof candidate.completedAt === "number" && Number.isFinite(candidate.completedAt)
@@ -417,6 +423,24 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
       tasksFile,
       JSON.stringify({ version: STATE_VERSION, tasks, delegations, tracking: Object.fromEntries(tracking) }, null, 2),
     );
+  };
+
+  // 실제 결과나 실행을 변경하지 않는다. 같은 원장 쓰기에서 미전달 실패 알림만 함께 해제한다.
+  const excludeFailures = (taskId: string, exclusion: ScopeExclusion, at: number) => {
+    const ids = new Set(exclusion.failedIds);
+    if (!transcript.some((entry) => entry.kind === "message" && entry.seq === exclusion.messageSeq && entry.seq > state.clearedThrough)) {
+      throw new Error("invalid_scope_change");
+    }
+    const rows = delegations.filter((item) => ids.has(item.id));
+    if (!ids.size || rows.length !== ids.size || rows.some((item) => item.taskId !== taskId || item.status !== "failed"
+      || item.recoveredBy || item.excludedAt !== undefined || item.openAsks?.length || item.sourceMessageSeq === exclusion.messageSeq)) {
+      throw new Error("invalid_scope_change");
+    }
+    delegations = delegations.map((item) => {
+      if (!ids.has(item.id)) return item;
+      tracking.delete(item.id);
+      return { ...item, excludedAt: at, excludedByMessageSeq: exclusion.messageSeq, needsAttention: false, updatedAt: at };
+    });
   };
 
   const persistActivity = () => {
@@ -583,12 +607,13 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
       const record = tasks.find((item) => item.id === taskId);
       return record ? deriveAdmiralTask(record, delegations) : null;
     },
-    updateTask(taskId: string, patch: Partial<AdmiralTaskMetadata>): AdmiralTask {
+    updateTask(taskId: string, patch: Partial<AdmiralTaskMetadata>, exclusion?: ScopeExclusion): AdmiralTask {
       const index = tasks.findIndex((item) => item.id === taskId);
       if (index === -1) throw new Error("unknown_task");
       const normalized = normalizeTaskMetadataPatch(patch);
-      if (!normalized) throw new Error("invalid_task");
+      if (!normalized && (!exclusion || Object.keys(patch).length)) throw new Error("invalid_task");
       const at = now();
+      if (exclusion) excludeFailures(taskId, exclusion, at);
       const updated: PersistedAdmiralTask = {
         ...tasks[index]!,
         ...normalized,
@@ -740,6 +765,7 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
         const existingIndex = tasks.findIndex((item) => item.id === refId);
         if (existingIndex === -1) throw new Error("unknown_task");
         if (priorRetry && priorRetry.taskId !== refId) throw new Error("invalid_retry");
+        if (input.exclusion) excludeFailures(refId, input.exclusion, at);
         const existing = tasks[existingIndex]!;
         const { archivedAt: _unarchive, lastStatus: _dropStatus, completedAt: _dropCompleted, ...rest } = existing;
         tasks[existingIndex] = {
@@ -854,7 +880,7 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
         while (priorId) {
           const atIndex = delegations.findIndex((entry) => entry.id === priorId);
           const previous = delegations[atIndex];
-          if (!previous || previous.status !== "failed" || previous.recoveredBy || previous.commodoreId !== current.commodoreId) break;
+          if (!previous || previous.status !== "failed" || previous.recoveredBy || previous.excludedAt !== undefined || previous.commodoreId !== current.commodoreId) break;
           const { attentionReason: _reason, ...history } = previous;
           delegations[atIndex] = { ...history, recoveredBy: id, needsAttention: false, updatedAt: at };
           tracking.delete(previous.id);

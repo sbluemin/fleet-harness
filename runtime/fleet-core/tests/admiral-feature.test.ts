@@ -656,6 +656,32 @@ describe("experimental Admiral feature contract", () => {
     await vi.advanceTimersByTimeAsync(5000);
     expect(host.store.getDelegation(linked)?.status).toBe("completed");
     expect(prompts.at(-1)).toContain('"by":"human"');
+
+    // A change in scope preserves the failed attempt and its provenance. Renaming alone never settles it.
+    const stale = await delegate("Check rollout");
+    const staleTask = host.store.getDelegation(stale)!.taskId;
+    const expired = { ...failure, admiralDelegationId: stale, seq: 14 };
+    history.push(expired);
+    publish(expired);
+    await manage({ action: "update", taskId: staleTask, title: "Staging first" });
+    expect(host.store.getTask(staleTask)?.status).toBe("attention");
+    const change = host.runtime.sendMessage("Busy turn: drop rollout and only check staging");
+    await vi.advanceTimersByTimeAsync(0);
+    const send = tools.find((tool) => tool.name === "admiral_delegate")!;
+    const replacement = { task: { id: staleTask, title: "Staging only" }, delegations: [{ commodoreId, request: "Check staging" }] };
+    expect(await send.execute({ ...replacement, excludeFailedIds: [linked] }, { cwd: dir })).toMatchObject({ isError: true });
+    const accepted = await send.execute({ ...replacement, excludeFailedIds: [stale] }, { cwd: dir }) as { structuredContent: DispatchResult };
+    release!();
+    await host.runtime.waitForIdle();
+    complete(accepted.structuredContent.delegations[0]!.delegationId, 15, "Staging checked");
+    await host.dispose();
+    host = start();
+    expect(host.store.getDelegation(stale)).toMatchObject({
+      status: "failed", excludedByMessageSeq: change.entry.seq, needsAttention: false,
+    });
+    expect(host.store.getDelegation(stale)?.recoveredBy).toBeUndefined();
+    expect(host.store.getTask(staleTask)).toMatchObject({ status: "completed", title: "Staging only" });
+    expect(host.runtime.stateView().star.attentionCount).toBe(0);
     await host.dispose();
   });
 

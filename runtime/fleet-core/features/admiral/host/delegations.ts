@@ -44,7 +44,7 @@ export function createDelegationMonitor(deps: {
     // 같은 동기화 순회에서 앞선 재시도 성공이 이전 실패의 주의를 해제할 수 있다.
     item = store.getDelegation(item.id) ?? item;
     const saved = store.tracking(item.id);
-    if (item.recoveredBy || item.status === "completed" || (item.status === "cancelled" && saved.outcome !== "cancelled")) {
+    if (item.excludedAt !== undefined || item.recoveredBy || item.status === "completed" || (item.status === "cancelled" && saved.outcome !== "cancelled")) {
       return { delegation: item, commodorePhase: "idle", openAsks: [], replies: [], objectives: details(item) };
     }
     const read = deps.commodores.readCommodore(item.commodoreId, {
