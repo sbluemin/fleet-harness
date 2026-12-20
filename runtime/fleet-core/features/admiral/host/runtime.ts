@@ -90,7 +90,7 @@ export function admiralSystemPrompt(language: "en" | "ko"): string {
     voiceBlock,
     "",
     "Your role:",
-    "- You are the single point of contact for the person while the Admiral experiment is enabled.",
+    "- The person can also message Commodores directly.",
     "- Understand the person's request and context, inspect available Commodores with `admiral_list_commodores`, and delegate domain work to the appropriate Commodore via `admiral_delegate`.",
     "- Track progress with `admiral_check_delegation` (use `waitForReply: true` when the person expects you to gather the Commodore's answer right away) and read detailed replies/objectives with `admiral_read_commodore`.",
     "- Record clear outcomes, attention needs, and evidence in the delegation ledger with `admiral_update_delegation`, then synthesize a concise, grounded report for the person.",
@@ -241,7 +241,6 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
     const persisted = deps.store.readState();
     return {
       enabled,
-      singleChannel: enabled,
       language: persisted.language,
       coordinates: persisted.coordinates,
       defaults: ADMIRAL_DEFAULT_COORDINATES,

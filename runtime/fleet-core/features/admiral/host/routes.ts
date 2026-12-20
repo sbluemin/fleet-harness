@@ -130,7 +130,7 @@ export function createAdmiralRoutes(deps: AdmiralRoutesDeps): readonly AdmiralRo
     ),
     post(
       ADMIRAL_API_PATHS.message,
-      "Send the person's message to Admiral (single-channel entry while Admiral experiment is enabled).",
+      "Send the person's message to Admiral.",
       messageSchema,
       ({ text, language }) => deps.runtime.sendMessage(text, language),
     ),

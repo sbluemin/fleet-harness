@@ -230,7 +230,6 @@ export type AdmiralLiveEvent =
 
 export interface AdmiralStateView {
   readonly enabled: boolean;
-  readonly singleChannel: boolean;
   readonly language: "en" | "ko";
   readonly coordinates: AdmiralCoordinates | null;
   readonly defaults: AdmiralCoordinates;

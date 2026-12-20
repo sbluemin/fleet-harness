@@ -452,7 +452,7 @@ export function buildSettingsSearchItems(input: BuildSettingsSearchItemsInput): 
         label: t("settings.admiral.title"),
         path: `${experimentsLabel} › ${aiCardLabel}`,
         directAliases: ["제독", "Admiral"],
-        keywords: ["single entry routing activity rail 단일 창구 활동 레일"],
+        keywords: ["personal agent routing activity rail 개인 에이전트 라우팅 활동 레일"],
       }),
       makeItem({
         id: "experiments-the-world",
