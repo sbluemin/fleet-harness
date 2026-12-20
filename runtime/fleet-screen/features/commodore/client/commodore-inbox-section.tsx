@@ -10,6 +10,7 @@ import { focusComposerDomElement, useRegisterStageComposer } from "../../workspa
 import { useConversationSurface } from "../../workspace/client/conversation/conversation-surface-store.js";
 import { useAvatarAccent } from "../../workspace/client/avatar-accent.js";
 import { commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import { taskforceAccent } from "./taskforce/taskforce-accent.js";
 import { ComposerAttachmentTray, ComposerNotice, ComposerSendButton } from "../../execution/client/composer-primitives/attachment-surface.js";
 import { ComposerQuoteTray, composerQuotePlaceholder, useComposerQuotes } from "../../execution/client/composer-primitives/quote-tray.js";
 import { composeQuotedPrompt, composerQuoteValues, createComposerQuotes } from "@fleet-console/protocol/features/execution/client/composer-primitives/quotes";
@@ -751,7 +752,8 @@ export function CommodoreComposer(props: CommodoreComposerProps) {
 function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running = false, decisionDock, decisionShell = false, placeholder, onFail, onClear, surface: surfaceProp, allowedCommodoreIds, attachmentPort, attachmentLimits, sender, ariaLabel, cliGate = false, cliModel, cliFailure = null, trailingActions, topSlot }: CommodoreComposerProps & { readonly server: ServerStore | null }) {
   const isTaskforce = surfaceProp === "taskforce" || allowedCommodoreIds !== undefined;
   const storageKey = draftKey ?? theaterId;
-  const accent = useAvatarAccent(commodoreAvatarKey(theaterId));
+  const avatarAccent = useAvatarAccent(isTaskforce ? null : commodoreAvatarKey(theaterId));
+  const accent = isTaskforce ? taskforceAccent : avatarAccent;
   const ct = composerT(commodoreLanguage());
   const draft = commodoreDraft(storageKey, attachmentPort, attachmentLimits, server);
   const { text, references, sending, budgetNotice, incoming } = useSyncExternalStore(draft.subscribe, draft.read, draft.read);

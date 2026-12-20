@@ -139,6 +139,7 @@ export const CLIENT_STORE_CLASSIFICATION: readonly ClientStoreClassificationEntr
   { path: "features/commodore/client/commodore-conversation-nav.ts", category: "reset-on-switch", owner: "feature-b", note: "registerConnectionSwitchReset('commodore:conversation-nav') 등록(일시 턴 드러내기·설정 팝오버 요청)" },
   { path: "features/commodore/client/commodore-map/map-mode.ts", category: "reset-on-switch", owner: "feature-b", note: "registerConnectionSwitchReset('commodore:map-mode') 등록" },
   { path: "features/commodore/client/commodore-objective-panel-store.ts", category: "reset-on-switch", owner: "feature-b", note: "registerConnectionSwitchReset('commodore:objective-panel') 등록(사령관 목표 패널 열림·펼침·읽음 상태)" },
+  { path: "features/commodore/client/taskforce/taskforce-activity-panel-store.ts", category: "reset-on-switch", owner: "feature-b", note: "registerConnectionSwitchReset('commodore:taskforce-activity-panel') 등록(태스크포스 활동 패널 열림·펼침·검색 상태)" },
   { path: "features/commodore/client/global-plugins.ts", category: "reset-on-switch", owner: "feature-b", note: "registerConnectionSwitchReset('commodore:global-plugins') 등록" },
   { path: "features/onboarding/client/seen-store.ts", category: "reset-on-switch", owner: "feature-b", note: "registerConnectionSwitchReset('onboarding:seen') 등록(재시도 취소)" },
 ];

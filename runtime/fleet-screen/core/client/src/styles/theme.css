@@ -195,6 +195,12 @@
   /* 제독은 기본 amber 대신 resolveAdmiralStarRgb의 별빛을 쓴다. 작은 글자는 라이트에서만 짙게. */
   --identity-admiral-star: rgb(100% 86% 22%);
   --identity-admiral-star-ink: var(--identity-admiral-star);
+  /* 태스크포스 고유 시그니처(로열 코발트 256°) — 사령관 8톤(25°·70°·140°·190°·235°·278°·318°·350°),
+     제독 별빛(~94°), 상태 신호(25°·84°·160°·205°)와 겹치지 않는 합동 대화 채널. */
+  --identity-taskforce: oklch(76% 0.115 256);
+  --identity-taskforce-ink: oklch(77% 0.11 256);
+  --identity-taskforce-bubble: color-mix(in oklab, var(--identity-taskforce) 50%, var(--mongle-face));
+  --identity-taskforce-action-ink: var(--mongle-face);
   /* 정체성 톤(--id-*) — Objective accent·그룹색·captain 식별이 공유하는 8톤.
      각 테마의 채도 봉투를 따라 재조율된다(다크 C≈0.06). 신호색(brass/aurora/warn/coral)과
      hue가 이웃한 crimson/amber는 채도를 낮춰 상태 신호와 혼동되지 않게 한다. */
@@ -865,6 +871,10 @@
   --provider-anthropic: oklch(47% 0.095 310);
 
   --identity-admiral-star-ink: oklch(45% 0.09 85);
+  --identity-taskforce: oklch(49% 0.135 256);
+  --identity-taskforce-ink: oklch(45% 0.145 256);
+  --identity-taskforce-bubble: oklch(49% 0.13 256);
+  --identity-taskforce-action-ink: var(--text-on-identity);
   --id-crimson: oklch(54% 0.1 25);
   --id-amber: oklch(56% 0.095 70);
   --id-moss: oklch(53% 0.09 140);
@@ -1061,6 +1071,11 @@
   --provider-claude: oklch(76% 0.085 62);
 
   --quiet-choice-fill: color-mix(in oklab, var(--brass) 6%, transparent);
+
+  --identity-taskforce: oklch(76% 0.1 256);
+  --identity-taskforce-ink: oklch(77% 0.095 256);
+  --identity-taskforce-bubble: color-mix(in oklab, var(--identity-taskforce) 50%, var(--mongle-face));
+  --identity-taskforce-action-ink: var(--mongle-face);
 
   --id-crimson: oklch(72% 0.052 25);
   --id-amber: oklch(76% 0.05 70);

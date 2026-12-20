@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { PopupPortal, usePopupDismiss, usePopupFocus, usePopupLayerId } from "@fleet-console/ui/popup-layer";
 import { ChevronGlyph, ConfirmDialog, PlusGlyph } from "@fleet-console/ui/react";
 import type { ContextRailExtraItem } from "../../../workspace/shared/context-rail.js";
-import type { ClientConversationCapability, ConversationSurfaceDescriptor } from "../../../workspace/shared/conversation-surfaces.js";
+import type { ConversationSurfaceDescriptor } from "../../../workspace/shared/conversation-surfaces.js";
 import type { ConversationParticipant, ConversationReportObjectiveState, ConversationSpeaker } from "../../../execution/shared/conversation/types.js";
 import type { AgentConversationEntry, AgentConversationProps } from "../../../execution/shared/chat-renderer.js";
 import { MAX_TASKFORCE_MEMBERS, MAX_TASKFORCE_NAME, MAX_TASKFORCE_TOPIC, MAX_TASKFORCE_TEXT, MAX_TASKFORCE_IMAGES, MAX_TASKFORCE_IMAGE_BYTES, TASKFORCE_ROUTE_NAMES, type TaskforceAction, type TaskforceCreateInput, type TaskforceLedgerEntry, type TaskforcePluginReference } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
@@ -57,13 +57,15 @@ import { MemberPicker, type MemberPickerCandidate, type MemberPickerGroup } from
 import { TaskforceChainLimitRow, TaskforcePause } from "./chain-limit.js";
 import { SupersedeGlyph, TaskforceComposerTray, type TaskforceTrayContent } from "./composer-tray.js";
 import { loadTaskforce, markTaskforceRead, mutateTaskforce, readTaskforce, readTaskforceCursor, readTaskforces, subscribeTaskforceRemoved, subscribeTaskforces, useTaskforce, useTaskforceCursor, useTaskforces, wasTaskforceRemoved } from "./state.js";
+import { closeTaskforceSurface, connectTaskforceConversation, openTaskforce, openTaskforceRequest, TASKFORCE_SURFACE_ID } from "./nav.js";
+import { taskforceAccent } from "./taskforce-accent.js";
+import { TaskforceActivityPanel } from "./taskforce-activity-panel.js";
+import { isTaskforceActivityPanelDockedOpen, subscribeTaskforceActivityPanel } from "./taskforce-activity-panel-store.js";
 import { useCommodoreSpeakerSection } from "../sidebar-sections.js";
 import "./taskforce.css";
 
-const SURFACE = "taskforce";
-/** 좌측 목록이 TF 행을 사령관 행과 같은 자리에 세울 때 쓰는 표면 id. */
-export const TASKFORCE_SURFACE_ID = SURFACE;
-let conversation: ClientConversationCapability | undefined;
+const SURFACE = TASKFORCE_SURFACE_ID;
+export { connectTaskforceConversation, openTaskforce, openTaskforceRequest, TASKFORCE_SURFACE_ID };
 export interface TaskforceRoundtablePort {
   readonly isEnabled: () => boolean;
   readonly subscribeEnabled: (listener: () => void) => () => void;
@@ -89,10 +91,6 @@ let deleteRequest: string | null = null;
 const listeners = new Set<() => void>();
 const emit = () => { for (const listener of listeners) listener(); };
 const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
-export function connectTaskforceConversation(port: ClientConversationCapability | undefined): () => void {
-  conversation = port;
-  return () => { if (conversation === port) conversation = undefined; };
-}
 export function connectTaskforceRoundtable(port: TaskforceRoundtablePort | undefined): () => void {
   worldRoundtable = port;
   emit();
@@ -127,31 +125,6 @@ export function requestTaskforceCreate(
   emit();
 }
 export function requestTaskforceDelete(id: string): void { deleteRequest = id; emit(); }
-export function openTaskforce(id: string, options: { readonly focusComposer?: boolean } = {}): void {
-  conversation?.open(SURFACE, { taskforceId: id, ...options });
-  void loadTaskforce(id);
-}
-
-/** 목표를 떠나기 전에 원문을 확인한다. 페이지를 더 읽을 수 없거나 목표를 닫았으면 이동하지 않는다. */
-export async function openTaskforceRequest(id: string, seq: number, isCurrent: () => boolean): Promise<boolean> {
-  const server = getActiveServer();
-  let before = Infinity;
-  while (isCurrent() && server === getActiveServer()) {
-    await loadTaskforce(id, before !== Infinity, server);
-    if (!isCurrent() || server !== getActiveServer() || wasTaskforceRemoved(id)) return false;
-    const { entries, error, hasMore } = readTaskforce(id);
-    if (error) return false;
-    const entry = entries.find((row) => row.seq === seq);
-    if (entry) {
-      if (entry.speaker.kind === "system" || (!entry.text.trim() && !entry.images?.length)) return false;
-      return conversation?.open(SURFACE, { taskforceId: id, requestSeq: seq, focusComposer: false }) ?? false;
-    }
-    const first = entries[0]?.seq;
-    if (!hasMore || first === undefined || first <= seq || first >= before) return false;
-    before = first;
-  }
-  return false;
-}
 
 /**
  * 공용 컴포저(사령관 입력창)의 TF 첨부 포트 — 사령관 채팅과 같은 붙여넣기·드롭·첨부 버튼 길로 들어와 post 때 base64로 실린다.
@@ -443,7 +416,7 @@ export function TaskforceHost() {
   const rows = useTaskforces();
   const selection = useConversationSurface();
   useEffect(() => {
-    if (selection?.surfaceId === SURFACE && wasTaskforceRemoved(idOf(selection.params))) conversation?.close(SURFACE);
+    if (selection?.surfaceId === SURFACE && wasTaskforceRemoved(idOf(selection.params))) closeTaskforceSurface();
   }, [rows, selection]);
   return <>{request ? <TaskforceCreateDialog {...request} onClose={() => { createRequest = null; emit(); }} /> : null}{deleting ? <DeleteDialog key={deleting} id={deleting} language={language} onClose={() => { deleteRequest = null; emit(); }} /> : null}</>;
 }
@@ -1174,7 +1147,7 @@ export function TaskforceBody({ id, language, chatWidth, request, readingPositio
       return receipt;
     }} onFail={() => setFailure(true)} onClear={() => setFailure(false)} /> : null}</div>;
   // 입력창 위 줄은 사령관 대화와 같은 오른쪽 끝 요약(쿼터 링)을 싣는다. 설정 칩이 없으니 진행 줄은 왼쪽 그대로다(폰은 요약을 세우지 않는다).
-  return <div ref={rootRef} className="taskforce-conversation" data-chat-width={chatWidth}>{Conversation ? <Conversation presence={state?.id === id ? { scope: "group", conversationId: id } : undefined} entries={items} participants={participants} working={emptyWorking} language={language} speakerSection={speakerSection} accessibleNames={{ log: t("taskforce.aria.log"), composer: t("taskforce.aria.composer") }} loading={!snapshot.loaded && !snapshot.error} empty={snapshot.error ? t("taskforce.failed") : t("taskforce.empty")} messageContent={messageContent} onOpenReportObjective={openReport} openBoardAction={{ label: t("taskforce.openNotice"), open: (entry) => { if (entry.speaker.commodoreId) onOpenBoardAction(entry.speaker.commodoreId, entry.objectiveId); } }} older={snapshot.hasMore ? { label: t("taskforce.older"), loading: older, load: () => { setOlder(true); void loadTaskforce(id, true).finally(() => setOlder(false)); } } : null} readingPosition={readingPosition} reveal={reveal} cards={cards} composer={renderComposer()} inlineWorking composerTopEntries /> : <>{t("taskforce.loading")}{renderComposer()}</>}</div>;
+  return <div ref={rootRef} className="taskforce-conversation" style={taskforceAccent} data-chat-width={chatWidth}>{Conversation ? <Conversation inheritAccent presence={state?.id === id ? { scope: "group", conversationId: id } : undefined} entries={items} participants={participants} working={emptyWorking} language={language} speakerSection={speakerSection} accessibleNames={{ log: t("taskforce.aria.log"), composer: t("taskforce.aria.composer") }} loading={!snapshot.loaded && !snapshot.error} empty={snapshot.error ? t("taskforce.failed") : t("taskforce.empty")} messageContent={messageContent} onOpenReportObjective={openReport} openBoardAction={{ label: t("taskforce.openNotice"), open: (entry) => { if (entry.speaker.commodoreId) onOpenBoardAction(entry.speaker.commodoreId, entry.objectiveId); } }} older={snapshot.hasMore ? { label: t("taskforce.older"), loading: older, load: () => { setOlder(true); void loadTaskforce(id, true).finally(() => setOlder(false)); } } : null} readingPosition={readingPosition} reveal={reveal} cards={cards} composer={renderComposer()} inlineWorking composerTopEntries /> : <>{t("taskforce.loading")}{renderComposer()}</>}</div>;
 }
 
 const cardGlyph = (path: string) => <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={path} /></svg>;
@@ -1190,14 +1163,16 @@ export function taskforceRailCards(
   language: "ko" | "en",
   callbacks?: {
     readonly onOpenCommodore?: ((commodoreId: string) => void) | undefined;
+    readonly separateFromSessions?: boolean | undefined;
   },
 ): ContextRailExtraItem[] {
   const t = taskforceT(language);
   const openCommodore = callbacks?.onOpenCommodore ?? openCommodoreConversation;
+  const separateFirst = callbacks?.separateFromSessions ?? true;
   return TASKFORCE_CARDS.map(({ key, label, icon }) => ({
     id: `taskforce:${id}:${key}`, label: t(label), icon, value: t(label),
     bubbleTitle: t(label), panelTitle: t(label), panelSubtitle: name,
-    separateFromSessions: key === "settings",
+    separateFromSessions: separateFirst && key === "settings",
     render: (close) => <TaskforceDetails key={`${id}:${key}`} id={id} tab={key} language={language}
       onOpenCommodore={(member) => { close(); openCommodore(member); }} />,
   }));
@@ -1225,7 +1200,7 @@ export function TaskforceDetails({ id, tab, language, onOpenCommodore }: Taskfor
     catch { setFailed(true); } finally { setBusy(false); }
   };
   if (!state) return <p>{t("taskforce.loading")}</p>;
-  return <div className="taskforce-details">
+  return <div className="taskforce-details workspace-avatar-panel" style={taskforceAccent}>
     <div className="taskforce-overview">
       {tab !== "members" ? <section className="objectives-commodore-section objectives-commodore-panel-section"><div className="objectives-commodore-panel-head"><h3 className="objectives-commodore-panel-title">{t("taskforce.topic")}</h3></div>{editingTopic ? <><textarea autoFocus className="objectives-commodore-input is-tall" aria-label={t("taskforce.topic")} maxLength={MAX_TASKFORCE_TOPIC} value={topic} readOnly={busy} onChange={(event) => setTopic(event.target.value)} onKeyDown={(event) => { if (event.key === "Escape" && !event.nativeEvent.isComposing && !busy) { event.preventDefault(); event.stopPropagation(); setTopic(state.topic); closeTopic(); setFailed(false); } }} /><div className="objectives-commodore-description-actions"><button type="button" className="objectives-btn" disabled={busy} onClick={() => { setTopic(state.topic); closeTopic(); setFailed(false); }}>{t("taskforce.cancel")}</button><button type="button" className="objectives-btn" disabled={busy || !topic.trim() || topic === state.topic} onClick={() => void run("update", { topic: topic.trim() })}>{t("taskforce.save")}</button></div></> : <button ref={topicPreview} type="button" className={state.topic ? "objectives-commodore-description-preview" : "commodore-theaters-add"} title={state.topic ? t("taskforce.editTopic") : undefined} onClick={() => { setTopic(state.topic); setFailed(false); setEditingTopic(true); }}>{state.topic || <><span className="objectives-row-ic objectives-plus" aria-hidden="true"><PlusGlyph /></span><span>{t("taskforce.addTopic")}</span></>}</button>}</section> : null}
       {tab !== "settings" ? <section className="objectives-commodore-section objectives-commodore-panel-section taskforce-members-section" aria-label={t("taskforce.members")}><div className="objectives-commodore-panel-head"><h3 className="objectives-commodore-panel-title">{t("taskforce.members")}</h3></div><div className="taskforce-member-list">{state.members.map((member) => <div className="taskforce-member" key={member}><button type="button" className="taskforce-member-open" onClick={() => { if (onOpenCommodore) { onOpenCommodore(member); return; } openCommodoreConversation(member); }}><CommodoreAvatar commodoreId={member} state={judging.includes(member) ? "running" : "idle"} size={28} label="" decorative /><strong>{memberName(member, language)}</strong></button><button type="button" className="taskforce-text-button taskforce-member-remove" disabled={busy} onClick={() => setRemoving(member)}>{t("taskforce.remove")}</button></div>)}</div><button ref={addRef} type="button" className="commodore-theaters-add" disabled={busy || state.members.length >= MAX_TASKFORCE_MEMBERS} aria-expanded={adding} onClick={() => setAdding(!adding)}><span className="objectives-row-ic objectives-plus" aria-hidden="true"><PlusGlyph /></span><span>{t("taskforce.add")}</span></button>{adding ? <MemberPicker anchor={addRef.current} candidates={commodores.filter((row) => !state.members.includes(row.commodoreId)).map((row) => ({ id: row.commodoreId, name: memberName(row.commodoreId, language) }))} searchPlaceholder={t("taskforce.searchCommodores")} emptyText={t("taskforce.noMatchingCommodores")} listLabel={t("taskforce.members")} onPick={(id) => { if (busy || state.members.length >= MAX_TASKFORCE_MEMBERS) return; void run("addMembers", { commodoreIds: [id] }).finally(() => { window.requestAnimationFrame(() => { if (addRef.current?.isConnected) addRef.current.focus({ preventScroll: true }); }); }); }} onClose={() => setAdding(false)} /> : null}</section> : null}
@@ -1328,7 +1303,12 @@ export const taskforceConversationSurface: ConversationSurfaceDescriptor = {
       } : {}),
     };
   },
-  subscribe: (listener) => { const off = subscribeTaskforces(listener); const offList = subscribeCommodoreList(listener); return () => { off(); offList(); }; },
+  subscribe: (listener) => {
+    const off = subscribeTaskforces(listener);
+    const offList = subscribeCommodoreList(listener);
+    const offActivity = subscribeTaskforceActivityPanel(listener);
+    return () => { off(); offList(); offActivity(); };
+  },
   actions: (ctx) => {
     const taskforceId = idOf(ctx.params);
     if (!taskforceId) return null;
@@ -1345,6 +1325,16 @@ export const taskforceConversationSurface: ConversationSurfaceDescriptor = {
   },
   rename: (ctx) => (name) => { void mutateTaskforce("update", { taskforceId: idOf(ctx.params), name: name.slice(0, MAX_TASKFORCE_NAME) }).catch(() => {}); },
   render: (ctx) => <TaskforceSurfaceBody key={idOf(ctx.params)} id={idOf(ctx.params)} language={ctx.language} />,
+  sidePanel: (ctx) => {
+    const taskforceId = idOf(ctx.params);
+    if (!taskforceId) return null;
+    return <TaskforceActivityPanel id={taskforceId} language={ctx.language === "ko" ? "ko" : "en"} />;
+  },
+  sidePanelOpen: (ctx) => {
+    const taskforceId = idOf(ctx.params);
+    if (!taskforceId) return false;
+    return isTaskforceActivityPanelDockedOpen();
+  },
   // 플릿 브라우저의 주석·스크린샷은 이 TF의 공용 입력창에 붙는다 — 사령관 대화와 같은 수신함 길이다.
   sessionBrowser: (ctx) => {
     const taskforceId = idOf(ctx.params);
