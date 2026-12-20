@@ -24,7 +24,7 @@ interface Harness {
   setHidden(hidden: boolean): void;
   dispatchDocumentEvent(type: string): void;
   flush(now: number): void;
-  canvas(): {
+  canvas(options?: { readonly occluded?: boolean }): {
     canvas: HTMLCanvasElement;
     draws: unknown[][];
     fallbackFills: number[];
@@ -130,7 +130,7 @@ async function setup(options: SetupOptions = {}): Promise<Harness> {
     flush(now) {
       for (const cb of rafQueue.splice(0)) cb(now);
     },
-    canvas() {
+    canvas(canvasOptions) {
       const draws: unknown[][] = [];
       const fallbackFills: number[] = [];
       const elDataset: Record<string, string> = {};
@@ -159,6 +159,9 @@ async function setup(options: SetupOptions = {}): Promise<Harness> {
         width: 0,
         height: 0,
         dataset: elDataset,
+        closest: (selector: string) => (
+          canvasOptions?.occluded && selector === '[data-avatar-occluded="true"]' ? {} : null
+        ),
         getContext: () => ctx,
       } as unknown as HTMLCanvasElement;
       return { canvas, draws, fallbackFills, dataset: elDataset };
@@ -340,6 +343,29 @@ describe("admiral 3D renderer and rig contracts", () => {
 
     uIdle();
     uWork();
+
+    // 4. 불투명 오버레이 차폐(`data-avatar-occluded="true"`)는 드로우 0을 유지하고,
+    // `data-avatar-pacing="stepped"`는 `data-star-motion="active"`를 유지한 채 저빈도 페이싱한다.
+    const hOccluded = await setup();
+    hOccluded.dataset.avatarPacing = "stepped";
+    hOccluded.renderer.setAdmiralTrickRandomForTest(() => 0.9);
+    const occludedTarget = hOccluded.canvas({ occluded: true });
+    const sidebarTarget = hOccluded.canvas();
+    const uOccluded = hOccluded.renderer.mountAdmiral3DCanvas(occludedTarget.canvas, makeSpec({ state: "idle", size: 112 }));
+    const uSidebar = hOccluded.renderer.mountAdmiral3DCanvas(sidebarTarget.canvas, makeSpec({ state: "idle", size: 40 }));
+
+    vi.advanceTimersByTime(1000);
+    for (let frame = 0; frame < 125; frame += 1) {
+      hOccluded.flush(performance.now());
+      vi.advanceTimersByTime(8);
+    }
+    expect(occludedTarget.draws).toHaveLength(0);
+    expect(sidebarTarget.dataset.starMotion).toBe("active");
+    expect(sidebarTarget.draws.length).toBeGreaterThanOrEqual(9);
+    expect(sidebarTarget.draws.length).toBeLessThanOrEqual(11);
+
+    uOccluded();
+    uSidebar();
   });
 
   it("WebGL2 불가 환경(jsdom 등)에서는 예외 없이 fallback 렌더러로 안전 전환한다", async () => {

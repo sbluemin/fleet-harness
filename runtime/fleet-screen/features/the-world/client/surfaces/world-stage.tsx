@@ -2652,19 +2652,30 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     }
   }, [admiralLive.enabled, snapshot.actors, store.selectedActorId]);
 
-  // 더 월드가 열려 있는 동안 하부 콘솔 영역을 inert/aria-hidden으로 격리해 포커스·스크린리더 누수를 차단하고
-  // 루트 문서에 `data-the-world-open`을 표시해 전역 ApprovalHost 팝오버가 3D 캔버스 위 다크 크리스탈 톤으로 정렬되게 한다.
+  // 더 월드가 열려 있는 동안 하부 콘솔 영역을 inert/aria-hidden/data-avatar-occluded로 격리해
+  // 포커스·스크린리더 누수와 뒤편 3D 아바타 오프스크린 WebGL2 낭비를 차단하고,
+  // 루트 문서에 `data-the-world-open`·`data-avatar-pacing="stepped"`를 표시해 전역 오버레이 정렬과
+  // 가시 사이드바 아바타 저빈도 페이싱을 유지한다.
   useEffect(() => {
     if (!isForeground) return;
     const docEl = document.documentElement;
+    const prevAvatarPacing = docEl.dataset.avatarPacing;
     docEl.dataset.theWorldOpen = "true";
+    docEl.dataset.avatarPacing = "stepped";
+
+    const restoreDocAttrs = () => {
+      delete docEl.dataset.theWorldOpen;
+      if (prevAvatarPacing === undefined) {
+        delete docEl.dataset.avatarPacing;
+      } else {
+        docEl.dataset.avatarPacing = prevAvatarPacing;
+      }
+    };
 
     const rootEl = rootRef.current;
     const shell = rootEl?.closest(".console-shell") ?? rootEl?.parentElement ?? null;
     if (!shell) {
-      return () => {
-        delete docEl.dataset.theWorldOpen;
-      };
+      return restoreDocAttrs;
     }
 
     const stageEl = rootEl?.closest(".conversation-stage") ?? null;
@@ -2689,11 +2700,13 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       el,
       inert: el.inert,
       ariaHidden: el.getAttribute("aria-hidden"),
+      avatarOccluded: el.getAttribute("data-avatar-occluded"),
     }));
 
     for (const { el } of saved) {
       el.inert = true;
       el.setAttribute("aria-hidden", "true");
+      el.setAttribute("data-avatar-occluded", "true");
     }
 
     const active = document.activeElement;
@@ -2712,13 +2725,18 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
 
     return () => {
       document.removeEventListener("focusin", onFocusIn, true);
-      delete docEl.dataset.theWorldOpen;
+      restoreDocAttrs();
       for (const item of saved) {
         item.el.inert = item.inert;
         if (item.ariaHidden === null) {
           item.el.removeAttribute("aria-hidden");
         } else {
           item.el.setAttribute("aria-hidden", item.ariaHidden);
+        }
+        if (item.avatarOccluded === null) {
+          item.el.removeAttribute("data-avatar-occluded");
+        } else {
+          item.el.setAttribute("data-avatar-occluded", item.avatarOccluded);
         }
       }
     };
