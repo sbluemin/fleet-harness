@@ -201,6 +201,8 @@ async function ensureSessionLoaded() {
         ) {
           const owner = typeof rec.owner === "string" ? rec.owner : null;
           const groupedByOwner = typeof rec.groupedByOwner === "string" ? rec.groupedByOwner : null;
+          const legacyGroup = typeof rec.groupKey !== "string" && typeof rec.groupedByKey !== "string"
+            && (Boolean(rec.createdByAi && owner) || Boolean(groupedByOwner));
           tabsByOpaque.set(rec.opaqueId, {
             opaqueId: rec.opaqueId,
             chromeTabId: rec.chromeTabId,
@@ -209,6 +211,7 @@ async function ensureSessionLoaded() {
             groupKey: typeof rec.groupKey === "string" ? rec.groupKey : rec.createdByAi ? owner : null,
             groupedByKey: typeof rec.groupedByKey === "string" ? rec.groupedByKey : groupedByOwner,
             groupedByOwner,
+            ...(legacyGroup ? { legacyGroup: true } : {}),
           });
           opaqueByChrome.set(rec.chromeTabId, rec.opaqueId);
         }
@@ -219,6 +222,7 @@ async function ensureSessionLoaded() {
         if (Array.isArray(pair) && pair.length === 2 && typeof pair[0] === "string" && pair[1]) {
           const entry = pair[1];
           if (typeof entry.title === "string") {
+            const legacy = typeof entry.groupLabel !== "string" && typeof entry.taskTitle !== "string";
             groupByKey.set(pair[0], {
               groupId: typeof entry.groupId === "number" ? entry.groupId : null,
               title: entry.title,
@@ -226,6 +230,7 @@ async function ensureSessionLoaded() {
               taskTitle: typeof entry.taskTitle === "string" ? entry.taskTitle
                 : entry.title === "🚀 Fleet" ? "" : taskName(entry.title, ""),
               color: VALID_GROUP_COLORS.has(entry.color) ? entry.color : DEFAULT_GROUP_COLOR,
+              ...(legacy ? { legacy: true } : {}),
             });
           }
         }
@@ -900,6 +905,81 @@ async function handleBatch(caller, input, batch) {
   return out;
 }
 
+// Upgrade 0.1.3 session records (keyed by owner) to the caller's trusted groupKey once,
+// so reloading the extension onto 0.1.4 does not strand an ongoing Objective or Admiral session.
+async function migrateLegacyOwner(caller) {
+  const { owner, groupKey } = caller;
+  if (!owner || !groupKey || groupKey === owner) return;
+  const legacyGroup = groupByKey.get(owner)?.legacy ? groupByKey.get(owner) : null;
+  const matchingTabs = [];
+  for (const rec of tabsByOpaque.values()) {
+    if (rec.legacyGroup && (rec.owner === owner || rec.groupedByOwner === owner)) {
+      matchingTabs.push(rec);
+    }
+  }
+  if (!legacyGroup && matchingTabs.length === 0) return;
+
+  await withQueue(groupQueues, groupKey, async () => {
+    const existingGroup = groupByKey.get(groupKey);
+    const liveLegacy = groupByKey.get(owner)?.legacy ? groupByKey.get(owner) : null;
+    const legacyGroupId = liveLegacy?.groupId ?? null;
+    let targetGroupId = existingGroup?.groupId ?? null;
+
+    if (targetGroupId != null) {
+      try { await chrome.tabGroups.get(targetGroupId); }
+      catch { targetGroupId = null; }
+    }
+
+    if (targetGroupId == null && legacyGroupId != null) {
+      let validLegacy = true;
+      try { await chrome.tabGroups.get(legacyGroupId); }
+      catch { validLegacy = false; }
+      if (validLegacy) {
+        targetGroupId = legacyGroupId;
+        groupByKey.set(groupKey, {
+          groupId: legacyGroupId,
+          title: liveLegacy.title,
+          groupLabel: liveLegacy.groupLabel,
+          taskTitle: liveLegacy.taskTitle,
+          color: liveLegacy.color,
+        });
+      }
+    }
+
+    if (liveLegacy) groupByKey.delete(owner);
+
+    const toRegroup = [];
+    for (const rec of matchingTabs) {
+      if (!rec.legacyGroup) continue;
+      if (rec.createdByAi && rec.owner === owner) rec.groupKey = groupKey;
+      if (rec.groupedByOwner === owner) rec.groupedByKey = groupKey;
+      delete rec.legacyGroup;
+      if (targetGroupId != null) {
+        const tab = await getChromeTabSafe(rec.chromeTabId);
+        if (tab && tab.groupId !== targetGroupId && (tab.groupId === -1 || tab.groupId === legacyGroupId)) {
+          toRegroup.push(tab.id);
+        }
+      }
+    }
+
+    if (targetGroupId != null && toRegroup.length > 0 && globalThis.chrome?.tabs?.group) {
+      try {
+        await chrome.tabs.group({ groupId: targetGroupId, tabIds: toRegroup });
+      } catch {
+        // Best-effort regrouping; closed or user-moved tabs stay untouched.
+      }
+    }
+
+    for (const ctrl of controlByChromeTab.values()) {
+      if (ctrl.owner === owner && ctrl.groupKey === owner) ctrl.groupKey = groupKey;
+    }
+    for (const ctrl of persistedControls.values()) {
+      if (ctrl.owner === owner && ctrl.groupKey === owner) ctrl.groupKey = groupKey;
+    }
+    await persistSessionState();
+  });
+}
+
 async function dispatchCommand(cmd) {
   const action = cmd.action;
   const input = cmd.input && typeof cmd.input === "object" ? cmd.input : {};
@@ -918,6 +998,7 @@ async function dispatchCommand(cmd) {
     groupLabel: typeof cmd.groupLabel === "string" ? cmd.groupLabel.trim() : "",
     restrictToGroup: cmd.restrictToGroup === true,
   };
+  await migrateLegacyOwner(caller);
   if (action === "cleanup") {
     return await handleCleanup(caller, input.scope === "group");
   }

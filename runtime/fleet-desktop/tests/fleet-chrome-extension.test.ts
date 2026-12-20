@@ -345,3 +345,65 @@ it("applies and restores the active-control favicon across release, navigation, 
   const selected = await runCommand({ action: "tabs_select", input: { tabId: pendingSummary.id }, ...commodore });
   expect(selected).toMatchObject({ overlayActive: false, overlayReason: "loading" });
 });
+
+it("migrates legacy 0.1.3 owner-keyed session records to the caller's trusted groupKey", async () => {
+  const tabs = new Map<number, { id: number; groupId: number; title: string; url: string }>([
+    [10, { id: 10, groupId: 77, title: "Legacy Obj Tab", url: "https://example.org/legacy" }],
+    [11, { id: 11, groupId: 88, title: "Other Group Tab", url: "https://example.org/other" }],
+  ]);
+  const groups = new Map<number, { id: number; title: string; color?: string }>([
+    [77, { id: 77, title: "Fleet · 🔎 Legacy", color: "cyan" }],
+    [88, { id: 88, title: "Fleet · Other", color: "cyan" }],
+  ]);
+  let saved: Record<string, unknown> = {
+    fleetChromeTabsStateV1: {
+      nextOpaqueSeq: 5,
+      tabs: [
+        { opaqueId: "fc_legacy_1", chromeTabId: 10, createdByAi: true, owner: "obj", groupedByOwner: "obj" },
+        { opaqueId: "fc_legacy_2", chromeTabId: 11, createdByAi: true, owner: "obj-other", groupedByOwner: "obj-other" },
+      ],
+      groups: [
+        ["obj", { groupId: 77, title: "Fleet · 🔎 Legacy", color: "cyan" }],
+        ["obj-other", { groupId: 88, title: "Fleet · Other", color: "cyan" }],
+      ],
+      participants: [["obj\0commander", "fc_legacy_1"]],
+      lastActiveGroupTitle: "Fleet · 🔎 Legacy",
+    },
+  };
+  vi.stubGlobal("chrome", {
+    tabs: {
+      get: async (id: number) => {
+        const item = tabs.get(id);
+        if (!item) throw new Error("closed");
+        return { ...item };
+      },
+      query: async () => [...tabs.values()].map((t) => ({ ...t })),
+      group: async ({ tabIds, groupId }: { tabIds: number[]; groupId: number }) => {
+        for (const id of tabIds) tabs.get(id)!.groupId = groupId;
+        return groupId;
+      },
+      onRemoved: { addListener: () => {} },
+    },
+    tabGroups: {
+      query: async () => [...groups.values()],
+      get: async (id: number) => {
+        const g = groups.get(id);
+        if (!g) throw new Error("missing");
+        return g;
+      },
+      update: async (id: number, info: { title: string; color?: string }) => { groups.set(id, { id, ...info }); },
+    },
+    storage: { session: { get: async () => saved, set: async (v: Record<string, unknown>) => { saved = structuredClone(v); } } },
+    scripting: { executeScript: vi.fn(async () => [{ result: { ok: true } }]) },
+  });
+  // @ts-expect-error MV3 worker JS module
+  const { runCommand } = await import("../fleet-chrome-extension/tabs.js");
+  const ctx = await runCommand({ action: "tabs_context", input: { all: true }, ...commander });
+  expect(ctx.tabs).toMatchObject([{ id: "fc_legacy_1", title: "Legacy Obj Tab" }]);
+  expect(groups.get(77)?.title).toBe("Fleet · 크롬 · 🔎 Legacy");
+  await expect(runCommand({ action: "tabs_select", input: { tabId: "fc_legacy_1" }, ...commander }))
+    .resolves.toMatchObject({ tabId: "fc_legacy_1", groupTitle: "Fleet · 크롬 · 🔎 Legacy" });
+  // Foreign legacy tab remains blocked.
+  await expect(runCommand({ action: "tabs_select", input: { tabId: "fc_legacy_2" }, ...commander }))
+    .rejects.toThrow("chrome_tab_outside_group");
+});
