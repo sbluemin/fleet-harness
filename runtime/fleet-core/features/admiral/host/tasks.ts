@@ -8,7 +8,8 @@ export const MAX_ADMIRAL_TASK_TITLE = 80;
 export const MAX_ADMIRAL_TASK_DESCRIPTION = 240;
 export const MAX_ADMIRAL_TASK_EMOJI = 16;
 
-export type AdmiralDelegationTaskInput = AdmiralTaskMetadata | { readonly id: string };
+type ExistingTaskRef = { readonly id: string } & Partial<AdmiralTaskMetadata>;
+export type AdmiralDelegationTaskInput = AdmiralTaskMetadata | ExistingTaskRef;
 
 /**
  * `tasks.json`에 저장하는 태스크 원장 레코드.
@@ -43,7 +44,7 @@ export function isSingleEmoji(value: string): boolean {
   return count === 1 && EMOJI_PATTERN.test(trimmed);
 }
 
-export function isExistingTaskRef(input: AdmiralDelegationTaskInput): input is { readonly id: string } {
+export function isExistingTaskRef(input: AdmiralDelegationTaskInput): input is ExistingTaskRef {
   return "id" in input && typeof input.id === "string";
 }
 
@@ -119,7 +120,7 @@ export function isTaskUnresolved(task: Pick<AdmiralTask, "status">): boolean {
 
 /**
  * 실제 위임 원장에서 태스크의 현재 상태·종료 시각·위임 목록·원문 근거를 집계한다.
- * 우선순위: attention(부분 실패·질문·주의) > active(대기·진행) > completed > cancelled.
+ * 우선순위: attention(부분 실패·질문·주의) > active(대기·진행) > cancelled > completed.
  * 완료와 취소 모두 마지막 종료 시각을 `completedAt`으로 기록해 24시간 기본 정리 기준을 통일한다.
  */
 export function deriveAdmiralTask(
@@ -146,22 +147,14 @@ export function deriveAdmiralTask(
       (item) => item.needsAttention || item.status === "waiting_input" || (item.status === "failed" && !item.recoveredBy),
     );
     const hasActive = owned.some((item) => item.status === "queued" || item.status === "working");
-    const completedItems = owned.filter((item) => item.status === "completed");
-    const cancelledItems = owned.filter((item) => item.status === "cancelled");
-
     if (hasAttention) {
       status = "attention";
     } else if (hasActive) {
       status = "active";
-    } else if (completedItems.length > 0) {
-      status = "completed";
-      completedAt = Math.max(...completedItems.map((item) => item.completedAt ?? item.updatedAt));
-    } else if (cancelledItems.length > 0) {
-      status = "cancelled";
-      completedAt = Math.max(...cancelledItems.map((item) => item.completedAt ?? item.updatedAt));
     } else {
-      status = "completed";
-      completedAt = Math.max(...owned.map((item) => item.completedAt ?? item.updatedAt));
+      const terminal = owned.filter((item) => !item.recoveredBy);
+      status = terminal.some((item) => item.status === "cancelled") ? "cancelled" : "completed";
+      completedAt = Math.max(...(terminal.length ? terminal : owned).map((item) => item.completedAt ?? item.updatedAt));
     }
   }
 

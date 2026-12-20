@@ -25,6 +25,7 @@ import { nextRoutineAt } from "../../commodore/shared/routines.js";
 import type { AdmiralCommodorePort, AdmiralObjectivesPort } from "./ports.js";
 import type { AdmiralPersistedState, AdmiralStore } from "./store.js";
 import {
+  type AdmiralDelegationTaskInput,
   MAX_ADMIRAL_TASK_DESCRIPTION,
   MAX_ADMIRAL_TASK_EMOJI,
   MAX_ADMIRAL_TASK_TITLE,
@@ -137,26 +138,10 @@ const taskMetadataSchema = z.object({
   emoji: taskEmojiSchema,
 }).strict();
 
-// Flat single-object schema (no nested anyOf) so Claude, OpenAI, and Antigravity
-// expose every property cleanly while Zod superRefine enforces exact XOR semantics.
-const taskInputSchema = z.object({
-  id: idSchema.optional(),
-  title: taskTitleSchema.optional(),
-  description: taskDescriptionSchema.optional(),
-  emoji: taskEmojiSchema.optional(),
-}).strict().superRefine((value, ctx) => {
-  const hasId = value.id !== undefined;
-  const hasTitle = value.title !== undefined;
-  const hasDescription = value.description !== undefined;
-  const hasEmoji = value.emoji !== undefined;
-  if (hasId && (hasTitle || hasDescription || hasEmoji)) {
-    ctx.addIssue({ code: "custom", path: ["id"], message: "Pass either {id} alone or {title, description, emoji}." });
-    return;
-  }
-  if (!hasId && (!hasTitle || !hasDescription || !hasEmoji)) {
-    ctx.addIssue({ code: "custom", message: "Pass either {id} or {title, description, emoji}." });
-  }
-});
+// Keep the model schema flat. Scope changes can travel with a follow-up.
+const taskInputSchema = taskMetadataSchema.partial().extend({ id: idSchema.optional() })
+  .refine((value) => value.id || (value.title && value.description && value.emoji),
+    { message: "New tasks require title, description and emoji. Extend with id." });
 
 const evidenceSchema = z.object({
   kind: z.enum(["objective", "commodore_reply", "note"]),
@@ -167,12 +152,6 @@ const evidenceSchema = z.object({
 }).strict();
 
 const offset = z.number().int().min(0).max(1_000_000).optional();
-
-function toTaskInput(value: z.output<typeof taskInputSchema>): AdmiralTaskMetadata | { readonly id: string } {
-  return value.id !== undefined
-    ? { id: value.id }
-    : { title: value.title!, description: value.description!, emoji: value.emoji! };
-}
 
 function delegationSummary(item: AdmiralDelegation) {
   const { id, taskId, status, commodoreId, commodoreAlias, attentionReason, recoveredBy } = item;
@@ -336,7 +315,7 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
 
   const delegate = makeTool(
     "admiral_delegate",
-    "Delegate work under one task: {title,description,emoji} (AI summary + 1 emoji) or {id}. Batch parallel Commodores in delegations[]. retryOf requires the failed delegation's task id.",
+    "Send one task to one or more Commodores. New: {title,description,emoji}. Follow-up: {id} plus any revised fields.",
     z.object({
       task: taskInputSchema,
       delegations: z.array(delegationItemSchema).min(1).max(20),
@@ -348,7 +327,7 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
         (item.status !== "completed" && item.status !== "cancelled" && !item.recoveredBy) || deps.store.tracking(item.id).pending);
       if (retained.length + input.delegations.length > MAX_ADMIRAL_DELEGATIONS) return errorResult("delegation_limit");
 
-      const taskInput = toTaskInput(input.task);
+      const taskInput: AdmiralDelegationTaskInput = input.task.id ? { ...input.task, id: input.task.id } : taskMetadataSchema.parse(input.task);
       const taskCheck = deps.store.validateTaskInput(taskInput);
       if (!taskCheck.ok) return errorResult(taskCheck.error);
       if ("id" in taskInput) {
@@ -393,7 +372,7 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
         prepared.push({ ...item, theater, objectives, objective: objectives[0] });
       }
 
-      let resolvedTask: AdmiralTaskMetadata | { readonly id: string } = taskInput;
+      let resolvedTask: AdmiralDelegationTaskInput = taskInput;
       let resolvedTaskId: string | undefined = "id" in taskInput ? taskInput.id : undefined;
       const delegated: {
         readonly index: number;
@@ -671,6 +650,7 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
       if (hasDelegationUpdate) {
         const current = deps.store.getDelegation(input.delegationId!);
         if (!current || isClearedDelegation(current, state)) return errorResult("unknown_delegation");
+        if (input.taskId && current.taskId !== input.taskId) return errorResult("task_mismatch");
         if (current.recoveredBy) return errorResult("delegation_closed");
         if ((current.status === "completed" || current.status === "cancelled") && (input.objectiveId || input.objectiveIds?.length)) {
           return errorResult("delegation_closed");

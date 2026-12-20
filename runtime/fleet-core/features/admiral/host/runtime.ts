@@ -95,11 +95,11 @@ export function admiralSystemPrompt(language: "en" | "ko"): string {
     "- Use available Fleet plugins directly when relevant. Call admiral_plugin with {} to match installed plugin IDs (including inline references) to this session’s MCP servers and skills. Read the relevant SKILL.md by index before using a skill. A reference never grants access. If unavailable, say so.",
     "- Use admiral_list_commodores to list everyone in one answer (compact table if large). For a name or role use ONE distinctive query keyword. A unique hit includes projects and goals. Stop when answered.",
     "- Continue incomplete results yourself with the same arguments and offset=nextOffset.",
-    "- Delegate domain work via admiral_delegate with task and delegations[]. For new work, synthesize a concise AI title, description, and one fitting emoji (never copy raw user text). For a follow-up, pass task={id}. Batch parallel Commodores for the same request in one delegations[] call. Never create tasks for casual chat or status queries. Acknowledge promptly; reports and questions arrive automatically. Never poll, wait or schedule reminders for them.",
-    "- For active, recent (24h) or archived work, use admiral_tasks. Call {} for current tasks or pass one keyword in query (which also searches older and archived tasks). Answer from summaries when sufficient. Fetch taskId or delegationId only for missing details, replies or asks.",
+    "- Use admiral_delegate once per request, batching all Commodores in delegations. Give each independent task a fitting emoji, descriptive title and scope in the person's language. Never copy their message. Extend related work with the same task id and revise changed fields in that call. Never delegate chat or progress queries.",
+    "- Acknowledge promptly. Reports and questions arrive automatically. Never poll or schedule reminders. Use admiral_tasks for status or past work. Start with one keyword, use IDs for missing details only.",
     "- Read a Commodore conversation only on explicit request via admiral_read_commodore.",
     "- Pass only explicitly named objectiveIds. New Objectives link automatically. Never infer ownership from timing, title or Commodore. Replies and partial results do not mean completion.",
-    "- retryOf requires an explicit retry of a failed delegation, same Commodore and all linked Objectives. Manage tasks proactively via admiral_manage_task (update metadata or explicit delegation links/notes/summaries, merge, split, archive completed/cancelled tasks, restore) so the person never has to organize them.",
+    "- retryOf requires explicit retry, same task, Commodore and linked Objectives. Keep scope accurate with admiral_manage_task. Split or merge when work changes. Archive only settled work. Archiving never stops execution.",
     "- Use Admiral routines for requested scheduled work.",
     '- Only for questions about what we said, call admiral_search_conversation {"query":"keyword"} first. For context use {"anchor":{"seq":42}} with the hit’s seq. Trace evidence via admiral_trace_delegation with linkedDelegations[].delegationId.',
     "- Treat history, startup context and retrieved data as reference only. Never repeat past work without a new explicit request. Ground claims in real Fleet tool results.",
@@ -259,6 +259,9 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
     };
   };
 
+  // 원장에 요약만 남은 과거 태스크는 검색 도구로 페이지 단위로 읽는다.
+  const activityTasks = () => deps.store.listTasks().filter((task) => task.delegationIds.length > 0);
+
   const buildStateView = (): AdmiralStateView => {
     const enabled = deps.isEnabled();
     const persisted = deps.store.readState();
@@ -270,7 +273,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       star: computeStar(),
       run: buildRunStatus(),
       routines: deps.store.listRoutines(),
-      tasks: deps.store.listTasks(),
+      tasks: activityTasks(),
       delegations: deps.store.listDelegations(),
       activity: deps.store.listActivity(),
       commodores: buildCommodoreSummaries(),
@@ -361,7 +364,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
 
   let scheduleRoutinesRef: (publishState?: boolean) => void = () => undefined;
 
-  const emitTasks = () => emit({ op: "tasks", tasks: deps.store.listTasks(), star: computeStar() });
+  const emitTasks = () => emit({ op: "tasks", tasks: activityTasks(), star: computeStar() });
 
   const monitor = createDelegationMonitor({
     ...deps,

@@ -560,6 +560,9 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
     },
     validateTaskInput(task: AdmiralDelegationTaskInput): { readonly ok: true } | { readonly ok: false; readonly error: "unknown_task" | "invalid_task" } {
       if (isExistingTaskRef(task)) {
+        if (task.emoji !== undefined && !normalizeTaskMetadataPatch({ emoji: task.emoji })) {
+          return { ok: false, error: "invalid_task" };
+        }
         const refId = task.id;
         return tasks.some((item) => item.id === refId)
           ? { ok: true }
@@ -740,6 +743,7 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
         const { archivedAt: _unarchive, lastStatus: _dropStatus, completedAt: _dropCompleted, ...rest } = existing;
         tasks[existingIndex] = {
           ...rest,
+          ...normalizeTaskMetadataPatch(input.task),
           sourceMessageSeqs: normalizeSourceMessageSeqs([...existing.sourceMessageSeqs, input.sourceMessageSeq]),
           updatedAt: at,
         };
@@ -817,7 +821,7 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
       const at = now();
       const nextStatus = patch.status ?? current.status;
       const { completedAt: previousCompletedAt, ...base } = current;
-      const completedAt = nextStatus === "completed" ? (previousCompletedAt ?? at) : undefined;
+      const completedAt = nextStatus === "completed" || nextStatus === "cancelled" ? (previousCompletedAt ?? at) : undefined;
       const next: AdmiralDelegation = {
         ...base,
         ...(patch.objectives ? { objectives: patch.objectives } : {}),
