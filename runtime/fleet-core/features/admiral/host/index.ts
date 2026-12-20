@@ -30,6 +30,10 @@ export interface AdmiralFeatureDeps extends AdmiralReferencePorts {
 
 export function createAdmiralFeature(deps: AdmiralFeatureDeps) {
   const isEnabled = () => (deps.experiments?.read() ?? DEFAULT_EXPERIMENT_SETTINGS).admiral === true;
+  const isStyleEnabled = () => {
+    const exp = deps.experiments?.read() ?? DEFAULT_EXPERIMENT_SETTINGS;
+    return exp.admiral === true || exp.theWorld === true;
+  };
   const releaseChannel = deps.events.registerSseChannel(ADMIRAL_CHANNEL);
   const ownedAgent = deps.agentHost ? null : deps.agentDeps ? createConsoleResidentAgentHost(deps.agentDeps) : null;
   const agent = deps.agentHost ?? ownedAgent;
@@ -60,6 +64,7 @@ export function createAdmiralFeature(deps: AdmiralFeatureDeps) {
 
   const routes = createAdmiralRoutes({
     isEnabled,
+    isStyleEnabled,
     store,
     runtime,
     http: deps.http,

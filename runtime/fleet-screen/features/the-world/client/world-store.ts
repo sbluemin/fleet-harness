@@ -1,12 +1,23 @@
 import { useCallback, useSyncExternalStore } from "react";
 
-import { isIdentityTone, type IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
+import {
+  ADMIRAL_STYLE_LEGACY_STORAGE_KEY,
+  DEFAULT_ADMIRAL_STYLE,
+  areAdmiralStylesEqual,
+  sanitizeAdmiralStyle,
+} from "@fleet-console/protocol/features/admiral/shared/contracts";
+import { type IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
 import { subscribe as subscribeConsoleStore } from "../../../core/client/src/integration/store.js";
 import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
 import { getOptionalScreenStorage } from "../../../core/client/src/runtime/screen-runtime.js";
 import type { KeyValueStore, ScreenStorage } from "../../../core/client/src/runtime/screen-storage.js";
 import { getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
+import {
+  readAdmiralStyle,
+  subscribeAdmiral,
+  updateAdmiralStyle,
+} from "../../admiral/client/admiral-state.js";
 import {
   isWorldAdmiralHat,
   sanitizeWorldCommodoreGifts,
@@ -15,10 +26,8 @@ import {
 import type {
   WorldActorEmote,
   WorldActorPanelMode,
-  WorldAdmiralCape,
   WorldAdmiralHat,
   WorldAdmiralStyle,
-  WorldAdmiralTrail,
   WorldCameraMode,
   WorldChoreographyCommand,
   WorldChoreographyKind,
@@ -120,11 +129,10 @@ export function isWorldForegroundLifecycle(lifecycle: WorldLifecycleState): bool
 export function resolveWorldForegroundContext(lifecycle: WorldLifecycleState): WorldForegroundContext {
   return isWorldForegroundLifecycle(lifecycle) ? "world" : "console";
 }
-// 기기 선호 10키 (`storage.device`)
+// 기기 선호 9키 (`storage.device`; 제독 외형은 `admiral/state.json` 공유 스토어에서 동기화)
 const SOUND_MUTED_STORAGE_KEY = "fleet.theWorld.soundMuted.v1";
 const BGM_ENABLED_STORAGE_KEY = "fleet.theWorld.bgmEnabled.v1";
 const WEATHER_MODE_STORAGE_KEY = "fleet.theWorld.weatherMode.v2";
-const ADMIRAL_STYLE_STORAGE_KEY = "fleet.theWorld.admiralStyle.v2";
 const AURORA_ENABLED_STORAGE_KEY = "fleet.theWorld.auroraEnabled.v1";
 const AMBIENT_CHAT_COLLAPSED_STORAGE_KEY = "fleet.theWorld.ambientChatCollapsed.v1";
 const MINIMAP_COLLAPSED_STORAGE_KEY = "fleet.theWorld.minimapCollapsed.v1";
@@ -159,7 +167,6 @@ interface DeviceWorldPrefs {
   soundMuted: boolean;
   bgmEnabled: boolean;
   weatherMode: WorldWeatherMode;
-  admiralStyle: WorldAdmiralStyle;
   auroraEnabled: boolean;
   ambientChatCollapsed: boolean;
   minimapCollapsed: boolean;
@@ -172,7 +179,6 @@ const DEFAULT_DEVICE_PREFS: DeviceWorldPrefs = {
   soundMuted: false,
   bgmEnabled: false,
   weatherMode: "snow",
-  admiralStyle: { tone: "amber", hat: "admiral", cape: "starlight", trail: "stardust" },
   auroraEnabled: true,
   ambientChatCollapsed: false,
   minimapCollapsed: false,
@@ -230,13 +236,6 @@ const WORLD_STAMP_ID_SET: ReadonlySet<string> = new Set(WORLD_STAMP_IDS);
 function isWorldStampId(value: unknown): value is WorldStampId {
   return typeof value === "string" && WORLD_STAMP_ID_SET.has(value);
 }
-
-const DEFAULT_ADMIRAL_STYLE: WorldAdmiralStyle = {
-  tone: "amber",
-  hat: "admiral",
-  cape: "starlight",
-  trail: "stardust",
-};
 
 function isVillageBiome(value: unknown): value is WorldVillageBiome {
   return value === "meadow" || value === "sakura" || value === "citadel" || value === "autumn" || value === "snow";
@@ -380,24 +379,6 @@ function persistDisplayContrast(contrast: WorldDisplayContrast): void {
   } catch {
     // 저장소 접근 불가 환경에서는 메모리 상태만 유지한다.
   }
-}
-
-function isAdmiralHat(value: unknown): value is WorldAdmiralHat {
-  return isWorldAdmiralHat(value);
-}
-
-function isAdmiralCape(value: unknown): value is WorldAdmiralCape {
-  return (
-    value === "starlight"
-    || value === "hero"
-    || value === "forest"
-    || value === "aurora"
-    || value === "none"
-  );
-}
-
-function isAdmiralTrail(value: unknown): value is WorldAdmiralTrail {
-  return value === "stardust" || value === "sakura" || value === "rainbow" || value === "none";
 }
 
 function readInitialUnlockedStamps(store: KeyValueStore | null): readonly WorldStampId[] {
@@ -680,32 +661,6 @@ function persistWeatherMode(mode: WorldWeatherMode): void {
   updateDevicePref("weatherMode", mode);
   try {
     readDeviceStorage()?.set(WEATHER_MODE_STORAGE_KEY, mode);
-  } catch {
-    // 저장소 접근 불가 환경에서는 메모리 상태만 유지한다.
-  }
-}
-
-function readInitialAdmiralStyle(store: KeyValueStore | null): WorldAdmiralStyle {
-  try {
-    const raw = store?.get(ADMIRAL_STYLE_STORAGE_KEY) ?? null;
-    if (!raw) return DEFAULT_ADMIRAL_STYLE;
-    const parsed = JSON.parse(raw) as Record<string, unknown> | null;
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return DEFAULT_ADMIRAL_STYLE;
-    return {
-      tone: isIdentityTone(parsed.tone) ? parsed.tone : DEFAULT_ADMIRAL_STYLE.tone,
-      hat: isAdmiralHat(parsed.hat) ? parsed.hat : DEFAULT_ADMIRAL_STYLE.hat,
-      cape: isAdmiralCape(parsed.cape) ? parsed.cape : DEFAULT_ADMIRAL_STYLE.cape,
-      trail: isAdmiralTrail(parsed.trail) ? parsed.trail : DEFAULT_ADMIRAL_STYLE.trail,
-    };
-  } catch {
-    return DEFAULT_ADMIRAL_STYLE;
-  }
-}
-
-function persistAdmiralStyle(style: WorldAdmiralStyle): void {
-  updateDevicePref("admiralStyle", style);
-  try {
-    readDeviceStorage()?.set(ADMIRAL_STYLE_STORAGE_KEY, JSON.stringify(style));
   } catch {
     // 저장소 접근 불가 환경에서는 메모리 상태만 유지한다.
   }
@@ -1071,7 +1026,6 @@ function readDeviceWorldPrefs(store: KeyValueStore | null): DeviceWorldPrefs {
     soundMuted: readInitialSoundMuted(store),
     bgmEnabled: readInitialBgmEnabled(store),
     weatherMode: readInitialWeatherMode(store),
-    admiralStyle: readInitialAdmiralStyle(store),
     auroraEnabled: readInitialAuroraEnabled(store),
     ambientChatCollapsed: readInitialAmbientChatCollapsed(store),
     minimapCollapsed: readInitialMinimapCollapsed(store),
@@ -1143,7 +1097,7 @@ function createInitialWorldState(server: ServerStore | null, prefs: DeviceWorldP
     photoFov: DEFAULT_PHOTO_FOV,
     sittingAtCampfire: false,
     weatherMode: prefs.weatherMode,
-    admiralStyle: prefs.admiralStyle,
+    admiralStyle: readAdmiralStyle(),
     villageBiomes: readInitialVillageBiomes(serverStore),
     villageLandmarks: readInitialVillageLandmarks(serverStore),
     villageEmblems: readInitialVillageEmblems(serverStore),
@@ -1252,14 +1206,16 @@ function disposeWorldBucket(bucket: WorldBucket): void {
 
 function syncDevicePrefsIntoBucket(bucket: WorldBucket): void {
   const prefs = ensureDevicePrefsHydrated();
-  if (bucket.devicePrefsRevision === devicePrefsRevision) return;
+  const sharedAdmiralStyle = readAdmiralStyle();
+  const styleChanged = !areAdmiralStylesEqual(bucket.state.admiralStyle, sharedAdmiralStyle);
+  if (bucket.devicePrefsRevision === devicePrefsRevision && !styleChanged) return;
   bucket.devicePrefsRevision = devicePrefsRevision;
   const s = bucket.state;
   if (
-    s.soundMuted === prefs.soundMuted
+    !styleChanged
+    && s.soundMuted === prefs.soundMuted
     && s.bgmEnabled === prefs.bgmEnabled
     && s.weatherMode === prefs.weatherMode
-    && s.admiralStyle === prefs.admiralStyle
     && s.auroraEnabled === prefs.auroraEnabled
     && s.ambientChatCollapsed === prefs.ambientChatCollapsed
     && s.minimapCollapsed === prefs.minimapCollapsed
@@ -1274,7 +1230,7 @@ function syncDevicePrefsIntoBucket(bucket: WorldBucket): void {
     soundMuted: prefs.soundMuted,
     bgmEnabled: prefs.bgmEnabled,
     weatherMode: prefs.weatherMode,
-    admiralStyle: prefs.admiralStyle,
+    admiralStyle: sharedAdmiralStyle,
     auroraEnabled: prefs.auroraEnabled,
     ambientChatCollapsed: prefs.ambientChatCollapsed,
     minimapCollapsed: prefs.minimapCollapsed,
@@ -1310,6 +1266,19 @@ function ensureConsoleSwitchWatcher(): void {
     });
   } catch {
     /* partial mock of integration/store in isolated tests */
+  }
+  try {
+    subscribeAdmiral(() => {
+      const nextStyle = readAdmiralStyle();
+      for (const [bucket, server] of [...liveWorldBuckets.entries()]) {
+        if (bucket.disposed) continue;
+        if (areAdmiralStylesEqual(bucket.state.admiralStyle, nextStyle)) continue;
+        bucket.state = { ...bucket.state, admiralStyle: nextStyle };
+        emitBucket(bucket, server);
+      }
+    });
+  } catch {
+    /* partial mock in isolated tests */
   }
 }
 
@@ -2543,27 +2512,25 @@ export function resetWarRoomViewState(): void {
 }
 
 export function setAdmiralStyle(patch: Partial<WorldAdmiralStyle>): void {
-  const nextTone = patch.tone !== undefined && isIdentityTone(patch.tone) ? patch.tone : storeRef.state.admiralStyle.tone;
-  const nextHat = patch.hat !== undefined && isAdmiralHat(patch.hat) ? patch.hat : storeRef.state.admiralStyle.hat;
-  const nextCape = patch.cape !== undefined && isAdmiralCape(patch.cape) ? patch.cape : storeRef.state.admiralStyle.cape;
-  const nextTrail = patch.trail !== undefined && isAdmiralTrail(patch.trail) ? patch.trail : storeRef.state.admiralStyle.trail;
-  if (
-    nextTone === storeRef.state.admiralStyle.tone
-    && nextHat === storeRef.state.admiralStyle.hat
-    && nextCape === storeRef.state.admiralStyle.cape
-    && nextTrail === storeRef.state.admiralStyle.trail
-  ) {
+  const current = readAdmiralStyle();
+  const nextStyle: WorldAdmiralStyle = sanitizeAdmiralStyle(
+    {
+      tone: patch.tone ?? current.tone,
+      hat: patch.hat ?? current.hat,
+      cape: patch.cape ?? current.cape,
+      trail: patch.trail ?? current.trail,
+    },
+    current,
+  );
+  if (areAdmiralStylesEqual(current, nextStyle) && areAdmiralStylesEqual(storeRef.state.admiralStyle, nextStyle)) {
     return;
   }
-  const nextStyle: WorldAdmiralStyle = {
-    tone: nextTone,
-    hat: nextHat,
-    cape: nextCape,
-    trail: nextTrail,
-  };
-  persistAdmiralStyle(nextStyle);
-  storeRef.state = { ...storeRef.state, admiralStyle: nextStyle };
-  emit();
+  ensureConsoleSwitchWatcher();
+  void updateAdmiralStyle(patch);
+  if (!areAdmiralStylesEqual(storeRef.state.admiralStyle, nextStyle)) {
+    storeRef.state = { ...storeRef.state, admiralStyle: nextStyle };
+    emit();
+  }
 }
 
 export function openGazette(): void {
@@ -2817,7 +2784,7 @@ export function toggleBgm(): void {
 
 export function setCommodoreGift(commodoreId: string, hat: WorldAdmiralHat | null): void {
   if (!commodoreId) return;
-  if (hat !== null && !isAdmiralHat(hat)) return;
+  if (hat !== null && !isWorldAdmiralHat(hat)) return;
   const current = storeRef.state.commodoreGifts[commodoreId] ?? null;
   if (current === hat) return;
   const next: Record<string, WorldAdmiralHat> = { ...storeRef.state.commodoreGifts };
@@ -4015,9 +3982,9 @@ export function resetWorldProgressData(): void {
       }
     }
   }
-  updateDevicePref("admiralStyle", DEFAULT_ADMIRAL_STYLE);
+  void updateAdmiralStyle(DEFAULT_ADMIRAL_STYLE);
   try {
-    readDeviceStorage()?.set(ADMIRAL_STYLE_STORAGE_KEY, null);
+    readDeviceStorage()?.set(ADMIRAL_STYLE_LEGACY_STORAGE_KEY, null);
   } catch {
     // 저장소 접근 불가 환경에서는 메모리 상태만 초기화한다.
   }

@@ -9,10 +9,15 @@ import type { RouteHandler } from "@fleet-console/infra/http/routing";
 import {
   ADMIRAL_API_PATHS,
   ADMIRAL_REPORT_LEVELS,
+  IDENTITY_TONES,
+  type AdmiralStylePatch,
   type AdmiralTaskHistoryPage,
   isTaskVisibleByDefault,
   MAX_ADMIRAL_TRANSCRIPT_PAGE,
   MAX_ADMIRAL_TRANSCRIPT_TEXT,
+  WORLD_ADMIRAL_CAPES,
+  WORLD_ADMIRAL_HATS,
+  WORLD_ADMIRAL_TRAILS,
 } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import { AGENT_EFFORTS } from "@fleet-console/protocol/features/models/shared/models";
 import { isExperimentModelId } from "@fleet-console/protocol/features/settings/shared/experiments";
@@ -31,6 +36,8 @@ export interface AdmiralRoute {
 
 export interface AdmiralRoutesDeps extends AdmiralReferencePorts {
   readonly isEnabled: () => boolean;
+  /** 제독 아바타 스타일 API 활성 여부 (`experiments.admiral || experiments.theWorld`). 생략 시 `isEnabled`를 따른다. */
+  readonly isStyleEnabled?: () => boolean;
   readonly store: AdmiralStore;
   readonly runtime: AdmiralRuntime;
   readonly http: HttpPort;
@@ -65,6 +72,16 @@ const routineToggleSchema = z.object({
 const routineRemoveSchema = z.object({
   routineId: z.string().min(1).max(128),
 }).strict();
+const styleUpdateSchema = z.object({
+  tone: z.enum(IDENTITY_TONES).optional(),
+  hat: z.enum(WORLD_ADMIRAL_HATS).optional(),
+  cape: z.enum(WORLD_ADMIRAL_CAPES).optional(),
+  trail: z.enum(WORLD_ADMIRAL_TRAILS).optional(),
+  ifUnset: z.boolean().optional(),
+}).strict().refine(
+  (data) => data.tone !== undefined || data.hat !== undefined || data.cape !== undefined || data.trail !== undefined,
+  { message: "at least one style field is required" },
+);
 const emptySchema = z.object({}).strict();
 
 function routeErrorStatus(code: string): number {
@@ -132,8 +149,49 @@ export function createAdmiralRoutes(deps: AdmiralRoutesDeps): readonly AdmiralRo
   };
 
   const imageQuery = z.object({ messageId: z.uuid(), attachmentId: z.uuid() }).strict();
+  const isStyleEnabled = deps.isStyleEnabled ?? deps.isEnabled;
   const path = ADMIRAL_API_PATHS.attachment;
+  const stylePath = ADMIRAL_API_PATHS.style;
   return [
+    {
+      path: stylePath,
+      catalog: [
+        { method: "GET", path: stylePath, summary: "Read shared Admiral avatar style persisted in admiral/state.json.", category: "Admiral", gate: "origin-strict", transport: "http" },
+        { method: "POST", path: stylePath, summary: "Update shared Admiral avatar style in admiral/state.json and broadcast live SSE sync.", category: "Admiral", gate: "origin-write", transport: "http" },
+      ],
+      handler: async ({ req, res, pathname }) => {
+        if (pathname !== stylePath) return false;
+        const reject = (status: number, error: string) => {
+          deps.http.writeJson(res, status, { error });
+          return true;
+        };
+        if (req.method !== "GET" && req.method !== "POST") return reject(405, "method_not_allowed");
+        if (!deps.security.isTerminalAuthorized(req)) return reject(401, "unauthorized");
+        if (!isStyleEnabled()) return reject(403, "admiral_disabled");
+        if (req.method === "GET") {
+          deps.http.writeJson(res, 200, deps.runtime.readStyle());
+          return true;
+        }
+        const raw = await deps.http.readJsonBody<unknown>(req);
+        const parsed = styleUpdateSchema.safeParse(raw ?? {});
+        if (!parsed.success) return reject(400, "invalid_request");
+        const { ifUnset, tone, hat, cape, trail } = parsed.data;
+        const patch: AdmiralStylePatch = {
+          ...(tone !== undefined ? { tone } : {}),
+          ...(hat !== undefined ? { hat } : {}),
+          ...(cape !== undefined ? { cape } : {}),
+          ...(trail !== undefined ? { trail } : {}),
+        };
+        try {
+          deps.http.writeJson(res, 200, deps.runtime.setStyle(patch, ifUnset ? { ifUnset: true } : undefined));
+        } catch (error) {
+          const code = error instanceof Error ? error.message : "admiral_failed";
+          const status = routeErrorStatus(code);
+          deps.http.writeJson(res, status, { error: status === 500 ? "admiral_failed" : code });
+        }
+        return true;
+      },
+    },
     {
       path,
       catalog: [{ method: "GET", path, summary: "Read a preserved Admiral message image.", category: "Admiral", gate: "origin-strict", transport: "http" }],

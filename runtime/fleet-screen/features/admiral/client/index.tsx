@@ -57,7 +57,6 @@ const admiralConversationSurface: ConversationSurfaceDescriptor = {
           state={starState}
           activity={state?.run.step ?? null}
           attentionTone={attentionTone}
-          hat="crown"
           size={80}
           decorative
           testId="admiral-header-avatar"

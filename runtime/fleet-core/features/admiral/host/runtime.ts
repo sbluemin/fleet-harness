@@ -21,12 +21,15 @@ import type {
   AdmiralRunStatus,
   AdmiralStarStatus,
   AdmiralStateView,
+  AdmiralStylePatch,
+  AdmiralStyleResponse,
   AdmiralTranscriptEntry,
 } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import {
   ADMIRAL_BROWSER_SCOPE_ID,
   ADMIRAL_CHANNEL,
   ADMIRAL_DEFAULT_COORDINATES,
+  DEFAULT_ADMIRAL_STYLE,
   deriveAdmiralStarState,
   isTaskVisibleByDefault,
   FLEET_ADMIRAL_TOOL_GROUP,
@@ -291,6 +294,8 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       reportLevel: persisted.reportLevel,
       coordinates: persisted.coordinates,
       defaults: ADMIRAL_DEFAULT_COORDINATES,
+      style: persisted.style ?? DEFAULT_ADMIRAL_STYLE,
+      stylePersisted: persisted.style !== undefined,
       star: computeStar(),
       run: buildRunStatus(),
       routines: deps.store.listRoutines(),
@@ -999,6 +1004,21 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
 
   return {
     stateView: buildStateView,
+    readStyle(): AdmiralStyleResponse {
+      return deps.store.readStyle();
+    },
+    setStyle(patch: AdmiralStylePatch, options?: { readonly ifUnset?: boolean }): AdmiralStyleResponse {
+      const { response, changed } = deps.store.setStyle(patch, options);
+      if (changed) {
+        emit({
+          op: "style",
+          style: response.style,
+          persisted: response.persisted,
+          updatedAt: response.updatedAt,
+        });
+      }
+      return response;
+    },
     setLanguage(language: "en" | "ko"): void {
       applyLanguage(language);
     },

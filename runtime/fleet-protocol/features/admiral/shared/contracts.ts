@@ -7,6 +7,16 @@
 
 import type { AgentEffort } from "../../models/shared/models.js";
 import {
+  IDENTITY_TONES,
+  isIdentityTone,
+  type IdentityTone,
+} from "../../workspace/shared/identity-tones.js";
+import {
+  WORLD_ADMIRAL_HATS,
+  isWorldAdmiralHat,
+  type WorldAdmiralHat,
+} from "../../workspace/shared/avatars.js";
+import {
   MAX_ROUTINES,
   type CommodoreContextDetail,
   type CommodoreMessageReference,
@@ -15,6 +25,80 @@ import {
   type RoutineSchedule,
   type RoutineUpdate,
 } from "../../commodore/shared/contracts/types.js";
+
+export { IDENTITY_TONES, isIdentityTone, WORLD_ADMIRAL_HATS, isWorldAdmiralHat };
+export type { IdentityTone, WorldAdmiralHat };
+
+export const WORLD_ADMIRAL_CAPES = ["starlight", "hero", "forest", "aurora", "none"] as const;
+export type WorldAdmiralCape = (typeof WORLD_ADMIRAL_CAPES)[number];
+
+export const WORLD_ADMIRAL_TRAILS = ["stardust", "sakura", "rainbow", "none"] as const;
+export type WorldAdmiralTrail = (typeof WORLD_ADMIRAL_TRAILS)[number];
+
+export function isWorldAdmiralCape(value: unknown): value is WorldAdmiralCape {
+  return (
+    value === "starlight"
+    || value === "hero"
+    || value === "forest"
+    || value === "aurora"
+    || value === "none"
+  );
+}
+
+export function isWorldAdmiralTrail(value: unknown): value is WorldAdmiralTrail {
+  return (
+    value === "stardust"
+    || value === "sakura"
+    || value === "rainbow"
+    || value === "none"
+  );
+}
+
+/** 더 월드와 콘솔 제독 아바타가 `admiral/state.json`에서 함께 읽고 쓰는 제독 외형 설정. */
+export interface AdmiralStyle {
+  readonly tone: IdentityTone;
+  readonly hat: WorldAdmiralHat;
+  readonly cape: WorldAdmiralCape;
+  readonly trail: WorldAdmiralTrail;
+}
+
+export type AdmiralStylePatch = Partial<AdmiralStyle>;
+
+export const ADMIRAL_STYLE_LEGACY_STORAGE_KEY = "fleet.theWorld.admiralStyle.v2" as const;
+
+export const DEFAULT_ADMIRAL_STYLE: AdmiralStyle = Object.freeze({
+  tone: "amber",
+  hat: "admiral",
+  cape: "starlight",
+  trail: "stardust",
+});
+
+export function sanitizeAdmiralStyle(
+  raw: unknown,
+  fallback: AdmiralStyle = DEFAULT_ADMIRAL_STYLE,
+): AdmiralStyle {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    return fallback;
+  }
+  const record = raw as Record<string, unknown>;
+  return {
+    tone: isIdentityTone(record.tone) ? record.tone : fallback.tone,
+    hat: isWorldAdmiralHat(record.hat) ? record.hat : fallback.hat,
+    cape: isWorldAdmiralCape(record.cape) ? record.cape : fallback.cape,
+    trail: isWorldAdmiralTrail(record.trail) ? record.trail : fallback.trail,
+  };
+}
+
+export function areAdmiralStylesEqual(a: AdmiralStyle, b: AdmiralStyle): boolean {
+  return a.tone === b.tone && a.hat === b.hat && a.cape === b.cape && a.trail === b.trail;
+}
+
+export interface AdmiralStyleResponse {
+  readonly style: AdmiralStyle;
+  /** `state.json`에 스타일이 명시적으로 저장되었는지 여부(1회 localStorage 이관 판별용). */
+  readonly persisted: boolean;
+  readonly updatedAt: number;
+}
 
 export const ADMIRAL_CHANNEL = "admiral" as const;
 export const FLEET_ADMIRAL_TOOL_GROUP = "fleet-admiral" as const;
@@ -33,6 +117,7 @@ export const ADMIRAL_DEFAULT_REPORT_LEVEL: AdmiralReportLevel = "milestones";
 
 export const ADMIRAL_API_PATHS = {
   state: "/api/v1/admiral/state",
+  style: "/api/v1/admiral/style",
   taskHistory: "/api/v1/admiral/task-history",
   transcript: "/api/v1/admiral/transcript",
   message: "/api/v1/admiral/message",
@@ -316,6 +401,8 @@ export interface AdmiralStateView {
   readonly language: "en" | "ko";
   readonly coordinates: AdmiralCoordinates | null;
   readonly defaults: AdmiralCoordinates;
+  readonly style?: AdmiralStyle;
+  readonly stylePersisted?: boolean;
   readonly star: AdmiralStarStatus;
   readonly run: AdmiralRunStatus;
   readonly routines: readonly AdmiralRoutine[];
@@ -330,6 +417,7 @@ export interface AdmiralStateView {
 export type AdmiralEvent =
   | { readonly op: "tasks"; readonly historyCount: number; readonly tasks: readonly AdmiralTask[]; readonly star: AdmiralStarStatus }
   | { readonly op: "state"; readonly state: AdmiralStateView }
+  | { readonly op: "style"; readonly style: AdmiralStyle; readonly persisted: boolean; readonly updatedAt: number }
   | { readonly op: "transcript"; readonly entry: AdmiralTranscriptEntry; readonly lastAcknowledgedAt?: number }
   | { readonly op: "live"; readonly event: AdmiralLiveEvent }
   | { readonly op: "run"; readonly run: AdmiralRunStatus; readonly star: AdmiralStarStatus }

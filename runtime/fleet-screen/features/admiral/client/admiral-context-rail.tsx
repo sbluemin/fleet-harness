@@ -286,7 +286,6 @@ const AdmiralContextRail: ContextRailProvider = ({ scope, children }) => {
         state={starState}
         activity={state?.run.step ?? null}
         attentionTone={attentionTone}
-        hat="crown"
         size={26}
         decorative
         testId="admiral-rail-avatar"

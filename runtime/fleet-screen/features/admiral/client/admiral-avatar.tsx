@@ -6,10 +6,16 @@ import {
   updateAdmiral3DCanvas,
   type Admiral3DSpec,
 } from "./admiral-3d-renderer.js";
-import type { AdmiralAttentionTone, AdmiralAvatarHat, AdmiralStarTrick } from "./admiral-3d-glsl.js";
+import type {
+  AdmiralAttentionTone,
+  AdmiralAvatarCape,
+  AdmiralAvatarHat,
+  AdmiralStarTrick,
+} from "./admiral-3d-glsl.js";
+import { useAdmiralStyle } from "./admiral-state.js";
 import "./admiral-avatar.css";
 
-export type { AdmiralAttentionTone, AdmiralAvatarHat, AdmiralStarTrick };
+export type { AdmiralAttentionTone, AdmiralAvatarCape, AdmiralAvatarHat, AdmiralStarTrick };
 
 export interface AdmiralAvatarProps {
   /** 작업 상태 (`idle` | `working` | `complete` | `attention`). */
@@ -20,10 +26,12 @@ export interface AdmiralAvatarProps {
   readonly attentionTone?: AdmiralAttentionTone;
   /** 한 변(px). 사이드바 20, 카드레일 26, 앵커 40~44, 상단 아바타 헤더 80 등. 기본값 40. */
   readonly size?: number;
-  /** 모자 종류. 기본값은 황금 왕관(`"crown"`, `uHat == 1`). */
+  /** 모자 종류. 생략 시 공유 제독 스타일 스토어의 `hat`을 따른다. */
   readonly hat?: AdmiralAvatarHat;
-  /** 별빛 본체 톤. 기본값 `"amber"` (더 월드 별빛 요정 골드-옐로우). */
+  /** 별빛 본체 톤. 생략 시 공유 제독 스타일 스토어의 `tone`을 따른다. */
   readonly tone?: IdentityTone;
+  /** 망토 종류. 생략 시 공유 제독 스타일 스토어의 `cape`를 따른다. */
+  readonly cape?: AdmiralAvatarCape;
   /** 접근성 이름. `decorative`가 아니면 `role="img"`와 `aria-label`로 노출한다. */
   readonly label?: string;
   /** 감싼 버튼 등이 이미 접근성 이름을 제공하면 `true`로 중복 낭독을 막는다. */
@@ -33,10 +41,11 @@ export interface AdmiralAvatarProps {
 }
 
 /**
- * 더 월드 3D 별빛 요정(`ACTOR_KIND == 2`) + 황금 왕관(`hat="crown"`) Admiral 아바타.
+ * 더 월드 3D 별빛 요정(`ACTOR_KIND == 2`) + 공유 제독 스타일(5종 모자 · 8종 톤 · 5종 망토) Admiral 아바타.
  *
  * 공용 오프스크린 WebGL2 렌더러(`admiral-3d-renderer.ts`)를 공유해 사이드바·카드레일·상단 헤더 등
  * 여러 크기의 인스턴스를 효율적으로 복사 렌더링하며, 작업 4상태 모션과 대기 중 랜덤 역동 트릭 5종을 재생한다.
+ * `hat`, `tone`, `cape` prop을 생략하면 공유 제독 스타일 스토어를 실시간 구독하고, 명시적 prop 전달 시 override를 존중한다.
  * 렌더러 소유 관찰 속성(`data-star-trick`, `data-star-trick-count`, `data-star-renderer`,
  * `data-star-phase`, `data-star-motion`, `data-star-frames`)은 React 리렌더와 충돌하지 않도록
  * 렌더러가 상태·트릭 전환 시점에만 갱신한다.
@@ -46,23 +55,29 @@ export function AdmiralAvatar({
   activity = null,
   attentionTone = "warn",
   size = 40,
-  hat = "crown",
-  tone = "amber",
+  hat,
+  tone,
+  cape,
   label,
   decorative,
   testId = "admiral-avatar",
   className,
 }: AdmiralAvatarProps) {
+  const sharedStyle = useAdmiralStyle();
+  const resolvedHat = hat ?? sharedStyle.hat;
+  const resolvedTone = tone ?? sharedStyle.tone;
+  const resolvedCape = cape ?? sharedStyle.cape;
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
   const spec = useMemo<Admiral3DSpec>(() => ({
     state,
     activity,
     attentionTone,
-    hat,
-    tone,
+    hat: resolvedHat,
+    tone: resolvedTone,
+    cape: resolvedCape,
     size,
-  }), [activity, attentionTone, hat, size, state, tone]);
+  }), [activity, attentionTone, resolvedCape, resolvedHat, resolvedTone, size, state]);
 
   const specRef = useRef(spec);
   specRef.current = spec;
@@ -98,7 +113,9 @@ export function AdmiralAvatar({
       data-testid={testId}
       data-admiral-avatar="3d"
       data-star-state={state}
-      data-star-hat={hat}
+      data-star-hat={resolvedHat}
+      data-star-tone={resolvedTone}
+      data-star-cape={resolvedCape}
       data-star-attention-tone={state === "attention" ? attentionTone : undefined}
       {...a11y}
     />

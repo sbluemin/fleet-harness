@@ -6,11 +6,14 @@ import {
   ADMIRAL_API_PATHS,
   ADMIRAL_CHANNEL,
   ADMIRAL_DEFAULT_COORDINATES,
+  ADMIRAL_STYLE_LEGACY_STORAGE_KEY,
   ADMIRAL_TASK_RECENT_MS,
+  DEFAULT_ADMIRAL_STYLE,
   EMPTY_ADMIRAL_RUN_TOTALS,
   type AdmiralDelegation,
   type AdmiralEvent,
   type AdmiralStateView,
+  type AdmiralStyle,
   type AdmiralTask,
 } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import { CONVERSATION_REFERENCE_MARK } from "@fleet-console/protocol/features/execution/shared/conversation/references";
@@ -19,18 +22,23 @@ import {
   closeAdmiralRailDrawer,
   installAdmiralState,
   isAdmiralRailVisible,
+  loadAdmiralStyle,
   openAdmiralDelegationDetail,
   openAdmiralTaskDetail,
   readAdmiralSnapshot,
+  readAdmiralStyle,
   sendAdmiralMessage,
   setAdmiralRailOpen,
   setAdmiralSteerQuote,
   toggleAdmiralRail,
 } from "../client/admiral-state.js";
 import { AdmiralActivityPanel } from "../client/admiral-activity-panel.js";
+import { AdmiralAvatar } from "../client/admiral-avatar.js";
 import { collectAdmiralAskItems } from "../client/admiral-decision-dock.js";
 import { delegationObjectives } from "../client/openui-ports.js";
 import { getGlobalSettingsStoreState, hydrateGlobalSettings } from "../../settings/client/global-settings-store.js";
+import { bindTestStorage } from "../../../core/client/src/runtime/fake-slots.js";
+import { getWorldStoreSnapshot, setAdmiralStyle } from "../../the-world/client/world-store.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -641,5 +649,182 @@ describe("admiral client state, ask answering, proactive report, and @-reference
     expect(host.querySelector('[data-testid="admiral-excluded-badge"]')?.textContent).toBe("범위에서 제외");
     expect(host.querySelector('[data-testid="admiral-excluded-source-link-12"]')).not.toBeNull();
     expect(host.querySelector('[data-source-seq="12"]')?.textContent).toContain("그 작업은 빼고 진행해");
+  });
+
+  it("syncs shared Admiral style across The World and Console avatars, migrates legacy localStorage once, and respects explicit overrides", async () => {
+    const testStorage = bindTestStorage();
+    cleanups.push(() => {
+      testStorage.unbind();
+    });
+
+    // 1. One-time migration when persisted === false & legacy device storage exists (with only experiments.theWorld enabled)
+    testStorage.storage.device.set(
+      ADMIRAL_STYLE_LEGACY_STORAGE_KEY,
+      JSON.stringify({ tone: "cerulean", hat: "explorer", cape: "forest", trail: "sakura" }),
+    );
+    let serverStyle: AdmiralStyle = DEFAULT_ADMIRAL_STYLE;
+    let serverPersisted = false;
+    let holdNextStyleGet = false;
+    let releaseHeldStyleGet: (() => void) | null = null;
+    const stylePosts: Record<string, unknown>[] = [];
+    let channelHandler: ((event: unknown) => void) | null = null;
+
+    hydrateGlobalSettings({
+      experiments: { admiral: false, theWorld: true },
+    } as never);
+
+    const dispose = installAdmiralState({
+      api: {
+        fetch: async (path: string, init?: RequestInit) => {
+          if (path === "/admiral/style" && (!init?.method || init.method === "GET")) {
+            if (holdNextStyleGet) {
+              holdNextStyleGet = false;
+              const snapshotResponse = { style: { ...serverStyle }, persisted: serverPersisted, updatedAt: 1000 };
+              await new Promise<void>((resolve) => {
+                releaseHeldStyleGet = resolve;
+              });
+              return Response.json(snapshotResponse);
+            }
+            return Response.json({ style: serverStyle, persisted: serverPersisted, updatedAt: 1000 });
+          }
+          if (path === "/admiral/style" && init?.method === "POST") {
+            const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+            stylePosts.push(body);
+            if (!(body.ifUnset === true && serverPersisted)) {
+              serverStyle = {
+                tone: (body.tone as AdmiralStyle["tone"] | undefined) ?? serverStyle.tone,
+                hat: (body.hat as AdmiralStyle["hat"] | undefined) ?? serverStyle.hat,
+                cape: (body.cape as AdmiralStyle["cape"] | undefined) ?? serverStyle.cape,
+                trail: (body.trail as AdmiralStyle["trail"] | undefined) ?? serverStyle.trail,
+              };
+              serverPersisted = true;
+            }
+            return Response.json({ style: serverStyle, persisted: serverPersisted, updatedAt: 2000 });
+          }
+          return Response.json({ error: "admiral_disabled" }, { status: 403 });
+        },
+      } as never,
+      consoleEvents: {
+        subscribe: (channel: string, handler: (event: unknown) => void) => {
+          if (channel === ADMIRAL_CHANNEL) channelHandler = handler;
+          return () => { if (channelHandler === handler) channelHandler = null; };
+        },
+      } as never,
+      models: {
+        read: () => null,
+        load: async () => null,
+        subscribe: () => () => undefined,
+      } as never,
+    });
+    cleanups.push(dispose);
+
+    await vi.waitFor(() => {
+      expect(readAdmiralStyle()).toEqual({ tone: "cerulean", hat: "explorer", cape: "forest", trail: "sakura" });
+    });
+    expect(stylePosts[0]).toEqual({
+      tone: "cerulean",
+      hat: "explorer",
+      cape: "forest",
+      trail: "sakura",
+      ifUnset: true,
+    });
+    expect(testStorage.storage.device.get(ADMIRAL_STYLE_LEGACY_STORAGE_KEY)).toBeNull();
+    expect(getWorldStoreSnapshot().admiralStyle).toEqual({
+      tone: "cerulean",
+      hat: "explorer",
+      cape: "forest",
+      trail: "sakura",
+    });
+
+    // 2. Mount AdmiralAvatar (default shared + explicit override) and verify live updates from World setAdmiralStyle & SSE
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    cleanups.push(() => {
+      act(() => root.unmount());
+      host.remove();
+    });
+    act(() => {
+      root.render(createElement("div", null,
+        createElement(AdmiralAvatar, { state: "idle", testId: "shared-avatar" }),
+        createElement(AdmiralAvatar, { state: "idle", hat: "crown", tone: "rose", cape: "none", testId: "override-avatar" }),
+      ));
+    });
+
+    const sharedCanvas = () => host.querySelector('[data-testid="shared-avatar"]') as HTMLElement;
+    const overrideCanvas = () => host.querySelector('[data-testid="override-avatar"]') as HTMLElement;
+    expect(sharedCanvas().dataset.starHat).toBe("explorer");
+    expect(sharedCanvas().dataset.starTone).toBe("cerulean");
+    expect(sharedCanvas().dataset.starCape).toBe("forest");
+    expect(overrideCanvas().dataset.starHat).toBe("crown");
+    expect(overrideCanvas().dataset.starTone).toBe("rose");
+    expect(overrideCanvas().dataset.starCape).toBe("none");
+
+    // World setAdmiralStyle updates Console avatar & POSTs to /admiral/style without reload
+    await act(async () => {
+      setAdmiralStyle({ hat: "flower_crown", cape: "aurora" });
+      await Promise.resolve();
+    });
+    expect(sharedCanvas().dataset.starHat).toBe("flower_crown");
+    expect(sharedCanvas().dataset.starCape).toBe("aurora");
+    expect(stylePosts[stylePosts.length - 1]).toEqual({ hat: "flower_crown", cape: "aurora" });
+
+    // Live SSE op: "style" updates both Console avatar and World store immediately
+    act(() => {
+      channelHandler?.({
+        op: "style",
+        style: { tone: "plum", hat: "none", cape: "hero", trail: "rainbow" },
+        persisted: true,
+        updatedAt: 3000,
+      });
+    });
+    expect(sharedCanvas().dataset.starHat).toBe("none");
+    expect(sharedCanvas().dataset.starTone).toBe("plum");
+    expect(sharedCanvas().dataset.starCape).toBe("hero");
+    expect(getWorldStoreSnapshot().admiralStyle).toEqual({
+      tone: "plum",
+      hat: "none",
+      cape: "hero",
+      trail: "rainbow",
+    });
+
+    // 3. When server already has persisted === true, reload adopts server value without overwriting & cleans legacy key
+    serverStyle = { tone: "moss", hat: "admiral", cape: "starlight", trail: "stardust" };
+    serverPersisted = true;
+    testStorage.storage.device.set(
+      ADMIRAL_STYLE_LEGACY_STORAGE_KEY,
+      JSON.stringify({ tone: "crimson", hat: "crown", cape: "hero", trail: "none" }),
+    );
+    const postCountBefore = stylePosts.length;
+    await act(async () => {
+      await loadAdmiralStyle();
+    });
+    expect(stylePosts).toHaveLength(postCountBefore);
+    expect(testStorage.storage.device.get(ADMIRAL_STYLE_LEGACY_STORAGE_KEY)).toBeNull();
+    expect(readAdmiralStyle()).toEqual(serverStyle);
+    expect(sharedCanvas().dataset.starHat).toBe("admiral");
+    expect(sharedCanvas().dataset.starTone).toBe("moss");
+
+    // 4. Stale in-flight GET completing after a live SSE style update must NOT revert the live update
+    holdNextStyleGet = true;
+    const staleLoad = loadAdmiralStyle();
+    await vi.waitFor(() => {
+      expect(releaseHeldStyleGet).not.toBeNull();
+    });
+    act(() => {
+      channelHandler?.({
+        op: "style",
+        style: { tone: "teal", hat: "explorer", cape: "forest", trail: "stardust" },
+        persisted: true,
+        updatedAt: 4000,
+      });
+    });
+    await act(async () => {
+      releaseHeldStyleGet?.();
+      await staleLoad;
+    });
+    expect(readAdmiralStyle()).toEqual({ tone: "teal", hat: "explorer", cape: "forest", trail: "stardust" });
+    expect(sharedCanvas().dataset.starHat).toBe("explorer");
+    expect(getWorldStoreSnapshot().admiralStyle.hat).toBe("explorer");
   });
 });

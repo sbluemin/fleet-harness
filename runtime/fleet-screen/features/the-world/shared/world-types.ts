@@ -1,3 +1,8 @@
+import type {
+  AdmiralStyle,
+  WorldAdmiralCape,
+  WorldAdmiralTrail,
+} from "@fleet-console/protocol/features/admiral/shared/contracts";
 import type { MongleActivity, MongleRole, MongleState, QuakerMorph } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import type { MemoryBranch, MemoryEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/memory";
 import type { RoutineSchedule } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
@@ -55,16 +60,8 @@ export type WorldWeatherMode = "clear" | "sakura" | "rain" | "snow";
 
 export type WorldPlayerEmote = "wave" | "cheer" | "jump";
 
-export type WorldAdmiralCape = "starlight" | "hero" | "forest" | "aurora" | "none";
-
-export type WorldAdmiralTrail = "stardust" | "sakura" | "rainbow" | "none";
-
-export interface WorldAdmiralStyle {
-  readonly tone: IdentityTone;
-  readonly hat: WorldAdmiralHat;
-  readonly cape: WorldAdmiralCape;
-  readonly trail: WorldAdmiralTrail;
-}
+export type { WorldAdmiralCape, WorldAdmiralTrail };
+export type WorldAdmiralStyle = AdmiralStyle;
 
 export type WorldCameraMode = "follow" | "orbit";
 

@@ -111,7 +111,7 @@ const partyName = (party: Party): string => (party.kind === "speaker" ? party.sp
 function PartyMark({ party, size }: { readonly party: Party; readonly size: "md" | "lg" }) {
   if (party.kind === "speaker") {
     if (party.speaker.kind === "commodore" && party.speaker.commodoreId === "admiral") {
-      return <AdmiralAvatar state="idle" hat="crown" size={size === "lg" ? 30 : 22} decorative />;
+      return <AdmiralAvatar state="idle" size={size === "lg" ? 30 : 22} decorative />;
     }
     return <SpeakerMark speaker={party.speaker} size={size} />;
   }
