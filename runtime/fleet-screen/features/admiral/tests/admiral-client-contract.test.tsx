@@ -44,6 +44,7 @@ function makeState(overrides: Partial<AdmiralStateView> = {}): AdmiralStateView 
     run: { phase: "idle", totals: EMPTY_ADMIRAL_RUN_TOTALS },
     routines: [],
     tasks: [],
+    historyCount: 0,
     delegations: [],
     activity: [],
     commodores: [],
@@ -179,13 +180,23 @@ describe("admiral client state, ask answering, proactive report, and @-reference
     });
     expect(String(sentBodies[1]!.text).split(CONVERSATION_REFERENCE_MARK).length - 1).toBe(3);
 
-    // 3. OpenUI button reply (`includeSteerQuote: false`) never gets polluted by an active steerQuote
-    setAdmiralSteerQuote({ label: "보리 · 작업 조정", delegationId: "del-1" });
+    // 3. Steer quote with taskId sends top-level taskId & delegationId while preserving visible [label] text
+    setAdmiralSteerQuote({ label: "🔐 인증 체계 정비", taskId: "task-1", delegationId: "del-1" });
+    expect(await sendAdmiralMessage("범위 조정해 줘", "ko")).toBe(true);
+    expect(sentBodies[2]).toEqual({
+      text: "[🔐 인증 체계 정비]\n범위 조정해 줘",
+      language: "ko",
+      taskId: "task-1",
+      delegationId: "del-1",
+    });
+
+    // 4. OpenUI button reply (`includeSteerQuote: false`) never gets polluted by an active steerQuote
+    setAdmiralSteerQuote({ label: "보리 · 작업 조정", taskId: "task-1", delegationId: "del-1" });
     expect(await sendAdmiralMessage("옵션 A로 진행", "ko", { includeSteerQuote: false })).toBe(true);
-    expect(sentBodies[2]).toEqual({ text: "옵션 A로 진행", language: "ko" });
+    expect(sentBodies[3]).toEqual({ text: "옵션 A로 진행", language: "ko" });
     expect(readAdmiralSnapshot().steerQuote?.delegationId).toBe("del-1");
 
-    // 4. Rejection restores steerQuote so user does not lose context
+    // 5. Rejection restores steerQuote so user does not lose context
     shouldFail = true;
     expect(await sendAdmiralMessage("조정 요청", "ko")).toBe(false);
     expect(readAdmiralSnapshot().steerQuote?.delegationId).toBe("del-1");
@@ -427,16 +438,31 @@ describe("admiral client state, ask answering, proactive report, and @-reference
       title: "과거 캐시 정리",
       description: "이미 정리된 캐시 점검 태스크",
       emoji: "🧹",
-      delegationIds: [],
-      sourceMessageSeqs: [],
+      delegationIds: ["del-old-pruned"],
+      sourceMessageSeqs: [10],
       status: "completed",
       createdAt: baseNow - 100_000,
       updatedAt: baseNow - 100_000,
       completedAt: baseNow - 100_000,
       archivedAt: baseNow - 50_000,
     };
+    const archivedPage2Task: AdmiralTask = {
+      id: "task-archived-2",
+      title: "과거 캐시 정책 검토",
+      description: "두 번째 페이지 과거 태스크",
+      emoji: "🗂️",
+      delegationIds: [],
+      sourceMessageSeqs: [],
+      status: "completed",
+      createdAt: baseNow - 200_000,
+      updatedAt: baseNow - 200_000,
+      completedAt: baseNow - 200_000,
+      archivedAt: baseNow - 150_000,
+    };
 
-    const { emit } = setupHarness(async (path) => {
+    const historyCalls: Record<string, unknown>[] = [];
+    const { emit } = setupHarness(async (path, init) => {
+      const body = init?.body ? JSON.parse(String(init.body)) as Record<string, unknown> : {};
       if (path === "/admiral/transcript") {
         return Response.json({
           entries: [
@@ -447,8 +473,23 @@ describe("admiral client state, ask answering, proactive report, and @-reference
           clearedThrough: 5,
         });
       }
+      if (path === "/admiral/task-history") {
+        historyCalls.push(body);
+        if (body.delegationId === "del-old-pruned") {
+          return Response.json({ tasks: [archivedTask], delegations: [] });
+        }
+        if (body.query === "캐시" && !body.offset) {
+          // Intentionally includes activeTask to verify deduplication against local state.tasks
+          return Response.json({ tasks: [activeTask, archivedTask], delegations: [], nextOffset: 20 });
+        }
+        if (body.query === "캐시" && body.offset === 20) {
+          return Response.json({ tasks: [archivedPage2Task], delegations: [] });
+        }
+        return Response.json({ tasks: [], delegations: [] });
+      }
       return Response.json(makeState({
-        tasks: [activeTask, expiringTask, archivedTask],
+        tasks: [activeTask, expiringTask],
+        historyCount: 2,
         delegations: [delA, delB, delDirect],
         clearedThrough: 5,
       }));
@@ -457,7 +498,8 @@ describe("admiral client state, ask answering, proactive report, and @-reference
     emit({
       op: "state",
       state: makeState({
-        tasks: [activeTask, expiringTask, archivedTask],
+        tasks: [activeTask, expiringTask],
+        historyCount: 2,
         delegations: [delA, delB, delDirect],
         clearedThrough: 5,
       }),
@@ -477,11 +519,11 @@ describe("admiral client state, ask answering, proactive report, and @-reference
       root.render(createElement(AdmiralActivityPanel, { language: "ko" }));
     });
 
-    // 1. Visible by default: activeTask + expiringTask; archivedTask is hidden
+    // 1. Visible by default: activeTask + expiringTask; server historyCount shown in footer hint
     expect(host.querySelector('[data-admiral-task-item="task-active"]')).not.toBeNull();
     expect(host.querySelector('[data-admiral-task-item="task-recent"]')).not.toBeNull();
     expect(host.querySelector('[data-admiral-task-item="task-archived"]')).toBeNull();
-    expect(host.querySelector('[data-testid="admiral-older-footer"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="admiral-older-footer"]')?.textContent).toContain("2");
 
     // 2. Deduplicates same objective under same Commodore and shows latest progress (2/3)
     const objItems = host.querySelectorAll(`[data-admiral-objective-item="${objId}"]`);
@@ -494,16 +536,56 @@ describe("admiral client state, ask answering, proactive report, and @-reference
     });
     expect(host.querySelector('[data-admiral-task-item="task-recent"]')).toBeNull();
 
-    // 4. Searching reveals archivedTask
+    // 4. Debounced server history search reveals archivedTask (deduplicating activeTask) and supports Load more
     const searchInput = host.querySelector<HTMLInputElement>('[data-testid="admiral-activity-search"]')!;
     act(() => {
       const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set;
       setter?.call(searchInput, "캐시");
       searchInput.dispatchEvent(new Event("input", { bubbles: true }));
     });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(250);
+    });
+    expect(host.querySelectorAll('[data-admiral-task-item="task-active"]')).toHaveLength(0);
     expect(host.querySelector('[data-admiral-task-item="task-archived"]')).not.toBeNull();
 
-    // 5. Opening task detail separates Admiral summary from original request and respects clearedThrough
+    const loadMoreBtn = host.querySelector<HTMLButtonElement>('[data-testid="admiral-history-load-more"]');
+    expect(loadMoreBtn).not.toBeNull();
+    await act(async () => {
+      loadMoreBtn!.click();
+      await Promise.resolve();
+    });
+    expect(host.querySelector('[data-admiral-task-item="task-archived-2"]')).not.toBeNull();
+
+    // 5. Clearing search drops history results cleanly
+    act(() => {
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set;
+      setter?.call(searchInput, "");
+      searchInput.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(host.querySelector('[data-admiral-task-item="task-archived"]')).toBeNull();
+
+    // 6. op:"tasks" membership sync prunes dropped delegations and updates taskId
+    emit({
+      op: "tasks",
+      historyCount: 3,
+      tasks: [{ ...activeTask, delegationIds: ["del-b"] }],
+      star: { state: "working", activeTasks: 1, attentionCount: 0, updatedAt: baseNow + 5000 },
+    });
+    expect(readAdmiralSnapshot().state?.delegations.map((d) => d.id)).toEqual(["del-b"]);
+    expect(readAdmiralSnapshot().state?.historyCount).toBe(3);
+
+    // 7. Old conversation delegation link resolves via { delegationId } and opens detail without empty delegation noise
+    await act(async () => {
+      openAdmiralDelegationDetail("del-old-pruned", false);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(historyCalls.some((c) => c.delegationId === "del-old-pruned")).toBe(true);
+    expect(host.querySelector('[data-testid="admiral-task-summary-text"]')?.textContent).toContain("이미 정리된 캐시 점검 태스크");
+    expect(host.querySelector('[data-testid="admiral-detail-delegations-list"]')).toBeNull();
+
+    // 8. Opening active task detail separates Admiral summary from original request and respects clearedThrough
     act(() => { openAdmiralTaskDetail("task-active", false); });
     expect(host.querySelector('[data-testid="admiral-task-summary-text"]')?.textContent).toContain("보리 사령관이 인증 개편 목표를 진행 중");
     const sourceBox = host.querySelector('[data-testid="admiral-task-source-requests"]');

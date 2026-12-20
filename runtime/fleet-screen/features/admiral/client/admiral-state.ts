@@ -14,6 +14,7 @@ import {
   type AdmiralLiveEvent,
   type AdmiralStateView,
   type AdmiralTask,
+  type AdmiralTaskHistoryPage,
   type AdmiralTranscriptEntry,
   type AdmiralTranscriptPage,
 } from "@fleet-console/protocol/features/admiral/shared/contracts";
@@ -78,6 +79,7 @@ export interface AdmiralAskFocusRequest {
 
 export interface AdmiralClientSnapshot {
   readonly installed: boolean;
+  readonly connectionEpoch: number;
   readonly state: AdmiralStateView | null;
   readonly loaded: boolean;
   readonly loading: boolean;
@@ -93,6 +95,8 @@ export interface AdmiralClientSnapshot {
   /** 좁은 화면(`<900px` 또는 도킹 불가 스테이지) 드로어 열림 여부(도킹과 독립, 기본 닫힘). */
   readonly railDrawerOpen: boolean;
   readonly railView: AdmiralRailView;
+  readonly historyTasks: readonly AdmiralTask[];
+  readonly historyDelegations: readonly AdmiralDelegation[];
   readonly steerQuote: AdmiralSteerQuote | null;
   readonly requestedAsk: AdmiralAskFocusRequest | null;
   readonly focusComposerNonce: number;
@@ -106,6 +110,7 @@ const EMPTY_LIVE: AdmiralLiveStream = Object.freeze({
 
 const INITIAL_SNAPSHOT: AdmiralClientSnapshot = Object.freeze({
   installed: false,
+  connectionEpoch: 0,
   state: null,
   loaded: false,
   loading: false,
@@ -119,11 +124,16 @@ const INITIAL_SNAPSHOT: AdmiralClientSnapshot = Object.freeze({
   railOpen: true,
   railDrawerOpen: false,
   railView: { kind: "overview" } as AdmiralRailView,
+  historyTasks: [],
+  historyDelegations: [],
   steerQuote: null,
   requestedAsk: null,
   focusComposerNonce: 0,
   pendingDraft: null,
 });
+
+export const MAX_ADMIRAL_TASK_HISTORY_QUERY = 200;
+let delegationLookupSeq = 0;
 
 interface AdmiralRuntimeDeps {
   readonly api: ClientApiCapability;
@@ -342,6 +352,7 @@ function handleAdmiralEvent(raw: unknown): void {
             run: event.run,
             routines: [],
             tasks: [],
+            historyCount: 0,
             delegations: [],
             activity: [],
             commodores: [],
@@ -357,9 +368,23 @@ function handleAdmiralEvent(raw: unknown): void {
     }
     case "tasks": {
       if (!snapshot.state) break;
+      const taskIdByDelegationId = new Map<string, string>();
+      for (const task of event.tasks) {
+        for (const delegationId of task.delegationIds) {
+          taskIdByDelegationId.set(delegationId, task.id);
+        }
+      }
+      const syncedDelegations = snapshot.state.delegations
+        .filter((delegation) => taskIdByDelegationId.has(delegation.id))
+        .map((delegation) => {
+          const nextTaskId = taskIdByDelegationId.get(delegation.id)!;
+          return delegation.taskId === nextTaskId ? delegation : { ...delegation, taskId: nextTaskId };
+        });
       const nextState: AdmiralStateView = {
         ...snapshot.state,
         tasks: event.tasks,
+        historyCount: event.historyCount,
+        delegations: syncedDelegations,
         star: event.star,
         updatedAt: Date.now(),
       };
@@ -392,14 +417,21 @@ function handleAdmiralEvent(raw: unknown): void {
       break;
     }
     case "cleared": {
+      delegationLookupSeq += 1;
       const nextState = snapshot.state
         ? { ...snapshot.state, clearedThrough: event.clearedThrough, star: event.star, updatedAt: Date.now() }
         : null;
+      const currentView = snapshot.railView;
+      const viewingHistoryOnly = currentView.kind === "task"
+        && !(nextState?.tasks.some((t) => t.id === currentView.taskId));
       update({
         state: nextState,
         transcript: [],
         hasMoreTranscript: false,
         live: EMPTY_LIVE,
+        historyTasks: [],
+        historyDelegations: [],
+        ...(viewingHistoryOnly ? { railView: { kind: "overview" } } : {}),
       });
       clearAutoSettle();
       break;
@@ -533,6 +565,12 @@ export async function sendAdmiralMessage(
     await postAdmiralJson(ADMIRAL_API_PATHS.message, {
       text: payloadText,
       ...(language ? { language } : {}),
+      ...(quote?.taskId
+        ? {
+            taskId: quote.taskId,
+            ...(quote.delegationId ? { delegationId: quote.delegationId } : {}),
+          }
+        : {}),
       ...(wireReferences && wireReferences.length > 0 ? { references: wireReferences } : {}),
     });
     update({ sending: false });
@@ -607,11 +645,55 @@ export async function clearAdmiralTranscript(): Promise<void> {
   if (!deps || !isAdmiralExperimentEnabled()) return;
   try {
     await postAdmiralJson(ADMIRAL_API_PATHS.clear, {});
-    update({ transcript: [], hasMoreTranscript: false, live: EMPTY_LIVE, error: null });
+    delegationLookupSeq += 1;
+    const currentView = snapshot.railView;
+    const viewingHistoryOnly = currentView.kind === "task"
+      && !(snapshot.state?.tasks.some((t) => t.id === currentView.taskId));
+    update({
+      transcript: [],
+      hasMoreTranscript: false,
+      live: EMPTY_LIVE,
+      historyTasks: [],
+      historyDelegations: [],
+      ...(viewingHistoryOnly ? { railView: { kind: "overview" } } : {}),
+      error: null,
+    });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     update({ error: message });
   }
+}
+
+export async function fetchAdmiralTaskHistory(
+  params:
+    | { readonly query: string; readonly offset?: number }
+    | { readonly delegationId: string },
+): Promise<AdmiralTaskHistoryPage | null> {
+  if (!deps || !isAdmiralExperimentEnabled()) return null;
+  const body = "delegationId" in params
+    ? { delegationId: params.delegationId }
+    : {
+        query: params.query.trim().slice(0, MAX_ADMIRAL_TASK_HISTORY_QUERY),
+        ...(params.offset !== undefined && params.offset > 0 ? { offset: params.offset } : {}),
+      };
+  return await postAdmiralJson<AdmiralTaskHistoryPage>(ADMIRAL_API_PATHS.taskHistory, body);
+}
+
+export function cacheAdmiralHistoryEntry(
+  task: AdmiralTask,
+  delegations: readonly AdmiralDelegation[] = [],
+): void {
+  const nextTasks = [
+    task,
+    ...snapshot.historyTasks.filter((existing) => existing.id !== task.id),
+  ].slice(0, 40);
+  const delegationMap = new Map<string, AdmiralDelegation>();
+  for (const item of snapshot.historyDelegations) delegationMap.set(item.id, item);
+  for (const item of delegations) delegationMap.set(item.id, item);
+  update({
+    historyTasks: nextTasks,
+    historyDelegations: [...delegationMap.values()].slice(-100),
+  });
 }
 
 export async function acknowledgeAdmiral(): Promise<void> {
@@ -734,12 +816,27 @@ export function openAdmiralDelegationDetail(
     ?? (() => {
       const delegation = state?.delegations.find((item) => item.id === delegationId);
       return delegation?.taskId ? state?.tasks.find((task) => task.id === delegation.taskId) : undefined;
-    })();
+    })()
+    ?? snapshot.historyTasks.find((task) => task.delegationIds.includes(delegationId));
   if (owningTask) {
     openAdmiralTaskDetail(owningTask.id, isDrawerViewport, delegationId);
     return;
   }
   openAdmiralRailOverview(isDrawerViewport);
+  if (!deps || !isAdmiralExperimentEnabled()) return;
+  const seq = ++delegationLookupSeq;
+  const epoch = snapshot.connectionEpoch;
+  void fetchAdmiralTaskHistory({ delegationId })
+    .then((page) => {
+      if (!page || seq !== delegationLookupSeq || epoch !== snapshot.connectionEpoch) return;
+      const found = page.tasks.find((task) => task.delegationIds.includes(delegationId)) ?? page.tasks[0];
+      if (!found) return;
+      cacheAdmiralHistoryEntry(found, page.delegations);
+      openAdmiralTaskDetail(found.id, isDrawerViewport, delegationId);
+    })
+    .catch(() => {
+      // ignore transient lookup error
+    });
 }
 
 export function setAdmiralSteerQuote(quote: AdmiralSteerQuote | null): void {
@@ -776,6 +873,11 @@ export function getFallbackAdmiralRun() {
 
 registerConnectionSwitchReset("admiral:state", () => {
   clearAutoSettle();
-  snapshot = { ...INITIAL_SNAPSHOT, installed: deps !== null };
+  delegationLookupSeq += 1;
+  snapshot = {
+    ...INITIAL_SNAPSHOT,
+    installed: deps !== null,
+    connectionEpoch: snapshot.connectionEpoch + 1,
+  };
   emit();
 });

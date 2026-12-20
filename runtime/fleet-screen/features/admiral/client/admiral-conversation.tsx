@@ -90,12 +90,13 @@ function syncSteerQuoteStore(
     store.remove(item.key);
   }
   if (!quote) return;
+  const quoteRef = quote.taskId ?? quote.delegationId;
   store.add({
     kind: "comment",
     excerpt: quote.label,
     source: {
       label: quote.commodoreAlias ?? fallbackSource,
-      ...(quote.delegationId ? { ref: quote.delegationId } : {}),
+      ...(quoteRef ? { ref: quoteRef } : {}),
     },
   });
 }
