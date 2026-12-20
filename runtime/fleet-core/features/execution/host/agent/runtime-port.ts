@@ -477,6 +477,8 @@ export interface AgentRuntimeRequest {
   readonly resident: boolean;
   /** 비상주 단기 격리 세션 — 내장 도구와 MCP 상속을 런타임 프로필까지 닫는다. */
   readonly isolateTools?: true;
+  /** false면 상주 세션도 런타임 홈·설정의 MCP 상속을 닫는다(agy 프로필 inheritMcp). */
+  readonly inheritMcp?: false;
   readonly judge?: true;
   readonly settlement: "result" | "result-required";
   readonly timeoutMs?: number;
@@ -513,7 +515,7 @@ export async function openAgentRuntime(deps: AgentRuntimeDeps, request: AgentRun
     const { home } = await homesFor(deps.runtimes).resolve("antigravity");
     const host = { ...agy, geminiDir: home };
     const profile = request.resident
-      ? await prepareAgyToolProfile(request.builtins, { prefix: "fleet-resident-", description: "Fleet resident agent tool profile.", inheritMcp: true })
+      ? await prepareAgyToolProfile(request.builtins, { prefix: "fleet-resident-", description: "Fleet resident agent tool profile.", inheritMcp: request.inheritMcp !== false })
       : request.isolateTools
         ? await prepareAgyToolProfile(request.builtins, { prefix: "fleet-isolated-", description: "Fleet isolated agent tool profile.", inheritMcp: false })
         : undefined;

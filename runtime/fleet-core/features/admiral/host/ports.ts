@@ -98,6 +98,11 @@ export interface AdmiralCommodoreReadResult {
   readonly theaters: readonly { readonly theaterId: string; readonly label: string }[];
 }
 
+export interface AdmiralQueryInbox {
+  reply(input: { readonly commodoreId: string; readonly queryId: string; readonly text: string; readonly tools: readonly { readonly name: string; readonly ok: boolean }[] }): void;
+  failed(input: { readonly commodoreId: string; readonly queryId: string; readonly code: string; readonly tools: readonly { readonly name: string; readonly ok: boolean }[] }): void;
+}
+
 export interface AdmiralCommodorePort {
   readonly globalPlugins?: {
     revision(): number;
@@ -111,6 +116,12 @@ export interface AdmiralCommodorePort {
     readonly seq: number;
     readonly at: number;
   };
+  /** 읽기 전용 질문 — 사령관 1:1 기록·메인 세션과 분리돼 돈다. 답은 `connectQueryInbox`로 비동기로 온다. */
+  askCommodore?(commodoreId: string, query: { readonly queryId: string; readonly question: string; readonly expiresAt: number }): {
+    readonly commodoreId: string;
+    readonly commodoreAlias: string;
+  };
+  connectQueryInbox?(inbox: AdmiralQueryInbox): () => void;
   readCommodore(commodoreId: string, options?: { readonly requestSeq?: number; readonly afterSeq?: number; readonly stateOnly?: boolean; readonly delegationId?: string; readonly limit?: number }): AdmiralCommodoreReadResult | null;
   answerCommodoreAsk(
     commodoreId: string,

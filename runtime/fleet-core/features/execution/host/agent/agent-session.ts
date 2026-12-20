@@ -72,6 +72,8 @@ export interface InternalSessionOptions extends Omit<AgentSessionOptions, "tools
   readonly autoMemoryEnabled?: boolean;
   /** Console 내부 상주 세션(사령관)의 런타임 중립 호출자 신원. `workspace` 정책 없는 호스트는 거절한다. */
   readonly callerSessionId?: string;
+  /** false면 런타임 홈·설정의 MCP 서버를 상속하지 않는다(agy 프로필). 세션이 직접 싣는 Fleet 도구 묶음은 그대로다. */
+  readonly inheritMcp?: false;
 }
 /** 호스트가 여는 능력. 기본은 닫혀 있다 — 플러그인 호스트는 셸·작업 폴더 도구를 싣지 않는다. */
 export interface AgentSessionHostPolicy { readonly workspace?: boolean }
@@ -389,6 +391,7 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
         instructions: { mode: resources.resident ? "append" : "replace", text: options.systemPrompt },
         cwd, resident: resources.resident,
         ...(resources.isolateTools ? { isolateTools: true as const } : {}),
+        ...(options.inheritMcp === false ? { inheritMcp: false as const } : {}),
         settlement: options.settlement,
         ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
         ...(options.compactAt === undefined ? {} : { compactAt: options.compactAt }),
