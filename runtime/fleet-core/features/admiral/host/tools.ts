@@ -72,7 +72,7 @@ export interface AdmiralToolDeps {
   readonly currentTurnId: () => string | undefined;
   readonly currentSourceMessageSeq: () => number | undefined;
   readonly monitor: DelegationMonitor;
-  readonly canAnswer: () => boolean;
+  readonly inHumanTurn: () => boolean;
   readonly reporting: () => boolean;
   readonly onChecked: (id: string) => void;
   readonly onDelegationChanged: (delegation: AdmiralDelegation, activity: {
@@ -119,7 +119,7 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
       const rows = deps.commodores.listCommodores().map((commodore) => {
         const objectives = deps.objectives.listObjectives(commodore.commodoreId).slice(0, 10);
         const activeDelegations = delegations
-          .filter((item) => item.commodoreId === commodore.commodoreId && (item.status === "queued" || item.status === "working" || item.status === "waiting_input"))
+          .filter((item) => item.commodoreId === commodore.commodoreId && (item.status === "queued" || item.status === "working" || item.status === "waiting_input" || (item.status === "failed" && !item.recoveredBy)))
           .map((item) => ({ id: item.id, status: item.status, request: item.request.slice(0, 160), needsAttention: item.needsAttention }));
         return {
           commodoreId: commodore.commodoreId,
@@ -145,6 +145,7 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
     "Delegate a real task or question to a specific Commodore. Delivers the request into the Commodore's live execution session and records it in the persistent delegation ledger.",
     z.object({
       commodoreId: z.string().min(1).max(128).describe("Target Commodore UUID from admiral_list_commodores."),
+      retryOf: z.string().min(1).max(128).optional().describe("Only for an explicit retry of a failed task, its previous delegation ID. Omit for independent tasks."),
       request: z.string().trim().min(1).max(4000).describe("Clear instruction or question to deliver to the Commodore."),
       theaterId: z.string().min(1).max(128).optional().describe("Optional Theater ID hint for this delegation."),
       objectiveId: z.string().min(1).max(128).optional().describe("Optional existing Objective ID related to this delegation."),
@@ -154,7 +155,7 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
     (input) => {
       if (deps.stopping()) return errorResult("admiral_stopping");
       const retained = deps.store.listDelegations().filter((item) =>
-        (item.status !== "completed" && item.status !== "cancelled") || deps.store.tracking(item.id).pending);
+        (item.status !== "completed" && item.status !== "cancelled" && !item.recoveredBy) || deps.store.tracking(item.id).pending);
       if (retained.length >= MAX_ADMIRAL_DELEGATIONS) return errorResult("delegation_limit");
       const target = deps.commodores.listCommodores().find((item) => item.commodoreId === input.commodoreId);
       if (!target) return errorResult("unknown_commodore");
@@ -165,6 +166,13 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
       const objectives = selectedObjectives(input.commodoreId, [
         ...(input.objectiveId ? [input.objectiveId] : []), ...(input.objectiveIds ?? []),
       ]);
+      if (input.retryOf) {
+        const previous = deps.store.getDelegation(input.retryOf);
+        if (!deps.inHumanTurn() || !previous || previous.commodoreId !== input.commodoreId || previous.status !== "failed"
+          || previous.recoveredBy || linkedIds(previous).some((id) => !objectives.some((row) => row.objectiveId === id))) {
+          return errorResult("invalid_retry");
+        }
+      }
       const objective = objectives[0];
       const id = randomUUID();
       const request = objectives.length
@@ -174,7 +182,7 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
       const delegation = deps.store.createDelegation({
         sourceMessageSeq: deps.currentSourceMessageSeq(),
         sourceTurnId: deps.currentTurnId(),
-        id, objectives,
+        id, objectives, ...(input.retryOf ? { retryOf: input.retryOf } : {}),
         commodoreId: dispatched.commodoreId,
         commodoreAlias: dispatched.commodoreAlias,
         ...(theater ? { theaterId: theater.theaterId, theaterLabel: theater.label } : {}),
@@ -272,6 +280,7 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
     (input) => {
       const current = deps.store.getDelegation(input.delegationId);
       if (!current) return errorResult("unknown_delegation");
+      if (current.recoveredBy) return errorResult("delegation_closed");
       if ((current.status === "completed" || current.status === "cancelled") && (input.objectiveId || input.objectiveIds?.length)) {
         return errorResult("delegation_closed");
       }
@@ -320,7 +329,7 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
       answers: decisionAnswersSchema.shape.answers,
     }).strict(),
     (input) => {
-      if (deps.stopping() || !deps.canAnswer()) return errorResult("human_answer_required");
+      if (deps.stopping() || !deps.inHumanTurn()) return errorResult("human_answer_required");
       const item = deps.store.listDelegations().find((row) => row.commodoreId === input.commodoreId
         && (!input.delegationId || row.id === input.delegationId) && row.openAsks?.some((ask) => ask.id === input.askId));
       if (!item) return errorResult("unknown_ask");

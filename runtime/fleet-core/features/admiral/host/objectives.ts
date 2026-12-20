@@ -34,6 +34,10 @@ export function admiralObjectiveDetail(item: Objective): AdmiralObjectiveDetail 
     criteriaTotal: item.criteria.length,
     criteriaMet: item.criteria.filter((criterion) => criterion.met).length,
     updatedAt: item.boardUpdatedAt ?? item.createdAt,
+    ...(item.done ? { completion: {
+      at: item.done.at,
+      by: typeof item.done.by === "object" ? item.done.by.kind : item.done.by,
+    } } : {}),
     ...(attention ? { attention } : {}),
     ...(lines.length ? { latestRecord: lines } : {}),
     results: item.results.slice().sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 10).map((result) => ({

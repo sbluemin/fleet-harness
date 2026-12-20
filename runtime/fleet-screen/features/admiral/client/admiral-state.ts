@@ -22,6 +22,7 @@ import type { ClientModelsCapability } from "../../models/shared/model-ports.js"
 import type { ClientConversationCapability } from "../../workspace/shared/conversation-surfaces.js";
 import { getGlobalSettingsStoreState, subscribe as subscribeGlobalSettings } from "../../settings/client/global-settings-store.js";
 import { openConversationSurface } from "../../workspace/client/conversation/conversation-surface-store.js";
+import { isCurrentObjectivePanelDrawerLayout } from "../../commodore/client/commodore-objective-panel-store.js";
 import { toWireCommodoreReferences, type CommodoreOutgoingReference } from "../../commodore/client/commodore-state.js";
 import { registerConnectionSwitchReset } from "../../../core/client/src/runtime/store-classification.js";
 
@@ -64,7 +65,10 @@ export interface AdmiralClientSnapshot {
   readonly live: AdmiralLiveStream;
   readonly sending: boolean;
   readonly error: string | null;
+  /** 도킹(넓은 화면) 활동 패널 열림 여부. */
   readonly railOpen: boolean;
+  /** 좁은 화면(`<900px` 또는 도킹 불가 스테이지) 드로어 열림 여부(도킹과 독립, 기본 닫힘). */
+  readonly railDrawerOpen: boolean;
   readonly railView: AdmiralRailView;
   readonly steerQuote: AdmiralSteerQuote | null;
   readonly requestedAsk: AdmiralAskFocusRequest | null;
@@ -90,6 +94,7 @@ const INITIAL_SNAPSHOT: AdmiralClientSnapshot = Object.freeze({
   sending: false,
   error: null,
   railOpen: true,
+  railDrawerOpen: false,
   railView: { kind: "overview" } as AdmiralRailView,
   steerQuote: null,
   requestedAsk: null,
@@ -614,35 +619,70 @@ export function clearAdmiralPendingDraft(nonce: number): void {
   }
 }
 
-export function setAdmiralRailOpen(open: boolean): void {
+/** 현재 뷰포트 모드(도킹 vs 드로어)에서 제독 활동 패널이 보여야 하는지 판정한다. */
+export function isAdmiralRailVisible(
+  snap: Pick<AdmiralClientSnapshot, "railOpen" | "railDrawerOpen">,
+  isDrawerViewport: boolean,
+): boolean {
+  return isDrawerViewport ? snap.railDrawerOpen : snap.railOpen;
+}
+
+export function setAdmiralRailOpen(
+  open: boolean,
+  isDrawerViewport = isCurrentObjectivePanelDrawerLayout(),
+): void {
+  if (isDrawerViewport) {
+    if (snapshot.railDrawerOpen === open) return;
+    update({ railDrawerOpen: open });
+    return;
+  }
   if (snapshot.railOpen === open) return;
   update({ railOpen: open });
 }
 
-export function toggleAdmiralRail(): void {
+export function closeAdmiralRailDrawer(): void {
+  if (!snapshot.railDrawerOpen) return;
+  update({ railDrawerOpen: false });
+}
+
+export function toggleAdmiralRail(
+  isDrawerViewport = isCurrentObjectivePanelDrawerLayout(),
+): void {
   if (snapshot.state?.star.state === "complete") {
     void acknowledgeAdmiral();
   }
-  if (!snapshot.railOpen) {
-    update({ railOpen: true, railView: { kind: "overview" } });
+  const visible = isAdmiralRailVisible(snapshot, isDrawerViewport);
+  if (!visible) {
+    update(isDrawerViewport
+      ? { railDrawerOpen: true, railView: { kind: "overview" } }
+      : { railOpen: true, railView: { kind: "overview" } });
     return;
   }
   if (snapshot.railView.kind === "detail") {
     update({ railView: { kind: "overview" } });
     return;
   }
-  update({ railOpen: false });
+  update(isDrawerViewport ? { railDrawerOpen: false } : { railOpen: false });
 }
 
-export function openAdmiralRailOverview(): void {
+export function openAdmiralRailOverview(
+  isDrawerViewport = isCurrentObjectivePanelDrawerLayout(),
+): void {
   if (snapshot.state?.star.state === "complete") {
     void acknowledgeAdmiral();
   }
-  update({ railOpen: true, railView: { kind: "overview" } });
+  update(isDrawerViewport
+    ? { railDrawerOpen: true, railView: { kind: "overview" } }
+    : { railOpen: true, railView: { kind: "overview" } });
 }
 
-export function openAdmiralDelegationDetail(delegationId: string): void {
-  update({ railOpen: true, railView: { kind: "detail", delegationId } });
+export function openAdmiralDelegationDetail(
+  delegationId: string,
+  isDrawerViewport = isCurrentObjectivePanelDrawerLayout(),
+): void {
+  update(isDrawerViewport
+    ? { railDrawerOpen: true, railView: { kind: "detail", delegationId } }
+    : { railOpen: true, railView: { kind: "detail", delegationId } });
 }
 
 export function setAdmiralSteerQuote(quote: AdmiralSteerQuote | null): void {

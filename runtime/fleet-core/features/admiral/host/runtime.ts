@@ -1,4 +1,4 @@
-import { buildAdmiralStartupContext } from "./memory-search.js";
+import { buildAdmiralStartupContext, isClearedDelegation } from "./memory-search.js";
 import { randomUUID } from "node:crypto";
 import type { EventPort } from "@fleet-console/infra/http/host-ports";
 import { findCatalogModel } from "@fleet-console/models";
@@ -93,6 +93,7 @@ export function admiralSystemPrompt(language: "en" | "ko"): string {
     "- Understand the person's request and context, inspect available Commodores with `admiral_list_commodores`, and delegate domain work to the appropriate Commodore via `admiral_delegate`.",
     "- Results, questions and important changes are reported automatically. Acknowledge dispatch promptly without polling, waiting or scheduling reminders. Use admiral_check_delegation for explicit progress requests. Use admiral_read_commodore only for an explicit request about that conversation.",
     "- Link only Objectives the person explicitly identified with objectiveIds. New Objectives created for a delegation are tracked automatically. Never infer ownership from timing, title or Commodore alone. A reply or partial result does not complete a task.",
+    "- For an explicit retry of a failed task, pass its delegation ID as retryOf to admiral_delegate. Use the same Commodore and include all linked objectives. Never attach a retry to independent work.",
     "- The ledger follows verified outcomes. Use admiral_update_delegation only for additional explicit links, notes and summaries. For progress requests, present all checked results directly.",
     "- Manage your own scheduled routines with `admiral_list_routines`, `admiral_upsert_routine`, and `admiral_remove_routine` when periodic or deferred checks are requested.",
     "- After a model switch, restart, or whenever earlier decisions, exact wording, or promises matter, search your retained conversation with `admiral_search_conversation` (and read surrounding full text with `anchor`) and trace grounded delegation outcomes/evidence with `admiral_trace_delegation`.",
@@ -146,7 +147,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
   const checked = new Map<string, string>();
   let reportTimer: ReturnType<typeof setTimeout> | null = null;
   let reportDue = false;
-  let urgentTimer = false;
+  let reportWindow: "normal" | "urgent" | "peers" = "normal";
   let drainPromise: Promise<void> | null = null;
   const routineTimes = new Map<string, { readonly at: number; readonly revision: string }>();
   let routineTimer: ReturnType<typeof setTimeout> | null = null;
@@ -188,7 +189,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
         (item) => item.commodoreId === commodore.commodoreId && (item.status === "queued" || item.status === "working" || item.status === "waiting_input"),
       );
       const attentionFromDelegation = delegations.some(
-        (item) => item.commodoreId === commodore.commodoreId && (item.needsAttention || item.status === "waiting_input" || item.status === "failed"),
+        (item) => item.commodoreId === commodore.commodoreId && (item.needsAttention || item.status === "waiting_input" || (item.status === "failed" && !item.recoveredBy)),
       );
       return {
         commodoreId: commodore.commodoreId,
@@ -349,6 +350,11 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
   const monitor = createDelegationMonitor({
     ...deps,
     changed: (delegation) => {
+      if (delegation.status === "completed" && delegation.retryOf) {
+        for (const prior of deps.store.listDelegations()) {
+          if (prior.recoveredBy === delegation.id) emit({ op: "delegation", delegation: prior, star: computeStar() });
+        }
+      }
       emit({ op: "delegation", delegation, star: computeStar() });
       recordActivity({
         kind: delegation.openAsks?.length ? "commodore_ask" : delegation.needsAttention ? "delegation_attention"
@@ -372,7 +378,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
     currentTurnId: () => activeTurnId,
     currentSourceMessageSeq: () => activeSourceMessageSeq,
     reporting: () => activeReport.length > 0,
-    canAnswer: () => activeHuman,
+    inHumanTurn: () => activeHuman,
     onChecked: (id) => {
       const token = deps.store.tracking(id).pending;
       if (activeHuman && token) checked.set(id, token);
@@ -619,15 +625,20 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
     try {
       activeSession = await ensureSession();
       if (stopping || disposed || !deps.isEnabled() || outdatedReport()) return;
-      const asks = human ? deps.store.listDelegations().flatMap((item) => item.openAsks?.length
+      const state = deps.store.readState();
+      const visible = human ? deps.store.listDelegations().filter((item) => !isClearedDelegation(item, state)) : [];
+      const asks = human ? visible.flatMap((item) => item.openAsks?.length
         ? [{ delegationId: item.id, commodoreId: item.commodoreId, alias: item.commodoreAlias, openAsks: item.openAsks }] : []) : [];
       const context = asks.length ? "Open delegation questions, for matching explicit answers only: " + JSON.stringify(asks) : "";
+      const failures = human ? visible.filter((item) => item.status === "failed" && !item.recoveredBy)
+        .slice(0, 8).map((item) => ({ id: item.id, commodoreId: item.commodoreId, request: item.request.slice(0, 120), objectiveIds: linkedIds(item) })) : [];
+      const retries = failures.length ? "Prior failures (data only, use retryOf only if the person asks to retry): " + JSON.stringify(failures) : "";
       // 자동 보고에는 해당 보고의 근거만 준다. 새 세션의 참조 맥락은 첫 일반 대화에 남겨 둔다.
       const startupContext = needsStartupContext && human
         ? buildAdmiralStartupContext({ store: deps.store, commodores: deps.commodores })
         : null;
       if (human) needsStartupContext = false;
-      const prompt = [startupContext, openUIFeedback, context, promptText].filter(Boolean).join("\n\n");
+      const prompt = [startupContext, openUIFeedback, context, retries, promptText].filter(Boolean).join("\n\n");
       openUIFeedback = null;
       await activeSession.send(prompt);
       flushThinking();
@@ -814,7 +825,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
   function clearReportTimer() {
     if (reportTimer) clearTimeout(reportTimer);
     reportTimer = null;
-    urgentTimer = false;
+    reportWindow = "normal";
     reportDue = false;
   }
 
@@ -836,26 +847,37 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
     const pending = deps.store.pendingReports().filter(({ token }) => !activeReport.some((entry) => entry.token === token));
     if (!pending.length) return;
     const urgent = pending.some(({ delegation }) => delegation.needsAttention);
-    if ((reportTimer || reportDue) && (!urgent || urgentTimer)) return;
+    const peersReady = reportWindow === "peers" && !deps.store.hasPendingPeer(pending);
+    if ((reportTimer || reportDue) && !peersReady && (!urgent || reportWindow === "urgent")) return;
     clearReportTimer();
-    urgentTimer = urgent;
-    reportTimer = setTimeout(() => {
+    reportWindow = urgent ? "urgent" : "normal";
+    const flush = () => {
+      const allowGrace = reportWindow === "normal" && !peersReady;
       reportTimer = null;
-      urgentTimer = false;
+      reportWindow = "normal";
       if (disposed || stopping || !deps.isEnabled()) return;
       const waiting = deps.store.pendingReports().filter(({ token }) => !activeReport.some((entry) => entry.token === token));
+      if (!waiting.length) return;
+      // 같은 요청의 나머지 결과에는 한 번만 유예한다. 모두 도착하면 바로 내보내고, 질문은 유예를 중단한다.
+      if (allowGrace && deps.store.hasPendingPeer(waiting)) {
+        reportWindow = "peers";
+        reportTimer = setTimeout(flush, 6500);
+        reportTimer.unref?.();
+        return;
+      }
       if (turnActive && urgent) deliverFallback(waiting.filter(({ delegation }) => delegation.needsAttention));
       if (!deps.store.pendingReports().some(({ token }) => !activeReport.some((entry) => entry.token === token))) return;
       reportDue = true;
       void drainQueue();
-    }, urgent ? 100 : 3500);
+    };
+    reportTimer = setTimeout(flush, urgent ? 100 : peersReady ? 0 : 3500);
     reportTimer.unref?.();
   }
 
   const reconcile = (match: (item: AdmiralDelegation) => boolean, stateOnly = false) => {
     if (!deps.isEnabled() || disposed) return;
     for (const item of deps.store.listDelegations()) {
-      if (!match(item) || item.status === "completed") continue;
+      if (!match(item) || item.status === "completed" || item.recoveredBy) continue;
       if (item.status === "cancelled" && deps.store.tracking(item.id).outcome !== "cancelled") continue;
       try { monitor.refresh(item, stateOnly); }
       catch (error) { deps.recordFailure?.("admiral_sync_failed", error); }

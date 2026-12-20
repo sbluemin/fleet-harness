@@ -52,6 +52,7 @@ export interface AdmiralCommodorePort {
 export interface AdmiralObjectiveDetail extends AdmiralCommodoreObjectiveSummary {
   readonly commodoreId: string;
   readonly results?: readonly { readonly label: string; readonly note?: string; readonly kind: string; readonly url?: string }[];
+  readonly completion?: { readonly at: number; readonly by?: "human" | "commander" | "commodore" | "objectiveRecord" };
   readonly latestRecord?: readonly string[];
   readonly attention?: "failed" | "stopped" | "review";
   readonly criteriaTotal: number;

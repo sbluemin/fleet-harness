@@ -31,6 +31,7 @@ import {
   type SlashCommandOverrides,
 } from "../../commodore/client/commodore-reference-input.js";
 import { commodoreConversationRenderer } from "../../commodore/client/commodore-state.js";
+import { useObjectivePanelDrawerMode } from "../../commodore/client/commodore-objective-panel-store.js";
 import { getT as getCommodoreT } from "../../commodore/client/i18n/index.js";
 import { openCommodoreConversation } from "../../commodore/client/commodore-conversation-nav.js";
 import { openObjectiveDetail } from "../../objectives/client/unified-detail-nav.js";
@@ -41,6 +42,7 @@ import {
   clearAdmiralTranscript,
   fillAdmiralComposerDraft,
   focusAdmiralAsk,
+  isAdmiralRailVisible,
   loadAdmiralState,
   loadAdmiralTranscript,
   loadOlderAdmiralTranscript,
@@ -127,7 +129,9 @@ function AdmiralDelegationEntry({
   const objectives = liveDelegation
     ? delegationObjectives(liveDelegation)
     : (entry.objectiveId ? [{ objectiveId: entry.objectiveId, title: null }] : []);
-  const summaryText = liveDelegation?.attentionReason || liveDelegation?.summary || entry.summary;
+  const summaryText = liveDelegation?.recoveredBy
+    ? t("admiral.status.recovered")
+    : liveDelegation?.attentionReason || liveDelegation?.summary || entry.summary;
 
   return (
     <div className="admiral-entry--delegation" data-delegation-status={status}>
@@ -302,6 +306,8 @@ export function AdmiralConversationBody({ language }: AdmiralConversationBodyPro
   const compT = composerT(language);
   const snap = useAdmiralSnapshot();
   const roster = useAdmiralModelRoster();
+  const { isDrawer: isDrawerViewport } = useObjectivePanelDrawerMode();
+  const railVisible = isAdmiralRailVisible(snap, isDrawerViewport);
   const chatWidth = useCommodoreChatWidth();
   const Conversation = commodoreConversationRenderer();
   const [draftValue, setDraftValue] = useState<CommodoreReferenceValue>(EMPTY_REFERENCE_VALUE);
@@ -584,8 +590,8 @@ export function AdmiralConversationBody({ language }: AdmiralConversationBodyPro
         ...(coords.speed ? { speed: coords.speed } : {}),
       });
     },
-    panelOpen: snap.railOpen,
-    onSetPanelOpen: setAdmiralRailOpen,
+    panelOpen: railVisible,
+    onSetPanelOpen: (open) => setAdmiralRailOpen(open, isDrawerViewport),
     panelCopy: {
       desc: t("admiral.rail.tabsAria"),
       openAction: t("admiral.rail.openToggle"),
@@ -594,7 +600,7 @@ export function AdmiralConversationBody({ language }: AdmiralConversationBodyPro
     onSelectClear: () => {
       void clearAdmiralTranscript();
     },
-  }), [roster, coords.model, coords.effort, coords.speed, snap.railOpen, t]);
+  }), [roster, coords.model, coords.effort, coords.speed, railVisible, isDrawerViewport, t]);
 
   const sendOpenUI = useCallback((text: string) => {
     void sendAdmiralMessage(text, language, { includeSteerQuote: false });

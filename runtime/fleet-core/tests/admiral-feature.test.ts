@@ -468,6 +468,7 @@ describe("experimental Admiral feature contract", () => {
     expect(host.store.transcriptRead().entries.at(-1)).toMatchObject({
       kind: "text", reportDelegationIds: [b], text: expect.stringContaining("Confirm deadline"),
     });
+    expect(host.store.transcriptRead().entries.at(-1)).not.toMatchObject({ text: expect.stringContaining("unlinked") });
     host.runtime.answerAsk({ delegationId: b, askId: "urgent", answers: [{ questionId: "q", selectedOptionIds: ["a"], text: "" }] });
     release!();
     await host.runtime.waitForIdle();
@@ -479,7 +480,7 @@ describe("experimental Admiral feature contract", () => {
     expect(prompts).toHaveLength(3);
     enabled = true;
     await host.runtime.syncEnabled(true);
-    expect(host.store.getDelegation(a)?.status).toBe("completed");
+    expect(host.store.getDelegation(a)).toMatchObject({ status: "completed", summary: "Linked proof" });
     expect(host.store.getDelegation(b)?.latestReply).toBe("B is done");
     await host.dispose();
     host = start();
@@ -493,6 +494,58 @@ describe("experimental Admiral feature contract", () => {
     host = start();
     await vi.advanceTimersByTimeAsync(5000);
     expect(prompts).toHaveLength(4);
+
+    // A second answer from the same dispatch can finish after the normal coalescing window.
+    host.runtime.sendMessage("Busy turn");
+    await vi.advanceTimersByTimeAsync(0);
+    const left = await delegate("Stock");
+    const right = await delegate("Delivery");
+    release!();
+    await host.runtime.waitForIdle();
+    complete(left, 9, "Stock ready");
+    await vi.advanceTimersByTimeAsync(8500);
+    expect(prompts).toHaveLength(5);
+    complete(right, 10, "Delivery ready");
+    await vi.advanceTimersByTimeAsync(10);
+    expect(prompts).toHaveLength(6);
+    expect(host.store.transcriptRead().entries.findLast((row) => row.kind === "text")).toMatchObject({
+      reportDelegationIds: [left, right],
+    });
+
+    const failed = await delegate("Freight");
+    const failure = { kind: "result", outcome: "ok", admiralDelegationId: failed, seq: 11, at: Date.now(),
+      delegationReport: { status: "failed", summary: "Missing freight file" } } as const;
+    history.push(failure);
+    publish(failure);
+    expect(host.runtime.stateView().star.attentionCount).toBe(1);
+    host.runtime.sendMessage("Busy turn retry");
+    await vi.advanceTimersByTimeAsync(0);
+    const retry = await tools.find((tool) => tool.name === "admiral_delegate")!.execute({
+      commodoreId, request: "Check freight again", retryOf: failed,
+    }, { cwd: dir }) as { structuredContent: { delegationId: string } };
+    release!();
+    await host.runtime.waitForIdle();
+    const recovered = retry.structuredContent.delegationId;
+    expect(host.runtime.stateView().star.attentionCount).toBe(1);
+    complete(recovered, 12, "Freight calculated");
+    publish(failure);
+    expect(host.store.getDelegation(failed)).toMatchObject({ status: "failed", recoveredBy: recovered, needsAttention: false });
+    expect(host.runtime.stateView().star.attentionCount).toBe(0);
+
+    await vi.advanceTimersByTimeAsync(5000);
+    const linked = await delegate("Check gates", ["unrelated"]);
+    const progress = { kind: "result", outcome: "ok", admiralDelegationId: linked, seq: 13, at: Date.now(),
+      delegationReport: { status: "working", summary: "One gate remains" } } as const;
+    history.push(progress);
+    publish(progress);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(host.store.getDelegation(linked)).toMatchObject({ status: "working", latestReplyAt: progress.at });
+    expect(prompts.at(-1)).toContain("One gate remains");
+    Object.assign(objectives[2]!, { completion: { at: Date.now(), by: "human" } });
+    update(2);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(host.store.getDelegation(linked)?.status).toBe("completed");
+    expect(prompts.at(-1)).toContain('"by":"human"');
     await host.dispose();
   });
 

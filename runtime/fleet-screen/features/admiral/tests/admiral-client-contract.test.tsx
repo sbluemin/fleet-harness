@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, describe, expect, it } from "vitest";
 import {
   ADMIRAL_API_PATHS,
   ADMIRAL_CHANNEL,
@@ -12,14 +14,22 @@ import {
 import { CONVERSATION_REFERENCE_MARK } from "@fleet-console/protocol/features/execution/shared/conversation/references";
 import {
   answerAdmiralAsk,
+  closeAdmiralRailDrawer,
   installAdmiralState,
+  isAdmiralRailVisible,
+  openAdmiralDelegationDetail,
   readAdmiralSnapshot,
   sendAdmiralMessage,
+  setAdmiralRailOpen,
   setAdmiralSteerQuote,
+  toggleAdmiralRail,
 } from "../client/admiral-state.js";
+import { AdmiralActivityPanel } from "../client/admiral-activity-panel.js";
 import { collectAdmiralAskItems } from "../client/admiral-decision-dock.js";
 import { delegationObjectives } from "../client/openui-ports.js";
 import { getGlobalSettingsStoreState, hydrateGlobalSettings } from "../../settings/client/global-settings-store.js";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 function makeState(overrides: Partial<AdmiralStateView> = {}): AdmiralStateView {
   return {
@@ -263,5 +273,72 @@ describe("admiral client state, ask answering, proactive report, and @-reference
     const asks = collectAdmiralAskItems([delegation]);
     expect(asks).toHaveLength(1);
     expect(asks[0]?.objectiveTitle).toBe("목표 2");
+  });
+
+  it("keeps Admiral activity drawer closed on narrow viewports (895px) initially and across resize while allowing explicit user open/close", () => {
+    const originalWidth = window.innerWidth;
+    const originalHeight = window.innerHeight;
+    const setViewport = (width: number, height: number) => {
+      Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: width });
+      Object.defineProperty(window, "innerHeight", { configurable: true, writable: true, value: height });
+      act(() => {
+        window.dispatchEvent(new Event("resize"));
+      });
+    };
+
+    cleanups.push(() => {
+      closeAdmiralRailDrawer();
+      setAdmiralRailOpen(true, false);
+      Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: originalWidth });
+      Object.defineProperty(window, "innerHeight", { configurable: true, writable: true, value: originalHeight });
+      window.dispatchEvent(new Event("resize"));
+    });
+
+    // Reset rail state to defaults (docked open, drawer closed)
+    setAdmiralRailOpen(true, false);
+    closeAdmiralRailDrawer();
+
+    // 1. Narrow initial viewport (895x1206): drawer stays closed, docked pref remains intact
+    setViewport(895, 1206);
+    expect(isAdmiralRailVisible(readAdmiralSnapshot(), true)).toBe(false);
+    expect(isAdmiralRailVisible(readAdmiralSnapshot(), false)).toBe(true);
+
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    cleanups.push(() => {
+      act(() => { root.unmount(); });
+      host.remove();
+    });
+
+    act(() => {
+      root.render(createElement(AdmiralActivityPanel, { language: "ko" }));
+    });
+    expect(host.querySelector(".commodore-objective-panel-list")).toBeNull();
+
+    // 2. Explicit user toggle at 895px opens the drawer without altering docked state
+    act(() => { toggleAdmiralRail(true); });
+    expect(readAdmiralSnapshot().railDrawerOpen).toBe(true);
+    expect(readAdmiralSnapshot().railOpen).toBe(true);
+    expect(host.querySelector(".commodore-objective-panel-list")).not.toBeNull();
+
+    // 3. Explicit user close button closes the drawer cleanly
+    const closeBtn = host.querySelector<HTMLButtonElement>("[data-objective-panel-close]");
+    expect(closeBtn).not.toBeNull();
+    act(() => { closeBtn!.click(); });
+    expect(readAdmiralSnapshot().railDrawerOpen).toBe(false);
+
+    // 4. Delegation detail request at 895px opens drawer, resizing wide -> narrow resets drawer so it does not cover composer
+    act(() => { openAdmiralDelegationDetail("del-1", true); });
+    expect(readAdmiralSnapshot().railDrawerOpen).toBe(true);
+    setViewport(1480, 1206);
+    expect(readAdmiralSnapshot().railDrawerOpen).toBe(false);
+    expect(isAdmiralRailVisible(readAdmiralSnapshot(), false)).toBe(true);
+    expect(host.querySelector(".commodore-objective-panel-list")).not.toBeNull();
+
+    // Resizing back from 1480px to 895px must not auto-open the drawer overlay
+    setViewport(895, 1206);
+    expect(readAdmiralSnapshot().railDrawerOpen).toBe(false);
+    expect(isAdmiralRailVisible(readAdmiralSnapshot(), true)).toBe(false);
   });
 });

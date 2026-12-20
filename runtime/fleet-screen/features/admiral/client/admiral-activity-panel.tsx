@@ -1,4 +1,4 @@
-import { useCallback, useId, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import type {
   AdmiralActivityItem,
   AdmiralDelegation,
@@ -31,7 +31,9 @@ import {
 import { useObjectivePanelDrawerMode } from "../../commodore/client/commodore-objective-panel-store.js";
 import { ObjectiveStatusSection } from "../../commodore/client/objective-status-section.js";
 import {
+  closeAdmiralRailDrawer,
   focusAdmiralAsk,
+  isAdmiralRailVisible,
   openAdmiralDelegationDetail,
   openAdmiralRailOverview,
   setAdmiralRailOpen,
@@ -96,7 +98,7 @@ function delegationTitle(delegation: AdmiralDelegation): string {
 function isAttentionDelegation(delegation: AdmiralDelegation): boolean {
   return delegation.needsAttention
     || delegation.status === "waiting_input"
-    || delegation.status === "failed"
+    || (delegation.status === "failed" && !delegation.recoveredBy)
     || (delegation.openAsks?.length ?? 0) > 0;
 }
 
@@ -299,12 +301,14 @@ function AdmiralDelegationDetailSheet({
   language,
   onClose,
   onSteer,
+  onDecide,
 }: {
   readonly delegation: AdmiralDelegation;
   readonly timeline: readonly MergedActivityRow[];
   readonly language: AdmiralLanguage;
   readonly onClose: () => void;
   readonly onSteer: () => void;
+  readonly onDecide: (askId: string) => void;
 }) {
   const t = getAdmiralT(language);
   const [sectionsOpen, setSectionsOpen] = useState<Readonly<Record<string, boolean>>>({
@@ -320,7 +324,7 @@ function AdmiralDelegationDetailSheet({
   };
 
   const title = delegationTitle(delegation);
-  const statusLabel = delegationStatusLabel(delegation.status, language);
+  const statusLabel = delegation.recoveredBy ? t("admiral.status.recovered") : delegationStatusLabel(delegation.status, language);
   const objectives = delegationObjectives(delegation);
   const asks = delegation.openAsks ?? [];
   const attentionReason = delegation.attentionReason?.trim() || null;
@@ -347,7 +351,7 @@ function AdmiralDelegationDetailSheet({
               type="button"
               className="command-board-link-btn"
               data-testid="admiral-detail-decide-btn"
-              onClick={() => focusAdmiralAsk(delegation.id, asks[0]!.id)}
+              onClick={() => onDecide(asks[0]!.id)}
             >
               <AskGlyph />
               <span>{t("admiral.rail.action.decide")}</span>
@@ -409,7 +413,7 @@ function AdmiralDelegationDetailSheet({
                           type="button"
                           className="admiral-sheet-item-action"
                           data-testid={`admiral-detail-ask-decide-${ask.id}`}
-                          onClick={() => focusAdmiralAsk(delegation.id, ask.id)}
+                          onClick={() => onDecide(ask.id)}
                         >
                           {t("admiral.rail.action.decide")}
                         </button>
@@ -588,6 +592,15 @@ export function AdmiralActivityPanel({ language }: AdmiralActivityPanelProps) {
   const snap = useAdmiralSnapshot();
   const state = snap.state;
   const { isDrawer: isDrawerViewport, dockStageWidth, areaWidth } = useObjectivePanelDrawerMode();
+  const railVisible = isAdmiralRailVisible(snap, isDrawerViewport);
+  const prevDrawerViewportRef = useRef(isDrawerViewport);
+  useEffect(() => {
+    const wasDrawer = prevDrawerViewportRef.current;
+    prevDrawerViewportRef.current = isDrawerViewport;
+    if (wasDrawer && !isDrawerViewport) {
+      closeAdmiralRailDrawer();
+    }
+  }, [isDrawerViewport]);
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
   const sectionIdBase = useId();
   const [query, setQuery] = useState("");
@@ -627,7 +640,7 @@ export function AdmiralActivityPanel({ language }: AdmiralActivityPanelProps) {
   );
   const recentItems = useMemo(
     () => delegations
-      .filter((d) => (d.status === "completed" || d.status === "cancelled") && !isAttentionDelegation(d) && matchesQuery(d))
+      .filter((d) => (d.status === "completed" || d.status === "cancelled" || d.recoveredBy) && !isAttentionDelegation(d) && matchesQuery(d))
       .slice(0, 12),
     [delegations, matchesQuery],
   );
@@ -661,6 +674,7 @@ export function AdmiralActivityPanel({ language }: AdmiralActivityPanelProps) {
 
   const attachSteerQuote = useCallback((delegation: AdmiralDelegation) => {
     const title = delegationTitle(delegation);
+    if (isDrawerViewport) closeAdmiralRailDrawer();
     setAdmiralSteerQuote({
       label: `${delegation.commodoreAlias} · ${title}`,
       commodoreId: delegation.commodoreId,
@@ -668,21 +682,26 @@ export function AdmiralActivityPanel({ language }: AdmiralActivityPanelProps) {
       ...(delegation.objectiveId ? { objectiveId: delegation.objectiveId } : {}),
       delegationId: delegation.id,
     });
-  }, []);
+  }, [isDrawerViewport]);
+
+  const handleDecideAsk = useCallback((delegationId: string, askId: string) => {
+    if (isDrawerViewport) closeAdmiralRailDrawer();
+    focusAdmiralAsk(delegationId, askId);
+  }, [isDrawerViewport]);
 
   const handleClose = useCallback(() => {
-    setAdmiralRailOpen(false);
-  }, []);
+    setAdmiralRailOpen(false, isDrawerViewport);
+  }, [isDrawerViewport]);
 
   const handleEscape = useCallback((event: globalThis.KeyboardEvent) => {
     event.preventDefault();
     event.stopPropagation();
     if (detailOpen) {
-      openAdmiralRailOverview();
+      openAdmiralRailOverview(isDrawerViewport);
       return;
     }
-    setAdmiralRailOpen(false);
-  }, [detailOpen]);
+    setAdmiralRailOpen(false, isDrawerViewport);
+  }, [detailOpen, isDrawerViewport]);
 
   const toggleSection = useCallback((section: ActivitySectionKey) => {
     setSectionOpenState((prev) => ({ ...prev, [section]: !prev[section] }));
@@ -730,7 +749,7 @@ export function AdmiralActivityPanel({ language }: AdmiralActivityPanelProps) {
               selected={false}
               compactObjective
               trailing={trailingMark}
-              onFocus={() => openAdmiralDelegationDetail(item.id)}
+              onFocus={() => openAdmiralDelegationDetail(item.id, isDrawerViewport)}
             />
           </ol>
         </div>
@@ -747,7 +766,7 @@ export function AdmiralActivityPanel({ language }: AdmiralActivityPanelProps) {
     if (isAttention) {
       subtitleParts.push(item.attentionReason || item.openAsks?.[0]?.reason || delegationStatusLabel(item.status, language));
     } else if (isRecent) {
-      subtitleParts.push(delegationStatusLabel(item.status, language));
+      subtitleParts.push(item.recoveredBy ? t("admiral.status.recovered") : delegationStatusLabel(item.status, language));
       subtitleParts.push(formatAdmiralRelativeTime(item.completedAt ?? item.updatedAt, language));
     } else {
       subtitleParts.push(item.summary || delegationStatusLabel(item.status, language));
@@ -775,7 +794,7 @@ export function AdmiralActivityPanel({ language }: AdmiralActivityPanelProps) {
             <button
               type="button"
               className="side-bar-cluster-row-main admiral-unlinked-row-main"
-              onClick={() => openAdmiralDelegationDetail(item.id)}
+              onClick={() => openAdmiralDelegationDetail(item.id, isDrawerViewport)}
             >
               {isRecent && item.status === "completed" ? (
                 <span className="admiral-rail-result-icon is-complete" aria-hidden="true">
@@ -799,7 +818,7 @@ export function AdmiralActivityPanel({ language }: AdmiralActivityPanelProps) {
   return (
     <ObjectivePanelShell
       contextKey="admiral"
-      visible={snap.railOpen}
+      visible={railVisible}
       isDrawerViewport={isDrawerViewport}
       dockStageWidth={dockStageWidth}
       areaWidth={areaWidth}
@@ -949,15 +968,21 @@ export function AdmiralActivityPanel({ language }: AdmiralActivityPanelProps) {
                     key={singleObjectiveId}
                     objectiveId={singleObjectiveId}
                     resolveTimeline
-                    closing={!snap.railOpen || !detailOpen}
+                    closing={!railVisible || !detailOpen}
                     language={language}
                     backLabel={t("admiral.rail.backAria")}
-                    onClose={openAdmiralRailOverview}
-                    onOpenObjective={() => openObjectiveDetail({
-                      objectiveId: singleObjectiveId,
-                      commodoreId: selectedDelegation.commodoreId,
-                    })}
-                    onOpenCommodore={() => openCommodoreConversation(selectedDelegation.commodoreId)}
+                    onClose={() => openAdmiralRailOverview(isDrawerViewport)}
+                    onOpenObjective={() => {
+                      if (isDrawerViewport) closeAdmiralRailDrawer();
+                      openObjectiveDetail({
+                        objectiveId: singleObjectiveId,
+                        commodoreId: selectedDelegation.commodoreId,
+                      });
+                    }}
+                    onOpenCommodore={() => {
+                      if (isDrawerViewport) closeAdmiralRailDrawer();
+                      openCommodoreConversation(selectedDelegation.commodoreId);
+                    }}
                     headerAction={(
                       <button
                         type="button"
@@ -975,8 +1000,9 @@ export function AdmiralActivityPanel({ language }: AdmiralActivityPanelProps) {
                     delegation={selectedDelegation}
                     timeline={detailTimeline}
                     language={language}
-                    onClose={openAdmiralRailOverview}
+                    onClose={() => openAdmiralRailOverview(isDrawerViewport)}
                     onSteer={() => attachSteerQuote(selectedDelegation)}
+                    onDecide={(askId) => handleDecideAsk(selectedDelegation.id, askId)}
                   />
                 );
               })() : null}

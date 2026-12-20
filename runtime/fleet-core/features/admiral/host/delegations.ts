@@ -8,7 +8,8 @@ import { maskSensitiveText } from "./reports.js";
 import type { AdmiralStore, DelegationTracking } from "./store.js";
 
 export function linkedIds(item: AdmiralDelegation): string[] {
-  return item.objectives?.length ? item.objectives.map((row) => row.objectiveId) : item.objectiveId ? [item.objectiveId] : [];
+  return item.objectives?.map((row) => row.objectiveId)
+    ?? (item.objectiveId && item.objectiveLinkSource === "explicit" ? [item.objectiveId] : []);
 }
 
 export function objectiveSummary(row: AdmiralObjectiveDetail): AdmiralCommodoreObjectiveSummary {
@@ -41,8 +42,10 @@ export function createDelegationMonitor(deps: {
 
   // 사건은 새로 읽으라는 힌트다. 지연·역전된 payload로 현재 원장을 덮어쓰지 않는다.
   const refresh = (item: AdmiralDelegation, stateOnly = false) => {
+    // 같은 동기화 순회에서 앞선 재시도 성공이 이전 실패의 주의를 해제할 수 있다.
+    item = store.getDelegation(item.id) ?? item;
     const saved = store.tracking(item.id);
-    if (item.status === "completed" || (item.status === "cancelled" && saved.outcome !== "cancelled")) {
+    if (item.recoveredBy || item.status === "completed" || (item.status === "cancelled" && saved.outcome !== "cancelled")) {
       return { delegation: item, commodorePhase: "idle", openAsks: [], replies: [], objectives: details(item) };
     }
     const read = deps.commodores.readCommodore(item.commodoreId, {
@@ -60,6 +63,7 @@ export function createDelegationMonitor(deps: {
     let pendingTurn = saved.pendingTurn ?? false;
     let answeredDuringTurn = saved.answeredDuringTurn ?? false;
     let latestReply = item.latestReply;
+    let latestReplyAt = item.latestReplyAt;
     let summary = item.summary;
     for (const entry of entries) {
       if (entry.kind === "tool" && entry.action === "add" && entry.ok === true && entry.objectiveId && owned.has(entry.objectiveId)) {
@@ -77,7 +81,11 @@ export function createDelegationMonitor(deps: {
         const reply = entries.findLast((candidate) => candidate.kind === "text" && candidate.turnId === entry.turnId && candidate.seq < entry.seq);
         outcome = entry.outcome === "error" ? "failed" : entry.outcome === "cancelled" ? "cancelled" : report?.status ?? "reply";
         if (answeredDuringTurn && outcome === "blocked") outcome = "working";
-        latestReply = report?.summary ?? (reply?.kind === "text" ? reply.text : undefined) ?? latestReply;
+        const message = report?.summary ?? (reply?.kind === "text" ? reply.text : undefined);
+        if (message) {
+          latestReply = message;
+          latestReplyAt = entry.at;
+        }
         issue = outcome === "failed" || outcome === "blocked" ? report?.summary ?? entry.error ?? "commodore_turn_failed" : undefined;
         summary = issue ?? latestReply ?? summary;
         resultSeq = entry.seq;
@@ -137,7 +145,10 @@ export function createDelegationMonitor(deps: {
       ...(latestReply ? [{ kind: "commodore_reply" as const, label: item.commodoreAlias, detail: latestReply.slice(0, 400) }] : []),
       ...(item.evidence ?? []).filter((entry) => entry.kind === "note"),
     ];
-    if (done.length && (allDone || doneChanged)) {
+    // 실제로 모두 끝난 뒤 도착한 사령관의 완료 보고에는 제목만으로 알 수 없는 선택과 결과가 담긴다.
+    if (status === "completed" && outcome === "completed" && latestReply) {
+      summary = latestReply;
+    } else if (done.length && (allDone || doneChanged)) {
       summary = done.map((row) => [row.title, row.latestRecord?.[0], row.results?.[0]?.label].filter(Boolean).join(" · ")).join("\n");
     }
     const signature = fingerprint([
@@ -148,7 +159,7 @@ export function createDelegationMonitor(deps: {
     const lastCheckedSeq = Math.max(item.lastCheckedSeq ?? 0, entries.at(-1)?.seq ?? 0);
     const changed = signature !== saved.signature;
     const important = changed && (needsAttention || status === "completed" || status === "cancelled"
-      || (!settledAsk && !answeredDuringTurn && !!latestReply && !ids.size && (outcome === "reply" || outcome === "working"))
+      || (!settledAsk && !answeredDuringTurn && !!latestReply && latestReply !== item.latestReply && (outcome === "reply" || outcome === "working" || outcome === "completed"))
       || (saved.signature && !settledAsk && (item.needsAttention || doneChanged
         || objectives.some((row) => row.results?.length || row.criteriaMet > 0 || (row.missionsTotal > 0 && row.missionsDone === row.missionsTotal)))));
     const tracking: DelegationTracking = {
@@ -160,7 +171,8 @@ export function createDelegationMonitor(deps: {
       && JSON.stringify(item.objectives) === JSON.stringify(objectiveRows) && resultSeq === saved.resultSeq) return snapshot(item);
     const next = store.updateDelegation(item.id, {
       tracking, status, needsAttention, attentionReason: attentionReason ? maskSensitiveText(attentionReason) : null,
-      openAsks, latestReply, lastCheckedSeq, objectives: objectiveRows,
+      openAsks, latestReply, latestReplyAt, lastCheckedSeq, objectives: objectiveRows,
+      ...(objectiveRows.length ? { objectiveLinkSource: "explicit" as const } : {}),
       objectiveId: objectiveRows[0]?.objectiveId, objectiveTitle: objectiveRows[0]?.title, evidence, summary: summary && maskSensitiveText(summary),
     })!;
     if (changed || item.status !== status || item.latestReply !== next.latestReply) deps.changed(next);

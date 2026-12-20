@@ -483,7 +483,12 @@ export function createCommodoreStore(options: CommodoreStoreOptions): CommodoreS
       const source = readForRecovery(commodoreId, true);
       const index = source.findIndex((entry) => entry.seq === requestSeq && entry.kind === "message");
       if (index < 0) return [];
-      const visible = [source[index]!];
+      const anchor = source[index]!;
+      if (anchor.kind === "message" && anchor.admiralDelegationId) {
+        return [anchor, ...source.slice(index + 1).filter((entry) =>
+          (entry.kind === "text" || entry.kind === "result") && entry.admiralDelegationId === anchor.admiralDelegationId)];
+      }
+      const visible = [anchor];
       let turn: string | undefined;
       let started = false;
       // 이미 돌던 턴에는 이 요청의 delivered 뒤부터만 답변을 귀속한다.

@@ -63,6 +63,7 @@ export interface DelegationTracking {
 }
 
 export interface CreateAdmiralDelegationInput {
+  readonly retryOf?: string;
   readonly id?: string;
   readonly objectives?: AdmiralDelegation["objectives"];
   readonly commodoreId: string;
@@ -93,6 +94,7 @@ export interface UpdateAdmiralDelegationInput {
   readonly attentionReason?: string | null;
   readonly summary?: string;
   readonly latestReply?: string;
+  readonly latestReplyAt?: number;
   readonly objectiveId?: string;
   readonly objectiveTitle?: string;
   readonly objectiveLinkSource?: "explicit" | "legacy";
@@ -257,7 +259,7 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
 
   const persistDelegations = () => {
     if (delegations.length > MAX_ADMIRAL_DELEGATIONS) {
-      const removable = delegations.filter((item) => !tracking.get(item.id)?.pending && (item.status === "completed" || item.status === "cancelled"));
+      const removable = delegations.filter((item) => !tracking.get(item.id)?.pending && (item.status === "completed" || item.status === "cancelled" || item.recoveredBy));
       const expired = new Set(removable.slice(0, delegations.length - MAX_ADMIRAL_DELEGATIONS).map((item) => item.id));
       delegations = delegations.filter((item) => !expired.has(item.id));
       for (const id of expired) tracking.delete(id);
@@ -374,6 +376,13 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
     tracking(id: string): DelegationTracking {
       return tracking.get(id) ?? {};
     },
+    /** 같은 제독 턴에서 실제로 보낸 위임끼리만 기다린다. 시각이나 사령관 이름으로 추측하지 않는다. */
+    hasPendingPeer(batch: readonly { delegation: AdmiralDelegation }[]): boolean {
+      const pending = new Set(batch.map(({ delegation }) => delegation.id));
+      const turns = new Set(batch.map(({ delegation }) => delegation.sourceTurnId));
+      return delegations.some((item) => item.sourceTurnId && turns.has(item.sourceTurnId)
+        && !pending.has(item.id) && (item.status === "queued" || item.status === "working"));
+    },
     pendingReports() {
       return delegations.flatMap((delegation) => {
         const saved = tracking.get(delegation.id);
@@ -405,6 +414,7 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
       const at = now();
       const delegation: AdmiralDelegation = {
         id: input.id ?? randomUUID(),
+        ...(input.retryOf ? { retryOf: input.retryOf } : {}),
         ...(input.objectives ? { objectives: input.objectives } : {}),
         commodoreId: input.commodoreId,
         commodoreAlias: input.commodoreAlias,
@@ -451,6 +461,7 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
         needsAttention: patch.needsAttention !== undefined ? patch.needsAttention : (nextStatus === "waiting_input" || nextStatus === "failed" ? true : nextStatus === "completed" || nextStatus === "cancelled" ? false : current.needsAttention),
         ...(patch.attentionReason === null ? {} : patch.attentionReason !== undefined ? { attentionReason: clipText(patch.attentionReason, 240) } : current.attentionReason && nextStatus !== "completed" && nextStatus !== "cancelled" ? { attentionReason: current.attentionReason } : {}),
         ...(patch.summary !== undefined ? { summary: clipText(patch.summary, 1_000) } : {}),
+        ...(patch.latestReplyAt !== undefined ? { latestReplyAt: patch.latestReplyAt } : {}),
         ...(patch.latestReply !== undefined ? { latestReply: clipText(patch.latestReply, 2_000) } : {}),
         ...(patch.objectiveId !== undefined ? { objectiveId: patch.objectiveId } : {}),
         ...(patch.objectiveTitle !== undefined ? { objectiveTitle: patch.objectiveTitle } : {}),
@@ -469,11 +480,24 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
         delegations[index] = next;
       }
       if (patch.tracking) tracking.set(id, patch.tracking);
+      // 성공과 해제를 같은 원장에 한 번에 기록한다. 연달아 실패한 재시도도 명시된 사슬만 따라간다.
+      if (nextStatus === "completed" && current.retryOf) {
+        let priorId: string | undefined = current.retryOf;
+        while (priorId) {
+          const atIndex = delegations.findIndex((entry) => entry.id === priorId);
+          const previous = delegations[atIndex];
+          if (!previous || previous.status !== "failed" || previous.recoveredBy || previous.commodoreId !== current.commodoreId) break;
+          const { attentionReason: _reason, ...history } = previous;
+          delegations[atIndex] = { ...history, recoveredBy: id, needsAttention: false, updatedAt: at };
+          tracking.delete(previous.id);
+          priorId = previous.retryOf;
+        }
+      }
       persistDelegations();
       if (nextStatus === "completed" && current.status !== "completed") {
         persistState({ ...state, lastCompletedAt: Math.max(state.lastCompletedAt, at), updatedAt: at });
       }
-      return delegations[index]!;
+      return delegations.find((entry) => entry.id === id) ?? next;
     },
     listActivity(): readonly AdmiralActivityItem[] {
       return [...activity].sort((a, b) => b.at - a.at);
