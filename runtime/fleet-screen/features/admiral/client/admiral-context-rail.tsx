@@ -314,6 +314,7 @@ const AdmiralContextRail: ContextRailProvider = ({ scope, children }) => {
               effort: defaults.effort,
             }}
             testId="admiral-model-chip"
+            guideRole="admiral"
             onPick={handlePickModel}
           />
         ),

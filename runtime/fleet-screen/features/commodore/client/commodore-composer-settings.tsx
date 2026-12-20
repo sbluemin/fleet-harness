@@ -8,7 +8,8 @@ import { useT as useConsoleT } from "../../../core/client/src/i18n/index.js";
 import { prefersReducedMotion } from "./motion.js";
 import type { ModelRoster } from "@fleet-console/protocol/features/models/shared/models";
 import { modelCoordinateDisplay, type ModelCoordinateValue } from "../../models/client/components/model-coordinate-picker.js";
-import { ModelCoordinateList } from "../../models/client/components/model-coordinate-list.js";
+import { ModelCoordinateList, useRoleThresholds } from "../../models/client/components/model-coordinate-list.js";
+import type { ModelGuideRole } from "@fleet-console/protocol/features/models/runtime/src/model-family";
 import { COMMANDER_PRESET } from "@fleet-console/protocol/features/objectives/shared/types";
 
 import {
@@ -838,6 +839,7 @@ export function SingleRoleModelRailSettings({
   scopeNote,
   disabled = false,
   testId,
+  guideRole,
   onPick,
 }: {
   readonly name: string;
@@ -849,9 +851,13 @@ export function SingleRoleModelRailSettings({
   readonly scopeNote?: string;
   readonly disabled?: boolean;
   readonly testId?: string;
+  /** 지능 추천 기준선을 그릴 역할. 없으면 지원 단계 수만 보인다. */
+  readonly guideRole?: ModelGuideRole;
   readonly onPick: (next: ModelCoordinateValue) => void;
 }) {
   const t = getCommodoreT(language);
+  const thresholds = useRoleThresholds(guideRole !== undefined);
+  const guide = guideRole ? roleGuide(guideRole, thresholds) : null;
   const [open, setOpen] = useState(false);
   const [placement, setPlacement] = useState<SettingsPopoverPlacement | null>(null);
   const [tipVisible, setTipVisible] = useState(false);
@@ -1029,6 +1035,7 @@ export function SingleRoleModelRailSettings({
                       fallback={fallback}
                       labels={labels}
                       ariaLabel={title}
+                      guide={guide}
                       speed
                       onPick={onPick}
                     />

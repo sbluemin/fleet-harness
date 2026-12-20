@@ -1,4 +1,4 @@
-import { lowestQualifyingEffort, meetsRoleThreshold, type ModelPoolRole, type ModelPoolRoleThresholds } from "@fleet-console/protocol/features/models/runtime/src/model-family";
+import { lowestQualifyingEffort, meetsRoleThreshold, type ModelGuideRole, type ModelPoolRoleThresholds } from "@fleet-console/protocol/features/models/runtime/src/model-family";
 import type { Translate } from "@fleet-console/i18n";
 
 import type { ObjectiveLaunchVariantRow } from "@fleet-console/protocol/features/objectives/shared/records/types";
@@ -19,12 +19,13 @@ export type IntelligenceScores = Readonly<Partial<Record<string, number>>>;
 
 /** 화면에 기준선을 그릴 역할과 그 기준값. 기준값을 아직 모르면 안내 전체가 서지 않는다. */
 export interface RoleGuide {
-  readonly role: ModelPoolRole;
+  readonly role: ModelGuideRole;
   readonly threshold: number;
 }
 
-export function roleGuide(role: ModelPoolRole, thresholds: ModelPoolRoleThresholds | null): RoleGuide | null {
-  return thresholds ? { role, threshold: thresholds[role] } : null;
+export function roleGuide(role: ModelGuideRole, thresholds: ModelPoolRoleThresholds | null): RoleGuide | null {
+  const threshold = thresholds?.[role];
+  return typeof threshold === "number" ? { role, threshold } : null;
 }
 
 /** 런치 메뉴 칩과 같은 강도 낱말(MED). 칩이 없는 라우팅 풀 카탈로그 행도 같은 낱말을 쓴다. */
@@ -54,11 +55,13 @@ export function qualifying(scores: IntelligenceScores, efforts: readonly string[
   return effort && typeof score === "number" ? { effort, score } : null;
 }
 
-/** 위쪽을 가리키는 셰브런 — 지휘관 추천은 한 줄, 사령관 추천은 두 줄. */
-export function RankMark({ role, className = "" }: { readonly role: ModelPoolRole; readonly className?: string }) {
+/** 계급 표식 — 지휘관 추천은 셰브런 한 줄, 사령관 추천은 두 줄, 제독 추천은 별. */
+export function RankMark({ role, className = "" }: { readonly role: ModelGuideRole; readonly className?: string }) {
   return (
     <svg className={`commodore-intel-rank${className ? ` ${className}` : ""}`} viewBox="0 0 12 12" aria-hidden="true">
-      {role === "overseer" ? <><path d="M2.5 5.5 6 2.5l3.5 3" /><path d="M2.5 9.5 6 6.5l3.5 3" /></> : <path d="M2.5 8 6 4.5 9.5 8" />}
+      {role === "admiral"
+        ? <path d="M6 1.8 7.2 4.6l3 .3-2.3 2 .7 3L6 8.3 3.4 9.9l.7-3-2.3-2 3-.3Z" />
+        : role === "overseer" ? <><path d="M2.5 5.5 6 2.5l3.5 3" /><path d="M2.5 9.5 6 6.5l3.5 3" /></> : <path d="M2.5 8 6 4.5 9.5 8" />}
     </svg>
   );
 }

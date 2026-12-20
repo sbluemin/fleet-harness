@@ -146,6 +146,11 @@ describe("model catalog", () => {
     expect(lowestQualifyingEffort(scores, efforts, overseer)).toBe("medium");
     expect(lowestQualifyingEffort(scores, efforts, lead)).toBe("xhigh");
     expect(Object.values(scores).map(recommendedModelRole)).toEqual([undefined, "overseer", "overseer", "lead"]);
+    // 제독 기준은 선택기 안내 전용이라 라우팅 풀 추천 역할로 나오지 않는다.
+    expect(CATALOG_ROLE_THRESHOLDS.admiral).toBe(48);
+    expect(lowestQualifyingEffort({ low: 47, medium: 48 }, ["low", "medium"], CATALOG_ROLE_THRESHOLDS.admiral)).toBe("medium");
+    expect(recommendedModelRole(50)).toBeUndefined();
+    expect(catalogModelQualifiesForRole("codex--gpt-6.3-astra", "medium", "admiral")).toBe(true);
 
     const model = "codex--gpt-6.3-astra";
     expect(catalogModelQualifiesForRole(model, "medium", "lead")).toBe(false);
@@ -189,7 +194,7 @@ function minimalRegistry() {
     version: 1,
     updatedAt: "2026-08-01T00:00:00Z",
     intelligenceIndex: { name: "Test Index", observedAt: "2026-08-01", note: "test fixture" },
-    roleThresholds: { lead: 57, overseer: 53 },
+    roleThresholds: { lead: 57, overseer: 53, admiral: 48 },
     providers: {
       codex: { ...provider("Codex", "codex-model"), runtime: "codex" },
       antigravity: { ...provider("Antigravity", "gemini-4-neon"), runtime: "antigravity" },

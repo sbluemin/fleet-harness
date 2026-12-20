@@ -96,7 +96,13 @@ export function defaultEffortSelection(ladder: readonly string[]): readonly stri
  * 자동 배정의 강도 상한과 노출 범위는 호출자가 별도로 적용한다.
  */
 export type ModelPoolRole = "lead" | "overseer";
-export type ModelPoolRoleThresholds = Readonly<Record<ModelPoolRole, number>>;
+const MODEL_POOL_ROLES: readonly ModelPoolRole[] = ["lead", "overseer"];
+/**
+ * 선택기 안내가 기준선을 그리는 역할. `admiral`(제독)은 라우팅 풀 역할이 아니라 제독 모델 선택기 안내 기준만 가진다.
+ * 구버전 서버는 `admiral`을 보내지 않으므로 선택 키다.
+ */
+export type ModelGuideRole = ModelPoolRole | "admiral";
+export type ModelPoolRoleThresholds = Readonly<Record<ModelPoolRole, number>> & { readonly admiral?: number };
 
 /** 같은 모델이라도 강도별로 각 역할의 기준을 독립적으로 비교한다. */
 export function meetsRoleThreshold(score: number | undefined, threshold: number): boolean {
@@ -106,7 +112,7 @@ export function meetsRoleThreshold(score: number | undefined, threshold: number)
 /** 한 역할만 표시할 때는 충족한 기준값 중 가장 높은 것을 고른다. */
 export function recommendedRole(score: number | undefined, thresholds: ModelPoolRoleThresholds): ModelPoolRole | undefined {
   if (score === undefined) return undefined;
-  const reached = (Object.entries(thresholds) as [ModelPoolRole, number][])
+  const reached = MODEL_POOL_ROLES.map((role) => [role, thresholds[role]] as const)
     .filter(([, threshold]) => meetsRoleThreshold(score, threshold))
     .sort(([, left], [, right]) => right - left);
   return reached[0]?.[0];
