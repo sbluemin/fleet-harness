@@ -106,7 +106,7 @@ export function isActiveDelegation(delegation: AdmiralDelegation): boolean {
 
 /**
  * clear() 이전 구간에 속한 위임인지 판별한다.
- * clear 뒤에는 별도 원장(delegations.json)에 남아 있더라도 요청·요약·응답을
+ * clear 뒤에는 태스크 원장에 남아 있더라도 요청·요약·응답을
  * trace나 새 세션 시작 맥락으로 되살리지 않는다.
  */
 export function isClearedDelegation(delegation: AdmiralDelegation, state: AdmiralPersistedState): boolean {
@@ -291,6 +291,7 @@ function entryHit(entry: AdmiralTranscriptEntry): {
 }
 
 interface LinkedDelegationBrief {
+  readonly taskId: string;
   readonly delegationId: string;
   readonly commodoreId: string;
   readonly commodoreAlias: string;
@@ -313,6 +314,7 @@ function linkedDelegationsForEntry(
     seen.add(delegation.id);
     const explicitObj = delegation.objectiveId && delegation.objectiveLinkSource === "explicit";
     found.push({
+      taskId: delegation.taskId,
       delegationId: delegation.id,
       commodoreId: delegation.commodoreId,
       commodoreAlias: delegation.commodoreAlias,
@@ -667,6 +669,7 @@ export function traceAdmiralDelegation(raw: AdmiralTraceDelegationInput, deps: A
 
     return {
       delegation: {
+        taskId: delegation.taskId,
         id: delegation.id,
         commodoreId: delegation.commodoreId,
         commodoreAlias: delegation.commodoreAlias,
@@ -771,13 +774,15 @@ export function buildAdmiralStartupContext(
     return true;
   };
 
+  const tasks = new Map(deps.store.listTasks().map((task) => [task.id, task]));
   for (const delegation of activeDelegations.slice(0, 5)) {
+    const task = tasks.get(delegation.taskId);
     const tag = delegation.needsAttention ? `${delegation.status},attention` : delegation.status;
     const objPart = delegation.objectiveId && delegation.objectiveLinkSource === "explicit"
       ? ` obj=${delegation.objectiveId}`
       : "";
-    const body = clipInline(delegation.attentionReason ?? delegation.summary ?? "", 80);
-    if (!appendLine(`- [${tag}] ${delegation.id} -> ${delegation.commodoreAlias}${objPart}: ${body}`)) break;
+    const body = clipInline(delegation.attentionReason ?? task?.title ?? delegation.summary ?? "", 80);
+    if (!appendLine(`- [${tag}] task=${delegation.taskId} ${delegation.id} -> ${delegation.commodoreAlias}${objPart}: ${body}`)) break;
   }
 
   for (const ask of openAsks.slice(0, 3)) {

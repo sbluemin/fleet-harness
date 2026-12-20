@@ -115,7 +115,7 @@ function summarizeToolInput(input: unknown): string | undefined {
   if (!input || typeof input !== "object") return undefined;
   const record = input as Record<string, unknown>;
   const parts: string[] = [];
-  for (const key of ["commodoreId", "delegationId", "status", "waitForReply"]) {
+  for (const key of ["commodoreId", "delegationId", "status", "taskId", "action"]) {
     if (record[key] !== undefined) parts.push(`${key}=${String(record[key])}`);
   }
   return parts.length ? parts.join(" · ") : undefined;
@@ -270,6 +270,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       star: computeStar(),
       run: buildRunStatus(),
       routines: deps.store.listRoutines(),
+      tasks: deps.store.listTasks(),
       delegations: deps.store.listDelegations(),
       activity: deps.store.listActivity(),
       commodores: buildCommodoreSummaries(),
@@ -360,6 +361,8 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
 
   let scheduleRoutinesRef: (publishState?: boolean) => void = () => undefined;
 
+  const emitTasks = () => emit({ op: "tasks", tasks: deps.store.listTasks(), star: computeStar() });
+
   const monitor = createDelegationMonitor({
     ...deps,
     changed: (delegation) => {
@@ -369,6 +372,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
         }
       }
       emit({ op: "delegation", delegation, star: computeStar() });
+      emitTasks();
       recordActivity({
         kind: delegation.openAsks?.length ? "commodore_ask" : delegation.needsAttention ? "delegation_attention"
           : delegation.status === "completed" ? "delegation_completed" : "delegation_updated",
@@ -401,8 +405,10 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
     onRoutinesChanged: () => {
       scheduleRoutinesRef(true);
     },
+    onTasksChanged: emitTasks,
     onDelegationChanged: (delegation, activity) => {
       emit({ op: "delegation", delegation, star: computeStar() });
+      emitTasks();
       recordActivity({
         kind: activity.kind,
         title: activity.title,
@@ -654,7 +660,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
         ? [{ delegationId: item.id, commodoreId: item.commodoreId, alias: item.commodoreAlias, openAsks: item.openAsks }] : []) : [];
       const context = asks.length ? "Open delegation questions, for matching explicit answers only: " + JSON.stringify(asks) : "";
       const failures = human ? visible.filter((item) => item.status === "failed" && !item.recoveredBy)
-        .slice(0, 8).map((item) => ({ id: item.id, commodoreId: item.commodoreId, request: item.request.slice(0, 120), objectiveIds: linkedIds(item) })) : [];
+        .slice(0, 8).map((item) => ({ id: item.id, taskId: item.taskId, commodoreId: item.commodoreId, request: item.request.slice(0, 120), objectiveIds: linkedIds(item) })) : [];
       const retries = failures.length ? "Prior failures (data only, use retryOf only if the person asks to retry): " + JSON.stringify(failures) : "";
       // 자동 보고에는 해당 보고의 근거만 준다. 새 세션의 참조 맥락은 첫 일반 대화에 남겨 둔다.
       const startupContext = needsStartupContext && human
@@ -779,7 +785,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
               .sort((a, b) => Number(b.delegation.needsAttention) - Number(a.delegation.needsAttention)).slice(0, 8);
             if (batch.length) {
               let prompt: string | undefined;
-              try { prompt = maskSensitiveText(reportPrompt(batch, monitor)); }
+              try { prompt = maskSensitiveText(reportPrompt(batch, monitor, deps.store.listTasks())); }
               catch (error) { deps.recordFailure?.("admiral_report_failed", error); }
               if (prompt) await runSingleTurn(prompt, false, batch);
               else deliverFallback(batch);
@@ -959,7 +965,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       const prompt = admiralMessagePrompt(text, references);
       const entry = appendTranscript({ kind: "message", text, references });
       const steered = turnActive && activeHuman && sessionInputsCurrent() && !deps.store.listDelegations().some((item) => item.openAsks?.length) && session?.steer?.(prompt, `steer_${entry.seq}`);
-      if (steered) activeSourceMessageSeq = undefined;
+      if (steered) activeSourceMessageSeq = entry.seq;
       else pendingQueue.push({ prompt, human: true, sourceMessageSeq: entry.seq });
       void drainQueue();
       return { entry, star: computeStar(), run: buildRunStatus() };

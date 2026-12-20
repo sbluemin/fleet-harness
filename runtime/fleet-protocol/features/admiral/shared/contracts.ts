@@ -167,6 +167,11 @@ export interface AdmiralTask extends AdmiralTaskMetadata {
   readonly archivedAt?: number;
 }
 
+export function isTaskVisibleByDefault(task: AdmiralTask, now: number): boolean {
+  if (task.status === "active" || task.status === "attention") return true;
+  return task.archivedAt === undefined && (task.completedAt === undefined || now < task.completedAt + ADMIRAL_TASK_RECENT_MS);
+}
+
 export interface AdmiralDelegation {
   readonly taskId: string;
   /** 명시적으로 다시 맡긴 건만 연결한다. 성공한 재시도는 원래 실패 이력을 바꾸지 않는다. */
