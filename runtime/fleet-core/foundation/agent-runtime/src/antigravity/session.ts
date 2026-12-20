@@ -17,6 +17,10 @@ const CLOSE_RPC_DEADLINE_MS = 2_000;
 /** Bound notifications received before session/new returns its id. */
 const MAX_OPENING_UPDATES = 100_000;
 
+// agy can report a generation error as text and still return end_turn. Match only the
+// complete, newline-framed diagnostic so quotes and replies that continue stay intact.
+const INVALID_ARGUMENT_WARNING = "\n⚠ INVALID_ARGUMENT (code 400): Request contains an invalid argument.\n";
+
 export const invalid = (message: string): RuntimeError => new RuntimeError("invalid-request", message);
 const unsupported = (message: string): RuntimeError => new RuntimeError("unsupported", message);
 export const asFailure = (error: unknown): RuntimeFailure => error instanceof RuntimeError
@@ -211,7 +215,14 @@ export class AgySession implements RuntimeSession {
       else if (error) this.settle(turn, { status: "failed", failure: asFailure(error) });
       else if (stop === "end_turn") {
         this.started(turn, segment);
-        this.settle(turn, { status: "success", answer: turn.answer, ...usage });
+        if (turn.answer === INVALID_ARGUMENT_WARNING) {
+          this.settle(turn, { status: "failed", failure: {
+            code: "invalid-request", apiError: "INVALID_ARGUMENT",
+            details: "Antigravity reported HTTP 400 during generation. Check completed tool calls before continuing.",
+          }, ...usage });
+        } else {
+          this.settle(turn, { status: "success", answer: turn.answer, ...usage });
+        }
       } else {
         this.started(turn, segment);
         this.settle(turn, { status: "failed", failure: { code: stop === "max_tokens" ? "context-limit" : "incomplete",
