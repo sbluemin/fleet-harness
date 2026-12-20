@@ -57,9 +57,7 @@ import type { SocketLike } from "../../../slots/index.js";
 import { createRoomDirectory, type CompanionRoom } from "./companion-rooms.js";
 
 import {
-  areWorldCommodoreGiftsEqual,
   projectWorldCommodoreActor,
-  sanitizeWorldCommodoreGifts,
   type WorldAdmiralHat,
   type WorldCommodoreGifts,
 } from "../../the-world/shared/world-actor-identity.js";
@@ -110,8 +108,6 @@ export interface CompanionCommodoreSourceOptions {
   readonly transport: CompanionHostTransport;
   readonly locale?: string | undefined;
   readonly visible?: boolean | undefined;
-  /** @deprecated 레거시 테스트 호환용 폴백(런타임은 서버 `world.giftHat`을 유일한 원천으로 사용). */
-  readonly commodoreGifts?: WorldCommodoreGifts | undefined;
   readonly setTimeoutImpl?: typeof globalThis.setTimeout | undefined;
   readonly clearTimeoutImpl?: typeof globalThis.clearTimeout | undefined;
   readonly onRoomsChanged?: (rooms: readonly CompanionRoom[]) => void;
@@ -129,8 +125,6 @@ export interface CompanionCommodoreSource {
   setConnections(connections: readonly CompanionConnectionDescriptor[] | undefined): void;
   setLocale(locale: string): void;
   setVisible(visible: boolean): void;
-  /** @deprecated 레거시 테스트 호환용 폴백(런타임은 서버 `world.giftHat`을 유일한 원천으로 사용). */
-  setCommodoreGifts(gifts: WorldCommodoreGifts | null | undefined): void;
   /** 해당 외형 원천(`avatarFuzz` 또는 `avatars`)이 성공 저장됐을 때 그 원천만 다시 읽는다. */
   invalidateAppearance(kind: CompanionAppearanceInvalidationKind): void;
   refreshNow(): Promise<void>;
@@ -487,7 +481,6 @@ export function createCompanionCommodoreSource(
   let disposed = false;
 
   let avatarFuzz: number = DEFAULT_AVATAR_FUZZ;
-  let legacyFallbackGifts: WorldCommodoreGifts = sanitizeWorldCommodoreGifts(options.commodoreGifts);
   const buckets = new Map<string, ConnectionBucket>();
   let connectionOrder: string[] = [];
   let currentActors: readonly CompanionActorSpec[] = [];
@@ -647,13 +640,6 @@ export function createCompanionCommodoreSource(
       const bucketGifts: Record<string, WorldAdmiralHat> = {};
       for (const [cid, hat] of bucket.giftHatByCommodoreId.entries()) {
         bucketGifts[buildCompanionActorKey(bucket.descriptor.id, cid)] = hat;
-      }
-      if (bucket.descriptor.kind === "home") {
-        for (const [key, hat] of Object.entries(legacyFallbackGifts)) {
-          if (bucketGifts[key] === undefined && bucketGifts[buildCompanionActorKey(bucket.descriptor.id, key)] === undefined) {
-            bucketGifts[key] = hat;
-          }
-        }
       }
       const projected = projectCommodoresToCompanionActors(
         bucket.descriptor.id,
@@ -1640,13 +1626,6 @@ export function createCompanionCommodoreSource(
           startEventsSocket(bucket, gen);
         }
       }
-    },
-
-    setCommodoreGifts(nextGifts) {
-      const sanitized = sanitizeWorldCommodoreGifts(nextGifts);
-      if (areWorldCommodoreGiftsEqual(legacyFallbackGifts, sanitized)) return;
-      legacyFallbackGifts = sanitized;
-      if (currentActors.length > 0) emitActors();
     },
 
     invalidateAppearance(kind) {

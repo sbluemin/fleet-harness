@@ -143,7 +143,7 @@ describe("createTheaterMetricsScanner — bounded Git pulse & containment", () =
     const writes: { readonly status: number; readonly body: unknown }[] = [];
     let nextBody: unknown = {};
     const httpPort: HttpPort = {
-      writeJson(_res, status, body) {
+      writeJson(_res: http.ServerResponse, status: number, body: unknown) {
         writes.push({ status, body });
       },
       readJsonBody: async <T>() => nextBody as T,

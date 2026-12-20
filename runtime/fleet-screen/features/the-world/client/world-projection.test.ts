@@ -286,15 +286,17 @@ describe("world and companion shared commodore projection", () => {
     expect(commanderActor.name).toBe("World-only Cmdr");
   });
 
-  it("hydrates cold-start open asks, avatarFuzz, and live commodoreGifts without redundant emissions", async () => {
+  it("hydrates cold-start open asks, avatarFuzz, and server-synced world.giftHat without redundant emissions", async () => {
     const summary = makeSummary({
       commodoreId: "cmd-cold",
       alias: "Bori",
       run: { phase: "idle", totals: { ...EMPTY_RUN_TOTALS, session: 1 } },
+      world: { giftHat: "explorer" },
     });
 
     let serverFuzz = 0.65;
     const stateRequests: unknown[] = [];
+    const sockets: { onmessage: ((ev: { readonly data: string | ArrayBuffer }) => void) | null }[] = [];
 
     const transport: CompanionHostTransport = {
       request: vi.fn(async (connectionId: string, contractPath: string, init?: RequestInit): Promise<Response> => {
@@ -311,7 +313,7 @@ describe("world and companion shared commodore projection", () => {
             JSON.stringify({
               commodoreId: summary.commodoreId,
               asks: { open: 2, objectives: {} },
-              state: { asks: [makeOpenAsk("ask-1"), makeOpenAsk("ask-2")] },
+              state: { asks: [makeOpenAsk("ask-1"), makeOpenAsk("ask-2")], world: { giftHat: "explorer" } },
             }),
             { status: 200, headers: { "Content-Type": "application/json" } },
           );
@@ -334,14 +336,18 @@ describe("world and companion shared commodore projection", () => {
         }
         return new Response("not found", { status: 404 });
       }) as CompanionHostTransport["request"],
-      openEventsSocket: vi.fn(async () => ({
-        readyState: 1 as const,
-        onmessage: null,
-        onclose: null,
-        onerror: null,
-        send() {},
-        close() {},
-      })),
+      openEventsSocket: vi.fn(async () => {
+        const sock = {
+          readyState: 1 as const,
+          onmessage: null as ((ev: { readonly data: string | ArrayBuffer }) => void) | null,
+          onclose: null,
+          onerror: null,
+          send() {},
+          close() {},
+        };
+        sockets.push(sock);
+        return sock;
+      }),
     };
 
     const fuzzEvents: number[] = [];
@@ -350,7 +356,6 @@ describe("world and companion shared commodore projection", () => {
       homeConnectionId: "home-1",
       transport,
       locale: "ko",
-      commodoreGifts: { "cmd-cold": "explorer" },
       onActorsChanged(actors) {
         actorUpdates.push(actors.length);
       },
@@ -383,12 +388,34 @@ describe("world and companion shared commodore projection", () => {
     expect(source.getAvatarFuzz()).toBe(0.35);
     expect(fuzzEvents).toEqual([0.65, 0.35]);
 
-    // Identical gift map emits nothing; changed gift map updates actor hat.
+    // Identical world.giftHat event emits nothing; changed giftHat event updates actor hat.
     const updatesBeforeSameGift = actorUpdates.length;
-    source.setCommodoreGifts({ "cmd-cold": "explorer" });
+    sockets.at(-1)?.onmessage?.({
+      data: JSON.stringify({
+        event: "commodore",
+        data: {
+          op: "state",
+          commodoreId: "cmd-cold",
+          theaterIds: [],
+          change: "world",
+          state: { description: { text: "", rev: 0, updatedAt: 0 }, world: { giftHat: "explorer" } },
+        },
+      }),
+    });
     expect(actorUpdates.length).toBe(updatesBeforeSameGift);
 
-    source.setCommodoreGifts({ "cmd-cold": "crown" });
+    sockets.at(-1)?.onmessage?.({
+      data: JSON.stringify({
+        event: "commodore",
+        data: {
+          op: "state",
+          commodoreId: "cmd-cold",
+          theaterIds: [],
+          change: "world",
+          state: { description: { text: "", rev: 0, updatedAt: 0 }, world: { giftHat: "crown" } },
+        },
+      }),
+    });
     expect(actorUpdates.length).toBe(updatesBeforeSameGift + 1);
     expect(source.getActors()[0]?.hat).toBe("crown");
 
