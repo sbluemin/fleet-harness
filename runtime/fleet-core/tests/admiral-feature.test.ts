@@ -11,6 +11,7 @@ import {
   ADMIRAL_TASK_RECENT_MS,
   DEFAULT_ADMIRAL_STYLE,
   isTaskVisibleByDefault,
+  MAX_ADMIRAL_DELEGATIONS,
   type AdmiralEvent,
   type AdmiralStateView,
   type AdmiralStyleResponse,
@@ -19,6 +20,7 @@ import { OBJECTIVE_CHANNEL } from "@fleet-console/protocol/features/objectives/s
 import { COMMODORE_CHANNEL, type CommodoreEvent, type CommodoreTranscriptEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { DEFAULT_EXPERIMENT_SETTINGS, type ConsoleExperimentSettings } from "@fleet-console/protocol/features/settings/shared/experiments";
 import { createAdmiralFeature, type AdmiralCommodorePort, type AdmiralObjectivesPort } from "../features/admiral/host/index.js";
+import { createAdmiralStore } from "../features/admiral/host/store.js";
 import { createCommodoreRoutes } from "../features/commodore/host/routes.js";
 import { createCommodoreStore } from "../features/commodore/host/store.js";
 import type { ConsoleResidentAgentHost, ConsoleResidentOptions } from "../features/execution/host/agent/console-resident.js";
@@ -2372,5 +2374,49 @@ describe("experimental Admiral feature contract", () => {
     await admiral.dispose();
     mailbox.dispose();
     await supervisor.dispose();
+  });
+
+  it("preserves all 600 completed and archived tasks across store reload while still pruning old delegations", () => {
+    const dir = makeTempDir();
+    let clock = 1_700_000_000_000;
+    const store = createAdmiralStore({ consoleDataDir: dir, now: () => clock });
+    const createdTaskIds: string[] = [];
+    const archivedTaskIds = new Set<string>();
+
+    for (let i = 0; i < 600; i += 1) {
+      if (i === 400) {
+        clock += ADMIRAL_TASK_RECENT_MS + 60_000;
+      } else {
+        clock += 10;
+      }
+      const delegation = store.createDelegation({
+        task: {
+          title: `Task ${i + 1}`,
+          description: `Permanent record check ${i + 1}`,
+          emoji: "📌",
+        },
+        commodoreId: "alpha",
+        commodoreAlias: "Alpha",
+        request: `Execute task ${i + 1}`,
+        status: "working",
+      });
+      createdTaskIds.push(delegation.taskId);
+      store.updateDelegation(delegation.id, { status: "completed", summary: `Completed ${i + 1}` });
+      if (i % 2 === 0) {
+        store.archiveTask(delegation.taskId, true);
+        archivedTaskIds.add(delegation.taskId);
+      }
+    }
+
+    expect(store.listTasks()).toHaveLength(600);
+    expect(store.listDelegations().length).toBeLessThanOrEqual(MAX_ADMIRAL_DELEGATIONS);
+
+    const reloaded = createAdmiralStore({ consoleDataDir: dir, now: () => clock });
+    const reloadedTasks = reloaded.listTasks();
+    expect(reloadedTasks).toHaveLength(600);
+    expect(new Set(reloadedTasks.map((task) => task.id))).toEqual(new Set(createdTaskIds));
+    expect(reloadedTasks.filter((task) => task.archivedAt !== undefined)).toHaveLength(archivedTaskIds.size);
+    expect(reloadedTasks.every((task) => task.status === "completed")).toBe(true);
+    expect(reloaded.listDelegations().length).toBeLessThanOrEqual(MAX_ADMIRAL_DELEGATIONS);
   });
 });

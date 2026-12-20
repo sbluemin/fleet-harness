@@ -65,7 +65,6 @@ import {
 
 const STATE_VERSION = 1;
 const MAX_TRANSCRIPT_LINES = 2_000;
-const MAX_ADMIRAL_TASKS = 200;
 
 export interface AdmiralPersistedState {
   readonly version: 1;
@@ -483,32 +482,6 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
         });
         delegations = delegations.filter((item) => !expiredDelegationIds.has(item.id));
         for (const id of expiredDelegationIds) tracking.delete(id);
-      }
-    }
-    if (tasks.length > MAX_ADMIRAL_TASKS) {
-      const referencedTaskIds = new Set(delegations.map((item) => item.taskId));
-      const removableTasks: { readonly record: PersistedAdmiralTask; readonly view: AdmiralTask }[] = [];
-      for (const record of tasks) {
-        if (referencedTaskIds.has(record.id)) continue;
-        const view = deriveAdmiralTask(record, []);
-        if (isTaskUnresolved(view)) continue;
-        removableTasks.push({ record, view });
-      }
-      removableTasks.sort((a, b) => {
-        const archivedA = a.record.archivedAt !== undefined ? 1 : 0;
-        const archivedB = b.record.archivedAt !== undefined ? 1 : 0;
-        if (archivedA !== archivedB) return archivedB - archivedA;
-        const hiddenA = isTaskVisibleByDefault(a.view, at) ? 0 : 1;
-        const hiddenB = isTaskVisibleByDefault(b.view, at) ? 0 : 1;
-        if (hiddenA !== hiddenB) return hiddenB - hiddenA;
-        const settledA = a.view.completedAt ?? a.view.updatedAt;
-        const settledB = b.view.completedAt ?? b.view.updatedAt;
-        return settledA - settledB || a.record.createdAt - b.record.createdAt;
-      });
-      const excess = tasks.length - MAX_ADMIRAL_TASKS;
-      if (excess > 0 && removableTasks.length > 0) {
-        const expiredTaskIds = new Set(removableTasks.slice(0, excess).map((candidate) => candidate.record.id));
-        tasks = tasks.filter((record) => !expiredTaskIds.has(record.id));
       }
     }
     writeFileAtomic(
