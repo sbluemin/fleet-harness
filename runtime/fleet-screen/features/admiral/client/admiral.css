@@ -1,5 +1,5 @@
 /* 제독(Admiral) 실험 기능 — 사령관과 채팅·헤더·활동 패널 셸·카드레일 CSS를 공유하고,
-   제독 고유 요소(컴팩트 1줄 사이드바 진입, 위임 행·활동 목록/상세, 단일 창구 안내 바)만 최소한으로 정의한다. */
+   제독 고유 요소(컴팩트 1줄 사이드바 진입, 위임 행·활동 목록/상세)만 최소한으로 정의한다. */
 
 /* ── 1. 좌측 사이드바 상단 메뉴 아래 · 사령관 목록 위 1줄 제독 행 ────────── */
 
@@ -345,59 +345,9 @@
   color: var(--text-secondary);
 }
 
-/* ── 4. 사령관 화면 단일 창구 안내 바 ─────────────────────────────────────── */
-
-.admiral-single-entry-notice {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  width: 100%;
-  max-width: 720px;
-  margin: 0 auto;
-  padding: 12px 16px;
-  border-top: 1px solid var(--hairline);
-  background: var(--conversation-surface, var(--canvas-abyss));
-}
-
-.admiral-single-entry-copy {
-  margin: 0;
-  font-size: var(--t-sm);
-  color: var(--text-secondary);
-  line-height: 1.45;
-}
-
-.admiral-single-entry-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
-
-.admiral-single-entry-btn {
-  padding: 7px 14px;
-  border: 0;
-  border-radius: var(--radius-pill);
-  background: var(--wash-hover);
-  color: var(--text-primary);
-  font-size: var(--t-xs);
-  font-weight: var(--weight-medium, 500);
-  cursor: pointer;
-  outline: none;
-  transition: background 140ms ease, opacity 140ms ease;
-}
-
-.admiral-single-entry-btn.is-primary {
-  background: var(--brass);
-  color: var(--text-on-brass);
-}
-
-.admiral-single-entry-btn:hover { opacity: 0.9; }
-.admiral-single-entry-btn:focus-visible { background: var(--focus-face); color: var(--text-primary); }
-
 @media (forced-colors: active) {
   .admiral-sidebar-entry:focus-visible,
-  .admiral-unlinked-row-main:focus-visible,
-  .admiral-single-entry-btn:focus-visible {
+  .admiral-unlinked-row-main:focus-visible {
     outline: 2px solid Highlight;
     outline-offset: 2px;
   }

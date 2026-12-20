@@ -72,7 +72,10 @@ export function createChromePreviews(send: Send, changed?: () => void) {
       const input = frame ? { frame: true, ...frame } : { frame: false };
       const result = await send({ action: "preview", owner, participant, input }, signal);
       if (watch.lifetime.signal.aborted || watch.revision !== revision) return;
-      if (result.error === "chrome_busy") return;
+      // The relay reports the 3s deadline as chrome_cancelled. Lifetime cancellation
+      // was handled above, so keep the current target for the next frame or probe.
+      if (result.error === "chrome_busy" || result.error === "chrome_cancelled" ||
+          result.error === "chrome_timeout" || result.error === "timeout") return;
       const value = result.value as { tabId?: unknown; data?: unknown } | null;
       const opaque = !result.error && typeof value?.tabId === "string" ? value.tabId : null;
       if (!opaque) {
