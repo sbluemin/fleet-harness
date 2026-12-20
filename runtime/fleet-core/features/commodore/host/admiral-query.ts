@@ -26,7 +26,7 @@ export interface AdmiralQueryInbox {
 
 export function admiralQueryPrompt(query: AdmiralQuery): string {
   return [
-    "[Admiral question · read-only] Investigate without making changes. Write no chat text.",
+    "[Admiral question · read-only] Use your context, memory and Theater files. Do not change anything or create Objectives. Write no chat text.",
     `Reply once via commodores {"action":"message","to":"admiral","replyTo":"${query.queryId}","text":…}. Give the conclusion and file:line evidence in under ${MAX_ADMIRAL_QUERY_REPLY} characters. State any uncertainty.`,
     `> ${query.question.replaceAll("\n", "\n> ")}`,
   ].join("\n");

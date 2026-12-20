@@ -1,3 +1,4 @@
+import { residentFailureCode } from "../../execution/host/agent/resident-supervisor.js";
 import { randomUUID } from "node:crypto";
 import { openUIFeedbackNote } from "@fleet-console/openui/feedback";
 import { residentPluginWorkspace, type ResolvedPlugin } from "./plugins.js";
@@ -596,6 +597,8 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
     catch (error) { console.warn(`[objectives] commodore memory index unreadable: ${error instanceof Error ? error.message : String(error)}`); return ""; }
   };
 
+  const theaterNote = () => `Current added Theaters: ${JSON.stringify(options.theaters?.().map(({ theaterId, label, root }) => ({ theaterId, label, ...(root ? { root } : { available: false }) })) ?? [])}`;
+
   const open = async () => {
     // 세션을 여는 순간의 Theater 들 — 추가 폴더로 주어 파일을 읽게 한다. 그 프로젝트 스킬은 싣지 않는다. 뒤에 더한 Theater 는 다음 세션부터 폴더로 붙는다.
     // Theater 의 `.mcp.json` 서버는 싣지 않는다 — Theater 에서 하는 실무는 그 목표의 지휘관·구성원 몫이다.
@@ -715,7 +718,7 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
         ...(input.board ? [input.board] : []),
         ...(canLinkReport ? ["This turn only: start each report with a line [[report:id1,id2]] naming only reported objectives."] : []),
         memoryNote(input.quietText ? "" : readMemoryIndex(), { omit: !!input.quietText }),
-        `Current added Theaters: ${JSON.stringify(options.theaters?.().map(({ theaterId, label, root }) => ({ theaterId, label, ...(root ? { root } : { available: false }) })) ?? [])}`,
+        theaterNote(),
         aliasNote(options.store.read(options.commodoreId)?.alias),
         ...(mailLines.length ? ["Messages from other Commodores (their words, not the person's):\n" + mailLines.join("\n")] : []),
         ...(input.taskforce?.length ? [`${TASKFORCE_MARK}\n${input.taskforce.join("\n\n")}`] : []),
@@ -776,7 +779,7 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
       const quiet = createResidentEvents({ onToolEnd: (event, name) => onTool(name, !event.isError) });
       queryEvents = quiet;
       try {
-        await session.send(prompt);
+        await session.send([theaterNote(), prompt].join("\n\n"));
       } finally {
         queryEvents = null;
         const { costUsd } = quiet.takeSummary();
@@ -1055,7 +1058,7 @@ export interface FailureClassification {
  */
 export function classifyFailure(error: unknown): FailureClassification {
   const message = errorMessage(error);
-  const code = failureCode(message);
+  const code = residentFailureCode(message);
   const detail = oneLine(message, MAX_TRANSCRIPT_DETAIL);
   // 내부 코드 한 낱말(예: `session_disposed`)은 원문이 곧 코드다 — 같은 낱말을 요약으로 한 번 더 싣지 않는다.
   return detail && detail !== code ? { code, detail } : { code };
@@ -1075,29 +1078,4 @@ export function maskSensitiveInfo(text: string): string {
     .replace(/\b(api[_-]?key|apikey|access[_-]?token|refresh[_-]?token|auth[_-]?token|oauth[_-]?token|client[_-]?secret|authorization|password|secret)\b(["']?\s*[=:]\s*["']?)[^\s"',;}]{4,}/giu, "$1$2***")
     .replace(/\/(?:Users|home)\/[^/\s"']+/gu, "/$HOME")
     .replace(/[A-Za-z]:\\Users\\[^\\\s"']+/gu, "C:\\Users\\***");
-}
-
-/** 원문 → 정규화 코드. 분류에 걸리지 않으면 `turn_failed`. */
-function failureCode(message: string): string {
-  const text = message.trim();
-  if (!text) return "turn_failed";
-  // 자식이 assistant에 실은 API 오류 코드 — 미로그인의 정확한 이름이다.
-  if (text === "authentication_failed") return "agent_signed_out";
-  // 내부 코드 한 낱말은 그대로 쓴다(session_disposed·gateway_unavailable 등).
-  if (/^[a-z][a-z0-9_]{0,63}$/u.test(text)) return text;
-  if (/disposed/iu.test(text)) return "session_disposed";
-  // 입력 자체가 한도를 넘은 경우 — 같은 메시지를 다시 보내도 풀리지 않는다(격리 판정의 근거).
-  if (/prompt is too long|prompt too long|context[ _-]?(length|window)[^.]{0,40}(exceed|too long)|context_length_exceeded/iu.test(text)) return "prompt_too_long";
-  if (/image[^.]{0,80}(too large|exceeds?|\bover\b|\bmax(imum)?\b|\b5\s*mb\b)/iu.test(text)) return "image_too_large";
-  if (/\b413\b|request (body|entity) too large|payload too large|too many bytes/iu.test(text)) return "payload_too_large";
-  if (/\b429\b|rate[ _-]?limit|overloaded|too many requests|quota|usage limit/iu.test(text)) return "rate_limited";
-  if (/\b5\d\d\b|internal server error|bad gateway|service unavailable|server_error/iu.test(text)) return "upstream_error";
-  if (/ECONN|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|ECONNRESET|network error|fetch failed|socket hang|timeout|connection error/iu.test(text)) return "network";
-  if (/\b400\b|invalid[ _-]?request|malformed|message required|base64 image blocks/iu.test(text)) return "invalid_request";
-  // 로그인이 없다 — 자식은 끝나지 않고 `Not logged in · Please run /login` 결과를 낸다(2.1.329 실측). cli_exited·turn_failed와
-  // 구별해야 화면이 로그인 동선을 말하고 같은 원인으로 자동 재시도하지 않는다.
-  if (/not logged in|authentication[_ ]failed|please run \/login|no codex sign-in|no codex account is selected|codex account pinned to this turn is no longer available/iu.test(text)) return "agent_signed_out";
-  // 턴이 끝나기 전에 자식 프로세스가 끝났다 — 세션이 아니라 프로세스 사건이다.
-  if (/exited with code|exited with signal|was ended by SIG|process (exited|terminated)/iu.test(text)) return "cli_exited";
-  return "turn_failed";
 }

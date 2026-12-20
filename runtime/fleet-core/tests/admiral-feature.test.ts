@@ -871,6 +871,92 @@ describe("experimental Admiral feature contract", () => {
     await host.dispose();
   });
 
+  it("backs off unsent turns in order, cancels retries, and retires only idle Admiral sessions", async () => {
+    vi.useFakeTimers();
+    const harness = createHttpHarness();
+    const sessions: ConsoleResidentOptions[] = [];
+    const closed: number[] = [];
+    const sent: string[] = [];
+    let release: (() => void) | undefined;
+    const host = createAdmiralFeature({
+      consoleDataDir: makeTempDir(), events: createEventBus(), http: harness.http, security: harness.security,
+      experiments: { read: () => ({ ...DEFAULT_EXPERIMENT_SETTINGS, admiral: true }) },
+      objectives: { listObjectives: () => [] },
+      commodores: {
+        listCommodores: () => [], readCommodore: () => null,
+        dispatchToCommodore: () => { throw new Error("unexpected"); },
+        answerCommodoreAsk: () => { throw new Error("unexpected"); },
+      },
+      agentHost: { async createSession(options) {
+        const id = sessions.push(options);
+        const emit = options.onEvent!;
+        return {
+          async send(input) {
+            const text = String(input).split("\n\n").at(-1)!;
+            sent.push(text);
+            if (text === "hold") {
+              await new Promise<void>((resolve) => { release = resolve; });
+              return;
+            }
+            if (text === "acted") emit({ kind: "tool-start", name: "admiral_delegate", input: {} });
+            if (sent.length <= 2 || text === "cancel retry" || text === "acted") {
+              emit({ kind: "result", source: "message", isError: true, detail: "network" });
+              return;
+            }
+            emit({ kind: "result", source: "message", isError: false });
+          },
+          steer(_input, id) {
+            emit({ kind: "input-cancelled", id });
+            return true;
+          },
+          cancel() { emit({ kind: "cancelled" }); release?.(); },
+          async dispose() { closed.push(id); },
+        };
+      } },
+    });
+    const { runtime } = host;
+    try {
+      runtime.sendMessage("first");
+      await runtime.waitForIdle();
+      runtime.sendMessage("next");
+      await vi.advanceTimersByTimeAsync(59_999);
+      expect(sent).toEqual(["first"]);
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(sent).toEqual(["first", "first"]);
+      expect(sessions).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(closed).toEqual([1]);
+      expect(sent).toEqual(["first", "first", "first", "next"]);
+      expect(runtime.stateView().run.phase).toBe("idle");
+
+      // A late end from the previous process cannot evict the current session.
+      sessions[0]!.onEvent?.({ kind: "session-ended" });
+      sessions[1]!.onEvent?.({ kind: "background-tasks", active: true });
+      await vi.advanceTimersByTimeAsync(3_600_001);
+      expect(closed).toEqual([1]);
+      sessions[1]!.onEvent?.({ kind: "background-tasks", active: false });
+      await vi.advanceTimersByTimeAsync(1);
+      expect(closed).toEqual([1, 2]);
+
+      runtime.sendMessage("hold");
+      await vi.advanceTimersByTimeAsync(0);
+      runtime.sendMessage("queued");
+      expect(sent.at(-1)).toBe("hold");
+      await runtime.stopTurn();
+      expect(host.store.transcriptRead().entries.at(-1)).toMatchObject({ kind: "result", outcome: "cancelled" });
+      runtime.sendMessage("cancel retry");
+      await runtime.waitForIdle();
+      await runtime.stopTurn();
+      await vi.advanceTimersByTimeAsync(60_000);
+      runtime.sendMessage("acted");
+      await runtime.waitForIdle();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(sent.slice(4)).toEqual(["hold", "cancel retry", "acted"]);
+    } finally {
+      await host.dispose();
+    }
+  });
+
   it("keeps image follow-ups in order across an active turn and refreshes global plugins", async () => {
     const dir = makeTempDir();
     const harness = createHttpHarness();

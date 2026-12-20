@@ -21,6 +21,7 @@ import type { CommodoreStore } from "./store.js";
 import { carriesPersonImages, findCoveredTaskforcePersonImages, isPersonSource } from "./memory-search.js";
 import { createTaskforceRefRegistry, formatTaskforceEntryLine, formatTaskforceHeadLine, TASKFORCE_SHORT_REF, type TaskforceRefCounters, type TaskforceRefRegistry } from "./taskforce-refs.js";
 import { messagePromptText } from "./prompt.js";
+import { matchesAttachmentIds } from "../../execution/host/agent/resident-attachments.js";
 import { ResidentSupervisor, type SessionOpen } from "../../execution/host/agent/resident-supervisor.js";
 import { admiralQueryPrompt, type AdmiralQueryRequest } from "./admiral-query.js";
 import { undeliveredMessageSeqs, type CommodoreUnheardWakes } from "@fleet-console/protocol/features/commodore/shared/contracts/delivery";
@@ -246,6 +247,8 @@ interface Runner extends ResidentContext {
   readonly commodoreId: string;
   readonly resident: ResidentSupervisor<CommodoreSession, QueuedMessage>;
   readonly queries: AdmiralQueryRequest[];
+  /** 질문 중 새로 생긴 깨움만 재예약한다. 중지 전에 보류한 입력은 자동으로 되살리지 않는다. */
+  queryWakePending: boolean;
   /** 막 연 세션의 첫 실제 턴에만 TF 이력을 보탠다. 빈 깨움은 이 표시를 소비하지 않는다. */
   sessionFirstTurn: boolean;
   phase: Phase;
@@ -319,7 +322,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
           return image ? [image] : [];
         })
       : deps.attachments?.read(commodoreId, message.messageId) ?? [];
-    if (images.length !== message.attachments.length || images.some((image, index) => image.id !== message.attachments![index]!.id)) throw new Error("attachment_not_found");
+    if (!matchesAttachmentIds(images, message.attachments.map(({ id }) => id))) throw new Error("attachment_not_found");
     return images;
   };
   const inTurn = (runner: Runner) => !disposed && !runner.stopping && !runner.turnStopRequested && runner.phase === "turn";
@@ -611,7 +614,6 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
     // 격리는 실패 재시도가 아니다 — 다음 시도를 다시 재우지 않는다.
     runner.resident.resetRetry();
     runner.failedBatch = null;
-    runner.resident.cancelRetry();
     runner.nextWakeAt = undefined;
     // 격리한 말이 이 턴의 유일한 입력이었으면 빈 깨움을 남기지 않는다.
     if (!runner.messages.length) runner.pending.delete("message");
@@ -694,7 +696,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
     else if (input.count !== undefined) reason.count = input.count;
     if (input.detail && !reason.details.includes(input.detail)) reason.details.push(input.detail);
     if (!existing) runner.pending.set(code, reason);
-    if (runner.resident.inflight) return;
+    if (runner.resident.inflight) { runner.queryWakePending = true; return; }
     if (runner.phase === "retrying" || runner.phase === "error") {
       // 예약 재시도가 살아 있을 때만(CLI 실패는 타이머가 없어 사람이 Retry 해야 한다) routine·mail은 예약 재시도를 기다리지 않고 지금 턴을 연다. 나머지는 예약 재시도에 합친다.
       if ((code === "routine" || code === "mail") && runner.resident.retrying) { runner.resident.cancelRetry(); runner.nextWakeAt = undefined; clearCoalesce(runner); void runTurn(runner); }
@@ -1255,6 +1257,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
       for (const request of queries.splice(0)) request.finish("commodore_unavailable");
       return;
     }
+    runner.queryWakePending = false;
     void resident.drain(async () => {
       const request = queries.shift();
       if (!request) return;
@@ -1286,7 +1289,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
       }
     }, () => {
       if (runner.stopping || disposed) return;
-      if (runner.pending.size && !runner.coalesce) scheduleTurn(runner);
+      if (runner.queryWakePending && runner.pending.size && !runner.coalesce) scheduleTurn(runner);
       else scheduleIdleReclaim(runner);
     }, () => !!queries.length && !runner.stopping && !disposed);
   };
@@ -1294,7 +1297,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
   const runTurn = async (runner: Runner): Promise<void> => {
     if (runner.stopping || disposed) return;
     if (!canRun(runner.commodoreId)) return;
-    if (runner.resident.inflight) return runner.resident.inflight;
+    if (runner.resident.inflight) { runner.queryWakePending = true; return runner.resident.inflight; }
     if (!runner.pending.size) return;
     tfWaits.delete(runner.commodoreId);
     // 읽지 않은 판단 항목 없는 taskforce 깨움은 턴을 세우지 않는다 — 이유를 걷고 판단 중에서도
@@ -1795,7 +1798,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
     if (runner && !runner.stopping) return;
     // 기동 자체는 깨움이 아니다 — 지난 종료가 듣지 못했다고 남긴 보드 깨움만 다시 본다. Clear 는 지우기 전에 읽어 건넨다.
     const unheard = carried !== undefined ? carried : unheardOf(commodoreId);
-    runner = { commodoreId, contextDetail: null, resident: new ResidentSupervisor(now), queries: [], sessionFirstTurn: false, phase: "idle", step: null, currentTurn: null, pending: new Map(), messages: [], admiralAnswers: new Map(), mail: [], tfPosts: [], turnSent: new Set(), turnMessages: [], turnMail: [], failedBatch: null, cliUndelivered: new Set(), immediateNext: false, coalesce: null, routineScheduler: new ResidentRoutineScheduler(), stopping: false, turnStopRequested: false, postStopMessageArrived: false, lastInputTokens: 0, contextWindow: 0, compactAt: 0, recentActions: restoreRecentActions(commodoreId), board: null, stalledReported: new Set(), unheard: { codes: new Set(), ids: new Set(), all: false } };
+    runner = { commodoreId, contextDetail: null, resident: new ResidentSupervisor(now), queries: [], queryWakePending: false, sessionFirstTurn: false, phase: "idle", step: null, currentTurn: null, pending: new Map(), messages: [], admiralAnswers: new Map(), mail: [], tfPosts: [], turnSent: new Set(), turnMessages: [], turnMail: [], failedBatch: null, cliUndelivered: new Set(), immediateNext: false, coalesce: null, routineScheduler: new ResidentRoutineScheduler(), stopping: false, turnStopRequested: false, postStopMessageArrived: false, lastInputTokens: 0, contextWindow: 0, compactAt: 0, recentActions: restoreRecentActions(commodoreId), board: null, stalledReported: new Set(), unheard: { codes: new Set(), ids: new Set(), all: false } };
     if (reason === "restart") runner.resident.rotateNext = "restarted";
     const current = runner;
     current.board = deps.board()?.watch(commodoreId, {
@@ -1955,7 +1958,8 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
       // 턴이 돌고 있으면 그 턴에 건넨다 — 다음 도구 경계에서 같은 턴이 읽는다. 이미지가 붙은 말은 보관·예산을 지는 다음 턴에 싣는다.
       const id = `m${entry.seq}`;
       if (!message.admiralDelegationId && !runner.turnMessages[0]?.admiralDelegationId && !runner.admiralAnswers.size && !message.messageId && runner.phase === "turn" && !runner.stopping && !runner.turnStopRequested
-        && !runner.resident.rotateNext && !coordinatesChanged(runner) && runner.resident.steer(id, message, text, entry.threadObjectiveId ? { threadObjectiveId: entry.threadObjectiveId } : undefined)) return;
+        && !runner.resident.rotateNext && !coordinatesChanged(runner) && runner.resident.steer(id, message, (session, inputId) =>
+          session.steer(text, inputId, entry.threadObjectiveId ? { threadObjectiveId: entry.threadObjectiveId } : undefined))) return;
       runner.messages.push(message);
       if (runner.turnStopRequested && !runner.stopping) runner.postStopMessageArrived = true;
       wake(runner, "message");

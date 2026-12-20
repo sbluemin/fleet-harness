@@ -22,7 +22,7 @@ import { linkedIds, objectiveSummary, type DelegationMonitor } from "./delegatio
 import type { AgentWorkspace } from "../../execution/host/agent/console-resident.js";
 import type { ConsoleMcpTool } from "../../execution/shared/tools.js";
 import { routineScheduleSchema } from "../../commodore/host/schemas/types.js";
-import { nextRoutineAt } from "../../commodore/shared/routines.js";
+import { nextRoutineAt } from "../../execution/host/agent/resident-routines.js";
 import { imageByteLength } from "../../execution/host/agent/resident-attachments.js";
 import type { AdmiralCommodorePort, AdmiralForwardImage, AdmiralObjectivesPort } from "./ports.js";
 import { MAX_COMMODORE_MESSAGE_IMAGE_BYTES, MAX_COMMODORE_MESSAGE_IMAGES } from "@fleet-console/protocol/features/commodore/shared/contracts/attachment-budget";
