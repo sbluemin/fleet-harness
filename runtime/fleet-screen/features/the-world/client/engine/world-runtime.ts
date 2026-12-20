@@ -51,6 +51,8 @@ import {
   resolveWorldCommodoreGiftHat,
 } from "../../shared/world-actor-identity.js";
 import {
+  WORLD_ADMIRAL_ACTOR_ID,
+  WORLD_ADMIRAL_IDLE_TRICKS,
   WORLD_CAMPFIRE_BENCH_POS,
   WORLD_GUILD_HALL_POS,
   WORLD_NOTICE_BOARD_POS,
@@ -112,6 +114,11 @@ import {
   type SkyRingPositionOut,
   type WorkingVillageFxInput,
 } from "./living-workflow-fx.js";
+import { createAdmiralAuraFx } from "./admiral-aura-fx.js";
+import {
+  applyPlayerAdmiralRigPresentation,
+  createAdmiralIdleTrickScheduler,
+} from "./admiral-trick-presentation.js";
 import { createChristmasDecorations } from "./christmas-decorations.js";
 import { acquireUnitGeometries, releaseUnitGeometries } from "./instanced-buckets.js";
 import { createMeadowScene, MAILBOX_POS, PARADE_BELL_POS, STARLIGHT_POND_POS } from "./meadow-scene.js";
@@ -191,6 +198,7 @@ export interface WorldRenderStats {
 
 export interface WorldActorLabelMeta {
   readonly actorId: string;
+  readonly commodoreId?: string | undefined;
   readonly name: string;
   readonly role: WorldScreenLabel["role"];
   readonly tone: WorldScreenLabel["tone"];
@@ -202,6 +210,7 @@ export interface WorldActorLabelMeta {
   readonly isNearPlayer: boolean;
   readonly isSelected: boolean;
   readonly needsAttention: boolean;
+  readonly delegatedAskCount?: number | undefined;
 }
 
 export interface WorldFrameActorPosition {
@@ -1271,6 +1280,30 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     scale: 0.94,
   });
   scene.add(playerRig.group);
+
+  const admiralAuraFx = createAdmiralAuraFx(scene);
+  const admiralTrickScheduler = createAdmiralIdleTrickScheduler();
+  let admiralRuntimeState: WorldAdmiralRuntimeState = {
+    enabled: false,
+    starState: "idle",
+    hasError: false,
+    openAsksCount: 0,
+    openAsksByCommodoreId: {},
+    workingCommodoreIds: [],
+    suppressIdleTricks: false,
+  };
+  let playerHitX = 0;
+  let playerHitY = 0;
+  let playerHitRadius = 34;
+  let playerHitVisible = false;
+  const projPlayerBody: ProjectedScratch = { x: 0, y: 0, w: 1 };
+  const emitAdmiralTrickStatus = (): void => {
+    const st = admiralTrickScheduler.getStatus();
+    config.onAdmiralTrickStatusChange?.({
+      activeTrick: st.activeTrick,
+      controlPriorityActive: st.controlPriorityActive,
+    });
+  };
 
   interface ActorRigEntry {
     readonly sig: string;
@@ -2752,8 +2785,9 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       }
     }
 
+    const isAdmiralFocused = selectedActorId === WORLD_ADMIRAL_ACTOR_ID && !customizerOpen;
     const focusFraming: CameraFocusFraming =
-      focusedMotion !== null
+      focusedMotion !== null || isAdmiralFocused
         ? interactionKey === "dialogue"
           || interactionKey === "chat"
           || interactionKey === "goals"
@@ -2788,6 +2822,9 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     if (focusedMotion) {
       focusActorPosScratch.x = focusedMotion.x;
       focusActorPosScratch.z = focusedMotion.z;
+    } else if (isAdmiralFocused) {
+      focusActorPosScratch.x = playerCtrl.player.x;
+      focusActorPosScratch.z = playerCtrl.player.z;
     }
     const customizerFocusMotion =
       customizerOpen && customizerFocusActorId
@@ -2806,7 +2843,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     playerUpdateScratch.cameraMode = currentCameraMode;
     playerUpdateScratch.reducedMotion = config.isReducedMotion();
     playerUpdateScratch.inputLocked = interacting || customizerOpen || cinemaActiveNow || isFishingActive || pondViewOpen || overlayInputLocked;
-    playerUpdateScratch.focusActorPos = focusedMotion ? focusActorPosScratch : null;
+    playerUpdateScratch.focusActorPos = focusedMotion || isAdmiralFocused ? focusActorPosScratch : null;
     const prevNearMotion = lastNearActorId ? director.motions.get(lastNearActorId) ?? null : null;
     const terrainSightPartner = focusedMotion ?? prevNearMotion;
     if (terrainSightPartner) {
@@ -3736,7 +3773,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     poseScratch.activity = p.sprinting || p.boosting ? "run" : null;
     poseScratch.carrying = false;
     poseScratch.needsAttention = false;
-    poseScratch.isSelected = false;
+    poseScratch.isSelected = selectedActorId === WORLD_ADMIRAL_ACTOR_ID;
     poseScratch.isNearPlayer = false;
     poseScratch.isHovered = playerHovered && currentLifecycle === "open" && currentInteractionMode === "closed";
     poseScratch.elapsed = elapsed;
@@ -3770,7 +3807,62 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
         : 0;
     poseScratch.rainUmbrella = playerRainUmbrella;
     poseScratch.snowWeather = p.flightAlt < 0.6 ? snowWeatherLevel : 0;
+
+    // 단일 제독 5초 유휴 → 공용 5종 대기 트릭 & 사용자 직접 조작 즉시 우선 처리
+    const userControlActive =
+      playerCtrl.hasActiveMovementInput()
+      || playerEmoteTimer > 0
+      || playerEmoteHop > 0.02;
+    const suppressAdmiralTricks =
+      admiralRuntimeState.suppressIdleTricks
+      || sittingCampfire
+      || playerCtrl.isOverviewMode()
+      || p.flying
+      || p.diving
+      || nextFishingPhase !== "idle"
+      || customizerOpen
+      || pondViewOpen
+      || cinemaActiveNow
+      || currentLifecycle !== "open"
+      || focusedMotion !== null;
+    if (
+      admiralTrickScheduler.step({
+        dtSec: dt,
+        enabled: admiralRuntimeState.enabled,
+        suppressed: suppressAdmiralTricks,
+        userControlActive,
+        reducedMotion: reduceMotionNow,
+      })
+    ) {
+      emitAdmiralTrickStatus();
+    }
+    if (admiralRuntimeState.enabled) {
+      applyPlayerAdmiralRigPresentation(
+        playerRig,
+        poseScratch,
+        admiralRuntimeState.starState,
+        admiralTrickScheduler.getActiveTrick(),
+        admiralTrickScheduler.getTrickProgress01(),
+        currentAdmiralTrail,
+        userControlActive,
+      );
+    }
+
     playerRig.updatePose(poseScratch);
+
+    // 단일 제독 4상태 별빛 오라 링 (조작·이동·이모트 중에도 playerRig 발밑/주변에 중첩 유지)
+    admiralAuraFx.update({
+      enabled: admiralRuntimeState.enabled,
+      visible: currentLifecycle === "open" && playerRig.group.visible && !customizerOpen && !pondViewOpen,
+      starState: admiralRuntimeState.starState,
+      hasError: admiralRuntimeState.hasError,
+      x: p.x,
+      y: pGround + p.flightAlt,
+      z: p.z,
+      elapsed,
+      nightFactor,
+      reducedMotion: reduceMotionNow,
+    });
 
     // 사령관·지휘관·구성원 포즈 갱신 · 원거리 프록시 AO · Direct-DOM 투영 계산
     // 풀 리그(제독 + 사령관/지휘관)는 mongle-actor-rig.ts 공용 contactDisc를 단일 소스로 사용해 이중 겹침을 방지한다.
@@ -4135,7 +4227,11 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       if (isOpen) {
         // RPG 대화(`dialogue`)·우측 수첩 채팅(`chat`) 중에는 포커스 대상의 3D 머리 위 말풍선 투영을 숨겨 이름표/얼굴 가림을 방지
         const effectiveSpeech = conversingFocus ? "" : m.speech;
-        structSig += `|${m.spec.id}:${m.spec.name}:${m.spec.tone}:${m.spec.quaker ?? ""}:${m.spec.state}:${m.spec.workStep ?? ""}:${m.spec.workTicker?.step ?? ""}:${m.spec.workTicker?.label ?? ""}:${isNearPlayer ? 1 : 0}:${isSelected ? 1 : 0}:${m.spec.needsAttention ? 1 : 0}:${effectiveSpeech}`;
+        const delegatedAskCount =
+          admiralRuntimeState.enabled && m.spec.role === "commodore" && m.spec.commodoreId
+            ? (admiralRuntimeState.openAsksByCommodoreId[m.spec.commodoreId] ?? 0)
+            : 0;
+        structSig += `|${m.spec.id}:${m.spec.name}:${m.spec.tone}:${m.spec.quaker ?? ""}:${m.spec.state}:${m.spec.workStep ?? ""}:${m.spec.workTicker?.step ?? ""}:${m.spec.workTicker?.label ?? ""}:${isNearPlayer ? 1 : 0}:${isSelected ? 1 : 0}:${m.spec.needsAttention ? 1 : 0}:${delegatedAskCount}:${effectiveSpeech}`;
 
         let slot = actorPosPool[actorCount];
         if (!slot) {
@@ -4305,8 +4401,13 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
         for (const m of director.motions.values()) {
           if (!actorRigs.has(m.spec.id)) continue;
           const hideSpeech = isConversing && selectedActorId === m.spec.id;
+          const delegatedAskCount =
+            admiralRuntimeState.enabled && m.spec.role === "commodore" && m.spec.commodoreId
+              ? (admiralRuntimeState.openAsksByCommodoreId[m.spec.commodoreId] ?? 0)
+              : 0;
           nextMetas.push({
             actorId: m.spec.id,
+            commodoreId: m.spec.commodoreId,
             name: m.spec.name,
             role: m.spec.role,
             tone: m.spec.tone,
@@ -4318,6 +4419,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
             isNearPlayer: nearId === m.spec.id,
             isSelected: selectedActorId === m.spec.id,
             needsAttention: m.spec.needsAttention,
+            delegatedAskCount,
           });
         }
       }
@@ -4325,8 +4427,26 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       config.onLabelsStructureChanged(nextMetas);
     }
 
-    // 플레이어 라벨 투영 (하늘 조망·제독 드레스업 클로즈업·연못 구경·시네마 관전 중에는 숨김)
+    // 플레이어 클릭 피킹용 바디 중심 투영 및 머리 위 라벨 투영
     const inOverview = playerCtrl.isOverviewMode();
+    if (isOpen && playerRig.group.visible && !customizerOpen && !pondViewOpen && !cinemaMode) {
+      tempPos.set(p.x, p.y + pHop + p.flightAlt + 0.72, p.z);
+      if (
+        projectPointInto(tempPos, viewProj, cssWidth, cssHeight, projPlayerBody)
+        && projPlayerBody.w < MAX_PLAYER_LABEL_DIST
+        && isInsideViewport(projPlayerBody.x, projPlayerBody.y, cssWidth, cssHeight)
+      ) {
+        playerHitX = projPlayerBody.x;
+        playerHitY = projPlayerBody.y;
+        playerHitRadius = Math.max(28, Math.min(72, 380 / projPlayerBody.w));
+        playerHitVisible = true;
+      } else {
+        playerHitVisible = false;
+      }
+    } else {
+      playerHitVisible = false;
+    }
+
     if (isOpen && !inOverview && !customizerOpen && !pondViewOpen && !cinemaMode && currentCameraMode === "follow" && currentInteractionMode === "closed") {
       tempPos.set(p.x, p.y + pHop + 1.54, p.z);
       if (
@@ -5508,9 +5628,15 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
         overlayInputLocked = opts.overlayLocked;
       }
       if (opts.selectedActorId && opts.selectedActorId !== prevSelectedActorId) {
-        const targetMotion = director.motions.get(opts.selectedActorId);
-        if (targetMotion && opts.cameraMode === "orbit") {
-          playerCtrl.focusOrbitOn(targetMotion.x, targetMotion.z, meadow.getGroundHeight);
+        if (opts.selectedActorId === WORLD_ADMIRAL_ACTOR_ID) {
+          if (opts.cameraMode === "orbit") {
+            playerCtrl.focusOrbitOn(playerCtrl.player.x, playerCtrl.player.z, meadow.getGroundHeight);
+          }
+        } else {
+          const targetMotion = director.motions.get(opts.selectedActorId);
+          if (targetMotion && opts.cameraMode === "orbit") {
+            playerCtrl.focusOrbitOn(targetMotion.x, targetMotion.z, meadow.getGroundHeight);
+          }
         }
       }
       prevSelectedActorId = opts.selectedActorId;
@@ -6067,6 +6193,9 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       playEmoteSparkle("cheer");
     },
     triggerAdmiralEmote(emote) {
+      if (admiralTrickScheduler.interruptForUserControl()) {
+        emitAdmiralTrickStatus();
+      }
       const px = playerCtrl.player.x;
       const py = playerCtrl.player.y;
       const pz = playerCtrl.player.z;
@@ -6142,6 +6271,9 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       playMongleChirp(5);
     },
     playPlayerEmote(emote) {
+      if (admiralTrickScheduler.interruptForUserControl()) {
+        emitAdmiralTrickStatus();
+      }
       playerEmoteKind = emote === "wave" ? "wave" : emote === "cheer" ? "cheer" : "spin";
       playerEmoteTimer = 1.8;
       playerEmotePhase = 0;
@@ -6257,6 +6389,9 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     approachActor(actorId, options) {
       const targetMotion = director.motions.get(actorId);
       if (!targetMotion) return false;
+      if (admiralTrickScheduler.interruptForUserControl()) {
+        emitAdmiralTrickStatus();
+      }
       const fromSkyFlight =
         playerCtrl.isOverviewMode()
         || playerCtrl.player.flying
@@ -6285,6 +6420,9 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       return startedDive;
     },
     teleport(x, z, options) {
+      if (admiralTrickScheduler.interruptForUserControl()) {
+        emitAdmiralTrickStatus();
+      }
       const fromSkyFlight =
         playerCtrl.isOverviewMode()
         || playerCtrl.player.flying
@@ -6308,6 +6446,9 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       return startedDive;
     },
     teleportToVillage(village) {
+      if (admiralTrickScheduler.interruptForUserControl()) {
+        emitAdmiralTrickStatus();
+      }
       const fromSkyFlight =
         playerCtrl.isOverviewMode()
         || playerCtrl.player.flying
@@ -6340,6 +6481,9 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       applySpawnAtVillageImmediate(village);
     },
     diveToPoint(x, z, options) {
+      if (admiralTrickScheduler.interruptForUserControl()) {
+        emitAdmiralTrickStatus();
+      }
       lastDiveFromSky = playerCtrl.isOverviewMode() || playerCtrl.player.flying || playerCtrl.player.flightAlt > 1.5;
       if (landingPreviewActive) {
         livingWorkflowFx.setLandingPreview(null);
@@ -6364,17 +6508,113 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     pushSpeech(actorId, text) {
       director.applySpeech(actorId, text);
     },
-    setAdmiralLiveState(_state) {
-      // 런타임 구현(임무 5)에서 4상태 오라·유휴 트릭·위임 배지를 연결한다.
+    setAdmiralLiveState(state) {
+      admiralRuntimeState = state;
+      if (!state.enabled || state.suppressIdleTricks) {
+        if (
+          admiralTrickScheduler.step({
+            dtSec: 0,
+            enabled: state.enabled,
+            suppressed: state.suppressIdleTricks,
+            userControlActive: playerCtrl.hasActiveMovementInput() || playerEmoteTimer > 0,
+            reducedMotion: config.isReducedMotion(),
+          })
+        ) {
+          emitAdmiralTrickStatus();
+        }
+      }
     },
-    triggerAdmiralDelegationBeam(_commodoreId, _kind) {
-      return false;
+    triggerAdmiralDelegationBeam(commodoreId, kind = "delegate") {
+      if (!commodoreId) return false;
+      let targetX: number | null = null;
+      let targetZ: number | null = null;
+      for (let i = 0; i < currentVillages.length; i += 1) {
+        const v = currentVillages[i]!;
+        if (v.commodoreId === commodoreId) {
+          targetX = v.x;
+          targetZ = v.z;
+          break;
+        }
+      }
+      if (targetX === null || targetZ === null) {
+        for (const m of director.motions.values()) {
+          if (m.spec.commodoreId === commodoreId && m.spec.role === "commodore") {
+            targetX = m.x;
+            targetZ = m.z;
+            break;
+          }
+        }
+      }
+      if (targetX === null || targetZ === null) return false;
+
+      const playerPoint = {
+        x: playerCtrl.player.x,
+        y: playerCtrl.player.y + playerCtrl.player.flightAlt + 1.25,
+        z: playerCtrl.player.z,
+      };
+      const targetPoint = {
+        x: targetX,
+        y: Math.max(-0.05, meadow.getGroundHeight(targetX, targetZ)) + 2.4,
+        z: targetZ,
+      };
+      const fromPoint = kind === "delegate" ? playerPoint : targetPoint;
+      const toPoint = kind === "delegate" ? targetPoint : playerPoint;
+      livingWorkflowFx.spawnAdmiralDelegationBeam(fromPoint, toPoint, kind);
+      const burstHex = kind === "report" ? 0x34d399 : kind === "ask" ? 0xf59e0b : 0xfde047;
+      director.spawnBurst(fromPoint.x, fromPoint.y, fromPoint.z, burstHex, 10);
+      return true;
     },
-    triggerAdmiralIdleTrick(_trick) {
-      return false;
+    triggerAdmiralIdleTrick(trick) {
+      if (!WORLD_ADMIRAL_IDLE_TRICKS.includes(trick)) return false;
+      const allowed =
+        admiralRuntimeState.enabled
+        && !admiralRuntimeState.suppressIdleTricks
+        && !playerCtrl.isSittingAtCampfire()
+        && !playerCtrl.isOverviewMode()
+        && !playerCtrl.player.flying
+        && !playerCtrl.player.diving
+        && fishing.getPhase() === "idle"
+        && !customizerOpen
+        && !pondViewOpen
+        && !cinemaMode
+        && currentLifecycle === "open"
+        && !playerCtrl.hasActiveMovementInput()
+        && playerEmoteTimer <= 0;
+      const started = admiralTrickScheduler.triggerManual(trick, allowed);
+      if (started) {
+        emitAdmiralTrickStatus();
+      }
+      return started;
     },
-    pickPlayerAt(_clientX, _clientY) {
-      return false;
+    pickPlayerAt(clientX, clientY) {
+      if (
+        !playerRig.group.visible
+        || currentLifecycle !== "open"
+        || customizerOpen
+        || pondViewOpen
+        || cinemaMode
+      ) {
+        return false;
+      }
+      const rect = config.canvas.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return false;
+      const mx = clientX - rect.left;
+      const my = clientY - rect.top;
+      if (playerHitVisible && Math.hypot(mx - playerHitX, my - playerHitY) <= playerHitRadius) {
+        return true;
+      }
+      // 리사이즈·카메라 스냅 직후 첫 프레임 전 호출을 위한 실시간 투영 폴백
+      tempPos.set(
+        playerCtrl.player.x,
+        playerCtrl.player.y + playerCtrl.player.flightAlt + 0.72,
+        playerCtrl.player.z,
+      );
+      if (!projectPointInto(tempPos, viewProj, rect.width, rect.height, projPlayerBody)) {
+        return false;
+      }
+      if (projPlayerBody.w >= MAX_PLAYER_LABEL_DIST) return false;
+      const fallbackRadius = Math.max(28, Math.min(72, 380 / projPlayerBody.w));
+      return Math.hypot(mx - projPlayerBody.x, my - projPlayerBody.y) <= fallbackRadius;
     },
     pickActorAt(clientX, clientY) {
       const rect = config.canvas.getBoundingClientRect();
@@ -6800,6 +7040,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       groundRingGeo.dispose();
       groundRingMat.dispose();
       scene.remove(groundRingMesh);
+      admiralAuraFx.dispose();
       scene.remove(playerRig.group);
       playerRig.dispose();
       fishing.dispose();

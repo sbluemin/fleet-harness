@@ -136,6 +136,12 @@ export interface MemoryConsolidationAuraFxInput {
 export interface LivingWorkflowFx {
   /** 두 지점 사이로 포물선(2차 베지어) 별빛 전령 구슬을 발사한다. */
   spawnCourier(from: LivingWorkflowPoint, to: LivingWorkflowPoint, colorHex?: number): void;
+  /** 내 캐릭터(`playerRig`)와 사령관 마을 사이로 고채도 별빛 위임 아크 빛줄기 + 전령 모트를 발사한다(0-GC 풀 재사용). */
+  spawnAdmiralDelegationBeam(
+    from: LivingWorkflowPoint,
+    to: LivingWorkflowPoint,
+    kind?: "delegate" | "report" | "ask",
+  ): void;
   /** 하늘 순찰 황금 별빛 링 8기의 가시성을 전환한다 (`overviewMode` 비행 중에만 표시). */
   setSkyRingsVisible(visible: boolean): void;
   /** 비행 중 플레이어 좌표가 8개 별빛 링 중 하나를 통과했는지 판정한다 (6초 쿨다운 + 황금 버스트 + 12초 콤보 1..8). */
@@ -2571,6 +2577,89 @@ export function createLivingWorkflowFx(
     }
   }
 
+  function spawnAdmiralDelegationBeam(
+    from: LivingWorkflowPoint,
+    to: LivingWorkflowPoint,
+    kind: "delegate" | "report" | "ask" = "delegate",
+  ): void {
+    const dist = Math.hypot(to.x - from.x, to.z - from.z);
+    if (dist < 0.4) return;
+
+    const primaryHex =
+      kind === "report"
+        ? 0x34d399
+        : kind === "ask"
+          ? 0xf59e0b
+          : 0x38bdf8;
+    const accentHex =
+      kind === "report"
+        ? 0x6ee7b7
+        : kind === "ask"
+          ? 0xfb7185
+          : 0xfde047;
+
+    // 1) 기존 0-GC jointArches 풀을 재사용해 고채도 별빛 위임 아크 빛줄기를 발사한다.
+    let slot: JointMissionArchSlot | null = null;
+    for (let i = 0; i < MAX_JOINT_ARCHES; i += 1) {
+      if (!jointArches[i]!.active) {
+        slot = jointArches[i]!;
+        break;
+      }
+    }
+    if (!slot) {
+      let oldest = jointArches[0]!;
+      for (let i = 1; i < MAX_JOINT_ARCHES; i += 1) {
+        if (jointArches[i]!.age > oldest.age) oldest = jointArches[i]!;
+      }
+      slot = oldest;
+    }
+
+    const sy = from.y ?? (getGroundHeight(from.x, from.z) + 1.35);
+    const ty = to.y ?? (getGroundHeight(to.x, to.z) + 2.4);
+    const apexLift = Math.max(4.5, Math.min(22.0, dist * 0.36));
+
+    slot.active = true;
+    slot.sx = from.x;
+    slot.sy = sy;
+    slot.sz = from.z;
+    slot.tx = to.x;
+    slot.ty = ty;
+    slot.tz = to.z;
+    slot.cx = (from.x + to.x) * 0.5;
+    slot.cy = Math.max(sy, ty) + apexLift;
+    slot.cz = (from.z + to.z) * 0.5;
+    slot.age = 0;
+    slot.duration = 4.2;
+    slot.colorHex = primaryHex;
+    slot.sparkleAccum = 0;
+
+    // 2) 기존 0-GC couriers 풀로 전령 모트 3기를 발사한다.
+    spawnCourier(from, to, primaryHex);
+    spawnCourier(
+      { x: from.x, y: sy + 0.35, z: from.z },
+      { x: to.x, y: ty + 0.35, z: to.z },
+      accentHex,
+    );
+    if (dist >= 1.5) {
+      spawnCourier(
+        { x: from.x, y: sy + 0.15, z: from.z },
+        { x: to.x, y: ty + 0.15, z: to.z },
+        primaryHex,
+      );
+    }
+
+    // 3) 발사 원점 별빛 버스트 트레일
+    for (let k = 0; k < 5; k += 1) {
+      pushTrailBead(
+        from.x,
+        sy + k * 0.18,
+        from.z,
+        k % 2 === 0 ? accentHex : primaryHex,
+        0.72,
+      );
+    }
+  }
+
   function setSharedTheaterArcs(
     arcs: readonly SharedTheaterArcInput[],
     nodes?: readonly SharedTheaterNodeInput[],
@@ -4128,6 +4217,7 @@ export function createLivingWorkflowFx(
 
   return {
     spawnCourier,
+    spawnAdmiralDelegationBeam,
     setSkyRingsVisible,
     checkSkyRingPass,
     resetSkyRingCombo,
