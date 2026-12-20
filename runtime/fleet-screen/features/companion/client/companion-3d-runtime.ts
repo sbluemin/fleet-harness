@@ -15,6 +15,10 @@ import {
 } from "three";
 
 import {
+  areAdmiralStylesEqual,
+  DEFAULT_ADMIRAL_STYLE,
+} from "@fleet-console/protocol/features/admiral/shared/contracts";
+import {
   DEFAULT_AVATAR_FUZZ,
   sanitizeAvatarFuzz,
 } from "@fleet-console/protocol/features/workspace/shared/avatars";
@@ -25,7 +29,6 @@ import {
   releaseSharedMongleRigResources,
   type MongleActorRig,
 } from "../../the-world/client/engine/mongle-actor-rig.js";
-import { DEFAULT_WORLD_ADMIRAL_STYLE } from "../../the-world/shared/world-admiral-actor.js";
 import {
   buildWorldActorRigSignature,
   type WorldAdmiralHat,
@@ -324,7 +327,7 @@ function createThreeCompanionRendererAdapter(
       activeIds.add(id);
       const sig = buildRigSignature(pose.spec, actorScale);
       const style = pose.spec.actorKind === "admiral"
-        ? pose.spec.admiralStyle ?? DEFAULT_WORLD_ADMIRAL_STYLE : undefined;
+        ? pose.spec.admiralStyle ?? DEFAULT_ADMIRAL_STYLE : undefined;
       const existing = rigs.get(id);
       if (!existing || existing.signature !== sig) {
         if (existing) {
@@ -345,7 +348,7 @@ function createThreeCompanionRendererAdapter(
         scene.add(rig.group);
         rigs.set(id, { signature: sig, rig, hat: pose.spec.hat, style });
       } else if (style) {
-        if (existing.style !== style) {
+        if (!existing.style || !areAdmiralStylesEqual(existing.style, style)) {
           existing.rig.setAdmiralStyle(style.tone, style.hat, style.cape);
           existing.style = style;
         }

@@ -1,5 +1,4 @@
-import type { AdmiralStarState } from "@fleet-console/protocol/features/admiral/shared/contracts";
-import type { WorldAdmiralStyle } from "../../the-world/shared/world-types.js";
+import type { AdmiralStarState, AdmiralStyle } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import type { MongleState } from "@fleet-console/protocol/features/workspace/shared/avatars";
 
 import type { SocketLike } from "../../../slots/index.js";
@@ -119,7 +118,7 @@ export type CompanionActorSpec = Omit<WorldCommodoreActorSpec, "role"> & (
   | { readonly role: "admiral"; readonly actorKind: "admiral" }
 ) & {
   readonly admiralStarState?: AdmiralStarState | undefined;
-  readonly admiralStyle?: WorldAdmiralStyle | undefined;
+  readonly admiralStyle?: AdmiralStyle | undefined;
   readonly connectionId: string;
   readonly connectionKind?: CompanionConnectionKind | undefined;
   readonly connectionLabel?: string | undefined;

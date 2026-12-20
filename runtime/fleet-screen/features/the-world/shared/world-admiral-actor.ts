@@ -1,28 +1,18 @@
-import type { AdmiralStarState } from "@fleet-console/protocol/features/admiral/shared/contracts";
-import { isWorldAdmiralHat, type MongleState } from "@fleet-console/protocol/features/workspace/shared/avatars";
-import { isIdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
+import {
+  areAdmiralStylesEqual,
+  DEFAULT_ADMIRAL_STYLE,
+  sanitizeAdmiralStyle,
+  type AdmiralEvent,
+  type AdmiralStarState,
+  type AdmiralStateView,
+  type AdmiralStyle,
+} from "@fleet-console/protocol/features/admiral/shared/contracts";
+import type { MongleState } from "@fleet-console/protocol/features/workspace/shared/avatars";
 
-import type { WorldAdmiralStyle } from "./world-types.js";
-
-export const DEFAULT_WORLD_ADMIRAL_STYLE: WorldAdmiralStyle = {
-  tone: "amber", hat: "admiral", cape: "starlight", trail: "stardust",
-};
+export { DEFAULT_ADMIRAL_STYLE };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
-function parseStyle(raw: unknown, fallback = DEFAULT_WORLD_ADMIRAL_STYLE): WorldAdmiralStyle {
-  if (!isRecord(raw)) return fallback;
-  const { tone, hat, cape, trail } = raw;
-  return {
-    tone: isIdentityTone(tone) ? tone : fallback.tone,
-    hat: isWorldAdmiralHat(hat) ? hat : fallback.hat,
-    cape: cape === "starlight" || cape === "hero" || cape === "forest" || cape === "aurora" || cape === "none"
-      ? cape : fallback.cape,
-    trail: trail === "stardust" || trail === "sakura" || trail === "rainbow" || trail === "none"
-      ? trail : fallback.trail,
-  };
 }
 
 interface DelegatedQuestions {
@@ -32,7 +22,7 @@ interface DelegatedQuestions {
 
 export interface WorldAdmiralSnapshot {
   readonly star: AdmiralStarState;
-  readonly style: WorldAdmiralStyle;
+  readonly style: AdmiralStyle;
   readonly questions: ReadonlyMap<string, DelegatedQuestions>;
 }
 
@@ -54,13 +44,16 @@ function parseStar(raw: unknown, fallback: AdmiralStarState): AdmiralStarState {
 /** 상태 조회보다 늦게 도착한 소켓 변경만 기록한다. */
 export interface WorldAdmiralChanges {
   star?: AdmiralStarState;
-  style?: WorldAdmiralStyle;
+  style?: AdmiralStyle;
   fullState: boolean;
   readonly questions: Map<string, DelegatedQuestions | null>;
 }
 
-export function readWorldAdmiralSnapshot(raw?: unknown, changes?: WorldAdmiralChanges): WorldAdmiralSnapshot {
-  const state = isRecord(raw) ? raw : {};
+export function readWorldAdmiralSnapshot(
+  raw?: Partial<AdmiralStateView> | unknown,
+  changes?: WorldAdmiralChanges,
+): WorldAdmiralSnapshot {
+  const state = isRecord(raw) ? raw as Partial<AdmiralStateView> : {};
   const questions = new Map<string, DelegatedQuestions>();
   if (Array.isArray(state.delegations)) {
     for (const row of state.delegations) updateQuestions(questions, row);
@@ -71,7 +64,7 @@ export function readWorldAdmiralSnapshot(raw?: unknown, changes?: WorldAdmiralCh
   }
   return {
     star: changes?.star ?? parseStar(state.star, "idle"),
-    style: changes?.style ?? parseStyle(state.style),
+    style: changes?.style ?? sanitizeAdmiralStyle(state.style, DEFAULT_ADMIRAL_STYLE),
     questions,
   };
 }
@@ -79,7 +72,7 @@ export function readWorldAdmiralSnapshot(raw?: unknown, changes?: WorldAdmiralCh
 /** 대화 내용은 보관하지 않고 캐릭터와 질문 표시에 필요한 정보만 반영한다. */
 export function applyWorldAdmiralEvent(
   current: WorldAdmiralSnapshot,
-  event: unknown,
+  event: AdmiralEvent | unknown,
   changes?: WorldAdmiralChanges,
 ): WorldAdmiralSnapshot {
   if (!isRecord(event)) return current;
@@ -89,9 +82,9 @@ export function applyWorldAdmiralEvent(
       if (changes) changes.fullState = true;
       return readWorldAdmiralSnapshot(event.state);
     case "style": {
-      const style = parseStyle(event.style, current.style);
+      const style = sanitizeAdmiralStyle(event.style, current.style);
       if (changes) changes.style = style;
-      return { ...current, style };
+      return areAdmiralStylesEqual(current.style, style) ? current : { ...current, style };
     }
     case "delegation":
     case "run":

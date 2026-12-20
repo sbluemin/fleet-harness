@@ -47,10 +47,10 @@ import { CommodoreAvatar } from "../../../../features/commodore/client/commodore
 import { actionFailureWord, errorWord } from "../../../../features/commodore/client/commodore-chat.js";
 import { focusCommodoreComposer } from "../../../../features/commodore/client/commodore-composer-bridge.js";
 import { installTaskforces } from "../../../../features/commodore/client/taskforce/state.js";
-import { ADMIRAL_CHANNEL, type AdmiralStarState } from "@fleet-console/protocol/features/admiral/shared/contracts";
+import { ADMIRAL_CHANNEL, type AdmiralStarState, type AdmiralStyle } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import { AdmiralAvatar } from "../../../../features/admiral/client/admiral-avatar.js";
 import { getAdmiralT } from "../../../../features/admiral/client/i18n.js";
-import { installAdmiralState, readAdmiralSnapshot, subscribeAdmiral } from "../../../../features/admiral/client/admiral-state.js";
+import { installAdmiralState, readAdmiralSnapshot, subscribeAdmiral, useAdmiralSnapshot } from "../../../../features/admiral/client/admiral-state.js";
 import { CompanionAdmiralChat, createAdmiralRoster } from "./companion-admiral.js";
 import { CompanionRoomChat } from "./companion-room-chat.js";
 import { registerCommodoreContextRail } from "../../../../features/commodore/client/commodore-context-rail.js";
@@ -1208,6 +1208,7 @@ function companionStrings(locale: CompanionChatLocale, platform: CompanionChatPl
 type SwitcherItem = SwitcherCommodoreItem | (Omit<SwitcherCommodoreItem, "commodoreId" | "mongleState"> & {
   readonly commodoreId: null;
   readonly star: AdmiralStarState;
+  readonly admiralStyle: AdmiralStyle;
 });
 
 interface SwitcherCommodoreItem {
@@ -1361,10 +1362,10 @@ function buildSwitcherItems(
     const meta = resolveConnectionMeta(store, connectionMetaById);
     const admiral = rosterStore.admirals.get(store);
     if (admiral) {
-      const { star, asks } = admiral;
+      const { star, style, asks } = admiral;
       admirals.push({
         key: `${store.id}::admiral`, connectionId: store.id, connectionKind: meta.kind,
-        connectionLabel: meta.label, commodoreId: null, label: admiralT("admiral.name"), star,
+        connectionLabel: meta.label, commodoreId: null, label: admiralT("admiral.name"), star, admiralStyle: style,
         statusText: admiralT(`admiral.sidebarSubtitle.${star}`),
         statusTone: star === "working" ? "live" : star === "attention" ? "warn" : "idle",
         needsAttention: !!asks.size || star === "attention", askCount: asks.size,
@@ -1909,6 +1910,14 @@ function CompanionCommodoreSwitcher({
   const canSwitch = !commodoreId || items.some(item => item.key !== currentKey) || objectives.length > 0;
   const headerBadge = formatConnectionBadge(connectionMeta, strings);
 
+  const admiralRailDrawerOpen = useAdmiralSnapshot().railDrawerOpen;
+  useEffect(() => {
+    if (admiralRailDrawerOpen) {
+      setOpen(false);
+      setProfileOpen(false);
+    }
+  }, [admiralRailDrawerOpen]);
+
   useEffect(() => {
     setOpen(false);
     setProfileOpen(false);
@@ -2119,7 +2128,14 @@ function CompanionCommodoreSwitcher({
         <button type="button" ref={triggerRef} className="companion-chat-switcher-trigger"
           aria-haspopup="listbox" aria-expanded={open} data-companion-admiral-trigger="true"
           onClick={openMenu}>
-          <AdmiralAvatar decorative size={32} state={current?.commodoreId === null ? current.star : "idle"} />
+          <AdmiralAvatar
+            decorative
+            size={32}
+            state={current?.commodoreId === null ? current.star : "idle"}
+            tone={current?.commodoreId === null ? current.admiralStyle.tone : undefined}
+            hat={current?.commodoreId === null ? current.admiralStyle.hat : undefined}
+            cape={current?.commodoreId === null ? current.admiralStyle.cape : undefined}
+          />
           <span>{admiralT("admiral.name")}</span>
           {headerBadge && <span className="companion-chat-server-badge">{headerBadge}</span>}
           <span aria-hidden="true">⌄</span>
@@ -2216,7 +2232,14 @@ function CompanionCommodoreSwitcher({
                     choose(item);
                   }}
                 >
-                  {item.commodoreId === null ? <AdmiralAvatar decorative state={item.star} size={20} /> : <CommodoreAvatar
+                  {item.commodoreId === null ? <AdmiralAvatar
+                    decorative
+                    state={item.star}
+                    tone={item.admiralStyle.tone}
+                    hat={item.admiralStyle.hat}
+                    cape={item.admiralStyle.cape}
+                    size={20}
+                  /> : <CommodoreAvatar
                     commodoreId={item.commodoreId}
                     state={item.mongleState}
                     size={20}
@@ -4211,11 +4234,17 @@ export function mountCompanionChat(
       models: companionModels,
     });
     let previous = readAdmiralSnapshot().state;
+    let previousStyle = readAdmiralSnapshot().style;
     const unsubscribe = subscribeAdmiral(() => {
-      const state = readAdmiralSnapshot().state;
-      if (state && state !== previous && activeServerController.active() === store) {
-        previous = state;
-        rosterStore.admirals.update(store, state);
+      if (activeServerController.active() !== store) return;
+      const snap = readAdmiralSnapshot();
+      if (snap.state && snap.state !== previous) {
+        previous = snap.state;
+        rosterStore.admirals.update(store, snap.state);
+      }
+      if ((snap.styleLoaded || snap.state?.style !== undefined) && snap.style !== previousStyle) {
+        previousStyle = snap.style;
+        rosterStore.admirals.updateStyle(store, snap.style);
       }
     });
     releaseAdmiral = () => { unsubscribe(); uninstall(); };

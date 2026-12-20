@@ -1,4 +1,10 @@
-import { ADMIRAL_API_PATHS, ADMIRAL_CHANNEL } from "@fleet-console/protocol/features/admiral/shared/contracts";
+import {
+  ADMIRAL_API_PATHS,
+  ADMIRAL_CHANNEL,
+  sanitizeAdmiralStyle,
+  type AdmiralStateView,
+  type AdmiralStyleResponse,
+} from "@fleet-console/protocol/features/admiral/shared/contracts";
 import type { TaskforceEvent } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
 import {
   COMMODORE_ROUTES,
@@ -683,9 +689,27 @@ export function createCompanionCommodoreSource(
         body: "{}",
       });
       if (!response.ok || response.headers.get(RELAY_ERROR_HEADER)) return;
-      const payload: unknown = await response.json();
+      const payload = await response.json() as Partial<AdmiralStateView>;
       if (!isBucketActive(bucket, gen) || changes !== bucket.admiralChanges || changes.fullState) return;
-      bucket.admiral = readWorldAdmiralSnapshot(payload, changes);
+      let next = readWorldAdmiralSnapshot(payload, changes);
+      if (payload?.style === undefined && !changes.style) {
+        try {
+          const styleRes = await transport.request(bucket.descriptor.id, ADMIRAL_API_PATHS.style, {
+            method: "GET",
+            headers: { Accept: "application/json" },
+          });
+          if (styleRes.ok && !styleRes.headers.get(RELAY_ERROR_HEADER)) {
+            const stylePayload = await styleRes.json() as Partial<AdmiralStyleResponse>;
+            if (isBucketActive(bucket, gen) && changes === bucket.admiralChanges && !changes.fullState && !changes.style && stylePayload?.style) {
+              next = { ...next, style: sanitizeAdmiralStyle(stylePayload.style, next.style) };
+            }
+          }
+        } catch {
+          // 스타일 전용 엔드포인트 조회 실패 시 기본·기존 스타일을 유지한다.
+        }
+      }
+      if (!isBucketActive(bucket, gen) || changes !== bucket.admiralChanges || changes.fullState) return;
+      bucket.admiral = next;
       emitActors();
     } catch {
       // 상태 조회에 실패해도 활성 제독은 마지막 모습으로 유지한다.

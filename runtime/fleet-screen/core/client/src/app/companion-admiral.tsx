@@ -1,10 +1,15 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
   ADMIRAL_API_PATHS,
+  areAdmiralStylesEqual,
+  DEFAULT_ADMIRAL_STYLE,
+  sanitizeAdmiralStyle,
   type AdmiralEvent,
   type AdmiralDelegation,
   type AdmiralStarState,
   type AdmiralStateView,
+  type AdmiralStyle,
+  type AdmiralStyleResponse,
 } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import type { ConversationPosition } from "@fleet-console/protocol/desktop/companion-resume";
 import { AdmiralConversationBody } from "../../../../features/admiral/client/admiral-conversation.js";
@@ -27,6 +32,7 @@ import "../../../../features/admiral/client/admiral.css";
 
 interface AdmiralSummary {
   readonly star: AdmiralStarState;
+  readonly style: AdmiralStyle;
   readonly asks: ReadonlySet<string>;
 }
 
@@ -34,9 +40,17 @@ interface AdmiralSummary {
 export function createAdmiralRoster(emit: () => void, select: (connectionId: string, openAsk: boolean) => void) {
   const summaries = new Map<ServerStore, AdmiralSummary>();
   const update = (store: ServerStore, state: AdmiralStateView) => {
-    if (!summaries.has(store) || !state?.star || !Array.isArray(state.delegations)) return;
+    const current = summaries.get(store);
+    if (!current || !state?.star || !Array.isArray(state.delegations)) return;
     const asks = new Set(collectAdmiralAskItems(state.delegations).map(item => item.delegation.id));
-    summaries.set(store, { star: state.star.state, asks });
+    const style = state.style !== undefined ? sanitizeAdmiralStyle(state.style, current.style) : current.style;
+    summaries.set(store, { star: state.star.state, style, asks });
+    emit();
+  };
+  const updateStyle = (store: ServerStore, style: AdmiralStyle) => {
+    const current = summaries.get(store);
+    if (!current || areAdmiralStylesEqual(current.style, style)) return;
+    summaries.set(store, { ...current, style });
     emit();
   };
   const refresh = async (store: ServerStore) => {
@@ -48,7 +62,24 @@ export function createAdmiralRoster(emit: () => void, select: (connectionId: str
       });
       if (!response.ok) return;
       const state = await response.json() as AdmiralStateView;
-      if (summaries.get(store) === previous) update(store, state);
+      if (summaries.get(store) === previous) {
+        update(store, state);
+        if (state.style === undefined) {
+          try {
+            const styleRes = await store.request(ADMIRAL_API_PATHS.style, {
+              method: "GET", headers: { Accept: "application/json" },
+            });
+            if (styleRes.ok) {
+              const stylePayload = await styleRes.json() as Partial<AdmiralStyleResponse>;
+              if (stylePayload?.style) {
+                updateStyle(store, sanitizeAdmiralStyle(stylePayload.style));
+              }
+            }
+          } catch {
+            // Fall back to default style when style endpoint is unavailable.
+          }
+        }
+      }
     } catch {
       // Retry on reconnect. An unavailable server must not block the other switcher entries.
     }
@@ -61,7 +92,7 @@ export function createAdmiralRoster(emit: () => void, select: (connectionId: str
         const enabled = getGlobalSettingsStoreState(store).state?.experiments.admiral === true;
         if (enabled === summaries.has(store)) return;
         if (enabled) {
-          summaries.set(store, { star: "idle", asks: new Set() });
+          summaries.set(store, { star: "idle", style: DEFAULT_ADMIRAL_STYLE, asks: new Set() });
           if (!hasConversation()) void refresh(store);
         } else {
           summaries.delete(store);
@@ -77,11 +108,16 @@ export function createAdmiralRoster(emit: () => void, select: (connectionId: str
     },
     refresh,
     update,
+    updateStyle,
     event(store: ServerStore, payload: unknown) {
       const summary = summaries.get(store);
       if (!summary || !payload || typeof payload !== "object") return;
       const event = payload as AdmiralEvent;
       if (event.op === "state") return update(store, event.state);
+      if (event.op === "style") {
+        const style = sanitizeAdmiralStyle(event.style, summary.style);
+        return updateStyle(store, style);
+      }
       if (!("star" in event) || !event.star) return;
       const asks = new Set(summary.asks);
       if (event.op === "delegation") {
@@ -89,7 +125,7 @@ export function createAdmiralRoster(emit: () => void, select: (connectionId: str
         if (delegation.excludedAt === undefined && delegation.openAsks?.length) asks.add(delegation.id);
         else asks.delete(delegation.id);
       }
-      summaries.set(store, { star: event.star.state, asks });
+      summaries.set(store, { star: event.star.state, style: summary.style, asks });
       emit();
     },
   };
