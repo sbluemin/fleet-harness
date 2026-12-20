@@ -7,11 +7,9 @@ import type { ClientModelsCapability } from "../../models/shared/model-ports.js"
 import type { ClientConversationCapability } from "../../workspace/shared/conversation-surfaces.js";
 import { isCurrentObjectivePanelDrawerLayout } from "../../commodore/client/commodore-objective-panel-store.js";
 import { AdmiralActivityPanel } from "./admiral-activity-panel.js";
-import { AdmiralAvatar } from "./admiral-avatar.js";
-import { admiralContextSession, registerAdmiralContextRail } from "./admiral-context-rail.js";
+import { buildAdmiralAvatarHeaderConfig, registerAdmiralContextRail } from "./admiral-context-rail.js";
 import { AdmiralConversationBody } from "./admiral-conversation.js";
 import { AdmiralSidebarEntry } from "./admiral-sidebar-entry.js";
-import { takeAdmiralWelcomeAvatarRect } from "./admiral-welcome.js";
 import {
   ADMIRAL_SURFACE_ID,
   hasVisibleAdmiralTranscript,
@@ -48,28 +46,7 @@ const admiralConversationSurface: ConversationSurfaceDescriptor = {
   title: (ctx) => getAdmiralT(ctx.language)("admiral.name"),
   // 첫 화면은 가운데 아바타가 제독을 소개한다 — 머리 칩은 대화가 시작되어 아바타가 위로 오를 때 선다.
   headerHidden: () => !hasVisibleAdmiralTranscript(readAdmiralSnapshot()),
-  avatarHeader: (ctx) => {
-    const snap = readAdmiralSnapshot();
-    if (!hasVisibleAdmiralTranscript(snap)) return null;
-    const state = snap.state;
-    const starState = state?.star.state ?? "idle";
-    const attentionTone = state?.run.phase === "error" || state?.star.reason === "admiral_turn_error" ? "coral" : "warn";
-    const name = getAdmiralT(ctx.language)("admiral.name");
-    return {
-      context: admiralContextSession(name, state?.run.context, ctx.language),
-      stage: (
-        <AdmiralAvatar
-          state={starState}
-          activity={state?.run.step ?? null}
-          attentionTone={attentionTone}
-          size={80}
-          decorative
-          testId="admiral-header-avatar"
-        />
-      ),
-      entranceFrom: takeAdmiralWelcomeAvatarRect,
-    };
-  },
+  avatarHeader: (ctx) => buildAdmiralAvatarHeaderConfig(readAdmiralSnapshot(), ctx.language),
   sessionBrowser: () => ({ scopeId: ADMIRAL_BROWSER_SCOPE_ID }),
   subscribe: subscribeAdmiral,
   render: (ctx) => <AdmiralConversationBody language={ctx.language} />,

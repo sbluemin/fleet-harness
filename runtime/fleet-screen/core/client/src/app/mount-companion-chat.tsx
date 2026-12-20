@@ -48,6 +48,7 @@ import { focusCommodoreComposer } from "../../../../features/commodore/client/co
 import { installTaskforces } from "../../../../features/commodore/client/taskforce/state.js";
 import { ADMIRAL_CHANNEL, type AdmiralStarState, type AdmiralStyle } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import { AdmiralAvatar } from "../../../../features/admiral/client/admiral-avatar.js";
+import { registerAdmiralContextRail } from "../../../../features/admiral/client/admiral-context-rail.js";
 import { getAdmiralT } from "../../../../features/admiral/client/i18n.js";
 import { installAdmiralState, readAdmiralSnapshot, subscribeAdmiral, useAdmiralSnapshot } from "../../../../features/admiral/client/admiral-state.js";
 import { CompanionAdmiralChat, createAdmiralRoster } from "./companion-admiral.js";
@@ -1834,7 +1835,6 @@ function CompanionCommodoreSwitcher({
 }) {
   const runtime = useScreenRuntime();
   useSwitcherRosterRevision(approvalStore, rosterStore);
-  const admiralT = getAdmiralT(locale);
   const t = useT();
   const strings = companionStrings(locale, platform);
   const [open, setOpen] = useState(false);
@@ -1867,7 +1867,6 @@ function CompanionCommodoreSwitcher({
     [items],
   );
   const currentKey = `${connectionId}::${commodoreId ?? "admiral"}`;
-  const current = items.find(item => item.key === currentKey);
   const choose = useCallback((item: SwitcherItem) => {
     if (item.commodoreId === null) rosterStore.admirals.select(item.connectionId, item.askCount > 0);
     else if (item.key !== currentKey) onSelectCommodore(item.commodoreId, item.label, item.connectionId);
@@ -2046,6 +2045,9 @@ function CompanionCommodoreSwitcher({
     };
   }, [open, filteredItems, filteredObjectives, totalSelectableCount, highlightedIndex, choose, onOpenObjective]);
 
+  const hasAvatarHeader = Boolean(commodoreId && header);
+  if (!hasAvatarHeader && !open) return null;
+
   return (
     <div
       ref={rootRef}
@@ -2119,23 +2121,7 @@ function CompanionCommodoreSwitcher({
             onClose={() => setProfileOpen(false)}
           />
         </>
-      ) : (
-        <button type="button" ref={triggerRef} className="companion-chat-switcher-trigger"
-          aria-haspopup="listbox" aria-expanded={open} data-companion-admiral-trigger="true"
-          onClick={openMenu}>
-          <AdmiralAvatar
-            decorative
-            size={32}
-            state={current?.commodoreId === null ? current.star : "idle"}
-            tone={current?.commodoreId === null ? current.admiralStyle.tone : undefined}
-            hat={current?.commodoreId === null ? current.admiralStyle.hat : undefined}
-            cape={current?.commodoreId === null ? current.admiralStyle.cape : undefined}
-          />
-          <span>{admiralT("admiral.name")}</span>
-          {headerBadge && <span className="companion-chat-server-badge">{headerBadge}</span>}
-          <span aria-hidden="true">⌄</span>
-        </button>
-      )}
+      ) : null}
       {open ? (
         <div
           className="companion-chat-switcher-menu"
@@ -3596,6 +3582,8 @@ function CompanionChatApp({
       if (event.key !== "Escape") return;
       if (hasOpenPopupInside(popupRootRef.current)) return;
       if (shellRef.current?.querySelector('[data-modal-open="true"]')) return;
+      if (shellRef.current?.querySelector(".context-rail-fly")) return;
+      if (uiStore.get().admiral && readAdmiralSnapshot().railDrawerOpen) return;
       if (searchOpen) {
         event.preventDefault();
         setSearchOpen(false);
@@ -3646,6 +3634,10 @@ function CompanionChatApp({
     uiStore.openObjectiveDrawer(objectiveId);
   }, [uiStore, activeServer, onSelectCommodore]);
 
+  const handleOpenTaskforceFromAdmiral = useCallback((taskforceId: string, connectionId: string) => {
+    uiStore.setTarget({ open: true, commodoreId: null, taskforceId, connectionId });
+  }, [uiStore]);
+
   const handleSelectObjective = useCallback((objectiveId: string | null) => {
     uiStore.openObjectiveDrawer(objectiveId);
   }, [uiStore]);
@@ -3693,6 +3685,7 @@ function CompanionChatApp({
               containerRef={shellRef}
               onSelectObjective={handleSelectObjective}
               onOpenObjective={handleOpenObjectiveFromSwitcher}
+              onOpenTaskforce={handleOpenTaskforceFromAdmiral}
               onCloseObjectiveDrawer={handleCloseObjectiveDrawer}
               onOpenMainWindow={onOpenMainWindow}
               onSelectCommodore={onSelectCommodore}
@@ -3725,6 +3718,7 @@ function CompanionServerBody({
   containerRef,
   onSelectObjective,
   onOpenObjective,
+  onOpenTaskforce,
   onCloseObjectiveDrawer,
   onOpenMainWindow,
   onSelectCommodore,
@@ -3740,10 +3734,12 @@ function CompanionServerBody({
   readonly containerRef: { readonly current: HTMLElement | null };
   readonly onSelectObjective: (objectiveId: string | null) => void;
   readonly onOpenObjective: (commodoreId: string, objectiveId: string, connectionId: string) => void;
+  readonly onOpenTaskforce: (taskforceId: string, connectionId: string) => void;
   readonly onCloseObjectiveDrawer: () => void;
   readonly onOpenMainWindow?: OpenMainWindow | null;
   readonly onSelectCommodore: (commodoreId: string, displayLabel: string | null, connectionId?: string | null) => void;
 }) {
+  const runtime = useScreenRuntime();
   const status = useSlotValue(store.connection.status);
   const strings = companionStrings(locale);
   // Keep the active commodore conversation mounted across hide/show cycles of the hidden chat window
@@ -3768,7 +3764,21 @@ function CompanionServerBody({
         language={locale}
         askNonce={ui.openAsk ? ui.selectionNonce : 0}
         onSelect={(id, label) => onSelectCommodore(id, label, store.id)}
-        onConsole={onOpenMainWindow ? () => onOpenMainWindow(null, null, store.id, { surface: "admiral" }) : undefined}
+        onOpenObjective={(objectiveId, commodoreId) => {
+          const owner = commodoreId ?? findAnyObjective(objectiveId)?.commodoreId ?? null;
+          if (owner) {
+            onOpenObjective(owner, objectiveId, store.id);
+            return;
+          }
+          const capturedEpoch = readAdmiralSnapshot().connectionEpoch;
+          void loadObjective(objectiveId, store).then((loaded) => {
+            if (runtime.serverAccess?.active() !== store) return;
+            if (readAdmiralSnapshot().connectionEpoch !== capturedEpoch) return;
+            const resolvedOwner = loaded?.commodoreId ?? findAnyObjective(objectiveId)?.commodoreId ?? null;
+            if (resolvedOwner) onOpenObjective(resolvedOwner, objectiveId, store.id);
+          }).catch(() => undefined);
+        }}
+        onOpenTaskforce={(taskforceId) => onOpenTaskforce(taskforceId, store.id)}
         switcher={<CompanionCommodoreSwitcher
           connectionId={store.id}
           connectionMeta={resolveConnectionMeta(store, ui.connectionMetaById)}
@@ -4436,6 +4446,7 @@ export function mountCompanionChat(
     }),
   );
   cleanups.push(registerCommodoreContextRail());
+  cleanups.push(registerAdmiralContextRail());
   cleanups.push(registerObjectiveDetailOpener((request) => openObjectiveInDrawer(request.objectiveId, request.commodoreId)));
 
   syncWatchedServers();

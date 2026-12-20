@@ -269,8 +269,14 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
       id: "branch", taskId: "task", commodoreId: COMMODORE_B, commodoreAlias: "Beta", request: "Report",
       status: "working", objectives: [{ objectiveId: "obj", title: "Review", missionsDone: 1, missionsTotal: 2 }],
     };
+    const task = {
+      id: "task", title: "Review report", emoji: "📋", description: "Check beta",
+      status: "active", createdAt: Date.now(), updatedAt: Date.now(), delegationIds: ["branch"],
+      sourceMessageSeqs: [],
+    };
     const state = () => ({
-      enabled: true, star: { state: "working" }, run: { phase: "idle", totals: {} }, tasks: [], routines: [],
+      enabled: true, star: { state: "working", activeTasks: 1, attentionCount: answers.length ? 0 : 1 },
+      run: { phase: "idle", totals: {} }, tasks: [task], routines: [],
       delegations: [{ ...branch, openAsks: answers.length ? [] : [ask] }], activity: [], commodores: [],
     });
     const remote = createFakeServerConnection({
@@ -315,6 +321,8 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
     click('[data-companion-switcher-item="admiral"] [data-badge-kind="ask"]');
     await flushUi();
     expect(onSelectAdmiral).toHaveBeenCalledWith("lab", true);
+    expect(root.querySelector(".companion-chat-head")).toBeNull();
+    expect(root.querySelector('[data-testid="admiral-header-avatar"]')).toBeNull();
     expect(root.querySelector('[data-testid="admiral-decision-toggle"]')?.getAttribute("aria-expanded")).toBe("true");
     click('[data-testid="admiral-quick-option-yes"]');
     await flushUi();
@@ -326,15 +334,20 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
     })));
     await flushUi();
     expect(root.textContent).toContain("Remote report");
-    click(".companion-admiral header > button[aria-expanded]");
-    expect(root.querySelector('[role="dialog"]')?.textContent).toContain("1/2");
-    click(".companion-admiral-actions button:last-child");
+    expect(root.querySelector('[data-testid="admiral-header-avatar"]')).toBeTruthy();
+    const activityChip = root.querySelector<HTMLButtonElement>(".context-rail-chip.is-extra");
+    expect(activityChip).toBeTruthy();
+    if (activityChip?.getAttribute("aria-pressed") !== "true") {
+      act(() => { activityChip!.click(); });
+      await flushUi();
+    }
+    expect(root.querySelector('[data-testid="admiral-task-row"]')).toBeTruthy();
+    click(".admiral-task-commodore-link");
     await flushUi();
     expect(onSelectCommodore).toHaveBeenCalledWith(COMMODORE_B, "Beta", "lab");
     click(".companion-admiral-return");
     await flushUi();
-    click(".companion-admiral header > button:last-child");
-    expect(onOpenMainWindow).toHaveBeenCalledWith(null, null, "lab", { surface: "admiral" });
+    expect(root.querySelector(".companion-chat-head")).toBeNull();
     act(() => handle!.setTarget({ open: true, commodoreId: COMMODORE_A, connectionId: "home" }));
     await flushUi();
     expect(root.textContent).not.toContain("Remote report");
