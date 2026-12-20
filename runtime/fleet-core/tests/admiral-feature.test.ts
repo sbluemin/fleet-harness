@@ -2089,6 +2089,11 @@ describe("experimental Admiral feature contract", () => {
     const commodoreId = "33333333-3333-4333-8333-333333333333";
     const commodoreDir = path.join(dir, "commodore", commodoreId);
     fs.mkdirSync(commodoreDir, { recursive: true });
+    const theaterDir = path.join(dir, "theater");
+    fs.mkdirSync(path.join(theaterDir, "src"), { recursive: true });
+    fs.writeFileSync(path.join(theaterDir, "src", "store.ts"), "export {}\nconst ADMIRAL_TASK_RECENT_MS = 86_400_000;\n");
+    fs.writeFileSync(path.join(dir, "secret.txt"), "ADMIRAL_TASK_RECENT_MS outside");
+    fs.symlinkSync(path.join(dir, "secret.txt"), path.join(theaterDir, "escape.txt"));
     const commodoreEvents: unknown[] = [];
     const commodoreStore = createCommodoreStore({ dirOf: (id) => (id === commodoreId ? commodoreDir : null), theatersOf: () => [], theaterIdsOf: () => [], emit: (event) => { commodoreEvents.push(event); } });
     commodoreStore.setAlias(commodoreId, "Keeper");
@@ -2110,7 +2115,7 @@ describe("experimental Admiral feature contract", () => {
       acceptsMessage: () => true,
       assertWritable: () => undefined,
       spec: async (id, query) => ({
-        cwd: commodoreDir, model: "opus", systemPrompt: "Keeper", additionalDirectories: [dir],
+        cwd: commodoreDir, model: "opus", systemPrompt: "Keeper", additionalDirectories: [theaterDir],
         tools: [
           ...createCommodoreTools({ commodoreId: id, theaterRoot: commodoreDir, store: commodoreStore, onDelegationReport: () => undefined }),
           ...createCommodoreManagementTools({ stopping: () => false, list: () => [], create: () => { throw new Error("unexpected"); },
@@ -2162,7 +2167,7 @@ describe("experimental Admiral feature contract", () => {
     expect(query.options.tools?.builtins).toEqual([...ADMIRAL_QUERY_BUILTINS]);
     expect(query.options.tools?.browser).toBeUndefined();
     expect(query.options.tools?.computerUse).toBeUndefined();
-    expect(query.options.workspace).toEqual({ additionalDirectories: [dir] });
+    expect(query.options.workspace).toEqual({ additionalDirectories: [theaterDir] });
     expect(query.options.inheritMcp).toBe(false);
     expect(query.prompt).toContain(asked.queryId);
     const queryTools = Object.fromEntries((query.options.tools?.custom?.[0]?.tools ?? []).map((tool) => [tool.name, tool]));
@@ -2170,6 +2175,11 @@ describe("experimental Admiral feature contract", () => {
     expect(queryTools.admiral_report).toBeUndefined();
     const call = (name: string, args: object) => queryTools[name]!.execute(args, { cwd: commodoreDir }) as Promise<{ isError?: boolean; structuredContent?: { error?: string } }>;
     expect((await call("memory", { action: "list" })).isError).toBe(false);
+    // Theater 읽기 도구 — 루트 안만, 검색은 file:line, 밖(../·링크)은 거절.
+    expect((await call("theater_files", { action: "search", pattern: "admiral_task_recent_ms" })).structuredContent).toMatchObject({ matches: ["src/store.ts:2: const ADMIRAL_TASK_RECENT_MS = 86_400_000;"] });
+    for (const args of [{ action: "read", path: "../secret.txt" }, { action: "read", path: "escape.txt" }, { action: "list", path: ".." }]) {
+      expect((await call("theater_files", args)).structuredContent?.error).toBe("outside_theater");
+    }
     for (const [name, args] of [
       ["memory", { action: "save", branch: "fleet", topic: "t", slug: "s", title: "x", description: "x", why: "x", how: "x" }],
       ["routines", { action: "remove", routineId: "r", reason: "x" }],

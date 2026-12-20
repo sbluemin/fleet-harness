@@ -3,6 +3,7 @@ import type { ConsoleMcpTool } from "../../execution/shared/tools.js";
 import type { AgentEffort } from "../../execution/shared/agent.js";
 import { FLEET_COMMODORE_TOOL_GROUP, COMMODORES_TOOL_NAMES } from "@fleet-console/protocol/features/commodore/shared/tool-names";
 import { refuse } from "./tool-results.js";
+import { createTheaterFilesTool } from "./theater-files.js";
 import type { CommodoreStore } from "./store.js";
 
 /**
@@ -104,7 +105,8 @@ export function admiralQuerySessionOptions(commodoreId: string, query: AdmiralQu
     inheritMcp: false,
     tools: {
       builtins: [...ADMIRAL_QUERY_BUILTINS],
-      custom: [{ name: FLEET_COMMODORE_TOOL_GROUP, tools: [...admiralQueryTools(spec.tools, query.queryId)], alwaysLoad: true }],
+      // 런타임 검색 도구가 없는 질의 세션(agy·codex 읽기 전용)도 Theater 를 읽게 하는 Fleet 읽기 도구 — 질의 세션에만 싣는다.
+      custom: [{ name: FLEET_COMMODORE_TOOL_GROUP, tools: [...admiralQueryTools(spec.tools, query.queryId), createTheaterFilesTool(spec.additionalDirectories)], alwaysLoad: true }],
     },
   };
 }
