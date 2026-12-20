@@ -3734,9 +3734,17 @@ export class BrowserService {
     const spaceId = caller?.spaceId ?? options.spaceId ?? DESKTOP_BROWSER_DEFAULT_SPACE_ID;
     const ownerId = caller?.ownerId ?? null;
     this.admitSpace(spaceId);
-    const pendingInSpace = (op.pendingSpaces.get(spaceId) ?? 0);
+    const pendingInSpace = op.pendingSpaces.get(spaceId) ?? 0;
     const spaceLimit = browserSpaceTabLimit(spaceId);
-    if (this.spaceTabs(op, spaceId).length + pendingInSpace >= spaceLimit) throw new BrowserPolicyError("browser_tab_limit", `${spaceId === DESKTOP_BROWSER_DEFAULT_SPACE_ID ? "The default space" : "This space"} has ${spaceLimit} tabs, the most it can hold. Close one before opening another.`, { spaceId, limit: spaceLimit });
+    const tabs = this.spaceTabs(op, spaceId);
+    if (tabs.length + pendingInSpace >= spaceLimit) {
+      // 공유 스페이스가 찼어도 보유 탭 없는 목표 하나는 첫 탭으로 진입할 수 있다.
+      // 생성 예약 중에는 추가 자리를 열지 않는다. 전체 상한과 팝업 제한은 그대로다.
+      const firstObjectiveTab = actor === "agent" && ownerId !== null && ownerId !== spaceId
+        && spaceId !== DESKTOP_BROWSER_DEFAULT_SPACE_ID && pendingInSpace === 0
+        && tabs.length === spaceLimit && !tabs.some((tab) => tab.ownerId === ownerId);
+      if (!firstObjectiveTab) throw new BrowserPolicyError("browser_tab_limit", `${spaceId === DESKTOP_BROWSER_DEFAULT_SPACE_ID ? "The default space" : "This space"} is full. Reuse a tab you own or wait for a slot.`, { spaceId, limit: spaceLimit });
+    }
     if (op.tabs.size + op.pendingTabs >= DESKTOP_BROWSER_TAB_LIMITS.total) throw new BrowserPolicyError("browser_tab_limit", `This browser has ${DESKTOP_BROWSER_TAB_LIMITS.total} tabs across all spaces, the most it can hold. Close one before opening another.`, { limit: DESKTOP_BROWSER_TAB_LIMITS.total });
     const target = url ? this.admit(op, url, actor) : null;
     // 상한 검사·동기 주소 검증·예약을 첫 await 전에 마친다. 부착 중 생성도 한 자리를 차지하고,

@@ -105,19 +105,22 @@ export function createObjectiveActions(ctx: ObjectivesFeatureDeps, store: Object
     }),
     editBrief: steerable(() => true, ({ objectiveId, brief, attachments }: Ref & { brief: string; attachments: readonly BriefAttachmentInput[] }) =>
       objective(store.briefEdit(objectiveId, brief, attachments, actor))),
-    // 빈 선택 완료도 후속 선택을 끝낸다 — 완료된 목표에서는 더 이상 후속을 고르지 못하므로 넘긴 후속 선택을 함께 지키고,
-    // 사람의 완료는 고르지 않은 후보가 남아도 그 선택을 「사람이 답함」으로 끝낸다.
+    // 빈 선택 완료도 사람에게 넘긴 후속 선택을 지킨다. 미선택 후보는 완료 뒤에도 채택할 수 있다.
     complete: holding((body: CompleteAction) => (body.undone ? [] : ["review", "followup"]), unlessBusy(async (body: CompleteAction) => {
       if (body.undone) return objective(await launch.reopen(body.objectiveId, options(body)));
       if (!body.followups?.length) return objective(await launch.complete(body.objectiveId, options(body)));
       // 화면은 자기 UUID를 쓴다. 도구가 생략하면 목표·완료 회차·후보·rev로 정해 동시 재시도와 재시작 뒤에도 같은 배치를 가리킨다.
       // 완료 회차는 완료를 푼 수(완료 해제·확장)다 — 버린 후보를 다음 회차에서 고르면 rev 가 같아도 새 배치가 된다.
-      const counts = store.find(body.objectiveId)?.actionCounts;
+      const current = store.find(body.objectiveId);
+      const counts = current?.actionCounts;
       const round = (counts?.reopen ?? 0) + (counts?.extend ?? 0);
       const selection = body.followups.map(({ id, rev }) => JSON.stringify([id, rev])).sort();
       const hex = createHash("sha256").update(JSON.stringify(["objectives.followup-batch", body.objectiveId, round, selection])).digest("hex");
       const batchId = body.batchId ?? `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-a${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
-      return objective(await launch.completeWithFollowups(body.objectiveId, { batchId, followups: body.followups }, options(body)));
+      const batch = { batchId, followups: body.followups };
+      // 사령관이 받은편지함에 남은 후보를 고르면 원래 완료 기록을 유지한 채 화면과 같은 채택 경로를 쓴다.
+      if (commodore && current?.done) return objective(await launch.adoptFollowups(body.objectiveId, batch, options(body)));
+      return objective(await launch.completeWithFollowups(body.objectiveId, batch, options(body)));
     }), true, (body: CompleteAction) => (body.undone ? [] : ["followup"])),
     extend: holding(() => ["review"], unlessBusy((body: Ref & { context: string }) => launch.extend(body.objectiveId, body.context, options(body)))),
     handOff: unlessBusy(({ objectiveId }: Ref) => objective(store.handOff(objectiveId, { by: actor }))),

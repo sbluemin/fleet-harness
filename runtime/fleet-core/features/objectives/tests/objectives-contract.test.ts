@@ -3160,18 +3160,18 @@ describe("Objectives contract", () => {
     expect(await refusal(run, { action: "purge", objectiveIds: [id] })).toBe("invalid_arguments");
     const misdirected = await commodore.execute({ action: "stop", objectiveId: id, context: "Re-read the board" }, { cwd: workspace }) as { structuredContent: Record<string, unknown> };
     expect(misdirected.structuredContent).toEqual({ error: "invalid_arguments", issues: [{ path: [], code: "unrecognized_keys", keys: ["context"], acceptedBy: { context: expect.arrayContaining(["steer"]) } }] });
-    for (const title of ["Review pick", "Done pick"]) await command("followup", { add: { title, summary: "Follow up", userImpact: "Improved output", fromMission: missionId, brief: "Continue improvement", evidence: [{ kind: "command", text: "verification" }] } }, id);
+    for (const title of ["Review pick", "Done pick", "Later pick"]) await command("followup", { add: { title, summary: "Follow up", userImpact: "Improved output", fromMission: missionId, brief: "Continue improvement", evidence: [{ kind: "command", text: "verification" }] } }, id);
     const retrospective = { wentWell: [{ point: "Output preserved", because: "Evidence tool" }], fellShort: [{ point: "Review delayed", ifOnly: "Earlier decision" }] };
     await command("hand_off", { retrospective }, id);
     // 인계로 검토와 함께 모인 후보 전체가 선다 — 판단은 이때 한 번에 한다.
-    expect((await board({ action: "list", view: "inbox" })).objectives).toContainEqual(expect.objectContaining({ id, reasons: ["review", "followup"], followups: [expect.objectContaining({ title: "Next round" }), expect.objectContaining({ id: stray }), expect.objectContaining({ title: "Review pick" }), expect.objectContaining({ title: "Done pick" })] }));
+    expect((await board({ action: "list", view: "inbox" })).objectives).toContainEqual(expect.objectContaining({ id, reasons: ["review", "followup"], followups: [expect.objectContaining({ title: "Next round" }), expect.objectContaining({ id: stray }), expect.objectContaining({ title: "Review pick" }), expect.objectContaining({ title: "Done pick" }), expect.objectContaining({ title: "Later pick" })] }));
     expect(await refusal(commodore, { action: "followup_discard", objectiveId: id, followups: [{ id: stray, rev: strayRev + 1 }] })).toBe("followup_changed");
     await board({ action: "followup_discard", objectiveId: id, followups: [{ id: stray, rev: strayRev }] });
     expect(store.find(id)!.followups.find((entry) => entry.id === stray)?.state).toBe("discarded");
     expect(await board({ action: "evidence", objectiveId: id, resultId })).toMatchObject({ text: "Verified output\n", nextOffset: null });
     const reviewed = (await board({ action: "read", objectiveId: id })).objective as { followups: readonly { id: string; rev: number }[] };
     const candidate = reviewed.followups[0]!;
-    // 사람에게 넘긴 후속 선택은 빈 선택 완료로도 지나가지 못한다 — 완료된 목표는 더 이상 후속을 고를 수 없다.
+    // 사람에게 넘긴 후속 선택은 빈 선택 완료로도 지나가지 못한다.
     await board({ action: "hand_to_person", objectiveId: id, target: "followup", reason: "Opening new objectives is the person's call" });
     expect(await refusal(commodore, { action: "complete", objectiveId: id })).toBe("held_for_person");
     // 사람의 채택은 목표를 완료하지 않는다 — 고른 후보만 후속 목표가 되고, 열린 후보가 남은 넘김은 그대로 서 있다.
@@ -3207,6 +3207,14 @@ describe("Objectives contract", () => {
     expect((await board({ action: "list", view: "fleet" })).objectives).toContainEqual(expect.objectContaining({ id: nextId, commenced: true }));
     expect(store.find(id)!.done?.by).toEqual(actor);
     expect(store.find(nextId)!.commenced).toBe(true);
+    // 받은편지함에서 다시 고른 후보만 한 번 채택하고 완료 기록과 나머지 후보를 유지한다.
+    const done = store.find(id)!.done;
+    const later = store.find(id)!.followups.find((entry) => entry.title === "Later pick")!;
+    const pickLater = { action: "complete", objectiveId: id, followups: [{ id: later.id, rev: later.rev }] };
+    await board(pickLater);
+    await board(pickLater);
+    await vi.waitFor(() => expect(store.list("c1").filter((entry) => entry.origin?.candidateId === later.id)).toHaveLength(1));
+    expect(store.find(id)!.done).toEqual(done);
     // 완료 뒤에 넘겨받은 남은 후보도 사람이 바로 채택한다 — 목표는 완료된 채이고, 열린 후보가 사라진 넘김은 「사람이 답함」으로 끝난다.
     await board({ action: "hand_to_person", objectiveId: id, target: "followup", reason: "Left for the person" });
     // 넘김을 끝낸 쓰기의 응답은 정산 뒤의 목표다.
