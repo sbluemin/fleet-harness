@@ -110,7 +110,7 @@ export function commodoreConversationEntries(t: T, theaterId: string, entries: r
   let pendingArchiveTools: Extract<CommodoreTranscriptEntry, { kind: "tool" }>[] = [];
   let chromeNoteTurn: string | undefined;
   for (const [position, entry] of entries.entries()) {
-    // 제독 위임 턴(요청·답·결과)은 제독 화면의 몫이다 — 서버가 1:1로 싣지 않지만, 옛 서버가 보낸 줄도 여기서 세우지 않는다.
+    // 1:1 대화 뷰는 제독 위임 턴 줄(요청·답·결과)을 그리지 않는다 — 위임 결과는 제독 화면 몫이다.
     if (isAdmiralDelegationEntry(entry)) continue;
     switch (entry.kind) {
       case "message": {
