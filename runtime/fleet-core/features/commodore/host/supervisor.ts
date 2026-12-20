@@ -1276,11 +1276,11 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
           0, 0, !!session?.hasBackgroundTasks() || hasOpenAsks(commodoreId));
         if (event) {
           if (session) await resident.close();
-          if (runner.stopping || disposed) return;
+          if (runner.stopping || runner.turnStopRequested || disposed) return;
           await openSession(runner, event, true);
         }
         const active = resident.session;
-        if (!active || runner.stopping || disposed || !canRun(commodoreId) || coordinatesChanged(runner) || query.expiresAt <= now()) return;
+        if (!active || runner.stopping || runner.turnStopRequested || disposed || !canRun(commodoreId) || coordinatesChanged(runner) || query.expiresAt <= now()) return;
         timer = setTimeout(() => active.cancel(), query.expiresAt - now());
         timer.unref?.();
         await active.query(admiralQueryPrompt(query), request.onTool);
