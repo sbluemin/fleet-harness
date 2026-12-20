@@ -11,7 +11,7 @@ import { skippedMessageReasons, undeliveredMessageSeqs, cliBlockedMessageSeqs } 
 import { commodoreCliCause } from "@fleet-console/protocol/features/commodore/shared/contracts/cli-status";
 import { COMMODORES_TOOL_NAMES } from "@fleet-console/protocol/features/commodore/shared/tool-names";
 import { stripCommodoreReportMarkers } from "@fleet-console/protocol/features/commodore/shared/report-markers";
-import type { CommodoreAsk, CommodoreLiveEvent, CommodoreMessageReference, CommodoreReport, CommodoreTranscriptEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
+import { isAdmiralDelegationEntry, type CommodoreAsk, type CommodoreLiveEvent, type CommodoreMessageReference, type CommodoreReport, type CommodoreTranscriptEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import type { CommodoreBoardObjective as Objective } from "../../objectives/shared/commodore-board-client.js";
 import { commodoreLanguage, readCommodore } from "./commodore-state.js";
 import type { AskCardEntry } from "../../execution/shared/conversation/ask-card.js";
@@ -110,19 +110,10 @@ export function commodoreConversationEntries(t: T, theaterId: string, entries: r
   let pendingArchiveTools: Extract<CommodoreTranscriptEntry, { kind: "tool" }>[] = [];
   let chromeNoteTurn: string | undefined;
   for (const [position, entry] of entries.entries()) {
+    // 제독 위임 턴(요청·답·결과)은 제독 화면의 몫이다 — 서버가 1:1로 싣지 않지만, 옛 서버가 보낸 줄도 여기서 세우지 않는다.
+    if (isAdmiralDelegationEntry(entry)) continue;
     switch (entry.kind) {
       case "message": {
-        // 제독 위임은 사람의 입력과 같은 message로 저장된다. 본문이나 뒤따르는 답변으로 발신자를 추정하지 않는다.
-        if (entry.admiralDelegationId?.trim()) {
-          const failed = skipped.has(entry.seq) || undelivered.has(entry.seq) || cliBlocked.has(entry.seq);
-          out.push({
-            kind: "delegation", id: `c${entry.seq}`, at: entry.at,
-            sender: { kind: "commodore", commodoreId: "admiral", name: t("commodore.admiral") },
-            recipients: [commodore], text: entry.text, received: true, ok: !failed,
-            result: skipped.has(entry.seq) ? t("commodore.message.skipped") : "",
-          });
-          break;
-        }
         const { text, references, quotes } = quotedMessageWords(entry);
         const attachments = [...messageImages(theaterId, entry), ...quotes.map((quote) => ({ quote }))];
         const unrelayed = mentionResults.get(entry.seq);

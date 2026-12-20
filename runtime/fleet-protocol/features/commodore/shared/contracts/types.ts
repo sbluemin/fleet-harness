@@ -428,6 +428,16 @@ export type CommodoreLiveEvent =
   | CommodoreTranscriptTurnMeta & { readonly kind: "text-delta"; readonly text: string; readonly report?: CommodoreReport }
   | CommodoreTranscriptTurnMeta & { readonly kind: "tool-start"; readonly name: string };
 
+/**
+ * 제독 위임 턴의 줄·라이브 사건인가 — 위임 요청(`message`)과 그 턴의 깨움·글·생각·도구·결과·라이브.
+ * 원장에는 그대로 남아 제독의 읽기·추적·답 폴백이 쓰고, 사람의 1:1 대화(기록 읽기·실시간 사건·미리보기·미읽음)에만 싣지 않는다.
+ * 사람에게 결정을 묻는 `ask` 줄은 사람이 답해야 하므로 남긴다.
+ */
+export function isAdmiralDelegationEntry(entry: CommodoreTranscriptEntry | CommodoreLiveEvent): boolean {
+  if (entry.kind === "ask") return false;
+  return "admiralDelegationId" in entry && typeof entry.admiralDelegationId === "string" && entry.admiralDelegationId.trim() !== "";
+}
+
 /** 브라우저·감독자 양쪽으로 나가는 사건 — `commodore` 채널. */
 export type CommodoreEvent =
   /** rename으로 삭제가 확정됐다. 목표 제거 사건보다 먼저 수신자를 비우며, 완료·목록 정리는 removed가 알린다. */

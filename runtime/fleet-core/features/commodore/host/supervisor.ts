@@ -1549,7 +1549,8 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
       const messages = runner.messages.splice(0, batchCount);
       const reasons = pending.map(([code, reason]) => wakeToken(code, reason.count));
       const notices = admiralDelegationId ? [] : (deps.store.read(runner.commodoreId)?.routineNotices ?? []).slice(0, 20);
-      const sentences = [...pending.map(([code, reason]) => wakeSentence(code, reason)), ...notices.map((n) => `The person removed routine "${n.name}". Do not recreate it without their request.`)];
+      // 위임 턴의 요청은 사람의 말이 아니다 — 세션이 위임 표식으로 대신 싣는다.
+      const sentences = [...pending.flatMap(([code, reason]) => (admiralDelegationId && code === "message" ? [] : [wakeSentence(code, reason)])), ...notices.map((n) => `The person removed routine "${n.name}". Do not recreate it without their request.`)];
       const scope = admiralDelegationId ? undefined : runner.board?.scope(new Map(pending.map(([code, reason]) => [code, [...(reason.ids?.keys() ?? [])]])));
       // 깨운 목표(대기 중·정체·맡김)의 보드 요약과 깨우지 않고 모은 단계 이동 — 모델이 이 턴에 읽는다.
       const brief = admiralDelegationId ? undefined : runner.board?.brief([...new Set(pending.flatMap(([, reason]) => [...(reason.ids?.keys() ?? [])]))], scope);

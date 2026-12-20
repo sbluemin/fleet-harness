@@ -31,7 +31,7 @@ import { migrateCommodoreState } from "./state-migration.js";
 import type { CommodoreLastMessage } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
 import { unheardWakes, type CommodoreUnheardWakes } from "@fleet-console/protocol/features/commodore/shared/contracts/delivery";
 import { commodoreLastMessage } from "@fleet-console/protocol/features/commodore/shared/last-message";
-import { EMPTY_COMMODORE_STATE, EMPTY_RUN_TOTALS, MAX_DESCRIPTION, MAX_KEPT_ASKS, MAX_OPEN_ASKS, MAX_ASK_REASON, MAX_TRANSCRIPT_PAGE, type CommodoreAsk, type CommodoreCoordinates, type CommodoreEvent, type CommodoreRoutine, type RoutineInput, type RoutineUpdate, MAX_ROUTINES, type CommodoreRunTotals, type CommodoreState, type CommodoreStateChange, type CommodoreTranscriptEntry, type CommodoreTranscriptInput, type CommodoreTranscriptTurnMeta, type CommodoreWorldState } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
+import { EMPTY_COMMODORE_STATE, EMPTY_RUN_TOTALS, isAdmiralDelegationEntry, MAX_DESCRIPTION, MAX_KEPT_ASKS, MAX_OPEN_ASKS, MAX_ASK_REASON, MAX_TRANSCRIPT_PAGE, type CommodoreAsk, type CommodoreCoordinates, type CommodoreEvent, type CommodoreRoutine, type RoutineInput, type RoutineUpdate, MAX_ROUTINES, type CommodoreRunTotals, type CommodoreState, type CommodoreStateChange, type CommodoreTranscriptEntry, type CommodoreTranscriptInput, type CommodoreTranscriptTurnMeta, type CommodoreWorldState } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { commodoreStateSchema, commodoreTranscriptEntrySchema, routineInputSchema } from "./schemas/types.js";
 
 /**
@@ -116,7 +116,8 @@ export interface CommodoreStore {
   readonly memoryConsolidation: CommodoreMemoryConsolidation;
   transcriptAppend(commodoreId: string, input: CommodoreTranscriptInput, clientSendId?: string): CommodoreTranscriptEntry;
   delegationEntries(commodoreId: string, delegationId: string, afterSeq: number): readonly CommodoreTranscriptEntry[];
-  transcriptRead(commodoreId: string, options?: { readonly limit?: number; readonly before?: number }): CommodoreTranscriptPage;
+  /** `person`이면 사람의 1:1 대화로 읽는다 — 제독 위임 턴의 줄은 원장에만 두고 싣지 않는다. 내부 소비자는 원장 전체를 읽는다. */
+  transcriptRead(commodoreId: string, options?: { readonly limit?: number; readonly before?: number; readonly person?: boolean }): CommodoreTranscriptPage;
   /** 삭제 경계 뒤의 해당 요청과 그 턴의 공개 답변·결과만 돌려준다. */
   transcriptRequest(commodoreId: string, requestSeq: number): readonly CommodoreTranscriptEntry[];
   /** 마지막 세션이 듣지 못한 깨움 — 화면 페이지를 거슬러 올라가며 같은 파일을 다시 읽지 않는다. */
@@ -632,7 +633,7 @@ export function createCommodoreStore(options: CommodoreStoreOptions): CommodoreS
       const limit = Math.max(1, Math.min(MAX_TRANSCRIPT_PAGE, pageOptions?.limit ?? DEFAULT_PAGE));
       const clearedThrough = load(commodoreId).transcriptClearedThrough ?? 0;
       const source = readForRecovery(commodoreId);
-      const entries = source.filter((entry) => entry.seq > clearedThrough);
+      const entries = source.filter((entry) => entry.seq > clearedThrough && !(pageOptions?.person && isAdmiralDelegationEntry(entry)));
       const before = pageOptions?.before;
       const scoped = before === undefined ? entries : entries.filter((entry) => entry.seq < before);
       let start = Math.max(0, scoped.length - limit);

@@ -11,7 +11,11 @@ export interface ServerOriginPort {
 export interface EventPort {
   publish(channel: string, payload: unknown): void;
   subscribe(channel: string, listener: (payload: unknown) => void): () => void;
-  registerSseChannel(channel: string): () => void;
+  /**
+   * 이 채널의 publish를 브라우저 이벤트 스트림으로도 내보낸다. `project`가 있으면 브라우저로 나가는 사건만 그것으로 거른다 —
+   * null을 돌리면 그 사건은 브라우저에 나가지 않고, 같은 채널의 in-process 구독자는 원래 사건을 그대로 받는다.
+   */
+  registerSseChannel(channel: string, project?: (payload: unknown) => unknown | null): () => void;
 }
 
 

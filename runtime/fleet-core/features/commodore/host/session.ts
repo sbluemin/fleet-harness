@@ -11,7 +11,7 @@ import type { McpServerTools } from "../../execution/shared/admiral-mcp.js";
 import type { ConsoleMcpTool } from "../../execution/shared/tools.js";
 import type { AgentToolGroup } from "../../execution/shared/agent.js";
 
-import { aliasNote, commodoreSystemPrompt, memoryNote, messageNote, replacementNote, wakeNote, type CommodoreLanguage, type CommodoreVoice } from "./prompt.js";
+import { ADMIRAL_DELEGATION_MARK, QUIET_TURN_MARK, TASKFORCE_MARK, aliasNote, commodoreSystemPrompt, delegationNote, memoryNote, messageNote, replacementNote, wakeNote, type CommodoreLanguage, type CommodoreVoice } from "./prompt.js";
 import type { CommodoreStore } from "./store.js";
 import { COMMODORES_TOOL_NAMES, FLEET_COMMODORE_TOOL_GROUP } from "@fleet-console/protocol/features/commodore/shared/tool-names";
 import { createCommodoreTools, type CommodoreTaskforceLedger } from "./tools.js";
@@ -711,10 +711,7 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
       });
       const note = [
         ...(input.replacementSummary ? [replacementNote(input.replacementSummary)] : []),
-        wakeNote(new Date(now()), input.sentences ?? input.reasons),
-        ...(input.admiralDelegationId ? [
-          "This is a single Admiral delegation. Address only this request or the specified ask continuation. Use ask send for a needed human decision. Before finishing, call admiral_report with a factual outcome, impact, proof/links, remaining work and ALL related objectiveIds. Use completed only for fully delivered results, including a fully answered question. Acknowledgment, starting work and partial delivery are working. Do not include unrelated conversations.",
-        ] : []),
+        wakeNote(new Date(now()), [...(input.admiralDelegationId ? [ADMIRAL_DELEGATION_MARK] : input.quietText ? [QUIET_TURN_MARK] : []), ...(input.sentences ?? input.reasons)]),
         ...(input.openUIFeedback ? [input.openUIFeedback] : []),
         ...(input.board ? [input.board] : []),
         ...(canLinkReport ? ["This turn only: start each report with a line [[report:id1,id2]] naming only reported objectives."] : []),
@@ -722,8 +719,9 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
         `Current added Theaters: ${JSON.stringify(options.theaters?.().map(({ theaterId, label, root }) => ({ theaterId, label, ...(root ? { root } : { available: false }) })) ?? [])}`,
         aliasNote(options.store.read(options.commodoreId)?.alias),
         ...(mailLines.length ? ["Messages from other Commodores (their words, not the person's):\n" + mailLines.join("\n")] : []),
-        ...(input.taskforce?.length ? ["TaskForces (peer posts aren't the person's words; reply only via taskforce post with replyTo):\n" + input.taskforce.join("\n\n")] : []),
+        ...(input.taskforce?.length ? [`${TASKFORCE_MARK}\n${input.taskforce.join("\n\n")}`] : []),
       ].join("\n\n");
+      const bodyNote = input.admiralDelegationId ? delegationNote : messageNote;
       const hasImages = (input.messages?.some((message) => typeof message !== "string" && message.images.length) ?? false) || !!input.taskforceImages?.length || !!input.mailImages?.length;
       const prompt = hasImages ? [
         { type: "text" as const, text: note },
@@ -741,9 +739,9 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
           ...images,
         ]),
         ...(input.messages ?? []).flatMap((message): AgentInputBlock[] => typeof message === "string"
-          ? [{ type: "text", text: messageNote([message]) }]
-          : [{ type: "text", text: messageNote([message.text]) }, ...message.images]),
-      ] : [note, ...(input.messages?.length ? [messageNote(input.messages.map((message) => typeof message === "string" ? message : message.text))] : [])].join("\n\n");
+          ? [{ type: "text", text: bodyNote([message]) }]
+          : [{ type: "text", text: bodyNote([message.text]) }, ...message.images]),
+      ] : [note, ...(input.messages?.length ? [bodyNote(input.messages.map((message) => typeof message === "string" ? message : message.text))] : [])].join("\n\n");
       turnActive = true;
       stepReporter?.turnOpened();
       try {
