@@ -37,6 +37,7 @@ import { collectAdmiralAskItems } from "../client/admiral-decision-dock.js";
 import { delegationObjectives } from "../client/openui-ports.js";
 import { getGlobalSettingsStoreState, hydrateGlobalSettings } from "../../settings/client/global-settings-store.js";
 import { bindTestStorage } from "../../../core/client/src/runtime/fake-slots.js";
+import { ADMIRAL_ACTIVITY_SECTIONS_KEY } from "../../../core/client/src/runtime/screen-storage.js";
 import { getWorldStoreSnapshot, setAdmiralStyle } from "../../the-world/client/world-store.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -303,13 +304,23 @@ describe("admiral client state, ask answering, proactive report, and @-reference
 
     cleanups.push(() => {
       closeAdmiralRailDrawer();
-      setAdmiralRailOpen(true, false);
+      const testStorage = bindTestStorage();
+    cleanups.push(() => {
+      testStorage.unbind();
+    });
+
+    setAdmiralRailOpen(true, false);
       Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: originalWidth });
       Object.defineProperty(window, "innerHeight", { configurable: true, writable: true, value: originalHeight });
       window.dispatchEvent(new Event("resize"));
     });
 
     // Reset rail state to defaults (docked open, drawer closed)
+    const testStorage = bindTestStorage();
+    cleanups.push(() => {
+      testStorage.unbind();
+    });
+
     setAdmiralRailOpen(true, false);
     closeAdmiralRailDrawer();
 
@@ -505,6 +516,11 @@ describe("admiral client state, ask answering, proactive report, and @-reference
     });
     emit({ op: "transcript", entry: { seq: 10, at: baseNow - 6000, kind: "message", text: "인증 흐름 전체 점검하고 고쳐줘" } });
 
+    const testStorage = bindTestStorage();
+    cleanups.push(() => {
+      testStorage.unbind();
+    });
+
     setAdmiralRailOpen(true, false);
     const host = document.createElement("div");
     document.body.append(host);
@@ -597,6 +613,68 @@ describe("admiral client state, ask answering, proactive report, and @-reference
     const revealedActiveRowBtn = host.querySelector<HTMLButtonElement>('[data-admiral-task-item="task-active"] [data-testid="admiral-task-row"]')!;
     expect(revealedActiveRowBtn.getAttribute("aria-expanded")).toBe("true");
     expect(host.querySelector('[data-admiral-task-item="task-active"] .admiral-task-tree')).not.toBeNull();
+
+    // 7b. Section accordion collapse ("active" & "recent") persists to device storage,
+    // survives unmount/remount, and delegation reveal expands only the owning section.
+    const freshCompletedTask: AdmiralTask = {
+      ...expiringTask,
+      id: "task-recent-fresh",
+      completedAt: baseNow + 4500,
+      updatedAt: baseNow + 4500,
+    };
+    act(() => {
+      emit({
+        op: "tasks",
+        historyCount: 3,
+        tasks: [{ ...activeTask, delegationIds: ["del-b"] }, freshCompletedTask],
+        star: { state: "working", activeTasks: 1, attentionCount: 0, updatedAt: baseNow + 5000 },
+      });
+    });
+    const recentToggle = host.querySelector<HTMLButtonElement>('[data-objective-panel-section-toggle="recent"]')!;
+    const activeToggle = host.querySelector<HTMLButtonElement>('[data-objective-panel-section-toggle="active"]')!;
+    expect(recentToggle.getAttribute("aria-expanded")).toBe("true");
+    expect(activeToggle.getAttribute("aria-expanded")).toBe("true");
+    act(() => {
+      recentToggle.click();
+      activeToggle.click();
+    });
+    expect(recentToggle.getAttribute("aria-expanded")).toBe("false");
+    expect(activeToggle.getAttribute("aria-expanded")).toBe("false");
+    expect(JSON.parse(testStorage.storage.device.get(ADMIRAL_ACTIVITY_SECTIONS_KEY) ?? "{}")).toEqual({
+      attention: false,
+      active: true,
+      recent: true,
+    });
+
+    // Unmount and remount preserves collapsed state
+    act(() => { root.unmount(); });
+    const remountedRoot = createRoot(host);
+    cleanups.push(() => {
+      act(() => { remountedRoot.unmount(); });
+    });
+    act(() => {
+      remountedRoot.render(createElement(AdmiralActivityPanel, { language: "ko" }));
+    });
+    expect(
+      host.querySelector<HTMLButtonElement>('[data-objective-panel-section-toggle="recent"]')?.getAttribute("aria-expanded"),
+    ).toBe("false");
+    expect(
+      host.querySelector<HTMLButtonElement>('[data-objective-panel-section-toggle="active"]')?.getAttribute("aria-expanded"),
+    ).toBe("false");
+
+    // Delegation reveal expands only the owning section ("active") without uncollapsing "recent"
+    act(() => { openAdmiralDelegationInRail("del-b", false); });
+    expect(
+      host.querySelector<HTMLButtonElement>('[data-objective-panel-section-toggle="active"]')?.getAttribute("aria-expanded"),
+    ).toBe("true");
+    expect(
+      host.querySelector<HTMLButtonElement>('[data-objective-panel-section-toggle="recent"]')?.getAttribute("aria-expanded"),
+    ).toBe("false");
+
+    // Re-expand recent before step 8 so step 8 sees the closed task row
+    act(() => {
+      host.querySelector<HTMLButtonElement>('[data-objective-panel-section-toggle="recent"]')!.click();
+    });
 
     // 8. Excluded failed delegation stays failed in raw status but is shown as non-interactive "범위에서 제외",
     // does not trigger attention, and sole-excluded "closed" tasks filter as finished rather than attention.
