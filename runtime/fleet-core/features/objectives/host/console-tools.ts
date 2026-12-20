@@ -248,7 +248,7 @@ function boardGroup(name: string, description: string, keys: readonly (keyof typ
   return { name, spec: defineConsoleTool({ name: `console_${name}`, description, actions }) };
 }
 const sessionGroups = [
-  boardGroup(BOARD_VIEW_TOOL, "Your objectives. While any session is running/background, use read/evidence and do NOT call transcript unless stalled, member-failed, or review (refused: objective_working); idle allows transcript.", ["list", "search", "read", "evidence", "transcript"]),
+  boardGroup(BOARD_VIEW_TOOL, "Search includes archived objectives (limit 50 with query). Read by section. While running/background use read/evidence, never transcript unless stalled, member-failed or review. Idle permits it.", ["list", "search", "read", "evidence", "transcript"]),
   boardGroup(BOARD_MANAGE_TOOL, "Edit or tidy objectives. Archive/remove are restorable; purge is archived only, irreversible after 10s (restart cancels pending purges).", ["edit", "archive", "remove", "restore", "purge", "merge"]),
   boardGroup(BOARD_RUN_TOOL, "Direct objectives. hand_off only for all-idle stalls.", ["add", "plan", "commence", "steer", "stop", "compact", "extend", "hand_off"]),
   boardGroup(BOARD_REVIEW_TOOL, "Judge criteria and completed work. complete leaves unselected follow-ups open. To adopt them later, call complete with followups on the done objective, without reopening it.", ["criteria_approve", "criteria_reject", "complete", "reopen", "hand_to_person", "followup_retry", "followup_abandon", "followup_discard"]),

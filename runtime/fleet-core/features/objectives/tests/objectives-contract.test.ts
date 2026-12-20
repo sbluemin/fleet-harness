@@ -1780,7 +1780,7 @@ describe("Objectives contract", () => {
     const objective = await launch.create({ commodoreId: "c1", theaterId: "t1", title: "Guarded", missions: [{ text: "one" }, { text: "two", prerequisites: [1] }] });
     await launch.requestPlan(objective.id);
     const commander = objective.id;
-    const other = (await launch.create({ commodoreId: "c1", theaterId: "t1", title: "Other", note: "Pelican rollout brief" })).id;
+    const other = (await launch.create({ commodoreId: "c1", theaterId: "t1", title: "Other Pelican", note: "Pelican rollout brief" })).id;
     // 목표는 입력으로 고르지 않는다. 지휘관·구성원 세션이 아닌 호출자는 not_participant 이고, 넘긴 objectiveId 는 다른 목표를 열지 못한다.
     expect((await call("read", {})).structuredContent.error).toBe("not_participant");
     expect((await call("plan", { missions: [{ title: "p", text: "p" }] })).structuredContent.error).toBe("not_participant");
@@ -1979,7 +1979,7 @@ describe("Objectives contract", () => {
       if (!parsed.ok) throw new Error("search refused by the action gate");
       return ((await tool.execute(parsed.call, { cwd: workspace })) as { structuredContent: Record<string, unknown> }).structuredContent;
     };
-    expect(await commodoreSearch("c1")).toMatchObject({ total: 1, hits: [{ objectiveId: other, status: "archived" }] });
+    expect(await commodoreSearch("c1")).toMatchObject({ total: 1, hits: [{ objectiveId: other, status: "archived", title: "Other Pelican", part: "brief", snippet: "Pelican rollout brief" }] });
     expect(await commodoreSearch("c2")).toEqual({ query: "pelican", total: 0, hits: [], nextCursor: null });
   });
 
