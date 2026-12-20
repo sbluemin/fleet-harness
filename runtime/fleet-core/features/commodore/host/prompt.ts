@@ -138,12 +138,12 @@ export function replacementNote(summary: readonly string[]): string {
   return ["This is a replacement session. Summary of your recent actions (everything else you read again from the tools):", ...summary.map((line) => `- ${line}`)].join("\n");
 }
 
-/** 사람의 메시지 — 사령관 도구에 없는 유일한 입력이라 깨움 문장 뒤에 그대로 선다. 설명이 아니라 말이다. */
 /** 제독 위임 본문 — 사람의 말 머리 없이 인용만 싣는다. 위임 표식은 깨움 줄에 있다. */
 export function delegationNote(messages: readonly string[]): string {
   return messages.map((message) => `> ${message.replaceAll("\n", "\n> ")}`).join("\n");
 }
 
+/** 사람의 메시지 — 사령관 도구에 없는 유일한 입력이라 깨움 문장 뒤에 그대로 선다. 설명이 아니라 말이다. */
 export function messageNote(messages: readonly string[]): string {
   return ["The person's message to you (not your description; your description is in the system prompt):", ...messages.map((message) => `> ${message.replaceAll("\n", "\n> ")}`)].join("\n");
 }
