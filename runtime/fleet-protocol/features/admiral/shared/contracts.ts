@@ -71,7 +71,7 @@ export type AdmiralStarState = "idle" | "working" | "complete" | "attention";
 export interface AdmiralStarStatus {
   readonly state: AdmiralStarState;
   readonly reason?: string;
-  readonly activeDelegations: number;
+  readonly activeTasks: number;
   readonly attentionCount: number;
   readonly updatedAt: number;
 }
@@ -312,81 +312,31 @@ export type AdmiralEvent =
   | { readonly op: "activity"; readonly item: AdmiralActivityItem; readonly star: AdmiralStarStatus }
   | { readonly op: "cleared"; readonly clearedThrough: number; readonly star: AdmiralStarStatus };
 
-/**
- * 실행 상태·위임 원장·사령관 질문 상태를 바탕으로 별 4상태를 결정론적으로 산출한다.
- */
+/** 여러 사령관에게 맡긴 요청도 활동 목록과 같은 단위로 한 번만 센다. */
 export function deriveAdmiralStarState(input: {
   readonly runPhase: AdmiralRunPhase;
-  readonly runError?: string;
-  readonly delegations: readonly Pick<AdmiralDelegation, "status" | "needsAttention" | "attentionReason" | "recoveredBy" | "updatedAt" | "completedAt">[];
-  readonly commodoreOpenAsks?: number;
-  readonly lastCompletedAt?: number;
-  readonly lastAcknowledgedAt?: number;
-  readonly now?: number;
+  readonly tasks: readonly AdmiralTask[];
+  readonly lastCompletedAt: number;
+  readonly lastAcknowledgedAt: number;
+  readonly now: number;
 }): AdmiralStarStatus {
-  const now = input.now ?? Date.now();
-  const activeDelegations = input.delegations.filter(
-    (item) => item.status === "queued" || item.status === "working",
-  ).length;
-  const attentionDelegations = input.delegations.filter(
-    (item) => item.needsAttention || item.status === "waiting_input" || (item.status === "failed" && !item.recoveredBy),
-  );
-  const openAsks = Math.max(0, input.commodoreOpenAsks ?? 0);
-  const attentionCount = attentionDelegations.length + (input.runPhase === "error" ? 1 : 0) + (attentionDelegations.length === 0 && openAsks > 0 ? openAsks : 0);
-
-  if (input.runPhase === "error") {
-    return {
-      state: "attention",
-      reason: input.runError || "admiral_turn_error",
-      activeDelegations,
-      attentionCount: Math.max(1, attentionCount),
-      updatedAt: now,
-    };
+  const failed = input.runPhase === "error";
+  let attentionCount = failed ? 1 : 0;
+  let activeTasks = 0;
+  let latestComplete = input.lastCompletedAt;
+  for (const task of input.tasks) {
+    if (task.status === "attention") attentionCount++;
+    if (task.status === "active") activeTasks++;
+    if (task.status === "completed") latestComplete = Math.max(latestComplete, task.completedAt ?? 0);
   }
-  if (attentionDelegations.length > 0) {
-    return {
-      state: "attention",
-      reason: attentionDelegations[0]?.attentionReason ?? attentionDelegations[0]?.status,
-      activeDelegations,
-      attentionCount: Math.max(1, attentionCount),
-      updatedAt: now,
-    };
+  const counts = { activeTasks, attentionCount, updatedAt: input.now };
+  if (attentionCount) {
+    return { ...counts, state: "attention", reason: failed ? "admiral_turn_error" : "task_attention" };
   }
-  if (openAsks > 0) {
-    return {
-      state: "attention",
-      reason: "commodore_ask_waiting",
-      activeDelegations,
-      attentionCount: openAsks,
-      updatedAt: now,
-    };
+  if (input.runPhase === "turn" || activeTasks) {
+    return { ...counts, state: "working", reason: input.runPhase === "turn" ? "admiral_turn" : "task_in_progress" };
   }
-  if (input.runPhase === "turn" || activeDelegations > 0) {
-    return {
-      state: "working",
-      reason: input.runPhase === "turn" ? "admiral_turn" : "delegation_in_progress",
-      activeDelegations,
-      attentionCount: 0,
-      updatedAt: now,
-    };
-  }
-  const latestComplete = Math.max(
-    input.lastCompletedAt ?? 0,
-    ...input.delegations.map((item) => (item.status === "completed" ? (item.completedAt ?? item.updatedAt) : 0)),
-  );
-  if (latestComplete > 0 && latestComplete > (input.lastAcknowledgedAt ?? 0)) {
-    return {
-      state: "complete",
-      reason: "response_ready",
-      activeDelegations: 0,
-      attentionCount: 0,
-      updatedAt: now,
-    };
-  }
-  return {
-    state: "idle",
-    activeDelegations: 0,
-    attentionCount: 0,
-    updatedAt: now,
-  };
+  return latestComplete > input.lastAcknowledgedAt
+    ? { ...counts, state: "complete", reason: "response_ready" }
+    : { ...counts, state: "idle" };
 }

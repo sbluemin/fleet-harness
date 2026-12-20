@@ -40,7 +40,7 @@ function makeState(overrides: Partial<AdmiralStateView> = {}): AdmiralStateView 
     language: "ko",
     coordinates: null,
     defaults: ADMIRAL_DEFAULT_COORDINATES,
-    star: { state: "idle", activeDelegations: 0, attentionCount: 0, updatedAt: 1000 },
+    star: { state: "idle", activeTasks: 0, attentionCount: 0, updatedAt: 1000 },
     run: { phase: "idle", totals: EMPTY_ADMIRAL_RUN_TOTALS },
     routines: [],
     tasks: [],

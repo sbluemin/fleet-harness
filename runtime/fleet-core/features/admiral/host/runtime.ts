@@ -218,13 +218,14 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
     });
   };
 
+  // 원장에 요약만 남은 과거 태스크는 검색 도구로 페이지 단위로 읽는다.
+  const activityTasks = () => deps.store.listTasks().filter((task) => task.delegationIds.length > 0);
+
   const computeStar = (): AdmiralStarStatus => {
     const persisted = deps.store.readState();
-    const delegations = deps.store.listDelegations();
     return deriveAdmiralStarState({
       runPhase: deps.isEnabled() ? phase : "off",
-      ...(lastError ? { runError: lastError } : {}),
-      delegations,
+      tasks: activityTasks(),
       lastCompletedAt: persisted.lastCompletedAt,
       lastAcknowledgedAt: persisted.lastAcknowledgedAt,
       now: now(),
@@ -258,9 +259,6 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       totals: persisted.runTotals,
     };
   };
-
-  // 원장에 요약만 남은 과거 태스크는 검색 도구로 페이지 단위로 읽는다.
-  const activityTasks = () => deps.store.listTasks().filter((task) => task.delegationIds.length > 0);
 
   const buildStateView = (): AdmiralStateView => {
     const enabled = deps.isEnabled();

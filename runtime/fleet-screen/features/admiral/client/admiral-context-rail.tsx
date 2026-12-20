@@ -122,7 +122,7 @@ const AdmiralContextRail: ContextRailProvider = ({ scope, children }) => {
   const starState = state?.star.state ?? "idle";
   const attentionTone = state?.run.phase === "error" || state?.star.reason === "admiral_turn_error" ? "coral" : "warn";
   const attentionCount = state?.star.attentionCount ?? 0;
-  const activeDelegations = state?.star.activeDelegations ?? 0;
+  const activeTasks = state?.star.activeTasks ?? 0;
   const tasks = state?.tasks ?? [];
   const [, setExpiryTick] = useState(0);
   const now = Date.now();
@@ -154,8 +154,8 @@ const AdmiralContextRail: ContextRailProvider = ({ scope, children }) => {
     : t("admiral.edge.activity");
   const activityBubbleDetail = attentionCount > 0
     ? t("admiral.edge.activityAttention", { n: attentionCount })
-    : activeDelegations > 0
-      ? t("admiral.edge.activityWorking", { n: activeDelegations })
+    : activeTasks > 0
+      ? t("admiral.edge.activityWorking", { n: activeTasks })
       : t("admiral.edge.activityEmpty");
 
   const routines = state?.routines ?? [];
@@ -173,7 +173,7 @@ const AdmiralContextRail: ContextRailProvider = ({ scope, children }) => {
       icon: <ActivityChipGlyph />,
       value: t("admiral.edge.activity"),
       badge: attentionCount > 0 ? attentionCount : undefined,
-      dot: attentionCount === 0 && (activeDelegations > 0 || starState === "working" || starState === "complete"),
+      dot: attentionCount === 0 && (activeTasks > 0 || starState === "working" || starState === "complete"),
       pressed: railVisible,
       onPress: () => toggleAdmiralRail(isDrawerViewport),
       bubbleTitle: activityBubbleTitle,

@@ -68,8 +68,8 @@ export function resolveStarStatusPhrase(
     return t("admiral.star.attention", { n: count });
   }
   if (state === "working") {
-    const active = star?.activeDelegations ?? 0;
-    if (active > 1) return t("admiral.star.workingDelegations", { n: active });
+    const active = star?.activeTasks ?? 0;
+    if (active > 1) return t("admiral.star.workingTasks", { n: active });
     if (active === 1) return t("admiral.star.workingSingle");
     if (runPhase === "turn") return t("admiral.star.working");
     return t("admiral.star.workingSynthesizing");
@@ -109,8 +109,8 @@ const DELEGATION_STATUS_RANK: Readonly<Record<AdmiralDelegationStatus, number>> 
   failed: 4,
   working: 3,
   queued: 2,
-  completed: 1,
-  cancelled: 0,
+  completed: 0,
+  cancelled: 1,
 };
 
 type LiveObjective = ReturnType<typeof useAllObjectives>[number];

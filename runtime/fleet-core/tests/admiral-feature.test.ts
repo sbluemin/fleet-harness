@@ -475,6 +475,7 @@ describe("experimental Admiral feature contract", () => {
     const delegate = async (request: string, objectiveIds?: string[]) =>
       (await dispatch([{ request, objectiveIds }], { ...releaseTask, title: request + " review" })).delegations[0]!.delegationId;
     const batch = await dispatch([{ request: "linked", objectiveIds: ["one", "two"] }, { request: "unlinked" }], releaseTask);
+    expect(host.runtime.stateView().star.activeTasks).toBe(1);
     const a = batch.delegations[0]!.delegationId;
     const b = batch.delegations[1]!.delegationId;
     expect(host.runtime.stateView().tasks).toEqual([expect.objectContaining({
