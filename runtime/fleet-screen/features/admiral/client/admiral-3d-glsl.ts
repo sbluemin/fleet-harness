@@ -892,10 +892,11 @@ vec2 mapAdmiralHats(vec2 res, vec3 hatOrigin, float hb, float sMin, int hatCode)
   return res;
 }
 
-vec2 mapScene(vec3 p, AnimRig rig) {
+vec3 mapScene(vec3 p, AnimRig rig) {
   vec3 q = toLocal(p, rig);
   float sMin = min(rig.scale.x, min(rig.scale.y, rig.scale.z));
-  vec2 res = vec2(sdMarioStar(q, rig) * sMin, 11.0);
+  float starD = sdMarioStar(q, rig) * sMin;
+  vec2 res = vec2(starD, 11.0);
 
   // 등 뒤에서 펄럭이는 4종 미니 망토 (uCape == 3이면 망토 없음)
   if (uCape != 3) {
@@ -913,7 +914,7 @@ vec2 mapScene(vec3 p, AnimRig rig) {
     float hatY = (uHat == 4) ? 0.46 : ((uHat == 1) ? 0.52 : 0.49);
     res = mapAdmiralHats(res, q - vec3(0.0, hatY, 0.0), hb, sMin, uHat);
   }
-  return res;
+  return vec3(res, starD);
 }
 
 vec3 toLinear(vec3 c) { return pow(max(c, vec3(0.0005)), vec3(2.2)); }
@@ -995,7 +996,6 @@ void main() {
   float tHit = tEnd;
   float minPlushD = 9.9;
   float minPlushT = tStart;
-  float minBodyD = 9.9;
   vec3 hitP = vec3(0.0);
   vec3 N = vec3(0.0, 0.0, 1.0);
   float aoOcc = 0.0;
@@ -1022,14 +1022,11 @@ void main() {
       break;
     }
 
-    vec2 h = mapScene(evalP, rig);
+    vec3 h = mapScene(evalP, rig);
 
     if (phase == 0) {
-      if (h.y != 10.0 && h.x < minBodyD) {
-        minBodyD = h.x;
-      }
-      if (h.y == 11.0 && h.x < minPlushD) {
-        minPlushD = h.x;
+      if (h.z < minPlushD) {
+        minPlushD = h.z;
         minPlushT = t;
       }
       bool doneRay = false;
@@ -1384,15 +1381,16 @@ void main() {
   vec3 bodyPre = furAccum + coreCol * coreAlpha * (1.0 - furAlpha);
   float bodyA = furAlpha + coreAlpha * (1.0 - furAlpha);
 
-  // 상태·트릭 연동 별빛 후광 (SDF 외곽 소프트 글로우)
+  // 상태·트릭 연동 별빛 후광 (별 본체 SDF 외곽 소프트 글로우 + 캔버스 경계 감쇠)
   float haloBand = mix(0.15, 0.26, clamp(rig.auraBoost, 0.0, 1.0));
-  float effHaloD = max(minBodyD - furLen * 0.35, 0.0);
+  float effHaloD = max(minPlushD - furLen * 0.35, 0.0);
   float haloAlpha = 0.0;
   if (effHaloD < haloBand) {
     float edge = 1.0 - smoothstep(0.0, haloBand, effHaloD);
     float softEdge = pow(edge, 1.85);
     float haloStrength = clamp(0.18 + rig.auraBoost * 0.62, 0.0, 0.88);
-    haloAlpha = softEdge * haloStrength * (uLightBg == 1 ? 0.46 : 0.66);
+    float edgeFade = 1.0 - smoothstep(0.76, 0.98, max(abs(uv.x), abs(uv.y)));
+    haloAlpha = softEdge * haloStrength * (uLightBg == 1 ? 0.46 : 0.66) * edgeFade;
   }
   vec3 haloPre = bodyPre + auraColLin * 1.25 * haloAlpha * (1.0 - bodyA);
   float haloOutA = bodyA + haloAlpha * (1.0 - bodyA);
