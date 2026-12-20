@@ -7,9 +7,6 @@ import { ChevronGlyph } from "@fleet-console/ui/react";
 import { AskMatchContext, boardMatch, CardMatchContext, cardSearchText } from "./command-board-search.js";
 import { createFlowPresence } from "./flow-presence.js";
 import { useConsoleLocale, useT } from "../../../../core/client/src/i18n/index.js";
-import { openAdmiralConversation, useAdmiralExperimentEnabled } from "../../../admiral/client/index.js";
-import { getAdmiralT } from "../../../admiral/client/i18n.js";
-import { closeCommandBoard } from "./command-board-store.js";
 import { getSettingsModalSnapshot, openConsoleArchive } from "../../../settings/client/settings-door.js";
 import { useObjectiveArchive } from "../../../../core/client/src/integration/objective-archive.js";
 import { useOptionalActiveServerStore, useOptionalScreenStorage } from "../../../../core/client/src/runtime/screen-context.js";
@@ -666,30 +663,6 @@ function useBoardDetailWidth(splitRef: RefObject<HTMLDivElement | null>, active:
  * 데스크톱 목표 보드(Command Board) — 단일 52px 헤더 + 통합 필터 팝오버 + 제목 우선 콤팩트 카드
  * + 열별 독립 스크롤 & 인라인 추가 + 하단 플로팅 보기 독 + 우측 도킹 상세 + 가드레일 드래그 지시.
  */
-function CommandBoardAdmiralReturnChip() {
-  const admiralEnabled = useAdmiralExperimentEnabled();
-  const locale = useConsoleLocale();
-  if (!admiralEnabled) return null;
-  const t = getAdmiralT(locale);
-  const aria = t("admiral.returnChipAria");
-  return (
-    <button
-      type="button"
-      className="conversation-board-return-chip"
-      data-testid="admiral-return-button"
-      aria-label={aria}
-      title={aria}
-      onClick={() => {
-        closeCommandBoard();
-        openAdmiralConversation();
-      }}
-    >
-      <span aria-hidden="true">←</span>
-      <span>{t("admiral.returnChip")}</span>
-    </button>
-  );
-}
-
 export function CommandBoardStage() {
   const t = useT();
   const language = useConsoleLocale() === "ko" ? "ko" : "en";
@@ -1573,7 +1546,6 @@ export function CommandBoardStage() {
       {/* 단일 52px 상단 헤더 — 좌측 제목·카운트, 중앙 Desktop 창 드래그 안전 여백, 우측 검색·필터 팝오버·새 목표 */}
       <header className={`command-board-shell-bar${searchOpen || searchQuery ? " is-search-open" : ""}`}>
         <div className="command-board-header-left">
-          <CommandBoardAdmiralReturnChip />
           <span className="command-board-shell-mark" aria-hidden="true"><CommandBoardGlyph size={15} /></span>
           <h2 className="command-board-title">{t("commandBoard.title")}</h2>
           {board.commodores.length > 0 ? (
