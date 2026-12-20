@@ -65,8 +65,6 @@ export {
   type CompanionCommodoreSourceOptions,
 } from "./companion-commodore-source.js";
 
-export { resolveCompanionRoomAnchor } from "./companion-roundtables.js";
-
 export {
   companionEn,
   companionKo,

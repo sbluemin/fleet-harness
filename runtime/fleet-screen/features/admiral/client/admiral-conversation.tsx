@@ -20,8 +20,6 @@ import { ComposerAttachmentTray, ComposerNotice, ComposerSendButton } from "../.
 import { composerAttachmentNoticeText, composerT } from "../../execution/client/composer-primitives/messages.js";
 import { CaptionTipHost } from "../../workspace/client/components/caption-actions.js";
 import { focusComposerDomElement, useRegisterStageComposer } from "../../workspace/client/conversation/conversation-composer-focus.js";
-import { captureConversationPosition } from "../../execution/client/agent/chat/group/conversation-position.js";
-import { CompanionResumeButton } from "../../workspace/client/components/companion-resume-button.js";
 import { useConversationDockHeight } from "../../workspace/client/conversation/conversation-dock-height.js";
 import { CHROME_DISCONNECTED_CODE } from "../../browser/client/fleet-chrome-recovery.js";
 import { FleetChromeRecoveryNote } from "../../browser/client/fleet-chrome-recovery-note.js";
@@ -68,7 +66,6 @@ import { delegationObjectives, delegationRecoveryStatus, renderAdmiralOpenUIEnti
 
 export interface AdmiralConversationBodyProps {
   readonly quickAnswersWhenExpanded?: boolean;
-  readonly readingPosition?: AgentConversationProps["readingPosition"];
   readonly language: AdmiralLanguage;
 }
 
@@ -319,7 +316,7 @@ function AdmiralClearButton({
  * `.objectives-commodore-conversation`·`useCommodoreChatWidth()`·`CommodoreChatWidthButton`·
  * 공용 슬래시 덱 입력(`CommodoreReferenceInput`)·컴포저 프리미티브(`ComposerSendButton`, `useConversationDockHeight`)를 공유한다.
  */
-export function AdmiralConversationBody({ language, readingPosition, quickAnswersWhenExpanded }: AdmiralConversationBodyProps) {
+export function AdmiralConversationBody({ language, quickAnswersWhenExpanded }: AdmiralConversationBodyProps) {
   const t = getAdmiralT(language);
   const ct = getCommodoreT(language);
   const compT = composerT(language);
@@ -709,11 +706,6 @@ export function AdmiralConversationBody({ language, readingPosition, quickAnswer
           onKeyDown={handleKeyDown}
         />
         <div className="objectives-commodore-composer-actions">
-          <CompanionResumeButton target={(button) => {
-            const log = button.closest(".admiral-conversation-shell")?.querySelector<HTMLElement>('[role="log"]');
-            const position = log && captureConversationPosition(log);
-            return position && /^a\d+$/u.test(position.entryId) ? { kind: "admiral", position } : { kind: "admiral" };
-          }} />
           <AdmiralClearButton
             language={language}
             disabled={snap.transcript.length === 0 || snap.sending}
@@ -761,7 +753,6 @@ export function AdmiralConversationBody({ language, readingPosition, quickAnswer
               <Conversation
                 inheritAccent
                 entries={entries}
-                readingPosition={readingPosition}
                 participants={participants}
                 speakerMarks={false}
                 speakerNames={false}

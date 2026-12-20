@@ -11,7 +11,6 @@ import {
   DEFAULT_COMPANION_BEHAVIOR_PREFERENCES,
   computeSafeRoamBounds,
   mountCompanionOverlay,
-  resolveCompanionRoomAnchor,
   type Companion3dRuntimeHandle,
   type CompanionActorPerfEntry,
   type CompanionActorPositionChange,
@@ -28,7 +27,6 @@ import {
   type CompanionWorkArea,
 } from "@fleet-console/screen/companion";
 
-import type { CompanionRoomAnchorReply, CompanionRoomAnchorRequest } from "../bridge/companion.js";
 import type {
   BridgeSocketClosedEvent,
   BridgeSocketMessageEvent,
@@ -133,7 +131,6 @@ export interface CompanionOverlayBridgeApi {
       readonly openMode?: CompanionChatOpenMode | undefined;
       readonly targetId?: string | undefined;
     }) => Promise<unknown>;
-    readonly resolveRoomAnchor?: (args: CompanionRoomAnchorReply) => Promise<unknown>;
     readonly saveActorPosition?: ((args: CompanionActorPositionChange) => Promise<unknown>) | undefined;
     readonly setSnoozed?: ((args: { readonly snoozed: boolean }) => Promise<unknown>) | undefined;
     readonly gatherToEdge?: ((args?: Record<string, never>) => Promise<unknown>) | undefined;
@@ -158,7 +155,6 @@ export interface CompanionOverlayBridgeApi {
     readonly companionLocaleChanged?: ((listener: (payload: { readonly locale: string } | string) => void) => () => void) | undefined;
     readonly companionAppearanceInvalidated?: ((listener: (payload: { readonly kind: CompanionAppearanceInvalidationKind }) => void) => () => void) | undefined;
     readonly companionPointerChanged?: ((listener: (payload: CompanionPointerChangedPayload) => void) => () => void) | undefined;
-    readonly companionRoomAnchorRequested?: (listener: (payload: CompanionRoomAnchorRequest) => void) => () => void;
     readonly companionSummonRequested?: ((listener: (payload: CompanionSummonRequestedPayload) => void) => () => void) | undefined;
     readonly companionLayoutCommand?: ((listener: (payload: CompanionLayoutCommandPayload) => void) => () => void) | undefined;
     readonly companionPreferencesChanged?: ((listener: (payload: { readonly preferences: CompanionBehaviorPreferences; readonly batteryStillActive?: boolean }) => void) => () => void) | undefined;
@@ -545,13 +541,6 @@ export function mountCompanionOverlayDocument(
         mount.update({ paused: payload.paused });
       }),
     );
-  }
-
-  if (bridge.on.companionRoomAnchorRequested) {
-    cleanups.push(bridge.on.companionRoomAnchorRequested((request) => {
-      const anchor = resolveCompanionRoomAnchor(workArea, roomStorage, request);
-      void bridge.companion.resolveRoomAnchor?.({ ...request, anchor }).catch(() => {});
-    }));
   }
 
   if (typeof bridge.on.companionChatTargetChanged === "function") {

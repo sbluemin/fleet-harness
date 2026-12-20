@@ -367,7 +367,7 @@ export interface ShellSlot {
   openExternal(url: string): void;
   /** User-activated, home-only canonical document, checked by both core and Desktop main. */
   readonly openLocalPath?: ((path: string) => Promise<{ readonly ok: true } | { readonly ok: false; readonly reason: string }>) | null;
-  /** Desktop only. Optional resume(request) enters a conversation on its original connection. */
+  /** Desktop only. Ordinary enter() activates the Companion overlay without targeting a specific conversation. */
   readonly companion?: DesktopCompanionControls | null;
   /** Window commands. Null where there is no window to command. */
   readonly window: WindowControls | null;
@@ -887,3 +887,4 @@ Checked against `fa05e9bf9`, the final commit of the pull request. Every path an
 | v0.58 | 2026-12-14 | Section 6: Web and Desktop now share one responsive workspace. Retire the layout selector and the camera, fold, system bars, device preferences and hardware back slots. No change to the server wire contract. |
 | v0.59 | 2026-12-15 | Sections 1–4, 7 and appendix: retire the embedded Mobile host and workspace; native projects build independently. Keep wire compatibility for installed apps. |
 | v0.60 | 2026-12-20 | Section 6.2 records the Desktop Companion slot and its optional `resume(CompanionResumeRequest)` action. Ordinary `enter()` keeps its overlay-only behavior. |
+| v0.61 | 2026-12-20 | Section 6.2 retires `DesktopCompanionControls.resume(CompanionResumeRequest)` and `@fleet-console/protocol/desktop/companion-resume`. Ordinary `enter()` and Companion-to-Console return stay unchanged. |

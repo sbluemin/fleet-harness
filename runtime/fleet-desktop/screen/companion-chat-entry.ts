@@ -47,8 +47,7 @@ import {
   type BridgeSocketMessageEvent,
   type BridgeSocketOpenResult,
 } from "../bridge/connections.js";
-import type { ConversationPosition } from "@fleet-console/protocol/desktop/companion-resume";
-import { parseConversationPosition, type CompanionSelectCommodoreInput } from "../bridge/companion.js";
+import type { CompanionSelectCommodoreInput } from "../bridge/companion.js";
 import { bridgeRejectionError, type CompanionOpenMainWindowInput } from "../bridge/index.js";
 import {
   createBridgeSocketByteTransport,
@@ -86,7 +85,6 @@ export interface CompanionChatBootstrapData {
   readonly openAsk?: boolean;
   readonly openMode?: CompanionChatOpenMode;
   readonly targetId?: string;
-  readonly readingPosition?: ConversationPosition;
 }
 
 export interface CompanionChatTargetChangedEvent {
@@ -100,7 +98,6 @@ export interface CompanionChatTargetChangedEvent {
   readonly openAsk?: boolean;
   readonly openMode?: CompanionChatOpenMode;
   readonly targetId?: string;
-  readonly readingPosition?: ConversationPosition;
 }
 
 export interface CompanionChatStateChangedEvent {
@@ -283,7 +280,6 @@ function normalizeBootstrap(raw: unknown): CompanionChatBootstrapData {
   const taskforceId = !commodoreId && connectionId && typeof rec.taskforceId === "string" && COMMODORE_UUID_RE.test(rec.taskforceId)
     ? rec.taskforceId : null;
   const openMode = normalizeOpenMode(rec.openMode);
-  const readingPosition = connectionId && parseConversationPosition(rec.readingPosition);
   return {
     schemaVersion: 1,
     document: "companion-chat",
@@ -303,7 +299,6 @@ function normalizeBootstrap(raw: unknown): CompanionChatBootstrapData {
     displayLabel,
     ...(rec.openAsk === true ? { openAsk: true } : {}),
     ...(openMode !== undefined ? { openMode } : {}),
-    ...(readingPosition ? { readingPosition } : {}),
     ...(typeof rec.targetId === "string" ? { targetId: rec.targetId } : {}),
   };
 }
@@ -321,7 +316,6 @@ function normalizeTargetPayload(raw: unknown): CompanionChatTargetChangedEvent {
   const taskforceId = !commodoreId && connectionId && typeof rec.taskforceId === "string" && COMMODORE_UUID_RE.test(rec.taskforceId)
     ? rec.taskforceId : null;
   const openMode = normalizeOpenMode(rec.openMode);
-  const readingPosition = connectionId && parseConversationPosition(rec.readingPosition);
   return {
     open: rec.open === true && (admiral || commodoreId !== null || taskforceId !== null),
     commodoreId,
@@ -332,7 +326,6 @@ function normalizeTargetPayload(raw: unknown): CompanionChatTargetChangedEvent {
     displayLabel,
     ...(rec.openAsk === true ? { openAsk: true } : {}),
     ...(openMode !== undefined ? { openMode } : {}),
-    ...(readingPosition ? { readingPosition } : {}),
     ...(typeof rec.targetId === "string" ? { targetId: rec.targetId } : {}),
   };
 }
@@ -375,7 +368,6 @@ export function createMemoryCompanionChatBridge(
     ...(overrides.connectionId !== undefined ? { connectionId: overrides.connectionId } : {}),
     anchor: overrides.anchor ?? null,
     displayLabel: overrides.displayLabel ?? null,
-    ...(overrides.readingPosition ? { readingPosition: overrides.readingPosition } : {}),
     ...(overrides.targetId ? { targetId: overrides.targetId } : {}),
     ...(overrides.openAsk !== undefined ? { openAsk: overrides.openAsk } : {}),
     ...(overrides.openMode !== undefined ? { openMode: overrides.openMode } : {}),
@@ -1100,7 +1092,6 @@ export function mountDesktopCompanionChat(
     ...(initialConnectionId !== null ? { connectionId: initialConnectionId } : {}),
     displayLabel: bootstrap.displayLabel,
     anchor: bootstrap.anchor,
-    ...(bootstrap.readingPosition && sameConnection ? { readingPosition: bootstrap.readingPosition } : {}),
     ...(bootstrap.targetId ? { targetId: bootstrap.targetId } : {}),
     ...(bootstrap.openAsk === true ? { openAsk: true } : {}),
     ...(initialOpenMode !== undefined ? { openMode: initialOpenMode } : {}),
@@ -1183,7 +1174,6 @@ export function mountDesktopCompanionChat(
       ...(next.connectionId !== null && next.connectionId !== undefined ? { connectionId: next.connectionId } : {}),
       displayLabel: next.displayLabel ?? null,
       anchor: next.anchor ?? null,
-      ...(next.readingPosition ? { readingPosition: next.readingPosition } : {}),
       ...(next.targetId ? { targetId: next.targetId } : {}),
       ...(next.openAsk === true ? { openAsk: true } : {}),
       ...(next.openMode !== undefined ? { openMode: next.openMode } : {}),

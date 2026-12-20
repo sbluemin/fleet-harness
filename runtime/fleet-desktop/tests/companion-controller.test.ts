@@ -579,70 +579,19 @@ describe("companion controller: default off, overlay visibility, click-through, 
     expect(chat.win.isDestroyed()).toBe(false);
     expect(controller.getState().chatOpen).toBe(false);
 
-    // A direct entry must select the original server before the new chat document loads.
+    // Ordinary companion.enter() rejects unexpected resume payloads and keeps admiral select validation intact.
     controller.setMainWindowVisible(true);
     const main = createFakeWebContents(DESKTOP_SCREEN_ENTRY_URL);
     bridge.attach(main, { role: "main", windowId: "main" });
-    const position = { entryId: "159", textOffset: 42 };
-    const target = { kind: "commodore", commodoreId: "eb26545b-5052-4a18-87b9-091e693eaf22", position };
-    const enter = (connectionId: string, input = target) =>
-      ipc.invokeCall(main, "companion.enter", { resume: { connectionId, target: input } });
-    await expect(enter("home", { ...target, position: { ...position, textOffset: -1 } }))
+    await expect(ipc.invokeCall(main, "companion.enter", { resume: { connectionId: "home", target: { kind: "admiral" } } }))
       .rejects.toThrow("bridge_rejected:invalid_args");
-    await enter("unknown");
-    expect(controller.getState().mainWindowVisible).toBe(true);
-    await enter("home");
-    const resumed = chats.at(-1)!;
-    const expected = { open: true, connectionId: "home", commodoreId: target.commodoreId, readingPosition: position };
-    expect(ipc.sendSyncBootstrap(resumed.webContents)).toMatchObject(expected);
-    resumed.webContents.emit("did-finish-load");
-    expect(resumed.webContents.sent.filter((event) => event.envelope.topic === "companion.chatTargetChanged").at(-1)?.envelope.payload)
-      .toMatchObject(expected);
-    controller.selectCommodore({ commodoreId: "comm-beta-2" });
-    expect(controller.getChatBootstrapData().readingPosition).toBeUndefined();
-
-    const admiral = { kind: "admiral" as const, position };
-    await expect(enter("home", { ...target, kind: "admiral" })).rejects.toThrow("bridge_rejected:invalid_args");
-    controller.enter({ connectionId: "home", target: admiral });
-    expect(controller.getChatBootstrapData()).toMatchObject({
-      admiral: true, open: true, commodoreId: null, connectionId: "home", readingPosition: position,
-    });
-    expect(controller.getState().selectedAdmiral).toBe(true);
+    await ipc.invokeCall(main, "companion.enter", {});
+    expect(controller.getState().mainWindowVisible).toBe(false);
     const select = COMPANION_BRIDGE_ACTIONS.selectCommodore.validate;
     const ask = { admiral: true, commodoreId: null, connectionId: "home", openMode: "ask" };
     expect(select(ask)).toEqual(ask);
-    expect(select({ ...ask, commodoreId: target.commodoreId })).toBeNull();
+    expect(select({ ...ask, commodoreId: "eb26545b-5052-4a18-87b9-091e693eaf22" })).toBeNull();
     expect(select({ ...ask, taskforceId })).toBeNull();
-
-    // Room entry waits for placement, without forwarding the reading position to the overlay.
-    controller.setMainWindowVisible(true);
-    const room = { connectionId: "home", target: { kind: "taskforce" as const, taskforceId, position } };
-    await ipc.invokeCall(main, "companion.enter", { resume: room });
-    const roomOverlay = overlays.at(-1)!.webContents;
-    const lastRequest = () => roomOverlay.sent.findLast((m) => m.envelope.topic === "companion.roomAnchorRequested")?.envelope.payload;
-    expect(lastRequest()).toBeUndefined();
-    roomOverlay.emit("did-finish-load");
-    const request = lastRequest() as { requestId: number; connectionId: string; taskforceId: string };
-    expect(request).toEqual({ requestId: expect.any(Number), connectionId: "home", taskforceId });
-    const reply = { ...request, anchor: { x: 700, y: 780 } };
-    await ipc.invokeCall(roomOverlay, "companion.resolveRoomAnchor", { ...reply, connectionId: "other" });
-    expect(controller.getState().chatOpen).toBe(false);
-    await ipc.invokeCall(roomOverlay, "companion.resolveRoomAnchor", reply);
-    const roomChat = chats.at(-1)!;
-    expect(ipc.sendSyncBootstrap(roomChat.webContents)).toMatchObject({
-      taskforceId, connectionId: "home", anchor: reply.anchor, readingPosition: position,
-    });
-    expect(roomChat.showCalls).toHaveBeenCalledTimes(1);
-
-    controller.closeChat();
-    controller.enter(room);
-    const next = lastRequest() as typeof request;
-    expect(next.requestId).not.toBe(request.requestId);
-    controller.resolveRoomAnchor(reply);
-    expect(controller.getState().chatOpen).toBe(false);
-    controller.selectCommodore({ commodoreId: "comm-beta-2" });
-    controller.resolveRoomAnchor({ ...next, anchor: reply.anchor });
-    expect(controller.getState().selectedCommodoreId).toBe("comm-beta-2");
 
     bridge.dispose();
     controller.dispose();
@@ -995,7 +944,6 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       "getState",
       "openMainWindow",
       "resetPositions",
-      "resolveRoomAnchor",
       "saveActorPosition",
       "selectCommodore",
       "selectDisplay",
@@ -1014,7 +962,6 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       "companionPointerChanged",
       "companionPowerPaused",
       "companionPreferencesChanged",
-      "companionRoomAnchorRequested",
       "companionStateChanged",
       "companionSummonRequested",
       "companionThemeChanged",

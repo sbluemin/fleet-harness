@@ -45,16 +45,6 @@ function tableAnchor(size: ReturnType<typeof extent>, position: Placement): Comp
   };
 }
 
-export function resolveCompanionRoomAnchor(
-  area: CompanionWorkArea,
-  storage: CompanionOverlayHostCallbacks["roomStorage"],
-  room: { readonly connectionId: string; readonly taskforceId: string },
-): CompanionAnchorPoint {
-  // Direct entry can precede the room list. Borrow a free spot without saving a table.
-  const positions = restore(storage);
-  return tableAnchor(extent(area), positions[roomKey(room.connectionId, room.taskforceId)] ?? freePosition(area, positions));
-}
-
 export function useRoundtables(area: CompanionWorkArea, callbacks: CompanionOverlayHostCallbacks | undefined, transport: CompanionHostTransport) {
   const [rooms, setRooms] = useState<readonly CompanionRoom[]>([]);
   const [actors, setActors] = useState<readonly CompanionActorSpec[]>([]);

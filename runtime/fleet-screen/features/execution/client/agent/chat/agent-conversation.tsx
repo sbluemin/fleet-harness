@@ -12,7 +12,7 @@ import { ConversationCommodoreContext, ConversationSpeakerSection, useLocalizedS
  * 화면 문법(말풍선·발화자 표식·가운데 줄·진행 줄·입력 자리)은 그룹 대화(`GroupConversation`) 하나가 진다. 여기는 플러그인이 준
  * 줄을 스냅숏 모양으로 감싸 발화자 이름을 화면 언어로 고치고(그룹 대화와 같은 `useLocalizedSnapshot`), 사령관 표식이 쓸 정체성(사령관 UUID)을 알려 준다. 플러그인의 카드는 그룹 대화와 같은 본문 끝 자리에 선다.
  */
-export function AgentConversation({ inheritAccent, presence, entries, participants, speakerMarks, speakerNames, working, language, commodoreId, speakerSection = null, commodoreActivity = null, loading = false, empty, accessibleNames, older = null, readingPosition, reveal = null, onOpenReportObjective, openBoardAction = null, commodoreExchanges = false, cards, overlay = null, decision = null, decisionInComposer = false, messageContent, composer, inlineWorking = false, workingCapsule, composerTopEntries = false, composerLead = null, references, onOpenUISend, onOpenUIDraft, openUIOpen }: AgentConversationProps) {
+export function AgentConversation({ inheritAccent, presence, entries, participants, speakerMarks, speakerNames, working, language, commodoreId, speakerSection = null, commodoreActivity = null, loading = false, empty, accessibleNames, older = null, reveal = null, onOpenReportObjective, openBoardAction = null, commodoreExchanges = false, cards, overlay = null, decision = null, decisionInComposer = false, messageContent, composer, inlineWorking = false, workingCapsule, composerTopEntries = false, composerLead = null, references, onOpenUISend, onOpenUIDraft, openUIOpen }: AgentConversationProps) {
   const snapshot = useLocalizedSnapshot(React.useMemo<ConversationLogSnapshot>(() => ({
     rootObjectiveId: null,
     entries,
@@ -46,7 +46,6 @@ export function AgentConversation({ inheritAccent, presence, entries, participan
       {...(empty !== undefined ? { empty } : {})}
       {...(accessibleNames ? { accessibleNames } : {})}
       older={older}
-      readingPosition={readingPosition}
       reveal={reveal}
       cards={cards}
       overlay={overlay}

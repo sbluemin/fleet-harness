@@ -15,7 +15,6 @@ import { openConversationSurface } from "../../../../../workspace/client/convers
 import type { AgentConversationEntry } from "../../../../shared/chat-renderer.js";
 import type { ConversationParticipant, ConversationSpeaker } from "../../../../shared/conversation/types.js";
 import { noteSentBubbleEcho, SentBubbleContext } from "../../../composer-primitives/sent-bubble.js";
-import { captureConversationPosition } from "./conversation-position.js";
 import { GroupConversation, type ConversationLogSnapshot } from "./group-conversation.js";
 import { ConversationCommodoreContext } from "./speaker-mark.js";
 import { VIRTUALIZE_MIN_ITEMS } from "./group-conversation-virtual.js";
@@ -640,39 +639,6 @@ describe("GroupConversation mount-window integration contracts", () => {
     expect(shiftTab.defaultPrevented).toBe(false);
     expect(dockMount.log.querySelector('[data-entry-id="msg-88"]')).not.toBeNull();
     expect(host).toBeTruthy();
-  });
-
-  it("resumes a paged conversation once and yields to the reader while history is loading", () => {
-    const entries = Array.from({ length: 240 }, (_, i) => makeMessage(i));
-    const load = vi.fn();
-    const props = {
-      language: "en" as const,
-      readingPosition: { entryId: "msg-32" },
-      older: { label: "Older", loading: false, load },
-    };
-    const recent = makeSnapshot(entries.slice(100));
-    const { log, harness, render } = mountConversation({ ...props, snapshot: recent });
-    expect(captureConversationPosition(log)).toBeUndefined();
-    render({ ...props, snapshot: recent });
-    expect(load).toHaveBeenCalledTimes(1);
-    render({ ...props, snapshot: makeSnapshot(entries) });
-    harness.fireResize();
-    expect(captureConversationPosition(log)).toEqual(props.readingPosition);
-
-    const next = { ...props, readingPosition: { entryId: "msg--1" } };
-    render({ ...next, snapshot: makeSnapshot(entries) });
-    expect(load).toHaveBeenCalledTimes(2);
-    act(() => {
-      log.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: 300 }));
-      log.scrollTop += 300;
-      log.dispatchEvent(new Event("scroll"));
-    });
-    const chosen = captureConversationPosition(log);
-    expect(chosen?.entryId).toBeDefined();
-    expect(chosen).not.toEqual(props.readingPosition);
-    render({ ...next, readingPosition: { ...next.readingPosition }, snapshot: makeSnapshot([makeMessage(-1), ...entries]) });
-    harness.fireResize();
-    expect(captureConversationPosition(log)).toEqual(chosen);
   });
 
   it("restores the previously read row anchor on re-entry to a large virtualized conversation", () => {
