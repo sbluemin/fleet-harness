@@ -1,7 +1,6 @@
 import { buildAdmiralStartupContext, isClearedDelegation, isClearedTask } from "./memory-search.js";
 import { randomUUID } from "node:crypto";
 import type { EventPort } from "@fleet-console/infra/http/host-ports";
-import { findCatalogModel } from "@fleet-console/models";
 import { openUIFeedbackNote } from "@fleet-console/openui/feedback";
 import { createDelegationMonitor, linkedIds } from "./delegations.js";
 import { fallbackReport, maskSensitiveText, reportPrompt, type ReportBatch } from "./reports.js";
@@ -11,7 +10,6 @@ import type {
   AdmiralActivityItem,
   AdmiralAskAnswer,
   AdmiralCommodoreSummary,
-  AdmiralContextDetail,
   AdmiralCoordinates,
   AdmiralDelegation,
   AdmiralEvent,
@@ -37,9 +35,8 @@ import {
 } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import { COMMODORE_CHANNEL, commodoreCompactAt, type CommodoreEvent, type CommodoreMessageReference } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import type { TaskforceEvent } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
-import { canonicalModelId } from "@fleet-console/protocol/features/models/shared/models";
 import { OBJECTIVE_CHANNEL, type ObjectiveEvent } from "@fleet-console/protocol/features/objectives/shared/types";
-import { contextSources } from "@fleet-console/protocol/features/workspace/shared/context-origin";
+import { contextWindowForModel, createResidentEvents, noteResidentUsage, refreshResidentContext, type ResidentContext, type ResidentTurnSummary } from "../../execution/host/agent/resident-events.js";
 import { nextRoutineAt } from "../../commodore/shared/routines.js";
 import { MAX_COMMODORE_MESSAGE_IMAGE_BYTES, MAX_COMMODORE_SESSION_IMAGE_BASE64_BYTES } from "@fleet-console/protocol/features/commodore/shared/contracts/attachment-budget";
 import type { AgentEvent, AgentInputBlock, AttachmentHost } from "../../execution/shared/agent.js";
@@ -53,14 +50,8 @@ import { delegationNeedsAttention, isDelegationActive } from "./tasks.js";
 import { createAdmiralPluginTool, createAdmiralTools } from "./tools.js";
 import { createCommodoreQuestions, type CommodoreQuestions } from "./commodore-questions.js";
 
-const MCP_PREFIX = /^mcp__[^_]+(?:_[^_]+)*__/;
-
-function contextWindowForModel(model: string): number {
-  const id = canonicalModelId(model);
-  const declared = findCatalogModel(id)?.contextWindow;
-  if (declared) return declared;
-  if (/\[1m\]/i.test(id) || id === "fable" || id === "opus" || id === "sonnet" || id === "haiku") return 1_000_000;
-  return 200_000;
+interface AdmiralSession extends ConsoleResidentSession {
+  takeSummary(): ResidentTurnSummary;
 }
 
 export interface AdmiralRuntimeDeps {
@@ -137,7 +128,7 @@ function summarizeToolInput(input: unknown): string | undefined {
 
 export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
   const now = deps.now ?? Date.now;
-  let session: ConsoleResidentSession | null = null;
+  let session: AdmiralSession | null = null;
   const globalPlugins = deps.commodores.globalPlugins;
   let sessionPluginRevision: number | undefined;
   let sessionAccountRevision: number | undefined;
@@ -147,10 +138,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
     && sessionAccountRevision === deps.accountRevision?.(sessionModel);
   let sessionEffort: string | undefined;
   let sessionLanguage: "en" | "ko" | null = null;
-  let contextWindow = 0;
-  let lastInputTokens = 0;
-  let compactAt: number | null = null;
-  let contextDetail: AdmiralContextDetail | null = null;
+  let residentContext: ResidentContext = { contextWindow: 0, lastInputTokens: 0, compactAt: null, contextDetail: null };
   let phase: AdmiralRunPhase = deps.isEnabled() ? "idle" : "off";
   let currentStep: string | null = null;
   let lastError: string | undefined;
@@ -293,6 +281,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
   const buildRunStatus = (): AdmiralRunStatus => {
     const persisted = deps.store.readState();
     const resolved = resolveCoordinates();
+    const { contextWindow, lastInputTokens, compactAt, contextDetail } = residentContext;
     return {
       phase: deps.isEnabled() ? phase : "off",
       step: currentStep,
@@ -401,33 +390,15 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
     sessionModel = null;
     sessionEffort = undefined;
     sessionLanguage = null;
-    contextWindow = 0;
-    lastInputTokens = 0;
-    compactAt = null;
-    contextDetail = null;
+    residentContext = { contextWindow: 0, lastInputTokens: 0, compactAt: null, contextDetail: null };
     if (active) {
       try { await active.dispose(); } catch { /* ignore cleanup errors */ }
     }
   };
 
   const refreshContextDetail = (activeSession: ConsoleResidentSession) => {
-    if (!activeSession.contextUsage || stopping || disposed) return;
-    void activeSession.contextUsage().then((usage) => {
-      if (!usage || session !== activeSession || disposed) return;
-      if (usage.max > 0) contextWindow = usage.max;
-      if (usage.compactAt !== undefined) compactAt = usage.compactAt;
-      contextDetail = {
-        ...contextSources(usage),
-        total: usage.total,
-        max: usage.max,
-        ...(usage.reserved !== undefined ? { reserved: usage.reserved } : {}),
-        slices: usage.slices,
-        memoryFiles: usage.memoryFiles,
-        mcpTools: usage.mcpTools,
-        skills: usage.skills,
-      };
-      emitRun();
-    }, () => undefined);
+    if (stopping || disposed) return;
+    refreshResidentContext(residentContext, activeSession, () => session === activeSession && !disposed, emitRun);
   };
 
   let scheduleRoutinesRef: (publishState?: boolean) => void = () => undefined;
@@ -510,7 +481,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
     },
   });
 
-  const ensureSession = async (): Promise<ConsoleResidentSession> => {
+  const ensureSession = async (): Promise<AdmiralSession> => {
     const coords = resolveCoordinates();
     const language = deps.store.readState().language;
     if (
@@ -523,12 +494,57 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       return session;
     }
     await closeSession();
-    const pendingTools = new Map<string, { readonly name: string; readonly input: unknown }>();
-    let turnCostUsd: number | undefined;
-    let turnInputTokens: number | undefined;
-    let turnOutputTokens: number | undefined;
-    let turnError: { readonly code: string; readonly detail?: string } | null = null;
-    let turnCancelled = false;
+    const events = createResidentEvents({
+      flush() {
+        flushThinking();
+        flushText();
+      },
+      onToolStart(event, cleanName) {
+        const detail = summarizeToolInput(event.input);
+        currentStep = cleanName;
+        emit({
+          op: "live",
+          event: {
+            kind: "tool-start",
+            name: cleanName,
+            ...(event.id ? { toolUseId: event.id } : {}),
+            ...(detail ? { detail } : {}),
+            ...(activeTurnId ? { turnId: activeTurnId } : {}),
+          },
+        });
+        emitRun();
+      },
+      onToolEnd(event, cleanName, pending) {
+        const ok = !event.isError;
+        deps.store.addRunTotals({ actions: 1 });
+        appendTranscript({
+          kind: "tool",
+          name: cleanName,
+          ...(pending ? { detail: summarizeToolInput(pending.input) } : {}),
+          ok,
+          ...(event.isError && event.error ? { error: event.error } : {}),
+          ...(event.id ? { toolUseId: event.id } : {}),
+          ...(activeTurnId ? { turnId: activeTurnId } : {}),
+        });
+        emit({
+          op: "live",
+          event: {
+            kind: "tool-end",
+            name: cleanName,
+            ok,
+            ...(event.id ? { toolUseId: event.id } : {}),
+            ...(activeTurnId ? { turnId: activeTurnId } : {}),
+          },
+        });
+      },
+      onFailure(event) {
+        const raw = event.detail ?? "admiral_turn_failed";
+        const detail = maskSensitiveText(raw).slice(0, 300);
+        deps.recordFailure?.("admiral_turn_error", new Error(detail));
+        return { code: "admiral_turn_failed", detail };
+      },
+      onResult: (event) => noteResidentUsage(residentContext, event.usage),
+    });
 
     const onEvent = (event: AgentEvent) => {
       if (disposed || !deps.isEnabled()) return;
@@ -546,81 +562,6 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
             emit({ op: "live", event: { kind: "thinking-delta", text: event.text, ...(activeTurnId ? { turnId: activeTurnId } : {}) } });
           }
           return;
-        case "tool-start": {
-          flushThinking();
-          flushText();
-          const cleanName = event.name.replace(MCP_PREFIX, "");
-          const detail = summarizeToolInput(event.input);
-          currentStep = cleanName;
-          if (event.id) pendingTools.set(event.id, { name: cleanName, input: event.input });
-          emit({
-            op: "live",
-            event: {
-              kind: "tool-start",
-              name: cleanName,
-              ...(event.id ? { toolUseId: event.id } : {}),
-              ...(detail ? { detail } : {}),
-              ...(activeTurnId ? { turnId: activeTurnId } : {}),
-            },
-          });
-          emitRun();
-          return;
-        }
-        case "tool-end": {
-          flushThinking();
-          flushText();
-          const pending = event.id ? pendingTools.get(event.id) : undefined;
-          if (event.id) pendingTools.delete(event.id);
-          const cleanName = pending?.name ?? (event.name ? event.name.replace(MCP_PREFIX, "") : "tool");
-          const ok = !event.isError;
-          deps.store.addRunTotals({ actions: 1 });
-          appendTranscript({
-            kind: "tool",
-            name: cleanName,
-            ...(pending ? { detail: summarizeToolInput(pending.input) } : {}),
-            ok,
-            ...(event.isError && event.error ? { error: event.error } : {}),
-            ...(event.id ? { toolUseId: event.id } : {}),
-            ...(activeTurnId ? { turnId: activeTurnId } : {}),
-          });
-          emit({
-            op: "live",
-            event: {
-              kind: "tool-end",
-              name: cleanName,
-              ok,
-              ...(event.id ? { toolUseId: event.id } : {}),
-              ...(activeTurnId ? { turnId: activeTurnId } : {}),
-            },
-          });
-          return;
-        }
-        case "result": {
-          flushThinking();
-          flushText();
-          if (event.usage) {
-            turnCostUsd = event.usage.costUsd;
-            turnInputTokens = event.usage.inputTokens;
-            turnOutputTokens = event.usage.outputTokens;
-            lastInputTokens = event.usage.contextTokens ?? event.usage.inputTokens;
-            if (event.usage.context) {
-              if (event.usage.context.window !== null) contextWindow = event.usage.context.window;
-              compactAt = event.usage.context.compactAt;
-            }
-          }
-          if (event.isError) {
-            const raw = event.detail ?? "admiral_turn_failed";
-            const safeDetail = maskSensitiveText(raw).slice(0, 300);
-            turnError = { code: "admiral_turn_failed", detail: safeDetail };
-            deps.recordFailure?.("admiral_turn_error", new Error(safeDetail));
-          }
-          return;
-        }
-        case "cancelled":
-          flushThinking();
-          flushText();
-          turnCancelled = true;
-          return;
         case "session-ended":
           session = null;
           sessionModel = null;
@@ -628,7 +569,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
           sessionLanguage = null;
           return;
         default:
-          return;
+          events.observe(event);
       }
     };
 
@@ -660,7 +601,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       await created.dispose().catch(() => undefined);
       throw new Error("admiral_disabled");
     }
-    session = created;
+    session = { ...created, takeSummary: events.takeSummary };
     sessionImageBase64Bytes = 0;
     sessionPluginRevision = pluginRevision;
     sessionAccountRevision = accountRevision;
@@ -668,36 +609,11 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
     sessionModel = coords.model;
     sessionEffort = coords.effort;
     sessionLanguage = language;
-    contextWindow = coords.contextWindow;
-    compactAt = requestedCompactAt ?? Math.max(0, coords.contextWindow - CLAUDE_AUTO_COMPACT_RESERVE);
+    residentContext.contextWindow = coords.contextWindow;
+    residentContext.compactAt = requestedCompactAt ?? Math.max(0, coords.contextWindow - CLAUDE_AUTO_COMPACT_RESERVE);
     deps.store.addRunTotals({ sessions: 1 });
 
-    // 턴 결말 수집용 핸들을 세션 객체에 묶지 않고 클로저 헬퍼로 반환한다.
-    (created as unknown as {
-      __takeTurnSummary?: () => {
-        readonly costUsd?: number;
-        readonly inputTokens?: number;
-        readonly outputTokens?: number;
-        readonly error: { readonly code: string; readonly detail?: string } | null;
-        readonly cancelled: boolean;
-      };
-    }).__takeTurnSummary = () => {
-      const summary = {
-        ...(turnCostUsd !== undefined ? { costUsd: turnCostUsd } : {}),
-        ...(turnInputTokens !== undefined ? { inputTokens: turnInputTokens } : {}),
-        ...(turnOutputTokens !== undefined ? { outputTokens: turnOutputTokens } : {}),
-        error: turnError,
-        cancelled: turnCancelled,
-      };
-      turnCostUsd = undefined;
-      turnInputTokens = undefined;
-      turnOutputTokens = undefined;
-      turnError = null;
-      turnCancelled = false;
-      return summary;
-    };
-
-    return created;
+    return session;
   };
 
   const runSingleTurn = async (promptText: string, human: boolean, batch: ReportBatch = [], sourceMessageSeq?: number, images?: AdmiralMessageImages) => {
@@ -726,7 +642,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
     });
 
     let reportRecorded = false;
-    let activeSession: ConsoleResidentSession | null = null;
+    let activeSession: AdmiralSession | null = null;
     try {
       const blocks: AgentInputBlock[] = [];
       let imageBytes = 0;
@@ -774,16 +690,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       flushThinking();
       flushText();
 
-      const summaryFn = (activeSession as unknown as {
-        __takeTurnSummary?: () => {
-          readonly costUsd?: number;
-          readonly inputTokens?: number;
-          readonly outputTokens?: number;
-          readonly error: { readonly code: string; readonly detail?: string } | null;
-          readonly cancelled: boolean;
-        };
-      }).__takeTurnSummary;
-      const summary = summaryFn?.() ?? { error: null, cancelled: stopping };
+      const summary = activeSession.takeSummary();
 
       if (summary.costUsd !== undefined) {
         deps.store.addRunTotals({ costUsd: summary.costUsd });
