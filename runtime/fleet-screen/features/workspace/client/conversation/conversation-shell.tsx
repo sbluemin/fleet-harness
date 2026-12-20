@@ -55,6 +55,7 @@ import { commanderOwnerOf } from "../commander-tab/commander-rows.js";
 import { ObjectiveChipCommodore } from "./objective-chip-commodore.js";
 import { openCommodoreConversation } from "../../../commodore/client/commodore-conversation.js";
 import { COMMODORE_SURFACE_ID } from "../../../commodore/client/commodore-conversation-nav.js";
+import { TASKFORCE_SURFACE_ID } from "../../../commodore/client/taskforce/nav.js";
 import { ADMIRAL_SURFACE_ID, openAdmiralConversation, useAdmiralExperimentEnabled } from "../../../admiral/client/index.js";
 import { getAdmiralT } from "../../../admiral/client/i18n.js";
 import { CommanderObjectivePanel } from "../../../commodore/client/commodore-objective-panel.js";
@@ -1605,7 +1606,7 @@ function ConversationSurfaceColumn({ descriptor, selection, language, theme, sup
     <>
     <div className={`conversation-column${surfaceHeaderConfig ? " has-avatar-header" : ""}`}>
       <div className="conversation-pill-row" ref={pillRowRef}>
-        {admiralEnabled && descriptor.id !== ADMIRAL_SURFACE_ID && descriptor.id !== COMMODORE_SURFACE_ID ? (
+        {admiralEnabled && descriptor.id !== ADMIRAL_SURFACE_ID && descriptor.id !== COMMODORE_SURFACE_ID && descriptor.id !== TASKFORCE_SURFACE_ID ? (
           <ConversationAdmiralReturnChip language={language} />
         ) : null}
         {showBoardReturn ? <ConversationBoardReturnChip /> : null}
