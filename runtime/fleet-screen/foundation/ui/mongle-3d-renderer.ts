@@ -262,12 +262,15 @@ const EMPTY_MOUNTED_ENTRIES: readonly MountedAvatar[] = [];
 /** 가장자리만 닿은 면적 0과 실제 진입을 구분할 최소 교차 비율. */
 const MIN_INTERSECTION = 0.000001;
 
-/** inert만으로는 가려졌다고 볼 수 없다. 페이드 중에는 계속 그리고 완전히 투명해진 뒤에만 쉰다. */
-function hiddenByInertLayer(canvas: HTMLCanvasElement): boolean {
-  if (canvas.ownerDocument && canvas.ownerDocument !== document) return false;
+/** 불투명 상위 표면이 완전히 덮은 레이어(`data-avatar-occluded="true"`)나 투명해진 inert 레이어 아래에서는 그리지 않는다. */
+export function isCanvasHiddenByLayer(canvas: HTMLCanvasElement): boolean {
+  if (typeof document === "undefined" || (canvas.ownerDocument && canvas.ownerDocument !== document)) return false;
+  if (canvas.closest?.('[data-avatar-occluded="true"]')) return true;
   let layer = canvas.closest?.("[inert]");
   while (layer) {
-    if (window.getComputedStyle(layer).opacity === "0") return true;
+    if (typeof window !== "undefined" && typeof window.getComputedStyle === "function") {
+      if (window.getComputedStyle(layer).opacity === "0") return true;
+    }
     layer = layer.parentElement?.closest("[inert]") ?? null;
   }
   return false;
@@ -277,7 +280,7 @@ function refreshVisibility(entries: Iterable<MountedAvatar>): void {
   const newlyVisible: MountedAvatar[] = [];
   const toRelease: MountedAvatar[] = [];
   for (const entry of entries) {
-    if (intersecting.has(entry) && !hiddenByInertLayer(entry.canvas)) {
+    if (intersecting.has(entry) && !isCanvasHiddenByLayer(entry.canvas)) {
       if (visible.has(entry)) continue;
       visible.add(entry);
       newlyVisible.push(entry);
@@ -435,7 +438,9 @@ function isLightTheme(): boolean {
 }
 
 function isSteppedMotion(): boolean {
-  return typeof document !== "undefined" && document.documentElement.dataset.stateMotion === "stepped";
+  if (typeof document === "undefined") return false;
+  const ds = document.documentElement?.dataset;
+  return ds?.stateMotion === "stepped" || ds?.avatarPacing === "stepped";
 }
 
 /** 작업 중이거나 사람을 부르는 아바타 — 가벼운 모션에서도 활동별 모션을 초당 30번 그린다. */
@@ -479,12 +484,12 @@ function ensureDocumentObservers(): void {
     });
     observer.observe(document.documentElement, {
       attributes: true,
-      attributeFilter: ["data-theme", "data-state-motion"],
+      attributeFilter: ["data-theme", "data-state-motion", "data-avatar-pacing"],
     });
 
     // 교차 영역이 그대로인 채 앞 패널이 열리고 닫힐 때도 복귀 첫 화면에 최신 사양을 반영한다.
     const layers = new MutationObserver(() => refreshVisibility(intersecting));
-    layers.observe(document.documentElement, { subtree: true, attributes: true, attributeFilter: ["inert"] });
+    layers.observe(document.documentElement, { subtree: true, attributes: true, attributeFilter: ["inert", "data-avatar-occluded"] });
     const onOpacityChange = (event: TransitionEvent) => {
       if (event.propertyName === "opacity" && event.target instanceof Element && event.target.hasAttribute("inert")) {
         refreshVisibility(intersecting);
@@ -550,7 +555,7 @@ function ensureDocumentObservers(): void {
           }
           pastBottomStreak = 0;
           if (rect.bottom > enterTop && rect.right > enterLeft && rect.left < enterRight
-            && !hiddenByInertLayer(entry.canvas)) {
+            && !isCanvasHiddenByLayer(entry.canvas)) {
             prefilled.add(entry);
             newlyVisible.push(entry);
           }
@@ -1305,7 +1310,7 @@ export function mountMongle3DCanvas(canvas: HTMLCanvasElement, spec: Mongle3DSpe
   if (observed) intersectionObserver?.observe(canvas);
   else {
     intersecting.add(entry);
-    if (!hiddenByInertLayer(canvas)) visible.add(entry);
+    if (!isCanvasHiddenByLayer(canvas)) visible.add(entry);
     scheduleLoop();
   }
   return () => {

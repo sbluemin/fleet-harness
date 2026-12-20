@@ -1,7 +1,12 @@
 import type { AdmiralStarState } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
 import { MAX_GL_SIZE, type MongleRgb } from "@fleet-console/ui/mongle-3d-glsl";
-import { currentAvatarFuzz, planAtlasBatches, type AtlasBatch } from "@fleet-console/ui/mongle-3d-renderer";
+import {
+  currentAvatarFuzz,
+  isCanvasHiddenByLayer,
+  planAtlasBatches,
+  type AtlasBatch,
+} from "@fleet-console/ui/mongle-3d-renderer";
 import {
   ADMIRAL_CAPE_CODE,
   ADMIRAL_FRAG_SRC,
@@ -223,6 +228,10 @@ function isLightTheme(): boolean {
   return typeof document !== "undefined" && document.documentElement?.dataset?.theme === "light";
 }
 
+function isPacingStepped(): boolean {
+  return typeof document !== "undefined" && document.documentElement?.dataset?.avatarPacing === "stepped";
+}
+
 function currentMotionMode(): AdmiralMotionMode {
   if (osReducedMotion) return "frozen";
   const ds = typeof document !== "undefined" ? document.documentElement?.dataset?.stateMotion : undefined;
@@ -336,18 +345,6 @@ function advanceIdleTrick(entry: MountedAdmiral, now: number, frozen: boolean): 
   return 0;
 }
 
-function hiddenByInertLayer(canvas: HTMLCanvasElement): boolean {
-  if (typeof document === "undefined" || (canvas.ownerDocument && canvas.ownerDocument !== document)) return false;
-  let layer = canvas.closest?.("[inert]");
-  while (layer) {
-    if (typeof window !== "undefined" && typeof window.getComputedStyle === "function") {
-      if (window.getComputedStyle(layer).opacity === "0") return true;
-    }
-    layer = layer.parentElement?.closest("[inert]") ?? null;
-  }
-  return false;
-}
-
 function releaseCanvasBacking(entry: MountedAdmiral): void {
   entry.ctx = undefined;
   entry.frozenKey = null;
@@ -360,7 +357,7 @@ function refreshVisibility(entries: Iterable<MountedAdmiral>): void {
   const newlyVisible: MountedAdmiral[] = [];
   const toRelease: MountedAdmiral[] = [];
   for (const entry of entries) {
-    if (intersecting.has(entry) && !hiddenByInertLayer(entry.canvas)) {
+    if (intersecting.has(entry) && !isCanvasHiddenByLayer(entry.canvas)) {
       if (visible.has(entry)) continue;
       visible.add(entry);
       newlyVisible.push(entry);
@@ -428,11 +425,11 @@ function ensureDocumentObservers(): void {
     });
     observer.observe(document.documentElement, {
       attributes: true,
-      attributeFilter: ["data-theme", "data-state-motion"],
+      attributeFilter: ["data-theme", "data-state-motion", "data-avatar-pacing"],
     });
 
     const layers = new MutationObserver(() => refreshVisibility(intersecting));
-    layers.observe(document.documentElement, { subtree: true, attributes: true, attributeFilter: ["inert"] });
+    layers.observe(document.documentElement, { subtree: true, attributes: true, attributeFilter: ["inert", "data-avatar-occluded"] });
     const onOpacityChange = (event: TransitionEvent) => {
       if (event.propertyName === "opacity" && event.target instanceof Element && event.target.hasAttribute("inert")) {
         refreshVisibility(intersecting);
@@ -931,10 +928,10 @@ function renderFallback2D(
 
 function framePacingFor(entry: MountedAdmiral, motion: AdmiralMotionMode): FramePacing {
   const activeMotion = entry.spec.state !== "idle" || entry.activeTrick !== "none" || entry.transProgress < 1;
-  if (motion === "stepped") {
+  if (motion === "stepped" || isPacingStepped()) {
     return activeMotion ? STEPPED_ACTIVE_PACING : STEPPED_IDLE_PACING;
   }
-  if (!activeMotion && entry.spec.size < 36) return SMALL_IDLE_PACING;
+  if (!activeMotion && entry.spec.size <= 44) return SMALL_IDLE_PACING;
   return EVERY_FRAME;
 }
 
@@ -1189,7 +1186,7 @@ export function mountAdmiral3DCanvas(canvas: HTMLCanvasElement, spec: Admiral3DS
     intersectionObserver?.observe(canvas);
   } else {
     intersecting.add(entry);
-    if (!hiddenByInertLayer(canvas)) visible.add(entry);
+    if (!isCanvasHiddenByLayer(canvas)) visible.add(entry);
     if (typeof requestAnimationFrame === "function") {
       scheduleLoop();
     } else {
