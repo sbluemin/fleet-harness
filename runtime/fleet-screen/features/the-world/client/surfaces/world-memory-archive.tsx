@@ -895,6 +895,7 @@ export const WorldMemoryArchiveContent = memo(function WorldMemoryArchiveContent
 
             <MemorySelect
               ariaLabel={t("theWorld.memory.filterBranchAria")}
+              className="the-world-memory-branch-select"
               testId="world-memory-branch-select"
               value={selectedBranch}
               options={["all", ...branches].map((branch) => ({

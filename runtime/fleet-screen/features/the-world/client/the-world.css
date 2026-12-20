@@ -23997,6 +23997,10 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   box-shadow: var(--shadow-floating);
 }
 
+.the-world-root .the-world-memory-branch-select .the-world-memory-select-menu {
+  width: max-content;
+}
+
 .the-world-root .the-world-memory-compare-select .the-world-memory-select-menu {
   left: 0;
   right: auto;
