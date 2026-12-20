@@ -30,6 +30,7 @@ import { MongleAvatar } from "../components/mongle-avatar.js";
 import { openCommanderConversation } from "../commander-tab/commander-navigation.js";
 import { openObjectiveDetail } from "../../../objectives/client/unified-detail-nav.js";
 import { useFeatureRegistry } from "../../../../core/client/src/integration/feature-registry.js";
+import { useAdmiralExperimentEnabled } from "../../../admiral/client/index.js";
 import { dispatchSidebarObjectiveSelection } from "./sidebar-context-navigator.js";
 import { selectBrowserSpaceForCommodore } from "../../../browser/client/browser-surface.js";
 import { useSideBarState } from "./objective-records-side-bar-store.js";
@@ -127,6 +128,7 @@ export function UnifiedSidebarList({ list, unified, standingCommodores, commodor
 }) {
   const t = useT();
   const compact = useSideBarState().compact;
+  const admiralEnabled = useAdmiralExperimentEnabled();
   const layout = unified.layout;
   const serverStores = useOptionalServerStores();
   const activeServerStore = useOptionalActiveServerStore();
@@ -300,7 +302,7 @@ export function UnifiedSidebarList({ list, unified, standingCommodores, commodor
     return <UnifiedCommodoreRow key={key} rowKey={key} row={row}
       screenStore={targetStore}
       screenActive={activeServerStore !== null && row.entryId === activeServerStore.id}
-      compact={compact} standingHome={standingHome} unified={unified} owningCommodoreId={owningCommodoreId} onOpenHomeCommodore={onOpenHomeCommodore} standingMenu={standingMenu}
+      compact={compact} hideCommanders={admiralEnabled} standingHome={standingHome} unified={unified} owningCommodoreId={owningCommodoreId} onOpenHomeCommodore={onOpenHomeCommodore} standingMenu={standingMenu}
       dragging={drag?.sourceKey === key && drag.dragging} dragOffsetY={drag?.sourceKey === key && drag.dragging ? drag.currentY - drag.startY : 0}
       dropBefore={drag !== null && drag.dragging && drag.sourceKey !== key
         && (flat ? !drag.sectionDrop && drag.dropIndex === index : target && drag.sectionDrop?.after !== true)}
@@ -403,12 +405,13 @@ function UnifiedSection({ sectionId, name, collapsed, count, dropTarget, unified
 }
 
 /** 통합 배치의 사령관 행 — 비홈 행의 이름 바로 오른쪽에 머신 칩이 선다. 칩은 행 전환과 따로 머신 관리를 연다. */
-function UnifiedCommodoreRow({ rowKey, row, screenStore, screenActive, compact, standingHome, unified, owningCommodoreId, onOpenHomeCommodore, standingMenu, dragging, dragOffsetY, dropBefore, dropAfter, onCancelPendingDrag, onPointerDragStart }: {
+function UnifiedCommodoreRow({ rowKey, row, screenStore, screenActive, compact, hideCommanders, standingHome, unified, owningCommodoreId, onOpenHomeCommodore, standingMenu, dragging, dragOffsetY, dropBefore, dropAfter, onCancelPendingDrag, onPointerDragStart }: {
   readonly rowKey: string;
   readonly row: UnifiedSidebarRow;
   readonly screenStore: ServerStore | null;
   readonly screenActive: boolean;
   readonly compact: boolean;
+  readonly hideCommanders: boolean;
   readonly standingHome: boolean;
   readonly unified: UnifiedSidebarController;
   readonly owningCommodoreId: string | null;
@@ -495,7 +498,7 @@ function UnifiedCommodoreRow({ rowKey, row, screenStore, screenActive, compact, 
     {standingMenu.renderHeader(row, { accessory: machineChip, dragging, dropTarget: dropBefore, dragOffsetY, menuTarget: menu !== null,
       onMenu: (anchor, opener, _atCursor, focusFirst) => openMenu(anchor, opener, focusFirst),
       onPointerDragStart: (event) => onPointerDragStart(event, rowKey) })}
-    {!compact ? standingMenu.renderCommanders(row) : null}
+    {!compact && !hideCommanders ? standingMenu.renderCommanders(row) : null}
     {menu ? <UnifiedRowMenu anchor={menu} focusFirst={menuFocusFirst} opener={returnFocusRef.current} label={row.name} unified={unified} rowKey={rowKey} onClose={closeMenu} standingRow={standingRow} standingMenu={standingMenu} /> : null}
     {renderMachineCard()}
   </li>;
@@ -565,7 +568,7 @@ function UnifiedCommodoreRow({ rowKey, row, screenStore, screenActive, compact, 
         <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="3.5" cy="8" r="1" fill="currentColor" /><circle cx="8" cy="8" r="1" fill="currentColor" /><circle cx="12.5" cy="8" r="1" fill="currentColor" /></svg>
       </button>
     </div>
-    {!compact && (commanders.length > 0 || moreCommanders > 0) ? <div className="side-bar-commander-list" data-keep-objective-active="">
+    {!compact && !hideCommanders && (commanders.length > 0 || moreCommanders > 0) ? <div className="side-bar-commander-list" data-keep-objective-active="">
       <div className="commander-tab">
         <ol className="commander-tab-list side-bar-group-chips">
           {commanders.map((commander) => <CommanderRosterRow key={commander.id} commander={commander} blocked={blocked && !homeHere}
