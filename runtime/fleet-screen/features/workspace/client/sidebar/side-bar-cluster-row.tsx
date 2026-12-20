@@ -384,6 +384,7 @@ export const SideBarClusterRow = memo(function SideBarClusterRow({ item, onFocus
         text={layout.cluster.title}
         toolUsing={toolUse !== null}
         titleClassName="side-bar-cluster-row-title"
+        waveKey={layout.cluster.id}
         onMouseDown={handleTitleMouseDown}
         onDoubleClick={renameOnTitleDoubleClick}
       />

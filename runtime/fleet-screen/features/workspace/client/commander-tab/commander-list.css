@@ -293,7 +293,9 @@
 }
 .side-bar-cluster-row.side-bar-cluster-row--conversation.side-bar-cluster-row--compact-objective .side-bar-cluster-row-title {
   display: block;
-  font-weight: inherit;
+  font: inherit;
+  line-height: inherit;
+  letter-spacing: inherit;
   color: var(--compact-title-dim);
   transition: color var(--duration-slow) var(--ease-soft);
 }

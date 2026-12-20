@@ -278,6 +278,7 @@ export function TheaterSectionHeader({
                 text={displayName}
                 toolUsing={rowTool !== null}
                 titleClassName={`side-bar-theater-name${live && !rowTool ? " is-live" : ""}`}
+                waveKey={`theater:${theater.id}`}
                 onClick={select}
                 onDoubleClick={(event) => { event.stopPropagation(); onStartAliasEdit(theater.id); }}
               />
