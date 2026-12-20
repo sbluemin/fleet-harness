@@ -364,31 +364,6 @@
   transform: rotate(90deg);
 }
 
-.admiral-task-head[aria-expanded="false"] {
-  align-items: center;
-  padding-block: 0;
-}
-
-.admiral-task-head[aria-expanded="false"] .admiral-task-title-line {
-  justify-content: flex-start;
-}
-
-.admiral-task-head[aria-expanded="false"] .admiral-task-title {
-  flex: 0 1 auto;
-}
-
-.admiral-task-conclusion {
-  /* 접힌 행에서는 제목 바로 뒤 왼쪽 정렬로 남은 폭을 전부 채우되, 긴 제목과 좁은 패널에서도 한쪽이 0px로 밀리지 않게 최소 분배 폭을 확보한다. */
-  flex: 1 0 min(38%, 180px);
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  text-align: left;
-  color: var(--text-secondary);
-  font-size: var(--t-xs);
-}
-
 .admiral-task-head {
   display: flex;
   align-items: flex-start;
