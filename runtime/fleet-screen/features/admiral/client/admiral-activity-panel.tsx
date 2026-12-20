@@ -110,7 +110,12 @@ function taskStatusLabel(task: AdmiralTask, language: AdmiralLanguage): string {
   return t(`admiral.rail.taskStatus.${task.status}`);
 }
 
+function isExcludedDelegation(delegation: AdmiralDelegation): boolean {
+  return delegation.excludedAt !== undefined;
+}
+
 function isAttentionDelegation(delegation: AdmiralDelegation): boolean {
+  if (isExcludedDelegation(delegation)) return false;
   return delegation.needsAttention
     || delegation.status === "waiting_input"
     || (delegation.status === "failed" && !delegation.recoveredBy)
@@ -151,6 +156,9 @@ export interface TaskDelegationResult {
   readonly attentionReason: string | null;
   readonly status: AdmiralDelegationStatus;
   readonly recovered: boolean;
+  readonly excluded: boolean;
+  readonly excludedAt?: number;
+  readonly excludedByMessageSeq?: number;
   readonly hasObjectives: boolean;
   readonly at: number;
 }
@@ -161,6 +169,7 @@ export interface TaskCommodoreBranch {
   readonly delegations: readonly AdmiralDelegation[];
   readonly status: AdmiralDelegationStatus;
   readonly recovered: boolean;
+  readonly allExcluded: boolean;
   readonly needsAttention: boolean;
   readonly attentionReason: string | null;
   readonly openAsks: readonly TaskOpenAskRef[];
@@ -246,11 +255,13 @@ export function buildTaskCommodoreBranches(
   const branches: TaskCommodoreBranch[] = [];
   for (const [commodoreId, list] of grouped) {
     const first = list[0]!;
+    const activeList = list.filter((d) => !isExcludedDelegation(d));
+    const allExcluded = activeList.length === 0;
     const effectiveStatusOf = (d: AdmiralDelegation): AdmiralDelegationStatus => (
       d.status === "failed" && d.recoveredBy ? "completed" : d.status
     );
-    let status: AdmiralDelegationStatus = effectiveStatusOf(first);
-    let recovered = Boolean(first.recoveredBy);
+    let status: AdmiralDelegationStatus = allExcluded ? "cancelled" : effectiveStatusOf(activeList[0]!);
+    let recovered = !allExcluded && Boolean(activeList[0]!.recoveredBy);
     let needsAttention = false;
     let attentionReason: string | null = null;
     let directSummary: string | null = null;
@@ -267,27 +278,31 @@ export function buildTaskCommodoreBranches(
     const seenResultCopy = new Set<string>();
 
     for (const delegation of list) {
+      const excluded = isExcludedDelegation(delegation);
       const effectiveStatus = effectiveStatusOf(delegation);
-      if (DELEGATION_STATUS_RANK[effectiveStatus] > DELEGATION_STATUS_RANK[status]) {
-        status = effectiveStatus;
-      }
-      if (delegation.recoveredBy) recovered = true;
-      if (isAttentionDelegation(delegation)) {
-        needsAttention = true;
-        if (!attentionReason && delegation.attentionReason?.trim()) {
-          attentionReason = delegation.attentionReason.trim();
-        }
-      }
 
-      for (const ask of delegation.openAsks ?? []) {
-        if (askSeen.has(ask.id)) continue;
-        askSeen.add(ask.id);
-        openAsks.push({
-          delegationId: delegation.id,
-          commodoreId: delegation.commodoreId,
-          commodoreAlias: delegation.commodoreAlias,
-          ask,
-        });
+      if (!excluded) {
+        if (DELEGATION_STATUS_RANK[effectiveStatus] > DELEGATION_STATUS_RANK[status]) {
+          status = effectiveStatus;
+        }
+        if (delegation.recoveredBy) recovered = true;
+        if (isAttentionDelegation(delegation)) {
+          needsAttention = true;
+          if (!attentionReason && delegation.attentionReason?.trim()) {
+            attentionReason = delegation.attentionReason.trim();
+          }
+        }
+
+        for (const ask of delegation.openAsks ?? []) {
+          if (askSeen.has(ask.id)) continue;
+          askSeen.add(ask.id);
+          openAsks.push({
+            delegationId: delegation.id,
+            commodoreId: delegation.commodoreId,
+            commodoreAlias: delegation.commodoreAlias,
+            ask,
+          });
+        }
       }
 
       const delObjectives = delegationObjectives(delegation);
@@ -304,21 +319,23 @@ export function buildTaskCommodoreBranches(
 
       const summaryCandidate = delegation.summary?.trim() || null;
       const summaryTs = delegation.completedAt ?? delegation.updatedAt;
-      if (summaryCandidate && summaryTs >= directSummaryAt) {
-        directSummary = summaryCandidate;
-        directSummaryAt = summaryTs;
-      }
-
       const replyCandidate = delegation.latestReply?.trim() || null;
       const replyTs = delegation.latestReplyAt ?? delegation.updatedAt;
-      if (replyCandidate && replyTs >= latestReplyAt) {
-        latestReply = replyCandidate;
-        latestReplyAt = replyTs;
+
+      if (!excluded) {
+        if (summaryCandidate && summaryTs >= directSummaryAt) {
+          directSummary = summaryCandidate;
+          directSummaryAt = summaryTs;
+        }
+        if (replyCandidate && replyTs >= latestReplyAt) {
+          latestReply = replyCandidate;
+          latestReplyAt = replyTs;
+        }
       }
 
       const delAttentionReason = delegation.attentionReason?.trim() || null;
-      if (summaryCandidate || replyCandidate || delAttentionReason) {
-        const dedupKey = `${summaryCandidate ?? ""}\u0000${replyCandidate ?? ""}\u0000${delAttentionReason ?? ""}`;
+      if (excluded || summaryCandidate || replyCandidate || delAttentionReason) {
+        const dedupKey = `${excluded ? "ex" : "in"}\u0000${delegation.excludedByMessageSeq ?? ""}\u0000${summaryCandidate ?? ""}\u0000${replyCandidate ?? ""}\u0000${delAttentionReason ?? ""}`;
         if (!seenResultCopy.has(dedupKey)) {
           seenResultCopy.add(dedupKey);
           results.push({
@@ -328,6 +345,9 @@ export function buildTaskCommodoreBranches(
             attentionReason: delAttentionReason,
             status: effectiveStatus,
             recovered: Boolean(delegation.recoveredBy),
+            excluded,
+            ...(delegation.excludedAt !== undefined ? { excludedAt: delegation.excludedAt } : {}),
+            ...(delegation.excludedByMessageSeq !== undefined ? { excludedByMessageSeq: delegation.excludedByMessageSeq } : {}),
             hasObjectives: delObjectives.length > 0,
             at: summaryTs,
           });
@@ -348,6 +368,7 @@ export function buildTaskCommodoreBranches(
       delegations: list,
       status,
       recovered,
+      allExcluded,
       needsAttention: needsAttention || openAsks.length > 0,
       attentionReason,
       openAsks,
@@ -393,15 +414,16 @@ function isAttentionTask(task: AdmiralTask, branches: readonly TaskCommodoreBran
 
 function taskDotClass(task: AdmiralTask, attention: boolean, branches: readonly TaskCommodoreBranch[]): string {
   if (attention) {
-    const hasFailed = branches.some((b) => b.status === "failed" && !b.recovered);
+    const hasFailed = branches.some((b) => !b.allExcluded && b.status === "failed" && !b.recovered);
     return hasFailed ? "is-failed" : "is-attention";
   }
   if (task.status === "completed") return "is-complete";
-  if (task.status === "cancelled") return "is-cancelled";
+  if (task.status === "cancelled" || task.status === "closed") return "is-cancelled";
   return "is-working";
 }
 
 function branchDotClass(branch: TaskCommodoreBranch): string {
+  if (branch.allExcluded) return "is-cancelled";
   if (branch.status === "failed" && !branch.recovered) return "is-failed";
   if (branch.needsAttention || branch.openAsks.length > 0 || branch.status === "waiting_input") return "is-attention";
   if (branch.status === "completed") return "is-complete";
@@ -607,6 +629,27 @@ function AdmiralTaskDetailSheet({
     return item.kind === "unloaded" && entry?.kind === "message"
       ? [{ seq: entry.seq, text: entry.text, at: entry.at }] : [];
   });
+  const excludedSourceSeqs = useMemo(() => {
+    const set = new Set<number>();
+    for (const branch of branches) {
+      for (const res of branch.results) {
+        if (res.excluded && res.excludedByMessageSeq !== undefined) {
+          set.add(res.excludedByMessageSeq);
+        }
+      }
+    }
+    return set;
+  }, [branches]);
+  const revealSourceSeq = useCallback((seq: number) => {
+    setSectionsOpen((prev) => ({ ...prev, source: true }));
+    const missing = sourceMessages.some((item) => item.seq === seq && item.kind === "unloaded" && !retrieved.has(seq));
+    if (missing && more && !loading) {
+      void loadSources();
+    }
+    window.requestAnimationFrame(() => {
+      document.getElementById(`admiral-source-seq-${seq}`)?.scrollIntoView?.({ block: "nearest" });
+    });
+  }, [sourceMessages, retrieved, more, loading]);
 
   return (
     <CommandBoardSheetFrame
@@ -719,9 +762,11 @@ function AdmiralTaskDetailSheet({
                 <ul className="admiral-sheet-list" data-testid="admiral-detail-delegations-list">
                   {branches.map((branch) => {
                     const primaryDelegation = branch.delegations[0]!;
-                    const branchStatusText = branch.recovered && branch.status === "completed"
-                      ? t("admiral.status.recovered")
-                      : delegationStatusLabel(branch.status, language);
+                    const branchStatusText = branch.allExcluded
+                      ? t("admiral.status.excluded")
+                      : branch.recovered && branch.status === "completed"
+                        ? t("admiral.status.recovered")
+                        : delegationStatusLabel(branch.status, language);
                     return (
                       <li
                         key={branch.commodoreId}
@@ -807,14 +852,37 @@ function AdmiralTaskDetailSheet({
                         {branch.results.length > 0 ? (
                           <div className="admiral-sheet-results" data-testid="admiral-branch-results">
                             {branch.results.map((res) => (
-                              <div key={res.delegationId} className="admiral-sheet-result-entry">
-                                {res.attentionReason && res.attentionReason !== branch.attentionReason ? (
-                                  <p className="admiral-sheet-item-meta admiral-sheet-attention-copy">
+                              <div
+                                key={res.delegationId}
+                                className={`admiral-sheet-result-entry${res.excluded ? " is-excluded" : ""}`}
+                                data-delegation-excluded={res.excluded ? "true" : undefined}
+                              >
+                                {res.excluded ? (
+                                  <div className="admiral-sheet-excluded-row">
+                                    <span className="admiral-sheet-excluded-tag" data-testid="admiral-excluded-badge">
+                                      {t("admiral.status.excluded")}
+                                    </span>
+                                    {res.excludedByMessageSeq !== undefined ? (
+                                      <button
+                                        type="button"
+                                        className="admiral-sheet-item-action"
+                                        data-testid={`admiral-excluded-source-link-${res.excludedByMessageSeq}`}
+                                        onClick={() => revealSourceSeq(res.excludedByMessageSeq!)}
+                                      >
+                                        {t("admiral.rail.excludedSourceLink")}
+                                      </button>
+                                    ) : null}
+                                  </div>
+                                ) : null}
+                                {res.attentionReason && (res.excluded || res.attentionReason !== branch.attentionReason) ? (
+                                  <p className={`admiral-sheet-item-meta${res.excluded ? "" : " admiral-sheet-attention-copy"}`}>
                                     {attentionLabel(res.attentionReason, language)}
                                   </p>
                                 ) : null}
                                 {res.summary ? (
-                                  <p className="admiral-sheet-branch-copy">{res.summary}</p>
+                                  <p className={res.excluded ? "admiral-sheet-item-meta" : "admiral-sheet-branch-copy"}>
+                                    {res.summary}
+                                  </p>
                                 ) : null}
                                 {res.latestReply ? (
                                   <p className="admiral-sheet-item-meta">{res.latestReply}</p>
@@ -874,10 +942,17 @@ function AdmiralTaskDetailSheet({
             >
               <div className="admiral-source-list" data-testid="admiral-task-source-requests">
                 {resolvedSources.map((msg) => (
-                  <blockquote key={msg.seq} className="admiral-source-quote">
+                  <blockquote
+                    key={msg.seq}
+                    id={`admiral-source-seq-${msg.seq}`}
+                    data-source-seq={msg.seq}
+                    className="admiral-source-quote"
+                  >
                     <p className="admiral-source-quote-text">{msg.text}</p>
                     <footer className="admiral-source-quote-meta">
-                      {formatAdmiralRelativeTime(msg.at, language)}
+                      {excludedSourceSeqs.has(msg.seq)
+                        ? `${t("admiral.status.excluded")} · ${formatAdmiralRelativeTime(msg.at, language)}`
+                        : formatAdmiralRelativeTime(msg.at, language)}
                     </footer>
                   </blockquote>
                 ))}
@@ -1117,8 +1192,13 @@ export function AdmiralActivityPanel({ language }: AdmiralActivityPanelProps) {
       commodoreObjectiveMap,
       liveObjectivesById,
     );
+    const sourceSeqs = [...task.sourceMessageSeqs];
+    for (const delegationId of task.delegationIds) {
+      const excludedSeq = delegationsById.get(delegationId)?.excludedByMessageSeq;
+      if (excludedSeq !== undefined) sourceSeqs.push(excludedSeq);
+    }
     const sourceMessages = resolveTaskSourceMessages(
-      task.sourceMessageSeqs,
+      sourceSeqs,
       snap.transcript,
       clearedThrough,
     );
@@ -1214,7 +1294,9 @@ export function AdmiralActivityPanel({ language }: AdmiralActivityPanelProps) {
     [candidateRows],
   );
   const recentRows = useMemo(
-    () => candidateRows.filter((row) => !row.attention && (row.task.status === "completed" || row.task.status === "cancelled")),
+    () => candidateRows.filter((row) =>
+      !row.attention && (row.task.status === "completed" || row.task.status === "cancelled" || row.task.status === "closed"),
+    ),
     [candidateRows],
   );
 
@@ -1359,7 +1441,9 @@ export function AdmiralActivityPanel({ language }: AdmiralActivityPanelProps) {
             {branches.map((branch) => {
               const firstAsk = branch.openAsks[0];
               const directPreview = branch.objectives.length === 0
-                ? (attentionLabel(branch.attentionReason, language) || branch.directSummary || branch.latestReply || delegationStatusLabel(branch.status, language))
+                ? (branch.allExcluded
+                  ? t("admiral.status.excluded")
+                  : (attentionLabel(branch.attentionReason, language) || branch.directSummary || branch.latestReply || delegationStatusLabel(branch.status, language)))
                 : null;
               return (
                 <li

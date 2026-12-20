@@ -47,12 +47,12 @@ export interface AdmiralSteerQuote {
 
 const MAX_TIMEOUT_MS = 2_147_483_647;
 
-/** 켜둔 화면에서 완료·취소 태스크가 24시간 경계를 넘는 가장 가까운 시점까지의 대기 시간(ms). */
+/** 켜둔 화면에서 완료·취소·종료 태스크가 24시간 경계를 넘는 가장 가까운 시점까지의 대기 시간(ms). */
 export function nextAdmiralTaskExpiryDelayMs(tasks: readonly AdmiralTask[], now = Date.now()): number | null {
   let nearest: number | null = null;
   for (const task of tasks) {
     if (!isTaskVisibleByDefault(task, now)) continue;
-    if (task.status !== "completed" && task.status !== "cancelled") continue;
+    if (task.status !== "completed" && task.status !== "cancelled" && task.status !== "closed") continue;
     const settledAt = task.completedAt ?? task.updatedAt;
     const remaining = settledAt + ADMIRAL_TASK_RECENT_MS - now;
     if (remaining <= 0) continue;

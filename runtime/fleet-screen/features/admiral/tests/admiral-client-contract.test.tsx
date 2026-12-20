@@ -592,5 +592,52 @@ describe("admiral client state, ask answering, proactive report, and @-reference
     expect(sourceBox?.textContent).toContain("인증 흐름 전체 점검하고 고쳐줘");
     expect(sourceBox?.textContent).not.toContain("지워진 이전 요청");
     expect(host.querySelector('[data-testid="admiral-source-cleared-note"]')).not.toBeNull();
+
+    // 9. Excluded failed delegation stays failed in raw status but is shown as "범위에서 제외",
+    // does not trigger attention or pollute latest Commodore result, links to excludedByMessageSeq,
+    // and sole-excluded "closed" tasks filter as finished rather than attention.
+    const delExcluded: AdmiralDelegation = {
+      id: "del-excluded",
+      taskId: "task-closed",
+      commodoreId: "comm-3",
+      commodoreAlias: "마루",
+      request: "불필요한 하위 작업",
+      status: "failed",
+      needsAttention: false,
+      attentionReason: "commodore_turn_failed",
+      summary: "실패한 구 요약",
+      excludedAt: baseNow + 6000,
+      excludedByMessageSeq: 12,
+      createdAt: baseNow,
+      updatedAt: baseNow + 6000,
+    };
+    const closedTask: AdmiralTask = {
+      id: "task-closed",
+      title: "철회된 하위 점검",
+      description: "사용자 요청으로 범위에서 제외됨",
+      emoji: "🚫",
+      delegationIds: ["del-excluded"],
+      sourceMessageSeqs: [10],
+      status: "closed",
+      createdAt: baseNow,
+      updatedAt: baseNow + 6000,
+      completedAt: baseNow + 6000,
+    };
+    emit({ op: "transcript", entry: { seq: 12, at: baseNow + 6000, kind: "message", text: "그 작업은 빼고 진행해" } });
+    emit({
+      op: "state",
+      state: makeState({
+        tasks: [closedTask],
+        historyCount: 0,
+        delegations: [delExcluded],
+        clearedThrough: 5,
+      }),
+    });
+    act(() => { openAdmiralTaskDetail("task-closed", false); });
+    expect(host.querySelector('[data-admiral-task-item="task-closed"]')?.classList.contains("is-attention")).toBe(false);
+    expect(host.querySelector('[data-admiral-task-item="task-closed"]')?.textContent).toContain("범위에서 제외");
+    expect(host.querySelector('[data-testid="admiral-excluded-badge"]')?.textContent).toBe("범위에서 제외");
+    expect(host.querySelector('[data-testid="admiral-excluded-source-link-12"]')).not.toBeNull();
+    expect(host.querySelector('[data-source-seq="12"]')?.textContent).toContain("그 작업은 빼고 진행해");
   });
 });

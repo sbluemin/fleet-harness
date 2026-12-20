@@ -626,6 +626,23 @@
   gap: 2px;
 }
 
+.admiral-sheet-result-entry.is-excluded {
+  opacity: 0.78;
+}
+
+.admiral-sheet-excluded-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.admiral-sheet-excluded-tag {
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium, 500);
+  color: var(--text-tertiary);
+}
+
 .admiral-sheet-branch-copy {
   margin: 0;
   font-size: var(--t-xs);
