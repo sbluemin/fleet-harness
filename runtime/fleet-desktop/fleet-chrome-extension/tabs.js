@@ -56,7 +56,7 @@ const currentTabByParticipant = new Map();
 
 /**
  * Each action refreshes the overlay entry. Preview identity lasts until control is released.
- * @type {Map<number, { owner: string, participant: string, groupKey: string, restrictToGroup: boolean, previewId: symbol, label: string, cursor: { x: number, y: number, kind: string } | null, overlayActive: boolean, overlayReason: string | null }>}
+ * @type {Map<number, { owner: string, participant: string, groupKey: string, restrictToGroup: boolean, previewId: symbol, label: string, cursor: { x: number, y: number, kind: string } | null, overlayActive: boolean, overlayReason: string | null, overlaySync?: Promise<void> | null }>}
  */
 const controlByChromeTab = new Map();
 
@@ -406,11 +406,48 @@ async function ensureAiGroupForTab(caller, input, rec = null, creating = false) 
   });
 }
 
+function overlayBlockReason({ url, pendingUrl, status }) {
+  if (!url || url === "about:blank") {
+    if (pendingUrl) return isRestrictedUrl(pendingUrl) ? "restricted_page" : "loading";
+    if (!url && status === "loading") return "loading";
+  }
+  return isRestrictedUrl(url) ? "restricted_page" : null;
+}
+
+// A navigation or a new controller can supersede an injection while its favicon settles.
+function refreshControlOverlay(tab, entry, cursor = entry.cursor) {
+  const { id, url, favIconUrl } = tab;
+  const reason = overlayBlockReason(tab);
+  if (reason) {
+    entry.overlaySync = null;
+    entry.overlayActive = false;
+    entry.overlayReason = reason;
+    return;
+  }
+  const pending = Promise.all([
+    syncOverlay(id, { url, label: entry.label, x: cursor?.x, y: cursor?.y, kind: cursor?.kind ?? "move" }),
+    applyActiveFavicon(id, { url, favIconUrl }),
+  ]).then(([sync]) => {
+    const current = controlByChromeTab.get(id);
+    if (!current) {
+      void removeOverlay(id);
+      void restoreFavicon(id);
+      return;
+    }
+    if (current !== entry) return;
+    if (entry.overlaySync !== pending) return entry.overlaySync;
+    entry.overlayActive = sync.active;
+    entry.overlayReason = sync.active ? null : (sync.reason ?? "overlay_failed");
+  });
+  entry.overlaySync = pending;
+  return pending;
+}
+
 async function acquireControlAndOverlay(caller, rec, requireSelection = false) {
   const { owner, participant, groupKey } = caller;
-  const tab = await chrome.tabs.get(rec.chromeTabId);
+  let tab = await chrome.tabs.get(rec.chromeTabId);
   assertAccess(caller, rec, tab);
-  const { id: chromeTabId, url } = tab;
+  const { id: chromeTabId } = tab;
   assertTabControlAvailable(chromeTabId, owner, participant);
   if (requireSelection) assertPageSelected(caller, rec, tab);
   // Replace control atomically before waiting on any overlay scripts.
@@ -431,36 +468,23 @@ async function acquireControlAndOverlay(caller, rec, requireSelection = false) {
   };
   controlByChromeTab.set(chromeTabId, entry);
   persistedControls.delete(chromeTabId);
-  await releasing;
+  // The new tab may have committed and fired onUpdated while the old tab ran cleanup.
+  const released = await releasing;
+  if (released > 0) tab = await getChromeTabSafe(chromeTabId);
   if (controlByChromeTab.get(chromeTabId) !== entry) throw new Error("chrome_control_released");
-
-  const pendingUrl = typeof tab.pendingUrl === "string" ? tab.pendingUrl : "";
-  const isInitialLoad = (!url || url === "about:blank") && pendingUrl.length > 0 && !isRestrictedUrl(pendingUrl);
-  if (isInitialLoad) {
-    entry.overlayActive = false;
-    entry.overlayReason = "loading";
+  if (!tab) {
+    dropTabRecord(chromeTabId);
     updateActiveGroupCache();
-    void persistSessionState();
-    return entry;
+    await persistSessionState();
+    throw new Error("tab_closed");
   }
-
-  const [sync] = await Promise.all([
-    syncOverlay(chromeTabId, {
-      url,
-      label,
-      x: entry.cursor?.x,
-      y: entry.cursor?.y,
-      kind: entry.cursor?.kind ?? "move",
-    }),
-    applyActiveFavicon(chromeTabId, { url, favIconUrl: tab.favIconUrl }),
-  ]);
-  if (controlByChromeTab.get(chromeTabId) !== entry) {
-    void removeOverlay(chromeTabId);
-    void restoreFavicon(chromeTabId);
-    throw new Error("chrome_control_released");
+  if (!canAccess(caller, rec, tab)) {
+    await releaseParticipantTabControl(owner, participant);
+    await persistSessionState();
+    throw new Error("chrome_tab_outside_group");
   }
-  entry.overlayActive = sync.active;
-  entry.overlayReason = sync.active ? null : (sync.reason ?? "overlay_failed");
+  await refreshControlOverlay(tab, entry);
+  if (controlByChromeTab.get(chromeTabId) !== entry) throw new Error("chrome_control_released");
   updateActiveGroupCache();
   void persistSessionState();
   return entry;
@@ -824,39 +848,8 @@ async function handlePageAction(caller, action, input) {
       throw new Error("chrome_tab_outside_group");
     }
     if (controlByChromeTab.get(tab.id) !== control) throw new Error("chrome_control_released");
-    if (cursor) {
-      control.cursor = { x: cursor.x, y: cursor.y, kind: cursor.kind };
-      const [sync] = await Promise.all([
-        syncOverlay(tab.id, {
-          url: latestTab?.url,
-          x: cursor.x,
-          y: cursor.y,
-          kind: cursor.kind,
-          label: control.label,
-        }),
-        latestTab && !isRestrictedUrl(latestTab.url ?? "")
-          ? applyActiveFavicon(tab.id, { url: latestTab.url, favIconUrl: latestTab.favIconUrl })
-          : Promise.resolve(),
-      ]);
-      control.overlayActive = sync.active;
-      control.overlayReason = sync.active ? null : (sync.reason ?? "overlay_failed");
-    } else {
-      // After navigation or DOM replacement, re-ensure overlay and favicon are still present.
-      if (latestTab && !isRestrictedUrl(latestTab.url ?? "")) {
-        const [sync] = await Promise.all([
-          syncOverlay(tab.id, {
-            url: latestTab.url,
-            label: control.label,
-          }),
-          applyActiveFavicon(tab.id, { url: latestTab.url, favIconUrl: latestTab.favIconUrl }),
-        ]);
-        control.overlayActive = sync.active;
-        control.overlayReason = sync.active ? null : (sync.reason ?? "overlay_failed");
-      } else if (latestTab && isRestrictedUrl(latestTab.url ?? "")) {
-        control.overlayActive = false;
-        control.overlayReason = "restricted_page";
-      }
-    }
+    if (cursor) control.cursor = { x: cursor.x, y: cursor.y, kind: cursor.kind };
+    if (latestTab) await refreshControlOverlay(latestTab, control, cursor ?? null);
 
     await persistSessionState();
     return value;
@@ -1085,32 +1078,9 @@ function installChromeListeners() {
         void releaseParticipantTabControl(ctrl.owner, ctrl.participant);
         return;
       }
-      const url = typeof changeInfo?.url === "string" ? changeInfo.url : tab?.url;
-      if (typeof url === "string" && isRestrictedUrl(url)) {
-        ctrl.overlayActive = false;
-        ctrl.overlayReason = "restricted_page";
-        return;
-      }
-      if (changeInfo?.status === "complete") {
-        void Promise.all([
-          syncOverlay(tabId, {
-            url,
-            label: ctrl.label,
-            x: ctrl.cursor?.x,
-            y: ctrl.cursor?.y,
-            kind: ctrl.cursor?.kind ?? "move",
-          }),
-          applyActiveFavicon(tabId, { url, favIconUrl: tab?.favIconUrl }),
-        ]).then(([sync]) => {
-          const latest = controlByChromeTab.get(tabId);
-          if (!latest || latest !== ctrl) {
-            void removeOverlay(tabId);
-            void restoreFavicon(tabId);
-            return;
-          }
-          latest.overlayActive = sync.active;
-          latest.overlayReason = sync.active ? null : (sync.reason ?? "overlay_failed");
-        });
+      const updated = { ...tab, id: tabId, ...changeInfo };
+      if (changeInfo?.status === "complete" || overlayBlockReason(updated)) {
+        void refreshControlOverlay(updated, ctrl);
       }
     });
   }
