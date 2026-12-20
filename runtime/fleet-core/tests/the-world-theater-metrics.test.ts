@@ -223,6 +223,29 @@ describe("createTheaterMetricsScanner — bounded Git pulse & containment", () =
     });
     reloaded.dispose();
 
+    // 5b. Symlinked the-world directory must be refused on write without touching external target.
+    const outsideDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "fleet-world-outside-")));
+    tempDirs.push(outsideDir);
+    const outsideSentinel = path.join(outsideDir, "state.json");
+    fs.writeFileSync(outsideSentinel, JSON.stringify({ sentinel: true }), "utf8");
+    const symlinkConsoleDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "fleet-world-symroot-")));
+    tempDirs.push(symlinkConsoleDir);
+    fs.symlinkSync(outsideDir, path.join(symlinkConsoleDir, "the-world"));
+    const symFeature = createTheWorldFeature({
+      isEnabled: () => true,
+      consoleDataDir: symlinkConsoleDir,
+      events,
+      listCommodoreTheaters: () => [],
+      http: httpPort,
+      security,
+    });
+    const symStateRoute = symFeature.routes.find((r) => r.path === THE_WORLD_STATE_PATH)!;
+    nextBody = { weatherMode: "snow" };
+    await symStateRoute.handler({ req: fakeReq("POST"), res: fakeRes(), pathname: THE_WORLD_STATE_PATH });
+    expect(writes.at(-1)).toEqual({ status: 409, body: { error: "world_state_path_invalid" } });
+    expect(JSON.parse(fs.readFileSync(outsideSentinel, "utf8"))).toEqual({ sentinel: true });
+    symFeature.dispose();
+
     // 6. Commodore world.giftHat atomic merge, santa rejection, ifUnset guard, and corrupt world field fallback.
     const entities = createCommodoreEntities(path.join(tmpBase, "commodore"), (p) => `th:${path.basename(p)}`);
     const cid = entities.create();

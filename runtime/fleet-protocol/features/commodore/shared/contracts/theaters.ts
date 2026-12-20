@@ -1,4 +1,4 @@
-import type { CommodoreRunStatus, CommodoreWorldState } from "./types.js";
+import type { CommodoreRunStatus, CommodoreStateView, CommodoreWorldState } from "./types.js";
 import type { CommodoreSidebarLayout } from "./sidebar-layout.js";
 import type { WorldAdmiralHat } from "../../../workspace/shared/avatars.js";
 
@@ -47,6 +47,7 @@ export interface CommodoreWorldInput {
   readonly giftHat: WorldAdmiralHat | null;
   readonly ifUnset?: boolean;
 }
+export type CommodoreWorldResponse = CommodoreStateView & { readonly changed: boolean };
 export const COMMODORE_ROUTES = {
   list: "/api/v1/commodore/list",
   order: "/api/v1/commodore/order",

@@ -23,25 +23,83 @@ export interface TheWorldStateStoreOptions {
   readonly now?: () => number;
 }
 
-function writeFileAtomic(filePath: string, content: string): void {
-  const dir = path.dirname(filePath);
-  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const tmp = path.join(dir, `.${path.basename(filePath)}.${process.pid}.${randomUUID()}.tmp`);
-  fs.writeFileSync(tmp, content, { encoding: "utf8", mode: 0o600 });
-  fs.renameSync(tmp, filePath);
-}
-
-function readContainedJsonRecord(dir: string, filePath: string): Record<string, unknown> | null {
+function assertContainedDir(consoleDataDir: string, dir: string, filePath: string): string {
+  const rootStat = fs.lstatSync(consoleDataDir);
+  if (!rootStat.isDirectory() || rootStat.isSymbolicLink()) {
+    throw new Error("world_state_path_invalid");
+  }
+  const realRoot = fs.realpathSync(consoleDataDir);
+  let dirExists = false;
   try {
     const dirStat = fs.lstatSync(dir);
+    if (!dirStat.isDirectory() || dirStat.isSymbolicLink()) {
+      throw new Error("world_state_path_invalid");
+    }
+    dirExists = true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+      throw error instanceof Error && error.message === "world_state_path_invalid"
+        ? error
+        : new Error("world_state_path_invalid");
+    }
+  }
+  if (!dirExists) {
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const createdStat = fs.lstatSync(dir);
+    if (!createdStat.isDirectory() || createdStat.isSymbolicLink()) {
+      throw new Error("world_state_path_invalid");
+    }
+  }
+  const realDir = fs.realpathSync(dir);
+  const relDir = path.relative(realRoot, realDir);
+  if (!relDir || relDir.startsWith("..") || path.isAbsolute(relDir)) {
+    throw new Error("world_state_path_invalid");
+  }
+  try {
+    const fileStat = fs.lstatSync(filePath);
+    if (!fileStat.isFile() || fileStat.isSymbolicLink()) {
+      throw new Error("world_state_path_invalid");
+    }
+    const realFile = fs.realpathSync(filePath);
+    const relFile = path.relative(realDir, realFile);
+    if (!relFile || relFile.startsWith("..") || path.isAbsolute(relFile)) {
+      throw new Error("world_state_path_invalid");
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+      throw error instanceof Error && error.message === "world_state_path_invalid"
+        ? error
+        : new Error("world_state_path_invalid");
+    }
+  }
+  return realDir;
+}
+
+function writeFileAtomicContained(consoleDataDir: string, filePath: string, content: string): void {
+  const dir = path.dirname(filePath);
+  const realDir = assertContainedDir(consoleDataDir, dir, filePath);
+  const target = path.join(realDir, path.basename(filePath));
+  const tmp = path.join(realDir, `.${path.basename(filePath)}.${process.pid}.${randomUUID()}.tmp`);
+  fs.writeFileSync(tmp, content, { encoding: "utf8", mode: 0o600 });
+  fs.renameSync(tmp, target);
+}
+
+function readContainedJsonRecord(consoleDataDir: string, dir: string, filePath: string): Record<string, unknown> | null {
+  try {
+    const rootStat = fs.lstatSync(consoleDataDir);
+    if (!rootStat.isDirectory() || rootStat.isSymbolicLink()) return null;
+    const realRoot = fs.realpathSync(consoleDataDir);
+    const dirStat = fs.lstatSync(dir);
     if (!dirStat.isDirectory() || dirStat.isSymbolicLink()) return null;
+    const realDir = fs.realpathSync(dir);
+    const relDir = path.relative(realRoot, realDir);
+    if (!relDir || relDir.startsWith("..") || path.isAbsolute(relDir)) return null;
     const stat = fs.lstatSync(filePath);
     if (!stat.isFile() || stat.isSymbolicLink()) return null;
-    const realDir = fs.realpathSync(dir);
     const realFile = fs.realpathSync(filePath);
     const rel = path.relative(realDir, realFile);
     if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) return null;
-    const parsed: unknown = JSON.parse(fs.readFileSync(filePath, "utf8"));
+    const parsed: unknown = JSON.parse(fs.readFileSync(realFile, "utf8"));
     if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return null;
     return parsed as Record<string, unknown>;
   } catch {
@@ -51,11 +109,12 @@ function readContainedJsonRecord(dir: string, filePath: string): Record<string, 
 
 export function createTheWorldStateStore(options: TheWorldStateStoreOptions) {
   const now = options.now ?? Date.now;
-  const dir = path.join(options.consoleDataDir, "the-world");
+  const consoleDataDir = options.consoleDataDir;
+  const dir = path.join(consoleDataDir, "the-world");
   const stateFile = path.join(dir, "state.json");
 
   const loadSnapshot = (): { readonly state: TheWorldPersistedState; readonly persisted: boolean } => {
-    const raw = readContainedJsonRecord(dir, stateFile);
+    const raw = readContainedJsonRecord(consoleDataDir, dir, stateFile);
     if (!raw || raw.version !== THE_WORLD_STATE_VERSION) {
       return {
         state: {
@@ -92,13 +151,13 @@ export function createTheWorldStateStore(options: TheWorldStateStoreOptions) {
   let snapshot = loadSnapshot();
 
   const persistState = (next: TheWorldPersistedState): void => {
-    const rawDisk = readContainedJsonRecord(dir, stateFile);
+    const rawDisk = readContainedJsonRecord(consoleDataDir, dir, stateFile);
     const merged: Record<string, unknown> = (
       rawDisk !== null && rawDisk.version === THE_WORLD_STATE_VERSION
     )
       ? { ...rawDisk, ...next }
       : { ...next };
-    writeFileAtomic(stateFile, JSON.stringify(merged, null, 2));
+    writeFileAtomicContained(consoleDataDir, stateFile, JSON.stringify(merged, null, 2));
     snapshot = { state: next, persisted: true };
   };
 

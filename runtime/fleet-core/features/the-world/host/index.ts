@@ -155,20 +155,29 @@ export function createTheWorldFeature(deps: TheWorldFeatureDeps) {
       deps.http.writeJson(res, 400, { error: "invalid_request" });
       return true;
     }
-    const { response, changed } = stateStore.setState(
-      { weatherMode: parsed.data.weatherMode },
-      parsed.data.ifUnset ? { ifUnset: true } : undefined,
-    );
-    if (changed && deps.events) {
-      const event: TheWorldEvent = {
-        op: "state",
-        state: response.state,
-        persisted: response.persisted,
-        updatedAt: response.updatedAt,
-      };
-      deps.events.publish(THE_WORLD_CHANNEL, event);
+    try {
+      const { response, changed } = stateStore.setState(
+        { weatherMode: parsed.data.weatherMode },
+        parsed.data.ifUnset ? { ifUnset: true } : undefined,
+      );
+      if (changed && deps.events) {
+        const event: TheWorldEvent = {
+          op: "state",
+          state: response.state,
+          persisted: response.persisted,
+          updatedAt: response.updatedAt,
+        };
+        deps.events.publish(THE_WORLD_CHANNEL, event);
+      }
+      deps.http.writeJson(res, 200, response);
+    } catch (error) {
+      const code = error instanceof Error ? error.message : "world_state_write_failed";
+      if (code === "world_state_path_invalid") {
+        deps.http.writeJson(res, 409, { error: code });
+      } else {
+        deps.http.writeJson(res, 500, { error: "world_state_write_failed" });
+      }
     }
-    deps.http.writeJson(res, 200, response);
     return true;
   };
 

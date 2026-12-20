@@ -8,7 +8,7 @@ import {
 } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import {
   COMMODORE_ROUTES,
-  type CommodoreTheaterResponse,
+  type CommodoreWorldResponse,
 } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
 import type { CommodoreEvent } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import {
@@ -1315,9 +1315,9 @@ async function persistCommodoreGiftToServer(
       ),
     });
     if (!res.ok || bucket.disposed) return;
-    const data = await res.json() as CommodoreTheaterResponse;
-    if (data?.commodore?.world && "giftHat" in data.commodore.world) {
-      applyCommodoreGiftToBucket(server, bucket, commodoreId, data.commodore.world.giftHat ?? null);
+    const data = await res.json() as CommodoreWorldResponse;
+    if (data?.state?.world && "giftHat" in data.state.world) {
+      applyCommodoreGiftToBucket(server, bucket, commodoreId, data.state.world.giftHat ?? null);
     }
   } catch {
     // 네트워크·읽기 전용·404 환경에서는 로컬 상태를 유지한다.
