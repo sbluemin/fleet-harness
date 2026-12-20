@@ -5,6 +5,38 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [1.360.0] - 2026-12-20
+
+### fleet-console
+
+#### Added
+- Admiral brings results and decisions from delegated work into your chat, where you can open linked objectives and answer the right Commodore directly.
+- Type @ in Admiral chat to select a Commodore, objective, plugin, tool or browser tab by name.
+- Admiral can use tools and skills from installed Fleet plugins directly, with or without an @ mention.
+- Admiral can now search prior conversations, inspect surrounding original messages, trace grounded delegation outcomes, and start fresh sessions with a compact ongoing-work summary.
+- Follow each request Admiral delegates as one task in Activity, with the Commodores involved, progress on their objectives, questions and results. Completed tasks stay visible for 24 hours and remain searchable afterward.
+- Commodores can organize memories into categories that fit their work. Existing memories and links stay in place.
+
+#### Changed
+- Let Admiral view, interact with, and close your tabs in the Fleet Browser default space while preserving manual control locks and user ownership.
+- Show the current tab label and browser tab number in the @ tab picker when multiple tabs share a title so you can distinguish matching tabs without exposing URL paths or query strings.
+- You can now message Commodores directly even when Admiral mode is on.
+- Surface Fleet Chrome disconnection status, one-click Settings shortcuts, Cmd+K and Settings search entries, a reconnection checklist with return-to-work focus restoration, localized Korean chips, and seamless in-session tool resumption after reconnecting without restarting Commodore or Admiral sessions.
+
+#### Fixed
+- Commodore chats now identify messages from the Admiral by name and crown instead of showing them as your own.
+- Keep Chrome preview cards and enlarged views open when a response is briefly delayed.
+
+### fleet-desktop
+
+#### Changed
+- Update Fleet Chrome to see separate tab groups named for each Commodore and the Admiral, keep Commanders and members inside their Commodore's group, and show a Fleet favicon on Chrome's tab strip while an agent controls a tab before restoring the original icon.
+
+### fleet-mobile
+
+#### Added
+- Update the app to see your Commodore's new memory categories alongside the original four.
+
 ## [1.359.0] - 2026-12-19
 
 ### fleet-console
