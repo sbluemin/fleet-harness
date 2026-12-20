@@ -996,16 +996,18 @@ describe("experimental Admiral feature contract", () => {
   });
 
   it("wires star voice prompt with OpenUI guide, rotates session on language change, attaches browser scope, reports context usage, and runs scheduled routines", async () => {
+    vi.useFakeTimers();
     const dir = makeTempDir();
     const events = createEventBus();
     const harness = createHttpHarness();
-    const experiments: ConsoleExperimentSettings = { ...DEFAULT_EXPERIMENT_SETTINGS, admiral: true };
+    let experiments: ConsoleExperimentSettings = { ...DEFAULT_EXPERIMENT_SETTINGS, admiral: true };
 
     const capturedSessions: {
       readonly systemPrompt: string;
       readonly browserScopeId?: string;
     }[] = [];
     const sentPrompts: string[] = [];
+    let duringTurn: (() => Promise<void>) | undefined;
     let capturedTools: readonly ConsoleMcpTool[] = [];
 
     const fakeAgentHost: ConsoleResidentAgentHost = {
@@ -1018,6 +1020,7 @@ describe("experimental Admiral feature contract", () => {
         return {
           send: async (input) => {
             sentPrompts.push(typeof input === "string" ? input : JSON.stringify(input));
+            await duringTurn?.();
             options.onEvent?.({ kind: "thinking", text: "Checking starlight route." });
             options.onEvent?.({ kind: "tool-start", id: "tool_u1", name: "admiral_list_routines", input: {} });
             const listRoutinesTool = capturedTools.find((t) => t.name === "admiral_list_routines")!;
@@ -1096,7 +1099,7 @@ describe("experimental Admiral feature contract", () => {
     await msgRoute.handler({ req: harness.req("POST"), res: harness.res(), pathname: ADMIRAL_API_PATHS.message });
     await admiral.runtime.waitForIdle();
     // Allow async contextUsage() microtask to settle.
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await vi.advanceTimersByTimeAsync(10);
 
     expect(admiral.store.transcriptRead().entries[0]).toMatchObject({
       kind: "message", text, references: [
@@ -1169,20 +1172,48 @@ describe("experimental Admiral feature contract", () => {
     expect(harness.writes.at(-1)?.status).toBe(200);
     expect((harness.writes.at(-1)?.body as AdmiralStateView).routines).toHaveLength(0);
 
-    // Scheduled `once` routine fires automatically and wakes Admiral.
+    // Missed routines share one turn on re-enable. A routine cannot answer on the person's behalf.
     const promptsBefore = sentPrompts.length;
+    const hour = 60 * 60_000;
+    const start = Date.now();
     await upsertTool.execute({
       name: "Quick check",
       task: "Verify deployment health",
-      schedule: { kind: "once", at: Date.now() + 25 },
+      schedule: { kind: "once", at: start + hour },
     }, toolCtx);
-    await new Promise((resolve) => setTimeout(resolve, 60));
+    await upsertTool.execute({
+      name: "Hourly check",
+      task: "Review incidents",
+      schedule: { kind: "every", minutes: 60 },
+    }, toolCtx);
+    experiments = { ...experiments, admiral: false };
+    await admiral.runtime.syncEnabled(false);
+    await vi.advanceTimersByTimeAsync(2 * hour + 1);
+    expect(sentPrompts).toHaveLength(promptsBefore);
+
+    let answer: unknown;
+    duringTurn = async () => {
+      answer = await capturedTools.find((t) => t.name === "admiral_answer_commodore_ask")!.execute({
+        askId: "ask", answers: [{ questionId: "q", selectedOptionIds: ["a"], text: "" }],
+      }, toolCtx);
+    };
+    experiments = { ...experiments, admiral: true };
+    await admiral.runtime.syncEnabled(true);
+    await vi.advanceTimersByTimeAsync(1);
     await admiral.runtime.waitForIdle();
-    expect(sentPrompts.length).toBeGreaterThan(promptsBefore);
+    expect(sentPrompts).toHaveLength(promptsBefore + 1);
     expect(sentPrompts.at(-1)).toContain("Quick check");
     expect(sentPrompts.at(-1)).toContain("Verify deployment health");
-    // One-shot routine is cleared after running.
-    expect(admiral.runtime.stateView().routines).toHaveLength(0);
+    expect(sentPrompts.at(-1)).toContain("Review incidents");
+    expect(answer).toMatchObject({ structuredContent: { error: "human_answer_required" } });
+    const resumed = admiral.runtime.stateView();
+    expect(resumed.routines).toMatchObject([{ name: "Hourly check", lastRunAt: expect.any(Number) }]);
+    expect(resumed.run.routineNextRuns).toEqual({ [resumed.routines[0]!.id]: start + 3 * hour });
+    await vi.advanceTimersByTimeAsync(start + 3 * hour - Date.now());
+    await admiral.runtime.waitForIdle();
+    expect(sentPrompts).toHaveLength(promptsBefore + 2);
+    expect(sentPrompts.at(-1)).toContain("Review incidents");
+    expect(sentPrompts.at(-1)).not.toContain("Quick check");
 
     await admiral.dispose();
   });
