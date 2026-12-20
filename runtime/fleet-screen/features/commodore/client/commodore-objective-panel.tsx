@@ -615,8 +615,8 @@ export function ObjectivePanelShell({
     }
     : undefined;
   const columnStyle: CSSProperties | undefined = isDrawerViewport
-    ? drawerStyle
-    : { width: `${widthSplit.effectiveWidth}px` };
+    ? (accent || drawerStyle ? { ...accent, ...drawerStyle } : undefined)
+    : { ...accent, width: `${widthSplit.effectiveWidth}px` };
 
   const panelElement = (
     <div
@@ -664,7 +664,6 @@ export function ObjectivePanelShell({
         role="tabpanel"
         aria-labelledby={goalsTabId}
         className={`commodore-objective-panel workspace-avatar-panel${isDrawerViewport ? " is-drawer" : ""}`}
-        style={accent}
         data-objective-panel=""
         data-testid={testId}
         data-drawer={isDrawerViewport ? "true" : undefined}
@@ -763,9 +762,7 @@ export function CommanderObjectivePanel({
   const readLive = useCallback(() => findAnyObjective(objectiveId), [objectiveId]);
   const liveObjective = useSyncExternalStore(subscribeObjectiveOrFinished, readLive, readLive);
   const resolvedCommodoreId = liveObjective?.commodoreId ?? commodoreId;
-  const accent = useAvatarAccent(
-    resolvedCommodoreId ? commodoreAvatarKey(resolvedCommodoreId) : objectiveRecordAvatarKey(objectiveId),
-  );
+  const accent = useAvatarAccent(objectiveRecordAvatarKey(objectiveId));
   const visible = isCommanderObjectivePanelVisible(isDrawerViewport);
   const focus = panelState.detailFocus?.objectiveId === objectiveId ? panelState.detailFocus : undefined;
 
