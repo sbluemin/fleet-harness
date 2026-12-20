@@ -1,0 +1,32 @@
+.tfi-stage.fleet-chrome-intro {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  align-content: center;
+  gap: 16px;
+  padding: 24px 16px;
+  aspect-ratio: auto;
+  min-height: 220px;
+}
+
+.fleet-chrome-intro > div {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  text-align: center;
+  text-wrap: balance;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+  font-size: var(--t-base);
+}
+
+.fleet-chrome-intro svg {
+  width: 44px;
+  height: 44px;
+  margin-bottom: 4px;
+}
+
+.fleet-chrome-intro span {
+  color: var(--text-secondary);
+  line-height: 1.5;
+}
