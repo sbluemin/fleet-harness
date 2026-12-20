@@ -1381,29 +1381,92 @@ it("creates a work tab only in the chosen chat’s space and leaves a personal b
 
 it("keeps composer tab references in the conversation owner’s space as browser state changes", async () => {
   const { useComposerTools } = await import("../../commodore/client/composer-tools.js");
+  const { composerToolItems } = await import("../../commodore/client/composer-tool-items.js");
+  const { composerT } = await import("../../execution/client/composer-primitives/messages.js");
   const { publishBrowserEngine, readBrowserEngineBody } = await import("./browser-engine.js");
-  const first = { id: "one", spaceId: `commodore:${CMD_1}`, title: "Docs", url: "https://docs.example.com/private?token=secret", favicon: "https://icons.example.com/private" };
-  const current = { ...first, id: "two", title: "Home", favicon: "javascript:alert(1)" };
-  const other = { ...first, id: "other", spaceId: `commodore:${CMD_2}` };
-  const state = { browserId: "global", available: true, activeTabId: current.id, tabs: [first, other, { ...other, id: "manual", spaceId: "default" }, current] };
+  const docA = { id: "doc-a", spaceId: `commodore:${CMD_1}`, title: "Docs", url: "https://docs.example.com/private?token=secret", displayNumber: 2, favicon: "https://icons.example.com/private" };
+  const docB = { ...docA, id: "doc-b", displayNumber: 5, favicon: "javascript:alert(1)" };
+  const uniqueHome = { id: "home", spaceId: `commodore:${CMD_1}`, title: "Home", url: "https://docs.example.com/home", displayNumber: 3, favicon: null };
+  const urlTabA = { id: "url-a", spaceId: `commodore:${CMD_1}`, title: "https://docs.example.com/secret-a?token=alpha", url: "https://docs.example.com/secret-a?token=alpha", displayNumber: 7, favicon: null };
+  const urlTabB = { id: "url-b", spaceId: `commodore:${CMD_1}`, title: "https://docs.example.com/secret-b?token=beta", url: "https://docs.example.com/secret-b?token=beta", displayNumber: 9, favicon: null };
+  const blankA = { id: "blank-a", spaceId: `commodore:${CMD_1}`, title: "", url: "about:blank", displayNumber: 10, favicon: null };
+  const blankB = { id: "blank-b", spaceId: `commodore:${CMD_1}`, title: "chrome://settings/passwords", url: "chrome://settings/passwords", displayNumber: 11, favicon: null };
+  const other = { id: "other", spaceId: `commodore:${CMD_2}`, title: "Home", url: "https://docs.example.com/other", displayNumber: 1, favicon: null };
+  const state = {
+    browserId: "global",
+    available: true,
+    activeTabId: docB.id,
+    tabs: [docA, other, { ...other, id: "manual", spaceId: "default" }, docB, uniqueHome, urlTabA, urlTabB, blankA, blankB],
+  };
   let finishStatus!: (response: Response) => void;
   const pendingStatus = new Promise<Response>((resolve) => { finishStatus = resolve; });
   setupManagedDesktop(async (path) => path.endsWith("/state") ? Response.json(state) : pendingStatus);
   publishBrowserEngine(readBrowserEngineBody(state)!);
+  let latestTools: ReturnType<typeof useComposerTools> | null = null;
   function Probe() {
-    const { tabs, computer } = useComposerTools(CMD_1, true);
-    return <output title={computer.disabledReason ?? ""}>{JSON.stringify(tabs)}</output>;
+    const tools = useComposerTools(CMD_1, true);
+    latestTools = tools;
+    return <output title={tools.computer.disabledReason ?? ""}>{JSON.stringify(tools.tabs)}</output>;
   }
   const node = mount(<Probe />);
   await flushMicrotasks();
   const tabs = () => JSON.parse(node.textContent!);
   expect(tabs()).toEqual([
-    { id: "two", title: "Home", domain: "docs.example.com" },
-    { id: "one", title: "Docs", domain: "docs.example.com", faviconUrl: expect.stringMatching(/^fake-media:\/\/srv-local\/api\/v1\/browser\/objectives\/global\/favicon\?tabId=one/) },
+    { id: "doc-b", title: "Docs", domain: "docs.example.com", active: true, disambiguator: 5 },
+    { id: "doc-a", title: "Docs", domain: "docs.example.com", active: false, disambiguator: 2, faviconUrl: expect.stringMatching(/^fake-media:\/\/srv-local\/api\/v1\/browser\/objectives\/global\/favicon\?tabId=doc-a/) },
+    { id: "home", title: "Home", domain: "docs.example.com", active: false },
+    { id: "url-a", title: "docs.example.com", domain: "docs.example.com", active: false, disambiguator: 7 },
+    { id: "url-b", title: "docs.example.com", domain: "docs.example.com", active: false, disambiguator: 9 },
+    { id: "blank-a", title: "Untitled tab", domain: "", active: false, disambiguator: 10 },
+    { id: "blank-b", title: "Untitled tab", domain: "", active: false, disambiguator: 11 },
   ]);
-  expect(node.textContent).not.toContain("private");
-  act(() => emitChannel("browser:state", { ...state, tabs: [other, { ...current, title: "Updated" }] }));
-  expect(tabs()).toMatchObject([{ id: "two", title: "Updated" }]);
+  // No sensitive path, query, or non-http URL leaks into tab projections or deck items.
+  expect(node.textContent).not.toMatch(/private|secret|token=|passwords/);
+  const pickedInline: Array<{ id: string; label: string }> = [];
+  const deckTabs = composerToolItems(latestTools!, composerT("en"), new Set(), false, (ref) => pickedInline.push({ id: ref.id, label: ref.label })).tabs[0]!.items;
+  expect(deckTabs.map(({ id, label, value }) => ({ id, label, value }))).toEqual([
+    { id: "tab:doc-b", label: "Docs", value: "Current tab · Tab 5" },
+    { id: "tab:doc-a", label: "Docs", value: "Tab 2" },
+    { id: "tab:home", label: "Home", value: undefined },
+    { id: "tab:url-a", label: "docs.example.com", value: "Tab 7" },
+    { id: "tab:url-b", label: "docs.example.com", value: "Tab 9" },
+    { id: "tab:blank-a", label: "Untitled tab", value: "Tab 10" },
+    { id: "tab:blank-b", label: "Untitled tab", value: "Tab 11" },
+  ]);
+  for (const item of deckTabs) {
+    expect([item.label, item.desc, item.value, item.title, item.ariaLabel, item.searchText].join(" ")).not.toMatch(/private|secret|token=|passwords/);
+    item.onSelect?.();
+  }
+  expect(pickedInline).toEqual([
+    { id: "doc-b", label: "Docs · Tab 5" },
+    { id: "doc-a", label: "Docs · Tab 2" },
+    { id: "home", label: "Home" },
+    { id: "url-a", label: "docs.example.com · Tab 7" },
+    { id: "url-b", label: "docs.example.com · Tab 9" },
+    { id: "blank-a", label: "Untitled tab · Tab 10" },
+    { id: "blank-b", label: "Untitled tab · Tab 11" },
+  ]);
+
+  // Switching active tab moves it first without changing disambiguators; closing a duplicate clears disambiguator on the sole survivor.
+  act(() => emitChannel("browser:state", { ...state, activeTabId: docA.id }));
+  expect(tabs()[0]).toMatchObject({ id: "doc-a", active: true, disambiguator: 2 });
+  act(() => emitChannel("browser:state", { ...state, activeTabId: docB.id, tabs: [other, docB] }));
+  expect(tabs()).toEqual([{ id: "doc-b", title: "Docs", domain: "docs.example.com", active: true }]);
+
+  // Legacy projection without displayNumber keeps stable registry numbers across close.
+  const leg1 = { id: "leg-1", spaceId: `commodore:${CMD_1}`, title: "Legacy", url: "https://example.com/1", favicon: null };
+  const leg2 = { id: "leg-2", spaceId: `commodore:${CMD_1}`, title: "Legacy", url: "https://example.com/2", favicon: null };
+  const leg3 = { id: "leg-3", spaceId: `commodore:${CMD_1}`, title: "Legacy", url: "https://example.com/3", favicon: null };
+  act(() => emitChannel("browser:state", { ...state, activeTabId: leg2.id, tabs: [leg1, leg2, leg3] }));
+  const leg2Num = tabs().find((tab: { id: string }) => tab.id === "leg-2").disambiguator;
+  const leg3Num = tabs().find((tab: { id: string }) => tab.id === "leg-3").disambiguator;
+  expect(leg2Num).not.toBe(leg3Num);
+  act(() => emitChannel("browser:state", { ...state, activeTabId: leg2.id, tabs: [leg2, leg3] }));
+  expect(tabs().map((tab: { id: string; disambiguator?: number }) => [tab.id, tab.disambiguator])).toEqual([
+    ["leg-2", leg2Num],
+    ["leg-3", leg3Num],
+  ]);
+
   act(() => emitChannel("browser:state", { ...state, activeTabId: other.id, tabs: [other] }));
   expect(tabs()).toEqual([]);
 
@@ -1414,7 +1477,7 @@ it("keeps composer tab references in the conversation owner’s space as browser
   const connection = createFakeServerConnection({
     id: "srv-next", status: "open",
     onRequest: (path) => Response.json(path.endsWith("/state")
-      ? { ...state, tabs: [{ ...first, title: "New Console" }] }
+      ? { ...state, tabs: [{ ...docA, title: "New Console" }] }
       : { ...ready, missingPermissions: ["accessibility"] }),
   });
   const server = createServerStore({ connection, screenStorage: storage.storage });
