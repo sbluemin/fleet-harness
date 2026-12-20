@@ -2178,21 +2178,16 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
       ];
       let memory = "";
       try { memory = deps.store.memory.index(commodoreId); } catch { /* 목차 없이 도구로 읽는다. */ }
-      let recent: string[] = [];
-      try {
-        recent = deps.store.transcriptRead(commodoreId, { limit: 40 }).entries
-          .flatMap((entry) => entry.kind === "message" && !entry.admiralDelegationId ? [`person: ${entry.text}`] : entry.kind === "text" && !entry.admiralDelegationId ? [`you: ${entry.text}`] : [])
-          .slice(-8).map((line) => line.replace(/\s+/g, " ").slice(0, 240));
-      } catch { /* 꼬리 없이 묻는다. */ }
       return {
         cwd, model, ...(coordinates.effort ? { effort: coordinates.effort } : {}),
         systemPrompt: commodoreSystemPrompt(state.alias ?? "Commodore", resolveLanguage(commodoreId), { commodoreId, alias: state.alias, ...(voice ? { voice } : {}), ...(state.description.text ? { description: state.description.text } : {}) }),
         additionalDirectories: [...new Set(theaters.flatMap(({ root }) => (root ? [root] : [])))],
+        theaters: theaters.flatMap(({ theaterId, label, root }) => (root ? [{ theaterId, label, root }] : [])),
         tools,
         prompt: admiralQueryPrompt(query, {
           memory: memoryNote(memory),
           theaters: `Current added Theaters: ${JSON.stringify(theaters.map(({ theaterId, label, root }) => ({ theaterId, label, ...(root ? { root } : { available: false }) })))}`,
-          alias: aliasNote(state.alias), recent,
+          alias: aliasNote(state.alias),
         }),
       };
     },

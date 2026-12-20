@@ -2115,19 +2115,20 @@ describe("experimental Admiral feature contract", () => {
       acceptsMessage: () => true,
       assertWritable: () => undefined,
       spec: async (id, query) => ({
-        cwd: commodoreDir, model: "opus", systemPrompt: "Keeper", additionalDirectories: [theaterDir],
+        cwd: commodoreDir, model: "opus", systemPrompt: "Keeper", additionalDirectories: [theaterDir], theaters: [{ theaterId: "th-1", label: "theater", root: theaterDir }],
         tools: [
           ...createCommodoreTools({ commodoreId: id, theaterRoot: commodoreDir, store: commodoreStore, onDelegationReport: () => undefined }),
           ...createCommodoreManagementTools({ stopping: () => false, list: () => [], create: () => { throw new Error("unexpected"); },
             message: (input) => input.to === "admiral" ? runner.reply(id, input) : { delivered: true } }),
         ],
-        prompt: admiralQueryPrompt(query, { memory: "", theaters: "", alias: "", recent: [] }),
+        prompt: admiralQueryPrompt(query, { memory: "", theaters: "", alias: "" }),
       }),
     });
 
     const admiralPrompts: string[] = [];
     let admiralTools: readonly ConsoleMcpTool[] = [];
     let asked: { queryId?: string; status?: string } = {};
+    let failNextAnswer = true;
     const admiral = createAdmiralFeature({
       consoleDataDir: dir, events, http: harness.http, security: harness.security,
       experiments: { read: () => ({ ...DEFAULT_EXPERIMENT_SETTINGS, admiral: true }) },
@@ -2149,7 +2150,9 @@ describe("experimental Admiral feature contract", () => {
             const result = await admiralTools.find((tool) => tool.name === "admiral_ask_commodore")!.execute({ commodoreId, question: "How often are tasks deleted?" }, { cwd: dir });
             asked = (result as { structuredContent: typeof asked }).structuredContent;
           }
-          options.onEvent?.({ kind: "result", isError: false, source: "message" });
+          const failed = failNextAnswer && prompt.includes("[Commodore answer");
+          if (failed) failNextAnswer = false;
+          options.onEvent?.({ kind: "result", isError: failed, source: "message" });
         }, steer: () => false, cancel: () => undefined, dispose: async () => undefined } as never;
       } },
     });
@@ -2176,7 +2179,7 @@ describe("experimental Admiral feature contract", () => {
     const call = (name: string, args: object) => queryTools[name]!.execute(args, { cwd: commodoreDir }) as Promise<{ isError?: boolean; structuredContent?: { error?: string } }>;
     expect((await call("memory", { action: "list" })).isError).toBe(false);
     // Theater 읽기 도구 — 루트 안만, 검색은 file:line, 밖(../·링크)은 거절.
-    expect((await call("theater_files", { action: "search", pattern: "admiral_task_recent_ms" })).structuredContent).toMatchObject({ matches: ["src/store.ts:2: const ADMIRAL_TASK_RECENT_MS = 86_400_000;"] });
+    expect((await call("theater_files", { action: "search", pattern: "admiral_task_recent_ms" })).structuredContent).toMatchObject({ theaterId: "th-1", matches: ["src/store.ts:2: const ADMIRAL_TASK_RECENT_MS = 86_400_000;"] });
     for (const args of [{ action: "read", path: "../secret.txt" }, { action: "read", path: "escape.txt" }, { action: "list", path: ".." }]) {
       expect((await call("theater_files", args)).structuredContent?.error).toBe("outside_theater");
     }
@@ -2195,6 +2198,12 @@ describe("experimental Admiral feature contract", () => {
     await vi.advanceTimersByTimeAsync(0);
     await admiral.runtime.waitForIdle();
     expect(admiralPrompts.at(-1)).toContain("[Commodore answer");
+    // 전달 턴이 실패하면 전달 확정하지 않고 다시 전한다.
+    const readLedger = () => JSON.parse(fs.readFileSync(path.join(dir, "admiral", "commodore-questions.json"), "utf8")) as { questions: { status: string; answer?: string; notifiedAt?: number }[] };
+    expect(readLedger().questions[0]?.notifiedAt).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(30_000);
+    await admiral.runtime.waitForIdle();
+    expect(readLedger().questions[0]?.notifiedAt).toEqual(expect.any(Number));
     expect(admiralPrompts.at(-1)).toContain("store.ts:812");
     query.finish();
 
@@ -2204,7 +2213,7 @@ describe("experimental Admiral feature contract", () => {
     await vi.advanceTimersByTimeAsync(QUESTION_TTL_MS + 1);
     await admiral.runtime.waitForIdle();
     expect(admiralPrompts.at(-1)).toContain('"status":"expired"');
-    const ledger = JSON.parse(fs.readFileSync(path.join(dir, "admiral", "commodore-questions.json"), "utf8")) as { questions: { status: string; answer?: string }[] };
+    const ledger = readLedger();
     expect(ledger.questions.map((row) => row.status)).toEqual(["answered", "expired"]);
     expect(ledger.questions[0]?.answer).toBe(answer);
 

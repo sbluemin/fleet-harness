@@ -63,7 +63,7 @@ export function admiralQueryTools(tools: readonly ConsoleMcpTool[], queryId: str
 }
 
 /** 질문 전용 래퍼 — 사람의 메시지·위임과 섞이지 않게 한다. 근거와 간결함, 회신 경로를 여기서만 지시한다. */
-export function admiralQueryPrompt(query: AdmiralQuery, context: { readonly memory: string; readonly theaters: string; readonly alias: string; readonly recent: readonly string[] }): string {
+export function admiralQueryPrompt(query: AdmiralQuery, context: { readonly memory: string; readonly theaters: string; readonly alias: string }): string {
   return [
     `[Admiral question · read-only · queryId ${query.queryId}]`,
     "The Admiral (the person's agent) asks you a question about your Theaters or Fleet behavior. This is not the person's message, a delegation, or a task: create nothing, change nothing. Writes are refused.",
@@ -72,7 +72,6 @@ export function admiralQueryPrompt(query: AdmiralQuery, context: { readonly memo
     context.memory,
     context.theaters,
     context.alias,
-    ...(context.recent.length ? ["Your recent 1:1 conversation (reference only):", ...context.recent.map((line) => `- ${line}`)] : []),
     "Question:",
     `> ${query.question.replaceAll("\n", "\n> ")}`,
   ].filter(Boolean).join("\n\n");
@@ -84,6 +83,8 @@ export interface AdmiralQuerySessionSpec {
   readonly effort?: AgentEffort;
   readonly systemPrompt: string;
   readonly additionalDirectories: readonly string[];
+  /** 읽기 도구가 닿는 Theater — theaterId 로 고른다. */
+  readonly theaters: readonly { readonly theaterId: string; readonly label: string; readonly root: string }[];
   /** 사령관 세션과 같은 원천의 커스텀 도구 — 여기서 읽기 전용으로 좁힌다. */
   readonly tools: readonly ConsoleMcpTool[];
   readonly prompt: string;
@@ -106,7 +107,7 @@ export function admiralQuerySessionOptions(commodoreId: string, query: AdmiralQu
     tools: {
       builtins: [...ADMIRAL_QUERY_BUILTINS],
       // 런타임 검색 도구가 없는 질의 세션(agy·codex 읽기 전용)도 Theater 를 읽게 하는 Fleet 읽기 도구 — 질의 세션에만 싣는다.
-      custom: [{ name: FLEET_COMMODORE_TOOL_GROUP, tools: [...admiralQueryTools(spec.tools, query.queryId), createTheaterFilesTool(spec.additionalDirectories)], alwaysLoad: true }],
+      custom: [{ name: FLEET_COMMODORE_TOOL_GROUP, tools: [...admiralQueryTools(spec.tools, query.queryId), createTheaterFilesTool(spec.theaters)], alwaysLoad: true }],
     },
   };
 }

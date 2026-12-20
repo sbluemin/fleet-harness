@@ -41,13 +41,12 @@ function globMatcher(glob: string | undefined): (relative: string) => boolean {
 const isBinary = (bytes: Buffer) => bytes.subarray(0, 8192).includes(0);
 const clip = (line: string) => (line.length > THEATER_FILES_LIMITS.lineChars ? `${line.slice(0, THEATER_FILES_LIMITS.lineChars)}…` : line);
 
-export function createTheaterFilesTool(roots: readonly string[]): ConsoleMcpTool {
-  const theaters = roots.map((root) => ({ root, label: path.basename(root) || root }));
+export function createTheaterFilesTool(theaters: readonly { readonly theaterId: string; readonly label: string; readonly root: string }[]): ConsoleMcpTool {
   const { $schema: _drop, ...inputSchema } = z.toJSONSchema(input, { target: "draft-7" }) as Record<string, unknown>;
 
   /** Theater 와 그 안의 시작 경로 — 밖이면 null. */
   const resolve = (theater: string | undefined, relative: string | undefined) => {
-    const target = theater === undefined ? theaters[0] : theaters.find((row) => row.label === theater);
+    const target = theater === undefined ? theaters[0] : theaters.find((row) => row.theaterId === theater);
     if (!target) return null;
     const absolute = relative === undefined || relative === "" || relative === "." ? target.root : inside(target.root, relative);
     if (!absolute || !staysInside(target.root, absolute)) return null;
@@ -76,7 +75,7 @@ export function createTheaterFilesTool(roots: readonly string[]): ConsoleMcpTool
 
   return {
     name: "theater_files",
-    description: "Read-only Theater files: list{path?}, search{pattern (literal, case-insensitive), path?, glob?}, read{path, offset?, limit?}. Paths are relative to the Theater root; theater is its label when there are several.",
+    description: "Read-only Theater files: list{path?}, search{pattern (literal, case-insensitive), path?, glob?}, read{path, offset?, limit?}. Paths are relative to the Theater root; theater is a theaterId (default: the first).",
     inputSchema,
     async execute(raw) {
       const parsed = input.safeParse(raw ?? {});
@@ -85,7 +84,7 @@ export function createTheaterFilesTool(roots: readonly string[]): ConsoleMcpTool
       if (!theaters.length) return refuse("theater_unavailable");
       const target = resolve(call.theater, call.path);
       if (!target) return refuse("outside_theater");
-      const base = { theater: target.label, ...(theaters.length > 1 ? { theaters: theaters.map((row) => row.label) } : {}) };
+      const base = { theaterId: target.theaterId, ...(theaters.length > 1 ? { theaters: theaters.map(({ theaterId, label }) => ({ theaterId, label })) } : {}) };
       try {
         if (call.action === "read") {
           const stat = await fs.promises.stat(target.absolute);

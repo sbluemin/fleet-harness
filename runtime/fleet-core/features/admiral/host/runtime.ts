@@ -164,13 +164,15 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
   let textBuffer = "";
   let thinkingBuffer = "";
   let sessionImageBase64Bytes = 0;
-  const pendingQueue: { prompt: string; human: boolean; sourceMessageSeq?: number; images?: AdmiralMessageImages; done?: () => void }[] = [];
+  const pendingQueue: { prompt: string; human: boolean; sourceMessageSeq?: number; images?: AdmiralMessageImages; done?: (delivered: boolean) => void }[] = [];
   const clearQueue = () => {
     for (const { images, done } of pendingQueue.splice(0)) {
       if (images) deps.attachments?.release("admiral", images.messageId);
-      done?.();
+      done?.(false);
     }
   };
+  /** 직전 runSingleTurn 이 정상 결말(ok)로 끝났는가 — 큐 항목의 전달 확정에 쓴다. */
+  let lastTurnOk = false;
   let questions: CommodoreQuestions | null = null;
   let activeReport: ReportBatch = [];
   let activeHuman = false;
@@ -698,6 +700,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
 
   const runSingleTurn = async (promptText: string, human: boolean, batch: ReportBatch = [], sourceMessageSeq?: number, images?: AdmiralMessageImages) => {
     const turnId = `adm_${randomUUID()}`;
+    lastTurnOk = false;
     activeTurnId = turnId;
     activeSourceMessageSeq = sourceMessageSeq;
     activeReport = batch;
@@ -808,6 +811,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
         appendTranscript({ kind: "result", outcome: "cancelled", turnId });
       } else {
         phase = "idle";
+        lastTurnOk = true;
         if (turnText.length && !outdatedReport()) {
           const text = turnText.join("\n\n");
           if (batch.length) {
@@ -875,8 +879,9 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
         while ((pendingQueue.length || reportDue) && !disposed && !stopping && deps.isEnabled()) {
           const next = pendingQueue.shift();
           if (next) {
-            try { await runSingleTurn(next.prompt, next.human, [], next.sourceMessageSeq, next.images); }
-            finally { if (next.images) deps.attachments?.release("admiral", next.images.messageId); next.done?.(); }
+            let delivered = false;
+            try { await runSingleTurn(next.prompt, next.human, [], next.sourceMessageSeq, next.images); delivered = lastTurnOk; }
+            finally { if (next.images) deps.attachments?.release("admiral", next.images.messageId); next.done?.(delivered); }
           } else {
             reportDue = false;
             const batch = deps.store.pendingReports()

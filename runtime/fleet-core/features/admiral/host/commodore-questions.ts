@@ -15,6 +15,9 @@ export const MAX_PENDING_QUESTIONS = 4;
 export const MAX_QUESTION_CHARS = 2_000;
 export const QUESTION_TTL_MS = 10 * 60_000;
 const MAX_KEPT = 50;
+/** 실패·취소된 전달 턴의 재시도 — 같은 결말을 이만큼 시도한 뒤에는 전달한 것으로 닫는다(무한 재시도 방지). */
+const MAX_DELIVERY_ATTEMPTS = 3;
+const DELIVERY_RETRY_MS = 30_000;
 const KEEP_SETTLED_MS = 24 * 60 * 60_000;
 export const COMMODORE_QUESTIONS_FILE = "commodore-questions.json";
 
@@ -38,8 +41,8 @@ export interface AdmiralCommodoreQuestion {
 export interface CommodoreQuestionsDeps {
   readonly dataDir: string;
   readonly commodores: Pick<AdmiralCommodorePort, "askCommodore" | "connectQueryInbox">;
-  /** 결과 전달 턴을 큐에 넣는다. `done`은 그 턴이 끝난 뒤 부른다. */
-  readonly wake: (prompt: string, done: () => void) => void;
+  /** 결과 전달 턴을 큐에 넣는다. `done`은 그 턴이 끝난 뒤, 정상 결말이었는지와 함께 부른다. */
+  readonly wake: (prompt: string, done: (delivered: boolean) => void) => void;
   /** 자동 보고 등 도구를 쓰면 안 되는 턴. */
   readonly blocked: () => boolean;
   readonly now?: () => number;
@@ -64,6 +67,9 @@ export function createCommodoreQuestions(deps: CommodoreQuestionsDeps) {
   let items: AdmiralCommodoreQuestion[] = load();
   let timer: ReturnType<typeof setTimeout> | null = null;
   let notifying = false;
+  /** 전달 턴 시도 수(메모리) — 재시작하면 미전달 결말은 처음부터 다시 전한다. */
+  const attempts = new Map<string, number>();
+  let retryTimer: ReturnType<typeof setTimeout> | null = null;
   let disposed = false;
 
   function load(): AdmiralCommodoreQuestion[] {
@@ -97,13 +103,22 @@ export function createCommodoreQuestions(deps: CommodoreQuestionsDeps) {
     if (!ready.length) return;
     notifying = true;
     const ids = new Set(ready.map((row) => row.id));
-    deps.wake(commodoreQuestionPrompt(ready), () => {
+    deps.wake(commodoreQuestionPrompt(ready), (delivered) => {
       notifying = false;
       if (disposed) return;
-      const at = now();
-      items = items.map((row) => (ids.has(row.id) ? { ...row, notifiedAt: at } : row));
-      save();
-      notify();
+      const exhausted = new Set([...ids].filter((id) => {
+        const tries = (attempts.get(id) ?? 0) + 1;
+        attempts.set(id, tries);
+        return delivered || tries >= MAX_DELIVERY_ATTEMPTS;
+      }));
+      if (exhausted.size) {
+        const at = now();
+        items = items.map((row) => (exhausted.has(row.id) ? { ...row, notifiedAt: at } : row));
+        for (const id of exhausted) attempts.delete(id);
+        save();
+      }
+      if (delivered) notify();
+      else if (!retryTimer) { retryTimer = setTimeout(() => { retryTimer = null; notify(); }, DELIVERY_RETRY_MS); retryTimer.unref?.(); }
     });
   };
 
@@ -184,6 +199,7 @@ export function createCommodoreQuestions(deps: CommodoreQuestionsDeps) {
     dispose() {
       disposed = true;
       if (timer) clearTimeout(timer);
+      if (retryTimer) clearTimeout(retryTimer);
       disconnect?.();
     },
   };
