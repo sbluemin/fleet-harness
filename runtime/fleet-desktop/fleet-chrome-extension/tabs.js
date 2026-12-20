@@ -9,6 +9,7 @@
  */
 
 import { capturePreview, releaseTabState, runAction } from "./actions.js";
+import { applyActiveFavicon, forgetFaviconState, restoreFavicon } from "./favicon.js";
 import { isRestrictedUrl, removeOverlay, syncOverlay } from "./overlay.js";
 
 const VALID_GROUP_COLORS = new Set([
@@ -59,6 +60,13 @@ const currentTabByParticipant = new Map();
  */
 const controlByChromeTab = new Map();
 
+/**
+ * Controlled tabs remembered across an MV3 service-worker restart so release/disconnect
+ * still removes stale overlays and restores favicons.
+ * @type {Map<number, { owner: string, participant: string, groupKey: string }>}
+ */
+const persistedControls = new Map();
+
 /** groupKey -> { groupId, groupLabel, taskTitle, title, color } */
 const groupByKey = new Map();
 
@@ -89,10 +97,15 @@ function normalizeParticipant(participant) {
 
 function taskName(raw, label) {
   let name = typeof raw === "string" ? raw.trim() : "";
+  const candidates = [label, "Fleet", "플릿"].filter(Boolean);
   while (name) {
-    const prefix = [label, "Fleet"].find((part) => part && name.startsWith(part) && /^\s*(?:·|$)/u.test(name.slice(part.length)));
+    const lower = name.toLowerCase();
+    const prefix = candidates.find((part) => {
+      const partLower = part.toLowerCase();
+      return lower.startsWith(partLower) && /^\s*(?:[·\-:|]|$)/u.test(name.slice(part.length));
+    });
     if (!prefix) break;
-    name = name.slice(prefix.length).replace(/^\s*·\s*/u, "");
+    name = name.slice(prefix.length).replace(/^\s*[·\-:|]\s*/u, "");
   }
   return Array.from(name).slice(0, MAX_GROUP_TITLE_LENGTH).join("");
 }
@@ -146,12 +159,20 @@ async function persistSessionState() {
   const storage = globalThis.chrome?.storage?.session;
   if (!storage || typeof storage.set !== "function") return;
   try {
+    const controlled = new Map();
+    for (const [tabId, entry] of persistedControls.entries()) {
+      controlled.set(tabId, { tabId, owner: entry.owner, participant: entry.participant, groupKey: entry.groupKey });
+    }
+    for (const [tabId, entry] of controlByChromeTab.entries()) {
+      controlled.set(tabId, { tabId, owner: entry.owner, participant: entry.participant, groupKey: entry.groupKey });
+    }
     await storage.set({
       [SESSION_STATE_KEY]: {
         nextOpaqueSeq,
         tabs: Array.from(tabsByOpaque.values()),
         groups: Array.from(groupByKey.entries()),
         participants: Array.from(currentTabByParticipant.entries()),
+        controlledTabs: Array.from(controlled.values()),
         lastActiveGroupTitle,
       },
     });
@@ -217,6 +238,23 @@ async function ensureSessionLoaded() {
         }
       }
     }
+    if (Array.isArray(saved.controlledTabs)) {
+      for (const entry of saved.controlledTabs) {
+        if (
+          entry &&
+          typeof entry.tabId === "number" &&
+          typeof entry.owner === "string" &&
+          typeof entry.participant === "string" &&
+          !controlByChromeTab.has(entry.tabId)
+        ) {
+          persistedControls.set(entry.tabId, {
+            owner: entry.owner,
+            participant: entry.participant,
+            groupKey: typeof entry.groupKey === "string" ? entry.groupKey : entry.owner,
+          });
+        }
+      }
+    }
     if (typeof saved.lastActiveGroupTitle === "string") {
       lastActiveGroupTitle = saved.lastActiveGroupTitle;
     }
@@ -248,9 +286,11 @@ function getOrCreateTabRecord(chromeTabId) {
 
 function dropTabRecord(chromeTabId) {
   releaseTabState(chromeTabId);
+  forgetFaviconState(chromeTabId);
   const opaqueId = opaqueByChrome.get(chromeTabId);
   opaqueByChrome.delete(chromeTabId);
   controlByChromeTab.delete(chromeTabId);
+  persistedControls.delete(chromeTabId);
   tabQueues.delete(chromeTabId);
   if (opaqueId) {
     tabsByOpaque.delete(opaqueId);
@@ -385,41 +425,62 @@ async function acquireControlAndOverlay(caller, rec, requireSelection = false) {
     overlayReason: null,
   };
   controlByChromeTab.set(chromeTabId, entry);
+  persistedControls.delete(chromeTabId);
   await releasing;
   if (controlByChromeTab.get(chromeTabId) !== entry) throw new Error("chrome_control_released");
 
-  const sync = await syncOverlay(chromeTabId, {
-    url,
-    label,
-    x: entry.cursor?.x,
-    y: entry.cursor?.y,
-    kind: entry.cursor?.kind ?? "move",
-  });
-  if (controlByChromeTab.get(chromeTabId) !== entry) throw new Error("chrome_control_released");
+  const [sync] = await Promise.all([
+    syncOverlay(chromeTabId, {
+      url,
+      label,
+      x: entry.cursor?.x,
+      y: entry.cursor?.y,
+      kind: entry.cursor?.kind ?? "move",
+    }),
+    applyActiveFavicon(chromeTabId, { url, favIconUrl: tab.favIconUrl }),
+  ]);
+  if (controlByChromeTab.get(chromeTabId) !== entry) {
+    void removeOverlay(chromeTabId);
+    void restoreFavicon(chromeTabId);
+    throw new Error("chrome_control_released");
+  }
   entry.overlayActive = sync.active;
   entry.overlayReason = sync.active ? null : (sync.reason ?? "overlay_failed");
   updateActiveGroupCache();
+  void persistSessionState();
   return entry;
 }
 
 async function releaseParticipantTabControl(owner, participant, keepTabIds = null, groupKey = null) {
-  const toRelease = [];
-  for (const [chromeTabId, ctrl] of controlByChromeTab.entries()) {
+  const toRelease = new Set();
+  const matches = (ctrl) => {
     const matchesOwner = groupKey ? ctrl.groupKey === groupKey : owner === "*" || ctrl.owner === owner;
     const matchesParticipant = participant === "*" || ctrl.participant === participant;
-    if (matchesOwner && matchesParticipant && (!keepTabIds || !keepTabIds.has(chromeTabId))) {
-      toRelease.push(chromeTabId);
+    return matchesOwner && matchesParticipant;
+  };
+  for (const [chromeTabId, ctrl] of controlByChromeTab.entries()) {
+    if (matches(ctrl) && (!keepTabIds || !keepTabIds.has(chromeTabId))) {
+      toRelease.add(chromeTabId);
     }
   }
+  for (const [chromeTabId, ctrl] of persistedControls.entries()) {
+    if (matches(ctrl) && (!keepTabIds || !keepTabIds.has(chromeTabId))) {
+      toRelease.add(chromeTabId);
+    }
+  }
+  const deferFaviconSettle = Boolean(keepTabIds && keepTabIds.size > 0);
   await Promise.all(
-    toRelease.map(async (chromeTabId) => {
+    Array.from(toRelease).map(async (chromeTabId) => {
       controlByChromeTab.delete(chromeTabId);
+      persistedControls.delete(chromeTabId);
       releaseTabState(chromeTabId);
       await removeOverlay(chromeTabId);
+      if (deferFaviconSettle) void restoreFavicon(chromeTabId);
+      else await restoreFavicon(chromeTabId);
     }),
   );
   updateActiveGroupCache();
-  return toRelease.length;
+  return toRelease.size;
 }
 
 function formatTabSummary(tab, rec, owner, participant, groupTitles) {
@@ -714,29 +775,66 @@ async function handlePageAction(caller, action, input) {
     }
     const control = await acquireControlAndOverlay(caller, rec, true);
 
-    const rawResult = await runAction(tab.id, action, input ?? {});
+    let rawResult;
+    try {
+      rawResult = await runAction(tab.id, action, input ?? {});
+    } catch (err) {
+      const latestTab = await getChromeTabSafe(tab.id);
+      if (
+        controlByChromeTab.get(tab.id) === control
+        && (!latestTab || !canAccess(caller, rec, latestTab) || isRestrictedUrl(latestTab.url ?? ""))
+      ) {
+        controlByChromeTab.delete(tab.id);
+        persistedControls.delete(tab.id);
+        releaseTabState(tab.id);
+        void removeOverlay(tab.id);
+        void restoreFavicon(tab.id);
+        updateActiveGroupCache();
+        await persistSessionState();
+      }
+      throw err;
+    }
     const { value, cursor } = extractCursorMeta(rawResult);
     const latestTab = await getChromeTabSafe(tab.id);
-    if (latestTab) assertAccess(caller, rec, latestTab);
+    if (latestTab && !canAccess(caller, rec, latestTab)) {
+      if (controlByChromeTab.get(tab.id) === control) {
+        controlByChromeTab.delete(tab.id);
+        persistedControls.delete(tab.id);
+        releaseTabState(tab.id);
+        await removeOverlay(tab.id);
+        void restoreFavicon(tab.id);
+        updateActiveGroupCache();
+        await persistSessionState();
+      }
+      throw new Error("chrome_tab_outside_group");
+    }
     if (controlByChromeTab.get(tab.id) !== control) throw new Error("chrome_control_released");
     if (cursor) {
       control.cursor = { x: cursor.x, y: cursor.y, kind: cursor.kind };
-      const sync = await syncOverlay(tab.id, {
-        url: latestTab?.url,
-        x: cursor.x,
-        y: cursor.y,
-        kind: cursor.kind,
-        label: control.label,
-      });
+      const [sync] = await Promise.all([
+        syncOverlay(tab.id, {
+          url: latestTab?.url,
+          x: cursor.x,
+          y: cursor.y,
+          kind: cursor.kind,
+          label: control.label,
+        }),
+        latestTab && !isRestrictedUrl(latestTab.url ?? "")
+          ? applyActiveFavicon(tab.id, { url: latestTab.url, favIconUrl: latestTab.favIconUrl })
+          : Promise.resolve(),
+      ]);
       control.overlayActive = sync.active;
       control.overlayReason = sync.active ? null : (sync.reason ?? "overlay_failed");
     } else {
-      // After navigation or DOM replacement, re-ensure overlay is still present.
+      // After navigation or DOM replacement, re-ensure overlay and favicon are still present.
       if (latestTab && !isRestrictedUrl(latestTab.url ?? "")) {
-        const sync = await syncOverlay(tab.id, {
-          url: latestTab.url,
-          label: control.label,
-        });
+        const [sync] = await Promise.all([
+          syncOverlay(tab.id, {
+            url: latestTab.url,
+            label: control.label,
+          }),
+          applyActiveFavicon(tab.id, { url: latestTab.url, favIconUrl: latestTab.favIconUrl }),
+        ]);
         control.overlayActive = sync.active;
         control.overlayReason = sync.active ? null : (sync.reason ?? "overlay_failed");
       } else if (latestTab && isRestrictedUrl(latestTab.url ?? "")) {
@@ -903,15 +1001,22 @@ function installChromeListeners() {
         return;
       }
       if (changeInfo?.status === "complete") {
-        void syncOverlay(tabId, {
-          url,
-          label: ctrl.label,
-          x: ctrl.cursor?.x,
-          y: ctrl.cursor?.y,
-          kind: ctrl.cursor?.kind ?? "move",
-        }).then((sync) => {
+        void Promise.all([
+          syncOverlay(tabId, {
+            url,
+            label: ctrl.label,
+            x: ctrl.cursor?.x,
+            y: ctrl.cursor?.y,
+            kind: ctrl.cursor?.kind ?? "move",
+          }),
+          applyActiveFavicon(tabId, { url, favIconUrl: tab?.favIconUrl }),
+        ]).then(([sync]) => {
           const latest = controlByChromeTab.get(tabId);
-          if (!latest || latest !== ctrl) return;
+          if (!latest || latest !== ctrl) {
+            void removeOverlay(tabId);
+            void restoreFavicon(tabId);
+            return;
+          }
           latest.overlayActive = sync.active;
           latest.overlayReason = sync.active ? null : (sync.reason ?? "overlay_failed");
         });
@@ -926,8 +1031,11 @@ function installChromeListeners() {
       const ctrl = controlByChromeTab.get(tabId);
       if (!ctrl) return;
       controlByChromeTab.delete(tabId);
+      persistedControls.delete(tabId);
       void removeOverlay(tabId);
+      void restoreFavicon(tabId);
       updateActiveGroupCache();
+      void persistSessionState();
     });
   }
 

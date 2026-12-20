@@ -246,3 +246,93 @@ it("shares one named group with independent controls and distinguishes owner and
   expect([...w.tabs.values()]).toEqual([user, added]);
   expect(user.groupId).toBe(-1);
 });
+
+it("applies and restores the active-control favicon across release, navigation, detach and worker restart", async () => {
+  let onUpdated!: (tabId: number, info: { status?: string; url?: string }, tab: { id: number; url: string; groupId: number; favIconUrl?: string }) => void;
+  let onDetach!: (source: { tabId: number }) => void;
+  const ops: Array<{ tabId: number; op: string }> = [];
+  const fleetUrl = "data:image/png;base64,iVBORw0KGgo=";
+  const tabs = new Map<number, { id: number; groupId: number; title: string; url: string; favIconUrl?: string }>();
+  let next = 0;
+  let nextGroup = 200;
+  const groups = new Map<number, { id: number; title: string }>();
+  let saved = {};
+  const addTab = (url = "https://example.org/", favIconUrl = "https://example.org/icon.png") => {
+    const item = { id: ++next, groupId: -1, title: "Site", url, favIconUrl };
+    tabs.set(item.id, item);
+    return item;
+  };
+  const executeScript = vi.fn(async (req: { target: { tabId: number }; args?: Array<Record<string, unknown>> }) => {
+    const arg = req.args?.[0];
+    if (arg && typeof arg.op === "string") {
+      ops.push({ tabId: req.target.tabId, op: arg.op });
+      const tab = tabs.get(req.target.tabId);
+      if (arg.op === "apply") {
+        if (tab) tab.favIconUrl = fleetUrl;
+        return [{ result: { ok: true, fresh: true, documentUrl: tab?.url ?? "", origUrl: "https://example.org/icon.png" } }];
+      }
+      if (arg.op === "restore") {
+        if (tab) tab.favIconUrl = "https://example.org/icon.png";
+        return [{ result: { ok: true, documentUrl: tab?.url ?? "", hadMarkers: true, fleetHref: fleetUrl, origUrl: "https://example.org/icon.png", hasIcon: true } }];
+      }
+      return [{ result: { ok: true, active: true, cspBlocked: false } }];
+    }
+    return [{ result: { ok: true } }];
+  });
+  vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, blob: async () => new Blob([Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10])]) })));
+  vi.stubGlobal("chrome", {
+    runtime: { getManifest: () => ({ icons: { "32": "icon-32.png" } }), getURL: (p: string) => `chrome-extension://ext/${p}` },
+    tabs: {
+      create: async ({ url }: { url?: string }) => addTab(url ?? "https://example.org/"),
+      get: async (id: number) => {
+        const item = tabs.get(id);
+        if (!item) throw new Error("closed");
+        return { ...item };
+      },
+      query: async () => [...tabs.values()].map((t) => ({ ...t })),
+      group: async ({ tabIds, groupId = ++nextGroup }: { tabIds: number[]; groupId?: number }) => {
+        for (const id of tabIds) tabs.get(id)!.groupId = groupId;
+        return groupId;
+      },
+      ungroup: async (id: number) => { tabs.get(id)!.groupId = -1; },
+      remove: async (id: number) => { tabs.delete(id); },
+      onRemoved: { addListener: () => {} },
+      onUpdated: { addListener: (fn: typeof onUpdated) => { onUpdated = fn; } },
+    },
+    tabGroups: {
+      query: async () => [...groups.values()],
+      get: async (id: number) => groups.get(id),
+      update: async (id: number, info: { title: string }) => { groups.set(id, { id, ...info }); },
+    },
+    storage: { session: { get: async () => saved, set: async (value: object) => { saved = structuredClone(value); } } },
+    scripting: { executeScript },
+    debugger: { onDetach: { addListener: (fn: typeof onDetach) => { onDetach = fn; } } },
+  });
+  // @ts-expect-error MV3 worker JS module
+  const load = async () => (await import("../fleet-chrome-extension/tabs.js")).runCommand;
+  let runCommand = await load();
+  const created = await runCommand({ action: "tabs_create", input: { url: "https://example.org/", groupTitle: "플릿 - 크롬: 🔎 리서치" }, ...commodore });
+  expect(created.groupTitle).toBe("Fleet · 크롬 · 🔎 리서치");
+  expect(ops).toContainEqual({ tabId: 1, op: "apply" });
+
+  // Navigation while controlled re-applies the active favicon.
+  ops.length = 0;
+  tabs.get(1)!.url = "https://example.org/next";
+  onUpdated(1, { status: "complete", url: "https://example.org/next" }, { ...tabs.get(1)! });
+  await vi.waitFor(() => expect(ops).toContainEqual({ tabId: 1, op: "apply" }));
+
+  // Service worker restart followed by release still restores the persisted controlled tab.
+  ops.length = 0;
+  vi.resetModules();
+  runCommand = await load();
+  await runCommand({ action: "release", input: {}, owner: commodore.owner, participant: commodore.participant });
+  expect(ops).toContainEqual({ tabId: 1, op: "restore" });
+
+  // Debugger detach also restores the favicon.
+  ops.length = 0;
+  await runCommand({ action: "tabs_select", input: { tabId: created.tabId }, ...commodore });
+  expect(ops).toContainEqual({ tabId: 1, op: "apply" });
+  ops.length = 0;
+  onDetach({ tabId: 1 });
+  await vi.waitFor(() => expect(ops).toContainEqual({ tabId: 1, op: "restore" }));
+});

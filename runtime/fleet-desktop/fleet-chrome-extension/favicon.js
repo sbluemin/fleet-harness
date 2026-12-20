@@ -50,6 +50,18 @@ const APPLY_CONFIRM_STEPS_MS = [300, 1200];
 // Per tab: the document URL Fleet last marked and the favicon Chrome showed before it.
 // Restore only uses the remembered favicon while the tab still shows that document.
 const tabState = new Map();
+// Monotonic generation per tab so an older apply/restore never clobbers a newer transition.
+const tabGen = new Map();
+
+function bumpGen(tabId) {
+  const next = (tabGen.get(tabId) ?? 0) + 1;
+  tabGen.set(tabId, next);
+  return next;
+}
+
+function isCurrentGen(tabId, gen) {
+  return tabGen.get(tabId) === gen;
+}
 
 let activeIcon;
 
@@ -395,11 +407,15 @@ async function runInPage(tabId, payload) {
 
 // Chrome applies the page's `img-src` to icon links. When it refuses Fleet's data URI the tab
 // keeps showing the page's icon, and Fleet undoes its DOM changes rather than leave them inert.
-async function isRefusedByCsp(tabId, href) {
+async function isRefusedByCsp(tabId, href, gen) {
   for (const waitMs of APPLY_CONFIRM_STEPS_MS) {
-    if (await waitForTabIcon(tabId, (icon) => isFleetIcon(icon, href), waitMs)) return false;
+    if (!isCurrentGen(tabId, gen)) return false;
+    if (await waitForTabIcon(tabId, (icon) => !isCurrentGen(tabId, gen) || isFleetIcon(icon, href), waitMs)) {
+      return false;
+    }
+    if (!isCurrentGen(tabId, gen)) return false;
     const status = await runInPage(tabId, { op: "status" }).catch(() => null);
-    if (!status?.active) return false;
+    if (!isCurrentGen(tabId, gen) || !status?.active) return false;
     if (status.cspBlocked) return true;
   }
   return false;
@@ -414,7 +430,9 @@ export async function applyActiveFavicon(tabId, options = {}) {
   if (!globalThis.chrome?.scripting?.executeScript) {
     return { active: false, reason: "scripting_unavailable" };
   }
+  const gen = bumpGen(tabId);
   const tab = await getTabSafe(tabId);
+  if (!isCurrentGen(tabId, gen)) return { active: false, reason: "superseded" };
   if (!tab) {
     tabState.delete(tabId);
     return { active: false, reason: "tab_closed" };
@@ -424,15 +442,18 @@ export async function applyActiveFavicon(tabId, options = {}) {
     return { active: false, reason: "restricted_page" };
   }
   const href = await getActiveIconHref();
+  if (!isCurrentGen(tabId, gen)) return { active: false, reason: "superseded" };
   if (!href) return { active: false, reason: "icon_unavailable" };
   const chromeFavIconUrl = usableFavIconUrl(options.favIconUrl, href) ?? usableFavIconUrl(tab.favIconUrl, href);
   try {
     const result = await runInPage(tabId, { op: "apply", href, tabUrl: tab.url, chromeFavIconUrl });
+    if (!isCurrentGen(tabId, gen)) return { active: false, reason: "superseded" };
     if (!result || result.ok === false) {
       return { active: false, reason: result?.reason ?? "favicon_failed" };
     }
     tabState.set(tabId, { url: result.documentUrl, favIconUrl: result.origUrl ?? null, href });
-    if (result.fresh && await isRefusedByCsp(tabId, href)) {
+    if (result.fresh && await isRefusedByCsp(tabId, href, gen)) {
+      if (!isCurrentGen(tabId, gen)) return { active: false, reason: "superseded" };
       tabState.delete(tabId);
       await runInPage(tabId, { op: "restore", blocked: true });
       return { active: false, reason: "csp_blocked" };
@@ -473,27 +494,29 @@ async function waitForTabIcon(tabId, done, timeoutMs) {
 // Chrome keeps painting the last icon it decoded when the page's icon list shrinks or its
 // icons fail, so a restored page can stay stuck on Fleet's mark. Point Chrome at the page's
 // original icon, or at an undecodable icon for the default globe, then drop the helper link.
-async function settleTabIcon(tabId, restored, candidates) {
+async function settleTabIcon(tabId, restored, candidates, gen) {
   const fleetHref = restored.fleetHref;
-  if (!fleetHref) return;
-  if (restored.hasIcon && await waitForTabIcon(tabId, (icon) => !isFleetIcon(icon, fleetHref), ORIGINAL_ICON_WAIT_MS)) {
+  if (!fleetHref || !isCurrentGen(tabId, gen)) return;
+  if (restored.hasIcon && await waitForTabIcon(tabId, (icon) => !isCurrentGen(tabId, gen) || !isFleetIcon(icon, fleetHref), ORIGINAL_ICON_WAIT_MS)) {
     return;
   }
   try {
     let settled = false;
     if (!restored.hasIcon) {
       for (const href of candidates) {
+        if (!isCurrentGen(tabId, gen)) return;
         if (!href || isFleetIcon(href, fleetHref)) continue;
         const linked = await runInPage(tabId, { op: "settle", href });
-        if (!linked?.linked) return;
-        settled = await waitForTabIcon(tabId, (icon) => icon === href, ORIGINAL_ICON_WAIT_MS);
+        if (!linked?.linked || !isCurrentGen(tabId, gen)) return;
+        settled = await waitForTabIcon(tabId, (icon) => !isCurrentGen(tabId, gen) || icon === href, ORIGINAL_ICON_WAIT_MS);
+        if (!isCurrentGen(tabId, gen)) return;
         if (settled) break;
       }
     }
-    if (!settled) {
+    if (!settled && isCurrentGen(tabId, gen)) {
       const linked = await runInPage(tabId, { op: "settle", href: BLANK_ICON_HREF });
-      if (!linked?.linked) return;
-      await waitForTabIcon(tabId, (icon) => !isFleetIcon(icon, fleetHref), BLANK_ICON_WAIT_MS);
+      if (!linked?.linked || !isCurrentGen(tabId, gen)) return;
+      await waitForTabIcon(tabId, (icon) => !isCurrentGen(tabId, gen) || !isFleetIcon(icon, fleetHref), BLANK_ICON_WAIT_MS);
     }
   } finally {
     await runInPage(tabId, { op: "settle", href: null }).catch(() => null);
@@ -507,12 +530,14 @@ async function settleTabIcon(tabId, restored, candidates) {
  * `{ restored: true }` or `{ restored: false, reason }`. Never throws.
  */
 export async function restoreFavicon(tabId, options = {}) {
+  const gen = bumpGen(tabId);
   const remembered = tabState.get(tabId);
   tabState.delete(tabId);
   if (!globalThis.chrome?.scripting?.executeScript) {
     return { restored: false, reason: "scripting_unavailable" };
   }
   const tab = await getTabSafe(tabId);
+  if (!isCurrentGen(tabId, gen)) return { restored: false, reason: "superseded" };
   if (!tab) return { restored: false, reason: "tab_closed" };
   const url = typeof options.url === "string" ? options.url : tab.url;
   if (isRestrictedUrl(url ?? "") || isRestrictedUrl(tab.url ?? "")) {
@@ -520,6 +545,7 @@ export async function restoreFavicon(tabId, options = {}) {
   }
   try {
     const result = await runInPage(tabId, { op: "restore" });
+    if (!isCurrentGen(tabId, gen)) return { restored: false, reason: "superseded" };
     if (!result || result.ok === false) {
       return { restored: false, reason: result?.reason ?? "favicon_failed" };
     }
@@ -537,7 +563,7 @@ export async function restoreFavicon(tabId, options = {}) {
         : null,
       defaultFaviconUrl(result.documentUrl),
     ].filter((href, i, all) => href && all.indexOf(href) === i);
-    await settleTabIcon(tabId, { ...result, fleetHref }, candidates);
+    await settleTabIcon(tabId, { ...result, fleetHref }, candidates, gen);
     return { restored: true };
   } catch (err) {
     return { restored: false, reason: getFaviconErrorReason(err) };
@@ -547,4 +573,5 @@ export async function restoreFavicon(tabId, options = {}) {
 /** Drops the worker's memory for a closed tab. The page keeps no Fleet state after unload. */
 export function forgetFaviconState(tabId) {
   tabState.delete(tabId);
+  tabGen.delete(tabId);
 }
