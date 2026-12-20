@@ -16,6 +16,7 @@ import {
   type OpenUIEntityBadgeTone,
   type OpenUIOpenPort,
   type OpenUIOpenTarget,
+  type OpenUIResolvedEntity,
   type OpenUISendPort,
 } from "@fleet-console/openui/actions";
 import {
@@ -45,6 +46,11 @@ import { z } from "zod";
 
 export type OpenUIState = "todo" | "running" | "waiting" | "done" | "blocked";
 export type OpenUITone = "good" | "warn" | "bad";
+/** 호스트가 엔티티(예: 사령관)의 실제 아바타를 주입하는 선택 포트. null/undefined를 돌려주면 기본 표식으로 폴백한다. */
+export type OpenUIEntityAvatarRenderer = (
+  target: OpenUIOpenTarget,
+  resolved: OpenUIResolvedEntity | null,
+) => React.ReactNode;
 export interface OpenUIRenderLabels {
   readonly states: Readonly<Record<OpenUIState, string>>;
   readonly tones: Readonly<Record<OpenUITone, string>>;
@@ -82,6 +88,7 @@ interface BlockContext {
   readonly send: OpenUISendPort | null;
   readonly open: OpenUIOpenPort | null;
   readonly draft: OpenUIDraftPort | null;
+  readonly renderEntityAvatar: OpenUIEntityAvatarRenderer | null;
   readonly sent: string | null;
   readonly drafted: string | null;
   readonly activate: (event: React.MouseEvent<HTMLButtonElement>, action: SafeAction, key: string, trigger: ReturnType<typeof useTriggerAction>) => void;
@@ -461,13 +468,16 @@ function EntitySurface({
   const badgeTone = resolved?.badgeTone ?? fallbackTone ?? null;
   const goLabel = resolved?.actionLabel ?? (target.kind === "https" ? target.hostname : openLabel);
 
-  const avatar = target.kind === "commodore"
-    ? <MongleMark tone={resolved?.avatarTone} />
-    : target.kind === "objective"
-      ? <span className="openui-entity-avatar is-objective" aria-hidden="true"><TargetIcon /></span>
-      : target.kind === "mission"
-        ? <span className="openui-entity-avatar is-mission" aria-hidden="true"><FlagIcon /></span>
-        : <span className="openui-entity-avatar is-https" aria-hidden="true"><GlobeIcon /></span>;
+  const customAvatar = block.renderEntityAvatar?.(target, resolved) ?? null;
+  const avatar = customAvatar !== null
+    ? <span className={`openui-entity-avatar is-${target.kind} is-custom`} aria-hidden="true">{customAvatar}</span>
+    : target.kind === "commodore"
+      ? <MongleMark tone={resolved?.avatarTone} />
+      : target.kind === "objective"
+        ? <span className="openui-entity-avatar is-objective" aria-hidden="true"><TargetIcon /></span>
+        : target.kind === "mission"
+          ? <span className="openui-entity-avatar is-mission" aria-hidden="true"><FlagIcon /></span>
+          : <span className="openui-entity-avatar is-https" aria-hidden="true"><GlobeIcon /></span>;
 
   const safe: SafeAction = { type: "open", url: rawTarget };
   return (
@@ -1030,6 +1040,7 @@ export function OpenUIView({
   send,
   open,
   draft = null,
+  renderEntityAvatar = null,
 }: {
   readonly source: string;
   readonly final: boolean;
@@ -1037,6 +1048,7 @@ export function OpenUIView({
   readonly send: OpenUISendPort | null;
   readonly open: OpenUIOpenPort | null;
   readonly draft?: OpenUIDraftPort | null;
+  readonly renderEntityAvatar?: OpenUIEntityAvatarRenderer | null;
 }) {
   const [sent, setSent] = React.useState<string | null>(null);
   const [drafted, setDrafted] = React.useState<string | null>(null);
@@ -1066,7 +1078,7 @@ export function OpenUIView({
     // 허용 단계는 onAction을 동기로 부른다. 다른 시점의 이벤트에는 허가가 없다.
     try { void trigger(action.type === "send" ? action.message : "", undefined, plan); } finally { grant.current = null; }
   };
-  return <Block.Provider value={{ labels, final, send, open, draft, sent, drafted, activate }}>
+  return <Block.Provider value={{ labels, final, send, open, draft, renderEntityAvatar, sent, drafted, activate }}>
     <Renderer.Root response={source} library={library} isStreaming={!final} publishObservability={false} onAction={(event) => {
       const allowed = grant.current;
       grant.current = null;

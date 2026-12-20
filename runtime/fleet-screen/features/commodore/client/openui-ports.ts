@@ -5,7 +5,7 @@ import { useAvatarToneOf } from "../../workspace/client/avatar-accent.js";
 import { finishedObjectives, readTheater } from "./board.js";
 import { openReferencedObjective, useCommodoreObjectiveIndex } from "./commodore-reference-input.js";
 import { readCommodoreList, useCommodoreList } from "./commodore-list.js";
-import { commodoreLanguage } from "./commodore-state.js";
+import { commodoreLanguage, openAsks } from "./commodore-state.js";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -66,12 +66,21 @@ export function useCommodoreOpenUIPort(theaterId: string, openObjective?: (id: s
             : theaters.length === 0
               ? "warn" as const
               : undefined;
+        const asks = openAsks(target.id).length;
+        const avatarState = phase === "error" || phase === "retrying"
+          ? "error" as const
+          : asks > 0
+            ? "decision" as const
+            : phase === "turn"
+              ? "running" as const
+              : "idle" as const;
         return {
           title,
           subtitle,
           ...(badge ? { badge } : {}),
           ...(badgeTone ? { badgeTone } : {}),
           avatarTone: toneOf(commodoreAvatarKey(target.id)),
+          avatarState,
         };
       }
       if (target.kind === "objective") {

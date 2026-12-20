@@ -1,13 +1,39 @@
 import * as React from "react";
-import type { OpenUIOpenPort } from "@fleet-console/markdown/openui";
+import type { OpenUIEntityAvatarRenderer, OpenUIOpenPort, OpenUIOpenTarget, OpenUIResolvedEntity } from "@fleet-console/markdown/openui";
 import { openInDefaultOsBrowser } from "@fleet-console/link/core";
 import type { ConsoleLocale } from "@fleet-console/i18n";
+import { commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { LinkOpenCard, type LinkOpenAt } from "../../../browser/client/link-open-card.js";
 import { useBrowserEngine } from "../../../browser/client/browser-engine.js";
+import { KeyedAvatar } from "../../../workspace/client/avatars.js";
+
+/** 콘솔 공용 사령관 아바타 렌더러 — OpenUI EntityCard("commodore:<uuid>") 및 승격 단추에 실제 사령관 아바타를 그린다. */
+export function renderOpenUIEntityAvatar(
+  target: OpenUIOpenTarget,
+  resolved: OpenUIResolvedEntity | null,
+): React.ReactNode {
+  if (target.kind !== "commodore") return null;
+  return (
+    <KeyedAvatar
+      key={target.id}
+      avatarKey={commodoreAvatarKey(target.id)}
+      role="commodore"
+      state={resolved?.avatarState ?? "idle"}
+      size={32}
+      label={resolved?.title ?? ""}
+      decorative
+      placement="transcript"
+    />
+  );
+}
 
 /** Objective의 링크 선택기를 그대로 건넨다. 모델 출력·DOM 속성은 이 권한을 만들지 않는다. */
 export const OpenUIHttpsContext = React.createContext<((url: string, at: LinkOpenAt) => boolean) | null>(null);
 export const OpenUINavigationContext = React.createContext<OpenUIOpenPort | null>(null);
+export const OpenUIEntityAvatarContext = React.createContext<OpenUIEntityAvatarRenderer | null>(renderOpenUIEntityAvatar);
+export function useOpenUIEntityAvatarRenderer(): OpenUIEntityAvatarRenderer | null {
+  return React.useContext(OpenUIEntityAvatarContext);
+}
 export function useOpenUIOpenPort(): OpenUIOpenPort | null {
   const https = React.useContext(OpenUIHttpsContext);
   const navigation = React.useContext(OpenUINavigationContext);
