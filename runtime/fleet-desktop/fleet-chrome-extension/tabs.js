@@ -56,7 +56,7 @@ const currentTabByParticipant = new Map();
 
 /**
  * Each action refreshes the overlay entry. Preview identity lasts until control is released.
- * @type {Map<number, { owner: string, participant: string, groupKey: string, restrictToGroup: boolean, previewId: symbol, label: string, cursor: { x: number, y: number, kind: string } | null, overlayActive: boolean, overlayReason: string | null, overlaySync?: Promise<void> | null }>}
+ * @type {Map<number, { owner: string, participant: string, groupKey: string, restrictToGroup: boolean, previewId: symbol, label: string, cursor: { x: number, y: number, kind: string } | null, overlayUrl: string, overlayActive: boolean, overlayReason: string | null, overlaySync?: Promise<void> | null }>}
  */
 const controlByChromeTab = new Map();
 
@@ -418,6 +418,8 @@ function overlayBlockReason({ url, pendingUrl, status }) {
 function refreshControlOverlay(tab, entry, cursor = entry.cursor) {
   const { id, url, favIconUrl } = tab;
   const reason = overlayBlockReason(tab);
+  // Keep the response URL paired with the document that determined its overlay state.
+  entry.overlayUrl = reason === "loading" ? (tab.pendingUrl || "") : (url || tab.pendingUrl || "");
   if (reason) {
     entry.overlaySync = null;
     entry.overlayActive = false;
@@ -463,6 +465,7 @@ async function acquireControlAndOverlay(caller, rec, requireSelection = false) {
     label,
     previewId: prev?.previewId ?? Symbol(),
     cursor: prev?.cursor ?? null,
+    overlayUrl: "",
     overlayActive: false,
     overlayReason: null,
   };
@@ -618,7 +621,7 @@ async function handleTabsCreate(caller, input) {
 
   return {
     tabId: rec.opaqueId,
-    url: created.url || created.pendingUrl || url || "",
+    url: control.overlayUrl || created.pendingUrl || url || created.url || "",
     title: created.title ?? "",
     active: Boolean(created.active),
     owned: true,
@@ -639,7 +642,7 @@ async function handleTabsSelect(caller, input) {
 
   return {
     tabId: rec.opaqueId,
-    url: (updated ?? tab).url ?? "",
+    url: control.overlayUrl || (updated ?? tab).url || "",
     title: (updated ?? tab).title ?? "",
     active: Boolean((updated ?? tab).active),
     owned: rec.createdByAi && rec.owner === owner,

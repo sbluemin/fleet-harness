@@ -121,12 +121,13 @@ it("reports the current overlay when a new HTTP tab finishes loading during the 
   const w = await worker();
   await w.create();
   const url = w.tab.url;
+  const redirected = url + "final";
   Object.assign(w.tab, { url: "", pendingUrl: url, status: "loading" });
   w.executeScript.mockImplementationOnce(async () => {
-    Object.assign(w.tab, { url, pendingUrl: undefined, status: "complete" });
+    Object.assign(w.tab, { url: redirected, pendingUrl: undefined, status: "complete" });
     return [];
   });
-  expect(await w.call("tabs_create", { url })).toMatchObject({ url, overlayActive: true });
+  expect(await w.call("tabs_create", { url })).toMatchObject({ url: redirected, overlayActive: true });
 
   // Simulate a loading snapshot without either URL, then select a committed internal page.
   Object.assign(w.tab, { url: "", status: "loading" });
