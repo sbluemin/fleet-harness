@@ -1,3 +1,4 @@
+import { ADMIRAL_API_PATHS, ADMIRAL_CHANNEL } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import type { TaskforceEvent } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
 import {
   COMMODORE_ROUTES,
@@ -46,6 +47,15 @@ import {
   type WorldCommodoreGifts,
 } from "../../the-world/shared/world-actor-identity.js";
 import {
+  applyWorldAdmiralEvent,
+  projectWorldAdmiralActor,
+  readWorldAdmiralSnapshot,
+  type WorldAdmiralChanges,
+  type WorldAdmiralSnapshot,
+} from "../../the-world/shared/world-admiral-actor.js";
+import { getCompanionT } from "./i18n.js";
+import {
+  COMPANION_ADMIRAL_ACTOR_ID,
   buildCompanionActorKey,
   type CompanionActorSpec,
   type CompanionCommandReactionEvent,
@@ -94,6 +104,8 @@ export interface CompanionCommodoreSourceOptions {
 export interface CompanionCommodoreSource {
   getWaitingActions(connectionId: string, commodoreId: string): readonly WaitingAction[];
   getActors(): readonly CompanionActorSpec[];
+  /** 설정을 기다리는 동안은 undefined, 활성 제독이 없으면 null. */
+  getSummonAdmiral(waitForSettings?: boolean): CompanionActorSpec | null | undefined;
   getAvatarFuzz(): number;
   setHomeConnectionId(connectionId: string | null): void;
   setConnections(connections: readonly CompanionConnectionDescriptor[] | undefined): void;
@@ -130,7 +142,8 @@ interface ConnectionBucket {
   avatarBook: AvatarBook | null;
   avatarLoadedAt: number;
   avatarFetchSeq: number;
-  settingsLoadedAt: number;
+  admiral: WorldAdmiralSnapshot | null | undefined;
+  admiralChanges: WorldAdmiralChanges | undefined;
   settingsFetchSeq: number;
   readonly pendingAsks: Map<string, readonly CommodoreAsk[]>;
   readonly openAsksByCommodoreId: Map<string, number>;
@@ -195,6 +208,8 @@ function objectiveSignalsEqual(a: CompanionObjectiveSignal, b: CompanionObjectiv
   );
 }
 
+type CompanionCommodore = CompanionActorSpec & { readonly role: "commodore" };
+
 export function projectCommodoresToCompanionActors(
   connectionId: string,
   commodores: readonly ConsoleCommodoreSummary[],
@@ -206,8 +221,8 @@ export function projectCommodoresToCompanionActors(
   approvalCountsByCommodoreId?: ReadonlyMap<string, number>,
   connectionMeta?: { readonly kind?: CompanionConnectionKind | undefined; readonly label?: string | undefined },
   lastCommandReactionByCommodoreId?: ReadonlyMap<string, CompanionCommandReactionEvent>,
-): readonly CompanionActorSpec[] {
-  const actors: CompanionActorSpec[] = [];
+): readonly CompanionCommodore[] {
+  const actors: CompanionCommodore[] = [];
   const isRemoteConnection = connectionMeta?.kind !== undefined && connectionMeta.kind !== "home";
   const scopedGifts: Record<string, WorldAdmiralHat> = {};
   for (let i = 0; i < commodores.length; i += 1) {
@@ -389,7 +404,8 @@ function createConnectionBucket(descriptor: CompanionConnectionDescriptor): Conn
     avatarBook: null,
     avatarLoadedAt: 0,
     avatarFetchSeq: 0,
-    settingsLoadedAt: 0,
+    admiral: undefined,
+    admiralChanges: undefined,
     settingsFetchSeq: 0,
     pendingAsks: new Map(),
     openAsksByCommodoreId: new Map(),
@@ -580,12 +596,21 @@ export function createCompanionCommodoreSource(
     const next: CompanionActorSpec[] = [];
     for (const connId of connectionOrder) {
       const bucket = buckets.get(connId);
-      if (!bucket || bucket.commodores.length === 0) continue;
+      if (!bucket) continue;
+      let asks = bucket.openAsksByCommodoreId;
+      if (bucket.admiral?.questions.size) {
+        const delegated = new Map<string, number>();
+        for (const { commodoreId, count } of bucket.admiral.questions.values()) {
+          delegated.set(commodoreId, (delegated.get(commodoreId) ?? 0) + count);
+        }
+        asks = new Map(asks);
+        for (const [id, count] of delegated) asks.set(id, Math.max(count, asks.get(id) ?? 0));
+      }
       const projected = projectCommodoresToCompanionActors(
         bucket.descriptor.id,
         bucket.commodores,
         bucket.avatarBook,
-        bucket.openAsksByCommodoreId,
+        asks,
         locale,
         commodoreGifts,
         bucket.objectiveSignalsByCommodoreId,
@@ -595,6 +620,17 @@ export function createCompanionCommodoreSource(
       );
       for (let i = 0; i < projected.length; i += 1) {
         next.push(projected[i]!);
+      }
+      if (bucket.admiral) {
+        next.push({
+          ...projectWorldAdmiralActor(bucket.admiral),
+          id: COMPANION_ADMIRAL_ACTOR_ID,
+          commodoreId: COMPANION_ADMIRAL_ACTOR_ID,
+          name: getCompanionT(locale)("companion.admiral"),
+          connectionId: connId,
+          connectionKind: bucket.descriptor.kind,
+          connectionLabel: bucket.descriptor.label,
+        });
       }
     }
     currentActors = next;
@@ -626,8 +662,39 @@ export function createCompanionCommodoreSource(
     }
   };
 
-  const fetchGlobalSettings = async (bucket: ConnectionBucket, gen: number): Promise<void> => {
-    if (!isHomeBucket(bucket)) return;
+  const syncAdmiral = async (bucket: ConnectionBucket, gen: number, enabled: boolean): Promise<void> => {
+    if (!enabled) {
+      bucket.admiralChanges = undefined;
+      const hadAdmiral = Boolean(bucket.admiral);
+      bucket.admiral = null;
+      if (hadAdmiral) emitActors();
+      return;
+    }
+    if (!bucket.admiral) {
+      bucket.admiral = readWorldAdmiralSnapshot();
+      emitActors();
+    }
+    const changes: WorldAdmiralChanges = { questions: new Map(), fullState: false };
+    bucket.admiralChanges = changes;
+    try {
+      const response = await transport.request(bucket.descriptor.id, ADMIRAL_API_PATHS.state, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: "{}",
+      });
+      if (!response.ok || response.headers.get(RELAY_ERROR_HEADER)) return;
+      const payload: unknown = await response.json();
+      if (!isBucketActive(bucket, gen) || changes !== bucket.admiralChanges || changes.fullState) return;
+      bucket.admiral = readWorldAdmiralSnapshot(payload, changes);
+      emitActors();
+    } catch {
+      // 상태 조회에 실패해도 활성 제독은 마지막 모습으로 유지한다.
+    } finally {
+      if (bucket.admiralChanges === changes) bucket.admiralChanges = undefined;
+    }
+  };
+
+  const fetchGlobalSettings = async (bucket: ConnectionBucket, gen: number, refreshState = true): Promise<void> => {
     const seq = ++bucket.settingsFetchSeq;
     try {
       const response = await transport.request(bucket.descriptor.id, GLOBAL_SETTINGS_API_PATH, {
@@ -636,12 +703,17 @@ export function createCompanionCommodoreSource(
       });
       if (!isBucketActive(bucket, gen) || seq !== bucket.settingsFetchSeq) return;
       if (!response.ok || response.headers.get(RELAY_ERROR_HEADER)) return;
-      const payload = (await response.json()) as { readonly avatarFuzz?: unknown };
+      const payload = (await response.json()) as { avatarFuzz?: unknown; experiments?: { admiral?: unknown } };
       if (!isBucketActive(bucket, gen) || seq !== bucket.settingsFetchSeq) return;
-      bucket.settingsLoadedAt = Date.now();
-      emitAvatarFuzz(sanitizeAvatarFuzz(payload?.avatarFuzz) ?? DEFAULT_AVATAR_FUZZ);
+      if (isHomeBucket(bucket)) emitAvatarFuzz(sanitizeAvatarFuzz(payload?.avatarFuzz) ?? DEFAULT_AVATAR_FUZZ);
+      const enabled = payload?.experiments?.admiral === true;
+      if (refreshState || enabled !== Boolean(bucket.admiral)) await syncAdmiral(bucket, gen, enabled);
     } catch {
-      // 전역 설정 조회 실패 시 마지막 정상 솜결 값(기본 DEFAULT_AVATAR_FUZZ)을 유지한다.
+      // 전역 설정 조회 실패 시 마지막 정상 값을 유지한다.
+    } finally {
+      if (isBucketActive(bucket, gen) && seq === bucket.settingsFetchSeq && bucket.admiral === undefined) {
+        bucket.admiral = null;
+      }
     }
   };
 
@@ -1082,15 +1154,35 @@ export function createCompanionCommodoreSource(
       if (Date.now() - bucket.avatarLoadedAt > AVATAR_STALE_MS) {
         void fetchAvatars(bucket, gen);
       }
-      if (isHomeBucket(bucket) && Date.now() - bucket.settingsLoadedAt > AVATAR_STALE_MS) {
-        void fetchGlobalSettings(bucket, gen);
-      }
+      void fetchGlobalSettings(bucket, gen);
     }, delay);
   };
 
   const dispatchConsoleEvent = (bucket: ConnectionBucket, gen: number, name: string, payload: string): void => {
     if (!isBucketActive(bucket, gen)) return;
-    if (name === COMMODORE_CHANNEL) {
+    if (name === "settings:experiments") {
+      try {
+        const event = JSON.parse(payload) as { experiments?: { admiral?: unknown } };
+        const enabled = event?.experiments?.admiral;
+        if (typeof enabled === "boolean") {
+          // 설정 요청보다 나중에 수신한 실험 토글을 우선한다.
+          bucket.settingsFetchSeq += 1;
+          if (enabled !== Boolean(bucket.admiral) || bucket.admiral === undefined) {
+            void syncAdmiral(bucket, gen, enabled);
+          }
+          return;
+        }
+      } catch { /* 실험 정보가 없으면 설정을 다시 조회한다. */ }
+      void fetchGlobalSettings(bucket, gen);
+    } else if (name === ADMIRAL_CHANNEL && bucket.admiral) {
+      let event: unknown;
+      try { event = JSON.parse(payload); } catch { return; }
+      const next = applyWorldAdmiralEvent(bucket.admiral, event, bucket.admiralChanges);
+      if (next !== bucket.admiral) {
+        bucket.admiral = next;
+        emitActors();
+      }
+    } else if (name === COMMODORE_CHANNEL) {
       const parsed = parseCommodoreEvent(payload);
       if (parsed && "taskforceId" in parsed) {
         rooms?.receive(bucket.descriptor.id, parsed);
@@ -1184,7 +1276,7 @@ export function createCompanionCommodoreSource(
     bucket.avatarBook = null;
     bucket.avatarLoadedAt = 0;
     bucket.avatarFetchSeq += 1;
-    bucket.settingsLoadedAt = 0;
+    bucket.admiral = undefined;
     bucket.settingsFetchSeq += 1;
     bucket.pendingAsks.clear();
     bucket.openAsksByCommodoreId.clear();
@@ -1206,9 +1298,7 @@ export function createCompanionCommodoreSource(
     void fetchCommodoreListNow(bucket, gen, false);
     void fetchAvatars(bucket, gen);
     void fetchApprovals(bucket, gen, false);
-    if (isHomeBucket(bucket)) {
-      void fetchGlobalSettings(bucket, gen);
-    }
+    void fetchGlobalSettings(bucket, gen);
     if (visible) {
       startEventsSocket(bucket, gen);
     }
@@ -1276,6 +1366,21 @@ export function createCompanionCommodoreSource(
       return currentActors;
     },
 
+    getSummonAdmiral(waitForSettings = true) {
+      const ordered = connectionOrder.map(id => buckets.get(id)!)
+        .sort((a, b) => Number(isHomeBucket(b)) - Number(isHomeBucket(a)));
+      for (const bucket of ordered) {
+        // 활성 직후 기본 포즈가 먼저 표시돼도 첫 질문 스냅숏까지 기다린 뒤 열기 모드를 결정한다.
+        if (waitForSettings && (bucket.admiral === undefined || bucket.admiralChanges?.fullState === false)) {
+          return undefined;
+        }
+        if (bucket.admiral) {
+          return currentActors.find(actor => actor.actorKind === "admiral" && actor.connectionId === bucket.descriptor.id);
+        }
+      }
+      return null;
+    },
+
     getAvatarFuzz() {
       return avatarFuzz;
     },
@@ -1317,9 +1422,7 @@ export function createCompanionCommodoreSource(
         if (Date.now() - bucket.avatarLoadedAt > AVATAR_STALE_MS) {
           void fetchAvatars(bucket, gen);
         }
-        if (isHomeBucket(bucket) && Date.now() - bucket.settingsLoadedAt > AVATAR_STALE_MS) {
-          void fetchGlobalSettings(bucket, gen);
-        }
+        void fetchGlobalSettings(bucket, gen);
         if (!bucket.eventsSocket && !bucket.eventsConnecting) {
           startEventsSocket(bucket, gen);
         }
@@ -1339,7 +1442,6 @@ export function createCompanionCommodoreSource(
         for (const bucket of buckets.values()) {
           if (kind === "avatarFuzz" && isHomeBucket(bucket)) {
             bucket.settingsFetchSeq += 1;
-            bucket.settingsLoadedAt = 0;
           } else if (kind === "avatars") {
             bucket.avatarFetchSeq += 1;
             bucket.avatarLoadedAt = 0;
@@ -1350,7 +1452,7 @@ export function createCompanionCommodoreSource(
       for (const bucket of buckets.values()) {
         const gen = bucket.generation;
         if (kind === "avatarFuzz" && isHomeBucket(bucket)) {
-          void fetchGlobalSettings(bucket, gen);
+          void fetchGlobalSettings(bucket, gen, false);
         } else if (kind === "avatars") {
           void fetchAvatars(bucket, gen);
         }
@@ -1366,10 +1468,8 @@ export function createCompanionCommodoreSource(
             fetchCommodoreListNow(bucket, gen, true),
             fetchAvatars(bucket, gen),
             fetchApprovals(bucket, gen, true),
+            fetchGlobalSettings(bucket, gen),
           ];
-          if (isHomeBucket(bucket)) {
-            tasks.push(fetchGlobalSettings(bucket, gen));
-          }
           return Promise.all(tasks);
         }),
       );

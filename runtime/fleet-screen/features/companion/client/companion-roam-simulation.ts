@@ -511,6 +511,12 @@ export function createCompanionRoamSimulation(
     return base;
   };
 
+  const suppressAdmiralMotion = (actor: InternalActorState): boolean =>
+    actor.spec.actorKind === "admiral" && (
+      reducedMotion || actor.pinned || behaviorPreferences.motionMode === "still"
+      || behaviorPreferences.roamRange === "pinned" || (actor.spec.admiralStarState ?? "idle") !== "idle"
+    );
+
   const isActorWorkingSpec = (spec: CompanionActorSpec): boolean =>
     spec.state !== "decision"
     && (spec.state === "running" || spec.activity !== null || spec.workStep !== null);
@@ -1139,7 +1145,8 @@ export function createCompanionRoamSimulation(
   };
 
   const usesWorkRhythm = (spec: CompanionActorSpec): boolean =>
-    spec.state === "running"
+    spec.actorKind !== "admiral"
+    && spec.state === "running"
     && !spec.workStep?.trim()
     && (spec.activity === null || spec.activity === "run");
 
@@ -1154,6 +1161,7 @@ export function createCompanionRoamSimulation(
         ? WORK_POSE_CYCLE[actor.workPoseCycleIndex % WORK_POSE_CYCLE.length]!
         : actor.spec.workStep;
     return resolveActorPresentation({
+      admiralStarState: actor.spec.actorKind === "admiral" ? actor.spec.admiralStarState ?? "idle" : undefined,
       state: actor.spec.state,
       activity: actor.spec.activity,
       workStep: rhythmWorkStep,
@@ -1256,6 +1264,26 @@ export function createCompanionRoamSimulation(
     return out;
   };
 
+  const settleAdmiral = (actor: InternalActorState): void => {
+    if (actor.dragging || actor.snapGliding || actor.stepAsideActive) return;
+    endPairInteraction(actor, false);
+    actor.moving = false;
+    actor.sprinting = false;
+    actor.moveSpeed = 0;
+    actor.targetX = actor.x;
+    actor.targetY = actor.y;
+    actor.targetYaw = 0;
+    actor.lookAroundTimer = 0;
+    actor.hoverResumeTimerSec = 0;
+    actor.hopBoost = 0;
+    actor.commandReactionKind = null;
+    actor.commandReactionTimerSec = 0;
+    actor.calmEmoteActive = false;
+    actor.reactionTimers = createActorReactionTimers();
+    syncLift(actor);
+    syncPresentation(actor);
+  };
+
   const startActorMove = (
     actor: InternalActorState,
     target: { readonly x: number; readonly y: number },
@@ -1265,6 +1293,7 @@ export function createCompanionRoamSimulation(
       readonly stepAside?: boolean;
     } = {},
   ): boolean => {
+    if (!options.snapGlide && !options.stepAside && suppressAdmiralMotion(actor)) return false;
     const dist = Math.hypot(target.x - actor.x, target.y - actor.y);
     if (dist <= ARRIVAL_EPSILON_PX) return false;
     endPairInteraction(actor, false);
@@ -1306,6 +1335,7 @@ export function createCompanionRoamSimulation(
       behaviorPreferences.motionMode === "still"
       || actor.dragging
       || actor.moving
+      || actor.spec.actorKind === "admiral"
       || !isActorWorkingSpec(actor.spec)
     ) {
       return false;
@@ -1325,6 +1355,8 @@ export function createCompanionRoamSimulation(
     let startedAny = false;
     const isEligible = (a: InternalActorState): boolean =>
       !a.dragging
+      && !suppressAdmiralMotion(a)
+      && !(a.spec.actorKind === "admiral" && hasActiveActorReactionTimers(a.reactionTimers))
       && a.actorKey !== selectedActorKey
       && a.actorKey !== hoveredActorKey
       && !a.hoverFrozen
@@ -1451,6 +1483,43 @@ export function createCompanionRoamSimulation(
     syncLift(actor);
     syncPresentation(actor);
     return true;
+  };
+
+  const startAutonomousBeat = (
+    actor: InternalActorState,
+    plannedTargets: Array<{ readonly x: number; readonly y: number }>,
+  ): boolean => {
+    const beat = chooseActorAutonomousBeat(actor.spec, actor.lastAutonomousCategory, actor.lastEmoteKind, rand);
+    let started = false;
+    if (beat.kind === "move") {
+      if (actor.pinned || behaviorPreferences.roamRange === "pinned" || behaviorPreferences.motionMode === "still") {
+        plannedTargets.push({ x: actor.x, y: actor.y });
+        return false;
+      }
+      const target = pickRoamWaypoint(actor, plannedTargets, beat.sprint ? { maxDistanceOverride: 240 } : {});
+      plannedTargets.push(target);
+      // 저속 산책 기본 모드에서는 급발진 sprint 대신 부드러운 저속 산책을 유지한다(명시적 고속 테스트 설정은 존중).
+      const allowSprint = explicitWalkSpeed !== null && beat.sprint;
+      started = startActorMove(actor, target, { sprint: allowSprint });
+    } else {
+      plannedTargets.push({ x: actor.x, y: actor.y });
+      if (beat.kind === "work") {
+        started = startActorWorkRhythm(actor);
+      } else if (beat.kind === "look") {
+        started = startActorLookAround(actor);
+      } else if (beat.kind === "emote") {
+        const { kind, durationSec, hopBoost } = beat.preset;
+        // P1: 자율 배경 이모트는 20Hz calm 티어로 재생해 산책 중 불필요한 60fps 승격 튐을 방지한다.
+        started = startActorEmote(actor, kind, durationSec, hopBoost, beat.attention, true);
+      }
+    }
+    if (started) {
+      if (beat.kind === "move" || beat.kind === "look" || beat.kind === "emote") {
+        actor.lastAutonomousCategory = beat.kind;
+      }
+      actor.restTimerSec = sampleRestDelayMs() / 1000;
+    }
+    return started;
   };
 
   const startCommandReaction = (
@@ -1858,6 +1927,7 @@ export function createCompanionRoamSimulation(
             hitY: spawn.y,
             hitRadius: bounds.hitRadiusPx,
             presentation: resolveActorPresentation({
+              admiralStarState: spec.actorKind === "admiral" ? spec.admiralStarState ?? "idle" : undefined,
               state: spec.state,
               activity: spec.activity,
               workStep: spec.workStep,
@@ -1877,6 +1947,12 @@ export function createCompanionRoamSimulation(
           const visualChanged =
             prev.name !== spec.name
             || prev.role !== spec.role
+            || prev.actorKind !== spec.actorKind
+            || prev.admiralStarState !== spec.admiralStarState
+            || prev.admiralStyle?.tone !== spec.admiralStyle?.tone
+            || prev.admiralStyle?.hat !== spec.admiralStyle?.hat
+            || prev.admiralStyle?.cape !== spec.admiralStyle?.cape
+            || prev.admiralStyle?.trail !== spec.admiralStyle?.trail
             || prev.baseId !== spec.baseId
             || prev.shape !== spec.shape
             || prev.tone !== spec.tone
@@ -1899,13 +1975,14 @@ export function createCompanionRoamSimulation(
             && Number.isFinite(nextReaction.seq)
             && nextReaction.seq > existing.lastCommandReactionSeq;
           if (visualChanged) {
-            const transitionReaction = resolveActorStateTransitionReaction(prev, spec, {
+            const transitionReaction = spec.actorKind === "admiral" ? null : resolveActorStateTransitionReaction(prev, spec, {
               commandReactionsEnabled: behaviorPreferences.commandReactionsEnabled,
               hasCommandReaction: hasNewCommandReaction,
               calmRhythm: true,
               suppressEmotes: behaviorPreferences.motionMode === "still" || reducedMotion,
             });
             existing.spec = spec;
+            if (suppressAdmiralMotion(existing)) settleAdmiral(existing);
 
             // 실제 결정 대기가 발생하면 배회·졸기 대신 즉시 정면으로 주의 환기한다.
             if (!prev.needsAttention && spec.needsAttention && !existing.dragging) {
@@ -2020,6 +2097,10 @@ export function createCompanionRoamSimulation(
           actor.hoverFrozen = false;
           actor.hoverResumeTimerSec = 0;
           // 선택된 사령관은 즉시 걸음을 멈추고 공용 인사 이모트 프리셋(`greet`)을 재생한다.
+          if (suppressAdmiralMotion(actor)) {
+            settleAdmiral(actor);
+            return true;
+          }
           const preset = resolveActorEmotePreset("greet");
           startActorEmote(actor, preset.kind, preset.durationSec, preset.hopBoost, false);
         }
@@ -2069,6 +2150,7 @@ export function createCompanionRoamSimulation(
 
     setBehaviorPreferences(prefs) {
       const next: CompanionBehaviorPreferences = {
+        hideAdmiral: prefs.hideAdmiral === true,
         motionMode: prefs.motionMode,
         roamRange: prefs.roamRange,
         interactionsEnabled: Boolean(prefs.interactionsEnabled),
@@ -2080,7 +2162,8 @@ export function createCompanionRoamSimulation(
         commandReactionsEnabled: prefs.commandReactionsEnabled !== false,
       };
       if (
-        behaviorPreferences.motionMode === next.motionMode
+        behaviorPreferences.hideAdmiral === next.hideAdmiral
+        && behaviorPreferences.motionMode === next.motionMode
         && behaviorPreferences.roamRange === next.roamRange
         && behaviorPreferences.interactionsEnabled === next.interactionsEnabled
         && behaviorPreferences.bottomSafeMarginEnabled === next.bottomSafeMarginEnabled
@@ -2141,6 +2224,7 @@ export function createCompanionRoamSimulation(
 
       if (next.motionMode === "still" || next.roamRange === "pinned") {
         for (const actor of actors.values()) {
+          if (suppressAdmiralMotion(actor)) settleAdmiral(actor);
           if (actor.dragging || actor.snapGliding || actor.stepAsideActive) continue;
           if (actor.moving) {
             actor.moving = false;
@@ -2192,6 +2276,7 @@ export function createCompanionRoamSimulation(
       reducedMotion = next;
       if (reducedMotion) {
         for (const actor of actors.values()) {
+          if (suppressAdmiralMotion(actor)) settleAdmiral(actor);
           if (actor.commandReactionTimerSec > 0 || actor.commandReactionKind !== null) {
             actor.commandReactionKind = null;
             actor.commandReactionTimerSec = 0;
@@ -2217,6 +2302,7 @@ export function createCompanionRoamSimulation(
       if (!actor || actor.pinned === pinned) return null;
       actor.pinned = pinned;
       if (pinned && !actor.dragging) {
+        if (suppressAdmiralMotion(actor)) settleAdmiral(actor);
         endPairInteraction(actor, false);
         if (actor.moving && !actor.snapGliding && !actor.stepAsideActive) {
           actor.moving = false;
@@ -2300,7 +2386,7 @@ export function createCompanionRoamSimulation(
 
       const eligibleKeys = actorOrder.filter((key) => {
         const actor = actors.get(key);
-        if (!actor || actor.actorKey === selectedActorKey || actor.dragging || actor.hoverFrozen) return false;
+        if (!actor || actor.actorKey === selectedActorKey || actor.dragging || actor.hoverFrozen || suppressAdmiralMotion(actor)) return false;
         if (behaviorPreferences.motionMode === "still") {
           return actor.spec.needsAttention;
         }
@@ -2328,37 +2414,7 @@ export function createCompanionRoamSimulation(
           continue;
         }
 
-        const beat = chooseActorAutonomousBeat(actor.spec, actor.lastAutonomousCategory, actor.lastEmoteKind, rand);
-        let started = false;
-        if (beat.kind === "move") {
-          if (actor.pinned || behaviorPreferences.roamRange === "pinned" || behaviorPreferences.motionMode === "still") {
-            plannedTargets.push({ x: actor.x, y: actor.y });
-            continue;
-          }
-          const target = pickRoamWaypoint(actor, plannedTargets, beat.sprint ? { maxDistanceOverride: 240 } : {});
-          plannedTargets.push(target);
-          // 저속 산책 기본 모드에서는 급발진 sprint 대신 부드러운 저속 산책을 유지한다(명시적 고속 테스트 설정은 존중).
-          const allowSprint = explicitWalkSpeed !== null && beat.sprint;
-          started = startActorMove(actor, target, { sprint: allowSprint });
-        } else {
-          plannedTargets.push({ x: actor.x, y: actor.y });
-          if (beat.kind === "work") {
-            started = startActorWorkRhythm(actor);
-          } else if (beat.kind === "look") {
-            started = startActorLookAround(actor);
-          } else if (beat.kind === "emote") {
-            const { kind, durationSec, hopBoost } = beat.preset;
-            // P1: 자율 배경 이모트는 20Hz calm 티어로 재생해 산책 중 불필요한 60fps 승격 튐을 방지한다.
-            started = startActorEmote(actor, kind, durationSec, hopBoost, beat.attention, true);
-          }
-        }
-        if (started) {
-          if (beat.kind === "move" || beat.kind === "look" || beat.kind === "emote") {
-            actor.lastAutonomousCategory = beat.kind;
-          }
-          actor.restTimerSec = sampleRestDelayMs() / 1000;
-          startedAny = true;
-        }
+        if (startAutonomousBeat(actor, plannedTargets)) startedAny = true;
       }
       return startedAny;
     },
@@ -2366,7 +2422,7 @@ export function createCompanionRoamSimulation(
     triggerActorBehavior(commodoreId, action, connectionId) {
       const key = resolveActorKey(commodoreId, connectionId);
       const actor = key ? actors.get(key) : undefined;
-      if (!actor || actor.dragging) return false;
+      if (!actor || actor.dragging || suppressAdmiralMotion(actor)) return false;
       if (action === "walk" || action === "sprint") {
         const planned = collectPlannedTargets(actor.actorKey);
         const target = pickRoamWaypoint(actor, planned);
@@ -2378,7 +2434,8 @@ export function createCompanionRoamSimulation(
         actor.lastAutonomousCategory = "look";
         return startActorLookAround(actor);
       }
-      const matched = actorLeisurePreset(action);
+      const matched = actorLeisurePreset(action, actor.spec.actorKind === "admiral");
+      if (!matched) return false;
       actor.lastAutonomousCategory = "emote";
       return startActorEmote(actor, action, matched.durationSec, matched.hopBoost, false);
     },
@@ -2813,6 +2870,7 @@ export function createCompanionRoamSimulation(
           behaviorPreferences.motionMode !== "still"
           && !actor.moving
           && !actor.spec.needsAttention
+          && actor.spec.actorKind !== "admiral"
           && isActorWorkingSpec(actor.spec)
           && actor.workRhythmCooldownSec <= 0
         ) {
@@ -3008,6 +3066,7 @@ export function createCompanionRoamSimulation(
           const a = list[i]!;
           if (
             a.dragging
+            || suppressAdmiralMotion(a)
             || a.pinned
             || a.hoverFrozen
             || a.hoverResumeTimerSec > 0
@@ -3042,6 +3101,15 @@ export function createCompanionRoamSimulation(
               continue;
             }
             const planned = collectPlannedTargets(a.actorKey);
+            if (a.spec.actorKind === "admiral") {
+              if (startAutonomousBeat(a, planned)) {
+                if (a.moving) currentStrollers += 1;
+                anyChanged = true;
+              } else {
+                a.restTimerSec = sampleRestDelayMs() / 1000;
+              }
+              continue;
+            }
             const target = pickRoamWaypoint(a, planned);
             if (startActorMove(a, target)) {
               a.lastAutonomousCategory = "move";
@@ -3202,6 +3270,7 @@ export function createCompanionRoamSimulation(
       let eligible = 0;
       for (const actor of actors.values()) {
         if (actor.actorKey === selectedActorKey || actor.dragging || actor.hoverFrozen) continue;
+        if (suppressAdmiralMotion(actor)) continue;
         if (behaviorPreferences.motionMode === "still" && !actor.spec.needsAttention) continue;
         eligible += 1;
         if (actor.restTimerSec > 0 && actor.restTimerSec < minRemainingSec) {
@@ -3275,6 +3344,7 @@ export function createCompanionRoamSimulation(
         anchor: pose.anchor,
         nearbyAnchors,
         displayLabel: actor.spec.name,
+        ...(actor.spec.actorKind === "admiral" ? { admiral: true } : {}),
         openAsk: actor.spec.askCount > 0,
       };
     },

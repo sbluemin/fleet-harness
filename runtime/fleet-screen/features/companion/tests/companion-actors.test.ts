@@ -125,6 +125,7 @@ import { buildWorldActorRigSignature } from "../../the-world/shared/world-actor-
 import type { WorldActorSpec } from "../../the-world/shared/world-types.js";
 import {
   buildCompanionActorKey,
+  COMPANION_ADMIRAL_ACTOR_ID,
   COMPANION_ACTIVE_TARGET_FPS,
   COMPANION_DRAG_THRESHOLD_PX,
   COMPANION_EDGE_SNAP_THRESHOLD_PX,
@@ -156,7 +157,9 @@ import {
 } from "../client/companion-3d-runtime.js";
 import { computeSubmenuPosition } from "../client/companion-overlay-stage.js";
 
-function makeActorSpec(overrides: Partial<CompanionActorSpec> = {}): CompanionActorSpec {
+type TestCommodore = CompanionActorSpec & { readonly role: "commodore" };
+
+function makeActorSpec(overrides: Partial<TestCommodore> = {}): TestCommodore {
   const commodoreId = overrides.commodoreId ?? "cmd-alpha";
   return {
     id: overrides.id ?? `commodore:${commodoreId}`,
@@ -940,9 +943,9 @@ describe("desktop companion 3D actors", () => {
       homeZ: 10,
       summaryLines: [] as readonly string[],
     };
-    const toWorldSpec = (spec: CompanionActorSpec): WorldActorSpec => ({ ...spec, ...worldOnly });
+    const toWorldSpec = (spec: TestCommodore): WorldActorSpec => ({ ...spec, ...worldOnly });
 
-    const poseOf = (spec: CompanionActorSpec, elapsed: number) => {
+    const poseOf = (spec: TestCommodore, elapsed: number) => {
       sim.syncActors([spec]);
       director.syncActors([toWorldSpec(spec)]);
       sim.step(0.05);
@@ -2100,10 +2103,24 @@ describe("desktop companion 3D actors", () => {
     const encoder = new TextEncoder();
     const sseByConn = new Map<string, { readonly push: (chunk: string) => void; readonly close: () => void }>();
     const postCounts: Record<string, number> = {};
+    const enabledAdmirals = new Set<string>();
 
     const transport: CompanionHostTransport = {
       async request(connectionId, contractPath) {
         postCounts[`${connectionId}:${contractPath}`] = (postCounts[`${connectionId}:${contractPath}`] ?? 0) + 1;
+        if (contractPath === "/api/v1/settings/global") {
+          return Response.json({ experiments: { admiral: enabledAdmirals.has(connectionId) } });
+        }
+        if (contractPath === "/api/v1/admiral/state") {
+          return Response.json({
+            star: { state: "working" },
+            style: { tone: "amber", hat: "crown" },
+            delegations: [
+              { id: "open", commodoreId: "cmd-shared", openAsks: [{ id: "q" }] },
+              { id: "excluded", commodoreId: "cmd-shared", excludedAt: 10, openAsks: [{ id: "old" }] },
+            ],
+          });
+        }
         if (contractPath === COMMODORE_ROUTES.list) {
           return new Response(
             JSON.stringify({
@@ -2242,6 +2259,35 @@ describe("desktop companion 3D actors", () => {
     expect(selection?.connectionId).toBe("home-1");
     expect(selection?.openAsk).toBe(true);
     expect(selection?.nearbyAnchors).toHaveLength(1);
+
+    // A delegated question follows both actors on its own server, including when the Admiral is hidden.
+    expect(source.getSummonAdmiral()).toBeNull();
+    expect(postCounts["remote-1:/api/v1/admiral/state"]).toBeUndefined();
+    const setAdmiral = (id: string, enabled: boolean) => {
+      if (enabled) enabledAdmirals.add(id);
+      else enabledAdmirals.delete(id);
+      sseByConn.get(id)!.push(`event: settings:experiments\ndata: ${JSON.stringify({ experiments: { admiral: enabled } })}\n\n`);
+    };
+    setAdmiral("remote-1", true);
+    await vi.waitFor(() => expect(source.getSummonAdmiral()).toMatchObject({
+      connectionId: "remote-1", connectionKind: "remote", connectionLabel: "Remote Lab",
+      actorKind: "admiral", admiralStarState: "attention", askCount: 1, needsAttention: true,
+    }));
+    const remote = () => source.getActors().filter(a => a.connectionId === "remote-1");
+    expect(remote().map(a => a.askCount)).toEqual([1, 1]);
+    sim.syncActors(source.getActors());
+    expect(sim.getSelectionPayload(COMPANION_ADMIRAL_ACTOR_ID, "remote-1")).toMatchObject({
+      connectionId: "remote-1", admiral: true, openAsk: true,
+    });
+    setAdmiral("home-1", true);
+    await vi.waitFor(() => expect(source.getSummonAdmiral()?.connectionId).toBe("home-1"));
+    sseByConn.get("remote-1")!.push(`event: admiral\ndata: ${JSON.stringify({
+      op: "delegation", delegation: { id: "open", commodoreId: "cmd-shared", excludedAt: 20 }, star: { state: "idle" },
+    })}\n\n`);
+    expect(remote().map(a => a.askCount)).toEqual([0, 0]);
+    expect(source.getSummonAdmiral()?.askCount).toBe(1);
+    setAdmiral("home-1", false);
+    await vi.waitFor(() => expect(source.getSummonAdmiral()?.connectionId).toBe("remote-1"));
 
     source.dispose();
   });

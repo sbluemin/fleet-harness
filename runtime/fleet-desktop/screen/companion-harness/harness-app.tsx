@@ -5,6 +5,7 @@ import {
   type WorldAdmiralHat,
 } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import {
+  COMPANION_ADMIRAL_ACTOR_ID,
   buildCompanionActorKey,
   DEFAULT_COMPANION_BEHAVIOR_PREFERENCES,
   type Companion3dRuntimeHandle,
@@ -705,7 +706,7 @@ export function HarnessApp() {
           </h2>
           {bridgeSnapshot.lastConsoleTarget && (
             <div data-testid="harness-console-target">
-              {isKo ? "콘솔 열기" : "Open Console"} · {bridgeSnapshot.lastConsoleTarget.connectionId} / {bridgeSnapshot.lastConsoleTarget.commodoreId}
+              {isKo ? "콘솔 열기" : "Open Console"} · {bridgeSnapshot.lastConsoleTarget.connectionId} / {bridgeSnapshot.lastConsoleTarget.surface ?? bridgeSnapshot.lastConsoleTarget.commodoreId}
             </div>
           )}
           <div className="companion-harness-stat-grid">
@@ -776,12 +777,39 @@ export function HarnessApp() {
             ) : (
               bridgeSnapshot.selectionRequests.map((record) => (
                 <li key={record.seq}>
-                  #{record.seq} {record.commodoreId} ({record.displayLabel}) @ {record.anchor.x},
+                  #{record.seq} {record.admiral ? `Admiral / ${record.openMode ?? "chat"}` : record.commodoreId} ({record.displayLabel}) @ {record.anchor.x},
                   {record.anchor.y}
                 </li>
               ))
             )}
           </ul>
+        </section>
+
+        <section className="companion-harness-section">
+          <h2 className="companion-harness-section-title">{isKo ? "제독" : "Admiral"}</h2>
+          <div className="companion-harness-btn-row">
+            <button type="button" className="companion-harness-btn" data-testid="harness-summon"
+              onClick={() => bridgeRef.current?.summon()}>
+              Alt+Shift+M
+            </button>
+            {(["idle", "working", "complete", "attention", "off"] as const).map(state => (
+              <button key={state} type="button" className="companion-harness-btn"
+                data-testid={`harness-admiral-${state}`}
+                onClick={() => transportRef.current?.setAdmiral(state === "off" ? null : state)}>
+                {state}
+              </button>
+            ))}
+          </div>
+          <div className="companion-harness-btn-row">
+            {(["tumble", "spin", "barrel_roll", "star_hop", "wave"] as const).map(trick => (
+              <button key={trick} type="button" className="companion-harness-btn"
+                data-testid={`harness-admiral-${trick}`}
+                disabled={!perfStats?.actors.some(a => a.commodoreId === COMPANION_ADMIRAL_ACTOR_ID && a.state === "idle")}
+                onClick={() => runtimeRef.current?.triggerActorBehavior(COMPANION_ADMIRAL_ACTOR_ID, trick, activeHomeConnId)}>
+                {trick}
+              </button>
+            ))}
+          </div>
         </section>
 
         <section className="companion-harness-section">

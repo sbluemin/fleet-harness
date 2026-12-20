@@ -1,3 +1,4 @@
+import { ADMIRAL_API_PATHS, ADMIRAL_CHANNEL, type AdmiralStarState } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import {
   COMMODORE_ROUTES,
   type CommodoreListResponse,
@@ -45,6 +46,7 @@ export type HarnessCommodoreStateKind =
 
 export interface HarnessTransportController {
   readonly transport: CompanionHostTransport;
+  setAdmiral(state: AdmiralStarState | null): void;
   getRoster(): HarnessRoster;
   getCommodoreState(commodoreId: string): HarnessCommodoreStateKind;
   setCommodoreState(commodoreId: string, kind: HarnessCommodoreStateKind): void;
@@ -161,6 +163,14 @@ export function createHarnessTransport(initialRoster: HarnessRoster): HarnessTra
   const asksByCommodore = new Map<string, readonly CommodoreAsk[]>();
   const eventSockets = new Set<SocketLike & { deliver(frame: string): void; forceClose(): void }>();
   let askSeq = 0;
+  let admiral: AdmiralStarState | null = null;
+  const admiralSnapshot = () => ({
+    star: { state: admiral },
+    style: { tone: "amber", hat: "crown", cape: "starlight", trail: "stardust" },
+    delegations: admiral === "attention"
+      ? [{ id: "demo", commodoreId: roster.commodores[0]?.commodoreId, openAsks: [{ id: "demo-ask" }] }]
+      : [],
+  });
 
   const initRosterState = (next: HarnessRoster): void => {
     roster = next;
@@ -278,7 +288,11 @@ export function createHarnessTransport(initialRoster: HarnessRoster): HarnessTra
       }
 
       if (path === GLOBAL_SETTINGS_API_PATH) {
-        return jsonResponse({ avatarFuzz: DEFAULT_AVATAR_FUZZ });
+        return jsonResponse({ avatarFuzz: DEFAULT_AVATAR_FUZZ, experiments: { admiral: admiral !== null } });
+      }
+
+      if (path === ADMIRAL_API_PATHS.state) {
+        return jsonResponse(admiralSnapshot());
       }
 
       if (path === APPROVALS_LIST_API_PATH) {
@@ -354,6 +368,16 @@ export function createHarnessTransport(initialRoster: HarnessRoster): HarnessTra
 
   return {
     transport,
+
+    setAdmiral(state) {
+      const wasEnabled = admiral !== null;
+      admiral = state;
+      if (wasEnabled !== (state !== null)) {
+        pushEvent("settings:experiments", { experiments: { admiral: state !== null } });
+      } else if (state) {
+        pushEvent(ADMIRAL_CHANNEL, { op: "state", state: admiralSnapshot() });
+      }
+    },
 
     getRoster() {
       return roster;

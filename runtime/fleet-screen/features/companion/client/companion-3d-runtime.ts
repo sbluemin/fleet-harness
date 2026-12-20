@@ -25,11 +25,13 @@ import {
   releaseSharedMongleRigResources,
   type MongleActorRig,
 } from "../../the-world/client/engine/mongle-actor-rig.js";
+import { DEFAULT_WORLD_ADMIRAL_STYLE } from "../../the-world/shared/world-admiral-actor.js";
 import {
   buildWorldActorRigSignature,
   type WorldAdmiralHat,
 } from "../../the-world/shared/world-actor-identity.js";
 import {
+  COMPANION_ADMIRAL_ACTOR_ID,
   buildCompanionActorKey,
   type CompanionActorPerfEntry,
   type CompanionActorPoseState,
@@ -224,6 +226,7 @@ interface RigEntry {
   readonly signature: string;
   readonly rig: MongleActorRig;
   hat: WorldAdmiralHat | null;
+  style?: CompanionActorSpec["admiralStyle"];
 }
 
 interface ActivePointerGesture {
@@ -240,6 +243,7 @@ interface ActivePointerGesture {
 
 function buildRigSignature(spec: CompanionActorSpec, scale: number): string {
   const qScale = Math.round(scale * 1000);
+  if (spec.actorKind === "admiral") return `admiral:${qScale}`;
   return `${buildWorldActorRigSignature(spec)}:${qScale}`;
 }
 
@@ -319,6 +323,8 @@ function createThreeCompanionRendererAdapter(
       const id = pose.actorKey;
       activeIds.add(id);
       const sig = buildRigSignature(pose.spec, actorScale);
+      const style = pose.spec.actorKind === "admiral"
+        ? pose.spec.admiralStyle ?? DEFAULT_WORLD_ADMIRAL_STYLE : undefined;
       const existing = rigs.get(id);
       if (!existing || existing.signature !== sig) {
         if (existing) {
@@ -330,12 +336,19 @@ function createThreeCompanionRendererAdapter(
           shape: pose.spec.shape,
           tone: pose.spec.tone,
           quaker: pose.spec.quaker,
-          role: pose.spec.role,
+          starlight: Boolean(style),
+          role: "commodore",
           scale: actorScale,
         });
-        rig.setHat(pose.spec.hat);
+        if (style) rig.setAdmiralStyle(style.tone, style.hat, style.cape);
+        else rig.setHat(pose.spec.hat);
         scene.add(rig.group);
-        rigs.set(id, { signature: sig, rig, hat: pose.spec.hat });
+        rigs.set(id, { signature: sig, rig, hat: pose.spec.hat, style });
+      } else if (style) {
+        if (existing.style !== style) {
+          existing.rig.setAdmiralStyle(style.tone, style.hat, style.cape);
+          existing.style = style;
+        }
       } else if (existing.hat !== pose.spec.hat) {
         existing.rig.setHat(pose.spec.hat);
         existing.hat = pose.spec.hat;
@@ -499,6 +512,8 @@ function createThreeCompanionRendererAdapter(
           sunDir,
           worldTint,
           viewProj,
+          admiralStarState: entry.style ? pose.spec.admiralStarState ?? "idle" : undefined,
+          admiralTrail: entry.style?.trail,
           worldAnim: pose.worldAnim,
           expression: pose.expression,
           blush: pose.blush,
@@ -906,6 +921,7 @@ export function createCompanion3dRuntime(
     }
 
     const selection: CompanionActorSelection = {
+      ...(hit.spec.actorKind === "admiral" ? { admiral: true } : {}),
       commodoreId: hit.spec.commodoreId,
       connectionId: hit.spec.connectionId,
       anchor: {
@@ -1869,6 +1885,7 @@ export function createCompanion3dRuntime(
         if (nearbyAnchors.length >= MAX_NEARBY_ANCHORS) break;
       }
       const selection: CompanionActorSelection = {
+        ...(target.commodoreId === COMPANION_ADMIRAL_ACTOR_ID ? { admiral: true } : {}),
         commodoreId: target.commodoreId,
         connectionId: target.connectionId,
         anchor: { x: Math.round(target.hitX), y: Math.round(target.hitY) },

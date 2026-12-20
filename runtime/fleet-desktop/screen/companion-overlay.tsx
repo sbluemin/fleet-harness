@@ -8,7 +8,10 @@ import {
   type WorldCommodoreGifts,
 } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import {
+  COMPANION_ADMIRAL_ACTOR_ID,
+  COMPANION_BOTTOM_SAFE_MARGIN_PX,
   DEFAULT_COMPANION_BEHAVIOR_PREFERENCES,
+  computeSafeRoamBounds,
   mountCompanionOverlay,
   resolveCompanionRoomAnchor,
   type Companion3dRuntimeHandle,
@@ -41,6 +44,8 @@ import {
 } from "./slots/connection-transport.js";
 
 const MAX_NEARBY_ANCHORS = 32;
+const SUMMON_RETRIES = 18;
+const SETTINGS_WAIT_RETRIES = 6;
 
 export interface CompanionOverlayBootstrapData {
   readonly document: "companion-overlay";
@@ -57,6 +62,7 @@ export interface CompanionOverlayBootstrapData {
   readonly workArea: CompanionWorkArea;
   readonly chatOpen: boolean;
   readonly selectedCommodoreId: string | null;
+  readonly admiral?: boolean;
   readonly selectedConnectionId?: string | null | undefined;
   readonly overlayVisible?: boolean | undefined;
   readonly commodoreGifts?: WorldCommodoreGifts | undefined;
@@ -76,6 +82,7 @@ export interface CompanionStateChangedPayload {
   readonly displays?: readonly CompanionDisplayDescriptor[] | undefined;
   readonly chatOpen: boolean;
   readonly selectedCommodoreId: string | null;
+  readonly admiral?: boolean;
   readonly selectedConnectionId?: string | null | undefined;
   readonly preferences?: CompanionBehaviorPreferences | undefined;
   readonly batteryStillActive?: boolean | undefined;
@@ -87,6 +94,7 @@ export interface CompanionDisplayChangedPayload {
 }
 
 export interface CompanionChatTargetChangedPayload {
+  readonly admiral?: boolean;
   readonly open: boolean;
   readonly commodoreId: string | null;
   readonly connectionId: string | null;
@@ -115,10 +123,11 @@ export interface CompanionOverlayBridgeApi {
   readonly bootstrap: CompanionOverlayBootstrapData;
   readonly companion: {
     readonly setPointerPassthrough: (args: { readonly passthrough: boolean }) => Promise<unknown>;
-    readonly openMainWindow?: (args: { connectionId: string; commodoreId: string }) => Promise<unknown>;
+    readonly openMainWindow?: (args: { connectionId: string; commodoreId?: string; surface?: "admiral" }) => Promise<unknown>;
     readonly selectCommodore: (args: {
       readonly commodoreId: string | null;
       readonly taskforceId?: string;
+      readonly admiral?: boolean;
       readonly connectionId?: string | undefined;
       readonly anchor: { readonly x: number; readonly y: number };
       readonly nearbyAnchors?: readonly CompanionAnchorPoint[] | undefined;
@@ -250,12 +259,12 @@ export function selectSummonTargetActor(
   }
 
   return (
-    entries.find((actor) => actor.askCount > 0)
+    entries.find(actor => actor.commodoreId === COMPANION_ADMIRAL_ACTOR_ID && actor.connectionKind === "home")
+    ?? entries.find(actor => actor.commodoreId === COMPANION_ADMIRAL_ACTOR_ID)
+    ?? entries.find(actor => actorMatchesTarget(actor, payload.lastCommodoreId, payload.lastConnectionId))
+    ?? entries.find((actor) => actor.askCount > 0)
     ?? entries.find((actor) => (actor.approvalCount ?? 0) > 0)
     ?? entries.find((actor) => actor.needsAttention)
-    ?? (payload.lastCommodoreId
-      ? entries.find((actor) => actorMatchesTarget(actor, payload.lastCommodoreId, payload.lastConnectionId))
-      : undefined)
     ?? entries[0]
     ?? null
   );
@@ -341,7 +350,7 @@ export function mountCompanionOverlayDocument(
   const initialVisible = typeof bootstrap.overlayVisible === "boolean"
     ? bootstrap.enabled && bootstrap.overlayVisible && bootstrap.snoozed !== true
     : bootstrap.enabled && bootstrap.snoozed !== true;
-  const initialSelectedId = bootstrap.chatOpen ? bootstrap.selectedCommodoreId : null;
+  const initialSelectedId = bootstrap.chatOpen ? (bootstrap.admiral ? COMPANION_ADMIRAL_ACTOR_ID : bootstrap.selectedCommodoreId) : null;
   const initialSelectedConnectionId = bootstrap.chatOpen ? (bootstrap.selectedConnectionId ?? bootstrap.homeConnectionId) : null;
   const initialCommodoreGifts = sanitizeWorldCommodoreGifts(bootstrap.commodoreGifts);
 
@@ -358,17 +367,22 @@ export function mountCompanionOverlayDocument(
       clearTimeout(summonRetryTimer);
       summonRetryTimer = null;
     }
-    const entries = runtimeRef?.getPerfStats().actors ?? [];
-    if (entries.length === 0) {
-      if (remainingRetries > 0) {
-        summonRetryTimer = setTimeout(() => {
-          summonRetryTimer = null;
-          tryFulfillSummon(payload, remainingRetries - 1);
-        }, 80);
-      }
+    const stats = runtimeRef?.getPerfStats();
+    const entries = stats?.actors ?? [];
+    // 숨긴 제독도 소환 대상이다. 최초 설정 조회 중에는 먼저 도착한 원격 서버가 홈을 앞서지 않게 한다.
+    // 메인 창의 600ms 폴백 전에 응답한 서버 중에서 결정한다.
+    const admiral = payload.cycle ? null : mount.getSummonAdmiral(remainingRetries > SUMMON_RETRIES - SETTINGS_WAIT_RETRIES);
+    if (remainingRetries > 0 && (admiral === undefined || (!admiral && entries.length === 0))) {
+      summonRetryTimer = setTimeout(() => {
+        summonRetryTimer = null;
+        tryFulfillSummon(payload, remainingRetries - 1);
+      }, 80);
       return;
     }
-    const chosen = selectSummonTargetActor(entries, payload);
+    const visible = admiral
+      ? entries.find(actor => actorMatchesTarget(actor, admiral.commodoreId, admiral.connectionId))
+      : selectSummonTargetActor(entries, payload);
+    const chosen = admiral ?? visible;
     if (!chosen) return;
     const nearbyAnchors: CompanionAnchorPoint[] = [];
     for (let i = 0; i < entries.length; i += 1) {
@@ -377,10 +391,16 @@ export function mountCompanionOverlayDocument(
       nearbyAnchors.push({ x: Math.round(other.hitX), y: Math.round(other.hitY) });
       if (nearbyAnchors.length >= MAX_NEARBY_ANCHORS) break;
     }
+    const bounds = computeSafeRoamBounds(workArea.width, workArea.height,
+      stats?.behaviorPreferences?.bottomSafeMarginEnabled ? COMPANION_BOTTOM_SAFE_MARGIN_PX : 0);
+    const isAdmiral = chosen.commodoreId === COMPANION_ADMIRAL_ACTOR_ID;
     void bridge.companion.selectCommodore({
-      commodoreId: chosen.commodoreId,
+      ...(isAdmiral ? { commodoreId: null, admiral: true, openMode: chosen.askCount > 0 ? "ask" : "chat" }
+        : { commodoreId: chosen.commodoreId }),
       connectionId: chosen.connectionId,
-      anchor: { x: Math.round(chosen.hitX), y: Math.round(chosen.hitY) },
+      anchor: visible
+        ? { x: Math.round(visible.hitX), y: Math.round(visible.hitY) }
+        : { x: Math.round(workArea.width / 2), y: Math.round(bounds.maxY - bounds.hitRadiusPx) },
       nearbyAnchors,
       displayLabel: chosen.name,
       openAsk: chosen.askCount > 0,
@@ -423,8 +443,10 @@ export function mountCompanionOverlayDocument(
           void bridge.companion.setPointerPassthrough({ passthrough }).catch(() => {});
         },
         onOpenConsole: bridge.companion.openMainWindow
-          ? (connectionId, commodoreId) => {
-              void bridge.companion.openMainWindow?.({ connectionId, commodoreId }).catch(() => {});
+          ? (connectionId, commodoreId, admiral) => {
+              void bridge.companion.openMainWindow?.(admiral
+                ? { connectionId, surface: "admiral" }
+                : { connectionId, commodoreId }).catch(() => {});
             }
           : undefined,
         roomStorage,
@@ -433,7 +455,9 @@ export function mountCompanionOverlayDocument(
         },
         onSelectCommodore(selection) {
           void bridge.companion.selectCommodore({
-            commodoreId: selection.commodoreId,
+            ...(selection.admiral
+              ? { commodoreId: null, admiral: true }
+              : { commodoreId: selection.commodoreId }),
             connectionId: selection.connectionId,
             anchor: { x: selection.anchor.x, y: selection.anchor.y },
             nearbyAnchors: selection.nearbyAnchors,
@@ -495,7 +519,7 @@ export function mountCompanionOverlayDocument(
           homeConnectionId: payload.homeConnectionId,
           ...(payload.connections !== undefined ? { connections: payload.connections } : {}),
           ...(payload.displays !== undefined ? { displays: payload.displays } : {}),
-          selectedCommodoreId: payload.chatOpen ? payload.selectedCommodoreId : null,
+          selectedCommodoreId: payload.chatOpen ? (payload.admiral ? COMPANION_ADMIRAL_ACTOR_ID : payload.selectedCommodoreId) : null,
           selectedConnectionId: payload.chatOpen ? (payload.selectedConnectionId ?? payload.homeConnectionId) : null,
           ...(payload.preferences !== undefined ? { behaviorPreferences: payload.preferences } : {}),
           ...(typeof payload.batteryStillActive === "boolean" ? { batteryStillActive: payload.batteryStillActive } : {}),
@@ -536,7 +560,7 @@ export function mountCompanionOverlayDocument(
     cleanups.push(
       bridge.on.companionChatTargetChanged((payload) => {
         mount.update({
-          selectedCommodoreId: payload.open ? payload.commodoreId : null,
+          selectedCommodoreId: payload.open ? (payload.admiral ? COMPANION_ADMIRAL_ACTOR_ID : payload.commodoreId) : null,
           selectedConnectionId: payload.open ? payload.connectionId : null,
         });
       }),
@@ -621,7 +645,7 @@ export function mountCompanionOverlayDocument(
               excludeConnectionId: typeof payload.excludeConnectionId === "string" ? payload.excludeConnectionId : null,
             }
           : { lastCommodoreId: null };
-        tryFulfillSummon(normalized, 18);
+        tryFulfillSummon(normalized, SUMMON_RETRIES);
       }),
     );
   }
