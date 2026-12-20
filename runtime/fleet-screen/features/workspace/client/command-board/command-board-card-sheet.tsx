@@ -25,7 +25,7 @@ import type { ServerStore } from "../../../../core/client/src/runtime/server-sto
 import { commodoreAvatarKey, objectiveRecordAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { useAvatarAccent } from "../avatar-accent.js";
 import { revealCommodoreTurn } from "../../../commodore/client/commodore-conversation-nav.js";
-import { openTaskforceRequest, TASKFORCE_SURFACE_ID } from "../../../commodore/client/taskforce/taskforce.js";
+import { openTaskforceRequest, TASKFORCE_SURFACE_ID } from "../../../commodore/client/taskforce/nav.js";
 import { useCommodore } from "../../../commodore/client/commodore-state.js";
 import { commodoreConsultationCutoff } from "../../../commodore/client/commodore-chat.js";
 import { projectCommodoreObjectiveSplit, type ObjectivePanelTimeline } from "../../../commodore/client/commodore-objective-timeline.js";
@@ -332,6 +332,8 @@ export interface CommandBoardCardSheetProps {
   /** `true`면 `timeline` prop 없이도 사령관 기록에서 메인 언급·보드 흐름을 직접 구독한다. */
   readonly resolveTimeline?: boolean;
   readonly headerAction?: ReactNode;
+  /** 우측 패널(태스크포스 등)이 상세 시트의 강조 채널을 방 시그니처 색으로 통일할 때 전달한다. */
+  readonly accent?: CSSProperties | undefined;
   /** 좌측 뒤로 버튼의 접근성 이름(호스트별 복귀 목적지 명시; 생략 시 콘솔 기본값 사용). */
   readonly backLabel?: string | undefined;
   readonly onClose: () => void;
@@ -626,7 +628,7 @@ function BriefRequestLink({ taskforceId, seq }: { taskforceId: string; seq: numb
 
 function ObjectiveDetailBody({
   objective, item, closing, language, autoFocusClose = false, conversationRequest, decisionTarget, focusMissionId,
-  section, focusNonce, timeline, hideBack = false, hideWorldShortcut = false, resolveTimeline = false, headerAction, backLabel, onClose, onOpenObjective, onOpenCommodore, onSelectObjective, onDispatch,
+  section, focusNonce, timeline, hideBack = false, hideWorldShortcut = false, resolveTimeline = false, headerAction, accent: accentOverride, backLabel, onClose, onOpenObjective, onOpenCommodore, onSelectObjective, onDispatch,
 }: CommandBoardCardSheetProps & { objective: Objective }) {
   const t = useT();
   const ot = useMemo(() => getT(language), [language]);
@@ -658,9 +660,10 @@ function ObjectiveDetailBody({
 
   const commodoreId = item?.commodoreId ?? objective.commodoreId;
   const detailHost = item ? "flow" : hideBack ? "commander" : "commodore";
-  const accent = useAvatarAccent(
+  const avatarAccent = useAvatarAccent(
     detailHost === "commander" ? objectiveRecordAvatarKey(objective.id) : commodoreAvatarKey(commodoreId),
   );
+  const accent = accentOverride ?? avatarAccent;
   const ownerSummary = objectiveSummaries.find((summary) => summary.id === objective.id);
   const column = item?.column ?? classifyObjectiveColumn(objective, null, ownerSummary ? (ownerSummary.ownActivity ?? ownerSummary.activity) : null);
 

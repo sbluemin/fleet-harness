@@ -16,6 +16,9 @@ import type { ConversationSurfaceContext } from "../../../workspace/shared/conve
 import type { CommodoreClientDeps } from "../deps.js";
 import { installTaskforces } from "./state.js";
 import { connectTaskforceRoundtable, TaskforceBody, taskforceConversationSurface } from "./taskforce.js";
+import { resetTaskforceActivityPanelForTest } from "./taskforce-activity-panel-store.js";
+import { installObjectiveState, upsertObjectiveLocally } from "../../../objectives/client/objectives-state.js";
+import type { Objective } from "@fleet-console/protocol/features/objectives/shared/types";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -266,5 +269,170 @@ describe("taskforce chat width", () => {
     expect(tip?.getAttribute("aria-hidden")).toBe("true");
     act(() => { btn!.click(); });
     expect(openTaskforce).toHaveBeenCalledWith("tf-1");
+  });
+
+  it("renders room-scoped Activity panel for all participating Commodores and opens objective detail inline", async () => {
+    const atlasId = "11111111-1111-4111-8111-111111111111";
+    const vegaId = "22222222-2222-4222-8222-222222222222";
+    const lyraId = "33333333-3333-4333-8333-333333333333";
+    const { deps } = setupHarness("full", [
+      { seq: 1, at: 1, speaker: { kind: "commodore", commodoreId: atlasId }, mentions: [], text: "Atlas update" },
+      { seq: 2, at: 2, speaker: { kind: "commodore", commodoreId: vegaId }, mentions: [], text: "Vega update" },
+      { seq: 3, at: 3, speaker: { kind: "commodore", commodoreId: lyraId }, mentions: [], text: "" },
+    ]);
+    const makeObjective = (overrides: Partial<Objective> & { readonly id: string; readonly commodoreId: string; readonly title: string }): Objective => ({
+      id: overrides.id,
+      commodoreId: overrides.commodoreId,
+      theaterId: "th-1",
+      title: overrides.title,
+      createdAt: 1000,
+      commenced: true,
+      commander: { sessionName: "cmdr", started: true },
+      note: "",
+      attachments: [],
+      results: [],
+      planning: false,
+      criteriaOpen: false,
+      stoppedAt: null,
+      dueDate: null,
+      today: false,
+      addedBy: null,
+      requestSource: overrides.requestSource ?? { kind: "direct" },
+      done: overrides.done ?? null,
+      awaitingHandoff: false,
+      awaitingReview: overrides.awaitingReview ?? false,
+      handoff: null,
+      extensions: [],
+      extensionActive: false,
+      criteria: [],
+      criteriaProposals: [],
+      members: [],
+      missions: overrides.missions ?? [],
+      followups: [],
+      followupBatches: [],
+      followupHistory: null,
+      origin: null,
+      decisions: [],
+      consultations: [],
+      personHolds: [],
+      removed: null,
+      merged: [],
+      archived: false,
+      boardUpdatedAt: overrides.boardUpdatedAt ?? 2000,
+    });
+
+    const seededObjectives: readonly Objective[] = [
+      makeObjective({
+        id: "obj-active",
+        commodoreId: atlasId,
+        title: "Room Active Goal",
+        requestSource: { kind: "taskforce", taskforceId: "tf-1", seq: 1 },
+        missions: [
+          { id: "m1", title: "Done step", text: "Done", done: true, prerequisites: [], why: {}, member: null, objectiveId: null, sessionName: null, seen: 0, records: [] },
+          { id: "m2", title: "Open step", text: "Open", done: false, prerequisites: [], why: {}, member: null, objectiveId: null, sessionName: null, seen: 0, records: [] },
+        ],
+      }),
+      makeObjective({
+        id: "obj-done",
+        commodoreId: vegaId,
+        title: "Room Completed Goal",
+        requestSource: { kind: "taskforce", taskforceId: "tf-1", seq: 1 },
+        done: { at: 3000, by: "human" },
+      }),
+      makeObjective({
+        id: "obj-direct",
+        commodoreId: atlasId,
+        title: "Direct Goal Must Hide",
+        requestSource: { kind: "direct" },
+      }),
+      makeObjective({
+        id: "obj-other-tf",
+        commodoreId: vegaId,
+        title: "Other TF Goal Must Hide",
+        requestSource: { kind: "taskforce", taskforceId: "tf-other", seq: 1 },
+      }),
+    ];
+
+    cleanups.push(
+      installCommodoreState(deps),
+      resetTaskforceActivityPanelForTest,
+      installObjectiveState({
+        api: {
+          fetch: async (path: string, init?: RequestInit) => {
+            const body = init?.body ? JSON.parse(String(init.body)) as { commodoreId?: string; objectiveId?: string } : {};
+            if (path.endsWith("/state")) {
+              return Response.json({
+                objectives: seededObjectives.filter((item) => item.commodoreId === body.commodoreId),
+                launch: { available: true },
+              });
+            }
+            if (path.endsWith("/objective/get")) {
+              const found = seededObjectives.find((item) => item.id === body.objectiveId);
+              return found ? Response.json({ objective: found }) : new Response(null, { status: 404 });
+            }
+            return Response.json({ objectives: [] });
+          },
+        },
+        consoleEvents: { subscribe: () => () => {} },
+        consoleState: {
+          getState: () => ({ objectiveRecords: [], objectiveRecordNotifications: {}, objectiveRecordRuntime: {} }),
+          getObjectiveRecords: () => [],
+          getActiveObjectiveId: () => null,
+          subscribe: () => () => {},
+        },
+        navigation: { openObjective: () => {}, openCommodore: () => {} },
+      } as never),
+    );
+    for (const obj of seededObjectives) upsertObjectiveLocally(obj);
+
+    const ctx: ConversationSurfaceContext = {
+      params: { taskforceId: "tf-1" },
+      language: "ko",
+      theme: "dark",
+      close: () => {},
+    };
+
+    await act(async () => {
+      root!.render(
+        createElement(
+          "div",
+          null,
+          taskforceConversationSurface.render(ctx),
+          taskforceConversationSurface.sidePanel?.(ctx),
+        ),
+      );
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    const panel = mountNode!.querySelector<HTMLElement>('[data-testid="taskforce-activity-panel"]');
+    expect(panel).not.toBeNull();
+    // All participating Commodores appear even when a member has zero objectives in this room.
+    expect([...panel!.querySelectorAll("[data-taskforce-activity-commodore-link]")].map((el) => el.getAttribute("data-taskforce-activity-commodore-link")))
+      .toEqual([atlasId, vegaId, lyraId]);
+    // Only objectives created from tf-1 appear; direct and other-TF objectives are excluded.
+    expect(panel!.textContent).toContain("Room Active Goal");
+    expect(panel!.textContent).toContain("1/2");
+    expect(panel!.textContent).not.toContain("Direct Goal Must Hide");
+    expect(panel!.textContent).not.toContain("Other TF Goal Must Hide");
+    // Completed objectives start collapsed in the Completed section.
+    expect(panel!.textContent).toContain("최근 완료 (1)");
+    expect(panel!.querySelector('[data-taskforce-activity-item="obj-done"]')).toBeNull();
+
+    // Expanding completed reveals the completed objective, and clicking an objective opens detail inline.
+    const completedToggle = [...panel!.querySelectorAll<HTMLButtonElement>("button")].find((btn) => btn.textContent?.includes("최근 완료 (1)"));
+    expect(completedToggle).toBeDefined();
+    await act(async () => { completedToggle!.click(); });
+    expect(panel!.querySelector('[data-taskforce-activity-item="obj-done"]')).not.toBeNull();
+
+    const activeRowBtn = panel!.querySelector<HTMLButtonElement>('[data-taskforce-activity-item="obj-active"] .side-bar-cluster-row-main');
+    expect(activeRowBtn).not.toBeNull();
+    await act(async () => { activeRowBtn!.click(); });
+    expect(panel!.getAttribute("data-panel-mode")).toBe("detail");
+    expect(panel!.querySelector('[data-command-board-sheet="obj-active"]')).not.toBeNull();
+
+    const backBtn = panel!.querySelector<HTMLButtonElement>('button[aria-label="활동 목록으로 돌아가기"]');
+    expect(backBtn).not.toBeNull();
+    await act(async () => { backBtn!.click(); });
+    expect(panel!.getAttribute("data-panel-mode")).toBe("list");
   });
 });

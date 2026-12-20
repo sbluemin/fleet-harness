@@ -29,7 +29,15 @@ import { hasObjectiveUnread, projectCommodoreObjectiveSplit } from "./commodore-
 import { useCommodoreObjectiveIndex } from "./commodore-reference-input.js";
 import { commodoreName, commodoreTasksList, loadCommodore, readCommodore, subscribeCommodore, useCommodore, useCommodoreName } from "./commodore-state.js";
 import { TASKFORCE_SURFACE_ID, taskforceRailCards } from "./taskforce/taskforce.js";
+import { taskforceT } from "./taskforce/i18n.js";
 import { useTaskforce } from "./taskforce/state.js";
+import { taskforceAccent } from "./taskforce/taskforce-accent.js";
+import { TaskforceActivityFlyout, TaskforceActivityGlyph, useTaskforceActivitySummary } from "./taskforce/taskforce-activity-panel.js";
+import {
+  isTaskforceActivityPanelVisible,
+  toggleTaskforceActivityPanel,
+  useTaskforceActivityPanelState,
+} from "./taskforce/taskforce-activity-panel-store.js";
 import { getT } from "./i18n/index.js";
 
 const GoalsChipGlyph = () => (
@@ -260,6 +268,9 @@ const TaskforceContextRail: ContextRailProvider = ({ scope, children }) => {
   const onOpenCommodore = scope.kind === "surface" && typeof scope.params.onOpenCommodore === "function"
     ? (scope.params.onOpenCommodore as (commodoreId: string) => void)
     : undefined;
+  const { isDrawer: isDrawerViewport } = useObjectivePanelDrawerMode();
+  const activityPanelState = useTaskforceActivityPanelState(taskforceId);
+  const activity = useTaskforceActivitySummary(taskforceId, members, language);
   // 참여 사령관의 상태가 아직 읽히지 않았으면 읽는다 — 이 대화를 연 사람이 그 사령관들을 따로 연 적이 없을 수 있다.
   useEffect(() => { for (const id of members ?? []) void loadCommodore(id); }, [members]);
   const revision = useSyncExternalStore(subscribeCommodoreRevision, getCommodoreRevision, getCommodoreRevision);
@@ -285,8 +296,67 @@ const TaskforceContextRail: ContextRailProvider = ({ scope, children }) => {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- revision 이 사령관 상태의 변화를 알린다.
   }, [members, revision, language, onOpenCommodore, chromeT]);
   if (taskforceId === null || !state) return null;
+
+  const tfT = taskforceT(language);
+  const usesActivityPanel = !onOpenCommodore;
+  void activityPanelState;
+  const activityVisible = usesActivityPanel && isTaskforceActivityPanelVisible(isDrawerViewport);
+  const activityBubbleTitle = activity.totalCount > 0
+    ? tfT("taskforce.activity.bubbleCount", { n: activity.totalCount })
+    : tfT("taskforce.activity.title");
+  const activityBubbleDetail = activity.attentionCount > 0
+    ? tfT("taskforce.activity.bubbleAttention", { n: activity.attentionCount })
+    : activity.activeCount > 0
+      ? tfT("taskforce.activity.bubbleWorking", { n: activity.activeCount })
+      : activity.totalCount > 0
+        ? tfT("taskforce.activity.bubbleIdle")
+        : tfT("taskforce.activity.bubbleEmpty");
+
+  const activityCard: ContextRailExtraItem = usesActivityPanel
+    ? {
+      id: "activity",
+      label: activityVisible ? tfT("taskforce.activity.closeToggle") : tfT("taskforce.activity.openToggle"),
+      icon: <TaskforceActivityGlyph />,
+      value: tfT("taskforce.activity.title"),
+      badge: activity.attentionCount > 0 ? activity.attentionCount : undefined,
+      dot: activity.attentionCount === 0 && activity.activeCount > 0,
+      pressed: activityVisible,
+      onPress: () => toggleTaskforceActivityPanel(isDrawerViewport),
+      separateFromSessions: true,
+      bubbleTitle: activityBubbleTitle,
+      bubbleDetail: activityBubbleDetail,
+      panelTitle: tfT("taskforce.activity.title"),
+      render: () => null,
+    }
+    : {
+      id: "activity",
+      label: tfT("taskforce.activity.title"),
+      icon: <TaskforceActivityGlyph />,
+      value: tfT("taskforce.activity.title"),
+      badge: activity.attentionCount > 0 ? activity.attentionCount : undefined,
+      dot: activity.attentionCount === 0 && activity.activeCount > 0,
+      separateFromSessions: true,
+      bubbleTitle: activityBubbleTitle,
+      bubbleDetail: activityBubbleDetail,
+      panelTitle: tfT("taskforce.activity.title"),
+      panelSubtitle: state.name,
+      render: (close) => (
+        <TaskforceActivityFlyout
+          id={taskforceId}
+          language={language}
+          onOpenCommodore={(member) => { close(); onOpenCommodore(member); }}
+          onOpenObjective={(member, objectiveId) => { close(); openCommanderConversation(member, objectiveId); }}
+        />
+      ),
+    };
+
+  const extras: ContextRailExtraItem[] = [
+    activityCard,
+    ...taskforceRailCards(taskforceId, state.name, language, { onOpenCommodore, separateFromSessions: false }),
+  ];
+
   // TaskForce에는 설정 묶음이 없고 공급자별 쿼터 링만 브라우저 칩 아래에 선다(데스크톱).
-  return <>{children(sessions, taskforceRailCards(taskforceId, state.name, language, { onOpenCommodore }), { quota: true })}</>;
+  return <>{children(sessions, extras, { accent: taskforceAccent, quota: true })}</>;
 };
 
 let commodoreRevision = 0;
