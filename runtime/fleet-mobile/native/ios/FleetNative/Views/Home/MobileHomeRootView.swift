@@ -394,6 +394,8 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
   let avatarBook: [String: MongleLook]
   let attentionStore: AttentionStore?
   @ObservedObject var taskForce: TaskForceConnection
+  let admiralStore: AdmiralStore?
+  let admiralEnabled: Bool
   let onOpenObjective: ((_ commodoreId: String, _ objectiveId: String) -> Void)?
   let morePorts: MoreHomePorts?
   let settingsHomeBridge: SettingsHomeBridge?
@@ -449,6 +451,8 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
   @State private var isCreateSheetPresented = false
   @State private var pendingCreatedCommodoreId: String? = nil
   @State private var pendingCreatedTaskForceId: String? = nil
+  @State private var isAdmiralOpen = false
+  @State private var returnToAdmiral = false
 
   init(
     scopeKey: MobileHomeScopeKey,
@@ -467,6 +471,8 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
     attentionStore: AttentionStore? = nil,
     morePorts: MoreHomePorts? = nil,
     taskForce: TaskForceConnection,
+    admiralStore: AdmiralStore? = nil,
+    admiralEnabled: Bool = false,
     onOpenObjective: ((_ commodoreId: String, _ objectiveId: String) -> Void)? = nil,
     settingsHomeBridge: SettingsHomeBridge? = nil,
     settingsCallbackVersion: UInt64 = 0,
@@ -488,6 +494,8 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
     self.objectiveStore = objectiveStore
     self.morePorts = morePorts
     self.taskForce = taskForce
+    self.admiralStore = admiralStore
+    self.admiralEnabled = admiralEnabled
     self.onOpenObjective = onOpenObjective
     self.settingsHomeBridge = settingsHomeBridge
     self.settingsCallbackVersion = settingsCallbackVersion
@@ -687,6 +695,67 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
     _ = openTaskForce(targetId, from: taskForce.snapshot.generation)
   }
 
+  private var showAdmiralActive: Bool {
+    admiralEnabled && admiralStore != nil && isScopeAligned && session.isValid && session.accessGrade == .full
+  }
+
+  private func openAdmiralConversation() {
+    guard showAdmiralActive else { return }
+    if store.isDrawerOpen { store.closeDrawer() }
+    if store.isSearchPresented { dismissSearch() }
+    if let visit = activeTaskForceVisit { taskForce.close(visit) }
+    if objectiveRouter.route != nil { objectiveRouter.closeImmediately() }
+    if store.isAttentionListOpen { store.closeAttentionList(returnToOrigin: false) }
+    returnToAdmiral = false
+    withAnimation(reduceMotion ? .linear(duration: MobileHomeMotionSpec.reducedFadeDuration) : .timingCurve(0.22, 1, 0.36, 1, duration: MobileHomeMotionSpec.pushDuration)) {
+      isAdmiralOpen = true
+    }
+    MobileHomeHaptics.selection()
+  }
+
+  private func closeAdmiralConversation() {
+    guard isAdmiralOpen else { return }
+    withAnimation(reduceMotion ? .linear(duration: MobileHomeMotionSpec.reducedFadeDuration) : .timingCurve(0.22, 1, 0.36, 1, duration: MobileHomeMotionSpec.popDuration)) {
+      isAdmiralOpen = false
+    }
+  }
+
+  private func drillDownFromAdmiralToCommodore(_ commodoreId: String) {
+    guard let target = commodores.first(where: { $0.commodoreId == commodoreId }) else { return }
+    returnToAdmiral = true
+    isAdmiralOpen = false
+    openCommodoreWithMotion(target)
+  }
+
+  private func drillDownFromAdmiralToTaskForce(_ taskForceId: String) {
+    returnToAdmiral = true
+    isAdmiralOpen = false
+    _ = openTaskForce(taskForceId, from: taskForce.snapshot.generation)
+  }
+
+  private func drillDownFromAdmiralToObjective(commodoreId: String, objectiveId: String) {
+    returnToAdmiral = true
+    isAdmiralOpen = false
+    onOpenObjective?(commodoreId, objectiveId)
+  }
+
+  private func admiralConversationLayer(isSplit: Bool) -> some View {
+    Group {
+      if let admiralStore {
+        AdmiralConversationView(
+          session: session,
+          store: admiralStore,
+          isSplit: isSplit,
+          onBack: { closeAdmiralConversation() },
+          onOpenDrawer: isSplit ? { openDrawerFromTrigger(.menuButton) } : nil,
+          onOpenCommodore: { cid in drillDownFromAdmiralToCommodore(cid) },
+          onOpenTaskForce: { tfId in drillDownFromAdmiralToTaskForce(tfId) },
+          onOpenObjective: { cid, oid in drillDownFromAdmiralToObjective(commodoreId: cid, objectiveId: oid) }
+        )
+      }
+    }
+  }
+
   private var activeTaskForceVisit: TaskForceVisit? {
     guard isScopeAligned,
           session.isValid,
@@ -711,6 +780,7 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
           scenePhase == .active,
           isRosterVerified else { return false }
     guard !store.isApprovalPanelOpen, taskForce.onOpenTaskForce(taskForceId, from: generation) else { return false }
+    isAdmiralOpen = false
     focusCoordinator.cancelPending(clearReturnTarget: true)
     // Keep Home underneath the room, including when a removal ends the visit.
     store.selectTab(.home, isSplit: isSplit)
@@ -783,14 +853,17 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
     ) ? objectiveRouter.route : nil
     let showObjectives = activeObjectiveRoute != nil
     let showPhoneTaskForce = !isSplit && activeTaskForceVisit != nil
+    let showPhoneAdmiral = !isSplit && showAdmiralActive && isAdmiralOpen
+    let showAdmiralReturnChip = showAdmiralActive && returnToAdmiral && !isAdmiralOpen
+      && (store.isConversationPresented || activeTaskForceVisit != nil || showObjectives)
     let isArchiveSearchAuthorized = session.isValid && session.accessGrade == .full && console.status == .connected
       && isRosterVerified && scenePhase == .active && !showSearch && !showDrawer && !showApprovalPanel && !store.isAttentionListOpen
       && archiveSearchAssembler?.originScope == ArchiveSearchScopeKey(
         consoleId: session.activeConsoleId, accountKey: session.accountKey, sessionGeneration: session.sessionKey
       )
     let showArchiveSearch = isScopeAligned && isArchiveSearchAuthorized && !showObjectives && isArchiveSearchPresented
-    let isBackgroundOccluded = showDrawer || showSearch || searchDismissing || showObjectives || showArchiveSearch || showPhoneTaskForce || showPhoneAttentionList || showApprovalPanel
-    let hideBothPanes = showDrawer || showSearch || searchDismissing || ((showObjectives || showArchiveSearch) && !isSplit) || showPhoneTaskForce || showPhoneAttentionList || showApprovalPanel
+    let isBackgroundOccluded = showDrawer || showSearch || searchDismissing || showObjectives || showArchiveSearch || showPhoneTaskForce || showPhoneAdmiral || showPhoneAttentionList || showApprovalPanel
+    let hideBothPanes = showDrawer || showSearch || searchDismissing || ((showObjectives || showArchiveSearch) && !isSplit) || showPhoneTaskForce || showPhoneAdmiral || showPhoneAttentionList || showApprovalPanel
     let drawerInteractive = showDrawer && !showSearch && !showObjectives && !showApprovalPanel && !showArchiveSearch && store.isDrawerOpen && motion.drawerFullyOpen
 
     ZStack(alignment: .leading) {
@@ -822,6 +895,29 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
           .allowsHitTesting(!showDrawer && !showSearch && !showObjectives && !showArchiveSearch && !showPhoneAttentionList && !showApprovalPanel)
           .accessibilityHidden(showDrawer || showSearch || showObjectives || showArchiveSearch || showPhoneAttentionList || showApprovalPanel)
           .zIndex(15)
+      }
+
+      if showPhoneAdmiral {
+        admiralConversationLayer(isSplit: false)
+          .transition(reduceMotion ? .opacity : .move(edge: .trailing))
+          .allowsHitTesting(!showDrawer && !showSearch && !showObjectives && !showArchiveSearch && !showPhoneAttentionList && !showApprovalPanel)
+          .accessibilityHidden(showDrawer || showSearch || showObjectives || showArchiveSearch || showPhoneAttentionList || showApprovalPanel)
+          .zIndex(16)
+      }
+
+      if showAdmiralReturnChip, let admiralStore {
+        VStack {
+          HStack {
+            Spacer()
+            AdmiralReturnPillHost(store: admiralStore) {
+              openAdmiralConversation()
+            }
+            .padding(.trailing, 14)
+            .padding(.top, 54)
+          }
+          Spacer()
+        }
+        .zIndex(39)
       }
 
       // Keep the drawer's Metal views mounted so an edge drag doesn't have to create
@@ -1086,6 +1182,8 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
       moreCoordinator.updateCallbacks(MoreHostCallbacks(onNavigate: { _ in }))
     }
     .onChange(of: scopeKey) { _, newScope in
+      isAdmiralOpen = false
+      returnToAdmiral = false
       armObjectiveOwnerPort()
       resetGestureState()
       searchDismissing = false
@@ -1136,6 +1234,12 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
     }
     .onChange(of: isRefreshing) { _, _ in
       reconcileRosterState()
+    }
+    .onChange(of: admiralEnabled) { _, enabled in
+      if !enabled {
+        isAdmiralOpen = false
+        returnToAdmiral = false
+      }
     }
     .onChange(of: errorMessage) { _, _ in
       reconcileRosterState()
@@ -1361,6 +1465,10 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
         onRetryTaskForces: { taskForce.retry() },
         onDismissTaskForceUnavailable: { taskForce.dismissUnavailable() },
         onOpenCreate: canCreateHomeEntity ? { openCreateSheet() } : nil,
+        admiralEnabled: showAdmiralActive,
+        admiralStore: admiralStore,
+        isAdmiralSelected: isAdmiralOpen,
+        onOpenAdmiral: { openAdmiralConversation() },
         avatar: avatar
       )
     } more: {
@@ -1552,6 +1660,10 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
           onRetryTaskForces: { taskForce.retry() },
           onDismissTaskForceUnavailable: { taskForce.dismissUnavailable() },
           onOpenCreate: canCreateHomeEntity ? { selectFromRail { openCreateSheet() } } : nil,
+          admiralEnabled: showAdmiralActive,
+          admiralStore: admiralStore,
+          isAdmiralSelected: isAdmiralOpen,
+          onOpenAdmiral: { selectFromRail { openAdmiralConversation() } },
           avatar: avatar
         )
         .frame(width: listWidth)
@@ -1587,6 +1699,8 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
   private func splitRightPane(attentionProjection: AttentionProjection) -> some View {
     if isScopeAligned && store.isAttentionListOpen {
       embeddedAttentionListPane(attentionProjection)
+    } else if showAdmiralActive && isAdmiralOpen {
+      admiralConversationLayer(isSplit: true)
     } else if let visit = activeTaskForceVisit, let roomVM = taskForce.room {
       taskForceRoomView(visit: visit, roomVM: roomVM, isSplit: true)
     } else if effectiveSnapshot.activeTab == .conversation, let selected = effectiveSelectedCommodore {
@@ -1699,6 +1813,10 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
           store.closeDrawer()
           _ = openTaskForce(id, from: generation)
         },
+        admiralEnabled: showAdmiralActive,
+        admiralStore: admiralStore,
+        isAdmiralSelected: isAdmiralOpen,
+        onOpenAdmiral: { openAdmiralConversation() },
         avatar: avatar
       )
       .allowsHitTesting(interactive)
@@ -1948,6 +2066,7 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
   }
 
   private func openCommodoreWithMotion(_ commodore: CommodoreSummary) {
+    isAdmiralOpen = false
     if let visit = taskForce.snapshot.visit {
       taskForce.close(visit)
     }
@@ -2194,6 +2313,10 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
     }
     if let visit = activeTaskForceVisit {
       closeTaskForce(visit)
+      return true
+    }
+    if isAdmiralOpen {
+      closeAdmiralConversation()
       return true
     }
     return store.handleBack(isSplit: isSplit)

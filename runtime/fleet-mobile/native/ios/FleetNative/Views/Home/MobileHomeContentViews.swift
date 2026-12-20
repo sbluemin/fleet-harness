@@ -30,6 +30,10 @@ struct MobileHomeFeedView<Avatar: View>: View {
   var onRetryTaskForces: (() -> Void)? = nil
   var onDismissTaskForceUnavailable: (() -> Void)? = nil
   var onOpenCreate: (() -> Void)? = nil
+  var admiralEnabled: Bool = false
+  var admiralStore: AdmiralStore? = nil
+  var isAdmiralSelected: Bool = false
+  var onOpenAdmiral: (() -> Void)? = nil
   let avatar: (CommodoreSummary) -> Avatar
 
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -49,6 +53,16 @@ struct MobileHomeFeedView<Avatar: View>: View {
           heroSection
             .padding(.top, selectedCommodore == nil ? 28 : 16)
             .padding(.bottom, 22)
+
+          if admiralEnabled, let admiralStore, let onOpenAdmiral {
+            AdmiralHomeEntryCardHost(
+              store: admiralStore,
+              isSelected: isAdmiralSelected,
+              onOpen: onOpenAdmiral
+            )
+            .padding(.horizontal, 16)
+            .padding(.bottom, 18)
+          }
 
           if !attentionRows.isEmpty,
              let onOpenAllAttention {
@@ -664,6 +678,10 @@ struct MobileHomeSplitListPane<Avatar: View>: View {
   var onRetryTaskForces: (() -> Void)? = nil
   var onDismissTaskForceUnavailable: (() -> Void)? = nil
   var onOpenCreate: (() -> Void)? = nil
+  var admiralEnabled: Bool = false
+  var admiralStore: AdmiralStore? = nil
+  var isAdmiralSelected: Bool = false
+  var onOpenAdmiral: (() -> Void)? = nil
   let avatar: (CommodoreSummary) -> Avatar
 
   var body: some View {
@@ -722,6 +740,16 @@ struct MobileHomeSplitListPane<Avatar: View>: View {
 
       ScrollView {
         VStack(spacing: 2) {
+          if admiralEnabled, let admiralStore, let onOpenAdmiral {
+            AdmiralDrawerEntryRowHost(
+              store: admiralStore,
+              isSelected: isAdmiralSelected,
+              onOpen: onOpenAdmiral,
+              onCloseDrawer: {}
+            )
+            .padding(.bottom, 8)
+          }
+
           if let errorMessage, !errorMessage.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
               Text(errorMessage)

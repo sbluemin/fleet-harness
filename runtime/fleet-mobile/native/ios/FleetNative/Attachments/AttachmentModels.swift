@@ -117,12 +117,14 @@ enum AttachmentPreviewTarget: Hashable, Sendable {
   case commodore(commodoreId: String, messageId: String, attachmentId: String)
   case agent(attachmentId: String)
   case taskForce(taskforceId: String, seq: Int, imageId: String)
+  case admiral(messageId: String, attachmentId: String)
 
   var attachmentId: String {
     switch self {
     case .commodore(_, _, let attachmentId): return attachmentId
     case .agent(let attachmentId): return attachmentId
     case .taskForce(_, _, let imageId): return imageId
+    case .admiral(_, let attachmentId): return attachmentId
     }
   }
 
@@ -134,6 +136,8 @@ enum AttachmentPreviewTarget: Hashable, Sendable {
       return "agent:\(attachmentId)"
     case .taskForce(let taskforceId, let seq, let imageId):
       return "taskforce:\(taskforceId):\(seq):\(imageId)"
+    case .admiral(let messageId, let attachmentId):
+      return "admiral:\(messageId):\(attachmentId)"
     }
   }
 }

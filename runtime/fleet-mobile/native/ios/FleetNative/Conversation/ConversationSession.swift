@@ -46,7 +46,9 @@ extension ConsoleSessionHandle {
     _ emit: @escaping CommodoreEventHub.Emit,
     presence: @escaping CommodoreEventHub.EmitPresence,
     handoff: @escaping @MainActor @Sendable (PhoneObjectiveHandoffFrame) -> Void,
-    archive: @escaping @MainActor @Sendable (ArchiveSocketSignal) -> Void
+    archive: @escaping @MainActor @Sendable (ArchiveSocketSignal) -> Void,
+    experiments: @escaping @MainActor @Sendable (Bool) -> Void,
+    admiral: @escaping @MainActor @Sendable (Data) -> Void
   ) async throws {
     guard accessGrade == .full else { throw ConsoleClientError.monitoringAccessDenied }
     let payload = try await post(.eventsTicket, body: Data("{}".utf8)).checkedBody()
@@ -58,12 +60,21 @@ extension ConsoleSessionHandle {
         var change: ArchiveSocketSignal?
         var devices: PresenceDevicesFrame?
         var delivery: PhoneObjectiveHandoffFrame?
+        var admiralEnabledUpdate: Bool?
+        var admiralPayload: Data?
         let events = try CommodoreEnvelope.decodeEvents(
-          bytes, presence: { devices = $0 }, handoff: { delivery = $0 }, archive: { change = $0 }
+          bytes,
+          presence: { devices = $0 },
+          handoff: { delivery = $0 },
+          archive: { change = $0 },
+          experiments: { admiralEnabledUpdate = $0 },
+          admiral: { admiralPayload = $0 }
         )
         if let delivery { await handoff(delivery) }
         if let devices { await presence(devices) }
         if let change { await archive(change) }
+        if let admiralEnabledUpdate { await experiments(admiralEnabledUpdate) }
+        if let admiralPayload { await admiral(admiralPayload) }
         for event in events { await emit(event) }
       }
     }
@@ -132,11 +143,26 @@ struct CommodoreEnvelope: Decodable {
   /// Decodes one WebSocket text frame into zero or more hub events without adding a second socket.
   static func decodeEvents(_ bytes: Data, presence: (PresenceDevicesFrame) -> Void = { _ in },
                            handoff: (PhoneObjectiveHandoffFrame) -> Void = { _ in },
-                           archive: (ArchiveSocketSignal) -> Void = { _ in }) throws -> [ConversationEvent] {
+                           archive: (ArchiveSocketSignal) -> Void = { _ in },
+                           experiments: (Bool) -> Void = { _ in },
+                           admiral: (Data) -> Void = { _ in }) throws -> [ConversationEvent] {
     var events: [ConversationEvent] = []
     if let root = try? JSONSerialization.jsonObject(with: bytes) as? [String: Any],
        let name = root["event"] as? String {
       switch (name, root["data"]) {
+      case ("settings:experiments", let dataObject as [String: Any]):
+        if let exp = dataObject["experiments"] as? [String: Any],
+           let num = exp["admiral"] as? NSNumber,
+           CFGetTypeID(num) == CFBooleanGetTypeID() {
+          experiments(num.boolValue)
+        }
+        return []
+      case ("admiral", let dataObject?):
+        if JSONSerialization.isValidJSONObject(dataObject),
+           let payload = try? JSONSerialization.data(withJSONObject: dataObject) {
+          admiral(payload)
+        }
+        return []
       case ("objectives:phone-handoff", _):
         handoff(PhoneObjectiveHandoffFrame(root))
         return []
@@ -314,6 +340,33 @@ final class CommodoreEventHub {
     for token in archiveObservers.keys where allowed { archiveObservers[token]?(signal) }
   }
 
+  private var experimentsObservers: [UUID: @MainActor (Bool) -> Void] = [:]
+
+  func watchExperiments(_ receive: @escaping @MainActor (Bool) -> Void) -> () -> Void {
+    guard allowed else { return {} }
+    let token = UUID()
+    experimentsObservers[token] = receive
+    return { [weak self] in self?.experimentsObservers[token] = nil }
+  }
+
+  private func notifyExperiments(_ admiralEnabled: Bool) {
+    for token in experimentsObservers.keys where allowed { experimentsObservers[token]?(admiralEnabled) }
+  }
+
+  // Nil signals socket readiness transition (reconnected / gap).
+  private var admiralObservers: [UUID: @MainActor (Data?) -> Void] = [:]
+
+  func watchAdmiral(_ receive: @escaping @MainActor (Data?) -> Void) -> () -> Void {
+    guard allowed else { return {} }
+    let token = UUID()
+    admiralObservers[token] = receive
+    return { [weak self] in self?.admiralObservers[token] = nil }
+  }
+
+  private func notifyAdmiral(_ payload: Data? = nil) {
+    for token in admiralObservers.keys where allowed { admiralObservers[token]?(payload) }
+  }
+
   private var subscribers: [UUID: (id: String, receive: Emit)] = [:]
   private var attentionSubscribers: [UUID: Emit] = [:]
   private var loop: Task<Void, Never>?
@@ -379,6 +432,8 @@ final class CommodoreEventHub {
     agentObservers.removeAll()
     roomObservers.removeAll()
     archiveObservers.removeAll()
+    experimentsObservers.removeAll()
+    admiralObservers.removeAll()
     outbox.removeAll()
   }
 
@@ -413,13 +468,26 @@ final class CommodoreEventHub {
         if let connect {
           try await connect(session, emit, emitPresence)
         } else {
-          try await session.readCommodoreEvents(emit, presence: emitPresence, handoff: { [weak self] frame in
-            guard let self, self.attempt == token, self.isReady, !Task.isCancelled else { return }
-            self.handoffs.receive(frame)
-          }) { [weak self] signal in
-            guard let self, self.attempt == token, self.isReady, !Task.isCancelled else { return }
-            self.notifyArchive(signal)
-          }
+          try await session.readCommodoreEvents(
+            emit,
+            presence: emitPresence,
+            handoff: { [weak self] frame in
+              guard let self, self.attempt == token, self.isReady, !Task.isCancelled else { return }
+              self.handoffs.receive(frame)
+            },
+            archive: { [weak self] signal in
+              guard let self, self.attempt == token, self.isReady, !Task.isCancelled else { return }
+              self.notifyArchive(signal)
+            },
+            experiments: { [weak self] admiralEnabled in
+              guard let self, self.attempt == token, self.isReady, !Task.isCancelled else { return }
+              self.notifyExperiments(admiralEnabled)
+            },
+            admiral: { [weak self] payload in
+              guard let self, self.attempt == token, self.isReady, !Task.isCancelled else { return }
+              self.notifyAdmiral(payload)
+            }
+          )
         }
       } catch {
         // A ticket error is not evidence that a particular owner was removed.
@@ -454,6 +522,7 @@ final class CommodoreEventHub {
     for sub in subscribers.values { sub.receive(.gap) }
     for sub in attentionSubscribers.values { sub(.gap) }
     notifyRooms()
+    notifyAdmiral(nil)
   }
 
   private func consume(_ event: ConversationEvent) {
@@ -465,7 +534,10 @@ final class CommodoreEventHub {
       for sub in subscribers.values { sub.receive(.opened) }
       for sub in attentionSubscribers.values { sub(.opened) }
       notifyRooms()
-      if isReady { notifyArchive(.reconnected) }
+      if isReady {
+        notifyArchive(.reconnected)
+        notifyAdmiral(nil)
+      }
     case .taskForce(let payload):
       if isReady { notifyRooms(payload) }
     case .agentChanged(let id):

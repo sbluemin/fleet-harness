@@ -1364,4 +1364,95 @@ struct SettingsVersionDetailView: View {
   }
 }
 
+// MARK: - Experiments Detail View
+
+struct SettingsExperimentsDetailView: View {
+  @ObservedObject var appearanceStore: DeviceAppearanceStore
+  @ObservedObject var displayStore: DisplaySettingsStore
+  let deviceLocaleIdentifier: String
+
+  private var strings: SettingsStrings {
+    SettingsStrings(language: displayStore.resolvedLanguage(deviceLocaleIdentifier: deviceLocaleIdentifier))
+  }
+
+  private var canToggleAdmiral: Bool {
+    displayStore.canWrite(.admiralExperiment)
+  }
+
+  var body: some View {
+    let capturedEpoch = displayStore.ownerEpoch
+    VStack(alignment: .leading, spacing: 14) {
+      ExtrasCardGroup {
+        VStack(alignment: .leading, spacing: 10) {
+          HStack(alignment: .center, spacing: 12) {
+            ZStack {
+              Circle()
+                .fill(FleetPalette.warn.opacity(0.16))
+                .frame(width: 36, height: 36)
+              Image(systemName: "sparkle")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(FleetPalette.warn)
+            }
+            .accessibilityHidden(true)
+
+            VStack(alignment: .leading, spacing: 2) {
+              Text(strings.experimentsAdmiralTitle)
+                .extrasFont(16, weight: .semibold, scale: appearanceStore.fontScale)
+                .foregroundStyle(FleetPalette.text)
+              Text(displayStore.admiralEnabled ? strings.experimentsOn : strings.experimentsOff)
+                .extrasFont(12, weight: .medium, scale: appearanceStore.fontScale)
+                .foregroundStyle(displayStore.admiralEnabled ? FleetPalette.positive : FleetPalette.secondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            Toggle(
+              "",
+              isOn: Binding(
+                get: { displayStore.admiralEnabled },
+                set: { next in
+                  Task { await displayStore.setAdmiralExperiment(next, expectedEpoch: capturedEpoch) }
+                }
+              )
+            )
+            .labelsHidden()
+            .tint(FleetPalette.settingsAccent)
+            .disabled(!canToggleAdmiral)
+            .accessibilityLabel(strings.experimentsAdmiralTitle)
+            .accessibilityIdentifier("settingsExperimentsAdmiralToggle")
+          }
+
+          Text(strings.experimentsAdmiralDetail)
+            .extrasFont(13, weight: .regular, scale: appearanceStore.fontScale)
+            .foregroundStyle(FleetPalette.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+
+          if let err = displayStore.fieldErrors[.admiralExperiment] {
+            HStack(spacing: 8) {
+              Text(err)
+                .extrasFont(12, weight: .medium, scale: appearanceStore.fontScale)
+                .foregroundStyle(FleetPalette.coral)
+              Spacer(minLength: 0)
+              Button(strings.retry) {
+                Task { await displayStore.retry(.admiralExperiment, expectedEpoch: capturedEpoch) }
+              }
+              .extrasFont(12, weight: .semibold, scale: appearanceStore.fontScale)
+              .foregroundStyle(FleetPalette.settingsAccent)
+            }
+          }
+        }
+        .padding(16)
+      }
+
+      Text(strings.experimentsAdmiralFootnote)
+        .extrasFont(13, weight: .regular, scale: appearanceStore.fontScale)
+        .foregroundStyle(FleetPalette.secondary)
+        .padding(.horizontal, 6)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+    .task(id: displayStore.ownerEpoch) {
+      await displayStore.loadIfNeeded()
+    }
+  }
+}
+
 #endif

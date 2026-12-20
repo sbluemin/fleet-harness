@@ -106,6 +106,7 @@ private struct CommodoreSessionShell: View {
   @Environment(\.scenePhase) private var scenePhase
   @State private var windowFocused = false
   @StateObject private var taskForce: TaskForceConnection
+  @StateObject private var admiralStore: AdmiralStore
   @ObservedObject private var settingsEnvironment: SettingsSessionEnvironment
   @ObservedObject private var rootCoordinator: SettingsCoordinator
   @ObservedObject private var displayStore: DisplaySettingsStore
@@ -128,6 +129,7 @@ private struct CommodoreSessionShell: View {
     self.rootCoordinator = viewModel.settingsEnvironment.rootCoordinator
     self.displayStore = viewModel.settingsEnvironment.displayStore
     self.homeBridge = viewModel.settingsEnvironment.homeBridge
+    _admiralStore = StateObject(wrappedValue: AdmiralStore(session: session))
     _taskForce = StateObject(
       wrappedValue: TaskForceConnection(
         session: session,
@@ -201,6 +203,8 @@ private struct CommodoreSessionShell: View {
         attentionStore: viewModel.attentionStore,
         morePorts: morePortsForSession?(session),
         taskForce: taskForce,
+        admiralStore: session.accessGrade == .full ? admiralStore : nil,
+        admiralEnabled: session.accessGrade == .full && displayStore.admiralEnabled,
         onOpenObjective: openObjective,
         settingsHomeBridge: homeBridge,
         settingsCallbackVersion: rootCoordinator.visitVersion,
@@ -256,6 +260,9 @@ private struct CommodoreSessionShell: View {
     .id(scope)
     .onChange(of: isTaskForceActive, initial: true) { _, active in
       taskForce.setActive(active)
+    }
+    .onChange(of: displayStore.admiralEnabled && session.accessGrade == .full && isTaskForceActive, initial: true) { _, active in
+      admiralStore.setEnabled(active)
     }
     .onDisappear {
       taskForce.setActive(false)

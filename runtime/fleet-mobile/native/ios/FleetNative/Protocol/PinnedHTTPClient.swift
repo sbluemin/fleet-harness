@@ -101,7 +101,8 @@ final class PinnedHTTPClient: @unchecked Sendable {
     switch route {
     // Base64 for a 4 MiB image or a JSON-escaped 1 MiB text file.
     case .chatFilePreview: return 6 * 1024 * 1024 + 1024
-    case .objectivesState, .objectiveGet, .transcript, .commodoreMemory, .taskForceRead:
+    case .objectivesState, .objectiveGet, .transcript, .commodoreMemory, .taskForceRead,
+         .admiralState, .admiralTranscript, .admiralTaskHistory:
       return maxLargeJSONBodyBytes
     default:
       return maxBodyBytes
@@ -518,6 +519,11 @@ final class PinnedHTTPClient: @unchecked Sendable {
       guard seq >= 0,
             Self.isSafeAttachmentIdentifier(taskforceId),
             Self.isSafeAttachmentIdentifier(imageId) else {
+        throw ConsoleClientError.invalidRequest
+      }
+    case .admiral(let messageId, let attachmentId):
+      guard Self.isSafeAttachmentIdentifier(messageId),
+            Self.isSafeAttachmentIdentifier(attachmentId) else {
         throw ConsoleClientError.invalidRequest
       }
     }

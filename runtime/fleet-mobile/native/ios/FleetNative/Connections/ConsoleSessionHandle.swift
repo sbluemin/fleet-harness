@@ -8,6 +8,7 @@ enum ConsoleReadRoute: String, Sendable {
   case agentModels = "/api/v1/models/roster?target=agent"
   case koreanNotes = "/api/v1/updates/release-notes?locale=ko"
   case englishNotes = "/api/v1/updates/release-notes?locale=en"
+  case admiralStyle = "/api/v1/admiral/style"
 }
 
 enum ConsoleRoute: String, Sendable {
@@ -65,6 +66,18 @@ enum ConsoleRoute: String, Sendable {
   case updatesCheck = "/api/v1/updates/check"
   case commodoreState = "/api/v1/commodore/state"
   case commodoreAskAnswer = "/api/v1/commodore/ask/answer"
+  case admiralState = "/api/v1/admiral/state"
+  case admiralTaskHistory = "/api/v1/admiral/task-history"
+  case admiralTranscript = "/api/v1/admiral/transcript"
+  case admiralMessage = "/api/v1/admiral/message"
+  case admiralAnswerAsk = "/api/v1/admiral/answer-ask"
+  case admiralReportLevel = "/api/v1/admiral/report-level"
+  case admiralCoordinates = "/api/v1/admiral/coordinates"
+  case admiralStop = "/api/v1/admiral/stop"
+  case admiralClear = "/api/v1/admiral/clear"
+  case admiralAcknowledge = "/api/v1/admiral/acknowledge"
+  case admiralRoutineToggle = "/api/v1/admiral/routine-toggle"
+  case admiralRoutineRemove = "/api/v1/admiral/routine-remove"
 }
 
 struct ConsoleJSONResponse: Sendable {
@@ -222,6 +235,10 @@ final class ConsoleSessionHandle: Sendable {
 
   func readReleaseNotes(locale: String) async throws -> ConsoleJSONResponse {
     try await consoleRead(locale == "ko" ? .koreanNotes : .englishNotes)
+  }
+
+  func readAdmiralStyle() async throws -> ConsoleJSONResponse {
+    try await consoleRead(.admiralStyle)
   }
 
   private func consoleRead(_ route: ConsoleReadRoute) async throws -> ConsoleJSONResponse {
