@@ -89,6 +89,8 @@ export interface CommodoreStore {
   readonly memoryConsolidation: CommodoreMemoryConsolidation;
   transcriptAppend(commodoreId: string, input: CommodoreTranscriptInput, clientSendId?: string): CommodoreTranscriptEntry;
   transcriptRead(commodoreId: string, options?: { readonly limit?: number; readonly before?: number }): CommodoreTranscriptPage;
+  /** 삭제 경계 뒤의 해당 요청과 그 턴의 공개 답변·결과만 돌려준다. */
+  transcriptRequest(commodoreId: string, requestSeq: number): readonly CommodoreTranscriptEntry[];
   /** 마지막 세션이 듣지 못한 깨움 — 화면 페이지를 거슬러 올라가며 같은 파일을 다시 읽지 않는다. */
   transcriptUnheard(commodoreId: string): CommodoreUnheardWakes | null;
   /** Clear 경계 뒤 미처리 사령관 연락 — 한 번 읽어 복원하며 화면 페이지 상한을 적용하지 않는다. */
@@ -465,6 +467,44 @@ export function createCommodoreStore(options: CommodoreStoreOptions): CommodoreS
       }
       const page = scoped.slice(start);
       return { entries: source === recovery?.entries ? structuredClone(page) : page, hasMore: start > 0, clearedThrough };
+    },
+    transcriptRequest(commodoreId, requestSeq) {
+      const cleared = load(commodoreId).transcriptClearedThrough ?? 0;
+      if (requestSeq <= cleared) return [];
+      // 화면 페이지 크기와 무관하게 원장을 한 번만 읽는다. 도구·생각 줄이 길어도 결과까지 찾는다.
+      const source = readForRecovery(commodoreId, true);
+      const index = source.findIndex((entry) => entry.seq === requestSeq && entry.kind === "message");
+      if (index < 0) return [];
+      const visible = [source[index]!];
+      let turn: string | undefined;
+      let started = false;
+      // 이미 돌던 턴에는 이 요청의 delivered 뒤부터만 답변을 귀속한다.
+      for (let i = index - 1; i >= 0; i--) {
+        const prior = source[i]!;
+        if (prior.seq <= cleared || prior.kind === "session" || prior.kind === "result") break;
+        if (prior.kind === "wake") { turn = prior.turnId; break; }
+      }
+      for (let i = index + 1; i < source.length; i++) {
+        const entry = source[i]!;
+        if (entry.kind === "message") { visible.push(entry); break; }
+        if ((entry.kind === "skipped" || entry.kind === "undelivered" || entry.kind === "requeued") && entry.seqs.includes(requestSeq)) break;
+        if (entry.kind === "wake") {
+          if (started || entry.source === "wake") break;
+          turn = entry.turnId;
+          started = true;
+        } else if (entry.kind === "delivered" && entry.seqs.includes(requestSeq) && turn) {
+          started = true;
+        } else if (entry.kind === "text" || entry.kind === "result") {
+          if (!started) {
+            if (entry.kind === "result") turn = undefined;
+            continue;
+          }
+          if (entry.turnId !== turn) break;
+          visible.push(entry);
+          if (entry.kind === "result") break;
+        }
+      }
+      return structuredClone(visible);
     },
     transcriptUnheard(commodoreId) {
       const clearedThrough = load(commodoreId).transcriptClearedThrough ?? 0;

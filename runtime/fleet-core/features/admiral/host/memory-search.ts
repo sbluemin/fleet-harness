@@ -176,7 +176,7 @@ export function readDelegationWindow(port: AdmiralCommodorePort, delegation: Adm
   const seq = delegation.commodoreMessageSeq;
   const read = port.readCommodore(delegation.commodoreId, seq === undefined
     ? { limit: 1 }
-    : { requestSeq: seq, afterSeq: Math.max(0, seq - 1), limit: 100 });
+    : { requestSeq: seq, afterSeq: Math.max(0, seq - 1) });
   return read?.commodoreId === delegation.commodoreId ? read : null;
 }
 
