@@ -55,6 +55,39 @@ internal fun AdmiralSheet(
   }
 }
 
+internal fun delegationStatusLabel(status: String, ko: Boolean): String? = when (status) {
+  "queued" -> ko.word("대기", "Queued")
+  "working" -> ko.word("진행 중", "In progress")
+  "waiting_input" -> ko.word("확인 대기", "Needs input")
+  "completed" -> ko.word("완료", "Completed")
+  "failed" -> ko.word("실패", "Failed")
+  "cancelled" -> ko.word("취소됨", "Cancelled")
+  "excluded" -> ko.word("범위 제외", "Excluded")
+  else -> null
+}
+
+private fun activityTitle(event: JSONObject, ko: Boolean): String {
+  val title = event.str("title")
+  val alias = event.str("commodoreAlias")
+  // Each update records its own status. Looking up the current delegation would rewrite history.
+  val suffix = title.substringAfterLast(" · ")
+  val status = event.str("status").ifBlank { suffix }
+  val label = delegationStatusLabel(status, ko)
+  if (label != null && suffix == status) {
+    val name = title.substringBeforeLast(" · ", alias)
+    return if (name.isBlank()) label else "$name · $label"
+  }
+  return when (event.str("kind")) {
+    "turn_started" -> ko.word("제독이 처리를 시작했어요", "Admiral started processing")
+    "turn_completed" -> ko.word("제독의 응답이 도착했어요", "Admiral response ready")
+    "turn_error" -> ko.word("제독이 응답하지 못했어요", "Admiral response failed")
+    "delegation_created" -> if (alias.isBlank()) title else ko.word("$alias · 위임 시작", "Delegated to $alias")
+    "delegation_updated", "delegation_completed", "delegation_attention", "commodore_ask" ->
+      if (alias.isNotBlank() && label != null) "$alias · $label" else title
+    else -> title
+  }
+}
+
 private enum class Section(val ko: String, val en: String) {
   ATTENTION("확인 필요", "Needs attention"),
   ACTIVE("진행 중", "In progress"),
@@ -202,7 +235,7 @@ internal fun ActivitySheet(nav: AdmiralNavigation, decide: (AskKey) -> Unit, clo
         val owner = event.str("commodoreId").ifBlank { link?.str("commodoreId").orEmpty() }
         val goal = event.str("objectiveId")
         val ask = store.asks.firstOrNull { it.key.delegationId == event.str("delegationId") }
-        Text(event.str("title"), Modifier.fillMaxWidth().clickable(
+        Text(activityTitle(event, ko), Modifier.fillMaxWidth().clickable(
           enabled = ask != null || room.isNotEmpty() || owner.isNotEmpty(),
         ) {
           when {
@@ -226,7 +259,8 @@ internal fun SectionTitle(label: String) {
 private fun TaskCard(row: TaskRow, nav: AdmiralNavigation, expanded: Boolean, toggle: (Boolean) -> Unit, decide: (AskKey) -> Unit) {
   val task = row.task
   val ko = isAppKorean()
-  Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surface) {
+  Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surface,
+    contentColor = MaterialTheme.colorScheme.onSurface) {
     Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
       Row(Modifier.fillMaxWidth().clickable { toggle(!expanded) }.heightIn(min = 44.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -235,7 +269,8 @@ private fun TaskCard(row: TaskRow, nav: AdmiralNavigation, expanded: Boolean, to
         if (task.str("status") == "completed" && task.optLong("completedAt", task.optLong("updatedAt")) > nav.store.state.lastAcknowledgedAt) {
           Badge()
         }
-        Icon(if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, ko.word("상세 보기", "Details"))
+        Icon(if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+          ko.word("상세 보기", "Details"), tint = MaterialTheme.colorScheme.onSurfaceVariant)
       }
       if (expanded) {
         Text(task.str("description"), style = MaterialTheme.typography.bodyMedium)

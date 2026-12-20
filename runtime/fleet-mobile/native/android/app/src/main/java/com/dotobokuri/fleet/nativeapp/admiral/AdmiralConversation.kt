@@ -32,6 +32,14 @@ private enum class Panel { ACTIVITY, TOOLS }
 
 @Composable
 internal fun AdmiralConversation(nav: AdmiralNavigation, reduced: Boolean, back: () -> Unit, drawer: () -> Unit) {
+  // The chat canvas is a background, so it does not supply a Material foreground like Surface does.
+  CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
+    AdmiralConversationContent(nav, reduced, back, drawer)
+  }
+}
+
+@Composable
+private fun AdmiralConversationContent(nav: AdmiralNavigation, reduced: Boolean, back: () -> Unit, drawer: () -> Unit) {
   val store = nav.store
   val state = store.state
   val ko = isAppKorean()
@@ -162,7 +170,9 @@ internal fun ErrorNotice(store: AdmiralStore) {
   Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
     Text(message, Modifier.weight(1f), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
     TextButton(onClick = store::reload) { Text(ko.word("새로고침", "Refresh")) }
-    IconButton(onClick = { store.error = null }) { Icon(Icons.Rounded.Close, ko.word("닫기", "Close")) }
+    IconButton(onClick = { store.error = null }) {
+      Icon(Icons.Rounded.Close, ko.word("닫기", "Close"), tint = MaterialTheme.colorScheme.onSurface)
+    }
   }
 }
 
@@ -223,7 +233,10 @@ private fun Trace(label: String, detail: String) {
   Column(Modifier.fillMaxWidth().clickable(enabled = detail.isNotBlank()) { expanded = !expanded }.padding(10.dp)) {
     Row(verticalAlignment = Alignment.CenterVertically) {
       Text(label, Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-      if (detail.isNotBlank()) Icon(if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, label)
+      if (detail.isNotBlank()) Icon(
+        if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+        label, tint = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
     }
     if (expanded) MarkdownBody(detail, MaterialTheme.typography.bodySmall, MaterialTheme.colorScheme.onSurface)
   }
@@ -271,7 +284,8 @@ private fun AdmiralBubble(nav: AdmiralNavigation, text: String, entry: JSONObjec
 @Composable
 private fun ReportLinks(nav: AdmiralNavigation, ids: List<String>, decision: (AskKey) -> Unit) {
   if (ids.isEmpty()) return
-  Text(isAppKorean().word("자동 보고", "Automatic report"), style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(8.dp))
+  Text(isAppKorean().word("자동 보고", "Automatic report"), Modifier.padding(8.dp),
+    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
   ids.forEach { DelegationStrip(nav, it, null, decision) }
 }
 
@@ -312,7 +326,12 @@ internal fun DelegationStrip(
     store.state.details.rows("taskforces").firstOrNull { it.str("taskforceId") == tf }?.str("name")
       ?: ko.word("태스크포스", "TaskForce")
   }
-  Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
+  Surface(
+    shape = RoundedCornerShape(18.dp),
+    color = MaterialTheme.colorScheme.surfaceContainer,
+    contentColor = MaterialTheme.colorScheme.onSurface,
+    modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
+  ) {
     Column(Modifier.padding(horizontal = 12.dp, vertical = 5.dp)) {
       Row(Modifier.fillMaxWidth().clickable { if (tf.isNotEmpty()) nav.taskforce(tf) else nav.commodore(cid) }
         .heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -322,16 +341,10 @@ internal fun DelegationStrip(
           row.has("recoveredBy") -> "completed"
           else -> row.str("status")
         }
-        Text(when (status) {
-          "excluded" -> ko.word("범위 제외", "Excluded")
-          "completed" -> ko.word("완료", "Completed")
-          "failed" -> ko.word("실패", "Failed")
-          "cancelled" -> ko.word("취소됨", "Cancelled")
-          "waiting_input" -> ko.word("확인 필요", "Needs input")
-          "queued" -> ko.word("대기 중", "Queued")
-          else -> ko.word("진행 중", "Working")
-        }, style = MaterialTheme.typography.labelMedium)
-        Icon(Icons.Rounded.ChevronRight, null)
+        delegationStatusLabel(status, ko)?.let { label ->
+          Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Icon(Icons.Rounded.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
       }
       val summary = row.str("summary").ifEmpty { row.str("latestReply") }.ifEmpty { row.str("request") }
       if (summary.isNotEmpty()) Text(summary, style = MaterialTheme.typography.bodySmall, maxLines = 3, overflow = TextOverflow.Ellipsis)

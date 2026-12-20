@@ -76,7 +76,8 @@ internal fun DecisionDock(store: AdmiralStore, compact: Boolean, open: (AskKey) 
   val asks = store.asks
   val ask = asks.firstOrNull() ?: return
   val ko = isAppKorean()
-  Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.secondaryContainer) {
+  Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.secondaryContainer,
+    contentColor = MaterialTheme.colorScheme.onSecondaryContainer) {
     Column(Modifier.padding(horizontal = 12.dp)) {
       Row(Modifier.fillMaxWidth().clickable { open(ask.key) }.heightIn(min = 48.dp).padding(vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {

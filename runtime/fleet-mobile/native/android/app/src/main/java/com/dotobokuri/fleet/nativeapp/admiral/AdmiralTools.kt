@@ -89,7 +89,7 @@ internal fun ToolsSheet(store: AdmiralStore, close: () -> Unit, clear: () -> Uni
         Row(Modifier.fillMaxWidth().clickable(enabled = idle && defaults != null && roster != null) { edit = true }
           .heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
           Text((current ?: defaults)?.coordinateLabel(ko) ?: strings.loading, Modifier.weight(1f))
-          Icon(Icons.Rounded.ChevronRight, ko.word("모델 변경", "Change model"))
+          Icon(Icons.Rounded.ChevronRight, ko.word("모델 변경", "Change model"), tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         if (failed) TextButton(onClick = { attempt++ }) { Text(ko.word("모델 목록 다시 불러오기", "Reload models")) }
         if (current != null) TextButton(enabled = idle, onClick = {
@@ -106,7 +106,8 @@ internal fun ToolsSheet(store: AdmiralStore, close: () -> Unit, clear: () -> Uni
       val zone = run.str("routineTimeZone")
       val next = run.optJSONObject("routineNextRuns")?.optLong(routine.id)?.takeIf { it > 0 }
       var confirm by remember(routine) { mutableStateOf(false) }
-      Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surface) {
+      Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.onSurface) {
         Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
           Row(verticalAlignment = Alignment.CenterVertically) {
             Text(routine.name, Modifier.weight(1f), fontWeight = FontWeight.SemiBold)

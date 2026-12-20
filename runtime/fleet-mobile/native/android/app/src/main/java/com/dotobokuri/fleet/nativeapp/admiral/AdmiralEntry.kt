@@ -37,7 +37,8 @@ internal fun Boolean.word(ko: String, en: String) = if (this) ko else en
 @Composable
 internal fun AdmiralSetting(store: AdmiralStore) {
   val ko = isAppKorean()
-  Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
+  Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surfaceContainer,
+    contentColor = MaterialTheme.colorScheme.onSurface) {
     Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
       Starlight(store.state.tone, 40.dp)
       Column(Modifier.weight(1f)) {
@@ -100,7 +101,9 @@ internal fun StatusDot(state: AdmiralState) {
     else -> MaterialTheme.colorScheme.outline
   }
   val count = state.star.optInt("attentionCount")
-  if (count > 0) Badge(containerColor = color) { Text(count.toString()) }
+  if (count > 0) Badge(containerColor = MaterialTheme.colorScheme.error, contentColor = MaterialTheme.colorScheme.onError) {
+    Text(count.toString())
+  }
   else Box(Modifier.size(9.dp).background(color, RoundedCornerShape(50)))
 }
 
@@ -159,7 +162,7 @@ internal fun AdmiralWelcome(store: AdmiralStore, reducedMotion: Boolean, modifie
     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
     Crossfade(index, label = "thought") { i ->
       Surface(onClick = { store.fill(prompts[i].second) }, shape = RoundedCornerShape(22.dp, 22.dp, 22.dp, 5.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+        color = MaterialTheme.colorScheme.surfaceContainerHigh, contentColor = MaterialTheme.colorScheme.onSurface) {
         Text(prompts[i].first, Modifier.padding(16.dp), textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium)
       }
     }
