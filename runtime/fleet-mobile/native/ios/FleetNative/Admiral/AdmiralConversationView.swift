@@ -382,6 +382,7 @@ struct AdmiralConversationView: View {
             attentionIsError: attentionIsError,
             size: 112
           )
+          .contentShape(Circle())
         }
         .buttonStyle(MobileHomePressScaleStyle())
         .accessibilityLabel(strings.lookTitle)

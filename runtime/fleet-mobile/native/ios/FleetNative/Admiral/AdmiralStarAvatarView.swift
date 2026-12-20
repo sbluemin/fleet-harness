@@ -150,6 +150,8 @@ struct AdmiralStarAvatarView: View {
 
   var body: some View {
     ZStack {
+      Color.clear
+
       if !isReady || !hasDrawnFirstFrame {
         AdmiralStar2DFallbackView(
           style: style,
@@ -170,9 +172,11 @@ struct AdmiralStarAvatarView: View {
           }
         )
         .opacity(hasDrawnFirstFrame ? 1 : 0)
+        .allowsHitTesting(false)
       }
     }
     .frame(width: size, height: size)
+    .contentShape(Rectangle())
     .onAppear {
       isVisible = true
       engine.ensureCompiled()

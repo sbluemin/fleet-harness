@@ -150,9 +150,10 @@ struct AdmiralLookSheetView: View {
   }
 
   private var toneSection: some View {
-    VStack(alignment: .leading, spacing: 10) {
+    let columns = Array(repeating: GridItem(.flexible(), spacing: 6), count: 8)
+    return VStack(alignment: .leading, spacing: 10) {
       sectionTitle(strings.lookToneSection)
-      LazyVGrid(columns: [GridItem(.adaptive(minimum: 42, maximum: 54), spacing: 10)], spacing: 10) {
+      LazyVGrid(columns: columns, spacing: 8) {
         ForEach(AdmiralIdentityTone.allCases, id: \.self) { tone in
           let selected = draft.tone == tone
           let rgb = Admiral3DSpecMath.resolveStarRgb(tone: tone)
@@ -164,23 +165,24 @@ struct AdmiralLookSheetView: View {
             ZStack {
               Circle()
                 .fill(swatch)
-                .frame(width: 36, height: 36)
+                .frame(width: 32, height: 32)
                 .overlay(
                   Circle()
                     .strokeBorder(Color.primary.opacity(0.16), lineWidth: 1)
                 )
               if selected {
                 Image(systemName: "checkmark")
-                  .font(.system(size: 14, weight: .bold))
+                  .font(.system(size: 13, weight: .bold))
                   .foregroundStyle(tone == .amber ? Color.black.opacity(0.75) : Color.white)
                   .shadow(color: .black.opacity(0.25), radius: 1, x: 0, y: 1)
               }
             }
-            .frame(width: 44, height: 44)
+            .frame(width: 38, height: 38)
             .overlay(
               Circle()
                 .strokeBorder(selected ? Color.accentColor : .clear, lineWidth: 2.2)
             )
+            .contentShape(Circle())
           }
           .buttonStyle(.plain)
           .disabled(isSaving)
