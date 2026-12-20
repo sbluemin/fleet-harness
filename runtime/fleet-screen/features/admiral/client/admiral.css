@@ -172,6 +172,13 @@
   white-space: nowrap;
 }
 
+.admiral-delegation-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
 .admiral-delegation-drill-btn {
   padding: 4px 10px;
   border: 0;
@@ -185,8 +192,85 @@
   flex-shrink: 0;
 }
 
+.admiral-delegation-drill-btn.is-decide {
+  color: var(--warn-ink);
+}
+
 .admiral-delegation-drill-btn:hover { background: var(--wash-hover); color: var(--text-primary); }
 .admiral-delegation-drill-btn:focus-visible { background: var(--focus-face); }
+
+.admiral-report-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin-bottom: 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.admiral-report-label {
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium, 500);
+  color: var(--text-tertiary);
+  flex-shrink: 0;
+}
+
+.admiral-report-links {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-width: 0;
+}
+
+.admiral-report-link-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.admiral-report-link,
+.admiral-report-decide {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium, 500);
+  cursor: pointer;
+  outline: none;
+}
+
+.admiral-report-link {
+  color: var(--text-secondary);
+  max-width: 240px;
+}
+
+.admiral-report-link-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.admiral-report-decide {
+  color: var(--warn-ink);
+}
+
+.admiral-report-link:hover,
+.admiral-report-decide:hover {
+  background: var(--wash-hover);
+  color: var(--text-primary);
+}
+
+.admiral-report-link:focus-visible,
+.admiral-report-decide:focus-visible {
+  background: var(--focus-face);
+}
 
 /* ── 3. 우측 활동 패널 (외곽 셸·섹션·행·상세 시트는 ObjectivePanelShell·ObjectiveStatusSection·CommandBoardCardSheet 공유) ── */
 
@@ -238,6 +322,75 @@
 .admiral-rail-status-dot.is-working { background: var(--aurora); }
 .admiral-rail-status-dot.is-complete { background: var(--positive); }
 .admiral-rail-status-dot.is-attention { background: var(--warn); }
+.admiral-rail-status-dot.is-failed { background: var(--coral); }
+.admiral-rail-status-dot.is-cancelled { background: var(--text-tertiary); }
+
+.admiral-detail-topbar-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.admiral-sheet-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.admiral-sheet-item {
+  padding: 6px 0;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.admiral-sheet-item:last-child { border-bottom: 0; }
+
+.admiral-sheet-item-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.admiral-sheet-item-title {
+  font-size: var(--t-sm);
+  font-weight: var(--weight-medium, 500);
+  color: var(--text-primary);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.admiral-sheet-item-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium, 500);
+  cursor: pointer;
+  outline: none;
+  flex-shrink: 0;
+}
+
+.admiral-sheet-item-action:hover { background: var(--wash-hover); color: var(--text-primary); }
+.admiral-sheet-item-action:focus-visible { background: var(--focus-face); }
+
+.admiral-sheet-item-meta {
+  margin: 2px 0 0;
+  font-size: var(--t-xs);
+  color: var(--text-secondary);
+}
+
+.admiral-sheet-attention-copy {
+  color: var(--warn-ink);
+}
 
 .admiral-rail-result-icon {
   display: inline-flex;
@@ -347,7 +500,10 @@
 
 @media (forced-colors: active) {
   .admiral-sidebar-entry:focus-visible,
-  .admiral-unlinked-row-main:focus-visible {
+  .admiral-unlinked-row-main:focus-visible,
+  .admiral-report-link:focus-visible,
+  .admiral-report-decide:focus-visible,
+  .admiral-sheet-item-action:focus-visible {
     outline: 2px solid Highlight;
     outline-offset: 2px;
   }

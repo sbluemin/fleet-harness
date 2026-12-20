@@ -31,6 +31,7 @@ import {
 import { useObjectivePanelDrawerMode } from "../../commodore/client/commodore-objective-panel-store.js";
 import { ObjectiveStatusSection } from "../../commodore/client/objective-status-section.js";
 import {
+  focusAdmiralAsk,
   openAdmiralDelegationDetail,
   openAdmiralRailOverview,
   setAdmiralRailOpen,
@@ -38,6 +39,7 @@ import {
   useAdmiralSnapshot,
 } from "./admiral-state.js";
 import { formatAdmiralRelativeTime, getAdmiralT, type AdmiralLanguage } from "./i18n.js";
+import { delegationObjectives } from "./openui-ports.js";
 
 export interface AdmiralActivityPanelProps {
   readonly language: AdmiralLanguage;
@@ -84,13 +86,29 @@ function delegationStatusLabel(status: AdmiralDelegationStatus, language: Admira
 }
 
 function delegationTitle(delegation: AdmiralDelegation): string {
-  return delegation.objectiveTitle?.trim() || delegation.request.trim().slice(0, 72) || delegation.commodoreAlias;
+  const firstObjectiveTitle = delegationObjectives(delegation)[0]?.title;
+  return firstObjectiveTitle
+    || delegation.objectiveTitle?.trim()
+    || delegation.request.trim().slice(0, 72)
+    || delegation.commodoreAlias;
 }
 
-function drilldownToDelegation(delegation: Pick<AdmiralDelegation, "commodoreId" | "objectiveId">): void {
-  if (delegation.objectiveId) {
+function isAttentionDelegation(delegation: AdmiralDelegation): boolean {
+  return delegation.needsAttention
+    || delegation.status === "waiting_input"
+    || delegation.status === "failed"
+    || (delegation.openAsks?.length ?? 0) > 0;
+}
+
+function drilldownToDelegation(delegation: Pick<AdmiralDelegation, "commodoreId" | "objectiveId" | "objectives">): void {
+  const primaryObjectiveId = delegationObjectives({
+    objectives: delegation.objectives,
+    objectiveId: delegation.objectiveId,
+    objectiveTitle: undefined,
+  })[0]?.objectiveId;
+  if (primaryObjectiveId) {
     openObjectiveDetail({
-      objectiveId: delegation.objectiveId,
+      objectiveId: primaryObjectiveId,
       commodoreId: delegation.commodoreId,
     });
     return;
@@ -171,6 +189,20 @@ const TimelineGlyph = () => (
   </svg>
 );
 
+const ObjectiveGlyph = () => (
+  <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <circle cx="8" cy="8" r="5.5" />
+    <circle cx="8" cy="8" r="2.2" />
+  </svg>
+);
+
+const AskGlyph = () => (
+  <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <circle cx="8" cy="8" r="5.5" />
+    <path d="M8 5.2v3.3M8 11h.01" />
+  </svg>
+);
+
 function ReplyGlyph() {
   return (
     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -218,7 +250,7 @@ function useAdmiralObjectiveRowIndex(delegations: readonly AdmiralDelegation[]):
   return useMemo(() => {
     const commodoreIds = new Set<string>();
     for (const delegation of delegations) {
-      if (delegation.objectiveId && delegation.commodoreId) {
+      if (delegationObjectives(delegation).length > 0 && delegation.commodoreId) {
         commodoreIds.add(delegation.commodoreId);
       }
     }
@@ -257,11 +289,11 @@ function useAdmiralObjectiveRowIndex(delegations: readonly AdmiralDelegation[]):
 }
 
 /**
- * 목표가 연결되지 않은 제독 위임의 상세 시트.
+ * 목표 미연결·복수 목표·확인 대기(openAsks)·실패 위임의 상세 시트.
  * 목표 상세(`CommandBoardCardSheet`)와 동일한 `CommandBoardSheetFrame` + `FoldSection` 및
  * `.command-board-sheet-*` 레이아웃·시각 문법을 그대로 공유한다.
  */
-function AdmiralUnlinkedDelegationSheet({
+function AdmiralDelegationDetailSheet({
   delegation,
   timeline,
   language,
@@ -276,7 +308,10 @@ function AdmiralUnlinkedDelegationSheet({
 }) {
   const t = getAdmiralT(language);
   const [sectionsOpen, setSectionsOpen] = useState<Readonly<Record<string, boolean>>>({
+    asks: true,
+    objectives: true,
     brief: true,
+    reply: true,
     evidence: true,
     timeline: true,
   });
@@ -286,7 +321,13 @@ function AdmiralUnlinkedDelegationSheet({
 
   const title = delegationTitle(delegation);
   const statusLabel = delegationStatusLabel(delegation.status, language);
-  const summaryCopy = delegation.attentionReason || delegation.summary || delegation.request;
+  const objectives = delegationObjectives(delegation);
+  const asks = delegation.openAsks ?? [];
+  const attentionReason = delegation.attentionReason?.trim() || null;
+  const summaryCopy = delegation.summary?.trim() || null;
+  const requestCopy = delegation.request.trim() || null;
+  const latestReply = delegation.latestReply?.trim() || null;
+  const showLatestReply = Boolean(latestReply && latestReply !== summaryCopy);
   const evidence = delegation.evidence ?? [];
   const noneLabel = language === "ko" ? "없음" : "None";
 
@@ -300,15 +341,28 @@ function AdmiralUnlinkedDelegationSheet({
       onClose={onClose}
       testId="admiral-activity-detail"
       topbarActions={(
-        <button
-          type="button"
-          className="command-board-link-btn"
-          data-testid="admiral-detail-steer-btn"
-          onClick={onSteer}
-        >
-          <ReplyGlyph />
-          <span>{t("admiral.rail.action.steer")}</span>
-        </button>
+        <div className="admiral-detail-topbar-actions">
+          {asks.length > 0 ? (
+            <button
+              type="button"
+              className="command-board-link-btn"
+              data-testid="admiral-detail-decide-btn"
+              onClick={() => focusAdmiralAsk(delegation.id, asks[0]!.id)}
+            >
+              <AskGlyph />
+              <span>{t("admiral.rail.action.decide")}</span>
+            </button>
+          ) : null}
+          <button
+            type="button"
+            className="command-board-link-btn"
+            data-testid="admiral-detail-steer-btn"
+            onClick={onSteer}
+          >
+            <ReplyGlyph />
+            <span>{t("admiral.rail.action.steer")}</span>
+          </button>
+        </div>
       )}
     >
       <div className="command-board-sheet-body">
@@ -335,17 +389,119 @@ function AdmiralUnlinkedDelegationSheet({
           </aside>
 
           <div className="command-board-sheet-main">
+            {asks.length > 0 ? (
+              <FoldSection
+                section="asks"
+                glyph={<AskGlyph />}
+                title={t("admiral.rail.asksHeading")}
+                meta={<span className="command-board-sheet-sec-meta">{asks.length}</span>}
+                empty={false}
+                noneLabel={noneLabel}
+                open={sectionsOpen.asks ?? true}
+                onToggle={() => toggleSection("asks")}
+              >
+                <ul className="admiral-sheet-list" data-testid="admiral-detail-asks-list">
+                  {asks.map((ask) => (
+                    <li key={ask.id} className="admiral-sheet-item">
+                      <div className="admiral-sheet-item-head">
+                        <span className="admiral-sheet-item-title">{ask.questions[0]?.text || ask.reason}</span>
+                        <button
+                          type="button"
+                          className="admiral-sheet-item-action"
+                          data-testid={`admiral-detail-ask-decide-${ask.id}`}
+                          onClick={() => focusAdmiralAsk(delegation.id, ask.id)}
+                        >
+                          {t("admiral.rail.action.decide")}
+                        </button>
+                      </div>
+                      {ask.reason && ask.reason !== ask.questions[0]?.text ? (
+                        <p className="admiral-sheet-item-meta">{ask.reason}</p>
+                      ) : null}
+                    </li>
+                  ))}
+                </ul>
+              </FoldSection>
+            ) : null}
+
+            {objectives.length > 0 ? (
+              <FoldSection
+                section="objectives"
+                glyph={<ObjectiveGlyph />}
+                title={t("admiral.rail.objectivesHeading")}
+                meta={<span className="command-board-sheet-sec-meta">{objectives.length}</span>}
+                empty={false}
+                noneLabel={noneLabel}
+                open={sectionsOpen.objectives ?? true}
+                onToggle={() => toggleSection("objectives")}
+              >
+                <ul className="admiral-sheet-list" data-testid="admiral-detail-objectives-list">
+                  {objectives.map((objective) => {
+                    const statusText = objective.status
+                      ? t(`admiral.rail.objectiveStatus.${objective.status}`)
+                      : null;
+                    const progressText = objective.missionsTotal && objective.missionsTotal > 0
+                      ? t("admiral.rail.missionProgress", {
+                          done: objective.missionsDone ?? 0,
+                          total: objective.missionsTotal,
+                        })
+                      : null;
+                    const meta = [statusText, progressText].filter(Boolean).join(" · ");
+                    return (
+                      <li key={objective.objectiveId} className="admiral-sheet-item">
+                        <div className="admiral-sheet-item-head">
+                          <span className="admiral-sheet-item-title">
+                            {objective.title || t("admiral.rail.action.openObjective")}
+                          </span>
+                          <button
+                            type="button"
+                            className="admiral-sheet-item-action"
+                            data-testid="admiral-drilldown-link"
+                            onClick={() => openObjectiveDetail({
+                              objectiveId: objective.objectiveId,
+                              commodoreId: delegation.commodoreId,
+                            })}
+                          >
+                            {t("admiral.rail.action.openObjective")}
+                            <ExternalGlyph />
+                          </button>
+                        </div>
+                        {meta ? <p className="admiral-sheet-item-meta">{meta}</p> : null}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </FoldSection>
+            ) : null}
+
             <FoldSection
               section="brief"
               glyph={<DescriptionGlyph />}
               title={t("admiral.rail.title")}
-              empty={!summaryCopy}
+              empty={!attentionReason && !summaryCopy && !requestCopy}
               noneLabel={noneLabel}
               open={sectionsOpen.brief ?? true}
               onToggle={() => toggleSection("brief")}
             >
-              {summaryCopy ? <p className="command-board-sheet-sub">{summaryCopy}</p> : null}
+              {attentionReason ? <p className="command-board-sheet-sub admiral-sheet-attention-copy">{attentionReason}</p> : null}
+              {summaryCopy && summaryCopy !== attentionReason ? <p className="command-board-sheet-sub">{summaryCopy}</p> : null}
+              {requestCopy && requestCopy !== summaryCopy && requestCopy !== attentionReason ? (
+                <p className="admiral-sheet-item-meta">{requestCopy}</p>
+              ) : null}
             </FoldSection>
+
+            {showLatestReply ? (
+              <FoldSection
+                section="reply"
+                glyph={<DescriptionGlyph />}
+                title={t("admiral.rail.latestReplyHeading")}
+                empty={false}
+                noneLabel={noneLabel}
+                open={sectionsOpen.reply ?? true}
+                onToggle={() => toggleSection("reply")}
+              >
+                <p className="command-board-sheet-sub">{latestReply}</p>
+              </FoldSection>
+            ) : null}
 
             <FoldSection
               section="evidence"
@@ -452,20 +608,26 @@ export function AdmiralActivityPanel({ language }: AdmiralActivityPanelProps) {
     return delegationTitle(item).toLowerCase().includes(trimmed)
       || item.commodoreAlias.toLowerCase().includes(trimmed)
       || (item.summary?.toLowerCase().includes(trimmed) ?? false)
-      || (item.attentionReason?.toLowerCase().includes(trimmed) ?? false);
+      || (item.attentionReason?.toLowerCase().includes(trimmed) ?? false)
+      || (item.latestReply?.toLowerCase().includes(trimmed) ?? false)
+      || delegationObjectives(item).some((obj) => (obj.title?.toLowerCase().includes(trimmed) ?? false))
+      || (item.openAsks?.some((ask) =>
+        ask.reason.toLowerCase().includes(trimmed)
+        || ask.questions.some((q) => q.text.toLowerCase().includes(trimmed)),
+      ) ?? false);
   }, [query]);
 
   const attentionItems = useMemo(
-    () => delegations.filter((d) => (d.needsAttention || d.status === "waiting_input" || d.status === "failed") && matchesQuery(d)),
+    () => delegations.filter((d) => isAttentionDelegation(d) && matchesQuery(d)),
     [delegations, matchesQuery],
   );
   const activeItems = useMemo(
-    () => delegations.filter((d) => (d.status === "queued" || d.status === "working") && !d.needsAttention && matchesQuery(d)),
+    () => delegations.filter((d) => (d.status === "queued" || d.status === "working") && !isAttentionDelegation(d) && matchesQuery(d)),
     [delegations, matchesQuery],
   );
   const recentItems = useMemo(
     () => delegations
-      .filter((d) => (d.status === "completed" || d.status === "cancelled" || (d.status === "failed" && !d.needsAttention)) && matchesQuery(d))
+      .filter((d) => (d.status === "completed" || d.status === "cancelled") && !isAttentionDelegation(d) && matchesQuery(d))
       .slice(0, 12),
     [delegations, matchesQuery],
   );
@@ -486,10 +648,11 @@ export function AdmiralActivityPanel({ language }: AdmiralActivityPanelProps) {
 
   const detailTimeline = useMemo(() => {
     if (!selectedDelegation || !state) return [];
+    const objectiveIds = new Set(delegationObjectives(selectedDelegation).map((item) => item.objectiveId));
     const matching = state.activity
       .filter((item) =>
         item.delegationId === selectedDelegation.id
-        || (selectedDelegation.objectiveId && item.objectiveId === selectedDelegation.objectiveId),
+        || (item.objectiveId !== undefined && objectiveIds.has(item.objectiveId)),
       )
       .slice()
       .reverse();
@@ -536,7 +699,12 @@ export function AdmiralActivityPanel({ language }: AdmiralActivityPanelProps) {
   );
 
   const renderDelegationRow = (item: AdmiralDelegation, section: ActivitySectionKey) => {
-    const linkedRow = item.objectiveId ? objectiveRowIndex.get(item.objectiveId) : undefined;
+    const objectives = delegationObjectives(item);
+    const primaryObjectiveId = objectives[0]?.objectiveId;
+    const openAskCount = item.openAsks?.length ?? 0;
+    const linkedRow = objectives.length === 1 && primaryObjectiveId
+      ? objectiveRowIndex.get(primaryObjectiveId)
+      : undefined;
     const isAttention = section === "attention";
     const isRecent = section === "recent";
     const hasEvidence = Boolean(item.evidence && item.evidence.length > 0);
@@ -548,12 +716,12 @@ export function AdmiralActivityPanel({ language }: AdmiralActivityPanelProps) {
       </span>
     );
 
-    if (linkedRow) {
+    if (linkedRow && openAskCount === 0 && !isAttention) {
       return (
         <div
           key={item.id}
           className="commodore-objective-panel-item"
-          data-objective-panel-item={item.objectiveId}
+          data-objective-panel-item={primaryObjectiveId}
           data-admiral-delegation-item={item.id}
         >
           <ol className="commodore-objective-panel-row-list side-bar-group-chips">
@@ -569,18 +737,38 @@ export function AdmiralActivityPanel({ language }: AdmiralActivityPanelProps) {
       );
     }
 
-    const subtitle = isAttention
-      ? `${item.commodoreAlias}${item.attentionReason ? ` · ${item.attentionReason}` : ""}`
-      : isRecent
-        ? `${item.commodoreAlias} · ${formatAdmiralRelativeTime(item.completedAt ?? item.updatedAt, language)}`
-        : `${item.commodoreAlias} · ${item.summary || delegationStatusLabel(item.status, language)} · ${formatAdmiralRelativeTime(item.updatedAt, language)}`;
+    const subtitleParts: string[] = [item.commodoreAlias];
+    if (objectives.length > 1) {
+      subtitleParts.push(t("admiral.rail.objectiveCount", { n: objectives.length }));
+    }
+    if (openAskCount > 0) {
+      subtitleParts.push(t("admiral.rail.askCount", { n: openAskCount }));
+    }
+    if (isAttention) {
+      subtitleParts.push(item.attentionReason || item.openAsks?.[0]?.reason || delegationStatusLabel(item.status, language));
+    } else if (isRecent) {
+      subtitleParts.push(delegationStatusLabel(item.status, language));
+      subtitleParts.push(formatAdmiralRelativeTime(item.completedAt ?? item.updatedAt, language));
+    } else {
+      subtitleParts.push(item.summary || delegationStatusLabel(item.status, language));
+      subtitleParts.push(formatAdmiralRelativeTime(item.updatedAt, language));
+    }
+    const subtitle = subtitleParts.filter(Boolean).join(" · ");
+    const dotClass = item.status === "failed"
+      ? "is-failed"
+      : isAttention
+        ? "is-attention"
+        : item.status === "cancelled"
+          ? "is-cancelled"
+          : "is-working";
 
     return (
       <div
         key={item.id}
         className="commodore-objective-panel-item"
-        data-objective-panel-item={item.objectiveId ?? undefined}
+        data-objective-panel-item={primaryObjectiveId ?? undefined}
         data-admiral-delegation-item={item.id}
+        data-delegation-status={item.status}
       >
         <ol className="commodore-objective-panel-row-list side-bar-group-chips">
           <li className={`side-bar-cluster-row is-compact-objective${isAttention ? " is-attention" : ""}`}>
@@ -589,12 +777,12 @@ export function AdmiralActivityPanel({ language }: AdmiralActivityPanelProps) {
               className="side-bar-cluster-row-main admiral-unlinked-row-main"
               onClick={() => openAdmiralDelegationDetail(item.id)}
             >
-              {isRecent ? (
-                <span className={`admiral-rail-result-icon${item.status === "completed" ? " is-complete" : ""}`} aria-hidden="true">
+              {isRecent && item.status === "completed" ? (
+                <span className="admiral-rail-result-icon is-complete" aria-hidden="true">
                   {hasEvidence ? <EvidenceDocGlyph /> : <CheckDoneGlyph />}
                 </span>
               ) : (
-                <span className={`admiral-rail-status-dot ${isAttention ? "is-attention" : "is-working"}`} aria-hidden="true" />
+                <span className={`admiral-rail-status-dot ${dotClass}`} aria-hidden="true" />
               )}
               <span className="admiral-unlinked-row-text">
                 <span className="admiral-unlinked-row-title">{delegationTitle(item)}</span>
@@ -749,18 +937,24 @@ export function AdmiralActivityPanel({ language }: AdmiralActivityPanelProps) {
             </div>
 
             <div className="commodore-objective-panel-detail" inert={!detailOpen}>
-              {selectedDelegation ? (
-                selectedDelegation.objectiveId ? (
+              {selectedDelegation ? (() => {
+                const selectedObjectives = delegationObjectives(selectedDelegation);
+                const selectedAsks = selectedDelegation.openAsks ?? [];
+                const useSingleObjectiveSheet = selectedObjectives.length === 1
+                  && selectedAsks.length === 0
+                  && selectedDelegation.status !== "failed";
+                const singleObjectiveId = selectedObjectives[0]?.objectiveId;
+                return useSingleObjectiveSheet && singleObjectiveId ? (
                   <CommandBoardCardSheet
-                    key={selectedDelegation.objectiveId}
-                    objectiveId={selectedDelegation.objectiveId}
+                    key={singleObjectiveId}
+                    objectiveId={singleObjectiveId}
                     resolveTimeline
                     closing={!snap.railOpen || !detailOpen}
                     language={language}
                     backLabel={t("admiral.rail.backAria")}
                     onClose={openAdmiralRailOverview}
                     onOpenObjective={() => openObjectiveDetail({
-                      objectiveId: selectedDelegation.objectiveId!,
+                      objectiveId: singleObjectiveId,
                       commodoreId: selectedDelegation.commodoreId,
                     })}
                     onOpenCommodore={() => openCommodoreConversation(selectedDelegation.commodoreId)}
@@ -777,15 +971,15 @@ export function AdmiralActivityPanel({ language }: AdmiralActivityPanelProps) {
                     )}
                   />
                 ) : (
-                  <AdmiralUnlinkedDelegationSheet
+                  <AdmiralDelegationDetailSheet
                     delegation={selectedDelegation}
                     timeline={detailTimeline}
                     language={language}
                     onClose={openAdmiralRailOverview}
                     onSteer={() => attachSteerQuote(selectedDelegation)}
                   />
-                )
-              ) : null}
+                );
+              })() : null}
             </div>
           </div>
         </>

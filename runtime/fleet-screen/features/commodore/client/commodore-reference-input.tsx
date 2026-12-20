@@ -25,6 +25,7 @@ import { resolveObjectiveActivity, resolveObjectiveMarkVisual } from "../../exec
 import { getIdleArrivalIds, subscribeIdleArrival } from "../../execution/client/objective-marks.js";
 import { launchProviderFromGroupId } from "../../models/client/components/launch-provider-glyphs.js";
 import { compareModelProviders } from "../../models/client/model-provider-order.js";
+import { DESKTOP_BROWSER_DEFAULT_SPACE_ID } from "@fleet-console/protocol/desktop/browser-chrome";
 import { isObjectiveStarted } from "@fleet-console/protocol/features/objectives/shared/board-state";
 import { canonicalModelId, type ModelRoster } from "@fleet-console/protocol/features/models/shared/models";
 import {
@@ -216,6 +217,7 @@ function boundedReferenceValue(
   nodes: readonly ComposerEditorNode[],
   threadObjectiveId: string | undefined,
   taskforceMembers: readonly string[] | null,
+  isAdmiral: boolean,
 ): CommodoreReferenceValue {
   const seen = new Set<string>();
   if (threadObjectiveId) seen.add("objective:" + threadObjectiveId);
@@ -230,6 +232,7 @@ function boundedReferenceValue(
     }
     const ref = fromInlineRef(node.ref);
     if (!ref) continue;
+    if (isAdmiral && ref.kind === undefined) continue;
     if (taskforceMembers && ref.kind !== "plugin" && !(ref.kind === "commodore" && taskforceMembers.includes(ref.id))) continue;
     const key = referenceKey(ref);
     const entity = isEntityReference(ref);
@@ -329,8 +332,8 @@ export const CommodoreReferenceInput = forwardRef<CommodoreReferenceInputHandle,
   );
 
   const handleNodesChange = useCallback((nodes: readonly ComposerEditorNode[]) => {
-    onChange(boundedReferenceValue(nodes, threadObjectiveId, isTaskforce ? allowedCommodoreIds ?? [] : null));
-  }, [onChange, threadObjectiveId, isTaskforce, allowedCommodoreIds]);
+    onChange(boundedReferenceValue(nodes, threadObjectiveId, isTaskforce ? allowedCommodoreIds ?? [] : null, isAdmiral));
+  }, [onChange, threadObjectiveId, isTaskforce, allowedCommodoreIds, isAdmiral]);
 
   const handleTriggerChange = useCallback((next: ComposerDeckTrigger | null) => {
     if (!next) {
@@ -437,7 +440,7 @@ export const CommodoreReferenceInput = forwardRef<CommodoreReferenceInputHandle,
         ariaControls={deckOpen ? deckId : undefined}
         ariaExpanded={deckOpen}
         ariaActiveDescendant={deckOpen ? activeDescendantId : undefined}
-        allowAt={surface !== "quick" && !isAdmiral}
+        allowAt={surface !== "quick"}
         allowSlash={surface !== "quick"}
         onFocus={() => props.onFocus?.()}
         onTriggerChange={handleTriggerChange}
@@ -542,14 +545,14 @@ function CommodoreReferenceDeck({
 
   // 사령관·목표·클러스터·플러그인·파일·설정 데이터
   const { objectives } = useObjectiveTheater(slashOpen && !isTaskforce && !isAdmiral ? theaterId : null);
-  const { groups, abbreviated } = useReferenceGroups(theaterId, t("commodore.name"), atOpen && !isAdmiral ? query : null, isTaskforce, allowedCommodoreIds);
+  const { groups, abbreviated } = useReferenceGroups(theaterId, t("commodore.name"), atOpen ? query : null, isTaskforce, allowedCommodoreIds, isAdmiral);
   const { view: commodoreView } = useCommodore(isTaskforce || isAdmiral ? null : theaterId);
   const rawRoster = useCommodoreRoster("agent");
   const consoleState = useConsoleState();
   const clusterIndex = useClusterIndex();
   const idleArrivalIds = useSyncExternalStore(subscribeIdleArrival, getIdleArrivalIds, getIdleArrivalIds);
-  const installedPlugins = useInstalledComposerPlugins("global", atOpen && !isAdmiral);
-  const tools = useComposerTools(isTaskforce || isAdmiral ? null : theaterId, atOpen && !isTaskforce && !isAdmiral);
+  const installedPlugins = useInstalledComposerPlugins("global", atOpen);
+  const tools = useComposerTools(isTaskforce ? null : (isAdmiral ? DESKTOP_BROWSER_DEFAULT_SPACE_ID : theaterId), atOpen && !isTaskforce);
   const chatWidth = useCommodoreChatWidth();
   const deviceSettings = useDeviceDisplaySettingsStore();
   const activeTheme = deviceSettings.state?.theme ?? "dark";
@@ -659,10 +662,10 @@ function CommodoreReferenceDeck({
       sections.push({ id: "plugins", title: ct("composer.deck.section.plugins"), items: [...builtins.plugins, ...pluginItems] });
     }
 
-    // 3. 사령관과 소속 지휘관. 현재 사령관과 자식만 일치한 부모는 맥락 행이다.
+    // 3. 사령관과 소속 지휘관. 현재 사령관과 자식만 일치한 부모는 맥락 행이다(제독은 소유 목표가 없으므로 모든 사령관이 선택 대상).
     const items: UnifiedDeckItem[] = [];
     for (const { owner, match, children } of groups) {
-      const current = owner.id === theaterId;
+      const current = !isAdmiral && owner.id === theaterId;
       const key = `commodore:${owner.id}`;
       const isTaken = takenKeys.has(key);
       const description = owner.description || t("commodore.name");
@@ -769,6 +772,7 @@ function CommodoreReferenceDeck({
     abbreviated,
     query,
     theaterId,
+    isAdmiral,
     takenKeys,
     totalFull,
     entityFull,

@@ -1,12 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import {
   ADMIRAL_DEFAULT_COORDINATES,
+  type AdmiralDelegation,
+  type AdmiralDelegationStatus,
   type AdmiralTranscriptEntry,
 } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import type { AgentEffort } from "@fleet-console/protocol/features/models/shared/models";
+import type { CommodoreMessageReference } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
+import { CONVERSATION_REFERENCE_MARK, type ConversationReference } from "@fleet-console/protocol/features/execution/shared/conversation/references";
 import { createComposerQuotes, type ComposerQuotes } from "@fleet-console/protocol/features/execution/client/composer-primitives/quotes";
-import type { AgentConversationEntry, OpenUIOpenPort } from "../../execution/shared/chat-renderer.js";
+import type { AgentChatReferenceHost, AgentConversationEntry, AgentConversationProps } from "../../execution/shared/chat-renderer.js";
 import type { ConversationParticipant, ConversationSpeaker } from "../../execution/shared/conversation/types.js";
+import { createChatLinkInterceptor, useLinkOpenChoice } from "../../execution/client/agent/link-open.js";
 import { ComposerSendButton } from "../../execution/client/composer-primitives/attachment-surface.js";
 import { composerT } from "../../execution/client/composer-primitives/messages.js";
 import { ComposerQuoteTray } from "../../execution/client/composer-primitives/quote-tray.js";
@@ -18,6 +23,9 @@ import { FleetChromeRecoveryNote } from "../../browser/client/fleet-chrome-recov
 import { CommodoreChatWidthButton, useCommodoreChatWidth } from "../../commodore/client/commodore-chat-width.js";
 import {
   CommodoreReferenceInput,
+  EMPTY_REFERENCE_VALUE,
+  outgoingReference,
+  ReferenceMark,
   type CommodoreReferenceInputHandle,
   type CommodoreReferenceValue,
   type SlashCommandOverrides,
@@ -27,16 +35,19 @@ import { getT as getCommodoreT } from "../../commodore/client/i18n/index.js";
 import { openCommodoreConversation } from "../../commodore/client/commodore-conversation-nav.js";
 import { openObjectiveDetail } from "../../objectives/client/unified-detail-nav.js";
 import { useAdmiralModelRoster } from "./admiral-context-rail.js";
+import { useAdmiralDecisionDock } from "./admiral-decision-dock.js";
 import {
   clearAdmiralPendingDraft,
   clearAdmiralTranscript,
   fillAdmiralComposerDraft,
+  focusAdmiralAsk,
   loadAdmiralState,
   loadAdmiralTranscript,
   loadOlderAdmiralTranscript,
   openAdmiralDelegationDetail,
   sendAdmiralMessage,
   setAdmiralCoordinates,
+  setAdmiralError,
   setAdmiralRailOpen,
   setAdmiralSteerQuote,
   stopAdmiralTurn,
@@ -44,9 +55,27 @@ import {
   type AdmiralSteerQuote,
 } from "./admiral-state.js";
 import { getAdmiralT, type AdmiralLanguage } from "./i18n.js";
+import { delegationObjectives, useAdmiralOpenUIPort } from "./openui-ports.js";
 
 export interface AdmiralConversationBodyProps {
   readonly language: AdmiralLanguage;
+}
+
+function toConversationReferences(
+  source: readonly CommodoreMessageReference[] | undefined,
+): readonly ConversationReference[] | undefined {
+  if (!source || source.length === 0) return undefined;
+  return source.map((ref) => {
+    if (ref.kind === "peerObjective") return { id: ref.id, label: ref.title, kind: ref.kind, commodoreId: ref.commodoreId };
+    if (ref.kind === "tool" || ref.kind === "tab") return { id: ref.id, label: ref.title, kind: ref.kind };
+    if (ref.kind === "commodore") return { id: `commodore:${ref.id}`, label: ref.title, kind: "commodore" };
+    if (ref.kind === "plugin") return { id: `plugin:${ref.id}`, label: ref.title, kind: "plugin" };
+    if (ref.kind === "file") {
+      const path = typeof ref.path === "string" ? ref.path : ref.id;
+      return { id: `file:${path}`, label: ref.title, kind: "file", detail: path };
+    }
+    return { id: ref.id, label: ref.title };
+  });
 }
 
 function syncSteerQuoteStore(
@@ -69,21 +98,39 @@ function syncSteerQuoteStore(
   });
 }
 
+function delegationDotState(
+  status: AdmiralDelegationStatus,
+  needsAttention: boolean,
+  hasOpenAsks: boolean,
+): "failed" | "attention" | "complete" | "cancelled" | "working" {
+  if (status === "failed") return "failed";
+  if (needsAttention || status === "waiting_input" || hasOpenAsks) return "attention";
+  if (status === "completed") return "complete";
+  if (status === "cancelled") return "cancelled";
+  return "working";
+}
+
 function AdmiralDelegationEntry({
   entry,
+  liveDelegation,
   language,
 }: {
   readonly entry: Extract<AdmiralTranscriptEntry, { readonly kind: "delegation" }>;
+  readonly liveDelegation: AdmiralDelegation | undefined;
   readonly language: AdmiralLanguage;
 }) {
   const t = getAdmiralT(language);
-  const dotState = entry.status === "waiting_input" || entry.status === "failed"
-    ? "attention"
-    : entry.status === "completed"
-      ? "complete"
-      : "working";
+  const status = liveDelegation?.status ?? entry.status;
+  const openAsks = liveDelegation?.openAsks ?? [];
+  const needsAttention = liveDelegation?.needsAttention ?? (status === "waiting_input" || status === "failed");
+  const dotState = delegationDotState(status, needsAttention, openAsks.length > 0);
+  const objectives = liveDelegation
+    ? delegationObjectives(liveDelegation)
+    : (entry.objectiveId ? [{ objectiveId: entry.objectiveId, title: null }] : []);
+  const summaryText = liveDelegation?.attentionReason || liveDelegation?.summary || entry.summary;
+
   return (
-    <div className="admiral-entry--delegation">
+    <div className="admiral-entry--delegation" data-delegation-status={status}>
       <button
         type="button"
         className="admiral-delegation-strip"
@@ -93,22 +140,102 @@ function AdmiralDelegationEntry({
         <span className="admiral-delegation-strip-title">
           {t("admiral.conversation.delegationLabel", { alias: entry.commodoreAlias })}
         </span>
-        <span className="admiral-delegation-strip-summary">{entry.summary}</span>
+        <span className="admiral-delegation-strip-summary">{summaryText}</span>
       </button>
-      <button
-        type="button"
-        className="admiral-delegation-drill-btn"
-        data-testid="admiral-drilldown-link"
-        onClick={() => {
-          if (entry.objectiveId) {
-            openObjectiveDetail({ objectiveId: entry.objectiveId, commodoreId: entry.commodoreId });
-          } else {
-            openCommodoreConversation(entry.commodoreId);
-          }
-        }}
-      >
-        {entry.objectiveId ? t("admiral.rail.action.openObjective") : t("admiral.rail.action.openCommodore")}
-      </button>
+      <div className="admiral-delegation-actions">
+        {openAsks.length > 0 ? (
+          <button
+            type="button"
+            className="admiral-delegation-drill-btn is-decide"
+            data-testid="admiral-delegation-decide-btn"
+            onClick={() => focusAdmiralAsk(entry.delegationId, openAsks[0]!.id)}
+          >
+            {t("admiral.rail.action.decide")}
+          </button>
+        ) : null}
+        <button
+          type="button"
+          className="admiral-delegation-drill-btn"
+          data-testid="admiral-drilldown-link"
+          onClick={() => {
+            if (objectives.length > 1) {
+              openAdmiralDelegationDetail(entry.delegationId);
+            } else if (objectives.length === 1) {
+              openObjectiveDetail({ objectiveId: objectives[0]!.objectiveId, commodoreId: entry.commodoreId });
+            } else {
+              openCommodoreConversation(entry.commodoreId);
+            }
+          }}
+        >
+          {objectives.length > 1
+            ? t("admiral.rail.objectiveCount", { n: objectives.length })
+            : objectives.length === 1
+              ? t("admiral.rail.action.openObjective")
+              : t("admiral.rail.action.openCommodore")}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function AdmiralAutoReportHeader({
+  delegationIds,
+  delegationsById,
+  streaming,
+  language,
+}: {
+  readonly delegationIds: readonly string[];
+  readonly delegationsById: ReadonlyMap<string, AdmiralDelegation>;
+  readonly streaming: boolean;
+  readonly language: AdmiralLanguage;
+}) {
+  const t = getAdmiralT(language);
+  const linked = delegationIds
+    .map((id) => delegationsById.get(id))
+    .filter((item): item is AdmiralDelegation => item !== undefined);
+
+  return (
+    <div className="admiral-report-head" data-testid="admiral-auto-report-header">
+      <span className="admiral-report-label">
+        {streaming ? t("admiral.conversation.reportStreaming") : t("admiral.conversation.reportBadge")}
+      </span>
+      {linked.length > 0 ? (
+        <span className="admiral-report-links" role="group" aria-label={t("admiral.conversation.reportDelegations")}>
+          {linked.map((delegation) => {
+            const objectives = delegationObjectives(delegation);
+            const openAsks = delegation.openAsks ?? [];
+            const dotState = delegationDotState(delegation.status, delegation.needsAttention, openAsks.length > 0);
+            const primaryLabel = objectives.length > 1
+              ? `${delegation.commodoreAlias} · ${t("admiral.rail.objectiveCount", { n: objectives.length })}`
+              : objectives[0]?.title
+                ? `${delegation.commodoreAlias} · ${objectives[0].title}`
+                : delegation.commodoreAlias;
+            return (
+              <span key={delegation.id} className="admiral-report-link-group">
+                <button
+                  type="button"
+                  className="admiral-report-link"
+                  data-testid="admiral-report-delegation-link"
+                  onClick={() => openAdmiralDelegationDetail(delegation.id)}
+                >
+                  <span className={`admiral-rail-status-dot is-${dotState}`} aria-hidden="true" />
+                  <span className="admiral-report-link-text">{primaryLabel}</span>
+                </button>
+                {openAsks.length > 0 ? (
+                  <button
+                    type="button"
+                    className="admiral-report-decide"
+                    data-testid="admiral-report-decide-btn"
+                    onClick={() => focusAdmiralAsk(delegation.id, openAsks[0]!.id)}
+                  >
+                    {t("admiral.rail.action.decide")}
+                  </button>
+                ) : null}
+              </span>
+            );
+          })}
+        </span>
+      ) : null}
     </div>
   );
 }
@@ -177,7 +304,7 @@ export function AdmiralConversationBody({ language }: AdmiralConversationBodyPro
   const roster = useAdmiralModelRoster();
   const chatWidth = useCommodoreChatWidth();
   const Conversation = commodoreConversationRenderer();
-  const [draft, setDraft] = useState("");
+  const [draftValue, setDraftValue] = useState<CommodoreReferenceValue>(EMPTY_REFERENCE_VALUE);
   const inputRef = useRef<CommodoreReferenceInputHandle | null>(null);
   const composingRef = useRef(false);
   const dockRef = useRef<HTMLElement | null>(null);
@@ -214,7 +341,11 @@ export function AdmiralConversationBody({ language }: AdmiralConversationBodyPro
   useEffect(() => {
     const pending = snap.pendingDraft;
     if (!pending) return;
-    setDraft((prev) => (prev.trim() ? `${prev}\n${pending.text}` : pending.text));
+    const safeText = pending.text.replaceAll(CONVERSATION_REFERENCE_MARK, "");
+    setDraftValue((prev) => ({
+      text: prev.text.trim() ? `${prev.text}\n${safeText}` : safeText,
+      references: prev.references,
+    }));
     clearAdmiralPendingDraft(pending.nonce);
     inputRef.current?.focus({ preventScroll: true });
   }, [snap.pendingDraft]);
@@ -237,6 +368,24 @@ export function AdmiralConversationBody({ language }: AdmiralConversationBodyPro
   const state = snap.state;
   const isTurning = state?.run.phase === "turn";
   const admiralName = t("admiral.name");
+  const delegations = state?.delegations ?? [];
+  const delegationsById = useMemo(
+    () => new Map(delegations.map((item) => [item.id, item] as const)),
+    [delegations],
+  );
+  const linkOpen = useLinkOpenChoice({ commodoreId: "", language });
+  const onLinkClick = useMemo(
+    () => createChatLinkInterceptor(linkOpen.choose, () => false),
+    [linkOpen.choose],
+  );
+  const openUIOpen = useAdmiralOpenUIPort(language);
+  const decisionDock = useAdmiralDecisionDock({
+    delegations,
+    language,
+    requestedAsk: snap.requestedAsk,
+    onEnded: (message) => setAdmiralError(message),
+  });
+  const decisionShell = Conversation !== undefined && Conversation !== null;
 
   const admiralSpeaker = useMemo<ConversationSpeaker>(
     () => ({ kind: "commodore", name: admiralName, commodoreId: "admiral" }),
@@ -256,12 +405,14 @@ export function AdmiralConversationBody({ language }: AdmiralConversationBodyPro
     [admiralSpeaker, isTurning],
   );
 
-  const entries = useMemo<readonly AgentConversationEntry[]>(() => {
+  const { entries, reportDelegationIdsByEntryId } = useMemo(() => {
     const out: AgentConversationEntry[] = [];
     let chromeNoteTurn: string | undefined;
+    const reportMap = new Map<string, readonly string[]>();
     for (const entry of snap.transcript) {
       switch (entry.kind) {
-        case "message":
+        case "message": {
+          const references = toConversationReferences(entry.references);
           out.push({
             kind: "message",
             id: `a${entry.seq}`,
@@ -269,14 +420,20 @@ export function AdmiralConversationBody({ language }: AdmiralConversationBodyPro
             objectiveId: "",
             speaker: humanSpeaker,
             text: entry.text,
+            ...(references ? { references } : {}),
             streaming: false,
           });
           break;
+        }
         case "text":
           if (entry.text.trim()) {
+            const id = `a${entry.seq}`;
+            if (entry.reportDelegationIds && entry.reportDelegationIds.length > 0) {
+              reportMap.set(id, entry.reportDelegationIds);
+            }
             out.push({
               kind: "message",
-              id: `a${entry.seq}`,
+              id,
               at: entry.at,
               objectiveId: "",
               speaker: admiralSpeaker,
@@ -305,7 +462,13 @@ export function AdmiralConversationBody({ language }: AdmiralConversationBodyPro
             id: `a${entry.seq}`,
             at: entry.at,
             text: `${entry.commodoreAlias} · ${entry.summary}`,
-            render: <AdmiralDelegationEntry entry={entry} language={language} />,
+            render: (
+              <AdmiralDelegationEntry
+                entry={entry}
+                liveDelegation={delegationsById.get(entry.delegationId)}
+                language={language}
+              />
+            ),
           });
           break;
         case "result":
@@ -333,9 +496,13 @@ export function AdmiralConversationBody({ language }: AdmiralConversationBodyPro
     }
 
     if (snap.live.text) {
+      const liveId = "admiral:live:text";
+      if (snap.live.reportDelegationIds && snap.live.reportDelegationIds.length > 0) {
+        reportMap.set(liveId, snap.live.reportDelegationIds);
+      }
       out.push({
         kind: "message",
-        id: "admiral:live:text",
+        id: liveId,
         at: null,
         objectiveId: "",
         speaker: admiralSpeaker,
@@ -345,16 +512,51 @@ export function AdmiralConversationBody({ language }: AdmiralConversationBodyPro
       });
     }
 
-    return out;
-  }, [snap.transcript, snap.live.text, humanSpeaker, admiralSpeaker, language, t]);
+    return { entries: out, reportDelegationIdsByEntryId: reportMap };
+  }, [snap.transcript, snap.live.text, snap.live.reportDelegationIds, delegationsById, humanSpeaker, admiralSpeaker, language, t]);
+
+  const messageContent = useCallback<NonNullable<AgentConversationProps["messageContent"]>>((entry) => {
+    if (entry.speaker.kind !== "commodore") return undefined;
+    const reportIds = reportDelegationIdsByEntryId.get(entry.id);
+    if (!reportIds || reportIds.length === 0) return undefined;
+    return {
+      header: (
+        <AdmiralAutoReportHeader
+          delegationIds={reportIds}
+          delegationsById={delegationsById}
+          streaming={entry.streaming}
+          language={language}
+        />
+      ),
+    };
+  }, [reportDelegationIdsByEntryId, delegationsById, language]);
 
   const handleSend = useCallback(async () => {
-    const text = draft.trim();
+    const text = draftValue.text.trim();
     if (!text || snap.sending) return;
-    setDraft("");
-    const ok = await sendAdmiralMessage(text, language);
-    if (!ok) setDraft(text);
-  }, [draft, language, snap.sending]);
+    const references = draftValue.references.map(outgoingReference);
+    const previousDraft = draftValue;
+    setDraftValue(EMPTY_REFERENCE_VALUE);
+    const ok = await sendAdmiralMessage(text, language, {
+      ...(references.length > 0 ? { references } : {}),
+    });
+    if (!ok) {
+      setDraftValue((current) => (current.text.length === 0 && current.references.length === 0 ? previousDraft : current));
+    }
+  }, [draftValue, language, snap.sending]);
+
+  const referenceHost = useMemo<AgentChatReferenceHost>(() => ({
+    open: (id: string) => {
+      if (id.startsWith("plugin:") || id.startsWith("file:")) return;
+      if (id.startsWith("commodore:")) {
+        openCommodoreConversation(id.slice("commodore:".length));
+        return;
+      }
+      openObjectiveDetail({ objectiveId: id });
+    },
+    mark: (id: string, owner = "") => <ReferenceMark theaterId={owner} objectiveId={id} size={16} />,
+    describe: (reference) => ct("commodore.reference.open", { title: reference.label }),
+  }), [ct]);
 
   const handleKeyDown = useCallback((event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key === "Enter" && !event.shiftKey && !composingRef.current && !event.nativeEvent.isComposing && event.keyCode !== 229) {
@@ -364,7 +566,6 @@ export function AdmiralConversationBody({ language }: AdmiralConversationBodyPro
   }, [handleSend]);
 
   const coords = state?.coordinates ?? state?.defaults ?? ADMIRAL_DEFAULT_COORDINATES;
-  const draftValue = useMemo<CommodoreReferenceValue>(() => ({ text: draft, references: [] }), [draft]);
   const slashOverrides = useMemo<SlashCommandOverrides>(() => ({
     roster,
     currentModelId: coords.model,
@@ -396,29 +597,14 @@ export function AdmiralConversationBody({ language }: AdmiralConversationBodyPro
   }), [roster, coords.model, coords.effort, coords.speed, snap.railOpen, t]);
 
   const sendOpenUI = useCallback((text: string) => {
-    void sendAdmiralMessage(text, language);
+    void sendAdmiralMessage(text, language, { includeSteerQuote: false });
   }, [language]);
 
   const draftOpenUI = useCallback((text: string) => {
     fillAdmiralComposerDraft(text);
   }, []);
 
-  const openUIOpen = useMemo<OpenUIOpenPort>(() => ({
-    accepts: (target) => target.kind === "objective" || target.kind === "commodore",
-    open: (target) => {
-      if (target.kind === "objective") {
-        openObjectiveDetail({ objectiveId: target.id });
-        return true;
-      }
-      if (target.kind === "commodore") {
-        openCommodoreConversation(target.id);
-        return true;
-      }
-      return false;
-    },
-  }), []);
-
-  const armed = draft.trim().length > 0 && !snap.sending;
+  const armed = draftValue.text.trim().length > 0 && !snap.sending;
   const stopMode = isTurning && !armed;
 
   const composerNode = (
@@ -427,6 +613,17 @@ export function AdmiralConversationBody({ language }: AdmiralConversationBodyPro
         <p className="objectives-commodore-failure" role="alert">
           {t("admiral.conversation.errorPrefix")} {snap.error}
         </p>
+      ) : null}
+      {decisionShell && decisionDock ? (
+        <div
+          className="commodore-decision-shell"
+          role="region"
+          aria-label={ct("commodore.decision.region")}
+          data-testid="admiral-decision-shell"
+        >
+          {decisionDock.card}
+          {decisionDock.line}
+        </div>
       ) : null}
       <div
         className="fc-composer-capsule objectives-commodore-composer"
@@ -456,7 +653,7 @@ export function AdmiralConversationBody({ language }: AdmiralConversationBodyPro
           placeholder={snap.steerQuote ? t("admiral.composer.steerPlaceholder") : t("admiral.composer.placeholder")}
           ariaLabel={t("admiral.composer.aria")}
           testId="admiral-composer-input"
-          onChange={(next) => setDraft(next.text)}
+          onChange={setDraftValue}
           onCompositionStart={() => { composingRef.current = true; }}
           onCompositionEnd={() => { composingRef.current = false; }}
           onKeyDown={handleKeyDown}
@@ -502,7 +699,7 @@ export function AdmiralConversationBody({ language }: AdmiralConversationBodyPro
     >
       <div className="objectives-commodore-conversation-stage" data-testid="admiral-conversation">
         <div className="objectives-commodore-conversation-chat">
-          <div className="objectives-commodore-conversation-log">
+          <div className="objectives-commodore-conversation-log" onClick={onLinkClick}>
             {Conversation ? (
               <Conversation
                 entries={entries}
@@ -518,12 +715,16 @@ export function AdmiralConversationBody({ language }: AdmiralConversationBodyPro
                   loading: snap.loadingOlder,
                   load: () => { void loadOlderAdmiralTranscript(); },
                 } : null}
+                messageContent={messageContent}
                 onOpenReportObjective={(objectiveId, commodoreId) => {
                   openObjectiveDetail({ objectiveId, ...(commodoreId ? { commodoreId } : {}) });
                 }}
                 openUIOpen={openUIOpen}
+                references={referenceHost}
                 onOpenUISend={sendOpenUI}
                 onOpenUIDraft={draftOpenUI}
+                decision={decisionDock}
+                decisionInComposer={decisionShell}
                 composer={composerNode}
                 inlineWorking="persistent"
                 workingCapsule="commodore"
@@ -533,6 +734,7 @@ export function AdmiralConversationBody({ language }: AdmiralConversationBodyPro
               composerNode
             )}
           </div>
+          {linkOpen.card}
         </div>
       </div>
     </div>

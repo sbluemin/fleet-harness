@@ -1,0 +1,487 @@
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import type {
+  AdmiralDelegation,
+  AdmiralOpenAsk,
+} from "@fleet-console/protocol/features/admiral/shared/contracts";
+import { MAX_DECISION_ANSWER_INPUT } from "@fleet-console/protocol/features/commodore/shared/contracts/questions";
+import { ChevronGlyph } from "@fleet-console/ui/react";
+import { createDecisionDraft, type DecisionDraft } from "../../execution/shared/conversation/decision-draft.js";
+import type { ConversationDecision, ConversationSpeaker } from "../../execution/shared/conversation/types.js";
+import { commodoreDecisionCardRenderer } from "../../commodore/client/commodore-state.js";
+import { getT as getCommodoreT } from "../../commodore/client/i18n/index.js";
+import { openObjectiveDetail } from "../../objectives/client/unified-detail-nav.js";
+import {
+  answerAdmiralAsk,
+  type AdmiralAskFocusRequest,
+} from "./admiral-state.js";
+import { getAdmiralT, type AdmiralLanguage } from "./i18n.js";
+import { delegationObjectives } from "./openui-ports.js";
+
+const CARD_CAP_RATIO = 0.4;
+const FOLD_MS = 320;
+const QUICK_OPTION_MAX = 3;
+const HOST_SELECTOR = ".group-chat, .objectives-cm-fill, [data-decision-host]";
+
+export const ADMIRAL_ENDED_ASK_CODES: ReadonlySet<string> = new Set([
+  "ask_withdrawn",
+  "ask_already_answered",
+  "unknown_ask",
+  "unknown_delegation",
+]);
+
+export interface AdmiralAskItem {
+  readonly key: string;
+  readonly delegation: AdmiralDelegation;
+  readonly ask: AdmiralOpenAsk;
+  readonly objectiveId: string | null;
+  readonly objectiveTitle: string | null;
+}
+
+export interface AdmiralDecisionDock {
+  readonly count: number;
+  readonly expandedAskKey: string | null;
+  readonly line: ReactNode;
+  readonly card: ReactNode;
+}
+
+function resolveAskObjectiveTitle(delegation: AdmiralDelegation, objectiveId: string | null): string | null {
+  if (!objectiveId) return null;
+  const match = delegationObjectives(delegation).find((item) => item.objectiveId === objectiveId);
+  return match?.title ?? null;
+}
+
+export function collectAdmiralAskItems(delegations: readonly AdmiralDelegation[]): readonly AdmiralAskItem[] {
+  const out: AdmiralAskItem[] = [];
+  const seen = new Set<string>();
+  for (const delegation of delegations) {
+    const asks = delegation.openAsks;
+    if (!asks || asks.length === 0) continue;
+    for (const ask of asks) {
+      const key = `${delegation.id}:${ask.id}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const objectiveId = ask.objectiveId ?? delegation.objectiveId ?? null;
+      out.push({
+        key,
+        delegation,
+        ask,
+        objectiveId,
+        objectiveTitle: resolveAskObjectiveTitle(delegation, objectiveId),
+      });
+    }
+  }
+  return out;
+}
+
+function AdmiralAskDecisionCard({
+  item,
+  draft,
+  language,
+  focusNonce,
+  onEnded,
+  onAnswered,
+}: {
+  readonly item: AdmiralAskItem;
+  readonly draft: DecisionDraft;
+  readonly language: AdmiralLanguage;
+  readonly focusNonce: number | null;
+  readonly onEnded: (error: unknown) => void;
+  readonly onAnswered: (key: string) => void;
+}) {
+  const ct = getCommodoreT(language);
+  const Card = commodoreDecisionCardRenderer();
+  const ref = useRef<HTMLDivElement | null>(null);
+  const appliedFocusNonceRef = useRef<number | null>(null);
+  const [fadeBottom, setFadeBottom] = useState(false);
+
+  const syncFade = useCallback(() => {
+    const card = ref.current;
+    if (!card) return;
+    const next = card.scrollHeight - card.clientHeight > 1 && card.scrollTop + card.clientHeight < card.scrollHeight - 1;
+    setFadeBottom((current) => (current === next ? current : next));
+  }, []);
+
+  useLayoutEffect(() => {
+    const card = ref.current;
+    if (!card) return;
+    const host = card.closest<HTMLElement>(HOST_SELECTOR);
+    const measure = () => {
+      if (host) card.style.setProperty("--decision-cap", `${Math.round(host.clientHeight * CARD_CAP_RATIO)}px`);
+      syncFade();
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    if (host) observer.observe(host);
+    observer.observe(card);
+    return () => observer.disconnect();
+  }, [item.key, syncFade]);
+
+  useEffect(() => {
+    if (focusNonce === null || appliedFocusNonceRef.current === focusNonce) return;
+    appliedFocusNonceRef.current = focusNonce;
+    const rafId = window.requestAnimationFrame(() => {
+      const card = ref.current;
+      if (!card || !card.isConnected) return;
+      card.scrollIntoView?.({ block: "nearest" });
+      card.focus({ preventScroll: true });
+    });
+    return () => window.cancelAnimationFrame(rafId);
+  }, [focusNonce]);
+
+  const asker = useMemo<ConversationSpeaker>(
+    () => ({
+      kind: "commodore",
+      name: item.delegation.commodoreAlias,
+      commodoreId: item.delegation.commodoreId,
+    }),
+    [item.delegation.commodoreAlias, item.delegation.commodoreId],
+  );
+
+  const openObjective = useCallback(() => {
+    if (!item.objectiveId) return;
+    openObjectiveDetail({
+      objectiveId: item.objectiveId,
+      commodoreId: item.delegation.commodoreId,
+    });
+  }, [item.objectiveId, item.delegation.commodoreId]);
+
+  const decision = useMemo<ConversationDecision>(() => ({
+    draft,
+    id: item.ask.id,
+    title: item.ask.questions[0]?.text ?? item.ask.reason,
+    createdAt: 0,
+    questions: item.ask.questions.map((question) => ({
+      id: question.id,
+      ...(question.header ? { header: question.header } : {}),
+      text: question.text,
+      multiSelect: Boolean(question.multiSelect),
+      options: question.options.map((option) => ({
+        id: option.id,
+        label: option.label,
+        ...(option.description ? { description: option.description } : {}),
+      })),
+    })),
+    answerMaxLength: MAX_DECISION_ANSWER_INPUT,
+    handed: {
+      label: ct("commodore.board.ask.reason"),
+      reason: item.ask.reason,
+    },
+    ...(item.objectiveId ? { open: openObjective } : {}),
+    answer: async (answers) => {
+      try {
+        await answerAdmiralAsk({
+          delegationId: item.delegation.id,
+          askId: item.ask.id,
+          answers,
+        });
+      } catch (error) {
+        const code = error instanceof Error ? error.message : "";
+        if (ADMIRAL_ENDED_ASK_CODES.has(code)) {
+          onEnded(error);
+          return;
+        }
+        throw error;
+      }
+    },
+  }), [draft, item.ask, item.delegation.id, item.objectiveId, ct, openObjective, onEnded]);
+
+  if (!Card) return null;
+
+  return (
+    <div
+      ref={ref}
+      className="commodore-decision-card"
+      tabIndex={-1}
+      data-testid="admiral-decision-card"
+      data-admiral-ask-id={item.ask.id}
+      data-admiral-delegation-id={item.delegation.id}
+      data-fade-bottom={fadeBottom ? "" : undefined}
+      onScroll={syncFade}
+    >
+      {item.objectiveId ? (
+        <div className="commodore-decision-card-head">
+          <span className="commodore-decision-card-title">
+            {item.objectiveTitle ?? item.delegation.commodoreAlias}
+          </span>
+          <button
+            type="button"
+            className="group-chat-link commodore-person-inbox-open"
+            onClick={openObjective}
+          >
+            {ct("commodore.inbox.open")}
+          </button>
+        </div>
+      ) : null}
+      <Card
+        decision={decision}
+        asker={asker}
+        language={language}
+        commodoreId={item.delegation.commodoreId}
+        onAnswered={() => onAnswered(item.key)}
+      />
+    </div>
+  );
+}
+
+function AdmiralQuickAnswer({
+  item,
+  onAnswered,
+  onFailed,
+}: {
+  readonly item: AdmiralAskItem;
+  readonly onAnswered: (key: string) => void;
+  readonly onFailed: (error: unknown) => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const question = item.ask.questions.length === 1 ? item.ask.questions[0]! : null;
+  if (!question || question.multiSelect || question.options.length < 2 || question.options.length > QUICK_OPTION_MAX) {
+    return null;
+  }
+
+  const pick = (optionId: string) => {
+    if (busy) return;
+    setBusy(true);
+    void answerAdmiralAsk({
+      delegationId: item.delegation.id,
+      askId: item.ask.id,
+      answers: [{ questionId: question.id, selectedOptionIds: [optionId], text: "" }],
+    })
+      .then(() => onAnswered(item.key))
+      .catch(onFailed)
+      .finally(() => setBusy(false));
+  };
+
+  return (
+    <>
+      {question.options.map((option, position) => (
+        <button
+          key={option.id}
+          type="button"
+          className={`commodore-decision-quick is-option${position === 0 ? " is-primary" : ""}`}
+          disabled={busy}
+          data-testid={`admiral-quick-option-${option.id}`}
+          onClick={() => pick(option.id)}
+        >
+          {option.label}
+        </button>
+      ))}
+    </>
+  );
+}
+
+/**
+ * 제독 위임의 미응답 질문(`openAsks`)을 사령관 대화와 동일한 입력창 상단 결정 셸로 조립한다.
+ */
+export function useAdmiralDecisionDock({
+  delegations,
+  language,
+  requestedAsk = null,
+  onEnded,
+}: {
+  readonly delegations: readonly AdmiralDelegation[];
+  readonly language: AdmiralLanguage;
+  readonly requestedAsk?: AdmiralAskFocusRequest | null;
+  readonly onEnded?: (message: string) => void;
+}): AdmiralDecisionDock | null {
+  const t = getAdmiralT(language);
+  const ct = getCommodoreT(language);
+  const draftsRef = useRef(new Map<string, DecisionDraft>());
+  const [answeredKeys, setAnsweredKeys] = useState<readonly string[]>([]);
+  const [focus, setFocus] = useState<{ readonly key: string | null; readonly index: number }>({ key: null, index: 0 });
+  const [openKey, setOpenKey] = useState<string | null>(null);
+  const [appliedNonce, setAppliedNonce] = useState<number | null>(null);
+  const [cardFocusRequest, setCardFocusRequest] = useState<{ readonly key: string; readonly nonce: number } | null>(null);
+
+  const allItems = useMemo(() => collectAdmiralAskItems(delegations), [delegations]);
+  const items = useMemo(
+    () => allItems.filter((item) => !answeredKeys.includes(item.key)),
+    [allItems, answeredKeys],
+  );
+
+  // 서버 상태가 질문 제거를 반영하면 로컬 answeredKeys에서 정리해 재질문 시 누락되지 않게 한다.
+  useEffect(() => {
+    if (answeredKeys.length === 0) return;
+    const liveKeys = new Set(allItems.map((item) => item.key));
+    const stillPresent = answeredKeys.filter((key) => liveKeys.has(key));
+    if (stillPresent.length !== answeredKeys.length) {
+      setAnsweredKeys(stillPresent);
+    }
+  }, [allItems, answeredKeys]);
+
+  // 사라진 질문의 초안 정리.
+  useEffect(() => {
+    const liveKeys = new Set(allItems.map((item) => item.key));
+    for (const key of draftsRef.current.keys()) {
+      if (!liveKeys.has(key)) draftsRef.current.delete(key);
+    }
+  }, [allItems]);
+
+  const requestedKey = requestedAsk ? `${requestedAsk.delegationId}:${requestedAsk.askId}` : null;
+  const requestedIndex = requestedKey !== null ? items.findIndex((item) => item.key === requestedKey) : -1;
+  const applyingRequest = requestedAsk !== null && appliedNonce !== requestedAsk.nonce && requestedIndex >= 0;
+
+  const found = items.findIndex((item) => item.key === focus.key);
+  const index = applyingRequest
+    ? requestedIndex
+    : items.length === 0
+      ? 0
+      : found >= 0
+        ? found
+        : Math.min(focus.index, items.length - 1);
+  const current = items[index] ?? null;
+  const currentKey = current?.key ?? null;
+  const open = applyingRequest || (currentKey !== null && openKey === currentKey);
+
+  useEffect(() => {
+    if (applyingRequest && currentKey !== null && requestedAsk) {
+      setFocus({ key: currentKey, index });
+      setOpenKey(currentKey);
+      setAppliedNonce(requestedAsk.nonce);
+      setCardFocusRequest({ key: currentKey, nonce: requestedAsk.nonce });
+      return;
+    }
+    if (currentKey !== null && (focus.key !== currentKey || focus.index !== index)) {
+      setFocus({ key: currentKey, index });
+    }
+    if (openKey !== null && openKey !== currentKey) {
+      setOpenKey(null);
+    }
+  }, [applyingRequest, currentKey, index, requestedAsk, focus.key, focus.index, openKey]);
+
+  const [shownKey, setShownKey] = useState<string | null>(null);
+  useEffect(() => {
+    if (open && currentKey !== null) {
+      setShownKey(currentKey);
+      return;
+    }
+    if (currentKey === null || shownKey !== currentKey) {
+      setShownKey(null);
+      return;
+    }
+    const timer = window.setTimeout(() => setShownKey(null), FOLD_MS);
+    return () => window.clearTimeout(timer);
+  }, [open, currentKey, shownKey]);
+
+  const onEndedRef = useRef(onEnded);
+  onEndedRef.current = onEnded;
+
+  const handleError = useCallback((error: unknown) => {
+    const code = error instanceof Error ? error.message : String(error);
+    if (ADMIRAL_ENDED_ASK_CODES.has(code)) {
+      onEndedRef.current?.(t("admiral.conversation.askEnded"));
+      return;
+    }
+    onEndedRef.current?.(code || t("admiral.conversation.askFailed"));
+  }, [t]);
+
+  const markAnswered = useCallback((key: string) => {
+    setAnsweredKeys((prev) => (prev.includes(key) ? prev : [...prev, key]));
+  }, []);
+
+  if (!current) return null;
+
+  const draft = (() => {
+    const existing = draftsRef.current.get(current.key);
+    if (existing) return existing;
+    const created = createDecisionDraft();
+    draftsRef.current.set(current.key, created);
+    return created;
+  })();
+
+  const go = (step: number) => {
+    if (items.length === 0) return;
+    const nextIndex = (index + step + items.length) % items.length;
+    const next = items[nextIndex];
+    if (!next) return;
+    setFocus({ key: next.key, index: nextIndex });
+    setOpenKey(open ? next.key : null);
+  };
+
+  const toggleDetail = () => {
+    setFocus({ key: current.key, index });
+    setOpenKey(open ? null : current.key);
+  };
+
+  const singleQuestionText = current.ask.questions.length === 1 ? current.ask.questions[0]!.text.trim() : "";
+  const heading = singleQuestionText
+    ? `${current.delegation.commodoreAlias} · ${singleQuestionText}`
+    : `${current.delegation.commodoreAlias} · ${current.ask.reason}`;
+  const collapseLabel = ct("commodore.decision.collapse");
+  const kindLabel = ct("commodore.inbox.kind.ask");
+  const showCard = open || shownKey === current.key;
+
+  const line = (
+    <div
+      className={`commodore-decision-line${open ? " is-open is-compact" : ""}`}
+      data-testid="admiral-decision-line"
+    >
+      <span className="commodore-decision-nav">
+        <button
+          type="button"
+          disabled={items.length < 2}
+          aria-label={ct("commodore.decision.prev")}
+          onClick={() => go(-1)}
+        >
+          ‹
+        </button>
+        <span>{`${index + 1}/${items.length}`}</span>
+        <button
+          type="button"
+          disabled={items.length < 2}
+          aria-label={ct("commodore.decision.next")}
+          onClick={() => go(1)}
+        >
+          ›
+        </button>
+      </span>
+      {open
+        ? <span className="commodore-decision-sep" aria-hidden="true">·</span>
+        : <span className="commodore-decision-kind is-ask">{kindLabel}</span>}
+      <button
+        type="button"
+        className={`commodore-decision-title${open ? " is-compact" : ""}`}
+        aria-expanded={open}
+        aria-label={open ? `${collapseLabel} — ${kindLabel} · ${heading}` : heading}
+        data-testid="admiral-decision-toggle"
+        onClick={toggleDetail}
+      >
+        <span className="commodore-decision-title-text">{open ? collapseLabel : heading}</span>
+        <ChevronGlyph direction="up" className="commodore-decision-title-chev" />
+      </button>
+      {!open ? (
+        <AdmiralQuickAnswer
+          key={current.key}
+          item={current}
+          onAnswered={markAnswered}
+          onFailed={handleError}
+        />
+      ) : null}
+    </div>
+  );
+
+  const card = (
+    <div className={`commodore-decision-detail${open ? " is-open" : ""}`} inert={!open} aria-hidden={!open || undefined}>
+      <div className="commodore-decision-detail-in">
+        {showCard ? (
+          <AdmiralAskDecisionCard
+            key={current.key}
+            item={current}
+            draft={draft}
+            language={language}
+            focusNonce={open && cardFocusRequest?.key === current.key ? cardFocusRequest.nonce : null}
+            onEnded={handleError}
+            onAnswered={markAnswered}
+          />
+        ) : null}
+      </div>
+    </div>
+  );
+
+  return {
+    count: items.length,
+    expandedAskKey: open ? current.key : null,
+    line,
+    card,
+  };
+}

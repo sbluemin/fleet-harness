@@ -806,7 +806,9 @@ export function useCommodoreBrowserTabs(commodoreId: string | null, untitled: st
   const duplicateNumbers = useServerBrowserMeta(selectDuplicateTabNumbers, EMPTY_DUPLICATE_TAB_NUMBERS, Boolean(commodoreId));
   return React.useMemo(() => {
     if (!commodoreId) return [];
-    const spaceId = commodoreBrowserSpaceId(commodoreId);
+    const spaceId = commodoreId === DESKTOP_BROWSER_DEFAULT_SPACE_ID
+      ? DESKTOP_BROWSER_DEFAULT_SPACE_ID
+      : commodoreBrowserSpaceId(commodoreId);
     const result: CommodoreBrowserTab[] = [];
     for (const tab of tabs) {
       if (tab.spaceId !== spaceId) continue;
