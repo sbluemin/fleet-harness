@@ -294,7 +294,7 @@ const EMPTY_DUPLICATE_TAB_NUMBERS: ReadonlyMap<string, number> = new Map();
 function rawTabsForDisambiguation(tabs: readonly RawBrowserTab[]): readonly RawBrowserTab[] {
   return tabs.map((tab) => {
     const title = browserTabTitle(tab, tabDomain(tab.url));
-    return title === tab.title ? tab : { ...tab, title };
+    return title === tab.title && (title !== "" || tab.url === "") ? tab : { ...tab, title, ...(title ? {} : { url: "" }) };
   });
 }
 
@@ -787,7 +787,7 @@ export async function confirmScreenshotTab(source: CapturedTab, commodoreId: str
 
 function browserTabTitle(tab: RawBrowserTab, domain: string): string {
   const title = tab.title.trim();
-  return (title === tab.url ? "" : title) || domain;
+  return (title === tab.url.trim() ? "" : title) || domain;
 }
 
 export interface CommodoreBrowserTab {

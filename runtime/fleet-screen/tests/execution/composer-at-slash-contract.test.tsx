@@ -2,8 +2,17 @@
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { bindScreenStorageForTest, createFakeScreenSlots } from "../../core/client/src/runtime/fake-slots.js";
+import {
+  bindActiveServerForTest,
+  bindScreenSlotsForTest,
+  bindScreenStorageForTest,
+  createFakeScreenSlots,
+  createFakeServerConnection,
+} from "../../core/client/src/runtime/fake-slots.js";
+import { createServerStore } from "../../core/client/src/runtime/server-store.js";
 import { createScreenStorage } from "../../core/client/src/runtime/screen-storage.js";
+import { publishBrowserEngine, readBrowserEngineBody } from "../../features/browser/client/browser-engine.js";
+import { resetBrowserSurfaceStateForTests } from "../../features/browser/client/browser-surface.js";
 import { CommodoreComposer } from "../../features/commodore/client/commodore-inbox-section.js";
 import { getT as getCommodoreT } from "../../features/commodore/client/i18n/index.js";
 import { GroupComposer } from "../../features/execution/client/agent/chat/group/group-composer.js";
@@ -289,5 +298,179 @@ describe("unified @ and / composer contracts", () => {
     });
     expect(sendSpy).toHaveBeenCalledTimes(1);
     expect(sendSpy).toHaveBeenCalledWith({ text: "/clear", attachmentIds: [], references: [] });
+  });
+
+  it("disambiguates duplicate browser tabs and preserves selected tab id across Commodore and Group composers", async () => {
+    const commodoreId = "11111111-1111-4111-8111-111111111111";
+    const spaceId = `commodore:${commodoreId}`;
+    const browserState = {
+      browserId: "global",
+      available: true,
+      surfaceMode: "native",
+      activeTabId: "tab-doc-5",
+      tabs: [
+        { id: "tab-doc-2", spaceId, title: "Docs", url: "https://docs.example.com/a?token=secret-a", displayNumber: 2, favicon: null },
+        { id: "tab-doc-5", spaceId, title: "Docs", url: "https://docs.example.com/b?token=secret-b", displayNumber: 5, favicon: null },
+        { id: "tab-home", spaceId, title: "Home", url: "https://docs.example.com/home", displayNumber: 3, favicon: null },
+        { id: "tab-url-7", spaceId, title: "https://docs.example.com/private/one?k=v1", url: "https://docs.example.com/private/one?k=v1", displayNumber: 7, favicon: null },
+        { id: "tab-url-9", spaceId, title: "https://docs.example.com/private/two?k=v2", url: "https://docs.example.com/private/two?k=v2", displayNumber: 9, favicon: null },
+      ],
+    };
+    const fake = createFakeScreenSlots({ withPages: true, storageInitial: { "fleet-console.locale": "en" } });
+    const storage = createScreenStorage({ backend: fake.slots.shell.storage });
+    const unbindStorage = bindScreenStorageForTest(storage);
+    const unbindSlots = bindScreenSlotsForTest(fake.slots);
+    const connection = createFakeServerConnection({
+      id: "srv-tabs",
+      kind: "home",
+      status: "open",
+      onRequest: async (path) => {
+        if (path.endsWith("/browser/objectives/global/state")) return Response.json(browserState);
+        if (path.endsWith("/browser/chrome/status")) return Response.json({ connected: false });
+        return new Response(null, { status: 404 });
+      },
+    });
+    const store = createServerStore({ connection, screenStorage: storage });
+    const unbindServer = bindActiveServerForTest(store);
+    publishBrowserEngine(readBrowserEngineBody(browserState)!);
+    cleanups.push(() => {
+      unbindServer();
+      store.dispose();
+      unbindSlots();
+      unbindStorage();
+      storage.dispose();
+      resetBrowserSurfaceStateForTests();
+    });
+
+    const flush = async () => {
+      for (let i = 0; i < 6; i += 1) {
+        await act(async () => { await Promise.resolve(); });
+      }
+    };
+    const openAt = (field: HTMLElement) => {
+      act(() => { field.focus(); });
+      act(() => {
+        field.textContent = "@";
+        const range = document.createRange();
+        range.setStart(field.firstChild!, 1);
+        range.collapse(true);
+        const selection = window.getSelection();
+        selection?.removeAllRanges();
+        selection?.addRange(range);
+        field.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    };
+    const assertTabsSection = (host: HTMLElement) => {
+      const rows = [...host.querySelectorAll<HTMLButtonElement>('[data-section-id="tabs"] .fc-unified-deck-row')];
+      expect(rows.map((row) => ({
+        id: row.dataset.deckItemId,
+        name: row.querySelector(".fc-unified-deck-name")?.textContent,
+        value: row.querySelector(".fc-unified-deck-value")?.textContent ?? null,
+      }))).toEqual([
+        { id: "tab:tab-doc-5", name: "Docs", value: "Current tab · Tab 5" },
+        { id: "tab:tab-doc-2", name: "Docs", value: "Tab 2" },
+        { id: "tab:tab-home", name: "Home", value: null },
+        { id: "tab:tab-url-7", name: "docs.example.com", value: "Tab 7" },
+        { id: "tab:tab-url-9", name: "docs.example.com", value: "Tab 9" },
+      ]);
+      for (const row of rows) {
+        const exposed = [row.textContent, row.getAttribute("title"), row.getAttribute("aria-label")].join(" ");
+        expect(exposed).not.toMatch(/secret-|private\/|k=v/);
+      }
+    };
+
+    // 1. Commodore 1:1 composer
+    const commSend = vi.fn(async () => undefined);
+    const commHost = mount(
+      createElement(CommodoreComposer, {
+        t: getCommodoreT("en"),
+        theaterId: commodoreId,
+        active: true,
+        onFail: vi.fn(),
+        onClear: vi.fn(),
+        sender: commSend,
+      }),
+    );
+    const commField = commHost.querySelector<HTMLElement>(".objectives-commodore-composer-input")!;
+    openAt(commField);
+    await flush();
+    assertTabsSection(commHost);
+
+    act(() => {
+      commHost.querySelector<HTMLButtonElement>('[data-deck-item-id="tab:tab-doc-2"]')!.click();
+    });
+    const commToken = commField.querySelector<HTMLElement>(".fc-inline-ref")!;
+    expect(commToken.dataset.refId).toBe("tab-doc-2");
+    expect(commToken.textContent).toBe("Docs · Tab 2");
+
+    // Failed send preserves draft token and tab id; retry sends exact tab id.
+    commSend.mockRejectedValueOnce(new Error("invalid_context_reference"));
+    await act(async () => {
+      commField.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    });
+    await flush();
+    expect(commSend).toHaveBeenCalledWith(expect.objectContaining({
+      references: [{ kind: "tab", id: "tab-doc-2" }],
+    }));
+    expect(commField.querySelector<HTMLElement>(".fc-inline-ref")?.dataset.refId).toBe("tab-doc-2");
+    expect(commField.querySelector<HTMLElement>(".fc-inline-ref")?.textContent).toBe("Docs · Tab 2");
+
+    await act(async () => {
+      commField.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    });
+    await flush();
+    expect(commSend).toHaveBeenCalledTimes(2);
+    expect(commSend).toHaveBeenLastCalledWith(expect.objectContaining({
+      references: [{ kind: "tab", id: "tab-doc-2" }],
+    }));
+
+    // 2. Objective GroupComposer
+    const groupSend = vi.fn<GroupConversationActions["send"]>(async () => ({ targets: [] }));
+    const groupActions: GroupConversationActions = {
+      commodoreId,
+      send: groupSend,
+      stopAll: async () => ({ targets: [] }),
+    };
+    const snapshot: GroupTimelineSnapshot = {
+      rootObjectiveId: "obj-tabs",
+      entries: [],
+      participants: [
+        { speaker: { kind: "commander", name: "Commander", objectiveId: "obj-tabs" }, activity: "idle" },
+      ],
+      working: [],
+      decision: null,
+      holds: [],
+      preview: null,
+      loading: false,
+      truncated: false,
+      unavailableObjectiveIds: [],
+    };
+    const groupHost = mount(
+      createElement(GroupComposer, {
+        rootObjectiveId: "obj-tabs",
+        snapshot,
+        actions: groupActions,
+        language: "en",
+        onStopOne: async () => undefined,
+      }),
+    );
+    const groupField = groupHost.querySelector<HTMLElement>(".group-composer-input")!;
+    openAt(groupField);
+    await flush();
+    assertTabsSection(groupHost);
+
+    act(() => {
+      groupHost.querySelector<HTMLButtonElement>('[data-deck-item-id="tab:tab-doc-2"]')!.click();
+    });
+    const groupToken = groupField.querySelector<HTMLElement>(".fc-inline-ref")!;
+    expect(groupToken.dataset.refId).toBe("tab-doc-2");
+    expect(groupToken.textContent).toBe("Docs · Tab 2");
+
+    await act(async () => {
+      groupHost.querySelector<HTMLButtonElement>(".fc-composer-send")!.click();
+    });
+    expect(groupSend).toHaveBeenCalledTimes(1);
+    expect(groupSend.mock.calls[0]?.[1]).toBe("Fleet Browser");
+    expect(groupSend.mock.calls[0]?.[4]).toEqual([{ kind: "tab", id: "tab-doc-2", label: "Fleet Browser" }]);
   });
 });
