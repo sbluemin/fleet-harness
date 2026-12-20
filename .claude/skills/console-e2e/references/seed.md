@@ -11,6 +11,7 @@ node "$S/seed/seed.mjs" --dir "$R/console" --profile activity --root "$THEATERS"
 | First run, one Theater, several owners | `empty`, `basic`, `multi` (3 × 2) |
 | Boards vs real activity | `objectives` creates two boards without member launches. `activity` commences the first; `details` adds criteria, results and files. |
 | Unread work or a taskforce | `inbox` includes a question, proposed criteria, review and follow-up. `taskforce` makes two Commodores without Theaters. |
+| Admiral task, delegation and pending question | [`admiral --offline`](#restore-an-admiral-question) links a Commodore, an OpenUI card and one unanswered ask. |
 | Related goals on Commodore and taskforce replies | `replies --offline` restores both JSONL histories and two pending goals on the speaker's board. No count overrides or live turns. For one in-progress card see the [offline variant](#show-a-commenced-objective-offline). |
 | Restored group conversations | `ledger` sends synthetic turns to the fake children and Console records them in Fleet journals. Replay isn't a live model session. |
 
@@ -19,6 +20,31 @@ node "$S/seed/seed.mjs" --dir "$R/console" --profile activity --root "$THEATERS"
 Reusing a single-use folder grant broke a custom seed. Use `assemble(api).theater(commodoreId, folder)` from [lib.mjs](../scripts/seed/lib.mjs) for each addition, including retries. It requests a fresh `folderGrantId` each time.
 
 A script reran after reading the wrong ID fields. For the live `objectives` profile, read `commodores[].commodoreId` and that entry's `objectives[].objectiveId` from `seed-ids.json`.
+
+## Restore an Admiral question
+
+Stop at the new, empty `R` in [setup](setup.md#isolate-the-console), before `serve`. Both offline profiles have fixed counts.
+
+```bash
+node "$S/isolated-env.mjs" --run-dir "$R" --fresh --bin pnpm -- node "$S/seed/seed.mjs" --dir "$R/console" --profile admiral --offline
+```
+
+Start the fake-backed server **without** `--fresh`. Once the lock is ready, you can [skip onboarding](setup.md#first-start-with-existing-data) and enable Admiral. [openConsole](../scripts/seed/lib.mjs) returns a callable `api(method, pathname, body?)`. Preserve the other experiments and check the saved value.
+
+```bash
+node --input-type=module - "$S" "$R/console" <<'JS'
+const { openConsole } = await import(process.argv[2] + "/seed/lib.mjs");
+const { api } = openConsole(process.argv[3]);
+const path = "/api/v1/settings/global";
+const { experiments } = await api("GET", path);
+await api("PUT", path, { experiments: { ...experiments, admiral: true } });
+console.log((await api("GET", path)).experiments.admiral);
+JS
+```
+
+At `/console/objectives`, select Admiral. Look for **Release notes** in Activity, **Seed 1** in the delegation and **Who will read the notes?** above the composer. The **Release team** card opens the same Commodore. After restart, match the `admiral` IDs from `seed-ids.json` against `api("POST", "/api/v1/admiral/state", {})` — `tasks[].id` (attention), `delegations[].id` (waiting_input) and `openAsks[].id` on that delegation.
+
+The monitor in `runtime/fleet-core/features/admiral/host/delegations.ts` rereads the owner when Admiral starts or is enabled. A missing owner can yield `commodore_unavailable`. Removing the owner’s ask while keeping `admiral/tasks.json` dropped the question and reverted this delegation to `working`. [offline.mts](../scripts/seed/offline.mts) uses `askAdd` with the matching `admiralDelegationId`. This verifies restoration. Answer delivery and report generation need a [live turn check](setup.md#fake-account-for-live-turns) with new turn and result evidence.
 
 ## Compare reply actions
 
@@ -35,6 +61,10 @@ Start the fake-backed server **without** `--fresh`. At `/console/objectives` sel
 For a screen-only check, run only the [offline seed command](#compare-reply-actions) above. Before first `serve`, take the first Commodore and first Objective IDs from `$R/console/seed-ids.json`. In `$R/console/commodore/<owner>/objectives/<id>/objective.json`, remove `pending`, set `commenced` to `true` and keep the generated `session.sessionName` while setting `session.harness` to `"claude-code"` and `session.startedAt` to a current ISO timestamp. Changing `commenced` alone left both goals under “Not started”.
 
 Start without `--fresh` and open **Release checklist** under in-progress in Seed 1’s right panel. **Archive notes** should still be fresh. This simulates the panel state only. Use `activity` to launch the fake.
+
+## Customize an offline seed
+
+Follow [seed.mjs](../scripts/seed/seed.mjs). Its child runs `node --import tsx` from `runtime/fleet-core` with `TSX_TSCONFIG_PATH` set to the absolute `$S/seed/offline.tsconfig.json`. For a completed mission, each `missions[].records[]` entry (`StoredRecord` in `runtime/fleet-protocol/features/objectives/shared/types.ts`) has `id`, `at` (milliseconds) and `lines` (one to three strings). For real completion writes use [details](../scripts/seed/details.mjs).
 
 ## Warm up a live fake turn
 

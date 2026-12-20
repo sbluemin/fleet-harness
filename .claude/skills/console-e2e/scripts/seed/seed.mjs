@@ -2,11 +2,11 @@
 /**
  * Seed an owned, isolated Fleet Console with commodores, theaters and (optionally) objectives. Procedure: ../../references/seed.md
  *
- *   node seed.mjs --dir <FLEET_CONSOLE_DATA_DIR> --profile empty|basic|multi|objectives|activity|details|inbox|taskforce|ledger|replies
+ *   node seed.mjs --dir <FLEET_CONSOLE_DATA_DIR> --profile empty|basic|multi|objectives|activity|details|inbox|taskforce|ledger|replies|admiral
  *        [--commodores N] [--theaters M] [--objectives K]
  *        [--root <dir for theater folders>]          default: <os tmpdir>/seed-theaters/<slot hash> (outside every repository)
  *        [--fake-claude-dir <FAKE_CLAUDE_DIR>]       required by objectives, inbox, taskforce, and ledger: the owned fake agent
- *        [--offline]                                 replies: seed a data dir whose Console has NOT started
+ *        [--offline]                                 replies, admiral: seed a data dir whose Console has NOT started
  *
  * Prints one JSON object (the ids) on stdout and writes it to <dir>/seed-ids.json; progress goes to stderr.
  */
@@ -35,7 +35,7 @@ const spec = { ...profile, commodores: count("commodores", profile.commodores), 
 for (const key of ["commodores", "theaters", "objectives"]) if (!Number.isInteger(spec[key]) || spec[key] < 0 || spec[key] > 20) fail(`${key} must be an integer 0..20`);
 const fakeDir = args.get("fake-claude-dir");
 const offline = args.get("offline") === true;
-if (spec.replies && (!offline || ["commodores", "theaters", "objectives"].some((key) => args.has(key)))) fail("replies needs --offline and does not take count overrides");
+if (spec.offline && (!offline || ["commodores", "theaters", "objectives"].some((key) => args.has(key)))) fail(`${name} needs --offline and does not take count overrides`);
 if ((spec.objectives > 0 || spec.inbox || spec.taskforce || spec.ledger) && typeof fakeDir !== "string") fail("objectives, inbox, taskforce, and ledger need --fake-claude-dir (the owned fake agent)");
 if (spec.activity && spec.objectives < 1) fail("activity needs at least one objective (do not combine it with --objectives 0)");
 const needsBoard = spec.objectives > 0 || spec.inbox || spec.ledger;
@@ -45,7 +45,7 @@ if (spec.inbox && (spec.theaters < 1 || spec.commodores < 1)) fail("inbox needs 
 if (spec.taskforce && (spec.commodores !== 2 || spec.theaters !== 0 || spec.objectives !== 0)) fail("taskforce seeds exactly 2 commodores and no theaters or objectives");
 if (spec.ledger && (spec.commodores !== 1 || spec.theaters !== 1 || spec.objectives !== 0)) fail("ledger does not take --commodores, --theaters, or --objectives");
 
-if (offline && !spec.replies) fail("--offline applies to replies only");
+if (offline && !spec.offline) fail("--offline applies to replies and admiral only");
 
 if (offline) {
   try {
@@ -55,7 +55,7 @@ if (offline) {
     // Loading tsx directly avoids the CLI socket, which fails in long scratch paths.
     const out = execFileSync("pnpm", [
       "--dir", path.join(root, "runtime/fleet-core"), "exec", "node", "--import", "tsx", path.join(here, "offline.mts"),
-      "--dir", path.resolve(dir), "--replies",
+      "--dir", path.resolve(dir), `--${name}`,
     ], {
       env: { ...process.env, TSX_TSCONFIG_PATH: path.join(here, "offline.tsconfig.json") },
       encoding: "utf8", stdio: ["ignore", "pipe", "inherit"],
