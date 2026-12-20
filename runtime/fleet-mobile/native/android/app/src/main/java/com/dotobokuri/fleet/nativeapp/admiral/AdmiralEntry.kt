@@ -105,8 +105,12 @@ internal fun StatusDot(state: AdmiralState) {
 }
 
 internal fun LazyListScope.admiralEntry(nav: AdmiralNavigation?) {
-  if (nav == null) return
+  // Keep the same first key while settings load so the list cannot anchor to a row below Admiral.
   item(key = "__admiral__") {
+    if (nav == null) {
+      Spacer(Modifier.height(4.dp))
+      return@item
+    }
     val ko = isAppKorean()
     val state = nav.store.state
     val tint = conversationAccent(state.tone, LocalFleetDarkTheme.current).button
@@ -116,7 +120,8 @@ internal fun LazyListScope.admiralEntry(nav: AdmiralNavigation?) {
       verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
       Starlight(state.tone, 46.dp)
       Column(Modifier.weight(1f)) {
-        Text(ko.word("제독", "Admiral"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        Text(ko.word("제독", "Admiral"), style = MaterialTheme.typography.titleMedium,
+          fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
         Text(state.subtitle(ko), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
       }
       StatusDot(state)
@@ -159,7 +164,8 @@ internal fun AdmiralWelcome(store: AdmiralStore, reducedMotion: Boolean, modifie
       }
     }
     Starlight(store.state.tone, 124.dp)
-    Text(ko.word("제독을 만나보세요", "Meet your Admiral"), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+    Text(ko.word("제독을 만나보세요", "Meet your Admiral"), style = MaterialTheme.typography.headlineSmall,
+      fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
     Text(ko.word("요청을 맡기고 진행 상황과 결정을\n한곳에서 확인하세요.", "Delegate work and follow progress and decisions in one place."),
       Modifier.padding(12.dp), textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
   }

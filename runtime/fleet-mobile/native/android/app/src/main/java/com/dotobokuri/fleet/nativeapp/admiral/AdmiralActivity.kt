@@ -32,9 +32,16 @@ internal fun AdmiralSheet(
     onDismissRequest = close,
     sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
     sheetMaxWidth = 720.dp,
+    contentColor = MaterialTheme.colorScheme.onSurface,
     dragHandle = null,
   ) {
-    Column(Modifier.fillMaxWidth().imePadding().navigationBarsPadding().padding(horizontal = 16.dp)) {
+    Column(
+      Modifier.fillMaxWidth()
+        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+        .imePadding()
+        .navigationBarsPadding()
+        .padding(horizontal = 16.dp),
+    ) {
       Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
         IconButton(onClick = close) { Icon(Icons.Rounded.Close, ko.word("닫기", "Close")) }

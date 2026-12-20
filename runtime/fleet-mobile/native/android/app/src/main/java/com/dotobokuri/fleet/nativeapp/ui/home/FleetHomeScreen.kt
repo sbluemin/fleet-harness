@@ -26,6 +26,10 @@ import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -62,6 +66,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -1540,18 +1545,27 @@ private fun SinglePaneHomeLayout(
       ) { tab ->
         when (tab) {
           HomeTab.HOME -> {
-            Box(modifier = Modifier.fillMaxSize()) {
+            // The bar owns the status inset and its measured height, including a scaled console pill.
+            // Keep the scroll viewport below it even when a fold restores a nonzero list offset.
+            Column(
+              Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
+            ) {
+              HomeFloatingTopBar(
+                consoleLabel = model.consoleLabel,
+                connectionStatus = model.connectionStatus,
+                onOpenDrawer = onOpenDrawer,
+                onOpenConsoleManager = onOpenConsoleManager,
+                onOpenCreate = onOpenCreate,
+              )
               PullToRefreshBox(
                 isRefreshing = model.isRefreshing,
                 onRefresh = onRefresh,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.weight(1f).fillMaxWidth().clipToBounds(),
               ) {
                 LazyColumn(
                   state = scopeState.homeListState,
-                  modifier = Modifier
-                    .fillMaxSize()
-                    .statusBarsPadding(),
-                  contentPadding = PaddingValues(top = 64.dp, bottom = 24.dp),
+                  modifier = Modifier.fillMaxSize(),
+                  contentPadding = PaddingValues(bottom = 24.dp),
                 ) {
                   admiralEntry(admiralNav)
                   if (attention != null && attentionRows.isNotEmpty()) {
@@ -1612,15 +1626,6 @@ private fun SinglePaneHomeLayout(
                   )
                 }
               }
-
-              HomeFloatingTopBar(
-                consoleLabel = model.consoleLabel,
-                connectionStatus = model.connectionStatus,
-                onOpenDrawer = onOpenDrawer,
-                onOpenConsoleManager = onOpenConsoleManager,
-                onOpenCreate = onOpenCreate,
-                modifier = Modifier.align(Alignment.TopCenter),
-              )
             }
           }
 

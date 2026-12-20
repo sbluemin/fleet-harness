@@ -61,24 +61,31 @@ internal fun AdmiralConversation(nav: AdmiralNavigation, reduced: Boolean, back:
     .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top))
     .imePadding(), contentAlignment = Alignment.TopCenter) {
     val compact = maxHeight < 320.dp
-    val showHeader = maxHeight >= 220.dp
+    val showHeader = maxHeight >= 180.dp
+    val foreground = MaterialTheme.colorScheme.onSurface
     // Reserve an editable line even with the IME open on a short landscape display.
-    val extrasHeight = (maxHeight - if (showHeader) 156.dp else 64.dp).coerceIn(0.dp, 296.dp)
+    val reservedHeight = when {
+      !showHeader -> 64.dp
+      compact -> 116.dp
+      else -> 156.dp
+    }
+    val extrasHeight = (maxHeight - reservedHeight).coerceIn(0.dp, 296.dp)
     Column(Modifier.widthIn(max = 760.dp).fillMaxSize().padding(horizontal = 12.dp)) {
       if (showHeader) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onClick = back) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, ko.word("뒤로", "Back")) }
+        IconButton(onClick = back) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, ko.word("뒤로", "Back"), tint = foreground) }
         Starlight(state.tone, 36.dp)
         Column(Modifier.weight(1f).clickable(onClick = drawer).padding(horizontal = 6.dp)) {
-          Text(ko.word("제독", "Admiral"), fontWeight = FontWeight.Bold, maxLines = 1)
-          Text(state.subtitle(ko), style = MaterialTheme.typography.labelSmall, maxLines = 1)
+          Text(ko.word("제독", "Admiral"), color = foreground, fontWeight = FontWeight.Bold, maxLines = 1)
+          Text(state.subtitle(ko), color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.labelSmall, maxLines = 1)
         }
         IconButton(onClick = { focus.clearFocus(); panel = Panel.ACTIVITY }) {
           BadgedBox(badge = { if (state.status != "idle") StatusDot(state) }) {
-            Icon(Icons.Rounded.Timeline, ko.word("활동", "Activity"))
+            Icon(Icons.Rounded.Timeline, ko.word("활동", "Activity"), tint = foreground)
           }
         }
         IconButton(onClick = { focus.clearFocus(); panel = Panel.TOOLS }) {
-          Icon(Icons.Rounded.Tune, ko.word("제독 도구", "Admiral tools"))
+          Icon(Icons.Rounded.Tune, ko.word("제독 도구", "Admiral tools"), tint = foreground)
         }
       }
 
@@ -94,7 +101,7 @@ internal fun AdmiralConversation(nav: AdmiralNavigation, reduced: Boolean, back:
       }
       Column(Modifier.heightIn(max = extrasHeight).verticalScroll(rememberScrollState())) {
         if (state.phase == "turn") Row(verticalAlignment = Alignment.CenterVertically) {
-          Text(ko.word("제독이 처리 중이에요", "Admiral is working"), Modifier.weight(1f), style = MaterialTheme.typography.labelMedium)
+          Text(ko.word("제독이 처리 중이에요", "Admiral is working"), Modifier.weight(1f), color = foreground, style = MaterialTheme.typography.labelMedium)
           TextButton(enabled = store.pending == null, onClick = { store.change(ConsoleRoute.ADMIRAL_STOP) }) {
             Icon(Icons.Rounded.Stop, null)
             Text(ko.word("중지", "Stop"))
