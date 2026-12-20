@@ -598,7 +598,7 @@ function scanTaskforce(
       readTotal += page.entries.length;
       for (const entry of page.entries) {
         // 걷기 검증에는 읽은 전부가 필요하고, 일치 판정은 이어읽기 바닥 아래만 새로 한다.
-        const attachmentIds = entry.speaker.kind === "person" && entry.images?.length ? entry.images.map((image) => image.id) : undefined;
+        const attachmentIds = carriesPersonImages(entry.speaker) && entry.images?.length ? entry.images.map((image) => image.id) : undefined;
         items.push({
           seq: entry.seq, at: entry.at,
           speaker: entry.speaker,
@@ -748,7 +748,7 @@ function anchorRead(
     readTotal += page.entries.length;
     for (const entry of page.entries) {
       if (entry.seq < (minRead ?? Number.POSITIVE_INFINITY)) minRead = entry.seq;
-      const attachmentIds = entry.speaker.kind === "person" && entry.images?.length ? entry.images.map((image) => image.id) : undefined;
+      const attachmentIds = carriesPersonImages(entry.speaker) && entry.images?.length ? entry.images.map((image) => image.id) : undefined;
       read.push({ seq: entry.seq, at: entry.at, speaker: entry.speaker, mentions: entry.mentions, text: entry.text, images: (entry.images?.length ?? 0) > 0, ...(attachmentIds ? { attachmentIds } : {}) });
     }
     if (!page.hasMore) { reachedStart = true; break; }
@@ -807,6 +807,11 @@ function anchorRead(
 
 const hitMatches = (text: string, qLower: string): boolean => text.toLowerCase().includes(qLower);
 
+/** 원장의 사람 이미지 — 사람 발언, 그리고 사람이 제독에게 보낸 이미지만 싣는 제독 위임(admiral_delegate) 발언. */
+export function carriesPersonImages(speaker: { readonly kind: string }): boolean {
+  return speaker.kind === "person" || speaker.kind === "admiral";
+}
+
 /**
  * 사령관이 목표 브리핑에 붙일 수 있는 TaskForce 사람 이미지 — 최신 상태부터 이어 읽은
  * 참여 검증(`verifyCoverage`) 구간 안에 사람이 올린 이미지만 허용한다. 비참여·검증 밖은 제외한다.
@@ -841,7 +846,7 @@ export function findCoveredTaskforcePersonImages(
       catch { failed = true; break; }
       readTotal += page.entries.length;
       for (const entry of page.entries) {
-        const imageIds = entry.speaker.kind === "person" && entry.images?.length ? entry.images.map((image) => image.id) : [];
+        const imageIds = carriesPersonImages(entry.speaker) && entry.images?.length ? entry.images.map((image) => image.id) : [];
         for (const id of imageIds) if (pendingIds.has(id)) hitInTf.add(id);
         items.push({ seq: entry.seq, speaker: entry.speaker, mentions: entry.mentions, imageIds });
       }

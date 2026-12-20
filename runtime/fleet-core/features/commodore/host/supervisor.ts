@@ -19,7 +19,7 @@ import type { CommodoreAttachmentReader, CommodoreBoardWakeCode, CommodoreBoardA
 import { CommodoreStoreError, safeErrorCode } from "./errors.js";
 import { classifyFailure, createCommodoreSession, type CommodoreSession, type CommodoreSessionCoordinates, type CommodoreTurnInput, type CommodoreTurnOutcome } from "./session.js";
 import type { CommodoreStore } from "./store.js";
-import { findCoveredTaskforcePersonImages, isPersonSource } from "./memory-search.js";
+import { carriesPersonImages, findCoveredTaskforcePersonImages, isPersonSource } from "./memory-search.js";
 import { createTaskforceRefRegistry, formatTaskforceEntryLine, formatTaskforceHeadLine, TASKFORCE_SHORT_REF, type TaskforceRefCounters, type TaskforceRefRegistry } from "./taskforce-refs.js";
 import { messagePromptText } from "./prompt.js";
 import { undeliveredMessageSeqs, type CommodoreUnheardWakes } from "@fleet-console/protocol/features/commodore/shared/contracts/delivery";
@@ -352,6 +352,18 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
   const releaseMessages = (runner: Runner, messages: readonly QueuedMessage[]) => {
     for (const message of messages) if (message.messageId) deps.attachments?.release(runner.commodoreId, message.messageId);
   };
+  // 사람 메시지 이미지 — 제독 위임은 받는 쪽 보존 사본에서, 사람이 직접 보낸 말은 전달 대기 원본에서 읽는다.
+  const readMessageImages = (commodoreId: string, message: Pick<QueuedMessage, "messageId" | "attachments" | "admiralDelegationId">): ReturnType<AttachmentHost["read"]> => {
+    if (!message.messageId || !message.attachments?.length) throw new Error("attachment_not_found");
+    const images = message.admiralDelegationId
+      ? message.attachments.flatMap((attachment) => {
+          const image = deps.store.images.read(commodoreId, message.messageId!, attachment.id);
+          return image ? [image] : [];
+        })
+      : deps.attachments?.read(commodoreId, message.messageId) ?? [];
+    if (images.length !== message.attachments.length || images.some((image, index) => image.id !== message.attachments![index]!.id)) throw new Error("attachment_not_found");
+    return images;
+  };
   const inTurn = (runner: Runner) => !disposed && !runner.stopping && !runner.turnStopRequested && runner.phase === "turn";
   const findRetainedHumanMessages = (commodoreId: string, needed: ReadonlySet<string>): ReadonlyMap<string, string> => {
     const found = new Map<string, string>();
@@ -410,8 +422,9 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
     const taskforceImages = new Map<string, { id: string; mime: "image/png" | "image/jpeg" | "image/gif" | "image/webp"; bytes: Uint8Array }>();
     for (const item of selected) {
       if (item.kind === "human") {
-        if (!deps.attachments || humanMessages.has(item.messageId)) continue;
-        try { humanMessages.set(item.messageId, deps.attachments.read(runner.commodoreId, item.messageId)); }
+        if (humanMessages.has(item.messageId)) continue;
+        const message = runner.turnMessages.find((entry) => entry.messageId === item.messageId);
+        try { humanMessages.set(item.messageId, readMessageImages(runner.commodoreId, message ?? {})); }
         catch { throw unavailable(); }
       } else if (item.kind === "mail") {
         if (mailImages.has(item.messageId)) continue;
@@ -1199,7 +1212,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
             if (entryBytes > MAX_COMMODORE_MESSAGE_IMAGE_BYTES) return { images: [], imageIds: [], bytes: 0, overBudget: false, tooLarge: true };
             if (messageImageBytes + tfImageBytes + entryBytes > MAX_COMMODORE_TURN_IMAGE_BYTES) return { images: [], imageIds: [], bytes: 0, overBudget: true, tooLarge: false };
             const images = loaded.map((image) => ({ type: "image" as const, source: { type: "base64" as const, media_type: image.mime, data: image.bytes.toString("base64") } }));
-            const imageIds = entry.speaker.kind === "person" ? loaded.map((image) => image.id) : [];
+            const imageIds = carriesPersonImages(entry.speaker) ? loaded.map((image) => image.id) : [];
             return { images, imageIds, bytes: entryBytes, overBudget: false, tooLarge: false };
           };
           for (const entry of pendingEntries) {
@@ -1410,9 +1423,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
         preparedMessages = selected.map((message) => {
           failingMessage = message;
           if (!message.attachments?.length) return message.text;
-          if (!deps.attachments || !message.messageId) throw new Error("attachment_not_found");
-          const images = deps.attachments.read(runner.commodoreId, message.messageId);
-          if (images.length !== message.attachments.length || images.some((image, index) => image.id !== message.attachments![index]!.id)) throw new Error("attachment_not_found");
+          const images = readMessageImages(runner.commodoreId, message);
           return { text: `${message.text}\n\nAttached images from the person (copy with attachmentIds; do not reconstruct them as text):\n${images.map((image, index) => `${index + 1}. ${image.id}`).join("\n")}`, images: images.map((image) => ({ type: "image" as const, source: { type: "base64" as const, media_type: image.mime, data: Buffer.from(image.bytes).toString("base64") } })) };
         });
         failingMessage = undefined;
@@ -1941,9 +1952,10 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
     try { entries = deps.store.transcriptRead(runner.commodoreId, { limit: MAX_TRANSCRIPT_PAGE }).entries; }
     catch { return; }
     const waiting = undeliveredMessageSeqs(entries);
-    const messages = entries.flatMap((entry) => (entry.kind === "message" && waiting.has(entry.seq) && !entry.attachments?.length ? [entry] : []));
+    // 전달 대기 원본은 재시작을 넘지 못한다. 제독 위임 이미지는 받는 쪽 보존 사본이라 다시 싣는다.
+    const messages = entries.flatMap((entry) => (entry.kind === "message" && waiting.has(entry.seq) && (!entry.attachments?.length || (entry.admiralDelegationId && entry.messageId)) ? [entry] : []));
     if (!messages.length) return;
-    for (const entry of messages) runner.messages.push({ seq: entry.seq, ...(entry.admiralDelegationId ? { admiralDelegationId: entry.admiralDelegationId } : {}), text: formatMessagePrompt(runner.commodoreId, entry), ...(entry.threadObjectiveId ? { threadObjectiveId: entry.threadObjectiveId } : {}), mentions: mentionsOf(entry) });
+    for (const entry of messages) runner.messages.push({ seq: entry.seq, ...(entry.admiralDelegationId ? { admiralDelegationId: entry.admiralDelegationId } : {}), text: formatMessagePrompt(runner.commodoreId, entry), ...(entry.threadObjectiveId ? { threadObjectiveId: entry.threadObjectiveId } : {}), mentions: mentionsOf(entry), ...(entry.attachments?.length && entry.messageId ? { messageId: entry.messageId, attachments: entry.attachments, imageBytes: entry.imageBytes } : {}) });
     record(runner, { kind: "requeued", seqs: messages.map((entry) => entry.seq) });
     wake(runner, "message");
   };

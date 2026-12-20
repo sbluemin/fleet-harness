@@ -231,12 +231,13 @@ function entryHit(entry: AdmiralTranscriptEntry): {
   readonly role: Role;
   readonly text: string;
   readonly speaker: Record<string, unknown>;
+  readonly attachmentIds?: readonly string[];
 } | null {
   switch (entry.kind) {
     case "thinking":
       return null;
     case "message":
-      return { role: "person", text: entry.text, speaker: { role: "person", kind: "message" } };
+      return { role: "person", text: entry.text, speaker: { role: "person", kind: "message" }, ...(entry.images?.preview ? { attachmentIds: entry.images.attachmentIds } : {}) };
     case "text":
       return { role: "self", text: entry.text, speaker: { role: "self", kind: "text" } };
     case "delegation":
@@ -405,6 +406,7 @@ export function searchAdmiralConversation(raw: AdmiralSearchConversationInput, d
         speaker: hit.speaker,
         ...("turnId" in entry && entry.turnId ? { turnId: entry.turnId } : {}),
         text: hit.text,
+        ...(hit.attachmentIds ? { attachmentIds: hit.attachmentIds } : {}),
         ...(linked.length ? { linkedDelegations: linked } : {}),
         ...(qLower ? { matched: hit.text.toLowerCase().includes(qLower) } : {}),
         readable: true as const,
@@ -458,6 +460,7 @@ export function searchAdmiralConversation(raw: AdmiralSearchConversationInput, d
     readonly turnId?: string;
     readonly speaker: Record<string, unknown>;
     readonly text: string;
+    readonly attachmentIds?: readonly string[];
     readonly linkedDelegations: readonly LinkedDelegationBrief[];
   }[] = [];
 
@@ -472,6 +475,7 @@ export function searchAdmiralConversation(raw: AdmiralSearchConversationInput, d
       ...("turnId" in entry && entry.turnId ? { turnId: entry.turnId } : {}),
       speaker: hit.speaker,
       text: hit.text,
+      ...(hit.attachmentIds ? { attachmentIds: hit.attachmentIds } : {}),
       linkedDelegations: linkedDelegationsForEntry(entry, activeDelegations),
     });
   }
@@ -492,6 +496,7 @@ export function searchAdmiralConversation(raw: AdmiralSearchConversationInput, d
       ...(item.turnId ? { turnId: item.turnId } : {}),
       text: clipped.text,
       ...(clipped.truncated ? { truncated: true as const } : {}),
+      ...(item.attachmentIds ? { attachmentIds: item.attachmentIds } : {}),
       ...(item.linkedDelegations.length ? { linkedDelegations: item.linkedDelegations } : {}),
     };
   });

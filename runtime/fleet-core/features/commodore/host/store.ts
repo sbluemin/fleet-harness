@@ -208,11 +208,27 @@ export function createCommodoreStore(options: CommodoreStoreOptions): CommodoreS
     maxBytes: options.maxRetainedImageBytes,
     messageSeqs: (commodoreId) => new Map(readTranscriptFile(path.join(dirFor(commodoreId), TRANSCRIPT_FILE)).flatMap((entry) => { const id = imageOwner(entry); return id ? [[id, entry.seq] as const] : []; })),
     // 미처리 수신(mail)은 전달 원본이므로 trim에서 지우지 않는다 — 받은 처리가 끝나면 보호가 풀려 다음 정리에 거둔다.
+    // 제독 위임 이미지도 받는 쪽 사본이 유일한 원본이다 — 그 위임 턴이 끝나거나(실패 재시도 중은 유지) 격리될 때까지 trim에서 지킨다.
+    // 종료로 끊긴 턴(cancelled)의 말은 미배달·재실음으로 다시 줄을 서므로 그 줄이 보호를 되살린다. 사람이 멈춘 턴은 말을 소비해 풀린 채 둔다.
     protectedMessageIds: (commodoreId) => {
       const pending = new Map<number, string>();
+      const delegatedSeqs = new Map<string, number>();
+      const delegatedCopies = new Map<number, string>();
       for (const entry of readTranscriptFile(path.join(dirFor(commodoreId), TRANSCRIPT_FILE))) {
         if (entry.kind === "received" && entry.messageId) pending.set(entry.seq, entry.messageId);
         else if (entry.kind === "received-read") for (const seq of entry.seqs) pending.delete(seq);
+        else if (entry.kind === "message" && entry.admiralDelegationId && entry.messageId && entry.attachments?.length) {
+          pending.set(entry.seq, entry.messageId);
+          delegatedSeqs.set(entry.admiralDelegationId, entry.seq);
+          delegatedCopies.set(entry.seq, entry.messageId);
+        } else if (entry.kind === "result" && entry.admiralDelegationId && entry.outcome !== "error") {
+          const seq = delegatedSeqs.get(entry.admiralDelegationId);
+          if (seq !== undefined) pending.delete(seq);
+        } else if (entry.kind === "skipped") {
+          for (const seq of entry.seqs) if (delegatedCopies.has(seq)) pending.delete(seq);
+        } else if (entry.kind === "undelivered" || entry.kind === "requeued") {
+          for (const seq of entry.seqs) { const messageId = delegatedCopies.get(seq); if (messageId) pending.set(seq, messageId); }
+        }
       }
       return new Set(pending.values());
     },

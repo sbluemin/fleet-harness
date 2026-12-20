@@ -2,6 +2,13 @@ import type { AgentWorkspace } from "../../execution/host/agent/console-resident
 import type { AdmiralCommodoreObjectiveSummary, AdmiralOpenAsk } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import type { CommodoreTranscriptEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 
+/** 위임에 함께 실을 사람 이미지 — 제독 기록의 보존 사본에서 읽은 바이트다. */
+export interface AdmiralForwardImage {
+  readonly id: string;
+  readonly mime: "image/png" | "image/jpeg" | "image/gif" | "image/webp";
+  readonly bytes: Uint8Array;
+}
+
 export interface AdmiralCommodoreOpenAsk extends AdmiralOpenAsk {
   readonly admiralDelegationId?: string;
   readonly taskforceId?: string;
@@ -98,7 +105,7 @@ export interface AdmiralCommodorePort {
   };
   resolveGlobalPlugin?(pluginId: string): { readonly id: string; readonly label: string } | null;
   listCommodores(): readonly AdmiralCommodoreRecord[];
-  dispatchToCommodore(commodoreId: string, text: string, delegationId: string): {
+  dispatchToCommodore(commodoreId: string, text: string, delegationId: string, images?: readonly AdmiralForwardImage[]): {
     readonly commodoreId: string;
     readonly commodoreAlias: string;
     readonly seq: number;
@@ -111,7 +118,7 @@ export interface AdmiralCommodorePort {
     answers: readonly { readonly questionId: string; readonly selectedOptionIds: readonly string[]; readonly text: string }[],
   ): { readonly askId: string; readonly repeated: boolean };
   listTaskforces?(): readonly AdmiralTaskforceRecord[];
-  dispatchToTaskforce?(taskforceId: string, text: string, delegationId: string, mentions?: readonly string[]): {
+  dispatchToTaskforce?(taskforceId: string, text: string, delegationId: string, mentions?: readonly string[], images?: readonly AdmiralForwardImage[]): {
     readonly taskforceId: string;
     readonly taskforceName: string;
     readonly memberIds: readonly string[];

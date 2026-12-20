@@ -30,7 +30,7 @@ import { createCommodoreFeature, createCommodoreOwnership } from "../features/co
 import { createModelRosterHost } from "../features/models/host/model-roster.js";
 import { createCommodoreCreator } from "../features/commodore/host/creation.js";
 import { createCommodoreManagementTools } from "../features/commodore/host/console-tools.js";
-import { createCommodoreMessenger } from "../features/commodore/host/messaging.js";
+import { appendAdmiralDelegation, appendAdmiralTaskforceDelegation, createCommodoreMessenger } from "../features/commodore/host/messaging.js";
 import { createCommodorePluginAuth } from "../features/commodore/host/plugin-auth.js";
 import { createCommodoreDeletion } from "../features/commodore/host/deletion.js";
 import { createCommodorePlugins } from "../features/commodore/host/plugins.js";
@@ -45,7 +45,7 @@ import { createCommodoreStore as createHostStore, type CommodoreStoreOptions } f
 import { createObjectiveStore } from "../features/objectives/host/store.js";
 import { createCommodoreBoardTools } from "../features/objectives/host/console-tools.js";
 import { cliBlockedMessageSeqs, undeliveredMessageSeqs } from "@fleet-console/protocol/features/commodore/shared/contracts/delivery";
-import { COALESCE_MS, COMMODORE_IDLE_ROTATE_MS, createCommodoreSupervisor as createHostSupervisor, RETRY_DELAYS_MS, RETRY_STEADY_MS, type CommodoreSupervisorDeps } from "../features/commodore/host/supervisor.js";
+import { COALESCE_MS, COMMODORE_IDLE_ROTATE_MS, createCommodoreSupervisor as createHostSupervisor, RETRY_DELAYS_MS, TF_PERSON_QUIET_MS, RETRY_STEADY_MS, type CommodoreSupervisorDeps } from "../features/commodore/host/supervisor.js";
 import { COMMANDER_REST_MS, restClock } from "@fleet-console/protocol/features/objectives/shared/board-state";
 import { commodoreCompactAt, MAX_TRANSCRIPT_PAGE, MAX_TRANSCRIPT_TEXT, type CommodoreEvent, type CommodoreReport, type CommodoreTranscriptEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import type { Objective, ObjectiveEvent } from "@fleet-console/protocol/features/objectives/shared/types";
@@ -480,6 +480,93 @@ it("forwards turn and objective images through commodore messages into the recip
     expect(store.transcriptRead(from).entries.at(-1)).toMatchObject({ kind: "sent", ok: false, error: "attachment_not_available" });
     await supervisor.dispose();
   } finally { await supervisor.dispose(); vi.useRealTimers(); }
+});
+
+it("delivers Admiral-forwarded person images to 1:1 and TaskForce turns as copyable image blocks", async () => {
+  // 제독 위임 이미지의 대표 계약 — 1:1은 받는 쪽 보존 사본, TF는 원장 사본으로 실려 모델이 이미지 블록과 ID를 받고 같은 턴에 브리핑으로 복사한다.
+  vi.useFakeTimers();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-commodore-admiral-images-")); dirs.push(dir);
+  const ownership = createCommodoreOwnership({ consoleDataDir: dir, workspaceHash } as never);
+  const { entities } = ownership;
+  const alpha = ownership.create(); const beta = ownership.create();
+  const store = createHostStore({ dirOf: entities.dirOf, commodoreIds: entities.ids, theatersOf: entities.theatersOf, theaterIdsOf: ownership.theaterIds, emit: () => {} });
+  const taskforce = createTaskforceStore({ root: path.join(dir, "taskforce"), emit: () => {} });
+  const imageId = "77777777-7777-4777-8777-777777777777";
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x07]);
+  const image = { id: imageId, mime: "image/png" as const, bytes: png };
+  const prompts: { owner: string; input: unknown; copied?: readonly string[] }[] = [];
+  const turns = new Map<string, CommodoreTurnBindings>();
+  let copyIds: () => readonly string[] = () => [];
+  const finishers: (() => void)[] = [];
+  const agent: AgentHost = { createSession: async (options) => ({
+    send: async (input) => {
+      const owner = options.sessionName?.includes(alpha.slice(0, 12)) ? alpha : beta;
+      let copied: readonly string[] | undefined;
+      try { copied = turns.get(owner)?.readAttachments(copyIds()).map(({ id }) => id); } catch { copied = undefined; }
+      prompts.push({ owner, input, ...(copied ? { copied } : {}) });
+      await new Promise<void>((resolve) => { finishers.push(() => { options.onEvent?.({ kind: "result", isError: false, source: "message" }); resolve(); }); });
+    },
+    steer: () => false, cancel: () => finishers.splice(0).forEach((done) => done()), dispose: async () => {},
+  }) };
+  const supervisor = createHostSupervisor({ store, agent, taskforce, theaterIds: () => [], cwd: entities.dirOf, theater: () => null,
+    experiments: () => ({ ...DEFAULT_EXPERIMENT_SETTINGS, commodore: true, taskforce: true }),
+    board: () => ({ tools: (id, turn) => { turns.set(id, turn); return []; }, watch: () => ({ dispose() {}, recount: () => new Map(), empty: () => false, scope: () => null, brief: () => null, attribute: (tool) => tool }), objective: () => null }),
+    emit: () => {},
+  });
+  const blocksOf = (input: unknown) => (Array.isArray(input) ? input as { type: string; text?: string; source?: { data: string } }[] : []);
+  const finishAll = async () => { finishers.splice(0).forEach((done) => done()); await vi.advanceTimersByTimeAsync(1); };
+  try {
+    supervisor.sync("restart");
+    await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
+
+    // 1:1 — 사람 메시지 모양으로 기록되고, 전달 대기 원본이 아닌 받는 쪽 사본에서 읽힌다.
+    copyIds = () => [imageId];
+    const entry = appendAdmiralDelegation(store, alpha, { text: "이 화면을 확인해 주세요", delegationId: randomUUID(), images: [image] });
+    expect(entry).toMatchObject({ kind: "message", attachments: [{ id: imageId }] });
+    await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
+    const direct = prompts.find((prompt) => prompt.owner === alpha)!;
+    const directBlocks = blocksOf(direct.input);
+    expect(directBlocks.filter((block) => block.type === "image").map((block) => block.source?.data)).toEqual([png.toString("base64")]);
+    expect(directBlocks.some((block) => block.type === "text" && block.text?.includes(imageId))).toBe(true);
+    expect(direct.copied).toEqual([imageId]);
+    await finishAll();
+
+    // TaskForce — 제독 발언의 이미지는 사람 이미지처럼 ID와 함께 실리고 참여 성원이 브리핑으로 복사할 수 있다.
+    const tf = taskforce.create({ name: "tf", topic: "screens", members: [alpha, beta] });
+    prompts.length = 0;
+    const posted = appendAdmiralTaskforceDelegation(taskforce, tf.state.id, { text: "같은 화면을 함께 봐 주세요", mentions: [beta], delegationId: randomUUID(), images: [image] });
+    const tfImageId = posted.entry.images![0]!.id;
+    expect(taskforce.readImage(tf.state.id, posted.entry.seq, tfImageId)?.bytes).toEqual(png);
+    copyIds = () => [tfImageId];
+    // 제독 발언은 사람 발언처럼 조용한 구간을 기다린 뒤 판단한다.
+    await vi.advanceTimersByTimeAsync(TF_PERSON_QUIET_MS + COALESCE_MS + 1);
+    const room = prompts.find((prompt) => prompt.owner === beta)!;
+    const roomBlocks = blocksOf(room.input);
+    expect(roomBlocks.filter((block) => block.type === "image").map((block) => block.source?.data)).toEqual([png.toString("base64")]);
+    expect(roomBlocks.some((block) => block.type === "text" && block.text?.includes(tfImageId))).toBe(true);
+    expect(room.copied).toEqual([tfImageId]);
+    await finishAll();
+  } finally { await supervisor.dispose(); vi.useRealTimers(); }
+});
+
+it("keeps an Admiral-forwarded image protected until its delegation turn consumes it", () => {
+  // 받는 쪽 사본이 유일한 원본이다 — 종료로 끊겨 미배달로 다시 줄을 선 위임은 회수 대상이 되면 안 된다.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-commodore-admiral-image-protect-")); dirs.push(dir);
+  const ownership = createCommodoreOwnership({ consoleDataDir: dir, workspaceHash } as never);
+  const { entities } = ownership;
+  const to = ownership.create();
+  const store = createHostStore({ dirOf: entities.dirOf, commodoreIds: entities.ids, theatersOf: entities.theatersOf, theaterIdsOf: ownership.theaterIds, emit: () => {}, maxRetainedImageBytes: 10 });
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const delegationId = randomUUID();
+  const entry = appendAdmiralDelegation(store, to, { text: "화면", delegationId, images: [{ id: randomUUID(), mime: "image/png", bytes: png }] });
+  const protectedNow = () => !store.images.admit(to, 10 - png.byteLength + 1);
+  expect(protectedNow()).toBe(true);
+  store.transcriptAppend(to, { kind: "result", outcome: "cancelled", admiralDelegationId: delegationId });
+  store.transcriptAppend(to, { kind: "undelivered", seqs: [entry.seq] });
+  expect(protectedNow()).toBe(true);
+  store.transcriptAppend(to, { kind: "requeued", seqs: [entry.seq] });
+  store.transcriptAppend(to, { kind: "result", outcome: "ok", admiralDelegationId: delegationId });
+  expect(protectedNow()).toBe(false);
 });
 
 it("shares the turn image budget across human and commodore mail", async () => {

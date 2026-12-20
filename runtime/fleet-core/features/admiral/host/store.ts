@@ -636,6 +636,21 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
       const entries = hasMore ? visible.slice(-limit) : visible;
       return { entries, hasMore, clearedThrough: state.clearedThrough };
     },
+    /**
+     * 위임에 실을 사람 이미지 — 지금 기록(마지막 clear 뒤)의 사람 메시지에 붙었고 보존 사본이 읽히는 것만.
+     * 하나라도 아니면 null이다. 사령관 답·TaskForce·자동 보고에는 이 기록의 사람 메시지 ID가 없다.
+     */
+    personImages(attachmentIds: readonly string[]): readonly NonNullable<ReturnType<typeof images.read>>[] | null {
+      const found: NonNullable<ReturnType<typeof images.read>>[] = [];
+      for (const id of attachmentIds) {
+        const owner = transcript.findLast((entry) => entry.kind === "message" && entry.seq > state.clearedThrough && entry.images?.attachmentIds.includes(id) === true);
+        const messageId = owner?.kind === "message" ? owner.images?.messageId : undefined;
+        const image = messageId ? images.read("admiral", messageId, id) : null;
+        if (!image) return null;
+        found.push(image);
+      }
+      return found;
+    },
     transcriptClear(): { readonly clearedThrough: number; readonly state: AdmiralPersistedState } {
       const clearedThrough = ++lastSeq;
       writeFileAtomic(transcriptFile, "");
