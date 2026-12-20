@@ -298,6 +298,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       delegations: deps.store.listDelegations().filter((row) => visible.has(row.id)),
       activity: deps.store.listActivity().filter((row) => row.delegationId && visible.has(row.delegationId)),
       commodores: buildCommodoreSummaries(),
+      lastAcknowledgedAt: persisted.lastAcknowledgedAt,
       clearedThrough: persisted.clearedThrough,
       updatedAt: persisted.updatedAt,
     };
@@ -317,7 +318,12 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
 
   const appendTranscript = (input: Parameters<AdmiralStore["transcriptAppend"]>[0]): AdmiralTranscriptEntry => {
     const entry = deps.store.transcriptAppend(input);
-    emit({ op: "transcript", entry });
+    if (entry.kind === "message") {
+      const { lastAcknowledgedAt } = deps.store.readState();
+      emit({ op: "transcript", entry, lastAcknowledgedAt });
+    } else {
+      emit({ op: "transcript", entry });
+    }
     return entry;
   };
 

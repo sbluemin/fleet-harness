@@ -100,6 +100,7 @@ export interface AdmiralClientSnapshot {
   /** 좁은 화면(`<900px` 또는 도킹 불가 스테이지) 드로어 열림 여부(도킹과 독립, 기본 닫힘). */
   readonly railDrawerOpen: boolean;
   readonly railView: AdmiralRailView;
+  readonly expandedTaskIds: ReadonlySet<string>;
   readonly historyTasks: readonly AdmiralTask[];
   readonly historyDelegations: readonly AdmiralDelegation[];
   readonly steerQuote: AdmiralSteerQuote | null;
@@ -129,6 +130,7 @@ const INITIAL_SNAPSHOT: AdmiralClientSnapshot = Object.freeze({
   railOpen: true,
   railDrawerOpen: false,
   railView: { kind: "overview" } as AdmiralRailView,
+  expandedTaskIds: new Set<string>(),
   historyTasks: [],
   historyDelegations: [],
   steerQuote: null,
@@ -203,12 +205,28 @@ function clearAutoSettle(): void {
   }
 }
 
+export function toggleAdmiralTaskExpanded(taskId: string): void {
+  const expandedTaskIds = new Set(snapshot.expandedTaskIds);
+  if (!expandedTaskIds.delete(taskId)) expandedTaskIds.add(taskId);
+  update({ expandedTaskIds });
+}
+
+export function hasUnacknowledgedTasks(state: AdmiralStateView): boolean {
+  return state.tasks.some((task) => task.status === "completed"
+    && (task.completedAt ?? task.updatedAt) > (state.lastAcknowledgedAt ?? 0));
+}
+
+// 단순 응답의 별 표시는 기존대로 정리하되, 새 완료는 사람이 확인할 때까지 남긴다.
+function canSettleResponse(state: AdmiralStateView | null): boolean {
+  return state?.star.state === "complete" && !hasUnacknowledgedTasks(state);
+}
+
 function scheduleAutoSettleIfComplete(state: AdmiralStateView | null): void {
   clearAutoSettle();
-  if (state?.star.state !== "complete") return;
+  if (!canSettleResponse(state)) return;
   autoSettleTimer = setTimeout(() => {
     autoSettleTimer = null;
-    if (snapshot.state?.star.state === "complete") {
+    if (canSettleResponse(snapshot.state)) {
       void acknowledgeAdmiral();
     }
   }, 6500);
@@ -368,6 +386,9 @@ function handleAdmiralEvent(raw: unknown): void {
       const resetLive = shouldResetLiveForTranscript(snapshot.live, event.entry);
       update({
         transcript: nextTranscript,
+        ...(snapshot.state && event.lastAcknowledgedAt !== undefined
+          ? { state: { ...snapshot.state, lastAcknowledgedAt: event.lastAcknowledgedAt } }
+          : {}),
         ...(resetLive ? { live: EMPTY_LIVE } : {}),
       });
       break;
@@ -394,6 +415,7 @@ function handleAdmiralEvent(raw: unknown): void {
             routines: [],
             tasks: [],
             historyCount: 0,
+            lastAcknowledgedAt: 0,
             delegations: [],
             activity: [],
             commodores: [],
@@ -759,7 +781,9 @@ export async function acknowledgeAdmiral(): Promise<void> {
   if (!deps || !isAdmiralExperimentEnabled()) return;
   clearAutoSettle();
   try {
+    const epoch = snapshot.connectionEpoch;
     const state = await postAdmiralJson<AdmiralStateView>(ADMIRAL_API_PATHS.acknowledge, {});
+    if (epoch !== snapshot.connectionEpoch) return;
     update({ state });
   } catch {
     // ignore transient acknowledge error
@@ -825,7 +849,7 @@ export function closeAdmiralRailDrawer(): void {
 export function toggleAdmiralRail(
   isDrawerViewport = isCurrentObjectivePanelDrawerLayout(),
 ): void {
-  if (snapshot.state?.star.state === "complete") {
+  if (canSettleResponse(snapshot.state)) {
     void acknowledgeAdmiral();
   }
   const visible = isAdmiralRailVisible(snapshot, isDrawerViewport);
@@ -845,7 +869,7 @@ export function toggleAdmiralRail(
 export function openAdmiralRailOverview(
   isDrawerViewport = isCurrentObjectivePanelDrawerLayout(),
 ): void {
-  if (snapshot.state?.star.state === "complete") {
+  if (canSettleResponse(snapshot.state)) {
     void acknowledgeAdmiral();
   }
   update(isDrawerViewport

@@ -46,6 +46,7 @@ function makeState(overrides: Partial<AdmiralStateView> = {}): AdmiralStateView 
     routines: [],
     tasks: [],
     historyCount: 0,
+    lastAcknowledgedAt: 0,
     delegations: [],
     activity: [],
     commodores: [],

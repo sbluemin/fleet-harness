@@ -14,6 +14,7 @@ import {
 import { commodoreAvatarKey, type MongleState } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { useConsoleState } from "../../../core/client/src/hooks/use-store.js";
 import { getT as getConsoleT } from "../../../core/client/src/i18n/index.js";
+import { stripMarkdownToPlainText } from "../../execution/client/agent/chat/group/commander-flow-virtual.js";
 import { resolveObjectiveActivity, resolveObjectiveMarkVisual } from "../../execution/client/objective-activity.js";
 import { getIdleArrivalIds, subscribeIdleArrival } from "../../execution/client/objective-marks.js";
 import { openObjectiveDetail } from "../../objectives/client/unified-detail-nav.js";
@@ -51,7 +52,10 @@ import { useObjectivePanelDrawerMode } from "../../commodore/client/commodore-ob
 import { ObjectiveStatusSection } from "../../commodore/client/objective-status-section.js";
 import { admiralAccent } from "./admiral-accent.js";
 import {
+  acknowledgeAdmiral,
   cacheAdmiralHistoryEntry,
+  hasUnacknowledgedTasks,
+  toggleAdmiralTaskExpanded,
   closeAdmiralRailDrawer,
   fetchAdmiralTaskHistory,
   focusAdmiralAsk,
@@ -428,6 +432,18 @@ export function resolveTaskSourceMessages(
 function isAttentionTask(task: AdmiralTask, branches: readonly TaskCommodoreBranch[]): boolean {
   if (task.status === "attention") return true;
   return branches.some((branch) => branch.needsAttention || branch.openAsks.length > 0);
+}
+
+// 위임 결과의 실제 문구를 사용한다. PR 링크나 작업 제목만으로 병합을 추정하지 않는다.
+function taskConclusion(branches: readonly TaskCommodoreBranch[], language: AdmiralLanguage): string {
+  const latest = branches.flatMap((branch) => branch.results)
+    .filter((result) => !result.excluded && !result.recovered && result.status === "completed")
+    .sort((a, b) => b.at - a.at)[0];
+  const report = latest?.summary || latest?.latestReply || "";
+  const lines = stripMarkdownToPlainText(report)
+    .split(/\n| · /).map((line) => line.trim()).filter(Boolean);
+  return lines.find((line) => /병합|머지|변경\s*없|\bmerged?\b|\bno changes?\b/i.test(line))
+    ?? lines[0] ?? getAdmiralT(language)("admiral.rail.taskStatus.completed");
 }
 
 function taskDotClass(task: AdmiralTask, attention: boolean, branches: readonly TaskCommodoreBranch[]): string {
@@ -1548,6 +1564,10 @@ export function AdmiralActivityPanel({ language }: AdmiralActivityPanelProps) {
     const { task, branches, attention, visibleByDefault } = row;
     const isArchivedMatch = !visibleByDefault;
     const dotClass = taskDotClass(task, attention, branches);
+    const foldable = task.status === "completed" && !attention
+      && (task.completedAt ?? task.updatedAt) <= (state?.lastAcknowledgedAt ?? 0);
+    const collapsed = foldable && !snap.expandedTaskIds.has(task.id);
+    const conclusion = collapsed ? taskConclusion(branches, language) : null;
     const timeText = formatAdmiralRelativeTime(task.completedAt ?? task.updatedAt, language, now);
     const metaLabel = isArchivedMatch
       ? `${t("admiral.rail.archivedTag")} · ${timeText}`
@@ -1560,31 +1580,50 @@ export function AdmiralActivityPanel({ language }: AdmiralActivityPanelProps) {
         data-admiral-task-item={task.id}
         data-task-status={task.status}
       >
-        <button
-          type="button"
-          className="admiral-task-head"
-          data-testid="admiral-task-row"
-          onClick={() => handleOpenTaskRow(row)}
-        >
-          <span className="admiral-task-emoji-wrap" aria-hidden="true">
-            <span className="admiral-task-emoji">{task.emoji}</span>
-            <span className={`admiral-task-status-pin admiral-rail-status-dot ${dotClass}`} />
-          </span>
-          <span className="admiral-task-head-text">
-            <span className="admiral-task-title-line">
-              <span className="admiral-task-title">{task.title}</span>
-              <span className="admiral-task-time">{metaLabel}</span>
+        <div className="admiral-task-heading">
+          <button
+            type="button"
+            className="admiral-task-head"
+            data-testid="admiral-task-row"
+            aria-expanded={foldable ? !collapsed : undefined}
+            title={collapsed ? `${task.title} · ${conclusion} · ${metaLabel}` : undefined}
+            onClick={() => foldable ? toggleAdmiralTaskExpanded(task.id) : handleOpenTaskRow(row)}
+          >
+            <span className="admiral-task-emoji-wrap" aria-hidden="true">
+              <span className="admiral-task-emoji">{task.emoji}</span>
+              <span className={`admiral-task-status-pin admiral-rail-status-dot ${dotClass}`} />
             </span>
-            {task.description ? (
-              <span className="admiral-task-desc">{task.description}</span>
-            ) : null}
-          </span>
-          <span className="commodore-objective-panel-chevron" aria-hidden="true">
-            <RowChevronGlyph />
-          </span>
-        </button>
+            <span className="admiral-task-head-text">
+              <span className="admiral-task-title-line">
+                <span className="admiral-task-title">{task.title}</span>
+                {collapsed ? (
+                  <span className="admiral-task-conclusion">{conclusion}</span>
+                ) : (
+                  <span className="admiral-task-time">{metaLabel}</span>
+                )}
+              </span>
+              {!collapsed && task.description ? (
+                <span className="admiral-task-desc">{task.description}</span>
+              ) : null}
+            </span>
+            <span className="commodore-objective-panel-chevron" aria-hidden="true">
+              <RowChevronGlyph />
+            </span>
+          </button>
+          {foldable && !collapsed ? (
+            <button
+              type="button"
+              className="admiral-task-detail-link"
+              aria-label={t("admiral.rail.viewDetails", { title: task.title })}
+              title={t("admiral.rail.viewDetails", { title: task.title })}
+              onClick={() => handleOpenTaskRow(row)}
+            >
+              {t("admiral.rail.details")}
+            </button>
+          ) : null}
+        </div>
 
-        {branches.length > 0 ? (
+        {!collapsed && branches.length > 0 ? (
           <ul className="admiral-task-tree" aria-label={t("admiral.rail.delegationsHeading")}>
             {branches.map((branch) => {
               const firstAsk = branch.openAsks[0];
@@ -1635,7 +1674,7 @@ export function AdmiralActivityPanel({ language }: AdmiralActivityPanelProps) {
                         className="admiral-task-direct-preview"
                         onClick={() => openAdmiralTaskDetail(task.id, isDrawerViewport, branch.delegations[0]?.id)}
                       >
-                        {directPreview}
+                        {stripMarkdownToPlainText(directPreview)}
                       </button>
                     ) : null}
                   </div>
@@ -1802,6 +1841,15 @@ export function AdmiralActivityPanel({ language }: AdmiralActivityPanelProps) {
                         section="recent"
                         idBase={sectionIdBase}
                         label={`${t(isSearching ? "admiral.rail.finished" : "admiral.rail.section.recent")} (${recentRows.length})`}
+                        action={!isSearching && sectionOpenState.recent && state && hasUnacknowledgedTasks(state) ? (
+                          <button
+                            type="button"
+                            className="admiral-task-acknowledge"
+                            onClick={() => void acknowledgeAdmiral()}
+                          >
+                            {t("admiral.rail.acknowledgeAll")}
+                          </button>
+                        ) : null}
                         open={sectionOpenState.recent}
                         onToggle={() => toggleSection("recent")}
                       >

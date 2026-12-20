@@ -18,6 +18,7 @@ export function ObjectiveStatusSection({
   label,
   open,
   onToggle,
+  action,
   children,
 }: {
   readonly section: PanelSectionKey | (string & {});
@@ -25,6 +26,7 @@ export function ObjectiveStatusSection({
   readonly label: string;
   readonly open: boolean;
   readonly onToggle: () => void;
+  readonly action?: ReactNode;
   readonly children: ReactNode;
 }) {
   const toggleId = `${idBase}-${section}-toggle`;
@@ -54,6 +56,7 @@ export function ObjectiveStatusSection({
             <SectionChevronGlyph />
           </span>
         </button>
+        {action}
       </div>
       <ObjectiveSectionFold id={bodyId} open={open}>
         <div className="commodore-objective-panel-section-items">
