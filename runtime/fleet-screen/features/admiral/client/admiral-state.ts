@@ -556,15 +556,43 @@ function prependActivity(
   return [item, ...list].slice(0, 200);
 }
 
+const MAX_HELD_ENTRIES = 2_000;
+
+function pruneTaskFoldOverrides(
+  overrides: ReadonlyMap<string, boolean>,
+  tasks: readonly AdmiralTask[],
+): ReadonlyMap<string, boolean> {
+  if (overrides.size === 0) return overrides;
+  const liveIds = new Set(tasks.map((task) => task.id));
+  let hasStale = false;
+  for (const taskId of overrides.keys()) {
+    if (!liveIds.has(taskId)) {
+      hasStale = true;
+      break;
+    }
+  }
+  if (!hasStale) return overrides;
+  const next = new Map<string, boolean>();
+  for (const [taskId, expanded] of overrides) {
+    if (liveIds.has(taskId)) next.set(taskId, expanded);
+  }
+  return next;
+}
+
 function appendTranscript(
   list: readonly AdmiralTranscriptEntry[],
   entry: AdmiralTranscriptEntry,
-): readonly AdmiralTranscriptEntry[] {
-  if (entry.kind === "clear") return [];
-  if (list.some((existing) => existing.seq === entry.seq)) return list;
+): { readonly entries: readonly AdmiralTranscriptEntry[]; readonly truncated: boolean } {
+  if (entry.kind === "clear") return { entries: [], truncated: false };
+  if (list.some((existing) => existing.seq === entry.seq)) return { entries: list, truncated: false };
   const last = list[list.length - 1];
-  if (!last || entry.seq > last.seq) return [...list, entry];
-  return [...list, entry].sort((a, b) => a.seq - b.seq);
+  const next = !last || entry.seq > last.seq
+    ? [...list, entry]
+    : [...list, entry].sort((a, b) => a.seq - b.seq);
+  if (next.length > MAX_HELD_ENTRIES) {
+    return { entries: next.slice(-MAX_HELD_ENTRIES), truncated: true };
+  }
+  return { entries: next, truncated: false };
 }
 
 function applyLiveEvent(live: AdmiralLiveStream, event: AdmiralLiveEvent): AdmiralLiveStream {
@@ -634,6 +662,7 @@ function handleAdmiralEvent(raw: unknown): void {
         state: event.state,
         loaded: true,
         error: null,
+        taskFoldOverrides: pruneTaskFoldOverrides(snapshot.taskFoldOverrides, event.state.tasks),
         ...(shouldAdoptStyle ? { style: nextStyle, stylePersisted: nextStylePersisted } : {}),
       });
       scheduleAutoSettleIfComplete(event.state);
@@ -663,13 +692,14 @@ function handleAdmiralEvent(raw: unknown): void {
           rememberLiveTimestamp(liveEntryReceivedAt, entryId, fromLive ?? Date.now());
         }
       }
-      const nextTranscript = appendTranscript(snapshot.transcript, entry);
+      const { entries: nextTranscript, truncated } = appendTranscript(snapshot.transcript, entry);
       const resetLive = shouldResetLiveForTranscript(snapshot.live, entry);
       if (resetLive) {
         liveEntryReceivedAt.delete("admiral:live:text");
       }
       update({
         transcript: nextTranscript,
+        ...(entry.kind === "clear" ? { hasMoreTranscript: false } : truncated ? { hasMoreTranscript: true } : {}),
         ...(snapshot.state && event.lastAcknowledgedAt !== undefined
           ? { state: { ...snapshot.state, lastAcknowledgedAt: event.lastAcknowledgedAt } }
           : {}),
@@ -752,7 +782,10 @@ function handleAdmiralEvent(raw: unknown): void {
         star: event.star,
         updatedAt: Date.now(),
       };
-      update({ state: nextState });
+      update({
+        state: nextState,
+        taskFoldOverrides: pruneTaskFoldOverrides(snapshot.taskFoldOverrides, event.tasks),
+      });
       scheduleAutoSettleIfComplete(nextState);
       break;
     }
@@ -866,6 +899,7 @@ export async function loadAdmiralState(language?: "en" | "ko"): Promise<AdmiralS
       loaded: true,
       loading: false,
       error: null,
+      taskFoldOverrides: pruneTaskFoldOverrides(snapshot.taskFoldOverrides, state.tasks),
       ...(canAdoptStyle ? { style: nextStyle, stylePersisted: nextStylePersisted } : {}),
     });
     scheduleAutoSettleIfComplete(state);
@@ -999,10 +1033,12 @@ export async function loadAdmiralTranscript(limit = 50): Promise<void> {
     const minSeq = Math.max(page.clearedThrough, latestFetchedSeq);
     const seen = new Set(page.entries.map((entry) => entry.seq));
     const newerLive = snapshot.transcript.filter((entry) => entry.kind !== "clear" && entry.seq > minSeq && !seen.has(entry.seq));
+    const combined = newerLive.length > 0 ? [...page.entries, ...newerLive] : page.entries;
+    const truncated = combined.length > MAX_HELD_ENTRIES;
     update({
-      transcript: newerLive.length > 0 ? [...page.entries, ...newerLive] : page.entries,
+      transcript: truncated ? combined.slice(-MAX_HELD_ENTRIES) : combined,
       transcriptLoaded: true,
-      hasMoreTranscript: page.hasMore,
+      hasMoreTranscript: page.hasMore || truncated,
     });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
@@ -1025,8 +1061,11 @@ export async function loadOlderAdmiralTranscript(limit = 50): Promise<void> {
       ...page.entries.filter((e) => !existingSeqs.has(e.seq)),
       ...snapshot.transcript,
     ];
+    const trimmed = merged.length > MAX_HELD_ENTRIES
+      ? merged.slice(0, MAX_HELD_ENTRIES)
+      : merged;
     update({
-      transcript: merged,
+      transcript: trimmed,
       hasMoreTranscript: page.hasMore,
       loadingOlder: false,
     });

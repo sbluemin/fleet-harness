@@ -1,4 +1,5 @@
 import type { CommodoreEvent } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
+import { registerConnectionSwitchReset } from "../../../core/client/src/runtime/store-classification.js";
 
 export interface CommodoreDeletionNotice {
   readonly commodoreId: string;
@@ -11,6 +12,10 @@ const flows = new Set<string>();
 const listeners = new Set<(event: CommodoreEvent) => void>();
 const completions = new Set<(notice: CommodoreDeletionNotice) => void>();
 const leaves = new Map<string, (run: () => void) => void>();
+
+registerConnectionSwitchReset("commodore:delete-events", () => {
+  removed.clear();
+});
 
 export const wasCommodoreRemoved = (id: string) => removed.has(id);
 export const isCommodoreDeletionOpen = (id: string) => flows.has(id);

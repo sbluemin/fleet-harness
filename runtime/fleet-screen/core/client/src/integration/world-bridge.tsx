@@ -2146,6 +2146,16 @@ export function useWorldAdmiralLive(): WorldAdmiralLiveState {
           }
         }
         if (nextBeam) tracker.latestBeam = nextBeam;
+        const liveDelegationIds = new Set(delegations.map((delegation) => delegation.id));
+        for (const id of tracker.delegations) {
+          if (!liveDelegationIds.has(id)) tracker.delegations.delete(id);
+        }
+        for (const id of tracker.completed) {
+          if (!liveDelegationIds.has(id)) tracker.completed.delete(id);
+        }
+        for (const key of tracker.asks) {
+          if (!seenAskKeys.has(key)) tracker.asks.delete(key);
+        }
       }
     }
 

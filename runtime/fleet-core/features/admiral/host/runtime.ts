@@ -804,6 +804,8 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       activeReport = [];
       activeHuman = false;
       turnActive = false;
+      turnText.length = 0;
+      checked.clear();
       pages.clear();
       activeTurnId = undefined;
       activeSourceMessageSeq = undefined;
@@ -888,6 +890,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
     routineScheduler.schedule(routines, currentNow === null ? null : {
       now: () => currentNow,
       onTimer: triggerDueRoutines,
+      unref: true,
     });
     if (publishState) {
       emit({ op: "state", state: buildStateView() });
@@ -988,6 +991,10 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
     const event = payload as ObjectiveEvent;
     if (!event) return;
     reconcile((item) => (item.commodoreId === event.commodoreId || item.targetKind === "taskforce") && linkedIds(item).includes(event.objectiveId), true);
+    if (event.op === "remove" || event.objective?.removed) {
+      archivedSeen.delete(event.objectiveId);
+      return;
+    }
     if (!event.objective || !deps.isEnabled() || disposed) return;
     const archived = event.objective.archived === true;
     const seen = archivedSeen.get(event.objectiveId);
@@ -1154,6 +1161,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       if (!enabled) {
         routineScheduler.cancel();
         clearReportTimer();
+        archivedSeen.clear();
         await this.stopTurn();
         if (deps.isEnabled() || disposed) return;
         await closeSession();
@@ -1180,6 +1188,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       disposed = true;
       routineScheduler.cancel();
       clearReportTimer();
+      archivedSeen.clear();
       questions?.dispose();
       unsubCommodore();
       unsubObjectives();

@@ -20,10 +20,14 @@ import { openOtherSurfaceLink } from "./global-link.js";
  * 절대 가로채지 않음), `data-fleet-link="self"`(채팅·CLI·전역 Shell처럼 자체
  * 카드로 처리하는 영역).
  */
-export function installGlobalLinkRouter(): void {
-  if (typeof document === "undefined") return;
+export function installGlobalLinkRouter(): () => void {
+  if (typeof document === "undefined") return () => {};
   document.addEventListener("click", onDocumentClick);
   document.addEventListener("auxclick", onDocumentAuxClick);
+  return () => {
+    document.removeEventListener("click", onDocumentClick);
+    document.removeEventListener("auxclick", onDocumentAuxClick);
+  };
 }
 
 function onDocumentClick(event: MouseEvent): void {

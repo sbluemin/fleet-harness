@@ -29,10 +29,13 @@ type Snapshot = {
   readonly error: boolean;
 };
 const EMPTY: Snapshot = { entries: [], judging: [], reviewing: [], outcomes: EMPTY_OUTCOMES, judgingAt: -1, hasMore: false, loaded: false, error: false };
+const MAX_HELD_ENTRIES = 2_000;
+const MAX_CACHED_TASKFORCE_LEDGERS = 8;
 type ReadResult = TaskforceLedgerPage & { readonly taskforce: TaskforceState; readonly judging: TaskforceJudgingStatus };
 
 interface TaskforcesBucket {
   readonly snapshots: Map<string, Snapshot>;
+  readonly loadedLedgerLru: string[];
   readonly removed: Set<string>;
   readonly readCursors: Map<string, TaskforceReadCursor>;
   cursorsHydrated: boolean;
@@ -47,6 +50,7 @@ interface TaskforcesBucket {
 function createTaskforcesBucket(): TaskforcesBucket {
   return {
     snapshots: new Map(),
+    loadedLedgerLru: [],
     removed: new Set(),
     readCursors: new Map(),
     cursorsHydrated: false,
@@ -64,6 +68,7 @@ function disposeTaskforcesBucket(bucket: TaskforcesBucket): void {
   bucket.refreshFlight = null;
   bucket.flights.clear();
   bucket.snapshots.clear();
+  bucket.loadedLedgerLru.length = 0;
   bucket.removed.clear();
   bucket.readCursors.clear();
   bucket.cursorsHydrated = false;
@@ -315,17 +320,56 @@ const mergeEntries = (previous: readonly LocalEntry[], incoming: readonly Taskfo
   return [...bySeq.values()].sort((a, b) => a.seq - b.seq);
 };
 
-function rememberEntries(bucket: TaskforcesBucket, id: string, entries: readonly TaskforceLedgerEntry[], receivedAt?: number): void {
-  if (bucket.removed.has(id)) return;
+function touchTaskforceLedgerLru(bucket: TaskforcesBucket, id: string): void {
+  const idx = bucket.loadedLedgerLru.indexOf(id);
+  if (idx >= 0) bucket.loadedLedgerLru.splice(idx, 1);
+  bucket.loadedLedgerLru.push(id);
+  while (bucket.loadedLedgerLru.length > MAX_CACHED_TASKFORCE_LEDGERS) {
+    const victimId = bucket.loadedLedgerLru.shift();
+    if (!victimId || victimId === id) continue;
+    const victim = bucket.snapshots.get(victimId);
+    if (!victim) continue;
+    if (victim.entries.length === 0 && !victim.loaded) continue;
+    bucket.snapshots.set(victimId, {
+      ...victim,
+      entries: [],
+      hasMore: false,
+      loaded: false,
+    });
+  }
+}
+
+function rememberEntries(
+  bucket: TaskforcesBucket,
+  id: string,
+  entries: readonly TaskforceLedgerEntry[],
+  receivedAt?: number,
+  forceStoreEntries = false,
+  keepOldest = false,
+): boolean {
+  if (bucket.removed.has(id)) return false;
   const old = readBucketTaskforce(bucket, id);
   const merged = mergeEntries(old.entries, entries, receivedAt);
-  bucket.snapshots.set(id, { ...old, entries: merged });
+  let truncatedOlder = false;
+  if (forceStoreEntries || old.loaded) {
+    const overCap = merged.length > MAX_HELD_ENTRIES;
+    const nextEntries = overCap
+      ? (keepOldest ? merged.slice(0, MAX_HELD_ENTRIES) : merged.slice(-MAX_HELD_ENTRIES))
+      : merged;
+    truncatedOlder = overCap && !keepOldest;
+    bucket.snapshots.set(id, {
+      ...old,
+      entries: nextEntries,
+      ...(truncatedOlder ? { hasMore: true } : {}),
+    });
+  }
   const newestSeq = merged.at(-1)?.seq ?? -1;
   const last = merged.findLast((entry) => entry.speaker.kind !== "system" && entry.text.trim())
     ?? merged.find((entry) => entry.speaker.kind === "system" && entry.speaker.code === "created");
   if (last) bucket.summaries = bucket.summaries.map((summary) => summary.id === id && (summary.preview?.seq ?? -1) <= newestSeq
     ? { ...summary, preview: { seq: last.seq, at: last.at, text: last.text, speaker: last.speaker } } : summary)
     .sort((a, b) => (b.preview?.at ?? b.createdAt) - (a.preview?.at ?? a.createdAt));
+  return truncatedOlder;
 }
 
 function rememberJudging(bucket: TaskforcesBucket, status: TaskforceJudgingStatus): void {
@@ -359,6 +403,8 @@ function forgetTaskforce(bucket: TaskforcesBucket, server: ServerStore | null, i
   bucket.removed.add(id);
   bucket.summaries = bucket.summaries.filter((row) => row.id !== id);
   bucket.snapshots.delete(id);
+  const lruIndex = bucket.loadedLedgerLru.indexOf(id);
+  if (lruIndex >= 0) bucket.loadedLedgerLru.splice(lruIndex, 1);
   ensureCursorsHydrated(bucket, server);
   if (bucket.readCursors.delete(id)) persistReadCursors(bucket, server);
   for (const listener of [...taskforceRemovedListeners]) listener(id, server);
@@ -421,10 +467,16 @@ export function loadTaskforce(id: string, older = false, targetServer?: ServerSt
       const currentLastSeq = current.state?.lastSeq ?? -1;
       const incomingLastSeq = result.taskforce.lastSeq ?? 0;
       if ((current.state === oldState && currentLastSeq <= incomingLastSeq) || currentLastSeq < incomingLastSeq) rememberState(bucket, server, result.taskforce);
-      rememberEntries(bucket, id, result.entries);
+      const truncatedOlder = rememberEntries(bucket, id, result.entries, undefined, true, older);
       if (result.judging && (readBucketTaskforce(bucket, id).judging === oldJudging || result.judging.at >= readBucketTaskforce(bucket, id).judgingAt)) rememberJudging(bucket, result.judging);
       const updated = readBucketTaskforce(bucket, id);
-      bucket.snapshots.set(id, { ...updated, loaded: true, error: false, hasMore: older || !updated.loaded ? result.hasMore : updated.hasMore });
+      bucket.snapshots.set(id, {
+        ...updated,
+        loaded: true,
+        error: false,
+        hasMore: (older || !updated.loaded ? result.hasMore : updated.hasMore) || truncatedOlder,
+      });
+      touchTaskforceLedgerLru(bucket, id);
     }).catch(() => { if (!bucket.disposed && installedDeps === owner && !bucket.removed.has(id)) bucket.snapshots.set(id, { ...readBucketTaskforce(bucket, id), error: true }); })
     .finally(() => { if (bucket.flights.get(key) === run) bucket.flights.delete(key); if (!bucket.disposed && installedDeps === owner) emitBucket(bucket, server); });
   bucket.flights.set(key, run);
@@ -442,7 +494,8 @@ export async function mutateTaskforce(route: Exclude<keyof typeof TASKFORCE_ROUT
     if (result.entry) {
       const sent = result.initialEntry ?? result.entry;
       if (sent.speaker.kind === "person" && !bucket.snapshots.get(id)?.entries.some((entry) => entry.seq === sent.seq)) noteSentBubbleEcho(clientSendId, String(sent.seq));
-      rememberEntries(bucket, id, result.initialEntry ? [result.entry, result.initialEntry] : [result.entry]);
+      rememberEntries(bucket, id, result.initialEntry ? [result.entry, result.initialEntry] : [result.entry], undefined, true);
+      touchTaskforceLedgerLru(bucket, id);
       onEntry?.(result.entry);
     }
   }

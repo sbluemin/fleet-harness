@@ -1,4 +1,4 @@
-import { createContext, memo, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
 import { FeatureErrorBoundary } from "@fleet-console/ui/react";
@@ -103,6 +103,16 @@ export function ObjectiveBodyPool({ objectiveRecords, objectiveRecordKinds, capa
     lastVisibleSizesRef.current.clear();
     lastVisibleZoomsRef.current.clear();
   }
+  useEffect(() => {
+    if (lastVisibleSizesRef.current.size === 0 && lastVisibleZoomsRef.current.size === 0) return;
+    const liveIds = new Set(objectiveRecords.map((record) => record.id));
+    for (const id of lastVisibleSizesRef.current.keys()) {
+      if (!liveIds.has(id)) lastVisibleSizesRef.current.delete(id);
+    }
+    for (const id of lastVisibleZoomsRef.current.keys()) {
+      if (!liveIds.has(id)) lastVisibleZoomsRef.current.delete(id);
+    }
+  }, [objectiveRecords]);
   const [, setSlotRevision] = useState(0);
   const parkingRef = useRef<HTMLDivElement | null>(null);
   const attachParking = useCallback((element: HTMLDivElement | null) => {

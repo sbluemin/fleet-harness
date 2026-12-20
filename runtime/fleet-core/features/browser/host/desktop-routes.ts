@@ -26,14 +26,21 @@ export function createDesktopBrowserSsePublisher(deps: {
       beforePublish?.();
       let full: string | null = null;
       let empty: string | null = null;
-      for (const [res, subscriber] of subscribers) {
-        if (res.destroyed) continue;
-        if (subscriber.owner === host) {
-          full ??= encodeSseData(DESKTOP_BROWSER_EVENT, fullSnapshot);
-          res.write(full);
-        } else {
-          empty ??= encodeSseData(DESKTOP_BROWSER_EVENT, { generation: fullSnapshot.generation, epoch: fullSnapshot.epoch, views: [], commands: [] });
-          res.write(empty);
+      for (const [res, subscriber] of [...subscribers]) {
+        if (res.writableEnded || res.destroyed) {
+          subscribers.delete(res);
+          continue;
+        }
+        try {
+          if (subscriber.owner === host) {
+            full ??= encodeSseData(DESKTOP_BROWSER_EVENT, fullSnapshot);
+            res.write(full);
+          } else {
+            empty ??= encodeSseData(DESKTOP_BROWSER_EVENT, { generation: fullSnapshot.generation, epoch: fullSnapshot.epoch, views: [], commands: [] });
+            res.write(empty);
+          }
+        } catch {
+          subscribers.delete(res);
         }
       }
     },
@@ -43,22 +50,29 @@ export function createDesktopBrowserSsePublisher(deps: {
       let deltaFrame: string | null = null;
       let fullFrame: string | null = null;
       let emptyFrame: string | null = null;
-      for (const [res, subscriber] of subscribers) {
-        if (res.destroyed) continue;
-        if (subscriber.owner === host) {
-          if (subscriber.commandDelta) {
-            // 명령 완료·취소(`commands: []`)는 델타 구독자에게 다시 보낼 상태가 없다 — 셸은 실행 id 를 이미 기억한다.
-            if (delta.commands.length === 0) continue;
-            deltaFrame ??= encodeSseData(DESKTOP_BROWSER_COMMANDS_EVENT, delta);
-            res.write(deltaFrame);
-          } else {
-            // 구형 셸은 전체 스냅샷 이벤트만 읽으므로 기존 계약대로 전체 스냅샷을 보낸다.
-            fullFrame ??= encodeSseData(DESKTOP_BROWSER_EVENT, snapshot());
-            res.write(fullFrame);
+      for (const [res, subscriber] of [...subscribers]) {
+        if (res.writableEnded || res.destroyed) {
+          subscribers.delete(res);
+          continue;
+        }
+        try {
+          if (subscriber.owner === host) {
+            if (subscriber.commandDelta) {
+              // 명령 완료·취소(`commands: []`)는 델타 구독자에게 다시 보낼 상태가 없다 — 셸은 실행 id 를 이미 기억한다.
+              if (delta.commands.length === 0) continue;
+              deltaFrame ??= encodeSseData(DESKTOP_BROWSER_COMMANDS_EVENT, delta);
+              res.write(deltaFrame);
+            } else {
+              // 구형 셸은 전체 스냅샷 이벤트만 읽으므로 기존 계약대로 전체 스냅샷을 보낸다.
+              fullFrame ??= encodeSseData(DESKTOP_BROWSER_EVENT, snapshot());
+              res.write(fullFrame);
+            }
+          } else if (!subscriber.commandDelta) {
+            emptyFrame ??= encodeSseData(DESKTOP_BROWSER_EVENT, { generation: delta.generation, epoch: delta.epoch, views: [], commands: [] });
+            res.write(emptyFrame);
           }
-        } else if (!subscriber.commandDelta) {
-          emptyFrame ??= encodeSseData(DESKTOP_BROWSER_EVENT, { generation: delta.generation, epoch: delta.epoch, views: [], commands: [] });
-          res.write(emptyFrame);
+        } catch {
+          subscribers.delete(res);
         }
       }
     },
@@ -101,11 +115,19 @@ export function publishDesktopBrowserOpenHandoff(deps: {
   }
   let frame: string | null = null;
   let delivered = false;
-  for (const [res, subscriber] of subscribers) {
-    if (subscriber.owner !== MANAGER_OWNER || res.destroyed || res.writableEnded) continue;
+  for (const [res, subscriber] of [...subscribers]) {
+    if (res.destroyed || res.writableEnded) {
+      subscribers.delete(res);
+      continue;
+    }
+    if (subscriber.owner !== MANAGER_OWNER) continue;
     frame ??= encodeSseData(DESKTOP_BROWSER_OPEN_EVENT, target);
-    res.write(frame);
-    delivered = true;
+    try {
+      res.write(frame);
+      delivered = true;
+    } catch {
+      subscribers.delete(res);
+    }
   }
   return delivered;
 }
@@ -142,10 +164,32 @@ export function createBrowserDesktopRouter(deps: BrowserDesktopRouteDeps) {
     );
     desktopEngine.subscriberOpened(MANAGER_OWNER, { record });
     browserService.reconcile();
+    res.setTimeout?.(0);
     desktopBrowserSseSubscribers.set(res, { owner: MANAGER_OWNER, commandDelta });
     res.write(encodeSseData(DESKTOP_BROWSER_EVENT, snapshotFor()));
-    const keepalive = setInterval(() => { if (!res.writableEnded && !res.destroyed) res.write(":keepalive\n\n"); }, 25_000);
-    res.on("close", () => { clearInterval(keepalive); desktopBrowserSseSubscribers.delete(res); desktopEngine.subscriberClosed(MANAGER_OWNER, { record }); browserService.reconcile(); });
+    let cleanedUp = false;
+    const cleanup = () => {
+      if (cleanedUp) return;
+      cleanedUp = true;
+      clearInterval(keepalive);
+      desktopBrowserSseSubscribers.delete(res);
+      desktopEngine.subscriberClosed(MANAGER_OWNER, { record });
+      browserService.reconcile();
+    };
+    const keepalive = setInterval(() => {
+      if (res.writableEnded || res.destroyed) {
+        cleanup();
+        return;
+      }
+      try {
+        res.write(":keepalive\n\n");
+      } catch {
+        cleanup();
+      }
+    }, 25_000);
+    keepalive.unref?.();
+    res.on("close", cleanup);
+    res.on("error", cleanup);
     return true;
   };
 

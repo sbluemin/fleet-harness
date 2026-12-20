@@ -3426,9 +3426,14 @@ export class AgentChatRegistry {
     }
   }
 
+  forget(objectiveId: string): void {
+    this.generations.delete(objectiveId);
+  }
+
   async disposeAll(): Promise<void> {
     const objectiveIds = new Set([...this.sessions.keys(), ...this.ensureFlights.keys()]);
     await Promise.all([...objectiveIds].map((objectiveId) => this.dispose(objectiveId)));
+    this.generations.clear();
   }
 }
 
