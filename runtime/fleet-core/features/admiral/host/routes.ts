@@ -7,6 +7,8 @@ import type { HttpPort, HttpSecurityPort } from "@fleet-console/infra/http/host-
 import type { RouteHandler } from "@fleet-console/infra/http/routing";
 import {
   ADMIRAL_API_PATHS,
+  type AdmiralTaskHistoryPage,
+  isTaskVisibleByDefault,
   MAX_ADMIRAL_TRANSCRIPT_PAGE,
   MAX_ADMIRAL_TRANSCRIPT_TEXT,
 } from "@fleet-console/protocol/features/admiral/shared/contracts";
@@ -14,6 +16,8 @@ import { AGENT_EFFORTS } from "@fleet-console/protocol/features/models/shared/mo
 import { isExperimentModelId } from "@fleet-console/protocol/features/settings/shared/experiments";
 import { z } from "zod";
 import { decisionAnswersSchema } from "../../commodore/host/schemas/questions.js";
+import { isClearedTask } from "./memory-search.js";
+import { searchAdmiralTasks } from "./tasks.js";
 import type { AdmiralRuntime } from "./runtime.js";
 import type { AdmiralStore } from "./store.js";
 
@@ -39,6 +43,8 @@ const transcriptSchema = z.object({
   before: z.number().int().min(1).optional(),
 }).strict();
 const messageSchema = z.object({
+  taskId: z.string().min(1).max(128).optional(),
+  delegationId: z.string().min(1).max(128).optional(),
   references: messageReferencesSchema.optional(),
   text: z.string().trim().min(1).max(MAX_ADMIRAL_TRANSCRIPT_TEXT),
   language: languageSchema,
@@ -129,6 +135,34 @@ export function createAdmiralRoutes(deps: AdmiralRoutesDeps): readonly AdmiralRo
       },
     ),
     post(
+      ADMIRAL_API_PATHS.taskHistory,
+      "Search settled Admiral tasks outside the active list.",
+      z.union([
+        z.object({ query: z.string().trim().min(1).max(200), offset: z.number().int().nonnegative().optional() }).strict(),
+        z.object({ delegationId: z.string().min(1).max(128) }).strict(),
+      ]),
+      (input): AdmiralTaskHistoryPage => {
+        const state = deps.store.readState();
+        const delegations = deps.store.listDelegations();
+        const byId = new Map(delegations.map((item) => [item.id, item]));
+        const now = Date.now();
+        const history = deps.store.listTasks().filter((task) =>
+          !isTaskVisibleByDefault(task, now) && !isClearedTask(task, byId, state));
+        const matches = "query" in input
+          ? searchAdmiralTasks(history, delegations, input.query)
+          : history.filter((task) => task.delegationIds.includes(input.delegationId));
+        const offset = "query" in input ? input.offset ?? 0 : 0;
+        const tasks = matches.slice(offset, offset + 20);
+        const ids = new Set(tasks.flatMap((item) => item.delegationIds));
+        const next = offset + tasks.length;
+        return {
+          tasks,
+          delegations: delegations.filter((item) => ids.has(item.id)),
+          ...(next < matches.length ? { nextOffset: next } : {}),
+        };
+      },
+    ),
+    post(
       ADMIRAL_API_PATHS.transcript,
       "Read paginated persistent Admiral conversation transcript.",
       transcriptSchema,
@@ -138,13 +172,22 @@ export function createAdmiralRoutes(deps: AdmiralRoutesDeps): readonly AdmiralRo
       ADMIRAL_API_PATHS.message,
       "Send the person's message to Admiral with optional inline references to Commodores, their Objectives, installed plugins, tools or default-space tabs.",
       messageSchema,
-      async ({ text, language, references = [] }, req) => {
+      async ({ text, language, references = [], taskId, delegationId }, req) => {
         if (references.some((ref) => typeof ref !== "string" && ref.kind === "tool" && ref.id === "computer")) {
           if (!await computerReferenceAllowed(deps.composerTools, req)) throw new Error("invalid_context_reference");
           if (!deps.isEnabled()) throw new Error("admiral_disabled");
         }
         const message = resolveAdmiralMessage(deps, text, references);
-        return deps.runtime.sendMessage(message.text, language, message.references);
+        if (delegationId && !taskId) throw new Error("invalid_context_reference");
+        if (taskId) {
+          const task = deps.store.getTask(taskId);
+          const byId = new Map(deps.store.listDelegations().map((item) => [item.id, item]));
+          if (!task || isClearedTask(task, byId, deps.store.readState())
+            || (delegationId && !task.delegationIds.includes(delegationId))) {
+            throw new Error("invalid_context_reference");
+          }
+        }
+        return deps.runtime.sendMessage(message.text, language, message.references, taskId ? { taskId, delegationId } : undefined);
       },
     ),
     post(

@@ -4,6 +4,7 @@ import {
   admiralSearchConversationInputSchema,
   admiralTraceDelegationInputSchema,
   isClearedDelegation,
+  isClearedTask,
   searchAdmiralConversation,
   traceAdmiralDelegation,
 } from "./memory-search.js";
@@ -23,7 +24,7 @@ import type { ConsoleMcpTool } from "../../execution/shared/tools.js";
 import { routineScheduleSchema } from "../../commodore/host/schemas/types.js";
 import { nextRoutineAt } from "../../commodore/shared/routines.js";
 import type { AdmiralCommodorePort, AdmiralObjectivesPort } from "./ports.js";
-import type { AdmiralPersistedState, AdmiralStore } from "./store.js";
+import type { AdmiralStore } from "./store.js";
 import {
   type AdmiralDelegationTaskInput,
   MAX_ADMIRAL_TASK_DESCRIPTION,
@@ -213,22 +214,6 @@ function delegationDetail(
   };
 }
 
-function isClearedTask(
-  task: AdmiralTask,
-  delegationsById: ReadonlyMap<string, AdmiralDelegation>,
-  state: AdmiralPersistedState,
-): boolean {
-  if (state.clearedThrough <= 0) return false;
-  if (task.sourceMessageSeqs.some((seq) => seq > state.clearedThrough)) return false;
-  const members = task.delegationIds.flatMap((id) => {
-    const item = delegationsById.get(id);
-    return item ? [item] : [];
-  });
-  if (members.some((item) => !isClearedDelegation(item, state))) return false;
-  if (members.length > 0 || task.sourceMessageSeqs.length > 0) return true;
-  return state.clearedAt === undefined || task.createdAt <= state.clearedAt;
-}
-
 export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTool[] {
   const now = deps.now ?? Date.now;
   const refreshDelegationFromLive = deps.monitor.refresh;
@@ -320,9 +305,11 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
       const taskInput: AdmiralDelegationTaskInput = input.task.id ? { ...input.task, id: input.task.id } : taskMetadataSchema.parse(input.task);
       const taskCheck = deps.store.validateTaskInput(taskInput);
       if (!taskCheck.ok) return errorResult(taskCheck.error);
+      let reopening = false;
       if ("id" in taskInput) {
         const existingTask = deps.store.getTask(taskInput.id);
         if (!existingTask || isClearedTask(existingTask, delegationsById, state)) return errorResult("unknown_task");
+        reopening = !isTaskVisibleByDefault(existingTask, now());
       }
 
       const commodores = deps.commodores.listCommodores();
@@ -404,6 +391,7 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
               title: `Delegated to ${delegation.commodoreAlias}`,
               detail: item.request.slice(0, 200),
             });
+            if (index === 0 && reopening) deps.onTasksChanged();
             deps.monitor.refresh(deps.store.getDelegation(delegation.id)!, true);
           } catch (sideEffectError) {
             postDispatchError = safeErrorCode(sideEffectError, "post_dispatch_failed");

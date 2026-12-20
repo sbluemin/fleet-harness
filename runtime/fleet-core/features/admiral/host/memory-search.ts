@@ -2,6 +2,7 @@ import { z } from "zod";
 import type {
   AdmiralDelegation,
   AdmiralDelegationEvidence,
+  AdmiralTask,
   AdmiralTranscriptEntry,
 } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import {
@@ -114,6 +115,22 @@ export function isClearedDelegation(delegation: AdmiralDelegation, state: Admira
   if (delegation.transcriptSeq !== undefined && delegation.transcriptSeq <= state.clearedThrough) return true;
   if (delegation.sourceMessageSeq !== undefined || delegation.transcriptSeq !== undefined) return false;
   return state.clearedAt === undefined || delegation.createdAt <= state.clearedAt;
+}
+
+export function isClearedTask(
+  task: AdmiralTask,
+  delegationsById: ReadonlyMap<string, AdmiralDelegation>,
+  state: AdmiralPersistedState,
+): boolean {
+  if (state.clearedThrough <= 0) return false;
+  if (task.sourceMessageSeqs.some((seq) => seq > state.clearedThrough)) return false;
+  const members = task.delegationIds.flatMap((id) => {
+    const item = delegationsById.get(id);
+    return item ? [item] : [];
+  });
+  if (members.some((item) => !isClearedDelegation(item, state))) return false;
+  if (members.length > 0 || task.sourceMessageSeqs.length > 0) return true;
+  return state.clearedAt === undefined || task.createdAt <= state.clearedAt;
 }
 
 /**

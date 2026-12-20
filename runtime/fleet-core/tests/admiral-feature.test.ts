@@ -581,6 +581,15 @@ describe("experimental Admiral feature contract", () => {
       title: "Combined readiness", delegationIds: expect.arrayContaining([a, b]),
     })]);
     expect(await manage({ action: "archive", taskId: batch.taskId })).toMatchObject({ isError: false });
+    expect(host.runtime.stateView()).toMatchObject({ historyCount: 1, tasks: [], delegations: [] });
+    harness.setBody({ query: "Combined" });
+    const historyRoute = host.routes.find((r) => r.path === ADMIRAL_API_PATHS.taskHistory)!;
+    await historyRoute.handler({ req: harness.req("POST"), res: harness.res(), pathname: historyRoute.path });
+    expect(harness.writes.at(-1)?.body).toMatchObject({
+      tasks: [expect.objectContaining({ id: batch.taskId })], delegations: expect.arrayContaining([
+        expect.objectContaining({ id: a }), expect.objectContaining({ id: b }),
+      ]),
+    });
     const search = tools.find((tool) => tool.name === "admiral_tasks")!;
     expect(await search.execute({}, { cwd: dir })).toMatchObject({ structuredContent: { tasks: [] } });
     expect(await search.execute({ query: "Combined" }, { cwd: dir })).toMatchObject({
@@ -1066,6 +1075,16 @@ describe("experimental Admiral feature contract", () => {
     await admiral.runtime.waitForIdle();
     expect(sentWirePrompts[2]).toBe("Follow-up in same session");
 
+    const chosen = admiral.store.getDelegation(createdDelegationId)!.taskId;
+    harness.setBody({ text: "Adjust the release date", taskId: chosen, delegationId: "wrong" });
+    await msgRoute.handler({ req: harness.req("POST"), res: harness.res(), pathname: ADMIRAL_API_PATHS.message });
+    expect(harness.writes.at(-1)?.status).toBe(400);
+    harness.setBody({ text: "Adjust the release date", taskId: chosen, delegationId: createdDelegationId });
+    await msgRoute.handler({ req: harness.req("POST"), res: harness.res(), pathname: ADMIRAL_API_PATHS.message });
+    await admiral.runtime.waitForIdle();
+    expect(sentWirePrompts.at(-1)).toContain(chosen);
+    expect(admiral.store.transcriptRead().entries.findLast((row) => row.kind === "message")?.text).toBe("Adjust the release date");
+
     // 4. Tool contract checks in the switched session: search, empty search, anchor context, and bounded trace.
     const searchTool = capturedTools.find((t) => t.name === "admiral_search_conversation")!;
     const traceTool = capturedTools.find((t) => t.name === "admiral_trace_delegation")!;
@@ -1345,6 +1364,10 @@ describe("experimental Admiral feature contract", () => {
     expect(afterClearSearch.structuredContent.results).toEqual([]);
     expect(afterClearSearch.structuredContent.sources[0]?.clearedThrough).toBeGreaterThan(0);
 
+    harness.setBody({ query: "Release readiness" });
+    const historyRoute = admiralA.routes.find((r) => r.path === ADMIRAL_API_PATHS.taskHistory)!;
+    await historyRoute.handler({ req: harness.req("POST"), res: harness.res(), pathname: historyRoute.path });
+    expect(harness.writes.at(-1)?.body).toMatchObject({ tasks: [], delegations: [] });
     const afterClearTasks = capturedToolsA.find((tool) => tool.name === "admiral_tasks")!;
     expect(await afterClearTasks.execute({ includeArchived: true }, { cwd: dirA })).toMatchObject({ structuredContent: { tasks: [] } });
     expect(await afterClearTasks.execute({ delegationId: delId }, { cwd: dirA })).toMatchObject({ isError: true });

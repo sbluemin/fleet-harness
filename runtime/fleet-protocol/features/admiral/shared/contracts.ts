@@ -29,6 +29,7 @@ export type AdmiralContextDetail = CommodoreContextDetail;
 
 export const ADMIRAL_API_PATHS = {
   state: "/api/v1/admiral/state",
+  taskHistory: "/api/v1/admiral/task-history",
   transcript: "/api/v1/admiral/transcript",
   message: "/api/v1/admiral/message",
   answerAsk: "/api/v1/admiral/answer-ask",
@@ -285,7 +286,14 @@ export type AdmiralLiveEvent =
   | { readonly kind: "tool-start"; readonly name: string; readonly toolUseId?: string; readonly detail?: string; readonly turnId?: string }
   | { readonly kind: "tool-end"; readonly name: string; readonly ok: boolean; readonly toolUseId?: string; readonly turnId?: string };
 
+export interface AdmiralTaskHistoryPage {
+  readonly tasks: readonly AdmiralTask[];
+  readonly delegations: readonly AdmiralDelegation[];
+  readonly nextOffset?: number;
+}
+
 export interface AdmiralStateView {
+  readonly historyCount: number;
   readonly enabled: boolean;
   readonly language: "en" | "ko";
   readonly coordinates: AdmiralCoordinates | null;
@@ -302,7 +310,7 @@ export interface AdmiralStateView {
 }
 
 export type AdmiralEvent =
-  | { readonly op: "tasks"; readonly tasks: readonly AdmiralTask[]; readonly star: AdmiralStarStatus }
+  | { readonly op: "tasks"; readonly historyCount: number; readonly tasks: readonly AdmiralTask[]; readonly star: AdmiralStarStatus }
   | { readonly op: "state"; readonly state: AdmiralStateView }
   | { readonly op: "transcript"; readonly entry: AdmiralTranscriptEntry }
   | { readonly op: "live"; readonly event: AdmiralLiveEvent }

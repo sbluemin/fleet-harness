@@ -1,4 +1,4 @@
-import { buildAdmiralStartupContext, isClearedDelegation } from "./memory-search.js";
+import { buildAdmiralStartupContext, isClearedDelegation, isClearedTask } from "./memory-search.js";
 import { randomUUID } from "node:crypto";
 import type { EventPort } from "@fleet-console/infra/http/host-ports";
 import { findCatalogModel } from "@fleet-console/models";
@@ -26,6 +26,7 @@ import {
   ADMIRAL_CHANNEL,
   ADMIRAL_DEFAULT_COORDINATES,
   deriveAdmiralStarState,
+  isTaskVisibleByDefault,
   FLEET_ADMIRAL_TOOL_GROUP,
 } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import { COMMODORE_CHANNEL, commodoreCompactAt, type CommodoreEvent, type CommodoreMessageReference } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
@@ -218,14 +219,22 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
     });
   };
 
-  // 원장에 요약만 남은 과거 태스크는 검색 도구로 페이지 단위로 읽는다.
-  const activityTasks = () => deps.store.listTasks().filter((task) => task.delegationIds.length > 0);
+  // 기본 화면과 실시간 이벤트에 과거 위임·원문을 반복 전송하지 않는다.
+  const activityTasks = () => {
+    const at = now();
+    const state = deps.store.readState();
+    const byId = new Map(deps.store.listDelegations().map((item) => [item.id, item]));
+    const retained = deps.store.listTasks().filter((task) => task.status === "active" || task.status === "attention"
+      || !isClearedTask(task, byId, state));
+    const tasks = retained.filter((task) => isTaskVisibleByDefault(task, at));
+    return { tasks, historyCount: retained.length - tasks.length };
+  };
 
   const computeStar = (): AdmiralStarStatus => {
     const persisted = deps.store.readState();
     return deriveAdmiralStarState({
       runPhase: deps.isEnabled() ? phase : "off",
-      tasks: activityTasks(),
+      tasks: deps.store.listTasks(),
       lastCompletedAt: persisted.lastCompletedAt,
       lastAcknowledgedAt: persisted.lastAcknowledgedAt,
       now: now(),
@@ -263,6 +272,8 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
   const buildStateView = (): AdmiralStateView => {
     const enabled = deps.isEnabled();
     const persisted = deps.store.readState();
+    const activity = activityTasks();
+    const visible = new Set(activity.tasks.flatMap((task) => task.delegationIds));
     return {
       enabled,
       language: persisted.language,
@@ -271,9 +282,9 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       star: computeStar(),
       run: buildRunStatus(),
       routines: deps.store.listRoutines(),
-      tasks: activityTasks(),
-      delegations: deps.store.listDelegations(),
-      activity: deps.store.listActivity(),
+      ...activity,
+      delegations: deps.store.listDelegations().filter((row) => visible.has(row.id)),
+      activity: deps.store.listActivity().filter((row) => row.delegationId && visible.has(row.delegationId)),
       commodores: buildCommodoreSummaries(),
       clearedThrough: persisted.clearedThrough,
       updatedAt: persisted.updatedAt,
@@ -362,7 +373,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
 
   let scheduleRoutinesRef: (publishState?: boolean) => void = () => undefined;
 
-  const emitTasks = () => emit({ op: "tasks", tasks: activityTasks(), star: computeStar() });
+  const emitTasks = () => emit({ op: "tasks", ...activityTasks(), star: computeStar() });
 
   const monitor = createDelegationMonitor({
     ...deps,
@@ -406,7 +417,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
     onRoutinesChanged: () => {
       scheduleRoutinesRef(true);
     },
-    onTasksChanged: emitTasks,
+    onTasksChanged: () => emit({ op: "state", state: buildStateView() }),
     onDelegationChanged: (delegation, activity) => {
       emit({ op: "delegation", delegation, star: computeStar() });
       emitTasks();
@@ -960,10 +971,16 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       emit({ op: "state", state });
       return state;
     },
-    sendMessage(text: string, language?: "en" | "ko", references?: readonly CommodoreMessageReference[]): { readonly entry: AdmiralTranscriptEntry; readonly star: AdmiralStarStatus; readonly run: AdmiralRunStatus } {
+    sendMessage(
+      text: string,
+      language?: "en" | "ko",
+      references?: readonly CommodoreMessageReference[],
+      selection?: { taskId: string; delegationId?: string },
+    ): { readonly entry: AdmiralTranscriptEntry; readonly star: AdmiralStarStatus; readonly run: AdmiralRunStatus } {
       if (language) applyLanguage(language);
       deps.store.markAcknowledged(now());
-      const prompt = admiralMessagePrompt(text, references);
+      const message = admiralMessagePrompt(text, references);
+      const prompt = selection ? "Selected task: " + JSON.stringify(selection) + "\n" + message : message;
       const entry = appendTranscript({ kind: "message", text, references });
       const steered = turnActive && activeHuman && sessionInputsCurrent() && !deps.store.listDelegations().some((item) => item.openAsks?.length) && session?.steer?.(prompt, `steer_${entry.seq}`);
       if (steered) activeSourceMessageSeq = entry.seq;
@@ -1008,7 +1025,9 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       lastDetail = undefined;
       const star = computeStar();
       emit({ op: "cleared", clearedThrough: result.clearedThrough, star });
-      return { clearedThrough: result.clearedThrough, state: buildStateView() };
+      const state = buildStateView();
+      emit({ op: "state", state });
+      return { clearedThrough: result.clearedThrough, state };
     },
     setCoordinates(coordinates: AdmiralCoordinates | null): AdmiralStateView {
       deps.store.setCoordinates(coordinates);
