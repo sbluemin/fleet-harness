@@ -6,7 +6,28 @@ import {
   areAdmiralStylesEqual,
   sanitizeAdmiralStyle,
 } from "@fleet-console/protocol/features/admiral/shared/contracts";
+import {
+  COMMODORE_ROUTES,
+  type CommodoreTheaterResponse,
+} from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
+import type { CommodoreEvent } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
+import {
+  DEFAULT_WORLD_WEATHER_MODE,
+  THE_WORLD_CHANNEL,
+  THE_WORLD_STATE_PATH,
+  WORLD_WEATHER_LEGACY_STORAGE_KEY,
+  isWorldWeatherMode,
+  resolveEffectiveCommodoreHat,
+  sanitizeWorldWeatherMode,
+  type EffectiveCommodoreHat,
+  type TheWorldEvent,
+  type TheWorldStateResponse,
+} from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
 import { type IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
+import {
+  subscribeServerConsoleChannel,
+  subscribeServerConsoleReconnect,
+} from "../../../core/client/src/integration/objective-records-sse.js";
 import { subscribe as subscribeConsoleStore } from "../../../core/client/src/integration/store.js";
 import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
 import { getOptionalScreenStorage } from "../../../core/client/src/runtime/screen-runtime.js";
@@ -18,6 +39,16 @@ import {
   subscribeAdmiral,
   updateAdmiralStyle,
 } from "../../admiral/client/admiral-state.js";
+import {
+  commodoreListLoaded,
+  readCommodoreList,
+  subscribeCommodoreList,
+  useCommodoreList,
+} from "../../commodore/client/commodore-list.js";
+import {
+  getGlobalSettingsStoreState,
+  subscribe as subscribeGlobalSettings,
+} from "../../settings/client/global-settings-store.js";
 import {
   isWorldAdmiralHat,
   sanitizeWorldCommodoreGifts,
@@ -131,10 +162,9 @@ export function isWorldForegroundLifecycle(lifecycle: WorldLifecycleState): bool
 export function resolveWorldForegroundContext(lifecycle: WorldLifecycleState): WorldForegroundContext {
   return isWorldForegroundLifecycle(lifecycle) ? "world" : "console";
 }
-// 기기 선호 9키 (`storage.device`; 제독 외형은 `admiral/state.json` 공유 스토어에서 동기화)
+// 기기 선호 8키 (`storage.device`; 제독 외형은 `admiral/state.json`, 날씨는 `the-world/state.json` 서버 영속)
 const SOUND_MUTED_STORAGE_KEY = "fleet.theWorld.soundMuted.v1";
 const BGM_ENABLED_STORAGE_KEY = "fleet.theWorld.bgmEnabled.v1";
-const WEATHER_MODE_STORAGE_KEY = "fleet.theWorld.weatherMode.v2";
 const AURORA_ENABLED_STORAGE_KEY = "fleet.theWorld.auroraEnabled.v1";
 const AMBIENT_CHAT_COLLAPSED_STORAGE_KEY = "fleet.theWorld.ambientChatCollapsed.v1";
 const MINIMAP_COLLAPSED_STORAGE_KEY = "fleet.theWorld.minimapCollapsed.v1";
@@ -168,7 +198,6 @@ function readServerStorage(server?: ServerStore | null): KeyValueStore | null {
 interface DeviceWorldPrefs {
   soundMuted: boolean;
   bgmEnabled: boolean;
-  weatherMode: WorldWeatherMode;
   auroraEnabled: boolean;
   ambientChatCollapsed: boolean;
   minimapCollapsed: boolean;
@@ -180,7 +209,6 @@ interface DeviceWorldPrefs {
 const DEFAULT_DEVICE_PREFS: DeviceWorldPrefs = {
   soundMuted: false,
   bgmEnabled: false,
-  weatherMode: "snow",
   auroraEnabled: true,
   ambientChatCollapsed: false,
   minimapCollapsed: false,
@@ -311,10 +339,6 @@ function persistVillageEmblems(map: Readonly<Record<string, WorldVillageEmblem>>
   } catch {
     // 저장소 접근 불가 환경에서는 메모리 상태만 유지한다.
   }
-}
-
-function isWeatherMode(value: unknown): value is WorldWeatherMode {
-  return value === "clear" || value === "sakura" || value === "rain" || value === "snow";
 }
 
 function isGraphicsQuality(value: unknown): value is WorldGraphicsQuality {
@@ -599,9 +623,12 @@ function readInitialCommodoreGifts(store: KeyValueStore | null): Readonly<Record
   }
 }
 
-function persistCommodoreGifts(gifts: Readonly<Record<string, WorldAdmiralHat>>): void {
+function persistCommodoreGifts(
+  gifts: Readonly<Record<string, WorldAdmiralHat>>,
+  server?: ServerStore | null,
+): void {
   try {
-    readServerStorage()?.set(COMMODORE_GIFTS_STORAGE_KEY, JSON.stringify(gifts));
+    readServerStorage(server)?.set(COMMODORE_GIFTS_STORAGE_KEY, JSON.stringify(gifts));
   } catch {
     // 저장소 접근 불가 환경에서는 메모리 상태만 유지한다.
   }
@@ -650,21 +677,44 @@ function persistVillageBiomes(biomes: Readonly<Record<string, WorldVillageBiome>
   }
 }
 
-function readInitialWeatherMode(store: KeyValueStore | null): WorldWeatherMode {
+function readLegacyWeatherModeRaw(): WorldWeatherMode | null {
   try {
-    const raw = store?.get(WEATHER_MODE_STORAGE_KEY) ?? null;
-    return isWeatherMode(raw) ? raw : DEFAULT_DEVICE_PREFS.weatherMode;
+    const fromDevice = readDeviceStorage()?.get(WORLD_WEATHER_LEGACY_STORAGE_KEY) ?? null;
+    if (isWorldWeatherMode(fromDevice)) return fromDevice;
   } catch {
-    return DEFAULT_DEVICE_PREFS.weatherMode;
+    // ignore storage read error
+  }
+  try {
+    if (typeof window !== "undefined" && window.localStorage) {
+      const fromLocal = window.localStorage.getItem(WORLD_WEATHER_LEGACY_STORAGE_KEY);
+      if (isWorldWeatherMode(fromLocal)) return fromLocal;
+    }
+  } catch {
+    // ignore localStorage read error
+  }
+  return null;
+}
+
+function clearLegacyWeatherMode(): void {
+  try {
+    readDeviceStorage()?.set(WORLD_WEATHER_LEGACY_STORAGE_KEY, null);
+  } catch {
+    // ignore storage write error
+  }
+  try {
+    if (typeof window !== "undefined" && window.localStorage) {
+      window.localStorage.removeItem(WORLD_WEATHER_LEGACY_STORAGE_KEY);
+    }
+  } catch {
+    // ignore localStorage write error
   }
 }
 
-function persistWeatherMode(mode: WorldWeatherMode): void {
-  updateDevicePref("weatherMode", mode);
+function isTheWorldExperimentEnabled(): boolean {
   try {
-    readDeviceStorage()?.set(WEATHER_MODE_STORAGE_KEY, mode);
+    return getGlobalSettingsStoreState().state?.experiments.theWorld === true;
   } catch {
-    // 저장소 접근 불가 환경에서는 메모리 상태만 유지한다.
+    return false;
   }
 }
 
@@ -1033,7 +1083,6 @@ function readDeviceWorldPrefs(store: KeyValueStore | null): DeviceWorldPrefs {
   return {
     soundMuted: readInitialSoundMuted(store),
     bgmEnabled: readInitialBgmEnabled(store),
-    weatherMode: readInitialWeatherMode(store),
     auroraEnabled: readInitialAuroraEnabled(store),
     ambientChatCollapsed: readInitialAmbientChatCollapsed(store),
     minimapCollapsed: readInitialMinimapCollapsed(store),
@@ -1107,7 +1156,7 @@ function createInitialWorldState(server: ServerStore | null, prefs: DeviceWorldP
     photoMode: false,
     photoFov: DEFAULT_PHOTO_FOV,
     sittingAtCampfire: false,
-    weatherMode: prefs.weatherMode,
+    weatherMode: DEFAULT_WORLD_WEATHER_MODE,
     admiralStyle: readAdmiralStyle(),
     villageBiomes: readInitialVillageBiomes(serverStore),
     villageLandmarks: readInitialVillageLandmarks(serverStore),
@@ -1182,6 +1231,13 @@ interface WorldBucket {
   transitionTimer: ReturnType<typeof setTimeout> | null;
   nonceCounter: number;
   devicePrefsRevision: number;
+  weatherLoaded: boolean;
+  weatherPersisted: boolean;
+  weatherMutationSeq: number;
+  weatherMigrationAttempted: boolean;
+  weatherLoadPromise: Promise<WorldWeatherMode | null> | null;
+  readonly migratedGiftCommodoreIds: Set<string>;
+  readonly syncCleanups: (() => void)[];
   readonly listeners: Set<() => void>;
   disposed: boolean;
 }
@@ -1193,6 +1249,285 @@ function clearBucketTransitionTimer(bucket: WorldBucket): void {
   }
 }
 
+const COMMODORE_EVENT_CHANNEL = "commodore";
+
+function applyCommodoreGiftToBucket(
+  server: ServerStore,
+  bucket: WorldBucket,
+  commodoreId: string,
+  giftHat: WorldAdmiralHat | null | undefined,
+): void {
+  if (bucket.disposed || !commodoreId || giftHat === undefined) return;
+  const normalized = isWorldAdmiralHat(giftHat) ? giftHat : null;
+  const current = bucket.state.commodoreGifts[commodoreId] ?? null;
+  if (current === normalized) return;
+  const next: Record<string, WorldAdmiralHat> = { ...bucket.state.commodoreGifts };
+  if (normalized === null) {
+    delete next[commodoreId];
+  } else {
+    next[commodoreId] = normalized;
+  }
+  bucket.state = { ...bucket.state, commodoreGifts: next };
+  persistCommodoreGifts(next, server);
+  emitBucket(bucket, server);
+}
+
+async function persistWeatherModeToServer(
+  server: ServerStore,
+  bucket: WorldBucket,
+  mode: WorldWeatherMode,
+  ifUnset?: boolean,
+): Promise<TheWorldStateResponse | null> {
+  if (bucket.disposed || !server.isOpen() || server.isReadOnly()) return null;
+  try {
+    const res = await server.request(THE_WORLD_STATE_PATH, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify(ifUnset ? { weatherMode: mode, ifUnset: true } : { weatherMode: mode }),
+    });
+    if (!res.ok || bucket.disposed) return null;
+    const data = await res.json() as TheWorldStateResponse;
+    bucket.weatherPersisted = data?.persisted === true;
+    bucket.weatherLoaded = true;
+    return data;
+  } catch {
+    return null;
+  }
+}
+
+async function persistCommodoreGiftToServer(
+  server: ServerStore,
+  bucket: WorldBucket,
+  commodoreId: string,
+  giftHat: WorldAdmiralHat | null,
+  ifUnset?: boolean,
+): Promise<void> {
+  if (bucket.disposed || !commodoreId || !server.isOpen() || server.isReadOnly()) return;
+  if (giftHat !== null && !isWorldAdmiralHat(giftHat)) return;
+  try {
+    const res = await server.request(COMMODORE_ROUTES.world, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify(
+        ifUnset
+          ? { commodoreId, giftHat, ifUnset: true }
+          : { commodoreId, giftHat },
+      ),
+    });
+    if (!res.ok || bucket.disposed) return;
+    const data = await res.json() as CommodoreTheaterResponse;
+    if (data?.commodore?.world && "giftHat" in data.commodore.world) {
+      applyCommodoreGiftToBucket(server, bucket, commodoreId, data.commodore.world.giftHat ?? null);
+    }
+  } catch {
+    // 네트워크·읽기 전용·404 환경에서는 로컬 상태를 유지한다.
+  }
+}
+
+async function loadWorldServerState(
+  server: ServerStore,
+  bucket: WorldBucket,
+  options?: { readonly force?: boolean },
+): Promise<WorldWeatherMode | null> {
+  if (bucket.disposed || !server.isOpen()) return null;
+  if (bucket.weatherLoadPromise && !options?.force) return bucket.weatherLoadPromise;
+  const seqBefore = bucket.weatherMutationSeq;
+  let promise: Promise<WorldWeatherMode | null> | null = null;
+  promise = (async (): Promise<WorldWeatherMode | null> => {
+    try {
+      const res = await server.request(THE_WORLD_STATE_PATH, {
+        method: "GET",
+        headers: { Accept: "application/json" },
+      });
+      if (!res.ok || bucket.disposed) return null;
+      const data = await res.json() as TheWorldStateResponse;
+      if (bucket.disposed) return null;
+      const serverWeather = sanitizeWorldWeatherMode(data?.state?.weatherMode, DEFAULT_WORLD_WEATHER_MODE);
+      const persisted = data?.persisted === true;
+
+      if (persisted) {
+        clearLegacyWeatherMode();
+        bucket.weatherPersisted = true;
+        bucket.weatherLoaded = true;
+        if (seqBefore === bucket.weatherMutationSeq && bucket.state.weatherMode !== serverWeather) {
+          bucket.state = { ...bucket.state, weatherMode: serverWeather };
+          emitBucket(bucket, server);
+        }
+        return serverWeather;
+      }
+
+      const legacyWeather = readLegacyWeatherModeRaw();
+      if (
+        legacyWeather !== null
+        && isTheWorldExperimentEnabled()
+        && !bucket.weatherMigrationAttempted
+        && !server.isReadOnly()
+      ) {
+        bucket.weatherMigrationAttempted = true;
+        if (seqBefore === bucket.weatherMutationSeq) {
+          const saved = await persistWeatherModeToServer(server, bucket, legacyWeather, true);
+          if (bucket.disposed) return null;
+          if (saved) {
+            clearLegacyWeatherMode();
+            const finalWeather = sanitizeWorldWeatherMode(saved.state?.weatherMode, legacyWeather);
+            bucket.weatherPersisted = saved.persisted === true;
+            bucket.weatherLoaded = true;
+            if (seqBefore === bucket.weatherMutationSeq && bucket.state.weatherMode !== finalWeather) {
+              bucket.state = { ...bucket.state, weatherMode: finalWeather };
+              emitBucket(bucket, server);
+            }
+            return finalWeather;
+          }
+        }
+      }
+
+      bucket.weatherPersisted = false;
+      bucket.weatherLoaded = true;
+      if (seqBefore === bucket.weatherMutationSeq && bucket.state.weatherMode !== serverWeather) {
+        bucket.state = { ...bucket.state, weatherMode: serverWeather };
+        emitBucket(bucket, server);
+      }
+      return serverWeather;
+    } catch {
+      return null;
+    } finally {
+      if (bucket.weatherLoadPromise === promise) {
+        bucket.weatherLoadPromise = null;
+      }
+    }
+  })();
+  bucket.weatherLoadPromise = promise;
+  return promise;
+}
+
+function syncCommodoreGiftsFromServerList(server: ServerStore, bucket: WorldBucket): void {
+  if (bucket.disposed || !commodoreListLoaded(server)) return;
+  const rows = readCommodoreList(server);
+  const legacyGifts = readInitialCommodoreGifts(server.storage);
+  const nextGifts: Record<string, WorldAdmiralHat> = { ...bucket.state.commodoreGifts };
+  let changed = false;
+
+  for (const row of rows) {
+    const serverGift = row.world?.giftHat;
+    if (serverGift !== undefined) {
+      if (isWorldAdmiralHat(serverGift)) {
+        if (nextGifts[row.commodoreId] !== serverGift) {
+          nextGifts[row.commodoreId] = serverGift;
+          changed = true;
+        }
+      } else if (row.commodoreId in nextGifts) {
+        delete nextGifts[row.commodoreId];
+        changed = true;
+      }
+      continue;
+    }
+    const legacyHat = legacyGifts[row.commodoreId];
+    if (
+      legacyHat
+      && isWorldAdmiralHat(legacyHat)
+      && !bucket.migratedGiftCommodoreIds.has(row.commodoreId)
+      && server.isOpen()
+      && !server.isReadOnly()
+    ) {
+      bucket.migratedGiftCommodoreIds.add(row.commodoreId);
+      void persistCommodoreGiftToServer(server, bucket, row.commodoreId, legacyHat, true);
+    }
+  }
+
+  if (changed) {
+    bucket.state = { ...bucket.state, commodoreGifts: nextGifts };
+    persistCommodoreGifts(nextGifts, server);
+    emitBucket(bucket, server);
+  }
+}
+
+function attachWorldBucketSync(server: ServerStore, bucket: WorldBucket): void {
+  try {
+    bucket.syncCleanups.push(
+      subscribeServerConsoleChannel(server, THE_WORLD_CHANNEL, (payload) => {
+        if (bucket.disposed || !payload || typeof payload !== "object") return;
+        const event = payload as TheWorldEvent;
+        if (event.op !== "state") return;
+        bucket.weatherMutationSeq += 1;
+        const nextWeather = sanitizeWorldWeatherMode(event.state?.weatherMode, DEFAULT_WORLD_WEATHER_MODE);
+        if (event.persisted) clearLegacyWeatherMode();
+        bucket.weatherLoaded = true;
+        bucket.weatherPersisted = event.persisted === true;
+        if (bucket.state.weatherMode !== nextWeather) {
+          bucket.state = { ...bucket.state, weatherMode: nextWeather };
+          emitBucket(bucket, server);
+        }
+      }),
+    );
+  } catch {
+    /* partial mock in isolated tests */
+  }
+  try {
+    bucket.syncCleanups.push(
+      subscribeServerConsoleChannel(server, COMMODORE_EVENT_CHANNEL, (payload) => {
+        if (bucket.disposed || !payload || typeof payload !== "object") return;
+        const event = payload as CommodoreEvent;
+        if (event.op !== "state" || !event.commodoreId) return;
+        if (event.state?.world && "giftHat" in event.state.world) {
+          applyCommodoreGiftToBucket(server, bucket, event.commodoreId, event.state.world.giftHat ?? null);
+        }
+      }),
+    );
+  } catch {
+    /* partial mock in isolated tests */
+  }
+  try {
+    bucket.syncCleanups.push(
+      subscribeServerConsoleReconnect(server, () => {
+        if (!bucket.disposed) void loadWorldServerState(server, bucket, { force: true });
+      }),
+    );
+  } catch {
+    /* partial mock in isolated tests */
+  }
+  try {
+    bucket.syncCleanups.push(
+      subscribeCommodoreList(() => {
+        syncCommodoreGiftsFromServerList(server, bucket);
+      }),
+    );
+  } catch {
+    /* partial mock in isolated tests */
+  }
+  try {
+    bucket.syncCleanups.push(
+      subscribeGlobalSettings(() => {
+        if (
+          !bucket.disposed
+          && !bucket.weatherPersisted
+          && !bucket.weatherMigrationAttempted
+          && isTheWorldExperimentEnabled()
+          && readLegacyWeatherModeRaw() !== null
+        ) {
+          void loadWorldServerState(server, bucket, { force: true });
+        }
+      }),
+    );
+  } catch {
+    /* partial mock in isolated tests */
+  }
+  try {
+    bucket.syncCleanups.push(
+      server.subscribeStatus((status) => {
+        if (status === "open" && !bucket.disposed && !bucket.weatherLoaded) {
+          void loadWorldServerState(server, bucket);
+        }
+      }),
+    );
+  } catch {
+    /* partial mock in isolated tests */
+  }
+  if (server.isOpen()) {
+    void loadWorldServerState(server, bucket);
+  }
+  syncCommodoreGiftsFromServerList(server, bucket);
+}
+
 function createWorldBucket(server: ServerStore | null): WorldBucket {
   const prefs = ensureDevicePrefsHydrated();
   const bucket: WorldBucket = {
@@ -1201,10 +1536,18 @@ function createWorldBucket(server: ServerStore | null): WorldBucket {
     transitionTimer: null,
     nonceCounter: 1,
     devicePrefsRevision,
+    weatherLoaded: false,
+    weatherPersisted: false,
+    weatherMutationSeq: 0,
+    weatherMigrationAttempted: false,
+    weatherLoadPromise: null,
+    migratedGiftCommodoreIds: new Set(),
+    syncCleanups: [],
     listeners: new Set(),
     disposed: false,
   };
   liveWorldBuckets.set(bucket, server);
+  if (server) attachWorldBucketSync(server, bucket);
   return bucket;
 }
 
@@ -1212,6 +1555,14 @@ function disposeWorldBucket(bucket: WorldBucket): void {
   liveWorldBuckets.delete(bucket);
   bucket.disposed = true;
   clearBucketTransitionTimer(bucket);
+  for (const cleanup of bucket.syncCleanups) {
+    try {
+      cleanup();
+    } catch {
+      // ignore cleanup errors on dispose
+    }
+  }
+  bucket.syncCleanups.length = 0;
   bucket.listeners.clear();
 }
 
@@ -1226,7 +1577,6 @@ function syncDevicePrefsIntoBucket(bucket: WorldBucket): void {
     !styleChanged
     && s.soundMuted === prefs.soundMuted
     && s.bgmEnabled === prefs.bgmEnabled
-    && s.weatherMode === prefs.weatherMode
     && s.auroraEnabled === prefs.auroraEnabled
     && s.ambientChatCollapsed === prefs.ambientChatCollapsed
     && s.minimapCollapsed === prefs.minimapCollapsed
@@ -1240,7 +1590,6 @@ function syncDevicePrefsIntoBucket(bucket: WorldBucket): void {
     ...s,
     soundMuted: prefs.soundMuted,
     bgmEnabled: prefs.bgmEnabled,
-    weatherMode: prefs.weatherMode,
     admiralStyle: sharedAdmiralStyle,
     auroraEnabled: prefs.auroraEnabled,
     ambientChatCollapsed: prefs.ambientChatCollapsed,
@@ -1415,6 +1764,7 @@ const selectVillageLandmarks = (snap: WorldStoreSnapshot): Readonly<Record<strin
 const selectVillageEmblems = (snap: WorldStoreSnapshot): Readonly<Record<string, WorldVillageEmblem>> => snap.villageEmblems;
 const selectDistrictStyles = (snap: WorldStoreSnapshot): Readonly<Record<string, 0 | 1 | 2>> => snap.districtStyles;
 const selectCommodoreGifts = (snap: WorldStoreSnapshot): Readonly<Record<string, WorldAdmiralHat>> => snap.commodoreGifts;
+const selectWeatherMode = (snap: WorldStoreSnapshot): WorldWeatherMode => snap.weatherMode;
 const selectReleasedFishIds = (snap: WorldStoreSnapshot): readonly string[] => snap.releasedFishIds;
 const selectAmbientChatCollapsed = (snap: WorldStoreSnapshot): boolean => snap.ambientChatCollapsed;
 const selectMailboxReadKeys = (snap: WorldStoreSnapshot): readonly string[] => snap.mailboxReadKeys;
@@ -1424,6 +1774,46 @@ const selectCurrentZone = (snap: WorldStoreSnapshot): WorldCurrentZoneInfo | nul
 
 export function useWorldStore(): WorldStoreSnapshot {
   return useWorldSelector(selectSnapshot);
+}
+
+export function useWorldWeatherMode(targetServer?: ServerStore | null): WorldWeatherMode {
+  const contextServer = useOptionalActiveServerStore();
+  const resolved = targetServer === undefined ? contextServer : targetServer;
+  const subscribe = useCallback((listener: () => void) => subscribeServerBucket(resolved, listener), [resolved]);
+  const getSnapshot = useCallback(
+    () => selectWeatherMode(resolveBucket(resolved ?? undefined).bucket.state),
+    [resolved],
+  );
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+}
+
+/**
+ * 콘솔 사령관 아바타용 방향 1 실효 모자(`선물 모자 > 날씨 산타 > 기본 외형`) 구독 훅.
+ * 활성(또는 지정) 서버의 `commodore.world?.giftHat` + 공유 `weatherMode`를 읽어 실시간 반영한다.
+ */
+export function useCommodoreEffectiveHat(
+  commodoreId: string | null | undefined,
+  targetServer?: ServerStore | null,
+): EffectiveCommodoreHat {
+  const contextServer = useOptionalActiveServerStore();
+  const resolved = targetServer === undefined ? contextServer : targetServer;
+  const weatherMode = useWorldWeatherMode(resolved);
+  const subscribeGifts = useCallback((listener: () => void) => subscribeServerBucket(resolved, listener), [resolved]);
+  const getGiftsSnapshot = useCallback(
+    () => selectCommodoreGifts(resolveBucket(resolved ?? undefined).bucket.state),
+    [resolved],
+  );
+  const gifts = useSyncExternalStore(subscribeGifts, getGiftsSnapshot, getGiftsSnapshot);
+  const commodores = useCommodoreList();
+  if (!commodoreId) return null;
+  const isActiveTarget = targetServer === undefined || targetServer === contextServer;
+  const listRow = isActiveTarget
+    ? commodores.find((row) => row.commodoreId === commodoreId)
+    : readCommodoreList(resolved).find((row) => row.commodoreId === commodoreId);
+  const giftHat = listRow?.world?.giftHat !== undefined
+    ? listRow.world.giftHat
+    : (gifts[commodoreId] ?? null);
+  return resolveEffectiveCommodoreHat(giftHat, weatherMode);
 }
 
 export function useWorldLifecycle(): WorldLifecycleState {
@@ -2539,10 +2929,15 @@ export function resetPhotoFov(): void {
 }
 
 export function setWeatherMode(mode: WorldWeatherMode): void {
-  if (!isWeatherMode(mode) || storeRef.state.weatherMode === mode) return;
-  persistWeatherMode(mode);
-  storeRef.state = { ...storeRef.state, weatherMode: mode };
-  emit();
+  if (!isWorldWeatherMode(mode)) return;
+  const { bucket, server } = resolveBucket();
+  if (bucket.state.weatherMode === mode) return;
+  bucket.weatherMutationSeq += 1;
+  bucket.state = { ...bucket.state, weatherMode: mode };
+  emitBucket(bucket, server);
+  if (server) {
+    void persistWeatherModeToServer(server, bucket, mode);
+  }
 }
 
 export function openWarRoom(): void {
@@ -2892,17 +3287,21 @@ export function toggleBgm(): void {
 export function setCommodoreGift(commodoreId: string, hat: WorldAdmiralHat | null): void {
   if (!commodoreId) return;
   if (hat !== null && !isWorldAdmiralHat(hat)) return;
-  const current = storeRef.state.commodoreGifts[commodoreId] ?? null;
+  const { bucket, server } = resolveBucket();
+  const current = bucket.state.commodoreGifts[commodoreId] ?? null;
   if (current === hat) return;
-  const next: Record<string, WorldAdmiralHat> = { ...storeRef.state.commodoreGifts };
+  const next: Record<string, WorldAdmiralHat> = { ...bucket.state.commodoreGifts };
   if (hat === null) {
     delete next[commodoreId];
   } else {
     next[commodoreId] = hat;
   }
-  persistCommodoreGifts(next);
-  storeRef.state = { ...storeRef.state, commodoreGifts: next };
-  emit();
+  persistCommodoreGifts(next, server);
+  bucket.state = { ...bucket.state, commodoreGifts: next };
+  emitBucket(bucket, server);
+  if (server) {
+    void persistCommodoreGiftToServer(server, bucket, commodoreId, hat);
+  }
 }
 
 export function setAdmiralCustomizerTab(tab: "self" | "gifts"): void {
@@ -3337,7 +3736,8 @@ export function toggleAuroraEnabled(): void {
 export function applyAmbiancePreset(presetId: WorldAmbiancePresetId): WorldAmbiancePreset | null {
   const preset = getAmbiancePresetById(presetId);
   if (!preset) return null;
-  const cur = storeRef.state;
+  const { bucket, server } = resolveBucket();
+  const cur = bucket.state;
   if (
     cur.timeMode === preset.timeMode
     && cur.weatherMode === preset.weatherMode
@@ -3345,15 +3745,19 @@ export function applyAmbiancePreset(presetId: WorldAmbiancePresetId): WorldAmbia
   ) {
     return preset;
   }
-  persistWeatherMode(preset.weatherMode);
+  const weatherChanged = cur.weatherMode !== preset.weatherMode;
+  if (weatherChanged) bucket.weatherMutationSeq += 1;
   persistAuroraEnabled(preset.auroraEnabled);
-  storeRef.state = {
+  bucket.state = {
     ...cur,
     timeMode: preset.timeMode,
     weatherMode: preset.weatherMode,
     auroraEnabled: preset.auroraEnabled,
   };
-  emit();
+  emitBucket(bucket, server);
+  if (weatherChanged && server) {
+    void persistWeatherModeToServer(server, bucket, preset.weatherMode);
+  }
   return preset;
 }
 

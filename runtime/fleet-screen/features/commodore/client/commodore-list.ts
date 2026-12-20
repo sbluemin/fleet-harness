@@ -179,8 +179,8 @@ export function readCommodoreList(targetServer?: ServerStore | null): readonly C
   return resolveBucket(targetServer).bucket.commodores;
 }
 
-export function commodoreListLoaded(): boolean {
-  return resolveBucket().bucket.loaded;
+export function commodoreListLoaded(targetServer?: ServerStore | null): boolean {
+  return resolveBucket(targetServer).bucket.loaded;
 }
 
 export function subscribeCommodoreList(listener: () => void): () => void {
@@ -308,6 +308,7 @@ const LIST_AFFECTING_STATE_CHANGES: ReadonlySet<CommodoreStateChange> = new Set(
   "alias",
   "run",
   "clear",
+  "world",
 ]);
 
 /**
@@ -343,6 +344,19 @@ export function installCommodoreList(events: ClientConsoleEventsCapability): () 
     }
     // TF 삭제는 호스트가 순서·소속에서 id를 걷는다 — 목록 응답의 order를 다시 읽는다.
     if ((event as { readonly op?: string } | null)?.op === "taskforce-removed") void refreshCommodoreList(server);
+    if (event?.op === "state" && event.change === "world") {
+      const idx = bucket.commodores.findIndex((row) => row.commodoreId === event.commodoreId);
+      if (idx !== -1) {
+        const current = bucket.commodores[idx]!;
+        const nextWorld = event.state.world;
+        if (current.world?.giftHat !== nextWorld?.giftHat) {
+          const nextRows = bucket.commodores.slice();
+          nextRows[idx] = nextWorld ? { ...current, world: nextWorld } : { ...current, world: undefined };
+          bucket.commodores = nextRows;
+          emitBucket(bucket, server);
+        }
+      }
+    }
     if ((event?.op === "state" && LIST_AFFECTING_STATE_CHANGES.has(event.change)) || (event?.op === "run" && !isStepOnlyRun(bucket, event))) {
       void refreshCommodoreList(server);
     }

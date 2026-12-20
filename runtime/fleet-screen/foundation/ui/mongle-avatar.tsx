@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 
+import type { EffectiveCommodoreHat } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
 import { mongleBase, type MongleActivity, type MongleRole, type MongleState } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
 import { ACTIVITY_CYCLE_MS, HOLD_MS, TEMPO } from "./mongle-3d-glsl.js";
@@ -96,6 +97,8 @@ interface MongleAvatarProps {
    * 지금 동작의 반복 경계에서 넘어간다.
    */
   readonly activity?: MongleActivity | null;
+  /** 사령관 모자(선물 모자 4종·모자 벗김 `"none"`·눈 산타 `"santa"`·기본 `null`). */
+  readonly hat?: EffectiveCommodoreHat | null;
   /** 한 변(px). 사이드바 20, 대화 행 28, 오른쪽 패널 64. 크기가 연기의 단계를 정한다. */
   readonly size: number;
   readonly label: string;
@@ -119,6 +122,7 @@ export function MongleAvatar({
   role,
   state,
   activity = null,
+  hat = null,
   size,
   label,
   decorative = false,
@@ -141,12 +145,13 @@ export function MongleAvatar({
     role,
     state,
     activity: acting,
+    hat,
     size,
     tempo,
     mini: tier === "mini",
     hideBadge,
     placement,
-  }), [acting, hideBadge, placement, preset.id, preset.shape, preset.tone, quaker, role, size, state, tempo, tier, tone]);
+  }), [acting, hat, hideBadge, placement, preset.id, preset.shape, preset.tone, quaker, role, size, state, tempo, tier, tone]);
 
   const specRef = useRef(spec);
   specRef.current = spec;

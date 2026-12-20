@@ -1,3 +1,4 @@
+import type { EffectiveCommodoreHat } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
 import {
   DEFAULT_AVATAR_FUZZ,
   MAX_AVATAR_FUZZ,
@@ -24,9 +25,9 @@ import {
   PITCH,
   POSE_TRANSITION_MS,
   YAW,
-  buildFragSrc,
   VERT_SRC,
 } from "./mongle-3d-glsl.js";
+import { buildHatFragSrc, resolveMongleHatCode } from "./mongle-3d-hat-glsl.js";
 
 /**
  * 3D 플러시 아바타 공용 WebGL2 렌더러.
@@ -60,8 +61,8 @@ const SMALL_IDLE_PACING: FramePacing = { gate: 34, period: 34, anchored: false }
 
 const CALLING_STATES: ReadonlySet<MongleState> = new Set(["awaiting", "decision", "review", "error"]);
 
-const FRAG_SRC_MONGLE = buildFragSrc(false);
-const FRAG_SRC_QUAKER = buildFragSrc(true);
+const FRAG_SRC_MONGLE = buildHatFragSrc(false);
+const FRAG_SRC_QUAKER = buildHatFragSrc(true);
 
 export interface Mongle3DSpec {
   readonly baseId: number;
@@ -71,6 +72,7 @@ export interface Mongle3DSpec {
   readonly role: MongleRole;
   readonly state: MongleState;
   readonly activity: MongleActivity | null;
+  readonly hat?: EffectiveCommodoreHat | null | undefined;
   readonly size: number;
   readonly tempo: number;
   readonly mini: boolean;
@@ -104,6 +106,7 @@ interface Uniforms {
   readonly uPrevActivity: WebGLUniformLocation | null;
   readonly uTransBlend: WebGLUniformLocation | null;
   readonly uRole: WebGLUniformLocation | null;
+  readonly uHat: WebGLUniformLocation | null;
   readonly uMini: WebGLUniformLocation | null;
   readonly uStatic: WebGLUniformLocation | null;
   readonly uLightBg: WebGLUniformLocation | null;
@@ -173,6 +176,7 @@ interface DrawParams {
   readonly prevActivity: number;
   readonly transBlend: number;
   readonly role: number;
+  readonly hat: number;
   readonly mini: number;
   readonly frozen: number;
   readonly lightBg: number;
@@ -585,6 +589,7 @@ function readUniforms(gl: WebGL2RenderingContext, program: WebGLProgram): Unifor
     uPrevActivity: gl.getUniformLocation(program, "uPrevActivity"),
     uTransBlend: gl.getUniformLocation(program, "uTransBlend"),
     uRole: gl.getUniformLocation(program, "uRole"),
+    uHat: gl.getUniformLocation(program, "uHat"),
     uMini: gl.getUniformLocation(program, "uMini"),
     uStatic: gl.getUniformLocation(program, "uStatic"),
     uLightBg: gl.getUniformLocation(program, "uLightBg"),
@@ -770,6 +775,7 @@ function resolveDrawParams(
     prevActivity: transBlend >= 1 ? activityCode : (entry.prevActivity ? ACTIVITY_CODE[entry.prevActivity] : 0),
     transBlend,
     role: spec.hideBadge && spec.role === "commodore" ? 2 : ROLE_CODE[spec.role],
+    hat: resolveMongleHatCode(spec.hat),
     mini: spec.mini ? 1 : 0,
     frozen: frozen ? 1 : 0,
     lightBg: lightBg ? 1 : 0,
@@ -783,7 +789,7 @@ function resolveDrawParams(
 
 /** 셰이더에 넘기는 값 전부와 해상도로 만든 열쇠 — 같으면 픽셀이 같으므로 한 번만 그린다. */
 function drawKey(res: number, p: DrawParams): string {
-  return `${res}|${p.time}|${p.tempo}|${p.phase}|${p.fuzz}|${p.shape}|${p.quaker}|${p.state}|${p.activity}|${p.prevState}|${p.prevActivity}|${p.transBlend}|${p.role}|${p.mini}|${p.frozen}|${p.lightBg}|${p.color.join(",")}`;
+  return `${res}|${p.time}|${p.tempo}|${p.phase}|${p.fuzz}|${p.shape}|${p.quaker}|${p.state}|${p.activity}|${p.prevState}|${p.prevActivity}|${p.transBlend}|${p.role}|${p.hat}|${p.mini}|${p.frozen}|${p.lightBg}|${p.color.join(",")}`;
 }
 
 /**
@@ -863,6 +869,7 @@ function applyUniforms(gl: WebGL2RenderingContext, uniforms: Uniforms, p: DrawPa
   gl.uniform1i(uniforms.uPrevActivity, p.prevActivity);
   gl.uniform1f(uniforms.uTransBlend, p.transBlend);
   gl.uniform1i(uniforms.uRole, p.role);
+  gl.uniform1i(uniforms.uHat, p.hat);
   gl.uniform1i(uniforms.uMini, p.mini);
   gl.uniform1i(uniforms.uStatic, p.frozen);
   gl.uniform1i(uniforms.uLightBg, p.lightBg);
@@ -1025,14 +1032,154 @@ function renderEntriesNow(entries: readonly MountedAvatar[]): void {
   renderEntries(entries, now, null, true);
 }
 
+function rgbToCss(rgb: Rgb, shade = 1): string {
+  const r = Math.max(0, Math.min(255, Math.round(rgb[0] * 255 * shade)));
+  const g = Math.max(0, Math.min(255, Math.round(rgb[1] * 255 * shade)));
+  const b = Math.max(0, Math.min(255, Math.round(rgb[2] * 255 * shade)));
+  return `rgb(${r}, ${g}, ${b})`;
+}
+
+/** WebGL2를 사용할 수 없는 환경의 2D 캔버스 폴백 렌더러(일반 몽글·퀘이커·선물 모자 4종·벗김·산타모자). */
+function drawFallback2DHat(
+  ctx: CanvasRenderingContext2D,
+  res: number,
+  hat: EffectiveCommodoreHat | null | undefined,
+  quaker: QuakerMorph | null,
+): void {
+  const cx = res * 0.5;
+  const topY = res * 0.28;
+  const u = res / 64;
+  if (hat === "none") return;
+  if (hat === "santa") {
+    ctx.fillStyle = "#d6242c";
+    ctx.beginPath();
+    ctx.moveTo(cx - 13 * u, topY + 2 * u);
+    ctx.quadraticCurveTo(cx + 2 * u, topY - 17 * u, cx + 16 * u, topY - 4 * u);
+    ctx.lineTo(cx + 12 * u, topY + 2 * u);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = "#f7f8fc";
+    ctx.beginPath();
+    ctx.ellipse(cx, topY + 2 * u, 14 * u, 4.2 * u, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(cx + 16 * u, topY - 3 * u, 4 * u, 0, Math.PI * 2);
+    ctx.fill();
+    return;
+  }
+  if (hat === "admiral" || (hat == null && quaker !== null)) {
+    ctx.fillStyle = "#f4f2ec";
+    ctx.beginPath();
+    ctx.ellipse(cx, topY - 4 * u, 16 * u, 7 * u, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#29334d";
+    ctx.fillRect(cx - 12 * u, topY - 1 * u, 24 * u, 5 * u);
+    ctx.fillStyle = "#1c2233";
+    ctx.beginPath();
+    ctx.ellipse(cx, topY + 4 * u, 13 * u, 2.8 * u, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#f2b842";
+    ctx.beginPath();
+    ctx.arc(cx, topY + 1.5 * u, 2.2 * u, 0, Math.PI * 2);
+    ctx.fill();
+    return;
+  }
+  if (hat === "crown") {
+    ctx.fillStyle = "#f2b842";
+    ctx.beginPath();
+    ctx.moveTo(cx - 12 * u, topY + 3 * u);
+    ctx.lineTo(cx - 13 * u, topY - 9 * u);
+    ctx.lineTo(cx - 5 * u, topY - 3 * u);
+    ctx.lineTo(cx, topY - 12 * u);
+    ctx.lineTo(cx + 5 * u, topY - 3 * u);
+    ctx.lineTo(cx + 13 * u, topY - 9 * u);
+    ctx.lineTo(cx + 12 * u, topY + 3 * u);
+    ctx.closePath();
+    ctx.fill();
+    return;
+  }
+  if (hat === "explorer") {
+    ctx.fillStyle = "#734729";
+    ctx.beginPath();
+    ctx.ellipse(cx, topY + 2 * u, 20 * u, 4 * u, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.ellipse(cx, topY - 4 * u, 11 * u, 8 * u, 0, Math.PI, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#f2b842";
+    ctx.fillRect(cx - 11 * u, topY - 1 * u, 22 * u, 2.5 * u);
+    return;
+  }
+  if (hat === "flower_crown") {
+    ctx.strokeStyle = "#3c8542";
+    ctx.lineWidth = Math.max(1.5, 2.5 * u);
+    ctx.beginPath();
+    ctx.ellipse(cx, topY + 1 * u, 13 * u, 3.8 * u, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    const spots = [-10, -4, 3, 9];
+    for (const dx of spots) {
+      ctx.fillStyle = "#fac7dc";
+      ctx.beginPath();
+      ctx.arc(cx + dx * u, topY + 1 * u, 3.2 * u, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#f2b842";
+      ctx.beginPath();
+      ctx.arc(cx + dx * u, topY + 1 * u, 1.3 * u, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+}
+
+function renderEntries2DFallback(entries: Iterable<MountedAvatar>, lightBg: boolean, fuzz: number): void {
+  for (const entry of entries) {
+    const { spec, canvas } = entry;
+    const res = resolveCanvasResolution(spec.size);
+    const params = resolveDrawParams(entry, true, 0, lightBg, fuzz);
+    const key = `2d|${drawKey(res, params)}`;
+    if (entry.lastDrawKey === key && canvas.width === res && canvas.height === res) continue;
+    entry.lastDrawKey = key;
+    if (canvas.width !== res || canvas.height !== res) {
+      canvas.width = res;
+      canvas.height = res;
+    }
+    if (entry.ctx === undefined) entry.ctx = canvas.getContext("2d");
+    const ctx = entry.ctx;
+    if (!ctx) continue;
+    ctx.clearRect(0, 0, res, res);
+    const cx = res * 0.5;
+    const cy = res * 0.56;
+    const r = res * 0.30;
+    ctx.fillStyle = rgbToCss(params.color);
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, r, r * 0.92, 0, 0, Math.PI * 2);
+    ctx.fill();
+    // 눈
+    ctx.fillStyle = spec.quaker === "bori" ? "#c24d57" : "#1a1824";
+    const eyeY = cy - r * 0.08;
+    const eyeSep = r * 0.34;
+    const eyeR = Math.max(1.2, r * 0.14);
+    ctx.beginPath();
+    ctx.arc(cx - eyeSep, eyeY, eyeR, 0, Math.PI * 2);
+    ctx.arc(cx + eyeSep, eyeY, eyeR, 0, Math.PI * 2);
+    ctx.fill();
+    drawFallback2DHat(ctx, res, spec.hat, spec.quaker);
+    renderStats.copies += 1;
+    renderStats.copiesFrozen += 1;
+  }
+}
+
 function renderEntries(entries: Iterable<MountedAvatar>, now: number, woken: number | null, immediate: boolean): void {
   if (typeof document !== "undefined" && document.hidden) return;
-  const activeEngine = initEngine();
-  if (!activeEngine || activeEngine.gl.isContextLost?.() === true) return;
-
-  const elapsedSec = (now - startTime) * 0.001;
   const lightBg = isLightTheme();
   const fuzz = currentAvatarFuzz();
+  const activeEngine = initEngine();
+  if (!activeEngine) {
+    if (engineUnavailable) renderEntries2DFallback(entries, lightBg, fuzz);
+    return;
+  }
+  if (activeEngine.gl.isContextLost?.() === true) return;
+
+  const elapsedSec = (now - startTime) * 0.001;
   const stepped = isSteppedMotion();
   const jobs = new Map<string, DrawJob>();
   const plain: NextDue = { gate: Number.POSITIVE_INFINITY, target: Number.POSITIVE_INFINITY };

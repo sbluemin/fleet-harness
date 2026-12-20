@@ -17,6 +17,7 @@ import type {
   WorldTheaterMetrics,
   WorldTheaterStatus,
 } from "@fleet-console/protocol/features/the-world/shared/world-metrics-contract";
+import type { WorldWeatherMode } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
 import type {
   ResolvedWorldActorAppearance,
   WorldActorAppearance,
@@ -57,7 +58,7 @@ export type WorldForegroundContext = "console" | "world";
 
 export type WorldTimeMode = "realtime" | "day" | "sunset" | "night" | "cycle";
 
-export type WorldWeatherMode = "clear" | "sakura" | "rain" | "snow";
+export type { WorldWeatherMode };
 
 export type WorldPlayerEmote = "wave" | "cheer" | "jump";
 

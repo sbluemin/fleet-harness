@@ -912,7 +912,7 @@ vec2 mapScene(vec3 p, AnimRig rig) {
 
   res = applyActivityProps(res, q, sMin, t);
   res = mapQuakerInsignia(res, pq, sMin, t);
-  bool santaActive = (uRole == 0 && uSnowWeather > 0.02);
+  bool santaActive = (uRole == 0 && uHat == 5 && uSnowWeather > 0.02);
   if (santaActive) {
     float santaPop = smoothstep(0.02, 0.45, clamp(uSnowWeather, 0.0, 1.0));
     res = mapSantaHat(res, pq - vec3(0.0, 0.39, 0.0), rig.hatBounce, sMin, t, santaPop);
@@ -943,7 +943,7 @@ vec2 mapScene(vec3 p, AnimRig rig) {
     float drop = sdSphere(q - vec3(0.54, 0.16 + bob, 0.08), 0.058);
     res = opU(res, vec2(drop * sMin, 10.0));
   }
-  bool santaActive = (uRole == 0 && uSnowWeather > 0.02);
+  bool santaActive = (uRole == 0 && uGiftHat < 0 && uSnowWeather > 0.02);
   if (santaActive) {
     float topY = shapeCrownY(uShape);
     float santaPop = smoothstep(0.02, 0.45, clamp(uSnowWeather, 0.0, 1.0));
@@ -1176,10 +1176,10 @@ void main() {
   bool covered = uHat != 3;
   float brimY = 0.42 + rig.hatBounce;
 #elif ACTOR_KIND == 1
-  bool covered = uHat != 3 || (uRole == 0 && snowAmt > 0.02);
+  bool covered = uHat != 3;
   float brimY = 0.42 + rig.hatBounce;
 #else
-  bool covered = (uGiftHat >= 0 && uGiftHat != 3) || (uRole == 0 && snowAmt > 0.02);
+  bool covered = (uGiftHat >= 0 && uGiftHat != 3) || (uRole == 0 && uGiftHat < 0 && snowAmt > 0.02);
   float brimY = shapeCrownY(uShape) + 0.04 + rig.hatBounce;
 #endif
 
@@ -3293,7 +3293,7 @@ export function createMongleActorRig(params: MongleActorRigParams): MongleActorR
           : (ADMIRAL_HAT_CODE[hat] ?? QUAKER_DEFAULT_HAT_CODE);
         mat.uniforms["uGiftHat"]!.value = -1;
       } else {
-        const code = hat === null || hat === "none" ? -1 : (ADMIRAL_HAT_CODE[hat] ?? -1);
+        const code = hat === null ? -1 : (ADMIRAL_HAT_CODE[hat] ?? -1);
         mat.uniforms["uGiftHat"]!.value = code;
         if (code >= 0) {
           mat.uniforms["uHat"]!.value = code;

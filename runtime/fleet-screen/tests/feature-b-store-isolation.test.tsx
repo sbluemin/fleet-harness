@@ -1183,10 +1183,10 @@ describe("feature-b (다) store multi-server isolation", () => {
     expect(probe.current().snap.focusTodaySessions).toBe(0);
     expect(probe.current().snap.pinnedDestinations).toEqual([]);
     expect(probe.current().snap.operationFlag).toBeNull();
-    // B DOES inherit ALL 9 device preferences; server-backed admiralStyle resets on connection switch
+    // B DOES inherit ALL 8 device preferences; server-backed weatherMode & admiralStyle stay isolated per server
     expect(probe.current().snap.soundMuted).toBe(true);
     expect(probe.current().snap.bgmEnabled).toBe(true);
-    expect(probe.current().snap.weatherMode).toBe("rain");
+    expect(probe.current().snap.weatherMode).toBe("clear");
     expect(probe.current().snap.admiralStyle.hat).toBe("admiral");
     expect(probe.current().snap.auroraEnabled).toBe(false);
     expect(probe.current().snap.ambientChatCollapsed).toBe(true);
