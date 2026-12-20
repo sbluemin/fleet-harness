@@ -896,6 +896,7 @@
 }
 
 .commodore-map-dot {
+  background: var(--text-primary);
   width: 9px;
   height: 9px;
   border-radius: var(--radius-pill);
