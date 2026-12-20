@@ -7,7 +7,6 @@ import {
   COMPANION_BRIDGE_ACTIONS,
   DESKTOP_BRIDGE_ACTIONS_BY_NAME,
   DESKTOP_BRIDGE_EVENTS,
-  WORLD_COMMODORE_GIFTS_STORAGE_KEY,
   type CompanionChatBootstrapData,
   type CompanionOverlayBootstrapData,
   type CompanionWorkArea,
@@ -34,7 +33,6 @@ import type { CompanionPrefs, CompanionStateStore } from "../src/desktop-state.j
 import { installApplicationMenu } from "../src/menu.js";
 import {
   createOwnScreenController,
-  readHomeCommodoreGiftsFromStorage,
   toCompanionConnections,
   type OwnScreenChromePorts,
 } from "../src/own-screen-controller.js";
@@ -963,7 +961,6 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       workArea: { x: 0, y: 25, width: 1440, height: 875, scaleFactor: 2 },
       chatOpen: false,
       selectedCommodoreId: null,
-      commodoreGifts: {},
     };
     const chatBootstrap: CompanionChatBootstrapData = {
       schemaVersion: 1,
@@ -1011,7 +1008,6 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     expect(Object.keys(overlayApi.on!).sort()).toEqual([
       "companionAppearanceInvalidated",
       "companionChatTargetChanged",
-      "companionCommodoreGiftsChanged",
       "companionDisplayChanged",
       "companionLayoutCommand",
       "companionLocaleChanged",
@@ -1136,14 +1132,12 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     await expect(ipc.invokeCall(chatDoc, COMPANION_BRIDGE_ACTIONS.openExternal.name, { url: "https://github.com/sbluemin/fleet-harness" }))
       .resolves.toEqual({ ok: true });
 
-    // Event audience isolation: displayChanged, commodoreGiftsChanged & appearanceInvalidated reach ONLY companion-overlay; main topics never reach companion docs.
+    // Event audience isolation: displayChanged, appearanceInvalidated & pointerChanged reach ONLY companion-overlay; main topics never reach companion docs.
     bridge.emit("companion.displayChanged", { workArea: overlayBootstrap.workArea });
-    bridge.emit("companion.commodoreGiftsChanged", { commodoreGifts: { "comm-1": "crown" } });
     bridge.emit("companion.appearanceInvalidated", { kind: "avatarFuzz" });
     bridge.emit("companion.pointerChanged", { inside: true, x: 400, y: 300 });
     expect(overlayDoc.sent.map((m) => m.envelope.topic)).toEqual([
       "companion.displayChanged",
-      "companion.commodoreGiftsChanged",
       "companion.appearanceInvalidated",
       "companion.pointerChanged",
     ]);
@@ -1154,20 +1148,18 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     expect(mainDoc.sent.map((m) => m.envelope.topic)).toEqual(["connections.changed"]);
     expect(overlayDoc.sent.map((m) => m.envelope.topic)).toEqual([
       "companion.displayChanged",
-      "companion.commodoreGiftsChanged",
       "companion.appearanceInvalidated",
       "companion.pointerChanged",
     ]);
     expect(chatDoc.sent).toHaveLength(0);
 
     expect(DESKTOP_BRIDGE_EVENTS["companion.stateChanged"].audience).toEqual(["main", "companion-overlay", "companion-chat"]);
-    expect(DESKTOP_BRIDGE_EVENTS["companion.commodoreGiftsChanged"].audience).toEqual(["companion-overlay"]);
     expect(DESKTOP_BRIDGE_EVENTS["companion.appearanceInvalidated"].audience).toEqual(["companion-overlay"]);
     expect(DESKTOP_BRIDGE_EVENTS["companion.pointerChanged"].audience).toEqual(["companion-overlay"]);
     bridge.dispose();
   });
 
-  it("syncs only the sanitized home commodoreGifts preference to companion-overlay on bootstrap and live shell.storageSet", async () => {
+  it("delivers narrow appearance invalidation only to open companion-overlay and does not expose local commodoreGifts IPC", async () => {
     const ipc = createFakeIpcMain();
     const workArea: CompanionWorkArea = { x: 0, y: 0, width: 1440, height: 900, scaleFactor: 2 };
     const displays = createFakeDisplays(workArea);
@@ -1195,13 +1187,6 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       fileSystem: memFs,
       flushDelayMs: 0,
     });
-    deviceStorage.applyEntries([
-      {
-        key: `c:home-1:${WORLD_COMMODORE_GIFTS_STORAGE_KEY}`,
-        value: JSON.stringify({ "comm-a": "crown", "comm-invalid": "not-a-hat" }),
-      },
-      { key: "c:home-1:unrelated.secret", value: "must-not-appear" },
-    ]);
 
     let bridge: ScreenBridge | null = null;
     const controller = createCompanionController({
@@ -1210,7 +1195,6 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       initialLocale: "ko",
       initialTheme: "dark",
       initialHomeConnectionId: "home-1",
-      readHomeCommodoreGifts: (homeId) => readHomeCommodoreGiftsFromStorage(deviceStorage, homeId),
       displays: displays.source,
       createOverlayWindow: (area) => {
         const fake = createFakeOverlayWindow(area);
@@ -1258,45 +1242,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     controller.enter();
     const overlay = overlays[0]!;
     const overlayBootstrap = ipc.sendSyncBootstrap(overlay.webContents) as CompanionOverlayBootstrapData;
-    expect(overlayBootstrap.commodoreGifts).toEqual({ "comm-a": "crown" });
-
-    const beforeCount = overlay.webContents.sent.length;
-    // Unrelated key and non-home server key do NOT emit commodoreGiftsChanged.
-    await ipc.invokeCall(mainDoc, "shell.storageSet", {
-      entries: [
-        { key: "c:home-1:fleet.theWorld.villageBiomes.v1", value: JSON.stringify({ "comm-a": "sakura" }) },
-        { key: `c:remote-2:${WORLD_COMMODORE_GIFTS_STORAGE_KEY}`, value: JSON.stringify({ "comm-a": "explorer" }) },
-        { key: WORLD_COMMODORE_GIFTS_STORAGE_KEY, value: JSON.stringify({ "comm-a": "admiral" }) },
-      ],
-    });
-    expect(overlay.webContents.sent.slice(beforeCount)).toEqual([]);
-
-    // Live World gift update for home connection pushes sanitized map to overlay only.
-    await ipc.invokeCall(mainDoc, "shell.storageSet", {
-      entries: [
-        {
-          key: `c:home-1:${WORLD_COMMODORE_GIFTS_STORAGE_KEY}`,
-          value: JSON.stringify({ "comm-a": "explorer", "comm-b": "none", "comm-bad": "bogus" }),
-        },
-      ],
-    });
-    const pushed = overlay.webContents.sent.slice(beforeCount);
-    expect(pushed).toHaveLength(1);
-    expect(pushed[0]?.envelope).toEqual({
-      topic: "companion.commodoreGiftsChanged",
-      payload: { commodoreGifts: { "comm-a": "explorer", "comm-b": "none" } },
-    });
-
-    // Identical write does NOT emit a duplicate event.
-    await ipc.invokeCall(mainDoc, "shell.storageSet", {
-      entries: [
-        {
-          key: `c:home-1:${WORLD_COMMODORE_GIFTS_STORAGE_KEY}`,
-          value: JSON.stringify({ "comm-a": "explorer", "comm-b": "none" }),
-        },
-      ],
-    });
-    expect(overlay.webContents.sent.slice(beforeCount)).toHaveLength(1);
+    expect("commodoreGifts" in overlayBootstrap).toBe(false);
 
     // Narrow appearance invalidation reaches ONLY the open overlay and is suppressed once disabled/closed.
     const beforeInvalidate = overlay.webContents.sent.length;

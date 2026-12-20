@@ -3,10 +3,8 @@ import { MACOS_TRAFFIC_LIGHTS } from "@fleet-console/protocol/desktop/chrome";
 import {
   CHROME_BRIDGE_ACTIONS,
   POPUP_LAYER_SLOT_IDS,
-  WORLD_COMMODORE_GIFTS_STORAGE_KEY,
   bridgeRejectionError,
   isSrgbHexColor,
-  parseWorldCommodoreGiftsJson,
   sanitizeCompanionConnectionLabel,
   type BridgeAppUpdateState,
   type BridgeAppearanceInput,
@@ -14,7 +12,6 @@ import {
   type BridgeInsets,
   type BridgeManagedPrepareCaptureInput,
   type BridgeManagedPrepareCaptureResult,
-  type BridgeStorageEntry,
   type BridgeTitleBarCutouts,
   type BridgeWindowState,
   type ChromeBridgeActionName,
@@ -28,7 +25,6 @@ import {
   type DesktopBridgeCallerContext,
   type DesktopBridgeHandlers,
   type DetachedWindowBootstrapData,
-  type WorldCommodoreGifts,
 } from "../bridge/index.js";
 import type { ChromeBridgeWireHandlerMap } from "./browser-chrome-bridge/types.js";
 import type { CompanionController } from "./companion-controller.js";
@@ -72,28 +68,6 @@ export function toCompanionConnections(
     });
   }
   return result;
-}
-
-export function readHomeCommodoreGiftsFromStorage(
-  deviceStorage: Pick<DeviceStorage, "get">,
-  homeConnectionId: string | null,
-): WorldCommodoreGifts {
-  if (!homeConnectionId) return {};
-  const scopedKey = `c:${homeConnectionId}:${WORLD_COMMODORE_GIFTS_STORAGE_KEY}`;
-  return parseWorldCommodoreGiftsJson(deviceStorage.get(scopedKey));
-}
-
-function touchesHomeCommodoreGiftsStorageKey(
-  entries: readonly BridgeStorageEntry[],
-  homeConnectionId: string,
-): boolean {
-  const scopedKey = `c:${homeConnectionId}:${WORLD_COMMODORE_GIFTS_STORAGE_KEY}`;
-  for (let i = 0; i < entries.length; i += 1) {
-    if (entries[i]?.key === scopedKey) {
-      return true;
-    }
-  }
-  return false;
 }
 
 export function toBridgeAppUpdateState(snapshot: ShellUpdateSnapshot): BridgeAppUpdateState {
@@ -275,7 +249,6 @@ export type OwnScreenCompanionPort = Pick<
   | "finishDraft"
   | "setTheme"
   | "setLocale"
-  | "setCommodoreGifts"
 >;
 
 export type OwnScreenStreamSenderPort = Pick<
@@ -471,16 +444,7 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
       return { ok: true as const };
     },
 
-    "shell.storageSet": ({ entries }) => {
-      const result = deps.deviceStorage.applyEntries(entries);
-      if (result.ok && deps.companion) {
-        const homeId = deps.companion.getState().homeConnectionId ?? deps.connections?.registry.homeId() ?? null;
-        if (homeId !== null && touchesHomeCommodoreGiftsStorageKey(entries, homeId)) {
-          deps.companion.setCommodoreGifts(readHomeCommodoreGiftsFromStorage(deps.deviceStorage, homeId));
-        }
-      }
-      return result;
-    },
+    "shell.storageSet": ({ entries }) => deps.deviceStorage.applyEntries(entries),
 
     "shell.openLocalPath": async ({ path: file }) => {
       const rejected = { ok: false, reason: "unsupported" } as const;
@@ -1085,7 +1049,6 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
         workArea: { x: 0, y: 0, width: 1280, height: 720, scaleFactor: 1 },
         chatOpen: false,
         selectedCommodoreId: null,
-        commodoreGifts: readHomeCommodoreGiftsFromStorage(deps.deviceStorage, homeConnectionId),
       };
     },
 

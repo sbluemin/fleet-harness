@@ -1,12 +1,17 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type MouseEvent } from "react";
 import {
+  DEFAULT_WORLD_WEATHER_MODE,
+  WORLD_WEATHER_MODES,
+  isWorldWeatherMode,
+  type WorldWeatherMode,
+} from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
+import {
   WORLD_ADMIRAL_HATS,
   isWorldAdmiralHat,
   type WorldAdmiralHat,
 } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import {
   COMPANION_ADMIRAL_ACTOR_ID,
-  buildCompanionActorKey,
   DEFAULT_COMPANION_BEHAVIOR_PREFERENCES,
   type Companion3dRuntimeHandle,
   type CompanionCommandReactionKind,
@@ -67,6 +72,13 @@ const GIFT_HAT_LABELS: Readonly<Record<WorldAdmiralHat, { readonly ko: string; r
   explorer: { ko: "탐험가 모자", en: "Explorer Hat" },
   flower_crown: { ko: "들꽃 화관", en: "Wildflower Crown" },
   none: { ko: "모자 없음", en: "No Hat" },
+};
+
+const WEATHER_MODE_LABELS: Readonly<Record<WorldWeatherMode, { readonly ko: string; readonly en: string }>> = {
+  clear: { ko: "맑음", en: "Clear" },
+  sakura: { ko: "벚꽃", en: "Sakura" },
+  rain: { ko: "비", en: "Rain" },
+  snow: { ko: "눈 (산타모자)", en: "Snow (Santa Hat)" },
 };
 
 const HARNESS_ROAM_SEED = 0x5f3759df;
@@ -131,6 +143,8 @@ export function HarnessApp() {
     () => roster.commodores[1]?.commodoreId ?? roster.commodores[0]?.commodoreId ?? "",
   );
   const [injectedStates, setInjectedStates] = useState<Readonly<Record<string, HarnessCommodoreStateKind>>>({});
+  const [injectedGifts, setInjectedGifts] = useState<Readonly<Record<string, WorldAdmiralHat>>>({});
+  const [weatherMode, setWeatherMode] = useState<WorldWeatherMode>(DEFAULT_WORLD_WEATHER_MODE);
 
   const [bridgeSnapshot, setBridgeSnapshot] = useState<HarnessBridgeSnapshot>({
     lastConsoleTarget: null,
@@ -141,7 +155,6 @@ export function HarnessApp() {
     chatAnchor: null,
     pointerPassthrough: true,
     lastExternalPointer: null,
-    commodoreGifts: {},
     actorPositions: {},
     preferences: { ...DEFAULT_COMPANION_BEHAVIOR_PREFERENCES },
     displays: [],
@@ -459,15 +472,22 @@ export function HarnessApp() {
   };
 
   const setTargetGift = (value: string): void => {
-    const bridge = bridgeRef.current;
-    if (!bridge || !targetCommodoreId || (value !== "" && !isWorldAdmiralHat(value))) return;
-    const homeConnId = bridge.bridge.bootstrap.homeConnectionId ?? "companion-harness-local";
-    const giftKey = buildCompanionActorKey(homeConnId, targetCommodoreId);
-    const next = { ...bridge.getSnapshot().commodoreGifts };
-    delete next[targetCommodoreId];
-    if (value === "") delete next[giftKey];
-    else next[giftKey] = value;
-    bridge.emitCommodoreGiftsChanged(next);
+    const transport = transportRef.current;
+    if (!transport || !targetCommodoreId || (value !== "" && !isWorldAdmiralHat(value))) return;
+    const nextHat: WorldAdmiralHat | null = value === "" ? null : value;
+    transport.setCommodoreGiftHat(targetCommodoreId, nextHat);
+    setInjectedGifts((prev) => {
+      const next = { ...prev };
+      if (nextHat === null) delete next[targetCommodoreId];
+      else next[targetCommodoreId] = nextHat;
+      return next;
+    });
+  };
+
+  const handleWeatherModeChange = (value: string): void => {
+    if (!isWorldWeatherMode(value) || !transportRef.current) return;
+    transportRef.current.setWeatherMode(value);
+    setWeatherMode(value);
   };
 
   const handleSelectCommodore = (commodoreId: string): void => {
@@ -506,6 +526,8 @@ export function HarnessApp() {
     setReplayArmed(false);
     setReplayOutcome(null);
     setInjectedStates({});
+    setInjectedGifts({});
+    setWeatherMode(DEFAULT_WORLD_WEATHER_MODE);
     setTargetCommodoreId(
       activeRoster.commodores[1]?.commodoreId ?? activeRoster.commodores[0]?.commodoreId ?? "",
     );
@@ -573,8 +595,7 @@ export function HarnessApp() {
   const activeTargetState: HarnessCommodoreStateKind = injectedStates[targetCommodoreId] ?? "idle";
   const activeHomeConnId = bridgeRef.current?.bridge.bootstrap.homeConnectionId ?? "companion-harness-local";
   const activeTargetGift: WorldAdmiralHat | undefined = targetCommodoreId
-    ? (bridgeSnapshot.commodoreGifts[buildCompanionActorKey(activeHomeConnId, targetCommodoreId)]
-      ?? bridgeSnapshot.commodoreGifts[targetCommodoreId])
+    ? injectedGifts[targetCommodoreId]
     : undefined;
 
   return (
@@ -988,6 +1009,20 @@ export function HarnessApp() {
             </button>
           </div>
           <label className="companion-harness-field">
+            <span>{isKo ? "월드 날씨" : "World Weather"}</span>
+            <select
+              data-testid="harness-weather-select"
+              value={weatherMode}
+              onChange={(event) => handleWeatherModeChange(event.target.value)}
+            >
+              {WORLD_WEATHER_MODES.map((mode) => (
+                <option key={mode} value={mode}>
+                  {isKo ? WEATHER_MODE_LABELS[mode].ko : WEATHER_MODE_LABELS[mode].en} ({mode})
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="companion-harness-field">
             <span>{isKo ? "선물 / 모자" : "Gift / Hat"}</span>
             <select
               data-testid="harness-gift-select"
@@ -1180,7 +1215,7 @@ export function HarnessApp() {
           <ul className="companion-harness-log" data-testid="harness-actors-status">
             {perfStats && perfStats.actors.length > 0 ? (
               perfStats.actors.map((actor) => {
-                const actorGift = bridgeSnapshot.commodoreGifts[actor.commodoreId];
+                const actorGift = actor.hat ?? undefined;
                 return (
                   <li
                     key={actor.actorKey ?? actor.commodoreId}
@@ -1189,11 +1224,14 @@ export function HarnessApp() {
                     data-state={actor.state}
                     data-behavior={actor.behaviorKind}
                     data-reaction={actor.reactionKind ?? ""}
+                    data-hat={actor.hat ?? ""}
+                    data-weather={actor.weatherMode ?? ""}
                   >
                     <strong>{actor.name}</strong> ({actor.commodoreId}) ·{" "}
                     {actor.moving ? "moving" : "idle"} · {actor.behaviorKind} · state={actor.state}
                     {actor.reactionKind ? ` · reaction=${actor.reactionKind}` : ""}
-                    {actorGift ? ` · gift=${actorGift}` : ""} · {actor.worldAnim}/{actor.expression} ·
+                    {actorGift ? ` · gift=${actorGift}` : ""}
+                    {actor.weatherMode ? ` · weather=${actor.weatherMode}` : ""} · {actor.worldAnim}/{actor.expression} ·
                     hit=({Math.round(actor.hitX)},{Math.round(actor.hitY)})
                   </li>
                 );

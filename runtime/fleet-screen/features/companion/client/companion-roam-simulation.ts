@@ -1958,6 +1958,7 @@ export function createCompanionRoamSimulation(
             || prev.tone !== spec.tone
             || prev.quaker !== spec.quaker
             || prev.hat !== spec.hat
+            || prev.weatherMode !== spec.weatherMode
             || prev.state !== spec.state
             || prev.activity !== spec.activity
             || prev.workStep !== spec.workStep

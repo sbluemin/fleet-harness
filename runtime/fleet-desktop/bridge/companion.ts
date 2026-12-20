@@ -9,15 +9,10 @@
  */
 
 import {
-  areWorldCommodoreGiftsEqual,
   isCompanionAppearanceInvalidationKind,
   isWorldAdmiralHat,
-  parseWorldCommodoreGiftsJson,
-  sanitizeWorldCommodoreGifts,
-  WORLD_COMMODORE_GIFTS_STORAGE_KEY,
   type CompanionAppearanceInvalidationKind,
   type WorldAdmiralHat,
-  type WorldCommodoreGifts,
 } from "@fleet-console/protocol/features/workspace/shared/avatars";
 
 import type { CompanionResumeRequest, ConversationPosition } from "@fleet-console/protocol/desktop/companion-resume";
@@ -32,15 +27,10 @@ import {
 } from "./shell.js";
 
 export {
-  areWorldCommodoreGiftsEqual,
   isCompanionAppearanceInvalidationKind,
   isWorldAdmiralHat,
-  parseWorldCommodoreGiftsJson,
-  sanitizeWorldCommodoreGifts,
-  WORLD_COMMODORE_GIFTS_STORAGE_KEY,
   type CompanionAppearanceInvalidationKind,
   type WorldAdmiralHat,
-  type WorldCommodoreGifts,
 };
 
 export interface CompanionWorkArea {
@@ -261,8 +251,6 @@ export interface CompanionOverlayBootstrapData {
   readonly selectedAdmiral?: boolean;
   readonly selectedCommodoreId: string | null;
   readonly selectedConnectionId?: string | null;
-  /** 홈 서버 스코프 사령관 선물 모자 선호(읽기 전용, 전역 storage dump 금지). */
-  readonly commodoreGifts: WorldCommodoreGifts;
   /** 사령관별 저장된 드래그/스냅 위치(정규화 비율 0..1). */
   readonly actorPositions?: Readonly<Record<string, CompanionSavedActorPosition>>;
   /** 우클릭/트레이 활동성·이동 범위·상호작용 영속 선호. */
@@ -1004,15 +992,6 @@ export const COMPANION_BRIDGE_EVENTS = {
     subscribeMethod: "companionLocaleChanged",
     audience: ["companion-overlay", "companion-chat"],
   } as BridgeEventSpec<"companion.localeChanged", "companionLocaleChanged", { readonly locale: string }>,
-  "companion.commodoreGiftsChanged": {
-    topic: "companion.commodoreGiftsChanged",
-    subscribeMethod: "companionCommodoreGiftsChanged",
-    audience: ["companion-overlay"],
-  } as BridgeEventSpec<
-    "companion.commodoreGiftsChanged",
-    "companionCommodoreGiftsChanged",
-    { readonly commodoreGifts: WorldCommodoreGifts }
-  >,
   "companion.appearanceInvalidated": {
     topic: "companion.appearanceInvalidated",
     subscribeMethod: "companionAppearanceInvalidated",
@@ -1113,7 +1092,6 @@ export interface CompanionOverlayPreloadApi {
     companionChatTargetChanged(listener: (payload: CompanionChatTarget) => void): () => void;
     companionThemeChanged(listener: (payload: { readonly theme: "dark" | "light" }) => void): () => void;
     companionLocaleChanged(listener: (payload: { readonly locale: string }) => void): () => void;
-    companionCommodoreGiftsChanged(listener: (payload: { readonly commodoreGifts: WorldCommodoreGifts }) => void): () => void;
     companionAppearanceInvalidated(listener: (payload: { readonly kind: CompanionAppearanceInvalidationKind }) => void): () => void;
     companionPointerChanged(listener: (payload: CompanionOverlayPointerState) => void): () => void;
     companionRoomAnchorRequested(listener: (payload: CompanionRoomAnchorRequest) => void): () => void;

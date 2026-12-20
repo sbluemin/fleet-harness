@@ -3,14 +3,12 @@ import type { CompanionResumeRequest, ConversationPosition } from "@fleet-consol
 import type { Display, Screen } from "electron";
 
 import {
-  areWorldCommodoreGiftsEqual,
   DEFAULT_COMPANION_BEHAVIOR_PREFERENCES,
   DEFAULT_COMPANION_SHORTCUT_ACCELERATOR,
   formatCompanionActorPositionKey,
   isValidCompanionShortcutAccelerator,
   normalizeCompanionBehaviorPreferences,
   sanitizeCompanionConnectionLabel,
-  sanitizeWorldCommodoreGifts,
   type CompanionAnchor,
   type CompanionAppearanceInvalidationKind,
   type CompanionBehaviorPreferences,
@@ -36,7 +34,6 @@ import {
   type CompanionShortcutStatus,
   type CompanionStateSnapshot,
   type CompanionWorkArea,
-  type WorldCommodoreGifts,
 } from "../bridge/companion.js";
 import { isValidConnectionId } from "../bridge/connections.js";
 import { DESKTOP_COMPANION_CHAT_URL, DESKTOP_COMPANION_OVERLAY_URL } from "./app-scheme.js";
@@ -161,8 +158,6 @@ export interface CompanionControllerDeps {
   readonly initialHomeConnectionId: string | null;
   readonly initialConnections?: readonly CompanionConnectionDescriptor[];
   readonly initialMainWindowVisible?: boolean;
-  readonly initialCommodoreGifts?: WorldCommodoreGifts;
-  readonly readHomeCommodoreGifts?: (homeConnectionId: string | null) => WorldCommodoreGifts;
   readonly displays: CompanionDisplaySource;
   readonly createOverlayWindow: (workArea: CompanionWorkArea) => CompanionOverlayWindowLike;
   readonly createChatWindow: (bounds: CompanionBounds, theme: "dark" | "light") => CompanionChatWindowLike;
@@ -242,7 +237,6 @@ export interface CompanionController {
   setOnBattery(onBattery: boolean): void;
   /** OS 네이티브 확인 대화상자 표시 중 컴패니언 채팅 창의 alwaysOnTop을 일시 낮춰 가림을 방지한다. */
   withNativeDialogFocusGuard<T>(work: () => Promise<T>): Promise<T>;
-  setCommodoreGifts(gifts: WorldCommodoreGifts): void;
   /** 열린 컴패니언 오버레이가 해당 홈 원천(`avatarFuzz` 또는 `avatars`)만 다시 읽도록 무효화 신호를 보낸다. */
   invalidateAppearance(kind: CompanionAppearanceInvalidationKind): void;
   /** 명시적 종료·업데이트 재시작 직전에 호출한다. 모든 컴패니언 창을 close guard 없이 즉시 파기한다. */
@@ -591,9 +585,6 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     homeConnectionId,
   );
   let mainWindowVisible = deps.initialMainWindowVisible ?? true;
-  let commodoreGifts: WorldCommodoreGifts = sanitizeWorldCommodoreGifts(
-    deps.initialCommodoreGifts ?? deps.readHomeCommodoreGifts?.(homeConnectionId) ?? {},
-  );
 
   const resolveAllowedConnectionId = (requested?: string | null): string | null => {
     if (requested !== undefined && requested !== null) {
@@ -1869,7 +1860,6 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         selectedCommodoreId,
         selectedAdmiral,
         selectedConnectionId,
-        commodoreGifts: { ...commodoreGifts },
         ...(Object.keys(actorPositions).length > 0 ? { actorPositions: { ...actorPositions } } : {}),
         preferences: effectivePreferences(),
         batteryStillActive: isBatteryStillActive(),
@@ -2293,13 +2283,6 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       homeConnectionId = connectionId;
       connections = normalizeCompanionConnections(connections, homeConnectionId);
       emitStateChanged();
-      if (deps.readHomeCommodoreGifts) {
-        const nextGifts = sanitizeWorldCommodoreGifts(deps.readHomeCommodoreGifts(homeConnectionId));
-        if (!areWorldCommodoreGiftsEqual(commodoreGifts, nextGifts)) {
-          commodoreGifts = nextGifts;
-          deps.getBridge()?.emit("companion.commodoreGiftsChanged", { commodoreGifts: { ...commodoreGifts } });
-        }
-      }
       if (chatOpen) {
         emitChatTargetChanged();
       }
@@ -2397,13 +2380,6 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
           }
         }
       }
-    },
-
-    setCommodoreGifts(nextGifts: WorldCommodoreGifts): void {
-      const sanitized = sanitizeWorldCommodoreGifts(nextGifts);
-      if (areWorldCommodoreGiftsEqual(commodoreGifts, sanitized)) return;
-      commodoreGifts = sanitized;
-      deps.getBridge()?.emit("companion.commodoreGiftsChanged", { commodoreGifts: { ...commodoreGifts } });
     },
 
     invalidateAppearance(kind: CompanionAppearanceInvalidationKind): void {

@@ -85,7 +85,6 @@ const COMPANION_OVERLAY_TOPICS: ReadonlyArray<{ readonly topic: string; readonly
   { topic: COMPANION_BRIDGE_EVENTS["companion.chatTargetChanged"].topic, method: COMPANION_BRIDGE_EVENTS["companion.chatTargetChanged"].subscribeMethod },
   { topic: COMPANION_BRIDGE_EVENTS["companion.themeChanged"].topic, method: COMPANION_BRIDGE_EVENTS["companion.themeChanged"].subscribeMethod },
   { topic: COMPANION_BRIDGE_EVENTS["companion.localeChanged"].topic, method: COMPANION_BRIDGE_EVENTS["companion.localeChanged"].subscribeMethod },
-  { topic: COMPANION_BRIDGE_EVENTS["companion.commodoreGiftsChanged"].topic, method: COMPANION_BRIDGE_EVENTS["companion.commodoreGiftsChanged"].subscribeMethod },
   { topic: COMPANION_BRIDGE_EVENTS["companion.appearanceInvalidated"].topic, method: COMPANION_BRIDGE_EVENTS["companion.appearanceInvalidated"].subscribeMethod },
   { topic: COMPANION_BRIDGE_EVENTS["companion.pointerChanged"].topic, method: COMPANION_BRIDGE_EVENTS["companion.pointerChanged"].subscribeMethod },
   { topic: COMPANION_BRIDGE_EVENTS["companion.roomAnchorRequested"].topic, method: COMPANION_BRIDGE_EVENTS["companion.roomAnchorRequested"].subscribeMethod },

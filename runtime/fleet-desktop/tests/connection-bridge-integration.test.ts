@@ -667,7 +667,6 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       "chrome.snapshot",
       "companion.appearanceInvalidated",
       "companion.chatTargetChanged",
-      "companion.commodoreGiftsChanged",
       "companion.displayChanged",
       "companion.focusCommodore",
       "companion.layoutCommand",
@@ -1596,7 +1595,6 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
     });
     bridge.emit("companion.themeChanged", { theme: "dark" });
     bridge.emit("companion.localeChanged", { locale: "ko" });
-    bridge.emit("companion.commodoreGiftsChanged", { commodoreGifts: { "comm-1": "crown" } });
     bridge.emit("companion.appearanceInvalidated", { kind: "avatarFuzz" });
     bridge.emit("companion.pointerChanged", { inside: true, x: 240, y: 180 });
     bridge.emit("companion.focusCommodore", { commodoreId: "f2878677-5f2f-4c08-859f-06731367fe32" });

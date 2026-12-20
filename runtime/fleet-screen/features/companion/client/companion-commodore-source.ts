@@ -29,11 +29,21 @@ import {
 import {
   AVATARS_API_PATH,
   DEFAULT_AVATAR_FUZZ,
+  isWorldAdmiralHat,
   sanitizeAvatarBook,
   sanitizeAvatarFuzz,
   type AvatarBook,
   type CompanionAppearanceInvalidationKind,
 } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import {
+  DEFAULT_WORLD_WEATHER_MODE,
+  THE_WORLD_CHANNEL,
+  THE_WORLD_STATE_PATH,
+  sanitizeWorldWeatherMode,
+  type TheWorldEvent,
+  type TheWorldStateResponse,
+  type WorldWeatherMode,
+} from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
 import {
   APPROVAL_CHANNEL,
   APPROVAL_LIST_ROUTE,
@@ -100,6 +110,7 @@ export interface CompanionCommodoreSourceOptions {
   readonly transport: CompanionHostTransport;
   readonly locale?: string | undefined;
   readonly visible?: boolean | undefined;
+  /** @deprecated 레거시 테스트 호환용 폴백(런타임은 서버 `world.giftHat`을 유일한 원천으로 사용). */
   readonly commodoreGifts?: WorldCommodoreGifts | undefined;
   readonly setTimeoutImpl?: typeof globalThis.setTimeout | undefined;
   readonly clearTimeoutImpl?: typeof globalThis.clearTimeout | undefined;
@@ -118,6 +129,7 @@ export interface CompanionCommodoreSource {
   setConnections(connections: readonly CompanionConnectionDescriptor[] | undefined): void;
   setLocale(locale: string): void;
   setVisible(visible: boolean): void;
+  /** @deprecated 레거시 테스트 호환용 폴백(런타임은 서버 `world.giftHat`을 유일한 원천으로 사용). */
   setCommodoreGifts(gifts: WorldCommodoreGifts | null | undefined): void;
   /** 해당 외형 원천(`avatarFuzz` 또는 `avatars`)이 성공 저장됐을 때 그 원천만 다시 읽는다. */
   invalidateAppearance(kind: CompanionAppearanceInvalidationKind): void;
@@ -146,6 +158,10 @@ interface ConnectionBucket {
   descriptor: CompanionConnectionDescriptor;
   generation: number;
   commodores: ConsoleCommodoreSummary[];
+  weatherMode: WorldWeatherMode;
+  worldStateFetchSeq: number;
+  readonly giftHatByCommodoreId: Map<string, WorldAdmiralHat>;
+  readonly worldSseVersionByCommodoreId: Map<string, number>;
   avatarBook: AvatarBook | null;
   avatarLoadedAt: number;
   avatarFetchSeq: number;
@@ -228,12 +244,18 @@ export function projectCommodoresToCompanionActors(
   approvalCountsByCommodoreId?: ReadonlyMap<string, number>,
   connectionMeta?: { readonly kind?: CompanionConnectionKind | undefined; readonly label?: string | undefined },
   lastCommandReactionByCommodoreId?: ReadonlyMap<string, CompanionCommandReactionEvent>,
+  weatherMode: WorldWeatherMode = DEFAULT_WORLD_WEATHER_MODE,
 ): readonly CompanionCommodore[] {
   const actors: CompanionCommodore[] = [];
   const isRemoteConnection = connectionMeta?.kind !== undefined && connectionMeta.kind !== "home";
   const scopedGifts: Record<string, WorldAdmiralHat> = {};
   for (let i = 0; i < commodores.length; i += 1) {
-    const cid = commodores[i]!.commodoreId;
+    const row = commodores[i]!;
+    const cid = row.commodoreId;
+    if (isWorldAdmiralHat(row.world?.giftHat)) {
+      scopedGifts[cid] = row.world.giftHat;
+      continue;
+    }
     const compositeKey = buildCompanionActorKey(connectionId, cid);
     const gift = commodoreGifts[compositeKey] ?? (!isRemoteConnection ? commodoreGifts[cid] : undefined);
     if (gift !== undefined) scopedGifts[cid] = gift;
@@ -263,6 +285,7 @@ export function projectCommodoresToCompanionActors(
       approvalCount,
       hasObjectiveAttention,
       hasErrorState,
+      weatherMode,
       ...(lastCommandReaction ? { lastCommandReaction } : {}),
     });
   }
@@ -408,6 +431,10 @@ function createConnectionBucket(descriptor: CompanionConnectionDescriptor): Conn
     descriptor,
     generation: 0,
     commodores: [],
+    weatherMode: DEFAULT_WORLD_WEATHER_MODE,
+    worldStateFetchSeq: 0,
+    giftHatByCommodoreId: new Map(),
+    worldSseVersionByCommodoreId: new Map(),
     avatarBook: null,
     avatarLoadedAt: 0,
     avatarFetchSeq: 0,
@@ -460,7 +487,7 @@ export function createCompanionCommodoreSource(
   let disposed = false;
 
   let avatarFuzz: number = DEFAULT_AVATAR_FUZZ;
-  let commodoreGifts: WorldCommodoreGifts = sanitizeWorldCommodoreGifts(options.commodoreGifts);
+  let legacyFallbackGifts: WorldCommodoreGifts = sanitizeWorldCommodoreGifts(options.commodoreGifts);
   const buckets = new Map<string, ConnectionBucket>();
   let connectionOrder: string[] = [];
   let currentActors: readonly CompanionActorSpec[] = [];
@@ -516,11 +543,15 @@ export function createCompanionCommodoreSource(
   const disposeBucket = (bucket: ConnectionBucket): void => {
     rooms?.remove(bucket.descriptor.id);
     bucket.generation += 1;
+    bucket.worldStateFetchSeq += 1;
     bucket.avatarFetchSeq += 1;
     bucket.settingsFetchSeq += 1;
     clearBucketTimers(bucket);
     stopBucketEvents(bucket);
     bucket.commodores = [];
+    bucket.weatherMode = DEFAULT_WORLD_WEATHER_MODE;
+    bucket.giftHatByCommodoreId.clear();
+    bucket.worldSseVersionByCommodoreId.clear();
     bucket.avatarBook = null;
     bucket.pendingAsks.clear();
     bucket.openAsksByCommodoreId.clear();
@@ -613,17 +644,29 @@ export function createCompanionCommodoreSource(
         asks = new Map(asks);
         for (const [id, count] of delegated) asks.set(id, Math.max(count, asks.get(id) ?? 0));
       }
+      const bucketGifts: Record<string, WorldAdmiralHat> = {};
+      for (const [cid, hat] of bucket.giftHatByCommodoreId.entries()) {
+        bucketGifts[buildCompanionActorKey(bucket.descriptor.id, cid)] = hat;
+      }
+      if (bucket.descriptor.kind === "home") {
+        for (const [key, hat] of Object.entries(legacyFallbackGifts)) {
+          if (bucketGifts[key] === undefined && bucketGifts[buildCompanionActorKey(bucket.descriptor.id, key)] === undefined) {
+            bucketGifts[key] = hat;
+          }
+        }
+      }
       const projected = projectCommodoresToCompanionActors(
         bucket.descriptor.id,
         bucket.commodores,
         bucket.avatarBook,
         asks,
         locale,
-        commodoreGifts,
+        bucketGifts,
         bucket.objectiveSignalsByCommodoreId,
         bucket.approvalCountsByCommodoreId,
         { kind: bucket.descriptor.kind, label: bucket.descriptor.label },
         bucket.lastCommandReactionByCommodoreId,
+        bucket.weatherMode,
       );
       for (let i = 0; i < projected.length; i += 1) {
         next.push(projected[i]!);
@@ -648,6 +691,63 @@ export function createCompanionCommodoreSource(
     if (nextFuzz === avatarFuzz) return;
     avatarFuzz = nextFuzz;
     options.onAvatarFuzzChanged?.(avatarFuzz);
+  };
+
+  const applyBucketGiftHat = (
+    bucket: ConnectionBucket,
+    commodoreId: string,
+    rawHat: unknown,
+  ): boolean => {
+    const nextHat = isWorldAdmiralHat(rawHat) ? rawHat : null;
+    const prevHat = bucket.giftHatByCommodoreId.get(commodoreId) ?? null;
+    if (nextHat === null) {
+      bucket.giftHatByCommodoreId.delete(commodoreId);
+    } else {
+      bucket.giftHatByCommodoreId.set(commodoreId, nextHat);
+    }
+    let rowChanged = false;
+    bucket.commodores = bucket.commodores.map((row) => {
+      if (row.commodoreId !== commodoreId) return row;
+      const currentRowHat = isWorldAdmiralHat(row.world?.giftHat) ? row.world.giftHat : null;
+      if (currentRowHat === nextHat) return row;
+      rowChanged = true;
+      return {
+        ...row,
+        world: nextHat !== null ? { giftHat: nextHat } : { giftHat: null },
+      };
+    });
+    return prevHat !== nextHat || rowChanged;
+  };
+
+  const fetchWorldState = async (bucket: ConnectionBucket, gen: number): Promise<void> => {
+    const seq = ++bucket.worldStateFetchSeq;
+    try {
+      const response = await transport.request(bucket.descriptor.id, THE_WORLD_STATE_PATH, {
+        method: "GET",
+        headers: { Accept: "application/json" },
+      });
+      if (!isBucketActive(bucket, gen) || seq !== bucket.worldStateFetchSeq) return;
+      if (!response.ok || response.headers.get(RELAY_ERROR_HEADER)) {
+        if (bucket.weatherMode !== DEFAULT_WORLD_WEATHER_MODE) {
+          bucket.weatherMode = DEFAULT_WORLD_WEATHER_MODE;
+          if (bucket.commodores.length > 0) emitActors();
+        }
+        return;
+      }
+      const payload = (await response.json()) as Partial<TheWorldStateResponse>;
+      if (!isBucketActive(bucket, gen) || seq !== bucket.worldStateFetchSeq) return;
+      const nextMode = sanitizeWorldWeatherMode(payload?.state?.weatherMode, DEFAULT_WORLD_WEATHER_MODE);
+      if (bucket.weatherMode !== nextMode) {
+        bucket.weatherMode = nextMode;
+        if (bucket.commodores.length > 0) emitActors();
+      }
+    } catch {
+      if (!isBucketActive(bucket, gen) || seq !== bucket.worldStateFetchSeq) return;
+      if (bucket.weatherMode !== DEFAULT_WORLD_WEATHER_MODE) {
+        bucket.weatherMode = DEFAULT_WORLD_WEATHER_MODE;
+        if (bucket.commodores.length > 0) emitActors();
+      }
+    }
   };
 
   const fetchAvatars = async (bucket: ConnectionBucket, gen: number): Promise<void> => {
@@ -786,6 +886,7 @@ export function createCompanionCommodoreSource(
       if (!isBucketActive(bucket, gen)) return;
       if (!force && bucket.asksHydratedIds.has(row.commodoreId)) return;
       const startVersion = bucket.asksSseVersionByCommodoreId.get(row.commodoreId) ?? 0;
+      const startWorldVersion = bucket.worldSseVersionByCommodoreId.get(row.commodoreId) ?? 0;
       try {
         const response = await transport.request(bucket.descriptor.id, COMMODORE_STATE_API_PATH, {
           method: "POST",
@@ -800,12 +901,25 @@ export function createCompanionCommodoreSource(
         const payload: unknown = await response.json();
         if (!isBucketActive(bucket, gen)) return;
         bucket.asksHydratedIds.add(row.commodoreId);
+        // 조회 중 SSE world 이벤트가 먼저 도착했다면 최신 SSE 값을 덮어쓰지 않는다.
+        const stateObj = (payload as { state?: { asks?: CommodoreAsk[]; world?: { giftHat?: unknown } } }).state;
+        if (
+          stateObj
+          && typeof stateObj === "object"
+          && "world" in stateObj
+          && stateObj.world !== undefined
+          && (bucket.worldSseVersionByCommodoreId.get(row.commodoreId) ?? 0) === startWorldVersion
+        ) {
+          if (applyBucketGiftHat(bucket, row.commodoreId, stateObj.world?.giftHat)) {
+            changed = true;
+          }
+        }
         // 조회 중 SSE asks 이벤트가 먼저 도착했다면 최신 SSE 값을 덮어쓰지 않는다.
         if ((bucket.asksSseVersionByCommodoreId.get(row.commodoreId) ?? 0) !== startVersion) return;
         const openCount = extractOpenAsksCountFromStateView(payload);
         if (openCount === null) return;
         const prev = bucket.openAsksByCommodoreId.get(row.commodoreId) ?? 0;
-        const asks = (payload as { state?: { asks?: CommodoreAsk[] } }).state?.asks;
+        const asks = stateObj?.asks;
         if (openCount && Array.isArray(asks)) bucket.pendingAsks.set(row.commodoreId, asks.filter(ask => ask && !ask.settled));
         else bucket.pendingAsks.delete(row.commodoreId);
         if (prev !== openCount || openCount > 0) {
@@ -920,6 +1034,8 @@ export function createCompanionCommodoreSource(
         bucket.listRefreshForceAgain = false;
         currentForce = false;
         if (!isBucketActive(bucket, gen)) return;
+        const worldStateTask = fetchWorldState(bucket, gen);
+        const startWorldVersions = new Map(bucket.worldSseVersionByCommodoreId);
         try {
           const response = await transport.request(bucket.descriptor.id, COMMODORE_ROUTES.list, {
             method: "POST",
@@ -930,17 +1046,36 @@ export function createCompanionCommodoreSource(
             body: "{}",
           });
           if (!isBucketActive(bucket, gen)) return;
-          if (!response.ok || response.headers.get(RELAY_ERROR_HEADER)) return;
+          if (!response.ok || response.headers.get(RELAY_ERROR_HEADER)) {
+            await worldStateTask;
+            return;
+          }
           const payload = (await response.json()) as Partial<CommodoreListResponse>;
           if (!isBucketActive(bucket, gen)) return;
           const rawList = Array.isArray(payload?.commodores) ? payload.commodores : [];
-          bucket.commodores = rawList.filter(isCommodoreSummaryLike);
+          bucket.commodores = rawList.filter(isCommodoreSummaryLike).map((row) => {
+            const sseVersion = bucket.worldSseVersionByCommodoreId.get(row.commodoreId) ?? 0;
+            const startVersion = startWorldVersions.get(row.commodoreId) ?? 0;
+            if (sseVersion !== startVersion) {
+              const liveHat = bucket.giftHatByCommodoreId.get(row.commodoreId) ?? null;
+              return { ...row, world: { giftHat: liveHat } };
+            }
+            const summaryHat = isWorldAdmiralHat(row.world?.giftHat) ? row.world.giftHat : null;
+            if (summaryHat !== null) {
+              bucket.giftHatByCommodoreId.set(row.commodoreId, summaryHat);
+            } else {
+              bucket.giftHatByCommodoreId.delete(row.commodoreId);
+            }
+            return row;
+          });
           const validIds = new Set(bucket.commodores.map((row) => row.commodoreId));
           const pruneByValidIds = (collection: { keys(): IterableIterator<string>; delete(key: string): boolean }) => {
             for (const key of [...collection.keys()]) {
               if (!validIds.has(key)) collection.delete(key);
             }
           };
+          pruneByValidIds(bucket.giftHatByCommodoreId);
+          pruneByValidIds(bucket.worldSseVersionByCommodoreId);
           pruneByValidIds(bucket.pendingAsks);
           pruneByValidIds(bucket.openAsksByCommodoreId);
           pruneByValidIds(bucket.asksSseVersionByCommodoreId);
@@ -953,10 +1088,12 @@ export function createCompanionCommodoreSource(
           recomputeApprovalCounts(bucket);
           emitActors();
           await Promise.all([
+            worldStateTask,
             hydrateOpenAsksForCommodores(bucket, gen, bucket.commodores, shouldForce),
             hydrateObjectivesForCommodores(bucket, gen, bucket.commodores, shouldForce),
           ]);
         } catch {
+          await worldStateTask;
           // 일시적 연결 오류 시 마지막 정상 목록을 유지하고 SSE 재연결 시 재조회한다.
         }
         currentForce = bucket.listRefreshForceAgain;
@@ -985,6 +1122,8 @@ export function createCompanionCommodoreSource(
     if (ev.op === "removing" || ev.op === "removed") {
       const prevLen = bucket.commodores.length;
       bucket.commodores = bucket.commodores.filter((row) => row.commodoreId !== ev.commodoreId);
+      bucket.giftHatByCommodoreId.delete(ev.commodoreId);
+      bucket.worldSseVersionByCommodoreId.delete(ev.commodoreId);
       bucket.pendingAsks.delete(ev.commodoreId);
       bucket.openAsksByCommodoreId.delete(ev.commodoreId);
       bucket.asksSseVersionByCommodoreId.delete(ev.commodoreId);
@@ -1020,6 +1159,29 @@ export function createCompanionCommodoreSource(
       return;
     }
     if (ev.op === "state") {
+      if (ev.change === "world") {
+        bucket.worldSseVersionByCommodoreId.set(
+          ev.commodoreId,
+          (bucket.worldSseVersionByCommodoreId.get(ev.commodoreId) ?? 0) + 1,
+        );
+        const hasCommodore = bucket.commodores.some((row) => row.commodoreId === ev.commodoreId);
+        const changed = applyBucketGiftHat(bucket, ev.commodoreId, ev.state?.world?.giftHat);
+        if (changed && hasCommodore) {
+          emitActors();
+        }
+        if (!hasCommodore) {
+          scheduleDebouncedListRefresh(bucket, gen);
+        }
+        return;
+      }
+      let worldChanged = false;
+      if (ev.state && "world" in ev.state && ev.state.world !== undefined) {
+        bucket.worldSseVersionByCommodoreId.set(
+          ev.commodoreId,
+          (bucket.worldSseVersionByCommodoreId.get(ev.commodoreId) ?? 0) + 1,
+        );
+        worldChanged = applyBucketGiftHat(bucket, ev.commodoreId, ev.state.world.giftHat);
+      }
       if (ev.change === "asks" || ev.change === "clear") {
         bucket.asksSseVersionByCommodoreId.set(
           ev.commodoreId,
@@ -1032,7 +1194,7 @@ export function createCompanionCommodoreSource(
         const hasCommodore = bucket.commodores.some((row) => row.commodoreId === ev.commodoreId);
         if (openCount) bucket.pendingAsks.set(ev.commodoreId, asks.filter(ask => ask && !ask.settled));
         else bucket.pendingAsks.delete(ev.commodoreId);
-        if (prev !== openCount || openCount > 0) {
+        if (prev !== openCount || openCount > 0 || worldChanged) {
           bucket.openAsksByCommodoreId.set(ev.commodoreId, openCount);
           if (hasCommodore) emitActors();
         }
@@ -1040,6 +1202,9 @@ export function createCompanionCommodoreSource(
           scheduleDebouncedListRefresh(bucket, gen);
         }
         return;
+      }
+      if (worldChanged && bucket.commodores.some((row) => row.commodoreId === ev.commodoreId)) {
+        emitActors();
       }
       if (
         ev.change === "alias"
@@ -1208,6 +1373,24 @@ export function createCompanionCommodoreSource(
         bucket.admiral = next;
         emitActors();
       }
+    } else if (name === THE_WORLD_CHANNEL) {
+      let parsed: Partial<TheWorldEvent> | null = null;
+      try {
+        const raw: unknown = JSON.parse(payload);
+        if (typeof raw === "object" && raw !== null) {
+          parsed = raw as Partial<TheWorldEvent>;
+        }
+      } catch {
+        return;
+      }
+      if (parsed?.op === "state") {
+        bucket.worldStateFetchSeq += 1;
+        const nextMode = sanitizeWorldWeatherMode(parsed.state?.weatherMode, DEFAULT_WORLD_WEATHER_MODE);
+        if (bucket.weatherMode !== nextMode) {
+          bucket.weatherMode = nextMode;
+          if (bucket.commodores.length > 0) emitActors();
+        }
+      }
     } else if (name === COMMODORE_CHANNEL) {
       const parsed = parseCommodoreEvent(payload);
       if (parsed && "taskforceId" in parsed) {
@@ -1299,6 +1482,10 @@ export function createCompanionCommodoreSource(
     bucket.listRefreshForceAgain = false;
     bucket.reconnectAttempt = 0;
     bucket.commodores = [];
+    bucket.weatherMode = DEFAULT_WORLD_WEATHER_MODE;
+    bucket.worldStateFetchSeq += 1;
+    bucket.giftHatByCommodoreId.clear();
+    bucket.worldSseVersionByCommodoreId.clear();
     bucket.avatarBook = null;
     bucket.avatarLoadedAt = 0;
     bucket.avatarFetchSeq += 1;
@@ -1457,8 +1644,8 @@ export function createCompanionCommodoreSource(
 
     setCommodoreGifts(nextGifts) {
       const sanitized = sanitizeWorldCommodoreGifts(nextGifts);
-      if (areWorldCommodoreGiftsEqual(commodoreGifts, sanitized)) return;
-      commodoreGifts = sanitized;
+      if (areWorldCommodoreGiftsEqual(legacyFallbackGifts, sanitized)) return;
+      legacyFallbackGifts = sanitized;
       if (currentActors.length > 0) emitActors();
     },
 
