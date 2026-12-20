@@ -664,6 +664,10 @@ export async function clearAdmiralTranscript(): Promise<void> {
   }
 }
 
+export function fetchAdmiralTaskSources(taskId: string, before?: number) {
+  return postAdmiralJson<AdmiralTranscriptPage>(ADMIRAL_API_PATHS.transcript, { taskId, before });
+}
+
 export async function fetchAdmiralTaskHistory(
   params:
     | { readonly query: string; readonly offset?: number }

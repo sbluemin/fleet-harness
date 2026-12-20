@@ -38,7 +38,7 @@ import {
   fetchAdmiralTaskHistory,
   focusAdmiralAsk,
   isAdmiralRailVisible,
-  loadOlderAdmiralTranscript,
+  fetchAdmiralTaskSources,
   nextAdmiralTaskExpiryDelayMs,
   openAdmiralRailOverview,
   openAdmiralTaskDetail,
@@ -530,28 +530,22 @@ function AdmiralTaskDetailSheet({
   task,
   branches,
   sourceMessages,
-  hasMoreTranscript,
-  loadingOlderTranscript,
   timeline,
   language,
   onClose,
   onSteerTask,
   onSteerDelegation,
   onDecide,
-  onLoadOlderTranscript,
 }: {
   readonly task: AdmiralTask;
   readonly branches: readonly TaskCommodoreBranch[];
   readonly sourceMessages: readonly ResolvedSourceMessage[];
-  readonly hasMoreTranscript: boolean;
-  readonly loadingOlderTranscript: boolean;
   readonly timeline: readonly MergedActivityRow[];
   readonly language: AdmiralLanguage;
   readonly onClose: () => void;
   readonly onSteerTask: () => void;
   readonly onSteerDelegation: (delegation: AdmiralDelegation) => void;
   readonly onDecide: (delegationId: string, askId: string) => void;
-  readonly onLoadOlderTranscript: () => void;
 }) {
   const t = getAdmiralT(language);
   const [sectionsOpen, setSectionsOpen] = useState<Readonly<Record<string, boolean>>>({
@@ -586,11 +580,33 @@ function AdmiralTaskDetailSheet({
     formatAdmiralRelativeTime(task.completedAt ?? task.updatedAt, language),
   ].filter(Boolean);
 
+  // 원문만 별도로 읽어 대화의 스크롤 위치와 이전 페이지 커서를 유지한다.
+  const [sources, setSources] = useState<readonly AdmiralTranscriptEntry[]>([]);
+  const [more, setMore] = useState(true);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(false);
+  const loadSources = async () => {
+    setLoading(true);
+    setError(false);
+    try {
+      const page = await fetchAdmiralTaskSources(task.id, sources[0]?.seq);
+      setSources((items) => [...page.entries, ...items]);
+      setMore(page.hasMore);
+    } catch {
+      setError(true);
+    } finally {
+      setLoading(false);
+    }
+  };
+  const retrieved = new Map(sources.map((item) => [item.seq, item]));
   const hasClearedSource = sourceMessages.some((item) => item.kind === "cleared");
-  const hasUnloadedSource = sourceMessages.some((item) => item.kind === "unloaded");
-  const resolvedSources = sourceMessages.filter(
-    (item): item is Extract<ResolvedSourceMessage, { readonly kind: "resolved" }> => item.kind === "resolved",
-  );
+  const hasUnloadedSource = sourceMessages.some((item) => item.kind === "unloaded" && !retrieved.has(item.seq));
+  const resolvedSources = sourceMessages.flatMap((item) => {
+    if (item.kind === "resolved") return [item];
+    const entry = retrieved.get(item.seq);
+    return item.kind === "unloaded" && entry?.kind === "message"
+      ? [{ seq: entry.seq, text: entry.text, at: entry.at }] : [];
+  });
 
   return (
     <CommandBoardSheetFrame
@@ -872,15 +888,15 @@ function AdmiralTaskDetailSheet({
                 ) : null}
                 {hasUnloadedSource ? (
                   <div className="admiral-source-unloaded">
-                    <p className="admiral-sheet-item-meta">{t("admiral.rail.sourceRequestOlder")}</p>
-                    {hasMoreTranscript ? (
+                    {!more || error ? <p className="admiral-sheet-item-meta">{t("admiral.rail.sourceRequestUnavailable")}</p> : null}
+                    {more ? (
                       <button
                         type="button"
                         className="admiral-sheet-item-action"
-                        disabled={loadingOlderTranscript}
-                        onClick={onLoadOlderTranscript}
+                        disabled={loading}
+                        onClick={() => void loadSources()}
                       >
-                        {loadingOlderTranscript ? t("admiral.conversation.loadingOlder") : t("admiral.rail.sourceRequestLoadOlder")}
+                        {loading ? t("admiral.conversation.loadingOlder") : t("admiral.rail.sourceRequestLoadOlder")}
                       </button>
                     ) : null}
                   </div>
@@ -1597,18 +1613,16 @@ export function AdmiralActivityPanel({ language }: AdmiralActivityPanelProps) {
             <div className="commodore-objective-panel-detail" inert={!detailOpen}>
               {selectedRow ? (
                 <AdmiralTaskDetailSheet
+                  key={`${snap.connectionEpoch}:${clearedThrough}:${selectedRow.task.id}`}
                   task={selectedRow.task}
                   branches={selectedRow.branches}
                   sourceMessages={selectedRow.sourceMessages}
-                  hasMoreTranscript={snap.hasMoreTranscript}
-                  loadingOlderTranscript={snap.loadingOlder}
                   timeline={detailTimeline}
                   language={language}
                   onClose={() => openAdmiralRailOverview(isDrawerViewport)}
                   onSteerTask={() => attachSteerTaskQuote(selectedRow.task)}
                   onSteerDelegation={(delegation) => attachSteerDelegationQuote(selectedRow.task, delegation)}
                   onDecide={handleDecideAsk}
-                  onLoadOlderTranscript={() => { void loadOlderAdmiralTranscript(); }}
                 />
               ) : null}
             </div>

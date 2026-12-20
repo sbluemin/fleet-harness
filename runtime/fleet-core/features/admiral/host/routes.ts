@@ -39,6 +39,7 @@ const languageSchema = z.enum(["en", "ko"]).optional();
 
 const stateSchema = z.object({ language: languageSchema }).strict();
 const transcriptSchema = z.object({
+  taskId: z.string().min(1).max(128).optional(),
   limit: z.number().int().min(1).max(MAX_ADMIRAL_TRANSCRIPT_PAGE).optional(),
   before: z.number().int().min(1).optional(),
 }).strict();
@@ -166,7 +167,7 @@ export function createAdmiralRoutes(deps: AdmiralRoutesDeps): readonly AdmiralRo
       ADMIRAL_API_PATHS.transcript,
       "Read paginated persistent Admiral conversation transcript.",
       transcriptSchema,
-      ({ limit, before }) => deps.store.transcriptRead({ ...(limit !== undefined ? { limit } : {}), ...(before !== undefined ? { before } : {}) }),
+      (query) => deps.store.transcriptRead(query),
     ),
     post(
       ADMIRAL_API_PATHS.message,

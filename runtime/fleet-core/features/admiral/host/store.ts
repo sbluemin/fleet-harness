@@ -504,9 +504,12 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
       }
       return entry;
     },
-    transcriptRead(query?: { readonly limit?: number; readonly before?: number }): AdmiralTranscriptPage {
+    transcriptRead(query?: { readonly limit?: number; readonly before?: number; readonly taskId?: string }): AdmiralTranscriptPage {
       const limit = Math.min(Math.max(query?.limit ?? 50, 1), MAX_ADMIRAL_TRANSCRIPT_PAGE);
-      const visible = transcript.filter((entry) => entry.seq > state.clearedThrough && (query?.before === undefined || entry.seq < query.before));
+      const sources = query?.taskId ? new Set(this.getTask(query.taskId)?.sourceMessageSeqs) : null;
+      const visible = transcript.filter((entry) => entry.seq > state.clearedThrough
+        && (query?.before === undefined || entry.seq < query.before)
+        && (!sources || (entry.kind === "message" && sources.has(entry.seq))));
       const hasMore = visible.length > limit;
       const entries = hasMore ? visible.slice(-limit) : visible;
       return { entries, hasMore, clearedThrough: state.clearedThrough };

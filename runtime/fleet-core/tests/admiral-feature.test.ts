@@ -1076,6 +1076,9 @@ describe("experimental Admiral feature contract", () => {
     expect(sentWirePrompts[2]).toBe("Follow-up in same session");
 
     const chosen = admiral.store.getDelegation(createdDelegationId)!.taskId;
+    expect(admiral.store.transcriptRead({ taskId: chosen }).entries).toEqual([
+      expect.objectContaining({ kind: "message", text: "Please check the v2.1 release gate with Orion" }),
+    ]);
     harness.setBody({ text: "Adjust the release date", taskId: chosen, delegationId: "wrong" });
     await msgRoute.handler({ req: harness.req("POST"), res: harness.res(), pathname: ADMIRAL_API_PATHS.message });
     expect(harness.writes.at(-1)?.status).toBe(400);
@@ -1368,6 +1371,10 @@ describe("experimental Admiral feature contract", () => {
     const historyRoute = admiralA.routes.find((r) => r.path === ADMIRAL_API_PATHS.taskHistory)!;
     await historyRoute.handler({ req: harness.req("POST"), res: harness.res(), pathname: historyRoute.path });
     expect(harness.writes.at(-1)?.body).toMatchObject({ tasks: [], delegations: [] });
+    const sourceRoute = admiralA.routes.find((r) => r.path === ADMIRAL_API_PATHS.transcript)!;
+    harness.setBody({ taskId: unverifiedDel.taskId });
+    await sourceRoute.handler({ req: harness.req("POST"), res: harness.res(), pathname: sourceRoute.path });
+    expect(harness.writes.at(-1)?.body).toMatchObject({ entries: [] });
     const afterClearTasks = capturedToolsA.find((tool) => tool.name === "admiral_tasks")!;
     expect(await afterClearTasks.execute({ includeArchived: true }, { cwd: dirA })).toMatchObject({ structuredContent: { tasks: [] } });
     expect(await afterClearTasks.execute({ delegationId: delId }, { cwd: dirA })).toMatchObject({ isError: true });
