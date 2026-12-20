@@ -603,7 +603,7 @@ function CommodoreReferenceDeck({
   }, [trigger, takenKeys, totalFull, entityFull, dismissedKeyRef, editorRef, setTrigger]);
 
   const taskforces = useTaskforces();
-  // ── `@` 섹션: 추가 · 플러그인 · 사령관 (빈 섹션 자동 숨김) ────────────
+  // ── `@` 섹션: 추가 · 플러그인 · 태스크포스(제독) · 사령관 (빈 섹션 자동 숨김) ────
   const atSections = useMemo((): readonly UnifiedDeckSection[] => {
     if (!atOpen) return [];
     const sections: UnifiedDeckSection[] = [];
@@ -670,7 +670,37 @@ function CommodoreReferenceDeck({
       sections.push({ id: "plugins", title: ct("composer.deck.section.plugins"), items: [...builtins.plugins, ...pluginItems] });
     }
 
-    // 3. 사령관과 소속 지휘관. 현재 사령관과 자식만 일치한 부모는 맥락 행이다(제독은 소유 목표가 없으므로 모든 사령관이 선택 대상).
+    // 3. 태스크포스(제독 전용 — 사령관 섹션 바로 위에 배치, 일반 섹션과 동일하게 검색 필터링·빈 섹션 숨김)
+    if (isAdmiral && taskforces.length > 0) {
+      const taskforceItems: UnifiedDeckItem[] = taskforces.map((tf) => {
+        const key = `taskforce:${tf.id}`;
+        const isTaken = takenKeys.has(key);
+        return {
+          id: key,
+          label: tf.name,
+          desc: tf.topic,
+          tone: "indigo",
+          icon: <ComposerRefIcon name="users" />,
+          disabled: isTaken || totalFull || entityFull,
+          ariaLabel: [tf.name, tf.topic, isTaken ? t("commodore.reference.taken") : ""].filter(Boolean).join(", "),
+          meta: isTaken ? <span className="objectives-commodore-ref-taken"><MenuCheckGlyph /> {t("commodore.reference.taken")}</span> : undefined,
+          onSelect: () => pickInlineRef({
+            id: tf.id,
+            label: tf.name,
+            kind: "taskforce",
+            tone: "indigo",
+            iconKey: "users",
+          }),
+        };
+      });
+      sections.push({
+        id: "taskforces",
+        title: ct("composer.deck.section.taskforces"),
+        items: taskforceItems,
+      });
+    }
+
+    // 4. 사령관과 소속 지휘관. 현재 사령관과 자식만 일치한 부모는 맥락 행이다(제독은 소유 목표가 없으므로 모든 사령관이 선택 대상).
     const items: UnifiedDeckItem[] = [];
     for (const { owner, match, children } of groups) {
       const current = !isAdmiral && owner.id === theaterId;
@@ -754,32 +784,6 @@ function CommodoreReferenceDeck({
             <CompactObjectiveStatusChip tone={tone} label={chipLabel} />
           ),
           onSelect: () => pickInlineRef(toInlineRef(ref)),
-        });
-      }
-    }
-
-    if (isAdmiral && taskforces.length > 0) {
-      const needle = query.trim().toLowerCase();
-      for (const tf of taskforces) {
-        if (needle && !tf.name.toLowerCase().includes(needle) && !tf.topic.toLowerCase().includes(needle)) continue;
-        const key = `taskforce:${tf.id}`;
-        const isTaken = takenKeys.has(key);
-        items.push({
-          id: key,
-          label: tf.name,
-          desc: tf.topic,
-          tone: "indigo",
-          icon: <ComposerRefIcon name="users" />,
-          disabled: isTaken || totalFull || entityFull,
-          ariaLabel: [tf.name, tf.topic, isTaken ? t("commodore.reference.taken") : ""].filter(Boolean).join(", "),
-          meta: isTaken ? <span className="objectives-commodore-ref-taken"><MenuCheckGlyph /> {t("commodore.reference.taken")}</span> : undefined,
-          onSelect: () => pickInlineRef({
-            id: tf.id,
-            label: tf.name,
-            kind: "taskforce",
-            tone: "indigo",
-            iconKey: "users",
-          }),
         });
       }
     }
