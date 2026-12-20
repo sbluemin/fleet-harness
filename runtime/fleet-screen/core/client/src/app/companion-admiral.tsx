@@ -22,6 +22,7 @@ import {
   setAdmiralRailOpen,
   useAdmiralSnapshot,
 } from "../../../../features/admiral/client/admiral-state.js";
+import { delegationRecoveryStatus } from "../../../../features/admiral/client/openui-ports.js";
 import { getAdmiralT, type AdmiralLanguage } from "../../../../features/admiral/client/i18n.js";
 import { delegationObjectives } from "../../../../features/admiral/client/openui-ports.js";
 import { COMPACT_STATUS_CHIP_KEY, objectiveSummaryChipTone } from "../../../../features/objectives/client/objective-status-chip.js";
@@ -133,8 +134,9 @@ export function createAdmiralRoster(emit: () => void, select: (connectionId: str
   };
 }
 
-function DelegationBranch({ branch, language, onSelect }: {
+function DelegationBranch({ branch, branches, language, onSelect }: {
   readonly branch: AdmiralDelegation;
+  readonly branches: readonly AdmiralDelegation[];
   readonly language: AdmiralLanguage;
   readonly onSelect: (id: string, label: string) => void;
 }) {
@@ -142,7 +144,8 @@ function DelegationBranch({ branch, language, onSelect }: {
   const consoleT = getConsoleT(language);
   const objectives = delegationObjectives(branch);
   const asks = branch.excludedAt === undefined ? branch.openAsks : undefined;
-  const status = branch.excludedAt !== undefined ? "excluded" : branch.recoveredBy ? "recovered" : branch.status;
+  const status = branch.excludedAt !== undefined ? "excluded"
+    : delegationRecoveryStatus(branch, (id) => branches.find((row) => row.id === id)) ?? branch.status;
   return (
     <li className="companion-admiral-branch">
       <div className="companion-admiral-line">
@@ -255,7 +258,7 @@ export function CompanionAdmiralChat({ language, switcher, onSelect, onConsole, 
               <button type="button" ref={close} aria-label={t("admiral.rail.closeAria")} onClick={dismiss}>×</button>
             </div>
             {branches?.length ? <ul>{branches.map(branch => (
-              <DelegationBranch key={branch.id} branch={branch} language={language} onSelect={onSelect} />
+              <DelegationBranch key={branch.id} branch={branch} branches={branches} language={language} onSelect={onSelect} />
             ))}</ul> : <p>{t("admiral.edge.activityEmpty")}</p>}
           </aside>
         </div>

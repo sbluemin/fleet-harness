@@ -782,6 +782,7 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
       delegations = delegations.map((item) => (
         sourceSet.has(item.taskId) ? { ...item, taskId: targetTaskId } : item
       ));
+      supersede();
       const targetCurrent = tasks[targetIndex]!;
       const mergedSeqs = normalizeSourceMessageSeqs([
         ...targetCurrent.sourceMessageSeqs,
@@ -1011,8 +1012,8 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
         delegations[index] = next;
       }
       if (patch.tracking) tracking.set(id, patch.tracking);
-      // 성공과 대체를 같은 원장에 한 번에 기록한다. 같은 태스크·대상의 앞선 실패·확인 대기만 이력으로 돌린다.
-      if (nextStatus === "completed") supersede();
+      // 대체 여부는 원장 상태만으로 정한다. 후속 완료 뒤 앞선 위임이 멈추거나 질문이 해소된 경우도 같은 쓰기에 기록한다.
+      supersede();
       // 진행·확인 필요 상태가 된 위임이 속한 태스크는 보관 상태를 자동 해제한다.
       const taskIndex = tasks.findIndex((item) => item.id === current.taskId);
       if (taskIndex !== -1 && tasks[taskIndex]!.archivedAt !== undefined) {

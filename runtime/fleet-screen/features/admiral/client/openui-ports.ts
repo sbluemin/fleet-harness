@@ -46,6 +46,22 @@ export interface NormalizedDelegationObjective {
 }
 
 /** 위임에 명시적으로 연결된 목표만 한 번씩 표시한다. */
+/** 대체한 후속 위임이 retryOf 사슬로 이 위임을 다시 맡았으면 재시도 성공, 아니면 대체됨이다. */
+export function delegationRecoveryStatus(
+  delegation: Pick<AdmiralDelegation, "id" | "recoveredBy">,
+  lookup: (id: string) => Pick<AdmiralDelegation, "retryOf"> | undefined,
+): "recovered" | "superseded" | null {
+  if (!delegation.recoveredBy) return null;
+  const seen = new Set<string>();
+  let cursor = lookup(delegation.recoveredBy)?.retryOf;
+  while (cursor && !seen.has(cursor)) {
+    if (cursor === delegation.id) return "recovered";
+    seen.add(cursor);
+    cursor = lookup(cursor)?.retryOf;
+  }
+  return "superseded";
+}
+
 export function delegationObjectives(
   delegation: Pick<AdmiralDelegation, "objectives">,
 ): readonly NormalizedDelegationObjective[] {

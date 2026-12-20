@@ -848,6 +848,7 @@ describe("experimental Admiral feature contract", () => {
     expect(host.store.getDelegation("asking")?.recoveredBy).toBeUndefined();
     expect(host.store.getTask("asking_task")?.status).toBe("attention");
     expect(() => host.store.archiveTask("asking_task", true)).toThrow("task_not_archivable");
+    expect(host.store.updateDelegation("asking", { openAsks: [] })?.recoveredBy).toBe("answered");
     await host.dispose();
   });
 

@@ -70,7 +70,7 @@ import {
   useAdmiralSnapshot,
 } from "./admiral-state.js";
 import { formatAdmiralRelativeTime, getAdmiralT, type AdmiralLanguage } from "./i18n.js";
-import { delegationObjectives } from "./openui-ports.js";
+import { delegationObjectives, delegationRecoveryStatus } from "./openui-ports.js";
 
 export interface AdmiralActivityPanelProps {
   readonly language: AdmiralLanguage;
@@ -207,6 +207,8 @@ export interface TaskCommodoreBranch {
   readonly delegations: readonly AdmiralDelegation[];
   readonly status: AdmiralDelegationStatus;
   readonly recovered: boolean;
+  /** 대체된 위임이 모두 명시적 재시도로 복구됐으면 재시도 성공, 아니면 대체됨으로 표시한다. */
+  readonly retried: boolean;
   readonly allExcluded: boolean;
   readonly needsAttention: boolean;
   readonly attentionReason: string | null;
@@ -423,6 +425,8 @@ export function buildTaskCommodoreBranches(
       delegations: list,
       status,
       recovered,
+      retried: list.filter((d) => d.recoveredBy).every((d) =>
+        delegationRecoveryStatus(d, (id) => delegationsById.get(id)) === "recovered"),
       allExcluded,
       needsAttention: needsAttention || openAsks.length > 0,
       attentionReason,
@@ -967,7 +971,7 @@ function AdmiralTaskDetailSheet({
                     const branchStatusText = branch.allExcluded
                       ? t("admiral.status.excluded")
                       : branch.recovered && branch.status === "completed"
-                        ? t("admiral.status.recovered")
+                        ? t(branch.retried ? "admiral.status.recovered" : "admiral.status.superseded")
                         : delegationStatusLabel(branch.status, language);
                     return (
                       <li
