@@ -5,11 +5,13 @@ type PendingPage = { detail: object; next: number };
 // Only the current Admiral turn can resume a snapshot. No transcript data
 // is written to disk or encoded into a caller-controlled continuation.
 export class AdmiralPages {
+  readonly tasks = new Map<string, PendingPage & { token?: string }>();
   readonly delegations = new Map<string, PendingPage & { token?: string }>();
   readonly replies = new Map<string, ReturnType<DelegationMonitor["refresh"]>["replies"]>();
   readonly conversations = new Map<string, PendingPage>();
 
   clear() {
+    this.tasks.clear();
     this.delegations.clear();
     this.replies.clear();
     this.conversations.clear();
