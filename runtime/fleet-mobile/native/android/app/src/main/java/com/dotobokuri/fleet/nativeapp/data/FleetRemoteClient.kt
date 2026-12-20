@@ -681,6 +681,7 @@ internal class FleetRemoteClient(
       ConsoleRoute.ADMIRAL_ROUTINE_TOGGLE,
       ConsoleRoute.ADMIRAL_ROUTINE_REMOVE,
       ConsoleRoute.ADMIRAL_STATE,
+      ConsoleRoute.ADMIRAL_STYLE,
       ConsoleRoute.ADMIRAL_TRANSCRIPT,
       ConsoleRoute.ADMIRAL_MESSAGE,
       ConsoleRoute.ADMIRAL_STOP,

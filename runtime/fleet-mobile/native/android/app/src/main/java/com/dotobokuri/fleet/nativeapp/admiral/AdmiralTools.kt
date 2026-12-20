@@ -35,8 +35,9 @@ internal fun coordinatePatch(model: String?, effort: String?, speed: String?) = 
 }
 
 @Composable
-internal fun ToolsSheet(store: AdmiralStore, close: () -> Unit, clear: () -> Unit) {
+internal fun ToolsSheet(store: AdmiralStore, close: () -> Unit, openLook: () -> Unit, clear: () -> Unit) {
   val ko = isAppKorean()
+  val lookLabels = remember(ko) { AdmiralLookLabels(ko) }
   val state = store.state
   val settings = state.details
   val current = settings.optJSONObject("coordinates")
@@ -70,6 +71,43 @@ internal fun ToolsSheet(store: AdmiralStore, close: () -> Unit, clear: () -> Uni
   )
   val level = settings.str("reportLevel").ifBlank { "milestones" }
   AdmiralSheet(ko.word("제독 도구", "Admiral tools"), store, close) {
+    item {
+      Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+      ) {
+        Row(
+          Modifier
+            .fillMaxWidth()
+            .clickable(onClick = openLook)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+          AdmiralAvatarView(
+            style = state.style,
+            state = state.status,
+            activity = state.activityStep,
+            attentionTone = state.attentionTone,
+            sizeDp = 44.dp,
+          )
+          Column(Modifier.weight(1f)) {
+            Text(lookLabels.title, fontWeight = FontWeight.SemiBold)
+            Text(
+              listOf(
+                lookLabels.tone(state.style.tone),
+                lookLabels.hat(state.style.hat),
+                lookLabels.cape(state.style.cape),
+              ).joinToString(" · "),
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
+          Icon(Icons.Rounded.ChevronRight, lookLabels.title, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+      }
+    }
     item {
       Column {
         SectionTitle(ko.word("자동 보고 수준", "Automatic reports"))
