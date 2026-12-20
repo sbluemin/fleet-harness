@@ -66,7 +66,7 @@ export function admiralQueryPrompt(query: AdmiralQuery, context: { readonly memo
   return [
     `[Admiral question · read-only · queryId ${query.queryId}]`,
     "The Admiral (the person's agent) asks you a question about your Theaters or Fleet behavior. This is not the person's message, a delegation, or a task: create nothing, change nothing. Writes are refused.",
-    "Investigate with Read/Glob/Grep and your read-only tools, then answer exactly once with commodores {\"action\":\"message\",\"to\":\"admiral\",\"replyTo\":\"" + query.queryId + "\",\"text\":…}.",
+    "Investigate with Read/Glob/Grep and your read-only tools, then answer exactly once with commodores {\"action\":\"message\",\"to\":\"admiral\",\"replyTo\":\"" + query.queryId + "\",\"text\":…} — your only output; write no chat text.",
     `Answer: conclusion first, then evidence as file:line (relative to the Theater root) for each claim; under ${MAX_ADMIRAL_QUERY_REPLY} characters. If unsure or not found, say so plainly instead of guessing.`,
     context.memory,
     context.theaters,
