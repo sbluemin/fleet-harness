@@ -62,7 +62,7 @@ export interface CompanionOverlayBootstrapData {
   readonly workArea: CompanionWorkArea;
   readonly chatOpen: boolean;
   readonly selectedCommodoreId: string | null;
-  readonly admiral?: boolean;
+  readonly selectedAdmiral?: boolean | undefined;
   readonly selectedConnectionId?: string | null | undefined;
   readonly overlayVisible?: boolean | undefined;
   readonly commodoreGifts?: WorldCommodoreGifts | undefined;
@@ -82,7 +82,7 @@ export interface CompanionStateChangedPayload {
   readonly displays?: readonly CompanionDisplayDescriptor[] | undefined;
   readonly chatOpen: boolean;
   readonly selectedCommodoreId: string | null;
-  readonly admiral?: boolean;
+  readonly selectedAdmiral?: boolean | undefined;
   readonly selectedConnectionId?: string | null | undefined;
   readonly preferences?: CompanionBehaviorPreferences | undefined;
   readonly batteryStillActive?: boolean | undefined;
@@ -350,7 +350,9 @@ export function mountCompanionOverlayDocument(
   const initialVisible = typeof bootstrap.overlayVisible === "boolean"
     ? bootstrap.enabled && bootstrap.overlayVisible && bootstrap.snoozed !== true
     : bootstrap.enabled && bootstrap.snoozed !== true;
-  const initialSelectedId = bootstrap.chatOpen ? (bootstrap.admiral ? COMPANION_ADMIRAL_ACTOR_ID : bootstrap.selectedCommodoreId) : null;
+  const initialSelectedId = bootstrap.chatOpen
+    ? (bootstrap.selectedAdmiral ? COMPANION_ADMIRAL_ACTOR_ID : bootstrap.selectedCommodoreId)
+    : null;
   const initialSelectedConnectionId = bootstrap.chatOpen ? (bootstrap.selectedConnectionId ?? bootstrap.homeConnectionId) : null;
   const initialCommodoreGifts = sanitizeWorldCommodoreGifts(bootstrap.commodoreGifts);
 
@@ -519,7 +521,9 @@ export function mountCompanionOverlayDocument(
           homeConnectionId: payload.homeConnectionId,
           ...(payload.connections !== undefined ? { connections: payload.connections } : {}),
           ...(payload.displays !== undefined ? { displays: payload.displays } : {}),
-          selectedCommodoreId: payload.chatOpen ? (payload.admiral ? COMPANION_ADMIRAL_ACTOR_ID : payload.selectedCommodoreId) : null,
+          selectedCommodoreId: payload.chatOpen
+            ? (payload.selectedAdmiral ? COMPANION_ADMIRAL_ACTOR_ID : payload.selectedCommodoreId)
+            : null,
           selectedConnectionId: payload.chatOpen ? (payload.selectedConnectionId ?? payload.homeConnectionId) : null,
           ...(payload.preferences !== undefined ? { behaviorPreferences: payload.preferences } : {}),
           ...(typeof payload.batteryStillActive === "boolean" ? { batteryStillActive: payload.batteryStillActive } : {}),

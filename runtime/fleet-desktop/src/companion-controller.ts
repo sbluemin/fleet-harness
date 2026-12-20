@@ -1696,6 +1696,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         if (!sessionActive || quitting || disposed || chatOpen) return;
         pendingSummonOnOverlayLoad = false;
         chatOpen = true;
+        selectedAdmiral = false;
+        selectedTaskforceId = null;
         selectedCommodoreId = fallbackId;
         selectedConnectionId = fallbackConnId;
         selectedAnchor = null;
@@ -1724,6 +1726,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
             if (fallback.connectionId !== undefined && connId === null) return;
             pendingSummonOnOverlayLoad = false;
             chatOpen = true;
+            selectedAdmiral = false;
+            selectedTaskforceId = null;
             selectedCommodoreId = fallback.commodoreId;
             selectedConnectionId = connId;
             lastSelectedCommodoreId = fallback.commodoreId;
