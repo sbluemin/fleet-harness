@@ -9,6 +9,7 @@ import { StreamedMarkdown } from "../../streamed-markdown.js";
 import { ChatDispatchAttachments } from "../chat-dispatch-attachments.js";
 import { pluginOriginIdentity } from "../origin-mark.js";
 import { getGroupT } from "./group-chat-i18n.js";
+import { AdmiralAvatar } from "../../../../../admiral/client/admiral-avatar.js";
 import { SpeakerMark, speakerKey } from "./speaker-mark.js";
 import { ConversationPillContext } from "../../../../../workspace/client/conversation/pill-takeover.js";
 
@@ -108,7 +109,12 @@ const partyName = (party: Party): string => (party.kind === "speaker" ? party.sp
 
 /** 파티 표식 — 발화자는 말풍선과 같은 몽글 아바타, 플러그인 출처는 그 글리프. */
 function PartyMark({ party, size }: { readonly party: Party; readonly size: "md" | "lg" }) {
-  if (party.kind === "speaker") return <SpeakerMark speaker={party.speaker} size={size} />;
+  if (party.kind === "speaker") {
+    if (party.speaker.kind === "commodore" && party.speaker.commodoreId === "admiral") {
+      return <AdmiralAvatar state="idle" hat="crown" size={size === "lg" ? 30 : 22} decorative />;
+    }
+    return <SpeakerMark speaker={party.speaker} size={size} />;
+  }
   return <span className={`group-relay-glyph is-${size}`} aria-hidden="true"><AgentGlyph name={party.glyph} /></span>;
 }
 

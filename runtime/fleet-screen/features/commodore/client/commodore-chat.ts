@@ -111,6 +111,17 @@ export function commodoreConversationEntries(t: T, theaterId: string, entries: r
   for (const [position, entry] of entries.entries()) {
     switch (entry.kind) {
       case "message": {
+        // 제독 위임은 사람의 입력과 같은 message로 저장된다. 본문이나 뒤따르는 답변으로 발신자를 추정하지 않는다.
+        if (entry.admiralDelegationId?.trim()) {
+          const failed = skipped.has(entry.seq) || undelivered.has(entry.seq) || cliBlocked.has(entry.seq);
+          out.push({
+            kind: "delegation", id: `c${entry.seq}`, at: entry.at,
+            sender: { kind: "commodore", commodoreId: "admiral", name: t("commodore.admiral") },
+            recipients: [commodore], text: entry.text, received: true, ok: !failed,
+            result: skipped.has(entry.seq) ? t("commodore.message.skipped") : "",
+          });
+          break;
+        }
         const { text, references, quotes } = quotedMessageWords(entry);
         const attachments = [...messageImages(theaterId, entry), ...quotes.map((quote) => ({ quote }))];
         const unrelayed = mentionResults.get(entry.seq);
