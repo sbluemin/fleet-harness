@@ -1573,6 +1573,14 @@ function ConversationSurfaceColumn({ descriptor, selection, language, theme, sup
     })),
   };
   const headerLeadChip = chipCommodoreId === null ? undefined : <ObjectiveChipCommodore commodoreId={chipCommodoreId} onPress={() => { openCommodoreConversation(chipCommodoreId); }} />;
+  // 첫 화면처럼 본문이 주인을 소개하는 동안 알약만 걷는다 — 알약에 실을 것(전언 takeover·동작·전환 칩)이 생기면 다시 선다.
+  const headerHidden = surfaceHeaderConfig === null && pill.takeover === null && !hasActions && headerLeadChip === undefined && (() => {
+    try {
+      return descriptor.headerHidden?.(context) === true;
+    } catch {
+      return false;
+    }
+  })();
   const pillLabel = profileAvailable ? t("conversation.pill.profileAria", { title }) : title;
   const avatarHeaderControls = (hasStageHeaderProfile || hasActions) ? (
     <>
@@ -1611,7 +1619,7 @@ function ConversationSurfaceColumn({ descriptor, selection, language, theme, sup
             externalOverlayOpen={profileOpen}
             onRosterOpen={closeProfile}
           />
-        ) : (
+        ) : headerHidden ? null : (
           <ConversationPill
             takeover={pill.takeover}
             onPress={handlePillPress}

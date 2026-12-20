@@ -23,6 +23,7 @@ import { AdmiralAvatar } from "./admiral-avatar.js";
 import {
   ADMIRAL_SURFACE_ID,
   getAdmiralModelsCapability,
+  hasVisibleAdmiralTranscript,
   isAdmiralRailVisible,
   nextAdmiralTaskExpiryDelayMs,
   removeAdmiralRoutine,
@@ -293,9 +294,13 @@ const AdmiralContextRail: ContextRailProvider = ({ scope, children }) => {
     ),
   };
 
+  // 첫 화면(보이는 기록 없음)에서는 가운데 아바타가 제독을 대신하므로 레일의 제독 컨텍스트 카드만 걷는다. 기록을 불러오는 동안도 같은
+  // 판정이라, 기록이 있는 대화에서도 카드가 잠깐 섰다가 머리 이름표로 옮겨 가며 깜빡이지 않는다.
+  const sessions = hasVisibleAdmiralTranscript(snap) ? [session] : [];
+
   return (
     <>
-      {children([session], extras, {
+      {children(sessions, extras, {
         accent: admiralAccent,
         settings: (
           <SingleRoleModelRailSettings
