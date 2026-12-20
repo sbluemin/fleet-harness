@@ -127,6 +127,8 @@ describe("fleet-chrome MCP host", () => {
         const client = new Client({ name: "chrome-contract", version: "1" });
         const prompts = new PassThrough({ objectMode: true });
         const replies: unknown[] = [];
+        const events: unknown[] = [];
+        let turnSeq = 0;
         const openSession = vi.fn(async (request: ClaudeSessionRequest) => {
           expect(request.allowedTools).toContain("mcp__fleet-chrome__tabs_context");
           const server = request.mcpServers?.["fleet-chrome"] as unknown as { instance: McpServer };
@@ -139,8 +141,11 @@ describe("fleet-chrome MCP host", () => {
             close: () => prompts.end(),
             async *[Symbol.asyncIterator]() {
               for await (const _ of prompts) {
+                const callId = `tc-${++turnSeq}`;
+                yield { type: "assistant", message: { content: [{ type: "tool_use", id: callId, name: "mcp__fleet-chrome__tabs_context", input: {} }] } };
                 const result = await client.callTool({ name: "tabs_context", arguments: {} });
                 replies.push({ isError: result.isError, body: JSON.parse((result.content as { text: string }[])[0]!.text) });
+                yield { type: "user", message: { content: [{ type: "tool_result", tool_use_id: callId, is_error: result.isError === true, content: result.content }] } };
                 yield { type: "result", is_error: false };
               }
             },
@@ -155,15 +160,18 @@ describe("fleet-chrome MCP host", () => {
         try {
           const session = await agent.createSession({
             model: "sonnet", systemPrompt: "test", settlement: "result", cwd, callerSessionId: scopeId, tools: { browser: { scopeId } },
+            onEvent: (event) => { events.push(event); },
           });
           const before = calls.length;
           await session.send("offline");
           expect(replies[0]).toMatchObject({ isError: true, body: { error: "chrome_disconnected", retryable: false } });
+          expect(events).toContainEqual({ kind: "tool-end", id: "tc-1", name: "mcp__fleet-chrome__tabs_context", isError: true, error: "chrome_disconnected" });
           expect(calls).toHaveLength(before);
           expect(service.agentCall).not.toHaveBeenCalled();
           setConnected(true);
           await session.send("connected");
           expect(replies[1]).toMatchObject({ isError: false, body: { ok: true, action: "tabs_context" } });
+          expect(events).toContainEqual({ kind: "tool-end", id: "tc-2", name: "mcp__fleet-chrome__tabs_context", isError: false });
           expect(openSession).toHaveBeenCalledTimes(1);
         } finally {
           await agent.dispose();
