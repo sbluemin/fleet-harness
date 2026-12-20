@@ -65,11 +65,12 @@ export function createAdmiralRoster(emit: () => void, select: (connectionId: str
       if (summaries.get(store) === previous) {
         update(store, state);
         if (state.style === undefined) {
+          const styleBeforeFetch = summaries.get(store)?.style;
           try {
             const styleRes = await store.request(ADMIRAL_API_PATHS.style, {
               method: "GET", headers: { Accept: "application/json" },
             });
-            if (styleRes.ok) {
+            if (styleRes.ok && styleBeforeFetch !== undefined && summaries.get(store)?.style === styleBeforeFetch) {
               const stylePayload = await styleRes.json() as Partial<AdmiralStyleResponse>;
               if (stylePayload?.style) {
                 updateStyle(store, sanitizeAdmiralStyle(stylePayload.style));

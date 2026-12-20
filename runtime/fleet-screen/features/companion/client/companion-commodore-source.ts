@@ -3,6 +3,7 @@ import {
   ADMIRAL_CHANNEL,
   sanitizeAdmiralStyle,
   type AdmiralStateView,
+  type AdmiralStyle,
   type AdmiralStyleResponse,
 } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import type { TaskforceEvent } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
@@ -691,7 +692,7 @@ export function createCompanionCommodoreSource(
       if (!response.ok || response.headers.get(RELAY_ERROR_HEADER)) return;
       const payload = await response.json() as Partial<AdmiralStateView>;
       if (!isBucketActive(bucket, gen) || changes !== bucket.admiralChanges || changes.fullState) return;
-      let next = readWorldAdmiralSnapshot(payload, changes);
+      let styleFromEndpoint: AdmiralStyle | undefined;
       if (payload?.style === undefined && !changes.style) {
         try {
           const styleRes = await transport.request(bucket.descriptor.id, ADMIRAL_API_PATHS.style, {
@@ -700,8 +701,8 @@ export function createCompanionCommodoreSource(
           });
           if (styleRes.ok && !styleRes.headers.get(RELAY_ERROR_HEADER)) {
             const stylePayload = await styleRes.json() as Partial<AdmiralStyleResponse>;
-            if (isBucketActive(bucket, gen) && changes === bucket.admiralChanges && !changes.fullState && !changes.style && stylePayload?.style) {
-              next = { ...next, style: sanitizeAdmiralStyle(stylePayload.style, next.style) };
+            if (stylePayload?.style) {
+              styleFromEndpoint = sanitizeAdmiralStyle(stylePayload.style);
             }
           }
         } catch {
@@ -709,7 +710,8 @@ export function createCompanionCommodoreSource(
         }
       }
       if (!isBucketActive(bucket, gen) || changes !== bucket.admiralChanges || changes.fullState) return;
-      bucket.admiral = next;
+      const mergedPayload = styleFromEndpoint !== undefined ? { ...payload, style: styleFromEndpoint } : payload;
+      bucket.admiral = readWorldAdmiralSnapshot(mergedPayload, changes);
       emitActors();
     } catch {
       // 상태 조회에 실패해도 활성 제독은 마지막 모습으로 유지한다.
