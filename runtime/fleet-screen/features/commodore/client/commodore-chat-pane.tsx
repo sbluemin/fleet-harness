@@ -45,8 +45,6 @@ import {
 } from "./commodore-state.js";
 import { getT } from "./i18n/index.js";
 import { CommodoreMapActiveContext, mapToggleOrigin, useMapReducedMotion, useMorphPresence } from "./commodore-map/map-morph.js";
-import { AdmiralSingleEntryNotice } from "../../admiral/client/admiral-single-entry-notice.js";
-import { useAdmiralExperimentEnabled } from "../../admiral/client/admiral-state.js";
 
 /** 드러낼 시각이 읽은 기록 창보다 앞이면 이전 쪽을 이만큼까지 더 읽는다 — 한 요청이 기록 전체를 끌어오지 않게. */
 const REVEAL_PAGE_LIMIT = 10;
@@ -297,7 +295,6 @@ export function CommodoreChatPane({
     else fail(error);
   }), [commodoreId, fail, clearFailure]);
   const mongleState = commodoreMongleState(view, decision !== null);
-  const admiralEnabled = useAdmiralExperimentEnabled();
 
   const renderComposer = () => (
     <footer ref={dockRef} className="objectives-commodore-foot">
@@ -305,10 +302,8 @@ export function CommodoreChatPane({
       {activeFailure ? <p className="objectives-commodore-failure" role="alert">{activeFailure}</p> : null}
       {readOnly
         ? <button type="button" className="objectives-commodore-conversation-back" onClick={onBack}>{t("commodore.conversation.back")}</button>
-        : admiralEnabled
-          ? <AdmiralSingleEntryNotice commodoreId={commodoreId} commodoreName={title} language={language} />
-          : (
-            <CommodoreComposer
+        : (
+          <CommodoreComposer
             t={t}
             theaterId={commodoreId}
             {...(decisionShell ? { decisionDock: dock, decisionShell: true } : {})}

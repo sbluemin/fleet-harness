@@ -254,7 +254,6 @@ function handleAdmiralEvent(raw: unknown): void {
         ? { ...current, run: event.run, star: event.star, updatedAt: Date.now() }
         : {
             enabled: true,
-            singleChannel: true,
             language: "ko",
             coordinates: null,
             defaults: ADMIRAL_DEFAULT_COORDINATES,
@@ -552,10 +551,7 @@ export function setAdmiralSteerQuote(quote: AdmiralSteerQuote | null): void {
   });
 }
 
-export function openAdmiralConversation(steerQuote?: AdmiralSteerQuote | null): boolean {
-  if (steerQuote !== undefined) {
-    setAdmiralSteerQuote(steerQuote);
-  }
+export function openAdmiralConversation(): boolean {
   if (deps?.conversation) {
     return deps.conversation.open(ADMIRAL_SURFACE_ID, {});
   }

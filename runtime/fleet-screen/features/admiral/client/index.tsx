@@ -18,13 +18,11 @@ import {
   openAdmiralConversation,
   readAdmiralSnapshot,
   subscribeAdmiral,
-  type AdmiralSteerQuote,
 } from "./admiral-state.js";
 import { getAdmiralT } from "./i18n.js";
 import "./admiral.css";
 
 export { ADMIRAL_SURFACE_ID, isAdmiralExperimentEnabled, openAdmiralConversation, useAdmiralExperimentEnabled } from "./admiral-state.js";
-export { AdmiralSingleEntryNotice } from "./admiral-single-entry-notice.js";
 export { AdmiralAvatar } from "./admiral-avatar.js";
 
 export const ADMIRAL_PLUGIN_ID = "admiral" as const;
@@ -40,7 +38,7 @@ export interface AdmiralClient {
   readonly descriptor: ClientFeatureDescriptor;
   readonly install: (deps: AdmiralInstallDeps) => () => void;
   readonly isEnabled: () => boolean;
-  readonly open: (steerQuote?: AdmiralSteerQuote | null) => boolean;
+  readonly open: () => boolean;
 }
 
 const admiralConversationSurface: ConversationSurfaceDescriptor = {

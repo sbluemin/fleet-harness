@@ -75,7 +75,7 @@ function createHttpHarness() {
 }
 
 describe("experimental Admiral feature contract", () => {
-  it("fails closed when experiments.admiral is false and enforces single-channel on commodore/message when enabled", async () => {
+  it("fails closed when experiments.admiral is false and allows direct commodore/message alongside Admiral when enabled", async () => {
     const dir = makeTempDir();
     const events = createEventBus();
     const harness = createHttpHarness();
@@ -138,19 +138,27 @@ describe("experimental Admiral feature contract", () => {
     await commodoreMessageRoute.handler({ req: harness.req("POST"), res: harness.res(), pathname: "/api/v1/commodore/message" });
     expect(harness.writes.at(-1)?.status).toBe(200);
 
-    // 2. Enable Admiral: state route succeeds and direct commodore/message is blocked with 409 admiral_single_channel.
+    // 2. Enable Admiral: state route succeeds and direct commodore/message remains open alongside Admiral.
     experiments = { ...experiments, admiral: true };
     for (const fn of expListeners) fn(experiments);
 
     harness.setBody({});
     await stateRoute.handler({ req: harness.req("POST"), res: harness.res(), pathname: ADMIRAL_API_PATHS.state });
     expect(harness.writes.at(-1)?.status).toBe(200);
-    expect((harness.writes.at(-1)?.body as AdmiralStateView).singleChannel).toBe(true);
-    expect((harness.writes.at(-1)?.body as AdmiralStateView).star.state).toBe("idle");
+    const enabledState = harness.writes.at(-1)?.body as AdmiralStateView;
+    expect(enabledState.enabled).toBe(true);
+    expect(enabledState.star.state).toBe("idle");
+    expect("singleChannel" in enabledState).toBe(false);
 
-    harness.setBody({ commodoreId, text: "blocked direct message" });
+    harness.setBody({ commodoreId, text: "direct when admiral on" });
     await commodoreMessageRoute.handler({ req: harness.req("POST"), res: harness.res(), pathname: "/api/v1/commodore/message" });
-    expect(harness.writes.at(-1)).toEqual({ status: 409, body: { error: "admiral_single_channel" } });
+    expect(harness.writes.at(-1)?.status).toBe(200);
+
+    // 3. Unrelated Commodore protection stays intact: disabling Commodore still rejects direct commodore/message.
+    experiments = { ...experiments, commodore: false };
+    harness.setBody({ commodoreId, text: "blocked when commodore off" });
+    await commodoreMessageRoute.handler({ req: harness.req("POST"), res: harness.res(), pathname: "/api/v1/commodore/message" });
+    expect(harness.writes.at(-1)).toEqual({ status: 409, body: { error: "commodore_disabled" } });
 
     await admiral.dispose();
   });

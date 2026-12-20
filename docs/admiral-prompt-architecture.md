@@ -35,8 +35,9 @@ opt-in user-facing **Admiral** feature (`experiments.admiral`, default `false`;
 `runtime/fleet-core/features/admiral/` and `runtime/fleet-screen/features/admiral/`).
 When enabled, that feature provides a persistent first-class personal Console agent
 that routes user requests to Commodores via `fleet-admiral` MCP tools, tracks
-delegations, and synthesizes results while Commodores and Objectives continue to own
-execution, state, and evidence. That product feature sits *above* the internal
+delegations, and synthesizes results while keeping direct Commodore conversations
+open so the user can freely choose either path, and Commodores and Objectives
+continue to own execution, state, and evidence. That product feature sits *above* the internal
 execution runtime documented here (consuming `AgentHost` and the internal Admiral MCP
 registry through explicit ports); all internal Admiral runtime names, boot paths, and
 delegation-policy invariants below remain unchanged for compatibility.
