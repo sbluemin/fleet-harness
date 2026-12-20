@@ -1199,10 +1199,21 @@ describe("experimental Admiral feature contract", () => {
     expect(sentPrompts[0]).toContain('[@t3] {"tool":"fleet-browser","tabId":"mine"}');
     expect(sentPrompts[0]).toContain("안녕 제독 [@c1] [@peer2] [@t3]");
     expect(sentPrompts[0]).not.toContain("Document title");
+    const assertPromptRules = (prompt: string | undefined) => {
+      expect(prompt).toContain("One task = one request:");
+      expect(prompt).toContain("ask once with options and a recommendation only when outcome or behavior has 2+ plausible interpretations");
+      expect(prompt).toContain("split only on explicit request.");
+      expect(prompt).toContain("If the answer is ambiguous, clarify.");
+      expect(prompt).not.toContain("Separate independent work.");
+      expect(prompt).not.toContain("split or merge when work changes");
+    };
     expect(capturedSessions).toHaveLength(1);
     expect(capturedSessions[0]?.systemPrompt).toContain("# Character & Voice");
     expect(capturedSessions[0]?.systemPrompt).toContain("제독");
     expect(capturedSessions[0]?.systemPrompt).toContain("openui-lang");
+    assertPromptRules(capturedSessions[0]?.systemPrompt);
+    expect(capturedTools.find((t) => t.name === "admiral_delegate")?.description).toContain("delegations[] under one task");
+    expect(capturedTools.find((t) => t.name === "admiral_manage_task")?.description).toContain("explicit request only");
     expect(capturedSessions[0]?.browserScopeId).toBe(ADMIRAL_BROWSER_SCOPE_ID);
 
     const stateKo = admiral.runtime.stateView();
@@ -1224,6 +1235,7 @@ describe("experimental Admiral feature contract", () => {
     expect(capturedSessions).toHaveLength(2);
     expect(capturedSessions[1]?.systemPrompt).toContain("# Character & Voice");
     expect(capturedSessions[1]?.systemPrompt).toContain("Refer to yourself as Admiral");
+    assertPromptRules(capturedSessions[1]?.systemPrompt);
     expect(capturedSessions[1]?.browserScopeId).toBe(ADMIRAL_BROWSER_SCOPE_ID);
 
     // 3. Routine MCP upsert, HTTP toggle (person pause protection), HTTP remove, and scheduled wake execution.
