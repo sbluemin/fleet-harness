@@ -8,20 +8,66 @@ import {
 } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import {
   COMMODORE_ROUTES,
+  type CommodoreWorldInput,
   type CommodoreWorldResponse,
 } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
-import type { CommodoreEvent } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
+import type {
+  CommodoreEvent,
+  CommodoreWorldState,
+} from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import {
+  DEFAULT_WORLD_AURORA_ENABLED,
   DEFAULT_WORLD_WEATHER_MODE,
+  MAX_DISTRICT_NOTE_LEN,
+  MAX_FOCUS_DAILY_SESSIONS,
+  MAX_MAILBOX_READ_KEYS,
+  MAX_MAILBOX_READ_KEY_LEN,
+  MAX_PINNED_DESTINATIONS,
+  MAX_PINNED_DESTINATION_LEN,
+  MAX_RELEASED_FISH_COUNT,
   THE_WORLD_CHANNEL,
+  THE_WORLD_PERSISTED_FIELDS,
   THE_WORLD_STATE_PATH,
+  WORLD_AURORA_LEGACY_STORAGE_KEY,
+  WORLD_FISH_IDS,
+  WORLD_STAMP_IDS,
   WORLD_WEATHER_LEGACY_STORAGE_KEY,
+  formatWorldDistrictId,
+  isWorldDistrictStyleVariant,
+  isWorldFishId,
+  isWorldStampId,
+  isWorldVillageBiome,
+  isWorldVillageEmblem,
+  isWorldVillageLandmark,
   isWorldWeatherMode,
+  parseWorldDistrictId,
   resolveEffectiveCommodoreHat,
+  sanitizeCommodoreDistrictNotes,
+  sanitizeCommodoreDistrictStyles,
+  sanitizeWorldCaughtFishCounts,
+  sanitizeWorldFocusDailySessions,
+  sanitizeWorldMailboxReadKeys,
+  sanitizeWorldOperationFlag,
+  sanitizeWorldPinnedDestinations,
+  sanitizeWorldReleasedFishIds,
+  sanitizeWorldUnlockedStamps,
   sanitizeWorldWeatherMode,
   type EffectiveCommodoreHat,
   type TheWorldEvent,
+  type TheWorldPersistedField,
+  type TheWorldPersistedState,
+  type TheWorldStatePatch,
   type TheWorldStateResponse,
+  type WorldDistrictStyleVariant,
+  type WorldFishId,
+  type WorldFocusDailySessions,
+  type WorldOperationFlag,
+  type WorldOperationFlagDeployInput,
+  type WorldStampId,
+  type WorldVillageBiome,
+  type WorldVillageEmblem,
+  type WorldVillageLandmark,
+  type WorldWeatherMode,
 } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
 import { type IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
 import {
@@ -74,15 +120,9 @@ import type {
   WorldQuestBoardTab,
   WorldTimeMode,
   WorldTrophyHallSection,
-  WorldVillageBiome,
-  WorldVillageEmblem,
-  WorldVillageLandmark,
-  WorldWeatherMode,
 } from "../shared/world-types.js";
 import {
-  WORLD_FISH_IDS,
   WORLD_FISH_SPECS,
-  type WorldFishId,
   type WorldFishingPhase,
   type WorldFishRarity,
 } from "../shared/world-fish-catalog.js";
@@ -92,7 +132,19 @@ import {
   type WorldAmbiancePresetId,
 } from "./world-ambiance-presets.js";
 
-export type { WorldFishId, WorldFishingPhase, WorldFishRarity };
+export {
+  WORLD_FISH_IDS,
+  WORLD_STAMP_IDS,
+  formatWorldDistrictId,
+  parseWorldDistrictId,
+  type WorldDistrictStyleVariant,
+  type WorldFishId,
+  type WorldFishingPhase,
+  type WorldFishRarity,
+  type WorldOperationFlag,
+  type WorldOperationFlagDeployInput,
+  type WorldStampId,
+};
 
 export interface WorldFishCatchRecord {
   readonly fishId: WorldFishId;
@@ -101,22 +153,6 @@ export interface WorldFishCatchRecord {
   readonly count: number;
   readonly senderName?: string | undefined;
   readonly caughtAt: number;
-}
-
-export interface WorldOperationFlagDeployInput {
-  readonly villageId: string;
-  readonly districtId?: string | undefined;
-  readonly commodoreId: string;
-  readonly commodoreName: string;
-  readonly label: string;
-  readonly directive: string;
-  readonly x: number;
-  readonly z: number;
-}
-
-export interface WorldOperationFlag extends WorldOperationFlagDeployInput {
-  readonly id: string;
-  readonly createdAt: number;
 }
 
 /**
@@ -162,16 +198,15 @@ export function isWorldForegroundLifecycle(lifecycle: WorldLifecycleState): bool
 export function resolveWorldForegroundContext(lifecycle: WorldLifecycleState): WorldForegroundContext {
   return isWorldForegroundLifecycle(lifecycle) ? "world" : "console";
 }
-// 기기 선호 8키 (`storage.device`; 제독 외형은 `admiral/state.json`, 날씨는 `the-world/state.json` 서버 영속)
+// 기기 선호 7키 (`storage.device`; 제독 외형은 `admiral/state.json`, 날씨·오로라·진행 데이터는 `the-world/state.json` 서버 영속)
 const SOUND_MUTED_STORAGE_KEY = "fleet.theWorld.soundMuted.v1";
 const BGM_ENABLED_STORAGE_KEY = "fleet.theWorld.bgmEnabled.v1";
-const AURORA_ENABLED_STORAGE_KEY = "fleet.theWorld.auroraEnabled.v1";
 const AMBIENT_CHAT_COLLAPSED_STORAGE_KEY = "fleet.theWorld.ambientChatCollapsed.v1";
 const MINIMAP_COLLAPSED_STORAGE_KEY = "fleet.theWorld.minimapCollapsed.v1";
 const GRAPHICS_QUALITY_STORAGE_KEY = "fleet.theWorld.graphicsQuality.v1";
 const DISPLAY_SCALE_STORAGE_KEY = "fleet.theWorld.displayScale.v1";
 const DISPLAY_CONTRAST_STORAGE_KEY = "fleet.theWorld.displayContrast.v1";
-// 서버별 영속 13키 (`server.storage`, `LEGACY_SERVER_STORAGE_KEYS` 집 서버 1회 이관 대상)
+// 서버별 레거시 폴백 13키 (`server.storage`, 서버 200 영속 확인 시 정리되며 404/오프라인 환경에서만 폴백 유지)
 const VILLAGE_BIOMES_STORAGE_KEY = "fleet.theWorld.villageBiomes.v1";
 const VILLAGE_LANDMARKS_STORAGE_KEY = "fleet.theWorld.villageLandmarks.v1";
 const VILLAGE_EMBLEMS_STORAGE_KEY = "fleet.theWorld.villageEmblems.v1";
@@ -198,7 +233,6 @@ function readServerStorage(server?: ServerStore | null): KeyValueStore | null {
 interface DeviceWorldPrefs {
   soundMuted: boolean;
   bgmEnabled: boolean;
-  auroraEnabled: boolean;
   ambientChatCollapsed: boolean;
   minimapCollapsed: boolean;
   graphicsQuality: WorldGraphicsQuality;
@@ -209,7 +243,6 @@ interface DeviceWorldPrefs {
 const DEFAULT_DEVICE_PREFS: DeviceWorldPrefs = {
   soundMuted: false,
   bgmEnabled: false,
-  auroraEnabled: true,
   ambientChatCollapsed: false,
   minimapCollapsed: false,
   graphicsQuality: "auto",
@@ -225,23 +258,6 @@ function updateDevicePref<K extends keyof DeviceWorldPrefs>(key: K, value: Devic
   devicePrefs = { ...devicePrefs, [key]: value };
   devicePrefsRevision += 1;
 }
-const MAX_DISTRICT_NOTE_LEN = 240;
-const MAX_RELEASED_FISH_COUNT = 8;
-const MAX_MAILBOX_READ_KEYS = 200;
-const MAX_PINNED_DESTINATIONS = 24;
-
-export const WORLD_STAMP_IDS = [
-  "first_dive",
-  "squadron_flight",
-  "campfire_party",
-  "rain_umbrella_walk",
-  "photo_snap",
-  "sky_ring_combo",
-  "tier5_citadel",
-  "objective_celebration",
-] as const;
-
-export type WorldStampId = (typeof WORLD_STAMP_IDS)[number];
 
 export type WorldUnlockableCosmeticKind = "flower_crown" | "aurora" | "rainbow";
 
@@ -261,38 +277,6 @@ export function isCosmeticUnlocked(
   return true;
 }
 
-const WORLD_STAMP_ID_SET: ReadonlySet<string> = new Set(WORLD_STAMP_IDS);
-
-function isWorldStampId(value: unknown): value is WorldStampId {
-  return typeof value === "string" && WORLD_STAMP_ID_SET.has(value);
-}
-
-function isVillageBiome(value: unknown): value is WorldVillageBiome {
-  return value === "meadow" || value === "sakura" || value === "citadel" || value === "autumn" || value === "snow";
-}
-
-function isVillageLandmark(value: unknown): value is WorldVillageLandmark {
-  return (
-    value === "default"
-    || value === "fountain"
-    || value === "pavilion"
-    || value === "clocktower"
-    || value === "campfire-lounge"
-    || value === "trophy"
-  );
-}
-
-function isVillageEmblem(value: unknown): value is WorldVillageEmblem {
-  return (
-    value === "star"
-    || value === "compass"
-    || value === "sword"
-    || value === "book"
-    || value === "gear"
-    || value === "crown"
-  );
-}
-
 function readInitialVillageLandmarks(store: KeyValueStore | null): Readonly<Record<string, WorldVillageLandmark>> {
   try {
     const raw = store?.get(VILLAGE_LANDMARKS_STORAGE_KEY) ?? null;
@@ -301,7 +285,7 @@ function readInitialVillageLandmarks(store: KeyValueStore | null): Readonly<Reco
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
     const out: Record<string, WorldVillageLandmark> = {};
     for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
-      if (isVillageLandmark(v)) out[k] = v;
+      if (isWorldVillageLandmark(v)) out[k] = v;
     }
     return out;
   } catch {
@@ -309,9 +293,12 @@ function readInitialVillageLandmarks(store: KeyValueStore | null): Readonly<Reco
   }
 }
 
-function persistVillageLandmarks(map: Readonly<Record<string, WorldVillageLandmark>>): void {
+function persistVillageLandmarks(
+  map: Readonly<Record<string, WorldVillageLandmark>>,
+  server?: ServerStore | null,
+): void {
   try {
-    readServerStorage()?.set(VILLAGE_LANDMARKS_STORAGE_KEY, JSON.stringify(map));
+    readServerStorage(server)?.set(VILLAGE_LANDMARKS_STORAGE_KEY, JSON.stringify(map));
   } catch {
     // 저장소 접근 불가 환경에서는 메모리 상태만 유지한다.
   }
@@ -325,7 +312,7 @@ function readInitialVillageEmblems(store: KeyValueStore | null): Readonly<Record
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
     const out: Record<string, WorldVillageEmblem> = {};
     for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
-      if (isVillageEmblem(v)) out[k] = v;
+      if (isWorldVillageEmblem(v)) out[k] = v;
     }
     return out;
   } catch {
@@ -333,9 +320,12 @@ function readInitialVillageEmblems(store: KeyValueStore | null): Readonly<Record
   }
 }
 
-function persistVillageEmblems(map: Readonly<Record<string, WorldVillageEmblem>>): void {
+function persistVillageEmblems(
+  map: Readonly<Record<string, WorldVillageEmblem>>,
+  server?: ServerStore | null,
+): void {
   try {
-    readServerStorage()?.set(VILLAGE_EMBLEMS_STORAGE_KEY, JSON.stringify(map));
+    readServerStorage(server)?.set(VILLAGE_EMBLEMS_STORAGE_KEY, JSON.stringify(map));
   } catch {
     // 저장소 접근 불가 환경에서는 메모리 상태만 유지한다.
   }
@@ -411,56 +401,64 @@ function readInitialUnlockedStamps(store: KeyValueStore | null): readonly WorldS
   try {
     const raw = store?.get(UNLOCKED_STAMPS_STORAGE_KEY) ?? null;
     if (!raw) return [];
-    const parsed = JSON.parse(raw) as unknown;
-    if (!Array.isArray(parsed)) return [];
-    const result: WorldStampId[] = [];
-    for (const item of parsed) {
-      if (isWorldStampId(item) && !result.includes(item)) {
-        result.push(item);
-      }
-    }
-    return result;
+    return sanitizeWorldUnlockedStamps(JSON.parse(raw) as unknown) ?? [];
   } catch {
     return [];
   }
 }
 
-function persistUnlockedStamps(stamps: readonly WorldStampId[]): void {
+function persistUnlockedStamps(stamps: readonly WorldStampId[], server?: ServerStore | null): void {
   try {
-    readServerStorage()?.set(UNLOCKED_STAMPS_STORAGE_KEY, JSON.stringify(stamps));
+    readServerStorage(server)?.set(UNLOCKED_STAMPS_STORAGE_KEY, JSON.stringify(stamps));
   } catch {
     // 저장소 접근 불가 환경에서는 메모리 상태만 유지한다.
   }
 }
 
-function readInitialAuroraEnabled(store: KeyValueStore | null): boolean {
+function readLegacyAuroraEnabledRaw(): boolean | null {
   try {
-    return (store?.get(AURORA_ENABLED_STORAGE_KEY) ?? null) !== "0";
+    const fromDevice = readDeviceStorage()?.get(WORLD_AURORA_LEGACY_STORAGE_KEY) ?? null;
+    if (fromDevice === "0") return false;
+    if (fromDevice === "1") return true;
   } catch {
-    return true;
+    // ignore storage read error
+  }
+  try {
+    if (typeof window !== "undefined" && window.localStorage) {
+      const fromLocal = window.localStorage.getItem(WORLD_AURORA_LEGACY_STORAGE_KEY);
+      if (fromLocal === "0") return false;
+      if (fromLocal === "1") return true;
+    }
+  } catch {
+    // ignore localStorage read error
+  }
+  return null;
+}
+
+function clearLegacyAuroraEnabled(): void {
+  try {
+    readDeviceStorage()?.set(WORLD_AURORA_LEGACY_STORAGE_KEY, null);
+  } catch {
+    // ignore storage write error
+  }
+  try {
+    if (typeof window !== "undefined" && window.localStorage) {
+      window.localStorage.removeItem(WORLD_AURORA_LEGACY_STORAGE_KEY);
+    }
+  } catch {
+    // ignore localStorage write error
   }
 }
 
-function persistAuroraEnabled(enabled: boolean): void {
-  updateDevicePref("auroraEnabled", enabled);
-  try {
-    readDeviceStorage()?.set(AURORA_ENABLED_STORAGE_KEY, enabled ? "1" : "0");
-  } catch {
-    // 저장소 접근 불가 환경에서는 메모리 상태만 유지한다.
-  }
-}
-
-const WORLD_FISH_ID_SET: ReadonlySet<string> = new Set(WORLD_FISH_IDS);
-
-function readInitialDistrictStyles(store: KeyValueStore | null): Readonly<Record<string, 0 | 1 | 2>> {
+function readInitialDistrictStyles(store: KeyValueStore | null): Readonly<Record<string, WorldDistrictStyleVariant>> {
   try {
     const raw = store?.get(DISTRICT_STYLES_STORAGE_KEY) ?? null;
     if (!raw) return {};
     const parsed = JSON.parse(raw) as unknown;
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
-    const sanitized: Record<string, 0 | 1 | 2> = {};
+    const sanitized: Record<string, WorldDistrictStyleVariant> = {};
     for (const [key, val] of Object.entries(parsed as Record<string, unknown>)) {
-      if (val === 0 || val === 1 || val === 2) {
+      if (isWorldDistrictStyleVariant(val)) {
         sanitized[key] = val;
       }
     }
@@ -470,9 +468,12 @@ function readInitialDistrictStyles(store: KeyValueStore | null): Readonly<Record
   }
 }
 
-function persistDistrictStyles(styles: Readonly<Record<string, 0 | 1 | 2>>): void {
+function persistDistrictStyles(
+  styles: Readonly<Record<string, WorldDistrictStyleVariant>>,
+  server?: ServerStore | null,
+): void {
   try {
-    readServerStorage()?.set(DISTRICT_STYLES_STORAGE_KEY, JSON.stringify(styles));
+    readServerStorage(server)?.set(DISTRICT_STYLES_STORAGE_KEY, JSON.stringify(styles));
   } catch {
     // 저장소 접근 불가 환경에서는 메모리 상태만 유지한다.
   }
@@ -482,50 +483,36 @@ function readInitialCaughtFishCounts(store: KeyValueStore | null): Readonly<Reco
   try {
     const raw = store?.get(CAUGHT_FISH_STORAGE_KEY) ?? null;
     if (!raw) return {};
-    const parsed = JSON.parse(raw) as unknown;
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
-    const sanitized: Record<string, number> = {};
-    for (const [key, val] of Object.entries(parsed as Record<string, unknown>)) {
-      if (WORLD_FISH_ID_SET.has(key) && typeof val === "number" && Number.isFinite(val) && val > 0) {
-        sanitized[key] = Math.floor(val);
-      }
-    }
-    return sanitized;
+    return sanitizeWorldCaughtFishCounts(JSON.parse(raw) as unknown) ?? {};
   } catch {
     return {};
   }
 }
 
-function persistCaughtFishCounts(counts: Readonly<Record<string, number>>): void {
+function persistCaughtFishCounts(
+  counts: Readonly<Record<string, number>>,
+  server?: ServerStore | null,
+): void {
   try {
-    readServerStorage()?.set(CAUGHT_FISH_STORAGE_KEY, JSON.stringify(counts));
+    readServerStorage(server)?.set(CAUGHT_FISH_STORAGE_KEY, JSON.stringify(counts));
   } catch {
     // 저장소 접근 불가 환경에서는 메모리 상태만 유지한다.
   }
 }
 
-function readInitialReleasedFishIds(store: KeyValueStore | null): readonly string[] {
+function readInitialReleasedFishIds(store: KeyValueStore | null): readonly WorldFishId[] {
   try {
     const raw = store?.get(RELEASED_FISH_STORAGE_KEY) ?? null;
     if (!raw) return [];
-    const parsed = JSON.parse(raw) as unknown;
-    if (!Array.isArray(parsed)) return [];
-    const result: string[] = [];
-    for (const item of parsed) {
-      if (typeof item === "string" && WORLD_FISH_ID_SET.has(item) && !result.includes(item)) {
-        result.push(item);
-        if (result.length >= MAX_RELEASED_FISH_COUNT) break;
-      }
-    }
-    return result;
+    return sanitizeWorldReleasedFishIds(JSON.parse(raw) as unknown) ?? [];
   } catch {
     return [];
   }
 }
 
-function persistReleasedFishIds(ids: readonly string[]): void {
+function persistReleasedFishIds(ids: readonly WorldFishId[], server?: ServerStore | null): void {
   try {
-    readServerStorage()?.set(RELEASED_FISH_STORAGE_KEY, JSON.stringify(ids));
+    readServerStorage(server)?.set(RELEASED_FISH_STORAGE_KEY, JSON.stringify(ids));
   } catch {
     // 저장소 접근 불가 환경에서는 메모리 상태만 유지한다.
   }
@@ -569,25 +556,15 @@ function readInitialMailboxReadKeys(store: KeyValueStore | null): readonly strin
   try {
     const raw = store?.get(MAILBOX_READ_KEYS_STORAGE_KEY) ?? null;
     if (!raw) return [];
-    const parsed = JSON.parse(raw) as unknown;
-    if (!Array.isArray(parsed)) return [];
-    const result: string[] = [];
-    const seen = new Set<string>();
-    for (const item of parsed) {
-      if (typeof item === "string" && item.length > 0 && item.length <= 200 && !seen.has(item)) {
-        seen.add(item);
-        result.push(item);
-      }
-    }
-    return result.slice(-MAX_MAILBOX_READ_KEYS);
+    return sanitizeWorldMailboxReadKeys(JSON.parse(raw) as unknown) ?? [];
   } catch {
     return [];
   }
 }
 
-function persistMailboxReadKeys(keys: readonly string[]): void {
+function persistMailboxReadKeys(keys: readonly string[], server?: ServerStore | null): void {
   try {
-    readServerStorage()?.set(
+    readServerStorage(server)?.set(
       MAILBOX_READ_KEYS_STORAGE_KEY,
       JSON.stringify(keys.slice(-MAX_MAILBOX_READ_KEYS)),
     );
@@ -659,7 +636,7 @@ function readInitialVillageBiomes(store: KeyValueStore | null): Readonly<Record<
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
     const sanitized: Record<string, WorldVillageBiome> = {};
     for (const [key, val] of Object.entries(parsed as Record<string, unknown>)) {
-      if (key.length > 0 && key.length <= 128 && isVillageBiome(val)) {
+      if (key.length > 0 && key.length <= 128 && isWorldVillageBiome(val)) {
         sanitized[key] = val;
       }
     }
@@ -669,9 +646,12 @@ function readInitialVillageBiomes(store: KeyValueStore | null): Readonly<Record<
   }
 }
 
-function persistVillageBiomes(biomes: Readonly<Record<string, WorldVillageBiome>>): void {
+function persistVillageBiomes(
+  biomes: Readonly<Record<string, WorldVillageBiome>>,
+  server?: ServerStore | null,
+): void {
   try {
-    readServerStorage()?.set(VILLAGE_BIOMES_STORAGE_KEY, JSON.stringify(biomes));
+    readServerStorage(server)?.set(VILLAGE_BIOMES_STORAGE_KEY, JSON.stringify(biomes));
   } catch {
     // 저장소 접근 불가 환경에서는 메모리 상태만 유지한다.
   }
@@ -737,9 +717,12 @@ function readInitialDistrictNotes(store: KeyValueStore | null): Readonly<Record<
   }
 }
 
-function persistDistrictNotes(notes: Readonly<Record<string, string>>): void {
+function persistDistrictNotes(
+  notes: Readonly<Record<string, string>>,
+  server?: ServerStore | null,
+): void {
   try {
-    readServerStorage()?.set(DISTRICT_NOTES_STORAGE_KEY, JSON.stringify(notes));
+    readServerStorage(server)?.set(DISTRICT_NOTES_STORAGE_KEY, JSON.stringify(notes));
   } catch {
     // 저장소 접근 불가 환경에서는 메모리 상태만 유지한다.
   }
@@ -750,25 +733,34 @@ function getLocalDateKey(): string {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
 }
 
-function readInitialFocusTodaySessions(store: KeyValueStore | null): number {
+function projectFocusTodaySessions(raw: WorldFocusDailySessions | null | undefined): number {
+  const sanitized = sanitizeWorldFocusDailySessions(raw);
+  if (!sanitized || sanitized.date !== getLocalDateKey()) return 0;
+  return sanitized.count;
+}
+
+function readLegacyFocusDailySessions(store: KeyValueStore | null): WorldFocusDailySessions | null {
   try {
     const raw = store?.get(FOCUS_DAILY_SESSIONS_STORAGE_KEY) ?? null;
-    if (!raw) return 0;
-    const parsed = JSON.parse(raw) as { date?: unknown; count?: unknown } | null;
-    if (!parsed || typeof parsed !== "object") return 0;
-    if (parsed.date !== getLocalDateKey()) return 0;
-    if (typeof parsed.count !== "number" || !Number.isFinite(parsed.count) || parsed.count < 0) return 0;
-    return Math.min(99, Math.floor(parsed.count));
+    if (!raw) return null;
+    return sanitizeWorldFocusDailySessions(JSON.parse(raw) as unknown) ?? null;
   } catch {
-    return 0;
+    return null;
   }
 }
 
-function persistFocusTodaySessions(count: number): void {
+function readInitialFocusTodaySessions(store: KeyValueStore | null): number {
+  return projectFocusTodaySessions(readLegacyFocusDailySessions(store));
+}
+
+function persistFocusTodaySessions(count: number, server?: ServerStore | null): void {
   try {
-    readServerStorage()?.set(
+    readServerStorage(server)?.set(
       FOCUS_DAILY_SESSIONS_STORAGE_KEY,
-      JSON.stringify({ date: getLocalDateKey(), count: Math.max(0, Math.min(99, Math.floor(count))) }),
+      JSON.stringify({
+        date: getLocalDateKey(),
+        count: Math.max(0, Math.min(MAX_FOCUS_DAILY_SESSIONS, Math.floor(count))),
+      }),
     );
   } catch {
     // 저장소 접근 불가 환경에서는 메모리 상태만 유지한다.
@@ -779,26 +771,15 @@ function readInitialPinnedDestinations(store: KeyValueStore | null): readonly st
   try {
     const raw = store?.get(PINNED_DESTINATIONS_STORAGE_KEY) ?? null;
     if (!raw) return [];
-    const parsed = JSON.parse(raw) as unknown;
-    if (!Array.isArray(parsed)) return [];
-    const result: string[] = [];
-    const seen = new Set<string>();
-    for (const item of parsed) {
-      if (typeof item === "string" && item.length > 0 && item.length <= 160 && !seen.has(item)) {
-        seen.add(item);
-        result.push(item);
-        if (result.length >= MAX_PINNED_DESTINATIONS) break;
-      }
-    }
-    return result;
+    return sanitizeWorldPinnedDestinations(JSON.parse(raw) as unknown) ?? [];
   } catch {
     return [];
   }
 }
 
-function persistPinnedDestinations(keys: readonly string[]): void {
+function persistPinnedDestinations(keys: readonly string[], server?: ServerStore | null): void {
   try {
-    readServerStorage()?.set(
+    readServerStorage(server)?.set(
       PINNED_DESTINATIONS_STORAGE_KEY,
       JSON.stringify(keys.slice(0, MAX_PINNED_DESTINATIONS)),
     );
@@ -811,54 +792,15 @@ function readInitialOperationFlag(store: KeyValueStore | null): WorldOperationFl
   try {
     const raw = store?.get(OPERATION_FLAG_STORAGE_KEY) ?? null;
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as Record<string, unknown> | null;
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
-    if (
-      typeof parsed.id !== "string"
-      || typeof parsed.villageId !== "string"
-      || typeof parsed.commodoreId !== "string"
-      || typeof parsed.commodoreName !== "string"
-      || typeof parsed.label !== "string"
-      || typeof parsed.directive !== "string"
-      || typeof parsed.x !== "number"
-      || typeof parsed.z !== "number"
-      || typeof parsed.createdAt !== "number"
-      || !Number.isFinite(parsed.x)
-      || !Number.isFinite(parsed.z)
-      || !Number.isFinite(parsed.createdAt)
-    ) {
-      return null;
-    }
-    const id = parsed.id.trim().slice(0, 80);
-    const villageId = parsed.villageId.trim().slice(0, 160);
-    const commodoreId = parsed.commodoreId.trim().slice(0, 128);
-    const commodoreName = parsed.commodoreName.trim().slice(0, 120);
-    const label = parsed.label.trim().slice(0, 80);
-    if (!id || !villageId || !commodoreId || !commodoreName) return null;
-    const districtId =
-      typeof parsed.districtId === "string" && parsed.districtId.trim().length > 0
-        ? parsed.districtId.trim().slice(0, 200)
-        : undefined;
-    return {
-      id,
-      villageId,
-      ...(districtId ? { districtId } : {}),
-      commodoreId,
-      commodoreName,
-      label: label || commodoreName,
-      directive: parsed.directive.trim().slice(0, 240),
-      x: parsed.x,
-      z: parsed.z,
-      createdAt: parsed.createdAt,
-    };
+    return sanitizeWorldOperationFlag(JSON.parse(raw) as unknown) ?? null;
   } catch {
     return null;
   }
 }
 
-function persistOperationFlag(flag: WorldOperationFlag | null): void {
+function persistOperationFlag(flag: WorldOperationFlag | null, server?: ServerStore | null): void {
   try {
-    readServerStorage()?.set(OPERATION_FLAG_STORAGE_KEY, flag === null ? null : JSON.stringify(flag));
+    readServerStorage(server)?.set(OPERATION_FLAG_STORAGE_KEY, flag === null ? null : JSON.stringify(flag));
   } catch {
     // 저장소 접근 불가 환경에서는 메모리 상태만 유지한다.
   }
@@ -1015,7 +957,7 @@ export interface WorldStoreSnapshot {
   readonly fishingPhase: WorldFishingPhase;
   readonly lastFishCatch: WorldFishCatchRecord | null;
   readonly caughtFishCounts: Readonly<Record<string, number>>;
-  readonly releasedFishIds: readonly string[];
+  readonly releasedFishIds: readonly WorldFishId[];
   readonly mailboxReadKeys: readonly string[];
   readonly pinnedDestinations: readonly string[];
   readonly soundMuted: boolean;
@@ -1083,7 +1025,6 @@ function readDeviceWorldPrefs(store: KeyValueStore | null): DeviceWorldPrefs {
   return {
     soundMuted: readInitialSoundMuted(store),
     bgmEnabled: readInitialBgmEnabled(store),
-    auroraEnabled: readInitialAuroraEnabled(store),
     ambientChatCollapsed: readInitialAmbientChatCollapsed(store),
     minimapCollapsed: readInitialMinimapCollapsed(store),
     graphicsQuality: readInitialGraphicsQuality(store),
@@ -1168,7 +1109,7 @@ function createInitialWorldState(server: ServerStore | null, prefs: DeviceWorldP
     skyLanternNonce: 0,
     playerEmoteCommand: null,
     overviewMode: false,
-    auroraEnabled: prefs.auroraEnabled,
+    auroraEnabled: DEFAULT_WORLD_AURORA_ENABLED,
     fishingPhase: "idle",
     lastFishCatch: null,
     caughtFishCounts: readInitialCaughtFishCounts(serverStore),
@@ -1225,18 +1166,55 @@ export const DEFAULT_WAR_ROOM_VIEW_STATE: WorldWarRoomViewState = {
   focusedTheaterOffset: null,
 };
 
+type CommodoreWorldField =
+  | "giftHat"
+  | "villageBiome"
+  | "villageLandmark"
+  | "villageEmblem"
+  | "districtStyle"
+  | "districtNote";
+
+const COMMODORE_WORLD_FIELDS: readonly CommodoreWorldField[] = [
+  "giftHat",
+  "villageBiome",
+  "villageLandmark",
+  "villageEmblem",
+  "districtStyle",
+  "districtNote",
+];
+
+function createZeroWorldFieldRecord(): Record<TheWorldPersistedField, number> {
+  return {
+    weatherMode: 0,
+    auroraEnabled: 0,
+    unlockedStamps: 0,
+    caughtFishCounts: 0,
+    releasedFishIds: 0,
+    operationFlag: 0,
+    pinnedDestinations: 0,
+    mailboxReadKeys: 0,
+    focusDailySessions: 0,
+  };
+}
+
 interface WorldBucket {
   state: WorldStoreSnapshot;
+  focusDailySessions: WorldFocusDailySessions | null;
   warRoomViewState: WorldWarRoomViewState;
   transitionTimer: ReturnType<typeof setTimeout> | null;
   nonceCounter: number;
   devicePrefsRevision: number;
-  weatherLoaded: boolean;
-  weatherPersisted: boolean;
-  weatherMutationSeq: number;
-  weatherMigrationAttempted: boolean;
-  weatherLoadPromise: Promise<WorldWeatherMode | null> | null;
-  readonly migratedGiftCommodoreIds: Set<string>;
+  worldStateLoaded: boolean;
+  worldStateServerAvailable: boolean;
+  commodoreWorldServerAvailable: boolean;
+  readonly persistedWorldFields: Set<TheWorldPersistedField>;
+  readonly migratedWorldFields: Set<TheWorldPersistedField>;
+  readonly worldFieldSeq: Record<TheWorldPersistedField, number>;
+  readonly worldFieldInflight: Record<TheWorldPersistedField, number>;
+  worldStateLoadPromise: Promise<TheWorldPersistedState | null> | null;
+  readonly migratedCommodoreFields: Set<string>;
+  readonly commodoreWorldSeq: Map<string, number>;
+  readonly commodoreWorldInflight: Map<string, number>;
   readonly syncCleanups: (() => void)[];
   readonly listeners: Set<() => void>;
   disposed: boolean;
@@ -1251,76 +1229,662 @@ function clearBucketTransitionTimer(bucket: WorldBucket): void {
 
 const COMMODORE_EVENT_CHANNEL = "commodore";
 
-function applyCommodoreGiftToBucket(
-  server: ServerStore,
-  bucket: WorldBucket,
-  commodoreId: string,
-  giftHat: WorldAdmiralHat | null | undefined,
-): void {
-  if (bucket.disposed || !commodoreId || giftHat === undefined) return;
-  const normalized = isWorldAdmiralHat(giftHat) ? giftHat : null;
-  const current = bucket.state.commodoreGifts[commodoreId] ?? null;
-  if (current === normalized) return;
-  const next: Record<string, WorldAdmiralHat> = { ...bucket.state.commodoreGifts };
-  if (normalized === null) {
-    delete next[commodoreId];
-  } else {
-    next[commodoreId] = normalized;
-  }
-  bucket.state = { ...bucket.state, commodoreGifts: next };
-  persistCommodoreGifts(next, server);
-  emitBucket(bucket, server);
+function isWorldServerStoragePersisted(bucket: WorldBucket): boolean {
+  return bucket.worldStateServerAvailable || bucket.commodoreWorldServerAvailable;
 }
 
-async function persistWeatherModeToServer(
+function areStringArraysEqual(a: readonly string[], b: readonly string[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+function areNumberRecordsEqual(a: Readonly<Record<string, number>>, b: Readonly<Record<string, number>>): boolean {
+  const keysA = Object.keys(a);
+  const keysB = Object.keys(b);
+  if (keysA.length !== keysB.length) return false;
+  for (const key of keysA) {
+    if (a[key] !== b[key]) return false;
+  }
+  return true;
+}
+
+function areStringRecordsEqual(a: Readonly<Record<string, string>>, b: Readonly<Record<string, string>>): boolean {
+  const keysA = Object.keys(a);
+  const keysB = Object.keys(b);
+  if (keysA.length !== keysB.length) return false;
+  for (const key of keysA) {
+    if (a[key] !== b[key]) return false;
+  }
+  return true;
+}
+
+function areOperationFlagsEqual(a: WorldOperationFlag | null, b: WorldOperationFlag | null): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return (
+    a.id === b.id
+    && a.villageId === b.villageId
+    && a.districtId === b.districtId
+    && a.commodoreId === b.commodoreId
+    && a.commodoreName === b.commodoreName
+    && a.label === b.label
+    && a.directive === b.directive
+    && a.x === b.x
+    && a.z === b.z
+    && a.createdAt === b.createdAt
+  );
+}
+
+function clearLegacyServerKey(server: ServerStore, key: string): void {
+  try {
+    server.storage.set(key, null);
+  } catch {
+    // ignore storage write error
+  }
+  if (server.connection.kind === "home") {
+    try {
+      readDeviceStorage()?.set(key, null);
+    } catch {
+      // ignore storage write error
+    }
+    try {
+      if (typeof window !== "undefined" && window.localStorage) {
+        window.localStorage.removeItem(key);
+      }
+    } catch {
+      // ignore localStorage write error
+    }
+  }
+}
+
+function clearLegacyTheWorldField(server: ServerStore, field: TheWorldPersistedField): void {
+  switch (field) {
+    case "weatherMode":
+      clearLegacyWeatherMode();
+      break;
+    case "auroraEnabled":
+      clearLegacyAuroraEnabled();
+      break;
+    case "unlockedStamps":
+      clearLegacyServerKey(server, UNLOCKED_STAMPS_STORAGE_KEY);
+      break;
+    case "caughtFishCounts":
+      clearLegacyServerKey(server, CAUGHT_FISH_STORAGE_KEY);
+      break;
+    case "releasedFishIds":
+      clearLegacyServerKey(server, RELEASED_FISH_STORAGE_KEY);
+      break;
+    case "operationFlag":
+      clearLegacyServerKey(server, OPERATION_FLAG_STORAGE_KEY);
+      break;
+    case "pinnedDestinations":
+      clearLegacyServerKey(server, PINNED_DESTINATIONS_STORAGE_KEY);
+      break;
+    case "mailboxReadKeys":
+      clearLegacyServerKey(server, MAILBOX_READ_KEYS_STORAGE_KEY);
+      break;
+    case "focusDailySessions":
+      clearLegacyServerKey(server, FOCUS_DAILY_SESSIONS_STORAGE_KEY);
+      break;
+  }
+}
+
+function pruneJsonRecordInStore(
+  store: KeyValueStore | null,
+  key: string,
+  shouldDelete: (entryKey: string) => boolean,
+): void {
+  if (!store) return;
+  try {
+    const raw = store.get(key);
+    if (!raw) return;
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      store.set(key, null);
+      return;
+    }
+    let mutated = false;
+    const next: Record<string, unknown> = {};
+    for (const [entryKey, value] of Object.entries(parsed as Record<string, unknown>)) {
+      if (shouldDelete(entryKey)) {
+        mutated = true;
+      } else {
+        next[entryKey] = value;
+      }
+    }
+    if (!mutated) return;
+    store.set(key, Object.keys(next).length > 0 ? JSON.stringify(next) : null);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function pruneJsonRecordInWindowLocalStorage(
+  key: string,
+  shouldDelete: (entryKey: string) => boolean,
+): void {
+  try {
+    if (typeof window === "undefined" || !window.localStorage) return;
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return;
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      window.localStorage.removeItem(key);
+      return;
+    }
+    let mutated = false;
+    const next: Record<string, unknown> = {};
+    for (const [entryKey, value] of Object.entries(parsed as Record<string, unknown>)) {
+      if (shouldDelete(entryKey)) {
+        mutated = true;
+      } else {
+        next[entryKey] = value;
+      }
+    }
+    if (!mutated) return;
+    if (Object.keys(next).length > 0) {
+      window.localStorage.setItem(key, JSON.stringify(next));
+    } else {
+      window.localStorage.removeItem(key);
+    }
+  } catch {
+    // ignore localStorage errors
+  }
+}
+
+function clearLegacyCommodoreField(
+  server: ServerStore,
+  commodoreId: string,
+  field: CommodoreWorldField,
+): void {
+  const keyMap: Record<CommodoreWorldField, string> = {
+    giftHat: COMMODORE_GIFTS_STORAGE_KEY,
+    villageBiome: VILLAGE_BIOMES_STORAGE_KEY,
+    villageLandmark: VILLAGE_LANDMARKS_STORAGE_KEY,
+    villageEmblem: VILLAGE_EMBLEMS_STORAGE_KEY,
+    districtStyle: DISTRICT_STYLES_STORAGE_KEY,
+    districtNote: DISTRICT_NOTES_STORAGE_KEY,
+  };
+  const storageKey = keyMap[field];
+  const isDistrictField = field === "districtStyle" || field === "districtNote";
+  const shouldDelete = (entryKey: string): boolean =>
+    isDistrictField
+      ? parseWorldDistrictId(entryKey)?.commodoreId === commodoreId
+      : entryKey === commodoreId;
+  pruneJsonRecordInStore(server.storage, storageKey, shouldDelete);
+  if (server.connection.kind === "home") {
+    pruneJsonRecordInStore(readDeviceStorage(), storageKey, shouldDelete);
+    pruneJsonRecordInWindowLocalStorage(storageKey, shouldDelete);
+  }
+}
+
+function resolvePersistedFieldsFromResponse(
+  data: { readonly persisted?: boolean; readonly persistedFields?: readonly TheWorldPersistedField[] },
+): readonly TheWorldPersistedField[] {
+  if (Array.isArray(data.persistedFields)) {
+    return data.persistedFields.filter((f): f is TheWorldPersistedField =>
+      (THE_WORLD_PERSISTED_FIELDS as readonly string[]).includes(f),
+    );
+  }
+  return data.persisted === true ? ["weatherMode"] : [];
+}
+
+function readLegacyTheWorldMigrationPatch(
+  server: ServerStore,
+  persistedSet: ReadonlySet<TheWorldPersistedField>,
+  skipFields: ReadonlySet<TheWorldPersistedField>,
+): TheWorldStatePatch {
+  const patch: Record<string, unknown> = {};
+  const store = server.storage;
+
+  if (!persistedSet.has("weatherMode") && !skipFields.has("weatherMode")) {
+    const legacy = readLegacyWeatherModeRaw();
+    if (legacy !== null) patch.weatherMode = legacy;
+  }
+  if (!persistedSet.has("auroraEnabled") && !skipFields.has("auroraEnabled")) {
+    const legacy = readLegacyAuroraEnabledRaw();
+    if (legacy !== null) patch.auroraEnabled = legacy;
+  }
+  if (!persistedSet.has("unlockedStamps") && !skipFields.has("unlockedStamps")) {
+    const legacy = readInitialUnlockedStamps(store);
+    if (legacy.length > 0) patch.unlockedStamps = legacy;
+  }
+  if (!persistedSet.has("caughtFishCounts") && !skipFields.has("caughtFishCounts")) {
+    const legacy = readInitialCaughtFishCounts(store);
+    if (Object.keys(legacy).length > 0) patch.caughtFishCounts = legacy;
+  }
+  if (!persistedSet.has("releasedFishIds") && !skipFields.has("releasedFishIds")) {
+    const legacy = readInitialReleasedFishIds(store);
+    if (legacy.length > 0) patch.releasedFishIds = legacy;
+  }
+  if (!persistedSet.has("operationFlag") && !skipFields.has("operationFlag")) {
+    const legacy = readInitialOperationFlag(store);
+    if (legacy !== null) patch.operationFlag = legacy;
+  }
+  if (!persistedSet.has("pinnedDestinations") && !skipFields.has("pinnedDestinations")) {
+    const legacy = readInitialPinnedDestinations(store);
+    if (legacy.length > 0) patch.pinnedDestinations = legacy;
+  }
+  if (!persistedSet.has("mailboxReadKeys") && !skipFields.has("mailboxReadKeys")) {
+    const legacy = readInitialMailboxReadKeys(store);
+    if (legacy.length > 0) patch.mailboxReadKeys = legacy;
+  }
+  if (!persistedSet.has("focusDailySessions") && !skipFields.has("focusDailySessions")) {
+    const legacy = readLegacyFocusDailySessions(store);
+    if (legacy !== null && legacy.count > 0) patch.focusDailySessions = legacy;
+  }
+
+  return patch as TheWorldStatePatch;
+}
+
+function hasPendingLegacyWorldMigration(server: ServerStore, bucket: WorldBucket): boolean {
+  const patch = readLegacyTheWorldMigrationPatch(
+    server,
+    bucket.persistedWorldFields,
+    bucket.migratedWorldFields,
+  );
+  return Object.keys(patch).length > 0;
+}
+
+function applyTheWorldFieldsToBucket(
   server: ServerStore,
   bucket: WorldBucket,
-  mode: WorldWeatherMode,
-  ifUnset?: boolean,
-): Promise<TheWorldStateResponse | null> {
-  if (bucket.disposed || !server.isOpen() || server.isReadOnly()) return null;
+  serverState: TheWorldPersistedState,
+  persistedFields: readonly TheWorldPersistedField[],
+  options: {
+    readonly fieldsToApply: readonly TheWorldPersistedField[];
+    readonly expectedSeqs?: Partial<Record<TheWorldPersistedField, number>>;
+    readonly fromSse?: boolean;
+  },
+): void {
+  if (bucket.disposed) return;
+  for (const field of persistedFields) {
+    bucket.persistedWorldFields.add(field);
+    clearLegacyTheWorldField(server, field);
+  }
+  const cur = bucket.state;
+  const next: Record<string, unknown> = { ...cur };
+  let changed = false;
+
+  for (const field of options.fieldsToApply) {
+    if (options.fromSse) {
+      if (bucket.worldFieldInflight[field] > 0) continue;
+      bucket.worldFieldSeq[field] += 1;
+    } else if (
+      options.expectedSeqs
+      && options.expectedSeqs[field] !== undefined
+      && bucket.worldFieldSeq[field] !== options.expectedSeqs[field]
+    ) {
+      continue;
+    }
+    switch (field) {
+      case "weatherMode": {
+        const val = sanitizeWorldWeatherMode(serverState.weatherMode, DEFAULT_WORLD_WEATHER_MODE);
+        if (cur.weatherMode !== val) {
+          next.weatherMode = val;
+          changed = true;
+        }
+        break;
+      }
+      case "auroraEnabled": {
+        const val = typeof serverState.auroraEnabled === "boolean"
+          ? serverState.auroraEnabled
+          : DEFAULT_WORLD_AURORA_ENABLED;
+        if (cur.auroraEnabled !== val) {
+          next.auroraEnabled = val;
+          changed = true;
+        }
+        break;
+      }
+      case "unlockedStamps": {
+        const val = sanitizeWorldUnlockedStamps(serverState.unlockedStamps) ?? [];
+        if (!areStringArraysEqual(cur.unlockedStamps, val)) {
+          next.unlockedStamps = val;
+          changed = true;
+        }
+        break;
+      }
+      case "caughtFishCounts": {
+        const val = sanitizeWorldCaughtFishCounts(serverState.caughtFishCounts) ?? {};
+        if (!areNumberRecordsEqual(cur.caughtFishCounts, val)) {
+          next.caughtFishCounts = val;
+          changed = true;
+        }
+        break;
+      }
+      case "releasedFishIds": {
+        const val = sanitizeWorldReleasedFishIds(serverState.releasedFishIds) ?? [];
+        if (!areStringArraysEqual(cur.releasedFishIds, val)) {
+          next.releasedFishIds = val;
+          changed = true;
+        }
+        break;
+      }
+      case "operationFlag": {
+        const val = sanitizeWorldOperationFlag(serverState.operationFlag) ?? null;
+        if (!areOperationFlagsEqual(cur.operationFlag, val)) {
+          next.operationFlag = val;
+          changed = true;
+        }
+        break;
+      }
+      case "pinnedDestinations": {
+        const val = sanitizeWorldPinnedDestinations(serverState.pinnedDestinations) ?? [];
+        if (!areStringArraysEqual(cur.pinnedDestinations, val)) {
+          next.pinnedDestinations = val;
+          changed = true;
+        }
+        break;
+      }
+      case "mailboxReadKeys": {
+        const val = sanitizeWorldMailboxReadKeys(serverState.mailboxReadKeys) ?? [];
+        if (!areStringArraysEqual(cur.mailboxReadKeys, val)) {
+          next.mailboxReadKeys = val;
+          changed = true;
+        }
+        break;
+      }
+      case "focusDailySessions": {
+        const sanitized = sanitizeWorldFocusDailySessions(serverState.focusDailySessions) ?? null;
+        bucket.focusDailySessions = sanitized;
+        const todayCount = projectFocusTodaySessions(sanitized);
+        if (cur.focusTodaySessions !== todayCount) {
+          next.focusTodaySessions = todayCount;
+          changed = true;
+        }
+        break;
+      }
+    }
+  }
+
+  if (changed) {
+    bucket.state = next as unknown as WorldStoreSnapshot;
+    emitBucket(bucket, server);
+  }
+}
+
+async function persistWorldStatePatchToServer(
+  server: ServerStore,
+  bucket: WorldBucket,
+  patch: TheWorldStatePatch,
+  options?: {
+    readonly ifUnset?: boolean;
+    readonly expectedSeqs?: Partial<Record<TheWorldPersistedField, number>>;
+  },
+): Promise<{ readonly response: TheWorldStateResponse | null; readonly status: number }> {
+  if (bucket.disposed || !server.isOpen() || server.isReadOnly()) {
+    return { response: null, status: 0 };
+  }
+  const touchedFields = THE_WORLD_PERSISTED_FIELDS.filter(
+    (field) => Object.hasOwn(patch, field) && patch[field] !== undefined,
+  );
+  if (touchedFields.length === 0) return { response: null, status: 0 };
+
+  const expectedSeqs: Partial<Record<TheWorldPersistedField, number>> = {};
+  for (const field of touchedFields) {
+    expectedSeqs[field] = options?.expectedSeqs?.[field] ?? bucket.worldFieldSeq[field];
+    bucket.worldFieldInflight[field] += 1;
+  }
+
   try {
     const res = await server.request(THE_WORLD_STATE_PATH, {
       method: "POST",
       headers: { "Content-Type": "application/json", Accept: "application/json" },
-      body: JSON.stringify(ifUnset ? { weatherMode: mode, ifUnset: true } : { weatherMode: mode }),
+      body: JSON.stringify(options?.ifUnset ? { ...patch, ifUnset: true } : patch),
     });
-    if (!res.ok || bucket.disposed) return null;
+    if (!res.ok || bucket.disposed) {
+      return { response: null, status: res.status };
+    }
     const data = await res.json() as TheWorldStateResponse;
-    bucket.weatherPersisted = data?.persisted === true;
-    bucket.weatherLoaded = true;
-    return data;
+    if (bucket.disposed || !data?.state) {
+      return { response: null, status: res.status };
+    }
+    bucket.worldStateServerAvailable = true;
+    bucket.worldStateLoaded = true;
+    const persistedFields = resolvePersistedFieldsFromResponse(data);
+    applyTheWorldFieldsToBucket(server, bucket, data.state, persistedFields, {
+      fieldsToApply: touchedFields,
+      expectedSeqs,
+    });
+    return { response: data, status: res.status };
   } catch {
-    return null;
+    return { response: null, status: 0 };
+  } finally {
+    for (const field of touchedFields) {
+      bucket.worldFieldInflight[field] = Math.max(0, bucket.worldFieldInflight[field] - 1);
+    }
   }
 }
 
-async function persistCommodoreGiftToServer(
+function commodoreFieldKey(commodoreId: string, field: CommodoreWorldField): string {
+  return `${commodoreId}:${field}`;
+}
+
+function getCommodoreWorldSeq(bucket: WorldBucket, commodoreId: string, field: CommodoreWorldField): number {
+  return bucket.commodoreWorldSeq.get(commodoreFieldKey(commodoreId, field)) ?? 0;
+}
+
+function bumpCommodoreWorldSeq(bucket: WorldBucket, commodoreId: string, field: CommodoreWorldField): number {
+  const key = commodoreFieldKey(commodoreId, field);
+  const next = (bucket.commodoreWorldSeq.get(key) ?? 0) + 1;
+  bucket.commodoreWorldSeq.set(key, next);
+  return next;
+}
+
+function getCommodoreWorldInflight(bucket: WorldBucket, commodoreId: string, field: CommodoreWorldField): number {
+  return bucket.commodoreWorldInflight.get(commodoreFieldKey(commodoreId, field)) ?? 0;
+}
+
+function applyCommodoreWorldToBucket(
   server: ServerStore,
   bucket: WorldBucket,
   commodoreId: string,
-  giftHat: WorldAdmiralHat | null,
-  ifUnset?: boolean,
-): Promise<void> {
-  if (bucket.disposed || !commodoreId || !server.isOpen() || server.isReadOnly()) return;
-  if (giftHat !== null && !isWorldAdmiralHat(giftHat)) return;
+  world: CommodoreWorldState | undefined,
+  options?: {
+    readonly fieldsToApply?: readonly CommodoreWorldField[];
+    readonly expectedSeqs?: Partial<Record<CommodoreWorldField, number>>;
+    readonly fromSse?: boolean;
+    readonly clearUnset?: boolean;
+  },
+): void {
+  if (bucket.disposed || !commodoreId) return;
+  const fields = options?.fieldsToApply ?? COMMODORE_WORLD_FIELDS;
+  const cur = bucket.state;
+  let nextGifts = cur.commodoreGifts;
+  let nextBiomes = cur.villageBiomes;
+  let nextLandmarks = cur.villageLandmarks;
+  let nextEmblems = cur.villageEmblems;
+  let nextDistrictStyles = cur.districtStyles;
+  let nextDistrictNotes = cur.districtNotes;
+  let changed = false;
+
+  for (const field of fields) {
+    const hasField = Boolean(world && Object.hasOwn(world, field) && world[field] !== undefined);
+    if (!hasField && !options?.clearUnset) continue;
+    if (options?.fromSse) {
+      if (getCommodoreWorldInflight(bucket, commodoreId, field) > 0) continue;
+      bumpCommodoreWorldSeq(bucket, commodoreId, field);
+    } else if (
+      options?.expectedSeqs
+      && options.expectedSeqs[field] !== undefined
+      && getCommodoreWorldSeq(bucket, commodoreId, field) !== options.expectedSeqs[field]
+    ) {
+      continue;
+    }
+
+    if (hasField) {
+      clearLegacyCommodoreField(server, commodoreId, field);
+    }
+
+    switch (field) {
+      case "giftHat": {
+        const normalized = isWorldAdmiralHat(world?.giftHat) ? world.giftHat : null;
+        const currentVal = nextGifts[commodoreId] ?? null;
+        if (currentVal !== normalized) {
+          const copy: Record<string, WorldAdmiralHat> = { ...nextGifts };
+          if (normalized === null) delete copy[commodoreId];
+          else copy[commodoreId] = normalized;
+          nextGifts = copy;
+          changed = true;
+        }
+        break;
+      }
+      case "villageBiome": {
+        const normalized = isWorldVillageBiome(world?.villageBiome) ? world.villageBiome : null;
+        const currentVal = nextBiomes[commodoreId] ?? null;
+        if (currentVal !== normalized) {
+          const copy: Record<string, WorldVillageBiome> = { ...nextBiomes };
+          if (normalized === null) delete copy[commodoreId];
+          else copy[commodoreId] = normalized;
+          nextBiomes = copy;
+          changed = true;
+        }
+        break;
+      }
+      case "villageLandmark": {
+        const normalized = isWorldVillageLandmark(world?.villageLandmark) ? world.villageLandmark : null;
+        const currentVal = nextLandmarks[commodoreId] ?? null;
+        if (currentVal !== normalized) {
+          const copy: Record<string, WorldVillageLandmark> = { ...nextLandmarks };
+          if (normalized === null) delete copy[commodoreId];
+          else copy[commodoreId] = normalized;
+          nextLandmarks = copy;
+          changed = true;
+        }
+        break;
+      }
+      case "villageEmblem": {
+        const normalized = isWorldVillageEmblem(world?.villageEmblem) ? world.villageEmblem : null;
+        const currentVal = nextEmblems[commodoreId] ?? null;
+        if (currentVal !== normalized) {
+          const copy: Record<string, WorldVillageEmblem> = { ...nextEmblems };
+          if (normalized === null) delete copy[commodoreId];
+          else copy[commodoreId] = normalized;
+          nextEmblems = copy;
+          changed = true;
+        }
+        break;
+      }
+      case "districtStyle": {
+        const sanitized = sanitizeCommodoreDistrictStyles(world?.districtStyle) ?? {};
+        const rebuilt: Record<string, WorldDistrictStyleVariant> = {};
+        for (const [k, v] of Object.entries(nextDistrictStyles)) {
+          if (parseWorldDistrictId(k)?.commodoreId !== commodoreId) {
+            rebuilt[k] = v;
+          }
+        }
+        for (const [theaterId, variant] of Object.entries(sanitized)) {
+          rebuilt[formatWorldDistrictId(commodoreId, theaterId)] = variant;
+        }
+        if (!areNumberRecordsEqual(nextDistrictStyles, rebuilt)) {
+          nextDistrictStyles = rebuilt;
+          changed = true;
+        }
+        break;
+      }
+      case "districtNote": {
+        const sanitized = sanitizeCommodoreDistrictNotes(world?.districtNote) ?? {};
+        const rebuilt: Record<string, string> = {};
+        for (const [k, v] of Object.entries(nextDistrictNotes)) {
+          if (parseWorldDistrictId(k)?.commodoreId !== commodoreId) {
+            rebuilt[k] = v;
+          }
+        }
+        for (const [theaterId, note] of Object.entries(sanitized)) {
+          rebuilt[formatWorldDistrictId(commodoreId, theaterId)] = note;
+        }
+        if (!areStringRecordsEqual(nextDistrictNotes, rebuilt)) {
+          nextDistrictNotes = rebuilt;
+          changed = true;
+        }
+        break;
+      }
+    }
+  }
+
+  if (changed) {
+    bucket.state = {
+      ...cur,
+      commodoreGifts: nextGifts,
+      villageBiomes: nextBiomes,
+      villageLandmarks: nextLandmarks,
+      villageEmblems: nextEmblems,
+      districtStyles: nextDistrictStyles,
+      districtNotes: nextDistrictNotes,
+    };
+    emitBucket(bucket, server);
+  }
+}
+
+function pruneRemovedCommodoreFromBucket(
+  server: ServerStore,
+  bucket: WorldBucket,
+  commodoreId: string,
+): void {
+  if (bucket.disposed || !commodoreId) return;
+  for (const field of COMMODORE_WORLD_FIELDS) {
+    bumpCommodoreWorldSeq(bucket, commodoreId, field);
+    clearLegacyCommodoreField(server, commodoreId, field);
+  }
+  applyCommodoreWorldToBucket(server, bucket, commodoreId, undefined, { clearUnset: true });
+}
+
+type CommodoreWorldPatchInput = Omit<CommodoreWorldInput, "commodoreId" | "ifUnset">;
+
+async function persistCommodoreWorldPatchToServer(
+  server: ServerStore,
+  bucket: WorldBucket,
+  commodoreId: string,
+  patch: CommodoreWorldPatchInput,
+  options?: {
+    readonly ifUnset?: boolean;
+    readonly expectedSeqs?: Partial<Record<CommodoreWorldField, number>>;
+  },
+): Promise<CommodoreWorldResponse | null> {
+  if (bucket.disposed || !commodoreId || !server.isOpen() || server.isReadOnly()) return null;
+  const touchedFields = COMMODORE_WORLD_FIELDS.filter(
+    (field) => Object.hasOwn(patch, field) && patch[field] !== undefined,
+  );
+  if (touchedFields.length === 0) return null;
+
+  const expectedSeqs: Partial<Record<CommodoreWorldField, number>> = {};
+  for (const field of touchedFields) {
+    expectedSeqs[field] = options?.expectedSeqs?.[field] ?? getCommodoreWorldSeq(bucket, commodoreId, field);
+    const key = commodoreFieldKey(commodoreId, field);
+    bucket.commodoreWorldInflight.set(key, (bucket.commodoreWorldInflight.get(key) ?? 0) + 1);
+  }
+
   try {
+    const body: CommodoreWorldInput = options?.ifUnset
+      ? { commodoreId, ...patch, ifUnset: true }
+      : { commodoreId, ...patch };
     const res = await server.request(COMMODORE_ROUTES.world, {
       method: "POST",
       headers: { "Content-Type": "application/json", Accept: "application/json" },
-      body: JSON.stringify(
-        ifUnset
-          ? { commodoreId, giftHat, ifUnset: true }
-          : { commodoreId, giftHat },
-      ),
+      body: JSON.stringify(body),
     });
-    if (!res.ok || bucket.disposed) return;
+    if (!res.ok || bucket.disposed) return null;
     const data = await res.json() as CommodoreWorldResponse;
-    if (data?.state?.world && "giftHat" in data.state.world) {
-      applyCommodoreGiftToBucket(server, bucket, commodoreId, data.state.world.giftHat ?? null);
-    }
+    if (bucket.disposed) return null;
+    bucket.commodoreWorldServerAvailable = true;
+    applyCommodoreWorldToBucket(server, bucket, commodoreId, data?.state?.world, {
+      fieldsToApply: touchedFields,
+      expectedSeqs,
+    });
+    return data;
   } catch {
     // 네트워크·읽기 전용·404 환경에서는 로컬 상태를 유지한다.
+    return null;
+  } finally {
+    for (const field of touchedFields) {
+      const key = commodoreFieldKey(commodoreId, field);
+      const next = Math.max(0, (bucket.commodoreWorldInflight.get(key) ?? 1) - 1);
+      if (next === 0) bucket.commodoreWorldInflight.delete(key);
+      else bucket.commodoreWorldInflight.set(key, next);
+    }
   }
 }
 
@@ -1328,12 +1892,12 @@ async function loadWorldServerState(
   server: ServerStore,
   bucket: WorldBucket,
   options?: { readonly force?: boolean },
-): Promise<WorldWeatherMode | null> {
+): Promise<TheWorldPersistedState | null> {
   if (bucket.disposed || !server.isOpen()) return null;
-  if (bucket.weatherLoadPromise && !options?.force) return bucket.weatherLoadPromise;
-  const seqBefore = bucket.weatherMutationSeq;
-  let promise: Promise<WorldWeatherMode | null> | null = null;
-  promise = (async (): Promise<WorldWeatherMode | null> => {
+  if (bucket.worldStateLoadPromise && !options?.force) return bucket.worldStateLoadPromise;
+  const seqBefore: Record<TheWorldPersistedField, number> = { ...bucket.worldFieldSeq };
+  let promise: Promise<TheWorldPersistedState | null> | null = null;
+  promise = (async (): Promise<TheWorldPersistedState | null> => {
     try {
       const res = await server.request(THE_WORLD_STATE_PATH, {
         method: "GET",
@@ -1341,103 +1905,189 @@ async function loadWorldServerState(
       });
       if (!res.ok || bucket.disposed) return null;
       const data = await res.json() as TheWorldStateResponse;
-      if (bucket.disposed) return null;
-      const serverWeather = sanitizeWorldWeatherMode(data?.state?.weatherMode, DEFAULT_WORLD_WEATHER_MODE);
-      const persisted = data?.persisted === true;
+      if (bucket.disposed || !data?.state) return null;
+      bucket.worldStateServerAvailable = true;
+      bucket.worldStateLoaded = true;
 
-      if (persisted) {
-        clearLegacyWeatherMode();
-        bucket.weatherPersisted = true;
-        bucket.weatherLoaded = true;
-        if (seqBefore === bucket.weatherMutationSeq && bucket.state.weatherMode !== serverWeather) {
-          bucket.state = { ...bucket.state, weatherMode: serverWeather };
-          emitBucket(bucket, server);
-        }
-        return serverWeather;
+      const persistedFields = resolvePersistedFieldsFromResponse(data);
+      const persistedSet = new Set<TheWorldPersistedField>(persistedFields);
+      bucket.persistedWorldFields.clear();
+      for (const field of persistedSet) {
+        bucket.persistedWorldFields.add(field);
       }
 
-      const legacyWeather = readLegacyWeatherModeRaw();
-      if (
-        legacyWeather !== null
-        && isTheWorldExperimentEnabled()
-        && !bucket.weatherMigrationAttempted
-        && !server.isReadOnly()
-      ) {
-        bucket.weatherMigrationAttempted = true;
-        if (seqBefore === bucket.weatherMutationSeq) {
-          const saved = await persistWeatherModeToServer(server, bucket, legacyWeather, true);
+      const legacyPatch = readLegacyTheWorldMigrationPatch(
+        server,
+        persistedSet,
+        bucket.migratedWorldFields,
+      );
+      const legacyFields = THE_WORLD_PERSISTED_FIELDS.filter(
+        (field) => Object.hasOwn(legacyPatch, field) && legacyPatch[field] !== undefined,
+      );
+      const legacyFieldSet = new Set<TheWorldPersistedField>(legacyFields);
+
+      // 이미 서버에 영속된 필드와 레거시 대기값이 없는 필드는 즉시 서버 응답으로 반영한다.
+      const immediateFields = THE_WORLD_PERSISTED_FIELDS.filter(
+        (field) => persistedSet.has(field) || !legacyFieldSet.has(field),
+      );
+      applyTheWorldFieldsToBucket(server, bucket, data.state, persistedFields, {
+        fieldsToApply: immediateFields,
+        expectedSeqs: seqBefore,
+      });
+
+      if (legacyFields.length > 0 && isTheWorldExperimentEnabled() && !server.isReadOnly()) {
+        const eligiblePatch: Record<string, unknown> = {};
+        const eligibleFields: TheWorldPersistedField[] = [];
+        for (const field of legacyFields) {
+          if (seqBefore[field] !== bucket.worldFieldSeq[field]) continue;
+          eligiblePatch[field] = legacyPatch[field];
+          eligibleFields.push(field);
+          bucket.migratedWorldFields.add(field);
+        }
+        if (eligibleFields.length > 0) {
+          const { response: saved, status } = await persistWorldStatePatchToServer(
+            server,
+            bucket,
+            eligiblePatch as TheWorldStatePatch,
+            { ifUnset: true, expectedSeqs: seqBefore },
+          );
           if (bucket.disposed) return null;
-          if (saved) {
-            clearLegacyWeatherMode();
-            const finalWeather = sanitizeWorldWeatherMode(saved.state?.weatherMode, legacyWeather);
-            bucket.weatherPersisted = saved.persisted === true;
-            bucket.weatherLoaded = true;
-            if (seqBefore === bucket.weatherMutationSeq && bucket.state.weatherMode !== finalWeather) {
-              bucket.state = { ...bucket.state, weatherMode: finalWeather };
-              emitBucket(bucket, server);
+          if (!saved && status === 403) {
+            for (const field of eligibleFields) {
+              bucket.migratedWorldFields.delete(field);
             }
-            return finalWeather;
+          }
+          if (saved?.state) {
+            return saved.state;
           }
         }
       }
 
-      bucket.weatherPersisted = false;
-      bucket.weatherLoaded = true;
-      if (seqBefore === bucket.weatherMutationSeq && bucket.state.weatherMode !== serverWeather) {
-        bucket.state = { ...bucket.state, weatherMode: serverWeather };
-        emitBucket(bucket, server);
-      }
-      return serverWeather;
+      return data.state;
     } catch {
       return null;
     } finally {
-      if (bucket.weatherLoadPromise === promise) {
-        bucket.weatherLoadPromise = null;
+      if (bucket.worldStateLoadPromise === promise) {
+        bucket.worldStateLoadPromise = null;
       }
     }
   })();
-  bucket.weatherLoadPromise = promise;
+  bucket.worldStateLoadPromise = promise;
   return promise;
 }
 
-function syncCommodoreGiftsFromServerList(server: ServerStore, bucket: WorldBucket): void {
+function syncCommodoreWorldFromServerList(server: ServerStore, bucket: WorldBucket): void {
   if (bucket.disposed || !commodoreListLoaded(server)) return;
   const rows = readCommodoreList(server);
   const legacyGifts = readInitialCommodoreGifts(server.storage);
-  const nextGifts: Record<string, WorldAdmiralHat> = { ...bucket.state.commodoreGifts };
-  let changed = false;
+  const legacyBiomes = readInitialVillageBiomes(server.storage);
+  const legacyLandmarks = readInitialVillageLandmarks(server.storage);
+  const legacyEmblems = readInitialVillageEmblems(server.storage);
+  const legacyDistrictStyles = readInitialDistrictStyles(server.storage);
+  const legacyDistrictNotes = readInitialDistrictNotes(server.storage);
 
-  for (const row of rows) {
-    const serverGift = row.world?.giftHat;
-    if (serverGift !== undefined) {
-      if (isWorldAdmiralHat(serverGift)) {
-        if (nextGifts[row.commodoreId] !== serverGift) {
-          nextGifts[row.commodoreId] = serverGift;
-          changed = true;
-        }
-      } else if (row.commodoreId in nextGifts) {
-        delete nextGifts[row.commodoreId];
-        changed = true;
-      }
-      continue;
+  const legacyStylesByCommodore = new Map<string, Record<string, WorldDistrictStyleVariant>>();
+  for (const [districtId, variant] of Object.entries(legacyDistrictStyles)) {
+    const parsed = parseWorldDistrictId(districtId);
+    if (!parsed) continue;
+    let map = legacyStylesByCommodore.get(parsed.commodoreId);
+    if (!map) {
+      map = {};
+      legacyStylesByCommodore.set(parsed.commodoreId, map);
     }
-    const legacyHat = legacyGifts[row.commodoreId];
-    if (
-      legacyHat
-      && isWorldAdmiralHat(legacyHat)
-      && !bucket.migratedGiftCommodoreIds.has(row.commodoreId)
-      && server.isOpen()
-      && !server.isReadOnly()
-    ) {
-      bucket.migratedGiftCommodoreIds.add(row.commodoreId);
-      void persistCommodoreGiftToServer(server, bucket, row.commodoreId, legacyHat, true);
-    }
+    map[parsed.theaterId] = variant;
   }
 
-  if (changed) {
-    bucket.state = { ...bucket.state, commodoreGifts: nextGifts };
-    persistCommodoreGifts(nextGifts, server);
-    emitBucket(bucket, server);
+  const legacyNotesByCommodore = new Map<string, Record<string, string>>();
+  for (const [districtId, note] of Object.entries(legacyDistrictNotes)) {
+    const parsed = parseWorldDistrictId(districtId);
+    if (!parsed) continue;
+    let map = legacyNotesByCommodore.get(parsed.commodoreId);
+    if (!map) {
+      map = {};
+      legacyNotesByCommodore.set(parsed.commodoreId, map);
+    }
+    map[parsed.theaterId] = note;
+  }
+
+  for (const row of rows) {
+    const world = row.world;
+    if (world !== undefined) {
+      bucket.commodoreWorldServerAvailable = true;
+    }
+    const fieldsToApply: CommodoreWorldField[] = [];
+    const fieldsToClear: CommodoreWorldField[] = [];
+    const migrationPatch: Record<string, unknown> = {};
+    const migrationFields: CommodoreWorldField[] = [];
+    const expectedSeqs: Partial<Record<CommodoreWorldField, number>> = {};
+
+    for (const field of COMMODORE_WORLD_FIELDS) {
+      if (getCommodoreWorldInflight(bucket, row.commodoreId, field) > 0) continue;
+      const hasServerField = Boolean(world && Object.hasOwn(world, field) && world[field] !== undefined);
+      if (hasServerField) {
+        fieldsToApply.push(field);
+        continue;
+      }
+
+      let legacyVal: unknown = undefined;
+      switch (field) {
+        case "giftHat":
+          if (isWorldAdmiralHat(legacyGifts[row.commodoreId])) legacyVal = legacyGifts[row.commodoreId];
+          break;
+        case "villageBiome":
+          if (isWorldVillageBiome(legacyBiomes[row.commodoreId])) legacyVal = legacyBiomes[row.commodoreId];
+          break;
+        case "villageLandmark":
+          if (isWorldVillageLandmark(legacyLandmarks[row.commodoreId])) legacyVal = legacyLandmarks[row.commodoreId];
+          break;
+        case "villageEmblem":
+          if (isWorldVillageEmblem(legacyEmblems[row.commodoreId])) legacyVal = legacyEmblems[row.commodoreId];
+          break;
+        case "districtStyle": {
+          const map = legacyStylesByCommodore.get(row.commodoreId);
+          if (map && Object.keys(map).length > 0) legacyVal = map;
+          break;
+        }
+        case "districtNote": {
+          const map = legacyNotesByCommodore.get(row.commodoreId);
+          if (map && Object.keys(map).length > 0) legacyVal = map;
+          break;
+        }
+      }
+
+      if (legacyVal !== undefined) {
+        const key = commodoreFieldKey(row.commodoreId, field);
+        if (!bucket.migratedCommodoreFields.has(key) && server.isOpen() && !server.isReadOnly()) {
+          bucket.migratedCommodoreFields.add(key);
+          migrationPatch[field] = legacyVal;
+          migrationFields.push(field);
+          expectedSeqs[field] = getCommodoreWorldSeq(bucket, row.commodoreId, field);
+        }
+      } else if (isWorldServerStoragePersisted(bucket)) {
+        fieldsToClear.push(field);
+      }
+    }
+
+    if (fieldsToApply.length > 0) {
+      applyCommodoreWorldToBucket(server, bucket, row.commodoreId, world, {
+        fieldsToApply,
+      });
+    }
+    if (fieldsToClear.length > 0) {
+      applyCommodoreWorldToBucket(server, bucket, row.commodoreId, undefined, {
+        fieldsToApply: fieldsToClear,
+        clearUnset: true,
+      });
+    }
+    if (migrationFields.length > 0) {
+      void persistCommodoreWorldPatchToServer(
+        server,
+        bucket,
+        row.commodoreId,
+        migrationPatch as CommodoreWorldPatchInput,
+        { ifUnset: true, expectedSeqs },
+      );
+    }
   }
 }
 
@@ -1447,16 +2097,23 @@ function attachWorldBucketSync(server: ServerStore, bucket: WorldBucket): void {
       subscribeServerConsoleChannel(server, THE_WORLD_CHANNEL, (payload) => {
         if (bucket.disposed || !payload || typeof payload !== "object") return;
         const event = payload as TheWorldEvent;
-        if (event.op !== "state") return;
-        bucket.weatherMutationSeq += 1;
-        const nextWeather = sanitizeWorldWeatherMode(event.state?.weatherMode, DEFAULT_WORLD_WEATHER_MODE);
-        if (event.persisted) clearLegacyWeatherMode();
-        bucket.weatherLoaded = true;
-        bucket.weatherPersisted = event.persisted === true;
-        if (bucket.state.weatherMode !== nextWeather) {
-          bucket.state = { ...bucket.state, weatherMode: nextWeather };
-          emitBucket(bucket, server);
-        }
+        if (event.op !== "state" || !event.state) return;
+        bucket.worldStateServerAvailable = true;
+        bucket.worldStateLoaded = true;
+        const persistedFields = resolvePersistedFieldsFromResponse(event);
+        const persistedSet = new Set<TheWorldPersistedField>(persistedFields);
+        const legacyPatch = readLegacyTheWorldMigrationPatch(
+          server,
+          persistedSet,
+          bucket.migratedWorldFields,
+        );
+        const fieldsToApply = THE_WORLD_PERSISTED_FIELDS.filter(
+          (field) => persistedSet.has(field) || !(Object.hasOwn(legacyPatch, field) && legacyPatch[field] !== undefined),
+        );
+        applyTheWorldFieldsToBucket(server, bucket, event.state, persistedFields, {
+          fieldsToApply,
+          fromSse: true,
+        });
       }),
     );
   } catch {
@@ -1467,9 +2124,16 @@ function attachWorldBucketSync(server: ServerStore, bucket: WorldBucket): void {
       subscribeServerConsoleChannel(server, COMMODORE_EVENT_CHANNEL, (payload) => {
         if (bucket.disposed || !payload || typeof payload !== "object") return;
         const event = payload as CommodoreEvent;
+        if (event.op === "removed" && event.commodoreId) {
+          pruneRemovedCommodoreFromBucket(server, bucket, event.commodoreId);
+          return;
+        }
         if (event.op !== "state" || !event.commodoreId) return;
-        if (event.state?.world && "giftHat" in event.state.world) {
-          applyCommodoreGiftToBucket(server, bucket, event.commodoreId, event.state.world.giftHat ?? null);
+        if (event.state?.world) {
+          bucket.commodoreWorldServerAvailable = true;
+          applyCommodoreWorldToBucket(server, bucket, event.commodoreId, event.state.world, {
+            fromSse: true,
+          });
         }
       }),
     );
@@ -1488,7 +2152,7 @@ function attachWorldBucketSync(server: ServerStore, bucket: WorldBucket): void {
   try {
     bucket.syncCleanups.push(
       subscribeCommodoreList(() => {
-        syncCommodoreGiftsFromServerList(server, bucket);
+        syncCommodoreWorldFromServerList(server, bucket);
       }),
     );
   } catch {
@@ -1499,10 +2163,8 @@ function attachWorldBucketSync(server: ServerStore, bucket: WorldBucket): void {
       subscribeGlobalSettings(() => {
         if (
           !bucket.disposed
-          && !bucket.weatherPersisted
-          && !bucket.weatherMigrationAttempted
           && isTheWorldExperimentEnabled()
-          && readLegacyWeatherModeRaw() !== null
+          && hasPendingLegacyWorldMigration(server, bucket)
         ) {
           void loadWorldServerState(server, bucket, { force: true });
         }
@@ -1514,7 +2176,7 @@ function attachWorldBucketSync(server: ServerStore, bucket: WorldBucket): void {
   try {
     bucket.syncCleanups.push(
       server.subscribeStatus((status) => {
-        if (status === "open" && !bucket.disposed && !bucket.weatherLoaded) {
+        if (status === "open" && !bucket.disposed && !bucket.worldStateLoaded) {
           void loadWorldServerState(server, bucket);
         }
       }),
@@ -1525,23 +2187,30 @@ function attachWorldBucketSync(server: ServerStore, bucket: WorldBucket): void {
   if (server.isOpen()) {
     void loadWorldServerState(server, bucket);
   }
-  syncCommodoreGiftsFromServerList(server, bucket);
+  syncCommodoreWorldFromServerList(server, bucket);
 }
 
 function createWorldBucket(server: ServerStore | null): WorldBucket {
   const prefs = ensureDevicePrefsHydrated();
+  const initialFocusDaily = readLegacyFocusDailySessions(readServerStorage(server));
   const bucket: WorldBucket = {
     state: createInitialWorldState(server, prefs),
+    focusDailySessions: initialFocusDaily,
     warRoomViewState: DEFAULT_WAR_ROOM_VIEW_STATE,
     transitionTimer: null,
     nonceCounter: 1,
     devicePrefsRevision,
-    weatherLoaded: false,
-    weatherPersisted: false,
-    weatherMutationSeq: 0,
-    weatherMigrationAttempted: false,
-    weatherLoadPromise: null,
-    migratedGiftCommodoreIds: new Set(),
+    worldStateLoaded: false,
+    worldStateServerAvailable: false,
+    commodoreWorldServerAvailable: false,
+    persistedWorldFields: new Set(),
+    migratedWorldFields: new Set(),
+    worldFieldSeq: createZeroWorldFieldRecord(),
+    worldFieldInflight: createZeroWorldFieldRecord(),
+    worldStateLoadPromise: null,
+    migratedCommodoreFields: new Set(),
+    commodoreWorldSeq: new Map(),
+    commodoreWorldInflight: new Map(),
     syncCleanups: [],
     listeners: new Set(),
     disposed: false,
@@ -1577,7 +2246,6 @@ function syncDevicePrefsIntoBucket(bucket: WorldBucket): void {
     !styleChanged
     && s.soundMuted === prefs.soundMuted
     && s.bgmEnabled === prefs.bgmEnabled
-    && s.auroraEnabled === prefs.auroraEnabled
     && s.ambientChatCollapsed === prefs.ambientChatCollapsed
     && s.minimapCollapsed === prefs.minimapCollapsed
     && s.graphicsQuality === prefs.graphicsQuality
@@ -1591,7 +2259,6 @@ function syncDevicePrefsIntoBucket(bucket: WorldBucket): void {
     soundMuted: prefs.soundMuted,
     bgmEnabled: prefs.bgmEnabled,
     admiralStyle: sharedAdmiralStyle,
-    auroraEnabled: prefs.auroraEnabled,
     ambientChatCollapsed: prefs.ambientChatCollapsed,
     minimapCollapsed: prefs.minimapCollapsed,
     minimapMode: prefs.minimapCollapsed
@@ -2932,11 +3599,11 @@ export function setWeatherMode(mode: WorldWeatherMode): void {
   if (!isWorldWeatherMode(mode)) return;
   const { bucket, server } = resolveBucket();
   if (bucket.state.weatherMode === mode) return;
-  bucket.weatherMutationSeq += 1;
+  bucket.worldFieldSeq.weatherMode += 1;
   bucket.state = { ...bucket.state, weatherMode: mode };
   emitBucket(bucket, server);
   if (server) {
-    void persistWeatherModeToServer(server, bucket, mode);
+    void persistWorldStatePatchToServer(server, bucket, { weatherMode: mode });
   }
 }
 
@@ -3091,11 +3758,18 @@ export function toggleGazette(): void {
 
 export function unlockStamp(id: WorldStampId): boolean {
   if (!isWorldStampId(id)) return false;
-  if (storeRef.state.unlockedStamps.includes(id)) return false;
-  const next: readonly WorldStampId[] = [...storeRef.state.unlockedStamps, id];
-  persistUnlockedStamps(next);
-  storeRef.state = { ...storeRef.state, unlockedStamps: next };
-  emit();
+  const { bucket, server } = resolveBucket();
+  if (bucket.state.unlockedStamps.includes(id)) return false;
+  const next: readonly WorldStampId[] = [...bucket.state.unlockedStamps, id];
+  bucket.worldFieldSeq.unlockedStamps += 1;
+  if (!bucket.worldStateServerAvailable) {
+    persistUnlockedStamps(next, server);
+  }
+  bucket.state = { ...bucket.state, unlockedStamps: next };
+  emitBucket(bucket, server);
+  if (server) {
+    void persistWorldStatePatchToServer(server, bucket, { unlockedStamps: next });
+  }
   return true;
 }
 
@@ -3296,11 +3970,14 @@ export function setCommodoreGift(commodoreId: string, hat: WorldAdmiralHat | nul
   } else {
     next[commodoreId] = hat;
   }
-  persistCommodoreGifts(next, server);
+  bumpCommodoreWorldSeq(bucket, commodoreId, "giftHat");
+  if (!isWorldServerStoragePersisted(bucket)) {
+    persistCommodoreGifts(next, server);
+  }
   bucket.state = { ...bucket.state, commodoreGifts: next };
   emitBucket(bucket, server);
   if (server) {
-    void persistCommodoreGiftToServer(server, bucket, commodoreId, hat);
+    void persistCommodoreWorldPatchToServer(server, bucket, commodoreId, { giftHat: hat });
   }
 }
 
@@ -3399,15 +4076,27 @@ export function setSittingAtCampfire(sitting: boolean): void {
 
 export function setDistrictNote(districtId: string, note: string): void {
   if (!districtId) return;
+  const { bucket, server } = resolveBucket();
   const trimmed = note.trim().slice(0, MAX_DISTRICT_NOTE_LEN);
-  const current = storeRef.state.districtNotes[districtId] ?? "";
+  const current = bucket.state.districtNotes[districtId] ?? "";
   if (current === trimmed) return;
-  const next = { ...storeRef.state.districtNotes };
+  const next = { ...bucket.state.districtNotes };
   if (trimmed) next[districtId] = trimmed;
   else delete next[districtId];
-  persistDistrictNotes(next);
-  storeRef.state = { ...storeRef.state, districtNotes: next };
-  emit();
+  const parsed = parseWorldDistrictId(districtId);
+  if (parsed) {
+    bumpCommodoreWorldSeq(bucket, parsed.commodoreId, "districtNote");
+  }
+  if (!isWorldServerStoragePersisted(bucket) || !parsed) {
+    persistDistrictNotes(next, server);
+  }
+  bucket.state = { ...bucket.state, districtNotes: next };
+  emitBucket(bucket, server);
+  if (server && parsed) {
+    void persistCommodoreWorldPatchToServer(server, bucket, parsed.commodoreId, {
+      districtNote: { [parsed.theaterId]: trimmed || null },
+    });
+  }
 }
 
 export function requestRallyAll(): void {
@@ -3485,39 +4174,60 @@ export function requestPlayerEmote(emote: WorldPlayerEmote): void {
 }
 
 export function setVillageBiome(commodoreId: string, biome: WorldVillageBiome): void {
-  if (!commodoreId || !isVillageBiome(biome)) return;
-  if (storeRef.state.villageBiomes[commodoreId] === biome) return;
+  if (!commodoreId || !isWorldVillageBiome(biome)) return;
+  const { bucket, server } = resolveBucket();
+  if (bucket.state.villageBiomes[commodoreId] === biome) return;
   const nextBiomes: Readonly<Record<string, WorldVillageBiome>> = {
-    ...storeRef.state.villageBiomes,
+    ...bucket.state.villageBiomes,
     [commodoreId]: biome,
   };
-  persistVillageBiomes(nextBiomes);
-  storeRef.state = { ...storeRef.state, villageBiomes: nextBiomes };
-  emit();
+  bumpCommodoreWorldSeq(bucket, commodoreId, "villageBiome");
+  if (!isWorldServerStoragePersisted(bucket)) {
+    persistVillageBiomes(nextBiomes, server);
+  }
+  bucket.state = { ...bucket.state, villageBiomes: nextBiomes };
+  emitBucket(bucket, server);
+  if (server) {
+    void persistCommodoreWorldPatchToServer(server, bucket, commodoreId, { villageBiome: biome });
+  }
 }
 
 export function setVillageLandmark(commodoreId: string, landmark: WorldVillageLandmark): void {
-  if (!commodoreId || !isVillageLandmark(landmark)) return;
-  if (storeRef.state.villageLandmarks[commodoreId] === landmark) return;
+  if (!commodoreId || !isWorldVillageLandmark(landmark)) return;
+  const { bucket, server } = resolveBucket();
+  if (bucket.state.villageLandmarks[commodoreId] === landmark) return;
   const nextLandmarks: Readonly<Record<string, WorldVillageLandmark>> = {
-    ...storeRef.state.villageLandmarks,
+    ...bucket.state.villageLandmarks,
     [commodoreId]: landmark,
   };
-  persistVillageLandmarks(nextLandmarks);
-  storeRef.state = { ...storeRef.state, villageLandmarks: nextLandmarks };
-  emit();
+  bumpCommodoreWorldSeq(bucket, commodoreId, "villageLandmark");
+  if (!isWorldServerStoragePersisted(bucket)) {
+    persistVillageLandmarks(nextLandmarks, server);
+  }
+  bucket.state = { ...bucket.state, villageLandmarks: nextLandmarks };
+  emitBucket(bucket, server);
+  if (server) {
+    void persistCommodoreWorldPatchToServer(server, bucket, commodoreId, { villageLandmark: landmark });
+  }
 }
 
 export function setVillageEmblem(commodoreId: string, emblem: WorldVillageEmblem): void {
-  if (!commodoreId || !isVillageEmblem(emblem)) return;
-  if (storeRef.state.villageEmblems[commodoreId] === emblem) return;
+  if (!commodoreId || !isWorldVillageEmblem(emblem)) return;
+  const { bucket, server } = resolveBucket();
+  if (bucket.state.villageEmblems[commodoreId] === emblem) return;
   const nextEmblems: Readonly<Record<string, WorldVillageEmblem>> = {
-    ...storeRef.state.villageEmblems,
+    ...bucket.state.villageEmblems,
     [commodoreId]: emblem,
   };
-  persistVillageEmblems(nextEmblems);
-  storeRef.state = { ...storeRef.state, villageEmblems: nextEmblems };
-  emit();
+  bumpCommodoreWorldSeq(bucket, commodoreId, "villageEmblem");
+  if (!isWorldServerStoragePersisted(bucket)) {
+    persistVillageEmblems(nextEmblems, server);
+  }
+  bucket.state = { ...bucket.state, villageEmblems: nextEmblems };
+  emitBucket(bucket, server);
+  if (server) {
+    void persistCommodoreWorldPatchToServer(server, bucket, commodoreId, { villageEmblem: emblem });
+  }
 }
 
 export function triggerSkyLanternFestival(): void {
@@ -3529,16 +4239,28 @@ export function triggerSkyLanternFestival(): void {
   emit();
 }
 
-export function setDistrictStyleVariant(districtId: string, variant: 0 | 1 | 2): void {
-  if (!districtId) return;
-  if (storeRef.state.districtStyles[districtId] === variant) return;
-  const nextStyles: Readonly<Record<string, 0 | 1 | 2>> = {
-    ...storeRef.state.districtStyles,
+export function setDistrictStyleVariant(districtId: string, variant: WorldDistrictStyleVariant): void {
+  if (!districtId || !isWorldDistrictStyleVariant(variant)) return;
+  const { bucket, server } = resolveBucket();
+  if (bucket.state.districtStyles[districtId] === variant) return;
+  const nextStyles: Readonly<Record<string, WorldDistrictStyleVariant>> = {
+    ...bucket.state.districtStyles,
     [districtId]: variant,
   };
-  persistDistrictStyles(nextStyles);
-  storeRef.state = { ...storeRef.state, districtStyles: nextStyles };
-  emit();
+  const parsed = parseWorldDistrictId(districtId);
+  if (parsed) {
+    bumpCommodoreWorldSeq(bucket, parsed.commodoreId, "districtStyle");
+  }
+  if (!isWorldServerStoragePersisted(bucket) || !parsed) {
+    persistDistrictStyles(nextStyles, server);
+  }
+  bucket.state = { ...bucket.state, districtStyles: nextStyles };
+  emitBucket(bucket, server);
+  if (server && parsed) {
+    void persistCommodoreWorldPatchToServer(server, bucket, parsed.commodoreId, {
+      districtStyle: { [parsed.theaterId]: variant },
+    });
+  }
 }
 
 export function cycleDistrictStyleVariant(districtId: string, currentVariant: 0 | 1 | 2): 0 | 1 | 2 {
@@ -3720,10 +4442,14 @@ export function toggleOverviewMode(): void {
 }
 
 export function setAuroraEnabled(enabled: boolean): void {
-  if (storeRef.state.auroraEnabled === enabled) return;
-  persistAuroraEnabled(enabled);
-  storeRef.state = { ...storeRef.state, auroraEnabled: enabled };
-  emit();
+  const { bucket, server } = resolveBucket();
+  if (bucket.state.auroraEnabled === enabled) return;
+  bucket.worldFieldSeq.auroraEnabled += 1;
+  bucket.state = { ...bucket.state, auroraEnabled: enabled };
+  emitBucket(bucket, server);
+  if (server) {
+    void persistWorldStatePatchToServer(server, bucket, { auroraEnabled: enabled });
+  }
 }
 
 export function toggleAuroraEnabled(): void {
@@ -3746,8 +4472,9 @@ export function applyAmbiancePreset(presetId: WorldAmbiancePresetId): WorldAmbia
     return preset;
   }
   const weatherChanged = cur.weatherMode !== preset.weatherMode;
-  if (weatherChanged) bucket.weatherMutationSeq += 1;
-  persistAuroraEnabled(preset.auroraEnabled);
+  const auroraChanged = cur.auroraEnabled !== preset.auroraEnabled;
+  if (weatherChanged) bucket.worldFieldSeq.weatherMode += 1;
+  if (auroraChanged) bucket.worldFieldSeq.auroraEnabled += 1;
   bucket.state = {
     ...cur,
     timeMode: preset.timeMode,
@@ -3755,8 +4482,12 @@ export function applyAmbiancePreset(presetId: WorldAmbiancePresetId): WorldAmbia
     auroraEnabled: preset.auroraEnabled,
   };
   emitBucket(bucket, server);
-  if (weatherChanged && server) {
-    void persistWeatherModeToServer(server, bucket, preset.weatherMode);
+  if (server && (weatherChanged || auroraChanged)) {
+    const patch: TheWorldStatePatch = {
+      ...(weatherChanged ? { weatherMode: preset.weatherMode } : {}),
+      ...(auroraChanged ? { auroraEnabled: preset.auroraEnabled } : {}),
+    };
+    void persistWorldStatePatchToServer(server, bucket, patch);
   }
   return preset;
 }
@@ -3779,15 +4510,19 @@ export function recordFishCatch(
   fishId: WorldFishId,
   options?: { readonly rarity?: WorldFishRarity; readonly senderName?: string },
 ): WorldFishCatchRecord {
+  const { bucket, server } = resolveBucket();
   const spec = WORLD_FISH_SPECS.find((s) => s.id === fishId);
   const rarity: WorldFishRarity = options?.rarity ?? spec?.rarity ?? "common";
-  const prevCount = storeRef.state.caughtFishCounts[fishId] ?? 0;
+  const prevCount = bucket.state.caughtFishCounts[fishId] ?? 0;
   const nextCount = prevCount + 1;
   const nextCounts: Readonly<Record<string, number>> = {
-    ...storeRef.state.caughtFishCounts,
+    ...bucket.state.caughtFishCounts,
     [fishId]: nextCount,
   };
-  persistCaughtFishCounts(nextCounts);
+  bucket.worldFieldSeq.caughtFishCounts += 1;
+  if (!bucket.worldStateServerAvailable) {
+    persistCaughtFishCounts(nextCounts, server);
+  }
   const record: WorldFishCatchRecord = {
     fishId,
     rarity,
@@ -3797,19 +4532,31 @@ export function recordFishCatch(
     caughtAt: Date.now(),
   };
   // 새로 도감에 등록된 어종은 별빛 연못에 여유 슬롯이 있으면 자동으로 방류해 즉시 헤엄치게 한다.
-  let nextReleased = storeRef.state.releasedFishIds;
+  let nextReleased = bucket.state.releasedFishIds;
+  let releasedChanged = false;
   if (prevCount === 0 && !nextReleased.includes(fishId) && nextReleased.length < MAX_RELEASED_FISH_COUNT) {
     nextReleased = [...nextReleased, fishId];
-    persistReleasedFishIds(nextReleased);
+    releasedChanged = true;
+    bucket.worldFieldSeq.releasedFishIds += 1;
+    if (!bucket.worldStateServerAvailable) {
+      persistReleasedFishIds(nextReleased, server);
+    }
   }
-  storeRef.state = {
-    ...storeRef.state,
+  bucket.state = {
+    ...bucket.state,
     fishingPhase: "caught",
     lastFishCatch: record,
     caughtFishCounts: nextCounts,
     releasedFishIds: nextReleased,
   };
-  emit();
+  emitBucket(bucket, server);
+  if (server) {
+    const patch: TheWorldStatePatch = {
+      caughtFishCounts: nextCounts,
+      ...(releasedChanged ? { releasedFishIds: nextReleased } : {}),
+    };
+    void persistWorldStatePatchToServer(server, bucket, patch);
+  }
   return record;
 }
 
@@ -4116,23 +4863,37 @@ export function pruneLocalSpeeches(activeActors: readonly { readonly id: string 
 }
 
 export function releaseFish(fishId: string): boolean {
-  if (!WORLD_FISH_ID_SET.has(fishId)) return false;
-  if (storeRef.state.releasedFishIds.includes(fishId)) return false;
-  if (storeRef.state.releasedFishIds.length >= MAX_RELEASED_FISH_COUNT) return false;
-  const next: readonly string[] = [...storeRef.state.releasedFishIds, fishId];
-  persistReleasedFishIds(next);
-  storeRef.state = { ...storeRef.state, releasedFishIds: next };
-  emit();
+  if (!isWorldFishId(fishId)) return false;
+  const { bucket, server } = resolveBucket();
+  if (bucket.state.releasedFishIds.includes(fishId)) return false;
+  if (bucket.state.releasedFishIds.length >= MAX_RELEASED_FISH_COUNT) return false;
+  const next: readonly WorldFishId[] = [...bucket.state.releasedFishIds, fishId];
+  bucket.worldFieldSeq.releasedFishIds += 1;
+  if (!bucket.worldStateServerAvailable) {
+    persistReleasedFishIds(next, server);
+  }
+  bucket.state = { ...bucket.state, releasedFishIds: next };
+  emitBucket(bucket, server);
+  if (server) {
+    void persistWorldStatePatchToServer(server, bucket, { releasedFishIds: next });
+  }
   return true;
 }
 
 export function toggleReleasedFish(fishId: string): boolean {
-  if (!WORLD_FISH_ID_SET.has(fishId)) return false;
-  if (storeRef.state.releasedFishIds.includes(fishId)) {
-    const next = storeRef.state.releasedFishIds.filter((id) => id !== fishId);
-    persistReleasedFishIds(next);
-    storeRef.state = { ...storeRef.state, releasedFishIds: next };
-    emit();
+  if (!isWorldFishId(fishId)) return false;
+  const { bucket, server } = resolveBucket();
+  if (bucket.state.releasedFishIds.includes(fishId)) {
+    const next: readonly WorldFishId[] = bucket.state.releasedFishIds.filter((id) => id !== fishId);
+    bucket.worldFieldSeq.releasedFishIds += 1;
+    if (!bucket.worldStateServerAvailable) {
+      persistReleasedFishIds(next, server);
+    }
+    bucket.state = { ...bucket.state, releasedFishIds: next };
+    emitBucket(bucket, server);
+    if (server) {
+      void persistWorldStatePatchToServer(server, bucket, { releasedFishIds: next });
+    }
     return false;
   }
   return releaseFish(fishId);
@@ -4187,19 +4948,26 @@ export function setMinimapCollapsed(collapsed: boolean): void {
 
 export function markMailboxRead(keys: readonly string[]): void {
   if (keys.length === 0) return;
-  const existingSet = new Set(storeRef.state.mailboxReadKeys);
+  const { bucket, server } = resolveBucket();
+  const existingSet = new Set(bucket.state.mailboxReadKeys);
   const additions: string[] = [];
   for (const key of keys) {
-    if (typeof key === "string" && key.length > 0 && key.length <= 200 && !existingSet.has(key)) {
+    if (typeof key === "string" && key.length > 0 && key.length <= MAX_MAILBOX_READ_KEY_LEN && !existingSet.has(key)) {
       existingSet.add(key);
       additions.push(key);
     }
   }
   if (additions.length === 0) return;
-  const next = [...storeRef.state.mailboxReadKeys, ...additions].slice(-MAX_MAILBOX_READ_KEYS);
-  persistMailboxReadKeys(next);
-  storeRef.state = { ...storeRef.state, mailboxReadKeys: next };
-  emit();
+  const next = [...bucket.state.mailboxReadKeys, ...additions].slice(-MAX_MAILBOX_READ_KEYS);
+  bucket.worldFieldSeq.mailboxReadKeys += 1;
+  if (!bucket.worldStateServerAvailable) {
+    persistMailboxReadKeys(next, server);
+  }
+  bucket.state = { ...bucket.state, mailboxReadKeys: next };
+  emitBucket(bucket, server);
+  if (server) {
+    void persistWorldStatePatchToServer(server, bucket, { mailboxReadKeys: next });
+  }
 }
 
 export function setMailboxOpen(open: boolean): void {
@@ -4384,35 +5152,60 @@ export function toggleFocusTimer(): void {
 
 export function recordFocusSessionComplete(): number {
   const { bucket, server } = resolveBucket();
-  const baseline = readInitialFocusTodaySessions(readServerStorage(server));
-  const next = Math.min(99, Math.max(bucket.state.focusTodaySessions, baseline) + 1);
-  persistFocusTodaySessions(next);
+  const today = getLocalDateKey();
+  const currentFromDaily =
+    bucket.focusDailySessions && bucket.focusDailySessions.date === today
+      ? bucket.focusDailySessions.count
+      : bucket.focusDailySessions === null
+        ? bucket.state.focusTodaySessions
+        : 0;
+  const legacyBaseline = bucket.worldStateServerAvailable
+    ? 0
+    : readInitialFocusTodaySessions(readServerStorage(server));
+  const next = Math.min(MAX_FOCUS_DAILY_SESSIONS, Math.max(currentFromDaily, legacyBaseline) + 1);
+  const nextDaily: WorldFocusDailySessions = { date: today, count: next };
+  bucket.worldFieldSeq.focusDailySessions += 1;
+  bucket.focusDailySessions = nextDaily;
+  if (!bucket.worldStateServerAvailable) {
+    persistFocusTodaySessions(next, server);
+  }
   bucket.state = { ...bucket.state, focusTodaySessions: next };
   emitBucket(bucket, server);
+  if (server) {
+    void persistWorldStatePatchToServer(server, bucket, { focusDailySessions: nextDaily });
+  }
   return next;
 }
 
 export function setOperationFlag(flag: WorldOperationFlag | null): void {
-  if (storeRef.state.operationFlag === null && flag === null) return;
+  const { bucket, server } = resolveBucket();
+  if (bucket.state.operationFlag === null && flag === null) return;
   if (flag === null) {
-    persistOperationFlag(null);
-    storeRef.state = { ...storeRef.state, operationFlag: null };
-    emit();
+    bucket.worldFieldSeq.operationFlag += 1;
+    if (!bucket.worldStateServerAvailable) {
+      persistOperationFlag(null, server);
+    }
+    bucket.state = { ...bucket.state, operationFlag: null };
+    emitBucket(bucket, server);
+    if (server) {
+      void persistWorldStatePatchToServer(server, bucket, { operationFlag: null });
+    }
     return;
   }
-  const trimmedDirective = flag.directive.trim().slice(0, 240);
-  const trimmedLabel = flag.label.trim().slice(0, 80);
-  const nextFlag: WorldOperationFlag = {
-    ...flag,
-    label: trimmedLabel || flag.commodoreName,
-    directive: trimmedDirective,
+  const sanitized = sanitizeWorldOperationFlag(flag);
+  if (!sanitized) return;
+  bucket.worldFieldSeq.operationFlag += 1;
+  if (!bucket.worldStateServerAvailable) {
+    persistOperationFlag(sanitized, server);
+  }
+  bucket.state = {
+    ...bucket.state,
+    operationFlag: sanitized,
   };
-  persistOperationFlag(nextFlag);
-  storeRef.state = {
-    ...storeRef.state,
-    operationFlag: nextFlag,
-  };
-  emit();
+  emitBucket(bucket, server);
+  if (server) {
+    void persistWorldStatePatchToServer(server, bucket, { operationFlag: sanitized });
+  }
 }
 
 export function setGraphicsQuality(quality: WorldGraphicsQuality): void {
@@ -4461,14 +5254,21 @@ export function toggleWorldDisplayContrast(): WorldDisplayContrast {
 
 export function togglePinnedDestination(key: string): boolean {
   const trimmed = key.trim();
-  if (!trimmed || trimmed.length > 160) return false;
-  const exists = storeRef.state.pinnedDestinations.includes(trimmed);
+  if (!trimmed || trimmed.length > MAX_PINNED_DESTINATION_LEN) return false;
+  const { bucket, server } = resolveBucket();
+  const exists = bucket.state.pinnedDestinations.includes(trimmed);
   const next = exists
-    ? storeRef.state.pinnedDestinations.filter((item) => item !== trimmed)
-    : [trimmed, ...storeRef.state.pinnedDestinations].slice(0, MAX_PINNED_DESTINATIONS);
-  persistPinnedDestinations(next);
-  storeRef.state = { ...storeRef.state, pinnedDestinations: next };
-  emit();
+    ? bucket.state.pinnedDestinations.filter((item) => item !== trimmed)
+    : [trimmed, ...bucket.state.pinnedDestinations].slice(0, MAX_PINNED_DESTINATIONS);
+  bucket.worldFieldSeq.pinnedDestinations += 1;
+  if (!bucket.worldStateServerAvailable) {
+    persistPinnedDestinations(next, server);
+  }
+  bucket.state = { ...bucket.state, pinnedDestinations: next };
+  emitBucket(bucket, server);
+  if (server) {
+    void persistWorldStatePatchToServer(server, bucket, { pinnedDestinations: next });
+  }
   return !exists;
 }
 
@@ -4490,27 +5290,74 @@ const PROGRESS_RESET_SERVER_STORAGE_KEYS: readonly string[] = [
 
 /**
  * 초원 진행 데이터(항해 스탬프 · 포획/방생 어류 · 우체통 읽음 · 즐겨찾기 목적지 · 집중 세션 · 구역 메모 · 바이옴 · 제독 외형 · 사령관 선물)를
- * 기본값으로 복원하고 현재 서버의 영속 키와 기기 제독 외형 키를 안전하게 정리한다.
- * 음소거·BGM 등 오디오 환경 설정과 다른 서버의 진행 데이터는 그대로 유지한다.
+ * 기본값으로 복원하고 현재 서버의 영속 상태(`the-world/state.json`, `commodore/<id>/state.json`)와 레거시 저장 키를 안전하게 정리한다.
+ * 음소거·BGM 등 기기 환경 설정과 다른 서버의 진행 데이터는 그대로 유지한다.
  */
 export function resetWorldProgressData(): void {
   const { bucket, server } = resolveBucket();
-  const serverStore = readServerStorage(server);
-  if (serverStore) {
+  const prev = bucket.state;
+  const affectedCommodoreIds = new Set<string>();
+  for (const id of Object.keys(prev.commodoreGifts)) affectedCommodoreIds.add(id);
+  for (const id of Object.keys(prev.villageBiomes)) affectedCommodoreIds.add(id);
+  for (const id of Object.keys(prev.villageLandmarks)) affectedCommodoreIds.add(id);
+  for (const id of Object.keys(prev.villageEmblems)) affectedCommodoreIds.add(id);
+  for (const districtId of Object.keys(prev.districtStyles)) {
+    const parsed = parseWorldDistrictId(districtId);
+    if (parsed) affectedCommodoreIds.add(parsed.commodoreId);
+  }
+  for (const districtId of Object.keys(prev.districtNotes)) {
+    const parsed = parseWorldDistrictId(districtId);
+    if (parsed) affectedCommodoreIds.add(parsed.commodoreId);
+  }
+  if (server && commodoreListLoaded(server)) {
+    for (const row of readCommodoreList(server)) {
+      if (row.world) affectedCommodoreIds.add(row.commodoreId);
+    }
+  }
+
+  if (server) {
     for (const key of PROGRESS_RESET_SERVER_STORAGE_KEYS) {
-      try {
-        serverStore.set(key, null);
-      } catch {
-        // 저장소 접근 불가 환경에서는 메모리 상태만 초기화한다.
+      clearLegacyServerKey(server, key);
+    }
+  } else {
+    const serverStore = readServerStorage(server);
+    if (serverStore) {
+      for (const key of PROGRESS_RESET_SERVER_STORAGE_KEYS) {
+        try {
+          serverStore.set(key, null);
+        } catch {
+          // 저장소 접근 불가 환경에서는 메모리 상태만 초기화한다.
+        }
       }
     }
   }
+
   void updateAdmiralStyle(DEFAULT_ADMIRAL_STYLE);
   try {
     readDeviceStorage()?.set(ADMIRAL_STYLE_LEGACY_STORAGE_KEY, null);
   } catch {
     // 저장소 접근 불가 환경에서는 메모리 상태만 초기화한다.
   }
+
+  const resetWorldFields: readonly TheWorldPersistedField[] = [
+    "unlockedStamps",
+    "caughtFishCounts",
+    "releasedFishIds",
+    "operationFlag",
+    "pinnedDestinations",
+    "mailboxReadKeys",
+    "focusDailySessions",
+  ];
+  for (const field of resetWorldFields) {
+    bucket.worldFieldSeq[field] += 1;
+  }
+  for (const commodoreId of affectedCommodoreIds) {
+    for (const field of COMMODORE_WORLD_FIELDS) {
+      bumpCommodoreWorldSeq(bucket, commodoreId, field);
+    }
+  }
+
+  bucket.focusDailySessions = null;
   bucket.devicePrefsRevision = devicePrefsRevision;
   bucket.state = {
     ...bucket.state,
@@ -4531,4 +5378,26 @@ export function resetWorldProgressData(): void {
     operationFlag: null,
   };
   emitBucket(bucket, server);
+
+  if (server) {
+    void persistWorldStatePatchToServer(server, bucket, {
+      unlockedStamps: [],
+      caughtFishCounts: {},
+      releasedFishIds: [],
+      operationFlag: null,
+      pinnedDestinations: [],
+      mailboxReadKeys: [],
+      focusDailySessions: null,
+    });
+    for (const commodoreId of affectedCommodoreIds) {
+      void persistCommodoreWorldPatchToServer(server, bucket, commodoreId, {
+        giftHat: null,
+        villageBiome: null,
+        villageLandmark: null,
+        villageEmblem: null,
+        districtStyle: null,
+        districtNote: null,
+      });
+    }
+  }
 }

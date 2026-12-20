@@ -1,6 +1,12 @@
 import type { CommodoreRunStatus, CommodoreStateView, CommodoreWorldState } from "./types.js";
 import type { CommodoreSidebarLayout } from "./sidebar-layout.js";
 import type { WorldAdmiralHat } from "../../../workspace/shared/avatars.js";
+import type {
+  WorldDistrictStyleVariant,
+  WorldVillageBiome,
+  WorldVillageEmblem,
+  WorldVillageLandmark,
+} from "../../../the-world/shared/world-state-contract.js";
 
 /** Browser projection. Filesystem coordinates stay on the host. */
 export interface CommodoreTheaterSummary {
@@ -44,8 +50,15 @@ export interface CommodoreTheaterAddInput { readonly commodoreId: string; readon
 export interface CommodoreTheaterResponse { readonly commodore: ConsoleCommodoreSummary }
 export interface CommodoreWorldInput {
   readonly commodoreId: string;
-  readonly giftHat: WorldAdmiralHat | null;
-  readonly ifUnset?: boolean;
+  readonly giftHat?: WorldAdmiralHat | null | undefined;
+  readonly villageBiome?: WorldVillageBiome | null | undefined;
+  readonly villageLandmark?: WorldVillageLandmark | null | undefined;
+  readonly villageEmblem?: WorldVillageEmblem | null | undefined;
+  /** 구역별 스타일 병합 패치(`null`은 해당 구역 키 삭제, 맵 전체 `null`은 전체 초기화). */
+  readonly districtStyle?: Readonly<Record<string, WorldDistrictStyleVariant | null>> | null | undefined;
+  /** 구역별 제독 메모 병합 패치(`null` 또는 빈 문자열은 해당 구역 키 삭제, 맵 전체 `null`은 전체 초기화). */
+  readonly districtNote?: Readonly<Record<string, string | null>> | null | undefined;
+  readonly ifUnset?: boolean | undefined;
 }
 export type CommodoreWorldResponse = CommodoreStateView & { readonly changed: boolean };
 export const COMMODORE_ROUTES = {

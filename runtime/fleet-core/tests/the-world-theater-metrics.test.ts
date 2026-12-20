@@ -154,10 +154,10 @@ describe("createTheaterMetricsScanner — bounded Git pulse & containment", () =
     const fakeReq = (method: string) => ({ method, url: THE_WORLD_STATE_PATH, headers: {} }) as unknown as http.IncomingMessage;
     const fakeRes = () => ({}) as unknown as http.ServerResponse;
 
-    // 1. Pre-seed the-world/state.json with future 2nd-PR field and missing weatherMode.
+    // 1. Pre-seed the-world/state.json with an unknown future field and partial Phase-2 field (missing weatherMode).
     const worldStateFile = path.join(tmpBase, "the-world", "state.json");
     fs.mkdirSync(path.dirname(worldStateFile), { recursive: true });
-    fs.writeFileSync(worldStateFile, JSON.stringify({ version: 1, auroraEnabled: true, stamps: ["first_dive"] }), "utf8");
+    fs.writeFileSync(worldStateFile, JSON.stringify({ version: 1, auroraEnabled: false, stamps: ["first_dive"] }), "utf8");
 
     let theWorldEnabled = false;
     const feature = createTheWorldFeature({
@@ -171,43 +171,121 @@ describe("createTheaterMetricsScanner — bounded Git pulse & containment", () =
     const stateRoute = feature.routes.find((r) => r.path === THE_WORLD_STATE_PATH)!;
     expect(registeredChannels.has(THE_WORLD_CHANNEL)).toBe(true);
 
-    // 2. experiments.theWorld OFF: GET succeeds safely with default "clear" fallback; POST fails closed (403).
+    // 2. experiments.theWorld OFF: GET succeeds safely with default "clear" fallback and persistedFields; POST fails closed (403).
     await stateRoute.handler({ req: fakeReq("GET"), res: fakeRes(), pathname: THE_WORLD_STATE_PATH });
     expect(writes.at(-1)?.status).toBe(200);
     expect(writes.at(-1)?.body).toMatchObject({
-      state: { version: 1, weatherMode: DEFAULT_WORLD_WEATHER_MODE },
-      persisted: false,
+      state: { version: 1, weatherMode: DEFAULT_WORLD_WEATHER_MODE, auroraEnabled: false },
+      persisted: true,
+      persistedFields: ["auroraEnabled"],
     });
     nextBody = { weatherMode: "snow" };
     await stateRoute.handler({ req: fakeReq("POST"), res: fakeRes(), pathname: THE_WORLD_STATE_PATH });
     expect(writes.at(-1)).toEqual({ status: 403, body: { error: "the_world_disabled" } });
 
-    // 3. experiments.theWorld ON: ifUnset migration writes weatherMode once, preserves future fields, and emits live event.
+    // 3. experiments.theWorld ON: field-level ifUnset migrates unset fields (weatherMode + Phase-2 fields) without overwriting persisted auroraEnabled, preserves unknown future fields, and emits live event.
     theWorldEnabled = true;
-    nextBody = { weatherMode: "snow", ifUnset: true };
+    nextBody = {};
+    await stateRoute.handler({ req: fakeReq("POST"), res: fakeRes(), pathname: THE_WORLD_STATE_PATH });
+    expect(writes.at(-1)).toEqual({ status: 400, body: { error: "invalid_request" } });
+
+    nextBody = {
+      weatherMode: "snow",
+      auroraEnabled: true,
+      unlockedStamps: ["first_dive", "photo_snap"],
+      caughtFishCounts: { golden_koi: 2 },
+      releasedFishIds: ["golden_koi"],
+      operationFlag: {
+        id: "flag-1",
+        villageId: "village:c1",
+        districtId: "district:c1:th1",
+        commodoreId: "c1",
+        commodoreName: "Alpha",
+        label: "Op Dawn",
+        directive: "Ship Phase 2",
+        x: 12.5,
+        z: -4.25,
+        createdAt: 1700000000000,
+      },
+      pinnedDestinations: ["village:c1"],
+      mailboxReadKeys: ["mail-1"],
+      focusDailySessions: { date: "2026-12-20", count: 3 },
+      ifUnset: true,
+    };
     await stateRoute.handler({ req: fakeReq("POST"), res: fakeRes(), pathname: THE_WORLD_STATE_PATH });
     expect(writes.at(-1)?.status).toBe(200);
     expect((writes.at(-1)?.body as TheWorldStateResponse)).toMatchObject({
-      state: { version: 1, weatherMode: "snow" },
+      state: {
+        version: 1,
+        weatherMode: "snow",
+        auroraEnabled: false,
+        unlockedStamps: ["first_dive", "photo_snap"],
+        caughtFishCounts: { golden_koi: 2 },
+        releasedFishIds: ["golden_koi"],
+        operationFlag: { id: "flag-1", label: "Op Dawn" },
+        pinnedDestinations: ["village:c1"],
+        mailboxReadKeys: ["mail-1"],
+        focusDailySessions: { date: "2026-12-20", count: 3 },
+      },
       persisted: true,
     });
     const worldDisk = JSON.parse(fs.readFileSync(worldStateFile, "utf8")) as Record<string, unknown>;
-    expect(worldDisk).toMatchObject({ version: 1, weatherMode: "snow", auroraEnabled: true, stamps: ["first_dive"] });
+    expect(worldDisk).toMatchObject({
+      version: 1,
+      weatherMode: "snow",
+      auroraEnabled: false,
+      unlockedStamps: ["first_dive", "photo_snap"],
+      caughtFishCounts: { golden_koi: 2 },
+      releasedFishIds: ["golden_koi"],
+      pinnedDestinations: ["village:c1"],
+      mailboxReadKeys: ["mail-1"],
+      focusDailySessions: { date: "2026-12-20", count: 3 },
+      stamps: ["first_dive"],
+    });
     expect(published.filter((e) => e.channel === THE_WORLD_CHANNEL).at(-1)?.payload).toMatchObject({
       op: "state",
-      state: { version: 1, weatherMode: "snow" },
+      state: { version: 1, weatherMode: "snow", auroraEnabled: false, unlockedStamps: ["first_dive", "photo_snap"] },
       persisted: true,
     });
 
-    // 4. Second ifUnset must not overwrite persisted weatherMode.
+    // 4. Second ifUnset must not overwrite persisted fields, and partial corrupt field on reload falls back safely without losing valid fields.
     const worldEventsBefore = published.length;
-    nextBody = { weatherMode: "rain", ifUnset: true };
+    nextBody = { weatherMode: "rain", unlockedStamps: ["campfire_party"], ifUnset: true };
     await stateRoute.handler({ req: fakeReq("POST"), res: fakeRes(), pathname: THE_WORLD_STATE_PATH });
     expect((writes.at(-1)?.body as TheWorldStateResponse).state.weatherMode).toBe("snow");
+    expect((writes.at(-1)?.body as TheWorldStateResponse).state.unlockedStamps).toEqual(["first_dive", "photo_snap"]);
     expect(published.length).toBe(worldEventsBefore);
 
-    // 5. Corrupt the-world/state.json falls back cleanly to default "clear" on reload.
+    // Partial corrupt field in the-world/state.json keeps valid fields and falls back only the corrupt field.
     feature.dispose();
+    fs.writeFileSync(worldStateFile, JSON.stringify({
+      ...worldDisk,
+      auroraEnabled: "not-a-boolean",
+      operationFlag: { broken: true },
+    }), "utf8");
+    const partiallyRecovered = createTheWorldFeature({
+      isEnabled: () => true,
+      consoleDataDir: tmpBase,
+      events,
+      listCommodoreTheaters: () => [],
+      http: httpPort,
+      security,
+    });
+    expect(partiallyRecovered.stateStore?.readState()).toMatchObject({
+      state: {
+        version: 1,
+        weatherMode: "snow",
+        auroraEnabled: true,
+        operationFlag: null,
+        unlockedStamps: ["first_dive", "photo_snap"],
+      },
+      persisted: true,
+    });
+    expect(partiallyRecovered.stateStore?.readState().persistedFields).not.toContain("auroraEnabled");
+    expect(partiallyRecovered.stateStore?.readState().persistedFields).not.toContain("operationFlag");
+    partiallyRecovered.dispose();
+
+    // 5. Completely corrupt the-world/state.json falls back cleanly to defaults on reload.
     fs.writeFileSync(worldStateFile, "{not-valid-json", "utf8");
     const reloaded = createTheWorldFeature({
       isEnabled: () => true,
@@ -218,8 +296,9 @@ describe("createTheaterMetricsScanner — bounded Git pulse & containment", () =
       security,
     });
     expect(reloaded.stateStore?.readState()).toMatchObject({
-      state: { version: 1, weatherMode: "clear" },
+      state: { version: 1, weatherMode: "clear", auroraEnabled: true, unlockedStamps: [], operationFlag: null },
       persisted: false,
+      persistedFields: [],
     });
     reloaded.dispose();
 
@@ -288,19 +367,64 @@ describe("createTheaterMetricsScanner — bounded Git pulse & containment", () =
       world: { giftHat: "crown" },
     });
 
-    // Second ifUnset does not overwrite existing giftHat.
-    nextBody = { commodoreId: cid, giftHat: "explorer", ifUnset: true };
+    // Second ifUnset does not overwrite existing giftHat, but DOES migrate unset village/district fields atomically.
+    nextBody = {
+      commodoreId: cid,
+      giftHat: "explorer",
+      villageBiome: "sakura",
+      villageLandmark: "fountain",
+      villageEmblem: "crown",
+      districtStyle: { "th-1": 2 },
+      districtNote: { "th-1": "Harbor HQ" },
+      ifUnset: true,
+    };
     await worldRoute.handler({ req: fakeReq("POST"), res: fakeRes(), pathname: "/api/v1/commodore/world" });
-    expect(commodoreStore.read(cid)?.world?.giftHat).toBe("crown");
+    expect(writes.at(-1)?.status).toBe(200);
+    expect(commodoreStore.read(cid)?.world).toEqual({
+      giftHat: "crown",
+      villageBiome: "sakura",
+      villageLandmark: "fountain",
+      villageEmblem: "crown",
+      districtStyle: { "th-1": 2 },
+      districtNote: { "th-1": "Harbor HQ" },
+    });
 
-    // Corrupt world field on disk falls back safely without losing alias/description.
+    // Partial merge of districtStyle & districtNote preserves sibling theaters and supports single-key deletion.
+    nextBody = {
+      commodoreId: cid,
+      districtStyle: { "th-2": 1 },
+      districtNote: { "th-1": null, "th-2": "North Dock" },
+    };
+    await worldRoute.handler({ req: fakeReq("POST"), res: fakeRes(), pathname: "/api/v1/commodore/world" });
+    expect(writes.at(-1)?.status).toBe(200);
+    expect(commodoreStore.read(cid)?.world).toEqual({
+      giftHat: "crown",
+      villageBiome: "sakura",
+      villageLandmark: "fountain",
+      villageEmblem: "crown",
+      districtStyle: { "th-1": 2, "th-2": 1 },
+      districtNote: { "th-2": "North Dock" },
+    });
+
+    // Corrupt world field on disk falls back per-field without losing valid world fields or alias/description.
     const rawCid = JSON.parse(fs.readFileSync(cidStatePath, "utf8")) as Record<string, unknown>;
-    fs.writeFileSync(cidStatePath, JSON.stringify({ ...rawCid, world: { giftHat: "santa" } }), "utf8");
+    fs.writeFileSync(cidStatePath, JSON.stringify({
+      ...rawCid,
+      world: { giftHat: "santa", villageBiome: "citadel", villageLandmark: "invalid-lm", districtNote: { "th-2": "Kept", "th-3": 999 } },
+    }), "utf8");
     commodoreStore.forget(cid);
     const recovered = commodoreStore.read(cid);
     expect(recovered?.alias).toBe("Alpha");
     expect(recovered?.description.text).toBe("Keep existing fields");
-    expect(recovered?.world).toBeUndefined();
+    expect(recovered?.world).toEqual({
+      villageBiome: "citadel",
+      districtNote: { "th-2": "Kept" },
+    });
+
+    // Deleting the commodore entity removes commodore/<id>/state.json automatically.
+    const retiredDir = entities.remove(cid);
+    fs.rmSync(retiredDir, { recursive: true, force: true });
+    expect(fs.existsSync(cidStatePath)).toBe(false);
 
     // 7. Direction 1 priority helper: giftHat > snow santa > default.
     expect(resolveEffectiveCommodoreHat("crown", "snow")).toBe("crown");

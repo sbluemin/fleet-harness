@@ -72,6 +72,7 @@ vi.mock("../features/the-world/client/engine/world-runtime.js", () => ({
 }));
 
 import { getShortcutOverrides } from "../core/client/src/integration/shortcut-bindings.js";
+import { ensureServerSseConnected } from "../core/client/src/integration/objective-records-sse.js";
 import { getState as getConsoleState, notifyConsoleStoreActiveServerChanged } from "../core/client/src/integration/store.js";
 import {
   bindActiveServerForTest,
@@ -1100,7 +1101,7 @@ describe("feature-b (다) store multi-server isolation", () => {
     cleanups.push(() => uninstallA());
   });
 
-  it("retains the-world:state 13 server keys per server, shares 9 device prefs across servers, and isolates timers and reset", async () => {
+  it("retains the-world:state per-server keys (including auroraEnabled) per server, shares 7 device prefs across servers, and isolates timers and reset", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const storeA = makeServer("srv-a", () => new Response(null, { status: 404 }));
     const storeB = makeServer("srv-b", () => new Response(null, { status: 404 }));
@@ -1183,12 +1184,12 @@ describe("feature-b (다) store multi-server isolation", () => {
     expect(probe.current().snap.focusTodaySessions).toBe(0);
     expect(probe.current().snap.pinnedDestinations).toEqual([]);
     expect(probe.current().snap.operationFlag).toBeNull();
-    // B DOES inherit ALL 8 device preferences; server-backed weatherMode & admiralStyle stay isolated per server
+    // B DOES inherit ALL 7 device preferences; server-backed weatherMode, auroraEnabled & admiralStyle stay isolated per server
     expect(probe.current().snap.soundMuted).toBe(true);
     expect(probe.current().snap.bgmEnabled).toBe(true);
     expect(probe.current().snap.weatherMode).toBe("clear");
     expect(probe.current().snap.admiralStyle.hat).toBe("admiral");
-    expect(probe.current().snap.auroraEnabled).toBe(false);
+    expect(probe.current().snap.auroraEnabled).toBe(true);
     expect(probe.current().snap.ambientChatCollapsed).toBe(true);
     expect(probe.current().snap.minimapCollapsed).toBe(true);
     expect(probe.current().snap.graphicsQuality).toBe("high");
@@ -1234,6 +1235,7 @@ describe("feature-b (다) store multi-server isolation", () => {
     expect(probe.current().snap.focusTodaySessions).toBe(1);
     expect(probe.current().snap.pinnedDestinations).toEqual(["village:comm-a"]);
     expect(probe.current().snap.operationFlag?.label).toBe("Op Alpha");
+    expect(probe.current().snap.auroraEnabled).toBe(false);
     expect(probe.current().snap.graphicsQuality).toBe("eco");
     expect(probe.current().snap.displayScale).toBe("large");
     expect(probe.current().snap.displayContrast).toBe("high");
@@ -1269,6 +1271,254 @@ describe("feature-b (다) store multi-server isolation", () => {
     expect(probe.current().snap.graphicsQuality).toBe("eco");
     expect(probe.current().snap.displayScale).toBe("large");
     expect(probe.current().snap.displayContrast).toBe("high");
+  });
+
+  it("migrates the-world shared fields and commodore village fields once via ifUnset, guards monotonic seq against late GET, syncs SSE and reset, and keeps 7 device prefs", async () => {
+    const today = (() => {
+      const d = new Date();
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    })();
+    const worldPosts: Array<Record<string, unknown>> = [];
+    const commodorePosts: Array<Record<string, unknown>> = [];
+    const deferredLateGet = createDeferred<Response>();
+    let getCount = 0;
+
+    let serverWorldState: Record<string, unknown> = {
+      version: 1,
+      weatherMode: "snow",
+      auroraEnabled: true,
+      unlockedStamps: [],
+      caughtFishCounts: {},
+      releasedFishIds: [],
+      operationFlag: null,
+      pinnedDestinations: [],
+      mailboxReadKeys: [],
+      focusDailySessions: null,
+      updatedAt: 100,
+    };
+    const serverPersistedFields = new Set<string>(["weatherMode"]);
+
+    const conn = createFakeServerConnection({
+      id: "srv-world-p2",
+      kind: "home",
+      status: "open",
+      onRequest: async (path, init) => {
+        if (path === "/api/v1/the-world/state" && (!init?.method || init.method === "GET")) {
+          getCount += 1;
+          if (getCount === 1) return deferredLateGet.promise;
+          return Response.json({
+            state: serverWorldState,
+            persisted: serverPersistedFields.size > 0,
+            persistedFields: [...serverPersistedFields],
+            updatedAt: serverWorldState.updatedAt,
+          });
+        }
+        if (path === "/api/v1/the-world/state" && init?.method === "POST") {
+          const body = JSON.parse(String(init.body ?? "{}")) as Record<string, unknown>;
+          worldPosts.push(body);
+          const isIfUnset = body.ifUnset === true;
+          for (const [k, v] of Object.entries(body)) {
+            if (k === "ifUnset" || v === undefined) continue;
+            if (isIfUnset && serverPersistedFields.has(k)) continue;
+            serverWorldState = { ...serverWorldState, [k]: v, updatedAt: Number(serverWorldState.updatedAt) + 1 };
+            serverPersistedFields.add(k);
+          }
+          return Response.json({
+            state: serverWorldState,
+            persisted: serverPersistedFields.size > 0,
+            persistedFields: [...serverPersistedFields],
+            updatedAt: serverWorldState.updatedAt,
+          });
+        }
+        if (path === "/api/v1/commodore/world" && init?.method === "POST") {
+          const body = JSON.parse(String(init.body ?? "{}")) as Record<string, unknown>;
+          commodorePosts.push(body);
+          const world: Record<string, unknown> = {};
+          for (const field of ["giftHat", "villageBiome", "villageLandmark", "villageEmblem", "districtStyle", "districtNote"]) {
+            if (field in body) {
+              world[field] = body[field] === null && (field === "districtStyle" || field === "districtNote") ? {} : body[field];
+            }
+          }
+          return Response.json({
+            commodoreId: body.commodoreId,
+            theaterIds: ["th-1"],
+            state: { description: { text: "", rev: 0, updatedAt: 1 }, world },
+            boardReady: true,
+            enabled: true,
+            defaults: {},
+            active: true,
+            run: { phase: "idle", totals: { session: 0, costUsd: 0, actions: 0 } },
+            asks: { open: 0, objectives: {} },
+            changed: true,
+          });
+        }
+        return new Response(null, { status: 404 });
+      },
+    });
+    const store = createServerStore({ connection: conn, screenStorage: testStorage!.storage });
+    cleanups.push(() => store.dispose());
+
+    // Seed legacy keys BEFORE mounting world-store (including device auroraEnabled & server.storage keys)
+    testStorage!.storage.device.set("fleet.theWorld.weatherMode.v2", "rain");
+    testStorage!.storage.device.set("fleet.theWorld.auroraEnabled.v1", "0");
+    store.storage.set("fleet.theWorld.unlockedStamps.v1", JSON.stringify(["first_dive"]));
+    store.storage.set("fleet.theWorld.caughtFishCounts.v1", JSON.stringify({ golden_koi: 2 }));
+    store.storage.set("fleet.theWorld.releasedFishIds.v1", JSON.stringify(["golden_koi"]));
+    store.storage.set("fleet.theWorld.pinnedDestinations.v1", JSON.stringify(["village:comm-1"]));
+    store.storage.set("fleet.theWorld.mailboxReadKeys.v1", JSON.stringify(["mail-1"]));
+    store.storage.set("fleet.theWorld.focusDailySessions.v1", JSON.stringify({ date: today, count: 3 }));
+    store.storage.set("fleet.theWorld.operationFlag.v1", JSON.stringify({
+      id: "flag-1",
+      villageId: "village:comm-1",
+      commodoreId: "comm-1",
+      commodoreName: "Alpha",
+      label: "Flag Alpha",
+      directive: "Hold line",
+      x: 1,
+      z: 2,
+      createdAt: 500,
+    }));
+    store.storage.set("fleet.theWorld.villageBiomes.v1", JSON.stringify({ "comm-1": "sakura" }));
+    store.storage.set("fleet.theWorld.villageLandmarks.v1", JSON.stringify({ "comm-1": "fountain" }));
+    store.storage.set("fleet.theWorld.villageEmblems.v1", JSON.stringify({ "comm-1": "crown" }));
+    store.storage.set("fleet.theWorld.districtStyles.v1", JSON.stringify({ "district:comm-1:th-1": 2 }));
+    store.storage.set("fleet.theWorld.districtNotes.v1", JSON.stringify({ "district:comm-1:th-1": "Harbor memo" }));
+
+    bindActiveServerForTest(store);
+    hydrateGlobalSettings(makeGlobalSettings({
+      experiments: { ...DEFAULT_EXPERIMENT_SETTINGS, theWorld: true },
+    }));
+    ensureServerSseConnected(store);
+
+    const probe = mountProbe(() => useWorldStore());
+
+    // Local weather mutation BEFORE initial GET resolves must not be clobbered by stale GET (monotonic seq guard)
+    act(() => {
+      setWeatherMode("sakura");
+      setSoundMuted(true);
+      setGraphicsQuality("eco");
+    });
+    expect(probe.current().weatherMode).toBe("sakura");
+
+    // Resolve initial GET: weatherMode already persisted on server ("snow"), but local seq was bumped so "sakura" stays;
+    // unpersisted 7 fields migrate once with ifUnset: true and legacy keys are cleared!
+    deferredLateGet.resolve(Response.json({
+      state: { ...serverWorldState, weatherMode: "snow" },
+      persisted: true,
+      persistedFields: ["weatherMode"],
+      updatedAt: 100,
+    }));
+
+    await vi.waitFor(() => {
+      const migrationPost = worldPosts.find((p) => p.ifUnset === true);
+      expect(migrationPost).toBeDefined();
+      expect(migrationPost?.weatherMode).toBeUndefined();
+      expect(migrationPost?.auroraEnabled).toBe(false);
+      expect(migrationPost?.unlockedStamps).toEqual(["first_dive"]);
+      expect(migrationPost?.caughtFishCounts).toEqual({ golden_koi: 2 });
+      expect(migrationPost?.releasedFishIds).toEqual(["golden_koi"]);
+      expect(migrationPost?.pinnedDestinations).toEqual(["village:comm-1"]);
+      expect(migrationPost?.mailboxReadKeys).toEqual(["mail-1"]);
+      expect(migrationPost?.focusDailySessions).toEqual({ date: today, count: 3 });
+      expect((migrationPost?.operationFlag as { label?: string } | undefined)?.label).toBe("Flag Alpha");
+    });
+
+    // Local mutation survived late GET, and legacy keys were cleared
+    expect(probe.current().weatherMode).toBe("sakura");
+    expect(probe.current().auroraEnabled).toBe(false);
+    expect(probe.current().focusTodaySessions).toBe(3);
+    expect(testStorage!.storage.device.get("fleet.theWorld.auroraEnabled.v1")).toBeNull();
+    expect(store.storage.get("fleet.theWorld.unlockedStamps.v1")).toBeNull();
+
+    // Populate commodore list -> triggers 1-time ifUnset migration for all 5 village fields
+    act(() => {
+      replaceCommodoreList([{
+        commodoreId: "comm-1",
+        label: "Alpha",
+        theaters: [{ theaterId: "th-1", label: "Repo", status: "available" }],
+        active: true,
+        run: { phase: "idle", totals: { session: 1, costUsd: 0, actions: 0 } },
+      }]);
+    });
+
+    await vi.waitFor(() => {
+      const mig = commodorePosts.find((p) => p.commodoreId === "comm-1" && p.ifUnset === true);
+      expect(mig).toMatchObject({
+        commodoreId: "comm-1",
+        villageBiome: "sakura",
+        villageLandmark: "fountain",
+        villageEmblem: "crown",
+        districtStyle: { "th-1": 2 },
+        districtNote: { "th-1": "Harbor memo" },
+        ifUnset: true,
+      });
+      expect(store.storage.get("fleet.theWorld.villageBiomes.v1")).toBeNull();
+      expect(store.storage.get("fleet.theWorld.districtNotes.v1")).toBeNull();
+    });
+
+    // Live SSE from another tab updates both the-world state and commodore village state immediately
+    act(() => {
+      conn.emitEvent("the-world", JSON.stringify({
+        op: "state",
+        state: {
+          ...serverWorldState,
+          auroraEnabled: true,
+          unlockedStamps: ["first_dive", "photo_snap"],
+        },
+        persisted: true,
+        persistedFields: ["weatherMode", "auroraEnabled", "unlockedStamps"],
+        updatedAt: 999,
+      }));
+      conn.emitEvent("commodore", JSON.stringify({
+        op: "state",
+        commodoreId: "comm-1",
+        theaterIds: ["th-1"],
+        change: "world",
+        state: {
+          description: { text: "", rev: 0, updatedAt: 1 },
+          world: {
+            villageBiome: "citadel",
+            districtNote: { "th-1": "Synced memo" },
+          },
+        },
+      }));
+    });
+    expect(probe.current().auroraEnabled).toBe(true);
+    expect(probe.current().unlockedStamps).toEqual(["first_dive", "photo_snap"]);
+    expect(probe.current().villageBiomes["comm-1"]).toBe("citadel");
+    expect(probe.current().districtNotes["district:comm-1:th-1"]).toBe("Synced memo");
+
+    // resetWorldProgressData syncs resets to both endpoints while keeping the 7 device prefs
+    const worldPostsBeforeReset = worldPosts.length;
+    const commodorePostsBeforeReset = commodorePosts.length;
+    act(() => {
+      resetWorldProgressData();
+    });
+    await vi.waitFor(() => {
+      expect(worldPosts.length).toBeGreaterThan(worldPostsBeforeReset);
+      expect(commodorePosts.length).toBeGreaterThan(commodorePostsBeforeReset);
+    });
+    expect(worldPosts[worldPosts.length - 1]).toMatchObject({
+      unlockedStamps: [],
+      caughtFishCounts: {},
+      releasedFishIds: [],
+      operationFlag: null,
+      pinnedDestinations: [],
+      mailboxReadKeys: [],
+      focusDailySessions: null,
+    });
+    expect(commodorePosts[commodorePosts.length - 1]).toMatchObject({
+      commodoreId: "comm-1",
+      giftHat: null,
+      villageBiome: null,
+      villageLandmark: null,
+      villageEmblem: null,
+      districtStyle: null,
+      districtNote: null,
+    });
+    // Device prefs preserved across progress reset
+    expect(probe.current().soundMuted).toBe(true);
+    expect(probe.current().graphicsQuality).toBe("eco");
   });
 
   it("disposes The World 3D runtime and detaches canvas on every switch across 20 A <-> B switches while retaining server progress", async () => {

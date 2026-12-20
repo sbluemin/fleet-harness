@@ -3,25 +3,39 @@ import fs from "node:fs";
 import path from "node:path";
 
 import {
-  DEFAULT_WORLD_WEATHER_MODE,
+  createDefaultTheWorldPersistedState,
   isWorldWeatherMode,
+  sanitizeWorldCaughtFishCounts,
+  sanitizeWorldFocusDailySessions,
+  sanitizeWorldMailboxReadKeys,
+  sanitizeWorldOperationFlag,
+  sanitizeWorldPinnedDestinations,
+  sanitizeWorldReleasedFishIds,
+  sanitizeWorldUnlockedStamps,
+  THE_WORLD_PERSISTED_FIELDS,
   THE_WORLD_STATE_VERSION,
+  type TheWorldPersistedField,
   type TheWorldPersistedState,
   type TheWorldStatePatch,
   type TheWorldStateResponse,
+  type WorldFocusDailySessions,
+  type WorldOperationFlag,
 } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
 
 /**
  * 「더 월드 (The World)」 전역 영속 상태 저장소 — `<consoleDataDir>/the-world/state.json`.
  *
- * - 단일 원자 쓰기(tmp -> rename, 0600)로 기존 미지 최상위 필드(2차 PR 오로라·스탬프·낚시 등)를 보존한다.
- * - 파일 누락·심볼릭 링크·경로 이탈·손상 JSON·잘못된 값 시 예외를 던지지 않고 기본 외형(`weatherMode: "clear"`)으로 안전 폴백한다.
+ * - 단일 원자 쓰기(tmp -> rename, 0600)로 기존 미지 최상위 필드를 보존한다.
+ * - 파일 누락·심볼릭 링크·경로 이탈·손상 JSON·잘못된 값 시 예외를 던지지 않고 필드별 기본값으로 안전 폴백한다.
+ * - `persistedFields`를 필드 단위로 추적해 1차 PR(`weatherMode`) 이후 2차 PR 필드도 `ifUnset` 1회 이관을 지원한다.
  */
 
 export interface TheWorldStateStoreOptions {
   readonly consoleDataDir: string;
   readonly now?: () => number;
 }
+
+const KNOWN_FIELD_SET: ReadonlySet<string> = new Set(THE_WORLD_PERSISTED_FIELDS);
 
 function assertContainedDir(consoleDataDir: string, dir: string, filePath: string): string {
   const rootStat = fs.lstatSync(consoleDataDir);
@@ -107,116 +121,243 @@ function readContainedJsonRecord(consoleDataDir: string, dir: string, filePath: 
   }
 }
 
+function areStringArraysEqual(a: readonly string[], b: readonly string[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+function areNumberRecordsEqual(a: Readonly<Record<string, number>>, b: Readonly<Record<string, number>>): boolean {
+  const keysA = Object.keys(a);
+  const keysB = Object.keys(b);
+  if (keysA.length !== keysB.length) return false;
+  for (const key of keysA) {
+    if (a[key] !== b[key]) return false;
+  }
+  return true;
+}
+
+function areOperationFlagsEqual(a: WorldOperationFlag | null, b: WorldOperationFlag | null): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return (
+    a.id === b.id
+    && a.villageId === b.villageId
+    && a.districtId === b.districtId
+    && a.commodoreId === b.commodoreId
+    && a.commodoreName === b.commodoreName
+    && a.label === b.label
+    && a.directive === b.directive
+    && a.x === b.x
+    && a.z === b.z
+    && a.createdAt === b.createdAt
+  );
+}
+
+function areFocusSessionsEqual(a: WorldFocusDailySessions | null, b: WorldFocusDailySessions | null): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.date === b.date && a.count === b.count;
+}
+
+function parseKnownField<K extends TheWorldPersistedField>(
+  field: K,
+  rawValue: unknown,
+): { readonly ok: true; readonly value: TheWorldPersistedState[K] } | { readonly ok: false } {
+  switch (field) {
+    case "weatherMode":
+      return isWorldWeatherMode(rawValue)
+        ? { ok: true, value: rawValue as TheWorldPersistedState[K] }
+        : { ok: false };
+    case "auroraEnabled":
+      return typeof rawValue === "boolean"
+        ? { ok: true, value: rawValue as TheWorldPersistedState[K] }
+        : { ok: false };
+    case "unlockedStamps": {
+      const sanitized = sanitizeWorldUnlockedStamps(rawValue);
+      return sanitized !== null
+        ? { ok: true, value: sanitized as TheWorldPersistedState[K] }
+        : { ok: false };
+    }
+    case "caughtFishCounts": {
+      const sanitized = sanitizeWorldCaughtFishCounts(rawValue);
+      return sanitized !== null
+        ? { ok: true, value: sanitized as TheWorldPersistedState[K] }
+        : { ok: false };
+    }
+    case "releasedFishIds": {
+      const sanitized = sanitizeWorldReleasedFishIds(rawValue);
+      return sanitized !== null
+        ? { ok: true, value: sanitized as TheWorldPersistedState[K] }
+        : { ok: false };
+    }
+    case "operationFlag": {
+      const sanitized = sanitizeWorldOperationFlag(rawValue);
+      return sanitized !== undefined
+        ? { ok: true, value: sanitized as TheWorldPersistedState[K] }
+        : { ok: false };
+    }
+    case "pinnedDestinations": {
+      const sanitized = sanitizeWorldPinnedDestinations(rawValue);
+      return sanitized !== null
+        ? { ok: true, value: sanitized as TheWorldPersistedState[K] }
+        : { ok: false };
+    }
+    case "mailboxReadKeys": {
+      const sanitized = sanitizeWorldMailboxReadKeys(rawValue);
+      return sanitized !== null
+        ? { ok: true, value: sanitized as TheWorldPersistedState[K] }
+        : { ok: false };
+    }
+    case "focusDailySessions": {
+      const sanitized = sanitizeWorldFocusDailySessions(rawValue);
+      return sanitized !== undefined
+        ? { ok: true, value: sanitized as TheWorldPersistedState[K] }
+        : { ok: false };
+    }
+  }
+}
+
+function areWorldFieldValuesEqual<K extends TheWorldPersistedField>(
+  field: K,
+  a: TheWorldPersistedState[K],
+  b: TheWorldPersistedState[K],
+): boolean {
+  switch (field) {
+    case "weatherMode":
+    case "auroraEnabled":
+      return a === b;
+    case "unlockedStamps":
+    case "releasedFishIds":
+    case "pinnedDestinations":
+    case "mailboxReadKeys":
+      return areStringArraysEqual(a as readonly string[], b as readonly string[]);
+    case "caughtFishCounts":
+      return areNumberRecordsEqual(
+        a as Readonly<Record<string, number>>,
+        b as Readonly<Record<string, number>>,
+      );
+    case "operationFlag":
+      return areOperationFlagsEqual(a as WorldOperationFlag | null, b as WorldOperationFlag | null);
+    case "focusDailySessions":
+      return areFocusSessionsEqual(a as WorldFocusDailySessions | null, b as WorldFocusDailySessions | null);
+  }
+}
+
+interface InternalSnapshot {
+  readonly state: TheWorldPersistedState;
+  readonly persistedFields: ReadonlySet<TheWorldPersistedField>;
+}
+
+function buildResponse(snapshot: InternalSnapshot): TheWorldStateResponse {
+  const persistedFields = THE_WORLD_PERSISTED_FIELDS.filter((field) => snapshot.persistedFields.has(field));
+  return {
+    state: snapshot.state,
+    persisted: persistedFields.length > 0,
+    persistedFields,
+    updatedAt: snapshot.state.updatedAt,
+  };
+}
+
 export function createTheWorldStateStore(options: TheWorldStateStoreOptions) {
   const now = options.now ?? Date.now;
   const consoleDataDir = options.consoleDataDir;
   const dir = path.join(consoleDataDir, "the-world");
   const stateFile = path.join(dir, "state.json");
 
-  const loadSnapshot = (): { readonly state: TheWorldPersistedState; readonly persisted: boolean } => {
+  const loadSnapshot = (): InternalSnapshot => {
     const raw = readContainedJsonRecord(consoleDataDir, dir, stateFile);
     if (!raw || raw.version !== THE_WORLD_STATE_VERSION) {
       return {
-        state: {
-          version: THE_WORLD_STATE_VERSION,
-          weatherMode: DEFAULT_WORLD_WEATHER_MODE,
-          updatedAt: now(),
-        },
-        persisted: false,
+        state: createDefaultTheWorldPersistedState(now()),
+        persistedFields: new Set(),
       };
     }
     const updatedAt = typeof raw.updatedAt === "number" && Number.isFinite(raw.updatedAt) && raw.updatedAt >= 0
       ? raw.updatedAt
       : now();
-    if (!isWorldWeatherMode(raw.weatherMode)) {
-      return {
-        state: {
-          version: THE_WORLD_STATE_VERSION,
-          weatherMode: DEFAULT_WORLD_WEATHER_MODE,
-          updatedAt,
-        },
-        persisted: false,
-      };
+    const state: Record<string, unknown> = { ...createDefaultTheWorldPersistedState(updatedAt) };
+    const persistedFields = new Set<TheWorldPersistedField>();
+    for (const field of THE_WORLD_PERSISTED_FIELDS) {
+      if (!Object.hasOwn(raw, field)) continue;
+      const parsed = parseKnownField(field, raw[field]);
+      if (parsed.ok) {
+        state[field] = parsed.value;
+        persistedFields.add(field);
+      }
     }
     return {
-      state: {
-        version: THE_WORLD_STATE_VERSION,
-        weatherMode: raw.weatherMode,
-        updatedAt,
-      },
-      persisted: true,
+      state: state as unknown as TheWorldPersistedState,
+      persistedFields,
     };
   };
 
-  let snapshot = loadSnapshot();
+  let snapshot: InternalSnapshot = loadSnapshot();
 
-  const persistState = (next: TheWorldPersistedState): void => {
+  const persistState = (next: TheWorldPersistedState, nextPersistedFields: ReadonlySet<TheWorldPersistedField>): void => {
     const rawDisk = readContainedJsonRecord(consoleDataDir, dir, stateFile);
-    const merged: Record<string, unknown> = (
-      rawDisk !== null && rawDisk.version === THE_WORLD_STATE_VERSION
-    )
-      ? { ...rawDisk, ...next }
-      : { ...next };
+    const merged: Record<string, unknown> = {};
+    if (rawDisk !== null && rawDisk.version === THE_WORLD_STATE_VERSION) {
+      for (const [key, value] of Object.entries(rawDisk)) {
+        if (!KNOWN_FIELD_SET.has(key) && key !== "version" && key !== "updatedAt") {
+          merged[key] = value;
+        }
+      }
+    }
+    merged.version = THE_WORLD_STATE_VERSION;
+    for (const field of THE_WORLD_PERSISTED_FIELDS) {
+      if (nextPersistedFields.has(field)) {
+        merged[field] = next[field];
+      }
+    }
+    merged.updatedAt = next.updatedAt;
     writeFileAtomicContained(consoleDataDir, stateFile, JSON.stringify(merged, null, 2));
-    snapshot = { state: next, persisted: true };
+    snapshot = { state: next, persistedFields: nextPersistedFields };
   };
 
   return {
     stateFile,
     readState(): TheWorldStateResponse {
-      return {
-        state: snapshot.state,
-        persisted: snapshot.persisted,
-        updatedAt: snapshot.state.updatedAt,
-      };
+      return buildResponse(snapshot);
     },
     setState(
       patch: TheWorldStatePatch,
       setOptions?: { readonly ifUnset?: boolean },
     ): { readonly response: TheWorldStateResponse; readonly changed: boolean } {
-      if (setOptions?.ifUnset && snapshot.persisted) {
+      const nextState: Record<string, unknown> = { ...snapshot.state };
+      const nextPersistedFields = new Set<TheWorldPersistedField>(snapshot.persistedFields);
+      let changed = false;
+
+      for (const field of THE_WORLD_PERSISTED_FIELDS) {
+        if (!Object.hasOwn(patch, field) || patch[field] === undefined) continue;
+        if (setOptions?.ifUnset && snapshot.persistedFields.has(field)) continue;
+        const parsed = parseKnownField(field, patch[field]);
+        if (!parsed.ok) continue;
+        const wasPersisted = snapshot.persistedFields.has(field);
+        const sameValue = areWorldFieldValuesEqual(field, snapshot.state[field], parsed.value);
+        if (!wasPersisted || !sameValue) {
+          nextState[field] = parsed.value;
+          nextPersistedFields.add(field);
+          changed = true;
+        }
+      }
+
+      if (!changed) {
         return {
-          response: {
-            state: snapshot.state,
-            persisted: true,
-            updatedAt: snapshot.state.updatedAt,
-          },
+          response: buildResponse(snapshot),
           changed: false,
         };
       }
-      if (patch.weatherMode === undefined || !isWorldWeatherMode(patch.weatherMode)) {
-        return {
-          response: {
-            state: snapshot.state,
-            persisted: snapshot.persisted,
-            updatedAt: snapshot.state.updatedAt,
-          },
-          changed: false,
-        };
-      }
-      if (snapshot.persisted && snapshot.state.weatherMode === patch.weatherMode) {
-        return {
-          response: {
-            state: snapshot.state,
-            persisted: true,
-            updatedAt: snapshot.state.updatedAt,
-          },
-          changed: false,
-        };
-      }
+
       const at = now();
-      const next: TheWorldPersistedState = {
-        version: THE_WORLD_STATE_VERSION,
-        weatherMode: patch.weatherMode,
-        updatedAt: at,
-      };
-      persistState(next);
+      nextState.version = THE_WORLD_STATE_VERSION;
+      nextState.updatedAt = at;
+      const finalized = nextState as unknown as TheWorldPersistedState;
+      persistState(finalized, nextPersistedFields);
       return {
-        response: {
-          state: next,
-          persisted: true,
-          updatedAt: at,
-        },
+        response: buildResponse(snapshot),
         changed: true,
       };
     },
