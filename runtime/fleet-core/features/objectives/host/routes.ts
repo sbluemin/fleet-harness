@@ -455,7 +455,7 @@ export function createObjectiveRoutes(ctx: ObjectivesFeatureDeps, store: Objecti
       const open = store.list(commodoreId).filter((candidate) => !candidate.done && matches(candidate));
       const done = store.all().filter((candidate) => candidate.commodoreId === commodoreId && !!candidate.done && candidate.recorded !== false && matches(candidate)).sort((a, b) => (b.done?.at ?? 0) - (a.done?.at ?? 0));
       const hits = [...open, ...done].slice(0, limit ?? 20);
-      return { objectives: hits.map((candidate) => ({ id: candidate.id, title: candidate.title, ...(candidate.done ? { done: true } : {}) })) };
+      return { objectives: hits.map((candidate) => ({ id: candidate.id, title: candidate.title, ...(candidate.done ? { done: true } : {}), ...(candidate.archived ? { archived: true } : {}) })) };
     }) },
     // 달성 기준 — 브리핑처럼 지휘관이 일하는 동안에도 받고, 지휘관이 있으면 「달성 기준」 편집으로 쌓여 스티어링이 알린다.
     { name: "criterion/add", method: "POST", summary: "Add a success criterion below the missions.", handler: json(objectiveRef.extend({ criterion: criterionAddSchema }), actions.criterionAdd) },

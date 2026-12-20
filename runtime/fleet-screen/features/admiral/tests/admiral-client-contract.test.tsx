@@ -279,7 +279,7 @@ describe("admiral client state, ask answering, proactive report, and @-reference
     // 완료 후 보관한 목표는 작업 카드에서 「보관」 칩으로 서고, 복원 스냅샷이 오면 원래 「완료」로 돌아온다.
     const doneId = "11111111-1111-1111-1111-111111111111";
     const task: AdmiralTask = {
-      id: "task-multi", title: "두 목표", delegationIds: [delegation.id], sourceMessageSeqs: [1],
+      id: "task-multi", title: "두 목표", description: "", emoji: "", delegationIds: [delegation.id], sourceMessageSeqs: [1],
       status: "active", createdAt: 50, updatedAt: 200,
     };
     const chipTones = (archived: boolean) => {

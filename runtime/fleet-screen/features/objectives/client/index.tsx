@@ -10,6 +10,7 @@ import { connectFreshConversation, connectFreshWorldObjective, freshConversation
 import { getT } from "./i18n/index.js";
 import { resetEvidenceViewer } from "./evidence-viewer.js";
 import { viewedCommodoreId, installObjectiveState, loadBoard, objectivesApi } from "./objectives-state.js";
+import { objectiveStatusLabel } from "./objective-status-chip.js";
 import "./objectives.css";
 
 const OBJECTIVES_ENTRY_ID = "objectives";
@@ -35,12 +36,13 @@ export const objectivesEntry: RailEntryDescriptor = {
     await loadBoard(api, commodoreId);
     const response = await api.fetch("/objectives/palette-search", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ commodoreId, query, limit }) });
     if (!response.ok) return [];
-    const result = await response.json() as { objectives: { id: string; title: string; done?: boolean }[] };
+    const result = await response.json() as { objectives: { id: string; title: string; done?: boolean; archived?: boolean }[] };
     const t = getT(language);
     const subtitle = t("objectives.palette.subtitle");
     // 완료로 지휘관이 보관된 목표는 복원하지 않고 가운데 칸의 완료 화면으로 연다 — 범위 넓히기는 그 화면의 입력창이 받는다.
     return result.objectives.map((objective) => ({
-      id: `objectives:${objective.id}`, title: objective.title, subtitle: objective.done ? `${subtitle} · ${t("objectives.graph.state.done")}` : subtitle,
+      id: `objectives:${objective.id}`, title: objective.title,
+      subtitle: objective.done || objective.archived ? `${subtitle} · ${objectiveStatusLabel(objective, t("objectives.graph.state.done"), language ?? "en")}` : subtitle,
       activate: () => goToObjective(objective.id, theaterId, !!objective.done),
     }));
   },
