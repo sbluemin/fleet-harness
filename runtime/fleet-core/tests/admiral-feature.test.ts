@@ -186,7 +186,7 @@ describe("experimental Admiral feature contract", () => {
         commodoreId,
         alias: "Alpha",
         label: "Alpha",
-        description: "Core backend specialist",
+        description: "Back end ".repeat(600) + "routing specialist",
         phase: "idle",
         step: null,
         acceptsMessage: true,
@@ -245,6 +245,12 @@ describe("experimental Admiral feature contract", () => {
             type ToolRes = { readonly isError?: boolean; readonly structuredContent?: unknown };
             options.onEvent?.({ kind: "tool-start", id: "c1", name: "admiral_list_commodores", input: {} });
             const listed = await listTool.execute({}, toolCtx) as ToolRes;
+            expect(listed.structuredContent).toMatchObject({ total: 1, commodores: [{ commodoreId, label: "Alpha" }] });
+            const match = await listTool.execute({ query: "routing specialist" }, toolCtx) as ToolRes;
+            expect(match.structuredContent).toMatchObject({
+              commodoreId, theaters: [{ theaterId: "th-1" }], objectives: [{ objectiveId: "obj-1" }],
+              role: expect.stringContaining("routing specialist"),
+            });
             options.onEvent?.({ kind: "tool-end", id: "c1", name: "admiral_list_commodores", isError: Boolean(listed.isError) });
 
             options.onEvent?.({ kind: "tool-start", id: "c2", name: "admiral_delegate", input: { commodoreId } });
@@ -253,13 +259,40 @@ describe("experimental Admiral feature contract", () => {
             const delegationId = (delegated.structuredContent as { delegationId: string }).delegationId;
 
             // Simulate real Commodore reply arriving after dispatch.
+            const longReply = "긴 답변🌱".repeat(1200);
             commodoreReplies = [
+              { seq: ++commodoreSeq, at: Date.now(), kind: "text", text: longReply, admiralDelegationId: delegationId },
               { seq: ++commodoreSeq, at: Date.now(), kind: "text", text: "All backend checks green.", admiralDelegationId: delegationId },
               { seq: ++commodoreSeq, at: Date.now(), kind: "result", outcome: "ok", admiralDelegationId: delegationId,
                 delegationReport: { status: "completed", summary: "All backend checks green." } },
             ];
-            const checked = await checkTool.execute({ delegationId }, toolCtx) as ToolRes;
-            expect(checked.isError).toBe(false);
+            // A list refresh can be the first observer of completion.
+            await checkTool.execute({}, toolCtx);
+            const readLongText = async (tool: ConsoleMcpTool, args: object, field: string, afterFirst?: () => void) => {
+              let offset = 0;
+              let text = "";
+              for (;;) {
+                const result = await tool.execute({ ...args, offset }, toolCtx) as ToolRes;
+                expect(result.isError).toBe(false);
+                const page = result.structuredContent as {
+                  parts: { path: (string | number)[]; value: string }[];
+                  nextOffset?: number;
+                };
+                for (const part of page.parts) {
+                  if (part.path.join(".") === field) text += part.value;
+                }
+                if (page.nextOffset === undefined) return text;
+                if (!offset) afterFirst?.();
+                expect(page.nextOffset).toBeGreaterThan(offset);
+                offset = page.nextOffset;
+              }
+            };
+            expect(await readLongText(checkTool, { delegationId }, "replies.0.text")).toBe(longReply);
+            const readTool = capturedTools.find((t) => t.name === "admiral_read_commodore")!;
+            const original = await readLongText(readTool, { commodoreId }, "entries.2.text", () => {
+              commodoreReplies = [{ kind: "text", seq: ++commodoreSeq, at: Date.now(), text: "newer ".repeat(1800) }];
+            });
+            expect(original).toBe(longReply);
 
             await updateTool.execute({
               delegationId,

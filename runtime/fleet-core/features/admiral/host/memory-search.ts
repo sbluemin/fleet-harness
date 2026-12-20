@@ -26,6 +26,7 @@ import type {
   AdmiralObjectiveDetail,
   AdmiralObjectivesPort,
 } from "./ports.js";
+import { MAX_RESULT_BYTES } from "./tool-pages.js";
 import type { AdmiralPersistedState, AdmiralStore } from "./store.js";
 
 /**
@@ -506,9 +507,7 @@ export function searchAdmiralConversation(raw: AdmiralSearchConversationInput, d
     ? matchedEntries.filter((item) => item.at < keyset.at || (item.at === keyset.at && item.seq < keyset.seq))
     : matchedEntries;
 
-  const page = afterCursor.slice(0, limit + 1);
-  const hasMore = page.length > limit;
-  const results = (hasMore ? page.slice(0, limit) : page).map((item) => {
+  const results = afterCursor.slice(0, limit).map((item) => {
     const clipped = clipSearchText(item.text);
     return {
       source: ADMIRAL_SOURCE,
@@ -523,7 +522,19 @@ export function searchAdmiralConversation(raw: AdmiralSearchConversationInput, d
     };
   });
 
-  const last = page[limit - 1];
+  // Keep the existing keyset cursor at the last hit actually returned.
+  // Leave room for source metadata and continuation tokens. Even an
+  // oversized first hit must advance (its fields can be paged separately).
+  let remaining = MAX_RESULT_BYTES - 1_024 - Buffer.byteLength(JSON.stringify(query ?? ""));
+  for (const [index, hit] of results.entries()) {
+    remaining -= Buffer.byteLength(JSON.stringify(hit)) + 1;
+    if (remaining < 0) {
+      results.length = Math.max(1, index);
+      break;
+    }
+  }
+  const hasMore = afterCursor.length > results.length;
+  const last = afterCursor[results.length - 1];
   const nextCursor = hasMore && last
     ? encodeSearchCursor({
       f: expectedPrint,

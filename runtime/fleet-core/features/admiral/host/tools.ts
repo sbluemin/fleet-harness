@@ -20,6 +20,7 @@ import type {
 import { routineScheduleSchema } from "../../commodore/host/schemas/types.js";
 import { nextRoutineAt } from "../../commodore/shared/routines.js";
 import type { AdmiralCommodorePort, AdmiralObjectivesPort } from "./ports.js";
+import { detailPage, listPage, preview, type AdmiralPages } from "./tool-pages.js";
 import type { AdmiralStore } from "./store.js";
 
 function okResult(value: unknown) {
@@ -96,6 +97,7 @@ export interface AdmiralToolDeps {
   readonly inHumanTurn: () => boolean;
   readonly reporting: () => boolean;
   readonly onChecked: (id: string) => void;
+  readonly pages: AdmiralPages;
   readonly onDelegationChanged: (delegation: AdmiralDelegation, activity: {
     readonly kind: "delegation_created" | "delegation_updated" | "delegation_completed" | "delegation_attention" | "commodore_reply";
     readonly title: string;
@@ -109,13 +111,31 @@ export interface AdmiralToolDeps {
 
 const DELEGATION_STATUSES = ["queued", "working", "waiting_input", "completed", "failed", "cancelled"] as const satisfies readonly AdmiralDelegationStatus[];
 
+const keyword = z.string().trim().min(1).max(200).optional();
+const idSchema = z.string().min(1).max(128);
 const evidenceSchema = z.object({
   kind: z.enum(["objective", "commodore_reply", "note"]),
   label: z.string().trim().min(1).max(200),
-  commodoreId: z.string().min(1).max(128).optional(),
-  objectiveId: z.string().min(1).max(128).optional(),
+  commodoreId: idSchema.optional(),
+  objectiveId: idSchema.optional(),
   detail: z.string().max(400).optional(),
 }).strict();
+
+const offset = z.number().int().min(0).max(1_000_000).optional();
+
+function delegationSummary(item: AdmiralDelegation) {
+  const { id, status, commodoreId, commodoreAlias, attentionReason, recoveredBy } = item;
+  return {
+    delegationId: id, status, commodoreId, commodoreAlias, recoveredBy,
+    request: preview(item.request, 100),
+    summary: item.summary !== item.latestReply ? preview(item.summary, 220) : undefined,
+    latestReply: preview(item.latestReply, 220),
+    updatedAt: item.updatedAt,
+    attentionReason,
+    ...(item.openAsks?.length ? { askCount: item.openAsks.length } : {}),
+    ...(item.objectives?.length ? { objectiveCount: item.objectives.length, objective: item.objectives[0] } : {}),
+  };
+}
 
 export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTool[] {
   const now = deps.now ?? Date.now;
@@ -133,45 +153,61 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
 
   const listCommodores = makeTool(
     "admiral_list_commodores",
-    "List all Commodores with their aliases, standing descriptions, Theaters, run phase, open questions, active delegations, and Objectives.",
-    z.object({}).strict(),
-    () => {
-      const delegations = deps.store.listDelegations();
-      const rows = deps.commodores.listCommodores().map((commodore) => {
-        const objectives = deps.objectives.listObjectives(commodore.commodoreId).slice(0, 10);
-        const activeDelegations = delegations
-          .filter((item) => item.commodoreId === commodore.commodoreId && (item.status === "queued" || item.status === "working" || item.status === "waiting_input" || (item.status === "failed" && !item.recoveredBy)))
-          .map((item) => ({ id: item.id, status: item.status, request: item.request.slice(0, 160), needsAttention: item.needsAttention }));
-        return {
-          commodoreId: commodore.commodoreId,
-          alias: commodore.alias,
-          label: commodore.label,
-          description: commodore.description,
-          phase: commodore.phase,
-          step: commodore.step,
-          acceptsMessage: commodore.acceptsMessage,
-          theaters: commodore.theaters,
-          openAsks: delegations.filter((item) => item.commodoreId === commodore.commodoreId)
-            .flatMap((item) => item.openAsks ?? []),
-          activeDelegations,
-          objectives: objectives.map(objectiveSummary),
-        };
+    "Roster. Search full roles, names or Theaters by one keyword. One match includes projects and goals. Pass commodoreId for full details.",
+    z.object({ query: keyword, commodoreId: idSchema.optional(), offset }).strict(),
+    ({ query, commodoreId, offset = 0 }) => {
+      const needle = query?.toLowerCase();
+      const role = (description?: string) => {
+        const at = needle && description ? description.toLowerCase().indexOf(needle) : -1;
+        if (at <= 0 || !description || !needle) return preview(description, 64);
+        const chars = Array.from(description.slice(0, at));
+        const prefix = chars.length > 32 ? "…" + chars.slice(-32).join("") : chars.join("");
+        return prefix + preview(description.slice(at), needle.length + 48);
+      };
+      const rows = deps.commodores.listCommodores().filter((row) => {
+        if (commodoreId) return row.commodoreId === commodoreId;
+        return !needle || [row.label, row.alias, row.description, ...row.theaters.map((t) => t.label)]
+          .some((value) => value?.toLowerCase().includes(needle));
       });
-      return okResult({ commodores: rows });
+      const match = rows[0];
+      if (commodoreId && !match) return errorResult("unknown_commodore");
+      if (match && (commodoreId || (needle && rows.length === 1))) {
+        const { openAsks: _privateAsks, description, theaters, ...profile } = match;
+        const owned = deps.objectives.listObjectives(match.commodoreId).filter((o) => o.commodoreId === match.commodoreId);
+        const delegations = deps.store.listDelegations().filter((d) => d.commodoreId === match.commodoreId);
+        if (!commodoreId) {
+          return okResult(detailPage({
+            ...profile, role: role(description), theaters, objectives: owned.map(objectiveSummary),
+            openAskCount: delegations.reduce((n, d) => n + (d.openAsks?.length ?? 0), 0),
+          }, offset));
+        }
+        // Only expose the ledger's questions here. Reading a conversation is a separate request.
+        return okResult(detailPage({
+          ...profile, theaters,
+          objectives: owned,
+          activeDelegations: delegations.filter((d) => d.status !== "completed" && d.status !== "cancelled" && !d.recoveredBy).map(delegationSummary),
+          openAsks: delegations.flatMap((d) => (d.openAsks ?? []).map((ask) => ({ ...ask, delegationId: d.id }))),
+          description,
+        }, offset));
+      }
+      return okResult(listPage("commodores", rows, offset, (row) => ({
+        commodoreId: row.commodoreId, label: row.label, phase: row.phase, acceptsMessage: row.acceptsMessage,
+        role: role(row.description),
+      })));
     },
   );
 
   const delegate = makeTool(
     "admiral_delegate",
-    "Delegate a real task or question to a specific Commodore. Delivers the request into the Commodore's live execution session and records it in the persistent delegation ledger.",
+    "Send work to a roster UUID. retryOf only for an explicit retry of a failed delegation.",
     z.object({
-      commodoreId: z.string().min(1).max(128).describe("Target Commodore UUID from admiral_list_commodores."),
-      retryOf: z.string().min(1).max(128).optional().describe("Only for an explicit retry of a failed task, its previous delegation ID. Omit for independent tasks."),
-      request: z.string().trim().min(1).max(4000).describe("Clear instruction or question to deliver to the Commodore."),
-      theaterId: z.string().min(1).max(128).optional().describe("Optional Theater ID hint for this delegation."),
-      objectiveId: z.string().min(1).max(128).optional().describe("Optional existing Objective ID related to this delegation."),
-      objectiveIds: z.array(z.string().min(1).max(128)).max(20).optional().describe("All existing Objectives explicitly requested for this task. Omit for unrelated work."),
-      summary: z.string().trim().max(400).optional().describe("Short one-line summary of the delegated task."),
+      commodoreId: idSchema,
+      retryOf: idSchema.optional(),
+      request: z.string().trim().min(1).max(4000),
+      theaterId: idSchema.optional(),
+      objectiveId: idSchema.optional(),
+      objectiveIds: z.array(idSchema).max(20).optional(),
+      summary: z.string().trim().max(400).optional(),
     }).strict(),
     (input) => {
       if (deps.stopping()) return errorResult("admiral_stopping");
@@ -233,69 +269,113 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
 
   const checkDelegation = makeTool(
     "admiral_check_delegation",
-    "Check live progress, replies, open asks, and Objective updates for one delegation (or all delegations). Set waitForReply=true to wait briefly for the delegated Commodore's turn to produce a reply.",
+    "Verified work status and replies. Optional query by request keyword or name. Use delegationId only for missing details, evidence or asks.",
     z.object({
-      delegationId: z.string().min(1).max(128).optional().describe("Specific delegation ID to inspect; omit to list all."),
-      waitForReply: z.boolean().optional().describe("When true for a specific delegationId, wait until the Commodore replies, asks a question, or finishes its turn."),
-      timeoutMs: z.number().int().min(500).max(90_000).optional().describe("Max wait duration in ms when waitForReply is true (default 30000, max 90000)."),
+      delegationId: idSchema.optional(), query: keyword, offset,
+      waitForReply: z.boolean().optional(),
+      timeoutMs: z.number().int().min(500).max(90_000).optional(),
     }).strict(),
     async (input) => {
       if (!input.delegationId) {
-        const list = deps.store.listDelegations().slice(0, 30).map((item) => refreshDelegationFromLive(item));
-        for (const row of list) deps.onChecked(row.delegation.id);
-        return okResult({ delegations: list });
+        // A refresh can reorder the ledger by updatedAt. Page in creation order.
+        const needle = input.query?.toLowerCase();
+        const list = deps.store.listDelegations()
+          .filter((d) => !needle || d.request.toLowerCase().includes(needle) || d.commodoreAlias.toLowerCase().includes(needle))
+          .sort((a, b) => b.createdAt - a.createdAt || a.id.localeCompare(b.id));
+        return okResult(listPage("delegations", list, input.offset ?? 0, (item) => {
+          const { delegation, replies } = refreshDelegationFromLive(item);
+          // Once settled, the monitor returns only the persisted summary.
+          if (replies.length && delegation.status === "completed") deps.pages.replies.set(item.id, replies);
+          return delegationSummary(delegation);
+        }));
       }
-      const initial = deps.store.getDelegation(input.delegationId);
+      const id = input.delegationId;
+      const initial = deps.store.getDelegation(id);
       if (!initial) return errorResult("unknown_delegation");
 
-      let snapshot = refreshDelegationFromLive(initial);
-      if (input.waitForReply && !snapshot.delegation.latestReply && !snapshot.delegation.needsAttention && snapshot.delegation.status !== "completed" && !deps.stopping()) {
-        const deadline = Date.now() + (input.timeoutMs ?? 30_000);
-        while (Date.now() < deadline && !deps.stopping()) {
-          await sleep(500);
-          const current = deps.store.getDelegation(input.delegationId);
-          if (!current) break;
-          snapshot = refreshDelegationFromLive(current);
-          if (snapshot.delegation.latestReply || snapshot.openAsks.length || snapshot.delegation.needsAttention || snapshot.delegation.status === "completed") break;
-          if (snapshot.commodorePhase === "error" || snapshot.commodorePhase === "off") break;
-        }
+      const page = deps.pages.delegations.get(id);
+      // A refresh can settle the task. Subsequent refreshes no longer carry
+      // its replies, so finish this turn's verified snapshot consecutively.
+      if (input.offset && (!page || page.next !== input.offset || page.token !== deps.store.tracking(id).pending)) {
+        return errorResult("restart_from_first_page");
       }
-      deps.onChecked(input.delegationId);
-      return okResult(snapshot);
+      let detail: object;
+      if (input.offset && page) {
+        detail = page.detail;
+      } else {
+        let snapshot = refreshDelegationFromLive(initial);
+        if (input.waitForReply && !snapshot.delegation.latestReply && !snapshot.delegation.needsAttention && snapshot.delegation.status !== "completed" && !deps.stopping()) {
+          const deadline = Date.now() + (input.timeoutMs ?? 30_000);
+          while (Date.now() < deadline && !deps.stopping()) {
+            await sleep(500);
+            const current = deps.store.getDelegation(input.delegationId);
+            if (!current) break;
+            snapshot = refreshDelegationFromLive(current);
+            if (snapshot.delegation.latestReply || snapshot.openAsks.length || snapshot.delegation.needsAttention || snapshot.delegation.status === "completed") break;
+            if (snapshot.commodorePhase === "error" || snapshot.commodorePhase === "off") break;
+          }
+        }
+        const { objectives, openAsks: _asks, ...rest } = snapshot.delegation;
+        const delegation = objectives?.every((item) => snapshot.objectives.some((o) => o.objectiveId === item.objectiveId))
+          ? rest : { ...rest, objectives };
+        detail = {
+          delegation, commodorePhase: snapshot.commodorePhase, openAsks: snapshot.openAsks,
+          objectives: snapshot.objectives, replies: deps.pages.replies.get(id) ?? snapshot.replies,
+        };
+      }
+      if (deps.stopping() || deps.reporting()) return errorResult("admiral_read_only");
+      const result = detailPage(detail, input.offset ?? 0);
+      if ("nextOffset" in result && typeof result.nextOffset === "number") {
+        deps.pages.delegations.set(id, { detail, next: result.nextOffset, token: deps.store.tracking(id).pending });
+      } else {
+        deps.pages.delegations.delete(id);
+        deps.onChecked(id);
+      }
+      return okResult(result);
     },
   );
 
   const readCommodore = makeTool(
     "admiral_read_commodore",
-    "Read a Commodore's recent conversation replies, open asks, run status, and owned Objectives with results/criteria.",
+    "Recent conversation (newest first) and open asks, only on explicit request.",
     z.object({
-      commodoreId: z.string().min(1).max(128).describe("Commodore UUID."),
-      afterSeq: z.number().int().min(0).optional().describe("Only return transcript entries with seq > afterSeq."),
-      limit: z.number().int().min(1).max(100).optional().describe("Max transcript entries to return (default 40)."),
+      commodoreId: idSchema, offset,
+      afterSeq: z.number().int().min(0).optional(),
+      limit: z.number().int().min(1).max(100).optional(),
     }).strict(),
-    (input) => {
-      const read = deps.commodores.readCommodore(input.commodoreId, {
-        ...(input.afterSeq !== undefined ? { afterSeq: input.afterSeq } : {}),
-        ...(input.limit !== undefined ? { limit: input.limit } : {}),
-      });
+    ({ commodoreId, offset = 0, ...options }) => {
+      const key = JSON.stringify([commodoreId, options.afterSeq, options.limit]);
+      const page = deps.pages.conversations.get(key);
+      if (offset && page?.next !== offset) return errorResult("restart_from_first_page");
+      const read = deps.commodores.readCommodore(commodoreId, offset ? { stateOnly: true } : options);
       if (!read) return errorResult("unknown_commodore");
-      const objectives = deps.objectives.listObjectives(input.commodoreId).slice(0, 20);
-      return okResult({ ...read, objectives });
+      const { alias, phase, step, acceptsMessage, entries, openAsks } = read;
+      const detail = offset && page ? page.detail : {
+        commodoreId, alias, phase, step, acceptsMessage,
+        openAsks, entries: [...entries].sort((a, b) => b.seq - a.seq),
+      };
+      const result = detailPage(detail, offset);
+      if ("nextOffset" in result && typeof result.nextOffset === "number") {
+        deps.pages.conversations.set(key, { detail, next: result.nextOffset });
+      } else {
+        deps.pages.conversations.delete(key);
+      }
+      return okResult(result);
     },
   );
 
   const updateDelegation = makeTool(
     "admiral_update_delegation",
-    "Add explicitly related Objectives, evidence notes or a summary. Status follows verified outcomes and linked Objectives, and cannot be overridden. Cancel only on explicit instruction.",
+    "Add explicit links, notes or summary. Status is verified. Cancel only on explicit instruction.",
     z.object({
-      delegationId: z.string().min(1).max(128),
+      delegationId: idSchema,
       status: z.enum(DELEGATION_STATUSES).optional(),
       summary: z.string().max(1000).optional(),
       needsAttention: z.boolean().optional(),
       attentionReason: z.string().max(240).nullable().optional(),
-      objectiveId: z.string().min(1).max(128).optional(),
+      objectiveId: idSchema.optional(),
       objectiveTitle: z.string().max(200).optional(),
-      objectiveIds: z.array(z.string().min(1).max(128)).max(20).optional(),
+      objectiveIds: z.array(idSchema).max(20).optional(),
       evidence: z.array(evidenceSchema).max(20).optional(),
     }).strict(),
     (input) => {
@@ -313,8 +393,8 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
         deps.store.updateDelegation(current.id, { objectives, objectiveId: objectives[0]?.objectiveId, objectiveTitle: objectives[0]?.title, objectiveLinkSource: "explicit" });
       }
       const live = deps.monitor.refresh(deps.store.getDelegation(current.id)!).delegation;
-      if (input.status && input.status !== live.status && (input.status !== "cancelled" || live.status === "completed")) return errorResult("status_conflict", { delegation: live });
-      if (input.needsAttention !== undefined && input.needsAttention !== live.needsAttention) return errorResult("attention_conflict", { delegation: live });
+      if (input.status && input.status !== live.status && (input.status !== "cancelled" || live.status === "completed")) return errorResult("status_conflict", { delegation: delegationSummary(live) });
+      if (input.needsAttention !== undefined && input.needsAttention !== live.needsAttention) return errorResult("attention_conflict", { delegation: delegationSummary(live) });
       const updated = deps.store.updateDelegation(input.delegationId, {
         ...(input.status === "cancelled" ? { status: input.status, needsAttention: false, openAsks: [], tracking: {} } : {}),
         ...(input.summary !== undefined ? { summary: input.summary } : {}),
@@ -336,17 +416,17 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
             : `Updated: ${updated.commodoreAlias}`,
         detail: updated.summary ?? updated.attentionReason,
       });
-      return okResult({ delegation: updated });
+      return okResult({ delegation: delegationSummary(updated) });
     },
   );
 
   const answerCommodoreAsk = makeTool(
     "admiral_answer_commodore_ask",
-    "Forward the person's answer to an open question (ask) raised by a Commodore so the Commodore can continue.",
+    "Forward the person's explicit answer to an open ask.",
     z.object({
-      commodoreId: z.string().min(1).max(128),
-      askId: z.string().min(1).max(128),
-      delegationId: z.string().min(1).max(128).optional(),
+      commodoreId: idSchema,
+      askId: idSchema,
+      delegationId: idSchema.optional(),
       answers: decisionAnswersSchema.shape.answers,
     }).strict(),
     (input) => {
@@ -360,27 +440,33 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
 
   const listRoutines = makeTool(
     "admiral_list_routines",
-    "List Admiral's scheduled routines with enabled state, next scheduled run timestamp, and local timezone.",
-    z.object({}).strict(),
-    () => {
+    "Schedules in local time. Pass routineId for full task.",
+    z.object({ routineId: idSchema.optional(), offset }).strict(),
+    ({ routineId, offset = 0 }) => {
       const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
       const routines = deps.store.listRoutines().map((routine) => ({
         ...routine,
         nextRunAt: nextRoutineAt(routine, now()),
       }));
-      return okResult({ timeZone, routines });
+      if (routineId) {
+        const routine = routines.find((item) => item.id === routineId);
+        return routine ? okResult(detailPage({ timeZone, routine }, offset)) : errorResult("unknown_routine");
+      }
+      return okResult(listPage("routines", routines, offset, (item) => ({
+        ...item, task: preview(item.task, 64),
+      }), { timeZone }));
     },
   );
 
   const upsertRoutine = makeTool(
     "admiral_upsert_routine",
-    "Create or update an Admiral scheduled routine (daily local HH:mm with weekdays, every 30-1440 minutes, or once at epoch-ms). Person-paused routines cannot be re-enabled by Admiral.",
+    "Upsert by ID or name. Daily local HH:mm (Sun=0), interval minutes or once epoch ms. Respect person pauses.",
     z.object({
-      routineId: z.string().min(1).max(128).optional().describe("Existing routine ID to update; omit to create (or update by matching name)."),
-      name: z.string().trim().min(1).max(60).describe("Unique routine name (max 20 routines)."),
-      task: z.string().trim().min(1).max(1000).describe("Instruction Admiral will execute when this routine wakes."),
-      schedule: routineScheduleSchema.describe("Daily local HH:mm + days (0=Sun..6=Sat), every 30-1440 minutes, or once at epoch-ms."),
-      enabled: z.boolean().optional().describe("Whether the routine is active (cannot override person-paused routines)."),
+      routineId: idSchema.optional(),
+      name: z.string().trim().min(1).max(60),
+      task: z.string().trim().min(1).max(1000),
+      schedule: routineScheduleSchema,
+      enabled: z.boolean().optional(),
     }).strict(),
     (input) => {
       if (deps.stopping()) return errorResult("admiral_stopping");
@@ -397,17 +483,16 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
       deps.onRoutinesChanged?.();
       return okResult({
         routine: { ...routine, nextRunAt: nextRoutineAt(routine, now()) },
-        routines: deps.store.listRoutines().map((item) => ({ ...item, nextRunAt: nextRoutineAt(item, now()) })),
       });
     },
   );
 
   const removeRoutine = makeTool(
     "admiral_remove_routine",
-    "Remove an Admiral scheduled routine by ID.",
+    "Delete a routine.",
     z.object({
-      routineId: z.string().min(1).max(128).describe("Routine ID to remove."),
-      reason: z.string().trim().min(1).max(200).optional().describe("Optional reason the routine is no longer needed."),
+      routineId: idSchema,
+      reason: z.string().trim().min(1).max(200).optional(),
     }).strict(),
     (input) => {
       if (deps.stopping()) return errorResult("admiral_stopping");
@@ -415,7 +500,6 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
       deps.onRoutinesChanged?.();
       return okResult({
         removedId: removed.id,
-        routines: deps.store.listRoutines().map((item) => ({ ...item, nextRunAt: nextRoutineAt(item, now()) })),
       });
     },
   );
@@ -424,14 +508,14 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
   const searchConversation = makeTool(
     "admiral_search_conversation",
     ADMIRAL_SEARCH_CONVERSATION_DESCRIPTION,
-    admiralSearchConversationInputSchema,
-    (input) => okResult(searchAdmiralConversation(input, memoryDeps)),
+    admiralSearchConversationInputSchema.extend({ offset }),
+    ({ offset = 0, ...input }) => okResult(detailPage(searchAdmiralConversation(input, memoryDeps), offset)),
   );
   const traceDelegation = makeTool(
     "admiral_trace_delegation",
     ADMIRAL_TRACE_DELEGATION_DESCRIPTION,
-    admiralTraceDelegationInputSchema,
-    (input) => okResult(traceAdmiralDelegation(input, memoryDeps)),
+    admiralTraceDelegationInputSchema.extend({ offset }),
+    ({ offset = 0, ...input }) => okResult(detailPage(traceAdmiralDelegation(input, memoryDeps), offset)),
   );
 
   return [
