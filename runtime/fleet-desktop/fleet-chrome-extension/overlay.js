@@ -79,8 +79,9 @@ export function isRestrictedUrl(url) {
  */
 export function getOverlayErrorReason(err) {
   const msg = err instanceof Error ? err.message : String(err ?? "");
+  if (/no tab with id|tab was closed/i.test(msg)) return "tab_closed";
   if (
-    /cannot access|extensions gallery|chrome:\/\/|chrome-extension:\/\/|restricted|no tab with id/i.test(msg)
+    /cannot access|extensions gallery|chrome:\/\/|chrome-extension:\/\/|restricted/i.test(msg)
   ) {
     return "restricted_page";
   }

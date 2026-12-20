@@ -117,6 +117,26 @@ it("only captures the controlled background tab, never falling back to the visib
   expect(w.detach).not.toHaveBeenCalled();
 });
 
+it("reports the current overlay when a new HTTP tab finishes loading during the previous tab's release", async () => {
+  const w = await worker();
+  await w.create();
+  const url = w.tab.url;
+  const redirected = url + "final";
+  Object.assign(w.tab, { url: "", pendingUrl: url, status: "loading" });
+  w.executeScript.mockImplementationOnce(async () => {
+    Object.assign(w.tab, { url: redirected, pendingUrl: undefined, status: "complete" });
+    return [];
+  });
+  expect(await w.call("tabs_create", { url })).toMatchObject({ url: redirected, overlayActive: true });
+
+  // Simulate a loading snapshot without either URL, then select a committed internal page.
+  Object.assign(w.tab, { url: "", status: "loading" });
+  expect(await w.call("tabs_create", { url })).toMatchObject({ overlayActive: false, overlayReason: "loading" });
+  Object.assign(w.tab, { url: "chrome://version/", status: "complete" });
+  const { currentTabId } = await w.call("tabs_context");
+  expect(await w.call("tabs_select", { tabId: currentTabId })).toMatchObject({ overlayActive: false, overlayReason: "restricted_page" });
+});
+
 it("discards captures across target changes, release and tab removal without blocking control", async () => {
   const w = await worker();
   for (const stop of [w.create, () => w.call("release"), w.close]) {
