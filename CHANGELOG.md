@@ -5,6 +5,10 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [1.363.0] - 2026-12-20
+
+Release v1.363.0
+
 ## [1.362.0] - 2026-12-20
 
 ### fleet-console
