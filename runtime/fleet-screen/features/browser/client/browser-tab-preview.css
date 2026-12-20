@@ -3,10 +3,6 @@
   display: contents;
 }
 
-.browser-tab-preview-probe {
-  display: none;
-}
-
 .browser-tab-preview-open.is-return {
   background: color-mix(in oklab, var(--aurora, var(--agent-control-badge)) 16%, transparent);
   color: var(--text-primary);

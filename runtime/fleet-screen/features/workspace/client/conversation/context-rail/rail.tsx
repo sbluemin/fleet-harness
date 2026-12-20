@@ -14,7 +14,7 @@ import {
 } from "../conversation-composer-focus.js";
 import type { ContextRailExtraItem, ContextRailMeasure, ContextRailRow, ContextRailScope, ContextRailSession } from "../../../shared/context-rail.js";
 import { useContextRailProviders } from "./registry.js";
-import { BrowserDesktopEntryPanel, BrowserRailChip, BrowserRailPreviewDock, useBrowserPreviewRailState, useBrowserRailChip } from "./browser-chip.js";
+import { BrowserDesktopEntryPanel, BrowserRailChip, useBrowserRailChip } from "./browser-chip.js";
 import { clearTheaterInboxReturnCallback, consumeTheaterInboxReturnCallback } from "../../theater-inbox/store.js";
 import {
   contextRailExtraFlyoutId, getContextRailState, setContextFlyout, toggleContextCard, toggleContextDetail, useContextRailState,
@@ -30,8 +30,6 @@ const EMPTY_EXTRAS: readonly ContextRailExtraItem[] = [];
 const UNIFIED_CONTEXT_KEY = "context-rail:unified";
 /** 레일 맨 아래 플릿 브라우저 칩의 말풍선·위치 좌표. 세션 id·보조 칩 키와 겹치지 않는다. */
 const BROWSER_CHIP_KEY = "context-rail:browser";
-/** 접힌 브라우저 미리보기 상태 표시의 호버 말풍선 좌표. */
-const BROWSER_PREVIEW_KEY = "context-rail:browser-preview";
 
 type RailFlyoutValue =
   | { readonly kind: "session"; readonly session: ContextRailSession }
@@ -149,7 +147,6 @@ function ContextRail({ scope, sessions, headerSessionId, extras, control, settin
   const peak = React.useMemo(() => peakSessionOf(ordered), [ordered]);
   // 플릿 브라우저 칩은 레일이 설 때 늘 맨 아래에 선다.
   const browser = useBrowserRailChip();
-  const browserPreviewRail = useBrowserPreviewRailState();
   const showOverlay = !hidden;
   const flyoutId = state.flyout;
   const isUnifiedFlyout = isUnified && (flyoutId === UNIFIED_CONTEXT_KEY || ordered.some((session) => session.id === flyoutId));
@@ -189,10 +186,6 @@ function ContextRail({ scope, sessions, headerSessionId, extras, control, settin
   const syncBubble = () => setBubbleId(overId.current ?? focusId.current);
   const browserGuideOpen = browser.desktopEntry && state.flyout === BROWSER_CHIP_KEY;
   const bubbleBrowser = bubbleId === BROWSER_CHIP_KEY && !browserGuideOpen;
-  const showBrowserPreviewDock = browserPreviewRail !== null
-    && browserPreviewRail.collapsed
-    && browserPreviewRail.expand !== null;
-  const bubbleBrowserPreview = bubbleId === BROWSER_PREVIEW_KEY && showBrowserPreviewDock;
 
   // 입력창에 쓰던 중 우측 레일 플라이아웃(웹 브라우저 안내·컨텍스트·루틴 등)을 열었으면
   // Esc·닫기·같은 칩 토글로 닫을 때 칩 버튼 대신 원래 입력창으로 커서를 되돌린다.
@@ -321,7 +314,7 @@ function ContextRail({ scope, sessions, headerSessionId, extras, control, settin
     return () => observer.disconnect();
   }, [placeFloating, showQuota, showOverlay]);
 
-  const hasFloating = present !== null || bubbleUnified || bubbleSession !== null || bubbleBrowser || bubbleBrowserPreview || bubbleExtra !== null;
+  const hasFloating = present !== null || bubbleUnified || bubbleSession !== null || bubbleBrowser || bubbleExtra !== null;
 
   return (
     <>
@@ -437,7 +430,6 @@ function ContextRail({ scope, sessions, headerSessionId, extras, control, settin
             >
               <BrowserRailChip
                 model={browser}
-                handoff={browserPreviewRail?.collapsed === true && browserPreviewRail.handoff}
                 guideOpen={browserGuideOpen}
                 onPress={() => setContextFlyout(null)}
                 onToggleGuide={() => {
@@ -448,21 +440,6 @@ function ContextRail({ scope, sessions, headerSessionId, extras, control, settin
                 onFocusChange={(focused) => { focusId.current = focused ? BROWSER_CHIP_KEY : focusId.current === BROWSER_CHIP_KEY ? null : focusId.current; syncBubble(); }}
               />
             </div>
-            {showBrowserPreviewDock ? (
-              <div
-                className="context-rail-chip-slot is-browser-preview"
-                ref={(node) => {
-                  if (node) chipRefs.current.set(BROWSER_PREVIEW_KEY, node);
-                  else chipRefs.current.delete(BROWSER_PREVIEW_KEY);
-                }}
-              >
-                <BrowserRailPreviewDock
-                  state={browserPreviewRail}
-                  onHover={(hover) => { overId.current = hover ? BROWSER_PREVIEW_KEY : overId.current === BROWSER_PREVIEW_KEY ? null : overId.current; syncBubble(); }}
-                  onFocusChange={(focused) => { focusId.current = focused ? BROWSER_PREVIEW_KEY : focusId.current === BROWSER_PREVIEW_KEY ? null : focusId.current; syncBubble(); }}
-                />
-              </div>
-            ) : null}
             {showQuota ? (
               // 쿼터 링 열 — 모든 카드의 맨 아래, 브라우저 칩 바로 아래에 디바이더 하나를 두고 이어 선다. 레일이 넘치면 카드와 한 흐름으로 스크롤된다.
               <>
@@ -494,13 +471,6 @@ function ContextRail({ scope, sessions, headerSessionId, extras, control, settin
             <div className="context-rail-bubble" style={{ top: bubbleTop }} aria-hidden="true">
               <strong>{browser.title}</strong>
               <span className="context-rail-bubble-plain">{browser.detail}</span>
-            </div>
-          ) : bubbleBrowserPreview && browserPreviewRail ? (
-            <div className="context-rail-bubble" style={{ top: bubbleTop }} aria-hidden="true">
-              <strong>{[browserPreviewRail.actorLabel, browserPreviewRail.title].filter(Boolean).join(" · ") || browserPreviewRail.statusLabel}</strong>
-              <span className="context-rail-bubble-plain">
-                {browserPreviewRail.handoffReason ? `${browserPreviewRail.statusLabel} — ${browserPreviewRail.handoffReason}` : browserPreviewRail.statusLabel}
-              </span>
             </div>
           ) : bubbleExtra ? (
             <div className="context-rail-bubble" style={{ top: bubbleTop }} aria-hidden="true">
