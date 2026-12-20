@@ -9,12 +9,9 @@ import { getActiveServer } from "../../../../../core/client/src/runtime/server-b
 import { useOptionalActiveServerStore, useOptionalScreenSlots } from "../../../../../core/client/src/runtime/screen-context.js";
 import { useBrowserEngine, type BrowserExecutionHost } from "../../../../browser/client/browser-engine.js";
 import {
-  openBrowserHandoffTab,
   toggleBrowserPane,
   useBrowserDriving,
-  useBrowserPreviewRailState,
   useBrowserSurface,
-  type BrowserPreviewRailState,
 } from "../../../../browser/client/browser-surface.js";
 import { toggleBrowserViewerShell, useBrowserViewerShell } from "../../../../browser/client/browser-viewer-shell.js";
 import { getT as getBrowserT } from "../../../../browser/client/i18n.js";
@@ -92,10 +89,8 @@ export function useBrowserRailChip(): BrowserRailChipModel {
  * 에이전트가 쓰는 동안은 오른쪽 위 오로라 점이 말한다 — 위치(열림)와 상태(에이전트) 두 채널을 한 색으로 합치지 않는다.
  * 웹(`desktopEntry`)에서는 눌러서 Fleet Desktop 진입 경로 패널을 여닫는 버튼(`aria-expanded`)으로 동작한다.
  */
-export function BrowserRailChip({ model, handoff = false, guideOpen = false, onPress, onToggleGuide, onHover, onFocusChange }: {
+export function BrowserRailChip({ model, guideOpen = false, onPress, onToggleGuide, onHover, onFocusChange }: {
   readonly model: BrowserRailChipModel;
-  /** 접힌 미리보기에 사람 조치 필요(핸드오프) 단서가 있을 때 브라우저 아이콘에 경고 점을 유지한다. */
-  readonly handoff?: boolean;
   /** 웹 진입 안내 플라이아웃이 열려 있는지. */
   readonly guideOpen?: boolean;
   /** 누를 때 레일이 할 일(떠 있는 카드 닫기). 브라우저 여닫기는 칩이 한다. */
@@ -109,7 +104,7 @@ export function BrowserRailChip({ model, handoff = false, guideOpen = false, onP
   return (
     <button
       type="button"
-      className={`context-rail-chip is-extra is-browser${model.open ? " is-open" : ""}${model.driving ? " is-driving" : ""}${handoff ? " is-handoff" : ""}`}
+      className={`context-rail-chip is-extra is-browser${model.open ? " is-open" : ""}${model.driving ? " is-driving" : ""}`}
       data-context-rail-keep={isGuide ? "" : undefined}
       data-edge-chip="browser"
       aria-expanded={isGuide ? guideOpen : undefined}
@@ -129,9 +124,7 @@ export function BrowserRailChip({ model, handoff = false, guideOpen = false, onP
       onFocus={(event) => { if (event.currentTarget.matches(":focus-visible")) onFocusChange(true); }}
       onBlur={() => onFocusChange(false)}
     >
-      {model.driving || handoff ? (
-        <span className={`context-rail-browser-live${handoff ? " is-handoff" : ""}`} aria-hidden="true" />
-      ) : null}
+      {model.driving ? <span className="context-rail-browser-live" aria-hidden="true" /> : null}
       <span className="context-rail-extra-icon" aria-hidden="true"><CaptionBrowserUseGlyph /></span>
       <span className="context-rail-extra-val">{model.label}</span>
     </button>
@@ -353,68 +346,3 @@ function ExternalArrowGlyph() {
   );
 }
 
-/**
- * V2: 최근 대화와 겹쳐 접힌 브라우저 미리보기 상태·개입 단서를 우측 58px 레일 트랙 내부(브라우저 칩 바로 아래)에
- * 본문 침범 없이 세운다.
- */
-export function BrowserRailPreviewDock({ state, onHover, onFocusChange }: {
-  readonly state: BrowserPreviewRailState;
-  readonly onHover: (hover: boolean) => void;
-  readonly onFocusChange: (focused: boolean) => void;
-}) {
-  const t = getBrowserT(useConsoleLocale());
-  const toneClass = state.handoff
-    ? (state.handoffExpired ? " is-handoff is-expired" : " is-handoff")
-    : "";
-  const expandTitle = state.handoffReason
-    ? `${state.statusLabel} — ${state.handoffReason}`
-    : [state.actorLabel, state.title].filter(Boolean).join(" · ") || state.statusLabel;
-
-  return (
-    <div
-      className={`context-rail-browser-preview-dock${toneClass}`}
-      data-browser-preview-dock="true"
-      data-browser-preview-count={state.count}
-      data-browser-preview-handoff={state.handoff ? "true" : undefined}
-      role="group"
-      aria-label={t("terminal.browser.title")}
-      onPointerEnter={() => onHover(true)}
-      onPointerLeave={() => onHover(false)}
-    >
-      {state.expand ? (
-        <button
-          type="button"
-          className={`context-rail-browser-preview-pill${toneClass}`}
-          data-browser-preview-expand="true"
-          title={expandTitle}
-          aria-label={`${state.statusLabel} — ${t("terminal.browser.preview.expand")}`}
-          onClick={state.expand}
-          onFocus={(event) => { if (event.currentTarget.matches(":focus-visible")) onFocusChange(true); }}
-          onBlur={() => onFocusChange(false)}
-        >
-          <span className={`context-rail-browser-preview-dot${toneClass}`} aria-hidden="true" />
-          <span className="context-rail-browser-preview-label">{state.railLabel}</span>
-        </button>
-      ) : null}
-      {state.handoff && state.handoffSpaceId ? (
-        <button
-          type="button"
-          className={`context-rail-browser-preview-action${toneClass}`}
-          data-browser-preview-open-handoff="true"
-          title={t("terminal.browser.handoff.openTab")}
-          aria-label={t("terminal.browser.handoff.openTab")}
-          onClick={() => { void openBrowserHandoffTab(state.handoffSpaceId!, state.handoffTabId ?? undefined); }}
-          onFocus={(event) => { if (event.currentTarget.matches(":focus-visible")) onFocusChange(true); }}
-          onBlur={() => onFocusChange(false)}
-        >
-          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
-            <path d="M6 3h7v7M13 3 6.5 9.5" strokeLinecap="round" strokeLinejoin="round" />
-          </svg>
-          <span className="context-rail-browser-preview-action-label">{t("terminal.browser.handoff.railOpen")}</span>
-        </button>
-      ) : null}
-    </div>
-  );
-}
-
-export { useBrowserPreviewRailState };

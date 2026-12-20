@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { BrowserChatPreview } from "@fleet-console/protocol/features/browser/shared/chat-preview";
 import { commodoreBrowserSpaceId } from "@fleet-console/protocol/desktop/browser-chrome";
 
@@ -27,17 +27,15 @@ import {
 } from "../../computer-use/client/computer-screen-share.js";
 import { useBrowserEngine } from "./browser-engine.js";
 import {
-  clearBrowserPreviewRailState,
+  clearBrowserHandoffReturnStrip,
   executeBrowserHandoffReturn,
   openBrowserTab,
-  publishBrowserPreviewRailState,
-  setBrowserPreviewManuallyExpanded,
+  publishBrowserHandoffReturnStrip,
   useBrowserHandoffReturnCue,
-  useBrowserPreviewManuallyExpanded,
-  useBrowserPreviewRailState,
+  useBrowserHandoffReturnStrip,
   useDockedBrowserTabId,
+  type BrowserHandoffReturnAction,
   type BrowserHandoffReturnCue,
-  type BrowserPreviewRailReturnAction,
 } from "./browser-surface.js";
 import { getT as getBrowserT } from "./i18n.js";
 import "./browser-tab-preview.css";
@@ -125,7 +123,7 @@ function formatDisplayUrl(rawUrl: string): string {
 function formatHandoffReturnAction(
   cue: BrowserHandoffReturnCue,
   t: ReturnType<typeof getBrowserT>,
-): BrowserPreviewRailReturnAction {
+): BrowserHandoffReturnAction {
   if (cue.kind === "close") {
     const label = t("terminal.browser.preview.returnChatOnly");
     return {
@@ -154,147 +152,6 @@ function formatHandoffReturnAction(
       void executeBrowserHandoffReturn();
     },
   };
-}
-
-const CHAT_CONTENT_OVERLAP_SELECTOR = [
-  ".group-chat-bubble",
-  ".group-chat-notes-chip",
-  ".group-chat-line",
-  ".group-chat-openui",
-  ".group-chat-notice",
-  ".group-chat-empty",
-  ".group-chat-older",
-  ".group-chat-break",
-].join(", ");
-
-const OVERLAP_TOLERANCE_PX = 2;
-
-function rectsOverlap(
-  a: { readonly left: number; readonly right: number; readonly top: number; readonly bottom: number },
-  b: { readonly left: number; readonly right: number; readonly top: number; readonly bottom: number },
-): boolean {
-  return a.right > b.left + OVERLAP_TOLERANCE_PX
-    && a.left < b.right - OVERLAP_TOLERANCE_PX
-    && a.bottom > b.top + OVERLAP_TOLERANCE_PX
-    && a.top < b.bottom - OVERLAP_TOLERANCE_PX;
-}
-
-function contentVisualRect(node: HTMLElement): DOMRect {
-  if (node.classList.contains("group-chat-empty") && typeof document !== "undefined" && typeof document.createRange === "function") {
-    const range = document.createRange();
-    if (typeof range.getBoundingClientRect === "function") {
-      range.selectNodeContents(node);
-      const rangeRect = range.getBoundingClientRect();
-      if (rangeRect.width > 0 && rangeRect.height > 0) return rangeRect;
-    }
-  }
-  return node.getBoundingClientRect();
-}
-
-function measureChatOverlap(probeNode: HTMLElement | null): boolean {
-  if (!probeNode) return false;
-  const chatRoot = probeNode.closest<HTMLElement>(".objectives-commodore-conversation-chat");
-  if (!chatRoot) return false;
-  const logHost = chatRoot.querySelector<HTMLElement>(".objectives-commodore-conversation-log");
-  if (!logHost) return false;
-  const overlay = chatRoot.querySelector<HTMLElement>(".fc-share-stack-overlay");
-  const footprint = overlay?.querySelector<HTMLElement>(".fc-share-stack-footprint") ?? null;
-  const rawFootprint = footprint?.getBoundingClientRect() ?? null;
-  if (!rawFootprint || rawFootprint.width <= 0 || rawFootprint.height <= 0) return false;
-  // in-flow 상단 복귀 스트립이 로그를 아래로 밀었을 때 겹침 판정이 진동하지 않도록 스트립 높이만큼 여유를 합산한다.
-  const returnStrip = chatRoot.querySelector<HTMLElement>(".browser-return-strip");
-  const stripHeight = returnStrip ? Math.max(0, returnStrip.getBoundingClientRect().height) : 0;
-  const effectiveFootprint = stripHeight > 0
-    ? { left: rawFootprint.left, right: rawFootprint.right, top: rawFootprint.top, bottom: rawFootprint.bottom + stripHeight }
-    : rawFootprint;
-
-  const scrollBox = logHost.querySelector<HTMLElement>(".group-chat-log") ?? logHost;
-  const scrollRect = scrollBox.getBoundingClientRect();
-  const hasScrollClip = scrollRect.width > 0 && scrollRect.height > 0;
-  const clipTop = hasScrollClip ? scrollRect.top : -Infinity;
-  const clipBottom = hasScrollClip ? scrollRect.bottom : Infinity;
-
-  const contentNodes = logHost.querySelectorAll<HTMLElement>(CHAT_CONTENT_OVERLAP_SELECTOR);
-  for (const node of contentNodes) {
-    const rect = contentVisualRect(node);
-    if (rect.width <= 0 || rect.height <= 0) continue;
-    const visibleTop = Math.max(rect.top, clipTop);
-    const visibleBottom = Math.min(rect.bottom, clipBottom);
-    if (visibleBottom <= visibleTop) continue;
-    if (rectsOverlap(effectiveFootprint, { left: rect.left, right: rect.right, top: visibleTop, bottom: visibleBottom })) {
-      return true;
-    }
-  }
-  return false;
-}
-
-function useChatOverlap(probeNode: HTMLElement | null, active: boolean, watchKey: string): boolean {
-  const [overlaps, setOverlaps] = useState(false);
-
-  useLayoutEffect(() => {
-    if (!active || !probeNode) {
-      setOverlaps(false);
-      return undefined;
-    }
-    const chatRoot = probeNode.closest<HTMLElement>(".objectives-commodore-conversation-chat");
-    const logHost = chatRoot?.querySelector<HTMLElement>(".objectives-commodore-conversation-log") ?? null;
-    if (!chatRoot || !logHost) {
-      setOverlaps(false);
-      return undefined;
-    }
-
-    let rafId: number | null = null;
-    const evaluate = () => {
-      const next = measureChatOverlap(probeNode);
-      setOverlaps((prev) => (prev === next ? prev : next));
-    };
-    const schedule = () => {
-      if (rafId !== null) return;
-      if (typeof window === "undefined" || typeof window.requestAnimationFrame !== "function") {
-        evaluate();
-        return;
-      }
-      rafId = window.requestAnimationFrame(() => {
-        rafId = null;
-        evaluate();
-      });
-    };
-
-    evaluate();
-
-    let resizeObserver: ResizeObserver | null = null;
-    if (typeof ResizeObserver !== "undefined") {
-      resizeObserver = new ResizeObserver(schedule);
-      resizeObserver.observe(chatRoot);
-      resizeObserver.observe(logHost);
-      const column = logHost.querySelector<HTMLElement>(".group-chat-column");
-      if (column) resizeObserver.observe(column);
-      const footprint = chatRoot.querySelector<HTMLElement>(".fc-share-stack-footprint");
-      if (footprint) resizeObserver.observe(footprint);
-    }
-
-    let mutationObserver: MutationObserver | null = null;
-    if (typeof MutationObserver !== "undefined") {
-      mutationObserver = new MutationObserver(schedule);
-      mutationObserver.observe(logHost, { childList: true, subtree: true, characterData: true });
-    }
-
-    const onScroll = () => schedule();
-    logHost.addEventListener("scroll", onScroll, { passive: true, capture: true });
-    window.addEventListener("resize", schedule, { passive: true });
-
-    return () => {
-      if (rafId !== null && typeof window !== "undefined" && typeof window.cancelAnimationFrame === "function") {
-        window.cancelAnimationFrame(rafId);
-      }
-      resizeObserver?.disconnect();
-      mutationObserver?.disconnect();
-      logHost.removeEventListener("scroll", onScroll, { capture: true });
-      window.removeEventListener("resize", schedule);
-    };
-  }, [probeNode, active, watchKey]);
-
-  return overlaps;
 }
 
 interface BrowserPreviewStreamLease {
@@ -341,8 +198,7 @@ interface BrowserTabPreviewItemProps {
   readonly index: number;
   readonly language: ShareStackLanguage;
   readonly t: ReturnType<typeof getBrowserT>;
-  readonly returnAction: BrowserPreviewRailReturnAction | null;
-  readonly onCollapseToRail: (() => void) | null;
+  readonly returnAction: BrowserHandoffReturnAction | null;
 }
 
 function BrowserTabPreviewItem({
@@ -356,7 +212,6 @@ function BrowserTabPreviewItem({
   language,
   t,
   returnAction,
-  onCollapseToRail,
 }: BrowserTabPreviewItemProps) {
   const [cardElement, setCardElement] = useState<HTMLElement | null>(null);
   const [visible, setVisible] = useState(false);
@@ -562,24 +417,8 @@ function BrowserTabPreviewItem({
             void openBrowserTab(previewSpaceId, previewTabId);
           },
         };
-    const openActions = openAction ? [openAction] : [];
-    if (!onCollapseToRail) return openActions;
-    return [
-      ...openActions,
-      {
-        key: "collapse",
-        className: "browser-tab-preview-collapse",
-        label: t("terminal.browser.preview.collapse"),
-        title: t("terminal.browser.preview.collapse"),
-        icon: (
-          <svg className="browser-tab-preview-open-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
-            <path d="M4 10.5 8 13l4-2.5M8 3v9.5" strokeLinecap="round" strokeLinejoin="round" />
-          </svg>
-        ),
-        onClick: onCollapseToRail,
-      },
-    ];
-  }, [actorLabel, isChrome, onCollapseToRail, previewSpaceId, previewTabId, returnAction, t, titleText]);
+    return openAction ? [openAction] : [];
+  }, [actorLabel, isChrome, previewSpaceId, previewTabId, returnAction, t, titleText]);
 
   return (
     <FloatingShareCard
@@ -696,174 +535,22 @@ export function BrowserTabPreviewCard({
     [effectiveReturnCue, t],
   );
 
-  const [probeNode, setProbeNode] = useState<HTMLSpanElement | null>(null);
-  const manualExpanded = useBrowserPreviewManuallyExpanded(commodoreId);
-  const watchKey = `${commodoreId}\0${visiblePreviews.length}\0${dockedTabId ?? ""}\0${returnAction?.kind ?? ""}`;
-  const overlapsChat = useChatOverlap(probeNode, enabled && visiblePreviews.length > 0, watchKey);
-  const collapsedToRail = enabled && visiblePreviews.length > 0 && overlapsChat && !manualExpanded;
-
-  // 사령관의 모든 미리보기가 끝났을 때만 수동 펼침 기억을 초기화한다(도킹 중 일시 숨김에서는 유지).
-  const hadPreviewsRef = useRef(false);
+  // 보이는 카드가 하나도 없을 때만 복귀 동작을 대화 상단 스트립으로 넘긴다. 카드가 보이면 카드 캡션이 복귀 버튼을 싣는다.
+  const returnStripAction = enabled && visiblePreviews.length === 0 ? returnAction : null;
   useEffect(() => {
-    if (previews.length > 0) {
-      hadPreviewsRef.current = true;
+    if (returnStripAction === null) {
+      clearBrowserHandoffReturnStrip(ownerKey);
       return;
     }
-    if (hadPreviewsRef.current) {
-      hadPreviewsRef.current = false;
-      setBrowserPreviewManuallyExpanded(commodoreId, false);
-    }
-  }, [commodoreId, previews.length]);
-
-  const handoffPreviewIndex = useMemo(
-    () => visiblePreviews.findIndex((item) => item.action === "handoff"),
-    [visiblePreviews],
-  );
-  const representativeIndex = handoffPreviewIndex >= 0 ? handoffPreviewIndex : 0;
-  const representativePreview = visiblePreviews[representativeIndex] ?? null;
-  const representativeActor = resolvedActors[representativeIndex] ?? null;
-  const representativeHandoffExpiresAt = representativePreview?.action === "handoff"
-    && typeof representativePreview.handoffExpiresAt === "number"
-    && Number.isFinite(representativePreview.handoffExpiresAt)
-    ? representativePreview.handoffExpiresAt
-    : null;
-  const [railNowMs, setRailNowMs] = useState(() => Date.now());
-  useEffect(() => {
-    if (!collapsedToRail || representativeHandoffExpiresAt === null) return undefined;
-    let timer: number | null = null;
-    const stop = (): void => {
-      if (timer !== null) {
-        window.clearInterval(timer);
-        timer = null;
-      }
-    };
-    const sync = (): void => {
-      const current = Date.now();
-      setRailNowMs(current);
-      if (current >= representativeHandoffExpiresAt || document.visibilityState === "hidden") {
-        stop();
-        return;
-      }
-      if (timer === null) {
-        timer = window.setInterval(() => {
-          const next = Date.now();
-          setRailNowMs(next);
-          if (next >= representativeHandoffExpiresAt) stop();
-        }, 1000);
-      }
-    };
-    sync();
-    document.addEventListener("visibilitychange", sync);
-    return () => {
-      stop();
-      document.removeEventListener("visibilitychange", sync);
-    };
-  }, [collapsedToRail, representativeHandoffExpiresAt]);
-
-  const expandFromRail = useCallback(() => {
-    setBrowserPreviewManuallyExpanded(commodoreId, true);
-  }, [commodoreId]);
-
-  const collapseToRail = useCallback(() => {
-    setBrowserPreviewManuallyExpanded(commodoreId, false);
-  }, [commodoreId]);
-
-  useEffect(() => {
-    if (!enabled) {
-      clearBrowserPreviewRailState(ownerKey);
-      return;
-    }
-    if (collapsedToRail && representativePreview) {
-      const isHandoff = representativePreview.action === "handoff";
-      const remainingSec = representativeHandoffExpiresAt !== null
-        ? Math.max(0, Math.ceil((representativeHandoffExpiresAt - railNowMs) / 1000))
-        : null;
-      const expired = isHandoff && remainingSec !== null && remainingSec <= 0;
-      const actionText = formatBrowserPreviewAction(representativePreview.action, t);
-      const statusLabel = isHandoff
-        ? (expired
-            ? `${actionText} · ${t("terminal.browser.handoff.expired")}`
-            : remainingSec !== null
-              ? `${actionText} · ${formatCountdown(remainingSec)}`
-              : actionText)
-        : (visiblePreviews.length > 1
-            ? t("terminal.browser.preview.collapsedCount", { count: visiblePreviews.length })
-            : t("terminal.browser.preview.collapsedLabel"));
-      const railLabel = isHandoff
-        ? (expired
-            ? t("terminal.browser.handoff.railExpired")
-            : remainingSec !== null
-              ? formatCountdown(remainingSec)
-              : t("terminal.browser.handoff.railAction"))
-        : (visiblePreviews.length > 1
-            ? t("terminal.browser.preview.collapsedRailCount", { count: visiblePreviews.length })
-            : t("terminal.browser.preview.collapsedLabel"));
-      const displayUrl = formatDisplayUrl(representativePreview.url);
-      const titleText = representativePreview.title.trim() || displayUrl || t("terminal.browser.preview.untitled");
-      const reason = isHandoff && typeof representativePreview.handoffReason === "string" && representativePreview.handoffReason.trim().length > 0
-        ? representativePreview.handoffReason.trim()
-        : null;
-      publishBrowserPreviewRailState({
-        ownerKey,
-        commodoreId,
-        count: visiblePreviews.length,
-        collapsed: true,
-        actorLabel: representativeActor?.label ?? representativePreview.actorLabel,
-        title: titleText,
-        statusLabel,
-        railLabel,
-        handoff: isHandoff,
-        handoffExpired: expired,
-        handoffReason: reason,
-        handoffSpaceId: isHandoff ? representativePreview.spaceId : null,
-        handoffTabId: isHandoff ? representativePreview.tabId : null,
-        returnAction,
-        expand: expandFromRail,
-      });
-      return;
-    }
-    if (visiblePreviews.length === 0 && returnAction !== null) {
-      publishBrowserPreviewRailState({
-        ownerKey,
-        commodoreId,
-        count: 0,
-        collapsed: true,
-        actorLabel: "",
-        title: returnAction.title,
-        statusLabel: returnAction.label,
-        railLabel: "",
-        handoff: false,
-        handoffExpired: false,
-        handoffReason: null,
-        handoffSpaceId: null,
-        handoffTabId: null,
-        returnAction,
-        expand: null,
-      });
-      return;
-    }
-    clearBrowserPreviewRailState(ownerKey);
-  }, [
-    collapsedToRail,
-    commodoreId,
-    enabled,
-    expandFromRail,
-    ownerKey,
-    railNowMs,
-    representativeActor,
-    representativeHandoffExpiresAt,
-    representativePreview,
-    returnAction,
-    t,
-    visiblePreviews.length,
-  ]);
+    publishBrowserHandoffReturnStrip({ ownerKey, commodoreId, returnAction: returnStripAction });
+  }, [commodoreId, ownerKey, returnStripAction]);
 
   useEffect(() => () => {
-    clearBrowserPreviewRailState(ownerKey);
+    clearBrowserHandoffReturnStrip(ownerKey);
   }, [ownerKey]);
 
   const [streamHost, setStreamHost] = useState<BrowserPreviewStreamHost | null>(null);
-  const hasVisibleBuiltInPreviews = enabled && !collapsedToRail && visiblePreviews.some((item) => item.source !== "chrome");
+  const hasVisibleBuiltInPreviews = enabled && visiblePreviews.some((item) => item.source !== "chrome");
   useEffect(() => {
     if (!hasVisibleBuiltInPreviews || !serverCanFetch || !activeServer) {
       setStreamHost(null);
@@ -934,15 +621,6 @@ export function BrowserTabPreviewCard({
 
   if (!enabled || visiblePreviews.length === 0) return null;
 
-  const probe = <span ref={setProbeNode} className="browser-tab-preview-probe" aria-hidden="true" />;
-  if (collapsedToRail) {
-    return hasShareStack ? probe : (
-      <ShareStackHost language={locale} className={className}>
-        {probe}
-      </ShareStackHost>
-    );
-  }
-
   const returnTargetIndex = returnAction !== null
     ? Math.max(0, returnAction.tabId ? visiblePreviews.findIndex((item) => item.source !== "chrome" && item.tabId === returnAction.tabId) : 0)
     : -1;
@@ -962,40 +640,29 @@ export function BrowserTabPreviewCard({
         language={locale}
         t={t}
         returnAction={index === returnTargetIndex ? returnAction : null}
-        onCollapseToRail={overlapsChat && manualExpanded ? collapseToRail : null}
       />
     );
   });
 
-  if (hasShareStack) {
-    return (
-      <>
-        {probe}
-        {items}
-      </>
-    );
-  }
+  if (hasShareStack) return <>{items}</>;
 
   return (
     <ShareStackHost language={locale} className={className}>
-      {probe}
       {items}
     </ShareStackHost>
   );
 }
 
 /**
- * C2/V2: 미리보기가 접혔거나 숨겨진 상태에서 타 사령관 요청 반환 뒤 이전 탭(또는 대화만 보기) 복귀 동작을
+ * C2: 보이는 미리보기 카드가 없을 때 타 사령관 요청 반환 뒤 이전 탭(또는 대화만 보기) 복귀 동작을
  * 대화 본문(.objectives-commodore-conversation-log) 위의 in-flow 스트립으로 보여 준다.
  * 대화 로그가 이 줄 아래에서 시작하므로 어떤 창 폭·스크롤 위치에서도 본문 문자를 덮지 않는다.
  */
 export function BrowserHandoffReturnStrip({ commodoreId }: { readonly commodoreId: string }) {
   const t = getBrowserT(useConsoleLocale());
-  const railState = useBrowserPreviewRailState();
-  if (railState === null || railState.commodoreId !== commodoreId || !railState.collapsed || railState.returnAction === null) {
-    return null;
-  }
-  const { returnAction } = railState;
+  const stripState = useBrowserHandoffReturnStrip();
+  if (stripState === null || stripState.commodoreId !== commodoreId) return null;
+  const { returnAction } = stripState;
   return (
     <div
       className="browser-return-strip"

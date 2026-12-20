@@ -40,9 +40,8 @@ const {
   openBrowserPane,
   resetBrowserSurfaceStateForTests,
   resolveActiveBrowserPageSurface,
-  useBrowserPreviewRailState,
 } = await import("./browser-surface.js");
-const { BrowserHandoffReturnStrip, BrowserTabPreviewCard, formatBrowserPreviewAction } = await import("./browser-tab-preview.js");
+const { BrowserTabPreviewCard, formatBrowserPreviewAction } = await import("./browser-tab-preview.js");
 const { resolveCommodoreBrowserPreviewSpeakers } = await import("../../commodore/client/commodore-conversation.js");
 const { getT: getBrowserT } = await import("./i18n.js");
 
@@ -1231,127 +1230,6 @@ describe("BrowserTabPreviewCard", () => {
       chatOnlyBtn!.click();
     });
     expect(node.querySelector('[data-browser-return-action]')).toBeNull();
-  });
-
-  it("V2: collapses to browser rail status only when overlapping visible chat content and respects manual expand", async () => {
-    const preview: BrowserChatPreview = {
-      ownerId: `commodore:${CMD_1}`,
-      participantId: `commodore:${CMD_1}`,
-      actorLabel: "Alpha",
-      spaceId: `commodore:${CMD_1}`,
-      tabId: "tab-alpha",
-      title: "Example Domain",
-      url: "https://example.com/",
-      action: "handoff",
-      handoffReason: "Confirm sign-in",
-      handoffExpiresAt: Date.now() + 90_000,
-    };
-    const request = vi.fn(async (path: string) => {
-      if (path === "/api/v1/objective-use") {
-        return new Response(JSON.stringify({ browserPreviews: [preview] }), { status: 200 });
-      }
-      return new Response(null, { status: 404 });
-    });
-
-    const { managed } = setupManagedDesktop(request);
-    const railBox: { current: ReturnType<typeof useBrowserPreviewRailState> } = { current: null };
-    function RailSpy() {
-      railBox.current = useBrowserPreviewRailState();
-      return null;
-    }
-
-    const rect = (left: number, top: number, right: number, bottom: number): DOMRect => ({
-      left, top, right, bottom,
-      width: right - left,
-      height: bottom - top,
-      x: left,
-      y: top,
-      toJSON: () => ({}),
-    });
-
-    let bubbleRect = rect(900, 90, 1180, 140);
-    let emptyRect = rect(0, 0, 0, 0);
-    const rectSpy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
-      if (this.classList.contains("fc-share-stack-footprint")) return rect(950, 60, 1226, 232);
-      if (this.classList.contains("group-chat-log")) return rect(260, 0, 1238, 860);
-      if (this.classList.contains("group-chat-bubble")) return bubbleRect;
-      if (this.classList.contains("group-chat-empty")) return emptyRect;
-      return rect(0, 0, 0, 0);
-    });
-
-    const node = mount(
-      <ComputerScreenShareProvider managed={managed} connectionId="srv-local">
-        <div className="objectives-commodore-conversation-chat">
-          <BrowserHandoffReturnStrip commodoreId={CMD_1} />
-          <div className="objectives-commodore-conversation-log">
-            <div className="group-chat-log">
-              <div className="group-chat-column">
-                <p className="group-chat-empty">No history yet.</p>
-                <div className="group-chat-bubble is-human">Compare example.com and example.org.</div>
-              </div>
-            </div>
-          </div>
-          <BrowserTabPreviewCard commodoreId={CMD_1} resolveActors={fixtureActors} />
-          <RailSpy />
-        </div>
-      </ComputerScreenShareProvider>,
-    );
-    await flushMicrotasks(12);
-
-    // Overlapping recent chat bubble -> collapsed out of the chat, preserving handoff intervention cues on the rail state.
-    expect(node.querySelector(".browser-tab-preview-card")).toBeNull();
-    expect(railBox.current?.collapsed).toBe(true);
-    expect(railBox.current?.handoff).toBe(true);
-    expect(railBox.current?.handoffSpaceId).toBe(`commodore:${CMD_1}`);
-    expect(railBox.current?.railLabel.length).toBeGreaterThan(0);
-
-    // Manual expand overrides overlap collapse and shows the floating preview with a collapse-back button.
-    act(() => {
-      railBox.current?.expand?.();
-    });
-    await flushMicrotasks(8);
-    expect(node.querySelector(".browser-tab-preview-card")).not.toBeNull();
-    expect(railBox.current).toBeNull();
-    const collapseBtn = node.querySelector<HTMLButtonElement>(".browser-tab-preview-collapse");
-    expect(collapseBtn).not.toBeNull();
-
-    // Collapsing back returns to rail while still overlapping; moving the bubble out of overlap expands automatically.
-    act(() => {
-      collapseBtn!.click();
-    });
-    await flushMicrotasks(8);
-    expect(node.querySelector(".browser-tab-preview-card")).toBeNull();
-    expect(railBox.current?.collapsed).toBe(true);
-
-    bubbleRect = rect(280, 90, 560, 140);
-    act(() => {
-      for (const observer of FakeResizeObserver.instances) observer.trigger();
-    });
-    await new Promise((resolve) => setTimeout(resolve, 25));
-    await flushMicrotasks(8);
-    expect(node.querySelector(".browser-tab-preview-card")).not.toBeNull();
-    expect(railBox.current).toBeNull();
-
-    // Overlapping empty-state copy also collapses the preview so empty chats don't get clipped.
-    emptyRect = rect(700, 110, 990, 134);
-    act(() => {
-      for (const observer of FakeResizeObserver.instances) observer.trigger();
-    });
-    await new Promise((resolve) => setTimeout(resolve, 25));
-    await flushMicrotasks(8);
-    expect(node.querySelector(".browser-tab-preview-card")).toBeNull();
-    expect(railBox.current?.collapsed).toBe(true);
-    const chrome: BrowserChatPreview = { ...preview, source: "chrome", tabId: "session", title: "Chrome", url: "", action: null };
-    act(() => emitChannel("objective-use:state", { browserPreviews: [chrome, preview] }));
-    expect(railBox.current?.count).toBe(2);
-    expect(railBox.current?.handoffTabId).toBe(preview.tabId);
-    act(() => emitChannel("objective-use:state", { browserPreviews: [chrome] }));
-    expect(railBox.current?.count).toBe(1);
-    expect(railBox.current?.handoffTabId).toBeNull();
-    expect(request.mock.calls.some(([path]) => path.includes("/chrome/preview"))).toBe(false);
-    act(() => emitChannel("objective-use:state", { browserPreviews: [] }));
-    expect(railBox.current).toBeNull();
-    rectSpy.mockRestore();
   });
 });
 

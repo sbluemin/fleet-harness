@@ -99,9 +99,9 @@ export function useBrowserColumnOpen(surface: PageSurface | null): boolean {
   return React.useSyncExternalStore(subscribeColumn, getSnapshot, () => false);
 }
 
-// ---------- V2: 채팅 겹침 축소 시 우측 레일 브라우저 칩 옆 상태 표시 & 직접 펼침 선택 ----------
+// ---------- C2: 다른 사령관 핸드오프 반환 뒤 대화 상단 복귀 스트립 ----------
 
-export interface BrowserPreviewRailReturnAction {
+export interface BrowserHandoffReturnAction {
   readonly kind: "tab" | "close";
   readonly label: string;
   readonly ariaLabel: string;
@@ -110,76 +110,41 @@ export interface BrowserPreviewRailReturnAction {
   readonly execute: () => void;
 }
 
-export interface BrowserPreviewRailState {
+/** 미리보기 카드가 하나도 보이지 않을 때 대화 상단 스트립이 대신 보여 줄 복귀 동작. */
+export interface BrowserHandoffReturnStripState {
   readonly ownerKey: string;
   readonly commodoreId: string;
-  readonly count: number;
-  readonly collapsed: boolean;
-  readonly actorLabel: string;
-  readonly title: string;
-  readonly statusLabel: string;
-  /** 우측 58px 레일 트랙 안에 본문 침범 없이 들어가는 짧은 상태 라벨. */
-  readonly railLabel: string;
-  readonly handoff: boolean;
-  readonly handoffExpired: boolean;
-  readonly handoffReason: string | null;
-  readonly handoffSpaceId: string | null;
-  readonly handoffTabId: string | null;
-  readonly returnAction: BrowserPreviewRailReturnAction | null;
-  readonly expand: (() => void) | null;
+  readonly returnAction: BrowserHandoffReturnAction;
 }
 
-let previewRailState: BrowserPreviewRailState | null = null;
-const previewRailListeners = new Set<() => void>();
-const manualExpandedCommodores = new Set<string>();
-const manualExpandListeners = new Set<() => void>();
+let returnStripState: BrowserHandoffReturnStripState | null = null;
+const returnStripListeners = new Set<() => void>();
 
-function notifyPreviewRail(): void {
-  for (const listener of previewRailListeners) listener();
+function notifyReturnStrip(): void {
+  for (const listener of returnStripListeners) listener();
 }
 
-function notifyManualExpand(): void {
-  for (const listener of manualExpandListeners) listener();
+export function publishBrowserHandoffReturnStrip(next: BrowserHandoffReturnStripState | null): void {
+  if (returnStripState === next) return;
+  returnStripState = next;
+  notifyReturnStrip();
 }
 
-export function publishBrowserPreviewRailState(next: BrowserPreviewRailState | null): void {
-  if (previewRailState === next) return;
-  previewRailState = next;
-  notifyPreviewRail();
+export function clearBrowserHandoffReturnStrip(ownerKey: string): void {
+  if (returnStripState === null || returnStripState.ownerKey !== ownerKey) return;
+  returnStripState = null;
+  notifyReturnStrip();
 }
 
-export function clearBrowserPreviewRailState(ownerKey: string): void {
-  if (previewRailState === null || previewRailState.ownerKey !== ownerKey) return;
-  previewRailState = null;
-  notifyPreviewRail();
-}
-
-export function useBrowserPreviewRailState(): BrowserPreviewRailState | null {
+export function useBrowserHandoffReturnStrip(): BrowserHandoffReturnStripState | null {
   return React.useSyncExternalStore(
     (listener) => {
-      previewRailListeners.add(listener);
-      return () => { previewRailListeners.delete(listener); };
+      returnStripListeners.add(listener);
+      return () => { returnStripListeners.delete(listener); };
     },
-    () => previewRailState,
+    () => returnStripState,
     () => null,
   );
-}
-
-export function setBrowserPreviewManuallyExpanded(commodoreId: string, expanded: boolean): void {
-  const has = manualExpandedCommodores.has(commodoreId);
-  if (has === expanded) return;
-  if (expanded) manualExpandedCommodores.add(commodoreId);
-  else manualExpandedCommodores.delete(commodoreId);
-  notifyManualExpand();
-}
-
-export function useBrowserPreviewManuallyExpanded(commodoreId: string): boolean {
-  const subscribe = React.useCallback((listener: () => void) => {
-    manualExpandListeners.add(listener);
-    return () => { manualExpandListeners.delete(listener); };
-  }, []);
-  const getSnapshot = React.useCallback(() => manualExpandedCommodores.has(commodoreId), [commodoreId]);
-  return React.useSyncExternalStore(subscribe, getSnapshot, () => false);
 }
 
 export function resetBrowserSurfaceStateForTests(): void {
@@ -188,13 +153,9 @@ export function resetBrowserSurfaceStateForTests(): void {
     columnOpenBySurface.clear();
     for (const listener of columnOpenListeners) listener();
   }
-  if (previewRailState !== null) {
-    previewRailState = null;
-    notifyPreviewRail();
-  }
-  if (manualExpandedCommodores.size > 0) {
-    manualExpandedCommodores.clear();
-    notifyManualExpand();
+  if (returnStripState !== null) {
+    returnStripState = null;
+    notifyReturnStrip();
   }
 }
 
@@ -704,10 +665,6 @@ function createServerBrowserSurfaceStore(server: ServerStore): ServerBrowserSurf
       unsubscribeReconnect?.();
       unsubscribeReconnect = null;
       listeners.clear();
-      if (manualExpandedCommodores.size > 0) {
-        manualExpandedCommodores.clear();
-        notifyManualExpand();
-      }
       setBrowserColumnOpen(surface, false);
     },
   };
