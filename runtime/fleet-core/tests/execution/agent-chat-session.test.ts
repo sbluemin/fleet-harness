@@ -1436,9 +1436,10 @@ describe("AgentChatRegistry — stopping a turn", () => {
   });
 });
 
-it("opens a new CLI session on every reopen and injects the same objective caller id across Antigravity and Claude", async () => {
+it("reports an agy 400 once, accepts a quoted warning and preserves the objective caller across fresh sessions", async () => {
   const cwd = tempDir("chat-agy-caller-");
   const methodsLog = path.join(cwd, "methods.log");
+  const warning = "\n⚠ INVALID_ARGUMENT (code 400): Request contains an invalid argument.\n";
   const script = `
     const input = require('node:readline').createInterface({ input: process.stdin });
     let nextId = 0;
@@ -1451,7 +1452,9 @@ it("opens a new CLI session on every reopen and injects the same objective calle
       if (method === 'session/load' || method === 'session/resume') send({ id, result: { configOptions: [{ id: 'model', currentValue: 'gemini-4-neon' }, { id: 'thought_level', currentValue: 'medium' }] } });
       if (method === 'session/set_config_option') send({ id, result: { configOptions: [{ id: 'model', currentValue: 'gemini-4-neon' }, { id: 'thought_level', currentValue: params.value ?? 'medium' }] } });
       if (method === 'session/prompt') {
-        send({ method: 'session/update', params: { sessionId: params.sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'ok' } } } });
+        const warning = ${JSON.stringify(warning)};
+        const chunks = params.prompt[0].text.includes('turn 1') ? [warning.slice(0, 12), warning.slice(12)] : ['Example:', warning];
+        for (const text of chunks) send({ method: 'session/update', params: { sessionId: params.sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } } } });
         send({ id, result: { stopReason: 'end_turn' } });
       }
       if (method === 'session/close') send({ id, result: {} });
@@ -1478,8 +1481,18 @@ it("opens a new CLI session on every reopen and injects the same objective calle
       runtimes: { ...runtimesFor(cwd), stdio: { spawnProcess, agyExecutableOverride: () => process.execPath } },
     });
     const first = await registry.ensure(objectiveId, () => makeSeed("antigravity--gemini-4-neon"));
+    const events: AgentChatJournalEvent[] = [];
+    first.subscribe((entry) => events.push(entry));
     first.send("turn 1");
     await drainTurn(registry, objectiveId);
+    const endings = () => events.filter(({ event }) => event.kind === "turn-end").map(({ event }) => event);
+    const [end] = endings();
+    expect(end).toMatchObject({ ok: false, failure: { error: "invalid-request", api_error: "INVALID_ARGUMENT" } });
+    expect(end).not.toHaveProperty("answer");
+    expect(events.some(({ event }) => event.kind === "text" && event.text === warning)).toBe(true);
+    first.send("quote");
+    await drainTurn(registry, objectiveId);
+    expect(endings()).toMatchObject([end, { ok: true, answer: `Example:${warning}` }]);
     expect(agyEnvs[0]?.FLEET_CONSOLE_WORKSPACE_SESSION_ID).toBe(objectiveId);
     await registry.dispose(objectiveId);
 
@@ -1490,6 +1503,7 @@ it("opens a new CLI session on every reopen and injects the same objective calle
     expect(agyEnvs[1]?.FLEET_CONSOLE_WORKSPACE_SESSION_ID).toBe(objectiveId);
     await registry.dispose(objectiveId);
     const methods = readFileSync(methodsLog, "utf8").split("\n");
+    expect(methods.filter((method) => method === "session/prompt")).toHaveLength(3);
     expect(methods.filter((method) => method === "session/new")).toHaveLength(2);
     expect(methods).not.toContain("session/load");
     expect(methods).not.toContain("session/resume");
