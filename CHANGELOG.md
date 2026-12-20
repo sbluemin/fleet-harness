@@ -5,6 +5,33 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [1.361.0] - 2026-12-20
+
+### fleet-console
+
+#### Added
+- Send images to Admiral and keep your draft, including mentions and images, when switching views.
+- Choose how often Admiral reports on delegated work, from decisions and failures only to individual mission updates.
+- Let Admiral delegate to TaskForce rooms, read and post in room conversations, and surface room questions directly in Admiral's decision flow.
+- Added a welcoming first screen for empty Admiral conversations with a floating Admiral star avatar and rotating capability examples you can click to start, plus a new Admiral feature onboarding card that guides setup or opens Admiral directly.
+- A new feature card compares Fleet Chrome with Fleet Browser, explains how Commodores share tabs with their teams, and links to Chrome setup.
+- Add an Activity card and right-side Activity panel to TaskForce rooms showing every participating Commodore and the objectives created from that room, with search, filters, completed-item folding, and inline objective details.
+- Give TaskForce rooms their own signature accent color across chat highlights, right context rail cards, and the Activity panel.
+- Control your character in The World as the single Admiral with a dedicated Admiral Command Room drawer, starlight delegation beams to Commodore villages, synced question badges across both your character and delegated villages, an inline activity slide panel, and shared idle tricks with instant movement priority.
+
+#### Changed
+- Share Admiral's hat, color, and cape choices between The World and Console so updates appear live in the sidebar and Admiral chat, migrating existing local customization automatically.
+- Scan Admiral activity with larger task emoji and fold acknowledged tasks to their conclusion until expanded.
+- Live browser previews now always stay visible over Commodore chat; the collapse button and the right-rail Preview indicator are removed.
+
+#### Fixed
+- Show each Commodore's actual avatar in OpenUI cards instead of a generic placeholder motif.
+
+### fleet-desktop
+
+#### Added
+- With the Admiral experiment enabled, the Admiral roams Desktop Companion with shared 3D state expressions and random tricks, opens first via `Alt+Shift+M`, mirrors delegated Commodore question badges for one-click answers, and integrates Admiral chat, activity drawer, and Console handoff.
+
 ## [1.360.0] - 2026-12-20
 
 ### fleet-console
