@@ -529,11 +529,13 @@ describe("admiral client state, ask answering, proactive report, and @-reference
     expect(objItems).toHaveLength(1);
     expect(objItems[0]?.textContent).toContain("2/3");
 
-    // 3. Auto-hides expiringTask once 24h elapses on an open screen
+    // 3. Auto-hides expiringTask once 24h elapses on an open screen, and delegation reveal still surfaces it
     act(() => {
       vi.advanceTimersByTime(4000);
     });
     expect(host.querySelector('[data-admiral-task-item="task-recent"]')).toBeNull();
+    act(() => { openAdmiralDelegationInRail("del-direct", false); });
+    expect(host.querySelector('[data-admiral-task-item="task-recent"]')).not.toBeNull();
 
     // 4. Debounced server history search reveals archivedTask (deduplicating activeTask) and supports Load more
     const searchInput = host.querySelector<HTMLInputElement>('[data-testid="admiral-activity-search"]')!;
@@ -584,9 +586,16 @@ describe("admiral client state, ask answering, proactive report, and @-reference
     expect(host.querySelector('[data-admiral-task-item="task-active"] .admiral-task-tree')).toBeNull();
     expect(host.querySelector('[data-testid="admiral-activity-detail"]')).toBeNull();
 
-    // Opening via delegation link re-expands the owning task in the activity list
+    // Opening via delegation link clears active search/filter, reveals expired/hidden owning task, and re-expands it
+    act(() => {
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set;
+      setter?.call(searchInput, "매칭안됨");
+      searchInput.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(host.querySelector('[data-admiral-task-item="task-active"]')).toBeNull();
     act(() => { openAdmiralDelegationInRail("del-b", false); });
-    expect(activeRowBtn.getAttribute("aria-expanded")).toBe("true");
+    const revealedActiveRowBtn = host.querySelector<HTMLButtonElement>('[data-admiral-task-item="task-active"] [data-testid="admiral-task-row"]')!;
+    expect(revealedActiveRowBtn.getAttribute("aria-expanded")).toBe("true");
     expect(host.querySelector('[data-admiral-task-item="task-active"] .admiral-task-tree')).not.toBeNull();
 
     // 8. Excluded failed delegation stays failed in raw status but is shown as non-interactive "범위에서 제외",

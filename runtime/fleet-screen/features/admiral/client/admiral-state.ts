@@ -99,6 +99,8 @@ export interface AdmiralClientSnapshot {
   readonly railDrawerOpen: boolean;
   /** 대화 위임 링크 등으로 활동 패널 열기를 명시 요청할 때마다 증가(더 월드 호스트 슬라이드 동기화용). */
   readonly railOpenRequestNonce: number;
+  /** 위임 링크 클릭 시 활동 패널 목록에서 강제 노출·스크롤할 대상 태스크 ID. */
+  readonly revealTaskId: string | null;
   /** 태스크별 사용자 접기/펼치기 재정의(`true` 펼침, `false` 접힘). 미등록 태스크는 기본 규칙을 따른다. */
   readonly taskFoldOverrides: ReadonlyMap<string, boolean>;
   readonly requestedAsk: AdmiralAskFocusRequest | null;
@@ -130,6 +132,7 @@ const INITIAL_SNAPSHOT: AdmiralClientSnapshot = Object.freeze({
   railOpen: true,
   railDrawerOpen: false,
   railOpenRequestNonce: 0,
+  revealTaskId: null,
   taskFoldOverrides: new Map<string, boolean>(),
   requestedAsk: null,
   focusComposerNonce: 0,
@@ -1136,6 +1139,7 @@ export function openAdmiralRailOverview(
   update({
     ...(isDrawerViewport ? { railDrawerOpen: true } : { railOpen: true }),
     railOpenRequestNonce: snapshot.railOpenRequestNonce + 1,
+    revealTaskId: expandTaskId ?? null,
     taskFoldOverrides,
   });
 }

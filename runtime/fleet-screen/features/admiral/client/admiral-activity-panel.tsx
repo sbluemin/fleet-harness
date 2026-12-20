@@ -629,6 +629,31 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
   const [historyLoadingMore, setHistoryLoadingMore] = useState(false);
   const searchSeqRef = useRef(0);
   const prevConnectionEpochRef = useRef(snap.connectionEpoch);
+  const prevRailOpenNonceRef = useRef(snap.railOpenRequestNonce);
+  const listContainerRef = useRef<HTMLDivElement | null>(null);
+  const [revealedTaskId, setRevealedTaskId] = useState<string | null>(null);
+
+  // 대화 위임 링크 등으로 특정 태스크 노출이 요청되면 검색·필터·접힌 섹션을 풀어 해당 태스크를 보여 준다.
+  useEffect(() => {
+    if (snap.railOpenRequestNonce === prevRailOpenNonceRef.current) return;
+    prevRailOpenNonceRef.current = snap.railOpenRequestNonce;
+    const targetId = snap.revealTaskId;
+    if (!targetId) return;
+    setQuery("");
+    setFilter("all");
+    setSectionOpenState({ attention: true, active: true, recent: true });
+    setRevealedTaskId(targetId);
+    const frame = window.requestAnimationFrame(() => {
+      const items = listContainerRef.current?.querySelectorAll("[data-admiral-task-item]") ?? [];
+      for (const el of items) {
+        if (el.getAttribute("data-admiral-task-item") === targetId) {
+          el.scrollIntoView?.({ block: "nearest" });
+          break;
+        }
+      }
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [snap.railOpenRequestNonce, snap.revealTaskId]);
 
   // 켜둔 화면에서도 완료·취소 24시간 경과 시 자동으로 목록을 갱신한다.
   const tasks = state?.tasks ?? [];
@@ -658,6 +683,7 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
     setHistoryNextOffset(undefined);
     setHistoryLoading(false);
     setHistoryLoadingMore(false);
+    setRevealedTaskId(null);
   }, [snap.connectionEpoch]);
 
   // 검색어 입력 시 디바운스 후 서버 과거 기록(200건 밖 포함)을 조회한다. 응답 역전·clear·연결 전환 유출을 차단한다.
@@ -866,8 +892,8 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
   const candidateRows = useMemo(
     () => (isSearching
       ? [...taskRows.filter(matchesQuery), ...historySearchRows]
-      : taskRows.filter((row) => row.visibleByDefault)),
-    [taskRows, historySearchRows, isSearching, matchesQuery],
+      : taskRows.filter((row) => row.visibleByDefault || row.task.id === revealedTaskId)),
+    [taskRows, historySearchRows, isSearching, matchesQuery, revealedTaskId],
   );
 
   const localHiddenCount = useMemo(
@@ -1183,7 +1209,7 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
           </div>
 
           <div className="commodore-objective-panel-stage">
-            <div className="commodore-objective-panel-list">
+            <div ref={listContainerRef} className="commodore-objective-panel-list">
               <div className="commodore-objective-panel-list-content">
                 {visibleCount === 0 ? (
                   <div className="admiral-panel-empty-wrap">
