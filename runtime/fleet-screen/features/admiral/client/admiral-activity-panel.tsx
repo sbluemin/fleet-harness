@@ -1,26 +1,28 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-import type {
-  AdmiralActivityItem,
-  AdmiralDelegation,
-  AdmiralDelegationStatus,
-  AdmiralStarStatus,
+import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import {
+  isTaskVisibleByDefault,
+  type AdmiralActivityItem,
+  type AdmiralCommodoreObjectiveSummary,
+  type AdmiralDelegation,
+  type AdmiralDelegationEvidence,
+  type AdmiralDelegationStatus,
+  type AdmiralOpenAsk,
+  type AdmiralStarStatus,
+  type AdmiralTask,
+  type AdmiralTranscriptEntry,
 } from "@fleet-console/protocol/features/admiral/shared/contracts";
-import { useConsoleState } from "../../../core/client/src/hooks/use-store.js";
-import { objectiveRecordOrderFromNodes } from "../../../core/client/src/integration/store.js";
 import { openObjectiveDetail } from "../../objectives/client/unified-detail-nav.js";
 import {
-  CommandBoardCardSheet,
+  findFinishedObjective,
+  finishedObjectivesRevision,
+  subscribeFinishedObjectivesStore,
+  useAllObjectives,
+} from "../../objectives/client/objectives-state.js";
+import {
   CommandBoardSheetFrame,
   FoldSection,
 } from "../../workspace/client/command-board/command-board-card-sheet.js";
 import { openCommandBoard } from "../../workspace/client/command-board/command-board-store.js";
-import { commanderObjectiveId, useClusterIndex } from "../../workspace/client/objective-clusters.js";
-import {
-  buildTheaterEntries,
-  SideBarClusterRow,
-  sideBarRowItems,
-  type SideBarRowItem,
-} from "../../workspace/client/sidebar/side-bar-cluster-row.js";
 import { openCommodoreConversation } from "../../commodore/client/commodore-conversation-nav.js";
 import {
   CloseGlyph,
@@ -31,11 +33,15 @@ import {
 import { useObjectivePanelDrawerMode } from "../../commodore/client/commodore-objective-panel-store.js";
 import { ObjectiveStatusSection } from "../../commodore/client/objective-status-section.js";
 import {
+  cacheAdmiralHistoryEntry,
   closeAdmiralRailDrawer,
+  fetchAdmiralTaskHistory,
   focusAdmiralAsk,
   isAdmiralRailVisible,
-  openAdmiralDelegationDetail,
+  fetchAdmiralTaskSources,
+  nextAdmiralTaskExpiryDelayMs,
   openAdmiralRailOverview,
+  openAdmiralTaskDetail,
   setAdmiralRailOpen,
   setAdmiralSteerQuote,
   useAdmiralSnapshot,
@@ -63,8 +69,8 @@ export function resolveStarStatusPhrase(
     return t("admiral.star.attention", { n: count });
   }
   if (state === "working") {
-    const active = star?.activeDelegations ?? 0;
-    if (active > 1) return t("admiral.star.workingDelegations", { n: active });
+    const active = star?.activeTasks ?? 0;
+    if (active > 1) return t("admiral.star.workingTasks", { n: active });
     if (active === 1) return t("admiral.star.workingSingle");
     if (runPhase === "turn") return t("admiral.star.working");
     return t("admiral.star.workingSynthesizing");
@@ -87,39 +93,348 @@ function delegationStatusLabel(status: AdmiralDelegationStatus, language: Admira
   }
 }
 
-function delegationTitle(delegation: AdmiralDelegation): string {
-  const firstObjectiveTitle = delegationObjectives(delegation)[0]?.title;
-  return firstObjectiveTitle
-    || delegation.objectiveTitle?.trim()
-    || delegation.request.trim().slice(0, 72)
-    || delegation.commodoreAlias;
+function attentionLabel(reason: string | null, language: AdmiralLanguage) {
+  const t = getAdmiralT(language);
+  switch (reason) {
+    case "commodore_unavailable": return t("admiral.rail.commodoreUnavailable");
+    case "objective_unavailable": return t("admiral.rail.objectiveUnavailable");
+    case "objective_archived": return t("admiral.rail.objectiveArchived");
+    case "commodore_turn_failed": return t("admiral.rail.turnFailed");
+    case "commodore_undelivered": return t("admiral.rail.undelivered");
+    default: return reason;
+  }
+}
+
+function taskStatusLabel(task: AdmiralTask, language: AdmiralLanguage): string {
+  const t = getAdmiralT(language);
+  return t(`admiral.rail.taskStatus.${task.status}`);
+}
+
+function isExcludedDelegation(delegation: AdmiralDelegation): boolean {
+  return delegation.excludedAt !== undefined;
 }
 
 function isAttentionDelegation(delegation: AdmiralDelegation): boolean {
+  if (isExcludedDelegation(delegation)) return false;
   return delegation.needsAttention
     || delegation.status === "waiting_input"
     || (delegation.status === "failed" && !delegation.recoveredBy)
     || (delegation.openAsks?.length ?? 0) > 0;
 }
 
-function drilldownToDelegation(delegation: Pick<AdmiralDelegation, "commodoreId" | "objectiveId" | "objectives">): void {
-  const primaryObjectiveId = delegationObjectives({
-    objectives: delegation.objectives,
-    objectiveId: delegation.objectiveId,
-    objectiveTitle: undefined,
-  })[0]?.objectiveId;
-  if (primaryObjectiveId) {
-    openObjectiveDetail({
-      objectiveId: primaryObjectiveId,
-      commodoreId: delegation.commodoreId,
+const DELEGATION_STATUS_RANK: Readonly<Record<AdmiralDelegationStatus, number>> = {
+  waiting_input: 5,
+  failed: 4,
+  working: 3,
+  queued: 2,
+  completed: 0,
+  cancelled: 1,
+};
+
+type LiveObjective = ReturnType<typeof useAllObjectives>[number];
+
+export interface ResolvedTaskObjective {
+  readonly objectiveId: string;
+  readonly title: string | null;
+  readonly status: "open" | "done" | "archived";
+  readonly missionsDone: number;
+  readonly missionsTotal: number;
+  readonly updatedAt: number;
+}
+
+export interface TaskOpenAskRef {
+  readonly delegationId: string;
+  readonly commodoreId: string;
+  readonly commodoreAlias: string;
+  readonly ask: AdmiralOpenAsk;
+}
+
+export interface TaskDelegationResult {
+  readonly delegationId: string;
+  readonly summary: string | null;
+  readonly latestReply: string | null;
+  readonly attentionReason: string | null;
+  readonly status: AdmiralDelegationStatus;
+  readonly recovered: boolean;
+  readonly excluded: boolean;
+  readonly excludedAt?: number;
+  readonly excludedByMessageSeq?: number;
+  readonly hasObjectives: boolean;
+  readonly at: number;
+}
+
+export interface TaskCommodoreBranch {
+  readonly commodoreId: string;
+  readonly commodoreAlias: string;
+  readonly delegations: readonly AdmiralDelegation[];
+  readonly status: AdmiralDelegationStatus;
+  readonly recovered: boolean;
+  readonly allExcluded: boolean;
+  readonly needsAttention: boolean;
+  readonly attentionReason: string | null;
+  readonly openAsks: readonly TaskOpenAskRef[];
+  readonly objectives: readonly ResolvedTaskObjective[];
+  readonly directSummary: string | null;
+  readonly latestReply: string | null;
+  readonly results: readonly TaskDelegationResult[];
+  readonly evidence: readonly AdmiralDelegationEvidence[];
+}
+
+export type ResolvedSourceMessage =
+  | { readonly seq: number; readonly kind: "resolved"; readonly text: string; readonly at: number }
+  | { readonly seq: number; readonly kind: "cleared" }
+  | { readonly seq: number; readonly kind: "unloaded" };
+
+function resolveObjectiveSummary(
+  base: {
+    readonly objectiveId: string;
+    readonly title: string | null;
+    readonly status?: "open" | "done" | "archived";
+    readonly missionsDone?: number;
+    readonly missionsTotal?: number;
+    readonly updatedAt?: number;
+  },
+  commodoreObjectiveMap: ReadonlyMap<string, AdmiralCommodoreObjectiveSummary>,
+  liveObjectivesById: ReadonlyMap<string, LiveObjective>,
+): ResolvedTaskObjective {
+  const live = liveObjectivesById.get(base.objectiveId) ?? findFinishedObjective(base.objectiveId);
+  const summary = commodoreObjectiveMap.get(base.objectiveId);
+  if (live) {
+    const missionsTotal = Array.isArray(live.missions) ? live.missions.length : 0;
+    const missionsDone = Array.isArray(live.missions) ? live.missions.filter((m) => Boolean(m.done)).length : 0;
+    const status: "open" | "done" | "archived" = live.done
+      ? "done"
+      : live.archived
+        ? "archived"
+        : "open";
+    return {
+      objectiveId: base.objectiveId,
+      title: live.title?.trim() || base.title || summary?.title?.trim() || null,
+      status,
+      missionsDone,
+      missionsTotal,
+      updatedAt: Math.max(base.updatedAt ?? 0, summary?.updatedAt ?? 0),
+    };
+  }
+  const status = summary?.status ?? base.status ?? "open";
+  const missionsTotal = summary?.missionsTotal ?? base.missionsTotal ?? 0;
+  const missionsDone = summary?.missionsDone ?? base.missionsDone ?? 0;
+  return {
+    objectiveId: base.objectiveId,
+    title: summary?.title?.trim() || base.title || null,
+    status,
+    missionsDone,
+    missionsTotal,
+    updatedAt: Math.max(base.updatedAt ?? 0, summary?.updatedAt ?? 0),
+  };
+}
+
+/**
+ * 태스크의 `delegationIds`를 기준으로 사령관별 분기를 조립한다.
+ * 동일 사령관 아래 여러 위임이 같은 목표를 가리켜도 `objectiveId` 단위로 중복을 제거하고
+ * 라이브 목표 진행률을 반영한다.
+ */
+export function buildTaskCommodoreBranches(
+  task: AdmiralTask,
+  delegationsById: ReadonlyMap<string, AdmiralDelegation>,
+  commodoreObjectiveMap: ReadonlyMap<string, AdmiralCommodoreObjectiveSummary>,
+  liveObjectivesById: ReadonlyMap<string, LiveObjective>,
+): readonly TaskCommodoreBranch[] {
+  const grouped = new Map<string, AdmiralDelegation[]>();
+  const seenDelegations = new Set<string>();
+  for (const delegationId of task.delegationIds) {
+    if (seenDelegations.has(delegationId)) continue;
+    seenDelegations.add(delegationId);
+    const delegation = delegationsById.get(delegationId);
+    if (!delegation) continue;
+    const list = grouped.get(delegation.commodoreId);
+    if (list) list.push(delegation);
+    else grouped.set(delegation.commodoreId, [delegation]);
+  }
+
+  const branches: TaskCommodoreBranch[] = [];
+  for (const [commodoreId, list] of grouped) {
+    const first = list[0]!;
+    const activeList = list.filter((d) => !isExcludedDelegation(d));
+    const allExcluded = activeList.length === 0;
+    const effectiveStatusOf = (d: AdmiralDelegation): AdmiralDelegationStatus => (
+      d.status === "failed" && d.recoveredBy ? "completed" : d.status
+    );
+    let status: AdmiralDelegationStatus = allExcluded ? "cancelled" : effectiveStatusOf(activeList[0]!);
+    let recovered = !allExcluded && Boolean(activeList[0]!.recoveredBy);
+    let needsAttention = false;
+    let attentionReason: string | null = null;
+    let directSummary: string | null = null;
+    let directSummaryAt = -1;
+    let latestReply: string | null = null;
+    let latestReplyAt = -1;
+
+    const askSeen = new Set<string>();
+    const openAsks: TaskOpenAskRef[] = [];
+    const objectivesById = new Map<string, ResolvedTaskObjective>();
+    const evidenceSeen = new Set<string>();
+    const evidence: AdmiralDelegationEvidence[] = [];
+    const results: TaskDelegationResult[] = [];
+    const seenResultCopy = new Set<string>();
+
+    for (const delegation of list) {
+      const excluded = isExcludedDelegation(delegation);
+      const effectiveStatus = effectiveStatusOf(delegation);
+
+      if (!excluded) {
+        if (DELEGATION_STATUS_RANK[effectiveStatus] > DELEGATION_STATUS_RANK[status]) {
+          status = effectiveStatus;
+        }
+        if (delegation.recoveredBy) recovered = true;
+        if (isAttentionDelegation(delegation)) {
+          needsAttention = true;
+          if (!attentionReason && delegation.attentionReason?.trim()) {
+            attentionReason = delegation.attentionReason.trim();
+          }
+        }
+
+        for (const ask of delegation.openAsks ?? []) {
+          if (askSeen.has(ask.id)) continue;
+          askSeen.add(ask.id);
+          openAsks.push({
+            delegationId: delegation.id,
+            commodoreId: delegation.commodoreId,
+            commodoreAlias: delegation.commodoreAlias,
+            ask,
+          });
+        }
+      }
+
+      const delObjectives = delegationObjectives(delegation);
+      for (const obj of delObjectives) {
+        const resolved = resolveObjectiveSummary(obj, commodoreObjectiveMap, liveObjectivesById);
+        const existing = objectivesById.get(obj.objectiveId);
+        if (!existing || resolved.updatedAt >= existing.updatedAt) {
+          objectivesById.set(obj.objectiveId, {
+            ...resolved,
+            title: resolved.title ?? existing?.title ?? null,
+          });
+        }
+      }
+
+      const summaryCandidate = delegation.summary?.trim() || null;
+      const summaryTs = delegation.completedAt ?? delegation.updatedAt;
+      const replyCandidate = delegation.latestReply?.trim() || null;
+      const replyTs = delegation.latestReplyAt ?? delegation.updatedAt;
+
+      if (!excluded) {
+        if (summaryCandidate && summaryTs >= directSummaryAt) {
+          directSummary = summaryCandidate;
+          directSummaryAt = summaryTs;
+        }
+        if (replyCandidate && replyTs >= latestReplyAt) {
+          latestReply = replyCandidate;
+          latestReplyAt = replyTs;
+        }
+      }
+
+      const delAttentionReason = delegation.attentionReason?.trim() || null;
+      if (excluded || summaryCandidate || replyCandidate || delAttentionReason) {
+        const dedupKey = `${excluded ? "ex" : "in"}\u0000${delegation.excludedByMessageSeq ?? ""}\u0000${summaryCandidate ?? ""}\u0000${replyCandidate ?? ""}\u0000${delAttentionReason ?? ""}`;
+        if (!seenResultCopy.has(dedupKey)) {
+          seenResultCopy.add(dedupKey);
+          results.push({
+            delegationId: delegation.id,
+            summary: summaryCandidate,
+            latestReply: replyCandidate && replyCandidate !== summaryCandidate ? replyCandidate : null,
+            attentionReason: delAttentionReason,
+            status: effectiveStatus,
+            recovered: Boolean(delegation.recoveredBy),
+            excluded,
+            ...(delegation.excludedAt !== undefined ? { excludedAt: delegation.excludedAt } : {}),
+            ...(delegation.excludedByMessageSeq !== undefined ? { excludedByMessageSeq: delegation.excludedByMessageSeq } : {}),
+            hasObjectives: delObjectives.length > 0,
+            at: summaryTs,
+          });
+        }
+      }
+
+      for (const ev of delegation.evidence ?? []) {
+        const key = `${ev.kind}:${ev.objectiveId ?? ""}:${ev.commodoreId ?? ""}:${ev.label}`;
+        if (evidenceSeen.has(key)) continue;
+        evidenceSeen.add(key);
+        evidence.push(ev);
+      }
+    }
+
+    branches.push({
+      commodoreId,
+      commodoreAlias: first.commodoreAlias,
+      delegations: list,
+      status,
+      recovered,
+      allExcluded,
+      needsAttention: needsAttention || openAsks.length > 0,
+      attentionReason,
+      openAsks,
+      objectives: [...objectivesById.values()],
+      directSummary,
+      latestReply,
+      results,
+      evidence,
     });
-    return;
   }
-  if (delegation.commodoreId) {
-    openCommodoreConversation(delegation.commodoreId);
-    return;
+
+  return branches;
+}
+
+export function resolveTaskSourceMessages(
+  sourceMessageSeqs: readonly number[],
+  transcript: readonly AdmiralTranscriptEntry[],
+  clearedThrough: number,
+): readonly ResolvedSourceMessage[] {
+  const uniqueSeqs = [...new Set(sourceMessageSeqs)].sort((a, b) => a - b);
+  const bySeq = new Map<number, Extract<AdmiralTranscriptEntry, { readonly kind: "message" }>>();
+  for (const entry of transcript) {
+    if (entry.kind === "message" && entry.seq > clearedThrough) {
+      bySeq.set(entry.seq, entry);
+    }
   }
-  openCommandBoard();
+  return uniqueSeqs.map((seq) => {
+    if (seq <= clearedThrough) {
+      return { seq, kind: "cleared" } as const;
+    }
+    const found = bySeq.get(seq);
+    if (found) {
+      return { seq, kind: "resolved", text: found.text, at: found.at } as const;
+    }
+    return { seq, kind: "unloaded" } as const;
+  });
+}
+
+function isAttentionTask(task: AdmiralTask, branches: readonly TaskCommodoreBranch[]): boolean {
+  if (task.status === "attention") return true;
+  return branches.some((branch) => branch.needsAttention || branch.openAsks.length > 0);
+}
+
+function taskDotClass(task: AdmiralTask, attention: boolean, branches: readonly TaskCommodoreBranch[]): string {
+  if (attention) {
+    const hasFailed = branches.some((b) => !b.allExcluded && b.status === "failed" && !b.recovered);
+    return hasFailed ? "is-failed" : "is-attention";
+  }
+  if (task.status === "completed") return "is-complete";
+  if (task.status === "cancelled" || task.status === "closed") return "is-cancelled";
+  return "is-working";
+}
+
+function branchDotClass(branch: TaskCommodoreBranch): string {
+  if (branch.allExcluded) return "is-cancelled";
+  if (branch.status === "failed" && !branch.recovered) return "is-failed";
+  if (branch.needsAttention || branch.openAsks.length > 0 || branch.status === "waiting_input") return "is-attention";
+  if (branch.status === "completed") return "is-complete";
+  if (branch.status === "cancelled") return "is-cancelled";
+  return "is-working";
+}
+
+function objectiveDotClass(status: ResolvedTaskObjective["status"]): string {
+  if (status === "done") return "is-complete";
+  if (status === "archived") return "is-cancelled";
+  return "is-working";
 }
 
 interface MergedActivityRow {
@@ -178,9 +493,9 @@ const DescriptionGlyph = () => (
   </svg>
 );
 
-const AttachmentGlyph = () => (
+const SourceQuoteGlyph = () => (
   <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    <path d="M10.8 4.8 6 9.6a1.7 1.7 0 0 0 2.4 2.4l5.1-5.1a3 3 0 0 0-4.2-4.2L4 8a4.3 4.3 0 0 0 6.1 6.1l4-4" />
+    <path d="M3 4.5h10v7H6.5L3 13.5v-9Z" />
   </svg>
 );
 
@@ -233,125 +548,126 @@ function EvidenceDocGlyph() {
   );
 }
 
-function CheckDoneGlyph() {
-  return (
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <polyline points="20 6 9 17 4 12" />
-    </svg>
-  );
-}
-
-/**
- * 제독 위임 목록에 나타나는 목표 연결 항목의 `SideBarRowItem` 인덱스.
- * 사령관 `useCommanderRows`와 동일한 `buildTheaterEntries` + `sideBarRowItems` 파이프라인을 사용한다.
- */
-function useAdmiralObjectiveRowIndex(delegations: readonly AdmiralDelegation[]): ReadonlyMap<string, SideBarRowItem> {
-  const consoleState = useConsoleState();
-  const clusterIndex = useClusterIndex();
-
-  return useMemo(() => {
-    const commodoreIds = new Set<string>();
-    for (const delegation of delegations) {
-      if (delegationObjectives(delegation).length > 0 && delegation.commodoreId) {
-        commodoreIds.add(delegation.commodoreId);
-      }
-    }
-    const map = new Map<string, SideBarRowItem>();
-    for (const commodoreId of commodoreIds) {
-      const records = consoleState.objectiveRecords.filter((record) => record.commodoreId === commodoreId);
-      const entries = buildTheaterEntries({
-        theaterId: commodoreId,
-        objectiveRecords: records,
-        objectiveRecordOrder: objectiveRecordOrderFromNodes(records),
-        activeObjectiveId: null,
-        objectiveRecordNotifications: consoleState.objectiveRecordNotifications,
-        objectiveRecordRuntime: consoleState.objectiveRecordRuntime,
-      });
-      const items = sideBarRowItems(
-        entries,
-        clusterIndex,
-        new Set(records.map((record) => record.id)),
-        commodoreId,
-      );
-      for (const item of items) {
-        const objectiveId = commanderObjectiveId(item.layout.cluster);
-        if (objectiveId && !map.has(objectiveId)) {
-          map.set(objectiveId, item);
-        }
-      }
-    }
-    return map;
-  }, [
-    delegations,
-    clusterIndex,
-    consoleState.objectiveRecords,
-    consoleState.objectiveRecordNotifications,
-    consoleState.objectiveRecordRuntime,
-  ]);
-}
-
-/**
- * 목표 미연결·복수 목표·확인 대기(openAsks)·실패 위임의 상세 시트.
- * 목표 상세(`CommandBoardCardSheet`)와 동일한 `CommandBoardSheetFrame` + `FoldSection` 및
- * `.command-board-sheet-*` 레이아웃·시각 문법을 그대로 공유한다.
- */
-function AdmiralDelegationDetailSheet({
-  delegation,
+function AdmiralTaskDetailSheet({
+  task,
+  branches,
+  sourceMessages,
   timeline,
   language,
   onClose,
-  onSteer,
+  onSteerTask,
+  onSteerDelegation,
   onDecide,
 }: {
-  readonly delegation: AdmiralDelegation;
+  readonly task: AdmiralTask;
+  readonly branches: readonly TaskCommodoreBranch[];
+  readonly sourceMessages: readonly ResolvedSourceMessage[];
   readonly timeline: readonly MergedActivityRow[];
   readonly language: AdmiralLanguage;
   readonly onClose: () => void;
-  readonly onSteer: () => void;
-  readonly onDecide: (askId: string) => void;
+  readonly onSteerTask: () => void;
+  readonly onSteerDelegation: (delegation: AdmiralDelegation) => void;
+  readonly onDecide: (delegationId: string, askId: string) => void;
 }) {
   const t = getAdmiralT(language);
   const [sectionsOpen, setSectionsOpen] = useState<Readonly<Record<string, boolean>>>({
     asks: true,
-    objectives: true,
-    brief: true,
-    reply: true,
-    evidence: true,
+    summary: true,
+    delegations: true,
+    source: true,
     timeline: true,
   });
   const toggleSection = (key: string) => {
     setSectionsOpen((prev) => ({ ...prev, [key]: !(prev[key] ?? true) }));
   };
 
-  const title = delegationTitle(delegation);
-  const statusLabel = delegation.recoveredBy ? t("admiral.status.recovered") : delegationStatusLabel(delegation.status, language);
-  const objectives = delegationObjectives(delegation);
-  const asks = delegation.openAsks ?? [];
-  const attentionReason = delegation.attentionReason?.trim() || null;
-  const summaryCopy = delegation.summary?.trim() || null;
-  const requestCopy = delegation.request.trim() || null;
-  const latestReply = delegation.latestReply?.trim() || null;
-  const showLatestReply = Boolean(latestReply && latestReply !== summaryCopy);
-  const evidence = delegation.evidence ?? [];
+  const allAsks = useMemo(
+    () => branches.flatMap((branch) => branch.openAsks),
+    [branches],
+  );
+  const totalObjectives = useMemo(
+    () => branches.reduce((acc, branch) => acc + branch.objectives.length, 0),
+    [branches],
+  );
   const noneLabel = language === "ko" ? "없음" : "None";
+  const statusText = taskStatusLabel(task, language);
+  const commodoreText = branches.length === 1
+    ? t("admiral.rail.commodoreCountOne")
+    : t("admiral.rail.commodoreCount", { n: branches.length });
+  const metaParts = [
+    statusText,
+    task.archivedAt !== undefined ? t("admiral.rail.archivedTag") : null,
+    branches.length > 0 ? commodoreText : null,
+    totalObjectives > 0 ? t("admiral.rail.objectiveCount", { n: totalObjectives }) : null,
+    formatAdmiralRelativeTime(task.completedAt ?? task.updatedAt, language),
+  ].filter(Boolean);
+
+  // 원문만 별도로 읽어 대화의 스크롤 위치와 이전 페이지 커서를 유지한다.
+  const [sources, setSources] = useState<readonly AdmiralTranscriptEntry[]>([]);
+  const [more, setMore] = useState(true);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(false);
+  const loadSources = async () => {
+    setLoading(true);
+    setError(false);
+    try {
+      const page = await fetchAdmiralTaskSources(task.id, sources[0]?.seq);
+      setSources((items) => [...page.entries, ...items]);
+      setMore(page.hasMore);
+    } catch {
+      setError(true);
+    } finally {
+      setLoading(false);
+    }
+  };
+  const retrieved = new Map(sources.map((item) => [item.seq, item]));
+  const hasClearedSource = sourceMessages.some((item) => item.kind === "cleared");
+  const hasUnloadedSource = sourceMessages.some((item) => item.kind === "unloaded" && !retrieved.has(item.seq));
+  const resolvedSources = sourceMessages.flatMap((item) => {
+    if (item.kind === "resolved") return [item];
+    const entry = retrieved.get(item.seq);
+    return item.kind === "unloaded" && entry?.kind === "message"
+      ? [{ seq: entry.seq, text: entry.text, at: entry.at }] : [];
+  });
+  const excludedSourceSeqs = useMemo(() => {
+    const set = new Set<number>();
+    for (const branch of branches) {
+      for (const res of branch.results) {
+        if (res.excluded && res.excludedByMessageSeq !== undefined) {
+          set.add(res.excludedByMessageSeq);
+        }
+      }
+    }
+    return set;
+  }, [branches]);
+  const revealSourceSeq = useCallback((seq: number) => {
+    setSectionsOpen((prev) => ({ ...prev, source: true }));
+    const missing = sourceMessages.some((item) => item.seq === seq && item.kind === "unloaded" && !retrieved.has(seq));
+    if (missing && more && !loading) {
+      void loadSources();
+    }
+    window.requestAnimationFrame(() => {
+      document.getElementById(`admiral-source-seq-${seq}`)?.scrollIntoView?.({ block: "nearest" });
+    });
+  }, [sourceMessages, retrieved, more, loading]);
 
   return (
     <CommandBoardSheetFrame
-      sheetId={`delegation:${delegation.id}`}
+      sheetId={`task:${task.id}`}
       detailHost="admiral"
-      title={title}
+      title={`${task.emoji} ${task.title}`.trim()}
       backLabel={t("admiral.rail.backAria")}
       backTitle={t("admiral.rail.backAria")}
       onClose={onClose}
       testId="admiral-activity-detail"
       topbarActions={(
         <div className="admiral-detail-topbar-actions">
-          {asks.length > 0 ? (
+          {allAsks.length > 0 ? (
             <button
               type="button"
               className="command-board-link-btn"
               data-testid="admiral-detail-decide-btn"
-              onClick={() => onDecide(asks[0]!.id)}
+              onClick={() => onDecide(allAsks[0]!.delegationId, allAsks[0]!.ask.id)}
             >
               <AskGlyph />
               <span>{t("admiral.rail.action.decide")}</span>
@@ -361,7 +677,7 @@ function AdmiralDelegationDetailSheet({
             type="button"
             className="command-board-link-btn"
             data-testid="admiral-detail-steer-btn"
-            onClick={onSteer}
+            onClick={onSteerTask}
           >
             <ReplyGlyph />
             <span>{t("admiral.rail.action.steer")}</span>
@@ -375,45 +691,36 @@ function AdmiralDelegationDetailSheet({
             <div className="command-board-sheet-summary">
               <div className="command-board-sheet-context-head">
                 <span className="command-board-sheet-context-meta">
-                  {delegation.commodoreAlias} · {statusLabel}
+                  {metaParts.join(" · ")}
                 </span>
-                {delegation.commodoreId ? (
-                  <button
-                    type="button"
-                    className="command-board-sheet-open-link"
-                    data-testid="admiral-drilldown-link"
-                    onClick={() => openCommodoreConversation(delegation.commodoreId)}
-                  >
-                    {t("admiral.rail.action.openCommodore")}
-                    <ExternalGlyph />
-                  </button>
-                ) : null}
               </div>
             </div>
           </aside>
 
           <div className="command-board-sheet-main">
-            {asks.length > 0 ? (
+            {allAsks.length > 0 ? (
               <FoldSection
                 section="asks"
                 glyph={<AskGlyph />}
                 title={t("admiral.rail.asksHeading")}
-                meta={<span className="command-board-sheet-sec-meta">{asks.length}</span>}
+                meta={<span className="command-board-sheet-sec-meta">{allAsks.length}</span>}
                 empty={false}
                 noneLabel={noneLabel}
                 open={sectionsOpen.asks ?? true}
                 onToggle={() => toggleSection("asks")}
               >
                 <ul className="admiral-sheet-list" data-testid="admiral-detail-asks-list">
-                  {asks.map((ask) => (
-                    <li key={ask.id} className="admiral-sheet-item">
+                  {allAsks.map(({ delegationId, commodoreAlias, ask }) => (
+                    <li key={`${delegationId}:${ask.id}`} className="admiral-sheet-item">
                       <div className="admiral-sheet-item-head">
-                        <span className="admiral-sheet-item-title">{ask.questions[0]?.text || ask.reason}</span>
+                        <span className="admiral-sheet-item-title">
+                          {commodoreAlias} · {ask.questions[0]?.text || ask.reason}
+                        </span>
                         <button
                           type="button"
                           className="admiral-sheet-item-action"
                           data-testid={`admiral-detail-ask-decide-${ask.id}`}
-                          onClick={() => onDecide(ask.id)}
+                          onClick={() => onDecide(delegationId, ask.id)}
                         >
                           {t("admiral.rail.action.decide")}
                         </button>
@@ -427,49 +734,195 @@ function AdmiralDelegationDetailSheet({
               </FoldSection>
             ) : null}
 
-            {objectives.length > 0 ? (
+            <FoldSection
+              section="summary"
+              glyph={<DescriptionGlyph />}
+              title={t("admiral.rail.summaryHeading")}
+              empty={!task.description.trim()}
+              noneLabel={noneLabel}
+              open={sectionsOpen.summary ?? true}
+              onToggle={() => toggleSection("summary")}
+            >
+              <p className="command-board-sheet-sub" data-testid="admiral-task-summary-text">
+                {task.description}
+              </p>
+            </FoldSection>
+
+            {branches.length > 0 ? (
               <FoldSection
-                section="objectives"
+                section="delegations"
                 glyph={<ObjectiveGlyph />}
-                title={t("admiral.rail.objectivesHeading")}
-                meta={<span className="command-board-sheet-sec-meta">{objectives.length}</span>}
+                title={t("admiral.rail.delegationsHeading")}
+                meta={<span className="command-board-sheet-sec-meta">{branches.length}</span>}
                 empty={false}
                 noneLabel={noneLabel}
-                open={sectionsOpen.objectives ?? true}
-                onToggle={() => toggleSection("objectives")}
+                open={sectionsOpen.delegations ?? true}
+                onToggle={() => toggleSection("delegations")}
               >
-                <ul className="admiral-sheet-list" data-testid="admiral-detail-objectives-list">
-                  {objectives.map((objective) => {
-                    const statusText = objective.status
-                      ? t(`admiral.rail.objectiveStatus.${objective.status}`)
-                      : null;
-                    const progressText = objective.missionsTotal && objective.missionsTotal > 0
-                      ? t("admiral.rail.missionProgress", {
-                          done: objective.missionsDone ?? 0,
-                          total: objective.missionsTotal,
-                        })
-                      : null;
-                    const meta = [statusText, progressText].filter(Boolean).join(" · ");
+                <ul className="admiral-sheet-list" data-testid="admiral-detail-delegations-list">
+                  {branches.map((branch) => {
+                    const primaryDelegation = branch.delegations[0]!;
+                    const branchStatusText = branch.allExcluded
+                      ? t("admiral.status.excluded")
+                      : branch.recovered && branch.status === "completed"
+                        ? t("admiral.status.recovered")
+                        : delegationStatusLabel(branch.status, language);
                     return (
-                      <li key={objective.objectiveId} className="admiral-sheet-item">
+                      <li
+                        key={branch.commodoreId}
+                        className="admiral-sheet-item admiral-sheet-branch"
+                        data-admiral-branch-commodore={branch.commodoreId}
+                      >
                         <div className="admiral-sheet-item-head">
-                          <span className="admiral-sheet-item-title">
-                            {objective.title || t("admiral.rail.action.openObjective")}
+                          <span className="admiral-sheet-branch-name">
+                            <span className={`admiral-rail-status-dot ${branchDotClass(branch)}`} aria-hidden="true" />
+                            <span className="admiral-sheet-item-title">{branch.commodoreAlias}</span>
+                            <span className="admiral-sheet-branch-status">{branchStatusText}</span>
                           </span>
-                          <button
-                            type="button"
-                            className="admiral-sheet-item-action"
-                            data-testid="admiral-drilldown-link"
-                            onClick={() => openObjectiveDetail({
-                              objectiveId: objective.objectiveId,
-                              commodoreId: delegation.commodoreId,
-                            })}
-                          >
-                            {t("admiral.rail.action.openObjective")}
-                            <ExternalGlyph />
-                          </button>
+                          <span className="admiral-sheet-branch-actions">
+                            <button
+                              type="button"
+                              className="admiral-sheet-item-action"
+                              onClick={() => onSteerDelegation(primaryDelegation)}
+                            >
+                              {t("admiral.rail.action.steerShort")}
+                            </button>
+                            <button
+                              type="button"
+                              className="admiral-sheet-item-action"
+                              data-testid="admiral-drilldown-link"
+                              onClick={() => openCommodoreConversation(branch.commodoreId)}
+                            >
+                              {t("admiral.rail.action.openCommodore")}
+                              <ExternalGlyph />
+                            </button>
+                          </span>
                         </div>
-                        {meta ? <p className="admiral-sheet-item-meta">{meta}</p> : null}
+
+                        {branch.attentionReason ? (
+                          <p className="admiral-sheet-item-meta admiral-sheet-attention-copy">
+                            {attentionLabel(branch.attentionReason, language)}
+                          </p>
+                        ) : null}
+
+                        {branch.objectives.length > 0 ? (
+                          <ul className="admiral-sheet-sublist" data-testid="admiral-detail-objectives-list">
+                            {branch.objectives.map((objective) => {
+                              const objStatusText = t(`admiral.rail.objectiveStatus.${objective.status}`);
+                              const progressText = objective.missionsTotal > 0
+                                ? t("admiral.rail.missionProgress", {
+                                    done: objective.missionsDone,
+                                    total: objective.missionsTotal,
+                                  })
+                                : null;
+                              const objMeta = [objStatusText, progressText].filter(Boolean).join(" · ");
+                              return (
+                                <li key={objective.objectiveId} className="admiral-sheet-subitem">
+                                  <div className="admiral-sheet-item-head">
+                                    <span className="admiral-sheet-branch-name">
+                                      <span className={`admiral-rail-status-dot ${objectiveDotClass(objective.status)}`} aria-hidden="true" />
+                                      <span className="admiral-sheet-item-title">
+                                        {objective.title || t("admiral.rail.action.openObjective")}
+                                      </span>
+                                    </span>
+                                    <button
+                                      type="button"
+                                      className="admiral-sheet-item-action"
+                                      data-testid="admiral-drilldown-link"
+                                      onClick={() => openObjectiveDetail({
+                                        objectiveId: objective.objectiveId,
+                                        commodoreId: branch.commodoreId,
+                                      })}
+                                    >
+                                      {t("admiral.rail.action.openObjective")}
+                                      <ExternalGlyph />
+                                    </button>
+                                  </div>
+                                  {objMeta ? <p className="admiral-sheet-item-meta">{objMeta}</p> : null}
+                                </li>
+                              );
+                            })}
+                          </ul>
+                        ) : (
+                          <p className="admiral-sheet-item-meta">
+                            {t("admiral.rail.directResult")}
+                          </p>
+                        )}
+
+                        {branch.results.length > 0 ? (
+                          <div className="admiral-sheet-results" data-testid="admiral-branch-results">
+                            {branch.results.map((res) => (
+                              <div
+                                key={res.delegationId}
+                                className={`admiral-sheet-result-entry${res.excluded ? " is-excluded" : ""}`}
+                                data-delegation-excluded={res.excluded ? "true" : undefined}
+                              >
+                                {res.excluded ? (
+                                  <div className="admiral-sheet-excluded-row">
+                                    <span className="admiral-sheet-excluded-tag" data-testid="admiral-excluded-badge">
+                                      {t("admiral.status.excluded")}
+                                    </span>
+                                    {res.excludedByMessageSeq !== undefined ? (
+                                      <button
+                                        type="button"
+                                        className="admiral-sheet-item-action"
+                                        data-testid={`admiral-excluded-source-link-${res.excludedByMessageSeq}`}
+                                        onClick={() => revealSourceSeq(res.excludedByMessageSeq!)}
+                                      >
+                                        {t("admiral.rail.excludedSourceLink")}
+                                      </button>
+                                    ) : null}
+                                  </div>
+                                ) : null}
+                                {res.attentionReason && (res.excluded || res.attentionReason !== branch.attentionReason) ? (
+                                  <p className={`admiral-sheet-item-meta${res.excluded ? "" : " admiral-sheet-attention-copy"}`}>
+                                    {attentionLabel(res.attentionReason, language)}
+                                  </p>
+                                ) : null}
+                                {res.summary ? (
+                                  <p className={res.excluded ? "admiral-sheet-item-meta" : "admiral-sheet-branch-copy"}>
+                                    {res.summary}
+                                  </p>
+                                ) : null}
+                                {res.latestReply ? (
+                                  <p className="admiral-sheet-item-meta">{res.latestReply}</p>
+                                ) : null}
+                              </div>
+                            ))}
+                          </div>
+                        ) : null}
+
+                        {branch.evidence.length > 0 ? (
+                          <ul className="admiral-sheet-evidence-list">
+                            {branch.evidence.map((ev, idx) => (
+                              <li key={`${ev.kind}-${idx}`} className="admiral-rail-evidence-item">
+                                <button
+                                  type="button"
+                                  className="admiral-evidence-link"
+                                  data-testid="admiral-drilldown-link"
+                                  onClick={() => {
+                                    if (ev.objectiveId) {
+                                      openObjectiveDetail({
+                                        objectiveId: ev.objectiveId,
+                                        commodoreId: ev.commodoreId ?? branch.commodoreId,
+                                      });
+                                    } else if (ev.commodoreId) {
+                                      openCommodoreConversation(ev.commodoreId);
+                                    } else if (branch.commodoreId) {
+                                      openCommodoreConversation(branch.commodoreId);
+                                    } else {
+                                      openCommandBoard();
+                                    }
+                                  }}
+                                >
+                                  <EvidenceDocGlyph />
+                                  <span className="admiral-evidence-label">{ev.label}</span>
+                                </button>
+                                {ev.detail ? <p className="admiral-evidence-detail">{ev.detail}</p> : null}
+                              </li>
+                            ))}
+                          </ul>
+                        ) : null}
                       </li>
                     );
                   })}
@@ -478,102 +931,84 @@ function AdmiralDelegationDetailSheet({
             ) : null}
 
             <FoldSection
-              section="brief"
-              glyph={<DescriptionGlyph />}
-              title={t("admiral.rail.title")}
-              empty={!attentionReason && !summaryCopy && !requestCopy}
+              section="source"
+              glyph={<SourceQuoteGlyph />}
+              title={t("admiral.rail.sourceRequestHeading")}
+              meta={resolvedSources.length > 0 ? <span className="command-board-sheet-sec-meta">{resolvedSources.length}</span> : undefined}
+              empty={sourceMessages.length === 0}
               noneLabel={noneLabel}
-              open={sectionsOpen.brief ?? true}
-              onToggle={() => toggleSection("brief")}
+              open={sectionsOpen.source ?? true}
+              onToggle={() => toggleSection("source")}
             >
-              {attentionReason ? <p className="command-board-sheet-sub admiral-sheet-attention-copy">{attentionReason}</p> : null}
-              {summaryCopy && summaryCopy !== attentionReason ? <p className="command-board-sheet-sub">{summaryCopy}</p> : null}
-              {requestCopy && requestCopy !== summaryCopy && requestCopy !== attentionReason ? (
-                <p className="admiral-sheet-item-meta">{requestCopy}</p>
-              ) : null}
+              <div className="admiral-source-list" data-testid="admiral-task-source-requests">
+                {resolvedSources.map((msg) => (
+                  <blockquote
+                    key={msg.seq}
+                    id={`admiral-source-seq-${msg.seq}`}
+                    data-source-seq={msg.seq}
+                    className="admiral-source-quote"
+                  >
+                    <p className="admiral-source-quote-text">{msg.text}</p>
+                    <footer className="admiral-source-quote-meta">
+                      {excludedSourceSeqs.has(msg.seq)
+                        ? `${t("admiral.status.excluded")} · ${formatAdmiralRelativeTime(msg.at, language)}`
+                        : formatAdmiralRelativeTime(msg.at, language)}
+                    </footer>
+                  </blockquote>
+                ))}
+                {hasClearedSource ? (
+                  <p className="admiral-sheet-item-meta" data-testid="admiral-source-cleared-note">
+                    {t("admiral.rail.sourceRequestCleared")}
+                  </p>
+                ) : null}
+                {hasUnloadedSource ? (
+                  <div className="admiral-source-unloaded">
+                    {!more || error ? <p className="admiral-sheet-item-meta">{t("admiral.rail.sourceRequestUnavailable")}</p> : null}
+                    {more ? (
+                      <button
+                        type="button"
+                        className="admiral-sheet-item-action"
+                        disabled={loading}
+                        onClick={() => void loadSources()}
+                      >
+                        {loading ? t("admiral.conversation.loadingOlder") : t("admiral.rail.sourceRequestLoadOlder")}
+                      </button>
+                    ) : null}
+                  </div>
+                ) : null}
+              </div>
             </FoldSection>
 
-            {showLatestReply ? (
+            {branches.length > 0 || timeline.length > 0 ? (
               <FoldSection
-                section="reply"
-                glyph={<DescriptionGlyph />}
-                title={t("admiral.rail.latestReplyHeading")}
-                empty={false}
+                section="timeline"
+                glyph={<TimelineGlyph />}
+                title={t("admiral.rail.timelineHeading")}
+                meta={timeline.length > 0 ? <span className="command-board-sheet-sec-meta">{timeline.length}</span> : undefined}
+                empty={timeline.length === 0}
                 noneLabel={noneLabel}
-                open={sectionsOpen.reply ?? true}
-                onToggle={() => toggleSection("reply")}
+                open={sectionsOpen.timeline ?? true}
+                onToggle={() => toggleSection("timeline")}
               >
-                <p className="command-board-sheet-sub">{latestReply}</p>
+                <ol className="admiral-timeline-list">
+                  {timeline.map((row) => (
+                    <li key={row.id} className="admiral-timeline-row">
+                      <span className="admiral-timeline-dot" aria-hidden="true" />
+                      <div className="admiral-timeline-body">
+                        <div className="admiral-timeline-head">
+                          <span className="admiral-timeline-title">{row.title}</span>
+                          <span className="admiral-timeline-time">
+                            {formatAdmiralRelativeTime(row.at, language)}
+                            {row.count > 1 ? ` ${t("admiral.rail.repeatCount", { n: row.count })}` : ""}
+                          </span>
+                        </div>
+                        {row.detail ? <p className="admiral-timeline-detail">{row.detail}</p> : null}
+                      </div>
+                    </li>
+                  ))}
+                </ol>
               </FoldSection>
             ) : null}
-
-            <FoldSection
-              section="evidence"
-              glyph={<AttachmentGlyph />}
-              title={t("admiral.rail.evidenceHeading")}
-              meta={evidence.length > 0 ? <span className="command-board-sheet-sec-meta">{evidence.length}</span> : undefined}
-              empty={evidence.length === 0}
-              noneLabel={noneLabel}
-              open={sectionsOpen.evidence ?? true}
-              onToggle={() => toggleSection("evidence")}
-            >
-              <ul className="admiral-sheet-evidence-list">
-                {evidence.map((ev, idx) => (
-                  <li key={`${ev.kind}-${idx}`} className="admiral-rail-evidence-item">
-                    <button
-                      type="button"
-                      className="admiral-evidence-link"
-                      data-testid="admiral-drilldown-link"
-                      onClick={() => {
-                        if (ev.objectiveId) {
-                          openObjectiveDetail({
-                            objectiveId: ev.objectiveId,
-                            commodoreId: ev.commodoreId ?? delegation.commodoreId,
-                          });
-                        } else if (ev.commodoreId) {
-                          openCommodoreConversation(ev.commodoreId);
-                        } else {
-                          drilldownToDelegation(delegation);
-                        }
-                      }}
-                    >
-                      <EvidenceDocGlyph />
-                      <span className="admiral-evidence-label">{ev.label}</span>
-                    </button>
-                    {ev.detail ? <p className="admiral-evidence-detail">{ev.detail}</p> : null}
-                  </li>
-                ))}
-              </ul>
-            </FoldSection>
-
-            <FoldSection
-              section="timeline"
-              glyph={<TimelineGlyph />}
-              title={t("admiral.rail.timelineHeading")}
-              meta={timeline.length > 0 ? <span className="command-board-sheet-sec-meta">{timeline.length}</span> : undefined}
-              empty={timeline.length === 0}
-              noneLabel={noneLabel}
-              open={sectionsOpen.timeline ?? true}
-              onToggle={() => toggleSection("timeline")}
-            >
-              <ol className="admiral-timeline-list">
-                {timeline.map((row) => (
-                  <li key={row.id} className="admiral-timeline-row">
-                    <span className="admiral-timeline-dot" aria-hidden="true" />
-                    <div className="admiral-timeline-body">
-                      <div className="admiral-timeline-head">
-                        <span className="admiral-timeline-title">{row.title}</span>
-                        <span className="admiral-timeline-time">
-                          {formatAdmiralRelativeTime(row.at, language)}
-                          {row.count > 1 ? ` ${t("admiral.rail.repeatCount", { n: row.count })}` : ""}
-                        </span>
-                      </div>
-                      {row.detail ? <p className="admiral-timeline-detail">{row.detail}</p> : null}
-                    </div>
-                  </li>
-                ))}
-              </ol>
-            </FoldSection>
           </div>
         </div>
       </div>
@@ -583,14 +1018,19 @@ function AdmiralDelegationDetailSheet({
 
 /**
  * 제독 우측 활동 패널.
- * 사령관 목표 패널의 공용 외곽 셸(`ObjectivePanelShell`), 섹션(`ObjectiveStatusSection`),
- * 행(`SideBarClusterRow`), 상세 시트(`CommandBoardCardSheet` · `CommandBoardSheetFrame` + `FoldSection`)를
- * 그대로 공유하되, 목표 탭 없이 **활동 전용**으로만 표시한다.
+ * `state.tasks` 단일 기준으로 요청(태스크) → 사령관 → 목표(또는 직접 처리 결과) 계층을 표시한다.
+ * 기본 목록은 24시간 지난 완료·취소 및 정리된 태스크를 숨기고, 검색 시 전체 기록을 노출한다.
  */
 export function AdmiralActivityPanel({ language }: AdmiralActivityPanelProps) {
   const t = getAdmiralT(language);
   const snap = useAdmiralSnapshot();
   const state = snap.state;
+  const allLiveObjectives = useAllObjectives();
+  const finishedRevision = useSyncExternalStore(
+    subscribeFinishedObjectivesStore,
+    finishedObjectivesRevision,
+    () => 0,
+  );
   const { isDrawer: isDrawerViewport, dockStageWidth, areaWidth } = useObjectivePanelDrawerMode();
   const railVisible = isAdmiralRailVisible(snap, isDrawerViewport);
   const prevDrawerViewportRef = useRef(isDrawerViewport);
@@ -601,6 +1041,7 @@ export function AdmiralActivityPanel({ language }: AdmiralActivityPanelProps) {
       closeAdmiralRailDrawer();
     }
   }, [isDrawerViewport]);
+
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
   const sectionIdBase = useId();
   const [query, setQuery] = useState("");
@@ -611,72 +1052,300 @@ export function AdmiralActivityPanel({ language }: AdmiralActivityPanelProps) {
     active: true,
     recent: true,
   });
+  const [historySearchTasks, setHistorySearchTasks] = useState<readonly AdmiralTask[]>([]);
+  const [historySearchDelegations, setHistorySearchDelegations] = useState<readonly AdmiralDelegation[]>([]);
+  const [historyNextOffset, setHistoryNextOffset] = useState<number | undefined>(undefined);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyLoadingMore, setHistoryLoadingMore] = useState(false);
+  const searchSeqRef = useRef(0);
+  const prevConnectionEpochRef = useRef(snap.connectionEpoch);
+
+  // 켜둔 화면에서도 완료·취소 24시간 경과 시 자동으로 목록을 갱신한다.
+  const tasks = state?.tasks ?? [];
+  const [expiryTick, setExpiryTick] = useState(0);
+  const now = Date.now();
+  const nextExpiryMs = nextAdmiralTaskExpiryDelayMs(tasks, now);
+  useEffect(() => {
+    if (nextExpiryMs === null) return;
+    const timer = window.setTimeout(() => setExpiryTick((v) => v + 1), nextExpiryMs);
+    return () => window.clearTimeout(timer);
+  }, [nextExpiryMs]);
 
   const delegations = state?.delegations ?? [];
-  const objectiveRowIndex = useAdmiralObjectiveRowIndex(delegations);
+  const clearedThrough = state?.clearedThrough ?? 0;
+  const trimmedQuery = query.trim();
+  const isSearching = trimmedQuery.length > 0;
+  const normalizedQuery = trimmedQuery.toLowerCase();
 
-  const matchesQuery = useCallback((item: AdmiralDelegation): boolean => {
-    const trimmed = query.trim().toLowerCase();
-    if (!trimmed) return true;
-    return delegationTitle(item).toLowerCase().includes(trimmed)
-      || item.commodoreAlias.toLowerCase().includes(trimmed)
-      || (item.summary?.toLowerCase().includes(trimmed) ?? false)
-      || (item.attentionReason?.toLowerCase().includes(trimmed) ?? false)
-      || (item.latestReply?.toLowerCase().includes(trimmed) ?? false)
-      || delegationObjectives(item).some((obj) => (obj.title?.toLowerCase().includes(trimmed) ?? false))
-      || (item.openAsks?.some((ask) =>
-        ask.reason.toLowerCase().includes(trimmed)
-        || ask.questions.some((q) => q.text.toLowerCase().includes(trimmed)),
-      ) ?? false);
-  }, [query]);
+  // 연결 전환 시 검색어·원격 과거 검색 결과와 진행 중 요청을 모두 초기화한다.
+  useEffect(() => {
+    if (prevConnectionEpochRef.current === snap.connectionEpoch) return;
+    prevConnectionEpochRef.current = snap.connectionEpoch;
+    searchSeqRef.current += 1;
+    setQuery("");
+    setHistorySearchTasks([]);
+    setHistorySearchDelegations([]);
+    setHistoryNextOffset(undefined);
+    setHistoryLoading(false);
+    setHistoryLoadingMore(false);
+  }, [snap.connectionEpoch]);
 
-  const attentionItems = useMemo(
-    () => delegations.filter((d) => isAttentionDelegation(d) && matchesQuery(d)),
-    [delegations, matchesQuery],
+  // 검색어 입력 시 디바운스 후 서버 과거 기록(200건 밖 포함)을 조회한다. 응답 역전·clear·연결 전환 유출을 차단한다.
+  useEffect(() => {
+    const seq = ++searchSeqRef.current;
+    const epoch = snap.connectionEpoch;
+    if (!trimmedQuery) {
+      setHistorySearchTasks([]);
+      setHistorySearchDelegations([]);
+      setHistoryNextOffset(undefined);
+      setHistoryLoading(false);
+      setHistoryLoadingMore(false);
+      return;
+    }
+    setHistoryLoading(true);
+    setHistoryLoadingMore(false);
+    const timer = window.setTimeout(() => {
+      void fetchAdmiralTaskHistory({ query: trimmedQuery, offset: 0 })
+        .then((page) => {
+          if (seq !== searchSeqRef.current || epoch !== snap.connectionEpoch) return;
+          setHistorySearchTasks(page?.tasks ?? []);
+          setHistorySearchDelegations(page?.delegations ?? []);
+          setHistoryNextOffset(page?.nextOffset);
+          setHistoryLoading(false);
+        })
+        .catch(() => {
+          if (seq !== searchSeqRef.current || epoch !== snap.connectionEpoch) return;
+          setHistorySearchTasks([]);
+          setHistorySearchDelegations([]);
+          setHistoryNextOffset(undefined);
+          setHistoryLoading(false);
+        });
+    }, 220);
+    return () => {
+      window.clearTimeout(timer);
+      searchSeqRef.current += 1;
+    };
+  }, [trimmedQuery, snap.connectionEpoch, clearedThrough]);
+
+  const handleLoadMoreHistory = useCallback(() => {
+    if (!trimmedQuery || historyNextOffset === undefined || historyLoading || historyLoadingMore) return;
+    const seq = searchSeqRef.current;
+    const epoch = snap.connectionEpoch;
+    const offset = historyNextOffset;
+    setHistoryLoadingMore(true);
+    void fetchAdmiralTaskHistory({ query: trimmedQuery, offset })
+      .then((page) => {
+        if (seq !== searchSeqRef.current || epoch !== snap.connectionEpoch) return;
+        if (page) {
+          setHistorySearchTasks((prev) => {
+            const seen = new Set(prev.map((item) => item.id));
+            const appended = page.tasks.filter((item) => !seen.has(item.id));
+            return appended.length > 0 ? [...prev, ...appended] : prev;
+          });
+          setHistorySearchDelegations((prev) => {
+            const map = new Map(prev.map((item) => [item.id, item] as const));
+            for (const item of page.delegations) map.set(item.id, item);
+            return [...map.values()];
+          });
+          setHistoryNextOffset(page.nextOffset);
+        } else {
+          setHistoryNextOffset(undefined);
+        }
+        setHistoryLoadingMore(false);
+      })
+      .catch(() => {
+        if (seq !== searchSeqRef.current || epoch !== snap.connectionEpoch) return;
+        setHistoryLoadingMore(false);
+      });
+  }, [trimmedQuery, historyNextOffset, historyLoading, historyLoadingMore, snap.connectionEpoch]);
+
+  const delegationsById = useMemo(() => {
+    const map = new Map<string, AdmiralDelegation>();
+    for (const item of historySearchDelegations) map.set(item.id, item);
+    for (const item of snap.historyDelegations) map.set(item.id, item);
+    for (const item of delegations) map.set(item.id, item);
+    return map;
+  }, [delegations, snap.historyDelegations, historySearchDelegations]);
+
+  const commodoreObjectiveMap = useMemo(() => {
+    const map = new Map<string, AdmiralCommodoreObjectiveSummary>();
+    for (const commodore of state?.commodores ?? []) {
+      for (const obj of commodore.objectives) {
+        const prev = map.get(obj.objectiveId);
+        if (!prev || obj.updatedAt >= prev.updatedAt) {
+          map.set(obj.objectiveId, obj);
+        }
+      }
+    }
+    return map;
+  }, [state?.commodores]);
+
+  const liveObjectivesById = useMemo(
+    () => new Map(allLiveObjectives.map((obj) => [obj.id, obj] as const)),
+    [allLiveObjectives],
   );
-  const activeItems = useMemo(
-    () => delegations.filter((d) => (d.status === "queued" || d.status === "working") && !isAttentionDelegation(d) && matchesQuery(d)),
-    [delegations, matchesQuery],
+
+  const buildRow = useCallback((task: AdmiralTask, visibleByDefaultOverride?: boolean) => {
+    const branches = buildTaskCommodoreBranches(
+      task,
+      delegationsById,
+      commodoreObjectiveMap,
+      liveObjectivesById,
+    );
+    const sourceSeqs = [...task.sourceMessageSeqs];
+    for (const delegationId of task.delegationIds) {
+      const excludedSeq = delegationsById.get(delegationId)?.excludedByMessageSeq;
+      if (excludedSeq !== undefined) sourceSeqs.push(excludedSeq);
+    }
+    const sourceMessages = resolveTaskSourceMessages(
+      sourceSeqs,
+      snap.transcript,
+      clearedThrough,
+    );
+    const visibleByDefault = visibleByDefaultOverride ?? isTaskVisibleByDefault(task, now);
+    const attention = isAttentionTask(task, branches);
+    return {
+      task,
+      branches,
+      sourceMessages,
+      visibleByDefault,
+      attention,
+    };
+  }, [delegationsById, commodoreObjectiveMap, liveObjectivesById, snap.transcript, clearedThrough, now]);
+
+  const taskRows = useMemo(() => {
+    void finishedRevision;
+    void expiryTick;
+    return tasks.map((task) => buildRow(task));
+  }, [tasks, buildRow, finishedRevision, expiryTick]);
+
+  const localTaskIds = useMemo(
+    () => new Set(tasks.map((task) => task.id)),
+    [tasks],
   );
-  const recentItems = useMemo(
-    () => delegations
-      .filter((d) => (d.status === "completed" || d.status === "cancelled" || d.recoveredBy) && !isAttentionDelegation(d) && matchesQuery(d))
-      .slice(0, 12),
-    [delegations, matchesQuery],
+
+  const historySearchRows = useMemo(() => {
+    void finishedRevision;
+    if (!isSearching) return [];
+    const seen = new Set(localTaskIds);
+    const out: ReturnType<typeof buildRow>[] = [];
+    for (const task of historySearchTasks) {
+      if (seen.has(task.id)) continue;
+      seen.add(task.id);
+      out.push(buildRow(task, false));
+    }
+    return out;
+  }, [isSearching, historySearchTasks, localTaskIds, buildRow, finishedRevision]);
+
+  const cachedHistoryRows = useMemo(() => {
+    void finishedRevision;
+    const seen = new Set(localTaskIds);
+    const out: ReturnType<typeof buildRow>[] = [];
+    for (const task of snap.historyTasks) {
+      if (seen.has(task.id)) continue;
+      seen.add(task.id);
+      out.push(buildRow(task, false));
+    }
+    return out;
+  }, [snap.historyTasks, localTaskIds, buildRow, finishedRevision]);
+
+  const matchesQuery = useCallback((row: (typeof taskRows)[number]): boolean => {
+    if (!normalizedQuery) return true;
+    const { task, branches, sourceMessages } = row;
+    if (task.title.toLowerCase().includes(normalizedQuery)) return true;
+    if (task.description.toLowerCase().includes(normalizedQuery)) return true;
+    if (task.emoji.includes(trimmedQuery)) return true;
+    for (const msg of sourceMessages) {
+      if (msg.kind === "resolved" && msg.text.toLowerCase().includes(normalizedQuery)) return true;
+    }
+    for (const branch of branches) {
+      if (branch.commodoreAlias.toLowerCase().includes(normalizedQuery)) return true;
+      if (branch.directSummary?.toLowerCase().includes(normalizedQuery)) return true;
+      if (branch.latestReply?.toLowerCase().includes(normalizedQuery)) return true;
+      if (branch.attentionReason?.toLowerCase().includes(normalizedQuery)) return true;
+      if (branch.objectives.some((obj) => obj.title?.toLowerCase().includes(normalizedQuery))) return true;
+      if (branch.openAsks.some(({ ask }) =>
+        ask.reason.toLowerCase().includes(normalizedQuery)
+        || ask.questions.some((q) => q.text.toLowerCase().includes(normalizedQuery)),
+      )) return true;
+    }
+    return false;
+  }, [normalizedQuery, trimmedQuery]);
+
+  const candidateRows = useMemo(
+    () => (isSearching
+      ? [...taskRows.filter(matchesQuery), ...historySearchRows]
+      : taskRows.filter((row) => row.visibleByDefault)),
+    [taskRows, historySearchRows, isSearching, matchesQuery],
+  );
+
+  const localHiddenCount = useMemo(
+    () => taskRows.filter((row) => !row.visibleByDefault).length,
+    [taskRows],
+  );
+  const hiddenArchiveCount = localHiddenCount + (state?.historyCount ?? 0);
+
+  const attentionRows = useMemo(
+    () => candidateRows.filter((row) => row.attention),
+    [candidateRows],
+  );
+  const activeRows = useMemo(
+    () => candidateRows.filter((row) => !row.attention && row.task.status === "active"),
+    [candidateRows],
+  );
+  const recentRows = useMemo(
+    () => candidateRows.filter((row) =>
+      !row.attention && (row.task.status === "completed" || row.task.status === "cancelled" || row.task.status === "closed"),
+    ),
+    [candidateRows],
   );
 
   const showAttention = filter === "all" || filter === "attention";
   const showActive = filter === "all" || filter === "active";
   const showRecent = filter === "all" || filter === "recent";
-  const visibleCount = (showAttention ? attentionItems.length : 0)
-    + (showActive ? activeItems.length : 0)
-    + (showRecent ? recentItems.length : 0);
-  const totalCount = delegations.length;
+  const visibleCount = (showAttention ? attentionRows.length : 0)
+    + (showActive ? activeRows.length : 0)
+    + (showRecent ? recentRows.length : 0);
+  const baseTotalCount = isSearching ? candidateRows.length : (taskRows.length - localHiddenCount);
 
-  const detailDelegationId = snap.railView.kind === "detail" ? snap.railView.delegationId : null;
-  const selectedDelegation = detailDelegationId !== null
-    ? delegations.find((d) => d.id === detailDelegationId) ?? null
+  const detailTaskId = snap.railView.kind === "task" ? snap.railView.taskId : null;
+  const selectedRow = detailTaskId !== null
+    ? (taskRows.find((row) => row.task.id === detailTaskId)
+      ?? historySearchRows.find((row) => row.task.id === detailTaskId)
+      ?? cachedHistoryRows.find((row) => row.task.id === detailTaskId)
+      ?? null)
     : null;
-  const detailOpen = selectedDelegation !== null;
+  const detailOpen = selectedRow !== null;
 
   const detailTimeline = useMemo(() => {
-    if (!selectedDelegation || !state) return [];
-    const objectiveIds = new Set(delegationObjectives(selectedDelegation).map((item) => item.objectiveId));
+    if (!selectedRow || !state) return [];
+    const delegationIds = new Set(selectedRow.task.delegationIds);
+    const objectiveIds = new Set(
+      selectedRow.branches.flatMap((branch) => branch.objectives.map((obj) => obj.objectiveId)),
+    );
     const matching = state.activity
       .filter((item) =>
-        item.delegationId === selectedDelegation.id
+        (item.delegationId !== undefined && delegationIds.has(item.delegationId))
         || (item.objectiveId !== undefined && objectiveIds.has(item.objectiveId)),
       )
       .slice()
       .reverse();
     return mergeRepeatedActivity(matching);
-  }, [selectedDelegation, state]);
+  }, [selectedRow, state]);
 
-  const attachSteerQuote = useCallback((delegation: AdmiralDelegation) => {
-    const title = delegationTitle(delegation);
+  const attachSteerTaskQuote = useCallback((task: AdmiralTask) => {
     if (isDrawerViewport) closeAdmiralRailDrawer();
     setAdmiralSteerQuote({
-      label: `${delegation.commodoreAlias} · ${title}`,
+      label: `${task.emoji} ${task.title}`.trim(),
+      taskId: task.id,
+    });
+  }, [isDrawerViewport]);
+
+  const attachSteerDelegationQuote = useCallback((task: AdmiralTask, delegation: AdmiralDelegation) => {
+    if (isDrawerViewport) closeAdmiralRailDrawer();
+    setAdmiralSteerQuote({
+      label: `${delegation.commodoreAlias} · ${task.title}`,
+      taskId: task.id,
       commodoreId: delegation.commodoreId,
       commodoreAlias: delegation.commodoreAlias,
       ...(delegation.objectiveId ? { objectiveId: delegation.objectiveId } : {}),
@@ -688,6 +1357,16 @@ export function AdmiralActivityPanel({ language }: AdmiralActivityPanelProps) {
     if (isDrawerViewport) closeAdmiralRailDrawer();
     focusAdmiralAsk(delegationId, askId);
   }, [isDrawerViewport]);
+
+  const handleOpenTaskRow = useCallback((row: (typeof taskRows)[number]) => {
+    if (!localTaskIds.has(row.task.id)) {
+      const rowDelegations = row.task.delegationIds
+        .map((id) => delegationsById.get(id))
+        .filter((item): item is AdmiralDelegation => item !== undefined);
+      cacheAdmiralHistoryEntry(row.task, rowDelegations);
+    }
+    openAdmiralTaskDetail(row.task.id, isDrawerViewport);
+  }, [localTaskIds, delegationsById, isDrawerViewport]);
 
   const handleClose = useCallback(() => {
     setAdmiralRailOpen(false, isDrawerViewport);
@@ -714,103 +1393,135 @@ export function AdmiralActivityPanel({ language }: AdmiralActivityPanelProps) {
         ? t("admiral.rail.filterAttention")
         : option === "active"
           ? t("admiral.rail.filterActive")
-          : t("admiral.rail.filterRecent")
+          : t(isSearching ? "admiral.rail.finished" : "admiral.rail.filterRecent")
   );
 
-  const renderDelegationRow = (item: AdmiralDelegation, section: ActivitySectionKey) => {
-    const objectives = delegationObjectives(item);
-    const primaryObjectiveId = objectives[0]?.objectiveId;
-    const openAskCount = item.openAsks?.length ?? 0;
-    const linkedRow = objectives.length === 1 && primaryObjectiveId
-      ? objectiveRowIndex.get(primaryObjectiveId)
-      : undefined;
-    const isAttention = section === "attention";
-    const isRecent = section === "recent";
-    const hasEvidence = Boolean(item.evidence && item.evidence.length > 0);
-    const trailingMark = (
-      <span className="commodore-objective-panel-row-trail">
-        <span className="commodore-objective-panel-chevron" aria-hidden="true">
-          <RowChevronGlyph />
-        </span>
-      </span>
-    );
-
-    if (linkedRow && openAskCount === 0 && !isAttention) {
-      return (
-        <div
-          key={item.id}
-          className="commodore-objective-panel-item"
-          data-objective-panel-item={primaryObjectiveId}
-          data-admiral-delegation-item={item.id}
-        >
-          <ol className="commodore-objective-panel-row-list side-bar-group-chips">
-            <SideBarClusterRow
-              item={linkedRow}
-              selected={false}
-              compactObjective
-              trailing={trailingMark}
-              onFocus={() => openAdmiralDelegationDetail(item.id, isDrawerViewport)}
-            />
-          </ol>
-        </div>
-      );
-    }
-
-    const subtitleParts: string[] = [item.commodoreAlias];
-    if (objectives.length > 1) {
-      subtitleParts.push(t("admiral.rail.objectiveCount", { n: objectives.length }));
-    }
-    if (openAskCount > 0) {
-      subtitleParts.push(t("admiral.rail.askCount", { n: openAskCount }));
-    }
-    if (isAttention) {
-      subtitleParts.push(item.attentionReason || item.openAsks?.[0]?.reason || delegationStatusLabel(item.status, language));
-    } else if (isRecent) {
-      subtitleParts.push(item.recoveredBy ? t("admiral.status.recovered") : delegationStatusLabel(item.status, language));
-      subtitleParts.push(formatAdmiralRelativeTime(item.completedAt ?? item.updatedAt, language));
-    } else {
-      subtitleParts.push(item.summary || delegationStatusLabel(item.status, language));
-      subtitleParts.push(formatAdmiralRelativeTime(item.updatedAt, language));
-    }
-    const subtitle = subtitleParts.filter(Boolean).join(" · ");
-    const dotClass = item.status === "failed"
-      ? "is-failed"
-      : isAttention
-        ? "is-attention"
-        : item.status === "cancelled"
-          ? "is-cancelled"
-          : "is-working";
+  const renderTaskItem = (row: (typeof taskRows)[number]) => {
+    const { task, branches, attention, visibleByDefault } = row;
+    const isArchivedMatch = !visibleByDefault;
+    const dotClass = taskDotClass(task, attention, branches);
+    const timeText = formatAdmiralRelativeTime(task.completedAt ?? task.updatedAt, language, now);
+    const metaLabel = isArchivedMatch
+      ? `${t("admiral.rail.archivedTag")} · ${timeText}`
+      : timeText;
 
     return (
       <div
-        key={item.id}
-        className="commodore-objective-panel-item"
-        data-objective-panel-item={primaryObjectiveId ?? undefined}
-        data-admiral-delegation-item={item.id}
-        data-delegation-status={item.status}
+        key={task.id}
+        className={`admiral-task-group${attention ? " is-attention" : ""}${isArchivedMatch ? " is-archived" : ""}`}
+        data-admiral-task-item={task.id}
+        data-task-status={task.status}
       >
-        <ol className="commodore-objective-panel-row-list side-bar-group-chips">
-          <li className={`side-bar-cluster-row is-compact-objective${isAttention ? " is-attention" : ""}`}>
-            <button
-              type="button"
-              className="side-bar-cluster-row-main admiral-unlinked-row-main"
-              onClick={() => openAdmiralDelegationDetail(item.id, isDrawerViewport)}
-            >
-              {isRecent && item.status === "completed" ? (
-                <span className="admiral-rail-result-icon is-complete" aria-hidden="true">
-                  {hasEvidence ? <EvidenceDocGlyph /> : <CheckDoneGlyph />}
-                </span>
-              ) : (
-                <span className={`admiral-rail-status-dot ${dotClass}`} aria-hidden="true" />
-              )}
-              <span className="admiral-unlinked-row-text">
-                <span className="admiral-unlinked-row-title">{delegationTitle(item)}</span>
-                <span className="admiral-unlinked-row-sub">{subtitle}</span>
-              </span>
-              {trailingMark}
-            </button>
-          </li>
-        </ol>
+        <button
+          type="button"
+          className="admiral-task-head"
+          data-testid="admiral-task-row"
+          onClick={() => handleOpenTaskRow(row)}
+        >
+          <span className="admiral-task-emoji-wrap" aria-hidden="true">
+            <span className="admiral-task-emoji">{task.emoji}</span>
+            <span className={`admiral-task-status-pin admiral-rail-status-dot ${dotClass}`} />
+          </span>
+          <span className="admiral-task-head-text">
+            <span className="admiral-task-title-line">
+              <span className="admiral-task-title">{task.title}</span>
+              <span className="admiral-task-time">{metaLabel}</span>
+            </span>
+            {task.description ? (
+              <span className="admiral-task-desc">{task.description}</span>
+            ) : null}
+          </span>
+          <span className="commodore-objective-panel-chevron" aria-hidden="true">
+            <RowChevronGlyph />
+          </span>
+        </button>
+
+        {branches.length > 0 ? (
+          <ul className="admiral-task-tree" aria-label={t("admiral.rail.delegationsHeading")}>
+            {branches.map((branch) => {
+              const firstAsk = branch.openAsks[0];
+              const directPreview = branch.objectives.length === 0
+                ? (branch.allExcluded
+                  ? t("admiral.status.excluded")
+                  : (attentionLabel(branch.attentionReason, language) || branch.directSummary || branch.latestReply || delegationStatusLabel(branch.status, language)))
+                : null;
+              return (
+                <li
+                  key={branch.commodoreId}
+                  className="admiral-task-branch"
+                  data-admiral-branch-commodore={branch.commodoreId}
+                >
+                  <div className="admiral-task-commodore-row">
+                    <button
+                      type="button"
+                      className="admiral-task-commodore-link"
+                      onClick={() => {
+                        if (isDrawerViewport) closeAdmiralRailDrawer();
+                        openCommodoreConversation(branch.commodoreId);
+                      }}
+                    >
+                      <span className={`admiral-rail-status-dot ${branchDotClass(branch)}`} aria-hidden="true" />
+                      <span className="admiral-task-commodore-name">{branch.commodoreAlias}</span>
+                    </button>
+
+                    {firstAsk ? (
+                      <button
+                        type="button"
+                        className="admiral-task-decide-btn"
+                        data-testid={`admiral-task-decide-${firstAsk.ask.id}`}
+                        onClick={() => handleDecideAsk(firstAsk.delegationId, firstAsk.ask.id)}
+                      >
+                        {t("admiral.rail.action.decideShort")}
+                      </button>
+                    ) : directPreview ? (
+                      <button
+                        type="button"
+                        className="admiral-task-direct-preview"
+                        onClick={() => openAdmiralTaskDetail(task.id, isDrawerViewport, branch.delegations[0]?.id)}
+                      >
+                        {directPreview}
+                      </button>
+                    ) : null}
+                  </div>
+
+                  {branch.objectives.length > 0 ? (
+                    <ul className="admiral-task-objectives">
+                      {branch.objectives.map((objective) => (
+                        <li
+                          key={objective.objectiveId}
+                          className="admiral-task-objective-item"
+                          data-admiral-objective-item={objective.objectiveId}
+                        >
+                          <button
+                            type="button"
+                            className="admiral-task-objective-link"
+                            onClick={() => {
+                              if (isDrawerViewport) closeAdmiralRailDrawer();
+                              openObjectiveDetail({
+                                objectiveId: objective.objectiveId,
+                                commodoreId: branch.commodoreId,
+                              });
+                            }}
+                          >
+                            <span className={`admiral-rail-status-dot ${objectiveDotClass(objective.status)}`} aria-hidden="true" />
+                            <span className="admiral-task-objective-title">
+                              {objective.title || t("admiral.rail.action.openObjective")}
+                            </span>
+                            {objective.missionsTotal > 0 ? (
+                              <span className="admiral-task-objective-progress">
+                                {objective.missionsDone}/{objective.missionsTotal}
+                              </span>
+                            ) : null}
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
+                </li>
+              );
+            })}
+          </ul>
+        ) : null}
       </div>
     );
   };
@@ -899,7 +1610,7 @@ export function AdmiralActivityPanel({ language }: AdmiralActivityPanelProps) {
                   aria-label={`${filterLabel(filter)} · ${t("admiral.rail.clearFilter")}`}
                   onClick={() => setFilter("all")}
                 >
-                  <span>{t("admiral.rail.activeFilterSummary", { filter: filterLabel(filter), shown: visibleCount, total: totalCount })}</span>
+                  <span>{t("admiral.rail.activeFilterSummary", { filter: filterLabel(filter), shown: visibleCount, total: baseTotalCount })}</span>
                   <span className="commodore-objective-panel-active-filter-x" aria-hidden="true"><CloseGlyph /></span>
                 </button>
               </div>
@@ -909,103 +1620,95 @@ export function AdmiralActivityPanel({ language }: AdmiralActivityPanelProps) {
           <div className="commodore-objective-panel-stage">
             <div className="commodore-objective-panel-list" inert={detailOpen}>
               <div className="commodore-objective-panel-list-content">
-                {totalCount === 0 ? (
-                  <p className="commodore-objective-panel-empty">{t("admiral.rail.empty")}</p>
-                ) : visibleCount === 0 ? (
-                  <p className="commodore-objective-panel-empty">{t("admiral.rail.emptyFiltered")}</p>
+                {visibleCount === 0 ? (
+                  <div className="admiral-panel-empty-wrap">
+                    <p className="commodore-objective-panel-empty">
+                      {isSearching && historyLoading
+                        ? t("admiral.rail.searchingHistory")
+                        : isSearching || filter !== "all"
+                          ? t("admiral.rail.emptyFiltered")
+                          : t("admiral.rail.empty")}
+                    </p>
+                  </div>
                 ) : (
                   <>
-                    {showAttention && attentionItems.length > 0 ? (
+                    {showAttention && attentionRows.length > 0 ? (
                       <ObjectiveStatusSection
                         section="attention"
                         idBase={sectionIdBase}
-                        label={`${t("admiral.rail.section.attention")} (${attentionItems.length})`}
+                        label={`${t("admiral.rail.section.attention")} (${attentionRows.length})`}
                         open={sectionOpenState.attention}
                         onToggle={() => toggleSection("attention")}
                       >
-                        {attentionItems.map((item) => renderDelegationRow(item, "attention"))}
+                        {attentionRows.map(renderTaskItem)}
                       </ObjectiveStatusSection>
                     ) : null}
 
-                    {showActive && activeItems.length > 0 ? (
+                    {showActive && activeRows.length > 0 ? (
                       <ObjectiveStatusSection
                         section="active"
                         idBase={sectionIdBase}
-                        label={`${t("admiral.rail.section.active")} (${activeItems.length})`}
+                        label={`${t("admiral.rail.section.active")} (${activeRows.length})`}
                         open={sectionOpenState.active}
                         onToggle={() => toggleSection("active")}
                       >
-                        {activeItems.map((item) => renderDelegationRow(item, "active"))}
+                        {activeRows.map(renderTaskItem)}
                       </ObjectiveStatusSection>
                     ) : null}
 
-                    {showRecent && recentItems.length > 0 ? (
+                    {showRecent && recentRows.length > 0 ? (
                       <ObjectiveStatusSection
                         section="recent"
                         idBase={sectionIdBase}
-                        label={`${t("admiral.rail.section.recent")} (${recentItems.length})`}
+                        label={`${t(isSearching ? "admiral.rail.finished" : "admiral.rail.section.recent")} (${recentRows.length})`}
                         open={sectionOpenState.recent}
                         onToggle={() => toggleSection("recent")}
                       >
-                        {recentItems.map((item) => renderDelegationRow(item, "recent"))}
+                        {recentRows.map(renderTaskItem)}
                       </ObjectiveStatusSection>
                     ) : null}
                   </>
                 )}
+
+                {isSearching && historyNextOffset !== undefined ? (
+                  <div className="admiral-older-footer" data-testid="admiral-history-more-footer">
+                    <button
+                      type="button"
+                      className="admiral-history-search-btn"
+                      data-testid="admiral-history-load-more"
+                      disabled={historyLoadingMore}
+                      onClick={handleLoadMoreHistory}
+                    >
+                      {historyLoadingMore ? t("admiral.rail.loadingMore") : t("admiral.rail.loadMore")}
+                    </button>
+                  </div>
+                ) : null}
+
+                {!isSearching && hiddenArchiveCount > 0 ? (
+                  <div className="admiral-older-footer" data-testid="admiral-older-footer">
+                    <span className="admiral-older-footer-note">
+                      {t("admiral.rail.olderHint", { n: hiddenArchiveCount })}
+                    </span>
+                  </div>
+                ) : null}
               </div>
             </div>
 
             <div className="commodore-objective-panel-detail" inert={!detailOpen}>
-              {selectedDelegation ? (() => {
-                const selectedObjectives = delegationObjectives(selectedDelegation);
-                const selectedAsks = selectedDelegation.openAsks ?? [];
-                const useSingleObjectiveSheet = selectedObjectives.length === 1
-                  && selectedAsks.length === 0
-                  && selectedDelegation.status !== "failed";
-                const singleObjectiveId = selectedObjectives[0]?.objectiveId;
-                return useSingleObjectiveSheet && singleObjectiveId ? (
-                  <CommandBoardCardSheet
-                    key={singleObjectiveId}
-                    objectiveId={singleObjectiveId}
-                    resolveTimeline
-                    closing={!railVisible || !detailOpen}
-                    language={language}
-                    backLabel={t("admiral.rail.backAria")}
-                    onClose={() => openAdmiralRailOverview(isDrawerViewport)}
-                    onOpenObjective={() => {
-                      if (isDrawerViewport) closeAdmiralRailDrawer();
-                      openObjectiveDetail({
-                        objectiveId: singleObjectiveId,
-                        commodoreId: selectedDelegation.commodoreId,
-                      });
-                    }}
-                    onOpenCommodore={() => {
-                      if (isDrawerViewport) closeAdmiralRailDrawer();
-                      openCommodoreConversation(selectedDelegation.commodoreId);
-                    }}
-                    headerAction={(
-                      <button
-                        type="button"
-                        className="command-board-link-btn"
-                        data-testid="admiral-detail-steer-btn"
-                        onClick={() => attachSteerQuote(selectedDelegation)}
-                      >
-                        <ReplyGlyph />
-                        <span>{t("admiral.rail.action.steer")}</span>
-                      </button>
-                    )}
-                  />
-                ) : (
-                  <AdmiralDelegationDetailSheet
-                    delegation={selectedDelegation}
-                    timeline={detailTimeline}
-                    language={language}
-                    onClose={() => openAdmiralRailOverview(isDrawerViewport)}
-                    onSteer={() => attachSteerQuote(selectedDelegation)}
-                    onDecide={(askId) => handleDecideAsk(selectedDelegation.id, askId)}
-                  />
-                );
-              })() : null}
+              {selectedRow ? (
+                <AdmiralTaskDetailSheet
+                  key={`${snap.connectionEpoch}:${clearedThrough}:${selectedRow.task.id}`}
+                  task={selectedRow.task}
+                  branches={selectedRow.branches}
+                  sourceMessages={selectedRow.sourceMessages}
+                  timeline={detailTimeline}
+                  language={language}
+                  onClose={() => openAdmiralRailOverview(isDrawerViewport)}
+                  onSteerTask={() => attachSteerTaskQuote(selectedRow.task)}
+                  onSteerDelegation={(delegation) => attachSteerDelegationQuote(selectedRow.task, delegation)}
+                  onDecide={handleDecideAsk}
+                />
+              ) : null}
             </div>
           </div>
         </>

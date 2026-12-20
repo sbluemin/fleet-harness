@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import {
   ADMIRAL_BROWSER_SCOPE_ID,
   ADMIRAL_DEFAULT_COORDINATES,
+  isTaskVisibleByDefault,
   type AdmiralRunStatus,
   type AdmiralSpeedChoice,
 } from "@fleet-console/protocol/features/admiral/shared/contracts";
@@ -19,6 +20,7 @@ import {
   ADMIRAL_SURFACE_ID,
   getAdmiralModelsCapability,
   isAdmiralRailVisible,
+  nextAdmiralTaskExpiryDelayMs,
   removeAdmiralRoutine,
   sendAdmiralMessage,
   setAdmiralCoordinates,
@@ -120,8 +122,17 @@ const AdmiralContextRail: ContextRailProvider = ({ scope, children }) => {
   const starState = state?.star.state ?? "idle";
   const attentionTone = state?.run.phase === "error" || state?.star.reason === "admiral_turn_error" ? "coral" : "warn";
   const attentionCount = state?.star.attentionCount ?? 0;
-  const activeDelegations = state?.star.activeDelegations ?? 0;
-  const totalActivityCount = (state?.delegations ?? []).length;
+  const activeTasks = state?.star.activeTasks ?? 0;
+  const tasks = state?.tasks ?? [];
+  const [, setExpiryTick] = useState(0);
+  const now = Date.now();
+  const nextExpiryMs = nextAdmiralTaskExpiryDelayMs(tasks, now);
+  useEffect(() => {
+    if (nextExpiryMs === null) return;
+    const timer = window.setTimeout(() => setExpiryTick((v) => v + 1), nextExpiryMs);
+    return () => window.clearTimeout(timer);
+  }, [nextExpiryMs]);
+  const totalActivityCount = tasks.filter((task) => isTaskVisibleByDefault(task, now)).length;
 
   const coords = state?.coordinates ?? state?.defaults ?? ADMIRAL_DEFAULT_COORDINATES;
   const defaults = state?.defaults ?? ADMIRAL_DEFAULT_COORDINATES;
@@ -143,8 +154,8 @@ const AdmiralContextRail: ContextRailProvider = ({ scope, children }) => {
     : t("admiral.edge.activity");
   const activityBubbleDetail = attentionCount > 0
     ? t("admiral.edge.activityAttention", { n: attentionCount })
-    : activeDelegations > 0
-      ? t("admiral.edge.activityWorking", { n: activeDelegations })
+    : activeTasks > 0
+      ? t("admiral.edge.activityWorking", { n: activeTasks })
       : t("admiral.edge.activityEmpty");
 
   const routines = state?.routines ?? [];
@@ -162,7 +173,7 @@ const AdmiralContextRail: ContextRailProvider = ({ scope, children }) => {
       icon: <ActivityChipGlyph />,
       value: t("admiral.edge.activity"),
       badge: attentionCount > 0 ? attentionCount : undefined,
-      dot: attentionCount === 0 && (activeDelegations > 0 || starState === "working" || starState === "complete"),
+      dot: attentionCount === 0 && (activeTasks > 0 || starState === "working" || starState === "complete"),
       pressed: railVisible,
       onPress: () => toggleAdmiralRail(isDrawerViewport),
       bubbleTitle: activityBubbleTitle,

@@ -29,6 +29,7 @@ export type AdmiralContextDetail = CommodoreContextDetail;
 
 export const ADMIRAL_API_PATHS = {
   state: "/api/v1/admiral/state",
+  taskHistory: "/api/v1/admiral/task-history",
   transcript: "/api/v1/admiral/transcript",
   message: "/api/v1/admiral/message",
   answerAsk: "/api/v1/admiral/answer-ask",
@@ -71,7 +72,7 @@ export type AdmiralStarState = "idle" | "working" | "complete" | "attention";
 export interface AdmiralStarStatus {
   readonly state: AdmiralStarState;
   readonly reason?: string;
-  readonly activeDelegations: number;
+  readonly activeTasks: number;
   readonly attentionCount: number;
   readonly updatedAt: number;
 }
@@ -147,11 +148,40 @@ export interface AdmiralAskAnswer {
   readonly answers: readonly { readonly questionId: string; readonly selectedOptionIds: readonly string[]; readonly text: string }[];
 }
 
+export const ADMIRAL_TASK_RECENT_MS = 24 * 60 * 60 * 1000;
+
+export interface AdmiralTaskMetadata {
+  readonly title: string;
+  readonly description: string;
+  readonly emoji: string;
+}
+
+/** 실제 위임 원장에서 계산한다. 정리는 작업 취소와 독립적이다. */
+export interface AdmiralTask extends AdmiralTaskMetadata {
+  readonly id: string;
+  readonly delegationIds: readonly string[];
+  readonly sourceMessageSeqs: readonly number[];
+  readonly status: "active" | "attention" | "completed" | "cancelled" | "closed";
+  readonly createdAt: number;
+  readonly updatedAt: number;
+  readonly completedAt?: number;
+  readonly archivedAt?: number;
+}
+
+export function isTaskVisibleByDefault(task: AdmiralTask, now: number): boolean {
+  if (task.status === "active" || task.status === "attention") return true;
+  return task.archivedAt === undefined && (task.completedAt === undefined || now < task.completedAt + ADMIRAL_TASK_RECENT_MS);
+}
+
 export interface AdmiralDelegation {
+  readonly taskId: string;
   /** 명시적으로 다시 맡긴 건만 연결한다. 성공한 재시도는 원래 실패 이력을 바꾸지 않는다. */
   readonly retryOf?: string;
   readonly recoveredBy?: string;
-  /** 명시적으로 연결한 목표 전체. 구버전의 단일 목표 필드는 첫 항목을 가리킨다. */
+  /** 실패 자체는 남기고, 범위에서 제외하라는 사용자 메시지를 가리킨다. */
+  readonly excludedByMessageSeq?: number;
+  readonly excludedAt?: number;
+  /** 명시적으로 연결한 목표 전체. 첫 항목을 대화의 대표 링크로 쓴다. */
   readonly objectives?: readonly AdmiralCommodoreObjectiveSummary[];
   readonly openAsks?: readonly AdmiralOpenAsk[];
   readonly id: string;
@@ -161,7 +191,6 @@ export interface AdmiralDelegation {
   readonly theaterLabel?: string;
   readonly objectiveId?: string;
   readonly objectiveTitle?: string;
-  readonly objectiveLinkSource?: "explicit" | "legacy";
   readonly request: string;
   readonly status: AdmiralDelegationStatus;
   readonly needsAttention: boolean;
@@ -260,7 +289,14 @@ export type AdmiralLiveEvent =
   | { readonly kind: "tool-start"; readonly name: string; readonly toolUseId?: string; readonly detail?: string; readonly turnId?: string }
   | { readonly kind: "tool-end"; readonly name: string; readonly ok: boolean; readonly toolUseId?: string; readonly turnId?: string };
 
+export interface AdmiralTaskHistoryPage {
+  readonly tasks: readonly AdmiralTask[];
+  readonly delegations: readonly AdmiralDelegation[];
+  readonly nextOffset?: number;
+}
+
 export interface AdmiralStateView {
+  readonly historyCount: number;
   readonly enabled: boolean;
   readonly language: "en" | "ko";
   readonly coordinates: AdmiralCoordinates | null;
@@ -268,6 +304,7 @@ export interface AdmiralStateView {
   readonly star: AdmiralStarStatus;
   readonly run: AdmiralRunStatus;
   readonly routines: readonly AdmiralRoutine[];
+  readonly tasks: readonly AdmiralTask[];
   readonly delegations: readonly AdmiralDelegation[];
   readonly activity: readonly AdmiralActivityItem[];
   readonly commodores: readonly AdmiralCommodoreSummary[];
@@ -276,6 +313,7 @@ export interface AdmiralStateView {
 }
 
 export type AdmiralEvent =
+  | { readonly op: "tasks"; readonly historyCount: number; readonly tasks: readonly AdmiralTask[]; readonly star: AdmiralStarStatus }
   | { readonly op: "state"; readonly state: AdmiralStateView }
   | { readonly op: "transcript"; readonly entry: AdmiralTranscriptEntry }
   | { readonly op: "live"; readonly event: AdmiralLiveEvent }
@@ -284,81 +322,31 @@ export type AdmiralEvent =
   | { readonly op: "activity"; readonly item: AdmiralActivityItem; readonly star: AdmiralStarStatus }
   | { readonly op: "cleared"; readonly clearedThrough: number; readonly star: AdmiralStarStatus };
 
-/**
- * 실행 상태·위임 원장·사령관 질문 상태를 바탕으로 별 4상태를 결정론적으로 산출한다.
- */
+/** 여러 사령관에게 맡긴 요청도 활동 목록과 같은 단위로 한 번만 센다. */
 export function deriveAdmiralStarState(input: {
   readonly runPhase: AdmiralRunPhase;
-  readonly runError?: string;
-  readonly delegations: readonly Pick<AdmiralDelegation, "status" | "needsAttention" | "attentionReason" | "recoveredBy" | "updatedAt" | "completedAt">[];
-  readonly commodoreOpenAsks?: number;
-  readonly lastCompletedAt?: number;
-  readonly lastAcknowledgedAt?: number;
-  readonly now?: number;
+  readonly tasks: readonly AdmiralTask[];
+  readonly lastCompletedAt: number;
+  readonly lastAcknowledgedAt: number;
+  readonly now: number;
 }): AdmiralStarStatus {
-  const now = input.now ?? Date.now();
-  const activeDelegations = input.delegations.filter(
-    (item) => item.status === "queued" || item.status === "working",
-  ).length;
-  const attentionDelegations = input.delegations.filter(
-    (item) => item.needsAttention || item.status === "waiting_input" || (item.status === "failed" && !item.recoveredBy),
-  );
-  const openAsks = Math.max(0, input.commodoreOpenAsks ?? 0);
-  const attentionCount = attentionDelegations.length + (input.runPhase === "error" ? 1 : 0) + (attentionDelegations.length === 0 && openAsks > 0 ? openAsks : 0);
-
-  if (input.runPhase === "error") {
-    return {
-      state: "attention",
-      reason: input.runError || "admiral_turn_error",
-      activeDelegations,
-      attentionCount: Math.max(1, attentionCount),
-      updatedAt: now,
-    };
+  const failed = input.runPhase === "error";
+  let attentionCount = failed ? 1 : 0;
+  let activeTasks = 0;
+  let latestComplete = input.lastCompletedAt;
+  for (const task of input.tasks) {
+    if (task.status === "attention") attentionCount++;
+    if (task.status === "active") activeTasks++;
+    if (task.status === "completed") latestComplete = Math.max(latestComplete, task.completedAt ?? 0);
   }
-  if (attentionDelegations.length > 0) {
-    return {
-      state: "attention",
-      reason: attentionDelegations[0]?.attentionReason ?? attentionDelegations[0]?.status,
-      activeDelegations,
-      attentionCount: Math.max(1, attentionCount),
-      updatedAt: now,
-    };
+  const counts = { activeTasks, attentionCount, updatedAt: input.now };
+  if (attentionCount) {
+    return { ...counts, state: "attention", reason: failed ? "admiral_turn_error" : "task_attention" };
   }
-  if (openAsks > 0) {
-    return {
-      state: "attention",
-      reason: "commodore_ask_waiting",
-      activeDelegations,
-      attentionCount: openAsks,
-      updatedAt: now,
-    };
+  if (input.runPhase === "turn" || activeTasks) {
+    return { ...counts, state: "working", reason: input.runPhase === "turn" ? "admiral_turn" : "task_in_progress" };
   }
-  if (input.runPhase === "turn" || activeDelegations > 0) {
-    return {
-      state: "working",
-      reason: input.runPhase === "turn" ? "admiral_turn" : "delegation_in_progress",
-      activeDelegations,
-      attentionCount: 0,
-      updatedAt: now,
-    };
-  }
-  const latestComplete = Math.max(
-    input.lastCompletedAt ?? 0,
-    ...input.delegations.map((item) => (item.status === "completed" ? (item.completedAt ?? item.updatedAt) : 0)),
-  );
-  if (latestComplete > 0 && latestComplete > (input.lastAcknowledgedAt ?? 0)) {
-    return {
-      state: "complete",
-      reason: "response_ready",
-      activeDelegations: 0,
-      attentionCount: 0,
-      updatedAt: now,
-    };
-  }
-  return {
-    state: "idle",
-    activeDelegations: 0,
-    attentionCount: 0,
-    updatedAt: now,
-  };
+  return latestComplete > input.lastAcknowledgedAt
+    ? { ...counts, state: "complete", reason: "response_ready" }
+    : { ...counts, state: "idle" };
 }

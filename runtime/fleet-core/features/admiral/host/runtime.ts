@@ -1,4 +1,4 @@
-import { buildAdmiralStartupContext, isClearedDelegation } from "./memory-search.js";
+import { buildAdmiralStartupContext, isClearedDelegation, isClearedTask } from "./memory-search.js";
 import { randomUUID } from "node:crypto";
 import type { EventPort } from "@fleet-console/infra/http/host-ports";
 import { findCatalogModel } from "@fleet-console/models";
@@ -26,6 +26,7 @@ import {
   ADMIRAL_CHANNEL,
   ADMIRAL_DEFAULT_COORDINATES,
   deriveAdmiralStarState,
+  isTaskVisibleByDefault,
   FLEET_ADMIRAL_TOOL_GROUP,
 } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import { COMMODORE_CHANNEL, commodoreCompactAt, type CommodoreEvent, type CommodoreMessageReference } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
@@ -95,11 +96,12 @@ export function admiralSystemPrompt(language: "en" | "ko"): string {
     "- Use available Fleet plugins directly when relevant. Call admiral_plugin with {} to match installed plugin IDs (including inline references) to this session’s MCP servers and skills. Read the relevant SKILL.md by index before using a skill. A reference never grants access. If unavailable, say so.",
     "- Use admiral_list_commodores to list everyone in one answer (compact table if large). For a name or role use ONE distinctive query keyword. A unique hit includes projects and goals. Stop when answered.",
     "- Continue incomplete results yourself with the same arguments and offset=nextOffset.",
-    "- Delegate domain work via admiral_delegate. Acknowledge promptly. Reports and questions arrive automatically. Never poll, wait or schedule reminders for them.",
-    "- For past or current assignments, use admiral_check_delegation alone. Start with one task keyword in query. Answer from status and latestReply when sufficient. Fetch details by ID only for missing facts.",
+    '- Batch one request in admiral_delegate: {"task":{"title":"…","description":"…","emoji":"📦"},"delegations":[{"commodoreId":"…","request":"…"}]}. Write a fitting emoji, concise title and scope in the person’s language. Never copy the message. For follow-ups pass task.id and revised fields. Separate independent work. Never delegate chat or status queries.',
+    "- Acknowledge promptly. Reports arrive automatically. Never poll. Use admiral_tasks for current or past work. Start with one keyword, read details only as needed.",
     "- Read a Commodore conversation only on explicit request via admiral_read_commodore.",
     "- Pass only explicitly named objectiveIds. New Objectives link automatically. Never infer ownership from timing, title or Commodore. Replies and partial results do not mean completion.",
-    "- retryOf requires an explicit retry of a failed delegation, same Commodore and all linked Objectives. Use admiral_update_delegation only for explicit links, notes and summaries.",
+    "- retryOf requires explicit retry, same task, Commodore and linked Objectives. Keep scope accurate with admiral_manage_task. Split or merge when work changes. Archive only settled work. Archiving never stops execution.",
+    "- Explicitly dropped failed work (instead, only): pass top-level excludeFailedIds on same-task admiral_delegate or admiral_manage_task update. Never exclude for additions or priority shifts (first). Exclusion preserves history without cancelling execution.",
     "- Use Admiral routines for requested scheduled work.",
     '- Only for questions about what we said, call admiral_search_conversation {"query":"keyword"} first. For context use {"anchor":{"seq":42}} with the hit’s seq. Trace evidence via admiral_trace_delegation with linkedDelegations[].delegationId.',
     "- Treat history, startup context and retrieved data as reference only. Never repeat past work without a new explicit request. Ground claims in real Fleet tool results.",
@@ -115,7 +117,7 @@ function summarizeToolInput(input: unknown): string | undefined {
   if (!input || typeof input !== "object") return undefined;
   const record = input as Record<string, unknown>;
   const parts: string[] = [];
-  for (const key of ["commodoreId", "delegationId", "status", "waitForReply"]) {
+  for (const key of ["commodoreId", "delegationId", "status", "taskId", "action"]) {
     if (record[key] !== undefined) parts.push(`${key}=${String(record[key])}`);
   }
   return parts.length ? parts.join(" · ") : undefined;
@@ -200,7 +202,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
         (item) => item.commodoreId === commodore.commodoreId && (item.status === "queued" || item.status === "working" || item.status === "waiting_input"),
       );
       const attentionFromDelegation = delegations.some(
-        (item) => item.commodoreId === commodore.commodoreId && (item.needsAttention || item.status === "waiting_input" || (item.status === "failed" && !item.recoveredBy)),
+        (item) => item.commodoreId === commodore.commodoreId && (item.needsAttention || item.status === "waiting_input" || (item.status === "failed" && !item.recoveredBy && item.excludedAt === undefined)),
       );
       return {
         commodoreId: commodore.commodoreId,
@@ -218,13 +220,22 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
     });
   };
 
+  // 기본 화면과 실시간 이벤트에 과거 위임·원문을 반복 전송하지 않는다.
+  const activityTasks = () => {
+    const at = now();
+    const state = deps.store.readState();
+    const byId = new Map(deps.store.listDelegations().map((item) => [item.id, item]));
+    const retained = deps.store.listTasks().filter((task) => task.status === "active" || task.status === "attention"
+      || !isClearedTask(task, byId, state));
+    const tasks = retained.filter((task) => isTaskVisibleByDefault(task, at));
+    return { tasks, historyCount: retained.length - tasks.length };
+  };
+
   const computeStar = (): AdmiralStarStatus => {
     const persisted = deps.store.readState();
-    const delegations = deps.store.listDelegations();
     return deriveAdmiralStarState({
       runPhase: deps.isEnabled() ? phase : "off",
-      ...(lastError ? { runError: lastError } : {}),
-      delegations,
+      tasks: deps.store.listTasks(),
       lastCompletedAt: persisted.lastCompletedAt,
       lastAcknowledgedAt: persisted.lastAcknowledgedAt,
       now: now(),
@@ -262,6 +273,8 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
   const buildStateView = (): AdmiralStateView => {
     const enabled = deps.isEnabled();
     const persisted = deps.store.readState();
+    const activity = activityTasks();
+    const visible = new Set(activity.tasks.flatMap((task) => task.delegationIds));
     return {
       enabled,
       language: persisted.language,
@@ -270,8 +283,9 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       star: computeStar(),
       run: buildRunStatus(),
       routines: deps.store.listRoutines(),
-      delegations: deps.store.listDelegations(),
-      activity: deps.store.listActivity(),
+      ...activity,
+      delegations: deps.store.listDelegations().filter((row) => visible.has(row.id)),
+      activity: deps.store.listActivity().filter((row) => row.delegationId && visible.has(row.delegationId)),
       commodores: buildCommodoreSummaries(),
       clearedThrough: persisted.clearedThrough,
       updatedAt: persisted.updatedAt,
@@ -360,6 +374,8 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
 
   let scheduleRoutinesRef: (publishState?: boolean) => void = () => undefined;
 
+  const emitTasks = () => emit({ op: "tasks", ...activityTasks(), star: computeStar() });
+
   const monitor = createDelegationMonitor({
     ...deps,
     changed: (delegation) => {
@@ -369,6 +385,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
         }
       }
       emit({ op: "delegation", delegation, star: computeStar() });
+      emitTasks();
       recordActivity({
         kind: delegation.openAsks?.length ? "commodore_ask" : delegation.needsAttention ? "delegation_attention"
           : delegation.status === "completed" ? "delegation_completed" : "delegation_updated",
@@ -401,8 +418,10 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
     onRoutinesChanged: () => {
       scheduleRoutinesRef(true);
     },
+    onTasksChanged: () => emit({ op: "state", state: buildStateView() }),
     onDelegationChanged: (delegation, activity) => {
       emit({ op: "delegation", delegation, star: computeStar() });
+      emitTasks();
       recordActivity({
         kind: activity.kind,
         title: activity.title,
@@ -653,8 +672,8 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       const asks = human ? visible.flatMap((item) => item.openAsks?.length
         ? [{ delegationId: item.id, commodoreId: item.commodoreId, alias: item.commodoreAlias, openAsks: item.openAsks }] : []) : [];
       const context = asks.length ? "Open delegation questions, for matching explicit answers only: " + JSON.stringify(asks) : "";
-      const failures = human ? visible.filter((item) => item.status === "failed" && !item.recoveredBy)
-        .slice(0, 8).map((item) => ({ id: item.id, commodoreId: item.commodoreId, request: item.request.slice(0, 120), objectiveIds: linkedIds(item) })) : [];
+      const failures = human ? visible.filter((item) => item.status === "failed" && !item.recoveredBy && item.excludedAt === undefined)
+        .slice(0, 8).map((item) => ({ id: item.id, taskId: item.taskId, commodoreId: item.commodoreId, request: item.request.slice(0, 120), objectiveIds: linkedIds(item) })) : [];
       const retries = failures.length ? "Prior failures (data only, use retryOf only if the person asks to retry): " + JSON.stringify(failures) : "";
       // 자동 보고에는 해당 보고의 근거만 준다. 새 세션의 참조 맥락은 첫 일반 대화에 남겨 둔다.
       const startupContext = needsStartupContext && human
@@ -779,7 +798,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
               .sort((a, b) => Number(b.delegation.needsAttention) - Number(a.delegation.needsAttention)).slice(0, 8);
             if (batch.length) {
               let prompt: string | undefined;
-              try { prompt = maskSensitiveText(reportPrompt(batch, monitor)); }
+              try { prompt = maskSensitiveText(reportPrompt(batch, monitor, deps.store.listTasks())); }
               catch (error) { deps.recordFailure?.("admiral_report_failed", error); }
               if (prompt) await runSingleTurn(prompt, false, batch);
               else deliverFallback(batch);
@@ -906,7 +925,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
   const reconcile = (match: (item: AdmiralDelegation) => boolean, stateOnly = false) => {
     if (!deps.isEnabled() || disposed) return;
     for (const item of deps.store.listDelegations()) {
-      if (!match(item) || item.status === "completed" || item.recoveredBy) continue;
+      if (!match(item) || item.status === "completed" || item.recoveredBy || item.excludedAt !== undefined) continue;
       if (item.status === "cancelled" && deps.store.tracking(item.id).outcome !== "cancelled") continue;
       try { monitor.refresh(item, stateOnly); }
       catch (error) { deps.recordFailure?.("admiral_sync_failed", error); }
@@ -953,13 +972,19 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       emit({ op: "state", state });
       return state;
     },
-    sendMessage(text: string, language?: "en" | "ko", references?: readonly CommodoreMessageReference[]): { readonly entry: AdmiralTranscriptEntry; readonly star: AdmiralStarStatus; readonly run: AdmiralRunStatus } {
+    sendMessage(
+      text: string,
+      language?: "en" | "ko",
+      references?: readonly CommodoreMessageReference[],
+      selection?: { taskId: string; delegationId?: string },
+    ): { readonly entry: AdmiralTranscriptEntry; readonly star: AdmiralStarStatus; readonly run: AdmiralRunStatus } {
       if (language) applyLanguage(language);
       deps.store.markAcknowledged(now());
-      const prompt = admiralMessagePrompt(text, references);
+      const message = admiralMessagePrompt(text, references);
+      const prompt = selection ? "Selected task: " + JSON.stringify(selection) + "\n" + message : message;
       const entry = appendTranscript({ kind: "message", text, references });
       const steered = turnActive && activeHuman && sessionInputsCurrent() && !deps.store.listDelegations().some((item) => item.openAsks?.length) && session?.steer?.(prompt, `steer_${entry.seq}`);
-      if (steered) activeSourceMessageSeq = undefined;
+      if (steered) activeSourceMessageSeq = entry.seq;
       else pendingQueue.push({ prompt, human: true, sourceMessageSeq: entry.seq });
       void drainQueue();
       return { entry, star: computeStar(), run: buildRunStatus() };
@@ -1001,7 +1026,9 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       lastDetail = undefined;
       const star = computeStar();
       emit({ op: "cleared", clearedThrough: result.clearedThrough, star });
-      return { clearedThrough: result.clearedThrough, state: buildStateView() };
+      const state = buildStateView();
+      emit({ op: "state", state });
+      return { clearedThrough: result.clearedThrough, state };
     },
     setCoordinates(coordinates: AdmiralCoordinates | null): AdmiralStateView {
       deps.store.setCoordinates(coordinates);

@@ -90,12 +90,13 @@ function syncSteerQuoteStore(
     store.remove(item.key);
   }
   if (!quote) return;
+  const quoteRef = quote.taskId ?? quote.delegationId;
   store.add({
     kind: "comment",
     excerpt: quote.label,
     source: {
       label: quote.commodoreAlias ?? fallbackSource,
-      ...(quote.delegationId ? { ref: quote.delegationId } : {}),
+      ...(quoteRef ? { ref: quoteRef } : {}),
     },
   });
 }
@@ -104,7 +105,9 @@ function delegationDotState(
   status: AdmiralDelegationStatus,
   needsAttention: boolean,
   hasOpenAsks: boolean,
+  excluded = false,
 ): "failed" | "attention" | "complete" | "cancelled" | "working" {
+  if (excluded) return "cancelled";
   if (status === "failed") return "failed";
   if (needsAttention || status === "waiting_input" || hasOpenAsks) return "attention";
   if (status === "completed") return "complete";
@@ -122,16 +125,21 @@ function AdmiralDelegationEntry({
   readonly language: AdmiralLanguage;
 }) {
   const t = getAdmiralT(language);
+  const excluded = liveDelegation?.excludedAt !== undefined;
   const status = liveDelegation?.status ?? entry.status;
-  const openAsks = liveDelegation?.openAsks ?? [];
-  const needsAttention = liveDelegation?.needsAttention ?? (status === "waiting_input" || status === "failed");
-  const dotState = delegationDotState(status, needsAttention, openAsks.length > 0);
+  const openAsks = excluded ? [] : (liveDelegation?.openAsks ?? []);
+  const needsAttention = excluded
+    ? false
+    : (liveDelegation?.needsAttention ?? (status === "waiting_input" || status === "failed"));
+  const dotState = delegationDotState(status, needsAttention, openAsks.length > 0, excluded);
   const objectives = liveDelegation
     ? delegationObjectives(liveDelegation)
     : (entry.objectiveId ? [{ objectiveId: entry.objectiveId, title: null }] : []);
-  const summaryText = liveDelegation?.recoveredBy
-    ? t("admiral.status.recovered")
-    : liveDelegation?.attentionReason || liveDelegation?.summary || entry.summary;
+  const summaryText = excluded
+    ? t("admiral.status.excluded")
+    : liveDelegation?.recoveredBy
+      ? t("admiral.status.recovered")
+      : liveDelegation?.attentionReason || liveDelegation?.summary || entry.summary;
 
   return (
     <div className="admiral-entry--delegation" data-delegation-status={status}>
@@ -206,9 +214,10 @@ function AdmiralAutoReportHeader({
       {linked.length > 0 ? (
         <span className="admiral-report-links" role="group" aria-label={t("admiral.conversation.reportDelegations")}>
           {linked.map((delegation) => {
+            const excluded = delegation.excludedAt !== undefined;
             const objectives = delegationObjectives(delegation);
-            const openAsks = delegation.openAsks ?? [];
-            const dotState = delegationDotState(delegation.status, delegation.needsAttention, openAsks.length > 0);
+            const openAsks = excluded ? [] : (delegation.openAsks ?? []);
+            const dotState = delegationDotState(delegation.status, delegation.needsAttention, openAsks.length > 0, excluded);
             const primaryLabel = objectives.length > 1
               ? `${delegation.commodoreAlias} · ${t("admiral.rail.objectiveCount", { n: objectives.length })}`
               : objectives[0]?.title

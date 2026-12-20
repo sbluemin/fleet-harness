@@ -8,8 +8,7 @@ import { maskSensitiveText } from "./reports.js";
 import type { AdmiralStore, DelegationTracking } from "./store.js";
 
 export function linkedIds(item: AdmiralDelegation): string[] {
-  return item.objectives?.map((row) => row.objectiveId)
-    ?? (item.objectiveId && item.objectiveLinkSource === "explicit" ? [item.objectiveId] : []);
+  return item.objectives?.map((row) => row.objectiveId) ?? [];
 }
 
 export function objectiveSummary(row: AdmiralObjectiveDetail): AdmiralCommodoreObjectiveSummary {
@@ -45,7 +44,7 @@ export function createDelegationMonitor(deps: {
     // 같은 동기화 순회에서 앞선 재시도 성공이 이전 실패의 주의를 해제할 수 있다.
     item = store.getDelegation(item.id) ?? item;
     const saved = store.tracking(item.id);
-    if (item.recoveredBy || item.status === "completed" || (item.status === "cancelled" && saved.outcome !== "cancelled")) {
+    if (item.excludedAt !== undefined || item.recoveredBy || item.status === "completed" || (item.status === "cancelled" && saved.outcome !== "cancelled")) {
       return { delegation: item, commodorePhase: "idle", openAsks: [], replies: [], objectives: details(item) };
     }
     const read = deps.commodores.readCommodore(item.commodoreId, {
@@ -167,15 +166,15 @@ export function createDelegationMonitor(deps: {
       ...(issue && !settledAsk ? { issue } : {}),
       ...(important ? { pending: randomUUID() } : settledAsk ? {} : { pending: saved.pending, reportingTurn: saved.reportingTurn }),
     };
+    const objectivesChanged = JSON.stringify(item.objectives ?? []) !== JSON.stringify(objectiveRows);
     if (!changed && item.status === status && lastCheckedSeq === item.lastCheckedSeq
-      && JSON.stringify(item.objectives) === JSON.stringify(objectiveRows) && resultSeq === saved.resultSeq) return snapshot(item);
+      && !objectivesChanged && resultSeq === saved.resultSeq) return snapshot(item);
     const next = store.updateDelegation(item.id, {
       tracking, status, needsAttention, attentionReason: attentionReason ? maskSensitiveText(attentionReason) : null,
       openAsks, latestReply, latestReplyAt, lastCheckedSeq, objectives: objectiveRows,
-      ...(objectiveRows.length ? { objectiveLinkSource: "explicit" as const } : {}),
       objectiveId: objectiveRows[0]?.objectiveId, objectiveTitle: objectiveRows[0]?.title, evidence, summary: summary && maskSensitiveText(summary),
     })!;
-    if (changed || item.status !== status || item.latestReply !== next.latestReply) deps.changed(next);
+    if (changed || item.status !== status || item.latestReply !== next.latestReply || objectivesChanged) deps.changed(next);
     return snapshot(next);
   };
 

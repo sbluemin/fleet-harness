@@ -272,44 +272,283 @@
   background: var(--focus-face);
 }
 
-/* ── 3. 우측 활동 패널 (외곽 셸·섹션·행·상세 시트는 ObjectivePanelShell·ObjectiveStatusSection·CommandBoardCardSheet 공유) ── */
+/* ── 3. 우측 활동 패널 (태스크 → 사령관 → 목표 계층 · 상세 시트) ───────── */
 
-.side-bar-cluster-row > .admiral-unlinked-row-main {
-  grid-column: 1 / -1;
+.admiral-task-group {
   display: flex;
-  flex-direction: row;
-  align-items: center;
+  flex-direction: column;
+  padding: 6px 2px 8px;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.admiral-task-group:last-child {
+  border-bottom: 0;
+}
+
+.admiral-task-group.is-archived {
+  opacity: 0.78;
+}
+
+.admiral-task-head {
+  display: flex;
+  align-items: flex-start;
   gap: 8px;
   width: 100%;
   min-width: 0;
-  padding: 6px 8px;
+  padding: 6px 6px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-primary);
   text-align: left;
+  cursor: pointer;
+  outline: none;
+  transition: background 140ms ease;
 }
 
-.admiral-unlinked-row-text {
+.admiral-task-head:hover { background: var(--wash-hover); }
+.admiral-task-head:focus-visible { background: var(--focus-face); }
+
+.admiral-task-emoji-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.admiral-task-emoji {
+  font-size: var(--t-base);
+  line-height: 1;
+}
+
+.admiral-task-status-pin {
+  position: absolute;
+  right: -1px;
+  bottom: -1px;
+  width: 7px;
+  height: 7px;
+  box-shadow: 0 0 0 1.5px var(--surface-panel);
+}
+
+.admiral-task-head-text {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  min-width: 0;
   flex: 1;
+  min-width: 0;
 }
 
-.admiral-unlinked-row-title {
+.admiral-task-title-line {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.admiral-task-title {
   font-size: var(--t-sm);
   font-weight: var(--weight-medium, 500);
   color: var(--text-primary);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  min-width: 0;
 }
 
-.admiral-unlinked-row-sub {
+.admiral-task-time {
+  font-size: var(--t-xs);
+  color: var(--text-tertiary);
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.admiral-task-desc {
   font-size: var(--t-xs);
   color: var(--text-secondary);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+.admiral-task-tree {
+  list-style: none;
+  margin: 2px 0 0 17px;
+  padding: 2px 0 0 12px;
+  border-left: 1px solid var(--hairline);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.admiral-task-branch {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.admiral-task-commodore-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+
+.admiral-task-commodore-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 6px;
+  margin-left: -6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium, 500);
+  cursor: pointer;
+  outline: none;
+  min-width: 0;
+  flex-shrink: 0;
+}
+
+.admiral-task-commodore-link:hover { background: var(--wash-hover); }
+.admiral-task-commodore-link:focus-visible { background: var(--focus-face); }
+
+.admiral-task-commodore-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.admiral-task-direct-preview {
+  flex: 1;
+  min-width: 0;
+  padding: 2px 4px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: var(--t-xs);
+  text-align: right;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+  outline: none;
+}
+
+.admiral-task-direct-preview:hover { background: var(--wash-hover); color: var(--text-primary); }
+.admiral-task-direct-preview:focus-visible { background: var(--focus-face); }
+
+.admiral-task-decide-btn {
+  padding: 2px 7px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--warn-glow);
+  color: var(--warn-ink);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium, 500);
+  cursor: pointer;
+  outline: none;
+  flex-shrink: 0;
+}
+
+.admiral-task-decide-btn:hover { background: var(--wash-hover); }
+.admiral-task-decide-btn:focus-visible { background: var(--focus-face); }
+
+.admiral-task-objectives {
+  list-style: none;
+  margin: 0 0 0 8px;
+  padding: 0 0 0 10px;
+  border-left: 1px solid var(--hairline);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.admiral-task-objective-item {
+  min-width: 0;
+}
+
+.admiral-task-objective-link {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  padding: 3px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: var(--t-xs);
+  text-align: left;
+  cursor: pointer;
+  outline: none;
+}
+
+.admiral-task-objective-link:hover { background: var(--wash-hover); color: var(--text-primary); }
+.admiral-task-objective-link:focus-visible { background: var(--focus-face); }
+
+.admiral-task-objective-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.admiral-task-objective-progress {
+  font-size: var(--t-xs);
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.admiral-panel-empty-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.admiral-older-footer {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  margin-top: 12px;
+  padding: 10px 6px 4px;
+  border-top: 1px solid var(--hairline);
+}
+
+.admiral-older-footer-note {
+  font-size: var(--t-xs);
+  color: var(--text-tertiary);
+}
+
+.admiral-history-search-btn {
+  padding: 3px 6px;
+  margin-left: -6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium, 500);
+  cursor: pointer;
+  outline: none;
+}
+
+.admiral-history-search-btn:hover { background: var(--wash-hover); color: var(--text-primary); }
+.admiral-history-search-btn:focus-visible { background: var(--focus-face); }
 
 .admiral-rail-status-dot {
   width: 8px;
@@ -340,13 +579,121 @@
 }
 
 .admiral-sheet-item {
-  padding: 6px 0;
+  padding: 8px 0;
   border-bottom: 1px solid var(--hairline);
 }
 
 .admiral-sheet-item:last-child { border-bottom: 0; }
 
 .admiral-sheet-item-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.admiral-sheet-branch-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+
+.admiral-sheet-branch-status {
+  font-size: var(--t-xs);
+  color: var(--text-tertiary);
+  flex-shrink: 0;
+}
+
+.admiral-sheet-branch-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.admiral-sheet-results {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.admiral-sheet-result-entry {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.admiral-sheet-result-entry.is-excluded {
+  opacity: 0.78;
+}
+
+.admiral-sheet-excluded-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.admiral-sheet-excluded-tag {
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium, 500);
+  color: var(--text-tertiary);
+}
+
+.admiral-sheet-branch-copy {
+  margin: 0;
+  font-size: var(--t-xs);
+  color: var(--text-primary);
+  line-height: 1.5;
+}
+
+.admiral-sheet-sublist {
+  list-style: none;
+  margin: 6px 0 0 6px;
+  padding: 0 0 0 10px;
+  border-left: 1px solid var(--hairline);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.admiral-sheet-subitem {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.admiral-source-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.admiral-source-quote {
+  margin: 0;
+  padding: 2px 0 2px 10px;
+  border-left: 2px solid var(--hairline);
+}
+
+.admiral-source-quote-text {
+  margin: 0;
+  font-size: var(--t-xs);
+  color: var(--text-secondary);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.admiral-source-quote-meta {
+  margin-top: 2px;
+  font-size: var(--t-xs);
+  color: var(--text-tertiary);
+}
+
+.admiral-source-unloaded {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -500,7 +847,12 @@
 
 @media (forced-colors: active) {
   .admiral-sidebar-entry:focus-visible,
-  .admiral-unlinked-row-main:focus-visible,
+  .admiral-task-head:focus-visible,
+  .admiral-task-commodore-link:focus-visible,
+  .admiral-task-direct-preview:focus-visible,
+  .admiral-task-decide-btn:focus-visible,
+  .admiral-task-objective-link:focus-visible,
+  .admiral-history-search-btn:focus-visible,
   .admiral-report-link:focus-visible,
   .admiral-report-decide:focus-visible,
   .admiral-sheet-item-action:focus-visible {

@@ -54,6 +54,7 @@ export function collectAdmiralAskItems(delegations: readonly AdmiralDelegation[]
   const out: AdmiralAskItem[] = [];
   const seen = new Set<string>();
   for (const delegation of delegations) {
+    if (delegation.excludedAt !== undefined) continue;
     const asks = delegation.openAsks;
     if (!asks || asks.length === 0) continue;
     for (const ask of asks) {

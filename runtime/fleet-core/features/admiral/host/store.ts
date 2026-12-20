@@ -3,7 +3,9 @@ import fs from "node:fs";
 import path from "node:path";
 
 import {
+  ADMIRAL_TASK_RECENT_MS,
   EMPTY_ADMIRAL_RUN_TOTALS,
+  isTaskVisibleByDefault,
   MAX_ADMIRAL_ACTIVITY,
   MAX_ADMIRAL_DELEGATIONS,
   MAX_ADMIRAL_ROUTINES,
@@ -17,11 +19,25 @@ import {
   type AdmiralRoutine,
   type AdmiralRoutineInput,
   type AdmiralRunTotals,
+  type AdmiralTask,
+  type AdmiralTaskMetadata,
   type AdmiralTranscriptEntry,
   type AdmiralTranscriptInput,
   type AdmiralTranscriptPage,
 } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import { commodoreRoutineSchema, routineInputSchema } from "../../commodore/host/schemas/types.js";
+import {
+  deriveAdmiralTask,
+  isDelegationUnresolved,
+  isExistingTaskRef,
+  isTaskUnresolved,
+  normalizeSourceMessageSeqs,
+  normalizeTaskMetadata,
+  normalizeTaskMetadataPatch,
+  normalizeTaskTitleKey,
+  type AdmiralDelegationTaskInput,
+  type PersistedAdmiralTask,
+} from "./tasks.js";
 
 /**
  * Admiral 영속 상태 저장소 — `<consoleDataDir>/admiral/` 단일 소유자.
@@ -29,7 +45,7 @@ import { commodoreRoutineSchema, routineInputSchema } from "../../commodore/host
  * ```
  * admiral/state.json         언어·좌표·누적 셈·완료/확인 시각
  * admiral/transcript.jsonl   Admiral 1급 대화 원장 (seq 단조 증가)
- * admiral/delegations.json   사령관 위임 원장 (진행 상태·주의 여부·결과·근거)
+ * admiral/tasks.json         태스크·사령관 위임·보고 추적 통합 원장 (단일 원자 저장)
  * admiral/activity.json      우측 활동 레일 최근 사건 목록
  * admiral/routines.json      제독 루틴 목록 (정기/일회성 실행 일정)
  * ```
@@ -62,7 +78,14 @@ export interface DelegationTracking {
   readonly answeredDuringTurn?: boolean;
 }
 
+export interface ScopeExclusion {
+  readonly failedIds: readonly string[];
+  readonly messageSeq: number;
+}
+
 export interface CreateAdmiralDelegationInput {
+  readonly task: AdmiralDelegationTaskInput;
+  readonly exclusion?: ScopeExclusion;
   readonly retryOf?: string;
   readonly id?: string;
   readonly objectives?: AdmiralDelegation["objectives"];
@@ -72,7 +95,6 @@ export interface CreateAdmiralDelegationInput {
   readonly theaterLabel?: string;
   readonly objectiveId?: string;
   readonly objectiveTitle?: string;
-  readonly objectiveLinkSource?: "explicit" | "legacy";
   readonly request: string;
   readonly status?: AdmiralDelegationStatus;
   readonly needsAttention?: boolean;
@@ -97,7 +119,6 @@ export interface UpdateAdmiralDelegationInput {
   readonly latestReplyAt?: number;
   readonly objectiveId?: string;
   readonly objectiveTitle?: string;
-  readonly objectiveLinkSource?: "explicit" | "legacy";
   readonly transcriptSeq?: number;
   readonly lastCheckedSeq?: number;
   readonly evidence?: readonly AdmiralDelegationEvidence[];
@@ -147,7 +168,7 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
   const dir = path.join(options.consoleDataDir, "admiral");
   const stateFile = path.join(dir, "state.json");
   const transcriptFile = path.join(dir, "transcript.jsonl");
-  const delegationsFile = path.join(dir, "delegations.json");
+  const tasksFile = path.join(dir, "tasks.json");
   const activityFile = path.join(dir, "activity.json");
   const routinesFile = path.join(dir, "routines.json");
 
@@ -213,16 +234,85 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
   };
 
   const tracking = new Map<string, DelegationTracking>();
-  const loadDelegations = (): AdmiralDelegation[] => {
-    const raw = readJsonSafe<{ version?: number; delegations?: unknown; tracking?: Record<string, DelegationTracking> }>(delegationsFile);
-    if (!raw || raw.version !== STATE_VERSION || !Array.isArray(raw.delegations)) return [];
-    for (const [id, saved] of Object.entries(raw.tracking ?? {})) {
-      if (saved && typeof saved === "object") tracking.set(id, saved);
+  const loadLedger = (): { tasks: PersistedAdmiralTask[]; delegations: AdmiralDelegation[] } => {
+    const raw = readJsonSafe<{
+      version?: number;
+      tasks?: unknown;
+      delegations?: unknown;
+      tracking?: Record<string, DelegationTracking>;
+    }>(tasksFile);
+    if (!raw || raw.version !== STATE_VERSION || !Array.isArray(raw.tasks) || !Array.isArray(raw.delegations)) {
+      return { tasks: [], delegations: [] };
     }
-    return raw.delegations.filter(
-      (item): item is AdmiralDelegation =>
-        typeof item === "object" && item !== null && typeof (item as AdmiralDelegation).id === "string" && typeof (item as AdmiralDelegation).commodoreId === "string",
-    );
+    const loadedTasks: PersistedAdmiralTask[] = [];
+    const taskIds = new Set<string>();
+    for (const item of raw.tasks) {
+      if (typeof item !== "object" || item === null) continue;
+      const candidate = item as Partial<PersistedAdmiralTask>;
+      if (
+        typeof candidate.id !== "string"
+        || !candidate.id
+        || taskIds.has(candidate.id)
+        || typeof candidate.title !== "string"
+        || typeof candidate.description !== "string"
+        || typeof candidate.emoji !== "string"
+        || typeof candidate.createdAt !== "number"
+        || !Number.isFinite(candidate.createdAt)
+        || typeof candidate.updatedAt !== "number"
+        || !Number.isFinite(candidate.updatedAt)
+      ) {
+        continue;
+      }
+      const meta = normalizeTaskMetadata({
+        title: candidate.title,
+        description: candidate.description,
+        emoji: candidate.emoji,
+      });
+      if (!meta) continue;
+      taskIds.add(candidate.id);
+      loadedTasks.push({
+        id: candidate.id,
+        ...meta,
+        sourceMessageSeqs: Array.isArray(candidate.sourceMessageSeqs)
+          ? normalizeSourceMessageSeqs(candidate.sourceMessageSeqs)
+          : [],
+        createdAt: candidate.createdAt,
+        updatedAt: candidate.updatedAt,
+        ...(typeof candidate.archivedAt === "number" && Number.isFinite(candidate.archivedAt)
+          ? { archivedAt: candidate.archivedAt }
+          : {}),
+        ...(candidate.lastStatus === "closed" || candidate.lastStatus === "completed" || candidate.lastStatus === "cancelled"
+          ? { lastStatus: candidate.lastStatus }
+          : {}),
+        ...(typeof candidate.completedAt === "number" && Number.isFinite(candidate.completedAt)
+          ? { completedAt: candidate.completedAt }
+          : {}),
+      });
+    }
+    const loadedDelegations: AdmiralDelegation[] = [];
+    const delegationIds = new Set<string>();
+    for (const item of raw.delegations) {
+      if (typeof item !== "object" || item === null) continue;
+      const candidate = item as Partial<AdmiralDelegation>;
+      if (
+        typeof candidate.id !== "string"
+        || !candidate.id
+        || delegationIds.has(candidate.id)
+        || typeof candidate.commodoreId !== "string"
+        || typeof candidate.taskId !== "string"
+        || !taskIds.has(candidate.taskId)
+      ) {
+        continue;
+      }
+      delegationIds.add(candidate.id);
+      loadedDelegations.push(candidate as AdmiralDelegation);
+    }
+    for (const [id, saved] of Object.entries(raw.tracking ?? {})) {
+      if (delegationIds.has(id) && saved && typeof saved === "object") {
+        tracking.set(id, saved);
+      }
+    }
+    return { tasks: loadedTasks, delegations: loadedDelegations };
   };
 
   const loadActivity = (): AdmiralActivityItem[] => {
@@ -248,23 +338,109 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
   let state = loadState();
   let transcript = loadTranscript();
   let lastSeq = transcript.reduce((max, entry) => Math.max(max, entry.seq), state.clearedThrough);
-  let delegations = loadDelegations();
+  const initialLedger = loadLedger();
+  let tasks = initialLedger.tasks;
+  let delegations = initialLedger.delegations;
+  let cachedTasks: readonly AdmiralTask[] | null = null;
   let activity = loadActivity();
   let routines = loadRoutines();
+
+  const groupDelegationsByTask = (): Map<string, AdmiralDelegation[]> => {
+    const grouped = new Map<string, AdmiralDelegation[]>();
+    for (const item of delegations) {
+      const bucket = grouped.get(item.taskId);
+      if (bucket) bucket.push(item);
+      else grouped.set(item.taskId, [item]);
+    }
+    return grouped;
+  };
 
   const persistState = (next: AdmiralPersistedState) => {
     state = next;
     writeFileAtomic(stateFile, JSON.stringify(state, null, 2));
   };
 
-  const persistDelegations = () => {
+  const persistLedger = () => {
+    cachedTasks = null;
+    const at = now();
     if (delegations.length > MAX_ADMIRAL_DELEGATIONS) {
-      const removable = delegations.filter((item) => !tracking.get(item.id)?.pending && (item.status === "completed" || item.status === "cancelled" || item.recoveredBy));
-      const expired = new Set(removable.slice(0, delegations.length - MAX_ADMIRAL_DELEGATIONS).map((item) => item.id));
-      delegations = delegations.filter((item) => !expired.has(item.id));
-      for (const id of expired) tracking.delete(id);
+      const ownedByTask = groupDelegationsByTask();
+      // 부분 위임만 삭제하면 태스크의 실제 상태·결과가 왜곡되므로 태스크 단위로만 위임을 정리한다.
+      // 태스크 자체의 제목·설명·종결 요약은 검색 기록 유지를 위해 삭제하지 않는다.
+      const removableTaskCandidates: {
+        readonly record: PersistedAdmiralTask;
+        readonly view: AdmiralTask;
+        readonly items: readonly AdmiralDelegation[];
+      }[] = [];
+      for (const record of tasks) {
+        const items = ownedByTask.get(record.id);
+        if (!items?.length) continue;
+        const view = deriveAdmiralTask(record, items);
+        if (isTaskUnresolved(view)) continue;
+        if (items.some((item) => tracking.get(item.id)?.pending || isDelegationUnresolved(item))) continue;
+        if (isTaskVisibleByDefault(view, at)) continue;
+        if (view.completedAt !== undefined && at - view.completedAt < ADMIRAL_TASK_RECENT_MS) continue;
+        if (items.some((item) => at - (item.completedAt ?? item.updatedAt) < ADMIRAL_TASK_RECENT_MS)) continue;
+        removableTaskCandidates.push({ record, view, items });
+      }
+      removableTaskCandidates.sort((a, b) => {
+        const archivedA = a.record.archivedAt !== undefined ? 1 : 0;
+        const archivedB = b.record.archivedAt !== undefined ? 1 : 0;
+        if (archivedA !== archivedB) return archivedB - archivedA;
+        const settledA = a.view.completedAt ?? a.view.updatedAt;
+        const settledB = b.view.completedAt ?? b.view.updatedAt;
+        return settledA - settledB || a.record.createdAt - b.record.createdAt;
+      });
+
+      const prunedTaskViews = new Map<string, AdmiralTask>();
+      const expiredDelegationIds = new Set<string>();
+      let remainingDelegations = delegations.length;
+      for (const candidate of removableTaskCandidates) {
+        if (remainingDelegations <= MAX_ADMIRAL_DELEGATIONS) break;
+        prunedTaskViews.set(candidate.record.id, candidate.view);
+        for (const item of candidate.items) {
+          expiredDelegationIds.add(item.id);
+        }
+        remainingDelegations -= candidate.items.length;
+      }
+
+      if (expiredDelegationIds.size > 0) {
+        tasks = tasks.map((record) => {
+          const view = prunedTaskViews.get(record.id);
+          if (!view) return record;
+          return {
+            ...record,
+            sourceMessageSeqs: view.sourceMessageSeqs,
+            lastStatus: view.status,
+            ...(view.completedAt !== undefined ? { completedAt: view.completedAt } : {}),
+          };
+        });
+        delegations = delegations.filter((item) => !expiredDelegationIds.has(item.id));
+        for (const id of expiredDelegationIds) tracking.delete(id);
+      }
     }
-    writeFileAtomic(delegationsFile, JSON.stringify({ version: STATE_VERSION, delegations, tracking: Object.fromEntries(tracking) }, null, 2));
+    writeFileAtomic(
+      tasksFile,
+      JSON.stringify({ version: STATE_VERSION, tasks, delegations, tracking: Object.fromEntries(tracking) }, null, 2),
+    );
+  };
+
+  // 실제 결과나 실행을 변경하지 않는다. 같은 원장 쓰기에서 미전달 실패 알림만 함께 해제한다.
+  const excludeFailures = (taskId: string, exclusion: ScopeExclusion, at: number) => {
+    const ids = new Set(exclusion.failedIds);
+    if (!transcript.some((entry) => entry.kind === "message" && entry.seq === exclusion.messageSeq && entry.seq > state.clearedThrough)) {
+      throw new Error("invalid_scope_change");
+    }
+    const rows = delegations.filter((item) => ids.has(item.id));
+    if (!ids.size || rows.length !== ids.size || rows.some((item) => item.taskId !== taskId || item.status !== "failed"
+      || item.recoveredBy || item.excludedAt !== undefined || item.openAsks?.length || item.sourceMessageSeq === exclusion.messageSeq)) {
+      throw new Error("invalid_scope_change");
+    }
+    delegations = delegations.map((item) => {
+      if (!ids.has(item.id)) return item;
+      tracking.delete(item.id);
+      return { ...item, excludedAt: at, excludedByMessageSeq: exclusion.messageSeq, needsAttention: false, updatedAt: at };
+    });
   };
 
   const persistActivity = () => {
@@ -352,9 +528,12 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
       }
       return entry;
     },
-    transcriptRead(query?: { readonly limit?: number; readonly before?: number }): AdmiralTranscriptPage {
+    transcriptRead(query?: { readonly limit?: number; readonly before?: number; readonly taskId?: string }): AdmiralTranscriptPage {
       const limit = Math.min(Math.max(query?.limit ?? 50, 1), MAX_ADMIRAL_TRANSCRIPT_PAGE);
-      const visible = transcript.filter((entry) => entry.seq > state.clearedThrough && (query?.before === undefined || entry.seq < query.before));
+      const sources = query?.taskId ? new Set(this.getTask(query.taskId)?.sourceMessageSeqs) : null;
+      const visible = transcript.filter((entry) => entry.seq > state.clearedThrough
+        && (query?.before === undefined || entry.seq < query.before)
+        && (!sources || (entry.kind === "message" && sources.has(entry.seq))));
       const hasMore = visible.length > limit;
       const entries = hasMore ? visible.slice(-limit) : visible;
       return { entries, hasMore, clearedThrough: state.clearedThrough };
@@ -397,12 +576,172 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
         const { pending, reportingTurn: _previous, ...rest } = saved;
         tracking.set(delegation.id, turnId ? { ...rest, pending, reportingTurn: turnId } : rest);
       }
-      persistDelegations();
+      persistLedger();
     },
     recoverReports() {
       const delivered = new Set(transcript.flatMap((entry) => entry.kind === "text" && entry.reportDelegationIds && entry.turnId ? [entry.turnId] : []));
       const recovered = this.pendingReports().filter(({ delegation }) => delivered.has(tracking.get(delegation.id)?.reportingTurn ?? ""));
       if (recovered.length) this.markReporting(recovered);
+    },
+    validateTaskInput(task: AdmiralDelegationTaskInput): { readonly ok: true } | { readonly ok: false; readonly error: "unknown_task" | "invalid_task" } {
+      if (isExistingTaskRef(task)) {
+        if (task.emoji !== undefined && !normalizeTaskMetadataPatch({ emoji: task.emoji })) {
+          return { ok: false, error: "invalid_task" };
+        }
+        const refId = task.id;
+        return tasks.some((item) => item.id === refId)
+          ? { ok: true }
+          : { ok: false, error: "unknown_task" };
+      }
+      return normalizeTaskMetadata(task) ? { ok: true } : { ok: false, error: "invalid_task" };
+    },
+    listTasks(): readonly AdmiralTask[] {
+      if (cachedTasks) return cachedTasks;
+      const ownedByTask = groupDelegationsByTask();
+      cachedTasks = tasks
+        .map((record) => deriveAdmiralTask(record, ownedByTask.get(record.id) ?? []))
+        .sort((a, b) => b.updatedAt - a.updatedAt || b.createdAt - a.createdAt || a.id.localeCompare(b.id));
+      return cachedTasks;
+    },
+    getTask(taskId: string): AdmiralTask | null {
+      const record = tasks.find((item) => item.id === taskId);
+      return record ? deriveAdmiralTask(record, delegations) : null;
+    },
+    updateTask(taskId: string, patch: Partial<AdmiralTaskMetadata>, exclusion?: ScopeExclusion): AdmiralTask {
+      const index = tasks.findIndex((item) => item.id === taskId);
+      if (index === -1) throw new Error("unknown_task");
+      const normalized = normalizeTaskMetadataPatch(patch);
+      if (!normalized && (!exclusion || Object.keys(patch).length)) throw new Error("invalid_task");
+      const at = now();
+      if (exclusion) excludeFailures(taskId, exclusion, at);
+      const updated: PersistedAdmiralTask = {
+        ...tasks[index]!,
+        ...normalized,
+        updatedAt: at,
+      };
+      tasks[index] = updated;
+      persistLedger();
+      return deriveAdmiralTask(updated, delegations);
+    },
+    archiveTask(taskId: string, archived: boolean): AdmiralTask {
+      const index = tasks.findIndex((item) => item.id === taskId);
+      if (index === -1) throw new Error("unknown_task");
+      const current = tasks[index]!;
+      const view = deriveAdmiralTask(current, delegations);
+      if (archived && isTaskUnresolved(view)) throw new Error("task_not_archivable");
+      const at = now();
+      const { archivedAt: _drop, ...rest } = current;
+      const updated: PersistedAdmiralTask = archived
+        ? { ...rest, archivedAt: current.archivedAt ?? at, updatedAt: at }
+        : { ...rest, updatedAt: at };
+      tasks[index] = updated;
+      persistLedger();
+      return deriveAdmiralTask(updated, delegations);
+    },
+    mergeTasks(
+      targetTaskId: string,
+      sourceTaskIds: readonly string[],
+      patch?: Partial<AdmiralTaskMetadata>,
+    ): AdmiralTask {
+      const uniqueSources = [...new Set(sourceTaskIds)].filter((id) => id !== targetTaskId);
+      if (uniqueSources.length === 0) throw new Error("invalid_task_merge");
+      const targetIndex = tasks.findIndex((item) => item.id === targetTaskId);
+      if (targetIndex === -1) throw new Error("unknown_task");
+      const sourceSet = new Set(uniqueSources);
+      const sourceRecords = tasks.filter((item) => sourceSet.has(item.id));
+      if (sourceRecords.length !== uniqueSources.length) throw new Error("unknown_task");
+      const normalizedPatch = patch !== undefined ? normalizeTaskMetadataPatch(patch) : undefined;
+      if (patch !== undefined && !normalizedPatch) throw new Error("invalid_task");
+
+      const at = now();
+      delegations = delegations.map((item) => (
+        sourceSet.has(item.taskId) ? { ...item, taskId: targetTaskId } : item
+      ));
+      const targetCurrent = tasks[targetIndex]!;
+      const mergedSeqs = normalizeSourceMessageSeqs([
+        ...targetCurrent.sourceMessageSeqs,
+        ...sourceRecords.flatMap((record) => record.sourceMessageSeqs),
+        ...delegations.filter((item) => item.taskId === targetTaskId).map((item) => item.sourceMessageSeq),
+      ]);
+      const { archivedAt: currentArchivedAt, lastStatus: _dropStatus, completedAt: _dropCompleted, ...targetRest } = targetCurrent;
+      const candidate: PersistedAdmiralTask = {
+        ...targetRest,
+        ...(normalizedPatch ?? {}),
+        sourceMessageSeqs: mergedSeqs,
+        updatedAt: at,
+        ...(currentArchivedAt !== undefined ? { archivedAt: currentArchivedAt } : {}),
+      };
+      const mergedView = deriveAdmiralTask(candidate, delegations);
+      const nextTarget: PersistedAdmiralTask = isTaskUnresolved(mergedView) && candidate.archivedAt !== undefined
+        ? (({ archivedAt: _clear, ...clean }) => clean)(candidate)
+        : candidate;
+      tasks = tasks
+        .filter((record) => !sourceSet.has(record.id))
+        .map((record) => (record.id === targetTaskId ? nextTarget : record));
+      persistLedger();
+      return deriveAdmiralTask(nextTarget, delegations);
+    },
+    splitTask(
+      sourceTaskId: string,
+      delegationIds: readonly string[],
+      nextTask: AdmiralTaskMetadata,
+    ): { readonly source: AdmiralTask; readonly created: AdmiralTask } {
+      const sourceIndex = tasks.findIndex((item) => item.id === sourceTaskId);
+      if (sourceIndex === -1) throw new Error("unknown_task");
+      const meta = normalizeTaskMetadata(nextTask);
+      if (!meta) throw new Error("invalid_task");
+
+      const moveSet = new Set(delegationIds);
+      const owned = delegations.filter((item) => item.taskId === sourceTaskId);
+      const ownedIds = new Set(owned.map((item) => item.id));
+      if (moveSet.size === 0 || moveSet.size >= owned.length) throw new Error("invalid_task_split");
+      for (const id of moveSet) {
+        if (!ownedIds.has(id)) throw new Error("invalid_task_split");
+      }
+      // 재시도 체인(retryOf / recoveredBy)은 서로 다른 태스크로 분리할 수 없다.
+      for (const item of owned) {
+        if (item.retryOf && ownedIds.has(item.retryOf) && moveSet.has(item.id) !== moveSet.has(item.retryOf)) {
+          throw new Error("invalid_task_split");
+        }
+        if (item.recoveredBy && ownedIds.has(item.recoveredBy) && moveSet.has(item.id) !== moveSet.has(item.recoveredBy)) {
+          throw new Error("invalid_task_split");
+        }
+      }
+
+      const at = now();
+      const createdId = `task_${randomUUID()}`;
+      const movedDelegations = owned.filter((item) => moveSet.has(item.id));
+      const remainingDelegations = owned.filter((item) => !moveSet.has(item.id));
+      delegations = delegations.map((item) => (
+        moveSet.has(item.id) ? { ...item, taskId: createdId } : item
+      ));
+
+      const createdRecord: PersistedAdmiralTask = {
+        id: createdId,
+        ...meta,
+        sourceMessageSeqs: normalizeSourceMessageSeqs(movedDelegations.map((item) => item.sourceMessageSeq)),
+        createdAt: at,
+        updatedAt: at,
+      };
+      const sourceCurrent = tasks[sourceIndex]!;
+      const { lastStatus: _dropStatus, completedAt: _dropCompleted, ...sourceRest } = sourceCurrent;
+      const sourceCandidate: PersistedAdmiralTask = {
+        ...sourceRest,
+        sourceMessageSeqs: normalizeSourceMessageSeqs(remainingDelegations.map((item) => item.sourceMessageSeq)),
+        updatedAt: at,
+      };
+      const sourceView = deriveAdmiralTask(sourceCandidate, delegations);
+      const updatedSource: PersistedAdmiralTask = isTaskUnresolved(sourceView) && sourceCandidate.archivedAt !== undefined
+        ? (({ archivedAt: _clear, ...clean }) => clean)(sourceCandidate)
+        : sourceCandidate;
+
+      tasks[sourceIndex] = updatedSource;
+      tasks.push(createdRecord);
+      persistLedger();
+      return {
+        source: deriveAdmiralTask(updatedSource, delegations),
+        created: deriveAdmiralTask(createdRecord, delegations),
+      };
     },
     listDelegations(): readonly AdmiralDelegation[] {
       return [...delegations].sort((a, b) => b.updatedAt - a.updatedAt);
@@ -412,8 +751,65 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
     },
     createDelegation(input: CreateAdmiralDelegationInput): AdmiralDelegation {
       const at = now();
+      if (input.id && delegations.some((item) => item.id === input.id)) {
+        throw new Error("duplicate_delegation");
+      }
+      const priorRetry = input.retryOf ? delegations.find((item) => item.id === input.retryOf) : undefined;
+      if (input.retryOf && !priorRetry) {
+        throw new Error("invalid_retry");
+      }
+
+      let taskId: string;
+      if (isExistingTaskRef(input.task)) {
+        const refId = input.task.id;
+        const existingIndex = tasks.findIndex((item) => item.id === refId);
+        if (existingIndex === -1) throw new Error("unknown_task");
+        if (priorRetry && priorRetry.taskId !== refId) throw new Error("invalid_retry");
+        if (input.exclusion) excludeFailures(refId, input.exclusion, at);
+        const existing = tasks[existingIndex]!;
+        const { archivedAt: _unarchive, lastStatus: _dropStatus, completedAt: _dropCompleted, ...rest } = existing;
+        tasks[existingIndex] = {
+          ...rest,
+          ...normalizeTaskMetadataPatch(input.task),
+          sourceMessageSeqs: normalizeSourceMessageSeqs([...existing.sourceMessageSeqs, input.sourceMessageSeq]),
+          updatedAt: at,
+        };
+        taskId = existing.id;
+      } else {
+        if (priorRetry) throw new Error("invalid_retry");
+        const meta = normalizeTaskMetadata(input.task);
+        if (!meta) throw new Error("invalid_task");
+        const matchedIndex = input.sourceMessageSeq !== undefined
+          ? tasks.findIndex(
+            (item) => item.sourceMessageSeqs.includes(input.sourceMessageSeq!)
+              && normalizeTaskTitleKey(item.title) === normalizeTaskTitleKey(meta.title),
+          )
+          : -1;
+        if (matchedIndex !== -1) {
+          const existing = tasks[matchedIndex]!;
+          const { archivedAt: _unarchive, lastStatus: _dropStatus, completedAt: _dropCompleted, ...rest } = existing;
+          tasks[matchedIndex] = {
+            ...rest,
+            sourceMessageSeqs: normalizeSourceMessageSeqs([...existing.sourceMessageSeqs, input.sourceMessageSeq]),
+            updatedAt: at,
+          };
+          taskId = existing.id;
+        } else {
+          const createdTask: PersistedAdmiralTask = {
+            id: `task_${randomUUID()}`,
+            ...meta,
+            sourceMessageSeqs: normalizeSourceMessageSeqs([input.sourceMessageSeq]),
+            createdAt: at,
+            updatedAt: at,
+          };
+          tasks.push(createdTask);
+          taskId = createdTask.id;
+        }
+      }
+
       const delegation: AdmiralDelegation = {
         id: input.id ?? randomUUID(),
+        taskId,
         ...(input.retryOf ? { retryOf: input.retryOf } : {}),
         ...(input.objectives ? { objectives: input.objectives } : {}),
         commodoreId: input.commodoreId,
@@ -422,7 +818,6 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
         ...(input.theaterLabel ? { theaterLabel: input.theaterLabel } : {}),
         ...(input.objectiveId ? { objectiveId: input.objectiveId } : {}),
         ...(input.objectiveTitle ? { objectiveTitle: input.objectiveTitle } : {}),
-        ...(input.objectiveLinkSource ? { objectiveLinkSource: input.objectiveLinkSource } : {}),
         request: clipText(input.request, 2_000),
         status: input.status ?? "working",
         needsAttention: input.needsAttention ?? false,
@@ -437,7 +832,7 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
         updatedAt: at,
       };
       delegations.push(delegation);
-      persistDelegations();
+      persistLedger();
       persistState({
         ...state,
         runTotals: { ...state.runTotals, delegations: state.runTotals.delegations + 1 },
@@ -452,7 +847,7 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
       const at = now();
       const nextStatus = patch.status ?? current.status;
       const { completedAt: previousCompletedAt, ...base } = current;
-      const completedAt = nextStatus === "completed" ? (previousCompletedAt ?? at) : undefined;
+      const completedAt = nextStatus === "completed" || nextStatus === "cancelled" ? (previousCompletedAt ?? at) : undefined;
       const next: AdmiralDelegation = {
         ...base,
         ...(patch.objectives ? { objectives: patch.objectives } : {}),
@@ -465,7 +860,6 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
         ...(patch.latestReply !== undefined ? { latestReply: clipText(patch.latestReply, 2_000) } : {}),
         ...(patch.objectiveId !== undefined ? { objectiveId: patch.objectiveId } : {}),
         ...(patch.objectiveTitle !== undefined ? { objectiveTitle: patch.objectiveTitle } : {}),
-        ...(patch.objectiveLinkSource !== undefined ? { objectiveLinkSource: patch.objectiveLinkSource } : {}),
         ...(patch.transcriptSeq !== undefined ? { transcriptSeq: patch.transcriptSeq } : {}),
         ...(patch.lastCheckedSeq !== undefined ? { lastCheckedSeq: patch.lastCheckedSeq } : {}),
         ...(patch.evidence !== undefined ? { evidence: patch.evidence } : {}),
@@ -486,14 +880,23 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
         while (priorId) {
           const atIndex = delegations.findIndex((entry) => entry.id === priorId);
           const previous = delegations[atIndex];
-          if (!previous || previous.status !== "failed" || previous.recoveredBy || previous.commodoreId !== current.commodoreId) break;
+          if (!previous || previous.status !== "failed" || previous.recoveredBy || previous.excludedAt !== undefined || previous.commodoreId !== current.commodoreId) break;
           const { attentionReason: _reason, ...history } = previous;
           delegations[atIndex] = { ...history, recoveredBy: id, needsAttention: false, updatedAt: at };
           tracking.delete(previous.id);
           priorId = previous.retryOf;
         }
       }
-      persistDelegations();
+      // 진행·확인 필요 상태가 된 위임이 속한 태스크는 보관 상태를 자동 해제한다.
+      const taskIndex = tasks.findIndex((item) => item.id === current.taskId);
+      if (taskIndex !== -1 && tasks[taskIndex]!.archivedAt !== undefined) {
+        const view = deriveAdmiralTask(tasks[taskIndex]!, delegations);
+        if (isTaskUnresolved(view)) {
+          const { archivedAt: _clear, ...rest } = tasks[taskIndex]!;
+          tasks[taskIndex] = { ...rest, updatedAt: at };
+        }
+      }
+      persistLedger();
       if (nextStatus === "completed" && current.status !== "completed") {
         persistState({ ...state, lastCompletedAt: Math.max(state.lastCompletedAt, at), updatedAt: at });
       }
