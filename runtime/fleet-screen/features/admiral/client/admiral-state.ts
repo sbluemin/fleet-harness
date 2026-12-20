@@ -28,7 +28,6 @@ import {
   type AdmiralTranscriptPage,
 } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import type { CommodoreMessageReferenceInput } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
-import { CONVERSATION_REFERENCE_MARK } from "@fleet-console/protocol/features/execution/shared/conversation/references";
 import type { ClientApiCapability } from "@fleet-console/protocol/foundation/infra/src/http/client-ports";
 import type { ClientConsoleEventsCapability } from "../../workspace/shared/navigation-ports.js";
 import type { ClientModelsCapability } from "../../models/shared/model-ports.js";
@@ -49,15 +48,6 @@ export const ADMIRAL_SURFACE_ID = "admiral" as const;
 export type AdmiralRailView =
   | { readonly kind: "overview" }
   | { readonly kind: "task"; readonly taskId: string; readonly focusDelegationId?: string };
-
-export interface AdmiralSteerQuote {
-  readonly label: string;
-  readonly taskId?: string;
-  readonly commodoreId?: string;
-  readonly commodoreAlias?: string;
-  readonly objectiveId?: string;
-  readonly delegationId?: string;
-}
 
 const MAX_TIMEOUT_MS = 2_147_483_647;
 
@@ -115,7 +105,6 @@ export interface AdmiralClientSnapshot {
   readonly expandedTaskIds: ReadonlySet<string>;
   readonly historyTasks: readonly AdmiralTask[];
   readonly historyDelegations: readonly AdmiralDelegation[];
-  readonly steerQuote: AdmiralSteerQuote | null;
   readonly requestedAsk: AdmiralAskFocusRequest | null;
   readonly focusComposerNonce: number;
   readonly pendingDraft: { readonly text: string; readonly nonce: number } | null;
@@ -148,7 +137,6 @@ const INITIAL_SNAPSHOT: AdmiralClientSnapshot = Object.freeze({
   expandedTaskIds: new Set<string>(),
   historyTasks: [],
   historyDelegations: [],
-  steerQuote: null,
   requestedAsk: null,
   focusComposerNonce: 0,
   pendingDraft: null,
@@ -895,7 +883,6 @@ export async function sendAdmiralMessage(
   rawText: string,
   language?: "en" | "ko",
   options?: {
-    readonly includeSteerQuote?: boolean;
     readonly attachmentIds?: readonly string[];
     readonly references?: readonly CommodoreOutgoingReference[];
   },
@@ -903,27 +890,15 @@ export async function sendAdmiralMessage(
   const trimmed = rawText.trim();
   if (!trimmed || snapshot.sending || !deps || !isAdmiralExperimentEnabled()) return false;
   const epoch = snapshot.connectionEpoch;
-  const useQuote = options?.includeSteerQuote !== false;
-  const quote = useQuote ? snapshot.steerQuote : null;
-  const safeQuoteLabel = quote ? quote.label.replaceAll(CONVERSATION_REFERENCE_MARK, "").trim() : "";
-  const payloadText = safeQuoteLabel
-    ? `[${safeQuoteLabel}]\n${trimmed}`
-    : trimmed;
   const wireReferences = toWireCommodoreReferences(options?.references)
     ?.filter((item): item is Exclude<CommodoreMessageReferenceInput, string> => typeof item !== "string");
   clearAutoSettle();
-  update({ sending: true, error: null, ...(useQuote ? { steerQuote: null } : {}) });
+  update({ sending: true, error: null });
   try {
     await postAdmiralJson(ADMIRAL_API_PATHS.message, {
-      text: payloadText,
+      text: trimmed,
       ...(options?.attachmentIds?.length ? { attachmentIds: options.attachmentIds } : {}),
       ...(language ? { language } : {}),
-      ...(quote?.taskId
-        ? {
-            taskId: quote.taskId,
-            ...(quote.delegationId ? { delegationId: quote.delegationId } : {}),
-          }
-        : {}),
       ...(wireReferences && wireReferences.length > 0 ? { references: wireReferences } : {}),
     });
     if (epoch !== snapshot.connectionEpoch) return false;
@@ -932,15 +907,11 @@ export async function sendAdmiralMessage(
   } catch (err) {
     if (epoch !== snapshot.connectionEpoch) return false;
     if (options?.attachmentIds?.length && draft.attachments.noteSendFailure(err, options.attachmentIds) === "expired") {
-      update({ sending: false, ...(useQuote && !snapshot.steerQuote ? { steerQuote: quote } : {}) });
+      update({ sending: false });
       return false;
     }
     const message = err instanceof Error ? err.message : String(err);
-    update({
-      sending: false,
-      error: message,
-      ...(useQuote && snapshot.steerQuote === null ? { steerQuote: quote } : {}),
-    });
+    update({ sending: false, error: message });
     return false;
   }
 }
@@ -1207,13 +1178,6 @@ export function openAdmiralDelegationDetail(
     .catch(() => {
       // ignore transient lookup error
     });
-}
-
-export function setAdmiralSteerQuote(quote: AdmiralSteerQuote | null): void {
-  update({
-    steerQuote: quote,
-    focusComposerNonce: quote ? snapshot.focusComposerNonce + 1 : snapshot.focusComposerNonce,
-  });
 }
 
 export function focusAdmiralAsk(delegationId: string, askId: string): void {

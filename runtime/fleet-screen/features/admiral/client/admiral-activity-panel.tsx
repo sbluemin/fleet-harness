@@ -68,7 +68,6 @@ import {
   openAdmiralRailOverview,
   openAdmiralTaskDetail,
   setAdmiralRailOpen,
-  setAdmiralSteerQuote,
   useAdmiralSnapshot,
 } from "./admiral-state.js";
 import { formatAdmiralRelativeTime, getAdmiralT, type AdmiralLanguage } from "./i18n.js";
@@ -715,15 +714,6 @@ const AskGlyph = () => (
   </svg>
 );
 
-function ReplyGlyph() {
-  return (
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <polyline points="9 14 4 9 9 4" />
-      <path d="M20 20v-7a4 4 0 0 0-4-4H4" />
-    </svg>
-  );
-}
-
 function ExternalGlyph() {
   return (
     <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -741,8 +731,6 @@ function AdmiralTaskDetailSheet({
   language,
   onClose,
   onOpenObjective,
-  onSteerTask,
-  onSteerDelegation,
   onDecide,
 }: {
   readonly task: AdmiralTask;
@@ -753,8 +741,6 @@ function AdmiralTaskDetailSheet({
   readonly language: AdmiralLanguage;
   readonly onClose: () => void;
   readonly onOpenObjective: (objectiveId: string, commodoreId: string) => void;
-  readonly onSteerTask: () => void;
-  readonly onSteerDelegation: (delegation: AdmiralDelegation) => void;
   readonly onDecide: (delegationId: string, askId: string) => void;
 }) {
   const t = getAdmiralT(language);
@@ -868,20 +854,6 @@ function AdmiralTaskDetailSheet({
       backTitle={t("admiral.rail.backAria")}
       onClose={onClose}
       testId="admiral-activity-detail"
-      topbarActions={(
-        <div className="admiral-detail-topbar-actions">
-          <button
-            type="button"
-            className="command-board-link-btn"
-            data-testid="admiral-detail-steer-btn"
-            title={t("admiral.rail.action.steer")}
-            onClick={onSteerTask}
-          >
-            <ReplyGlyph />
-            <span>{t("admiral.rail.action.adjustTask")}</span>
-          </button>
-        </div>
-      )}
     >
       <div className="command-board-sheet-body">
         <div className="command-board-sheet-columns" data-detail-scroll="">
@@ -956,7 +928,6 @@ function AdmiralTaskDetailSheet({
                 <ul className="admiral-sheet-list" data-testid="admiral-detail-delegations-list">
                   {branches.map((branch) => {
                     const { attentionReason, results, evidence } = branchDetail(branch, task.description);
-                    const primaryDelegation = branch.delegations[0]!;
                     const branchStatusText = branch.allExcluded
                       ? t("admiral.status.excluded")
                       : branch.recovered && branch.status === "completed"
@@ -1000,13 +971,6 @@ function AdmiralTaskDetailSheet({
                             )}
                             <span className="admiral-sheet-item-title">{branch.commodoreAlias}</span>
                             <span className="admiral-sheet-branch-status">{branchStatusText}</span>
-                          </button>
-                          <button
-                            type="button"
-                            className="admiral-sheet-item-action"
-                            onClick={() => onSteerDelegation(primaryDelegation)}
-                          >
-                            {t("admiral.rail.action.steerShort")}
                           </button>
                         </div>
 
@@ -1556,28 +1520,6 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
     return mergeRepeatedActivity(matching);
   }, [selectedRow, state]);
 
-  const attachSteerTaskQuote = useCallback((task: AdmiralTask) => {
-    if (isEmbedded) onEmbeddedClose?.();
-    else if (isDrawerViewport) closeAdmiralRailDrawer();
-    setAdmiralSteerQuote({
-      label: `${task.emoji} ${task.title}`.trim(),
-      taskId: task.id,
-    });
-  }, [isDrawerViewport, isEmbedded, onEmbeddedClose]);
-
-  const attachSteerDelegationQuote = useCallback((task: AdmiralTask, delegation: AdmiralDelegation) => {
-    if (isEmbedded) onEmbeddedClose?.();
-    else if (isDrawerViewport) closeAdmiralRailDrawer();
-    setAdmiralSteerQuote({
-      label: `${delegation.commodoreAlias} · ${task.title}`,
-      taskId: task.id,
-      commodoreId: delegation.commodoreId,
-      commodoreAlias: delegation.commodoreAlias,
-      ...(delegation.objectiveId ? { objectiveId: delegation.objectiveId } : {}),
-      delegationId: delegation.id,
-    });
-  }, [isDrawerViewport, isEmbedded, onEmbeddedClose]);
-
   const handleDecideAsk = useCallback((delegationId: string, askId: string) => {
     if (isEmbedded) onEmbeddedClose?.();
     else if (isDrawerViewport) closeAdmiralRailDrawer();
@@ -1984,8 +1926,6 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
                   language={language}
                   onClose={() => openAdmiralRailOverview(isDrawerViewport)}
                   onOpenObjective={handleOpenObjective}
-                  onSteerTask={() => attachSteerTaskQuote(selectedRow.task)}
-                  onSteerDelegation={(delegation) => attachSteerDelegationQuote(selectedRow.task, delegation)}
                   onDecide={handleDecideAsk}
                 />
               ) : null}

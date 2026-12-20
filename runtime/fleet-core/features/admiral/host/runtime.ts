@@ -1079,14 +1079,12 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       text: string,
       language?: "en" | "ko",
       references?: readonly CommodoreMessageReference[],
-      selection?: { taskId: string; delegationId?: string },
       attachmentIds: readonly string[] = [],
     ): { readonly entry: AdmiralTranscriptEntry; readonly star: AdmiralStarStatus; readonly run: AdmiralRunStatus } {
       if (stopping || disposed) throw new Error("admiral_stopping");
       if (language) applyLanguage(language);
       deps.store.markAcknowledged(now());
-      const message = admiralMessagePrompt(text, references);
-      const prompt = selection ? "Selected task: " + JSON.stringify(selection) + "\n" + message : message;
+      const prompt = admiralMessagePrompt(text, references);
       let images: AdmiralMessageImages | undefined;
       let entry: AdmiralTranscriptEntry;
       if (attachmentIds.length) {

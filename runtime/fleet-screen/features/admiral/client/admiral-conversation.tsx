@@ -9,7 +9,6 @@ import {
 import type { AgentEffort } from "@fleet-console/protocol/features/models/shared/models";
 import type { CommodoreMessageReference } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { CONVERSATION_REFERENCE_MARK, type ConversationReference } from "@fleet-console/protocol/features/execution/shared/conversation/references";
-import { createComposerQuotes, type ComposerQuotes } from "@fleet-console/protocol/features/execution/client/composer-primitives/quotes";
 import type { AgentChatReferenceHost, AgentConversationEntry, AgentConversationProps } from "../../execution/shared/chat-renderer.js";
 import type { ConversationParticipant, ConversationSpeaker } from "../../execution/shared/conversation/types.js";
 import { createChatLinkInterceptor, useLinkOpenChoice } from "../../execution/client/agent/link-open.js";
@@ -19,7 +18,6 @@ import { useComposerAttachmentSnapshot } from "../../execution/client/composer-p
 import { isComposerAttachmentCandidate } from "../../execution/client/composer-primitives/attachments.js";
 import { ComposerAttachmentTray, ComposerNotice, ComposerSendButton } from "../../execution/client/composer-primitives/attachment-surface.js";
 import { composerAttachmentNoticeText, composerT } from "../../execution/client/composer-primitives/messages.js";
-import { ComposerQuoteTray } from "../../execution/client/composer-primitives/quote-tray.js";
 import { CaptionTipHost } from "../../workspace/client/components/caption-actions.js";
 import { focusComposerDomElement, useRegisterStageComposer } from "../../workspace/client/conversation/conversation-composer-focus.js";
 import { captureConversationPosition } from "../../execution/client/agent/chat/group/conversation-position.js";
@@ -62,10 +60,8 @@ import {
   setAdmiralCoordinates,
   setAdmiralError,
   setAdmiralRailOpen,
-  setAdmiralSteerQuote,
   stopAdmiralTurn,
   useAdmiralSnapshot,
-  type AdmiralSteerQuote,
 } from "./admiral-state.js";
 import { getAdmiralT, type AdmiralLanguage } from "./i18n.js";
 import { delegationObjectives, renderAdmiralOpenUIEntityAvatar, useAdmiralOpenUIPort } from "./openui-ports.js";
@@ -91,27 +87,6 @@ function toConversationReferences(
       return { id: `file:${path}`, label: ref.title, kind: "file", detail: path };
     }
     return { id: ref.id, label: ref.title };
-  });
-}
-
-function syncSteerQuoteStore(
-  store: ComposerQuotes,
-  quote: AdmiralSteerQuote | null,
-  fallbackSource: string,
-): void {
-  const existing = store.read();
-  for (const item of existing) {
-    store.remove(item.key);
-  }
-  if (!quote) return;
-  const quoteRef = quote.taskId ?? quote.delegationId;
-  store.add({
-    kind: "comment",
-    excerpt: quote.label,
-    source: {
-      label: quote.commodoreAlias ?? fallbackSource,
-      ...(quoteRef ? { ref: quoteRef } : {}),
-    },
   });
 }
 
@@ -339,7 +314,7 @@ function AdmiralClearButton({
 /**
  * 제독 대화 본문 — 사령관 `CommodoreChatPane`과 동일한 `AgentConversation`(`commodoreConversationRenderer()`)·
  * `.objectives-commodore-conversation`·`useCommodoreChatWidth()`·`CommodoreChatWidthButton`·
- * 공용 슬래시 덱 입력(`CommodoreReferenceInput`)·컴포저 프리미티브(`ComposerSendButton`, `ComposerQuoteTray`, `useConversationDockHeight`)를 공유한다.
+ * 공용 슬래시 덱 입력(`CommodoreReferenceInput`)·컴포저 프리미티브(`ComposerSendButton`, `useConversationDockHeight`)를 공유한다.
  */
 export function AdmiralConversationBody({ language, readingPosition, quickAnswersWhenExpanded }: AdmiralConversationBodyProps) {
   const t = getAdmiralT(language);
@@ -362,22 +337,6 @@ export function AdmiralConversationBody({ language, readingPosition, quickAnswer
   const composingRef = useRef(false);
   const dockRef = useRef<HTMLElement | null>(null);
   useConversationDockHeight(dockRef);
-
-  const quoteStore = useMemo(() => createComposerQuotes(), []);
-  const syncingQuoteRef = useRef(false);
-
-  useEffect(() => {
-    syncingQuoteRef.current = true;
-    syncSteerQuoteStore(quoteStore, snap.steerQuote, t("admiral.name"));
-    syncingQuoteRef.current = false;
-  }, [quoteStore, snap.steerQuote, t]);
-
-  useEffect(() => quoteStore.subscribe(() => {
-    if (syncingQuoteRef.current) return;
-    if (quoteStore.read().length === 0 && snap.steerQuote !== null) {
-      setAdmiralSteerQuote(null);
-    }
-  }), [quoteStore, snap.steerQuote]);
 
   useEffect(() => {
     if (!snap.installed) return;
@@ -676,7 +635,7 @@ export function AdmiralConversationBody({ language, readingPosition, quickAnswer
   }), [roster, coords.model, coords.effort, coords.speed, railVisible, isDrawerViewport, t]);
 
   const sendOpenUI = useCallback((text: string) => {
-    void sendAdmiralMessage(text, language, { includeSteerQuote: false });
+    void sendAdmiralMessage(text, language);
   }, [language]);
 
   const draftOpenUI = useCallback((text: string) => {
@@ -722,16 +681,6 @@ export function AdmiralConversationBody({ language, readingPosition, quickAnswer
           if (event.target === event.currentTarget) inputRef.current?.focus();
         }}
       >
-        {snap.steerQuote ? (
-          <div className="admiral-quote-tray-wrap" data-testid="admiral-steer-quote-bar">
-            <ComposerQuoteTray
-              store={quoteStore}
-              t={compT}
-              disabled={snap.sending}
-              onDone={() => inputRef.current?.focus({ preventScroll: true })}
-            />
-          </div>
-        ) : null}
         <ComposerAttachmentTray store={draft.attachments} t={compT} disabled={snap.sending} />
         <ComposerAttachmentMenu t={ct} ct={compT} disabled={snap.sending} fileRef={fileRef} inputRef={inputRef} addFiles={addFiles} />
         <CommodoreReferenceInput
@@ -747,7 +696,7 @@ export function AdmiralConversationBody({ language, readingPosition, quickAnswer
           className="fc-composer-input objectives-commodore-composer-input"
           value={draftValue}
           disabled={snap.sending}
-          placeholder={snap.steerQuote ? t("admiral.composer.steerPlaceholder") : t("admiral.composer.placeholder")}
+          placeholder={t("admiral.composer.placeholder")}
           ariaLabel={t("admiral.composer.aria")}
           testId="admiral-composer-input"
           onChange={(next) => { draft.set(next); if (attachments.notice) draft.attachments.clearNotice(); }}

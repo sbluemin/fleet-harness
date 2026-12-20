@@ -20,7 +20,6 @@ import {
   focusAdmiralAsk,
   openAdmiralConversation,
   setAdmiralRailOpen,
-  setAdmiralSteerQuote,
   useAdmiralSnapshot,
 } from "../../../../features/admiral/client/admiral-state.js";
 import { getAdmiralT, type AdmiralLanguage } from "../../../../features/admiral/client/i18n.js";
@@ -164,14 +163,6 @@ function DelegationBranch({ branch, language, onSelect }: {
         }}>? {ask.questions[0]?.text || ask.reason}</button>
       ))}
       <div className="companion-admiral-actions">
-        <button type="button" title={t("admiral.rail.action.steer")} onClick={() => {
-          closeAdmiralRailDrawer();
-          setAdmiralSteerQuote({
-            label: `${branch.commodoreAlias} · ${branch.objectiveTitle || objectives[0]?.title || branch.request.slice(0, 160)}`,
-            taskId: branch.taskId, delegationId: branch.id, commodoreId: branch.commodoreId,
-            commodoreAlias: branch.commodoreAlias, objectiveId: branch.objectiveId,
-          });
-        }}>{t("admiral.rail.action.steerShort")}</button>
         <button type="button" onClick={() => {
           closeAdmiralRailDrawer();
           onSelect(branch.commodoreId, branch.commodoreAlias);
