@@ -51,7 +51,7 @@ export function createChromeRelay(deps: RelayDeps) {
 
   function send(command: FleetChromeCommand, signal?: AbortSignal): Promise<FleetChromeResult> {
     const sink = stream;
-    if (!sink || sink.destroyed || !status || (!status.connected && command.action !== "setup" && command.action !== "copy")) return Promise.resolve(offline);
+    if (!sink || sink.writableEnded || sink.destroyed || !status || (!status.connected && command.action !== "setup" && command.action !== "copy")) return Promise.resolve(offline);
     if (signal?.aborted) return Promise.resolve({ error: "chrome_cancelled" });
     if (pending.size >= 64 || sink.writableNeedDrain) return Promise.resolve({ error: "chrome_busy" });
     const id = randomUUID();
@@ -68,7 +68,12 @@ export function createChromeRelay(deps: RelayDeps) {
       }
       pending.set(id, finish);
       signal?.addEventListener("abort", abort, { once: true });
-      sink.write(frame);
+      try {
+        sink.write(frame);
+      } catch {
+        finish(offline);
+        if (stream === sink) disconnect();
+      }
     });
   }
 
@@ -82,13 +87,30 @@ export function createChromeRelay(deps: RelayDeps) {
       disconnect();
       stream = res;
       channel = randomUUID();
+      res.setTimeout?.(0);
       res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-store" });
       res.write(deps.encodeSseData("ready", channel));
-      const keepAlive = setInterval(() => res.write(": ping\n\n"), 10_000);
-      res.once("close", () => {
+      let cleanedUp = false;
+      const cleanup = () => {
+        if (cleanedUp) return;
+        cleanedUp = true;
         clearInterval(keepAlive);
         if (stream === res) disconnect();
-      });
+      };
+      const keepAlive = setInterval(() => {
+        if (res.writableEnded || res.destroyed) {
+          cleanup();
+          return;
+        }
+        try {
+          res.write(": ping\n\n");
+        } catch {
+          cleanup();
+        }
+      }, 10_000);
+      keepAlive.unref?.();
+      res.once("close", cleanup);
+      res.once("error", cleanup);
       return true;
     }
     if (req.method !== "POST") return fail(405);

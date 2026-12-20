@@ -1723,7 +1723,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       res.write(":connected\n\n");
       res.write(encodeSseData(DESKTOP_THEME_EVENT, snapshot));
       desktopThemeSseSubscribers.set(res, owner);
-      res.on("close", () => {
+      startSseKeepaliveLifecycle(res, () => {
         desktopThemeSseSubscribers.delete(res);
       });
     },
@@ -1738,6 +1738,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       }));
       res.write(":connected\n\n");
       res.write(encodeSseData(DESKTOP_UPDATE_EVENT, snapshot));
+      startSseKeepaliveLifecycle(res, () => {});
     },
   });
   /**
@@ -1772,7 +1773,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       if (owner === null) { writeJson(res, 401, { error: "unauthorized" }); return; }
       openDesktopSse(res, DESKTOP_SHELL_UPDATE_COMMAND_EVENT, snapshot);
       desktopShellUpdateCommandSseSubscribers.set(res, owner);
-      res.on("close", () => { desktopShellUpdateCommandSseSubscribers.delete(res); });
+      startSseKeepaliveLifecycle(res, () => { desktopShellUpdateCommandSseSubscribers.delete(res); });
     },
     writeJson,
     writeNoContent: (res) => { res.writeHead(204, withSecurityHeaders({})); res.end(); },
@@ -1854,7 +1855,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       if (owner === null) { writeJson(res, 401, { error: "unauthorized" }); return; }
       openDesktopSse(res, DESKTOP_WINDOW_COMMAND_EVENT, { command: null });
       desktopWindowCommandSseSubscribers.set(res, owner);
-      res.on("close", () => { desktopWindowCommandSseSubscribers.delete(res); });
+      startSseKeepaliveLifecycle(res, () => { desktopWindowCommandSseSubscribers.delete(res); });
     },
     writeJson,
     writeNoContent: (res) => { res.writeHead(204, withSecurityHeaders({})); res.end(); },
@@ -2274,8 +2275,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       res.write(":connected\n\n");
       res.write(data);
       browserViewerSseSubscribers.set(res, { ...subscription, last: data });
-      const keepalive = setInterval(() => { if (!res.writableEnded && !res.destroyed) res.write(":keepalive\n\n"); }, 25_000);
-      res.on("close", () => { clearInterval(keepalive); browserViewerSseSubscribers.delete(res); });
+      startSseKeepaliveLifecycle(res, () => { browserViewerSseSubscribers.delete(res); });
     },
     suggestionSettings: {
       read: () => {
@@ -3403,11 +3403,19 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
   function broadcastBrowserViewer(): void {
     if (browserViewerSseSubscribers.size === 0) return;
     settleRemoteExpiry();
-    for (const [res, subscription] of browserViewerSseSubscribers) {
+    for (const [res, subscription] of [...browserViewerSseSubscribers]) {
+      if (res.writableEnded || res.destroyed) {
+        browserViewerSseSubscribers.delete(res);
+        continue;
+      }
       const data = encodeSseData(DESKTOP_BROWSER_VIEWER_EVENT, browserService.viewerSnapshot(GLOBAL_BROWSER_OWNER_ID, { remoteControl: subscriptionRemoteControl(subscription) }));
-      if (res.destroyed || subscription.last === data) continue;
+      if (subscription.last === data) continue;
       browserViewerSseSubscribers.set(res, { ...subscription, last: data });
-      res.write(data);
+      try {
+        res.write(data);
+      } catch {
+        browserViewerSseSubscribers.delete(res);
+      }
     }
   }
 
@@ -3427,8 +3435,17 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     const data = encodeSseData(DESKTOP_THEME_EVENT, desktopThemeSnapshot(theme, fonts, {
       transparentOverlay: desktopTransparentOverlayOwners.has(owner),
     }));
-    for (const [res, subscriberOwner] of desktopThemeSseSubscribers) {
-      if (subscriberOwner === owner && !res.destroyed) res.write(data);
+    for (const [res, subscriberOwner] of [...desktopThemeSseSubscribers]) {
+      if (res.writableEnded || res.destroyed) {
+        desktopThemeSseSubscribers.delete(res);
+        continue;
+      }
+      if (subscriberOwner !== owner) continue;
+      try {
+        res.write(data);
+      } catch {
+        desktopThemeSseSubscribers.delete(res);
+      }
     }
   }
 
@@ -3445,13 +3462,20 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     const fonts = resolveConsoleFonts(consoleSettingsStore.load());
     const defaultData = encodeSseData(DESKTOP_THEME_EVENT, desktopThemeSnapshot(theme, fonts));
     let transparentData: string | null = null;
-    for (const [res, owner] of desktopThemeSseSubscribers) {
-      if (res.destroyed) continue;
-      if (owner !== null && desktopTransparentOverlayOwners.has(owner)) {
-        transparentData ??= encodeSseData(DESKTOP_THEME_EVENT, desktopThemeSnapshot(theme, fonts, { transparentOverlay: true }));
-        res.write(transparentData);
-      } else {
-        res.write(defaultData);
+    for (const [res, owner] of [...desktopThemeSseSubscribers]) {
+      if (res.writableEnded || res.destroyed) {
+        desktopThemeSseSubscribers.delete(res);
+        continue;
+      }
+      try {
+        if (owner !== null && desktopTransparentOverlayOwners.has(owner)) {
+          transparentData ??= encodeSseData(DESKTOP_THEME_EVENT, desktopThemeSnapshot(theme, fonts, { transparentOverlay: true }));
+          res.write(transparentData);
+        } else {
+          res.write(defaultData);
+        }
+      } catch {
+        desktopThemeSseSubscribers.delete(res);
       }
     }
   }
@@ -3508,8 +3532,17 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     if (desktopShellUpdateCommandSseSubscribers.size === 0) return;
     settleRemoteExpiry();
     const data = encodeSseData(DESKTOP_SHELL_UPDATE_COMMAND_EVENT, snapshot);
-    for (const [res, subscriber] of desktopShellUpdateCommandSseSubscribers) {
-      if (subscriber === owner && !res.destroyed) res.write(data);
+    for (const [res, subscriber] of [...desktopShellUpdateCommandSseSubscribers]) {
+      if (res.writableEnded || res.destroyed) {
+        desktopShellUpdateCommandSseSubscribers.delete(res);
+        continue;
+      }
+      if (subscriber !== owner) continue;
+      try {
+        res.write(data);
+      } catch {
+        desktopShellUpdateCommandSseSubscribers.delete(res);
+      }
     }
   }
 
@@ -3517,8 +3550,17 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     if (desktopWindowCommandSseSubscribers.size === 0) return;
     settleRemoteExpiry();
     const data = encodeSseData(DESKTOP_WINDOW_COMMAND_EVENT, { command, ...(spaceId !== undefined ? { spaceId } : {}) });
-    for (const [res, subscriber] of desktopWindowCommandSseSubscribers) {
-      if (subscriber === owner && !res.destroyed) res.write(data);
+    for (const [res, subscriber] of [...desktopWindowCommandSseSubscribers]) {
+      if (res.writableEnded || res.destroyed) {
+        desktopWindowCommandSseSubscribers.delete(res);
+        continue;
+      }
+      if (subscriber !== owner) continue;
+      try {
+        res.write(data);
+      } catch {
+        desktopWindowCommandSseSubscribers.delete(res);
+      }
     }
   }
 
@@ -3925,6 +3967,15 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
         routeRegistry.register(route.path, route.handler);
         executionApiCatalog.push(...route.catalog);
       }
+      const collectTheWorldTheaterPaths = (): Set<string> => {
+        const paths = new Set<string>();
+        if (!ownership) return paths;
+        for (const id of ownership.entities.ids()) {
+          for (const row of ownership.entities.theatersOf(id)) paths.add(row.path);
+        }
+        return paths;
+      };
+      let knownTheWorldTheaterPaths = collectTheWorldTheaterPaths();
       const theWorldFeature = createTheWorldFeature({
         isEnabled: () => readExperimentSettings(consoleSettingsStore).theWorld === true,
         consoleDataDir: durablePaths.dir,
@@ -3933,18 +3984,32 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
           if (!ownership) return [];
           const ids = commodoreId ? [commodoreId] : ownership.entities.ids();
           return ids.flatMap((id) =>
-            ownership!.entities.theatersOf(id).map((row) => ({
-              theaterId: consoleFeaturePorts.paths.workspaceHash(row.path),
-              rootPath: row.path,
-            })),
+            ownership!.entities.theatersOf(id).map((row) => {
+              knownTheWorldTheaterPaths.add(row.path);
+              return {
+                theaterId: consoleFeaturePorts.paths.workspaceHash(row.path),
+                rootPath: row.path,
+              };
+            }),
           );
         },
         http: consoleFeaturePorts.http,
         security: consoleFeaturePorts.security,
       });
+      const unsubscribeTheWorldTheaters = consoleFeaturePorts.events.subscribe(COMMODORE_CHANNEL, (payload) => {
+        const event = payload as CommodoreEvent;
+        if (event.op === "removed" || (event.op === "state" && (event.change === "theaters" || event.change === "created"))) {
+          const currentPaths = collectTheWorldTheaterPaths();
+          for (const rootPath of knownTheWorldTheaterPaths) {
+            if (!currentPaths.has(rootPath)) theWorldFeature.invalidatePath(rootPath);
+          }
+          knownTheWorldTheaterPaths = currentPaths;
+        }
+      });
       theWorldPresenceEnabled = readExperimentSettings(consoleSettingsStore).theWorld === true;
       theWorldPresenceMounted = true;
       featureCleanupCallbacks.add(() => {
+        unsubscribeTheWorldTheaters();
         theWorldPresenceMounted = false;
         theWorldPresenceEnabled = false;
         presenceHub.invalidateTarget(`world:${WORLD_PRESENCE_ROOM_ID}`);
@@ -3995,9 +4060,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
         },
         recordFailure,
       });
-      featureCleanupCallbacks.add(() => {
-        void admiralFeature.dispose();
-      });
+      featureCleanupCallbacks.add(() => admiralFeature.dispose());
       for (const route of admiralFeature.routes) {
         routeRegistry.register(route.path, route.handler);
         executionApiCatalog.push(...route.catalog);

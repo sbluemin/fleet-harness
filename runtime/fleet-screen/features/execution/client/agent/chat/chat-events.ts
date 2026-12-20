@@ -1131,11 +1131,45 @@ export function reduceContextLive(
     : { total: 0, totalSource: "measured", max: event.max, liveTotal: event.total, slices: [], memoryFiles: [], mcpTools: [], skills: [] };
 }
 
+const MAX_AGENT_CHAT_TURNS = 600;
+const MAX_AGENT_CHAT_COMPLETED_JOBS = 600;
+
+function trimAgentChatTurns(turns: readonly AgentChatTurn[]): readonly AgentChatTurn[] {
+  return turns.length > MAX_AGENT_CHAT_TURNS ? turns.slice(-MAX_AGENT_CHAT_TURNS) : turns;
+}
+
+function trimAgentChatJobs(jobs: readonly AgentChatJob[]): readonly AgentChatJob[] {
+  let completedCount = 0;
+  for (const job of jobs) {
+    if (!job.open) completedCount += 1;
+  }
+  if (completedCount <= MAX_AGENT_CHAT_COMPLETED_JOBS) return jobs;
+  let toDrop = completedCount - MAX_AGENT_CHAT_COMPLETED_JOBS;
+  return jobs.filter((job) => {
+    if (job.open) return true;
+    if (toDrop > 0) {
+      toDrop -= 1;
+      return false;
+    }
+    return true;
+  });
+}
+
 /**
  * 이벤트 하나를 로그 상태에 접는다. 재생 구간의 턴은 전부 done으로 닫고, 라이브 구간은
  * turn-start/turn-end가 상태를 옮긴다. dispatch는 항상 새 턴을 연다.
  */
 export function reduceAgentChatLog(state: AgentChatLogState, event: AgentChatClockedEvent): AgentChatLogState {
+  const next = reduceAgentChatLogEvent(state, event);
+  if (next === state) return next;
+  const turns = next.turns.length > MAX_AGENT_CHAT_TURNS ? trimAgentChatTurns(next.turns) : next.turns;
+  const jobs = next.jobs !== state.jobs && next.jobs.length > MAX_AGENT_CHAT_COMPLETED_JOBS
+    ? trimAgentChatJobs(next.jobs)
+    : next.jobs;
+  return turns === next.turns && jobs === next.jobs ? next : { ...next, turns, jobs };
+}
+
+function reduceAgentChatLogEvent(state: AgentChatLogState, event: AgentChatClockedEvent): AgentChatLogState {
   // 서버 원장 시각은 라이브와 재생 모두 같은 시간축이다. 옛 서버처럼 시각이 없을 때만 undefined다.
   const now = event.receivedAt;
   switch (event.kind) {

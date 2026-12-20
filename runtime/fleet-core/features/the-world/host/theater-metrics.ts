@@ -421,14 +421,27 @@ export function createTheaterMetricsScanner(options: TheaterMetricsScannerOption
 
   const cache = new Map<string, RawScanResult>();
   const inFlight = new Map<string, Promise<RawScanResult>>();
+  const maxCacheEntries = 128;
+
+  function touchCache(rootPath: string, value: RawScanResult): void {
+    cache.delete(rootPath);
+    cache.set(rootPath, value);
+    while (cache.size > maxCacheEntries) {
+      const oldest = cache.keys().next().value;
+      if (oldest === undefined) break;
+      cache.delete(oldest);
+    }
+  }
 
   async function scanOne(rootPath: string, forceRefresh: boolean): Promise<RawScanResult> {
     const cached = cache.get(rootPath);
     const currentNow = now();
     if (cached) {
       const age = currentNow - cached.scannedAt;
-      if (!forceRefresh && age < cacheTtlMs) return cached;
-      if (forceRefresh && age < refreshCooldownMs) return cached;
+      if ((!forceRefresh && age < cacheTtlMs) || (forceRefresh && age < refreshCooldownMs)) {
+        touchCache(rootPath, cached);
+        return cached;
+      }
     }
 
     const existing = inFlight.get(rootPath);
@@ -441,7 +454,7 @@ export function createTheaterMetricsScanner(options: TheaterMetricsScannerOption
       probeGit,
     )
       .then((result) => {
-        cache.set(rootPath, result);
+        touchCache(rootPath, result);
         return result;
       })
       .finally(() => {

@@ -128,6 +128,18 @@ interface ObjectivesStateBucket {
 const EMPTY: OwnerState = { objectives: [], loaded: false, launchAvailable: false };
 const EMPTY_ID_SET: ReadonlySet<string> = new Set();
 const VIEW_DEFAULT: ObjectiveViewState = {};
+const MAX_ARCHIVED_BY_ID = 48;
+const MAX_RECONNECT_ARCHIVED_REVALIDATIONS = 4;
+
+function rememberArchivedObjective(bucket: ObjectivesStateBucket, objective: Objective): void {
+  bucket.archivedById.delete(objective.id);
+  bucket.archivedById.set(objective.id, objective);
+  while (bucket.archivedById.size > MAX_ARCHIVED_BY_ID) {
+    const oldestId = bucket.archivedById.keys().next().value;
+    if (oldestId === undefined) break;
+    bucket.archivedById.delete(oldestId);
+  }
+}
 
 function rememberObjectiveLocation(
   bucket: ObjectivesStateBucket,
@@ -650,7 +662,7 @@ export function installObjectiveState(ctx: ObjectivesClientDeps, commodore?: Com
     if (event.objective.archived) {
       let archivedUpdated = false;
       if (bucket.archivedById.has(event.objectiveId)) {
-        bucket.archivedById.set(event.objectiveId, event.objective);
+        rememberArchivedObjective(bucket, event.objective);
         archivedUpdated = true;
       }
       const finished = bucket.finishedByOwner.get(event.commodoreId);
@@ -732,7 +744,17 @@ export function installObjectiveState(ctx: ObjectivesClientDeps, commodore?: Com
       if (state.loaded && !bucket.loadRetries.get(commodoreId)?.permanent) cachedBoardIds.add(commodoreId);
     }
     const cachedFinishedIds = new Set<string>(bucket.finishedByOwner.keys());
-    const cachedArchivedEntries = [...bucket.archivedById.entries()];
+    const reconnectArchivedIds = new Set<string>();
+    for (const activeId of [ctx.consoleState.getSelectedObjectiveId?.(), ctx.consoleState.getActiveObjectiveId()]) {
+      if (typeof activeId === "string" && bucket.archivedById.has(activeId)) {
+        reconnectArchivedIds.add(activeId);
+      }
+    }
+    const recentArchivedIds = [...bucket.archivedById.keys()];
+    for (let i = recentArchivedIds.length - 1; i >= 0 && reconnectArchivedIds.size < MAX_RECONNECT_ARCHIVED_REVALIDATIONS; i -= 1) {
+      reconnectArchivedIds.add(recentArchivedIds[i]!);
+    }
+    const cachedArchivedEntries = [...reconnectArchivedIds].map((id) => [id, bucket.archivedById.get(id)!] as const);
     // 비활성 중 삭제된 사령관 id로 /objectives/state·/finished를 보내지 않게 진행 중인 사령관 목록 갱신을 먼저 기다린다.
     void (installedCommodore?.waitForListRefresh?.() ?? Promise.resolve(false)).then((listRefreshed) => {
       if (
@@ -1124,7 +1146,7 @@ export function loadObjective(objectiveId: string, targetStore?: ServerStore | n
         bucket.finishedRevision += 1; noteFinished();
       }
     } else if (objective.archived) {
-      bucket.archivedById.set(objective.id, objective);
+      rememberArchivedObjective(bucket, objective);
       if (objective.done && bucket.finishedByOwner.has(objective.commodoreId)) {
         const previous = bucket.finishedByOwner.get(objective.commodoreId)!;
         bucket.finishedByOwner.set(objective.commodoreId, [...previous.filter((row) => row.id !== objective.id), objective]);
@@ -1227,7 +1249,7 @@ export function applyObjectiveResponse(objective: Objective, targetStore?: Serve
   if (current && isStaleObjectiveResponse(current, objective)) return;
   let archivedUpdated = false;
   if (objective.archived && bucket.archivedById.has(objective.id)) {
-    bucket.archivedById.set(objective.id, objective);
+    rememberArchivedObjective(bucket, objective);
     archivedUpdated = true;
   }
   const finished = objective.archived ? bucket.finishedByOwner.get(objective.commodoreId) : undefined;

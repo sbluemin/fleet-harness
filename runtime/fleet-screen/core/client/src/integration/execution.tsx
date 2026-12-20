@@ -17,9 +17,10 @@ export const consoleExecution: ClientFeatureDescriptor = {
 
 export function installConsoleExecution(ctx: ConsoleClientCapabilities): () => void {
   // 문서 수준 링크 라우터 — Console 수명 동안 한 번 선다.
-  installGlobalLinkRouter();
+  const disposeLinkRouter = installGlobalLinkRouter();
   const disposeAgent = installAgentExecution(ctx);
   return () => {
+    disposeLinkRouter();
     if (typeof disposeAgent === "function") disposeAgent();
   };
 }

@@ -38,13 +38,7 @@ export function startSseKeepaliveLifecycle(
   onCleanup: () => void,
   write: (data: string) => void = (data) => { res.write(data); },
 ): () => void {
-  res.setTimeout(0);
-  const interval = setInterval(() => {
-    if (res.writableEnded || res.destroyed) return;
-    write(encodeSseData("heartbeat", {}));
-  }, SSE_KEEPALIVE_INTERVAL_MS);
-  interval.unref();
-
+  res.setTimeout?.(0);
   let cleanedUp = false;
   const cleanup = () => {
     if (cleanedUp) return;
@@ -52,6 +46,19 @@ export function startSseKeepaliveLifecycle(
     clearInterval(interval);
     onCleanup();
   };
+  const interval = setInterval(() => {
+    if (res.writableEnded || res.destroyed) {
+      cleanup();
+      return;
+    }
+    try {
+      write(encodeSseData("heartbeat", {}));
+    } catch {
+      cleanup();
+    }
+  }, SSE_KEEPALIVE_INTERVAL_MS);
+  interval.unref();
+
   res.on("close", cleanup);
   res.on("error", cleanup);
   return cleanup;

@@ -346,7 +346,7 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
   // 복원된 Objective이 첨부를 잃는다.
   const unsubscribePurge = ctx.host.events.subscribe(OBJECTIVE_PURGED_EVENT_CHANNEL, (payload) => {
     if (!isObjectiveRestoredEvent(payload) || payload.pluginId !== null || payload.type !== AGENT_OBJECTIVE_TYPE) return;
-    launchAttachments.releaseSession(payload.objectiveId);
+    purgeObjective(payload.objectiveId);
   });
 
   // 관측의 생산자 세대. 채팅은 CLI 대화 문맥마다 하나다 — 셸이 새로 서거나 유휴 회수·퇴역 뒤 새 자식을 열거나
@@ -1619,6 +1619,7 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
 
   function purgeObjective(objectiveId: string): void {
     launchAttachments.releaseSession(objectiveId);
+    chatRegistry.forget(objectiveId);
   }
 
   function removeSession(sessionId: string): void {

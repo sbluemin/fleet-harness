@@ -88,6 +88,9 @@ export const agentExecution: ClientFeatureDescriptor = {
   messageableObjectiveTypes: ["agent"],
   messageObjective: async (objectiveId, text, attachmentIds) => {
     await messageAgentSession(objectiveId, text, attachmentIds, undefined, getActiveServer());
+    if (attachmentIds) {
+      for (const id of attachmentIds) takeLaunchAttachmentOrigin(id);
+    }
   },
   // 새 세션 이미지 첨부. 업로드 시작 시점의 서버를 잡아 전환 중에도 끊기지 않고, 버림도 시작 서버로만 간다.
   uploadLaunchAttachment: async (file) => {
