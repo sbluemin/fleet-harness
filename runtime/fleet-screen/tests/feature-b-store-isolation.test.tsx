@@ -1100,7 +1100,7 @@ describe("feature-b (다) store multi-server isolation", () => {
     cleanups.push(() => uninstallA());
   });
 
-  it("retains the-world:state 13 server keys per server, shares 10 device prefs across servers, and isolates timers and reset", async () => {
+  it("retains the-world:state 13 server keys per server, shares 9 device prefs across servers, and isolates timers and reset", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const storeA = makeServer("srv-a", () => new Response(null, { status: 404 }));
     const storeB = makeServer("srv-b", () => new Response(null, { status: 404 }));
@@ -1153,6 +1153,7 @@ describe("feature-b (다) store multi-server isolation", () => {
     });
 
     expect(probe.current().snap.lifecycle).toBe("diving");
+    expect(probe.current().snap.admiralStyle.hat).toBe("crown");
     expect(probe.current().biomes["comm-a"]).toBe("sakura");
     expect(probe.current().flag?.label).toBe("Op Alpha");
     expect(probe.current().chatCollapsed).toBe(true);
@@ -1182,11 +1183,11 @@ describe("feature-b (다) store multi-server isolation", () => {
     expect(probe.current().snap.focusTodaySessions).toBe(0);
     expect(probe.current().snap.pinnedDestinations).toEqual([]);
     expect(probe.current().snap.operationFlag).toBeNull();
-    // B DOES inherit ALL 10 device preferences
+    // B DOES inherit ALL 9 device preferences; server-backed admiralStyle resets on connection switch
     expect(probe.current().snap.soundMuted).toBe(true);
     expect(probe.current().snap.bgmEnabled).toBe(true);
     expect(probe.current().snap.weatherMode).toBe("rain");
-    expect(probe.current().snap.admiralStyle.hat).toBe("crown");
+    expect(probe.current().snap.admiralStyle.hat).toBe("admiral");
     expect(probe.current().snap.auroraEnabled).toBe(false);
     expect(probe.current().snap.ambientChatCollapsed).toBe(true);
     expect(probe.current().snap.minimapCollapsed).toBe(true);

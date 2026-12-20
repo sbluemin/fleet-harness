@@ -3,6 +3,7 @@ import type { IdentityTone } from "@fleet-console/protocol/features/workspace/sh
 import { MAX_GL_SIZE, type MongleRgb } from "@fleet-console/ui/mongle-3d-glsl";
 import { currentAvatarFuzz, planAtlasBatches, type AtlasBatch } from "@fleet-console/ui/mongle-3d-renderer";
 import {
+  ADMIRAL_CAPE_CODE,
   ADMIRAL_FRAG_SRC,
   ADMIRAL_HAT_CODE,
   ADMIRAL_IDLE_TRICKS,
@@ -19,6 +20,7 @@ import {
   resolveAdmiralStarRgb,
   type AdmiralAnimRig,
   type AdmiralAttentionTone,
+  type AdmiralAvatarCape,
   type AdmiralAvatarHat,
   type AdmiralStarTrick,
 } from "./admiral-3d-glsl.js";
@@ -40,6 +42,7 @@ export interface Admiral3DSpec {
   readonly attentionTone: AdmiralAttentionTone;
   readonly hat: AdmiralAvatarHat;
   readonly tone: IdentityTone;
+  readonly cape: AdmiralAvatarCape;
   readonly size: number;
 }
 
@@ -86,6 +89,7 @@ interface Uniforms {
   readonly uState: WebGLUniformLocation | null;
   readonly uAttentionTone: WebGLUniformLocation | null;
   readonly uHat: WebGLUniformLocation | null;
+  readonly uCape: WebGLUniformLocation | null;
   readonly uMini: WebGLUniformLocation | null;
   readonly uLightBg: WebGLUniformLocation | null;
   readonly uBaseCol: WebGLUniformLocation | null;
@@ -125,6 +129,7 @@ interface DrawParams {
   readonly state: number;
   readonly attentionTone: number;
   readonly hat: number;
+  readonly cape: number;
   readonly mini: number;
   readonly lightBg: number;
   readonly color: MongleRgb;
@@ -451,6 +456,7 @@ function readUniforms(gl: WebGL2RenderingContext, program: WebGLProgram): Unifor
     uState: gl.getUniformLocation(program, "uState"),
     uAttentionTone: gl.getUniformLocation(program, "uAttentionTone"),
     uHat: gl.getUniformLocation(program, "uHat"),
+    uCape: gl.getUniformLocation(program, "uCape"),
     uMini: gl.getUniformLocation(program, "uMini"),
     uLightBg: gl.getUniformLocation(program, "uLightBg"),
     uBaseCol: gl.getUniformLocation(program, "uBaseCol"),
@@ -644,7 +650,7 @@ function fitSurface(activeEngine: SharedEngine, width: number, height: number, n
 
 function drawKey(res: number, p: DrawParams): string {
   const r = p.rig;
-  return `${res}|${p.time.toFixed(3)}|${p.fuzz.toFixed(2)}|${p.state}|${p.attentionTone}|${p.hat}|${p.mini}|${p.lightBg}|${p.color.join(",")}|${r.offX.toFixed(3)},${r.offY.toFixed(3)},${r.roll.toFixed(3)},${r.yawAdd.toFixed(3)},${r.pitchAdd.toFixed(3)},${r.wingFlapL.toFixed(2)},${r.wingFlapR.toFixed(2)},${r.hatBounce.toFixed(3)},${r.supermanPose.toFixed(2)},${r.fightPose.toFixed(3)},${r.auraBoost.toFixed(3)},${r.exprMode}`;
+  return `${res}|${p.time.toFixed(3)}|${p.fuzz.toFixed(2)}|${p.state}|${p.attentionTone}|${p.hat}|${p.cape}|${p.mini}|${p.lightBg}|${p.color.join(",")}|${r.offX.toFixed(3)},${r.offY.toFixed(3)},${r.roll.toFixed(3)},${r.yawAdd.toFixed(3)},${r.pitchAdd.toFixed(3)},${r.wingFlapL.toFixed(2)},${r.wingFlapR.toFixed(2)},${r.hatBounce.toFixed(3)},${r.supermanPose.toFixed(2)},${r.fightPose.toFixed(3)},${r.auraBoost.toFixed(3)},${r.exprMode}`;
 }
 
 function applyUniforms(gl: WebGL2RenderingContext, u: Uniforms, p: DrawParams): void {
@@ -656,6 +662,7 @@ function applyUniforms(gl: WebGL2RenderingContext, u: Uniforms, p: DrawParams): 
   gl.uniform1i(u.uState, p.state);
   gl.uniform1i(u.uAttentionTone, p.attentionTone);
   gl.uniform1i(u.uHat, p.hat);
+  gl.uniform1i(u.uCape, p.cape);
   gl.uniform1i(u.uMini, p.mini);
   gl.uniform1i(u.uLightBg, p.lightBg);
   gl.uniform3f(u.uBaseCol, p.color[0], p.color[1], p.color[2]);
@@ -800,6 +807,25 @@ function renderFallback2D(
     ctx.fillStyle = haloColor;
     ctx.fill();
 
+    // 4종 망토 폴백 실루엣 (starlight / hero / forest / aurora)
+    if (spec.cape !== "none") {
+      const capeFill = spec.cape === "hero"
+        ? "#a81c29"
+        : spec.cape === "forest"
+          ? "#1c5e38"
+          : spec.cape === "aurora"
+            ? "#44b8e6"
+            : "#1a2454";
+      ctx.beginPath();
+      ctx.moveTo(-rOuter * 0.56, rOuter * 0.02);
+      ctx.lineTo(rOuter * 0.56, rOuter * 0.02);
+      ctx.lineTo(rOuter * 0.84, rOuter * 0.84);
+      ctx.lineTo(-rOuter * 0.84, rOuter * 0.84);
+      ctx.closePath();
+      ctx.fillStyle = capeFill;
+      ctx.fill();
+    }
+
     // 5각 둥근 마시멜로 별 본체
     const rgb = resolveAdmiralStarRgb(spec.tone);
     ctx.beginPath();
@@ -815,21 +841,74 @@ function renderFallback2D(
     ctx.fillStyle = `rgb(${Math.round(rgb[0] * 255)}, ${Math.round(rgb[1] * 255)}, ${Math.round(rgb[2] * 255)})`;
     ctx.fill();
 
-    // 기본 황금 왕관 (hat === "crown")
-    if (spec.hat !== "none") {
-      const crownY = -rOuter * 0.86 - rig.hatBounce * res * 0.22;
+    // 5종 모자 폴백 (admiral / crown / explorer / flower_crown / none)
+    const hatY = -rOuter * 0.86 - rig.hatBounce * res * 0.22;
+    if (spec.hat === "admiral") {
+      // 흰 해군 제독모 + 남색 밴드 + 챙 + 금색 닻 포인트
+      ctx.beginPath();
+      ctx.ellipse(0, hatY - rOuter * 0.14, rOuter * 0.72, rOuter * 0.28, 0, 0, Math.PI * 2);
+      ctx.fillStyle = "#f2f0e8";
+      ctx.fill();
+      ctx.beginPath();
+      ctx.ellipse(0, hatY + rOuter * 0.08, rOuter * 0.54, rOuter * 0.16, 0, 0, Math.PI * 2);
+      ctx.fillStyle = "#243054";
+      ctx.fill();
+      ctx.beginPath();
+      ctx.ellipse(0, hatY + rOuter * 0.20, rOuter * 0.44, rOuter * 0.08, 0, 0, Math.PI * 2);
+      ctx.fillStyle = "#1a1f33";
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(0, hatY + rOuter * 0.06, Math.max(1.2, rOuter * 0.10), 0, Math.PI * 2);
+      ctx.fillStyle = "#f5bd34";
+      ctx.fill();
+    } else if (spec.hat === "crown") {
       const cw = rOuter * 0.68;
       const ch = rOuter * 0.44;
       ctx.beginPath();
-      ctx.moveTo(-cw, crownY + ch * 0.4);
-      ctx.lineTo(-cw * 0.85, crownY - ch * 0.45);
-      ctx.lineTo(-cw * 0.32, crownY + ch * 0.05);
-      ctx.lineTo(0, crownY - ch * 0.65);
-      ctx.lineTo(cw * 0.32, crownY + ch * 0.05);
-      ctx.lineTo(cw * 0.85, crownY - ch * 0.45);
-      ctx.lineTo(cw, crownY + ch * 0.4);
+      ctx.moveTo(-cw, hatY + ch * 0.4);
+      ctx.lineTo(-cw * 0.85, hatY - ch * 0.45);
+      ctx.lineTo(-cw * 0.32, hatY + ch * 0.05);
+      ctx.lineTo(0, hatY - ch * 0.65);
+      ctx.lineTo(cw * 0.32, hatY + ch * 0.05);
+      ctx.lineTo(cw * 0.85, hatY - ch * 0.45);
+      ctx.lineTo(cw, hatY + ch * 0.4);
       ctx.closePath();
       ctx.fillStyle = "#f5bd34";
+      ctx.fill();
+    } else if (spec.hat === "explorer") {
+      // 갈색 챙모자 + 금색 띠 + 흰 깃털
+      ctx.beginPath();
+      ctx.ellipse(0, hatY + rOuter * 0.12, rOuter * 0.90, rOuter * 0.15, 0, 0, Math.PI * 2);
+      ctx.fillStyle = "#8a542b";
+      ctx.fill();
+      ctx.beginPath();
+      ctx.ellipse(0, hatY - rOuter * 0.10, rOuter * 0.50, rOuter * 0.30, 0, 0, Math.PI * 2);
+      ctx.fillStyle = "#8a542b";
+      ctx.fill();
+      ctx.beginPath();
+      ctx.ellipse(0, hatY + rOuter * 0.04, rOuter * 0.52, rOuter * 0.08, 0, 0, Math.PI * 2);
+      ctx.fillStyle = "#f5bd34";
+      ctx.fill();
+    } else if (spec.hat === "flower_crown") {
+      // 초록 덩굴 + 파스텔 들꽃 점
+      ctx.beginPath();
+      ctx.ellipse(0, hatY + rOuter * 0.08, rOuter * 0.62, rOuter * 0.14, 0, 0, Math.PI * 2);
+      ctx.fillStyle = "#488f45";
+      ctx.fill();
+      const flowerColors = ["#faadc9", "#fce885", "#9edbfa", "#ccb3fa"];
+      const flowerXs = [-0.46, -0.16, 0.16, 0.46];
+      for (let i = 0; i < flowerXs.length; i += 1) {
+        ctx.beginPath();
+        ctx.arc(flowerXs[i]! * rOuter, hatY + rOuter * 0.04, Math.max(1.4, rOuter * 0.13), 0, Math.PI * 2);
+        ctx.fillStyle = flowerColors[i]!;
+        ctx.fill();
+      }
+    } else {
+      // 모자 없음: 부유 별빛 입자
+      ctx.beginPath();
+      ctx.arc(-rOuter * 0.34, hatY - rOuter * 0.12, Math.max(1.2, rOuter * 0.09), 0, Math.PI * 2);
+      ctx.arc(rOuter * 0.30, hatY - rOuter * 0.20, Math.max(1.0, rOuter * 0.07), 0, Math.PI * 2);
+      ctx.fillStyle = "#ffe66b";
       ctx.fill();
     }
 
@@ -970,7 +1049,7 @@ function renderEntries(
     if (frozen) {
       entry.prevState = spec.state;
       entry.transProgress = 1;
-      const staticKey = `${rendererKind}|${res}|${spec.state}|${spec.activity ?? ""}|${spec.attentionTone}|${spec.hat}|${spec.tone}|${lightBg ? 1 : 0}|${fuzz.toFixed(2)}`;
+      const staticKey = `${rendererKind}|${res}|${spec.state}|${spec.activity ?? ""}|${spec.attentionTone}|${spec.hat}|${spec.cape}|${spec.tone}|${lightBg ? 1 : 0}|${fuzz.toFixed(2)}`;
       if (entry.frozenKey === staticKey && canvas.width === res && canvas.height === res) {
         syncCanvasDom(entry, rendererKind, motion, now, false);
         continue;
@@ -1029,6 +1108,7 @@ function renderEntries(
       state: ADMIRAL_STATE_CODE[spec.state],
       attentionTone: spec.attentionTone === "coral" ? 1 : 0,
       hat: ADMIRAL_HAT_CODE[spec.hat],
+      cape: ADMIRAL_CAPE_CODE[spec.cape],
       mini: spec.size <= 24 ? 1 : 0,
       lightBg: lightBg ? 1 : 0,
       color: resolveAdmiralStarRgb(spec.tone),

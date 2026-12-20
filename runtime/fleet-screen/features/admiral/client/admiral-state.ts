@@ -4,9 +4,13 @@ import {
   ADMIRAL_CHANNEL,
   ADMIRAL_DEFAULT_COORDINATES,
   ADMIRAL_DEFAULT_REPORT_LEVEL,
+  ADMIRAL_STYLE_LEGACY_STORAGE_KEY,
   ADMIRAL_TASK_RECENT_MS,
+  DEFAULT_ADMIRAL_STYLE,
   EMPTY_ADMIRAL_RUN_TOTALS,
+  areAdmiralStylesEqual,
   isTaskVisibleByDefault,
+  sanitizeAdmiralStyle,
   type AdmiralActivityItem,
   type AdmiralAskAnswer,
   type AdmiralCoordinates,
@@ -15,6 +19,9 @@ import {
   type AdmiralLiveEvent,
   type AdmiralReportLevel,
   type AdmiralStateView,
+  type AdmiralStyle,
+  type AdmiralStylePatch,
+  type AdmiralStyleResponse,
   type AdmiralTask,
   type AdmiralTaskHistoryPage,
   type AdmiralTranscriptEntry,
@@ -33,6 +40,7 @@ import { toWireCommodoreReferences, type CommodoreOutgoingReference } from "../.
 import type { CommodoreReferenceInputProps, CommodoreReferenceValue } from "../../commodore/client/commodore-reference-input.js";
 import { createComposerAttachments } from "../../execution/client/composer-primitives/attachment-store.js";
 import { discardComposerAttachment, uploadComposerAttachment } from "../../execution/client/composer-primitives/attachments.js";
+import { getOptionalScreenStorage } from "../../../core/client/src/runtime/screen-runtime.js";
 import { registerConnectionSwitchReset } from "../../../core/client/src/runtime/store-classification.js";
 
 export const ADMIRAL_SURFACE_ID = "admiral" as const;
@@ -86,6 +94,9 @@ export interface AdmiralClientSnapshot {
   readonly installed: boolean;
   readonly connectionEpoch: number;
   readonly state: AdmiralStateView | null;
+  readonly style: AdmiralStyle;
+  readonly stylePersisted: boolean;
+  readonly styleLoaded: boolean;
   readonly loaded: boolean;
   readonly loading: boolean;
   readonly transcript: readonly AdmiralTranscriptEntry[];
@@ -118,6 +129,9 @@ const INITIAL_SNAPSHOT: AdmiralClientSnapshot = Object.freeze({
   installed: false,
   connectionEpoch: 0,
   state: null,
+  style: DEFAULT_ADMIRAL_STYLE,
+  stylePersisted: false,
+  styleLoaded: false,
   loaded: false,
   loading: false,
   transcript: [],
@@ -141,6 +155,8 @@ const INITIAL_SNAPSHOT: AdmiralClientSnapshot = Object.freeze({
 
 export const MAX_ADMIRAL_TASK_HISTORY_QUERY = 200;
 let delegationLookupSeq = 0;
+let styleMutationSeq = 0;
+let inFlightStyleLoad: { readonly epoch: number; readonly promise: Promise<AdmiralStyle | null> } | null = null;
 
 interface AdmiralRuntimeDeps {
   readonly api: ClientApiCapability;
@@ -236,12 +252,25 @@ export function isAdmiralExperimentEnabled(): boolean {
   return getGlobalSettingsStoreState().state?.experiments.admiral === true;
 }
 
+export function isAdmiralStyleSyncEnabled(): boolean {
+  const experiments = getGlobalSettingsStoreState().state?.experiments;
+  return experiments?.admiral === true || experiments?.theWorld === true;
+}
+
 export function useAdmiralExperimentEnabled(): boolean {
   return useSyncExternalStore(
     subscribeGlobalSettings,
     isAdmiralExperimentEnabled,
     () => false,
   );
+}
+
+export function readAdmiralStyle(): AdmiralStyle {
+  return snapshot.style;
+}
+
+export function useAdmiralStyle(): AdmiralStyle {
+  return useSyncExternalStore(subscribeAdmiral, readAdmiralStyle, () => DEFAULT_ADMIRAL_STYLE);
 }
 
 export function getAdmiralModelsCapability(): ClientModelsCapability | null {
@@ -263,6 +292,89 @@ export function useAdmiralSnapshot(): AdmiralClientSnapshot {
 
 function normalizeAdmiralApiPath(path: string): string {
   return path.startsWith("/api/v1/") ? path.slice("/api/v1".length) : path;
+}
+
+function readLegacyAdmiralStyleRaw(): string | null {
+  try {
+    const fromDevice = getOptionalScreenStorage()?.device.get(ADMIRAL_STYLE_LEGACY_STORAGE_KEY) ?? null;
+    if (fromDevice !== null) return fromDevice;
+  } catch {
+    // ignore storage read error
+  }
+  try {
+    if (typeof window !== "undefined" && window.localStorage) {
+      return window.localStorage.getItem(ADMIRAL_STYLE_LEGACY_STORAGE_KEY);
+    }
+  } catch {
+    // ignore localStorage read error
+  }
+  return null;
+}
+
+function clearLegacyAdmiralStyle(): void {
+  try {
+    getOptionalScreenStorage()?.device.set(ADMIRAL_STYLE_LEGACY_STORAGE_KEY, null);
+  } catch {
+    // ignore storage write error
+  }
+  try {
+    if (typeof window !== "undefined" && window.localStorage) {
+      window.localStorage.removeItem(ADMIRAL_STYLE_LEGACY_STORAGE_KEY);
+    }
+  } catch {
+    // ignore localStorage write error
+  }
+}
+
+function applyStyleSnapshot(style: AdmiralStyle, persisted: boolean, loaded = true): void {
+  const sameStyle = areAdmiralStylesEqual(snapshot.style, style);
+  const nextStyle = sameStyle ? snapshot.style : style;
+  const nextState = snapshot.state
+    ? (snapshot.state.style && areAdmiralStylesEqual(snapshot.state.style, nextStyle) && snapshot.state.stylePersisted === persisted
+      ? snapshot.state
+      : { ...snapshot.state, style: nextStyle, stylePersisted: persisted })
+    : null;
+  if (
+    nextStyle === snapshot.style
+    && snapshot.stylePersisted === persisted
+    && snapshot.styleLoaded === loaded
+    && nextState === snapshot.state
+  ) {
+    return;
+  }
+  update({
+    style: nextStyle,
+    stylePersisted: persisted,
+    styleLoaded: loaded,
+    ...(nextState !== snapshot.state ? { state: nextState } : {}),
+  });
+}
+
+async function getAdmiralJson<T>(path: string): Promise<T> {
+  if (!deps) throw new Error("admiral_not_installed");
+  let res: Response;
+  try {
+    res = await deps.api.fetch(normalizeAdmiralApiPath(path), {
+      method: "GET",
+    });
+  } catch (err) {
+    const apiBody = (err as { body?: { error?: unknown } } | null)?.body;
+    if (typeof apiBody?.error === "string" && apiBody.error) {
+      throw new Error(apiBody.error);
+    }
+    throw err;
+  }
+  if (!res.ok) {
+    let code = `http_${res.status}`;
+    try {
+      const data = await res.json() as { error?: string };
+      if (typeof data?.error === "string" && data.error) code = data.error;
+    } catch {
+      // ignore non-json error bodies
+    }
+    throw new Error(code);
+  }
+  return await res.json() as T;
 }
 
 async function postAdmiralJson<T>(path: string, body: Record<string, unknown> = {}): Promise<T> {
@@ -377,10 +489,23 @@ function handleAdmiralEvent(raw: unknown): void {
   if (!raw || typeof raw !== "object") return;
   const event = raw as AdmiralEvent;
   switch (event.op) {
-    case "state":
-      update({ state: event.state, loaded: true, error: null });
+    case "state": {
+      const nextStyle = event.state.style ? sanitizeAdmiralStyle(event.state.style) : snapshot.style;
+      const nextStylePersisted = event.state.stylePersisted ?? snapshot.stylePersisted;
+      update({
+        state: event.state,
+        loaded: true,
+        error: null,
+        ...(event.state.style ? { style: nextStyle, stylePersisted: nextStylePersisted, styleLoaded: true } : {}),
+      });
       scheduleAutoSettleIfComplete(event.state);
       break;
+    }
+    case "style": {
+      const nextStyle = sanitizeAdmiralStyle(event.style);
+      applyStyleSnapshot(nextStyle, event.persisted, true);
+      break;
+    }
     case "transcript": {
       const nextTranscript = appendTranscript(snapshot.transcript, event.entry);
       const resetLive = shouldResetLiveForTranscript(snapshot.live, event.entry);
@@ -511,6 +636,9 @@ export function installAdmiralState(nextDeps: AdmiralRuntimeDeps): () => void {
       void loadAdmiralState();
       void loadAdmiralTranscript();
     }
+    if (isAdmiralStyleSyncEnabled()) {
+      void loadAdmiralStyle();
+    }
   });
   const offSettings = subscribeGlobalSettings(() => {
     if (isAdmiralExperimentEnabled()) {
@@ -523,12 +651,20 @@ export function installAdmiralState(nextDeps: AdmiralRuntimeDeps): () => void {
     } else {
       clearAutoSettle();
     }
+    if (isAdmiralStyleSyncEnabled()) {
+      if (!snapshot.styleLoaded && !inFlightStyleLoad) {
+        void loadAdmiralStyle();
+      }
+    }
   });
   if (isAdmiralExperimentEnabled()) {
     void loadAdmiralState();
     if (!snapshot.transcriptLoaded) {
       void loadAdmiralTranscript();
     }
+  }
+  if (isAdmiralStyleSyncEnabled()) {
+    void loadAdmiralStyle();
   }
   return () => {
     offEvents();
@@ -550,13 +686,127 @@ export async function loadAdmiralState(language?: "en" | "ko"): Promise<AdmiralS
       ADMIRAL_API_PATHS.state,
       language ? { language } : {},
     );
-    update({ state, loaded: true, loading: false, error: null });
+    const nextStyle = state.style ? sanitizeAdmiralStyle(state.style) : snapshot.style;
+    const nextStylePersisted = state.stylePersisted ?? snapshot.stylePersisted;
+    update({
+      state,
+      loaded: true,
+      loading: false,
+      error: null,
+      ...(state.style ? { style: nextStyle, stylePersisted: nextStylePersisted, styleLoaded: true } : {}),
+    });
     scheduleAutoSettleIfComplete(state);
     return state;
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     update({ loading: false, error: message === "admiral_disabled" ? null : message });
     return null;
+  }
+}
+
+export async function loadAdmiralStyle(): Promise<AdmiralStyle | null> {
+  if (!deps || !isAdmiralStyleSyncEnabled()) return null;
+  const epoch = snapshot.connectionEpoch;
+  if (inFlightStyleLoad && inFlightStyleLoad.epoch === epoch) {
+    return inFlightStyleLoad.promise;
+  }
+  let promise: Promise<AdmiralStyle | null> | null = null;
+  promise = (async (): Promise<AdmiralStyle | null> => {
+    try {
+      const res = await getAdmiralJson<AdmiralStyleResponse>(ADMIRAL_API_PATHS.style);
+      if (epoch !== snapshot.connectionEpoch) return null;
+      const serverStyle = sanitizeAdmiralStyle(res.style);
+      const legacyRaw = readLegacyAdmiralStyleRaw();
+
+      if (res.persisted) {
+        if (legacyRaw !== null) {
+          clearLegacyAdmiralStyle();
+        }
+        applyStyleSnapshot(serverStyle, true, true);
+        return serverStyle;
+      }
+
+      if (legacyRaw !== null) {
+        let parsed: unknown = null;
+        try {
+          parsed = JSON.parse(legacyRaw);
+        } catch {
+          parsed = null;
+        }
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          const migrated = sanitizeAdmiralStyle(parsed);
+          try {
+            const saved = await postAdmiralJson<AdmiralStyleResponse>(ADMIRAL_API_PATHS.style, {
+              ...migrated,
+              ifUnset: true,
+            });
+            if (epoch !== snapshot.connectionEpoch) return null;
+            clearLegacyAdmiralStyle();
+            const finalStyle = sanitizeAdmiralStyle(saved.style);
+            applyStyleSnapshot(finalStyle, saved.persisted, true);
+            return finalStyle;
+          } catch {
+            if (epoch !== snapshot.connectionEpoch) return null;
+            applyStyleSnapshot(migrated, false, true);
+            return migrated;
+          }
+        } else {
+          clearLegacyAdmiralStyle();
+        }
+      }
+
+      applyStyleSnapshot(serverStyle, false, true);
+      return serverStyle;
+    } catch {
+      return null;
+    } finally {
+      if (inFlightStyleLoad?.promise === promise) {
+        inFlightStyleLoad = null;
+      }
+    }
+  })();
+  inFlightStyleLoad = { epoch, promise };
+  return promise;
+}
+
+export async function updateAdmiralStyle(patch: AdmiralStylePatch): Promise<AdmiralStyle> {
+  const current = snapshot.style;
+  const next = sanitizeAdmiralStyle(
+    {
+      tone: patch.tone ?? current.tone,
+      hat: patch.hat ?? current.hat,
+      cape: patch.cape ?? current.cape,
+      trail: patch.trail ?? current.trail,
+    },
+    current,
+  );
+  if (areAdmiralStylesEqual(current, next)) {
+    return current;
+  }
+  applyStyleSnapshot(next, snapshot.stylePersisted, snapshot.styleLoaded);
+  if (!deps || !isAdmiralStyleSyncEnabled()) {
+    return next;
+  }
+  const seq = ++styleMutationSeq;
+  const epoch = snapshot.connectionEpoch;
+  const wirePatch: Record<string, unknown> = {};
+  if (patch.tone !== undefined) wirePatch.tone = next.tone;
+  if (patch.hat !== undefined) wirePatch.hat = next.hat;
+  if (patch.cape !== undefined) wirePatch.cape = next.cape;
+  if (patch.trail !== undefined) wirePatch.trail = next.trail;
+  if (Object.keys(wirePatch).length === 0) {
+    return next;
+  }
+  try {
+    const saved = await postAdmiralJson<AdmiralStyleResponse>(ADMIRAL_API_PATHS.style, wirePatch);
+    if (epoch === snapshot.connectionEpoch && seq === styleMutationSeq) {
+      const finalStyle = sanitizeAdmiralStyle(saved.style);
+      applyStyleSnapshot(finalStyle, saved.persisted, true);
+      return finalStyle;
+    }
+    return snapshot.style;
+  } catch {
+    return next;
   }
 }
 
@@ -959,10 +1209,15 @@ registerConnectionSwitchReset("admiral:state", () => {
   draft = createAdmiralDraft();
   clearAutoSettle();
   delegationLookupSeq += 1;
+  styleMutationSeq += 1;
+  inFlightStyleLoad = null;
   snapshot = {
     ...INITIAL_SNAPSHOT,
     installed: deps !== null,
     connectionEpoch: snapshot.connectionEpoch + 1,
   };
   emit();
+  if (deps !== null && isAdmiralStyleSyncEnabled()) {
+    void loadAdmiralStyle();
+  }
 });

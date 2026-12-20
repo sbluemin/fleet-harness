@@ -172,6 +172,7 @@ const makeSpec = (overrides: Partial<Admiral3DSpec> = {}): Admiral3DSpec => ({
   attentionTone: "warn",
   hat: "crown",
   tone: "amber",
+  cape: "starlight",
   size: 80,
   ...overrides,
 });
@@ -201,6 +202,7 @@ describe("admiral 3D renderer and rig contracts", () => {
     h.flush(1000);
 
     expect(h.uniformCalls.get("uHat")).toEqual([1]);
+    expect(h.uniformCalls.get("uCape")).toEqual([0]);
     expect(h.uniformCalls.get("uLightBg")).toEqual([1]);
     expect(sidebar.draws).toHaveLength(1);
     expect(railA.draws).toHaveLength(1);
@@ -218,6 +220,18 @@ describe("admiral 3D renderer and rig contracts", () => {
     u1();
     u2();
     u3();
+
+    // 5종 모자·5종 망토 코드가 mongle-actor-rig.ts SSOT와 일치해 uHat/uCape로 전달된다
+    h.renderer.updateAdmiral3DCanvas(header.canvas, makeSpec({ size: 80, state: "working", hat: "flower_crown", cape: "aurora", tone: "cerulean" }));
+    h.flush(1100);
+    expect(h.uniformCalls.get("uHat")).toEqual([4]);
+    expect(h.uniformCalls.get("uCape")).toEqual([4]);
+
+    h.renderer.updateAdmiral3DCanvas(header.canvas, makeSpec({ size: 80, state: "working", hat: "admiral", cape: "none", tone: "amber" }));
+    h.flush(1200);
+    expect(h.uniformCalls.get("uHat")).toEqual([0]);
+    expect(h.uniformCalls.get("uCape")).toEqual([3]);
+
     u4();
   });
 
