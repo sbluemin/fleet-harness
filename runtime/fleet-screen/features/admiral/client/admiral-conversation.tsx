@@ -64,7 +64,7 @@ import {
   useAdmiralSnapshot,
 } from "./admiral-state.js";
 import { getAdmiralT, type AdmiralLanguage } from "./i18n.js";
-import { delegationObjectives, renderAdmiralOpenUIEntityAvatar, useAdmiralOpenUIPort } from "./openui-ports.js";
+import { delegationObjectives, delegationRecoveryStatus, renderAdmiralOpenUIEntityAvatar, useAdmiralOpenUIPort } from "./openui-ports.js";
 
 export interface AdmiralConversationBodyProps {
   readonly quickAnswersWhenExpanded?: boolean;
@@ -107,10 +107,12 @@ function delegationDotState(
 function AdmiralDelegationEntry({
   entry,
   liveDelegation,
+  recovery,
   language,
 }: {
   readonly entry: Extract<AdmiralTranscriptEntry, { readonly kind: "delegation" }>;
   readonly liveDelegation: AdmiralDelegation | undefined;
+  readonly recovery: "recovered" | "superseded" | null;
   readonly language: AdmiralLanguage;
 }) {
   const t = getAdmiralT(language);
@@ -121,7 +123,8 @@ function AdmiralDelegationEntry({
   const needsAttention = excluded
     ? false
     : (liveDelegation?.needsAttention ?? (status === "waiting_input" || status === "failed"));
-  const dotState = delegationDotState(status, needsAttention, openAsks.length > 0, excluded);
+  // 나중 위임의 완료로 대체된 위임은 확인 대기·실패 대신 완료 이력으로 표시한다.
+  const dotState = liveDelegation?.recoveredBy ? "complete" : delegationDotState(status, needsAttention, openAsks.length > 0, excluded);
   const taskforceId = liveDelegation?.taskforceId ?? entry.taskforceId;
   const isTaskforce = liveDelegation?.targetKind === "taskforce" || Boolean(taskforceId);
   const objectives = liveDelegation
@@ -129,8 +132,8 @@ function AdmiralDelegationEntry({
     : (entry.objectiveId ? [{ objectiveId: entry.objectiveId, title: null, commodoreId: undefined }] : []);
   const summaryText = excluded
     ? t("admiral.status.excluded")
-    : liveDelegation?.recoveredBy
-      ? t("admiral.status.recovered")
+    : recovery
+      ? t(`admiral.status.${recovery}`)
       : liveDelegation?.attentionReason || liveDelegation?.summary || entry.summary;
 
   return (
@@ -494,6 +497,7 @@ export function AdmiralConversationBody({ language, readingPosition, quickAnswer
               <AdmiralDelegationEntry
                 entry={entry}
                 liveDelegation={delegationsById.get(entry.delegationId)}
+                recovery={delegationRecoveryStatus(delegationsById.get(entry.delegationId) ?? { id: entry.delegationId }, (id) => delegationsById.get(id))}
                 language={language}
               />
             ),

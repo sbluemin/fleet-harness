@@ -719,6 +719,17 @@
   opacity: 0.78;
 }
 
+.admiral-sheet-history {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  opacity: 0.78;
+}
+
+.admiral-sheet-history > summary {
+  cursor: pointer;
+}
+
 .admiral-sheet-excluded-row {
   display: flex;
   align-items: center;

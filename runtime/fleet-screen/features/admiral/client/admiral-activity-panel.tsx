@@ -70,7 +70,7 @@ import {
   useAdmiralSnapshot,
 } from "./admiral-state.js";
 import { formatAdmiralRelativeTime, getAdmiralT, type AdmiralLanguage } from "./i18n.js";
-import { delegationObjectives } from "./openui-ports.js";
+import { delegationObjectives, delegationRecoveryStatus } from "./openui-ports.js";
 
 export interface AdmiralActivityPanelProps {
   readonly language: AdmiralLanguage;
@@ -145,7 +145,8 @@ function isExcludedDelegation(delegation: AdmiralDelegation): boolean {
 }
 
 function isAttentionDelegation(delegation: AdmiralDelegation): boolean {
-  if (isExcludedDelegation(delegation)) return false;
+  // 나중 위임의 완료로 대체된 위임은 이력일 뿐 확인 대상이 아니다.
+  if (isExcludedDelegation(delegation) || delegation.recoveredBy) return false;
   return delegation.needsAttention
     || delegation.status === "waiting_input"
     || (delegation.status === "failed" && !delegation.recoveredBy)
@@ -206,6 +207,8 @@ export interface TaskCommodoreBranch {
   readonly delegations: readonly AdmiralDelegation[];
   readonly status: AdmiralDelegationStatus;
   readonly recovered: boolean;
+  /** 대체된 위임이 모두 명시적 재시도로 복구됐으면 재시도 성공, 아니면 대체됨으로 표시한다. */
+  readonly retried: boolean;
   readonly allExcluded: boolean;
   readonly needsAttention: boolean;
   readonly attentionReason: string | null;
@@ -303,7 +306,7 @@ export function buildTaskCommodoreBranches(
     const activeList = list.filter((d) => !isExcludedDelegation(d));
     const allExcluded = activeList.length === 0;
     const effectiveStatusOf = (d: AdmiralDelegation): AdmiralDelegationStatus => (
-      d.status === "failed" && d.recoveredBy ? "completed" : d.status
+      d.recoveredBy ? "completed" : d.status
     );
     let status: AdmiralDelegationStatus = allExcluded ? "cancelled" : effectiveStatusOf(activeList[0]!);
     let recovered = !allExcluded && Boolean(activeList[0]!.recoveredBy);
@@ -368,7 +371,7 @@ export function buildTaskCommodoreBranches(
       const replyCandidate = delegation.latestReply?.trim() || null;
       const replyTs = delegation.latestReplyAt ?? delegation.updatedAt;
 
-      if (!excluded) {
+      if (!excluded && !delegation.recoveredBy) {
         if (summaryCandidate && summaryTs >= directSummaryAt) {
           directSummary = summaryCandidate;
           directSummaryAt = summaryTs;
@@ -381,7 +384,8 @@ export function buildTaskCommodoreBranches(
 
       const delAttentionReason = delegation.attentionReason?.trim() || null;
       if (excluded || summaryCandidate || replyCandidate || delAttentionReason) {
-        const dedupKey = `${excluded ? "ex" : "in"}\u0000${delegation.excludedByMessageSeq ?? ""}\u0000${summaryCandidate ?? ""}\u0000${replyCandidate ?? ""}\u0000${delAttentionReason ?? ""}`;
+        // 대체 이력과 현재 결과는 따로 남긴다. 같은 문구는 branchDetail이 현재 결과를 먼저 보고 이력에서 지운다.
+        const dedupKey = `${excluded ? "ex" : delegation.recoveredBy ? "rec" : "in"}\u0000${delegation.excludedByMessageSeq ?? ""}\u0000${summaryCandidate ?? ""}\u0000${replyCandidate ?? ""}\u0000${delAttentionReason ?? ""}`;
         if (!seenResultCopy.has(dedupKey)) {
           seenResultCopy.add(dedupKey);
           results.push({
@@ -408,6 +412,9 @@ export function buildTaskCommodoreBranches(
       }
     }
 
+    // 최신 결과를 먼저 보이고, 대체된 위임의 결과는 뒤로 보내 이력으로 접는다.
+    results.sort((a, b) => Number(a.recovered) - Number(b.recovered) || b.at - a.at);
+
     const isTaskforce = first.targetKind === "taskforce" && Boolean(first.taskforceId);
     const taskforceMemberIds = list.find((d) => d.taskforceMemberIds?.length)?.taskforceMemberIds;
     branches.push({
@@ -419,6 +426,8 @@ export function buildTaskCommodoreBranches(
       delegations: list,
       status,
       recovered,
+      retried: list.filter((d) => d.recoveredBy).every((d) =>
+        delegationRecoveryStatus(d, (id) => delegationsById.get(id)) === "recovered"),
       allExcluded,
       needsAttention: needsAttention || openAsks.length > 0,
       attentionReason,
@@ -925,10 +934,45 @@ function AdmiralTaskDetailSheet({
                 <ul className="admiral-sheet-list" data-testid="admiral-detail-delegations-list">
                   {branches.map((branch) => {
                     const { attentionReason, results, evidence } = branchDetail(branch, task.description);
+                    const renderResult = (res: (typeof results)[number]) => (
+                      <div
+                        key={res.delegationId}
+                        className={`admiral-sheet-result-entry${res.excluded ? " is-excluded" : ""}`}
+                        data-delegation-excluded={res.excluded ? "true" : undefined}
+                      >
+                        {res.excluded ? (
+                          <div className="admiral-sheet-excluded-row">
+                            <span className="admiral-sheet-excluded-tag" data-testid="admiral-excluded-badge">
+                              {t("admiral.status.excluded")}
+                            </span>
+                            {res.excludedByMessageSeq !== undefined ? (
+                              <button
+                                type="button"
+                                className="admiral-sheet-item-action"
+                                data-testid={`admiral-excluded-source-link-${res.excludedByMessageSeq}`}
+                                onClick={() => revealSourceSeq(res.excludedByMessageSeq!)}
+                              >
+                                {t("admiral.rail.excludedSourceLink")}
+                              </button>
+                            ) : null}
+                          </div>
+                        ) : null}
+                        {res.attentionReason ? (
+                          <BriefMarkdown
+                            className={`admiral-sheet-item-meta${res.excluded || res.recovered ? "" : " admiral-sheet-attention-copy"}`}
+                            text={attentionLabel(res.attentionReason, language)!}
+                          />
+                        ) : null}
+                        {res.summary ? (
+                          <BriefMarkdown className={res.excluded || res.recovered ? "admiral-sheet-item-meta" : "admiral-sheet-branch-copy"} text={res.summary} />
+                        ) : null}
+                        {res.latestReply ? <BriefMarkdown className="admiral-sheet-item-meta" text={res.latestReply} /> : null}
+                      </div>
+                    );
                     const branchStatusText = branch.allExcluded
                       ? t("admiral.status.excluded")
                       : branch.recovered && branch.status === "completed"
-                        ? t("admiral.status.recovered")
+                        ? t(branch.retried ? "admiral.status.recovered" : "admiral.status.superseded")
                         : delegationStatusLabel(branch.status, language);
                     return (
                       <li
@@ -1003,41 +1047,15 @@ function AdmiralTaskDetailSheet({
 
                         {results.length > 0 ? (
                           <div className="admiral-sheet-results" data-testid="admiral-branch-results">
-                            {results.map((res) => (
-                              <div
-                                key={res.delegationId}
-                                className={`admiral-sheet-result-entry${res.excluded ? " is-excluded" : ""}`}
-                                data-delegation-excluded={res.excluded ? "true" : undefined}
-                              >
-                                {res.excluded ? (
-                                  <div className="admiral-sheet-excluded-row">
-                                    <span className="admiral-sheet-excluded-tag" data-testid="admiral-excluded-badge">
-                                      {t("admiral.status.excluded")}
-                                    </span>
-                                    {res.excludedByMessageSeq !== undefined ? (
-                                      <button
-                                        type="button"
-                                        className="admiral-sheet-item-action"
-                                        data-testid={`admiral-excluded-source-link-${res.excludedByMessageSeq}`}
-                                        onClick={() => revealSourceSeq(res.excludedByMessageSeq!)}
-                                      >
-                                        {t("admiral.rail.excludedSourceLink")}
-                                      </button>
-                                    ) : null}
-                                  </div>
-                                ) : null}
-                                {res.attentionReason ? (
-                                  <BriefMarkdown
-                                    className={`admiral-sheet-item-meta${res.excluded ? "" : " admiral-sheet-attention-copy"}`}
-                                    text={attentionLabel(res.attentionReason, language)!}
-                                  />
-                                ) : null}
-                                {res.summary ? (
-                                  <BriefMarkdown className={res.excluded ? "admiral-sheet-item-meta" : "admiral-sheet-branch-copy"} text={res.summary} />
-                                ) : null}
-                                {res.latestReply ? <BriefMarkdown className="admiral-sheet-item-meta" text={res.latestReply} /> : null}
-                              </div>
-                            ))}
+                            {results.filter((res) => !res.recovered).map(renderResult)}
+                            {results.some((res) => res.recovered) ? (
+                              <details className="admiral-sheet-history" data-testid="admiral-superseded-history">
+                                <summary className="admiral-sheet-item-meta">
+                                  {t("admiral.rail.supersededHistory", { n: results.filter((res) => res.recovered).length })}
+                                </summary>
+                                {results.filter((res) => res.recovered).map(renderResult)}
+                              </details>
+                            ) : null}
                           </div>
                         ) : null}
 
