@@ -2640,10 +2640,17 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   }, [store.localSpeeches]);
 
   useEffect(() => {
-    if (store.selectedActorId && !snapshot.actors.some((a) => a.id === store.selectedActorId)) {
+    if (!store.selectedActorId) return;
+    if (store.selectedActorId === WORLD_ADMIRAL_ACTOR_ID) {
+      if (!admiralLive.enabled) {
+        closeActorInteraction();
+      }
+      return;
+    }
+    if (!snapshot.actors.some((a) => a.id === store.selectedActorId)) {
       closeActorInteraction();
     }
-  }, [snapshot.actors, store.selectedActorId]);
+  }, [admiralLive.enabled, snapshot.actors, store.selectedActorId]);
 
   // 더 월드가 열려 있는 동안 하부 콘솔 영역을 inert/aria-hidden으로 격리해 포커스·스크린리더 누수를 차단하고
   // 루트 문서에 `data-the-world-open`을 표시해 전역 ApprovalHost 팝오버가 3D 캔버스 위 다크 크리스탈 톤으로 정렬되게 한다.
