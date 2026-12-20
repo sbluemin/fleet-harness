@@ -2321,7 +2321,8 @@ describe("experimental Admiral feature contract", () => {
     expect(turns[1]?.prompt).toContain("How often are tasks deleted?");
     expect(turns[1]?.prompt).not.toContain("person talks to Keeper");
 
-    // 질의 중 모델이 채팅 출력을 내도 기록·스트리밍·미읽음에는 보내지 않는다.
+    // 질의 중에도 phase·step·turn은 일반 턴과 같이 방송되지만 채팅 출력·기록·스트리밍·미읽음에는 보내지 않는다.
+    expect(supervisor.status(commodoreId)).toMatchObject({ phase: "turn", turn: { turnId: `q_${asked.queryId}`, source: "wake" } });
     const chat = () => commodoreStore.transcriptRead(commodoreId, { limit: 100 }).entries;
     const chatBefore = chat();
     expect(chatBefore.at(-1)).toMatchObject({ kind: "result", outcome: "ok" });
@@ -2331,6 +2332,7 @@ describe("experimental Admiral feature contract", () => {
     session.onEvent?.({ kind: "thinking", text: "private reasoning" });
     session.onEvent?.({ kind: "text", text: "private draft" });
     session.onEvent?.({ kind: "tool-start", id: "read", name: "Read", input: { path: "private path" } });
+    expect(supervisor.status(commodoreId)).toMatchObject({ phase: "turn", step: "read" });
     session.onEvent?.({ kind: "tool-end", id: "read", isError: false });
     const tool = session.tools!.custom!.flatMap((group) => group.tools).find((item) => item.name === "commodores")!;
     const reply = (text: string, replyTo = asked.queryId) => tool.execute({ action: "message", to: "admiral", replyTo, text }, { cwd: commodoreDir });
@@ -2340,6 +2342,9 @@ describe("experimental Admiral feature contract", () => {
     expect(await reply("again")).toMatchObject({ isError: true });
     turns[1]!.finish();
     await tick();
+    expect(supervisor.status(commodoreId)).toMatchObject({ phase: "idle" });
+    expect(supervisor.status(commodoreId)?.step).toBeUndefined();
+    expect(supervisor.status(commodoreId)?.turn).toBeUndefined();
     await admiral.runtime.waitForIdle();
     // 전달 턴이 실패하면 전달 확정하지 않고 다시 전한다.
     expect(readLedger().questions[0]).toMatchObject({ status: "answered", answer, tools: [{ name: "Read", ok: true }, { name: "commodores", ok: true }] });

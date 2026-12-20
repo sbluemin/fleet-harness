@@ -776,12 +776,14 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
       if (!session) await this.start();
       if (!session) throw new Error("session_disposed");
       // 감독자가 일반 턴과 직렬화한다. turnActive를 열지 않아 steer·읽은 이미지 저장도 받지 않는다.
-      const quiet = createResidentEvents({ onToolEnd: (event, name) => onTool(name, !event.isError) });
+      const quiet = createResidentEvents({ steps: stepReporter, onToolEnd: (event, name) => onTool(name, !event.isError) });
       queryEvents = quiet;
+      stepReporter?.turnOpened();
       try {
         await session.send([theaterNote(), prompt].join("\n\n"));
       } finally {
         queryEvents = null;
+        stepReporter?.turnClosed();
         const { costUsd } = quiet.takeSummary();
         if (costUsd) addRunTotals(costUsd);
       }
