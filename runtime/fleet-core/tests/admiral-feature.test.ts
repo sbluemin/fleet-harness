@@ -2163,6 +2163,7 @@ describe("experimental Admiral feature contract", () => {
     expect(query.options.tools?.browser).toBeUndefined();
     expect(query.options.tools?.computerUse).toBeUndefined();
     expect(query.options.workspace).toEqual({ additionalDirectories: [dir] });
+    expect(query.options.inheritMcp).toBe(false);
     expect(query.prompt).toContain(asked.queryId);
     const queryTools = Object.fromEntries((query.options.tools?.custom?.[0]?.tools ?? []).map((tool) => [tool.name, tool]));
     expect(queryTools.ask).toBeUndefined();

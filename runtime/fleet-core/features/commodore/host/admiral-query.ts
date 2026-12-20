@@ -100,6 +100,8 @@ export function admiralQuerySessionOptions(commodoreId: string, query: AdmiralQu
     settlement: "result",
     cwd: spec.cwd,
     workspace: { additionalDirectories: [...spec.additionalDirectories] },
+    // 런타임 홈·설정의 MCP(사용자 agy 전역 서버 등)는 상속하지 않는다 — 쓰기 도구가 섞여 들어올 수 있다.
+    inheritMcp: false,
     tools: {
       builtins: [...ADMIRAL_QUERY_BUILTINS],
       custom: [{ name: FLEET_COMMODORE_TOOL_GROUP, tools: [...admiralQueryTools(spec.tools, query.queryId)], alwaysLoad: true }],
