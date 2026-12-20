@@ -237,6 +237,8 @@ export interface PlayerAndCameraController {
   triggerSkyBoostBurst(durationSec?: number): void;
   /** `Shift` 대시 질주 상태 여부. */
   isSprinting(): boolean;
+  /** 사용자가 현재 WASD/방향키/점프/비행/클릭 이동 등 직접 조작을 수행 중인지 반환한다(유휴 트릭 즉시 중단 판정용). */
+  hasActiveMovementInput(): boolean;
   /** 광장 모닥불 벤치 불멍 모드 — `WORLD_CAMPFIRE_BENCH_POS`에 앉아 모닥불을 바라보는 슬로우 오빗 카메라 가동. */
   setCampfireSit(sitting: boolean): void;
   isSittingAtCampfire(): boolean;
@@ -2716,6 +2718,32 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
     isSprinting() {
       return (player.sprinting && player.walking) || player.boosting;
     },
+    hasActiveMovementInput() {
+      if (
+        player.walking
+        || player.moveSpeed > 0.08
+        || !player.onGround
+        || player.playerJumpY > 0.05
+        || player.flying
+        || player.diving
+        || player.takeoffPhase !== "none"
+        || diveState !== null
+      ) {
+        return true;
+      }
+      if (inputSuspended || lastInputLocked) return false;
+      return (
+        keys.has("KeyW")
+        || keys.has("KeyA")
+        || keys.has("KeyS")
+        || keys.has("KeyD")
+        || keys.has("ArrowUp")
+        || keys.has("ArrowDown")
+        || keys.has("ArrowLeft")
+        || keys.has("ArrowRight")
+        || keys.has("Space")
+      );
+    },
     setCampfireSit(sitting) {
       if (sitting === sittingAtCampfire) return;
       sittingAtCampfire = sitting;
@@ -3308,13 +3336,17 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
         player.boosting = false;
         player.flightRoll *= Math.max(0, 1 - opts.dt * 10);
         player.flightPitch *= Math.max(0, 1 - opts.dt * 10);
-        // 상호작용 대상이 있으면 플레이어가 대상을 자연스럽게 마주본다
+        // 상호작용 대상이 있으면 플레이어가 대상을 자연스럽게 마주본다 (자기 자신 포커스 시 회전 생략)
         if (opts.focusActorPos) {
-          const targetRot = Math.atan2(opts.focusActorPos.x - player.x, opts.focusActorPos.z - player.z);
-          let diff = targetRot - player.yaw;
-          while (diff > Math.PI) diff -= Math.PI * 2;
-          while (diff < -Math.PI) diff += Math.PI * 2;
-          player.yaw += diff * Math.min(1, opts.dt * 9);
+          const dxF = opts.focusActorPos.x - player.x;
+          const dzF = opts.focusActorPos.z - player.z;
+          if (dxF * dxF + dzF * dzF > 0.04) {
+            const targetRot = Math.atan2(dxF, dzF);
+            let diff = targetRot - player.yaw;
+            while (diff > Math.PI) diff -= Math.PI * 2;
+            while (diff < -Math.PI) diff += Math.PI * 2;
+            player.yaw += diff * Math.min(1, opts.dt * 9);
+          }
         }
       }
 
@@ -4001,7 +4033,8 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
       } else if (drawerFraming && opts.focusActorPos) {
         // 사령관 드로어 2샷 프레이밍: 실제 카메라 거리·FOV·화면비에 비례한 가로 오프셋으로 타깃을 밀어
         // 좁은 광장에서 스프링암이 당겨져도 제독과 사령관이 좌측 드로어 오른쪽 가시 영역 가운데에 나란히 가려짐 없이 잡히도록 배치
-        const blendT = focusDistToPlayer < 12.0 ? 0.50 : 1.0;
+        // 자기 자신(단일 제독 `WORLD_ADMIRAL_ACTOR_ID`) 포커스 시에는 `focusDistToPlayer <= 0.25`로 1인 중앙 정렬한다.
+        const blendT = focusDistToPlayer > 0.25 && focusDistToPlayer < 12.0 ? 0.50 : 1.0;
         const baseX = player.x + (opts.focusActorPos.x - player.x) * blendT;
         const baseZ = player.z + (opts.focusActorPos.z - player.z) * blendT;
         const baseGy = Math.max(-0.05, opts.getGroundHeight(baseX, baseZ));
@@ -4292,7 +4325,7 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
         let drawerArmBaseY = 0;
         let drawerArmBaseZ = 0;
         if (drawerArmActive) {
-          const blendT = focusDistToPlayer < 12.0 ? 0.50 : 1.0;
+          const blendT = focusDistToPlayer > 0.25 && focusDistToPlayer < 12.0 ? 0.50 : 1.0;
           drawerArmBaseX = player.x + (opts.focusActorPos!.x - player.x) * blendT;
           drawerArmBaseZ = player.z + (opts.focusActorPos!.z - player.z) * blendT;
           drawerArmBaseY = Math.max(-0.05, opts.getGroundHeight(drawerArmBaseX, drawerArmBaseZ)) + 1.05;

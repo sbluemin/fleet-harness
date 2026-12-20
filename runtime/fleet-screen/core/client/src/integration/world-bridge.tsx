@@ -8,6 +8,24 @@ import { createServerBucket, getActiveServer, requestServer } from "../runtime/s
 import type { ServerStore } from "../runtime/server-store.js";
 import type { ObjectiveRecord } from "./types.js";
 
+import { AdmiralActivityPanel } from "../../../../features/admiral/client/admiral-activity-panel.js";
+import { AdmiralConversationBody } from "../../../../features/admiral/client/admiral-conversation.js";
+import {
+  AdmiralNavigationContext,
+  type AdmiralNavigationOverrides,
+} from "../../../../features/admiral/client/admiral-nav-context.js";
+import {
+  ADMIRAL_SURFACE_ID,
+  acknowledgeAdmiral,
+  answerAdmiralAsk,
+  focusAdmiralAsk,
+  loadAdmiralState,
+  openAdmiralConversation,
+  readAdmiralSnapshot,
+  sendAdmiralMessage,
+  useAdmiralExperimentEnabled,
+  useAdmiralSnapshot,
+} from "../../../../features/admiral/client/admiral-state.js";
 import { CommodoreAskCard } from "../../../../features/commodore/client/commodore-ask.js";
 import { actionFailureWord, actionWord, errorWord, failureWord, reasonWord } from "../../../../features/commodore/client/commodore-chat.js";
 import { CommodoreChatPane } from "../../../../features/commodore/client/commodore-chat-pane.js";
@@ -80,6 +98,10 @@ import {
   subscribeObjectivePanel,
 } from "../../../../features/commodore/client/commodore-objective-panel-store.js";
 import { normalizeWorldObjectiveId } from "../../../../features/the-world/shared/world-theater-aggregation.js";
+import {
+  projectWorldAdmiralActor,
+  readWorldAdmiralSnapshot,
+} from "../../../../features/the-world/shared/world-admiral-actor.js";
 import { useCommodoreOpenUIPort } from "../../../../features/commodore/client/openui-ports.js";
 import { BrowserActivityLines } from "../../../../features/browser/client/browser-activity.js";
 import { useBrowserHandoffs } from "../../../../features/browser/client/browser-surface.js";
@@ -152,6 +174,9 @@ import {
 import type {
   WorldActorConversationState,
   WorldActorSpec,
+  WorldAdmiralDelegatedAskSummary,
+  WorldAdmiralDelegationBeamSignal,
+  WorldAdmiralLiveState,
   WorldApprovalDecision,
   WorldChatFeedEntry,
   WorldCommandBoardSummary,
@@ -1955,6 +1980,370 @@ export function renderTaskforceConversation(props: {
 
 export function deleteTaskforceInConsole(taskforceId: string): void {
   requestTaskforceDelete(taskforceId);
+}
+
+// ─── 단일 제독(`playerRig` = 제독) 인월드 브리지 ────────────────────────────
+
+const EMPTY_ADMIRAL_LIVE_STATE: WorldAdmiralLiveState = Object.freeze({
+  enabled: false,
+  starState: "idle",
+  starReason: null,
+  hasError: false,
+  activeTasks: 0,
+  working: false,
+  openAsksCount: 0,
+  openAsksByCommodoreId: Object.freeze({}),
+  openAsks: Object.freeze([]),
+  workingCommodoreIds: Object.freeze([]),
+  latestBeam: null,
+});
+
+let admiralBeamNonceCounter = 0;
+
+export function useWorldAdmiralLive(): WorldAdmiralLiveState {
+  const enabled = useAdmiralExperimentEnabled();
+  const snap = useAdmiralSnapshot();
+  const locale = activeLocale();
+
+  const attemptedLoadEpochRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (!enabled || !snap.installed) {
+      attemptedLoadEpochRef.current = null;
+      return;
+    }
+    if (snap.loaded) {
+      attemptedLoadEpochRef.current = snap.connectionEpoch;
+      return;
+    }
+    if (snap.loading || attemptedLoadEpochRef.current === snap.connectionEpoch) return;
+    attemptedLoadEpochRef.current = snap.connectionEpoch;
+    void loadAdmiralState(locale);
+  }, [enabled, locale, snap.connectionEpoch, snap.installed, snap.loaded, snap.loading]);
+
+  const seenRef = useRef<{
+    initialized: boolean;
+    epoch: number;
+    delegations: Set<string>;
+    completed: Set<string>;
+    asks: Set<string>;
+    latestBeam: WorldAdmiralDelegationBeamSignal | null;
+  }>({
+    initialized: false,
+    epoch: -1,
+    delegations: new Set(),
+    completed: new Set(),
+    asks: new Set(),
+    latestBeam: null,
+  });
+
+  return useMemo<WorldAdmiralLiveState>(() => {
+    if (!enabled) return EMPTY_ADMIRAL_LIVE_STATE;
+    const state = snap.state;
+    const delegations = state?.delegations ?? [];
+    const openAsks: WorldAdmiralDelegatedAskSummary[] = [];
+    const openAsksByCommodoreId: Record<string, number> = {};
+    const workingCommodoreSet = new Set<string>();
+    const seenAskKeys = new Set<string>();
+
+    for (const delegation of delegations) {
+      if (delegation.excludedAt !== undefined) continue;
+      if (delegation.status === "working" || delegation.status === "queued") {
+        if (delegation.commodoreId) workingCommodoreSet.add(delegation.commodoreId);
+      }
+      for (const ask of delegation.openAsks ?? []) {
+        const key = `${delegation.id}:${ask.id}`;
+        if (seenAskKeys.has(key)) continue;
+        seenAskKeys.add(key);
+        const commodoreId = ask.commodoreId ?? delegation.commodoreId;
+        const commodoreName = ask.commodoreAlias ?? delegation.commodoreAlias;
+        if (commodoreId) {
+          openAsksByCommodoreId[commodoreId] = (openAsksByCommodoreId[commodoreId] ?? 0) + 1;
+        }
+        const singleQuestion = ask.questions.length === 1 && !ask.questions[0]!.multiSelect
+          ? ask.questions[0]!
+          : null;
+        const options = singleQuestion && singleQuestion.options.length > 0
+          ? singleQuestion.options.map((opt) => opt.label)
+          : undefined;
+        openAsks.push({
+          delegationId: delegation.id,
+          askId: ask.id,
+          commodoreId,
+          commodoreName,
+          ...(ask.objectiveId ?? delegation.objectiveId
+            ? { objectiveId: ask.objectiveId ?? delegation.objectiveId }
+            : {}),
+          title: ask.reason || ask.questions[0]?.header || ask.questions[0]?.text || commodoreName,
+          question: ask.questions[0]?.text || ask.reason,
+          ...(options ? { options } : {}),
+          allowCustom: true,
+        });
+      }
+    }
+
+    const tracker = seenRef.current;
+    if (tracker.epoch !== snap.connectionEpoch) {
+      tracker.initialized = false;
+      tracker.epoch = snap.connectionEpoch;
+      tracker.delegations = new Set();
+      tracker.completed = new Set();
+      tracker.asks = new Set();
+      tracker.latestBeam = null;
+    }
+
+    if (state) {
+      if (!tracker.initialized) {
+        for (const delegation of delegations) {
+          tracker.delegations.add(delegation.id);
+          if (delegation.status === "completed") tracker.completed.add(delegation.id);
+        }
+        for (const key of seenAskKeys) tracker.asks.add(key);
+        tracker.initialized = true;
+      } else {
+        let nextBeam: WorldAdmiralDelegationBeamSignal | null = null;
+        for (const delegation of delegations) {
+          if (delegation.excludedAt !== undefined) continue;
+          if (!tracker.delegations.has(delegation.id)) {
+            tracker.delegations.add(delegation.id);
+            if (delegation.commodoreId) {
+              admiralBeamNonceCounter += 1;
+              nextBeam = {
+                nonce: admiralBeamNonceCounter,
+                delegationId: delegation.id,
+                commodoreId: delegation.commodoreId,
+                kind: "delegate",
+                label: delegation.commodoreAlias,
+              };
+            }
+          } else if (delegation.status === "completed" && !tracker.completed.has(delegation.id)) {
+            tracker.completed.add(delegation.id);
+            if (delegation.commodoreId) {
+              admiralBeamNonceCounter += 1;
+              nextBeam = {
+                nonce: admiralBeamNonceCounter,
+                delegationId: delegation.id,
+                commodoreId: delegation.commodoreId,
+                kind: "report",
+                label: delegation.commodoreAlias,
+              };
+            }
+          }
+        }
+        for (const ask of openAsks) {
+          const key = `${ask.delegationId}:${ask.askId}`;
+          if (!tracker.asks.has(key)) {
+            tracker.asks.add(key);
+            if (ask.commodoreId) {
+              admiralBeamNonceCounter += 1;
+              nextBeam = {
+                nonce: admiralBeamNonceCounter,
+                delegationId: ask.delegationId,
+                commodoreId: ask.commodoreId,
+                kind: "ask",
+                label: ask.commodoreName,
+              };
+            }
+          }
+        }
+        if (nextBeam) tracker.latestBeam = nextBeam;
+      }
+    }
+
+    const sharedAdmiralActor = projectWorldAdmiralActor(readWorldAdmiralSnapshot(state));
+    const starState = sharedAdmiralActor.admiralStarState;
+    const starReason = state?.star.reason ?? null;
+    const hasError = starReason === "admiral_turn_error" || Boolean(snap.error);
+    const activeTasks = state?.star.activeTasks
+      ?? (state?.tasks.filter((task) => task.status === "active").length ?? 0);
+    const working = state?.run.phase === "turn" || starState === "working";
+
+    return {
+      enabled: true,
+      starState,
+      starReason,
+      hasError,
+      activeTasks,
+      working,
+      openAsksCount: openAsks.length,
+      openAsksByCommodoreId,
+      openAsks,
+      workingCommodoreIds: [...workingCommodoreSet],
+      latestBeam: tracker.latestBeam,
+    };
+  }, [enabled, snap.connectionEpoch, snap.error, snap.state]);
+}
+
+function WorldAdmiralConversationHost({
+  activityOpen,
+  onToggleActivity,
+  onCloseActivity,
+  onOpenCommodore,
+  onOpenObjective,
+  onOpenTaskforce,
+}: {
+  readonly activityOpen: boolean;
+  readonly onToggleActivity: () => void;
+  readonly onCloseActivity: () => void;
+  readonly onOpenCommodore: (
+    commodoreId: string,
+    options?: { readonly askId?: string | undefined; readonly objectiveId?: string | undefined },
+  ) => void;
+  readonly onOpenObjective: (objectiveId: string, commodoreId?: string | null) => void;
+  readonly onOpenTaskforce?: ((taskforceId: string) => void) | undefined;
+}) {
+  const locale = activeLocale();
+  const snap = useAdmiralSnapshot();
+
+  useEffect(() => {
+    setContextFlyout(null);
+    return () => {
+      setContextFlyout(null);
+    };
+  }, []);
+
+  // 대화 본문 내 위임 스트립을 눌러 특정 태스크 상세가 선택되면 같은 태스크 재선택이어도 활동 슬라이드를 다시 연다.
+  const prevRailViewRef = useRef(snap.railView);
+  useEffect(() => {
+    if (snap.railView === prevRailViewRef.current) return;
+    prevRailViewRef.current = snap.railView;
+    if (snap.railView.kind === "task" && !activityOpen) {
+      onToggleActivity();
+    }
+  }, [activityOpen, onToggleActivity, snap.railView]);
+
+  const railScope = useMemo<ContextRailScope>(
+    () => ({
+      kind: "surface",
+      surfaceId: ADMIRAL_SURFACE_ID,
+      params: {},
+    }),
+    [],
+  );
+
+  const navOverrides = useMemo<AdmiralNavigationOverrides>(
+    () => ({
+      openCommodore: onOpenCommodore,
+      openObjective: onOpenObjective,
+      ...(onOpenTaskforce ? { openTaskforce: onOpenTaskforce } : {}),
+    }),
+    [onOpenCommodore, onOpenObjective, onOpenTaskforce],
+  );
+
+  return (
+    <WorldRealChatHost role="admiral" railScope={railScope}>
+      <AdmiralNavigationContext.Provider value={navOverrides}>
+        <div className="the-world-admiral-host" data-activity-open={activityOpen ? "true" : "false"}>
+          <AdmiralConversationBody language={locale} />
+          {activityOpen ? (
+            <div
+              className="the-world-admiral-activity-backdrop"
+              onClick={onCloseActivity}
+              aria-hidden="true"
+            />
+          ) : null}
+          <div
+            className="the-world-admiral-activity-slide"
+            data-open={activityOpen ? "true" : "false"}
+            aria-hidden={!activityOpen}
+          >
+            <AdmiralActivityPanel
+              language={locale}
+              embeddedOpen={activityOpen}
+              onEmbeddedClose={onCloseActivity}
+            />
+          </div>
+        </div>
+      </AdmiralNavigationContext.Provider>
+    </WorldRealChatHost>
+  );
+}
+
+export function renderAdmiralConversation(props: {
+  readonly activityOpen: boolean;
+  readonly onToggleActivity: () => void;
+  readonly onCloseActivity: () => void;
+  readonly onOpenCommodore: (
+    commodoreId: string,
+    options?: { readonly askId?: string | undefined; readonly objectiveId?: string | undefined },
+  ) => void;
+  readonly onOpenObjective: (objectiveId: string, commodoreId?: string | null) => void;
+  readonly onOpenTaskforce?: ((taskforceId: string) => void) | undefined;
+  readonly onClose: () => void;
+}): ReactNode {
+  return (
+    <WorldAdmiralConversationHost
+      activityOpen={props.activityOpen}
+      onToggleActivity={props.onToggleActivity}
+      onCloseActivity={props.onCloseActivity}
+      onOpenCommodore={props.onOpenCommodore}
+      onOpenObjective={props.onOpenObjective}
+      onOpenTaskforce={props.onOpenTaskforce}
+    />
+  );
+}
+
+export async function sendMessageToAdmiralInWorld(text: string): Promise<{ readonly ok: boolean; readonly error?: string | undefined }> {
+  const trimmed = text.trim();
+  if (!trimmed) return { ok: false, error: "empty" };
+  try {
+    const ok = await sendAdmiralMessage(trimmed, activeLocale(), { includeSteerQuote: false });
+    if (ok) return { ok: true };
+    return { ok: false, error: readAdmiralSnapshot().error ?? "send_failed" };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+export async function answerAdmiralDelegatedAskInWorld(
+  delegationId: string,
+  askId: string,
+  answer: {
+    readonly selected?: readonly string[] | undefined;
+    readonly text?: string | undefined;
+    readonly custom?: string | undefined;
+  },
+): Promise<{ readonly ok: boolean; readonly error?: string | undefined }> {
+  try {
+    const delegations = readAdmiralSnapshot().state?.delegations ?? [];
+    const delegation = delegations.find((item) => item.id === delegationId);
+    const ask = delegation?.openAsks?.find((item) => item.id === askId);
+    const firstQuestion = ask?.questions[0];
+    const questionId = firstQuestion?.id ?? "q1";
+    const selectedOptionIds: string[] = [];
+    for (const token of answer.selected ?? []) {
+      const matched = firstQuestion?.options.find((opt) => opt.id === token || opt.label === token);
+      selectedOptionIds.push(matched ? matched.id : token);
+    }
+    const text = (answer.custom ?? answer.text ?? "").trim();
+    await answerAdmiralAsk({
+      delegationId,
+      askId,
+      answers: [{
+        questionId,
+        selectedOptionIds,
+        text,
+      }],
+    });
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+export function focusAdmiralDelegatedAskInWorld(delegationId: string, askId: string): void {
+  focusAdmiralAsk(delegationId, askId);
+}
+
+export function acknowledgeAdmiralInWorld(): Promise<void> {
+  return acknowledgeAdmiral();
+}
+
+export function openAdmiralInConsole(): void {
+  clearCommandBoardWorldReturn();
+  closeCommandBoard();
+  closeStageView();
+  suspendTheWorld();
+  openAdmiralConversation();
 }
 
 export function openTaskforceInConsole(taskforceId: string): void {

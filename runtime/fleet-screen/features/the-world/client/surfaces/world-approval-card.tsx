@@ -1,6 +1,10 @@
 import { memo, useEffect, useState, type KeyboardEvent, type ReactNode } from "react";
 
-import type { WorldApprovalDecision, WorldQuestApprovalSummary } from "../../shared/world-types.js";
+import type {
+  WorldAdmiralDelegatedAskSummary,
+  WorldApprovalDecision,
+  WorldQuestApprovalSummary,
+} from "../../shared/world-types.js";
 import type { TheWorldClientDeps } from "../deps.js";
 import { playDistrictHover, playDistrictSelect } from "../engine/world-audio.js";
 import { getWorldT } from "../i18n/index.js";
@@ -301,11 +305,94 @@ export const WorldApprovalItem = memo(function WorldApprovalItem({
 
 export interface WorldApprovalCardProps {
   readonly approvals: readonly WorldQuestApprovalSummary[];
+  readonly admiralOpenAsks?: readonly WorldAdmiralDelegatedAskSummary[] | undefined;
   readonly deps: TheWorldClientDeps;
   readonly onOpenDrawer: () => void;
+  readonly onOpenAdmiralAsk?: ((delegationId: string, askId: string) => void) | undefined;
   readonly onFocusActor?: ((actorId: string) => void) | undefined;
   readonly onCollapse?: (() => void) | undefined;
 }
+
+const WorldAdmiralDelegatedAskBlock = memo(function WorldAdmiralDelegatedAskBlock({
+  ask,
+  deps,
+  onOpenAdmiralAsk,
+}: {
+  readonly ask: WorldAdmiralDelegatedAskSummary;
+  readonly deps: Pick<TheWorldClientDeps, "commodore" | "answerAdmiralDelegatedAsk">;
+  readonly onOpenAdmiralAsk?: ((delegationId: string, askId: string) => void) | undefined;
+}) {
+  const t = getWorldT(deps.commodore.language());
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+
+  const handleQuickOption = (option: string) => {
+    if (busy || !deps.answerAdmiralDelegatedAsk) return;
+    setBusy(true);
+    setFailed(false);
+    playDistrictSelect();
+    void deps.answerAdmiralDelegatedAsk(ask.delegationId, ask.askId, { selected: [option] })
+      .then((res) => {
+        if (!res.ok) setFailed(true);
+      })
+      .catch(() => setFailed(true))
+      .finally(() => setBusy(false));
+  };
+
+  return (
+    <div
+      className="the-world-approval-admiral-block"
+      data-testid="world-approval-admiral-ask"
+      data-delegation-id={ask.delegationId}
+      data-ask-id={ask.askId}
+    >
+      <div className="the-world-approval-card-header">
+        <div className="the-world-approval-card-header-left">
+          <span className="the-world-approval-type-pill">
+            <WorldIcon name="sparkle" size={12} tone="amber" />
+            <span>{t("theWorld.admiral.askBadge")}</span>
+          </span>
+          <span className="the-world-approval-subject">{ask.commodoreName}</span>
+        </div>
+        {onOpenAdmiralAsk ? (
+          <button
+            type="button"
+            className="the-world-approval-link-btn"
+            data-testid="world-approval-admiral-open"
+            onClick={() => {
+              playDistrictSelect();
+              onOpenAdmiralAsk(ask.delegationId, ask.askId);
+            }}
+          >
+            <span>{t("theWorld.admiral.askOpenInCommandRoom")}</span>
+          </button>
+        ) : null}
+      </div>
+      <p className="the-world-approval-lead">{ask.question || ask.title}</p>
+      {ask.options && ask.options.length > 0 && deps.answerAdmiralDelegatedAsk ? (
+        <div className="the-world-approval-admiral-options">
+          {ask.options.slice(0, 3).map((option, idx) => (
+            <button
+              key={`${ask.askId}:${option}`}
+              type="button"
+              className={`the-world-approval-btn${idx === 0 ? " is-allow" : " is-deny"}`}
+              data-testid={`world-approval-admiral-opt-${idx}`}
+              disabled={busy}
+              onClick={() => handleQuickOption(option)}
+            >
+              <span>{option}</span>
+            </button>
+          ))}
+        </div>
+      ) : null}
+      {failed ? (
+        <p className="the-world-approval-error" role="alert">
+          {t("theWorld.admiral.askAnswerFailed")}
+        </p>
+      ) : null}
+    </div>
+  );
+});
 
 /**
  * 3D 초원 시야와 사령관 말풍선을 가리지 않는 플로팅 현장 미니 권한 승인 카드.
@@ -316,13 +403,16 @@ export interface WorldApprovalCardProps {
  */
 export const WorldApprovalCard = memo(function WorldApprovalCard({
   approvals,
+  admiralOpenAsks,
   deps,
   onOpenDrawer,
+  onOpenAdmiralAsk,
   onFocusActor,
   onCollapse,
 }: WorldApprovalCardProps) {
   const t = getWorldT(deps.commodore.language());
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const firstAdmiralAsk = admiralOpenAsks?.[0] ?? null;
 
   const currentIndex = (() => {
     if (approvals.length === 0) return -1;
@@ -335,6 +425,28 @@ export const WorldApprovalCard = memo(function WorldApprovalCard({
   const current = currentIndex >= 0 ? (approvals[currentIndex] ?? null) : null;
   const now = useApprovalClock(Boolean(current && current.expiresAt !== undefined));
 
+  if (!current && !firstAdmiralAsk) return null;
+
+  if (!current && firstAdmiralAsk) {
+    return (
+      <section
+        className="the-world-approval-card"
+        data-testid="world-approval-mini-card"
+        role="region"
+        aria-label={t("theWorld.admiral.askBadge")}
+        onPointerDown={(e) => e.stopPropagation()}
+        onWheel={(e) => e.stopPropagation()}
+      >
+        <div className="the-world-approval-card-body">
+          <WorldAdmiralDelegatedAskBlock
+            ask={firstAdmiralAsk}
+            deps={deps}
+            onOpenAdmiralAsk={onOpenAdmiralAsk}
+          />
+        </div>
+      </section>
+    );
+  }
   if (!current) return null;
 
   const hasMultiple = approvals.length >= 2;
@@ -451,6 +563,13 @@ export const WorldApprovalCard = memo(function WorldApprovalCard({
         ) : null}
         <div className="the-world-approval-card-body">
           {sharedCard}
+          {firstAdmiralAsk ? (
+            <WorldAdmiralDelegatedAskBlock
+              ask={firstAdmiralAsk}
+              deps={deps}
+              onOpenAdmiralAsk={onOpenAdmiralAsk}
+            />
+          ) : null}
         </div>
       </section>
     );
@@ -479,6 +598,13 @@ export const WorldApprovalCard = memo(function WorldApprovalCard({
           denyTestId="world-approval-deny"
           focusTestId="world-approval-focus-actor"
         />
+        {firstAdmiralAsk ? (
+          <WorldAdmiralDelegatedAskBlock
+            ask={firstAdmiralAsk}
+            deps={deps}
+            onOpenAdmiralAsk={onOpenAdmiralAsk}
+          />
+        ) : null}
       </div>
     </section>
   );

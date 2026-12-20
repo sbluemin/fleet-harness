@@ -568,6 +568,7 @@ export function buildWorldSnapshot(
   villageLandmarks: Readonly<Record<string, WorldVillageLandmark>> = {},
   villageEmblems: Readonly<Record<string, WorldVillageEmblem>> = {},
   commodoreGifts: WorldCommodoreGifts = {},
+  admiralOpenAsksByCommodoreId: Readonly<Record<string, number>> = {},
 ): WorldSnapshot {
   const locale = deps.commodore.language();
   const localeStr = locale ?? "ko";
@@ -605,7 +606,8 @@ export function buildWorldSnapshot(
     const snap = deps.commodore.read(row.commodoreId);
     const view = snap.view;
     const run = view?.run ?? row.run;
-    const openAsksCount = snap.asks.length;
+    const delegatedAsksCount = admiralOpenAsksByCommodoreId[row.commodoreId] ?? 0;
+    const openAsksCount = snap.asks.length + delegatedAsksCount;
     const commodoreAllClusters = allClusters.filter((cluster) => cluster.commodoreId === row.commodoreId);
     const commodoreClusters = commodoreAllClusters.filter((cluster) => cluster.row?.glyph !== "done");
     const trophyRollup = trophyRollups[row.commodoreId];
@@ -1205,7 +1207,13 @@ export function buildWorldSnapshot(
   };
 }
 
-export function useWorldSnapshot(deps: TheWorldClientDeps, active = true): WorldSnapshot {
+const EMPTY_ADMIRAL_ASKS_BY_COMMODORE: Readonly<Record<string, number>> = Object.freeze({});
+
+export function useWorldSnapshot(
+  deps: TheWorldClientDeps,
+  active = true,
+  admiralOpenAsksByCommodoreId: Readonly<Record<string, number>> = EMPTY_ADMIRAL_ASKS_BY_COMMODORE,
+): WorldSnapshot {
   const book = useAvatarBook();
   const isWorldActive = useWorldActive() && active;
   const villageBiomes = useVillageBiomes();
@@ -1345,10 +1353,19 @@ export function useWorldSnapshot(deps: TheWorldClientDeps, active = true): World
       if (!active && lastSnapshotRef.current !== null) {
         return lastSnapshotRef.current;
       }
-      return buildWorldSnapshot(deps, book, villageBiomes, districtStyles, villageLandmarks, villageEmblems, commodoreGifts);
+      return buildWorldSnapshot(
+        deps,
+        book,
+        villageBiomes,
+        districtStyles,
+        villageLandmarks,
+        villageEmblems,
+        commodoreGifts,
+        admiralOpenAsksByCommodoreId,
+      );
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps -- coarseCommodoreKey·sessionStepsKey·trophyRollupsKey·theaterMetrics가 외부 스토어 변화를 반영한다.
-    [active, deps, book, villageBiomes, villageLandmarks, villageEmblems, districtStyles, commodoreGifts, coarseCommodoreKey, sessionStepsKey, trophyRollupsKey, commodores, clusters, records, theaterMetrics],
+    [active, deps, book, villageBiomes, villageLandmarks, villageEmblems, districtStyles, commodoreGifts, admiralOpenAsksByCommodoreId, coarseCommodoreKey, sessionStepsKey, trophyRollupsKey, commodores, clusters, records, theaterMetrics],
   );
   lastSnapshotRef.current = nextSnapshot;
   useEffect(() => {

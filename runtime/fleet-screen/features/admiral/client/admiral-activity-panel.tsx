@@ -53,6 +53,7 @@ import {
 import { useObjectivePanelDrawerMode } from "../../commodore/client/commodore-objective-panel-store.js";
 import { ObjectiveStatusSection } from "../../commodore/client/objective-status-section.js";
 import { admiralAccent } from "./admiral-accent.js";
+import { useAdmiralNavigation } from "./admiral-nav-context.js";
 import {
   acknowledgeAdmiral,
   cacheAdmiralHistoryEntry,
@@ -75,6 +76,10 @@ import { delegationObjectives } from "./openui-ports.js";
 
 export interface AdmiralActivityPanelProps {
   readonly language: AdmiralLanguage;
+  /** 호스트 드로어(예: 더 월드 좌측 `WorldPanelModal`) 내부 슬라이드 오버레이로 임베드될 때의 열림 상태. */
+  readonly embeddedOpen?: boolean | undefined;
+  /** 임베드 모드에서 닫기/드릴다운/결정 포커스 시 호스트 슬라이드를 닫기 위한 콜백. */
+  readonly onEmbeddedClose?: (() => void) | undefined;
 }
 
 type ActivityFilter = "all" | "attention" | "active" | "recent";
@@ -753,6 +758,7 @@ function AdmiralTaskDetailSheet({
   readonly onDecide: (delegationId: string, askId: string) => void;
 }) {
   const t = getAdmiralT(language);
+  const nav = useAdmiralNavigation();
   const [sectionsOpen, setSectionsOpen] = useState<Readonly<Record<string, boolean>>>({
     asks: true,
     delegations: true,
@@ -969,8 +975,14 @@ function AdmiralTaskDetailSheet({
                             data-testid="admiral-drilldown-link"
                             title={branch.targetKind === "taskforce" ? t("admiral.rail.action.openTaskforce") : t("admiral.rail.action.openCommodore")}
                             onClick={() => {
-                              if (branch.targetKind === "taskforce" && branch.taskforceId) openTaskforce(branch.taskforceId);
-                              else openCommodoreConversation(branch.commodoreId);
+                              if (branch.targetKind === "taskforce" && branch.taskforceId) {
+                                if (nav?.openTaskforce) nav.openTaskforce(branch.taskforceId);
+                                else openTaskforce(branch.taskforceId);
+                              } else if (nav?.openCommodore) {
+                                nav.openCommodore(branch.commodoreId);
+                              } else {
+                                openCommodoreConversation(branch.commodoreId);
+                              }
                             }}
                           >
                             {branch.targetKind === "taskforce" && branch.taskforceMemberIds?.length ? (
@@ -1077,7 +1089,9 @@ function AdmiralTaskDetailSheet({
                                 data-testid="admiral-drilldown-link"
                                 onClick={() => ev.objectiveId
                                   ? onOpenObjective(ev.objectiveId, ev.target)
-                                  : openCommodoreConversation(ev.target)}
+                                  : nav?.openCommodore
+                                    ? nav.openCommodore(ev.target)
+                                    : openCommodoreConversation(ev.target)}
                               >
                                 {ev.label}
                                 <ExternalGlyph />
@@ -1185,8 +1199,10 @@ function AdmiralTaskDetailSheet({
  * `state.tasks` 단일 기준으로 요청(태스크) → 사령관 → 목표(또는 직접 처리 결과) 계층을 표시한다.
  * 기본 목록은 24시간 지난 완료·취소 및 정리된 태스크를 숨기고, 검색 시 전체 기록을 노출한다.
  */
-export function AdmiralActivityPanel({ language }: AdmiralActivityPanelProps) {
+export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }: AdmiralActivityPanelProps) {
   const t = getAdmiralT(language);
+  const nav = useAdmiralNavigation();
+  const isEmbedded = embeddedOpen !== undefined;
   const snap = useAdmiralSnapshot();
   const state = snap.state;
   const consoleState = useConsoleState();
@@ -1203,8 +1219,9 @@ export function AdmiralActivityPanel({ language }: AdmiralActivityPanelProps) {
     finishedObjectivesRevision,
     () => 0,
   );
-  const { isDrawer: isDrawerViewport, dockStageWidth, areaWidth } = useObjectivePanelDrawerMode();
-  const railVisible = isAdmiralRailVisible(snap, isDrawerViewport);
+  const { isDrawer: isDrawerViewportRaw, dockStageWidth, areaWidth } = useObjectivePanelDrawerMode();
+  const isDrawerViewport = isEmbedded ? true : isDrawerViewportRaw;
+  const railVisible = isEmbedded ? embeddedOpen : isAdmiralRailVisible(snap, isDrawerViewportRaw);
   const prevDrawerViewportRef = useRef(isDrawerViewport);
   useEffect(() => {
     const wasDrawer = prevDrawerViewportRef.current;
@@ -1540,15 +1557,17 @@ export function AdmiralActivityPanel({ language }: AdmiralActivityPanelProps) {
   }, [selectedRow, state]);
 
   const attachSteerTaskQuote = useCallback((task: AdmiralTask) => {
-    if (isDrawerViewport) closeAdmiralRailDrawer();
+    if (isEmbedded) onEmbeddedClose?.();
+    else if (isDrawerViewport) closeAdmiralRailDrawer();
     setAdmiralSteerQuote({
       label: `${task.emoji} ${task.title}`.trim(),
       taskId: task.id,
     });
-  }, [isDrawerViewport]);
+  }, [isDrawerViewport, isEmbedded, onEmbeddedClose]);
 
   const attachSteerDelegationQuote = useCallback((task: AdmiralTask, delegation: AdmiralDelegation) => {
-    if (isDrawerViewport) closeAdmiralRailDrawer();
+    if (isEmbedded) onEmbeddedClose?.();
+    else if (isDrawerViewport) closeAdmiralRailDrawer();
     setAdmiralSteerQuote({
       label: `${delegation.commodoreAlias} · ${task.title}`,
       taskId: task.id,
@@ -1557,12 +1576,13 @@ export function AdmiralActivityPanel({ language }: AdmiralActivityPanelProps) {
       ...(delegation.objectiveId ? { objectiveId: delegation.objectiveId } : {}),
       delegationId: delegation.id,
     });
-  }, [isDrawerViewport]);
+  }, [isDrawerViewport, isEmbedded, onEmbeddedClose]);
 
   const handleDecideAsk = useCallback((delegationId: string, askId: string) => {
-    if (isDrawerViewport) closeAdmiralRailDrawer();
+    if (isEmbedded) onEmbeddedClose?.();
+    else if (isDrawerViewport) closeAdmiralRailDrawer();
     focusAdmiralAsk(delegationId, askId);
-  }, [isDrawerViewport]);
+  }, [isDrawerViewport, isEmbedded, onEmbeddedClose]);
 
   const handleOpenTaskRow = useCallback((row: (typeof taskRows)[number]) => {
     if (!localTaskIds.has(row.task.id)) {
@@ -1575,13 +1595,19 @@ export function AdmiralActivityPanel({ language }: AdmiralActivityPanelProps) {
   }, [localTaskIds, delegationsById, isDrawerViewport]);
 
   const handleOpenObjective = useCallback((objectiveId: string, commodoreId: string) => {
-    if (isDrawerViewport) closeAdmiralRailDrawer();
-    openObjectiveDetail({ objectiveId, commodoreId });
-  }, [isDrawerViewport]);
+    if (isEmbedded) onEmbeddedClose?.();
+    else if (isDrawerViewport) closeAdmiralRailDrawer();
+    if (nav?.openObjective) nav.openObjective(objectiveId, commodoreId);
+    else openObjectiveDetail({ objectiveId, commodoreId });
+  }, [isDrawerViewport, isEmbedded, nav, onEmbeddedClose]);
 
   const handleClose = useCallback(() => {
+    if (isEmbedded) {
+      onEmbeddedClose?.();
+      return;
+    }
     setAdmiralRailOpen(false, isDrawerViewport);
-  }, [isDrawerViewport]);
+  }, [isDrawerViewport, isEmbedded, onEmbeddedClose]);
 
   const handleEscape = useCallback((event: globalThis.KeyboardEvent) => {
     event.preventDefault();
@@ -1590,8 +1616,12 @@ export function AdmiralActivityPanel({ language }: AdmiralActivityPanelProps) {
       openAdmiralRailOverview(isDrawerViewport);
       return;
     }
+    if (isEmbedded) {
+      onEmbeddedClose?.();
+      return;
+    }
     setAdmiralRailOpen(false, isDrawerViewport);
-  }, [detailOpen, isDrawerViewport]);
+  }, [detailOpen, isDrawerViewport, isEmbedded, onEmbeddedClose]);
 
   const toggleSection = useCallback((section: ActivitySectionKey) => {
     setSectionOpenState((prev) => ({ ...prev, [section]: !prev[section] }));
@@ -1690,9 +1720,16 @@ export function AdmiralActivityPanel({ language }: AdmiralActivityPanelProps) {
                       type="button"
                       className="admiral-task-commodore-link"
                       onClick={() => {
-                        if (isDrawerViewport) closeAdmiralRailDrawer();
-                        if (branch.targetKind === "taskforce" && branch.taskforceId) openTaskforce(branch.taskforceId);
-                        else openCommodoreConversation(branch.commodoreId);
+                        if (isEmbedded) onEmbeddedClose?.();
+                        else if (isDrawerViewport) closeAdmiralRailDrawer();
+                        if (branch.targetKind === "taskforce" && branch.taskforceId) {
+                          if (nav?.openTaskforce) nav.openTaskforce(branch.taskforceId);
+                          else openTaskforce(branch.taskforceId);
+                        } else if (nav?.openCommodore) {
+                          nav.openCommodore(branch.commodoreId);
+                        } else {
+                          openCommodoreConversation(branch.commodoreId);
+                        }
                       }}
                     >
                       {branch.targetKind === "taskforce" ? (

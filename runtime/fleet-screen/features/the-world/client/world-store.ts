@@ -23,9 +23,11 @@ import {
   sanitizeWorldCommodoreGifts,
   WORLD_COMMODORE_GIFTS_STORAGE_KEY,
 } from "../shared/world-actor-identity.js";
+import { WORLD_ADMIRAL_ACTOR_ID } from "../shared/world-types.js";
 import type {
   WorldActorEmote,
   WorldActorPanelMode,
+  WorldAdmiralDelegationBeamSignal,
   WorldAdmiralHat,
   WorldAdmiralStyle,
   WorldCameraMode,
@@ -879,6 +881,12 @@ export interface WorldStoreSnapshot {
   readonly nearActorId: string | null;
   readonly interactionMode: WorldInteractionMode;
   readonly inspectedObjectiveId: string | null;
+  /** 좌측 제독 지휘실(`WorldPanelModal`) 내 헤더 `활동` 토글 슬라이드 열림 여부. */
+  readonly admiralActivityOpen: boolean;
+  /** 제독 지휘실에서 위임 사령관·목표로 드릴다운했을 때 `← 제독 지휘실로 돌아가기` 서브바 표시 여부. */
+  readonly admiralReturnAvailable: boolean;
+  /** 내 캐릭터(`playerRig`)에서 대상 사령관 마을로 발사할 위임 빛줄기 신호. */
+  readonly admiralDelegationBeam: WorldAdmiralDelegationBeamSignal | null;
   /** 대화 서랍(사령관·지휘관·단체방) 열림/전환/재선택마다 증가하는 입력 포커스 시퀀스. */
   readonly drawerFocusSeq: number;
   readonly sidebarFocusRequest: WorldSidebarFocusRequest | null;
@@ -1055,6 +1063,9 @@ function createInitialWorldState(server: ServerStore | null, prefs: DeviceWorldP
     nearActorId: null,
     interactionMode: "closed",
     inspectedObjectiveId: null,
+    admiralActivityOpen: false,
+    admiralReturnAvailable: false,
+    admiralDelegationBeam: null,
     drawerFocusSeq: 0,
     sidebarFocusRequest: null,
     selectedDistrictId: null,
@@ -1547,6 +1558,8 @@ export function closeAllWorldModals(): void {
     selectedActorId: null,
     interactionMode: "closed",
     inspectedObjectiveId: null,
+    admiralActivityOpen: false,
+    admiralReturnAvailable: false,
     selectedDistrictId: null,
     districtContextMenu: null,
     emoteWheelOpen: false,
@@ -2204,19 +2217,107 @@ export function openActorDialogue(actorId: string): void {
   openActorPanel(actorId, "chat", null);
 }
 
+export function isAdmiralActorId(actorId: string | null | undefined): boolean {
+  return actorId === WORLD_ADMIRAL_ACTOR_ID;
+}
+
+export function openAdmiralCommandRoom(options?: {
+  readonly openActivity?: boolean | undefined;
+  readonly preserveStandup?: boolean | undefined;
+}): void {
+  const preserveStandup = options?.preserveStandup === true && storeRef.state.standupOpen;
+  storeRef.state = {
+    ...storeRef.state,
+    ...CLOSED_HUD_POPOVERS,
+    selectedActorId: WORLD_ADMIRAL_ACTOR_ID,
+    interactionMode: "chat",
+    inspectedObjectiveId: null,
+    admiralActivityOpen: options?.openActivity ?? false,
+    admiralReturnAvailable: false,
+    drawerFocusSeq: storeRef.state.drawerFocusSeq + 1,
+    selectedDistrictId: null,
+    districtContextMenu: null,
+    emoteWheelOpen: false,
+    skyQuickMenu: null,
+    chatActive: false,
+    questBoardOpen: false,
+    warRoomOpen: false,
+    admiralCustomizerOpen: false,
+    gazetteOpen: false,
+    stampBookOpen: false,
+    mailboxOpen: false,
+    roundtableOpen: false,
+    ...ROUNDTABLE_MEETING_RESET,
+    ...(preserveStandup ? {} : STANDUP_RESET),
+    ...CINEMA_RESET,
+    photoMode: false,
+    overviewMode: false,
+  };
+  emit();
+}
+
+export function setAdmiralActivityOpen(open: boolean): void {
+  if (storeRef.state.admiralActivityOpen === open) return;
+  storeRef.state = { ...storeRef.state, admiralActivityOpen: open };
+  emit();
+}
+
+export function toggleAdmiralActivityOpen(): void {
+  storeRef.state = { ...storeRef.state, admiralActivityOpen: !storeRef.state.admiralActivityOpen };
+  emit();
+}
+
+export function openActorPanelFromAdmiral(
+  actorId: string,
+  mode: WorldActorPanelMode,
+  objectiveId?: string | null,
+): void {
+  openActorPanel(actorId, mode, objectiveId, { returnToAdmiral: true });
+}
+
+export function returnToAdmiralCommandRoom(): void {
+  openAdmiralCommandRoom({ openActivity: false });
+}
+
+export function triggerAdmiralDelegationBeam(
+  commodoreId: string,
+  kind: "delegate" | "report" | "ask" = "delegate",
+  label?: string,
+  delegationId?: string,
+): void {
+  if (!commodoreId) return;
+  storeRef.state = {
+    ...storeRef.state,
+    admiralDelegationBeam: {
+      nonce: nextNonce(),
+      commodoreId,
+      kind,
+      ...(label !== undefined ? { label } : {}),
+      ...(delegationId !== undefined ? { delegationId } : {}),
+    },
+  };
+  emit();
+}
+
 export function openActorPanel(
   actorId: string,
   mode: WorldActorPanelMode,
   objectiveId?: string | null,
-  options?: { readonly preserveStandup?: boolean | undefined },
+  options?: {
+    readonly preserveStandup?: boolean | undefined;
+    readonly returnToAdmiral?: boolean | undefined;
+  },
 ): void {
   const preserveStandup = options?.preserveStandup === true && storeRef.state.standupOpen;
+  const isAdmiral = actorId === WORLD_ADMIRAL_ACTOR_ID;
   storeRef.state = {
     ...storeRef.state,
     ...CLOSED_HUD_POPOVERS,
     selectedActorId: actorId,
     interactionMode: mode,
-    inspectedObjectiveId: objectiveId ?? null,
+    inspectedObjectiveId: isAdmiral ? null : (objectiveId ?? null),
+    admiralActivityOpen: isAdmiral ? storeRef.state.admiralActivityOpen : false,
+    admiralReturnAvailable: !isAdmiral && options?.returnToAdmiral === true,
     drawerFocusSeq: storeRef.state.drawerFocusSeq + 1,
     selectedDistrictId: null,
     districtContextMenu: null,
@@ -2466,6 +2567,8 @@ export function openWarRoom(): void {
     selectedActorId: null,
     interactionMode: "closed",
     inspectedObjectiveId: null,
+    admiralActivityOpen: false,
+    admiralReturnAvailable: false,
     selectedDistrictId: null,
     districtContextMenu: null,
     emoteWheelOpen: false,
@@ -2558,6 +2661,8 @@ export function openGazette(): void {
     selectedActorId: null,
     interactionMode: "closed",
     inspectedObjectiveId: null,
+    admiralActivityOpen: false,
+    admiralReturnAvailable: false,
     selectedDistrictId: null,
     districtContextMenu: null,
     emoteWheelOpen: false,
@@ -2635,6 +2740,8 @@ export function setStampBookOpen(open: boolean): void {
     selectedActorId: null,
     interactionMode: "closed",
     inspectedObjectiveId: null,
+    admiralActivityOpen: false,
+    admiralReturnAvailable: false,
     selectedDistrictId: null,
     districtContextMenu: null,
     emoteWheelOpen: false,
@@ -2850,6 +2957,8 @@ export function openAdmiralCustomizer(options?: {
     selectedActorId: null,
     interactionMode: "closed",
     inspectedObjectiveId: null,
+    admiralActivityOpen: false,
+    admiralReturnAvailable: false,
     selectedDistrictId: null,
     districtContextMenu: null,
     emoteWheelOpen: false,
@@ -3076,6 +3185,8 @@ export function openQuestBoard(options?: WorldQuestBoardOpenOptions): void {
     selectedActorId: null,
     interactionMode: "closed",
     inspectedObjectiveId: null,
+    admiralActivityOpen: false,
+    admiralReturnAvailable: false,
     selectedDistrictId: null,
     districtContextMenu: null,
     emoteWheelOpen: false,
@@ -3341,6 +3452,8 @@ export function closeActorInteraction(): void {
     interactionMode: "closed",
     selectedActorId: null,
     inspectedObjectiveId: null,
+    admiralActivityOpen: false,
+    admiralReturnAvailable: false,
     selectedDistrictId: null,
     districtContextMenu: null,
     emoteWheelOpen: false,
@@ -3717,6 +3830,8 @@ export function setMailboxOpen(open: boolean): void {
     selectedActorId: null,
     interactionMode: "closed",
     inspectedObjectiveId: null,
+    admiralActivityOpen: false,
+    admiralReturnAvailable: false,
     selectedDistrictId: null,
     districtContextMenu: null,
     emoteWheelOpen: false,
@@ -3778,6 +3893,8 @@ export function setRoundtableOpen(open: boolean): void {
     selectedActorId: null,
     interactionMode: "closed",
     inspectedObjectiveId: null,
+    admiralActivityOpen: false,
+    admiralReturnAvailable: false,
     selectedDistrictId: null,
     districtContextMenu: null,
     emoteWheelOpen: false,
@@ -3817,6 +3934,8 @@ export function openRoundtableMeeting(taskforceId: string): void {
     selectedActorId: null,
     interactionMode: "closed",
     inspectedObjectiveId: null,
+    admiralActivityOpen: false,
+    admiralReturnAvailable: false,
     selectedDistrictId: null,
     districtContextMenu: null,
     emoteWheelOpen: false,

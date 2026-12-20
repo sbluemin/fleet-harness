@@ -1,4 +1,5 @@
 import type {
+  AdmiralStarState,
   AdmiralStyle,
   WorldAdmiralCape,
   WorldAdmiralTrail,
@@ -62,6 +63,73 @@ export type WorldPlayerEmote = "wave" | "cheer" | "jump";
 
 export type { WorldAdmiralCape, WorldAdmiralTrail };
 export type WorldAdmiralStyle = AdmiralStyle;
+export type WorldAdmiralStarState = AdmiralStarState;
+
+/** 더 월드에서 사용자 본인이 조작하는 단일 제독(`playerRig`)의 식별자. */
+export const WORLD_ADMIRAL_ACTOR_ID = "admiral:player" as const;
+
+/** 이동·이모트 종료 후 공용 5종 대기 트릭을 시작하기까지의 기본 유휴 시간(ms). */
+export const WORLD_ADMIRAL_IDLE_TRICK_DELAY_MS = 5_000 as const;
+
+/** 데스크톱 컴패니언(PR #3642)과 공유하는 5종 제독 대기 트릭 식별자. */
+export const WORLD_ADMIRAL_IDLE_TRICKS = [
+  "tumble",
+  "spin",
+  "barrel_roll",
+  "star_hop",
+  "wave",
+] as const;
+
+export type WorldAdmiralIdleTrick = (typeof WORLD_ADMIRAL_IDLE_TRICKS)[number];
+
+export interface WorldAdmiralDelegatedAskSummary {
+  readonly delegationId: string;
+  readonly askId: string;
+  readonly commodoreId: string;
+  readonly commodoreName: string;
+  readonly objectiveId?: string | undefined;
+  readonly title: string;
+  readonly question: string;
+  readonly options?: readonly string[] | undefined;
+  readonly allowCustom?: boolean | undefined;
+}
+
+export interface WorldAdmiralDelegationBeamSignal {
+  readonly nonce: number;
+  readonly delegationId?: string | undefined;
+  readonly commodoreId: string;
+  readonly kind: "delegate" | "report" | "ask";
+  readonly label?: string | undefined;
+}
+
+export interface WorldAdmiralLiveState {
+  readonly enabled: boolean;
+  readonly starState: WorldAdmiralStarState;
+  readonly starReason?: string | null | undefined;
+  readonly hasError: boolean;
+  readonly activeTasks: number;
+  readonly working: boolean;
+  readonly openAsksCount: number;
+  readonly openAsksByCommodoreId: Readonly<Record<string, number>>;
+  readonly openAsks: readonly WorldAdmiralDelegatedAskSummary[];
+  readonly workingCommodoreIds: readonly string[];
+  readonly latestBeam?: WorldAdmiralDelegationBeamSignal | null | undefined;
+}
+
+export interface WorldAdmiralRuntimeState {
+  readonly enabled: boolean;
+  readonly starState: WorldAdmiralStarState;
+  readonly hasError: boolean;
+  readonly openAsksCount: number;
+  readonly openAsksByCommodoreId: Readonly<Record<string, number>>;
+  readonly workingCommodoreIds: readonly string[];
+  readonly suppressIdleTricks: boolean;
+}
+
+export interface WorldAdmiralTrickStatus {
+  readonly activeTrick: WorldAdmiralIdleTrick | null;
+  readonly controlPriorityActive: boolean;
+}
 
 export type WorldCameraMode = "follow" | "orbit";
 
@@ -706,6 +774,13 @@ export interface WorldPlayerScreenLabel {
   readonly x: number;
   readonly y: number;
   readonly label: string;
+  readonly hitX?: number | undefined;
+  readonly hitY?: number | undefined;
+  readonly hitRadius?: number | undefined;
+  readonly starState?: WorldAdmiralStarState | undefined;
+  readonly openAsksCount?: number | undefined;
+  readonly activeTrick?: WorldAdmiralIdleTrick | null | undefined;
+  readonly controlPriorityActive?: boolean | undefined;
 }
 
 /** 마을 루틴 풍차 근접 상호작용 반경 및 3D 좌표 계산 단일 소스 (`meadow-scene`·`world-runtime`·`world-stage` 공유). */

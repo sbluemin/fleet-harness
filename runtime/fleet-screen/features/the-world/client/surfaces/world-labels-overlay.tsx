@@ -17,6 +17,8 @@ import {
   isCommodoreRunStep,
 } from "../../shared/commodore-status-projection.js";
 import type {
+  WorldAdmiralRuntimeState,
+  WorldAdmiralStarState,
   WorldCameraMode,
   WorldDistrictSpec,
   WorldInteractionMode,
@@ -296,6 +298,25 @@ function resolveReviewBadge(
   return null;
 }
 
+function resolveAdmiralStatusBadge(
+  starState: WorldAdmiralStarState,
+  hasError: boolean,
+  isEn: boolean,
+): { readonly icon: WorldIconName; readonly tone: WorldIconTone; readonly label: string } {
+  switch (starState) {
+    case "working":
+      return { icon: "sparkle", tone: "teal", label: isEn ? "Working" : "작업 중" };
+    case "complete":
+      return { icon: "confetti", tone: "teal", label: isEn ? "Complete" : "완료" };
+    case "attention":
+      return hasError
+        ? { icon: "warning", tone: "warn", label: isEn ? "Error" : "오류" }
+        : { icon: "question", tone: "amber", label: isEn ? "Needs input" : "확인 필요" };
+    default:
+      return { icon: "sparkle", tone: "cerulean", label: isEn ? "Ready" : "대기" };
+  }
+}
+
 function parseSpeech(raw: string): {
   readonly badge: { readonly icon: WorldIconName; readonly tone: WorldIconTone } | null;
   readonly text: string;
@@ -405,6 +426,13 @@ export interface WorldLabelsOverlayProps {
   readonly onSelectStandupCommodore?: ((commodoreId: string) => void) | undefined;
   /** 더 월드 공용 협업 표시층 타깃(`world:main`) — 보이는 푯말·라벨 앵커만 등록한다. */
   readonly presencePanel?: WorldPresencePanel | null | undefined;
+  /** 단일 제독(`playerRig`) 4상태 배지 및 위임 `openAsks` 양쪽 `?` 배지 상태(선택). */
+  readonly admiralLiveState?: Pick<
+    WorldAdmiralRuntimeState,
+    "enabled" | "starState" | "hasError" | "openAsksCount" | "openAsksByCommodoreId"
+  > | null | undefined;
+  /** 내 캐릭터(`playerRig`) 머리 위 `?`·상태 배지 클릭 시 제독 지휘실을 여는 콜백(선택). */
+  readonly onOpenAdmiralCommandRoom?: (() => void) | undefined;
 }
 
 export const WorldLabelsOverlay = memo(
@@ -453,6 +481,8 @@ export const WorldLabelsOverlay = memo(
       standupCelebratedId = null,
       onSelectStandupCommodore,
       presencePanel = null,
+      admiralLiveState = null,
+      onOpenAdmiralCommandRoom,
     },
     ref,
   ) {
@@ -2968,7 +2998,12 @@ export const WorldLabelsOverlay = memo(
       && !anyModalOpen
       && !cinemaMode
       && !standupOpen;
-    const showPlayerLabel =
+    const admiralEnabled = admiralLiveState?.enabled === true;
+    const admiralOpenAsksCount = admiralEnabled ? Math.max(0, admiralLiveState.openAsksCount) : 0;
+    const admiralStatusBadge = admiralEnabled
+      ? resolveAdmiralStatusBadge(admiralLiveState.starState, admiralLiveState.hasError, locale === "en")
+      : null;
+    const showPlayerOverlay =
       lifecycle === "open"
       && cameraMode === "follow"
       && interactionMode === "closed"
@@ -2976,7 +3011,7 @@ export const WorldLabelsOverlay = memo(
       && !photoMode
       && !cinemaMode
       && !standupOpen
-      && playerLabelRevealed;
+      && (playerLabelRevealed || admiralEnabled);
     const showDistrictTooltip =
       showWorldSigns
       && !photoMode
@@ -3002,24 +3037,66 @@ export const WorldLabelsOverlay = memo(
 
     return (
       <div ref={labelsRootRef} className="the-world-labels">
-        {showPlayerLabel ? (
+        {showPlayerOverlay ? (
           <div
             ref={setPlayerAnchorRef}
             className="the-world-actor-anchor the-world-player-anchor"
+            data-admiral-star-state={admiralEnabled ? admiralLiveState.starState : undefined}
+            data-admiral-error={admiralEnabled && admiralLiveState.hasError ? "true" : undefined}
           >
-            <button
-              type="button"
-              className="the-world-nametag is-player"
-              aria-label={t("theWorld.hud.admiralStyleAria")}
-              onClick={onOpenAdmiralCustomizer}
-            >
-              <span>{t("theWorld.labels.playerSelf")}</span>
-            </button>
+            {admiralOpenAsksCount > 0 ? (
+              <button
+                type="button"
+                className="the-world-urgent-beacon the-world-admiral-ask-badge"
+                data-testid="world-admiral-player-ask-badge"
+                data-ask-count={admiralOpenAsksCount}
+                aria-label={
+                  locale === "en"
+                    ? `Admiral needs input (${admiralOpenAsksCount})`
+                    : `제독 확인 필요 (${admiralOpenAsksCount})`
+                }
+                onClick={() => (onOpenAdmiralCommandRoom ?? onOpenAdmiralCustomizer)()}
+              >
+                <span aria-hidden="true">?</span>
+              </button>
+            ) : null}
+            {admiralStatusBadge ? (
+              <button
+                type="button"
+                className="the-world-work-chip the-world-admiral-status-badge"
+                data-testid="world-admiral-status-badge"
+                data-star-state={admiralLiveState?.starState}
+                data-tone={admiralStatusBadge.tone}
+                aria-label={`${t("theWorld.labels.playerSelf")} · ${admiralStatusBadge.label}`}
+                onClick={() => (onOpenAdmiralCommandRoom ?? onOpenAdmiralCustomizer)()}
+              >
+                <span className="the-world-work-chip-dot" aria-hidden="true" />
+                <WorldIcon name={admiralStatusBadge.icon} size={11} tone={admiralStatusBadge.tone} />
+                <span>{admiralStatusBadge.label}</span>
+              </button>
+            ) : null}
+            {playerLabelRevealed ? (
+              <button
+                type="button"
+                className="the-world-nametag is-player"
+                aria-label={t("theWorld.hud.admiralStyleAria")}
+                onClick={() =>
+                  admiralEnabled && onOpenAdmiralCommandRoom
+                    ? onOpenAdmiralCommandRoom()
+                    : onOpenAdmiralCustomizer()
+                }
+              >
+                <span>{t("theWorld.labels.playerSelf")}</span>
+              </button>
+            ) : null}
           </div>
         ) : null}
 
         {showWorldSigns
           ? villages.map((village) => {
+            const delegatedAskCount = admiralEnabled
+              ? Math.max(0, admiralLiveState.openAsksByCommodoreId[village.commodoreId] ?? 0)
+              : 0;
             if (overviewMode) {
               const pinStatus = resolveVillageSkyPinStatus(village);
               const auraState = pinStatus.auraState;
@@ -3039,7 +3116,7 @@ export const WorldLabelsOverlay = memo(
                 >
                   <button
                     type="button"
-                    className={`the-world-sky-pin${dragTargetVillageId === village.id ? " is-drag-target" : ""}`}
+                    className={`the-world-sky-pin${dragTargetVillageId === village.id ? " is-drag-target" : ""}${delegatedAskCount > 0 ? " has-delegated-ask" : ""}`}
                     data-village-id={village.id}
                     data-aura-state={auraState}
                     aria-label={t("theWorld.skyPin.aria", {
@@ -3078,6 +3155,17 @@ export const WorldLabelsOverlay = memo(
                     <span className="the-world-sky-pin-tier">
                       {t("theWorld.skyPin.tierShort", { tier: village.overallTier })}
                     </span>
+                    {delegatedAskCount > 0 ? (
+                      <span
+                        className="the-world-notice-sign-badge the-world-sky-pin-ask-badge"
+                        data-testid="world-village-ask-badge"
+                        data-commodore-id={village.commodoreId}
+                        data-ask-count={delegatedAskCount}
+                        aria-hidden="true"
+                      >
+                        {delegatedAskCount > 1 ? `?${delegatedAskCount}` : "?"}
+                      </span>
+                    ) : null}
                     <span className="the-world-sky-pin-stem" aria-hidden="true" />
                   </button>
                 </div>
@@ -3091,7 +3179,7 @@ export const WorldLabelsOverlay = memo(
               >
                 <button
                   type="button"
-                  className={`the-world-village-sign${dragTargetVillageId === village.id ? " is-drag-target" : ""}`}
+                  className={`the-world-village-sign${dragTargetVillageId === village.id ? " is-drag-target" : ""}${delegatedAskCount > 0 ? " has-delegated-ask" : ""}`}
                   data-village-id={village.id}
                   aria-label={t("theWorld.village.warpAria", { name: village.label })}
                   onPointerDown={(e) => onVillageSignPointerDown(village, e)}
@@ -3111,6 +3199,17 @@ export const WorldLabelsOverlay = memo(
                         })
                         : t("theWorld.village.emptyDistricts")}
                   </span>
+                  {delegatedAskCount > 0 ? (
+                    <span
+                      className="the-world-notice-sign-badge the-world-village-ask-badge"
+                      data-testid="world-village-ask-badge"
+                      data-commodore-id={village.commodoreId}
+                      data-ask-count={delegatedAskCount}
+                      aria-hidden="true"
+                    >
+                      {delegatedAskCount > 1 ? `?${delegatedAskCount}` : "?"}
+                    </span>
+                  ) : null}
                 </button>
               </div>
             );
@@ -3414,24 +3513,40 @@ export const WorldLabelsOverlay = memo(
                   </span>
                 );
               })()}
-              {lbl.needsAttention && !cinemaMode && !photoMode && !anyModalOpen ? (
-                <button
-                  type="button"
-                  className="the-world-urgent-beacon"
-                  aria-label={t("theWorld.urgent.beaconAria", { name: lbl.name })}
-                  onClick={() => (onOpenUrgentActor ?? onInteractActor)(lbl.actorId)}
-                  onPointerEnter={() => {
-                    hoveredActorIdRef.current = lbl.actorId;
-                    onHoverActor?.(lbl.actorId);
-                  }}
-                  onPointerLeave={() => {
-                    if (hoveredActorIdRef.current === lbl.actorId) hoveredActorIdRef.current = null;
-                    onHoverActor?.(null);
-                  }}
-                >
-                  <span aria-hidden="true">{lbl.role === "commodore" ? "?" : "!"}</span>
-                </button>
-              ) : null}
+              {(() => {
+                const actorDelegatedAskCount =
+                  lbl.role === "commodore"
+                    ? Math.max(
+                        lbl.delegatedAskCount ?? 0,
+                        admiralEnabled && lbl.commodoreId
+                          ? (admiralLiveState.openAsksByCommodoreId[lbl.commodoreId] ?? 0)
+                          : 0,
+                      )
+                    : 0;
+                if (!(lbl.needsAttention || actorDelegatedAskCount > 0) || cinemaMode || photoMode || anyModalOpen) {
+                  return null;
+                }
+                return (
+                  <button
+                    type="button"
+                    className="the-world-urgent-beacon"
+                    data-delegated-ask={actorDelegatedAskCount > 0 ? "true" : undefined}
+                    data-ask-count={actorDelegatedAskCount > 0 ? actorDelegatedAskCount : undefined}
+                    aria-label={t("theWorld.urgent.beaconAria", { name: lbl.name })}
+                    onClick={() => (onOpenUrgentActor ?? onInteractActor)(lbl.actorId)}
+                    onPointerEnter={() => {
+                      hoveredActorIdRef.current = lbl.actorId;
+                      onHoverActor?.(lbl.actorId);
+                    }}
+                    onPointerLeave={() => {
+                      if (hoveredActorIdRef.current === lbl.actorId) hoveredActorIdRef.current = null;
+                      onHoverActor?.(null);
+                    }}
+                  >
+                    <span aria-hidden="true">{lbl.role === "commodore" ? "?" : "!"}</span>
+                  </button>
+                );
+              })()}
               <button
                 type="button"
                 className={`the-world-nametag${lbl.isSelected ? " is-selected" : ""}${showActorEPrompt ? " has-interact-key" : ""}`}

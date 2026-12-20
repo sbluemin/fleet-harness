@@ -10,6 +10,8 @@ import {
 } from "../../shared/commodore-status-projection.js";
 import { resolveVillageWorkSource } from "../village-aura-state.js";
 import {
+  WORLD_ADMIRAL_ACTOR_ID,
+  type WorldAdmiralLiveState,
   type WorldCameraMode,
   type WorldPlayerEmote,
   type WorldSnapshot,
@@ -30,6 +32,7 @@ import {
   closeAllHudPopovers,
   cycleGraphicsQuality,
   hasOpenWorldModal,
+  openAdmiralCommandRoom,
   openAdmiralCustomizer,
   openMailbox,
   openQuestBoard,
@@ -201,6 +204,8 @@ export interface WorldHudProps {
   readonly memoryArchiveOpen?: boolean | undefined;
   readonly memoryTotalCount?: number | undefined;
   readonly onOpenAdmiralCustomizer?: (() => void) | undefined;
+  readonly admiralLive?: WorldAdmiralLiveState | null | undefined;
+  readonly onOpenAdmiralCommandRoom?: (() => void) | undefined;
   readonly weatherMode?: WorldWeatherMode | undefined;
   readonly onSelectWeather?: ((mode: WorldWeatherMode) => void) | undefined;
   readonly timeMode?: WorldTimeMode | undefined;
@@ -270,6 +275,8 @@ export const WorldHud = memo(function WorldHud({
   memoryArchiveOpen = false,
   memoryTotalCount,
   onOpenAdmiralCustomizer,
+  admiralLive,
+  onOpenAdmiralCommandRoom,
   weatherMode: weatherModeProp,
   onSelectWeather,
   timeMode: timeModeProp,
@@ -663,8 +670,47 @@ export const WorldHud = memo(function WorldHud({
             </div>
           ) : null}
 
-          {/* 묶음 2: 핵심 지휘(상황실 · 퀘스트 · 우체통) | 비행 · 도구 · 도움말 */}
+          {/* 묶음 2: 핵심 지휘([제독] · 상황실 · 퀘스트 · 우체통) | 비행 · 도구 · 도움말 */}
           <div className="the-world-bar is-command-bar">
+            {admiralLive?.enabled ? (() => {
+              const admiralOpen = store.selectedActorId === WORLD_ADMIRAL_ACTOR_ID && store.interactionMode !== "closed";
+              const admiralStarState = admiralLive.starState;
+              const admiralAsks = admiralLive.openAsksCount;
+              const admiralAria = admiralAsks > 0
+                ? t("theWorld.admiral.hudAriaWithAsks", { count: admiralAsks })
+                : t("theWorld.admiral.hudAria");
+              return (
+                <button
+                  type="button"
+                  className={`the-world-btn the-world-hud-admiral-chip is-star-${admiralStarState}${admiralOpen ? " is-active" : ""}${admiralAsks > 0 || admiralStarState === "attention" ? " is-attention" : ""}${admiralLive.hasError ? " is-error" : ""}`}
+                  data-hud-entry="admiral"
+                  data-testid="world-hud-admiral-chip"
+                  data-star-state={admiralStarState}
+                  aria-label={admiralAria}
+                  aria-pressed={admiralOpen}
+                  title={admiralAria}
+                  onClick={(e) => {
+                    blurIfPointerClick(e);
+                    if (!admiralOpen && !guardDrawerDraftBeforeSwitch()) return;
+                    closeAllPopovers();
+                    playDistrictSelect();
+                    if (onOpenAdmiralCommandRoom) onOpenAdmiralCommandRoom();
+                    else openAdmiralCommandRoom();
+                  }}
+                >
+                  <span className={`the-world-admiral-star-ring is-${admiralStarState}${admiralLive.hasError ? " is-error" : ""}`} aria-hidden="true">
+                    <WorldIcon name="sparkle" size={12} tone="amber" />
+                  </span>
+                  <span>{t("theWorld.admiral.chipLabel")}</span>
+                  {admiralAsks > 0 ? (
+                    <span className="the-world-admiral-ask-pill" data-testid="world-hud-admiral-asks">
+                      ?{admiralAsks > 1 ? admiralAsks : ""}
+                    </span>
+                  ) : null}
+                </button>
+              );
+            })() : null}
+
             <button
               type="button"
               className={`the-world-btn${store.warRoomOpen ? " is-active" : ""}`}
