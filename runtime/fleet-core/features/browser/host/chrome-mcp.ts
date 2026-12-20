@@ -9,6 +9,7 @@ import {
   type FleetChromeCommand,
   type FleetChromeResult,
 } from "@fleet-console/protocol/desktop";
+import { ADMIRAL_BROWSER_SCOPE_ID } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import { z } from "zod";
 import type { ConsoleMcpTool } from "../../execution/shared/tools.js";
 import { objectiveIdFromSessionLabel } from "../../computer-use/host/mcp.js";
@@ -34,6 +35,13 @@ export interface FleetChromeBridge {
 
 export interface ChromeMcpDeps extends BrowserMcpDeps {
   readonly chrome: FleetChromeBridge;
+  readonly commodoreLabel?: (id: string) => string | undefined;
+}
+
+interface ChromeCaller extends Pick<FleetChromeCommand, "owner" | "participant" | "groupLabel"> {
+  spaceId: string;
+  groupKey: string;
+  restrictToGroup: boolean;
 }
 
 /**
@@ -42,7 +50,8 @@ export interface ChromeMcpDeps extends BrowserMcpDeps {
  */
 export const CHROME_MCP_INSTRUCTIONS = [
   "Use fleet-chrome alone for external Chrome tabs and logins. Use fleet-browser for fresh or public browsing and existing Fleet Browser logins. Never switch browsers on disconnect.",
-  "Same action names/args as fleet-browser; only differences are listed. Omitted tabId uses your active tab in your Chrome group. Pass groupTitle (emoji + task name) on tabs_create/navigate/tabs_select. User tabs are never closed by cleanup. For login/2FA/CAPTCHA, ask the user directly (no handoff tool).",
+  "Commodores share a Chrome group with their Commanders and members, who can only access tabs in that group. Other AI groups are private. Omit tabId to use your selected tab.",
+  "Pass only the task as groupTitle on tabs_create/navigate/tabs_select. Fleet adds the prefix (Fleet · <name> · <task>). Cleanup preserves user tabs. Ask the user directly for login/2FA/CAPTCHA.",
 ].join("\n");
 
 const TAB_ID = { type: "string" } as const;
@@ -333,7 +342,7 @@ export const CHROME_TOOL_SPECS: readonly ChromeToolSpec[] = [
   },
   {
     id: "tabs_context",
-    description: "Find the user's tabs in external Chrome with all:true, then use tabs_select. Do not search both browsers.",
+    description: "List your group. all:true includes other permitted user tabs for unrestricted sessions. Use tabs_select before acting on a user tab.",
     parameters: {
       type: "object",
       properties: { all: { type: "boolean" } },
@@ -342,7 +351,7 @@ export const CHROME_TOOL_SPECS: readonly ChromeToolSpec[] = [
   },
   {
     id: "tabs_create",
-    description: "Open an external Chrome tab. Pass groupTitle (emoji + task). Use fleet-browser for fresh or public browsing.",
+    description: "Open a tab in your Chrome group. groupTitle is the task only. Use fleet-browser for fresh or public browsing.",
     parameters: {
       type: "object",
       properties: {
@@ -354,7 +363,7 @@ export const CHROME_TOOL_SPECS: readonly ChromeToolSpec[] = [
   },
   {
     id: "tabs_close",
-    description: "Close an owned Chrome tab. Refuses user tabs unless force:true.",
+    description: "Close an accessible Chrome tab. Refuses user tabs unless force:true.",
     parameters: {
       type: "object",
       properties: {
@@ -367,7 +376,7 @@ export const CHROME_TOOL_SPECS: readonly ChromeToolSpec[] = [
   },
   {
     id: "tabs_select",
-    description: "Select active Chrome tab for this participant; show reveals it, groupTitle updates group name.",
+    description: "Select an accessible Chrome tab for this participant. show reveals it. groupTitle updates the task.",
     parameters: {
       type: "object",
       properties: {
@@ -464,7 +473,7 @@ function refuse(reason: ChromeRefusal, language: "en" | "ko"): ToolResult {
 function stripCallerFields(input: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(input)) {
-    if (k === "owner" || k === "participant") continue;
+    if (["owner", "participant", "groupKey", "groupLabel", "restrictToGroup", "spaceId"].includes(k)) continue;
     out[k] = v;
   }
   return out;
@@ -478,7 +487,7 @@ const SINGLE_CHROME_SCHEMAS = new Map<string, z.ZodType>(
 
 async function sanitizeUploadInput(
   deps: ChromeMcpDeps,
-  caller: { owner: string; participant: string; spaceId: string },
+  caller: ChromeCaller,
   input: Record<string, unknown>,
 ): Promise<Record<string, unknown>> {
   const availability = typeof deps.service.availability === "function" ? deps.service.availability() : null;
@@ -499,7 +508,7 @@ async function sanitizeUploadInput(
 
 async function sanitizeChromeInput(
   deps: ChromeMcpDeps,
-  caller: { owner: string; participant: string; spaceId: string },
+  caller: ChromeCaller,
   toolId: string,
   rawInput: Record<string, unknown>,
 ): Promise<Record<string, unknown>> {
@@ -582,7 +591,7 @@ function scopeOf(deps: ChromeMcpDeps, objectiveId: string): { readonly contextId
   return deps.useContext?.(objectiveId) ?? { contextId: objectiveId, participantId: objectiveId };
 }
 
-function resolveObjectiveCaller(deps: ChromeMcpDeps, sessionLabel: string | undefined): { owner: string; participant: string; spaceId: string } | null {
+function resolveObjectiveCaller(deps: ChromeMcpDeps, sessionLabel: string | undefined): ChromeCaller | null {
   const id = objectiveIdFromSessionLabel(sessionLabel);
   if (!id || id === GLOBAL_BROWSER_OWNER_ID || id.startsWith(SESSION_BROWSER_OWNER_PREFIX) || id.startsWith(SESSION_CHROME_OWNER_PREFIX)) {
     return null;
@@ -595,8 +604,14 @@ function resolveObjectiveCaller(deps: ChromeMcpDeps, sessionLabel: string | unde
     : deps.resolveObjective?.(scope.contextId) ?? deps.objectiveRecords().find((op) => op.id === scope.contextId);
   if (!root) return null;
   const commodoreId = typeof root.commodoreId === "string" && root.commodoreId ? root.commodoreId : null;
-  const spaceId = commodoreId && deps.commodoreExists?.(commodoreId) !== false ? commodoreBrowserSpaceId(commodoreId) : "default";
-  return { owner: root.id, participant: scope.participantId, spaceId };
+  const valid = commodoreId !== null && deps.commodoreExists?.(commodoreId) === true;
+  const spaceId = valid ? commodoreBrowserSpaceId(commodoreId) : "default";
+  return {
+    owner: root.id, participant: scope.participantId, spaceId,
+    groupKey: valid ? spaceId : `objective:${root.id}`,
+    groupLabel: valid ? deps.commodoreLabel?.(commodoreId) : undefined,
+    restrictToGroup: true,
+  };
 }
 
 /**
@@ -607,40 +622,20 @@ export function createChromeMcpHost(deps: ChromeMcpDeps) {
   const connections = new Set<BrowserMcpConnection>();
   const pluginOwners = new Map<string, string>();
   const pluginConnections = new Map<string, BrowserPluginConnection>();
-  const activeCallsByParticipant = new Map<string, Set<AbortController>>();
-  const ownerByParticipant = new Map<string, string>();
+  const activeCalls = new Map<AbortController, ChromeCaller>();
   const ownerKey = (pluginId: string, scopeId: string) => JSON.stringify([pluginId, scopeId]);
   const language = () => deps.language?.() ?? "en";
 
-  const commodoreScope = (pluginId: string, scopeId: string): string | null => {
-    if (pluginId !== "commodore") return null;
-    const commodoreId = commodoreOfBrowserSpace(scopeId);
-    return commodoreId && deps.commodoreExists?.(commodoreId) !== false ? commodoreBrowserSpaceId(commodoreId) : null;
-  };
-
-  const trackCall = (participant: string, owner: string, call: AbortController) => {
-    ownerByParticipant.set(participant, owner);
-    let set = activeCallsByParticipant.get(participant);
-    if (!set) {
-      set = new Set();
-      activeCallsByParticipant.set(participant, set);
+  function abortCalls(matches: (caller: ChromeCaller) => boolean) {
+    for (const [call, caller] of activeCalls) {
+      if (!matches(caller)) continue;
+      call.abort();
+      activeCalls.delete(call);
     }
-    set.add(call);
-  };
-
-  const untrackCall = (participant: string, call: AbortController) => {
-    const set = activeCallsByParticipant.get(participant);
-    if (!set) return;
-    set.delete(call);
-    if (set.size === 0) activeCallsByParticipant.delete(participant);
-  };
+  }
 
   const fireRelease = (owner: string, participant: string, reason = "turn") => {
-    const calls = activeCallsByParticipant.get(participant);
-    if (calls) {
-      for (const call of calls) call.abort();
-      activeCallsByParticipant.delete(participant);
-    }
+    abortCalls((caller) => caller.owner === owner && caller.participant === participant);
     if (!deps.chrome.connected()) return;
     void deps.chrome.run({ action: "release", input: { reason }, owner, participant }).catch(() => {
       // Best-effort release must not throw.
@@ -650,13 +645,13 @@ export function createChromeMcpHost(deps: ChromeMcpDeps) {
   const executeTool = async (
     spec: ChromeToolSpec,
     parsedArgs: Record<string, unknown>,
-    caller: { owner: string; participant: string; spaceId: string },
+    caller: ChromeCaller,
     screenshotDelivery: "file" | "inline",
     signal?: AbortSignal,
   ): Promise<ToolResult> => {
     if (!deps.chrome.connected()) return refuse("chrome_disconnected", language());
     const call = new AbortController();
-    trackCall(caller.participant, caller.owner, call);
+    activeCalls.set(call, caller);
     const combinedSignal = signal ? AbortSignal.any([call.signal, signal]) : call.signal;
     try {
       let sanitizedInput: Record<string, unknown>;
@@ -680,6 +675,9 @@ export function createChromeMcpHost(deps: ChromeMcpDeps) {
         input: sanitizedInput,
         owner: caller.owner,
         participant: caller.participant,
+        groupKey: caller.groupKey,
+        groupLabel: caller.groupLabel,
+        restrictToGroup: caller.restrictToGroup,
       }, combinedSignal, { spaceId: caller.spaceId, actorLabel: deps.service.resolveActorLabel(caller.participant) });
       if (call.signal.aborted || signal?.aborted) {
         return {
@@ -710,11 +708,105 @@ export function createChromeMcpHost(deps: ChromeMcpDeps) {
         isError: true,
       };
     } finally {
-      untrackCall(caller.participant, call);
+      activeCalls.delete(call);
     }
   };
 
   let disposed = false;
+
+  function connectPluginSession(options: BrowserPluginOptions, admiral: boolean): BrowserPluginConnection {
+    if (disposed) throw new Error("Chrome MCP host is disposed");
+    if (!options.pluginId || !options.scopeId || options.scopeId.length > 256) throw new Error("chrome_scope_invalid");
+    if (admiral ? options.scopeId !== ADMIRAL_BROWSER_SCOPE_ID : options.pluginId === "admiral") {
+      throw new Error("chrome_scope_invalid");
+    }
+    const key = ownerKey(options.pluginId, options.scopeId);
+    const commodoreId = options.pluginId === "commodore" ? commodoreOfBrowserSpace(options.scopeId) : null;
+    if (options.pluginId === "commodore" && (!commodoreId || !deps.commodoreExists?.(commodoreId))) {
+      throw new Error("chrome_scope_invalid");
+    }
+    const commodore = commodoreId ? commodoreBrowserSpaceId(commodoreId) : null;
+    const owner = commodore ?? pluginOwners.get(key) ?? `${SESSION_CHROME_OWNER_PREFIX}${randomUUID()}`;
+    const spaceId = commodore ?? "default";
+    const groupKey = admiral ? ADMIRAL_BROWSER_SCOPE_ID : owner;
+    const participant = admiral || commodore ? `${options.pluginId}-session:${groupKey}` : owner;
+    const enabled = () => options.enabled() && (!commodoreId || deps.commodoreExists?.(commodoreId));
+    if (pluginConnections.has(participant)) throw new Error("chrome_scope_in_use");
+
+    const controller = new AbortController();
+    let closed = false;
+    let closing: Promise<void> | null = null;
+    const endTurn = () => { fireRelease(owner, participant, "turn"); };
+
+    const handlers = CHROME_TOOL_SPECS.map((spec) => {
+      const schema = z.fromJSONSchema(spec.parameters as Parameters<typeof z.fromJSONSchema>[0]) as z.ZodObject;
+      const run = async (args: unknown, context?: { readonly signal?: AbortSignal }): Promise<ToolResult> => {
+        if (closed || controller.signal.aborted || context?.signal?.aborted || !enabled()) {
+          return refuse("caller_unresolved", language());
+        }
+        const normalized = normalizeBrowserToolArgs(spec.id, args);
+        const parsed = schema.safeParse(normalized);
+        if (!parsed.success) {
+          return {
+            content: [{
+              type: "text",
+              text: JSON.stringify({
+                error: "chrome_arguments_invalid",
+                issues: parsed.error.issues.map((issue) => describeArgumentIssue(normalized, issue)),
+              }),
+            }],
+            isError: true,
+          };
+        }
+        const signals = [controller.signal, ...(context?.signal ? [context.signal] : [])];
+        const groupLabel = admiral ? (language() === "ko" ? "제독" : "Admiral")
+          : commodoreId ? deps.commodoreLabel?.(commodoreId) : undefined;
+        return executeTool(spec, parsed.data as Record<string, unknown>, {
+          owner, participant, spaceId, groupKey, groupLabel, restrictToGroup: false,
+        }, "inline", AbortSignal.any(signals));
+      };
+      return { spec, schema, run };
+    });
+
+    const connection: BrowserPluginConnection = {
+      recordCaller: () => (!closed && enabled() && deps.chrome.connected()
+        ? { browserId: FLEET_CHROME_MCP_SERVER, participantId: participant, spaceId, ownerId: owner }
+        : null),
+      embeddedServer: createEmbeddedMcpServer({
+        name: FLEET_CHROME_MCP_SERVER,
+        tools: handlers.map(({ spec, schema, run }) => defineTool(spec.id, spec.description, schema.shape, (args) => run(args))),
+        instructions: CHROME_MCP_INSTRUCTIONS,
+      }) as ClaudeMcpServer,
+      tools: handlers.map(({ spec, run }): ConsoleMcpTool => ({
+        name: spec.id,
+        description: spec.description,
+        inputSchema: spec.parameters,
+        execute: (args, context) => run(args, context) as Promise<{ content: readonly Readonly<Record<string, unknown>>[]; isError?: boolean }>,
+      })),
+      toolNames: CHROME_TOOL_SPECS.map((spec) => spec.id),
+      instructions: CHROME_MCP_INSTRUCTIONS,
+      endTurn,
+      dispose() {
+        if (closing) return closing;
+        closed = true;
+        controller.abort();
+        endTurn();
+        if (commodore) {
+          pluginConnections.delete(participant);
+          closing = Promise.resolve();
+          return closing;
+        }
+        deps.screenshots?.release(owner);
+        closing = deps.chrome.connected()
+          ? deps.chrome.run({ action: "cleanup", input: {}, owner, participant, groupKey }).catch(() => undefined).then(() => { pluginConnections.delete(participant); })
+          : Promise.resolve().then(() => { pluginConnections.delete(participant); });
+        return closing;
+      },
+    };
+    if (!commodore) pluginOwners.set(key, owner);
+    pluginConnections.set(participant, connection);
+    return connection;
+  }
 
   return {
     connect(): BrowserMcpConnection {
@@ -816,97 +908,24 @@ export function createChromeMcpHost(deps: ChromeMcpDeps) {
     },
 
     connectPlugin(options: BrowserPluginOptions): BrowserPluginConnection {
-      if (disposed) throw new Error("Chrome MCP host is disposed");
-      if (!options.pluginId || !options.scopeId || options.scopeId.length > 256) throw new Error("chrome_scope_invalid");
-      const key = ownerKey(options.pluginId, options.scopeId);
-      const commodore = commodoreScope(options.pluginId, options.scopeId);
-      const owner = commodore ?? pluginOwners.get(key) ?? `${SESSION_CHROME_OWNER_PREFIX}${randomUUID()}`;
-      if (options.pluginId === "commodore" && !commodore) throw new Error("chrome_scope_invalid");
-      const spaceId = commodore ?? "default";
-      const participant = commodore ? `${options.pluginId}-session:${options.scopeId}` : owner;
-      if (pluginConnections.has(participant)) throw new Error("chrome_scope_in_use");
+      return connectPluginSession(options, false);
+    },
 
-      const controller = new AbortController();
-      let closed = false;
-      let closing: Promise<void> | null = null;
-      const endTurn = () => { fireRelease(owner, participant, "turn"); };
+    connectAdmiralPlugin(options: Omit<BrowserPluginOptions, "pluginId">): BrowserPluginConnection {
+      return connectPluginSession({ ...options, pluginId: "admiral" }, true);
+    },
 
-      const handlers = CHROME_TOOL_SPECS.map((spec) => {
-        const schema = z.fromJSONSchema(spec.parameters as Parameters<typeof z.fromJSONSchema>[0]) as z.ZodObject;
-        const run = async (args: unknown, context?: { readonly signal?: AbortSignal }): Promise<ToolResult> => {
-          if (closed || controller.signal.aborted || context?.signal?.aborted || !options.enabled()) {
-            return refuse("caller_unresolved", language());
-          }
-          const normalized = normalizeBrowserToolArgs(spec.id, args);
-          const parsed = schema.safeParse(normalized);
-          if (!parsed.success) {
-            return {
-              content: [{
-                type: "text",
-                text: JSON.stringify({
-                  error: "chrome_arguments_invalid",
-                  issues: parsed.error.issues.map((issue) => describeArgumentIssue(normalized, issue)),
-                }),
-              }],
-              isError: true,
-            };
-          }
-          const signals = [controller.signal, ...(context?.signal ? [context.signal] : [])];
-          return executeTool(spec, parsed.data as Record<string, unknown>, { owner, participant, spaceId }, "inline", AbortSignal.any(signals));
-        };
-        return { spec, schema, run };
-      });
-
-      const connection: BrowserPluginConnection = {
-        recordCaller: () => (!closed && options.enabled() && deps.chrome.connected()
-          ? { browserId: FLEET_CHROME_MCP_SERVER, participantId: participant, spaceId, ownerId: owner }
-          : null),
-        embeddedServer: createEmbeddedMcpServer({
-          name: FLEET_CHROME_MCP_SERVER,
-          tools: handlers.map(({ spec, schema, run }) => defineTool(spec.id, spec.description, schema.shape, (args) => run(args))),
-          instructions: CHROME_MCP_INSTRUCTIONS,
-        }) as ClaudeMcpServer,
-        tools: handlers.map(({ spec, run }): ConsoleMcpTool => ({
-          name: spec.id,
-          description: spec.description,
-          inputSchema: spec.parameters,
-          execute: (args, context) => run(args, context) as Promise<{ content: readonly Readonly<Record<string, unknown>>[]; isError?: boolean }>,
-        })),
-        toolNames: CHROME_TOOL_SPECS.map((spec) => spec.id),
-        instructions: CHROME_MCP_INSTRUCTIONS,
-        endTurn,
-        dispose() {
-          if (closing) return closing;
-          closed = true;
-          controller.abort();
-          endTurn();
-          if (commodore) {
-            pluginConnections.delete(participant);
-            closing = Promise.resolve();
-            return closing;
-          }
-          deps.screenshots?.release(owner);
-          closing = deps.chrome.connected()
-            ? deps.chrome.run({ action: "cleanup", input: {}, owner, participant }).catch(() => undefined).then(() => { pluginConnections.delete(participant); })
-            : Promise.resolve().then(() => { pluginConnections.delete(participant); });
-          return closing;
-        },
-      };
-      if (!commodore) pluginOwners.set(key, owner);
-      pluginConnections.set(participant, connection);
-      return connection;
+    async revokeCommodore(commodoreId: string): Promise<void> {
+      const groupKey = commodoreBrowserSpaceId(commodoreId);
+      const participant = `commodore-session:${groupKey}`;
+      await pluginConnections.get(participant)?.dispose();
+      abortCalls((caller) => caller.groupKey === groupKey);
+      if (!deps.chrome.connected()) return;
+      await deps.chrome.run({ action: "cleanup", input: { scope: "group" }, owner: groupKey, participant, groupKey }).catch(() => undefined);
     },
 
     async revokeObjective(objectiveId: string): Promise<void> {
-      for (const [participant, owner] of ownerByParticipant) {
-        if (owner !== objectiveId) continue;
-        const calls = activeCallsByParticipant.get(participant);
-        if (calls) {
-          for (const call of calls) call.abort();
-          activeCallsByParticipant.delete(participant);
-        }
-        ownerByParticipant.delete(participant);
-      }
+      abortCalls((caller) => caller.owner === objectiveId);
       deps.screenshots?.release(objectiveId);
       if (!deps.chrome.connected()) return;
       await deps.chrome.run({ action: "cleanup", input: {}, owner: objectiveId, participant: objectiveId }).catch(() => undefined);
@@ -923,8 +942,7 @@ export function createChromeMcpHost(deps: ChromeMcpDeps) {
       disposed = true;
       await Promise.all([...connections, ...pluginConnections.values()].map((connection) => connection.dispose()));
       pluginOwners.clear();
-      activeCallsByParticipant.clear();
-      ownerByParticipant.clear();
+      activeCalls.clear();
     },
   };
 }

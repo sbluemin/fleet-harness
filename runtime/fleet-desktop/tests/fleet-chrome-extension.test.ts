@@ -15,6 +15,21 @@ async function worker() {
   let next = 0;
   let close!: (tabId: number) => void;
   const tab = { url: "https://example.org/", active: false, width: 1200, height: 800 };
+  let nextGroup = 100;
+  const groups = new Map<number, { id: number; title: string }>();
+  const tabs = new Map<number, { id: number; groupId: number; title: string }>();
+  const addTab = (title: string, groupId = -1) => {
+    const item = { id: ++next, groupId, title };
+    tabs.set(next, item);
+    return item;
+  };
+  const get = (id: number) => {
+    const item = tabs.get(id);
+    if (!item) throw new Error("closed");
+    return { ...tab, ...item };
+  };
+  let saved = {};
+  const executeScript = vi.fn(async (_request: unknown) => []);
   const captureVisibleTab = vi.fn();
   const screenshot = vi.fn(async () => ({ data: "/9j/2Q==" }));
   const attach = vi.fn(async () => {});
@@ -27,20 +42,38 @@ async function worker() {
   });
   vi.stubGlobal("chrome", {
     tabs: {
-      create: async () => ({ ...tab, id: ++next }),
-      get: async (id: number) => ({ ...tab, id }),
+      create: async () => get(addTab("AI").id),
+      get: async (id: number) => get(id),
+      query: async () => [...tabs.keys()].map(get),
+      group: async ({ tabIds, groupId = ++nextGroup }: { tabIds: number[]; groupId?: number }) => {
+        for (const id of tabIds) tabs.get(id)!.groupId = groupId;
+        return groupId;
+      },
+      ungroup: async (id: number) => { tabs.get(id)!.groupId = -1; },
+      remove: async (id: number) => { tabs.delete(id); close(id); },
       onRemoved: { addListener(listener: typeof close) { close ??= listener; } },
       captureVisibleTab,
     },
+    tabGroups: {
+      query: async () => [...groups.values()],
+      get: async (id: number) => groups.get(id),
+      update: async (id: number, info: { title: string }) => { groups.set(id, { id, ...info }); },
+    },
+    storage: { session: { get: async () => saved, set: async (value: object) => { saved = structuredClone(value); } } },
+    scripting: { executeScript },
     debugger: { attach, detach, sendCommand },
   });
   // @ts-expect-error The MV3 worker runs directly as JavaScript in Chrome.
-  const { runCommand } = await import("../fleet-chrome-extension/tabs.js");
+  const load = async () => (await import("../fleet-chrome-extension/tabs.js")).runCommand;
+  let runCommand = await load();
+  const reload = async () => { vi.resetModules(); runCommand = await load(); };
+  const as = (caller: { owner: string; participant: string; groupKey: string; groupLabel?: string; restrictToGroup?: boolean }) =>
+    (action: string, input = {}) => runCommand({ action, input, ...caller });
   const call = (action: string, input = {}, participant = "p", owner = "o") =>
     runCommand({ action, input, owner, participant });
   const create = () => call("tabs_create", { url: tab.url });
   const preview = (mode = "compact") => call("preview", { frame: true, mode, maxWidth: 600, maxHeight: 480 });
-  return { call, create, preview, viewport, tab, screenshot, captureVisibleTab, attach, detach, sendCommand, close: () => close(next) };
+  return { as, tabs, addTab, groups, executeScript, reload, call, create, preview, viewport, tab, screenshot, captureVisibleTab, attach, detach, sendCommand, close: () => close(next) };
 }
 
 it("only captures the controlled background tab, never falling back to the visible tab", async () => {
@@ -115,4 +148,101 @@ it("cleans up an attachment that finishes after disconnect", async () => {
   expect(await pending).toBeNull();
   expect(w.detach).toHaveBeenCalledWith({ tabId: 1 });
   expect(w.screenshot).not.toHaveBeenCalled();
+});
+
+const commodore = { owner: "commodore:1", participant: "c1", groupKey: "commodore:1", groupLabel: "크롬" };
+const commander = { ...commodore, owner: "obj", participant: "commander", restrictToGroup: true };
+const member = { ...commander, participant: "member" };
+const admiral = { owner: "plugin-chrome:1", participant: "a", groupKey: "admiral:primary", groupLabel: "제독" };
+
+it("enforces group boundaries on lists, opaque ids, batch steps and live tab moves across worker restarts", async () => {
+  const w = await worker();
+  const leader = w.as(commodore);
+  const agent = w.as(member);
+  const other = w.as({ ...commodore, owner: "commodore:2", participant: "c2", groupKey: "commodore:2" });
+  const chief = w.as(admiral);
+  const mine = await leader("tabs_create");
+  const foreign = await other("tabs_create");
+  const personal = await chief("tabs_create", { groupTitle: "🔎 리서치" });
+  expect(personal.groupTitle).toBe("Fleet · 제독 · 🔎 리서치");
+  const user = w.addTab("personal", 7);
+  const inside = w.addTab("shared", w.tabs.get(1)!.groupId);
+  const { tabs } = await leader("tabs_context", { all: true });
+  expect(tabs.map((t: { title: string }) => t.title)).toEqual(["AI", "personal", "shared"]);
+  const outside = tabs[1].id;
+  const shared = tabs[2].id;
+  await w.reload();
+  expect((await agent("tabs_context", { all: true })).tabs).toMatchObject([{ id: mine.tabId }, { id: shared }]);
+  expect((await chief("tabs_context", { all: true })).tabs).toMatchObject([{ id: personal.tabId }, { id: outside }]);
+  await expect(leader("tabs_select", { tabId: foreign.tabId })).rejects.toThrow("chrome_tab_outside_group");
+  await expect(chief("tabs_close", { tabId: mine.tabId, force: true })).rejects.toThrow("chrome_tab_outside_group");
+  await expect(other("read_console_messages", { tabId: personal.tabId })).rejects.toThrow("chrome_tab_outside_group");
+  await expect(agent("compare_tabs", { left_tab_id: mine.tabId, right_tab_id: outside, kind: "page_dimensions" }))
+    .rejects.toThrow("chrome_tab_outside_group");
+  await expect(agent("tabs_close", { tabId: outside, force: true })).rejects.toThrow("chrome_tab_outside_group");
+  expect(await agent("browser_batch", {
+    actions: [{ name: "tabs_select", input: { tabId: outside, restrictToGroup: false } }], compact_tabs: true,
+  })).toMatchObject({ error: "chrome_tab_outside_group", tabs: [{ id: mine.tabId }, { id: shared }] });
+  await leader("tabs_select", { tabId: outside });
+  expect(user.groupId).toBe(7);
+  await agent("tabs_select", { tabId: shared });
+  await expect(agent("tabs_close", { tabId: shared })).rejects.toThrow("chrome_user_tab_protected");
+  inside.groupId = -1;
+  expect(await agent("preview")).toBeNull();
+  await expect(agent("read_console_messages")).rejects.toThrow("chrome_tab_outside_group");
+  expect((await agent("tabs_context")).currentTabId).toBeNull();
+  // A new physical group cannot grant access to another group's AI tab.
+  w.tabs.get(2)!.groupId = w.tabs.get(1)!.groupId;
+  await expect(agent("tabs_select", { tabId: foreign.tabId })).rejects.toThrow("chrome_tab_outside_group");
+  await expect(other("tabs_select", { tabId: foreign.tabId })).rejects.toThrow("chrome_tab_outside_group");
+});
+
+it("shares one named group with independent controls and distinguishes owner and group cleanup", async () => {
+  const w = await worker();
+  const leader = w.as(commodore);
+  const root = w.as(commander);
+  const agent = w.as(member);
+  const sibling = w.as({ ...commander, owner: "other", participant: "other" });
+  const [first, second] = await Promise.all([
+    leader("tabs_create", { groupTitle: "Fleet · 크롬 · 크롬 · 🔎 리서치" }),
+    root("navigate", { url: "https://example.org/" }),
+  ]);
+  expect(first.groupTitle).toBe("Fleet · 크롬 · 🔎 리서치");
+  expect(w.groups.size).toBe(1);
+  const group = w.tabs.get(1)!.groupId;
+  expect(w.tabs.get(2)!.groupId).toBe(group);
+  await expect(agent("tabs_select", { tabId: second.tabId })).rejects.toThrow("tab_in_use");
+  await root("release");
+  await agent("tabs_select", { tabId: second.tabId, groupTitle: "크롬 · 리뷰" });
+  expect(w.groups.get(group)?.title).toBe("Fleet · 크롬 · 리뷰");
+  await leader("release");
+  await agent("read_console_messages", { tabId: first.tabId });
+  expect(w.executeScript).toHaveBeenCalledWith(expect.objectContaining({ target: { tabId: 2 }, args: [expect.any(String)] }));
+  await root("tabs_select", { tabId: second.tabId });
+  await expect(leader("tabs_select", { tabId: first.tabId })).rejects.toThrow("tab_in_use");
+  const third = await sibling("tabs_create");
+  await w.call("cleanup", {}, "obj", "obj");
+  expect((await leader("tabs_context")).tabs).toMatchObject([{ id: first.tabId, busy: false }, { id: third.tabId, busy: true }]);
+  const renamed = w.as({ ...commodore, groupLabel: "새 이름" });
+  await renamed("tabs_context");
+  expect(w.groups.get(group)?.title).toBe("Fleet · 새 이름 · 리뷰");
+  await renamed("tabs_select", { tabId: first.tabId, groupTitle: "🔍".repeat(80) });
+  const title = Array.from(w.groups.get(group)!.title);
+  expect(title).toHaveLength(80);
+  expect(title.at(-1)).toBe("🔍");
+  const user = w.addTab("untouched");
+  const [,, manual] = (await renamed("tabs_context", { all: true })).tabs;
+  await renamed("tabs_select", { tabId: manual.id });
+  expect(user.groupId).toBe(group);
+  const added = w.addTab("never listed", group);
+  await w.as(admiral)("tabs_create");
+  expect(await renamed("cleanup", { scope: "group" })).toMatchObject({ closedTabs: 2, ungroupedUserTabs: 2 });
+  expect([...w.tabs.values()]).toEqual([user, added, expect.objectContaining({ title: "AI" })]);
+  expect([user.groupId, added.groupId]).toEqual([-1, -1]);
+  expect((await renamed("tabs_context")).activeGroup).toBeNull();
+  const chief = w.as(admiral);
+  await chief("tabs_select", { tabId: manual.id });
+  expect(await chief("cleanup")).toMatchObject({ closedTabs: 1, ungroupedUserTabs: 1 });
+  expect([...w.tabs.values()]).toEqual([user, added]);
+  expect(user.groupId).toBe(-1);
 });
