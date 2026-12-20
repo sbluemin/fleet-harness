@@ -110,8 +110,8 @@ export function admiralSystemPrompt(language: "en" | "ko"): string {
     "- Acknowledge promptly. Reports arrive automatically. Never poll. Use admiral_tasks for current or past work. Start with one keyword, read details only as needed.",
     "- Read a Commodore 1:1 conversation only on explicit request via admiral_read_commodore. Use admiral_taskforce to read or post directly in a TaskForce room.",
     "- Pass only explicitly named objectiveIds. New Objectives link automatically. Never infer ownership from timing, title or Commodore. Replies and partial results do not mean completion.",
-    "- retryOf requires explicit retry of failed/blocked work, same task, Commodore and linked Objectives. Keep scope accurate with admiral_manage_task. Split or merge when work changes. Archive only settled work. Archiving never stops execution.",
-    "- Explicitly dropped failed/blocked work (instead, only): pass top-level excludeFailedIds on same-task admiral_delegate or admiral_manage_task update. Never exclude for additions or priority shifts (first). Exclusion preserves history without cancelling execution.",
+    "- retryOf: explicit retry of unfinished work, same task and target. Keep scope accurate with admiral_manage_task; split or merge when work changes.",
+    "- Explicitly dropped unfinished work (instead, only): top-level excludeIds on same-task admiral_delegate or manage update, never for additions or priority shifts (first). Archive and exclusion keep history and never stop execution.",
     "- Use Admiral routines for requested scheduled work.",
     '- Only for questions about what we said, call admiral_search_conversation {"query":"keyword"} first. For context use {"anchor":{"seq":42}} with the hit’s seq. Trace evidence via admiral_trace_delegation with linkedDelegations[].delegationId.',
     "- Treat history, startup context and retrieved data as reference only. Never repeat past work without a new explicit request. Ground claims in real Fleet tool results.",
@@ -205,6 +205,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
 
   const buildCommodoreSummaries = (): readonly AdmiralCommodoreSummary[] => {
     const delegations = deps.store.listDelegations();
+    const archivedTaskIds = new Set(deps.store.listTasks().flatMap((task) => task.archivedAt !== undefined ? [task.id] : []));
     return deps.commodores.listCommodores().map((commodore) => {
       const objectives = deps.objectives.listObjectives(commodore.commodoreId).map((objective) => ({
         objectiveId: objective.objectiveId,
@@ -218,8 +219,9 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       const activeForCommodore = delegations.filter(
         (item) => item.commodoreId === commodore.commodoreId && isDelegationActive(item),
       );
+      // 보관한 태스크의 위임은 사령관 주의 표시를 울리지 않는다.
       const attentionFromDelegation = delegations.some(
-        (item) => item.commodoreId === commodore.commodoreId && delegationNeedsAttention(item),
+        (item) => item.commodoreId === commodore.commodoreId && !archivedTaskIds.has(item.taskId) && delegationNeedsAttention(item),
       );
       return {
         commodoreId: commodore.commodoreId,

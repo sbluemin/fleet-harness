@@ -38,7 +38,7 @@ import {
 import { commodoreRoutineSchema, routineInputSchema } from "../../commodore/host/schemas/types.js";
 import {
   deriveAdmiralTask,
-  isDelegationStalled,
+  isDelegationHistory,
   isDelegationUnresolved,
   isExistingTaskRef,
   isTaskUnresolved,
@@ -95,8 +95,9 @@ export interface DelegationTracking {
 }
 
 export interface ScopeExclusion {
-  readonly failedIds: readonly string[];
-  readonly messageSeq: number;
+  readonly ids: readonly string[];
+  /** 제외를 요청한 사람 메시지. 사람 턴이 아니면 생략된다. */
+  readonly messageSeq?: number;
 }
 
 export interface CreateAdmiralDelegationInput {
@@ -489,21 +490,24 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
     );
   };
 
-  // 실제 결과나 실행을 변경하지 않는다. 같은 원장 쓰기에서 미전달 실패 알림만 함께 해제한다.
-  const excludeFailures = (taskId: string, exclusion: ScopeExclusion, at: number) => {
-    const ids = new Set(exclusion.failedIds);
-    if (!transcript.some((entry) => entry.kind === "message" && entry.seq === exclusion.messageSeq && entry.seq > state.clearedThrough)) {
+  // 미완료 위임을 태스크 범위에서 뺀다. 실행은 취소하지 않고 이력은 남기며, 같은 쓰기에서 주의·질문·미전달 알림을 해제한다.
+  const excludeDelegations = (taskId: string, exclusion: ScopeExclusion, at: number) => {
+    const ids = new Set(exclusion.ids);
+    const { messageSeq } = exclusion;
+    if (messageSeq !== undefined
+      && !transcript.some((entry) => entry.kind === "message" && entry.seq === messageSeq && entry.seq > state.clearedThrough)) {
       throw new Error("invalid_scope_change");
     }
     const rows = delegations.filter((item) => ids.has(item.id));
-    if (!ids.size || rows.length !== ids.size || rows.some((item) => item.taskId !== taskId || !isDelegationStalled(item)
-      || item.sourceMessageSeq === exclusion.messageSeq)) {
+    if (!ids.size || rows.length !== ids.size || rows.some((item) => item.taskId !== taskId || isDelegationHistory(item)
+      || item.status === "completed" || item.status === "cancelled")) {
       throw new Error("invalid_scope_change");
     }
     delegations = delegations.map((item) => {
       if (!ids.has(item.id)) return item;
       tracking.delete(item.id);
-      return { ...item, excludedAt: at, excludedByMessageSeq: exclusion.messageSeq, needsAttention: false, updatedAt: at };
+      const { openAsks: _asks, ...rest } = item;
+      return { ...rest, excludedAt: at, ...(messageSeq !== undefined ? { excludedByMessageSeq: messageSeq } : {}), needsAttention: false, updatedAt: at };
     });
   };
 
@@ -738,7 +742,7 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
       const normalized = normalizeTaskMetadataPatch(patch);
       if (!normalized && (!exclusion || Object.keys(patch).length)) throw new Error("invalid_task");
       const at = now();
-      if (exclusion) excludeFailures(taskId, exclusion, at);
+      if (exclusion) excludeDelegations(taskId, exclusion, at);
       const updated: PersistedAdmiralTask = {
         ...tasks[index]!,
         ...normalized,
@@ -751,9 +755,8 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
     archiveTask(taskId: string, archived: boolean): AdmiralTask {
       const index = tasks.findIndex((item) => item.id === taskId);
       if (index === -1) throw new Error("unknown_task");
+      // 어떤 상태든 보관할 수 있다. 실행은 계속되고, 명시적 복원이나 같은 태스크로 새로 맡길 때만 다시 보인다.
       const current = tasks[index]!;
-      const view = deriveAdmiralTask(current, delegations);
-      if (archived && isTaskUnresolved(view)) throw new Error("task_not_archivable");
       const at = now();
       const { archivedAt: _drop, ...rest } = current;
       const updated: PersistedAdmiralTask = archived
@@ -779,6 +782,9 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
       if (patch !== undefined && !normalizedPatch) throw new Error("invalid_task");
 
       const at = now();
+      // 보관하지 않은 원본의 미해결 작업을 보관된 대상에 합쳐 숨기지 않는다.
+      const revealsWork = sourceRecords.some((record) => record.archivedAt === undefined
+        && isTaskUnresolved(deriveAdmiralTask(record, delegations)));
       delegations = delegations.map((item) => (
         sourceSet.has(item.taskId) ? { ...item, taskId: targetTaskId } : item
       ));
@@ -797,8 +803,7 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
         updatedAt: at,
         ...(currentArchivedAt !== undefined ? { archivedAt: currentArchivedAt } : {}),
       };
-      const mergedView = deriveAdmiralTask(candidate, delegations);
-      const nextTarget: PersistedAdmiralTask = isTaskUnresolved(mergedView) && candidate.archivedAt !== undefined
+      const nextTarget: PersistedAdmiralTask = revealsWork && candidate.archivedAt !== undefined
         ? (({ archivedAt: _clear, ...clean }) => clean)(candidate)
         : candidate;
       tasks = tasks
@@ -851,15 +856,12 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
       };
       const sourceCurrent = tasks[sourceIndex]!;
       const { lastStatus: _dropStatus, completedAt: _dropCompleted, ...sourceRest } = sourceCurrent;
-      const sourceCandidate: PersistedAdmiralTask = {
+      // 보관 여부는 원래 태스크를 그대로 따른다. 분리만으로 숨긴 작업을 되살리지 않는다.
+      const updatedSource: PersistedAdmiralTask = {
         ...sourceRest,
         sourceMessageSeqs: normalizeSourceMessageSeqs(remainingDelegations.map((item) => item.sourceMessageSeq)),
         updatedAt: at,
       };
-      const sourceView = deriveAdmiralTask(sourceCandidate, delegations);
-      const updatedSource: PersistedAdmiralTask = isTaskUnresolved(sourceView) && sourceCandidate.archivedAt !== undefined
-        ? (({ archivedAt: _clear, ...clean }) => clean)(sourceCandidate)
-        : sourceCandidate;
 
       tasks[sourceIndex] = updatedSource;
       tasks.push(createdRecord);
@@ -891,7 +893,7 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
         const existingIndex = tasks.findIndex((item) => item.id === refId);
         if (existingIndex === -1) throw new Error("unknown_task");
         if (priorRetry && priorRetry.taskId !== refId) throw new Error("invalid_retry");
-        if (input.exclusion) excludeFailures(refId, input.exclusion, at);
+        if (input.exclusion) excludeDelegations(refId, input.exclusion, at);
         const existing = tasks[existingIndex]!;
         const { archivedAt: _unarchive, lastStatus: _dropStatus, completedAt: _dropCompleted, ...rest } = existing;
         tasks[existingIndex] = {
@@ -991,7 +993,11 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
         ...(patch.taskforceName !== undefined ? { taskforceName: patch.taskforceName, commodoreAlias: patch.taskforceName } : {}),
         ...(patch.taskforceMemberIds !== undefined ? { taskforceMemberIds: patch.taskforceMemberIds } : {}),
         status: nextStatus,
-        needsAttention: patch.needsAttention !== undefined ? patch.needsAttention : (nextStatus === "waiting_input" || nextStatus === "failed" ? true : nextStatus === "completed" || nextStatus === "cancelled" ? false : current.needsAttention),
+        // 대체·제외된 이력은 뒤늦은 갱신으로 다시 주의를 울리지 않는다.
+        needsAttention: isDelegationHistory(current) ? false
+          : patch.needsAttention !== undefined ? patch.needsAttention
+          : nextStatus === "waiting_input" || nextStatus === "failed" ? true
+          : nextStatus === "completed" || nextStatus === "cancelled" ? false : current.needsAttention,
         ...(patch.attentionReason === null ? {} : patch.attentionReason !== undefined ? { attentionReason: clipText(patch.attentionReason, 240) } : current.attentionReason && nextStatus !== "completed" && nextStatus !== "cancelled" ? { attentionReason: current.attentionReason } : {}),
         ...(patch.summary !== undefined ? { summary: clipText(patch.summary, 1_000) } : {}),
         ...(patch.latestReplyAt !== undefined ? { latestReplyAt: patch.latestReplyAt } : {}),
@@ -1012,17 +1018,22 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
         delegations[index] = next;
       }
       if (patch.tracking) tracking.set(id, patch.tracking);
-      // 대체 여부는 원장 상태만으로 정한다. 후속 완료 뒤 앞선 위임이 멈추거나 질문이 해소된 경우도 같은 쓰기에 기록한다.
-      supersede();
-      // 진행·확인 필요 상태가 된 위임이 속한 태스크는 보관 상태를 자동 해제한다.
-      const taskIndex = tasks.findIndex((item) => item.id === current.taskId);
-      if (taskIndex !== -1 && tasks[taskIndex]!.archivedAt !== undefined) {
-        const view = deriveAdmiralTask(tasks[taskIndex]!, delegations);
-        if (isTaskUnresolved(view)) {
-          const { archivedAt: _clear, ...rest } = tasks[taskIndex]!;
-          tasks[taskIndex] = { ...rest, updatedAt: at };
+      // 성공과 해제를 같은 원장에 한 번에 기록한다. 연달아 재시도한 미완료 위임도 명시된 사슬만 따라간다.
+      if (nextStatus === "completed" && current.retryOf) {
+        let priorId: string | undefined = current.retryOf;
+        while (priorId) {
+          const atIndex = delegations.findIndex((entry) => entry.id === priorId);
+          const previous = delegations[atIndex];
+          if (!previous || previous.status === "completed" || isDelegationHistory(previous) || previous.commodoreId !== current.commodoreId) break;
+          const { attentionReason: _reason, openAsks: _asks, ...history } = previous;
+          delegations[atIndex] = { ...history, recoveredBy: id, needsAttention: false, updatedAt: at };
+          tracking.delete(previous.id);
+          priorId = previous.retryOf;
         }
       }
+      // 대체 여부는 원장 상태만으로 정한다. 후속 완료 뒤 앞선 위임이 멈추거나 질문이 해소된 경우도 같은 쓰기에 기록한다.
+      supersede();
+      // 진행 중 위임의 후속 사건은 보관을 풀지 않는다. 복원은 명시적 restore나 같은 태스크로 새로 맡길 때만 한다.
       persistLedger();
       if (nextStatus === "completed" && current.status !== "completed") {
         persistState({ ...state, lastCompletedAt: Math.max(state.lastCompletedAt, at), updatedAt: at });

@@ -264,9 +264,11 @@ export interface AdmiralTask extends AdmiralTaskMetadata {
   readonly archivedAt?: number;
 }
 
+/** 보관한 태스크는 상태와 관계없이 기본 목록에서 내려간다. 실행은 계속된다. */
 export function isTaskVisibleByDefault(task: AdmiralTask, now: number): boolean {
+  if (task.archivedAt !== undefined) return false;
   if (task.status === "active" || task.status === "attention") return true;
-  return task.archivedAt === undefined && (task.completedAt === undefined || now < task.completedAt + ADMIRAL_TASK_RECENT_MS);
+  return task.completedAt === undefined || now < task.completedAt + ADMIRAL_TASK_RECENT_MS;
 }
 
 export interface AdmiralDelegation {
@@ -274,7 +276,7 @@ export interface AdmiralDelegation {
   /** 명시적으로 다시 맡긴 건만 연결한다. 성공한 재시도는 원래 실패 이력을 바꾸지 않는다. */
   readonly retryOf?: string;
   readonly recoveredBy?: string;
-  /** 실패 자체는 남기고, 범위에서 제외하라는 사용자 메시지를 가리킨다. */
+  /** 위임 이력은 남기고 범위에서 제외한 사람 메시지를 가리킨다. 사람 턴이 아니면 없다. */
   readonly excludedByMessageSeq?: number;
   readonly excludedAt?: number;
   /** 명시적으로 연결한 목표 전체. 첫 항목을 대화의 대표 링크로 쓴다. */
@@ -468,8 +470,10 @@ export function deriveAdmiralStarState(input: {
   let activeTasks = 0;
   let latestComplete = input.lastCompletedAt;
   for (const task of input.tasks) {
-    if (task.status === "attention") attentionCount++;
-    if (task.status === "active") activeTasks++;
+    // 보관한 태스크는 주의·진행 표시를 울리지 않는다.
+    const shown = task.archivedAt === undefined;
+    if (shown && task.status === "attention") attentionCount++;
+    if (shown && task.status === "active") activeTasks++;
     if (task.status === "completed") latestComplete = Math.max(latestComplete, task.completedAt ?? 0);
   }
   const counts = { activeTasks, attentionCount, updatedAt: input.now };

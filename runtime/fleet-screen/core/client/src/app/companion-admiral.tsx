@@ -127,6 +127,11 @@ export function createAdmiralRoster(emit: () => void, select: (connectionId: str
         if (delegation.excludedAt === undefined && delegation.openAsks?.length) asks.add(delegation.id);
         else asks.delete(delegation.id);
       }
+      if (event.op === "tasks") {
+        // Archived tasks leave the list, so their questions stop signalling here too.
+        const listed = new Set(event.tasks.flatMap((task) => task.delegationIds));
+        for (const id of asks) if (!listed.has(id)) asks.delete(id);
+      }
       summaries.set(store, { star: event.star.state, style: summary.style, asks });
       emit();
     },

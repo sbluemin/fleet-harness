@@ -28,10 +28,11 @@ import { MAX_COMMODORE_MESSAGE_IMAGE_BYTES, MAX_COMMODORE_MESSAGE_IMAGES } from 
 import type { AdmiralStore, ScopeExclusion } from "./store.js";
 import {
   type AdmiralDelegationTaskInput,
+  delegationNeedsAttention,
+  isDelegationHistory,
   MAX_ADMIRAL_TASK_DESCRIPTION,
   MAX_ADMIRAL_TASK_EMOJI,
   MAX_ADMIRAL_TASK_TITLE,
-  isDelegationStalled,
   searchAdmiralTasks,
 } from "./tasks.js";
 import { detailPage, listPage, preview, type AdmiralPages } from "./tool-pages.js";
@@ -131,7 +132,7 @@ export interface AdmiralToolDeps {
 
 const keyword = z.string().trim().min(1).max(200).optional();
 const idSchema = z.string().min(1).max(128);
-const excludeFailedIds = z.array(idSchema).min(1).max(20).optional();
+const excludeIds = z.array(idSchema).min(1).max(20).optional();
 const taskTitleSchema = z.string().trim().min(1).max(MAX_ADMIRAL_TASK_TITLE);
 const taskDescriptionSchema = z.string().trim().min(1).max(MAX_ADMIRAL_TASK_DESCRIPTION);
 const taskEmojiSchema = z.string().trim().min(1).max(MAX_ADMIRAL_TASK_EMOJI);
@@ -236,18 +237,29 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
     return { state, allDelegations, delegationsById };
   };
 
+  // 완료·취소·이력이 아닌 위임은 상태와 열린 질문에 관계없이 범위에서 뺄 수 있다. 실행은 취소하지 않는다.
   const scopeChange = (taskId: string | undefined, ids: readonly string[] | undefined): ScopeExclusion | undefined => {
     if (!ids) return undefined;
-    const messageSeq = deps.currentSourceMessageSeq();
-    if (!taskId || !deps.inHumanTurn() || !messageSeq) throw new Error("invalid_scope_change");
+    if (!taskId) throw new Error("invalid_scope_change");
     const state = deps.store.readState();
     for (const id of ids) {
       const row = deps.store.getDelegation(id);
-      if (!row || row.taskId !== taskId || !isDelegationStalled(row) || row.sourceMessageSeq === messageSeq || isClearedDelegation(row, state)) {
-        throw new Error("invalid_scope_change");
-      }
+      if (!row || isClearedDelegation(row, state)) throw new Error("unknown_delegation");
+      if (row.taskId !== taskId) throw new Error("task_mismatch");
+      if (isDelegationHistory(row) || row.status === "completed" || row.status === "cancelled") throw new Error("invalid_scope_change");
     }
-    return { failedIds: ids, messageSeq };
+    const messageSeq = deps.inHumanTurn() ? deps.currentSourceMessageSeq() : undefined;
+    return { ids, ...(messageSeq !== undefined ? { messageSeq } : {}) };
+  };
+
+  // 재시도는 같은 태스크·같은 대상의 완료되지 않은 위임만 잇는다. 기존 목표 링크는 모두 이어받는다.
+  const retryTarget = (retryOf: string, taskInput: AdmiralDelegationTaskInput, seen: Set<string>, sameTarget: (row: AdmiralDelegation) => boolean) => {
+    if (seen.has(retryOf)) return null;
+    seen.add(retryOf);
+    const previous = deps.store.getDelegation(retryOf);
+    if (!previous || isClearedDelegation(previous, deps.store.readState()) || !("id" in taskInput) || taskInput.id !== previous.taskId
+      || !sameTarget(previous) || previous.status === "completed" || isDelegationHistory(previous)) return null;
+    return previous;
   };
 
   const selectedObjectives = (commodoreId: string, ids: readonly string[]) => {
@@ -370,7 +382,7 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
     "Batch one task to Commodores or TaskForces. New {title,description,emoji} or {id} with optional revisions. attachmentIds forwards the person's images; don't describe them instead.",
     z.object({
       task: taskInputSchema,
-      excludeFailedIds,
+      excludeIds,
       delegations: z.array(delegationItemSchema).min(1).max(20),
     }).strict(),
     (input) => {
@@ -381,7 +393,7 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
       if (retained.length + input.delegations.length > MAX_ADMIRAL_DELEGATIONS) return errorResult("delegation_limit");
 
       const taskInput: AdmiralDelegationTaskInput = input.task.id ? { ...input.task, id: input.task.id } : taskMetadataSchema.parse(input.task);
-      const exclusion = scopeChange(input.task.id, input.excludeFailedIds);
+      const exclusion = scopeChange(input.task.id, input.excludeIds);
       const taskCheck = deps.store.validateTaskInput(taskInput);
       if (!taskCheck.ok) return errorResult(taskCheck.error);
       let reopening = false;
@@ -452,23 +464,18 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
           }
           const memberIds = new Set(targetTf.members.map((m) => m.commodoreId));
           const allObjectives = deps.objectives.listObjectives();
-          const objectives = [...new Set(item.objectiveIds ?? [])].map((id) => {
-            const row = allObjectives.find((candidate) => candidate.objectiveId === id && memberIds.has(candidate.commodoreId));
+          const previous = item.retryOf ? retryTarget(item.retryOf, taskInput, seenRetries,
+            (row) => row.targetKind === "taskforce" && row.taskforceId === item.taskforceId) : undefined;
+          if (previous === null || (previous && input.excludeIds?.includes(previous.id))) {
+            return errorResult("invalid_retry", { index, taskforceId: item.taskforceId });
+          }
+          const owns = (id: string) => allObjectives.find((candidate) => candidate.objectiveId === id && memberIds.has(candidate.commodoreId));
+          // 이어받은 목표가 사라졌다면 범위를 조용히 줄이지 않고 거부한다.
+          const objectives = [...new Set([...(item.objectiveIds ?? []), ...(previous ? linkedIds(previous) : [])])].map((id) => {
+            const row = owns(id);
             if (!row) throw new Error("unknown_objective");
             return objectiveSummary(row);
           });
-          if (item.retryOf) {
-            if (seenRetries.has(item.retryOf)) return errorResult("invalid_retry", { index, taskforceId: item.taskforceId });
-            seenRetries.add(item.retryOf);
-            const previous = deps.store.getDelegation(item.retryOf);
-            const sameTask = "id" in taskInput && previous !== null && taskInput.id === previous.taskId;
-            if (!deps.inHumanTurn() || !previous || isClearedDelegation(previous, state) || !sameTask
-              || previous.targetKind !== "taskforce" || previous.taskforceId !== item.taskforceId
-              || !isDelegationStalled(previous) || input.excludeFailedIds?.includes(previous.id)
-              || linkedIds(previous).some((id) => !objectives.some((row) => row.objectiveId === id))) {
-              return errorResult("invalid_retry", { index, taskforceId: item.taskforceId });
-            }
-          }
           const tfImages = forwardImages(index, item.attachmentIds);
           if ("error" in tfImages) return tfImages.error;
           prepared.push({
@@ -491,17 +498,13 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
           ? target.theaters.find((row) => row.theaterId === item.theaterId)
           : target.theaters[0];
         if (item.theaterId && !theater) return errorResult("unknown_theater", { index, commodoreId });
-        const objectives = selectedObjectives(commodoreId, item.objectiveIds ?? []);
-        if (item.retryOf) {
-          if (seenRetries.has(item.retryOf)) return errorResult("invalid_retry", { index, commodoreId });
-          seenRetries.add(item.retryOf);
-          const previous = deps.store.getDelegation(item.retryOf);
-          const sameTask = "id" in taskInput && previous !== null && taskInput.id === previous.taskId;
-          if (!deps.inHumanTurn() || !previous || isClearedDelegation(previous, state) || !sameTask || previous.commodoreId !== commodoreId
-            || !isDelegationStalled(previous) || input.excludeFailedIds?.includes(previous.id) || linkedIds(previous).some((id) => !objectives.some((row) => row.objectiveId === id))) {
-            return errorResult("invalid_retry", { index, commodoreId });
-          }
+        const previous = item.retryOf ? retryTarget(item.retryOf, taskInput, seenRetries,
+          (row) => row.targetKind !== "taskforce" && row.commodoreId === commodoreId) : undefined;
+        if (previous === null || (previous && input.excludeIds?.includes(previous.id))) {
+          return errorResult("invalid_retry", { index, commodoreId });
         }
+        // 이어받은 목표가 사라졌다면 범위를 조용히 줄이지 않고 unknown_objective로 거부한다.
+        const objectives = selectedObjectives(commodoreId, [...(item.objectiveIds ?? []), ...(previous ? linkedIds(previous) : [])]);
         const images = forwardImages(index, item.attachmentIds);
         if ("error" in images) return images.error;
         prepared.push({ kind: "commodore", commodoreId, ...(item.retryOf ? { retryOf: item.retryOf } : {}), request: item.request, images: images.images, theater, objectives, objective: objectives[0] });
@@ -726,14 +729,14 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
 
   const manageTask = makeTool(
     "admiral_manage_task",
-    "Merge into taskId. Split delegationIds with title, description and emoji. Archive settled only.",
+    "Merge into taskId. Split delegationIds with title, description and emoji. Archive any task.",
     z.object({
       action: z.enum(["update", "merge", "split", "archive", "restore"]),
       taskId: idSchema.optional(),
       title: taskTitleSchema.optional(),
       description: taskDescriptionSchema.optional(),
       emoji: taskEmojiSchema.optional(),
-      excludeFailedIds,
+      excludeIds,
       sourceTaskIds: z.array(idSchema).min(1).max(20).optional(),
       delegationIds: z.array(idSchema).min(1).max(50).optional(),
       delegationId: idSchema.optional(),
@@ -743,8 +746,8 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
     }).strict(),
     (input) => {
       const { state, delegationsById } = activeContext();
-      if (input.excludeFailedIds && (input.action !== "update" || input.delegationId)) return errorResult("invalid_scope_change");
-      const exclusion = scopeChange(input.taskId, input.excludeFailedIds);
+      if (input.excludeIds && (input.action !== "update" || input.delegationId)) return errorResult("invalid_scope_change");
+      const exclusion = scopeChange(input.taskId, input.excludeIds);
       const visibleTask = (taskId: string) => {
         const task = deps.store.getTask(taskId);
         return task && !isClearedTask(task, delegationsById, state) ? task : null;
@@ -817,10 +820,6 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
         const current = deps.store.getDelegation(input.delegationId!);
         if (!current || isClearedDelegation(current, state)) return errorResult("unknown_delegation");
         if (input.taskId && current.taskId !== input.taskId) return errorResult("task_mismatch");
-        if (current.recoveredBy || current.excludedAt !== undefined) return errorResult("delegation_closed");
-        if ((current.status === "completed" || current.status === "cancelled") && input.objectiveIds?.length) {
-          return errorResult("delegation_closed");
-        }
         const objectives = current.targetKind === "taskforce"
           ? [...new Set([...linkedIds(current), ...(input.objectiveIds ?? [])])].map((id) => {
               const row = deps.objectives.listObjectives().find((candidate) => candidate.objectiveId === id);
@@ -858,7 +857,7 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
         updatedDelegation = updated;
         const kind = updated.status === "completed"
           ? "delegation_completed"
-          : updated.needsAttention || updated.status === "waiting_input" || updated.status === "failed"
+          : delegationNeedsAttention(updated)
             ? "delegation_attention"
             : "delegation_updated";
         deps.onDelegationChanged(updated, {

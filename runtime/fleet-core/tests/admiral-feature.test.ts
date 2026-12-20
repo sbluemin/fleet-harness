@@ -616,7 +616,9 @@ describe("experimental Admiral feature contract", () => {
       id: batch.taskId, delegationIds: expect.arrayContaining([a, b]), status: "active",
     })]);
     const manage = async (input: object) => tools.find((tool) => tool.name === "admiral_manage_task")!.execute(input, { cwd: dir });
-    expect(await manage({ action: "archive", taskId: batch.taskId })).toMatchObject({ isError: true });
+    // Archiving hides even unfinished work from the list and the star; live updates never undo it.
+    expect(await manage({ action: "archive", taskId: batch.taskId })).toMatchObject({ isError: false });
+    expect(host.runtime.stateView()).toMatchObject({ tasks: [], historyCount: 1, star: { activeTasks: 0 } });
     const publish = (entry: typeof history[number]) => events.publish(COMMODORE_CHANNEL, { op: "transcript", commodoreId, entry });
     const complete = (id: string, seq: number, summary: string) => {
       const result = { kind: "result", outcome: "ok", admiralDelegationId: id, seq, at: Date.now(), delegationReport: { status: "completed", summary } } as const;
@@ -630,6 +632,7 @@ describe("experimental Admiral feature contract", () => {
     publish(simple);
     expect(host.store.getDelegation(b)).toMatchObject({ status: "working", objectives: [] });
     expect(host.store.getDelegation(b)?.latestReply).toBeUndefined();
+    expect(host.store.getTask(batch.taskId)?.archivedAt).toBeDefined();
     complete(a, 5, "Linked proof");
     const update = (n: number) => {
       objectives[n]!.status = "done";
@@ -642,6 +645,10 @@ describe("experimental Admiral feature contract", () => {
     await vi.advanceTimersByTimeAsync(250);
     expect(prompts).toHaveLength(2);
     expect(prompts[1]).toContain("Confirm B");
+    expect(host.store.getTask(batch.taskId)).toMatchObject({ status: "attention", archivedAt: expect.any(Number) });
+    expect(host.runtime.stateView()).toMatchObject({ tasks: [], star: { attentionCount: 0 } });
+    expect(await manage({ action: "restore", taskId: batch.taskId })).toMatchObject({ isError: false });
+    expect(host.runtime.stateView().star.attentionCount).toBe(1);
     const waiting = host.runtime.stateView().tasks[0]!;
     expect(waiting.status).toBe("attention");
     expect(isTaskVisibleByDefault(waiting, Date.now() + 2 * ADMIRAL_TASK_RECENT_MS)).toBe(true);
@@ -754,7 +761,7 @@ describe("experimental Admiral feature contract", () => {
       status: "active", description: "Check delivery, stock and freight.",
     });
     const failure = { kind: "result", outcome: "ok", admiralDelegationId: failed, seq: 11, at: Date.now(),
-      delegationReport: { status: "failed", summary: "Missing freight file" } } as const;
+      delegationReport: { status: "blocked", summary: "Missing freight file" } } as const;
     history.push(failure);
     publish(failure);
     expect(host.runtime.stateView().star.attentionCount).toBe(1);
@@ -768,7 +775,7 @@ describe("experimental Admiral feature contract", () => {
     expect(host.runtime.stateView().star.attentionCount).toBe(1);
     complete(recovered, 12, "Freight calculated");
     publish(failure);
-    expect(host.store.getDelegation(failed)).toMatchObject({ status: "failed", recoveredBy: recovered, needsAttention: false });
+    expect(host.store.getDelegation(failed)).toMatchObject({ status: "waiting_input", recoveredBy: recovered, needsAttention: false });
     expect(host.runtime.stateView().star.attentionCount).toBe(0);
     expect(host.store.getTask(shipping.taskId)?.status).toBe("completed");
 
@@ -790,29 +797,39 @@ describe("experimental Admiral feature contract", () => {
     await vi.advanceTimersByTimeAsync(5000);
     expect(host.store.getDelegation(linked)?.status).toBe("completed");
     expect(prompts.at(-1)).toContain('"by":"human"');
+    // Settled delegations still accept corrected summaries and Objective links.
+    expect(await manage({ action: "update", delegationId: linked, objectiveIds: ["two"], summary: "Gates verified" }))
+      .toMatchObject({ isError: false });
+    expect(host.store.getDelegation(linked)).toMatchObject({
+      status: "completed", summary: "Gates verified",
+      objectives: expect.arrayContaining([expect.objectContaining({ objectiveId: "two" })]),
+    });
 
-    // A change in scope preserves the failed attempt and its provenance. Renaming alone never settles it.
+    // Dropping unfinished work, even one waiting on a question, keeps its provenance and clears its attention.
+    // Renaming alone never settles it.
     const stale = await delegate("Check rollout");
     const staleTask = host.store.getDelegation(stale)!.taskId;
-    const expired = { ...failure, admiralDelegationId: stale, seq: 14 };
-    history.push(expired);
-    publish(expired);
+    asks.push({ id: "rollout", admiralDelegationId: stale, reason: "Which region?", questions });
+    events.publish(COMMODORE_CHANNEL, { op: "state", change: "asks", commodoreId });
     await manage({ action: "update", taskId: staleTask, title: "Staging first" });
     expect(host.store.getTask(staleTask)?.status).toBe("attention");
+    expect(host.store.getDelegation(stale)).toMatchObject({ status: "waiting_input", openAsks: [expect.objectContaining({ id: "rollout" })] });
     const change = host.runtime.sendMessage("Busy turn: drop rollout and only check staging");
     await vi.advanceTimersByTimeAsync(0);
     const send = tools.find((tool) => tool.name === "admiral_delegate")!;
     const replacement = { task: { id: staleTask, title: "Staging only" }, delegations: [{ commodoreId, request: "Check staging" }] };
-    expect(await send.execute({ ...replacement, excludeFailedIds: [linked] }, { cwd: dir })).toMatchObject({ isError: true });
-    const accepted = await send.execute({ ...replacement, excludeFailedIds: [stale] }, { cwd: dir }) as { structuredContent: DispatchResult };
+    expect(await send.execute({ ...replacement, excludeIds: [linked] }, { cwd: dir }))
+      .toMatchObject({ isError: true, structuredContent: { error: "task_mismatch" } });
+    const accepted = await send.execute({ ...replacement, excludeIds: [stale] }, { cwd: dir }) as { structuredContent: DispatchResult };
     release!();
     await host.runtime.waitForIdle();
     complete(accepted.structuredContent.delegations[0]!.delegationId, 15, "Staging checked");
     await host.dispose();
     host = start();
     expect(host.store.getDelegation(stale)).toMatchObject({
-      status: "failed", excludedByMessageSeq: change.entry.seq, needsAttention: false,
+      status: "waiting_input", excludedByMessageSeq: change.entry.seq, needsAttention: false,
     });
+    expect(host.store.getDelegation(stale)).not.toHaveProperty("openAsks");
     expect(host.store.getDelegation(stale)?.recoveredBy).toBeUndefined();
     expect(host.store.getTask(staleTask)).toMatchObject({ status: "completed", title: "Staging only" });
     expect(host.runtime.stateView().star.attentionCount).toBe(0);
@@ -844,10 +861,8 @@ describe("experimental Admiral feature contract", () => {
       status: "waiting_input", recoveredBy: "registered", needsAttention: false, summary: "Cannot register",
     });
     expect(host.store.getTask("blocked_task")?.status).toBe("completed");
-    expect(host.store.archiveTask("blocked_task", true).archivedAt).toBeDefined();
     expect(host.store.getDelegation("asking")?.recoveredBy).toBeUndefined();
     expect(host.store.getTask("asking_task")?.status).toBe("attention");
-    expect(() => host.store.archiveTask("asking_task", true)).toThrow("task_not_archivable");
     expect(host.store.updateDelegation("asking", { openAsks: [] })?.recoveredBy).toBe("answered");
     await host.dispose();
   });
