@@ -19,7 +19,7 @@ import { taskforceT } from "../../../../../features/commodore/client/taskforce/i
 import { openCommodoreConversation } from "../../../../../features/commodore/client/commodore-conversation.js";
 import { selectBrowserSpaceForCommodore } from "../../../../../features/browser/client/browser-surface.js";
 import { highlightIndices } from "../../integration/highlight-indices.js";
-import { fuzzyMatchPaletteLabel } from "../../integration/palette-match.js";
+import { bestPaletteMatch, fuzzyMatchPaletteLabel } from "../../integration/palette-match.js";
 import { useCommodoreList, setZoneCommodore, useZoneCommodore, useCommodoreSidebarLayout } from "../../../../../features/commodore/client/commodore-list.js";
 import { commodoreSectionName } from "../../../../../features/commodore/client/sidebar-sections.js";
 import { landPaneTarget } from "../pane/pane-target.js";
@@ -57,7 +57,11 @@ import { ClusterRowProgressRing, CompactObjectiveStatusChip, compactObjectiveTon
 import { COMPACT_STATUS_CHIP_KEY } from "../../../../../features/objectives/client/objective-status-chip.js";
 import { CONVERSATION_ROW_PHRASE } from "../../../../../features/workspace/client/sidebar/side-bar-row-style.js";
 import { archiveObjectiveFromUi, type ArchiveOutcome } from "../../integration/objective-actions.js";
-import { openCommandBoard } from "../../../../../features/workspace/client/command-board/command-board-store.js";
+import { closeCommandBoard, openCommandBoard } from "../../../../../features/workspace/client/command-board/command-board-store.js";
+import { closeStageView } from "../../../../../features/workspace/client/conversation/stage-view-store.js";
+import { AdmiralAvatar, openAdmiralConversation, useAdmiralExperimentEnabled } from "../../../../../features/admiral/client/index.js";
+import { useAdmiralSnapshot } from "../../../../../features/admiral/client/admiral-state.js";
+import { getAdmiralT } from "../../../../../features/admiral/client/i18n.js";
 import { noteStageComposerReturnFromElement } from "../../../../../features/workspace/client/conversation/conversation-composer-focus.js";
 import { getIdleArrivalIds, subscribeIdleArrival } from "../../../../../features/execution/client/objective-marks.js";
 import {
@@ -161,6 +165,22 @@ export function ObjectiveSearch({
   // 섹션 상태(실험 기능이 뒤늦게 알려지거나 scope가 바뀌는 일)를 팔레트가 열려 있는 동안 다시 읽는다.
   const [sectionVersion, setSectionVersion] = useState(0);
   const commodores = useCommodoreList();
+  const admiralEnabled = useAdmiralExperimentEnabled();
+  const admiralSnapshot = useAdmiralSnapshot();
+  const admiralT = useMemo(() => getAdmiralT(language), [language]);
+  const admiralLabel = admiralT("admiral.name");
+  const admiralOtherLabel = useMemo(() => getAdmiralT(language === "ko" ? "en" : "ko")("admiral.name"), [language]);
+  const admiralRow = useMemo<{ readonly kind: "admiral"; readonly label: string; readonly key: string } | null>(() => {
+    if (!admiralEnabled) return null;
+    if (searchTokens(text).length > 0) {
+      const match = bestPaletteMatch({
+        label: admiralLabel,
+        aliases: admiralOtherLabel === admiralLabel ? [] : [admiralOtherLabel],
+      }, text);
+      if (!match) return null;
+    }
+    return { kind: "admiral", label: admiralLabel, key: "admiral" };
+  }, [admiralEnabled, admiralLabel, admiralOtherLabel, text]);
   const sidebarLayout = useCommodoreSidebarLayout();
   const avatarBook = useAvatarBook();
   const viewedCommodoreId = useViewedCommodoreId();
@@ -235,12 +255,16 @@ export function ObjectiveSearch({
   [taskforces, text]);
   // 이동 모드 주 목록의 렌더 순서 — 선택·키보드·스크롤이 모두 이 배열의 index를 쓴다.
   const primaryRows = useMemo<readonly PrimaryRow[]>(
-    () => [...commodoreGroups.flatMap((group) => group.rows.map((row): PrimaryRow => {
-      if (row.kind === "commodore") return { kind: "commodore", group, context: row.context, key: `commodore:${row.commodoreId}` };
-      if (row.kind === "member") return { kind: "member", commodoreId: group.commodoreId, record: row.record, key: `member:${row.record.id}` };
-      return { kind: "objective", entry: row.entry, context: row.context, key: objectiveRecordResultKey(row.entry.objectiveId) };
-    })), ...taskforceRows.map(({ taskforce, key }): PrimaryRow => ({ kind: "taskforce", taskforce, key }))],
-    [commodoreGroups, taskforceRows],
+    () => [
+      ...(admiralRow ? [admiralRow] : []),
+      ...commodoreGroups.flatMap((group) => group.rows.map((row): PrimaryRow => {
+        if (row.kind === "commodore") return { kind: "commodore", group, context: row.context, key: `commodore:${row.commodoreId}` };
+        if (row.kind === "member") return { kind: "member", commodoreId: group.commodoreId, record: row.record, key: `member:${row.record.id}` };
+        return { kind: "objective", entry: row.entry, context: row.context, key: objectiveRecordResultKey(row.entry.objectiveId) };
+      })),
+      ...taskforceRows.map(({ taskforce, key }): PrimaryRow => ({ kind: "taskforce", taskforce, key })),
+    ],
+    [admiralRow, commodoreGroups, taskforceRows],
   );
   const primaryIndexByKey = useMemo(() => new Map(primaryRows.map((row, index) => [row.key, index])), [primaryRows]);
   const undoAvailable = useMemo(() => canUndoLastClose?.() === true, [state.objectiveRecordSearchOpen, canUndoLastClose]);
@@ -439,7 +463,7 @@ export function ObjectiveSearch({
   const defaultPrimaryIndex = useMemo(() => {
     const hasQuery = searchTokens(text).length > 0;
     const first = hasQuery
-      ? primaryRows.findIndex((row) => row.kind === "taskforce" || row.kind === "member" || (row.kind === "objective" && !row.context) || (row.kind === "commodore" && !row.context))
+      ? primaryRows.findIndex((row) => row.kind === "admiral" || row.kind === "taskforce" || row.kind === "member" || (row.kind === "objective" && !row.context) || (row.kind === "commodore" && !row.context))
       : primaryRows.findIndex((row) => row.kind === "objective" || row.kind === "member");
     return first === -1 ? 0 : first;
   }, [text, primaryRows]);
@@ -650,6 +674,17 @@ export function ObjectiveSearch({
     closeObjectiveSearch();
   };
 
+  const selectAdmiral = () => {
+    previousFocusRef.current = null;
+    contextNav.openConsoleSurface(() => {
+      closeCommandBoard();
+      closeStageView();
+      openAdmiralConversation({ focusComposer: true });
+      if (!location.pathname.startsWith("/objectives")) navigate("/objectives");
+    });
+    closeObjectiveSearch();
+  };
+
   const selectTaskforce = (taskforceId: string) => {
     previousFocusRef.current = null;
     contextNav.openTaskforce(taskforceId);
@@ -680,6 +715,10 @@ export function ObjectiveSearch({
   const activateSelected = () => {
     if (selectedPrimaryRow) {
       const row = selectedPrimaryRow;
+      if (row.kind === "admiral") {
+        selectAdmiral();
+        return;
+      }
       if (row.kind === "taskforce") {
         selectTaskforce(row.taskforce.id);
         return;
@@ -876,6 +915,58 @@ export function ObjectiveSearch({
           ) : (
             <>
               {renderRailGroups(true)}
+              {admiralRow ? (() => {
+                const index = exactCount + (primaryIndexByKey.get(admiralRow.key) ?? 0);
+                const active = index === clampedSelectedIndex;
+                const starState = admiralSnapshot.state?.star.state ?? "idle";
+                const activity = admiralSnapshot.state?.run.step ?? null;
+                const attentionTone = admiralSnapshot.state?.run.phase === "error" || admiralSnapshot.state?.star.reason === "admiral_turn_error" ? "coral" : "warn";
+                return (
+                  <div className="objective-search-commodore-group" key={admiralRow.key}>
+                    <button
+                      id={resultOptionId(admiralRow.key)}
+                      ref={(node) => {
+                        if (node) resultRefs.current.set(admiralRow.key, node);
+                        else resultRefs.current.delete(admiralRow.key);
+                      }}
+                      type="button"
+                      className={`objective-search-result objective-search-commodore-row${active ? " is-active" : ""}`}
+                      role="option"
+                      aria-selected={active}
+                      data-palette-index={index}
+                      onClick={selectAdmiral}
+                    >
+                      <span className="objective-search-commodore-mark">
+                        <AdmiralAvatar
+                          state={starState}
+                          activity={activity}
+                          attentionTone={attentionTone}
+                          size={20}
+                          decorative
+                        />
+                      </span>
+                      <span className="objective-search-result-text">
+                        <strong>{highlightText(admiralRow.label, tokens)}</strong>
+                      </span>
+                      {starState === "working" ? (
+                        <span className="objective-search-status is-running">
+                          {admiralT("admiral.sidebarSubtitle.working")}
+                        </span>
+                      ) : starState === "attention" ? (
+                        <span className="objective-search-status is-awaiting">
+                          {admiralT("admiral.sidebarSubtitle.attention")}
+                        </span>
+                      ) : starState === "complete" ? (
+                        <span className="objective-search-status">
+                          {admiralT("admiral.sidebarSubtitle.complete")}
+                        </span>
+                      ) : null}
+                      <ChevronGlyph direction="right" className="objective-search-row-arrow is-spacer" />
+                    </button>
+                    {commodoreGroups.length > 0 ? <div className="objective-search-group-sep" aria-hidden="true" /> : null}
+                  </div>
+                );
+              })() : null}
               {commodoreGroups.map((group, groupIndex) => (
                 <div className="objective-search-commodore-group" key={group.commodoreId}>
                   {/* 묶음 사이 가는 선 — Theater 머리(h2)는 없다. 구분은 아바타와 들여쓰기만 말한다. */}
@@ -1115,6 +1206,7 @@ export function ObjectiveSearch({
 }
 
 type PrimaryRow =
+  | { readonly kind: "admiral"; readonly label: string; readonly key: string }
   | { readonly kind: "taskforce"; readonly taskforce: TaskforceSummary; readonly key: string }
   | { readonly kind: "commodore"; readonly group: CommodorePaletteGroup; readonly context: boolean; readonly key: string }
   | { readonly kind: "objective"; readonly entry: ObjectiveSearchEntry; readonly context: boolean; readonly key: string }
