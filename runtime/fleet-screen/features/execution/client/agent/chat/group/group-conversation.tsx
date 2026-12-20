@@ -92,6 +92,7 @@ export type ConversationLogSnapshot = Omit<GroupTimelineSnapshot, "entries"> & {
 export const ConversationMessageContent = React.createContext<AgentConversationProps["messageContent"]>(undefined);
 
 export interface GroupConversationProps {
+  readonly inheritAccent?: AgentConversationProps["inheritAccent"];
   readonly readingPosition?: AgentConversationProps["readingPosition"];
   readonly presence?: AgentConversationProps["presence"];
   readonly snapshot: ConversationLogSnapshot;
@@ -183,7 +184,7 @@ const END_PIN_GRACE_MS = 600;
 const DEFER_LAYOUT_MIN_ITEMS = 100;
 const EAGER_TAIL_ITEMS = 8;
 
-export function GroupConversation({ presence, snapshot, language, accessibleNames, onOpenReportObjective, onOpenCommodoreRecord, cards, composer, inlineWorking: inlineWorkingRow = false, workingCapsule, composerTopEntries = false, composerLead = null, renderComposerWithWorking, boardActionLabel, empty, older, readingPosition, reveal, fold = false, overlay, decision = null, decisionInComposer = false, computerActor = null, commodoreActivity = null, onOpenUISend, onOpenUIDraft, speakerMarks, speakerNames = true, commodoreExchanges = false }: GroupConversationProps) {
+export function GroupConversation({ inheritAccent, presence, snapshot, language, accessibleNames, onOpenReportObjective, onOpenCommodoreRecord, cards, composer, inlineWorking: inlineWorkingRow = false, workingCapsule, composerTopEntries = false, composerLead = null, renderComposerWithWorking, boardActionLabel, empty, older, readingPosition, reveal, fold = false, overlay, decision = null, decisionInComposer = false, computerActor = null, commodoreActivity = null, onOpenUISend, onOpenUIDraft, speakerMarks, speakerNames = true, commodoreExchanges = false }: GroupConversationProps) {
   const t = getGroupT(language);
   const { onClick: onCodeCopyClick, announcement: codeCopyAnnouncement } = useCodeBlockCopy(getT(language));
   const relay = useRelayConversation();
@@ -195,7 +196,7 @@ export function GroupConversation({ presence, snapshot, language, accessibleName
   const commanderId = snapshot.rootObjectiveId ?? snapshot.participants.find(({ speaker }) => speaker.kind === "commander" || speaker.kind === "objectiveRecord")?.speaker.objectiveId;
   const commodore = snapshot.participants.find(({ speaker }) => speaker.kind === "commodore")?.speaker;
   const avatarKey = commanderId ? objectiveRecordAvatarKey(commanderId) : commodore?.commodoreId ? commodoreAvatarKey(commodore.commodoreId) : commodore ? commodoreKey : null;
-  const accent = useAvatarAccent(avatarKey);
+  const accent = useAvatarAccent(inheritAccent ? null : avatarKey);
   const scrollKey = React.useMemo<string | null>(() => {
     if (snapshot.rootObjectiveId) return `group-chat:${snapshot.rootObjectiveId}`;
     if (givenCommodoreId) return `commodore-chat:${givenCommodoreId}`;

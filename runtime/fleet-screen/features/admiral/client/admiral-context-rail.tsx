@@ -15,6 +15,7 @@ import { SingleRoleModelRailSettings } from "../../commodore/client/commodore-co
 import { useObjectivePanelDrawerMode } from "../../commodore/client/commodore-objective-panel-store.js";
 import { SharedRoutinesPanel } from "../../commodore/client/commodore-routines.js";
 import { getT as getCommodoreT } from "../../commodore/client/i18n/index.js";
+import { admiralAccent } from "./admiral-accent.js";
 import { AdmiralAvatar } from "./admiral-avatar.js";
 import {
   ADMIRAL_SURFACE_ID,
@@ -192,7 +193,7 @@ const AdmiralContextRail: ContextRailProvider = ({ scope, children }) => {
       panelTitle: ct("commodore.tasks.routines"),
       panelSubtitle: name,
       render: () => (
-        <div className="commodore-edge-panel workspace-avatar-panel" data-testid="admiral-routines-panel">
+        <div className="commodore-edge-panel workspace-avatar-panel" style={admiralAccent} data-testid="admiral-routines-panel">
           <SharedRoutinesPanel
             routines={routines}
             loaded={snap.loaded}
@@ -233,6 +234,7 @@ const AdmiralContextRail: ContextRailProvider = ({ scope, children }) => {
   return (
     <>
       {children([session], extras, {
+        accent: admiralAccent,
         settings: (
           <SingleRoleModelRailSettings
             name={name}

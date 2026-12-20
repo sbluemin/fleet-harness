@@ -35,6 +35,7 @@ import { useObjectivePanelDrawerMode } from "../../commodore/client/commodore-ob
 import { getT as getCommodoreT } from "../../commodore/client/i18n/index.js";
 import { openCommodoreConversation } from "../../commodore/client/commodore-conversation-nav.js";
 import { openObjectiveDetail } from "../../objectives/client/unified-detail-nav.js";
+import { admiralAccent } from "./admiral-accent.js";
 import { useAdmiralModelRoster } from "./admiral-context-rail.js";
 import { useAdmiralDecisionDock } from "./admiral-decision-dock.js";
 import {
@@ -709,6 +710,7 @@ export function AdmiralConversationBody({ language }: AdmiralConversationBodyPro
   return (
     <div
       className="objectives-commodore-conversation admiral-conversation-shell"
+      style={admiralAccent}
       data-chat-width={chatWidth}
       data-testid="admiral-shell"
     >
@@ -717,6 +719,7 @@ export function AdmiralConversationBody({ language }: AdmiralConversationBodyPro
           <div className="objectives-commodore-conversation-log" onClick={onLinkClick}>
             {Conversation ? (
               <Conversation
+                inheritAccent
                 entries={entries}
                 participants={participants}
                 speakerMarks={false}

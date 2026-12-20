@@ -49,6 +49,7 @@ import {
 } from "../../commodore/client/commodore-objective-panel.js";
 import { useObjectivePanelDrawerMode } from "../../commodore/client/commodore-objective-panel-store.js";
 import { ObjectiveStatusSection } from "../../commodore/client/objective-status-section.js";
+import { admiralAccent } from "./admiral-accent.js";
 import {
   cacheAdmiralHistoryEntry,
   closeAdmiralRailDrawer,
@@ -1667,7 +1668,7 @@ export function AdmiralActivityPanel({ language }: AdmiralActivityPanelProps) {
       dockStageWidth={dockStageWidth}
       areaWidth={areaWidth}
       language={language}
-      accent={undefined}
+      accent={admiralAccent}
       panelMode={detailOpen ? "detail" : "list"}
       closeButtonRef={closeButtonRef}
       onCloseDrawer={handleClose}
@@ -1682,7 +1683,7 @@ export function AdmiralActivityPanel({ language }: AdmiralActivityPanelProps) {
       testId="admiral-activity-panel"
       renderBody={() => (
         <>
-          <div className="commodore-objective-panel-search-wrap">
+          <div className="commodore-objective-panel-search-wrap admiral-activity-search">
             <div className="commodore-objective-panel-top-row">
               <div className="commodore-objective-panel-search">
                 <span className="commodore-objective-panel-search-icon" aria-hidden="true"><SearchGlyph /></span>
