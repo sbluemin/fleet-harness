@@ -208,11 +208,23 @@ export function createCommodoreStore(options: CommodoreStoreOptions): CommodoreS
     maxBytes: options.maxRetainedImageBytes,
     messageSeqs: (commodoreId) => new Map(readTranscriptFile(path.join(dirFor(commodoreId), TRANSCRIPT_FILE)).flatMap((entry) => { const id = imageOwner(entry); return id ? [[id, entry.seq] as const] : []; })),
     // 미처리 수신(mail)은 전달 원본이므로 trim에서 지우지 않는다 — 받은 처리가 끝나면 보호가 풀려 다음 정리에 거둔다.
+    // 제독 위임 이미지도 받는 쪽 사본이 유일한 원본이다 — 그 위임 턴이 끝나거나(실패 재시도 중은 유지) 격리될 때까지 trim에서 지킨다.
     protectedMessageIds: (commodoreId) => {
       const pending = new Map<number, string>();
+      const delegated = new Map<string, number>();
       for (const entry of readTranscriptFile(path.join(dirFor(commodoreId), TRANSCRIPT_FILE))) {
         if (entry.kind === "received" && entry.messageId) pending.set(entry.seq, entry.messageId);
         else if (entry.kind === "received-read") for (const seq of entry.seqs) pending.delete(seq);
+        else if (entry.kind === "message" && entry.admiralDelegationId && entry.messageId && entry.attachments?.length) {
+          pending.set(entry.seq, entry.messageId);
+          delegated.set(entry.admiralDelegationId, entry.seq);
+        } else if (entry.kind === "result" && entry.admiralDelegationId && entry.outcome !== "error") {
+          const seq = delegated.get(entry.admiralDelegationId);
+          if (seq !== undefined) pending.delete(seq);
+        } else if (entry.kind === "skipped") {
+          const delegatedSeqs = new Set(delegated.values());
+          for (const seq of entry.seqs) if (delegatedSeqs.has(seq)) pending.delete(seq);
+        }
       }
       return new Set(pending.values());
     },

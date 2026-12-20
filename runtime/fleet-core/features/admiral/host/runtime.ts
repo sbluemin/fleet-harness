@@ -755,7 +755,9 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
         ? buildAdmiralStartupContext({ store: deps.store, commodores: deps.commodores })
         : null;
       if (human) needsStartupContext = false;
-      const prompt = [startupContext, openUIFeedback, context, retries, promptText].filter(Boolean).join("\n\n");
+      // 위임에 실을 수 있는 ID만 알린다 — 보존 사본이 없으면 전달할 수 없다.
+      const imageIds = images?.preview ? "attachmentIds: " + images.attachmentIds.join(", ") : "";
+      const prompt = [startupContext, openUIFeedback, context, retries, promptText, imageIds].filter(Boolean).join("\n\n");
       openUIFeedback = null;
       sessionImageBase64Bytes += imageBytes;
       await activeSession.send(blocks.length ? [{ type: "text", text: prompt }, ...blocks] : prompt);

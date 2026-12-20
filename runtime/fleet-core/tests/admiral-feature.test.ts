@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import type http from "node:http";
 import os from "node:os";
@@ -808,6 +809,11 @@ describe("experimental Admiral feature contract", () => {
     let release!: () => void;
     const pending = new Promise<void>((resolve) => { release = resolve; });
     let revision = 0;
+    // 위임 첨부 — 사람이 이 기록에 보낸 이미지만, 사람 턴에서만, dispatch 전에 모두 확인한다.
+    const commodoreId = randomUUID();
+    const taskforceId = randomUUID();
+    const dispatched: { target: string; images: readonly { id: string; bytes: Uint8Array }[] }[] = [];
+    let duringTurn: ((tools: readonly ConsoleMcpTool[]) => Promise<void>) | undefined;
     const admiral = createAdmiralFeature({
       consoleDataDir: dir, events: createEventBus(), http: harness.http, security: harness.security,
       attachments: uploads.forPlugin("admiral"),
@@ -818,8 +824,17 @@ describe("experimental Admiral feature contract", () => {
           workspace: () => ({ additionalDirectories: [], plugins: [{ path: path.join(dir, String(revision)), skipMcp: true }] }),
         },
         resolveGlobalPlugin: (id) => id === "demo@test" ? { id, label: "Demo" } : null,
-        listCommodores: () => [], readCommodore: () => null,
-        dispatchToCommodore: () => { throw new Error("unexpected"); },
+        listCommodores: () => [{ commodoreId, label: "Alpha", phase: "idle", acceptsMessage: true, openAsks: [], theaters: [] }],
+        readCommodore: () => null,
+        dispatchToCommodore: (id, _text, _delegationId, images = []) => {
+          dispatched.push({ target: id, images });
+          return { commodoreId: id, commodoreAlias: "Alpha", seq: dispatched.length, at: Date.now() };
+        },
+        listTaskforces: () => [{ taskforceId, name: "TF", topic: "screens", members: [{ commodoreId, label: "Alpha", acceptsMessage: true }], judging: [], chainPaused: false, lastSeq: 0, createdAt: Date.now() }],
+        dispatchToTaskforce: (id, _text, _delegationId, _mentions, images = []) => {
+          dispatched.push({ target: id, images });
+          return { taskforceId: id, taskforceName: "TF", memberIds: [commodoreId], seq: dispatched.length, at: Date.now() };
+        },
         answerCommodoreAsk: () => { throw new Error("unexpected"); },
       },
       objectives: { listObjectives: () => [] },
@@ -831,6 +846,9 @@ describe("experimental Admiral feature contract", () => {
             async send(input) {
               sent.push(input);
               if (sent.length === 1) await pending;
+              const run = duringTurn;
+              duringTurn = undefined;
+              await run?.(options.tools?.custom?.[0]?.tools ?? []);
               options.onEvent?.({ kind: "result", isError: false, source: "message" });
             },
           };
@@ -864,11 +882,38 @@ describe("experimental Admiral feature contract", () => {
       expect(sessions[1]?.workspace).toMatchObject({ additionalDirectories: [], plugins: [{ path: path.join(dir, "1") }] });
       expect(sessions[1]?.tools?.builtins).toEqual([]);
       expect(sessions[1]?.tools?.custom?.[0]?.tools.some((tool) => tool.name === "admiral_plugin")).toBe(true);
+      // 이미지 턴은 위임에 쓸 ID를 알리고, 검색도 사람 메시지의 ID를 돌려준다.
+      expect((sent[1] as { type: string; text?: string }[])[0]?.text).toContain(id);
+      type ToolResult = { isError: boolean; structuredContent: Record<string, any> };
+      const call = (tools: readonly ConsoleMcpTool[], name: string, input: unknown) => tools.find((tool) => tool.name === name)!.execute(input, { cwd: dir }) as Promise<ToolResult>;
+      const task = { title: "Screen check", description: "Check the screenshot", emoji: "🖼️" };
+      const results: ToolResult[] = [];
+      duringTurn = async (tools) => {
+        results.push(await call(tools, "admiral_search_conversation", { query: "Use" }));
+        const first = await call(tools, "admiral_delegate", { task, delegations: [{ commodoreId, request: "Look at the screen", attachmentIds: [id] }] });
+        results.push(first);
+        results.push(await call(tools, "admiral_delegate", { task: { id: first.structuredContent.taskId }, delegations: [{ taskforceId, request: "Same screen", attachmentIds: [id] }] }));
+        results.push(await call(tools, "admiral_delegate", { task, delegations: [{ commodoreId, request: "Not the person's", attachmentIds: [randomUUID()] }] }));
+      };
       admiral.runtime.sendMessage("Continue");
       await admiral.runtime.waitForIdle();
       expect(sessions).toHaveLength(2);
+      expect(results[0]?.structuredContent.results[0]).toMatchObject({ seq: message!.seq, attachmentIds: [id] });
+      expect(results.slice(1, 3).map((result) => result.isError)).toEqual([false, false]);
+      expect(dispatched.map(({ target, images }) => [target, images.map((image) => Buffer.from(image.bytes).equals(png))])).toEqual([[commodoreId, [true]], [taskforceId, [true]]]);
+      expect(results[3]?.structuredContent).toMatchObject({ error: "attachment_not_available" });
+      // 사람 턴 밖(자동 보고 턴과 같은 경로)과 clear 이전 이미지는 아무것도 보내지 않는다.
+      const outside = await call(sessions[1]!.tools!.custom![0]!.tools, "admiral_delegate", { task, delegations: [{ commodoreId, request: "Report turn", attachmentIds: [id] }] });
+      expect(outside.structuredContent).toMatchObject({ error: "attachment_requires_person_turn" });
       await admiral.runtime.clear();
       expect(admiral.store.images.read("admiral", messageId, id)).toBeNull();
+      duringTurn = async (tools) => {
+        results.push(await call(tools, "admiral_delegate", { task, delegations: [{ commodoreId, request: "After clear", attachmentIds: [id] }] }));
+      };
+      admiral.runtime.sendMessage("Forward the earlier image");
+      await admiral.runtime.waitForIdle();
+      expect(results[4]?.structuredContent).toMatchObject({ error: "attachment_not_available" });
+      expect(dispatched).toHaveLength(2);
     } finally {
       release();
       await admiral.dispose();

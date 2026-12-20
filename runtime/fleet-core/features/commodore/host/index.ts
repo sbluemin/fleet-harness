@@ -38,7 +38,7 @@ import { createConsoleIsolatedAgentHost, createConsoleResidentAgentHost, type Co
 import { createCommodoreRoutes, commodoreActive } from "./routes.js";
 import { createCommodoreStore } from "./store.js";
 import { createTaskforceFeature } from "./taskforce/index.js";
-import { createCommodoreMessenger } from "./messaging.js";
+import { appendAdmiralDelegation, appendAdmiralTaskforceDelegation, createCommodoreMessenger, type ForwardedImage } from "./messaging.js";
 import { createCommodoreCreator } from "./creation.js";
 import { createCommodoreManagementTools } from "./console-tools.js";
 import { createCommodorePlugins, residentPluginWorkspace } from "./plugins.js";
@@ -490,12 +490,12 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
           theaters,
         };
       }),
-      dispatchToCommodore: (commodoreId: string, text: string, delegationId: string) => {
+      dispatchToCommodore: (commodoreId: string, text: string, delegationId: string, images: readonly ForwardedImage[] = []) => {
         ownership.assertWritable(commodoreId);
         const state = store.read(commodoreId);
         if (!state) throw new CommodoreStoreError("unknown_commodore");
         if (!supervisor.acceptsMessage(commodoreId)) throw new CommodoreStoreError("commodore_unavailable");
-        const entry = store.transcriptAppend(commodoreId, { kind: "message", text, admiralDelegationId: delegationId });
+        const entry = appendAdmiralDelegation(store, commodoreId, { text, delegationId, images });
         return {
           commodoreId,
           commodoreAlias: state.alias ?? ownership.theaterSummaries(commodoreId)[0]?.label ?? "Commodore",
@@ -570,7 +570,7 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
           createdAt: summary.createdAt,
         }));
       },
-      dispatchToTaskforce: (taskforceId: string, text: string, delegationId: string, mentions: readonly string[] = []) => {
+      dispatchToTaskforce: (taskforceId: string, text: string, delegationId: string, mentions: readonly string[] = [], images: readonly ForwardedImage[] = []) => {
         const state = taskforce.store.read(taskforceId);
         if (!state) throw new CommodoreStoreError("unknown_taskforce");
         if (!state.members.length) throw new CommodoreStoreError("taskforce_empty");
@@ -578,12 +578,7 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
         if (uniqueMentions.some((id) => !state.members.includes(id))) throw new CommodoreStoreError("invalid_request");
         const targets = uniqueMentions.length ? uniqueMentions : state.members;
         if (!targets.some((id) => supervisor.acceptsMessage(id))) throw new CommodoreStoreError("commodore_unavailable");
-        const { state: next, entry } = taskforce.store.append(taskforceId, {
-          speaker: { kind: "admiral" },
-          text,
-          mentions: uniqueMentions,
-          admiralDelegationId: delegationId,
-        });
+        const { state: next, entry } = appendAdmiralTaskforceDelegation(taskforce.store, taskforceId, { text, mentions: uniqueMentions, delegationId, images });
         return {
           taskforceId: next.id,
           taskforceName: next.name,

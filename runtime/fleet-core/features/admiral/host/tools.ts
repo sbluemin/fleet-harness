@@ -23,7 +23,8 @@ import type { AgentWorkspace } from "../../execution/host/agent/console-resident
 import type { ConsoleMcpTool } from "../../execution/shared/tools.js";
 import { routineScheduleSchema } from "../../commodore/host/schemas/types.js";
 import { nextRoutineAt } from "../../commodore/shared/routines.js";
-import type { AdmiralCommodorePort, AdmiralObjectivesPort } from "./ports.js";
+import type { AdmiralCommodorePort, AdmiralForwardImage, AdmiralObjectivesPort } from "./ports.js";
+import { MAX_COMMODORE_MESSAGE_IMAGE_BYTES, MAX_COMMODORE_MESSAGE_IMAGES } from "@fleet-console/protocol/features/commodore/shared/contracts/attachment-budget";
 import type { AdmiralStore, ScopeExclusion } from "./store.js";
 import {
   type AdmiralDelegationTaskInput,
@@ -361,11 +362,12 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
     request: z.string().trim().min(1).max(4000),
     theaterId: idSchema.optional(),
     objectiveIds: z.array(idSchema).max(20).optional(),
+    attachmentIds: z.array(idSchema).max(MAX_COMMODORE_MESSAGE_IMAGES).optional(),
   }).strict();
 
   const delegate = makeTool(
     "admiral_delegate",
-    "Batch one task to Commodores or TaskForces. New {title,description,emoji} or {id} with optional revisions.",
+    "Batch one task to Commodores or TaskForces. New {title,description,emoji} or {id} with optional revisions. attachmentIds forwards the person's images; don't describe them instead.",
     z.object({
       task: taskInputSchema,
       excludeFailedIds,
@@ -392,12 +394,32 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
       const commodores = deps.commodores.listCommodores();
       const taskforces = deps.commodores.listTaskforces?.() ?? [];
       const seenRetries = new Set<string>();
+      // 사람이 이 기록에 직접 보낸 이미지만 싣는다 — 사람 턴에서만, 모두 확인한 뒤에야 첫 dispatch를 한다.
+      const imageCache = new Map<string, AdmiralForwardImage>();
+      const forwardImages = (index: number, ids: readonly string[] = []):
+        { readonly images: readonly AdmiralForwardImage[] } | { readonly error: ReturnType<typeof errorResult> } => {
+        if (!ids.length) return { images: [] };
+        if (!deps.inHumanTurn()) return { error: errorResult("attachment_requires_person_turn", { index }) };
+        if (new Set(ids).size !== ids.length) return { error: errorResult("duplicate_attachment", { index }) };
+        const images: AdmiralForwardImage[] = [];
+        for (const id of ids) {
+          const image = imageCache.get(id) ?? deps.store.personImages([id])?.[0];
+          if (!image) return { error: errorResult("attachment_not_available", { index, attachmentId: id }) };
+          imageCache.set(id, image);
+          images.push(image);
+        }
+        if (images.reduce((sum, image) => sum + image.bytes.byteLength, 0) > MAX_COMMODORE_MESSAGE_IMAGE_BYTES) {
+          return { error: errorResult("attachment_budget_exceeded", { index }) };
+        }
+        return { images };
+      };
       type PreparedItem =
         | {
             readonly kind: "commodore";
             readonly commodoreId: string;
             readonly retryOf?: string;
             readonly request: string;
+            readonly images: readonly AdmiralForwardImage[];
             readonly theater: (typeof commodores)[number]["theaters"][number] | undefined;
             readonly objectives: ReturnType<typeof selectedObjectives>;
             readonly objective: ReturnType<typeof selectedObjectives>[number] | undefined;
@@ -408,6 +430,7 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
             readonly mentions: readonly string[];
             readonly retryOf?: string;
             readonly request: string;
+            readonly images: readonly AdmiralForwardImage[];
             readonly objectives: ReturnType<typeof selectedObjectives>;
             readonly objective: ReturnType<typeof selectedObjectives>[number] | undefined;
           };
@@ -446,12 +469,15 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
               return errorResult("invalid_retry", { index, taskforceId: item.taskforceId });
             }
           }
+          const tfImages = forwardImages(index, item.attachmentIds);
+          if ("error" in tfImages) return tfImages.error;
           prepared.push({
             kind: "taskforce",
             taskforceId: item.taskforceId,
             mentions,
             ...(item.retryOf ? { retryOf: item.retryOf } : {}),
             request: item.request,
+            images: tfImages.images,
             objectives,
             objective: objectives[0],
           });
@@ -476,7 +502,9 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
             return errorResult("invalid_retry", { index, commodoreId });
           }
         }
-        prepared.push({ kind: "commodore", commodoreId, ...(item.retryOf ? { retryOf: item.retryOf } : {}), request: item.request, theater, objectives, objective: objectives[0] });
+        const images = forwardImages(index, item.attachmentIds);
+        if ("error" in images) return images.error;
+        prepared.push({ kind: "commodore", commodoreId, ...(item.retryOf ? { retryOf: item.retryOf } : {}), request: item.request, images: images.images, theater, objectives, objective: objectives[0] });
       }
 
       let resolvedTask: AdmiralDelegationTaskInput = taskInput;
@@ -501,7 +529,7 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
           let delegation: AdmiralDelegation;
           if (item.kind === "taskforce") {
             if (!deps.commodores.dispatchToTaskforce) throw new Error("taskforce_unavailable");
-            const dispatched = deps.commodores.dispatchToTaskforce(item.taskforceId, request, id, item.mentions);
+            const dispatched = deps.commodores.dispatchToTaskforce(item.taskforceId, request, id, item.mentions, item.images);
             dispatchedSeq = dispatched.seq;
             delegation = deps.store.createDelegation({
               task: resolvedTask,
@@ -524,7 +552,7 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
               status: "queued",
             });
           } else {
-            const dispatched = deps.commodores.dispatchToCommodore(item.commodoreId, request, id);
+            const dispatched = deps.commodores.dispatchToCommodore(item.commodoreId, request, id, item.images);
             dispatchedSeq = dispatched.seq;
             delegation = deps.store.createDelegation({
               task: resolvedTask,

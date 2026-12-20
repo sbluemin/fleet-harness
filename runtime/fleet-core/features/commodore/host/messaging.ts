@@ -4,8 +4,10 @@ import { MAX_COMMODORE_MESSAGE_IMAGE_BYTES, MAX_COMMODORE_MESSAGE_IMAGES } from 
 import type { AttachmentHost } from "../../execution/shared/agent.js";
 import { safeErrorCode } from "./errors.js";
 import type { CommodoreStore } from "./store.js";
+import type { TaskforceStore } from "./taskforce/store.js";
 
 type SendableImage = ReturnType<AttachmentHost["read"]>[number];
+export type ForwardedImage = SendableImage;
 
 export interface CommodoreMessageInput {
   readonly to: string;
@@ -117,4 +119,58 @@ function resolveSendableImages(turn: CommodoreMessageTurn, ids: readonly string[
     if (!image) throw new Error("attachment_not_available");
     return image;
   });
+}
+
+/**
+ * 제독 1:1 위임 — 사람이 제독에게 보낸 이미지를 사령관 연락처럼 받는 쪽 보존 사본으로 두고,
+ * 기록은 사람 메시지 모양(사본 ID)으로 남겨 턴 이미지 블록과 브리핑 복사가 사람 첨부와 같게 동작한다.
+ */
+export function appendAdmiralDelegation(
+  store: CommodoreStore,
+  commodoreId: string,
+  input: { readonly text: string; readonly delegationId: string; readonly images?: readonly ForwardedImage[] },
+) {
+  const images = input.images ?? [];
+  if (!images.length) return store.transcriptAppend(commodoreId, { kind: "message", text: input.text, admiralDelegationId: input.delegationId });
+  const messageId = randomUUID();
+  const imageBytes = images.reduce((sum, image) => sum + image.bytes.byteLength, 0);
+  if (!store.images.admit(commodoreId, imageBytes)) throw new Error("attachment_budget_exceeded");
+  if (!store.images.save(commodoreId, messageId, images)) throw new Error("attachment_not_available");
+  try {
+    return store.transcriptAppend(commodoreId, {
+      kind: "message", text: input.text, admiralDelegationId: input.delegationId,
+      messageId, attachments: images.map((image) => ({ id: image.id, preview: true as const })), imageBytes,
+    });
+  } catch (error) {
+    try { store.images.remove(commodoreId, messageId); } catch { /* 다음 정리 때 다시 거둔다. */ }
+    throw error;
+  }
+}
+
+/** 제독 TaskForce 위임 — 사람 게시와 같은 순서로 사본을 먼저 두고 원장을 덧붙인다. seq가 어긋나면 옮기고, append가 거절하면 거둔다. */
+export function appendAdmiralTaskforceDelegation(
+  taskforce: Pick<TaskforceStore, "read" | "append" | "saveImages" | "moveImages" | "removeImages">,
+  taskforceId: string,
+  input: { readonly text: string; readonly mentions: readonly string[]; readonly delegationId: string; readonly images?: readonly ForwardedImage[] },
+) {
+  const images = input.images ?? [];
+  const provisional = (taskforce.read(taskforceId)?.lastSeq ?? 0) + 1;
+  const saved = images.length
+    ? taskforce.saveImages(taskforceId, provisional, images.map((image) => ({ name: image.id, mime: image.mime, bytes: image.bytes })))
+    : [];
+  let appended: ReturnType<TaskforceStore["append"]>;
+  try {
+    appended = taskforce.append(taskforceId, {
+      speaker: { kind: "admiral" },
+      text: input.text,
+      mentions: input.mentions,
+      admiralDelegationId: input.delegationId,
+      ...(saved.length ? { images: saved } : {}),
+    });
+  } catch (error) {
+    if (saved.length) taskforce.removeImages(taskforceId, provisional, saved.map((image) => image.id));
+    throw error;
+  }
+  if (saved.length && appended.entry.seq !== provisional) taskforce.moveImages(taskforceId, provisional, appended.entry.seq);
+  return appended;
 }
