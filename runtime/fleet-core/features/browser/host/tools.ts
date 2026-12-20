@@ -26,6 +26,8 @@ export interface BrowserToolDeps {
   readonly screenshots: BrowserScreenshotStore;
   /** 파일 읽기 도구가 없는 플러그인 세션은 MCP 이미지 블록으로 받는다. CLI는 기존 파일 전달을 유지한다. */
   readonly screenshotDelivery?: "file" | "inline";
+  /** 신뢰할 수 있는 호스트의 실제 제독 연결에만 true — 도구 설명을 실제 기본 스페이스 협업 정책과 일치시킨다. */
+  readonly defaultSpaceUserTabCollaboration?: boolean;
 }
 
 /**
@@ -40,13 +42,27 @@ export interface BrowserToolDeps {
  * MCP 호스트가 도구에 싣는 문맥 — 브라우저의 주인(`sessionLabel`)과 별개로 실제로 부른 참가자를 함께 싣는다. 자식 세션이
  * 루트의 브라우저를 함께 쓰므로, 턴 종료·중단은 이 참가자의 호출만 끊는다. 없으면 주인 자신이다.
  */
-export type BrowserToolCtx = AgentToolCtx & { readonly participantId?: string; readonly spaceId?: string; readonly ownerId?: string };
+export type BrowserToolCtx = AgentToolCtx & {
+  readonly participantId?: string;
+  readonly spaceId?: string;
+  readonly ownerId?: string;
+  readonly defaultSpaceUserTabCollaboration?: boolean;
+};
 const participantOf = (context: AgentToolCtx): string | undefined => (context as BrowserToolCtx).participantId;
 /** 호출자 — 작업 탭의 주인(participantId), 그 스페이스, 그 묶음. MCP 호스트가 싣지 않으면 디폴트 스페이스에 선 자기 혼자의 묶음이다. */
 type Caller = BrowserCaller;
 const callerOf = (context: AgentToolCtx, browserId: string): Caller => {
-  const participantId = participantOf(context) ?? browserId;
-  return { participantId, spaceId: (context as BrowserToolCtx).spaceId ?? DESKTOP_BROWSER_DEFAULT_SPACE_ID, ownerId: (context as BrowserToolCtx).ownerId ?? participantId };
+  const ctx = context as BrowserToolCtx;
+  const participantId = ctx.participantId ?? browserId;
+  const spaceId = ctx.spaceId ?? DESKTOP_BROWSER_DEFAULT_SPACE_ID;
+  return {
+    participantId,
+    spaceId,
+    ownerId: ctx.ownerId ?? participantId,
+    ...(ctx.defaultSpaceUserTabCollaboration === true && spaceId === DESKTOP_BROWSER_DEFAULT_SPACE_ID
+      ? { defaultSpaceUserTabCollaboration: true as const }
+      : {}),
+  };
 };
 /**
  * 대상 탭을 어떻게 고르는가. read·write 는 tabId 가 없으면 작업 탭이고, 다른 스페이스의 탭은 read 만 된다.
@@ -84,6 +100,17 @@ export const BROWSER_MCP_INSTRUCTIONS = [
   "Tabs in other spaces and others' default-space tabs require explicit tabId and are read-only (no JS). Others' tabs in your space block writes. Only override ownership deliberately via force on tabs_close or resize_window.",
   "Check tabs_context for writesBlocked. Human control blocks writes and JS on the handoff tab or the whole space for login/manual control. Manual takeover interrupts wait_for. After control returns or a row changes, refresh refs with observe before acting.",
 ].join("\n");
+
+export const ADMIRAL_BROWSER_MCP_INSTRUCTIONS = [
+  "Use fleet-browser for Fleet Browser browsing, including collaborating on the user's tabs in the default space. For the user's external Chrome tabs or existing Chrome sign-in, use fleet-chrome alone. Never switch on disconnect.",
+  "All spaces share cookies and logins. In the default space, user-opened tabs (owner: \"user\") appear in tabs_context without all:true and can be selected, revealed, navigated, interacted with, resized, and closed without force, while keeping user ownership on session cleanup. Omit tabId for your private selection (last opened, navigated or selected; closing falls back only to another tab you own, else clears). Only tabs_select(show:true) reveals it.",
+  "Tabs in other spaces and other sessions' default-space tabs require explicit tabId and are read-only (no JS). Other active participants' tabs block writes. Only override another participant's ownership deliberately via force on tabs_close or resize_window.",
+  "Check tabs_context for writesBlocked. Explicit human control blocks writes, JS, and close on the handoff tab or the whole space for login/manual control; ordinary user tab selection does not lock. Manual takeover interrupts wait_for. After control returns or a row changes, refresh refs with observe before acting.",
+].join("\n");
+
+export function browserMcpInstructions(defaultSpaceUserTabCollaboration = false): string {
+  return defaultSpaceUserTabCollaboration ? ADMIRAL_BROWSER_MCP_INSTRUCTIONS : BROWSER_MCP_INSTRUCTIONS;
+}
 
 /** 열린 대화상자가 막는 호출인가 — 대화상자에 답하는 동작, 페이지에 닿지 않는 기다림, 이미 모아 둔 기록 읽기는 그대로 간다. */
 function touchesPage(id: string, args: Record<string, any>): boolean {
@@ -552,7 +579,11 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
     type: "object", properties: { code: { type: "string", minLength: 1, maxLength: 20_000 }, tabId: TAB_ID }, required: ["code"], additionalProperties: false,
   }, "write", async (args, objectiveId) => { const result = await service.evaluate(objectiveId, String(args.code), args.tabId ?? null); return result.error ? text({ error: "javascript_failed", message: result.error }, true) : text(result.value === undefined ? "undefined" : result.value); });
 
-  const resizeWindow = spec("resize_window", "Resize the entire space unless tabId targets one tab. Use mobile (375x812, touch), tablet (768x1024, touch), desktop (native) or explicit CSS width and height (explicit dimensions override preset defaults), plus optional touch emulation, colorScheme or reducedMotion. force overrides others' tab ownership.", {
+  const defaultCollab = deps.defaultSpaceUserTabCollaboration === true;
+
+  const resizeWindow = spec("resize_window", defaultCollab
+    ? "Resize the entire space unless tabId targets one tab (including a user-opened default-space tab without force). Use mobile (375x812, touch), tablet (768x1024, touch), desktop (native) or explicit CSS width and height (explicit dimensions override preset defaults), plus optional touch emulation, colorScheme or reducedMotion. force overrides another participant's tab ownership."
+    : "Resize the entire space unless tabId targets one tab. Use mobile (375x812, touch), tablet (768x1024, touch), desktop (native) or explicit CSS width and height (explicit dimensions override preset defaults), plus optional touch emulation, colorScheme or reducedMotion. force overrides others' tab ownership.", {
     type: "object", properties: { preset: { type: "string", enum: ["mobile", "tablet", "desktop"] }, width: { type: "number" }, height: { type: "number" }, touch: { type: "boolean", description: "Enable or disable touch emulation (defaults to true for mobile/tablet presets, false for desktop/custom)." }, colorScheme: { type: "string", enum: ["light", "dark", "system"] }, reducedMotion: { type: "string", enum: ["reduce", "no-preference", "system"] }, tabId: TAB_ID, force: { type: "boolean" } }, additionalProperties: false,
   }, "change", async (args, objectiveId, _signal, caller) => {
     const preset = args.preset === "desktop" ? "responsive" : args.preset;
@@ -563,22 +594,30 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
     return text({ viewport, ...(targetTabId ? { tabId: targetTabId, scope: "tab" } : { scope: "space" }) });
   });
 
-  const tabsContextTool = spec("tabs_context", "List Fleet tabs, selection, owners and control locks. all includes other spaces. For the user's open tabs use fleet-chrome tabs_context(all:true) only.", { type: "object", properties: { all: { type: "boolean" } }, additionalProperties: false }, "none", async (args, objectiveId, _signal, caller) => text(tabsContext(objectiveId, caller, args.all === true)));
+  const tabsContextTool = spec("tabs_context", defaultCollab
+    ? "List Fleet tabs you can work on (including the user's default-space tabs), selection, owners and control locks. all includes other spaces and other sessions' read-only tabs. For external Chrome tabs use fleet-chrome tabs_context(all:true)."
+    : "List Fleet tabs, selection, owners and control locks. all includes other spaces. For the user's open tabs use fleet-chrome tabs_context(all:true) only.", { type: "object", properties: { all: { type: "boolean" } }, additionalProperties: false }, "none", async (args, objectiveId, _signal, caller) => text(tabsContext(objectiveId, caller, args.all === true)));
   const tabsCreate = spec("tabs_create", "Open a blank Fleet tab and return its tabId. Prefer navigate for known URLs.", { type: "object", properties: {}, additionalProperties: false }, "change", async (_args, objectiveId, _signal, caller) => { const tab = await service.createTab(objectiveId, null, "agent", { caller }); return text({ tabId: tab.id }); });
-  const tabsClose = spec("tabs_close", "Close a tab in your space. force overrides another participant's ownership or use.", { type: "object", properties: { tabId: { type: "string" }, force: { type: "boolean" } }, required: ["tabId"], additionalProperties: false }, "change", async (args, objectiveId, _signal, caller) => {
+  const tabsClose = spec("tabs_close", defaultCollab
+    ? "Close your tab or a user-opened tab in the default space without force (blocked only under active user control). force overrides another participant's ownership or active use."
+    : "Close a tab in your space. force overrides another participant's ownership or use.", { type: "object", properties: { tabId: { type: "string" }, force: { type: "boolean" } }, required: ["tabId"], additionalProperties: false }, "change", async (args, objectiveId, _signal, caller) => {
     const tabId = String(args.tabId);
     service.assertOwnTab(objectiveId, caller, tabId, { checkOwnership: true, force: args.force === true, action: "close" });
     await service.closeTab(objectiveId, tabId);
     return text({ closed: tabId, ...tabsContext(objectiveId, caller) });
   });
-  const tabsSelect = spec("tabs_select", "Select a tab in your space privately. show reveals it to the user.", { type: "object", properties: { tabId: { type: "string" }, show: { type: "boolean" } }, required: ["tabId"], additionalProperties: false }, "change", async (args, objectiveId, _signal, caller) => {
+  const tabsSelect = spec("tabs_select", defaultCollab
+    ? "Select your tab or a user-opened tab in the default space privately. show reveals it to the user."
+    : "Select a tab in your space privately. show reveals it to the user.", { type: "object", properties: { tabId: { type: "string" }, show: { type: "boolean" } }, required: ["tabId"], additionalProperties: false }, "change", async (args, objectiveId, _signal, caller) => {
     const tabId = String(args.tabId);
     service.setCurrentTab(objectiveId, caller, tabId);
     if (args.show === true) await service.selectTab(objectiveId, tabId);
     return text(tabsContext(objectiveId, caller));
   });
 
-  const compareTabs = spec("compare_tabs", `Compare selected fields across two distinct owned tabs in your space (non-atomic, default expect="equal"). page_dimensions excludes target and attributes. element_state requires target and allows nonsensitive attributes. Use ${refFreeTargetUsage}`, {
+  const compareTabs = spec("compare_tabs", defaultCollab
+    ? `Compare selected fields across two distinct writable tabs in your space (including user-opened default-space tabs; non-atomic, default expect="equal"). page_dimensions excludes target and attributes. element_state requires target and allows nonsensitive attributes. Use ${refFreeTargetUsage}`
+    : `Compare selected fields across two distinct owned tabs in your space (non-atomic, default expect="equal"). page_dimensions excludes target and attributes. element_state requires target and allows nonsensitive attributes. Use ${refFreeTargetUsage}`, {
     type: "object",
     properties: {
       left_tab_id: { type: "string", minLength: 1 },

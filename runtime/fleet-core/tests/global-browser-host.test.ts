@@ -18,6 +18,7 @@ import { BrowserService, GLOBAL_BROWSER_OWNER_ID } from "../features/browser/hos
 import { createBrowserToolSpecs } from "../features/browser/host/tools.js";
 import { createBrowserRouter } from "../features/browser/host/routes.js";
 import { BROWSER_GLOBAL_ID } from "@fleet-console/protocol/features/browser/shared/browser-id";
+import { ADMIRAL_BROWSER_SCOPE_ID } from "@fleet-console/protocol/features/admiral/shared/contracts";
 import { DESKTOP_BROWSER_DEFAULT_SPACE_ID, DESKTOP_BROWSER_SHELL_VIEW, DESKTOP_BROWSER_TAB_LIMITS, commodoreBrowserSpaceId } from "@fleet-console/protocol/desktop";
 import { DESKTOP_BROWSER_PASSWORDS } from "@fleet-console/protocol/desktop/browser-passwords";
 
@@ -1352,5 +1353,234 @@ describe("session browser host contract", () => {
     const defaultAgentTab = await service.createTab(BROWSER_GLOBAL_ID, "https://example.com/solo", "agent", { caller: defaultAgent });
     await service.selectTab(BROWSER_GLOBAL_ID, defaultSpaceTab.id);
     expect(service.tabRelation(BROWSER_GLOBAL_ID, defaultAgent, defaultAgentTab.id)).toBe("unknown");
+  });
+
+  it("propagates default-space human-tab collaboration only from trusted Admiral connections while preserving containment, spoofing defense, explicit locks, and human ownership", async () => {
+    const attached = new Set<string>();
+    const answered = new Set<number>();
+    const urls = new Map<string, string>();
+    const engine = new DesktopEngine({
+      publish: (snapshot: DesktopBrowserSnapshot) => queueMicrotask(() => {
+        const attaching = snapshot.views.filter((view) => !attached.has(view.id));
+        for (const view of attaching) { attached.add(view.id); urls.set(view.id, view.url); }
+        const commands = snapshot.commands.filter((command) => !answered.has(command.id));
+        const events: NonNullable<DesktopBrowserRelay["events"]>[number][] = [];
+        const results = commands.map((command) => {
+          answered.add(command.id);
+          let result: Record<string, unknown> = {};
+          if (command.method === "Runtime.evaluate") {
+            result = { result: { value: urls.get(command.viewId) ?? "https://example.com/" } };
+          } else if (command.method === "Page.navigate") {
+            const url = String(command.params?.url ?? "https://example.com/");
+            urls.set(command.viewId, url);
+            result = { frameId: "frame-1" };
+            events.push({ viewId: command.viewId, method: "Page.loadEventFired", params: {} });
+          } else if (command.method === "Page.getNavigationHistory") {
+            result = { currentIndex: 0, entries: [{ url: urls.get(command.viewId) ?? "about:blank", title: "" }] };
+          }
+          return { id: command.id, result };
+        });
+        if (attaching.length || results.length || events.length) {
+          engine.relay("local", {
+            attached: attaching.map((view) => view.id),
+            results,
+            events,
+          });
+        }
+      }),
+      log: () => {},
+    });
+    engine.subscriberOpened("local");
+    engine.setHost("local");
+    const cmdId = "00000000-0000-0000-0000-000000000099";
+    const cmdSpace = commodoreBrowserSpaceId(cmdId);
+    const service = new BrowserService({
+      enabled: () => true,
+      availability: () => ({ available: true, reason: null, host: "local" }),
+      desktop: engine,
+      log: () => {},
+      defaultProfile: { read: () => null, write: () => {} },
+      commodores: () => [cmdId],
+      spaceLabel: (_obj, spaceId) => (spaceId === cmdSpace ? "Commodore 99" : "Default"),
+      actorLabel: (id) => (id === `admiral-session:${ADMIRAL_BROWSER_SCOPE_ID}` ? "Admiral" : id),
+    });
+    const spoofObjectiveRecord = { id: ADMIRAL_BROWSER_SCOPE_ID, title: "Spoofed Objective" } as never;
+    const browser = createBrowserMcpHost({
+      service,
+      objectiveRecords: () => [spoofObjectiveRecord],
+      resolveObjective: (id) => (id === ADMIRAL_BROWSER_SCOPE_ID ? spoofObjectiveRecord : null),
+      commodoreExists: (id) => id === cmdId,
+      screenshots: { release: () => {}, cleanup: () => {} } as never,
+    });
+
+    const connectClient = async (embeddedServer: unknown, name: string) => {
+      const [c, s] = InMemoryTransport.createLinkedPair();
+      const client = new Client({ name, version: "1" });
+      await (embeddedServer as { instance: McpServer }).instance.connect(s);
+      await client.connect(c);
+      return client;
+    };
+    const parse = (res: Awaited<ReturnType<Client["callTool"]>>) =>
+      JSON.parse(String(((res.content as { text?: string }[])[0]?.text) ?? "{}")) as Record<string, unknown>;
+
+    // Spoofing rejections on MCP host boundary
+    expect(() => browser.connectPlugin({ pluginId: "admiral", scopeId: ADMIRAL_BROWSER_SCOPE_ID, enabled: () => true })).toThrow("browser_scope_invalid");
+    expect(() => browser.connectAdmiralPlugin({ scopeId: cmdSpace, enabled: () => true })).toThrow("browser_scope_invalid");
+
+    const admiralConn = browser.connectAdmiralPlugin({ scopeId: ADMIRAL_BROWSER_SCOPE_ID, enabled: () => true });
+    const spoofPluginConn = browser.connectPlugin({ pluginId: "another", scopeId: ADMIRAL_BROWSER_SCOPE_ID, enabled: () => true });
+    const commodoreConn = browser.connectPlugin({ pluginId: "commodore", scopeId: cmdSpace, enabled: () => true });
+    const admiralClient = await connectClient(admiralConn.embeddedServer, "admiral");
+    const spoofPluginClient = await connectClient(spoofPluginConn.embeddedServer, "spoof-plugin");
+    const commodoreClient = await connectClient(commodoreConn.embeddedServer, "commodore");
+
+    try {
+      // Tool descriptions & instructions reflect each caller's actual policy
+      const admiralTools = (await admiralClient.listTools()).tools;
+      const spoofTools = (await spoofPluginClient.listTools()).tools;
+      expect(admiralConn.instructions).toContain("user-opened tabs");
+      expect(admiralConn.instructions).toContain("without force");
+      expect(admiralTools.find((t) => t.name === "tabs_context")?.description).toContain("default-space tabs");
+      expect(admiralTools.find((t) => t.name === "tabs_close")?.description).toContain("without force");
+      expect(spoofPluginConn.instructions).toContain("others' default-space tabs require explicit tabId and are read-only");
+      expect(spoofTools.find((t) => t.name === "tabs_close")?.description).not.toContain("user-opened tab in the default space");
+
+      // Create tabs: two human default-space tabs, one non-admiral default-space tab, one commodore-space tab
+      const humanTabA = await service.createTab(BROWSER_GLOBAL_ID, "https://example.com/human-a", "user");
+      const humanTabB = await service.createTab(BROWSER_GLOBAL_ID, "https://example.com/human-b", "user");
+      const otherSessionTab = parse(await spoofPluginClient.callTool({ name: "tabs_create", arguments: {} })).tabId as string;
+      const commodoreTab = parse(await commodoreClient.callTool({ name: "tabs_create", arguments: {} })).tabId as string;
+
+      // 1) Admiral sees human default-space tabs in normal tabs_context (without all:true), with owner:"user" and no readOnly;
+      //    other session's default-space tab and commodore tab stay excluded (readOnly / yours:false under all:true).
+      const admiralNormalCtx = parse(await admiralClient.callTool({ name: "tabs_context", arguments: {} })) as {
+        tabs: { tabId: string; owner?: string; ownedByYou?: boolean; writesBlocked?: boolean }[];
+      };
+      expect(admiralNormalCtx.tabs.map((t) => t.tabId)).toEqual([humanTabA.id, humanTabB.id]);
+      expect(admiralNormalCtx.tabs.find((t) => t.tabId === humanTabA.id)).toMatchObject({ owner: "user" });
+      expect(admiralNormalCtx.tabs.find((t) => t.tabId === humanTabA.id)?.ownedByYou).toBeUndefined();
+
+      const admiralAllCtx = parse(await admiralClient.callTool({ name: "tabs_context", arguments: { all: true } })) as {
+        spaces: { id: string; yours: boolean; tabs: { tabId: string; readOnly?: boolean }[] }[];
+      };
+      const admiralDefaultSpace = admiralAllCtx.spaces.find((s) => s.id === DESKTOP_BROWSER_DEFAULT_SPACE_ID)!;
+      expect(admiralDefaultSpace.yours).toBe(true);
+      expect(admiralDefaultSpace.tabs.find((t) => t.tabId === humanTabA.id)?.readOnly).toBeUndefined();
+      expect(admiralDefaultSpace.tabs.find((t) => t.tabId === otherSessionTab)?.readOnly).toBe(true);
+      expect(admiralAllCtx.spaces.find((s) => s.id === cmdSpace)?.yours).toBe(false);
+
+      // 2) Ordinary human tab selection does NOT block Admiral collaboration
+      await service.selectTab(BROWSER_GLOBAL_ID, humanTabA.id, true);
+      expect((await admiralClient.callTool({ name: "tabs_select", arguments: { tabId: humanTabA.id, show: true } })).isError).not.toBe(true);
+      expect((await admiralClient.callTool({ name: "navigate", arguments: { url: "https://example.com/collab", tabId: humanTabA.id } })).isError).not.toBe(true);
+      expect((await admiralClient.callTool({ name: "javascript_tool", arguments: { code: "location.href", tabId: humanTabA.id } })).isError).not.toBe(true);
+      expect((await admiralClient.callTool({ name: "resize_window", arguments: { width: 800, height: 600, tabId: humanTabA.id } })).isError).not.toBe(true);
+      expect((await admiralClient.callTool({ name: "read_network_requests", arguments: { tabId: humanTabA.id } })).isError).not.toBe(true);
+
+      // 3) Negative containment: Admiral cannot write/select/close other session's default tab or commodore space tab
+      for (const foreignTabId of [otherSessionTab, commodoreTab]) {
+        const write = await admiralClient.callTool({ name: "javascript_tool", arguments: { code: "1", tabId: foreignTabId } });
+        expect(write.isError).toBe(true);
+        expect(parse(write)).toMatchObject({ error: "browser_space_read_only" });
+        const close = await admiralClient.callTool({ name: "tabs_close", arguments: { tabId: foreignTabId, force: true } });
+        expect(close.isError).toBe(true);
+        expect(parse(close)).toMatchObject({ error: "browser_space_foreign" });
+      }
+
+      // 4) Negative containment: non-Admiral default-space plugin (even with scopeId="admiral:primary") & Commodore stay blocked on human default tab
+      const spoofNormalCtx = parse(await spoofPluginClient.callTool({ name: "tabs_context", arguments: {} })) as { tabs: { tabId: string }[] };
+      expect(spoofNormalCtx.tabs.map((t) => t.tabId)).toEqual([otherSessionTab]);
+      const spoofAllCtx = parse(await spoofPluginClient.callTool({ name: "tabs_context", arguments: { all: true } })) as {
+        spaces: { id: string; tabs: { tabId: string; readOnly?: boolean }[] }[];
+      };
+      expect(spoofAllCtx.spaces.find((s) => s.id === DESKTOP_BROWSER_DEFAULT_SPACE_ID)?.tabs.find((t) => t.tabId === humanTabA.id)?.readOnly).toBe(true);
+      for (const client of [spoofPluginClient, commodoreClient]) {
+        const write = await client.callTool({ name: "navigate", arguments: { url: "https://example.com/nope", tabId: humanTabA.id } });
+        expect(write.isError).toBe(true);
+        expect(parse(write)).toMatchObject({ error: "browser_space_read_only" });
+        const close = await client.callTool({ name: "tabs_close", arguments: { tabId: humanTabA.id, force: true } });
+        expect(close.isError).toBe(true);
+        expect(parse(close)).toMatchObject({ error: "browser_space_foreign" });
+      }
+
+      // Spoofed Objective record with id="admiral:primary" in default space also gets no human-tab collaboration
+      const objConn = browser.connect();
+      try {
+        const objCaller = objConn.recordCaller(`chat:${ADMIRAL_BROWSER_SCOPE_ID}`);
+        expect(objCaller).toBeTruthy();
+        expect(objCaller?.spaceId).toBe(DESKTOP_BROWSER_DEFAULT_SPACE_ID);
+        expect(objCaller?.defaultSpaceUserTabCollaboration).toBeUndefined();
+        expect(service.agentTabs(BROWSER_GLOBAL_ID, objCaller!, false).tabs.map((t) => t.tabId)).toEqual([]);
+        expect(() => service.assertOwnTab(BROWSER_GLOBAL_ID, objCaller!, humanTabA.id, { checkOwnership: true, force: true, action: "close" })).toThrow("Only tabs you can write to");
+      } finally {
+        await objConn.dispose();
+      }
+
+      // 5) Explicit manual control lock blocks Admiral writes AND close (even with force:true), while preserving reads and tabRelation
+      await service.selectTab(BROWSER_GLOBAL_ID, humanTabA.id);
+      service.setControl(BROWSER_GLOBAL_ID, DESKTOP_BROWSER_DEFAULT_SPACE_ID, "take");
+      const lockedCtx = parse(await admiralClient.callTool({ name: "tabs_context", arguments: {} })) as {
+        userControl?: { scope: string; writesBlocked: boolean };
+        tabs: { tabId: string; writesBlocked?: boolean }[];
+      };
+      expect(lockedCtx.userControl).toMatchObject({ scope: "space", writesBlocked: true });
+      expect(lockedCtx.tabs.find((t) => t.tabId === humanTabA.id)?.writesBlocked).toBe(true);
+      expect((await admiralClient.callTool({ name: "read_console_messages", arguments: { tabId: humanTabA.id } })).isError).not.toBe(true);
+      const lockedWrite = await admiralClient.callTool({ name: "javascript_tool", arguments: { code: "1", tabId: humanTabA.id } });
+      expect(lockedWrite.isError).toBe(true);
+      expect(parse(lockedWrite)).toMatchObject({ error: "browser_user_in_control", tabRelation: "same" });
+      const lockedClose = await admiralClient.callTool({ name: "tabs_close", arguments: { tabId: humanTabA.id, force: true } });
+      expect(lockedClose.isError).toBe(true);
+      expect(parse(lockedClose)).toMatchObject({ error: "browser_user_in_control" });
+      service.setControl(BROWSER_GLOBAL_ID, DESKTOP_BROWSER_DEFAULT_SPACE_ID, "return");
+
+      // Login handoff lock also blocks Admiral writes and close
+      const loginHandoff = admiralClient.callTool({ name: "handoff", arguments: { action: "request", kind: "login", reason: "Sign in" } });
+      await vi.waitFor(() => expect(service.state(BROWSER_GLOBAL_ID).spaces.find((s) => s.id === DESKTOP_BROWSER_DEFAULT_SPACE_ID)).toMatchObject({
+        control: "user",
+        controlScope: "space",
+      }));
+      const loginLockedClose = await admiralClient.callTool({ name: "tabs_close", arguments: { tabId: humanTabA.id, force: true } });
+      expect(loginLockedClose.isError).toBe(true);
+      expect(parse(loginLockedClose)).toMatchObject({ error: "browser_user_in_control", scope: "space" });
+      service.setControl(BROWSER_GLOBAL_ID, DESKTOP_BROWSER_DEFAULT_SPACE_ID, "return", undefined, "completed");
+      await loginHandoff;
+
+      // 6) Close humanTabA WITHOUT force:true succeeds
+      const closedRes = await admiralClient.callTool({ name: "tabs_close", arguments: { tabId: humanTabA.id } });
+      expect(closedRes.isError).not.toBe(true);
+      expect(service.state(BROWSER_GLOBAL_ID).tabs.some((t) => t.id === humanTabA.id)).toBe(false);
+
+      // 7) Session cleanup closes Admiral-created tab while preserving humanTabB and its human ownership
+      const admiralOwnTab = parse(await admiralClient.callTool({ name: "tabs_create", arguments: {} })).tabId as string;
+      expect((await admiralClient.callTool({ name: "tabs_select", arguments: { tabId: humanTabB.id } })).isError).not.toBe(true);
+      expect((await admiralClient.callTool({ name: "navigate", arguments: { url: "https://example.com/human-b-edited", tabId: humanTabB.id } })).isError).not.toBe(true);
+      await admiralConn.dispose();
+      const remainingIds = service.state(BROWSER_GLOBAL_ID).tabs.map((t) => t.id);
+      expect(remainingIds).not.toContain(admiralOwnTab);
+      expect(remainingIds).toContain(humanTabB.id);
+
+      // Reconnecting Admiral confirms humanTabB still has owner:"user" (not Admiral)
+      const admiralReconn = browser.connectAdmiralPlugin({ scopeId: ADMIRAL_BROWSER_SCOPE_ID, enabled: () => true });
+      const admiralReconnClient = await connectClient(admiralReconn.embeddedServer, "admiral-reconn");
+      try {
+        const afterCtx = parse(await admiralReconnClient.callTool({ name: "tabs_context", arguments: {} })) as {
+          tabs: { tabId: string; owner?: string; ownedByYou?: boolean }[];
+        };
+        expect(afterCtx.tabs.find((t) => t.tabId === humanTabB.id)).toMatchObject({ owner: "user" });
+        expect(afterCtx.tabs.find((t) => t.tabId === humanTabB.id)?.ownedByYou).toBeUndefined();
+      } finally {
+        await admiralReconnClient.close();
+        await admiralReconn.dispose();
+      }
+    } finally {
+      await admiralClient.close();
+      await spoofPluginClient.close();
+      await commodoreClient.close();
+      await admiralConn.dispose();
+      await spoofPluginConn.dispose();
+      await commodoreConn.dispose();
+      await browser.dispose();
+    }
   });
 });

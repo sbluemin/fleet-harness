@@ -157,7 +157,13 @@ export type BrowserSpaceState = DesktopBrowserChromeSpace;
  * 사령관 스페이스에는 사령관 세션과 그 사령관의 Objective 들이 함께 서므로, 한 Objective 를 거둘 때 무엇을 닫을지는 스페이스가 아니라
  * 이 묶음으로 가린다: 사령관 세션은 그 스페이스 id, Objective 세션은 루트 Objective id, 그 밖의 세션은 자기 별칭이다.
  */
-export interface BrowserCaller { readonly participantId: string; readonly spaceId: string; readonly ownerId: string }
+export interface BrowserCaller {
+  readonly participantId: string;
+  readonly spaceId: string;
+  readonly ownerId: string;
+  /** 신뢰할 수 있는 호스트의 실제 제독 연결에서만 기본 스페이스 사람 생성 탭과 협업한다. */
+  readonly defaultSpaceUserTabCollaboration?: boolean;
+}
 
 export interface BrowserRecordRequest {
   readonly command: DesktopRecordCommand;
@@ -1563,12 +1569,24 @@ export class BrowserService {
   }
 
   /**
-   * 그 호출자가 이 탭에 쓸 수 있는가. 같은 스페이스의 탭만 되고, 디폴트 스페이스에서는 자기 묶음이 연 탭만 된다 —
-   * 디폴트에는 사람의 탭과 서로 모르는 세션들의 탭이 함께 서기 때문이다. 사령관 스페이스는 그 팀의 공용이라 사람이 거기서 연 탭도 쓴다.
+   * 신뢰할 수 있는 호스트의 실제 제독 연결이 기본 스페이스의 사람 생성 탭과 협업할 수 있는가.
+   * 다른 스페이스나 다른 세션이 연 탭은 포함하지 않으며, 문자열 추측이 아닌 호스트 전파 플래그로만 판정한다.
+   */
+  private canCollaborateDefaultUserTab(tab: Tab, caller: BrowserCaller): boolean {
+    return caller.defaultSpaceUserTabCollaboration === true
+      && caller.spaceId === DESKTOP_BROWSER_DEFAULT_SPACE_ID
+      && tab.spaceId === DESKTOP_BROWSER_DEFAULT_SPACE_ID
+      && this.isUserOpenedTab(tab);
+  }
+
+  /**
+   * 그 호출자가 이 탭에 쓸 수 있는가. 같은 스페이스의 탭만 되고, 디폴트 스페이스에서는 자기 묶음이 연 탭과
+   * 신뢰된 제독 연결이 협업하는 사람 생성 탭만 된다 — 다른 세션의 탭은 계속 분리한다. 사령관 스페이스는 그 팀의 공용이라 사람이 거기서 연 탭도 쓴다.
    */
   private writable(tab: Tab, caller: BrowserCaller): boolean {
     if (tab.spaceId !== caller.spaceId) return false;
-    return tab.spaceId !== DESKTOP_BROWSER_DEFAULT_SPACE_ID || tab.ownerId === caller.ownerId;
+    if (tab.spaceId !== DESKTOP_BROWSER_DEFAULT_SPACE_ID) return true;
+    return tab.ownerId === caller.ownerId || this.canCollaborateDefaultUserTab(tab, caller);
   }
 
   /** 참가자의 스페이스와 묶음을 적어 둔다 — 턴 종료·중단·회수가 이것으로 대상을 찾는다. */
@@ -1870,8 +1888,8 @@ export class BrowserService {
   }
 
   /**
-   * 표시 탭과 작업 탭의 관계를 판정한다 — 작업 탭은 호출자와 같은 과제(ownerId)·스페이스여야 하고,
-   * 표시 탭은 사령관 스페이스에서는 같은 스페이스 내 타 목표 탭도 `different`로 판정한다(디폴트 스페이스·타 스페이스는 `unknown`).
+   * 표시 탭과 작업 탭의 관계를 판정한다 — 작업 탭은 호출자와 같은 과제(ownerId)·스페이스(또는 제독의 기본 스페이스 사람 협업 탭)여야 하고,
+   * 표시 탭은 사령관 스페이스에서는 같은 스페이스 내 타 목표 탭도 `different`로 판정한다(디폴트 스페이스·타 스페이스는 `unknown`, 제독 협업 탭 제외).
    */
   tabRelation(objectiveId: string, caller: BrowserCaller, tabId?: string | null): "same" | "different" | "unknown" {
     if (!caller.ownerId) return "unknown";
@@ -1879,11 +1897,11 @@ export class BrowserService {
     if (!op || !op.activeTabId) return "unknown";
     const active = op.tabs.get(op.activeTabId);
     if (!active || active.spaceId !== caller.spaceId) return "unknown";
-    if (caller.spaceId === DESKTOP_BROWSER_DEFAULT_SPACE_ID && active.ownerId !== caller.ownerId) return "unknown";
+    if (caller.spaceId === DESKTOP_BROWSER_DEFAULT_SPACE_ID && active.ownerId !== caller.ownerId && !this.canCollaborateDefaultUserTab(active, caller)) return "unknown";
     const workingId = typeof tabId === "string" && tabId.length > 0 ? tabId : op.currentTabs.get(caller.participantId) ?? null;
     if (!workingId) return "unknown";
     const working = op.tabs.get(workingId);
-    if (!working || working.spaceId !== caller.spaceId || working.ownerId !== caller.ownerId) return "unknown";
+    if (!working || working.spaceId !== caller.spaceId || (working.ownerId !== caller.ownerId && !this.canCollaborateDefaultUserTab(working, caller))) return "unknown";
     return active.id === working.id ? "same" : "different";
   }
 
@@ -1903,8 +1921,8 @@ export class BrowserService {
   }
 
   /**
-   * 에이전트가 보는 탭 목록 — 자기 스페이스에서 쓸 수 있는 탭, 또는 `all` 이면 모든 스페이스. 디폴트 스페이스의 호출자에게
-   * `tabs` 는 자기 묶음이 연 탭뿐이고, 같은 스페이스의 나머지(사람·다른 세션의 탭)는 `all` 목록에 읽기 전용으로 보인다.
+   * 에이전트가 보는 탭 목록 — 자기 스페이스에서 쓸 수 있는 탭, 또는 `all` 이면 모든 스페이스. 디폴트 스페이스의 일반 호출자에게
+   * `tabs` 는 자기 묶음이 연 탭뿐이고(제독 협업 연결은 사람이 연 탭도 포함), 같은 스페이스의 나머지는 `all` 목록에 읽기 전용으로 보인다.
    * 사람이 제어 중인 스페이스는 콘솔과 같은 제어 범위·쓰기 제한만 싣고 요청 문구·카운트다운은 복제하지 않는다.
    */
   agentTabs(objectiveId: string, caller: BrowserCaller, all: boolean): {
@@ -3277,7 +3295,7 @@ export class BrowserService {
           const tab = currentTab;
           const node = tab?.refs.get(ref);
           const nodeFrameId = node !== undefined ? (tab?.refFrames.get(node) ?? tab?.frameId ?? null) : null;
-          if (tab && workTabId && node && this.client && tab.ownerId === caller.ownerId && this.writable(tab, caller) && !this.tabDialog(objectiveId, tab.id)) {
+          if (tab && workTabId && node && this.client && (tab.ownerId === caller.ownerId || this.canCollaborateDefaultUserTab(tab, caller)) && this.writable(tab, caller) && !this.tabDialog(objectiveId, tab.id)) {
             await this.verifyRefRowContextForTab(this.client, tab, ref, node);
             const generation = space.controlGeneration;
             const current = () => !signal.aborted && op.spaces.get(space.id) === space && space.control === "agent" && space.controlGeneration === generation
