@@ -11,6 +11,11 @@ import {
   type AdmiralTask,
   type AdmiralTranscriptEntry,
 } from "@fleet-console/protocol/features/admiral/shared/contracts";
+import { commodoreAvatarKey, type MongleState } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import { useConsoleState } from "../../../core/client/src/hooks/use-store.js";
+import { getT as getConsoleT } from "../../../core/client/src/i18n/index.js";
+import { resolveObjectiveActivity, resolveObjectiveMarkVisual } from "../../execution/client/objective-activity.js";
+import { getIdleArrivalIds, subscribeIdleArrival } from "../../execution/client/objective-marks.js";
 import { openObjectiveDetail } from "../../objectives/client/unified-detail-nav.js";
 import {
   findFinishedObjective,
@@ -18,6 +23,18 @@ import {
   subscribeFinishedObjectivesStore,
   useAllObjectives,
 } from "../../objectives/client/objectives-state.js";
+import { KeyedAvatar } from "../../workspace/client/avatars.js";
+import { commanderObjectiveId, useClusterIndex } from "../../workspace/client/objective-clusters.js";
+import {
+  ClusterRowProgressRing,
+  COMPACT_STATUS_CHIP_KEY,
+  CompactObjectiveStatusChip,
+  SideBarClusterRow,
+  type CompactObjectiveTone,
+  type SideBarEntry,
+  type SideBarRowItem,
+} from "../../workspace/client/sidebar/side-bar-cluster-row.js";
+import { SidebarToolUseTitle } from "../../workspace/client/sidebar/tool-use-title.js";
 import {
   CommandBoardSheetFrame,
   FoldSection,
@@ -422,19 +439,109 @@ function taskDotClass(task: AdmiralTask, attention: boolean, branches: readonly 
   return "is-working";
 }
 
-function branchDotClass(branch: TaskCommodoreBranch): string {
-  if (branch.allExcluded) return "is-cancelled";
-  if (branch.status === "failed" && !branch.recovered) return "is-failed";
-  if (branch.needsAttention || branch.openAsks.length > 0 || branch.status === "waiting_input") return "is-attention";
-  if (branch.status === "completed") return "is-complete";
-  if (branch.status === "cancelled") return "is-cancelled";
-  return "is-working";
+function branchMongleState(branch: TaskCommodoreBranch): MongleState {
+  if (branch.allExcluded || branch.status === "cancelled") return "ended";
+  if (branch.status === "failed" && !branch.recovered) return "error";
+  if (branch.needsAttention || branch.openAsks.length > 0 || branch.status === "waiting_input") return "decision";
+  if (branch.status === "working" || branch.status === "queued") return "running";
+  return "idle";
 }
 
-function objectiveDotClass(status: ResolvedTaskObjective["status"]): string {
-  if (status === "done") return "is-complete";
-  if (status === "archived") return "is-cancelled";
-  return "is-working";
+function fallbackObjectiveTone(status: ResolvedTaskObjective["status"]): CompactObjectiveTone {
+  if (status === "done") return "done";
+  if (status === "archived") return "idle";
+  return "running";
+}
+
+/**
+ * 제독 활동 트리·상세 시트의 목표 한 줄.
+ * 좌측 사이드바 컴팩트 목표 행(`SideBarClusterRow`, `compactObjective`, `showCommanderAvatar={false}`)과
+ * 같은 형식(상태 칩 · 제목/도구 사용 표시 · 우측 분수 + 원형 진행 링)을 유지하며,
+ * 라이브 클러스터가 없는 완료·보관·과거 기록 목표에서도 같은 부품과 레이아웃으로 표현한다.
+ */
+function AdmiralCompactObjectiveRow({
+  objective,
+  liveItem,
+  language,
+  onOpen,
+}: {
+  readonly objective: ResolvedTaskObjective;
+  readonly liveItem: SideBarRowItem | null;
+  readonly language: AdmiralLanguage;
+  readonly onOpen: () => void;
+}) {
+  const admiralT = getAdmiralT(language);
+  const consoleT = getConsoleT(language);
+  const handleFocus = useCallback(() => {
+    onOpen();
+  }, [onOpen]);
+
+  if (liveItem) {
+    return (
+      <ol className="admiral-objective-row-list side-bar-group-chips">
+        <SideBarClusterRow
+          item={liveItem}
+          selected={false}
+          showCommanderAvatar={false}
+          compactObjective
+          onFocus={handleFocus}
+        />
+      </ol>
+    );
+  }
+
+  const title = objective.title || admiralT("admiral.rail.action.openObjective");
+  const tone = fallbackObjectiveTone(objective.status);
+  const chipLabel = objective.status === "archived"
+    ? admiralT("admiral.rail.objectiveChip.archived")
+    : consoleT(COMPACT_STATUS_CHIP_KEY[tone]);
+  const progress = objective.missionsTotal > 0
+    ? { done: objective.missionsDone, total: objective.missionsTotal }
+    : null;
+  const ariaLabel = [
+    title,
+    chipLabel,
+    progress ? `${progress.done}/${progress.total}` : "",
+  ].filter(Boolean).join(", ");
+
+  return (
+    <ol className="admiral-objective-row-list side-bar-group-chips">
+      <li
+        className="side-bar-cluster-row side-bar-cluster-row--conversation side-bar-cluster-row--compact-objective"
+        data-cluster-row-id={objective.objectiveId}
+        data-compact-tone={tone}
+        onClick={(event) => {
+          if ((event.target as Element).closest("button, input, a")) return;
+          onOpen();
+        }}
+      >
+        <button
+          type="button"
+          className="side-bar-cluster-row-main"
+          aria-label={ariaLabel}
+          onClick={onOpen}
+        >
+          <span className="side-bar-cluster-row-head">
+            <CompactObjectiveStatusChip tone={tone} label={chipLabel} />
+            <span className="side-bar-cluster-row-title-slot">
+              <SidebarToolUseTitle
+                text={title}
+                toolUsing={false}
+                titleClassName="side-bar-cluster-row-title"
+              />
+            </span>
+          </span>
+        </button>
+        <span className="side-bar-cluster-row-aside" aria-hidden="true">
+          {progress ? (
+            <span className="side-bar-cluster-row-progress-static">
+              <ClusterRowProgressRing progress={progress} />
+            </span>
+          ) : null}
+        </span>
+      </li>
+    </ol>
+  );
 }
 
 interface MergedActivityRow {
@@ -551,20 +658,24 @@ function EvidenceDocGlyph() {
 function AdmiralTaskDetailSheet({
   task,
   branches,
+  liveObjectiveRowsById,
   sourceMessages,
   timeline,
   language,
   onClose,
+  onOpenObjective,
   onSteerTask,
   onSteerDelegation,
   onDecide,
 }: {
   readonly task: AdmiralTask;
   readonly branches: readonly TaskCommodoreBranch[];
+  readonly liveObjectiveRowsById: ReadonlyMap<string, SideBarRowItem>;
   readonly sourceMessages: readonly ResolvedSourceMessage[];
   readonly timeline: readonly MergedActivityRow[];
   readonly language: AdmiralLanguage;
   readonly onClose: () => void;
+  readonly onOpenObjective: (objectiveId: string, commodoreId: string) => void;
   readonly onSteerTask: () => void;
   readonly onSteerDelegation: (delegation: AdmiralDelegation) => void;
   readonly onDecide: (delegationId: string, askId: string) => void;
@@ -775,7 +886,15 @@ function AdmiralTaskDetailSheet({
                       >
                         <div className="admiral-sheet-item-head">
                           <span className="admiral-sheet-branch-name">
-                            <span className={`admiral-rail-status-dot ${branchDotClass(branch)}`} aria-hidden="true" />
+                            <KeyedAvatar
+                              avatarKey={commodoreAvatarKey(branch.commodoreId)}
+                              role="commodore"
+                              state={branchMongleState(branch)}
+                              size={22}
+                              label={branch.commodoreAlias}
+                              decorative
+                              className="admiral-sheet-branch-avatar"
+                            />
                             <span className="admiral-sheet-item-title">{branch.commodoreAlias}</span>
                             <span className="admiral-sheet-branch-status">{branchStatusText}</span>
                           </span>
@@ -807,41 +926,20 @@ function AdmiralTaskDetailSheet({
 
                         {branch.objectives.length > 0 ? (
                           <ul className="admiral-sheet-sublist" data-testid="admiral-detail-objectives-list">
-                            {branch.objectives.map((objective) => {
-                              const objStatusText = t(`admiral.rail.objectiveStatus.${objective.status}`);
-                              const progressText = objective.missionsTotal > 0
-                                ? t("admiral.rail.missionProgress", {
-                                    done: objective.missionsDone,
-                                    total: objective.missionsTotal,
-                                  })
-                                : null;
-                              const objMeta = [objStatusText, progressText].filter(Boolean).join(" · ");
-                              return (
-                                <li key={objective.objectiveId} className="admiral-sheet-subitem">
-                                  <div className="admiral-sheet-item-head">
-                                    <span className="admiral-sheet-branch-name">
-                                      <span className={`admiral-rail-status-dot ${objectiveDotClass(objective.status)}`} aria-hidden="true" />
-                                      <span className="admiral-sheet-item-title">
-                                        {objective.title || t("admiral.rail.action.openObjective")}
-                                      </span>
-                                    </span>
-                                    <button
-                                      type="button"
-                                      className="admiral-sheet-item-action"
-                                      data-testid="admiral-drilldown-link"
-                                      onClick={() => openObjectiveDetail({
-                                        objectiveId: objective.objectiveId,
-                                        commodoreId: branch.commodoreId,
-                                      })}
-                                    >
-                                      {t("admiral.rail.action.openObjective")}
-                                      <ExternalGlyph />
-                                    </button>
-                                  </div>
-                                  {objMeta ? <p className="admiral-sheet-item-meta">{objMeta}</p> : null}
-                                </li>
-                              );
-                            })}
+                            {branch.objectives.map((objective) => (
+                              <li
+                                key={objective.objectiveId}
+                                className="admiral-sheet-subitem"
+                                data-admiral-objective-item={objective.objectiveId}
+                              >
+                                <AdmiralCompactObjectiveRow
+                                  objective={objective}
+                                  liveItem={liveObjectiveRowsById.get(objective.objectiveId) ?? null}
+                                  language={language}
+                                  onOpen={() => onOpenObjective(objective.objectiveId, branch.commodoreId)}
+                                />
+                              </li>
+                            ))}
                           </ul>
                         ) : (
                           <p className="admiral-sheet-item-meta">
@@ -1025,6 +1123,9 @@ export function AdmiralActivityPanel({ language }: AdmiralActivityPanelProps) {
   const t = getAdmiralT(language);
   const snap = useAdmiralSnapshot();
   const state = snap.state;
+  const consoleState = useConsoleState();
+  const clusterIndex = useClusterIndex();
+  const idleArrivalIds = useSyncExternalStore(subscribeIdleArrival, getIdleArrivalIds, getIdleArrivalIds);
   const allLiveObjectives = useAllObjectives();
   const finishedRevision = useSyncExternalStore(
     subscribeFinishedObjectivesStore,
@@ -1184,6 +1285,40 @@ export function AdmiralActivityPanel({ language }: AdmiralActivityPanelProps) {
     () => new Map(allLiveObjectives.map((obj) => [obj.id, obj] as const)),
     [allLiveObjectives],
   );
+
+  const liveObjectiveRowsById = useMemo(() => {
+    const entryById = new Map<string, SideBarEntry>();
+    for (const objectiveRecord of consoleState.objectiveRecords) {
+      const activity = resolveObjectiveActivity(objectiveRecord, consoleState.objectiveRecordRuntime);
+      entryById.set(objectiveRecord.id, {
+        objectiveRecord,
+        active: false,
+        notificationCount: consoleState.objectiveRecordNotifications[objectiveRecord.id] ? 1 : 0,
+        status: activity,
+        mark: resolveObjectiveMarkVisual({ activity, objectiveId: objectiveRecord.id, idleArrivalIds }),
+      });
+    }
+    const map = new Map<string, SideBarRowItem>();
+    for (const layout of clusterIndex.rows) {
+      const row = layout.cluster.row;
+      if (!row || row.commodore) continue;
+      const objectiveId = commanderObjectiveId(layout.cluster);
+      if (!objectiveId || map.has(objectiveId)) continue;
+      const fold = row.fold.flatMap((id) => {
+        const entry = entryById.get(id);
+        return entry ? [entry] : [];
+      });
+      const anchor = (layout.cluster.root !== undefined ? entryById.get(layout.cluster.root) : undefined) ?? fold[0] ?? null;
+      map.set(objectiveId, { layout, row, anchor, fold });
+    }
+    return map;
+  }, [
+    clusterIndex,
+    consoleState.objectiveRecords,
+    consoleState.objectiveRecordNotifications,
+    consoleState.objectiveRecordRuntime,
+    idleArrivalIds,
+  ]);
 
   const buildRow = useCallback((task: AdmiralTask, visibleByDefaultOverride?: boolean) => {
     const branches = buildTaskCommodoreBranches(
@@ -1368,6 +1503,11 @@ export function AdmiralActivityPanel({ language }: AdmiralActivityPanelProps) {
     openAdmiralTaskDetail(row.task.id, isDrawerViewport);
   }, [localTaskIds, delegationsById, isDrawerViewport]);
 
+  const handleOpenObjective = useCallback((objectiveId: string, commodoreId: string) => {
+    if (isDrawerViewport) closeAdmiralRailDrawer();
+    openObjectiveDetail({ objectiveId, commodoreId });
+  }, [isDrawerViewport]);
+
   const handleClose = useCallback(() => {
     setAdmiralRailOpen(false, isDrawerViewport);
   }, [isDrawerViewport]);
@@ -1460,7 +1600,15 @@ export function AdmiralActivityPanel({ language }: AdmiralActivityPanelProps) {
                         openCommodoreConversation(branch.commodoreId);
                       }}
                     >
-                      <span className={`admiral-rail-status-dot ${branchDotClass(branch)}`} aria-hidden="true" />
+                      <KeyedAvatar
+                        avatarKey={commodoreAvatarKey(branch.commodoreId)}
+                        role="commodore"
+                        state={branchMongleState(branch)}
+                        size={22}
+                        label={branch.commodoreAlias}
+                        decorative
+                        className="admiral-task-commodore-avatar"
+                      />
                       <span className="admiral-task-commodore-name">{branch.commodoreAlias}</span>
                     </button>
 
@@ -1492,27 +1640,12 @@ export function AdmiralActivityPanel({ language }: AdmiralActivityPanelProps) {
                           className="admiral-task-objective-item"
                           data-admiral-objective-item={objective.objectiveId}
                         >
-                          <button
-                            type="button"
-                            className="admiral-task-objective-link"
-                            onClick={() => {
-                              if (isDrawerViewport) closeAdmiralRailDrawer();
-                              openObjectiveDetail({
-                                objectiveId: objective.objectiveId,
-                                commodoreId: branch.commodoreId,
-                              });
-                            }}
-                          >
-                            <span className={`admiral-rail-status-dot ${objectiveDotClass(objective.status)}`} aria-hidden="true" />
-                            <span className="admiral-task-objective-title">
-                              {objective.title || t("admiral.rail.action.openObjective")}
-                            </span>
-                            {objective.missionsTotal > 0 ? (
-                              <span className="admiral-task-objective-progress">
-                                {objective.missionsDone}/{objective.missionsTotal}
-                              </span>
-                            ) : null}
-                          </button>
+                          <AdmiralCompactObjectiveRow
+                            objective={objective}
+                            liveItem={liveObjectiveRowsById.get(objective.objectiveId) ?? null}
+                            language={language}
+                            onOpen={() => handleOpenObjective(objective.objectiveId, branch.commodoreId)}
+                          />
                         </li>
                       ))}
                     </ul>
@@ -1700,10 +1833,12 @@ export function AdmiralActivityPanel({ language }: AdmiralActivityPanelProps) {
                   key={`${snap.connectionEpoch}:${clearedThrough}:${selectedRow.task.id}`}
                   task={selectedRow.task}
                   branches={selectedRow.branches}
+                  liveObjectiveRowsById={liveObjectiveRowsById}
                   sourceMessages={selectedRow.sourceMessages}
                   timeline={detailTimeline}
                   language={language}
                   onClose={() => openAdmiralRailOverview(isDrawerViewport)}
+                  onOpenObjective={handleOpenObjective}
                   onSteerTask={() => attachSteerTaskQuote(selectedRow.task)}
                   onSteerDelegation={(delegation) => attachSteerDelegationQuote(selectedRow.task, delegation)}
                   onDecide={handleDecideAsk}

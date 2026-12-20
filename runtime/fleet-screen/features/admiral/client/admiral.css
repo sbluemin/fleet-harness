@@ -404,8 +404,8 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 2px 6px;
-  margin-left: -6px;
+  padding: 2px 6px 2px 4px;
+  margin-left: -4px;
   border: 0;
   border-radius: 6px;
   background: transparent;
@@ -415,6 +415,11 @@
   cursor: pointer;
   outline: none;
   min-width: 0;
+  flex-shrink: 0;
+}
+
+.admiral-task-commodore-avatar,
+.admiral-sheet-branch-avatar {
   flex-shrink: 0;
 }
 
@@ -465,51 +470,46 @@
 
 .admiral-task-objectives {
   list-style: none;
-  margin: 0 0 0 8px;
-  padding: 0 0 0 10px;
+  margin: 2px 0 0 11px;
+  padding: 2px 0 0 10px;
   border-left: 1px solid var(--hairline);
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 2px;
 }
 
 .admiral-task-objective-item {
   min-width: 0;
 }
 
-.admiral-task-objective-link {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  width: 100%;
-  min-width: 0;
-  padding: 3px 6px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--text-secondary);
-  font-size: var(--t-xs);
-  text-align: left;
-  cursor: pointer;
-  outline: none;
+/* 제독 활동(태스크 트리·상세 시트)에서 좌측 사이드바 컴팩트 목표 행(showCommanderAvatar={false})과 동일한 2열 구조를 유지한다. */
+.admiral-objective-row-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
 }
 
-.admiral-task-objective-link:hover { background: var(--wash-hover); color: var(--text-primary); }
-.admiral-task-objective-link:focus-visible { background: var(--focus-face); }
+.admiral-objective-row-list .side-bar-cluster-row.side-bar-cluster-row--conversation.side-bar-cluster-row--compact-objective:not(:has(> .side-bar-cluster-row-glyph)) {
+  grid-template-columns: minmax(0, 1fr) auto;
+  min-height: 32px;
+  margin: 0;
+  padding: 4px 8px 4px 6px;
+  border-radius: var(--radius-md, 8px);
+}
 
-.admiral-task-objective-title {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.admiral-objective-row-list .side-bar-cluster-row.side-bar-cluster-row--conversation.side-bar-cluster-row--compact-objective:not(:has(> .side-bar-cluster-row-glyph)) > .side-bar-cluster-row-main {
+  grid-column: 1;
+}
+
+.admiral-objective-row-list .side-bar-cluster-row.side-bar-cluster-row--conversation.side-bar-cluster-row--compact-objective:not(:has(> .side-bar-cluster-row-glyph)) > .side-bar-cluster-row-aside {
+  grid-column: 2;
+  flex-wrap: nowrap;
   white-space: nowrap;
+  gap: 5px;
 }
 
-.admiral-task-objective-progress {
-  font-size: var(--t-xs);
-  color: var(--text-tertiary);
-  font-variant-numeric: tabular-nums;
-  flex-shrink: 0;
+.admiral-objective-row-list .side-bar-cluster-row.side-bar-cluster-row--conversation.side-bar-cluster-row--compact-objective .side-bar-tool-title-box {
+  font-size: var(--t-sm);
 }
 
 .admiral-panel-empty-wrap {
@@ -652,18 +652,16 @@
 
 .admiral-sheet-sublist {
   list-style: none;
-  margin: 6px 0 0 6px;
-  padding: 0 0 0 10px;
+  margin: 6px 0 0 11px;
+  padding: 2px 0 0 10px;
   border-left: 1px solid var(--hairline);
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 2px;
 }
 
 .admiral-sheet-subitem {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
+  min-width: 0;
 }
 
 .admiral-source-list {
@@ -851,7 +849,6 @@
   .admiral-task-commodore-link:focus-visible,
   .admiral-task-direct-preview:focus-visible,
   .admiral-task-decide-btn:focus-visible,
-  .admiral-task-objective-link:focus-visible,
   .admiral-history-search-btn:focus-visible,
   .admiral-report-link:focus-visible,
   .admiral-report-decide:focus-visible,
