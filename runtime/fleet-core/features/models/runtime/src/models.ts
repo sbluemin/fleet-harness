@@ -126,6 +126,7 @@ const DerivedProviderSchema = z.object({
 const CatalogRoleThresholdsSchema = z.object({
   lead: z.number().nonnegative(),
   overseer: z.number().nonnegative(),
+  admiral: z.number().nonnegative(),
 }).strict();
 
 const CatalogModelsRegistrySchema = z.object({

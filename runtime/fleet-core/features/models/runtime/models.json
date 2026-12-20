@@ -9,7 +9,8 @@
   },
   "roleThresholds": {
     "lead": 57,
-    "overseer": 53
+    "overseer": 53,
+    "admiral": 48
   },
   "providers": {
     "codex": {

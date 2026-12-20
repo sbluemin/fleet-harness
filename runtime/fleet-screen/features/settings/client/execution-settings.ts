@@ -47,8 +47,8 @@ export interface ModelCatalogProvider {
 
 export interface ModelCatalog {
   readonly providers: readonly ModelCatalogProvider[];
-  /** 역할별 추천 기준 점수(`lead`·`overseer`). 화면 안내용. */
-  readonly roleThresholds?: { readonly lead: number; readonly overseer: number };
+  /** 역할별 추천 기준 점수(`lead`·`overseer`, 제독 선택기용 `admiral`). 화면 안내용. 구버전 서버는 `admiral`이 없다. */
+  readonly roleThresholds?: { readonly lead: number; readonly overseer: number; readonly admiral?: number };
   readonly intelligenceIndex?: { readonly name: string; readonly observedAt: string };
 }
 
