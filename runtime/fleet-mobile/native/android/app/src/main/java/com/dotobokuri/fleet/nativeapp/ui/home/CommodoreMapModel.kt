@@ -23,21 +23,33 @@ import kotlin.math.sqrt
  * size, line and label rules of `fallback/map-fallback-common.ts`. No Android types, so it runs in JVM tests.
  */
 
-/** Branch chips and sectors share this order: description, then the four memory branches. */
-internal enum class MapBranchKey(val memory: MemoryBranch?) {
-  DESCRIPTION(null),
-  PERSON(MemoryBranch.PERSON),
-  THEATER(MemoryBranch.THEATER),
-  LESSONS(MemoryBranch.LESSONS),
-  CREW(MemoryBranch.CREW),
-  ;
+/** Branch chips and sectors share this order: description, built-in branches, then custom branches sorted lexicographically. */
+internal sealed interface MapBranchKey {
+  val memory: MemoryBranch?
+  val wireKey: String
+
+  data object Description : MapBranchKey {
+    override val memory: MemoryBranch? = null
+    override val wireKey: String = "description"
+  }
+
+  data class Memory(override val memory: MemoryBranch) : MapBranchKey {
+    override val wireKey: String get() = memory.wireValue
+  }
 
   companion object {
+    val DESCRIPTION: MapBranchKey = Description
+    val PERSON: MapBranchKey = Memory(MemoryBranch.PERSON)
+    val THEATER: MapBranchKey = Memory(MemoryBranch.THEATER)
+    val LESSONS: MapBranchKey = Memory(MemoryBranch.LESSONS)
+    val CREW: MapBranchKey = Memory(MemoryBranch.CREW)
+
     fun of(branch: MemoryBranch): MapBranchKey = when (branch) {
       MemoryBranch.PERSON -> PERSON
       MemoryBranch.THEATER -> THEATER
       MemoryBranch.LESSONS -> LESSONS
       MemoryBranch.CREW -> CREW
+      else -> Memory(branch)
     }
   }
 }
@@ -70,7 +82,9 @@ internal class MapGraph(
   val byId: Map<String, MapNode>,
   val adjacent: Map<String, List<String>>,
   val branchCounts: Map<MapBranchKey, Int>,
+  val memoryBranches: List<MemoryBranch> = MemoryBranch.BUILT_IN,
 ) {
+  val branchOrder: List<MapBranchKey> = listOf(MapBranchKey.DESCRIPTION) + memoryBranches.map(MapBranchKey::of)
   fun degree(id: String): Int = adjacent[id]?.size ?: 0
 }
 
@@ -141,7 +155,8 @@ internal fun buildMapGraph(input: MapGraphInput): MapGraph {
   )
   link("core", "desc", MapEdgeKind.TREE)
 
-  for (branch in MemoryBranch.entries) {
+  val memoryBranches = MemoryBranch.ordered(input.memories, includeEmptyBuiltIns = true)
+  for (branch in memoryBranches) {
     nodes.add(MapNode("mem:${branch.wireValue}", MapNodeKind.BRANCH, MapBranchKey.of(branch), input.branchLabel(branch), "", fresh = false, stale = false))
     link("core", "mem:${branch.wireValue}", MapEdgeKind.TREE)
   }
@@ -211,7 +226,8 @@ internal fun buildMapGraph(input: MapGraphInput): MapGraph {
     adjacent[edge.from]?.add(edge.to)
     adjacent[edge.to]?.add(edge.from)
   }
-  val counts = MapBranchKey.entries.associateWithTo(LinkedHashMap()) { 0 }
+  val branchOrder = listOf(MapBranchKey.DESCRIPTION) + memoryBranches.map(MapBranchKey::of)
+  val counts = branchOrder.associateWithTo(LinkedHashMap()) { 0 }
   for (node in nodes) node.branch?.let { counts[it] = (counts[it] ?: 0) + 1 }
   return MapGraph(
     nodes = nodes,
@@ -219,6 +235,7 @@ internal fun buildMapGraph(input: MapGraphInput): MapGraph {
     byId = byId,
     adjacent = adjacent.mapValues { (_, set) -> set.sorted() },
     branchCounts = counts,
+    memoryBranches = memoryBranches,
   )
 }
 
@@ -386,14 +403,15 @@ internal data class OrbitSector(val start: Double, val end: Double) {
 internal data class OrbitPoint(val x: Double, val y: Double)
 
 internal fun orbitSectors(graph: MapGraph): Map<MapBranchKey, OrbitSector> {
-  val order = MapBranchKey.entries
+  val order = graph.branchOrder
   val counts = order.map { max(1, graph.branchCounts[it] ?: 0) }
   val total = counts.sum().toDouble()
-  val free = PI * 2 - OrbitGeometry.MIN_SECTOR * order.size
+  val minAngle = min(OrbitGeometry.MIN_SECTOR, (PI * 2) / max(1, order.size))
+  val free = max(0.0, PI * 2 - minAngle * order.size)
   val out = LinkedHashMap<MapBranchKey, OrbitSector>()
   var cursor = -PI / 2
   order.forEachIndexed { index, branch ->
-    val span = OrbitGeometry.MIN_SECTOR + free * counts[index] / total
+    val span = minAngle + free * counts[index] / total
     out[branch] = OrbitSector(cursor, cursor + span)
     cursor += span
   }
@@ -421,12 +439,12 @@ internal fun placeOrbitGraph(graph: MapGraph): Map<String, OrbitPoint> {
     val branch = node.branch ?: continue
     when (node.kind) {
       MapNodeKind.TOPIC -> topicsByBranch.getOrPut(branch) { ArrayList() }.add(node)
-      MapNodeKind.MEMORY -> memoriesByTopic.getOrPut("${branch.name}\u0000${node.topic}") { ArrayList() }.add(node)
+      MapNodeKind.MEMORY -> memoriesByTopic.getOrPut("${branch.wireKey}\u0000${node.topic}") { ArrayList() }.add(node)
       else -> Unit
     }
   }
   var leafIndex = 0
-  for (branch in MapBranchKey.entries) {
+  for (branch in graph.branchOrder) {
     if (branch == MapBranchKey.DESCRIPTION) continue
     val sector = sectorOf(branch)
     val topics = topicsByBranch[branch].orEmpty()
@@ -438,7 +456,7 @@ internal fun placeOrbitGraph(graph: MapGraph): Map<String, OrbitPoint> {
       val start = innerStart + topicSpan * topicIndex
       val sub = OrbitSector(start, start + topicSpan)
       out[topic.id] = polar(sub.mid, OrbitGeometry.TOPIC_RADIUS)
-      val memories = memoriesByTopic["${branch.name}\u0000${topic.topic}"].orEmpty()
+      val memories = memoriesByTopic["${branch.wireKey}\u0000${topic.topic}"].orEmpty()
       memories.forEachIndexed { memoryIndex, memory ->
         val radius = OrbitGeometry.LEAF_RADII[leafIndex % OrbitGeometry.LEAF_RADII.size]
         val angle = sub.start + (sub.end - sub.start) * ((memoryIndex + 0.5) / max(1, memories.size))

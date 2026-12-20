@@ -226,7 +226,14 @@ private fun CommodoreMapLoaded(
       ),
     )
   }
-  val showLinks = picks.isEmpty() || MapChipKey.Link in picks
+  val activePicks = remember(picks, fullGraph.branchOrder) {
+    val valid = fullGraph.branchOrder.toHashSet()
+    picks.filterTo(HashSet()) { it !is MapChipKey.Branch || it.key in valid }
+  }
+  LaunchedEffect(fullGraph.branchOrder, activePicks) {
+    if (activePicks != picks) picks = activePicks
+  }
+  val showLinks = activePicks.isEmpty() || MapChipKey.Link in activePicks
   val graph = remember(fullGraph, showLinks) {
     if (showLinks) {
       fullGraph
@@ -241,7 +248,7 @@ private fun CommodoreMapLoaded(
   }
   val searching = query.trim().isNotEmpty()
   val hits = remember(graph, query) { matchMapQuery(graph, query) }
-  val visible = remember(graph, picks, hits, statusFilter) { visibleMapIds(graph, picks, hits, statusFilter) }
+  val visible = remember(graph, activePicks, hits, statusFilter) { visibleMapIds(graph, activePicks, hits, statusFilter) }
   val points = remember(graph) { placeOrbitGraph(graph) }
   val sectors = remember(graph) { orbitSectors(graph) }
   val scene = remember(graph, points, visible, sectors) { OrbitScene(graph, points, visible, sectors) }
@@ -253,8 +260,8 @@ private fun CommodoreMapLoaded(
   }
   val visibleMemoryCount = remember(visible, graph) { visible.count { graph.byId[it]?.kind == MapNodeKind.MEMORY } }
   val isEmpty = descriptionText.isEmpty() && entries.isEmpty()
-  val chipCounts = remember(entries, descriptionText) {
-    MapBranchKey.entries.associateWith { key ->
+  val chipCounts = remember(fullGraph, entries, descriptionText) {
+    fullGraph.branchOrder.associateWith { key ->
       if (key == MapBranchKey.DESCRIPTION) (if (descriptionText.isEmpty()) 0 else 1) else entries.count { MapBranchKey.of(it.branch) == key }
     }
   }
@@ -301,12 +308,12 @@ private fun CommodoreMapLoaded(
   }
 
   // A chip or status filter that hides the chosen dot clears the choice instead of dimming the whole map.
-  LaunchedEffect(picks, statusFilter, selectedId, searching, visible) {
+  LaunchedEffect(activePicks, statusFilter, selectedId, searching, visible) {
     val id = selectedId ?: return@LaunchedEffect
-    if ((picks.isEmpty() && statusFilter == null) || searching) return@LaunchedEffect
+    if ((activePicks.isEmpty() && statusFilter == null) || searching) return@LaunchedEffect
     val kept = when {
       graph.byId.containsKey(id) -> id in visible
-      id.startsWith("obj:") -> statusFilter == null && (picks.isEmpty() || MapChipKey.Objective in picks)
+      id.startsWith("obj:") -> statusFilter == null && (activePicks.isEmpty() || MapChipKey.Objective in activePicks)
       else -> false
     }
     if (!kept) selectedId = null
@@ -390,9 +397,9 @@ private fun CommodoreMapLoaded(
             Text("✕", style = chipText.copy(fontWeight = FontWeight.Normal), color = ui.primaryText)
           }
         }
-        for (key in listOf(MapBranchKey.PERSON, MapBranchKey.THEATER, MapBranchKey.LESSONS, MapBranchKey.CREW, MapBranchKey.DESCRIPTION)) {
+        for (key in fullGraph.memoryBranches.map(MapBranchKey::of) + MapBranchKey.DESCRIPTION) {
           val chip = MapChipKey.Branch(key)
-          MapChip(ui, pressed = chip in picks, onClick = { picks = picks.toggle(chip) }, tag = "commodore-map-chip-${key.name.lowercase()}") {
+          MapChip(ui, pressed = chip in picks, onClick = { picks = picks.toggle(chip) }, tag = "commodore-map-chip-${key.wireKey}") {
             MapSwatch(if (key == MapBranchKey.DESCRIPTION) SwatchShape.DIAMOND else SwatchShape.DOT, palette.branch(key))
             Text(branchName(key), style = chipText, color = if (chip in picks) ui.primaryText else ui.secondaryText)
             Text("${chipCounts[key] ?: 0}", style = chipText.copy(fontWeight = FontWeight.Normal), color = if (chip in picks) ui.primaryText else ui.secondaryText)
@@ -976,9 +983,10 @@ private fun SummaryPanel(
     }
   }
   PanelSection(ctx, ctx.strings.byBranch) {
-    val counts = MemoryBranch.entries.associateWith { branch -> filtered.count { it.branch == branch } }
+    val branches = MemoryBranch.ordered(ctx.entries, includeEmptyBuiltIns = true)
+    val counts = branches.associateWith { branch -> filtered.count { it.branch == branch } }
     val maxCount = maxOf(1, counts.values.maxOrNull() ?: 0)
-    for (branch in MemoryBranch.entries) {
+    for (branch in branches) {
       val count = counts[branch] ?: 0
       Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
@@ -1126,7 +1134,9 @@ private fun BranchPanel(ctx: PanelContext, branch: MemoryBranch) {
   val topics = shown.map { it.topic }.distinct().sorted()
   PanelNav(ctx, listOf(Crumb(ctx.crumbTop, home = true), Crumb(ctx.branch(branch))))
   PanelTitle(ctx, AnnotatedString(ctx.branch(branch)))
-  PanelText(ctx, AnnotatedString(ctx.memoryStrings.branchHint(branch)), muted = true)
+  ctx.memoryStrings.branchHint(branch)?.let { hint ->
+    PanelText(ctx, AnnotatedString(hint), muted = true)
+  }
   StatGrid(
     ctx,
     listOf<@Composable (Modifier) -> Unit>(

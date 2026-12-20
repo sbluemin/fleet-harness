@@ -6,19 +6,60 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * Canonical fleet-memory branches matching `MEMORY_BRANCHES` in
- * `runtime/fleet-protocol/features/commodore/shared/contracts/memory.ts`.
+ * Validated fleet-memory branch key.
+ * Built-in branches keep their canonical order (`person`, `theater`, `lessons`, `crew`);
+ * additional dynamic branches must be 1–14 lowercase ASCII chars starting with `[a-z]`,
+ * containing `[a-z0-9]` or single internal hyphens, and excluding reserved UI/OS names.
  */
-enum class MemoryBranch(val wireValue: String) {
-  PERSON("person"),
-  THEATER("theater"),
-  LESSONS("lessons"),
-  CREW("crew"),
-  ;
+@ConsistentCopyVisibility
+data class MemoryBranch private constructor(val wireValue: String) {
+  val isBuiltIn: Boolean
+    get() = wireValue in BUILT_IN_KEYS
 
   companion object {
-    fun fromWire(value: String?): MemoryBranch? =
-      entries.firstOrNull { it.wireValue == value }
+    val PERSON = MemoryBranch("person")
+    val THEATER = MemoryBranch("theater")
+    val LESSONS = MemoryBranch("lessons")
+    val CREW = MemoryBranch("crew")
+
+    val BUILT_IN: List<MemoryBranch> = listOf(PERSON, THEATER, LESSONS, CREW)
+    private val BUILT_IN_KEYS: Set<String> = BUILT_IN.mapTo(HashSet()) { it.wireValue }
+
+    private val BRANCH_PATTERN = Regex("^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$")
+    private val RESERVED_PATTERN = Regex("^(?:all|description|objective|link|con|prn|aux|nul|com[1-9]|lpt[1-9])$")
+
+    fun isValid(value: String): Boolean =
+      value.length in 1..14 && BRANCH_PATTERN.matches(value) && !RESERVED_PATTERN.matches(value)
+
+    fun fromWire(value: String?): MemoryBranch? {
+      if (value == null || !isValid(value)) return null
+      return when (value) {
+        PERSON.wireValue -> PERSON
+        THEATER.wireValue -> THEATER
+        LESSONS.wireValue -> LESSONS
+        CREW.wireValue -> CREW
+        else -> MemoryBranch(value)
+      }
+    }
+
+    /**
+     * Built-in branches in canonical order, followed by any custom branches present in [entries]
+     * sorted lexicographically by raw wire key.
+     */
+    fun ordered(entries: List<MemoryEntry>, includeEmptyBuiltIns: Boolean = true): List<MemoryBranch> {
+      val seenBuiltIn = HashSet<MemoryBranch>()
+      val custom = HashSet<MemoryBranch>()
+      for (entry in entries) {
+        if (entry.branch.isBuiltIn) {
+          seenBuiltIn.add(entry.branch)
+        } else {
+          custom.add(entry.branch)
+        }
+      }
+      val head = if (includeEmptyBuiltIns) BUILT_IN else BUILT_IN.filter { it in seenBuiltIn }
+      val tail = custom.sortedBy { it.wireValue }
+      return head + tail
+    }
   }
 }
 
@@ -87,7 +128,11 @@ object MemoryTiming {
 
 internal object MemoryJsonParser {
   fun encodeRequest(commodoreId: String): ByteArray =
-    JSONObject().put("commodoreId", commodoreId).toString().encodeToByteArray()
+    JSONObject()
+      .put("commodoreId", commodoreId)
+      .put("dynamicBranches", true)
+      .toString()
+      .encodeToByteArray()
 
   fun parseResponse(bytes: ByteArray): MemoryResponsePayload {
     val root = JSONObject(bytes.decodeToString(throwOnInvalidSequence = true))
@@ -286,7 +331,7 @@ object MemoryProjection {
     val visible = entries.filter { entry ->
       matchesStatus(entry, statusFilter, nowMs) && matchesQuery(entry, query)
     }
-    return MemoryBranch.entries.mapNotNull { branch ->
+    return MemoryBranch.ordered(visible, includeEmptyBuiltIns = false).mapNotNull { branch ->
       val inBranch = visible.filter { it.branch == branch }
       if (inBranch.isEmpty()) return@mapNotNull null
       val topicOrder = LinkedHashSet<String>()

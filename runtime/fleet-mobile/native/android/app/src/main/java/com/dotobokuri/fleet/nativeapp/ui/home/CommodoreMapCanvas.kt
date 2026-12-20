@@ -74,6 +74,7 @@ internal class CommodoreMapPalette(
   val theater: Color,
   val lessons: Color,
   val crew: Color,
+  val customBranch: Color,
   val ink: Color,
   val inkDim: Color,
   val hair: Color,
@@ -89,6 +90,7 @@ internal class CommodoreMapPalette(
     MapBranchKey.THEATER -> theater
     MapBranchKey.LESSONS -> lessons
     MapBranchKey.CREW -> crew
+    else -> customBranch
   }
 
   fun node(node: MapNode): Color = when (node.kind) {
@@ -141,6 +143,7 @@ internal fun commodoreMapPalette(dark: Boolean, tone: String?): CommodoreMapPale
       dark = true, core = core, description = core,
       objective = Color(0xFF8F9AA3), link = Color(0xFFACB9C3),
       person = Color(0xFFF1B45E), theater = Color(0xFF69B4F9), lessons = Color(0xFFD295EB), crew = Color(0xFFBDCE76),
+      customBranch = Color(0xFF9BA6B0),
       ink = Color(0xFFF5F5F5), inkDim = Color(0xFFF5F5F5), hair = Color(0xFF3D3D3D),
       stageCore = Color(0xFF10161A), stageEdge = Color(0xFF050709), grid = Color(0xFFAFB9C1).copy(alpha = 0.065f),
       fresh = Color(0xFF6FC6D6), stale = Color(0xFFD9B46A),
@@ -151,6 +154,7 @@ internal fun commodoreMapPalette(dark: Boolean, tone: String?): CommodoreMapPale
       dark = false, core = core, description = core,
       objective = Color(0xFF616A73), link = Color(0xFF545F68),
       person = Color(0xFFAF6700), theater = Color(0xFF0065B1), lessons = Color(0xFF84419D), crew = Color(0xFF587C18),
+      customBranch = Color(0xFF68727B),
       ink = Color(0xFF1C1C1C), inkDim = Color(0xFF1C1C1C), hair = Color(0xFFD3D3D3),
       stageCore = Color(0xFFFDFCFA), stageEdge = Color(0xFFE8ECF0), grid = Color(0xFF2A343D).copy(alpha = 0.07f),
       fresh = Color(0xFF0F7487), stale = Color(0xFF8F6512),
@@ -568,7 +572,7 @@ private fun DrawScope.drawOrbit(
     )
     val wedgeR = outerR * 1.06f
     val inner = 0.08f / 1.06f
-    for (branch in MapBranchKey.entries) {
+    for (branch in graph.branchOrder) {
       val sector = scene.sectors[branch] ?: continue
       val color = palette.branch(branch)
       val brush = Brush.radialGradient(
@@ -578,8 +582,9 @@ private fun DrawScope.drawOrbit(
         1f to color.a(0.0),
         center = Offset(cx, cy), radius = wedgeR,
       )
-      val startDeg = Math.toDegrees(sector.start + 0.03).toFloat()
-      val sweepDeg = Math.toDegrees(sector.end - sector.start - 0.06).toFloat()
+      val pad = min(0.03, (sector.end - sector.start) * 0.15)
+      val startDeg = Math.toDegrees(sector.start + pad).toFloat()
+      val sweepDeg = Math.toDegrees(sector.end - sector.start - pad * 2).toFloat()
       drawArc(brush, startDeg, sweepDeg, useCenter = true, topLeft = Offset(cx - wedgeR, cy - wedgeR), size = Size(wedgeR * 2, wedgeR * 2))
     }
     val rings = listOf(
