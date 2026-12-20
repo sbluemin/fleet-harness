@@ -1,3 +1,7 @@
+import type http from "node:http";
+import { messageReferencesSchema } from "../../commodore/host/message-references.js";
+import { computerReferenceAllowed } from "../../execution/host/composer-tools.js";
+import { resolveAdmiralMessage, type AdmiralReferencePorts } from "./references.js";
 import type { ApiCatalogEntry } from "@fleet-console/infra/http/catalog";
 import type { HttpPort, HttpSecurityPort } from "@fleet-console/infra/http/host-ports";
 import type { RouteHandler } from "@fleet-console/infra/http/routing";
@@ -9,6 +13,7 @@ import {
 import { AGENT_EFFORTS } from "@fleet-console/protocol/features/models/shared/models";
 import { isExperimentModelId } from "@fleet-console/protocol/features/settings/shared/experiments";
 import { z } from "zod";
+import { decisionAnswersSchema } from "../../commodore/host/schemas/questions.js";
 import type { AdmiralRuntime } from "./runtime.js";
 import type { AdmiralStore } from "./store.js";
 
@@ -18,7 +23,7 @@ export interface AdmiralRoute {
   readonly catalog: readonly ApiCatalogEntry[];
 }
 
-export interface AdmiralRoutesDeps {
+export interface AdmiralRoutesDeps extends AdmiralReferencePorts {
   readonly isEnabled: () => boolean;
   readonly store: AdmiralStore;
   readonly runtime: AdmiralRuntime;
@@ -34,6 +39,7 @@ const transcriptSchema = z.object({
   before: z.number().int().min(1).optional(),
 }).strict();
 const messageSchema = z.object({
+  references: messageReferencesSchema.optional(),
   text: z.string().trim().min(1).max(MAX_ADMIRAL_TRANSCRIPT_TEXT),
   language: languageSchema,
 }).strict();
@@ -51,12 +57,20 @@ const routineRemoveSchema = z.object({
 }).strict();
 const emptySchema = z.object({}).strict();
 
+function routeErrorStatus(code: string): number {
+  if (["invalid_request", "invalid_routine", "invalid_answers", "invalid_context_reference", "objective_owner_mismatch"].includes(code)) return 400;
+  if (code === "admiral_disabled") return 403;
+  if (["unknown_routine", "unknown_delegation", "unknown_ask", "unknown_commodore", "unknown_objective", "plugin_not_found"].includes(code)) return 404;
+  if (["commodore_unavailable", "ask_withdrawn", "ask_already_answered", "routine_paused_by_person", "routine_limit", "routine_name_taken"].includes(code)) return 409;
+  return 500;
+}
+
 export function createAdmiralRoutes(deps: AdmiralRoutesDeps): readonly AdmiralRoute[] {
   const post = <S extends z.ZodTypeAny>(
     routePath: string,
     summary: string,
     schema: S,
-    run: (body: z.output<S>) => Promise<unknown> | unknown,
+    run: (body: z.output<S>, req: http.IncomingMessage) => Promise<unknown> | unknown,
   ): AdmiralRoute => {
     const handler: RouteHandler = async ({ req, res, pathname }) => {
       if (pathname !== routePath) return false;
@@ -79,20 +93,12 @@ export function createAdmiralRoutes(deps: AdmiralRoutesDeps): readonly AdmiralRo
         return true;
       }
       try {
-        const result = await run(parsed.data);
+        const result = await run(parsed.data, req);
         deps.http.writeJson(res, 200, result ?? { ok: true });
       } catch (error) {
         const code = error instanceof Error ? error.message : "admiral_failed";
-        const status = code === "invalid_request" || code === "invalid_routine"
-          ? 400
-          : code === "admiral_disabled"
-            ? 403
-            : code === "unknown_routine"
-              ? 404
-              : code === "routine_paused_by_person" || code === "routine_limit" || code === "routine_name_taken"
-                ? 409
-                : 500;
-        deps.http.writeJson(res, status, { error: code });
+        const status = routeErrorStatus(code);
+        deps.http.writeJson(res, status, { error: status === 500 ? "admiral_failed" : code });
       }
       return true;
     };
@@ -130,9 +136,26 @@ export function createAdmiralRoutes(deps: AdmiralRoutesDeps): readonly AdmiralRo
     ),
     post(
       ADMIRAL_API_PATHS.message,
-      "Send the person's message to Admiral.",
+      "Send the person's message to Admiral with optional inline references to Commodores, their Objectives, installed plugins, tools or default-space tabs.",
       messageSchema,
-      ({ text, language }) => deps.runtime.sendMessage(text, language),
+      async ({ text, language, references = [] }, req) => {
+        if (references.some((ref) => typeof ref !== "string" && ref.kind === "tool" && ref.id === "computer")) {
+          if (!await computerReferenceAllowed(deps.composerTools, req)) throw new Error("invalid_context_reference");
+          if (!deps.isEnabled()) throw new Error("admiral_disabled");
+        }
+        const message = resolveAdmiralMessage(deps, text, references);
+        return deps.runtime.sendMessage(message.text, language, message.references);
+      },
+    ),
+    post(
+      ADMIRAL_API_PATHS.answerAsk,
+      "Answer exactly one live question linked to an Admiral delegation.",
+      z.object({
+        delegationId: z.string().min(1).max(128),
+        askId: z.string().min(1).max(128),
+        answers: decisionAnswersSchema.shape.answers,
+      }).strict(),
+      (input) => deps.runtime.answerAsk(input),
     ),
     post(
       ADMIRAL_API_PATHS.coordinates,

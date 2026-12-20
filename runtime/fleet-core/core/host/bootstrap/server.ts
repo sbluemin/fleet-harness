@@ -3950,6 +3950,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
         security: consoleFeaturePorts.security,
         models: consoleFeaturePorts.models,
         commodores: commodore.admiralBridge,
+        composerTools,
         objectives: {
           listObjectives: (commodoreId) => (objectives?.listAll() ?? [])
             .filter((item) => !item.removed && (!commodoreId || item.commodoreId === commodoreId))
