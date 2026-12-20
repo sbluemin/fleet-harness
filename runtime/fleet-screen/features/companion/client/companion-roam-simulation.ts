@@ -2332,7 +2332,7 @@ export function createCompanionRoamSimulation(
         xRatio: normalized.xRatio,
         yRatio: normalized.yRatio,
         snappedEdge: actor.snappedEdge,
-        ...(pinned ? { pinned: true } : {}),
+        pinned,
       };
     },
 
