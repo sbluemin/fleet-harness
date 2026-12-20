@@ -8,6 +8,7 @@ import type { ObjectiveRecord } from "@fleet-console/protocol/features/objective
 import type {
   WorldActorConversationState,
   WorldActorSpec,
+  WorldAdmiralLiveState,
   WorldApprovalDecision,
   WorldChatFeedEntry,
   WorldCommandBoardSummary,
@@ -322,6 +323,39 @@ export interface TheWorldBridgeDeps {
     askId?: string,
     onAnswered?: (askId: string) => void,
   ) => ReactNode;
+  /** 단일 제독(`playerRig` = 제독) 실시간 상태·위임·질문(`openAsks`) 구독. */
+  readonly useWorldAdmiralLive?: (() => WorldAdmiralLiveState) | undefined;
+  /** 좌측 `WorldPanelModal` 제독 지휘실 본문 및 내부 `활동` 토글 슬라이드(`ContextRailHost` 재사용) 렌더. */
+  readonly renderAdmiralConversation?: ((props: {
+    readonly activityOpen: boolean;
+    readonly onToggleActivity: () => void;
+    readonly onCloseActivity: () => void;
+    readonly onOpenCommodore: (
+      commodoreId: string,
+      options?: { readonly askId?: string | undefined; readonly objectiveId?: string | undefined },
+    ) => void;
+    readonly onOpenObjective: (objectiveId: string, commodoreId?: string | null) => void;
+    readonly onOpenTaskforce?: ((taskforceId: string) => void) | undefined;
+    readonly onClose: () => void;
+  }) => ReactNode) | undefined;
+  /** `WorldChatLog` 등 비드로어 표면에서 제독에게 즉시 지시 전송. */
+  readonly sendMessageToAdmiral?: ((text: string) => Promise<WorldMessageResult>) | undefined;
+  /** `WorldApprovalCard`·질문 도크 등에서 제독 위임 질문(`openAsks`) 원클릭 응답. */
+  readonly answerAdmiralDelegatedAsk?: ((
+    delegationId: string,
+    askId: string,
+    answer: {
+      readonly selected?: readonly string[] | undefined;
+      readonly text?: string | undefined;
+      readonly custom?: string | undefined;
+    },
+  ) => Promise<WorldMessageResult>) | undefined;
+  /** 제독 지휘실 질문 도크의 특정 위임 질문(`delegationId`/`askId`)으로 초점 이동. */
+  readonly focusAdmiralDelegatedAsk?: ((delegationId: string, askId: string) => void) | undefined;
+  /** 완료 상태 제독 확인 처리(`POST /api/v1/admiral/acknowledge`). */
+  readonly acknowledgeAdmiral?: (() => Promise<void>) | undefined;
+  /** 콘솔 기본 제독 탭으로 전환. */
+  readonly openAdmiralInConsole?: (() => void) | undefined;
 }
 
 export interface TheWorldBootstrapDeps extends TheWorldCoreDeps {

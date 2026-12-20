@@ -61,8 +61,11 @@ import {
   type WorldActorSpec,
   type WorldAdmiralCape,
   type WorldAdmiralHat,
+  type WorldAdmiralIdleTrick,
+  type WorldAdmiralRuntimeState,
   type WorldAdmiralStyle,
   type WorldAdmiralTrail,
+  type WorldAdmiralTrickStatus,
   type WorldCameraMode,
   type WorldChoreographyCommand,
   type WorldDistrictSpec,
@@ -341,6 +344,8 @@ export interface WorldRuntimeConfig {
   readonly onBootStateChange?: ((state: "compiling" | "ready") => void) | undefined;
   /** 진입 준비 단계(씬·액터 배치 → 셰이더 → 가까운 건물 → 첫 선명 프레임 완료)의 실시간 진행률을 보고한다. */
   readonly onBootProgress?: ((progress: WorldRuntimeBootProgress) => void) | undefined;
+  /** 내 캐릭터(`playerRig`) 5초 유휴 대기 트릭 및 직접 조작 우선 상태가 바뀔 때 보고한다. */
+  readonly onAdmiralTrickStatusChange?: ((status: WorldAdmiralTrickStatus) => void) | undefined;
 }
 
 export interface WorldRuntimeHandle {
@@ -374,6 +379,14 @@ export interface WorldRuntimeHandle {
     cape?: WorldAdmiralCape,
     trail?: WorldAdmiralTrail,
   ): void;
+  /** 단일 제독(`playerRig`) 4상태 오라·위임 `openAsks` 양쪽 `?` 배지·유휴 트릭 억제 상태를 동기화한다. */
+  setAdmiralLiveState(state: WorldAdmiralRuntimeState): void;
+  /** 현재 `playerRig` 좌표에서 대상 사령관 마을로 별빛 위임 빛줄기·전령 모트를 발사한다. */
+  triggerAdmiralDelegationBeam(commodoreId: string, kind?: "delegate" | "report" | "ask"): boolean;
+  /** 공용 5종 대기 트릭을 수동 재생한다(모닥불·포토·비행·직접 조작 중에는 무시). */
+  triggerAdmiralIdleTrick(trick: WorldAdmiralIdleTrick): boolean;
+  /** 캔버스 좌표가 내 캐릭터(`playerRig`) 히트 영역에 닿았는지 판정한다. */
+  pickPlayerAt(clientX: number, clientY: number): boolean;
   setCommodoreGifts(gifts: Readonly<Record<string, WorldAdmiralHat>>): void;
   setCustomizerMode(open: boolean, focusActorId?: string | null): void;
   triggerCustomizerPreviewBounce(view?: "front" | "back"): void;
@@ -6350,6 +6363,18 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     },
     pushSpeech(actorId, text) {
       director.applySpeech(actorId, text);
+    },
+    setAdmiralLiveState(_state) {
+      // 런타임 구현(임무 5)에서 4상태 오라·유휴 트릭·위임 배지를 연결한다.
+    },
+    triggerAdmiralDelegationBeam(_commodoreId, _kind) {
+      return false;
+    },
+    triggerAdmiralIdleTrick(_trick) {
+      return false;
+    },
+    pickPlayerAt(_clientX, _clientY) {
+      return false;
     },
     pickActorAt(clientX, clientY) {
       const rect = config.canvas.getBoundingClientRect();
