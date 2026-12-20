@@ -1,3 +1,4 @@
+import inspector from "node:inspector/promises";
 import { afterEach, expect, it, vi } from "vitest";
 
 afterEach(() => {
@@ -35,7 +36,7 @@ async function worker() {
   const attach = vi.fn(async () => {});
   const detach = vi.fn(async () => {});
   const viewport = { pageX: 40, pageY: 640, clientWidth: 960, clientHeight: 640, zoom: 1.25 };
-  const sendCommand = vi.fn(async (_target: unknown, method: string) => {
+  const sendCommand = vi.fn<(_target: unknown, method: string, params?: Record<string, unknown>) => Promise<unknown>>(async (_target, method) => {
     if (method === "Page.getLayoutMetrics") return { cssVisualViewport: viewport };
     if (method === "Runtime.evaluate") return { result: { value: 2.5 } };
     return method === "Page.captureScreenshot" ? screenshot() : {};
@@ -426,4 +427,46 @@ it("migrates legacy 0.1.3 owner-keyed session records to the caller's trusted gr
   // Foreign legacy tab remains blocked.
   await expect(runCommand({ action: "tabs_select", input: { tabId: "fc_legacy_2" }, ...commander }))
     .rejects.toThrow("chrome_tab_outside_group");
+});
+
+it("evaluates javascript_tool with fleet-browser parity for top-level await, return, sync code, async IIFEs, and error propagation", async () => {
+  const session = new inspector.Session();
+  session.connect();
+  const w = await worker();
+  w.sendCommand.mockImplementation(async (_target: unknown, method: string, params?: Record<string, unknown>) => {
+    if (
+      method === "Runtime.evaluate"
+      || method === "Runtime.callFunctionOn"
+      || method === "Runtime.releaseObject"
+    ) {
+      return (await session.post(method, params)) ?? {};
+    }
+    return {};
+  });
+  try {
+    await w.create();
+    expect(await w.call("javascript_tool", { code: "await Promise.resolve(42)" })).toEqual({ value: 42 });
+    expect(await w.call("javascript_tool", { code: "const __fcX = await Promise.resolve(10); const __fcY = await Promise.resolve(32); __fcX + __fcY" }))
+      .toEqual({ value: 42 });
+    expect(await w.call("javascript_tool", { code: 'const __fcR = await Promise.resolve("hi"); return __fcR + "!"; // comment' }))
+      .toEqual({ value: "hi!" });
+    expect(await w.call("javascript_tool", { code: "({ a: await Promise.resolve(1), b: 2 })" }))
+      .toEqual({ value: { a: 1, b: 2 } });
+    expect(await w.call("javascript_tool", { code: "1 + 2" })).toEqual({ value: 3 });
+    expect(await w.call("javascript_tool", { code: "(async () => { const v = await Promise.resolve(99); return v; })()" }))
+      .toEqual({ value: 99 });
+    expect(await w.call("javascript_tool", { code: "({ then(resolve) { resolve(42); } })" }))
+      .toEqual({ value: 42 });
+    expect(await w.call("javascript_tool", { code: "await Promise.resolve();" })).toEqual({ value: null });
+    await expect(w.call("javascript_tool", { code: '({ then(_res, reject) { reject(new Error("boom_thenable")); } })' }))
+      .rejects.toThrow(/chrome_eval_failed:.*boom_thenable/);
+    await expect(w.call("javascript_tool", { code: 'await Promise.reject(new Error("boom_chrome"))' }))
+      .rejects.toThrow(/chrome_eval_failed:.*boom_chrome/);
+    await expect(w.call("javascript_tool", { code: 'globalThis.__fcEvalCount = (globalThis.__fcEvalCount || 0) + 1; eval("return 1")' }))
+      .rejects.toThrow(/chrome_eval_failed:.*Illegal return statement/);
+    expect(await w.call("javascript_tool", { code: "globalThis.__fcEvalCount" })).toEqual({ value: 1 });
+    await w.call("javascript_tool", { code: "delete globalThis.__fcEvalCount" });
+  } finally {
+    session.disconnect();
+  }
 });

@@ -575,7 +575,7 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
     );
   });
 
-  const javascript = spec("javascript_tool", "Run page JavaScript for debugging. Returns the awaited JSON result. Source files stay unchanged.", {
+  const javascript = spec("javascript_tool", "Run page JavaScript for debugging. Supports top-level await and returns the awaited JSON result. Source files stay unchanged.", {
     type: "object", properties: { code: { type: "string", minLength: 1, maxLength: 20_000 }, tabId: TAB_ID }, required: ["code"], additionalProperties: false,
   }, "write", async (args, objectiveId) => { const result = await service.evaluate(objectiveId, String(args.code), args.tabId ?? null); return result.error ? text({ error: "javascript_failed", message: result.error }, true) : text(result.value === undefined ? "undefined" : result.value); });
 
