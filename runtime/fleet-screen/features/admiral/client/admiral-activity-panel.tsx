@@ -1645,6 +1645,7 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
       && (task.completedAt ?? task.updatedAt) <= (state?.lastAcknowledgedAt ?? 0);
     const collapsed = foldable && !snap.expandedTaskIds.has(task.id);
     const conclusion = collapsed ? taskConclusion(branches, language) : null;
+    const subtext = collapsed ? conclusion : task.description;
     const timeText = formatAdmiralRelativeTime(task.completedAt ?? task.updatedAt, language, now);
     const metaLabel = isArchivedMatch
       ? `${t("admiral.rail.archivedTag")} · ${timeText}`
@@ -1673,14 +1674,10 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
             <span className="admiral-task-head-text">
               <span className="admiral-task-title-line">
                 <span className="admiral-task-title">{task.title}</span>
-                {collapsed ? (
-                  <span className="admiral-task-conclusion">{conclusion}</span>
-                ) : (
-                  <span className="admiral-task-time">{metaLabel}</span>
-                )}
+                <span className="admiral-task-time">{metaLabel}</span>
               </span>
-              {!collapsed && task.description ? (
-                <span className="admiral-task-desc">{task.description}</span>
+              {subtext ? (
+                <span className="admiral-task-desc">{subtext}</span>
               ) : null}
             </span>
             <span className="commodore-objective-panel-chevron" aria-hidden="true">
