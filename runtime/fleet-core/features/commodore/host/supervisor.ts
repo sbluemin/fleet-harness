@@ -21,7 +21,9 @@ import { classifyFailure, createCommodoreSession, type CommodoreSession, type Co
 import type { CommodoreStore } from "./store.js";
 import { carriesPersonImages, findCoveredTaskforcePersonImages, isPersonSource } from "./memory-search.js";
 import { createTaskforceRefRegistry, formatTaskforceEntryLine, formatTaskforceHeadLine, TASKFORCE_SHORT_REF, type TaskforceRefCounters, type TaskforceRefRegistry } from "./taskforce-refs.js";
-import { messagePromptText } from "./prompt.js";
+import { aliasNote, commodoreSystemPrompt, memoryNote, messagePromptText } from "./prompt.js";
+import { createCommodoreTools } from "./tools.js";
+import { admiralQueryPrompt, type AdmiralQuery, type AdmiralQuerySessionSpec } from "./admiral-query.js";
 import { undeliveredMessageSeqs, type CommodoreUnheardWakes } from "@fleet-console/protocol/features/commodore/shared/contracts/delivery";
 import { COMMODORE_CLI_FAILURE_CODES } from "@fleet-console/protocol/features/commodore/shared/contracts/cli-status";
 import { MAX_COMMODORE_MESSAGE_IMAGE_BYTES, MAX_COMMODORE_TURN_IMAGE_BYTES, MAX_COMMODORE_SESSION_IMAGE_BYTES, MAX_COMMODORE_SESSION_IMAGE_BASE64_BYTES, MAX_COMMODORE_TURN_MESSAGE_CHARS } from "@fleet-console/protocol/features/commodore/shared/contracts/attachment-budget";
@@ -153,6 +155,8 @@ export interface CommodoreSupervisor {
   noteProposal(commodoreId: string, kind: "description-proposal", outcome: string): void;
   /** 수동 메모리 정리를 요청한다 — 유휴면 즉시 시작, 바쁘면 다음 유휴 기회에 실행, 후보 없거나 미지원이면 모델 호출 없이 종료. */
   consolidateMemory(commodoreId: string): MemoryConsolidationRequestResult;
+  /** 제독 읽기 전용 질의 세션의 구성 — 같은 사령관 신원·기억·Theater, 커스텀 도구 원천. 좁히기는 질의 모듈이 한다. 러너·세션은 건드리지 않는다. */
+  admiralQuerySpec(commodoreId: string, query: AdmiralQuery): Promise<AdmiralQuerySessionSpec>;
   dispose(): Promise<void>;
 }
 
@@ -2155,6 +2159,43 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
       if (runner) runner.rotateNext ??= "replaced";
     },
     acceptsMessage: (commodoreId) => !disposed && !clears.has(commodoreId) && !stops.has(commodoreId) && canRun(commodoreId),
+    async admiralQuerySpec(commodoreId, query) {
+      const cwd = deps.cwd(commodoreId);
+      const state = deps.store.read(commodoreId);
+      if (!cwd || !state) throw new Error("commodore_unavailable");
+      const coordinates = resolveCoordinates(commodoreId);
+      const model = await deps.models?.pinClaudeVersion?.(coordinates.model).catch(() => coordinates.model) ?? coordinates.model;
+      const voice = deps.voiceOf?.(commodoreId) ?? null;
+      const theaters = deps.theaterIds(commodoreId).map((theaterId) => { const theater = deps.theater(commodoreId, theaterId); return { theaterId, label: theater?.label ?? theaterId, root: theater?.root ?? null }; });
+      const unavailable: CommodoreAttachmentReader = () => { throw new CommodoreStoreError("attachment_not_available"); };
+      const turn: CommodoreTurnBindings = { readAttachments: unavailable, readBriefImages: unavailable, isPersonSource: () => false, stopping: () => disposed };
+      const objective = (objectiveId: string) => { const found = deps.board()?.objective(commodoreId, objectiveId); return found && !found.removed ? found : null; };
+      // 원천은 메인 세션과 같은 도구 — 보고(admiral_report)·제안·정리 요청은 싣지 않는다.
+      const tools = [
+        ...createCommodoreTools({ commodoreId, theaterRoot: cwd, cwd, store: deps.store, now, objective }),
+        ...(deps.board()?.tools(commodoreId, turn) ?? []),
+        ...(deps.managementTools?.(commodoreId, turn) ?? []),
+      ];
+      let memory = "";
+      try { memory = deps.store.memory.index(commodoreId); } catch { /* 목차 없이 도구로 읽는다. */ }
+      let recent: string[] = [];
+      try {
+        recent = deps.store.transcriptRead(commodoreId, { limit: 40 }).entries
+          .flatMap((entry) => entry.kind === "message" && !entry.admiralDelegationId ? [`person: ${entry.text}`] : entry.kind === "text" && !entry.admiralDelegationId ? [`you: ${entry.text}`] : [])
+          .slice(-8).map((line) => line.replace(/\s+/g, " ").slice(0, 240));
+      } catch { /* 꼬리 없이 묻는다. */ }
+      return {
+        cwd, model, ...(coordinates.effort ? { effort: coordinates.effort } : {}),
+        systemPrompt: commodoreSystemPrompt(state.alias ?? "Commodore", resolveLanguage(commodoreId), { commodoreId, alias: state.alias, ...(voice ? { voice } : {}), ...(state.description.text ? { description: state.description.text } : {}) }),
+        additionalDirectories: [...new Set(theaters.flatMap(({ root }) => (root ? [root] : [])))],
+        tools,
+        prompt: admiralQueryPrompt(query, {
+          memory: memoryNote(memory),
+          theaters: `Current added Theaters: ${JSON.stringify(theaters.map(({ theaterId, label, root }) => ({ theaterId, label, ...(root ? { root } : { available: false }) })))}`,
+          alias: aliasNote(state.alias), recent,
+        }),
+      };
+    },
     status(commodoreId) {
       const runner = runners.get(commodoreId);
       return runner ? statusOf(runner) : null;

@@ -51,6 +51,7 @@ import type { AdmiralStore } from "./store.js";
 import { AdmiralPages } from "./tool-pages.js";
 import { delegationNeedsAttention, isDelegationActive } from "./tasks.js";
 import { createAdmiralPluginTool, createAdmiralTools } from "./tools.js";
+import { createCommodoreQuestions, type CommodoreQuestions } from "./commodore-questions.js";
 
 const MCP_PREFIX = /^mcp__[^_]+(?:_[^_]+)*__/;
 
@@ -106,7 +107,8 @@ export function admiralSystemPrompt(language: "en" | "ko"): string {
     "- Use available Fleet plugins directly when relevant. Call admiral_plugin with {} to match installed plugin IDs (including inline references) to this session’s MCP servers and skills. Read the relevant SKILL.md by index before using a skill. A reference never grants access. If unavailable, say so.",
     "- Use admiral_list_commodores to list Commodores and TaskForces in one answer (compact table if large). For a name or role use ONE distinctive query keyword. A unique hit includes details. Stop when answered.",
     "- Continue incomplete results yourself with the same arguments and offset=nextOffset.",
-    '- Batch one request in admiral_delegate: {"task":{"title":"…","description":"…","emoji":"📦"},"delegations":[{"commodoreId":"…","request":"…"}]} or use taskforceId (with optional mentions; omit for everyone) to delegate to a TaskForce room. Write a fitting emoji, concise title and scope in the person’s language. Never copy the message. For follow-ups pass task.id and revised fields. Separate independent work. Never delegate chat or status queries.',
+    '- Batch one request in admiral_delegate: {"task":{"title":"…","description":"…","emoji":"📦"},"delegations":[{"commodoreId":"…","request":"…"}]} or use taskforceId (with optional mentions; omit for everyone) to delegate to a TaskForce room. Write a fitting emoji, concise title and scope in the person’s language. Never copy the message. For follow-ups pass task.id and revised fields. Separate independent work.',
+    "- Route each request yourself; never ask the person whether to ask. Code or Fleet-behavior question: never answer from memory; call admiral_ask_commodore on the Commodore whose role fits, then relay its file:line answer. Status: admiral_tasks/admiral_list_commodores. Changes or work: admiral_delegate. Never delegate questions, chat or status.",
     "- Acknowledge promptly. Reports arrive automatically. Never poll. Use admiral_tasks for current or past work. Start with one keyword, read details only as needed.",
     "- Read a Commodore 1:1 conversation only on explicit request via admiral_read_commodore. Use admiral_taskforce to read or post directly in a TaskForce room.",
     "- Pass only explicitly named objectiveIds. New Objectives link automatically. Never infer ownership from timing, title or Commodore. Replies and partial results do not mean completion.",
@@ -162,12 +164,14 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
   let textBuffer = "";
   let thinkingBuffer = "";
   let sessionImageBase64Bytes = 0;
-  const pendingQueue: { prompt: string; human: boolean; sourceMessageSeq?: number; images?: AdmiralMessageImages }[] = [];
+  const pendingQueue: { prompt: string; human: boolean; sourceMessageSeq?: number; images?: AdmiralMessageImages; done?: () => void }[] = [];
   const clearQueue = () => {
-    for (const { images } of pendingQueue.splice(0)) {
+    for (const { images, done } of pendingQueue.splice(0)) {
       if (images) deps.attachments?.release("admiral", images.messageId);
+      done?.();
     }
   };
+  let questions: CommodoreQuestions | null = null;
   let activeReport: ReportBatch = [];
   let activeHuman = false;
   let openUIFeedback: string | null = null;
@@ -644,7 +648,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       tools: {
         builtins: [],
         browser: { scopeId: ADMIRAL_BROWSER_SCOPE_ID },
-        custom: [{ name: FLEET_ADMIRAL_TOOL_GROUP, tools: [...tools, plugin.tool], alwaysLoad: true }],
+        custom: [{ name: FLEET_ADMIRAL_TOOL_GROUP, tools: [...tools, ...(questions ? [questions.tool] : []), plugin.tool], alwaysLoad: true }],
       },
       onEvent,
     });
@@ -872,7 +876,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
           const next = pendingQueue.shift();
           if (next) {
             try { await runSingleTurn(next.prompt, next.human, [], next.sourceMessageSeq, next.images); }
-            finally { if (next.images) deps.attachments?.release("admiral", next.images.messageId); }
+            finally { if (next.images) deps.attachments?.release("admiral", next.images.messageId); next.done?.(); }
           } else {
             reportDue = false;
             const batch = deps.store.pendingReports()
@@ -1059,6 +1063,17 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
   });
   deps.store.recoverReports();
   reconcile(() => true);
+  // 사령관 질문 — 회신·실패·만료가 비사람 턴으로 제독을 깨운다.
+  if (deps.commodores.askCommodore && deps.commodores.connectQueryInbox) {
+    questions = createCommodoreQuestions({
+      dataDir: deps.store.dataDir,
+      commodores: deps.commodores,
+      wake: (prompt, done) => { pendingQueue.push({ prompt, human: false, done }); void drainQueue(); },
+      blocked: () => activeReport.length > 0 || stopping || disposed || !deps.isEnabled(),
+      now,
+      ...(deps.recordFailure ? { recordFailure: deps.recordFailure } : {}),
+    });
+  }
 
   const applyLanguage = (language: "en" | "ko") => {
     deps.store.setLanguage(language);
@@ -1229,6 +1244,7 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       disposed = true;
       clearRoutineTimer();
       clearReportTimer();
+      questions?.dispose();
       unsubCommodore();
       unsubObjectives();
       clearQueue();

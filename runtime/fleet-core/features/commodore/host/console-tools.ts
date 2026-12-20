@@ -21,7 +21,7 @@ const commodores = defineConsoleTool({
   actions: {
     list: { kind: "read", callers: ["commodore"], input: z.object({}) },
     message: { kind: "write", callers: ["commodore"], input: z.object({
-      to: z.string().uuid().describe("Recipient id from list."),
+      to: z.union([z.string().uuid(), z.literal("admiral")]).describe("Recipient id from list, or \"admiral\" to answer an Admiral question (replyTo its queryId)."),
       text: z.string().trim().min(1).max(MAX_TRANSCRIPT_TEXT),
       replyTo: z.string().min(1).max(128).optional().describe("Message id replied to."),
       attachmentIds: z.array(z.string().uuid()).min(1).max(MAX_COMMODORE_MESSAGE_IMAGES).optional().describe("Image IDs from the person's retained messages to you, your objectives, or this turn's mail."),

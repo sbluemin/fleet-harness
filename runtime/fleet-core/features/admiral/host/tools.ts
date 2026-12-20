@@ -43,7 +43,7 @@ function safeErrorCode(error: unknown, fallback: string): string {
   return fallback;
 }
 
-function okResult(value: unknown) {
+export function okResult(value: unknown) {
   return {
     content: [{ type: "text" as const, text: JSON.stringify(value) }],
     structuredContent: (value && typeof value === "object" && !Array.isArray(value) ? value : { value }) as Record<string, unknown>,
@@ -51,14 +51,14 @@ function okResult(value: unknown) {
   };
 }
 
-function errorResult(error: string, extra: Record<string, unknown> = {}) {
+export function errorResult(error: string, extra: Record<string, unknown> = {}) {
   return {
     ...okResult({ error, ...extra }),
     isError: true,
   };
 }
 
-function makeTool<S extends z.ZodTypeAny>(
+export function makeTool<S extends z.ZodTypeAny>(
   name: string,
   description: string,
   schema: S,
