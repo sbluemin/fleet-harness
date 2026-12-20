@@ -2279,6 +2279,8 @@ describe("desktop companion 3D actors", () => {
     expect(sim.getSelectionPayload(COMPANION_ADMIRAL_ACTOR_ID, "remote-1")).toMatchObject({
       connectionId: "remote-1", admiral: true, openAsk: true,
     });
+    expect(sim.setActorPinned(COMPANION_ADMIRAL_ACTOR_ID, true, "remote-1")?.pinned).toBe(true);
+    expect(sim.setActorPinned(COMPANION_ADMIRAL_ACTOR_ID, false, "remote-1")?.pinned).toBe(false);
     setAdmiral("home-1", true);
     await vi.waitFor(() => expect(source.getSummonAdmiral()?.connectionId).toBe("home-1"));
     sseByConn.get("remote-1")!.push(`event: admiral\ndata: ${JSON.stringify({
@@ -2588,11 +2590,22 @@ describe("desktop companion 3D actors", () => {
     const targetB = runtime.getPerfStats().actors.find((a) => a.commodoreId === "cmd-b")!;
     expect(targetB.y).toBeLessThanOrEqual(720 - 64);
 
-    // 4. 개별 액터 고정(setActorPinned) + resetPositions 시 snappedEdge=null 및 pinned=false 초기화.
+    // 4. 개별 액터 고정·해제(setActorPinned) + resetPositions 시 snappedEdge=null 및 pinned=false 초기화.
     const keyA = buildCompanionActorKey("home-conn", "cmd-a");
     expect(runtime.setActorPinned(keyA, true)).toBe(true);
     expect(savedChanges.at(-1)?.pinned).toBe(true);
     expect(runtime.getPerfStats().actors.find((a) => a.commodoreId === "cmd-a")?.pinned).toBe(true);
+    expect(runtime.setActorPinned(keyA, false)).toBe(true);
+    const unpinnedChange = savedChanges.at(-1);
+    expect(unpinnedChange?.pinned).toBe(false);
+    expect(runtime.getPerfStats().actors.find((a) => a.commodoreId === "cmd-a")?.pinned).toBe(false);
+    const reloadedSim = createCompanionRoamSimulation(
+      { x: 0, y: 0, width: 1280, height: 720, scaleFactor: 1 },
+      { homeConnectionId: "home-conn", initialActorPositions: { "cmd-a": unpinnedChange! } },
+    );
+    reloadedSim.syncActors([makeActorSpec({ connectionId: "home-conn", commodoreId: "cmd-a", name: "Alpha" })]);
+    expect(reloadedSim.getActorMeta(keyA).pinned).toBe(false);
+    expect(runtime.setActorPinned(keyA, true)).toBe(true);
 
     runtime.gatherToEdge();
     for (let i = 0; i < 40; i += 1) {

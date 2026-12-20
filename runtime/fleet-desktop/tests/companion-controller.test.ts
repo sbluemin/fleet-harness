@@ -2066,12 +2066,37 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       });
       expect(setAlwaysOnTopSpy).toHaveBeenLastCalledWith(true, "floating");
 
-      // P3: saveActorPosition preserves existing pinned: true when omitted, and updates on explicit boolean.
-      controller.saveActorPosition({ commodoreId: "comm-1", xRatio: 0.2, yRatio: 0.3, snappedEdge: null, pinned: true });
-      controller.saveActorPosition({ commodoreId: "comm-1", xRatio: 0.5, yRatio: 0.6, snappedEdge: null });
-      expect(saved.actorPositions?.["comm-1"]?.pinned).toBe(true);
-      controller.saveActorPosition({ commodoreId: "comm-1", xRatio: 0.5, yRatio: 0.6, snappedEdge: null, pinned: false });
-      expect(saved.actorPositions?.["comm-1"]?.pinned).toBe(false);
+      // P3: saveActorPosition preserves existing pinned: true when omitted, and clears/persists pinned: false across bridge + desktop-state reload (commodore & admiral).
+      for (const actorId of ["comm-1", "__admiral__"] as const) {
+        const pinArgs = COMPANION_BRIDGE_ACTIONS.saveActorPosition.validate({
+          commodoreId: actorId, xRatio: 0.2, yRatio: 0.3, snappedEdge: null, pinned: true,
+        });
+        expect(pinArgs?.pinned).toBe(true);
+        controller.saveActorPosition(pinArgs!);
+        controller.saveActorPosition({ commodoreId: actorId, xRatio: 0.5, yRatio: 0.6, snappedEdge: null });
+        expect(saved.actorPositions?.[actorId]?.pinned).toBe(true);
+        const unpinArgs = COMPANION_BRIDGE_ACTIONS.saveActorPosition.validate({
+          commodoreId: actorId, xRatio: 0.5, yRatio: 0.6, snappedEdge: null, pinned: false,
+        });
+        expect(unpinArgs?.pinned).toBe(false);
+        controller.saveActorPosition(unpinArgs!);
+        expect(saved.actorPositions?.[actorId]?.pinned).toBe(false);
+        // Drag save after unpin must not resurrect pinned: true.
+        controller.saveActorPosition({ commodoreId: actorId, xRatio: 0.6, yRatio: 0.6, snappedEdge: null });
+        expect(saved.actorPositions?.[actorId]?.pinned).toBe(false);
+      }
+      let persistedStateJson = "";
+      const reloadFs = {
+        readFileSync: () => persistedStateJson,
+        mkdirSync: () => undefined,
+        writeFileSync: (_p: string, data: string) => { persistedStateJson = data; },
+        renameSync: () => undefined,
+      };
+      const reloadState = createDesktopState("/tmp/companion-unpin-reload.json", reloadFs);
+      reloadState.companion.save(saved);
+      const reloadedPrefs = createDesktopState("/tmp/companion-unpin-reload.json", reloadFs).companion.load();
+      expect(reloadedPrefs.actorPositions?.["comm-1"]?.pinned).toBe(false);
+      expect(reloadedPrefs.actorPositions?.["__admiral__"]?.pinned).toBe(false);
 
       // P2: connection-registry home label updates on en -> ko -> en locale switch without touching custom labels.
       const registry = createConnectionRegistry({ initialLocale: "en" });
