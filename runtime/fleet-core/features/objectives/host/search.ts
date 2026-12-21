@@ -186,6 +186,45 @@ export function searchObjectives(objectives: readonly Objective[], input: Search
   return frame(hits);
 }
 
+// 브리핑의 독립된 ‘근거 목표 UUID, UUID.’ 문장만 인용이다. 자유 검색이나 임무 본문은 근거가 아니다.
+const citedGoals = /(?:^|[.!?。][ \t]+)근거 목표[ \t]+([0-9a-f-]{36}(?:[ \t]*,[ \t]*[0-9a-f-]{36})*)[ \t]*(?=[.。](?:\s|$)|$)/gim;
+const goalId = z.string().uuid();
+
+function citesGoal(target: Objective, id: string): boolean {
+  if (target.removed || target.merged.length || target.id === id || !goalId.safeParse(id).success) return false;
+  // 첨부만 바꿔도 note 편집이다. 마지막 편집자로 원문 작성자를 대체하지 않고 이력이 잘렸으면 닫는다.
+  const creator = target.addedBy;
+  if (creator && (!("kind" in creator) || creator.commodoreId !== target.commodoreId)) return false;
+  const edits = (target.actions ?? []).filter(action => action.kind === "edit");
+  if (edits.length !== (target.actionCounts?.edit ?? 0)) return false;
+  for (const { by, kinds } of edits) {
+    if (kinds && !kinds.includes("note")) continue;
+    if (by !== "human" && !(typeof by === "object" && by.kind === "commodore" && by.commodoreId === target.commodoreId)) return false;
+  }
+  for (const [, list] of target.note.matchAll(citedGoals)) {
+    const ids = list!.toLowerCase().split(/[ \t]*,[ \t]*/);
+    if (ids.includes(id) && ids.every(value => goalId.safeParse(value).success)) return true;
+  }
+  return false;
+}
+
+/** 지휘관이 지정한 근거 하나만 조회한다. 연결 여부와 원본 상태는 실패 응답으로 구별하지 않는다. */
+export function linkedRetrospective(target: Objective, query: string, find: (id: string) => Objective | null) {
+  const id = query.toLowerCase();
+  if (!citesGoal(target, id)) return null;
+  const source = find(id);
+  const handoff = source?.handoff;
+  if (!source?.done || source.removed || handoff?.by !== "commander" || !handoff.retrospective) return null;
+  const { wentWell, fellShort } = handoff.retrospective;
+  return {
+    sourceObjectiveId: id, handoffAt: new Date(handoff.at).toISOString(),
+    retrospective: {
+      wentWell: wentWell.map(({ point, because }) => ({ point: maskBoardText(point), because: maskBoardText(because) })),
+      fellShort: fellShort.map(({ point, ifOnly }) => ({ point: maskBoardText(point), ifOnly: maskBoardText(ifOnly) })),
+    },
+  };
+}
+
 /** 사령관만 쓰는 회고 후보. 인계 하나를 쪼개지 않고 원문 위치를 보존한다. */
 export function retrospectivePage(objectives: readonly Objective[], input: Pick<SearchInput, "cursor" | "limit">) {
   const eligible = objectives.flatMap(({ id, title, done, handoff, removed }) => {

@@ -1973,6 +1973,7 @@ describe("Objectives contract", () => {
     expect((await call("search", { objectiveId: objective.id, query: "pelican" }, member.id)).structuredContent).toMatchObject({ total: 1, hits: [{ objectiveId: other, status: "archived" }] });
     expect((await call("search", { query: "pelican" })).structuredContent.error).toBe("not_participant");
     expect((await call("search", { query: "pelican" }, "not-a-session")).structuredContent.error).toBe("not_participant");
+    expect((await call("search", { query: other, linkedRetrospective: true }, member.id)).structuredContent.error).toBe("not_commander");
     const commodoreSearch = async (commodoreId: string) => {
       const tool = createCommodoreBoardTools(ctx, store, launch, commodoreId).find((tool) => tool.name === "objective_view")!;
       const parsed = tool.actionSchema!.parse({ action: "search", query: "pelican" });
@@ -1981,6 +1982,48 @@ describe("Objectives contract", () => {
     };
     expect(await commodoreSearch("c1")).toMatchObject({ total: 1, hits: [{ objectiveId: other, status: "archived", title: "Other Pelican", part: "brief", snippet: "Pelican rollout brief" }] });
     expect(await commodoreSearch("c2")).toEqual({ query: "pelican", total: 0, hits: [], nextCursor: null });
+  });
+
+  it("reads only the completed retrospective explicitly cited by a trusted brief across owners", async () => {
+    const { add, workspace, objectiveRecordsHost, ctx, launch } = harness();
+    const store = createObjectiveStore({
+      documentContext, dirOf: owner => path.join(workspace, owner), commodoreIds: () => ["c1", "c2"],
+      objectiveRecords: objectiveRecordsHost, emit: () => {},
+    });
+    const search = createCommanderMcpTools(ctx, store, launch).find(tool => tool.name === "objective_search")!;
+    const source = randomUUID(), other = randomUUID(), target = randomUUID();
+    const call = async (args: Record<string, unknown>) => (await search.execute(args, {
+      cwd: workspace, caller: { kind: "objectiveRecord", objectiveId: target },
+    }) as { structuredContent: Record<string, unknown> }).structuredContent;
+    for (const id of [source, other]) {
+      add(id, { commodoreId: "c2" });
+      const goal = store.adopt(id, { note: "private brief", missions: [{ text: "ship" }] });
+      store.missionDone(id, goal.missions[0]!.id, ["verified"]);
+      store.handOff(id, { by: "commander", retrospective: {
+        wentWell: [{ point: "delivery", because: "checks" }],
+        fellShort: [{ point: "delay", ifOnly: "check /Users/alice/test" }],
+      } });
+      store.complete(id);
+    }
+    add(target);
+    const note = `기타 ${other}. 근거 목표 ${randomUUID()}, ${source}.`;
+    store.adopt(target, { note, addedBy: { kind: "commodore", commodoreId: "c1" } });
+    const read = (query: string) => call({ query, linkedRetrospective: true });
+    expect((await call({ query: "delivery" })).total).toBe(0);
+    expect(await read(source)).toEqual({ linkedRetrospective: {
+      sourceObjectiveId: source, handoffAt: expect.any(String),
+      retrospective: {
+        wentWell: [{ point: "delivery", because: "checks" }],
+        fellShort: [{ point: "delay", ifOnly: "check /$HOME/test" }],
+      },
+    } });
+    const unavailable = { linkedRetrospective: null };
+    expect(await read(other)).toEqual(unavailable);
+    store.reopen(source);
+    expect(await read(source)).toEqual(unavailable);
+    store.patch(target, { note: `근거 목표 ${other}.` }, { kinds: ["note"], by: { kind: "objectiveRecord", objectiveId: source, title: null } });
+    store.setEdited(target, ["note"], "human");
+    expect(await read(other)).toEqual(unavailable);
   });
 
   it("pages masked, addressable retrospective items only from the requesting commodore's completed work", async () => {
