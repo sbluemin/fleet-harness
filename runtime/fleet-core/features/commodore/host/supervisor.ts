@@ -1267,7 +1267,9 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
       let timer: ReturnType<typeof setTimeout> | undefined;
       let code = "commodore_query_failed";
       try {
-        if (query.expiresAt <= now() || runner.stopping || disposed) return;
+        if (runner.stopping || disposed) return;
+        const expiresAt = request.start();
+        if (expiresAt === null) return;
         runner.queryActive = true;
         runner.currentTurn = { turnId: `q_${query.queryId}`, source: "wake" };
         setPhase(runner, "turn");
@@ -1280,8 +1282,8 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
           await openSession(runner, event, true);
         }
         const active = resident.session;
-        if (!active || runner.stopping || runner.turnStopRequested || disposed || !canRun(commodoreId) || coordinatesChanged(runner) || query.expiresAt <= now()) return;
-        timer = setTimeout(() => active.cancel(), query.expiresAt - now());
+        if (!active || runner.stopping || runner.turnStopRequested || disposed || !canRun(commodoreId) || coordinatesChanged(runner) || expiresAt <= now()) return;
+        timer = setTimeout(() => active.cancel(), expiresAt - now());
         timer.unref?.();
         await active.query(admiralQueryPrompt(query), request.onTool);
         resident.finished();
