@@ -1,5 +1,6 @@
 import { lowestQualifyingEffort } from "@fleet-console/protocol/features/models/runtime/src/model-family";
 import { describe, expect, it } from "vitest";
+import modelsData from "../models.json" with { type: "json" };
 import { claudeAutoCompactTarget, claudeModelAutoCompactWindows, compactThresholdTokens } from "../src/context.js";
 import { loadoutMetrics } from "../src/fleet/model-loadout.js";
 import {
@@ -114,6 +115,7 @@ describe("model catalog", () => {
       claude: CATALOG_MODELS.find((model) => model.id === `claude--${family}-1m`)!,
       anthropic: CATALOG_MODELS.find((model) => model.id === `anthropic--${family}-1m`)!,
     });
+    const families = parseCatalogModelsRegistry(modelsData).providers.claude.models;
     for (const family of ["opus", "sonnet", "haiku"]) {
       const { claude, anthropic } = pair(family);
       expect(anthropic.displayName).toBe(claude.displayName.replace("Claude-", "Anthropic-"));
@@ -123,9 +125,11 @@ describe("model catalog", () => {
       expect(anthropic.upstreamId).toBe(claude.upstreamId);
       const intelligence = catalogModelIntelligence(claude.id);
       expect(catalogModelIntelligence(anthropic.id)).toBe(intelligence);
-      for (const metric of [intelligence?.costPerTaskUsd, intelligence?.timePerTaskMinutes]) {
-        expect(metric).toBeDefined();
-        expect(Object.isFrozen(metric)).toBe(true);
+      const declared = families.find((entry) => entry.modelId === family)!.intelligence!;
+      for (const key of ["scores", "costPerTaskUsd", "timePerTaskMinutes"] as const) {
+        const metric = intelligence![key];
+        expect(metric).toEqual(declared[key]);
+        if (metric !== undefined) expect(Object.isFrozen(metric)).toBe(true);
       }
     }
     expect(pair("opus").anthropic).toMatchObject({ displayName: "Anthropic-Opus 5.5", upstreamId: "claude-opus-5-5" });

@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": "2026-12-19T00:00:00Z",
+  "updatedAt": "2026-12-21T23:19:00Z",
   "intelligenceIndex": {
     "name": "Artificial Analysis Intelligence Index",
     "observedAt": "2026-12-19",
@@ -458,7 +458,7 @@
         "haiku"
       ],
       "defaultModel": "sonnet",
-      "source": "Anthropic API key / API credit (Claude Console key, https://platform.claude.com/docs/en/models/overview, read 2026-11-18): Claude Code runs in a separate, signed-out home with an API key supplied only at launch. Fast mode is disabled. This provider declares no models of its own: its entries are derived from the native `claude` families listed in `families` (Fable is out of scope), so name, description, scores, task metrics, effort ladder and version come from the same Claude Code sync as the Claude rows and the two can never disagree. The wire id is the id Claude Code reports for the family (`claude-opus-5-5`). Different from the native entries: the credential (an API key), the billing pool (the monthly API credit, which Anthropic applies to Agent SDK sessions and refuses for interactive Claude Code, measured 2026-11-18), and spend that Fleet records from per-turn SDK usage because the credit balance is not readable through any API."
+      "source": "Anthropic API key / API credit (Claude Console key, https://platform.claude.com/docs/en/models/overview, read 2026-11-18): Claude Code runs in a separate, signed-out home with an API key supplied only at launch. Fast mode is disabled. This provider declares no models of its own: its entries are derived from the native `claude` families listed in `families` (Fable is out of scope), so name, description, scores, task metrics, effort ladder and version come from the same Claude Code sync as the Claude rows and the two can never disagree. The wire id is the id Claude Code reports for the family. Different from the native entries: the credential (an API key), the billing pool (the monthly API credit, which Anthropic applies to Agent SDK sessions and refuses for interactive Claude Code, measured 2026-11-18), and spend that Fleet records from per-turn SDK usage because the credit balance is not readable through any API."
     },
     "claude": {
       "name": "Claude",
@@ -522,27 +522,22 @@
             ]
           },
           "intelligence": {
-            "source": "https://artificialanalysis.ai/models/claude-opus-5-5",
+            "source": "https://artificialanalysis.ai/models/claude-opus-5-6",
+            "observedAt": "2026-12-22",
+            "metricsObservedAt": "2026-12-22",
             "scores": {
-              "low": 32,
-              "medium": 45,
-              "high": 48,
-              "xhigh": 54,
-              "max": 55
+              "low": 59,
+              "medium": 59,
+              "high": 61,
+              "xhigh": 62,
+              "max": 65
             },
             "costPerTaskUsd": {
-              "low": 1.16,
-              "medium": 2.91,
-              "high": 4.17,
-              "xhigh": 7.4,
-              "max": 12.22
-            },
-            "timePerTaskMinutes": {
-              "low": 3.6,
-              "medium": 8.2,
-              "high": 11.1,
-              "xhigh": 18.7,
-              "max": 29.0
+              "low": 1.44,
+              "medium": 1.62,
+              "high": 2.2,
+              "xhigh": 3.48,
+              "max": 11.56
             }
           }
         },
@@ -562,27 +557,22 @@
             ]
           },
           "intelligence": {
-            "source": "https://artificialanalysis.ai/models/claude-sonnet-5-5",
+            "source": "https://artificialanalysis.ai/models/claude-sonnet-5-6",
+            "observedAt": "2026-12-22",
+            "metricsObservedAt": "2026-12-22",
             "scores": {
-              "low": 23,
-              "medium": 28,
-              "high": 38,
-              "xhigh": 46,
-              "max": 52
+              "low": 46,
+              "medium": 49,
+              "high": 54,
+              "xhigh": 57,
+              "max": 59
             },
             "costPerTaskUsd": {
-              "low": 0.63,
-              "medium": 0.94,
-              "high": 1.98,
-              "xhigh": 4.96,
-              "max": 12.25
-            },
-            "timePerTaskMinutes": {
-              "low": 3.4,
-              "medium": 4.5,
-              "high": 8.2,
-              "xhigh": 17.8,
-              "max": 39.0
+              "low": 0.56,
+              "medium": 0.74,
+              "high": 1.42,
+              "xhigh": 2.83,
+              "max": 7.89
             }
           }
         },
