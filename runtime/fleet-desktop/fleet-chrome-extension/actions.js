@@ -1460,6 +1460,17 @@ async function handleComputer(tabId, input, hooks) {
     const needsFocus = !parts || parts.length > 1;
     if (needsFocus) await cdpSend(tabId, "Emulation.setFocusEmulationEnabled", { enabled: true });
     try {
+      if (needsFocus) {
+        // The focus command can finish before Chrome has made the renderer ready for input.
+        // Wait for a paint in the isolated world, bounded for pages that throttle frames.
+        await runScript(tabId, () => new Promise((resolve) => {
+          const timer = setTimeout(resolve, 500);
+          requestAnimationFrame(() => requestAnimationFrame(() => {
+            clearTimeout(timer);
+            resolve();
+          }));
+        }));
+      }
       if (!parts) {
         const { key, modifiers } = await dispatchKeyChord(tabId, text);
         return { ok: true, action, key, modifiers };
