@@ -67,7 +67,7 @@ import {
   stopAdmiralTurn,
   useAdmiralSnapshot,
 } from "./admiral-state.js";
-import { getAdmiralT, type AdmiralLanguage } from "./i18n.js";
+import { formatAdmiralAttentionReason, getAdmiralT, type AdmiralLanguage } from "./i18n.js";
 import { delegationObjectives, delegationRecoveryStatus, renderAdmiralOpenUIEntityAvatar, useAdmiralOpenUIPort } from "./openui-ports.js";
 
 export interface AdmiralConversationBodyProps {
@@ -191,7 +191,10 @@ function AdmiralDelegationEntry({
     ? ""
     : recovery
       ? ""
-      : liveDelegation?.attentionReason || liveDelegation?.summary || entry.summary;
+      : formatAdmiralAttentionReason(liveDelegation?.attentionReason, language)
+        || formatAdmiralAttentionReason(liveDelegation?.summary, language)
+        || formatAdmiralAttentionReason(entry.summary, language)
+        || "";
   const summaryText = rawSummary && rawSummary !== stateInfo.label ? rawSummary : "";
 
   const openTarget = () => {
@@ -581,11 +584,12 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded }: 
           break;
         case "delegation": {
           const entryId = `a${entry.seq}`;
+          const formattedSummary = formatAdmiralAttentionReason(entry.summary, language) ?? entry.summary;
           out.push({
             kind: "note",
             id: entryId,
             at: entry.at,
-            text: `${entry.commodoreAlias} · ${entry.summary}`,
+            text: `${entry.commodoreAlias} · ${formattedSummary}`,
             render: (
               <AdmiralDelegationEntry
                 entry={entry}

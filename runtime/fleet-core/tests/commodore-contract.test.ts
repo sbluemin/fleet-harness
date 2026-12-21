@@ -2842,6 +2842,16 @@ describe("commodore session", () => {
     expect(JSON.stringify(screen)).not.toMatch(/Check the deploy|Deploy is green|No blockers|Any blockers/);
     expect(h.store.transcriptLast("t1")).toMatchObject({ from: "commodore", text: "Hi there." });
     expect(h.store.transcriptLast("t1", "commodore")).toMatchObject({ text: "Hi there." });
+
+    // CLI 원인으로 미전달된 위임은 바로 뒤의 CLI error 만 함께 읽고, 다음 턴의 무관한 error 는 섞지 않는다.
+    const cliBlocked = h.store.transcriptAppend("t1", { kind: "message", text: "Blocked by auth", admiralDelegationId: "d3" });
+    h.store.transcriptAppend("t1", { kind: "undelivered", seqs: [cliBlocked.seq] });
+    h.store.transcriptAppend("t1", { kind: "error", code: "agent_signed_out", detail: "authentication-required" });
+    h.store.transcriptAppend("t1", { kind: "wake", reasons: ["message"] });
+    h.store.transcriptAppend("t1", { kind: "error", code: "agent_cli_unavailable", detail: "later unrelated" });
+    expect(h.store.delegationEntries("t1", "d3", cliBlocked.seq).map((entry) =>
+      entry.kind === "error" ? `error:${entry.code}` : entry.kind)).toEqual(["undelivered", "error:agent_signed_out"]);
+
     await session.dispose();
   });
 

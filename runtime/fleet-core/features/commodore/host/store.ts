@@ -29,7 +29,7 @@ import { commodoreTheatersSchema } from "./entities.js";
 import { CommodoreStoreError } from "./errors.js";
 import { migrateCommodoreState } from "./state-migration.js";
 import type { CommodoreLastMessage } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
-import { unheardWakes, type CommodoreUnheardWakes } from "@fleet-console/protocol/features/commodore/shared/contracts/delivery";
+import { pairedCliFailureError, unheardWakes, type CommodoreUnheardWakes } from "@fleet-console/protocol/features/commodore/shared/contracts/delivery";
 import { commodoreLastMessage } from "@fleet-console/protocol/features/commodore/shared/last-message";
 import { EMPTY_COMMODORE_STATE, EMPTY_RUN_TOTALS, isAdmiralDelegationEntry, MAX_DESCRIPTION, MAX_KEPT_ASKS, MAX_OPEN_ASKS, MAX_ASK_REASON, MAX_TRANSCRIPT_PAGE, type CommodoreAsk, type CommodoreCoordinates, type CommodoreEvent, type CommodoreRoutine, type RoutineInput, type RoutineUpdate, MAX_ROUTINES, type CommodoreRunTotals, type CommodoreState, type CommodoreStateChange, type CommodoreTranscriptEntry, type CommodoreTranscriptInput, type CommodoreTranscriptTurnMeta, type CommodoreWorldState } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { commodoreStateSchema, commodoreTranscriptEntrySchema, routineInputSchema } from "./schemas/types.js";
@@ -626,9 +626,18 @@ export function createCommodoreStore(options: CommodoreStoreOptions): CommodoreS
     },
     delegationEntries(commodoreId, delegationId, afterSeq) {
       const floor = Math.max(afterSeq, load(commodoreId).transcriptClearedThrough ?? 0);
-      return readForRecovery(commodoreId, true).filter((entry) => entry.seq > floor && (
+      const all = readForRecovery(commodoreId, true);
+      const pairedErrors = new Set<number>();
+      for (let at = 0; at < all.length; at += 1) {
+        const entry = all[at]!;
+        if (entry.seq <= floor || entry.kind !== "undelivered" || !entry.seqs.includes(afterSeq)) continue;
+        const cliError = pairedCliFailureError(all, at);
+        if (cliError && cliError.seq > floor) pairedErrors.add(cliError.seq);
+      }
+      return all.filter((entry) => entry.seq > floor && (
         ("admiralDelegationId" in entry && entry.admiralDelegationId === delegationId)
         || ((entry.kind === "skipped" || entry.kind === "undelivered" || entry.kind === "requeued") && entry.seqs.includes(afterSeq))
+        || (entry.kind === "error" && pairedErrors.has(entry.seq))
       ));
     },
     transcriptScan(commodoreId, limit, before = Infinity) {

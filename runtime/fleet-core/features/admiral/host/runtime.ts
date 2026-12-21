@@ -33,6 +33,7 @@ import {
   isTaskVisibleByDefault,
   FLEET_ADMIRAL_TOOL_GROUP,
 } from "@fleet-console/protocol/features/admiral/shared/contracts";
+import { commodoreCliCause } from "@fleet-console/protocol/features/commodore/shared/contracts/cli-status";
 import { COMMODORE_CHANNEL, commodoreCompactAt, type CommodoreEvent, type CommodoreMessageReference } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import type { TaskforceEvent } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
 import { OBJECTIVE_CHANNEL, type ObjectiveEvent } from "@fleet-console/protocol/features/objectives/shared/types";
@@ -973,6 +974,8 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
       const entry = event.entry;
       if (entry.kind === "skipped" || entry.kind === "undelivered" || entry.kind === "requeued") {
         reconcile((item) => item.commodoreId === event.commodoreId && entry.seqs.includes(item.commodoreMessageSeq ?? -1));
+      } else if (entry.kind === "error" && commodoreCliCause(entry.code)) {
+        reconcile((item) => item.commodoreId === event.commodoreId && item.targetKind !== "taskforce");
       } else if ((entry.kind === "result" || entry.kind === "wake" || (entry.kind === "tool" && entry.action === "add")) && entry.admiralDelegationId) {
         reconcile((item) => item.id === entry.admiralDelegationId && item.commodoreId === event.commodoreId);
       }

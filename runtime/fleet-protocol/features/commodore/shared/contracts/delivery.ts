@@ -17,6 +17,29 @@ export function undeliveredMessageSeqs(entries: readonly CommodoreTranscriptEntr
 }
 
 /**
+ * `undelivered` 바로 뒤에 붙은 CLI 원인(`agent_cli_unavailable`·`agent_signed_out`) `error` 줄을 찾는다.
+ * 다음 턴·배달·새 말 등 다른 사건이 끼면 이 `undelivered` 의 원인이 아니다.
+ */
+export function pairedCliFailureError(
+  entries: readonly CommodoreTranscriptEntry[],
+  undeliveredIndex: number,
+): Extract<CommodoreTranscriptEntry, { readonly kind: "error" }> | null {
+  for (let next = undeliveredIndex + 1; next < entries.length; next += 1) {
+    const candidate = entries[next]!;
+    if (candidate.kind === "error") {
+      return commodoreCliCause(candidate.code) ? candidate : null;
+    }
+    // 다음 턴·배달·새 말은 이 실패와 다른 사건이다 — 그 뒤의 오류를 이 말에 붙이지 않는다.
+    if (candidate.kind === "wake" || candidate.kind === "message" || candidate.kind === "delivered" || candidate.kind === "requeued"
+      || candidate.kind === "session" || candidate.kind === "result" || candidate.kind === "tool" || candidate.kind === "text"
+      || candidate.kind === "ask" || candidate.kind === "ask-answered" || candidate.kind === "skipped" || candidate.kind === "received") {
+      return null;
+    }
+  }
+  return null;
+}
+
+/**
  * CLI가 없거나 로그인이 없어 처리되지 못한 사람의 메시지 — 감독자가 그 배치를 `undelivered`로 남기고 바로 뒤에
  * CLI 원인의 `error` 줄을 쓴다. 화면은 그 말풍선에 「보내지 못함」을 달고, 오류 줄 대신 원인 카드를 세운다.
  */
@@ -27,17 +50,7 @@ export function cliBlockedMessageSeqs(entries: readonly CommodoreTranscriptEntry
     // 나중에 다시 실리거나 전달된 말은 더 이상 막힌 것이 아니다 — 기록은 덧붙이기만 하므로 나중 줄이 앞의 판정을 덮는다.
     if (entry.kind === "requeued" || entry.kind === "delivered") { for (const seq of entry.seqs) blocked.delete(seq); continue; }
     if (entry.kind !== "undelivered" || !entry.seqs.length) continue;
-    for (let next = at + 1; next < entries.length; next += 1) {
-      const candidate = entries[next]!;
-      if (candidate.kind === "error") {
-        if (commodoreCliCause(candidate.code)) for (const seq of entry.seqs) blocked.add(seq);
-        break;
-      }
-      // 다음 턴·배달·새 말은 이 실패와 다른 사건이다 — 그 뒤의 오류를 이 말에 붙이지 않는다.
-      if (candidate.kind === "wake" || candidate.kind === "message" || candidate.kind === "delivered" || candidate.kind === "requeued"
-        || candidate.kind === "session" || candidate.kind === "result" || candidate.kind === "tool" || candidate.kind === "text"
-        || candidate.kind === "ask" || candidate.kind === "ask-answered" || candidate.kind === "skipped" || candidate.kind === "received") break;
-    }
+    if (pairedCliFailureError(entries, at)) for (const seq of entry.seqs) blocked.add(seq);
   }
   return blocked;
 }
