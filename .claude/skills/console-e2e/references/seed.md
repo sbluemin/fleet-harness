@@ -15,11 +15,15 @@ node "$S/seed/seed.mjs" --dir "$R/console" --profile activity --root "$THEATERS"
 | Related goals on Commodore and taskforce replies | `replies --offline` restores both JSONL histories and two pending goals on the speaker's board. No count overrides or live turns. For one in-progress card see the [offline variant](#show-a-commenced-objective-offline). |
 | Restored group conversations | `ledger` sends synthetic turns to the fake children and Console records them in Fleet journals. Replay isn't a live model session. |
 
-`--commodores`, `--theaters`, `--objectives` vary counts where supported; ledger and taskforce have fixed shapes. The fake directory argument points at controls; it doesn't select the running host's executable. For tours use [seed-onboarding](../scripts/seed-onboarding.mts) on the running slot.
+`--commodores`, `--theaters`, `--objectives` vary counts where supported; ledger and taskforce have fixed shapes. For a different roster or custom goals see [custom taskforces](#custom-taskforces) or [offline boards](#customize-an-offline-seed). The fake directory argument points at controls; it doesn't select the running host's executable. For tours use [seed-onboarding](../scripts/seed-onboarding.mts) on the running slot.
 
 Reusing a single-use folder grant broke a custom seed. Use `assemble(api).theater(commodoreId, folder)` from [lib.mjs](../scripts/seed/lib.mjs) for each addition, including retries. It requests a fresh `folderGrantId` each time.
 
 A script reran after reading the wrong ID fields. For the live `objectives` profile, read `commodores[].commodoreId` and that entry's `objectives[].objectiveId` from `seed-ids.json`.
+
+## Custom taskforces
+
+Creating a taskforce wakes its members. On the running [signed-in fake](setup.md#fake-account-for-live-turns), use `const { api } = openConsole(consoleDir)` and `const make = assemble(api)` from [lib.mjs](../scripts/seed/lib.mjs). As in [seed.mjs](../scripts/seed/seed.mjs), pass an array of Commodore ID strings from `await make.commodore(alias)` as `members`. Objective roster objects won't work. `await make.taskforce({ name, topic, members })` returns `{ taskforceId, members }`. Match that ID to `taskforces[].id` from `api("POST", "/api/v1/taskforce/list", {})` and compare the stored members. The helper echoes the input array.
 
 ## Restore an Admiral question
 
@@ -63,6 +67,10 @@ For a screen-only check, run only the [offline seed command](#compare-reply-acti
 Start without `--fresh` and open **Release checklist** under in-progress in Seed 1’s right panel. **Archive notes** should still be fresh. This simulates the panel state only. Use `activity` to launch the fake.
 
 ## Customize an offline seed
+
+Handwriting an Objective produced `objective_unreadable`. For custom pending goals before first launch, follow the `replies` branch of [offline.mts](../scripts/seed/offline.mts) in an empty, stopped slot. Keep `archive.load()` before `board.adopt` so startup finds the archive index. For an unplaced goal use the owner's `archive.board.directory(owner)` as `cwd`, derive `theaterId` with `workspaceHash(cwd)` and give each goal a fresh ID and session name. Save the generated IDs and expected titles.
+
+Start without `--fresh`. With [openConsole](../scripts/seed/lib.mjs), compare the `id` values in `await assemble(api).objectives(owner)` with the IDs saved for **that owner**. For a detail view also POST `{ objectiveId }` to `/api/v1/objectives/objective/get` and check `objective.id`, `objective.commodoreId` and `objective.title`. A title in the transcript alone can mask a missing board.
 
 Follow [seed.mjs](../scripts/seed/seed.mjs). Its child runs `node --import tsx` from `runtime/fleet-core` with `TSX_TSCONFIG_PATH` set to the absolute `$S/seed/offline.tsconfig.json`. For a completed mission, each `missions[].records[]` entry (`StoredRecord` in `runtime/fleet-protocol/features/objectives/shared/types.ts`) has `id`, `at` (milliseconds) and `lines` (one to three strings). For real completion writes use [details](../scripts/seed/details.mjs).
 
