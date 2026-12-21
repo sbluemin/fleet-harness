@@ -12,7 +12,7 @@ import type { IdentityTone } from "@fleet-console/protocol/features/workspace/sh
 import type { AgentEffort } from "@fleet-console/protocol/features/models/shared/models";
 import type { CommodoreMessageReference } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { CONVERSATION_REFERENCE_MARK, type ConversationReference } from "@fleet-console/protocol/features/execution/shared/conversation/references";
-import type { AgentChatReferenceHost, AgentConversationEntry, AgentConversationProps } from "../../execution/shared/chat-renderer.js";
+import type { AgentChatReferenceHost, AgentConversationEntry } from "../../execution/shared/chat-renderer.js";
 import type { ConversationParticipant, ConversationSpeaker } from "../../execution/shared/conversation/types.js";
 import { createChatLinkInterceptor, useLinkOpenChoice } from "../../execution/client/agent/link-open.js";
 import { OpenUIEntityAvatarContext } from "../../execution/client/agent/openui-boundary.js";
@@ -264,7 +264,7 @@ function AdmiralDelegationEntry({
   );
 }
 
-function AdmiralAutoReportHeader({
+export function AdmiralAutoReportHeader({
   delegationIds,
   delegationsById,
   taskforces,
@@ -535,10 +535,9 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded }: 
     [admiralSpeaker, isTurning],
   );
 
-  const { entries, reportDelegationIdsByEntryId } = useMemo(() => {
+  const entries = useMemo(() => {
     const out: AgentConversationEntry[] = [];
     let chromeNoteTurn: string | undefined;
-    const reportMap = new Map<string, readonly string[]>();
     for (const entry of snap.transcript) {
       switch (entry.kind) {
         case "message": {
@@ -561,11 +560,8 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded }: 
           break;
         }
         case "text":
-          if (entry.text.trim()) {
+          if (entry.text.trim() && !entry.reportDelegationIds?.length) {
             const id = `a${entry.seq}`;
-            if (entry.reportDelegationIds && entry.reportDelegationIds.length > 0) {
-              reportMap.set(id, entry.reportDelegationIds);
-            }
             out.push({
               kind: "message",
               id,
@@ -635,11 +631,8 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded }: 
       }
     }
 
-    if (snap.live.text) {
+    if (snap.live.text && !snap.live.reportDelegationIds?.length) {
       const liveId = "admiral:live:text";
-      if (snap.live.reportDelegationIds && snap.live.reportDelegationIds.length > 0) {
-        reportMap.set(liveId, snap.live.reportDelegationIds);
-      }
       out.push({
         kind: "message",
         id: liveId,
@@ -652,26 +645,8 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded }: 
       });
     }
 
-    return { entries: out, reportDelegationIdsByEntryId: reportMap };
+    return out;
   }, [snap.transcript, snap.live.text, snap.live.reportDelegationIds, delegationsById, state?.taskforces, humanSpeaker, admiralSpeaker, language, t]);
-
-  const messageContent = useCallback<NonNullable<AgentConversationProps["messageContent"]>>((entry) => {
-    if (entry.speaker.kind !== "commodore") return undefined;
-    const reportIds = reportDelegationIdsByEntryId.get(entry.id);
-    if (!reportIds || reportIds.length === 0) return undefined;
-    return {
-      header: (
-        <AdmiralAutoReportHeader
-          delegationIds={reportIds}
-          delegationsById={delegationsById}
-          taskforces={state?.taskforces}
-          streaming={entry.streaming}
-          receivedAt={getAdmiralEntryReceivedAt(entry.id)}
-          language={language}
-        />
-      ),
-    };
-  }, [reportDelegationIdsByEntryId, delegationsById, state?.taskforces, language]);
 
   const handleSend = useCallback(async () => {
     const text = draftValue.text.trim();
@@ -885,7 +860,6 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded }: 
                   loading: snap.loadingOlder,
                   load: () => { void loadOlderAdmiralTranscript(); },
                 } : null}
-                messageContent={messageContent}
                 onOpenReportObjective={(objectiveId, commodoreId) => {
                   if (nav?.openObjective) {
                     nav.openObjective(objectiveId, commodoreId ?? null);

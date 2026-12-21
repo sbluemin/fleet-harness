@@ -8,6 +8,7 @@ import {
   ADMIRAL_TASK_RECENT_MS,
   DEFAULT_ADMIRAL_STYLE,
   EMPTY_ADMIRAL_RUN_TOTALS,
+  MAX_ADMIRAL_TRANSCRIPT_PAGE,
   areAdmiralStylesEqual,
   isTaskVisibleByDefault,
   sanitizeAdmiralStyle,
@@ -108,6 +109,7 @@ export interface AdmiralClientSnapshot {
   readonly loaded: boolean;
   readonly loading: boolean;
   readonly transcript: readonly AdmiralTranscriptEntry[];
+  readonly olderReports: readonly AdmiralTranscriptEntry[] | null;
   readonly transcriptLoaded: boolean;
   readonly hasMoreTranscript: boolean;
   readonly loadingOlder: boolean;
@@ -146,6 +148,7 @@ const INITIAL_SNAPSHOT: AdmiralClientSnapshot = Object.freeze({
   loaded: false,
   loading: false,
   transcript: [],
+  olderReports: null,
   transcriptLoaded: false,
   hasMoreTranscript: false,
   loadingOlder: false,
@@ -175,6 +178,7 @@ interface AdmiralRuntimeDeps {
 }
 
 let deps: AdmiralRuntimeDeps | null = null;
+let transcriptRevision = 0;
 let snapshot: AdmiralClientSnapshot = INITIAL_SNAPSHOT;
 const listeners = new Set<() => void>();
 let boundDevice: SubscribableKeyValueStore | null = null;
@@ -402,10 +406,10 @@ export function readAdmiralSnapshot(): AdmiralClientSnapshot {
  * 본문의 빈 상태 판정과 같은 기준이어야 아바타가 첫 화면에서 머리로 올라가는 순간이 한 번에 맞는다.
  */
 export function hasVisibleAdmiralTranscript(snap: AdmiralClientSnapshot): boolean {
-  if (snap.live.text) return true;
+  if (snap.live.text && !snap.live.reportDelegationIds?.length) return true;
   return snap.transcript.some((entry) => {
     if (entry.kind === "message" || entry.kind === "delegation") return true;
-    if (entry.kind === "text") return entry.text.trim().length > 0;
+    if (entry.kind === "text") return !entry.reportDelegationIds?.length && entry.text.trim().length > 0;
     if (entry.kind === "result") return entry.outcome === "error" || entry.outcome === "cancelled";
     if (entry.kind === "tool") return entry.ok === false && entry.error === CHROME_DISCONNECTED_CODE;
     return false;
@@ -633,12 +637,9 @@ function shouldResetLiveForTranscript(live: AdmiralLiveStream, entry: AdmiralTra
   if (entry.kind === "clear") return true;
   if (entry.kind !== "text" && entry.kind !== "result") return false;
   if (live.turnId && entry.turnId && live.turnId !== entry.turnId) return false;
-  if (
-    entry.kind === "text"
-    && entry.reportDelegationIds?.length
-    && live.text.length > 0
-    && !live.reportDelegationIds?.length
-  ) {
+  // 실패 결과 직후 같은 턴의 대체 보고가 올 수 있다. 본문이 없으면 run 종료가 정리한다.
+  if (entry.kind === "result" && live.reportDelegationIds?.length) return false;
+  if (entry.kind === "text" && live.text && Boolean(entry.reportDelegationIds?.length) !== Boolean(live.reportDelegationIds?.length)) {
     return false;
   }
   return true;
@@ -681,6 +682,7 @@ function handleAdmiralEvent(raw: unknown): void {
       const entry = event.entry;
       const alreadyRecorded = entry.kind !== "clear" && snapshot.transcript.some((existing) => existing.seq === entry.seq);
       if (entry.kind === "clear") {
+        transcriptRevision += 1;
         liveEntryReceivedAt.clear();
         liveReportTurnReceivedAt.clear();
       } else if (!alreadyRecorded) {
@@ -699,7 +701,7 @@ function handleAdmiralEvent(raw: unknown): void {
       }
       update({
         transcript: nextTranscript,
-        ...(entry.kind === "clear" ? { hasMoreTranscript: false } : truncated ? { hasMoreTranscript: true } : {}),
+        ...(entry.kind === "clear" ? { hasMoreTranscript: false, olderReports: [] } : truncated ? { hasMoreTranscript: true } : {}),
         ...(snapshot.state && event.lastAcknowledgedAt !== undefined
           ? { state: { ...snapshot.state, lastAcknowledgedAt: event.lastAcknowledgedAt } }
           : {}),
@@ -814,6 +816,7 @@ function handleAdmiralEvent(raw: unknown): void {
       break;
     }
     case "cleared": {
+      transcriptRevision += 1;
       liveEntryReceivedAt.clear();
       liveReportTurnReceivedAt.clear();
       const nextState = snapshot.state
@@ -822,6 +825,7 @@ function handleAdmiralEvent(raw: unknown): void {
       update({
         state: nextState,
         transcript: [],
+        olderReports: [],
         hasMoreTranscript: false,
         live: EMPTY_LIVE,
       });
@@ -1027,8 +1031,10 @@ export async function updateAdmiralStyle(patch: AdmiralStylePatch): Promise<Admi
 
 export async function loadAdmiralTranscript(limit = 50): Promise<void> {
   if (!deps || !isAdmiralExperimentEnabled()) return;
+  const revision = ++transcriptRevision;
   try {
     const page = await postAdmiralJson<AdmiralTranscriptPage>(ADMIRAL_API_PATHS.transcript, { limit });
+    if (revision !== transcriptRevision) return;
     const latestFetchedSeq = page.entries[page.entries.length - 1]?.seq ?? page.clearedThrough;
     const minSeq = Math.max(page.clearedThrough, latestFetchedSeq);
     const seen = new Set(page.entries.map((entry) => entry.seq));
@@ -1039,8 +1045,26 @@ export async function loadAdmiralTranscript(limit = 50): Promise<void> {
       transcript: truncated ? combined.slice(-MAX_HELD_ENTRIES) : combined,
       transcriptLoaded: true,
       hasMoreTranscript: page.hasMore || truncated,
+      olderReports: page.hasMore ? null : [],
     });
+
+    // 대화의 페이지 경계는 유지하고, 그 이전의 보고만 끝까지 읽은 뒤 건수를 공개한다.
+    const older: AdmiralTranscriptEntry[] = [];
+    let before = page.entries[0]?.seq;
+    while (page.hasMore && before !== undefined) {
+      const reports = await postAdmiralJson<AdmiralTranscriptPage>(ADMIRAL_API_PATHS.transcript, {
+        reportsOnly: true, before, limit: MAX_ADMIRAL_TRANSCRIPT_PAGE,
+      });
+      if (revision !== transcriptRevision || reports.clearedThrough !== page.clearedThrough) return;
+      older.unshift(...reports.entries);
+      if (!reports.hasMore) {
+        update({ olderReports: older });
+        break;
+      }
+      before = reports.entries[0]?.seq;
+    }
   } catch (err) {
+    if (revision !== transcriptRevision) return;
     const message = err instanceof Error ? err.message : String(err);
     update({ transcriptLoaded: true, error: message === "admiral_disabled" ? null : message });
   }
@@ -1050,12 +1074,14 @@ export async function loadOlderAdmiralTranscript(limit = 50): Promise<void> {
   if (!deps || snapshot.loadingOlder || !snapshot.hasMoreTranscript) return;
   const earliest = snapshot.transcript[0]?.seq;
   if (earliest === undefined) return;
+  const revision = transcriptRevision;
   update({ loadingOlder: true });
   try {
     const page = await postAdmiralJson<AdmiralTranscriptPage>(ADMIRAL_API_PATHS.transcript, {
       limit,
       before: earliest,
     });
+    if (revision !== transcriptRevision) return;
     const existingSeqs = new Set(snapshot.transcript.map((e) => e.seq));
     const merged = [
       ...page.entries.filter((e) => !existingSeqs.has(e.seq)),
@@ -1067,9 +1093,10 @@ export async function loadOlderAdmiralTranscript(limit = 50): Promise<void> {
     update({
       transcript: trimmed,
       hasMoreTranscript: page.hasMore,
-      loadingOlder: false,
     });
   } catch {
+    // 다음 요청에서 다시 시도한다.
+  } finally {
     update({ loadingOlder: false });
   }
 }
@@ -1175,7 +1202,9 @@ export async function clearAdmiralTranscript(): Promise<void> {
   if (!deps || !isAdmiralExperimentEnabled()) return;
   try {
     await postAdmiralJson(ADMIRAL_API_PATHS.clear, {});
+    transcriptRevision += 1;
     update({
+      olderReports: [],
       transcript: [],
       hasMoreTranscript: false,
       live: EMPTY_LIVE,
@@ -1340,6 +1369,7 @@ export function getFallbackAdmiralRun() {
 }
 
 registerConnectionSwitchReset("admiral:state", () => {
+  transcriptRevision += 1;
   draft.attachments.dispose({ remoteDiscard: false });
   draft = createAdmiralDraft();
   clearAutoSettle();
