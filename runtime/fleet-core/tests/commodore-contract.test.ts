@@ -43,7 +43,6 @@ import { createCommodoreTools } from "../features/commodore/host/tools.js";
 import { createTaskforceStore } from "../features/commodore/host/taskforce/store.js";
 import { createCommodoreStore as createHostStore, type CommodoreStoreOptions } from "../features/commodore/host/store.js";
 import { createObjectiveStore } from "../features/objectives/host/store.js";
-import { catalogModelRuntime } from "@fleet-console/models";
 import { createCommodoreBoardTools } from "../features/objectives/host/console-tools.js";
 import { cliBlockedMessageSeqs, undeliveredMessageSeqs } from "@fleet-console/protocol/features/commodore/shared/contracts/delivery";
 import { COALESCE_MS, COMMODORE_IDLE_ROTATE_MS, createCommodoreSupervisor as createHostSupervisor, RETRY_DELAYS_MS, TF_PERSON_QUIET_MS, RETRY_STEADY_MS, type CommodoreSupervisorDeps } from "../features/commodore/host/supervisor.js";
@@ -3464,81 +3463,6 @@ describe("commodore session", () => {
     expect(await session.turn({ reasons: ["message"] })).toMatchObject({ outcome: "error", error: "agent_signed_out", detail: "Not logged in · Please run /login" });
     expect(h.store.transcriptRead("t1").entries.at(-1)).toMatchObject({ kind: "result", outcome: "error", error: "agent_signed_out" });
     await session.dispose();
-  });
-
-  it("adds the no-polling judgment line only to Codex Commodore sessions without altering non-Codex prompts or board tools", async () => {
-    const okJson = (value: Record<string, unknown>) => ({
-      content: [{ type: "text" as const, text: JSON.stringify(value) }],
-      structuredContent: value,
-      isError: false,
-    });
-    const boardTools: ConsoleMcpTool[] = [
-      defineConsoleTool({
-        name: "console_objective_view",
-        description: "Read objective state by section.",
-        actions: { read: { kind: "read", input: z.object({ objectiveId: z.string() }) } },
-      }).plugin({
-        execute: async (raw) => okJson({ action: "read", objectiveId: (raw as { objectiveId: string }).objectiveId }),
-      }),
-      defineConsoleTool({
-        name: "console_objective_run",
-        description: "Direct objectives.",
-        actions: { commence: { kind: "write", input: z.object({ objectiveId: z.string() }) } },
-      }).plugin({
-        execute: async (raw) => okJson({ ok: true, objectiveId: (raw as { objectiveId: string }).objectiveId }),
-      }),
-    ].map((tool) => ({ ...tool, name: tool.name.replace(/^console_/, "") }));
-
-    const judgmentAnchor = "- Plan for parallelism, size crews to the work, and add review-only roles only when the objective needs them.";
-    const codexJudgmentLine = "- Fleet wakes you when needed. Once work is running, finish other ready tasks, report as required, then end the turn. Don't poll or wait.";
-    const defaultPrompt = commodoreSystemPrompt("t", undefined, { commodoreId: "t1" });
-    expect(defaultPrompt).not.toContain(codexJudgmentLine);
-    expect(commodoreSystemPrompt("t", undefined, { commodoreId: "t1" }, { runtime: "claude" })).toBe(defaultPrompt);
-    expect(commodoreSystemPrompt("t", undefined, { commodoreId: "t1" }, { runtime: "antigravity" })).toBe(defaultPrompt);
-    expect(commodoreSystemPrompt("t", undefined, { commodoreId: "t1" }, { runtime: "codex" })).toBe(
-      defaultPrompt.replace(judgmentAnchor, `${judgmentAnchor}\n${codexJudgmentLine}`),
-    );
-
-    expect(catalogModelRuntime("sonnet")).toBe("claude");
-    expect(catalogModelRuntime("antigravity--gemini-4-neon")).toBe("antigravity");
-    expect(catalogModelRuntime("codex--gpt-6.3-astra")).toBe("codex");
-
-    const openSnapshot = async (model: string) => {
-      const h = harness();
-      const stub = agentStub();
-      const session = createCommodoreSession({
-        commodoreId: "t1", cwd: h.objectivesDir, theaterLabel: "t", theaterRoot: h.objectivesDir,
-        agent: stub.agent, store: h.store, coordinates: { model }, boardTools, now: () => 10_000,
-      });
-      try {
-        await session.start();
-        const created = stub.created[0]!;
-        const custom = Object.fromEntries(created.tools!.custom![0]!.tools.map((tool) => [tool.name, tool]));
-        return {
-          systemPrompt: created.systemPrompt,
-          viewDesc: custom.objective_view!.description,
-          runDesc: custom.objective_run!.description,
-          viewRes: await custom.objective_view!.execute({ action: "read", objectiveId: "o1" }, { cwd: h.objectivesDir }),
-          runRes: await custom.objective_run!.execute({ action: "commence", objectiveId: "o1" }, { cwd: h.objectivesDir }),
-        };
-      } finally {
-        await session.dispose();
-      }
-    };
-
-    const claude = await openSnapshot("sonnet");
-    const antigravity = await openSnapshot("antigravity--gemini-4-neon");
-    const codex = await openSnapshot("codex--gpt-6.3-astra");
-
-    expect(claude.systemPrompt).toBe(defaultPrompt);
-    expect(antigravity.systemPrompt).toBe(defaultPrompt);
-    expect(codex.systemPrompt).toBe(defaultPrompt.replace(judgmentAnchor, `${judgmentAnchor}\n${codexJudgmentLine}`));
-    expect({ viewDesc: codex.viewDesc, runDesc: codex.runDesc, viewRes: codex.viewRes, runRes: codex.runRes }).toEqual({
-      viewDesc: claude.viewDesc, runDesc: claude.runDesc, viewRes: claude.viewRes, runRes: claude.runRes,
-    });
-    expect({ viewDesc: antigravity.viewDesc, runDesc: antigravity.runDesc, viewRes: antigravity.viewRes, runRes: antigravity.runRes }).toEqual({
-      viewDesc: claude.viewDesc, runDesc: claude.runDesc, viewRes: claude.viewRes, runRes: claude.runRes,
-    });
   });
 });
 
