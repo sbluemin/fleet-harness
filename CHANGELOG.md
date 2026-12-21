@@ -5,6 +5,17 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [1.364.0] - 2026-12-21
+
+### fleet-console
+
+#### Added
+- When a Korean brief cites a completed objective by ID as a source, the Commander can read its retrospective even if another Commodore owns it.
+
+#### Changed
+- Open a task in Admiral's activity panel to focus on its details, assigned Commodores, and report history. Automatic reports now appear there instead of in chat.
+- Left sidebar Commander rows now stay visible when Admiral is enabled; turn on "Hide Commanders in the left sidebar" under Settings > Appearance (off by default) to hide them independently of Admiral.
+
 ## [1.363.0] - 2026-12-20
 
 Release v1.363.0
