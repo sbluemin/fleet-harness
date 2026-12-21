@@ -21,6 +21,8 @@ Alternate baseline and candidate from the first round (for example, A/B, A/B, A/
 
 Check for leftover animated tabs, extra blank tabs at launch and concurrent host builds. Close only your own stale tabs. If you used an exception session, check `agent-browser session list` and [clean up your own sessions](../console-e2e/references/agent-browser.md#cleanup). Defer a contaminated comparison rather than stopping someone else's work. With possible interference, don't attribute small differences to the change: the initial 1.7% GPU time drop in #3275 didn't reproduce.
 
+For memory growth with task history, seed both isolated runs with the same synthetic tasks beyond the suspected limit. Reopen each store from disk and compare the full task count, IDs and each task’s completion and archive state with the seed. Lost history can look like a memory saving. In [#3684](https://github.com/sbluemin/fleet-harness/pull/3684), the store pruned old delegations while retaining all 600 tasks on reload. With history held constant, compare cache entries, listeners or open streams remaining after identical open/close cycles against each run’s idle baseline.
+
 An idle sample once included a fade-out. For a transient overlay, start measuring idle work when both the remaining marker count and the number of pending animation frames for that effect reach zero. For periodic work, mark update frames and judge stutter by their actual frame intervals, not submission counts. In one 60 Hz test, shadows updated every 15 frames; none of 5,568 intervals exceeded 25 ms.
 
 For a [one-off hitch](references/measurement.md#false-leads), record screen entry and the start of sampling separately. Compare the same interval after entry in both runs. If sampling started too late to catch it, that's missing evidence, not an improvement. Judge initial boot stalls separately.
@@ -29,10 +31,14 @@ For steady-state 3D comparisons, wait for the scene to finish loading and check 
 
 For each 3D baseline/target pair, record both runs’ camera view and projection matrices and full rig counts at matched points. The same camera preset can hide a different workload.
 
+In The World, read back the active weather and time of day after loading. Compare the ordered roster of actor–avatar pairs before sampling. Equal counts can hide swapped assignments or a different order. Exclude mismatched samples and repeat with the scenes aligned.
+
 ## Find the cost per event
 
 1. [Measure one interaction](references/measurement.md) against a control. A pooled composer can be present but inert; a dormant panel may have no composer. Check where the keystrokes landed.
 2. Map hot frames to source. Thousands of elements in `UpdateLayoutTree` per key point to invalidation beyond the handler. Remove just the suspect rule or replace the code in the test client and repeat.
 3. Check the shipped change with the same build setup, layout and bench. Compare competing selectors and both directions of a state change (modal open sets a marker; close clears it). An injected experiment alone isn't a fix.
+
+For The World frame drops, include background avatars from the first sample. In [#3690](https://github.com/sbluemin/fleet-harness/pull/3690), a covered Console layer kept rendering. Where available, copy `draws`, `snapshots` and `copies` from `__fleetAdmiralRenderStats` and `__fleetMongleRenderStats` at both ends of the sample. Subtract each starting value from its final value. One offscreen draw can feed several canvases. In an isolated client, count `drawImage` calls by destination canvas to separate covered avatars from the visible sidebar. After narrowing the source (e.g. toggling `experiments.admiral`), restore the scene, hide just the suspect avatar, then show it again. Check whether its copies and slow frames fall and return together.
 
 Stop your samplers, close the test tab or [exception session](../console-e2e/references/agent-browser.md#cleanup) immediately and confirm the original processes stayed up. Report before/after numbers, the causal test and what the separate renderer couldn't reproduce.
