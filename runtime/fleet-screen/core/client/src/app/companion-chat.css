@@ -203,6 +203,12 @@
   -webkit-app-region: no-drag;
 }
 
+.companion-chat-shell > .console-area-popup-root .companion-chat-switcher-menu {
+  /* Leave the draggable drawer title clear. */
+  top: 56px;
+  max-height: min(340px, calc(100dvh - 56px - var(--space-4)));
+}
+
 .companion-chat-switcher-search-wrap {
   flex: none;
   padding: 2px;

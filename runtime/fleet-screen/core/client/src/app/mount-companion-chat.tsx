@@ -9,10 +9,11 @@ import {
   useSyncExternalStore,
   type ComponentProps,
   type MouseEvent as ReactMouseEvent,
+  type ReactNode,
 } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { bindConsoleAreaElement, bindConsoleAreaPopupRoot } from "@fleet-console/ui/console-area";
-import { setPopupLayerFallbackWarning } from "@fleet-console/ui/popup-layer";
+import { PopupPortal, setPopupLayerFallbackWarning } from "@fleet-console/ui/popup-layer";
 import { MODEL_ROSTER_CHANGED_CHANNEL, type ModelRosterTarget } from "@fleet-console/protocol/features/models/shared/models";
 import type { ConsoleCommodoreSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
 import type { CommodoreAsk, CommodoreStateView } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
@@ -1811,6 +1812,26 @@ function buildSwitcherObjectives(
   return out;
 }
 
+function CompanionSwitcherMenu({ overDrawer, label, children }: {
+  readonly overDrawer: boolean;
+  readonly label: string;
+  readonly children: ReactNode;
+}) {
+  const menu = (
+    <div
+      className="companion-chat-switcher-menu"
+      role="listbox"
+      aria-label={label}
+      data-companion-switcher-menu="true"
+      data-modal-open="true"
+    >
+      {children}
+    </div>
+  );
+  // Keep the header inert under the drawer. Only the menu belongs above it.
+  return overDrawer ? <PopupPortal mode="modal">{menu}</PopupPortal> : menu;
+}
+
 function CompanionCommodoreSwitcher({
   connectionId,
   connectionMeta,
@@ -1823,6 +1844,7 @@ function CompanionCommodoreSwitcher({
   locale,
   platform,
   chatOpen,
+  objectiveDrawerOpen = false,
   onSelectCommodore,
   onOpenObjective,
 }: {
@@ -1837,6 +1859,7 @@ function CompanionCommodoreSwitcher({
   readonly locale: CompanionChatLocale;
   readonly platform: CompanionChatPlatform;
   readonly chatOpen: boolean;
+  readonly objectiveDrawerOpen?: boolean;
   readonly onSelectCommodore: (commodoreId: string, displayLabel: string | null, connectionId: string) => void;
   readonly onOpenObjective: (commodoreId: string, objectiveId: string, connectionId: string) => void;
 }) {
@@ -1851,6 +1874,7 @@ function CompanionCommodoreSwitcher({
   const [highlightedIndex, setHighlightedIndex] = useState(0);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const menuOpener = useRef<HTMLElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
@@ -1936,6 +1960,19 @@ function CompanionCommodoreSwitcher({
     setOpen(true);
   }, [items, currentKey]);
 
+  const dismissMenu = useCallback(() => {
+    setOpen(false);
+    setSearchQuery("");
+    const opener = menuOpener.current;
+    if (opener?.isConnected && !opener.closest("[inert]")) {
+      opener.focus({ preventScroll: true });
+    } else if (objectiveDrawerOpen) {
+      document.getElementById("companion-objective-drawer")?.focus({ preventScroll: true });
+    } else {
+      triggerRef.current?.focus({ preventScroll: true });
+    }
+  }, [objectiveDrawerOpen]);
+
   useEffect(() => {
     if (!chatOpen || !canSwitch || typeof window === "undefined") return undefined;
     const onShortcut = (event: KeyboardEvent): void => {
@@ -1944,24 +1981,13 @@ function CompanionCommodoreSwitcher({
         event.preventDefault();
         event.stopPropagation();
         setContextFlyout(null);
-        setOpen((prev) => {
-          if (prev) {
-            setSearchQuery("");
-            triggerRef.current?.focus();
-            return false;
-          }
-          setProfileOpen(false);
-          setSearchQuery("");
-          setFilterMode("all");
-          const idx = items.findIndex((item) => item.key === currentKey);
-          setHighlightedIndex(idx >= 0 ? idx : 0);
-          return true;
-        });
+        if (open) dismissMenu();
+        else openMenu();
       }
     };
     window.addEventListener("keydown", onShortcut, true);
     return () => window.removeEventListener("keydown", onShortcut, true);
-  }, [chatOpen, canSwitch, items, currentKey]);
+  }, [chatOpen, canSwitch, open, dismissMenu, openMenu]);
 
   useEffect(() => {
     if (!chatOpen) {
@@ -1979,12 +2005,12 @@ function CompanionCommodoreSwitcher({
     });
   }, [open, totalSelectableCount]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!open) return;
-    if (searchInputRef.current) {
-      searchInputRef.current.focus({ preventScroll: true });
-    }
-  }, [open]);
+    const active = document.activeElement;
+    menuOpener.current = active instanceof HTMLElement && active !== document.body ? active : null;
+    searchInputRef.current?.focus({ preventScroll: true });
+  }, [open, objectiveDrawerOpen]);
 
   useEffect(() => {
     if (!open || typeof document === "undefined" || typeof window === "undefined") return undefined;
@@ -1998,9 +2024,7 @@ function CompanionCommodoreSwitcher({
       if (event.key === "Escape") {
         event.preventDefault();
         event.stopPropagation();
-        setOpen(false);
-        setSearchQuery("");
-        triggerRef.current?.focus();
+        dismissMenu();
         return;
       }
       if (totalSelectableCount === 0) return;
@@ -2051,7 +2075,7 @@ function CompanionCommodoreSwitcher({
       document.removeEventListener("pointerdown", onPointerDown, true);
       window.removeEventListener("keydown", onKeyDown, true);
     };
-  }, [open, filteredItems, filteredObjectives, totalSelectableCount, highlightedIndex, choose, onOpenObjective]);
+  }, [open, filteredItems, filteredObjectives, totalSelectableCount, highlightedIndex, choose, onOpenObjective, dismissMenu]);
 
   const hasAvatarHeader = Boolean(commodoreId && header);
   if (!hasAvatarHeader && !open) return null;
@@ -2131,13 +2155,7 @@ function CompanionCommodoreSwitcher({
         </>
       ) : null}
       {open ? (
-        <div
-          className="companion-chat-switcher-menu"
-          role="listbox"
-          aria-label={strings.switchCommodoreLabel}
-          data-companion-switcher-menu="true"
-          data-modal-open="true"
-        >
+        <CompanionSwitcherMenu overDrawer={objectiveDrawerOpen} label={strings.switchCommodoreLabel}>
           <div className="companion-chat-switcher-search-wrap">
             <input
               ref={searchInputRef}
@@ -2357,7 +2375,7 @@ function CompanionCommodoreSwitcher({
               </div>
             ) : null}
           </div>
-        </div>
+        </CompanionSwitcherMenu>
       ) : null}
     </div>
   );
@@ -3121,6 +3139,7 @@ function CompanionObjectiveDrawer({
   return (
     <aside
       id="companion-objective-drawer"
+      tabIndex={-1}
       className="companion-objective-drawer"
       aria-label={strings.objectivesDrawerLabel}
       data-companion-objective-drawer="true"
@@ -3370,6 +3389,7 @@ function CompanionCommodoreConversation({
         className="conversation-pill-row companion-chat-pill-row"
         inert={objectiveDrawerOpen || undefined}
         aria-hidden={objectiveDrawerOpen || undefined}
+        data-avatar-occluded={objectiveDrawerOpen || undefined}
       >
         {returnToAdmiral && rosterStore.admirals.get(store) && (
           <button
@@ -3394,6 +3414,7 @@ function CompanionCommodoreConversation({
           locale={locale}
           platform={platform}
           chatOpen={chatOpen}
+          objectiveDrawerOpen={objectiveDrawerOpen}
           onSelectCommodore={onSelectCommodore}
           onOpenObjective={onOpenObjective}
         />
@@ -3418,6 +3439,7 @@ function CompanionCommodoreConversation({
         className="companion-conversation-dock-host"
         inert={objectiveDrawerOpen || undefined}
         aria-hidden={objectiveDrawerOpen || undefined}
+        data-avatar-occluded={objectiveDrawerOpen || undefined}
       >
         <ConversationDockHost.Provider value={dockHostEl}>
           <ContextRailHost scope={railScope} headerSessionId={commodoreId} hidden={mapMode === "map"}>
