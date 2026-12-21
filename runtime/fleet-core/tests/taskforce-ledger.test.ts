@@ -585,9 +585,10 @@ describe("taskforce runtime", () => {
       expect(boomAll.sources.every((entry) => entry.source.id !== taskforceId)).toBe(true);
       // all은 참여한 TF를 같은 응답에서 발견한다.
       const discovered = (await callDirect(b, { target: "all", query: "Alpha" })).structuredContent as {
-        sources: { source: { kind: string; id: string } }[]; results: { seq: number }[];
+        callerCommodoreId: string; sources: { source: { kind: string; id: string } }[]; results: { seq: number }[];
       };
-      expect(discovered.sources.map((entry) => entry.source.id).sort()).toEqual([b, taskforceId].sort());
+      expect(discovered.callerCommodoreId).toBe(b);
+      expect(discovered.sources.map((entry) => entry.source.id).sort()).toEqual(["own", taskforceId].sort());
       expect(discovered.results.map((item) => item.seq)).toEqual([3]);
 
       for (const session of h.sessions) session.finish();

@@ -835,10 +835,12 @@ it("attaches retained prior-turn person and covered taskforce images via objecti
     onTurn = async () => {
       const ownTools = toolsByOwner.get(to)!;
       const searchRes = await ownTools.conversation!.execute({ action: "search", target: "own", query: "사람 사진 1" }, { cwd: dir }) as any;
-      const aroundRes = await ownTools.conversation!.execute({ action: "around", anchor: { source: "own", seq: kept.entry.seq }, before: 0, after: 0 }, { cwd: dir }) as any;
+      const ownHit = searchRes.structuredContent.results[0];
+      const aroundRes = await ownTools.conversation!.execute({ action: "around", anchor: { source: ownHit.source.id, seq: ownHit.seq }, before: 0, after: 0 }, { cwd: dir }) as any;
       const mailSearch = await ownTools.conversation!.execute({ action: "search", target: "own", speaker: "other" }, { cwd: dir }) as any;
       const tfSearch = await ownTools.conversation!.execute({ action: "search", target: "taskforce", taskforceId: tf.state.id, query: "TF 사진" }, { cwd: dir }) as any;
-      const tfAround = await ownTools.conversation!.execute({ action: "around", anchor: { source: tf.state.id, seq: tfEntry.entry.seq }, before: 0, after: 0 }, { cwd: dir }) as any;
+      const tfHit = tfSearch.structuredContent.results[0];
+      const tfAround = await ownTools.conversation!.execute({ action: "around", anchor: { source: tfHit.source.id, seq: tfHit.seq }, before: 0, after: 0 }, { cwd: dir }) as any;
       const objAdd = await ownTools.objective_run!.execute({ action: "add", theaterId: "t1", title: "이전 사진 목표", note: "비교", attachmentIds: [kept.id!] }, { cwd: dir }) as any;
       const objEdit = await ownTools.objective_manage!.execute({ action: "edit", objectiveId: objAdd.structuredContent?.objectiveId, brief: "수정 브리핑", attachmentIds: [kept.id!] }, { cwd: dir }) as any;
       const msgOk = await ownTools.commodores!.execute({ action: "message", to: from, text: "이전 사람 사진 전달", attachmentIds: [kept.id!] }, { cwd: dir }) as any;
@@ -864,10 +866,12 @@ it("attaches retained prior-turn person and covered taskforce images via objecti
     await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
     finish(); await vi.advanceTimersByTimeAsync(1);
     expect(turn2Checks.searchRes.structuredContent.results[0]).toMatchObject({ hasImages: true, attachmentIds: [kept.id] });
+    expect(turn2Checks.aroundRes.structuredContent).toMatchObject({ anchor: { source: { id: "own" }, seq: kept.entry.seq }, anchorFound: true });
     expect(turn2Checks.aroundRes.structuredContent.items[0]).toMatchObject({ hasImages: true, attachmentIds: [kept.id] });
     expect(turn2Checks.mailSearch.structuredContent.results[0]).toMatchObject({ hasImages: true });
     expect(turn2Checks.mailSearch.structuredContent.results[0]).not.toHaveProperty("attachmentIds");
     expect(turn2Checks.tfSearch.structuredContent.results[0]).toMatchObject({ hasImages: true, attachmentIds: [tfImageId] });
+    expect(turn2Checks.tfAround.structuredContent).toMatchObject({ anchor: { source: { id: tf.state.id }, seq: tfEntry.entry.seq }, anchorFound: true });
     expect(turn2Checks.tfAround.structuredContent.items[0]).toMatchObject({ hasImages: true, attachmentIds: [tfImageId] });
     expect(turn2Checks.objAdd).toMatchObject({ isError: false, structuredContent: { ok: true } });
     expect(turn2Checks.objEdit).toMatchObject({ isError: false, structuredContent: { ok: true } });
