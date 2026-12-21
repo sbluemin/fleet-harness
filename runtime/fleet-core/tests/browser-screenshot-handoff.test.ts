@@ -115,6 +115,55 @@ describe("objectiveRecord browser screenshots", () => {
       serving.cleanup();
     }
   });
+
+  it("supports explicit lossless PNG capture (file, inline, and browser_batch) while keeping JPEG default and rejecting invalid formats", async () => {
+    const desktop = createStubDesktop({ layout: { width: 1440, height: 900 } });
+    const service = createService(desktop);
+    const { screenshots } = store();
+    try {
+      const fileSpecs = createBrowserToolSpecs({ service, screenshots });
+      const inlineSpecs = createBrowserToolSpecs({ service, screenshots, screenshotDelivery: "inline" });
+      const fileCapture = fileSpecs.find((spec) => spec.id === "capture")!;
+      const fileBatch = fileSpecs.find((spec) => spec.id === "browser_batch")!;
+      const inlineCapture = inlineSpecs.find((spec) => spec.id === "capture")!;
+      const ctx = { sessionLabel: OBJECTIVE, signal: new AbortController().signal } as never;
+
+      const created = await fileSpecs.find((spec) => spec.id === "tabs_create")!.execute({}, ctx) as { content: { text: string }[] };
+      const { tabId } = JSON.parse(created.content[0]!.text) as { tabId: string };
+
+      const defaultShot = await fileCapture.execute({ tabId }, ctx) as { isError: boolean; content: { type: string; text?: string }[] };
+      expect(defaultShot.isError).toBe(false);
+      expect(defaultShot.content[0]?.text).toMatch(/shot-0001\.jpg$/);
+
+      const pngShot = await fileCapture.execute({ tabId, format: "png" }, ctx) as { isError: boolean; content: { type: string; text?: string }[] };
+      expect(pngShot.isError).toBe(false);
+      expect(pngShot.content[0]?.text).toMatch(/shot-0002\.png$/);
+
+      const inlinePng = await inlineCapture.execute({ tabId, format: "png" }, ctx) as { isError: boolean; content: { type: string; mimeType?: string }[] };
+      expect(inlinePng.isError).toBe(false);
+      expect(inlinePng.content).toContainEqual(expect.objectContaining({ type: "image", mimeType: "image/png" }));
+
+      const batchPng = await fileBatch.execute({ actions: [{ name: "capture", input: { tabId, format: "png" } }] }, ctx) as { isError: boolean; content: { type: string; text?: string }[] };
+      expect(batchPng.isError).toBe(false);
+      expect(batchPng.content.map((b) => b.text ?? "").join("\n")).toMatch(/shot-0003\.png$/);
+
+      const badBatch = await fileBatch.execute({ actions: [{ name: "capture", input: { tabId, format: "webp" } }] }, ctx) as { isError: boolean; content: { type: string; text?: string }[] };
+      expect(badBatch.isError).toBe(true);
+      expect(badBatch.content.map((b) => b.text ?? "").join("\n")).toContain("browser_capture_format_invalid");
+
+      const cdpShots = desktop.cdpCalls.filter((call) => call.method === "Page.captureScreenshot").map((call) => ({ format: call.params.format, quality: call.params.quality }));
+      expect(cdpShots).toEqual([
+        { format: "jpeg", quality: 80 },
+        { format: "png", quality: undefined },
+        { format: "png", quality: undefined },
+        { format: "png", quality: undefined },
+      ]);
+    } finally {
+      service.endAgentSession(OBJECTIVE);
+      await service.dispose();
+      screenshots.cleanup();
+    }
+  });
 });
 
 type StubOptions = {

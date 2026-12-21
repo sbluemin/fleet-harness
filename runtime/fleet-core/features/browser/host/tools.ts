@@ -74,8 +74,15 @@ const callerOf = (context: AgentToolCtx, browserId: string): Caller => {
 type Access = "read" | "write" | "open" | "change" | "none";
 
 type TextBlock = { type: "text"; text: string };
-type BrowserContent = TextBlock | { type: "image"; data: string; mimeType: "image/jpeg" };
+type BrowserCaptureFormat = "jpeg" | "png";
+type BrowserContent = TextBlock | { type: "image"; data: string; mimeType: "image/jpeg" | "image/png" };
 type ToolResult = { content: BrowserContent[]; isError: boolean };
+
+function parseCaptureFormat(value: unknown): BrowserCaptureFormat {
+  if (value === undefined) return "jpeg";
+  if (value === "jpeg" || value === "png") return value;
+  throw new BrowserPolicyError("browser_capture_format_invalid", 'format must be "jpeg" or "png".');
+}
 
 function text(value: unknown, isError = false): ToolResult {
   return { content: [{ type: "text", text: typeof value === "string" ? value : JSON.stringify(value) }], isError };
@@ -232,8 +239,10 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
    * 모델은 이미지를 아예 보지 못한다. 경로는 몇 십 토큰이고 에이전트가 제 손으로 읽을 때 비로소 이미지로
    * 들어가니, 같은 장이 스무 배 넘게 싸면서 더 확실히 닿는다.
    */
-  const screenshotBlock = async (objectiveId: string, tabId: string | null | undefined, signal: AbortSignal, clip?: { x: number; y: number; width: number; height: number }, caller?: Caller): Promise<BrowserContent[]> => {
-    const shot = await service.screenshot(objectiveId, { tabId, clip, format: "jpeg", signal });
+  const screenshotBlock = async (objectiveId: string, tabId: string | null | undefined, signal: AbortSignal, clip?: { x: number; y: number; width: number; height: number }, caller?: Caller, format: BrowserCaptureFormat = "jpeg"): Promise<BrowserContent[]> => {
+    const shot = await service.screenshot(objectiveId, { tabId, clip, format, signal });
+    const mimeType = format === "png" ? "image/png" : "image/jpeg";
+    const ext = format === "png" ? "png" : "jpg";
     const pixelLine = shot.pixels ? `Image ${shot.pixels.width}x${shot.pixels.height} pixels; pixel-to-CSS scale [${shot.width / shot.pixels.width}, ${shot.height / shot.pixels.height}]. Geometry ${shot.geometryVersion}.` : "";
     const viewportLine = `Reported viewport ${shot.viewport.width}x${shot.viewport.height} (${shot.viewport.preset}${shot.viewport.followsPane ? ", follows pane" : ", emulated"}).`;
     const layoutLine = shot.layout ? `Page layout metrics ${shot.layout.width}x${shot.layout.height}.` : "Page layout metrics unavailable.";
@@ -245,10 +254,10 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
     // 끊긴 호출은 파일을 남기지 않는다 — 브라우저를 거두면 이 호출은 그 자리에서 끊기고 회수도 이미 지나갔으므로,
     // 여기서 쓰면 사람이 거둔 페이지의 사본이 디렉터리를 되살리며 남는다. 결과 자체도 어차피 버려진다.
     if (signal.aborted) return [{ type: "text", text: geometry }];
-    if (deps.screenshotDelivery === "inline") return [{ type: "text", text: geometry }, { type: "image", data: shot.data, mimeType: "image/jpeg" }];
+    if (deps.screenshotDelivery === "inline") return [{ type: "text", text: geometry }, { type: "image", data: shot.data, mimeType }];
     try {
       // 사본은 부른 쪽 묶음의 자리에 둔다 — Objective 를 거둘 때 그 Objective 가 찍은 장만 함께 거둔다.
-      const filePath = deps.screenshots.save(caller?.ownerId ?? objectiveId, Buffer.from(shot.data, "base64"), "jpg");
+      const filePath = deps.screenshots.save(caller?.ownerId ?? objectiveId, Buffer.from(shot.data, "base64"), ext);
       return [{ type: "text", text: `${geometry}\nThe image was written to this machine — the same machine you are running on. Read the image file to see it: ${filePath}` }];
     } catch {
       // 앞선 조작은 이미 일어났다 — 실패로 되돌리면 에이전트가 같은 클릭을 되풀이한다. 이 장만 포기하고
@@ -402,9 +411,9 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
     const comparison = plan ? compareActionSnapshots(plan, before, after) : undefined;
     return { content: [{ type: "text", text: JSON.stringify({ input: dispatch, verification, retryInput: false, comparison, ...(sideEffects ? { sideEffects } : {}) }) }, ...await observation(args.observe, objectiveId, args.tabId, signal, caller, { within: args.observe_within as BrowserTarget | undefined, maxChars: typeof args.observe_max_chars === "number" ? args.observe_max_chars : undefined })], isError: false };
   });
-  const capture = spec("capture", `Capture ${deps.screenshotDelivery === "inline" ? "an image" : "a local image file"} with scale, offset and geometry. Optional region [x,y,width,height] in viewport CSS pixels. Verify actions separately.`, {
-    type: "object", properties: { tabId: TAB_ID, region: { type: "array", items: { type: "number" }, minItems: 4, maxItems: 4 } }, additionalProperties: false,
-  }, "read", async (args, objectiveId, signal, caller) => ({ content: await screenshotBlock(objectiveId, args.tabId, signal, args.region ? { x: args.region[0], y: args.region[1], width: args.region[2], height: args.region[3] } : undefined, caller), isError: false }));
+  const capture = spec("capture", `Capture ${deps.screenshotDelivery === "inline" ? "an image" : "a local image file"} with scale, offset and geometry (JPEG by default; pass format="png" for lossless PNG). Optional region [x,y,width,height] in viewport CSS pixels. Verify actions separately.`, {
+    type: "object", properties: { tabId: TAB_ID, region: { type: "array", items: { type: "number" }, minItems: 4, maxItems: 4 }, format: { type: "string", enum: ["jpeg", "png"], description: 'Image format ("jpeg" default; "png" for lossless capture).' } }, additionalProperties: false,
+  }, "read", async (args, objectiveId, signal, caller) => ({ content: await screenshotBlock(objectiveId, args.tabId, signal, args.region ? { x: args.region[0], y: args.region[1], width: args.region[2], height: args.region[3] } : undefined, caller, parseCaptureFormat(args.format)), isError: false }));
 
   const navigate = spec("navigate", "Open an absolute HTTP(S) URL in Fleet Browser, or pass back, forward or reload. A URL creates a tab if none targeted or selected.", {
     type: "object", properties: { url: { type: "string" }, tabId: TAB_ID }, required: ["url"], additionalProperties: false,
