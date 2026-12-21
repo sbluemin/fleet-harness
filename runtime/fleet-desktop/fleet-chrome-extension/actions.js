@@ -865,29 +865,95 @@ async function handleFind(tabId, input) {
 
 async function handleGetPageText(tabId) {
   const res = await runScript(tabId, (maxLen) => {
-    function collect(root, out) {
-      if (!root) return;
-      const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
-      let node = walker.nextNode();
-      while (node) {
-        if (node.nodeType === 1) {
-          const el = node;
-          if (el.tagName === "SCRIPT" || el.tagName === "STYLE" || el.tagName === "NOSCRIPT") {
-            node = walker.nextSibling() || null;
-            continue;
-          }
-          if (el.shadowRoot) collect(el.shadowRoot, out);
-        } else if (node.nodeType === 3) {
-          const t = node.textContent?.trim();
-          if (t) out.push(t);
-        }
-        node = walker.nextNode();
+    const SKIP = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE", "SVG"]);
+    const BLOCK = new Set([
+      "ADDRESS", "ARTICLE", "ASIDE", "BLOCKQUOTE", "DD", "DIV", "DL", "DT",
+      "FIELDSET", "FIGCAPTION", "FIGURE", "FOOTER", "FORM", "H1", "H2", "H3",
+      "H4", "H5", "H6", "HEADER", "HR", "LI", "MAIN", "NAV", "OL", "P", "PRE",
+      "SECTION", "TABLE", "TR", "UL",
+    ]);
+    const hasDisplayNone = (el) => {
+      for (let cur = el; cur && cur.nodeType === 1; cur = cur.parentElement) {
+        if (getComputedStyle(cur).display === "none") return true;
       }
+      return false;
+    };
+    const isVisibleContainer = (el) => {
+      if (hasDisplayNone(el)) return false;
+      const vis = getComputedStyle(el).visibility;
+      return vis !== "hidden" && vis !== "collapse";
+    };
+    const container = Array.from(document.querySelectorAll("article, main")).find(isVisibleContainer) || document.body;
+    if (!container || hasDisplayNone(container)) {
+      return { url: location.href, title: document.title, text: "", truncated: false };
     }
-    const container = document.querySelector("article, main") || document.body;
+
     const parts = [];
-    collect(container, parts);
-    const full = parts.join("\n").replace(/\n{3,}/g, "\n\n");
+    const pushText = (raw, preserveWs) => {
+      if (!raw) return;
+      if (preserveWs) {
+        parts.push(raw);
+        return;
+      }
+      const normalized = raw.replace(/\s+/g, " ");
+      const prev = parts.length > 0 ? parts[parts.length - 1] : "";
+      const cleaned = parts.length === 0 || prev.endsWith("\n") || prev.endsWith(" ")
+        ? normalized.replace(/^ /, "")
+        : normalized;
+      if (cleaned) parts.push(cleaned);
+    };
+
+    const visit = (node, hidden, preserveWs) => {
+      if (!node) return;
+      if (node.nodeType === 3) {
+        if (!hidden) pushText(node.nodeValue || "", preserveWs);
+        return;
+      }
+      if (node.nodeType === 11) {
+        for (const child of node.childNodes) visit(child, hidden, preserveWs);
+        return;
+      }
+      if (node.nodeType !== 1) return;
+      const tag = (node.tagName || "").toUpperCase();
+      if (SKIP.has(tag)) return;
+      const cs = getComputedStyle(node);
+      if (cs.display === "none") return;
+      const elHidden = cs.visibility === "hidden" || cs.visibility === "collapse";
+      if (tag === "BR") {
+        if (!elHidden) parts.push("\n");
+        return;
+      }
+      const ws = cs.whiteSpace || "";
+      const nextPreserveWs = ws
+        ? (ws.startsWith("pre") || ws === "break-spaces")
+        : (preserveWs || tag === "PRE");
+      if (tag === "SLOT") {
+        const assigned = node.assignedNodes ? node.assignedNodes({ flatten: true }) : [];
+        if (assigned.length) {
+          for (const n of assigned) visit(n, elHidden, nextPreserveWs);
+          return;
+        }
+      }
+      const isBlock = !elHidden && (
+        BLOCK.has(tag)
+        || cs.display === "block"
+        || cs.display === "flex"
+        || cs.display === "grid"
+        || cs.display === "list-item"
+        || cs.display === "table-row"
+      );
+      if (isBlock) parts.push("\n");
+      const children = node.shadowRoot ? node.shadowRoot.childNodes : node.childNodes;
+      for (const child of children) visit(child, elHidden, nextPreserveWs);
+      if (isBlock) parts.push("\n");
+    };
+
+    visit(container, false, false);
+    const full = parts.join("")
+      .replace(/\r\n?/g, "\n")
+      .replace(/[ \t]+\n/g, "\n")
+      .replace(/\n{3,}/g, "\n\n")
+      .trim();
     return {
       url: location.href,
       title: document.title,
@@ -1193,20 +1259,128 @@ async function resolvePoint(tabId, input) {
   throw new Error("chrome_arguments_invalid");
 }
 
+const NAMED_KEYS = Object.assign(Object.create(null), {
+  return: { key: "Enter", code: "Enter", keyCode: 13, text: "\r" },
+  enter: { key: "Enter", code: "Enter", keyCode: 13, text: "\r" },
+  tab: { key: "Tab", code: "Tab", keyCode: 9 },
+  escape: { key: "Escape", code: "Escape", keyCode: 27 },
+  esc: { key: "Escape", code: "Escape", keyCode: 27 },
+  backspace: { key: "Backspace", code: "Backspace", keyCode: 8 },
+  delete: { key: "Delete", code: "Delete", keyCode: 46 },
+  space: { key: " ", code: "Space", keyCode: 32, text: " " },
+  up: { key: "ArrowUp", code: "ArrowUp", keyCode: 38 },
+  down: { key: "ArrowDown", code: "ArrowDown", keyCode: 40 },
+  left: { key: "ArrowLeft", code: "ArrowLeft", keyCode: 37 },
+  right: { key: "ArrowRight", code: "ArrowRight", keyCode: 39 },
+  arrowup: { key: "ArrowUp", code: "ArrowUp", keyCode: 38 },
+  arrowdown: { key: "ArrowDown", code: "ArrowDown", keyCode: 40 },
+  arrowleft: { key: "ArrowLeft", code: "ArrowLeft", keyCode: 37 },
+  arrowright: { key: "ArrowRight", code: "ArrowRight", keyCode: 39 },
+  home: { key: "Home", code: "Home", keyCode: 36 },
+  end: { key: "End", code: "End", keyCode: 35 },
+  pageup: { key: "PageUp", code: "PageUp", keyCode: 33 },
+  pagedown: { key: "PageDown", code: "PageDown", keyCode: 34 },
+  page_up: { key: "PageUp", code: "PageUp", keyCode: 33 },
+  page_down: { key: "PageDown", code: "PageDown", keyCode: 34 },
+  insert: { key: "Insert", code: "Insert", keyCode: 45 },
+  f1: { key: "F1", code: "F1", keyCode: 112 },
+  f2: { key: "F2", code: "F2", keyCode: 113 },
+  f3: { key: "F3", code: "F3", keyCode: 114 },
+  f4: { key: "F4", code: "F4", keyCode: 115 },
+  f5: { key: "F5", code: "F5", keyCode: 116 },
+  f6: { key: "F6", code: "F6", keyCode: 117 },
+  f7: { key: "F7", code: "F7", keyCode: 118 },
+  f8: { key: "F8", code: "F8", keyCode: 119 },
+  f9: { key: "F9", code: "F9", keyCode: 120 },
+  f10: { key: "F10", code: "F10", keyCode: 121 },
+  f11: { key: "F11", code: "F11", keyCode: 122 },
+  f12: { key: "F12", code: "F12", keyCode: 123 },
+  minus: { key: "-", code: "Minus", keyCode: 189, text: "-" },
+  plus: { key: "+", code: "Equal", keyCode: 187, text: "+" },
+  equal: { key: "=", code: "Equal", keyCode: 187, text: "=" },
+  comma: { key: ",", code: "Comma", keyCode: 188, text: "," },
+  period: { key: ".", code: "Period", keyCode: 190, text: "." },
+  slash: { key: "/", code: "Slash", keyCode: 191, text: "/" },
+  semicolon: { key: ";", code: "Semicolon", keyCode: 186, text: ";" },
+  apostrophe: { key: "'", code: "Quote", keyCode: 222, text: "'" },
+  bracketleft: { key: "[", code: "BracketLeft", keyCode: 219, text: "[" },
+  bracketright: { key: "]", code: "BracketRight", keyCode: 221, text: "]" },
+  backslash: { key: "\\", code: "Backslash", keyCode: 220, text: "\\" },
+  grave: { key: "`", code: "Backquote", keyCode: 192, text: "`" },
+  hangulmode: { key: "HangulMode", code: "Lang1", keyCode: 21 },
+  hanjamode: { key: "HanjaMode", code: "Lang2", keyCode: 25 },
+});
+
+const MAC_EDIT_COMMANDS = Object.assign(Object.create(null), {
+  a: "selectAll",
+  c: "copy",
+  v: "paste",
+  x: "cut",
+});
+
+function singleKeyDescriptor(char, shift) {
+  const upper = char.toUpperCase();
+  if (/^[a-z]$/i.test(char)) {
+    const key = shift ? upper : char.toLowerCase();
+    return { key, code: `Key${upper}`, keyCode: upper.charCodeAt(0), text: key };
+  }
+  if (/^[0-9]$/.test(char)) {
+    return { key: char, code: `Digit${char}`, keyCode: char.charCodeAt(0), text: char };
+  }
+  return { key: char, code: "", keyCode: 0, text: char };
+}
+
+function macEditCommand(key, mods) {
+  if (!mods.meta || mods.ctrl || mods.alt) return undefined;
+  const lower = key.toLowerCase();
+  if (lower === "z") return mods.shift ? "redo" : "undo";
+  return Object.hasOwn(MAC_EDIT_COMMANDS, lower) ? MAC_EDIT_COMMANDS[lower] : undefined;
+}
+
 function keyChordToCdp(chord) {
-  const parts = String(chord ?? "").split("+").map((s) => s.trim()).filter(Boolean);
-  let modifiers = 0;
-  let mainKey = parts.pop() ?? "";
+  if (typeof chord !== "string") return null;
+  const parts = chord.split("+").map((s) => s.trim()).filter(Boolean);
+  if (parts.length === 0) return null;
+  const mods = { alt: false, ctrl: false, meta: false, shift: false };
+  const mainKey = parts.pop() ?? "";
   for (const m of parts) {
     const l = m.toLowerCase();
-    if (l === "alt" || l === "option") modifiers |= 1;
-    else if (l === "ctrl" || l === "control") modifiers |= 2;
-    else if (l === "meta" || l === "cmd" || l === "command" || l === "super") modifiers |= 4;
-    else if (l === "shift") modifiers |= 8;
+    if (l === "alt" || l === "option") mods.alt = true;
+    else if (l === "ctrl" || l === "control") mods.ctrl = true;
+    else if (l === "meta" || l === "cmd" || l === "command" || l === "super") mods.meta = true;
+    else if (l === "shift") mods.shift = true;
+    else return null;
   }
-  const map = { return: "Enter", enter: "Enter", esc: "Escape", escape: "Escape", tab: "Tab", space: " ", backspace: "Backspace", delete: "Delete" };
-  const key = map[mainKey.toLowerCase()] ?? mainKey;
-  return { key, modifiers };
+  const lower = mainKey.toLowerCase();
+  const named = Object.hasOwn(NAMED_KEYS, lower) ? NAMED_KEYS[lower] : undefined;
+  const descriptor = named ?? (mainKey.length === 1 ? singleKeyDescriptor(mainKey, mods.shift) : null);
+  if (!descriptor) return null;
+  const modifiers = (mods.alt ? 1 : 0) | (mods.ctrl ? 2 : 0) | (mods.meta ? 4 : 0) | (mods.shift ? 8 : 0);
+  const text = mods.ctrl || mods.meta || mods.alt ? undefined : descriptor.text;
+  const command = macEditCommand(descriptor.key, mods);
+  return {
+    key: descriptor.key,
+    code: descriptor.code,
+    windowsVirtualKeyCode: descriptor.keyCode,
+    nativeVirtualKeyCode: descriptor.keyCode,
+    modifiers,
+    ...(text !== undefined ? { text, unmodifiedText: text } : {}),
+    ...(command ? { commands: [command] } : {}),
+  };
+}
+
+async function dispatchKeyChord(tabId, chord) {
+  const params = keyChordToCdp(chord);
+  if (!params) throw new Error("chrome_key_invalid");
+  const { text, unmodifiedText, commands, ...common } = params;
+  await cdpSend(tabId, "Input.dispatchKeyEvent", {
+    ...common,
+    type: text !== undefined ? "keyDown" : "rawKeyDown",
+    ...(text !== undefined ? { text, unmodifiedText } : {}),
+    ...(commands ? { commands } : {}),
+  });
+  await cdpSend(tabId, "Input.dispatchKeyEvent", { ...common, type: "keyUp" });
+  return { key: common.key, modifiers: common.modifiers };
 }
 
 async function handleComputer(tabId, input, hooks) {
@@ -1276,16 +1450,19 @@ async function handleComputer(tabId, input, hooks) {
   }
 
   if (action === "type") {
-    const text = String(input.text ?? "");
+    const text = typeof input.text === "string" ? input.text : "";
     if (!text) throw new Error("chrome_arguments_invalid");
-    await cdpSend(tabId, "Input.insertText", { text });
+    const parts = text.split(/\r\n|\r|\n/);
+    for (let i = 0; i < parts.length; i += 1) {
+      if (parts[i]) await cdpSend(tabId, "Input.insertText", { text: parts[i] });
+      if (i < parts.length - 1) await dispatchKeyChord(tabId, "Return");
+    }
     return { ok: true, action, length: text.length };
   }
 
   if (action === "key") {
-    const { key, modifiers } = keyChordToCdp(input.text);
-    await cdpSend(tabId, "Input.dispatchKeyEvent", { type: "keyDown", key, modifiers });
-    await cdpSend(tabId, "Input.dispatchKeyEvent", { type: "keyUp", key, modifiers });
+    if (typeof input.text !== "string" || !input.text.trim()) throw new Error("chrome_arguments_invalid");
+    const { key, modifiers } = await dispatchKeyChord(tabId, input.text);
     return { ok: true, action, key, modifiers };
   }
 
