@@ -185,6 +185,7 @@ function assertGlobalSettingsState(value: unknown, status: number): GlobalSettin
     lightMotion: payload.lightMotion ?? (payload.reduceMotion === true || payload.calmAvatars === true),
     avatarFuzz: sanitizeAvatarFuzz(payload.avatarFuzz) ?? DEFAULT_AVATAR_FUZZ,
     sidebarCommanderAvatar: payload.sidebarCommanderAvatar !== false,
+    sidebarHideCommanders: payload.sidebarHideCommanders === true,
     // 구서버 응답에는 없다 — 대화 폭의 기본은 가운데 칸을 채우는 `full`이다.
     commodoreChatWidth: sanitizeCommodoreChatWidth(payload.commodoreChatWidth) ?? "full",
     // 키 없음·손상값은 null이다 — "저장된 적 없음"과 명시 저장을 구분한다.

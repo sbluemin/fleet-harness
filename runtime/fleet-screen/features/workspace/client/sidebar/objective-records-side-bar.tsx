@@ -60,6 +60,7 @@ import { anchorElementAt, scrollMovesAnchor } from "../anchored-scroll-dismissal
 import { useConversationSubject } from "../conversation/conversation-slots.js";
 import { closeConversationSurface, useConversationSurface } from "../conversation/conversation-surface-store.js";
 import { ADMIRAL_SURFACE_ID, openAdmiralConversation, useAdmiralExperimentEnabled } from "../../../admiral/client/index.js";
+import { useDeviceDisplaySettingsStore } from "../../../settings/client/global-settings-store.js";
 import { COMMODORE_SURFACE_ID } from "../../../commodore/client/commodore-conversation-nav.js";
 import { isCurrentObjectivePanelDrawerLayout, isObjectivePanelVisible, useObjectivePanelState } from "../../../commodore/client/commodore-objective-panel-store.js";
 import { openObjectiveDetail } from "../../../objectives/client/unified-detail-nav.js";
@@ -185,6 +186,7 @@ export function ObjectiveRecordsSideBar({
   const width = compact ? sideBar.compactWidth : widthCap === undefined ? sideBar.width : Math.min(sideBar.width, widthCap);
   const surface = useConversationSurface();
   const expandedCommanders = useCommanderExpanded();
+  const hideSidebarCommanders = useDeviceDisplaySettingsStore().state?.sidebarHideCommanders === true;
   const sidebarSections = useCommodoreSidebarSections();
   const unified = useUnifiedSidebar();
   const activeServerStore = useOptionalActiveServerStore();
@@ -463,6 +465,7 @@ export function ObjectiveRecordsSideBar({
   const reselectCommodoreInConsole = (commodoreId: string) => {
     if (stageOverlayOpen) return;
     if (commodoreId !== owningCommodoreId) return;
+    if (hideSidebarCommanders) return;
     if (isCommodoreConversationActive() && !isCommodoreConversationOpen(commodoreId)) {
       ensureCommanderExpanded(commodoreId);
       return;
@@ -596,7 +599,7 @@ export function ObjectiveRecordsSideBar({
         menuTarget={frame.menuTarget} onPointerDragStart={frame.onPointerDragStart} />;
     },
     renderCommanders: (row) => {
-      if (admiralEnabled || row.commodoreId.startsWith("taskforce:")) return null;
+      if (hideSidebarCommanders || row.commodoreId.startsWith("taskforce:")) return null;
       const expanded = expandedCommanders.has(row.commodoreId);
       const selected = selectedObjectiveFor(row.commodoreId);
       return expanded ? <div className="side-bar-commander-list" data-keep-objective-active="">
@@ -810,8 +813,8 @@ export function ObjectiveRecordsSideBar({
           const commanderRecords = objectiveRecords.filter((objectiveRecord) => objectiveRecord.commodoreId === theater.id);
           const waitingCount = countAwaitingObjectiveRecords(commanderRecords, objectiveRecordRuntime);
           // 사령관 섹션의 지휘관 목록 펼침 — 펼침 묶음은 사령관을 옮길 때 정해진다. 접힌 섹션은 마운트하지 않는다.
-          // 아바타만 서는 좁은 열이나 제독 활성화 상태에서는 목록을 두지 않는다 — 창을 넓히거나 제독을 끄면 저장된 펼침대로 돌아온다.
-          const sectionExpanded = !compact && !admiralEnabled && expandedCommanders.has(theater.id);
+          // 아바타만 서는 좁은 열이나 지휘관 숨김 설정에서는 목록을 두지 않는다 — 창을 넓히거나 숨김을 끄면 저장된 펼침대로 돌아온다.
+          const sectionExpanded = !compact && !hideSidebarCommanders && expandedCommanders.has(theater.id);
           // 가운데 채팅이 가리키는 지휘관 — 왼쪽 목록이 이 선택을 말한다.
           const selectedCommanderId = selectedObjectiveFor(theater.id);
           return (
