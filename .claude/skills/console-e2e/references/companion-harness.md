@@ -1,5 +1,7 @@
 # Companion without a Desktop launch
 
+This harness exercises the actor overlay with a fake host. For the shared Admiral screen, keyboard switcher or window frame, see [Companion chat in Electron](desktop.md#companion-chat).
+
 From the worktree root run `pnpm --dir runtime/fleet-desktop exec vite --config vite.screen.config.ts --host 127.0.0.1 --port 41753 --strictPort`. Open `http://127.0.0.1:41753/companion-harness/` in a [new Fleet Browser tab](fleet-browser.md). No Console or login needed. The two-round replay needs a [pre-load script](agent-browser.md#open-with-instrumentation) and its own Chrome flags. It launches headless and closes its session on exit. Set a five-minute idle timeout with `AGENT_BROWSER_IDLE_TIMEOUT_MS=300000 node runtime/fleet-desktop/scripts/check-companion-harness-replay.mjs --url http://127.0.0.1:41753/companion-harness/`.
 
 - Reset: Puff is idle and Cloud moves. Click Cloud itself, then empty space. Expect just one `companion-b` selection request. Passthrough isn't selection.
