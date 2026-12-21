@@ -1,6 +1,5 @@
-import { offerCompanionDraft, type CapturedDraft, type IncomingDraft } from "../../execution/client/composer-primitives/companion-draft.js";
 import { openCommodoreConversation, openCommodoreMap, openCommodoreTheaterSettings } from "./commodore-conversation-nav.js";
-import { ConfirmDialog, PlusGlyph } from "@fleet-console/ui/react";
+import { PlusGlyph } from "@fleet-console/ui/react";
 import { ComposerAttachmentMenu } from "./composer-attachment-menu.js";
 import { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
 import { SentBubbleContext } from "../../execution/client/composer-primitives/sent-bubble.js";
@@ -36,7 +35,7 @@ import { commanderByJudgment, commanderCoordinates, commanderValue, CommodoreCoo
 import { ENDED_ASK_CODES } from "./commodore-ask.js";
 import { type CommodoreDecisionDock } from "./commodore-person-inbox.js";
 import { CommodoreMentionGlyph } from "./commodore-glyphs.js";
-import { canAppendReferences, CommodoreReferenceInput, fromInlineRef, outgoingReference, type CommodoreReference, type CommodoreReferenceInputHandle, type CommodoreReferenceInputProps } from "./commodore-reference-input.js";
+import { canAppendReferences, CommodoreReferenceInput, outgoingReference, type CommodoreReference, type CommodoreReferenceInputHandle, type CommodoreReferenceInputProps } from "./commodore-reference-input.js";
 import { clockTime, nextRoutineWord } from "./commodore-header.js";
 import { CommodoreRoutines } from "./commodore-routines.js";
 import {
@@ -357,7 +356,6 @@ export function CommodoreClearButton({ t, theaterId, variant = "sheet", onFail, 
 }
 
 interface CommodoreComposerDraft {
-  readonly incoming?: IncomingDraft | null;
   /** 본문 — 지휘관 참조 토큰 자리마다 표식 글자 하나(`commodore-reference-input.tsx`). */
   readonly text: string;
   /** 본문 속 지휘관 참조 — 표식 글자가 나온 순서. */
@@ -484,7 +482,6 @@ function createCommodoreDraftsBucket(server: ServerStore | null): CommodoreDraft
 function disposeCommodoreDraftsBucket(bucket: CommodoreDraftsBucket): void {
   const disposedIds = [...bucket.drafts.keys()];
   for (const draft of bucket.drafts.values()) {
-    draft.read().incoming?.finish(false);
     draft.attachments.dispose({ remoteDiscard: false });
   }
   bucket.drafts.clear();
@@ -512,7 +509,6 @@ export function disposeCommodoreDraft(theaterId: string, server?: ServerStore | 
   if (!bucket) return;
   const draft = bucket.drafts.get(theaterId);
   if (draft) {
-    draft.read().incoming?.finish(false);
     draft.attachments.dispose({ remoteDiscard: false });
     bucket.drafts.delete(theaterId);
   }
@@ -551,34 +547,6 @@ function commodoreDraft(
   let draft = bucket.drafts.get(theaterId);
   if (!draft) { draft = createCommodoreDraft(port, limits); bucket.drafts.set(theaterId, draft); }
   return draft;
-}
-
-/** 첨부·인용이 없는 본문과 참조만 넘긴다. 확인 사이에 다시 쓴 같은 문자열도 새 초안이다. */
-export function captureCommodoreDraft(server: ServerStore, id: string): CapturedDraft | undefined {
-  const bucket = resolveDraftsBucket(server);
-  const draft = bucket.drafts.get(id);
-  if (!draft) return;
-  const current = draft.read();
-  const plain = () => !draft.attachments.read().items.length && !draft.quotes.read().length && !bucket.inbox.get(id)?.length;
-  if (!current.text.trim() || current.text.length > 131072 || current.sending || !plain()) return;
-  return {
-    text: current.text,
-    references: current.references.map((ref) => ({
-      id: ref.id, label: ref.title, kind: ref.kind ?? "objective",
-      ...(ref.kind === "peerObjective" ? { commodoreId: ref.commodoreId } : {}),
-    })),
-    accepted() {
-      if (bucket.drafts.get(id) !== draft || draft.read() !== current || !plain()) return;
-      draft.update({ text: "", references: [], textRevision: current.textRevision + 1, budgetNotice: null });
-    },
-  };
-}
-
-/** 화면 전환과 입력창 마운트 사이에는 해당 서버·사령관의 메모리에만 보관한다. */
-export function receiveCommodoreDraft(server: ServerStore, id: string, offer: IncomingDraft): void {
-  const draft = commodoreDraft(id, undefined, undefined, server);
-  if (offer.objectiveId) return offer.finish(false);
-  offerCompanionDraft(draft, offer);
 }
 
 function subscribeCommodoreDraftFocus(
@@ -756,7 +724,7 @@ function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running
   const accent = isTaskforce ? taskforceAccent : avatarAccent;
   const ct = composerT(commodoreLanguage());
   const draft = commodoreDraft(storageKey, attachmentPort, attachmentLimits, server);
-  const { text, references, sending, budgetNotice, incoming } = useSyncExternalStore(draft.subscribe, draft.read, draft.read);
+  const { text, references, sending, budgetNotice } = useSyncExternalStore(draft.subscribe, draft.read, draft.read);
   // CLI 문은 사령관 1:1 대화만 세운다 — TaskForce·Inbox의 같은 캡슐은 이번 범위 밖이다.
   const cli = useCommodoreCliStatus(theaterId, cliGate, cliFailure, cliModel);
   const cliBlocked = cliGate && cliGateBlocks(cli.status);
@@ -781,38 +749,6 @@ function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running
   const inputRef = useRef<CommodoreReferenceInputHandle | null>(null);
   const capsuleRef = useRef<HTMLDivElement>(null);
   const beginSend = useContext(SentBubbleContext);
-  const receiving = cliGate && !isTaskforce && draftKey === undefined ? incoming : null;
-  const conflict = !!(text || references.length || attachments.length || quotes.length);
-  const acceptDraft = (confirmed: boolean) => {
-    if (!receiving || draft.read().incoming !== receiving) return;
-    const current = draft.read();
-    if (server !== getActiveServer() || server?.connection.status.get() !== "open"
-      || current.sending || composing.current || Date.now() >= receiving.expiresAt) return receiving.finish(false);
-    if (!confirmed && (current.text || current.references.length || draft.attachments.read().items.length || draft.quotes.read().length)) return;
-    const additions: CommodoreReference[] = [];
-    for (const reference of receiving.references ?? []) {
-      const addition = fromInlineRef(reference);
-      if (!addition) return receiving.finish(false);
-      additions.push(addition);
-    }
-    const combined = [...current.references, ...additions];
-    if (!canAppendReferences(combined)) {
-      receiving.finish(false);
-      setBudgetNotice(t("commodore.draft.incompatible"));
-      return;
-    }
-    draft.update({
-      references: combined,
-      text: current.text ? `${current.text}\n\n${receiving.text}` : receiving.text,
-      textRevision: current.textRevision + 1,
-      budgetNotice: null,
-    });
-    receiving.finish(true);
-    inputRef.current?.focus({ preventScroll: true });
-  };
-  useEffect(() => {
-    if (receiving && !conflict) acceptDraft(false);
-  }, [receiving, conflict]);
 
   // 결정 한 줄의 「범위 넓히기」가 이 입력창의 글을 한마디로 가져간다 — 읽기·비우기·초점의 손잡이만 맡긴다.
   useEffect(() => {
@@ -1063,13 +999,6 @@ function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running
     {cliGate && cli.status ? <CommodoreCliGate t={t} status={cli.status} checking={cli.checking} recheck={cli.recheck} /> : null}
     {decisionShell && decisionDock ? <div className="commodore-decision-shell" role="region" aria-label={t("commodore.decision.region")}>{decisionDock.card}{decisionDock.line}</div> : null}
     {capsule}
-    {receiving && conflict ? <ConfirmDialog
-      question={t("commodore.draft.question")}
-      cancelLabel={t("commodore.draft.cancel")}
-      confirmLabel={t("commodore.draft.append")}
-      onCancel={() => receiving.finish(false)}
-      onConfirm={() => acceptDraft(true)}
-    /> : null}
     {clear.armed ? <p className="objectives-commodore-clear-confirm" role="status">{t("commodore.clear.enterConfirm")}</p> : null}
     {active ? null : <p id={`objectives-commodore-composer-idle-${theaterId}`} className="objectives-commodore-hint objectives-commodore-composer-idle">{t("commodore.composer.idle")}</p>}
     </>

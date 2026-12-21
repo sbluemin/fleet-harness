@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import type { Display, Screen } from "electron";
 
 import {
@@ -164,7 +163,6 @@ export interface CompanionControllerDeps {
     objectiveId?: string,
     connectionId?: string,
     screen?: { readonly surface: CompanionMainWindowSurface; readonly section?: CompanionModelsSection },
-    draft?: CompanionFocusTarget["draft"],
     askId?: string,
   ) => void | Promise<unknown>;
   readonly getMainWindowBounds?: () => CompanionBounds | null;
@@ -220,8 +218,7 @@ export interface CompanionController {
   listDisplays(): readonly { readonly id: number; readonly label: string; readonly active: boolean }[];
   selectDisplay(displayId: number): { readonly ok: true };
   closeChat(): { readonly ok: true };
-  openMainWindow(input?: CompanionOpenMainWindowInput): Promise<{ readonly ok: true; readonly draftAccepted?: boolean }>;
-  finishDraft(id: string, accepted: boolean): void;
+  openMainWindow(input?: CompanionOpenMainWindowInput): Promise<{ readonly ok: true }>;
   isChatWebContents(contents: unknown): boolean;
   setMainWindowVisible(visible: boolean): void;
   setHomeConnectionId(connectionId: string | null): void;
@@ -652,12 +649,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   let lastCursorMovedAtMs = 0;
 
   let chatWindow: CompanionChatWindowLike | null = null;
-  let pendingDraft: { id: string; finish: (accepted: boolean) => void } | null = null;
   // 이 창의 메모리가 미전송 초안의 원본이다. 콘솔 복귀 때 숨기고 비활성화·종료 때만 해제한다.
   let retainDraftWindow = false;
-  const finishDraft = (id: string, accepted: boolean) => {
-    if (pendingDraft?.id === id) pendingDraft.finish(accepted);
-  };
   let chatContents: BridgeWebContents | null = null;
   let detachChatBridge: (() => void) | null = null;
   let chatLoaded = false;
@@ -1131,7 +1124,6 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   };
 
   const destroyChatWindow = (): void => {
-    pendingDraft?.finish(false);
     retainDraftWindow = false;
     const target = chatWindow;
     const contents = chatContents;
@@ -2125,8 +2117,6 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       return { ok: true };
     },
 
-    finishDraft,
-
     async openMainWindow(input?: CompanionOpenMainWindowInput) {
       const targetConnectionId = input?.connectionId !== undefined
         ? resolveAllowedConnectionId(input.connectionId)
@@ -2143,36 +2133,6 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       const screen = input?.surface !== undefined
         ? { surface: input.surface, ...(input.section !== undefined ? { section: input.section } : {}) }
         : undefined;
-      if (input?.draftText) {
-        if (!targetConnectionId || !input.commodoreId || input.commodoreId !== selectedCommodoreId
-          || input.objectiveId !== input.draftObjectiveId || input.surface || targetConnectionId !== selectedConnectionId || !chatOpen || pendingDraft) {
-          return { ok: true, draftAccepted: false };
-        }
-        retainDraftWindow = true;
-        const id = randomUUID();
-        const timeout = 120_000;
-        const expiresAt = Date.now() + timeout;
-        const result = new Promise<boolean>((resolve) => {
-          const finish = (accepted: boolean) => {
-            if (pendingDraft?.id !== id) return;
-            clearTimeout(timer);
-            pendingDraft = null;
-            resolve(accepted && Date.now() < expiresAt);
-          };
-          const timer = setTimeout(() => finish(false), timeout);
-          pendingDraft = { id, finish };
-        });
-        try {
-          await deps.showMainWindow(input.commodoreId, input.objectiveId, targetConnectionId, undefined, {
-            id, text: input.draftText, expiresAt,
-            ...(input.draftObjectiveId ? { objectiveId: input.draftObjectiveId } : {}),
-            ...(input.draftReferences ? { references: input.draftReferences } : {}),
-          });
-        } catch {
-          finishDraft(id, false);
-        }
-        return { ok: true, draftAccepted: await result };
-      }
       if (input?.askId) {
         if (!targetConnectionId || targetConnectionId !== selectedConnectionId
           || !input.commodoreId || input.commodoreId !== selectedCommodoreId || !chatOpen) return { ok: true };
@@ -2180,7 +2140,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         retainDraftWindow = true;
       }
       const showCall = input?.askId && targetConnectionId
-        ? deps.showMainWindow(input.commodoreId, undefined, targetConnectionId, undefined, undefined, input.askId)
+        ? deps.showMainWindow(input.commodoreId, undefined, targetConnectionId, undefined, input.askId)
         : screen
         ? deps.showMainWindow(input?.commodoreId, input?.objectiveId, passConnectionId ? targetConnectionId : undefined, screen)
         : passConnectionId

@@ -740,7 +740,6 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       "companion.closeChat",
       "companion.cycleAttention",
       "companion.enter",
-      "companion.finishDraft",
       "companion.gatherToEdge",
       "companion.getState",
       "companion.openExternal",
@@ -1561,7 +1560,6 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       displayLabel: "Bori",
     });
     await callAction("companion.closeChat", {});
-    await callAction("companion.finishDraft", { id: "f2878677-5f2f-4c08-859f-06731367fe32", accepted: false });
     await callAction("companion.openMainWindow", { commodoreId: "f2878677-5f2f-4c08-859f-06731367fe32" });
     bridge.emit("companion.stateChanged", {
       enabled: true,

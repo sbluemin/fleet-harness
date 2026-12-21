@@ -1903,7 +1903,10 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
       origin: null,
       consultations: [],
       decisions: [],
-      personHolds: [],
+      personHolds: [{
+        target: "criteria", reason: "Confirm the remote checks", at: 1_700_000_022_000,
+        by: { kind: "commodore", commodoreId: COMMODORE_B }, requestId: null, settled: null,
+      }],
       commenced: false,
       removed: null,
       merged: [],
@@ -2625,7 +2628,7 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
     expect(criterionAddCalls).toHaveLength(0);
   });
 
-  it("deriveObjectiveSignal projects commenced objectives (even when commander.started is false) as active and non-hold criteriaProposals as attention", () => {
+  it("keeps commenced objectives active without calling the person for Commodore work", () => {
     const base: Objective = {
       commodoreId: COMMODORE_A,
       id: "obj-sig-1",
@@ -2677,7 +2680,7 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
       criteriaProposals: [{ id: "p-1", kind: "add", text: "Non-hold criterion" }],
     }])).toEqual({
       hasActiveObjective: false,
-      hasObjectiveAttention: true,
+      hasObjectiveAttention: false,
       objectiveWorkStep: null,
     });
 
@@ -2690,14 +2693,13 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
       objectiveWorkStep: null,
     });
 
-    // D2 (CA-3): Unanswered consult_ask alone triggers attention; answered consultation clears it.
     expect(deriveObjectiveSignal([{
       ...base,
       commenced: false,
       consultations: [{ id: "c-1", question: "Need decision", at: 1_700_000_010_000, by: "commander" }],
     }])).toEqual({
       hasActiveObjective: false,
-      hasObjectiveAttention: true,
+      hasObjectiveAttention: false,
       objectiveWorkStep: null,
     });
     expect(deriveObjectiveSignal([{

@@ -587,7 +587,7 @@ describe("desktop companion 3D actors", () => {
     source.dispose();
   });
 
-  it("projects active objective workStep and review/hold attention onto companion actors in real time", async () => {
+  it("projects active work and calls for review only after a live handoff to the person", async () => {
     const encoder = new TextEncoder();
     const sse: { push: ((chunk: string) => void) | null; close: (() => void) | null } = {
       push: null,
@@ -684,23 +684,31 @@ describe("desktop companion 3D actors", () => {
       expect(actor?.needsAttention).toBe(false);
     });
 
-    // Live SSE objective update to awaitingReview flips actor to decision + needsAttention.
     await vi.waitFor(() => {
       expect(sse.push).not.toBeNull();
     });
-    sse.push!(
+    const sendReview = (personHolds: Objective["personHolds"]) => sse.push!(
       `event: ${OBJECTIVE_CHANNEL}\n`
         + `data: ${JSON.stringify({
           op: "update",
           objectiveId: "obj-1",
           commodoreId: "comm-obj-1",
-          objective: makeObjective({ planning: false, awaitingReview: true }),
+          objective: makeObjective({ planning: false, awaitingReview: true, personHolds }),
         })}\n\n`,
     );
+    sendReview([]);
     await vi.waitFor(() => {
-      const actor = source.getActors()[0];
-      expect(actor?.state).toBe("decision");
-      expect(actor?.needsAttention).toBe(true);
+      expect(source.getActors()[0]).toMatchObject({ state: "idle", needsAttention: false });
+      expect(source.getWaitingActions("home-1", summary.commodoreId)).toHaveLength(0);
+    });
+
+    sendReview([{
+      target: "review", reason: "Choose a direction", at: 1_700_000_010_000,
+      by: { kind: "commodore", commodoreId: summary.commodoreId }, requestId: null, settled: null,
+    }]);
+    await vi.waitFor(() => {
+      expect(source.getActors()[0]).toMatchObject({ state: "decision", needsAttention: true });
+      expect(source.getWaitingActions("home-1", summary.commodoreId)).toMatchObject([{ mode: "objectives", id: "obj-1" }]);
     });
 
     // Removing the objective returns the idle commodore back to idle state.
