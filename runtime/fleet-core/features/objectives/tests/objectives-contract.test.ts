@@ -2008,7 +2008,7 @@ describe("Objectives contract", () => {
     add(target);
     const note = `기타 ${other}. 근거 목표 ${randomUUID()}, ${source}.`;
     store.adopt(target, { note, addedBy: { kind: "commodore", commodoreId: "c1" } });
-    const read = async (query: string) => call({ query, linkedRetrospective: true });
+    const read = (query: string) => call({ query, linkedRetrospective: true });
     expect((await call({ query: "delivery" })).total).toBe(0);
     expect(await read(source)).toEqual({ linkedRetrospective: {
       sourceObjectiveId: source, handoffAt: expect.any(String),
@@ -2019,12 +2019,11 @@ describe("Objectives contract", () => {
     } });
     const unavailable = { linkedRetrospective: null };
     expect(await read(other)).toEqual(unavailable);
-    store.patch(target, { note: `근거 목표 ${other}.` }, { kinds: ["note"], by: { kind: "objectiveRecord", objectiveId: source, title: null } });
-    expect(await read(other)).toEqual(unavailable);
-    expect(await read(source)).toEqual(unavailable);
-    store.patch(target, { note }, { kinds: ["note"], by: "human" });
     store.reopen(source);
     expect(await read(source)).toEqual(unavailable);
+    store.patch(target, { note: `근거 목표 ${other}.` }, { kinds: ["note"], by: { kind: "objectiveRecord", objectiveId: source, title: null } });
+    store.setEdited(target, ["note"], "human");
+    expect(await read(other)).toEqual(unavailable);
   });
 
   it("pages masked, addressable retrospective items only from the requesting commodore's completed work", async () => {

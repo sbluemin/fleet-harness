@@ -192,12 +192,15 @@ const goalId = z.string().uuid();
 
 function citesGoal(target: Objective, id: string): boolean {
   if (target.removed || target.merged.length || target.id === id || !goalId.safeParse(id).success) return false;
-  // 목표 세션이 만든 브리핑(후속 포함)이나 편집 주체를 확인할 수 없는 기록은 다른 소유자에게 닿지 않는다.
+  // 첨부만 바꿔도 note 편집이다. 마지막 편집자로 원문 작성자를 대체하지 않고 이력이 잘렸으면 닫는다.
+  const creator = target.addedBy;
+  if (creator && (!("kind" in creator) || creator.commodoreId !== target.commodoreId)) return false;
   const edits = (target.actions ?? []).filter(action => action.kind === "edit");
-  const by = edits.findLast(action => action.kinds?.includes("note"))?.by;
-  if (by === undefined && edits.length !== (target.actionCounts?.edit ?? 0)) return false;
-  const author = by ?? target.addedBy ?? "human";
-  if (author !== "human" && !(typeof author === "object" && "kind" in author && author.kind === "commodore" && author.commodoreId === target.commodoreId)) return false;
+  if (edits.length !== (target.actionCounts?.edit ?? 0)) return false;
+  for (const { by, kinds } of edits) {
+    if (kinds && !kinds.includes("note")) continue;
+    if (by !== "human" && !(typeof by === "object" && by.kind === "commodore" && by.commodoreId === target.commodoreId)) return false;
+  }
   for (const [, list] of target.note.matchAll(citedGoals)) {
     const ids = list!.toLowerCase().split(/[ \t]*,[ \t]*/);
     if (ids.includes(id) && ids.every(value => goalId.safeParse(value).success)) return true;
