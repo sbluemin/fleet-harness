@@ -14,7 +14,7 @@
   overflow: clip;
 }
 .command-board-detail-dock {
-  --board-detail-width: var(--board-desired-width, 666px);
+  --board-detail-width: var(--board-desired-width, 390px);
   flex: none;
   width: calc(var(--board-detail-width) + 28px);
   overflow: clip;
@@ -1320,12 +1320,6 @@
   right: auto;
   bottom: auto;
   transform-origin: bottom right;
-}
-
-.command-board-move-menu.is-left {
-  left: 0;
-  right: auto;
-  transform-origin: top left;
 }
 
 .command-board-move-menu-head {

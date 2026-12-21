@@ -593,7 +593,8 @@ function useCardDispatches(server: ServerStore | null, moves: ReadonlyMap<string
 
 const BOARD_DETAIL_WIDTH = {
   storageKey: "fleet-console.commandBoard.detailWidth",
-  defaultWidthPx: 666,
+  // 단일 열 상세. 1280px 창에서 사이드바 280px와 분할 여백 28px를 빼도 보드에 582px가 남는다.
+  defaultWidthPx: 390,
   minWidthPx: 320,
   maxWidthPx: 1000,
   leadingMinWidthPx: 420,
@@ -623,7 +624,6 @@ function useBoardDetailWidth(splitRef: RefObject<HTMLDivElement | null>, active:
         ...BOARD_DETAIL_WIDTH,
         storageKey: "fleet-console.commandBoard.overlayWidth",
         leadingMinWidthPx: Math.min(120, Math.max(0, width - chromeWidthPx - minWidthPx)),
-        defaultWidthPx: 390,
       };
     }
     // 좁은 도킹도 처음에는 보드를 420px 남긴다. 직접 넓힐 때만 한 열까지 양보한다.
@@ -1108,9 +1108,9 @@ export function CommandBoardStage() {
   }, []);
 
   const hasCommodores = board.commodores.length > 0;
-  // 통합 보기의 빈 화면에서는 스크롤 키를 유지한 채 캔버스와 열의 연결만 해제한다.
-  const noMatches = isFiltered && visibleItems.length === 0;
-  const scrollReady = hasCommodores && (store.viewMode !== "unified" || (listedCount > 0 && !noMatches));
+  // 빈 화면에서는 스크롤 키를 유지한 채 캔버스·열·사령관별 목록의 연결만 해제한다.
+  const noMatches = !inTriage && listedCount > 0 && isFiltered && visibleItems.length === 0;
+  const scrollReady = hasCommodores && !noMatches && (store.viewMode !== "unified" || listedCount > 0);
   const scrollSignature = visibleItems.length + collapsedLanes.size * 1000;
   const cardFlipSignature = useMemo(() => {
     const quickSignature = `quick:${quickInstructCardId ?? ""}:${quickTrayExitNonce}`;
@@ -1874,7 +1874,23 @@ export function CommandBoardStage() {
 
           <div className="command-board-body">
             <div ref={stageMainRef} className="command-board-stage-main">
-              {store.viewMode === "unified" ? (
+              {noMatches ? (
+                <div className="command-board-empty-stage is-no-matches">
+                  <div className="command-board-empty-card">
+                    <h3 className="command-board-empty-title">
+                      {trimmedSearch
+                        ? t("commandBoard.empty.noMatchesQueryTitle", { query: trimmedSearch })
+                        : t("commandBoard.empty.noMatchesTitle")}
+                    </h3>
+                    <p className="command-board-empty-desc">
+                      {t("commandBoard.empty.noMatchesDesc", { total: listedCount })}
+                    </p>
+                    <button type="button" className="command-board-col-btn" onClick={clearAllFilters}>
+                      {t("commandBoard.empty.resetFilters")}
+                    </button>
+                  </div>
+                </div>
+              ) : store.viewMode === "unified" ? (
                 listedCount === 0 ? (
                   <div className="command-board-empty-stage is-board-empty">
                     <div className="command-board-empty-card">
@@ -1887,22 +1903,6 @@ export function CommandBoardStage() {
                       >
                         <PlusGlyph />
                         <span>{t("commandBoard.empty.firstObjective")}</span>
-                      </button>
-                    </div>
-                  </div>
-                ) : noMatches ? (
-                  <div className="command-board-empty-stage is-no-matches">
-                    <div className="command-board-empty-card">
-                      <h3 className="command-board-empty-title">
-                        {trimmedSearch
-                          ? t("commandBoard.empty.noMatchesQueryTitle", { query: trimmedSearch })
-                          : t("commandBoard.empty.noMatchesTitle")}
-                      </h3>
-                      <p className="command-board-empty-desc">
-                        {t("commandBoard.empty.noMatchesDesc", { total: listedCount })}
-                      </p>
-                      <button type="button" className="command-board-col-btn" onClick={clearAllFilters}>
-                        {t("commandBoard.empty.resetFilters")}
                       </button>
                     </div>
                   </div>
@@ -2764,7 +2764,6 @@ function MoveStatusMenu({
       className={[
         "command-board-menu-popover",
         "command-board-move-menu",
-        variant === "inspector" ? "is-left" : "",
         isPortaled ? "is-portaled" : "",
         isPortaled && portalLayout?.openUp ? "is-up" : "",
         menuMotion.closing ? "is-closing" : "",
