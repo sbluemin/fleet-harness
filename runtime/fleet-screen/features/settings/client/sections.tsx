@@ -226,7 +226,7 @@ export function buildCoreSettingsSections(t: T, state: GlobalSettingsState | nul
       id: "appearance",
       group: "setup",
       label: t("settings.core.appearance.label"),
-      entries: [t("settings.theme.title"), t("settings.theme.label"), t("settings.avatar.title"), t("settings.avatar.fuzz"), t("settings.avatar.sidebarCommander"), t("settings.fonts.title"), t("settings.fonts.ui"), t("settings.fonts.content"), t("settings.fonts.code"), t("settings.fonts.advanced"), t("settings.motion.light"), t("settings.motion.unfocused"), t("settings.motion.taskforceBubbleColor"), t("settings.core.appearance.keywords")],
+      entries: [t("settings.theme.title"), t("settings.theme.label"), t("settings.sidebar.title"), t("settings.sidebar.hideCommanders"), t("settings.avatar.title"), t("settings.avatar.fuzz"), t("settings.avatar.sidebarCommander"), t("settings.fonts.title"), t("settings.fonts.ui"), t("settings.fonts.content"), t("settings.fonts.code"), t("settings.fonts.advanced"), t("settings.motion.light"), t("settings.motion.unfocused"), t("settings.motion.taskforceBubbleColor"), t("settings.core.appearance.keywords")],
     },
     {
       id: "language",
@@ -349,6 +349,7 @@ export function renderSettingsSection(
         <>
           {displayState === null ? null : <LanguageCard state={displayState} saving={displaySaving.has("language")} />}
           <ThemeCard state={displayState} saving={displaySaving} />
+          <SidebarCard state={displayState} saving={displaySaving} />
           <AvatarCard state={displayState} saving={displaySaving} />
           <TypographyCard state={displayState} saving={displaySaving.has("fonts")} />
         </>
@@ -527,6 +528,39 @@ export function ThemeCard({
             </div>
             <SettingsToggle checked={state?.taskforceBubbleColor === true} disabled={state === null} busy={saving.has("taskforceBubbleColor")} ariaLabel={t("settings.motion.taskforceBubbleColor")} onChange={(value) => { void setGlobalSettingsField("taskforceBubbleColor", value); }} />
           </div>
+      </div>
+    </section>
+  );
+}
+
+export function SidebarCard({
+  state,
+  saving,
+}: {
+  readonly state: GlobalSettingsState | null;
+  readonly saving: ReadonlySet<GlobalSettingsField>;
+}) {
+  const t = useT();
+  return (
+    <section className="global-settings-card appearance-card" aria-label={t("settings.sidebar.aria")}>
+      <h3 className="global-settings-card-title">{t("settings.sidebar.title")}</h3>
+      <div className="appearance-controls">
+        <div className="global-settings-row" data-settings-item="appearance-sidebar-hide-commanders">
+          <div className="global-settings-row-text">
+            <p className="global-settings-resp-title">
+              {t("settings.sidebar.hideCommanders")}
+              <SettingsHelp title={t("settings.sidebar.hideCommanders")}>{t("settings.sidebar.hideCommandersHelp")}</SettingsHelp>
+            </p>
+          </div>
+          <SettingsToggle
+            checked={state?.sidebarHideCommanders === true}
+            disabled={state === null}
+            busy={saving.has("sidebarHideCommanders")}
+            ariaLabel={t("settings.sidebar.hideCommanders")}
+            testId="appearance-sidebar-hide-commanders-toggle"
+            onChange={(value) => { void setGlobalSettingsField("sidebarHideCommanders", value); }}
+          />
+        </div>
       </div>
     </section>
   );

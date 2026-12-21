@@ -31,7 +31,7 @@ import { useCommodoreEffectiveHat } from "../../../the-world/client/world-store.
 import { openCommanderConversation } from "../commander-tab/commander-navigation.js";
 import { openObjectiveDetail } from "../../../objectives/client/unified-detail-nav.js";
 import { useFeatureRegistry } from "../../../../core/client/src/integration/feature-registry.js";
-import { useAdmiralExperimentEnabled } from "../../../admiral/client/index.js";
+import { useDeviceDisplaySettingsStore } from "../../../settings/client/global-settings-store.js";
 import { dispatchSidebarObjectiveSelection } from "./sidebar-context-navigator.js";
 import { selectBrowserSpaceForCommodore } from "../../../browser/client/browser-surface.js";
 import { useSideBarState } from "./objective-records-side-bar-store.js";
@@ -129,7 +129,7 @@ export function UnifiedSidebarList({ list, unified, standingCommodores, commodor
 }) {
   const t = useT();
   const compact = useSideBarState().compact;
-  const admiralEnabled = useAdmiralExperimentEnabled();
+  const hideSidebarCommanders = useDeviceDisplaySettingsStore().state?.sidebarHideCommanders === true;
   const layout = unified.layout;
   const serverStores = useOptionalServerStores();
   const activeServerStore = useOptionalActiveServerStore();
@@ -303,7 +303,7 @@ export function UnifiedSidebarList({ list, unified, standingCommodores, commodor
     return <UnifiedCommodoreRow key={key} rowKey={key} row={row}
       screenStore={targetStore}
       screenActive={activeServerStore !== null && row.entryId === activeServerStore.id}
-      compact={compact} hideCommanders={admiralEnabled} standingHome={standingHome} unified={unified} owningCommodoreId={owningCommodoreId} onOpenHomeCommodore={onOpenHomeCommodore} standingMenu={standingMenu}
+      compact={compact} hideCommanders={hideSidebarCommanders} standingHome={standingHome} unified={unified} owningCommodoreId={owningCommodoreId} onOpenHomeCommodore={onOpenHomeCommodore} standingMenu={standingMenu}
       dragging={drag?.sourceKey === key && drag.dragging} dragOffsetY={drag?.sourceKey === key && drag.dragging ? drag.currentY - drag.startY : 0}
       dropBefore={drag !== null && drag.dragging && drag.sourceKey !== key
         && (flat ? !drag.sectionDrop && drag.dropIndex === index : target && drag.sectionDrop?.after !== true)}

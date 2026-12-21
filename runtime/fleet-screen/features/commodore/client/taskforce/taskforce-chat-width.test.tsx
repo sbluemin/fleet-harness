@@ -38,6 +38,7 @@ function makeSettings(commodoreChatWidth: GlobalSettingsState["commodoreChatWidt
     lightMotion: false,
     avatarFuzz: 0.5,
     sidebarCommanderAvatar: true,
+    sidebarHideCommanders: false,
     commodoreChatWidth,
     lowerUnfocusedFrameRate: true,
     taskforceBubbleColor: false,

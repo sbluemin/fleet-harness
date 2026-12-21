@@ -125,6 +125,7 @@ describe("settings modal Select popup stacking inside PopupLayerProvider", () =>
         lightMotion: false,
         avatarFuzz: 0.5,
         sidebarCommanderAvatar: true,
+        sidebarHideCommanders: false,
         commodoreChatWidth: "full",
         lowerUnfocusedFrameRate: true,
         taskforceBubbleColor: false,
@@ -244,7 +245,7 @@ describe("settings modal Fleet Chrome reconnect returns to work", () => {
     cleanups.push(() => testStorage.unbind());
     const settings = {
       consolePortMode: "dynamic", consoleStaticPort: null, seenFeatureTours: [], theme: "dark", language: "en",
-      sideBarDoubleClickOpen: false, lightMotion: false, avatarFuzz: 0.5, sidebarCommanderAvatar: true,
+      sideBarDoubleClickOpen: false, lightMotion: false, avatarFuzz: 0.5, sidebarCommanderAvatar: true, sidebarHideCommanders: false,
       commodoreChatWidth: "full", lowerUnfocusedFrameRate: true, taskforceBubbleColor: false, uiFont: null,
       remoteAccess: { enabled: false },
     } as unknown as GlobalSettingsState;

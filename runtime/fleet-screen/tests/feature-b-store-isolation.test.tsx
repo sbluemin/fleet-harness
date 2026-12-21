@@ -233,6 +233,7 @@ function makeGlobalSettings(overrides: Partial<GlobalSettingsState> = {}): Globa
     lightMotion: false,
     avatarFuzz: 1.05,
     sidebarCommanderAvatar: true,
+    sidebarHideCommanders: false,
     commodoreChatWidth: "full",
     lowerUnfocusedFrameRate: true,
     taskforceBubbleColor: false,

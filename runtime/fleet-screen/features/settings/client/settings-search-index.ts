@@ -140,6 +140,7 @@ export function buildSettingsSearchItems(input: BuildSettingsSearchItemsInput): 
     const appearance = coreLabel("appearance", t("settings.core.appearance.label"));
     const displayGroup = t("settings.fonts.displayGroup");
     const themeTitle = t("settings.theme.title");
+    const sidebarTitle = t("settings.sidebar.title");
     const avatarTitle = t("settings.avatar.title");
     const fontsTitle = t("settings.fonts.title");
     const cjkTitle = t("settings.fonts.advanced");
@@ -184,6 +185,14 @@ export function buildSettingsSearchItems(input: BuildSettingsSearchItemsInput): 
         path: `${appearance} › ${themeTitle}`,
         directAliases: ["말풍선 컬러", "taskforce bubble color"],
         keywords: ["taskforce bubble color border 태스크포스 말풍선 테두리"],
+      }),
+      makeItem({
+        id: "appearance-sidebar-hide-commanders",
+        sectionId: "appearance",
+        label: t("settings.sidebar.hideCommanders"),
+        path: `${appearance} › ${sidebarTitle}`,
+        directAliases: ["지휘관 숨기기", "사이드바 지휘관 숨기기", "hide commanders", "sidebar commanders"],
+        keywords: ["sidebar commander hide left admiral 사이드바 지휘관 숨김 숨기기 좌측 왼쪽 제독"],
       }),
       makeItem({
         id: "appearance-avatar-fuzz",
