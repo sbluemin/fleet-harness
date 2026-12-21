@@ -196,7 +196,7 @@ export function deriveObjectiveSignal(objectives: Iterable<Objective>): Companio
 
   for (const obj of objectives) {
     if (!obj || obj.removed || obj.archived) continue;
-    if (reviewReason(obj, false) !== null) hasObjectiveAttention = true;
+    if (reviewReason(obj) !== null) hasObjectiveAttention = true;
     const isRunning = !obj.done
       && obj.stoppedAt === null
       && isObjectiveStarted(obj)
