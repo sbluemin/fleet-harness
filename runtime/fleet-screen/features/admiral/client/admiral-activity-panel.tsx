@@ -65,7 +65,7 @@ import {
   useAdmiralSnapshot,
   type AdmiralActivitySectionKey,
 } from "./admiral-state.js";
-import { formatAdmiralRelativeTime, getAdmiralT, type AdmiralLanguage } from "./i18n.js";
+import { formatAdmiralAttentionReason, formatAdmiralRelativeTime, getAdmiralT, type AdmiralLanguage } from "./i18n.js";
 import { delegationObjectives, delegationRecoveryStatus } from "./openui-ports.js";
 
 export interface AdmiralActivityPanelProps {
@@ -113,21 +113,6 @@ function delegationStatusLabel(status: AdmiralDelegationStatus, language: Admira
     case "completed": return t("admiral.status.completed");
     case "failed": return t("admiral.status.failed");
     case "cancelled": return t("admiral.status.cancelled");
-  }
-}
-
-function attentionLabel(reason: string | null, language: AdmiralLanguage) {
-  const t = getAdmiralT(language);
-  switch (reason) {
-    case "commodore_unavailable": return t("admiral.rail.commodoreUnavailable");
-    case "taskforce_unavailable": return t("admiral.rail.taskforceUnavailable");
-    case "taskforce_chain_paused": return t("admiral.rail.taskforceChainPaused");
-    case "taskforce_delivery_failed": return t("admiral.rail.taskforceDeliveryFailed");
-    case "objective_unavailable": return t("admiral.rail.objectiveUnavailable");
-    case "objective_archived": return t("admiral.rail.objectiveArchived");
-    case "commodore_turn_failed": return t("admiral.rail.turnFailed");
-    case "commodore_undelivered": return t("admiral.rail.undelivered");
-    default: return reason;
   }
 }
 
@@ -955,6 +940,7 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
       if (branch.directSummary?.toLowerCase().includes(normalizedQuery)) return true;
       if (branch.latestReply?.toLowerCase().includes(normalizedQuery)) return true;
       if (branch.attentionReason?.toLowerCase().includes(normalizedQuery)) return true;
+      if (formatAdmiralAttentionReason(branch.attentionReason, language)?.toLowerCase().includes(normalizedQuery)) return true;
       if (branch.objectives.some((obj) => obj.title?.toLowerCase().includes(normalizedQuery))) return true;
       if (branch.openAsks.some(({ ask }) =>
         ask.reason.toLowerCase().includes(normalizedQuery)
@@ -962,7 +948,7 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
       )) return true;
     }
     return false;
-  }, [normalizedQuery, trimmedQuery]);
+  }, [normalizedQuery, trimmedQuery, language]);
 
   const candidateRows = useMemo(
     () => (isSearching
@@ -1281,7 +1267,10 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
               const directPreview = branch.objectives.length === 0
                 ? (branch.allExcluded
                   ? t("admiral.status.excluded")
-                  : (attentionLabel(branch.attentionReason, language) || branch.directSummary || branch.latestReply || delegationStatusLabel(branch.status, language)))
+                  : (formatAdmiralAttentionReason(branch.attentionReason, language)
+                    || formatAdmiralAttentionReason(branch.directSummary, language)
+                    || branch.latestReply
+                    || delegationStatusLabel(branch.status, language)))
                 : null;
               return (
                 <li

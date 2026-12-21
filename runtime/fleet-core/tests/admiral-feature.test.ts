@@ -109,7 +109,7 @@ describe("experimental Admiral feature contract", () => {
         missionsDone: 0, missionsTotal: 4, criteriaTotal: 1, criteriaMet: 0, updatedAt: 1,
       };
       const openAsks: { id: string; admiralDelegationId: string; reason: string; questions: [] }[] = [];
-      const entries: Extract<CommodoreTranscriptEntry, { kind: "tool" | "result" | "wake" }>[] = [];
+      const entries: Extract<CommodoreTranscriptEntry, { kind: "tool" | "result" | "wake" | "undelivered" | "requeued" | "error" }>[] = [];
       const start = () => createAdmiralFeature({
         consoleDataDir: dir, events, http: harness.http, security: harness.security,
         experiments: { read: () => ({ ...DEFAULT_EXPERIMENT_SETTINGS, admiral: true }) },
@@ -179,13 +179,25 @@ describe("experimental Admiral feature contract", () => {
         update();
         check(false);
       }
-      send({ ...meta, kind: "result", seq: 5, outcome: "error", error: "build failed" });
+      send({ ...meta, kind: "result", seq: 5, outcome: "error", error: "build failed for alice@example.com at ~/secret/key" });
+      expect(host.store.getDelegation(id)).toMatchObject({
+        status: "failed",
+        attentionReason: "build failed for [account] at [path]",
+        summary: "build failed for [account] at [path]",
+      });
       check(true);
-      send({ ...meta, kind: "result", seq: 6, outcome: "ok", delegationReport: { status: "working", summary: "Recovered" } });
+      send({ at: 1, kind: "undelivered", seq: 6, seqs: [1] });
+      expect(host.store.getDelegation(id)).toMatchObject({ status: "failed", attentionReason: "commodore_undelivered" });
+      check(true);
+      entries.push({ at: 1, kind: "requeued", seq: 7, seqs: [1] }, { at: 1, kind: "undelivered", seq: 8, seqs: [1] });
+      send({ at: 1, kind: "error", seq: 9, code: "agent_signed_out" });
+      expect(host.store.getDelegation(id)).toMatchObject({ status: "failed", attentionReason: "agent_signed_out" });
+      check(true);
+      send({ ...meta, kind: "result", seq: 10, outcome: "ok", delegationReport: { status: "working", summary: "Recovered" } });
       check(milestones);
-      send({ ...meta, kind: "result", seq: 7, outcome: "cancelled" });
+      send({ ...meta, kind: "result", seq: 11, outcome: "cancelled" });
       check(reportLevel !== "attention_only");
-      send({ ...meta, kind: "result", seq: 8, outcome: "ok", delegationReport: { status: "working", summary: "Resumed" } });
+      send({ ...meta, kind: "result", seq: 12, outcome: "ok", delegationReport: { status: "working", summary: "Resumed" } });
       if (milestones) expect(host.store.pendingReports()).toHaveLength(1);
       await setLevel("attention_only");
       check(false);
@@ -1960,6 +1972,7 @@ describe("experimental Admiral feature contract", () => {
     let outcomes: Record<string, { outcome: "spoke" | "silent" | "failed"; at: number }> = {};
     let readSeq: Record<string, number> = { [commA]: 1, [commB]: 1 };
     let memberPhase: Record<string, "idle" | "turn" | "retrying" | "error" | "off"> = { [commA]: "idle", [commB]: "idle" };
+    let memberPhaseReason: Record<string, string | undefined> = {};
     let memberAsks: Record<string, {
       id: string;
       taskforceId?: string;
@@ -2041,6 +2054,7 @@ describe("experimental Admiral feature contract", () => {
               label: cid === commA ? "Alpha" : "Beta",
               inRoom: true,
               phase: memberPhase[cid]!,
+              ...(memberPhaseReason[cid] ? { phaseReason: memberPhaseReason[cid] } : {}),
               acceptsMessage: true,
               readSeq: readSeq[cid]!,
               openAsks: memberAsks[cid]!.filter((a) => !a.settled),
@@ -2186,6 +2200,15 @@ describe("experimental Admiral feature contract", () => {
     expect(admiral.store.getDelegation(delId2)?.status).not.toBe("failed");
 
     memberPhase[commA] = "error";
+    memberPhaseReason = { [commA]: "agent_cli_unavailable", [commB]: "agent_cli_unavailable" };
+    events.publish("commodore", { op: "run", commodoreId: commA, theaterIds: [], run: { phase: "error", session: 1, inFlight: false, turn: null, updatedAt: Date.now(), error: "agent_cli_unavailable" } });
+    expect(admiral.store.getDelegation(delId2)).toMatchObject({
+      status: "failed",
+      needsAttention: true,
+      attentionReason: "agent_cli_unavailable",
+    });
+
+    memberPhaseReason = {};
     events.publish("commodore", { op: "run", commodoreId: commA, theaterIds: [], run: { phase: "error", session: 1, inFlight: false, turn: null, updatedAt: Date.now(), error: "boom" } });
     expect(admiral.store.getDelegation(delId2)).toMatchObject({
       status: "failed",

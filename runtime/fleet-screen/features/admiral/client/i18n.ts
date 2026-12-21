@@ -1,3 +1,5 @@
+import { commodoreEn, getT as getCommodoreT, type CommodoreMessageKey } from "../../commodore/client/i18n/index.js";
+
 /**
  * 제독(Admiral) 실험 기능 클라이언트 한/영 메시지 사전.
  */
@@ -293,6 +295,40 @@ export function getAdmiralT(language: AdmiralLanguage) {
     }
     return text;
   };
+}
+
+export function formatAdmiralAttentionReason(
+  reason: string | null | undefined,
+  language: AdmiralLanguage,
+): string | null {
+  const trimmed = reason?.trim();
+  if (!trimmed) return null;
+  const t = getAdmiralT(language);
+  const ct = getCommodoreT(language);
+  switch (trimmed) {
+    case "commodore_unavailable": return t("admiral.rail.commodoreUnavailable");
+    case "taskforce_unavailable": return t("admiral.rail.taskforceUnavailable");
+    case "taskforce_chain_paused": return t("admiral.rail.taskforceChainPaused");
+    case "taskforce_delivery_failed": return t("admiral.rail.taskforceDeliveryFailed");
+    case "objective_unavailable": return t("admiral.rail.objectiveUnavailable");
+    case "objective_archived": return t("admiral.rail.objectiveArchived");
+    case "commodore_turn_failed":
+    case "turn_failed": return t("admiral.rail.turnFailed");
+    case "commodore_undelivered": return t("admiral.rail.undelivered");
+    case "failed": return t("admiral.status.failed");
+    case "stopped": return ct("commodore.status.stopped");
+  }
+  const errorKey = `commodore.errorCode.${trimmed}`;
+  if (Object.hasOwn(commodoreEn, errorKey)) {
+    return ct(errorKey as CommodoreMessageKey);
+  }
+  if (trimmed.endsWith(" · failed")) {
+    return `${trimmed.slice(0, -" · failed".length)} · ${t("admiral.status.failed")}`;
+  }
+  if (trimmed.endsWith(" · stopped")) {
+    return `${trimmed.slice(0, -" · stopped".length)} · ${ct("commodore.status.stopped")}`;
+  }
+  return trimmed;
 }
 
 export function formatAdmiralRelativeTime(at: number, language: AdmiralLanguage, now = Date.now()): string {
