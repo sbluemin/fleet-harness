@@ -482,7 +482,7 @@ export function createObjectiveMcpTools(ctx: ObjectivesFeatureDeps, store: Objec
         return text({ ok: true, id: args.withdraw!.id });
       }),
     // 회고 형식이 어긋나면 invalid_arguments 대신 형식을 말하는 거절로 — 입력 스키마는 모델에게 온전한 모양을 보인다.
-    { ...commanderTool("hand_off", `Hand an objective awaiting board review with a retrospective: the Commander's synthesis of the members' retrospectives and its own. because and ifOnly point at instructions, skills, tools or approaches. The retrospective is a record, not work, and a hand-off needs no minimum follow-up count. Unless the brief or the person explicitly waives it, changed repository files are handed off only after their PR, review, checks and base-branch merge. It needs every mission done and every criterion met; otherwise not_awaiting_handoff names what is open.`,
+    { ...commanderTool("hand_off", `Hand an objective awaiting board review with a retrospective: the Commander's synthesis of the members' retrospectives and its own. ${RETROSPECTIVE_FORMAT} because and ifOnly point at instructions, skills, tools or approaches. The retrospective is a record, not work, and a hand-off needs no minimum follow-up count. Unless the brief or the person explicitly waives it, changed repository files are handed off only after their PR, review, checks and base-branch merge. It needs every mission done and every criterion met; otherwise not_awaiting_handoff names what is open.`,
       z.object({ retrospective: z.unknown() }).strict(),
       (args, objective) => {
         if (objective.criteriaProposals.length) return refuse("criteria_pending");
@@ -551,6 +551,7 @@ export function handoffPrompt(objective: Objective): string {
   const members = objective.members.length > 0;
   return [
     "Every mission is done and every criterion is met: the objective awaits hand-off, and it reaches board review only through hand_off.",
+    `${RETROSPECTIVE_FORMAT} Before calling hand_off, shorten any overlong point, because or ifOnly, including text copied from a draft. Leave room under the limit when unsure.`,
     `Only follow-up candidates carry beyond this objective; mission records and messages end with it, so a finding that is not a candidate reaches no later objective. ${handoffInventory(objective)} A hand-off with no follow-up candidates is valid.`,
     members
       ? "The hand-off step: the Commander requests each member's retrospective with member_message (members reply via message_commander), gathers them, and synthesizes them with its own into the retrospective that hand_off carries. Members also report the worktrees, branches and isolated processes they created for this objective and whether they are still in use. Before hand_off, the Commander removes those it has confirmed as this objective's that no session still uses, except one holding unmerged work the person has not authorized discarding; it records why each kept one stays. One only its creator may remove goes back to that member. Resources of other sessions or objectives, or of uncertain ownership, stay untouched. member_muster prepares chat members and resumes dormant terminal members."
