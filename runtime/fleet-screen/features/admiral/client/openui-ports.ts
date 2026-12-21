@@ -24,6 +24,7 @@ import { findAnyObjective, findFinishedObjective } from "../../objectives/client
 import { openObjectiveDetail } from "../../objectives/client/unified-detail-nav.js";
 import { readAdmiralSnapshot, useAdmiralSnapshot } from "./admiral-state.js";
 import { liveObjectiveEntityState, objectiveEntityBadge } from "../../objectives/client/objective-status-chip.js";
+import type { AdmiralNavigationOverrides } from "./admiral-nav-context.js";
 import type { AdmiralLanguage } from "./i18n.js";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -192,20 +193,14 @@ export const renderAdmiralOpenUIEntityAvatar: OpenUIEntityAvatarRenderer = (targ
   return renderOpenUIEntityAvatar(target, resolved);
 };
 
-export interface AdmiralOpenUIPortOverrides {
-  readonly openObjective?: (objectiveId: string, commodoreId?: string) => void;
-  readonly openCommodore?: (commodoreId: string) => void;
-  readonly openTaskforce?: (taskforceId: string) => void;
-}
-
 /**
- * 제독 대화의 OpenUI·인라인 링크 열기 포트.
+ * 제독 대화와 활동 보고의 OpenUI·인라인 링크 열기 포트.
  * 제독이 관할하는 실제 사령관(`commodore:<uuid>`), 태스크포스(`taskforce:<uuid>`), 목표(`objective:<uuid>`)만 허용하고
  * 라이브 이름·상태·아바타 톤을 해석한다. 단일 목표 표면이 아니므로 `mission:N`은 받지 않는다.
  */
 export function useAdmiralOpenUIPort(
   language: AdmiralLanguage,
-  overrides?: AdmiralOpenUIPortOverrides,
+  overrides: AdmiralNavigationOverrides | null,
 ): OpenUIOpenPort {
   const admiralSnap = useAdmiralSnapshot();
   const commodores = useCommodoreList();
@@ -418,7 +413,7 @@ export function useAdmiralOpenUIPort(
         if (target.kind === "objective") {
           const lookup = resolveObjectiveLookup(target.id);
           if (openObjective) {
-            openObjective(target.id, lookup?.commodoreId);
+            openObjective(target.id, lookup?.commodoreId ?? null);
           } else {
             openObjectiveDetail({
               objectiveId: target.id,

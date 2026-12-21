@@ -48,6 +48,7 @@ const languageSchema = z.enum(["en", "ko"]).optional();
 
 const stateSchema = z.object({ language: languageSchema }).strict();
 const transcriptSchema = z.object({
+  reportsOnly: z.boolean().optional(),
   taskId: z.string().min(1).max(128).optional(),
   limit: z.number().int().min(1).max(MAX_ADMIRAL_TRANSCRIPT_PAGE).optional(),
   before: z.number().int().min(1).optional(),

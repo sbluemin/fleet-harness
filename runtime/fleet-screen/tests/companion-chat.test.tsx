@@ -342,6 +342,8 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
       await flushUi();
     }
     expect(root.querySelector('[data-testid="admiral-task-row"]')).toBeTruthy();
+    click('[data-testid="admiral-task-row"]');
+    await flushUi();
     click(".admiral-task-commodore-link");
     await flushUi();
     expect(onSelectCommodore).toHaveBeenCalledWith(COMMODORE_B, "Beta", "lab");

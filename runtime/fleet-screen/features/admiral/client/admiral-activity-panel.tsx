@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   isTaskVisibleByDefault,
   type AdmiralCommodoreObjectiveSummary,
@@ -12,6 +12,10 @@ import {
 import { commodoreAvatarKey, type MongleState } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { useConsoleState } from "../../../core/client/src/hooks/use-store.js";
 import { getT as getConsoleT } from "../../../core/client/src/i18n/index.js";
+import { AdmiralAutoReportHeader } from "./admiral-conversation.js";
+import { OpenUIEntityAvatarContext, OpenUIPluginBoundary } from "../../execution/client/agent/openui-boundary.js";
+import { renderAdmiralOpenUIEntityAvatar, useAdmiralOpenUIPort } from "./openui-ports.js";
+import { StreamedMarkdown } from "../../execution/client/agent/streamed-markdown.js";
 import { stripMarkdownToPlainText } from "../../execution/client/agent/chat/group/commander-flow-virtual.js";
 import { resolveObjectiveActivity, resolveObjectiveMarkVisual } from "../../execution/client/objective-activity.js";
 import { getIdleArrivalIds, subscribeIdleArrival } from "../../execution/client/objective-marks.js";
@@ -57,7 +61,6 @@ import {
   nextAdmiralTaskExpiryDelayMs,
   setAdmiralActivitySectionCollapsed,
   setAdmiralRailOpen,
-  setAdmiralTaskExpanded,
   toggleAdmiralActivitySectionCollapsed,
   useAdmiralSnapshot,
   type AdmiralActivitySectionKey,
@@ -579,6 +582,35 @@ const RowChevronGlyph = () => (
   </svg>
 );
 
+// 접는 도중에 높이가 갑자기 줄지 않도록 전환이 끝난 뒤 본문을 제거한다.
+function ActivityDisclosure({ label, children, more = false }: {
+  label: ReactNode;
+  children: ReactNode;
+  more?: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const [mounted, setMounted] = useState(false);
+  const id = useId();
+  return (
+    <div className={more ? "admiral-earlier" : "admiral-task-report"}>
+      <button type="button" aria-expanded={open} aria-controls={id} onClick={() => {
+        setMounted(!open || !prefersReducedMotion());
+        setOpen(!open);
+      }}>
+        {label}
+        <span className="commodore-objective-panel-chevron" aria-hidden="true"><RowChevronGlyph /></span>
+      </button>
+      <div id={id} className="admiral-disclosure" inert={!open} onTransitionEnd={event => {
+        if (!open && event.target === event.currentTarget && event.propertyName === "grid-template-rows") {
+          setMounted(false);
+        }
+      }}>
+        <div>{mounted && children}</div>
+      </div>
+    </div>
+  );
+}
+
 /**
  * 제독 우측 활동 패널.
  * `state.tasks` 단일 기준으로 요청(태스크) → 사령관 → 목표(또는 직접 처리 결과) 계층을 표시한다.
@@ -587,6 +619,7 @@ const RowChevronGlyph = () => (
 export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }: AdmiralActivityPanelProps) {
   const t = getAdmiralT(language);
   const nav = useAdmiralNavigation();
+  const openUIOpen = useAdmiralOpenUIPort(language, nav);
   const isEmbedded = embeddedOpen !== undefined;
   const snap = useAdmiralSnapshot();
   const state = snap.state;
@@ -631,6 +664,10 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
   const prevConnectionEpochRef = useRef(snap.connectionEpoch);
   const prevRailOpenNonceRef = useRef(snap.railOpenRequestNonce);
   const listContainerRef = useRef<HTMLDivElement | null>(null);
+  const [selection, setSelection] = useState<{ id: string; leaving: boolean } | null>(null);
+  const detailRef = useRef<HTMLDivElement>(null);
+  const backRef = useRef<HTMLButtonElement>(null);
+  const origin = useRef<HTMLButtonElement | null>(null);
   const [revealedTaskId, setRevealedTaskId] = useState<string | null>(null);
   const [expandedObjectiveId, setExpandedObjectiveId] = useState<string | null>(null);
   const [leavingObjectiveId, setLeavingObjectiveId] = useState<string | null>(null);
@@ -671,6 +708,7 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
     setHistoryNextOffset(undefined);
     setHistoryLoading(false);
     setHistoryLoadingMore(false);
+    setSelection(null);
     setRevealedTaskId(null);
     setExpandedObjectiveId(null);
     setLeavingObjectiveId(null);
@@ -866,12 +904,18 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
       setAdmiralActivitySectionCollapsed("active", false);
       setAdmiralActivitySectionCollapsed("recent", false);
     }
+    setSelection(null);
     setRevealedTaskId(targetId);
     const frame = window.requestAnimationFrame(() => {
       const items = listContainerRef.current?.querySelectorAll("[data-admiral-task-item]") ?? [];
       for (const el of items) {
         if (el.getAttribute("data-admiral-task-item") === targetId) {
-          el.scrollIntoView?.({ block: "nearest" });
+          const head = el.querySelector<HTMLButtonElement>(".admiral-task-head");
+          if (head) {
+            head.scrollIntoView?.({ block: "nearest" });
+            origin.current = head;
+            setSelection({ id: targetId, leaving: false });
+          }
           break;
         }
       }
@@ -1005,7 +1049,7 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
 
   // 목록으로 돌아올 때 직전 스크롤 위치와 클릭한 목표 행 초점을 복원한다.
   useLayoutEffect(() => {
-    const list = listContainerRef.current;
+    const list = detailRef.current;
     if (expandedObjectiveId) {
       if (list) listScrollTopRef.current = list.scrollTop;
       return;
@@ -1032,6 +1076,40 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
     setAdmiralRailOpen(false, isDrawerViewport);
   }, [isDrawerViewport, isEmbedded, onEmbeddedClose]);
 
+  const selected = selection && (taskRows.find(row => row.task.id === selection.id)
+    ?? historySearchRows.find(row => row.task.id === selection.id));
+  const focused = !!selected && !selection?.leaving;
+  const leaveTask = useCallback(() => {
+    setSelection(prev => !prev || prefersReducedMotion() ? null : { ...prev, leaving: true });
+  }, []);
+
+  // 목록과 상세의 스크롤을 분리해 검색어와 펼친 보고, 목록 위치를 유지한다.
+  useLayoutEffect(() => {
+    const head = origin.current;
+    if (!head) return;
+    const detail = detailRef.current;
+    if (focused && detail) detail.scrollTop = 0;
+    (focused ? backRef.current : head)?.focus({ preventScroll: true });
+    const title = detail?.querySelector<HTMLElement>(".admiral-task-head");
+    if (title && head.isConnected && typeof head.getAnimations === "function" && !prefersReducedMotion()) {
+      const from = focused ? head : title;
+      const to = focused ? title : head;
+      const start = from.getBoundingClientRect().top;
+      for (const element of [from, to]) {
+        for (const motion of element.getAnimations()) {
+          if (motion.id === "activity-title") motion.cancel();
+        }
+      }
+      const end = to.getBoundingClientRect().top;
+      for (const element of [from, to]) {
+        const top = element.getBoundingClientRect().top;
+        element.animate([start, end].map(y => ({ transform: `translateY(${y - top}px)` })),
+          { id: "activity-title", duration: 440, easing: "cubic-bezier(.35,0,.15,1)" });
+      }
+    }
+    if (!focused) origin.current = null;
+  }, [focused]);
+
   const handleEscape = useCallback((event: globalThis.KeyboardEvent) => {
     event.preventDefault();
     event.stopPropagation();
@@ -1039,12 +1117,13 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
       setExpandedObjectiveId(null);
       return;
     }
+    if (focused) return leaveTask();
     if (isEmbedded) {
       onEmbeddedClose?.();
       return;
     }
     setAdmiralRailOpen(false, isDrawerViewport);
-  }, [expandedObjectiveId, isDrawerViewport, isEmbedded, onEmbeddedClose]);
+  }, [expandedObjectiveId, focused, leaveTask, isDrawerViewport, isEmbedded, onEmbeddedClose]);
 
   const isSectionOpen = useCallback((section: ActivitySectionKey): boolean => (
     isSearching
@@ -1070,15 +1149,52 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
           : t(isSearching ? "admiral.rail.finished" : "admiral.rail.filterRecent")
   );
 
-  const renderTaskItem = (row: (typeof taskRows)[number]) => {
+  const reportsByTask = useMemo(() => {
+    type Report = { id: string; seq?: number; text: string; at: number; ids: readonly string[]; streaming: boolean };
+    const map = new Map<string, Report[]>();
+    const taskByDelegation = new Map<string, string>();
+    for (const task of [...historySearchTasks, ...tasks]) {
+      for (const id of task.delegationIds) taskByDelegation.set(id, task.id);
+    }
+    // 여러 태스크의 위임을 묶은 보고는 각 태스크에 한 번씩, 해당 위임 링크만 붙인다.
+    const add = (report: Report) => {
+      const byTask = new Map<string, string[]>();
+      for (const id of new Set(report.ids)) {
+        const taskId = taskByDelegation.get(id);
+        if (!taskId) continue;
+        const ids = byTask.get(taskId) ?? [];
+        ids.push(id);
+        byTask.set(taskId, ids);
+      }
+      for (const [taskId, ids] of byTask) {
+        const reports = map.get(taskId) ?? [];
+        reports.push({ ...report, ids });
+        map.set(taskId, reports);
+      }
+    };
+    // 대화에서 더 불러온 구간은 별도로 조회한 보고와 겹친다.
+    const first = snap.transcript[0]?.seq ?? Infinity;
+    const older = snap.olderReports?.filter(entry => entry.seq < first) ?? [];
+    let liveRecorded = false;
+    for (const entry of [...older, ...snap.transcript]) {
+      if (entry.kind !== "text" || !entry.reportDelegationIds?.length || !entry.text.trim()) continue;
+      if (entry.turnId && entry.turnId === snap.live.turnId) liveRecorded = true;
+      add({ id: entry.turnId ?? String(entry.seq), seq: entry.seq, text: entry.text, at: entry.at, ids: entry.reportDelegationIds, streaming: false });
+    }
+    if (!liveRecorded && snap.live.text && snap.live.reportDelegationIds?.length) {
+      add({ id: snap.live.turnId ?? "live", text: snap.live.text, at: 0, ids: snap.live.reportDelegationIds, streaming: true });
+    }
+    for (const reports of map.values()) reports.reverse();
+    return map;
+  }, [snap.olderReports, snap.transcript, snap.live.turnId, snap.live.text, snap.live.reportDelegationIds, historySearchTasks, tasks]);
+
+  const historyComplete = snap.olderReports !== null;
+  const renderTaskItem = (row: (typeof taskRows)[number], collapsed = true) => {
     const { task, branches, attention, visibleByDefault } = row;
     const isArchivedMatch = !visibleByDefault;
     const dotClass = taskDotClass(task, attention, branches);
-    const defaultCollapsed = task.status === "completed" && !attention
-      && (task.completedAt ?? task.updatedAt) <= (state?.lastAcknowledgedAt ?? 0);
-    const foldOverride = snap.taskFoldOverrides.get(task.id);
-    const collapsed = foldOverride !== undefined ? !foldOverride : defaultCollapsed;
-    const conclusion = collapsed && task.status === "completed" && !attention
+    const reports = reportsByTask.get(task.id) ?? [];
+    const conclusion = reports.length === 0 && collapsed && task.status === "completed" && !attention
       ? taskConclusion(branches, language)
       : null;
     const subtext = conclusion ?? task.description;
@@ -1087,6 +1203,36 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
       ? `${t("admiral.rail.archivedTag")} · ${timeText}`
       : timeText;
 
+    const renderReport = (report: (typeof reports)[number], index: number) => {
+      const preview = stripMarkdownToPlainText(report.text.split("```")[0] ?? "").trim();
+      const number = reports.length - index;
+      return (
+        // 최신 보고는 스트림의 펼침 상태를 잇고 같은 턴의 이전 본문들은 개별 기록으로 구분한다.
+        <ActivityDisclosure key={index === 0 ? report.id : report.seq} label={(
+          <>
+            <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+              <path d="M8 3 10 9 16 11 10 13 8 19 6 13 1 11 6 9Z M15 1v6m-3-3h6"/>
+            </svg>
+            <strong>{report.streaming ? t("admiral.conversation.reportStreaming")
+              : !historyComplete ? t("admiral.conversation.reportBadge")
+              : language === "ko" ? `보고 ${number}` : `Report ${number}`}</strong>
+            <span>{preview || task.title}</span>
+            <time>{report.at ? formatAdmiralRelativeTime(report.at, language, now) : ""}</time>
+          </>
+        )}>
+          <div className="admiral-task-report-body">
+            <AdmiralAutoReportHeader delegationIds={report.ids} delegationsById={delegationsById}
+              taskforces={state?.taskforces} streaming={report.streaming} receivedAt={undefined} language={language} />
+            <OpenUIPluginBoundary port={openUIOpen} language={language}>
+              <OpenUIEntityAvatarContext.Provider value={renderAdmiralOpenUIEntityAvatar}>
+                <StreamedMarkdown text={report.text} streaming={report.streaming} preserveStreamingDom
+                  className="agent-chat-answer-body markdown-body group-chat-md" language={language} siteLinks openui />
+              </OpenUIEntityAvatarContext.Provider>
+            </OpenUIPluginBoundary>
+          </div>
+        </ActivityDisclosure>
+      );
+    };
     return (
       <div
         key={task.id}
@@ -1100,7 +1246,11 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
           data-testid="admiral-task-row"
           aria-expanded={!collapsed}
           title={collapsed && subtext ? `${task.title} · ${subtext} · ${metaLabel}` : undefined}
-          onClick={() => setAdmiralTaskExpanded(task.id, collapsed)}
+          onClick={event => {
+            if (!collapsed) return leaveTask();
+            origin.current = event.currentTarget;
+            setSelection({ id: task.id, leaving: false });
+          }}
         >
           <span className="admiral-task-emoji-wrap" aria-hidden="true">
             <span className="admiral-task-emoji">{task.emoji}</span>
@@ -1111,7 +1261,7 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
               <span className="admiral-task-title">{task.title}</span>
               <span className="admiral-task-time">{metaLabel}</span>
             </span>
-            {subtext ? (
+            {collapsed && subtext ? (
               <span className="admiral-task-desc">{subtext}</span>
             ) : null}
           </span>
@@ -1120,8 +1270,12 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
           </span>
         </button>
 
-        {!collapsed && branches.length > 0 ? (
-          <ul className="admiral-task-tree" aria-label={t("admiral.rail.delegationsHeading")}>
+        {!collapsed && (
+          <section className="admiral-task-info">
+            <h4>{language === "ko" ? "태스크 정보" : "Task details"}</h4>
+            <p>{task.description}</p>
+            {branches.length > 0 && <h4>{language === "ko" ? "담당 사령관과 목표" : "Commodores and objectives"}</h4>}
+          <ul className="admiral-task-owners" aria-label={t("admiral.rail.delegationsHeading")}>
             {branches.map((branch) => {
               const firstAsk = branch.openAsks[0];
               const directPreview = branch.objectives.length === 0
@@ -1212,7 +1366,23 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
               );
             })}
           </ul>
-        ) : null}
+          </section>
+        )}
+        {reports[0] && renderReport(reports[0], 0)}
+        {reports.length > 1 && (
+          <ActivityDisclosure more label={
+            <>
+              {!historyComplete ? (language === "ko" ? "이전 보고" : "Earlier reports")
+                : language === "ko" ? `이전 보고 ${reports.length - 1}건` : `${reports.length - 1} earlier reports`}
+              <span className="admiral-more-action">
+                <span>{language === "ko" ? "더보기" : "Show"}</span>
+                <span>{language === "ko" ? "접기" : "Hide"}</span>
+              </span>
+            </>
+          }>
+            {reports.slice(1).map((report, index) => renderReport(report, index + 1))}
+          </ActivityDisclosure>
+        )}
       </div>
     );
   };
@@ -1242,29 +1412,34 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
         <>
           <div className="commodore-objective-panel-search-wrap admiral-activity-search">
             <div className="commodore-objective-panel-top-row">
-              <div className="commodore-objective-panel-search">
-                <span className="commodore-objective-panel-search-icon" aria-hidden="true"><SearchGlyph /></span>
-                <input
-                  type="search"
-                  className="commodore-objective-panel-search-input"
-                  value={query}
-                  onChange={(event) => setQuery(event.target.value)}
-                  placeholder={t("admiral.rail.searchPlaceholder")}
-                  aria-label={t("admiral.rail.searchPlaceholder")}
-                  data-testid="admiral-activity-search"
-                />
-                <button
-                  type="button"
-                  className={`commodore-objective-panel-filter-btn${filter !== "all" || filterOpen ? " is-active" : ""}`}
-                  data-filter-active={filter !== "all" ? filter : undefined}
-                  aria-label={t("admiral.rail.filterAria")}
-                  aria-pressed={filterOpen || filter !== "all"}
-                  title={t("admiral.rail.filterAria")}
-                  onClick={() => setFilterOpen((prev) => !prev)}
-                >
-                  <FilterGlyph />
-                  {filter !== "all" ? <span className="commodore-objective-panel-filter-dot" aria-hidden="true" /> : null}
+              <div className="admiral-navigation">
+                <button type="button" className="admiral-all" ref={backRef} inert={!focused} onClick={leaveTask}>
+                  <RowChevronGlyph />{language === "ko" ? "전체 활동" : "All activity"}
                 </button>
+                <div className="commodore-objective-panel-search" inert={focused}>
+                  <span className="commodore-objective-panel-search-icon" aria-hidden="true"><SearchGlyph /></span>
+                  <input
+                    type="search"
+                    className="commodore-objective-panel-search-input"
+                    value={query}
+                    onChange={(event) => setQuery(event.target.value)}
+                    placeholder={t("admiral.rail.searchPlaceholder")}
+                    aria-label={t("admiral.rail.searchPlaceholder")}
+                    data-testid="admiral-activity-search"
+                  />
+                  <button
+                    type="button"
+                    className={`commodore-objective-panel-filter-btn${filter !== "all" || filterOpen ? " is-active" : ""}`}
+                    data-filter-active={filter !== "all" ? filter : undefined}
+                    aria-label={t("admiral.rail.filterAria")}
+                    aria-pressed={filterOpen || filter !== "all"}
+                    title={t("admiral.rail.filterAria")}
+                    onClick={() => setFilterOpen((prev) => !prev)}
+                  >
+                    <FilterGlyph />
+                    {filter !== "all" ? <span className="commodore-objective-panel-filter-dot" aria-hidden="true" /> : null}
+                  </button>
+                </div>
               </div>
               <button
                 ref={closeButtonRef}
@@ -1309,7 +1484,7 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
           </div>
 
           <div className="commodore-objective-panel-stage">
-            <div ref={listContainerRef} className="commodore-objective-panel-list" inert={detailOpen}>
+            <div ref={listContainerRef} className="commodore-objective-panel-list admiral-pane" inert={detailOpen || focused} data-hidden={focused}>
               <div className="commodore-objective-panel-list-content">
                 {visibleCount === 0 ? (
                   <div className="admiral-panel-empty-wrap">
@@ -1331,7 +1506,7 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
                         open={isSectionOpen("attention")}
                         onToggle={() => toggleSection("attention")}
                       >
-                        {attentionRows.map(renderTaskItem)}
+                        {attentionRows.map(row => renderTaskItem(row))}
                       </ObjectiveStatusSection>
                     ) : null}
 
@@ -1343,7 +1518,7 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
                         open={isSectionOpen("active")}
                         onToggle={() => toggleSection("active")}
                       >
-                        {activeRows.map(renderTaskItem)}
+                        {activeRows.map(row => renderTaskItem(row))}
                       </ObjectiveStatusSection>
                     ) : null}
 
@@ -1364,7 +1539,7 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
                         open={isSectionOpen("recent")}
                         onToggle={() => toggleSection("recent")}
                       >
-                        {recentRows.map(renderTaskItem)}
+                        {recentRows.map(row => renderTaskItem(row))}
                       </ObjectiveStatusSection>
                     ) : null}
                   </>
@@ -1391,6 +1566,17 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
                     </span>
                   </div>
                 ) : null}
+              </div>
+            </div>
+            <div ref={detailRef} className="commodore-objective-panel-list admiral-pane"
+              inert={detailOpen || !focused} data-hidden={!focused}
+              onTransitionEnd={event => {
+                if (event.target === event.currentTarget && event.propertyName === "opacity" && selection?.leaving) {
+                  setSelection(null);
+                }
+              }}>
+              <div className="commodore-objective-panel-list-content">
+                {selected && renderTaskItem(selected, false)}
               </div>
             </div>
             <div

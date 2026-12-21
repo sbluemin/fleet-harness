@@ -351,13 +351,13 @@ export function createAdmiralRuntime(deps: AdmiralRuntimeDeps) {
   };
 
   const appendTranscript = (input: Parameters<AdmiralStore["transcriptAppend"]>[0]): AdmiralTranscriptEntry => {
-    const entry = deps.store.transcriptAppend(input);
-    if (entry.kind === "message") {
-      const { lastAcknowledgedAt } = deps.store.readState();
-      emit({ op: "transcript", entry, lastAcknowledgedAt });
-    } else {
-      emit({ op: "transcript", entry });
-    }
+    let retainedFromSeq: number | undefined;
+    const entry = deps.store.transcriptAppend(input, (first) => { retainedFromSeq = first; });
+    emit({
+      op: "transcript", entry,
+      ...(retainedFromSeq !== undefined ? { retainedFromSeq } : {}),
+      ...(entry.kind === "message" ? { lastAcknowledgedAt: deps.store.readState().lastAcknowledgedAt } : {}),
+    });
     return entry;
   };
 

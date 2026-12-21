@@ -370,7 +370,7 @@ describe("admiral client state, ask answering, proactive report, and @-reference
     expect(isAdmiralRailVisible(readAdmiralSnapshot(), true)).toBe(false);
   });
 
-  it("renders task→commodore→objective hierarchy without duplicate objectives, toggles fold on click, auto-hides after 24h, and reveals archived items on search", async () => {
+  it("renders task→commodore→objective hierarchy without duplicate objectives, focuses a task on click, auto-hides after 24h, and reveals archived items on search", async () => {
     vi.useFakeTimers();
     const baseNow = 1_800_000_000_000;
     vi.setSystemTime(baseNow);
@@ -543,9 +543,14 @@ describe("admiral client state, ask answering, proactive report, and @-reference
     expect(host.querySelector('[data-testid="admiral-older-footer"]')?.textContent).toContain("2");
 
     // 2. Deduplicates same objective under same Commodore and shows latest progress (2/3)
+    const activeRowBtn = host.querySelector<HTMLButtonElement>('[data-admiral-task-item="task-active"] [data-testid="admiral-task-row"]')!;
+    expect(activeRowBtn.getAttribute("aria-expanded")).toBe("false");
+    act(() => { activeRowBtn.click(); });
     const objItems = host.querySelectorAll(`[data-admiral-objective-item="${objId}"]`);
     expect(objItems).toHaveLength(1);
     expect(objItems[0]?.textContent).toContain("2/3");
+
+    act(() => { host.querySelector<HTMLButtonElement>(".admiral-all")!.click(); });
 
     // 3. Auto-hides expiringTask once 24h elapses on an open screen, and delegation reveal still surfaces it
     act(() => {
@@ -594,17 +599,7 @@ describe("admiral client state, ask answering, proactive report, and @-reference
     expect(readAdmiralSnapshot().state?.delegations.map((d) => d.id)).toEqual(["del-b"]);
     expect(readAdmiralSnapshot().state?.historyCount).toBe(3);
 
-    // 7. Clicking a task row toggles fold/expand without opening any detail sheet or showing a detail button
-    const activeRowBtn = host.querySelector<HTMLButtonElement>('[data-admiral-task-item="task-active"] [data-testid="admiral-task-row"]')!;
-    expect(activeRowBtn.getAttribute("aria-expanded")).toBe("true");
-    expect(host.querySelector(".admiral-task-detail-link")).toBeNull();
-    expect(host.querySelector('[data-testid="admiral-activity-detail"]')).toBeNull();
-    act(() => { activeRowBtn.click(); });
-    expect(activeRowBtn.getAttribute("aria-expanded")).toBe("false");
-    expect(host.querySelector('[data-admiral-task-item="task-active"] .admiral-task-tree')).toBeNull();
-    expect(host.querySelector('[data-testid="admiral-activity-detail"]')).toBeNull();
-
-    // Opening via delegation link clears active search/filter, reveals expired/hidden owning task, and re-expands it
+    // 7. A delegation link clears search and focuses its owning task.
     act(() => {
       const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set;
       setter?.call(searchInput, "매칭안됨");
@@ -612,9 +607,11 @@ describe("admiral client state, ask answering, proactive report, and @-reference
     });
     expect(host.querySelector('[data-admiral-task-item="task-active"]')).toBeNull();
     act(() => { openAdmiralDelegationInRail("del-b", false); });
-    const revealedActiveRowBtn = host.querySelector<HTMLButtonElement>('[data-admiral-task-item="task-active"] [data-testid="admiral-task-row"]')!;
-    expect(revealedActiveRowBtn.getAttribute("aria-expanded")).toBe("true");
-    expect(host.querySelector('[data-admiral-task-item="task-active"] .admiral-task-tree')).not.toBeNull();
+    act(() => { vi.advanceTimersByTime(32); });
+    const focusedTask = host.querySelector('[data-hidden="false"] [data-admiral-task-item="task-active"]');
+    expect(focusedTask?.querySelector('[data-testid="admiral-task-row"]')?.getAttribute("aria-expanded")).toBe("true");
+    expect(focusedTask?.querySelector('[data-admiral-branch-commodore]')).not.toBeNull();
+    act(() => { host.querySelector<HTMLButtonElement>(".admiral-all")!.click(); });
 
     // 7b. Section accordion collapse ("active" & "recent") persists to device storage,
     // survives unmount/remount, and delegation reveal expands only the owning section.
@@ -719,6 +716,7 @@ describe("admiral client state, ask answering, proactive report, and @-reference
       });
     });
     expect(host.querySelector('[data-admiral-task-item="task-closed"]')?.classList.contains("is-attention")).toBe(false);
+    act(() => { host.querySelector<HTMLButtonElement>('[data-admiral-task-item="task-closed"] [data-testid="admiral-task-row"]')!.click(); });
     const directPreview = host.querySelector('[data-admiral-task-item="task-closed"] .admiral-task-direct-preview');
     expect(directPreview?.tagName).toBe("SPAN");
     expect(directPreview?.textContent).toBe("범위에서 제외");
@@ -838,6 +836,8 @@ describe("admiral client state, ask answering, proactive report, and @-reference
     expect(recentToggle.getAttribute("aria-expanded")).toBe("false");
     listEl.scrollTop = 180;
 
+    const taskRowBtn = host.querySelector<HTMLButtonElement>('[data-admiral-task-item="task-slide-active"] [data-testid="admiral-task-row"]')!;
+    act(() => { taskRowBtn.click(); });
     const historyLenBefore = window.history.length;
     const objBtn = host.querySelector<HTMLButtonElement>('[data-admiral-objective-item="obj-slide"] .side-bar-cluster-row-main')!;
     act(() => { objBtn.click(); });
@@ -858,11 +858,9 @@ describe("admiral client state, ask answering, proactive report, and @-reference
     expect(host.querySelector<HTMLButtonElement>('[data-objective-panel-section-toggle="recent"]')?.getAttribute("aria-expanded")).toBe("false");
     expect(listEl.scrollTop).toBe(180);
 
-    // Task row still toggles fold/expand without opening detail
-    const taskRowBtn = host.querySelector<HTMLButtonElement>('[data-admiral-task-item="task-slide-active"] [data-testid="admiral-task-row"]')!;
-    expect(taskRowBtn.getAttribute("aria-expanded")).toBe("true");
-    act(() => { taskRowBtn.click(); });
-    expect(taskRowBtn.getAttribute("aria-expanded")).toBe("false");
+    act(() => { host.querySelector<HTMLButtonElement>(".admiral-all")!.click(); });
+    expect(document.activeElement).toBe(taskRowBtn);
+    expect(listEl.scrollTop).toBe(180);
     expect(panel.getAttribute("data-panel-mode")).toBe("list");
   });
 
