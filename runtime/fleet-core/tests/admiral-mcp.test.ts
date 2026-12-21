@@ -55,7 +55,7 @@ describe("Admiral MCP registry", () => {
       // 플러그인에 닿기 전 선검사도 필드·한도를 알려야 한다. 입력 원문과 검증기 메시지는 싣지 않는다.
       const oversized = "private-answer-".repeat(4);
       const rejected = (await call(one.token, { text: oversized })).body.result;
-      expect(rejected).toEqual({ content: [{ type: "text", text: JSON.stringify({ error: "Invalid MCP arguments", issues: [{ path: ["text"], code: "too_big", maximum: 50 }] }) }], isError: true });
+      expect(rejected).toEqual({ content: [{ type: "text", text: JSON.stringify({ error: "Invalid MCP arguments", issues: [{ path: ["text"], code: "too_big", maximum: 50, actual: 60, overBy: 10 }] }) }], isError: true });
       expect(JSON.stringify(rejected)).not.toContain(oversized);
       first.cleanup();
       // 회수한 토큰은 그 서버의 세션이 아니다 — 요청 전체가 거절된다.
