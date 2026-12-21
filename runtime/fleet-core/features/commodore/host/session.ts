@@ -2,7 +2,7 @@ import { residentFailureCode } from "../../execution/host/agent/resident-supervi
 import { randomUUID } from "node:crypto";
 import { openUIFeedbackNote } from "@fleet-console/openui/feedback";
 import { residentPluginWorkspace, type ResolvedPlugin } from "./plugins.js";
-import type { ModelSpeedChoice } from "@fleet-console/models";
+import { catalogModelRuntime, type ModelSpeedChoice } from "@fleet-console/models";
 import type { AgentWorkStep } from "../../execution/host/agent/types.js";
 import { createChatStepReporter, type ChatStepReporter } from "../../execution/host/agent/chat-step.js";
 import { createResidentEvents, residentToolName } from "../../execution/host/agent/resident-events.js";
@@ -605,6 +605,7 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
     const roots = [...new Set((options.theaters?.() ?? []).flatMap(({ root }) => (root ? [root] : [])))];
     const tools = createCommodoreTools({ commodoreId: options.commodoreId, theaterRoot: options.theaterRoot, cwd: options.cwd, store: options.store, now, onDelegationReport: (report) => { delegationReport = report; }, turnMeta: () => (turnActive && !turnResult ? turnMeta() : undefined), ...(options.taskforce ? { taskforce: options.taskforce } : {}), ...(options.taskforceRefs ? { taskforceRefs: options.taskforceRefs } : {}), ...(options.objective ? { objective: options.objective } : {}), ...(options.proposals ? { proposals: options.proposals } : {}), ...(options.requestMemoryConsolidation ? { requestMemoryConsolidation: options.requestMemoryConsolidation } : {}) });
     const state = options.store.read(options.commodoreId);
+    const runtime = catalogModelRuntime(options.coordinates.model);
     const created = await options.agent.createSession({
       model: options.coordinates.model,
       ...(options.coordinates.speed ? { modelSpeed: options.coordinates.speed } : {}),
@@ -612,7 +613,12 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
       sessionName: `commodore-${(state?.alias ?? "commodore").normalize("NFKC").replace(/[^\p{L}\p{N}._-]+/gu, "-").slice(0, 20) || "theater"}-${options.commodoreId.slice(0, 12)}`,
       callerSessionId: `commodore:${options.commodoreId}`,
       ...(options.coordinates.effort ? { effort: options.coordinates.effort } : {}),
-      systemPrompt: commodoreSystemPrompt(options.theaterLabel, options.language, { commodoreId: options.commodoreId, alias: state?.alias, ...(options.voice ? { voice: options.voice } : {}), ...(state?.description.text ? { description: state.description.text } : {}) }),
+      systemPrompt: commodoreSystemPrompt(
+        options.theaterLabel,
+        options.language,
+        { commodoreId: options.commodoreId, alias: state?.alias, ...(options.voice ? { voice: options.voice } : {}), ...(state?.description.text ? { description: state.description.text } : {}) },
+        runtime === "codex" ? { runtime } : undefined,
+      ),
       // 사령관은 fleet-memory를 쓴다. SDK 자동 메모리는 지휘관 설정과 무관하게 항상 끈다.
       autoMemoryEnabled: false,
       settlement: "result",

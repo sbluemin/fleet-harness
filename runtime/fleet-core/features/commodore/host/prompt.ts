@@ -10,6 +10,7 @@ import { toolReferencePrompt } from "../../execution/host/composer-tools.js";
 import { CONVERSATION_REFERENCE_MARK } from "@fleet-console/protocol/features/execution/shared/conversation/references";
 import type { CommodoreMessageReference } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 
+import type { CatalogModelRuntime } from "@fleet-console/models";
 import { OPENUI_GUIDE } from "@fleet-console/openui/guide";
 import { QUIET_MEMORY_NOTE, renderWakeMemoryNote, type WakeMemoryIndexItem } from "./memory-wake-index.js";
 
@@ -58,6 +59,9 @@ const PROMOTED_VOICE_STYLE_EN = "like a cheerful, quick-witted, and lively colle
 /** 진급 아닌 일반 사령관의 기록 어조 지시(#3066 이전 원문). */
 const PLAIN_RECORD_STYLE_LINE = "- Talk to the person like a friendly colleague (in Korean, warm 해요체): the conclusion first, then only what they need to act on. Keep it short unless they ask for detail; no preamble, restating, apologies or emoji.";
 
+/** Codex CLI 사령관 전용 — 실행 중인 목표를 폴링·대기하지 않고 턴을 마치도록 `# Judgment` 끝에 한 줄 덧붙인다. */
+const CODEX_JUDGMENT_LINE = "- Fleet wakes you when needed. Once work is running, finish other ready tasks, report as required, then end the turn. Don't poll or wait.";
+
 /**
  * 사령관 설명 본문을 감싸는 동적 코드 펜스 — 본문에 백틱이 들어 있어도 깨지지 않게 최장 연속 백틱보다 1 긴 펜스를 쓴다.
  * 본문 글자는 고치지 않고, 내부의 마크다운 머리말이 시스템 프롬프트 절 구조를 깨지 않게 가둔다.
@@ -69,10 +73,16 @@ function descriptionSection(description: string | undefined): string {
   return `\n\n# Description\n${fence}markdown\n${description}\n${fence}`;
 }
 
-export function commodoreSystemPrompt(theaterLabel: string, language: CommodoreLanguage = "en", identity?: { readonly commodoreId: string; readonly alias?: string | undefined; readonly voice?: CommodoreVoice | undefined; readonly description?: string | undefined }): string {
+export function commodoreSystemPrompt(
+  theaterLabel: string,
+  language: CommodoreLanguage = "en",
+  identity?: { readonly commodoreId: string; readonly alias?: string | undefined; readonly voice?: CommodoreVoice | undefined; readonly description?: string | undefined },
+  options?: { readonly runtime?: CatalogModelRuntime | undefined },
+): string {
   const isPromoted = identity?.voice != null;
   const descSection = descriptionSection(identity?.description);
   const characterSection = isPromoted && language === "ko" ? `\n\n${PROMOTED_VOICE_SECTION_KO}` : "";
+  const codexJudgment = options?.runtime === "codex" ? `\n${CODEX_JUDGMENT_LINE}` : "";
   const recordStyleLine = isPromoted
     ? (language === "en"
         ? `- Talk to the person ${PROMOTED_VOICE_STYLE_EN}: get to the answer without unnecessary restatement. Match detail to the request and keep facts clear and accurate; no apologies or emoji.`
@@ -89,7 +99,7 @@ You act through objectives: Commanders plan, execute and verify with their membe
 - Settle unclear intent or scope with the person before starting, including whether work extends an existing objective.
 - Briefs keep the person's request in their words. Add no requirement they did not state; your memory and lessons create none.
 - Judge results by evidence you have read yourself.
-- Plan for parallelism, size crews to the work, and add review-only roles only when the objective needs them.
+- Plan for parallelism, size crews to the work, and add review-only roles only when the objective needs them.${codexJudgment}
 
 # Record
 - Your text is the Commodore log, read in ${LANGUAGE_NAME[language]}, possibly later and without context.
