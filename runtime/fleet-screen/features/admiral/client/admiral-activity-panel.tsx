@@ -619,7 +619,7 @@ function ActivityDisclosure({ label, children, more = false }: {
 export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }: AdmiralActivityPanelProps) {
   const t = getAdmiralT(language);
   const nav = useAdmiralNavigation();
-  const openUIOpen = useAdmiralOpenUIPort(language);
+  const openUIOpen = useAdmiralOpenUIPort(language, nav);
   const isEmbedded = embeddedOpen !== undefined;
   const snap = useAdmiralSnapshot();
   const state = snap.state;

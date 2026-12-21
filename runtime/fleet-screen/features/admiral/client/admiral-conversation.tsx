@@ -499,15 +499,7 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded }: 
     [linkOpen.choose],
   );
   const nav = useAdmiralNavigation();
-  const openUIOpenOverrides = useMemo(
-    () => (nav ? {
-      ...(nav.openCommodore ? { openCommodore: (commodoreId: string) => nav.openCommodore!(commodoreId) } : {}),
-      ...(nav.openObjective ? { openObjective: (objectiveId: string, commodoreId?: string) => nav.openObjective!(objectiveId, commodoreId ?? null) } : {}),
-      ...(nav.openTaskforce ? { openTaskforce: (taskforceId: string) => nav.openTaskforce!(taskforceId) } : {}),
-    } : undefined),
-    [nav],
-  );
-  const openUIOpen = useAdmiralOpenUIPort(language, openUIOpenOverrides);
+  const openUIOpen = useAdmiralOpenUIPort(language, nav);
   const decisionDock = useAdmiralDecisionDock({
     delegations,
     language,
