@@ -608,7 +608,7 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
       persistState({ ...state, lastAcknowledgedAt: Math.max(state.lastAcknowledgedAt, at), updatedAt: at });
       return state;
     },
-    transcriptAppend(input: AdmiralTranscriptInput): AdmiralTranscriptEntry {
+    transcriptAppend(input: AdmiralTranscriptInput, onCompact?: (retainedFromSeq: number) => void): AdmiralTranscriptEntry {
       const seq = ++lastSeq;
       const at = now();
       const entry: AdmiralTranscriptEntry = (() => {
@@ -634,6 +634,7 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
         rewriteTranscript(kept);
         transcript = kept;
         pruneImages();
+        onCompact?.(kept[0]!.seq);
       } else {
         fs.mkdirSync(dir, { recursive: true });
         fs.appendFileSync(transcriptFile, `${JSON.stringify(entry)}\n`, { encoding: "utf8", mode: 0o600 });

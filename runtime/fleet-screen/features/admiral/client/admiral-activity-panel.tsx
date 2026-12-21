@@ -1150,13 +1150,17 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
   );
 
   const reportsByTask = useMemo(() => {
-    type Report = { id: string; text: string; at: number; ids: readonly string[]; streaming: boolean };
+    type Report = { id: string; seq?: number; text: string; at: number; ids: readonly string[]; streaming: boolean };
     const map = new Map<string, Report[]>();
+    const taskByDelegation = new Map<string, string>();
+    for (const task of [...historySearchTasks, ...tasks]) {
+      for (const id of task.delegationIds) taskByDelegation.set(id, task.id);
+    }
     // 여러 태스크의 위임을 묶은 보고는 각 태스크에 한 번씩, 해당 위임 링크만 붙인다.
     const add = (report: Report) => {
       const byTask = new Map<string, string[]>();
       for (const id of new Set(report.ids)) {
-        const taskId = delegationsById.get(id)?.taskId;
+        const taskId = taskByDelegation.get(id);
         if (!taskId) continue;
         const ids = byTask.get(taskId) ?? [];
         ids.push(id);
@@ -1175,14 +1179,14 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
     for (const entry of [...older, ...snap.transcript]) {
       if (entry.kind !== "text" || !entry.reportDelegationIds?.length || !entry.text.trim()) continue;
       if (entry.turnId && entry.turnId === snap.live.turnId) liveRecorded = true;
-      add({ id: entry.turnId ?? String(entry.seq), text: entry.text, at: entry.at, ids: entry.reportDelegationIds, streaming: false });
+      add({ id: entry.turnId ?? String(entry.seq), seq: entry.seq, text: entry.text, at: entry.at, ids: entry.reportDelegationIds, streaming: false });
     }
     if (!liveRecorded && snap.live.text && snap.live.reportDelegationIds?.length) {
       add({ id: snap.live.turnId ?? "live", text: snap.live.text, at: 0, ids: snap.live.reportDelegationIds, streaming: true });
     }
     for (const reports of map.values()) reports.reverse();
     return map;
-  }, [snap.olderReports, snap.transcript, snap.live.turnId, snap.live.text, snap.live.reportDelegationIds, delegationsById]);
+  }, [snap.olderReports, snap.transcript, snap.live.turnId, snap.live.text, snap.live.reportDelegationIds, historySearchTasks, tasks]);
 
   const historyComplete = snap.olderReports !== null;
   const renderTaskItem = (row: (typeof taskRows)[number], collapsed = true) => {
@@ -1203,7 +1207,8 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
       const preview = stripMarkdownToPlainText(report.text.split("```")[0] ?? "").trim();
       const number = reports.length - index;
       return (
-        <ActivityDisclosure key={report.id} label={(
+        // 최신 보고는 스트림의 펼침 상태를 잇고 같은 턴의 이전 본문들은 개별 기록으로 구분한다.
+        <ActivityDisclosure key={index === 0 ? report.id : report.seq} label={(
           <>
             <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
               <path d="M8 3 10 9 16 11 10 13 8 19 6 13 1 11 6 9Z M15 1v6m-3-3h6"/>

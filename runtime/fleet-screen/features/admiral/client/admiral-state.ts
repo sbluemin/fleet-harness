@@ -694,19 +694,29 @@ function handleAdmiralEvent(raw: unknown): void {
           rememberLiveTimestamp(liveEntryReceivedAt, entryId, fromLive ?? Date.now());
         }
       }
-      const { entries: nextTranscript, truncated } = appendTranscript(snapshot.transcript, entry);
+      // 서버가 원장을 줄이면 대화와 별도 보고 목록에 같은 경계를 적용한다.
+      const first = event.retainedFromSeq;
+      if (first !== undefined) transcriptRevision += 1;
+      const retained = first === undefined ? snapshot.transcript : snapshot.transcript.filter(item => item.seq >= first);
+      const { entries: nextTranscript, truncated } = appendTranscript(retained, entry);
       const resetLive = shouldResetLiveForTranscript(snapshot.live, entry);
       if (resetLive) {
         liveEntryReceivedAt.delete("admiral:live:text");
       }
       update({
         transcript: nextTranscript,
+        ...(first !== undefined ? {
+          olderReports: snapshot.olderReports?.filter(item => item.seq >= first) ?? null,
+          hasMoreTranscript: (nextTranscript[0]?.seq ?? first) > first,
+          loadingOlder: false,
+        } : {}),
         ...(entry.kind === "clear" ? { hasMoreTranscript: false, olderReports: [] } : truncated ? { hasMoreTranscript: true } : {}),
         ...(snapshot.state && event.lastAcknowledgedAt !== undefined
           ? { state: { ...snapshot.state, lastAcknowledgedAt: event.lastAcknowledgedAt } }
           : {}),
         ...(resetLive ? { live: EMPTY_LIVE } : {}),
       });
+      if (truncated || (first !== undefined && snapshot.olderReports === null)) void loadAdmiralTranscript();
       break;
     }
     case "live": {
@@ -1088,7 +1098,7 @@ export async function loadOlderAdmiralTranscript(limit = 50): Promise<void> {
       ...snapshot.transcript,
     ];
     const trimmed = merged.length > MAX_HELD_ENTRIES
-      ? merged.slice(0, MAX_HELD_ENTRIES)
+      ? merged.slice(-MAX_HELD_ENTRIES)
       : merged;
     update({
       transcript: trimmed,
