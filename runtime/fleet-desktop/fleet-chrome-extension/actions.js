@@ -1449,21 +1449,29 @@ async function handleComputer(tabId, input, hooks) {
     return { ok: true, action, from: [sx, sy], to: [ex, ey], __cursor: { x: ex, y: ey, kind: "move", label: "drag" } };
   }
 
-  if (action === "type") {
-    const text = typeof input.text === "string" ? input.text : "";
-    if (!text) throw new Error("chrome_arguments_invalid");
-    const parts = text.split(/\r\n|\r|\n/);
-    for (let i = 0; i < parts.length; i += 1) {
-      if (parts[i]) await cdpSend(tabId, "Input.insertText", { text: parts[i] });
-      if (i < parts.length - 1) await dispatchKeyChord(tabId, "Return");
+  if (action === "type" || action === "key") {
+    const text = input.text;
+    if (typeof text !== "string" || !text || (action === "key" && !text.trim())) {
+      throw new Error("chrome_arguments_invalid");
     }
-    return { ok: true, action, length: text.length };
-  }
-
-  if (action === "key") {
-    if (typeof input.text !== "string" || !input.text.trim()) throw new Error("chrome_arguments_invalid");
-    const { key, modifiers } = await dispatchKeyChord(tabId, input.text);
-    return { ok: true, action, key, modifiers };
+    // Chrome can acknowledge key events without delivering them to a background tab.
+    // Keep the user's active tab unchanged and limit focus emulation to keyboard input.
+    const parts = action === "type" ? text.split(/\r\n|\r|\n/) : null;
+    const needsFocus = !parts || parts.length > 1;
+    if (needsFocus) await cdpSend(tabId, "Emulation.setFocusEmulationEnabled", { enabled: true });
+    try {
+      if (!parts) {
+        const { key, modifiers } = await dispatchKeyChord(tabId, text);
+        return { ok: true, action, key, modifiers };
+      }
+      for (let i = 0; i < parts.length; i += 1) {
+        if (parts[i]) await cdpSend(tabId, "Input.insertText", { text: parts[i] });
+        if (i < parts.length - 1) await dispatchKeyChord(tabId, "Return");
+      }
+      return { ok: true, action, length: text.length };
+    } finally {
+      if (needsFocus) await cdpSend(tabId, "Emulation.setFocusEmulationEnabled", { enabled: false }).catch(() => {});
+    }
   }
 
   if (action === "scroll") {
