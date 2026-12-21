@@ -1534,21 +1534,10 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     const target = { commodoreId: "comm-1", connectionId: "home-1" };
     controller.selectCommodore({ ...target, openMode: "ask", targetId: "a_pending" });
     await controller.openMainWindow({ ...target, askId: "a_pending" });
-    expect(showMain).toHaveBeenLastCalledWith("comm-1", undefined, "home-1", undefined, undefined, "a_pending");
+    expect(showMain).toHaveBeenLastCalledWith("comm-1", undefined, "home-1", undefined, "a_pending");
     controller.setMainWindowVisible(true);
     expect(chats[0]!.win.isDestroyed()).toBe(false);
     expect(chats[0]!.win.isVisible()).toBe(false);
-    controller.enter();
-    controller.selectCommodore(target);
-    const transfer = controller.openMainWindow({ ...target, draftText: "unsent" });
-    const offer = showMain.mock.lastCall?.[4];
-    expect(offer.text).toBe("unsent");
-    controller.setMainWindowVisible(true);
-    expect(chats[0]!.win.isDestroyed()).toBe(false);
-    expect(chats[0]!.win.isVisible()).toBe(false);
-    controller.finishDraft("stale", true);
-    controller.finishDraft(offer.id, false);
-    expect(await transfer).toEqual({ ok: true, draftAccepted: false });
     controller.enter();
     controller.selectCommodore(target);
     expect(chats).toHaveLength(1);
@@ -2299,23 +2288,6 @@ describe("companion.openMainWindow argument validation", () => {
   });
 
   it("rejects unknown screens, unknown tabs, and a tab without a screen", () => {
-    const draft = { commodoreId: "comm-1", connectionId: "home", draftText: "continue" };
-    expect(validate(draft)).toEqual(draft);
-    expect(validate({ ...draft, objectiveId: "obj-42" })).toBeNull();
-    const group = {
-      ...draft, objectiveId: "obj-42", draftObjectiveId: "obj-42", draftText: "hello \uFFFC",
-      draftReferences: [{ kind: "broadcast", id: "all", label: "Everyone" }],
-    };
-    expect(validate(group)).toEqual(group);
-    const peer = { kind: "peerObjective", id: "obj-42", label: "Goal", commodoreId: "comm-2" };
-    const linked = { ...draft, draftText: "see \uFFFC", draftReferences: [peer] };
-    expect(validate(linked)).toEqual(linked);
-    expect(validate({ ...linked, draftReferences: [{ ...peer, commodoreId: undefined }] })).toBeNull();
-    expect(validate({ ...group, draftReferences: [peer] })).toBeNull();
-    expect(validate({ ...group, objectiveId: "obj-43" })).toBeNull();
-    expect(validate({ ...group, draftText: "missing mark" })).toBeNull();
-    expect(validate({ ...group, objectiveId: undefined, draftObjectiveId: undefined })).toBeNull();
-    expect(validate({ ...draft, connectionId: undefined })).toBeNull();
     expect(validate({ surface: "settings" })).toBeNull();
     expect(validate({ surface: "models", section: "billing" })).toBeNull();
     expect(validate({ surface: 1 })).toBeNull();

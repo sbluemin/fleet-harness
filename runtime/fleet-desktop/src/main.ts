@@ -2187,14 +2187,13 @@ async function boot(): Promise<void> {
         return win as unknown as CompanionChatWindowLike;
       },
       hideMainWindow: () => window?.hide(),
-      showMainWindow: async (commodoreId, objectiveId, connectionId, screen, draft, askId) => {
+      showMainWindow: async (commodoreId, objectiveId, connectionId, screen, askId) => {
         const payload: CompanionFocusTarget | null = (connectionId || commodoreId || objectiveId || screen)
           ? {
               ...(connectionId ? { connectionId } : {}),
               ...(commodoreId ? { commodoreId } : {}),
               ...(objectiveId ? { objectiveId } : {}),
               ...(askId ? { askId } : {}),
-              ...(draft ? { draft } : {}),
               ...(screen ? { surface: screen.surface, ...(screen.section ? { section: screen.section } : {}) } : {}),
             }
           : null;

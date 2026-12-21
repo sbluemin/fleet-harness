@@ -345,18 +345,11 @@ export function createShellSlot(
       void bridge.companion.summonChat().catch(() => undefined);
     },
     onFocusCommodore(listener) {
-      return bridge.on.companionFocusCommodore(({ commodoreId, objectiveId, connectionId, surface, section, draft, askId }) => {
+      return bridge.on.companionFocusCommodore(({ commodoreId, objectiveId, connectionId, surface, section, askId }) => {
         if (surface === "admiral") return listener(null, null, connectionId ?? null, { surface });
         const screen = surface ? { surface, ...(section ? { section } : {}) } : null;
-        if (askId) return listener(commodoreId ?? null, null, connectionId ?? null, null, undefined, askId);
-        if (!draft) return listener(commodoreId ?? null, objectiveId ?? null, connectionId ?? null, screen);
-        listener(commodoreId ?? null, objectiveId ?? null, connectionId ?? null, screen, {
-          text: draft.text,
-          ...(draft.objectiveId ? { objectiveId: draft.objectiveId } : {}),
-          ...(draft.references ? { references: draft.references } : {}),
-          expiresAt: draft.expiresAt,
-          finish: (accepted) => { void bridge.companion.finishDraft({ id: draft.id, accepted }).catch(() => undefined); },
-        });
+        if (askId) return listener(commodoreId ?? null, null, connectionId ?? null, null, askId);
+        listener(commodoreId ?? null, objectiveId ?? null, connectionId ?? null, screen);
       });
     },
     onEnter(listener) {
