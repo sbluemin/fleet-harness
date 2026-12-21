@@ -7,11 +7,12 @@ const MAX_TRAIL = 40;
 export interface AdmiralQuery {
   readonly queryId: string;
   readonly question: string;
-  readonly expiresAt: number;
 }
 
 export interface AdmiralQueryRequest {
   readonly query: AdmiralQuery;
+  /** 처리 시작 시 원장이 정한 답변 기한. 대기 중 이미 종료된 질문이면 null. */
+  readonly start: () => number | null;
   readonly onTool: (name: string, ok: boolean) => void;
   readonly finish: (code: string) => void;
 }
@@ -20,6 +21,7 @@ export interface AdmiralQueryRequest {
 export interface AdmiralQueryToolTrail { readonly name: string; readonly ok: boolean }
 
 export interface AdmiralQueryInbox {
+  start(commodoreId: string, queryId: string): number | null;
   reply(input: { readonly commodoreId: string; readonly queryId: string; readonly text: string; readonly tools: readonly AdmiralQueryToolTrail[] }): void;
   failed(input: { readonly commodoreId: string; readonly queryId: string; readonly code: string; readonly tools: readonly AdmiralQueryToolTrail[] }): void;
 }
@@ -61,6 +63,7 @@ export function createAdmiralMailbox(deps: {
       try {
         deps.enqueue(commodoreId, {
           query,
+          start: () => inbox?.start(commodoreId, queryId) ?? null,
           onTool(name, ok) {
             if (entry.trail.length < MAX_TRAIL) entry.trail.push({ name, ok });
           },

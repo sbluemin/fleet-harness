@@ -31,7 +31,7 @@ import type { ConsoleMcpTool } from "../features/execution/shared/tools.js";
 import { createAdmiralMailbox } from "../features/commodore/host/admiral-query.js";
 import { COALESCE_MS, createCommodoreSupervisor } from "../features/commodore/host/supervisor.js";
 import { createCommodoreManagementTools } from "../features/commodore/host/console-tools.js";
-import { QUESTION_TTL_MS } from "../features/admiral/host/commodore-questions.js";
+import { QUESTION_QUEUE_TTL_MS, QUESTION_TTL_MS } from "../features/admiral/host/commodore-questions.js";
 
 const releaseTask = { title: "Release readiness", description: "Check service health and deployment gates.", emoji: "🚀" };
 type DispatchResult = { taskId: string; delegations: { delegationId: string }[] };
@@ -2317,6 +2317,9 @@ describe("experimental Admiral feature contract", () => {
     await tick();
     expect(turns[0]?.prompt).toContain("person talks to Keeper");
     await ask();
+    // 본체 턴이 답변 기한보다 길어도 질문은 큐에서 기다린다.
+    await vi.advanceTimersByTimeAsync(QUESTION_TTL_MS + 1);
+    expect(readLedger().questions[0]?.status).toBe("pending");
     expect(turns).toHaveLength(1);
     expect(steer).not.toHaveBeenCalled();
     expect(cancel).not.toHaveBeenCalled();
@@ -2373,9 +2376,18 @@ describe("experimental Admiral feature contract", () => {
     await admiral.runtime.waitForIdle();
     expect(admiralPrompts.at(-1)).toContain('"status":"expired"');
     expect(await reply("late answer")).toMatchObject({ isError: true });
+    // 취소된 턴이 돌아오지 않아도 다음 질문은 대기 상한에서 한 번만 닫힌다.
+    await ask();
+    const queued = asked.queryId!;
+    await vi.advanceTimersByTimeAsync(QUESTION_QUEUE_TTL_MS);
+    await admiral.runtime.waitForIdle();
+    expect(admiralPrompts.at(-1)).toContain(queued);
+    expect(admiralPrompts.at(-1)).toContain('"status":"expired"');
     turns[3]!.finish();
     await tick();
-    expect(readLedger().questions.map((row) => row.status)).toEqual(["answered", "failed", "expired"]);
+    expect(turns).toHaveLength(4);
+    expect(admiralPrompts.filter((prompt) => prompt.includes(queued))).toHaveLength(1);
+    expect(readLedger().questions.map((row) => row.status)).toEqual(["answered", "failed", "expired", "expired"]);
     expect(chat()).toEqual(chatBefore);
     expect(commodoreStore.transcriptLast(commodoreId)).toMatchObject({ text: "Hello there." });
     expect(commodoreEvents.filter(({ op }) => op === "live" || op === "transcript")).toEqual([]);

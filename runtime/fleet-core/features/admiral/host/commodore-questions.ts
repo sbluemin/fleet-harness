@@ -15,6 +15,8 @@ import { errorResult, makeTool, okResult } from "./tools.js";
 export const MAX_PENDING_QUESTIONS = 4;
 export const MAX_QUESTION_CHARS = 2_000;
 export const QUESTION_TTL_MS = 10 * 60_000;
+/** 본체 턴에 답변 시간 한 번, 앞선 질문 최대 세 건에 한 번씩 허용한다. */
+export const QUESTION_QUEUE_TTL_MS = MAX_PENDING_QUESTIONS * QUESTION_TTL_MS;
 const MAX_KEPT = 50;
 /** 실패·취소된 전달 턴의 재시도 — 같은 결말을 이만큼 시도한 뒤에는 전달한 것으로 닫는다(무한 재시도 방지). */
 const MAX_DELIVERY_ATTEMPTS = 3;
@@ -28,6 +30,7 @@ export interface AdmiralCommodoreQuestion {
   readonly commodoreAlias: string;
   readonly question: string;
   readonly askedAt: number;
+  /** 대기 중에는 대기 기한, 처리 시작 후에는 답변 기한. */
   readonly expiresAt: number;
   readonly status: "pending" | "answered" | "failed" | "expired";
   readonly answer?: string;
@@ -153,6 +156,13 @@ export function createCommodoreQuestions(deps: CommodoreQuestionsDeps) {
   };
 
   const disconnect = deps.commodores.connectQueryInbox?.({
+    start(commodoreId, queryId) {
+      try { pendingOf(commodoreId, queryId); } catch { return null; }
+      const expiresAt = now() + (deps.ttlMs ?? QUESTION_TTL_MS);
+      update(queryId, { expiresAt });
+      schedule();
+      return expiresAt;
+    },
     reply({ commodoreId, queryId, text, tools }) {
       pendingOf(commodoreId, queryId);
       settle(queryId, { status: "answered", answer: text, tools });
@@ -173,12 +183,13 @@ export function createCommodoreQuestions(deps: CommodoreQuestionsDeps) {
     expireDue();
     if (items.filter((row) => row.status === "pending").length >= MAX_PENDING_QUESTIONS) throw new Error("too_many_pending_questions");
     const askedAt = now();
-    const query = { queryId: randomUUID(), question, expiresAt: askedAt + (deps.ttlMs ?? QUESTION_TTL_MS) };
-    const sent = deps.commodores.askCommodore(commodoreId, query);
-    items.push({ id: query.queryId, commodoreId, commodoreAlias: sent.commodoreAlias, question, askedAt, expiresAt: query.expiresAt, status: "pending" });
+    const queryId = randomUUID();
+    const expiresAt = askedAt + QUESTION_QUEUE_TTL_MS;
+    const sent = deps.commodores.askCommodore(commodoreId, { queryId, question });
+    items.push({ id: queryId, commodoreId, commodoreAlias: sent.commodoreAlias, question, askedAt, expiresAt, status: "pending" });
     save();
     schedule();
-    return { queryId: query.queryId, commodoreAlias: sent.commodoreAlias, expiresAt: query.expiresAt };
+    return { queryId, commodoreAlias: sent.commodoreAlias, expiresAt };
   };
 
   const tool: ConsoleMcpTool = makeTool(
