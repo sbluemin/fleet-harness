@@ -60,7 +60,11 @@ export async function buildAntigravityRuntimeInputs(request: ClaudeSessionInputs
       mcp.push(endpoint);
     };
     for (const server of inputs.servedMcpServers ?? []) {
-      push({ name: server.name, transport: "http", url: server.url, ...(server.headers?.length ? { headers: Object.fromEntries(server.headers.map(({ name, value }) => [name, value])) } : {}) });
+      push({
+        name: server.name, transport: "http", url: server.url,
+        ...(server.alwaysLoad ? { alwaysLoad: true } : {}),
+        ...(server.headers?.length ? { headers: Object.fromEntries(server.headers.map(({ name, value }) => [name, value])) } : {}),
+      });
     }
     if (inputs.embeddedToolGroups?.length) {
       const served = await serveToolGroups({

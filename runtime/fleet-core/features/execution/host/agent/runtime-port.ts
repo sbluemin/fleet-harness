@@ -373,7 +373,7 @@ async function openAntigravity(host: StdioHost & { readonly geminiDir: string },
         ...(request.signal ? { signal: request.signal } : {}),
       });
       request.onInjectionManifest?.(injected.manifest, injected.readSkill);
-      // agy는 도구 설명·스키마와 스킬 본문을 나중에 읽는다. 실제 내준 서버와 카탈로그 이름만 센다.
+      // 서빙한 MCP의 스키마는 이 계층에 없다. 직접 로드하는 서버도 여기서는 서버 이름으로만 추정한다.
       const groups = new Map(request.inputs.embeddedToolGroups?.map((group) => [group.name, group.tools]));
       const served = new Set(request.inputs.servedMcpServers?.map((server) => server.name));
       const fleetMcp = built.mcp.flatMap(({ name: server }) => {
