@@ -834,6 +834,8 @@ async function handlePageAction(caller, action, input) {
         updateActiveGroupCache();
         await persistSessionState();
       }
+      // Element and debugger errors stay as they are unless the tab itself is gone.
+      if (!latestTab) throw new Error("tab_closed");
       throw err;
     }
     const { value, cursor } = extractCursorMeta(rawResult);
@@ -850,7 +852,7 @@ async function handlePageAction(caller, action, input) {
       }
       throw new Error("chrome_tab_outside_group");
     }
-    if (controlByChromeTab.get(tab.id) !== control) throw new Error("chrome_control_released");
+    if (controlByChromeTab.get(tab.id) !== control) throw new Error(latestTab ? "chrome_control_released" : "tab_closed");
     if (cursor) control.cursor = { x: cursor.x, y: cursor.y, kind: cursor.kind };
     if (latestTab) await refreshControlOverlay(latestTab, control, cursor ?? null);
 

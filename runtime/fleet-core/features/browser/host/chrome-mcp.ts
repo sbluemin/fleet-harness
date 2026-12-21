@@ -434,14 +434,25 @@ export const CHROME_TOOL_SPECS: readonly ChromeToolSpec[] = [
   },
 ];
 
-type ChromeRefusal = "caller_unresolved" | "chrome_disconnected";
+type ChromeRefusal = "caller_unresolved" | "chrome_disconnected" | "tab_closed" | "tab_not_found" | "tab_required";
 type ContentBlock = { type: "text"; text: string } | { type: "image"; data: string; mimeType: "image/jpeg" };
 type ToolResult = { content: ContentBlock[]; isError?: boolean };
 
 const REFUSAL_INSTRUCTION: Record<ChromeRefusal, string> = {
   caller_unresolved: "This session has no active Console binding, so fleet-chrome cannot answer. Do not retry.",
   chrome_disconnected: "Fleet Chrome extension is disconnected. Do NOT switch to fleet-browser or retry automatically; inform the user.",
+  tab_closed: "The tab closed during the call; Chrome is still connected. The action may already have run. Call tabs_context, confirm the intended target and the earlier result, and do not repeat the action in another tab.",
+  tab_not_found: "Fleet Chrome does not recognize this tabId; Chrome is still connected. Call tabs_context and confirm the intended tab before acting. Do not substitute another tab.",
+  tab_required: "No tab is selected; Chrome is still connected. If the selected tab closed, its selection was cleared. Call tabs_context, confirm the intended target and any earlier result, and do not repeat an action already done.",
 };
+
+/** Exact transport codes only: tab, debugger and page-script errors can also contain "closed" or "disconnected". */
+const DISCONNECT_CODES: ReadonlySet<string> = new Set(["chrome_disconnected", "disconnected", "not_connected"]);
+
+function refusalForError(error: string): ChromeRefusal | null {
+  if (DISCONNECT_CODES.has(error)) return "chrome_disconnected";
+  return error === "tab_closed" || error === "tab_not_found" || error === "tab_required" ? error : null;
+}
 
 const REFUSAL_MESSAGE: Record<ChromeRefusal, Record<"en" | "ko", string>> = {
   caller_unresolved: {
@@ -451,6 +462,18 @@ const REFUSAL_MESSAGE: Record<ChromeRefusal, Record<"en" | "ko", string>> = {
   chrome_disconnected: {
     en: "Fleet Chrome is disconnected. Ask the user to reconnect Chrome in Settings -> Browser.",
     ko: "Fleet Chrome 연결이 끊어졌습니다. 설정 → 브라우저에서 크롬을 다시 연결하도록 안내하세요.",
+  },
+  tab_closed: {
+    en: "The tab closed while Fleet Chrome was working. Check the open tabs and what was already done.",
+    ko: "작업 중에 탭이 닫혔습니다. 열린 탭과 앞서 한 작업의 결과를 확인하세요.",
+  },
+  tab_not_found: {
+    en: "Fleet Chrome couldn't find that tab. Check the open tabs again.",
+    ko: "지정한 탭을 찾을 수 없습니다. 열린 탭을 다시 확인하세요.",
+  },
+  tab_required: {
+    en: "No Fleet Chrome tab is selected. Check the open tabs and the intended target.",
+    ko: "선택한 탭이 없습니다. 열린 탭과 작업할 대상을 확인하세요.",
   },
 };
 
@@ -686,8 +709,8 @@ export function createChromeMcpHost(deps: ChromeMcpDeps) {
         };
       }
       if (result.error) {
-        const isDisconnect = /disconnect|not_connected|closed/i.test(result.error);
-        if (isDisconnect) return refuse("chrome_disconnected", language());
+        const refusal = refusalForError(result.error);
+        if (refusal) return refuse(refusal, language());
         return {
           content: [{ type: "text", text: JSON.stringify({ error: result.error, retryable: false }) }],
           isError: true,
@@ -696,7 +719,7 @@ export function createChromeMcpHost(deps: ChromeMcpDeps) {
       return formatChromeValue(deps, spec.id, caller.owner, result.value, screenshotDelivery, combinedSignal);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      if (/disconnect|not_connected/i.test(message)) return refuse("chrome_disconnected", language());
+      if (DISCONNECT_CODES.has(message)) return refuse("chrome_disconnected", language());
       if (call.signal.aborted || signal?.aborted || /abort/i.test(message)) {
         return {
           content: [{ type: "text", text: JSON.stringify({ error: "chrome_call_interrupted", retryable: false }) }],
