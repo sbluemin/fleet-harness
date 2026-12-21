@@ -1394,21 +1394,25 @@ function buildSwitcherItems(
         run,
         openAsksCount,
         hasActiveObjective: objectiveSignal.hasActiveObjective,
-        hasObjectiveAttention: objectiveSignal.hasObjectiveAttention || objectiveAttentionCount > 0,
+        hasObjectiveAttention: objectiveSignal.hasObjectiveAttention || hasApprovalAttention,
         objectiveWorkStep: objectiveSignal.objectiveWorkStep,
       });
       const hasError = resolved.isError;
       let statusText = formatCommodoreStatusLabel(resolved, locale);
       let statusTone: "idle" | "live" | "warn" | "error" = "idle";
-      if (hasApprovalAttention && resolved.kind !== "decision") {
-        statusText = companionStrings(locale).approvalsHeading(approvalCount);
-        statusTone = "warn";
-      } else if (resolved.kind === "decision") {
+      if (resolved.kind === "decision") {
+        if (hasApprovalAttention && !openAsksCount && !objectiveSignal.hasObjectiveAttention) {
+          statusText = companionStrings(locale).approvalsHeading(approvalCount);
+        }
         statusTone = "warn";
       } else if (resolved.kind === "running") {
         statusTone = "live";
       } else if (resolved.kind === "error") {
-        statusText = run?.reason ? errorWord(t, run.reason) : statusText;
+        if (hasApprovalAttention) {
+          statusText += ` · ${companionStrings(locale).approvalsHeading(approvalCount)}`;
+        } else if (run?.reason) {
+          statusText = errorWord(t, run.reason);
+        }
         statusTone = resolved.isRetrying ? "warn" : "error";
       }
       const label = view?.state.alias?.trim() || row.alias?.trim() || row.label?.trim() || row.commodoreId;
@@ -1422,7 +1426,7 @@ function buildSwitcherItems(
         statusText,
         statusTone,
         mongleState: resolved.mongleState,
-        needsAttention: resolved.needsAttention || hasApprovalAttention || objectiveAttentionCount > 0,
+        needsAttention: resolved.needsAttention,
         askCount: openAsksCount,
         approvalCount,
         objectiveAttentionCount,
@@ -1761,12 +1765,13 @@ function buildSwitcherObjectives(
       const snapshot = readServerCommodoreSnapshot(store, row.commodoreId, isActiveServer, rosterStore);
       const commodoreLabel = snapshot.view?.state.alias?.trim() || row.alias?.trim() || row.label?.trim() || row.commodoreId;
       for (const obj of snapshot.objectives) {
-        if (!obj || obj.removed || obj.archived || obj.done) continue;
+        if (!obj || obj.removed || obj.archived) continue;
         const key = `${store.id}::${obj.id}`;
         if (seen.has(key)) continue;
         seen.add(key);
         const signal = deriveObjectiveSignal([obj]);
         const needsAttention = signal.hasObjectiveAttention;
+        if (obj.done && !needsAttention) continue;
         const isWorking = signal.hasActiveObjective;
         const badge = objectiveBadgeMeta(obj, strings);
         const mark: "awaiting" | "running" | "idle" = needsAttention ? "awaiting" : isWorking ? "running" : "idle";

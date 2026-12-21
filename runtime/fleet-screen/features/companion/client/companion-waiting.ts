@@ -9,18 +9,13 @@ export interface WaitingAction {
   readonly impact?: string;
 }
 
-// The Console review lane includes live handoffs to a person and reviews.
-// Commander consultations and handoff preparation are not requests to the person.
-export function reviewReason(objective: Objective, ko: boolean): string | null {
-  if (objective.removed || objective.archived || objective.done) return null;
+// A completed objective can still have an open follow-up handed to the person.
+export function reviewReason(objective: Objective): string | null {
+  if (objective.removed || objective.archived) return null;
   for (const target of PERSON_HOLD_TARGETS) {
     const hold = livePersonHold(objective, target);
     if (hold) return hold.reason;
   }
-  if (objective.awaitingReview) return ko ? "검토 대기" : "Review requested";
-  if (objective.criteriaProposals?.length) return ko ? "기준 제안 확인" : "Criteria proposed";
-  if (objective.consultations?.some(c => c && !c.reply)) return ko ? "사령관 자문 대기" : "Awaiting Commodore advice";
-  if (objective.awaitingHandoff) return ko ? "지휘관 인계 대기" : "Awaiting Commander handoff";
   return null;
 }
 
@@ -63,7 +58,7 @@ export function waitingActions(
   }
   const reviews: WaitingAction[] = [];
   for (const objective of objectives?.values() ?? []) {
-    const reason = reviewReason(objective, ko);
+    const reason = reviewReason(objective);
     if (reason === null) continue;
     reviews.push({ mode: "objectives", id: objective.id,
       label: `${oneLine(objective.title)} · ${oneLine(reason) || (ko ? "검토 대기" : "Review requested")}` });
