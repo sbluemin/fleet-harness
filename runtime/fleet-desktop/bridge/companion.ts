@@ -15,7 +15,6 @@ import {
   type WorldAdmiralHat,
 } from "@fleet-console/protocol/features/workspace/shared/avatars";
 
-import { CONVERSATION_REFERENCE_MARK, type ConversationReference } from "@fleet-console/protocol/features/execution/shared/conversation/references";
 import { TASKFORCE_ID } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
 import { isValidConnectionId } from "./connections.js";
 import {
@@ -184,12 +183,7 @@ export interface CompanionSelectCommodoreInput {
 export type CompanionMainWindowSurface = "models" | "admiral";
 export type CompanionModelsSection = "pool" | "providers";
 
-type DraftReference = Required<Pick<ConversationReference, "id" | "label" | "kind">> & Pick<ConversationReference, "commodoreId">;
-
 export interface CompanionOpenMainWindowInput {
-  readonly draftObjectiveId?: string;
-  readonly draftReferences?: readonly DraftReference[];
-  readonly draftText?: string;
   readonly connectionId?: string;
   readonly commodoreId?: string;
   readonly objectiveId?: string;
@@ -202,13 +196,6 @@ export interface CompanionOpenMainWindowInput {
 
 /** `companion.focusCommodore` 페이로드 — 메인 창이 열면서 고를 서버·사령관·목표, 또는 세울 화면. */
 export interface CompanionFocusTarget {
-  readonly draft?: {
-    readonly id: string;
-    readonly text: string;
-    readonly objectiveId?: string;
-    readonly references?: readonly DraftReference[];
-    readonly expiresAt: number;
-  };
   readonly connectionId?: string;
   readonly commodoreId?: string;
   readonly objectiveId?: string;
@@ -633,27 +620,6 @@ function validateSetShortcutArgs(raw: unknown): CompanionSetShortcutInput | null
   };
 }
 
-function validDraftReference(value: unknown, group: boolean): value is DraftReference {
-  if (!isPlainRecord(value)) return false;
-  const allowed = value.kind === "peerObjective" ? ["kind", "id", "label", "commodoreId"] : ["kind", "id", "label"];
-  if (Object.keys(value).some((key) => !allowed.includes(key))) return false;
-  const { id, label, kind } = value;
-  if (typeof id !== "string" || !id.trim() || id.length > 512
-    || typeof label !== "string" || !label.trim() || label.length > 2048) return false;
-  switch (kind) {
-    case "plugin": return true;
-    case "tool": return id === "browser" || id === "computer";
-    case "tab": return id.length <= 128;
-    case "peerObjective": return !group && isValidCompanionObjectiveId(id) && isValidCompanionCommodoreId(value.commodoreId);
-    case "agent": return group;
-    case "member": return group && isValidCompanionObjectiveId(id);
-    case "broadcast": return group && id === "all";
-    case "commodore": return group ? id === "owner" : isValidCompanionCommodoreId(id);
-    case "objective": return !group && isValidCompanionObjectiveId(id);
-    default: return false;
-  }
-}
-
 function validateOpenMainWindowArgs(raw: unknown): CompanionOpenMainWindowInput | null {
   if (raw === undefined) return {};
   if (!isPlainRecord(raw)) return null;
@@ -662,7 +628,6 @@ function validateOpenMainWindowArgs(raw: unknown): CompanionOpenMainWindowInput 
   let connectionId: string | undefined;
   let commodoreId: string | undefined;
   let objectiveId: string | undefined;
-  let draftText: string | undefined;
   let askId: string | undefined;
   let surface: CompanionMainWindowSurface | undefined;
   let section: CompanionModelsSection | undefined;
@@ -679,15 +644,9 @@ function validateOpenMainWindowArgs(raw: unknown): CompanionOpenMainWindowInput 
       if (raw.objectiveId === undefined) continue;
       if (!isValidCompanionObjectiveId(raw.objectiveId)) return null;
       objectiveId = raw.objectiveId;
-    } else if (key === "draftObjectiveId" || key === "draftReferences") {
-      // 목적지와 본문을 모두 읽은 뒤 출처·참조를 대조한다.
-      continue;
     } else if (key === "askId") {
       if (!isValidCompanionObjectiveId(raw.askId)) return null;
       askId = raw.askId;
-    } else if (key === "draftText") {
-      if (typeof raw.draftText !== "string" || raw.draftText.length > 131072 || !raw.draftText.trim()) return null;
-      draftText = raw.draftText;
     } else if (key === "surface") {
       if (raw.surface === undefined) continue;
       if (raw.surface !== "models" && raw.surface !== "admiral") return null;
@@ -702,19 +661,9 @@ function validateOpenMainWindowArgs(raw: unknown): CompanionOpenMainWindowInput 
   }
   if (section !== undefined && surface !== "models") return null;
   if (surface === "admiral" && (commodoreId || objectiveId)) return null;
-  if (askId && (!connectionId || !commodoreId || objectiveId || surface || draftText)) return null;
-  if (!draftText && (raw.draftObjectiveId !== undefined || raw.draftReferences !== undefined)) return null;
-  if (draftText && (!connectionId || !commodoreId || raw.draftObjectiveId !== objectiveId || surface)) return null;
-  const refs = raw.draftReferences ?? [];
-  if (!Array.isArray(refs) || refs.length > 128
-    || refs.length !== (draftText?.split(CONVERSATION_REFERENCE_MARK).length ?? 1) - 1
-    || !refs.every((ref) => validDraftReference(ref, !!objectiveId))) return null;
-  if (objectiveId && refs.filter((ref) => ["member", "broadcast", "commodore"].includes(ref.kind)).length > 1) return null;
+  if (askId && (!connectionId || !commodoreId || objectiveId || surface)) return null;
   return {
     ...(askId ? { askId } : {}),
-    ...(draftText ? { draftText } : {}),
-    ...(draftText && objectiveId ? { draftObjectiveId: objectiveId } : {}),
-    ...(refs.length ? { draftReferences: refs } : {}),
     ...(connectionId !== undefined ? { connectionId } : {}),
     ...(commodoreId !== undefined ? { commodoreId } : {}),
     ...(objectiveId !== undefined ? { objectiveId } : {}),
@@ -783,26 +732,13 @@ export const COMPANION_BRIDGE_ACTIONS = {
   openMainWindow: defineCompanionAction<
     "companion.openMainWindow",
     CompanionOpenMainWindowInput,
-    { readonly ok: true; readonly draftAccepted?: boolean }
+    { readonly ok: true }
   >({
     name: "companion.openMainWindow",
     budget: { capacity: 10, refillPerSecond: 2 },
     detachedAllowed: false,
     allowedRoles: ["companion-overlay", "companion-chat", "main"],
     validate: validateOpenMainWindowArgs,
-  }),
-  finishDraft: defineCompanionAction<
-    "companion.finishDraft",
-    { readonly id: string; readonly accepted: boolean },
-    { readonly ok: true }
-  >({
-    name: "companion.finishDraft",
-    budget: { capacity: 10, refillPerSecond: 2 },
-    detachedAllowed: false,
-    allowedRoles: ["main"],
-    validate: (raw) => isPlainRecord(raw) && Object.keys(raw).length === 2
-      && typeof raw.id === "string" && raw.id.length === 36 && typeof raw.accepted === "boolean"
-      ? { id: raw.id, accepted: raw.accepted } : null,
   }),
   openExternal: defineCompanionAction<
     "companion.openExternal",

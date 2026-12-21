@@ -109,7 +109,7 @@ export interface CompanionChatBridgeClient {
   readonly bootstrap: CompanionChatBootstrapData;
   readonly companion: {
     closeChat(): Promise<{ readonly ok: true }>;
-    readonly openMainWindow?: (args?: CompanionOpenMainWindowInput) => Promise<{ readonly ok: true; readonly draftAccepted?: boolean }>;
+    readonly openMainWindow?: (args?: CompanionOpenMainWindowInput) => Promise<{ readonly ok: true }>;
     readonly openExternal?: (args: { readonly url: string }) => Promise<unknown>;
     readonly selectCommodore?: (args: CompanionSelectCommodoreInput) => Promise<unknown>;
     readonly cycleAttention?: () => Promise<{ readonly ok: true }>;
@@ -1098,24 +1098,18 @@ export function mountDesktopCompanionChat(
   };
 
   const openMainWindow: NonNullable<CompanionChatOptions["onOpenMainWindow"]> | null = typeof bridge.companion.openMainWindow === "function"
-    ? (commodoreId, objectiveId, connectionId, screen, draft, askId) => {
+    ? (commodoreId, objectiveId, connectionId, screen, askId) => {
         const allowed = connectionId && slotsHandle.isAllowedConnectionId(connectionId);
         if (screen?.surface === "admiral" && !allowed) return;
-        if (askId && (!allowed || !commodoreId || objectiveId || screen || draft)) return;
-        if (draft && (!allowed || !commodoreId || (objectiveId ?? undefined) !== draft.objectiveId || screen)) return;
+        if (askId && (!allowed || !commodoreId || objectiveId || screen)) return;
         const args: CompanionOpenMainWindowInput = {
           ...(allowed ? { connectionId } : {}),
           ...(commodoreId ? { commodoreId } : {}),
           ...(objectiveId ? { objectiveId } : {}),
           ...(askId ? { askId } : {}),
           ...screen,
-          ...(draft ? { draftText: draft.text } : {}),
-          ...(draft?.objectiveId ? { draftObjectiveId: draft.objectiveId } : {}),
-          ...(draft?.references?.length ? { draftReferences: draft.references } : {}),
         };
-        void bridge.companion.openMainWindow?.(args).then((result) => {
-          if (result.draftAccepted === true) draft?.accepted();
-        }).catch(() => undefined);
+        void bridge.companion.openMainWindow?.(args).catch(() => undefined);
       }
     : null;
 

@@ -65,7 +65,6 @@ import { OPEN_MODELS_PAGE_EVENT } from "../../../../features/commodore/client/co
 import {
   CommodoreClearButton,
   CommodoreDescription,
-  type captureCommodoreDraft,
 } from "../../../../features/commodore/client/commodore-inbox-section.js";
 import {
   useCommodoreMapMode,
@@ -203,7 +202,6 @@ type OpenMainWindow = (
   objectiveId?: string | null,
   connectionId?: string | null,
   screen?: DesktopCompanionMainWindowScreen,
-  draft?: ReturnType<typeof captureCommodoreDraft>,
   askId?: string,
 ) => void;
 

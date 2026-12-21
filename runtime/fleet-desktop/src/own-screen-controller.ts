@@ -245,7 +245,6 @@ export type OwnScreenCompanionPort = Pick<
   | "saveActorPosition"
   | "closeChat"
   | "openMainWindow"
-  | "finishDraft"
   | "setTheme"
   | "setLocale"
 >;
@@ -808,13 +807,8 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
       return { ok: true as const };
     },
 
-    "companion.finishDraft": ({ id, accepted }) => {
-      deps.companion?.finishDraft(id, accepted);
-      return { ok: true as const };
-    },
-
     "companion.openMainWindow": (args, caller) => {
-      if ((args.draftText || args.askId) && caller.role !== "companion-chat") throw bridgeRejectionError("unauthorized_frame");
+      if (args.askId && caller.role !== "companion-chat") throw bridgeRejectionError("unauthorized_frame");
       if (deps.companion) return deps.companion.openMainWindow(args);
       return { ok: true as const };
     },
