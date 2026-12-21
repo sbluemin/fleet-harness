@@ -43,7 +43,8 @@ import { createCommodoreTools } from "../features/commodore/host/tools.js";
 import { createTaskforceStore } from "../features/commodore/host/taskforce/store.js";
 import { createCommodoreStore as createHostStore, type CommodoreStoreOptions } from "../features/commodore/host/store.js";
 import { createObjectiveStore } from "../features/objectives/host/store.js";
-import { createCommodoreBoardTools } from "../features/objectives/host/console-tools.js";
+import { catalogModelRuntime } from "@fleet-console/models";
+import { createCommodoreBoardTools, createObjectiveConsoleTools } from "../features/objectives/host/console-tools.js";
 import { cliBlockedMessageSeqs, undeliveredMessageSeqs } from "@fleet-console/protocol/features/commodore/shared/contracts/delivery";
 import { COALESCE_MS, COMMODORE_IDLE_ROTATE_MS, createCommodoreSupervisor as createHostSupervisor, RETRY_DELAYS_MS, TF_PERSON_QUIET_MS, RETRY_STEADY_MS, type CommodoreSupervisorDeps } from "../features/commodore/host/supervisor.js";
 import { COMMANDER_REST_MS, restClock } from "@fleet-console/protocol/features/objectives/shared/board-state";
@@ -3463,6 +3464,244 @@ describe("commodore session", () => {
     expect(await session.turn({ reasons: ["message"] })).toMatchObject({ outcome: "error", error: "agent_signed_out", detail: "Not logged in · Please run /login" });
     expect(h.store.transcriptRead("t1").entries.at(-1)).toMatchObject({ kind: "result", outcome: "error", error: "agent_signed_out" });
     await session.dispose();
+  });
+
+  it("isolates Codex polling candidates strictly to Codex Commodore sessions without affecting non-Codex paths", async () => {
+    const prevMode = process.env.FLEET_CODEX_COMMODORE_MODE;
+    const modes = ["baseline", "c1", "c12", "c123"] as const;
+    const makeBoardTools = () => {
+      let version = 1;
+      let runBehavior: "ok" | "criteria_pending" | "objective_busy" | "held_for_person" = "ok";
+      const okJson = (value: Record<string, unknown>) => ({
+        content: [{ type: "text" as const, text: JSON.stringify(value) }],
+        structuredContent: value,
+        isError: false,
+      });
+      const errJson = (error: string) => ({
+        content: [{ type: "text" as const, text: JSON.stringify({ error }) }],
+        structuredContent: { error },
+        isError: true,
+      });
+      const tools: ConsoleMcpTool[] = [
+        defineConsoleTool({
+          name: "console_objective_view",
+          description: "Search includes archived objectives (limit 50 with query). Read by section. While running/background use read/evidence, never transcript unless stalled, member-failed or review. Idle permits it.",
+          actions: {
+            read: { kind: "read", input: z.object({ objectiveId: z.string(), section: z.string().optional(), offset: z.number().optional() }) },
+            list: { kind: "read", input: z.object({ view: z.string().optional() }) },
+            search: { kind: "read", input: z.object({ query: z.string().optional() }) },
+            evidence: { kind: "read", input: z.object({ objectiveId: z.string(), resultId: z.string(), offset: z.number().optional() }) },
+            transcript: { kind: "read", input: z.object({ objectiveId: z.string() }) },
+          },
+        }).plugin({
+          execute: async (raw) => {
+            const args = raw as { action: string; objectiveId?: string; section?: string; offset?: number; view?: string; resultId?: string };
+            if (args.objectiveId === "missing") return errJson("unknown_objective");
+            return okJson({
+              action: args.action,
+              ...(args.objectiveId ? { objectiveId: args.objectiveId } : {}),
+              ...(args.section ? { section: args.section } : {}),
+              ...(args.offset !== undefined ? { offset: args.offset } : {}),
+              ...(args.view ? { view: args.view } : {}),
+              ...(args.resultId ? { resultId: args.resultId } : {}),
+              version,
+            });
+          },
+        }),
+        defineConsoleTool({
+          name: "console_objective_run",
+          description: "Direct objectives. hand_off only for all-idle stalls.",
+          actions: {
+            add: { kind: "write", input: z.object({ title: z.string() }) },
+            plan: { kind: "write", input: z.object({ objectiveId: z.string() }) },
+            commence: { kind: "write", input: z.object({ objectiveId: z.string() }) },
+            steer: { kind: "write", input: z.object({ objectiveId: z.string() }) },
+            extend: { kind: "write", input: z.object({ objectiveId: z.string() }) },
+            stop: { kind: "write", input: z.object({ objectiveId: z.string() }) },
+          },
+        }).plugin({
+          execute: async (raw) => {
+            const args = raw as { action: string; objectiveId?: string };
+            if (runBehavior !== "ok") return errJson(runBehavior);
+            return okJson({ ok: true, objectiveId: args.objectiveId ?? "o1", startedAction: args.action });
+          },
+        }),
+      ].map((tool) => ({ ...tool, name: tool.name.replace(/^console_/, "") }));
+      return {
+        tools,
+        bumpVersion: () => { version += 1; },
+        setRunBehavior: (next: typeof runBehavior) => { runBehavior = next; },
+      };
+    };
+
+    try {
+      expect(catalogModelRuntime("sonnet")).toBe("claude");
+      expect(catalogModelRuntime("antigravity--gemini-4-neon")).toBe("antigravity");
+      expect(catalogModelRuntime("codex--gpt-6.3-astra")).toBe("codex");
+      // 1) Claude, Antigravity, and non-Commodore createObjectiveConsoleTools are 100% byte-identical across all modes.
+      for (const model of ["sonnet", "antigravity--gemini-4-neon"] as const) {
+        const snapshots: string[] = [];
+        for (const mode of modes) {
+          process.env.FLEET_CODEX_COMMODORE_MODE = mode;
+          const h = harness();
+          const stub = agentStub();
+          const board = makeBoardTools();
+          const session = createCommodoreSession({
+            commodoreId: "t1", cwd: h.objectivesDir, theaterLabel: "t", theaterRoot: h.objectivesDir,
+            agent: stub.agent, store: h.store, coordinates: { model }, boardTools: board.tools, now: () => 10_000,
+          });
+          await session.start();
+          const created = stub.created[0]!;
+          const custom = Object.fromEntries(created.tools!.custom![0]!.tools.map((tool) => [tool.name, tool]));
+          const runOk = await custom.objective_run!.execute({ action: "commence", objectiveId: "o1" }, { cwd: h.objectivesDir });
+          const view1 = await custom.objective_view!.execute({ action: "read", objectiveId: "o1" }, { cwd: h.objectivesDir });
+          const view2 = await custom.objective_view!.execute({ action: "read", objectiveId: "o1" }, { cwd: h.objectivesDir });
+          snapshots.push(JSON.stringify({
+            systemPrompt: created.systemPrompt,
+            viewDesc: custom.objective_view!.description,
+            runDesc: custom.objective_run!.description,
+            runOk,
+            view1,
+            view2,
+          }));
+          await session.dispose();
+        }
+        expect(new Set(snapshots).size).toBe(1);
+      }
+
+      // Non-Commodore createObjectiveConsoleTools is also invariant across all modes.
+      const nonCommodoreSnapshots: string[] = [];
+      for (const mode of modes) {
+        process.env.FLEET_CODEX_COMMODORE_MODE = mode;
+        const h = harness();
+        const objStore = createObjectiveStore({ dirOf: () => h.objectivesDir, emit: () => undefined, objectiveRecords: { get: () => null, list: () => [] } });
+        const rawTools = createObjectiveConsoleTools({ objectiveRecords: { get: () => null } } as never, objStore, {} as never);
+        nonCommodoreSnapshots.push(JSON.stringify(rawTools.map((tool) => ({ name: tool.name, description: tool.description, inputSchema: tool.inputSchema }))));
+      }
+      expect(new Set(nonCommodoreSnapshots).size).toBe(1);
+
+      // 2) Codex model applies baseline / c1 / c12 / c123 strictly per specification.
+      const judgmentLine = "- Fleet wakes you when needed. Once work is running, finish other ready tasks, report as required, then end the turn. Don't poll or wait.";
+      const runNote = "Running. Fleet will wake you. No polling.";
+      const unchangedNote = "Unchanged since earlier read in this turn. Fleet will wake you when state changes.";
+
+      const codexByMode = new Map<string, { systemPrompt: string; viewDesc: string }>();
+      for (const mode of modes) {
+        process.env.FLEET_CODEX_COMMODORE_MODE = mode;
+        const h = harness();
+        const stub = agentStub();
+        const board = makeBoardTools();
+        const session = createCommodoreSession({
+          commodoreId: "t1", cwd: h.objectivesDir, theaterLabel: "t", theaterRoot: h.objectivesDir,
+          agent: stub.agent, store: h.store, coordinates: { model: "gpt-6.3-astra" }, boardTools: board.tools, now: () => 10_000,
+        });
+        await session.start();
+        const created = stub.created[0]!;
+        const custom = Object.fromEntries(created.tools!.custom![0]!.tools.map((tool) => [tool.name, tool]));
+        codexByMode.set(mode, { systemPrompt: created.systemPrompt, viewDesc: custom.objective_view!.description });
+
+        if (mode === "baseline") {
+          expect(created.systemPrompt).not.toContain(judgmentLine);
+          expect(custom.objective_view!.description.startsWith("Read only needed evidence. ")).toBe(false);
+          const res = await custom.objective_run!.execute({ action: "commence", objectiveId: "o1" }, { cwd: h.objectivesDir }) as { structuredContent: Record<string, unknown> };
+          expect(res.structuredContent.note).toBeUndefined();
+        } else if (mode === "c1") {
+          expect(created.systemPrompt).toContain(judgmentLine);
+          expect(custom.objective_view!.description).toBe(codexByMode.get("baseline")!.viewDesc);
+          const res = await custom.objective_run!.execute({ action: "commence", objectiveId: "o1" }, { cwd: h.objectivesDir }) as { structuredContent: Record<string, unknown> };
+          expect(res.structuredContent.note).toBeUndefined();
+        } else {
+          expect(created.systemPrompt).toContain(judgmentLine);
+          expect(custom.objective_view!.description).toBe(`Read only needed evidence. ${codexByMode.get("baseline")!.viewDesc}`);
+          // Successful start actions attach note consistently to structuredContent and content text JSON.
+          for (const action of ["commence", "plan", "steer", "extend"] as const) {
+            const res = await custom.objective_run!.execute({ action, objectiveId: "o1" }, { cwd: h.objectivesDir }) as {
+              content: { type: string; text: string }[];
+              structuredContent: Record<string, unknown>;
+            };
+            expect(res.structuredContent).toMatchObject({ ok: true, objectiveId: "o1", startedAction: action, note: runNote });
+            expect(JSON.parse(res.content[0]!.text)).toEqual(res.structuredContent);
+          }
+          // Non-start action (`stop`) and failed `commence` actions never receive the note.
+          const stopRes = await custom.objective_run!.execute({ action: "stop", objectiveId: "o1" }, { cwd: h.objectivesDir }) as { structuredContent: Record<string, unknown> };
+          expect(stopRes.structuredContent.note).toBeUndefined();
+          for (const errCode of ["criteria_pending", "objective_busy", "held_for_person"] as const) {
+            board.setRunBehavior(errCode);
+            const errRes = await custom.objective_run!.execute({ action: "commence", objectiveId: "o1" }, { cwd: h.objectivesDir }) as {
+              isError: boolean;
+              content: { type: string; text: string }[];
+              structuredContent: Record<string, unknown>;
+            };
+            expect(errRes.isError).toBe(true);
+            expect(errRes.structuredContent).toEqual({ error: errCode });
+            expect(JSON.parse(errRes.content[0]!.text)).toEqual({ error: errCode });
+          }
+          board.setRunBehavior("ok");
+
+          if (mode === "c123") {
+            let turnResults: unknown[] = [];
+            stub.setScript(async () => {
+              const r1 = await custom.objective_view!.execute({ action: "read", objectiveId: "o1" }, { cwd: h.objectivesDir, toolCallId: "v1" });
+              stub.emit({ kind: "tool-start", id: "v1", name: "mcp__fleet-commodore__objective_view", input: { action: "read", objectiveId: "o1" } });
+              stub.emit({ kind: "tool-end", id: "v1", isError: false });
+              // Same turn, same canonical args (different key order), unchanged state -> shortened.
+              const r2 = await custom.objective_view!.execute({ objectiveId: "o1", action: "read" }, { cwd: h.objectivesDir, toolCallId: "v2" });
+              stub.emit({ kind: "tool-start", id: "v2", name: "mcp__fleet-commodore__objective_view", input: { objectiveId: "o1", action: "read" } });
+              stub.emit({ kind: "tool-end", id: "v2", isError: false });
+              // Different section -> full response.
+              const r3 = await custom.objective_view!.execute({ action: "read", objectiveId: "o1", section: "missions" }, { cwd: h.objectivesDir, toolCallId: "v3" });
+              stub.emit({ kind: "tool-start", id: "v3", name: "mcp__fleet-commodore__objective_view", input: { action: "read", objectiveId: "o1", section: "missions" } });
+              stub.emit({ kind: "tool-end", id: "v3", isError: false });
+              // Error response -> full error, never shortened.
+              const rErr = await custom.objective_view!.execute({ action: "read", objectiveId: "missing" }, { cwd: h.objectivesDir, toolCallId: "v4" });
+              stub.emit({ kind: "tool-start", id: "v4", name: "mcp__fleet-commodore__objective_view", input: { action: "read", objectiveId: "missing" } });
+              stub.emit({ kind: "tool-end", id: "v4", isError: true });
+              // State changes -> full response with new version.
+              board.bumpVersion();
+              const rChanged = await custom.objective_view!.execute({ action: "read", objectiveId: "o1" }, { cwd: h.objectivesDir, toolCallId: "v5" });
+              stub.emit({ kind: "tool-start", id: "v5", name: "mcp__fleet-commodore__objective_view", input: { action: "read", objectiveId: "o1" } });
+              stub.emit({ kind: "tool-end", id: "v5", isError: false });
+              // List without objectiveId -> shortened without objectiveId field.
+              const l1 = await custom.objective_view!.execute({ action: "list", view: "inbox" }, { cwd: h.objectivesDir, toolCallId: "v6" });
+              const l2 = await custom.objective_view!.execute({ action: "list", view: "inbox" }, { cwd: h.objectivesDir, toolCallId: "v7" });
+              turnResults = [r1, r2, r3, rErr, rChanged, l1, l2];
+              stub.emit({ kind: "result", isError: false, source: "message" });
+            });
+            await session.turn({ reasons: ["message"], messages: ["check"] });
+            const [r1, r2, r3, rErr, rChanged, l1, l2] = turnResults as { structuredContent: Record<string, unknown>; isError?: boolean }[];
+            expect(r1!.structuredContent).toEqual({ action: "read", objectiveId: "o1", version: 1 });
+            expect(r2!.structuredContent).toEqual({ ok: true, objectiveId: "o1", unchanged: true, note: unchangedNote });
+            expect(r3!.structuredContent).toEqual({ action: "read", objectiveId: "o1", section: "missions", version: 1 });
+            expect(rErr!.isError).toBe(true);
+            expect(rErr!.structuredContent).toEqual({ error: "unknown_objective" });
+            expect(rChanged!.structuredContent).toEqual({ action: "read", objectiveId: "o1", version: 2 });
+            expect(l1!.structuredContent).toEqual({ action: "list", view: "inbox", version: 2 });
+            expect(l2!.structuredContent).toEqual({ ok: true, unchanged: true, note: unchangedNote });
+            // Both original and deduplicated objective_view calls are recorded in the transcript for benchmarking.
+            const loggedViews = h.store.transcriptRead("t1").entries.filter(
+              (entry): entry is Extract<CommodoreTranscriptEntry, { kind: "tool" }> => entry.kind === "tool" && entry.name === "objective_view",
+            );
+            expect(loggedViews).toHaveLength(5);
+            expect(loggedViews.slice(0, 2).map((entry) => ({ summary: entry.summary, ok: entry.ok, objectiveId: entry.objectiveId }))).toEqual([
+              { summary: "read", ok: true, objectiveId: "o1" },
+              { summary: "read", ok: true, objectiveId: "o1" },
+            ]);
+            // New turn clears cache -> full response returned even when state did not change.
+            let nextTurnRead: unknown;
+            stub.setScript(async () => {
+              nextTurnRead = await custom.objective_view!.execute({ action: "read", objectiveId: "o1" }, { cwd: h.objectivesDir, toolCallId: "v8" });
+              stub.emit({ kind: "result", isError: false, source: "message" });
+            });
+            await session.turn({ reasons: ["message"], messages: ["status?"] });
+            expect((nextTurnRead as { structuredContent: Record<string, unknown> }).structuredContent).toEqual({ action: "read", objectiveId: "o1", version: 2 });
+          }
+        }
+        await session.dispose();
+      }
+    } finally {
+      if (prevMode === undefined) delete process.env.FLEET_CODEX_COMMODORE_MODE;
+      else process.env.FLEET_CODEX_COMMODORE_MODE = prevMode;
+    }
   });
 });
 

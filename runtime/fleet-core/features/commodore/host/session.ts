@@ -2,7 +2,8 @@ import { residentFailureCode } from "../../execution/host/agent/resident-supervi
 import { randomUUID } from "node:crypto";
 import { openUIFeedbackNote } from "@fleet-console/openui/feedback";
 import { residentPluginWorkspace, type ResolvedPlugin } from "./plugins.js";
-import type { ModelSpeedChoice } from "@fleet-console/models";
+import { catalogModelRuntime, type ModelSpeedChoice } from "@fleet-console/models";
+import { adaptCodexBoardTools, codexExtraJudgmentLines, resolveCodexCommodoreMode, type CodexBoardToolsController } from "./codex-poll-candidates.js";
 import type { AgentWorkStep } from "../../execution/host/agent/types.js";
 import { createChatStepReporter, type ChatStepReporter } from "../../execution/host/agent/chat-step.js";
 import { createResidentEvents, residentToolName } from "../../execution/host/agent/resident-events.js";
@@ -177,6 +178,7 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
   // 보드 도구마다 쓰기 action — 호출의 action 이 이 중 하나면 보드 행위로 기록하고 센다. 나머지는 읽기다.
   const boardWrites = new Map(options.boardTools.map((tool) => [tool.name, new Set(Object.entries(tool.actionSchema?.actions ?? {}).flatMap(([action, info]) => (info.kind === "write" ? [action] : [])))]));
   let session: ConsoleResidentSession | null = null;
+  let codexBoard: CodexBoardToolsController | null = null;
   let starting: Promise<void> | null = null;
   let disposed = false;
   let ended = false;
@@ -549,6 +551,7 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
       case "input-started": {
         // 중도 steer 직전까지 쌓인 텍스트는 기존 턴 귀속으로 먼저 확정하고, 이후 출력부터 혼합·메인 귀속으로 전환한다.
         flushText(true);
+        codexBoard?.resetTurnCache();
         const meta = steeredMeta.get(event.id);
         steeredMeta.delete(event.id);
         if (currentTurnMeta.turnId) {
@@ -605,6 +608,12 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
     const roots = [...new Set((options.theaters?.() ?? []).flatMap(({ root }) => (root ? [root] : [])))];
     const tools = createCommodoreTools({ commodoreId: options.commodoreId, theaterRoot: options.theaterRoot, cwd: options.cwd, store: options.store, now, onDelegationReport: (report) => { delegationReport = report; }, turnMeta: () => (turnActive && !turnResult ? turnMeta() : undefined), ...(options.taskforce ? { taskforce: options.taskforce } : {}), ...(options.taskforceRefs ? { taskforceRefs: options.taskforceRefs } : {}), ...(options.objective ? { objective: options.objective } : {}), ...(options.proposals ? { proposals: options.proposals } : {}), ...(options.requestMemoryConsolidation ? { requestMemoryConsolidation: options.requestMemoryConsolidation } : {}) });
     const state = options.store.read(options.commodoreId);
+    const isCodex = catalogModelRuntime(options.coordinates.model) === "codex";
+    const codexMode = isCodex ? resolveCodexCommodoreMode() : "baseline";
+    const extraJudgmentLines = isCodex ? codexExtraJudgmentLines(codexMode) : undefined;
+    const observedBoardTools = options.boardTools.map(observed);
+    codexBoard = isCodex ? adaptCodexBoardTools(observedBoardTools, codexMode) : null;
+    const sessionBoardTools = codexBoard ? codexBoard.tools : observedBoardTools;
     const created = await options.agent.createSession({
       model: options.coordinates.model,
       ...(options.coordinates.speed ? { modelSpeed: options.coordinates.speed } : {}),
@@ -612,7 +621,12 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
       sessionName: `commodore-${(state?.alias ?? "commodore").normalize("NFKC").replace(/[^\p{L}\p{N}._-]+/gu, "-").slice(0, 20) || "theater"}-${options.commodoreId.slice(0, 12)}`,
       callerSessionId: `commodore:${options.commodoreId}`,
       ...(options.coordinates.effort ? { effort: options.coordinates.effort } : {}),
-      systemPrompt: commodoreSystemPrompt(options.theaterLabel, options.language, { commodoreId: options.commodoreId, alias: state?.alias, ...(options.voice ? { voice: options.voice } : {}), ...(state?.description.text ? { description: state.description.text } : {}) }),
+      systemPrompt: commodoreSystemPrompt(
+        options.theaterLabel,
+        options.language,
+        { commodoreId: options.commodoreId, alias: state?.alias, ...(options.voice ? { voice: options.voice } : {}), ...(state?.description.text ? { description: state.description.text } : {}) },
+        extraJudgmentLines ? { extraJudgmentLines } : undefined,
+      ),
       // 사령관은 fleet-memory를 쓴다. SDK 자동 메모리는 지휘관 설정과 무관하게 항상 끈다.
       autoMemoryEnabled: false,
       settlement: "result",
@@ -631,7 +645,7 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
         // 호스트가 호출마다 그 스위치를 묻는다. 스위치가 꺼진 채 열린 세션도 도구를 받아(resident), 사람이 켜면 곧바로 쓴다.
         computerUse: { enabled: () => true, resident: true, commodoreId: options.commodoreId },
         custom: [
-          { name: FLEET_COMMODORE_TOOL_GROUP, tools: [...tools.map(observed), ...options.boardTools.map(observed)], alwaysLoad: true },
+          { name: FLEET_COMMODORE_TOOL_GROUP, tools: [...tools.map(observed), ...sessionBoardTools], alwaysLoad: true },
           ...(options.modelTools ? [{ ...options.modelTools, tools: options.modelTools.tools.map(observed) }] : []),
         ],
       },
@@ -675,7 +689,7 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
       if (!session) await this.start();
       if (!session) throw new Error("session_disposed");
       // 결말은 턴마다 하나 — 전 턴의 잔재가 이번 결말이 되지 않게 비운다.
-      turnActions = 0; turnResult = null; compactionFailed = false; textBuffer = ""; pendingExplicitReport = undefined; activeTextReport = undefined; pendingBoardObjectives.length = 0; quietText = !!input.quietText; turnTextBlocks.length = 0; thinkingBuffer = ""; events.reset(); toolErrors.clear(); observedBoardResults.length = 0; createdCommodores.length = 0; steeredMeta.clear();
+      turnActions = 0; turnResult = null; compactionFailed = false; textBuffer = ""; pendingExplicitReport = undefined; activeTextReport = undefined; pendingBoardObjectives.length = 0; quietText = !!input.quietText; turnTextBlocks.length = 0; thinkingBuffer = ""; events.reset(); toolErrors.clear(); observedBoardResults.length = 0; createdCommodores.length = 0; steeredMeta.clear(); codexBoard?.resetTurnCache();
       const turnId = input.turnId ?? `t_${randomUUID()}`;
       const inferredSource: CommodoreTurnSource = input.source ?? inferTurnSource(input);
       const canLinkReport = inferredSource === "wake" && !input.hasNonObjectiveWake && !quietText && !!input.scope?.woke.length;
@@ -756,6 +770,7 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
         if (!turnResult) { turnResult = { outcome: "error", error: failure.code, ...(failure.detail ? { detail: failure.detail } : {}), actions: turnActions }; record({ kind: "result", ...turnMeta(), outcome: "error", error: failure.code, ...(failure.detail ? { detail: failure.detail } : {}) }); }
       } finally {
         turnActive = false;
+        codexBoard?.resetTurnCache();
         if (!turnResult && reportFilter) flushText();
         pendingBoardObjectives.length = 0;
         observedBoardResults.length = 0;
@@ -776,6 +791,7 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
       if (!session) await this.start();
       if (!session) throw new Error("session_disposed");
       // 감독자가 일반 턴과 직렬화한다. turnActive를 열지 않아 steer·읽은 이미지 저장도 받지 않는다.
+      codexBoard?.resetTurnCache();
       const quiet = createResidentEvents({ steps: stepReporter, onToolEnd: (event, name) => onTool(name, !event.isError) });
       queryEvents = quiet;
       stepReporter?.turnOpened();
@@ -783,6 +799,7 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
         await session.send([theaterNote(), prompt].join("\n\n"));
       } finally {
         queryEvents = null;
+        codexBoard?.resetTurnCache();
         stepReporter?.turnClosed();
         const { costUsd } = quiet.takeSummary();
         if (costUsd) addRunTotals(costUsd);

@@ -69,10 +69,18 @@ function descriptionSection(description: string | undefined): string {
   return `\n\n# Description\n${fence}markdown\n${description}\n${fence}`;
 }
 
-export function commodoreSystemPrompt(theaterLabel: string, language: CommodoreLanguage = "en", identity?: { readonly commodoreId: string; readonly alias?: string | undefined; readonly voice?: CommodoreVoice | undefined; readonly description?: string | undefined }): string {
+export function commodoreSystemPrompt(
+  theaterLabel: string,
+  language: CommodoreLanguage = "en",
+  identity?: { readonly commodoreId: string; readonly alias?: string | undefined; readonly voice?: CommodoreVoice | undefined; readonly description?: string | undefined },
+  options?: { readonly extraJudgmentLines?: readonly string[] | undefined },
+): string {
   const isPromoted = identity?.voice != null;
   const descSection = descriptionSection(identity?.description);
   const characterSection = isPromoted && language === "ko" ? `\n\n${PROMOTED_VOICE_SECTION_KO}` : "";
+  const extraJudgment = options?.extraJudgmentLines?.length
+    ? `\n${options.extraJudgmentLines.map((line) => `- ${line}`).join("\n")}`
+    : "";
   const recordStyleLine = isPromoted
     ? (language === "en"
         ? `- Talk to the person ${PROMOTED_VOICE_STYLE_EN}: get to the answer without unnecessary restatement. Match detail to the request and keep facts clear and accurate; no apologies or emoji.`
@@ -89,7 +97,7 @@ You act through objectives: Commanders plan, execute and verify with their membe
 - Settle unclear intent or scope with the person before starting, including whether work extends an existing objective.
 - Briefs keep the person's request in their words. Add no requirement they did not state; your memory and lessons create none.
 - Judge results by evidence you have read yourself.
-- Plan for parallelism, size crews to the work, and add review-only roles only when the objective needs them.
+- Plan for parallelism, size crews to the work, and add review-only roles only when the objective needs them.${extraJudgment}
 
 # Record
 - Your text is the Commodore log, read in ${LANGUAGE_NAME[language]}, possibly later and without context.
