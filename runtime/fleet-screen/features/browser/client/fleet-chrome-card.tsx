@@ -304,6 +304,20 @@ export function FleetChromeCard() {
   const feedbackIsError =
     feedback?.kind === "setup_failed" || feedback?.kind === "copy_failed" || feedback?.kind === "url_copy_failed";
 
+  // Preparing or updating while disconnected also lets another profile connect, so name the button shown now.
+  const errorText = status?.error !== "multi_profile_conflict"
+    ? status?.error
+    : isConnected
+      ? t("terminal.browser.chrome.error.profileConflictConnected")
+      : t("terminal.browser.chrome.error.profileConflictDisconnected", {
+          action: activeStep === null && updateAvailable
+            ? t("terminal.browser.chrome.error.profileConflictUpdate", { update: t("terminal.browser.chrome.action.update") })
+            : t("terminal.browser.chrome.error.profileConflictSetup", {
+                start: t("terminal.browser.chrome.action.startSetup"),
+                prepare: t("terminal.browser.chrome.action.prepare"),
+              }),
+        });
+
   const platform = status?.platform === "win32" ? "win32" : "darwin";
   const step3Template = t(platform === "win32" ? "terminal.browser.chrome.guide.step3.win32" : "terminal.browser.chrome.guide.step3.darwin");
   const step3Keys = platform === "win32" ? "Enter" : "⌘⇧G";
@@ -550,7 +564,7 @@ export function FleetChromeCard() {
           {feedbackText}
         </p>
       ) : null}
-      {status?.error ? <p className="settings-password-error" role="alert">{status.error}</p> : null}
+      {errorText ? <p className="settings-password-error" role="alert">{errorText}</p> : null}
     </SettingsGroup>
   );
 }
