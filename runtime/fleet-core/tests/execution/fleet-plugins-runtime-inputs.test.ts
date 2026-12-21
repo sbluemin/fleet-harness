@@ -340,7 +340,10 @@ describe("Per-session skills-only and MCP-only injection across Claude, Codex, a
       model: "antigravity--gemini-4-neon",
       cwd: root,
       policy,
-      inputs: async () => ({ additionalDirectories: [theater], plugins: policy.sdk.request.plugins! }),
+      inputs: async () => ({
+        additionalDirectories: [theater], plugins: policy.sdk.request.plugins!,
+        servedMcpServers: [{ name: "fleet-commander", url: "http://127.0.0.1:45124/mcp/commander", alwaysLoad: true }],
+      }),
       label: "chat:agy",
       signal: new AbortController().signal,
       onInjectionManifest: (next) => { manifest = next; },
@@ -360,7 +363,8 @@ describe("Per-session skills-only and MCP-only injection across Claude, Codex, a
     expect(fs.existsSync(path.join(stagedWorkspace, ".agents", "skills", "triage", "SKILL.md"))).toBe(true);
     expect(fs.existsSync(path.join(stagedWorkspace, ".agents", "skills", "dup-skill"))).toBe(false);
     expect(fs.existsSync(path.join(stagedWorkspace, ".agents", "plugins"))).toBe(false);
-    expect(newParams.mcpServers).toEqual([expect.objectContaining({
+    expect(newParams).toMatchObject({ _meta: { antigravity: { eagerMcpServers: ["fleet-commander"] } } });
+    expect(newParams.mcpServers).toEqual([expect.objectContaining({ name: "fleet-commander" }), expect.objectContaining({
       name: "plugin_linear_linear",
       url: "http://127.0.0.1:45124/mcp/linear",
       headers: [{ name: "Authorization", value: "Bearer agy-ephemeral-token" }],

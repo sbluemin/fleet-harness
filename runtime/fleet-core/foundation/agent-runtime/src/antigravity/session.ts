@@ -114,11 +114,17 @@ export class AgySession implements RuntimeSession {
     }
     if (request.instructions && !appendable) throw unsupported("The installed agy does not accept appended instructions.");
 
+    // agy otherwise exposes these tools only through the generic call_mcp_tool dispatcher.
+    const eagerMcpServers = request.mcp?.filter((server) => server.alwaysLoad).map((server) => server.name);
+    const antigravity = {
+      ...(request.instructions ? { systemPrompt: { append: request.instructions.text } } : {}),
+      ...(eagerMcpServers?.length ? { eagerMcpServers } : {}),
+    };
     const opened = await this.wire.call("session/new", {
       cwd: request.cwd,
       ...(request.additionalRoots?.length ? { additionalDirectories: [...request.additionalRoots] } : {}),
       mcpServers: (request.mcp ?? []).map(wireMcp),
-      ...(request.instructions ? { _meta: { antigravity: { systemPrompt: { append: request.instructions.text } } } } : {}),
+      ...(Object.keys(antigravity).length ? { _meta: { antigravity } } : {}),
     });
     const coordinate = text(opened.sessionId);
     if (!coordinate) throw disconnected();

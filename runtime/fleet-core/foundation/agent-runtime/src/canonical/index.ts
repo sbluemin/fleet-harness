@@ -65,7 +65,11 @@ export interface RuntimePermissionRequest {
 }
 
 /** An MCP server the session receives. Header/env values may carry MCP credentials, never the model provider's. */
-export type RuntimeMcpEndpoint = { readonly name: string } & (
+export type RuntimeMcpEndpoint = {
+  readonly name: string;
+  /** Request direct tool declarations on runtimes that defer MCP servers by default. */
+  readonly alwaysLoad?: boolean;
+} & (
   | { readonly transport: "stdio"; readonly command: string; readonly args?: readonly string[]; readonly env?: Readonly<Record<string, string>> }
   | { readonly transport: "http"; readonly url: string; readonly headers?: Readonly<Record<string, string>> }
 );
