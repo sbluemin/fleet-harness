@@ -946,6 +946,7 @@ async function handleGetPageText(tabId) {
       const children = node.shadowRoot ? node.shadowRoot.childNodes : node.childNodes;
       for (const child of children) visit(child, elHidden, nextPreserveWs);
       if (isBlock) parts.push("\n");
+      else if (!elHidden && (tag === "TD" || tag === "TH" || cs.display === "table-cell")) parts.push("\t");
     };
 
     visit(container, false, false);
