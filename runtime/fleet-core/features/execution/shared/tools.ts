@@ -1,11 +1,13 @@
 import type { ConsoleCaller } from "@fleet-console/protocol/features/execution/shared/control";
 import type { ConsoleActionSchema } from "./actions.js";
 
-/** 검증기의 원문·메시지가 아닌 필드·코드·상한만 받는 구조적 계약. */
+/** 검증기 원문은 문자열 길이 계산에만 쓰고 반환하지 않는다. */
 interface ArgumentIssue {
   readonly path: readonly PropertyKey[];
   readonly code: string;
   readonly maximum?: number | bigint;
+  readonly origin?: string;
+  readonly input?: unknown;
   readonly keys?: readonly string[];
   readonly errors?: readonly (readonly ArgumentIssue[])[];
 }
@@ -18,10 +20,13 @@ const MAX_ISSUE_KEY_LENGTH = 64;
  * 입력 원문 없이 거부된 필드와 한도를 돌려준다. union 안쪽의 한도도 보존한다. 받지 않는 키(unrecognized_keys)는
  * 값이 아니라 그 키 이름을 keys 로 싣는다 — 이름이 없으면 호출자는 어느 필드를 고쳐야 할지 추측해야 한다.
  */
-export function inputIssues(issues: readonly ArgumentIssue[]): { path: readonly PropertyKey[]; code: string; maximum?: number | bigint; keys?: string[] }[] {
+export function inputIssues(issues: readonly ArgumentIssue[]): { path: readonly PropertyKey[]; code: string; maximum?: number | bigint; actual?: number; overBy?: number; keys?: string[] }[] {
   return issues.flatMap((issue) => issue.code === "invalid_union" && issue.errors ? issue.errors.flatMap(inputIssues) : [{
     path: issue.path, code: issue.code,
     ...(issue.code === "too_big" ? { maximum: issue.maximum } : {}),
+    ...(issue.code === "too_big" && issue.origin === "string" && typeof issue.input === "string"
+      && typeof issue.maximum === "number" && issue.input.length > issue.maximum
+      ? { actual: issue.input.length, overBy: issue.input.length - issue.maximum } : {}),
     ...(issue.code === "unrecognized_keys" && issue.keys ? { keys: issue.keys.slice(0, MAX_ISSUE_KEYS).map((key) => key.slice(0, MAX_ISSUE_KEY_LENGTH)) } : {}),
   }]);
 }

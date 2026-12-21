@@ -239,7 +239,7 @@ export function createObjectiveMcpTools(ctx: ObjectivesFeatureDeps, store: Objec
   const tool = <S extends z.ZodObject>(name: string, description: string, schema: S, run: (args: z.output<S>, caller: ConsoleCaller | undefined, context: Parameters<ConsoleMcpTool["execute"]>[1]) => Promise<unknown> | unknown): ConsoleMcpTool => ({
     name, description, inputSchema: advertisedSchema(name, schema),
     execute: async (raw, context) => {
-      const parsed = schema.safeParse(raw ?? {});
+      const parsed = schema.safeParse(raw ?? {}, { reportInput: true });
       if (!parsed.success) {
         const droppedObjectiveId = raw !== null && typeof raw === "object" && !Array.isArray(raw) && Object.prototype.hasOwnProperty.call(raw, "objectiveId");
         return refuse("invalid_arguments", { issues: inputIssues(parsed.error.issues), ...(droppedObjectiveId ? { hint: OBJECTIVE_ID_DROPPED } : {}) });

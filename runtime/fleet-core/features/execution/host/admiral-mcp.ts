@@ -77,7 +77,7 @@ export function createAdmiralMcpHost(transport?: McpHttpTransport, options: Admi
         // 서빙 경로와 사령관 묶음 경로가 같은 선검사(내려간 서버·인자 검증)를 지난다. 호출자·cwd 는 부르는 쪽이 정한다.
         const run = async (args: unknown, context: Parameters<ConsoleMcpTool["execute"]>[1]) => {
           if (controller.signal.aborted) return { content: [{ type: "text", text: "Admiral MCP is unavailable" }], isError: true };
-          const parsed = schema.safeParse(args);
+          const parsed = schema.safeParse(args, { reportInput: true });
           if (!parsed.success) return { content: [{ type: "text", text: JSON.stringify({ error: "Invalid MCP arguments", issues: inputIssues(parsed.error.issues) }) }], isError: true };
           return tool.execute(parsed.data, { ...context, signal: context.signal ? AbortSignal.any([context.signal, controller.signal]) : controller.signal });
         };
@@ -242,7 +242,7 @@ export async function serveToolGroups(options: {
           ...(tool.antigravityInputSchema ? { antigravityParameters: tool.antigravityInputSchema } : {}),
           execute: async (args, context) => {
             if (lifetime.aborted) return { content: [{ type: "text", text: "Agent session is unavailable" }], isError: true };
-            const parsed = schema.safeParse(args);
+            const parsed = schema.safeParse(args, { reportInput: true });
             if (!parsed.success) return { content: [{ type: "text", text: JSON.stringify({ error: "Invalid MCP arguments", issues: inputIssues(parsed.error.issues) }) }], isError: true };
             const signal = context.signal ? AbortSignal.any([context.signal, lifetime]) : lifetime;
             return tool.execute(parsed.data, { cwd: options.cwd, signal, ...(context.toolCallId ? { toolCallId: context.toolCallId } : {}) });
