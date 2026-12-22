@@ -52,10 +52,6 @@ import com.dotobokuri.fleet.nativeapp.attention.AttentionCountsSnapshot
 import com.dotobokuri.fleet.nativeapp.attention.rememberTransitionGuard
 import com.dotobokuri.fleet.nativeapp.attention.rowId
 import com.dotobokuri.fleet.nativeapp.handoff.ObjectiveHandoffStack
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import com.dotobokuri.fleet.nativeapp.attention.AttentionDecision
 import com.dotobokuri.fleet.nativeapp.attention.AttentionDestination
 import com.dotobokuri.fleet.nativeapp.attention.AttentionPanelUiState
@@ -1374,24 +1370,19 @@ private fun ConnectedHome(
       if (visit != null && queuedObjective != null && sharedBoardController != null && projection != null && !state.isReadOnly) {
         key(visit.row.id) {
           val locked = rememberTransitionGuard(visit.row.id)
-          Column(Modifier.background(MaterialTheme.colorScheme.background).visitCover(queuedObjective.commodoreId)) {
-            TextButton(modifier = Modifier.statusBarsPadding(), onClick = { queue = null }) {
-              Text(attentionStrings.backToList)
-            }
-            Box(Modifier.weight(1f)) {
-              ObjectivesBrowserScreen(
-                session = session,
-                commodores = state.commodores,
-                boardController = sharedBoardController,
-                initialSelection = queuedObjective,
-                avatarLooks = state.avatarLooks,
-                reduceMotion = reducedMotion,
-                onBack = { queue = null },
-                onAuthBlocked = { queue = null },
-                modifier = Modifier.semantics { if (locked) hideFromAccessibility() },
-              )
-              if (locked) Box(Modifier.fillMaxSize().coverSiblingsBelow())
-            }
+          Box(Modifier.background(MaterialTheme.colorScheme.background).visitCover(queuedObjective.commodoreId)) {
+            ObjectivesBrowserScreen(
+              session = session,
+              commodores = state.commodores,
+              boardController = sharedBoardController,
+              initialSelection = queuedObjective,
+              avatarLooks = state.avatarLooks,
+              reduceMotion = reducedMotion,
+              onBack = { queue = null },
+              onAuthBlocked = { queue = null },
+              modifier = Modifier.semantics { if (locked) hideFromAccessibility() },
+            )
+            if (locked) Box(Modifier.fillMaxSize().coverSiblingsBelow())
           }
         }
       }

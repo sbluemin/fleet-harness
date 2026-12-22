@@ -170,7 +170,8 @@ internal fun AttentionPhoneSummarySection(
   val now = rememberAttentionClockMillis(active = hasTimed, clock = clock)
   val topRow = rows.first()
   val isUrgent = topRow.expiresAt != null && attentionSecondsLeft(topRow.expiresAt, now) <= AttentionMotionSpecs.LOW_SECONDS
-  val detailText = formatRowDetail(topRow, now, strings)
+  val summary = if (topRow.detail.isBlank()) topRow.title else "${topRow.title} · ${topRow.detail}"
+  val timeText = topRow.expiresAt?.let { formatRowTime(it, now, strings) }
   val badgeFg = when {
     isUrgent -> palette.urgentFg
     topRow.isReview -> palette.reviewFg
@@ -194,7 +195,7 @@ internal fun AttentionPhoneSummarySection(
       .clip(RoundedCornerShape(16.dp))
       .clickable(role = Role.Button, onClick = openTarget)
       .semantics(mergeDescendants = true) {
-        contentDescription = "${strings.sectionTitle} ${counts.total}. ${topRow.title}. $detailText. $actionAria"
+        contentDescription = "${strings.sectionTitle} ${counts.total}. $summary. ${timeText?.let { "$it. " }.orEmpty()}$actionAria"
       },
   ) {
     Row(
@@ -270,7 +271,7 @@ internal fun AttentionPhoneSummarySection(
           }
         }
         Text(
-          text = "${topRow.title} · $detailText",
+          text = summary,
           color = palette.secondaryText,
           fontSize = 13.sp,
           maxLines = 1,
@@ -278,6 +279,16 @@ internal fun AttentionPhoneSummarySection(
         )
       }
 
+      if (timeText != null) {
+        Text(
+          text = timeText,
+          color = if (isUrgent) palette.urgentFg else palette.awaitingFg,
+          fontSize = 12.sp,
+          fontWeight = FontWeight.SemiBold,
+          maxLines = 1,
+          softWrap = false,
+        )
+      }
       Icon(
         imageVector = Icons.Rounded.ChevronRight,
         contentDescription = null,
@@ -658,13 +669,17 @@ private fun formatRowDetail(
   strings: AttentionStrings,
 ): String {
   val expiresAt = row.expiresAt ?: return row.detail
+  val timeText = formatRowTime(expiresAt, nowMillis, strings)
+  return if (row.detail.isBlank()) timeText else "${row.detail} · $timeText"
+}
+
+private fun formatRowTime(expiresAt: Long, nowMillis: Long, strings: AttentionStrings): String {
   val remaining = expiresAt - nowMillis
-  val timeText = if (remaining <= 0L) {
+  return if (remaining <= 0L) {
     strings.expiredLabel
   } else {
     strings.remainingTime(formatAttentionRemaining(remaining))
   }
-  return if (row.detail.isBlank()) timeText else "${row.detail} · $timeText"
 }
 
 // --- 4. 6-Second Request Banner (visibility/6s decision owned by Feed; view owns tick, animation, open, dismiss) ---

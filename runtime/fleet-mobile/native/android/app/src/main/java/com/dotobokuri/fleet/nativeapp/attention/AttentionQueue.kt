@@ -9,7 +9,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.delay
 
-/** A visit follows the order the person saw. Newly arriving requests wait for another visit. */
+/** A visit follows the order the person saw. Start a new snapshot once the original requests are gone. */
 internal class AttentionQueue private constructor(
   val keys: List<String>,
   val index: Int,
@@ -25,7 +25,7 @@ internal class AttentionQueue private constructor(
       val current = live[keys[next]] ?: continue
       return if (next == index && row == current) this else AttentionQueue(keys, next, current)
     }
-    return null
+    return if (rows.isEmpty()) null else AttentionQueue(rows.map { it.id }, 0, rows.first())
   }
 
   companion object {

@@ -135,6 +135,20 @@ class AttentionTest {
     assertEquals(0L, guard.remainingMillis(1_500))
   }
 
+  @Test fun queueContinuesWithNewArrivalsAfterOriginalKeysAreExhausted() {
+    fun row(id: String) = AttentionRow(id, id, "", null, AttentionDestination.Approvals)
+    val original = listOf(row("a"), row("b"))
+    val arrivals = listOf(row("c"), row("d"))
+    val queue = requireNotNull(AttentionQueue.start(original, original.first()))
+    val last = requireNotNull(queue.resume(arrivals + original.last(), submitting = false))
+    assertEquals(original.last(), last.row)
+    val renewed = requireNotNull(last.resume(arrivals, submitting = false))
+    assertEquals(arrivals.first(), renewed.row)
+    val next = requireNotNull(renewed.resume(listOf(row("e"), arrivals.last()), submitting = false))
+    assertEquals(arrivals.last(), next.row)
+    assertNull(next.resume(emptyList(), submitting = false))
+  }
+
   @Test fun failedSendKeepsDraftThroughReconciliationUntilRemoteSettlement() = runBlocking {
     val transport = FakeTransport()
     val request = askReq()
