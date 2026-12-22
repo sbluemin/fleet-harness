@@ -1,6 +1,9 @@
 package com.dotobokuri.fleet.nativeapp.conversation
 
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleJSONResponse
+import com.dotobokuri.fleet.nativeapp.objectives.ObjectiveFollowupCandidate
+import com.dotobokuri.fleet.nativeapp.objectives.ObjectiveItem
+import com.dotobokuri.fleet.nativeapp.objectives.ObjectiveProposalItem
 import java.io.IOException
 import java.util.Locale
 import java.util.concurrent.CopyOnWriteArrayList
@@ -1176,5 +1179,99 @@ class ConversationSendBoundaryTest {
     ctrl.dispose()
     hub.invalidate()
     cs.cancel()
+  }
+
+  @Test
+  fun decisionCardActionEnforcesSingleVsAllCriteriaAndCompleteGuards() {
+    fun sampleObjective(
+      doneAt: Long? = null,
+      awaitingReview: Boolean = false,
+      commanderStarted: Boolean = false,
+      editedKinds: List<String> = emptyList(),
+      livePersonHoldTargets: List<String> = emptyList(),
+      criteriaProposals: List<ObjectiveProposalItem> = emptyList(),
+      followups: List<ObjectiveFollowupCandidate> = emptyList(),
+    ) = ObjectiveItem(
+      id = "11111111-1111-4111-8111-111111111111",
+      commodoreId = "c1",
+      theaterId = "t1",
+      title = "Inbox criteria",
+      note = "",
+      createdAt = 1L,
+      boardUpdatedAt = 1L,
+      dueDate = null,
+      today = false,
+      archived = false,
+      hasSession = false,
+      commenced = false,
+      planning = false,
+      awaitingHandoff = false,
+      awaitingReview = awaitingReview,
+      doneAt = doneAt,
+      stoppedAt = null,
+      commanderStarted = commanderStarted,
+      commanderModel = null,
+      commanderEffort = null,
+      hasLivePersonHold = livePersonHoldTargets.isNotEmpty(),
+      missions = emptyList(),
+      criteria = emptyList(),
+      criteriaProposals = criteriaProposals,
+      members = emptyList(),
+      decisions = emptyList(),
+      results = emptyList(),
+      handoff = null,
+      editedKinds = editedKinds,
+      livePersonHoldTargets = livePersonHoldTargets,
+      followups = followups,
+    )
+
+    val p1 = ObjectiveProposalItem("p1", "add", null, "First criterion", "Because")
+    val p2 = ObjectiveProposalItem("p2", "retire", "c-old", null, "Outdated")
+
+    // Single criteria proposal -> ApproveSingle (not ApproveAll)
+    assertEquals(
+      CommodoreObjectiveDecisionAction.ApproveSingle(p1),
+      resolveCommodoreObjectiveDecisionAction(
+        sampleObjective(livePersonHoldTargets = listOf("criteria"), criteriaProposals = listOf(p1)),
+      ),
+    )
+    // Multiple criteria proposals -> ApproveAll
+    assertEquals(
+      CommodoreObjectiveDecisionAction.ApproveAll,
+      resolveCommodoreObjectiveDecisionAction(
+        sampleObjective(livePersonHoldTargets = listOf("criteria"), criteriaProposals = listOf(p1, p2)),
+      ),
+    )
+    // Clean review without open followups, pending edits, or remaining proposals -> Complete
+    assertEquals(
+      CommodoreObjectiveDecisionAction.Complete,
+      resolveCommodoreObjectiveDecisionAction(
+        sampleObjective(awaitingReview = true, livePersonHoldTargets = listOf("review")),
+      ),
+    )
+    // Open followups, remaining proposals, pending edits, or done -> no Complete action (Open Objective only)
+    assertNull(
+      resolveCommodoreObjectiveDecisionAction(
+        sampleObjective(
+          awaitingReview = true,
+          followups = listOf(ObjectiveFollowupCandidate("f1", state = "open", title = "Next")),
+        ),
+      ),
+    )
+    assertNull(
+      resolveCommodoreObjectiveDecisionAction(
+        sampleObjective(awaitingReview = true, criteriaProposals = listOf(p1)),
+      ),
+    )
+    assertNull(
+      resolveCommodoreObjectiveDecisionAction(
+        sampleObjective(awaitingReview = true, commanderStarted = true, editedKinds = listOf("note")),
+      ),
+    )
+    assertNull(
+      resolveCommodoreObjectiveDecisionAction(
+        sampleObjective(awaitingReview = true, doneAt = 100L),
+      ),
+    )
   }
 }

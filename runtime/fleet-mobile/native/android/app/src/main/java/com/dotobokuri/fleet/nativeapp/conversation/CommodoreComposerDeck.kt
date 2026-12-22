@@ -10,7 +10,6 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.FormatQuote
 import androidx.compose.material.icons.outlined.Image
-import androidx.compose.material.icons.outlined.TrackChanges
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -25,6 +24,7 @@ import androidx.compose.ui.unit.dp
 import com.dotobokuri.fleet.nativeapp.data.AvatarLook
 import com.dotobokuri.fleet.nativeapp.data.CommodoreItem
 import com.dotobokuri.fleet.nativeapp.mongle.MongleAvatarView
+import com.dotobokuri.fleet.nativeapp.mongle.MongleObjectiveAvatarView
 import com.dotobokuri.fleet.nativeapp.profile.ProfileCommodoreView
 import com.dotobokuri.fleet.nativeapp.profile.ProfileConstants
 import com.dotobokuri.fleet.nativeapp.profile.ProfileModelGroup
@@ -125,7 +125,12 @@ internal fun ReferenceCandidateAvatar(
       )
     }
     ReferenceCandidateKind.OBJECTIVE, ReferenceCandidateKind.PEER_OBJECTIVE -> {
-      DeckIconBadge(Icons.Outlined.TrackChanges, size, Color(0xFFB7791F))
+      MongleObjectiveAvatarView(
+        objectiveId = candidate.id,
+        avatarLooks = avatarLooks,
+        fallbackInitial = candidate.label.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "O",
+        size = size,
+      )
     }
     ReferenceCandidateKind.PLUGIN -> {
       DeckIconBadge(Icons.Outlined.Extension, size, MaterialTheme.colorScheme.primary)
@@ -315,7 +320,14 @@ internal fun buildCommodoreAtDeckSections(
           indented = true,
           disabled = objTaken || totalFull || entityFull,
           checked = objTaken,
-          icon = { DeckIconBadge(Icons.Outlined.TrackChanges, 22.dp, Color(0xFFB7791F)) },
+          icon = {
+            MongleObjectiveAvatarView(
+              objectiveId = obj.id,
+              avatarLooks = avatarLooks,
+              fallbackInitial = obj.title.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "O",
+              size = 22.dp,
+            )
+          },
           onSelect = { onPickCandidate(objCandidate) },
         ),
       )

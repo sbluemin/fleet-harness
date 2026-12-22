@@ -160,6 +160,7 @@ import com.dotobokuri.fleet.nativeapp.connections.ConsoleSessionHandle
 import com.dotobokuri.fleet.nativeapp.data.AvatarLook
 import com.dotobokuri.fleet.nativeapp.data.CommodoreItem
 import com.dotobokuri.fleet.nativeapp.mongle.MongleAvatarView
+import com.dotobokuri.fleet.nativeapp.objectives.ObjectiveItem
 import com.dotobokuri.fleet.nativeapp.openui.CommodoreLinkPreview
 import com.dotobokuri.fleet.nativeapp.openui.MarkdownBody
 import com.dotobokuri.fleet.nativeapp.openui.ObjectiveLinkPreview
@@ -304,7 +305,11 @@ fun CommodoreConversationScreen(
   avatarLooks: Map<String, AvatarLook> = emptyMap(),
   onOpenPeerObjective: ((commodoreId: String, objectiveId: String) -> Unit)? = null,
   consultations: List<ConversationConsultation> = emptyList(),
-  onApproveCriteria: (suspend (objectiveId: String) -> Unit)? = null,
+  objectivesById: Map<String, ObjectiveItem> = emptyMap(),
+  isBoardMutating: Boolean = false,
+  onApproveCriterionProposal: (suspend (objectiveId: String, proposalId: String) -> Unit)? = null,
+  onApproveAllCriterionProposals: (suspend (objectiveId: String) -> Unit)? = null,
+  onRejectCriterionProposal: (suspend (objectiveId: String, proposalId: String) -> Unit)? = null,
   onCompleteObjective: (suspend (objectiveId: String) -> Unit)? = null,
 ) {
   if (!session.isValid || consoleId != session.activeConsoleId) return
@@ -315,7 +320,9 @@ fun CommodoreConversationScreen(
       scope, session, modifier, commodoreName, isActive, tone, onOpenObjective, ownerRequest,
       canOpenObjective, resolveObjective, canOpenCommodore, onOpenCommodore,
       commodores, activeObjectives, avatarLooks, onOpenPeerObjective, consultations,
-      onApproveCriteria, onCompleteObjective,
+      objectivesById, isBoardMutating,
+      onApproveCriterionProposal, onApproveAllCriterionProposals, onRejectCriterionProposal,
+      onCompleteObjective,
     )
   }
 }
@@ -339,7 +346,11 @@ private fun CommodoreConversationBody(
   avatarLooks: Map<String, AvatarLook>,
   onOpenPeerObjective: ((commodoreId: String, objectiveId: String) -> Unit)?,
   consultations: List<ConversationConsultation>,
-  onApproveCriteria: (suspend (objectiveId: String) -> Unit)?,
+  objectivesById: Map<String, ObjectiveItem>,
+  isBoardMutating: Boolean,
+  onApproveCriterionProposal: (suspend (objectiveId: String, proposalId: String) -> Unit)?,
+  onApproveAllCriterionProposals: (suspend (objectiveId: String) -> Unit)?,
+  onRejectCriterionProposal: (suspend (objectiveId: String, proposalId: String) -> Unit)?,
   onCompleteObjective: (suspend (objectiveId: String) -> Unit)?,
 ) {
   val readOnly = session.accessGrade != "full"
@@ -699,12 +710,23 @@ private fun CommodoreConversationBody(
   // and pads its first and last rows clear of them, so the body runs behind both edges.
   val pageColor = chatPageColor(isDarkTheme)
   val chromeTop = LocalChatChromeTop.current
+  var paneHeightPx by remember { mutableIntStateOf(0) }
   var dockHeightPx by remember { mutableIntStateOf(0) }
   val dockHeight = with(density) { dockHeightPx.toDp() }
+  val maxDecisionCardHeight = remember(paneHeightPx, bottomOverlapPx, chromeTop, density) {
+    if (paneHeightPx <= 0) {
+      480.dp
+    } else {
+      val availableDp = with(density) { (paneHeightPx - bottomOverlapPx).coerceAtLeast(0).toDp() }
+      // Reserve header (`chromeTop`), collapsed decision bar (~48dp), composer (~64dp), and gaps (~28dp).
+      (availableDp - chromeTop - 140.dp).coerceAtLeast(180.dp)
+    }
+  }
   Box(
     modifier = modifier.fillMaxSize().background(pageColor)
       .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Horizontal))
       .onGloballyPositioned { pane ->
+        paneHeightPx = pane.size.height
         belowPanePx = (root.height - pane.positionInWindow().y.roundToInt() - pane.size.height).coerceAtLeast(0)
       }
       .padding(bottom = with(density) { bottomOverlapPx.toDp() }),
@@ -1161,10 +1183,15 @@ private fun CommodoreConversationBody(
         CommodoreDecisionDock(
           scopeKey = scopeKey,
           attention = attention,
-          activeObjectives = activeObjectives,
+          objectivesById = objectivesById,
+          avatarLooks = avatarLooks,
+          isBoardMutating = isBoardMutating,
           isKorean = strings.isKo,
+          maxExpandedHeight = maxDecisionCardHeight,
           onOpenObjective = onOpenObjective?.takeIf { session.isValid },
-          onApproveCriteria = onApproveCriteria?.takeIf { !readOnly && session.isValid },
+          onApproveCriterionProposal = onApproveCriterionProposal?.takeIf { !readOnly && session.isValid },
+          onApproveAllCriterionProposals = onApproveAllCriterionProposals?.takeIf { !readOnly && session.isValid },
+          onRejectCriterionProposal = onRejectCriterionProposal?.takeIf { !readOnly && session.isValid },
           onCompleteObjective = onCompleteObjective?.takeIf { !readOnly && session.isValid },
           onExpandedChanged = { decisionExpanded = it },
         )

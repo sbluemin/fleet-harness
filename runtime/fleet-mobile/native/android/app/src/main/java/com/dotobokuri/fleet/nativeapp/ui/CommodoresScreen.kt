@@ -1093,42 +1093,46 @@ private fun ConnectedHome(
             val spec = MongleSharedRenderer.getInstance(LocalContext.current).spec
             val look = spec.resolveCommodoreLook(commodoreId, state.avatarLooks)
             // The archive stays reachable from More, search and the drawer. Nothing sits below the conversation dock.
-            CommodoreConversationScreen(
-              consoleId = consoleId,
-              commodoreId = commodoreId,
-              session = session,
-              commodoreName = selected.name,
-              ownerRequest = request,
-              tone = look.tone ?: spec.preset(look.base).tone,
-              // Also the target of the commodore detail's memory, map and sessions fallback, which
-              // ask while the detail window is still closing: openObjectiveLink waits for focus.
-              onOpenObjective = if (state.isReadOnly) null else ({ objectiveId ->
-                openObjectiveLink(ObjectiveSelectionKey(commodoreId, objectiveId))
-              }),
-              // OpenUI targets: an objective this commodore owns (active or archived), a commodore in the roster.
-              // These run while drawing; the open paths below re-verify the session at click time.
-              canOpenObjective = { objectiveId ->
-                ownsCommodoreObjective(commodoreId, objectiveId)
-              },
-              resolveObjective = { objectiveId ->
-                resolveCommodoreObjective(commodoreId, objectiveId)
-              },
-              canOpenCommodore = { targetId -> !state.isReadOnly && state.commodores.any { it.id == targetId } },
-              onOpenCommodore = { targetId ->
-                if (verified(targetId) && state.commodores.any { it.id == targetId }) pendingOpenCommodoreId = targetId
-              },
-              commodores = state.commodores,
-              activeObjectives = activeObjectives,
-              avatarLooks = state.avatarLooks,
-              onOpenPeerObjective = if (state.isReadOnly) null else ({ ownerId, objectiveId ->
-                if (state.commodores.any { it.id == ownerId }) {
-                  openObjectiveLink(ObjectiveSelectionKey(ownerId, objectiveId))
-                }
-              }),
-              consultations = (sharedBoardController?.state?.collectAsState()?.value as? com.dotobokuri.fleet.nativeapp.objectives.ObjectivesBoardUiState.Content)
+              val ownerBoardObjectives = (sharedBoardController?.state?.collectAsState()?.value as? com.dotobokuri.fleet.nativeapp.objectives.ObjectivesBoardUiState.Content)
                 ?.aggregate
                 ?.objectivesFor(commodoreId)
-                ?.flatMap { obj ->
+                .orEmpty()
+              val ownerObjectivesById = remember(ownerBoardObjectives) {
+                ownerBoardObjectives.associateBy { it.id }
+              }
+              CommodoreConversationScreen(
+                consoleId = consoleId,
+                commodoreId = commodoreId,
+                session = session,
+                commodoreName = selected.name,
+                ownerRequest = request,
+                tone = look.tone ?: spec.preset(look.base).tone,
+                // Also the target of the commodore detail's memory, map and sessions fallback, which
+                // ask while the detail window is still closing: openObjectiveLink waits for focus.
+                onOpenObjective = if (state.isReadOnly) null else ({ objectiveId ->
+                  openObjectiveLink(ObjectiveSelectionKey(commodoreId, objectiveId))
+                }),
+                // OpenUI targets: an objective this commodore owns (active or archived), a commodore in the roster.
+                // These run while drawing; the open paths below re-verify the session at click time.
+                canOpenObjective = { objectiveId ->
+                  ownsCommodoreObjective(commodoreId, objectiveId)
+                },
+                resolveObjective = { objectiveId ->
+                  resolveCommodoreObjective(commodoreId, objectiveId)
+                },
+                canOpenCommodore = { targetId -> !state.isReadOnly && state.commodores.any { it.id == targetId } },
+                onOpenCommodore = { targetId ->
+                  if (verified(targetId) && state.commodores.any { it.id == targetId }) pendingOpenCommodoreId = targetId
+                },
+                commodores = state.commodores,
+                activeObjectives = activeObjectives,
+                avatarLooks = state.avatarLooks,
+                onOpenPeerObjective = if (state.isReadOnly) null else ({ ownerId, objectiveId ->
+                  if (state.commodores.any { it.id == ownerId }) {
+                    openObjectiveLink(ObjectiveSelectionKey(ownerId, objectiveId))
+                  }
+                }),
+                consultations = ownerBoardObjectives.flatMap { obj ->
                   obj.consultations.map { c ->
                     com.dotobokuri.fleet.nativeapp.conversation.ConversationConsultation(
                       id = c.id,
@@ -1141,24 +1145,44 @@ private fun ConnectedHome(
                       noAdvice = c.reply != null && c.reply.text == null,
                     )
                   }
-                }.orEmpty(),
-              onApproveCriteria = if (state.isReadOnly || sharedBoardController == null) null else ({ objectiveId ->
-                if (verified(commodoreId)) {
-                  sharedBoardController.approveAllCriterionProposals(
-                    session = session,
-                    target = ObjectiveSelectionKey(commodoreId, objectiveId),
-                  )
-                }
-              }),
-              onCompleteObjective = if (state.isReadOnly || sharedBoardController == null) null else ({ objectiveId ->
-                if (verified(commodoreId)) {
-                  sharedBoardController.completeObjective(
-                    session = session,
-                    target = ObjectiveSelectionKey(commodoreId, objectiveId),
-                  )
-                }
-              }),
-            )
+                },
+                objectivesById = ownerObjectivesById,
+                isBoardMutating = boardBusy,
+                onApproveCriterionProposal = if (state.isReadOnly || sharedBoardController == null) null else ({ objectiveId, proposalId ->
+                  if (verified(commodoreId)) {
+                    sharedBoardController.approveCriterionProposal(
+                      session = session,
+                      target = ObjectiveSelectionKey(commodoreId, objectiveId),
+                      proposalId = proposalId,
+                    )
+                  }
+                }),
+                onApproveAllCriterionProposals = if (state.isReadOnly || sharedBoardController == null) null else ({ objectiveId ->
+                  if (verified(commodoreId)) {
+                    sharedBoardController.approveAllCriterionProposals(
+                      session = session,
+                      target = ObjectiveSelectionKey(commodoreId, objectiveId),
+                    )
+                  }
+                }),
+                onRejectCriterionProposal = if (state.isReadOnly || sharedBoardController == null) null else ({ objectiveId, proposalId ->
+                  if (verified(commodoreId)) {
+                    sharedBoardController.rejectCriterionProposal(
+                      session = session,
+                      target = ObjectiveSelectionKey(commodoreId, objectiveId),
+                      proposalId = proposalId,
+                    )
+                  }
+                }),
+                onCompleteObjective = if (state.isReadOnly || sharedBoardController == null) null else ({ objectiveId ->
+                  if (verified(commodoreId)) {
+                    sharedBoardController.completeObjective(
+                      session = session,
+                      target = ObjectiveSelectionKey(commodoreId, objectiveId),
+                    )
+                  }
+                }),
+              )
           }
         },
         objectiveOverlay = { pane, displayedTaskForces, handleOpenTaskForce, openDrawer ->
