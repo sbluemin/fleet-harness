@@ -478,6 +478,7 @@ describe("experimental Admiral feature contract", () => {
       objectives: objectivesPort,
       agentHost: fakeAgentHost,
     });
+    admiral.runtime.setCommand("full");
 
     const msgRoute = admiral.routes.find((r) => r.path === ADMIRAL_API_PATHS.message)!;
     const coordRoute = admiral.routes.find((r) => r.path === ADMIRAL_API_PATHS.coordinates)!;
@@ -616,6 +617,7 @@ describe("experimental Admiral feature contract", () => {
       },
     });
     let host = start();
+    host.runtime.setCommand("full");
     host.runtime.sendMessage("Delegate");
     await host.runtime.waitForIdle();
     expect(host.runtime.stateView().tasks).toEqual([]);
@@ -1031,6 +1033,7 @@ describe("experimental Admiral feature contract", () => {
         },
       },
     });
+    admiral.runtime.setCommand("full");
     try {
       admiral.runtime.sendMessage("First");
       await vi.waitFor(() => expect(sent).toHaveLength(1));
@@ -1452,6 +1455,7 @@ describe("experimental Admiral feature contract", () => {
       objectives: objectivesPort,
       agentHost: fakeAgentHost,
     });
+    admiral.runtime.setCommand("full");
 
     const msgRoute = admiral.routes.find((r) => r.path === ADMIRAL_API_PATHS.message)!;
     const coordRoute = admiral.routes.find((r) => r.path === ADMIRAL_API_PATHS.coordinates)!;
@@ -1683,6 +1687,7 @@ describe("experimental Admiral feature contract", () => {
       objectives: objectivesPort,
       agentHost: { createSession: async () => { throw new Error("unexpected"); } },
     });
+    admiralA.runtime.setCommand("full");
     admiralB.store.transcriptAppend({ kind: "message", text: "OTHER_CONSOLE_SECRET_RECORD" });
 
     // Trigger session creation in A.
@@ -2089,6 +2094,7 @@ describe("experimental Admiral feature contract", () => {
         },
       },
     });
+    admiral.runtime.setCommand("full");
 
     const msgRoute = admiral.routes.find((r) => r.path === ADMIRAL_API_PATHS.message)!;
     const answerRoute = admiral.routes.find((r) => r.path === ADMIRAL_API_PATHS.answerAsk)!;

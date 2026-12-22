@@ -97,14 +97,14 @@ const styleUpdateSchema = z.object({
 const emptySchema = z.object({}).strict();
 
 function routeErrorStatus(code: string): number {
-  if (["invalid_request", "invalid_routine", "invalid_answers", "invalid_context_reference", "objective_owner_mismatch"].includes(code)) return 400;
+  if (["one_target_required", "invalid_arguments", "ship_set_aside", "plan_text_too_long", "invalid_request", "invalid_routine", "invalid_answers", "invalid_context_reference", "objective_owner_mismatch"].includes(code)) return 400;
   if (code === "attachment_not_found") return 404;
   if (code === "attachment_limit" || code === "attachment_budget_exceeded") return 413;
   if (code === "attachments_unavailable" || code === "admiral_stopping") return 409;
   if (code === "admiral_disabled") return 403;
-  if (code === "not_implemented") return 501;
-  if (["unknown_routine", "unknown_delegation", "unknown_ask", "unknown_commodore", "unknown_taskforce", "unknown_objective", "plugin_not_found"].includes(code)) return 404;
-  if (["commodore_unavailable", "taskforce_empty", "taskforce_unavailable", "ask_withdrawn", "ask_already_answered", "routine_paused_by_person", "routine_limit", "routine_name_taken"].includes(code)) return 409;
+  if (["unknown_plan", "unknown_ship", "unknown_move", "unknown_approval", "unknown_task", "unknown_theater", "unknown_routine", "unknown_delegation", "unknown_ask", "unknown_commodore", "unknown_taskforce", "unknown_objective", "plugin_not_found"].includes(code)) return 404;
+  if (["plan_changed", "proposal_expired", "plan_empty", "nothing_to_undo", "operation_not_held", "invalid_retry", "invalid_scope_change", "delegation_limit",
+    "attachment_not_available", "commodore_unavailable", "taskforce_empty", "taskforce_unavailable", "ask_withdrawn", "ask_already_answered", "routine_paused_by_person", "routine_limit", "routine_name_taken"].includes(code)) return 409;
   return 500;
 }
 

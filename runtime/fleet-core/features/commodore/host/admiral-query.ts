@@ -7,6 +7,8 @@ const MAX_TRAIL = 40;
 export interface AdmiralQuery {
   readonly queryId: string;
   readonly question: string;
+  /** 입안 중의 질문. 답은 방법, 막히면, 확인 시점 세 줄이다. */
+  readonly plan?: true;
 }
 
 export interface AdmiralQueryRequest {

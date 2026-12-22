@@ -1,4 +1,7 @@
 import { randomUUID } from "node:crypto";
+import { writeFileAtomic } from "./ledger-file.js";
+import { planShipsSchema } from "./plan-schema.js";
+import { AdmiralRefusal } from "./refusal.js";
 import { createCommodoreImages } from "../../commodore/host/images.js";
 import fs from "node:fs";
 import path from "node:path";
@@ -23,6 +26,7 @@ import {
   type AdmiralDelegation,
   type AdmiralDelegationEvidence,
   type AdmiralDelegationStatus,
+  type AdmiralPlanShip,
   type AdmiralReportLevel,
   type AdmiralRoutine,
   type AdmiralRoutineInput,
@@ -43,13 +47,16 @@ import {
   isDelegationUnresolved,
   isExistingTaskRef,
   isTaskUnresolved,
+  MAX_ADMIRAL_DELEGATION_REQUEST,
   normalizeSourceMessageSeqs,
   normalizeTaskMetadata,
   normalizeTaskMetadataPatch,
   normalizeTaskTitleKey,
   supersedeDelegations,
+  waveStanding,
   type AdmiralDelegationTaskInput,
   type PersistedAdmiralTask,
+  type WaveStanding,
 } from "./tasks.js";
 
 /**
@@ -61,6 +68,8 @@ import {
  * admiral/tasks.json         태스크·사령관 위임·보고 추적 통합 원장 (단일 원자 저장)
  * admiral/activity.json      우측 활동 레일 최근 사건 목록
  * admiral/routines.json      제독 루틴 목록 (정기/일회성 실행 일정)
+ * admiral/plan.json          입안 중인 작전 (`plan.ts`)
+ * admiral/approvals.json     사람의 승인을 기다리는 위임 (`approvals.ts`)
  * ```
  */
 
@@ -95,6 +104,12 @@ export interface DelegationTracking {
   readonly resultSeq?: number;
   readonly pendingTurn?: boolean;
   readonly answeredDuringTurn?: boolean;
+  /** 원장에 먼저 적은 위임의 전달. `pending`은 아직 보냈는지 모르고, `failed`는 받는 쪽에 닿지 않았다. 둘 다 감시하지 않는다. */
+  readonly delivery?: "pending" | "failed";
+  /** 함께 보낸 사람 이미지. 그대로 다시 맡길 때 쓴다. */
+  readonly attachmentIds?: readonly string[];
+  /** 실패하거나 취소된 때의 마지막 대화 번호. 그 뒤에 온 사람 말인지 가린다. */
+  readonly stoppedSeq?: number;
 }
 
 export interface ScopeExclusion {
@@ -131,7 +146,26 @@ export interface CreateAdmiralDelegationInput {
   readonly transcriptSeq?: number;
   readonly commodoreMessageSeq?: number;
   readonly evidence?: readonly AdmiralDelegationEvidence[];
+  readonly attachmentIds?: readonly string[];
 }
+
+/** 보내기 전에 원장에 먼저 적는 위임 묶음. */
+export interface ClaimDelegationsInput {
+  readonly rows: readonly (Omit<CreateAdmiralDelegationInput, "task" | "exclusion"> & { readonly id: string })[];
+  readonly exclusion?: ScopeExclusion | undefined;
+  readonly target:
+    /** 사람이 고른 태스크. 새로 만들거나 보관한 것을 다시 연다. */
+    | { readonly task: AdmiralDelegationTaskInput }
+    /** 개시한 입안. 태스크 번호는 입안에서 나온다. */
+    | { readonly launch: AdmiralTaskMetadata & { readonly id: string; readonly due?: string | undefined; readonly sourceMessageSeqs: readonly number[]; readonly upcoming: readonly AdmiralPlanShip[] } }
+    /** 다음 진. 서버가 보내므로 보관은 풀지 않는다. */
+    | { readonly wave: { readonly taskId: string; readonly upcoming: readonly AdmiralPlanShip[]; readonly passed: readonly string[] } };
+}
+
+/** 받는 쪽 기록에 남은 자리. */
+export type DeliveredTo =
+  | { readonly commodoreAlias: string; readonly commodoreMessageSeq: number }
+  | { readonly taskforceName: string; readonly taskforceMemberIds: readonly string[]; readonly taskforceMessageSeq: number };
 
 export interface UpdateAdmiralDelegationInput {
   readonly objectives?: AdmiralDelegation["objectives"];
@@ -169,14 +203,6 @@ export interface AppendAdmiralActivityInput {
 export interface AdmiralStoreOptions {
   readonly consoleDataDir: string;
   readonly now?: () => number;
-}
-
-function writeFileAtomic(filePath: string, content: string): void {
-  const dir = path.dirname(filePath);
-  fs.mkdirSync(dir, { recursive: true });
-  const tmp = path.join(dir, `.${path.basename(filePath)}.${process.pid}.${randomUUID()}.tmp`);
-  fs.writeFileSync(tmp, content, { encoding: "utf8", mode: 0o600 });
-  fs.renameSync(tmp, filePath);
 }
 
 function readJsonSafe<T>(filePath: string): T | null {
@@ -314,6 +340,7 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
       });
       if (!meta) continue;
       taskIds.add(candidate.id);
+      const upcoming = planShipsSchema.safeParse(candidate.upcoming);
       loadedTasks.push({
         id: candidate.id,
         ...meta,
@@ -331,6 +358,9 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
         ...(typeof candidate.completedAt === "number" && Number.isFinite(candidate.completedAt)
           ? { completedAt: candidate.completedAt }
           : {}),
+        ...(typeof candidate.due === "string" ? { due: candidate.due } : {}),
+        ...(upcoming.success && upcoming.data.length ? { upcoming: upcoming.data } : {}),
+        ...(Array.isArray(candidate.passed) ? { passed: candidate.passed.filter((id) => typeof id === "string") } : {}),
       });
     }
     const loadedDelegations: AdmiralDelegation[] = [];
@@ -515,6 +545,112 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
     });
   };
 
+  const insertDelegation = (input: CreateAdmiralDelegationInput, at: number, keepArchived = false): AdmiralDelegation => {
+    if (input.id && delegations.some((item) => item.id === input.id)) {
+      throw new Error("duplicate_delegation");
+    }
+    const priorRetry = input.retryOf ? delegations.find((item) => item.id === input.retryOf) : undefined;
+    if (input.retryOf && !priorRetry) {
+      throw new Error("invalid_retry");
+    }
+
+    let taskId: string;
+    if (isExistingTaskRef(input.task)) {
+      const refId = input.task.id;
+      const existingIndex = tasks.findIndex((item) => item.id === refId);
+      if (existingIndex === -1) throw new Error("unknown_task");
+      if (priorRetry && priorRetry.taskId !== refId) throw new Error("invalid_retry");
+      if (input.exclusion) excludeDelegations(refId, input.exclusion, at);
+      const existing = tasks[existingIndex]!;
+      const { archivedAt, lastStatus: _dropStatus, completedAt: _dropCompleted, ...rest } = existing;
+      tasks[existingIndex] = {
+        ...rest,
+        ...(keepArchived && archivedAt !== undefined ? { archivedAt } : {}),
+        ...normalizeTaskMetadataPatch(input.task),
+        sourceMessageSeqs: normalizeSourceMessageSeqs([...existing.sourceMessageSeqs, input.sourceMessageSeq]),
+        updatedAt: at,
+      };
+      taskId = existing.id;
+    } else {
+      if (priorRetry) throw new Error("invalid_retry");
+      const meta = normalizeTaskMetadata(input.task);
+      if (!meta) throw new Error("invalid_task");
+      const matchedIndex = input.sourceMessageSeq !== undefined
+        ? tasks.findIndex(
+          (item) => item.sourceMessageSeqs.includes(input.sourceMessageSeq!)
+            && normalizeTaskTitleKey(item.title) === normalizeTaskTitleKey(meta.title),
+        )
+        : -1;
+      if (matchedIndex !== -1) {
+        const existing = tasks[matchedIndex]!;
+        const { archivedAt: _unarchive, lastStatus: _dropStatus, completedAt: _dropCompleted, ...rest } = existing;
+        tasks[matchedIndex] = {
+          ...rest,
+          sourceMessageSeqs: normalizeSourceMessageSeqs([...existing.sourceMessageSeqs, input.sourceMessageSeq]),
+          updatedAt: at,
+        };
+        taskId = existing.id;
+      } else {
+        const createdTask: PersistedAdmiralTask = {
+          id: `task_${randomUUID()}`,
+          ...meta,
+          sourceMessageSeqs: normalizeSourceMessageSeqs([input.sourceMessageSeq]),
+          createdAt: at,
+          updatedAt: at,
+        };
+        tasks.push(createdTask);
+        taskId = createdTask.id;
+      }
+    }
+
+    const delegation: AdmiralDelegation = {
+      id: input.id ?? randomUUID(),
+      taskId,
+      ...(input.targetKind ? { targetKind: input.targetKind } : {}),
+      ...(input.taskforceId ? { taskforceId: input.taskforceId } : {}),
+      ...(input.taskforceName ? { taskforceName: input.taskforceName } : {}),
+      ...(input.taskforceMessageSeq !== undefined ? { taskforceMessageSeq: input.taskforceMessageSeq } : {}),
+      ...(input.taskforceMentions?.length ? { taskforceMentions: input.taskforceMentions } : {}),
+      ...(input.taskforceMemberIds?.length ? { taskforceMemberIds: input.taskforceMemberIds } : {}),
+      ...(input.retryOf ? { retryOf: input.retryOf } : {}),
+      ...(input.objectives ? { objectives: input.objectives } : {}),
+      commodoreId: input.commodoreId,
+      commodoreAlias: input.commodoreAlias,
+      ...(input.theaterId ? { theaterId: input.theaterId } : {}),
+      ...(input.theaterLabel ? { theaterLabel: input.theaterLabel } : {}),
+      ...(input.objectiveId ? { objectiveId: input.objectiveId } : {}),
+      ...(input.objectiveTitle ? { objectiveTitle: input.objectiveTitle } : {}),
+      request: clipText(input.request, MAX_ADMIRAL_DELEGATION_REQUEST),
+      status: input.status ?? "working",
+      needsAttention: input.needsAttention ?? false,
+      ...(input.attentionReason ? { attentionReason: clipText(input.attentionReason, 240) } : {}),
+      ...(input.summary ? { summary: clipText(input.summary, 1_000) } : {}),
+      ...(input.evidence?.length ? { evidence: input.evidence } : {}),
+      ...(input.sourceMessageSeq !== undefined ? { sourceMessageSeq: input.sourceMessageSeq } : {}),
+      ...(input.sourceTurnId ? { sourceTurnId: input.sourceTurnId } : {}),
+      ...(input.transcriptSeq !== undefined ? { transcriptSeq: input.transcriptSeq } : {}),
+      ...(input.commodoreMessageSeq !== undefined
+        ? { commodoreMessageSeq: input.commodoreMessageSeq, lastCheckedSeq: input.commodoreMessageSeq }
+        : input.taskforceMessageSeq !== undefined
+          ? { lastCheckedSeq: input.taskforceMessageSeq }
+          : {}),
+      createdAt: at,
+      updatedAt: at,
+    };
+    delegations.push(delegation);
+    if (input.attachmentIds?.length) tracking.set(delegation.id, { attachmentIds: input.attachmentIds });
+    return delegation;
+  };
+
+  const persistDelegations = (count: number, at: number) => {
+    persistLedger();
+    persistState({
+      ...state,
+      runTotals: { ...state.runTotals, delegations: state.runTotals.delegations + count },
+      updatedAt: at,
+    });
+  };
+
   const persistActivity = () => {
     if (activity.length > MAX_ADMIRAL_ACTIVITY) {
       activity = activity.slice(-MAX_ADMIRAL_ACTIVITY);
@@ -621,9 +757,9 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
       const entry: AdmiralTranscriptEntry = (() => {
         switch (input.kind) {
           case "message":
-            return { seq, at, kind: "message", ...(input.images ? { images: input.images } : {}), ...(input.references?.length ? { references: input.references } : {}), text: clipText(input.text, MAX_ADMIRAL_TRANSCRIPT_TEXT), ...(input.turnId ? { turnId: input.turnId } : {}) };
+            return { seq, at, kind: "message", ...(input.planId ? { planId: input.planId } : {}), ...(input.images ? { images: input.images } : {}), ...(input.references?.length ? { references: input.references } : {}), text: clipText(input.text, MAX_ADMIRAL_TRANSCRIPT_TEXT), ...(input.turnId ? { turnId: input.turnId } : {}) };
           case "text":
-            return { seq, at, kind: "text", ...(input.reportDelegationIds ? { reportDelegationIds: input.reportDelegationIds } : {}), text: clipText(input.text, MAX_ADMIRAL_TRANSCRIPT_TEXT), ...(input.turnId ? { turnId: input.turnId } : {}) };
+            return { seq, at, kind: "text", ...(input.planId ? { planId: input.planId } : {}), ...(input.reportDelegationIds ? { reportDelegationIds: input.reportDelegationIds } : {}), text: clipText(input.text, MAX_ADMIRAL_TRANSCRIPT_TEXT), ...(input.turnId ? { turnId: input.turnId } : {}) };
           case "thinking":
             return { seq, at, kind: "thinking", text: clipText(input.text, MAX_ADMIRAL_TRANSCRIPT_TEXT), ...(input.turnId ? { turnId: input.turnId } : {}) };
           case "tool":
@@ -648,6 +784,13 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
         transcript.push(entry);
       }
       return entry;
+    },
+    /** 마지막 대화 번호. 이보다 큰 번호의 말은 지금부터 온 것이다. */
+    transcriptSeq: (): number => lastSeq,
+    /** 지금 대화에 남아 있는 사람 메시지. 지운 대화의 번호는 근거로 쓰지 않는다. */
+    personMessage(seq: number | undefined): { readonly seq: number; readonly at: number } | null {
+      if (seq === undefined || seq <= state.clearedThrough) return null;
+      return transcript.find((entry) => entry.kind === "message" && entry.seq === seq) ?? null;
     },
     transcriptRead(query?: { readonly limit?: number; readonly before?: number; readonly taskId?: string; readonly reportsOnly?: boolean }): AdmiralTranscriptPage {
       const limit = Math.min(Math.max(query?.limit ?? 50, 1), MAX_ADMIRAL_TRANSCRIPT_PAGE);
@@ -787,6 +930,8 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
       const sourceSet = new Set(uniqueSources);
       const sourceRecords = tasks.filter((item) => sourceSet.has(item.id));
       if (sourceRecords.length !== uniqueSources.length) throw new Error("unknown_task");
+      // 떠날 진은 앞 진의 위임으로 순서를 정한다. 섞이거나 나뉘면 그 순서를 잃는다.
+      if ([tasks[targetIndex]!, ...sourceRecords].some((record) => record.upcoming?.length)) throw new AdmiralRefusal("waves_remaining");
       const normalizedPatch = patch !== undefined ? normalizeTaskMetadataPatch(patch) : undefined;
       if (patch !== undefined && !normalizedPatch) throw new Error("invalid_task");
 
@@ -830,6 +975,7 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
       if (sourceIndex === -1) throw new Error("unknown_task");
       const meta = normalizeTaskMetadata(nextTask);
       if (!meta) throw new Error("invalid_task");
+      if (tasks[sourceIndex]!.upcoming?.length) throw new AdmiralRefusal("waves_remaining");
 
       const moveSet = new Set(delegationIds);
       const owned = delegations.filter((item) => item.taskId === sourceTaskId);
@@ -888,104 +1034,107 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
     },
     createDelegation(input: CreateAdmiralDelegationInput): AdmiralDelegation {
       const at = now();
-      if (input.id && delegations.some((item) => item.id === input.id)) {
-        throw new Error("duplicate_delegation");
-      }
-      const priorRetry = input.retryOf ? delegations.find((item) => item.id === input.retryOf) : undefined;
-      if (input.retryOf && !priorRetry) {
-        throw new Error("invalid_retry");
-      }
-
-      let taskId: string;
-      if (isExistingTaskRef(input.task)) {
-        const refId = input.task.id;
-        const existingIndex = tasks.findIndex((item) => item.id === refId);
-        if (existingIndex === -1) throw new Error("unknown_task");
-        if (priorRetry && priorRetry.taskId !== refId) throw new Error("invalid_retry");
-        if (input.exclusion) excludeDelegations(refId, input.exclusion, at);
-        const existing = tasks[existingIndex]!;
-        const { archivedAt: _unarchive, lastStatus: _dropStatus, completedAt: _dropCompleted, ...rest } = existing;
-        tasks[existingIndex] = {
-          ...rest,
-          ...normalizeTaskMetadataPatch(input.task),
-          sourceMessageSeqs: normalizeSourceMessageSeqs([...existing.sourceMessageSeqs, input.sourceMessageSeq]),
-          updatedAt: at,
-        };
-        taskId = existing.id;
-      } else {
-        if (priorRetry) throw new Error("invalid_retry");
-        const meta = normalizeTaskMetadata(input.task);
-        if (!meta) throw new Error("invalid_task");
-        const matchedIndex = input.sourceMessageSeq !== undefined
-          ? tasks.findIndex(
-            (item) => item.sourceMessageSeqs.includes(input.sourceMessageSeq!)
-              && normalizeTaskTitleKey(item.title) === normalizeTaskTitleKey(meta.title),
-          )
-          : -1;
-        if (matchedIndex !== -1) {
-          const existing = tasks[matchedIndex]!;
-          const { archivedAt: _unarchive, lastStatus: _dropStatus, completedAt: _dropCompleted, ...rest } = existing;
-          tasks[matchedIndex] = {
-            ...rest,
-            sourceMessageSeqs: normalizeSourceMessageSeqs([...existing.sourceMessageSeqs, input.sourceMessageSeq]),
-            updatedAt: at,
-          };
-          taskId = existing.id;
-        } else {
-          const createdTask: PersistedAdmiralTask = {
-            id: `task_${randomUUID()}`,
-            ...meta,
-            sourceMessageSeqs: normalizeSourceMessageSeqs([input.sourceMessageSeq]),
-            createdAt: at,
-            updatedAt: at,
-          };
-          tasks.push(createdTask);
-          taskId = createdTask.id;
-        }
-      }
-
-      const delegation: AdmiralDelegation = {
-        id: input.id ?? randomUUID(),
-        taskId,
-        ...(input.targetKind ? { targetKind: input.targetKind } : {}),
-        ...(input.taskforceId ? { taskforceId: input.taskforceId } : {}),
-        ...(input.taskforceName ? { taskforceName: input.taskforceName } : {}),
-        ...(input.taskforceMessageSeq !== undefined ? { taskforceMessageSeq: input.taskforceMessageSeq } : {}),
-        ...(input.taskforceMentions?.length ? { taskforceMentions: input.taskforceMentions } : {}),
-        ...(input.taskforceMemberIds?.length ? { taskforceMemberIds: input.taskforceMemberIds } : {}),
-        ...(input.retryOf ? { retryOf: input.retryOf } : {}),
-        ...(input.objectives ? { objectives: input.objectives } : {}),
-        commodoreId: input.commodoreId,
-        commodoreAlias: input.commodoreAlias,
-        ...(input.theaterId ? { theaterId: input.theaterId } : {}),
-        ...(input.theaterLabel ? { theaterLabel: input.theaterLabel } : {}),
-        ...(input.objectiveId ? { objectiveId: input.objectiveId } : {}),
-        ...(input.objectiveTitle ? { objectiveTitle: input.objectiveTitle } : {}),
-        request: clipText(input.request, 2_000),
-        status: input.status ?? "working",
-        needsAttention: input.needsAttention ?? false,
-        ...(input.attentionReason ? { attentionReason: clipText(input.attentionReason, 240) } : {}),
-        ...(input.summary ? { summary: clipText(input.summary, 1_000) } : {}),
-        ...(input.evidence?.length ? { evidence: input.evidence } : {}),
-        ...(input.sourceMessageSeq !== undefined ? { sourceMessageSeq: input.sourceMessageSeq } : {}),
-        ...(input.sourceTurnId ? { sourceTurnId: input.sourceTurnId } : {}),
-        ...(input.transcriptSeq !== undefined ? { transcriptSeq: input.transcriptSeq } : {}),
-        ...(input.commodoreMessageSeq !== undefined
-          ? { commodoreMessageSeq: input.commodoreMessageSeq, lastCheckedSeq: input.commodoreMessageSeq }
-          : input.taskforceMessageSeq !== undefined
-            ? { lastCheckedSeq: input.taskforceMessageSeq }
-            : {}),
-        createdAt: at,
-        updatedAt: at,
-      };
-      delegations.push(delegation);
-      persistLedger();
-      persistState({
-        ...state,
-        runTotals: { ...state.runTotals, delegations: state.runTotals.delegations + 1 },
-        updatedAt: at,
-      });
+      const delegation = insertDelegation(input, at);
+      persistDelegations(1, at);
       return delegation;
+    },
+    /**
+     * 보내기 전에 위임 묶음과 남은 진을 한 번의 쓰기로 적는다. 같은 진이나 승인을 다시 보내지 못하게 하는 자리다.
+     * 보낸 뒤 `confirmDelivery`나 `updateDelegation`으로 결말을 적고, 그 사이에 꺼지면 다음 시작이 `delivery: "pending"`으로 알아본다.
+     */
+    claimDelegations({ target, rows, exclusion }: ClaimDelegationsInput): readonly AdmiralDelegation[] {
+      const at = now();
+      const previous = { tasks, delegations, tracking: new Map(tracking) };
+      tasks = [...tasks];
+      delegations = [...delegations];
+      try {
+        let task: AdmiralDelegationTaskInput;
+        if ("launch" in target) {
+          const { id, title, description, emoji, due, sourceMessageSeqs, upcoming } = target.launch;
+          const meta = normalizeTaskMetadata({ title, description, emoji });
+          if (!meta || tasks.some((item) => item.id === id)) throw new Error("invalid_task");
+          tasks.push({
+            id, ...meta, sourceMessageSeqs: normalizeSourceMessageSeqs(sourceMessageSeqs), createdAt: at, updatedAt: at,
+            ...(due ? { due } : {}), ...(upcoming.length ? { upcoming } : {}),
+          });
+          task = { id };
+        } else if ("wave" in target) {
+          const { taskId, upcoming, passed } = target.wave;
+          tasks = tasks.map((item) => {
+            if (item.id !== taskId) return item;
+            const { upcoming: _sent, ...rest } = item;
+            return { ...rest, ...(upcoming.length ? { upcoming } : {}), passed, updatedAt: at };
+          });
+          task = { id: taskId };
+        } else task = target.task;
+        const claimed = rows.map((row, index) => {
+          const delegation = insertDelegation({ ...row, task, ...(index === 0 && exclusion ? { exclusion } : {}) }, at, "wave" in target);
+          task = { id: delegation.taskId };
+          tracking.set(delegation.id, { ...tracking.get(delegation.id), delivery: "pending" });
+          return delegation;
+        });
+        persistDelegations(claimed.length, at);
+        return claimed;
+      } catch (error) {
+        ({ tasks, delegations } = previous);
+        tracking.clear();
+        for (const [id, saved] of previous.tracking) tracking.set(id, saved);
+        cachedTasks = null;
+        throw error;
+      }
+    },
+    confirmDelivery(id: string, sent: DeliveredTo): AdmiralDelegation | null {
+      const index = delegations.findIndex((item) => item.id === id);
+      if (index === -1) return null;
+      const seq = "commodoreMessageSeq" in sent ? sent.commodoreMessageSeq : sent.taskforceMessageSeq;
+      const next = {
+        ...delegations[index]!, ...sent, lastCheckedSeq: seq,
+        ...("taskforceName" in sent ? { commodoreAlias: sent.taskforceName } : {}),
+      };
+      delegations[index] = next;
+      const { delivery: _sent, ...rest } = tracking.get(id) ?? {};
+      tracking.set(id, rest);
+      persistLedger();
+      return next;
+    },
+    /** 남은 진과, 다음 진이 떠날 수 있는지. 남은 진이 없으면 null. */
+    waves(taskId: string): (WaveStanding & { readonly upcoming: readonly AdmiralPlanShip[]; readonly passed: readonly string[]; readonly due?: string | undefined }) | null {
+      const record = tasks.find((item) => item.id === taskId);
+      const standing = record && waveStanding(record, delegations.filter((item) => item.taskId === taskId));
+      return standing ? { ...standing, upcoming: record.upcoming!, passed: record.passed ?? [], due: record.due } : null;
+    },
+    /**
+     * 작전을 거둬들인다. 남은 진과 끝나지 않은 위임을 한 번의 쓰기로 닫고, 추적을 비워 감시가 되살리지 못하게 한다.
+     * 태스크포스 방에 올라간 말은 되물릴 수 없어 범위에서만 뺀다. 거둔 위임의 앞 모습을 돌려준다.
+     */
+    recallTask(taskId: string): readonly AdmiralDelegation[] {
+      const record = tasks.find((item) => item.id === taskId);
+      if (!record) throw new AdmiralRefusal("unknown_task");
+      const at = now();
+      const recalled = delegations.filter((item) => item.taskId === taskId && !isDelegationHistory(item) && item.status !== "completed"
+        && (item.status !== "cancelled" || tracking.get(item.id)?.outcome === "cancelled"));
+      const ids = new Set(recalled.map((item) => item.id));
+      delegations = delegations.map((item) => {
+        if (!ids.has(item.id)) return item;
+        const posted = item.targetKind === "taskforce" && tracking.get(item.id)?.delivery === undefined;
+        const { openAsks: _asks, attentionReason, ...rest } = item;
+        // 멈춘 이유는 지우지 않고 이력에 남긴다.
+        const evidence = item.status === "failed" && attentionReason
+          ? { evidence: [...(item.evidence ?? []), { kind: "note" as const, label: attentionReason }] } : {};
+        const { attachmentIds } = tracking.get(item.id) ?? {};
+        tracking.set(item.id, { ...(attachmentIds ? { attachmentIds } : {}), stoppedSeq: lastSeq });
+        return {
+          ...rest, ...evidence, openAsks: [], needsAttention: false, updatedAt: at,
+          ...(posted ? { excludedAt: at } : { status: "cancelled" as const, completedAt: at }),
+        };
+      });
+      tasks = tasks.map((item) => {
+        if (item !== record) return item;
+        const { upcoming: _upcoming, passed: _passed, ...rest } = item;
+        return { ...rest, updatedAt: at };
+      });
+      persistLedger();
+      return recalled;
     },
     updateDelegation(id: string, patch: UpdateAdmiralDelegationInput): AdmiralDelegation | null {
       const index = delegations.findIndex((item) => item.id === id);
@@ -1026,7 +1175,16 @@ export function createAdmiralStore(options: AdmiralStoreOptions) {
       } else {
         delegations[index] = next;
       }
-      if (patch.tracking) tracking.set(id, patch.tracking);
+      const stopped = nextStatus === "failed" || nextStatus === "cancelled";
+      if (patch.tracking || (stopped && nextStatus !== current.status)) {
+        const saved = tracking.get(id);
+        const stoppedSeq = !stopped ? undefined : nextStatus !== current.status ? lastSeq : saved?.stoppedSeq;
+        tracking.set(id, {
+          ...(patch.tracking ?? saved),
+          ...(saved?.attachmentIds ? { attachmentIds: saved.attachmentIds } : {}),
+          stoppedSeq,
+        });
+      }
       // 성공과 해제를 같은 원장에 한 번에 기록한다. 연달아 재시도한 미완료 위임도 명시된 사슬만 따라간다.
       if (nextStatus === "completed" && current.retryOf) {
         let priorId: string | undefined = current.retryOf;

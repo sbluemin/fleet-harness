@@ -1,0 +1,70 @@
+import path from "node:path";
+import { z } from "zod";
+import type { AdmiralApproval } from "@fleet-console/protocol/features/admiral/shared/contracts";
+import { createLedgerFile } from "./ledger-file.js";
+import { AdmiralRefusal } from "./refusal.js";
+
+export const APPROVALS_FILE = "approvals.json";
+const MAX_APPROVALS = 20;
+
+const id = z.string().min(1);
+/** 위임 도구가 받은 한 줄. 승인하면 이 내용 그대로 다시 확인해 보낸다. */
+const draftSchema = z.object({
+  commodoreId: id.optional(), taskforceId: id.optional(), mentions: z.array(id).optional(), retryOf: id.optional(), request: z.string().min(1),
+  theaterId: id.optional(), objectiveIds: z.array(id).optional(), attachmentIds: z.array(id).optional(),
+});
+const approvalSchema = z.object({
+  id, at: z.number(),
+  /** 이 번호보다 뒤에 온 사람 말만 승인으로 받는다. */
+  afterSeq: z.number().int().nonnegative(),
+  messageSeq: z.number().int().positive().optional(),
+  turnId: id.optional(),
+  task: z.union([
+    z.object({ id, title: z.string().optional(), description: z.string().optional(), emoji: z.string().optional() }),
+    z.object({ title: z.string(), description: z.string(), emoji: z.string() }),
+  ]),
+  excludeIds: z.array(id).optional(),
+  delegations: z.array(draftSchema).min(1),
+  /** 보낼 위임의 번호를 미리 정해 둔다. 원장에 이 번호가 있으면 이미 나간 승인이다. */
+  delegationIds: z.array(id).min(1),
+  shown: z.object({ title: z.string(), description: z.string(), emoji: z.string(), aliases: z.array(z.string()) }),
+}).refine((row) => row.delegationIds.length === row.delegations.length && row.shown.aliases.length === row.delegations.length);
+const fileSchema = z.object({ version: z.literal(1), approvals: z.array(approvalSchema) });
+
+export type HeldApproval = z.output<typeof approvalSchema>;
+
+/** 사람의 승인을 기다리는 위임 묶음 — `admiral/approvals.json`. 승인하거나 버리면 사라진다. */
+export function createApprovalLedger(deps: { readonly dataDir: string; readonly changed: () => void }) {
+  const file = createLedgerFile(path.join(deps.dataDir, APPROVALS_FILE), fileSchema);
+  let held: readonly HeldApproval[] = file.read()?.approvals ?? [];
+  const save = (next: readonly HeldApproval[]) => {
+    file.write({ version: 1, approvals: [...next] });
+    held = next;
+    deps.changed();
+  };
+  return {
+    all: () => held,
+    count: () => held.length,
+    list: (): readonly AdmiralApproval[] => held.map(({ id, at, task, delegations, shown }) => ({
+      id, at, title: shown.title, description: shown.description, emoji: shown.emoji,
+      ...("id" in task ? { taskId: task.id } : {}),
+      items: delegations.map(({ commodoreId, taskforceId, request }, index) => ({
+        ...(commodoreId ? { commodoreId } : {}), ...(taskforceId ? { taskforceId } : {}), alias: shown.aliases[index]!, request,
+      })),
+    })),
+    get(approvalId: string): HeldApproval {
+      const row = held.find((item) => item.id === approvalId);
+      if (!row) throw new AdmiralRefusal("unknown_approval");
+      return row;
+    },
+    add(row: HeldApproval): void {
+      if (held.length >= MAX_APPROVALS) throw new AdmiralRefusal("approval_limit", { limit: MAX_APPROVALS });
+      save([...held, row]);
+    },
+    remove(approvalId: string): void {
+      if (held.some((item) => item.id === approvalId)) save(held.filter((item) => item.id !== approvalId));
+    },
+  };
+}
+
+export type ApprovalLedger = ReturnType<typeof createApprovalLedger>;

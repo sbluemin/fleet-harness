@@ -1,0 +1,384 @@
+import fs from "node:fs";
+import type http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  ADMIRAL_API_PATHS,
+  type AdmiralDelegation,
+  type AdmiralEvent,
+  type AdmiralRecallResult,
+  type AdmiralStateView,
+} from "@fleet-console/protocol/features/admiral/shared/contracts";
+import { COMMODORE_CHANNEL, type CommodoreTranscriptEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
+import { DEFAULT_EXPERIMENT_SETTINGS } from "@fleet-console/protocol/features/settings/shared/experiments";
+import { createAdmiralFeature, type AdmiralCommodorePort } from "../features/admiral/host/index.js";
+import type { DelegateInput, DelegateResult } from "../features/admiral/host/operations.js";
+import type { ConsoleMcpTool } from "../features/execution/shared/tools.js";
+
+const task = { title: "Login", description: "Make sign-in reliable", emoji: "🔐" };
+const names = { gull: "Gull", tern: "Tern", heron: "Heron" } as const;
+type Bird = keyof typeof names;
+
+const dirs: string[] = [];
+beforeEach(() => { vi.useFakeTimers(); });
+afterEach(() => {
+  vi.useRealTimers();
+  for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
+});
+
+/** 받는 쪽 기록까지 흉내 내는 제독. `script`의 한 칸이 제독의 한 턴이다. */
+function harbor(dir = fs.mkdtempSync(path.join(os.tmpdir(), "admiral-ops-"))) {
+  if (!dirs.includes(dir)) dirs.push(dir);
+  const listeners = new Map<string, Set<(payload: unknown) => void>>();
+  const published: AdmiralEvent[] = [];
+  const events = {
+    registerSseChannel: () => () => undefined,
+    publish: (channel: string, payload: unknown) => {
+      if (channel === "admiral") published.push(payload as AdmiralEvent);
+      for (const listener of listeners.get(channel) ?? []) listener(payload);
+    },
+    subscribe: (channel: string, listener: (payload: unknown) => void) => {
+      const set = listeners.get(channel) ?? new Set();
+      listeners.set(channel, set.add(listener));
+      return () => { set.delete(listener); };
+    },
+  };
+  const roster = new Set<Bird>(Object.keys(names) as Bird[]);
+  const refusing = new Set<Bird>();
+  const sent: { to: Bird; text: string; id: string }[] = [];
+  const logs = new Map<string, CommodoreTranscriptEntry[]>();
+  let seq = 0;
+  const commodores: AdmiralCommodorePort = {
+    listCommodores: () => [...roster].map((id) => ({ commodoreId: id, label: names[id], phase: "idle" as const, acceptsMessage: true, openAsks: [], theaters: [] })),
+    dispatchToCommodore: (id, text, delegationId) => {
+      if (refusing.has(id as Bird)) throw new Error("commodore_unavailable");
+      sent.push({ to: id as Bird, text, id: delegationId });
+      return { commodoreId: id, commodoreAlias: names[id as Bird], seq: ++seq, at: Date.now() };
+    },
+    readCommodore: (id, options) => ({
+      commodoreId: id, alias: names[id as Bird], phase: "idle", acceptsMessage: true, openAsks: [], theaters: [],
+      entries: options?.stateOnly ? [] : (logs.get(options?.delegationId ?? "") ?? []) as never,
+    }),
+    answerCommodoreAsk: () => { throw new Error("unknown_ask"); },
+    deliveredSeq: (_target, id) => { const at = sent.findIndex((row) => row.id === id); return at < 0 ? null : at + 1; },
+  };
+  const script: ((prompt: string) => void | Promise<void>)[] = [];
+  const prompts: string[] = [];
+  let tools: readonly ConsoleMcpTool[] = [];
+  let cancelTurn: (() => void) | undefined;
+  const writes: { status: number; body: unknown }[] = [];
+  let body: unknown = {};
+  const start = () => createAdmiralFeature({
+    consoleDataDir: dir, events, commodores, objectives: { listObjectives: () => [] },
+    experiments: { read: () => ({ ...DEFAULT_EXPERIMENT_SETTINGS, admiral: true }) },
+    http: { writeJson: (_res, status, value) => { writes.push({ status, body: value }); }, readJsonBody: async <T>() => body as T, securityHeaders: () => ({}) },
+    security: { validateHost: () => true, isTerminalAuthorized: () => true, isLockAuthorized: () => true, isWriteAdmitted: () => true, expectedOrigin: () => "http://127.0.0.1" },
+    agentHost: {
+      createSession: async (options) => {
+        tools = options.tools?.custom?.[0]?.tools ?? [];
+        return {
+          send: async (input) => {
+            const prompt = typeof input === "string" ? input : JSON.stringify(input);
+            prompts.push(prompt);
+            const cancelled = new Promise<"cancelled">((resolve) => { cancelTurn = () => resolve("cancelled"); });
+            const outcome = await Promise.race([cancelled, Promise.resolve(script.shift()?.(prompt)).then(() => "done" as const)]);
+            if (outcome === "cancelled") { options.onEvent?.({ kind: "cancelled" }); return; }
+            options.onEvent?.({ kind: "text", text: "Aye." });
+            options.onEvent?.({ kind: "result", isError: false, source: "message" });
+          },
+          steer: () => false,
+          cancel: () => cancelTurn?.(),
+          dispose: async () => undefined,
+        };
+      },
+    },
+  });
+  let host = start();
+  const settle = () => vi.advanceTimersByTimeAsync(0);
+  const post = async <T = AdmiralStateView>(name: keyof typeof ADMIRAL_API_PATHS, input: unknown): Promise<{ status: number; body: T }> => {
+    body = input;
+    const pathname = ADMIRAL_API_PATHS[name];
+    await host.routes.find((route) => route.path === pathname)!.handler({
+      req: { method: "POST", headers: {}, url: "/" } as unknown as http.IncomingMessage, res: {} as http.ServerResponse, pathname,
+    });
+    return writes.at(-1)! as { status: number; body: T };
+  };
+  return {
+    dir, script, prompts, sent, roster, refusing, published, post, settle,
+    get host() { return host; },
+    state: () => host.runtime.stateView(),
+    /** 사람 말 하나와, 그 턴에서 제독이 할 일. */
+    async say(text: string, act?: (prompt: string) => void | Promise<void>, plan?: true) {
+      // 턴 안의 단언 실패는 런타임이 턴 오류로 삼킨다. 붙들었다가 밖에서 다시 던진다.
+      let failure: unknown;
+      let acted = false;
+      script.push(async (prompt) => { acted = true; try { await act?.(prompt); } catch (error) { failure = error; } });
+      host.runtime.sendMessage(text, "en", undefined, [], plan);
+      await host.runtime.waitForIdle();
+      if (failure) throw failure;
+      expect(acted).toBe(true);
+    },
+    delegate: (input: DelegateInput): DelegateResult => host.runtime.delegate(input),
+    tool: async (name: string, input: unknown) => await tools.find((tool) => tool.name === name)!.execute(input, { cwd: dir }) as { isError?: boolean; structuredContent: Record<string, unknown> },
+    /** 사령관이 그 위임을 끝냈다고 알린다. */
+    report(id: string, outcome: "completed" | "failed" | "cancelled") {
+      const entry = {
+        kind: "result", seq: ++seq + 1_000, at: Date.now(), admiralDelegationId: id,
+        ...(outcome === "completed" ? { outcome: "ok", delegationReport: { status: "completed", summary: "Done" } }
+          : outcome === "failed" ? { outcome: "error", error: "build broke" } : { outcome: "cancelled" }),
+      } as CommodoreTranscriptEntry;
+      logs.set(id, [...(logs.get(id) ?? []), entry]);
+      const commodoreId = host.store.getDelegation(id)!.commodoreId;
+      events.publish(COMMODORE_CHANNEL, { op: "transcript", commodoreId, entry });
+    },
+    async restart(whileDown?: () => void) {
+      await host.dispose();
+      whileDown?.();
+      host = start();
+      await settle();
+    },
+  };
+}
+type Harbor = ReturnType<typeof harbor>;
+
+const ship = (commodoreId: Bird, goal: string, wave = 1) => ({ op: "add" as const, commodoreId, goal, why: `${names[commodoreId]} knows it`, wave });
+const code = (run: () => unknown): string => { try { run(); return "ok"; } catch (error) { return (error as Error).message; } };
+const last = <T>(items: readonly T[]): T => items.at(-1)!;
+const byGoal = (bay: Harbor, goal: string): AdmiralDelegation => bay.host.store.listDelegations().find((item) => item.request.startsWith(goal))!;
+
+describe("Admiral approval gate", () => {
+  it("holds a person's delegation until a later message or the card approves it, and sends it exactly once", async () => {
+    const bay = harbor();
+    await bay.settle();
+    let approvalId = "";
+    await bay.say("Fix login", () => {
+      const held = bay.delegate({ task, delegations: [{ commodoreId: "gull", request: "Fix the login bug" }] });
+      approvalId = "approvalId" in held ? held.approvalId : "";
+      expect(code(() => bay.delegate({ approvalId }))).toBe("person_reply_required");
+    });
+    expect(bay.sent).toEqual([]);
+    expect(bay.state()).toMatchObject({
+      delegations: [], star: { state: "attention", attentionCount: 1 },
+      approvals: [{ id: approvalId, title: "Login", items: [{ commodoreId: "gull", alias: "Gull", request: "Fix the login bug" }] }],
+    });
+    // 새 사건을 모르는 화면은 기존 사건으로 바뀐 별을 받는다.
+    expect(bay.published.slice(bay.published.findIndex((event) => event.op === "approvals"), 99).some((event) => event.op === "tasks" && event.star.attentionCount === 1)).toBe(true);
+
+    await bay.restart();
+    await bay.say("Yes, go", (prompt) => {
+      expect(prompt).toContain(approvalId);
+      expect(bay.delegate({ approvalId })).toMatchObject({ delegations: [{ commodoreId: "gull", status: "queued" }] });
+      expect(code(() => bay.delegate({ approvalId }))).toBe("unknown_approval");
+    });
+    expect((await bay.post("approval", { id: approvalId, approve: true })).status).toBe(404);
+    expect(bay.sent).toEqual([expect.objectContaining({ to: "gull", text: "Fix the login bug" })]);
+    expect(bay.state().approvals).toEqual([]);
+
+    // 대상이 사라진 승인은 하나도 보내지 않고 남는다. 거절하면 치운다.
+    await bay.say("Add two more", () => {
+      bay.delegate({ task: { ...task, title: "More" }, delegations: [{ commodoreId: "tern", request: "A" }, { commodoreId: "heron", request: "B" }] });
+    });
+    const { id } = last(bay.state().approvals!);
+    bay.roster.delete("heron");
+    expect(await bay.post("approval", { id, approve: true })).toMatchObject({ status: 404, body: { error: "unknown_commodore", commodoreId: "heron" } });
+    expect(bay.sent).toHaveLength(1);
+    expect((await bay.post("approval", { id, approve: false })).body.approvals).toEqual([]);
+
+    // 전권 위임은 묻지 않는다.
+    expect((await bay.post("command", { mode: "full" })).body.command).toBe("full");
+    await bay.say("Just do it", () => { bay.delegate({ task: { ...task, title: "Now" }, delegations: [{ commodoreId: "tern", request: "C" }] }); });
+    expect(last(bay.sent).text).toBe("C");
+  });
+
+  it("re-sends a failed delegation verbatim only when the person spoke after it failed", async () => {
+    const bay = harbor();
+    await bay.settle();
+    await bay.post("command", { mode: "full" });
+    const request = "Rebuild ".repeat(400).trim();
+    await bay.say("Build", () => { bay.delegate({ task, delegations: [{ commodoreId: "gull", request }] }); });
+    await bay.post("command", { mode: "ask" });
+    const { id } = bay.sent[0]!;
+    await bay.say("Status?", () => {
+      bay.report(id, "failed");
+      expect(bay.delegate({ delegations: [{ retryOf: id }] })).toMatchObject({ status: "awaiting_approval" });
+    });
+    expect(bay.sent).toHaveLength(1);
+    await bay.say("Try it again", () => {
+      expect(bay.delegate({ task: { id: bay.host.store.getDelegation(id)!.taskId }, delegations: [{ retryOf: id, commodoreId: "gull", request: "Something else" }] })).toMatchObject({ status: "awaiting_approval" });
+      expect(bay.delegate({ delegations: [{ retryOf: id }] })).toMatchObject({ delegations: [{ status: "queued" }] });
+    });
+    expect(bay.sent.map((row) => row.text)).toEqual([request, request]);
+  });
+});
+
+describe("Admiral operation planning", () => {
+  it("edits the plan only on its stage, as whole batches, and undoes them across a restart", async () => {
+    const bay = harbor();
+    await bay.settle();
+    const revise = (input: unknown) => bay.host.runtime.revisePlan(input as never);
+    await bay.say("Make sign-in better", () => {
+      revise({ name: "Clear Harbor", edits: [ship("gull", "Login"), ship("tern", "Event prep")] });
+      expect(code(() => bay.delegate({ task, delegations: [{ commodoreId: "gull", request: "Now" }] }))).toBe("plan_turn");
+      expect(code(() => revise({ edits: [ship("heron", "Docs"), { ...ship("heron", "Copy"), why: " " }] }))).toBe("why_required");
+      expect(code(() => revise({ edits: [{ op: "add", commodoreId: "ghost", goal: "x", why: "y" }] }))).toBe("unknown_commodore");
+    }, true);
+    const drafted = bay.state().planning!;
+    expect(drafted).toMatchObject({ name: "Clear Harbor", aim: "Make sign-in better", rev: 1, moves: [], ships: [{ id: "s1" }, { id: "s2" }] });
+    expect(bay.host.store.transcriptRead().entries.filter((entry) => "planId" in entry && entry.planId === drafted.id).map((entry) => entry.kind)).toEqual(["message", "text"]);
+
+    await bay.say("Drop Tern, bring Heron for docs", () => { revise({ edits: [{ op: "drop", shipId: "s2" }, ship("heron", "Docs", 2)] }); }, true);
+    await bay.say("From the world", () => { expect(code(() => revise({ edits: [{ op: "drop", shipId: "s1" }] }))).toBe("plan_read_only"); });
+    const changed = bay.state().planning!;
+    expect(changed).toMatchObject({ rev: 2, ships: [{ id: "s1" }, { id: "s3", wave: 2 }], aside: [{ id: "s2", goal: "Event prep" }], moves: [{ by: "admiral" }] });
+
+    // 배 카드의 편집은 사람이 본 편성에만 적용한다.
+    expect(await bay.post("planEdit", { planId: changed.id, rev: 1, edit: { op: "recall", shipId: "s2" } })).toMatchObject({ status: 409, body: { error: "plan_changed", rev: 2 } });
+    expect((await bay.post("planEdit", { planId: changed.id, rev: 2, edit: { op: "recall", shipId: "s2" } })).body.planning).toMatchObject({ rev: 3, aside: [] });
+    await bay.restart();
+    expect((await bay.post("planUndo", { planId: changed.id })).body.planning).toMatchObject({ rev: 4, ships: changed.ships, aside: changed.aside });
+    expect((await bay.post("planUndo", { planId: changed.id, moveId: changed.moves[0]!.id })).body.planning).toMatchObject({ rev: 5, ships: drafted.ships, moves: [] });
+    expect((await bay.post("planUndo", { planId: changed.id })).status).toBe(409);
+  });
+
+  it("takes a proposed answer once: roster, the person's words and Admiral's next planning turn", async () => {
+    const bay = harbor();
+    await bay.settle();
+    await bay.say("Ship it", () => {
+      bay.host.runtime.revisePlan({ edits: [ship("gull", "Login")], options: [{ label: "Add Tern", edits: [ship("tern", "Tests")] }, { label: "Leave it" }] });
+    }, true);
+    const plan = bay.state().planning!;
+    const [add] = plan.proposal!.options;
+    expect(add!.ships).toHaveLength(2);
+    expect(plan.ships).toHaveLength(1);
+    const pick = { planId: plan.id, rev: plan.rev, edit: { op: "option", proposalId: plan.proposal!.id, optionId: add!.id } };
+    const taken = (await bay.post("planEdit", pick)).body.planning!;
+    expect(taken.ships).toEqual(add!.ships);
+    expect(taken.proposal).toBeUndefined();
+    expect(await bay.post("planEdit", pick)).toMatchObject({ status: 409, body: { error: "proposal_expired" } });
+    await bay.host.runtime.waitForIdle();
+    expect(last(bay.prompts)).toContain("Add Tern");
+    expect(bay.host.store.transcriptRead().entries).toContainEqual(expect.objectContaining({ kind: "message", text: "Add Tern", planId: plan.id }));
+  });
+
+  it("launches what the person saw while Admiral is mid-sentence, without dropping other queued work", async () => {
+    const bay = harbor();
+    await bay.settle();
+    await bay.say("Ship it", () => { bay.host.runtime.revisePlan({ edits: [ship("gull", "Login")] }); }, true);
+    const plan = bay.state().planning!;
+    bay.script.push(() => new Promise(() => undefined));
+    bay.host.runtime.sendMessage("One more thought", "en", undefined, [], true);
+    await bay.settle();
+    bay.host.runtime.sendMessage("Queued on the stage", "en", undefined, [], true);
+    bay.host.runtime.sendMessage("From my phone", "en");
+    expect(await bay.post("planLaunch", { planId: plan.id, rev: plan.rev - 1 })).toMatchObject({ status: 409, body: { error: "plan_changed" } });
+    expect(bay.sent).toEqual([]);
+    const launched = await bay.post<{ taskId: string; state: AdmiralStateView }>("planLaunch", { planId: plan.id, rev: plan.rev });
+    const again = await bay.post<{ taskId: string }>("planLaunch", { planId: plan.id, rev: plan.rev });
+    expect(again.body.taskId).toBe(launched.body.taskId);
+    expect(bay.sent.map((row) => row.to)).toEqual(["gull"]);
+    expect(launched.body.state.planning).toBeUndefined();
+    await bay.host.runtime.waitForIdle();
+    expect(last(bay.prompts)).toContain("From my phone");
+    expect(bay.prompts.some((prompt) => prompt.includes("Queued on the stage"))).toBe(false);
+  });
+});
+
+describe("Admiral operation waves", () => {
+  const launch = async (bay: Harbor) => {
+    await bay.settle();
+    await bay.say("Three waves", () => {
+      bay.host.runtime.revisePlan({ name: "Tide", edits: [ship("gull", "One"), ship("gull", "Uno"), ship("tern", "Two", 2), ship("heron", "Three", 3)] });
+    }, true);
+    const plan = bay.state().planning!;
+    return (await bay.post<{ taskId: string }>("planLaunch", { planId: plan.id, rev: plan.rev })).body.taskId;
+  };
+
+  it("sends each wave once after the one before it, holds on failure, and lets the person move on", async () => {
+    const bay = harbor();
+    const taskId = await launch(bay);
+    expect(bay.sent.map((row) => row.text.split("\n")[0])).toEqual(["One", "Uno"]);
+    expect(bay.host.store.getTask(taskId)).toMatchObject({ status: "active", emoji: "⚓", upcoming: [{ goal: "Two" }, { goal: "Three" }] });
+
+    // 같은 사령관의 다른 배가 끝나도 막힌 배를 대신하지 않는다.
+    bay.report(byGoal(bay, "One").id, "failed");
+    bay.report(byGoal(bay, "Uno").id, "completed");
+    expect(bay.sent).toHaveLength(2);
+    expect(bay.host.store.getTask(taskId)).toMatchObject({ status: "attention", hold: { reason: "build broke" } });
+    expect(bay.host.store.pendingReports().map(({ delegation }) => delegation.id)).toContain(byGoal(bay, "One").id);
+
+    await bay.restart();
+    expect(bay.sent).toHaveLength(2);
+    expect((await bay.post("advance", { taskId })).status).toBe(200);
+    expect(await bay.post("advance", { taskId })).toMatchObject({ status: 409, body: { error: "operation_not_held" } });
+    expect(bay.sent.map((row) => row.to)).toEqual(["gull", "gull", "tern"]);
+
+    // 꺼져 있는 동안 끝난 앞 진도 이어서 보낸다. 3진은 사람이 넘긴 실패를 다시 기다리지 않는다.
+    const two = byGoal(bay, "Two").id;
+    await bay.restart(() => bay.report(two, "completed"));
+    expect(bay.sent.map((row) => row.to)).toEqual(["gull", "gull", "tern", "heron"]);
+    expect(bay.host.store.getTask(taskId)?.upcoming).toBeUndefined();
+  });
+
+  it("finishes a launch interrupted between the ledger and delivery without sending anything twice", async () => {
+    const bay = harbor();
+    const taskId = await launch(bay);
+    const file = path.join(bay.dir, "admiral/tasks.json");
+    const [first, second] = [byGoal(bay, "One").id, byGoal(bay, "Uno").id];
+    await bay.host.dispose();
+    const ledger = JSON.parse(fs.readFileSync(file, "utf8")) as { tracking: Record<string, object>; delegations: { id: string; commodoreMessageSeq?: number }[] };
+    for (const id of [first, second]) ledger.tracking[id] = { delivery: "pending" };
+    for (const row of ledger.delegations) delete row.commodoreMessageSeq;
+    fs.writeFileSync(file, JSON.stringify(ledger));
+    bay.sent.splice(bay.sent.findIndex((row) => row.id === second), 1);
+    await bay.restart();
+    expect(bay.sent.map((row) => row.id)).toEqual([first, second]);
+    expect(bay.host.store.getTask(taskId)?.status).toBe("active");
+  });
+
+  it("keeps the rest of a wave sailing when one ship cannot be reached", async () => {
+    const bay = harbor();
+    bay.refusing.add("gull");
+    await bay.settle();
+    await bay.say("Go", () => { bay.host.runtime.revisePlan({ edits: [ship("gull", "One"), ship("tern", "Two")] }); }, true);
+    const plan = bay.state().planning!;
+    await bay.post("planLaunch", { planId: plan.id, rev: plan.rev });
+    expect(byGoal(bay, "One")).toMatchObject({ status: "failed", attentionReason: "commodore_unavailable" });
+    expect(byGoal(bay, "Two")).toMatchObject({ status: "queued" });
+  });
+
+  it("recalls an operation: later waves never leave and late results cannot revive it", async () => {
+    const bay = harbor();
+    const taskId = await launch(bay);
+    bay.report(byGoal(bay, "One").id, "failed");
+    const { status, body } = await bay.post<AdmiralRecallResult>("recall", { taskId });
+    expect({ status, body }).toEqual({ status: 200, body: { cancelled: 0, stopped: 0, posted: [], objectives: [] } });
+    bay.report(byGoal(bay, "Uno").id, "completed");
+    await bay.restart();
+    expect(bay.host.store.getTask(taskId)).toMatchObject({ status: "cancelled" });
+    expect(bay.host.store.getTask(taskId)?.upcoming).toBeUndefined();
+    expect(byGoal(bay, "One")).toMatchObject({ status: "cancelled", needsAttention: false, openAsks: [], evidence: [{ kind: "note", label: "build broke" }] });
+    expect(byGoal(bay, "Uno").status).toBe("cancelled");
+    expect(bay.sent).toHaveLength(2);
+    expect(bay.host.store.pendingReports()).toEqual([]);
+  });
+});
+
+it("opens records from before operations and sets a broken plan file aside instead of losing it", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "admiral-ops-"));
+  dirs.push(dir);
+  fs.mkdirSync(path.join(dir, "admiral"));
+  const old = { id: "task_old", ...task, sourceMessageSeqs: [1], createdAt: 1, updatedAt: 2 };
+  const row = { id: "old", taskId: "task_old", commodoreId: "gull", commodoreAlias: "Gull", request: "Old", status: "working", needsAttention: false, commodoreMessageSeq: 1, createdAt: 1, updatedAt: 2 };
+  fs.writeFileSync(path.join(dir, "admiral/state.json"), JSON.stringify({ version: 1, language: "en", clearedThrough: 0 }));
+  fs.writeFileSync(path.join(dir, "admiral/tasks.json"), JSON.stringify({ version: 1, tasks: [old], delegations: [row], tracking: {} }));
+  fs.writeFileSync(path.join(dir, "admiral/plan.json"), "{ not json");
+  const bay = harbor(dir);
+  await bay.settle();
+  expect(bay.state()).toMatchObject({ command: "ask", approvals: [], tasks: [{ id: "task_old", status: "active" }], delegations: [{ id: "old", status: "working" }] });
+  expect(bay.state().planning).toBeUndefined();
+  await bay.say("Start planning", undefined, true);
+  expect(bay.state().planning).toBeDefined();
+  const kept = fs.readdirSync(path.join(dir, "admiral")).find((name) => name.startsWith("plan.json.broken-"))!;
+  expect(fs.readFileSync(path.join(dir, "admiral", kept), "utf8")).toBe("{ not json");
+});
