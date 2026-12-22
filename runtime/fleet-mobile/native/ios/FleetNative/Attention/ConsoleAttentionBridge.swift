@@ -569,6 +569,9 @@ final class ConsoleAttentionHubBridge {
          (change == "asks" || hasAsksField(data)) {
         store.receive(.ownerQuestions(scope: scope, ownerId: commodoreId, requests: questions))
       }
+
+    case .browserHandoffs, .screenShareState:
+      break // `RemoteControlStore` owns these; nothing here can answer them.
     }
   }
 

@@ -249,6 +249,7 @@ private struct CommodoreSessionShell: View {
       .environment(\.commodoreAvatarBookSaved, { [viewModel, session] book in
         viewModel.applyAvatarBook(book, from: session)
       })
+      .environment(\.remoteControlCovered, rootCoordinator.isOpen || viewModel.isConsoleManagerPresented)
       .disabled(rootCoordinator.isOpen)
       .allowsHitTesting(!rootCoordinator.isOpen)
       .accessibilityHidden(rootCoordinator.isOpen)

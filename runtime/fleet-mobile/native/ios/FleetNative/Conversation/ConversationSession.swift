@@ -195,6 +195,11 @@ struct CommodoreEnvelope: Decodable {
           return [.attention(.objectiveUseState(payload))]
         }
         return []
+      case ("browser:state", let dataObject?):
+        // Read off the main actor: this frame repeats every tab while a browser is driven.
+        return RemoteControlWire.handoffs(object: dataObject).map { [.attention(.browserHandoffs($0))] } ?? []
+      case ("computer-preview:state", let dataObject?):
+        return RemoteControlWire.screenShare(object: dataObject).map { [.attention(.screenShareState($0))] } ?? []
       case ("approval:notice", let dataObject?):
         if JSONSerialization.isValidJSONObject(dataObject),
            let payload = try? JSONSerialization.data(withJSONObject: dataObject) {

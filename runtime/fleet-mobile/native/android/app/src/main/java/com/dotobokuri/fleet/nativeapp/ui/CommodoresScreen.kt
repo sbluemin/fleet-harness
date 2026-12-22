@@ -42,6 +42,10 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.currentStateAsState
+import com.dotobokuri.fleet.nativeapp.remote.ComputerDirectory
+import com.dotobokuri.fleet.nativeapp.remote.LocalComputerDirectory
+import com.dotobokuri.fleet.nativeapp.remote.LocalComputerUsers
+import com.dotobokuri.fleet.nativeapp.remote.RemoteState
 import com.dotobokuri.fleet.nativeapp.attention.AttentionAccessGrade
 import com.dotobokuri.fleet.nativeapp.attention.AttentionApprovalPanel
 import com.dotobokuri.fleet.nativeapp.attention.AttentionBannerState
@@ -249,6 +253,20 @@ private fun ConnectedHome(
   val foreground = lifecycle.currentStateAsState().value == Lifecycle.State.RESUMED && LocalWindowInfo.current.isWindowFocused
   var boardSnapshot by remember(session.sessionKey) { mutableStateOf<HomeActiveObjectivesState.Ready?>(null) }
   val activeObjectives = boardSnapshot?.items.orEmpty()
+  DisposableEffect(session, foreground, state.managerVisible) {
+    val release = if (state.isReadOnly && foreground && !state.managerVisible) session.monitorRemoteState() else null
+    onDispose { release?.invoke() }
+  }
+  val remote = key(session) { session.remoteState.state.collectAsState().value }
+    .takeIf { session.isValid && !state.managerVisible && state.errorMessage == null &&
+      state.rosterValidation.phase == RosterValidationPhase.VERIFIED } ?: RemoteState()
+  LaunchedEffect(session, remote.handoffs) {
+    val deadline = remote.handoffs.mapNotNull { it.expiresAt }.minOrNull() ?: return@LaunchedEffect
+    delay((deadline - System.currentTimeMillis()).coerceAtLeast(0))
+    session.remoteState.expireHandoffs(System.currentTimeMillis())
+  }
+  val directory = remember(state.commodores, activeObjectives) { ComputerDirectory(state.commodores, activeObjectives) }
+  val users = remember(remote, directory) { remote.users(directory) }
   val handoffStack = remember(session) { ObjectiveHandoffStack() }
   val handoff = handoffStack.top
   val responses = remember(login, currentStore) { AttentionResponses() }
@@ -264,16 +282,17 @@ private fun ConnectedHome(
   val indexed = activeObjectives.isNotEmpty()
   val bannerState = remember(login, currentStore, attentionStoreState?.approvalsReady, indexed) { AttentionBannerState() }
   var bannerModel by remember(session.sessionKey) { mutableStateOf<AttentionBannerUiModel?>(null) }
-  val hasTimedAttention = remember(attentionStoreState, bannerModel) {
-    bannerModel != null ||
+  val hasTimedAttention = remember(attentionStoreState, bannerModel, remote.handoffs) {
+    bannerModel != null || (!state.isReadOnly && remote.handoffs.any { it.expiresAt != null }) ||
       attentionStoreState?.activeRequests?.any { it.payload is AttentionRequest.Payload.Computer } == true
   }
   val attentionNow = rememberAttentionClockMillis(active = hasTimedAttention)
 
-  val projection = remember(attentionStoreState, activeObjectives, state.commodores, attentionNow, attentionStrings.isKorean) {
+  val projection = remember(attentionStoreState, remote.handoffs, activeObjectives, state.commodores, attentionNow, attentionStrings.isKorean) {
     attentionStoreState?.let { storeState ->
       AttentionProjection(
         state = storeState,
+        handoffs = remote.handoffs,
         objectives = activeObjectives,
         commodores = state.commodores,
         now = attentionNow,
@@ -517,6 +536,7 @@ private fun ConnectedHome(
   val pending = visit?.let { responses.pending(it.row.id) }
   val queuedCard = pending ?: visit?.let { projection?.cardsByRow?.get(it.row.id) }
     ?.let { responses.display(it, attentionStrings.submitError) }
+  val queuedBrowser = visit?.let { projection?.browserRows?.find { row -> row.id == it.row.id } }
   val boardReady = boardSnapshot?.let {
     !it.hasPartialFailure && (visit?.row?.destination !is AttentionDestination.Commander || it.sessionsReady)
   } == true
@@ -913,6 +933,8 @@ private fun ConnectedHome(
   CompositionLocalProvider(
     com.dotobokuri.fleet.nativeapp.admiral.LocalAdmiral provides
       com.dotobokuri.fleet.nativeapp.admiral.rememberAdmiral(session, vm::bindAdmiral),
+    LocalComputerDirectory provides directory,
+    LocalComputerUsers provides users,
     LocalAttentionUiBridge provides attentionBridge.takeIf { projection != null && !it.readOnly },
     LocalCommodoreSessionEntries provides sessionEntries.takeIf { !state.isReadOnly },
   ) {
@@ -962,6 +984,7 @@ private fun ConnectedHome(
       }) {
       FleetHomeScreen(
         profileEnabled = !state.isReadOnly && !state.managerVisible && state.rosterValidation.phase == RosterValidationPhase.VERIFIED,
+        previewEnabled = foreground && !state.managerVisible && state.errorMessage == null,
         model = HomeUiModel(
           activeConsoleId = state.activeConsoleId,
           accountKey = state.accountKey,
@@ -1389,11 +1412,16 @@ private fun ConnectedHome(
 
       AttentionApprovalPanel(
         state = AttentionPanelUiState(
-          isOpen = (isApprovalPanelOpen || queuedCard != null) && foreground && projection != null && !settingsOverlayVisible,
+          isOpen = (isApprovalPanelOpen || queuedCard != null || queuedBrowser != null) && foreground && projection != null && !settingsOverlayVisible,
           entries = when {
             !foreground -> emptyList()
             visit != null -> listOfNotNull(queuedCard)
             else -> attentionBridge.panelEntries
+          },
+          browserRows = when {
+            !foreground -> emptyList()
+            visit != null -> listOfNotNull(queuedBrowser)
+            else -> projection?.browserRows.orEmpty()
           },
           readOnly = attentionBridge.readOnly,
           fromList = visit != null,

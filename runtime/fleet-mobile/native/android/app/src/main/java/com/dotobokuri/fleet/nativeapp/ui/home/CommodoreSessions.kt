@@ -60,7 +60,7 @@ internal fun commodoreAttentionRows(rows: List<AttentionRow>, panelEntries: List
       is AttentionDestination.Information -> destination.ownerId == commodoreId
       is AttentionDestination.Question -> destination.ownerId == commodoreId
       is AttentionDestination.Entry -> destination.ownerId == commodoreId
-      AttentionDestination.Approvals -> row.id in approvals
+      AttentionDestination.Approvals -> if (row.browserHandoff) row.ownerId == commodoreId else row.id in approvals
     }
   }
 }

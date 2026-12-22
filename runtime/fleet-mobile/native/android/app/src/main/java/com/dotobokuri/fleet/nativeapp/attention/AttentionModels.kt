@@ -19,6 +19,7 @@ internal data class AttentionRow(
   val ownerName: String? = null,
   val badgeLabel: String? = null,
   val isReview: Boolean = false,
+  val browserHandoff: Boolean = false,
 )
 
 internal data class AttentionScope(val consoleId: String, val accountKey: String, val sessionKey: String)

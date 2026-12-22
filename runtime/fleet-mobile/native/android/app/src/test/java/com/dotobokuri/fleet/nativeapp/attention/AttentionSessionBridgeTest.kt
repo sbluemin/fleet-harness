@@ -18,6 +18,17 @@ import com.dotobokuri.fleet.nativeapp.data.JoinResult
 import com.dotobokuri.fleet.nativeapp.data.SavedConsole
 import com.dotobokuri.fleet.nativeapp.ui.home.HomeActiveObjectiveItem
 import com.dotobokuri.fleet.nativeapp.ui.home.HomeObjectiveTone
+import com.dotobokuri.fleet.nativeapp.conversation.RemoteFrame
+import com.dotobokuri.fleet.nativeapp.remote.ComputerDirectory
+import com.dotobokuri.fleet.nativeapp.remote.PreviewResponse
+import com.dotobokuri.fleet.nativeapp.remote.RemoteFeed
+import com.dotobokuri.fleet.nativeapp.remote.RemoteStateStore
+import com.dotobokuri.fleet.nativeapp.remote.decode
+import com.dotobokuri.fleet.nativeapp.remote.pollPreview
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.Dispatchers
@@ -245,10 +256,82 @@ class AttentionSessionBridgeTest {
   }
 
   @Test
+  fun streamedRemoteStateWinsAndDisconnectClearsTargets() = runBlocking {
+    val session = newSession(FakeConsoleTransport())
+    val channel = Channel<ConversationEvent>(Channel.UNLIMITED)
+    val started = CompletableDeferred<Unit>()
+    val cancelled = CompletableDeferred<Unit>()
+    val remote = RemoteStateStore(session.accessGrade) { feed ->
+      if (feed == RemoteFeed.PREVIEW) {
+        started.complete(Unit)
+        try { awaitCancellation() } finally { cancelled.complete(Unit) }
+      }
+      ConsoleJSONResponse(200, "{}".encodeToByteArray())
+    }
+    val hub = CommodoreEventHub(
+      eventsProvider = { channel.consumeAsFlow() }, reportRoster = { _, _ -> },
+      isSessionValid = { session.isValid }, observeInvalidation = session::onInvalidate,
+      dispatcher = Dispatchers.Unconfined, remote = remote,
+    )
+    val release = hub.acquireForegroundLease()
+    try {
+      channel.send(ConversationEvent.Opened)
+      waitUntil { started.isCompleted }
+      val json = JSONObject("""{"sending":true,"targets":[
+        {"id":"one","commodoreId":"owner-1","actor":"member","objectiveId":"obj-1"},
+        {"id":"two","commodoreId":"owner-2","minimized":true}]}""")
+      channel.send(RemoteFrame(RemoteFeed.PREVIEW, requireNotNull(RemoteFeed.PREVIEW.decode(json, true))))
+      waitUntil { cancelled.isCompleted && remote.state.value.targets.size == 2 }
+      val targets = remote.state.value.targets
+      assertTrue(targets.last().minimized)
+      val board = HomeActiveObjectiveItem("obj-1", "owner-1", "Owner", "Build", HomeObjectiveTone.RUNNING,
+        null, 1, memberRoles = mapOf("member" to "Designer"))
+      val directory = ComputerDirectory(emptyList(), listOf(board))
+      val use = RemoteFeed.USE.decode(JSONObject("""{"computer":["obj-1"],"computerActor":"member"}"""), true)!!
+      assertEquals("Designer · Build", use.users(directory).single().name)
+      assertNull(use.users(ComputerDirectory(emptyList(), emptyList())).single().name)
+    } finally {
+      release()
+      hub.invalidate()
+      session.invalidate()
+    }
+    assertTrue(remote.state.value.targets.isEmpty())
+  }
+
+  @Test
+  fun previewKeepsCursorAcrossTimeoutAndCancelsOutstandingRead() = runBlocking {
+    val cursors = mutableListOf<Long>()
+    val waiting = CompletableDeferred<Unit>()
+    val job = launch {
+      pollPreview(read = { after ->
+        cursors.add(after)
+        when (cursors.size) {
+          1 -> PreviewResponse(200, byteArrayOf(1), 7, 100)
+          2 -> PreviewResponse(204)
+          else -> {
+            waiting.complete(Unit)
+            awaitCancellation()
+          }
+        }
+      }, display = { _, age -> age == 100L })
+    }
+    waiting.await()
+    job.cancelAndJoin()
+    assertEquals(listOf(0L, 7L, 7L), cursors)
+  }
+
+  @Test
   fun monitoringSessionMakesZeroPostAndHubCalls() = runBlocking {
     val transport = FakeConsoleTransport()
     val session = newSession(transport, accessGrade = ConsoleEntry.ACCESS_MONITORING)
     assertNull(session.conversationEvents)
+    assertFalse(RemoteFeed.PREVIEW.allowed(session.accessGrade))
+    for (read in listOf<suspend () -> Any>(
+      { session.readRemoteState(RemoteFeed.PREVIEW) }, { session.previewFrame("window", 0) },
+    )) {
+      val error = runCatching { read() }.exceptionOrNull() as? FleetException
+      assertEquals(FleetErrorCode.ACCESS_DENIED, error?.code)
+    }
 
     val registry = AttentionSessionRegistry()
     registry.syncSession(session)

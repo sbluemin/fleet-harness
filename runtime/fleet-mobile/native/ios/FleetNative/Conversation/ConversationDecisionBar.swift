@@ -162,6 +162,10 @@ struct ConversationDecisionBar: View {
           AttentionDescriptionCardView(selection: selection, cardState: cardState(selection, queue), nowMs: now, onDecision: decide)
         }
       }
+    } else if let handoff = projection.handoff(for: queue.row) {
+      AttentionClockScope(active: true, overrideNowMs: nil) { now in
+        BrowserHandoffCard(handoff: handoff, source: projection.remoteNames.source(of: handoff), nowMs: now)
+      }
     } else if let target = objectiveTarget(queue.row), let objectiveStore {
       ConversationObjectiveDecisionCard(
         store: objectiveStore, target: target, row: queue.row, guarded: queue.guardToken != nil,

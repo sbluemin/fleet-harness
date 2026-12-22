@@ -8,6 +8,7 @@ import com.dotobokuri.fleet.nativeapp.handoff.ObjectiveHandoffController
 import com.dotobokuri.fleet.nativeapp.presence.PresenceDeviceListTracker
 import com.dotobokuri.fleet.nativeapp.presence.PresenceDevicesPayload
 import com.dotobokuri.fleet.nativeapp.presence.PresenceParseResult
+import com.dotobokuri.fleet.nativeapp.remote.RemoteStateStore
 import com.dotobokuri.fleet.nativeapp.settings.SettingsModelsSignal
 import com.dotobokuri.fleet.nativeapp.taskforce.TaskForceEvent
 import kotlinx.coroutines.CancellationException
@@ -64,13 +65,15 @@ internal class CommodoreEventHub(
   private val initialReconnectDelayMs: Long = 1_000L,
   private val maxReconnectDelayMs: Long = 15_000L,
   val handoffs: ObjectiveHandoffController? = null,
+  private val remote: RemoteStateStore? = null,
 ) {
   constructor(session: ConsoleSessionHandle) : this(
     eventsProvider = session::commodoreEvents,
     reportRoster = session::reportRosterEvent,
-    isSessionValid = { session.isValid && session.accessGrade == ConsoleEntry.ACCESS_FULL },
+    isSessionValid = { session.isValid },
     observeInvalidation = session::onInvalidate,
-    handoffs = ObjectiveHandoffController(session),
+    handoffs = if (session.accessGrade == ConsoleEntry.ACCESS_FULL) ObjectiveHandoffController(session) else null,
+    remote = session.remoteState,
   )
 
   private class Subscriber(val id: String, val receive: (HubSignal) -> Unit)
@@ -89,6 +92,7 @@ internal class CommodoreEventHub(
   private val detach = observeInvalidation {
     scope.cancel()
     clearPending()
+    remote?.reset()
     handoffs?.reset()
     resetPresence()
   }
@@ -208,6 +212,7 @@ internal class CommodoreEventHub(
               when (frame) {
                 ConversationEvent.Opened -> if (!ready) {
                   ready = true
+                  remote?.open(this)
                   backoff = initialReconnectDelayMs
                   resetPresence()
                   reportRoster(HomeRosterEvent.READY, null)
@@ -218,6 +223,7 @@ internal class CommodoreEventHub(
                   if (isReady) notifyArchive(ArchiveSocketSignal.Reconnected)
                   if (isReady) notifyModels(SettingsModelsSignal.RECONNECTED)
                 }
+                is RemoteFrame -> if (isReady) remote?.stream(frame.feed, frame.state)
                 is ModelsFrame -> if (isReady) notifyModels(frame.signal)
                 is ArchiveFrame -> if (isReady) notifyArchive(frame.signal)
                 is AdmiralFrame -> if (isReady) notifyAdmiral(frame)
@@ -325,6 +331,7 @@ internal class CommodoreEventHub(
   private fun gap() {
     attempt = null
     ready = false
+    remote?.reset()
     handoffs?.reset()
     resetPresence()
     if (!valid) return
@@ -443,6 +450,7 @@ internal class CommodoreEventHub(
   fun invalidate() {
     scope.cancel()
     detach()
+    remote?.reset()
     handoffs?.reset()
     resetPresence()
     subscribers.clear()

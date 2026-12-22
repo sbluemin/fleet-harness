@@ -439,9 +439,13 @@ private fun SourceView(lines: List<String>, line: Int?, column: Int?, strings: C
 private val SourceStyle = androidx.compose.ui.text.TextStyle(fontFamily = FontFamily.Monospace, fontSize = 12.5.sp, lineHeight = 18.sp)
 
 @Composable
-private fun ZoomableImage(bitmap: ImageBitmap, description: String) {
-  var scale by remember(bitmap) { mutableFloatStateOf(1f) }
-  var offset by remember(bitmap) { mutableStateOf(Offset.Zero) }
+internal fun ZoomableImage(
+  bitmap: ImageBitmap,
+  description: String,
+  resetKey: Any = bitmap,
+) {
+  var scale by remember(resetKey) { mutableFloatStateOf(1f) }
+  var offset by remember(resetKey) { mutableStateOf(Offset.Zero) }
   Box(Modifier.fillMaxSize().background(Color.Black)) {
     Image(
       bitmap = bitmap,
@@ -449,14 +453,14 @@ private fun ZoomableImage(bitmap: ImageBitmap, description: String) {
       contentScale = ContentScale.Fit,
       modifier = Modifier
         .fillMaxSize()
-        .pointerInput(bitmap) {
+        .pointerInput(resetKey) {
           detectTransformGestures { _, pan, zoom, _ ->
             val updated = (scale * zoom).coerceIn(1f, 4f)
             scale = updated
             offset = if (updated > 1.01f) offset + pan else Offset.Zero
           }
         }
-        .pointerInput(bitmap) {
+        .pointerInput(resetKey) {
           detectTapGestures(onDoubleTap = {
             if (scale > 1.1f) {
               scale = 1f

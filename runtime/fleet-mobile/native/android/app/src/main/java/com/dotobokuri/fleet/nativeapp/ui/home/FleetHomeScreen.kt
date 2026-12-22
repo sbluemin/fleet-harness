@@ -92,6 +92,9 @@ import com.dotobokuri.fleet.nativeapp.archivesearch.LocalSearchRoutes
 import com.dotobokuri.fleet.nativeapp.archivesearch.MonitoringSearchScreen
 import com.dotobokuri.fleet.nativeapp.archivesearch.SearchRoutes
 import com.dotobokuri.fleet.nativeapp.ui.FleetViewModel
+import com.dotobokuri.fleet.nativeapp.remote.ComputerStatus
+import com.dotobokuri.fleet.nativeapp.remote.ConversationComputer
+import com.dotobokuri.fleet.nativeapp.remote.LocalPreviewVisible
 import com.dotobokuri.fleet.nativeapp.attention.AttentionCountBadge
 import com.dotobokuri.fleet.nativeapp.attention.AttentionFullScreen
 import com.dotobokuri.fleet.nativeapp.attention.AttentionPhoneSummarySection
@@ -270,6 +273,7 @@ internal fun FleetHomeScreen(
   onActiveObjectivesChanged: ((HomeActiveObjectivesState.Ready?) -> Unit)? = null,
   pendingOpenCommodoreId: String? = null,
   onConsumedPendingCommodore: (() -> Unit)? = null,
+  previewEnabled: Boolean = false,
   isCoveredByOverlay: Boolean = false,
   isOverlaySettled: Boolean = isCoveredByOverlay,
   onDismissOverlay: (() -> Unit)? = null,
@@ -889,7 +893,12 @@ internal fun FleetHomeScreen(
       val baseHiddenFromA11y = isSearchVisible || drawerController.isVisible || composerOverlaySlot.value != null
       // Common ancestor owns drawer swipe gesture so both interior open and
       // dragging/catching/closing directly on top of the open drawer panel work seamlessly.
-      CompositionLocalProvider(LocalComposerOverlaySlot provides composerOverlaySlot) {
+      CompositionLocalProvider(
+        LocalComposerOverlaySlot provides composerOverlaySlot,
+        LocalPreviewVisible provides (previewEnabled && scopeState.activeTab == HomeTab.CONVERSATION &&
+          !baseHiddenFromA11y && !isCoveredByOverlay && activeTaskForceVisit == null &&
+          !isCreateSheetOpen && !isPresenceSheetOpen && attentionBridge?.isFullListOpen != true),
+      ) {
       Box(
         modifier = Modifier
           .fillMaxSize()
@@ -1585,21 +1594,20 @@ private fun HomeConversationPane(
         }
       }
     }
-    HomeConversationHeader(
-      onRequest = { ownerRequest.value = it },
-      profileSession = profileSession,
-      profileKorean = profileKorean,
-      commodore = commodore,
-      commodoreAvatar = commodoreAvatar,
-      avatarLooks = avatarLooks,
-      showBackButton = showBackButton,
-      onBack = onBack,
-      onOpenDrawer = onOpenDrawer,
-      modifier = Modifier
-        .align(Alignment.TopCenter)
-        .onSizeChanged { headerHeightPx = it.height }
-        .chatTopFade(pageColor),
-    )
+    Column(Modifier.align(Alignment.TopCenter).onSizeChanged { headerHeightPx = it.height }.chatTopFade(pageColor)) {
+      HomeConversationHeader(
+        onRequest = { ownerRequest.value = it },
+        profileSession = profileSession,
+        profileKorean = profileKorean,
+        commodore = commodore,
+        commodoreAvatar = commodoreAvatar,
+        avatarLooks = avatarLooks,
+        showBackButton = showBackButton,
+        onBack = onBack,
+        onOpenDrawer = onOpenDrawer,
+      )
+      ConversationComputer(profileSession, commodore.id)
+    }
   }
 }
 
@@ -1712,6 +1720,7 @@ private fun SinglePaneHomeLayout(
                 },
                 onOpenCreate = onOpenCreate,
               )
+              ComputerStatus()
               PullToRefreshBox(
                 isRefreshing = model.isRefreshing,
                 onRefresh = onRefresh,
@@ -1957,6 +1966,7 @@ private fun SplitHomeLayout(
         }
       }
 
+      if (attention?.isFullListOpen != true) ComputerStatus()
       PullToRefreshBox(
         isRefreshing = model.isRefreshing,
         onRefresh = onRefresh,

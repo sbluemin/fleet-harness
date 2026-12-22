@@ -7,6 +7,8 @@ import com.dotobokuri.fleet.nativeapp.data.CommodoreStatus
 import com.dotobokuri.fleet.nativeapp.ui.home.HomeActiveObjectiveItem
 import com.dotobokuri.fleet.nativeapp.ui.home.HomeObjectiveTone
 import com.dotobokuri.fleet.nativeapp.ui.home.homeAvatarState
+import com.dotobokuri.fleet.nativeapp.remote.RemoteFeed
+import com.dotobokuri.fleet.nativeapp.remote.decode
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -87,6 +89,33 @@ class AttentionTest {
     assertTrue(rows.all { it.ownerId == board.ownerId })
   }
 
+
+  @Test fun browserHandoffsJoinApprovalsAndExpireFromListAndBadges() {
+    val owner = CommodoreItem("owner-1", "Owner", CommodoreStatus.WORKING)
+    val board = HomeActiveObjectiveItem("obj-1", owner.id, owner.name, "Build", HomeObjectiveTone.RUNNING, null, 1)
+    val request = computerReq(expiresAt = 4_000)
+    val entry = AttentionEntry(AttentionSelection(scopeA, request, 1), AttentionItemStatus.PENDING)
+    val state = AttentionStoreState(scopeA, AttentionAccessGrade.FULL, true, listOf(entry), listOf(request), emptyMap(), false, true)
+    val browser = JSONObject("""{"browserId":"global","tabs":[{"id":"t","title":"Inbox"}],"spaces":[
+      {"id":"commodore:owner-1","control":"user","attention":{"reason":"Sign in","tabId":"t","expiresAt":2000}},
+      {"id":"other","control":"agent","attention":{"reason":"Ignored"}},
+      {"id":"blank","control":"user","attention":{"reason":" "}},
+      {"id":"default","control":"user","attention":{"reason":"Check","actor":"Guest"}}]}""")
+    val handoffs = RemoteFeed.BROWSER.decode(browser, true)!!.handoffs
+    assertNull(RemoteFeed.BROWSER.decode(browser.put("browserId", "local"), true))
+    fun projection(now: Long) = AttentionProjection(state, listOf(board), listOf(owner), now, true, handoffs)
+    val pending = projection(1_001)
+    assertEquals(listOf("Sign in", "Build", "Check"), pending.rows.map { it.title })
+    assertEquals("Owner", pending.rows.first().ownerName)
+    assertEquals("Inbox", pending.rows.first().detail)
+    assertEquals("Guest", pending.rows.last().ownerName)
+    assertEquals(3, pending.counts.approvalsOnly)
+    assertEquals(2, pending.counts.byOwnerId[owner.id])
+    val expired = projection(2_000)
+    assertEquals(2, expired.counts.total)
+    assertEquals(1, expired.counts.byOwnerId[owner.id])
+    assertEquals(listOf("Build", "Check"), expired.rows.map { it.title })
+  }
 
   @Test fun queueUsesShownOrderAndCountsEachDecisionInTheRightPlaces() {
     val owner = CommodoreItem("owner-1", "Owner", CommodoreStatus.WORKING)

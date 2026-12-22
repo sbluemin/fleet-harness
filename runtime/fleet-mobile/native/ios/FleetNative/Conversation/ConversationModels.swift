@@ -5,6 +5,8 @@ enum ConversationAttentionEvent: Sendable {
   case objectiveUseState(Data)
   case approvalNotice(Data)
   case commodoreState(commodoreId: String, change: String?, data: Data)
+  case browserHandoffs([BrowserHandoff])
+  case screenShareState(ScreenShareState)
 }
 
 enum ConversationEvent: Sendable {

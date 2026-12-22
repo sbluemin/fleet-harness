@@ -7,6 +7,8 @@ import SwiftUI
 /// Every action submits the exact rendered `AttentionSelection` without re-binding by ID.
 struct AttentionApprovalPanelView: View {
   let selections: [AttentionSelection]
+  var handoffs: [BrowserHandoff] = []
+  var handoffSource: (BrowserHandoff) -> String? = { _ in nil }
   var stateForSelection: (AttentionSelection) -> AttentionCardState = { _ in AttentionCardState() }
   var isReadOnly: Bool = false
   var toasts: [AttentionToastMessage] = []
@@ -36,7 +38,7 @@ struct AttentionApprovalPanelView: View {
   }
 
   private var totalApprovalCount: Int {
-    computerSelections.count + descriptionSelections.count
+    computerSelections.count + descriptionSelections.count + handoffs.count
   }
 
   var body: some View {
@@ -64,6 +66,14 @@ struct AttentionApprovalPanelView: View {
             emptyState
           } else {
             VStack(alignment: .leading, spacing: 18) {
+              if !handoffs.isEmpty {
+                AttentionClockScope(active: nowMs == nil, overrideNowMs: nowMs) { currentNowMs in
+                  ForEach(handoffs) { handoff in
+                    BrowserHandoffCard(handoff: handoff, source: handoffSource(handoff), nowMs: currentNowMs)
+                  }
+                }
+              }
+
               if !computerSelections.isEmpty {
                 sectionHeader(
                   title: strings.approvalNowSection,

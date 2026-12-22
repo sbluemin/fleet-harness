@@ -24,6 +24,9 @@ import java.net.InetAddress
 import java.net.Socket
 import java.net.URI
 import java.net.URL
+import java.net.URLEncoder
+import com.dotobokuri.fleet.nativeapp.remote.RemoteFeed
+import com.dotobokuri.fleet.nativeapp.remote.PreviewResponse
 import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
 import javax.net.ssl.HostnameVerifier
@@ -160,6 +163,32 @@ internal class FleetRemoteClient(
     val response = execute(target, target.avatarsUrl, "PUT", body, cookies, includeOrigin = true, request = request)
     if (response.code == 401) throw FleetException(response.authError(), 401)
     return ConsoleJSONResponse(response.code, response.body.orEmpty().toByteArray())
+  }
+
+  internal fun remoteState(
+    target: SavedConsole, cookies: Map<String, String>, feed: RemoteFeed, request: RequestLifetime,
+  ): ConsoleJSONResponse {
+    val response = executeRaw(
+      target, target.origin + feed.path, "GET", null, null, "application/json", cookies,
+      includeOrigin = true, maxResponseBytes = MAX_RESPONSE_BODY_BYTES, request = request,
+      extraHeaders = mapOf("Cache-Control" to "no-store"),
+    )
+    if (response.code == 401) throw FleetException(response.authError(), 401)
+    return ConsoleJSONResponse(response.code, response.body ?: byteArrayOf())
+  }
+
+  internal fun previewFrame(
+    target: SavedConsole, cookies: Map<String, String>, targetId: String, afterSeq: Long, request: RequestLifetime,
+  ): PreviewResponse {
+    val encoded = URLEncoder.encode(targetId, "UTF-8").replace("+", "%20")
+    val url = target.origin + "/api/v1/computer-preview/frame?target=$encoded&afterSeq=$afterSeq"
+    val response = executeRaw(
+      target, url, "GET", null, null, "image/jpeg", cookies,
+      includeOrigin = true, maxResponseBytes = 256 * 1024, request = request, readTimeoutMs = 15_000,
+      extraHeaders = mapOf("Cache-Control" to "no-store"),
+    )
+    if (response.code == 401) throw FleetException(response.authError(), 401)
+    return PreviewResponse(response.code, response.body, response.previewSeq, response.previewAgeMs)
   }
 
   internal fun consoleRead(target: SavedConsole, cookies: Map<String, String>, route: ConsoleReadRoute, request: RequestLifetime): ConsoleJSONResponse {
@@ -567,6 +596,10 @@ internal class FleetRemoteClient(
         cookies
       }
 
+      val preview = accept == "image/jpeg" && code == 200
+      if (preview && !connection.contentType?.substringBefore(';')?.trim().equals("image/jpeg", ignoreCase = true)) {
+        throw FleetException(FleetErrorCode.INVALID_RESPONSE)
+      }
       val stream = if (code >= HttpURLConnection.HTTP_BAD_REQUEST) connection.errorStream else connection.inputStream
       val responseBody = if (stream != null) {
         readBytesBounded(stream, maxResponseBytes, request)
@@ -585,6 +618,8 @@ internal class FleetRemoteClient(
         body = responseBody,
         cookies = updatedCookies,
         retryAfterSeconds = retryAfter,
+        previewSeq = if (preview) connection.getHeaderField("x-fleet-preview-seq")?.toLongOrNull() else null,
+        previewAgeMs = if (preview) connection.getHeaderField("x-fleet-preview-age-ms")?.toLongOrNull() else null,
       )
     } finally {
       detach?.invoke()
@@ -701,6 +736,8 @@ internal class FleetRemoteClient(
     val body: ByteArray?,
     val cookies: Map<String, String>,
     val retryAfterSeconds: Int?,
+    val previewSeq: Long?,
+    val previewAgeMs: Long?,
   ) {
     fun bodyUtf8(): String? = body?.toString(Charsets.UTF_8)
 

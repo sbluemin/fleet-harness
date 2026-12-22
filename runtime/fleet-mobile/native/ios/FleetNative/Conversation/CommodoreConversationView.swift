@@ -535,6 +535,14 @@ private struct ConversationBody: View {
             .padding(.horizontal, horizontalSizeClass == .regular ? 24 : 16)
             .padding(.top, 12)
           }
+          .safeAreaInset(edge: .top, spacing: 0) {
+            RemoteControlDock(
+              store: session.remoteControl, commodoreId: viewModel.scopeKey.commodoreId,
+              commodoreName: viewModel.commodoreName, names: attentionProjection?.remoteNames,
+              isActive: canSend ? showHistory : effectiveActive
+            )
+            .frame(maxWidth: columnMaxWidth)
+          }
           // The composer and Home tabs separate this scroll view from the
           // keyboard. A history drag should dismiss it even on a short swipe.
           .scrollDismissesKeyboard(.immediately)

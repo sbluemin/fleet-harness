@@ -23,6 +23,9 @@ import com.dotobokuri.fleet.nativeapp.mongle.MongleSpec
 import com.dotobokuri.fleet.nativeapp.openui.MarkdownImageLoader
 import com.dotobokuri.fleet.nativeapp.openui.MarkdownImagePolicy
 import com.dotobokuri.fleet.nativeapp.settings.SettingsProviderRequest
+import com.dotobokuri.fleet.nativeapp.remote.RemoteFeed
+import com.dotobokuri.fleet.nativeapp.remote.RemoteStateStore
+import com.dotobokuri.fleet.nativeapp.remote.PreviewResponse
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -189,15 +192,35 @@ class ConsoleSessionHandle internal constructor(
     credentials = emptyMap()
   }
 
-  internal val conversationEvents: CommodoreEventHub? by lazy {
-    if (isValid && accessGrade == ConsoleEntry.ACCESS_FULL) CommodoreEventHub(this) else null
+  internal val remoteState = RemoteStateStore(accessGrade, ::readRemoteState)
+  private val hub by lazy { CommodoreEventHub(this) }
+  internal val conversationEvents: CommodoreEventHub?
+    get() = if (isValid && accessGrade == ConsoleEntry.ACCESS_FULL) hub else null
+
+  internal fun monitorRemoteState(): () -> Unit {
+    if (!isValid || accessGrade != ConsoleEntry.ACCESS_MONITORING) return {}
+    return hub.acquireForegroundLease()
+  }
+
+  internal suspend fun readRemoteState(feed: RemoteFeed): ConsoleJSONResponse {
+    lifetime.checkValid()
+    if (!feed.allowed(accessGrade)) throw FleetException(FleetErrorCode.ACCESS_DENIED)
+    val pinned = client as? FleetRemoteClient ?: throw FleetException(FleetErrorCode.INVALID_RESPONSE)
+    return perform { request -> pinned.remoteState(target, credentials, feed, request) }
+  }
+
+  internal suspend fun previewFrame(targetId: String, afterSeq: Long): PreviewResponse {
+    lifetime.checkValid()
+    if (accessGrade != ConsoleEntry.ACCESS_FULL) throw FleetException(FleetErrorCode.ACCESS_DENIED)
+    val pinned = client as? FleetRemoteClient ?: throw FleetException(FleetErrorCode.INVALID_RESPONSE)
+    return perform { request -> pinned.previewFrame(target, credentials, targetId, afterSeq, request) }
   }
 
   // Capture credentials only during collection. Cancelling this subscription also
   // cancels an idle socket, without cancelling the caller's parent scope.
   internal fun eventFrames(ticket: String): Flow<ConsoleEventFrame> = flow {
     lifetime.checkValid()
-    if (accessGrade != "full") throw FleetException(FleetErrorCode.ACCESS_DENIED)
+    if (!RemoteFeed.USE.allowed(accessGrade)) throw FleetException(FleetErrorCode.ACCESS_DENIED)
     val pinned = client as? FleetRemoteClient ?: throw FleetException(FleetErrorCode.INVALID_RESPONSE)
     coroutineScope {
       val subscription = currentCoroutineContext().job
@@ -206,6 +229,10 @@ class ConsoleSessionHandle internal constructor(
         lifetime.checkValid()
         pinned.eventFrames(target, credentials, ticket).collect { frame ->
           lifetime.checkValid()
+          if (accessGrade == ConsoleEntry.ACCESS_MONITORING && frame is ConsoleEventFrame.Text) {
+            val event = JSONObject(frame.value).optString("event")
+            if (event != RemoteFeed.USE.event && event != RemoteFeed.BROWSER.event) return@collect
+          }
           emit(frame)
         }
       } finally {
@@ -412,12 +439,12 @@ class ConsoleSessionHandle internal constructor(
     return perform { request -> pinned.objectiveFileRead(target, credentials, route, request) }
   }
 
-  private suspend fun perform(operation: (RequestLifetime) -> ConsoleJSONResponse): ConsoleJSONResponse {
+  private suspend fun <T> perform(operation: (RequestLifetime) -> T): T {
     val request = RequestLifetime()
     val unregister = onInvalidate(request::cancel)
     try {
       val result = withContext(Dispatchers.IO) {
-        suspendCancellableCoroutine<ConsoleJSONResponse> { continuation ->
+        suspendCancellableCoroutine<T> { continuation ->
           continuation.invokeOnCancellation { request.cancel() }
           continuation.resumeWith(runCatching {
             request.checkValid()
