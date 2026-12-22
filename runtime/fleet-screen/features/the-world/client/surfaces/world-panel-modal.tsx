@@ -9,6 +9,7 @@ import {
   useSyncExternalStore,
 } from "react";
 
+import { AdmiralAvatar } from "../../../admiral/client/admiral-avatar.js";
 import { MongleAvatar } from "../../../workspace/client/components/mongle-avatar.js";
 import {
   WORLD_ADMIRAL_ACTOR_ID,
@@ -33,6 +34,7 @@ import {
   openAdmiralCommandRoom,
   openRoundtableMeetingFromAdmiral,
   removeCompanionActorId,
+  resolveWorldActorEffectiveHat,
   returnFromDrawerOrigin,
   setAdmiralActivityOpen,
   setInspectedObjectiveId,
@@ -573,9 +575,11 @@ export const WorldPanelModal = memo(function WorldPanelModal({
               ? "working"
               : "idle";
   const admiralStarState = admiralLive?.starState ?? "idle";
+  const admiralHasAttention = admiralStarState === "attention" || (admiralLive?.openAsksCount ?? 0) > 0;
+  const showAdmiralStatusBadge = Boolean(admiralLive?.hasError) || admiralHasAttention || admiralStarState !== "idle";
   const admiralStatusLabel = admiralLive?.hasError
     ? t("theWorld.admiral.state.error")
-    : admiralStarState === "attention"
+    : admiralHasAttention
       ? t("theWorld.admiral.state.attention")
       : admiralStarState === "working"
         ? t("theWorld.admiral.state.working")
@@ -743,7 +747,16 @@ export const WorldPanelModal = memo(function WorldPanelModal({
               className={`the-world-drawer-portrait is-admiral-star is-star-${admiralStarState}${admiralLive?.hasError ? " is-error" : ""}`}
               data-tone={drawerTone}
             >
-              <WorldIcon name="sparkle" size={18} tone="amber" />
+              <AdmiralAvatar
+                state={admiralStarState}
+                attentionTone={admiralLive?.hasError ? "coral" : "warn"}
+                hat={store.admiralStyle.hat}
+                tone={store.admiralStyle.tone}
+                cape={store.admiralStyle.cape}
+                size={34}
+                decorative
+                testId="world-drawer-admiral-avatar"
+              />
             </div>
           ) : (
             <div className="the-world-drawer-portrait" data-tone={actor.tone}>
@@ -753,6 +766,7 @@ export const WorldPanelModal = memo(function WorldPanelModal({
                 role={actor.role}
                 state={actor.state}
                 activity={actor.activity}
+                hat={resolveWorldActorEffectiveHat(actor, store.weatherMode)}
                 size={34}
                 label={actor.name}
                 decorative
@@ -788,14 +802,16 @@ export const WorldPanelModal = memo(function WorldPanelModal({
                 </span>
               )}
               {isAdmiralMode ? (
-                <span
-                  className={`the-world-rpg-status is-admiral-star-${admiralStarState}${admiralLive?.hasError ? " is-error" : statusKind !== "idle" ? ` is-${statusKind}` : ""}`}
-                  data-testid="world-drawer-admiral-status"
-                  data-star-state={admiralStarState}
-                >
-                  <span className="the-world-rpg-status-dot" aria-hidden="true" />
-                  <span>{admiralStatusLabel}</span>
-                </span>
+                showAdmiralStatusBadge ? (
+                  <span
+                    className={`the-world-rpg-status is-admiral-star-${admiralStarState}${admiralLive?.hasError ? " is-error" : statusKind !== "idle" ? ` is-${statusKind}` : ""}`}
+                    data-testid="world-drawer-admiral-status"
+                    data-star-state={admiralStarState}
+                  >
+                    <span className="the-world-rpg-status-dot" aria-hidden="true" />
+                    <span>{admiralStatusLabel}</span>
+                  </span>
+                ) : null
               ) : statusKind === "approval" && actorPendingApprovals.length > 0 ? (
                 <button
                   ref={approvalTriggerRef}
@@ -1027,6 +1043,7 @@ export const WorldPanelModal = memo(function WorldPanelModal({
                         role={entry.actor.role}
                         state={entry.actor.state}
                         activity={entry.actor.activity}
+                        hat={resolveWorldActorEffectiveHat(entry.actor, store.weatherMode)}
                         size={22}
                         label={entry.actor.name}
                         decorative
@@ -1179,9 +1196,16 @@ export const WorldPanelModal = memo(function WorldPanelModal({
                 : t("theWorld.admiral.hudAria")}
               onClick={switchToAdmiralCommandRoom}
             >
-              <span className={`the-world-admiral-star-ring is-${admiralStarState}${admiralLive?.hasError ? " is-error" : ""}`} aria-hidden="true">
-                <WorldIcon name="sparkle" size={11} tone="amber" />
-              </span>
+              <AdmiralAvatar
+                state={admiralStarState}
+                attentionTone={admiralLive?.hasError ? "coral" : "warn"}
+                hat={store.admiralStyle.hat}
+                tone={store.admiralStyle.tone}
+                cape={store.admiralStyle.cape}
+                size={18}
+                decorative
+                testId="world-drawer-switch-admiral-avatar"
+              />
               <span className="the-world-drawer-switch-name">{t("theWorld.admiral.chipLabel")}</span>
               {(admiralLive?.openAsksCount ?? 0) > 0 ? (
                 <span className="the-world-admiral-ask-pill" data-testid="world-drawer-switch-admiral-asks">
@@ -1212,6 +1236,7 @@ export const WorldPanelModal = memo(function WorldPanelModal({
                   role={item.role}
                   state={item.state}
                   activity={item.activity}
+                  hat={resolveWorldActorEffectiveHat(item, store.weatherMode)}
                   size={16}
                   label={item.name}
                   decorative

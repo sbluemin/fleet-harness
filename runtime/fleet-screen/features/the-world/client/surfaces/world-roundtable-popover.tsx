@@ -4,6 +4,7 @@ import { memo, useMemo, useRef } from "react";
 
 import type { WorldActorSpec, WorldTaskforceSummary } from "../../shared/world-types.js";
 import { getWorldT } from "../i18n/index.js";
+import { resolveWorldActorEffectiveHat, useWorldWeatherMode } from "../world-store.js";
 import { MongleAvatar } from "../../../workspace/client/components/mongle-avatar.js";
 import { stripInlineMarkdown } from "./world-inline-markdown.js";
 import { WorldIcon } from "./world-icons.js";
@@ -38,6 +39,7 @@ export const WorldRoundtablePopover = memo(function WorldRoundtablePopover({
   onClose,
 }: WorldRoundtablePopoverProps) {
   const t = getWorldT(locale);
+  const weatherMode = useWorldWeatherMode();
   const backdropRef = useRef<HTMLDivElement | null>(null);
   const panelRef = useRef<HTMLElement | null>(null);
 
@@ -164,6 +166,7 @@ export const WorldRoundtablePopover = memo(function WorldRoundtablePopover({
                               role={member.role}
                               state={member.state}
                               activity={member.activity}
+                              hat={resolveWorldActorEffectiveHat(member, weatherMode)}
                               size={18}
                               label={member.name}
                               decorative

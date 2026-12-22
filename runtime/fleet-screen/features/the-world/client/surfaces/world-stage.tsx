@@ -170,6 +170,7 @@ import {
   useMailboxReadKeys,
   useReleasedFishIds,
   useWorldStore,
+  resolveWorldActorEffectiveHat,
   type WorldOperationFlag,
   type WorldOperationFlagDeployInput,
   type WorldStampId,
@@ -6570,6 +6571,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
                                 role={actor.role}
                                 state={actor.state}
                                 activity={actor.activity}
+                                hat={resolveWorldActorEffectiveHat(actor, store.weatherMode)}
                                 size={24}
                                 label={actor.name}
                                 decorative
@@ -6611,6 +6613,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
                                   role={actor.role}
                                   state={actor.state}
                                   activity={actor.activity}
+                                  hat={resolveWorldActorEffectiveHat(actor, store.weatherMode)}
                                   size={24}
                                   label={actor.name}
                                   decorative

@@ -30,6 +30,7 @@ import {
   type WorldAdmiralStyle,
   type WorldChatChannel,
   type WorldChatFeedEntry,
+  type WorldWeatherMode,
 } from "../../shared/world-types.js";
 import type { WorldUniqueTheaterEntry } from "../../shared/world-theater-aggregation.js";
 import type { TheWorldClientDeps } from "../deps.js";
@@ -41,9 +42,11 @@ import {
   openActorDialogue,
   pushActorSpeech,
   requestApproachActor,
+  resolveWorldActorEffectiveHat,
   setAmbientChatCollapsed,
   useAmbientChatCollapsed,
   useWorldStore,
+  useWorldWeatherMode,
 } from "../world-store.js";
 import { playSend, playWakeChime } from "../engine/world-audio.js";
 import { WorldIcon, type WorldIconName, type WorldIconTone } from "./world-icons.js";
@@ -502,6 +505,7 @@ const ChatLogLine = memo(function ChatLogLine({
   entry,
   actor,
   admiralStyle,
+  weatherMode,
   showTime,
   locale,
   t,
@@ -517,6 +521,7 @@ const ChatLogLine = memo(function ChatLogLine({
   readonly entry: WorldChatFeedEntry;
   readonly actor?: WorldActorSpec | undefined;
   readonly admiralStyle: WorldAdmiralStyle;
+  readonly weatherMode: WorldWeatherMode;
   readonly showTime: boolean;
   readonly locale: ConsoleLocale;
   readonly t: Translate<TheWorldMessageKey>;
@@ -684,6 +689,7 @@ const ChatLogLine = memo(function ChatLogLine({
                 role={actor.role}
                 state={actor.state}
                 activity={actor.activity}
+                hat={resolveWorldActorEffectiveHat(actor, weatherMode)}
                 size={avatarSize}
                 label={displayActorName}
                 decorative
@@ -1193,6 +1199,7 @@ const WorldChatComposer = memo(forwardRef<WorldChatComposerHandle, WorldChatComp
   onRemoveOptimistic,
   onEscapeFromInput,
 }, ref) {
+  const weatherMode = useWorldWeatherMode();
   const [mentionIds, setMentionIds] = useState<readonly string[]>([]);
   const [mentionIndex, setMentionIndex] = useState(0);
   const [mentionScope, setMentionScope] = useState<MentionScope>("all");
@@ -2067,6 +2074,7 @@ const WorldChatComposer = memo(forwardRef<WorldChatComposerHandle, WorldChatComp
                         role={actor.role}
                         state={actor.state}
                         activity={actor.activity}
+                        hat={resolveWorldActorEffectiveHat(actor, weatherMode)}
                         size={18}
                         label={actor.name}
                         decorative
@@ -3183,6 +3191,7 @@ export const WorldChatLog = memo(function WorldChatLog({
                 entry={entry}
                 actor={actorsById.get(entry.actorId)}
                 admiralStyle={store.admiralStyle}
+                weatherMode={store.weatherMode}
                 showTime={false}
                 locale={locale}
                 t={t}
@@ -3492,6 +3501,7 @@ export const WorldChatLog = memo(function WorldChatLog({
                           entry={entry}
                           actor={actorsById.get(entry.actorId)}
                           admiralStyle={store.admiralStyle}
+                          weatherMode={store.weatherMode}
                           showTime={prefs.showTime}
                           locale={locale}
                           t={t}

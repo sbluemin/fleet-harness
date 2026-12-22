@@ -30,6 +30,7 @@ import { getWorldT, type TheWorldMessageKey } from "../i18n/index.js";
 import {
   openActorDialogue,
   requestWorldTeleport,
+  resolveWorldActorEffectiveHat,
   useWorldStore,
 } from "../world-store.js";
 import { MongleAvatar } from "../../../workspace/client/components/mongle-avatar.js";
@@ -690,6 +691,7 @@ export const WorldGazette = memo(function WorldGazette({
                               role={articleActor.role}
                               state={articleActor.state}
                               activity={articleActor.activity}
+                              hat={resolveWorldActorEffectiveHat(articleActor, store.weatherMode)}
                               size={16}
                               label={articleActor.name}
                               hideBadge

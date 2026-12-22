@@ -25,7 +25,7 @@ import type {
 import { playDistrictSelect } from "../engine/world-audio.js";
 import { getWorldT } from "../i18n/index.js";
 import { resolveApprovalCommodoreId } from "../standup/standup-status-adapter.js";
-import { suspendTheWorld } from "../world-store.js";
+import { resolveWorldActorEffectiveHat, suspendTheWorld, useWorldWeatherMode } from "../world-store.js";
 import { useApprovalClock, WorldApprovalItem } from "./world-approval-card.js";
 import { WorldIcon, type WorldIconName, type WorldIconTone } from "./world-icons.js";
 import { WorldTrophyHall } from "./world-trophy-hall.js";
@@ -178,6 +178,7 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
 }: WorldQuestBoardModalProps) {
   const language = deps.commodore.language() === "en" ? "en" : "ko";
   const t = getWorldT(language);
+  const weatherMode = useWorldWeatherMode();
   const dormantMissions = useMemo(
     () => data.dormantMissions ?? data.activeMissions.filter((m) => m.status === "dormant"),
     [data.activeMissions, data.dormantMissions],
@@ -1032,6 +1033,7 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
                                       role={entry.actor.role}
                                       state={entry.actor.state}
                                       activity={entry.actor.activity}
+                                      hat={resolveWorldActorEffectiveHat(entry.actor, weatherMode)}
                                       size={22}
                                       label={entry.name}
                                       decorative

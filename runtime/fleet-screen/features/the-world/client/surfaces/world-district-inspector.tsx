@@ -20,6 +20,7 @@ import { getWorldT, type TheWorldMessageKey } from "../i18n/index.js";
 import {
   cycleDistrictStyleVariant,
   requestChatMention,
+  resolveWorldActorEffectiveHat,
   setDistrictNote,
   setOperationFlag,
   setVillageBiome,
@@ -789,6 +790,7 @@ export const WorldDistrictInspector = memo(function WorldDistrictInspector({
                 role={commodoreActor.role}
                 state={commodoreActor.state}
                 activity={commodoreActor.activity}
+                hat={resolveWorldActorEffectiveHat(commodoreActor, worldStore.weatherMode)}
                 size={24}
                 label={commodoreActor.name}
                 decorative
@@ -927,6 +929,7 @@ export const WorldDistrictInspector = memo(function WorldDistrictInspector({
                           role={ownerActor.role}
                           state={ownerActor.state}
                           activity={ownerActor.activity}
+                          hat={resolveWorldActorEffectiveHat(ownerActor, worldStore.weatherMode)}
                           size={15}
                           label={ownerActor.name}
                           decorative
@@ -1022,6 +1025,7 @@ export const WorldDistrictInspector = memo(function WorldDistrictInspector({
                         role={ownerActor.role}
                         state={ownerActor.state}
                         activity={ownerActor.activity}
+                        hat={resolveWorldActorEffectiveHat(ownerActor, worldStore.weatherMode)}
                         size={16}
                         label={ownerActor.name}
                         decorative

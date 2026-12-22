@@ -26978,41 +26978,7 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   border-color: oklch(34% 0.018 250 / 68%);
 }
 
-/* ─── 단일 제독(`playerRig` = 제독) 4상태 별빛 링 · HUD/드로어 칩 · 위임 질문 배지 ─── */
-
-.the-world-root .the-world-admiral-star-ring {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 18px;
-  height: 18px;
-  border-radius: var(--radius-pill);
-  border: 1.5px solid color-mix(in oklab, var(--world-ink-amber) 58%, transparent);
-  background: color-mix(in oklab, var(--world-ink-amber) 14%, transparent);
-  flex-shrink: 0;
-}
-
-.the-world-root .the-world-admiral-star-ring.is-working {
-  border-color: var(--world-ink-cerulean);
-  background: color-mix(in oklab, var(--world-ink-cerulean) 18%, transparent);
-  box-shadow: 0 0 0 2px color-mix(in oklab, var(--world-ink-cerulean) 22%, transparent);
-}
-
-.the-world-root .the-world-admiral-star-ring.is-complete {
-  border-color: var(--world-ink-moss);
-  background: color-mix(in oklab, var(--world-ink-moss) 18%, transparent);
-}
-
-.the-world-root .the-world-admiral-star-ring.is-attention {
-  border-color: var(--world-ink-amber);
-  background: color-mix(in oklab, var(--world-ink-amber) 22%, transparent);
-  box-shadow: 0 0 0 2px color-mix(in oklab, var(--world-ink-amber) 28%, transparent);
-}
-
-.the-world-root .the-world-admiral-star-ring.is-error {
-  border-color: var(--world-ink-rose);
-  background: color-mix(in oklab, var(--world-ink-rose) 22%, transparent);
-}
+/* ─── 단일 제독(`playerRig` = 제독) 4상태 HUD/드로어 칩 · 위임 질문 배지 ─── */
 
 .the-world-root .the-world-admiral-ask-pill {
   display: inline-flex;

@@ -104,6 +104,7 @@ import { WORLD_ADMIRAL_ACTOR_ID } from "../shared/world-types.js";
 import type {
   WorldActorEmote,
   WorldActorPanelMode,
+  WorldActorSpec,
   WorldAdmiralDelegationBeamSignal,
   WorldAdmiralHat,
   WorldAdmiralStyle,
@@ -2633,6 +2634,18 @@ export function useCommodoreEffectiveHat(
     ? listRow.world.giftHat
     : (gifts[commodoreId] ?? null);
   return resolveEffectiveCommodoreHat(giftHat, weatherMode);
+}
+
+/**
+ * 더 월드 내부 2D `<MongleAvatar>`용 사령관 실효 모자(`선물 모자 > 눈 날씨 산타 > 기본 외형`).
+ * 사령관(`role === "commodore"`)이 아닌 역할(지휘관·구성원)은 항상 `null`을 돌려준다.
+ */
+export function resolveWorldActorEffectiveHat(
+  actor: Pick<WorldActorSpec, "role" | "hat"> | null | undefined,
+  weatherMode: WorldWeatherMode | null | undefined,
+): EffectiveCommodoreHat {
+  if (!actor || actor.role !== "commodore") return null;
+  return resolveEffectiveCommodoreHat(actor.hat, weatherMode);
 }
 
 export function useWorldLifecycle(): WorldLifecycleState {

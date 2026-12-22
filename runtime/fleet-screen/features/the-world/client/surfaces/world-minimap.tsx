@@ -16,7 +16,12 @@ import {
 import { BROOK_SPAN_HALF_X, brookProfile } from "../engine/brook-geometry.js";
 import { getWorldT } from "../i18n/index.js";
 import { countPendingApprovalsByCommodore } from "../standup/standup-status-adapter.js";
-import type { WorldMinimapMode, WorldOperationFlag } from "../world-store.js";
+import {
+  resolveWorldActorEffectiveHat,
+  useWorldWeatherMode,
+  type WorldMinimapMode,
+  type WorldOperationFlag,
+} from "../world-store.js";
 import { MongleAvatar } from "../../../workspace/client/components/mongle-avatar.js";
 import { WorldIcon } from "./world-icons.js";
 
@@ -467,6 +472,7 @@ export const WorldMinimap = memo(
     ref,
   ) {
     const t = getWorldT(locale);
+    const weatherMode = useWorldWeatherMode();
     const expanded = mode === "expanded";
     const collapsed = mode === "collapsed";
 
@@ -1800,6 +1806,7 @@ export const WorldMinimap = memo(
                     role={featuredActor.role}
                     state={featuredActor.state}
                     activity={featuredActor.activity}
+                    hat={resolveWorldActorEffectiveHat(featuredActor, weatherMode)}
                     size={26}
                     label={featuredActor.name}
                     decorative

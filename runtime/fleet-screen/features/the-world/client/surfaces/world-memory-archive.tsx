@@ -22,6 +22,7 @@ import type {
 import type { TheWorldClientDeps } from "../deps.js";
 import { playDistrictHover, playDistrictSelect } from "../engine/world-audio.js";
 import { getWorldT, type TheWorldMessageKey } from "../i18n/index.js";
+import { resolveWorldActorEffectiveHat, useWorldWeatherMode } from "../world-store.js";
 import { MongleAvatar } from "../../../workspace/client/components/mongle-avatar.js";
 import { WorldIcon } from "./world-icons.js";
 
@@ -375,6 +376,8 @@ export const WorldMemoryArchiveContent = memo(function WorldMemoryArchiveContent
     return map;
   }, [snapshot.actors]);
 
+  const weatherMode = useWorldWeatherMode();
+
   const renderCommodoreIdentity = (
     commodoreId: string,
     commodoreName: string,
@@ -391,6 +394,7 @@ export const WorldMemoryArchiveContent = memo(function WorldMemoryArchiveContent
           role={actor.role}
           state={actor.state}
           activity={actor.activity}
+          hat={resolveWorldActorEffectiveHat(actor, weatherMode)}
           size={size}
           label={commodoreName}
           hideBadge

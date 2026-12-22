@@ -1,8 +1,10 @@
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import type { ConsoleCommodoreSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
+import { resolveEffectiveCommodoreHat } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { MongleAvatar } from "../../../workspace/client/components/mongle-avatar.js";
+import type { WorldAdmiralHat, WorldWeatherMode } from "../../shared/world-types.js";
 import type { TheWorldClientDeps } from "../deps.js";
 import {
   createFrozenMusterNoteBatch,
@@ -14,6 +16,7 @@ import {
   type MusterNoteRecipient,
 } from "../standup/muster-note-delivery.js";
 import type { StandupCommodoreEntry } from "../standup/standup-status-adapter.js";
+import { useCommodoreGifts, useWorldWeatherMode } from "../world-store.js";
 import { WorldIcon } from "./world-icons.js";
 import { getMusterNoteT } from "./world-muster-note-i18n.js";
 import "./world-muster-note.css";
@@ -32,8 +35,15 @@ export interface WorldMusterNoteProps {
   readonly onClose: () => void;
 }
 
-function renderRecipientAvatar(recipient: MusterNoteRecipient) {
+function renderRecipientAvatar(
+  recipient: MusterNoteRecipient,
+  weatherMode: WorldWeatherMode,
+  commodoreGifts: Readonly<Record<string, WorldAdmiralHat>>,
+) {
   if (recipient.baseId !== undefined && recipient.tone !== undefined) {
+    const giftHat = recipient.avatarHat !== undefined
+      ? recipient.avatarHat
+      : (commodoreGifts[recipient.commodoreId] ?? null);
     return (
       <MongleAvatar
         base={recipient.baseId}
@@ -41,6 +51,7 @@ function renderRecipientAvatar(recipient: MusterNoteRecipient) {
         role="commodore"
         state={recipient.avatarState ?? "idle"}
         activity={recipient.avatarActivity ?? null}
+        hat={resolveEffectiveCommodoreHat(giftHat, weatherMode)}
         size={15}
         label={recipient.name}
         hideBadge
@@ -72,6 +83,8 @@ export const WorldMusterNote = memo(function WorldMusterNote({
   onClose,
 }: WorldMusterNoteProps) {
   const t = getMusterNoteT(locale);
+  const weatherMode = useWorldWeatherMode();
+  const commodoreGifts = useCommodoreGifts();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const mountedRef = useRef(true);
@@ -445,7 +458,7 @@ export const WorldMusterNote = memo(function WorldMusterNote({
                           checked={checked}
                           onChange={() => handleToggleRecipient(recipient.commodoreId)}
                         />
-                        {renderRecipientAvatar(recipient)}
+                        {renderRecipientAvatar(recipient, weatherMode, commodoreGifts)}
                         <span className="the-world-muster-note-recipient-name" title={recipient.name}>
                           {recipient.name}
                         </span>
@@ -530,7 +543,7 @@ export const WorldMusterNote = memo(function WorldMusterNote({
                     className="the-world-muster-note-target-pill"
                     data-testid={`world-muster-note-confirm-target-${recipient.commodoreId}`}
                   >
-                    {renderRecipientAvatar(recipient)}
+                    {renderRecipientAvatar(recipient, weatherMode, commodoreGifts)}
                     <span>{recipient.name}</span>
                   </span>
                 ))}
@@ -641,7 +654,7 @@ export const WorldMusterNote = memo(function WorldMusterNote({
                     data-delivery-status={entry.status}
                   >
                     <div className="the-world-muster-note-result-main">
-                      {renderRecipientAvatar(entry.recipient)}
+                      {renderRecipientAvatar(entry.recipient, weatherMode, commodoreGifts)}
                       <div className="the-world-muster-note-result-copy">
                         <div className="the-world-muster-note-result-name-line">
                           <span className="the-world-muster-note-result-name">{entry.recipient.name}</span>
