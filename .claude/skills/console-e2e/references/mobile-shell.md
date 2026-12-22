@@ -4,9 +4,21 @@ A narrow browser still ran the desktop layout. Test the SwiftUI or Compose app o
 
 **Mobile Native Verify** (`.github/workflows/mobile-ios-verify.yml`) runs both apps’ checks on PRs that change files under `runtime/fleet-mobile/native/ios/` or `runtime/fleet-mobile/native/android/`. It also supports `workflow_dispatch` but does not run on a `canary` push. Check the run for the exact commit or report the native checks you ran locally.
 
+## Compare the same state
+
+For the routing pool, follow `modelQuotaStatus` in `runtime/fleet-screen/features/commodore/client/commodore-routing-pool.tsx` and `commodore.pool.stateResting` in the adjacent `i18n/index.ts`. Android once counted a resting model as available. Try two models on one visible provider with status `ok` and a single measured, non-aggregate `critical` window scoped to one model. Only the model whose roster `quotaScopes` includes that scope should say **Resting** (쉬는 중). Compare `SettingsQuotaRules.isModelResting` in both apps and the labels `modelsPoolStateResting` (iOS) and `routingPoolResting` (Android).
+
+The iOS keyboard hid **Cancel** and **Save** below the Commodore description editor. Type Korean and try the buttons in their new position above the editor without dismissing the keyboard. On a long Admiral approval, the request body can crowd out the actions. Try scrolling it with the keyboard up. If space is tight, iOS offers **Review & approve** to open the full sheet.
+
+At 375 pt wide on iOS with full access, Home’s five controls fit after Flow became an icon, though a long Console name could still truncate. At 360 dp wide on Android, tapping **Save** on an annotated image opened the profile underneath until the editor moved into the window overlay.
+
+On the Admiral plan screen, rotate from 320 dp wide to 320 dp high on Android. A height cutoff alone missed compact landscape on iOS (`verticalSizeClass`). In short landscape on both apps, the pinned **Launch** button would cover the roster. With the keyboard closed, scroll past the fleet to find **Launch** at the end.
+
 ## Pair the right device
 
 Start an [isolated fake-backed Console](setup.md#isolate-the-console) with synthetic data. Use its absolute `R` and `S` paths. Both platforms can reach the same LAN listener. Set `BIND` to the host's reachable LAN IP (check the default route, not necessarily `en0`). Android's `10.0.2.2` aliases host loopback, not this listener.
+
+Parallel edits to sidebar sections changed the other app’s starting state, and stopping the shared Console cut its run short. For independent edits or restarts, give each platform its own `R`, seeded from the same profile, and its own listener. For a shared read-only comparison, keep the server up until both finish.
 
 Neither app registers an external URL handler. Launch the app normally and use a fresh, single-use link per pairing attempt:
 

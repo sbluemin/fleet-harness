@@ -12,7 +12,7 @@ node "$S/seed/seed.mjs" --dir "$R/console" --profile activity --root "$THEATERS"
 | Boards vs real activity | `objectives` creates two boards without member launches. `activity` commences the first; `details` adds criteria, results and files. |
 | Your turn · Criteria approval (내 차례 · 기준 승인) or unread work | [`inbox`](../scripts/seed/inbox.mjs) includes proposed criteria, a question, review and follow-up. On **Inbox criteria**, select **Your turn** in Flow or **Go to action** in Objective details to see **Approve**. |
 | A taskforce | `taskforce` makes two Commodores without Theaters. |
-| Admiral task, delegation and pending question | [`admiral --offline`](#restore-an-admiral-question) links a Commodore, an OpenUI card and one unanswered ask. |
+| Admiral task, delegation and pending question | [`admiral --offline`](#restore-an-admiral-question) links a Commodore, an OpenUI card and one unanswered ask. It creates **no Objective records**. For a running Objective to rename, use `activity`. |
 | Related goals on Commodore and taskforce replies | `replies --offline` restores both JSONL histories and two pending goals on the speaker's board. No count overrides or live turns. For one in-progress card see the [offline variant](#show-a-commenced-objective-offline). |
 | Restored group conversations | `ledger` sends synthetic turns to the fake children and Console records them in Fleet journals. Replay isn't a live model session. |
 
@@ -72,6 +72,10 @@ Start without `--fresh` and open **Release checklist** under in-progress in Seed
 ## Customize an offline seed
 
 Handwriting an Objective produced `objective_unreadable`. For custom pending goals before first launch, follow the `replies` branch of [offline.mts](../scripts/seed/offline.mts) in an empty, stopped slot. Keep `archive.load()` before `board.adopt` so startup finds the archive index. For an unplaced goal use the owner's `archive.board.directory(owner)` as `cwd`, derive `theaterId` with `workspaceHash(cwd)` and give each goal a fresh ID and session name. Save the generated IDs and expected titles.
+
+For a deadline, pass `{ dueDate: "2030-02-03" }` as the second argument to `board.adopt`. The store defaults `requestSource` to `{ kind: "direct" }`. A hand-written `{ kind: "taskforce" }` without `taskforceId` gave a 404 on detail lookup. To catch mistakes before startup, use `objectiveRequestSourceSchema.parse(source)` and `patchObjectiveSchema.shape.dueDate.parse(date)` from `runtime/fleet-core/features/objectives/host/schemas/types.ts`.
+
+For an Admiral delegation linked to a board, `objectiveId` alone left the link list empty. Pass `objectives` to `ledger.createDelegation` as an array of summaries from the owner’s board (`AdmiralCommodoreObjectiveSummary` in `runtime/fleet-protocol/features/admiral/shared/contracts.ts`). After startup, [enable Admiral](#restore-an-admiral-question) and match `delegations[].objectives[].objectiveId` in Admiral state to the board ID.
 
 Start without `--fresh`. With [openConsole](../scripts/seed/lib.mjs), compare the `id` values in `await assemble(api).objectives(owner)` with the IDs saved for **that owner**. For a detail view also POST `{ objectiveId }` to `/api/v1/objectives/objective/get` and check `objective.id`, `objective.commodoreId` and `objective.title`. A title in the transcript alone can mask a missing board.
 
