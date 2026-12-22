@@ -13,7 +13,6 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -30,10 +29,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -92,7 +89,6 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleEntry
@@ -113,13 +109,13 @@ private fun isSystemReducedMotion(context: Context): Boolean = runCatching {
 }.getOrDefault(false)
 
 /**
- * Read-only native Objectives browser aligned with `MobileCommandBoard` (`command-board.tsx:2393`)
+ * Native Objectives browser aligned with `MobileCommandBoard` (`command-board.tsx:2393`)
  * and `MobileObjectiveDetail` (`mobile.tsx`).
  *
  * Entry modes:
  * - **All Objectives board (`initialSelection == null`)**: queries all active objectives across
- *   [commodores] with bounded concurrency, displays Commodore filter chips (default: All) and
- *   4 status count tabs (Not started [default] · In progress · Review · Done).
+ *   [commodores] with bounded concurrency, displays search, filters, a review inbox and
+ *   4 status count tabs (Not started · In progress · Review · Done).
  *   Tapping a row opens Detail by `(commodoreId, objectiveId)`; back returns to List preserving
  *   filter, active tab, and scroll position.
  * - **Direct detail (`initialSelection != null`)**: resolves `initialSelection` directly from
@@ -185,8 +181,35 @@ internal fun ObjectivesBrowserScreen(
     else ObjectivesBoardUiState.Loading(session.sessionKey)
 
   // All navigation, filter, tab, and scroll state preserved across return, rotation, and fold recreation.
-  var selectedCommodoreFilterId by rememberSaveable(session.sessionKey, initialCommodoreFilterId) {
-    mutableStateOf(initialCommodoreFilterId?.trim()?.takeIf(String::isNotEmpty))
+  val returning = remember(session.sessionKey, initialCommodoreFilterId, directDetailMode) {
+    if (!directDetailMode && initialCommodoreFilterId == null) controller.takeReview(session.sessionKey) else null
+  }
+  var filters by rememberSaveable(session.sessionKey, initialCommodoreFilterId, stateSaver = BoardFilterSaver) {
+    val initial = initialCommodoreFilterId?.trim()?.takeIf { it.isNotEmpty() }
+    mutableStateOf(returning?.filters ?: BoardFilters(owners = setOfNotNull(initial)))
+  }
+  var inbox by rememberSaveable(session.sessionKey) { mutableStateOf(returning != null) }
+  var cursor by rememberSaveable(session.sessionKey, stateSaver = ReviewCursorSaver) {
+    mutableStateOf(returning?.cursor)
+  }
+  val inboxState = rememberSaveable(session.sessionKey, saver = LazyListState.Saver) { LazyListState() }
+  var reload by remember(session) { mutableIntStateOf(0) }
+  val refresh = {
+    reload++
+    controller.refresh()
+  }
+  val content = boardState as? ObjectivesBoardUiState.Content
+  val loaded = content != null || boardState is ObjectivesBoardUiState.Empty
+  val items = content?.aggregate?.allObjectives.orEmpty()
+  val questions = rememberBoardQuestions(session, if (directDetailMode || !loaded) emptyList() else targetCommodoreIds, reload)
+  val activity = rememberBoardActivity(session, items, reload)
+  val busy = remember(activity) { activity.filter { it.busy }.mapTo(mutableSetOf()) { it.sessionId } }
+  val today = rememberBoardDate()
+  val projection = remember(items, questions, commodoreNames, filters, today, activity) {
+    projectBoard(
+      items, questions.byOwner.values.flatten(), commodoreNames, filters, today,
+      activity.filter { it.attentionPending }.mapTo(mutableSetOf()) { it.sessionId },
+    )
   }
   var activeColumnName by rememberSaveable(session.sessionKey) {
     mutableStateOf(ObjectiveBoardColumn.FRESH.name)
@@ -195,18 +218,11 @@ internal fun ObjectivesBrowserScreen(
     mutableStateOf(false)
   }
   // Prefer Review -> In Progress -> Not Started -> Done on initial board load until the user picks a tab.
-  LaunchedEffect(boardState, selectedCommodoreFilterId, userPickedColumn) {
-    if (userPickedColumn) return@LaunchedEffect
-    val content = boardState as? ObjectivesBoardUiState.Content ?: return@LaunchedEffect
-    val filtered = content.aggregate.objectivesFor(selectedCommodoreFilterId)
-    val preferred = when {
-      filtered.any { it.boardColumn == ObjectiveBoardColumn.REVIEW } -> ObjectiveBoardColumn.REVIEW
-      filtered.any { it.boardColumn == ObjectiveBoardColumn.ACTIVE } -> ObjectiveBoardColumn.ACTIVE
-      filtered.any { it.boardColumn == ObjectiveBoardColumn.FRESH } -> ObjectiveBoardColumn.FRESH
-      filtered.any { it.boardColumn == ObjectiveBoardColumn.DONE } -> ObjectiveBoardColumn.DONE
-      else -> ObjectiveBoardColumn.FRESH
-    }
-    activeColumnName = preferred.name
+  LaunchedEffect(projection.columns, userPickedColumn) {
+    if (userPickedColumn || !loaded) return@LaunchedEffect
+    activeColumnName = listOf(
+      ObjectiveBoardColumn.REVIEW, ObjectiveBoardColumn.ACTIVE, ObjectiveBoardColumn.FRESH, ObjectiveBoardColumn.DONE,
+    ).firstOrNull { it in projection.columns }?.name ?: ObjectiveBoardColumn.FRESH.name
   }
   var selectedDetailCommodoreId by rememberSaveable(session.sessionKey, initialSelection?.commodoreId) {
     mutableStateOf(initialSelection?.commodoreId?.trim()?.takeIf(String::isNotEmpty))
@@ -218,12 +234,8 @@ internal fun ObjectivesBrowserScreen(
   var lastFocusedObjectiveId by rememberSaveable(session.sessionKey) { mutableStateOf<String?>(null) }
   var pendingFocusRestore by rememberSaveable(session.sessionKey) { mutableStateOf(false) }
 
-  // Clear filter if the filtered commodore disappears from the roster.
-  LaunchedEffect(selectedCommodoreFilterId, targetCommodoreIds) {
-    val current = selectedCommodoreFilterId
-    if (current != null && !directDetailMode && current !in targetCommodoreIds) {
-      selectedCommodoreFilterId = null
-    }
+  LaunchedEffect(targetCommodoreIds, loaded) {
+    if (!directDetailMode && loaded) filters = filters.copy(owners = filters.owners.intersect(targetCommodoreIds.toSet()))
   }
 
   val activeColumn = remember(activeColumnName) {
@@ -244,7 +256,11 @@ internal fun ObjectivesBrowserScreen(
   }
 
   val handleBack: () -> Unit = {
-    if (!directDetailMode && activeSelection != null) {
+    if (cursor != null && !directDetailMode) {
+      cursor = null
+    } else if (inbox && !directDetailMode) {
+      inbox = false
+    } else if (!directDetailMode && activeSelection != null) {
       lastFocusedCommodoreId = activeSelection.commodoreId
       lastFocusedObjectiveId = activeSelection.objectiveId
       pendingFocusRestore = true
@@ -256,6 +272,35 @@ internal fun ObjectivesBrowserScreen(
   }
 
   BackHandler(onBack = handleBack)
+
+  val review = cursor
+  if (review != null && loaded && !directDetailMode) {
+    BoardReviewScreen(
+      cursor = review,
+      reviews = projection.reviews,
+      ready = questions.loaded && !isMutating,
+      failedOwners = if (review.key.startsWith("ask:")) questions.failures
+        else content?.aggregate?.failedCommodoreIds.orEmpty(),
+      names = commodoreNames,
+      theaterNames = theaterNames,
+      strings = strings,
+      session = session,
+      controller = controller,
+      reducedMotion = reducedMotion,
+      isMutating = isMutating,
+      busy = busy,
+      refresh = refresh,
+      onSelect = { cursor = it },
+      onTalk = onTalkToCommodore?.let { talk ->
+        { owner ->
+          controller.rememberReview(session.sessionKey, ReviewReturn(filters, review))
+          talk(owner)
+        }
+      },
+      modifier = modifier,
+    )
+    return
+  }
 
   AnimatedContent(
     targetState = activeSelection,
@@ -282,20 +327,32 @@ internal fun ObjectivesBrowserScreen(
         commodoreNames = commodoreNames,
         theaterNames = theaterNames,
         avatarLooks = avatarLooks,
-        selectedCommodoreFilterId = selectedCommodoreFilterId,
+        filters = filters,
+        projection = projection,
+        questions = questions,
+        today = today,
+        inbox = inbox,
+        inboxState = inboxState,
+        onInbox = { inbox = !inbox },
+        onReview = { index -> cursor = ReviewCursor(projection.reviews.map { it.key }, index) },
         activeColumn = activeColumn,
         listStates = listStates,
         strings = strings,
         reducedMotion = reducedMotion,
         restoreFocusKey = restoreFocusKey,
         onFocusRestored = { pendingFocusRestore = false },
-        onSelectCommodoreFilter = { selectedCommodoreFilterId = it },
+        onFilters = {
+          filters = it
+          userPickedColumn = false
+          listStates.values.forEach { list -> list.requestScrollToItem(0) }
+          inboxState.requestScrollToItem(0)
+        },
         onSelectColumn = {
           userPickedColumn = true
           activeColumnName = it.name
         },
-        onBack = onBack,
-        onRefresh = controller::refresh,
+        onBack = handleBack,
+        onRefresh = refresh,
         onRetry = controller::retry,
         onSelectObjective = { key ->
           lastFocusedCommodoreId = key.commodoreId
@@ -303,7 +360,7 @@ internal fun ObjectivesBrowserScreen(
           selectedDetailCommodoreId = key.commodoreId
           selectedDetailObjectiveId = key.objectiveId
         },
-        onArchiveRecord = onArchiveRecord,
+        onArchiveRecord = onArchiveRecord?.takeIf { controller.canWrite(session) },
         canCreate = controller.canWrite(session),
         isMutating = isMutating,
         onCreateObjective = { commodoreId, theaterId, title, note, createdId ->
@@ -404,13 +461,14 @@ internal fun ObjectivesBrowserScreen(
           (boardState as? ObjectivesBoardUiState.Content)?.isRefreshing == true
         },
         onBack = handleBack,
-        onRefresh = if (needsDirectFallback) ({ directFallbackReloadTick += 1 }) else controller::refresh,
+        onRefresh = if (needsDirectFallback) ({ directFallbackReloadTick += 1 }) else refresh,
         onRetry = if (needsDirectFallback) ({ directFallbackReloadTick += 1 }) else controller::retry,
-        onArchiveStandalone = if (isFallbackReadOnly) null else onArchiveStandalone,
+        onArchiveStandalone = if (isFallbackReadOnly || !controller.canWrite(session)) null else onArchiveStandalone,
         session = if (isFallbackReadOnly) null else session,
         readSession = session,
         boardController = if (isFallbackReadOnly) null else controller,
         isMutating = if (isFallbackReadOnly) false else isMutating,
+        busy = selection.objectiveId in busy,
         waitingSession = if (isFallbackReadOnly) null else session,
         onTalkToCommodore = if (!isFallbackReadOnly && owner != null) onTalkToCommodore?.let { talk -> { talk(selection.commodoreId) } } else null,
       )
@@ -450,14 +508,21 @@ private fun AllObjectivesListScreen(
   commodoreNames: Map<String, String>,
   theaterNames: Map<String, String>,
   avatarLooks: Map<String, AvatarLook>,
-  selectedCommodoreFilterId: String?,
+  filters: BoardFilters,
+  projection: BoardProjection,
+  questions: BoardQuestions,
+  today: String,
+  inbox: Boolean,
+  inboxState: LazyListState,
+  onInbox: () -> Unit,
+  onReview: (Int) -> Unit,
   activeColumn: ObjectiveBoardColumn,
   listStates: Map<ObjectiveBoardColumn, LazyListState>,
   strings: ObjectivesStrings,
   reducedMotion: Boolean,
   restoreFocusKey: ObjectiveSelectionKey?,
   onFocusRestored: () -> Unit,
-  onSelectCommodoreFilter: (String?) -> Unit,
+  onFilters: (BoardFilters) -> Unit,
   onSelectColumn: (ObjectiveBoardColumn) -> Unit,
   onBack: () -> Unit,
   onRefresh: () -> Unit,
@@ -497,7 +562,7 @@ private fun AllObjectivesListScreen(
         },
         title = {
           Text(
-            text = strings.flowTitle,
+            text = if (inbox) strings.inboxTitle else strings.flowTitle,
             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -570,79 +635,26 @@ private fun AllObjectivesListScreen(
           onAction = onRetry,
         )
       }
-      is ObjectivesBoardUiState.Empty -> {
-        PullToRefreshBox(
-          isRefreshing = boardState.isRefreshing,
-          onRefresh = onRefresh,
-          modifier = Modifier
-            .fillMaxSize()
-            .padding(innerPadding),
-        ) {
-          Column(
-            modifier = Modifier
-              .fillMaxSize()
-              .padding(horizontal = 24.dp),
-            verticalArrangement = Arrangement.Center,
-            horizontalAlignment = Alignment.CenterHorizontally,
-          ) {
-            if (boardState.inlineError != null) {
-              InlineErrorBanner(
-                message = strings.describeError(boardState.inlineError),
-                retryLabel = strings.retry,
-                onRetry = onRefresh,
-              )
-              Spacer(modifier = Modifier.height(16.dp))
-            }
-            Text(
-              text = strings.emptyTitle,
-              style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium),
-              color = MaterialTheme.colorScheme.onSurface,
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-            Text(
-              text = strings.emptyBody,
-              style = MaterialTheme.typography.bodyMedium,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(modifier = Modifier.height(16.dp))
-            OutlinedButton(
-              onClick = onRefresh,
-              shape = RoundedCornerShape(12.dp),
-              modifier = Modifier.heightIn(min = 48.dp),
-            ) {
-              Text(strings.refreshAria)
-            }
+      is ObjectivesBoardUiState.Empty, is ObjectivesBoardUiState.Content -> {
+        val itemsByColumn = projection.columns
+        val content = boardState as? ObjectivesBoardUiState.Content
+        val inlineError = content?.inlineError ?: (boardState as? ObjectivesBoardUiState.Empty)?.inlineError
+        Column(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+          BoardFilterBar(
+            filters, commodores, if (inbox) projection.reviewCounts else projection.ownerCounts,
+            avatarLooks, strings, projection.reviews.size, inbox, onInbox, onFilters,
+          )
+          if (questions.failures.isNotEmpty()) {
+            InlineErrorBanner(strings.askLoadError, strings.retry, onRefresh)
           }
-        }
-      }
-      is ObjectivesBoardUiState.Content -> {
-        val totalCount = boardState.aggregate.allObjectives.size
-        val filteredItems = remember(boardState.aggregate, selectedCommodoreFilterId) {
-          boardState.aggregate.objectivesFor(selectedCommodoreFilterId)
-        }
-        val itemsByColumn = remember(filteredItems) {
-          ObjectiveBoardColumn.entries.associateWith { col ->
-            filteredItems.filter { it.boardColumn == col }
-          }
-        }
-
-        Column(
-          modifier = Modifier
-            .fillMaxSize()
-            .padding(innerPadding),
-        ) {
-          // 1. Circular All(count) + Mongle avatar + bottom name filter strip
-          if (commodores.isNotEmpty()) {
-            CommodoreFilterBar(
-              commodores = commodores,
-              avatarLooks = avatarLooks,
-              totalCount = totalCount,
-              selectedCommodoreId = selectedCommodoreFilterId,
-              strings = strings,
-              onSelect = onSelectCommodoreFilter,
+          if (inbox) {
+            ReviewInbox(
+              projection.reviews, filters.search, today, commodoreNames, strings, inboxState,
+              questions.loaded, isRefreshing, onRefresh, onReview,
+              content?.aggregate?.failedCommodoreIds.orEmpty().size, inlineError,
             )
+            return@Column
           }
-
           // 2. 4 status count tabs with Console semantic dots (Not started · In progress · Review · Done).
           val tokens = com.dotobokuri.fleet.nativeapp.ui.LocalFleetTokens.current
           Column(modifier = Modifier.fillMaxWidth()) {
@@ -736,7 +748,7 @@ private fun AllObjectivesListScreen(
 
           // 3. Flat seamless list with hairline dividers + pull-to-refresh + partial failure banner
           PullToRefreshBox(
-            isRefreshing = boardState.isRefreshing,
+            isRefreshing = isRefreshing,
             onRefresh = onRefresh,
             modifier = Modifier
               .weight(1f)
@@ -761,7 +773,7 @@ private fun AllObjectivesListScreen(
             ) { column ->
               val columnItems = itemsByColumn[column].orEmpty()
               val tabListState = listStates.getValue(column)
-              val failedCount = boardState.aggregate.failedCommodoreIds.size
+              val failedCount = content?.aggregate?.failedCommodoreIds.orEmpty().size
 
               LazyColumn(
                 state = tabListState,
@@ -779,11 +791,11 @@ private fun AllObjectivesListScreen(
                       )
                     }
                   }
-                } else if (boardState.inlineError != null) {
+                } else if (inlineError != null) {
                   item(key = "__inline_error__") {
                     Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
                       InlineErrorBanner(
-                        message = strings.describeError(boardState.inlineError),
+                        message = strings.describeError(inlineError),
                         retryLabel = strings.retry,
                         onRetry = onRefresh,
                       )
@@ -800,7 +812,11 @@ private fun AllObjectivesListScreen(
                       contentAlignment = Alignment.Center,
                     ) {
                       Text(
-                        text = strings.tabEmpty(column),
+                        text = when {
+                          filters != BoardFilters() -> strings.noMatches
+                          boardState is ObjectivesBoardUiState.Empty -> strings.emptyTitle
+                          else -> strings.tabEmpty(column)
+                        },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                       )
@@ -820,6 +836,7 @@ private fun AllObjectivesListScreen(
                       }
                     }
                     ObjectiveFlatRow(
+                      search = filters.search,
                       objective = objective,
                       commodore = commodoresById[objective.commodoreId],
                       commodoreName = commodoreNames[objective.commodoreId] ?: strings.blockedCommodoreDeletedTitle,
@@ -844,7 +861,7 @@ private fun AllObjectivesListScreen(
   if (showCreateDialog && onCreateObjective != null && creatableCommodores.isNotEmpty()) {
     CreateObjectiveDialog(
       commodores = creatableCommodores,
-      initialCommodoreId = selectedCommodoreFilterId,
+      initialCommodoreId = filters.owners.singleOrNull(),
       strings = strings,
       onDismiss = { showCreateDialog = false },
       onSubmit = { commodoreId, theaterId, title, note, createdId ->
@@ -856,121 +873,8 @@ private fun AllObjectivesListScreen(
 }
 
 @Composable
-private fun CommodoreFilterBar(
-  commodores: List<CommodoreItem>,
-  avatarLooks: Map<String, AvatarLook>,
-  totalCount: Int,
-  selectedCommodoreId: String?,
-  strings: ObjectivesStrings,
-  onSelect: (String?) -> Unit,
-) {
-  LazyRow(
-    modifier = Modifier
-      .fillMaxWidth()
-      .semantics { contentDescription = strings.commodoreFilterAria },
-    contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
-    horizontalArrangement = Arrangement.spacedBy(16.dp),
-  ) {
-    item(key = "__all__") {
-      val selected = selectedCommodoreId == null
-      Column(
-        modifier = Modifier
-          .widthIn(min = 48.dp, max = 72.dp)
-          .clip(RoundedCornerShape(12.dp))
-          .selectable(
-            selected = selected,
-            role = Role.Tab,
-            onClick = { onSelect(null) },
-          )
-          .padding(vertical = 2.dp)
-          .semantics(mergeDescendants = true) {
-            contentDescription = "${strings.allCommodoresFilter} $totalCount"
-          },
-        horizontalAlignment = Alignment.CenterHorizontally,
-      ) {
-        Surface(
-          modifier = Modifier.size(44.dp),
-          shape = CircleShape,
-          color = if (selected) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.surfaceVariant,
-        ) {
-          Box(contentAlignment = Alignment.Center) {
-            Text(
-              text = totalCount.toString(),
-              style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-              color = if (selected) MaterialTheme.colorScheme.background else MaterialTheme.colorScheme.onSurfaceVariant,
-              maxLines = 1,
-            )
-          }
-        }
-        Spacer(modifier = Modifier.height(6.dp))
-        Text(
-          text = strings.allCommodoresFilter,
-          style = MaterialTheme.typography.labelMedium.copy(
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-          ),
-          color = if (selected) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.onSurfaceVariant,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-          textAlign = TextAlign.Center,
-        )
-      }
-    }
-    items(
-      items = commodores,
-      key = { it.id },
-    ) { commodore ->
-      val selected = selectedCommodoreId == commodore.id
-      val initial = commodore.name.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "F"
-      Column(
-        modifier = Modifier
-          .widthIn(min = 48.dp, max = 76.dp)
-          .clip(RoundedCornerShape(12.dp))
-          .selectable(
-            selected = selected,
-            role = Role.Tab,
-            onClick = { onSelect(if (selected) null else commodore.id) },
-          )
-          .padding(vertical = 2.dp)
-          .semantics(mergeDescendants = true) {},
-        horizontalAlignment = Alignment.CenterHorizontally,
-      ) {
-        Box(
-          modifier = Modifier
-            .size(44.dp)
-            .clip(CircleShape)
-            .then(
-              if (selected) Modifier.border(2.dp, MaterialTheme.colorScheme.onBackground, CircleShape)
-              else Modifier,
-            ),
-          contentAlignment = Alignment.Center,
-        ) {
-          MongleAvatarView(
-            commodoreId = commodore.id,
-            avatarLooks = avatarLooks,
-            runPhase = commodore.runPhase,
-            runStep = commodore.runStep,
-            fallbackInitial = initial,
-            size = 36.dp,
-          )
-        }
-        Spacer(modifier = Modifier.height(6.dp))
-        Text(
-          text = commodore.name,
-          style = MaterialTheme.typography.labelMedium.copy(
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-          ),
-          color = if (selected) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.onSurfaceVariant,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-          textAlign = TextAlign.Center,
-        )
-      }
-    }
-  }
-}
-
-@Composable
 private fun ObjectiveFlatRow(
+  search: String,
   objective: ObjectiveItem,
   commodore: CommodoreItem?,
   commodoreName: String,
@@ -1037,7 +941,7 @@ private fun ObjectiveFlatRow(
         verticalAlignment = Alignment.Top,
       ) {
         Text(
-          text = objective.title,
+          text = highlightBoardText(objective.title, search),
           style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
           color = tokens.textPrimary,
           maxLines = 2,
@@ -1071,6 +975,16 @@ private fun ObjectiveFlatRow(
             }
           }
         }
+      }
+
+      if (search.isNotEmpty() && objective.note.contains(search, ignoreCase = true)) {
+        Text(
+          highlightBoardText(objective.note.trim(), search),
+          style = MaterialTheme.typography.bodySmall,
+          color = tokens.textSecondary,
+          maxLines = 2,
+          overflow = TextOverflow.Ellipsis,
+        )
       }
 
       // 2. Review turn callout matching Console's left-bar --apex callout
@@ -1166,7 +1080,7 @@ private fun ObjectiveFlatRow(
             size = 20.dp,
           )
           Text(
-            text = affiliation,
+            text = highlightBoardText(affiliation, search),
             style = MaterialTheme.typography.bodySmall,
             color = tokens.textSecondary,
             maxLines = 1,
@@ -1179,7 +1093,7 @@ private fun ObjectiveFlatRow(
 }
 
 @Composable
-private fun InlineErrorBanner(
+internal fun InlineErrorBanner(
   message: String,
   retryLabel: String,
   onRetry: () -> Unit,

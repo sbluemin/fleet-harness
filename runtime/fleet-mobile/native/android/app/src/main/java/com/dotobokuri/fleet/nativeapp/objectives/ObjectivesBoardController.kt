@@ -267,6 +267,18 @@ class ObjectivesBoardController(
   private var blockedReason: ObjectivesBlockReason? = null
   private var awaitingHubReady: Boolean = false
   private var validationCovered = false
+  // Talking to a commodore dismisses the board route. Keep only a one-shot, login-scoped return position.
+  private var reviewReturn: ReviewReturn? = null
+
+  internal fun rememberReview(sessionKey: String, position: ReviewReturn) = synchronized(lock) {
+    if (activeBinding?.sessionKey == sessionKey && !validationCovered && blockedReason == null) {
+      reviewReturn = position
+    }
+  }
+
+  internal fun takeReview(sessionKey: String): ReviewReturn? = synchronized(lock) {
+    if (activeBinding?.sessionKey != sessionKey) null else reviewReturn.also { reviewReturn = null }
+  }
 
   // The old search assembly may still hold this reference during a composition change.
   // Erase snapshots and invalidate outstanding reads before hiding the provider.
@@ -274,6 +286,7 @@ class ObjectivesBoardController(
     synchronized(lock) {
       val binding = activeBinding ?: return
       if (blockedReason != null || validationCovered) return
+      reviewReturn = null
       validationCovered = true
       cancelAllJobsLocked()
       pendingCoalescedCommodores.clear()
@@ -1170,6 +1183,7 @@ class ObjectivesBoardController(
     pendingCoalescedCommodores.clear()
     hubSubscriptions.values.forEach { it() }
     hubSubscriptions.clear()
+    reviewReturn = null
     blockedReason = reason
     _isMutating.value = false
     _state.value = ObjectivesBoardUiState.Blocked(
@@ -1179,6 +1193,7 @@ class ObjectivesBoardController(
   }
 
   private fun teardownLocked() {
+    reviewReturn = null
     validationCovered = false
     cancelAllJobsLocked()
     pendingCoalescedCommodores.clear()

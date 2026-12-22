@@ -25,6 +25,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Check
@@ -86,6 +87,8 @@ import com.dotobokuri.fleet.nativeapp.connections.ConsoleSessionHandle
 // ── Detail Screen ───────────────────────────────────────────────────────────
 
 private enum class DetailConfirmKind {
+  APPROVE,
+  APPROVE_ALL,
   COMMENCE,
   STOP,
   HAND_OFF,
@@ -127,6 +130,9 @@ internal fun ObjectiveDetailScreen(
   // Reads who is waiting and what they asked; separate from [session] so a read-only detail can show it.
   waitingSession: ConsoleSessionHandle? = session,
   onTalkToCommodore: (() -> Unit)? = null,
+  busy: Boolean = false,
+  reviewHeader: (@Composable () -> Unit)? = null,
+  onSubmission: ((ReviewSubmission) -> Unit)? = null,
 ) {
   val foundObjective = (resolution as? ObjectiveDetailResolution.Found)?.objective
   val fileTransport = readSession ?: session ?: waitingSession
@@ -143,6 +149,7 @@ internal fun ObjectiveDetailScreen(
   var actionError by remember(sessionKey, foundObjective?.id) { mutableStateOf<String?>(null) }
   var actionNotice by remember(sessionKey, foundObjective?.id) { mutableStateOf<String?>(null) }
   var pendingConfirm by remember(sessionKey, foundObjective?.id) { mutableStateOf<DetailConfirmKind?>(null) }
+  var pendingProposals by remember(sessionKey, foundObjective?.id) { mutableStateOf(emptyList<ObjectiveProposalItem>()) }
   var pendingReturnHoldTarget by remember(sessionKey, foundObjective?.id) { mutableStateOf<String?>(null) }
   var pendingDiscardFollowup by remember(sessionKey, foundObjective?.id) { mutableStateOf<ObjectiveFollowupCandidate?>(null) }
   var activeInputDialog by remember(sessionKey, foundObjective?.id) { mutableStateOf<DetailInputKind?>(null) }
@@ -202,13 +209,33 @@ internal fun ObjectiveDetailScreen(
     }
   }
 
+  suspend fun submit(block: suspend () -> Unit) {
+    onSubmission?.invoke(ReviewSubmission.SENDING)
+    try {
+      block()
+      actionError = null
+      pendingConfirm = null
+      onSubmission?.invoke(ReviewSubmission.IDLE)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      if (onSubmission != null && e is ObjectiveActionException && e.reviewGone()) {
+        onSubmission(ReviewSubmission.GONE)
+        boardController?.refresh()
+        return
+      }
+      onSubmission?.invoke(ReviewSubmission.FAILED)
+      throw e
+    }
+  }
+
   fun runMutation(block: suspend () -> Unit) {
     if (isMutating || session == null || boardController == null) return
     actionError = null
     actionNotice = null
     coroutineScope.launch {
       try {
-        block()
+        submit(block)
       } catch (e: CancellationException) {
         throw e
       } catch (e: Throwable) {
@@ -219,7 +246,7 @@ internal fun ObjectiveDetailScreen(
 
   Scaffold(
     containerColor = MaterialTheme.colorScheme.background,
-    topBar = {
+    topBar = reviewHeader ?: {
       CenterAlignedTopAppBar(
         expandedHeight = 56.dp * LocalDensity.current.fontScale.coerceAtLeast(1f),
         colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
@@ -282,6 +309,7 @@ internal fun ObjectiveDetailScreen(
                       )
                       DropdownMenuItem(
                         text = { Text(if (foundObjective.commanderStarted) strings.replanAction else strings.planAction) },
+                        enabled = !busy,
                         onClick = {
                           overflowMenuOpen = false
                           activeInputDialog = DetailInputKind.PLAN
@@ -299,6 +327,7 @@ internal fun ObjectiveDetailScreen(
                       if (foundObjective.awaitingHandoff) {
                         DropdownMenuItem(
                           text = { Text(strings.handOffAction) },
+                          enabled = !busy,
                           onClick = {
                             overflowMenuOpen = false
                             pendingConfirm = DetailConfirmKind.HAND_OFF
@@ -308,6 +337,7 @@ internal fun ObjectiveDetailScreen(
                       if (foundObjective.awaitingReview && foundObjective.criteriaProposals.isEmpty() && !foundObjective.hasPendingEdits) {
                         DropdownMenuItem(
                           text = { Text(strings.completeAction) },
+                          enabled = !busy,
                           onClick = {
                             overflowMenuOpen = false
                             pendingConfirm = DetailConfirmKind.COMPLETE
@@ -318,6 +348,7 @@ internal fun ObjectiveDetailScreen(
                     if (foundObjective.awaitingReview || foundObjective.isDone) {
                       DropdownMenuItem(
                         text = { Text(strings.extendAction) },
+                        enabled = !busy,
                         onClick = {
                           overflowMenuOpen = false
                           activeInputDialog = DetailInputKind.EXTEND
@@ -327,6 +358,7 @@ internal fun ObjectiveDetailScreen(
                     if (foundObjective.isDone) {
                       DropdownMenuItem(
                         text = { Text(strings.reopenAction) },
+                        enabled = !busy,
                         onClick = {
                           overflowMenuOpen = false
                           pendingConfirm = DetailConfirmKind.REOPEN
@@ -462,12 +494,15 @@ internal fun ObjectiveDetailScreen(
               )
             }
 
-            if (actionError != null) {
+            if (actionError != null && pendingConfirm == null) {
               item(key = "action_error") {
                 ActionFeedbackBanner(
                   message = actionError!!,
                   isError = true,
-                  onDismiss = { actionError = null },
+                  onDismiss = {
+                    actionError = null
+                    onSubmission?.invoke(ReviewSubmission.IDLE)
+                  },
                 )
               }
             } else if (actionNotice != null) {
@@ -503,9 +538,8 @@ internal fun ObjectiveDetailScreen(
                   canMutate = canMutate && !objective.isDone,
                   isMutating = isMutating,
                   onApprove = { proposalId ->
-                    runMutation {
-                      boardController!!.approveCriterionProposal(session!!, objective.selectionKey, proposalId)
-                    }
+                    pendingProposals = objective.criteriaProposals.filter { it.id == proposalId }
+                    pendingConfirm = DetailConfirmKind.APPROVE
                   },
                   onReject = { proposalId ->
                     runMutation {
@@ -513,9 +547,8 @@ internal fun ObjectiveDetailScreen(
                     }
                   },
                   onApproveAll = {
-                    runMutation {
-                      boardController!!.approveAllCriterionProposals(session!!, objective.selectionKey)
-                    }
+                    pendingProposals = objective.criteriaProposals
+                    pendingConfirm = DetailConfirmKind.APPROVE_ALL
                   },
                 )
               }
@@ -566,6 +599,7 @@ internal fun ObjectiveDetailScreen(
                   launchAvailable = boardController.isLaunchAvailable(objective.commodoreId),
                   isMutating = isMutating,
                   strings = strings,
+                  busy = busy,
                   onCommence = { pendingConfirm = DetailConfirmKind.COMMENCE },
                   onSteer = { activeInputDialog = DetailInputKind.STEER },
                   onPlan = { activeInputDialog = DetailInputKind.PLAN },
@@ -691,7 +725,21 @@ internal fun ObjectiveDetailScreen(
 
   if (foundObjective != null && pendingConfirm != null) {
     val isResume = foundObjective.commanderStarted && !foundObjective.planning
+    val pendingProposal = pendingProposals.singleOrNull()
     val (dialogTitle, dialogBody, confirmLabel, isDestructive) = when (pendingConfirm!!) {
+      DetailConfirmKind.APPROVE -> Quad(
+        if (strings.isKorean) "기준 제안을 승인할까요?" else "Approve this proposal?",
+        pendingProposal?.text ?: pendingProposal?.reason ?: foundObjective.title,
+        strings.approveProposal,
+        false,
+      )
+      DetailConfirmKind.APPROVE_ALL -> Quad(
+        if (strings.isKorean) "기준 제안을 모두 승인할까요?" else "Approve all proposals?",
+        if (strings.isKorean) "제안 ${foundObjective.criteriaProposals.size}건을 반영합니다."
+        else "Apply ${foundObjective.criteriaProposals.size} proposals.",
+        strings.approveAllProposals,
+        false,
+      )
       DetailConfirmKind.COMMENCE -> Quad(
         strings.commenceConfirmTitle(isResume),
         strings.commenceConfirmMessage(foundObjective.members.size, isResume),
@@ -747,15 +795,32 @@ internal fun ObjectiveDetailScreen(
     var selectedFollowupIds by remember(pendingConfirm, foundObjective.id) {
       mutableStateOf(emptySet<String>())
     }
-    AlertDialog(
-      onDismissRequest = {
+    val blockedByTurn = busy && pendingConfirm in setOf(
+      DetailConfirmKind.COMMENCE, DetailConfirmKind.HAND_OFF, DetailConfirmKind.COMPLETE, DetailConfirmKind.REOPEN,
+    )
+    val proposalStale = when (pendingConfirm) {
+      DetailConfirmKind.APPROVE -> pendingProposal == null || pendingProposal !in foundObjective.criteriaProposals
+      DetailConfirmKind.APPROVE_ALL -> pendingProposals != foundObjective.criteriaProposals
+      else -> false
+    }
+    var batchId by remember(openFollowups, selectedFollowupIds) { mutableStateOf<String?>(null) }
+    val dismiss = {
+      if (!isMutating) {
         pendingConfirm = null
         pendingDiscardFollowup = null
-      },
+        pendingProposals = emptyList()
+        actionError = null
+        onSubmission?.invoke(ReviewSubmission.IDLE)
+      }
+    }
+    AlertDialog(
+      onDismissRequest = dismiss,
       title = { Text(dialogTitle) },
       text = {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
           Text(dialogBody)
+          if (proposalStale) Text(strings.describeServerErrorCode("unknown_proposal"), color = MaterialTheme.colorScheme.error)
+          actionError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
           if (pendingConfirm == DetailConfirmKind.COMPLETE && openFollowups.isNotEmpty()) {
             Spacer(modifier = Modifier.height(4.dp))
             Text(
@@ -768,7 +833,7 @@ internal fun ObjectiveDetailScreen(
               Row(
                 modifier = Modifier
                   .fillMaxWidth()
-                  .clickable {
+                  .clickable(enabled = !isMutating) {
                     selectedFollowupIds = if (checked) {
                       selectedFollowupIds - candidate.id
                     } else {
@@ -781,6 +846,7 @@ internal fun ObjectiveDetailScreen(
               ) {
                 androidx.compose.material3.Checkbox(
                   checked = checked,
+                  enabled = !isMutating,
                   onCheckedChange = { isChecked ->
                     selectedFollowupIds = if (isChecked) {
                       selectedFollowupIds + candidate.id
@@ -802,6 +868,7 @@ internal fun ObjectiveDetailScreen(
       },
       confirmButton = {
         TextButton(
+          enabled = !isMutating && !blockedByTurn && !proposalStale,
           onClick = {
             val kind = pendingConfirm
             val chosenFollowups = if (kind == DetailConfirmKind.COMPLETE) {
@@ -811,8 +878,13 @@ internal fun ObjectiveDetailScreen(
             } else {
               emptyList()
             }
-            pendingConfirm = null
             when (kind) {
+              DetailConfirmKind.APPROVE -> runMutation {
+                boardController!!.approveCriterionProposal(session!!, foundObjective.selectionKey, pendingProposal!!.id)
+              }
+              DetailConfirmKind.APPROVE_ALL -> runMutation {
+                boardController!!.approveAllCriterionProposals(session!!, foundObjective.selectionKey)
+              }
               DetailConfirmKind.COMMENCE -> runMutation {
                 val failed = boardController!!.commenceObjective(session!!, foundObjective.selectionKey)
                 if (failed.isNotEmpty()) {
@@ -826,7 +898,7 @@ internal fun ObjectiveDetailScreen(
                 boardController!!.handOffObjective(session!!, foundObjective.selectionKey)
               }
               DetailConfirmKind.COMPLETE -> runMutation {
-                val batchId = if (chosenFollowups.isNotEmpty()) java.util.UUID.randomUUID().toString() else null
+                if (chosenFollowups.isNotEmpty() && batchId == null) batchId = java.util.UUID.randomUUID().toString()
                 boardController!!.completeObjective(
                   session!!,
                   foundObjective.selectionKey,
@@ -839,6 +911,7 @@ internal fun ObjectiveDetailScreen(
               }
               DetailConfirmKind.ARCHIVE -> {
                 if (onArchiveStandalone != null) {
+                  pendingConfirm = null
                   onArchiveStandalone(foundObjective)
                 } else {
                   runMutation {
@@ -849,7 +922,6 @@ internal fun ObjectiveDetailScreen(
               }
               DetailConfirmKind.RETURN_HOLD -> {
                 val holdTarget = pendingReturnHoldTarget
-                pendingReturnHoldTarget = null
                 if (holdTarget != null) {
                   runMutation {
                     boardController!!.returnPersonHold(session!!, foundObjective.selectionKey, holdTarget)
@@ -858,7 +930,6 @@ internal fun ObjectiveDetailScreen(
               }
               DetailConfirmKind.DISCARD_FOLLOWUP -> {
                 val candidate = pendingDiscardFollowup
-                pendingDiscardFollowup = null
                 val stillOpen = canMutate &&
                   candidate != null &&
                   session != null &&
@@ -888,10 +959,8 @@ internal fun ObjectiveDetailScreen(
       },
       dismissButton = {
         TextButton(
-          onClick = {
-            pendingConfirm = null
-            pendingDiscardFollowup = null
-          },
+          enabled = !isMutating,
+          onClick = dismiss,
         ) {
           Text(strings.cancelButton)
         }
@@ -900,32 +969,41 @@ internal fun ObjectiveDetailScreen(
   }
 
   if (foundObjective != null && activeInputDialog != null && session != null && boardController != null) {
+    val dismissInput: () -> Unit = {
+      activeInputDialog = null
+      onSubmission?.invoke(ReviewSubmission.IDLE)
+    }
     when (activeInputDialog!!) {
       DetailInputKind.EDIT -> ObjectiveEditDialog(
         initialTitle = foundObjective.title,
         initialNote = foundObjective.note,
         initialToday = foundObjective.today,
+        busy = busy,
         strings = strings,
-        onDismiss = { activeInputDialog = null },
+        onDismiss = dismissInput,
         onSave = { title, note, today ->
-          boardController.patchObjective(session, foundObjective.selectionKey, title = title, note = note, today = today)
+          submit {
+            boardController.patchObjective(
+              session, foundObjective.selectionKey, title = title, note = note,
+              today = today.takeIf { it != foundObjective.today },
+            )
+          }
           activeInputDialog = null
-          actionError = null
           actionNotice = strings.actionCompletedNotice
         },
       )
       DetailInputKind.PLAN -> ObjectiveContextDialog(
         title = strings.planDialogTitle,
+        busy = busy,
         actionLabel = if (foundObjective.commanderStarted) strings.replanAction else strings.planAction,
         placeholder = strings.planContextPlaceholder,
         initialText = foundObjective.planRequest.orEmpty(),
         required = false,
         strings = strings,
-        onDismiss = { activeInputDialog = null },
+        onDismiss = dismissInput,
         onSubmit = { context ->
-          boardController.requestPlan(session, foundObjective.selectionKey, context = context)
+          submit { boardController.requestPlan(session, foundObjective.selectionKey, context = context) }
           activeInputDialog = null
-          actionError = null
           actionNotice = strings.actionCompletedNotice
         },
       )
@@ -936,26 +1014,25 @@ internal fun ObjectiveDetailScreen(
         initialText = "",
         required = false,
         strings = strings,
-        onDismiss = { activeInputDialog = null },
+        onDismiss = dismissInput,
         onSubmit = { context ->
-          boardController.steerObjective(session, foundObjective.selectionKey, context = context)
+          submit { boardController.steerObjective(session, foundObjective.selectionKey, context = context) }
           activeInputDialog = null
-          actionError = null
           actionNotice = strings.actionCompletedNotice
         },
       )
       DetailInputKind.EXTEND -> ObjectiveContextDialog(
         title = strings.extendDialogTitle,
+        busy = busy,
         actionLabel = strings.extendAction,
         placeholder = strings.extendContextPlaceholder,
         initialText = "",
         required = true,
         strings = strings,
-        onDismiss = { activeInputDialog = null },
+        onDismiss = dismissInput,
         onSubmit = { context ->
-          boardController.extendObjective(session, foundObjective.selectionKey, context = context)
+          submit { boardController.extendObjective(session, foundObjective.selectionKey, context = context) }
           activeInputDialog = null
-          actionError = null
           actionNotice = strings.actionCompletedNotice
         },
       )
@@ -1697,6 +1774,7 @@ private fun DetailActionBar(
   launchAvailable: Boolean,
   isMutating: Boolean,
   strings: ObjectivesStrings,
+  busy: Boolean,
   onCommence: () -> Unit,
   onSteer: () -> Unit,
   onPlan: () -> Unit,
@@ -1732,7 +1810,7 @@ private fun DetailActionBar(
         if (!objective.awaitingReview) {
           Button(
             onClick = onCommence,
-            enabled = !isMutating && commenceBlockedReason == null,
+            enabled = !isMutating && !busy && commenceBlockedReason == null,
           ) {
             Text(if (isResume) strings.resumeAction else strings.commenceAction)
           }
@@ -1747,14 +1825,14 @@ private fun DetailActionBar(
         }
         OutlinedButton(
           onClick = onPlan,
-          enabled = !isMutating && launchAvailable,
+          enabled = !isMutating && !busy && launchAvailable,
         ) {
           Text(if (objective.commanderStarted) strings.replanAction else strings.planAction)
         }
         if (objective.awaitingHandoff) {
           OutlinedButton(
             onClick = onHandOff,
-            enabled = !isMutating,
+            enabled = !isMutating && !busy,
           ) {
             Text(strings.handOffAction)
           }
@@ -1762,7 +1840,7 @@ private fun DetailActionBar(
         if (objective.awaitingReview) {
           Button(
             onClick = onComplete,
-            enabled = !isMutating && completeBlockedReason == null,
+            enabled = !isMutating && !busy && completeBlockedReason == null,
           ) {
             Text(strings.completeAction)
           }
@@ -1782,7 +1860,7 @@ private fun DetailActionBar(
       if (objective.awaitingReview || objective.isDone) {
         OutlinedButton(
           onClick = onExtend,
-          enabled = !isMutating && launchAvailable,
+          enabled = !isMutating && !busy && launchAvailable,
         ) {
           Text(strings.extendAction)
         }
@@ -1998,6 +2076,7 @@ private fun ObjectiveEditDialog(
   initialTitle: String,
   initialNote: String,
   initialToday: Boolean,
+  busy: Boolean,
   strings: ObjectivesStrings,
   onDismiss: () -> Unit,
   onSave: suspend (title: String, note: String, today: Boolean) -> Unit,
@@ -2008,7 +2087,7 @@ private fun ObjectiveEditDialog(
   var submitting by remember { mutableStateOf(false) }
   var errorText by remember { mutableStateOf<String?>(null) }
   val scope = rememberCoroutineScope()
-  val canSave = !submitting && title.trim().isNotEmpty()
+  val canSave = !submitting && title.trim().isNotEmpty() && (!busy || today == initialToday)
 
   AlertDialog(
     onDismissRequest = { if (!submitting) onDismiss() },
@@ -2044,7 +2123,7 @@ private fun ObjectiveEditDialog(
           Switch(
             checked = today,
             onCheckedChange = { today = it },
-            enabled = !submitting,
+            enabled = !submitting && !busy,
           )
         }
         if (errorText != null) {
@@ -2093,6 +2172,7 @@ private fun ObjectiveContextDialog(
   placeholder: String,
   initialText: String,
   required: Boolean,
+  busy: Boolean = false,
   strings: ObjectivesStrings,
   onDismiss: () -> Unit,
   onSubmit: suspend (context: String) -> Unit,
@@ -2101,7 +2181,7 @@ private fun ObjectiveContextDialog(
   var submitting by remember { mutableStateOf(false) }
   var errorText by remember { mutableStateOf<String?>(null) }
   val scope = rememberCoroutineScope()
-  val canSubmit = !submitting && (!required || text.trim().isNotEmpty())
+  val canSubmit = !submitting && !busy && (!required || text.trim().isNotEmpty())
 
   AlertDialog(
     onDismissRequest = { if (!submitting) onDismiss() },

@@ -80,6 +80,12 @@ data class ObjectivesStrings(
   val affiliationSeparator: String,
   val membersCount: (Int) -> String,
 ) {
+  val inboxTitle get() = if (isKorean) "검토 대기함" else "Review inbox"
+  val askLoadError get() = if (isKorean) "일부 질문을 불러오지 못했습니다." else "Some questions couldn’t be loaded."
+  val noMatches get() = if (isKorean) "조건에 맞는 목표가 없습니다." else "No matching objectives."
+  val talkToOwner get() = if (isKorean) "사령관과 대화" else "Open commodore chat"
+  val toList get() = if (isKorean) "목록으로" else "Back to list"
+
   fun columnLabel(column: ObjectiveBoardColumn): String = when (column) {
     ObjectiveBoardColumn.FRESH -> tabFresh
     ObjectiveBoardColumn.ACTIVE -> tabActive

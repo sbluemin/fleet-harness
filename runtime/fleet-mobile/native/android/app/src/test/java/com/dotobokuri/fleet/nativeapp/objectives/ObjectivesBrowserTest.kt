@@ -221,6 +221,57 @@ class ObjectivesBrowserTest {
   }
 
   @Test
+  fun reviewInboxSharesFilterCountsAndResumesAfterConcurrentDecisions() {
+    val first = ObjectivesResponseParser.parseStateResponse(stateResponse(
+      objectiveJson("late").put("dueDate", "2026-04-01"),
+      objectiveJson("held", awaitingReview = true, personHoldTarget = "review"),
+      objectiveJson("review", awaitingReview = true).put("dueDate", "2026-04-04"),
+      objectiveJson("waiting"),
+      objectiveJson("done", doneAt = 99L).put("dueDate", "2026-04-01"),
+    ).body, "c1").objectives
+    val second = ObjectivesResponseParser.parseStateResponse(stateResponse(
+      objectiveJson("other", commodoreId = "c2", awaitingReview = true).put("dueDate", "2026-03-30"),
+    ).body, "c2").objectives
+    val asks = parseBoardAsks(
+      """
+        {"commodoreId":"c1","asks":{"objectives":{"hidden":{"title":"Archive title"}}},"state":{"asks":[
+          {"id":"b","at":2,"questions":[{"text":"Where?"},{"text":"Publish?"}]},
+          {"id":"a","at":2,"objectiveId":"review","questions":[{"text":"When?"}]},
+          {"id":"old","at":1,"objectiveId":"hidden","questions":[{"text":"What?"}]},
+          {"id":"settled","at":0,"settled":{}}
+        ]}}
+      """.trimIndent(), "c1",
+    )
+    fun board(filters: BoardFilters) = projectBoard(
+      first + second + first.first(), asks, mapOf("c1" to "Sky", "c2" to "Moon"),
+      filters, "2026-04-04", setOf("waiting"),
+    )
+    val all = board(BoardFilters(onlyAttention = true))
+    val keys = all.reviews.map { it.key }
+    assertEquals(listOf(
+      "ask:c1:old", "ask:c1:a", "ask:c1:b", "objective:held", "objective:other", "objective:late", "objective:review",
+    ), keys)
+    assertEquals(mapOf("c1" to 6, "c2" to 1), all.reviewCounts)
+    assertTrue(all.columns.values.flatten().any { it.id == "waiting" })
+    assertEquals("ask:c1:b", board(BoardFilters(query = " PUBLISH ")).reviews.single().key)
+    assertEquals("ask:c1:old", board(BoardFilters(query = "archive")).reviews.single().key)
+    assertEquals("ask:c1:a", board(BoardFilters(query = "objective review")).reviews.first().key)
+    val due = board(BoardFilters(owners = setOf("c1"), onlyDue = true))
+    assertEquals(listOf("objective:late", "objective:review"), due.reviews.map { it.key })
+    assertEquals(1, due.ownerCounts["c2"])
+    assertEquals(listOf("objective:other", "objective:late"), board(BoardFilters(onlyOverdue = true)).reviews.map { it.key })
+
+    val position = ReviewCursor(keys, keys.lastIndex)
+    assertEquals(keys.last(), position.resume(keys.toSet()))
+    assertEquals("ask:c1:b", position.resume(setOf("objective:late", "ask:c1:b")))
+    assertNull(position.resume(setOf(keys.last()), skipCurrent = true))
+    assertTrue(ObjectiveActionException("not_held", 409).reviewGone())
+    assertFalse(ObjectiveActionException("objective_busy", 409).reviewGone())
+    assertFalse(ObjectiveActionException("followup_changed", 409).reviewGone())
+    assertTrue(first[1].reviewClearedBy(first[1].copy(hasLivePersonHold = false)))
+  }
+
+  @Test
   fun accessGateAnd401Or403ImmediatelyBlockAndClearBoardAndDetail() {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
     val fetchCount = AtomicInteger(0)
