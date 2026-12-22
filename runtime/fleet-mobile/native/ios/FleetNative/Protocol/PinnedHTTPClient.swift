@@ -283,6 +283,25 @@ final class PinnedHTTPClient: @unchecked Sendable {
     return ConsoleJSONResponse(status: response.statusCode, body: response.body)
   }
 
+  func remoteControlRead(endpoint: ConsoleEndpoint, route: RemoteControlReadRoute,
+                         request: RequestLifetime) async throws -> ConsoleJSONResponse {
+    let response = try await performRequest(endpoint: endpoint, method: "GET", path: route.rawValue,
+      includeOrigin: true, body: nil, request: request)
+    if response.statusCode == 401 { throw authenticationFailure(response.body) }
+    return ConsoleJSONResponse(status: response.statusCode, body: response.body)
+  }
+
+  /// One still of the host's screen. It exists only in this response: the raw socket below has no URL cache.
+  func screenShareFrame(endpoint: ConsoleEndpoint, target: String, afterSeq: Int,
+                        request: RequestLifetime) async throws -> ScreenShareFrameResult {
+    guard let path = Self.screenSharePath(target: target, afterSeq: afterSeq) else { throw ConsoleClientError.invalidRequest }
+    let response = try await performRequest(endpoint: endpoint, method: "GET", path: path, includeOrigin: true, body: nil,
+      accept: "image/jpeg", maxBodyBytes: Self.maxScreenShareBytes, timeoutSeconds: Self.screenShareTimeoutSeconds,
+      request: request)
+    if response.statusCode == 401 { throw authenticationFailure(response.body) }
+    return try Self.screenShareFrame(from: response)
+  }
+
   func agentRead(endpoint: ConsoleEndpoint, route: AgentReadRoute, request: RequestLifetime) async throws -> ConsoleJSONResponse {
     let response = try await performRequest(endpoint: endpoint, method: "GET", path: route.path,
       includeOrigin: true, body: nil, maxBodyBytes: Self.maxBodyBytes(for: route), request: request)

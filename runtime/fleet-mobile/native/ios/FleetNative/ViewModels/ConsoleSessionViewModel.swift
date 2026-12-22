@@ -333,6 +333,7 @@ final class ConsoleSessionViewModel: ObservableObject {
       if grade == .full {
         attentionBridge.attach(to: handle.conversationEvents)
         attentionBridge.syncRosterOwners(rows.map(\.id))
+        handle.remoteControl.attach(to: handle.conversationEvents)
       }
       let objectiveStore: ObjectiveBrowserStore?
       if grade == .full && handle.isValid {

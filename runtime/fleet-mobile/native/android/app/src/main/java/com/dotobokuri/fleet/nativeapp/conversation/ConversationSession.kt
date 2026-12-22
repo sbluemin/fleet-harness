@@ -13,6 +13,10 @@ import com.dotobokuri.fleet.nativeapp.presence.PresenceProtocol
 import com.dotobokuri.fleet.nativeapp.settings.SettingsModelsSignal
 import com.dotobokuri.fleet.nativeapp.taskforce.TaskForceEvent
 import com.dotobokuri.fleet.nativeapp.taskforce.TaskForceException
+import com.dotobokuri.fleet.nativeapp.connections.ConsoleEntry
+import com.dotobokuri.fleet.nativeapp.remote.RemoteFeed
+import com.dotobokuri.fleet.nativeapp.remote.RemoteState
+import com.dotobokuri.fleet.nativeapp.remote.decode
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -141,6 +145,8 @@ internal fun archiveChange(data: JSONObject?): ArchiveFrame? {
   return ArchiveFrame(ArchiveSocketSignal.ArchiveChanged(revision, total.toInt()))
 }
 
+internal class RemoteFrame(val feed: RemoteFeed, val state: RemoteState) : ConversationEvent
+
 internal class PhoneHandoffFrame(val handoff: ObjectiveHandoff) : ConversationEvent
 
 internal class AdmiralFrame(val data: JSONObject?, val enabled: Boolean? = null) : ConversationEvent
@@ -156,7 +162,7 @@ internal fun commodoreFrame(data: JSONObject): ConversationEvent? {
 
 // The session hub is the only collector. Every attempt requires a new ticket.
 internal fun ConsoleSessionHandle.commodoreEvents(): Flow<ConversationEvent> = flow {
-  if (accessGrade != "full") throw FleetException(FleetErrorCode.ACCESS_DENIED)
+  if (!RemoteFeed.USE.allowed(accessGrade)) throw FleetException(FleetErrorCode.ACCESS_DENIED)
   val result = post(ConsoleRoute.EVENTS_TICKET, "{}".encodeToByteArray()).checkedBody()
   val ticket = JSONObject(result).getString("ticket")
   eventFrames(ticket).collect { frame ->
@@ -165,7 +171,14 @@ internal fun ConsoleSessionHandle.commodoreEvents(): Flow<ConversationEvent> = f
       ConsoleEventFrame.Opened -> emit(ConversationEvent.Opened)
       is ConsoleEventFrame.Text -> {
         val envelope = JSONObject(frame.value)
-        when (envelope.optString("event")) {
+        val event = envelope.optString("event")
+        val feed = RemoteFeed.entries.find { it.event == event && it.allowed(accessGrade) }
+        if (feed != null) {
+          val data = envelope.optJSONObject("data") ?: return@collect
+          feed.decode(data, streamed = true)?.let { emit(RemoteFrame(feed, it)) }
+        }
+        if (accessGrade != ConsoleEntry.ACCESS_FULL) return@collect
+        when (event) {
           "admiral" -> envelope.optJSONObject("data")?.let { emit(AdmiralFrame(it)) }
           "settings:experiments" -> {
             val enabled = envelope.optJSONObject("data")?.optJSONObject("experiments")?.opt("admiral")

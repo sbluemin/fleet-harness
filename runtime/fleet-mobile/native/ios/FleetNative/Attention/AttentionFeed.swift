@@ -29,6 +29,8 @@ struct AttentionFeed {
   let uses: [AttentionRequest]
   let approvals: [AttentionRequest]
   let entries: [AttentionFeedEntry]
+  var handoffs: [BrowserHandoff] = []
+  var names = RemoteControlNames(commodores: [], boards: [])
 
   /// Pass an owner only on the sessions screen. Home and More share the entire result.
   func rows(ownerId: String? = nil, now: Int64, english: Bool) -> [AttentionRow] {
@@ -52,7 +54,16 @@ struct AttentionFeed {
       urgent.append(AttentionRow(id: key, title: title ?? computer, detail: title == nil ? review : computer,
         expiresAt: end, destination: .approvals, approvalOwnerId: request.ownerId))
     }
-    var rows = urgent.sorted { ($0.expiresAt ?? 0) < ($1.expiresAt ?? 0) }
+    let strings = RemoteControlStrings(isKorean: !english)
+    for handoff in handoffs where handoff.isLive(at: now) && (ownerId == nil || handoff.commodoreId == ownerId) {
+      let key = "browser:\(handoff.spaceId)"
+      guard seen.insert(key).inserted else { continue }
+      urgent.append(AttentionRow(id: key, title: handoff.reason, detail: names.source(of: handoff) ?? strings.handoffOnComputer,
+        expiresAt: handoff.expiresAt, destination: .approvals, kind: strings.handoffTitle,
+        approvalOwnerId: handoff.commodoreId, handoffSpaceId: handoff.spaceId))
+    }
+    // The least time left comes first; a handoff without a limit follows every timed one.
+    var rows = urgent.sorted { ($0.expiresAt ?? .max) < ($1.expiresAt ?? .max) }
     for request in approvals where ownerId == nil || request.ownerId == ownerId {
       guard case .description = request.payload else { continue }
       let key = "approval:\(request.id)"

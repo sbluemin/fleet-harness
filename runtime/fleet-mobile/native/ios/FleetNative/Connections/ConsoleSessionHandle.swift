@@ -179,11 +179,14 @@ final class ConsoleSessionHandle: Sendable {
   func invalidate() {
     lifetime.cancel()
     if accessGrade == .full { conversationEvents.handoffs.dismiss() }
+    remoteControl.clear()
   }
   deinit { lifetime.cancel() }
 
   // Multiple windows and all chat screens share this login's single foreground connection.
   private(set) lazy var conversationEvents = CommodoreEventHub(session: self)
+  // Every window shares one frame request per host window; the server keeps one per session.
+  private(set) lazy var remoteControl = RemoteControlStore(transport: self)
 
   // Keep the authenticated origin inside this generation. Frame decoding runs
   // off the main actor; invalidation closes an idle receive as well as an upgrade.
@@ -448,6 +451,26 @@ extension ConsoleSessionHandle: ObjectiveFileTransport {
         mimeType: mimeType,
         request: request
       )
+    }
+  }
+}
+
+extension ConsoleSessionHandle: RemoteControlTransport {
+  func remoteControlRead(_ route: RemoteControlReadRoute) async throws -> ConsoleJSONResponse {
+    guard isValid, !Task.isCancelled else { throw CancellationError() }
+    guard accessGrade == .full || route.monitoringCanRead else { throw ConsoleClientError.monitoringAccessDenied }
+    guard let pinned = client as? PinnedHTTPClient else { throw ConsoleClientError.invalidRequest }
+    return try await perform { request in
+      try await pinned.remoteControlRead(endpoint: endpoint, route: route, request: request)
+    }
+  }
+
+  func screenShareFrame(target: String, afterSeq: Int) async throws -> ScreenShareFrameResult {
+    guard isValid, !Task.isCancelled else { throw CancellationError() }
+    guard accessGrade == .full else { throw ConsoleClientError.monitoringAccessDenied }
+    guard let pinned = client as? PinnedHTTPClient else { throw ConsoleClientError.invalidRequest }
+    return try await perform { request in
+      try await pinned.screenShareFrame(endpoint: endpoint, target: target, afterSeq: afterSeq, request: request)
     }
   }
 }

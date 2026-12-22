@@ -2,6 +2,7 @@ package com.dotobokuri.fleet.nativeapp.attention
 
 import com.dotobokuri.fleet.nativeapp.data.CommodoreItem
 import com.dotobokuri.fleet.nativeapp.ui.home.HomeActiveObjectiveItem
+import com.dotobokuri.fleet.nativeapp.remote.BrowserHandoff
 import java.time.Instant
 import java.time.ZoneId
 
@@ -30,6 +31,7 @@ internal class AttentionProjection(
   commodores: List<CommodoreItem>,
   private val now: Long,
   private val english: Boolean,
+  handoffs: List<BrowserHandoff> = emptyList(),
 ) {
   private val owners = commodores.groupBy { it.id }.mapNotNull { (id, group) ->
     group.singleOrNull()?.let { id to it }
@@ -122,7 +124,24 @@ internal class AttentionProjection(
         )
       },
   )
-  val rows = feed.rows(now = now, english = english)
+  val browserRows = if (!state.isSessionValid || state.accessGrade != AttentionAccessGrade.FULL) emptyList() else
+    handoffs.mapNotNull { handoff ->
+      if (handoff.expiresAt != null && handoff.expiresAt <= now) return@mapNotNull null
+      val owner = handoff.commodoreId?.takeIf { it in owners }
+      val name = handoff.actor ?: handoff.spaceLabel ?: owner?.let(::label)
+      AttentionRow(
+        id = "browser:${handoff.spaceId}",
+        title = handoff.reason,
+        detail = handoff.tabTitle.orEmpty(),
+        expiresAt = handoff.expiresAt,
+        destination = AttentionDestination.Approvals,
+        ownerId = owner,
+        ownerName = name,
+        badgeLabel = if (english) "Browser action needed" else "브라우저 조치 필요",
+        browserHandoff = true,
+      )
+    }
+  val rows = (feed.rows(now = now, english = english) + browserRows).sortedBy { it.expiresAt ?: Long.MAX_VALUE }
   val counts: AttentionCountsSnapshot = run {
     val owners = mutableMapOf<String, Int>()
     var approvals = 0

@@ -67,6 +67,10 @@ struct MobileHomeFeedView<Avatar: View>: View {
             .padding(.bottom, 18)
           }
 
+          ComputerUseStatus()
+            .padding(.horizontal, 16)
+            .padding(.bottom, 12)
+
           if !attentionRows.isEmpty,
              let onOpenAllAttention {
             AttentionHomeSummaryView(
@@ -986,6 +990,8 @@ struct MobileHomeSplitOverviewView<Avatar: View>: View {
 
       ScrollView {
         VStack(alignment: .leading, spacing: 28) {
+          ComputerUseStatus()
+
           if let projection = attentionProjection, projection.counts.total > 0,
              let onSelectAttention, let onOpenAllAttention {
             AttentionInlineList(projection: projection, avatarBook: avatarBook,

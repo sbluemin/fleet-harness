@@ -110,6 +110,11 @@
 		A70000000000000000000010 /* ObjectiveBriefAndRetroViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = B70000000000000000000010 /* ObjectiveBriefAndRetroViews.swift */; };
 		A70000000000000000000009 /* ObjectiveFilesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B70000000000000000000009 /* ObjectiveFilesTests.swift */; };
 		4F309BBE8DA325F7A1329E8B /* AttentionBannerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3822465C706F17B6A0273FEC /* AttentionBannerView.swift */; };
+		A7E1C0000000000000000001 /* RemoteControlModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7E1C0000000000000000001 /* RemoteControlModels.swift */; };
+		A7E1C0000000000000000002 /* RemoteControlTransport.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7E1C0000000000000000002 /* RemoteControlTransport.swift */; };
+		A7E1C0000000000000000003 /* RemoteControlStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7E1C0000000000000000003 /* RemoteControlStore.swift */; };
+		A7E1C0000000000000000004 /* RemoteControlViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7E1C0000000000000000004 /* RemoteControlViews.swift */; };
+		A7E1C0000000000000000005 /* RemoteControlTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7E1C0000000000000000005 /* RemoteControlTests.swift */; };
 		271606822B945D22289C4D74 /* AttentionFeed.swift in Sources */ = {isa = PBXBuildFile; fileRef = 89741BCC27CA7D55982F7BAD /* AttentionFeed.swift */; };
 		45FB9634DBA9E8C01134F403 /* AttentionListViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6560DFE27025E5CDC55AD48E /* AttentionListViews.swift */; };
 		47A000F4BA19A84A6D6B67E4 /* AttentionModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 92326731B5267B41E597A32F /* AttentionModels.swift */; };
@@ -329,6 +334,11 @@
 		B70000000000000000000010 /* ObjectiveBriefAndRetroViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ObjectiveBriefAndRetroViews.swift; sourceTree = "<group>"; };
 		B70000000000000000000009 /* ObjectiveFilesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ObjectiveFilesTests.swift; sourceTree = "<group>"; };
 		3822465C706F17B6A0273FEC /* AttentionBannerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AttentionBannerView.swift; sourceTree = "<group>"; };
+		B7E1C0000000000000000001 /* RemoteControlModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteControlModels.swift; sourceTree = "<group>"; };
+		B7E1C0000000000000000002 /* RemoteControlTransport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteControlTransport.swift; sourceTree = "<group>"; };
+		B7E1C0000000000000000003 /* RemoteControlStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteControlStore.swift; sourceTree = "<group>"; };
+		B7E1C0000000000000000004 /* RemoteControlViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteControlViews.swift; sourceTree = "<group>"; };
+		B7E1C0000000000000000005 /* RemoteControlTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteControlTests.swift; sourceTree = "<group>"; };
 		89741BCC27CA7D55982F7BAD /* AttentionFeed.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AttentionFeed.swift; sourceTree = "<group>"; };
 		6560DFE27025E5CDC55AD48E /* AttentionListViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AttentionListViews.swift; sourceTree = "<group>"; };
 		92326731B5267B41E597A32F /* AttentionModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AttentionModels.swift; sourceTree = "<group>"; };
@@ -512,6 +522,7 @@
 				G60000000000000000000001 /* Conversation */,
 				G10000030000000000000001 /* Models */,
 				904C14E1A2CB079DB1AF62AE /* Attention */,
+				A7E1C0000000000000000100 /* RemoteControl */,
 				G70000000000000000000001 /* Objectives */,
 				G10000040000000000000001 /* Protocol */,
 				G10000090000000000000001 /* Rendering */,
@@ -534,6 +545,17 @@
 				BE170D2804E6C17AA531E928 /* CommodoreSidebar.swift */,
 			);
 			path = Models;
+			sourceTree = "<group>";
+		};
+		A7E1C0000000000000000100 /* RemoteControl */ = {
+			isa = PBXGroup;
+			children = (
+				B7E1C0000000000000000001 /* RemoteControlModels.swift */,
+				B7E1C0000000000000000002 /* RemoteControlTransport.swift */,
+				B7E1C0000000000000000003 /* RemoteControlStore.swift */,
+				B7E1C0000000000000000004 /* RemoteControlViews.swift */,
+			);
+			path = RemoteControl;
 			sourceTree = "<group>";
 		};
 		904C14E1A2CB079DB1AF62AE /* Attention */ = {
@@ -636,6 +658,7 @@
 				EB0000000000000000000003 /* mobile-presence.json */,
 				66A8498689E1269C1655D16E /* AttentionSessionBridgeTests.swift */,
 				4B818753F4F9BCAE181B0807 /* AttentionTests.swift */,
+				B7E1C0000000000000000005 /* RemoteControlTests.swift */,
 				5FC9703F86BB27F4E8422E6D /* ArchiveSearchTests.swift */,
 				B99FBBB00000000000000009 /* TaskForceDirectoryTests.swift */,
 				B99FBBB0000000000000000A /* TaskForceRoomTests.swift */,
@@ -1083,6 +1106,10 @@
 				A70000000000000000000003 /* ObjectiveBrowserStore.swift in Sources */,
 				4F309BBE8DA325F7A1329E8B /* AttentionBannerView.swift in Sources */,
 				271606822B945D22289C4D74 /* AttentionFeed.swift in Sources */,
+				A7E1C0000000000000000001 /* RemoteControlModels.swift in Sources */,
+				A7E1C0000000000000000002 /* RemoteControlTransport.swift in Sources */,
+				A7E1C0000000000000000003 /* RemoteControlStore.swift in Sources */,
+				A7E1C0000000000000000004 /* RemoteControlViews.swift in Sources */,
 				45FB9634DBA9E8C01134F403 /* AttentionListViews.swift in Sources */,
 				47A000F4BA19A84A6D6B67E4 /* AttentionModels.swift in Sources */,
 				66B93DB6EA85453683F20265 /* AttentionPanelViews.swift in Sources */,
@@ -1131,6 +1158,7 @@
 				0E1A00000000000000000003 /* OpenUIMessageTests.swift in Sources */,
 				F8231AD0BDA282AB4F9F841A /* AttentionSessionBridgeTests.swift in Sources */,
 				C31E5C8612150726630AB3C0 /* AttentionTests.swift in Sources */,
+				A7E1C0000000000000000005 /* RemoteControlTests.swift in Sources */,
 				360472D1FA9838AAEC544101 /* ArchiveSearchTests.swift in Sources */,
 				A99FBBB00000000000000009 /* TaskForceDirectoryTests.swift in Sources */,
 				A99FBBB0000000000000000A /* TaskForceRoomTests.swift in Sources */,

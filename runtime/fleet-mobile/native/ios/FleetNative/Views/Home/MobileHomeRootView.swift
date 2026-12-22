@@ -560,9 +560,22 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
       items: live ? attentionItems.filter { $0.selection.scope == attentionStore?.scope } : [],
       objectives: live ? loadedHomeObjectives : [],
       commodores: live ? commodores : [],
+      handoffs: live ? session.remoteControl.handoffs : [],
       now: nowMs,
       english: !AttentionStrings.current.isKorean
     )
+  }
+
+  /// Named only while this login is live, so an ended session never claims that the computer is in use.
+  private var computerUsers: [String]? {
+    let use = session.remoteControl.computerUse
+    guard use.isActive, isScopeAligned, session.isValid else { return nil }
+    return RemoteControlNames(commodores: commodores, boards: loadedHomeObjectives.map(\.remoteControlBoard)).users(of: use)
+  }
+
+  private struct MonitoringRefresh: Equatable {
+    let active: Bool
+    let roster: Date?
   }
 
   var attentionPorts: AttentionPorts? {
@@ -1045,6 +1058,7 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
       }
     }
     .environment(\.attentionCounts, attentionProjection.counts)
+    .environment(\.computerUsers, computerUsers)
     .background(MobileHomePalette.canvas.ignoresSafeArea())
     .background {
       // Captures pre-keyboard safe area so IME presentation never collapses split mode.
@@ -2212,6 +2226,11 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
         syncAttentionBanner(nowMs: Int64(Date().timeIntervalSince1970 * 1000))
       }
       .onChange(of: ObjectIdentifier(attentionProjection)) { _, _ in reconcileQueue() }
+      // Covers a new handoff and one whose time just ran out.
+      .onChange(of: attentionProjection.handoffs) { _, _ in syncMoreCoordinator() }
+      .task(id: MonitoringRefresh(active: scenePhase == .active, roster: console.lastUpdatedAt)) {
+        if scenePhase == .active { await session.remoteControl.refreshForMonitoring() }
+      }
       .onChange(of: homeObjectivesStore.state) { _, phase in
         if case .loaded = phase, store.attentionQueue?.pendingResult != nil { reconcileQueue() }
       }
@@ -2236,7 +2255,7 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
   private func currentProjection() -> AttentionProjection? {
     guard hasLiveAttention, scenePhase == .active, let attentionStore else { return nil }
     return projectionCache.projection(items: attentionStore.items.filter { $0.selection.scope == attentionStore.scope },
-      objectives: loadedHomeObjectives, commodores: commodores, now: Int64(Date().timeIntervalSince1970 * 1000),
+      objectives: loadedHomeObjectives, commodores: commodores, handoffs: session.remoteControl.handoffs, now: Int64(Date().timeIntervalSince1970 * 1000),
       english: !AttentionStrings.current.isKorean)
   }
 
@@ -2318,7 +2337,9 @@ struct MobileHomeRootView<Avatar: View, ConversationContent: View>: View {
         .environment(\.queuedQuestionDraft, queue?.draft)
     } else {
       AttentionApprovalPanelView(
-        selections: queue?.selection.map { [$0] } ?? projection.selections,
+        selections: queue?.selection.map { [$0] } ?? (queue?.row.handoffSpaceId == nil ? projection.selections : []),
+        handoffs: queue.map { projection.handoff(for: $0.row).map { [$0] } ?? [] } ?? projection.handoffs,
+        handoffSource: projection.remoteNames.source,
         stateForSelection: { decisionState($0, projection) },
         isReadOnly: session.accessGrade != .full || attentionAccess != .full,
         onDecision: submitAttentionDecision, onClose: dismissApprovalPanel, returnsToList: queue != nil

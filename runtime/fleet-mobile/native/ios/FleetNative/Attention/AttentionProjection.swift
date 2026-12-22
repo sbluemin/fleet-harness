@@ -17,6 +17,9 @@ final class AttentionProjection {
   let selections: [AttentionSelection]
   let questions: [AttentionSelection]
   let uses: [AttentionRequest]
+  /// Browser steps still waiting for the person, least time left first.
+  let handoffs: [BrowserHandoff]
+  let remoteNames: RemoteControlNames
   let rows: [AttentionRow]
   let counts: AttentionCountsSnapshot
   let nextExpiry: Int64?
@@ -26,9 +29,12 @@ final class AttentionProjection {
 
   func rows(for ownerId: String) -> [AttentionRow] { rowsByOwner[ownerId] ?? [] }
   func decision(for row: AttentionRow) -> AttentionSelection? { decisions[row.id] }
+  func handoff(for row: AttentionRow) -> BrowserHandoff? {
+    row.handoffSpaceId.flatMap { id in handoffs.first { $0.spaceId == id } }
+  }
 
   init(items: [AttentionItemState], objectives: [MobileHomeActiveObjective], commodores: [CommodoreSummary],
-       now: Int64, english: Bool) {
+       handoffs: [BrowserHandoff] = [], now: Int64, english: Bool) {
     let date = Date(timeIntervalSince1970: Double(now) / 1000)
     let today = MobileHomeActiveObjective.dayKey(date)
     self.english = english
@@ -91,7 +97,13 @@ final class AttentionProjection {
         detail: summary,
         destination: .question(ownerId: r.ownerId, askId: r.id), kind: english ? "Answer question" : "질문 답변")
     }
-    let feed = AttentionFeed(objectives: routes, uses: uses, approvals: pending.map(\.request), entries: askEntries + reviewEntries)
+    let liveHandoffs = handoffs.filter { $0.isLive(at: now) }
+      .sorted { ($0.expiresAt ?? .max, $0.requestedAt ?? 0) < ($1.expiresAt ?? .max, $1.requestedAt ?? 0) }
+    self.handoffs = liveHandoffs
+    let remoteNames = RemoteControlNames(commodores: commodores, boards: objectives.map(\.remoteControlBoard))
+    self.remoteNames = remoteNames
+    let feed = AttentionFeed(objectives: routes, uses: uses, approvals: pending.map(\.request),
+      entries: askEntries + reviewEntries, handoffs: liveHandoffs, names: remoteNames)
     rows = feed.rows(now: now, english: english)
     nextExpiry = rows.first?.expiresAt
     let midnight = Calendar.current.dateInterval(of: .day, for: date).map { Int64($0.end.timeIntervalSince1970 * 1000) }
@@ -102,7 +114,8 @@ final class AttentionProjection {
       if let board = boardIndex[route.id], board.needsReview || board.hasPersonHold || board.overdue(on: today) { count += 1 }
     }
     counts = AttentionCountsSnapshot(total: rows.count, flowAttention: triage + asks.count,
-      approvalsOnly: pending.count, byOwnerId: rowsByOwner.mapValues(\.count), hasUrgent: !uses.isEmpty)
+      approvalsOnly: pending.count + liveHandoffs.count, byOwnerId: rowsByOwner.mapValues(\.count),
+      hasUrgent: nextExpiry != nil)
   }
 
   func titleFor(_ request: AttentionRequest) -> String? {
@@ -159,15 +172,18 @@ final class AttentionProjectionCache {
     let items: [AttentionItemState]
     let objectives: [MobileHomeActiveObjective]
     let owners: [CommodoreSummary]
+    let handoffs: [BrowserHandoff]
     let english: Bool
   }
   private var cached: (input: Input, projection: AttentionProjection, start: Int64, end: Int64)?
 
   func projection(items: [AttentionItemState], objectives: [MobileHomeActiveObjective],
-                  commodores: [CommodoreSummary], now: Int64, english: Bool) -> AttentionProjection {
-    let input = Input(items: items, objectives: objectives, owners: commodores, english: english)
+                  commodores: [CommodoreSummary], handoffs: [BrowserHandoff] = [],
+                  now: Int64, english: Bool) -> AttentionProjection {
+    let input = Input(items: items, objectives: objectives, owners: commodores, handoffs: handoffs, english: english)
     if let cached, now >= cached.start, now < cached.end, cached.input == input { return cached.projection }
-    let value = AttentionProjection(items: items, objectives: objectives, commodores: commodores, now: now, english: english)
+    let value = AttentionProjection(items: items, objectives: objectives, commodores: commodores,
+                                    handoffs: handoffs, now: now, english: english)
     cached = (input, value, now, value.refreshAt)
     return value
   }

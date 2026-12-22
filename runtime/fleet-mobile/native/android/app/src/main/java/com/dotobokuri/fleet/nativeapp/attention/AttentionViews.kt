@@ -1,6 +1,7 @@
 package com.dotobokuri.fleet.nativeapp.attention
 
 import androidx.activity.compose.BackHandler
+import com.dotobokuri.fleet.nativeapp.remote.ComputerStatus
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -23,6 +24,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -150,6 +152,7 @@ internal data class AttentionPanelUiState(
   val statusNotice: String? = null,
   val fromList: Boolean = false,
   val covered: Boolean = false,
+  val browserRows: List<AttentionRow> = emptyList(),
 )
 
 // --- 1. Phone Home Summary (compact single entry card to avoid duplicating review objectives on Home) ---
@@ -198,103 +201,109 @@ internal fun AttentionPhoneSummarySection(
         contentDescription = "${strings.sectionTitle} ${counts.total}. $summary. ${timeText?.let { "$it. " }.orEmpty()}$actionAria"
       },
   ) {
-    Row(
-      modifier = Modifier
-        .fillMaxWidth()
-        .heightIn(min = 64.dp)
-        .padding(horizontal = 14.dp, vertical = 12.dp),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-      val ownerId = topRow.ownerId
-      if (!ownerId.isNullOrBlank()) {
-        MongleAvatarView(
-          commodoreId = ownerId,
-          avatarLooks = avatarLooks,
-          runPhase = null,
-          runStep = null,
-          fallbackInitial = topRow.ownerName?.firstOrNull()?.uppercaseChar()?.toString() ?: "F",
-          size = 34.dp,
-        )
-      } else {
-        Box(
-          modifier = Modifier
-            .size(34.dp)
-            .clip(CircleShape)
-            .background(badgeBg),
-          contentAlignment = Alignment.Center,
-        ) {
-          Icon(
-            imageVector = destinationIcon(topRow.destination),
-            contentDescription = null,
-            tint = badgeFg,
-            modifier = Modifier.size(18.dp),
-          )
-        }
-      }
-
-      Column(
-        modifier = Modifier.weight(1f),
-        verticalArrangement = Arrangement.spacedBy(3.dp),
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+      val badgeLabel = topRow.badgeLabel?.takeIf { it.isNotBlank() }
+      val showInlineBadge = badgeLabel != null && maxWidth >= 420.dp && timeText == null
+      val displaySummary = if (badgeLabel != null && !showInlineBadge) "$badgeLabel · $summary" else summary
+      Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .heightIn(min = 64.dp)
+          .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
       ) {
-        Row(
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-          Text(
-            text = strings.sectionTitle,
-            color = palette.primaryText,
-            fontSize = 14.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
+        val ownerId = topRow.ownerId
+        if (!ownerId.isNullOrBlank()) {
+          MongleAvatarView(
+            commodoreId = ownerId,
+            avatarLooks = avatarLooks,
+            runPhase = null,
+            runStep = null,
+            fallbackInitial = topRow.ownerName?.firstOrNull()?.uppercaseChar()?.toString() ?: "F",
+            size = 34.dp,
           )
-          AttentionCountBadge(
-            count = counts.total,
-            urgent = hasTimed,
-            strings = strings,
-            palette = palette,
-          )
-          topRow.badgeLabel?.takeIf { it.isNotBlank() }?.let { label ->
-            Surface(
-              shape = RoundedCornerShape(6.dp),
-              color = badgeBg,
-            ) {
-              Text(
-                text = label,
-                color = badgeFg,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-              )
-            }
+        } else {
+          Box(
+            modifier = Modifier
+              .size(34.dp)
+              .clip(CircleShape)
+              .background(badgeBg),
+            contentAlignment = Alignment.Center,
+          ) {
+            Icon(
+              imageVector = destinationIcon(topRow.destination),
+              contentDescription = null,
+              tint = badgeFg,
+              modifier = Modifier.size(18.dp),
+            )
           }
         }
-        Text(
-          text = summary,
-          color = palette.secondaryText,
-          fontSize = 13.sp,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-        )
-      }
 
-      if (timeText != null) {
-        Text(
-          text = timeText,
-          color = if (isUrgent) palette.urgentFg else palette.awaitingFg,
-          fontSize = 12.sp,
-          fontWeight = FontWeight.SemiBold,
-          maxLines = 1,
-          softWrap = false,
+        Column(
+          modifier = Modifier.weight(1f),
+          verticalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
+            Text(
+              text = strings.sectionTitle,
+              color = palette.primaryText,
+              fontSize = 14.sp,
+              fontWeight = FontWeight.SemiBold,
+              maxLines = 1,
+            )
+            AttentionCountBadge(
+              count = counts.total,
+              urgent = hasTimed,
+              strings = strings,
+              palette = palette,
+            )
+            if (showInlineBadge) {
+              Surface(
+                shape = RoundedCornerShape(6.dp),
+                color = badgeBg,
+              ) {
+                Text(
+                  text = badgeLabel,
+                  color = badgeFg,
+                  fontSize = 11.sp,
+                  fontWeight = FontWeight.SemiBold,
+                  maxLines = 1,
+                  softWrap = false,
+                  modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                )
+              }
+            }
+          }
+          Text(
+            text = displaySummary,
+            color = palette.secondaryText,
+            fontSize = 13.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
+
+        if (timeText != null) {
+          Text(
+            text = timeText,
+            color = if (isUrgent) palette.urgentFg else palette.awaitingFg,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            softWrap = false,
+          )
+        }
+        Icon(
+          imageVector = Icons.Rounded.ChevronRight,
+          contentDescription = null,
+          tint = palette.mutedText,
+          modifier = Modifier.size(18.dp),
         )
       }
-      Icon(
-        imageVector = Icons.Rounded.ChevronRight,
-        contentDescription = null,
-        tint = palette.mutedText,
-        modifier = Modifier.size(18.dp),
-      )
     }
   }
 }
@@ -480,6 +489,7 @@ internal fun AttentionFullScreen(
       }
     }
 
+    ComputerStatus()
     HorizontalDivider(color = palette.hairline, thickness = 1.dp)
 
     if (rows.isEmpty()) {
@@ -524,7 +534,7 @@ internal fun AttentionFullScreen(
             }
           }
         }
-        val showApprovalOrderNote = counts.approvalsOnly > 0
+        val showApprovalOrderNote = rows.any { it.destination == AttentionDestination.Approvals && !it.browserHandoff }
         if (showApprovalOrderNote) {
           item(key = "attention-note") {
             Text(
@@ -549,6 +559,10 @@ private fun AttentionListRowItem(
   strings: AttentionStrings,
   palette: AttentionPalette,
 ) {
+  if (row.browserHandoff) {
+    BrowserHandoffCard(row, nowMillis, strings, palette)
+    return
+  }
   val detailText = formatRowDetail(row, nowMillis, strings)
   val isUrgent = row.expiresAt != null && attentionSecondsLeft(row.expiresAt, nowMillis) <= AttentionMotionSpecs.LOW_SECONDS
   val accentBg = when {
@@ -660,6 +674,38 @@ private fun AttentionListRowItem(
       tint = palette.mutedText,
       modifier = Modifier.size(18.dp),
     )
+  }
+}
+
+@Composable
+internal fun BrowserHandoffCard(
+  row: AttentionRow,
+  now: Long,
+  strings: AttentionStrings,
+  palette: AttentionPalette,
+  actions: @Composable () -> Unit = {},
+) {
+  val low = row.expiresAt?.let { attentionSecondsLeft(it, now) <= AttentionMotionSpecs.LOW_SECONDS } == true
+  Surface(shape = RoundedCornerShape(16.dp), color = palette.cardSurface) {
+    Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(row.badgeLabel.orEmpty(), Modifier.weight(1f), color = palette.awaitingFg,
+          fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        row.expiresAt?.let {
+          Text(formatRowTime(it, now, strings), color = if (low) palette.urgentFg else palette.primaryText,
+            fontSize = 14.sp, fontWeight = FontWeight.Bold)
+        }
+      }
+      row.ownerName?.let { Text(it, color = palette.primaryText, fontWeight = FontWeight.SemiBold) }
+      Text(row.title, color = palette.primaryText, fontSize = 15.sp)
+      if (row.detail.isNotBlank()) {
+        Text((if (strings.isKorean) "탭 · " else "Tab · ") + row.detail, color = palette.secondaryText,
+          fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+      }
+      Text(if (strings.isKorean) "컴퓨터에서 처리해 주세요" else "Handle on your computer",
+        color = palette.mutedText, fontSize = 13.sp)
+      actions()
+    }
   }
 }
 
@@ -835,8 +881,8 @@ internal fun AttentionApprovalPanel(
 ) {
   BackHandler(enabled = state.isOpen && !state.covered) { onClose() }
 
-  val hasTimed = remember(state.entries) {
-    state.entries.any { it.selection.request.payload is AttentionRequest.Payload.Computer }
+  val hasTimed = remember(state.entries, state.browserRows) {
+    state.browserRows.any { it.expiresAt != null } || state.entries.any { it.selection.request.payload is AttentionRequest.Payload.Computer }
   }
   val now = rememberAttentionClockMillis(active = state.isOpen && hasTimed, clock = clock)
 
@@ -869,11 +915,13 @@ internal fun AttentionApprovalPanel(
     LaunchedEffect(state.isOpen, state.covered) { if (state.isOpen && !state.covered) focus.requestFocus() }
     val question = state.entries.singleOrNull()?.takeIf { it.selection.request.kind == AttentionRequest.Kind.ASK }
     val selections = remember(state.entries) { state.entries.map { it.selection } }
-    val locked = rememberTransitionGuard(selections to state.covered) || !state.isOpen || state.covered
-    val computerEntries = remember(state.entries) {
-      state.entries
-        .filter { it.selection.request.payload is AttentionRequest.Payload.Computer }
-        .sortedBy { (it.selection.request.payload as AttentionRequest.Payload.Computer).expiresAt }
+    val locked = rememberTransitionGuard(Triple(selections, state.covered, state.browserRows)) || !state.isOpen || state.covered
+    val computerById = state.entries.filter { it.selection.request.payload is AttentionRequest.Payload.Computer }
+      .associateBy { it.selection.request.rowId }
+    val browserById = state.browserRows.associateBy { it.id }
+    val orderedIds = (computerById.keys + browserById.keys).sortedBy { id ->
+      (computerById[id]?.selection?.request?.payload as? AttentionRequest.Payload.Computer)?.expiresAt
+        ?: browserById[id]?.expiresAt ?: Long.MAX_VALUE
     }
     val descriptionEntries = remember(state.entries) {
       state.entries.filter { it.selection.request.payload is AttentionRequest.Payload.Description }
@@ -929,9 +977,9 @@ internal fun AttentionApprovalPanel(
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.semantics { heading() },
               )
-              if (!state.fromList && state.entries.isNotEmpty()) {
+              if (!state.fromList && (state.entries.isNotEmpty() || state.browserRows.isNotEmpty())) {
                 Text(
-                  text = strings.panelHeadCount(state.entries.size),
+                  text = strings.panelHeadCount(state.entries.size + state.browserRows.size),
                   color = palette.mutedText,
                   fontSize = 13.sp,
                 )
@@ -988,7 +1036,7 @@ internal fun AttentionApprovalPanel(
                 )
               }
             }
-          } else if (computerEntries.isEmpty() && descriptionEntries.isEmpty()) {
+          } else if (orderedIds.isEmpty() && descriptionEntries.isEmpty()) {
             Column(
               modifier = Modifier
                 .fillMaxWidth()
@@ -1014,8 +1062,8 @@ internal fun AttentionApprovalPanel(
               contentPadding = PaddingValues(16.dp),
               verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-              if (computerEntries.isNotEmpty()) {
-                item(key = "group-now-header") {
+              if (orderedIds.isNotEmpty()) {
+                if (state.browserRows.isEmpty()) item(key = "group-now-header") {
                   AttentionGroupHeader(
                     title = strings.groupNow,
                     note = strings.groupNowNote,
@@ -1023,12 +1071,13 @@ internal fun AttentionApprovalPanel(
                   )
                 }
                 items(
-                  items = computerEntries,
-                  key = { entry ->
-                    "computer:${entry.selection.scope.consoleId}:${entry.selection.scope.sessionKey}:${entry.selection.request.id}:${entry.selection.revision}"
-                  },
-                ) { entry ->
-                  AttentionComputerCard(
+                  items = orderedIds,
+                  key = { id -> computerById[id]?.let { "${id}:${it.selection.scope.sessionKey}:${it.selection.revision}" } ?: id },
+                ) { id ->
+                  val entry = computerById[id]
+                  if (entry == null) {
+                    BrowserHandoffCard(browserById.getValue(id), now, strings, palette)
+                  } else AttentionComputerCard(
                     entry = entry.copy(transitionGuardActive = locked),
                     panelReadOnly = state.readOnly,
                     nowMillis = now,

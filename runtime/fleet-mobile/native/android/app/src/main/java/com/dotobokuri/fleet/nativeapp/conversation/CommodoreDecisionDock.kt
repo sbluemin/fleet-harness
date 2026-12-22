@@ -63,6 +63,7 @@ import com.dotobokuri.fleet.nativeapp.attention.AttentionQuestionCard
 import com.dotobokuri.fleet.nativeapp.attention.AttentionQueue
 import com.dotobokuri.fleet.nativeapp.attention.AttentionRequest
 import com.dotobokuri.fleet.nativeapp.attention.AttentionRow
+import com.dotobokuri.fleet.nativeapp.attention.BrowserHandoffCard
 import com.dotobokuri.fleet.nativeapp.attention.AttentionUiBridge
 import com.dotobokuri.fleet.nativeapp.attention.rememberAttentionPalette
 import com.dotobokuri.fleet.nativeapp.attention.rememberAttentionStrings
@@ -452,6 +453,10 @@ private fun ExpandedDecisionCard(
       )
     }
     AttentionDestination.Approvals -> {
+      if (row.browserHandoff) {
+        BrowserHandoffCard(row, attention.clock(), attnStrings, palette)
+        return
+      }
       val baseEntry = attention.panelEntries.firstOrNull { it.selection.request.rowId == row.id }
       if (baseEntry == null) {
         Surface(

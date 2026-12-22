@@ -29,6 +29,9 @@ struct AttentionRow: Identifiable, Equatable, Sendable {
   let destination: AttentionDestination
   var kind: String?
   var approvalOwnerId: String?
+  /// Set only on a browser handoff, which the approval panel shows but cannot answer.
+  var handoffSpaceId: String?
+  var symbolName: String { handoffSpaceId == nil ? destination.symbolName : "globe" }
   var ownerId: String? { approvalOwnerId ?? destination.attentionOwnerId }
   var isReview: Bool {
     if case .information = destination { return true }

@@ -104,6 +104,10 @@ struct AttentionFullListView: View {
     VStack(spacing: 0) {
       headerBar
 
+      ComputerUseStatus()
+        .padding(.horizontal, 16)
+        .padding(.top, 4)
+
       AttentionClockScope(active: hasTimedRows && nowMs == nil, overrideNowMs: nowMs) { currentNowMs in
         ScrollView {
           if rows.isEmpty {
@@ -150,7 +154,7 @@ struct AttentionFullListView: View {
                   .strokeBorder(AttentionPalette.hairline, lineWidth: 1)
               )
 
-              if hasTimedRows {
+              if rows.contains(where: { $0.expiresAt != nil && $0.handoffSpaceId == nil }) {
                 Text(strings.listNote)
                   .font(.footnote)
                   .foregroundStyle(FleetPalette.secondary)
@@ -265,7 +269,7 @@ struct AttentionRowButton: View {
           MongleAvatarView(input: ObjectiveAvatarResolver.commodoreInput(for: owner, book: avatarBook, size: 36))
             .accessibilityHidden(true)
         } else {
-          Image(systemName: row.destination.symbolName)
+          Image(systemName: row.symbolName)
             .foregroundStyle(isLow ? FleetPalette.coral : FleetPalette.warn)
             .frame(width: 36, height: 36)
             .accessibilityHidden(true)
@@ -273,7 +277,7 @@ struct AttentionRowButton: View {
 
         VStack(alignment: .leading, spacing: 2) {
           if let kind = row.kind {
-            Label(kind, systemImage: row.destination.symbolName)
+            Label(kind, systemImage: row.symbolName)
               .font(.caption.weight(.semibold))
               .foregroundStyle(row.isReview ? FleetPalette.apex : FleetPalette.warn)
           }
