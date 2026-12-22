@@ -11,7 +11,11 @@
   /* 첫 줄의 말풍선과 시트는 독이 커지는 즉시 함께 줄어든다. 바다와 배는 무대 전체를 기준으로 둔다. */
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: minmax(min(196px, 50%), 1fr) minmax(min(var(--admiral-stage-dock-min, 168px), 50%), auto);
+  /* 말풍선 84px과 아래 여백 16px을 확보하고, 아주 낮은 창에서는 입력 영역을 우선한다. */
+  --admiral-stage-dock-reserve: clamp(140px, 40%, 168px);
+  grid-template-rows:
+    minmax(min(var(--admiral-stage-talk-top, 56px) + 100px, 100% - var(--admiral-stage-dock-reserve)), 1fr)
+    minmax(var(--admiral-stage-dock-min, var(--admiral-stage-dock-reserve)), auto);
   overflow: hidden;
   isolation: isolate;
   background: transparent;
@@ -23,6 +27,7 @@
 /* 좁은 폭의 화자 탭은 인물 옆이 아니라 발아래에 놓인다. */
 .admiral-stage-root:has(> .admiral-stage-talk.is-narrow) {
   --admiral-stage-dock-min: 80px;
+  --admiral-stage-dock-reserve: 156px;
 }
 
 /* 데스크톱에서는 창 맨 위 줄이 창을 끄는 자리다. 그 줄에 걸친 무대의 단추는 여기서 빼지 않으면 클릭을 창 끌기가 가져간다. */
@@ -521,15 +526,11 @@
 .admiral-stage-talk {
   position: absolute;
   grid-row: 1 / 2;
-  inset: 56px 0 16px;
+  inset: var(--admiral-stage-talk-top, 56px) 0 16px;
+  container-type: size;
   z-index: 55;
   pointer-events: none;
   transition: opacity 0.4s;
-}
-
-/* 부두 위 명판을 최대한 비워 두되 두 사령관이 말할 높이는 남긴다. */
-.admiral-stage-talk:not(.is-narrow) {
-  top: clamp(56px, var(--admiral-stage-quay-y, 72px), 100% - 144px);
 }
 
 .admiral-stage-say {
@@ -656,6 +657,35 @@
 .admiral-stage-narrow-tabs + .admiral-stage-say--narrow h2,
 .admiral-stage-say--narrow::after {
   display: none;
+}
+
+/* 낮은 창에서는 사령관 이름 옆에 본문을 놓아 세로 공간을 아낀다. */
+@container (max-height: 118px) {
+  .admiral-stage-mate-stack.is-two .admiral-stage-say--stacked {
+    flex-direction: row;
+    gap: 8px;
+    padding: 4px 9px;
+  }
+
+  .admiral-stage-mate-stack.is-two .admiral-stage-say--stacked h2 {
+    max-width: 30%;
+  }
+
+  .admiral-stage-mate-stack.is-two .admiral-stage-say-body {
+    min-width: 0;
+  }
+
+  .admiral-stage-say--narrow {
+    padding-block: 4px;
+  }
+
+  .admiral-stage-say--star {
+    padding: 6px 10px;
+  }
+
+  .admiral-stage-mate-stack.is-two .admiral-stage-say--stacked::after {
+    bottom: 14px;
+  }
 }
 
 .admiral-stage-consult-list {

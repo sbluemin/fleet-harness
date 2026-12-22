@@ -923,7 +923,7 @@ export function AdmiralStage({
       sim.light.dawnTo = 1;
       sim.light.blazeTo = 1;
       setHeadline({ big: "", sub: stageText(language, "headlineAllOut") });
-      await beat(2700);
+      await beat(2700, true);
       setHeadline(null);
 
       // 2. 사령관 응답 컷인 (최대 6명)
@@ -987,16 +987,16 @@ export function AdmiralStage({
       await beat(200);
 
       setHeadline({ big: stageText(language, "headlineLaunch"), sub: `〈${plan.name}〉`, hits: true });
-      await beat(330);
+      await beat(330, true);
       fireSalvo(1);
       triggerShake(9, 900);
-      await beat(760);
+      await beat(760, true);
       fireSalvo(1);
       triggerShake(9, 900);
-      await beat(820);
+      await beat(820, true);
       fireSalvo(1.25);
       triggerShake(12, 1200);
-      await beat(2800);
+      await beat(2800, true);
 
       // 4. 수평선 너머로 출항 → 밝은 밀물로 대화 복귀
       setHeadline(null);
@@ -1548,6 +1548,10 @@ export function AdmiralStage({
   const maxWave = Math.max(1, ...plan.ships.map((s) => s.wave));
   const waveCount = layout.berths.size;
 
+  // 배치에 쓴 가장 높은 명판을 기준으로, 마지막 줄 바로 아래부터 대화에 쓴다.
+  const talkTop = Math.max(56, ...Array.from(layout.spots.values(), (spot) =>
+    spot.y + PLATE_DROP + (plateText.height ?? 0) + 6,
+  ));
   const twoMates = resolvedMateBubbles.length > 1;
   const starBubbleLeft = Math.round(geom.homeX + 90 * geom.starK);
   const mateBubbleRight = twoMates ? 270 : 168;
@@ -1609,6 +1613,7 @@ export function AdmiralStage({
       ref={rootRef}
       className={`admiral-stage-root${noGl ? " is-no-gl" : ""}${layout.compact ? " is-compact-fleet" : ""}${worldRevealed ? " is-revealed" : ""}`}
       data-phase={phase}
+      style={{ "--admiral-stage-talk-top": `${talkTop}px` } as CSSProperties}
       data-testid="admiral-stage"
       aria-label={stageText(language, "stageAria")}
     >
@@ -1828,7 +1833,6 @@ export function AdmiralStage({
       {phase === "talk" ? (
       <div
         className={`admiral-stage-talk${geom.narrow ? " is-narrow" : ""}`}
-        style={{ "--admiral-stage-quay-y": `${geom.qy}px` } as CSSProperties}
         aria-live="polite"
       >
         {geom.narrow ? (
