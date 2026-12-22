@@ -90,7 +90,7 @@ internal fun PlanningResumeBanner(
       Row(
         modifier = Modifier
           .weight(1f)
-          .clickable(role = Role.Button) { store.reopenPlanStage() }
+          .clickable(role = Role.Button) { store.enterPlanning() }
           .heightIn(min = 44.dp)
           .padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,

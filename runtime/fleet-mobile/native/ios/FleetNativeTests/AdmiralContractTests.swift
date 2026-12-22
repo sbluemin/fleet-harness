@@ -594,7 +594,7 @@ final class AdmiralContractTests: XCTestCase {
 
     store.dismissPlanStage()
     XCTAssertFalse(store.isPlanStageOpen)
-    store.reopenPlanStage()
+    _ = await store.enterPlanning()
     XCTAssertTrue(store.isPlanStageOpen)
 
     store.applyEventObject(op: "plan", obj: ["plan": NSNull()])

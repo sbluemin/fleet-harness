@@ -200,19 +200,25 @@ internal class AdmiralStore(
     composingPlan = false
   }
 
-  fun reopenPlanStage() {
-    planDismissedId = null
-    composingPlan = false
-    planError = null
+  /**
+   * Picks planning, reopening the stage when a plan already exists. Full command turns off here and never comes back
+   * on by itself; if it cannot be turned off, the screen stays on full command.
+   */
+  fun enterPlanning() {
+    if (!state.fullCommand) return openPlanning()
+    if (!requireFullAccess(onPlan = false)) return
+    execute(ConsoleRoute.ADMIRAL_COMMAND) {
+      val version = revision
+      settle(post(ConsoleRoute.ADMIRAL_COMMAND, JSONObject().put("mode", "ask")), version)
+      openPlanning()
+    }
   }
 
-  fun enterPlanCompose() {
-    if (state.plan != null) {
-      reopenPlanStage()
-    } else {
-      composingPlan = true
-      composerFocusNonce++
-    }
+  private fun openPlanning() {
+    planDismissedId = null
+    planError = null
+    composingPlan = state.plan == null
+    if (composingPlan) composerFocusNonce++
   }
 
   fun exitPlanCompose() {
@@ -244,11 +250,12 @@ internal class AdmiralStore(
   }
 
   private fun syncPlanLifecycle(prevPlanId: String?, nextPlanId: String?) {
+    if (state.fullCommand) composingPlan = false
     if (nextPlanId == null) {
       planDismissedId = null
       planError = null
       planWaitingSince = null
-      composingPlan = false
+      if (prevPlanId != null) composingPlan = false
     } else if (nextPlanId != prevPlanId) {
       planDismissedId = null
       planError = null

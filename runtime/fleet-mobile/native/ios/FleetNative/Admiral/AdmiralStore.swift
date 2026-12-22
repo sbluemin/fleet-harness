@@ -25,7 +25,7 @@ final class AdmiralStore: ObservableObject {
   @Published private(set) var liveTools: [AdmiralLiveTool] = []
 
   // Operation planning stage state
-  @Published var composingPlan: Bool = false
+  @Published private(set) var composingPlan: Bool = false
   @Published private(set) var planStageDismissedId: String?
   @Published private(set) var planWaitingSinceMs: Int64?
   @Published var planError: String?
@@ -162,13 +162,19 @@ final class AdmiralStore: ObservableObject {
     composingPlan = false
   }
 
-  func reopenPlanStage() {
+  /// Picks planning, reopening the stage when a plan already exists. Full command turns off here and never comes back
+  /// on by itself; if it cannot be turned off, the screen stays on full command.
+  func enterPlanning() async -> AdmiralErrorPayload? {
+    if commandMode == .full, let failure = await setCommandMode(.ask) { return failure }
+    guard commandMode != .full else { return nil }
     planStageDismissedId = nil
     planError = nil
+    composingPlan = planning == nil
+    return nil
   }
 
-  func setComposingPlan(_ active: Bool) {
-    composingPlan = active
+  func exitPlanCompose() {
+    composingPlan = false
   }
 
   func setEnabled(_ enabled: Bool) {
@@ -1061,6 +1067,7 @@ final class AdmiralStore: ObservableObject {
           }
         } else {
           current.planning = nil
+          composingPlan = false
           resetLocalPlanStage()
         }
         state = current
@@ -1251,7 +1258,9 @@ final class AdmiralStore: ObservableObject {
   }
 
   private func applyStateView(_ decoded: AdmiralStateView) {
+    let planEnded = planning != nil && decoded.planning == nil
     state = decoded
+    if decoded.command == .full { composingPlan = false }
     style = decoded.style
     if let nextPlan = decoded.planning {
       if let dismissed = planStageDismissedId, dismissed != nextPlan.id {
@@ -1266,12 +1275,12 @@ final class AdmiralStore: ObservableObject {
         planWaitingSinceMs = nil
       }
     } else {
+      if planEnded { composingPlan = false }
       resetLocalPlanStage()
     }
   }
 
   private func resetLocalPlanStage() {
-    composingPlan = false
     planStageDismissedId = nil
     planWaitingSinceMs = nil
     planError = nil

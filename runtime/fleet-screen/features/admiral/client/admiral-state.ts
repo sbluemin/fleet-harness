@@ -142,6 +142,8 @@ export interface AdmiralClientSnapshot {
   readonly focusComposerNonce: number;
   /** 입력창이 쓰는 자리. `plan`이면 작전 입안을 여는 첫 말이거나 입안 무대의 말이다. */
   readonly composing: "chat" | "plan";
+  /** 명령 방식을 바꾸는 요청이 도는 중이다. 뒤에 고른 방식이 앞 요청의 응답에 묻히지 않게 그동안 고르지 못한다. */
+  readonly commandPending: boolean;
   /** 입안 중 무대를 잠시 접고 대화로 나갔을 때 그 입안 ID. 서버 입안은 유지된다. */
   readonly planStageDismissedId: string | null;
   /** 무대 입장 연출 방식 — 첫 입안은 밀물·등장 연출(`fresh`), 복귀·새로 고침은 즉시(`resume`). */
@@ -186,6 +188,7 @@ const INITIAL_SNAPSHOT: AdmiralClientSnapshot = Object.freeze({
   requestedAsk: null,
   focusComposerNonce: 0,
   composing: "chat",
+  commandPending: false,
   planStageDismissedId: null,
   planEntryMode: "resume",
   planWaitingSince: null,
@@ -304,7 +307,12 @@ function emit(): void {
 }
 
 function update(patch: Partial<AdmiralClientSnapshot>): void {
+  const previous = snapshot.state;
   snapshot = { ...snapshot, ...patch };
+  // 입안을 고른 사이 다른 기기가 전권 위임을 켜면 나중에 고른 쪽을 따른다.
+  if (snapshot.composing === "plan" && previous && previous.command !== "full" && snapshot.state?.command === "full") {
+    snapshot = { ...snapshot, composing: "chat" };
+  }
   emit();
 }
 
@@ -1273,9 +1281,12 @@ async function mutateAdmiral<T>(
 }
 
 export async function setAdmiralCommandMode(mode: AdmiralCommandMode): Promise<boolean> {
+  update({ commandPending: true });
   const res = await mutateAdmiral<AdmiralStateView>(ADMIRAL_API_PATHS.command, { mode });
-  if (res.ok) update({ state: res.data, error: null });
-  else if (res.error !== ADMIRAL_CONNECTION_CHANGED && res.error !== "admiral_disabled") update({ error: res.error });
+  if (res.ok) update({ state: res.data, error: null, commandPending: false });
+  else if (res.error !== ADMIRAL_CONNECTION_CHANGED) {
+    update({ commandPending: false, ...(res.error === "admiral_disabled" ? {} : { error: res.error }) });
+  }
   return res.ok;
 }
 
@@ -1386,14 +1397,26 @@ export function dismissAdmiralPlanStage(): void {
   });
 }
 
-/** 대화 화면에서 입안 중인 무대를 다시 연다. */
-export function reopenAdmiralPlanStage(): void {
+/**
+ * 작전 입안을 고른다. 입안 중이면 그 무대를 다시 연다.
+ * 전권 위임은 여기서 꺼지고, 입안이 끝나도 저절로 다시 켜지지 않는다. 끄지 못하면 전권 위임에 그대로 머문다.
+ */
+export async function enterAdmiralPlanning(): Promise<boolean> {
+  update({ composing: "plan" });
+  const state = snapshot.state ?? await loadAdmiralState();
+  const allowed = state !== null && (state.command !== "full" || await setAdmiralCommandMode("ask"));
+  // 기다리는 사이 다른 모드를 골랐으면 그 선택을 따른다.
+  if (snapshot.composing !== "plan") return false;
+  if (!allowed) {
+    update({ composing: "chat" });
+    return false;
+  }
   update({
     planStageDismissedId: null,
     planEntryMode: "resume",
-    composing: "plan",
     focusComposerNonce: snapshot.focusComposerNonce + 1,
   });
+  return true;
 }
 
 export function clearAdmiralPlanStageError(): void {
@@ -1632,11 +1655,7 @@ export function openAdmiralConversation(options?: { readonly focusComposer?: boo
 
 /** 콘솔 본 창에서 작전 입안을 연다. 쓰던 글과 첨부는 그대로 두고 보내지 않는다. 더 월드와 컴패니언도 이 길로 온다. */
 export function openAdmiralPlanning(): boolean {
-  update({
-    composing: "plan",
-    planStageDismissedId: null,
-    planEntryMode: "resume",
-  });
+  void enterAdmiralPlanning();
   return openAdmiralConversation({ focusComposer: true });
 }
 

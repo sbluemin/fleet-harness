@@ -638,7 +638,7 @@ struct AdmiralConversationView: View {
       Button {
         editorState.view?.resignFirstResponder()
         MobileHomeHaptics.selection()
-        store.reopenPlanStage()
+        enterPlanning()
       } label: {
         HStack(spacing: 8) {
           Image(systemName: "map.fill")
@@ -1245,6 +1245,7 @@ struct AdmiralConversationView: View {
     let trimmed = draftDocument.outgoing().text.trimmingCharacters(in: .whitespacesAndNewlines)
     return !trimmed.isEmpty
       && !store.sending
+      && !store.savingCommandMode
       && !attachmentStore.isUploading
       && !attachmentStore.hasFailedUploads
   }
@@ -1303,7 +1304,7 @@ struct AdmiralConversationView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
 
           Button {
-            store.setComposingPlan(false)
+            store.exitPlanCompose()
           } label: {
             Image(systemName: "xmark")
               .font(.system(size: 11, weight: .semibold))
@@ -1393,6 +1394,17 @@ struct AdmiralConversationView: View {
     .background(FleetPalette.canvas)
   }
 
+  private func enterPlanning() {
+    bannerError = nil
+    Task {
+      if let err = await store.enterPlanning() {
+        bannerError = strings.errorMessage(code: err.code, retriedBy: err.retriedBy, context: .command)
+      } else if store.composingPlan {
+        editorState.focusAtEnd()
+      }
+    }
+  }
+
   private func composerModeBar(accent: Color) -> some View {
     let isPlan = store.composingPlan
     let isFull = !isPlan && store.commandMode == .full
@@ -1411,7 +1423,7 @@ struct AdmiralConversationView: View {
         ) {
           bannerError = nil
           MobileHomeHaptics.selection()
-          store.setComposingPlan(false)
+          store.exitPlanCompose()
           guard store.commandMode == .full else { return }
           Task {
             if let err = await store.setCommandMode(.ask) {
@@ -1427,7 +1439,7 @@ struct AdmiralConversationView: View {
           identifier: "admiralComposerModeFull"
         ) {
           MobileHomeHaptics.selection()
-          store.setComposingPlan(false)
+          store.exitPlanCompose()
           guard store.commandMode != .full else { return }
           showFullCommandConfirm = true
         }
@@ -1440,12 +1452,7 @@ struct AdmiralConversationView: View {
         ) {
           bannerError = nil
           MobileHomeHaptics.selection()
-          if store.planning != nil {
-            store.reopenPlanStage()
-          } else {
-            store.setComposingPlan(true)
-            editorState.focusAtEnd()
-          }
+          enterPlanning()
         }
       }
       .padding(2)
