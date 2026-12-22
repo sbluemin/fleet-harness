@@ -531,7 +531,7 @@ function domBuildSnapshot(opts) {
 }
 
 // Runs inside the page via chrome.scripting.executeScript.
-function domResolveAndReadElement(target, attributes) {
+function domResolveAndReadElement(target, attributes, textCheck) {
   function isVisible(el) {
     if (!el || el.nodeType !== 1) return false;
     const style = window.getComputedStyle(el);
@@ -610,7 +610,12 @@ function domResolveAndReadElement(target, attributes) {
   for (const name of Array.isArray(attributes) ? attributes : []) {
     attrs[name] = el.getAttribute(name);
   }
+  // Compare the whole rendered text; the returned text is cut. SVG elements have no innerText.
+  const { text: wantText, textContains: wantPart } = textCheck || {};
+  const fullText = typeof el.innerText === "string" ? el.innerText : el.textContent || "";
   return {
+    ...(typeof wantText === "string" ? { textMatches: fullText.trim() === wantText.trim() } : {}),
+    ...(typeof wantPart === "string" ? { textContainsMatches: fullText.includes(wantPart) } : {}),
     tag: el.tagName.toLowerCase(),
     role: inferRole(el),
     name: accessibleName(el),
@@ -1020,6 +1025,10 @@ async function checkCondition(tabId, condition) {
       elem = await runScript(tabId, domResolveAndReadElement, [
         condition.target,
         typeof condition.attribute === "string" ? [condition.attribute] : [],
+        {
+          ...(typeof condition.text === "string" ? { text: condition.text } : {}),
+          ...(typeof condition.text_contains === "string" ? { textContains: condition.text_contains } : {}),
+        },
       ]);
     } catch {
       elem = { error: "chrome_target_not_found" };
@@ -1028,7 +1037,10 @@ async function checkCondition(tabId, condition) {
       if (condition.state === "hidden" && elem.error === "chrome_target_not_found") return { matched: true };
       return { matched: false, reason: elem.error };
     }
-    if (condition.state === "visible" && !elem.visible) return { matched: false, reason: "not_visible" };
+    // A bare target waits for the element to be visible, as Fleet Browser does.
+    const hasOtherCheck = ["attribute", "value", "text", "text_contains"].some((key) => typeof condition[key] === "string");
+    const expectedState = condition.state ?? (hasOtherCheck ? undefined : "visible");
+    if (expectedState === "visible" && !elem.visible) return { matched: false, reason: "not_visible" };
     if (condition.state === "hidden" && elem.visible) return { matched: false, reason: "still_visible" };
     if (condition.state === "enabled" && !elem.enabled) return { matched: false, reason: "not_enabled" };
     if (condition.state === "disabled" && elem.enabled) return { matched: false, reason: "still_enabled" };
@@ -1038,8 +1050,8 @@ async function checkCondition(tabId, condition) {
       return { matched: false, reason: "attribute_mismatch" };
     }
     if (typeof condition.value === "string" && elem.value !== condition.value) return { matched: false, reason: "value_mismatch" };
-    if (typeof condition.text === "string" && elem.text.trim() !== condition.text.trim()) return { matched: false, reason: "text_mismatch" };
-    if (typeof condition.text_contains === "string" && !elem.text.includes(condition.text_contains)) return { matched: false, reason: "text_contains_mismatch" };
+    if (typeof condition.text === "string" && !elem.textMatches) return { matched: false, reason: "text_mismatch" };
+    if (typeof condition.text_contains === "string" && !elem.textContainsMatches) return { matched: false, reason: "text_contains_mismatch" };
   }
 
   return { matched: true };
