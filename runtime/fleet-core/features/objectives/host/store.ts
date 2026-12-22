@@ -34,7 +34,8 @@ import {
   storedRetrospectiveRefs,
   storedSteerNoticesSchema,
 } from "./schemas/types.js";
-import { EXECUTION_MODES,
+import {
+  EXECUTION_MODES,
   MAX_CRITERIA,
   MAX_OBJECTIVE_ACTIONS,
   type ObjectiveActor, type ObjectiveReviewer, type ObjectiveAction,

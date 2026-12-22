@@ -1302,6 +1302,7 @@ describe("console static and terminal ticket boundary", () => {
     }
     expect((await fetch(`${origin}/api/v1/agent/sessions/solo-1/chat-catalog`, { headers: { origin } })).status).toBe(200);
     expect(requests[2]!.disallowedTools).not.toEqual(expect.arrayContaining(["Agent"]));
+    expect(requests[2]!.disallowedTools).toContain("Workflow");
     expect(requests[2]!.servedMcpServers?.find(({ name }) => name === "fleet-commander")).toMatchObject({ mainThreadOnly: true });
     const sessionIds = async () => ((await getJson(`${origin}/api/v1/agent/sessions`)) as { sessions: { sessionId: string }[] }).sessions.map((session) => session.sessionId).sort();
     const sessionsBefore = await sessionIds();

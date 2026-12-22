@@ -182,15 +182,11 @@ it("keeps a main-thread-only served MCP server away from subagents", async () =>
   const sdk = await createClaudeSdk({ home, models: [MODEL] });
   try {
     const session = await sdk.openSession({ model: MODEL, servedMcpServers: [{ name: "fleet-board", url: "http://127.0.0.1:1/mcp", mainThreadOnly: true }] });
-    const options = runVendorSession.mock.calls.at(-1)?.[0].options as unknown as {
-      agents: Record<string, { disallowedTools: string[] }>;
-      hooks: { PreToolUse: { matcher: string; hooks: ((input: { agent_id?: string }) => Promise<unknown>)[] }[] };
-    };
-    expect(options.agents["general-purpose"]?.disallowedTools).toEqual(["mcp__fleet-board"]);
-    const [guard] = options.hooks.PreToolUse;
-    expect("mcp__fleet-board__write").toMatch(new RegExp(`^${guard!.matcher}$`));
-    expect(await guard!.hooks[0]!({ agent_id: "sub" })).toMatchObject({ hookSpecificOutput: { permissionDecision: "deny" } });
-    expect(await guard!.hooks[0]!({})).toEqual({});
+    // 내장 종류를 끄고 남긴 유일한 정의에 그 서버가 없다. Fleet 소유 hook은 쓰지 않는다.
+    const options = runVendorSession.mock.calls.at(-1)?.[0].options as unknown as { agents: Record<string, { disallowedTools: string[] }>; env: Record<string, string> };
+    expect(options.env.CLAUDE_AGENT_SDK_DISABLE_BUILTIN_AGENTS).toBe("1");
+    expect(Object.values(options.agents).map((agent) => agent.disallowedTools)).toEqual([["mcp__fleet-board"]]);
+    expect(options).not.toHaveProperty("hooks");
     session.close();
   } finally { await sdk.dispose(); }
 });

@@ -1485,7 +1485,8 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
         // Read at every new SDK child, not when the resident chat is created.
         resolveAdditionalDisallowedTools: () => {
           if (node.parentObjectiveId) return ["Agent", "Task"];
-          if (ctx.isCommanderSession?.(node.id) && !ctx.isSoloCommander?.(node.id)) return ["Agent", "Task"];
+          // Workflow가 띄우는 에이전트는 서브에이전트 정의를 거치지 않고 보드 서버를 물려받는다.
+          if (ctx.isCommanderSession?.(node.id)) return ctx.isSoloCommander?.(node.id) ? ["Workflow"] : ["Agent", "Task", "Workflow"];
           return [];
         },
         // 세션의 능력 표면(플러그인·스킬 억제·설정 층·시스템 프롬프트 정책)만 확정한다. CLI 세션 좌표는 정하지 않는다 — 늘 새 세션이다.
