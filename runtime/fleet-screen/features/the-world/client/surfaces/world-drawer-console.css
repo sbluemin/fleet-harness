@@ -1854,6 +1854,77 @@
   min-width: 0;
 }
 
+/* 지휘실 전권 위임 토큰을 콘솔 전역 테마(:root[data-theme]) 대신 월드 하늘 시간대(day/sunset/night)에 정렬한다. */
+.the-world-root[data-sky-phase="day"] .the-world-real-chat-host[data-role="admiral"] {
+  --admiral-stage-strong: var(--wdc-ink-strong);
+  --admiral-stage-mid: var(--wdc-ink);
+  --admiral-stage-deck-auto-bg: color-mix(in oklab, var(--warn) 10%, var(--wdc-glass-strong));
+  --admiral-stage-deck-auto-rim: color-mix(in oklab, var(--warn) 36%, var(--wdc-border));
+  --admiral-stage-deck-wash: color-mix(in oklab, var(--wdc-ink-strong) 8%, transparent);
+  --admiral-stage-deck-wash-hover: color-mix(in oklab, var(--wdc-ink-strong) 14%, transparent);
+}
+
+.the-world-root[data-sky-phase="sunset"] .the-world-real-chat-host[data-role="admiral"],
+.the-world-root[data-sky-phase="night"] .the-world-real-chat-host[data-role="admiral"] {
+  --admiral-stage-strong: var(--wdc-ink-strong);
+  --admiral-stage-mid: var(--wdc-ink-muted);
+  --admiral-stage-deck-auto-bg: color-mix(in oklab, var(--warn) 10%, var(--wdc-glass-strong));
+  --admiral-stage-deck-auto-rim: color-mix(in oklab, var(--warn) 32%, var(--wdc-border));
+  --admiral-stage-deck-wash: color-mix(in oklab, var(--wdc-ink-strong) 10%, transparent);
+  --admiral-stage-deck-wash-hover: color-mix(in oklab, var(--wdc-ink-strong) 18%, transparent);
+}
+
+/* 전권 위임 활성 전송 버튼은 서랍 공용 .fc-composer-circle 유리 규칙 대신 금색 전송 톤을 유지한다. */
+.the-world-root[data-sky-phase] .the-world-drawer .the-world-real-chat-host[data-role="admiral"] .fc-composer-capsule.admiral-composer-with-modes.is-admiral-mode-full .fc-composer-send:not(.is-idle):not(.is-stop) {
+  border-color: transparent;
+  background: var(--admiral-stage-send-gold);
+  color: var(--admiral-stage-gold-ink);
+  box-shadow: none;
+}
+
+.the-world-root[data-sky-phase] .the-world-drawer .the-world-real-chat-host[data-role="admiral"] .fc-composer-capsule.admiral-composer-with-modes.is-admiral-mode-full .fc-composer-send:not(.is-idle):not(.is-stop):hover {
+  border-color: transparent;
+  background: var(--admiral-stage-gold-top);
+  color: var(--admiral-stage-gold-ink);
+}
+
+/* 낮 흰 유리 캡슐·카드 위에서 --wash-selected/--wash-hover(흰색)로 면이 묻히는 지휘실 모드 탭·승인 카드·거둬들이기 보조 요소 보정 */
+.the-world-root[data-sky-phase="day"] .the-world-real-chat-host[data-role="admiral"] .admiral-composer-with-modes:not(.is-admiral-mode-full):not(.is-admiral-mode-plan) .admiral-composer-mode-btn:hover {
+  background: color-mix(in oklab, var(--wdc-ink-strong) 6%, transparent);
+  color: var(--wdc-ink-strong);
+}
+
+.the-world-root[data-sky-phase="day"] .the-world-real-chat-host[data-role="admiral"] .admiral-composer-with-modes:not(.is-admiral-mode-full):not(.is-admiral-mode-plan) .admiral-composer-mode-btn[aria-checked="true"] {
+  background: color-mix(in oklab, var(--wdc-ink-strong) 12%, transparent);
+  color: var(--wdc-ink-strong);
+}
+
+.the-world-root[data-sky-phase="day"] .the-world-real-chat-host[data-role="admiral"] .admiral-approval-item {
+  background: color-mix(in oklab, var(--wdc-ink-strong) 6%, transparent);
+}
+
+.the-world-root[data-sky-phase="day"] .the-world-real-chat-host[data-role="admiral"] .admiral-approval-btn:not(.is-primary) {
+  border: 1px solid var(--wdc-border-subtle);
+  background: color-mix(in oklab, var(--wdc-ink-strong) 8%, transparent);
+  color: var(--wdc-ink-strong);
+}
+
+.the-world-root[data-sky-phase="day"] .the-world-real-chat-host[data-role="admiral"] .admiral-approval-btn:not(.is-primary):hover:not(:disabled) {
+  background: color-mix(in oklab, var(--wdc-ink-strong) 13%, transparent);
+}
+
+.the-world-root[data-sky-phase="day"] .the-world-real-chat-host[data-role="admiral"] .admiral-recall-objective-link {
+  background: color-mix(in oklab, var(--wdc-ink-strong) 7%, transparent);
+}
+
+.the-world-root[data-sky-phase="day"] .the-world-real-chat-host[data-role="admiral"] .admiral-recall-objective-link:hover {
+  background: color-mix(in oklab, var(--wdc-ink-strong) 13%, transparent);
+}
+
+.the-world-root[data-sky-phase="day"] .the-world-real-chat-host[data-role="admiral"] .admiral-recall-dismiss:hover {
+  background: color-mix(in oklab, var(--wdc-ink-strong) 8%, transparent);
+}
+
 .the-world-root .the-world-admiral-activity-backdrop {
   position: absolute;
   inset: 0;
