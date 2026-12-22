@@ -15,6 +15,14 @@ final class ObjectiveFilesTests: XCTestCase {
       ObjectiveFileRoute.sharedChunk(objectiveId: "obj-1", relativePath: "logs/trace.log", offset: 786432, version: "abc123").validatedPathAndQuery,
       "/api/v1/objectives/shared/chunk?objectiveId=obj-1&path=logs%2Ftrace.log&offset=786432&version=abc123"
     )
+    XCTAssertEqual(
+      ObjectiveFileRoute.attachmentFile(objectiveId: "obj-1", attachmentId: "att-1").validatedPathAndQuery,
+      "/api/v1/objectives/attachment/file?objectiveId=obj-1&attachmentId=att-1"
+    )
+    XCTAssertEqual(
+      ObjectiveFileRoute.attachmentAddPath(objectiveId: "obj-1", name: "screen shot.png"),
+      "/api/v1/objectives/attachment/add?objectiveId=obj-1&name=screen%20shot.png"
+    )
 
     let badPaths = ["", "/etc/passwd", "../secret", "a/../b", "a\\b", "a//b", "a/b/", "a\u{0000}b"]
     for bad in badPaths {
@@ -26,6 +34,9 @@ final class ObjectiveFilesTests: XCTestCase {
     for bad in badIds {
       XCTAssertFalse(ObjectiveFilesContract.isValidIdentifier(bad), "Expected invalid id to be rejected: \(bad)")
       XCTAssertNil(ObjectiveFileRoute.sharedList(objectiveId: bad).validatedPathAndQuery)
+      XCTAssertNil(ObjectiveFileRoute.attachmentFile(objectiveId: bad, attachmentId: "att-1").validatedPathAndQuery)
+      XCTAssertNil(ObjectiveFileRoute.attachmentFile(objectiveId: "obj-1", attachmentId: bad).validatedPathAndQuery)
+      XCTAssertNil(ObjectiveFileRoute.attachmentAddPath(objectiveId: bad, name: "a.png"))
     }
   }
 

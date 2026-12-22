@@ -23,7 +23,14 @@ data class AgentSessionSnapshot(
   val turnState: String,
   val chatActive: Boolean,
   val attentionPending: Boolean = false,
-)
+  val backgroundPending: Boolean = false,
+  val modelActivity: String? = null,
+) {
+  val live get() = chatActive || status != "dormant"
+  val busy get() = live && !attentionPending && (
+    backgroundPending || modelActivity == "working" || (modelActivity != "not-working" && turnState == "running")
+  )
+}
 
 internal object AgentSessionsParser {
   /** Strict: a body without a `sessions` array is rejected; rows without an id or status are skipped. */
@@ -44,6 +51,8 @@ internal object AgentSessionsParser {
         turnState = item.optStringNonBlank("turnState") ?: "none",
         chatActive = item.optBoolean("chatActive", false),
         attentionPending = item.optBoolean("attentionPending", false),
+        backgroundPending = item.optBoolean("backgroundPending", false),
+        modelActivity = item.optStringNonBlank("modelActivity"),
       )
     }
   }

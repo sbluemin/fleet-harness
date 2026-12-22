@@ -14,9 +14,21 @@ protocol ObjectiveFileTransport: AnyObject, Sendable {
 /// All IDs and relative paths are validated before building a URL path.
 enum ObjectiveFileRoute: Equatable, Hashable, Sendable {
   case resultFile(objectiveId: String, resultId: String, evidenceId: String?)
+  case attachmentFile(objectiveId: String, attachmentId: String)
   case sharedList(objectiveId: String)
   case sharedFile(objectiveId: String, relativePath: String, download: Bool)
   case sharedChunk(objectiveId: String, relativePath: String, offset: Int, version: String?)
+
+  /// Validated path and query for `POST /api/v1/objectives/attachment/add`.
+  static func attachmentAddPath(objectiveId: String, name: String) -> String? {
+    guard ObjectiveFilesContract.isValidIdentifier(objectiveId) else { return nil }
+    let cleanedName = name
+      .replacingOccurrences(of: "\r", with: "")
+      .replacingOccurrences(of: "\n", with: "")
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+    let finalName = cleanedName.isEmpty ? "image" : String(cleanedName.prefix(160))
+    return "/api/v1/objectives/attachment/add?objectiveId=\(ObjectiveFilesContract.encodeQueryValue(objectiveId))&name=\(ObjectiveFilesContract.encodeQueryValue(finalName))"
+  }
 
   var validatedPathAndQuery: String? {
     switch self {
@@ -31,6 +43,11 @@ enum ObjectiveFileRoute: Equatable, Hashable, Sendable {
         query += "&v=\(ObjectiveFilesContract.encodeQueryValue(evidenceId))"
       }
       return "/api/v1/objectives/result/file?\(query)"
+
+    case .attachmentFile(let objectiveId, let attachmentId):
+      guard ObjectiveFilesContract.isValidIdentifier(objectiveId),
+            ObjectiveFilesContract.isValidIdentifier(attachmentId) else { return nil }
+      return "/api/v1/objectives/attachment/file?objectiveId=\(ObjectiveFilesContract.encodeQueryValue(objectiveId))&attachmentId=\(ObjectiveFilesContract.encodeQueryValue(attachmentId))"
 
     case .sharedList(let objectiveId):
       guard ObjectiveFilesContract.isValidIdentifier(objectiveId) else { return nil }
@@ -65,6 +82,8 @@ enum ObjectiveFileRoute: Equatable, Hashable, Sendable {
     switch self {
     case .resultFile:
       return "image/png, image/jpeg, image/webp, image/gif, text/plain, application/json"
+    case .attachmentFile:
+      return "image/png, image/jpeg, image/webp, image/gif"
     case .sharedList, .sharedChunk:
       return "application/json"
     case .sharedFile(_, _, let download):
@@ -76,7 +95,7 @@ enum ObjectiveFileRoute: Equatable, Hashable, Sendable {
 
   var maxBodyBytes: Int {
     switch self {
-    case .resultFile, .sharedFile:
+    case .resultFile, .attachmentFile, .sharedFile:
       return ObjectiveFilesContract.maxFileBytes
     case .sharedList, .sharedChunk:
       return ObjectiveFilesContract.maxJSONBytes

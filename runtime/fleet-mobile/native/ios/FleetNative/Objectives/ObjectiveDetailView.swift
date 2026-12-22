@@ -19,42 +19,68 @@ struct ObjectiveDetailView: View {
   var onRefreshReadOnly: (() -> Void)? = nil
   var onArchiveStandalone: ((_ objective: ObjectiveItem) async -> Bool)? = nil
   var onArchiveRootRecord: ((_ commodoreId: String, _ targetId: String, _ title: String) async -> Bool)? = nil
+  /// Structural bottom extension slot reserved for future Commander conversation docking;
+  /// renders nothing unless a caller explicitly supplies a bottom view.
+  var bottomExtensionSlot: (() -> AnyView)? = nil
   @State private var isArchivingStandalone = false
   @State private var archiveInstanceToken = UUID()
   @State private var actionError: String?
   @State private var actionNotice: String?
   @State private var pendingConfirmation: DetailConfirmation?
+  @State private var selectedFollowups: [String: Int] = [:]
+  @State private var expandedFollowupId: String? = nil
+  @State private var showDiscardedFollowups = false
   @State private var adoptBatchKeys: [String: String] = [:]
+  @State private var annotationDrafts: [String: String] = [:]
+  @State private var openAnnotationIds: Set<String> = []
+  @State private var annotationErrors: [String: String] = [:]
   @State private var activeSheet: DetailActionSheet?
-  @State private var activeViewerTarget: ObjectiveViewerTarget?
+  @State private var activeViewerPresentation: ObjectiveViewerPresentation?
+  @State private var relatedObjectiveTarget: ObjectiveTargetKey?
   @State private var sharedFolderState: SharedFolderLoadState = .loading
   @State private var sharedFolderReloadTick = 0
+  @State private var foldState = ObjectiveDetailFoldState()
+  @State private var participantActivities: [String: String] = [:]
+  @State private var launchModelRoster: [ObjectiveLaunchModelGroup] = []
+  @State private var expandedRecordMissionIds: Set<String> = []
 
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.objectiveOwnerPort) private var ownerPort
   @State private var isBriefExpanded = false
-  @State private var isRetroExpanded = false
+
+  private struct ObjectiveViewerPresentation: Identifiable, Equatable {
+    let target: ObjectiveViewerTarget
+    let items: [ObjectiveViewerTarget]
+
+    var id: String { target.id }
+  }
 
   private enum DetailConfirmation: Identifiable {
     case commence(isResume: Bool, memberCount: Int)
     case stop
     case handOff
-    case complete
     case reopen
     case archive
     case returnHold(target: String)
     case discardFollowup(candidateId: String, title: String)
+    case approveProposal(proposalId: String)
+    case approveAllProposals(count: Int)
+    case removeMember(memberId: String, role: String)
+    case removeAttachment(attachmentId: String, name: String)
 
     var id: String {
       switch self {
       case .commence(let isResume, _): return "commence-\(isResume)"
       case .stop: return "stop"
       case .handOff: return "handOff"
-      case .complete: return "complete"
       case .reopen: return "reopen"
       case .archive: return "archive"
       case .returnHold(let target): return "returnHold-\(target)"
       case .discardFollowup(let candidateId, _): return "discardFollowup-\(candidateId)"
+      case .approveProposal(let proposalId): return "approveProposal-\(proposalId)"
+      case .approveAllProposals(let count): return "approveAllProposals-\(count)"
+      case .removeMember(let memberId, _): return "removeMember-\(memberId)"
+      case .removeAttachment(let attachmentId, _): return "removeAttachment-\(attachmentId)"
       }
     }
   }
@@ -64,6 +90,9 @@ struct ObjectiveDetailView: View {
     case plan(ObjectiveItem)
     case steer(ObjectiveItem)
     case extend(ObjectiveItem)
+    case complete(ObjectiveItem)
+    case modelLaunch(ObjectiveItem, ObjectiveModelSheetTarget)
+    case memberEditor(ObjectiveMemberEditorMode)
 
     var id: String {
       switch self {
@@ -71,6 +100,9 @@ struct ObjectiveDetailView: View {
       case .plan(let item): return "plan-\(item.id)"
       case .steer(let item): return "steer-\(item.id)"
       case .extend(let item): return "extend-\(item.id)"
+      case .complete(let item): return "complete-\(item.id)"
+      case .modelLaunch(let item, let target): return "model-\(item.id)-\(target.id)"
+      case .memberEditor(let mode): return "member-\(mode.id)"
       }
     }
   }
@@ -229,7 +261,7 @@ struct ObjectiveDetailView: View {
                   }
                   if objective.awaitingReview && objective.criteriaProposals.isEmpty && !objective.hasPendingEdits {
                     Button {
-                      pendingConfirmation = .complete
+                      activeSheet = .complete(objective)
                     } label: {
                       Label(strings.completeAction, systemImage: "checkmark.circle")
                     }
@@ -299,14 +331,23 @@ struct ObjectiveDetailView: View {
     .onChange(of: target) { _, _ in
       archiveInstanceToken = UUID()
       isBriefExpanded = false
-      isRetroExpanded = false
       actionError = nil
       actionNotice = nil
       pendingConfirmation = nil
+      selectedFollowups = [:]
+      expandedFollowupId = nil
+      showDiscardedFollowups = false
+      annotationDrafts = [:]
+      openAnnotationIds = []
+      annotationErrors = [:]
       activeSheet = nil
-      activeViewerTarget = nil
+      activeViewerPresentation = nil
+      relatedObjectiveTarget = nil
       sharedFolderState = .loading
       sharedFolderReloadTick = 0
+      foldState = ObjectiveDetailFoldState()
+      participantActivities = [:]
+      expandedRecordMissionIds = []
     }
     .onDisappear {
       archiveInstanceToken = UUID()
@@ -317,14 +358,28 @@ struct ObjectiveDetailView: View {
     .sheet(item: $activeSheet) { sheet in
       actionSheetView(for: sheet)
     }
-    .fullScreenCover(item: $activeViewerTarget) { viewerTarget in
+    .navigationDestination(item: $relatedObjectiveTarget) { nextTarget in
+      DirectObjectiveDetailContainer(
+        store: store,
+        target: nextTarget,
+        avatarBook: avatarBook,
+        strings: strings,
+        showBackButton: false,
+        onArchiveStandalone: onArchiveStandalone,
+        onArchiveRootRecord: onArchiveRootRecord,
+        onReturnToOrigin: { relatedObjectiveTarget = nil }
+      )
+    }
+    .fullScreenCover(item: $activeViewerPresentation) { presentation in
       ObjectiveFileViewerSheet(
         objectiveId: target.objectiveId,
-        target: viewerTarget,
+        target: presentation.target,
+        items: presentation.items,
+        missionNumberLookup: { objective?.missionNumber(for: $0) },
         transport: store.detailSession,
         strings: strings
       ) {
-        activeViewerTarget = nil
+        activeViewerPresentation = nil
       }
     }
   }
@@ -336,129 +391,430 @@ struct ObjectiveDetailView: View {
     return { ownerPort.open(owner) }
   }
 
-  // MARK: - Detail Scroll Body
+  // MARK: - Detail Scroll Body (console order, state-based folding, bottom extension slot)
 
   private func detailScrollView(_ objective: ObjectiveItem) -> some View {
-    ScrollViewReader { proxy in
-      ScrollView {
-        VStack(alignment: .leading, spacing: 0) {
-          // Who waits for the person, read-only; replying happens with the owning Commodore.
-          if !isReadOnlyArchivedMode, !objective.isArchived, let session = store.detailSession {
-            ObjectiveWaitingInfo(session: session, objective: objective, isKorean: strings.isKorean, onTalk: talkToOwner(objective))
-          }
-          headerSection(objective)
-
-          if let review = objective.pendingReview {
-            reviewCard(objective, review: review)
-          }
-
-          if let actionError {
-            sectionDivider
-            actionFeedbackRow(message: actionError, isError: true) {
-              self.actionError = nil
+    VStack(spacing: 0) {
+      ScrollViewReader { proxy in
+        ScrollView {
+          VStack(alignment: .leading, spacing: 0) {
+            // 1. Current Work (always top, immediately visible)
+            if !isReadOnlyArchivedMode, !objective.isArchived, let session = store.detailSession {
+              ObjectiveWaitingInfo(session: session, objective: objective, isKorean: strings.isKorean, onTalk: talkToOwner(objective))
             }
-          } else if let actionNotice {
-            sectionDivider
-            actionFeedbackRow(message: actionNotice, isError: false) {
-              self.actionNotice = nil
+            headerSection(objective)
+
+            if let review = objective.pendingReview {
+              reviewCard(objective, review: review)
             }
-          }
 
-          if canMutateObjective {
-            sectionDivider
-            actionBarSection(objective)
-          }
-
-          if canMutateObjective, !objective.livePersonHoldTargets.isEmpty {
-            sectionDivider
-            personHoldSection(objective)
-          }
-
-          if objective.pendingReview?.kind != .followup,
-             !objective.followups.isEmpty || !objective.followupBatches.isEmpty {
-            sectionDivider
-            followupsSection(objective)
-          }
-
-          if !isReadOnlyArchivedMode, let inlineError = store.inlineError {
-            sectionDivider
-            inlineErrorRow(inlineError)
-          }
-
-          if !objective.trimmedNote.isEmpty || !objective.criteria.isEmpty {
-            sectionDivider
-            briefSection(objective)
-          }
-
-          if !objective.criteria.isEmpty || (!objective.criteriaProposals.isEmpty && objective.pendingReview?.kind != .criteria) {
-            sectionDivider
-            criteriaSection(objective)
-          }
-
-          if !objective.missions.isEmpty {
-            sectionDivider
-            missionsSection(objective)
-          }
-
-          if !objective.decisions.isEmpty {
-            sectionDivider
-            decisionsSection(objective)
-          }
-
-          if !objective.results.isEmpty {
-            sectionDivider
-            resultsSection(objective)
-          }
-
-          if store.detailSession != nil {
-            sectionDivider
-            ObjectiveSharedFolderSectionView(
-              state: sharedFolderState,
-              strings: strings,
-              onRetry: { sharedFolderReloadTick += 1 },
-              onOpenEntry: { entry in
-                activeViewerTarget = .sharedFile(entry)
+            if let actionError {
+              sectionDivider
+              actionFeedbackRow(message: actionError, isError: true) {
+                self.actionError = nil
               }
-            )
-          }
+            } else if let actionNotice {
+              sectionDivider
+              actionFeedbackRow(message: actionNotice, isError: false) {
+                self.actionNotice = nil
+              }
+            }
 
-          if let retrospective = objective.handoff?.retrospective, !retrospective.isEmpty {
-            sectionDivider
-            retrospectiveSection(retrospective)
-          }
+            if canMutateObjective {
+              sectionDivider
+              actionBarSection(objective)
+            }
 
-          if objective.trimmedNote.isEmpty
-              && objective.criteria.isEmpty
-              && objective.missions.isEmpty
-              && objective.decisions.isEmpty
-              && objective.results.isEmpty
-              && sharedFolderHasNoFiles {
+            let reviewHoldTarget = objective.pendingReview.map { reviewHoldTargetName($0.kind) }
+            let remainingPersonHolds = objective.livePersonHoldEntries.filter { $0.target != reviewHoldTarget }
+            if !remainingPersonHolds.isEmpty {
+              sectionDivider
+              personHoldSection(objective, holds: remainingPersonHolds)
+            }
+
+            if !isReadOnlyArchivedMode, let inlineError = store.inlineError {
+              sectionDivider
+              inlineErrorRow(inlineError)
+            }
+
+            // 2. Brief + followupOrigin banner + image attachments (B-23)
+            let canAttachBriefImages = canMutateObjective && !objective.isDone && !objective.isArchived
+            if !objective.trimmedNote.isEmpty
+                || !objective.attachments.isEmpty
+                || objective.origin != nil
+                || !objective.criteria.isEmpty
+                || canAttachBriefImages {
+              sectionDivider
+              collapsibleBriefSection(objective)
+            }
+
+            // 3. Applied Past Lessons (B-25: right below Brief, above Members — console order)
+            if !objective.retrospectiveRefs.isEmpty {
+              sectionDivider
+              collapsibleRetroRefsSection(objective)
+            }
+
+            // 4. Members Roster (after Brief & Past Lessons, before Criteria — console order)
             sectionDivider
-            Text(strings.noBriefDetails)
-              .fleetFont(.subheadline)
-              .foregroundStyle(FleetPalette.secondary)
-              .frame(maxWidth: .infinity, alignment: .center)
-              .padding(.horizontal, 16)
-              .padding(.vertical, 28)
+            collapsibleMembersSection(objective)
+
+            // 5. Criteria (proposals/hold box always shown even when collapsed)
+            if !objective.criteria.isEmpty || !objective.criteriaProposals.isEmpty {
+              sectionDivider
+              collapsibleCriteriaSection(objective)
+            }
+
+            // 6. Missions
+            if !objective.missions.isEmpty {
+              sectionDivider
+              collapsibleMissionsSection(objective)
+            }
+
+            // 7. Evidence, Shared Folder & Decisions
+            if !objective.results.isEmpty || store.detailSession != nil || !objective.decisions.isEmpty {
+              sectionDivider
+              collapsibleEvidenceSection(objective)
+            }
+
+            // 8. Retrospective (shown whenever handoff != nil, B-25) & Follow-up Candidates
+            let hasHandoff = objective.handoff != nil
+            let hasFollowupContent = (objective.pendingReview?.kind != .followup)
+              && (!objective.followups.isEmpty || !objective.followupBatches.isEmpty)
+            if hasHandoff || hasFollowupContent {
+              sectionDivider
+              collapsibleFollowupSection(objective, hasHandoff: hasHandoff, hasFollowupContent: hasFollowupContent)
+            }
+
+            if objective.trimmedNote.isEmpty
+                && objective.attachments.isEmpty
+                && objective.retrospectiveRefs.isEmpty
+                && objective.origin == nil
+                && objective.handoff == nil
+                && objective.criteria.isEmpty
+                && objective.criteriaProposals.isEmpty
+                && objective.missions.isEmpty
+                && objective.decisions.isEmpty
+                && objective.results.isEmpty
+                && objective.followups.isEmpty
+                && objective.followupBatches.isEmpty
+                && sharedFolderHasNoFiles {
+              sectionDivider
+              Text(strings.noBriefDetails)
+                .fleetFont(.subheadline)
+                .foregroundStyle(FleetPalette.secondary)
+                .frame(maxWidth: .infinity, alignment: .center)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 28)
+            }
+          }
+          .padding(.bottom, 24)
+        }
+        .background(MobileHomePalette.canvas)
+        .refreshable {
+          sharedFolderReloadTick += 1
+          if let onRefreshReadOnly {
+            onRefreshReadOnly()
+          } else if !isReadOnlyArchivedMode {
+            store.refresh(reason: .manual)
           }
         }
-        .padding(.bottom, 24)
-      }
-      .background(MobileHomePalette.canvas)
-      .refreshable {
-        sharedFolderReloadTick += 1
-        if let onRefreshReadOnly {
-          onRefreshReadOnly()
-        } else if !isReadOnlyArchivedMode {
-          store.refresh(reason: .manual)
+        .task(id: "\(objective.id)#\(objective.boardUpdatedAt ?? 0)#\(store.detailSession?.sessionKey ?? "")#\(sharedFolderReloadTick)") {
+          await loadSharedFolder(objectiveId: objective.id)
+        }
+        .task(id: "\(objective.id)#\(objective.members.map(\.id).sorted().joined(separator: ","))#\(store.detailSession?.sessionKey ?? "")#\(sharedFolderReloadTick)") {
+          await watchParticipantActivities(for: objective)
+        }
+        .task(id: store.detailSession?.sessionKey ?? "") {
+          guard store.detailSession != nil, launchModelRoster.isEmpty else { return }
+          if let loaded = try? await store.fetchLaunchModelRoster() {
+            launchModelRoster = loaded
+          }
+        }
+        .accessibilityIdentifier("objectiveDetailScroll")
+        .onAppear {
+          if let id = focusMissionId {
+            foldState.setOpen(true, section: .missions, for: objective)
+            proxy.scrollTo(id, anchor: .top)
+          }
         }
       }
-      .task(id: "\(objective.id)#\(objective.boardUpdatedAt ?? 0)#\(store.detailSession?.sessionKey ?? "")#\(sharedFolderReloadTick)") {
-        await loadSharedFolder(objectiveId: objective.id)
+
+      // 7. Reserved bottom extension container for future Commander conversation docking.
+      if let bottomExtensionSlot {
+        bottomExtensionSlot()
       }
-      .accessibilityIdentifier("objectiveDetailScroll")
-      .onAppear {
-        if let id = focusMissionId { proxy.scrollTo(id, anchor: .top) }
+    }
+  }
+
+  private func foldSectionHeader(
+    section: ObjectiveDetailFoldSection,
+    title: String,
+    countText: String? = nil,
+    objective: ObjectiveItem
+  ) -> some View {
+    let isOpen = foldState.isOpen(section, for: objective)
+    return Button {
+      if reduceMotion {
+        foldState.toggle(section, for: objective)
+      } else {
+        withAnimation(.easeInOut(duration: 0.18)) {
+          foldState.toggle(section, for: objective)
+        }
+      }
+    } label: {
+      HStack(spacing: 8) {
+        Text(title)
+          .fleetFont(.caption1, weight: .semibold)
+          .foregroundStyle(FleetPalette.secondary)
+        Spacer(minLength: 4)
+        if let countText, !countText.isEmpty {
+          Text(countText)
+            .fleetFont(.caption1)
+            .monospacedDigit()
+            .foregroundStyle(FleetPalette.secondary)
+        }
+        Image(systemName: isOpen ? "chevron.up" : "chevron.down")
+          .font(.system(size: 11, weight: .semibold))
+          .foregroundStyle(FleetPalette.secondary)
+      }
+      .padding(.horizontal, 16)
+      .padding(.vertical, 12)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .accessibilityAddTraits(.isHeader)
+    .accessibilityIdentifier("objectiveDetailFold_\(section.rawValue)")
+  }
+
+  private func collapsibleBriefSection(_ objective: ObjectiveItem) -> some View {
+    let isOpen = foldState.isOpen(.brief, for: objective)
+    let countText: String? = objective.attachments.isEmpty
+      ? nil
+      : strings.briefAttachmentsCountLabel(count: objective.attachments.count)
+    return VStack(alignment: .leading, spacing: 0) {
+      foldSectionHeader(
+        section: .brief,
+        title: strings.briefTitle,
+        countText: countText,
+        objective: objective
+      )
+
+      if let origin = objective.origin {
+        let originTarget = ObjectiveTargetKey(commodoreId: objective.commodoreId, objectiveId: origin.objectiveId)
+        let liveTitle = store.objective(for: originTarget)?.title
+        ObjectiveFollowupOriginBanner(
+          origin: origin,
+          resolvedLiveTitle: liveTitle,
+          pairedConsoleOrigin: store.detailSession?.consoleOrigin,
+          strings: strings,
+          onOpenOrigin: (liveTitle != nil || origin.trimmedTitle != nil) ? {
+            relatedObjectiveTarget = originTarget
+          } : nil
+        )
+        .padding(.horizontal, 16)
+        .padding(.bottom, isOpen ? 6 : 12)
+      }
+
+      if isOpen {
+        briefSection(objective)
+      }
+    }
+  }
+
+  private func collapsibleRetroRefsSection(_ objective: ObjectiveItem) -> some View {
+    let isOpen = foldState.isOpen(.retroRefs, for: objective)
+    return VStack(alignment: .leading, spacing: 0) {
+      foldSectionHeader(
+        section: .retroRefs,
+        title: strings.retroRefsSectionTitle,
+        countText: "\(objective.retrospectiveRefs.count)",
+        objective: objective
+      )
+
+      if isOpen {
+        ObjectiveRetroRefsSectionView(
+          store: store,
+          objective: objective,
+          pairedConsoleOrigin: store.detailSession?.consoleOrigin,
+          strings: strings,
+          onOpenSource: { sourceTarget in
+            relatedObjectiveTarget = sourceTarget
+          }
+        )
+      }
+    }
+  }
+
+  private func collapsibleMembersSection(_ objective: ObjectiveItem) -> some View {
+    let isOpen = foldState.isOpen(.members, for: objective)
+    let touchable = canMutateObjective && !objective.isDone && !objective.isArchived
+    let totalCount = objective.members.count + 1
+    let warningCount = (objective.commander.outcome == "failed" || objective.commander.next?.isFailed == true ? 1 : 0)
+      + objective.members.filter(\.hasDiagnosticWarning).count
+    let countText = warningCount > 0
+      ? (strings.isKorean ? "\(totalCount)명 · 경고 \(warningCount)" : "\(totalCount) · \(warningCount) warning")
+      : "\(totalCount)"
+
+    return VStack(alignment: .leading, spacing: 0) {
+      foldSectionHeader(
+        section: .members,
+        title: strings.membersSectionTitle,
+        countText: countText,
+        objective: objective
+      )
+
+      if isOpen {
+        ObjectiveMembersSectionView(
+          objective: objective,
+          participantActivities: participantActivities,
+          roster: launchModelRoster,
+          touchable: touchable,
+          isMutating: store.isMutating,
+          pairedConsoleOrigin: store.detailSession?.consoleOrigin,
+          avatarBook: avatarBook,
+          strings: strings,
+          onOpenModelSheet: { sheetTarget in
+            activeSheet = .modelLaunch(objective, sheetTarget)
+          },
+          onAddMember: {
+            activeSheet = .memberEditor(.add)
+          },
+          onEditMember: { member in
+            activeSheet = .memberEditor(.edit(member))
+          },
+          onRemoveMember: { member in
+            pendingConfirmation = .removeMember(memberId: member.id, role: member.role)
+          },
+          onCancelCommanderNext: {
+            runMutation {
+              try await store.cancelCommanderNext(target: target)
+            }
+          },
+          onCancelMemberNext: { member in
+            runMutation {
+              try await store.cancelMemberNext(target: target, memberId: member.id)
+            }
+          }
+        )
+      }
+    }
+  }
+
+  private func collapsibleCriteriaSection(_ objective: ObjectiveItem) -> some View {
+    let isOpen = foldState.isOpen(.criteria, for: objective)
+    let countText = objective.criteria.isEmpty
+      ? (objective.criteriaProposals.isEmpty ? nil : "\(objective.criteriaProposals.count)")
+      : strings.criteriaMetSummary(met: objective.metCriteriaCount, total: objective.totalCriteriaCount)
+    return VStack(alignment: .leading, spacing: 0) {
+      foldSectionHeader(
+        section: .criteria,
+        title: strings.criteriaTitle,
+        countText: countText,
+        objective: objective
+      )
+
+      // Pending proposals remain visible even when the criteria section is folded.
+      if objective.pendingReview?.kind != .criteria, !objective.criteriaProposals.isEmpty {
+        proposalCards(objective)
+      }
+
+      if isOpen && !objective.criteria.isEmpty {
+        criteriaListContent(objective)
+      }
+    }
+  }
+
+  private func collapsibleMissionsSection(_ objective: ObjectiveItem) -> some View {
+    let isOpen = foldState.isOpen(.missions, for: objective)
+    return VStack(alignment: .leading, spacing: 0) {
+      foldSectionHeader(
+        section: .missions,
+        title: strings.missionsTitle,
+        countText: strings.missionsDoneSummary(done: objective.completedMissionCount, total: objective.totalMissionCount),
+        objective: objective
+      )
+
+      if isOpen {
+        missionsListContent(objective)
+      }
+    }
+  }
+
+  private func collapsibleEvidenceSection(_ objective: ObjectiveItem) -> some View {
+    let isOpen = foldState.isOpen(.evidence, for: objective)
+    let countText = objective.results.isEmpty ? nil : "\(objective.results.count)"
+    return VStack(alignment: .leading, spacing: 0) {
+      foldSectionHeader(
+        section: .evidence,
+        title: strings.evidenceSectionTitle,
+        countText: countText,
+        objective: objective
+      )
+
+      if isOpen {
+        if !objective.results.isEmpty {
+          resultsSection(objective)
+        }
+        if store.detailSession != nil {
+          if !objective.results.isEmpty { sectionDivider }
+          ObjectiveSharedFolderSectionView(
+            state: sharedFolderState,
+            strings: strings,
+            onRetry: { sharedFolderReloadTick += 1 },
+            onOpenEntry: { entry in
+              let siblingItems: [ObjectiveViewerTarget]
+              if case .loaded(let list) = sharedFolderState {
+                let ordered = ObjectiveFilesContract.groupSharedFolderEntries(list.entries).flatMap(\.entries)
+                siblingItems = ordered.map { .sharedFile($0) }
+              } else {
+                siblingItems = [.sharedFile(entry)]
+              }
+              activeViewerPresentation = ObjectiveViewerPresentation(
+                target: .sharedFile(entry),
+                items: siblingItems
+              )
+            }
+          )
+        }
+        if !objective.decisions.isEmpty {
+          sectionDivider
+          decisionsSection(objective)
+        }
+      }
+    }
+  }
+
+  private func collapsibleFollowupSection(
+    _ objective: ObjectiveItem,
+    hasHandoff: Bool,
+    hasFollowupContent: Bool
+  ) -> some View {
+    let isOpen = foldState.isOpen(.followup, for: objective)
+    let openCount = objective.followups.filter { $0.state == "open" }.count
+    let countText: String? = openCount > 0
+      ? (strings.isKorean ? "열림 \(openCount)" : "\(openCount) open")
+      : (objective.followups.isEmpty ? nil : "\(objective.followups.count)")
+    return VStack(alignment: .leading, spacing: 0) {
+      foldSectionHeader(
+        section: .followup,
+        title: strings.followupSectionTitle,
+        countText: countText,
+        objective: objective
+      )
+
+      if isOpen {
+        if hasHandoff, let handoff = objective.handoff {
+          ObjectiveRetrospectiveContentView(
+            handoff: handoff,
+            pairedConsoleOrigin: store.detailSession?.consoleOrigin,
+            strings: strings
+          )
+        }
+        if hasFollowupContent {
+          if hasHandoff { sectionDivider }
+          followupsSection(objective)
+        }
       }
     }
   }
@@ -509,10 +865,17 @@ struct ObjectiveDetailView: View {
         .fixedSize(horizontal: false, vertical: true)
 
       HStack(alignment: .center, spacing: 6) {
-        MongleAvatarView(
-          input: ObjectiveAvatarResolver.commanderInput(for: objective, book: avatarBook, size: 20)
-        )
-        .accessibilityHidden(true)
+        if let owner = store.scope?.commodore(for: objective.commodoreId) {
+          MongleAvatarView(
+            input: ObjectiveAvatarResolver.commodoreInput(for: owner, book: avatarBook, size: 20)
+          )
+          .accessibilityHidden(true)
+        } else {
+          MongleAvatarView(
+            input: ObjectiveAvatarResolver.commanderInput(for: objective, book: avatarBook, size: 20)
+          )
+          .accessibilityHidden(true)
+        }
 
         Text(affiliationParts.joined(separator: " · "))
           .fleetFont(.footnote)
@@ -558,42 +921,41 @@ struct ObjectiveDetailView: View {
 
   private func briefSection(_ objective: ObjectiveItem) -> some View {
     let brief = objective.trimmedNote
-    let shouldAllowToggle = brief.count > 140 || brief.contains("\n")
 
     return VStack(alignment: .leading, spacing: 10) {
       if !brief.isEmpty {
-        Text(strings.briefTitle)
-          .fleetFont(.caption1, weight: .semibold)
-          .foregroundStyle(FleetPalette.secondary)
-          .accessibilityAddTraits(.isHeader)
-
-        Text(brief)
-          .fleetFont(.subheadline)
-          .foregroundStyle(FleetPalette.text)
-          .lineLimit(shouldAllowToggle && !isBriefExpanded ? 3 : nil)
-          .fixedSize(horizontal: false, vertical: true)
-
-        if shouldAllowToggle {
-          Button {
-            if reduceMotion {
+        ObjectiveBriefMarkdownView(
+          markdown: brief,
+          isExpanded: isBriefExpanded,
+          strings: strings
+        ) {
+          if reduceMotion {
+            isBriefExpanded.toggle()
+          } else {
+            withAnimation(.easeInOut(duration: 0.22)) {
               isBriefExpanded.toggle()
-            } else {
-              withAnimation(.easeInOut(duration: 0.22)) {
-                isBriefExpanded.toggle()
-              }
             }
-          } label: {
-            HStack(spacing: 4) {
-              Text(isBriefExpanded ? strings.showLess : strings.showMore)
-                .fleetFont(.caption1, weight: .medium)
-              Image(systemName: isBriefExpanded ? "chevron.up" : "chevron.down")
-                .font(.caption2.weight(.semibold))
-            }
-            .foregroundStyle(FleetPalette.secondary)
           }
-          .accessibilityIdentifier("objectiveBriefToggle")
         }
       }
+
+      ObjectiveNoteAttachmentsView(
+        store: store,
+        target: target,
+        objective: objective,
+        canMutate: canMutateObjective,
+        strings: strings,
+        onOpenAttachment: { attachment in
+          activeViewerPresentation = ObjectiveViewerPresentation(
+            target: .attachment(attachment),
+            items: objective.attachments.map { .attachment($0) }
+          )
+        },
+        onRequestDelete: { attachment in
+          let label = attachment.name.isEmpty ? strings.briefAttachmentBadge(attachment.n) : attachment.name
+          pendingConfirmation = .removeAttachment(attachmentId: attachment.id, name: label)
+        }
+      )
 
       if !objective.criteria.isEmpty {
         VStack(alignment: .leading, spacing: 6) {
@@ -605,7 +967,7 @@ struct ObjectiveDetailView: View {
             .progressViewStyle(.linear)
             .tint(FleetPalette.aurora)
         }
-        .padding(.top, brief.isEmpty ? 0 : 4)
+        .padding(.top, brief.isEmpty && objective.attachments.isEmpty ? 0 : 4)
       }
     }
     .padding(.horizontal, 16)
@@ -616,235 +978,209 @@ struct ObjectiveDetailView: View {
   // MARK: - Criteria Section
 
   @ViewBuilder
-  private func proposalCards(_ objective: ObjectiveItem) -> some View {
+  private func proposalCards(_ objective: ObjectiveItem, embeddedInReviewCard: Bool = false) -> some View {
     if !objective.criteriaProposals.isEmpty {
-      VStack(alignment: .leading, spacing: 10) {
-        HStack(spacing: 8) {
-          Image(systemName: "clock")
-            .foregroundStyle(FleetPalette.secondary)
-            .accessibilityHidden(true)
-          Text(strings.pendingProposalsNotice(objective.criteriaProposals.count))
-            .fleetFont(.caption1, weight: .medium)
-            .foregroundStyle(FleetPalette.secondary)
+      let touchable = canMutateObjective && !objective.isDone
+      let stack = VStack(alignment: .leading, spacing: 10) {
+        if !embeddedInReviewCard {
+          HStack(spacing: 8) {
+            Image(systemName: "clock")
+              .foregroundStyle(FleetPalette.secondary)
+              .accessibilityHidden(true)
+            Text(strings.pendingProposalsNotice(objective.criteriaProposals.count))
+              .fleetFont(.caption1, weight: .medium)
+              .foregroundStyle(FleetPalette.secondary)
+          }
         }
         ForEach(objective.criteriaProposals) { proposal in
           let targetCriterion = proposal.target.flatMap { targetId in
             objective.criteria.first { $0.id == targetId }
           }
-          VStack(alignment: .leading, spacing: 6) {
-            Text(strings.proposalKindLabel(proposal.kind))
-              .fleetFont(.caption2, weight: .semibold)
-              .foregroundStyle(FleetPalette.secondary)
-            if proposal.kind == "revise", let oldText = targetCriterion?.text {
-              Text(oldText)
-                .fleetFont(.caption1)
-                .strikethrough()
-                .foregroundStyle(FleetPalette.secondary)
-            }
-            if proposal.kind == "retire" {
-              Text(targetCriterion?.text ?? proposal.text ?? "")
-                .fleetFont(.subheadline)
-                .strikethrough()
-                .foregroundStyle(FleetPalette.text)
-            } else if proposal.kind == "recheck" {
-              Text(targetCriterion?.text ?? proposal.text ?? "")
-                .fleetFont(.subheadline)
-                .foregroundStyle(FleetPalette.text)
-            } else if let text = proposal.text, !text.isEmpty {
-              Text(text)
-                .fleetFont(.subheadline)
-                .foregroundStyle(FleetPalette.text)
-            }
-            if let reason = proposal.reason?.trimmingCharacters(in: .whitespacesAndNewlines), !reason.isEmpty {
-              Text(reason)
-                .fleetFont(.caption1)
-                .foregroundStyle(FleetPalette.secondary)
-            }
-            if canMutateObjective && !objective.isDone {
-              HStack(spacing: 8) {
-                Button(strings.rejectProposal) {
-                  runMutation {
-                    try await store.rejectCriterionProposal(target: target, proposalId: proposal.id)
-                  }
-                }
-                .buttonStyle(.bordered)
-                .tint(.primary)
-                .controlSize(.small)
-                .disabled(store.isMutating)
-                Button(strings.approveProposal) {
-                  runMutation {
-                    try await store.approveCriterionProposal(target: target, proposalId: proposal.id)
-                  }
-                }
-                .buttonStyle(ObjectiveNeutralProminentButtonStyle())
-                .disabled(store.isMutating)
+          let draftBinding = Binding<String>(
+            get: { annotationDrafts[proposal.id] ?? proposal.trimmedAnnotation ?? "" },
+            set: { annotationDrafts[proposal.id] = $0 }
+          )
+          let editorOpenBinding = Binding<Bool>(
+            get: { openAnnotationIds.contains(proposal.id) },
+            set: { isOpen in
+              if isOpen {
+                openAnnotationIds.insert(proposal.id)
+              } else {
+                openAnnotationIds.remove(proposal.id)
               }
-              .padding(.top, 2)
             }
-          }
-          .padding(12)
-          .frame(maxWidth: .infinity, alignment: .leading)
-          .background(MobileHomePalette.canvas, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+          )
+          ObjectiveCriterionProposalCard(
+            proposal: proposal,
+            targetCriterion: targetCriterion,
+            canAct: touchable,
+            isBusy: store.isMutating,
+            pairedConsoleOrigin: store.detailSession?.consoleOrigin,
+            strings: strings,
+            annotationDraft: draftBinding,
+            isAnnotationEditorOpen: editorOpenBinding,
+            annotationError: annotationErrors[proposal.id],
+            onSaveAnnotation: { text in
+              saveProposalAnnotation(proposalId: proposal.id, annotation: text)
+            },
+            onReject: {
+              runMutation {
+                try await store.rejectCriterionProposal(target: target, proposalId: proposal.id)
+              }
+            },
+            onApprove: {
+              pendingConfirmation = .approveProposal(proposalId: proposal.id)
+            }
+          )
         }
-        if canMutateObjective && !objective.isDone && objective.criteriaProposals.count > 1 {
+        if touchable && objective.criteriaProposals.count > 1 {
           Button(strings.approveAllProposals) {
-            runMutation {
-              try await store.approveAllCriterionProposals(target: target)
-            }
+            pendingConfirmation = .approveAllProposals(count: objective.criteriaProposals.count)
           }
           .buttonStyle(ObjectiveNeutralProminentButtonStyle())
           .disabled(store.isMutating)
         }
       }
-      .padding(.horizontal, 16)
-      .padding(.vertical, 12)
       .frame(maxWidth: .infinity, alignment: .leading)
-      .background(MobileHomePalette.subtleFill)
-    }
-  }
 
-  private func criteriaSection(_ objective: ObjectiveItem) -> some View {
-    VStack(alignment: .leading, spacing: 0) {
-      sectionHeader(
-        title: strings.criteriaTitle,
-        countText: strings.criteriaMetSummary(met: objective.metCriteriaCount, total: objective.totalCriteriaCount)
-      )
-
-      if objective.pendingReview?.kind != .criteria { proposalCards(objective) }
-
-      if !objective.criteria.isEmpty {
-        ForEach(Array(objective.criteria.enumerated()), id: \.element.id) { index, criterion in
-          HStack(alignment: .top, spacing: 10) {
-            Image(systemName: criterion.isMet ? "checkmark.circle.fill" : "circle")
-              .font(.body)
-              .foregroundStyle(criterion.isMet ? FleetPalette.positive : FleetPalette.secondary)
-              .padding(.top, 1)
-              .accessibilityLabel(strings.criterionStateAccessibility(isMet: criterion.isMet))
-
-            VStack(alignment: .leading, spacing: 4) {
-              Text(criterion.text)
-                .fleetFont(.subheadline)
-                .foregroundStyle(criterion.isMet ? .secondary : .primary)
-                .fixedSize(horizontal: false, vertical: true)
-
-              if let evidence = criterion.trimmedEvidence {
-                Text(strings.criterionEvidence(evidence))
-                  .fleetFont(.caption1)
-                  .foregroundStyle(FleetPalette.secondary)
-                  .fixedSize(horizontal: false, vertical: true)
-              }
-            }
-          }
+      if embeddedInReviewCard {
+        stack
+      } else {
+        stack
           .padding(.horizontal, 16)
-          .padding(.vertical, 11)
-          .frame(maxWidth: .infinity, alignment: .leading)
-          .accessibilityElement(children: .combine)
-
-          if index < objective.criteria.count - 1 {
-            rowDivider(leading: 42)
-          }
-        }
+          .padding(.vertical, 12)
+          .background(MobileHomePalette.subtleFill)
       }
     }
-    .padding(.top, 12)
-    .padding(.bottom, 4)
   }
 
-  // MARK: - Missions Section
+  private func saveProposalAnnotation(proposalId: String, annotation: String) {
+    guard !store.isMutating else { return }
+    annotationErrors.removeValue(forKey: proposalId)
+    Task { @MainActor in
+      do {
+        try await store.annotateCriterionProposal(
+          target: target,
+          proposalId: proposalId,
+          annotation: annotation
+        )
+        let trimmed = annotation.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+          annotationDrafts.removeValue(forKey: proposalId)
+        } else {
+          annotationDrafts[proposalId] = String(trimmed.prefix(ObjectiveCriterionAnnotateRequest.maxAnnotationLength))
+        }
+        openAnnotationIds.remove(proposalId)
+      } catch let err as ObjectiveActionError {
+        // Keep the user's annotation draft intact on failure.
+        annotationErrors[proposalId] = strings.describeActionError(err)
+      } catch is CancellationError {
+        // Ignore cancellation
+      } catch {
+        annotationErrors[proposalId] = strings.describeTransientError(.client(.unreachable))
+      }
+    }
+  }
 
-  private func missionsSection(_ objective: ObjectiveItem) -> some View {
-    VStack(alignment: .leading, spacing: 0) {
-      sectionHeader(
-        title: strings.missionsTitle,
-        countText: strings.missionsDoneSummary(done: objective.completedMissionCount, total: objective.totalMissionCount)
-      )
-
-      ForEach(Array(objective.missions.enumerated()), id: \.element.id) { index, mission in
-        let assignedMember = objective.member(for: mission.member)
-        let roleName = assignedMember?.role ?? strings.commanderRole
-
+  private func criteriaListContent(_ objective: ObjectiveItem) -> some View {
+    let pairedOrigin = store.detailSession?.consoleOrigin
+    return VStack(alignment: .leading, spacing: 0) {
+      ForEach(Array(objective.criteria.enumerated()), id: \.element.id) { index, criterion in
+        let approver = objective.criterionApprover(for: criterion)
+        let sourceLabel = strings.criterionSourceLabel(by: criterion.by, approver: approver)
         HStack(alignment: .top, spacing: 10) {
-          if let assignedMember {
-            MongleAvatarView(
-              input: ObjectiveAvatarResolver.memberInput(
-                for: assignedMember,
-                objectiveDone: objective.isDone,
-                book: avatarBook,
-                size: 28
-              )
-            )
-          } else {
-            MongleAvatarView(
-              input: ObjectiveAvatarResolver.commanderInput(
-                for: objective,
-                book: avatarBook,
-                size: 28
-              )
-            )
-          }
+          Image(systemName: criterion.isMet ? "checkmark.circle.fill" : "circle")
+            .font(.body)
+            .foregroundStyle(criterion.isMet ? FleetPalette.positive : FleetPalette.secondary)
+            .padding(.top, 1)
+            .accessibilityLabel(strings.criterionStateAccessibility(isMet: criterion.isMet))
 
-          VStack(alignment: .leading, spacing: 3) {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-              Text("\(index + 1)")
-                .fleetFont(.caption2, weight: .semibold)
-                .monospacedDigit()
-                .foregroundStyle(FleetPalette.secondary)
+          VStack(alignment: .leading, spacing: 4) {
+            Text(ObjectiveLinkText.attributed(criterion.text, pairedConsoleOrigin: pairedOrigin))
+              .fleetFont(.subheadline)
+              .foregroundStyle(criterion.isMet ? .secondary : .primary)
+              .fixedSize(horizontal: false, vertical: true)
 
-              Text(mission.displayTitle)
-                .fleetFont(.subheadline, weight: .medium)
-                .foregroundStyle(mission.done ? .secondary : .primary)
-                .fixedSize(horizontal: false, vertical: true)
-            }
-
-            Text(roleName)
-              .fleetFont(.caption1)
-              .foregroundStyle(FleetPalette.secondary)
-
-            if mission.hasSeparateBody {
-              Text(mission.text)
+            if let evidence = criterion.trimmedEvidence {
+              Text(ObjectiveLinkText.attributed(strings.criterionEvidence(evidence), pairedConsoleOrigin: pairedOrigin))
                 .fleetFont(.caption1)
                 .foregroundStyle(FleetPalette.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             }
 
-            if let latestLine = mission.latestRecordLine {
-              Text(latestLine)
-                .fleetFont(.caption1)
-                .foregroundStyle(Color.primary.opacity(0.82))
-                .padding(.top, 2)
-                .fixedSize(horizontal: false, vertical: true)
-            }
-
-            if mission.unplaced == true && !mission.done {
-              Text(strings.unplacedMission)
+            if let sourceLabel {
+              Text(sourceLabel)
                 .fleetFont(.caption2, weight: .medium)
                 .foregroundStyle(FleetPalette.secondary)
+                .accessibilityIdentifier("objectiveCriterionSource_\(criterion.id)")
             }
-          }
-
-          Spacer(minLength: 4)
-
-          if mission.done {
-            Image(systemName: "checkmark.circle.fill")
-              .font(.body)
-              .foregroundStyle(FleetPalette.positive)
-              .accessibilityLabel(strings.missionStateAccessibility(done: true))
           }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 11)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .id(mission.id)
-        .background(focusMissionId == mission.id ? FleetPalette.aurora.opacity(0.08) : Color.clear)
-        .accessibilityElement(children: .combine)
 
-        if index < objective.missions.count - 1 {
-          rowDivider(leading: 54)
+        if index < objective.criteria.count - 1 {
+          rowDivider(leading: 42)
         }
       }
     }
-    .padding(.top, 12)
     .padding(.bottom, 4)
+  }
+
+  // MARK: - Missions Section (B-19)
+
+  private func missionsListContent(_ objective: ObjectiveItem) -> some View {
+    ObjectiveMissionsListView(
+      objective: objective,
+      participantActivities: participantActivities,
+      pairedConsoleOrigin: store.detailSession?.consoleOrigin,
+      avatarBook: avatarBook,
+      strings: strings,
+      expandedRecordMissionIds: $expandedRecordMissionIds
+    )
+  }
+
+  @MainActor
+  private func watchParticipantActivities(for objective: ObjectiveItem) async {
+    guard !isReadOnlyArchivedMode,
+          !objective.isArchived,
+          let session = store.detailSession else {
+      participantActivities = [:]
+      return
+    }
+    let participantIds = Set([objective.id] + objective.members.map(\.id))
+    let (changes, continuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+    let stop = session.conversationEvents.isReady
+      ? session.conversationEvents.watchAgents(participantIds) { continuation.yield() }
+      : {}
+    defer {
+      stop()
+      continuation.finish()
+    }
+    await refreshParticipantActivities(session: session, participantIds: participantIds)
+    for await _ in changes {
+      try? await Task.sleep(nanoseconds: 180_000_000)
+      guard !Task.isCancelled else { break }
+      await refreshParticipantActivities(session: session, participantIds: participantIds)
+    }
+  }
+
+  @MainActor
+  private func refreshParticipantActivities(
+    session: ConsoleSessionHandle,
+    participantIds: Set<String>
+  ) async {
+    guard session.isValid, session.accessGrade == .full else { return }
+    guard let sessions = try? await session.getSessions() else { return }
+    guard !Task.isCancelled, session.isValid else { return }
+    var next: [String: String] = [:]
+    for entry in sessions where participantIds.contains(entry.sessionId) {
+      next[entry.sessionId] = entry.resolvedActivity
+    }
+    if next != participantActivities {
+      participantActivities = next
+    }
   }
 
   // MARK: - Decisions Section
@@ -941,13 +1277,18 @@ struct ObjectiveDetailView: View {
   // MARK: - Results Section
 
   private func resultsSection(_ objective: ObjectiveItem) -> some View {
-    VStack(alignment: .leading, spacing: 0) {
+    let allResultTargets = objective.results.map { ObjectiveViewerTarget.result($0) }
+    return VStack(alignment: .leading, spacing: 0) {
       sectionHeader(title: strings.resultsTitle, countText: "\(objective.results.count)")
 
       ForEach(Array(objective.results.enumerated()), id: \.element.id) { index, entry in
         let title = resultTitle(for: entry)
+        let linkedMissionNumber = objective.missionNumber(for: entry.sourceMissionId)
         Button {
-          activeViewerTarget = .result(entry)
+          activeViewerPresentation = ObjectiveViewerPresentation(
+            target: .result(entry),
+            items: allResultTargets
+          )
         } label: {
           HStack(alignment: .center, spacing: 10) {
             Image(systemName: resultSymbol(for: entry))
@@ -970,6 +1311,37 @@ struct ObjectiveDetailView: View {
                   .foregroundStyle(FleetPalette.secondary)
                   .multilineTextAlignment(.leading)
                   .fixedSize(horizontal: false, vertical: true)
+              }
+
+              if entry.kind == .pr || linkedMissionNumber != nil {
+                let isStale = entry.kind == .pr && entry.observation?.stale == true
+                let errorCode = entry.kind == .pr ? entry.observation?.errorCode : nil
+                if isStale || linkedMissionNumber != nil || errorCode != nil {
+                  HStack(spacing: 6) {
+                    if let linkedMissionNumber {
+                      Text(strings.prLinkedMissionBadge(linkedMissionNumber))
+                        .fleetFont(.caption2, weight: .medium)
+                        .foregroundStyle(FleetPalette.secondary)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(MobileHomePalette.subtleFill, in: Capsule())
+                    }
+                    if isStale {
+                      Text(strings.prStaleBadge)
+                        .fleetFont(.caption2, weight: .semibold)
+                        .foregroundStyle(FleetPalette.apex)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(FleetPalette.apex.opacity(0.12), in: Capsule())
+                    }
+                    if let errorCode {
+                      Text(strings.prErrorCodeLabel(errorCode))
+                        .fleetFont(.caption2, weight: .medium)
+                        .foregroundStyle(FleetPalette.coral)
+                        .lineLimit(1)
+                    }
+                  }
+                }
               }
 
               if let note = entry.note?.trimmingCharacters(in: .whitespacesAndNewlines), !note.isEmpty {
@@ -1004,74 +1376,6 @@ struct ObjectiveDetailView: View {
     }
     .padding(.top, 12)
     .padding(.bottom, 4)
-  }
-
-  // MARK: - Retrospective Section
-
-  private func retrospectiveSection(_ retrospective: ObjectiveRetrospective) -> some View {
-    VStack(alignment: .leading, spacing: 10) {
-      HStack {
-        Text(strings.retrospectiveTitle)
-          .fleetFont(.caption1, weight: .semibold)
-          .foregroundStyle(FleetPalette.secondary)
-          .accessibilityAddTraits(.isHeader)
-        Spacer()
-        Button {
-          if reduceMotion {
-            isRetroExpanded.toggle()
-          } else {
-            withAnimation(.easeInOut(duration: 0.22)) {
-              isRetroExpanded.toggle()
-            }
-          }
-        } label: {
-          HStack(spacing: 4) {
-            Text(isRetroExpanded ? strings.showLess : strings.showMore)
-              .fleetFont(.caption1, weight: .medium)
-            Image(systemName: isRetroExpanded ? "chevron.up" : "chevron.down")
-              .font(.caption2.weight(.semibold))
-          }
-          .foregroundStyle(FleetPalette.secondary)
-        }
-      }
-
-      if isRetroExpanded {
-        if !retrospective.wentWell.isEmpty {
-          retrospectiveGroup(title: strings.wentWellTitle, pairs: retrospective.wentWell)
-        }
-        if !retrospective.fellShort.isEmpty {
-          retrospectiveGroup(title: strings.fellShortTitle, pairs: retrospective.fellShort)
-        }
-      }
-    }
-    .padding(.horizontal, 16)
-    .padding(.vertical, 14)
-    .frame(maxWidth: .infinity, alignment: .leading)
-  }
-
-  private func retrospectiveGroup(
-    title: String,
-    pairs: [ObjectiveRetrospectivePair]
-  ) -> some View {
-    VStack(alignment: .leading, spacing: 6) {
-      Text(title)
-        .fleetFont(.caption1, weight: .semibold)
-        .foregroundStyle(FleetPalette.secondary)
-      ForEach(Array(pairs.enumerated()), id: \.offset) { _, pair in
-        VStack(alignment: .leading, spacing: 2) {
-          Text(pair.point)
-            .fleetFont(.subheadline)
-            .foregroundStyle(FleetPalette.text)
-            .fixedSize(horizontal: false, vertical: true)
-          if !pair.detail.isEmpty {
-            Text(pair.detail)
-              .fleetFont(.caption1)
-              .foregroundStyle(FleetPalette.secondary)
-              .fixedSize(horizontal: false, vertical: true)
-          }
-        }
-      }
-    }
   }
 
   // MARK: - Helpers
@@ -1182,31 +1486,83 @@ struct ObjectiveDetailView: View {
     .background(MobileHomePalette.subtleFill)
   }
 
+  private func reviewHoldTargetName(_ kind: ObjectiveReview.Kind) -> String {
+    switch kind {
+    case .criteria: return "criteria"
+    case .review: return "review"
+    case .followup: return "followup"
+    }
+  }
+
   private func reviewCard(_ objective: ObjectiveItem, review: ObjectiveReview) -> some View {
-    VStack(alignment: .leading, spacing: 8) {
-      Label(review.title(ko: strings.isKorean), systemImage: "checklist")
-        .fleetFont(.subheadline, weight: .semibold)
-        .foregroundStyle(FleetPalette.apex)
-        .accessibilityAddTraits(.isHeader)
+    let holdTarget = reviewHoldTargetName(review.kind)
+    let matchingHold = objective.livePersonHoldEntries.first { $0.target == holdTarget }
+
+    return VStack(alignment: .leading, spacing: 10) {
+      HStack(alignment: .firstTextBaseline, spacing: 8) {
+        Label(review.title(ko: strings.isKorean), systemImage: "checklist")
+          .fleetFont(.subheadline, weight: .semibold)
+          .foregroundStyle(FleetPalette.apex)
+          .accessibilityAddTraits(.isHeader)
+        Spacer(minLength: 4)
+        if let matchingHold, let age = strings.formatTimestamp(matchingHold.at) {
+          Text(age)
+            .fleetFont(.caption2)
+            .foregroundStyle(FleetPalette.secondary)
+        }
+      }
+
       Text(review.summary(ko: strings.isKorean))
         .fleetFont(.footnote)
         .foregroundStyle(FleetPalette.text)
+        .fixedSize(horizontal: false, vertical: true)
+
       switch review.kind {
       case .criteria:
-        proposalCards(objective)
+        proposalCards(objective, embeddedInReviewCard: true)
+        if matchingHold != nil && canMutateObjective {
+          HStack(spacing: 8) {
+            Button(strings.returnToCommodoreAction) {
+              pendingConfirmation = .returnHold(target: holdTarget)
+            }
+            .buttonStyle(ObjectiveSecondaryActionButtonStyle())
+            .disabled(store.isMutating)
+            .accessibilityIdentifier("objectivePersonHoldReturn_\(holdTarget)")
+          }
+        }
       case .followup:
-        followupsSection(objective)
+        followupsSection(objective, embeddedInReviewCard: true)
+        if matchingHold != nil && canMutateObjective {
+          HStack(spacing: 8) {
+            Button(strings.returnToCommodoreAction) {
+              pendingConfirmation = .returnHold(target: holdTarget)
+            }
+            .buttonStyle(ObjectiveSecondaryActionButtonStyle())
+            .disabled(store.isMutating)
+            .accessibilityIdentifier("objectivePersonHoldReturn_\(holdTarget)")
+          }
+        }
       case .review:
         if canMutateObjective {
-          Button {
-            pendingConfirmation = .complete
-          } label: {
-            Label(strings.completeAction, systemImage: "checkmark.circle.fill")
-              .fleetFont(.footnote, weight: .semibold)
+          HStack(spacing: 8) {
+            Button {
+              activeSheet = .complete(objective)
+            } label: {
+              Label(strings.completeAction, systemImage: "checkmark.circle.fill")
+            }
+            .buttonStyle(ObjectiveNeutralProminentButtonStyle())
+            .disabled(store.isMutating || objective.hasPendingEdits)
+            .accessibilityIdentifier("objectiveCompleteButton")
+
+            if matchingHold != nil {
+              Button(strings.returnToCommodoreAction) {
+                pendingConfirmation = .returnHold(target: holdTarget)
+              }
+              .buttonStyle(ObjectiveSecondaryActionButtonStyle())
+              .disabled(store.isMutating)
+              .accessibilityIdentifier("objectivePersonHoldReturn_\(holdTarget)")
+            }
           }
-          .buttonStyle(ObjectiveNeutralProminentButtonStyle())
-          .disabled(store.isMutating || objective.hasPendingEdits)
-          .accessibilityIdentifier("objectiveCompleteButton")
         }
       }
     }
@@ -1238,7 +1594,6 @@ struct ObjectiveDetailView: View {
                 pendingConfirmation = .commence(isResume: isResume, memberCount: objective.members.count)
               } label: {
                 Label(isResume ? strings.resumeAction : strings.commenceAction, systemImage: "play.fill")
-                  .fleetFont(.footnote, weight: .semibold)
               }
               .buttonStyle(ObjectiveNeutralProminentButtonStyle())
               .disabled(store.isMutating || commenceBlockedReason != nil)
@@ -1250,7 +1605,6 @@ struct ObjectiveDetailView: View {
                 activeSheet = .steer(objective)
               } label: {
                 Label(strings.steerAction, systemImage: "paperplane.fill")
-                  .fleetFont(.footnote, weight: .semibold)
               }
               .buttonStyle(ObjectiveNeutralProminentButtonStyle())
               .disabled(store.isMutating || hasProposals || !launchAvailable)
@@ -1264,11 +1618,8 @@ struct ObjectiveDetailView: View {
                 objective.commander.started ? strings.replanAction : strings.planAction,
                 systemImage: "list.bullet.clipboard"
               )
-              .fleetFont(.footnote, weight: .medium)
             }
-            .buttonStyle(.bordered)
-            .tint(.primary)
-            .controlSize(.small)
+            .buttonStyle(ObjectiveSecondaryActionButtonStyle())
             .disabled(store.isMutating || !launchAvailable)
             .accessibilityIdentifier("objectivePlanButton")
 
@@ -1277,24 +1628,19 @@ struct ObjectiveDetailView: View {
                 pendingConfirmation = .handOff
               } label: {
                 Label(strings.handOffAction, systemImage: "arrow.right.circle")
-                  .fleetFont(.footnote, weight: .medium)
               }
-              .buttonStyle(.bordered)
-              .tint(.primary)
-              .controlSize(.small)
+              .buttonStyle(ObjectiveSecondaryActionButtonStyle())
               .disabled(store.isMutating)
               .accessibilityIdentifier("objectiveHandOffButton")
             }
 
             if objective.awaitingReview && objective.pendingReview?.kind != .review {
               Button {
-                pendingConfirmation = .complete
+                activeSheet = .complete(objective)
               } label: {
                 Label(strings.completeAction, systemImage: "checkmark.circle.fill")
-                  .fleetFont(.footnote, weight: .semibold)
               }
-              .buttonStyle(.bordered)
-              .tint(FleetPalette.secondary)
+              .buttonStyle(ObjectiveSecondaryActionButtonStyle())
               .disabled(store.isMutating || completeBlockedReason != nil)
               .accessibilityIdentifier("objectiveCompleteButton")
             }
@@ -1304,13 +1650,8 @@ struct ObjectiveDetailView: View {
                 pendingConfirmation = .stop
               } label: {
                 Label(strings.stopAction, systemImage: "stop.fill")
-                  .fleetFont(.footnote, weight: .medium)
-                  .foregroundStyle(FleetPalette.coral)
-                  .padding(.horizontal, 6)
-                  .frame(minHeight: 36)
               }
-              .buttonStyle(.plain)
-              .controlSize(.small)
+              .buttonStyle(ObjectiveDestructiveActionButtonStyle())
               .disabled(store.isMutating)
               .accessibilityIdentifier("objectiveStopButton")
             }
@@ -1321,11 +1662,8 @@ struct ObjectiveDetailView: View {
               activeSheet = .extend(objective)
             } label: {
               Label(strings.extendAction, systemImage: "plus.magnifyingglass")
-                .fleetFont(.footnote, weight: .medium)
             }
-            .buttonStyle(.bordered)
-            .tint(.primary)
-            .controlSize(.small)
+            .buttonStyle(ObjectiveSecondaryActionButtonStyle())
             .disabled(store.isMutating || !launchAvailable)
             .accessibilityIdentifier("objectiveExtendButton")
           }
@@ -1350,109 +1688,164 @@ struct ObjectiveDetailView: View {
     .padding(.vertical, 10)
   }
 
-  private func followupsSection(_ objective: ObjectiveItem) -> some View {
+  private func followupsSection(_ objective: ObjectiveItem, embeddedInReviewCard: Bool = false) -> some View {
     let ko = strings.isKorean
-    let openCount = objective.followups.filter { $0.state == "open" }.count
+    let openCandidates = objective.followups.filter { $0.state == "open" }
+    let discardedCandidates = objective.followups.filter { $0.state == "discarded" }
+    let otherCandidates = objective.followups.filter { $0.state != "open" && $0.state != "discarded" }
     let canActOnFollowups = canMutateObjective && (objective.awaitingReview || objective.isDone)
-    return VStack(alignment: .leading, spacing: 10) {
-      sectionHeader(
-        title: ko ? "후속 목표 후보" : "Follow-up candidates",
-        countText: openCount > 0
-          ? (ko ? "열림 \(openCount)" : "\(openCount) open")
-          : "\(objective.followups.count)"
-      )
+    let chosenSelections: [ObjectiveFollowupSelection] = openCandidates.compactMap { candidate in
+      guard let cid = candidate.id, let rev = candidate.rev, selectedFollowups[cid] == rev else { return nil }
+      return ObjectiveFollowupSelection(id: cid, rev: rev)
+    }
+    let orderedBatches = objective.followupBatches.sorted { $0.at > $1.at }
 
-      ForEach(Array(objective.followups.enumerated()), id: \.offset) { index, candidate in
-        let title = (candidate.title?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
-          ?? (ko ? "후속 후보 \(index + 1)" : "Follow-up \(index + 1)")
-        let stateLabel: String = {
-          switch candidate.state {
-          case "open": return ko ? "열림" : "Open"
-          case "selected": return ko ? "채택됨" : "Selected"
-          case "discarded": return ko ? "폐기됨" : "Discarded"
-          default: return ko ? "확인됨" : "Recorded"
-          }
-        }()
-        VStack(alignment: .leading, spacing: 6) {
-          HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text(title)
-              .fleetFont(.subheadline, weight: .semibold)
-              .foregroundStyle(candidate.state == "discarded" ? .secondary : .primary)
-              .strikethrough(candidate.state == "discarded")
-            Spacer(minLength: 4)
-            Text(stateLabel)
-              .fleetFont(.caption2, weight: .semibold)
-              .foregroundStyle(candidate.state == "open" ? FleetPalette.apex : FleetPalette.secondary)
-          }
+    let content = VStack(alignment: .leading, spacing: 10) {
+      if !openCandidates.isEmpty {
+        ForEach(Array(openCandidates.enumerated()), id: \.offset) { index, candidate in
+          let title = (candidate.title?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
+            ?? (ko ? "후속 후보 \(index + 1)" : "Follow-up \(index + 1)")
+          let cid = candidate.id
+          let rev = candidate.rev
+          let isChecked = cid.flatMap { id in rev.map { selectedFollowups[id] == $0 } } ?? false
+          let expandKey = cid ?? "open-\(index)"
 
-          if let summary = candidate.summary?.trimmingCharacters(in: .whitespacesAndNewlines), !summary.isEmpty {
-            Text(summary)
-              .fleetFont(.caption1)
-              .foregroundStyle(FleetPalette.secondary)
-          }
-
-          if let impact = candidate.userImpact?.trimmingCharacters(in: .whitespacesAndNewlines), !impact.isEmpty {
-            Text(impact)
-              .fleetFont(.caption2)
-              .foregroundStyle(FleetPalette.secondary)
-          }
-
-          if canActOnFollowups, candidate.state == "open", let candidateId = candidate.id {
-            HStack(spacing: 8) {
-              if let rev = candidate.rev {
-                Button(ko ? "후속 목표로 채택" : "Adopt") {
-                  let key = "\(objective.id):\(candidateId):\(rev)"
-                  let batchId = adoptBatchKeys[key] ?? UUID().uuidString
-                  adoptBatchKeys[key] = batchId
-                  runMutation {
-                    do {
-                      try await store.adoptFollowups(
-                        target: target,
-                        batchId: batchId,
-                        followups: [ObjectiveFollowupSelection(id: candidateId, rev: rev)]
-                      )
-                      adoptBatchKeys.removeValue(forKey: key)
-                    } catch let error as ObjectiveActionError {
-                      if case .serverCode("followup_changed") = error {
-                        adoptBatchKeys.removeValue(forKey: key)
-                      }
-                      throw error
-                    }
-                  }
-                }
-                .buttonStyle(ObjectiveNeutralProminentButtonStyle())
-                .disabled(store.isMutating)
-                .accessibilityIdentifier("objectiveFollowupAdopt_\(candidateId)")
+          ObjectiveFollowupCandidateRow(
+            candidate: candidate,
+            fallbackIndex: index,
+            selectable: canActOnFollowups && cid != nil && rev != nil,
+            isSelected: isChecked,
+            isExpanded: expandedFollowupId == expandKey,
+            allowDiscard: canActOnFollowups && cid != nil,
+            isBusy: store.isMutating,
+            cardBackground: embeddedInReviewCard ? MobileHomePalette.canvas : FleetPalette.panel,
+            pairedConsoleOrigin: store.detailSession?.consoleOrigin,
+            strings: strings,
+            onToggleSelect: {
+              guard let cid, let rev else { return }
+              if selectedFollowups[cid] == rev {
+                selectedFollowups.removeValue(forKey: cid)
+              } else {
+                selectedFollowups[cid] = rev
               }
-
-              Button(ko ? "폐기" : "Discard") {
+            },
+            onToggleExpand: {
+              expandedFollowupId = (expandedFollowupId == expandKey) ? nil : expandKey
+            },
+            onDiscard: cid.map { candidateId in
+              {
                 pendingConfirmation = .discardFollowup(candidateId: candidateId, title: title)
               }
-              .buttonStyle(.bordered)
-              .tint(.primary)
-              .controlSize(.small)
-              .disabled(store.isMutating)
-              .accessibilityIdentifier("objectiveFollowupDiscard_\(candidateId)")
             }
-            .padding(.top, 2)
-          }
+          )
         }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-          RoundedRectangle(cornerRadius: 10, style: .continuous)
-            .fill(FleetPalette.panel)
-        )
-        .accessibilityIdentifier("objectiveFollowupCard_\(candidate.id ?? "\(index)")")
+
+        if canActOnFollowups {
+          HStack(spacing: 8) {
+            if !chosenSelections.isEmpty {
+              Button(strings.followupAdoptSelectedLabel(chosenSelections.count)) {
+                let selectionKey = ObjectiveCompleteConfirmationSheet.batchKey(
+                  target: target,
+                  selections: chosenSelections
+                )
+                let batchId = adoptBatchKeys[selectionKey] ?? UUID().uuidString
+                adoptBatchKeys[selectionKey] = batchId
+                runMutation {
+                  do {
+                    try await store.adoptFollowups(
+                      target: target,
+                      batchId: batchId,
+                      followups: chosenSelections
+                    )
+                    adoptBatchKeys.removeValue(forKey: selectionKey)
+                    for item in chosenSelections {
+                      selectedFollowups.removeValue(forKey: item.id)
+                    }
+                  } catch let error as ObjectiveActionError {
+                    if case .serverCode("followup_changed") = error {
+                      adoptBatchKeys.removeValue(forKey: selectionKey)
+                    }
+                    // Preserve selectedFollowups checkboxes on failure.
+                    throw error
+                  }
+                }
+              }
+              .buttonStyle(ObjectiveNeutralProminentButtonStyle())
+              .disabled(store.isMutating)
+              .accessibilityIdentifier("objectiveFollowupAdoptSelectedButton")
+            }
+
+            if objective.isFollowupSelectableForComplete {
+              Button(
+                chosenSelections.isEmpty
+                  ? strings.completeAction
+                  : strings.triageCompleteWithFollowupsAction(chosenSelections.count)
+              ) {
+                activeSheet = .complete(objective)
+              }
+              .buttonStyle(ObjectiveSecondaryActionButtonStyle())
+              .disabled(store.isMutating)
+              .accessibilityIdentifier("objectiveFollowupCompleteWithSelectedButton")
+            }
+          }
+          .padding(.top, 2)
+        }
       }
 
-      if !objective.followupBatches.isEmpty {
+      if !otherCandidates.isEmpty {
+        ForEach(Array(otherCandidates.enumerated()), id: \.offset) { index, candidate in
+          let title = (candidate.title?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
+            ?? (ko ? "후속 후보 \(index + 1)" : "Follow-up \(index + 1)")
+          HStack {
+            Text(title)
+              .fleetFont(.footnote, weight: .medium)
+              .foregroundStyle(FleetPalette.text)
+            Spacer()
+            Text(candidate.state == "selected" ? (ko ? "채택됨" : "Selected") : (ko ? "확인됨" : "Recorded"))
+              .fleetFont(.caption2, weight: .semibold)
+              .foregroundStyle(FleetPalette.secondary)
+          }
+          .padding(10)
+          .background(FleetPalette.panel, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        }
+      }
+
+      if !discardedCandidates.isEmpty {
+        VStack(alignment: .leading, spacing: 6) {
+          Button {
+            showDiscardedFollowups.toggle()
+          } label: {
+            HStack(spacing: 4) {
+              Image(systemName: showDiscardedFollowups ? "chevron.down" : "chevron.right")
+                .font(.system(size: 10, weight: .semibold))
+              Text(strings.followupDiscardedCountLabel(discardedCandidates.count))
+                .fleetFont(.caption1, weight: .medium)
+            }
+            .foregroundStyle(FleetPalette.secondary)
+          }
+          .buttonStyle(.plain)
+
+          if showDiscardedFollowups {
+            ForEach(Array(discardedCandidates.enumerated()), id: \.offset) { _, candidate in
+              if let title = candidate.title, !title.isEmpty {
+                Text(title)
+                  .fleetFont(.caption1)
+                  .strikethrough()
+                  .foregroundStyle(FleetPalette.secondary)
+                  .padding(.leading, 14)
+              }
+            }
+          }
+        }
+      }
+
+      if !orderedBatches.isEmpty {
         VStack(alignment: .leading, spacing: 8) {
           Text(ko ? "후속 생성 상태" : "Follow-up creation status")
             .fleetFont(.caption1, weight: .semibold)
             .foregroundStyle(FleetPalette.secondary)
 
-          ForEach(objective.followupBatches) { batch in
+          ForEach(orderedBatches) { batch in
             ForEach(batch.items) { item in
               HStack(alignment: .center, spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
@@ -1476,7 +1869,24 @@ struct ObjectiveDetailView: View {
                     .foregroundStyle(item.state == "failed" ? FleetPalette.coral : .secondary)
                 }
                 Spacer(minLength: 4)
-                if canMutateObjective && item.isRetryable {
+                if item.state == "created", let createdObjectiveId = item.objectiveId, !createdObjectiveId.isEmpty {
+                  Button {
+                    relatedObjectiveTarget = ObjectiveTargetKey(
+                      commodoreId: objective.commodoreId,
+                      objectiveId: createdObjectiveId
+                    )
+                  } label: {
+                    HStack(spacing: 3) {
+                      Text(strings.followupOpenCreatedObjective)
+                      Image(systemName: "arrow.up.right")
+                        .font(.system(size: 10, weight: .semibold))
+                    }
+                    .fleetFont(.caption1, weight: .semibold)
+                    .foregroundStyle(FleetPalette.aurora)
+                  }
+                  .buttonStyle(.plain)
+                  .accessibilityIdentifier("objectiveFollowupOpenCreated_\(createdObjectiveId)")
+                } else if canMutateObjective && item.isRetryable {
                   Button(item.state == "confirming" ? (ko ? "다시 확인" : "Re-check") : (ko ? "재시도" : "Retry")) {
                     runMutation {
                       try await store.retryFollowup(
@@ -1486,9 +1896,7 @@ struct ObjectiveDetailView: View {
                       )
                     }
                   }
-                  .buttonStyle(.bordered)
-                  .tint(.primary)
-                  .controlSize(.small)
+                  .buttonStyle(ObjectiveSecondaryActionButtonStyle())
                   .disabled(store.isMutating)
                   .accessibilityIdentifier("objectiveFollowupRetry_\(batch.id)_\(item.candidateId)")
                 }
@@ -1496,17 +1904,25 @@ struct ObjectiveDetailView: View {
               .padding(10)
               .background(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                  .fill(FleetPalette.panel)
+                  .fill(embeddedInReviewCard ? MobileHomePalette.canvas : FleetPalette.panel)
               )
             }
           }
         }
       }
     }
-    .padding(.horizontal, 16)
-    .padding(.vertical, 12)
     .frame(maxWidth: .infinity, alignment: .leading)
     .accessibilityIdentifier("objectiveFollowupsSection")
+
+    return Group {
+      if embeddedInReviewCard {
+        content
+      } else {
+        content
+          .padding(.horizontal, 16)
+          .padding(.vertical, 12)
+      }
+    }
   }
 
   /// Maps known server batch error codes to human-friendly copy; never exposes raw codes.
@@ -1524,32 +1940,60 @@ struct ObjectiveDetailView: View {
     }
   }
 
-  private func personHoldSection(_ objective: ObjectiveItem) -> some View {
-    VStack(alignment: .leading, spacing: 8) {
+  private func personHoldSection(_ objective: ObjectiveItem, holds: [ObjectivePersonHold]) -> some View {
+    let pairedOrigin = store.detailSession?.consoleOrigin
+    return VStack(alignment: .leading, spacing: 10) {
       Text(strings.personHoldBannerTitle)
         .fleetFont(.caption1, weight: .semibold)
-        .foregroundStyle(FleetPalette.secondary)
+        .foregroundStyle(FleetPalette.apex)
 
-      ForEach(objective.livePersonHoldTargets, id: \.self) { holdTarget in
-        HStack(spacing: 10) {
-          Text(strings.personHoldTargetLabel(holdTarget))
-            .fleetFont(.footnote, weight: .medium)
-            .foregroundStyle(FleetPalette.text)
-          Spacer(minLength: 4)
-          Button(strings.returnToCommodoreAction) {
-            pendingConfirmation = .returnHold(target: holdTarget)
+      ForEach(Array(holds.enumerated()), id: \.offset) { _, hold in
+        VStack(alignment: .leading, spacing: 6) {
+          HStack(spacing: 8) {
+            Text(strings.personHoldTargetLabel(hold.target))
+              .fleetFont(.caption1, weight: .semibold)
+              .foregroundStyle(FleetPalette.apex)
+              .padding(.horizontal, 8)
+              .padding(.vertical, 2)
+              .background(FleetPalette.apex.opacity(0.12), in: Capsule())
+
+            if let age = strings.formatTimestamp(hold.at) {
+              Text(age)
+                .fleetFont(.caption2)
+                .foregroundStyle(FleetPalette.secondary)
+            }
+
+            Spacer(minLength: 4)
+
+            if canMutateObjective {
+              Button(strings.returnToCommodoreAction) {
+                pendingConfirmation = .returnHold(target: hold.target)
+              }
+              .buttonStyle(ObjectiveSecondaryActionButtonStyle())
+              .disabled(store.isMutating)
+              .accessibilityIdentifier("objectivePersonHoldReturn_\(hold.target)")
+            }
           }
-          .buttonStyle(.bordered)
-          .tint(.primary)
-          .controlSize(.small)
-          .disabled(store.isMutating)
+
+          let trimmedReason = hold.reason.trimmingCharacters(in: .whitespacesAndNewlines)
+          if !trimmedReason.isEmpty {
+            Text(ObjectiveLinkText.attributed(trimmedReason, pairedConsoleOrigin: pairedOrigin))
+              .fleetFont(.footnote)
+              .foregroundStyle(FleetPalette.text)
+              .fixedSize(horizontal: false, vertical: true)
+              .accessibilityIdentifier("objectivePersonHoldReason_\(hold.target)")
+          }
         }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(MobileHomePalette.canvas, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
       }
     }
     .padding(.horizontal, 16)
-    .padding(.vertical, 10)
+    .padding(.vertical, 12)
     .frame(maxWidth: .infinity, alignment: .leading)
     .background(MobileHomePalette.subtleFill)
+    .accessibilityIdentifier("objectivePersonHoldSection")
   }
 
   private func confirmationAlert(for confirmation: DetailConfirmation) -> Alert {
@@ -1583,21 +2027,6 @@ struct ObjectiveDetailView: View {
         message: Text(strings.handOffConfirmMessage),
         primaryButton: .default(Text(strings.handOffAction)) {
           runMutation { try await store.handOffObjective(target: target) }
-        },
-        secondaryButton: .cancel(Text(strings.cancelButton))
-      )
-    case .complete:
-      let openCount = objective?.followups.filter { $0.state == "open" }.count ?? 0
-      let completeMsg: String = openCount > 0
-        ? (strings.isKorean
-          ? "\(strings.completeConfirmMessage)\n열린 후속 후보 \(openCount)건은 상세 화면에서 채택하거나 폐기할 수 있습니다."
-          : "\(strings.completeConfirmMessage)\n\(openCount) open follow-up candidate(s) can be adopted or discarded in details.")
-        : strings.completeConfirmMessage
-      return Alert(
-        title: Text(strings.completeConfirmTitle),
-        message: Text(completeMsg),
-        primaryButton: .default(Text(strings.completeAction)) {
-          runMutation { try await store.completeObjective(target: target) }
         },
         secondaryButton: .cancel(Text(strings.cancelButton))
       )
@@ -1637,11 +2066,55 @@ struct ObjectiveDetailView: View {
             : "Discard \"\(title)\"? Only its title and summary remain as a trace."
         ),
         primaryButton: .destructive(Text(strings.isKorean ? "폐기" : "Discard")) {
-          runMutation { try await store.discardFollowup(target: target, candidateId: candidateId) }
+          runMutation {
+            try await store.discardFollowup(target: target, candidateId: candidateId)
+            selectedFollowups.removeValue(forKey: candidateId)
+          }
+        },
+        secondaryButton: .cancel(Text(strings.cancelButton))
+      )
+    case .approveProposal(let proposalId):
+      return Alert(
+        title: Text(strings.approveProposalConfirmTitle),
+        message: Text(strings.approveProposalConfirmMessage),
+        primaryButton: .default(Text(strings.approveProposal)) {
+          runMutation { try await store.approveCriterionProposal(target: target, proposalId: proposalId) }
+        },
+        secondaryButton: .cancel(Text(strings.cancelButton))
+      )
+    case .approveAllProposals(let count):
+      return Alert(
+        title: Text(strings.approveAllProposalsConfirmTitle),
+        message: Text(strings.approveAllProposalsConfirmMessage(count)),
+        primaryButton: .default(Text(strings.approveAllProposals)) {
+          runMutation { try await store.approveAllCriterionProposals(target: target) }
+        },
+        secondaryButton: .cancel(Text(strings.cancelButton))
+      )
+    case .removeMember(let memberId, let role):
+      return Alert(
+        title: Text(strings.memberRemoveConfirmTitle),
+        message: Text(strings.memberRemoveConfirmMessage(role)),
+        primaryButton: .destructive(Text(strings.memberRemoveAction)) {
+          runMutation { try await store.removeMember(target: target, memberId: memberId) }
+        },
+        secondaryButton: .cancel(Text(strings.cancelButton))
+      )
+    case .removeAttachment(let attachmentId, let name):
+      return Alert(
+        title: Text(strings.briefAttachmentDeleteConfirmTitle),
+        message: Text(strings.briefAttachmentDeleteConfirmMessage(name)),
+        primaryButton: .destructive(Text(strings.briefAttachmentDeleteAction)) {
+          runMutation { try await store.removeObjectiveAttachment(target: target, attachmentId: attachmentId) }
         },
         secondaryButton: .cancel(Text(strings.cancelButton))
       )
     }
+  }
+
+  private func isObjectiveScheduleBusy(_ item: ObjectiveItem) -> Bool {
+    let activity = participantActivities[item.id]
+    return activity == "running" || activity == "awaiting"
   }
 
   @ViewBuilder
@@ -1654,6 +2127,8 @@ struct ObjectiveDetailView: View {
         initialTitle: item.title,
         initialNote: item.note,
         initialToday: item.today,
+        initialDueDate: item.trimmedDueDate,
+        isScheduleBusy: isObjectiveScheduleBusy(item),
         strings: strings
       ) {
         actionError = nil
@@ -1695,6 +2170,47 @@ struct ObjectiveDetailView: View {
         strings: strings
       ) { context in
         try await store.extendObjective(target: target, context: context)
+        actionError = nil
+        actionNotice = strings.actionCompletedNotice
+      }
+    case .complete(let item):
+      ObjectiveCompleteConfirmationSheet(
+        store: store,
+        objective: item,
+        target: target,
+        selectedFollowups: $selectedFollowups,
+        adoptBatchKeys: $adoptBatchKeys,
+        strings: strings
+      ) {
+        actionError = nil
+        actionNotice = strings.actionCompletedNotice
+      }
+    case .modelLaunch(let item, let sheetTarget):
+      let activity: String = {
+        switch sheetTarget {
+        case .commander: return participantActivities[item.id] ?? "closed"
+        case .member(let member): return member.sessionName != nil ? (participantActivities[member.id] ?? "closed") : "closed"
+        }
+      }()
+      ObjectiveModelLaunchSheet(
+        store: store,
+        objectiveTarget: target,
+        objective: item,
+        target: sheetTarget,
+        liveActivity: activity,
+        initialRoster: launchModelRoster,
+        strings: strings
+      ) {
+        actionError = nil
+        actionNotice = strings.actionCompletedNotice
+      }
+    case .memberEditor(let mode):
+      ObjectiveMemberEditorSheet(
+        store: store,
+        objectiveTarget: target,
+        mode: mode,
+        strings: strings
+      ) {
         actionError = nil
         actionNotice = strings.actionCompletedNotice
       }
@@ -1747,6 +2263,9 @@ struct ObjectiveDetailView: View {
 private struct ObjectiveEditSheet: View {
   @ObservedObject var store: ObjectiveBrowserStore
   let target: ObjectiveTargetKey
+  let initialToday: Bool
+  let initialDueDate: String?
+  let isScheduleBusy: Bool
   let strings: ObjectiveStrings
   let onSaved: () -> Void
 
@@ -1754,6 +2273,8 @@ private struct ObjectiveEditSheet: View {
   @State private var title: String
   @State private var note: String
   @State private var today: Bool
+  @State private var hasDueDate: Bool
+  @State private var dueDateValue: Date
   @State private var isSubmitting = false
   @State private var errorMessage: String?
 
@@ -1763,16 +2284,23 @@ private struct ObjectiveEditSheet: View {
     initialTitle: String,
     initialNote: String,
     initialToday: Bool,
+    initialDueDate: String?,
+    isScheduleBusy: Bool,
     strings: ObjectiveStrings,
     onSaved: @escaping () -> Void
   ) {
     self.store = store
     self.target = target
+    self.initialToday = initialToday
+    self.initialDueDate = initialDueDate
+    self.isScheduleBusy = isScheduleBusy
     self.strings = strings
     self.onSaved = onSaved
     _title = State(initialValue: initialTitle)
     _note = State(initialValue: initialNote)
     _today = State(initialValue: initialToday)
+    _hasDueDate = State(initialValue: initialDueDate != nil)
+    _dueDateValue = State(initialValue: ObjectiveDueDate.date(from: initialDueDate) ?? Date())
   }
 
   private var canSave: Bool {
@@ -1791,9 +2319,39 @@ private struct ObjectiveEditSheet: View {
             .frame(minHeight: 100)
             .disabled(isSubmitting)
         }
-        Section {
+        Section(strings.dueDateSectionLabel) {
+          Toggle(strings.dueDateToggleLabel, isOn: $hasDueDate)
+            .disabled(isSubmitting || isScheduleBusy)
+            .accessibilityIdentifier("objectiveEditDueDateToggle")
+
+          if hasDueDate {
+            DatePicker(
+              strings.dueDateSectionLabel,
+              selection: $dueDateValue,
+              displayedComponents: .date
+            )
+            .datePickerStyle(.compact)
+            .disabled(isSubmitting || isScheduleBusy)
+            .accessibilityIdentifier("objectiveEditDueDatePicker")
+
+            Button(role: .destructive) {
+              hasDueDate = false
+            } label: {
+              Text(strings.dueDateClearAction)
+            }
+            .disabled(isSubmitting || isScheduleBusy)
+            .accessibilityIdentifier("objectiveEditDueDateClear")
+          }
+
           Toggle(strings.todayToggleLabel, isOn: $today)
-            .disabled(isSubmitting)
+            .disabled(isSubmitting || isScheduleBusy)
+            .accessibilityIdentifier("objectiveEditTodayToggle")
+
+          if isScheduleBusy {
+            Text(strings.scheduleBusyLockedNotice)
+              .fleetFont(.caption1)
+              .foregroundStyle(FleetPalette.secondary)
+          }
         }
         if let errorMessage {
           Section {
@@ -1823,15 +2381,33 @@ private struct ObjectiveEditSheet: View {
 
   private func save() {
     guard canSave else { return }
+    let nextDueIso: String? = hasDueDate ? ObjectiveDueDate.isoString(from: dueDateValue) : nil
+    let dueChanged = nextDueIso != initialDueDate
+    let todayChanged = today != initialToday
+    let duePatch: ObjectiveNullablePatch<String>
+    if !isScheduleBusy && dueChanged {
+      duePatch = nextDueIso.map { .set($0) } ?? .clear
+    } else {
+      duePatch = .omit
+    }
+    let todayPatch: Bool? = (!isScheduleBusy && todayChanged) ? today : nil
+
     isSubmitting = true
     errorMessage = nil
     Task { @MainActor in
       do {
-        try await store.patchObjective(target: target, title: title, note: note, today: today)
+        try await store.patchObjective(
+          target: target,
+          title: title,
+          note: note,
+          today: todayPatch,
+          dueDate: duePatch
+        )
         isSubmitting = false
         onSaved()
         dismiss()
       } catch let err as ObjectiveActionError {
+        // Preserve all form fields & date selections on failure.
         isSubmitting = false
         errorMessage = strings.describeActionError(err)
       } catch is CancellationError {
@@ -1979,14 +2555,61 @@ struct ObjectiveNeutralProminentButtonStyle: ButtonStyle {
 
   func makeBody(configuration: Configuration) -> some View {
     configuration.label
+      .fleetFont(compact ? .footnote : .subheadline, weight: .semibold)
       .foregroundStyle(FleetPalette.inverse)
-      .padding(.horizontal, compact ? 11 : 16)
-      .padding(.vertical, compact ? 6 : 10)
+      .padding(.horizontal, compact ? 12 : 16)
+      .frame(minHeight: compact ? 34 : 42)
       .background(
         FleetPalette.text,
-        in: RoundedRectangle(cornerRadius: compact ? 8 : 10, style: .continuous)
+        in: RoundedRectangle(cornerRadius: 10, style: .continuous)
       )
       .opacity(!isEnabled ? 0.38 : (configuration.isPressed ? 0.78 : 1.0))
-      .contentShape(RoundedRectangle(cornerRadius: compact ? 8 : 10, style: .continuous))
+      .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+  }
+}
+
+struct ObjectiveSecondaryActionButtonStyle: ButtonStyle {
+  var compact: Bool = true
+  @Environment(\.isEnabled) private var isEnabled
+
+  func makeBody(configuration: Configuration) -> some View {
+    configuration.label
+      .fleetFont(compact ? .footnote : .subheadline, weight: .medium)
+      .foregroundStyle(FleetPalette.text)
+      .padding(.horizontal, compact ? 12 : 16)
+      .frame(minHeight: compact ? 34 : 42)
+      .background(
+        MobileHomePalette.subtleFill,
+        in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+      )
+      .overlay(
+        RoundedRectangle(cornerRadius: 10, style: .continuous)
+          .strokeBorder(MobileHomePalette.hairline, lineWidth: 1)
+      )
+      .opacity(!isEnabled ? 0.42 : (configuration.isPressed ? 0.72 : 1.0))
+      .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+  }
+}
+
+struct ObjectiveDestructiveActionButtonStyle: ButtonStyle {
+  var compact: Bool = true
+  @Environment(\.isEnabled) private var isEnabled
+
+  func makeBody(configuration: Configuration) -> some View {
+    configuration.label
+      .fleetFont(compact ? .footnote : .subheadline, weight: .medium)
+      .foregroundStyle(FleetPalette.coral)
+      .padding(.horizontal, compact ? 12 : 16)
+      .frame(minHeight: compact ? 34 : 42)
+      .background(
+        FleetPalette.coral.opacity(0.08),
+        in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+      )
+      .overlay(
+        RoundedRectangle(cornerRadius: 10, style: .continuous)
+          .strokeBorder(FleetPalette.coral.opacity(0.28), lineWidth: 1)
+      )
+      .opacity(!isEnabled ? 0.42 : (configuration.isPressed ? 0.72 : 1.0))
+      .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
   }
 }

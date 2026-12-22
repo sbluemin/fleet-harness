@@ -80,6 +80,17 @@ data class ObjectivesStrings(
   val affiliationSeparator: String,
   val membersCount: (Int) -> String,
 ) {
+  fun reviewCountTitle(count: Int) = when {
+    isKorean -> "확인할 일 ${count}건"
+    count == 1 -> "1 item to review"
+    else -> "$count items to review"
+  }
+  val inboxTitle get() = if (isKorean) "검토 대기함" else "Review inbox"
+  val askLoadError get() = if (isKorean) "일부 질문을 불러오지 못했습니다." else "Some questions couldn’t be loaded."
+  val noMatches get() = if (isKorean) "조건에 맞는 목표가 없습니다." else "No matching objectives."
+  val talkToOwner get() = if (isKorean) "사령관과 대화" else "Open commodore chat"
+  val toList get() = if (isKorean) "목록으로" else "Back to list"
+
   fun columnLabel(column: ObjectiveBoardColumn): String = when (column) {
     ObjectiveBoardColumn.FRESH -> tabFresh
     ObjectiveBoardColumn.ACTIVE -> tabActive
@@ -157,7 +168,7 @@ data class ObjectivesStrings(
   // ── Objective Write Actions & Errors ────────────────────────────────────
 
   val createObjectiveAction: String get() = if (isKorean) "새 목표" else "New objective"
-  val partialCreate: String get() = if (isKorean) "목표는 생성됐지만 저장을 확인하지 못했습니다." else "Objective created, but the changes could not be confirmed."
+  val partialCreate: String get() = if (isKorean) "목표를 만들었습니다. 같은 목표에서 다시 시도할 수 있습니다." else "Objective created. Retry on this same objective."
   val createObjectiveTitle: String get() = if (isKorean) "새 목표 만들기" else "Create objective"
   val createButton: String get() = if (isKorean) "만들기" else "Create"
   val cancelButton: String get() = if (isKorean) "취소" else "Cancel"
@@ -176,9 +187,9 @@ data class ObjectivesStrings(
 
   val editObjectiveAction: String get() = if (isKorean) "편집" else "Edit"
   val editObjectiveTitle: String get() = if (isKorean) "목표 편집" else "Edit objective"
-  val planAction: String get() = if (isKorean) "계획 요청" else "Request plan"
+  val planAction: String get() = if (isKorean) "구상" else "Plan"
   val replanAction: String get() = if (isKorean) "다시 구상" else "Replan"
-  val planDialogTitle: String get() = if (isKorean) "계획 요청" else "Request plan"
+  val planDialogTitle: String get() = if (isKorean) "구상 요청" else "Request plan"
   val planContextPlaceholder: String get() = if (isKorean) "지휘관에게 전할 계획 지침 (선택)" else "Planning guidance for the Commander (optional)"
   val commenceAction: String get() = if (isKorean) "개시" else "Commence"
   val resumeAction: String get() = if (isKorean) "재개" else "Resume"
@@ -198,7 +209,6 @@ data class ObjectivesStrings(
   val rejectProposal: String get() = if (isKorean) "거절" else "Reject"
   val approveAllProposals: String get() = if (isKorean) "모두 승인" else "Approve all"
   val returnToCommodoreAction: String get() = if (isKorean) "사령관에게 돌려주기" else "Return to Commodore"
-  val personHoldBannerTitle: String get() = if (isKorean) "사령관이 확인을 넘겼습니다" else "Handed over by Commodore"
   val actionCompletedNotice: String get() = if (isKorean) "요청을 반영했어요." else "Action completed."
 
   val launchUnavailableReason: String
@@ -295,6 +305,15 @@ data class ObjectivesStrings(
   }
 
   fun describeServerErrorCode(code: String): String = when (code) {
+    "attachment_too_large" -> if (isKorean) "이미지는 한 장에 10MB까지 첨부할 수 있습니다." else "Each image must be 10 MB or smaller."
+    "attachment_type" -> if (isKorean) "PNG, JPEG, WebP, GIF 이미지만 첨부할 수 있습니다." else "Choose a PNG, JPEG, WebP or GIF image."
+    "too_many_attachments" -> if (isKorean) "브리핑에는 이미지를 최대 20장까지 첨부할 수 있습니다." else "A briefing can contain up to 20 images."
+    "unknown_attachment" -> if (isKorean) "첨부 이미지를 찾을 수 없습니다." else "The image is no longer available."
+    "coordinates_apply_failed" -> if (isKorean) "세션이 모델 변경을 거절했습니다." else "The session refused the model change."
+    "coordinates_not_applied" -> if (isKorean) "예약이 적용되지 않아 기존 모델을 유지합니다." else "The switch did not apply. The previous model is still in use."
+    "context_exceeds_window" -> if (isKorean) "대화가 모델의 문맥 창보다 큽니다. 먼저 대화를 압축해 주세요." else "Compact the conversation first. It exceeds the model’s context window."
+    "gateway_model_not_enabled" -> if (isKorean) "모델 설정에서 활성화하지 않은 모델입니다." else "This model is disabled in model settings."
+    "coordinates_unsupported" -> if (isKorean) "이 세션은 해당 모델을 지원하지 않습니다." else "This session does not support the selected model."
     "objective_busy" -> if (isKorean) "지휘관이나 구성원이 작업 중이어서 지금은 실행할 수 없습니다." else "Cannot run while the Commander or a member is working."
     "slot_taken" -> if (isKorean) "다른 세션이 자리를 사용 중입니다." else "Another session is already using this slot."
     "session_awaiting_input" -> if (isKorean) "응답 대기 중인 결정이 있어 먼저 처리해야 합니다." else "Awaiting input on a pending decision first."

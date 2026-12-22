@@ -10,11 +10,21 @@ enum SharedFolderLoadState: Equatable {
 enum ObjectiveViewerTarget: Identifiable, Equatable {
   case result(ObjectiveResultItem)
   case sharedFile(SharedFolderEntry)
+  case attachment(ObjectiveAttachment)
 
   var id: String {
     switch self {
     case .result(let item): return "result:\(item.id)"
     case .sharedFile(let entry): return "shared:\(entry.path)"
+    case .attachment(let attachment): return "attachment:\(attachment.id)"
+    }
+  }
+
+  var usesDarkChrome: Bool {
+    switch self {
+    case .result(let item): return item.kind == .evidence && item.isImageEvidence
+    case .sharedFile(let entry): return ObjectiveFilesContract.isPreviewable(entry) && entry.kind == .image
+    case .attachment: return true
     }
   }
 }
@@ -194,18 +204,117 @@ struct ObjectiveSharedFolderSectionView: View {
 struct ObjectiveFileViewerSheet: View {
   let objectiveId: String
   let target: ObjectiveViewerTarget
+  let items: [ObjectiveViewerTarget]
+  let missionNumberLookup: ((String?) -> Int?)?
   let transport: (any ObjectiveFileTransport)?
   let strings: ObjectiveStrings
   let onDismiss: () -> Void
 
+  @State private var currentIndex: Int
+
+  init(
+    objectiveId: String,
+    target: ObjectiveViewerTarget,
+    items: [ObjectiveViewerTarget] = [],
+    missionNumberLookup: ((String?) -> Int?)? = nil,
+    transport: (any ObjectiveFileTransport)?,
+    strings: ObjectiveStrings,
+    onDismiss: @escaping () -> Void
+  ) {
+    self.objectiveId = objectiveId
+    self.target = target
+    let resolvedItems = items.isEmpty ? [target] : items
+    self.items = resolvedItems
+    self.missionNumberLookup = missionNumberLookup
+    self.transport = transport
+    self.strings = strings
+    self.onDismiss = onDismiss
+    let initial = resolvedItems.firstIndex(of: target) ?? 0
+    _currentIndex = State(initialValue: initial)
+  }
+
+  private var activeTarget: ObjectiveViewerTarget {
+    guard !items.isEmpty else { return target }
+    let clamped = min(max(0, currentIndex), items.count - 1)
+    return items[clamped]
+  }
+
+  private var hasSiblings: Bool {
+    items.count > 1
+  }
+
   var body: some View {
-    switch target {
+    VStack(spacing: 0) {
+      if hasSiblings {
+        viewerNavigationStrip
+      }
+      viewerContent(for: activeTarget)
+        .id(activeTarget.id)
+    }
+  }
+
+  private var viewerNavigationStrip: some View {
+    let dark = activeTarget.usesDarkChrome
+    let canPrev = currentIndex > 0
+    let canNext = currentIndex < items.count - 1
+    return HStack(spacing: 12) {
+      Button {
+        if canPrev { currentIndex -= 1 }
+      } label: {
+        Label(strings.fileViewerPreviousAction, systemImage: "chevron.left")
+          .labelStyle(.iconOnly)
+          .font(.subheadline.weight(.semibold))
+          .frame(width: 34, height: 30)
+      }
+      .disabled(!canPrev)
+      .foregroundStyle(dark ? .white.opacity(canPrev ? 1 : 0.35) : (canPrev ? FleetPalette.text : FleetPalette.tertiary))
+      .accessibilityLabel(strings.fileViewerPreviousAction)
+      .accessibilityIdentifier("objectiveFileViewerPrev")
+
+      Spacer(minLength: 4)
+
+      Text("\(currentIndex + 1) / \(items.count)")
+        .fleetFont(.caption1, weight: .semibold)
+        .monospacedDigit()
+        .foregroundStyle(dark ? .white : FleetPalette.text)
+        .accessibilityIdentifier("objectiveFileViewerCounter")
+
+      Spacer(minLength: 4)
+
+      Button {
+        if canNext { currentIndex += 1 }
+      } label: {
+        Label(strings.fileViewerNextAction, systemImage: "chevron.right")
+          .labelStyle(.iconOnly)
+          .font(.subheadline.weight(.semibold))
+          .frame(width: 34, height: 30)
+      }
+      .disabled(!canNext)
+      .foregroundStyle(dark ? .white.opacity(canNext ? 1 : 0.35) : (canNext ? FleetPalette.text : FleetPalette.tertiary))
+      .accessibilityLabel(strings.fileViewerNextAction)
+      .accessibilityIdentifier("objectiveFileViewerNext")
+    }
+    .padding(.horizontal, 12)
+    .padding(.vertical, 6)
+    .background(dark ? Color.black.opacity(0.88) : MobileHomePalette.elevatedSurface)
+    .overlay(alignment: .bottom) {
+      Rectangle()
+        .fill(dark ? Color.white.opacity(0.14) : MobileHomePalette.hairline)
+        .frame(height: 1)
+    }
+  }
+
+  @ViewBuilder
+  private func viewerContent(for viewerTarget: ObjectiveViewerTarget) -> some View {
+    switch viewerTarget {
     case .result(let item):
       switch item.kind {
       case .pr:
         ExternalResultViewerView(
           title: item.label ?? item.observation?.title ?? item.prReference ?? strings.untitledArtifact,
           subtitle: prSubtitle(item),
+          badges: prMetaBadges(item),
+          errorDetail: prErrorDetail(item),
           note: item.note,
           notice: nil,
           rawURL: item.url ?? "",
@@ -218,6 +327,8 @@ struct ObjectiveFileViewerSheet: View {
         ExternalResultViewerView(
           title: item.label ?? strings.untitledArtifact,
           subtitle: "Artifact",
+          badges: linkedMissionBadge(item).map { [$0] } ?? [],
+          errorDetail: nil,
           note: item.note,
           notice: strings.fileViewerArtifactNotice,
           rawURL: item.url ?? "",
@@ -287,6 +398,17 @@ struct ObjectiveFileViewerSheet: View {
           onDismiss: onDismiss
         )
       }
+
+    case .attachment(let attachment):
+      RemoteImageResultViewerView(
+        title: strings.briefAttachmentBadge(attachment.n),
+        subtitle: attachmentSubtitle(attachment),
+        fileName: attachment.name.isEmpty ? "image-\(attachment.n).png" : attachment.name,
+        route: .attachmentFile(objectiveId: objectiveId, attachmentId: attachment.id),
+        transport: transport,
+        strings: strings,
+        onDismiss: onDismiss
+      )
     }
   }
 
@@ -294,6 +416,43 @@ struct ObjectiveFileViewerSheet: View {
     var parts: [String] = []
     if let ref = item.prReference { parts.append(ref) }
     if let state = item.observation?.state { parts.append(strings.prStateLabel(state)) }
+    if let checkedAt = item.observation?.checkedAt, let time = strings.formatTimestamp(checkedAt) {
+      parts.append(time)
+    }
+    return parts.joined(separator: " · ")
+  }
+
+  private func linkedMissionBadge(_ item: ObjectiveResultItem) -> String? {
+    guard let number = missionNumberLookup?(item.sourceMissionId) else { return nil }
+    return strings.prLinkedMissionBadge(number)
+  }
+
+  private func prMetaBadges(_ item: ObjectiveResultItem) -> [String] {
+    var badges: [String] = []
+    if item.observation?.stale == true {
+      badges.append(strings.prStaleBadge)
+    }
+    if let linked = linkedMissionBadge(item) {
+      badges.append(linked)
+    }
+    return badges
+  }
+
+  private func prErrorDetail(_ item: ObjectiveResultItem) -> String? {
+    guard let obs = item.observation, obs.state == "error" || obs.errorCode != nil else { return nil }
+    let codeText = obs.errorCode.map { strings.prErrorCodeLabel($0) } ?? strings.prStateLabel("error")
+    if let last = obs.lastSuccess {
+      let lastLabel = strings.prStateLabel(last.state)
+      return strings.isKorean ? "\(codeText) · 이전 상태: \(lastLabel)" : "\(codeText) · Last known: \(lastLabel)"
+    }
+    return codeText
+  }
+
+  private func attachmentSubtitle(_ attachment: ObjectiveAttachment) -> String {
+    var parts: [String] = []
+    if !attachment.name.isEmpty { parts.append(attachment.name) }
+    if attachment.bytes > 0 { parts.append(strings.formatBytes(attachment.bytes)) }
+    if let w = attachment.width, let h = attachment.height { parts.append("\(w)×\(h)") }
     return parts.joined(separator: " · ")
   }
 
@@ -318,6 +477,8 @@ struct ObjectiveFileViewerSheet: View {
 private struct ExternalResultViewerView: View {
   let title: String
   let subtitle: String
+  let badges: [String]
+  let errorDetail: String?
   let note: String?
   let notice: String?
   let rawURL: String
@@ -340,6 +501,26 @@ private struct ExternalResultViewerView: View {
             Text(subtitle)
               .fleetFont(.footnote)
               .foregroundStyle(FleetPalette.secondary)
+          }
+          if !badges.isEmpty {
+            HStack(spacing: 6) {
+              ForEach(badges, id: \.self) { badge in
+                Text(badge)
+                  .fleetFont(.caption2, weight: .semibold)
+                  .foregroundStyle(FleetPalette.secondary)
+                  .padding(.horizontal, 8)
+                  .padding(.vertical, 3)
+                  .background(MobileHomePalette.subtleFill, in: Capsule())
+              }
+            }
+          }
+          if let errorDetail, !errorDetail.isEmpty {
+            Label(errorDetail, systemImage: "exclamationmark.triangle")
+              .fleetFont(.footnote)
+              .foregroundStyle(FleetPalette.coral)
+              .padding(10)
+              .frame(maxWidth: .infinity, alignment: .leading)
+              .background(FleetPalette.coral.opacity(0.10), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
           }
           if let note = note?.trimmingCharacters(in: .whitespacesAndNewlines), !note.isEmpty {
             Text(note)

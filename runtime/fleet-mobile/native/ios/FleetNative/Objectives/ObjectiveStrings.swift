@@ -24,6 +24,173 @@ struct ObjectiveStrings: Sendable {
   var allObjectivesTitle: String { isKorean ? "전체 목표" : "All Objectives" }
   var filterAll: String { isKorean ? "전체" : "All" }
   var filterLabel: String { isKorean ? "소속 필터" : "Commodore filter" }
+  var boardSearchPlaceholder: String { isKorean ? "목표·브리핑·사령관 검색" : "Search objectives, brief, commodore" }
+  var clearSearchAccessibility: String { isKorean ? "검색어 지우기" : "Clear search" }
+  var filterButtonTitle: String { isKorean ? "필터" : "Filter" }
+  var filterSheetTitle: String { isKorean ? "보드 필터" : "Board filters" }
+  var filterQuickSectionTitle: String { isKorean ? "빠른 조건" : "Quick filters" }
+  var filterOnlyAttention: String { isKorean ? "확인 필요" : "Needs attention" }
+  var filterOnlyDue: String { isKorean ? "기한 있음" : "Has due date" }
+  var filterOnlyOverdue: String { isKorean ? "기한 지남" : "Overdue" }
+  var filterCommodoreSearchPlaceholder: String { isKorean ? "사령관 이름 검색" : "Search commodores" }
+  var filterCommodoreNoMatch: String { isKorean ? "일치하는 사령관이 없습니다." : "No matching commodores." }
+  var filterClearAll: String { isKorean ? "초기화" : "Clear all" }
+  var filterDone: String { isKorean ? "완료" : "Done" }
+  var filterActiveLabel: String { isKorean ? "적용된 필터" : "Active filters" }
+  var filterNoMatchesTitle: String { isKorean ? "조건에 맞는 목표가 없습니다" : "No matching objectives" }
+  var filterResetAction: String { isKorean ? "필터 초기화" : "Reset filters" }
+  var matchBriefLabel: String { isKorean ? "브리핑" : "Briefing" }
+  var matchContextLabel: String { isKorean ? "맥락" : "Context" }
+
+  func filterCommodoreSectionTitle(_ count: Int) -> String {
+    isKorean ? "사령관 \(count)" : "Commodores (\(count))"
+  }
+
+  func filterSelectedCount(_ count: Int) -> String {
+    isKorean ? "\(count)명 선택됨" : "\(count) selected"
+  }
+
+  func filterScopeSummary(shown: Int, total: Int) -> String {
+    isKorean ? "\(shown) / \(total)" : "\(shown) of \(total)"
+  }
+
+  func filterNoMatchesQueryTitle(_ query: String) -> String {
+    isKorean ? "'\(query)' 검색 결과가 없습니다" : "No matches for \"\(query)\""
+  }
+
+  func filterNoMatchesDescription(total: Int) -> String {
+    isKorean
+      ? "전체 \(total)건 중 현재 조건과 일치하는 목표가 없습니다."
+      : "None of the \(total) objectives match the current filters."
+  }
+
+  func filterRemoveChipAccessibility(_ label: String) -> String {
+    isKorean ? "\(label) 필터 해제" : "Remove \(label) filter"
+  }
+
+  func dueOverdueBadge(_ shortDate: String) -> String {
+    isKorean ? "기한 지남 · \(shortDate)" : "Overdue · \(shortDate)"
+  }
+
+  func dueShortBadge(_ shortDate: String) -> String {
+    isKorean ? "마감 \(shortDate)" : "Due \(shortDate)"
+  }
+
+  // MARK: - Board Review Queue & Decision Packet (B-13)
+
+  var boardModeBoard: String { isKorean ? "보드" : "Board" }
+  var boardModeTriage: String { isKorean ? "검토 대기함" : "Review queue" }
+  var triageStartContinuousAction: String { isKorean ? "연속 처리 시작" : "Start review queue" }
+  func triageBannerTitle(count: Int) -> String {
+    if isKorean { return "확인할 일 \(count)건" }
+    return count == 1 ? "1 item to review" : "\(count) items to review"
+  }
+  var triageYourTurnSection: String { isKorean ? "내 차례" : "Your turn" }
+  var triageNeedsAttentionSection: String { isKorean ? "확인 필요" : "Needs attention" }
+  var triageEmptyTitle: String { isKorean ? "검토할 항목이 없습니다" : "Nothing awaiting review" }
+  var triageEmptyDescription: String {
+    isKorean
+      ? "열린 사령관 질문이나 검토·기한 초과 목표가 생기면 여기에 모입니다."
+      : "Open commodore questions, review handoffs, and overdue objectives appear here."
+  }
+  var triageBackToList: String { isKorean ? "목록으로" : "Back to queue" }
+  var triageBackToBoard: String { isKorean ? "보드로 돌아가기" : "Back to board" }
+  var triageOpenDetail: String { isKorean ? "상세 열기" : "Open detail" }
+  var triagePrevStep: String { isKorean ? "이전" : "Prev" }
+  var triageNextStep: String { isKorean ? "다음" : "Next" }
+  var triageSkipNext: String { isKorean ? "다음으로 건너뛰기" : "Skip to next" }
+  var triageAdvancedNotice: String { isKorean ? "처리 완료 · 다음 항목으로 이동했습니다." : "Resolved · moved to next item." }
+  var triageAllDoneTitle: String { isKorean ? "모든 대기 항목을 처리했습니다" : "All caught up" }
+  var triageAllDoneDescription: String {
+    isKorean
+      ? "현재 필터 범위의 검토 대기 항목이 모두 정리되었습니다."
+      : "There are no more items waiting in this review queue."
+  }
+  var triageAskBadge: String { isKorean ? "사령관 질문" : "Commodore question" }
+  var triageAskHeading: String { isKorean ? "사령관이 답변을 기다리고 있습니다" : "Waiting for your reply" }
+  var triageAskReplyAction: String { isKorean ? "사령관 대화에서 답하기" : "Reply in Commodore chat" }
+  var triageAskLinkedBadge: String { isKorean ? "연결된 질문" : "Linked question" }
+  var triageAskUnavailableHint: String {
+    isKorean
+      ? "사령관 대화 화면에서 이 질문에 답변할 수 있습니다."
+      : "Open the Commodore conversation to answer this question."
+  }
+  var triageReasonSection: String { isKorean ? "대기 사유" : "Why it's waiting" }
+  var triageContextSection: String { isKorean ? "임무 · 기준 · 결과물" : "Missions · Criteria · Results" }
+  var triageRetroSection: String { isKorean ? "회고 · 결정 기록" : "Retrospective · Decisions" }
+  var triageActionSection: String { isKorean ? "바로 결정" : "Decision" }
+  var triageOverdueKind: String { isKorean ? "기한 지남" : "Overdue" }
+  var triageAttentionKind: String { isKorean ? "확인 필요" : "Needs attention" }
+  var triageDirectReviewHint: String {
+    isKorean
+      ? "결과와 후속 후보를 확인한 뒤 완료할 수 있습니다."
+      : "Review the results and optional follow-ups before completing."
+  }
+  var triageNonHoldHint: String {
+    isKorean
+      ? "상세 화면에서 진행 상황이나 일정을 조정할 수 있습니다."
+      : "Open details to adjust progress or schedule."
+  }
+  var triageAdoptSelectedAction: String { isKorean ? "선택한 후속 채택" : "Adopt selected" }
+  var triageDiscardFollowupAction: String { isKorean ? "폐기" : "Discard" }
+  var triageNoMissions: String { isKorean ? "등록된 임무가 없습니다." : "No missions yet." }
+  var triageNoCriteria: String { isKorean ? "등록된 달성 기준이 없습니다." : "No criteria yet." }
+  var triageNoResults: String { isKorean ? "봉인된 결과물이 없습니다." : "No sealed results yet." }
+  var triageGuardHint: String { isKorean ? "항목 전환 확인 중…" : "Confirming item…" }
+
+  var approveProposalConfirmTitle: String { isKorean ? "달성 기준 제안을 승인할까요?" : "Approve this criterion proposal?" }
+  var approveProposalConfirmMessage: String {
+    isKorean ? "제안된 변경을 목표의 달성 기준에 반영합니다." : "Applies this proposed change to the objective's criteria."
+  }
+  var approveAllProposalsConfirmTitle: String { isKorean ? "대기 중인 기준 제안을 모두 승인할까요?" : "Approve all pending proposals?" }
+  var discardFollowupConfirmTitle: String { isKorean ? "후속 목표 후보를 폐기할까요?" : "Discard this follow-up candidate?" }
+  var discardFollowupConfirmMessage: String {
+    isKorean ? "폐기한 후속 후보는 채택 목록에서 제외됩니다." : "Discarded candidates are removed from adoption."
+  }
+
+  func triageProgressLabel(current: Int, total: Int) -> String {
+    "\(current) / \(total)"
+  }
+
+  func triageQueueSummary(asks: Int, objectives: Int) -> String {
+    if isKorean {
+      return "질문 \(asks) · 목표 \(objectives)"
+    }
+    return "\(asks) \(asks == 1 ? "question" : "questions") · \(objectives) \(objectives == 1 ? "objective" : "objectives")"
+  }
+
+  func triageAskQuestionCount(_ count: Int) -> String {
+    isKorean ? "문항 \(count)개" : "\(count) questions"
+  }
+
+  func triageResolvedCountLabel(_ count: Int) -> String {
+    isKorean ? "이번 흐름에서 \(count)건 처리했습니다." : "Resolved \(count) \(count == 1 ? "item" : "items") in this session."
+  }
+
+  func triageCompleteWithFollowupsAction(_ count: Int) -> String {
+    isKorean ? "완료 · 후속 \(count)건 채택" : "Complete · adopt \(count)"
+  }
+
+  func triageCompleteWithFollowupsMessage(_ count: Int) -> String {
+    isKorean
+      ? "목표를 완료하고 선택한 후속 목표 \(count)건을 함께 생성합니다."
+      : "Completes this objective and creates \(count) selected follow-up \(count == 1 ? "objective" : "objectives")."
+  }
+
+  func approveAllProposalsConfirmMessage(_ count: Int) -> String {
+    isKorean
+      ? "대기 중인 기준 제안 \(count)건을 한 번에 승인합니다."
+      : "Approves all \(count) pending criteria proposals at once."
+  }
+
+  func triageShowAllMissions(_ total: Int) -> String {
+    isKorean ? "임무 \(total)개 모두 보기" : "Show all \(total) missions"
+  }
+
+  func triageShowAllDecisions(_ total: Int) -> String {
+    isKorean ? "결정 \(total)건 모두 보기" : "Show all \(total) decisions"
+  }
+
   var readOnlyBadge: String { isKorean ? "읽기 전용" : "Read-only" }
   var refresh: String { isKorean ? "새로고침" : "Refresh" }
   var retry: String { isKorean ? "다시 시도" : "Retry" }
@@ -113,6 +280,91 @@ struct ObjectiveStrings: Sendable {
   var wentWellTitle: String { isKorean ? "잘한 점" : "Went well" }
   var fellShortTitle: String { isKorean ? "아쉬운 점" : "Fell short" }
   var commanderRole: String { isKorean ? "지휘관" : "Commander" }
+  var commanderBrief: String {
+    isKorean ? "임무를 조율하고 결과를 종합합니다." : "Coordinates missions and synthesizes results."
+  }
+  var membersSectionTitle: String { isKorean ? "구성원" : "Members" }
+  var addMemberAction: String { isKorean ? "구성원 추가" : "Add member" }
+  var editMemberTitle: String { isKorean ? "구성원 편집" : "Edit member" }
+  var memberRoleLabel: String { isKorean ? "역할" : "Role" }
+  var memberRolePlaceholder: String { isKorean ? "예: 구현 담당, 검증 담당" : "e.g. Implementer, Verifier" }
+  var memberBriefLabel: String { isKorean ? "설명 (선택)" : "Brief (optional)" }
+  var memberBriefPlaceholder: String { isKorean ? "맡을 역할과 주의 사항 (최대 300자)" : "Responsibilities and context (max 300 chars)" }
+  var memberRemoveAction: String { isKorean ? "삭제" : "Remove" }
+  var memberRemoveConfirmTitle: String { isKorean ? "구성원을 삭제할까요?" : "Remove this member?" }
+  var memberProposedByCommander: String { isKorean ? "지휘관 제안" : "Proposed" }
+  var memberNoBrief: String { isKorean ? "설명 없음" : "No brief" }
+  var memberStatusWorking: String { isKorean ? "작업 중" : "Working" }
+  var memberStatusAwaiting: String { isKorean ? "입력 대기" : "Awaiting" }
+  var memberStatusIdle: String { isKorean ? "쉬는 중" : "Idle" }
+  var memberStatusDormant: String { isKorean ? "휴면" : "Dormant" }
+  var memberStatusArchived: String { isKorean ? "보관됨" : "Archived" }
+  var memberStatusFailed: String { isKorean ? "실패" : "Failed" }
+  var memberNoReportToolNotice: String {
+    isKorean
+      ? "이 세션은 보고 도구(message)를 제공하지 않아 직접 보고가 누락될 수 있습니다."
+      : "This session has no report tool; direct reports may not arrive."
+  }
+  var memberFailureDetailsTitle: String { isKorean ? "실패 진단 원문" : "Failure diagnostics" }
+  var memberNextCauseTitle: String { isKorean ? "모델 전환 실패 원문" : "Model switch failure details" }
+  var modelSheetTitle: String { isKorean ? "모델 · 강도 설정" : "Model & effort" }
+  var modelRoutingLabel: String { isKorean ? "라우팅" : "Routing" }
+  var modelRoutingHint: String { isKorean ? "기동 시 상황에 맞는 모델을 자동으로 고릅니다." : "Automatically picks a model at launch." }
+  var modelDefaultLabel: String { isKorean ? "기본" : "Default" }
+  var modelEffortAutoLabel: String { isKorean ? "자동" : "Auto" }
+  var modelEffortSectionTitle: String { isKorean ? "추론 강도" : "Effort" }
+  var modelRosterLoading: String { isKorean ? "모델 목록을 불러오는 중..." : "Loading model roster..." }
+  var modelRosterEmpty: String { isKorean ? "선택 가능한 모델이 없습니다." : "No models available." }
+  var modelApplyAction: String { isKorean ? "적용" : "Apply" }
+  var modelNextTurnBadge: String { isKorean ? "턴 뒤 변경" : "Next turn" }
+  var modelNextFailedBadge: String { isKorean ? "변경 실패" : "Switch failed" }
+  var modelCancelReservationAction: String { isKorean ? "예약 취소" : "Cancel" }
+  var modelDismissFailureAction: String { isKorean ? "닫기" : "Dismiss" }
+  var modelSwitchImmediateHint: String {
+    isKorean ? "지금 유휴/휴면 상태여서 선택 즉시 적용됩니다." : "Idle or dormant — applies immediately."
+  }
+  var modelSwitchNextTurnHint: String {
+    isKorean ? "작업 중이어서 이번 턴이 끝난 뒤 적용됩니다." : "Currently working — applies after this turn."
+  }
+  var unplacedMissionHint: String {
+    isKorean ? "미배치 · 선행 관계를 정하면 시작할 수 있습니다." : "Unplaced · assign prerequisites before starting."
+  }
+  var missionRecordsEmpty: String { isKorean ? "기록이 없습니다." : "No records yet." }
+
+  func memberRemoveConfirmMessage(_ role: String) -> String {
+    isKorean
+      ? "\"\(role)\" 구성원을 명단에서 삭제합니다. 맡고 있던 임무는 지휘관 직접 담당으로 돌아갑니다."
+      : "Removes \"\(role)\" from the roster. Assigned missions return to the Commander."
+  }
+
+  func memberAssignedMissionsCount(_ count: Int) -> String {
+    isKorean ? "임무 \(count)개" : "\(count) \(count == 1 ? "mission" : "missions")"
+  }
+
+  func memberFailureSummary(count: Int) -> String {
+    isKorean ? "최근 턴 실패 (\(count)회 연속)" : "Recent turn failed (\(count)x)"
+  }
+
+  func missionStateLabel(_ state: ObjectiveMissionState) -> String {
+    switch state {
+    case .done: return isKorean ? "완료" : "Done"
+    case .running: return isKorean ? "진행 중" : "Running"
+    case .awaiting: return isKorean ? "입력 대기" : "Awaiting"
+    case .ready: return isKorean ? "준비됨" : "Ready"
+    case .blocked: return isKorean ? "막힘" : "Blocked"
+    case .unplaced: return isKorean ? "미배치" : "Unplaced"
+    case .error: return isKorean ? "담당 오류" : "Owner failed"
+    }
+  }
+
+  func missionRecordsCountLabel(_ count: Int) -> String {
+    isKorean ? "기록 \(count)건" : "\(count) \(count == 1 ? "record" : "records")"
+  }
+
+  func missionPrerequisiteChip(_ number: Int) -> String {
+    isKorean ? "선행 #\(number)" : "After #\(number)"
+  }
+
   var todayBadge: String { isKorean ? "오늘" : "Today" }
   var unplacedMission: String { isKorean ? "미분류" : "Unplaced" }
   var declinedAnswer: String { isKorean ? "결정 안 함" : "Declined" }
@@ -258,9 +510,9 @@ struct ObjectiveStrings: Sendable {
 
   var editObjectiveAction: String { isKorean ? "편집" : "Edit" }
   var editObjectiveTitle: String { isKorean ? "목표 편집" : "Edit objective" }
-  var planAction: String { isKorean ? "계획 요청" : "Request plan" }
+  var planAction: String { isKorean ? "구상" : "Plan" }
   var replanAction: String { isKorean ? "다시 구상" : "Replan" }
-  var planSheetTitle: String { isKorean ? "계획 요청" : "Request plan" }
+  var planSheetTitle: String { isKorean ? "구상 요청" : "Request plan" }
   var planContextPlaceholder: String { isKorean ? "지휘관에게 전할 계획 지침 (선택)" : "Planning guidance for the Commander (optional)" }
   var commenceAction: String { isKorean ? "개시" : "Commence" }
   var resumeAction: String { isKorean ? "재개" : "Resume" }
@@ -279,8 +531,91 @@ struct ObjectiveStrings: Sendable {
   var approveProposal: String { isKorean ? "승인" : "Approve" }
   var rejectProposal: String { isKorean ? "거절" : "Reject" }
   var approveAllProposals: String { isKorean ? "모두 승인" : "Approve all" }
+  var annotateProposalAction: String { isKorean ? "메모" : "Annotate" }
+  var annotateProposalEditAction: String { isKorean ? "메모 수정" : "Edit note" }
+  var annotateProposalPlaceholder: String {
+    isKorean ? "기준 제안에 남길 메모 (최대 300자)" : "Add a note to this proposal (max 300 chars)"
+  }
+  var annotateProposalDeleteAction: String { isKorean ? "메모 삭제" : "Remove note" }
+  var criterionProposedByCommander: String { isKorean ? "지휘관 제안" : "Proposed by Commander" }
+  var followupOriginLabel: String { isKorean ? "출처" : "Source" }
+  var followupOriginDeleted: String { isKorean ? "원본 삭제됨" : "Original deleted" }
+  var followupUserImpactLabel: String { isKorean ? "사용자 영향" : "User impact" }
+  var followupBriefLabel: String { isKorean ? "브리핑" : "Briefing" }
+  var followupNoEditHint: String {
+    isKorean ? "후보는 생성 전에 수정하지 않고 선택하거나 폐기합니다." : "Select or discard candidates as-is before creation."
+  }
+  var followupOpenCreatedObjective: String { isKorean ? "목표 열기" : "Open objective" }
+  var followupSectionTitle: String { isKorean ? "회고 · 후속 후보" : "Retrospective & follow-ups" }
+  var evidenceSectionTitle: String { isKorean ? "증거 · 공유 폴더" : "Evidence & shared folder" }
+  var completeSheetSubtitle: String {
+    isKorean
+      ? "함께 진행할 후속 후보를 고르면 완료와 동시에 새 목표를 만듭니다."
+      : "Select any follow-up candidates to create them atomically when completing."
+  }
   var returnToCommodoreAction: String { isKorean ? "사령관에게 돌려주기" : "Return to Commodore" }
   var personHoldBannerTitle: String { isKorean ? "사령관이 확인을 넘겼습니다" : "Handed over by Commodore" }
+
+  func followupEvidenceCountLabel(_ count: Int) -> String {
+    isKorean ? "근거 \(count)" : "Evidence \(count)"
+  }
+
+  func followupEvidenceKindLabel(_ kind: String) -> String {
+    switch kind {
+    case "file": return isKorean ? "파일" : "File"
+    case "command": return isKorean ? "명령" : "Command"
+    case "artifact": return isKorean ? "산출물" : "Artifact"
+    default: return kind
+    }
+  }
+
+  func followupDiscardedCountLabel(_ count: Int) -> String {
+    isKorean ? "폐기됨 \(count)건" : "Discarded (\(count))"
+  }
+
+  func followupAdoptSelectedLabel(_ count: Int) -> String {
+    isKorean ? "선택한 후속 \(count)건 채택" : "Adopt \(count) selected"
+  }
+
+  func actorApprovedPhrase(_ actor: ObjectiveActor?) -> String? {
+    guard let actor, !actor.isHuman else { return nil }
+    switch actor {
+    case .human:
+      return nil
+    case .commander:
+      return isKorean ? "지휘관이 승인함" : "Approved by Commander"
+    case .commodore:
+      return isKorean ? "사령관이 승인함" : "Approved by Commodore"
+    case .objectiveRecord(_, let title):
+      if let title, !title.isEmpty {
+        return isKorean ? "「\(title)」 세션이 승인함" : "Approved by \"\(title)\""
+      }
+      return isKorean ? "다른 세션이 승인함" : "Approved by another session"
+    }
+  }
+
+  func criterionSourceLabel(by: ObjectiveActor?, approver: ObjectiveActor?) -> String? {
+    if case .commander = by {
+      if let approved = actorApprovedPhrase(approver) {
+        return "\(criterionProposedByCommander) · \(approved)"
+      }
+      return criterionProposedByCommander
+    }
+    guard let by, !by.isHuman else { return nil }
+    switch by {
+    case .human:
+      return nil
+    case .commander:
+      return criterionProposedByCommander
+    case .commodore:
+      return isKorean ? "사령관 작성" : "Added by Commodore"
+    case .objectiveRecord(_, let title):
+      if let title, !title.isEmpty {
+        return isKorean ? "「\(title)」 세션 작성" : "Added by \"\(title)\""
+      }
+      return isKorean ? "다른 세션 작성" : "Added by another session"
+    }
+  }
 
   func proposalKindLabel(_ kind: String) -> String {
     switch kind {
@@ -393,8 +728,14 @@ struct ObjectiveStrings: Sendable {
       return isKorean ? "검토 대기 상태가 아닙니다." : "This objective is not awaiting review."
     case "not_awaiting_handoff":
       return isKorean ? "인계 대기 상태가 아닙니다." : "This objective is not awaiting hand-off."
-    case "unknown_objective", "unknown_proposal", "unknown_followup", "unknown_member":
+    case "unknown_objective", "unknown_proposal", "unknown_followup", "unknown_member", "unknown_attachment":
       return isKorean ? "대상을 찾을 수 없습니다. 보드를 새로고침해 주세요." : "Target not found. Please refresh the board."
+    case "attachment_too_large":
+      return briefAttachmentTooLarge
+    case "attachment_unsupported":
+      return briefAttachmentUnsupported
+    case "attachment_limit", "too_many_attachments":
+      return briefAttachmentLimitReached
     case "invalid_request", "invalid_objectiveRecord":
       return isKorean ? "입력 값이 올바르지 않습니다." : "Invalid request input."
     default:
@@ -511,5 +852,197 @@ struct ObjectiveStrings: Sendable {
       return isKorean ? "파일을 불러오지 못했어요. (HTTP \(httpStatus))" : "Couldn't load file (HTTP \(httpStatus))."
     }
     return isKorean ? "파일을 불러오지 못했어요." : "Couldn't load file."
+  }
+
+  // MARK: - Stage 4: Board Density, Create Launch Mode, Due Date, Attachments, File Nav, Retro Refs
+
+  func latestCompletedMissionLine(_ title: String) -> String {
+    isKorean ? "최근 완료 · \(title)" : "Last completed · \(title)"
+  }
+
+  func retroRefsCountBadge(_ count: Int) -> String {
+    isKorean ? "지난 아쉬움 \(count)" : "\(count) past lessons"
+  }
+
+  var rowHasBriefLabel: String {
+    isKorean ? "브리핑" : "Brief"
+  }
+
+  var rowMoreActionsAccessibility: String {
+    isKorean ? "목표 작업" : "Objective actions"
+  }
+
+  func archivedCompletedHeader(count: Int) -> String {
+    isKorean ? "보관된 완료 목표 \(count)" : "Archived completed (\(count))"
+  }
+
+  var archivedCompletedLoading: String {
+    isKorean ? "보관된 완료 목표를 불러오는 중…" : "Loading archived completed…"
+  }
+
+  var createLaunchModeSection: String {
+    isKorean ? "생성 후 실행 방식" : "After creating"
+  }
+
+  func createLaunchModeLabel(_ mode: ObjectiveCreateLaunchMode) -> String {
+    switch mode {
+    case .registerOnly: return isKorean ? "등록만" : "Register only"
+    case .plan: return isKorean ? "바로 구상" : "Plan right away"
+    case .commence: return isKorean ? "바로 개시" : "Start right away"
+    }
+  }
+
+  var dueDateSectionLabel: String {
+    isKorean ? "마감일" : "Due date"
+  }
+
+  var dueDateToggleLabel: String {
+    isKorean ? "마감일 설정" : "Set due date"
+  }
+
+  var dueDateClearAction: String {
+    isKorean ? "마감일 해제" : "Clear due date"
+  }
+
+  var scheduleBusyLockedNotice: String {
+    isKorean
+      ? "지휘관이 작업 중이라 마감일과 오늘 설정을 바꿀 수 없어요."
+      : "Due date and Today can't be changed while the commander is working."
+  }
+
+  var briefAttachmentsTitle: String {
+    isKorean ? "브리핑 이미지" : "Brief images"
+  }
+
+  func briefAttachmentsCountLabel(count: Int, max: Int = 20) -> String {
+    isKorean ? "\(count)/\(max)장" : "\(count)/\(max)"
+  }
+
+  var briefAttachmentAddAction: String {
+    isKorean ? "이미지 추가" : "Add image"
+  }
+
+  var briefAttachmentUploading: String {
+    isKorean ? "업로드 중…" : "Uploading…"
+  }
+
+  func briefAttachmentBadge(_ number: Int) -> String {
+    isKorean ? "이미지 \(number)" : "Image \(number)"
+  }
+
+  var briefAttachmentDeleteConfirmTitle: String {
+    isKorean ? "이미지를 삭제할까요?" : "Remove this image?"
+  }
+
+  func briefAttachmentDeleteConfirmMessage(_ name: String) -> String {
+    isKorean
+      ? "\"\(name)\" 이미지를 브리핑 첨부에서 삭제합니다."
+      : "Remove \"\(name)\" from the brief attachments."
+  }
+
+  var briefAttachmentDeleteAction: String {
+    isKorean ? "삭제" : "Remove"
+  }
+
+  var briefAttachmentLimitReached: String {
+    isKorean ? "이미지는 목표당 최대 20장까지 첨부할 수 있어요." : "Up to 20 images can be attached per objective."
+  }
+
+  var briefAttachmentTooLarge: String {
+    isKorean ? "이미지는 10MB 이하만 첨부할 수 있어요." : "Images must be 10 MB or smaller."
+  }
+
+  var briefAttachmentUnsupported: String {
+    isKorean ? "PNG, JPEG, WebP, GIF 이미지만 첨부할 수 있어요." : "Only PNG, JPEG, WebP, or GIF images are supported."
+  }
+
+  var fileViewerPreviousAction: String {
+    isKorean ? "이전 파일" : "Previous file"
+  }
+
+  var fileViewerNextAction: String {
+    isKorean ? "다음 파일" : "Next file"
+  }
+
+  var prStaleBadge: String {
+    isKorean ? "오래됨" : "Stale"
+  }
+
+  func prLinkedMissionBadge(_ number: Int) -> String {
+    isKorean ? "임무 #\(number)" : "Mission #\(number)"
+  }
+
+  func prErrorCodeLabel(_ code: String) -> String {
+    switch code {
+    case "gh_unavailable": return isKorean ? "gh CLI 없음" : "gh unavailable"
+    case "auth_required": return isKorean ? "GitHub 인증 필요" : "GitHub auth required"
+    case "forbidden": return isKorean ? "접근 권한 없음" : "Access forbidden"
+    case "not_found_or_forbidden": return isKorean ? "찾을 수 없거나 권한 없음" : "Not found or forbidden"
+    case "rate_limited": return isKorean ? "GitHub 요청 한도 초과" : "GitHub rate limited"
+    case "timeout": return isKorean ? "조회 시간 초과" : "Lookup timed out"
+    case "network": return isKorean ? "네트워크 오류" : "Network error"
+    case "invalid_response": return isKorean ? "응답 형식 오류" : "Invalid response"
+    default: return isKorean ? "조회 실패 (\(code))" : "Lookup failed (\(code))"
+    }
+  }
+
+  var retroRefsSectionTitle: String {
+    isKorean ? "반영된 지난 아쉬움" : "Applied past lessons"
+  }
+
+  var retroRefsLoading: String {
+    isKorean ? "출처 목표를 불러오는 중…" : "Loading source objective…"
+  }
+
+  var retroRefsSourceMissing: String {
+    isKorean ? "출처 목표를 찾을 수 없어요." : "Source objective could not be found."
+  }
+
+  func retroRefsPartialMissing(_ count: Int) -> String {
+    isKorean ? "원문 \(count)건을 찾지 못했어요." : "\(count) referenced item(s) could not be found."
+  }
+
+  var retroRefsArchivedBadge: String {
+    isKorean ? "보관됨" : "Archived"
+  }
+
+  var retroRefsEmptySource: String {
+    isKorean ? "일치하는 아쉬움 기록이 없어요." : "No matching retrospective items found."
+  }
+
+  func handoffNoRetrospectiveNotice(by actor: ObjectiveActor?) -> String {
+    guard let actor else {
+      return isKorean ? "지휘관이 회고를 남기지 않았어요." : "Commander handed off without a retrospective."
+    }
+    switch actor {
+    case .commander:
+      return isKorean ? "지휘관이 회고를 남기지 않았어요." : "Commander handed off without a retrospective."
+    case .human:
+      return isKorean ? "사람이 회고 없이 인계했어요." : "Handed off by a person without a retrospective."
+    case .commodore:
+      return isKorean ? "사령관이 회고 없이 인계했어요." : "Handed off by the commodore without a retrospective."
+    case .objectiveRecord(_, let title):
+      if let title, !title.isEmpty {
+        return isKorean ? "「\(title)」에서 회고 없이 인계했어요." : "Handed off from \"\(title)\" without a retrospective."
+      }
+      return isKorean ? "회고 없이 인계했어요." : "Handed off without a retrospective."
+    }
+  }
+
+  func handoffActorSubtitle(by actor: ObjectiveActor?) -> String? {
+    guard let actor else { return nil }
+    switch actor {
+    case .commander:
+      return nil
+    case .human:
+      return isKorean ? "인계자 · 사람" : "Handed off by person"
+    case .commodore:
+      return isKorean ? "인계자 · 사령관" : "Handed off by commodore"
+    case .objectiveRecord(_, let title):
+      if let title, !title.isEmpty {
+        return isKorean ? "인계자 · \(title)" : "Handed off by \(title)"
+      }
+      return nil
+    }
   }
 }

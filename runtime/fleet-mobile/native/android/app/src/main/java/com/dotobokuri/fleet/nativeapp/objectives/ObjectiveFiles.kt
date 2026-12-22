@@ -31,6 +31,16 @@ sealed interface ObjectiveFileRoute {
   val accept: String
   val maxResponseBytes: Int
 
+  data class BriefImage(val objectiveId: String, val attachmentId: String) : ObjectiveFileRoute {
+    init {
+      require(ObjectiveFilesContract.isValidIdentifier(objectiveId) && ObjectiveFilesContract.isValidIdentifier(attachmentId))
+    }
+    override val pathAndQuery = "/api/v1/objectives/attachment/file?objectiveId=${encodeQueryValue(objectiveId)}" +
+      "&attachmentId=${encodeQueryValue(attachmentId)}"
+    override val accept = "image/png, image/jpeg, image/webp, image/gif"
+    override val maxResponseBytes = ObjectiveFilesContract.MAX_FILE_BYTES
+  }
+
   data class ResultFile(
     val objectiveId: String,
     val resultId: String,
@@ -224,6 +234,29 @@ data class SharedFileChunk(
 }
 
 object ObjectiveFilesContract {
+  const val LAZY_TEXT_BYTES = 128 * 1024
+
+  /** Bound both line count and layout length, including minified JSON. Keep all original characters. */
+  fun textChunks(text: String): List<String> = buildList {
+    var start = 0
+    while (start < text.length) {
+      val limit = minOf(text.length, start + 8192)
+      var end = start
+      var lines = 0
+      var lastBreak = start
+      while (end < limit && lines < 64) {
+        if (text[end++] == '\n') {
+          lastBreak = end
+          lines++
+        }
+      }
+      if (end < text.length && lastBreak > start) end = lastBreak
+      if (end < text.length && (text[end - 1].isHighSurrogate() || text[end - 1] == '\r' && text[end] == '\n')) end--
+      add(text.substring(start, end))
+      start = end
+    }
+  }
+
   const val SHARED_CHUNK_THRESHOLD_BYTES: Long = 768L * 1024L
   const val MAX_FILE_BYTES: Int = 10 * 1024 * 1024
   const val MAX_JSON_BYTES: Int = 2 * 1024 * 1024
@@ -391,3 +424,29 @@ object ObjectiveFilesContract {
 
 private fun encodeQueryValue(value: String): String =
   URLEncoder.encode(value, Charsets.UTF_8.name()).replace("+", "%20")
+
+internal fun ObjectiveResultItem.PullRequest.observationLines(strings: ObjectivesStrings): List<String> = buildList {
+  val ko = strings.isKorean
+  val ago = checkedAt?.let { strings.formatRelativeTime(it) }
+  if (observationState == "error") {
+    val reason = when (observationError) {
+      "gh_unavailable" -> if (ko) "GitHub CLI 사용 불가" else "GitHub CLI unavailable"
+      "auth_required" -> if (ko) "GitHub 로그인 필요" else "GitHub sign-in required"
+      "forbidden" -> if (ko) "PR 접근 권한 없음" else "Access denied"
+      "not_found_or_forbidden" -> if (ko) "PR이 없거나 접근 권한 없음" else "PR missing or access denied"
+      "rate_limited" -> if (ko) "조회 횟수 제한" else "Rate limited"
+      "timeout" -> if (ko) "조회 시간 초과" else "Timed out"
+      "network" -> if (ko) "네트워크 오류" else "Network error"
+      "invalid_response" -> if (ko) "응답 형식 오류" else "Invalid response"
+      else -> if (ko) "PR 조회 실패" else "PR check failed"
+    }
+    add(listOfNotNull(reason, ago).joinToString(" · "))
+  } else if (observationState != "unchecked") {
+    val status = if (stale) (if (ko) "오래된 정보" else "Stale") else (if (ko) "확인됨" else "Checked")
+    add(listOfNotNull(status, ago).joinToString(" · "))
+  }
+  if (lastState != null && observationState in setOf("unchecked", "error")) {
+    add(listOfNotNull(if (ko) "마지막 확인" else "Last check", strings.prStateLabel(lastState),
+      lastCheckedAt?.let { strings.formatRelativeTime(it) }).joinToString(" · "))
+  }
+}

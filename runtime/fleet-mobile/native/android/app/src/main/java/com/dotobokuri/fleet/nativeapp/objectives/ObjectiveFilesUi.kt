@@ -24,12 +24,15 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.InsertDriveFile
+import androidx.compose.material.icons.outlined.ChevronLeft
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Code
@@ -60,6 +63,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -107,6 +111,7 @@ internal sealed interface SharedFolderUiState {
 }
 
 internal sealed interface ObjectiveViewerTarget {
+  data class BriefImage(val image: ObjectiveAttachment) : ObjectiveViewerTarget
   data class Result(val item: ObjectiveResultItem) : ObjectiveViewerTarget
   data class SharedFile(val entry: SharedFolderEntry) : ObjectiveViewerTarget
 }
@@ -340,6 +345,39 @@ private fun SharedFolderEntryRow(
 internal fun ObjectiveFileViewerDialog(
   objectiveId: String,
   target: ObjectiveViewerTarget,
+  targets: List<ObjectiveViewerTarget>,
+  transport: ObjectiveFileTransport?,
+  strings: ObjectivesStrings,
+  onDismiss: () -> Unit,
+) {
+  // Freeze the displayed order for this visit. Changing pages disposes the previous fetch and zoom state.
+  val pages = remember(objectiveId, target) { targets.takeIf { target in it } ?: listOf(target) }
+  var index by remember(objectiveId, target) { mutableIntStateOf(pages.indexOf(target)) }
+  Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+      if (pages.size > 1) {
+        Row(
+          Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.Center,
+        ) {
+          IconButton(enabled = index > 0, onClick = { index = (index - 1).coerceAtLeast(0) }) {
+            Icon(Icons.Outlined.ChevronLeft, if (strings.isKorean) "이전 파일" else "Previous file")
+          }
+          Text("${index + 1} / ${pages.size}", style = MaterialTheme.typography.labelLarge)
+          IconButton(enabled = index < pages.lastIndex, onClick = { index = (index + 1).coerceAtMost(pages.lastIndex) }) {
+            Icon(Icons.Outlined.ChevronRight, if (strings.isKorean) "다음 파일" else "Next file")
+          }
+        }
+      }
+      key(index) { ObjectiveViewerPage(objectiveId, pages[index], transport, strings, onDismiss) }
+    }
+  }
+}
+
+@Composable
+private fun ObjectiveViewerPage(
+  objectiveId: String,
+  target: ObjectiveViewerTarget,
   transport: ObjectiveFileTransport?,
   strings: ObjectivesStrings,
   onDismiss: () -> Unit,
@@ -353,6 +391,7 @@ internal fun ObjectiveFileViewerDialog(
       is ObjectiveResultItem.PullRequest -> item.label ?: item.observationTitle ?: "${item.owner}/${item.repo} #${item.number}"
       is ObjectiveResultItem.Artifact -> item.label ?: strings.resultUntitledArtifact
     }
+    is ObjectiveViewerTarget.BriefImage -> "#${target.image.number} · ${target.image.name}"
     is ObjectiveViewerTarget.SharedFile -> target.entry.fileName
   }
   val subtitle = when (target) {
@@ -365,6 +404,7 @@ internal fun ObjectiveFileViewerDialog(
       is ObjectiveResultItem.PullRequest -> "${item.owner}/${item.repo} #${item.number}${strings.affiliationSeparator}${strings.prStateLabel(item.observationState)}"
       is ObjectiveResultItem.Artifact -> "Artifact"
     }
+    is ObjectiveViewerTarget.BriefImage -> strings.sectionOverview
     is ObjectiveViewerTarget.SharedFile -> listOfNotNull(
       target.entry.path.takeIf { it != target.entry.fileName },
       strings.formatBytes(target.entry.bytes),
@@ -373,107 +413,70 @@ internal fun ObjectiveFileViewerDialog(
 
   val isImageViewer = when (target) {
     is ObjectiveViewerTarget.Result -> target.item is ObjectiveResultItem.Evidence && target.item.isImage
+    is ObjectiveViewerTarget.BriefImage -> true
     is ObjectiveViewerTarget.SharedFile ->
       ObjectiveFilesContract.isPreviewable(target.entry) && target.entry.kind == SharedFolderKind.IMAGE
   }
 
-  Dialog(
-    onDismissRequest = onDismiss,
-    properties = DialogProperties(usePlatformDefaultWidth = false),
-  ) {
-    var reloadTick by remember(objectiveId, target) { mutableIntStateOf(0) }
-    var shareError by remember(objectiveId, target) { mutableStateOf<String?>(null) }
-    var isSharing by remember(objectiveId, target) { mutableStateOf(false) }
+  var reloadTick by remember(objectiveId, target) { mutableIntStateOf(0) }
+  var shareError by remember(objectiveId, target) { mutableStateOf<String?>(null) }
+  var isSharing by remember(objectiveId, target) { mutableStateOf(false) }
 
-    when (target) {
-      is ObjectiveViewerTarget.Result -> when (val item = target.item) {
-        is ObjectiveResultItem.PullRequest -> {
-          ExternalResultViewerScaffold(
-            title = title,
-            subtitle = subtitle,
-            note = item.note,
-            notice = null,
-            rawUrl = item.url,
-            pairedOrigin = transport?.consoleOrigin,
-            openLabel = strings.fileViewerOpenPr,
-            strings = strings,
-            onDismiss = onDismiss,
-          )
-        }
-        is ObjectiveResultItem.Artifact -> {
-          ExternalResultViewerScaffold(
-            title = title,
-            subtitle = subtitle,
-            note = item.note,
-            notice = strings.fileViewerArtifactNotice,
-            rawUrl = item.url,
-            pairedOrigin = transport?.consoleOrigin,
-            openLabel = strings.fileViewerOpenLink,
-            strings = strings,
-            onDismiss = onDismiss,
-          )
-        }
-        is ObjectiveResultItem.Evidence -> {
-          if (isImageViewer) {
-            RemoteImageViewerScaffold(
-              title = title,
-              subtitle = subtitle,
-              fileName = item.name,
-              mimeType = item.mediaType,
-              route = ObjectiveFileRoute.ResultFile(objectiveId, item.id, item.evidenceId),
-              transport = transport,
-              reloadTick = reloadTick,
-              strings = strings,
-              onRetry = { reloadTick += 1 },
-              onShare = { bytes ->
-                if (!isSharing) {
-                  isSharing = true
-                  shareError = null
-                  scope.launch {
-                    val ok = shareExportFile(context, item.name, item.mediaType, bytes)
-                    if (!ok) shareError = strings.fileViewerShareFailed
-                    isSharing = false
-                  }
-                }
-              },
-              shareError = shareError,
-              onDismiss = onDismiss,
-            )
-          } else {
-            RemoteTextViewerScaffold(
-              title = title,
-              subtitle = subtitle,
-              fileName = item.name,
-              plainOnly = false,
-              mode = TextFetchMode.Evidence(ObjectiveFileRoute.ResultFile(objectiveId, item.id, item.evidenceId)),
-              transport = transport,
-              reloadTick = reloadTick,
-              strings = strings,
-              onReload = { reloadTick += 1 },
-              onDismiss = onDismiss,
-            )
+  when (target) {
+    is ObjectiveViewerTarget.BriefImage -> {
+      val image = target.image
+      RemoteImageViewerScaffold(
+        title = title, subtitle = subtitle, fileName = image.name, mimeType = image.type,
+        route = ObjectiveFileRoute.BriefImage(objectiveId, image.id), transport = transport,
+        reloadTick = reloadTick, strings = strings, onRetry = { reloadTick++ },
+        onShare = { bytes ->
+          if (!isSharing) {
+            isSharing = true
+            shareError = null
+            scope.launch {
+              if (!shareExportFile(context, image.name, image.type, bytes)) shareError = strings.fileViewerShareFailed
+              isSharing = false
+            }
           }
-        }
+        },
+        shareError = shareError, onDismiss = onDismiss,
+      )
+    }
+    is ObjectiveViewerTarget.Result -> when (val item = target.item) {
+      is ObjectiveResultItem.PullRequest -> {
+        ExternalResultViewerScaffold(
+          title = title,
+          subtitle = subtitle,
+          note = item.note,
+          notice = null,
+          rawUrl = item.url,
+          pairedOrigin = transport?.consoleOrigin,
+          openLabel = strings.fileViewerOpenPr,
+          strings = strings,
+          onDismiss = onDismiss,
+        )
       }
-      is ObjectiveViewerTarget.SharedFile -> {
-        val entry = target.entry
-        if (!ObjectiveFilesContract.isPreviewable(entry)) {
-          NonPreviewableSharedFileScaffold(
-            title = title,
-            subtitle = subtitle,
-            entry = entry,
-            objectiveId = objectiveId,
-            transport = transport,
-            strings = strings,
-            onDismiss = onDismiss,
-          )
-        } else if (entry.kind == SharedFolderKind.IMAGE) {
+      is ObjectiveResultItem.Artifact -> {
+        ExternalResultViewerScaffold(
+          title = title,
+          subtitle = subtitle,
+          note = item.note,
+          notice = strings.fileViewerArtifactNotice,
+          rawUrl = item.url,
+          pairedOrigin = transport?.consoleOrigin,
+          openLabel = strings.fileViewerOpenLink,
+          strings = strings,
+          onDismiss = onDismiss,
+        )
+      }
+      is ObjectiveResultItem.Evidence -> {
+        if (isImageViewer) {
           RemoteImageViewerScaffold(
             title = title,
             subtitle = subtitle,
-            fileName = entry.fileName,
-            mimeType = guessImageMimeType(entry.fileName),
-            route = ObjectiveFileRoute.SharedFile(objectiveId, entry.path, download = false),
+            fileName = item.name,
+            mimeType = item.mediaType,
+            route = ObjectiveFileRoute.ResultFile(objectiveId, item.id, item.evidenceId),
             transport = transport,
             reloadTick = reloadTick,
             strings = strings,
@@ -483,7 +486,7 @@ internal fun ObjectiveFileViewerDialog(
                 isSharing = true
                 shareError = null
                 scope.launch {
-                  val ok = shareExportFile(context, entry.fileName, guessImageMimeType(entry.fileName), bytes)
+                  val ok = shareExportFile(context, item.name, item.mediaType, bytes)
                   if (!ok) shareError = strings.fileViewerShareFailed
                   isSharing = false
                 }
@@ -493,15 +496,12 @@ internal fun ObjectiveFileViewerDialog(
             onDismiss = onDismiss,
           )
         } else {
-          val plainOnly = !entry.fileName.endsWith(".md", ignoreCase = true) &&
-            !entry.fileName.endsWith(".markdown", ignoreCase = true) &&
-            !entry.fileName.endsWith(".json", ignoreCase = true)
           RemoteTextViewerScaffold(
             title = title,
             subtitle = subtitle,
-            fileName = entry.fileName,
-            plainOnly = plainOnly,
-            mode = TextFetchMode.Shared(objectiveId, entry),
+            fileName = item.name,
+            plainOnly = false,
+            mode = TextFetchMode.Evidence(ObjectiveFileRoute.ResultFile(objectiveId, item.id, item.evidenceId)),
             transport = transport,
             reloadTick = reloadTick,
             strings = strings,
@@ -509,6 +509,61 @@ internal fun ObjectiveFileViewerDialog(
             onDismiss = onDismiss,
           )
         }
+      }
+    }
+    is ObjectiveViewerTarget.SharedFile -> {
+      val entry = target.entry
+      if (!ObjectiveFilesContract.isPreviewable(entry)) {
+        NonPreviewableSharedFileScaffold(
+          title = title,
+          subtitle = subtitle,
+          entry = entry,
+          objectiveId = objectiveId,
+          transport = transport,
+          strings = strings,
+          onDismiss = onDismiss,
+        )
+      } else if (entry.kind == SharedFolderKind.IMAGE) {
+        RemoteImageViewerScaffold(
+          title = title,
+          subtitle = subtitle,
+          fileName = entry.fileName,
+          mimeType = guessImageMimeType(entry.fileName),
+          route = ObjectiveFileRoute.SharedFile(objectiveId, entry.path, download = false),
+          transport = transport,
+          reloadTick = reloadTick,
+          strings = strings,
+          onRetry = { reloadTick += 1 },
+          onShare = { bytes ->
+            if (!isSharing) {
+              isSharing = true
+              shareError = null
+              scope.launch {
+                val ok = shareExportFile(context, entry.fileName, guessImageMimeType(entry.fileName), bytes)
+                if (!ok) shareError = strings.fileViewerShareFailed
+                isSharing = false
+              }
+            }
+          },
+          shareError = shareError,
+          onDismiss = onDismiss,
+        )
+      } else {
+        val plainOnly = !entry.fileName.endsWith(".md", ignoreCase = true) &&
+          !entry.fileName.endsWith(".markdown", ignoreCase = true) &&
+          !entry.fileName.endsWith(".json", ignoreCase = true)
+        RemoteTextViewerScaffold(
+          title = title,
+          subtitle = subtitle,
+          fileName = entry.fileName,
+          plainOnly = plainOnly,
+          mode = TextFetchMode.Shared(objectiveId, entry),
+          transport = transport,
+          reloadTick = reloadTick,
+          strings = strings,
+          onReload = { reloadTick += 1 },
+          onDismiss = onDismiss,
+        )
       }
     }
   }
@@ -1129,7 +1184,9 @@ private fun RemoteTextViewerScaffold(
             }
           }
 
-          Column(
+          if (renderMode != ObjectiveTextRenderMode.MARKDOWN && rawAccumulator.size > ObjectiveFilesContract.LAZY_TEXT_BYTES) {
+            LargeTextContent(textContent!!, Modifier.weight(1f).fillMaxWidth())
+          } else Column(
             modifier = Modifier
               .weight(1f)
               .fillMaxWidth()
@@ -1189,6 +1246,25 @@ private fun RemoteTextViewerScaffold(
             }
           }
         }
+      }
+    }
+  }
+}
+
+@Composable
+private fun LargeTextContent(text: String, modifier: Modifier) {
+  var chunks by remember { mutableStateOf(emptyList<String>()) }
+  LaunchedEffect(text) {
+    chunks = withContext(Dispatchers.Default) { ObjectiveFilesContract.textChunks(text) }
+  }
+  LazyColumn(modifier = modifier, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp)) {
+    items(chunks) { chunk ->
+      SelectionContainer {
+        Text(
+          chunk.removeSuffix("\n").removeSuffix("\r"),
+          Modifier.fillMaxWidth(),
+          style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+        )
       }
     }
   }

@@ -11,6 +11,9 @@ data class ObjectiveBoardActionItem(
   val byWhy: String?,
   val proposalText: String?,
   val proposalReason: String?,
+  val proposalKind: String? = null,
+  val proposalTarget: String? = null,
+  val actor: ObjectiveActor = ObjectiveActor("human"),
 )
 
 data class ObjectiveMemberHistoryItem(
@@ -50,12 +53,21 @@ private inline fun <T> JSONObject.readEntries(key: String, parse: (JSONObject, S
   }
 }
 
+data class ObjectiveActor(val kind: String, val title: String? = null)
+
+internal fun JSONObject.actor(key: String): ObjectiveActor {
+  val structured = optJSONObject(key)
+  return if (structured == null) ObjectiveActor(text(key) ?: "human")
+  else ObjectiveActor(structured.text("kind") ?: "human", structured.text("title"))
+}
+
 internal fun JSONObject.boardActions() = readEntries("actions") { entry, id, at ->
   val actor = entry.commodoreActor("by")
   val proposal = entry.optJSONObject("proposal")
   ObjectiveBoardActionItem(
     id, at, entry.text("kind") ?: return@readEntries null,
     actor != null, actor?.text("why"), proposal?.text("text"), proposal?.text("reason"),
+    proposal?.text("kind"), proposal?.text("target"), entry.actor("by"),
   )
 }
 
