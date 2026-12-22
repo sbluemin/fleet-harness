@@ -329,6 +329,9 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
     expect(answers).toEqual([{
       delegationId: "branch", askId: "ask", answers: [{ questionId: "choice", selectedOptionIds: ["yes"], text: "" }],
     }]);
+    // Planning has no stage here: the main window opens it on this server and collects the draft offered under the id.
+    click('[data-testid="admiral-mode-plan"]');
+    expect(onOpenMainWindow).toHaveBeenCalledExactlyOnceWith(null, null, "lab", { surface: "admiral", planning: expect.stringMatching(/^\d+(-\d+){3}$/) });
     act(() => remote.emitEvent("admiral", JSON.stringify({
       op: "transcript", entry: { kind: "text", seq: 1, at: Date.now(), text: "Remote report" },
     })));
