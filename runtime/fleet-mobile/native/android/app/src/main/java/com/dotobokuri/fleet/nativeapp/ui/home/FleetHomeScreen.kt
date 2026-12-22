@@ -103,6 +103,7 @@ import com.dotobokuri.fleet.nativeapp.objectives.ConsoleAgentSessions
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleEntry
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleSessionHandle
 import com.dotobokuri.fleet.nativeapp.conversation.HubSignal
+import com.dotobokuri.fleet.nativeapp.conversation.LocalComposerOverlaySlot
 import com.dotobokuri.fleet.nativeapp.data.AvatarLook
 import com.dotobokuri.fleet.nativeapp.data.CommodoreItem
 import com.dotobokuri.fleet.nativeapp.mongle.MongleVisibilityGroup
@@ -884,14 +885,16 @@ internal fun FleetHomeScreen(
         }
       }
 
-      val baseHiddenFromA11y = isSearchVisible || drawerController.isVisible
+      val composerOverlaySlot = remember { mutableStateOf<(@Composable () -> Unit)?>(null) }
+      val baseHiddenFromA11y = isSearchVisible || drawerController.isVisible || composerOverlaySlot.value != null
       // Common ancestor owns drawer swipe gesture so both interior open and
       // dragging/catching/closing directly on top of the open drawer panel work seamlessly.
+      CompositionLocalProvider(LocalComposerOverlaySlot provides composerOverlaySlot) {
       Box(
         modifier = Modifier
           .fillMaxSize()
           .homeDrawerSwipeGesture(
-            enabled = !isSearchVisible && !isCoveredByOverlay,
+            enabled = !isSearchVisible && !isCoveredByOverlay && composerOverlaySlot.value == null,
             allowInteriorOpen = !isSplit && activeTaskForceVisit == null,
             controller = drawerController,
             drawerWidthPx = drawerWidthPx,
@@ -1343,7 +1346,8 @@ internal fun FleetHomeScreen(
         )
       }
 
-
+      composerOverlaySlot.value?.invoke()
+      }
       }
     }
   }

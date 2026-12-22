@@ -24,6 +24,10 @@ import com.dotobokuri.fleet.nativeapp.attachments.AttachmentEditor
 import com.dotobokuri.fleet.nativeapp.attachments.AttachmentStrings
 
 // Editors stay in the protected roster window. Opening a separate window drops the room lease.
+// FleetHomeScreen provides a top-level slot inside the same Activity window so full-screen editors
+// render above floating conversation headers and bottom navigation chrome without stealing focus.
+internal val LocalComposerOverlaySlot = staticCompositionLocalOf<MutableState<(@Composable () -> Unit)?>?> { null }
+
 internal class ComposerEditors {
   var imageId by mutableStateOf<String?>(null)
   var quoteId by mutableStateOf<String?>(null)
@@ -35,20 +39,37 @@ internal class ComposerEditors {
     quotes: List<ConversationQuote>,
     onChange: (List<ConversationQuote>) -> Unit,
   ) {
-    if (imageId == null && quoteId == null) return
-    val focus = LocalFocusManager.current
-    LaunchedEffect(Unit) { focus.clearFocus(force = true) }
-    val items by state.items.collectAsState()
-    items.find { it.id == imageId }?.let { item ->
-      key(item.id) { AttachmentEditor(item, state, strings) { imageId = null } }
-    }
-    quotes.find { it.id == quoteId }?.let { quote ->
-      key(quote.id) {
-        QuoteEditor(quote, strings.isKo, onClose = { quoteId = null }) { kind, note ->
-          onChange(ConversationQuoteCodec.edit(quotes, quote.id, kind, note))
-          quoteId = null
+    val active = imageId != null || quoteId != null
+    val hostSlot = LocalComposerOverlaySlot.current
+    val currentState by rememberUpdatedState(state)
+    val currentStrings by rememberUpdatedState(strings)
+    val currentQuotes by rememberUpdatedState(quotes)
+    val currentOnChange by rememberUpdatedState(onChange)
+    val content: @Composable () -> Unit = remember(this) {
+      {
+        val focus = LocalFocusManager.current
+        LaunchedEffect(Unit) { focus.clearFocus(force = true) }
+        val items by currentState.items.collectAsState()
+        items.find { it.id == imageId }?.let { item ->
+          key(item.id) { AttachmentEditor(item, currentState, currentStrings) { imageId = null } }
+        }
+        currentQuotes.find { it.id == quoteId }?.let { quote ->
+          key(quote.id) {
+            QuoteEditor(quote, currentStrings.isKo, onClose = { quoteId = null }) { kind, note ->
+              currentOnChange(ConversationQuoteCodec.edit(currentQuotes, quote.id, kind, note))
+              quoteId = null
+            }
+          }
         }
       }
+    }
+    if (hostSlot != null) {
+      DisposableEffect(hostSlot, active) {
+        if (active) hostSlot.value = content
+        onDispose { if (hostSlot.value === content) hostSlot.value = null }
+      }
+    } else if (active) {
+      content()
     }
   }
 }
