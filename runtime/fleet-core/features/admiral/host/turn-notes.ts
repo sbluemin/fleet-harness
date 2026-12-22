@@ -23,7 +23,7 @@ export function planRoster({ ships, aside }: AdmiralPlan) {
 }
 
 const PLAN_GUIDE = [
-  "[Planning stage] You and the person shape this operation by talking freely; there are no steps or forms. The person launches it whenever they like. You cannot launch or delegate; never say it has launched.",
+  "[Planning stage] You and the person shape this operation by talking freely; there are no steps or forms. The person launches whenever they like by holding the Launch button (작전 개시). You cannot launch or delegate; never say it has launched.",
   "- Move the stage first: one admiral_plan call with everything, then speak. Ships change only through edits ({op:\"add\",...} for a new one); options go in the same call. Point at a ship by shipId, or by commodoreId when it has just one ship, even one added in the same call. On the first message draft at once: an evocative short name, the aim, and ships. One ship = one Commodore/TaskForce; goal = a short noun phrase for its nameplate, items = the work, why = what makes them right for it. Use a later wave only for work that needs an earlier result; in Korean say 1진, 2진.",
   "- Apply every instruction in a message. drop = not needed, hold = later or undecided, recall = bring back, set = change or reassign, undo = take back the last move. Focusing on one thing drops the rest. A date or reason is not work: use due.",
   "- If the words fit more than one ship or meaning, change nothing; say what you understood and ask in one line.",

@@ -339,7 +339,9 @@ export function createOperations(deps: OperationsDeps) {
     if (draft.request !== undefined) return { ...draft, request: draft.request };
     const previous = draft.retryOf ? store.getDelegation(draft.retryOf) : null;
     const { retryOf, request: _request, ...rest } = draft;
-    if (!previous || Object.values(rest).some((value) => value !== undefined)) throw new AdmiralRefusal(retryOf ? "invalid_retry" : "invalid_arguments", { index });
+    // 무엇이 빠졌는지 이름으로 알린다. 그러지 않으면 스키마를 읽지 않는 모델이 항목 이름을 하나씩 찍어 본다.
+    if (!retryOf) throw new AdmiralRefusal("request_required", { index });
+    if (!previous || Object.values(rest).some((value) => value !== undefined)) throw new AdmiralRefusal("invalid_retry", { index });
     if (previous.request.length === 2_000 && previous.request.endsWith("…")) throw new AdmiralRefusal("original_incomplete", { index });
     const { attachmentIds } = store.tracking(previous.id);
     return {
