@@ -1,4 +1,5 @@
-import { useSyncExternalStore } from "react";
+import { useMemo, useSyncExternalStore } from "react";
+import { useObjectiveArchive } from "../../../core/client/src/integration/objective-archive.js";
 import type { CommodoreBoardClient, CommodoreBoardObjective, CommodoreBoardSnapshot } from "../../objectives/shared/commodore-board-client.js";
 
 let board: CommodoreBoardClient | null = null;
@@ -20,6 +21,22 @@ export const readTheater = (commodoreId: string | null) => commodoreId ? board?.
 export const subscribeObjective = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
 export function useObjectiveTheater(commodoreId: string | null) {
   return useSyncExternalStore(subscribeObjective, () => readTheater(commodoreId), () => readTheater(commodoreId));
+}
+/** 미완료 보관 목표도 들어 있는 서버별 보관함. 아직 확인할 수 없는 목록과 확인된 빈 목록을 구분한다. */
+export function useArchivedObjectiveTitles(): (commodoreId: string) => ReadonlyMap<string, string> | null {
+  const { snapshot, revision, error } = useObjectiveArchive();
+  return useMemo(() => {
+    if (!snapshot || !Array.isArray(snapshot.entries) || snapshot.revision !== revision || error) return () => null;
+    const owners = new Map<string, Map<string, string>>();
+    for (const { objectiveRecord: record, location } of snapshot.entries) {
+      if (location !== "archived" || record.parentObjectiveId) continue;
+      const titles = owners.get(record.commodoreId) ?? new Map<string, string>();
+      titles.set(record.id, record.title);
+      owners.set(record.commodoreId, titles);
+    }
+    const empty = new Map<string, string>();
+    return (commodoreId: string) => owners.get(commodoreId) ?? empty;
+  }, [snapshot, revision, error]);
 }
 export const finishedObjectives = (commodoreId: string) => board?.finished(commodoreId) ?? NO_OBJECTIVES;
 export const finishedObjectivesLoaded = (commodoreId: string) => board?.finishedLoaded(commodoreId) ?? false;

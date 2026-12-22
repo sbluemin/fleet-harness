@@ -199,17 +199,18 @@ export function CommodoreChatPane({
           objectives: board.objectives,
           asks: view?.state.asks,
           finished: index.finished,
+          archived: index.archived,
           name: title,
           clearedAt: consultationCutoff,
         })
       : null),
-    [splitActive, t, commodoreId, entries, live, board.objectives, view?.state.asks, index.finished, title, consultationCutoff],
+    [splitActive, t, commodoreId, entries, live, board.objectives, view?.state.asks, index.finished, index.archived, title, consultationCutoff],
   );
   const confirmed = useMemo(
     () => (splitProjection
       ? splitProjection.confirmedMainEntries
-      : commodoreConversationEntries(t, commodoreId, entries, [], board.objectives, view?.state.asks, index.finished, title, consultationCutoff)),
-    [splitProjection, t, commodoreId, entries, board.objectives, view?.state.asks, index.finished, title, consultationCutoff],
+      : commodoreConversationEntries(t, commodoreId, entries, [], board.objectives, view?.state.asks, index.finished, title, consultationCutoff, index.archived)),
+    [splitProjection, t, commodoreId, entries, board.objectives, view?.state.asks, index.finished, index.archived, title, consultationCutoff],
   );
   const items = useMemo(
     () => (splitProjection

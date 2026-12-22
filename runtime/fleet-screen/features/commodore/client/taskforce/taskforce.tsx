@@ -18,8 +18,8 @@ import { TrashIcon } from "../../../workspace/client/sidebar/sidebar-menu-icons.
 import { useContextMenuKeyboard } from "../../../workspace/client/sidebar/context-menu-keyboard.js";
 import { useConsoleLocale } from "../../../../core/client/src/i18n/index.js";
 import { CommodoreAvatar } from "../commodore-avatar.js";
-import { actionWord, objectiveTarget, type CommodoreObjectiveIndex } from "../commodore-chat.js";
-import { finishedObjectives, finishedObjectivesLoaded, loadFinishedObjectives, readTheater, subscribeFinishedObjectivesStore, subscribeObjective } from "../board.js";
+import { actionWord, archivedTargetState, objectiveTarget, type CommodoreObjectiveIndex } from "../commodore-chat.js";
+import { finishedObjectives, finishedObjectivesLoaded, loadFinishedObjectives, readTheater, subscribeFinishedObjectivesStore, subscribeObjective, useArchivedObjectiveTitles } from "../board.js";
 import { getT as getCommodoreT } from "../i18n/index.js";
 import { commodoreSectionLabel, readCommodoreList, subscribeCommodoreList, useCommodoreList } from "../commodore-list.js";
 import { openCommodoreConversation } from "../commodore-conversation-nav.js";
@@ -421,9 +421,10 @@ export function TaskforceHost() {
 
 /**
  * 보드 행위 줄의 목표 이름 — 사령관 1:1 채팅과 같이 지금 보드의 제목을 쓴다. 원장의 제목은 목표 추가·이름 바꾸기에만 실려
- * 구상 요청 같은 행위는 빈 제목이다(이미 쌓인 원장도 그렇다). 행위를 쓴 사령관의 보드와 끝난 목표에서 찾는다.
+ * 구상 요청 같은 행위는 빈 제목이다(이미 쌓인 원장도 그렇다). 행위를 쓴 사령관의 보드·완료 목록·보관함에서 찾는다.
  */
-function useActionTargets(commodoreIds: readonly string[], language: string): (commodoreId: string | undefined, action: TaskforceAction) => { readonly id?: string; readonly label?: string } {
+function useActionTargets(commodoreIds: readonly string[], language: string): (commodoreId: string | undefined, action: TaskforceAction) => ReturnType<typeof objectiveTarget> {
+  const archive = useArchivedObjectiveTitles();
   const key = [...new Set(commodoreIds)].sort().join(",");
   useEffect(() => { for (const commodoreId of key ? key.split(",") : []) loadFinishedObjectives(commodoreId); }, [key]);
   const version = useSyncExternalStore(subscribeVersion, readVersion, readVersion);
@@ -432,11 +433,19 @@ function useActionTargets(commodoreIds: readonly string[], language: string): (c
     const indexes = new Map<string, CommodoreObjectiveIndex>();
     const indexOf = (commodoreId: string): CommodoreObjectiveIndex => {
       let index = indexes.get(commodoreId);
-      if (!index) { index = { live: readTheater(commodoreId).objectives, finished: finishedObjectivesLoaded(commodoreId) ? finishedObjectives(commodoreId) : null }; indexes.set(commodoreId, index); }
+      if (!index) {
+        const board = readTheater(commodoreId);
+        index = {
+          live: board.objectives,
+          finished: finishedObjectivesLoaded(commodoreId) ? finishedObjectives(commodoreId) : null,
+          archived: board.loaded ? archive(commodoreId) : null,
+        };
+        indexes.set(commodoreId, index);
+      }
       return index;
     };
     return (commodoreId, action) => commodoreId ? objectiveTarget(t, indexOf(commodoreId), action.objectiveId, action.title || undefined) : { id: action.objectiveId, ...(action.title ? { label: action.title } : {}) };
-  }, [version, language]);
+  }, [version, language, archive]);
 }
 let boardVersion = 0;
 const readVersion = () => boardVersion;
@@ -819,8 +828,17 @@ export function TaskforceBody({ id, language, chatWidth, request, onOpenReportDe
   const buildLedgerItems = useCallback((entry: (typeof entries)[number]): AgentConversationEntry[] => {
     if (entry.actions?.length && !entry.text.trim() && entry.speaker.kind === "commodore") {
       if (entry.replyTo !== undefined && actionsByReply.get(entry.replyTo)?.includes(entry)) return [];
-      const owner = speaker(entry.speaker.commodoreId);
-      return entry.actions.map((action, index) => ({ kind: "board-action", id: `${entry.seq}:${index}`, at: entry.at, speaker: owner, objectiveId: action.objectiveId, action: actionWord(getCommodoreT(language), action.kind), text: "", target: { id: action.objectiveId, ...actionTarget(entry.speaker.kind === "commodore" ? entry.speaker.commodoreId : undefined, action) } }));
+      const { commodoreId } = entry.speaker;
+      const owner = speaker(commodoreId);
+      return entry.actions.map((action, index) => {
+        const target = actionTarget(commodoreId, action);
+        return {
+          kind: "board-action", id: `${entry.seq}:${index}`, at: entry.at, speaker: owner, objectiveId: action.objectiveId,
+          action: actionWord(getCommodoreT(language), action.kind), text: "",
+          ...(target.archived ? { targetState: archivedTargetState(language) } : {}),
+          target: { id: action.objectiveId, ...target },
+        };
+      });
     }
     if (entry.speaker.kind === "system") {
       if (entry.speaker.code === "topic-changed") {
@@ -850,7 +868,7 @@ export function TaskforceBody({ id, language, chatWidth, request, onOpenReportDe
             continue;
           }
           const target = actionTarget(entry.speaker.commodoreId, action);
-          const objectiveState = reportObjectiveStateForAction(action.kind);
+          const objectiveState = target.archived ? "archive" : reportObjectiveStateForAction(action.kind);
           const hasPrev = objectives.some((item) => item.id === action.objectiveId);
           upsertReportObjective(
             objectives,

@@ -2,7 +2,6 @@ import type { ConsoleLocale, Translate } from "@fleet-console/i18n";
 import { createTranslator } from "@fleet-console/i18n/translate";
 
 export const objectivesEn = {
-  "objectives.panel.title": "Objectives",
   "objectives.state.fresh": "Not started",
   "objectives.state.planning": "planning",
   "objectives.state.planned": "planned · not commenced",
@@ -314,7 +313,6 @@ export const objectivesEn = {
   "objectives.tone.indigo": "Indigo",
   "objectives.tone.plum": "Plum",
   "objectives.tone.rose": "Rose",
-  "objectives.palette.subtitle": "Objectives",
   "objectives.followup.title": "Follow-ups",
   "objectives.followup.pick": "Pick the candidates to make",
   "objectives.followup.sub": "Waiting for review · {n} follow-up candidates · pick and complete",
@@ -549,7 +547,6 @@ export const objectivesEn = {
 };
 
 export const objectivesKo: Record<keyof typeof objectivesEn, string> = {
-  "objectives.panel.title": "목표",
   "objectives.state.fresh": "시작 전",
   "objectives.state.planning": "구상 중",
   "objectives.state.planned": "구상됨 · 개시 전",
@@ -861,7 +858,6 @@ export const objectivesKo: Record<keyof typeof objectivesEn, string> = {
   "objectives.tone.indigo": "Indigo",
   "objectives.tone.plum": "Plum",
   "objectives.tone.rose": "Rose",
-  "objectives.palette.subtitle": "목표",
   "objectives.followup.title": "후속 후보",
   "objectives.followup.pick": "후속으로 만들 후보를 골라 주세요",
   "objectives.followup.sub": "검토 대기 · 후속 후보 {n}건 · 골라서 완료",

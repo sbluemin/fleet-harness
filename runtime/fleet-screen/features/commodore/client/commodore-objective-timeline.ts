@@ -120,6 +120,7 @@ export function projectCommodoreObjectiveSplit(input: {
   readonly objectives: readonly Objective[];
   readonly asks?: readonly CommodoreAsk[] | undefined;
   readonly finished?: readonly Objective[] | null | undefined;
+  readonly archived?: CommodoreObjectiveIndex["archived"];
   readonly name?: string | undefined;
   readonly clearedAt?: number | null | undefined;
 }): CommodoreObjectiveSplitProjection {
@@ -135,7 +136,7 @@ export function projectCommodoreObjectiveSplit(input: {
     clearedAt = null,
   } = input;
 
-  const index: CommodoreObjectiveIndex = { live: objectives, finished };
+  const index: CommodoreObjectiveIndex = { live: objectives, finished, archived: input.archived };
   const commodore: ConversationSpeaker = { kind: "commodore", commodoreId, name };
 
   const buckets = new Map<string, MutableObjectiveBucket>();
@@ -232,6 +233,7 @@ export function projectCommodoreObjectiveSplit(input: {
     finished,
     name,
     Number.POSITIVE_INFINITY,
+    input.archived,
   );
 
   // 3) 라이브 스트리밍은 턴 기원·단일 목표 여부와 무관하게 항상 메인 채팅에 투영한다.
