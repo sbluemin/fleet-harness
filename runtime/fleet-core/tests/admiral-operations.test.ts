@@ -3,6 +3,7 @@ import type http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 import {
   ADMIRAL_API_PATHS,
   type AdmiralDelegation,
@@ -126,6 +127,8 @@ function harbor(dir = fs.mkdtempSync(path.join(os.tmpdir(), "admiral-ops-")), po
     },
     delegate: (input: DelegateInput): DelegateResult => host.runtime.delegate(input),
     tool: async (name: string, input: unknown) => await tools.find((tool) => tool.name === name)!.execute(input, { cwd: dir }) as { isError?: boolean; structuredContent: Record<string, unknown> },
+    /** 에이전트 앞단의 MCP 관문이 도구보다 먼저 하는 검사. 여기서 막히면 도구가 쓰임을 알려 줄 수 없다. */
+    admits: (name: string, input: unknown) => z.fromJSONSchema(tools.find((tool) => tool.name === name)!.inputSchema as Parameters<typeof z.fromJSONSchema>[0]).safeParse(input).success,
     /** 사령관이 그 위임을 끝냈다고 알린다. `text`는 그 턴에 쓴 글이다. */
     report(id: string, outcome: "completed" | "blocked" | "failed" | "cancelled", { summary = "Done", text = "" } = {}) {
       const turnId = `turn-${++seq}`;
@@ -503,6 +506,37 @@ describe("Admiral operation waves", () => {
     expect(byGoal(bay, "Uno").status).toBe("cancelled");
     expect(bay.sent).toHaveLength(2);
     expect(bay.host.store.pendingReports()).toEqual([]);
+  });
+
+  it("recalls in words on the same path as the button, only when the person says so and the operation is clear", async () => {
+    const withdrawn: string[] = [];
+    const bay = harbor(undefined, { recallDelegation: (_commodoreId, id) => { withdrawn.push(id); return "running"; } });
+    const manage = (input: unknown) => bay.tool("admiral_manage_operation", input);
+    const taskId = await launch(bay);
+    expect(await manage({ action: "recall", operationId: taskId })).toMatchObject({ isError: true, structuredContent: { error: "person_request_required" } });
+    await bay.say("Call them back", async () => {
+      // 스키마를 읽지 않는 모델이 실제로 부른 모양이다. 관문을 지나 쓰임을 돌려받아야 한다.
+      for (const guess of [{}, { action: "help" }]) {
+        expect(bay.admits("admiral_manage_operation", guess)).toBe(true);
+        expect(await manage(guess)).toMatchObject({ isError: true, structuredContent: { error: "invalid_arguments", expected: expect.stringContaining('{action:"recall", operationId}') } });
+      }
+      expect(await manage({ action: "cancel" })).toMatchObject({
+        isError: false, structuredContent: { operationId: taskId, status: "cancelled", recalled: ["Gull"], cancelled: 0, stopped: 2, posted: [], objectives: [] },
+      });
+      expect(await manage({ action: "recall", operationId: taskId })).toMatchObject({ isError: true, structuredContent: { error: "nothing_to_recall", status: "cancelled" } });
+    });
+    expect(withdrawn.sort()).toEqual([byGoal(bay, "One").id, byGoal(bay, "Uno").id].sort());
+    bay.report(byGoal(bay, "One").id, "completed");
+    expect(bay.host.store.getTask(taskId)).toMatchObject({ status: "cancelled" });
+    expect(bay.sent).toHaveLength(2);
+
+    const [first, second] = [await launch(bay, [ship("tern", "East")]), await launch(bay, [ship("heron", "West")])];
+    await bay.say("Call it back", async () => {
+      const refused = await manage({ action: "recall" });
+      expect(refused).toMatchObject({ isError: true, structuredContent: { error: "which_operation" } });
+      expect((refused.structuredContent.operations as { operationId: string }[]).map((row) => row.operationId).sort()).toEqual([first, second].sort());
+    });
+    expect(withdrawn).toHaveLength(2);
   });
 });
 

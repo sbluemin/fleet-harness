@@ -30,6 +30,9 @@ import { AdmiralRefusal } from "./refusal.js";
 import type { AdmiralStore } from "./store.js";
 import {
   delegationNeedsAttention,
+  isDelegationActive,
+  isDelegationHistory,
+  isTaskUnresolved,
   MAX_ADMIRAL_TASK_DESCRIPTION,
   MAX_ADMIRAL_TASK_EMOJI,
   MAX_ADMIRAL_TASK_TITLE,
@@ -152,7 +155,7 @@ export interface AdmiralToolDeps {
   readonly stopping: () => boolean;
   readonly currentSourceMessageSeq: () => number | undefined;
   readonly monitor: DelegationMonitor;
-  readonly operations: Pick<Operations, "delegate" | "scopeChange" | "sendNextWave">;
+  readonly operations: Pick<Operations, "delegate" | "scopeChange" | "sendNextWave" | "recall">;
   readonly plan: AdmiralPlanAccess;
   readonly inHumanTurn: () => boolean;
   readonly reporting: () => boolean;
@@ -204,8 +207,11 @@ const planEditSchema = z.object({
 const APPROVAL_NEXT = "Not sent. Say in text who gets what, then ask the person to approve.";
 const SHIP_REPLACED = " Once approved it sails in place of the waiting ships listed; they will not sail again.";
 
-const MANAGE_ACTIONS = ["advance", "update", "merge", "split", "archive", "restore"] as const;
+const MANAGE_ACTIONS = ["recall", "advance", "update", "merge", "split", "archive", "restore"] as const;
+/** 거둬들이라는 말을 모델이 옮겨 적은 다른 이름. */
+const RECALL_WORDS = new Set(["cancel", "stop"]);
 const MANAGE_USAGE = [
+  '{action:"recall", operationId} stops all its work and later waves',
   '{action:"advance", operationId} sends its next wave now',
   '{action:"update", operationId, title, description, emoji, excludeIds:[]}',
   '{action:"update", delegationId, summary, objectiveIds:[], note}',
@@ -213,6 +219,7 @@ const MANAGE_USAGE = [
   '{action:"split", operationId, delegationIds:[], title, description, emoji}',
   '{action:"archive"|"restore", operationId} hides or shows it; work keeps running',
 ].join("; ");
+const RECALL_NEXT = "Report exactly this: cancelled = never started, stopped = cut off mid-work, posted = TaskForce rooms where the message stays, objectives = still open on their own boards.";
 
 const offset = z.number().int().min(0).max(MAX_OFFSET).optional();
 
@@ -578,7 +585,7 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
 
   const manageTask = makeTool(
     "admiral_manage_operation",
-    "Advance (send its next wave now) when the person says so; ask which if unclear. Update/archive/restore it, merge into operationId, or split delegationIds (explicit request only; requires title, description, emoji).",
+    "Recall (stop) an operation or advance (send its next wave now) when the person says so; ask which if unclear. Update/archive/restore it, merge into operationId, or split delegationIds (explicit request only; requires title, description, emoji).",
     z.object({
       // 앞단의 MCP 관문이 빈 호출이나 다른 이름을 먼저 돌려보내면 쓰임을 알려 줄 수 없다. 이름은 아래에서 가린다.
       action: z.string().optional().describe(MANAGE_ACTIONS.join("|")),
@@ -595,9 +602,9 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
       note: z.string().trim().min(1).max(400).optional(),
     }).strict(),
     ({ action: named, ...input }) => {
-      const action = MANAGE_ACTIONS.find((name) => name === named);
+      const action = MANAGE_ACTIONS.find((name) => name === (named && RECALL_WORDS.has(named) ? "recall" : named));
       if (!action) return errorResult("invalid_arguments");
-      const { state, delegationsById } = activeContext();
+      const { state, allDelegations, delegationsById } = activeContext();
       if (input.excludeIds && (action !== "update" || input.delegationId)) return errorResult("invalid_scope_change");
       const exclusion = deps.operations.scopeChange(input.operationId, input.excludeIds, deps.inHumanTurn() ? deps.currentSourceMessageSeq() : undefined);
       const visibleTask = (taskId: string) => {
@@ -620,12 +627,23 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
         } : {});
       };
 
-      if (action === "advance") {
-        // 순서를 앞당기는 일은 사람이 말했을 때만 한다.
+      if (action === "recall" || action === "advance") {
+        // 멈추거나 순서를 앞당기는 일은 사람이 말했을 때만 한다. 입안 무대의 `recall`은 배를 다시 부르는 말이다.
         if (deps.plan.staged()) return errorResult("plan_turn");
         if (!deps.inHumanTurn()) return errorResult("person_request_required");
-        const task = chosen((row) => row.archivedAt === undefined && !!row.upcoming, "no_waiting_wave");
-        return okResult(operationKeys({ ...deps.operations.sendNextWave(task.id) satisfies DelegateResult }));
+        if (action === "advance") {
+          const task = chosen((row) => row.archivedAt === undefined && !!row.upcoming, "no_waiting_wave");
+          return okResult(operationKeys({ ...deps.operations.sendNextWave(task.id) satisfies DelegateResult }));
+        }
+        const unfinished = (task: AdmiralTask) => allDelegations.filter((item) => item.taskId === task.id && !isDelegationHistory(item) && item.status !== "completed" && item.status !== "cancelled");
+        const task = chosen((row) => (row.archivedAt === undefined && isTaskUnresolved(row)) || unfinished(row).some(isDelegationActive), "nothing_to_recall");
+        const recalled = unfinished(task).map((item) => item.commodoreAlias);
+        if (!recalled.length && !task.upcoming) return errorResult("nothing_to_recall", { operationId: task.id, title: task.title, status: task.status });
+        const { objectives, ...outcome } = deps.operations.recall(task.id);
+        return okResult({
+          operationId: task.id, title: task.title, status: deps.store.getTask(task.id)?.status, recalled: [...new Set(recalled)],
+          ...outcome, objectives: objectives.map(({ objectiveId, title }) => ({ objectiveId, title })), next: RECALL_NEXT,
+        });
       }
 
       const metadataPatch: Partial<AdmiralTaskMetadata> = {
