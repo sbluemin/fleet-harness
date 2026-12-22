@@ -22,7 +22,10 @@ export function openTaskforce(id: string, options: { readonly focusComposer?: bo
 }
 
 /** 목표를 떠나기 전에 원문을 확인한다. 페이지를 더 읽을 수 없거나 목표를 닫았으면 이동하지 않는다. */
-export async function openTaskforceRequest(id: string, seq: number, isCurrent: () => boolean): Promise<boolean> {
+export async function openTaskforceRequest(
+  id: string, seq: number, isCurrent: () => boolean,
+  navigate: (open: () => boolean) => boolean = (open) => open(),
+): Promise<boolean> {
   const server = getActiveServer();
   let before = Infinity;
   while (isCurrent() && server === getActiveServer()) {
@@ -33,7 +36,7 @@ export async function openTaskforceRequest(id: string, seq: number, isCurrent: (
     const entry = entries.find((row) => row.seq === seq);
     if (entry) {
       if (entry.speaker.kind === "system" || (!entry.text.trim() && !entry.images?.length)) return false;
-      return conversation?.open(TASKFORCE_SURFACE_ID, { taskforceId: id, requestSeq: seq, focusComposer: false }) ?? false;
+      return navigate(() => conversation?.open(TASKFORCE_SURFACE_ID, { taskforceId: id, requestSeq: seq, focusComposer: false }) ?? false);
     }
     const first = entries[0]?.seq;
     if (!hasMore || first === undefined || first <= seq || first >= before) return false;

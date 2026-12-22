@@ -618,19 +618,19 @@ export function setCommandBoardSelectedCardId(selectedCardId: string | null, tar
 }
 
 /**
- * 보드에서 사령관·지휘관·시작 전 목표 대화로 진입할 때 출발 표식을 기록한다.
+ * 보드에서 사령관·지휘관·시작 전 목표·단체방 대화로 진입할 때 출발 표식을 기록한다.
  * 대화 상단에 '← 목표 보드' 칩이 표시되고, 보드로 복귀하거나 다른 경로로 대화를 전환하면 해제된다.
  */
-export function enterConversationFromCommandBoard(
-  navigate: () => void,
+export function enterConversationFromCommandBoard<T>(
+  navigate: () => T,
   origin?: string | ReviewOrigin | null,
   targetServer?: ServerStore | null,
-): void {
+): T {
   const { server, bucket } = commandBoardBucket.resolve(targetServer);
   const wasOpen = bucket.open;
   const prevNonce = getConversationSurface(server)?.nonce ?? 0;
-  navigate();
-  if (!wasOpen || bucket.open) return;
+  const result = navigate();
+  if (!wasOpen || bucket.open) return result;
   const nextSurface = getConversationSurface(server);
   if (nextSurface !== null && nextSurface.nonce !== prevNonce) {
     updateBucket(bucket, {
@@ -640,13 +640,12 @@ export function enterConversationFromCommandBoard(
           ? { review: { ...origin, nonce: nextSurface.nonce } } : {}),
       },
     });
-    return;
-  }
-  if (nextSurface === null && typeof origin === "string" && origin) {
+  } else if (nextSurface === null && typeof origin === "string" && origin) {
     updateBucket(bucket, {
       returnTarget: { kind: "objective", objectiveId: origin },
     });
   }
+  return result;
 }
 
 export function clearCommandBoardReturnOrigin(targetServer?: ServerStore | null): void {

@@ -54,7 +54,7 @@
   }
 }
 
-/* 플로우의 상태 이동·닫기까지 표시될 때는 뒤로 버튼과 제목을 첫 줄에 둔다. */
+/* 플로우의 상태 이동이 표시될 때는 뒤로 버튼과 제목을 첫 줄에 둔다. */
 @container objective-detail (max-width: 420px) {
   .command-board-sheet[data-detail-host="flow"] .command-board-sheet-topbar .command-board-sheet-title {
     flex-basis: calc(100% - 28px - var(--space-1));
