@@ -61,10 +61,9 @@ struct MarkdownImageView: View {
         .accessibilityLabel(Text(verbatim: alt.isEmpty ? labels.imageFallbackLabel : alt))
         .fullScreenCover(isPresented: $showLightbox) {
           if let data = loadedData {
-            MarkdownImageLightboxView(
-              data: data,
-              title: alt.isEmpty ? labels.imageFallbackLabel : alt,
-              labels: labels
+            AttachmentLightboxView(
+              pages: [AttachmentGalleryPage(title: alt.isEmpty ? labels.imageFallbackLabel : alt, data: data)],
+              start: 0, strings: AttachmentStrings(isKorean: labels.korean)
             ) {
               showLightbox = false
             }
@@ -220,126 +219,6 @@ struct MarkdownImageView: View {
         .font(.system(size: fontSize * 0.86))
         .foregroundStyle(.secondary)
         .fixedSize(horizontal: false, vertical: true)
-    }
-  }
-}
-
-/// 마크다운 이미지 전체 화면 확대 라이트박스 — 핀치 1x–4x, 더블탭 확대/축소, 드래그 패닝, 대체 글, 닫기.
-struct MarkdownImageLightboxView: View {
-  let data: Data
-  let title: String
-  let labels: OpenUILabels
-  let onDismiss: () -> Void
-
-  @State private var decodedImage: UIImage?
-  @State private var decodeFailed = false
-  @State private var scale: CGFloat = 1
-  @State private var steadyScale: CGFloat = 1
-  @State private var offset: CGSize = .zero
-  @State private var steadyOffset: CGSize = .zero
-
-  var body: some View {
-    ZStack(alignment: .top) {
-      Color.black.ignoresSafeArea()
-
-      if let image = decodedImage {
-        GeometryReader { proxy in
-          Image(uiImage: image)
-            .resizable()
-            .scaledToFit()
-            .frame(width: proxy.size.width, height: proxy.size.height)
-            .scaleEffect(scale)
-            .offset(offset)
-            .gesture(
-              MagnificationGesture()
-                .onChanged { value in
-                  scale = max(1, min(4, steadyScale * value))
-                }
-                .onEnded { _ in
-                  steadyScale = scale
-                  if scale <= 1.01 {
-                    withAnimation(.easeOut(duration: 0.18)) {
-                      scale = 1
-                      steadyScale = 1
-                      offset = .zero
-                      steadyOffset = .zero
-                    }
-                  }
-                }
-            )
-            .simultaneousGesture(
-              DragGesture()
-                .onChanged { value in
-                  guard scale > 1 else { return }
-                  offset = CGSize(
-                    width: steadyOffset.width + value.translation.width,
-                    height: steadyOffset.height + value.translation.height
-                  )
-                }
-                .onEnded { _ in
-                  steadyOffset = offset
-                }
-            )
-            .onTapGesture(count: 2) {
-              withAnimation(.easeInOut(duration: 0.2)) {
-                if scale > 1.1 {
-                  scale = 1
-                  steadyScale = 1
-                  offset = .zero
-                  steadyOffset = .zero
-                } else {
-                  scale = 2.5
-                  steadyScale = 2.5
-                }
-              }
-            }
-        }
-      } else if decodeFailed {
-        VStack(spacing: 8) {
-          Image(systemName: "photo.badge.exclamationmark")
-            .font(.system(size: 32))
-            .foregroundStyle(.white.opacity(0.75))
-          Text(labels.imageLoadFailed)
-            .font(.body)
-            .foregroundStyle(.white.opacity(0.85))
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-      } else {
-        ProgressView()
-          .tint(.white)
-          .frame(maxWidth: .infinity, maxHeight: .infinity)
-      }
-
-      HStack {
-        Text(verbatim: title)
-          .font(.subheadline.weight(.medium))
-          .foregroundStyle(.white)
-          .lineLimit(1)
-        Spacer()
-        Button(action: onDismiss) {
-          Image(systemName: "xmark.circle.fill")
-            .font(.system(size: 28))
-            .symbolRenderingMode(.palette)
-            .foregroundStyle(.white, Color.white.opacity(0.2))
-            .frame(minWidth: 44, minHeight: 44)
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(labels.close)
-      }
-      .padding(.horizontal, 16)
-      .padding(.top, 12)
-      .background(
-        LinearGradient(colors: [Color.black.opacity(0.65), Color.clear], startPoint: .top, endPoint: .bottom)
-          .ignoresSafeArea(edges: .top)
-      )
-    }
-    .task(id: data.count) {
-      let bytes = data
-      let decoded = await Task.detached(priority: .userInitiated) {
-        AttachmentWire.decodeDownsampledImage(from: bytes, maxPixelSize: MarkdownImageClassifier.lightboxMaxPixelSize)
-      }.value
-      decodedImage = decoded
-      decodeFailed = (decoded == nil)
     }
   }
 }

@@ -250,6 +250,25 @@ final class PinnedHTTPClient: @unchecked Sendable {
     return ConsoleJSONResponse(status: response.statusCode, body: response.body)
   }
 
+  /// Keep the HTTP status for policy errors. Only the active, full-access login can issue these calls.
+  @MainActor
+  func updateTransport(endpoint: ConsoleEndpoint, session: ConsoleSessionHandle) -> ConsoleUpdateTransport {
+    { [weak session] call in
+      guard let session, session.isValid, session.accessGrade == .full,
+            session.consoleOrigin == endpoint.origin, !Task.isCancelled else { throw CancellationError() }
+      let request = RequestLifetime()
+      let unregister = session.onInvalidate { request.cancel() }
+      defer { unregister() }
+      let body = try call.body()
+      let response = try await self.performRequest(
+        endpoint: endpoint, method: body == nil ? "GET" : "POST", path: call.path,
+        includeOrigin: true, body: body, timeoutSeconds: call.timeout, request: request
+      )
+      guard session.isValid, !Task.isCancelled else { throw CancellationError() }
+      return SettingsHTTPResponse(status: response.statusCode, body: response.body)
+    }
+  }
+
   func consoleRead(endpoint: ConsoleEndpoint, route: ConsoleReadRoute, request: RequestLifetime) async throws -> ConsoleJSONResponse {
     let timeout: TimeInterval
     switch route {

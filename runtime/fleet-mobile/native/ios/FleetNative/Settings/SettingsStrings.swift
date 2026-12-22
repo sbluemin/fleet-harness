@@ -648,6 +648,20 @@ struct SettingsStrings: Equatable, Sendable {
   var whatsNewEmpty: String { isKorean ? "표시할 릴리스 노트가 없어요." : "No release notes available." }
   var whatsNewLoadFailed: String { isKorean ? "릴리스 노트를 불러오지 못했어요." : "Couldn't load release notes." }
 
+  func releaseTab(_ tab: ReleaseTab, summary: Bool = false) -> String {
+    switch tab {
+    case .overview: return isKorean ? "개요" : "Overview"
+    case .cli: return "Fleet CLI"
+    case .console: return "Fleet Console"
+    case .desktop: return "Fleet Desktop"
+    case .mobile: return "Fleet Mobile"
+    case .other: return isKorean ? "기타 업데이트" : "Other updates"
+    case .all:
+      if summary { return isKorean ? "제품 분류 이전 업데이트" : "Pre-product-grouping updates" }
+      return isKorean ? "전체 업데이트" : "All updates"
+    }
+  }
+
   func releaseNoteHeading(_ raw: String) -> String {
     guard isKorean else { return raw }
     switch raw {
@@ -669,14 +683,18 @@ struct SettingsStrings: Equatable, Sendable {
         "홈에서 사령관 대화와 진행 중인 목표를 바로 확인할 수 있어요.",
         "사령관에게 요청을 보내면 작업 계획을 세우고 실행을 이어가요.",
         "승인이나 질문이 필요한 작업은 알림 배너에서 바로 응답할 수 있어요.",
-        "새 콘솔을 연결하려면 콘솔 관리에서 페어링 링크를 입력해 주세요.",
+        "PC에서 원격 연결을 켠 뒤 콘솔 관리에서 QR 코드를 스캔하거나 페어링 링크를 붙여넣으세요.",
+        "읽기 전용 연결에서는 모니터링만 가능해요. 요청을 보내거나 업데이트하려면 전체 제어 링크로 연결하세요.",
+        "기기 등록을 해제하려면 PC의 원격 연결 설정에서 기기를 삭제하세요.",
       ]
     }
     return [
       "Check your Commodore chats and active Objectives right from Home.",
       "Send a request to a Commodore to plan and run work.",
       "Respond to approvals and questions directly from the attention banner.",
-      "Open Console manager and paste a pairing link to connect another Console.",
+      "Enable remote access on your PC, then scan the QR code or paste the pairing link in Console manager.",
+      "Read-only access allows monitoring. Connect with a full control link to send requests or update the Console.",
+      "To revoke device access, remove the device in remote access settings on the PC.",
     ]
   }
   var helpNote: String {
@@ -686,6 +704,95 @@ struct SettingsStrings: Equatable, Sendable {
   }
 
   // MARK: - Version & Updates
+
+  var updateApply: String { isKorean ? "업데이트하고 다시 시작" : "Update and restart" }
+
+  func updateConfirmation(wsl: Bool) -> String {
+    let prompt = isKorean ? "이 Console을 업데이트하고 다시 시작할까요? 실행 중인 모든 세션이 종료돼요." : "Restart this Console to update it? All running sessions on it will end."
+    let extra = isKorean ? "Windows Desktop이 Node도 함께 업데이트할 수 있어요." : "Windows Desktop may also update Node."
+    return wsl ? prompt + " " + extra : prompt
+  }
+
+  func updateDetail(_ code: String) -> String {
+    switch code {
+    case "preparing", "awaiting-manager", "claimed":
+      return isKorean ? "업데이트 준비 중" : "Preparing the update"
+    case "downloading":
+      return isKorean ? "업데이트 다운로드 중" : "Downloading the update"
+    case "stopping":
+      return isKorean ? "Console 정지" : "Stopping the console"
+    case "installing", "starting":
+      return isKorean ? "새 버전 설치·기동" : "Installing and starting the new version"
+    case "verifying":
+      return isKorean ? "실행 버전 확인 중" : "Verifying the running version"
+    case "waiting":
+      return isKorean ? "이 Console에 다시 연결하고 있어요." : "Waiting for this Console to reconnect."
+    case "local_channel":
+      return isKorean ? "로컬 개발 빌드는 Console에서 업데이트할 수 없어요." : "Local development builds are not updated from the console."
+    case "monitoring_read_only":
+      return isKorean ? "모니터링 전용이에요. 업데이트하려면 전체 접근이 필요해요." : "Monitoring only. Full access is required to update."
+    case "unauthorized":
+      return isKorean ? "다시 연결하거나 페어링한 뒤 확인하세요." : "Reconnect or pair again to check for updates."
+    case "manager_unavailable":
+      return isKorean ? "관리 Desktop에 연결할 수 없어요. 잠시 후 다시 확인하세요." : "Can’t reach the managing Desktop. Check again in a moment."
+    case "manager_timeout":
+      return isKorean ? "관리 Desktop이 시간 내에 요청을 수락하지 않았어요." : "The managing Desktop did not accept the update in time."
+    case "manager_busy":
+      return isKorean ? "관리 Desktop이 다른 작업 중이에요. 잠시 뒤 확인하세요." : "The managing Desktop is busy. Check again later."
+    case "manager_lost":
+      return isKorean ? "관리 Desktop과 연결이 끊겼어요. 해당 기기에서 상태를 확인하세요." : "Lost contact with the managing Desktop. Check the Console there."
+    case "unverified_installation":
+      return isKorean ? "설치 정보를 검증하지 못했어요. 관리 주체를 확인하세요." : "Could not verify this installation. Check its manager."
+    case "shell_update_required", "managed_runtime_update_requires_relaunch":
+      return isKorean ? "이 Console을 관리하는 Desktop을 먼저 업데이트하세요." : "Update the Desktop that manages this Console first."
+    case "target_changed":
+      return isKorean ? "대상 Console이나 업데이트 후보가 바뀌었어요. 다시 확인하세요." : "The Console or update offer changed. Check again before continuing."
+    case "registry_unreachable":
+      return isKorean ? "최신 릴리스를 조회하지 못했어요. 네트워크를 확인하고 다시 시도하세요." : "Could not check the latest release. Check the network and try again."
+    case "update_already_in_progress":
+      return isKorean ? "다른 업데이트가 이미 진행 중이에요." : "Another update is already in progress."
+    case "invalid_update_response":
+      return isKorean ? "업데이트 정보가 올바르지 않아요. 연결을 확인하고 다시 시도하세요." : "Invalid update information. Check the connection and try again."
+    case "update_worker_unavailable":
+      return isKorean ? "업데이트 실행기를 사용할 수 없어요. 호스트의 설치 상태를 확인하세요." : "The updater is unavailable. Check the installation on the host."
+    case "network_error":
+      return isKorean ? "Console에 닿지 못했어요. 연결을 확인하세요." : "Could not reach this Console. Check the connection."
+    case "console_not_ready":
+      return isKorean ? "Console이 아직 업데이트를 시작할 준비가 안 됐어요. 잠시 뒤 다시 시도해 주세요." : "The console is not ready to start an update. Try again shortly."
+    case "download_failed":
+      return isKorean ? "업데이트를 내려받지 못했어요. Console은 그대로 실행 중이니 다시 시도해 주세요." : "The update could not be downloaded. The console kept running. Please try again."
+    case "checksum_mismatch":
+      return isKorean ? "내려받은 파일이 게시된 체크섬과 달라서 설치하지 않았어요. 다시 시도해 주세요." : "The downloaded update did not match its published checksum, so nothing was installed. Try again."
+    case "version_mismatch":
+      return isKorean ? "실행 중인 버전이 요청한 버전과 달라요." : "The running version differs from the requested version."
+    case "result_unconfirmed":
+      return isKorean ? "결과를 확인하지 못했어요. 아직 설치 중일 수 있어요." : "The result is not confirmed. Installation may still be in progress."
+    case "install_failed", "install-failed":
+      return isKorean ? "설치에 실패했어요. 호스트에서 Console 상태를 확인하세요." : "Installation failed. Check the Console on its host."
+    case "restart_failed", "new-console-not-started", "new-console-unhealthy":
+      return isKorean ? "업데이트 후 Console이 정상적으로 시작되지 않았어요." : "The updated Console did not start normally."
+    case "handoff_aborted", "handoff-aborted":
+      return isKorean ? "업데이트 인계를 마치지 못했어요. 호스트에서 Console 상태를 확인하세요." : "The updater did not finish taking over. Check the Console on its host."
+    case "preflight-failed":
+      return isKorean ? "설치 전 검사에서 실패해 Console을 중단하지 않았어요." : "The installation check failed before this Console was asked to stop."
+    case "preflight-timeout":
+      return isKorean ? "Console 중지 요청 전에 설치 전 검사 시간이 초과됐어요." : "The installation check timed out before the Console was asked to stop."
+    case "lifecycle-runtime-mismatch":
+      return isKorean ? "업데이트 실행 환경을 검증하지 못해 새 버전을 설치하지 않았어요." : "The updater could not verify its runtime and did not install the release."
+    case "worker-lost":
+      return isKorean ? "업데이트 실행기가 결과를 남기지 않고 종료됐어요." : "The updater ended without recording the result."
+    case "old-console-unverified":
+      return isKorean ? "이전 Console 프로세스를 확인할 수 없어 설치하지 않았어요." : "The updater could not verify the old Console process and installed nothing."
+    case "old-console-replaced":
+      return isKorean ? "다른 프로세스가 Console 잠금을 사용하고 있어 설치하지 않았어요." : "Another process holds the Console lock. Nothing was installed."
+    case "old-console-still-running", "old-console-kill-failed":
+      return isKorean ? "이전 Console이 계속 실행 중이라 설치하지 않았어요." : "The previous Console was still running. Nothing was installed."
+    case "unknown", "failed":
+      return isKorean ? "업데이트에 실패했어요. 다시 확인하세요." : "The update failed. Check again."
+    case "update_not_available": return upToDate
+    default: return isKorean ? "업데이트 상태를 확인하지 못했어요. 다시 확인하세요." : "Could not verify the update. Check again."
+    }
+  }
 
   var versionTitle: String { isKorean ? "버전" : "Version" }
   var appVersionLabel: String { isKorean ? "앱" : "App" }

@@ -95,8 +95,9 @@ struct TaskForceRoomView: View {
 
   private struct TaskForceImagePreviewRequest: Identifiable, Equatable {
     let seq: Int
-    let image: TaskForceLedgerImage
-    var id: String { "\(seq):\(image.id)" }
+    let images: [TaskForceLedgerImage]
+    let start: Int
+    var id: String { "\(seq):\(images[start].id)" }
   }
 
   private var roomName: String { viewModel.room?.name ?? strings.title }
@@ -132,12 +133,15 @@ struct TaskForceRoomView: View {
       chatFile = nil
     }
     .modifier(ChatFilePresentation(selection: $chatFile, members: viewModel.isVisible ? members : []))
-    .sheet(item: $previewImage) { req in
-      TaskForceImagePreviewSheet(
-        title: req.image.name,
-        loadData: { await viewModel.loadImage(seq: req.seq, imageId: req.image.id) },
-        onClose: { previewImage = nil }
-      )
+    .fullScreenCover(item: $previewImage) { req in
+      AttachmentLightboxView(
+        pages: req.images.map { image in
+          AttachmentGalleryPage(title: image.name, data: nil) { [viewModel] in
+            await viewModel.loadImage(seq: req.seq, imageId: image.id)
+          }
+        },
+        start: req.start, strings: AttachmentStrings(isKorean: strings.isKorean)
+      ) { previewImage = nil }
     }
     .onChange(of: scenePhase) { _, phase in
       if phase == .active { viewModel.refreshVisibility() }
@@ -709,8 +713,9 @@ struct TaskForceRoomView: View {
       HStack(spacing: 6) {
         ForEach(entry.images) { img in
           Button {
-            if !img.id.isEmpty, !img.id.hasPrefix("legacy-") {
-              previewImage = TaskForceImagePreviewRequest(seq: entry.seq, image: img)
+            let images = entry.images.filter { !$0.id.isEmpty && !$0.id.hasPrefix("legacy-") }
+            if let start = images.firstIndex(where: { $0.id == img.id }) {
+              previewImage = TaskForceImagePreviewRequest(seq: entry.seq, images: images, start: start)
             }
           } label: {
             HStack(spacing: 4) {
@@ -817,70 +822,6 @@ struct TaskForceDetailsSheet: View {
       .toolbar {
         ToolbarItem(placement: .topBarTrailing) {
           Button(strings.close, action: onClose)
-        }
-      }
-    }
-  }
-}
-
-private struct TaskForceImagePreviewSheet: View {
-  let title: String
-  let loadData: @MainActor () async -> Data?
-  let onClose: () -> Void
-
-  @State private var decodedImage: UIImage?
-  @State private var failed = false
-  @Environment(\.locale) private var locale
-
-  private var isKorean: Bool { locale.identifier.lowercased().hasPrefix("ko") }
-
-  var body: some View {
-    NavigationStack {
-      ZStack {
-        FleetPalette.canvas.ignoresSafeArea()
-        if let uiImage = decodedImage {
-          Image(uiImage: uiImage)
-            .resizable()
-            .scaledToFit()
-            .padding()
-        } else if failed {
-          VStack(spacing: 12) {
-            Image(systemName: "exclamationmark.triangle")
-              .font(.largeTitle)
-              .foregroundStyle(FleetPalette.secondary)
-            Text(isKorean ? "이미지를 불러오지 못했어요." : "Couldn't load image.")
-              .fleetFont(.subheadline)
-              .foregroundStyle(FleetPalette.text)
-          }
-        } else {
-          ProgressView()
-        }
-      }
-      .navigationTitle(title)
-      .navigationBarTitleDisplayMode(.inline)
-      .toolbar {
-        ToolbarItem(placement: .topBarTrailing) {
-          Button(isKorean ? "닫기" : "Close", action: onClose)
-        }
-      }
-      .task {
-        let loaded = await loadData()
-        guard !Task.isCancelled else { return }
-        guard let loaded, !loaded.isEmpty else {
-          failed = true
-          return
-        }
-        let decoded = await Task.detached(priority: .userInitiated) {
-          AttachmentWire.decodeDownsampledImage(
-            from: loaded,
-            maxPixelSize: AttachmentWire.lightboxMaxPixelSize
-          )
-        }.value
-        guard !Task.isCancelled else { return }
-        if let decoded {
-          decodedImage = decoded
-        } else {
-          failed = true
         }
       }
     }

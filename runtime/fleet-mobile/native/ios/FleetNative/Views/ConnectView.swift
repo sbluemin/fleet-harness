@@ -59,7 +59,7 @@ struct ConnectView: View {
     )) { entry in
       ConsoleActionsSheet(
         console: entry,
-        isActive: viewModel.activeConsoleId == entry.id,
+        isActive: viewModel.activeConsoleId == entry.id && viewModel.isConnected,
         strings: strings,
         viewModel: viewModel,
         onRequestRepair: {
@@ -145,6 +145,17 @@ struct ConnectView: View {
                 .stroke(FleetPalette.strongHairline, lineWidth: 1)
             )
             .padding(.top, 22)
+
+            PasteButton(payloadType: String.self) { items in
+              guard let link = items.first?.trimmingCharacters(in: .whitespacesAndNewlines),
+                    !link.isEmpty else { return }
+              viewModel.linkInput = link
+              viewModel.connectError = nil
+              isInputFocused = false
+            }
+            .buttonBorderShape(.capsule)
+            .disabled(viewModel.isConnecting)
+            .padding(.top, 10)
 
             if let error = viewModel.connectError {
               Text(error)

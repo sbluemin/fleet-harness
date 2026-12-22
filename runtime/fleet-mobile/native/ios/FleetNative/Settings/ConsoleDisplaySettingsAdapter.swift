@@ -158,7 +158,8 @@ final class SettingsSessionEnvironment: ObservableObject {
   func syncSession(
     activeHandle: ConsoleSessionHandle?,
     homeRegistration: HomeRegistrationState,
-    homeHandle: ConsoleSessionHandle? = nil
+    homeHandle: ConsoleSessionHandle? = nil,
+    updates: ConsoleUpdateTransport? = nil
   ) {
     let activeValid = (activeHandle?.isValid == true) ? activeHandle : nil
     let homeValid = (homeHandle?.isValid == true) ? homeHandle : nil
@@ -196,7 +197,7 @@ final class SettingsSessionEnvironment: ObservableObject {
       homeSession: homeBound,
       activeSession: activeBound
     )
-    extrasStore.syncSession(activeBound)
+    extrasStore.syncSession(activeBound, updates: updates)
 
     let mappedGrade = activeValid.map { Self.mapGrade($0.accessGrade) }
     let rootRegistered = activeValid != nil
@@ -317,6 +318,8 @@ final class SettingsSessionEnvironment: ObservableObject {
       return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }()
     let versionTrailing: String = {
+      if !isAuthorizedFull { return strings.isKorean ? "읽기 전용" : "Read-only" }
+      if extrasStore.updateInFlight { return strings.isKorean ? "업데이트 중…" : "Updating…" }
       if extrasStore.effectiveUpdateAvailable, let latest = extrasStore.effectiveLatestVersion {
         return "v\(latest) ↑"
       }
@@ -518,7 +521,8 @@ final class SettingsSessionEnvironment: ObservableObject {
         hasBadgeDot: extrasStore.effectiveUpdateAvailable,
         icon: .info,
         keywords: SettingsStrings.versionKeywords,
-        isAuthorized: isAuthorizedFull,
+        // Monitoring can see the app version and permission guidance. The store never binds a write port.
+        isAuthorized: true,
         handler: .detail(phoneBody: versionBody, splitBody: versionBody)
       ),
     ]

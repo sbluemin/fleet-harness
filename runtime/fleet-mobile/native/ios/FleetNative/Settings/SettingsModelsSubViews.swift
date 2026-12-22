@@ -1564,26 +1564,34 @@ struct SettingsCompactTimingSheet: View {
     return ExtrasCardGroup {
       VStack(alignment: .leading, spacing: 14) {
         if !previewCandidates.isEmpty {
-          HStack {
+          VStack(alignment: .leading, spacing: 6) {
             Text(strings.modelsCompactPreviewModel)
               .extrasFont(14, weight: .medium, scale: appearanceStore.fontScale)
               .foregroundStyle(FleetPalette.text)
-            Spacer(minLength: 8)
-            Picker(
-              strings.modelsCompactPreviewModel,
-              selection: Binding(
+            Menu {
+              Picker(strings.modelsCompactPreviewModel, selection: Binding(
                 get: { selectedPreview?.id ?? "" },
                 set: { selectedPreviewModelId = $0 }
-              )
-            ) {
-              ForEach(previewCandidates) { candidate in
-                Text("\(previewCandidateLabel(candidate)) · \(ModelsBadgeHelper.formatContextWindow(candidate.contextWindow))")
-                  .tag(candidate.id)
+              )) {
+                ForEach(previewCandidates) { candidate in
+                  Text("\(previewCandidateLabel(candidate)) · \(ModelsBadgeHelper.formatContextWindow(candidate.contextWindow))")
+                    .tag(candidate.id)
+                }
+              }
+            } label: {
+              if let candidate = selectedPreview {
+                HStack(spacing: 6) {
+                  Text(previewCandidateLabel(candidate))
+                    .lineLimit(1).truncationMode(.middle).minimumScaleFactor(0.85)
+                  Spacer(minLength: 0)
+                  Text(ModelsBadgeHelper.formatContextWindow(candidate.contextWindow)).fixedSize()
+                  Image(systemName: "chevron.up.chevron.down")
+                }
+                .extrasFont(14, weight: .medium, scale: appearanceStore.fontScale)
+                .foregroundStyle(FleetPalette.settingsAccent)
+                .frame(minHeight: 36)
               }
             }
-            .pickerStyle(.menu)
-            .labelsHidden()
-            .tint(FleetPalette.settingsAccent)
           }
         } else {
           HStack {

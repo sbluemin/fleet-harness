@@ -24,6 +24,8 @@
   <false/>
   <key>LSRequiresIPhoneOS</key>
   <true/>
+  <key>NSPhotoLibraryAddUsageDescription</key>
+  <string>선택한 이미지를 사진 앱에 저장할 때만 사용합니다. Fleet saves only the images you choose to Photos.</string>
   <key>NSCameraUsageDescription</key>
   <string>Fleet 콘솔의 연결 QR 코드를 읽을 때만 카메라를 사용합니다.</string>
   <key>NSLocalNetworkUsageDescription</key>
