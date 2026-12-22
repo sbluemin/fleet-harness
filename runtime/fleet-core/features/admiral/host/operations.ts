@@ -477,13 +477,11 @@ export function createOperations(deps: OperationsDeps) {
     const { items, taskId } = prepare(bundle, turn.messageSeq, turn.kind === "person");
     const task = taskId ? store.getTask(taskId)! : normalizeTaskMetadata(bundle.task as Parameters<typeof normalizeTaskMetadata>[0])!;
     const id = `ap_${randomUUID()}`;
-    const { task: into } = bundle;
-    const sameTask = (other: HeldApproval["task"]) => ("id" in other ? other.id : undefined) === (isExistingTaskRef(into) ? into.id : undefined);
-    // 요청 뒤에 온 사람 말로 같은 작전의 같은 상대에게 다시 청하면 그 요청을 고쳐 쓰는 것이다. 한 말에서 나온 요청끼리는 서로 다른 일이다.
-    const replacing = turn.kind === "person" && turn.messageSeq !== undefined
-      ? approvals.all().filter((old) => old.afterSeq < turn.messageSeq! && sameTask(old.task)
-        && old.delegations.some((a) => bundle.delegations.some((b) => sameTarget(a, b)))).map((old) => old.id)
-      : [];
+    // 요청 뒤에 온 사람 말로 새로 청하면 앞 요청을 고쳐 쓰는 것일 수 있다. 받는 이나 작전까지 바꿀 수 있으므로 견주지 않는다.
+    // 별개의 일이었으면 턴이 끝날 때 돌아온다. 한 말에서 나온 요청끼리는 서로 다른 일이라 함께 보인다.
+    const { messageSeq } = turn;
+    const replacing = turn.kind === "person" && messageSeq !== undefined
+      ? approvals.all().filter((old) => old.afterSeq < messageSeq).map((old) => old.id) : [];
     approvals.add({
       id, at: deps.now(), afterSeq: store.transcriptSeq(),
       ...(turn.kind === "person" && turn.messageSeq !== undefined ? { messageSeq: turn.messageSeq } : {}),

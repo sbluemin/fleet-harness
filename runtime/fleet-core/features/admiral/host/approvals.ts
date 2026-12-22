@@ -39,7 +39,7 @@ export type HeldApproval = z.output<typeof approvalSchema>;
 export function createApprovalLedger(deps: { readonly dataDir: string; readonly changed: () => void }) {
   const file = createLedgerFile(path.join(deps.dataDir, APPROVALS_FILE), fileSchema);
   let held: readonly HeldApproval[] = file.read()?.approvals ?? [];
-  /** 지금 도는 턴이 새 요청으로 고쳐 쓰는 중인 요청. 저장하지 않으므로 턴이 끝나거나 꺼지면 다시 보인다. */
+  /** 지금 도는 턴이 새 요청으로 고쳐 쓰는 중일 수 있는 요청. 저장하지 않으므로 턴이 끝나거나 꺼지면 다시 보인다. */
   let revising: ReadonlySet<string> = new Set();
   const visible = () => held.filter((row) => !revising.has(row.id));
   const save = (next: readonly HeldApproval[], hidden = revising) => {
@@ -63,13 +63,13 @@ export function createApprovalLedger(deps: { readonly dataDir: string; readonly 
       if (!row) throw new AdmiralRefusal("unknown_approval");
       return row;
     },
-    /** 승인할 요청. 고쳐 쓰는 중이면 새 요청과 함께 나가지 않도록 거절한다. */
+    /** 승인할 요청. 고쳐 쓰는 중이면 새 요청과 함께 나가지 않도록 거절하고, 별개의 일이었을 때 이미 보냈다고 말하지 않게 알려 준다. */
     ready(approvalId: string): HeldApproval {
       const row = this.get(approvalId);
-      if (revising.has(row.id)) throw new AdmiralRefusal("approval_being_revised");
+      if (revising.has(row.id)) throw new AdmiralRefusal("approval_being_revised", { next: "Not sent: a newer request was made this turn. If that one replaces it, use drop: true. If not, it comes back after this turn, so say it still waits for approval." });
       return row;
     },
-    /** `replacing`은 이 요청이 대신하려는 앞 요청. 같은 쓰기에서 감춰 두 장이 함께 보이는 때가 없다. */
+    /** `replacing`은 이 요청이 대신할 수 있는 앞 요청. 같은 쓰기에서 감춰 두 장이 함께 보이는 때가 없다. */
     add(row: HeldApproval, replacing: readonly string[] = []): void {
       if (held.length >= MAX_APPROVALS) throw new AdmiralRefusal("approval_limit", { limit: MAX_APPROVALS });
       save([...held, row], new Set([...revising, ...replacing]));

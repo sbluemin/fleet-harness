@@ -280,8 +280,26 @@ describe("Admiral approval gate", () => {
     await bay.say("And the metrics", () => { hold("Read the logs, alerts and metrics"); expect(cards()).toHaveLength(1); });
     expect(cards()).toEqual(["Read the logs and the alerts", "Read the logs, alerts and metrics"]);
     expect(last(bay.published.filter((event) => event.op === "approvals"))).toMatchObject({ approvals: [{ id: ids[1] }, { id: ids[2] }], star: { attentionCount: 2 } });
-    expect((await bay.post("approval", { id: ids[2], approve: true })).status).toBe(200);
-    expect(bay.sent.map((row) => row.text)).toEqual(["Read the logs, alerts and metrics"]);
+    await bay.post("approval", { id: ids[1], approve: false });
+
+    // 받는 사령관을 바꿔 다시 청해도 옛 카드와 함께 나갈 수 없다.
+    await bay.say("Give it to Tern instead", async () => {
+      hold("Read the logs, alerts and metrics", "tern");
+      expect(bay.state().approvals).toMatchObject([{ id: ids[3], items: [{ commodoreId: "tern" }] }]);
+      expect(await bay.post("approval", { id: ids[2], approve: true })).toMatchObject({ status: 409, body: { error: "approval_being_revised" } });
+      bay.delegate({ approvalId: ids[2]!, drop: true });
+    });
+    expect(bay.state().approvals!.map((row) => row.id)).toEqual([ids[3]]);
+
+    // 작전도 받는 이도 다른 별개의 일이면 그 턴 동안만 가려졌다가 돌아오고, 둘 다 보낼 수 있다.
+    await bay.say("Separately, have Heron tidy the docs", () => {
+      const other = bay.delegate({ task: { ...task, title: "Docs" }, delegations: [{ commodoreId: "heron", request: "Tidy the docs" }] });
+      ids.push("approvalId" in other ? other.approvalId : "");
+      expect(bay.state().approvals!.map((row) => row.id)).toEqual([ids[4]]);
+    });
+    expect(bay.state().approvals!.map((row) => row.id)).toEqual([ids[3], ids[4]]);
+    for (const id of ids.slice(3)) expect((await bay.post("approval", { id, approve: true })).status).toBe(200);
+    expect(bay.sent.map(({ to, text }) => [to, text])).toEqual([["tern", "Read the logs, alerts and metrics"], ["heron", "Tidy the docs"]]);
   });
 
   it("re-sends a failed delegation verbatim only when the person spoke after it failed", async () => {
