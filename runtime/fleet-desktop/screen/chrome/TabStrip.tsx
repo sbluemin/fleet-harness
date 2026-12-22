@@ -29,6 +29,59 @@ import type { ChromePopoverRequest } from "./types.js";
 const TIGHT_TAB_PX = 112;
 const HOVER_LEAVE_MS = 160;
 
+/**
+ * Scrolls the tab strip container so the currently active tab stays visible
+ * in both horizontal strips and overflowing vertical tab rails / flyouts.
+ */
+export function revealActiveTabInStrip(
+  scrollEl: HTMLElement,
+  tabsEl: HTMLElement,
+  horizontal: boolean,
+  animate: boolean,
+): void {
+  const activeEl = tabsEl.querySelector<HTMLElement>(".fc-tab.is-active");
+  if (!activeEl) return;
+  const view = scrollEl.getBoundingClientRect();
+  const box = activeEl.getBoundingClientRect();
+  const win = tabsEl.ownerDocument.defaultView;
+  const reduced =
+    typeof win?.matchMedia === "function" && win.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const behavior: ScrollBehavior = !animate || reduced ? "auto" : "smooth";
+
+  if (horizontal) {
+    if (!(view.width > 0 && box.width > 0)) return;
+    const padEnd =
+      win && typeof win.getComputedStyle === "function"
+        ? Number.parseFloat(win.getComputedStyle(tabsEl).paddingInlineEnd) || 0
+        : 0;
+    const right = activeEl === tabsEl.lastElementChild ? box.right + padEnd : box.right;
+    const delta =
+      box.left < view.left - 0.5 ? box.left - view.left : right > view.right + 0.5 ? right - view.right : 0;
+    if (delta === 0) return;
+    if (typeof scrollEl.scrollBy === "function") {
+      scrollEl.scrollBy({ left: delta, behavior });
+    } else {
+      scrollEl.scrollLeft += delta;
+    }
+    return;
+  }
+
+  if (!(view.height > 0 && box.height > 0)) return;
+  const computed = win && typeof win.getComputedStyle === "function" ? win.getComputedStyle(tabsEl) : null;
+  const padStart = computed ? Number.parseFloat(computed.paddingBlockStart) || 0 : 0;
+  const padEnd = computed ? Number.parseFloat(computed.paddingBlockEnd) || 0 : 0;
+  const top = activeEl === tabsEl.firstElementChild ? box.top - padStart : box.top;
+  const bottom = activeEl === tabsEl.lastElementChild ? box.bottom + padEnd : box.bottom;
+  const delta =
+    top < view.top - 0.5 ? top - view.top : bottom > view.bottom + 0.5 ? bottom - view.bottom : 0;
+  if (delta === 0) return;
+  if (typeof scrollEl.scrollBy === "function") {
+    scrollEl.scrollBy({ top: delta, behavior });
+  } else {
+    scrollEl.scrollTop += delta;
+  }
+}
+
 export interface TabStripProps {
   readonly state: ChromeSnapshot;
   readonly t: ChromeTranslator;
@@ -144,27 +197,7 @@ export function TabStrip({
     };
 
     const revealActive = (animate: boolean): void => {
-      if (!model.horizontal) return;
-      const activeEl = tabsEl.querySelector<HTMLElement>(".fc-tab.is-active");
-      if (!activeEl) return;
-      const view = scrollEl.getBoundingClientRect();
-      const box = activeEl.getBoundingClientRect();
-      if (!(view.width > 0 && box.width > 0)) return;
-      const padEnd =
-        win && typeof win.getComputedStyle === "function"
-          ? Number.parseFloat(win.getComputedStyle(tabsEl).paddingInlineEnd) || 0
-          : 0;
-      const right = activeEl === tabsEl.lastElementChild ? box.right + padEnd : box.right;
-      const delta =
-        box.left < view.left - 0.5 ? box.left - view.left : right > view.right + 0.5 ? right - view.right : 0;
-      if (delta === 0) return;
-      const reduced =
-        typeof win?.matchMedia === "function" && win.matchMedia("(prefers-reduced-motion: reduce)").matches;
-      if (typeof scrollEl.scrollBy === "function") {
-        scrollEl.scrollBy({ left: delta, behavior: !animate || reduced ? "auto" : "smooth" });
-      } else {
-        scrollEl.scrollLeft += delta;
-      }
+      revealActiveTabInStrip(scrollEl, tabsEl, model.horizontal, animate);
     };
 
     syncHorizontalMetrics();
@@ -179,7 +212,7 @@ export function TabStrip({
       tabsObserver.disconnect();
       scrollObserver.disconnect();
     };
-  }, [model.horizontal, model.tabs, state.chrome?.activeTabId, state.spaceId]);
+  }, [model.horizontal, model.pinned, model.tabs, state.chrome?.activeTabId, state.spaceId]);
 
   const handlePointerEnter = (event: PointerEvent<HTMLDivElement>): void => {
     if (onFlyoutPointerEnter) {

@@ -634,6 +634,11 @@ async function boot(): Promise<void> {
     origin: Parameters<BrowserSurfaceHost["apply"]>[2],
   ) => void) | null = null;
   let ownScreenManagedSurfaceConcealHook: ((surfaceRef: ChromeSurfaceRef) => void) | null = null;
+  let ownScreenManagedNavigationFailedHook: ((
+    surfaceRef: ChromeSurfaceRef,
+    info: Parameters<NonNullable<BrowserSurfaceHost["navigationFailed"]>>[0],
+  ) => void) | null = null;
+  let ownScreenManagedNavigationSucceededHook: ((surfaceRef: ChromeSurfaceRef) => void) | null = null;
   const activeBrowserDisplay: BrowserSurfaceHost & { conceal(): void } = {
     apply: (surface, chrome, origin, viewOnly) => {
       const resolved = ownScreenBrowserDisplayFor?.(origin ?? null);
@@ -646,6 +651,14 @@ async function boot(): Promise<void> {
     target: () => resolveActiveOwnScreenDisplay()?.target() ?? null,
     lastPage: () => resolveActiveOwnScreenDisplay()?.lastPage() ?? null,
     inputLocked: () => resolveActiveOwnScreenDisplay()?.inputLocked() ?? false,
+    navigationFailed: (info) => {
+      const active = ownScreenActiveManagedSurface;
+      if (active) ownScreenManagedNavigationFailedHook?.(active, info);
+    },
+    navigationSucceeded: () => {
+      const active = ownScreenActiveManagedSurface;
+      if (active) ownScreenManagedNavigationSucceededHook?.(active);
+    },
     refresh: () => { resolveActiveOwnScreenDisplay()?.refresh(); },
     dispose: () => { resolveActiveOwnScreenDisplay()?.dispose(); },
     conceal: () => {
@@ -1858,6 +1871,12 @@ async function boot(): Promise<void> {
     };
     ownScreenManagedSurfaceConcealHook = (surfaceRef) => {
       ownScreenChrome?.concealManagedSurface(surfaceRef);
+    };
+    ownScreenManagedNavigationFailedHook = (surfaceRef, info) => {
+      ownScreenChrome?.notifyManagedNavigationFailed(surfaceRef, info);
+    };
+    ownScreenManagedNavigationSucceededHook = (surfaceRef) => {
+      ownScreenChrome?.clearManagedNavigationFailure(surfaceRef);
     };
     ownScreenPasswordPromptHook = (prompt) => {
       ownScreenManagedRouter.syncPasswordPrompt(prompt);

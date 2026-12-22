@@ -173,7 +173,7 @@ function BrowserChromeInner({
   const hoverLeaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const localToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const suggestSeqRef = useRef(0);
-  const navInFlightRef = useRef(false);
+  const historyNavInFlightRef = useRef(false);
   const navSeqRef = useRef(0);
   const mountedRef = useRef(true);
   const prevActiveTabIdRef = useRef<string | null>(state.chrome?.activeTabId ?? null);
@@ -241,7 +241,7 @@ function BrowserChromeInner({
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
-      navInFlightRef.current = false;
+      historyNavInFlightRef.current = false;
       navSeqRef.current += 1;
       if (hoverLeaveTimerRef.current !== null) {
         clearTimeout(hoverLeaveTimerRef.current);
@@ -260,24 +260,25 @@ function BrowserChromeInner({
     if (prevActiveTabIdRef.current !== currentActiveTabId) {
       prevActiveTabIdRef.current = currentActiveTabId;
       navSeqRef.current += 1;
-      navInFlightRef.current = false;
+      historyNavInFlightRef.current = false;
       setPendingNavKind(null);
     }
   }, [currentActiveTabId]);
 
   const handleNavigate = useCallback(
     (url: string) => {
-      if (navInFlightRef.current) return;
+      const isHistoryStep = url === "back" || url === "forward";
+      if (isHistoryStep && historyNavInFlightRef.current) return;
       const kind: PendingNavigationKind =
         url === "back" || url === "forward" || url === "reload" ? url : "url";
-      navInFlightRef.current = true;
+      historyNavInFlightRef.current = isHistoryStep;
       const seq = ++navSeqRef.current;
       setPendingNavKind(kind);
       void Promise.resolve(actions.navigate({ surface: state.surface, url }))
         .catch(() => undefined)
         .finally(() => {
           if (seq === navSeqRef.current) {
-            navInFlightRef.current = false;
+            historyNavInFlightRef.current = false;
             if (mountedRef.current) setPendingNavKind(null);
           }
         });

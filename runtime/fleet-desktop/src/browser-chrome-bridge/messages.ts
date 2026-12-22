@@ -53,6 +53,17 @@ const en: Readonly<Record<string, string>> = {
   "import.cookiesLocked": "Google Chrome is holding its cookie database open. Quit Chrome, then import again.",
   "import.failed": "Chrome data could not be imported. Try again.",
   "fileChooser.tooLarge": "Selected files exceed the upload limit (max 10 files, 25 MiB each, 50 MiB total).",
+  "navError.unsafePort": "This port is blocked for security.",
+  "navError.connectionRefused": "The server refused the connection.",
+  "navError.nameNotResolved": "Couldn't find this site.",
+  "navError.timedOut": "The site took too long to respond.",
+  "navError.offline": "No internet connection.",
+  "navError.connectionInterrupted": "The connection was interrupted.",
+  "navError.unreachable": "Couldn't reach this address.",
+  "navError.tooManyRedirects": "This page redirected too many times.",
+  "navError.ssl": "Couldn't open a secure connection.",
+  "navError.blocked": "This page was blocked.",
+  "navError.failed": "Couldn't load this page.",
 };
 
 const ko: Readonly<Record<string, string>> = {
@@ -101,7 +112,78 @@ const ko: Readonly<Record<string, string>> = {
   "import.cookiesLocked": "Google Chrome이 쿠키 데이터베이스를 열고 있어요. Chrome을 닫고 다시 가져와 주세요.",
   "import.failed": "Chrome 데이터를 가져오지 못했어요. 다시 시도해 주세요.",
   "fileChooser.tooLarge": "파일 크기나 개수 한도를 넘겼어요(최대 10개, 파일당 25 MiB, 합계 50 MiB).",
+  "navError.unsafePort": "보안상 차단된 포트라서 열 수 없어요.",
+  "navError.connectionRefused": "서버가 연결을 거부했어요.",
+  "navError.nameNotResolved": "이 주소를 찾을 수 없어요.",
+  "navError.timedOut": "응답이 너무 오래 걸려 연결하지 못했어요.",
+  "navError.offline": "인터넷에 연결되어 있지 않아요.",
+  "navError.connectionInterrupted": "연결이 중간에 끊겼어요.",
+  "navError.unreachable": "이 주소에 연결할 수 없어요.",
+  "navError.tooManyRedirects": "페이지가 너무 여러 번 리디렉션됐어요.",
+  "navError.ssl": "보안 연결에 문제가 있어 열지 못했어요.",
+  "navError.blocked": "보안 정책에 의해 이 페이지가 차단됐어요.",
+  "navError.failed": "이 페이지에 연결할 수 없어요.",
 };
+
+/**
+ * Maps a Chromium navigation error description / code to a localized message key.
+ * Returns `null` for user-cancelled navigations (`-3` / `ERR_ABORTED`) and non-failure control states.
+ */
+export function navigationFailureMessageKey(
+  error: string | null | undefined,
+  errorCode?: number,
+): string | null {
+  if (errorCode === -3) return null;
+  const raw = (error ?? "").trim().toUpperCase();
+  if (!raw) {
+    return typeof errorCode === "number" && errorCode < 0 ? "navError.failed" : null;
+  }
+  const code = raw.startsWith("NET::") ? raw.slice(5) : raw;
+  if (
+    code === "ERR_ABORTED"
+    || code === "PAGE_DIALOG_OPEN"
+    || code === "CANNOT GO BACK"
+    || code === "CANNOT GO FORWARD"
+  ) {
+    return null;
+  }
+  switch (code) {
+    case "ERR_UNSAFE_PORT":
+      return "navError.unsafePort";
+    case "ERR_CONNECTION_REFUSED":
+      return "navError.connectionRefused";
+    case "ERR_NAME_NOT_RESOLVED":
+      return "navError.nameNotResolved";
+    case "ERR_TIMED_OUT":
+    case "ERR_CONNECTION_TIMED_OUT":
+      return "navError.timedOut";
+    case "ERR_INTERNET_DISCONNECTED":
+    case "ERR_NETWORK_CHANGED":
+      return "navError.offline";
+    case "ERR_CONNECTION_RESET":
+    case "ERR_CONNECTION_CLOSED":
+    case "ERR_EMPTY_RESPONSE":
+    case "ERR_CONNECTION_FAILED":
+      return "navError.connectionInterrupted";
+    case "ERR_ADDRESS_UNREACHABLE":
+    case "ERR_NETWORK_ACCESS_DENIED":
+    case "ERR_ADDRESS_INVALID":
+      return "navError.unreachable";
+    case "ERR_TOO_MANY_REDIRECTS":
+      return "navError.tooManyRedirects";
+    case "ERR_BLOCKED_BY_CLIENT":
+    case "ERR_BLOCKED_BY_RESPONSE":
+      return "navError.blocked";
+    default:
+      if (code.startsWith("ERR_CERT_") || code.startsWith("ERR_SSL_")) {
+        return "navError.ssl";
+      }
+      if (code.startsWith("ERR_")) {
+        return "navError.failed";
+      }
+      return typeof errorCode === "number" && errorCode < 0 ? "navError.failed" : null;
+  }
+}
 
 export type ChromeBridgeTranslator = (key: string, values?: Readonly<Record<string, string>>) => string;
 

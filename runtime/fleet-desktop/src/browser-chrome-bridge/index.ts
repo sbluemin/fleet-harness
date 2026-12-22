@@ -11,6 +11,7 @@ export {
 } from "./handlers.js";
 export {
   createChromeBridgeTranslator,
+  navigationFailureMessageKey,
   type ChromeBridgeTranslator,
 } from "./messages.js";
 export {

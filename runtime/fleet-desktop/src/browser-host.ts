@@ -73,6 +73,8 @@ function createBinding(display: ManagedBrowserDisplay): Binding {
     lastPage: () => display.lastPage(),
     inputLocked: () => (mode === "show" ? display.inputLocked() : false),
     focusPageDialog() { if (mode === "show") display.focusPageDialog?.(); },
+    navigationFailed(info) { if (mode === "show") display.navigationFailed?.(info); },
+    navigationSucceeded() { if (mode === "show") display.navigationSucceeded?.(); },
     refresh() { if (mode === "show") display.refresh(); },
     // 주차 중인 세션을 거둘 때 공유 표면을 닫지 않는다. 보이는 세션만 표면을 놓는다.
     dispose() { if (mode === "show") display.dispose(); },

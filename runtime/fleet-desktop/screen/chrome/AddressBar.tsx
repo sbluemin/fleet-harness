@@ -134,6 +134,27 @@ export function AddressBar({
   const [localDraft, setLocalDraft] = useState<{ readonly forUrl: string; readonly value: string } | null>(() =>
     state.draft !== null ? { forUrl: model.urlValue, value: state.draft } : null,
   );
+  const [submittedUrl, setSubmittedUrl] = useState<{
+    readonly tabId: string | null;
+    readonly forUrl: string;
+    readonly value: string;
+  } | null>(null);
+  const prevPendingNavKindRef = useRef<PendingNavigationKind | null>(pendingNavKind);
+  const activeTabId = state.chrome?.activeTabId ?? null;
+
+  useEffect(() => {
+    const prev = prevPendingNavKindRef.current;
+    prevPendingNavKindRef.current = pendingNavKind;
+    if (prev === "url" && pendingNavKind !== "url") {
+      setSubmittedUrl(null);
+    }
+  }, [pendingNavKind]);
+
+  useEffect(() => {
+    if (submittedUrl && (submittedUrl.tabId !== activeTabId || submittedUrl.forUrl !== model.urlValue)) {
+      setSubmittedUrl(null);
+    }
+  }, [submittedUrl, activeTabId, model.urlValue]);
 
   // Track previous space face so space switches animate out/in smoothly.
   const currentFace: SpaceFaceSnapshot = useMemo(() => {
@@ -198,12 +219,20 @@ export function AddressBar({
     }
   }, [state.chrome, editing, model.viewLocked, model.agentLocked, model.available]);
 
+  const activeSubmittedUrl =
+    submittedUrl !== null
+    && pendingNavKind === "url"
+    && submittedUrl.tabId === activeTabId
+    && submittedUrl.forUrl === model.urlValue
+      ? submittedUrl.value
+      : null;
+
   const effectiveEditing = editing && !model.viewLocked && !model.agentLocked;
   const shownInputValue = effectiveEditing
     ? editValue
     : localDraft !== null && localDraft.forUrl === model.urlValue
       ? localDraft.value
-      : model.urlValue;
+      : activeSubmittedUrl ?? model.urlValue;
 
   const showDisplay = !effectiveEditing && shownInputValue.length > 0;
   const displayParts = useMemo(
@@ -248,14 +277,15 @@ export function AddressBar({
   };
 
   const submitUrl = (rawValue: string): void => {
+    const target = rawValue.trim();
     setLocalDraft(null);
+    setSubmittedUrl(target ? { tabId: activeTabId, forUrl: model.urlValue, value: target } : null);
     setEditing(false);
     selectOnMouseUpRef.current = false;
     downPosRef.current = null;
     closeSuggestions();
     void actions.setDraft({ surface: state.surface, value: null });
     inputRef.current?.blur();
-    const target = rawValue.trim();
     if (target) triggerNavigate(target);
   };
 
@@ -324,7 +354,10 @@ export function AddressBar({
       inputRef.current?.blur();
       return;
     }
-    const seed = localDraft !== null && localDraft.forUrl === model.urlValue ? localDraft.value : model.urlValue;
+    const seed =
+      localDraft !== null && localDraft.forUrl === model.urlValue
+        ? localDraft.value
+        : activeSubmittedUrl ?? model.urlValue;
     setEditValue(seed);
     setEditing(true);
     if (activePopover && activePopover.kind !== "suggestions") onPopoverChange(null);
@@ -338,6 +371,7 @@ export function AddressBar({
     if (model.viewLocked || model.agentLocked) return;
     setEditing(true);
     setEditValue(value);
+    setSubmittedUrl(null);
     setLocalDraft({ forUrl: model.urlValue, value });
     void actions.setDraft({ surface: state.surface, value });
     scheduleSuggestions(value);
@@ -351,6 +385,7 @@ export function AddressBar({
     if (event.key === "Escape") {
       event.preventDefault();
       setLocalDraft(null);
+      setSubmittedUrl(null);
       setEditing(false);
       selectOnMouseUpRef.current = false;
       downPosRef.current = null;

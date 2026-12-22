@@ -18,7 +18,7 @@ import {
   type ChromeSurfaceRef,
 } from "../../bridge/chrome.js";
 import { createChromeAttachmentBroker } from "./attachment-broker.js";
-import { createChromeBridgeTranslator, type ChromeBridgeTranslator } from "./messages.js";
+import { createChromeBridgeTranslator, navigationFailureMessageKey, type ChromeBridgeTranslator } from "./messages.js";
 import { authorizeChromeSurfaceCall, surfaceRefKey } from "./surface-resolver.js";
 import {
   createChromeBridgeRejection,
@@ -171,6 +171,7 @@ export function createChromeBridgeHandlers(deps: ChromeBridgeHandlersDeps): Chro
   const suggestState = new Map<string, { seq: number; abort: AbortController | null }>();
   const remoteInputQueues = new Map<string, Promise<void>>();
   const historyNavInFlight = new Set<string>();
+  const navSeqBySurface = new Map<string, number>();
 
   const failureText = async (response: Response): Promise<string> => {
     const t = getTranslator();
@@ -265,17 +266,19 @@ export function createChromeBridgeHandlers(deps: ChromeBridgeHandlersDeps): Chro
     surface: ResolvedChromeSurface,
     pathSuffix: string,
     body: Record<string, unknown>,
-    options: { readonly quiet?: boolean } = {},
+    options: { readonly quiet?: boolean; readonly busy?: boolean; readonly shouldNotify?: () => boolean } = {},
   ): Promise<R | null> => {
     const base = objectiveBasePath(surface);
     if (!base || !surface.fetchConsole) return null;
     const t = getTranslator();
-    surface.patchUi({ busy: true });
+    const markBusy = options.busy !== false;
+    const canNotify = (): boolean => (options.shouldNotify ? options.shouldNotify() : true);
+    if (markBusy) surface.patchUi({ busy: true });
     if (!options.quiet) surface.notify(null);
     try {
       const response = await surface.fetchConsole(`${base}/${pathSuffix}`, { method: "POST", body });
       if (!response.ok) {
-        surface.notify(await failureText(response), "error");
+        if (canNotify()) surface.notify(await failureText(response), "error");
         return null;
       }
       try {
@@ -284,10 +287,10 @@ export function createChromeBridgeHandlers(deps: ChromeBridgeHandlersDeps): Chro
         return {} as R;
       }
     } catch {
-      surface.notify(t("requestFailed"), "error");
+      if (canNotify()) surface.notify(t("requestFailed"), "error");
       return null;
     } finally {
-      surface.patchUi({ busy: false });
+      if (markBusy) surface.patchUi({ busy: false });
     }
   };
 
@@ -369,8 +372,22 @@ export function createChromeBridgeHandlers(deps: ChromeBridgeHandlersDeps): Chro
         if (historyNavInFlight.has(key)) return;
         historyNavInFlight.add(key);
       }
+      const navSeq = (navSeqBySurface.get(key) ?? 0) + 1;
+      navSeqBySurface.set(key, navSeq);
+      const isLatest = (): boolean => navSeqBySurface.get(key) === navSeq;
       try {
-        await runObjectivePost(surface, "navigate", { url: args.url, spaceId: surface.spaceId });
+        const result = await runObjectivePost<{ readonly ok?: unknown; readonly error?: unknown }>(
+          surface,
+          "navigate",
+          { url: args.url, spaceId: surface.spaceId },
+          { busy: false, shouldNotify: isLatest },
+        );
+        if (isLatest() && result && result.ok === false && typeof result.error === "string") {
+          const messageKey = navigationFailureMessageKey(result.error);
+          if (messageKey !== null) {
+            surface.notify(sanitize(getTranslator()(messageKey)), "error");
+          }
+        }
       } finally {
         if (isHistoryStep) historyNavInFlight.delete(key);
       }
@@ -1127,6 +1144,7 @@ export function createChromeBridgeHandlers(deps: ChromeBridgeHandlersDeps): Chro
     }
     remoteInputQueues.delete(key);
     historyNavInFlight.delete(key);
+    navSeqBySurface.delete(key);
   };
 
   const closeConnection = (connectionId: string): void => {
@@ -1143,6 +1161,9 @@ export function createChromeBridgeHandlers(deps: ChromeBridgeHandlersDeps): Chro
     for (const key of [...historyNavInFlight]) {
       if (key.startsWith(prefix)) historyNavInFlight.delete(key);
     }
+    for (const key of [...navSeqBySurface.keys()]) {
+      if (key.startsWith(prefix)) navSeqBySurface.delete(key);
+    }
   };
 
   const dispose = (): void => {
@@ -1152,6 +1173,7 @@ export function createChromeBridgeHandlers(deps: ChromeBridgeHandlersDeps): Chro
     suggestState.clear();
     remoteInputQueues.clear();
     historyNavInFlight.clear();
+    navSeqBySurface.clear();
     attachments.cancelAll();
   };
 

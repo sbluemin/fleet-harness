@@ -24,6 +24,7 @@ import { POPUP_LAYER_SLOT_DEFAULT_Z } from "../../../bridge/popups.js";
 import { AgentGlyph, GlobeGlyph, PinGlyph } from "../icons.js";
 import type { ChromeTranslator } from "../messages.js";
 import { deriveTabStripModel, type TabRowModel } from "../model.js";
+import { revealActiveTabInStrip } from "../TabStrip.js";
 import { ChromePopupPortal } from "./ChromePopupPortal.js";
 import type { ViewportRect } from "./geometry.js";
 import { computeRailFlyoutRect, useChromePopupPool } from "./pool-context.js";
@@ -71,6 +72,8 @@ export function TabRailFlyout({
   onClose,
 }: TabRailFlyoutProps): ReactElement | null {
   const flyoutRef = useRef<HTMLDivElement | null>(null);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const tabsRef = useRef<HTMLDivElement | null>(null);
   const poolCtx = useChromePopupPool();
   const pool = poolCtx?.pool ?? null;
   const hostRect = poolCtx?.hostRect ?? null;
@@ -126,6 +129,21 @@ export function TabRailFlyout({
       clearTimeout(timer);
     };
   }, [closing, onCollapseComplete, poolCtx]);
+
+  // Keep the active tab scrolled into view when the vertical flyout opens or active tab changes.
+  useLayoutEffect(() => {
+    if (hidden) return;
+    const scrollEl = scrollRef.current;
+    const tabsEl = tabsRef.current;
+    if (!scrollEl || !tabsEl) return;
+    revealActiveTabInStrip(scrollEl, tabsEl, false, false);
+    if (typeof ResizeObserver !== "function") return;
+    const scrollObserver = new ResizeObserver(() => revealActiveTabInStrip(scrollEl, tabsEl, false, false));
+    scrollObserver.observe(scrollEl);
+    return () => {
+      scrollObserver.disconnect();
+    };
+  }, [hidden, model.tabs, state.chrome?.activeTabId, state.spaceId]);
 
   if (hidden) return null;
 
@@ -216,8 +234,9 @@ export function TabRailFlyout({
         </button>
         <div className="fc-rail-divider" role="separator" />
 
-        <div className="fc-scroll">
+        <div ref={scrollRef} className="fc-scroll">
           <div
+            ref={tabsRef}
             className="fc-tabs"
             role="tablist"
             aria-orientation="vertical"

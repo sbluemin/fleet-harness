@@ -34,8 +34,10 @@ import {
 import { DESKTOP_APP_ORIGIN, type DesktopRelayHandler } from "./app-scheme.js";
 import {
   createChromeBridgeHandlers,
+  createChromeBridgeTranslator,
   createChromeSnapshotPublisher,
   createRemoteFrameHub,
+  navigationFailureMessageKey,
   projectChromeSnapshot,
   surfaceRefKey,
   type ChromeAttachmentEventPayload,
@@ -221,6 +223,13 @@ export interface OwnScreenChromeController {
   ): void;
   /** Clear managed browser projection when `browserHost` conceals a surface. */
   concealManagedSurface(surface: ChromeSurfaceRef): void;
+  /** Surface a main-frame load failure (`did-fail-load`, excluding user cancel -3) in the existing notice toast. */
+  notifyManagedNavigationFailed(
+    surface: ChromeSurfaceRef,
+    info: { readonly errorCode: number; readonly errorDescription: string; readonly url: string },
+  ): void;
+  /** Clear a previous navigation-failure notice once the surface navigates to a normal document. */
+  clearManagedNavigationFailure(surface: ChromeSurfaceRef): void;
   /** Update local managed password prompt (`PasswordSavePrompt | PasswordPickPrompt | null`). */
   updateManagedPasswordPrompt(surface: ChromeSurfaceRef, prompt: PasswordPrompt | null): void;
   /** Handle `pages.selectSpace` from the screen document. */
@@ -778,6 +787,7 @@ interface SurfaceEntry {
   autoExpand: boolean;
   busy: boolean;
   notice: string | null;
+  noticeFromNavError: boolean;
   info: ChromeInfoNotice | null;
   suggest: ChromeSuggestSettings | null;
   draft: string | null;
@@ -917,6 +927,7 @@ export function createOwnScreenChromeController(
         autoExpand: strip.autoExpand,
         busy: false,
         notice: null,
+        noticeFromNavError: false,
         info: null,
         suggest: null,
         draft: null,
@@ -1225,6 +1236,7 @@ export function createOwnScreenChromeController(
           publishEntry(entry);
         },
         notify(text, notifyKind, action) {
+          entry.noticeFromNavError = false;
           if (text === null) {
             entry.notice = null;
             entry.info = null;
@@ -1470,7 +1482,36 @@ export function createOwnScreenChromeController(
       entry.managedSurfaceLeaseId = null;
       entry.managedSurfaceLeaseMode = null;
       entry.localPasswordPrompt = null;
+      entry.noticeFromNavError = false;
       publisher.removeSurface(entry.ref);
+    },
+
+    notifyManagedNavigationFailed(surface, info) {
+      if (disposed) return;
+      const entry = surfaces.get(surfaceRefKey(surface));
+      if (!entry) return;
+      const messageKey = navigationFailureMessageKey(info.errorDescription, info.errorCode);
+      if (messageKey === null) return;
+      const text = createChromeBridgeTranslator(deps.lang())(messageKey);
+      if (entry.notice === text) {
+        entry.noticeFromNavError = true;
+        return;
+      }
+      entry.info = null;
+      entry.notice = text;
+      entry.noticeFromNavError = true;
+      publishEntry(entry);
+    },
+
+    clearManagedNavigationFailure(surface) {
+      if (disposed) return;
+      const entry = surfaces.get(surfaceRefKey(surface));
+      if (!entry || !entry.noticeFromNavError) return;
+      entry.noticeFromNavError = false;
+      if (entry.notice !== null) {
+        entry.notice = null;
+        publishEntry(entry);
+      }
     },
 
     updateManagedPasswordPrompt(surface, prompt) {
