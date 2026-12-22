@@ -1606,6 +1606,44 @@ export function AdmiralStage({
     return narrowSpeakers[0]?.key ?? null;
   }, [narrowSpeakerKey, narrowSpeakers, resolvedMateBubbles.length]);
 
+  // 진 표지가 말풍선 사이로 일부만 보이지 않도록, 겹친 표지만 통째로 숨긴다.
+  useLayoutEffect(() => {
+    const root = rootRef.current;
+    if (!root || phase !== "talk") return;
+    const talk = root.querySelector(".admiral-stage-talk");
+    const berths = [...root.querySelectorAll<HTMLElement>(".admiral-stage-berth")];
+    const bubbles = [...root.querySelectorAll(".admiral-stage-say, .admiral-stage-narrow-tab")];
+    if (!talk || !berths.length || !bubbles.length) return;
+
+    const sync = () => {
+      const boxes = bubbles.map((el) => el.getBoundingClientRect());
+      const covered = berths.map((el) => {
+        const r = el.getBoundingClientRect();
+        return boxes.some((b) => r.left < b.right && b.left < r.right && r.top < b.bottom && b.top < r.bottom);
+      });
+      berths.forEach((el, i) => { el.style.opacity = covered[i] ? "0" : ""; });
+    };
+
+    sync();
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(sync);
+    for (const el of [talk, ...berths, ...bubbles]) observer?.observe(el);
+    // 크기는 그대로인 채 위치만 바뀌는 진 표지 이동과 말풍선 등장도 반영한다.
+    const onMove = (event: TransitionEvent) => {
+      if (event.propertyName === "left" || event.target === worldRef.current) sync();
+    };
+    const tabs = talk.querySelector(".admiral-stage-narrow-tabs");
+    tabs?.addEventListener("scroll", sync);
+    talk.addEventListener("animationend", sync);
+    root.addEventListener("transitionend", onMove);
+    return () => {
+      observer?.disconnect();
+      tabs?.removeEventListener("scroll", sync);
+      talk.removeEventListener("animationend", sync);
+      root.removeEventListener("transitionend", onMove);
+      berths.forEach((el) => { el.style.opacity = ""; });
+    };
+  }, [activeNarrowKey, hasStarCard, layout.berths, phase, resolvedMateBubbles]);
+
   const isLongHeadline = Boolean(headline && (headline.big.length > 8 || headline.sub.length > 14));
 
   return (
