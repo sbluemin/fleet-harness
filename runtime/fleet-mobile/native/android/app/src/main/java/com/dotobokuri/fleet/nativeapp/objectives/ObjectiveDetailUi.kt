@@ -126,13 +126,17 @@ internal fun ObjectiveDetailScreen(
   // Reads who is waiting and what they asked; separate from [session] so a read-only detail can show it.
   waitingSession: ConsoleSessionHandle? = session,
   onTalkToCommodore: (() -> Unit)? = null,
-  busy: Boolean = false,
+  activity: Map<String, AgentSessionSnapshot>? = null,
   reviewHeader: (@Composable () -> Unit)? = null,
   onSubmission: ((ReviewSubmission) -> Unit)? = null,
   onOpenRelated: ((String) -> Unit)? = null,
 ) {
   val foundObjective = (resolution as? ObjectiveDetailResolution.Found)?.objective
   val fileTransport = readSession ?: session ?: waitingSession
+  val sessions = activity ?: if (fileTransport != null && foundObjective != null && !foundObjective.archived) {
+    rememberBoardActivity(fileTransport, listOf(foundObjective), 0)
+  } else emptyMap()
+  val busy = sessions[foundObjective?.id]?.busy == true
   val canMutate = foundObjective != null &&
     session != null &&
     boardController != null &&
@@ -142,6 +146,7 @@ internal fun ObjectiveDetailScreen(
     !foundObjective.archived &&
     (foundObjective.isDone || !foundObjective.hasSession) &&
     (onArchiveStandalone != null || canMutate)
+  var rosterEditor by remember(sessionKey, foundObjective?.id) { mutableStateOf<RosterEditor?>(null) }
   var overflowMenuOpen by remember(sessionKey, foundObjective?.id) { mutableStateOf(false) }
   var actionError by remember(sessionKey, foundObjective?.id) { mutableStateOf<String?>(null) }
   var followupError by remember(sessionKey, foundObjective?.id) { mutableStateOf<String?>(null) }
@@ -464,13 +469,15 @@ internal fun ObjectiveDetailScreen(
         val objective = resolution.objective
         val hasBrief = objective.note.isNotBlank() || objective.followupOrigin != null
         val hasFollowups = objective.followups.isNotEmpty() || objective.followupBatchItems.isNotEmpty()
-        val hasMembers = objective.members.isNotEmpty() || objective.commanderStarted
+        val editableRoster = canMutate && !objective.isDone
+        val missionStates = remember(objective, sessions) { objective.missionStates(sessions) }
+        val numbered = remember(objective.missions) { objective.missions.withIndex().associateBy { it.value.id } }
         val hasHold = objective.livePersonHoldTargets.isNotEmpty()
         val hasProposals = objective.criteriaProposals.isNotEmpty()
         val showFeedback = (actionError != null && pendingConfirm == null && editingNote == null) || actionNotice != null
         val focused = objective.missions.indexOfFirst { it.id == focusMissionId }
         var briefOpen by rememberDetailFold(sessionKey, objective, DetailSection.BRIEF)
-        var membersOpen by rememberDetailFold(sessionKey, objective, DetailSection.MEMBERS)
+        var membersOpen by rememberDetailFold(sessionKey, objective, DetailSection.MEMBERS, objective.hasRosterWarning)
         var criteriaOpen by rememberDetailFold(
           sessionKey, objective, DetailSection.CRITERIA, hasProposals || "criteria" in objective.livePersonHoldTargets,
         )
@@ -483,10 +490,10 @@ internal fun ObjectiveDetailScreen(
           if (focused < 0) return@LaunchedEffect
           missionsOpen = true
           val preceding = listOf(
-            showFeedback, hasHold, hasProposals, canMutate, hasBrief, hasMembers, objective.criteria.isNotEmpty(),
+            showFeedback, hasHold, hasProposals, canMutate, hasBrief, objective.criteria.isNotEmpty(),
           ).count { it }
-          // Hero and missions header are always present for a focused mission.
-          listState.scrollToItem(2 + preceding + focused)
+          // Hero, roster and missions header are always present for a focused mission.
+          listState.scrollToItem(3 + preceding + focused)
         }
 
         PullToRefreshBox(
@@ -618,13 +625,23 @@ internal fun ObjectiveDetailScreen(
               }
             }
 
-            if (hasMembers) {
-              item(key = "members") {
-                DetailFoldHeader(
-                  if (strings.isKorean) "구성원" else "Members", strings, membersOpen,
-                  (objective.members.size + 1).toString(),
-                ) { membersOpen = !membersOpen }
-                if (membersOpen) DetailMembersSummary(objective, strings)
+            item(key = "members") {
+              val label = if (strings.isKorean) "구성원" else "Members"
+              DetailFoldHeader(
+                label, strings, membersOpen,
+                if (objective.hasRosterWarning) (if (strings.isKorean) "확인 필요" else "Needs attention")
+                else (objective.members.size + 1).toString(),
+              ) { membersOpen = !membersOpen }
+              if (membersOpen) {
+                ObjectiveRosterSection(
+                  objective, sessions, strings, editableRoster, isMutating,
+                  onEdit = { rosterEditor = it },
+                  onCancelNext = { memberId ->
+                    runMutation {
+                      boardController!!.changeRoster(session!!, objective.selectionKey, RosterChange.CancelNext(memberId))
+                    }
+                  },
+                )
               }
             }
 
@@ -653,6 +670,8 @@ internal fun ObjectiveDetailScreen(
                   focused = focusMissionId == mission.id,
                   index = index + 1,
                   mission = mission,
+                  status = missionStates.getValue(mission.id),
+                  numbered = numbered,
                   assigneeRole = objective.memberRole(mission.memberId) ?: strings.commanderRole,
                   strings = strings,
                   showDivider = index < objective.missions.lastIndex,
@@ -762,6 +781,26 @@ internal fun ObjectiveDetailScreen(
         }
       }
     }
+  }
+
+  val editor = rosterEditor
+  if (editor != null && canMutate && !foundObjective.isDone) {
+    RosterEditorSheet(
+      editor = editor,
+      session = session,
+      strings = strings,
+      sending = isMutating,
+      onDismiss = {
+        rosterEditor = null
+        onSubmission?.invoke(ReviewSubmission.IDLE)
+      },
+      onSave = { change ->
+        submit {
+          boardController.changeRoster(session, foundObjective.selectionKey, change)
+          rosterEditor = null
+        }
+      },
+    )
   }
 
   val relatedId = related.lastOrNull()
@@ -1333,89 +1372,6 @@ private fun DetailProposalsSection(
       ) {
         Text(strings.approveAllProposals)
       }
-    }
-  }
-}
-
-@Composable
-private fun DetailMissionRow(
-  index: Int,
-  mission: ObjectiveMissionItem,
-  assigneeRole: String,
-  strings: ObjectivesStrings,
-  showDivider: Boolean,
-  focused: Boolean = false,
-) {
-  Column(
-    modifier = Modifier
-      .fillMaxWidth()
-      .background(if (focused) MaterialTheme.colorScheme.primary.copy(alpha = 0.08f) else Color.Transparent)
-      .semantics(mergeDescendants = true) {
-        stateDescription = if (mission.done) strings.missionDoneAria else strings.missionOpenAria
-      },
-  ) {
-    Row(
-      modifier = Modifier
-        .fillMaxWidth()
-        .padding(vertical = 10.dp),
-      verticalAlignment = Alignment.Top,
-    ) {
-      Text(
-        text = index.toString(),
-        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier
-          .width(22.dp)
-          .padding(top = 2.dp),
-      )
-
-      Spacer(modifier = Modifier.width(8.dp))
-
-      Column(
-        modifier = Modifier.weight(1f),
-        verticalArrangement = Arrangement.spacedBy(3.dp),
-      ) {
-        Text(
-          text = mission.title?.takeIf(String::isNotBlank) ?: mission.text,
-          style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-          color = MaterialTheme.colorScheme.onBackground,
-        )
-        if (!mission.title.isNullOrBlank() && mission.text.isNotBlank() && mission.text != mission.title) {
-          Text(
-            text = mission.text,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-          )
-        }
-        Text(
-          text = assigneeRole,
-          style = MaterialTheme.typography.labelSmall,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        val latest = mission.latestSummaryLine
-        if (latest != null) {
-          Text(
-            text = latest,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-          )
-        }
-      }
-
-      if (mission.done) {
-        Spacer(modifier = Modifier.width(8.dp))
-        Icon(
-          imageVector = Icons.Outlined.Check,
-          contentDescription = strings.missionDoneAria,
-          tint = successAccentColor(),
-          modifier = Modifier
-            .padding(top = 2.dp)
-            .size(18.dp),
-        )
-      }
-    }
-    if (showDivider) {
-      HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
     }
   }
 }

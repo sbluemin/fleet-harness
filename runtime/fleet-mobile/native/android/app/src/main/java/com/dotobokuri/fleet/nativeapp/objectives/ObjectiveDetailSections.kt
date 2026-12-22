@@ -70,14 +70,3 @@ internal fun DetailFoldHeader(
     }
   }
 }
-
-@Composable
-internal fun DetailMembersSummary(objective: ObjectiveItem, strings: ObjectivesStrings) {
-  Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-    Text(strings.commanderRole, style = MaterialTheme.typography.bodyMedium)
-    objective.members.forEach { member ->
-      val name = member.sessionName?.takeUnless { it == member.role }
-      Text(listOfNotNull(member.role, name).joinToString(" · "), style = MaterialTheme.typography.bodyMedium)
-    }
-  }
-}

@@ -1362,6 +1362,23 @@ class ObjectivesBoardController(
     performWrite(session, ConsoleRoute.OBJECTIVE_ARCHIVE, body, target.commodoreId)
   }
 
+  internal suspend fun changeRoster(
+    session: ConsoleSessionHandle,
+    target: ObjectiveSelectionKey,
+    change: RosterChange,
+  ) {
+    val language = synchronized(lock) {
+      val objective = (_state.value as? ObjectivesBoardUiState.Content)?.aggregate?.find(target)
+        ?: throw ObjectiveActionException(serverCode = "unknown_objective")
+      if (objective.archived || objective.isDone) throw ObjectiveActionException(serverCode = "objective_done")
+      if (change.memberId != null && objective.members.none { it.id == change.memberId }) {
+        throw ObjectiveActionException(serverCode = "unknown_member")
+      }
+      activeLanguage
+    }
+    performWrite(session, change.route, change.body(target.objectiveId, language), target.commodoreId)
+  }
+
   suspend fun approveCriterionProposal(
     session: ConsoleSessionHandle,
     target: ObjectiveSelectionKey,

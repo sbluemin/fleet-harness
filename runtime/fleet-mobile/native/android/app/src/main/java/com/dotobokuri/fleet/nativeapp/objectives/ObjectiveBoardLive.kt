@@ -91,10 +91,10 @@ internal fun rememberBoardActivity(
   session: ConsoleSessionHandle,
   items: List<ObjectiveItem>,
   reload: Int,
-): List<AgentSessionSnapshot> {
+): Map<String, AgentSessionSnapshot> {
   val ids = remember(items) { items.flatMap { item -> item.members.map { it.id } + item.id }.toSet() }
-  if (ids.isEmpty() || !session.isValid || session.accessGrade != ConsoleEntry.ACCESS_FULL) return emptyList()
-  var activity by remember(session) { mutableStateOf(emptyList<AgentSessionSnapshot>()) }
+  if (ids.isEmpty() || !session.isValid || session.accessGrade != ConsoleEntry.ACCESS_FULL) return emptyMap()
+  var activity by remember(session) { mutableStateOf(emptyMap<String, AgentSessionSnapshot>()) }
   var revision by remember(session) { mutableIntStateOf(0) }
   DisposableEffect(session, ids) {
     val release = session.conversationEvents?.watchAgents(ids) { revision++ }
@@ -104,7 +104,7 @@ internal fun rememberBoardActivity(
     if (revision > 0) delay(180)
     try {
       val sessions = ConsoleAgentSessions(session).getSessions()
-      if (session.isValid) activity = sessions.filter { it.sessionId in ids && it.live }
+      if (session.isValid) activity = sessions.filter { it.sessionId in ids }.associateBy { it.sessionId }
     } catch (e: CancellationException) {
       throw e
     } catch (_: Exception) {

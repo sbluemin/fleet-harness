@@ -203,12 +203,11 @@ internal fun ObjectivesBrowserScreen(
   val items = content?.aggregate?.allObjectives.orEmpty()
   val questions = rememberBoardQuestions(session, if (directDetailMode || !loaded) emptyList() else targetCommodoreIds, reload)
   val activity = rememberBoardActivity(session, items, reload)
-  val busy = remember(activity) { activity.filter { it.busy }.mapTo(mutableSetOf()) { it.sessionId } }
   val today = rememberBoardDate()
   val projection = remember(items, questions, commodoreNames, filters, today, activity) {
     projectBoard(
       items, questions.byOwner.values.flatten(), commodoreNames, filters, today,
-      activity.filter { it.attentionPending }.mapTo(mutableSetOf()) { it.sessionId },
+      activity.values.filter { it.live && it.attentionPending }.mapTo(mutableSetOf()) { it.sessionId },
     )
   }
   var activeColumnName by rememberSaveable(session.sessionKey) {
@@ -288,7 +287,7 @@ internal fun ObjectivesBrowserScreen(
       controller = controller,
       reducedMotion = reducedMotion,
       isMutating = isMutating,
-      busy = busy,
+      activity = activity,
       refresh = refresh,
       onSelect = { cursor = it },
       onTalk = onTalkToCommodore?.let { talk ->
@@ -468,7 +467,7 @@ internal fun ObjectivesBrowserScreen(
         readSession = session,
         boardController = if (isFallbackReadOnly) null else controller,
         isMutating = if (isFallbackReadOnly) false else isMutating,
-        busy = selection.objectiveId in busy,
+        activity = activity,
         waitingSession = if (isFallbackReadOnly) null else session,
         onTalkToCommodore = if (!isFallbackReadOnly && owner != null) onTalkToCommodore?.let { talk -> { talk(selection.commodoreId) } } else null,
       )

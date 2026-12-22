@@ -76,7 +76,7 @@ internal fun RelatedObjectiveDialog(
         readSession = transport,
         boardController = controller,
         isMutating = controller?.isMutating?.collectAsState()?.value == true,
-        busy = activity.any { it.sessionId == target.objectiveId && it.busy },
+        activity = activity,
         onTalkToCommodore = onTalk,
         onOpenRelated = onOpen,
       )

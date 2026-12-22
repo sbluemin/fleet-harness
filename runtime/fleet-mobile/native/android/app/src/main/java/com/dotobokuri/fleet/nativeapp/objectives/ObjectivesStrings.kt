@@ -301,6 +301,11 @@ data class ObjectivesStrings(
   }
 
   fun describeServerErrorCode(code: String): String = when (code) {
+    "coordinates_apply_failed" -> if (isKorean) "세션이 모델 변경을 거절했습니다." else "The session refused the model change."
+    "coordinates_not_applied" -> if (isKorean) "예약이 적용되지 않아 기존 모델을 유지합니다." else "The switch did not apply. The previous model is still in use."
+    "context_exceeds_window" -> if (isKorean) "대화가 모델의 문맥 창보다 큽니다. 먼저 대화를 압축해 주세요." else "Compact the conversation first. It exceeds the model’s context window."
+    "gateway_model_not_enabled" -> if (isKorean) "모델 설정에서 활성화하지 않은 모델입니다." else "This model is disabled in model settings."
+    "coordinates_unsupported" -> if (isKorean) "이 세션은 해당 모델을 지원하지 않습니다." else "This session does not support the selected model."
     "objective_busy" -> if (isKorean) "지휘관이나 구성원이 작업 중이어서 지금은 실행할 수 없습니다." else "Cannot run while the Commander or a member is working."
     "slot_taken" -> if (isKorean) "다른 세션이 자리를 사용 중입니다." else "Another session is already using this slot."
     "session_awaiting_input" -> if (isKorean) "응답 대기 중인 결정이 있어 먼저 처리해야 합니다." else "Awaiting input on a pending decision first."

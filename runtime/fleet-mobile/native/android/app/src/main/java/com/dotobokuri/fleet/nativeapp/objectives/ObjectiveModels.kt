@@ -91,6 +91,11 @@ data class ObjectiveMemberItem(
   val model: String?,
   val effort: String?,
   val failed: Boolean,
+  val outcomeFailed: Boolean = failed,
+  val failure: MemberFailure? = null,
+  val noReportTool: Boolean = false,
+  val launch: ObjectiveLaunch? = null,
+  val next: ObjectiveNextLaunch? = null,
 )
 
 data class ObjectiveDecisionOptionItem(
@@ -259,6 +264,7 @@ data class ObjectiveItem(
   val addedByCommodore: Boolean = false,
   val addedByWhy: String? = null,
   val commanderFailed: Boolean = false,
+  val commanderNext: ObjectiveNextLaunch? = null,
   val recorded: Boolean = true,
   val editedKinds: List<String> = emptyList(),
   val planRequest: String? = null,
@@ -589,6 +595,7 @@ object ObjectivesResponseParser {
       addedByCommodore = obj.commodoreActor("addedBy") != null,
       addedByWhy = obj.commodoreActor("addedBy")?.optStringNonBlank("why"),
       commanderFailed = commanderObj?.optStringNonBlank("outcome") == "failed",
+      commanderNext = commanderObj?.nextLaunch(),
       recorded = obj.optBoolean("recorded", true),
       editedKinds = editedKinds,
       planRequest = planRequest,
@@ -715,6 +722,8 @@ object ObjectivesResponseParser {
       val m = array.optJSONObject(i) ?: continue
       val id = m.optStringNonBlank("id") ?: continue
       val role = m.optStringNonBlank("role") ?: id
+      val failed = m.optStringNonBlank("outcome") == "failed"
+      val failure = m.memberFailure()
       result.add(
         ObjectiveMemberItem(
           id = id,
@@ -723,7 +732,12 @@ object ObjectivesResponseParser {
           sessionName = m.optStringNonBlank("sessionName"),
           model = m.optStringNonBlank("model"),
           effort = m.optStringNonBlank("effort"),
-          failed = m.optStringNonBlank("outcome") == "failed" || (!m.isNull("failure") && m.optJSONObject("failure") != null),
+          failed = failed || failure != null,
+          outcomeFailed = failed,
+          failure = failure,
+          noReportTool = m.optBoolean("noReportTool", false),
+          launch = m.optJSONObject("launch")?.takeIf { it.optString("mode") == "model" }?.launchSelection(),
+          next = m.nextLaunch(),
         ),
       )
     }

@@ -3,6 +3,7 @@ package com.dotobokuri.fleet.nativeapp.objectives
 import androidx.compose.runtime.saveable.SaverScope
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleEntry
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleJSONResponse
+import com.dotobokuri.fleet.nativeapp.connections.ConsoleRoute
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleSessionHandle
 import com.dotobokuri.fleet.nativeapp.conversation.CommodoreRunPhase
 import com.dotobokuri.fleet.nativeapp.conversation.CommodoreStreamEvent
@@ -1052,6 +1053,88 @@ class ObjectivesBrowserTest {
     assertFalse(restored.stale(listOf(second, candidate)))
     assertTrue(restored.stale(listOf(second, candidate.copy(rev = 5))))
     assertTrue(restored.toggle(second).adoptBatch != restored.adoptBatch)
+  }
+
+  @Test
+  fun liveMissionProgressBelongsOnlyToTheFirstReadyMissionOfEachOwner() {
+    val raw = objectiveJson("goal", commanderStarted = true)
+      .put("members", JSONArray("""
+        [{"id":"one","role":"Design","outcome":"failed","sessionName":"Design"},
+         {"id":"two","role":"Review","failure":{"error":"rate_limit","consecutiveFailures":1}}]
+      """.trimIndent()))
+      .put("missions", JSONArray("""
+        [{"id":"m1","done":true,"unplaced":true},
+         {"id":"m2","member":"one","prerequisites":["m4"],"why":{"m4":"Need the draft"}},
+         {"id":"m3","member":"one","unplaced":true},
+         {"id":"m4","member":"one","prerequisites":["m1","removed"]},
+         {"id":"m5","member":"one"},
+         {"id":"m6","records":[{"id":"r1","at":11,"lines":["First","https://example.org"]},
+           {"id":"r2","at":22,"kind":"redone","lines":["Latest"]}]},
+         {"id":"m7"},{"id":"m8","member":"two"}]
+      """.trimIndent()))
+    val goal = ObjectivesResponseParser.parseStateResponse(stateResponse(raw).body, "c1").objectives.single()
+    val activity = mapOf(
+      "one" to AgentSessionSnapshot("one", "active", "ended", true, backgroundPending = true),
+      "goal" to AgentSessionSnapshot("goal", "active", "running", true, attentionPending = true),
+    )
+    assertEquals(listOf(
+      MissionStatus.DONE, MissionStatus.BLOCKED, MissionStatus.UNPLACED, MissionStatus.RUNNING,
+      MissionStatus.ERROR, MissionStatus.AWAITING, MissionStatus.READY, MissionStatus.READY,
+    ), goal.missionStates(activity).values.toList())
+    assertEquals("Need the draft", goal.missions[1].why["m4"])
+    val history = goal.missions[5].records
+    assertEquals(listOf(11L, 22L), history.map { it.at })
+    assertEquals(listOf("First", "https://example.org"), history.first().lines)
+    assertEquals("redone", history.last().kind)
+    assertEquals(MissionStatus.ERROR, goal.copy(commanderFailed = true).missionStates(emptyMap())["m6"])
+    assertEquals(RosterActivity.DORMANT, AgentSessionSnapshot("one", "dormant", "none", false).rosterActivity())
+    assertEquals(RosterActivity.ARCHIVED, activity["goal"].rosterActivity(archived = true))
+  }
+
+  @Test
+  fun rosterSeparatesRunningAndReservedModelsAndPreservesRoutingAndFailureDetails() {
+    val raw = objectiveJson("goal")
+      .put("commander", JSONObject("""{"started":true,"model":"old","next":{"model":"reserved","effort":"high"}}"""))
+      .put("members", JSONArray("""
+        [{"id":"member","role":"Writer","brief":"Previous","sessionName":"Writer","model":"current",
+          "launch":{"mode":"model","model":"preferred"},"noReportTool":true,
+          "failure":{"consecutiveFailures":3,"error":"rate_limit","api_error":"usage_limit_reached",
+                     "error_details":"Original detail","last_assistant_message":"Last words"},
+          "next":{"model":"replacement","failed":"coordinates_apply_failed",
+                  "cause":{"message":"Original refusal","errorClass":"process_exited_nonzero","exitCode":9}}}]
+      """.trimIndent()))
+    val goal = ObjectivesResponseParser.parseStateResponse(stateResponse(raw).body, "c1").objectives.single()
+    val member = goal.members.single()
+    assertTrue(goal.hasRosterWarning && member.noReportTool)
+    assertEquals(3, member.failure?.count)
+    assertTrue(member.failure!!.details.contains("Original detail\nLast words"))
+    assertEquals("preferred", member.launch?.model)
+    assertEquals("current", member.model)
+    assertEquals("Original refusal\nprocess_exited_nonzero · exit 9", member.next?.cause)
+    assertEquals(ObjectiveLaunch("reserved", "high"), goal.commanderNext?.selection)
+
+    fun wire(change: RosterChange) = JSONObject(change.body(goal.id, "ko").decodeToString())
+    val choice = ObjectiveLaunch("new", "high")
+    val add = wire(RosterChange.Add("Writer", "", choice)).getJSONObject("member")
+    assertFalse(add.has("brief"))
+    assertEquals("model", add.getJSONObject("launch").getString("mode"))
+    val edit = wire(RosterChange.Edit(member, member.role, "")).getJSONObject("patch")
+    assertTrue(edit.has("brief") && edit.isNull("brief"))
+    assertFalse(edit.has("launch") || edit.has("role"))
+    val routing = wire(RosterChange.SwitchModel(member.id, null)).getJSONObject("patch")
+    assertTrue(routing.has("launch") && routing.isNull("launch"))
+    val launch = wire(RosterChange.SwitchModel(member.id, choice)).getJSONObject("patch")
+    assertEquals(1, launch.length())
+    assertEquals("high", launch.getJSONObject("launch").getString("effort"))
+    assertEquals("model", launch.getJSONObject("launch").getString("mode"))
+    val commander = RosterChange.SwitchModel(null, choice)
+    assertEquals(ConsoleRoute.OBJECTIVE_PATCH, commander.route)
+    assertFalse(wire(commander).getJSONObject("patch").getJSONObject("launch").has("mode"))
+    assertEquals(ConsoleRoute.COMMANDER_NEXT_CANCEL, RosterChange.CancelNext(null).route)
+    assertFalse(wire(RosterChange.CancelNext(null)).has("memberId"))
+    assertEquals(ConsoleRoute.MEMBER_NEXT_CANCEL, RosterChange.CancelNext(member.id).route)
+    assertEquals(member.id, wire(RosterChange.Remove(member.id)).getString("memberId"))
+    assertFalse(ObjectiveActionException("unknown_member", 404).reviewGone())
   }
 
   @Test
