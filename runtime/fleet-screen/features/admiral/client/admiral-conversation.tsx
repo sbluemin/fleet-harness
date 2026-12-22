@@ -928,12 +928,12 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded }: 
     if (!delta) return;
     event.preventDefault();
     const modes: readonly ("ask" | "full" | "plan")[] = ["ask", "full", "plan"];
-    const idx = modes.indexOf(uiMode);
-    const next = modes[(idx + delta + modes.length) % modes.length]!;
-    handleSelectMode(next);
-    const buttons = modeBarRef.current?.querySelectorAll<HTMLButtonElement>('[role="radio"]');
-    buttons?.[(idx + delta + modes.length) % modes.length]?.focus();
-  }, [handleSelectMode, uiMode]);
+    const buttons = [...(modeBarRef.current?.querySelectorAll<HTMLButtonElement>('[role="radio"]') ?? [])];
+    const focused = buttons.indexOf(event.target as HTMLButtonElement);
+    const from = focused < 0 ? modes.indexOf(uiMode) : focused;
+    // 화살표는 초점만 옮긴다. 지나가기만 해도 전권 위임이 켜지면 승인 없이 일이 나간다. 고르는 것은 Enter나 스페이스다.
+    buttons[(from + delta + modes.length) % modes.length]?.focus();
+  }, [uiMode]);
 
   const handleSend = useCallback(async () => {
     const text = draftValue.text.trim();

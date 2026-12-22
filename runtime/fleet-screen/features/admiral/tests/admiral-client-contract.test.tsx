@@ -1363,7 +1363,9 @@ describe("admiral client state, ask answering, proactive report, and @-reference
       updatedAt: 1000,
     };
 
+    const paths: string[] = [];
     const { emit } = setupHarness(async (path) => {
+      paths.push(path);
       if (path === "/admiral/transcript") {
         return Response.json({ entries: [], hasMore: false, clearedThrough: 0 });
       }
@@ -1403,6 +1405,16 @@ describe("admiral client state, ask answering, proactive report, and @-reference
     const planModeBtn = host.querySelector<HTMLButtonElement>('[data-testid="admiral-mode-plan"]');
     expect(planModeBtn).not.toBeNull();
     act(() => { planModeBtn!.click(); });
+    expect(openPlanningSpy).toHaveBeenCalledTimes(2);
+
+    // Arrow keys only move focus: passing over full command must never grant it.
+    const askModeBtn = host.querySelector<HTMLButtonElement>('[data-testid="admiral-mode-ask"]')!;
+    askModeBtn.focus();
+    for (const mode of ["full", "plan"]) {
+      act(() => { document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true })); });
+      expect(document.activeElement?.getAttribute("data-testid")).toBe(`admiral-mode-${mode}`);
+    }
+    expect(paths.some((path) => path.endsWith("/command"))).toBe(false);
     expect(openPlanningSpy).toHaveBeenCalledTimes(2);
   });
 });
