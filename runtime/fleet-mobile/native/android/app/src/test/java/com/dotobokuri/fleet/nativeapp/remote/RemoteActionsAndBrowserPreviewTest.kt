@@ -410,6 +410,15 @@ class RemoteActionsAndBrowserPreviewTest {
     val unmatchedWithOnlyOther = state.unmatchedOperatorsFor("c-1", listOf(targetDifferentActor), directory)
     assertEquals(listOf("op-A", "op-B"), unmatchedWithOnlyOther.map { it.operatorId })
     assertEquals(listOf("Designer · Release Check", "Verifier · Release Check"), unmatchedWithOnlyOther.map { it.name })
+
+    // Stop button visible text stays concise ("중지" / "Stop") because the row/card already renders the operator name,
+    // while accessibility contentDescription preserves the target name.
+    assertEquals("중지", stopButtonLabel(ko = true))
+    assertEquals("Stop", stopButtonLabel(ko = false))
+    assertEquals("Operator A 컴퓨터 사용 중지", stopButtonContentDescription("Operator A", ko = true))
+    assertEquals("Stop Computer Use for Operator A", stopButtonContentDescription("Operator A", ko = false))
+    assertEquals("컴퓨터 사용 중지", stopButtonContentDescription(null, ko = true))
+    assertEquals("Stop Computer Use", stopButtonContentDescription("   ", ko = false))
   }
 
   @Test

@@ -87,14 +87,13 @@ private fun using(name: String?, ko: Boolean) =
 internal fun ComputerStopButton(
   operatorId: String,
   targetName: String?,
-  multiple: Boolean,
   actions: RemoteActionsController,
   ko: Boolean,
   modifier: Modifier = Modifier,
 ) {
   val stopStates by actions.stopStates.collectAsState()
   val stopping = stopStates[operatorId] == ComputerStopStatus.STOPPING
-  val label = stopButtonLabel(targetName, multiple, ko)
+  val label = stopButtonLabel(ko)
   val a11y = stopButtonContentDescription(targetName, ko)
   OutlinedButton(
     onClick = { actions.stopOperator(operatorId) },
@@ -128,7 +127,6 @@ internal fun ComputerStatus(
   val ko = isAppKorean()
   val remoteActions = LocalRemoteActions.current
   val stopStates = remoteActions?.stopStates?.collectAsState()?.value.orEmpty()
-  val stoppableCount = users.count { it.operatorId != null }
   Column(
     Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
     verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -151,7 +149,6 @@ internal fun ComputerStatus(
             ComputerStopButton(
               operatorId = user.operatorId,
               targetName = user.name,
-              multiple = stoppableCount > 1,
               actions = remoteActions,
               ko = ko,
             )
@@ -178,7 +175,6 @@ private sealed interface ConversationPreviewItem {
     val target: PreviewTarget,
     val name: String?,
     val operator: ComputerOperator?,
-    val multipleOperators: Boolean,
   ) : ConversationPreviewItem {
     override val stableKey: String = "computer:${target.id}"
   }
@@ -192,7 +188,6 @@ private sealed interface ConversationPreviewItem {
 
   data class ComputerIndicator(
     val user: ComputerUser,
-    val multipleOperators: Boolean,
   ) : ConversationPreviewItem {
     override val stableKey: String = "use:${user.operatorId ?: user.name.orEmpty()}"
   }
@@ -218,7 +213,6 @@ internal fun ConversationComputer(session: ConsoleSessionHandle?, owner: String)
     return
   }
 
-  val ownerOperatorCount = ownerUsers.count { it.operatorId != null }
   val computerItems = targets.map { target ->
     // Prefer target.actor directly to avoid scalar cross-attribution when multiple operators share an objective.
     val actor = target.actor ?: state.use?.takeIf { it.operators == null && target.objectiveId in it.objectives }?.actor
@@ -228,7 +222,6 @@ internal fun ConversationComputer(session: ConsoleSessionHandle?, owner: String)
       target = target,
       name = name,
       operator = operator,
-      multipleOperators = ownerOperatorCount > 1,
     )
   }
   val browserItems = browserPreviews.map { preview ->
@@ -239,7 +232,7 @@ internal fun ConversationComputer(session: ConsoleSessionHandle?, owner: String)
   }
   // Show every unmatched operator separately with its own name and Stop button inside the same compact floating row.
   val unmatchedUseItems = state.unmatchedOperatorsFor(owner, targets, directory)
-    .map { user -> ConversationPreviewItem.ComputerIndicator(user, multipleOperators = ownerOperatorCount > 1) }
+    .map { user -> ConversationPreviewItem.ComputerIndicator(user) }
 
   val items: List<ConversationPreviewItem> = computerItems + browserItems + unmatchedUseItems
   if (items.isEmpty()) {
@@ -301,7 +294,6 @@ private fun ConversationPreviewCardSlot(
       target = item.target,
       name = item.name,
       operator = item.operator,
-      multipleOperators = item.multipleOperators,
       isActivePage = isActivePage,
       indexBadge = indexBadge,
       remoteActions = remoteActions,
@@ -315,7 +307,6 @@ private fun ConversationPreviewCardSlot(
     )
     is ConversationPreviewItem.ComputerIndicator -> ComputerIndicatorCard(
       user = item.user,
-      multipleOperators = item.multipleOperators,
       indexBadge = indexBadge,
       remoteActions = remoteActions,
     )
@@ -341,7 +332,6 @@ private fun CarouselIndexPill(text: String) {
 @Composable
 private fun ComputerIndicatorCard(
   user: ComputerUser,
-  multipleOperators: Boolean,
   indexBadge: String?,
   remoteActions: RemoteActionsController?,
 ) {
@@ -388,7 +378,6 @@ private fun ComputerIndicatorCard(
       ComputerStopButton(
         operatorId = user.operatorId,
         targetName = user.name,
-        multiple = multipleOperators,
         actions = remoteActions,
         ko = ko,
       )
@@ -402,7 +391,6 @@ private fun ComputerPreviewCard(
   target: PreviewTarget,
   name: String?,
   operator: ComputerOperator?,
-  multipleOperators: Boolean,
   isActivePage: Boolean,
   indexBadge: String?,
   remoteActions: RemoteActionsController?,
@@ -546,7 +534,6 @@ private fun ComputerPreviewCard(
       ComputerStopButton(
         operatorId = operator.id,
         targetName = name,
-        multiple = multipleOperators,
         actions = remoteActions,
         ko = ko,
       )
@@ -562,7 +549,6 @@ private fun ComputerPreviewCard(
           ComputerStopButton(
             operatorId = operator.id,
             targetName = name,
-            multiple = multipleOperators,
             actions = remoteActions,
             ko = ko,
           )

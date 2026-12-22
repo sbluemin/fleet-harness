@@ -197,11 +197,7 @@ internal class RemoteActionsController(
   }
 }
 
-internal fun stopButtonLabel(targetName: String?, multiple: Boolean, ko: Boolean): String {
-  val stop = if (ko) "중지" else "Stop"
-  val trimmed = targetName?.trim()?.takeIf { it.isNotEmpty() }
-  return if (multiple && trimmed != null) "$trimmed · $stop" else stop
-}
+internal fun stopButtonLabel(ko: Boolean): String = if (ko) "중지" else "Stop"
 
 internal fun stopButtonContentDescription(targetName: String?, ko: Boolean): String {
   val trimmed = targetName?.trim()?.takeIf { it.isNotEmpty() }
