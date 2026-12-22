@@ -411,12 +411,8 @@ export function getAdmiralT(language: AdmiralLanguage) {
   };
 }
 
-export function formatAdmiralAttentionReason(
-  reason: string | null | undefined,
-  language: AdmiralLanguage,
-): string | null {
-  const trimmed = reason?.trim();
-  if (!trimmed) return null;
+/** 사람 말로 바꿔 둔 오류 이름이면 그 문구. 모르는 이름이면 null. */
+function knownAdmiralReason(trimmed: string, language: AdmiralLanguage): string | null {
   const t = getAdmiralT(language);
   const ct = getCommodoreT(language);
   switch (trimmed) {
@@ -451,7 +447,51 @@ export function formatAdmiralAttentionReason(
   if (trimmed.endsWith(" · stopped")) {
     return `${trimmed.slice(0, -" · stopped".length)} · ${ct("commodore.status.stopped")}`;
   }
-  return trimmed;
+  return null;
+}
+
+// 온전한 식별자와, 모델이나 길이 제한이 `…`로 줄인 식별자.
+const INTERNAL_ID = "(?:[a-z]{1,12}_)?[0-9a-f]{8}-(?:[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f-]{0,27}(?:…|\\.{3}))";
+const INTERNAL_TOKEN_RE = new RegExp(
+  `https?://\\S+|(?<asked>\`?\\bask\\(\\s*${INTERNAL_ID}\\s*\\)\`?)|(?<id>\`?(?:\\b[a-z]*id\\s*[:=]\\s*)?(?<![\\w/-])${INTERNAL_ID}(?![\\w-])\`?)|\`?\\b(?<code>[a-z]+(?:_[a-z]+)+)\\b\`?`,
+  "giu",
+);
+const REMOVED = "\u0000";
+
+/**
+ * 사령관의 글에 섞인 내부 글자를 화면에서만 걷어 낸다. 식별자는 빼고, 알려진 오류 이름은 그 문구로 바꾼다.
+ * 링크와 모르는 이름은 사람이 쓴 말일 수 있어 그대로 둔다. 원문은 원장과 제독에게 그대로 남는다.
+ */
+export function plainAdmiralText(text: string, language: AdmiralLanguage): string {
+  let removed = false;
+  const plain = text.replace(INTERNAL_TOKEN_RE, (token: string, ...rest: unknown[]) => {
+    const { asked, id, code } = rest.at(-1) as { asked?: string; id?: string; code?: string };
+    if (asked) return language === "ko" ? "질문" : "question";
+    if (id) { removed = true; return REMOVED; }
+    const reason = code ? knownAdmiralReason(code, language) : null;
+    if (!reason) return token;
+    const at = rest.at(-3) as number;
+    return text[at - 1] === "(" && text[at + token.length] === ")" ? reason : `“${reason}”`;
+  });
+  if (!removed) return plain;
+  return plain
+    .replace(new RegExp(`[(\\[]\\s*${REMOVED}\\s*[)\\]]`, "gu"), "")
+    .replace(new RegExp(`\\s*[,;]\\s*${REMOVED}(?=\\s*(?:[).\\]]|$))`, "gu"), "")
+    // 식별자를 뺀 자리의 조사는 앞말에 붙인다.
+    .replace(new RegExp(`\\s*${REMOVED}(?=(?:을|를|이|가|은|는|에|의|와|과|로|으로)(?![가-힣]))`, "gu"), "")
+    .replaceAll(REMOVED, "")
+    .replace(/[ \t]{2,}/gu, " ")
+    .replace(/[ \t]+(?=[.,:;)\]]|$)/gmu, "")
+    .trim();
+}
+
+export function formatAdmiralAttentionReason(
+  reason: string | null | undefined,
+  language: AdmiralLanguage,
+): string | null {
+  const trimmed = reason?.trim();
+  if (!trimmed) return null;
+  return knownAdmiralReason(trimmed, language) ?? (plainAdmiralText(trimmed, language) || null);
 }
 
 const GENERIC_ADMIRAL_FAILURE_CODES = new Set([

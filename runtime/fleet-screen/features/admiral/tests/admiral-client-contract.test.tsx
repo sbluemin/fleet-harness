@@ -1080,6 +1080,15 @@ describe("admiral client state, ask answering, proactive report, and @-reference
     expect(formatAdmiralAttentionReason("admiral_turn_failed", "en")).toBe("Admiral ran into an error while responding.");
     expect(formatAdmiralAttentionReason("authentication-required", "ko")).toBe("Claude에 로그인되지 않았어요");
     expect(formatAdmiralAttentionReason("authentication-required", "en")).toBe("Not signed in to Claude");
+
+    // 사령관의 글에 섞인 식별자와 알려진 오류 이름은 보일 때만 걷어 내고, 링크와 모르는 이름은 건드리지 않는다.
+    const id = "d0f9465c-1b2a-4c3d-8e4f-0123456789ab";
+    expect(formatAdmiralAttentionReason(`ask(a_${id}) 답변(기준 선택)을 기다립니다.`, "ko")).toBe("질문 답변(기준 선택)을 기다립니다.");
+    expect(formatAdmiralAttentionReason("`ask(a_d0f9465c-…)`에 답해 주세요", "ko")).toBe("질문에 답해 주세요");
+    expect(formatAdmiralAttentionReason(`목표 ${id}를 열었지만 멈췄습니다 (gateway_models_unavailable, objectiveId: ${id}).`, "ko")).toBe("목표를 열었지만 멈췄습니다 (“모델 목록을 쓸 수 없어요”).");
+    expect(formatAdmiralAttentionReason("Stopped: gateway_models_unavailable", "en")).toBe("Stopped: “The model list is unavailable”");
+    const kept = `See https://example.com/${id} and the user_id column`;
+    expect(formatAdmiralAttentionReason(kept, "en")).toBe(kept);
   });
 
   it("handles operation planning events, planId live stream isolation, option edits, 409 plan_changed launch guard, and stage dismiss/reopen", async () => {
