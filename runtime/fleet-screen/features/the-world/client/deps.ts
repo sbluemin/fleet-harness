@@ -329,6 +329,7 @@ export interface TheWorldBridgeDeps {
   readonly renderAdmiralConversation?: ((props: {
     readonly activityOpen: boolean;
     readonly onToggleActivity: () => void;
+    readonly onSetActivityOpen?: ((open: boolean) => void) | undefined;
     readonly onCloseActivity: () => void;
     readonly onOpenCommodore: (
       commodoreId: string,

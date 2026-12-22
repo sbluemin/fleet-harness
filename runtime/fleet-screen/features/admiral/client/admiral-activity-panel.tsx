@@ -1,4 +1,5 @@
 import { type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
 import {
   isTaskVisibleByDefault,
   type AdmiralCommodoreObjectiveSummary,
@@ -29,6 +30,7 @@ import {
   useAllObjectives,
 } from "../../objectives/client/objectives-state.js";
 import { KeyedAvatar } from "../../workspace/client/avatars.js";
+import { getContextRailState, setContextFlyout } from "../../workspace/client/conversation/context-rail/store.js";
 import { commanderObjectiveId, useClusterIndex } from "../../workspace/client/objective-clusters.js";
 import {
   ClusterRowProgressRing,
@@ -636,6 +638,7 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
   }, [isDrawerViewport]);
 
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
+  const embeddedSurfaceRef = useRef<HTMLDivElement | null>(null);
   const sectionIdBase = useId();
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<ActivityFilter>("all");
@@ -1112,6 +1115,34 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
     setAdmiralRailOpen(false, isDrawerViewport);
   }, [expandedObjectiveId, focused, leaveTask, isDrawerViewport, isEmbedded, onEmbeddedClose]);
 
+  usePopupDismiss({
+    open: isEmbedded && railVisible,
+    surfaceRef: embeddedSurfaceRef,
+    dismissOnOutsidePointer: false,
+    dismissOnEscape: true,
+    outsidePolicy: "topmost",
+    onDismiss: (reason, event) => {
+      if (reason !== "escape") return;
+      if (getContextRailState().flyout !== null) {
+        setContextFlyout(null);
+        return;
+      }
+      if (event instanceof KeyboardEvent) {
+        handleEscape(event);
+        return;
+      }
+      if (expandedObjectiveId !== null) {
+        setExpandedObjectiveId(null);
+        return;
+      }
+      if (focused) {
+        leaveTask();
+        return;
+      }
+      onEmbeddedClose?.();
+    },
+  });
+
   const isSectionOpen = useCallback((section: ActivitySectionKey): boolean => (
     isSearching
       ? !(searchSectionOverrides[section] ?? false)
@@ -1425,7 +1456,7 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
       returnFocusSelector='[data-edge-chip="activity"]'
       testId="admiral-activity-panel"
       renderBody={() => (
-        <div className="commodore-objective-panel-stage admiral-activity-stage">
+        <div ref={embeddedSurfaceRef} className="commodore-objective-panel-stage admiral-activity-stage">
           <div className="commodore-objective-panel-search-wrap admiral-activity-search" inert={detailOpen}>
             <div className="commodore-objective-panel-top-row">
               <div className="admiral-navigation">

@@ -6,10 +6,17 @@ import { createContext, useContext } from "react";
  *
  * 콘솔 기본 제독 탭에서는 Provider 없이 `null`을 유지해 기존 네비게이션을 그대로 사용한다.
  */
+export interface AdmiralActivityHostControls {
+  readonly open: boolean;
+  readonly toggle: () => void;
+  readonly setOpen: (open: boolean) => void;
+}
+
 export interface AdmiralNavigationOverrides {
   readonly openCommodore?: ((commodoreId: string, options?: { readonly askId?: string | undefined; readonly objectiveId?: string | undefined }) => void) | undefined;
   readonly openObjective?: ((objectiveId: string, commodoreId?: string | null) => void) | undefined;
   readonly openTaskforce?: ((taskforceId: string) => void) | undefined;
+  readonly activityPanel?: AdmiralActivityHostControls | undefined;
 }
 
 export const AdmiralNavigationContext = createContext<AdmiralNavigationOverrides | null>(null);

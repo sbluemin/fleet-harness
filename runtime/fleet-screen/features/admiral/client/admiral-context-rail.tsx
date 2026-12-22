@@ -21,6 +21,7 @@ import { SharedRoutinesPanel } from "../../commodore/client/commodore-routines.j
 import { getT as getCommodoreT } from "../../commodore/client/i18n/index.js";
 import { admiralAccent } from "./admiral-accent.js";
 import { AdmiralAvatar } from "./admiral-avatar.js";
+import { useAdmiralNavigation } from "./admiral-nav-context.js";
 import {
   ADMIRAL_SURFACE_ID,
   getAdmiralModelsCapability,
@@ -163,8 +164,10 @@ const AdmiralContextRail: ContextRailProvider = ({ scope, children }) => {
   const ct = getCommodoreT(language);
   const snap = useAdmiralSnapshot();
   const roster = useAdmiralModelRoster();
+  const nav = useAdmiralNavigation();
+  const hostActivity = nav?.activityPanel;
   const { isDrawer: isDrawerViewport } = useObjectivePanelDrawerMode();
-  const railVisible = isAdmiralRailVisible(snap, isDrawerViewport);
+  const railVisible = hostActivity ? hostActivity.open : isAdmiralRailVisible(snap, isDrawerViewport);
 
   const isAdmiralScope = scope.kind === "surface" && scope.surfaceId === ADMIRAL_SURFACE_ID;
   const state = snap.state;
@@ -228,7 +231,13 @@ const AdmiralContextRail: ContextRailProvider = ({ scope, children }) => {
       badge: attentionCount > 0 ? attentionCount : undefined,
       dot: attentionCount === 0 && (activeTasks > 0 || starState === "working" || starState === "complete"),
       pressed: railVisible,
-      onPress: () => toggleAdmiralRail(isDrawerViewport),
+      onPress: () => {
+        if (hostActivity) {
+          hostActivity.toggle();
+          return;
+        }
+        toggleAdmiralRail(isDrawerViewport);
+      },
       bubbleTitle: activityBubbleTitle,
       bubbleDetail: activityBubbleDetail,
       panelTitle: t("admiral.rail.title"),

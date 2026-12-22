@@ -710,8 +710,14 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded }: 
         ...(coords.speed ? { speed: coords.speed } : {}),
       });
     },
-    panelOpen: railVisible,
-    onSetPanelOpen: (open) => setAdmiralRailOpen(open, isDrawerViewport),
+    panelOpen: nav?.activityPanel ? nav.activityPanel.open : railVisible,
+    onSetPanelOpen: (open) => {
+      if (nav?.activityPanel) {
+        nav.activityPanel.setOpen(open);
+        return;
+      }
+      setAdmiralRailOpen(open, isDrawerViewport);
+    },
     panelCopy: {
       desc: t("admiral.rail.tabsAria"),
       openAction: t("admiral.rail.openToggle"),
@@ -720,7 +726,7 @@ export function AdmiralConversationBody({ language, quickAnswersWhenExpanded }: 
     onSelectClear: () => {
       void clearAdmiralTranscript();
     },
-  }), [roster, coords.model, coords.effort, coords.speed, railVisible, isDrawerViewport, t]);
+  }), [roster, coords.model, coords.effort, coords.speed, nav?.activityPanel, railVisible, isDrawerViewport, t]);
 
   const sendOpenUI = useCallback((text: string) => {
     void sendAdmiralMessage(text, language);
