@@ -88,6 +88,16 @@ function makeCommodoreView(
   };
 }
 
+function reviewObjective(held: readonly string[]) {
+  return {
+    id: "33333333-3333-4333-8333-333333333333", commodoreId: COMMODORE_B, title: "Contrast check", createdAt: 1, updatedAt: held.length ? 1 : 9, boardUpdatedAt: held.length ? 1 : 9,
+    awaitingReview: true, done: null, removed: false, archived: false, commenced: true,
+    hasSession: true, commander: { started: true, sessionName: "review" }, missions: [], members: [], criteria: [], decisions: [], consultations: [], extensions: [], attachments: [], results: [], merged: [],
+    criteriaProposals: held.includes("criteria") ? [{ id: "p", kind: "add", text: "Stay readable" }] : [], followups: [], followupBatches: [], followupHistory: null,
+    personHolds: held.map((target) => ({ id: target, target, reason: "Review it", at: 1 })),
+  };
+}
+
 interface CompanionFixture {
   readonly connection: FakeServerConnection;
   readonly requestedPaths: Array<{ readonly method: string; readonly path: string }>;
@@ -453,6 +463,57 @@ describe("mountCompanionChat (Admiral chat without the main window)", () => {
     expect(checked("full")).toBe("true");
     expect(checked("plan")).toBe("false");
     expect(commands).toEqual([]);
+  });
+
+  it("shows what arrived on a server while the person was looking at another one, reading each thing once", async () => {
+    const requested: string[] = [];
+    let arrived = false;
+    const question = { id: "late", at: 1, reason: "Scope", objectiveId: null, questions: [{ id: "q", text: "Late question?", multiSelect: false, options: [] }] } as unknown as CommodoreAsk;
+    const server = (id: "home" | "lab") => createFakeServerConnection({
+      id, kind: id === "home" ? "home" : "remote", label: id, status: "open", access: "full",
+      onRequest: async (path) => {
+        if (id === "lab") requested.push(path);
+        if (path === "/api/v1/settings/global") return jsonResponse(makeGlobalSettingsState({ experiments: { admiral: true, commodore: true } }));
+        if (path === "/api/v1/admiral/state") {
+          return jsonResponse({
+            enabled: true, star: { state: "idle", activeTasks: 0, attentionCount: 0 }, run: { phase: "idle", totals: {} },
+            tasks: [], routines: [], delegations: [], activity: [], commodores: [],
+          });
+        }
+        if (path === "/api/v1/admiral/transcript") return jsonResponse({ entries: [], clearedThrough: 0, hasMore: false });
+        if (path === "/api/v1/approvals/list") return jsonResponse({ requests: [] });
+        if (path === "/api/v1/commodore/list") {
+          return jsonResponse({ commodores: id === "lab" ? [{ commodoreId: COMMODORE_B, alias: "Beta", label: "Beta", theaters: [] }] : [] });
+        }
+        if (path === "/api/v1/commodore/state") return jsonResponse(makeCommodoreView(COMMODORE_B, "Beta", THEATER_B, arrived ? [question] : []));
+        if (path === "/api/v1/objectives/state") return jsonResponse({ objectives: arrived ? [reviewObjective(["review"])] : [], launch: { available: true } });
+        return jsonResponse({ error: "not_found" }, 404);
+      },
+    });
+    const home = server("home");
+    const { slots } = createFakeScreenSlots({ connections: [home, server("lab")], home, preferred: "home" });
+    act(() => {
+      handle = mountCompanionChat(root, slots, { initialTarget: { open: true, connectionId: "lab" }, onClose: vi.fn(), onOpenMainWindow: vi.fn() });
+    });
+    const ready = () => vi.waitFor(async () => {
+      await flushUi(20);
+      expect(root.querySelector('[data-testid="admiral-mode-plan"]')).toBeTruthy();
+    });
+    await ready();
+    await flushUi(100);
+    act(() => handle!.setTarget({ open: true, connectionId: "home" }));
+    await ready();
+    arrived = true;
+    requested.length = 0;
+    act(() => handle!.setTarget({ open: true, connectionId: "lab" }));
+    await vi.waitFor(async () => {
+      await flushUi(20);
+      expect(root.querySelector('[data-testid="admiral-decision-line"]')?.textContent).toContain("Late question?");
+      expect(root.querySelector("[data-notice-id]")?.textContent).toContain("Contrast check");
+    });
+    await flushUi(100);
+    const twice = requested.filter((path, index) => /^\/api\/v1\/(commodore|objectives|taskforce)\/(state|list)$/.test(path) && requested.indexOf(path) !== index);
+    expect(twice).toEqual([]);
   });
 
   it("neither loses nor repeats what was typed when the server changes, even while it is being sent", async () => {

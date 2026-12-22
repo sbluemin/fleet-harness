@@ -250,6 +250,8 @@ function createCompanionUiStore(theme: CompanionChatTheme, locale: CompanionChat
 interface CompanionSseHub {
   subscribe(channel: string, listener: (payload: unknown) => void): () => void;
   onReconnect(listener: () => void): () => void;
+  /** 다른 서버를 보다가 전에 본 서버로 돌아와 연결됐다. 그동안의 소식은 다시 오지 않는다. */
+  onReturn(listener: () => void): () => void;
   connect(store: ServerStore | null): void;
   dispose(): void;
 }
@@ -264,6 +266,9 @@ function createCompanionSseHub(
 ): CompanionSseHub {
   const channelListeners = new Map<string, Set<(payload: unknown) => void>>();
   const reconnectListeners = new Set<() => void>();
+  const returnListeners = new Set<() => void>();
+  const visited = new WeakSet<ServerStore>();
+  let returning = false;
   let activeStore: ServerStore | null = null;
   let activeStream: ServerEventStream | null = null;
   let streamCleanups: Array<() => void> = [];
@@ -340,7 +345,16 @@ function createCompanionSseHub(
           for (const listener of [...reconnectListeners]) {
             try { listener(); } catch { /* ignore */ }
           }
+        } else if (returning) {
+          // 바꾸는 순간 시작한 목록 읽기와 겹쳐 두 번 읽지 않도록, 전환이 끝난 뒤에 알린다.
+          queueMicrotask(() => {
+            if (disposed || activeStream !== stream) return;
+            for (const listener of [...returnListeners]) {
+              try { listener(); } catch { /* ignore */ }
+            }
+          });
         }
+        returning = false;
         hasOpenedOnce = true;
         return;
       }
@@ -375,6 +389,10 @@ function createCompanionSseHub(
       reconnectListeners.add(listener);
       return () => { reconnectListeners.delete(listener); };
     },
+    onReturn(listener) {
+      returnListeners.add(listener);
+      return () => { returnListeners.delete(listener); };
+    },
     connect(store) {
       if (disposed || store === activeStore) return;
       statusCleanup?.();
@@ -383,6 +401,8 @@ function createCompanionSseHub(
       activeStore = store;
       hasOpenedOnce = false;
       needsReconnectNotify = false;
+      returning = store !== null && visited.has(store);
+      if (store) visited.add(store);
       if (!store) {
         onConnectionState("offline");
         return;
@@ -410,6 +430,7 @@ function createCompanionSseHub(
       activeStore = null;
       channelListeners.clear();
       reconnectListeners.clear();
+      returnListeners.clear();
     },
   };
 }
@@ -904,6 +925,15 @@ export function mountCompanionChat(
     subscribe: (channel: string, onEvent: (payload: unknown) => void) => sseHub.subscribe(channel, onEvent),
     onReconnect: (listener: () => void) => sseHub.onReconnect(listener),
   };
+  // 사령관과 목표는 서버마다 읽은 것을 남겨 둔다. 돌아왔을 때도 다시 읽어야 그동안의 질문과 검토가 보인다.
+  // 제독, 승인, 설정은 서버를 바꿀 때마다 처음부터 읽으므로 여기에 넣지 않는다.
+  const retainedEvents = {
+    subscribe: consoleEvents.subscribe,
+    onReconnect: (listener: () => void) => {
+      const offs = [sseHub.onReconnect(listener), sseHub.onReturn(listener)];
+      return () => { for (const off of offs) off(); };
+    },
+  };
 
   const companionModels = {
     read: (target: ModelRosterTarget) => readModelRoster(target),
@@ -960,7 +990,7 @@ export function mountCompanionChat(
       DecisionCard: CompanionDecisionCard,
     },
     rail: baseCaps.rail,
-    consoleEvents,
+    consoleEvents: retainedEvents,
     consoleState: {
       ...baseCaps.consoleState,
       getTheaters: () => readCommodoreList().flatMap((owner) =>
@@ -1048,7 +1078,7 @@ export function mountCompanionChat(
 
   const objectivesDeps: ObjectivesClientDeps = {
     api: baseCaps.api,
-    consoleEvents,
+    consoleEvents: retainedEvents,
     consoleState: commodoreDeps.consoleState,
     objectiveRecords: baseCaps.objectiveRecords,
     preferences: baseCaps.preferences,
@@ -1071,7 +1101,7 @@ export function mountCompanionChat(
   };
 
   cleanups.push(() => hostSnapshots.clear());
-  cleanups.push(installCommodoreList(consoleEvents));
+  cleanups.push(installCommodoreList(retainedEvents));
   cleanups.push(installCommodoreState(commodoreDeps));
   cleanups.push(installTaskforces(commodoreDeps));
   cleanups.push(connectCommodoreConversation(commodoreDeps.conversation));
