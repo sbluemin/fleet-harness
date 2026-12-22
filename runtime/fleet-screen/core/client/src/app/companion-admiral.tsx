@@ -104,7 +104,7 @@ function CompanionAdmiralStageContent({
   const directAsks = useCompanionDirectAsks();
   const reviews = useCompanionReviews();
   const [cardFocus, setCardFocus] = useState<CompanionCardFocus | null>(null);
-  const showCard = useCallback((id: string) => setCardFocus((current) => ({ id, nonce: (current?.nonce ?? 0) + 1 })), []);
+  const showCard = useCallback((id: string | null) => setCardFocus((current) => ({ id, nonce: (current?.nonce ?? 0) + 1 })), []);
 
   /** 고른 소식을 보여 줬으면 true. 아직 받지 못했거나 그사이 끝났으면 false. */
   const show = ({ kind, id }: CompanionChatNotice): boolean => {
@@ -114,7 +114,9 @@ function CompanionAdmiralStageContent({
       const direct = directAsks.items.find((item) => item.ask.id === askId);
       if (delegated) focusAdmiralAsk(delegated.delegation.id, askId);
       else if (direct) focusAdmiralAsk(directAskDelegationId(direct.commodoreId), askId);
-      return Boolean(delegated ?? direct);
+      if (!delegated && !direct) return false;
+      showCard(null);
+      return true;
     }
     if (kind === "approval") {
       if (approvals.items.some((item) => item.id === id)) {
@@ -123,6 +125,7 @@ function CompanionAdmiralStageContent({
       }
       const launch = document.querySelector<HTMLElement>(`[data-testid="admiral-approval-card-${CSS.escape(id)}"]`);
       if (!launch) return false;
+      showCard(null);
       launch.tabIndex = -1;
       launch.scrollIntoView?.({ block: "nearest" });
       launch.focus({ preventScroll: true });

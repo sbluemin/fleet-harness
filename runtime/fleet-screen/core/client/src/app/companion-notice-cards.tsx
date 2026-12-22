@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   APPROVAL_CHANNEL,
   APPROVAL_LIST_ROUTE,
@@ -150,10 +150,14 @@ const TEXT = {
 } as const;
 
 export interface CompanionCardFocus {
-  /** 승인 요청 id나 목표 id. */
-  readonly id: string;
+  /** 승인 요청 id나 목표 id. null이면 아래쪽 질문·맡기기를 보도록 카드를 접는다. */
+  readonly id: string | null;
   readonly nonce: number;
 }
+
+/** 펼친 질문 카드. 카드 목록과 함께 펴 두면 둘 다 읽을 수 없다. */
+const openQuestion = (root: HTMLElement | null): HTMLElement | null =>
+  root?.parentElement?.querySelector<HTMLElement>('[data-testid="admiral-decision-toggle"][aria-expanded="true"]') ?? null;
 
 /** 제독 이름과 대화 사이의 승인·검토 카드. 자리를 따로 가져 서로 가리지 않는다. */
 export function CompanionNoticeCards({ approvals, onApprovalAnswered, reviews, focus, language, openObjective }: {
@@ -167,14 +171,24 @@ export function CompanionNoticeCards({ approvals, onApprovalAnswered, reviews, f
   const text = TEXT[language === "ko" ? "ko" : "en"];
   const rows = useCommodoreList();
   const [folded, setFolded] = useState(false);
+  const rootRef = useRef<HTMLElement | null>(null);
+  const unfold = (): void => {
+    openQuestion(rootRef.current)?.click();
+    setFolded(false);
+  };
   const listRef = useRef<HTMLDivElement | null>(null);
   const applied = useRef(0);
   const count = approvals.length + reviews.length;
 
   useEffect(() => {
     if (!focus || focus.nonce === applied.current) return;
-    if (folded) {
-      setFolded(false);
+    if (focus.id === null) {
+      applied.current = focus.nonce;
+      setFolded(true);
+      return;
+    }
+    if (folded || openQuestion(rootRef.current)) {
+      unfold();
       return;
     }
     const card = [...listRef.current?.children ?? []].find((node) => (node as HTMLElement).dataset.noticeId === focus.id);
@@ -184,15 +198,29 @@ export function CompanionNoticeCards({ approvals, onApprovalAnswered, reviews, f
     card.focus({ preventScroll: true });
   }, [focus, folded]);
 
-  if (count === 0) return null;
+  const shown = count > 0;
+  // 셸이 재는 독 높이는 독이 아래로 밀리면 작아진다. 카드가 비켜 줄 몫은 독 자체의 키다.
+  useLayoutEffect(() => {
+    const root = rootRef.current;
+    const dock = root?.parentElement?.querySelector<HTMLElement>(".group-chat-dock");
+    if (!shown || !root || !dock || typeof ResizeObserver === "undefined") return undefined;
+    const observer = new ResizeObserver(() => {
+      root.style.setProperty("--companion-dock-height", `${dock.offsetHeight}px`);
+      if (openQuestion(root)) setFolded(true);
+    });
+    observer.observe(dock);
+    return () => observer.disconnect();
+  }, [shown]);
+
+  if (!shown) return null;
   return (
-    <section className="companion-notice-cards" aria-label={text.title} data-folded={folded ? "" : undefined}>
+    <section ref={rootRef} className="companion-notice-cards" aria-label={text.title} data-folded={folded ? "" : undefined}>
       <button
         type="button"
         className="companion-notice-cards-head"
         aria-expanded={!folded}
         aria-label={`${text.title} ${count} — ${folded ? text.unfold : text.fold}`}
-        onClick={() => setFolded((value) => !value)}
+        onClick={() => { if (folded) unfold(); else setFolded(true); }}
       >
         <span>{text.title}</span>
         <span className="companion-notice-cards-count">{count}</span>

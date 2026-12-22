@@ -243,9 +243,10 @@
   flex: 0 1 auto;
   display: flex;
   flex-direction: column;
-  min-height: 0;
-  max-height: calc(var(--conversation-overlay-top, 0px) + 46%);
-  padding: var(--conversation-overlay-top, 0px) var(--space-3) var(--space-1);
+  /* 아래 입력창·질문·맡기기가 먼저다. 그 자리가 커지면 카드 목록이 줄고, 접은 줄은 늘 남는다. */
+  min-height: calc(var(--conversation-overlay-top, 0px) + 28px);
+  max-height: min(calc(var(--conversation-overlay-top, 0px) + 46%), calc(100% - var(--companion-dock-height, 0px) - 28px));
+  padding: var(--conversation-overlay-top, 0px) 20px var(--space-1);
   box-sizing: border-box;
 }
 
@@ -253,6 +254,16 @@
   --conversation-overlay-top: 0px;
   flex: 1 1 0;
   height: auto;
+}
+
+/* 접은 줄이 차지한 만큼 질문 카드를 줄여, 기본 크기에서도 입력창이 잘리지 않는다. */
+.companion-notice-cards ~ .admiral-conversation-shell .commodore-decision-card:has(.group-card-questions) {
+  max-height: max(96px, calc(var(--decision-cap, 40vh) - 28px));
+}
+
+/* 낮은 창에서는 카드와 맡기기를 함께 펴 둘 자리가 없다. 카드를 접으면 맡기기가 나온다. */
+@media (max-height: 560px) {
+  .companion-notice-cards:not([data-folded]) ~ .admiral-conversation-shell .admiral-approval-deck { display: none; }
 }
 
 .companion-notice-cards-head {

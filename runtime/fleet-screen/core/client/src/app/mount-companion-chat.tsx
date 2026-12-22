@@ -879,6 +879,12 @@ export function mountCompanionChat(
   setDeviceLocale(initialLocale, storage);
   applyCompanionChatTheme(initialTheme, initialLocale);
 
+  // 서버 설정을 읽으면 그 서버 콘솔의 테마가 문서에 적힌다. 이 창은 데스크톱의 테마를 따른다.
+  cleanups.push(subscribeGlobalSettings(() => {
+    const { theme, locale } = uiStore.get();
+    if (document.documentElement.dataset.theme !== theme) applyCompanionChatTheme(theme, locale);
+  }));
+
   const baseCaps = createClientCapabilities(() => undefined, activeServerController);
   const consoleEvents = {
     subscribe: (channel: string, onEvent: (payload: unknown) => void) => sseHub.subscribe(channel, onEvent),
