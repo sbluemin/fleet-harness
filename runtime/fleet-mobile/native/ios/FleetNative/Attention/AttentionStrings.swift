@@ -144,6 +144,10 @@ struct AttentionStrings: Sendable, Equatable {
 
   // MARK: - Commodore Question Card
 
+  var returnToList: String { isKorean ? "목록으로" : "Back to list" }
+  var submitFailure: String { isKorean ? "전송을 확인하지 못했어요. 다시 시도해 주세요." : "Couldn’t confirm your response. Please try again." }
+  var fillPrevious: String { isKorean ? "이전 답 채우기" : "Use previous answer" }
+  var previousAnswer: String { isKorean ? "이전 답" : "Previous answer" }
   var questionCardTitle: String { isKorean ? "확인 질문" : "Question" }
   var questionReasonLabel: String { isKorean ? "질문 배경" : "Reason" }
   var questionMultiHint: String { isKorean ? "복수 선택 (최대 4개)" : "Select up to 4" }

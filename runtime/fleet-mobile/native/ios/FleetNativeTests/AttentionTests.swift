@@ -18,7 +18,7 @@ final class AttentionTests: XCTestCase {
     let projection = AttentionProjection(items: items, objectives: [board.withWaitingSessions(["member"])],
       commodores: [owner], now: 1, english: true)
     XCTAssertEqual(projection.rows.map(\.destination), [
-      .approvals, .information(ownerId: owner.id, objectiveId: board.id), .question(ownerId: owner.id, askId: ask.id)
+      .approvals, .question(ownerId: owner.id, askId: ask.id), .information(ownerId: owner.id, objectiveId: board.id)
     ])
     XCTAssertEqual(projection.rows(for: owner.id).first?.title, board.title)
     XCTAssertEqual(projection.rows.first?.approvalOwnerId, owner.id)
@@ -26,8 +26,8 @@ final class AttentionTests: XCTestCase {
     let expired = AttentionProjection(items: items, objectives: [board.withWaitingSessions(["member"])],
       commodores: [owner], now: 50, english: true)
     XCTAssertEqual(expired.rows.map(\.destination), [
-      .commander(ownerId: owner.id, objectiveId: board.id), .information(ownerId: owner.id, objectiveId: board.id),
-      .question(ownerId: owner.id, askId: ask.id)
+      .question(ownerId: owner.id, askId: ask.id), .information(ownerId: owner.id, objectiveId: board.id),
+      .commander(ownerId: owner.id, objectiveId: board.id)
     ])
     XCTAssertTrue(expired.selections.isEmpty)
     XCTAssertTrue(AttentionProjection(items: items, objectives: [board], commodores: [], now: 1, english: true).rows.isEmpty)
@@ -49,9 +49,135 @@ final class AttentionTests: XCTestCase {
     ])
     XCTAssertTrue(feed.rows(ownerId: "cmd-2", now: 1, english: false).isEmpty)
     let home = MobileHomeStateStore()
-    home.openHomeAttention(rows: rows)
+    home.openHomeAttention(rows: rows) { _ in XCTFail("Expected list") }
     XCTAssertTrue(home.isAttentionListOpen)
     XCTAssertFalse(home.isApprovalPanelOpen)
+  }
+
+  func testQueueRetainsListAcrossFailuresExternalRemovalAndGuardedWraparound() throws {
+    let owner = CommodoreSummary(commodoreId: "cmd-1", alias: nil, label: "Owner", theaters: [], active: true,
+      run: CommodoreRunStatus(phase: "turn", step: nil, reason: nil, nextWakeAt: nil), last: nil)
+    let scope = Self.makeScope()
+    func projection(_ ids: [String], revision: Int64 = 1) -> AttentionProjection {
+      let items = ids.map { id in
+        let request = Self.makeAskRequest(id: id, ownerId: owner.id)
+        return AttentionItemState(selection: .init(scope: scope, request: request, revision: revision),
+                                  phase: .ready, canSubmit: true)
+      }
+      return AttentionProjection(items: items, objectives: [], commodores: [owner], now: 1, english: true)
+    }
+    let initial = projection(["c", "b", "a"])
+    let home = MobileHomeStateStore()
+    let single = projection(["a"])
+    var opened: AttentionRow?
+    home.openHomeAttention(rows: single.rows) { opened = $0 }
+    XCTAssertEqual(opened?.destination, .question(ownerId: owner.id, askId: "a"))
+    XCTAssertFalse(home.isAttentionListOpen)
+    home.openAttentionList(from: .more)
+    home.attentionQueue = try XCTUnwrap(AttentionQueue(row: initial.rows[2], projection: initial))
+    let first = try XCTUnwrap(home.attentionQueue?.selection)
+    XCTAssertEqual(first.request.id, "c")
+    home.attentionQueue?.draft.selected["q1"] = ["opt-1"]
+    home.attentionQueue?.draft.texts["q1"] = "Please verify"
+    XCTAssertEqual(home.attentionQueue?.start(first), true)
+    let remaining = projection(["a", "b"])
+    XCTAssertEqual(home.attentionQueue?.reconcile(remaining), .stay)
+    XCTAssertEqual(home.attentionQueue?.selection, first)
+    let retry = projection(["a", "b", "c"], revision: 2)
+    XCTAssertEqual(home.attentionQueue?.reconcile(retry, result: .uncertain(reason: nil)), .stay)
+    XCTAssertEqual(home.attentionQueue?.failed, true)
+    XCTAssertEqual(home.attentionQueue?.draft.selected["q1"], ["opt-1"])
+    XCTAssertEqual(home.attentionQueue?.draft.texts["q1"], "Please verify")
+    XCTAssertEqual(home.attentionQueue?.start(first), false)
+    XCTAssertEqual(home.attentionQueue?.start(retry.questions[2]), true)
+    XCTAssertEqual(home.attentionQueue?.reconcile(remaining,
+      result: .conflictOrNotFound(status: 409, outcome: .answered)), .advance(remaining.rows[0]))
+    XCTAssertTrue(home.attentionQueue?.draft.texts.isEmpty == true)
+    XCTAssertTrue(home.attentionQueue?.draft.selected.isEmpty == true)
+    let token = try XCTUnwrap(home.attentionQueue?.guardToken)
+    XCTAssertGreaterThanOrEqual(AttentionQueue.guardDuration, .milliseconds(500))
+    XCTAssertEqual(home.attentionQueue?.start(remaining.questions[0]), false)
+    let last = projection(["b"])
+    XCTAssertEqual(home.attentionQueue?.reconcile(last), .advance(last.rows[0]))
+    home.attentionQueue?.unlock(token)
+    XCTAssertEqual(home.attentionQueue?.start(last.questions[0]), false)
+    let finalToken = try XCTUnwrap(home.attentionQueue?.guardToken)
+    home.attentionQueue?.unlock(finalToken)
+    XCTAssertEqual(home.attentionQueue?.start(last.questions[0]), true)
+    XCTAssertEqual(home.attentionQueue?.reconcile(projection([]), result: .accepted(.answered)), .finish)
+    home.returnToAttentionList()
+    XCTAssertTrue(home.isAttentionListOpen)
+    XCTAssertEqual(home.attentionReturnOrigin, .more)
+    XCTAssertNil(home.attentionQueue)
+  }
+
+  func testSharedCountsAndDecisionOrderIncludeOverdueOnlyInFlow() {
+    func owner(_ phase: String) -> CommodoreSummary {
+      CommodoreSummary(commodoreId: "cmd-1", alias: nil, label: "Owner", theaters: [], active: true,
+        run: CommodoreRunStatus(phase: phase, step: nil, reason: nil, nextWakeAt: nil), last: nil)
+    }
+    func objective(_ id: String, due: String? = nil, review: Bool = false, hold: Bool = false) -> MobileHomeActiveObjective {
+      MobileHomeActiveObjective(id: id, commodoreId: "cmd-1", commodoreName: "Owner", title: id, tone: .running,
+        progress: nil, activityAt: 0, waitingParticipant: id == "wait" ? id : nil,
+        needsReview: review, dueDate: due, hasPersonHold: hold)
+    }
+    let boards = [objective("obj-1"), objective("wait"), objective("late", due: "1969-01-01"),
+      objective("review", due: "1969-02-01", review: true), objective("hold", review: true, hold: true)]
+    func ask(_ id: String, at: Int64) -> AttentionRequest {
+      var value = Self.makeAskRequest(id: id, ownerId: "cmd-1")
+      value.askAt = at
+      return value
+    }
+    let desc = AttentionRequest.Payload.description(proposerId: "cmd-1", before: "", after: "new", replaced: false)
+    let requests = [AttentionRequest(id: "d2", ownerId: "cmd-1", payload: desc),
+      Self.makeComputerRequest(id: "later", expiresAt: 80), ask("a", at: 20), ask("b", at: 10),
+      AttentionRequest(id: "d1", ownerId: "cmd-1", payload: desc), Self.makeComputerRequest(id: "first", expiresAt: 50)]
+    let items = requests.map { AttentionItemState(selection: .init(scope: Self.makeScope(), request: $0, revision: 1),
+      phase: .ready, canSubmit: true) }
+    let cache = AttentionProjectionCache()
+    func snapshot(_ now: Int64) -> AttentionProjection {
+      cache.projection(items: items, objectives: boards, commodores: [owner("turn")], now: now, english: true)
+    }
+    let initial = snapshot(1)
+    XCTAssertEqual(initial.selections.map(\.request.id), ["first", "later", "d2", "d1"])
+    XCTAssertEqual(initial.rows.map(\.id), ["approval:first", "approval:later", "approval:d2", "approval:d1",
+      "plugin:commodore:cmd-1:b", "plugin:commodore:cmd-1:a", "plugin:objectives:hold", "plugin:objectives:review", "op:wait"])
+    XCTAssertEqual(initial.counts, AttentionCountsSnapshot(total: 9, flowAttention: 5, approvalsOnly: 4,
+      byOwnerId: ["cmd-1": 9], hasUrgent: true))
+    XCTAssertEqual(initial.counts.moreTab(summaryVisible: true), 0)
+    XCTAssertEqual(initial.counts.moreTab(summaryVisible: false), 9)
+    XCTAssertEqual(initial.counts.avatarState(for: owner("turn")), "decision")
+    XCTAssertEqual(initial.counts.avatarState(for: owner("retrying")), "error")
+    XCTAssertTrue(snapshot(49) === initial)
+    XCTAssertEqual(snapshot(50).counts.total, 8)
+    XCTAssertFalse(snapshot(80).counts.hasUrgent)
+  }
+
+  func testApprovalPanelConsumesOutsideTapsAndAllowsExplicitDismissal() {
+    let home = MobileHomeStateStore()
+    home.openApprovalPanel()
+    let panel = AttentionApprovalPanelView(selections: [], onDecision: { _, _ in XCTFail("Unexpected decision") },
+      onClose: home.closeApprovalPanel)
+    panel.dismiss(.outsideTap)
+    XCTAssertTrue(home.isApprovalPanelOpen)
+    panel.dismiss(.escape)
+    XCTAssertFalse(home.isApprovalPanelOpen)
+    home.openApprovalPanel()
+    panel.dismiss(.closeButton)
+    XCTAssertFalse(home.isApprovalPanelOpen)
+  }
+
+  func testWordDiffPreservesSpacingAndBoundsLongDescriptions() {
+    let diff = ApprovalDiff(before: "A  red car", after: "A  blue car")
+    XCTAssertEqual(diff.before.filter(\.changed).map(\.text), ["red"])
+    XCTAssertEqual(diff.after.filter(\.changed).map(\.text), ["blue"])
+    XCTAssertEqual(diff.after.map(\.text).joined(), "A  blue car")
+    let prefix = String(repeating: "단어 ", count: 250)
+    let coarse = ApprovalDiff(before: prefix + "이전 끝", after: prefix + "이후 끝")
+    XCTAssertEqual(coarse.before.filter(\.changed).map(\.text), ["이전"])
+    XCTAssertEqual(coarse.after.filter(\.changed).map(\.text), ["이후"])
+    XCTAssertEqual(AttentionComputerCardView.holdSeconds, 240)
+    XCTAssertEqual(AttentionComputerCardView.lowThresholdSeconds, 30)
   }
 
   // MARK: - 1. Cross-Window Lock & Distinct Request Isolation

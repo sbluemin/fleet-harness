@@ -3,19 +3,30 @@ import SwiftUI
 // MARK: - Home Summary
 
 struct AttentionHomeSummaryView: View {
+  @Environment(\.attentionCounts) private var counts
   let rows: [AttentionRow]
   var strings: AttentionStrings = .current
   let onOpenAll: () -> Void
 
   var body: some View {
-    let deadline = rows.compactMap(\.expiresAt).min()
+    let deadline = rows.first?.expiresAt
     Button(action: onOpenAll) {
       HStack(spacing: 10) {
         Image(systemName: "bell.badge")
           .foregroundStyle(FleetPalette.warn)
-        Text(strings.needsAttention)
-          .font(.subheadline.weight(.semibold))
-        AttentionCountBadge(count: rows.count, strings: strings)
+        VStack(alignment: .leading, spacing: 4) {
+          HStack {
+            Text(strings.needsAttention).font(.subheadline.weight(.semibold))
+            AttentionCountBadge(count: counts.total, strings: strings)
+          }
+          if let first = rows.first {
+            Text([first.kind, first.title, first.detail].compactMap { $0 }.joined(separator: " · "))
+              .font(.footnote)
+              .lineLimit(2)
+              .foregroundStyle(FleetPalette.secondary)
+              .multilineTextAlignment(.leading)
+          }
+        }
         Spacer()
         if let deadline {
           AttentionClockScope(active: true, overrideNowMs: nil) { now in
@@ -34,6 +45,33 @@ struct AttentionHomeSummaryView: View {
     }
     .buttonStyle(AttentionPressScaleStyle())
     .accessibilityIdentifier("attentionPhoneHomeSummary")
+  }
+}
+
+struct AttentionInlineList: View {
+  let projection: AttentionProjection
+  let avatarBook: [String: MongleLook]
+  let onSelect: (AttentionRow) -> Void
+  let onOpenAll: () -> Void
+
+  var body: some View {
+    VStack(spacing: 0) {
+      HStack {
+        Text(AttentionStrings.current.needsAttention).font(.headline)
+        AttentionCountBadge(count: projection.counts.total)
+        Spacer()
+        Button(AttentionStrings.current.seeAll, action: onOpenAll).frame(minHeight: 44)
+      }
+      .padding(.horizontal, 14)
+      AttentionClockScope(active: projection.counts.hasUrgent, overrideNowMs: nil) { now in
+        ForEach(projection.rows.prefix(5)) { row in
+          Divider().padding(.leading, 14)
+          AttentionRowButton(row: row, owner: row.ownerId.flatMap { projection.owners[$0] },
+            avatarBook: avatarBook, nowMs: now, strings: .current, action: { onSelect(row) })
+        }
+      }
+    }
+    .background(AttentionPalette.elevatedSurface, in: RoundedRectangle(cornerRadius: 18))
   }
 }
 
@@ -90,7 +128,7 @@ struct AttentionFullListView: View {
                 ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
                   AttentionRowButton(
                     row: row,
-                    owner: (row.destination.attentionOwnerId ?? row.approvalOwnerId).flatMap { owners[$0] },
+                    owner: row.ownerId.flatMap { owners[$0] },
                     avatarBook: avatarBook,
                     nowMs: currentNowMs,
                     strings: strings,

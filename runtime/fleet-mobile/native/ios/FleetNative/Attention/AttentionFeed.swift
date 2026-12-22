@@ -60,16 +60,16 @@ struct AttentionFeed {
       rows.append(AttentionRow(id: key, title: english ? "Commodore description change" : "사령관 설명 변경",
         detail: review, expiresAt: nil, destination: .approvals, approvalOwnerId: request.ownerId))
     }
+    for entry in entries where ownerId == nil || entry.ownerId == ownerId {
+      let key = "plugin:\(entry.entryId):\(entry.itemId)"
+      guard seen.insert(key).inserted else { continue }
+      rows.append(AttentionRow(id: key, title: entry.title, detail: entry.detail, expiresAt: nil, destination: entry.destination, kind: entry.kind))
+    }
     for item in objectives where ownerId == nil || item.ownerId == ownerId {
       let key = "op:\(item.id)"
       guard item.wait != nil, !objectivesWithComputerRequests.contains(item.id), seen.insert(key).inserted else { continue }
       rows.append(AttentionRow(id: key, title: item.title, detail: english ? "Waiting for input" : "입력 대기",
         expiresAt: nil, destination: item.destination))
-    }
-    for entry in entries where ownerId == nil || entry.ownerId == ownerId {
-      let key = "plugin:\(entry.entryId):\(entry.itemId)"
-      guard seen.insert(key).inserted else { continue }
-      rows.append(AttentionRow(id: key, title: entry.title, detail: entry.detail, expiresAt: nil, destination: entry.destination, kind: entry.kind))
     }
     return rows
   }
@@ -95,6 +95,10 @@ struct AttentionBannerState {
     } else {
       request = now < hideAt ? eligible.first(where: { $0.id == request?.id }) : nil
     }
+  }
+
+  func visibleRequest(handoffVisible: Bool, now: Int64) -> AttentionRequest? {
+    !handoffVisible && now < hideAt ? request : nil
   }
 
   mutating func dismiss(id: String) {

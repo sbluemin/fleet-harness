@@ -26,10 +26,46 @@ final class AttentionSessionBridgeTests: XCTestCase {
     XCTAssertEqual(projection.rows.map(\.id), ["approval:req-1"])
     XCTAssertEqual(projection.selections.map(\.request.id), ["req-1"])
     let home = MobileHomeStateStore()
-    home.openHomeAttention(rows: projection.rows)
+    home.openHomeAttention(rows: projection.rows) { _ in XCTFail("Expected direct approval panel") }
     XCTAssertTrue(home.isApprovalPanelOpen)
     XCTAssertFalse(home.isAttentionListOpen)
     XCTAssertEqual(home.activeTab, .home)
+  }
+
+  func testHumanEvidenceRemapsOptionsWithoutOverwritingDraftOrIgnoringConflicts() throws {
+    func previous(id: String, selected: String) -> [String: Any] {
+      ["id": id, "at": 1, "reason": "Previous release", "objectiveId": "obj",
+       "questions": [["id": "old", "text": "Ship?", "multiSelect": false,
+                      "options": [["id": "no", "label": "No"], ["id": "yes", "label": "Yes", "description": "Now"]]]],
+       "settled": ["by": "human", "at": 2, "outcome": "answered",
+                   "answers": [["questionId": "old", "selectedOptionIds": [selected], "text": ""]]]]
+    }
+    func question(citation: Any, extra: [[String: Any]] = [], description: String = "Now") throws -> AttentionQuestion {
+      let current: [String: Any] = ["id": "new", "at": 3, "reason": "", "objectiveId": "obj",
+        "questions": [["id": "fresh", "text": "Ship?", "multiSelect": false, "previousAskId": citation,
+                       "options": [["id": "a", "label": "Yes", "description": description], ["id": "b", "label": "No"]]]]]
+      let asks = [previous(id: "source", selected: "yes"), current] + extra
+      let data = try JSONSerialization.data(withJSONObject: ["commodoreId": "owner", "state": ["asks": asks]])
+      let requests = try AttentionWire.questions(data, ownerId: "owner")
+      guard case let .ask(_, questions) = try XCTUnwrap(requests.first).payload else { throw AttentionWire.Invalid.invalidDecision }
+      return try XCTUnwrap(questions.first)
+    }
+    let matched = try question(citation: "source")
+    XCTAssertEqual(matched.evidence?.selected, ["a"])
+    let draft = AttentionQuestionDraft()
+    draft.fill([matched])
+    XCTAssertEqual(draft.selected["fresh"], ["a"])
+    draft.selected["fresh"] = []
+    draft.fill([matched])
+    XCTAssertEqual(draft.selected["fresh"], [])
+    draft.selected.removeAll()
+    draft.texts["fresh"] = "Wait for review"
+    draft.fill([matched])
+    XCTAssertNil(draft.selected["fresh"])
+    XCTAssertEqual(draft.texts["fresh"], "Wait for review")
+    XCTAssertNil(try question(citation: NSNull()).evidence)
+    XCTAssertNil(try question(citation: "source", description: "Later").evidence)
+    XCTAssertNil(try question(citation: "source", extra: [previous(id: "other", selected: "no")]).evidence)
   }
 
   // MARK: - 1. Single Hub Events, Late Objective Owners, Initial Roster Owners, approvalsReady & Reconnect

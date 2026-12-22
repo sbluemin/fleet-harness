@@ -42,7 +42,7 @@ struct MobileHomeFeedView<Avatar: View>: View {
   private var maxSummaryItems: Int { 3 }
 
   private var activeObjectivesByCommodore: [String: [MobileHomeActiveObjective]] {
-    Dictionary(grouping: activeObjectives.runningFirst, by: \.commodoreId)
+    Dictionary(grouping: activeObjectives, by: \.commodoreId)
   }
 
   var body: some View {
@@ -884,7 +884,8 @@ struct MobileHomeSplitOverviewView<Avatar: View>: View {
   let onRetryObjectives: () -> Void
   var onOpenObjectives: (() -> Void)? = nil
   var onOpenObjective: ((MobileHomeActiveObjective) -> Void)? = nil
-  var attentionRows: [AttentionRow] = []
+  var attentionProjection: AttentionProjection?
+  var onSelectAttention: ((AttentionRow) -> Void)?
   var onOpenAllAttention: (() -> Void)? = nil
   var taskForces: [TaskForceSummary] = []
   var taskForceGeneration: UUID = UUID()
@@ -894,7 +895,7 @@ struct MobileHomeSplitOverviewView<Avatar: View>: View {
 
   private var attentionCommodores: [CommodoreSummary] {
     commodores.filter { item in
-      item.run.phase == "error" || item.run.phase == "retrying"
+      item.run.phase == "error" || item.run.phase == "retrying" || attentionProjection?.counts.byOwnerId[item.id] != nil
     }
   }
 
@@ -934,12 +935,10 @@ struct MobileHomeSplitOverviewView<Avatar: View>: View {
 
       ScrollView {
         VStack(alignment: .leading, spacing: 28) {
-          if !attentionRows.isEmpty,
-             let onOpenAllAttention {
-            AttentionHomeSummaryView(
-              rows: attentionRows,
-              onOpenAll: onOpenAllAttention
-            )
+          if let projection = attentionProjection, projection.counts.total > 0,
+             let onSelectAttention, let onOpenAllAttention {
+            AttentionInlineList(projection: projection, avatarBook: avatarBook,
+              onSelect: onSelectAttention, onOpenAll: onOpenAllAttention)
           }
 
           overviewSection(
@@ -1063,7 +1062,7 @@ struct MobileHomeSplitOverviewView<Avatar: View>: View {
             .accessibilityIdentifier("mobileHomeSplitObjectivesEmpty")
         } else {
           VStack(spacing: 6) {
-            ForEach(items.runningFirst) { item in
+            ForEach(items) { item in
               activeObjectiveRow(item)
             }
           }

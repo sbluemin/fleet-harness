@@ -74,6 +74,7 @@ private struct DrawerAvatarPlayback: ViewModifier {
 // MARK: - Left Glass Drawer
 
 struct MobileHomeGlassDrawerView<Avatar: View>: View {
+  @Environment(\.attentionCounts) private var counts
   let presence: PresenceDeviceListTracker
   let activeTab: MobileHomeTab
   let commodores: [CommodoreSummary]
@@ -141,7 +142,7 @@ struct MobileHomeGlassDrawerView<Avatar: View>: View {
           let title = FleetAppLanguage.isKorean ? "플로우" : "Flow"
           MobileHomeChromeButton(
             action: onOpenFlow,
-            drawer: .init(identifier: "mobileHomeDrawerFlow", label: title, onEscape: onClose)
+            drawer: .init(identifier: "mobileHomeDrawerFlow", label: title.withAttentionCount(counts.flowAttention), onEscape: onClose)
           ) {
             HStack(spacing: 14) {
               Image(systemName: "rectangle.3.group")
@@ -149,6 +150,7 @@ struct MobileHomeGlassDrawerView<Avatar: View>: View {
                 .frame(width: 24)
               Text(title).fleetFont(.title3, weight: .semibold)
               Spacer(minLength: 0)
+              AttentionCountBadge(count: counts.flowAttention)
             }
             .foregroundStyle(FleetPalette.text)
             .padding(.horizontal, 10)
@@ -240,6 +242,7 @@ struct MobileHomeGlassDrawerView<Avatar: View>: View {
 
               LazyVStack(spacing: 2) {
                 ForEach(commodores) { commodore in
+                  let count = counts.byOwnerId[commodore.id, default: 0]
                   let isSelected = selectedTaskForceId == nil && selectedCommodoreId == commodore.commodoreId
                   Button {
                     onSelectCommodore(commodore)
@@ -259,6 +262,7 @@ struct MobileHomeGlassDrawerView<Avatar: View>: View {
 
                       Spacer(minLength: 8)
 
+                      AttentionCountBadge(count: count)
                       if isSelected {
                         Circle()
                           .fill(Color.primary)
@@ -277,7 +281,7 @@ struct MobileHomeGlassDrawerView<Avatar: View>: View {
                   }
                   .buttonStyle(MobileHomeRowPressStyle())
                   .padding(.horizontal, 10)
-                  .accessibilityLabel(commodore.displayName)
+                  .accessibilityLabel(commodore.displayName.withAttentionCount(count))
                   .accessibilityHint(FleetAppLanguage.isKorean ? "대화를 엽니다" : "Opens conversation")
                   .accessibilityAction(.escape, onClose)
                   .accessibilityAddTraits(isSelected ? [.isSelected] : [])
@@ -410,11 +414,12 @@ struct MobileHomeGlassDrawerView<Avatar: View>: View {
 
   private func drawerPrimaryRow(tab: MobileHomeTab) -> some View {
     let isActive = activeTab == tab
+    let count = tab == .more ? counts.approvalsOnly : 0
     return MobileHomeChromeButton(
       action: { onSelectTab(tab) },
       drawer: .init(
         identifier: "mobileHomeDrawerNav_\(tab.rawValue)",
-        label: tab.koreanTitle,
+        label: tab.koreanTitle.withAttentionCount(count),
         isSelected: isActive,
         headerFocus: tab == .home ? accessibilityFocus : nil,
         onEscape: onClose
@@ -431,6 +436,7 @@ struct MobileHomeGlassDrawerView<Avatar: View>: View {
           .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
 
         Spacer(minLength: 0)
+        AttentionCountBadge(count: count)
       }
       .foregroundStyle(FleetPalette.text)
       .padding(.horizontal, 10)

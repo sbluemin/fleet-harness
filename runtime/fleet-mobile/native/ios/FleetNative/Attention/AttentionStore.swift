@@ -664,15 +664,9 @@ final class AttentionStore: ObservableObject {
 
     case let .conflictOrNotFound(status, serverOutcome):
       terminalOutcomes[key] = serverOutcome
-      if selection.request.kind == .ask {
-        // Prevent any resend of a terminated/missing question in this session.
-        sessionTombstones.insert(lockKey)
-      }
-      if var entry = entries[key] {
-        entry.phase = serverOutcome == .unknown ? .reconciling : .resolved(serverOutcome)
-        entry.revision = mintRevision()
-        entries[key] = entry
-      }
+      // A terminal answer response supersedes both snapshots, including late usage events.
+      sessionTombstones.insert(lockKey)
+      removeCompletedEntry(key: key, ownerId: selection.request.ownerId)
       publishItems()
       triggerPostFailureReconcile(for: selection, generation: startedGeneration, terminatedAsk: true)
       return .conflictOrNotFound(status: status, outcome: serverOutcome)
