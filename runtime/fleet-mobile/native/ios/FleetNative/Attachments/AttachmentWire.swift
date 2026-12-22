@@ -25,14 +25,14 @@ enum AttachmentEndpoint: Equatable, Sendable {
       return "/api/v1/agent/attachments/\(encoded)"
     case .preview(let target):
       switch target {
-      case .commodore(let commodoreId, let messageId, let attachmentId):
+      case .commodore(let commodoreId, let messageId, let attachmentId, let poster):
         var components = URLComponents()
         components.path = "/api/v1/commodore/attachment"
         components.queryItems = [
           URLQueryItem(name: "commodoreId", value: commodoreId),
           URLQueryItem(name: "messageId", value: messageId),
           URLQueryItem(name: "attachmentId", value: attachmentId),
-        ]
+        ] + (poster ? [URLQueryItem(name: "poster", value: "1")] : [])
         return components.string ?? "/api/v1/commodore/attachment"
       case .agent(let attachmentId):
         let encoded = AttachmentWire.encodePathSegment(attachmentId)

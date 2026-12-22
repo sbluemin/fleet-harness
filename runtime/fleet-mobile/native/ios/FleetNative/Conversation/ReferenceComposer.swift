@@ -15,7 +15,44 @@ final class ReferenceEditorState: ObservableObject {
   fileprivate var apply: ((ComposerDocument, Int) -> Void)?
   fileprivate var snapshot: (() -> ComposerDocument)?
 
+  /// Only a Commodore conversation has `/` commands. A room keeps the slash as text.
+  var allowsCommands = false
+  /// Restored on the first render and reported on every change, so a draft keeps its caret.
+  var selection: NSRange?
+  var onSelectionChange: ((NSRange) -> Void)?
+  fileprivate var wantsFocus = false
+
   func dismiss() { token = nil }
+
+  /// Puts the caret after text that was filled in from outside the editor.
+  func focusAtEnd() {
+    wantsFocus = true
+    DispatchQueue.main.async { [weak self] in self?.focusIfPossible() }
+  }
+
+  fileprivate func focusIfPossible() {
+    guard wantsFocus, let view, view.window != nil else { return }
+    wantsFocus = false
+    if view.markedTextRange == nil {
+      view.selectedRange = NSRange(location: view.textStorage.length, length: 0)
+    }
+    view.becomeFirstResponder()
+  }
+
+  fileprivate func report(_ range: NSRange) {
+    guard selection != range else { return }
+    selection = range
+    onSelectionChange?(range)
+  }
+
+  /// Removes the typed `@query` or `/command` after its row ran an action instead of inserting a chip.
+  func consumeToken() {
+    guard let view, var document = snapshot?(), let token,
+          token == document.token(at: view.selectedRange, commands: allowsCommands) else { return }
+    if view.markedTextRange != nil { view.unmarkText() }
+    let caret = document.replace(token.range, with: "")
+    apply?(document, caret)
+  }
 
   func startReference() {
     guard let view, var document = snapshot?() else { return }
@@ -34,7 +71,9 @@ final class ReferenceEditorState: ObservableObject {
 
   func select(_ candidate: ComposerCandidate) {
     guard let view, var document = snapshot?(), let token,
-          token == document.token(at: view.selectedRange), !document.ids.contains(candidate.id) else { return }
+          token == document.token(at: view.selectedRange, commands: allowsCommands),
+          !document.ids.contains(candidate.id),
+          candidate.reference.map(document.canInsert) ?? true else { return }
     // An explicit selection replaces the active query, including its marked syllable.
     if view.markedTextRange != nil { view.unmarkText() }
     let caret = document.insert(candidate, replacing: token)
@@ -50,6 +89,96 @@ final class ReferenceEditorState: ObservableObject {
   }
 }
 
+/// One row of the floating list above a composer.
+struct ComposerDeckItem: Identifiable {
+  let id: String
+  let label: String
+  var detail: String? = nil
+  var value: String? = nil
+  var indented = false
+  var enabled = true
+  var checked = false
+  var opensMore = false
+  let icon: AnyView
+  let action: () -> Void
+}
+
+struct ComposerDeckSection: Identifiable {
+  let id: String
+  var title: String? = nil
+  var hint: String? = nil
+  var items: [ComposerDeckItem]
+}
+
+/// The one deck both composers open for `@` and `/`.
+struct ComposerDeckView: View {
+  let sections: [ComposerDeckSection]
+  var maxHeight: CGFloat = 184
+
+  private static let rowHeight: CGFloat = 46
+  private static let titleHeight: CGFloat = 30
+
+  private var contentHeight: CGFloat {
+    sections.reduce(0) { height, section in
+      height + CGFloat(section.items.count) * Self.rowHeight + (section.title == nil ? 0 : Self.titleHeight)
+    }
+  }
+
+  var body: some View {
+    ScrollView {
+      LazyVStack(alignment: .leading, spacing: 0) {
+        ForEach(sections) { section in
+          if let title = section.title {
+            HStack(spacing: 8) {
+              Text(title).accessibilityAddTraits(.isHeader)
+              Spacer(minLength: 8)
+              if let hint = section.hint { Text(hint).lineLimit(1) }
+            }
+            .fleetFont(.caption1, weight: .medium)
+            .foregroundStyle(FleetPalette.secondary)
+            .padding(.horizontal, 14).padding(.top, 4)
+            .frame(minHeight: Self.titleHeight)
+          }
+          ForEach(section.items) { row($0) }
+        }
+      }
+    }
+    .frame(height: min(maxHeight, contentHeight))
+    .scrollBounceBehavior(.basedOnSize)
+    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18))
+    .clipShape(RoundedRectangle(cornerRadius: 18))
+    .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(.secondary.opacity(0.2)))
+  }
+
+  private func row(_ item: ComposerDeckItem) -> some View {
+    Button(action: item.action) {
+      HStack(spacing: 10) {
+        item.icon
+        Text(item.label).font(.subheadline.weight(.medium)).lineLimit(1).layoutPriority(1)
+        if let detail = item.detail, !detail.isEmpty {
+          Text(detail).font(.footnote).foregroundStyle(FleetPalette.secondary).lineLimit(1)
+        }
+        Spacer(minLength: 4)
+        if let value = item.value, !value.isEmpty {
+          Text(value).font(.footnote).foregroundStyle(FleetPalette.secondary).lineLimit(1)
+        }
+        if item.checked {
+          Image(systemName: "checkmark").font(.footnote.weight(.semibold)).foregroundStyle(FleetPalette.aurora)
+        } else if item.opensMore {
+          Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(FleetPalette.tertiary)
+        }
+      }
+      .padding(.leading, item.indented ? 36 : 14).padding(.trailing, 14)
+      .frame(minHeight: Self.rowHeight).contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .disabled(!item.enabled)
+    .opacity(item.enabled ? 1 : 0.45)
+    .accessibilityAddTraits(item.checked ? .isSelected : [])
+    .accessibilityIdentifier(item.id)
+  }
+}
+
 struct ReferenceSuggestions<Avatar: View>: View {
   @ObservedObject var state: ReferenceEditorState
   let candidates: [ComposerCandidate]
@@ -62,26 +191,10 @@ struct ReferenceSuggestions<Avatar: View>: View {
         !excluded.contains($0.id) && (token.query.isEmpty || $0.label.localizedCaseInsensitiveContains(token.query))
       }
       if !matches.isEmpty {
-        ScrollView {
-          LazyVStack(spacing: 0) {
-            ForEach(matches) { candidate in
-              Button { state.select(candidate) } label: {
-                HStack(spacing: 10) {
-                  avatar(candidate.id)
-                  Text(candidate.label).font(.subheadline.weight(.medium)).lineLimit(1)
-                  Spacer()
-                }
-                .padding(.horizontal, 14).frame(minHeight: 46).contentShape(Rectangle())
-              }
-              .buttonStyle(.plain)
-              .accessibilityIdentifier("referenceCandidate:" + candidate.id)
-            }
-          }
-        }
-        .frame(height: min(184, CGFloat(matches.count) * 46))
-        .scrollBounceBehavior(.basedOnSize)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18))
-        .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(.secondary.opacity(0.2)))
+        ComposerDeckView(sections: [ComposerDeckSection(id: "candidates", items: matches.map { candidate in
+          ComposerDeckItem(id: "referenceCandidate:" + candidate.id, label: candidate.label,
+                           icon: AnyView(avatar(candidate.id))) { state.select(candidate) }
+        })])
       }
     }
   }
@@ -100,6 +213,8 @@ struct ReferenceTextView: UIViewRepresentable {
   var identifier: String?
   var label: String?
   var onSend: (() -> Void)?
+  /// Sent messages only: chips of targets that can be opened respond to a tap.
+  var onOpen: ((ComposerCandidate) -> Void)?
 
   private var attributes: [NSAttributedString.Key: Any] {
     [.font: UIFont.systemFont(ofSize: fontSize), .foregroundColor: foreground]
@@ -111,8 +226,11 @@ struct ReferenceTextView: UIViewRepresentable {
     let view = ReferenceInput(frame: .zero, textContainer: nil)
     view.backgroundColor = .clear
     view.isEditable = state != nil
-    view.isSelectable = true
-    view.isUserInteractionEnabled = state != nil
+    view.isSelectable = state != nil
+    view.isUserInteractionEnabled = state != nil || onOpen != nil
+    if state == nil, onOpen != nil {
+      view.addGestureRecognizer(UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.openChip)))
+    }
     view.isScrollEnabled = false
     view.textContainerInset = UIEdgeInsets(top: state == nil ? 0 : 8, left: 0, bottom: state == nil ? 0 : 8, right: 0)
     view.textContainer.lineFragmentPadding = 0
@@ -130,6 +248,7 @@ struct ReferenceTextView: UIViewRepresentable {
         return coordinator.deleteReference(in: view)
       }
       view.send = { [weak coordinator] in coordinator?.parent.onSend?() }
+      view.enteredWindow = { [weak state] in state?.focusIfPossible() }
       let toolbar = UIToolbar()
       let done = UIBarButtonItem(barButtonSystemItem: .done, target: view, action: #selector(UIResponder.resignFirstResponder))
       done.accessibilityIdentifier = "referenceDismissKeyboard"
@@ -152,8 +271,15 @@ struct ReferenceTextView: UIViewRepresentable {
     }
     guard view.markedTextRange == nil else { return }
     if coordinator.rendered != document || coordinator.needsStyle {
-      let selection = coordinator.rendered == nil ? document.text.utf16.count : view.selectedRange.location
-      coordinator.render(document, caret: selection, in: view)
+      if let rendered = coordinator.rendered, state != nil, rendered.isIdentical(to: document) {
+        coordinator.restyle(document, in: view)
+        return
+      }
+      let end = document.text.utf16.count
+      let restored = coordinator.rendered == nil ? state?.selection : nil
+      let caret = coordinator.rendered == nil || state?.wantsFocus == true ? restored?.location ?? end : view.selectedRange.location
+      coordinator.render(document, caret: caret, in: view)
+      if let restored, NSMaxRange(restored) <= end { view.selectedRange = restored }
     }
   }
 
@@ -234,6 +360,18 @@ struct ReferenceTextView: UIViewRepresentable {
       view.invalidateIntrinsicContentSize()
     }
 
+    /// Another text size or theme is not an edit: the selection and scroll position stay.
+    func restyle(_ value: ComposerDocument, in view: UITextView) {
+      let selection = view.selectedRange, offset = view.contentOffset
+      render(value, caret: selection.location, in: view)
+      updating = true
+      defer { updating = false }
+      view.selectedRange = selection
+      view.layoutIfNeeded()
+      let limit = max(0, view.contentSize.height - view.bounds.height)
+      view.contentOffset = CGPoint(x: 0, y: min(max(offset.y, 0), limit))
+    }
+
     func apply(_ next: ComposerDocument, caret: Int, to view: UITextView) {
       guard view.markedTextRange == nil else { return }
       // An IME may keep the preceding syllable even after unmarkText when
@@ -246,7 +384,10 @@ struct ReferenceTextView: UIViewRepresentable {
       input?.selectionDidChange(view)
       input?.textDidChange(view)
       parent.document = next
-      parent.state?.token = next.token(at: view.selectedRange)
+      if let state = parent.state {
+        state.token = next.token(at: view.selectedRange, commands: state.allowsCommands)
+        state.report(view.selectedRange)
+      }
       view.scrollRangeToVisible(view.selectedRange)
     }
 
@@ -270,14 +411,21 @@ struct ReferenceTextView: UIViewRepresentable {
       let value = Self.snapshot(view)
       rendered = value
       if value != parent.document { parent.document = value }
-      state.token = value.token(at: view.selectedRange)
+      state.token = value.token(at: view.selectedRange, commands: state.allowsCommands)
       if view.markedTextRange == nil && needsStyle { render(value, caret: view.selectedRange.location, in: view) }
     }
 
     func textViewDidChangeSelection(_ view: UITextView) {
       guard !updating, view.isFirstResponder, let state = parent.state else { return }
-      let token = Self.snapshot(view).token(at: view.selectedRange)
+      let token = Self.snapshot(view).token(at: view.selectedRange, commands: state.allowsCommands)
       if state.token != token { state.token = token }
+      state.report(view.selectedRange)
+    }
+
+    @objc func openChip(_ gesture: UITapGestureRecognizer) {
+      guard let view = gesture.view as? ReferenceInput,
+            let chip = view.reference(at: gesture.location(in: view)) else { return }
+      parent.onOpen?(chip)
     }
 
     func textViewDidEndEditing(_ view: UITextView) { parent.state?.dismiss() }
@@ -289,6 +437,24 @@ private final class ReferencePortrait: UIView {}
 private final class ReferenceInput: UITextView {
   var send: (() -> Void)?
   var deleteReference: (() -> Bool)?
+  var enteredWindow: (() -> Void)?
+
+  override func didMoveToWindow() {
+    super.didMoveToWindow()
+    if window != nil { enteredWindow?() }
+  }
+
+  func reference(at point: CGPoint) -> ComposerCandidate? {
+    var found: ComposerCandidate?
+    textStorage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: textStorage.length)) { item, range, stop in
+      guard let candidate = (item as? ReferenceAttachment)?.candidate,
+            // A chip is shorter than a comfortable touch target.
+            chipFrame(at: range.location)?.insetBy(dx: -4, dy: -10).contains(point) == true else { return }
+      found = candidate
+      stop.pointee = true
+    }
+    return found
+  }
 
   private func chipFrame(at offset: Int) -> CGRect? {
     // A lazy conversation row may be laid out offscreen. firstRect(for:) can

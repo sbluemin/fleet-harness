@@ -30,6 +30,9 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleEntry
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleSessionHandle
+import com.dotobokuri.fleet.nativeapp.objectives.DirectObjectiveFallbackResult
+import com.dotobokuri.fleet.nativeapp.objectives.ObjectiveItem
+import com.dotobokuri.fleet.nativeapp.objectives.fetchDirectObjectiveFallback
 import com.dotobokuri.fleet.nativeapp.objectives.ObjectiveDetailResolution
 import com.dotobokuri.fleet.nativeapp.objectives.ObjectiveDetailScreen
 import com.dotobokuri.fleet.nativeapp.objectives.ObjectiveSelectionKey
@@ -126,13 +129,16 @@ internal fun ArchiveSearchDestinationHost(
     }
   }
 
-  val searchInput = remember(commodores, taskForces, activeObjectives, freshClusters, sharedState.archiveState) {
+  val searchInput = remember(commodores, taskForces, activeObjectives, freshClusters, sharedState.archiveState, sharedState.restoredRows) {
+    val display = sharedState.displaySnapshot()
+    val inArchive = (display as? ArchiveSnapshotState.Ready)?.entries.orEmpty()
+      .mapTo(hashSetOf()) { it.commodoreId to it.rootObjectiveId }
     ArchiveSearchInput(
       commodores = commodores,
       taskForces = taskForces,
-      activeObjectives = activeObjectives,
-      freshClusters = freshClusters,
-      archiveState = sharedState.archiveState,
+      activeObjectives = activeObjectives.filterNot { (it.commodoreId to it.objectiveId) in inArchive },
+      freshClusters = freshClusters.filterNot { (it.commodoreId to it.objectiveId) in inArchive },
+      archiveState = display,
     )
   }
   val latestCommodores by rememberUpdatedState(commodores)
@@ -145,13 +151,35 @@ internal fun ArchiveSearchDestinationHost(
 
   val currentActive = activeRoute ?: return
   val routeId = currentActive.instanceId
+  fun archiveAction(selection: ObjectiveSelectionKey): ((ObjectiveItem) -> Unit)? {
+    val gen = controller.captureGeneration()
+    if (sharedState.authority?.canMutate != true || !boardController.canWrite(session)) return null
+    return { item ->
+      scope.launch {
+        if (coordinator.activeRoute !== currentActive || item.selectionKey != selection || item.archived ||
+          (item.hasSession && !item.isDone) || !controller.isGenerationCurrent(gen) ||
+          !isSessionAuthorityAligned(session, controller.state.authority, item.commodoreId) ||
+          !boardController.canWrite(session)) return@launch
+        // Started root records issue the server receipt needed for the eight-second Undo.
+        val archived = if (item.hasSession) {
+          controller.archiveRootRecord(item.commodoreId, item.id, item.title) != null
+        } else {
+          controller.archiveStandaloneObjective(item.commodoreId, item.id, item.title)
+        }
+        if (archived && controller.isGenerationCurrent(gen)) coordinator.exitDestination(routeId)
+      }
+    }
+  }
   when (val current = currentActive.route) {
     is ArchiveSearchHostRoute.UnifiedSearch -> {
       val visit = coordinator.activeVisit ?: return
       ArchiveUnifiedSearchScreen(
+        api = api,
+        onShortcut = { coordinator.runShortcut(visit, it) },
         input = searchInput,
         sharedState = sharedState,
         callbacks = visit.boundCallbacks,
+        onOpenObjective = { owner, id -> coordinator.openSearchObjective(visit, owner, id) },
         onSelectDestination = { destination ->
           coordinator.selectDestination(
             visit = visit,
@@ -179,8 +207,13 @@ internal fun ArchiveSearchDestinationHost(
     is ArchiveSearchHostRoute.Archive -> {
       val visit = coordinator.activeVisit ?: return
       ArchiveScreen(
+        policy = rememberArchiveRetention(session, visit.token),
+        onRestoreBatch = { rows, revision ->
+          scope.launch { coordinator.restoreBatchForVisit(visit, rows, revision) }
+        },
         sharedState = sharedState,
         callbacks = visit.boundCallbacks,
+        onOpenObjective = { owner, id -> coordinator.openSearchObjective(visit, owner, id) },
         onRestoreArchived = { entry ->
           scope.launch { coordinator.restoreEntryForVisit(visit, entry) }
         },
@@ -205,6 +238,7 @@ internal fun ArchiveSearchDestinationHost(
       ArchiveScopedSearchScreen(
         sharedState = sharedState,
         callbacks = visit.boundCallbacks,
+        onOpenObjective = { owner, id -> coordinator.openSearchObjective(visit, owner, id) },
         onRestoreArchived = { entry ->
           scope.launch { coordinator.restoreEntryForVisit(visit, entry) }
         },
@@ -262,13 +296,7 @@ internal fun ArchiveSearchDestinationHost(
         onRefresh = boardController::refresh,
         onRetry = boardController::retry,
         readSession = session,
-        onArchiveStandalone = { obj ->
-          scope.launch {
-            if (controller.archiveStandaloneObjective(obj.commodoreId, obj.id, obj.title)) {
-              coordinator.exitDestination(routeId)
-            }
-          }
-        },
+        onArchiveStandalone = archiveAction(selection),
       )
     }
 
@@ -276,7 +304,30 @@ internal fun ArchiveSearchDestinationHost(
       // A search result for an objective whose commander session started opens its details, like any
       // other objective; the native commander chat was retired.
       val selection = ObjectiveSelectionKey(current.commodoreId, current.objectiveId)
-      val resolution = resolveVerifiedBoardDetail(session, sharedState, boardState, selection)
+      val boardDetail = resolveVerifiedBoardDetail(session, sharedState, boardState, selection)
+      var retry by remember(routeId) { mutableIntStateOf(0) }
+      val revision = (sharedState.archiveState as? ArchiveSnapshotState.Ready)?.revision
+      var fallback by remember(routeId, boardDetail, retry, revision) {
+        mutableStateOf<ObjectiveDetailResolution>(ObjectiveDetailResolution.Loading)
+      }
+      val missing = boardDetail is ObjectiveDetailResolution.Missing
+      LaunchedEffect(routeId, boardDetail, retry, revision) {
+        if (!missing) return@LaunchedEffect
+        val gen = controller.captureGeneration()
+        val result = fetchDirectObjectiveFallback(session, selection)
+        if (!controller.isGenerationCurrent(gen) || coordinator.activeRoute !== currentActive ||
+          !isSessionAuthorityAligned(session, controller.state.authority, current.commodoreId)) return@LaunchedEffect
+        fallback = when (result) {
+          is DirectObjectiveFallbackResult.Archived -> ObjectiveDetailResolution.Found(result.objective)
+          is DirectObjectiveFallbackResult.Unarchived -> ObjectiveDetailResolution.Found(result.objective)
+          is DirectObjectiveFallbackResult.Blocked -> ObjectiveDetailResolution.Blocked(result.reason)
+          is DirectObjectiveFallbackResult.Error -> ObjectiveDetailResolution.Error(result.cause)
+          DirectObjectiveFallbackResult.Missing -> ObjectiveDetailResolution.Missing
+          DirectObjectiveFallbackResult.Loading -> ObjectiveDetailResolution.Loading
+        }
+      }
+      val resolution = if (missing) fallback else boardDetail
+      val archived = (resolution as? ObjectiveDetailResolution.Found)?.objective?.archived == true
       val ownerName = commodoreNames[current.commodoreId]
       val auth = sharedState.authority
       val canOpen = ownerName != null &&
@@ -285,7 +336,7 @@ internal fun ArchiveSearchDestinationHost(
       val exitDetail: () -> Unit = { coordinator.exitDestination(routeId) }
 
       BackHandler(onBack = exitDetail)
-      if (canOpen && ownerName != null) {
+      if (canOpen) {
         val listState = rememberLazyListState()
         ObjectiveDetailScreen(
           resolution = resolution,
@@ -297,12 +348,20 @@ internal fun ArchiveSearchDestinationHost(
           listState = listState,
           isRefreshing = (boardState as? ObjectivesBoardUiState.Content)?.isRefreshing == true,
           onBack = exitDetail,
-          onRefresh = boardController::refresh,
-          onRetry = boardController::retry,
+          onRefresh = {
+            retry++
+            boardController.refresh()
+          },
+          onRetry = {
+            retry++
+            boardController.retry()
+          },
           readSession = session,
-          waitingSession = session,
-          // The detail stays read-only; talking goes to the owning commodore's own conversation.
-          onTalkToCommodore = { coordinator.openCommodoreFromDestination(routeId, current.commodoreId) },
+          waitingSession = session.takeUnless { archived },
+          onArchiveStandalone = if (archived) null else archiveAction(selection),
+          onTalkToCommodore = if (archived) null else {
+            { coordinator.openCommodoreFromDestination(routeId, current.commodoreId) }
+          },
         )
       } else {
         NeutralUnavailablePane(

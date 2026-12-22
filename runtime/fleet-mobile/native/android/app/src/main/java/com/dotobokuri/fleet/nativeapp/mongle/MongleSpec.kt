@@ -60,6 +60,27 @@ data class MongleSpec(
     return AvatarLook(base = validPreset.id, tone = lockedTone)
   }
 
+  /**
+   * Resolves an objective commander's avatar look (matching web `avatars.ts` & iOS `ObjectiveAvatarResolver`):
+   * - Key is `objective:<objectiveId>`.
+   * - Validates non-promoted tone against `spec.pastel`; promoted/quaker tones lock to `null`.
+   * - Falls back to UTF-16 FNV-1a `fallbackMongleBase(key, plainCount)` when missing or invalid.
+   */
+  fun resolveObjectiveLook(objectiveId: String, rawBook: Map<String, AvatarLook>): AvatarLook {
+    val key = objectiveAvatarKey(objectiveId)
+    val raw = rawBook[key]
+    val validPreset = raw?.let { presetsById[it.base] }
+    if (validPreset == null) {
+      return AvatarLook(base = fallbackMongleBase(key, plainCount), tone = null)
+    }
+    val lockedTone = if (validPreset.isQuaker) {
+      null
+    } else {
+      raw.tone?.takeIf { it in pastel }
+    }
+    return AvatarLook(base = validPreset.id, tone = lockedTone)
+  }
+
   fun resolveColor(preset: MonglePreset, tone: String?, role: String): FloatArray {
     if (preset.isQuaker) {
       return preset.color
@@ -85,11 +106,13 @@ data class MongleSpec(
 
   companion object {
     const val ROLE_COMMODORE = "commodore"
+    const val ROLE_COMMANDER = "commander"
     const val STATE_IDLE = "idle"
     const val STATE_RUNNING = "running"
     const val STATE_ERROR = "error"
 
     fun commodoreAvatarKey(commodoreId: String): String = "theater:commodore:$commodoreId"
+    fun objectiveAvatarKey(objectiveId: String): String = "objective:$objectiveId"
 
     /**
      * UTF-16 FNV-1a fallback matching `avatars.ts`'s `fallbackMongleBase(key)`.

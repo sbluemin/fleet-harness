@@ -36,6 +36,7 @@ data class MoreAttentionEntry(
  */
 data class MoreArchiveSearchPort(
   val binding: Any = Any(),
+  val hasVisit: (() -> Boolean)? = null,
   val openUnifiedSearch: ((returnTarget: SearchReturnTarget) -> Unit)? = null,
   val openArchive: ((returnTarget: SearchReturnTarget) -> Unit)? = null,
   val openArchiveSearch: ((archiveReturnTarget: SearchReturnTarget) -> Unit)? = null,
@@ -92,7 +93,7 @@ object MoreHomePortsBridge {
     val accessLevel = when {
       !sessionValid -> MoreAccessLevel.NONE
       accessGrade == ConsoleEntry.ACCESS_FULL -> MoreAccessLevel.FULL
-      accessGrade == "monitoring" -> MoreAccessLevel.READ_ONLY
+      accessGrade == ConsoleEntry.ACCESS_MONITORING -> MoreAccessLevel.READ_ONLY
       else -> MoreAccessLevel.NONE
     }
     val sessionActive = ports != null &&
@@ -183,6 +184,7 @@ object MoreHomePortsBridge {
       attention = attentionReg,
       archive = archiveReg,
       archiveBinding = archiveSearch?.binding,
+      hasArchiveVisit = archiveSearch?.hasVisit,
       commandBoard = ports.commandBoard,
       search = searchReg,
       settingsRoot = settingsRootReg,

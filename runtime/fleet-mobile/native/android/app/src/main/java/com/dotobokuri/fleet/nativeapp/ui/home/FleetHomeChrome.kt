@@ -46,6 +46,7 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.outlined.TrackChanges
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -375,6 +376,7 @@ internal fun HomeFloatingTopBar(
   onOpenDrawer: () -> Unit,
   onOpenConsoleManager: () -> Unit,
   onOpenCreate: (() -> Unit)? = null,
+  onOpenSearch: (() -> Unit)? = null,
   modifier: Modifier = Modifier,
 ) {
   val palette = rememberHomePalette()
@@ -407,21 +409,30 @@ internal fun HomeFloatingTopBar(
       onClick = onOpenConsoleManager,
       modifier = Modifier
         .align(Alignment.Center)
-        .padding(horizontal = 54.dp),
+        .padding(horizontal = if (onOpenSearch != null && onOpenCreate != null) 104.dp else 54.dp),
     )
 
-    if (onOpenCreate != null) {
-      HomeCircularIconButton(
-        onClick = onOpenCreate,
-        contentDescriptionText = if (isKorean) "새로 만들기" else "Create new",
-        modifier = Modifier.align(Alignment.CenterEnd),
-      ) {
-        Icon(
-          imageVector = Icons.Rounded.Add,
-          contentDescription = null,
-          tint = palette.primaryText,
-          modifier = Modifier.size(21.dp),
-        )
+    Row(Modifier.align(Alignment.CenterEnd), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+      if (onOpenSearch != null) {
+        HomeCircularIconButton(
+          onClick = onOpenSearch,
+          contentDescriptionText = if (isKorean) "전체 검색" else "Search",
+        ) {
+          Icon(Icons.Rounded.Search, contentDescription = null, tint = palette.primaryText, modifier = Modifier.size(21.dp))
+        }
+      }
+      if (onOpenCreate != null) {
+        HomeCircularIconButton(
+          onClick = onOpenCreate,
+          contentDescriptionText = if (isKorean) "새로 만들기" else "Create new",
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.Add,
+            contentDescription = null,
+            tint = palette.primaryText,
+            modifier = Modifier.size(21.dp),
+          )
+        }
       }
     }
   }

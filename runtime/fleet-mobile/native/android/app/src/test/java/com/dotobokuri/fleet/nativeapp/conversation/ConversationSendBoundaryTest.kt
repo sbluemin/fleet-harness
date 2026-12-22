@@ -1,6 +1,9 @@
 package com.dotobokuri.fleet.nativeapp.conversation
 
 import com.dotobokuri.fleet.nativeapp.connections.ConsoleJSONResponse
+import com.dotobokuri.fleet.nativeapp.objectives.ObjectiveFollowupCandidate
+import com.dotobokuri.fleet.nativeapp.objectives.ObjectiveItem
+import com.dotobokuri.fleet.nativeapp.objectives.ObjectiveProposalItem
 import java.io.IOException
 import java.util.Locale
 import java.util.concurrent.CopyOnWriteArrayList
@@ -1101,5 +1104,174 @@ class ConversationSendBoundaryTest {
     val inert = CommodoreOpenUiNavigator({ true }, { true }, openObjective = null, openCommodore = null)
     assertFalse(inert.canOpen("objective:$owned"))
     assertFalse(inert.canOpen("commodore:$listed"))
+  }
+
+  @Test
+  fun draftReferencesQuotesSelectionPersistAcrossReactivationAndMultiBlockLiveSplitsByStreamKey() = runBlocking {
+    val dispatcher = coroutineContext[ContinuationInterceptor] as CoroutineDispatcher
+    val cs = CoroutineScope(SupervisorJob() + dispatcher)
+    val store = ConversationMemoryStore()
+    val frames = Channel<ConversationEvent>(Channel.UNLIMITED)
+    val hub = CommodoreEventHub(
+      dispatcher = dispatcher,
+      eventsProvider = { flow { for (frame in frames) emit(frame) } },
+      reportRoster = { _, _ -> },
+      isSessionValid = { true },
+      observeInvalidation = { {} },
+      ioDispatcher = Dispatchers.Unconfined,
+    )
+    val lease = hub.acquireForegroundLease()
+    frames.send(ConversationEvent.Opened)
+    waitUntil { hub.isReady }
+
+    val scope = ConversationScopeKey("c1", "acc1", "a")
+    val ctrl = ConversationController(
+      coroutineScope = cs,
+      memoryStore = store,
+      scope = scope,
+      sessionKey = "s1",
+      initialCommodoreName = "Helium",
+      initialReadOnly = false,
+      strings = ConversationStrings(Locale.KOREAN),
+      transcriptFetcher = { _, _ -> emptyTranscript("a") },
+      messageSender = { text, _ -> receiptJson("a", seq = 1L, text = text) },
+      eventHub = hub,
+      ioDispatcher = dispatcher,
+    )
+    ctrl.setActive(true)
+    waitUntil { ctrl.uiState.value.historyVerified }
+
+    // S-3: structured draft (text + @ chip + quote + selection) survives commodore/tab switch
+    val peer = ReferenceCandidate("peer-1", "서윤", kind = ReferenceCandidateKind.COMMODORE)
+    val doc = ReferenceDocument.fromPlainText("체크 ").startReference().select(peer, COMMODORE_REFERENCE_LIMITS)
+    ctrl.onDraftDocumentChanged(doc)
+    ctrl.addQuote(ConversationQuote(excerpt = "인용 문구", sourceLabel = "Helium"))
+    ctrl.setActive(false)
+    ctrl.setActive(true)
+    waitUntil { ctrl.uiState.value.historyVerified }
+    assertEquals(doc, ctrl.uiState.value.draftDocument)
+    assertEquals(1, ctrl.uiState.value.quotes.size)
+    assertEquals("인용 문구", ctrl.uiState.value.quotes.single().excerpt)
+
+    // B15: fillDraftFromOpenUi preserves existing when requested and bumps focus nonce
+    val focusBefore = ctrl.uiState.value.composerFocusNonce
+    ctrl.fillDraftFromOpenUi("추가 문장", preserveExisting = true)
+    assertTrue(ctrl.uiState.value.composerFocusNonce > focusBefore)
+    assertTrue(ctrl.uiState.value.draftText.contains("추가 문장"))
+    assertEquals(1, ctrl.uiState.value.draftDocument.chips.size)
+
+    // B6 + S-2: live deltas split by streamKey, run.step updates, and mid-turn follow-up sets feedback
+    frames.send(ConversationEvent.Data("""{"op":"run","commodoreId":"a","run":{"phase":"turn","step":"read"}}"""))
+    frames.send(ConversationEvent.Data("""{"op":"live","commodoreId":"a","live":{"kind":"text-delta","turnId":"t1","source":"human","text":"첫 블록 "}}"""))
+    frames.send(ConversationEvent.Data("""{"op":"live","commodoreId":"a","live":{"kind":"text-delta","turnId":"t1","source":"human","text":"계속"}}"""))
+    frames.send(ConversationEvent.Data("""{"op":"live","commodoreId":"a","live":{"kind":"text-delta","turnId":"t1","source":"human","report":{"blockId":"b2","objectives":[]},"text":"둘째 블록"}}"""))
+    waitUntil { ctrl.uiState.value.liveReplies.size == 2 }
+    assertEquals("read", ctrl.uiState.value.runStep)
+    assertEquals(listOf("첫 블록 계속", "둘째 블록"), ctrl.uiState.value.liveReplies.map { it.text })
+
+    ctrl.onDraftChanged("후속 지시")
+    ctrl.sendDraft()
+    waitUntil { ctrl.uiState.value.midTurnFollowup != null }
+    assertEquals("후속 지시", ctrl.uiState.value.midTurnFollowup?.preview)
+    assertFalse(ctrl.uiState.value.midTurnFollowup?.steered == true)
+
+    lease()
+    ctrl.dispose()
+    hub.invalidate()
+    cs.cancel()
+  }
+
+  @Test
+  fun decisionCardActionEnforcesSingleVsAllCriteriaAndCompleteGuards() {
+    fun sampleObjective(
+      doneAt: Long? = null,
+      awaitingReview: Boolean = false,
+      commanderStarted: Boolean = false,
+      editedKinds: List<String> = emptyList(),
+      livePersonHoldTargets: List<String> = emptyList(),
+      criteriaProposals: List<ObjectiveProposalItem> = emptyList(),
+      followups: List<ObjectiveFollowupCandidate> = emptyList(),
+    ) = ObjectiveItem(
+      id = "11111111-1111-4111-8111-111111111111",
+      commodoreId = "c1",
+      theaterId = "t1",
+      title = "Inbox criteria",
+      note = "",
+      createdAt = 1L,
+      boardUpdatedAt = 1L,
+      dueDate = null,
+      today = false,
+      archived = false,
+      hasSession = false,
+      commenced = false,
+      planning = false,
+      awaitingHandoff = false,
+      awaitingReview = awaitingReview,
+      doneAt = doneAt,
+      stoppedAt = null,
+      commanderStarted = commanderStarted,
+      commanderModel = null,
+      commanderEffort = null,
+      hasLivePersonHold = livePersonHoldTargets.isNotEmpty(),
+      missions = emptyList(),
+      criteria = emptyList(),
+      criteriaProposals = criteriaProposals,
+      members = emptyList(),
+      decisions = emptyList(),
+      results = emptyList(),
+      handoff = null,
+      editedKinds = editedKinds,
+      livePersonHoldTargets = livePersonHoldTargets,
+      followups = followups,
+    )
+
+    val p1 = ObjectiveProposalItem("p1", "add", null, "First criterion", "Because")
+    val p2 = ObjectiveProposalItem("p2", "retire", "c-old", null, "Outdated")
+
+    // Single criteria proposal -> ApproveSingle (not ApproveAll)
+    assertEquals(
+      CommodoreObjectiveDecisionAction.ApproveSingle(p1),
+      resolveCommodoreObjectiveDecisionAction(
+        sampleObjective(livePersonHoldTargets = listOf("criteria"), criteriaProposals = listOf(p1)),
+      ),
+    )
+    // Multiple criteria proposals -> ApproveAll
+    assertEquals(
+      CommodoreObjectiveDecisionAction.ApproveAll,
+      resolveCommodoreObjectiveDecisionAction(
+        sampleObjective(livePersonHoldTargets = listOf("criteria"), criteriaProposals = listOf(p1, p2)),
+      ),
+    )
+    // Clean review without open followups, pending edits, or remaining proposals -> Complete
+    assertEquals(
+      CommodoreObjectiveDecisionAction.Complete,
+      resolveCommodoreObjectiveDecisionAction(
+        sampleObjective(awaitingReview = true, livePersonHoldTargets = listOf("review")),
+      ),
+    )
+    // Open followups, remaining proposals, pending edits, or done -> no Complete action (Open Objective only)
+    assertNull(
+      resolveCommodoreObjectiveDecisionAction(
+        sampleObjective(
+          awaitingReview = true,
+          followups = listOf(ObjectiveFollowupCandidate("f1", state = "open", title = "Next")),
+        ),
+      ),
+    )
+    assertNull(
+      resolveCommodoreObjectiveDecisionAction(
+        sampleObjective(awaitingReview = true, criteriaProposals = listOf(p1)),
+      ),
+    )
+    assertNull(
+      resolveCommodoreObjectiveDecisionAction(
+        sampleObjective(awaitingReview = true, commanderStarted = true, editedKinds = listOf("note")),
+      ),
+    )
+    assertNull(
+      resolveCommodoreObjectiveDecisionAction(
+        sampleObjective(awaitingReview = true, doneAt = 100L),
+      ),
+    )
   }
 }

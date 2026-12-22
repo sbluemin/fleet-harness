@@ -1,16 +1,53 @@
 import Foundation
 
+/// The structured target of a chip in a `commodore/message` request.
+enum ComposerReference: Hashable, Sendable {
+  case objective(String)
+  case commodore(String)
+  case peerObjective(id: String, commodoreId: String)
+  case plugin(String)
+
+  // Mirrors MAX_COMMODORE_REFERENCES and MAX_COMMODORE_ENTITY_REFERENCES.
+  static let maxCount = 12
+  static let maxEntities = 3
+
+  var isEntity: Bool {
+    if case .plugin = self { return false }
+    return true
+  }
+
+  var key: String {
+    switch self {
+    case .objective(let id): return "objective:\(id)"
+    case .commodore(let id): return "commodore:\(id)"
+    case .peerObjective(let id, let owner): return "peerObjective:\(owner):\(id)"
+    case .plugin(let id): return "plugin:\(id)"
+    }
+  }
+
+  var wire: Any {
+    switch self {
+    case .objective(let id): return id
+    case .commodore(let id): return ["kind": "commodore", "id": id]
+    case .peerObjective(let id, let owner): return ["kind": "peerObjective", "id": id, "commodoreId": owner]
+    case .plugin(let id): return ["kind": "plugin", "id": id]
+    }
+  }
+}
+
 /// IDs identify references. A label may disambiguate two identical wire names.
 struct ComposerCandidate: Identifiable, Equatable, Sendable {
   let id: String
   let name: String
   let label: String
+  var reference: ComposerReference? = nil
 }
 
 struct ComposerDocument: Equatable, Sendable {
   struct Token: Equatable {
     let range: NSRange
     let query: String
+    var isCommand = false
   }
 
   // Offsets match UITextView's UTF-16 selection. Only indexed placeholders are chips.
@@ -38,9 +75,49 @@ struct ComposerDocument: Equatable, Sendable {
     return (output as String).trimmingCharacters(in: .whitespacesAndNewlines)
   }
 
-  func token(at selection: NSRange) -> Token? {
+  /// The message with one U+FFFC per reference. The server refuses a mark without a
+  /// reference, a repeated target or an exceeded limit, so those marks become plain text.
+  func outgoing() -> (text: String, references: [ComposerReference]) {
+    var references: [ComposerReference] = []
+    var entities = 0
+    let output = NSMutableString(string: text)
+    var replacements: [(offset: Int, text: String)] = []
+    for (offset, unit) in text.utf16.enumerated() where unit == 0xFFFC {
+      let chip = chips[offset]
+      if let reference = chip?.reference, !references.contains(reference),
+         references.count < ComposerReference.maxCount,
+         !reference.isEntity || entities < ComposerReference.maxEntities {
+        references.append(reference)
+        if reference.isEntity { entities += 1 }
+      } else {
+        replacements.append((offset, chip.map { "@" + $0.name } ?? ""))
+      }
+    }
+    for item in replacements.reversed() {
+      output.replaceCharacters(in: NSRange(location: item.offset, length: 1), with: item.text)
+    }
+    return ((output as String).trimmingCharacters(in: .whitespacesAndNewlines), references)
+  }
+
+  func canInsert(_ reference: ComposerReference) -> Bool {
+    let current = chips.values.compactMap(\.reference)
+    return !current.contains(reference) && current.count < ComposerReference.maxCount
+      && (!reference.isEntity || current.filter(\.isEntity).count < ComposerReference.maxEntities)
+  }
+
+  /// Hangul typed on different keyboards may differ only in normalization; that is still an edit.
+  func isIdentical(to other: Self) -> Bool {
+    text.utf8.elementsEqual(other.text.utf8) && chips == other.chips
+  }
+
+  func token(at selection: NSRange, commands: Bool = false) -> Token? {
     guard selection.length == 0, selection.location <= text.utf16.count else { return nil }
     let prefix = (text as NSString).substring(to: selection.location)
+    if commands, prefix.hasPrefix("/"),
+       !prefix.contains(where: \.isWhitespace), !prefix.contains("\u{fffc}") {
+      return Token(range: NSRange(location: 0, length: selection.location),
+                   query: String(prefix.dropFirst()), isCommand: true)
+    }
     guard let index = prefix.lastIndex(of: "@"),
           index == prefix.startIndex || prefix[prefix.index(before: index)].isWhitespace else { return nil }
     let query = prefix[prefix.index(after: index)...]
@@ -93,5 +170,19 @@ struct ComposerDocument: Equatable, Sendable {
       }
     }
     return Self(output + rest, chips: chips)
+  }
+
+  /// References recorded in reading order, each spelled `@name` in the resolved text.
+  static func message(_ text: String, ordered references: [ComposerCandidate]) -> Self {
+    var document = Self(text)
+    var cursor = 0
+    for item in references where !item.name.isEmpty {
+      let source = document.text as NSString
+      let found = source.range(of: "@" + item.name, options: .literal,
+                               range: NSRange(location: cursor, length: source.length - cursor))
+      guard found.location != NSNotFound else { continue }
+      cursor = document.replace(found, with: "\u{fffc}", chip: item)
+    }
+    return document
   }
 }

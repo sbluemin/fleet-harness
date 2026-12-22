@@ -38,6 +38,7 @@ import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -45,6 +46,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -59,10 +61,16 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 /**
  * Archive Screen (mirrors `mobile-archive-screen.tsx`).
@@ -75,7 +83,10 @@ import androidx.compose.ui.unit.sp
  * - In split mode (`embedded = true`), shows menu leading icon instead of back and preserves left pane.
  */
 @Composable
-fun ArchiveScreen(
+internal fun ArchiveScreen(
+  policy: ArchiveRetention?,
+  onRestoreBatch: (List<ArchivedRecordItem>, Long) -> Unit,
+  onOpenObjective: (String, String) -> Unit,
   sharedState: ArchiveSearchSharedState,
   callbacks: ArchiveSearchNavigationCallbacks,
   onRestoreArchived: (ArchivedRecordItem) -> Unit,
@@ -93,13 +104,37 @@ fun ArchiveScreen(
   val reducedMotion = rememberArchiveReducedMotion(reducedMotionOverride)
   val canShowArchived = sharedState.authority?.canReadSensitiveData == true
 
-  val entries = remember(sharedState.archiveState, sharedState.locallyRestoredIds, canShowArchived) {
-    ArchiveSearchEngine.visibleArchiveEntries(
-      archiveState = sharedState.archiveState,
-      locallyRestoredIds = sharedState.locallyRestoredIds,
-      canShowArchived = canShowArchived,
-    )
+  val canMutate = sharedState.authority?.canMutate == true
+  val ready = sharedState.archiveState as? ArchiveSnapshotState.Ready
+  val entries = remember(sharedState.archiveState, sharedState.hiddenIds, sharedState.restoredRows, canShowArchived) {
+    if (ready == null && canShowArchived && sharedState.archiveState !is ArchiveSnapshotState.Blocked) {
+      ArchiveSearchEngine.sortArchiveEntries(sharedState.restoredRows)
+    } else {
+      ArchiveSearchEngine.visibleArchiveEntries(sharedState.displaySnapshot(), sharedState.hiddenIds, canShowArchived)
+    }
   }
+  val owners = remember(entries) { entries.associate { it.commodoreId to (it.ownerDisplayName ?: it.commodoreId) } }
+  var owner by remember { mutableStateOf<String?>(null) }
+  var age by remember { mutableStateOf(ArchiveAge.ALL) }
+  var now by remember { mutableStateOf(System.currentTimeMillis()) }
+  LaunchedEffect(age) {
+    while (age != ArchiveAge.ALL) {
+      now = System.currentTimeMillis()
+      delay(60_000)
+    }
+  }
+  val activeOwner = owner?.takeIf { it in owners }
+  val grouped = remember(entries, activeOwner, age, now, policy) {
+    entries.filter { (activeOwner == null || it.commodoreId == activeOwner) && age.matches(it.archivedAt, now, policy?.days) }
+      .groupBy { it.commodoreId }
+  }
+  val selectable = remember(grouped, sharedState.restoredRows) {
+    grouped.values.flatten().filterNot { it in sharedState.restoredRows }
+  }
+  var selecting by remember(canMutate, ready?.revision) { mutableStateOf(false) }
+  var selection by remember(selecting, activeOwner, age, ready?.revision) { mutableStateOf(emptySet<String>()) }
+  val selected = selectable.filter { it.targetId in selection }
+  val ko = strings.isKorean
 
   if (!embedded) {
     BackHandler {
@@ -146,7 +181,7 @@ fun ArchiveScreen(
         }
 
         Text(
-          text = strings.archiveTitle,
+          text = if (ready != null && canShowArchived) "${strings.archiveTitle} · ${sharedState.archiveBadgeCount}" else strings.archiveTitle,
           color = palette.primaryText,
           fontSize = 17.sp,
           fontWeight = FontWeight.SemiBold,
@@ -157,6 +192,12 @@ fun ArchiveScreen(
             .padding(horizontal = 12.dp)
             .semantics { heading() },
         )
+
+        if (canMutate && (selecting || selectable.isNotEmpty())) {
+          TextButton(onClick = { selecting = !selecting }, enabled = !sharedState.isRestoreBusy) {
+            Text(if (selecting) (if (ko) "취소" else "Cancel") else (if (ko) "선택" else "Select"))
+          }
+        }
 
         Surface(
           modifier = Modifier
@@ -178,6 +219,21 @@ fun ArchiveScreen(
               tint = palette.primaryText,
               modifier = Modifier.size(20.dp),
             )
+          }
+        }
+      }
+
+      if (selecting && canMutate && ready != null) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+          val allSelected = selected.size == selectable.size
+          TextButton(onClick = {
+            selection = if (allSelected) emptySet() else selectable.mapTo(mutableSetOf()) { it.targetId }
+          }, enabled = !sharedState.isRestoreBusy) {
+            Text(if (allSelected) (if (ko) "선택 해제" else "Deselect all") else (if (ko) "전체 선택" else "Select all"))
+          }
+          TextButton(onClick = { onRestoreBatch(selected, ready.revision) },
+            enabled = selected.isNotEmpty() && !sharedState.isRestoreBusy) {
+            Text(if (ko) "${selected.size}개 복원" else "Restore ${selected.size}")
           }
         }
       }
@@ -233,26 +289,38 @@ fun ArchiveScreen(
             }
           }
           is ArchiveSnapshotState.Ready -> {
-            if (entries.isEmpty()) {
+            item(key = "archive-filters") {
+              ArchiveFilters(owners, activeOwner, age, policy, strings, palette, { owner = it }, { age = it })
+            }
+            if (grouped.isEmpty()) {
               item(key = "archive-empty") {
-                ArchiveEmptyNote(text = strings.archiveEmpty, palette = palette)
-              }
-            } else {
-              items(
-                items = entries,
-                key = { "archive-row:${it.targetId}" },
-              ) { entry ->
-                ArchiveRecordRow(
-                  entry = entry,
-                  restoringTargetId = sharedState.restoringTargetId,
-                  canRestore = sharedState.authority?.canMutate == true,
-                  strings = strings,
-                  palette = palette,
-                  avatarSlots = avatarSlots,
-                  onRestore = { onRestoreArchived(entry) },
-                )
+                ArchiveEmptyNote(text = if (entries.isEmpty()) strings.archiveEmpty else strings.archiveSearchEmpty, palette = palette)
               }
             }
+          }
+        }
+        grouped.forEach { (id, rows) ->
+          item(key = "archive-owner:$id") {
+            val count = rows.count { it !in sharedState.restoredRows }
+            SearchSectionHeading(title = "${owners[id]} · $count", palette = palette)
+          }
+          items(items = rows, key = { "archive-row:${it.targetId}" }) { entry ->
+            ArchiveRecordRow(
+              entry = entry,
+              restoringTargetId = sharedState.restoringTargetId,
+              canRestore = canMutate,
+              strings = strings,
+              palette = palette,
+              avatarSlots = avatarSlots,
+              onRestore = { onRestoreArchived(entry) },
+              onOpenRestored = if (entry in sharedState.restoredRows) {
+                { onOpenObjective(entry.commodoreId, entry.rootObjectiveId) }
+              } else null,
+              selected = if (selecting) entry.targetId in selection else null,
+              onToggle = {
+                selection = if (entry.targetId in selection) selection - entry.targetId else selection + entry.targetId
+              },
+            )
           }
         }
 
@@ -309,6 +377,10 @@ internal fun ArchiveRecordRow(
   palette: ArchiveSearchPalette,
   avatarSlots: ArchiveSearchAvatarSlots,
   onRestore: () -> Unit,
+  matcher: PaletteQuery? = null,
+  onOpenRestored: (() -> Unit)? = null,
+  selected: Boolean? = null,
+  onToggle: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val isAnyBusy = restoringTargetId != null
@@ -316,13 +388,12 @@ internal fun ArchiveRecordRow(
   val enabled = canRestore && !isAnyBusy
   val borderColor = if (palette.isDark) palette.hairline else palette.hairlineStrong
 
-  val relativeTime = remember(entry.archivedAt, strings.languageCode) {
-    if (entry.archivedAt > 0L) strings.formatRelativeTime(entry.archivedAt) else ""
+  val archivedTime = remember(entry.archivedAt, strings.languageCode) {
+    if (entry.archivedAt > 0L) strings.archiveWhen(
+      DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.ROOT).withZone(ZoneId.systemDefault())
+        .format(Instant.ofEpochMilli(entry.archivedAt)),
+    ) else ""
   }
-  val subMeta = listOfNotNull(
-    entry.theaterLabel?.takeIf(String::isNotBlank),
-    relativeTime.takeIf(String::isNotBlank)?.let { strings.archiveWhen(it) },
-  ).joinToString(" · ")
 
   Surface(
     modifier = modifier
@@ -332,91 +403,59 @@ internal fun ArchiveRecordRow(
     color = palette.surface,
     border = BorderStroke(1.dp, borderColor),
   ) {
-    Row(
-      modifier = Modifier
-        .fillMaxWidth()
-        .padding(horizontal = 14.dp, vertical = 12.dp),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-      avatarSlots.ArchivedAvatar(targetId = entry.targetId, size = 32.dp)
-
-      Column(
-        modifier = Modifier.weight(1f),
-        verticalArrangement = Arrangement.spacedBy(3.dp),
-      ) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp)) {
+      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        avatarSlots.ArchivedAvatar(targetId = entry.targetId, size = 32.dp)
         Text(
-          text = entry.title,
+          text = matcher?.highlight(entry.title, palette) ?: AnnotatedString(entry.title),
+          modifier = Modifier.weight(1f),
           color = palette.primaryText,
           fontSize = 15.sp,
           fontWeight = FontWeight.Medium,
-          maxLines = 2,
+          maxLines = 3,
           overflow = TextOverflow.Ellipsis,
         )
-        val ownerName = entry.ownerDisplayName?.takeIf(String::isNotBlank)
-        if (ownerName != null || subMeta.isNotEmpty()) {
-          Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-          ) {
-            if (ownerName != null) {
-              avatarSlots.CommodoreAvatar(
-                commodoreId = entry.commodoreId,
-                displayName = ownerName,
-                size = 16.dp,
-              )
-            }
-            val metaLine = listOfNotNull(
-              ownerName,
-              subMeta.takeIf(String::isNotEmpty),
-            ).joinToString(" · ")
-            Text(
-              text = metaLine,
-              color = palette.mutedText,
-              fontSize = 12.sp,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-            )
-          }
+        if (onOpenRestored == null && selected != null && canRestore) {
+          Checkbox(checked = selected, onCheckedChange = { onToggle() }, enabled = enabled,
+            modifier = Modifier.semantics { contentDescription = entry.title })
         }
       }
-
-      Surface(
-        modifier = Modifier
-          .heightIn(min = 40.dp)
-          .clip(RoundedCornerShape(999.dp))
-          .clickable(enabled = enabled, role = Role.Button, onClick = onRestore)
-          .alpha(if (enabled || isThisRestoring) 1f else 0.45f),
-        shape = RoundedCornerShape(999.dp),
-        color = palette.chipBg,
-        border = BorderStroke(1.dp, palette.hairlineStrong),
-      ) {
-        Row(
-          modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(6.dp),
+      Spacer(Modifier.height(6.dp))
+      val owner = entry.ownerDisplayName?.takeIf(String::isNotBlank) ?: entry.commodoreId
+      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        avatarSlots.CommodoreAvatar(entry.commodoreId, owner, 16.dp)
+        Text(
+          text = matcher?.highlight(owner, palette) ?: AnnotatedString(owner),
+          color = palette.mutedText, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+        )
+      }
+      if (archivedTime.isNotEmpty()) {
+        Text(text = archivedTime, color = palette.mutedText, fontSize = 12.sp, lineHeight = 17.sp)
+      }
+      if (onOpenRestored != null) {
+        TextButton(onClick = onOpenRestored, modifier = Modifier.align(Alignment.End)) {
+          Text(if (strings.isKorean) "복원됨 · 열기" else "Restored · Open", color = palette.primaryText)
+        }
+      } else if (canRestore && selected == null) {
+        Surface(
+          modifier = Modifier.align(Alignment.End).heightIn(min = 40.dp)
+            .clip(CircleShape)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onRestore)
+            .alpha(if (enabled || isThisRestoring) 1f else 0.45f),
+          shape = CircleShape,
+          color = palette.chipBg,
+          border = BorderStroke(1.dp, palette.hairlineStrong),
         ) {
-          if (isThisRestoring) {
-            CircularProgressIndicator(
-              modifier = Modifier.size(14.dp),
-              strokeWidth = 2.dp,
-              color = palette.primaryText,
-            )
-          } else {
-            Icon(
-              imageVector = Icons.Rounded.Restore,
-              contentDescription = null,
-              tint = palette.primaryText,
-              modifier = Modifier.size(16.dp),
-            )
+          Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (isThisRestoring) {
+              CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = palette.primaryText)
+            } else {
+              Icon(Icons.Rounded.Restore, contentDescription = null, tint = palette.primaryText, modifier = Modifier.size(16.dp))
+            }
+            Text(if (isThisRestoring) strings.archiveRestoring else strings.archiveRestore,
+              color = palette.primaryText, fontSize = 13.sp, fontWeight = FontWeight.Medium)
           }
-          Text(
-            text = if (isThisRestoring) strings.archiveRestoring else strings.archiveRestore,
-            color = palette.primaryText,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.Medium,
-            maxLines = 1,
-          )
         }
       }
     }

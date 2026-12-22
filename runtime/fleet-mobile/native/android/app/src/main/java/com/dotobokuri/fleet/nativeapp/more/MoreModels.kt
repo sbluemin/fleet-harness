@@ -206,6 +206,8 @@ data class MoreSettingsSectionEntry(
   val title: String,
   val subtitle: String? = null,
   val icon: MoreIconKey? = null,
+  /** Collected only by an authorized, visible card. The owner controls refresh and fallback. */
+  val liveSubtitle: (@Composable () -> String?)? = null,
   val isPluginRow: Boolean = false,
   val isModelsSection: Boolean = false,
   val requiresFullSession: Boolean = true,
@@ -270,6 +272,7 @@ data class MoreRegistrations(
   val railTools: List<MoreRailToolEntry> = emptyList(),
   // A scoped entry can be replaced without a change to the visible registration keys.
   val archiveBinding: Any? = null,
+  val hasArchiveVisit: (() -> Boolean)? = null,
 )
 
 enum class MoreItemKind {
@@ -327,6 +330,7 @@ data class MoreSurfaceProjection(
 
 @Immutable
 data class MoreActiveToolSheet(
+  val visitId: Long,
   val entryId: String,
   val title: String,
   val hasDetail: Boolean,

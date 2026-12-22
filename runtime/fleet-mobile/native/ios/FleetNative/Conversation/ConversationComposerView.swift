@@ -5,6 +5,8 @@ import UIKit
 private struct FailedOriginalView: View {
   let original: String
   let strings: ConversationStrings
+  /// `nil` while there is nothing written to send instead.
+  let discardAndSend: (() -> Void)?
   let discard: () -> Void
   @State private var expanded = false
   @State private var confirming = false
@@ -20,6 +22,16 @@ private struct FailedOriginalView: View {
         }
         .tint(FleetPalette.aurora)
         .frame(minHeight: 44)
+      }
+      if let discardAndSend {
+        Button(action: discardAndSend) {
+          Text(strings.discardAndSend).fleetFont(.footnote, weight: .semibold)
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .background(FleetPalette.aurora.opacity(0.12), in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(FleetPalette.aurora)
+        .accessibilityIdentifier("conversationDiscardAndSend")
       }
       if expanded {
         ScrollView {
@@ -49,91 +61,67 @@ private struct FailedOriginalView: View {
 }
 
 struct ConversationComposerView: View {
-  @Binding var text: String
-  let canSend: Bool
-  let isSending: Bool
+  @ObservedObject var viewModel: CommodoreConversationViewModel
+  @ObservedObject var host: ConversationHostContext
+  @ObservedObject var attachments: AttachmentComposerStore
+  let editor: ReferenceEditorState
   let accent: ConversationAccent
-  let placeholder: String
-  let accessibilityLabel: String
-  let sendLabel: String
-  let readOnlyHint: String
-  let sendError: String?
-  let canSubmit: Bool
-  let failedOriginal: ConversationOutbox.Submission?
-  let strings: ConversationStrings
-  let retryPrompt: CommodoreConversationViewModel.RetryPrompt?
-  let onRetryChoice: (CommodoreConversationViewModel.RetryPrompt, Bool) -> Void
-  let onDiscard: (UUID) -> Void
-  let onSend: (String) -> Void
-  var quotes: [ConversationQuote] = []
-  var onRemoveQuote: ((UUID) -> Void)? = nil
-  var attachmentStore: AttachmentComposerStore? = nil
+  let showHistory: Bool
+  let catalog: ConversationReferenceCatalog
+  let avatarBook: [String: MongleLook]
+  /// Height between the title and the composer.
+  var deckSpace: CGFloat = 248
   var attachmentStrings: AttachmentStrings = AttachmentStrings()
+  let onRetryChoice: (CommodoreConversationViewModel.RetryPrompt, Bool) -> Void
 
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.fleetFontScale) private var fontScale
+  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
-  @State private var commitToken: UInt64 = 0
+  @State private var pickingImage = false
 
-  private var hasSendableContent: Bool {
-    !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !quotes.isEmpty
-  }
+  private var strings: ConversationStrings { viewModel.strings }
+  private var quotes: [ConversationQuote] { showHistory ? viewModel.quotes : [] }
+  private var fontSize: CGFloat { fontScale.preferredFont(for: .body, dynamicTypeSize: dynamicTypeSize).pointSize }
 
   private var isArmed: Bool {
-    canSubmit && hasSendableContent && attachmentStore?.hasFailedUploads != true
+    viewModel.canSendWithCurrentInput && !attachments.hasFailedUploads && host.cliProblem == nil
+  }
+
+  /// The Console's one-button rule: the same place stops a turn until there is something to send.
+  private var showsStop: Bool {
+    showHistory && viewModel.isTurning && viewModel.canSend && !viewModel.isSending
+      && !viewModel.hasSendableContent && attachments.isEmpty
+  }
+
+  private var placeholder: String {
+    if host.cliProblem != nil { return strings.cliPlaceholder }
+    return quotes.isEmpty ? strings.composerPlaceholder : strings.quotePlaceholder
+  }
+
+  private var chips: [ComposerCandidate] { Array(viewModel.document.chips.values) }
+
+  private func submit() {
+    if let final = editor.finalizeForSend() { viewModel.document = final }
+    guard isArmed else { return }
+    viewModel.sendCurrentDraft()
+  }
+
+  private func attachQuote() {
+    guard let copied = UIPasteboard.general.string?.trimmingCharacters(in: .whitespacesAndNewlines), !copied.isEmpty else {
+      viewModel.reportActionError(strings.nothingCopied)
+      return
+    }
+    viewModel.addQuote(ConversationQuote(excerpt: copied, sourceLabel: strings.clipboardLabel))
   }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 6) {
-      if let prompt = retryPrompt {
-        VStack(alignment: .leading, spacing: 4) {
-          Text(strings.retryQuestion)
-            .fleetFont(.subheadline)
-            .fixedSize(horizontal: false, vertical: true)
-          HStack(spacing: 16) {
-            Button { onRetryChoice(prompt, false) } label: {
-              Text(strings.cancel)
-                .fleetFont(.body)
-                .frame(minWidth: 44, minHeight: 44)
-            }
-            .accessibilityIdentifier("conversationRetryCancel")
-            Button { onRetryChoice(prompt, true) } label: {
-              Text(strings.sendAgain)
-                .fleetFont(.body, weight: .semibold)
-                .frame(minHeight: 44)
-            }
-            .accessibilityIdentifier("conversationRetryConfirm")
-          }
-          .tint(FleetPalette.aurora)
-        }
-        .padding(.horizontal, 12)
-        .id(prompt.nonce)
-        .transition(.identity)
-      } else if let failedOriginal {
-        FailedOriginalView(original: failedOriginal.original, strings: strings) {
-          onDiscard(failedOriginal.id)
-        }
-        .id(failedOriginal.id)
-        .transition(.identity)
-      } else if let sendError, !sendError.isEmpty {
-        HStack(alignment: .top, spacing: 6) {
-          Image(systemName: "exclamationmark.circle.fill")
-            .fleetFont(.footnote)
-            .foregroundStyle(FleetPalette.coral)
-            .accessibilityHidden(true)
-          Text(sendError)
-            .fleetFont(.footnote)
-            .foregroundStyle(FleetPalette.coral)
-            .fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(.horizontal, 12)
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("conversationSendError")
-        .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
-      }
+      if showHistory { notices }
 
-      if !canSend {
-        Text(readOnlyHint)
+      if !viewModel.canSend {
+        Text(strings.composerReadOnlyHint)
           .fleetFont(.footnote)
           .foregroundStyle(FleetPalette.secondary)
           .frame(maxWidth: .infinity, alignment: .center)
@@ -143,114 +131,231 @@ struct ConversationComposerView: View {
           .overlay(RoundedRectangle(cornerRadius: 25, style: .continuous).strokeBorder(capsuleBorder, lineWidth: 1))
           .accessibilityIdentifier("conversationReadOnlyBanner")
       } else {
-        if !quotes.isEmpty {
-          ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-              ForEach(quotes) { quote in
-                HStack(spacing: 6) {
-                  RoundedRectangle(cornerRadius: 1.5)
-                    .fill(accent.button)
-                    .frame(width: 3, height: 26)
-                  VStack(alignment: .leading, spacing: 1) {
-                    Text(quote.sourceLabel)
-                      .fleetFont(.caption2, weight: .semibold)
-                      .foregroundStyle(FleetPalette.secondary)
-                      .lineLimit(1)
-                    Text(quote.excerpt)
-                      .fleetFont(.caption1)
-                      .foregroundStyle(FleetPalette.text)
-                      .lineLimit(1)
-                  }
-                  .frame(maxWidth: 200, alignment: .leading)
-                  if let onRemoveQuote {
-                    Button {
-                      onRemoveQuote(quote.id)
-                    } label: {
-                      Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 15))
-                        .foregroundStyle(FleetPalette.secondary)
-                        .frame(minWidth: 28, minHeight: 28)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(strings.removeQuoteLabel)
-                  }
-                }
-                .padding(.leading, 8)
-                .padding(.trailing, 4)
-                .padding(.vertical, 5)
-                .background(capsuleBackground, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(capsuleBorder, lineWidth: 1))
-              }
-            }
-            .padding(.horizontal, 2)
-          }
-          .accessibilityIdentifier("conversationQuoteTray")
+        VStack(alignment: .leading, spacing: 6) {
+          if !quotes.isEmpty { quoteTray }
+          AttachmentDraftStripView(store: attachments, strings: attachmentStrings)
+          capsule
         }
-
-        if let attachmentStore {
-          AttachmentDraftStripView(store: attachmentStore, strings: attachmentStrings)
-        }
-
-        HStack(alignment: .bottom, spacing: 6) {
-          if let attachmentStore {
-            AttachmentPickerButton(
-              store: attachmentStore,
-              isEnabled: canSend && !isSending,
-              strings: attachmentStrings
-            )
-          }
-
-          ConversationComposerInput(
-            text: $text,
-            placeholder: quotes.isEmpty ? placeholder : strings.quotePlaceholder,
-            commitToken: commitToken,
-            isEditable: canSend,
-            accessibilityLabel: accessibilityLabel,
-            inputAccessibilityIdentifier: "conversationComposerInput",
-            dismissAccessibilityIdentifier: "conversationDismissKeyboard",
-            onSend: onSend
-          )
-          .frame(maxWidth: .infinity)
-          .padding(.vertical, 4)
-
-          Button {
-            commitToken &+= 1
-          } label: {
-            ZStack {
-              Circle()
-                .fill(accent.button)
-                .frame(width: 34, height: 34)
-              if isSending {
-                ProgressView()
-                  .controlSize(.small)
-                  .tint(accent.icon)
-              } else {
-                Image(systemName: "arrow.up")
-                  .font(.system(size: 15, weight: .semibold))
-                  .foregroundStyle(accent.icon)
-              }
-            }
-            .opacity(isArmed || isSending ? 1 : 0.5)
-            .animation(reduceMotion ? .easeOut(duration: 0.06) : .spring(duration: 0.22, bounce: 0.0), value: isArmed)
-            .frame(minWidth: 44, minHeight: 44)
-            .contentShape(Rectangle())
-          }
-          .buttonStyle(.plain)
-          .disabled(!isArmed)
-          .accessibilityLabel(sendLabel)
-          .accessibilityIdentifier("conversationSendButton")
-        }
-        .padding(.leading, attachmentStore == nil ? 14 : 4)
-        .padding(.trailing, 2)
-        .padding(.vertical, 2)
-        .background(capsuleBackground, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(capsuleBorder, lineWidth: 1))
+        // Floating, so opening a deck does not resize the history behind it.
+        .overlay(alignment: .top) { deck.alignmentGuide(.top) { $0[.bottom] } }
       }
     }
     .padding(.horizontal, 16)
     .padding(.top, 2)
     .padding(.bottom, 6)
-    .animation(reduceMotion ? .easeOut(duration: 0.06) : .easeInOut(duration: 0.18), value: sendError)
+    .animation(reduceMotion ? .easeOut(duration: 0.06) : .easeInOut(duration: 0.18), value: viewModel.sendError)
+    .modifier(AttachmentPhotoPicker(isPresented: $pickingImage, store: attachments))
+  }
+
+  private var deck: some View {
+    ConversationComposerDeck(
+      editor: editor, host: host, document: viewModel.document, catalog: catalog, avatarBook: avatarBook,
+      canAttachImage: attachments.canAddMore && !viewModel.isSending, maxHeight: min(248, max(100, deckSpace)),
+      strings: strings,
+      attachImage: { pickingImage = true }, attachQuote: attachQuote,
+      clearHistory: { viewModel.requestClearHistory() },
+      settingFailed: { viewModel.reportActionError(strings.settingFailed) }
+    )
+  }
+
+  @ViewBuilder
+  private var notices: some View {
+    if let prompt = viewModel.retryPrompt {
+      VStack(alignment: .leading, spacing: 4) {
+        Text(strings.retryQuestion)
+          .fleetFont(.subheadline)
+          .fixedSize(horizontal: false, vertical: true)
+        HStack(spacing: 16) {
+          Button { onRetryChoice(prompt, false) } label: {
+            Text(strings.cancel)
+              .fleetFont(.body)
+              .frame(minWidth: 44, minHeight: 44)
+          }
+          .accessibilityIdentifier("conversationRetryCancel")
+          Button { onRetryChoice(prompt, true) } label: {
+            Text(strings.sendAgain)
+              .fleetFont(.body, weight: .semibold)
+              .frame(minHeight: 44)
+          }
+          .accessibilityIdentifier("conversationRetryConfirm")
+        }
+        .tint(FleetPalette.aurora)
+      }
+      .padding(.horizontal, 12)
+      .id(prompt.nonce)
+      .transition(.identity)
+    } else if let failedOriginal = viewModel.failedOriginal {
+      FailedOriginalView(
+        original: failedOriginal.original, strings: strings,
+        discardAndSend: viewModel.hasSendableContent && !attachments.hasFailedUploads && host.cliProblem == nil ? {
+          if let final = editor.finalizeForSend() { viewModel.document = final }
+          viewModel.discardFailedOriginalAndSend(failedOriginal.id)
+        } : nil
+      ) { viewModel.discardFailedOriginal(failedOriginal.id) }
+      .id(failedOriginal.id)
+      .transition(.identity)
+    } else if let sendError = viewModel.sendError, !sendError.isEmpty {
+      HStack(alignment: .top, spacing: 6) {
+        Image(systemName: "exclamationmark.circle.fill")
+          .fleetFont(.footnote)
+          .foregroundStyle(FleetPalette.coral)
+          .accessibilityHidden(true)
+        Text(sendError)
+          .fleetFont(.footnote)
+          .foregroundStyle(FleetPalette.coral)
+          .fixedSize(horizontal: false, vertical: true)
+      }
+      .padding(.horizontal, 12)
+      .accessibilityElement(children: .combine)
+      .accessibilityIdentifier("conversationSendError")
+      .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+    }
+  }
+
+  private var quoteTray: some View {
+    ScrollView(.horizontal, showsIndicators: false) {
+      HStack(spacing: 8) {
+        ForEach(quotes) { quote in
+          HStack(spacing: 6) {
+            RoundedRectangle(cornerRadius: 1.5)
+              .fill(accent.button)
+              .frame(width: 3, height: 26)
+            VStack(alignment: .leading, spacing: 1) {
+              Text(quote.sourceLabel)
+                .fleetFont(.caption2, weight: .semibold)
+                .foregroundStyle(FleetPalette.secondary)
+                .lineLimit(1)
+              Text(quote.excerpt)
+                .fleetFont(.caption1)
+                .foregroundStyle(FleetPalette.text)
+                .lineLimit(1)
+            }
+            .frame(maxWidth: 200, alignment: .leading)
+            Button {
+              viewModel.removeQuote(id: quote.id)
+            } label: {
+              Image(systemName: "xmark.circle.fill")
+                .font(.system(size: 15))
+                .foregroundStyle(FleetPalette.secondary)
+                .frame(minWidth: 28, minHeight: 28)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(strings.removeQuoteLabel)
+          }
+          .padding(.leading, 8)
+          .padding(.trailing, 4)
+          .padding(.vertical, 5)
+          .background(capsuleBackground, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+          .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(capsuleBorder, lineWidth: 1))
+        }
+      }
+      .padding(.horizontal, 2)
+    }
+    .accessibilityIdentifier("conversationQuoteTray")
+  }
+
+  private var addMenu: some View {
+    Menu {
+      Button { pickingImage = true } label: { Label(strings.attachImage, systemImage: "photo") }
+        .disabled(!attachments.canAddMore || viewModel.isSending)
+      Button(action: attachQuote) { Label(strings.attachQuote, systemImage: "text.quote") }
+      Button { editor.startReference() } label: { Label(strings.mention, systemImage: "at") }
+      Divider()
+      Button(role: .destructive) { viewModel.requestClearHistory() } label: {
+        Label(strings.clearHistoryAction, systemImage: "eraser")
+      }
+      .disabled(viewModel.isClearingHistory)
+    } label: {
+      Image(systemName: "plus")
+        .font(.system(size: 18, weight: .medium))
+        .foregroundStyle(FleetPalette.text)
+        .frame(width: 44, height: 44)
+        .contentShape(Rectangle())
+    }
+    .accessibilityLabel(strings.composerMenuLabel)
+    .accessibilityIdentifier("conversationComposerMenu")
+  }
+
+  private var capsule: some View {
+    HStack(alignment: .bottom, spacing: 0) {
+      addMenu
+
+      ReferenceTextView(
+        document: $viewModel.document, state: editor, candidates: chips,
+        avatar: { id in
+          AnyView(ConversationReferenceMark(reference: chips.first { $0.id == id }?.reference, avatarBook: avatarBook))
+        },
+        fontSize: fontSize, identifier: "conversationComposerInput",
+        label: strings.composerAccessibilityLabel, onSend: submit
+      )
+      .frame(maxWidth: .infinity, minHeight: 44)
+      .overlay(alignment: .leading) {
+        if viewModel.document.text.isEmpty {
+          Text(placeholder)
+            .font(.system(size: fontSize))
+            .foregroundStyle(FleetPalette.secondary)
+            .lineLimit(2).minimumScaleFactor(0.82)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
+      }
+
+      if showsStop { stopButton } else { sendButton }
+    }
+    .padding(.leading, 4)
+    .padding(.trailing, 2)
+    .padding(.vertical, 2)
+    .background(capsuleBackground, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+    .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(capsuleBorder, lineWidth: 1))
+  }
+
+  private func roundButton<Mark: View>(@ViewBuilder _ mark: () -> Mark) -> some View {
+    ZStack {
+      Circle()
+        .fill(accent.button)
+        .frame(width: 34, height: 34)
+      mark()
+    }
+    .frame(minWidth: 44, minHeight: 44)
+    .contentShape(Rectangle())
+  }
+
+  private var stopButton: some View {
+    Button { viewModel.stopTurn() } label: {
+      roundButton {
+        if viewModel.isStoppingTurn {
+          ProgressView().controlSize(.small).tint(accent.icon)
+        } else {
+          Image(systemName: "stop.fill")
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(accent.icon)
+        }
+      }
+    }
+    .buttonStyle(.plain)
+    .disabled(viewModel.isStoppingTurn)
+    .accessibilityLabel(viewModel.isStoppingTurn ? strings.stoppingTurnLabel : strings.stopTurnLabel)
+    .accessibilityIdentifier("conversationStopTurnButton")
+  }
+
+  private var sendButton: some View {
+    Button(action: submit) {
+      roundButton {
+        if viewModel.isSending {
+          ProgressView().controlSize(.small).tint(accent.icon)
+        } else {
+          Image(systemName: "arrow.up")
+            .font(.system(size: 15, weight: .semibold))
+            .foregroundStyle(accent.icon)
+        }
+      }
+      .opacity(isArmed || viewModel.isSending ? 1 : 0.5)
+      .animation(reduceMotion ? .easeOut(duration: 0.06) : .spring(duration: 0.22, bounce: 0.0), value: isArmed)
+    }
+    .buttonStyle(.plain)
+    .disabled(!isArmed)
+    .accessibilityLabel(strings.sendButtonLabel)
+    .accessibilityIdentifier("conversationSendButton")
   }
 
   private var capsuleBackground: Color {
@@ -260,299 +365,5 @@ struct ConversationComposerView: View {
 
   private var capsuleBorder: Color {
     FleetPalette.capsuleRim
-  }
-}
-
-/// Both conversations use the same resolved font and insets for the hint and editable text.
-struct ConversationComposerInput: View {
-  @Binding var text: String
-  let placeholder: String
-  let commitToken: UInt64
-  let isEditable: Bool
-  let accessibilityLabel: String
-  let inputAccessibilityIdentifier: String
-  let dismissAccessibilityIdentifier: String
-  var placeholderLineLimit: Int = 2
-  let onSend: (String) -> Void
-
-  @Environment(\.fleetFontScale) private var fontScale
-  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-  @State private var measuredHeight: CGFloat = 0
-
-  var body: some View {
-    let font = fontScale.preferredFont(for: .body, dynamicTypeSize: dynamicTypeSize)
-    ZStack(alignment: .topLeading) {
-      if text.isEmpty {
-        Text(placeholder)
-          .font(Font(font))
-          .foregroundStyle(FleetPalette.secondary)
-          .lineLimit(placeholderLineLimit)
-          .truncationMode(.tail)
-          .fixedSize(horizontal: false, vertical: placeholderLineLimit > 1)
-          .padding(.horizontal, KoreanSafeComposerTextView.horizontalPadding)
-          .padding(.vertical, KoreanSafeComposerTextView.verticalInset)
-          .allowsHitTesting(false)
-          .accessibilityHidden(true)
-      }
-      KoreanSafeComposerTextView(
-        text: $text, measuredHeight: $measuredHeight, font: font, commitToken: commitToken,
-        isEditable: isEditable, accessibilityLabel: accessibilityLabel,
-        inputAccessibilityIdentifier: inputAccessibilityIdentifier,
-        dismissAccessibilityIdentifier: dismissAccessibilityIdentifier, onSend: onSend
-      )
-      // The measured height belongs to the displayed font, which may lag during composition.
-      .frame(height: measuredHeight > 0 ? measuredHeight : KoreanSafeComposerTextView.minHeight(for: font))
-    }
-  }
-}
-
-private struct KoreanSafeComposerTextView: UIViewRepresentable {
-  @Binding var text: String
-  @Binding var measuredHeight: CGFloat
-  let font: UIFont
-  let commitToken: UInt64
-  let isEditable: Bool
-  let accessibilityLabel: String
-  let inputAccessibilityIdentifier: String
-  let dismissAccessibilityIdentifier: String
-  var placeholderLineLimit: Int = 2
-  let onSend: (String) -> Void
-
-  static let verticalInset: CGFloat = 6
-  static let horizontalPadding: CGFloat = 5
-
-  static func minHeight(for font: UIFont) -> CGFloat {
-    max(36, ceil(font.lineHeight) + verticalInset * 2)
-  }
-
-  static func maxHeight(for font: UIFont) -> CGFloat {
-    // Keep the ordinary limit, but allow two full lines even at accessibility sizes.
-    max(120, ceil(font.lineHeight * 2) + verticalInset * 2)
-  }
-
-  func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
-
-  func makeUIView(context: Context) -> ComposerUITextView {
-    let view = ComposerUITextView()
-    view.delegate = context.coordinator
-    view.dismissAccessibilityIdentifier = dismissAccessibilityIdentifier
-    view.backgroundColor = .clear
-    // SwiftUI resolves Dynamic Type and app fontScale into `font`; disable UIKit auto-scaling
-    // to prevent double-adjustment or resetting app scale.
-    view.adjustsFontForContentSizeCategory = false
-    view.font = font
-    view.typingAttributes[.font] = font
-    view.textColor = .label
-    view.isScrollEnabled = false
-    view.textContainerInset = UIEdgeInsets(top: Self.verticalInset, left: 0, bottom: Self.verticalInset, right: 0)
-    view.textContainer.lineFragmentPadding = Self.horizontalPadding
-    view.keyboardDismissMode = .interactive
-    view.accessibilityIdentifier = inputAccessibilityIdentifier
-    view.accessibilityLabel = accessibilityLabel
-    view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-    view.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
-    view.onCommandReturn = { [weak coordinator = context.coordinator] in
-      coordinator?.handleCommandReturn()
-    }
-    view.onUnmarkText = { [weak coordinator = context.coordinator, weak view] in
-      guard let view else { return }
-      coordinator?.applyPendingFontIfNeeded(to: view)
-    }
-    view.text = text
-    return view
-  }
-
-  func updateUIView(_ uiView: ComposerUITextView, context: Context) {
-    context.coordinator.parent = self
-    uiView.accessibilityLabel = accessibilityLabel
-    // Keep keyboard open during send; only disable editing when permission changes.
-    if uiView.isEditable != isEditable { uiView.isEditable = isEditable }
-
-    context.coordinator.applyFont(font, to: uiView)
-
-    // Protect active Korean IME composition from programmatic text replacement.
-    if uiView.markedTextRange == nil && uiView.text != text {
-      uiView.text = text
-      context.coordinator.recalculateHeight(for: uiView, force: true)
-    }
-    if context.coordinator.lastCommitToken != commitToken {
-      context.coordinator.lastCommitToken = commitToken
-      context.coordinator.commitAndSend(from: uiView)
-    }
-  }
-
-  final class Coordinator: NSObject, UITextViewDelegate {
-    var parent: KoreanSafeComposerTextView
-    var lastCommitToken: UInt64
-    private weak var currentTextView: UITextView?
-    private var pendingFont: UIFont?
-    private var lastMeasuredWidth: CGFloat = 0
-    private var lastMeasuredFont: UIFont?
-    private var pendingHeight: CGFloat?
-
-    init(parent: KoreanSafeComposerTextView) {
-      self.parent = parent
-      self.lastCommitToken = parent.commitToken
-    }
-
-    func applyFont(_ font: UIFont, to textView: UITextView) {
-      if textView.font == font {
-        pendingFont = nil
-        return
-      }
-      // Defer font replacement while Korean IME composition is active so Hangul jamo stay intact.
-      if textView.markedTextRange != nil {
-        pendingFont = font
-        return
-      }
-      commitFont(font, to: textView)
-    }
-
-    func applyPendingFontIfNeeded(to textView: UITextView) {
-      guard let pending = pendingFont, textView.markedTextRange == nil else { return }
-      pendingFont = nil
-      guard textView.font != pending else { return }
-      commitFont(pending, to: textView)
-    }
-
-    private func commitFont(_ font: UIFont, to textView: UITextView) {
-      pendingFont = nil
-      let savedSelection = textView.selectedRange
-      let savedOffset = textView.contentOffset
-      let wasScrollable = textView.isScrollEnabled
-      let textLength = (textView.text as NSString?)?.length ?? 0
-
-      textView.font = font
-      var typing = textView.typingAttributes
-      typing[.font] = font
-      textView.typingAttributes = typing
-
-      if savedSelection.location != NSNotFound,
-         savedSelection.location + savedSelection.length <= textLength,
-         textView.selectedRange != savedSelection {
-        textView.selectedRange = savedSelection
-      }
-
-      if let metrics = recalculateHeight(for: textView, force: true) {
-        if metrics.scrollable && wasScrollable {
-          let maxOffsetY = max(0, metrics.fitHeight - metrics.clampedHeight)
-          let clampedY = min(max(savedOffset.y, 0), maxOffsetY)
-          if abs(textView.contentOffset.y - clampedY) > 0.5 {
-            textView.contentOffset = CGPoint(x: 0, y: clampedY)
-          }
-        } else if !metrics.scrollable && textView.contentOffset != .zero {
-          textView.contentOffset = .zero
-        }
-      }
-    }
-
-    func textViewDidBeginEditing(_ textView: UITextView) {
-      currentTextView = textView
-      applyPendingFontIfNeeded(to: textView)
-      recalculateHeight(for: textView, force: true)
-    }
-
-    func textViewDidChange(_ textView: UITextView) {
-      applyPendingFontIfNeeded(to: textView)
-      let current = textView.text ?? ""
-      if parent.text != current { parent.text = current }
-      recalculateHeight(for: textView, force: true)
-    }
-
-    func textViewDidChangeSelection(_ textView: UITextView) {
-      applyPendingFontIfNeeded(to: textView)
-    }
-
-    func textViewDidEndEditing(_ textView: UITextView) {
-      applyPendingFontIfNeeded(to: textView)
-    }
-
-    func commitAndSend(from textView: UITextView) {
-      if textView.markedTextRange != nil { textView.unmarkText() }
-      applyPendingFontIfNeeded(to: textView)
-      let finalized = textView.text ?? parent.text
-      if parent.text != finalized { parent.text = finalized }
-      parent.onSend(finalized)
-    }
-
-    func handleCommandReturn() {
-      guard let textView = currentTextView, textView.markedTextRange == nil else { return }
-      applyPendingFontIfNeeded(to: textView)
-      parent.onSend(textView.text ?? parent.text)
-    }
-
-    @discardableResult
-    func recalculateHeight(for textView: UITextView, force: Bool = false) -> (fitHeight: CGFloat, clampedHeight: CGFloat, scrollable: Bool)? {
-      currentTextView = textView
-      let width = textView.bounds.width
-      guard width > 0 else { return nil }
-      let activeFont = textView.font ?? parent.font
-      let widthChanged = abs(width - lastMeasuredWidth) > 0.5
-      let fontChanged = lastMeasuredFont != activeFont
-      guard force || widthChanged || fontChanged else { return nil }
-
-      lastMeasuredWidth = width
-      lastMeasuredFont = activeFont
-
-      let minHeight = KoreanSafeComposerTextView.minHeight(for: activeFont)
-      let maxHeight = KoreanSafeComposerTextView.maxHeight(for: activeFont)
-      let fit = textView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
-      let clamped = min(max(fit.height, minHeight), maxHeight)
-      let scrollable = fit.height > maxHeight + 1
-      if textView.isScrollEnabled != scrollable { textView.isScrollEnabled = scrollable }
-      // Coalesce width, text and font changes in one layout pass. Only publish the last fit.
-      if pendingHeight != nil {
-        pendingHeight = clamped
-      } else if abs(parent.measuredHeight - clamped) > 0.5 {
-        pendingHeight = clamped
-        DispatchQueue.main.async { [weak self] in
-          guard let self, let height = self.pendingHeight else { return }
-          self.pendingHeight = nil
-          self.parent.measuredHeight = height
-        }
-      }
-      return (fit.height, clamped, scrollable)
-    }
-  }
-}
-
-private final class ComposerUITextView: UITextView {
-  var onCommandReturn: (() -> Void)?
-  var onUnmarkText: (() -> Void)?
-  var dismissAccessibilityIdentifier: String = "conversationDismissKeyboard"
-
-  // A history-only visit never needs to build or measure the keyboard toolbar.
-  override func becomeFirstResponder() -> Bool {
-    if inputAccessoryView == nil {
-      let toolbar = UIToolbar()
-      let done = UIBarButtonItem(barButtonSystemItem: .done, target: self, action: #selector(finishEditing))
-      done.accessibilityIdentifier = dismissAccessibilityIdentifier
-      toolbar.items = [.flexibleSpace(), done]
-      toolbar.sizeToFit()
-      inputAccessoryView = toolbar
-    }
-    return super.becomeFirstResponder()
-  }
-
-  override var keyCommands: [UIKeyCommand]? {
-    [UIKeyCommand(input: "\r", modifierFlags: .command, action: #selector(handleCommandReturn))]
-  }
-
-  override func unmarkText() {
-    super.unmarkText()
-    onUnmarkText?()
-  }
-
-  @objc func finishEditing() {
-    if markedTextRange != nil { unmarkText() }
-    delegate?.textViewDidChange?(self)
-    resignFirstResponder()
-  }
-
-  @objc private func handleCommandReturn() { onCommandReturn?() }
-
-  override func layoutSubviews() {
-    super.layoutSubviews()
-    (delegate as? KoreanSafeComposerTextView.Coordinator)?.recalculateHeight(for: self)
   }
 }

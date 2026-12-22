@@ -97,6 +97,44 @@ internal fun MongleVisibilityGroup(covered: Boolean, content: @Composable () -> 
 }
 
 @Composable
+fun MongleObjectiveAvatarView(
+  objectiveId: String,
+  avatarLooks: Map<String, AvatarLook>,
+  fallbackInitial: String,
+  size: Dp = 24.dp,
+  modifier: Modifier = Modifier,
+  state: String = MongleSpec.STATE_IDLE,
+) {
+  val context = LocalContext.current
+  val renderer = remember(context) { MongleSharedRenderer.getInstance(context) }
+  val lightBg = !LocalFleetDarkTheme.current
+
+  val look = remember(renderer, objectiveId, avatarLooks) {
+    renderer.spec.resolveObjectiveLook(objectiveId, avatarLooks)
+  }
+  val input = remember(look, state, lightBg) {
+    MongleAvatarInput(
+      baseId = look.base,
+      tone = look.tone,
+      role = MongleSpec.ROLE_COMMANDER,
+      state = state,
+      activity = null,
+      lightBg = lightBg,
+    )
+  }
+
+  val slotKey = "objective:$objectiveId"
+  MongleRenderedAvatarBox(
+    renderer = renderer,
+    slotKey = slotKey,
+    input = input,
+    fallbackInitial = fallbackInitial,
+    size = size,
+    modifier = modifier,
+  )
+}
+
+@Composable
 fun MongleAvatarView(
   commodoreId: String,
   avatarLooks: Map<String, AvatarLook>,
@@ -127,12 +165,31 @@ fun MongleAvatarView(
     )
   }
 
+  MongleRenderedAvatarBox(
+    renderer = renderer,
+    slotKey = commodoreId,
+    input = input,
+    fallbackInitial = fallbackInitial,
+    size = size,
+    modifier = modifier,
+  )
+}
+
+@Composable
+private fun MongleRenderedAvatarBox(
+  renderer: MongleSharedRenderer,
+  slotKey: String,
+  input: MongleAvatarInput,
+  fallbackInitial: String,
+  size: Dp,
+  modifier: Modifier,
+) {
   val latestInput by rememberUpdatedState(input)
-  val bridge = remember(renderer, commodoreId) { SurfaceSlotBridge() }
-  var hasRenderedFrame by remember(renderer, commodoreId) { mutableStateOf(false) }
+  val bridge = remember(renderer, slotKey) { SurfaceSlotBridge() }
+  var hasRenderedFrame by remember(renderer, slotKey) { mutableStateOf(false) }
 
   val group = LocalMongleGroup.current
-  DisposableEffect(renderer, commodoreId, bridge, group) {
+  DisposableEffect(renderer, slotKey, bridge, group) {
     val id = renderer.registerSlot(latestInput, group)
     bridge.slotId = id
     val pending = bridge.pendingSurface
@@ -148,7 +205,7 @@ fun MongleAvatarView(
     }
   }
 
-  LaunchedEffect(renderer, commodoreId, input, group) {
+  LaunchedEffect(renderer, slotKey, input, group) {
     bridge.slotId?.let { id -> renderer.updateSlot(id, input) }
   }
 

@@ -30,10 +30,10 @@ struct ArchiveSearchStrings: Sendable, Equatable {
   // MARK: - Global Search
 
   var globalSearchPlaceholder: String {
-    isKorean ? "사령관 · 목표 · 보관함 찾기" : "Search commodores, objectives, archive"
+    isKorean ? "사령관 · 목표 · 설정 검색 또는 > 명령" : "Search or type > for commands"
   }
-  var globalSearchAria: String { isKorean ? "대화 검색" : "Search conversations" }
-  var globalSearchEmpty: String { isKorean ? "찾는 대화가 없어요." : "No matching conversation." }
+  var globalSearchAria: String { isKorean ? "전체 검색" : "Search" }
+  var globalSearchEmpty: String { isKorean ? "검색 결과가 없어요." : "No results." }
   var recentHeading: String { isKorean ? "최근 항목" : "Recent" }
   var kindAria: String { isKorean ? "결과 종류" : "Result kind" }
   var noMessageFallback: String { isKorean ? "아직 메시지가 없어요" : "No messages yet" }
@@ -87,11 +87,17 @@ struct ArchiveSearchStrings: Sendable, Equatable {
     isKorean ? "보관함을 불러오지 못했어요." : "Could not load the archive."
   }
 
+  private static let archivedDateFormatter: DateFormatter = {
+    let formatter = DateFormatter()
+    formatter.locale = Locale(identifier: "en_US_POSIX")
+    formatter.dateFormat = "yyyy-MM-dd HH:mm"
+    formatter.timeZone = .autoupdatingCurrent
+    return formatter
+  }()
+
   func archivedWhen(epochMs: Double) -> String {
     let date = Date(timeIntervalSince1970: epochMs / 1000.0)
-    let style = Date.FormatStyle(date: .abbreviated, time: .shortened)
-      .locale(Locale(identifier: isKorean ? "ko_KR" : "en_US"))
-    let label = date.formatted(style)
+    let label = Self.archivedDateFormatter.string(from: date)
     return isKorean ? "\(label) 보관" : "Archived \(label)"
   }
 

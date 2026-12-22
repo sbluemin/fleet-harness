@@ -308,12 +308,26 @@ final class SettingsTests: XCTestCase {
   func testComposerUpdatesTextSizeOnceAndPreservesDraftSelection() async throws {
     let settings = SettingsSessionEnvironment(appearanceStorage: InMemoryAppearanceStorage())
     let draft = String(repeating: "안녕하세요, 작업 중인 초안입니다.\n", count: 20)
+    let session = ConsoleSessionHandle(
+      activeConsoleId: "test", accountKey: "account", sessionKey: "login", accessGrade: .full,
+      endpoint: ConsoleEndpoint(origin: "https://test.invalid", hostname: "test.invalid", port: 443,
+                                label: "test", fingerprint: ""),
+      client: PinnedHTTPClient(), onUnauthorized: { _ in })
+    let model = CommodoreConversationViewModel(
+      scopeKey: .init(consoleKey: "test", accountKey: "account", commodoreId: "a"), sessionKey: "login",
+      commodoreName: "a", canSend: true, isActive: false,
+      transcript: { _, _ in throw CancellationError() }, sendMessage: { _, _ in throw CancellationError() },
+      eventHub: session.conversationEvents, store: ConversationMemoryStore())
+    model.draftText = draft
+    let context = ConversationHostContext(session: session, commodoreId: "a")
+    let attachments = AttachmentComposerStore()
+    let state = ReferenceEditorState()
     func composer(_ size: DynamicTypeSize) -> some View {
       ConversationComposerView(
-        text: .constant(draft), canSend: true, isSending: false, accent: .init(tone: nil, dark: false),
-        placeholder: "", accessibilityLabel: "입력", sendLabel: "보내기", readOnlyHint: "",
-        sendError: nil, canSubmit: true, failedOriginal: nil, strings: ConversationStrings(),
-        retryPrompt: nil, onRetryChoice: { _, _ in }, onDiscard: { _ in }, onSend: { _ in }
+        viewModel: model, host: context, attachments: attachments, editor: state,
+        accent: .init(tone: nil, dark: false), showHistory: true,
+        catalog: .init(ownerId: "a", roster: [], objectives: [:]), avatarBook: [:],
+        onRetryChoice: { _, _ in }
       )
       .fleetDisplayEnvironment(settings)
       .dynamicTypeSize(size)

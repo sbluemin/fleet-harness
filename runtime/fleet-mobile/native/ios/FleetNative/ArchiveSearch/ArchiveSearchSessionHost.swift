@@ -50,6 +50,12 @@ struct ArchiveSearchSessionHost<Content: View>: View {
 
   @Environment(\.scenePhase) private var phase
   @State private var binding: Binding?
+  @State private var showingLocalPalette = false
+
+  private var canSearchLocally: Bool {
+    viewModel.session?.accessGrade == .monitoring && viewModel.session?.isValid == true &&
+      viewModel.isConnected && !viewModel.isConsoleManagerPresented && phase == .active && isWindowFocused
+  }
 
   private struct Identity: Equatable {
     let session: ObjectIdentifier
@@ -90,6 +96,18 @@ struct ArchiveSearchSessionHost<Content: View>: View {
       return current.provider.assembler
     }
     content(live)
+      .environment(\.archiveSettings, viewModel.settingsEnvironment)
+      .environment(\.moreWindowFocused, isWindowFocused && !viewModel.isConsoleManagerPresented)
+      .environment(\.openLocalPalette, canSearchLocally ? $showingLocalPalette : nil)
+      .overlay {
+        if showingLocalPalette && canSearchLocally {
+          LocalSettingsPalette(settings: viewModel.settingsEnvironment) { showingLocalPalette = false }
+            .transition(.opacity)
+        }
+      }
+      .onChange(of: canSearchLocally) { _, allowed in
+        if !allowed { showingLocalPalette = false }
+      }
       .onChange(of: inputs, initial: true) { _, next in
         if binding?.identity != next.identity {
           binding?.provider.dispose()

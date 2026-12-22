@@ -353,4 +353,90 @@ class ConversationObjectiveReferenceTest {
 
     assertEquals(listOf(OBJ_ID_1), opened)
   }
+
+  @Test
+  fun referenceDocument_serializesCommodoreReferencesEnforcesCapsAndDetectsSlash() {
+    val ownedObj = ReferenceCandidate(OBJ_ID_1, "Own Goal", kind = ReferenceCandidateKind.OBJECTIVE, ownerCommodoreId = COMMODORE_ID)
+    val peer = ReferenceCandidate(PEER_UUID, "Peer Comm", kind = ReferenceCandidateKind.COMMODORE)
+    val peerObj = ReferenceCandidate(OBJ_ID_2, "Peer Goal", kind = ReferenceCandidateKind.PEER_OBJECTIVE, ownerCommodoreId = PEER_UUID)
+    val extraEntity = ReferenceCandidate(THREAD_UUID, "Fourth Entity", kind = ReferenceCandidateKind.OBJECTIVE, ownerCommodoreId = COMMODORE_ID)
+    val plugin = ReferenceCandidate("plug/tool@mkt", "Tool", kind = ReferenceCandidateKind.PLUGIN)
+    val limits = COMMODORE_REFERENCE_LIMITS
+
+    var doc = ReferenceDocument.fromPlainText("Check ")
+    doc = doc.startReference().select(ownedObj, limits)
+    doc = doc.startReference().select(peer, limits)
+    doc = doc.startReference().select(peerObj, limits)
+    // 4th entity is blocked by MAX_COMMODORE_ENTITY_REFERENCES = 3
+    assertFalse(doc.canSelect(extraEntity, limits))
+    // Non-entity plugin is still allowed up to MAX_COMMODORE_REFERENCES = 12
+    assertTrue(doc.canSelect(plugin, limits))
+    doc = doc.startReference().select(plugin, limits)
+
+    val (wireText, refs) = doc.serializeCommodoreMessage()
+    assertEquals(4, wireText.count { it == REFERENCE_MARK })
+    assertEquals(
+      listOf(
+        CommodoreOutgoingReference.OwnedObjective(OBJ_ID_1),
+        CommodoreOutgoingReference.Commodore(PEER_UUID),
+        CommodoreOutgoingReference.PeerObjective(OBJ_ID_2, PEER_UUID),
+        CommodoreOutgoingReference.Plugin("plug/tool@mkt"),
+      ),
+      refs,
+    )
+
+    // Slash command token triggers only at index 0 with no whitespace
+    assertEquals(SlashCommandToken("mo", 3), ReferenceDocument.fromPlainText("/mo").slashToken())
+    assertNull(ReferenceDocument.fromPlainText("hello /mo").slashToken())
+    assertNull(ReferenceDocument.fromPlainText("/model gpt").slashToken())
+  }
+
+  @Test
+  fun b3AndB4_projectPeerRelayConsultationsReadMediaAsksFallbackAndCliBlocked() {
+    val json = """
+      {
+        "commodoreId": "$COMMODORE_ID",
+        "hasMore": false,
+        "clearedThrough": 0,
+        "entries": [
+          {"seq": 1, "at": 1000, "kind": "sent", "messageId": "m1", "to": {"id": "$PEER_UUID", "alias": "서윤"}, "text": "현황 공유", "ok": true},
+          {"seq": 2, "at": 2000, "kind": "received", "messageId": "m2", "from": {"id": "$PEER_UUID", "alias": "서윤"}, "text": "확인 완료"},
+          {"seq": 3, "at": 3000, "kind": "text", "turnId": "t1", "text": "차트를 봤습니다."},
+          {"seq": 4, "at": 3100, "kind": "read-media", "turnId": "t1", "id": "img-1", "recording": false},
+          {"seq": 5, "at": 4000, "kind": "ask", "askId": "ask-1", "reason": "진행 방향", "objective": {"id": "$OBJ_ID_1", "title": "모바일"}, "questions": [{"text": "선택?", "options": ["A", "B"], "multiSelect": false}]},
+          {"seq": 6, "at": 5000, "kind": "ask-answered", "askId": "ask-1", "answers": [{"question": "선택?", "selected": ["A"], "text": ""}]},
+          {"seq": 7, "at": 6000, "kind": "session", "event": "opened", "reason": "fallback:model_off:claude-sonnet"},
+          {"seq": 8, "at": 7000, "kind": "message", "text": "실패할 메시지"},
+          {"seq": 9, "at": 7100, "kind": "undelivered", "seqs": [8]},
+          {"seq": 10, "at": 7200, "kind": "error", "code": "agent_signed_out"}
+        ]
+      }
+    """.trimIndent()
+    val page = ConversationJsonParser.parseTranscriptPage(json, COMMODORE_ID)
+    val consults = listOf(
+      ConversationConsultation(
+        id = "c-1",
+        objectiveId = OBJ_ID_1,
+        objectiveTitle = "모바일",
+        question = "기준 확인 부탁",
+        askedAt = 2500L,
+        replyText = "승인 기준 유지",
+        repliedAt = 2600L,
+      ),
+    )
+    val items = ConversationTimelineProjector.project(page.entries, ConversationStrings(Locale.KOREAN), Locale.KOREAN, consultations = consults)
+
+    assertEquals(2, items.filterIsInstance<ConversationTimelineItem.PeerRelayCard>().size)
+    assertEquals(2, items.filterIsInstance<ConversationTimelineItem.ConsultationCard>().size)
+    assertEquals(1, items.filterIsInstance<ConversationTimelineItem.AskRecordCard>().size)
+    assertEquals(1, items.filterIsInstance<ConversationTimelineItem.AskAnswerCard>().size)
+    val textBubble = items.filterIsInstance<ConversationTimelineItem.MessageBubble>().first { !it.isHuman }
+    assertEquals(1, textBubble.readMedia.size)
+    assertTrue(items.filterIsInstance<ConversationTimelineItem.SystemNote>().any { it.text.contains("claude-sonnet") })
+    // CLI error suppresses duplicate generic error SystemNote and marks message seq 8 as CLI_BLOCKED
+    assertFalse(items.filterIsInstance<ConversationTimelineItem.SystemNote>().any { it.isWarning })
+    val blockedHuman = items.filterIsInstance<ConversationTimelineItem.MessageBubble>().first { it.seq == 8L }
+    assertEquals(MessageDeliveryState.CLI_BLOCKED, blockedHuman.deliveryState)
+    assertEquals(CommodoreCliFailureCause.SIGNED_OUT, ConversationTimelineProjector.trailingCliFailure(page.entries))
+  }
 }

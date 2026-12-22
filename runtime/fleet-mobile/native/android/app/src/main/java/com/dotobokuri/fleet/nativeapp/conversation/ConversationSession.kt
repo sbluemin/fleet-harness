@@ -18,6 +18,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
+import org.json.JSONArray
 import org.json.JSONObject
 
 internal suspend fun ConsoleSessionHandle.transcript(commodoreId: String, before: Long?, limit: Int): String {
@@ -26,17 +27,51 @@ internal suspend fun ConsoleSessionHandle.transcript(commodoreId: String, before
   return post(ConsoleRoute.TRANSCRIPT, payload.toString().encodeToByteArray()).checkedBody()
 }
 
+internal fun JSONObject.putCommodoreReferences(references: List<CommodoreOutgoingReference>): JSONObject {
+  if (references.isEmpty()) return this
+  val array = JSONArray()
+  for (ref in references) {
+    when (ref) {
+      is CommodoreOutgoingReference.OwnedObjective -> array.put(ref.id)
+      is CommodoreOutgoingReference.PeerObjective -> array.put(
+        JSONObject().put("kind", "peerObjective").put("id", ref.id).put("commodoreId", ref.commodoreId),
+      )
+      is CommodoreOutgoingReference.Commodore -> array.put(
+        JSONObject().put("kind", "commodore").put("id", ref.id),
+      )
+      is CommodoreOutgoingReference.Plugin -> array.put(
+        JSONObject().put("kind", "plugin").put("id", ref.id),
+      )
+    }
+  }
+  return put("references", array)
+}
+
 internal suspend fun ConsoleSessionHandle.sendMessage(
   commodoreId: String,
   text: String,
   clientSendId: String,
   attachmentIds: List<String> = emptyList(),
+  references: List<CommodoreOutgoingReference> = emptyList(),
 ): String {
   val payload = JSONObject()
     .put("commodoreId", commodoreId)
     .put("text", text)
     .putAttachmentIds(attachmentIds)
+    .putCommodoreReferences(references)
   return post(ConsoleRoute.MESSAGE, payload.toString().encodeToByteArray(), UUID.fromString(clientSendId)).checkedMessageBody()
+}
+
+internal suspend fun ConsoleSessionHandle.listGlobalInstalledPlugins(): List<String> {
+  return try {
+    val resp = post(ConsoleRoute.COMMODORE_PLUGINS_GLOBAL_LIST, "{}".encodeToByteArray())
+    if (resp.status !in 200..299) return emptyList()
+    val root = JSONObject(resp.body.decodeToString())
+    val arr = root.optJSONArray("plugins") ?: return emptyList()
+    (0 until arr.length()).mapNotNull { i -> arr.optString(i).trim().takeIf(String::isNotEmpty) }
+  } catch (_: Exception) {
+    emptyList()
+  }
 }
 
 internal suspend fun ConsoleSessionHandle.stopCommodoreTurn(commodoreId: String): String {

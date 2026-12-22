@@ -29,6 +29,7 @@ struct MobileHomeFeedView<Avatar: View>: View {
   var onSelectTaskForce: ((_ id: String, _ generation: UUID) -> Void)? = nil
   var onRetryTaskForces: (() -> Void)? = nil
   var onDismissTaskForceUnavailable: (() -> Void)? = nil
+  var onOpenSearch: (() -> Void)? = nil
   var onOpenCreate: (() -> Void)? = nil
   var admiralEnabled: Bool = false
   var admiralStore: AdmiralStore? = nil
@@ -127,20 +128,37 @@ struct MobileHomeFeedView<Avatar: View>: View {
   }
 
   private var topFloatingBar: some View {
-    let separateConsole = dynamicTypeSize.isAccessibilitySize
-    return VStack(spacing: 6) {
-      if separateConsole {
-        MobileHomeConsolePill(console: console, action: openConsoleManager)
+    ViewThatFits(in: .horizontal) {
+      if !dynamicTypeSize.isAccessibilitySize {
+        navigationActions(separateConsole: false)
       }
-      navigationActions(separateConsole: separateConsole)
+      VStack(spacing: 6) {
+        MobileHomeConsolePill(console: console, action: openConsoleManager)
+        navigationActions(separateConsole: true)
+      }
     }
     .padding(.horizontal, 16)
     .padding(.top, 8)
     .padding(.bottom, 6)
   }
 
+  @ViewBuilder
+  private var searchButton: some View {
+    if let onOpenSearch {
+      MobileHomeFloatingCircleButton(
+        accessibilityLabel: FleetAppLanguage.isKorean ? "전체 검색" : "Search",
+        accessibilityIdentifier: "mobileHomeSearchButton",
+        action: onOpenSearch
+      ) {
+        Image(systemName: "magnifyingglass")
+          .font(.system(size: 17, weight: .semibold))
+          .foregroundStyle(FleetPalette.text)
+      }
+    }
+  }
+
   private func navigationActions(separateConsole: Bool) -> some View {
-    HStack(spacing: 10) {
+    HStack(spacing: onOpenSearch == nil ? 10 : 4) {
       MobileHomeFloatingCircleButton(
         accessibilityLabel: FleetAppLanguage.isKorean ? "메뉴 열기" : "Open menu",
         accessibilityIdentifier: "mobileHomeMenuButton",
@@ -153,7 +171,8 @@ struct MobileHomeFeedView<Avatar: View>: View {
       Spacer(minLength: 4)
 
       if !separateConsole {
-        MobileHomeConsolePill(console: console, action: openConsoleManager)
+        MobileHomeConsolePill(console: console, compact: onOpenSearch != nil, action: openConsoleManager)
+          .frame(maxWidth: onOpenSearch == nil ? nil : 116)
         Spacer(minLength: 4)
       }
 
@@ -187,6 +206,7 @@ struct MobileHomeFeedView<Avatar: View>: View {
           .accessibilityIdentifier("mobileHomeFlowButton")
           .accessibilityFocused(accessibilityFocus, equals: .flowButton)
 
+          searchButton
           if let onOpenCreate {
             MobileHomeFloatingCircleButton(
               accessibilityLabel: objStrings.isKorean ? "새로 만들기" : "New",
@@ -200,6 +220,7 @@ struct MobileHomeFeedView<Avatar: View>: View {
           }
         }
       } else if let onOpenCreate {
+        searchButton
         let isKorean = ArchiveSearchStrings.current.isKorean
         MobileHomeFloatingCircleButton(
           accessibilityLabel: isKorean ? "새로 만들기" : "New",
@@ -210,6 +231,8 @@ struct MobileHomeFeedView<Avatar: View>: View {
             .font(.system(size: 17, weight: .semibold))
             .foregroundStyle(FleetPalette.text)
         }
+      } else if onOpenSearch != nil {
+        searchButton
       } else {
         // Balances the floating header without exposing non-existent actions.
         Color.clear
