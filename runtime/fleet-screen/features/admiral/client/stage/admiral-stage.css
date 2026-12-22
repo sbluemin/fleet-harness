@@ -159,12 +159,16 @@
 }
 
 .admiral-stage-ship-words strong {
-  display: block;
   font-size: var(--t-base);
   font-weight: var(--weight-bold);
   color: var(--admiral-stage-strong);
   letter-spacing: -0.01em;
   overflow-wrap: anywhere;
+  /* 긴 목표는 두 줄까지만 보인다. 전체는 배를 눌러 여는 카드에 있다. */
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 
 .admiral-stage-ship-words span {
@@ -237,11 +241,6 @@
 }
 
 .admiral-stage-root.is-compact-fleet .admiral-stage-ship-words strong {
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-  white-space: normal;
   font-size: var(--t-xs);
   line-height: 1.22;
 }
@@ -1114,6 +1113,11 @@
   overflow: hidden;
 }
 
+.admiral-stage-cut.is-leaving {
+  opacity: 0;
+  transition: opacity 0.5s ease-in-out;
+}
+
 .admiral-stage-strip {
   position: absolute;
   left: 0;
@@ -1703,5 +1707,10 @@
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+  }
+
+  /* 자리를 옮기지 않는 페이드는 움직임 줄이기에서도 남겨 갑자기 끊기지 않게 한다. */
+  .admiral-stage-root .admiral-stage-cut.is-leaving {
+    transition-duration: 0.5s !important;
   }
 }
