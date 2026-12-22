@@ -125,6 +125,8 @@ export interface CompanionOverlayMarker {
   readonly footYRatio: number;
   readonly actorSizePx: number;
   readonly isHovered: boolean;
+  /** 보고가 끝났고 사람이 아직 채팅을 열지 않았다. */
+  readonly isReportReady: boolean;
 }
 
 export type CompanionBehaviorKind =

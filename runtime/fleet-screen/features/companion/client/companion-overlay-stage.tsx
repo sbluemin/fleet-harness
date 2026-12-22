@@ -33,6 +33,7 @@ import {
 import { createCompanionAdmiralSource, type CompanionAdmiralSource } from "./companion-admiral-source.js";
 import { usesAppleCommandKey } from "../../../core/client/src/runtime/keyboard-convention.js";
 import { formatCompanionShortcutLabel } from "../shared/shortcut-label.js";
+import { WorldIcon } from "../../the-world/client/surfaces/world-icons.js";
 import { CompanionNoticeBadges, CompanionNoticeList } from "./companion-notice-view.js";
 import { getCompanionT, resolveCompanionLocale } from "./i18n.js";
 
@@ -45,6 +46,8 @@ const OVERLAY_MARKER_TOP_FLIP_RATIO_ZONE = 0.07;
 const OVERLAY_MARKER_ABOVE_MIN_TOP_PX = 26;
 const OVERLAY_MARKER_BELOW_BOTTOM_RESERVE_PX = 28;
 const NOTICE_LIST_CLOSE_DELAY_MS = 180;
+/** 위임이 끝나고 3.5초 뒤 제독이 보고를 쓰며 잠깐 일하는 모습으로 돌아간다. 그 전에 띄우면 깜빡인다. */
+const REPORT_READY_DELAY_MS = 5_000;
 const CONTEXT_MENU_ESTIMATED_WIDTH_PX = 248;
 const CONTEXT_MENU_ESTIMATED_HEIGHT_PX = 280;
 const SUBMENU_ESTIMATED_WIDTH_PX = 248;
@@ -322,6 +325,16 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
     lastMenuPoint.current = null;
   };
   useLayoutEffect(() => () => window.clearTimeout(hoverTimer.current), [contextMenu, displaysOpen]);
+  const isReportReady = marker?.isReportReady === true;
+  const [showsReportReady, setShowsReportReady] = useState(false);
+  useEffect(() => {
+    if (!isReportReady) return undefined;
+    const timer = window.setTimeout(() => setShowsReportReady(true), REPORT_READY_DELAY_MS);
+    return () => {
+      window.clearTimeout(timer);
+      setShowsReportReady(false);
+    };
+  }, [isReportReady]);
 
   const closeContextMenu = (): void => {
     displaysOpenedByHoverAt.current = null;
@@ -742,7 +755,12 @@ export function CompanionOverlayStage(props: CompanionOverlayStageProps) {
             data-edge-y={markerLayout.edgeY}
             style={markerLayout.style}
           >
-            {marker.isHovered && notices.length === 0 && (
+            {isReportReady && showsReportReady && notices.length === 0 ? (
+              <span className="companion-overlay-nametag is-report-ready" data-companion-report-ready="">
+                <WorldIcon name="confetti" size={11} />
+                <span className="companion-overlay-nametag-text">{t("companion.reportReady")}</span>
+              </span>
+            ) : marker.isHovered && notices.length === 0 && (
               <span className="companion-overlay-nametag" data-companion-nametag="" aria-hidden="true">
                 <span className="companion-overlay-nametag-text">{marker.name}</span>
               </span>

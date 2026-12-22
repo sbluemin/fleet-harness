@@ -108,6 +108,15 @@
   pointer-events: none;
 }
 
+.companion-overlay-nametag.is-report-ready svg {
+  flex-shrink: 0;
+  color: var(--aurora);
+}
+
+.companion-overlay-stage[data-companion-theme="light"] .companion-overlay-nametag.is-report-ready svg {
+  color: var(--aurora-deep);
+}
+
 .companion-overlay-nametag-text {
   max-width: 88px;
   flex-shrink: 0;

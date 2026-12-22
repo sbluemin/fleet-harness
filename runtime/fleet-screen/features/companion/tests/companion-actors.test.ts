@@ -436,6 +436,57 @@ describe("desktop companion Admiral", () => {
     expect(resize("auto").actorSizePx).toBe(30);
   });
 
+  it("labels a finished report only once it has settled and nothing is waiting for the person", async () => {
+    vi.useFakeTimers();
+    const container = document.body.appendChild(document.createElement("div"));
+    const socket = createFakeCompanionEventsSocket();
+    const push = async (event: string, data: unknown): Promise<void> => {
+      await act(async () => { socket.push(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`); });
+    };
+    const star = (state: string) => push("admiral", { op: "run", run: { phase: "idle" }, star: { state } });
+    const wait = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+    const label = () => container.querySelector("[data-companion-report-ready]")?.textContent ?? null;
+    let mounted: ReturnType<typeof mountCompanionOverlay> | undefined;
+    try {
+      await act(async () => {
+        mounted = mountCompanionOverlay(container, {
+          homeConnectionId: "home-1", workArea: { x: 0, y: 0, width: 1440, height: 900, scaleFactor: 1 },
+          visible: true, theme: "dark", locale: "en", chatOpen: false,
+        }, {
+          transport: {
+            async request(_connectionId, path) {
+              if (path === "/api/v1/settings/global") return Response.json({ experiments: { admiral: true } });
+              if (path === "/api/v1/admiral/state") return Response.json({ star: { state: "complete" }, delegations: [] });
+              return Response.json({ commodores: [] });
+            },
+            async openEventsSocket() { return socket.socket; },
+          },
+          initialRoamDelayMs: 60_000,
+        });
+      });
+      await wait(3_500);
+      expect(label()).toBeNull();
+      // Writing the report briefly returns to work, so the label must not blink.
+      await star("working");
+      await star("complete");
+      await wait(3_500);
+      expect(label()).toBeNull();
+      await wait(2_000);
+      expect(label()).toBe("Report ready");
+      await push("approval:state", { requests: [{ id: "a", type: "commodore.description", status: "pending", createdAt: 1, payload: {} }] });
+      expect(label()).toBeNull();
+      await push("approval:state", { requests: [] });
+      expect(label()).toBe("Report ready");
+      await star("idle");
+      await wait(100);
+      expect(label()).toBeNull();
+    } finally {
+      await act(async () => { mounted?.unmount(); });
+      container.remove();
+      vi.useRealTimers();
+    }
+  });
+
   it("separates click from drag, stays exactly where it is dropped, and restores that place", () => {
     const clock = createFakeClock();
     const { adapter } = createMockRendererAdapter();

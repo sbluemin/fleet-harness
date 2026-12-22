@@ -706,7 +706,8 @@ export function createCompanion3dRuntime(
     const pose = isEffectivelyVisible() ? simulation.getPose() : null;
     // 채팅이 열려 있으면 창이 이름을 보여 주므로 바탕화면 이름표는 띄우지 않는다.
     const isHovered = pose !== null && pose.isHovered && !pose.dragging && !pose.isSelected && !interactionLocked;
-    if (!pose || (!isHovered && notices.length === 0)) {
+    // 보고가 끝난 것은 배지로 알리지 않으므로 소식과 호버가 없어도 머리 위 자리를 알린다.
+    if (!pose || (!isHovered && notices.length === 0 && pose.spec.admiralStarState !== "complete")) {
       if (lastMarkerKey === "") return;
       lastMarkerKey = "";
       options.onOverlayMarkerChange(null);
@@ -723,6 +724,7 @@ export function createCompanion3dRuntime(
       footYRatio: Math.round(Math.min(height, pose.y + pose.actorSizePx * 0.12)) / height,
       actorSizePx: pose.actorSizePx,
       isHovered,
+      isReportReady: pose.spec.admiralStarState === "complete" && !pose.isSelected,
     };
     const key = JSON.stringify(marker);
     if (key === lastMarkerKey) return;
