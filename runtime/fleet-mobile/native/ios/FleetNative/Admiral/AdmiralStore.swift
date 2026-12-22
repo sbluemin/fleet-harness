@@ -12,6 +12,12 @@ final class AdmiralDraft: ObservableObject {
     attachments = AttachmentComposerStore(limits: .default, transport: session, strings: AttachmentStrings())
   }
 
+  /// A send can finish after the person came back and wrote more, so only what was sent goes away.
+  func clearSent(_ sent: ComposerDocument, attachmentIds: [String]) {
+    if document == sent { document = ComposerDocument() }
+    attachments.releaseSent(attachmentIds)
+  }
+
   func clear() {
     document = ComposerDocument()
     attachments.discardAll()

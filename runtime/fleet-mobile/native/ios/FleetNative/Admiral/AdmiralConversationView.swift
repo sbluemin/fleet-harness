@@ -1381,6 +1381,7 @@ struct AdmiralConversationView: View {
     let finalized = editorState.finalizeForSend() ?? draft.document
     let outgoing = finalized.outgoing()
     guard !outgoing.text.isEmpty else { return }
+    draft.document = finalized
     let attachmentIds = attachmentStore.uploadedIds
     let sendAsPlan = store.composingPlan
     if sendAsPlan {
@@ -1395,8 +1396,7 @@ struct AdmiralConversationView: View {
         plan: sendAsPlan
       )
       if ok {
-        draft.document = ComposerDocument()
-        attachmentStore.clearAfterSend()
+        draft.clearSent(finalized, attachmentIds: attachmentIds)
         scrollToBottomNonce += 1
       }
     }

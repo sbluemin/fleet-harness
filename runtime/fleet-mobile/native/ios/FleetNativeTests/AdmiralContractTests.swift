@@ -540,6 +540,15 @@ final class AdmiralContractTests: XCTestCase {
     XCTAssertEqual(store.error, AdmiralStrings().errorMessage(code: "monitoring_read_only", context: .plan))
     XCTAssertNil(store.planError)
 
+    // A late send result clears only what was sent, never text written since.
+    let submitted = ComposerDocument("배포 준비해 줘")
+    store.draft.document = ComposerDocument("그 사이 쓴 글")
+    store.draft.clearSent(submitted, attachmentIds: [])
+    XCTAssertEqual(store.draft.document.text, "그 사이 쓴 글")
+    store.draft.document = submitted
+    store.draft.clearSent(submitted, attachmentIds: [])
+    XCTAssertTrue(store.draft.document.text.isEmpty)
+
     let editErr = await store.editPlan(planId: "p1", rev: 1, edit: .hold(shipId: "s1"))
     XCTAssertEqual(editErr?.code, "monitoring_read_only")
 

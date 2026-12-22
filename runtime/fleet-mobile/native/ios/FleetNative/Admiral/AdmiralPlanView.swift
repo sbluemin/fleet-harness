@@ -1063,6 +1063,7 @@ struct AdmiralPlanView: View {
     let finalized = editorState.finalizeForSend() ?? draft.document
     let outgoing = finalized.outgoing()
     guard !outgoing.text.isEmpty else { return }
+    draft.document = finalized
     let attachmentIds = attachmentStore.uploadedIds
     editorState.view?.resignFirstResponder()
     Task {
@@ -1073,8 +1074,7 @@ struct AdmiralPlanView: View {
         plan: true
       )
       if ok {
-        draft.document = ComposerDocument()
-        attachmentStore.clearAfterSend()
+        draft.clearSent(finalized, attachmentIds: attachmentIds)
       }
     }
   }
