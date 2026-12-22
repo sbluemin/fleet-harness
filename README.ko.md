@@ -84,7 +84,7 @@ fleet console
 데스크톱 앱의 설정 → 실험 기능에서 데스크톱 컴패니언을 켜세요. 더 월드와 제독도 함께 켜집니다. 대화창을 여닫는 기본 단축키는 `Alt+Shift+M`입니다.
 
 <p align="center">
-  <img src=".github/companion.webp" alt="데스크톱 컴패니언에서 통신이 끊긴 부표를 어떻게 표시할지 묻는 Atlas" width="100%" />
+  <img src=".github/companion.webp" alt="데스크톱 컴패니언에서 통신이 끊긴 부표를 어떻게 표시할지 묻는 제독" width="100%" />
 </p>
 
 ### 신경망

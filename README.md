@@ -84,7 +84,7 @@ See what needs your approval, answer or review, hand off work, and plan an opera
 In Fleet Desktop, turn on Desktop Companion in Settings → Experiments. The World and Admiral turn on with it. The default chat shortcut is `Alt+Shift+M`.
 
 <p align="center">
-  <img src=".github/companion.webp" alt="Atlas asking how to display offline buoys in Desktop Companion" width="100%" />
+  <img src=".github/companion.webp" alt="Admiral asking how to display offline buoys in Desktop Companion" width="100%" />
 </p>
 
 ### Network
