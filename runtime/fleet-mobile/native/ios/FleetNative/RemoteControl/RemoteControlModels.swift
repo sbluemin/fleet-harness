@@ -270,18 +270,21 @@ struct RemoteControlNames {
     }
   }
 
+  /// Strict match only: both `actor` and `objectiveId` must match the capture target, with no fallback.
   func matchingOperator(for target: ScreenShareTarget, in use: ComputerUse,
                         fallbackCommodoreName: String? = nil) -> NamedOperator? {
     let scoped = operators(of: use, commodoreId: target.commodoreId, fallbackCommodoreName: fallbackCommodoreName)
-    if let exact = scoped.first(where: {
-      $0.entry.objectiveId == target.objectiveId && $0.entry.actor == target.actor
-    }) {
-      return exact
-    }
-    if let byActor = scoped.first(where: { $0.entry.actor == target.actor }) {
-      return byActor
-    }
-    return scoped.count == 1 ? scoped.first : nil
+    return scoped.first { $0.entry.actor == target.actor && $0.entry.objectiveId == target.objectiveId }
+  }
+
+  /// Active operators for a Commodore that did not strictly pair with any of its screen-share cards.
+  func unmatchedOperators(for targets: [ScreenShareTarget], in use: ComputerUse, commodoreId: String,
+                          fallbackCommodoreName: String? = nil) -> [NamedOperator] {
+    let scoped = operators(of: use, commodoreId: commodoreId, fallbackCommodoreName: fallbackCommodoreName)
+    let matchedIds = Set(targets.compactMap {
+      matchingOperator(for: $0, in: use, fallbackCommodoreName: fallbackCommodoreName)?.id
+    })
+    return scoped.filter { !matchedIds.contains($0.id) }
   }
 
   /// Display name for a browser preview: `actorLabel` (when non-empty and not an ID/UUID) → roster/objective lookup.
@@ -341,6 +344,7 @@ struct RemoteControlStrings {
   func usingComputer(_ name: String?) -> String { name.map { "\($0) · \(usingComputer)" } ?? usingComputer }
 
   var stop: String { isKorean ? "중지" : "Stop" }
+  var stopFailed: String { isKorean ? "멈추지 못했어요" : "Couldn't stop" }
   func stopButtonTitle(target: String?, multiple: Bool) -> String {
     if multiple, let target, !target.isEmpty {
       return "\(target) · \(stop)"

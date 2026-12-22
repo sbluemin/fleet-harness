@@ -63,24 +63,33 @@ struct ComputerUseStopButton: View {
   }
 }
 
-/// One line that names who uses the computer, with an optional trailing action slot.
+/// One line that names who uses the computer, with an optional trailing action slot and failure notice.
 struct ComputerUseStrip<Action: View>: View {
   let name: String?
+  var errorMessage: String? = nil
   @ViewBuilder let action: () -> Action
 
   var body: some View {
-    HStack(spacing: 8) {
-      Image(systemName: "desktopcomputer")
-        .font(.caption.weight(.semibold))
-        .foregroundStyle(FleetPalette.warn)
-        .accessibilityHidden(true)
-      Text(RemoteControlStrings().usingComputer(name))
-        .font(.footnote.weight(.semibold))
-        .foregroundStyle(FleetPalette.text)
-        .lineLimit(2)
-        .truncationMode(.middle)
-        .frame(maxWidth: .infinity, alignment: .leading)
-      action()
+    VStack(alignment: .leading, spacing: 4) {
+      HStack(spacing: 8) {
+        Image(systemName: "desktopcomputer")
+          .font(.caption.weight(.semibold))
+          .foregroundStyle(FleetPalette.warn)
+          .accessibilityHidden(true)
+        Text(RemoteControlStrings().usingComputer(name))
+          .font(.footnote.weight(.semibold))
+          .foregroundStyle(FleetPalette.text)
+          .lineLimit(2)
+          .truncationMode(.middle)
+          .frame(maxWidth: .infinity, alignment: .leading)
+        action()
+      }
+      if let errorMessage, !errorMessage.isEmpty {
+        Text(errorMessage)
+          .font(.caption.weight(.medium))
+          .foregroundStyle(AttentionPalette.urgentForeground)
+          .accessibilityIdentifier("computerUseStopError")
+      }
     }
     .padding(.horizontal, 12)
     .padding(.vertical, 8)
@@ -93,7 +102,7 @@ struct ComputerUseStrip<Action: View>: View {
 }
 
 extension ComputerUseStrip where Action == EmptyView {
-  init(name: String?) { self.init(name: name) { EmptyView() } }
+  init(name: String?) { self.init(name: name, errorMessage: nil) { EmptyView() } }
 }
 
 /// Renders one or more active computer-use operators with individual 1-tap stop buttons on full connections.
@@ -103,21 +112,26 @@ private struct ComputerUseOperatorStrip: View {
   let operators: [RemoteControlNames.NamedOperator]
 
   var body: some View {
+    let strings = RemoteControlStrings()
     if let store, store.canControl, operators.count == 1, let single = operators.first {
-      ComputerUseStrip(name: single.name ?? displayName) {
+      ComputerUseStrip(
+        name: single.name ?? displayName,
+        errorMessage: store.hasStopFailure(for: single.id) ? strings.stopFailed : nil
+      ) {
         ComputerUseStopButton(store: store, target: single, multiple: false)
       }
     } else if let store, store.canControl, operators.count > 1 {
-      VStack(alignment: .leading, spacing: 8) {
+      let hasFailure = operators.contains { store.hasStopFailure(for: $0.id) }
+      VStack(alignment: .leading, spacing: 6) {
         HStack(spacing: 8) {
           Image(systemName: "desktopcomputer")
             .font(.caption.weight(.semibold))
             .foregroundStyle(FleetPalette.warn)
             .accessibilityHidden(true)
-          Text(RemoteControlStrings().usingComputer(displayName))
+          Text(strings.usingComputer(displayName))
             .font(.footnote.weight(.semibold))
             .foregroundStyle(FleetPalette.text)
-            .lineLimit(2)
+            .lineLimit(1)
             .truncationMode(.middle)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -129,6 +143,12 @@ private struct ComputerUseOperatorStrip: View {
           }
         }
         .scrollIndicators(.hidden)
+        if hasFailure {
+          Text(strings.stopFailed)
+            .font(.caption.weight(.medium))
+            .foregroundStyle(AttentionPalette.urgentForeground)
+            .accessibilityIdentifier("computerUseStopError")
+        }
       }
       .padding(.horizontal, 12)
       .padding(.vertical, 8)
@@ -327,11 +347,20 @@ struct RemoteControlDock: View {
       ? resolver.operators(of: store.computerUse, commodoreId: commodoreId, fallbackCommodoreName: commodoreName)
       : []
   }
+  /// Active operators for this Commodore that did not strictly match any screen-share card.
+  private var unmatchedOperators: [RemoteControlNames.NamedOperator] {
+    isActive && store.canControl
+      ? resolver.unmatchedOperators(
+        for: targets, in: store.computerUse, commodoreId: commodoreId, fallbackCommodoreName: commodoreName
+      )
+      : []
+  }
 
   private var dockCards: [RemoteControlDockCard] {
     var cards: [RemoteControlDockCard] = targets.map { .screenShare($0) }
     cards.append(contentsOf: previews.map { .browserPreview($0) })
-    if targets.isEmpty && !previews.isEmpty && (users != nil || !matchingOperators.isEmpty) {
+    let hasOtherCards = !cards.isEmpty
+    if hasOtherCards && (!unmatchedOperators.isEmpty || (targets.isEmpty && users != nil)) {
       cards.append(.computerUseSummary)
     }
     return cards
@@ -442,11 +471,14 @@ struct RemoteControlDock: View {
       )
       .frame(height: height)
     case .computerUseSummary:
+      let stripOperators = targets.isEmpty ? matchingOperators : unmatchedOperators
       let stripName: String? = {
+        let names = stripOperators.compactMap(\.name)
+        if !names.isEmpty { return names.joined(separator: ", ") }
         if let users, !users.isEmpty { return users.joined(separator: ", ") }
         return commodoreName
       }()
-      ComputerUseOperatorStrip(displayName: stripName, store: store, operators: matchingOperators)
+      ComputerUseOperatorStrip(displayName: stripName, store: store, operators: stripOperators)
         .frame(height: height)
     }
   }
@@ -509,7 +541,15 @@ private struct ScreenShareCard: View {
           .foregroundStyle(FleetPalette.text)
           .lineLimit(2)
           .truncationMode(.middle) // A long name must not hide that the computer is in use.
-        ScreenShareStatus(store: store, target: target).lineLimit(2)
+        if let stopOperator, store.hasStopFailure(for: stopOperator.id) {
+          Text(RemoteControlStrings().stopFailed)
+            .font(.caption.weight(.medium))
+            .foregroundStyle(AttentionPalette.urgentForeground)
+            .lineLimit(1)
+            .accessibilityIdentifier("computerUseStopError_\(stopOperator.id)")
+        } else {
+          ScreenShareStatus(store: store, target: target).lineLimit(2)
+        }
       }
       .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -580,6 +620,12 @@ private struct ScreenShareViewer: View {
         VStack(alignment: .leading, spacing: 3) {
           Text(strings.usingComputer(name)).font(.subheadline.weight(.semibold)).lineLimit(2)
           if let target { ScreenShareStatus(store: store, target: target) }
+          if let stopOperator, store.hasStopFailure(for: stopOperator.id) {
+            Text(strings.stopFailed)
+              .font(.caption.weight(.medium))
+              .foregroundStyle(AttentionPalette.urgentForeground)
+              .accessibilityIdentifier("computerUseStopError_\(stopOperator.id)")
+          }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         if let stopOperator, store.canControl {

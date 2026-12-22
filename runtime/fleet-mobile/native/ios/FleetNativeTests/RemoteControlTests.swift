@@ -71,6 +71,41 @@ final class RemoteControlTests: XCTestCase {
     XCTAssertNil(names.users(of: ComputerUse()))
   }
 
+  func testOperatorMatchingIsStrictByActorAndObjectiveAndSeparatesUnmatchedOperators() {
+    let names = RemoteControlNames(commodores: [owner], boards: [
+      .init(id: "obj-1", commodoreId: "cmd-1", title: "Release", roles: [
+        "actor-A": "Builder",
+        "actor-B": "Verifier",
+      ]),
+      .init(id: "obj-2", commodoreId: "cmd-1", title: "Docs", roles: [
+        "actor-A": "Writer",
+      ]),
+    ])
+    let opA = ComputerUse.Operator(id: "op-A", objectiveId: "obj-1", commodoreId: "cmd-1", actor: "actor-A", apps: [])
+    let opB = ComputerUse.Operator(id: "op-B", objectiveId: "obj-1", commodoreId: "cmd-1", actor: "actor-B", apps: [])
+    let use = ComputerUse(objectiveIds: ["obj-1"], commodoreIds: [], actor: nil, operators: [opA, opB])
+
+    let targetA = ScreenShareTarget(id: "win-A", objectiveId: "obj-1", commodoreId: "cmd-1", actor: "actor-A")
+    let targetOtherActor = ScreenShareTarget(id: "win-C", objectiveId: "obj-1", commodoreId: "cmd-1", actor: "actor-C")
+    let targetOtherObjective = ScreenShareTarget(id: "win-O2", objectiveId: "obj-2", commodoreId: "cmd-1", actor: "actor-A")
+
+    // Same objective, two operators (actor-A, actor-B): targetA pairs only with op-A; mismatched actor/objective never pairs.
+    XCTAssertEqual(names.matchingOperator(for: targetA, in: use)?.id, "op-A")
+    XCTAssertEqual(names.matchingOperator(for: targetA, in: use)?.name, "Builder · Release")
+    XCTAssertNil(names.matchingOperator(for: targetOtherActor, in: use))
+    XCTAssertNil(names.matchingOperator(for: targetOtherObjective, in: use))
+
+    // Even when only one operator exists, mismatched actor or objective must not fall back to it.
+    let singleUse = ComputerUse(objectiveIds: ["obj-1"], commodoreIds: [], actor: nil, operators: [opA])
+    XCTAssertNil(names.matchingOperator(for: targetOtherActor, in: singleUse))
+    XCTAssertNil(names.matchingOperator(for: targetOtherObjective, in: singleUse))
+
+    // Unmatched op-B is returned separately so RemoteControlDock can render it with its own name and stop button.
+    let unmatched = names.unmatchedOperators(for: [targetA], in: use, commodoreId: "cmd-1")
+    XCTAssertEqual(unmatched.map(\.id), ["op-B"])
+    XCTAssertEqual(unmatched.map(\.name), ["Verifier · Release"])
+  }
+
   func testNewRemoteActionWireHeadersPartialMergeAndURLRedaction() throws {
     let endpoint = ConsoleEndpoint(origin: "https://console.test:44321", hostname: "console.test", port: 44321,
                                    label: "Test", fingerprint: "")
@@ -362,12 +397,30 @@ final class RemoteControlTests: XCTestCase {
     await guardedStop.value
     XCTAssertEqual(store.computerUse.operators?.map(\.id), ["op-4"])
 
-    // 403 safely unlocks without propagating error.
+    // 403 / 5xx / network errors unlock AND surface a visible stop failure message until retry, removal, or clear.
     let forbiddenStop = Task { await store.stopComputerOperator("op-4") }
     await settle { transport.stopWaiting == 1 }
     transport.answerStop(.forbidden)
     await forbiddenStop.value
     XCTAssertFalse(store.isStoppingOperator("op-4"))
+    XCTAssertTrue(store.hasStopFailure(for: "op-4"))
+
+    // Retrying clears the prior failure while in flight, and 500 sets failure again.
+    let serverErrorStop = Task { await store.stopComputerOperator("op-4") }
+    await settle { transport.stopWaiting == 1 }
+    XCTAssertFalse(store.hasStopFailure(for: "op-4"))
+    transport.answerStop(.failed(status: 500))
+    await serverErrorStop.value
+    XCTAssertTrue(store.hasStopFailure(for: "op-4"))
+
+    // Network error also surfaces failure, and removing the operator in objective-use:state clears it.
+    let networkErrorStop = Task { await store.stopComputerOperator("op-4") }
+    await settle { transport.stopWaiting == 1 }
+    transport.answerStopError(ConsoleClientError.unreachable)
+    await networkErrorStop.value
+    XCTAssertTrue(store.hasStopFailure(for: "op-4"))
+    store.receive(try event("objective-use:state", ["computerCommodores": [], "computerOperators": []]))
+    XCTAssertFalse(store.hasStopFailure(for: "op-4"))
   }
 
   func testBrowserPreviewPollsSequentiallyBacksOffAndDismissesOn404UntilStateChanges() async throws {
@@ -419,7 +472,7 @@ final class RemoteControlTests: XCTestCase {
     XCTAssertNil(picture.image)
     let countAfter404 = transport.browserFrameCalls.count
 
-    // Unchanged state does not resurrect or re-poll the 404'd key.
+    // Unchanged state does not resurrect or re-poll the 404'd entry.
     store.receive(try event("objective-use:state", [
       "browserPreviews": [[
         "ownerId": "cmd-1", "participantId": "p1", "actorLabel": "Harbor",
@@ -430,14 +483,18 @@ final class RemoteControlTests: XCTestCase {
     XCTAssertTrue(store.browserPreviews(for: "cmd-1").isEmpty)
     XCTAssertEqual(transport.browserFrameCalls.count, countAfter404)
 
-    // New objective-use:state with a different tabId displays & polls normally.
+    // Same (spaceId, participantId, tabId) key with a changed field (action/title/etc.) immediately re-appears and polls!
     store.receive(try event("objective-use:state", [
       "browserPreviews": [[
         "ownerId": "cmd-1", "participantId": "p1", "actorLabel": "Harbor",
-        "spaceId": "commodore:cmd-1", "tabId": "tab-2", "title": "Next", "action": "act",
+        "spaceId": "commodore:cmd-1", "tabId": "tab-1", "title": "Docs", "action": "act",
       ]],
     ]))
-    XCTAssertEqual(store.browserPreviews(for: "cmd-1").map(\.tabId), ["tab-2"])
+    XCTAssertEqual(store.browserPreviews(for: "cmd-1").map(\.tabId), ["tab-1"])
+    XCTAssertEqual(store.browserPreviews(for: "cmd-1").first?.action, "act")
+    await settle { transport.browserFrameWaiting == 1 && transport.browserFrameCalls.count == countAfter404 + 1 }
+    transport.answerBrowserFrame(.success(.frame(jpeg: FakeRemoteControl.jpeg)))
+    await settle { picture.image != nil }
 
     card.cancel()
     viewer.cancel()
@@ -575,6 +632,7 @@ private final class FakeRemoteControl: RemoteControlTransport {
 
   func answer(_ result: ScreenShareFrameResult) { pending.removeFirst().resume(returning: result) }
   func answerStop(_ result: StopOperatorResult) { pendingStops.removeFirst().resume(returning: result) }
+  func answerStopError(_ error: Error) { pendingStops.removeFirst().resume(throwing: error) }
   func answerBrowserFrame(_ result: Result<BrowserPreviewFrameResult, Error>) {
     pendingBrowserFrames.removeFirst().resume(with: result)
   }

@@ -71,13 +71,14 @@ final class RemoteControlStore {
   static let browserPreviewBackoffBaseMs = 1500
   static let browserPreviewBackoffStepMs = 500
   static let browserPreviewBackoffMaxMs = 3000
-  static let defaultExtendConfirmationTimeout: Duration = .seconds(6)
+  nonisolated static let defaultExtendConfirmationTimeout: Duration = .seconds(6)
 
   private(set) var handoffs: [BrowserHandoff] = []
   private(set) var computerUse = ComputerUse()
   private(set) var browserPreviews: [BrowserPreview] = []
   private(set) var screenShare = ScreenShareState()
   private(set) var stoppingOperatorIds: Set<String> = []
+  private(set) var failedStopOperatorIds: Set<String> = []
   private(set) var handoffExtendStates: [String: BrowserHandoffExtendState] = [:]
 
   var canControl: Bool { transport?.isValid == true && transport?.accessGrade == .full }
@@ -96,7 +97,8 @@ final class RemoteControlStore {
   @ObservationIgnored private var reads: Task<Void, Never>?
 
   @ObservationIgnored private var rawBrowserPreviews: [BrowserPreview] = []
-  @ObservationIgnored private var dismissedBrowserPreviewKeys: Set<BrowserPreview.Key> = []
+  /// Snapshot at the moment of `404 browser_preview_not_current`; cleared as soon as the item changes or disappears.
+  @ObservationIgnored private var dismissedBrowserPreviews: [BrowserPreview.Key: BrowserPreview] = [:]
   @ObservationIgnored private var handoffExtendTasks: [String: Task<Void, Never>] = [:]
 
   @MainActor
@@ -179,7 +181,8 @@ final class RemoteControlStore {
     handoffExtendTasks = [:]
     if !handoffExtendStates.isEmpty { handoffExtendStates = [:] }
     if !stoppingOperatorIds.isEmpty { stoppingOperatorIds = [] }
-    dismissedBrowserPreviewKeys = []
+    if !failedStopOperatorIds.isEmpty { failedStopOperatorIds = [] }
+    dismissedBrowserPreviews = [:]
     rawBrowserPreviews = []
     apply([BrowserHandoff](), fromStream: false)
     applyObjectiveUse(ObjectiveUseSnapshot())
@@ -254,17 +257,24 @@ final class RemoteControlStore {
 
   private func applyObjectiveUse(_ snapshot: ObjectiveUseSnapshot) {
     if computerUse != snapshot.computerUse { computerUse = snapshot.computerUse }
+    if !failedStopOperatorIds.isEmpty {
+      let activeOperatorIds = Set((snapshot.computerUse.operators ?? []).map(\.id))
+      let remainingFailures = failedStopOperatorIds.intersection(activeOperatorIds)
+      if remainingFailures != failedStopOperatorIds { failedStopOperatorIds = remainingFailures }
+    }
     guard canControl else {
       rawBrowserPreviews = []
-      dismissedBrowserPreviewKeys = []
+      dismissedBrowserPreviews = [:]
       if !browserPreviews.isEmpty { browserPreviews = [] }
       for key in Array(browserFeeds.keys) { updateBrowserPoll(key) }
       return
     }
     rawBrowserPreviews = snapshot.browserPreviews
-    let incomingKeys = Set(rawBrowserPreviews.map(\.key))
-    dismissedBrowserPreviewKeys.formIntersection(incomingKeys)
-    let visible = rawBrowserPreviews.filter { !dismissedBrowserPreviewKeys.contains($0.key) }
+    let incomingByKey = Dictionary(rawBrowserPreviews.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
+    dismissedBrowserPreviews = dismissedBrowserPreviews.filter { key, dismissed in
+      incomingByKey[key] == dismissed
+    }
+    let visible = rawBrowserPreviews.filter { dismissedBrowserPreviews[$0.key] != $0 }
     if browserPreviews != visible { browserPreviews = visible }
     for key in Array(browserFeeds.keys) {
       browserFeeds[key]?.forbidden = false
@@ -283,11 +293,14 @@ final class RemoteControlStore {
   // MARK: - Individual Computer-Use Stop
 
   func isStoppingOperator(_ id: String) -> Bool { stoppingOperatorIds.contains(id) }
+  func hasStopFailure(for id: String) -> Bool { failedStopOperatorIds.contains(id) }
 
-  /// One-tap individual operator stop. Full-access only; locks until finished, re-reads `objective-use` on 404.
+  /// One-tap individual operator stop. Full-access only; locks until finished, re-reads `objective-use` on 404,
+  /// and surfaces a visible failure message on 403/5xx/network errors rather than silently unlocking.
   func stopComputerOperator(_ operatorId: String) async {
     guard canControl, let transport, !operatorId.isEmpty, !stoppingOperatorIds.contains(operatorId) else { return }
     let expectedGeneration = generation
+    failedStopOperatorIds.remove(operatorId)
     stoppingOperatorIds.insert(operatorId)
     defer {
       if expectedGeneration == generation {
@@ -296,11 +309,20 @@ final class RemoteControlStore {
     }
     do {
       let result = try await transport.stopComputerOperator(id: operatorId)
-      if result == .notFound {
+      guard expectedGeneration == generation else { return }
+      switch result {
+      case .stopped:
+        break
+      case .notFound:
         await refreshObjectiveUseAfterNotFound()
+      case .forbidden, .failed:
+        failedStopOperatorIds.insert(operatorId)
       }
+    } catch is CancellationError {
+      return
     } catch {
-      // 403 / transport errors safely unlock without propagating unhandled failures or falling back to global stop.
+      guard expectedGeneration == generation else { return }
+      failedStopOperatorIds.insert(operatorId)
     }
   }
 
@@ -449,8 +471,10 @@ final class RemoteControlStore {
   }
 
   private func dismissBrowserPreview(_ key: BrowserPreview.Key) {
-    dismissedBrowserPreviewKeys.insert(key)
-    let visible = rawBrowserPreviews.filter { !dismissedBrowserPreviewKeys.contains($0.key) }
+    if let snapshot = rawBrowserPreviews.first(where: { $0.key == key }) {
+      dismissedBrowserPreviews[key] = snapshot
+    }
+    let visible = rawBrowserPreviews.filter { dismissedBrowserPreviews[$0.key] != $0 }
     if browserPreviews != visible { browserPreviews = visible }
     updateBrowserPoll(key)
   }
