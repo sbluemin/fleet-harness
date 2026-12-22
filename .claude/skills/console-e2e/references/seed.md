@@ -9,7 +9,7 @@ node "$S/seed/seed.mjs" --dir "$R/console" --profile activity --root "$THEATERS"
 | If the screen needs… | [Profile](../scripts/seed/fixtures.mjs) |
 |---|---|
 | First run, one Theater, several owners | `empty`, `basic`, `multi` (3 × 2) |
-| Boards vs real activity | `objectives` creates two boards without member launches. `activity` commences the first; `details` adds criteria, results and files. |
+| Boards vs real activity | `objectives` creates two boards. `activity` commences the first; `details` adds criteria, results and files. |
 | Your turn · Criteria approval (내 차례 · 기준 승인) or unread work | [`inbox`](../scripts/seed/inbox.mjs) includes proposed criteria, a question, review and follow-up. On **Inbox criteria**, select **Your turn** in Flow or **Go to action** in Objective details to see **Approve**. |
 | A taskforce | `taskforce` makes two Commodores without Theaters. |
 | Admiral task, delegation and pending question | [`admiral --offline`](#restore-an-admiral-question) links a Commodore, an OpenUI card and one unanswered ask. It creates **no Objective records**. For a running Objective to rename, use `activity`. |
@@ -90,7 +90,8 @@ After restart, the first scripted entry timed out in a reported case: SDK initia
 - A folder doesn't identify its Commodore. [assemble](../scripts/seed/lib.mjs) returns the new ID from `commodore(alias)`; use it for `theater:commodore:<id>` in `PUT /api/v1/avatars` with `mode: "set"`, `base` and `tone`, then check that key on GET. For multiple owners, [prepareSeedCommodore and addSeedObjectives](../scripts/seed/commodore.mjs) scope fake calls by SDK session. Compare the actual Theater IDs and `POST /api/v1/objectives/state` ID set **per owner** with `seed-ids.json`.
 - An 18-Theater seed got `400 invalid_avatar_write` when it omitted `tone` for a promoted Commodore. Send `tone: null` explicitly in that `set` write.
 - For a specific Commander reply, write `reply-<id>.md` under the fake directory using `commodores[].activity.inProgressObjectiveId`, not the Commodore ID. Send `{text}` to `POST /api/v1/agent/sessions/<id>/message`. Inspect the conversation body, not just the sidebar preview.
-- A restored roster entry alone didn't make a member conversation. [Ledger](../scripts/seed/ledger.mjs) pairs `members[].id` with `sessions[].id` in the generated `commodore/<uuid>/objectives/<id>/objective.json`, not `state.json`. A custom stopped fixture needs the matching child `cwd`, `session.harness`, `session.sessionName` and timestamps. Expand the owner and group after restart. A restored idle name is not a running child.
+- New objectives have no members, and `member/add` refuses them with `solo_objective`. For a member lineup, seed with a v1.365.0 build, stop it, and open the same data directory with the target build.
+- A restored roster entry alone didn't make a member conversation. A v1.365.0 board pairs `members[].id` with `sessions[].id` in the generated `commodore/<uuid>/objectives/<id>/objective.json`, not `state.json`. A custom stopped fixture needs the matching child `cwd`, `session.harness`, `session.sessionName` and timestamps. Expand the owner and group after restart. A restored idle name is not a running child.
 - A roster without commencement and an open mission never stalled. The all-resting check counts 30 minutes from `boardUpdatedAt` (fallback `createdAt`) with no pending decision or criteria hold. The separate Commander-rest check needs a running/background member and 15 minutes of **observed** rest in one process, sampled every five minutes. Backdating the board or using a 120-second `SLOW` turn won't exercise it.
 
 ## Scale and replay

@@ -49,8 +49,10 @@ delegation-policy invariants below remain unchanged for compatibility.
 Fleet contributes no host-routing prompt. Claude Code owns nested agents and Workflows.
 The `fleet-models` MCP server serves one tool, `models` (the enabled
 models and their allowed efforts, without quota data or ranking), only to
-Commodore sessions (an in-process group) and Objective Commander sessions (a reserved HTTP
-server whose token is issued, and whose calls are re-checked, only for Commanders).
+Commodore sessions (an in-process group) and the Commanders of Objectives created with a
+member lineup (a reserved HTTP server whose token is issued, and whose calls are
+re-checked, only for them). New Objectives (`executionMode: "solo"`) have no members: what
+follows about members applies to older Objectives only.
 An objective's Commander model, when a Commodore first plans or commences it, and each
 member's model, at muster, are decided in this order: the model the person set (for that
 Commodore's Commanders, or for that member); a model the Commodore passes as

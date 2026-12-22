@@ -1,8 +1,7 @@
 // Declarative seed profiles. Counts are overridable with --commodores / --theaters / --objectives.
-// Objectives are created without a Commander model; it is chosen at plan or commence. Members use the default launch. No agent model is required for empty/basic/multi; `objectives`, `activity` and `inbox` need the owned fake agent (see ../../references/seed.md).
+// Objectives are created without a Commander model; it is chosen at plan or commence. No agent model is required for empty/basic/multi; `objectives`, `activity` and `inbox` need the owned fake agent (see ../../references/seed.md).
 const objectives = {
   commodores: 1, theaters: 1, objectives: 2,
-  members: [{ role: "worker" }],
   missions: [{ text: "Fixture mission one" }, { text: "Fixture mission two" }],
 };
 
@@ -27,7 +26,7 @@ export const PROFILES = {
   replies: { commodores: 2, theaters: 0, objectives: 0, offline: true },
   // Two commodores, one taskforce, no theater. Creation wakes members, so the owned fake agent is required.
   taskforce: { commodores: 2, theaters: 0, objectives: 0, taskforce: true },
-  // Fixed shape: 1 commodore, 1 theater, commenced objectives with synthetic commander and member turns (ledger.mjs). No count overrides.
+  // Fixed shape: 1 commodore, 1 theater, commenced objectives with synthetic commander turns (ledger.mjs). No count overrides.
   ledger: { commodores: 1, theaters: 1, objectives: 0, ledger: true },
 };
 
