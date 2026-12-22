@@ -160,6 +160,7 @@ import {
   COMPANION_CALM_FRAME_INTERVAL_MS,
   COMPANION_CALM_TARGET_FPS,
 } from "../client/companion-3d-runtime.js";
+import { createCompanionAdmiralSource } from "../client/companion-admiral-source.js";
 import { computeSubmenuPosition } from "../client/companion-overlay-stage.js";
 
 type TestCommodore = CompanionActorSpec & { readonly role: "commodore" };
@@ -330,6 +331,58 @@ function createMockRendererAdapter(): {
 }
 
 describe("desktop companion 3D actors", () => {
+  it("reads the Admiral's yarn texture once per change, drops late settings responses, and stays quiet while hidden", async () => {
+    let fuzz = 0.65;
+    let held: Array<(res: Response) => void> | null = null;
+    const paths: string[] = [];
+    const json = (data: unknown): Response => new Response(JSON.stringify(data), { status: 200 });
+    const transport: CompanionHostTransport = {
+      async request(_connectionId, path) {
+        paths.push(path);
+        if (path !== "/api/v1/settings/global") return new Response("not found", { status: 404 });
+        if (held) return new Promise<Response>((resolve) => { held!.push(resolve); });
+        return json({ avatarFuzz: fuzz, experiments: { admiral: false } });
+      },
+      openEventsSocket: async () => createFakeCompanionEventsSocket().socket,
+    };
+    const emitted: number[] = [];
+    const source = createCompanionAdmiralSource({
+      homeConnectionId: "home-1", transport, onAvatarFuzzChanged: (next) => { emitted.push(next); },
+    });
+    await vi.waitFor(() => expect(source.getAvatarFuzz()).toBe(0.65));
+    await source.refreshNow();
+    expect(emitted).toEqual([0.65]);
+
+    held = [];
+    paths.length = 0;
+    source.invalidateAppearance("avatarFuzz");
+    source.invalidateAppearance("avatarFuzz");
+    expect(paths).toEqual(["/api/v1/settings/global", "/api/v1/settings/global"]);
+    held[1]!(json({ avatarFuzz: 0.45 }));
+    await vi.waitFor(() => expect(source.getAvatarFuzz()).toBe(0.45));
+    held[0]!(json({ avatarFuzz: 0.95 }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(source.getAvatarFuzz()).toBe(0.45);
+
+    held = [];
+    source.invalidateAppearance("avatarFuzz");
+    source.setVisible(false);
+    paths.length = 0;
+    source.invalidateAppearance("avatarFuzz");
+    held[0]!(json({ avatarFuzz: 0.95 }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(paths).toEqual([]);
+    expect(source.getAvatarFuzz()).toBe(0.45);
+
+    held = null;
+    fuzz = 0.25;
+    source.setVisible(true);
+    await vi.waitFor(() => expect(source.getAvatarFuzz()).toBe(0.25));
+    source.setHomeConnectionId(null);
+    expect(emitted).toEqual([0.65, 0.45, 0.25, DEFAULT_AVATAR_FUZZ]);
+    source.dispose();
+  });
+
   it("keeps roaming actors within workArea bounds across movement and display shrink", () => {
     let seed = 0.23;
     const deterministicRandom = (): number => {
