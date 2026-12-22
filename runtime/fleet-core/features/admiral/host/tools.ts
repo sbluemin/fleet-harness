@@ -348,7 +348,8 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
     taskforceId: idSchema.optional(),
     mentions: z.array(idSchema).max(32).optional(),
     retryOf: idSchema.optional(),
-    request: z.string().trim().min(1).max(4000),
+    /** 없으면 `retryOf`의 저장된 대상과 원문을 그대로 다시 맡긴다. */
+    request: z.string().trim().min(1).max(4000).optional(),
     theaterId: idSchema.optional(),
     objectiveIds: z.array(idSchema).max(20).optional(),
     attachmentIds: z.array(idSchema).max(MAX_COMMODORE_MESSAGE_IMAGES).optional(),
@@ -367,9 +368,10 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
     ({ task, excludeIds, delegations, approvalId, drop }) => {
       // 저장한 내용 그대로 보내거나 버리므로, 승인 번호에 새 내용을 섞을 수 없다.
       if (approvalId) return task || excludeIds || delegations ? errorResult("invalid_arguments") : okResult(deps.operations.delegate({ approvalId, drop }));
-      if (!task || !delegations || drop) return errorResult("invalid_arguments");
+      if (!delegations || drop) return errorResult("invalid_arguments");
       return okResult(deps.operations.delegate({
-        task: task.id ? { ...task, id: task.id } : taskMetadataSchema.parse(task),
+        // 모두 그대로 다시 맡기는 건이면 원래 태스크를 잇는다. 아니면 `invalid_task`로 거절된다.
+        task: task && (task.id ? { ...task, id: task.id } : taskMetadataSchema.parse(task)),
         excludeIds,
         delegations,
       }));

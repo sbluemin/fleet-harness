@@ -245,9 +245,11 @@ describe("Admiral approval gate", () => {
       expect(bay.delegate({ delegations: [{ retryOf: id }] })).toMatchObject({ status: "awaiting_approval" });
     });
     expect(bay.sent).toHaveLength(1);
-    await bay.say("Try it again", () => {
+    await bay.say("Try it again", async () => {
+      expect(await bay.tool("admiral_delegate", { delegations: [{ commodoreId: "gull", request: "No task" }] })).toMatchObject({ isError: true, structuredContent: { error: "invalid_task" } });
+      expect(await bay.tool("admiral_delegate", { delegations: [{ retryOf: id, commodoreId: "gull" }] })).toMatchObject({ isError: true, structuredContent: { error: "invalid_retry" } });
       expect(bay.delegate({ task: { id: bay.host.store.getDelegation(id)!.taskId }, delegations: [{ retryOf: id, commodoreId: "gull", request: "Something else" }] })).toMatchObject({ status: "awaiting_approval" });
-      expect(bay.delegate({ delegations: [{ retryOf: id }] })).toMatchObject({ delegations: [{ status: "queued" }] });
+      expect(await bay.tool("admiral_delegate", { delegations: [{ retryOf: id }] })).toMatchObject({ isError: false, structuredContent: { delegations: [{ status: "queued" }] } });
     });
     expect(bay.sent.map((row) => row.text)).toEqual([request, request]);
   });
