@@ -331,6 +331,13 @@ class MoreBoundaryTest {
       MoreKeys.CORE_COMMAND_BOARD,
       controller.handleSplitGlobalSearchBack(switchedTheater, regs, MoreLiveCounts(attentionCount = 0), MoreStrings.KO),
     )
+    val usage = controller.captureStamp(switchedTheater, regs, MoreKeys.settings("usage"))
+    assertTrue(controller.selectSplitItem(usage, switchedTheater, regs, MoreLiveCounts(), MoreStrings.KO))
+    assertTrue(controller.returnToSplitMenu(usage, switchedTheater, regs))
+    assertNull(controller.syncSplitSelection(switchedTheater, regs, MoreLiveCounts(attentionCount = 3), MoreStrings.KO))
+    assertTrue(controller.selectSplitItem(globalSearchStamp, switchedTheater, regs, MoreLiveCounts(), MoreStrings.KO))
+    assertFalse(controller.returnToSplitMenu(usage, switchedTheater, regs))
+    assertEquals(MoreKeys.CORE_SEARCH, controller.currentSplitSelection)
     assertTrue(events.isEmpty())
   }
 
@@ -379,13 +386,52 @@ class MoreBoundaryTest {
     assertTrue(controller.executePhoneCardTap(filesStamp, session, regs, MoreLiveCounts(), MoreStrings.KO))
     assertTrue(controller.currentToolSheet?.hasDetail == true)
 
-    assertTrue(controller.handleToolSheetBack(regs))
+    val visit = checkNotNull(controller.currentToolSheet)
+    assertTrue(controller.dismissTool(filesStamp, visit, session, regs, back = true))
     assertTrue(controller.currentToolSheet != null && controller.currentToolSheet?.hasDetail == false)
     assertEquals("close:detail:files", events.last())
 
-    assertTrue(controller.handleToolSheetClose(regs))
+    assertTrue(controller.dismissTool(filesStamp, visit, session, regs, back = false))
     assertNull(controller.currentToolSheet)
     assertEquals("close:tool:files", events.last())
+
+    // Reopening the same tool must not revive a delayed close from the previous visit.
+    assertTrue(controller.executePhoneCardTap(filesStamp, session, regs, MoreLiveCounts(), MoreStrings.KO))
+    assertFalse(controller.dismissTool(filesStamp, visit, session, regs, back = false))
+    val reopened = checkNotNull(controller.currentToolSheet)
+    assertTrue(controller.dismissTool(filesStamp, reopened, session, regs, back = true))
+    assertTrue(controller.dismissTool(filesStamp, reopened, session, regs, back = true))
+    assertNull(controller.currentToolSheet)
+  }
+
+  @Test
+  fun moreEntryAndReturnRequireTheSameForegroundWindow() {
+    val controller = MoreNavigationController()
+    val departures = mutableListOf<com.dotobokuri.fleet.nativeapp.archivesearch.SearchReturnTarget>()
+    var settingsOpens = 0
+    val ports = MoreHomePorts(
+      sessionGeneration = 4,
+      archiveSearch = MoreArchiveSearchPort(openArchive = { departures.add(it) }),
+      settings = MoreSettingsPort(openRoot = { settingsOpens++ }),
+    )
+    fun snapshot(visible: Boolean = true, focused: Boolean = true) = MoreHomePortsBridge.buildSessionSnapshot(
+      "console", "account", true, "full", true, null, ports.copy(isForeground = visible, hasWindowFocus = focused),
+    )
+    val current = snapshot()
+    val regs = MoreHomePortsBridge.buildRegistrations(ports, controller)
+    val archive = controller.captureStamp(current, regs, MoreKeys.CORE_ARCHIVE)
+    assertTrue(controller.executePhoneCardTap(archive, current, regs, MoreLiveCounts(), MoreStrings.KO))
+    assertEquals(listOf(com.dotobokuri.fleet.nativeapp.archivesearch.SearchReturnTarget.MORE), departures)
+    val gear = controller.captureStamp(current, regs, MoreKeys.SETTINGS_RAIL_ENTRY_ID)
+    assertFalse(controller.executeSettingsRootTap(gear, snapshot(focused = false), regs))
+    assertNull(controller.currentReturnTarget)
+    assertFalse(controller.executeSettingsRootTap(gear, current, regs))
+    assertFalse(controller.executePhoneCardTap(archive, snapshot(visible = false), regs, MoreLiveCounts(), MoreStrings.KO))
+    assertEquals(1, departures.size)
+    assertEquals(0, settingsOpens)
+    val fresh = controller.captureStamp(current, regs, MoreKeys.SETTINGS_RAIL_ENTRY_ID)
+    assertTrue(controller.executeSettingsRootTap(fresh, current, regs))
+    assertEquals(1, settingsOpens)
   }
 
   @Test

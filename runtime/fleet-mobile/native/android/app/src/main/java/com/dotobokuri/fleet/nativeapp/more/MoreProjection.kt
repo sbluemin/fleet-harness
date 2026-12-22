@@ -513,6 +513,9 @@ class MoreNavigationController(
   private var lastFingerprint: EnvironmentFingerprint? = null
   private var stateEpoch: Long by mutableLongStateOf(0L)
   private var explicitSplitSelection: String? = null
+  private var showingSplitMenu = false
+  private var nextToolVisit = 0L
+  private var lastReportedDetail = false
   private var activeToolSheet: MoreActiveToolSheet? = null
   private var pendingDrawerAction: PendingDrawerAction? = null
 
@@ -550,7 +553,7 @@ class MoreNavigationController(
     val tool = MoreProjection.resolveRailTool(sheet.entryId, liveSession, liveRegistrations, isSplit = false)
       ?: return null
     if (tool.sheetContent == null) return null
-    return sheet.copy(title = tool.title, hasDetail = tool.hasDetail)
+    return sheet.copy(title = tool.title)
   }
 
   val hasPendingDrawerAction: Boolean
@@ -590,6 +593,7 @@ class MoreNavigationController(
 
     if (!session.hasValidSession || authorityContextChanged) {
       explicitSplitSelection = null
+      showingSplitMenu = false
       returnContract.clear()
       activeToolSheet = null
       pendingDrawerAction = null
@@ -598,16 +602,12 @@ class MoreNavigationController(
 
     val openSheet = activeToolSheet
     if (openSheet != null) {
-      val tool = registrations.railTools.firstOrNull { it.entryId == openSheet.entryId }
-      val stillValid = tool != null &&
-        tool.visible &&
-        tool.mobileAvailable &&
-        session.isAuthorized(tool.requiresFullSession, tool.requiredPermission) &&
-        (tool.scope == MoreToolScope.FLEET || !session.theaterId.isNullOrBlank())
-      activeToolSheet = if (!stillValid) {
-        null
-      } else {
-        openSheet.copy(title = tool!!.title, hasDetail = tool.hasDetail)
+      val tool = MoreProjection.resolveRailTool(openSheet.entryId, session, registrations, isSplit = false)
+      activeToolSheet = if (tool?.sheetContent == null) null else {
+        // A second Back may arrive before the owner has published its detail dismissal.
+        val changed = lastReportedDetail != tool.hasDetail
+        lastReportedDetail = tool.hasDetail
+        openSheet.copy(title = tool.title, hasDetail = if (changed) tool.hasDetail else openSheet.hasDetail)
       }
     }
   }
@@ -660,6 +660,7 @@ class MoreNavigationController(
       lastFingerprint!!.theaterId == session.theaterId &&
       lastFingerprint!!.accessLevel == session.accessLevel &&
       lastFingerprint!!.grantedPermissions == session.grantedPermissions
+    if (sameContext && showingSplitMenu) return null
     val baseSelection = if (sameContext) explicitSplitSelection else null
     return MoreProjection.resolveEffectiveSelection(
       selection = baseSelection,
@@ -725,6 +726,7 @@ class MoreNavigationController(
         )
       if (!archiveEnabled || !archiveSearchAuthorized) return false
       activeToolSheet = null
+      showingSplitMenu = false
       explicitSplitSelection = MoreKeys.CORE_SEARCH_ARCHIVE
       return true
     }
@@ -732,7 +734,28 @@ class MoreNavigationController(
     val card = projection.cards.firstOrNull { it.key == stamp.itemKey && !it.disabled } ?: return false
     if (card.requiresTheater && liveSession.theaterId != stamp.theaterId) return false
     activeToolSheet = null
+    showingSplitMenu = false
     explicitSplitSelection = card.key
+    return true
+  }
+
+  internal fun isCurrentSplitAction(
+    stamp: MoreActionStamp,
+    liveSession: MoreSessionSnapshot,
+    liveRegistrations: MoreRegistrations,
+  ): Boolean {
+    reconcile(liveSession, liveRegistrations)
+    return isStampFresh(stamp, liveSession) && explicitSplitSelection == stamp.itemKey
+  }
+
+  internal fun returnToSplitMenu(
+    stamp: MoreActionStamp,
+    liveSession: MoreSessionSnapshot,
+    liveRegistrations: MoreRegistrations,
+  ): Boolean {
+    if (!isCurrentSplitAction(stamp, liveSession, liveRegistrations)) return false
+    showingSplitMenu = true
+    explicitSplitSelection = null
     return true
   }
 
@@ -774,8 +797,10 @@ class MoreNavigationController(
       isSplit = true,
     )
     val next = MoreProjection.resolveDefaultSelection(projection.cards, projection.attentionCount)
-    explicitSplitSelection = next
-    return next
+    // A closed embedded visit must not immediately remount itself as the default card.
+    showingSplitMenu = next == MoreKeys.CORE_ARCHIVE || next == MoreKeys.CORE_SEARCH
+    explicitSplitSelection = next.takeUnless { showingSplitMenu }
+    return explicitSplitSelection
   }
 
   fun executePhoneCardTap(
@@ -866,7 +891,9 @@ class MoreNavigationController(
         }
         if (tool.sheetContent == null && tool.onOpen == null) return false
         if (tool.sheetContent != null) {
+          lastReportedDetail = tool.hasDetail
           activeToolSheet = MoreActiveToolSheet(
+            visitId = ++nextToolVisit,
             entryId = tool.entryId,
             title = tool.title,
             hasDetail = tool.hasDetail,
@@ -916,22 +943,26 @@ class MoreNavigationController(
     return true
   }
 
-  fun handleToolSheetBack(liveRegistrations: MoreRegistrations): Boolean {
-    val sheet = activeToolSheet ?: return false
-    val tool = liveRegistrations.railTools.firstOrNull { it.entryId == sheet.entryId }
-    if (tool != null && tool.hasDetail && tool.onCloseDetail != null) {
-      tool.onCloseDetail.invoke()
+  internal fun dismissTool(
+    stamp: MoreActionStamp,
+    displayed: MoreActiveToolSheet,
+    liveSession: MoreSessionSnapshot,
+    liveRegistrations: MoreRegistrations,
+    back: Boolean,
+  ): Boolean {
+    reconcile(liveSession, liveRegistrations)
+    if (!isStampFresh(stamp, liveSession) || stamp.itemKey != MoreKeys.rail(displayed.entryId)) return false
+    val sheet = visibleToolSheet(liveSession, liveRegistrations) ?: return false
+    if (sheet.visitId != displayed.visitId) return false
+    val tool = MoreProjection.resolveRailTool(sheet.entryId, liveSession, liveRegistrations, isSplit = false)
+      ?: return false
+    if (back && sheet.hasDetail && tool.onCloseDetail != null) {
       activeToolSheet = sheet.copy(hasDetail = false)
-      return true
+      tool.onCloseDetail.invoke()
+    } else {
+      activeToolSheet = null
+      tool.onCloseTool?.invoke()
     }
-    return handleToolSheetClose(liveRegistrations)
-  }
-
-  fun handleToolSheetClose(liveRegistrations: MoreRegistrations): Boolean {
-    val sheet = activeToolSheet ?: return false
-    val tool = liveRegistrations.railTools.firstOrNull { it.entryId == sheet.entryId }
-    activeToolSheet = null
-    tool?.onCloseTool?.invoke()
     return true
   }
 

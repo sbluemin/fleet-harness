@@ -20,6 +20,11 @@ internal class ArchiveRecordsRequest private constructor(suffix: String, payload
 
   companion object {
     fun active() = ArchiveRecordsRequest("records")
+    fun palette(owner: String, language: String, query: String) = ArchiveRecordsRequest("palette-search",
+      JSONObject().put("commodoreId", owner).put("language", language).put("query", query).put("limit", 20))
+    fun restoreBatch(ids: List<String>, revision: Long) = ArchiveRecordsRequest("records/archive/restore",
+      JSONObject().put("targetId", checkedId(ids.first())).put("objectiveIds", JSONArray(ids.map(::checkedId)))
+        .put("revision", revision))
     fun snapshot() = ArchiveRecordsRequest("records/archive")
     fun finished(owner: String) = ArchiveRecordsRequest("finished", JSONObject().put("commodoreId", owner))
     fun detail(id: String) = ArchiveRecordsRequest("objective/get", JSONObject().put("objectiveId", checkedId(id)))
@@ -94,6 +99,15 @@ internal class ArchiveRecordsApi(
       if (owners(owner) != allowed) throw CancellationException("Roster changed")
     }
   }
+
+  suspend fun paletteSearch(owner: String, language: String, query: String): List<PaletteHit> =
+    request(ArchiveRecordsRequest.palette(owner, language, query), owner) { body, _ ->
+      body.getJSONArray("objectives").objects().map { row ->
+        require(row.isNull("commodoreId") || row.text("commodoreId") == owner)
+        PaletteHit(owner, checkedId(row.text("id")), row.text("title"),
+          done = row.opt("done") == true, archived = row.opt("archived") == true)
+      }
+    }
 
   suspend fun activeRecords(): List<SearchableObjectiveConversation> = request(ArchiveRecordsRequest.active()) { body, allowed ->
     body.getJSONArray("objectiveRecords").objects().mapNotNull { record ->
@@ -171,6 +185,22 @@ internal class ArchiveRecordsApi(
     access(ArchiveRecordsRequest.restore(targetId), commodoreId, targetId, checkedId(rootObjectiveId))
   }
 
+  override suspend fun restoreBatch(entries: List<ArchivedRecordItem>, revision: Long) = operation {
+    val byId = entries.associateBy { checkedId(it.rootObjectiveId) }
+    val allowed = owners()
+    require(entries.isNotEmpty() && entries.size == byId.size && revision >= 0 &&
+      entries.all { it.commodoreId in allowed && it.rootObjectiveId == it.targetId })
+    request(ArchiveRecordsRequest.restoreBatch(byId.keys.sorted(), revision)) { body, _ ->
+      val records = body.getJSONArray("objectiveRecords").objects()
+      require(body.getLong("revision") > revision && records.size == byId.size &&
+        records.map { it.text("id") }.toSet() == byId.keys)
+      for (record in records) {
+        val entry = byId.getValue(record.text("id"))
+        require(record.matches(entry.rootObjectiveId, entry.commodoreId) && record.opt("restoredDormant") == true)
+      }
+    }
+  }
+
   override suspend fun undoRootArchive(commodoreId: String, targetId: String, archiveId: String) = operation {
     access(ArchiveRecordsRequest.undo(targetId, archiveId), commodoreId, targetId, targetId)
     Unit
@@ -183,7 +213,7 @@ internal class ArchiveRecordsApi(
       val record = returned.getJSONObject(0)
       val ids = body.getJSONArray("restoredIds")
       require(record.matches(root, owner) && (ids.length() == 0 ||
-        (ids.length() == 1 && ids.get(0) == root && record.opt("restoredDormant") == true)))
+        (ids.length() == 1 && ids.get(0) == root)))
       RestoreOperationResult(target, root, if (ids.length() == 0) emptyList() else listOf(root))
     }
 }

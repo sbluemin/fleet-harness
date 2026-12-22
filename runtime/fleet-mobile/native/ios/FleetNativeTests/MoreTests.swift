@@ -267,6 +267,23 @@ final class MoreTests: XCTestCase {
     coordinator.handleSplitVisitClosed()
     XCTAssertEqual(coordinator.effectiveSplitSelection, .card(MoreKeys.commandBoard))
 
+    // Quota refresh updates both layouts without replacing the currently visible settings detail.
+    let usage = coordinator.splitProjection.cards.first { $0.key == MoreKeys.settingsSection("usage") }!
+    XCTAssertTrue(coordinator.selectSplitCard(usage))
+    let usagePane = coordinator.splitContentRequest?.paneIdentity
+    var refreshed = coordinator.input
+    refreshed.settingsSections[0].subtitle = MoreLocalizedText("Weekly 31%")
+    coordinator.syncInput(refreshed)
+    XCTAssertEqual(coordinator.splitContentRequest?.paneIdentity, usagePane)
+    XCTAssertEqual(coordinator.splitContentRequest?.selectedCard?.subtitle, "Weekly 31%")
+    XCTAssertEqual(coordinator.phoneProjection.cards.first { $0.key == usage.key }?.subtitle, "Weekly 31%")
+    coordinator.handleSplitSettingsBack()
+    XCTAssertNil(coordinator.splitContentRequest)
+    coordinator.syncInput(refreshed)
+    XCTAssertNil(coordinator.highlightedSplitRailKey)
+    XCTAssertTrue(coordinator.selectSplitCard(usage))
+    XCTAssertEqual(coordinator.splitContentRequest?.selectedCard?.key, usage.key)
+
     // Global search backs to default (commandBoard when attention == 0)
     coordinator.syncInput(fullInput(attentionCount: 0, archiveTotal: 5, boardReview: 1))
     let searchCard = coordinator.splitProjection.cards.first(where: { $0.key == MoreKeys.search })!
@@ -292,7 +309,9 @@ final class MoreTests: XCTestCase {
 
     // Attention / Archive / Search from Phone More reserve return to .more
     let attentionCard = coordinator.phoneProjection.cards.first(where: { $0.key == MoreKeys.attention })!
-    XCTAssertTrue(coordinator.tapPhoneCard(attentionCard))
+    let captured = coordinator.input
+    XCTAssertTrue(coordinator.tapPhoneCard(attentionCard, capturedAt: captured))
+    XCTAssertFalse(coordinator.tapPhoneCard(attentionCard, capturedAt: captured))
     XCTAssertEqual(coordinator.consumeBackDestination(), .more)
     XCTAssertEqual(coordinator.consumeBackDestination(), .home)
 
@@ -309,6 +328,8 @@ final class MoreTests: XCTestCase {
     // Tool sheet Back pops internal detail first; Close closes entire tool immediately
     let fleetTool = coordinator.phoneProjection.cards.first(where: { $0.key == "rail:tool-fleet" })!
     XCTAssertTrue(coordinator.tapPhoneCard(fleetTool))
+    XCTAssertFalse(coordinator.tapPhoneCard(fleetTool))
+    let toolVisit = coordinator.input
     XCTAssertEqual(coordinator.activePhoneTool?.entryId, "tool-fleet")
     coordinator.hasInternalToolDetail = true
     coordinator.handleToolSheetBack()
@@ -319,6 +340,10 @@ final class MoreTests: XCTestCase {
     XCTAssertEqual(closedTools, 1)
     XCTAssertNil(coordinator.activePhoneTool)
     XCTAssertEqual(navigated.count, 4)
+    XCTAssertTrue(coordinator.tapPhoneCard(fleetTool))
+    coordinator.handleToolSheetClose(capturedAt: toolVisit)
+    XCTAssertNotNil(coordinator.activePhoneTool)
+    XCTAssertEqual(closedTools, 1)
   }
 
   func testSessionPermissionAndContextBoundaries() {
@@ -336,6 +361,10 @@ final class MoreTests: XCTestCase {
       XCTAssertFalse(projected.canOpenSearch)
       XCTAssertFalse(projected.canOpenSettings)
     }
+
+    var inactive = fullScope()
+    inactive.isForeground = false
+    XCTAssertFalse(MoreProjection.projectMore(from: fullInput(scope: inactive), includeSearch: true).canOpenSettings)
 
     // Monitoring hides full-access data & badges but can still open Settings
     let monitoring = MoreProjection.projectMore(
@@ -412,6 +441,7 @@ final class MoreTests: XCTestCase {
     // Tap shortcut -> requests close, does NOT navigate yet
     let archiveShortcut = coordinator.drawerProjection.shortcuts.first(where: { $0.key == MoreKeys.archive })!
     XCTAssertTrue(coordinator.tapDrawerShortcut(archiveShortcut, capturedAt: startInput))
+    XCTAssertFalse(coordinator.tapDrawerFooterSearch(capturedAt: coordinator.input))
     XCTAssertEqual(closeRequests, 1)
     XCTAssertTrue(navigated.isEmpty)
 
@@ -421,8 +451,21 @@ final class MoreTests: XCTestCase {
     XCTAssertEqual(navigated, [.archive])
     XCTAssertEqual(coordinator.consumeBackDestination(), .home)
 
+    // Losing foreground focus cancels deferred navigation, even if the same login resumes.
+    let foreground = coordinator.input
+    XCTAssertTrue(coordinator.tapDrawerFooterSettings(capturedAt: foreground))
+    var unfocused = foreground.scope
+    unfocused.hasWindowFocus = false
+    coordinator.syncInput(fullInput(scope: unfocused))
+    XCTAssertFalse(coordinator.tapSettingsButton())
+    coordinator.syncInput(startInput)
+    XCTAssertFalse(coordinator.notifyDrawerDidClose())
+    XCTAssertFalse(coordinator.tapSettingsButton(capturedAt: foreground))
+    XCTAssertEqual(navigated, [.archive])
+
     // Permission downgrade before drawer close completes -> dropped
-    XCTAssertTrue(coordinator.tapDrawerFooterSearch(capturedAt: startInput))
+    let beforeDowngrade = coordinator.input
+    XCTAssertTrue(coordinator.tapDrawerFooterSearch(capturedAt: beforeDowngrade))
     let downgraded = fullInput(scope: fullScope(accessGrade: .monitoring))
     XCTAssertFalse(coordinator.notifyDrawerDidClose(currentInput: downgraded))
     XCTAssertEqual(navigated, [.archive])
@@ -430,7 +473,7 @@ final class MoreTests: XCTestCase {
     // Registration revocation before drawer close completes -> dropped
     coordinator.syncInput(startInput)
     // Restoring full access must not revive a tap from before the downgrade.
-    XCTAssertFalse(coordinator.tapDrawerFooterSettings(capturedAt: startInput))
+    XCTAssertFalse(coordinator.tapDrawerFooterSettings(capturedAt: beforeDowngrade))
     XCTAssertTrue(coordinator.tapDrawerFooterSettings(capturedAt: coordinator.input))
     let revoked = fullInput(registrationVersion: 2, includeSettings: false)
     XCTAssertFalse(coordinator.notifyDrawerDidClose(currentInput: revoked))

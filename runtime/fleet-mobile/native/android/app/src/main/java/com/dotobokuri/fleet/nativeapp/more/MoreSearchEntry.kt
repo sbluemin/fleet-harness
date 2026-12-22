@@ -42,6 +42,7 @@ internal class MoreSearchEntry(
       }
     }
     return MoreArchiveSearchPort(
+      hasVisit = { stamp == generation && current != null && hasRoute() },
       openUnifiedSearch = { open(MoreKeys.CORE_SEARCH, it) },
       openArchive = { open(MoreKeys.CORE_ARCHIVE, it) },
       openArchiveSearch = { open(MoreKeys.CORE_SEARCH_ARCHIVE, it) },

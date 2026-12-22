@@ -54,6 +54,7 @@ final class MoreCoordinator: ObservableObject {
   @Published private(set) var input: MoreInputSnapshot
   @Published private(set) var isSplitActive: Bool = false
   @Published private(set) var splitSelection: MoreSelectionKey?
+  @Published private var showingSplitMenu = false
   @Published private(set) var activePhoneTool: MoreActiveTool?
   @Published var hasInternalToolDetail: Bool = false
 
@@ -90,6 +91,7 @@ final class MoreCoordinator: ObservableObject {
   /// Called when leaving Split More (e.g. collapsing to Phone).
   func deactivateSplit() {
     isSplitActive = false
+    showingSplitMenu = false
   }
 
   // MARK: - Single Input Synchronization & Stale Invalidation
@@ -145,6 +147,7 @@ final class MoreCoordinator: ObservableObject {
   }
 
   var effectiveSplitSelection: MoreSelectionKey? {
+    guard !showingSplitMenu else { return nil }
     let projected = splitProjection
     return MoreProjection.resolveEffectiveSelection(
       selection: splitSelection,
@@ -161,14 +164,7 @@ final class MoreCoordinator: ObservableObject {
   var splitContentRequest: MoreSplitContentRequest? {
     guard input.scope.isValidSession else { return nil }
     let projected = splitProjection
-    guard let effective = MoreProjection.resolveEffectiveSelection(
-      selection: splitSelection,
-      cards: projected.cards,
-      attentionCount: projected.attentionCount,
-      supportsArchiveSearch: projected.supportsArchiveSearch
-    ) else {
-      return nil
-    }
+    guard let effective = effectiveSplitSelection else { return nil }
     let cardKey = MoreProjection.highlightedRailKey(for: effective)
     let card = cardKey.flatMap { key in projected.cards.first(where: { $0.key == key }) }
     return MoreSplitContentRequest(
@@ -181,10 +177,19 @@ final class MoreCoordinator: ObservableObject {
 
   // MARK: - Phone More Interactions
 
+  /// Consume the rendered interaction before invoking the host. A second callback from
+  /// the same presentation must not open another destination or replace a pending tap.
+  private func accept(_ token: MoreInteractionToken, includeSearch: Bool) -> Bool {
+    guard activePhoneTool == nil, pendingDrawerAction == nil,
+          MoreProjection.isTokenValid(token, against: input, includeSearch: includeSearch) else { return false }
+    input.interactionEpoch &+= 1
+    return true
+  }
+
   @discardableResult
   func tapPhoneCard(_ card: MoreToolCard, capturedAt snapshot: MoreInputSnapshot? = nil) -> Bool {
     let token = MoreInteractionToken(snapshot ?? input, key: card.key)
-    guard MoreProjection.isTokenValid(token, against: input, includeSearch: false) else {
+    guard accept(token, includeSearch: false) else {
       return false
     }
 
@@ -223,7 +228,7 @@ final class MoreCoordinator: ObservableObject {
         requiresFullAccess: card.requiresFullAccess
       )
       activePhoneTool = tool
-      activeToolToken = token
+      activeToolToken = MoreInteractionToken(input, key: card.key)
       hasInternalToolDetail = false
       callbacks.onNavigate(.railTool(entryId: entryId, surfaceId: surfaceId))
     }
@@ -233,7 +238,7 @@ final class MoreCoordinator: ObservableObject {
   @discardableResult
   func tapPhoneBottomSearch(capturedAt snapshot: MoreInputSnapshot? = nil) -> Bool {
     let token = MoreInteractionToken(snapshot ?? input, key: MoreKeys.search)
-    guard MoreProjection.isTokenValid(token, against: input, includeSearch: false) else {
+    guard accept(token, includeSearch: false) else {
       return false
     }
     setReturnDestination(.more)
@@ -244,7 +249,7 @@ final class MoreCoordinator: ObservableObject {
   @discardableResult
   func tapSettingsButton(capturedAt snapshot: MoreInputSnapshot? = nil) -> Bool {
     let token = MoreInteractionToken(snapshot ?? input, key: MoreKeys.settingsRoot)
-    guard MoreProjection.isTokenValid(token, against: input, includeSearch: true) else {
+    guard accept(token, includeSearch: true) else {
       return false
     }
     callbacks.onNavigate(.settings(sectionId: nil))
@@ -256,12 +261,10 @@ final class MoreCoordinator: ObservableObject {
   @discardableResult
   func selectSplitCard(_ card: MoreToolCard, capturedAt snapshot: MoreInputSnapshot? = nil) -> Bool {
     let token = MoreInteractionToken(snapshot ?? input, key: card.key)
-    guard MoreProjection.isTokenValid(token, against: input, includeSearch: true) else {
+    guard accept(token, includeSearch: true) else {
       return false
     }
-    if activePhoneTool != nil {
-      clearPhoneToolWithoutCallback()
-    }
+    showingSplitMenu = false
     let reselected = splitSelection == .card(card.key)
     splitSelection = .card(card.key)
     if reselected && (card.kind == .archive || card.kind == .search) {
@@ -278,11 +281,21 @@ final class MoreCoordinator: ObservableObject {
   @discardableResult
   func openSplitArchiveSearch(capturedAt snapshot: MoreInputSnapshot? = nil) -> Bool {
     let token = MoreInteractionToken(snapshot ?? input, key: MoreKeys.archiveSearch)
-    guard MoreProjection.isTokenValid(token, against: input, includeSearch: true) else {
+    guard accept(token, includeSearch: true) else {
       return false
     }
     splitSelection = .archiveSearch
     return true
+  }
+
+  /// The split Settings coordinator has popped its detail. Leave the rail available
+  /// and unpin its row so the same section can be opened again with a fresh visit.
+  func handleSplitSettingsBack() {
+    guard input.scope.isValidSession, isSplitActive, case .card(let key) = splitSelection,
+          key.hasPrefix("settings:") else { return }
+    showingSplitMenu = true
+    splitSelection = nil
+    input.interactionEpoch &+= 1
   }
 
   func handleSplitArchiveSearchBack() {
@@ -318,8 +331,8 @@ final class MoreCoordinator: ObservableObject {
 
   // MARK: - Phone Tool Sheet Back / Close
 
-  func handleToolSheetBack() {
-    guard let tool = activePhoneTool else { return }
+  func handleToolSheetBack(capturedAt snapshot: MoreInputSnapshot? = nil) {
+    guard let tool = activePhoneTool, activeToolToken == MoreInteractionToken(snapshot ?? input, key: tool.cardKey) else { return }
     if hasInternalToolDetail {
       callbacks.onPopInternalToolDetail?(tool)
     } else {
@@ -327,8 +340,8 @@ final class MoreCoordinator: ObservableObject {
     }
   }
 
-  func handleToolSheetClose() {
-    guard let tool = activePhoneTool else { return }
+  func handleToolSheetClose(capturedAt snapshot: MoreInputSnapshot? = nil) {
+    guard let tool = activePhoneTool, activeToolToken == MoreInteractionToken(snapshot ?? input, key: tool.cardKey) else { return }
     clearPhoneToolWithoutCallback()
     callbacks.onCloseTool?(tool)
   }
@@ -338,7 +351,7 @@ final class MoreCoordinator: ObservableObject {
   @discardableResult
   func tapDrawerShortcut(_ shortcut: MoreDrawerShortcut, capturedAt snapshot: MoreInputSnapshot? = nil) -> Bool {
     let token = MoreInteractionToken(snapshot ?? input, key: shortcut.key)
-    guard MoreProjection.isTokenValid(token, against: input, includeSearch: true) else {
+    guard accept(token, includeSearch: true) else {
       return false
     }
 
@@ -354,7 +367,7 @@ final class MoreCoordinator: ObservableObject {
       target = .archive
     }
 
-    pendingDrawerAction = PendingDrawerAction(token: token, target: target)
+    pendingDrawerAction = PendingDrawerAction(token: MoreInteractionToken(input, key: token.itemKey), target: target)
     callbacks.onRequestDrawerClose?()
     return true
   }
@@ -362,10 +375,10 @@ final class MoreCoordinator: ObservableObject {
   @discardableResult
   func tapDrawerFooterSearch(capturedAt snapshot: MoreInputSnapshot? = nil) -> Bool {
     let token = MoreInteractionToken(snapshot ?? input, key: MoreKeys.search)
-    guard MoreProjection.isTokenValid(token, against: input, includeSearch: true) else {
+    guard accept(token, includeSearch: true) else {
       return false
     }
-    pendingDrawerAction = PendingDrawerAction(token: token, target: .search)
+    pendingDrawerAction = PendingDrawerAction(token: MoreInteractionToken(input, key: token.itemKey), target: .search)
     callbacks.onRequestDrawerClose?()
     return true
   }
@@ -373,10 +386,10 @@ final class MoreCoordinator: ObservableObject {
   @discardableResult
   func tapDrawerFooterSettings(capturedAt snapshot: MoreInputSnapshot? = nil) -> Bool {
     let token = MoreInteractionToken(snapshot ?? input, key: MoreKeys.settingsRoot)
-    guard MoreProjection.isTokenValid(token, against: input, includeSearch: true) else {
+    guard accept(token, includeSearch: true) else {
       return false
     }
-    pendingDrawerAction = PendingDrawerAction(token: token, target: .settings(sectionId: nil))
+    pendingDrawerAction = PendingDrawerAction(token: MoreInteractionToken(input, key: token.itemKey), target: .settings(sectionId: nil))
     callbacks.onRequestDrawerClose?()
     return true
   }
@@ -422,6 +435,7 @@ final class MoreCoordinator: ObservableObject {
   // MARK: - Private Helpers
 
   private func pinSplitSelectionIfNeeded() {
+    guard !showingSplitMenu else { return }
     let projected = splitProjection
     if let current = splitSelection, isSelectionValid(current, in: projected) {
       return
@@ -452,6 +466,7 @@ final class MoreCoordinator: ObservableObject {
   }
 
   private func invalidateAllForScopeChange() {
+    showingSplitMenu = false
     splitSelection = nil
     pendingDrawerAction = nil
     setReturnDestination(nil)
@@ -459,6 +474,7 @@ final class MoreCoordinator: ObservableObject {
   }
 
   private func clearPhoneToolWithoutCallback() {
+    if activePhoneTool != nil { input.interactionEpoch &+= 1 }
     activePhoneTool = nil
     activeToolToken = nil
     hasInternalToolDetail = false

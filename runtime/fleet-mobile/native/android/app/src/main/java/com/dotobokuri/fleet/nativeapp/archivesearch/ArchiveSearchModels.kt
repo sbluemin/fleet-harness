@@ -412,6 +412,8 @@ data class ArchiveToastEvent(
 )
 
 interface ArchiveOperationGateway {
+  suspend fun restoreBatch(entries: List<ArchivedRecordItem>, revision: Long): Result<Unit>
+
   suspend fun restoreEnsureActive(
     commodoreId: String,
     targetId: String,
@@ -451,6 +453,8 @@ data class ArchiveSearchSharedState(
   val restoringTargetId: String? = null,
   /** Optimistically hidden target/root IDs after restore succeeds, cleared on fresh snapshot sync. */
   val locallyRestoredIds: Set<String> = emptySet(),
+  /** Successful single restores are retained only for the originating visit. */
+  val restoredRows: List<ArchivedRecordItem> = emptyList(),
   /** In-flight `(consoleId, targetId)` pairs for root-record archive deduplication. */
   val archivingKeys: Set<Pair<String, String>> = emptySet(),
   /** Active 8-second undo receipt for the most recent root-record archive only. */
@@ -460,6 +464,17 @@ data class ArchiveSearchSharedState(
   /** Monotonic badge count for the More tab's Archive card. */
   val archiveBadgeCount: Int = 0,
 ) {
+  /** Presentation only. Restore validation always consults the unmodified server snapshot. */
+  internal fun displaySnapshot(): ArchiveSnapshotState {
+    val ready = archiveState as? ArchiveSnapshotState.Ready ?: return archiveState
+    if (restoredRows.isEmpty() || authority?.canReadSensitiveData != true) return ready
+    return ready.copy(entries = (ready.entries + restoredRows).distinctBy { it.targetId })
+  }
+
+  internal val hiddenIds: Set<String>
+    get() = if (restoredRows.isEmpty()) locallyRestoredIds else
+      locallyRestoredIds - restoredRows.flatMap { listOf(it.rootObjectiveId, it.targetId) }
+
   val isRestoreBusy: Boolean
     get() = restoringTargetId != null
 }

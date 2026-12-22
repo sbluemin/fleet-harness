@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -33,13 +34,17 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -62,6 +67,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.dotobokuri.fleet.nativeapp.data.CommodoreItem
+import com.dotobokuri.fleet.nativeapp.settings.SettingsCoordinator
+import com.dotobokuri.fleet.nativeapp.ui.home.filterHomeCommodores
 
 /**
  * Unified Search Screen (separate from Home's commodore roster search).
@@ -75,7 +83,10 @@ import androidx.compose.ui.unit.sp
  * - Selecting a result clears the return reservation and opens the exact destination once.
  */
 @Composable
-fun ArchiveUnifiedSearchScreen(
+internal fun ArchiveUnifiedSearchScreen(
+  api: ArchiveRecordsApi,
+  onShortcut: (SearchShortcut) -> Unit,
+  onOpenObjective: (String, String) -> Unit,
   input: ArchiveSearchInput,
   sharedState: ArchiveSearchSharedState,
   callbacks: ArchiveSearchNavigationCallbacks,
@@ -97,15 +108,23 @@ fun ArchiveUnifiedSearchScreen(
   var filter by remember(sessionScopeKey) { mutableStateOf(UnifiedSearchFilter.ALL) }
   val focusRequester = remember { FocusRequester() }
 
-  val results = remember(input, query, filter, sharedState.locallyRestoredIds, canReadSensitive) {
+  val results = remember(input, query, filter, sharedState.hiddenIds, canReadSensitive) {
     ArchiveSearchEngine.searchUnified(
       input = input,
       query = query,
       filter = filter,
-      locallyRestoredIds = sharedState.locallyRestoredIds,
+      locallyRestoredIds = sharedState.hiddenIds,
       canReadSensitiveData = canReadSensitive,
     )
   }
+
+  val matcher = remember(query) { PaletteQuery(query.trim().removePrefix(">")) }
+  val shortcuts = searchShortcuts(sharedState.authority?.hasFullAccess == true, strings.isKorean, callbacks::onOpenArchiveScreen)
+  val actions = remember(shortcuts, query, filter, canReadSensitive) {
+    if (!canReadSensitive || filter != UnifiedSearchFilter.ALL) emptyList()
+    else shortcuts.matching(results.normalizedNeedle)
+  }
+  val additional = rememberAdditionalHits(api, input, query, strings.languageCode, filter, canReadSensitive)
 
   val commodoreNameById = remember(input.commodores) {
     input.commodores.associate { it.commodoreId to it.displayName }
@@ -224,6 +243,8 @@ fun ArchiveUnifiedSearchScreen(
         }
       }
 
+      shortcutRows(actions, matcher, strings, palette, onShortcut)
+
       // Commodores + TaskForces section
       if (results.commodores.isNotEmpty() || results.taskForces.isNotEmpty()) {
         item(key = "section-commodores") {
@@ -233,9 +254,10 @@ fun ArchiveUnifiedSearchScreen(
           items = results.commodores,
           key = { "cmd:${it.commodoreId}" },
         ) { commodore ->
-          val subtitle = commodore.lastMessagePreview?.takeIf(String::isNotBlank)
+          val subtitle = commodore.lastMessagePreview?.takeIf { query.isBlank() && it.isNotBlank() }
             ?: commodore.theaters.joinToString(" · ") { it.label }.ifBlank { strings.noMessage }
           UnifiedSearchRow(
+            matcher = matcher,
             title = commodore.displayName.ifBlank { strings.fallbackCommodore },
             kindLabel = strings.labelCommodore,
             subtitle = subtitle,
@@ -261,10 +283,11 @@ fun ArchiveUnifiedSearchScreen(
           items = results.taskForces,
           key = { "tf:${it.id}" },
         ) { tf ->
-          val subtitle = tf.previewText?.takeIf(String::isNotBlank)
+          val subtitle = tf.previewText?.takeIf { query.isBlank() && it.isNotBlank() }
             ?: tf.topic?.takeIf(String::isNotBlank)
             ?: strings.noMessage
           UnifiedSearchRow(
+            matcher = matcher,
             title = tf.name,
             kindLabel = strings.labelTaskForce,
             subtitle = subtitle,
@@ -301,6 +324,7 @@ fun ArchiveUnifiedSearchScreen(
             strings.faceLabel(conv.face),
           ).joinToString(" · ")
           UnifiedSearchRow(
+            matcher = matcher,
             title = conv.title,
             kindLabel = if (conv.isCluster) strings.labelCluster else strings.labelConversation,
             subtitle = subtitle,
@@ -332,6 +356,7 @@ fun ArchiveUnifiedSearchScreen(
             strings.stateFresh,
           ).joinToString(" · ")
           UnifiedSearchRow(
+            matcher = matcher,
             title = cluster.title,
             kindLabel = strings.labelFresh,
             subtitle = subtitle,
@@ -372,6 +397,10 @@ fun ArchiveUnifiedSearchScreen(
             palette = palette,
             avatarSlots = avatarSlots,
             onRestore = { onRestoreArchived(entry) },
+            matcher = matcher,
+            onOpenRestored = if (entry in sharedState.restoredRows) {
+              { onOpenObjective(entry.commodoreId, entry.rootObjectiveId) }
+            } else null,
           )
         }
       } else if (filter == UnifiedSearchFilter.ARCHIVED) {
@@ -398,8 +427,26 @@ fun ArchiveUnifiedSearchScreen(
         }
       }
 
+      if (additional.isNotEmpty()) {
+        item(key = "section-additional") {
+          SearchSectionHeading(title = if (strings.isKorean) "추가 목표" else "More objectives", palette = palette)
+        }
+        items(additional, key = { "remote:${it.owner}:${it.id}" }) { hit ->
+          val face = if (hit.done) ObjectiveSearchFace.DONE else ObjectiveSearchFace.IDLE
+          UnifiedSearchRow(
+            matcher = matcher,
+            title = hit.title,
+            kindLabel = if (hit.archived) strings.kindArchived else strings.kindObjective,
+            subtitle = listOfNotNull(commodoreNameById[hit.owner], strings.stateDone.takeIf { hit.done }).joinToString(" · "),
+            palette = palette,
+            avatar = { avatarSlots.ObjectiveAvatar(hit.id, face, 48.dp) },
+            onClick = { onOpenObjective(hit.owner, hit.id) },
+          )
+        }
+      }
+
       // Empty state when no matching items exist
-      if (!results.hasAnyResult &&
+      if (!results.hasAnyResult && actions.isEmpty() && additional.isEmpty() &&
         !(filter == UnifiedSearchFilter.ARCHIVED && sharedState.archiveState !is ArchiveSnapshotState.Ready)
       ) {
         item(key = "search-empty") {
@@ -443,6 +490,7 @@ fun ArchiveUnifiedSearchScreen(
  */
 @Composable
 fun ArchiveScopedSearchScreen(
+  onOpenObjective: (String, String) -> Unit,
   sharedState: ArchiveSearchSharedState,
   callbacks: ArchiveSearchNavigationCallbacks,
   onRestoreArchived: (ArchivedRecordItem) -> Unit,
@@ -460,11 +508,12 @@ fun ArchiveScopedSearchScreen(
   var query by remember(sessionScopeKey) { mutableStateOf("") }
   val focusRequester = remember { FocusRequester() }
 
-  val results = remember(sharedState.archiveState, query, sharedState.locallyRestoredIds, canShowArchived) {
+  val matcher = remember(query) { PaletteQuery(query) }
+  val results = remember(sharedState.archiveState, sharedState.restoredRows, query, sharedState.hiddenIds, canShowArchived) {
     ArchiveSearchEngine.searchArchive(
-      archiveState = sharedState.archiveState,
+      archiveState = sharedState.displaySnapshot(),
       query = query,
-      locallyRestoredIds = sharedState.locallyRestoredIds,
+      locallyRestoredIds = sharedState.hiddenIds,
       canShowArchived = canShowArchived,
     )
   }
@@ -546,6 +595,10 @@ fun ArchiveScopedSearchScreen(
                 palette = palette,
                 avatarSlots = avatarSlots,
                 onRestore = { onRestoreArchived(entry) },
+                matcher = matcher,
+                onOpenRestored = if (entry in sharedState.restoredRows) {
+                  { onOpenObjective(entry.commodoreId, entry.rootObjectiveId) }
+                } else null,
               )
             }
           }
@@ -650,8 +703,113 @@ private fun RecentSearchCard(
   }
 }
 
+private fun LazyListScope.shortcutRows(
+  actions: List<SearchShortcut>,
+  matcher: PaletteQuery,
+  strings: ArchiveSearchStrings,
+  palette: ArchiveSearchPalette,
+  onShortcut: (SearchShortcut) -> Unit,
+) {
+  if (actions.isNotEmpty()) {
+    item(key = "section-shortcuts") {
+      SearchSectionHeading(title = if (strings.isKorean) "바로가기" else "Shortcuts", palette = palette)
+    }
+    items(actions, key = { "shortcut:${it.id}" }) { action ->
+      val (icon, kind) = when (action.kind) {
+        ShortcutKind.ADMIRAL -> Icons.Rounded.Star to if (strings.isKorean) "제독" else "Admiral"
+        ShortcutKind.SETTING -> Icons.Rounded.Settings to if (strings.isKorean) "설정" else "Settings"
+        ShortcutKind.COMMAND -> Icons.Rounded.Bolt to if (strings.isKorean) "명령" else "Command"
+      }
+      UnifiedSearchRow(
+        matcher = matcher,
+        title = action.label,
+        kindLabel = kind,
+        subtitle = "",
+        palette = palette,
+        avatar = {
+          Box(Modifier.size(48.dp).background(palette.avatarBg, CircleShape), contentAlignment = Alignment.Center) {
+            Icon(icon, contentDescription = null, tint = palette.avatarTint)
+          }
+        },
+        onClick = { onShortcut(action) },
+      )
+    }
+  }
+}
+
+/** The monitoring path only receives the already visible roster and device Settings. */
+@Composable
+internal fun MonitoringSearchScreen(
+  settings: SettingsCoordinator,
+  query: String,
+  commodores: List<CommodoreItem>,
+  commodoreAvatar: @Composable (CommodoreItem) -> Unit,
+  onQueryChange: (String) -> Unit,
+  onSelectCommodore: (CommodoreItem) -> Unit,
+  onClose: () -> Unit,
+  isCurrent: () -> Boolean,
+  modifier: Modifier = Modifier,
+) {
+  val palette = rememberArchiveSearchPalette()
+  val strings = ArchiveSearchStrings.forLocale(com.dotobokuri.fleet.nativeapp.settings.rememberAppLocale())
+  val focus = remember { FocusRequester() }
+  val state by settings.state.collectAsState()
+  val shortcuts = remember(settings, state, strings) {
+    buildShortcuts(SearchRoutes(settings, null, null, null), state, full = false, korean = strings.isKorean, openArchive = null)
+  }
+  val needle = ArchiveSearchEngine.normalizeQuery(query)
+  val actions = remember(shortcuts, needle) { shortcuts.matching(needle) }
+  val matcher = remember(needle) { PaletteQuery(needle.removePrefix(">")) }
+  val rows = remember(query, commodores, strings) {
+    if (needle.startsWith('>')) emptyList() else filterHomeCommodores(commodores, query, strings.isKorean)
+  }
+  var picked by remember { mutableStateOf(false) }
+  LaunchedEffect(Unit) { focus.requestFocus() }
+  Box(modifier.fillMaxSize().background(palette.canvas).statusBarsPadding()) {
+    LazyColumn(Modifier.fillMaxSize().imePadding(), contentPadding = PaddingValues(top = 12.dp, bottom = 96.dp)) {
+      shortcutRows(actions, matcher, strings, palette) { action ->
+        if (!picked && isCurrent()) {
+          picked = true
+          onClose()
+          action.run()
+        }
+      }
+      if (rows.isNotEmpty()) {
+        item { SearchSectionHeading(strings.kindCommodore, palette) }
+        items(rows, key = { "cmd:${it.id}" }) { owner ->
+          UnifiedSearchRow(
+            matcher, owner.name, strings.labelCommodore, owner.preview.orEmpty(), palette,
+            avatar = { commodoreAvatar(owner) },
+            onClick = {
+              if (!picked && isCurrent()) {
+                picked = true
+                onSelectCommodore(owner)
+              }
+            },
+          )
+        }
+      } else if (actions.isEmpty()) item { ArchiveEmptyNote(strings.searchEmpty, palette) }
+    }
+    BottomSearchDock(
+      query = query,
+      placeholder = strings.searchPlaceholder,
+      fieldAria = strings.searchAria,
+      showCloseButton = true,
+      focusRequester = focus,
+      strings = strings,
+      palette = palette,
+      reducedMotion = rememberArchiveReducedMotion(null),
+      onQueryChange = onQueryChange,
+      onClear = { onQueryChange("") },
+      onClose = onClose,
+      modifier = Modifier.align(Alignment.BottomCenter).imePadding().navigationBarsPadding(),
+    )
+  }
+}
+
 @Composable
 private fun UnifiedSearchRow(
+  matcher: PaletteQuery,
   title: String,
   kindLabel: String,
   subtitle: String,
@@ -678,7 +836,7 @@ private fun UnifiedSearchRow(
         horizontalArrangement = Arrangement.SpaceBetween,
       ) {
         Text(
-          text = title,
+          text = matcher.highlight(title, palette),
           color = palette.primaryText,
           fontSize = 15.sp,
           fontWeight = FontWeight.Medium,
@@ -689,8 +847,8 @@ private fun UnifiedSearchRow(
         InlineMetaSpacer()
         SearchKindTag(label = kindLabel, palette = palette)
       }
-      Text(
-        text = subtitle,
+      if (subtitle.isNotEmpty()) Text(
+        text = matcher.highlight(subtitle, palette),
         color = palette.mutedText,
         fontSize = 13.sp,
         maxLines = 1,

@@ -7,12 +7,12 @@ import java.util.Locale
  *
  * Strictly separate from Home's commodore-roster search.
  * Rules aligned with `mobile-search-screen.tsx` and `archive-search-boundary.ko.md`:
- * - Matching: `query.trim().lowercase(Locale.ROOT)` substring match.
+ * - All query tokens must match, with exact matches ahead of subsequences.
  * - Preview strings (`lastMessagePreview`, `previewText`) are display-only and never matched.
  * - Commodores filter includes both Commodores (displayName, theater labels) and TaskForces (name, topic).
  * - Objectives filter includes active objective conversations (title, owner name; sorted by `updatedAt` desc)
  *   and eligible fresh clusters (`!hasRootConversation && hasRow && !isCommodoreRow && !isDone`; title, owner name).
- * - Archived filter & archive-scoped search match archived `title` ONLY and omit locally restored IDs.
+ * - Archive-scoped search matches titles only. Unified search also includes the owner.
  * - Recent rail appears ONLY on empty unified query + [UnifiedSearchFilter.ALL], mixes active objective
  *   conversations and commodores by descending timestamp up to [RECENT_LIMIT] (8), while keeping
  *   the full results below.
@@ -31,7 +31,7 @@ object ArchiveSearchEngine {
     canReadSensitiveData: Boolean = true,
   ): UnifiedSearchResults {
     val needle = normalizeQuery(query)
-    if (!canReadSensitiveData) {
+    if (!canReadSensitiveData || needle.startsWith(">")) {
       return UnifiedSearchResults(
         query = query,
         normalizedNeedle = needle,
@@ -52,70 +52,29 @@ object ArchiveSearchEngine {
     val includeObjectives = filter == UnifiedSearchFilter.ALL || filter == UnifiedSearchFilter.OBJECTIVE
     val includeArchived = filter == UnifiedSearchFilter.ALL || filter == UnifiedSearchFilter.ARCHIVED
 
-    val foundCommodores = if (!includeCommodores) {
-      emptyList()
-    } else {
-      input.commodores.filter { commodore ->
-        if (needle.isEmpty()) true
-        else {
-          commodore.displayName.lowercase(Locale.ROOT).contains(needle) ||
-            commodore.theaters.any { it.label.lowercase(Locale.ROOT).contains(needle) }
-        }
-      }
+    val matcher = PaletteQuery(needle)
+    val foundCommodores = if (!includeCommodores) emptyList() else matcher.ranked(input.commodores) { owner ->
+      listOf((listOf(owner.displayName) + owner.theaters.map { it.label }).joinToString(" "))
     }
-
-    val foundTaskForces = if (!includeCommodores) {
-      emptyList()
-    } else {
-      input.taskForces.filter { tf ->
-        if (needle.isEmpty()) true
-        else {
-          tf.name.lowercase(Locale.ROOT).contains(needle) ||
-            (tf.topic?.lowercase(Locale.ROOT)?.contains(needle) == true)
-        }
-      }
+    val foundTaskForces = if (!includeCommodores) emptyList() else matcher.ranked(input.taskForces) {
+      listOf(listOfNotNull(it.name, it.topic).joinToString(" "))
     }
-
-    val foundObjectives = if (!includeObjectives) {
-      emptyList()
-    } else {
-      input.activeObjectives
-        .filter { conv ->
-          if (needle.isEmpty()) true
-          else {
-            val ownerName = commodoreNameById[conv.commodoreId] ?: conv.ownerDisplayName
-            conv.title.lowercase(Locale.ROOT).contains(needle) ||
-              (ownerName?.lowercase(Locale.ROOT)?.contains(needle) == true)
-          }
-        }
-        .sortedWith(
-          compareByDescending<SearchableObjectiveConversation> { it.updatedAt }
-            .thenBy { it.objectiveId },
-        )
+    val foundObjectives = if (!includeObjectives) emptyList() else matcher.ranked(
+      input.activeObjectives.sortedWith(
+        compareByDescending<SearchableObjectiveConversation> { it.updatedAt }.thenBy { it.objectiveId },
+      ),
+    ) {
+      listOf(listOfNotNull(it.title, commodoreNameById[it.commodoreId] ?: it.ownerDisplayName).joinToString(" "))
     }
-
-    val foundFresh = if (!includeObjectives) {
-      emptyList()
-    } else {
-      input.freshClusters.filter { cluster ->
-        if (!cluster.isEligibleForSearch) return@filter false
-        if (needle.isEmpty()) true
-        else {
-          val ownerName = commodoreNameById[cluster.commodoreId] ?: cluster.ownerDisplayName
-          cluster.title.lowercase(Locale.ROOT).contains(needle) ||
-            (ownerName?.lowercase(Locale.ROOT)?.contains(needle) == true)
-        }
-      }
+    val foundFresh = if (!includeObjectives) emptyList() else matcher.ranked(
+      input.freshClusters.filter { it.isEligibleForSearch },
+    ) {
+      listOf(listOfNotNull(it.title, commodoreNameById[it.commodoreId] ?: it.ownerDisplayName).joinToString(" "))
     }
-
-    val foundArchived = if (!includeArchived) {
-      emptyList()
-    } else {
-      filterArchivedEntries(
-        archiveState = input.archiveState,
-        needle = needle,
-        locallyRestoredIds = locallyRestoredIds,
-      )
+    val foundArchived = if (!includeArchived) emptyList() else matcher.ranked(
+      visibleArchiveEntries(input.archiveState, locallyRestoredIds),
+    ) {
+      listOf(listOfNotNull(it.title, commodoreNameById[it.commodoreId] ?: it.ownerDisplayName).joinToString(" "))
     }
 
     val recentItems = if (needle.isEmpty() && filter == UnifiedSearchFilter.ALL) {
@@ -203,10 +162,10 @@ object ArchiveSearchEngine {
     val matches = ready.entries.filter { entry ->
       val isHidden = entry.targetId in locallyRestoredIds ||
         entry.rootObjectiveId in locallyRestoredIds
-      if (isHidden) return@filter false
-      needle.isEmpty() || entry.title.lowercase(Locale.ROOT).contains(needle)
+      !isHidden
     }
-    return sortArchiveEntries(matches)
+    val sorted = sortArchiveEntries(matches)
+    return if (needle.isEmpty()) sorted else PaletteQuery(needle).ranked(sorted) { listOf(it.title) }
   }
 
   private fun buildRecentItems(

@@ -84,9 +84,11 @@ struct MoreSessionScope: Equatable, Hashable, Sendable {
   var theaterId: String? = nil
   var accessGrade: MoreAccessGrade? = nil
   var isConnected: Bool = true
+  var isForeground: Bool = true
+  var hasWindowFocus: Bool = true
 
   var isValidSession: Bool {
-    isConnected
+    isConnected && isForeground && hasWindowFocus
       && !consoleId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
       && !accountKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
       && sessionGeneration > 0
