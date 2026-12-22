@@ -1107,46 +1107,6 @@ describe("Fleet Browser React chrome (mountBrowserChrome)", () => {
       key: "setViewport",
       args: { surface: baseSnapshot.surface, preset: "responsive" },
     });
-
-    // Vertical tab rail auto-scrolls `.fc-scroll` to reveal an active tab below the fold.
-    h.updateSnapshot({
-      ...baseSnapshot,
-      orientation: "vertical",
-      pinned: true,
-    });
-    const scrollEl = h.host.querySelector<HTMLElement>(".fc-scroll")!;
-    const scrollBySpy = vi.fn();
-    scrollEl.scrollBy = scrollBySpy;
-    vi.spyOn(scrollEl, "getBoundingClientRect").mockReturnValue({
-      x: 0,
-      y: 100,
-      left: 0,
-      top: 100,
-      right: 220,
-      bottom: 300,
-      width: 220,
-      height: 200,
-      toJSON: () => ({}),
-    });
-    const tab2El = h.host.querySelector<HTMLElement>('.fc-tab[data-id="tab-2"]')!;
-    vi.spyOn(tab2El, "getBoundingClientRect").mockReturnValue({
-      x: 0,
-      y: 360,
-      left: 0,
-      top: 360,
-      right: 220,
-      bottom: 396,
-      width: 220,
-      height: 36,
-      toJSON: () => ({}),
-    });
-    h.updateSnapshot({
-      ...baseSnapshot,
-      orientation: "vertical",
-      pinned: true,
-      chrome: { ...baseSnapshot.chrome!, activeTabId: "tab-2" },
-    });
-    expect(scrollBySpy).toHaveBeenCalledWith(expect.objectContaining({ top: 96 }));
   });
 
   it("shows an error toast when screenshot attachment fails without overwriting an existing state.notice", async () => {

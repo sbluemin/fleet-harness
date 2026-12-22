@@ -182,6 +182,7 @@ function BrowserChromeInner({
   const stateNoticeRef = useRef<string | null>(state.notice);
   stateNoticeRef.current = state.notice;
   const annotateDraftsRef = useRef<Map<string, AnnotateDraft>>(new Map());
+  const annotateSessionIdRef = useRef(0);
   const annotateOriginTabIdRef = useRef<string | null>(
     initialModal?.kind === "annotate" ? (state.chrome?.activeTabId ?? null) : null,
   );
@@ -449,12 +450,15 @@ function BrowserChromeInner({
   }, [actions, state.surface, showLocalToast, hasMainWindowToast, t]);
 
   const handleOpenAnnotate = useCallback(() => {
+    annotateSessionIdRef.current += 1;
     annotateOriginTabIdRef.current = state.chrome?.activeTabId ?? null;
     handleModalChange({ kind: "annotate" });
   }, [state.chrome?.activeTabId, handleModalChange]);
 
   const handleAnnotateTabSwitch = useCallback(
-    (originTabId: string, draft: AnnotateDraft) => {
+    (sessionId: number, originTabId: string, draft: AnnotateDraft) => {
+      if (annotateSessionIdRef.current !== sessionId) return;
+      annotateSessionIdRef.current += 1;
       const originStillOpen = openTabs?.some((tab) => tab.id === originTabId) ?? false;
       if (originStillOpen && hasAnnotateDraftContent(draft)) {
         annotateDraftsRef.current.set(originTabId, draft);
@@ -1011,52 +1015,63 @@ function BrowserChromeInner({
         />
       )}
 
-      {activeModal?.kind === "annotate" && (
-        <AnnotateOverlay
-          state={state}
-          t={t}
-          actions={actions}
-          pageRect={pageRect}
-          viewportPan={viewportPan}
-          returnFocusTo={moreButtonRef}
-          guardInset={showGuard ? guardPillInset(guardPill?.height) : 0}
-          originTabId={annotateOriginTabIdRef.current}
-          initialDraft={
-            annotateOriginTabIdRef.current !== null
-              ? (annotateDraftsRef.current.get(annotateOriginTabIdRef.current) ?? null)
-              : null
-          }
-          initialMarks={initialAnnotateMarks}
-          initialHover={initialAnnotateHover}
-          onClear={() => {
-            if (annotateOriginTabIdRef.current !== null) {
-              annotateDraftsRef.current.delete(annotateOriginTabIdRef.current);
+      {activeModal?.kind === "annotate" && (() => {
+        const sessionId = annotateSessionIdRef.current;
+        const sessionTabId = annotateOriginTabIdRef.current;
+        return (
+          <AnnotateOverlay
+            state={state}
+            t={t}
+            actions={actions}
+            pageRect={pageRect}
+            viewportPan={viewportPan}
+            returnFocusTo={moreButtonRef}
+            guardInset={showGuard ? guardPillInset(guardPill?.height) : 0}
+            originTabId={sessionTabId}
+            initialDraft={
+              sessionTabId !== null
+                ? (annotateDraftsRef.current.get(sessionTabId) ?? null)
+                : null
             }
-          }}
-          onTabSwitch={handleAnnotateTabSwitch}
-          onTabMismatch={() => {
-            showLocalToast("error", t("annotate.tabChanged"));
-          }}
-          onClose={() => {
-            if (annotateOriginTabIdRef.current !== null) {
-              annotateDraftsRef.current.delete(annotateOriginTabIdRef.current);
-            }
-            handleModalChange(null);
-          }}
-          onDelivered={() => {
-            if (annotateOriginTabIdRef.current !== null) {
-              annotateDraftsRef.current.delete(annotateOriginTabIdRef.current);
-            }
-            handleModalChange(null);
-            showLocalToast("info", t("deliveredChat"));
-          }}
-          onDeliverFailed={() => {
-            if (!stateNoticeRef.current && !hasMainWindowToast()) {
-              showLocalToast("error", t("attachFailed"));
-            }
-          }}
-        />
-      )}
+            initialMarks={initialAnnotateMarks}
+            initialHover={initialAnnotateHover}
+            onClear={() => {
+              if (annotateSessionIdRef.current !== sessionId) return;
+              if (sessionTabId !== null) {
+                annotateDraftsRef.current.delete(sessionTabId);
+              }
+            }}
+            onTabSwitch={(originTabId, draft) => handleAnnotateTabSwitch(sessionId, originTabId, draft)}
+            onTabMismatch={() => {
+              if (annotateSessionIdRef.current !== sessionId) return;
+              showLocalToast("error", t("annotate.tabChanged"));
+            }}
+            onClose={() => {
+              if (annotateSessionIdRef.current !== sessionId) return;
+              annotateSessionIdRef.current += 1;
+              if (sessionTabId !== null) {
+                annotateDraftsRef.current.delete(sessionTabId);
+              }
+              handleModalChange(null);
+            }}
+            onDelivered={() => {
+              if (sessionTabId !== null) {
+                annotateDraftsRef.current.delete(sessionTabId);
+              }
+              if (annotateSessionIdRef.current !== sessionId) return;
+              annotateSessionIdRef.current += 1;
+              handleModalChange(null);
+              showLocalToast("info", t("deliveredChat"));
+            }}
+            onDeliverFailed={() => {
+              if (annotateSessionIdRef.current !== sessionId) return;
+              if (!stateNoticeRef.current && !hasMainWindowToast()) {
+                showLocalToast("error", t("attachFailed"));
+              }
+            }}
+          />
+        );
+      })()}
 
       {activePasswordSave !== null && (
         <PasswordSaveCard
