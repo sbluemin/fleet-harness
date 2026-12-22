@@ -245,6 +245,8 @@ export function createCompanionNoticeCollector(
         out.push({ kind: "ask", subject: "ask", id, at, detail: join(name, oneLine(ask.questions?.[0]?.text) || oneLine(ask.reason)) });
       };
       for (const item of delegations.values()) {
+        // 범위에서 뺀 위임의 질문은 제독이 아니라 그 사령관의 질문으로 센다.
+        if (item.excludedAt !== undefined) continue;
         for (const ask of item.openAsks ?? []) {
           pushAsk(`${item.id}:${ask.id}`, ask, oneLine(ask.commodoreAlias) || oneLine(item.commodoreAlias), item.updatedAt);
         }
