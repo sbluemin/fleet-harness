@@ -22,6 +22,8 @@ branch: feat/companion-admiral-only
   ko: 제독 위의 배지가 승인·질문·검토를 종류별로 알려 줍니다. 사령관에게 직접 시킨 일과 연결된 다른 서버의 일도 함께 셉니다. 마우스를 올리면 가장 급한 두 건이 보입니다.
 - Select a badge or an item to open it in the Companion chat and approve, answer, or finish the review there.
   ko: 배지나 항목을 누르면 컴패니언 채팅에서 바로 열립니다. 그 자리에서 승인하고, 답하고, 검토를 마칠 수 있습니다.
+- When more than one server is connected, switch between their Admirals inside the Companion chat. Each server keeps the text you haven't sent.
+  ko: 연결된 서버가 둘 이상이면 컴패니언 채팅 안에서 다른 서버의 제독으로 바꿀 수 있습니다. 보내지 않은 글은 서버마다 그대로 남습니다.
 #### Fixed
 - On macOS, the Dock icon no longer disappears after you open the Companion chat.
   ko: macOS에서 컴패니언 채팅을 연 뒤 Dock 아이콘이 사라지지 않습니다.

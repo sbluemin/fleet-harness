@@ -128,6 +128,8 @@
   pointer-events: none;
 }
 
+:root[data-theme="light"] .dci-attention-badge.is-question { color: #ffffff; }
+
 .dci-attention-badge.is-approval {
   border-radius: 5px;
   background: var(--admiral-stage-gold-top);
