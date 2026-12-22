@@ -294,14 +294,36 @@ final class ConversationEventHubTests: XCTestCase {
     let release = d.hub.acquireForeground(); defer { release() }
     let vm = try await sendingModel(d, box, store)
     XCTAssertTrue(vm.canSendOpenUIReply)
-    // Losing send rights (read-only grade) revokes the screen's actions.
+    // Losing send rights (read-only grade) revokes the screen's actions without a load error.
     vm.updateHostState(commodoreName: "a", canSend: false, isActive: true, language: .ko)
     XCTAssertFalse(vm.canSendOpenUIReply)
     XCTAssertFalse(vm.canFillOpenUIDraft)
+    XCTAssertNil(vm.loadError)
+    XCTAssertFalse(vm.isInitialLoading)
     vm.sendOpenUIReply("승인")
     vm.fillOpenUIDraft("초안")
     XCTAssertTrue(box.texts.isEmpty)
     XCTAssertEqual(vm.draftText, "")
+
+    // Opening directly in read-only monitoring mode does not fetch or show a load error.
+    var monitoringReads = 0
+    let monitoring = CommodoreConversationViewModel(
+      scopeKey: ConversationScopeKey(consoleKey: "c", accountKey: "u", commodoreId: "a"),
+      sessionKey: "s-ro", commodoreName: "a", canSend: false, isActive: false, language: .ko,
+      transcript: { _, _ in monitoringReads += 1; return Data() },
+      sendMessage: { _, _ in Data() },
+      eventHub: d.hub,
+      access: ConversationAccess(valid: { false }, observeInvalidation: { _ in {} }),
+      store: store
+    )
+    monitoring.setActive(true)
+    XCTAssertEqual(monitoringReads, 0)
+    XCTAssertNil(monitoring.loadError)
+    XCTAssertFalse(monitoring.isInitialLoading)
+    XCTAssertFalse(monitoring.canSend)
+    monitoring.retryInitialLoad()
+    XCTAssertEqual(monitoringReads, 0)
+    XCTAssertNil(monitoring.loadError)
   }
 
   func testOpenUITargetsFollowTheWebPorts() {

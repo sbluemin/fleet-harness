@@ -578,7 +578,7 @@ final class CommodoreConversationViewModel: ObservableObject {
     canSend = false; isTurning = false
     isStoppingTurn = false; isRetryingTurn = false; isClearingHistory = false; isConfirmingClearHistory = false
     eventHub.outbox.remove(scopeKey)
-    loadError = strings.composerReadOnlyHint
+    loadError = nil
   }
 
   private func denied(_ error: Error) -> Bool {
@@ -638,7 +638,7 @@ final class CommodoreConversationViewModel: ObservableObject {
   }
 
   func retryInitialLoad() {
-    guard isActive else { return }
+    guard isActive, canSend, !revoked else { return }
     loadError = nil
     consecutiveReconcileFailures = 0
     startReconcile(isInitial: entries.isEmpty)
@@ -857,7 +857,7 @@ final class CommodoreConversationViewModel: ObservableObject {
     // The transcript is a full-access POST. Don't wait on a slow socket to show it.
     guard canSend, access?.valid() != false else {
       isInitialLoading = false
-      loadError = strings.composerReadOnlyHint
+      loadError = nil
       return
     }
     // Attach synchronously before reading. If the shared socket is already open,

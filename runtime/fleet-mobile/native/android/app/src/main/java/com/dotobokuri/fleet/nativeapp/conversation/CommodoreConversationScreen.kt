@@ -732,7 +732,12 @@ private fun CommodoreConversationBody(
             if (uiState.loadError != null) {
               InlineNoticeBanner(uiState.loadError!!, true, strings.retry, controller::retryLoad, null, null)
             } else {
-              Text(strings.empty, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+              Text(
+                if (uiState.readOnly && !uiState.isRemoved) strings.readOnlyEmpty else strings.empty,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+              )
             }
           }
         }
@@ -1077,8 +1082,10 @@ private fun CommodoreConversationBody(
           modifier = Modifier.fillMaxWidth(),
         )
       }
+      val showReadOnlyEmpty = uiState.readOnly && !uiState.isRemoved && uiState.loadError == null &&
+        totalTimelineItems == 0 && !hasOwnerDecisions
       if (uiState.isRemoved) InlineNoticeBanner(strings.removedBanner, false, null, null, null, null)
-      else if (uiState.readOnly) InlineNoticeBanner(strings.readOnlyBanner, false, null, null, null, null)
+      else if (uiState.readOnly && !showReadOnlyEmpty) InlineNoticeBanner(strings.readOnlyBanner, false, null, null, null, null)
 
       val retry = uiState.retryPrompt
       if (showHistory && retry != null) {
@@ -1200,6 +1207,7 @@ private fun CommodoreConversationBody(
           )
         }
       }
+      if (uiState.readOnly && !uiState.isRemoved) return@Column
       val atTotalFull = uiState.draftDocument.chips.size >= MAX_COMMODORE_REFERENCES ||
         uiState.draftDocument.entityCount >= MAX_COMMODORE_ENTITY_REFERENCES
       ReferenceComposer(
