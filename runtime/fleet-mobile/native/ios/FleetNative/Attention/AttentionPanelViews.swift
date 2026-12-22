@@ -158,12 +158,16 @@ struct AttentionApprovalPanelView: View {
       Spacer(minLength: 8)
 
       Button(action: { dismiss(.closeButton) }) {
-        if returnsToList { Text(strings.returnToList).font(.subheadline.weight(.semibold)) }
-        Image(systemName: "xmark")
-          .font(.system(size: 13, weight: .bold))
-          .foregroundStyle(FleetPalette.text)
-          .frame(width: 36, height: 36)
-          .background(AttentionPalette.subtleFill, in: Circle())
+        HStack(spacing: 6) {
+          if returnsToList { Text(strings.returnToList).font(.subheadline.weight(.semibold)) }
+          Image(systemName: "xmark")
+            .font(.system(size: 13, weight: .bold))
+            .frame(width: 32, height: 32)
+            .background(AttentionPalette.subtleFill, in: Circle())
+        }
+        .foregroundStyle(FleetPalette.text)
+        .frame(minHeight: 44)
+        .contentShape(Rectangle())
       }
       .buttonStyle(AttentionPressScaleStyle())
       .accessibilityLabel(returnsToList ? strings.returnToList : strings.approvalClose)
@@ -696,6 +700,7 @@ struct AttentionQueuedQuestionView: View {
           .frame(maxWidth: 680)
           .padding()
       }
+      .scrollDismissesKeyboard(.interactively)
       .id(selection.request.id)
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -753,6 +758,7 @@ private struct AttentionQuestionCardBody: View {
 
   @Environment(\.queuedQuestionDraft) private var queuedDraft
   @State private var localDraft = AttentionQuestionDraft()
+  @FocusState private var editingQuestion: String?
   private var draft: AttentionQuestionDraft { queuedDraft ?? localDraft }
 
   private static let maxOptionsPerQuestion = 4
@@ -861,6 +867,7 @@ private struct AttentionQuestionCardBody: View {
           }
 
           Button {
+            editingQuestion = nil
             onDecision(selection, .answers(answers))
           } label: {
             Text(cardState.isSubmitting ? strings.submittingLabel : strings.questionSubmitAll)
@@ -1001,6 +1008,7 @@ private struct AttentionQuestionCardBody: View {
 
       VStack(alignment: .trailing, spacing: 4) {
         TextField(strings.questionCustomPlaceholder, text: textBinding, axis: .vertical)
+          .focused($editingQuestion, equals: question.id)
           .font(.footnote)
           .lineLimit(1...3)
           .padding(.horizontal, 12)

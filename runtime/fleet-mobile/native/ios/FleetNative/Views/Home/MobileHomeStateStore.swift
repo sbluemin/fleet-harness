@@ -21,7 +21,9 @@ struct AttentionQueue {
   var pendingResult: AttentionSubmitResult?
   private(set) var failed = false
   private(set) var guardToken: UUID?
-  static let guardDuration: Duration = .milliseconds(500)
+  // Start at the state change. Allow the incoming card to render and fade in
+  // before the minimum half-second of visible protection.
+  static let guardDuration: Duration = .milliseconds(750)
 
   init?(row: AttentionRow, projection: AttentionProjection) {
     guard let index = projection.rows.firstIndex(of: row) else { return nil }
