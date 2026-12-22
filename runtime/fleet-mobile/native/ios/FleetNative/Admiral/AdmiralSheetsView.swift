@@ -2,6 +2,19 @@ import SwiftUI
 
 // MARK: - Activity Sheet (Operations list, Approvals banner, Persisted collapsible sections, Operation Detail drilldown)
 
+/// Console `.admiral-pane` fade: the entering pane waits for the leaving one, and a leaving pane takes no input.
+private struct AdmiralPaneFade: Transition {
+  static let enter = Animation.easeInOut(duration: 0.31).delay(0.09)
+  static let leave = Animation.easeInOut(duration: 0.23)
+
+  func body(content: Content, phase: TransitionPhase) -> some View {
+    content
+      .opacity(phase.isIdentity ? 1 : 0)
+      .allowsHitTesting(phase != .didDisappear)
+      .accessibilityHidden(phase == .didDisappear)
+  }
+}
+
 struct AdmiralActivitySheetView: View {
   @ObservedObject var store: AdmiralStore
   let style: AdmiralStyle
@@ -15,9 +28,14 @@ struct AdmiralActivitySheetView: View {
   let onDismiss: () -> Void
 
   @Environment(\.colorScheme) private var colorScheme
+  @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+  @Environment(\.fleetAppLightMotion) private var appLightMotion
+  @FocusState private var isSearchFocused: Bool
   @State private var filter: AdmiralActivityFilter = .all
   @State private var searchQuery: String = ""
   @State private var selectedTaskId: String?
+
+  private var reduceMotion: Bool { systemReduceMotion || appLightMotion }
 
   private var strings: AdmiralStrings { AdmiralStrings() }
 
@@ -51,29 +69,85 @@ struct AdmiralActivitySheetView: View {
   var body: some View {
     let accent = style.tone.color(for: colorScheme)
 
+    let selectedTask = selectedTaskId.flatMap(resolveTask(byId:))
+    let isDetailOpen = selectedTask != nil
+    let canAcknowledge = store.hasUnacknowledgedTasks || store.star.state == .complete
+
     NavigationStack {
-      Group {
-        if let selectedTaskId, let selectedTask = resolveTask(byId: selectedTaskId) {
-          AdmiralOperationDetailView(
-            task: selectedTask,
-            store: store,
-            style: style,
-            avatarBook: avatarBook,
-            openUIPorts: openUIPorts,
-            onBack: { self.selectedTaskId = nil },
-            onDecideAsk: onDecideAsk,
-            onOpenCommodore: onOpenCommodore,
-            onOpenTaskForce: onOpenTaskForce,
-            onOpenObjective: onOpenObjective,
-            onRecalled: onDismiss
-          )
-        } else {
-          activityListBody(accent: accent)
+      ZStack {
+        // Stays mounted under the detail so returning lands on the same scroll offset.
+        activityListBody(accent: accent)
+          .opacity(isDetailOpen ? 0 : 1)
+          .animation(paneAnimation(entering: !isDetailOpen), value: isDetailOpen)
+          .allowsHitTesting(!isDetailOpen)
+          .accessibilityHidden(isDetailOpen)
+
+        ZStack {
+          if let selectedTask {
+            AdmiralOperationDetailView(
+              task: selectedTask,
+              store: store,
+              style: style,
+              avatarBook: avatarBook,
+              openUIPorts: openUIPorts,
+              onDecideAsk: onDecideAsk,
+              onOpenCommodore: onOpenCommodore,
+              onOpenTaskForce: onOpenTaskForce,
+              onOpenObjective: onOpenObjective,
+              onRecalled: onDismiss
+            )
+            .id(selectedTask.id)
+            .transition(AdmiralPaneFade())
+          }
         }
+        .animation(paneAnimation(entering: isDetailOpen), value: selectedTask?.id)
       }
       .background(FleetPalette.canvas)
+      .navigationTitle(navigationTitle(for: selectedTask))
+      .navigationBarTitleDisplayMode(.inline)
+      .toolbar {
+        if isDetailOpen {
+          ToolbarItem(placement: .cancellationAction) {
+            Button {
+              selectedTaskId = nil
+            } label: {
+              HStack(spacing: 4) {
+                Image(systemName: "chevron.backward")
+                  .font(.system(size: 13, weight: .semibold))
+                Text(strings.allActivityBack)
+                  .lineLimit(1)
+              }
+              .foregroundStyle(FleetPalette.text)
+            }
+            .accessibilityIdentifier("admiralOperationBackButton")
+          }
+        } else {
+          ToolbarItem(placement: .cancellationAction) {
+            Button(strings.close, action: onDismiss)
+              .foregroundStyle(FleetPalette.text)
+          }
+          ToolbarItem(placement: .primaryAction) {
+            Button(strings.acknowledgeAll) {
+              Task { await store.acknowledge() }
+            }
+            .foregroundStyle(canAcknowledge ? accent : FleetPalette.tertiary)
+            .disabled(!canAcknowledge)
+            .accessibilityIdentifier("admiralAcknowledgeAllButton")
+          }
+        }
+      }
     }
     .tint(accent)
+  }
+
+  private func paneAnimation(entering: Bool) -> Animation? {
+    guard !reduceMotion else { return nil }
+    return entering ? AdmiralPaneFade.enter : AdmiralPaneFade.leave
+  }
+
+  private func navigationTitle(for task: AdmiralTask?) -> String {
+    guard let task else { return strings.activityTitle }
+    return task.title.isEmpty ? strings.operationDetailsTitle : task.title
   }
 
   private func activityListBody(accent: Color) -> some View {
@@ -93,7 +167,6 @@ struct AdmiralActivitySheetView: View {
     let filteredHistoryTasks = store.historyTasks.filter {
       AdmiralProjections.matchesFilter($0, filter: filter, delegationsById: byId)
     }
-    let canAcknowledge = store.hasUnacknowledgedTasks || store.star.state == .complete
 
     return VStack(spacing: 0) {
       // Search + Filter controls
@@ -107,6 +180,7 @@ struct AdmiralActivitySheetView: View {
             .foregroundStyle(FleetPalette.text)
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
+            .focused($isSearchFocused)
             .accessibilityIdentifier("admiralActivitySearchField")
           if !searchQuery.isEmpty {
             Button {
@@ -267,22 +341,6 @@ struct AdmiralActivitySheetView: View {
         .padding(.vertical, 8)
       }
     }
-    .navigationTitle(strings.activityTitle)
-    .navigationBarTitleDisplayMode(.inline)
-    .toolbar {
-      ToolbarItem(placement: .cancellationAction) {
-        Button(strings.close, action: onDismiss)
-          .foregroundStyle(FleetPalette.text)
-      }
-      ToolbarItem(placement: .primaryAction) {
-        Button(strings.acknowledgeAll) {
-          Task { await store.acknowledge() }
-        }
-        .foregroundStyle(canAcknowledge ? accent : FleetPalette.tertiary)
-        .disabled(!canAcknowledge)
-        .accessibilityIdentifier("admiralAcknowledgeAllButton")
-      }
-    }
     .onChange(of: searchQuery) { _, next in
       store.searchTaskHistory(query: next, append: false)
     }
@@ -368,6 +426,7 @@ struct AdmiralActivitySheetView: View {
     let taskforces = store.state?.taskforces ?? []
 
     return Button {
+      isSearchFocused = false
       selectedTaskId = task.id
       MobileHomeHaptics.selection()
     } label: {
@@ -487,7 +546,6 @@ private struct AdmiralOperationDetailView: View {
   let style: AdmiralStyle
   let avatarBook: [String: MongleLook]
   let openUIPorts: OpenUIPorts
-  let onBack: () -> Void
   let onDecideAsk: (_ delegationId: String, _ askId: String) -> Void
   let onOpenCommodore: (String) -> Void
   let onOpenTaskForce: (String) -> Void
@@ -747,22 +805,6 @@ private struct AdmiralOperationDetailView: View {
         }
       }
       .padding(16)
-    }
-    .navigationTitle(task.title.isEmpty ? strings.operationDetailsTitle : task.title)
-    .navigationBarTitleDisplayMode(.inline)
-    .toolbar {
-      ToolbarItem(placement: .cancellationAction) {
-        Button(action: onBack) {
-          HStack(spacing: 4) {
-            Image(systemName: "chevron.backward")
-              .font(.system(size: 13, weight: .semibold))
-            Text(strings.allActivityBack)
-              .lineLimit(1)
-          }
-          .foregroundStyle(FleetPalette.text)
-        }
-        .accessibilityIdentifier("admiralOperationBackButton")
-      }
     }
     .task(id: task.id) {
       await store.loadTaskReports(taskId: task.id)

@@ -2,6 +2,14 @@ package com.dotobokuri.fleet.nativeapp.admiral
 
 import android.content.Context
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.updateTransition
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
@@ -13,6 +21,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -27,18 +37,51 @@ import kotlinx.coroutines.launch
 import org.json.JSONObject
 import kotlinx.coroutines.CancellationException
 
+/** Same timing as the Console `.admiral-pane` fade; reduced motion swaps the pages at once. */
+private val paneEasing = CubicBezierEasing(.42f, 0f, .58f, 1f)
+
+private fun paneFade(reduced: Boolean) = ContentTransform(
+  targetContentEnter = fadeIn(if (reduced) snap() else tween(310, delayMillis = 90, easing = paneEasing)),
+  initialContentExit = fadeOut(if (reduced) snap() else tween(230, easing = paneEasing)),
+  sizeTransform = null,
+)
+
+/** A page that is fading out must not take the tap meant for the page replacing it. */
+private fun Modifier.ignoreTouches(leaving: Boolean) = if (!leaving) this else pointerInput(Unit) {
+  awaitPointerEventScope {
+    while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
+  }
+}
+
+@Composable
+internal fun AdmiralSheet(title: String, store: AdmiralStore, close: () -> Unit, content: LazyListScope.() -> Unit) {
+  AdmiralSheetFrame(store, close, header = { SheetTitle(title, Modifier.weight(1f)) }) {
+    SheetList(rememberLazyListState(), Modifier.fillMaxWidth().weight(1f, fill = false), content)
+  }
+}
+
+@Composable
+private fun SheetTitle(title: String, modifier: Modifier) {
+  Text(title, modifier, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold,
+    maxLines = 1, overflow = TextOverflow.Ellipsis)
+}
+
+@Composable
+private fun SheetList(state: LazyListState, modifier: Modifier, content: LazyListScope.() -> Unit) {
+  LazyColumn(modifier, state = state, contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp),
+    verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun AdmiralSheet(
-  title: String,
+private fun AdmiralSheetFrame(
   store: AdmiralStore,
   close: () -> Unit,
-  list: LazyListState = rememberLazyListState(),
   /** Set while the sheet shows a page inside itself; the system back gesture then returns instead of closing. */
   back: (() -> Unit)? = null,
   ownsBack: Boolean = false,
-  action: @Composable () -> Unit = {},
-  content: LazyListScope.() -> Unit,
+  header: @Composable RowScope.() -> Unit,
+  body: @Composable ColumnScope.() -> Unit,
 ) {
   val ko = isAppKorean()
   val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -62,27 +105,18 @@ internal fun AdmiralSheet(
         .padding(horizontal = 16.dp),
     ) {
       Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (back == null) Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold,
-          maxLines = 1, overflow = TextOverflow.Ellipsis)
-        else Row(Modifier.weight(1f).clickable(role = Role.Button, onClick = back).heightIn(min = 48.dp),
-          verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-          Icon(Icons.AutoMirrored.Rounded.ArrowBack, null, Modifier.size(20.dp))
-          Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1)
-        }
-        action()
+        header()
         IconButton(onClick = close) { Icon(Icons.Rounded.Close, ko.word("닫기", "Close")) }
       }
       if (store.pending != null) LinearProgressIndicator(Modifier.fillMaxWidth())
       ErrorNotice(store)
-      LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false), state = list,
-        contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
+      body()
     }
   }
 }
 
 @Composable
-internal fun ActivitySheet(nav: AdmiralNavigation, decide: (AskKey) -> Unit, close: () -> Unit) {
+internal fun ActivitySheet(nav: AdmiralNavigation, reduced: Boolean, decide: (AskKey) -> Unit, close: () -> Unit) {
   val store = nav.store
   val state = store.state
   val ko = isAppKorean()
@@ -142,26 +176,14 @@ internal fun ActivitySheet(nav: AdmiralNavigation, decide: (AskKey) -> Unit, clo
   val listState = rememberLazyListState()
   val drill = nav.leaving(close)
   // Live rows win: a history hit that is still in the ledger keeps updating while it is open.
-  val opened = openId?.let { id -> all.firstOrNull { it.id == id } ?: history.firstOrNull { it.id == id } }
-  val detail = opened?.let { key(it.id) { operationDetail(it, drill, decide) } }
+  val find = { id: String -> all.firstOrNull { it.id == id } ?: history.firstOrNull { it.id == id } }
+  val page = updateTransition(openId?.takeIf { find(it) != null }, label = "admiral-activity-page")
 
   val groups = rows.filter { it.matches(text) }.groupBy { it.section }
   val past = history.filter { old -> rows.none { it.id == old.id } && (filter == null || old.section == filter) }
   val shown = Section.entries.filter { (filter == null || filter == it) && !groups[it].isNullOrEmpty() }
 
-  // Both pages share one sheet, so opening an operation does not slide a new sheet up.
-  AdmiralSheet(if (detail == null) ko.word("제독 작전", "Operations") else ko.word("전체 작전", "All operations"), store, close,
-    list = if (detail == null) listState else remember(openId) { LazyListState() },
-    back = if (detail == null) null else ({ openId = null }), ownsBack = true, action = {
-    if (detail == null) TextButton(onClick = { store.change(ConsoleRoute.ADMIRAL_ACKNOWLEDGE) },
-      enabled = store.pending == null && state.unread) {
-      Text(ko.word("모두 확인", "Mark all read"), maxLines = 1)
-    }
-  }) {
-    if (detail != null) {
-      detail()
-      return@AdmiralSheet
-    }
+  val activityList: LazyListScope.() -> Unit = {
     // The header badge counts these too, so say where the number comes from.
     if (state.approvals.isNotEmpty()) item(key = "approvals") {
       val accent = conversationAccent(state.tone, LocalFleetDarkTheme.current)
@@ -238,6 +260,39 @@ internal fun ActivitySheet(nav: AdmiralNavigation, decide: (AskKey) -> Unit, clo
       if (filter == null && hidden > 0) item(key = "older") {
         Text(ko.word("검색하면 지난 작전 ${hidden}건도 찾을 수 있어요.", "Search also covers $hidden past operations."),
           style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+      }
+    }
+  }
+
+  // Both pages share one sheet, so opening an operation does not slide a new sheet up. The pages fill it:
+  // a sheet sized to its content would jump whenever the list and the operation differ in height.
+  val back = { openId = null }
+  AdmiralSheetFrame(store, close, back = back.takeIf { page.targetState != null }, ownsBack = true, header = {
+    page.AnimatedContent(Modifier.weight(1f), transitionSpec = { paneFade(reduced) }) { id ->
+      Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).ignoreTouches(id != page.targetState),
+        verticalAlignment = Alignment.CenterVertically) {
+        if (id == null) {
+          SheetTitle(ko.word("제독 작전", "Operations"), Modifier.weight(1f))
+          TextButton(onClick = { store.change(ConsoleRoute.ADMIRAL_ACKNOWLEDGE) }, enabled = store.pending == null && state.unread) {
+            Text(ko.word("모두 확인", "Mark all read"), maxLines = 1)
+          }
+        } else Row(Modifier.weight(1f).clickable(role = Role.Button, onClick = back).heightIn(min = 48.dp),
+          verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          Icon(Icons.AutoMirrored.Rounded.ArrowBack, null, Modifier.size(20.dp))
+          Text(ko.word("전체 작전", "All operations"), style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold, maxLines = 1)
+        }
+      }
+    }
+  }) {
+    page.AnimatedContent(Modifier.fillMaxWidth().weight(1f), transitionSpec = { paneFade(reduced) }) { id ->
+      val fill = Modifier.fillMaxSize().ignoreTouches(id != page.targetState)
+      if (id == null) SheetList(listState, fill, activityList)
+      else {
+        // An operation that leaves the ledger keeps its last row while its page fades out.
+        val last = remember { arrayOfNulls<Operation>(1) }
+        val row = find(id)?.also { last[0] = it } ?: last[0]
+        if (row != null) SheetList(rememberLazyListState(), fill, operationDetail(row, drill, decide))
       }
     }
   }
