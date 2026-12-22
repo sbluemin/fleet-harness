@@ -356,17 +356,24 @@ export function createAdmiralTools(deps: AdmiralToolDeps): readonly ConsoleMcpTo
 
   const delegate = makeTool(
     "admiral_delegate",
-    "Send a request's items in delegations[] under one task ({title,description,emoji} or {id} + revisions) to Commodores/TaskForces. Forward images via attachmentIds, not descriptions.",
+    "Send a request's items in delegations[] under one task ({title,description,emoji} or {id} + revisions) to Commodores/TaskForces. Forward images via attachmentIds, not descriptions. Awaiting approval: only {approvalId} on clear consent, plus drop:true on refusal (not \"wait\").",
     z.object({
-      task: taskInputSchema,
+      task: taskInputSchema.optional(),
       excludeIds,
-      delegations: z.array(delegationItemSchema).min(1).max(20),
+      delegations: z.array(delegationItemSchema).min(1).max(20).optional(),
+      approvalId: idSchema.optional(),
+      drop: z.literal(true).optional(),
     }).strict(),
-    ({ task, excludeIds, delegations }) => okResult(deps.operations.delegate({
-      task: task.id ? { ...task, id: task.id } : taskMetadataSchema.parse(task),
-      excludeIds,
-      delegations,
-    })),
+    ({ task, excludeIds, delegations, approvalId, drop }) => {
+      // 저장한 내용 그대로 보내거나 버리므로, 승인 번호에 새 내용을 섞을 수 없다.
+      if (approvalId) return task || excludeIds || delegations ? errorResult("invalid_arguments") : okResult(deps.operations.delegate({ approvalId, drop }));
+      if (!task || !delegations || drop) return errorResult("invalid_arguments");
+      return okResult(deps.operations.delegate({
+        task: task.id ? { ...task, id: task.id } : taskMetadataSchema.parse(task),
+        excludeIds,
+        delegations,
+      }));
+    },
   );
 
   const taskPendingToken = (delegationIds: readonly string[]) =>
