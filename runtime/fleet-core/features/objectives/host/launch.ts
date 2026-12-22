@@ -13,6 +13,7 @@ import type { ObjectivesFeatureDeps } from "./deps.js";
 import { commanderRestFacts, livePersonHold, restClock } from "@fleet-console/protocol/features/objectives/shared/board-state";
 import { openUIFeedbackNote } from "@fleet-console/openui/feedback";
 import { commanderFreshTurnNotice, commanderRestTurn, humanWords, interruptedMemberMissionsNotice, memberFreshTurnNotice, memberMessageTurn, memberFailureTurn, memberUnreportedTurn, planTurn, restartTurn, startTurn, steerTurn, type PromptLanguage } from "./prompts.js";
+import { OBJECTIVES_LAUNCH_SOURCE } from "../shared/records/launch-source.js";
 import { consultationNotice, decisionUpdateNotice, decisionsChangedForConsult } from "../shared/consultations.js";
 import { createModelCatalog } from "./catalog.js";
 import { commanderRoutingPrompt, memberRoutingPrompt, ROUTING_ASSIGN_MAX_ITEMS, ROUTING_ASSIGN_MAX_PROMPT_SUM } from "./routing-prompt.js";
@@ -655,11 +656,20 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
     await accessObjective(objectiveId);
     const active = ctx.objectiveRecords.get(objectiveId);
     if (!active) throw new ObjectiveStoreError("unknown_objective");
+    // 수정 전 컴패니언·모바일이 출처나 세션 없이 남긴 미시작 레코드는 첫 구상·개시에서 출처를 채운다.
+    // 다른 소유자의 launchedBy나 이미 시작된 일반 채팅 세션은 건드리지 않는다.
+    if (active.launchedBy === undefined && !readObjectiveLaunch(active).started) {
+      patchObjective(objectiveId, {
+        launchedBy: OBJECTIVES_LAUNCH_SOURCE,
+        ...(active.session === undefined ? { session: { harness: "claude-code" } } : {}),
+      });
+    }
+    const currentActive = ctx.objectiveRecords.get(objectiveId) ?? active;
     const apply = ctx.consoleControl?.setUnstartedPreset;
     if (apply) {
       const result = await apply(objectiveId, { model: choice.model, effort: choice.effort ?? null });
       if (!result.ok) throw coordinatesError(result);
-    } else patchObjective(objectiveId, withObjectiveLaunchPreset(active, { model: choice.model, ...(choice.effort ? { effort: choice.effort } : {}) }));
+    } else patchObjective(objectiveId, withObjectiveLaunchPreset(currentActive, { model: choice.model, ...(choice.effort ? { effort: choice.effort } : {}) }));
     if (choice.modelSpeed) {
       const node = ctx.objectiveRecords.get(objectiveId);
       if (!node) throw new ObjectiveStoreError("unknown_objective");
@@ -767,7 +777,7 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
       try {
         const created = ctx.objectiveRecords.create({ id, commodoreId: config.commodoreId, cwd: config.cwd, theaterId: config.theaterId,
           title: config.title, createdAt: config.createdAt,
-          ...({ launchedBy: { kind: "feature", featureId: "objectives" }, dormantBorn: true, restoredDormant: true,
+          ...({ launchedBy: OBJECTIVES_LAUNCH_SOURCE, dormantBorn: true, restoredDormant: true,
             session: { harness: "claude-code", source: "launch", sessionName: config.sessionName,
               disableAutoMemory: true,
               ...(config.model ? { model: config.model } : {}), ...(config.effort ? { effort: config.effort } : {}),

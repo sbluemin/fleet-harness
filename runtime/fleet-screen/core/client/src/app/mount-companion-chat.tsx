@@ -2784,9 +2784,10 @@ function CompanionObjectivesListBody({
         body: JSON.stringify({
           commodoreId,
           theaterId,
-          type: "agent",
-          pluginId: null,
           title,
+          session: { harness: "claude-code" },
+          dormantBorn: true,
+          objectiveLanguage: locale,
         }),
       });
       if (!response.ok) throw new Error(`http_${response.status}`);

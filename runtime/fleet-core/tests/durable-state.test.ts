@@ -497,6 +497,31 @@ describe("durable console state", () => {
     expect(JSON.stringify(state)).not.toContain('"alias"');
   });
 
+  it("infers objectives launchedBy on read only for existing unowned objectives without opening legacy chat sessions or other owners", () => {
+    const h = fixture();
+    fs.writeFileSync(h.archiveFile, JSON.stringify({ revision: 0, entries: [], deletions: [], events: [] }));
+    const commencedObj = { ...h.doc("commenced-obj"), enlisted: true, commenced: true, session: { harness: "claude-code", id: "c-1" } };
+    const dormantMobile = { ...h.doc("dormant-mobile"), enlisted: true, dormantBorn: true, session: { harness: "claude-code" } };
+    const legacyChat = { ...h.doc("legacy-chat"), session: { harness: "claude-code", id: "old-chat", startedAt: "2026-01-01T00:00:00.000Z" } };
+    const otherOwner = { ...h.doc("other-owner"), enlisted: true, commenced: true, launchedBy: { kind: "feature", featureId: "other-plugin" }, session: { harness: "claude-code", id: "o-1" } };
+    h.put("commenced-obj", commencedObj);
+    h.put("dormant-mobile", dormantMobile);
+    h.put("legacy-chat", legacyChat);
+    h.put("other-owner", otherOwner);
+    const beforeBytes = Object.fromEntries(["commenced-obj", "dormant-mobile", "legacy-chat", "other-owner"].map((id) => [id, fs.readFileSync(h.file(id), "utf8")]));
+
+    const loaded = h.open().load().objectiveRecords;
+    const byId = new Map(loaded.map((row) => [row.id, row]));
+    expect(byId.get("commenced-obj")?.launchedBy).toEqual({ kind: "feature", featureId: "objectives" });
+    expect(byId.get("dormant-mobile")?.launchedBy).toEqual({ kind: "feature", featureId: "objectives" });
+    expect(byId.get("legacy-chat")?.launchedBy).toBeUndefined();
+    expect(byId.get("other-owner")?.launchedBy).toEqual({ kind: "feature", featureId: "other-plugin" });
+    // Read-only inference must not rewrite files on disk at startup.
+    for (const [id, bytes] of Object.entries(beforeBytes)) {
+      expect(fs.readFileSync(h.file(id), "utf8")).toBe(bytes);
+    }
+  });
+
   it("reads the on-disk version and preserves the first v3 backup", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-durable-state-")); tempDirs.push(dir);
     const stateFile = path.join(dir, "state.json"), backupFile = `${stateFile}.v3-backup`;

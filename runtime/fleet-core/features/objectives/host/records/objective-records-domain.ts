@@ -1,7 +1,9 @@
-import { readObjectiveLaunchSource } from "../../shared/records/launch-source.js";
+import { OBJECTIVES_LAUNCH_SOURCE, readObjectiveLaunchSource } from "../../shared/records/launch-source.js";
 const EXECUTION_FIELDS = ["cwd", "session", "dormantBorn", "restoredDormant", "launchedBy", "consoleUse", "computerUse", "labelSource", "providerTitle", "objectiveLanguage"];
-function executionFields(value: object): Record<string, unknown> {
-  return Object.fromEntries(Object.entries(value).filter(([key]) => EXECUTION_FIELDS.includes(key)));
+// launchedBy는 소유·권한 검사에 쓰는 서버 전용 출처다. HTTP POST/PATCH 본문에서는 받지 않는다.
+const HTTP_EXECUTION_FIELDS = EXECUTION_FIELDS.filter((key) => key !== "launchedBy");
+function httpExecutionFields(value: object): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(value).filter(([key]) => HTTP_EXECUTION_FIELDS.includes(key)));
 }
 import type { ObjectiveCatalogPlugin } from "@fleet-console/protocol/features/objectives/shared/records/types";
 import { MESSAGE_CHANNEL_KNOWN_KEY, type ObjectiveRecordCreateInput as SdkObjectiveRecordCreateInput, type ObjectiveRecord as SdkObjectiveRecord, type ObjectiveRecordPatchInput as SdkObjectiveRecordPatchInput, type ChildSession } from "@fleet-console/protocol/features/objectives/shared/records/types";
@@ -399,12 +401,17 @@ async function handleCollection(req: http.IncomingMessage, res: http.ServerRespo
     return;
   }
   try {
+    const fields = httpExecutionFields(body);
+    const hasSession = isRecord(fields.session);
     const node = deps.store.create({
       id: typeof body.id === "string" ? body.id : undefined,
       commodoreId: body.commodoreId as string,
       theaterId: body.theaterId,
       title: body.title,
-      ...executionFields(body),
+      ...fields,
+      // 세션 없이 만든 목표(컴패니언 등)도 첫 구상·개시를 지날 수 있게 기본 휴면 에이전트 세션을 채운다.
+      ...(!hasSession ? { session: { harness: "claude-code" }, ...(fields.dormantBorn === undefined ? { dormantBorn: true } : {}) } : {}),
+      launchedBy: OBJECTIVES_LAUNCH_SOURCE,
     });
     deps.persist();
     deps.broadcastObjectiveChanged?.(node);
@@ -442,7 +449,7 @@ async function handleItem(req: http.IncomingMessage, res: http.ServerResponse, i
     deps.writeJson(res, 400, { error: "invalid_objectiveRecord_patch" });
     return;
   }
-  if (deps.store.getChild(id) && Object.keys(body).some((key) => !EXECUTION_FIELDS.includes(key))) {
+  if (deps.store.getChild(id) && Object.keys(body).some((key) => !HTTP_EXECUTION_FIELDS.includes(key))) {
     deps.writeJson(res, 400, { error: "invalid_child_patch" });
     return;
   }
@@ -450,7 +457,7 @@ async function handleItem(req: http.IncomingMessage, res: http.ServerResponse, i
     const previousNode = typeof body.title === "string" ? deps.store.get(id) : null;
     const node = deps.store.patch(id, {
       ...(typeof body.title === "string" ? { title: body.title } : {}),
-      ...executionFields(body),
+      ...httpExecutionFields(body),
     });
     if (!node) {
       deps.writeJson(res, 404, { error: "objectiveRecord_not_found" });
