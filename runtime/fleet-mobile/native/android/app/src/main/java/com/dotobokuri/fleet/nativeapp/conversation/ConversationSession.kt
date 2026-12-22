@@ -10,6 +10,7 @@ import com.dotobokuri.fleet.nativeapp.data.FleetException
 import com.dotobokuri.fleet.nativeapp.handoff.ObjectiveHandoff
 import com.dotobokuri.fleet.nativeapp.handoff.ObjectiveHandoffProtocol
 import com.dotobokuri.fleet.nativeapp.presence.PresenceProtocol
+import com.dotobokuri.fleet.nativeapp.settings.SettingsModelsSignal
 import com.dotobokuri.fleet.nativeapp.taskforce.TaskForceEvent
 import com.dotobokuri.fleet.nativeapp.taskforce.TaskForceException
 import java.util.UUID
@@ -138,6 +139,8 @@ internal class PhoneHandoffFrame(val handoff: ObjectiveHandoff) : ConversationEv
 
 internal class AdmiralFrame(val data: JSONObject?, val enabled: Boolean? = null) : ConversationEvent
 
+internal data class ModelsFrame(val signal: SettingsModelsSignal) : ConversationEvent
+
 internal data class TaskForceFrame(val event: TaskForceEvent) : ConversationEvent
 
 internal fun commodoreFrame(data: JSONObject): ConversationEvent? {
@@ -167,6 +170,10 @@ internal fun ConsoleSessionHandle.commodoreEvents(): Flow<ConversationEvent> = f
             val id = envelope.optJSONObject("data")?.optJSONObject("session")?.opt("sessionId") as? String
             if (!id.isNullOrBlank()) emit(ConversationEvent.AgentChanged(id))
           }
+          // These carry no payload. Listeners read the current state again.
+          "models:roster-changed" -> emit(ModelsFrame(SettingsModelsSignal.ROSTER_CHANGED))
+          "cli-auth-changed" -> emit(ModelsFrame(SettingsModelsSignal.CLI_AUTH_CHANGED))
+          "models:cli-runtimes:changed" -> emit(ModelsFrame(SettingsModelsSignal.RUNTIMES_CHANGED))
           "objective:archive-changed" -> archiveChange(envelope.optJSONObject("data"))?.let { emit(it) }
           "objective:cluster-changed" -> if (envelope.optJSONObject("data") != null) {
             // Only signal invalidation, never forward another owner's record payload.

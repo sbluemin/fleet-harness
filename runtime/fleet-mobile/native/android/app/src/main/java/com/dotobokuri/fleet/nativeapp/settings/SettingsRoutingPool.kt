@@ -2,6 +2,7 @@ package com.dotobokuri.fleet.nativeapp.settings
 
 import java.nio.charset.StandardCharsets
 import java.util.Collections
+import kotlin.math.roundToInt
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -37,6 +38,60 @@ data class RoutingPoolSelection(
   val providerPriority: List<String> = emptyList(),
 )
 
+/** Everything needed to put a removed model back where it was. */
+data class RoutingPoolRemoval(
+  val modelName: String,
+  internal val entry: RoutingPoolEntry,
+  internal val index: Int,
+  /** Set only when removing the provider's last model also dropped it from the priority list. */
+  internal val droppedPriority: IndexedValue<String>?,
+)
+
+/** When agents compact: Console keeps one policy for every model. */
+sealed interface CompactCeiling {
+  /** The value of the `compactCeiling` settings key. Null restores the default. */
+  val wireValue: Any?
+
+  data object Auto : CompactCeiling { override val wireValue: Any? = null }
+  data object Early : CompactCeiling { override val wireValue: Any = "early" }
+  data object Late : CompactCeiling { override val wireValue: Any = "late" }
+  data class Percent(val value: Int) : CompactCeiling { override val wireValue: Any get() = value }
+
+  /** Share of the context window, or null for the fixed reserve [Auto] keeps. */
+  val percent: Int?
+    get() = when (this) {
+      Auto -> null
+      Early -> 88
+      Late -> 97
+      is Percent -> value
+    }
+
+  fun triggerTokens(contextWindow: Int): Int =
+    percent?.let { (contextWindow.toLong() * it / 100L).toInt() } ?: (contextWindow - AUTO_RESERVE)
+
+  companion object {
+    const val MIN_PERCENT = 70
+    const val MAX_PERCENT = 99
+    const val DEFAULT_WINDOW = 500_000
+    private const val AUTO_RESERVE = 16_000
+    private const val CROWD_RESERVE = 8_000
+
+    fun fromWire(raw: Any?): CompactCeiling = when (raw) {
+      "early" -> Early
+      "late" -> Late
+      is Number -> raw.toInt().takeIf { it in MIN_PERCENT..MAX_PERCENT }?.let(::Percent) ?: Auto
+      else -> Auto
+    }
+
+    /** The trigger leaves so little room that a provider can refuse the request before compaction. */
+    fun isCrowded(contextWindow: Int, triggerTokens: Int): Boolean =
+      triggerTokens >= contextWindow - CROWD_RESERVE || shownPercent(contextWindow, triggerTokens) >= MAX_PERCENT
+
+    fun shownPercent(contextWindow: Int, triggerTokens: Int): Int =
+      (triggerTokens * 100.0 / contextWindow).roundToInt()
+  }
+}
+
 data class RoutingCatalogModel(
   val id: String,
   val name: String,
@@ -56,6 +111,7 @@ data class SettingsAgentSettings(
   val modelPool: RoutingPoolSelection,
   val catalogProviders: List<RoutingCatalogProvider>,
   val modelLogin: Map<String, String?>,
+  val compactCeiling: CompactCeiling = CompactCeiling.Auto,
 ) {
   fun findCatalogModel(modelId: String): Pair<RoutingCatalogProvider, RoutingCatalogModel>? {
     for (provider in catalogProviders) {
@@ -204,6 +260,7 @@ internal object SettingsRoutingPoolCodec {
       modelPool = RoutingPoolSelection(models = models, providerPriority = priority),
       catalogProviders = sortedProviders,
       modelLogin = login,
+      compactCeiling = CompactCeiling.fromWire(root.opt("compactCeiling")),
     )
   }
 
@@ -298,6 +355,34 @@ internal object RoutingPoolMutator {
       selection.providerPriority
     }
     return selection.copy(models = remaining, providerPriority = nextPriority)
+  }
+
+  fun captureRemoval(
+    selection: RoutingPoolSelection,
+    modelId: String,
+    modelName: String,
+    providerForModel: (String) -> String?,
+  ): RoutingPoolRemoval? {
+    val index = selection.models.indexOfFirst { it.id == modelId }
+    if (index < 0) return null
+    val remaining = removeModel(selection, modelId, providerForModel).providerPriority
+    return RoutingPoolRemoval(
+      modelName = modelName,
+      entry = selection.models[index],
+      index = index,
+      droppedPriority = selection.providerPriority.withIndex().firstOrNull { it.value !in remaining },
+    )
+  }
+
+  /** Puts a removed model back into the pool as it is now, keeping edits made since the removal. */
+  fun restoreModel(selection: RoutingPoolSelection, removal: RoutingPoolRemoval): RoutingPoolSelection {
+    val models = selection.models.filterNot { it.id == removal.entry.id }.toMutableList()
+    models.add(removal.index.coerceAtMost(models.size), removal.entry)
+    val priority = selection.providerPriority.toMutableList()
+    removal.droppedPriority?.takeIf { it.value !in priority }?.let {
+      priority.add(it.index.coerceAtMost(priority.size), it.value)
+    }
+    return selection.copy(models = models, providerPriority = priority)
   }
 
   fun toggleEffort(

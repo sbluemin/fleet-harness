@@ -6,6 +6,9 @@ enum ConsoleReadRoute: String, Sendable {
   case refreshedQuota = "/api/v1/quota/summary?force=1"
   case launchModels = "/api/v1/models/roster?target=launch"
   case agentModels = "/api/v1/models/roster?target=agent"
+  case modelAuthState = "/api/v1/model-auth/state"
+  case cliRuntimes = "/api/v1/models/cli-runtimes"
+  case cliRuntimesRefresh = "/api/v1/models/cli-runtimes?refresh=1"
   case koreanNotes = "/api/v1/updates/release-notes?locale=ko"
   case englishNotes = "/api/v1/updates/release-notes?locale=en"
   case admiralStyle = "/api/v1/admiral/style"
@@ -72,7 +75,16 @@ enum ConsoleRoute: String, Sendable {
   case memberNextCancel = "/api/v1/objectives/member/next-cancel"
   case commanderNextCancel = "/api/v1/objectives/commander/next-cancel"
   case quotaAntigravityRefresh = "/api/v1/quota/antigravity/refresh"
+  case quotaConnect = "/api/v1/quota/connect"
+  case quotaAnthropicBudget = "/api/v1/quota/anthropic-budget"
+  case quotaClaudeStart = "/api/v1/quota/claude/start"
+  case quotaClaudeCancel = "/api/v1/quota/claude/cancel"
+  case quotaClaudePaste = "/api/v1/quota/claude/paste"
+  case quotaClaudeSelect = "/api/v1/quota/claude/select"
+  case quotaCodexStart = "/api/v1/quota/codex/start"
+  case quotaCodexCancel = "/api/v1/quota/codex/cancel"
   case quotaCodexSelect = "/api/v1/quota/codex/select"
+  case quotaCodexLogout = "/api/v1/quota/codex/logout"
   case updatesCheck = "/api/v1/updates/check"
   case commodoreState = "/api/v1/commodore/state"
   case commodoreCliStatus = "/api/v1/commodore/cli-status"
@@ -227,6 +239,42 @@ final class ConsoleSessionHandle: Sendable {
 
   func readModelRoster(target: String = "launch") async throws -> ConsoleJSONResponse {
     try await consoleRead(target == "agent" ? .agentModels : .launchModels)
+  }
+
+  func readModelAuthState() async throws -> ConsoleJSONResponse {
+    try await consoleRead(.modelAuthState)
+  }
+
+  func putAnthropicApiKey(_ apiKey: String) async throws -> ConsoleJSONResponse {
+    guard isValid, !Task.isCancelled else { throw CancellationError() }
+    guard accessGrade == .full else { throw ConsoleClientError.monitoringAccessDenied }
+    guard let pinned = client as? PinnedHTTPClient else { throw ConsoleClientError.invalidRequest }
+    let body = try JSONSerialization.data(withJSONObject: ["apiKey": apiKey], options: [])
+    return try await perform { request in
+      try await pinned.modelAuthAnthropic(endpoint: endpoint, method: "PUT", body: body, request: request)
+    }
+  }
+
+  func deleteAnthropicApiKey() async throws -> ConsoleJSONResponse {
+    guard isValid, !Task.isCancelled else { throw CancellationError() }
+    guard accessGrade == .full else { throw ConsoleClientError.monitoringAccessDenied }
+    guard let pinned = client as? PinnedHTTPClient else { throw ConsoleClientError.invalidRequest }
+    return try await perform { request in
+      try await pinned.modelAuthAnthropic(endpoint: endpoint, method: "DELETE", body: nil, request: request)
+    }
+  }
+
+  func readCliRuntimes(refresh: Bool = false) async throws -> ConsoleJSONResponse {
+    try await consoleRead(refresh ? .cliRuntimesRefresh : .cliRuntimes)
+  }
+
+  func readProviderLoginStatus(provider: String, loginId: String) async throws -> ConsoleJSONResponse {
+    guard isValid, !Task.isCancelled else { throw CancellationError() }
+    guard accessGrade == .full else { throw ConsoleClientError.monitoringAccessDenied }
+    guard let pinned = client as? PinnedHTTPClient else { throw ConsoleClientError.invalidRequest }
+    return try await perform { request in
+      try await pinned.providerLoginStatus(endpoint: endpoint, provider: provider, loginId: loginId, request: request)
+    }
   }
 
   func readAgentSettings() async throws -> ConsoleJSONResponse {

@@ -94,12 +94,31 @@ private final class StubExtrasTransport: SettingsConsoleExtrasTransportPort, @un
   private var summaryCalls: [Bool] = []
   private var antigravityCalls = 0
   private var selectCalls: [String] = []
+  private var claudeSelectCalls: [String] = []
+  private var connectCalls: [(provider: String, connected: Bool, accountId: String)] = []
+  private var budgetCalls: [String?] = []
   private var agentSettingsGetCalls = 0
   private var agentSettingsPutBodies: [Data] = []
+  private var rosterCalls: [String] = []
+  private var anthropicPutCalls = 0
+  private var anthropicDeleteCalls = 0
   private var summaryBody: Data = Data("{\"providers\":{}}".utf8)
   private var summaryHandler: (@Sendable (SettingsBoundSession, Bool) async throws -> SettingsHTTPResponse)?
   private var antigravityHandler: (@Sendable (SettingsBoundSession) async throws -> SettingsHTTPResponse)?
+  private var connectHandler: (@Sendable (SettingsBoundSession, String, Bool, String) async throws -> SettingsHTTPResponse)?
+  private var budgetHandler: (@Sendable (SettingsBoundSession, String?) async throws -> SettingsHTTPResponse)?
   private var selectHandler: (@Sendable (SettingsBoundSession, String) async throws -> SettingsHTTPResponse)?
+  private var claudeSelectHandler: (@Sendable (SettingsBoundSession, String) async throws -> SettingsHTTPResponse)?
+  private var codexLogoutHandler: (@Sendable (SettingsBoundSession, String) async throws -> SettingsHTTPResponse)?
+  private var oauthStartHandler: (@Sendable (SettingsBoundSession, SettingsOAuthProvider, SettingsOAuthIntent?) async throws -> SettingsHTTPResponse)?
+  private var oauthStatusHandler: (@Sendable (SettingsBoundSession, SettingsOAuthProvider, String) async throws -> SettingsHTTPResponse)?
+  private var oauthCancelHandler: (@Sendable (SettingsBoundSession, SettingsOAuthProvider, String) async throws -> SettingsHTTPResponse)?
+  private var claudePasteHandler: (@Sendable (SettingsBoundSession, String, String) async throws -> SettingsHTTPResponse)?
+  private var modelAuthGetHandler: (@Sendable (SettingsBoundSession) async throws -> SettingsHTTPResponse)?
+  private var anthropicPutHandler: (@Sendable (SettingsBoundSession, String) async throws -> SettingsHTTPResponse)?
+  private var anthropicDeleteHandler: (@Sendable (SettingsBoundSession) async throws -> SettingsHTTPResponse)?
+  private var cliRuntimesHandler: (@Sendable (SettingsBoundSession, Bool) async throws -> SettingsHTTPResponse)?
+  private var rosterHandler: (@Sendable (SettingsBoundSession, String) async throws -> SettingsHTTPResponse)?
   private var agentSettingsGetHandler: (@Sendable (SettingsBoundSession) async throws -> SettingsHTTPResponse)?
   private var agentSettingsPutHandler: (@Sendable (SettingsBoundSession, Data) async throws -> SettingsHTTPResponse)?
 
@@ -113,14 +132,40 @@ private final class StubExtrasTransport: SettingsConsoleExtrasTransportPort, @un
   func setHandlers(
     summary: (@Sendable (SettingsBoundSession, Bool) async throws -> SettingsHTTPResponse)? = nil,
     antigravity: (@Sendable (SettingsBoundSession) async throws -> SettingsHTTPResponse)? = nil,
+    connect: (@Sendable (SettingsBoundSession, String, Bool, String) async throws -> SettingsHTTPResponse)? = nil,
+    budget: (@Sendable (SettingsBoundSession, String?) async throws -> SettingsHTTPResponse)? = nil,
     select: (@Sendable (SettingsBoundSession, String) async throws -> SettingsHTTPResponse)? = nil,
+    claudeSelect: (@Sendable (SettingsBoundSession, String) async throws -> SettingsHTTPResponse)? = nil,
+    codexLogout: (@Sendable (SettingsBoundSession, String) async throws -> SettingsHTTPResponse)? = nil,
+    oauthStart: (@Sendable (SettingsBoundSession, SettingsOAuthProvider, SettingsOAuthIntent?) async throws -> SettingsHTTPResponse)? = nil,
+    oauthStatus: (@Sendable (SettingsBoundSession, SettingsOAuthProvider, String) async throws -> SettingsHTTPResponse)? = nil,
+    oauthCancel: (@Sendable (SettingsBoundSession, SettingsOAuthProvider, String) async throws -> SettingsHTTPResponse)? = nil,
+    claudePaste: (@Sendable (SettingsBoundSession, String, String) async throws -> SettingsHTTPResponse)? = nil,
+    modelAuthGet: (@Sendable (SettingsBoundSession) async throws -> SettingsHTTPResponse)? = nil,
+    anthropicPut: (@Sendable (SettingsBoundSession, String) async throws -> SettingsHTTPResponse)? = nil,
+    anthropicDelete: (@Sendable (SettingsBoundSession) async throws -> SettingsHTTPResponse)? = nil,
+    cliRuntimes: (@Sendable (SettingsBoundSession, Bool) async throws -> SettingsHTTPResponse)? = nil,
+    roster: (@Sendable (SettingsBoundSession, String) async throws -> SettingsHTTPResponse)? = nil,
     agentSettingsGet: (@Sendable (SettingsBoundSession) async throws -> SettingsHTTPResponse)? = nil,
     agentSettingsPut: (@Sendable (SettingsBoundSession, Data) async throws -> SettingsHTTPResponse)? = nil
   ) {
     lock.withLock {
       if let summary { self.summaryHandler = summary }
       if let antigravity { self.antigravityHandler = antigravity }
+      if let connect { self.connectHandler = connect }
+      if let budget { self.budgetHandler = budget }
       if let select { self.selectHandler = select }
+      if let claudeSelect { self.claudeSelectHandler = claudeSelect }
+      if let codexLogout { self.codexLogoutHandler = codexLogout }
+      if let oauthStart { self.oauthStartHandler = oauthStart }
+      if let oauthStatus { self.oauthStatusHandler = oauthStatus }
+      if let oauthCancel { self.oauthCancelHandler = oauthCancel }
+      if let claudePaste { self.claudePasteHandler = claudePaste }
+      if let modelAuthGet { self.modelAuthGetHandler = modelAuthGet }
+      if let anthropicPut { self.anthropicPutHandler = anthropicPut }
+      if let anthropicDelete { self.anthropicDeleteHandler = anthropicDelete }
+      if let cliRuntimes { self.cliRuntimesHandler = cliRuntimes }
+      if let roster { self.rosterHandler = roster }
       if let agentSettingsGet { self.agentSettingsGetHandler = agentSettingsGet }
       if let agentSettingsPut { self.agentSettingsPutHandler = agentSettingsPut }
     }
@@ -129,8 +174,14 @@ private final class StubExtrasTransport: SettingsConsoleExtrasTransportPort, @un
   var recordedSummaryCalls: [Bool] { lock.withLock { summaryCalls } }
   var recordedAntigravityCalls: Int { lock.withLock { antigravityCalls } }
   var recordedSelectCalls: [String] { lock.withLock { selectCalls } }
+  var recordedClaudeSelectCalls: [String] { lock.withLock { claudeSelectCalls } }
+  var recordedConnectCalls: [(provider: String, connected: Bool, accountId: String)] { lock.withLock { connectCalls } }
+  var recordedBudgetCalls: [String?] { lock.withLock { budgetCalls } }
   var recordedAgentSettingsGetCalls: Int { lock.withLock { agentSettingsGetCalls } }
   var recordedAgentSettingsPutBodies: [Data] { lock.withLock { agentSettingsPutBodies } }
+  var recordedRosterCalls: [String] { lock.withLock { rosterCalls } }
+  var recordedAnthropicPutCalls: Int { lock.withLock { anthropicPutCalls } }
+  var recordedAnthropicDeleteCalls: Int { lock.withLock { anthropicDeleteCalls } }
 
   func fetchConsoleStatus(session: SettingsBoundSession) async throws -> SettingsHTTPResponse {
     SettingsHTTPResponse(status: 200, body: Data("{}".utf8))
@@ -162,6 +213,33 @@ private final class StubExtrasTransport: SettingsConsoleExtrasTransportPort, @un
     return try await handler(session)
   }
 
+  func connectQuota(
+    session: SettingsBoundSession,
+    provider: String,
+    connected: Bool,
+    accountId: String
+  ) async throws -> SettingsHTTPResponse {
+    let handler = lock.withLock { () -> (@Sendable (SettingsBoundSession, String, Bool, String) async throws -> SettingsHTTPResponse)? in
+      connectCalls.append((provider, connected, accountId))
+      return connectHandler
+    }
+    guard let handler else {
+      return SettingsHTTPResponse(status: 200, body: Data("{\"providers\":{\"claude\":{\"status\":\"ok\",\"windows\":[]}}}".utf8))
+    }
+    return try await handler(session, provider, connected, accountId)
+  }
+
+  func saveAnthropicBudget(session: SettingsBoundSession, usd: String?) async throws -> SettingsHTTPResponse {
+    let handler = lock.withLock { () -> (@Sendable (SettingsBoundSession, String?) async throws -> SettingsHTTPResponse)? in
+      budgetCalls.append(usd)
+      return budgetHandler
+    }
+    guard let handler else {
+      return SettingsHTTPResponse(status: 200, body: Data("{\"providers\":{}}".utf8))
+    }
+    return try await handler(session, usd)
+  }
+
   func selectCodexAccount(session: SettingsBoundSession, accountId: String) async throws -> SettingsHTTPResponse {
     let handler = lock.withLock { () -> (@Sendable (SettingsBoundSession, String) async throws -> SettingsHTTPResponse)? in
       selectCalls.append(accountId)
@@ -173,8 +251,120 @@ private final class StubExtrasTransport: SettingsConsoleExtrasTransportPort, @un
     return try await handler(session, accountId)
   }
 
+  func selectClaudeAccount(session: SettingsBoundSession, accountId: String) async throws -> SettingsHTTPResponse {
+    let handler = lock.withLock { () -> (@Sendable (SettingsBoundSession, String) async throws -> SettingsHTTPResponse)? in
+      claudeSelectCalls.append(accountId)
+      return claudeSelectHandler
+    }
+    guard let handler else {
+      return SettingsHTTPResponse(status: 500, body: Data("{\"error\":\"unconfigured\"}".utf8))
+    }
+    return try await handler(session, accountId)
+  }
+
+  func logoutCodexAccount(session: SettingsBoundSession, accountId: String) async throws -> SettingsHTTPResponse {
+    let handler = lock.withLock { codexLogoutHandler }
+    guard let handler else {
+      return SettingsHTTPResponse(status: 500, body: Data("{\"error\":\"unconfigured\"}".utf8))
+    }
+    return try await handler(session, accountId)
+  }
+
+  func startOAuthLogin(
+    session: SettingsBoundSession,
+    provider: SettingsOAuthProvider,
+    intent: SettingsOAuthIntent?
+  ) async throws -> SettingsHTTPResponse {
+    let handler = lock.withLock { oauthStartHandler }
+    guard let handler else {
+      return SettingsHTTPResponse(status: 500, body: Data("{\"error\":\"unconfigured\"}".utf8))
+    }
+    return try await handler(session, provider, intent)
+  }
+
+  func pollOAuthLoginStatus(
+    session: SettingsBoundSession,
+    provider: SettingsOAuthProvider,
+    loginId: String
+  ) async throws -> SettingsHTTPResponse {
+    let handler = lock.withLock { oauthStatusHandler }
+    guard let handler else {
+      return SettingsHTTPResponse(status: 200, body: Data("{\"state\":\"pending\"}".utf8))
+    }
+    return try await handler(session, provider, loginId)
+  }
+
+  func cancelOAuthLogin(
+    session: SettingsBoundSession,
+    provider: SettingsOAuthProvider,
+    loginId: String
+  ) async throws -> SettingsHTTPResponse {
+    let handler = lock.withLock { oauthCancelHandler }
+    guard let handler else {
+      return SettingsHTTPResponse(status: 200, body: Data("{}".utf8))
+    }
+    return try await handler(session, provider, loginId)
+  }
+
+  func pasteClaudeLoginCode(
+    session: SettingsBoundSession,
+    loginId: String,
+    code: String
+  ) async throws -> SettingsHTTPResponse {
+    let handler = lock.withLock { claudePasteHandler }
+    guard let handler else {
+      return SettingsHTTPResponse(status: 200, body: Data("{}".utf8))
+    }
+    return try await handler(session, loginId, code)
+  }
+
+  func fetchModelAuthState(session: SettingsBoundSession) async throws -> SettingsHTTPResponse {
+    let handler = lock.withLock { modelAuthGetHandler }
+    guard let handler else {
+      return SettingsHTTPResponse(status: 200, body: Data("{\"providers\":[{\"provider\":\"anthropic\",\"displayName\":\"Anthropic\",\"signedIn\":false}]}".utf8))
+    }
+    return try await handler(session)
+  }
+
+  func putAnthropicApiKey(session: SettingsBoundSession, apiKey: String) async throws -> SettingsHTTPResponse {
+    let handler = lock.withLock { () -> (@Sendable (SettingsBoundSession, String) async throws -> SettingsHTTPResponse)? in
+      anthropicPutCalls += 1
+      return anthropicPutHandler
+    }
+    guard let handler else {
+      return SettingsHTTPResponse(status: 200, body: Data("{\"state\":{\"providers\":[{\"provider\":\"anthropic\",\"displayName\":\"Anthropic\",\"signedIn\":true}]}}".utf8))
+    }
+    return try await handler(session, apiKey)
+  }
+
+  func deleteAnthropicApiKey(session: SettingsBoundSession) async throws -> SettingsHTTPResponse {
+    let handler = lock.withLock { () -> (@Sendable (SettingsBoundSession) async throws -> SettingsHTTPResponse)? in
+      anthropicDeleteCalls += 1
+      return anthropicDeleteHandler
+    }
+    guard let handler else {
+      return SettingsHTTPResponse(status: 200, body: Data("{\"state\":{\"providers\":[{\"provider\":\"anthropic\",\"displayName\":\"Anthropic\",\"signedIn\":false}]}}".utf8))
+    }
+    return try await handler(session)
+  }
+
+  func fetchCliRuntimes(session: SettingsBoundSession, refresh: Bool) async throws -> SettingsHTTPResponse {
+    let handler = lock.withLock { cliRuntimesHandler }
+    guard let handler else {
+      return SettingsHTTPResponse(status: 200, body: Data("{\"platform\":\"darwin\",\"canManage\":false,\"checkedAt\":1700000000000,\"runtimes\":[]}".utf8))
+    }
+    return try await handler(session, refresh)
+  }
+
   func fetchModelRoster(session: SettingsBoundSession, target: String) async throws -> SettingsHTTPResponse {
-    SettingsHTTPResponse(status: 200, body: Data("{\"roster\":[]}".utf8))
+    let handler = lock.withLock { () -> (@Sendable (SettingsBoundSession, String) async throws -> SettingsHTTPResponse)? in
+      rosterCalls.append(target)
+      return rosterHandler
+    }
+    guard let handler else {
+      return SettingsHTTPResponse(status: 200, body: Data("{\"roster\":[]}".utf8))
+    }
+    return try await handler(session, target)
   }
 
   func fetchAgentSettings(session: SettingsBoundSession) async throws -> SettingsHTTPResponse {
@@ -956,5 +1146,395 @@ final class SettingsTests: XCTestCase {
     await store.removeModelFromPool(modelId: sonnet.id)
     XCTAssertEqual(store.agentSettings?.modelPool.models.map(\.id), ["claude--sonnet-1m"])
     XCTAssertEqual(store.agentSettingsError, "invalid_terminal_settings")
+    XCTAssertNil(store.pendingPoolUndo)
+  }
+
+  func testQuotaFilteringRiskReconciliationAndClaudeConsent() async throws {
+    // 1. Antigravity hidden window filtering + quotaSummaryLine
+    let agyJSON = """
+    {
+      "providers": {
+        "antigravity": {
+          "status": "ok",
+          "windows": [
+            {"id": "session", "scope": "pool:claude-and-gpt-models", "label": "Hidden Scope", "usedPercent": 99},
+            {"id": "session", "label": "Claude and GPT models - Pro", "usedPercent": 88},
+            {"id": "session", "scope": "pool:gemini-pro", "label": "Gemini Pro", "usedPercent": 72, "risk": {"elapsedFraction": 0.4, "paceRatio": 1.5, "pressure": "elevated"}}
+          ]
+        }
+      },
+      "claudeAccounts": {
+        "revision": 3,
+        "snapshotSeq": 2,
+        "selectedId": "a1b2c3d4e5f6",
+        "rows": [
+          {"id": "a1b2c3d4e5f6", "primary": true, "shortTag": "main", "email": "u@example.com", "quota": {"status": "not_connected", "windows": []}}
+        ]
+      }
+    }
+    """
+    let decoded = try SettingsConsoleExtrasCodec.decodeQuotaSummary(status: 200, body: Data(agyJSON.utf8))
+    let rawAgy = try XCTUnwrap(decoded.providers.first(where: { $0.id == "antigravity" }))
+    let filteredAgy = SettingsQuotaRules.filteredProvider(rawAgy)
+    XCTAssertEqual(filteredAgy.windows.map(\.label), ["Gemini Pro"])
+    XCTAssertEqual(SettingsQuotaRules.severity(for: filteredAgy.windows[0]), .warning)
+    XCTAssertEqual(SettingsQuotaRules.localPercentSeverity(70), .warning)
+    XCTAssertEqual(SettingsQuotaRules.localPercentSeverity(69.9), .normal)
+    XCTAssertEqual(SettingsQuotaRules.localPercentSeverity(90), .critical)
+    XCTAssertEqual(SettingsQuotaRules.elapsedMarkPercent(for: filteredAgy.windows[0]), 40)
+    XCTAssertEqual(SettingsQuotaRules.parseBudgetInput("$20.50"), "20.50")
+    XCTAssertNil(SettingsQuotaRules.parseBudgetInput("0"))
+    XCTAssertNil(SettingsQuotaRules.parseBudgetInput("-5"))
+    XCTAssertEqual(decoded.claudeAccounts?.selectedId, "a1b2c3d4e5f6")
+    XCTAssertFalse(SettingsQuotaRules.needsAccountLogin(provider: "claude", row: decoded.claudeAccounts!.rows[0]))
+
+    // 2. Unified refreshAllQuota: late summary must NOT overwrite fresher Antigravity refresh
+    let transport = StubExtrasTransport()
+    let summaryGate = OneShotGate()
+    defer { summaryGate.release() }
+    let staleSummary = Data("""
+    {"providers":{"antigravity":{"status":"ok","fetchedAt":1000,"windows":[{"id":"session","label":"Gemini","usedPercent":10}]}}}
+    """.utf8)
+    let freshAgy = Data("""
+    {"status":"ok","fetchedAt":2000,"windows":[{"id":"session","label":"Gemini","usedPercent":55}]}
+    """.utf8)
+    transport.setHandlers(
+      summary: { _, _ in
+        await summaryGate.waitFirstOnly()
+        return SettingsHTTPResponse(status: 200, body: staleSummary)
+      },
+      antigravity: { _ in
+        SettingsHTTPResponse(status: 200, body: freshAgy)
+      },
+      connect: { _, _, _, _ in
+        SettingsHTTPResponse(status: 409, body: Data("{\"error\":\"quota_migration_pending\"}".utf8))
+      }
+    )
+
+    let store = ConsoleExtrasStore(transport: transport)
+    store.syncSession(makeSession(consoleId: "c1"))
+    let refreshTask = Task { await store.refreshAllQuota() }
+    guard await waitUntil({ transport.recordedAntigravityCalls == 1 && transport.recordedSummaryCalls == [true] }) else {
+      XCTFail("refreshAllQuota did not invoke both summary and antigravity endpoints")
+      summaryGate.release()
+      await refreshTask.value
+      return
+    }
+    // Wait briefly for Antigravity response to land before releasing the slower summary response.
+    try? await Task.sleep(nanoseconds: 20_000_000)
+    summaryGate.release()
+    await refreshTask.value
+
+    let finalAgy = store.quotaSummary?.providers.first(where: { $0.id == "antigravity" })
+    XCTAssertEqual(finalAgy?.windows.first?.usedPercent, 55)
+    XCTAssertEqual(
+      store.quotaSummaryLine(strings: SettingsStrings(language: .en)),
+      "Gemini 55% used"
+    )
+
+    // 3. Claude quota/connect 409 quota_migration_pending maps to migrationPending
+    let connected = await store.setClaudeUsageConnected(true, accountId: "a1b2c3d4e5f6")
+    XCTAssertFalse(connected)
+    XCTAssertEqual(store.claudeConnectError, .migrationPending)
+  }
+
+  func testCompactCeilingSingleKeyCodecUndoAndLaunchRosterFallback() async throws {
+    let encodedAuto = try SettingsConsoleExtrasCodec.encodeCompactCeilingUpdate(.auto)
+    let autoRoot = try XCTUnwrap(JSONSerialization.jsonObject(with: encodedAuto) as? [String: Any])
+    XCTAssertEqual(Set(autoRoot.keys), ["compactCeiling"])
+    XCTAssertTrue(autoRoot["compactCeiling"] is NSNull)
+
+    let encodedCustom = try SettingsConsoleExtrasCodec.encodeCompactCeilingUpdate(.custom(85))
+    let customRoot = try XCTUnwrap(JSONSerialization.jsonObject(with: encodedCustom) as? [String: Any])
+    XCTAssertEqual(Set(customRoot.keys), ["compactCeiling"])
+    XCTAssertEqual(customRoot["compactCeiling"] as? Int, 85)
+
+    XCTAssertEqual(SettingsCompactTimingRules.compactAtTokens(window: 200_000, ceiling: .auto), 184_000)
+    XCTAssertEqual(SettingsCompactTimingRules.compactAtTokens(window: 200_000, ceiling: .early), 176_000)
+    XCTAssertTrue(SettingsCompactTimingRules.isCrowded(window: 200_000, ceiling: .custom(99)))
+
+    // Agent settings GET failure falls back to launch roster read-only
+    let transport = StubExtrasTransport()
+    transport.setHandlers(
+      roster: { _, _ in
+        SettingsHTTPResponse(
+          status: 200,
+          body: Data("""
+          {"roster":[{"id":"claude","label":"Claude","rows":[{"id":"claude--sonnet","label":"Sonnet","contextWindow":200000}]}]}
+          """.utf8)
+        )
+      },
+      agentSettingsGet: { _ in
+        SettingsHTTPResponse(status: 500, body: Data("{\"error\":\"unavailable\"}".utf8))
+      }
+    )
+    let store = ConsoleExtrasStore(transport: transport)
+    store.syncSession(makeSession(consoleId: "c1"))
+    await store.loadAgentSettings()
+    XCTAssertNil(store.agentSettings)
+    XCTAssertEqual(transport.recordedRosterCalls, ["launch"])
+    XCTAssertEqual(store.modelGroups.first?.rows.first?.id, "claude--sonnet")
+  }
+
+  func testProviderAuthOAuthSecurityBoundariesAndReadOnlyGuards() async throws {
+    // 1. OAuth external URL validation strictly enforces https://
+    XCTAssertNotNil(SettingsOAuthRules.safeExternalURL("https://auth.openai.com/activate?code=ABCD"))
+    XCTAssertNil(SettingsOAuthRules.safeExternalURL("http://auth.openai.com/activate"))
+    XCTAssertNil(SettingsOAuthRules.safeExternalURL("javascript:alert(1)"))
+    XCTAssertNil(SettingsOAuthRules.safeExternalURL("file:///etc/passwd"))
+    XCTAssertNil(SettingsOAuthRules.safeExternalURL("https:///no-host"))
+
+    // 2. Monitoring / read-only session blocks writes before transport
+    let transport = StubExtrasTransport()
+    let store = ConsoleExtrasStore(transport: transport)
+    store.syncSession(makeSession(consoleId: "c1", access: .monitoring))
+    XCTAssertFalse(store.canWrite)
+    XCTAssertTrue(store.isReadOnlySession)
+    let monitorSignIn = await store.signInAnthropic(apiKey: "sk-ant-secret-12345")
+    XCTAssertFalse(monitorSignIn)
+    XCTAssertEqual(transport.recordedAnthropicPutCalls, 0)
+
+    // 3. Error messages never leak API key material
+    let secret = "sk-ant-test-sensitive-key-999"
+    store.syncSession(makeSession(consoleId: "c1", access: .full))
+    transport.setHandlers(anthropicPut: { _, _ in
+      SettingsHTTPResponse(status: 400, body: Data("{\"error\":\"invalid key \(secret)\"}".utf8))
+    })
+    let failed = await store.signInAnthropic(apiKey: secret)
+    XCTAssertFalse(failed)
+    XCTAssertFalse(store.modelAuthError?.contains(secret) ?? false)
+
+    // 4. CLI runtimes codec decodes canManage=false snapshot and manual commands
+    let runtimesJSON = """
+    {
+      "platform": "darwin",
+      "canManage": false,
+      "checkedAt": 1700000000000,
+      "runtimes": [
+        {
+          "id": "claude",
+          "command": "claude",
+          "status": "update_available",
+          "installedVersion": "1.0.0",
+          "latestVersion": "1.1.0",
+          "manualCommands": {"install": "curl -fsSL https://claude.ai/install.sh | bash", "update": "claude update"}
+        }
+      ]
+    }
+    """
+    let snapshot = try SettingsConsoleExtrasCodec.decodeCliRuntimes(status: 200, body: Data(runtimesJSON.utf8))
+    XCTAssertFalse(snapshot.canManage)
+    XCTAssertEqual(snapshot.runtimes.count, 1)
+    XCTAssertEqual(snapshot.runtimes[0].manualCommands?.update, "claude update")
+  }
+
+  func testModelQuotaRestingMatchesConsoleModelScopeRules() throws {
+    let rosterJSON = """
+    {
+      "roster": [
+        {
+          "id": "antigravity",
+          "label": "Antigravity",
+          "rows": [
+            {"id": "agy-pro", "label": "Gemini 3 Pro", "launch": {"model": "antigravity--gemini-3-pro"}, "quotaScopes": ["pool:gemini-3-pro"]},
+            {"id": "agy-flash", "label": "Gemini 3 Flash", "launch": {"model": "antigravity--gemini-3-flash"}, "quotaScopes": ["pool:gemini-3-flash"]}
+          ]
+        }
+      ]
+    }
+    """
+    let groups = try SettingsConsoleExtrasCodec.decodeModelRoster(status: 200, body: Data(rosterJSON.utf8))
+    let proScopes = SettingsQuotaRules.quotaScopes(forModelId: "antigravity--gemini-3-pro", in: groups)
+    let flashScopes = SettingsQuotaRules.quotaScopes(forModelId: "antigravity--gemini-3-flash", in: groups)
+    XCTAssertEqual(proScopes, ["pool:gemini-3-pro"])
+    XCTAssertEqual(flashScopes, ["pool:gemini-3-flash"])
+
+    func makeProvider(id: String, status: String, windows: [SettingsQuotaWindow]) -> SettingsQuotaProvider {
+      SettingsQuotaProvider(
+        id: id,
+        status: status,
+        plan: nil,
+        windows: windows,
+        spend: nil,
+        creditBalance: nil,
+        fetchedAt: nil,
+        message: nil
+      )
+    }
+
+    // 1. Unscoped critical window (e.g., Claude 64% critical) rests the model
+    let claudeCritical = makeProvider(
+      id: "claude",
+      status: "ok",
+      windows: [
+        SettingsQuotaWindow(
+          id: "w1", windowId: "session", scope: nil, label: "5h",
+          usedPercent: 64, resetsAt: nil, pressure: "critical", isAggregate: false,
+          risk: SettingsQuotaWindowRisk(cadence: nil, elapsedFraction: 0.2, paceRatio: 3.0, projectedExhaustionAt: nil, pressure: "critical")
+        )
+      ]
+    )
+    XCTAssertTrue(SettingsQuotaRules.isModelResting(provider: claudeCritical, quotaScopes: nil))
+
+    // 2. Scoped critical window rests only matching models; aggregate & unmeasured windows do not bind
+    let agyScoped = makeProvider(
+      id: "antigravity",
+      status: "ok",
+      windows: [
+        SettingsQuotaWindow(id: "agg", windowId: "agg", scope: nil, label: "All", usedPercent: 99, resetsAt: nil, pressure: "critical", isAggregate: true),
+        SettingsQuotaWindow(id: "unmeasured", windowId: "u", scope: "pool:gemini-3-flash", label: "Flash", usedPercent: nil, resetsAt: nil, pressure: "critical", isAggregate: false),
+        SettingsQuotaWindow(id: "pro", windowId: "pro", scope: "pool:gemini-3-pro", label: "Pro", usedPercent: 76, resetsAt: nil, pressure: "critical", isAggregate: false),
+        SettingsQuotaWindow(id: "flash", windowId: "flash", scope: "pool:gemini-3-flash", label: "Flash", usedPercent: 40, resetsAt: nil, pressure: "ok", isAggregate: false)
+      ]
+    )
+    XCTAssertTrue(SettingsQuotaRules.isModelResting(provider: agyScoped, quotaScopes: proScopes))
+    XCTAssertFalse(SettingsQuotaRules.isModelResting(provider: agyScoped, quotaScopes: flashScopes))
+    XCTAssertFalse(SettingsQuotaRules.isModelResting(provider: agyScoped, quotaScopes: nil))
+
+    // 3. Console pressure "ok" wins even at 95% (no 95% override); missing pressure uses 90% critical threshold
+    let okAt95 = makeProvider(
+      id: "codex",
+      status: "stale",
+      windows: [SettingsQuotaWindow(id: "w", windowId: "w", scope: nil, label: "Weekly", usedPercent: 95, resetsAt: nil, pressure: "ok")]
+    )
+    XCTAssertFalse(SettingsQuotaRules.isModelResting(provider: okAt95, quotaScopes: nil))
+
+    let nilAt90 = makeProvider(
+      id: "codex",
+      status: "ok",
+      windows: [SettingsQuotaWindow(id: "w", windowId: "w", scope: nil, label: "Weekly", usedPercent: 90, resetsAt: nil, pressure: nil)]
+    )
+    XCTAssertTrue(SettingsQuotaRules.isModelResting(provider: nilAt90, quotaScopes: nil))
+
+    let nilAt89 = makeProvider(
+      id: "codex",
+      status: "ok",
+      windows: [SettingsQuotaWindow(id: "w", windowId: "w", scope: nil, label: "Weekly", usedPercent: 89, resetsAt: nil, pressure: nil)]
+    )
+    XCTAssertFalse(SettingsQuotaRules.isModelResting(provider: nilAt89, quotaScopes: nil))
+
+    // 4. Non-ok/stale provider status never rests
+    let errored = makeProvider(
+      id: "claude",
+      status: "error",
+      windows: [SettingsQuotaWindow(id: "w", windowId: "w", scope: nil, label: "5h", usedPercent: 100, resetsAt: nil, pressure: "critical")]
+    )
+    XCTAssertFalse(SettingsQuotaRules.isModelResting(provider: errored, quotaScopes: nil))
+  }
+
+  func testUndoQueuedAndScopedRestoreReconnectBaselineAndRuntimeChangeBypass() async throws {
+    final class LockedValue<T>: @unchecked Sendable {
+      private let lock = NSLock()
+      private var storage: T
+      init(_ initial: T) { storage = initial }
+      func withValue<R>(_ body: (inout T) -> R) -> R { lock.withLock { body(&storage) } }
+      var value: T { lock.withLock { storage } }
+    }
+
+    // 1. Undo while removal is in flight waits for removal, then restores only removed entry
+    let transport = StubExtrasTransport()
+    let removeGate = OneShotGate()
+    defer { removeGate.release() }
+    let putModels = LockedValue<[[String]]>([])
+    let baseCatalog = """
+    {"providers":[{"id":"claude","models":[{"id":"sonnet[1m]","name":"Sonnet","effort":{"levels":["low","medium","high"]}},{"id":"opus[1m]","name":"Opus","effort":{"levels":["low","medium","high"]}},{"id":"haiku[1m]","name":"Haiku","effort":{"levels":["low","medium","high"]}}]}]}
+    """
+    let initialSettings = Data("""
+    {"modelPool":{"models":[{"id":"sonnet[1m]"},{"id":"opus[1m]"}],"providerPriority":["claude"]},"modelCatalog":\(baseCatalog),"modelLogin":{"claude":"signed_in"}}
+    """.utf8)
+    transport.setHandlers(
+      agentSettingsGet: { _ in SettingsHTTPResponse(status: 200, body: initialSettings) },
+      agentSettingsPut: { _, body in
+        let obj = (try? JSONSerialization.jsonObject(with: body) as? [String: Any]) ?? [:]
+        let pool = (obj["modelPool"] as? [String: Any]) ?? [:]
+        let models = ((pool["models"] as? [[String: Any]]) ?? []).compactMap { $0["id"] as? String }
+        let count = putModels.withValue { list -> Int in
+          list.append(models)
+          return list.count
+        }
+        if count == 1 {
+          await removeGate.waitFirstOnly()
+        }
+        let encodedModels = models.map { "{\"id\":\"\($0)\"}" }.joined(separator: ",")
+        let resp = """
+        {"modelPool":{"models":[\(encodedModels)],"providerPriority":["claude"]},"modelCatalog":\(baseCatalog),"modelLogin":{"claude":"signed_in"}}
+        """
+        return SettingsHTTPResponse(status: 200, body: Data(resp.utf8))
+      }
+    )
+
+    let store = ConsoleExtrasStore(transport: transport)
+    store.syncSession(makeSession(consoleId: "c1"))
+    await store.loadAgentSettings()
+
+    // Start removal (in-flight), tap Undo immediately before removal completes -> Undo waits & restores!
+    let removeTask = Task { await store.removeModelFromPool(modelId: "opus[1m]") }
+    guard await waitUntil({ store.agentSettingsSaving && store.pendingPoolUndo != nil }) else {
+      XCTFail("Expected in-flight removal with pending undo")
+      removeGate.release()
+      await removeTask.value
+      return
+    }
+    let undoTask = Task { await store.undoRemoveModelFromPool() }
+    try? await Task.sleep(nanoseconds: 20_000_000)
+    removeGate.release()
+    await removeTask.value
+    await undoTask.value
+    XCTAssertEqual(store.agentSettings?.modelPool.models.map(\.id), ["sonnet[1m]", "opus[1m]"])
+
+    // Remove opus, add haiku in between, then tap Undo -> preserves haiku and restores opus!
+    await store.removeModelFromPool(modelId: "opus[1m]")
+    let haiku = try XCTUnwrap(store.agentSettings?.catalogModelMap["haiku[1m]"])
+    await store.addModelToPool(haiku)
+    await store.undoRemoveModelFromPool()
+    XCTAssertEqual(store.agentSettings?.modelPool.models.map(\.id), ["sonnet[1m]", "opus[1m]", "haiku[1m]"])
+
+    // 2. Reconnect resets account snapshotSeq baseline (Console restart resets snapshotSeq to 1)
+    let highSeq = Data("""
+    {"providers":{"codex":{"status":"ok","windows":[{"id":"w","label":"5h","usedPercent":80}]}},"codexAccounts":{"revision":5,"snapshotSeq":10,"selectedId":"acc1","rows":[{"id":"acc1","primary":true,"shortTag":"a","quota":{"status":"ok","windows":[{"id":"w","label":"5h","usedPercent":80}]}}]}}
+    """.utf8)
+    let restartedSeq = Data("""
+    {"providers":{"codex":{"status":"ok","windows":[{"id":"w","label":"5h","usedPercent":25}]}},"codexAccounts":{"revision":5,"snapshotSeq":1,"selectedId":"acc1","rows":[{"id":"acc1","primary":true,"shortTag":"a","quota":{"status":"ok","windows":[{"id":"w","label":"5h","usedPercent":25}]}}]}}
+    """.utf8)
+    let summaryCall = LockedValue<Int>(0)
+    transport.setHandlers(summary: { _, _ in
+      let n = summaryCall.withValue { c -> Int in
+        c += 1
+        return c
+      }
+      return SettingsHTTPResponse(status: 200, body: n == 1 ? highSeq : restartedSeq)
+    })
+    await store.loadQuotaSummary(force: true)
+    XCTAssertEqual(store.quotaSummary?.codexAccountsMeta?.snapshotSeq, 10)
+    store.handleLiveServerEvent("reconnected")
+    await store.loadQuotaSummary(force: true)
+    XCTAssertEqual(store.quotaSummary?.codexAccountsMeta?.snapshotSeq, 1)
+    XCTAssertEqual(store.quotaSummary?.providers.first(where: { $0.id == "codex" })?.windows.first?.usedPercent, 25)
+
+    // 3. models:cli-runtimes:changed bypasses loaded cache without requesting provider refresh
+    let runtimeRefreshFlags = LockedValue<[Bool]>([])
+    transport.setHandlers(cliRuntimes: { _, refresh in
+      let count = runtimeRefreshFlags.withValue { list -> Int in
+        list.append(refresh)
+        return list.count
+      }
+      let version = count == 1 ? "1.0.0" : "1.1.0"
+      return SettingsHTTPResponse(
+        status: 200,
+        body: Data("""
+        {"platform":"darwin","canManage":false,"checkedAt":1700000000000,"runtimes":[{"id":"claude","command":"claude","status":"ok","installedVersion":"\(version)"}]}
+        """.utf8)
+      )
+    })
+    store.setModelsScreenActive(true)
+    await store.loadCliRuntimes(refresh: false)
+    XCTAssertEqual(store.cliRuntimes?.runtimes.first?.installedVersion, "1.0.0")
+    store.handleLiveServerEvent("models:cli-runtimes:changed")
+    guard await waitUntil({ store.cliRuntimes?.runtimes.first?.installedVersion == "1.1.0" }) else {
+      XCTFail("Expected cli-runtimes change event to bypass cache and reread snapshot")
+      return
+    }
+    XCTAssertEqual(runtimeRefreshFlags.value, [false, false])
+    store.setModelsScreenActive(false)
   }
 }

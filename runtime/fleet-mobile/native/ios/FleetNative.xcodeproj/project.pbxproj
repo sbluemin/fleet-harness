@@ -171,6 +171,7 @@
 		23B982773ACC9B55E4365985 /* RoutinesStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = F9382237A17C3ACBE54D180B /* RoutinesStore.swift */; };
 		4501CEF96F7DE58E3C3E1629 /* SettingsConsoleExtrasStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 91A197ACC57E4CF3E64E8B62 /* SettingsConsoleExtrasStore.swift */; };
 		6771BCF27797E72AE547B3E5 /* SettingsConsoleExtrasViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB56C4ACA445D471C90CDF41 /* SettingsConsoleExtrasViews.swift */; };
+		7882CDE38808F83BF658C4F6 /* SettingsModelsSubViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC67D5BDB556E582DA1DEF52 /* SettingsModelsSubViews.swift */; };
 		4CA3A17E6CE1E0A3342914FF /* CommodoreToolsMenu.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9D79B3FF300C746323404D6C /* CommodoreToolsMenu.swift */; };
 		ABBCD4217FF7553E6774AD47 /* CommodoreLookSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6D80A25EB822CCC4999C5B2C /* CommodoreLookSheet.swift */; };
 		23869953BBEE6EDD67673825 /* CommodoreSessionsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8B1C245412D1B7727380B59C /* CommodoreSessionsView.swift */; };
@@ -371,6 +372,7 @@
 		F9382237A17C3ACBE54D180B /* RoutinesStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Routines/RoutinesStore.swift"; sourceTree = "<group>"; };
 		91A197ACC57E4CF3E64E8B62 /* SettingsConsoleExtrasStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Settings/SettingsConsoleExtrasStore.swift"; sourceTree = "<group>"; };
 		AB56C4ACA445D471C90CDF41 /* SettingsConsoleExtrasViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Settings/SettingsConsoleExtrasViews.swift"; sourceTree = "<group>"; };
+		BC67D5BDB556E582DA1DEF52 /* SettingsModelsSubViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Settings/SettingsModelsSubViews.swift"; sourceTree = "<group>"; };
 		9D79B3FF300C746323404D6C /* CommodoreToolsMenu.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Views/CommodoreToolsMenu.swift"; sourceTree = "<group>"; };
 		6D80A25EB822CCC4999C5B2C /* CommodoreLookSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Views/CommodoreLookSheet.swift"; sourceTree = "<group>"; };
 		8B1C245412D1B7727380B59C /* CommodoreSessionsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Views/CommodoreSessionsView.swift"; sourceTree = "<group>"; };
@@ -452,6 +454,7 @@
 				F9382237A17C3ACBE54D180B /* RoutinesStore.swift */,
 				91A197ACC57E4CF3E64E8B62 /* SettingsConsoleExtrasStore.swift */,
 				AB56C4ACA445D471C90CDF41 /* SettingsConsoleExtrasViews.swift */,
+				BC67D5BDB556E582DA1DEF52 /* SettingsModelsSubViews.swift */,
 				9D79B3FF300C746323404D6C /* CommodoreToolsMenu.swift */,
 				8164C3A45E7B8D9A4BB5308E /* CommodoreMapPanel.swift */,
 				8A8ED4C2BAFA05797F156663 /* CommodoreMapStage.swift */,
@@ -915,6 +918,7 @@
 				23B982773ACC9B55E4365985 /* RoutinesStore.swift in Sources */,
 				4501CEF96F7DE58E3C3E1629 /* SettingsConsoleExtrasStore.swift in Sources */,
 				6771BCF27797E72AE547B3E5 /* SettingsConsoleExtrasViews.swift in Sources */,
+				7882CDE38808F83BF658C4F6 /* SettingsModelsSubViews.swift in Sources */,
 				4CA3A17E6CE1E0A3342914FF /* CommodoreToolsMenu.swift in Sources */,
 				2500767BB64A2761E9E805B8 /* CommodoreMapPanel.swift in Sources */,
 				DFDC2304DDBB70F671025C8A /* CommodoreMapStage.swift in Sources */,

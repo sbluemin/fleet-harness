@@ -1,16 +1,14 @@
 package com.dotobokuri.fleet.nativeapp.settings
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -21,12 +19,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -43,14 +39,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.dotobokuri.fleet.nativeapp.more.MoreTone
-import com.dotobokuri.fleet.nativeapp.more.moreToneColors
-import kotlin.math.roundToInt
 
 /**
  * 구역 콘텐츠의 세로 스크롤 컨테이너. 호스트(SettingsScreen의 폰·분할 Box)는 스크롤을 주지 않으므로
@@ -59,10 +51,11 @@ import kotlin.math.roundToInt
  * 여백은 설정 목록(SettingsListContent의 contentPadding 16dp·8dp)과 맞춰 카드가 화면 가장자리에 붙지 않게 한다.
  */
 @Composable
-private fun ScrollableSectionBody(content: @Composable () -> Unit) {
+internal fun ScrollableSectionBody(content: @Composable () -> Unit) {
   Box(
     modifier = Modifier
       .fillMaxSize()
+      .imePadding()
       .verticalScroll(rememberScrollState())
       .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
   ) {
@@ -79,11 +72,42 @@ internal fun buildBuiltInConsoleSections(
     session != null && session.isReadableNow()
   }
 
+  // Sub-screens outlive the scope that opened them, so each one follows the app language by itself.
+  fun subScreen(id: String, title: (SettingsStrings) -> String, content: @Composable (SettingsStrings) -> Unit) =
+    SettingsSubScreenEntry(
+      id = id,
+      title = { title(SettingsStrings.forLanguage(it)) },
+      content = {
+        val uiState by coordinator.state.collectAsState()
+        content(SettingsStrings.forLanguage(uiState.resolvedLanguage))
+      },
+    )
+  val providersScreen = subScreen("models:providers", { it.detail.providersTitle }) { strings ->
+    ScrollableSectionBody { SettingsProvidersContent(extrasController, strings) }
+  }
+  val runtimesScreen = subScreen("models:runtimes", { it.detail.runtimesTitle }) { strings ->
+    ScrollableSectionBody { SettingsRuntimesContent(extrasController, strings) }
+  }
+  val compactScreen = subScreen("models:compact", { it.detail.compactTitle }) { strings ->
+    ScrollableSectionBody { SettingsCompactContent(extrasController, strings) }
+  }
+  fun catalogScreen(scope: SettingsSectionHostScope) =
+    subScreen("models:catalog", { it.routingPoolAddHead }) { strings ->
+      WithPoolUndo(extrasController, strings) {
+        SettingsCatalogContent(extrasController, strings, onOpenProviders = { scope.pushSubScreen(providersScreen) })
+      }
+    }
+
   val modelsContent: @Composable (SettingsSectionHostScope) -> Unit = { scope ->
-    ScrollableSectionBody {
+    val strings = SettingsStrings.forLanguage(scope.resolvedLanguage)
+    WithPoolUndo(extrasController, strings) {
       SettingsModelsDetailContent(
         controller = extrasController,
-        strings = SettingsStrings.forLanguage(scope.resolvedLanguage),
+        strings = strings,
+        onOpenCatalog = { scope.pushSubScreen(catalogScreen(scope)) },
+        onOpenProviders = { scope.pushSubScreen(providersScreen) },
+        onOpenRuntimes = { scope.pushSubScreen(runtimesScreen) },
+        onOpenCompact = { scope.pushSubScreen(compactScreen) },
       )
     }
   }
@@ -93,6 +117,7 @@ internal fun buildBuiltInConsoleSections(
       SettingsUsageDetailContent(
         controller = extrasController,
         strings = SettingsStrings.forLanguage(scope.resolvedLanguage),
+        onOpenProviders = { scope.pushSubScreen(providersScreen) },
       )
     }
   }
@@ -153,7 +178,8 @@ internal fun buildBuiltInConsoleSections(
       summary = { lang -> SettingsStrings.forLanguage(lang).modelsSubtitle },
       keywords = listOf(
         "models", "model", "roster", "provider", "routing", "pool", "claude", "codex", "antigravity",
-        "모델", "로스터", "공급자", "라우팅", "풀",
+        "anthropic", "cli", "runtime", "compact", "api key",
+        "모델", "로스터", "공급자", "연결", "라우팅", "풀", "런타임", "압축", "압축 시점",
       ),
       isPromotedTopCard = true,
       isAccessible = fullAccessOnly,
@@ -315,641 +341,6 @@ internal fun ExtrasErrorBanner(
       )
       TextButton(onClick = onRetry, enabled = retryEnabled) {
         Text(text = retryLabel)
-      }
-    }
-  }
-}
-
-@Composable
-private fun CodexSelectErrorBanner(message: String) {
-  Surface(
-    modifier = Modifier.fillMaxWidth(),
-    shape = RoundedCornerShape(14.dp),
-    color = MaterialTheme.colorScheme.errorContainer,
-  ) {
-    Text(
-      text = message,
-      style = MaterialTheme.typography.bodySmall,
-      color = MaterialTheme.colorScheme.onErrorContainer,
-      modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-    )
-  }
-}
-
-@Composable
-internal fun SettingsUsageDetailContent(
-  controller: SettingsConsoleExtrasController,
-  strings: SettingsStrings,
-) {
-  val state by controller.state.collectAsState()
-  val quotaBusy = state.quotaBusy
-
-  LaunchedEffect(state.sessionEpoch) {
-    controller.loadQuotaSummary(force = false)
-  }
-
-  Column(
-    modifier = Modifier.fillMaxWidth(),
-    verticalArrangement = Arrangement.spacedBy(14.dp),
-  ) {
-    Row(
-      modifier = Modifier.fillMaxWidth(),
-      horizontalArrangement = Arrangement.End,
-    ) {
-      TextButton(
-        onClick = { controller.loadQuotaSummary(force = true) },
-        enabled = !quotaBusy,
-      ) {
-        if (state.quotaLoading) {
-          CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
-        } else {
-          Icon(imageVector = Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-        }
-        Spacer(modifier = Modifier.width(6.dp))
-        Text(text = if (state.quotaLoading) strings.usageRefreshing else strings.usageRefresh)
-      }
-    }
-
-    state.quotaError?.let { error ->
-      ExtrasErrorBanner(
-        message = error,
-        retryLabel = strings.retryAction,
-        onRetry = { controller.loadQuotaSummary(force = true) },
-        retryEnabled = !quotaBusy,
-      )
-    }
-
-    val summary = state.quotaSummary
-    val hasCodexProvider = summary?.providers?.any { it.id == "codex" } == true
-    if (state.codexSelectError != null && !hasCodexProvider) {
-      CodexSelectErrorBanner(message = strings.codexSelectErrorMessage(state.codexSelectError!!))
-    }
-
-    if (summary != null) {
-      summary.providers.forEach { provider ->
-        QuotaProviderBlock(
-          provider = provider,
-          summary = summary,
-          quotaBusy = quotaBusy,
-          antigravityRefreshing = state.antigravityRefreshing,
-          selectingCodexAccountId = state.selectingCodexAccountId,
-          codexSelectError = if (provider.id == "codex") state.codexSelectError else null,
-          strings = strings,
-          onRefreshAntigravity = { controller.refreshAntigravityQuota() },
-          onSelectCodexAccount = { accountId -> controller.selectCodexAccount(accountId) },
-        )
-      }
-    } else if (state.quotaLoading) {
-      ExtrasCard {
-        Text(
-          text = strings.usageLoading,
-          style = MaterialTheme.typography.bodyMedium,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-          modifier = Modifier.padding(16.dp),
-        )
-      }
-    } else if (state.quotaError == null) {
-      ExtrasCard {
-        Text(
-          text = strings.usageUnavailable,
-          style = MaterialTheme.typography.bodyMedium,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-          modifier = Modifier.padding(16.dp),
-        )
-      }
-    }
-  }
-}
-
-@Composable
-private fun QuotaProviderBlock(
-  provider: SettingsQuotaProvider,
-  summary: SettingsQuotaSummary,
-  quotaBusy: Boolean,
-  antigravityRefreshing: Boolean,
-  selectingCodexAccountId: String?,
-  codexSelectError: CodexAccountSelectError?,
-  strings: SettingsStrings,
-  onRefreshAntigravity: () -> Unit,
-  onSelectCodexAccount: (String) -> Unit,
-) {
-  val isAntigravity = provider.id == "antigravity"
-  val codexAccounts = if (provider.id == "codex" && summary.codexAccounts.isNotEmpty()) {
-    summary.codexAccounts
-  } else {
-    emptyList()
-  }
-
-  Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-    Row(
-      modifier = Modifier
-        .fillMaxWidth()
-        .padding(horizontal = 4.dp),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-      Text(
-        text = strings.providerDisplayName(provider.id),
-        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-      )
-      if (!provider.plan.isNullOrBlank() && codexAccounts.isEmpty()) {
-        Surface(
-          shape = CircleShape,
-          color = MaterialTheme.colorScheme.surfaceVariant,
-        ) {
-          Text(
-            text = provider.plan,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-          )
-        }
-      }
-    }
-
-    ExtrasCard {
-      if (codexAccounts.isNotEmpty()) {
-        val selectAccent = moreToneColors(MoreTone.CERULEAN)
-        codexAccounts.forEachIndexed { index, row ->
-          if (index > 0) HorizontalDivider(modifier = Modifier.padding(start = 16.dp))
-          val isSelected = row.id == summary.codexSelectedId
-          val canSelect = codexAccounts.size > 1 && !isSelected && !row.needsLogin
-          // Multi-account selected and selectable rows share a 48dp header slot so switching
-          // between "Active" and "Select" keeps email y, row height, and card height identical.
-          val hasSelectionHeaderSlot = codexAccounts.size > 1 && (isSelected || !row.needsLogin)
-          Column(
-            modifier = Modifier
-              .fillMaxWidth()
-              .padding(
-                start = 16.dp,
-                end = 16.dp,
-                top = if (hasSelectionHeaderSlot) 2.dp else 12.dp,
-                bottom = 12.dp,
-              ),
-          ) {
-            Row(
-              modifier = Modifier
-                .fillMaxWidth()
-                .then(if (hasSelectionHeaderSlot) Modifier.defaultMinSize(minHeight = 48.dp) else Modifier),
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-              Text(
-                text = row.email ?: row.shortTag,
-                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.weight(1f),
-              )
-              if (isSelected) {
-                Text(
-                  text = strings.usageUsingBadge,
-                  style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                  color = MaterialTheme.colorScheme.primary,
-                )
-              } else if (canSelect) {
-                val isSelectingThis = selectingCodexAccountId == row.id
-                val pillContainer = if (quotaBusy) {
-                  selectAccent.container.copy(alpha = selectAccent.container.alpha * 0.5f)
-                } else {
-                  selectAccent.container
-                }
-                val pillContent = if (quotaBusy && !isSelectingThis) {
-                  selectAccent.content.copy(alpha = 0.5f)
-                } else {
-                  selectAccent.content
-                }
-                Box(
-                  modifier = Modifier
-                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .clickable(
-                      enabled = !quotaBusy,
-                      role = Role.Button,
-                      onClick = { onSelectCodexAccount(row.id) },
-                    ),
-                  contentAlignment = Alignment.CenterEnd,
-                ) {
-                  Surface(
-                    shape = CircleShape,
-                    color = pillContainer,
-                  ) {
-                    Row(
-                      modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                      verticalAlignment = Alignment.CenterVertically,
-                      horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                      if (isSelectingThis) {
-                        CircularProgressIndicator(
-                          modifier = Modifier.size(13.dp),
-                          strokeWidth = 2.dp,
-                          color = pillContent,
-                        )
-                      }
-                      Text(
-                        text = strings.usageSelectAccount,
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = pillContent,
-                      )
-                    }
-                  }
-                }
-              }
-            }
-            if (!hasSelectionHeaderSlot) {
-              Spacer(modifier = Modifier.height(8.dp))
-            }
-            if (row.quota.hasReadableWindows) {
-              Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                row.quota.windows.forEach { window ->
-                  QuotaWindowMeter(window = window, strings = strings)
-                }
-              }
-            } else {
-              Text(
-                text = providerStatusMessage(row.quota, strings),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-              )
-            }
-          }
-        }
-      } else {
-        if (provider.hasReadableWindows && provider.spend != null) {
-          val spend = provider.spend
-          Column(
-            modifier = Modifier
-              .fillMaxWidth()
-              .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-          ) {
-            Text(
-              text = strings.usageSpendLine(spend.spent, spend.budget),
-              style = MaterialTheme.typography.bodyMedium,
-              color = MaterialTheme.colorScheme.onSurface,
-            )
-            spend.usedPercent?.let { pct ->
-              val clamped = (pct / 100.0).coerceIn(0.0, 1.0).toFloat()
-              LinearProgressIndicator(
-                progress = { clamped },
-                modifier = Modifier
-                  .fillMaxWidth()
-                  .height(6.dp)
-                  .clip(CircleShape),
-              )
-            }
-          }
-          if (provider.windows.isNotEmpty() || provider.creditBalance != null) {
-            HorizontalDivider(modifier = Modifier.padding(start = 16.dp))
-          }
-        }
-
-        if (provider.hasReadableWindows) {
-          provider.windows.forEachIndexed { index, window ->
-            if (index > 0) HorizontalDivider(modifier = Modifier.padding(start = 16.dp))
-            Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-              QuotaWindowMeter(window = window, strings = strings)
-            }
-          }
-        }
-
-        if (provider.hasReadableWindows && provider.creditBalance != null) {
-          if (provider.windows.isNotEmpty()) HorizontalDivider(modifier = Modifier.padding(start = 16.dp))
-          val cb = provider.creditBalance
-          Column(
-            modifier = Modifier
-              .fillMaxWidth()
-              .padding(horizontal = 16.dp, vertical = 12.dp),
-          ) {
-            Text(
-              text = if (cb.unlimited) strings.usageUnlimitedCredits else strings.usageCreditBalance(cb.balance ?: "0"),
-              style = MaterialTheme.typography.bodyMedium,
-              color = MaterialTheme.colorScheme.onSurface,
-            )
-            if (cb.overageLimitReached) {
-              Text(
-                text = strings.usageOverageReached,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.error,
-              )
-            }
-          }
-        }
-
-        if (provider.hasReadableWindows && provider.status == "stale") {
-          HorizontalDivider(modifier = Modifier.padding(start = 16.dp))
-          Text(
-            text = strings.usageStale,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-          )
-        } else if (!provider.hasReadableWindows) {
-          Text(
-            text = providerStatusMessage(provider, strings),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-          )
-        }
-
-        if (isAntigravity) {
-          HorizontalDivider(modifier = Modifier.padding(start = 16.dp))
-          TextButton(
-            onClick = onRefreshAntigravity,
-            enabled = !quotaBusy,
-            modifier = Modifier
-              .fillMaxWidth()
-              .padding(horizontal = 8.dp, vertical = 4.dp),
-          ) {
-            if (antigravityRefreshing) {
-              CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
-              Spacer(modifier = Modifier.width(8.dp))
-            }
-            Text(text = if (antigravityRefreshing) strings.usageRefreshing else strings.usageAntigravityRefresh)
-          }
-        }
-      }
-    }
-
-    if (codexSelectError != null) {
-      CodexSelectErrorBanner(message = strings.codexSelectErrorMessage(codexSelectError))
-    }
-  }
-}
-
-@Composable
-private fun QuotaWindowMeter(
-  window: SettingsQuotaWindow,
-  strings: SettingsStrings,
-) {
-  val label = SettingsConsoleExtrasController.windowTitle(window, strings)
-  val clamped = window.usedPercent?.coerceIn(0.0, 100.0)
-  val rounded = clamped?.roundToInt()
-  val tokens = com.dotobokuri.fleet.nativeapp.ui.LocalFleetTokens.current
-  val barColor = when {
-    window.pressure == "critical" || (clamped != null && clamped >= 90.0) -> tokens.coral
-    window.pressure == "elevated" || (clamped != null && clamped >= 75.0) -> tokens.warn
-    else -> MaterialTheme.colorScheme.primary
-  }
-  val resetText = window.resetsAt?.let { resetsAt ->
-    val remaining = resetsAt - System.currentTimeMillis()
-    if (remaining > 0L) strings.usageResetIn(strings.usageCountdownText(remaining)) else null
-  }
-
-  Column(
-    modifier = Modifier.fillMaxWidth(),
-    verticalArrangement = Arrangement.spacedBy(6.dp),
-  ) {
-    Row(
-      modifier = Modifier.fillMaxWidth(),
-      verticalAlignment = Alignment.CenterVertically,
-    ) {
-      Text(
-        text = label,
-        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-        color = MaterialTheme.colorScheme.onSurface,
-        modifier = Modifier.weight(1f),
-      )
-      Text(
-        text = rounded?.let { strings.usageUsedPercent(it) } ?: "–",
-        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-        color = barColor,
-      )
-    }
-    if (resetText != null) {
-      Text(
-        text = resetText,
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-      )
-    }
-    if (clamped != null) {
-      LinearProgressIndicator(
-        progress = { (clamped / 100.0).toFloat() },
-        color = barColor,
-        modifier = Modifier
-          .fillMaxWidth()
-          .height(6.dp)
-          .clip(CircleShape),
-      )
-    }
-  }
-}
-
-private fun providerStatusMessage(provider: SettingsQuotaProvider, strings: SettingsStrings): String {
-  if (provider.id == "antigravity" && provider.status == "not_connected") {
-    return strings.usageAntigravityUnqueried
-  }
-  val msg = provider.message?.trim()
-  if (msg != null && (msg == "antigravity_unavailable" || msg.matches(Regex("^[a-z0-9_]+$")))) {
-    return strings.usageUnavailable
-  }
-  return when (provider.status) {
-    "signed_out", "not_connected" -> strings.usageSignedOut
-    "expired" -> strings.usageExpired
-    "no_subscription" -> strings.usageNoSubscription
-    "unavailable" -> strings.usageUnavailable
-    else -> msg ?: strings.usageUnavailable
-  }
-}
-
-@Composable
-internal fun SettingsModelsDetailContent(
-  controller: SettingsConsoleExtrasController,
-  strings: SettingsStrings,
-) {
-  val state by controller.state.collectAsState()
-  val isRefreshing = state.agentSettingsLoading || state.modelsLoading
-
-  LaunchedEffect(state.sessionEpoch) {
-    controller.loadAgentSettings(force = false)
-    controller.loadModelRoster(force = false)
-  }
-
-  Column(
-    modifier = Modifier.fillMaxWidth(),
-    verticalArrangement = Arrangement.spacedBy(14.dp),
-  ) {
-    Row(
-      modifier = Modifier.fillMaxWidth(),
-      horizontalArrangement = Arrangement.End,
-    ) {
-      TextButton(
-        onClick = {
-          controller.loadAgentSettings(force = true)
-          controller.loadModelRoster(force = true)
-        },
-        enabled = !isRefreshing && !state.routingPoolSaving,
-      ) {
-        if (isRefreshing) {
-          CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
-        } else {
-          Icon(imageVector = Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-        }
-        Spacer(modifier = Modifier.width(6.dp))
-        Text(text = if (isRefreshing) strings.usageRefreshing else strings.usageRefresh)
-      }
-    }
-
-    if (state.isReadOnlySession) {
-      Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.secondaryContainer,
-      ) {
-        Text(
-          text = strings.routingPoolReadOnlyHint,
-          style = MaterialTheme.typography.bodySmall,
-          color = MaterialTheme.colorScheme.onSecondaryContainer,
-          modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-        )
-      }
-    }
-
-    state.agentSettingsError?.let { error ->
-      ExtrasErrorBanner(
-        message = error,
-        retryLabel = strings.retryAction,
-        onRetry = { controller.loadAgentSettings(force = true) },
-        retryEnabled = !state.agentSettingsLoading,
-      )
-    }
-
-    state.routingPoolSaveError?.let {
-      Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.errorContainer,
-      ) {
-        Text(
-          text = strings.routingPoolSaveFailed,
-          style = MaterialTheme.typography.bodySmall,
-          color = MaterialTheme.colorScheme.onErrorContainer,
-          modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-        )
-      }
-    }
-
-    val agentSettings = state.agentSettings
-    if (agentSettings != null) {
-      RoutingPoolManagementContent(
-        settings = agentSettings,
-        quotaSummary = state.quotaSummary,
-        canEdit = state.canWriteSession,
-        saving = state.routingPoolSaving,
-        strings = strings,
-        onAddModel = { controller.addPoolModel(it) },
-        onRemoveModel = { controller.removePoolModel(it) },
-        onToggleEffort = { modelId, level -> controller.togglePoolEffort(modelId, level) },
-        onSelectSpeed = { modelId, speed -> controller.selectPoolSpeed(modelId, speed) },
-        onToggleProviderPriority = { controller.togglePoolProviderPriority(it) },
-        onMoveModel = { modelId, direction -> controller.movePoolModel(modelId, direction) },
-      )
-    } else if (state.agentSettingsLoading && !state.agentSettingsLoaded) {
-      ExtrasCard {
-        Text(
-          text = strings.routingPoolLoading,
-          style = MaterialTheme.typography.bodyMedium,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-          modifier = Modifier.padding(16.dp),
-        )
-      }
-    } else {
-      state.modelsError?.let { error ->
-        ExtrasErrorBanner(
-          message = error,
-          retryLabel = strings.retryAction,
-          onRetry = { controller.loadModelRoster(force = true) },
-        )
-      }
-
-      if (state.modelsLoading && !state.modelsLoaded) {
-        ExtrasCard {
-          Text(
-            text = strings.modelsLoading,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(16.dp),
-          )
-        }
-      } else if (state.modelGroups.isEmpty()) {
-        ExtrasCard {
-          Text(
-            text = strings.modelsEmpty,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(16.dp),
-          )
-        }
-      } else {
-        state.modelGroups.forEach { group ->
-          Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(
-              modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 4.dp),
-              verticalAlignment = Alignment.CenterVertically,
-            ) {
-              Text(
-                text = group.label,
-                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.weight(1f),
-              )
-              Text(
-                text = strings.modelsCountLabel(group.rows.size),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-              )
-            }
-
-            ExtrasCard {
-              group.rows.forEachIndexed { index, row ->
-                if (index > 0) HorizontalDivider(modifier = Modifier.padding(start = 16.dp))
-                Column(
-                  modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                  verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                  Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                  ) {
-                    Text(
-                      text = row.label,
-                      style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                      color = MaterialTheme.colorScheme.onSurface,
-                      modifier = Modifier.weight(1f),
-                    )
-                    row.contextWindow?.takeIf { it > 0 }?.let { ctx ->
-                      val formatted = if (ctx >= 1_000_000) "${ctx / 1_000_000}M" else "${(ctx / 1000.0).roundToInt()}K"
-                      Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                      ) {
-                        Text(
-                          text = formatted,
-                          style = MaterialTheme.typography.labelSmall,
-                          color = MaterialTheme.colorScheme.onSurfaceVariant,
-                          modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                        )
-                      }
-                    }
-                  }
-                  if (row.efforts.isNotEmpty()) {
-                    Text(
-                      text = row.efforts.joinToString(" · "),
-                      style = MaterialTheme.typography.bodySmall,
-                      color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                  }
-                }
-              }
-            }
-          }
-        }
       }
     }
   }

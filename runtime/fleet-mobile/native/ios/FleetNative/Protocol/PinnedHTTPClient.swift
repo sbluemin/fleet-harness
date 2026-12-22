@@ -92,6 +92,7 @@ struct HTTPResponseData: Sendable {
 final class PinnedHTTPClient: @unchecked Sendable {
   static let timeoutSeconds: TimeInterval = 8.0
   static let attachmentTimeoutSeconds: TimeInterval = 30.0
+  static let providerActionTimeoutSeconds: TimeInterval = 45.0
   static let maxHeaderBytes = 64 * 1024
   static let maxBodyBytes = 2 * 1024 * 1024
   static let maxLargeJSONBodyBytes = 32 * 1024 * 1024
@@ -212,9 +213,39 @@ final class PinnedHTTPClient: @unchecked Sendable {
     return ConsoleJSONResponse(status: response.statusCode, body: response.body)
   }
 
+  func modelAuthAnthropic(endpoint: ConsoleEndpoint, method: String, body: Data?,
+                          request: RequestLifetime) async throws -> ConsoleJSONResponse {
+    guard method == "PUT" || method == "DELETE" else { throw ConsoleClientError.invalidRequest }
+    let response = try await performRequest(endpoint: endpoint, method: method,
+      path: "/api/v1/model-auth/providers/anthropic", includeOrigin: true, body: body,
+      timeoutSeconds: Self.providerActionTimeoutSeconds, request: request)
+    if response.statusCode == 401 { throw authenticationFailure(response.body) }
+    return ConsoleJSONResponse(status: response.statusCode, body: response.body)
+  }
+
+  func providerLoginStatus(endpoint: ConsoleEndpoint, provider: String, loginId: String,
+                           request: RequestLifetime) async throws -> ConsoleJSONResponse {
+    guard provider == "claude" || provider == "codex" else { throw ConsoleClientError.invalidRequest }
+    guard !loginId.isEmpty, loginId.count <= 128,
+          loginId.range(of: #"^[A-Za-z0-9_-]+$"#, options: .regularExpression) != nil else {
+      throw ConsoleClientError.invalidRequest
+    }
+    let response = try await performRequest(endpoint: endpoint, method: "GET",
+      path: "/api/v1/quota/\(provider)/status?loginId=\(loginId)", includeOrigin: true, body: nil, request: request)
+    if response.statusCode == 401 { throw authenticationFailure(response.body) }
+    return ConsoleJSONResponse(status: response.statusCode, body: response.body)
+  }
+
   func consoleRead(endpoint: ConsoleEndpoint, route: ConsoleReadRoute, request: RequestLifetime) async throws -> ConsoleJSONResponse {
+    let timeout: TimeInterval
+    switch route {
+    case .quota, .refreshedQuota, .cliRuntimes, .cliRuntimesRefresh:
+      timeout = Self.providerActionTimeoutSeconds
+    default:
+      timeout = Self.timeoutSeconds
+    }
     let response = try await performRequest(endpoint: endpoint, method: "GET", path: route.rawValue,
-      includeOrigin: true, body: nil, request: request)
+      includeOrigin: true, body: nil, timeoutSeconds: timeout, request: request)
     if response.statusCode == 401 { throw authenticationFailure(response.body) }
     return ConsoleJSONResponse(status: response.statusCode, body: response.body)
   }
@@ -288,8 +319,18 @@ final class PinnedHTTPClient: @unchecked Sendable {
 
   func post(endpoint: ConsoleEndpoint, route: ConsoleRoute, body: Data, clientSendId: UUID?,
             request: RequestLifetime) async throws -> ConsoleJSONResponse {
+    let timeout: TimeInterval
+    switch route {
+    case .quotaAntigravityRefresh, .quotaConnect, .quotaAnthropicBudget,
+         .quotaClaudeStart, .quotaClaudeCancel, .quotaClaudePaste, .quotaClaudeSelect,
+         .quotaCodexStart, .quotaCodexCancel, .quotaCodexSelect, .quotaCodexLogout:
+      timeout = Self.providerActionTimeoutSeconds
+    default:
+      timeout = Self.timeoutSeconds
+    }
     let response = try await performRequest(endpoint: endpoint, method: "POST", path: route.rawValue,
-      includeOrigin: true, body: body, clientSendId: clientSendId, maxBodyBytes: Self.maxBodyBytes(for: route), request: request)
+      includeOrigin: true, body: body, clientSendId: clientSendId, maxBodyBytes: Self.maxBodyBytes(for: route),
+      timeoutSeconds: timeout, request: request)
     if response.statusCode == 401 { throw authenticationFailure(response.body) }
     return ConsoleJSONResponse(status: response.statusCode, body: response.body)
   }

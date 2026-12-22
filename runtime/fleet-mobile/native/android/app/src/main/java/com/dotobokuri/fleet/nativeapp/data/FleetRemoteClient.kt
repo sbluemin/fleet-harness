@@ -12,6 +12,7 @@ import com.dotobokuri.fleet.nativeapp.connections.ConsoleRoster
 import com.dotobokuri.fleet.nativeapp.connections.RequestLifetime
 import com.dotobokuri.fleet.nativeapp.handoff.ObjectiveHandoffProtocol
 import com.dotobokuri.fleet.nativeapp.presence.PresenceProtocol
+import com.dotobokuri.fleet.nativeapp.settings.SettingsProviderRequest
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import org.json.JSONObject
@@ -161,9 +162,29 @@ internal class FleetRemoteClient(
   }
 
   internal fun consoleRead(target: SavedConsole, cookies: Map<String, String>, route: ConsoleReadRoute, request: RequestLifetime): ConsoleJSONResponse {
-    val response = execute(target, target.origin + route.path, "GET", null, cookies, includeOrigin = true, request = request)
+    val response = execute(target, target.origin + route.path, "GET", null, cookies, includeOrigin = true, request = request,
+      readTimeoutMs = route.readTimeoutMs)
     if (response.code == 401) throw FleetException(response.authError(), 401)
     return ConsoleJSONResponse(response.code, response.body.orEmpty().toByteArray())
+  }
+
+  internal fun providerRequest(target: SavedConsole, cookies: Map<String, String>, call: SettingsProviderRequest,
+                               request: RequestLifetime): ConsoleJSONResponse {
+    val response = executeRaw(
+      target = target,
+      url = target.origin + call.path,
+      method = call.method,
+      body = call.body,
+      contentType = if (call.body != null) "application/json" else null,
+      accept = "application/json",
+      cookies = cookies,
+      includeOrigin = true,
+      maxResponseBytes = MAX_RESPONSE_BODY_BYTES,
+      request = request,
+      readTimeoutMs = call.readTimeoutMs,
+    )
+    if (response.code == 401) throw FleetException(response.authError(), 401)
+    return ConsoleJSONResponse(response.code, response.body ?: ByteArray(0))
   }
 
   internal fun agentSettings(target: SavedConsole, cookies: Map<String, String>, body: String?,
@@ -231,6 +252,7 @@ internal class FleetRemoteClient(
       clientSendId = clientSendId,
       extraHeaders = headersForRoute(route),
       request = request,
+      readTimeoutMs = route.readTimeoutMs,
     )
     if (response.code == 401) throw FleetException(response.authError(), 401)
     return ConsoleJSONResponse(response.code, response.body ?: ByteArray(0))
@@ -399,6 +421,7 @@ internal class FleetRemoteClient(
     includeOrigin: Boolean,
     clientSendId: UUID? = null,
     request: RequestLifetime? = null,
+    readTimeoutMs: Int? = null,
   ): HttpResult {
     val raw = executeRaw(
       target = target,
@@ -412,6 +435,7 @@ internal class FleetRemoteClient(
       maxResponseBytes = MAX_RESPONSE_BODY_BYTES,
       clientSendId = clientSendId,
       request = request,
+      readTimeoutMs = readTimeoutMs,
     )
     return HttpResult(
       code = raw.code,
@@ -434,6 +458,7 @@ internal class FleetRemoteClient(
     clientSendId: UUID? = null,
     extraHeaders: Map<String, String> = emptyMap(),
     request: RequestLifetime? = null,
+    readTimeoutMs: Int? = null,
   ): RawHttpResult {
     requireExpectedAuthority(target, url)
     val connection = URL(url).openConnection() as? HttpsURLConnection
@@ -442,7 +467,7 @@ internal class FleetRemoteClient(
     connection.instanceFollowRedirects = false
     connection.useCaches = false
     connection.connectTimeout = timeoutMs
-    connection.readTimeout = timeoutMs
+    connection.readTimeout = readTimeoutMs ?: timeoutMs
     connection.requestMethod = method
 
     val sslContext = SSLContext.getInstance("TLS").apply {
