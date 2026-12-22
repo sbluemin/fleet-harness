@@ -432,7 +432,7 @@ struct SettingsStrings: Equatable, Sendable {
   var experimentsAdmiralTitle: String { isKorean ? "제독" : "Admiral" }
   var experimentsAdmiralDetail: String {
     isKorean
-      ? "사령관과 함께 제독을 켜요. 제독에게 요청을 보내 각 사령관에게 라우팅하고 우측 활동 패널에서 진행과 확인을 모아 볼 수 있으며, 사령관과 직접 대화할 수도 있어요."
+      ? "사령관과 함께 제독을 켜요. 제독에게 요청을 보내 각 사령관에게 라우팅하고 활동 패널에서 진행과 확인을 모아 볼 수 있으며, 사령관과 직접 대화할 수도 있어요."
       : "Turns on Admiral alongside your Commodores. Message Admiral to route requests across Commodores and track progress in the activity panel, or message any Commodore directly."
   }
 

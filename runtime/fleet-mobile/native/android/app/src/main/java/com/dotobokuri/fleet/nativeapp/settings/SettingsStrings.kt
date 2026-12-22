@@ -310,7 +310,7 @@ data class SettingsStrings(
       experimentsTitle = "실험 기능",
       experimentsIntro = "골라서 켜는 시험 기능이에요. 바뀌거나 없어질 수 있어요.",
       experimentsAdmiralTitle = "제독",
-      experimentsAdmiralHelp = "사령관과 함께 제독을 켜요. 제독에게 요청을 보내 각 사령관에게 라우팅하고 우측 활동 패널에서 진행과 확인을 모아 볼 수 있으며, 사령관과 직접 대화할 수도 있어요.",
+      experimentsAdmiralHelp = "사령관과 함께 제독을 켜요. 제독에게 요청을 보내 각 사령관에게 라우팅하고 활동 패널에서 진행과 확인을 모아 볼 수 있으며, 사령관과 직접 대화할 수도 있어요.",
       usageTitle = "사용량",
       usageSubtitle = "구독 한도 요약",
       usageLoading = "사용량을 불러오는 중…",
