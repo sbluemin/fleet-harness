@@ -68,6 +68,8 @@ export interface ConsoleRuntimeContext {
    * 호스트가 Objectives의 공개 보드로 신원을 판별하며 구성원·사령관 본인 세션은 제외한다.
    */
   readonly isCommanderSession?: (sessionId: string) => boolean;
+  /** 단독 수행 목표의 지휘관 — 이 세션만 CLI의 서브에이전트를 쓴다. */
+  readonly isSoloCommander?: (sessionId: string) => boolean;
   registerRouter(path: string, handler: RouteHandler, catalog?: ApiCatalogEntry | readonly ApiCatalogEntry[]): void;
   registerWsHandler(path: string, handler: UpgradeHandler, catalog?: ApiCatalogEntry | readonly ApiCatalogEntry[]): void;
 }

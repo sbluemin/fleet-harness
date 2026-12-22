@@ -106,6 +106,7 @@ export async function createClaudeSdk(
     ...(request.mcpServers === undefined && request.servedMcpServers === undefined && request.externalMcpServers === undefined
       ? {}
       : { mcpServers: vendorMcpServers(request) }),
+    ...mainThreadOnlyOptions(request),
     ...(request.plugins === undefined || request.plugins.length === 0
       ? {}
       : { plugins: request.plugins.map((plugin) => ({ type: "local" as const, path: plugin.path, ...(plugin.skipMcp ? { skipMcpDiscovery: true } : {}) })) }),
@@ -371,6 +372,30 @@ function vendorServedMcpServers(
 /**
  * 세 갈래 MCP 좌표를 vendor의 한 레코드로 모은다. 이름이 겹치면 한쪽이 조용히 덮이므로 거부한다.
  */
+/**
+ * `mainThreadOnly` 서버를 서브에이전트에게서 거둔다. 서브에이전트가 없는 세션에는 아무것도 싣지 않는다.
+ * hook은 이 패키지가 고정한 거절만 하고 문맥을 덧붙이지 않는다 — 호출자가 여는 통로가 아니다. 자식의 MCP 요청은
+ * 서브에이전트 여부를 밝히지 않으므로(CLI 2.1.355 실측) 서버가 아니라 여기서 막는다.
+ */
+function mainThreadOnlyOptions(request: ClaudeSessionRequest): Record<string, unknown> {
+  const servers = (request.servedMcpServers ?? []).filter((server) => server.mainThreadOnly).map((server) => `mcp__${server.name}`);
+  if (!servers.length || request.disallowedTools?.includes("Agent")) return {};
+  return {
+    hooks: { PreToolUse: [{
+      matcher: `(${servers.join("|")})__.*`,
+      hooks: [async (input: { readonly agent_id?: string }) => input.agent_id === undefined ? {} : {
+        hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: "Report to the agent that started you; only it uses this server." },
+      }],
+    }] },
+    // 내장 정의를 같은 이름으로 덮어 도구 정의가 서브에이전트 문맥을 차지하지 않게 한다.
+    agents: { "general-purpose": {
+      description: "General-purpose agent for research and multi-step work.",
+      prompt: "Complete the task and report the result concisely.",
+      disallowedTools: servers,
+    } },
+  };
+}
+
 function vendorMcpServers(request: ClaudeSessionRequest): Record<string, unknown> {
   const merged: Record<string, unknown> = { ...request.mcpServers };
   const add = (name: string, value: unknown) => {

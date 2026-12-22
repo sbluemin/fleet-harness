@@ -1256,6 +1256,10 @@ describe("console static and terminal ticket boundary", () => {
             ts: { createdAt: 1_001, updatedAt: 1_001 },
           }],
           ts: { createdAt: 1_000, updatedAt: 1_000 },
+        }, {
+          id: "solo-1", theaterId, title: "Solo", cwd: dir,
+          session: { harness: "claude-code", sessionName: "solo-cmdr" },
+          ts: { createdAt: 1_002, updatedAt: 1_002 },
         }], [{ id: workspaceHash(registered), path: registered, realpath: registered, label: "B", registeredAt: "2026-09-25T00:00:00.000Z", lastOpenedAt: "2026-09-25T00:00:01.000Z" }]);
         const ownerId = storage.board.owners()[0]!.commodoreId;
         // 기존 허용 값이 남아 있어도 두 도구는 차단한다.
@@ -1263,8 +1267,10 @@ describe("console static and terminal ticket boundary", () => {
           claudeCodeCommodoreSubagents: { [ownerId]: true },
           claudeCodeCommodoreSystemPrompts: { [ownerId]: { mode: "off", body: "archived instructions" } },
         } }));
+        // 수행 방식을 저장한 단독 목표만 풀린다. commander-1은 값이 없는 옛 목표다.
+        storage.board.save(ownerId, { ...storage.board.list(ownerId).find(({ id }) => id === "solo-1")!, rank: 1, note: "", executionMode: "solo", missions: [] });
         storage.board.save(ownerId, {
-          ...storage.board.list(ownerId)[0]!,
+          ...storage.board.list(ownerId).find(({ id }) => id === "commander-1")!,
           rank: 0,
           note: "",
           members: [{ id: "member-1", role: "Bravo", by: "human" }],
@@ -1294,6 +1300,9 @@ describe("console static and terminal ticket boundary", () => {
       expect(request.systemPrompt).toEqual({ mode: "preset" });
       expect(request.disallowedTools).toContain("AskUserQuestion");
     }
+    expect((await fetch(`${origin}/api/v1/agent/sessions/solo-1/chat-catalog`, { headers: { origin } })).status).toBe(200);
+    expect(requests[2]!.disallowedTools).not.toEqual(expect.arrayContaining(["Agent"]));
+    expect(requests[2]!.servedMcpServers?.find(({ name }) => name === "fleet-commander")).toMatchObject({ mainThreadOnly: true });
     const sessionIds = async () => ((await getJson(`${origin}/api/v1/agent/sessions`)) as { sessions: { sessionId: string }[] }).sessions.map((session) => session.sessionId).sort();
     const sessionsBefore = await sessionIds();
     const saved = JSON.parse(fs.readFileSync(path.join(ownerRoot, ownerId, "objectives/commander-1/objective.json"), "utf8"));

@@ -34,7 +34,7 @@ import {
   storedRetrospectiveRefs,
   storedSteerNoticesSchema,
 } from "./schemas/types.js";
-import {
+import { DEFAULT_EXECUTION_MODE, EXECUTION_MODES, type ExecutionMode,
   MAX_CRITERIA,
   MAX_OBJECTIVE_ACTIONS,
   type ObjectiveActor, type ObjectiveReviewer, type ObjectiveAction,
@@ -172,6 +172,8 @@ export interface ObjectiveInit {
   readonly by?: ObjectiveActor;
   readonly addedBy?: StoredObjective["addedBy"];
   readonly requestSource?: StoredObjective["requestSource"];
+  /** 생략하면 새 목표의 기본값을 저장한다. */
+  readonly executionMode?: ExecutionMode;
   /** 후속으로 태어난 목표 — 원본 목표·후보·배치와 근거. */
   readonly origin?: StoredOrigin;
 }
@@ -547,6 +549,7 @@ function readObjective(dir: string, segment: string, commodoreId: string, suppli
       if (Array.isArray(parsed.missions) && parsed.missions.some((mission) => { const row = mission as { assignmentTs?: unknown; quietWokenFor?: unknown }; const bad = (at: unknown) => at !== undefined && (typeof at !== "number" || !Number.isFinite(at) || at < 0); return bad(row.assignmentTs) || bad(row.quietWokenFor); })) throw new ObjectiveStoreError("invalid_stored_board_time");
       if (parsed.addedBy !== undefined && typeof parsed.addedBy !== "string" && (parsed.addedBy?.kind !== "commodore" || !objectiveActorSchema.safeParse(parsed.addedBy).success)) throw new ObjectiveStoreError("invalid_stored_actor");
       if (parsed.requestSource !== undefined && !objectiveRequestSourceSchema.safeParse(parsed.requestSource).success) throw new ObjectiveStoreError("invalid_stored_request_source");
+      if (parsed.executionMode !== undefined && !EXECUTION_MODES.includes(parsed.executionMode)) throw new ObjectiveStoreError("invalid_stored_execution_mode");
       // "archive"는 완료가 보관하던 옛 버전이 디스크에 남긴 의도다 — 로드는 받아 주고, 적용 없이 승인만 한다(launch.applyObjectiveIntent).
       const intent = parsed.lifecycleIntent;
       if (intent !== undefined && (!intent || typeof intent !== "object" || typeof intent.requestId !== "string" || !/^[a-zA-Z0-9-]{1,128}$/.test(intent.requestId) || (intent.action !== "archive" && intent.action !== "ensure-active"))) throw new ObjectiveStoreError("invalid_objectiveRecord_intent");
@@ -877,6 +880,7 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
       today: stored.today === true,
       addedBy,
       requestSource: stored.requestSource ?? null,
+      executionMode: stored.executionMode ?? "members",
       done: stored.done ? { ...stored.done, by: stored.done.by ?? "human" } : null,
       actions: stored.actions ?? [],
       memberHistory: stored.memberHistory ?? [],
@@ -1430,6 +1434,7 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
         ...(init.today ? { today: true as const } : {}),
         ...(init.addedBy ? { addedBy: init.addedBy } : {}),
         requestSource: objectiveRequestSourceSchema.parse(init.requestSource ?? { kind: "direct" }),
+        executionMode: init.executionMode ?? DEFAULT_EXECUTION_MODE,
         ...(init.origin ? { origin: init.origin } : {}),
         ...(criteriaTexts.length ? { criteria: criteriaTexts.map((text) => ({ id: randomUUID(), text, by: init.by ?? "human" })) } : {}),
         enlisted: true,

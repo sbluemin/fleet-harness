@@ -39,6 +39,8 @@ export interface ReservedAdmiralMcpRegistration {
   readonly refusal: string;
   /** 이 서버의 도구를 도구 검색 뒤로 미루지 않는다. */
   readonly alwaysLoad?: boolean;
+  /** 세션의 주 에이전트만 부른다 — 그 세션이 띄운 서브에이전트의 호출은 실행 전에 거절한다. */
+  readonly mainThreadOnly?: boolean;
   /** MCP initialize 의 instructions — 이 서버를 받은 세션에만 실린다. */
   readonly instructions?: string;
 }
@@ -92,6 +94,10 @@ export function createAdmiralMcpHost(transport?: McpHttpTransport, options: Admi
             // 예약 서버는 토큰 발급 때 받은 세션이라도 실행 때 다시 확인한다 — 받지 않은 호출자는 도구에 닿지 않는다.
             if (reserved && (!caller || !reserved.admit(caller))) {
               const refusal = { error: reserved.refusal };
+              return { content: [{ type: "text", text: JSON.stringify(refusal) }], structuredContent: refusal, isError: true };
+            }
+            if (reserved?.mainThreadOnly && context.subagent) {
+              const refusal = { error: "subagent_not_allowed", hint: "Report to the agent that started you; only it uses this server." };
               return { content: [{ type: "text", text: JSON.stringify(refusal) }], structuredContent: refusal, isError: true };
             }
             // 사령관은 호출자 소속에서만 나온다 — 모델 인자로 고를 수 없다.
@@ -148,8 +154,8 @@ export function createAdmiralMcpHost(transport?: McpHttpTransport, options: Admi
       return {
         async getEndpoint() {
           if (disposed) throw new Error("Admiral MCP host is disposed");
-          const endpoints = await Promise.all([...registrations.values()].map(async ({ manager, reserved }) => ({ endpoint: await manager.getEndpoint(), alwaysLoad: reserved?.alwaysLoad === true })));
-          return { servers: endpoints.flatMap(({ endpoint, alwaysLoad }) => endpoint.servers.map((server) => (alwaysLoad ? { ...server, alwaysLoad: true } : server))) };
+          const endpoints = await Promise.all([...registrations.values()].map(async ({ manager, reserved }) => ({ endpoint: await manager.getEndpoint(), flags: { ...(reserved?.alwaysLoad ? { alwaysLoad: true } : {}), ...(reserved?.mainThreadOnly ? { mainThreadOnly: true } : {}) } })));
+          return { servers: endpoints.flatMap(({ endpoint, flags }) => endpoint.servers.map((server) => ({ ...server, ...flags }))) };
         },
         issueSessionToken(request) {
           if (disposed) throw new Error("Admiral MCP host is disposed");

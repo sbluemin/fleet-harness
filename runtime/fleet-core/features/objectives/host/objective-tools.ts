@@ -58,7 +58,9 @@ const RETROSPECTIVE_FORMAT = `A retrospective is wentWell: 1–${MAX_RETRO_PAIRS
  * `objective_mine` 설명 — 공통 문장에 역할 서버별 기본 역할을 덧붙여 싣는다. '프롬프트 자문'을 거친 문구다.
  */
 const MINE_COMMON = "An objective organizes a brief, success criteria and missions on one board. Returns your role and the board as that role sees it. planning: true means the person requested a lineup, not execution. Notices quote words the person added during work.";
-const MINE_COMMANDER_ROLE = "Plan and lead the objective through hand-off. Only the Commander changes the board through fleet-commander. Size the member lineup to the objective's scale; prioritize parallel missions wherever dependencies allow. Own verification of the work; the Commodore evaluates the outcome. Enlist review-only members only when necessary for this objective, not as a routine extra layer. Never ask the person directly; use consult_ask for decisions beyond your authority.";
+const MINE_COMMANDER_ROLE = "Plan and lead the objective through hand-off. Only the Commander changes the board through fleet-commander. Size the member lineup to the objective's scale (none in solo mode); prioritize parallel missions wherever dependencies allow. Own verification of the work; the Commodore evaluates the outcome. Enlist review-only members only when necessary for this objective, not as a routine extra layer. Never ask the person directly; use consult_ask for decisions beyond your authority.";
+/** 단독 수행 목표의 지휘관에게만 보드와 함께 싣는다. */
+export const SOLO_RULE = "Work alone. Give self-contained work to your CLI's subagents when that saves your context; they cannot use the board and report only to you. Verify results, then record each mission yourself as it finishes. Enlist a member only for a mission too large for you and your subagents.";
 const MINE_MEMBER_ROLE = "Carry out your assigned missions and report to the Commander with message_commander. The board is read-only to you; you may seal evidence. Never ask the person directly; take needed decisions and directives that seem reversed or unreadable to the Commander first.";
 const MESSAGE_DELIVERY = "Delivery is queued across relaunches and permission prompts; nothing is dropped. SendMessage and ListAgents are not a channel.";
 const MESSAGE_COMMANDER_DESCRIPTION = `Send one message from the Commander to a roster member by id or role (not session name). Members do not have member_message; they report to the Commander with fleet-member's message_commander (to: "commander"). ${MESSAGE_DELIVERY}`;
@@ -205,6 +207,7 @@ export function createObjectiveMcpTools(ctx: ObjectivesFeatureDeps, store: Objec
     }));
     return {
       ...view,
+      ...(read.executionMode === "solo" ? { executionMode: "solo", executionRule: SOLO_RULE } : {}),
       ...(notices.length ? { notices } : {}),
       ...(context ? { commanderContext: context } : {}),
     };

@@ -3788,6 +3788,10 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
           if (!objectives) throw new Error("objectives_unavailable");
           return objectives.isCommanderSession(sessionId);
         },
+        isSoloCommander: (sessionId) => {
+          if (!objectives) throw new Error("objectives_unavailable");
+          return objectives.isSoloCommander(sessionId);
+        },
         host: { ...consoleFeaturePorts, computerUseMcp, browserMcp, chromeMcp, recordMcp, useRequests, useContext, requestLifetime, lifecycle: { registerCleanup: (cleanup) => { executionCleanupCallbacks.add(cleanup); return () => executionCleanupCallbacks.delete(cleanup); } } },
         dataDir: durablePaths.dir,
         recordFailure,

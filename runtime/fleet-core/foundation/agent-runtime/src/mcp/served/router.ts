@@ -36,7 +36,7 @@ export function installExecutorToolCallRouter(
   sessionToken: string,
   ctx: { cwd: string; sessionLabel?: string; signal?: AbortSignal; abortOnCallDisconnect?: boolean },
 ): void {
-  const dispatch = (toolName: string, args: Record<string, unknown>, callSignal?: AbortSignal) => {
+  const dispatch = (toolName: string, args: Record<string, unknown>, callSignal?: AbortSignal, subagent?: true) => {
     const toolCallId = crypto.randomUUID();
     const signal = ctx.abortOnCallDisconnect && callSignal
       ? (ctx.signal ? AbortSignal.any([ctx.signal, callSignal]) : callSignal)
@@ -46,6 +46,7 @@ export function installExecutorToolCallRouter(
       sessionLabel: ctx.sessionLabel,
       toolCallId,
       signal,
+      ...(subagent ? { subagent } : {}),
     })
       .then((result) => runtime.server.resolveToolCall(sessionToken, toolCallId, result), (err) => {
         runtime.server.resolveToolCall(sessionToken, toolCallId, {
@@ -68,7 +69,7 @@ export function installExecutorToolCallRouter(
   if (ctx.abortOnCallDisconnect) {
     runtime.server.setOnToolCallArrived(sessionToken, dispatch, { abortOnCallDisconnect: true });
   } else {
-    runtime.server.setOnToolCallArrived(sessionToken, (toolName, args) => dispatch(toolName, args));
+    runtime.server.setOnToolCallArrived(sessionToken, (toolName, args, _signal, subagent) => dispatch(toolName, args, undefined, subagent));
   }
 }
 

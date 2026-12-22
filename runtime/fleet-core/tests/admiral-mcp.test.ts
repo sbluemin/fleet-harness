@@ -84,7 +84,7 @@ describe("Admiral MCP registry", () => {
       execute: async () => { runs += 1; return { content: [{ type: "text", text: "{\"candidates\":[]}" }], isError: false }; } };
     // 예약 이름은 플러그인 등록 경로로 열리지 않는다.
     expect(() => mcp.register("fleet-models", [tool])).toThrow("Invalid Admiral MCP name");
-    mcp.registerReserved("fleet-models", [tool], { admit: (caller) => caller.kind === "objectiveRecord" && commanders.has(caller.objectiveId), refusal: "not_commander", alwaysLoad: true, instructions: "commander only" });
+    mcp.registerReserved("fleet-models", [tool], { admit: (caller) => caller.kind === "objectiveRecord" && commanders.has(caller.objectiveId), refusal: "not_commander", alwaysLoad: true, mainThreadOnly: true, instructions: "commander only" });
     mcp.register("fleet-demo", [{ ...tool, name: "demo" }]);
     const session = mcp.connect();
     try {
@@ -98,9 +98,14 @@ describe("Admiral MCP registry", () => {
       expect(foreign.status).toBe(401);
       expect(await foreign.text()).not.toContain("commander only");
       const [commander] = session.issueSessionToken({ label: "chat:obj-1", cwd: "/c" });
-      const call = async () => (await (await fetch(endpoint.servers[0]!.url, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${commander!.token}` },
-        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "candidates", arguments: {} } }) })).json() as { result?: unknown }).result;
+      const call = async (_meta?: unknown) => (await (await fetch(endpoint.servers[0]!.url, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${commander!.token}` },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "candidates", arguments: {}, ...(_meta ? { _meta } : {}) } }) })).json() as { result?: unknown }).result;
       expect(await call()).toMatchObject({ content: [{ text: "{\"candidates\":[]}" }] });
+      expect(runs).toBe(1);
+      // 같은 토큰을 물려받은 서브에이전트의 호출은 도구에 닿지 않는다(Codex 0.179·agy 1.6.2가 싣는 모양).
+      for (const meta of [{ "x-codex-turn-metadata": { thread_id: "sub", parent_thread_id: "main" } }, { "antigravity.google/parent_conversation_id": "main" }]) {
+        expect(await call(meta)).toMatchObject({ isError: true, structuredContent: { error: "subagent_not_allowed" } });
+      }
       expect(runs).toBe(1);
       // 발급 뒤 받지 않게 된 호출자는 실행 때 다시 막힌다 — 도구는 돌지 않는다.
       commanders.delete("obj-1");

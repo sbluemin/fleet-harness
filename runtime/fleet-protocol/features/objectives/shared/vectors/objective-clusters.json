@@ -19,6 +19,7 @@
     "planning": false,
     "criteriaOpen": false,
     "dueDate": null,
+    "executionMode": "members",
     "today": false,
     "addedBy": null,
     "requestSource": {
@@ -194,6 +195,7 @@
     "planning": false,
     "criteriaOpen": false,
     "dueDate": null,
+    "executionMode": "members",
     "today": false,
     "addedBy": null,
     "requestSource": {

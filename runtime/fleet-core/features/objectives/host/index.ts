@@ -203,6 +203,7 @@ export function createObjectivesFeature(deps: ObjectivesFeatureDeps) {
       admit: (caller) => caller.kind === "objectiveRecord" && isCommander(caller.objectiveId),
       refusal: "not_commander",
       alwaysLoad: true,
+      mainThreadOnly: true,
     }));
     registerCleanup(deps.registerMcp(FLEET_MEMBER_MCP_SERVER, createMemberMcpTools(deps, store, launch, prStatus), {
       admit: (caller) => caller.kind === "objectiveRecord" && store.findMember(caller.objectiveId) !== null,
@@ -215,6 +216,7 @@ export function createObjectivesFeature(deps: ObjectivesFeatureDeps) {
       dispose,
       listAll: store.all,
       isCommanderSession: isCommander,
+      isSoloCommander: (sessionId: string): boolean => isCommander(sessionId) && store.find(sessionId)?.executionMode === "solo",
       isParticipantSession: (sessionId: string) => store.findMember(sessionId) !== null || store.find(sessionId) !== null,
       evidenceDirectory(sessionId: string): string | null {
         const objective = store.findMember(sessionId)?.objective ?? store.find(sessionId);
