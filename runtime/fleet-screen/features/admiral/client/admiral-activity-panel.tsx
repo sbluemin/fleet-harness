@@ -6,6 +6,7 @@ import {
   type AdmiralDelegation,
   type AdmiralDelegationStatus,
   type AdmiralOpenAsk,
+  type AdmiralPlanShip,
   type AdmiralStarStatus,
   type AdmiralTask,
   type AdmiralTranscriptEntry,
@@ -56,12 +57,14 @@ import { admiralAccent } from "./admiral-accent.js";
 import { useAdmiralNavigation } from "./admiral-nav-context.js";
 import {
   acknowledgeAdmiral,
+  advanceAdmiralOperation,
   closeAdmiralRailDrawer,
   fetchAdmiralTaskHistory,
   focusAdmiralAsk,
   hasUnacknowledgedTasks,
   isAdmiralRailVisible,
   nextAdmiralTaskExpiryDelayMs,
+  recallAdmiralOperation,
   setAdmiralActivitySectionCollapsed,
   setAdmiralRailOpen,
   toggleAdmiralActivitySectionCollapsed,
@@ -434,8 +437,22 @@ export function resolveTaskSourceMessages(
   });
 }
 
+function groupUpcomingWaves(
+  upcoming: readonly AdmiralPlanShip[] | undefined,
+): readonly (readonly [number, readonly AdmiralPlanShip[]])[] {
+  if (!upcoming || upcoming.length === 0) return [];
+  const byWave = new Map<number, AdmiralPlanShip[]>();
+  for (const ship of upcoming) {
+    const wave = Math.max(1, ship.wave);
+    const list = byWave.get(wave);
+    if (list) list.push(ship);
+    else byWave.set(wave, [ship]);
+  }
+  return [...byWave.entries()].sort((a, b) => a[0] - b[0]);
+}
+
 function isAttentionTask(task: AdmiralTask, branches: readonly TaskCommodoreBranch[]): boolean {
-  if (task.status === "attention") return true;
+  if (task.status === "attention" || task.hold) return true;
   return branches.some((branch) => branch.needsAttention || branch.openAsks.length > 0);
 }
 
@@ -660,6 +677,9 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
   const [revealedTaskId, setRevealedTaskId] = useState<string | null>(null);
   const [expandedObjectiveId, setExpandedObjectiveId] = useState<string | null>(null);
   const [leavingObjectiveId, setLeavingObjectiveId] = useState<string | null>(null);
+  const [advancingTaskId, setAdvancingTaskId] = useState<string | null>(null);
+  const [advanceErrorByTask, setAdvanceErrorByTask] = useState<Readonly<Record<string, string>>>({});
+  const [recallingTaskId, setRecallingTaskId] = useState<string | null>(null);
   const listScrollTopRef = useRef(0);
   const lastObjectiveRowRef = useRef<string | null>(null);
 
@@ -799,6 +819,49 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
     [allLiveObjectives],
   );
 
+  const crewNameById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const c of state?.commodores ?? []) {
+      map.set(c.commodoreId, c.alias || c.label);
+    }
+    for (const tf of state?.taskforces ?? []) {
+      map.set(tf.taskforceId, tf.name);
+    }
+    return map;
+  }, [state?.commodores, state?.taskforces]);
+
+  const handleAdvanceWave = useCallback(async (taskId: string) => {
+    if (advancingTaskId) return;
+    setAdvancingTaskId(taskId);
+    setAdvanceErrorByTask((prev) => {
+      if (!(taskId in prev)) return prev;
+      const next = { ...prev };
+      delete next[taskId];
+      return next;
+    });
+    try {
+      const res = await advanceAdmiralOperation(taskId);
+      if (!res.ok) {
+        const msg = res.error === "operation_not_held"
+          ? t("admiral.rail.holdNotHeld")
+          : t("admiral.rail.holdAdvanceFailed");
+        setAdvanceErrorByTask((prev) => ({ ...prev, [taskId]: msg }));
+      }
+    } finally {
+      setAdvancingTaskId(null);
+    }
+  }, [advancingTaskId, t]);
+
+  const handleRecallFromPanel = useCallback(async (taskId: string) => {
+    if (recallingTaskId) return;
+    setRecallingTaskId(taskId);
+    try {
+      await recallAdmiralOperation(taskId);
+    } finally {
+      setRecallingTaskId(null);
+    }
+  }, [recallingTaskId]);
+
   const liveObjectiveRowsById = useMemo(() => {
     const entryById = new Map<string, SideBarEntry>();
     for (const objectiveRecord of consoleState.objectiveRecords) {
@@ -936,6 +999,14 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
     if (task.title.toLowerCase().includes(normalizedQuery)) return true;
     if (task.description.toLowerCase().includes(normalizedQuery)) return true;
     if (task.emoji.includes(trimmedQuery)) return true;
+    if (task.hold) {
+      if (task.hold.reason.toLowerCase().includes(normalizedQuery)) return true;
+      if (formatAdmiralAttentionReason(task.hold.reason, language)?.toLowerCase().includes(normalizedQuery)) return true;
+    }
+    if (task.upcoming?.some((ship) =>
+      ship.goal.toLowerCase().includes(normalizedQuery)
+      || (crewNameById.get(ship.commodoreId ?? ship.taskforceId ?? "") ?? "").toLowerCase().includes(normalizedQuery),
+    )) return true;
     for (const msg of sourceMessages) {
       if (msg.kind === "resolved" && msg.text.toLowerCase().includes(normalizedQuery)) return true;
     }
@@ -952,7 +1023,7 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
       )) return true;
     }
     return false;
-  }, [normalizedQuery, trimmedQuery, language]);
+  }, [normalizedQuery, trimmedQuery, language, crewNameById]);
 
   const candidateRows = useMemo(
     () => (isSearching
@@ -1215,11 +1286,21 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
     const conclusion = reports.length === 0 && collapsed && task.status === "completed" && !attention
       ? taskConclusion(branches, language)
       : null;
-    const subtext = conclusion ?? task.description;
+    const holdReasonText = task.hold
+      ? (formatAdmiralAttentionReason(task.hold.reason, language) ?? task.hold.reason)
+      : null;
+    const upcomingCount = task.upcoming?.length ?? 0;
+    const subtext = holdReasonText
+      ? `${t("admiral.rail.holdTitle")} · ${holdReasonText}`
+      : upcomingCount > 0 && collapsed
+        ? `${t("admiral.rail.upcomingBadge", { n: upcomingCount })}${task.description ? ` · ${task.description}` : ""}`
+        : (conclusion ?? task.description);
     const timeText = formatAdmiralRelativeTime(task.completedAt ?? task.updatedAt, language, now);
     const metaLabel = isArchivedMatch
       ? `${t("admiral.rail.archivedTag")} · ${timeText}`
       : timeText;
+    const canRecall = task.archivedAt === undefined && (task.status === "active" || task.status === "attention" || upcomingCount > 0);
+    const upcomingWaves = groupUpcomingWaves(task.upcoming);
 
     const renderReport = (report: (typeof reports)[number], index: number) => {
       const preview = stripMarkdownToPlainText(report.text.split("```")[0] ?? "").trim();
@@ -1290,8 +1371,29 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
 
         {!collapsed && (
           <section className="admiral-task-info">
-            <h4>{language === "ko" ? "태스크 정보" : "Task details"}</h4>
+            <h4>{t("admiral.rail.operationDetails")}</h4>
             <p>{task.description}</p>
+            {task.hold ? (
+              <div className="admiral-operation-hold" data-testid="admiral-operation-hold">
+                <div className="admiral-operation-hold-copy">
+                  <strong>{t("admiral.rail.holdTitle")}</strong>
+                  <p>{holdReasonText}</p>
+                  {advanceErrorByTask[task.id] ? (
+                    <p className="admiral-operation-hold-error" role="alert">{advanceErrorByTask[task.id]}</p>
+                  ) : null}
+                </div>
+                <button
+                  type="button"
+                  className="admiral-operation-advance-btn"
+                  data-testid={`admiral-advance-btn-${task.id}`}
+                  disabled={advancingTaskId !== null}
+                  aria-busy={advancingTaskId === task.id || undefined}
+                  onClick={() => void handleAdvanceWave(task.id)}
+                >
+                  {t("admiral.rail.holdAdvance")}
+                </button>
+              </div>
+            ) : null}
             {branches.length > 0 && <h4>{language === "ko" ? "담당 사령관과 목표" : "Commodores and objectives"}</h4>}
           <ul className="admiral-task-owners" aria-label={t("admiral.rail.delegationsHeading")}>
             {branches.map((branch) => {
@@ -1392,6 +1494,44 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
               );
             })}
           </ul>
+            {upcomingWaves.length > 0 ? (
+              <div className="admiral-operation-upcoming" data-testid="admiral-operation-upcoming">
+                <h4>{t("admiral.rail.upcomingHeading")}</h4>
+                {upcomingWaves.map(([wave, ships]) => (
+                  <div key={wave} className="admiral-operation-upcoming-wave">
+                    <span className="admiral-operation-upcoming-label">
+                      {t("admiral.rail.upcomingWave", { wave })}
+                    </span>
+                    <ul className="admiral-operation-upcoming-list">
+                      {ships.map((ship) => {
+                        const targetId = ship.commodoreId ?? ship.taskforceId ?? ship.id;
+                        const targetName = crewNameById.get(targetId) ?? targetId;
+                        return (
+                          <li key={ship.id} className="admiral-operation-upcoming-item">
+                            <strong>{targetName}</strong>
+                            <span>{ship.goal}</span>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </div>
+                ))}
+              </div>
+            ) : null}
+            {canRecall ? (
+              <div className="admiral-operation-actions">
+                <button
+                  type="button"
+                  className="admiral-operation-recall-btn"
+                  data-testid={`admiral-panel-recall-btn-${task.id}`}
+                  disabled={recallingTaskId !== null}
+                  aria-busy={recallingTaskId === task.id || undefined}
+                  onClick={() => void handleRecallFromPanel(task.id)}
+                >
+                  {t("admiral.rail.recallOperation")}
+                </button>
+              </div>
+            ) : null}
           </section>
         )}
         {reports[0] && renderReport(reports[0], 0)}

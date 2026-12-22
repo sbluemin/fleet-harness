@@ -878,6 +878,142 @@
   overflow-wrap: anywhere;
 }
 
+.admiral-operation-hold {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md);
+  background: var(--warn-glow);
+}
+
+.admiral-operation-hold-copy strong {
+  display: block;
+  font-size: var(--t-xs);
+  font-weight: var(--weight-bold);
+  color: var(--warn-ink);
+}
+
+.admiral-operation-hold-copy p {
+  margin-top: 2px;
+  font-size: var(--t-xs);
+  color: var(--text-primary);
+  line-height: 1.45;
+}
+
+.admiral-operation-hold-error {
+  color: var(--coral-ink);
+}
+
+.admiral-operation-advance-btn {
+  align-self: flex-start;
+  min-height: 30px;
+  padding: 4px 12px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: var(--brass);
+  color: var(--text-on-brass);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-bold);
+  cursor: pointer;
+}
+
+.admiral-operation-advance-btn:hover:not(:disabled) {
+  filter: brightness(1.05);
+}
+
+.admiral-operation-advance-btn:focus-visible {
+  box-shadow: var(--focus-face);
+}
+
+.admiral-operation-advance-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.admiral-operation-upcoming {
+  margin-top: 10px;
+}
+
+.admiral-operation-upcoming-wave {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+.admiral-operation-upcoming-label {
+  font-size: var(--t-xs);
+  font-weight: var(--weight-bold);
+  color: var(--conversation-accent);
+}
+
+.admiral-operation-upcoming-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.admiral-operation-upcoming-item {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: var(--radius-md);
+  background: var(--wash-hover);
+  font-size: var(--t-xs);
+  line-height: 1.4;
+}
+
+.admiral-operation-upcoming-item strong {
+  flex: none;
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+}
+
+.admiral-operation-upcoming-item span {
+  flex: 1;
+  min-width: 0;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.admiral-operation-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 12px;
+}
+
+.admiral-operation-recall-btn {
+  min-height: 30px;
+  padding: 4px 11px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: var(--wash-hover);
+  color: var(--coral-ink);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+}
+
+.admiral-operation-recall-btn:hover:not(:disabled) {
+  background: var(--coral-glow);
+}
+
+.admiral-operation-recall-btn:focus-visible {
+  box-shadow: var(--focus-face);
+}
+
+.admiral-operation-recall-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
 .admiral-task-report {
   margin: 2px 0;
   border-radius: 8px;
@@ -1023,6 +1159,8 @@
 }
 
 .admiral-composer-modebar {
+  container-type: inline-size;
+  container-name: admiral-modebar;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -1188,6 +1326,47 @@
 }
 
 .admiral-plan-resume-close:focus-visible {
+  box-shadow: var(--focus-face);
+}
+
+.admiral-plan-resume-confirm {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  width: 100%;
+}
+
+.admiral-plan-resume-confirm-text {
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+}
+
+.admiral-plan-resume-confirm-acts {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.admiral-plan-resume-close-confirm {
+  flex: none;
+  padding: 4px 10px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: var(--admiral-stage-sail-bottom);
+  color: var(--admiral-stage-sail-ink);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-bold);
+  cursor: pointer;
+}
+
+.admiral-plan-resume-close-confirm:hover {
+  background: var(--admiral-stage-sail-top);
+}
+
+.admiral-plan-resume-close-confirm:focus-visible {
   box-shadow: var(--focus-face);
 }
 
@@ -1552,7 +1731,7 @@
   box-shadow: var(--focus-face);
 }
 
-@container group-chat (max-width: 520px) {
+@container admiral-modebar (max-width: 480px) {
   .admiral-composer-mode-note {
     display: none;
   }
@@ -1588,11 +1767,14 @@
   .admiral-composer-mode-btn:focus-visible,
   .admiral-plan-resume-link:focus-visible,
   .admiral-plan-resume-close:focus-visible,
+  .admiral-plan-resume-close-confirm:focus-visible,
   .admiral-approval-btn:focus-visible,
   .admiral-full-command-recall-btn:focus-visible,
   .admiral-full-command-exit-btn:focus-visible,
   .admiral-recall-dismiss:focus-visible,
-  .admiral-recall-objective-link:focus-visible {
+  .admiral-recall-objective-link:focus-visible,
+  .admiral-operation-advance-btn:focus-visible,
+  .admiral-operation-recall-btn:focus-visible {
     outline: 2px solid Highlight;
     outline-offset: 2px;
   }

@@ -66,6 +66,7 @@ export interface StageSpeechBubble {
   readonly small?: string;
   readonly streaming?: boolean;
   readonly crewId?: string;
+  readonly lines?: readonly { readonly label: string; readonly value: string }[];
 }
 
 export interface StageWaitingStatus {
@@ -181,14 +182,20 @@ function fallbackCrew(id: string): StageCrewInfo {
   return { id, kind: "commodore", name: id, base: 1, tone: "amber", hat: null };
 }
 
-function formatConsultText(c: AdmiralPlanConsult, language: AdmiralLanguage): string {
-  if (c.status === "pending") return stageText(language, "consultPending");
-  if (c.status === "failed") return stageText(language, "consultFailed");
-  const lines: string[] = [];
-  if (c.approach) lines.push(`${stageText(language, "consultApproach")}: ${c.approach}`);
-  if (c.fallback) lines.push(`${stageText(language, "consultFallback")}: ${c.fallback}`);
-  if (c.check) lines.push(`${stageText(language, "consultCheck")}: ${c.check}`);
-  return lines.join("\n") || c.question;
+function formatConsultLines(
+  c: AdmiralPlanConsult,
+  language: AdmiralLanguage,
+): { readonly text: string; readonly lines?: readonly { readonly label: string; readonly value: string }[] } {
+  if (c.status === "pending") return { text: stageText(language, "consultPending") };
+  if (c.status === "failed") return { text: stageText(language, "consultFailed") };
+  const lines: { readonly label: string; readonly value: string }[] = [];
+  if (c.approach) lines.push({ label: stageText(language, "consultApproach"), value: c.approach });
+  if (c.fallback) lines.push({ label: stageText(language, "consultFallback"), value: c.fallback });
+  if (c.check) lines.push({ label: stageText(language, "consultCheck"), value: c.check });
+  if (lines.length > 0) {
+    return { text: lines.map((l) => `${l.label}: ${l.value}`).join("\n"), lines };
+  }
+  return { text: c.question };
 }
 
 function IconBack() {
@@ -300,6 +307,7 @@ export function AdmiralStage({
   const [soundOn, setSoundOn] = useState(false);
   const [selectedShipId, setSelectedShipId] = useState<string | null>(null);
   const [journalOpen, setJournalOpen] = useState(false);
+  const [closePlanArmed, setClosePlanArmed] = useState(false);
   const [lampsLit, setLampsLit] = useState(skipEntry ? 5 : 0);
   const [headline, setHeadline] = useState<{ big: string; sub: string; hits?: boolean } | null>(null);
   const [cutIns, setCutIns] = useState<readonly CutInStrip[]>([]);
@@ -356,16 +364,29 @@ export function AdmiralStage({
     return { dimmed, tags, ghostDraws };
   }, [crewById, language, layout.spots, plan.ships, previewLayout, previewShips]);
 
-  // 사령관 발화(명시적 mateSpeeches 우선, 없으면 최근 consults 최대 2건)
-  const resolvedMateBubbles = useMemo(() => {
+  // 사령관 발화(명시적 mateSpeeches 우선, 없으면 최근 consults를 사령관별 최신 1건씩 중복 제거해 최대 2명 표시)
+  const resolvedMateBubbles = useMemo<readonly StageSpeechBubble[]>(() => {
     if (mateSpeeches && mateSpeeches.length > 0) return mateSpeeches.slice(0, 2);
-    const recent = [...plan.consults].slice(-2).reverse();
-    return recent.map((c) => ({
-      crewId: c.commodoreId,
-      text: formatConsultText(c, language),
-      streaming: c.status === "pending",
-    }));
+    const seenCrew = new Set<string>();
+    const out: StageSpeechBubble[] = [];
+    for (let i = plan.consults.length - 1; i >= 0 && out.length < 2; i -= 1) {
+      const c = plan.consults[i]!;
+      if (seenCrew.has(c.commodoreId)) continue;
+      seenCrew.add(c.commodoreId);
+      const formatted = formatConsultLines(c, language);
+      out.push({
+        crewId: c.commodoreId,
+        text: formatted.text,
+        ...(formatted.lines ? { lines: formatted.lines } : {}),
+        streaming: c.status === "pending",
+      });
+    }
+    return out;
   }, [language, mateSpeeches, plan.consults]);
+
+  useEffect(() => {
+    if (!journalOpen) setClosePlanArmed(false);
+  }, [journalOpen, plan.id]);
 
   const ashoreCrewIds = useMemo(
     () => new Set(resolvedMateBubbles.map((b) => b.crewId).filter((id): id is string => Boolean(id))),
@@ -1372,7 +1393,13 @@ export function AdmiralStage({
   const waitingText = waiting
     ? (waiting.label ?? stageText(
         language,
-        waiting.kind === "slow" ? "waitingSlow" : waiting.kind === "consulting" ? "waitingConsulting" : "waitingThinking",
+        waiting.kind === "slow"
+          ? "waitingSlow"
+          : waiting.kind === "consulting"
+            ? "waitingConsulting"
+            : plan.ships.length > 0
+              ? "waitingBriefing"
+              : "waitingThinking",
       ))
     : null;
 
@@ -1641,25 +1668,42 @@ export function AdmiralStage({
           </article>
         ) : null}
 
-        {resolvedMateBubbles.map((b, idx) => {
-          const crew = b.crewId ? (crewById.get(b.crewId) ?? fallbackCrew(b.crewId)) : null;
-          if (!crew) return null;
-          return (
-            <article
-              key={`bubble-${crew.id}-${idx}`}
-              className={`admiral-stage-say ${idx === 0 ? "admiral-stage-say--mate" : "admiral-stage-say--rival"}`}
-              style={{
-                "--admiral-stage-bw": `${bubbleWidth}px`,
-                "--admiral-stage-who": toneToCssVar(crew.tone),
-                right: `${mateBubbleRight}px`,
-                bottom: `${bubbleBaseBottom + (twoMates && idx === 0 ? 74 : idx === 1 ? -8 : 0)}px`,
-              } as CSSProperties}
-            >
-              <h2>{crew.name}</h2>
-              <p>{b.text}</p>
-            </article>
-          );
-        })}
+        {resolvedMateBubbles.length > 0 ? (
+          <div
+            className={`admiral-stage-mate-stack${twoMates ? " is-two" : ""}`}
+            style={{
+              "--admiral-stage-bw": `${bubbleWidth}px`,
+              right: `${mateBubbleRight}px`,
+              bottom: `${bubbleBaseBottom}px`,
+            } as CSSProperties}
+          >
+            {resolvedMateBubbles.map((b, idx) => {
+              const crew = b.crewId ? (crewById.get(b.crewId) ?? fallbackCrew(b.crewId)) : null;
+              if (!crew) return null;
+              return (
+                <article
+                  key={`bubble-${crew.id}-${idx}`}
+                  className={`admiral-stage-say admiral-stage-say--stacked ${idx === 0 ? "admiral-stage-say--mate" : "admiral-stage-say--rival"}`}
+                  style={{ "--admiral-stage-who": toneToCssVar(crew.tone) } as CSSProperties}
+                >
+                  <h2>{crew.name}</h2>
+                  {b.lines && b.lines.length > 0 ? (
+                    <dl className="admiral-stage-consult-list">
+                      {b.lines.map((row) => (
+                        <div key={row.label} className="admiral-stage-consult-row">
+                          <dt>{row.label}</dt>
+                          <dd>{row.value}</dd>
+                        </div>
+                      ))}
+                    </dl>
+                  ) : (
+                    <p>{b.text}</p>
+                  )}
+                </article>
+              );
+            })}
+          </div>
+        ) : null}
       </div>
 
       {/* 배 상세 카드 */}
@@ -1878,17 +1922,49 @@ export function AdmiralStage({
           )}
           {onClosePlan ? (
             <div className="admiral-stage-journal-foot">
-              <button
-                type="button"
-                className="admiral-stage-journal-close-plan"
-                data-testid="admiral-stage-close-plan"
-                onClick={() => {
-                  setJournalOpen(false);
-                  onClosePlan();
-                }}
-              >
-                {stageText(language, "closePlan")}
-              </button>
+              {closePlanArmed ? (
+                <div className="admiral-stage-journal-confirm" role="alert">
+                  <span>{stageText(language, "closePlanConfirmPrompt")}</span>
+                  <div className="admiral-stage-journal-confirm-acts">
+                    <button
+                      type="button"
+                      className="admiral-stage-journal-close-confirm"
+                      data-testid="admiral-stage-close-plan-confirm"
+                      onClick={() => {
+                        setClosePlanArmed(false);
+                        setJournalOpen(false);
+                        onClosePlan();
+                      }}
+                    >
+                      {stageText(language, "closePlanConfirmBtn")}
+                    </button>
+                    <button
+                      type="button"
+                      className="admiral-stage-journal-close-plan"
+                      data-testid="admiral-stage-close-plan-cancel"
+                      onClick={() => setClosePlanArmed(false)}
+                    >
+                      {stageText(language, "closePlanCancelBtn")}
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  className="admiral-stage-journal-close-plan"
+                  data-testid="admiral-stage-close-plan"
+                  onClick={() => {
+                    if (plan.ships.length === 0) {
+                      setJournalOpen(false);
+                      onClosePlan();
+                    } else {
+                      setClosePlanArmed(true);
+                    }
+                  }}
+                >
+                  {stageText(language, "closePlan")}
+                </button>
+              )}
             </div>
           ) : null}
         </aside>
