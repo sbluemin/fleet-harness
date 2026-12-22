@@ -333,6 +333,32 @@ describe("Admiral approval gate", () => {
     expect(bay.sent).toHaveLength(2);
   });
 
+  it("keeps a steered delegation in its Theater and asks before it reaches a newcomer to the TaskForce", async () => {
+    const theaters = [{ theaterId: "first", label: "First" }, { theaterId: "second", label: "Second" }];
+    const members = [{ commodoreId: "gull", label: "Gull" }];
+    const bay = harbor(undefined, {
+      listCommodores: () => [{ commodoreId: "gull", label: "Gull", phase: "idle", acceptsMessage: true, openAsks: [], theaters }],
+      listTaskforces: () => [{ taskforceId: "room", name: "Room", topic: "", members, chainPaused: false, judging: [], lastSeq: 0 }] as never,
+      dispatchToTaskforce: () => ({ taskforceId: "room", taskforceName: "Room", memberIds: members.map((row) => row.commodoreId), seq: 1, at: 1 }) as never,
+      readTaskforce: () => ({
+        taskforceId: "room", name: "Room", topic: "", judging: [], chain: null, lastSeq: 1, entries: [],
+        members: members.map((row) => ({ ...row, inRoom: true, phase: "turn", acceptsMessage: true, readSeq: 0 })),
+      }) as never,
+    });
+    await bay.settle();
+    await bay.post("command", { mode: "full" });
+    await bay.say("Start", () => { bay.delegate({ task, delegations: [{ commodoreId: "gull", theaterId: "second", request: "A" }, { taskforceId: "room", request: "B" }] }); });
+    await bay.post("command", { mode: "ask" });
+    const id = bay.host.store.listTasks()[0]!.id;
+    await bay.say("Change both", () => {
+      bay.delegate({ task: { id }, delegations: [{ commodoreId: "gull", request: "A2" }, { taskforceId: "room", request: "B2" }] });
+      expect(bay.host.store.listDelegations().find((row) => row.request === "A2")).toMatchObject({ theaterId: "second" });
+      members.push({ commodoreId: "tern", label: "Tern" });
+      expect(bay.delegate({ task: { id }, delegations: [{ taskforceId: "room", request: "B3" }] })).toMatchObject({ status: "awaiting_approval" });
+    });
+    expect(bay.host.store.listDelegations().map((row) => row.request).sort()).toEqual(["A", "A2", "B", "B2"]);
+  });
+
   it("re-sends a failed delegation verbatim only when the person spoke after it failed", async () => {
     const bay = harbor();
     await bay.settle();
