@@ -1169,13 +1169,12 @@
 .admiral-composer-modebar {
   container-type: inline-size;
   container-name: admiral-modebar;
-  /* 양옆 칸의 폭이 같아야 문구 길이와 상관없이 탭이 한가운데 머문다. */
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
   gap: 10px;
   min-height: 38px;
-  padding: 5px 10px 4px;
+  padding: 5px 10px 4px 8px;
   border-bottom: 1px solid var(--hairline);
 }
 
@@ -1188,7 +1187,6 @@
 }
 
 .admiral-composer-modes {
-  grid-column: 2;
   display: flex;
   gap: 2px;
 }
@@ -1254,18 +1252,13 @@
 }
 
 .admiral-composer-mode-note {
-  grid-column: 3;
   min-width: 0;
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow: hidden;
   font-size: var(--t-xs);
-  line-height: 1.25;
   color: var(--text-tertiary);
   text-align: right;
-  text-wrap: balance;
-  word-break: keep-all;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .admiral-composer-with-modes.is-admiral-mode-plan .admiral-composer-mode-note,
