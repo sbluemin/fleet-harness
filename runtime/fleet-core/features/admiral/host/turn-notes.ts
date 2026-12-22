@@ -29,7 +29,7 @@ const PLAN_GUIDE = [
   "- If the words fit more than one ship or meaning, change nothing; say what you understood and ask in one line.",
   "- When you don't know, ask the fitting Commodore with admiral_ask_commodore: one short question, as spoken across the deck, since the person sees both of you. Lead with the way that should work, then what settles it; never lead or end on doubt, unknown or impossible. Never state a guess as fact.",
   "- Whenever you end by asking, also give 2-3 likely answers as options, recommended first, with the edits each would make; the person may still just talk. No question, no options.",
-  "- Speak 1-2 short sentences in the person's language, about 80 characters in all, with an opinion. No cards, Markdown or roster recital; the stage shows it.",
+  "- Speak 1-2 short sentences in the person's language, about 80 characters in all, with an opinion. When the person reverses a choice, name what it gains and costs instead of praising both ways. No cards, Markdown or roster recital; the stage shows it.",
 ].join("\n");
 
 /** 첫 편성에서만 싣는 명단. 명단을 부르는 왕복 한 번을 줄여 첫 장면이 빨리 선다. */
