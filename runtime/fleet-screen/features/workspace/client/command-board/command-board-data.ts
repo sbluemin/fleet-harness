@@ -15,7 +15,7 @@ import type { CommodoreAsk } from "@fleet-console/protocol/features/commodore/sh
 import { ensureFinishedObjectives, finishedObjectives, finishedObjectivesRevision, loadBoard, objectivesApi, subscribeFinishedObjectivesStore, useAllObjectives } from "../../../objectives/client/objectives-state.js";
 import { livePersonHolds } from "../../../objectives/client/board-commodore.js";
 import { openFollowups } from "../../../objectives/client/followups.js";
-import { isDueDateOverdue, useLocalTodayIso } from "../../../objectives/client/local-date.js";
+import { formatShortDueDate, isDueDateOverdue, useLocalTodayIso } from "../../../objectives/client/local-date.js";
 import { isObjectiveStarted, type ObjectiveStartActivity } from "@fleet-console/protocol/features/objectives/shared/board-state";
 import { missionTitle, type Objective, type ObjectiveMission, type ObjectivePersonHold, type PersonHoldTarget } from "@fleet-console/protocol/features/objectives/shared/types";
 import type { ObjectiveCluster } from "../../../objectives/shared/objective-clusters.js";
@@ -356,11 +356,7 @@ export function computeCommandBoardCounts(
   };
 }
 
-export function formatShortDueDate(iso: string): string {
-  const parts = iso.split("-");
-  if (parts.length !== 3) return iso;
-  return `${Number(parts[1])}/${Number(parts[2])}`;
-}
+export { formatShortDueDate };
 
 export function formatRelativeTime(timestamp: number, language: "en" | "ko"): string {
   const diffMs = Math.max(0, Date.now() - timestamp);

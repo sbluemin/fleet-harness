@@ -61,6 +61,7 @@ import { resultFileUrl, sharedFileUrl } from "../../../objectives/client/file-ur
 import { FollowupBatchResults, FollowupCandidateList, FollowupDiscardedTrace } from "../../../objectives/client/followups-view.js";
 import { discardedFollowups, openFollowups, readBatches, readHistory, readOrigin } from "../../../objectives/client/followups.js";
 import { goToObjective } from "../../../objectives/client/fresh-conversation.js";
+import { isDueDateOverdue, useLocalTodayIso } from "../../../objectives/client/local-date.js";
 import { graphMissionStates } from "../../../objectives/client/mission-states.js";
 import { HandedFollowupCard } from "../../../objectives/client/handed-followups.js";
 import { HandedInboxDetail } from "../../../objectives/client/handed-inbox.js";
@@ -652,6 +653,7 @@ function ObjectiveDetailBody({
   const theWorldActive = useSyncExternalStore(subscribeWorldActive, readWorldActive, () => false);
   const objectiveSummaries = useObjectiveSummaries();
   const now = useNow();
+  const today = useLocalTodayIso();
 
   const commodoreId = item?.commodoreId ?? objective.commodoreId;
   const detailHost = item ? "flow" : hideBack ? "commander" : "commodore";
@@ -661,6 +663,9 @@ function ObjectiveDetailBody({
   const accent = accentOverride ?? avatarAccent;
   const ownerSummary = objectiveSummaries.find((summary) => summary.id === objective.id);
   const column = item?.column ?? classifyObjectiveColumn(objective, null, ownerSummary ? (ownerSummary.ownActivity ?? ownerSummary.activity) : null);
+  const due = column !== "done" && objective.dueDate
+    ? { date: objective.dueDate, overdue: isDueDateOverdue(objective.dueDate, false, today) }
+    : null;
 
   const sharedFolder = useSharedFolder(objective, true);
   const sharedEntries = sharedFolder.list?.entries ?? [];
@@ -1815,8 +1820,8 @@ function ObjectiveDetailBody({
               </button>
             ) : null}
           </div>
-          {item?.due ? <span className={`command-board-due${item.due.overdue ? " is-overdue" : ""}`}>
-            {item.due.overdue ? t("commandBoard.card.overdue", { date: formatShortDueDate(item.due.date) }) : formatShortDueDate(item.due.date)}
+          {due ? <span className={`command-board-due${due.overdue ? " is-overdue" : ""}`} title={due.date}>
+            {due.overdue ? t("commandBoard.card.overdue", { date: formatShortDueDate(due.date) }) : formatShortDueDate(due.date)}
           </span> : null}
           <ObjectiveMainRefs timeline={conversationTimeline} commodoreId={commodoreId} language={language} onOpenCommodore={onOpenCommodore} />
           </div>
