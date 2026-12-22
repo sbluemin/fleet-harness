@@ -10,6 +10,16 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -106,6 +116,7 @@ internal data class AttentionCardEntry(
   val objectiveTitle: String? = null,
   val requestedByLabels: Map<String, String> = emptyMap(),
   val errorMessage: String? = null,
+  val transitionGuardActive: Boolean = false,
 )
 
 private val RAW_UUID_REGEX = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
@@ -137,6 +148,8 @@ internal data class AttentionPanelUiState(
   val entries: List<AttentionCardEntry>,
   val readOnly: Boolean = false,
   val statusNotice: String? = null,
+  val fromList: Boolean = false,
+  val covered: Boolean = false,
 )
 
 // --- 1. Phone Home Summary (compact single entry card to avoid duplicating review objectives on Home) ---
@@ -144,6 +157,7 @@ internal data class AttentionPanelUiState(
 @Composable
 internal fun AttentionPhoneSummarySection(
   rows: List<AttentionRow>,
+  counts: AttentionCountsSnapshot,
   onOpenRow: (AttentionRow) -> Unit,
   onSeeAll: () -> Unit,
   modifier: Modifier = Modifier,
@@ -152,7 +166,7 @@ internal fun AttentionPhoneSummarySection(
   palette: AttentionPalette = rememberAttentionPalette(),
 ) {
   if (rows.isEmpty()) return
-  val hasTimed = remember(rows) { rows.any { it.expiresAt != null } }
+  val hasTimed = counts.hasUrgent
   val now = rememberAttentionClockMillis(active = hasTimed, clock = clock)
   val topRow = rows.first()
   val isUrgent = topRow.expiresAt != null && attentionSecondsLeft(topRow.expiresAt, now) <= AttentionMotionSpecs.LOW_SECONDS
@@ -168,8 +182,8 @@ internal fun AttentionPhoneSummarySection(
     else -> palette.awaitingBg
   }
   val avatarLooks = LocalAttentionUiBridge.current?.avatarLooks.orEmpty()
-  val openTarget = if (rows.size == 1) ({ onOpenRow(topRow) }) else onSeeAll
-  val actionAria = if (rows.size == 1) destinationActionAria(topRow.destination, strings) else strings.seeAll
+  val openTarget = if (counts.total == 1) ({ onOpenRow(topRow) }) else onSeeAll
+  val actionAria = if (counts.total == 1) destinationActionAria(topRow.destination, strings) else strings.seeAll
 
   Surface(
     shape = RoundedCornerShape(16.dp),
@@ -180,7 +194,7 @@ internal fun AttentionPhoneSummarySection(
       .clip(RoundedCornerShape(16.dp))
       .clickable(role = Role.Button, onClick = openTarget)
       .semantics(mergeDescendants = true) {
-        contentDescription = "${strings.sectionTitle} ${rows.size}. ${topRow.title}. $detailText. $actionAria"
+        contentDescription = "${strings.sectionTitle} ${counts.total}. ${topRow.title}. $detailText. $actionAria"
       },
   ) {
     Row(
@@ -234,7 +248,7 @@ internal fun AttentionPhoneSummarySection(
             maxLines = 1,
           )
           AttentionCountBadge(
-            count = rows.size,
+            count = counts.total,
             urgent = hasTimed,
             strings = strings,
             palette = palette,
@@ -279,6 +293,7 @@ internal fun AttentionPhoneSummarySection(
 @Composable
 internal fun AttentionSplitSummarySection(
   rows: List<AttentionRow>,
+  counts: AttentionCountsSnapshot,
   onOpenRow: (AttentionRow) -> Unit,
   onSeeAll: () -> Unit,
   modifier: Modifier = Modifier,
@@ -286,7 +301,7 @@ internal fun AttentionSplitSummarySection(
   strings: AttentionStrings = rememberAttentionStrings(),
   palette: AttentionPalette = rememberAttentionPalette(),
 ) {
-  val hasTimed = remember(rows) { rows.any { it.expiresAt != null } }
+  val hasTimed = counts.hasUrgent
   val now = rememberAttentionClockMillis(active = hasTimed, clock = clock)
   val visibleRows = remember(rows) { rows.take(SPLIT_SUMMARY_LIMIT) }
 
@@ -313,14 +328,14 @@ internal fun AttentionSplitSummarySection(
           modifier = Modifier.semantics { heading() },
         )
         AttentionCountBadge(
-          count = rows.size,
+          count = counts.total,
           urgent = hasTimed,
           strings = strings,
           palette = palette,
         )
       }
 
-      if (rows.size > SPLIT_SUMMARY_LIMIT) {
+      if (counts.total > SPLIT_SUMMARY_LIMIT) {
         TextButton(
           onClick = onSeeAll,
           contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
@@ -380,6 +395,7 @@ internal fun AttentionSplitSummarySection(
 @Composable
 internal fun AttentionFullScreen(
   rows: List<AttentionRow>,
+  counts: AttentionCountsSnapshot,
   onOpenRow: (AttentionRow) -> Unit,
   onBack: () -> Unit,
   modifier: Modifier = Modifier,
@@ -391,7 +407,7 @@ internal fun AttentionFullScreen(
 ) {
   BackHandler(enabled = !embedded) { onBack() }
 
-  val hasTimed = remember(rows) { rows.any { it.expiresAt != null } }
+  val hasTimed = counts.hasUrgent
   val now = rememberAttentionClockMillis(active = hasTimed, clock = clock)
 
   Column(
@@ -445,7 +461,7 @@ internal fun AttentionFullScreen(
           modifier = Modifier.semantics { heading() },
         )
         AttentionCountBadge(
-          count = rows.size,
+          count = counts.total,
           urgent = hasTimed,
           strings = strings,
           palette = palette,
@@ -497,7 +513,7 @@ internal fun AttentionFullScreen(
             }
           }
         }
-        val showApprovalOrderNote = hasTimed || rows.any { it.destination is AttentionDestination.Approvals }
+        val showApprovalOrderNote = counts.approvalsOnly > 0
         if (showApprovalOrderNote) {
           item(key = "attention-note") {
             Text(
@@ -802,7 +818,7 @@ internal fun AttentionApprovalPanel(
   strings: AttentionStrings = rememberAttentionStrings(),
   palette: AttentionPalette = rememberAttentionPalette(),
 ) {
-  BackHandler(enabled = state.isOpen) { onClose() }
+  BackHandler(enabled = state.isOpen && !state.covered) { onClose() }
 
   val hasTimed = remember(state.entries) {
     state.entries.any { it.selection.request.payload is AttentionRequest.Payload.Computer }
@@ -834,6 +850,11 @@ internal fun AttentionApprovalPanel(
     exit = exit,
     modifier = modifier.fillMaxSize(),
   ) {
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(state.isOpen, state.covered) { if (state.isOpen && !state.covered) focus.requestFocus() }
+    val question = state.entries.singleOrNull()?.takeIf { it.selection.request.kind == AttentionRequest.Kind.ASK }
+    val selections = remember(state.entries) { state.entries.map { it.selection } }
+    val locked = rememberTransitionGuard(selections to state.covered) || !state.isOpen || state.covered
     val computerEntries = remember(state.entries) {
       state.entries
         .filter { it.selection.request.payload is AttentionRequest.Payload.Computer }
@@ -847,6 +868,14 @@ internal fun AttentionApprovalPanel(
       modifier = Modifier
         .fillMaxSize()
         .background(palette.scrim)
+        .onPreviewKeyEvent {
+          if (!state.covered && it.key == Key.Escape && it.type == KeyEventType.KeyDown) {
+            onClose()
+            true
+          } else false
+        }
+        .focusRequester(focus)
+        .focusable()
         .clickable(
           interactionSource = remember { MutableInteractionSource() },
           indication = null,
@@ -854,6 +883,7 @@ internal fun AttentionApprovalPanel(
         )
         .statusBarsPadding()
         .navigationBarsPadding()
+        .imePadding()
         .padding(horizontal = 12.dp, vertical = 16.dp),
       contentAlignment = Alignment.BottomCenter,
     ) {
@@ -876,19 +906,24 @@ internal fun AttentionApprovalPanel(
           ) {
             Column(modifier = Modifier.weight(1f)) {
               Text(
-                text = strings.panelTitle,
+                text = if (question != null) question.targetLabel ?: strings.askTitle else strings.panelTitle,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 color = palette.primaryText,
                 fontSize = 18.sp,
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.semantics { heading() },
               )
-              if (state.entries.isNotEmpty()) {
+              if (!state.fromList && state.entries.isNotEmpty()) {
                 Text(
                   text = strings.panelHeadCount(state.entries.size),
                   color = palette.mutedText,
                   fontSize = 13.sp,
                 )
               }
+            }
+            if (state.fromList) {
+              TextButton(onClick = onClose) { Text(strings.backToList) }
             }
             IconButton(
               onClick = onClose,
@@ -924,7 +959,21 @@ internal fun AttentionApprovalPanel(
             )
           }
 
-          if (computerEntries.isEmpty() && descriptionEntries.isEmpty()) {
+          if (question != null) {
+            LazyColumn(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(12.dp)) {
+              item(key = question.selection.request.id) {
+                AttentionQuestionCard(
+                  selection = question.selection,
+                  onDecide = onDecide,
+                  status = question.status,
+                  errorMessage = question.errorMessage,
+                  readOnly = state.readOnly,
+                  objectiveTitle = question.objectiveTitle,
+                  transitionGuardActive = locked,
+                )
+              }
+            }
+          } else if (computerEntries.isEmpty() && descriptionEntries.isEmpty()) {
             Column(
               modifier = Modifier
                 .fillMaxWidth()
@@ -965,7 +1014,7 @@ internal fun AttentionApprovalPanel(
                   },
                 ) { entry ->
                   AttentionComputerCard(
-                    entry = entry,
+                    entry = entry.copy(transitionGuardActive = locked),
                     panelReadOnly = state.readOnly,
                     nowMillis = now,
                     onDecide = onDecide,
@@ -990,7 +1039,7 @@ internal fun AttentionApprovalPanel(
                   },
                 ) { entry ->
                   AttentionDescriptionCard(
-                    entry = entry,
+                    entry = entry.copy(transitionGuardActive = locked),
                     panelReadOnly = state.readOnly,
                     nowMillis = now,
                     onDecide = onDecide,
@@ -1052,7 +1101,7 @@ internal fun AttentionComputerCard(
     val isExpired = payload.expiresAt <= nowMillis || entry.status == AttentionCardStatus.EXPIRED
     val isLow = secondsLeft <= AttentionMotionSpecs.LOW_SECONDS
     val effectiveReadOnly = panelReadOnly || entry.status == AttentionCardStatus.READ_ONLY
-    val isLockedOrBusy = entry.status == AttentionCardStatus.LOCKED ||
+    val isLockedOrBusy = entry.transitionGuardActive || entry.status == AttentionCardStatus.LOCKED ||
       entry.status == AttentionCardStatus.SUBMITTING ||
       entry.status == AttentionCardStatus.ENDED
 
@@ -1293,7 +1342,7 @@ internal fun AttentionDescriptionCard(
   key(renderedSelection) {
     val isLoadingBefore = payload.before == null
     val effectiveReadOnly = panelReadOnly || entry.status == AttentionCardStatus.READ_ONLY
-    val isLockedOrBusy = entry.status == AttentionCardStatus.LOCKED ||
+    val isLockedOrBusy = entry.transitionGuardActive || entry.status == AttentionCardStatus.LOCKED ||
       entry.status == AttentionCardStatus.SUBMITTING ||
       entry.status == AttentionCardStatus.ENDED
 
@@ -1509,6 +1558,15 @@ internal fun AttentionDescriptionCard(
 internal class QuestionDraft {
   val selected = mutableStateMapOf<String, List<String>>()
   val text = mutableStateMapOf<String, String>()
+
+  fun canFill(question: AttentionQuestion) =
+    question.evidence != null && question.id !in selected && question.id !in text
+
+  fun fillPrevious(questions: List<AttentionQuestion>) {
+    for (question in questions) {
+      if (canFill(question)) selected[question.id] = requireNotNull(question.evidence).selected
+    }
+  }
 }
 
 @Composable
@@ -1524,15 +1582,17 @@ internal fun AttentionQuestionCard(
   strings: AttentionStrings = rememberAttentionStrings(),
   palette: AttentionPalette = rememberAttentionPalette(),
   draft: QuestionDraft? = null,
+  onOpenObjective: (() -> Unit)? = null,
+  transitionGuardActive: Boolean = false,
 ) {
   // Capture the exact rendered selection; never rebind by request ID on submit.
-  // key(renderedSelection) cancels any in-flight pointer gesture and resets all drafts on any scope/content/revision change.
+  // Cancel pointer gestures on every revision. A failed send may refresh an unchanged request.
   val renderedSelection = selection
   val payload = renderedSelection.request.payload as? AttentionRequest.Payload.Ask ?: return
 
   key(renderedSelection) {
-    // In-memory only (never persisted to OS storage or logs). Any scope/content/revision change resets all drafts.
-    val answers = draft ?: remember(renderedSelection) { QuestionDraft() }
+    val responses = LocalAttentionUiBridge.current?.responses
+    val answers = draft ?: responses?.draftFor(renderedSelection.request) ?: remember(renderedSelection) { QuestionDraft() }
     val selectedOptionIdsByQuestion = answers.selected
     val customTextByQuestion = answers.text
 
@@ -1547,7 +1607,8 @@ internal fun AttentionQuestionCard(
       )
     }
     val candidateDecision = AttentionDecision.Answers(builtAnswers)
-    val canSubmit = isInteractive && renderedSelection.request.accepts(candidateDecision, clock())
+    val locked = rememberTransitionGuard(renderedSelection) || transitionGuardActive
+    val canSubmit = !locked && isInteractive && renderedSelection.request.accepts(candidateDecision, clock())
     val waitingPillLabel = if (strings.isKorean) "답을 기다림" else "Awaiting reply"
     val cleanObjectiveTitle = objectiveTitle?.trim()?.takeIf { it.isNotEmpty() }
 
@@ -1629,6 +1690,23 @@ internal fun AttentionQuestionCard(
           )
         }
 
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          val done = builtAnswers.count { it.selectedOptionIds.isNotEmpty() || it.text.isNotBlank() }
+          Text(strings.progress(done, payload.questions.size), color = palette.mutedText, fontSize = 12.sp,
+            modifier = Modifier.weight(1f))
+          if (onOpenObjective != null) {
+            TextButton(onClick = onOpenObjective) { Text(strings.openObjective) }
+          }
+        }
+        if (payload.questions.any(answers::canFill)) {
+          OutlinedButton(onClick = { answers.fillPrevious(payload.questions) }, enabled = isInteractive) {
+            Text(strings.fillPrevious)
+          }
+        }
+
         payload.questions.forEachIndexed { index, question ->
           if (index > 0) {
             HorizontalDivider(color = palette.hairline, thickness = 1.dp)
@@ -1638,6 +1716,13 @@ internal fun AttentionQuestionCard(
           val customText = customTextByQuestion[question.id].orEmpty()
 
           Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            val number = if (payload.questions.size > 1) "${index + 1}/${payload.questions.size} · " else ""
+            val hint = when {
+              question.options.isEmpty() -> strings.askCustomInputLabel
+              question.multiSelect -> strings.askMultiSelectHint
+              else -> strings.askSingleSelectHint
+            }
+            Text("$number$hint", color = palette.mutedText, fontSize = 12.sp)
             if (!question.header.isNullOrBlank()) {
               Text(
                 text = question.header,
@@ -1654,6 +1739,11 @@ internal fun AttentionQuestionCard(
               lineHeight = 20.sp,
             )
 
+            question.evidence?.let { evidence ->
+              val labels = question.options.filter { it.id in evidence.selected }.joinToString { it.label }
+              Text(strings.evidence(labels, evidence.reason), color = palette.awaitingFg, fontSize = 12.sp,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
               question.options.forEach { option ->
                 val isPicked = option.id in picked

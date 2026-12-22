@@ -654,24 +654,27 @@ internal class AttentionStore(
         return@synchronized AttentionSubmitOutcome.Rejected(AttentionRejectReason.SESSION_INVALID)
       }
       inFlightLocks.remove(lockKey)
+      fun retire(reason: AttentionTerminalReason) {
+        resolvedLocks.add(lockKey)
+        items.remove(key)
+        approvalSource.remove(key)
+        usageSource.remove(key)
+        ownerQuestions[selection.request.ownerId]?.remove(key)
+        if (selection.request.kind == AttentionRequest.Kind.ASK) {
+          ownerQuestionEpochs[selection.request.ownerId] = ++nextEpoch
+        } else {
+          approvalMutationEpoch = ++nextEpoch
+        }
+        terminalRecords[key] = AttentionTerminalRecord(
+          kind = selection.request.kind,
+          id = selection.request.id,
+          ownerId = selection.request.ownerId,
+          reason = reason,
+        )
+      }
       when (response) {
         is AttentionRespondResult.Resolved -> {
-          resolvedLocks.add(lockKey)
-          items.remove(key)
-          approvalSource.remove(key)
-          usageSource.remove(key)
-          ownerQuestions[selection.request.ownerId]?.remove(key)
-          if (selection.request.kind == AttentionRequest.Kind.ASK) {
-            ownerQuestionEpochs[selection.request.ownerId] = ++nextEpoch
-          } else {
-            approvalMutationEpoch = ++nextEpoch
-          }
-          terminalRecords[key] = AttentionTerminalRecord(
-            kind = selection.request.kind,
-            id = selection.request.id,
-            ownerId = selection.request.ownerId,
-            reason = response.reason,
-          )
+          retire(response.reason)
           publishLocked()
           AttentionSubmitOutcome.Resolved(response.reason)
         }
@@ -685,10 +688,11 @@ internal class AttentionStore(
           AttentionSubmitOutcome.Unauthorized
         }
         is AttentionRespondResult.ConflictOrMissing -> {
-          // A stale ask is final for this login. Even a stale owner snapshot must not re-enable it.
-          if (selection.request.kind == AttentionRequest.Kind.ASK) resolvedLocks.add(lockKey)
           val tracked = items[key]
-          if (tracked != null) {
+          if (response.statusCode == 404 || response.statusCode == 409) {
+            // The server retired this request. A failed follow-up read must not resurrect it.
+            retire(response.reason ?: AttentionTerminalReason.UNKNOWN)
+          } else if (tracked != null) {
             tracked.status = AttentionItemStatus.RECONCILING
             if (response.reason != null) tracked.terminalHint = response.reason
             tracked.revision = ++nextRevision

@@ -61,20 +61,13 @@ internal class AttentionFeed(
       )
     }
     rows.sortBy { it.expiresAt }
-    for (item in objectives) {
-      if (ownerId != null && item.ownerId != ownerId) continue
-      if (item.wait == null || (item.ownerId to item.id) in activeObjectives) continue
-      val key = "op:${item.id}"
-      if (!seen.add(key)) continue
-      rows += AttentionRow(key, item.title, if (english) "Waiting for input" else "입력 대기", null, item.destination)
-    }
     for (request in approvals) {
       if (ownerId != null && request.ownerId != ownerId) continue
       if (request.payload !is AttentionRequest.Payload.Description) continue
       val key = "approval:${request.id}"
       if (!seen.add(key)) continue
       val title = if (english) "Commodore description change" else "사령관 설명 변경"
-      rows += AttentionRow(key, title, review, null, AttentionDestination.Approvals)
+      rows += AttentionRow(key, title, review, null, AttentionDestination.Approvals, ownerId = request.ownerId)
     }
     for (entry in entries) {
       if (ownerId != null && entry.ownerId != ownerId) continue
@@ -92,6 +85,13 @@ internal class AttentionFeed(
           isReview = entry.isReview,
         )
       }
+    }
+    for (item in objectives) {
+      if (ownerId != null && item.ownerId != ownerId) continue
+      if (item.wait == null || (item.ownerId to item.id) in activeObjectives) continue
+      val key = "op:${item.id}"
+      if (!seen.add(key)) continue
+      rows += AttentionRow(key, item.title, if (english) "Waiting for input" else "입력 대기", null, item.destination, ownerId = item.ownerId)
     }
     return rows
   }

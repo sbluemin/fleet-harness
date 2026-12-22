@@ -18,6 +18,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.dotobokuri.fleet.nativeapp.objectives.ObjectiveItem
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -26,6 +30,18 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.dotobokuri.fleet.nativeapp.settings.isAppKorean
+
+/** Verified taps are a layer above the current visit, scoped to this login and never saved. */
+internal class ObjectiveHandoffStack {
+  private var visits by mutableStateOf(emptyList<ObjectiveItem>())
+  val top get() = visits.lastOrNull()
+
+  fun push(objective: ObjectiveItem) { visits = visits + objective }
+  fun pop(shown: ObjectiveItem) {
+    if (top === shown) visits = visits.dropLast(1)
+  }
+  fun clear() { visits = emptyList() }
+}
 
 @Composable
 internal fun ObjectiveHandoffBanner(

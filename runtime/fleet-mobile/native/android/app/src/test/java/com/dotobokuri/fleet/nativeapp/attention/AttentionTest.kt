@@ -6,6 +6,7 @@ import com.dotobokuri.fleet.nativeapp.data.CommodoreItem
 import com.dotobokuri.fleet.nativeapp.data.CommodoreStatus
 import com.dotobokuri.fleet.nativeapp.ui.home.HomeActiveObjectiveItem
 import com.dotobokuri.fleet.nativeapp.ui.home.HomeObjectiveTone
+import com.dotobokuri.fleet.nativeapp.ui.home.homeAvatarState
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -54,12 +55,12 @@ class AttentionTest {
     val state = AttentionStoreState(login, AttentionAccessGrade.FULL, true, items, listOf(ask, use), emptyMap(), false, true)
     val projection = AttentionProjection(state, listOf(board.withWaitingSessions(setOf("member"))), listOf(owner), 1, true)
     assertEquals(listOf(AttentionDestination.Approvals,
-      AttentionDestination.Information(owner.id, board.id), AttentionDestination.Question(owner.id, ask.id)),
+      AttentionDestination.Question(owner.id, ask.id), AttentionDestination.Information(owner.id, board.id)),
       projection.rows.map { it.destination })
     assertEquals("Designer", projection.entries.single().requestedByLabels["member"])
     val expired = AttentionProjection(state, listOf(board.withWaitingSessions(setOf("member"))), listOf(owner), 50, true)
-    assertEquals(listOf(AttentionDestination.Commander(owner.id, board.id),
-      AttentionDestination.Information(owner.id, board.id), AttentionDestination.Question(owner.id, ask.id)),
+    assertEquals(listOf(AttentionDestination.Question(owner.id, ask.id), AttentionDestination.Information(owner.id, board.id),
+      AttentionDestination.Commander(owner.id, board.id)),
       expired.rows.map { it.destination })
     assertTrue(expired.entries.isEmpty())
     assertTrue(AttentionProjection(state, listOf(board), emptyList(), 1, true).rows.isEmpty())
@@ -81,10 +82,133 @@ class AttentionTest {
     assertEquals(listOf(4_000L, 9_000L), rows.take(2).map { it.expiresAt })
     assertEquals(listOf(other.title, board.title), rows.take(2).map { it.title })
     assertTrue(rows.take(2).all { it.destination == AttentionDestination.Approvals && it.ownerId == board.ownerId })
-    assertEquals(waiting.destination, rows.single { it.id == "op:${waiting.id}" }.destination)
-    assertEquals(4, rows.size)
+    assertEquals(listOf("approval:desc-1", "op:${waiting.id}"), rows.drop(2).map { it.id })
+    assertEquals(waiting.destination, rows.last().destination)
+    assertTrue(rows.all { it.ownerId == board.ownerId })
   }
 
+
+  @Test fun queueUsesShownOrderAndCountsEachDecisionInTheRightPlaces() {
+    val owner = CommodoreItem("owner-1", "Owner", CommodoreStatus.WORKING)
+    val board = HomeActiveObjectiveItem("obj-1", owner.id, owner.name, "Build", HomeObjectiveTone.AWAITING,
+      null, 1, needsReview = true, hasPersonHold = true, waitingParticipant = "member")
+    val boards = listOf(
+      board.copy(id = "review", hasPersonHold = false, dueDate = "1999-01-01", waitingParticipant = null),
+      board.copy(id = "future", dueDate = "2050-01-01", waitingParticipant = null),
+      board.copy(id = "later", dueDate = "2000-01-01", waitingParticipant = null),
+      board.copy(id = "newer", dueDate = "2000-01-01", activityAt = 10, waitingParticipant = null),
+      board,
+      board.copy(id = "late", dueDate = "2000-01-01", needsReview = false, hasPersonHold = false,
+        waitingParticipant = null, flowOnly = true),
+      board.copy(id = "wait", needsReview = false, hasPersonHold = false),
+    )
+    val asks = AttentionWire.questions("""{"commodoreId":"owner-1","state":{"asks":[
+      {"id":"c","at":3,"reason":"","questions":[{"id":"q","text":"C","options":[],"multiSelect":false}]},
+      {"id":"b","at":1,"reason":"","questions":[{"id":"q","text":"B","options":[],"multiSelect":false}]},
+      {"id":"a","at":1,"reason":"","questions":[{"id":"q","text":"A","options":[],"multiSelect":false}]}
+    ]}}""", owner.id)
+    val requests = asks + listOf(descriptionReq("z"), computerReq(expiresAt = Long.MAX_VALUE), descriptionReq("d"))
+    val entries = requests.map { AttentionEntry(AttentionSelection(scopeA, it, 1), AttentionItemStatus.PENDING) }
+    val state = AttentionStoreState(scopeA, AttentionAccessGrade.FULL, true, entries, requests, emptyMap(), false, true)
+    val projection = AttentionProjection(state, boards, listOf(owner), 1_750_000_000_000, true)
+    val rows = projection.rows
+    assertEquals(listOf("req-1", "z", "d", "a", "b", "c", "newer", "later", "future", "obj-1", "review", "wait"),
+      rows.map { it.id.substringAfterLast(':') })
+    val counts = projection.counts
+    assertEquals(AttentionCountsSnapshot(12, 9, 3, mapOf(owner.id to 11), true), counts)
+    assertEquals(0, counts.moreTab(summaryVisible = true))
+    assertEquals(12, counts.moreTab(summaryVisible = false))
+    assertEquals("decision", owner.homeAvatarState(11))
+    assertEquals("error", owner.copy(runPhase = "retrying").homeAvatarState(11))
+    assertEquals("running", owner.homeAvatarState(0))
+
+    val queue = requireNotNull(AttentionQueue.start(rows, rows[4]))
+    val survivors = listOf(rows[1], rows[7], rows[6])
+    assertTrue(queue.resume(survivors, submitting = true) === queue)
+    val next = requireNotNull(queue.resume(survivors, submitting = false))
+    assertEquals(rows[6], next.row)
+    assertTrue(next.resume(emptyList(), submitting = false, boardReady = false) === next)
+    assertEquals(rows[1], next.resume(listOf(rows[1]), submitting = false)?.row)
+    assertNull(next.resume(emptyList(), submitting = false))
+    val guard = AttentionTransitionGuard(1_000)
+    assertEquals(1L, guard.remainingMillis(1_499))
+    assertEquals(0L, guard.remainingMillis(1_500))
+  }
+
+  @Test fun failedSendKeepsDraftThroughReconciliationUntilRemoteSettlement() = runBlocking {
+    val transport = FakeTransport()
+    val request = askReq()
+    val store = AttentionStore(AttentionSession(scopeA, AttentionAccessGrade.FULL), transport)
+    store.applyOwnerQuestions(scopeA, request.ownerId, listOf(request))
+    val responses = AttentionResponses()
+    val draft = responses.draftFor(request)
+    draft.selected["q1"] = listOf("yes")
+    draft.text["q1"] = "Keep this"
+    val decision = AttentionDecision.Answers(listOf(AttentionAnswer("q1", listOf("yes"), "Keep this")))
+    val first = store.state.value.entries.single().selection
+    assertTrue(responses.begin(AttentionCardEntry(first)))
+    assertFalse(responses.begin(AttentionCardEntry(first)))
+    transport.onRespond = { _, _ -> AttentionRespondResult.Uncertain() }
+    transport.onFetchOwnerQuestions = { _, _ -> AttentionFetchResult.Success(listOf(request)) }
+    responses.finish(first, store.submit(first, decision))
+    val retry = store.state.value.entries.single().selection
+    assertTrue(retry.revision != first.revision)
+    val card = responses.display(AttentionCardEntry(retry), "failed")
+    assertNotNull(card.errorMessage)
+    responses.retain(store.state.value.activeRequests)
+    assertEquals("Keep this", responses.draftFor(retry.request).text["q1"])
+    assertEquals(listOf("yes"), responses.draftFor(retry.request).selected["q1"])
+    assertTrue(responses.begin(card))
+    transport.onRespond = { _, _ -> AttentionRespondResult.ConflictOrMissing(409) }
+    responses.finish(retry, store.submit(retry, decision))
+    assertTrue(store.state.value.entries.isEmpty())
+    assertNull(responses.pending(request.rowId))
+    assertNull(responses.display(card.copy(errorMessage = null), "failed").errorMessage)
+
+    val description = descriptionReq()
+    store.applyApprovalSnapshot(scopeA, listOf(description))
+    transport.onFetchApprovals = { AttentionFetchResult.Failure() }
+    transport.onRespond = { _, _ -> AttentionRespondResult.ConflictOrMissing(404) }
+    store.submit(store.state.value.entries.single().selection, AttentionDecision.Approve)
+    store.applyApprovalSnapshot(scopeA, listOf(description))
+    assertTrue(store.state.value.entries.isEmpty())
+  }
+
+  @Test fun reuseRequiresConsistentHumanAnswersAndNeverOverwritesTouchedQuestions() {
+    val previous = JSONObject("""{"id":"old","objectiveId":"o","at":1,"reason":"Earlier",
+      "questions":[{"id":"old-q","text":"Pick","multiSelect":false,
+        "options":[{"id":"x","label":"X","description":"Info"},{"id":"y","label":"Y"}]}],
+      "settled":{"by":"human","outcome":"answered","at":2,"answers":[
+        {"questionId":"old-q","selectedOptionIds":["x"],"text":""}]}}""")
+    val current = JSONObject("""{"id":"new","objectiveId":"o","at":3,"reason":"Current",
+      "questions":[{"id":"q","previousAskId":"old","text":"Pick","multiSelect":false,
+        "options":[{"id":"new-y","label":"Y"},{"id":"new-x","label":"X","description":"Info"}]}]}""")
+    fun decode(vararg past: JSONObject): AttentionQuestion {
+      val json = """{"commodoreId":"owner","state":{"asks":[${past.joinToString()},$current]}}"""
+      return (AttentionWire.questions(json, "owner").single().payload as AttentionRequest.Payload.Ask).questions.single()
+    }
+    val q = decode(previous)
+    assertEquals(AttentionQuestion.Evidence(listOf("new-x"), 2, "Earlier"), q.evidence)
+    val draft = QuestionDraft()
+    draft.text["typed"] = "manual"
+    draft.selected["cleared"] = emptyList()
+    draft.fillPrevious(listOf(q, q.copy(id = "typed"), q.copy(id = "cleared")))
+    assertEquals(listOf("new-x"), draft.selected[q.id])
+    assertNull(draft.selected["typed"])
+    assertEquals(emptyList<String>(), draft.selected["cleared"])
+    val conflict = JSONObject(previous.toString()).put("id", "other")
+    conflict.getJSONObject("settled").getJSONArray("answers").getJSONObject(0)
+      .getJSONArray("selectedOptionIds").put(0, "y")
+    assertNull(decode(previous, conflict).evidence)
+    assertNull(decode(conflict).evidence)
+    conflict.getJSONObject("settled").put("by", "agent")
+    assertNotNull(decode(previous, conflict).evidence)
+    assertNull(decode(previous.put("objectiveId", "another")).evidence)
+    previous.put("objectiveId", "o")
+    previous.getJSONArray("questions").getJSONObject(0).getJSONArray("options")
+      .getJSONObject(0).put("description", "Changed")
+    assertNull(decode(previous).evidence)
+  }
 
   private class FakeClock(var now: Long = 1_000L) {
     operator fun invoke(): Long = now

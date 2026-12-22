@@ -2,10 +2,23 @@ package com.dotobokuri.fleet.nativeapp.attention
 
 import com.dotobokuri.fleet.nativeapp.data.CommodoreItem
 import com.dotobokuri.fleet.nativeapp.ui.home.HomeActiveObjectiveItem
+import java.time.Instant
+import java.time.ZoneId
+
+internal data class AttentionCountsSnapshot(
+  val total: Int,
+  val flowAttention: Int,
+  val approvalsOnly: Int,
+  val byOwnerId: Map<String, Int>,
+  val hasUrgent: Boolean,
+) {
+  fun moreTab(summaryVisible: Boolean) = if (summaryVisible) 0 else total
+}
 
 /** Window-local navigation and the existing login's submit callback. Never instantiate another store here. */
 internal class AttentionPorts(
   val rows: List<AttentionRow>,
+  val counts: AttentionCountsSnapshot,
   val openList: () -> Unit,
   val openRow: (AttentionRow) -> Unit,
   val decide: (AttentionSelection, AttentionDecision) -> Unit,
@@ -21,9 +34,12 @@ internal class AttentionProjection(
   private val owners = commodores.groupBy { it.id }.mapNotNull { (id, group) ->
     group.singleOrNull()?.let { id to it }
   }.toMap()
-  private val boards = objectives.groupBy { it.id }.mapNotNull { (id, group) ->
+  private val today = Instant.ofEpochMilli(now).atZone(ZoneId.systemDefault()).toLocalDate().toString()
+  private fun HomeActiveObjectiveItem.overdue() = dueDate != null && dueDate < today
+  private val allBoards = objectives.groupBy { it.id }.mapNotNull { (id, group) ->
     group.singleOrNull()?.takeIf { it.commodoreId in owners }?.let { id to it }
   }.toMap()
+  private val boards = allBoards.filterValues { !it.flowOnly }
   private val cards = state.entries.mapNotNull { entry ->
     val request = entry.request
     if (!state.isSessionValid || entry.selection.scope != state.scope || request.ownerId !in owners) return@mapNotNull null
@@ -48,8 +64,11 @@ internal class AttentionProjection(
         board.memberRoles + (board.id to if (english) "Commander" else "지휘관"),
     )
   }
+  val cardsByRow = cards.associateBy { it.selection.request.rowId }
   val entries = cards.filter { it.selection.request.kind != AttentionRequest.Kind.ASK }
   val questions = cards.filter { it.selection.request.kind == AttentionRequest.Kind.ASK }
+    .sortedWith(compareBy<AttentionCardEntry> { (it.selection.request.payload as AttentionRequest.Payload.Ask).at }
+      .thenBy { it.selection.request.id })
   val uses = entries.map { it.selection.request }.filter { it.kind == AttentionRequest.Kind.COMPUTER }
   private val feed = AttentionFeed(
     objectives = boards.values.map { board ->
@@ -60,24 +79,7 @@ internal class AttentionProjection(
     },
     uses = uses,
     approvals = entries.map { it.selection.request },
-    entries = boards.values.filter { it.needsReview }.map { board ->
-      val kindLabel = when (board.reviewKind) {
-        "followup" -> if (english) "Pick follow-up" else "후속 선택"
-        "criteria" -> if (english) "Approve criteria" else "기준 승인"
-        else -> if (english) "Review completion" else "완료 검토"
-      }
-      val summary = board.reviewReason?.takeIf { it.isNotBlank() } ?: kindLabel
-      AttentionFeedEntry(
-        entryId = "objectives",
-        itemId = board.id,
-        title = board.title,
-        detail = summary,
-        destination = AttentionDestination.Information(board.commodoreId, board.id),
-        ownerName = label(board.commodoreId) ?: board.commodoreName,
-        badgeLabel = kindLabel,
-        isReview = true,
-      )
-    } + questions.map { card ->
+    entries = questions.map { card ->
       val r = card.selection.request
       val ask = r.payload as? AttentionRequest.Payload.Ask
       val questionPreview = ask?.questions?.firstOrNull()?.text?.trim()?.takeIf { it.isNotEmpty() }
@@ -95,10 +97,49 @@ internal class AttentionProjection(
         badgeLabel = if (english) "Question" else "질문 답변",
         isReview = false,
       )
-    },
+    } + boards.values.filter { it.needsReview }
+      .sortedWith(compareByDescending<HomeActiveObjectiveItem> { it.hasPersonHold }
+        .thenByDescending { it.overdue() }
+        .thenBy { it.dueDate == null }
+        .thenBy { it.dueDate }
+        .thenByDescending { it.activityAt })
+      .map { board ->
+        val kindLabel = when (board.reviewKind) {
+          "followup" -> if (english) "Pick follow-up" else "후속 선택"
+          "criteria" -> if (english) "Approve criteria" else "기준 승인"
+          else -> if (english) "Review completion" else "완료 검토"
+        }
+        val summary = board.reviewReason?.takeIf { it.isNotBlank() } ?: kindLabel
+        AttentionFeedEntry(
+          entryId = "objectives",
+          itemId = board.id,
+          title = board.title,
+          detail = summary,
+          destination = AttentionDestination.Information(board.commodoreId, board.id),
+          ownerName = label(board.commodoreId) ?: board.commodoreName,
+          badgeLabel = kindLabel,
+          isReview = true,
+        )
+      },
   )
   val rows = feed.rows(now = now, english = english)
-  fun rowsFor(ownerId: String) = feed.rows(ownerId, now, english)
+  val counts: AttentionCountsSnapshot = run {
+    val owners = mutableMapOf<String, Int>()
+    var approvals = 0
+    var urgent = false
+    for (row in rows) {
+      if (row.destination == AttentionDestination.Approvals) approvals++
+      if (row.expiresAt != null) urgent = true
+      val id = row.ownerId ?: continue
+      val destination = row.destination
+      // A review still owned by the commodore belongs on Flow, not in their person-turn badge.
+      if (destination is AttentionDestination.Information && boards[destination.objectiveId]?.hasPersonHold != true) continue
+      owners[id] = owners.getOrDefault(id, 0) + 1
+    }
+    val triage = allBoards.values.count { it.needsReview || it.hasPersonHold || it.overdue() }
+    AttentionCountsSnapshot(rows.size, triage + questions.size, approvals, owners, urgent)
+  }
+  fun rowsFor(ownerId: String) = rows.filter { it.ownerId == ownerId }
   fun titleFor(request: AttentionRequest): String? {
     val payload = request.payload as? AttentionRequest.Payload.Computer ?: return null
     return boards[payload.objectiveId]?.takeIf { it.commodoreId == request.ownerId }?.title
