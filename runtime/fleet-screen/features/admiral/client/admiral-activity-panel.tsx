@@ -30,6 +30,7 @@ import {
   useAllObjectives,
 } from "../../objectives/client/objectives-state.js";
 import { KeyedAvatar } from "../../workspace/client/avatars.js";
+import { getContextRailState, setContextFlyout } from "../../workspace/client/conversation/context-rail/store.js";
 import { commanderObjectiveId, useClusterIndex } from "../../workspace/client/objective-clusters.js";
 import {
   ClusterRowProgressRing,
@@ -1122,12 +1123,9 @@ export function AdmiralActivityPanel({ language, embeddedOpen, onEmbeddedClose }
     outsidePolicy: "topmost",
     onDismiss: (reason, event) => {
       if (reason !== "escape") return;
-      const surface = embeddedSurfaceRef.current;
-      const blocking = document.querySelectorAll(
-        "[role='menu'], [role='dialog'], [role='listbox'], [aria-modal='true'], [data-popup-mode='modal'], [data-rail-overlay='true'], .context-rail-fly",
-      );
-      for (const el of blocking) {
-        if (surface && !el.contains(surface)) return;
+      if (getContextRailState().flyout !== null) {
+        setContextFlyout(null);
+        return;
       }
       if (event instanceof KeyboardEvent) {
         handleEscape(event);
