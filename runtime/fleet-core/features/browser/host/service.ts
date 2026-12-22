@@ -47,6 +47,7 @@ const SELECT_PROBE_TTL_MS = 30_000;
 const PRESENCE_MASK_DEBOUNCE_MS = 120;
 const PRESENCE_MASK_WHEEL_DEBOUNCE_MS = 150;
 const CONSOLE_RING = 500;
+const CONSOLE_TEXT_LIMIT = 2_000;
 const NETWORK_RING = 400;
 const BODY_LIMIT = 64 * 1024;
 const NETWORK_BODY_MAX_ENTRIES = 40;
@@ -588,6 +589,8 @@ interface Tab {
   observations: Map<string, BrowserObservationSnapshot>;
   /** A2: 가장 최근에 기록된 사용자 관측 ID(find 내부 preserveRefs 호출 제외). */
   lastObservationId?: string;
+  /** 마지막 에이전트 조작 시각(wait_for network_url_contains 직전 조작 이후 완료 요청 인식용). */
+  lastAgentActionAt?: number;
   /** backendDOMNodeId → 소속 프레임 id(동일 출처 iframe 대상의 격리 문맥 생성에 쓴다). */
   refFrames: Map<number, string>;
   /** A2: 사람 제어 반환 시 무효화된 이전 ref 집합 — 재관찰 전까지 쓰기/조작에 쓰면 browser_ref_stale_after_user_control 로 차단한다. */
@@ -1185,6 +1188,20 @@ export class BrowserService {
     this.syncSpaceTabBadges(op, space);
     this.emitState(op);
     return token;
+  }
+
+  recordAgentAction(objectiveId: string, tabId: string | null | undefined): void {
+    const op = this.objectiveRecords.get(objectiveId);
+    if (!op) return;
+    const tab = tabId ? op.tabs.get(tabId) : (op.activeTabId ? op.tabs.get(op.activeTabId) : undefined);
+    if (tab) tab.lastAgentActionAt = Date.now();
+  }
+
+  lastActionAt(objectiveId: string, tabId?: string | null): number | null {
+    const op = this.objectiveRecords.get(objectiveId);
+    if (!op) return null;
+    const tab = tabId ? op.tabs.get(tabId) : (op.activeTabId ? op.tabs.get(op.activeTabId) : undefined);
+    return tab?.lastAgentActionAt ?? null;
   }
 
   endActiveAction(objectiveId: string, caller: BrowserCaller, token: number): void {
@@ -4122,29 +4139,139 @@ export class BrowserService {
     return url;
   }
 
-  private async navigateTab(op: ObjectiveBrowser, tab: Tab, href: string): Promise<{ ok: boolean; error: string | null }> {
+  private async navigateTab(op: ObjectiveBrowser, tab: Tab, href: string): Promise<{ ok: boolean; error: string | null; status?: number | null; timedOut?: boolean }> {
     const client = await this.engineClient();
+    const navStartedAt = Date.now();
     tab.loading = true;
+    tab.lastAgentActionAt = navStartedAt;
     this.emitState(op);
+    let mainFrameId: string | null = tab.frameId;
+    let navLoaderId: string | null = null;
+    let mainRequestId: string | null = null;
+    let mainStatus: number | null = null;
+    let mainFailure: string | null = null;
+    let timedOut = false;
+    let settled = false;
+    let finishWait!: () => void;
     // 로드 중에 뜬 alert·confirm 은 load 를 멈춘다 — 그때는 기다리지 않고 대화상자 안내로 끝낸다.
+    // 하위 iframe 의 frameStoppedLoading 으로 조기 종료하지 않고 메인 프레임 기준으로 완료를 기다린다.
     const loaded = new Promise<void>((resolve) => {
-      const finish = (): void => { clearTimeout(timer); off(); resolve(); };
-      const off = client.on((event) => { if (event.sessionId === tab.sessionId && (event.method === "Page.loadEventFired" || event.method === "Page.frameStoppedLoading" || (event.method === "Page.javascriptDialogOpening" && this.deps.desktop.viewDialog(tab.sessionId)))) finish(); });
-      const timer = setTimeout(finish, 12_000);
+      finishWait = (): void => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        off();
+        resolve();
+      };
+      const matchesMainFrame = (frameId: unknown): boolean => {
+        if (typeof frameId !== "string" || !frameId) return false;
+        if (mainFrameId) return frameId === mainFrameId;
+        return !tab.frameId || frameId === tab.frameId;
+      };
+      const off = client.on((event) => {
+        if (event.sessionId !== tab.sessionId) return;
+        const p = event.params;
+        if (event.method === "Page.frameNavigated") {
+          const frame = p.frame as { id?: unknown; parentId?: unknown; loaderId?: unknown } | undefined;
+          if (frame && !frame.parentId) {
+            if (typeof frame.id === "string" && frame.id) {
+              mainFrameId = frame.id;
+              tab.frameId = frame.id;
+            }
+            if (typeof frame.loaderId === "string" && frame.loaderId && !navLoaderId) {
+              navLoaderId = frame.loaderId;
+            }
+          }
+          return;
+        }
+        if (event.method === "Network.requestWillBeSent") {
+          const isMainDoc = p.type === "Document"
+            && (
+              (navLoaderId !== null && p.loaderId === navLoaderId)
+              || (mainFrameId !== null && p.frameId === mainFrameId)
+              || (!mainFrameId && !p.frameId)
+            );
+          if (isMainDoc && typeof p.requestId === "string") {
+            mainRequestId = p.requestId;
+            if (typeof p.loaderId === "string" && p.loaderId && !navLoaderId) navLoaderId = p.loaderId;
+          }
+          return;
+        }
+        if (event.method === "Network.responseReceived") {
+          const isMainDoc = (mainRequestId !== null && p.requestId === mainRequestId)
+            || (p.type === "Document" && (
+              (navLoaderId !== null && p.loaderId === navLoaderId)
+              || (mainFrameId !== null && p.frameId === mainFrameId)
+            ));
+          const response = p.response as { status?: unknown } | undefined;
+          if (isMainDoc && typeof response?.status === "number") {
+            mainStatus = response.status;
+          }
+          return;
+        }
+        if (event.method === "Network.loadingFailed") {
+          const isMainDoc = (mainRequestId !== null && p.requestId === mainRequestId)
+            || (p.type === "Document" && (
+              (navLoaderId !== null && p.loaderId === navLoaderId)
+              || (mainFrameId !== null && p.frameId === mainFrameId)
+            ));
+          if (isMainDoc && typeof p.errorText === "string" && p.errorText && p.canceled !== true) {
+            mainFailure = p.errorText;
+          }
+          return;
+        }
+        if (event.method === "Page.loadEventFired") { finishWait(); return; }
+        if (event.method === "Page.navigatedWithinDocument" && matchesMainFrame(p.frameId)) { finishWait(); return; }
+        if (event.method === "Page.frameStoppedLoading") {
+          if (p.frameId === undefined ? !mainFrameId : (mainFrameId !== null && p.frameId === mainFrameId)) finishWait();
+          return;
+        }
+        if (event.method === "Page.javascriptDialogOpening" && this.deps.desktop.viewDialog(tab.sessionId)) finishWait();
+      });
+      const timer = setTimeout(() => { timedOut = true; finishWait(); }, 12_000);
     });
-    const result = await client.send<{ errorText?: string }>("Page.navigate", { url: href }, tab.sessionId);
-    if (result.errorText) { tab.loading = false; this.emitState(op); return { ok: false, error: result.errorText }; }
+    const result = await client.send<{ frameId?: string; loaderId?: string; errorText?: string }>("Page.navigate", { url: href }, tab.sessionId);
+    if (typeof result.frameId === "string" && result.frameId) {
+      mainFrameId = result.frameId;
+      if (!tab.frameId) tab.frameId = result.frameId;
+    }
+    if (typeof result.loaderId === "string" && result.loaderId) {
+      navLoaderId = result.loaderId;
+    }
+    if (result.errorText) { finishWait(); tab.loading = false; this.emitState(op); return { ok: false, error: result.errorText }; }
     await loaded;
     const dialog = this.deps.desktop.viewDialog(tab.sessionId);
     // 안내 문장은 호출한 쪽이 만든다 — 에이전트 도구는 탭 상태의 `dialog` 로 `pageDialogNotice` 를 쓴다.
     if (dialog) { tab.loading = false; this.emitState(op); return { ok: false, error: "page_dialog_open" }; }
     await this.refreshTab(client, tab);
-    tab.loading = false;
+    if (!timedOut) tab.loading = false;
     this.emitState(op);
+    if (mainStatus === null || mainFailure === null) {
+      const entries = [...tab.network.values()];
+      for (let i = entries.length - 1; i >= 0; i -= 1) {
+        const entry = entries[i]!;
+        if (entry.type !== "Document") continue;
+        if (entry.at < navStartedAt - 100) continue;
+        if (navLoaderId && entry.loaderId !== navLoaderId) continue;
+        if (mainFailure === null && entry.failed) mainFailure = entry.failed;
+        if (mainStatus === null && entry.status !== null) mainStatus = entry.status;
+        break;
+      }
+    }
+    if (mainFailure || tab.url.startsWith("chrome-error://")) {
+      tab.loading = false;
+      this.emitState(op);
+      return { ok: false, error: mainFailure ?? "net::ERR_FAILED", ...(mainStatus !== null ? { status: mainStatus } : {}) };
+    }
     if (this.isPresenceProbeEligible(op, tab)) {
       this.schedulePresenceMaskProbe(op, tab, { resetTimer: true });
     }
-    return { ok: true, error: null };
+    return {
+      ok: true,
+      error: null,
+      ...(mainStatus !== null ? { status: mainStatus } : {}),
+      ...(timedOut ? { timedOut: true } : {}),
+    };
   }
 
   private async runHistoryOrReloadNavigation(
@@ -4221,16 +4348,22 @@ export class BrowserService {
    * 탭을 이동한다. 사람은 tabId 가 없으면 띄운 탭을, 에이전트는 호출 계층이 정한 작업 탭을 준다. 대상 탭이 없으면 새 탭을 연다 —
    * 에이전트의 새 탭은 자기 스페이스에 열리고 작업 탭이 되며, 사람의 새 탭은 셸이 알려 준 스페이스(`spaceId`, 없으면 디폴트)에 열린다.
    */
-  async navigate(objectiveId: string, target: string, actor: "user" | "agent", tabId?: string | null, caller?: BrowserCaller, spaceId?: string): Promise<{ tab: BrowserTabState; ok: boolean; error: string | null }> {
+  async navigate(objectiveId: string, target: string, actor: "user" | "agent", tabId?: string | null, caller?: BrowserCaller, spaceId?: string): Promise<{ tab: BrowserTabState; ok: boolean; error: string | null; status?: number | null; timedOut?: boolean }> {
     const op = this.objectiveRecord(objectiveId);
     const existing = tabId ? this.tab(op, tabId) : actor === "user" && op.activeTabId ? op.tabs.get(op.activeTabId) ?? null : null;
     if (!existing && (target === "back" || target === "forward" || target === "reload")) throw new BrowserPolicyError("browser_tab_not_found", "No tab is open.");
     const tab = existing;
-    if (!tab) { const created = await this.createTab(objectiveId, target, actor, caller ? { caller } : spaceId ? { spaceId } : {}); return { tab: created, ok: true, error: null }; }
+    if (!tab) {
+      const url = this.admit(op, target, actor);
+      const created = await this.createTab(objectiveId, null, actor, caller ? { caller } : spaceId ? { spaceId } : {});
+      const createdTab = this.tab(op, created.id);
+      const outcome = await this.navigateTab(op, createdTab, url.href);
+      return { tab: this.tabState(op, this.tab(op, createdTab.id)), ...outcome };
+    }
     if (actor === "user") this.cancelRecordings((entry) => entry.tabId === tab.id);
     if (caller && this.writable(tab, caller)) { op.currentTabs.set(caller.participantId, tab.id); this.bindParticipant(op, caller); }
     const client = await this.engineClient();
-    let outcome: { ok: boolean; error: string | null } = { ok: true, error: null };
+    let outcome: { ok: boolean; error: string | null; status?: number | null; timedOut?: boolean } = { ok: true, error: null };
     if (target === "back" || target === "forward") {
       if (tab.historyNavigating) {
         return { tab: this.tabState(op, this.tab(op, tab.id)), ok: true, error: null };
@@ -4806,9 +4939,12 @@ export class BrowserService {
   private pushConsole(op: ObjectiveBrowser, tab: Tab, entry: ConsoleEntry): void {
     // 고칠 것 7: Electron 개발 모드 내부 보안 경고는 페이지 콘솔 로그를 오염시키므로 제외한다.
     if (/Electron Security Warning/i.test(entry.text) && (!entry.url || /^(?:node:electron|electron\/)/i.test(entry.url))) return;
-    tab.console.push(entry);
+    const normalized = entry.text.length > CONSOLE_TEXT_LIMIT
+      ? { ...entry, text: `${entry.text.slice(0, CONSOLE_TEXT_LIMIT)}…(truncated, ${entry.text.length} chars total)` }
+      : entry;
+    tab.console.push(normalized);
     if (tab.console.length > CONSOLE_RING) tab.console.splice(0, tab.console.length - CONSOLE_RING);
-    if (entry.level === "error") { tab.consoleErrors += 1; this.emitState(op); }
+    if (normalized.level === "error") { tab.consoleErrors += 1; this.emitState(op); }
   }
 
   // ---------- 뷰포트 ----------
@@ -5796,8 +5932,17 @@ export class BrowserService {
 
   async pageText(objectiveId: string, tabId?: string | null): Promise<string> {
     // A1: open Shadow DOM(예: MDN <mdn-code-example>) 및 동일 출처 <iframe>(재귀 중첩 포함) 콘텐츠까지 순회한다.
+    // A4: main/[role=main]을 우선하고 article이 2개 이상이면 문서 전체(body)를 읽으며, 표 셀(TD/TH) 사이에 탭 구분자를 넣는다.
     const { value } = await this.evaluate<string>(objectiveId, `(() => {
-      const root = document.querySelector('article, main, [role="main"]') ?? document.body;
+      const pickRoot = (doc) => {
+        if (!doc) return null;
+        const main = doc.querySelector('main, [role="main"]');
+        if (main) return main;
+        const articles = doc.querySelectorAll('article');
+        if (articles.length === 1) return articles[0];
+        return doc.body;
+      };
+      const root = pickRoot(document);
       if (!root) return "";
       const hasNested = (el) => {
         if (!el || el.nodeType !== 1) return false;
@@ -5835,7 +5980,7 @@ export class BrowserService {
           let frameDoc = null;
           try { frameDoc = el.contentDocument; } catch { frameDoc = null; }
           if (frameDoc) {
-            const frameRoot = frameDoc.querySelector('article, main, [role="main"]') || frameDoc.body;
+            const frameRoot = pickRoot(frameDoc);
             if (frameRoot) { parts.push("\\n"); visit(frameRoot, depth + 1); parts.push("\\n"); }
           }
           return;
@@ -5843,6 +5988,11 @@ export class BrowserService {
         if (el.tagName === "SLOT") {
           const assigned = el.assignedNodes ? el.assignedNodes({ flatten: true }) : [];
           if (assigned.length) { for (const n of assigned) visit(n, depth); return; }
+        }
+        const isCell = el.tagName === "TD" || el.tagName === "TH" || cs.display === "table-cell";
+        if (isCell && parts.length > 0) {
+          const prev = parts[parts.length - 1];
+          if (!prev.endsWith("\\n") && !prev.endsWith("\\t")) parts.push("\\t");
         }
         const isBlock = BLOCK.has(el.tagName) || cs.display === "block" || cs.display === "flex" || cs.display === "grid" || cs.display === "list-item" || cs.display === "table-row";
         if (isBlock) parts.push("\\n");
@@ -5863,7 +6013,7 @@ export class BrowserService {
     return text.length > TEXT_LIMIT ? `${text.slice(0, TEXT_LIMIT)}\n…(truncated)` : text;
   }
 
-  /** A1/A3: 메인 프레임과 동일 출처 <iframe>(재귀 중첩 포함)의 AX 트리를 하나로 병합하고, 교차 출처 <iframe>은 경계 메타(origin·rect)를 수집한다. */
+  /** A1/A3/A10: 메인 프레임과 동일 출처 <iframe>(재귀 중첩 포함)의 AX 트리를 병합하고, 교차 출처 <iframe>(OOPIF 포함)의 출처·위치 메타를 수집한다. */
   private async collectFullAXTree(client: CdpClient, tab: Tab): Promise<{
     nodes: AxNode[];
     crossOriginByBackend: ReadonlyMap<number, { readonly origin: string; readonly rect: { readonly x: number; readonly y: number; readonly width: number; readonly height: number } | null }>;
@@ -5879,9 +6029,9 @@ export class BrowserService {
     if (mainFrameId) {
       for (const node of nodes) if (node.backendDOMNodeId !== undefined) tab.refFrames.set(node.backendDOMNodeId, mainFrameId);
     }
-    if (!rootFrame?.childFrames?.length) return { nodes, crossOriginByBackend };
 
-    const originOf = (frame: { url?: string; securityOrigin?: string }): string | null => {
+    const originOf = (frame?: { url?: string; securityOrigin?: string }): string | null => {
+      if (!frame) return null;
       if (frame.securityOrigin && frame.securityOrigin !== "://" && frame.securityOrigin !== "null") return frame.securityOrigin;
       if (frame.url) {
         try {
@@ -5892,7 +6042,7 @@ export class BrowserService {
       return null;
     };
     const isInheritedFrame = (url?: string): boolean => !url || url === "about:blank" || url === "about:srcdoc";
-    const mainOrigin = originOf(rootFrame.frame);
+    const mainOrigin = originOf(rootFrame?.frame) ?? originOf({ url: tab.url });
 
     const sameOriginFrames: { id: string; parentFrameId: string }[] = [];
     const crossOriginFrames: { id: string; origin: string }[] = [];
@@ -5910,53 +6060,53 @@ export class BrowserService {
         walkFrames(child, depth + 1);
       }
     };
-    walkFrames(rootFrame, 0);
-    if (!sameOriginFrames.length && !crossOriginFrames.length) return { nodes, crossOriginByBackend };
+    if (rootFrame?.childFrames?.length) walkFrames(rootFrame, 0);
 
-    const byBackend = new Map<number, AxNode>();
-    for (const node of nodes) if (node.backendDOMNodeId !== undefined) byBackend.set(node.backendDOMNodeId, node);
-    const frameRootNodeId = new Map<string, string>();
-    const mainRoot = nodes.find((node) => !node.parentId) ?? nodes[0];
-    if (mainRoot) frameRootNodeId.set(rootFrame.frame.id, mainRoot.nodeId);
-    const byNodeId = new Map<string, AxNode>(nodes.map((node) => [node.nodeId, node]));
+    const sameOriginOwnerBackends = new Set<number>();
+    if (sameOriginFrames.length > 0 && rootFrame) {
+      const byBackend = new Map<number, AxNode>();
+      for (const node of nodes) if (node.backendDOMNodeId !== undefined) byBackend.set(node.backendDOMNodeId, node);
+      const frameRootNodeId = new Map<string, string>();
+      const mainRoot = nodes.find((node) => !node.parentId) ?? nodes[0];
+      if (mainRoot) frameRootNodeId.set(rootFrame.frame.id, mainRoot.nodeId);
+      const byNodeId = new Map<string, AxNode>(nodes.map((node) => [node.nodeId, node]));
 
-    for (const child of sameOriginFrames) {
-      const [childTree, owner] = await Promise.all([
-        client.send<{ nodes: AxNode[] }>("Accessibility.getFullAXTree", { frameId: child.id }, tab.sessionId).catch(() => null),
-        client.send<{ backendNodeId?: number }>("DOM.getFrameOwner", { frameId: child.id }, tab.sessionId).catch(() => null),
-      ]);
-      if (!childTree?.nodes?.length) continue;
-      const prefix = `${child.id}:`;
-      const prefixedNodes: AxNode[] = childTree.nodes.map((node) => ({
-        ...node,
-        nodeId: `${prefix}${node.nodeId}`,
-        ...(node.parentId ? { parentId: `${prefix}${node.parentId}` } : {}),
-        ...(node.childIds ? { childIds: node.childIds.map((cid) => `${prefix}${cid}`) } : {}),
-      }));
-      const childRoot = prefixedNodes.find((node) => !node.parentId) ?? prefixedNodes[0]!;
-      const attachTarget = (owner?.backendNodeId !== undefined ? byBackend.get(owner.backendNodeId) : undefined)
-        ?? (frameRootNodeId.get(child.parentFrameId) ? byNodeId.get(frameRootNodeId.get(child.parentFrameId)!) : undefined)
-        ?? mainRoot;
-      if (attachTarget) {
-        childRoot.parentId = attachTarget.nodeId;
-        attachTarget.childIds = [...(attachTarget.childIds ?? []), childRoot.nodeId];
-      }
-      frameRootNodeId.set(child.id, childRoot.nodeId);
-      for (const node of prefixedNodes) {
-        nodes.push(node);
-        byNodeId.set(node.nodeId, node);
-        if (node.backendDOMNodeId !== undefined) {
-          byBackend.set(node.backendDOMNodeId, node);
-          tab.refFrames.set(node.backendDOMNodeId, child.id);
+      for (const child of sameOriginFrames) {
+        const [childTree, owner] = await Promise.all([
+          client.send<{ nodes: AxNode[] }>("Accessibility.getFullAXTree", { frameId: child.id }, tab.sessionId).catch(() => null),
+          client.send<{ backendNodeId?: number }>("DOM.getFrameOwner", { frameId: child.id }, tab.sessionId).catch(() => null),
+        ]);
+        if (owner?.backendNodeId !== undefined) sameOriginOwnerBackends.add(owner.backendNodeId);
+        if (!childTree?.nodes?.length) continue;
+        const prefix = `${child.id}:`;
+        const prefixedNodes: AxNode[] = childTree.nodes.map((node) => ({
+          ...node,
+          nodeId: `${prefix}${node.nodeId}`,
+          ...(node.parentId ? { parentId: `${prefix}${node.parentId}` } : {}),
+          ...(node.childIds ? { childIds: node.childIds.map((cid) => `${prefix}${cid}`) } : {}),
+        }));
+        const childRoot = prefixedNodes.find((node) => !node.parentId) ?? prefixedNodes[0]!;
+        const attachTarget = (owner?.backendNodeId !== undefined ? byBackend.get(owner.backendNodeId) : undefined)
+          ?? (frameRootNodeId.get(child.parentFrameId) ? byNodeId.get(frameRootNodeId.get(child.parentFrameId)!) : undefined)
+          ?? mainRoot;
+        if (attachTarget) {
+          childRoot.parentId = attachTarget.nodeId;
+          attachTarget.childIds = [...(attachTarget.childIds ?? []), childRoot.nodeId];
+        }
+        frameRootNodeId.set(child.id, childRoot.nodeId);
+        for (const node of prefixedNodes) {
+          nodes.push(node);
+          byNodeId.set(node.nodeId, node);
+          if (node.backendDOMNodeId !== undefined) {
+            byBackend.set(node.backendDOMNodeId, node);
+            tab.refFrames.set(node.backendDOMNodeId, child.id);
+          }
         }
       }
     }
 
-    for (const child of crossOriginFrames) {
-      const owner = await client.send<{ backendNodeId?: number }>("DOM.getFrameOwner", { frameId: child.id }, tab.sessionId).catch(() => null);
-      if (owner?.backendNodeId === undefined) continue;
-      let rect: { readonly x: number; readonly y: number; readonly width: number; readonly height: number } | null = null;
-      const box = await client.send<{ model?: { border?: number[]; content?: number[] } }>("DOM.getBoxModel", { backendNodeId: owner.backendNodeId }, tab.sessionId).catch(() => null);
+    const readBoxRect = async (backendNodeId: number): Promise<{ readonly x: number; readonly y: number; readonly width: number; readonly height: number } | null> => {
+      const box = await client.send<{ model?: { border?: number[]; content?: number[] } }>("DOM.getBoxModel", { backendNodeId }, tab.sessionId).catch(() => null);
       const q = box?.model?.border ?? box?.model?.content;
       if (Array.isArray(q) && q.length >= 8) {
         const xs = [q[0]!, q[2]!, q[4]!, q[6]!];
@@ -5965,9 +6115,120 @@ export class BrowserService {
         const y = Math.round(Math.min(...ys));
         const width = Math.max(0, Math.round(Math.max(...xs) - Math.min(...xs)));
         const height = Math.max(0, Math.round(Math.max(...ys) - Math.min(...ys)));
-        if (width > 0 || height > 0) rect = { x, y, width, height };
+        if (width > 0 || height > 0) return { x, y, width, height };
       }
+      return null;
+    };
+
+    for (const child of crossOriginFrames) {
+      const owner = await client.send<{ backendNodeId?: number }>("DOM.getFrameOwner", { frameId: child.id }, tab.sessionId).catch(() => null);
+      if (owner?.backendNodeId === undefined) continue;
+      const rect = await readBoxRect(owner.backendNodeId);
       crossOriginByBackend.set(owner.backendNodeId, { origin: child.origin, rect });
+    }
+
+    // A10: Chromium Site Isolation 환경에서 교차 출처 OOPIF는 Page.getFrameTree의 childFrames에 나타나지 않는다.
+    // AX 트리의 미병합 Iframe 노드를 DOM으로 직접 확인해 출처와 뷰포트 위치를 수집한다.
+    const unattachedIframes: number[] = [];
+    for (const node of nodes) {
+      if (crossOriginByBackend.size + unattachedIframes.length >= 32) break;
+      if (node.ignored) continue;
+      const role = (node.role?.value ?? "").toLowerCase();
+      if (role !== "iframe" && role !== "iframepresentational") continue;
+      const backendNodeId = node.backendDOMNodeId;
+      if (backendNodeId === undefined) continue;
+      if (sameOriginOwnerBackends.has(backendNodeId) || crossOriginByBackend.has(backendNodeId)) continue;
+      if (!unattachedIframes.includes(backendNodeId)) unattachedIframes.push(backendNodeId);
+    }
+
+    for (const backendNodeId of unattachedIframes) {
+      let inspected: {
+        accessible: boolean;
+        opaqueSandbox: boolean;
+        srcOrigin: string | null;
+        rawSrc: string;
+        rect: { x: number; y: number; width: number; height: number } | null;
+      } | null = null;
+      const resolved = await client.send<{ object?: { objectId?: string } }>("DOM.resolveNode", { backendNodeId }, tab.sessionId).catch(() => null);
+      const objectId = resolved?.object?.objectId;
+      if (objectId) {
+        try {
+          const info = await client.send<{ result?: { value?: typeof inspected } }>("Runtime.callFunctionOn", {
+            objectId,
+            returnByValue: true,
+            functionDeclaration: `function() {
+              const el = this;
+              if (!el || (el.tagName !== "IFRAME" && el.tagName !== "FRAME")) return null;
+              const rawSrc = el.getAttribute("src") || el.src || "";
+              const sandbox = el.getAttribute("sandbox");
+              const opaqueSandbox = sandbox !== null && !sandbox.split(/\\s+/).includes("allow-same-origin");
+              let accessible = false;
+              try { accessible = Boolean(el.contentDocument); } catch { accessible = false; }
+              let srcOrigin = null;
+              const trimmed = rawSrc.trim();
+              if (trimmed && !/^(about:|javascript:|data:)/i.test(trimmed)) {
+                try {
+                  const parsed = new URL(trimmed, (el.ownerDocument && el.ownerDocument.baseURI) || location.href);
+                  if (parsed.origin && parsed.origin !== "null") srcOrigin = parsed.origin;
+                } catch { /* ignore */ }
+              }
+              let rect = null;
+              if (el.getBoundingClientRect) {
+                const r = el.getBoundingClientRect();
+                let ox = 0;
+                let oy = 0;
+                try {
+                  let win = el.ownerDocument && el.ownerDocument.defaultView;
+                  while (win && win !== window.top && win.frameElement) {
+                    const fr = win.frameElement.getBoundingClientRect();
+                    ox += fr.left;
+                    oy += fr.top;
+                    win = win.parent;
+                  }
+                } catch { /* ignore */ }
+                if (r.width > 0 || r.height > 0) {
+                  rect = { x: Math.round(r.left + ox), y: Math.round(r.top + oy), width: Math.round(r.width), height: Math.round(r.height) };
+                }
+              }
+              return { accessible, opaqueSandbox, srcOrigin, rawSrc: trimmed.slice(0, 200), rect };
+            }`,
+          }, tab.sessionId).catch(() => null);
+          inspected = info?.result?.value ?? null;
+        } finally {
+          void client.send("Runtime.releaseObject", { objectId }, tab.sessionId).catch(() => undefined);
+        }
+      } else {
+        const described = await client.send<{ node?: { attributes?: string[] } }>("DOM.describeNode", { backendNodeId }, tab.sessionId).catch(() => null);
+        const attrs = described?.node?.attributes;
+        if (Array.isArray(attrs)) {
+          let rawSrc = "";
+          let sandbox: string | null = null;
+          for (let i = 0; i + 1 < attrs.length; i += 2) {
+            const k = attrs[i]?.toLowerCase();
+            if (k === "src") rawSrc = attrs[i + 1] ?? "";
+            else if (k === "sandbox") sandbox = attrs[i + 1] ?? "";
+          }
+          const opaqueSandbox = sandbox !== null && !sandbox.split(/\s+/).includes("allow-same-origin");
+          let srcOrigin: string | null = null;
+          const trimmed = rawSrc.trim();
+          if (trimmed && !/^(about:|javascript:|data:)/i.test(trimmed)) {
+            try {
+              const parsed = new URL(trimmed, tab.url || undefined);
+              if (parsed.origin && parsed.origin !== "null") srcOrigin = parsed.origin;
+            } catch { /* ignore */ }
+          }
+          const rect = await readBoxRect(backendNodeId);
+          inspected = { accessible: false, opaqueSandbox, srcOrigin, rawSrc: trimmed.slice(0, 200), rect };
+        }
+      }
+      if (!inspected) continue;
+      const isCrossOrigin = inspected.opaqueSandbox
+        || (inspected.srcOrigin !== null && mainOrigin !== null && inspected.srcOrigin !== mainOrigin)
+        || (!inspected.accessible && inspected.rawSrc !== "" && !/^(about:|javascript:|data:)/i.test(inspected.rawSrc));
+      if (!isCrossOrigin) continue;
+      const origin = (inspected.opaqueSandbox ? "null" : (inspected.srcOrigin ?? "null")).slice(0, 200);
+      const rect = inspected.rect ?? await readBoxRect(backendNodeId);
+      crossOriginByBackend.set(backendNodeId, { origin, rect });
     }
     return { nodes, crossOriginByBackend };
   }
@@ -6054,6 +6315,7 @@ export class BrowserService {
       maxDepth?: number;
       within?: BrowserTarget;
       preserveRefs?: boolean;
+      deferRefs?: boolean;
       since?: string;
       delta?: boolean;
     } = {},
@@ -6071,6 +6333,7 @@ export class BrowserService {
     textChanges?: readonly string[];
     fallback?: "full";
     fallbackReason?: string;
+    commitRefs?: (refs: ReadonlySet<string>) => void;
   }> {
     const op = this.objectiveRecord(objectiveId);
     const tab = this.tab(op, options.tabId);
@@ -6226,7 +6489,7 @@ export class BrowserService {
         }).map((prop) => `${prop.name}=${String(prop.value?.value)}`);
         const rowTagForInteractive = rowCtx && (!trimmedName || !trimmedName.includes(rowCtx)) ? ` row="${rowCtx.replace(/"/g, '\\"')}"` : "";
         const crossOriginTag = crossOrigin
-          ? ` [cross-origin origin="${crossOrigin.origin.replace(/"/g, '\\"')}"${crossOrigin.rect ? ` rect=${crossOrigin.rect.x},${crossOrigin.rect.y},${crossOrigin.rect.width}x${crossOrigin.rect.height}` : ""}; use handoff for user input]`
+          ? ` [cross-origin origin="${crossOrigin.origin.replace(/"/g, '\\"')}"${crossOrigin.rect ? ` rect=${crossOrigin.rect.x},${crossOrigin.rect.y},${crossOrigin.rect.width}x${crossOrigin.rect.height}` : ""}; use coordinate click/type via computer or handoff for user input]`
           : "";
         const displayName = rawName || liveMsg;
         const suffix = `${ref ? ` [${ref}]` : ""}${value !== undefined && value !== "" ? ` value="${String(value).slice(0, 120)}"` : ""}${props.length ? ` {${props.join(", ")}}` : ""}${crossOriginTag}`;
@@ -6421,9 +6684,20 @@ export class BrowserService {
       }
     }
 
-    for (const entry of entries) {
-      if (entry.ref && entry.backendNodeId !== null) {
-        this.rememberRef(tab, entry.ref, entry.backendNodeId, entry.meta);
+    let commitRefs: ((refs: ReadonlySet<string>) => void) | undefined;
+    if (options.deferRefs) {
+      commitRefs = (allowedRefs: ReadonlySet<string>) => {
+        for (const entry of entries) {
+          if (entry.ref && entry.backendNodeId !== null && allowedRefs.has(entry.ref)) {
+            this.rememberRef(tab, entry.ref, entry.backendNodeId, entry.meta);
+          }
+        }
+      };
+    } else {
+      for (const entry of entries) {
+        if (entry.ref && entry.backendNodeId !== null) {
+          this.rememberRef(tab, entry.ref, entry.backendNodeId, entry.meta);
+        }
       }
     }
     if (!options.preserveRefs) this.rememberObservation(tab, snapshot, interactiveFullLength);
@@ -6447,6 +6721,7 @@ export class BrowserService {
       observationId,
       ...(hint ? { hint } : {}),
       ...(fallbackReason ? { fallback: "full" as const, fallbackReason, ...(requestedSince ? { since: requestedSince } : {}) } : {}),
+      ...(commitRefs ? { commitRefs } : {}),
     };
   }
 
@@ -6742,18 +7017,34 @@ export class BrowserService {
     }));
   }
 
-  async elementState(objectiveId: string, ref: string, attributes: string[] = [], tabId?: string | null): Promise<BrowserElementState> {
+  async elementState(
+    objectiveId: string,
+    ref: string,
+    attributes: string[] = [],
+    tabId?: string | null,
+    textCheck?: { readonly text?: string; readonly textContains?: string },
+  ): Promise<BrowserElementState> {
     const tab = this.tab(this.objectiveRecord(objectiveId), tabId), client = await this.engineClient();
     const { objectId } = await this.resolveRef(client, tab, ref);
     let result: { result: { value?: BrowserElementState } };
     try {
-      result = await client.send<{ result: { value?: BrowserElementState } }>("Runtime.callFunctionOn", { objectId, arguments: [{ value: attributes.slice(0, 20) }], returnByValue: true, functionDeclaration: `function(attrs){
+      result = await client.send<{ result: { value?: BrowserElementState } }>("Runtime.callFunctionOn", {
+        objectId,
+        arguments: [
+          { value: attributes.slice(0, 20) },
+          { value: textCheck?.text ?? null },
+          { value: textCheck?.textContains ?? null },
+        ],
+        returnByValue: true,
+        functionDeclaration: `function(attrs, matchText, matchTextContains){
       const el=this, r=el.getBoundingClientRect(), style=((el.ownerDocument&&el.ownerDocument.defaultView)||window).getComputedStyle(el);
       const tag=el.tagName.toLowerCase();
       const inputType=(el.type||'').toLowerCase();
       const editable=Boolean((el.isContentEditable||tag==='textarea'||(tag==='input'&&!['checkbox','radio','file','button','submit','reset','image','hidden'].includes(inputType)))&&!el.readOnly);
-      return {tag, type:el.type||null, editable, connected:el.isConnected, visible:el.isConnected&&r.width>0&&r.height>0&&style.visibility!=='hidden'&&style.display!=='none', enabled:!(el.matches(':disabled')||el.closest('[inert],[aria-disabled="true"]')), checked:typeof el.checked==='boolean'?el.checked:el.getAttribute('aria-checked')===null?null:el.getAttribute('aria-checked')==='true', value:el.type==='password'?null:typeof el.value==='string'?el.value:null, text:(el.innerText||'').slice(0,2000), attributes:Object.fromEntries(attrs.map(a=>[a,el.type==='password'&&a==='value'?null:el.getAttribute(a)]))};
-    }` }, tab.sessionId);
+      const fullText=el.innerText||'';
+      return {tag, type:el.type||null, editable, connected:el.isConnected, visible:el.isConnected&&r.width>0&&r.height>0&&style.visibility!=='hidden'&&style.display!=='none', enabled:!(el.matches(':disabled')||el.closest('[inert],[aria-disabled="true"]')), checked:typeof el.checked==='boolean'?el.checked:el.getAttribute('aria-checked')===null?null:el.getAttribute('aria-checked')==='true', value:el.type==='password'?null:typeof el.value==='string'?el.value:null, text:fullText.slice(0,2000), attributes:Object.fromEntries(attrs.map(a=>[a,el.type==='password'&&a==='value'?null:el.getAttribute(a)])), ...(matchText!==null?{textMatches:fullText.trim()===matchText.trim()}:{}), ...(matchTextContains!==null?{textContainsMatches:fullText.includes(matchTextContains)}:{})};
+    }`,
+      }, tab.sessionId);
     } finally {
       void client.send("Runtime.releaseObject", { objectId }, tab.sessionId).catch(() => undefined);
     }
@@ -6915,12 +7206,81 @@ export class BrowserService {
         pt = { x: Math.round(vx), y: Math.round(vy) };
       }
       const fire = () => { el.dispatchEvent(new Event('input', {bubbles:true})); el.dispatchEvent(new Event('change', {bubbles:true})); };
-      if (tag === 'select') { const opt = Array.from(el.options).find(o => o.value === String(v) || o.text === String(v)); if (!opt) return { status: 'option not found', ...pt }; el.value = opt.value; fire(); return { status: 'selected ' + opt.text, ...pt }; }
+      if (tag === 'select') {
+        const options = Array.from(el.options);
+        const opt = options.find(o => o.value === String(v) || o.text === String(v));
+        if (!opt) {
+          const preview = [];
+          let totalChars = 0;
+          for (const o of options.slice(0, 20)) {
+            const label = String(o.text || '').trim().slice(0, 60);
+            const val = String(o.value ?? '').slice(0, 60);
+            const entry = label && val && label !== val ? JSON.stringify(label) + ' (value=' + JSON.stringify(val) + ')' : JSON.stringify(label || val);
+            if (preview.length > 0 && totalChars + entry.length > 400) break;
+            preview.push(entry);
+            totalChars += entry.length;
+          }
+          const omitted = options.length - preview.length;
+          const avail = options.length
+            ? ' Available options: ' + preview.join(', ') + (omitted > 0 ? ', ... (+' + omitted + ' more)' : '') + '.'
+            : ' Select has no options.';
+          return { status: 'option not found: ' + JSON.stringify(String(v)) + '.' + avail, invalid: true, ...pt };
+        }
+        el.value = opt.value; fire(); return { status: 'selected ' + opt.text, ...pt };
+      }
       if (tag === 'input' && el.type === 'file') { return { status: 'file input cannot be set with form_input; use act(action: "upload")', invalid: true, ...pt }; }
       if (tag === 'input' && (el.type === 'checkbox' || el.type === 'radio')) { const next = typeof v === 'boolean' ? v : String(v) === 'true'; if (el.checked !== next) { el.click(); } return { status: (el.checked ? 'checked' : 'unchecked'), ...pt }; }
-      if (tag === 'input' || tag === 'textarea') { const win = (el.ownerDocument && el.ownerDocument.defaultView) || window; const proto = tag === 'input' ? win.HTMLInputElement.prototype : win.HTMLTextAreaElement.prototype; const setter = Object.getOwnPropertyDescriptor(proto, 'value').set; el.focus(); setter.call(el, String(v)); fire(); return { status: 'set', ...pt }; }
+      if (tag === 'input' || tag === 'textarea') {
+        const win = (el.ownerDocument && el.ownerDocument.defaultView) || window;
+        const proto = tag === 'input' ? win.HTMLInputElement.prototype : win.HTMLTextAreaElement.prototype;
+        const setter = Object.getOwnPropertyDescriptor(proto, 'value').set;
+        const wanted = String(v);
+        const inputType = tag === 'input' ? String(el.type || 'text').toLowerCase() : 'textarea';
+        el.focus();
+        setter.call(el, wanted);
+        const afterSet = String(el.value ?? '');
+        const strictTypes = new Set(['date', 'time', 'datetime-local', 'month', 'week', 'number', 'color', 'range']);
+        const normalizeTimePart = (t) => {
+          const m = /^(\\d{2}:\\d{2})(?::(\\d{2})(?:\\.(\\d{1,3}))?)?$/.exec(t);
+          if (!m) return t;
+          const hm = m[1];
+          const sec = m[2] ?? '00';
+          const ms = (m[3] ?? '').replace(/0+$/, '');
+          if (ms) return hm + ':' + sec + '.' + ms;
+          return sec === '00' ? hm : hm + ':' + sec;
+        };
+        const matchesStrictValue = (type, rawWanted, rawAfter) => {
+          if (rawAfter === rawWanted) return true;
+          if (type === 'color') return rawAfter.toLowerCase() === rawWanted.toLowerCase();
+          if (type === 'time') return normalizeTimePart(rawAfter) === normalizeTimePart(rawWanted);
+          if (type === 'datetime-local') {
+            const normDt = (s) => {
+              const m = /^(\\d{4,}-\\d{2}-\\d{2})[T ](\\d{2}:\\d{2}(?::\\d{2}(?:\\.\\d{1,3})?)?)$/.exec(s);
+              return m ? m[1] + 'T' + normalizeTimePart(m[2]) : s;
+            };
+            return normDt(rawAfter) === normDt(rawWanted);
+          }
+          if (type === 'number' || type === 'range') {
+            const w = rawWanted.trim();
+            if (!w || !rawAfter) return false;
+            const nw = Number(w);
+            const na = Number(rawAfter);
+            return Number.isFinite(nw) && Number.isFinite(na) && nw === na;
+          }
+          return false;
+        };
+        if ((wanted !== '' && afterSet === '') || (strictTypes.has(inputType) && !matchesStrictValue(inputType, wanted, afterSet))) {
+          return { status: 'value ' + JSON.stringify(wanted) + ' was rejected by <' + tag + (tag === 'input' ? ' type="' + inputType + '"' : '') + '> (actual value: ' + JSON.stringify(afterSet) + ')', invalid: true, ...pt };
+        }
+        fire();
+        const afterFire = String(el.value ?? '');
+        if (wanted !== '' && afterFire === '') {
+          return { status: 'value ' + JSON.stringify(wanted) + ' was cleared after input on <' + tag + (tag === 'input' ? ' type="' + inputType + '"' : '') + '>', invalid: true, ...pt };
+        }
+        return { status: 'set', ...pt };
+      }
       if (el.isContentEditable) { el.focus(); el.textContent = String(v); fire(); return { status: 'set', ...pt }; }
-      return { status: 'element is not a form control', ...pt };
+      return { status: 'element is not a form control', invalid: true, ...pt };
     }` }, tab.sessionId);
     } finally {
       void client.send("Runtime.releaseObject", { objectId }, tab.sessionId).catch(() => undefined);
@@ -7595,12 +7955,10 @@ const matchingRowsForCells = (wanted) => {
   return matched;
 };`;
 
-/** ref 클릭 직전 — 가운데 점이 자신(또는 자손)인지, disabled 인지. 동일 출처 iframe 안의 요소는 최상위 뷰포트 좌표로 변환하고 프레임 가림도 함께 검사한다. */
+/** ref 클릭 직전 — getClientRects() 유효 사각형 중심과 연결된 <label>을 순차 탐색해 가려지지 않은 점을 찾는다. 동일 출처 iframe 안의 요소는 최상위 뷰포트 좌표로 변환하고 프레임 가림도 함께 검사한다. */
 const HIT_TEST_FUNCTION = `function () {
   const el = this.nodeType === 3 ? this.parentElement : this;
   if (!el || !el.getBoundingClientRect) return { ok: false, reason: 'not_visible', x: 0, y: 0, disabled: false, hit: null };
-  const r = el.getBoundingClientRect();
-  if (r.width < 1 || r.height < 1) return { ok: false, reason: 'not_visible', x: 0, y: 0, disabled: false, hit: null };
   const desc = (node) => {
     if (!node || !node.tagName) return null;
     const id = node.id || null;
@@ -7611,53 +7969,116 @@ const HIT_TEST_FUNCTION = `function () {
     return { tag: node.tagName.toLowerCase(), id, text, disabled, selector };
   };
   const disabled = !!(el.disabled || el.getAttribute?.('aria-disabled') === 'true' || el.closest?.('[disabled], [aria-disabled="true"]'));
-  const localX = r.left + r.width / 2, localY = r.top + r.height / 2;
-  const doc = el.ownerDocument || document;
-  let top = doc.elementFromPoint(localX, localY);
-  // 바깥 문서의 가림 판정을 보존하며 대상의 shadow root 경로만 따라간다(닫힌 root 포함).
-  const roots = [];
-  for (let root = el.getRootNode(); root && root.host; root = root.host.getRootNode()) roots.unshift(root);
-  for (const root of roots) {
-    if (top !== root.host) break;
-    top = root.elementFromPoint(localX, localY);
-  }
-  let x = localX, y = localY;
-  let curWin = doc.defaultView || window;
-  while (curWin && curWin !== window.top) {
-    let frameEl = null;
-    try { frameEl = curWin.frameElement; } catch { break; }
-    if (!frameEl) break;
-    const fr = frameEl.getBoundingClientRect();
-    x += fr.left + (frameEl.clientLeft || 0);
-    y += fr.top + (frameEl.clientTop || 0);
-    const pDoc = frameEl.ownerDocument;
-    if (pDoc) {
-      let pTop = pDoc.elementFromPoint(x, y);
-      const pRoots = [];
-      for (let root = frameEl.getRootNode(); root && root.host; root = root.host.getRootNode()) pRoots.unshift(root);
-      for (const root of pRoots) { if (pTop !== root.host) break; pTop = root.elementFromPoint(x, y); }
-      if (!pTop || (pTop !== frameEl && !frameEl.contains(pTop))) {
-        const rect = { x: Math.round(x - r.width / 2), y: Math.round(y - r.height / 2), width: Math.round(r.width), height: Math.round(r.height) };
-        return { ok: false, reason: 'occluded', x, y, rect, disabled, hit: desc(pTop) };
+  const tag = el.tagName ? el.tagName.toLowerCase() : '';
+  const associatedLabels = [];
+  if (tag === 'input') {
+    if (el.labels && el.labels.length) {
+      for (const lbl of el.labels) {
+        if (lbl && lbl.isConnected && !associatedLabels.includes(lbl)) associatedLabels.push(lbl);
       }
     }
-    curWin = curWin.parent;
+    const enclosing = el.closest ? el.closest('label') : null;
+    if (enclosing && enclosing.isConnected && !associatedLabels.includes(enclosing) && (!enclosing.control || enclosing.control === el)) {
+      associatedLabels.push(enclosing);
+    }
   }
+  const isAssociatedLabelHit = (node) => {
+    if (!node || !associatedLabels.length) return false;
+    for (const lbl of associatedLabels) {
+      if (lbl === node || lbl.contains(node)) {
+        let cur = node;
+        while (cur && cur !== lbl) {
+          const t = cur.tagName ? cur.tagName.toLowerCase() : '';
+          if (cur !== el && (t === 'a' || t === 'button' || t === 'select' || t === 'textarea' || t === 'input')) return false;
+          cur = cur.parentElement;
+        }
+        return true;
+      }
+    }
+    return false;
+  };
+  const candidates = [];
+  const seenPoints = new Set();
+  const pushRect = (rect) => {
+    if (!rect || rect.width < 1 || rect.height < 1) return;
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+    const key = Math.round(cx * 2) + ',' + Math.round(cy * 2);
+    if (seenPoints.has(key)) return;
+    seenPoints.add(key);
+    candidates.push({ localX: cx, localY: cy, width: rect.width, height: rect.height });
+  };
+  const collectRects = (node) => {
+    if (node.getClientRects) {
+      for (const cr of node.getClientRects()) pushRect(cr);
+    }
+    if (node.getBoundingClientRect) pushRect(node.getBoundingClientRect());
+  };
+  collectRects(el);
+  for (const lbl of associatedLabels) collectRects(lbl);
+  if (!candidates.length) return { ok: false, reason: 'not_visible', x: 0, y: 0, disabled, hit: null };
+  const doc = el.ownerDocument || document;
+  const roots = [];
+  for (let root = el.getRootNode(); root && root.host; root = root.host.getRootNode()) roots.unshift(root);
   const vv = window.visualViewport;
   const vvScale = vv && Number.isFinite(vv.scale) && vv.scale > 0 ? vv.scale : 1;
   const vvLeft = vv && Number.isFinite(vv.offsetLeft) ? vv.offsetLeft : 0;
   const vvTop = vv && Number.isFinite(vv.offsetTop) ? vv.offsetTop : 0;
-  // Chromium Input.dispatchMouseEvent 는 시각 뷰포트 CSS 좌표에 page_scale_factor 를 자체 적용한다.
-  // 여기서 visualViewport.scale 을 다시 곱하면 모바일 자동 축소(<1)와 핀치 줌(>1) 모두 오클릭된다.
-  const vx = x - vvLeft;
-  const vy = y - vvTop;
-  const rect = { x: Math.round(x - r.width / 2 - vvLeft), y: Math.round(y - r.height / 2 - vvTop), width: Math.round(r.width), height: Math.round(r.height) };
-  if (!top) return { ok: false, reason: 'no_hit', x: vx, y: vy, scale: vvScale, rect, disabled, hit: null };
-  const within = el === top || el.contains(top);
-  const hit = desc(top);
-  if (!within) return { ok: false, reason: 'occluded', x: vx, y: vy, scale: vvScale, rect, disabled, hit };
-  if (disabled) return { ok: false, reason: 'disabled', x: vx, y: vy, scale: vvScale, rect, disabled: true, hit };
-  return { ok: true, x: vx, y: vy, scale: vvScale, rect, disabled: false, hit };
+  let firstFailure = null;
+  for (const cand of candidates) {
+    let top = doc.elementFromPoint(cand.localX, cand.localY);
+    // 바깥 문서의 가림 판정을 보존하며 대상의 shadow root 경로만 따라간다(닫힌 root 포함).
+    for (const root of roots) {
+      if (top !== root.host) break;
+      top = root.elementFromPoint(cand.localX, cand.localY);
+    }
+    let x = cand.localX, y = cand.localY;
+    let curWin = doc.defaultView || window;
+    let frameFailure = null;
+    while (curWin && curWin !== window.top) {
+      let frameEl = null;
+      try { frameEl = curWin.frameElement; } catch { break; }
+      if (!frameEl) break;
+      const fr = frameEl.getBoundingClientRect();
+      x += fr.left + (frameEl.clientLeft || 0);
+      y += fr.top + (frameEl.clientTop || 0);
+      const pDoc = frameEl.ownerDocument;
+      if (pDoc) {
+        let pTop = pDoc.elementFromPoint(x, y);
+        const pRoots = [];
+        for (let root = frameEl.getRootNode(); root && root.host; root = root.host.getRootNode()) pRoots.unshift(root);
+        for (const root of pRoots) { if (pTop !== root.host) break; pTop = root.elementFromPoint(x, y); }
+        if (!pTop || (pTop !== frameEl && !frameEl.contains(pTop))) {
+          const rect = { x: Math.round(x - cand.width / 2), y: Math.round(y - cand.height / 2), width: Math.round(cand.width), height: Math.round(cand.height) };
+          frameFailure = { ok: false, reason: 'occluded', x, y, rect, disabled, hit: desc(pTop) };
+          break;
+        }
+      }
+      curWin = curWin.parent;
+    }
+    if (frameFailure) {
+      if (!firstFailure) firstFailure = frameFailure;
+      continue;
+    }
+    // Chromium Input.dispatchMouseEvent 는 시각 뷰포트 CSS 좌표에 page_scale_factor 를 자체 적용한다.
+    // 여기서 visualViewport.scale 을 다시 곱하면 모바일 자동 축소(<1)와 핀치 줌(>1) 모두 오클릭된다.
+    const vx = x - vvLeft;
+    const vy = y - vvTop;
+    const rect = { x: Math.round(x - cand.width / 2 - vvLeft), y: Math.round(y - cand.height / 2 - vvTop), width: Math.round(cand.width), height: Math.round(cand.height) };
+    if (!top) {
+      if (!firstFailure) firstFailure = { ok: false, reason: 'no_hit', x: vx, y: vy, scale: vvScale, rect, disabled, hit: null };
+      continue;
+    }
+    const within = el === top || el.contains(top) || isAssociatedLabelHit(top);
+    const hit = desc(top);
+    if (!within) {
+      if (!firstFailure) firstFailure = { ok: false, reason: 'occluded', x: vx, y: vy, scale: vvScale, rect, disabled, hit };
+      continue;
+    }
+    if (disabled) return { ok: false, reason: 'disabled', x: vx, y: vy, scale: vvScale, rect, disabled: true, hit };
+    return { ok: true, x: vx, y: vy, scale: vvScale, rect, disabled: false, hit };
+  }
+  return firstFailure || { ok: false, reason: 'no_hit', x: 0, y: 0, scale: vvScale, disabled, hit: null };
 }`;
 
 /** ref 호버 스크롤 안정화 직후 — 동일 출처 iframe 과 시각 뷰포트 오프셋을 반영한 CSS 중심점을 다시 읽는다. */

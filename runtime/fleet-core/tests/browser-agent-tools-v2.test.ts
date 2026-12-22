@@ -1140,7 +1140,7 @@ describe("browser agent tools v4 (A1~A3, F1, fixes #1~#3, C1/C3)", () => {
     try {
       const tab = await service.createTab(OBJECTIVE, null, "agent", { caller: { participantId: "p1", spaceId: "commodore:c1", ownerId: "op-1" } });
       const page = await service.readPage(OBJECTIVE, { tabId: tab.id, filter: "interactive" });
-      expect(page.text).toContain('[cross-origin origin="http://127.0.0.1:4101" rect=35,257,484x214; use handoff for user input]');
+      expect(page.text).toContain('[cross-origin origin="http://127.0.0.1:4101" rect=35,257,484x214; use coordinate click/type via computer or handoff for user input]');
       expect(page.text).toContain("expanded=false");
       expect(page.text).toContain('- alert "카드 번호를 입력하세요"');
     } finally {
@@ -3212,5 +3212,525 @@ describe("browser agent tools v4 (A1~A3, F1, fixes #1~#3, C1/C3)", () => {
       await service.dispose();
       session.disconnect();
     }
+  });
+
+  it("A5–A8 & A10: accurate navigate errors/main-frame wait, wait_for long-text/lookback/SSE, find ref preservation, bounded console/read_page meta/compare reason, and OOPIF iframe guidance", async () => {
+    let navMode: "unsafe" | "refused" | "http500" | "slow" = "unsafe";
+    let mainFrameStopped = false;
+    const desktop = createV3StubDesktop((method, params) => {
+      if (method === "Page.navigate") {
+        const url = String(params.url ?? "");
+        if (navMode === "unsafe") return { frameId: "main-1", loaderId: "L-unsafe", errorText: "net::ERR_UNSAFE_PORT" };
+        if (navMode === "refused") {
+          setTimeout(() => {
+            desktop.emit({ method: "Network.requestWillBeSent", sessionId: "view-v3-1", params: { requestId: "req-refused", loaderId: "L-refused", frameId: "main-1", type: "Document", request: { url, method: "GET" } } });
+            desktop.emit({ method: "Network.loadingFailed", sessionId: "view-v3-1", params: { requestId: "req-refused", loaderId: "L-refused", frameId: "main-1", type: "Document", errorText: "net::ERR_CONNECTION_REFUSED" } });
+            desktop.emit({ method: "Page.frameStoppedLoading", sessionId: "view-v3-1", params: { frameId: "main-1" } });
+          }, 5);
+          return { frameId: "main-1", loaderId: "L-refused" };
+        }
+        if (navMode === "http500") {
+          setTimeout(() => {
+            desktop.emit({ method: "Network.requestWillBeSent", sessionId: "view-v3-1", params: { requestId: "req-500", loaderId: "L-500", frameId: "main-1", type: "Document", request: { url, method: "GET" } } });
+            desktop.emit({ method: "Network.responseReceived", sessionId: "view-v3-1", params: { requestId: "req-500", loaderId: "L-500", frameId: "main-1", type: "Document", response: { status: 500, statusText: "Internal Server Error", mimeType: "text/html", headers: {} } } });
+            desktop.emit({ method: "Network.loadingFinished", sessionId: "view-v3-1", params: { requestId: "req-500", encodedDataLength: 64 } });
+            desktop.emit({ method: "Page.loadEventFired", sessionId: "view-v3-1", params: {} });
+          }, 5);
+          return { frameId: "main-1", loaderId: "L-500" };
+        }
+        if (navMode === "slow") {
+          mainFrameStopped = false;
+          setTimeout(() => {
+            desktop.emit({ method: "Page.frameStoppedLoading", sessionId: "view-v3-1", params: { frameId: "child-iframe-1" } });
+          }, 5);
+          setTimeout(() => {
+            mainFrameStopped = true;
+            desktop.emit({ method: "Network.requestWillBeSent", sessionId: "view-v3-1", params: { requestId: "req-slow", loaderId: "L-slow", frameId: "main-1", type: "Document", request: { url, method: "GET" } } });
+            desktop.emit({ method: "Network.responseReceived", sessionId: "view-v3-1", params: { requestId: "req-slow", loaderId: "L-slow", frameId: "main-1", type: "Document", response: { status: 200, statusText: "OK", mimeType: "text/html", headers: {} } } });
+            desktop.emit({ method: "Network.loadingFinished", sessionId: "view-v3-1", params: { requestId: "req-slow", encodedDataLength: 128 } });
+            desktop.emit({ method: "Page.frameStoppedLoading", sessionId: "view-v3-1", params: { frameId: "main-1" } });
+          }, 35);
+          return { frameId: "main-1", loaderId: "L-slow" };
+        }
+      }
+      if (method === "Page.getNavigationHistory") {
+        return { currentIndex: 0, entries: [{ url: "http://127.0.0.1:4100/xorigin", title: "XOrigin" }] };
+      }
+      if (method === "Page.getFrameTree") {
+        // OOPIF: childFrames is empty even though an Iframe AX node exists
+        return { frameTree: { frame: { id: "main-1", url: "http://127.0.0.1:4100/xorigin" }, childFrames: [] } };
+      }
+      if (method === "Accessibility.getFullAXTree") {
+        const nodes: Record<string, unknown>[] = [
+          { nodeId: "root", role: { value: "RootWebArea" }, name: { value: "Page" }, childIds: ["oopif", ...Array.from({ length: 1200 }, (_, i) => `b${i}`)] },
+          { nodeId: "oopif", parentId: "root", role: { value: "Iframe" }, name: { value: "" }, backendDOMNodeId: 9999 },
+        ];
+        for (let i = 0; i < 1200; i += 1) {
+          nodes.push({ nodeId: `b${i}`, parentId: "root", role: { value: "button" }, name: { value: `Item ${i + 1}` }, backendDOMNodeId: 1000 + i });
+        }
+        return { nodes };
+      }
+      if (method === "DOM.resolveNode" && params.backendNodeId === 9999) {
+        return { object: { objectId: "obj-oopif" } };
+      }
+      if (method === "Runtime.callFunctionOn" && params.objectId === "obj-oopif") {
+        return {
+          result: {
+            value: {
+              accessible: false,
+              opaqueSandbox: false,
+              srcOrigin: "http://localhost:4100",
+              rawSrc: "http://localhost:4100/one",
+              rect: { x: 16, y: 40, width: 300, height: 150 },
+            },
+          },
+        };
+      }
+      if (method === "DOM.resolveNode" && typeof params.backendNodeId === "number") {
+        return { object: { objectId: `obj-${params.backendNodeId}` } };
+      }
+      if (method === "Runtime.callFunctionOn") {
+        return {
+          result: {
+            value: {
+              tag: "button", type: null, editable: false, connected: true, visible: true, enabled: true, checked: null,
+              value: null, text: "a".repeat(2000), attributes: {}, textContainsMatches: true,
+            },
+          },
+        };
+      }
+      return undefined;
+    });
+    const service = new BrowserService({
+      enabled: () => true,
+      availability: () => ({ available: true, reason: null, host: "manager" }),
+      log: () => {},
+      desktop: desktop as unknown as DesktopEngine,
+      defaultProfile: { read: () => null, write: () => {} },
+    });
+    const specs = createBrowserToolSpecs({ service, screenshots: {} as never });
+    const tool = (name: string) => specs.find((s) => s.id === name)!;
+    const ctx = { sessionLabel: OBJECTIVE, participantId: "p1", spaceId: "commodore:c1", ownerId: "op-1", signal: new AbortController().signal } as never;
+    try {
+      // A6: new-tab navigation propagates unsafe port error instead of ok:true
+      navMode = "unsafe";
+      const newTabUnsafe = await tool("navigate").execute({ url: "http://127.0.0.1:1/" }, ctx) as { isError: boolean; content: { type: string; text: string }[] };
+      expect(newTabUnsafe.isError).toBe(true);
+      expect(parseJson(newTabUnsafe)).toMatchObject({ ok: false, error: "net::ERR_UNSAFE_PORT" });
+
+      // A6: normal connection refused (no Page.navigate errorText, Network.loadingFailed)
+      navMode = "refused";
+      const refused = await tool("navigate").execute({ url: "http://127.0.0.1:59999/" }, ctx) as { isError: boolean; content: { type: string; text: string }[] };
+      expect(refused.isError).toBe(true);
+      expect(parseJson(refused)).toMatchObject({ ok: false, error: "net::ERR_CONNECTION_REFUSED" });
+
+      // A6: HTTP 500 surfaces status & fails
+      navMode = "http500";
+      const http500 = await tool("navigate").execute({ url: "http://127.0.0.1:4100/nope" }, ctx) as { isError: boolean; content: { type: string; text: string }[] };
+      expect(http500.isError).toBe(true);
+      expect(parseJson(http500)).toMatchObject({ ok: false, status: 500, error: "HTTP 500" });
+
+      // A6: subframe completion does not end navigate before main frame stops loading
+      navMode = "slow";
+      const slowNav = await tool("navigate").execute({ url: "http://127.0.0.1:4100/slow" }, ctx) as { isError: boolean; content: { type: string; text: string }[] };
+      expect(slowNav.isError).toBe(false);
+      expect(mainFrameStopped).toBe(true);
+      expect(parseJson(slowNav)).toMatchObject({ ok: true, status: 200 });
+
+      // A10: OOPIF iframe exposes origin, rect, and coordinate click/type guidance even when Page.getFrameTree has no childFrames
+      const obs = parseJson(await tool("observe").execute({ max_chars: 2000 }, ctx) as { content: { type: string; text: string }[] });
+      expect(String(obs.text)).toContain('[cross-origin origin="http://localhost:4100" rect=16,40,300x150; use coordinate click/type via computer or handoff for user input]');
+      const firstRef = /button "Item 1" \[(ref_[^\]]+)\]/.exec(String(obs.text))?.[1]!;
+      expect(firstRef).toBeTruthy();
+
+      // A7: find reports total matches beyond 40 and preserves earlier observe ref (does not evict 1,200 refs)
+      const found = await tool("find").execute({ query: "button" }, ctx) as { isError: boolean; content: { type: string; text: string }[] };
+      expect(found.isError).toBe(false);
+      expect(found.content[0]!.text).toContain("showing 40 of 1200 matches");
+      const lookupFirst = await tool("find").execute({ ref: firstRef }, ctx) as { isError: boolean; content: { type: string; text: string }[] };
+      expect(lookupFirst.isError).toBe(false);
+      expect(parseJson(lookupFirst).ref).toBe(firstRef);
+
+      // A8: read_page exposes observationId and fallbackReason; console messages cap giant entries
+      const rp = await tool("read_page").execute({ since: "o99999", max_chars: 600 }, ctx) as { isError: boolean; content: { type: string; text: string }[] };
+      expect(rp.isError).toBe(false);
+      expect(rp.content[0]!.text).toMatch(/^\[observationId: o\d+; fallback=full \(unknown_observation\)\]\n/);
+
+      desktop.emit({ method: "Runtime.consoleAPICalled", sessionId: "view-v3-1", params: { type: "log", args: [{ value: "x".repeat(50_000) }] } });
+      const consoleOut = await tool("read_console_messages").execute({}, ctx) as { isError: boolean; content: { type: string; text: string }[] };
+      expect(consoleOut.isError).toBe(false);
+      expect(consoleOut.content[0]!.text.length).toBeLessThan(3_000);
+      expect(consoleOut.content[0]!.text).toContain("truncated, 50000 chars total");
+
+      // A5: wait_for matches text beyond 2,000 chars, matches completed request since last action (>2s ago), and ignores EventSource for network_idle_ms
+      const longTextWait = parseJson(await tool("wait_for").execute({
+        condition: { target: { ref: firstRef }, text_contains: "저장 완료" },
+        timeout_ms: 100,
+      }, ctx) as { content: { type: string; text: string }[] });
+      expect(longTextWait.matched).toBe(true);
+      expect((longTextWait.actual as Record<string, unknown>).textContainsMatches).toBeUndefined();
+
+      desktop.emit({ method: "Network.requestWillBeSent", sessionId: "view-v3-1", params: { requestId: "req-sse", loaderId: "L-slow", type: "EventSource", request: { url: "http://127.0.0.1:4100/events", method: "GET" } } });
+      const sseIdle = parseJson(await tool("wait_for").execute({ condition: { network_idle_ms: 30 }, timeout_ms: 500 }, ctx) as { content: { type: string; text: string }[] });
+      expect(sseIdle.matched).toBe(true);
+      expect(sseIdle.pendingCount).toBe(0);
+    } finally {
+      await service.dispose();
+    }
+  });
+
+  it("A1: browser_batch normalizes and validates each step with browser_arguments_invalid before execution", async () => {
+    const dispatched: string[] = [];
+    const service = makeBaseService({
+      targetRef: async () => "ref_btn",
+      clickRef: async (_op: string, ref: string) => { dispatched.push(`click:${ref}`); return { dispatched: true, x: 10, y: 10, button: "left", clickCount: 1, ref, hit: null, note: null }; },
+      formInput: async (_op: string, ref: string, value: unknown) => { dispatched.push(`form:${ref}:${String(value)}`); return "set"; },
+      navigate: async (_op: string, url: string) => { dispatched.push(`nav:${url}`); return { ok: true, error: null, tab: { id: "tab-1", url, title: "" } }; },
+      readPage: async () => { dispatched.push("readPage"); return { text: "", observationId: "o1" }; },
+      agentTabs: () => ({ space: { id: "default", label: "" }, currentTabId: "tab-1", tabs: [], viewport: { width: 1280, height: 800, preset: "responsive" } }),
+    });
+    const batch = createBrowserToolSpecs({ service: service as never, screenshots: {} as never }).find((s) => s.id === "browser_batch")!;
+    const ctx = { sessionLabel: OBJECTIVE } as never;
+
+    // Unknown target field ("text") must be rejected with step number and 0 clicks dispatched
+    const badTarget = await batch.execute({
+      actions: [{ name: "act", input: { action: "click", target: { role: "button", text: "취소" } } }],
+    }, ctx) as { isError: boolean; content: { type: string; text: string }[] };
+    expect(badTarget.isError).toBe(true);
+    const badTargetBody = parseJson(badTarget);
+    expect(badTargetBody.error).toBe("browser_arguments_invalid");
+    expect(badTargetBody.step).toBe(1);
+    expect(badTargetBody.tool).toBe("act");
+    expect(String((badTargetBody.issues as string[])[0] ?? "")).toContain("text");
+    expect(dispatched).toEqual([]);
+
+    // Invalid observe args (unknown maxChars, bogus filter) and missing navigate url are rejected
+    const badObserve = await batch.execute({
+      actions: [{ name: "observe", input: { filter: "bogus", maxChars: 50 } }],
+    }, ctx) as { isError: boolean; content: { type: string; text: string }[] };
+    expect(badObserve.isError).toBe(true);
+    expect(parseJson(badObserve).error).toBe("browser_arguments_invalid");
+
+    const missingUrl = await batch.execute({
+      actions: [{ name: "navigate", input: {} }],
+    }, ctx) as { isError: boolean; content: { type: string; text: string }[] };
+    expect(missingUrl.isError).toBe(true);
+    expect(parseJson(missingUrl).error).toBe("browser_arguments_invalid");
+    expect(dispatched).toEqual([]);
+
+    // Normalization (null stripping + numeric value -> string) works inside browser_batch just like standalone MCP
+    const normalizedOk = await batch.execute({
+      actions: [{ name: "form_input", input: { ref: "ref_qty", value: 42, tabId: null } }],
+    }, ctx) as { isError: boolean; content: { type: string; text: string }[] };
+    expect(normalizedOk.isError).toBe(false);
+    expect(dispatched).toEqual(["form:ref_qty:42"]);
+  });
+
+  it("A2: form_input and act(fill) reject missing options, non-form controls, and browser-rejected values while allowing empty clear", async () => {
+    type MockElement = {
+      tagName: string;
+      type?: string;
+      options?: { value: string; text: string }[];
+      _value: string;
+      value: string;
+      isContentEditable?: boolean;
+      focused: boolean;
+      events: string[];
+      focus: () => void;
+      dispatchEvent: (ev: { type: string }) => void;
+      getBoundingClientRect: () => { left: number; top: number; width: number; height: number };
+      ownerDocument?: { defaultView?: unknown };
+    };
+    const makeEl = (spec: { tag: string; type?: string; options?: { value: string; text: string }[]; initial?: string; accept?: (v: string) => string }): MockElement => {
+      const el: MockElement = {
+        tagName: spec.tag.toUpperCase(),
+        type: spec.type,
+        options: spec.options,
+        _value: spec.initial ?? "",
+        get value() { return this._value; },
+        set value(v: string) { this._value = spec.accept ? spec.accept(v) : v; },
+        focused: false,
+        events: [],
+        focus() { this.focused = true; },
+        dispatchEvent(ev) { this.events.push(ev.type); },
+        getBoundingClientRect: () => ({ left: 10, top: 10, width: 100, height: 24 }),
+      };
+      return el;
+    };
+    const protoSetter = Object.getOwnPropertyDescriptor(Object.defineProperty({}, "value", {
+      set(this: MockElement, v: string) { this.value = v; },
+      configurable: true,
+    }), "value")!;
+    const mockWin = {
+      HTMLInputElement: { prototype: Object.defineProperty({}, "value", protoSetter) },
+      HTMLTextAreaElement: { prototype: Object.defineProperty({}, "value", protoSetter) },
+    };
+    const elements: Record<string, MockElement> = {
+      obj_select: makeEl({ tag: "select", options: [{ value: "free", text: "Free" }, { value: "pro", text: "Pro" }], initial: "free" }),
+      obj_date: makeEl({ tag: "input", type: "date", accept: (v) => (/^\d{4}-\d{2}-\d{2}$/.test(v) || v === "" ? v : "") }),
+      obj_dt: makeEl({
+        tag: "input",
+        type: "datetime-local",
+        accept: (v) => {
+          if (v === "") return "";
+          const m = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?$/.exec(v);
+          if (!m) return "";
+          const sec = m[3] ?? "00";
+          const ms = (m[4] ?? "").replace(/0+$/, "");
+          return `${m[1]}T${m[2]}${ms ? `:${sec}.${ms}` : sec === "00" ? "" : `:${sec}`}`;
+        },
+      }),
+      obj_num: makeEl({ tag: "input", type: "number", accept: (v) => (/^-?\d+(\.\d+)?$/.test(v) || v === "" ? v : "") }),
+      obj_div: makeEl({ tag: "div" }),
+    };
+    for (const el of Object.values(elements)) el.ownerDocument = { defaultView: mockWin };
+
+    const refToObj: Record<string, { backendNodeId: number; objectId: string }> = {
+      ref_select: { backendNodeId: 1, objectId: "obj_select" },
+      ref_date: { backendNodeId: 2, objectId: "obj_date" },
+      ref_num: { backendNodeId: 3, objectId: "obj_num" },
+      ref_div: { backendNodeId: 4, objectId: "obj_div" },
+      ref_dt: { backendNodeId: 5, objectId: "obj_dt" },
+    };
+    const desktop = Object.assign(createV3StubDesktop((method, params) => {
+      if (method === "DOM.resolveNode") {
+        const entry = Object.values(refToObj).find((e) => e.backendNodeId === params?.backendNodeId);
+        return { object: { objectId: entry?.objectId } };
+      }
+      if (method === "Runtime.callFunctionOn") {
+        const el = elements[String(params?.objectId)];
+        const fnSrc = String(params?.functionDeclaration ?? "");
+        const argVal = (params?.arguments as { value?: unknown }[] | undefined)?.[0]?.value;
+        const prevWindow = (globalThis as Record<string, unknown>).window;
+        const prevEvent = (globalThis as Record<string, unknown>).Event;
+        (globalThis as Record<string, unknown>).window = { top: mockWin, ...mockWin };
+        (globalThis as Record<string, unknown>).Event = class { constructor(public type: string) {} };
+        try {
+          const fn = new Function("return (" + fnSrc + ")")() as (this: MockElement, v: unknown) => unknown;
+          return { result: { value: fn.call(el!, argVal) } };
+        } finally {
+          (globalThis as Record<string, unknown>).window = prevWindow;
+          (globalThis as Record<string, unknown>).Event = prevEvent;
+        }
+      }
+      if (method === "Runtime.releaseObject") return {};
+      return undefined;
+    }), { deactivate: () => undefined });
+    const service = new BrowserService({ enabled: () => true, availability: () => ({ available: true, host: "desktop", reason: null }), log: () => {}, desktop: desktop as unknown as DesktopEngine, defaultProfile: { read: () => null, write: () => {} } });
+    const caller = { participantId: "a2-user", spaceId: "commodore:a2", ownerId: "obj-a2" };
+    const ctx = { sessionLabel: OBJECTIVE, ...caller, signal: new AbortController().signal } as never;
+    const specs = createBrowserToolSpecs({ service, screenshots: {} as never });
+    const formTool = specs.find((s) => s.id === "form_input")!;
+    const batchTool = specs.find((s) => s.id === "browser_batch")!;
+
+    try {
+      const tab = await service.createTab(OBJECTIVE, null, "agent", { caller, show: true });
+      const op = (service as unknown as { objectiveRecord: (id: string) => { tabs: Map<string, { refs: Map<string, number> }> } }).objectiveRecord(OBJECTIVE);
+      const tabRec = op.tabs.get(tab.id)!;
+      for (const [ref, entry] of Object.entries(refToObj)) tabRec.refs.set(ref, entry.backendNodeId);
+
+      // Missing select option returns isError: true with available options and stops browser_batch before next step
+      const badSelect = await batchTool.execute({
+        actions: [
+          { name: "form_input", input: { ref: "ref_select", value: "Enterprise", tabId: tab.id } },
+          { name: "javascript_tool", input: { code: "1", tabId: tab.id } },
+        ],
+      }, ctx) as { isError: boolean; content: { type: string; text: string }[] };
+      expect(badSelect.isError).toBe(true);
+      expect(badSelect.content).toHaveLength(2);
+      const selectErr = parseJson(badSelect, 1);
+      expect(selectErr.error).toBe("browser_control_invalid");
+      expect(String(selectErr.message)).toContain("Free");
+      expect(String(selectErr.message)).toContain("Pro");
+
+      // Browser-rejected date & number values return isError: true
+      const badDate = await formTool.execute({ ref: "ref_date", value: "12/22/2026", tabId: tab.id }, ctx) as { isError: boolean; content: { type: string; text: string }[] };
+      expect(badDate.isError).toBe(true);
+      expect(parseJson(badDate).error).toBe("browser_control_invalid");
+
+      const badNum = await formTool.execute({ ref: "ref_num", value: "abc", tabId: tab.id }, ctx) as { isError: boolean; content: { type: string; text: string }[] };
+      expect(badNum.isError).toBe(true);
+      expect(parseJson(badNum).error).toBe("browser_control_invalid");
+
+      // Valid date + intentional empty-string clear + browser-normalized datetime-local all succeed
+      const okDate = await formTool.execute({ ref: "ref_date", value: "2026-12-22", tabId: tab.id }, ctx) as { isError: boolean };
+      expect(okDate.isError).toBe(false);
+      const okClear = await formTool.execute({ ref: "ref_date", value: "", tabId: tab.id }, ctx) as { isError: boolean };
+      expect(okClear.isError).toBe(false);
+      const okDt = await formTool.execute({ ref: "ref_dt", value: "2026-12-22T12:30:00", tabId: tab.id }, ctx) as { isError: boolean };
+      expect(okDt.isError).toBe(false);
+      expect(elements.obj_dt!.value).toBe("2026-12-22T12:30");
+      expect(elements.obj_dt!.events).toEqual(["input", "change"]);
+      const badDt = await formTool.execute({ ref: "ref_dt", value: "12/22/2026 12:30", tabId: tab.id }, ctx) as { isError: boolean; content: { type: string; text: string }[] };
+      expect(badDt.isError).toBe(true);
+      expect(parseJson(badDt).error).toBe("browser_control_invalid");
+
+      // Non-form control returns isError: true
+      const badDiv = await formTool.execute({ ref: "ref_div", value: "x", tabId: tab.id }, ctx) as { isError: boolean; content: { type: string; text: string }[] };
+      expect(badDiv.isError).toBe(true);
+      expect(parseJson(badDiv).error).toBe("browser_control_invalid");
+    } finally {
+      await service.dispose();
+    }
+  });
+
+  it("A3: clickRef uses getClientRects() for wrapped links and accepts associated <label> hits for visually hidden checkboxes", async () => {
+    const makeNode = (tag: string, id: string | null, extras: Record<string, unknown> = {}) => {
+      const node: Record<string, unknown> = {
+        nodeType: 1,
+        tagName: tag.toUpperCase(),
+        id,
+        isConnected: true,
+        classList: [],
+        getAttribute: () => null,
+        closest: () => null,
+        contains: (other: unknown) => other === node,
+        getRootNode: () => ({ host: null }),
+        ...extras,
+      };
+      return node;
+    };
+    const pNode = makeNode("p", null);
+    const wrappedLink = makeNode("a", "w", {
+      // Bounding box center (150, 40) falls on <p>, while getClientRects()[0] center (250, 25) hits <a>
+      getBoundingClientRect: () => ({ left: 0, top: 15, width: 300, height: 50, right: 300, bottom: 65 }),
+      getClientRects: () => [
+        { left: 200, top: 15, width: 100, height: 20, right: 300, bottom: 35 },
+        { left: 0, top: 45, width: 80, height: 20, right: 80, bottom: 65 },
+      ],
+    });
+    const htmlNode = makeNode("html", null);
+    const labelSpan = makeNode("span", null);
+    const hiddenCheckbox = makeNode("input", "agree", {
+      type: "checkbox",
+      // 1x1 visually hidden box hits <html>, while associated <label> center (60, 90) hits <span> inside <label>
+      getBoundingClientRect: () => ({ left: 15, top: 79, width: 1, height: 1, right: 16, bottom: 80 }),
+      getClientRects: () => [{ left: 15, top: 79, width: 1, height: 1, right: 16, bottom: 80 }],
+    });
+    const agreeLabel = makeNode("label", null, {
+      control: hiddenCheckbox,
+      contains: (other: unknown) => other === agreeLabel || other === labelSpan || other === hiddenCheckbox,
+      getBoundingClientRect: () => ({ left: 20, top: 80, width: 80, height: 20, right: 100, bottom: 100 }),
+      getClientRects: () => [{ left: 20, top: 80, width: 80, height: 20, right: 100, bottom: 100 }],
+    });
+    labelSpan.parentElement = agreeLabel;
+    hiddenCheckbox.labels = [agreeLabel];
+
+    const mockDoc = {
+      defaultView: null as unknown,
+      elementFromPoint: (x: number, y: number) => {
+        if (x >= 200 && x <= 300 && y >= 15 && y <= 35) return wrappedLink;
+        if (x >= 20 && x <= 100 && y >= 80 && y <= 100) return labelSpan;
+        if (y < 70) return pNode;
+        return htmlNode;
+      },
+    };
+    const mockWin = { innerWidth: 1280, innerHeight: 800, visualViewport: null };
+    mockDoc.defaultView = mockWin;
+    wrappedLink.ownerDocument = mockDoc;
+    hiddenCheckbox.ownerDocument = mockDoc;
+    agreeLabel.ownerDocument = mockDoc;
+
+    const objects: Record<string, Record<string, unknown>> = { obj_link: wrappedLink, obj_cb: hiddenCheckbox };
+    const dispatchedClicks: { x: number; y: number }[] = [];
+    const desktop = Object.assign(createV3StubDesktop((method, params) => {
+      if (method === "DOM.resolveNode") return { object: { objectId: params?.backendNodeId === 10 ? "obj_link" : "obj_cb" } };
+      if (method === "Runtime.callFunctionOn") {
+        const el = objects[String(params?.objectId)];
+        const fnSrc = String(params?.functionDeclaration ?? "");
+        const prevWindow = (globalThis as Record<string, unknown>).window;
+        const prevDoc = (globalThis as Record<string, unknown>).document;
+        (globalThis as Record<string, unknown>).window = Object.assign(mockWin, { top: mockWin });
+        (globalThis as Record<string, unknown>).document = mockDoc;
+        try {
+          const fn = new Function("return (" + fnSrc + ")")() as (this: unknown) => unknown;
+          return { result: { value: fn.call(el) } };
+        } finally {
+          (globalThis as Record<string, unknown>).window = prevWindow;
+          (globalThis as Record<string, unknown>).document = prevDoc;
+        }
+      }
+      if (method === "Input.dispatchMouseEvent" && params?.type === "mousePressed") {
+        dispatchedClicks.push({ x: Number(params.x), y: Number(params.y) });
+        return {};
+      }
+      return undefined;
+    }), { deactivate: () => undefined });
+    const service = new BrowserService({ enabled: () => true, availability: () => ({ available: true, host: "desktop", reason: null }), log: () => {}, desktop: desktop as unknown as DesktopEngine, defaultProfile: { read: () => null, write: () => {} } });
+    const caller = { participantId: "a3-user", spaceId: "commodore:a3", ownerId: "obj-a3" };
+
+    try {
+      const tab = await service.createTab(OBJECTIVE, null, "agent", { caller, show: true });
+      const op = (service as unknown as { objectiveRecord: (id: string) => { tabs: Map<string, { refs: Map<string, number> }> } }).objectiveRecord(OBJECTIVE);
+      op.tabs.get(tab.id)!.refs.set("ref_link", 10);
+      op.tabs.get(tab.id)!.refs.set("ref_cb", 11);
+
+      const linkClick = await service.clickRef(OBJECTIVE, "ref_link", {}, tab.id);
+      expect(linkClick.dispatched).toBe(true);
+      expect(linkClick.x).toBe(250);
+      expect(linkClick.y).toBe(25);
+
+      const cbClick = await service.clickRef(OBJECTIVE, "ref_cb", {}, tab.id);
+      expect(cbClick.dispatched).toBe(true);
+      expect(cbClick.x).toBe(60);
+      expect(cbClick.y).toBe(90);
+      expect(dispatchedClicks).toEqual([{ x: 250, y: 25 }, { x: 60, y: 90 }]);
+    } finally {
+      await service.dispose();
+    }
+  });
+
+  it("A9: coordinate-less computer(scroll) uses target tab viewport override and compare_tabs flags targets missing in both tabs", async () => {
+    const wheelPoints: { x: number; y: number }[] = [];
+    const service = makeBaseService({
+      agentTab: (_id: string, _caller: unknown, tabId: string | null | undefined) => tabId ?? "tab-mobile",
+      agentTabs: () => ({
+        space: { id: "default", label: "" },
+        currentTabId: "tab-mobile",
+        tabs: [
+          { tabId: "tab-mobile", url: "http://127.0.0.1/scroll", title: "Scroll", current: true, viewportOverride: { width: 375, height: 812, preset: "mobile", touch: true } },
+        ],
+        viewport: { width: 1280, height: 800, preset: "responsive" },
+      }),
+      mouse: async (_op: string, ev: { type: string; x: number; y: number }) => {
+        if (ev.type === "wheel") wheelPoints.push({ x: ev.x, y: ev.y });
+      },
+      targetRef: async () => { throw new BrowserPolicyError("browser_target_missing", "not found"); },
+    });
+    const specs = createBrowserToolSpecs({ service: service as never, screenshots: {} as never });
+    const computer = specs.find((s) => s.id === "computer")!;
+    const compare = specs.find((s) => s.id === "compare_tabs")!;
+    const batch = specs.find((s) => s.id === "browser_batch")!;
+    const ctx = { sessionLabel: OBJECTIVE } as never;
+
+    const scrollRes = await computer.execute({ action: "scroll", scroll_amount: 3 }, ctx) as { isError: boolean };
+    expect(scrollRes.isError).toBe(false);
+    expect(wheelPoints).toEqual([{ x: 187.5, y: 406 }]);
+
+    const missingBoth = await compare.execute({
+      left_tab_id: "tab-a",
+      right_tab_id: "tab-b",
+      kind: "element_state",
+      target: { selector: "#definitely-does-not-exist" },
+    }, ctx) as { isError: boolean; content: { type: string; text: string }[] };
+    expect(missingBoth.isError).toBe(false);
+    const body = parseJson(missingBoth);
+    expect(body.equal).toBe(false);
+    expect(body.matched).toBe(false);
+    expect(body.reason).toBe("target_missing_in_both_tabs");
+    expect(typeof body.warning).toBe("string");
+
+    // In browser_batch with require_match: true, missing-in-both-tabs stops the batch
+    const batchMissing = await batch.execute({
+      actions: [{
+        name: "compare_tabs",
+        require_match: true,
+        input: { left_tab_id: "tab-a", right_tab_id: "tab-b", kind: "element_state", target: { selector: "#definitely-does-not-exist" } },
+      }],
+    }, ctx) as { isError: boolean; content: { type: string; text: string }[] };
+    expect(batchMissing.isError).toBe(true);
+    const failBody = parseJson(batchMissing, 2);
+    expect(failBody.error).toBe("browser_condition_unmet");
+    expect(failBody.reason).toBe("target_missing_in_both_tabs");
   });
 });
