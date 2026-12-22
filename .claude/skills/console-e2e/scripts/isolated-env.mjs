@@ -30,10 +30,21 @@ function fail(message) {
 }
 
 /** Resolve symlinks of the longest existing prefix, so a link into a protected store is caught before it exists. */
-function resolveReal(target) {
+function resolveReal(target, label) {
   let existing = target;
   const rest = [];
   while (!existsSync(existing)) {
+    // A write through a dangling link can create its target in a protected store.
+    if (label) {
+      try {
+        if (lstatSync(existing, { throwIfNoEntry: false })?.isSymbolicLink()) {
+          fail(`${label} contains an unresolved link; use an absolute owned path`);
+        }
+      } catch (error) {
+        // A long scalar or a non-directory prefix cannot be opened as a path.
+        if (error.code !== 'ENAMETOOLONG' && error.code !== 'ENOTDIR') fail(`cannot verify ${label}`);
+      }
+    }
     rest.unshift(path.basename(existing));
     const parent = path.dirname(existing);
     if (parent === existing) break;
@@ -44,7 +55,7 @@ function resolveReal(target) {
 
 function inside(child, parent) {
   const relative = path.relative(parent, child);
-  return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
+  return relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
 }
 
 function findOnPath(name) {
@@ -130,26 +141,34 @@ function main() {
     // dotfile 관리자가 ~/.config·~/.claude를 심볼릭 링크로 두면 후보만 realpath해서는 비교가 빗나가므로 보호 경로도 해석한다.
     ...PROTECTED_HOME_ENTRIES.map((entry) => resolveReal(path.join(realHome, entry))),
     ...['FLEET_DATA_DIR', 'FLEET_CONSOLE_DATA_DIR', 'FLEET_CONSOLE_DIR', 'FLEET_DESKTOP_DATA_DIR', 'CLAUDE_CONFIG_DIR', 'CLAUDE_CODE_TMPDIR']
-      .map((name) => process.env[name]).filter((value) => value && path.isAbsolute(value)).map(resolveReal),
+      .map((name) => process.env[name]).filter((value) => value && path.isAbsolute(value)).map((value) => resolveReal(value)),
   ];
+  const protectedStore = (real) => forbidden.find((root) => inside(real, root));
   const checkPath = (label, value) => {
     if (!path.isAbsolute(value)) fail(`${label} must be an absolute path`);
-    const real = resolveReal(value);
-    const hit = forbidden.find((root) => inside(real, root));
-    if (hit) fail(`${label} resolves inside a protected or inherited store (${hit}); use an owned scratch directory`);
+    const real = resolveReal(value, label);
+    const hit = protectedStore(real);
+    if (hit) fail(`${label} resolves inside a protected or inherited store (${hit}); use an absolute path in an owned scratch directory`);
     return real;
   };
-  // A value can carry several paths (`a:b`) or a relative one the child resolves against this cwd.
+  const runDir = checkPath('--run-dir', options.runDir);
+  if (inside(realHome, runDir)) fail('--run-dir must not be the real home or one of its ancestors');
+  const caller = realpathSync(process.cwd());
+  const cwd = protectedStore(caller) ? runDir : caller;
   const checkSetValue = (name, value) => {
     for (const segment of value.split(path.delimiter)) {
+      if (!segment) continue;
       if (segment.startsWith('~')) fail(`--set ${name} contains "~", which nothing expands; pass an absolute owned path`);
-      // The child runs in this cwd, so a bare relative segment such as `.claude/x` names a path there too.
-      if (segment) checkPath(`--set ${name}`, path.resolve(segment));
+      // Keep explicit relative paths subject to the original check. A bare value
+      // like "config" can only open a namesake (including a link) in the child's cwd.
+      const relativePath = segment === '.' || segment === '..' || segment !== path.basename(segment);
+      if (cwd !== caller && !path.isAbsolute(segment) && relativePath) {
+        checkPath(`--set ${name} relative to the protected current directory`, path.resolve(caller, segment));
+      }
+      checkPath(`--set ${name}`, path.resolve(cwd, segment));
     }
   };
 
-  const runDir = checkPath('--run-dir', options.runDir);
-  if (inside(realHome, runDir)) fail('--run-dir must not be the real home or one of its ancestors');
   const owned = Object.fromEntries(OWNED_DIRS.map((name) => [name, path.join(runDir, name)]));
   let consoleDataDir = owned.console;
   if (options.canonicalConsoleDir) {
@@ -238,6 +257,7 @@ function main() {
 
   const plan = {
     runDir,
+    cwd,
     owned,
     pathbin: Object.fromEntries(Object.entries(links)),
     path: env.PATH,
@@ -258,8 +278,9 @@ function main() {
   for (const [name, source] of Object.entries(links)) symlinkSync(source, path.join(callBin, name));
   env.PATH = [callBin, ...SYSTEM_PATH].join(path.delimiter);
   const before = new Set(readdirSync(owned.home));
+  if (cwd !== caller) process.stderr.write('isolated-env: protected current directory; running in --run-dir. Use absolute script paths.\n');
   process.stderr.write(`isolated-env: HOME=${owned.home} bins=[${Object.keys(links).join(',')}] set=[${setNames.join(',')}] running ${plan.command}\n`);
-  const child = spawn(command[0], command.slice(1), { env, stdio: 'inherit' });
+  const child = spawn(command[0], command.slice(1), { cwd, env, stdio: 'inherit' });
   if (options.canonicalConsoleDir && command.some((arg, index) => path.basename(arg) === 'cli.mjs' && command[index + 1] === 'serve') && child.pid) {
     writeFileSync(path.join(runDir, 'canonical-console.pid'), `${child.pid}\n`, { mode: 0o600 });
   }

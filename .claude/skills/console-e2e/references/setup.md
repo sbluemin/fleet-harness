@@ -2,7 +2,7 @@
 
 ## Isolate the Console
 
-Keep fixture Theaters outside the checkout: even a nested Git repository can load ancestor instructions. A relative `cli.mjs` started the main checkout after the shell changed directories. The startup log looked identical. Set `W` to the absolute target worktree root and keep the printed run path for subsequent commands. For seeds that send turns or a message delivery check, include the [fake account setting](#fake-account-for-live-turns) when starting `serve`. Examples below use `W`, `S` and `R` from this shell; in a new shell restore those paths and run `cd "$W" || exit 1` again. Even with absolute script paths, the wrapper resolves a value like `--set FAKE_CLAUDE_AUTH_MODE=success` against the current directory when checking for protected stores.
+Keep fixture Theaters outside the checkout because even a nested Git repository can load ancestor instructions. A relative `cli.mjs` once started the main checkout after a directory change. Set `W` to the absolute target worktree root and keep the absolute `W`, `S` and `R` paths for later shells. For seeds that send turns or a message delivery check, include the [fake account setting](#fake-account-for-live-turns) when starting `serve`.
 
 ```bash
 cd "${W:?Set W to the absolute target worktree root}" || exit 1
@@ -17,6 +17,8 @@ node "$S/isolated-env.mjs" --run-dir "$R" --fresh \
   --set CLAUDE_BIN="$S/fake-claude.mjs" --set FAKE_CLAUDE_DIR="$R/fake-claude" \
   -- node "$W/runtime/fleet-console/dist/cli.mjs" serve
 ```
+
+From a protected directory such as `~/.fleet`, the wrapper starts the child in `$R`. Elsewhere it keeps the current directory. See `cwd` in `--check`. A bare value like `config` is checked where the child can open it, so a namesake in the original protected directory is harmless. Explicit relative paths like `.claude/x` are checked in both locations. Use absolute paths for scripts and fixtures.
 
 Run `serve` as a managed background command. `--fresh` catches a previous pass's state; omit it for later commands on that slot, including a restart or launch after offline seeding. The short path matters: on macOS a deeply nested `TMPDIR` truncated the Unix socket used by `tsx` and concurrent helpers collided. On 2026-12-13 a long scratch path produced `listen EINVAL` at `tsx-501/<pid>.pipe` even for `--dry-run`. `node --import tsx` loaded the same onboarding keys without that CLI socket. Keep probes and screenshots in the scratchpad.
 
