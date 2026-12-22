@@ -48,6 +48,9 @@ sealed interface ProjectedSettingsRow {
     override val icon: SettingsRowIcon,
     val summaryText: String?,
     val valueInline: Boolean,
+    val trailingText: String? = null,
+    val trailingFailed: Boolean = false,
+    val showDot: Boolean = false,
     val destination: SettingsSectionDestination,
   ) : ProjectedSettingsRow
 
@@ -89,10 +92,12 @@ data class ProjectedSettingsList(
  */
 data class SettingsUiState(
   val deviceAppearance: DeviceAppearancePreferences = DeviceAppearancePreferences(),
+  val cachedConfirmedLanguage: DisplayLanguagePreference? = null,
   val deviceLocaleTag: String = Locale.getDefault().toLanguageTag(),
   val ownerResolution: DisplayOwnerResolution =
     DisplayOwnerResolution.Unavailable(DisplayOwnerUnavailableReason.NO_ACTIVE_CONSOLE),
   val serverDisplaySettings: ServerDisplaySettings? = null,
+  val serverLanguageProvided: Boolean = false,
   val isLoading: Boolean = false,
   val loadError: String? = null,
   val savingFields: Set<DisplaySettingsField> = emptySet(),
@@ -100,6 +105,7 @@ data class SettingsUiState(
   val retryableFields: Set<DisplaySettingsField> = emptySet(),
   val canWriteLanguage: Boolean = false,
   val canWriteLightMotion: Boolean = false,
+  val canWriteAdmiralExperiment: Boolean = false,
   val usedLegacyMotionFallback: Boolean = false,
   val ownerEpoch: Long = 0L,
   val visitEpoch: Long = 0L,
@@ -116,11 +122,19 @@ data class SettingsUiState(
   val registry: SettingsRegistry = SettingsRegistry(),
 ) {
   /**
-   * Effective UI language derived from server `language` preference and current device locale.
+   * Effective UI language derived from server `language` preference (or the last server-confirmed
+   * local cache before the server responds) and current device locale.
    * Updates live within the active Settings visit without recreating navigation state.
    */
   val resolvedLanguage: ResolvedLanguage
-    get() = resolveDisplayLanguage(serverDisplaySettings?.language, deviceLocaleTag)
+    get() = resolveDisplayLanguage(
+      preference = if (serverDisplaySettings != null && serverLanguageProvided) {
+        serverDisplaySettings.language
+      } else {
+        cachedConfirmedLanguage
+      },
+      deviceLocaleTag = deviceLocaleTag,
+    )
 
   /**
    * App-level `lightMotion` request to inject into `MorePhoneScreen(reducedMotion = ...)`.
@@ -176,6 +190,8 @@ class SettingsCoordinator(
   initialOwnerContext: DisplaySettingsOwnerContext = DisplaySettingsOwnerContext(),
   initialRegistry: SettingsRegistry = SettingsRegistry(),
   initialConsoleCard: SettingsConsoleCardSummary? = null,
+  mobileAppVersion: String? = null,
+  private val onAdmiralExperimentConfirmed: ((Boolean) -> Unit)? = null,
 ) {
   private var ownerContext: DisplaySettingsOwnerContext = initialOwnerContext
   private var currentOwnerIdentity: OwnerIdentity = computeOwnerIdentity(initialOwnerContext.resolveOwner())
@@ -183,29 +199,45 @@ class SettingsCoordinator(
 
   val extrasController: SettingsConsoleExtrasController? =
     (displaySettingsPort as? SettingsConsoleExtrasPort)?.let { SettingsConsoleExtrasController(scope, it) }
-  private val builtInConsoleSections: List<SettingsSectionDestination> =
-    extrasController?.let { buildBuiltInConsoleSections(it) } ?: emptyList()
 
   private var loadJob: Job? = null
   private var loadSeq: Long = 0L
   private val saveJobs: MutableMap<DisplaySettingsField, Job> = mutableMapOf()
   private var retryLanguageTarget: DisplayLanguagePreference? = null
   private var retryLightMotionTarget: Boolean? = null
+  private var retryAdmiralExperimentTarget: Boolean? = null
 
   private var returnOrigin: SettingsReturnOrigin? = null
   private var pendingDrawerOpen: PendingDrawerOpen? = null
   private val phoneDetailSavedScrolls: MutableList<Int> = mutableListOf()
 
+  private val builtInConsoleSections: List<SettingsSectionDestination> =
+    extrasController?.let {
+      buildBuiltInConsoleSections(
+        extrasController = it,
+        coordinator = this,
+        mobileAppVersion = mobileAppVersion,
+      )
+    } ?: emptyList()
+
   private val _state = MutableStateFlow(
     SettingsUiState(
       deviceAppearance = appearanceStore.load(),
+      cachedConfirmedLanguage = appearanceStore.loadConfirmedLanguage(),
       deviceLocaleTag = initialDeviceLocaleTag,
       ownerResolution = initialOwnerContext.resolveOwner(),
       consoleCard = initialConsoleCard,
-      registry = initialRegistry,
+      registry = mergeBuiltInSections(initialRegistry),
     ),
   )
   val state: StateFlow<SettingsUiState> = _state.asStateFlow()
+
+  private fun mergeBuiltInSections(registry: SettingsRegistry): SettingsRegistry {
+    if (builtInConsoleSections.isEmpty() || !registry.rootEnabled) return registry
+    val existingIds = registry.sections.mapTo(mutableSetOf()) { it.id }
+    val extras = builtInConsoleSections.filter { it.id !in existingIds }
+    return if (extras.isEmpty()) registry else registry.copy(sections = registry.sections + extras)
+  }
 
   // ── Device-local appearance (never touches server or session generation) ──
 
@@ -305,6 +337,7 @@ class SettingsCoordinator(
       ownerEpoch = nextEpoch,
       visitEpoch = nextVisitEpoch,
       serverDisplaySettings = if (ownerChanged) null else current.serverDisplaySettings,
+      serverLanguageProvided = if (ownerChanged) false else current.serverLanguageProvided,
       isLoading = if (ownerChanged) false else current.isLoading,
       loadError = if (ownerChanged) null else current.loadError,
       savingFields = if (ownerChanged) emptySet() else current.savingFields,
@@ -312,6 +345,7 @@ class SettingsCoordinator(
       retryableFields = if (ownerChanged) emptySet() else current.retryableFields,
       canWriteLanguage = if (ownerChanged) false else current.canWriteLanguage,
       canWriteLightMotion = if (ownerChanged) false else current.canWriteLightMotion,
+      canWriteAdmiralExperiment = if (ownerChanged) false else current.canWriteAdmiralExperiment,
       usedLegacyMotionFallback = if (ownerChanged) false else current.usedLegacyMotionFallback,
       phoneActiveSectionId = if (phoneSectionStillValid) current.phoneActiveSectionId else null,
       phoneOpenedDirectDetail = if (phoneSectionStillValid) current.phoneOpenedDirectDetail else false,
@@ -329,13 +363,7 @@ class SettingsCoordinator(
   }
 
   fun syncRegistry(newRegistry: SettingsRegistry) {
-    val effectiveRegistry = if (builtInConsoleSections.isNotEmpty() && newRegistry.rootEnabled) {
-      val existingIds = newRegistry.sections.mapTo(mutableSetOf()) { it.id }
-      val extras = builtInConsoleSections.filter { it.id !in existingIds }
-      if (extras.isEmpty()) newRegistry else newRegistry.copy(sections = newRegistry.sections + extras)
-    } else {
-      newRegistry
-    }
+    val effectiveRegistry = mergeBuiltInSections(newRegistry)
     val current = _state.value
     val versionChanged = effectiveRegistry.registrationVersion != current.registry.registrationVersion
     if (versionChanged) {
@@ -404,14 +432,24 @@ class SettingsCoordinator(
           return@launch
         }
         val current = _state.value
+        val confirmedLanguage = if (parsed.languageWritable) {
+          appearanceStore.saveConfirmedLanguage(parsed.state.language)
+          parsed.state.language
+        } else {
+          current.cachedConfirmedLanguage
+        }
         _state.value = current.copy(
           serverDisplaySettings = parsed.state,
+          cachedConfirmedLanguage = confirmedLanguage,
+          serverLanguageProvided = parsed.languageWritable,
           isLoading = false,
           loadError = null,
           canWriteLanguage = parsed.languageWritable && !session.isReadOnly,
           canWriteLightMotion = parsed.lightMotionWritable && !session.isReadOnly,
+          canWriteAdmiralExperiment = parsed.admiralExperimentWritable && !session.isReadOnly,
           usedLegacyMotionFallback = parsed.usedLegacyMotionFallback,
         )
+        parsed.state.admiralExperiment?.let { onAdmiralExperimentConfirmed?.invoke(it) }
       } catch (cancelled: CancellationException) {
         throw cancelled
       } catch (error: Throwable) {
@@ -424,10 +462,12 @@ class SettingsCoordinator(
         }
         _state.value = _state.value.copy(
           serverDisplaySettings = null,
+          serverLanguageProvided = false,
           isLoading = false,
           loadError = error.message ?: "load_failed",
           canWriteLanguage = false,
           canWriteLightMotion = false,
+          canWriteAdmiralExperiment = false,
           usedLegacyMotionFallback = false,
         )
       }
@@ -480,9 +520,12 @@ class SettingsCoordinator(
         }
         val latest = _state.value
         val latestDisplay = latest.serverDisplaySettings ?: return@launch
-        // Commit ONLY the saved field (`language`); never overwrite `lightMotion`.
+        appearanceStore.saveConfirmedLanguage(ack.value)
+        // Commit ONLY the saved field (`language`); never overwrite `lightMotion` or `admiralExperiment`.
         _state.value = latest.copy(
           serverDisplaySettings = latestDisplay.copy(language = ack.value),
+          cachedConfirmedLanguage = ack.value,
+          serverLanguageProvided = true,
           savingFields = latest.savingFields - DisplaySettingsField.LANGUAGE,
           fieldErrors = latest.fieldErrors - DisplaySettingsField.LANGUAGE,
           retryableFields = latest.retryableFields - DisplaySettingsField.LANGUAGE,
@@ -584,12 +627,100 @@ class SettingsCoordinator(
     return true
   }
 
+  fun setAdmiralExperiment(
+    next: Boolean,
+    expectedVisitEpoch: Long? = null,
+  ): Boolean {
+    val current = _state.value
+    if (expectedVisitEpoch != null && expectedVisitEpoch != current.visitEpoch) return false
+    val resolved = ownerContext.resolveOwner() as? DisplayOwnerResolution.Resolved ?: return false
+    val session = resolved.session
+    if (!session.isWritableNow()) return false
+    if (current.isLoading || current.loadError != null || !current.canWriteAdmiralExperiment) return false
+    val display = current.serverDisplaySettings ?: return false
+    if (DisplaySettingsField.ADMIRAL_EXPERIMENT in current.savingFields) return false
+    if (display.admiralExperiment == next && DisplaySettingsField.ADMIRAL_EXPERIMENT !in current.fieldErrors) {
+      return false
+    }
+
+    val capturedEpoch = current.ownerEpoch
+    val capturedIsRegisteredHome = resolved.isRegisteredHome
+    val previousValue = display.admiralExperiment
+
+    retryAdmiralExperimentTarget = null
+    _state.value = current.copy(
+      serverDisplaySettings = display.copy(admiralExperiment = next),
+      savingFields = current.savingFields + DisplaySettingsField.ADMIRAL_EXPERIMENT,
+      fieldErrors = current.fieldErrors - DisplaySettingsField.ADMIRAL_EXPERIMENT,
+      retryableFields = current.retryableFields - DisplaySettingsField.ADMIRAL_EXPERIMENT,
+    )
+
+    val body = DisplaySettingsJsonCodec.encodeAdmiralExperimentPatch(next)
+    val job = scope.launch {
+      try {
+        val response = displaySettingsPort.putGlobalSettings(session, body)
+        val ack = DisplaySettingsJsonCodec.decodePutResponse(
+          status = response.status,
+          body = response.body,
+          expectedField = DisplaySettingsField.ADMIRAL_EXPERIMENT,
+        ) as PutFieldAck.AdmiralExperiment
+        if (!isStillCurrentOwner(capturedEpoch, session, capturedIsRegisteredHome, requireWritable = true)) {
+          return@launch
+        }
+        val latest = _state.value
+        val latestDisplay = latest.serverDisplaySettings ?: return@launch
+        // Commit ONLY the saved field (`admiralExperiment`); never overwrite `language` or `lightMotion`.
+        _state.value = latest.copy(
+          serverDisplaySettings = latestDisplay.copy(admiralExperiment = ack.value),
+          savingFields = latest.savingFields - DisplaySettingsField.ADMIRAL_EXPERIMENT,
+          fieldErrors = latest.fieldErrors - DisplaySettingsField.ADMIRAL_EXPERIMENT,
+          retryableFields = latest.retryableFields - DisplaySettingsField.ADMIRAL_EXPERIMENT,
+        )
+        onAdmiralExperimentConfirmed?.invoke(ack.value)
+      } catch (cancelled: CancellationException) {
+        throw cancelled
+      } catch (error: Throwable) {
+        if (!isStillCurrentOwner(capturedEpoch, session, capturedIsRegisteredHome, requireWritable = false)) {
+          return@launch
+        }
+        val latest = _state.value
+        val latestDisplay = latest.serverDisplaySettings ?: return@launch
+        retryAdmiralExperimentTarget = next
+        // Roll back ONLY `admiralExperiment`; preserve `language` and `lightMotion`.
+        _state.value = latest.copy(
+          serverDisplaySettings = latestDisplay.copy(admiralExperiment = previousValue),
+          savingFields = latest.savingFields - DisplaySettingsField.ADMIRAL_EXPERIMENT,
+          fieldErrors = latest.fieldErrors + (DisplaySettingsField.ADMIRAL_EXPERIMENT to (error.message ?: "save_failed")),
+          retryableFields = latest.retryableFields + DisplaySettingsField.ADMIRAL_EXPERIMENT,
+        )
+      } finally {
+        saveJobs.remove(DisplaySettingsField.ADMIRAL_EXPERIMENT)
+      }
+    }
+    saveJobs[DisplaySettingsField.ADMIRAL_EXPERIMENT] = job
+    return true
+  }
+
+  /** Applies a real-time `settings:experiments` update without clobbering an in-flight save. */
+  fun applyRemoteAdmiralExperiment(enabled: Boolean) {
+    val current = _state.value
+    if (DisplaySettingsField.ADMIRAL_EXPERIMENT in current.savingFields) return
+    val display = current.serverDisplaySettings ?: return
+    val writable = (ownerContext.resolveOwner() as? DisplayOwnerResolution.Resolved)?.session?.isWritableNow() == true
+    if (display.admiralExperiment == enabled && current.canWriteAdmiralExperiment == writable) return
+    _state.value = current.copy(
+      serverDisplaySettings = display.copy(admiralExperiment = enabled),
+      canWriteAdmiralExperiment = writable,
+    )
+  }
+
   fun retryField(
     field: DisplaySettingsField,
     expectedVisitEpoch: Long? = null,
   ): Boolean = when (field) {
     DisplaySettingsField.LANGUAGE -> retryLanguageTarget?.let { setLanguage(it, expectedVisitEpoch) } ?: false
     DisplaySettingsField.LIGHT_MOTION -> retryLightMotionTarget?.let { setLightMotion(it, expectedVisitEpoch) } ?: false
+    DisplaySettingsField.ADMIRAL_EXPERIMENT -> retryAdmiralExperimentTarget?.let { setAdmiralExperiment(it, expectedVisitEpoch) } ?: false
   }
 
   // ── Choice popup control ──
@@ -1004,7 +1135,8 @@ class SettingsCoordinator(
       .forEach { section ->
         val title = section.title(lang)
         val summary = section.summary?.invoke(lang)
-        if (matchesSearchTokens(tokens, listOf(title, summary) + section.keywords)) {
+        val trailing = section.trailingText?.invoke(lang)
+        if (matchesSearchTokens(tokens, listOf(title, summary, trailing) + section.keywords)) {
           promotedRows.add(
             ProjectedSettingsRow.SectionRow(
               id = section.id,
@@ -1012,6 +1144,9 @@ class SettingsCoordinator(
               icon = section.icon,
               summaryText = summary,
               valueInline = section.valueInline,
+              trailingText = trailing,
+              trailingFailed = section.trailingFailed(),
+              showDot = section.showDot(),
               destination = section,
             ),
           )
@@ -1180,8 +1315,17 @@ class SettingsCoordinator(
       )
     }
 
+    val isReadOnlyDisplay = (uiState.ownerResolution as? DisplayOwnerResolution.Unavailable)?.reason ==
+      DisplayOwnerUnavailableReason.INSUFFICIENT_ACCESS ||
+      ownerResolved?.session?.isReadOnly == true
     if (displayRows.isNotEmpty()) {
-      groups.add(ProjectedSettingsGroup(key = "display", rows = displayRows))
+      groups.add(
+        ProjectedSettingsGroup(
+          key = "display",
+          rows = displayRows,
+          note = if (isReadOnlyDisplay) strings.readOnlyHint else null,
+        ),
+      )
     }
 
     // 4. Follow-up groups (AGENT, USE, ABOUT) — ONLY rendered when real registered entries match
@@ -1230,7 +1374,8 @@ class SettingsCoordinator(
       .forEach { section ->
         val title = section.title(lang)
         val summary = section.summary?.invoke(lang)
-        if (matchesSearchTokens(tokens, listOf(title, summary) + section.keywords)) {
+        val trailing = section.trailingText?.invoke(lang)
+        if (matchesSearchTokens(tokens, listOf(title, summary, trailing) + section.keywords)) {
           combined.add(
             section.order to ProjectedSettingsRow.SectionRow(
               id = section.id,
@@ -1238,6 +1383,9 @@ class SettingsCoordinator(
               icon = section.icon,
               summaryText = summary,
               valueInline = section.valueInline,
+              trailingText = trailing,
+              trailingFailed = section.trailingFailed(),
+              showDot = section.showDot(),
               destination = section,
             ),
           )
@@ -1277,6 +1425,7 @@ class SettingsCoordinator(
     saveJobs.clear()
     retryLanguageTarget = null
     retryLightMotionTarget = null
+    retryAdmiralExperimentTarget = null
   }
 
   private fun isStillCurrentOwner(

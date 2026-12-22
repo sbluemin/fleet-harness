@@ -125,6 +125,7 @@ class SettingsMoreProvider(
         )
       },
       sections = sections,
+      requiresFullSession = false,
     )
   }
 
@@ -143,7 +144,9 @@ class SettingsMoreProvider(
   /**
    * Upstream session-scoped factory for `CommodoresScreen(..., morePortsForSession = ...)`.
    * Returns `null` when session key, session generation (`sessionId`), session validity,
-   * or full-access authority do not match the current login.
+   * or live connection state do not match the current login. Monitoring sessions still receive
+   * display preferences and the root Settings entry (for device appearance and Help) without
+   * exposing full-access-only sections.
    */
   fun buildPortsForSession(
     expectedSessionKey: String,
@@ -153,12 +156,15 @@ class SettingsMoreProvider(
     activeSession: SettingsSessionBinding,
     uiState: SettingsUiState = coordinator.state.value,
   ): MoreHomePorts? {
+    val allowedGrade = activeSession.hasFullAccess || activeSession.accessGrade == "monitoring"
     if (
       requestedSessionKey != expectedSessionKey ||
       activeSession.sessionGeneration != requestedSessionKey ||
       requestedSessionId != expectedSessionId ||
       requestedSessionId <= 0L ||
-      !activeSession.isReadableNow()
+      !activeSession.isConnected ||
+      !activeSession.isValid() ||
+      !allowedGrade
     ) {
       return null
     }

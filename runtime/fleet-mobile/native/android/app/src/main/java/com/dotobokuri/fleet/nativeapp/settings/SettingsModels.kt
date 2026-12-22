@@ -46,10 +46,15 @@ data class DeviceAppearancePreferences(
   val fontScale: DeviceFontScale = DeviceFontScale.DEFAULT,
 )
 
-/** Storage boundary persisting ONLY `colorMode` and `fontScale` locally on the device. */
+/**
+ * Storage boundary persisting device-local appearance (`colorMode`, `fontScale`)
+ * and the last server-confirmed display language preference locally on the device.
+ */
 interface DeviceAppearanceStore {
   fun load(): DeviceAppearancePreferences
   fun save(preferences: DeviceAppearancePreferences)
+  fun loadConfirmedLanguage(): DisplayLanguagePreference? = null
+  fun saveConfirmedLanguage(preference: DisplayLanguagePreference) {}
 }
 
 enum class ResolvedLanguage(val code: String) {
@@ -95,11 +100,13 @@ fun resolveDisplayLanguage(
 enum class DisplaySettingsField(val wireKey: String) {
   LANGUAGE("language"),
   LIGHT_MOTION("lightMotion"),
+  ADMIRAL_EXPERIMENT("admiral"),
 }
 
 data class ServerDisplaySettings(
   val language: DisplayLanguagePreference,
   val lightMotion: Boolean?,
+  val admiralExperiment: Boolean? = null,
 )
 
 data class ParsedDisplaySettings(
@@ -107,11 +114,13 @@ data class ParsedDisplaySettings(
   val languageWritable: Boolean,
   val lightMotionWritable: Boolean,
   val usedLegacyMotionFallback: Boolean,
+  val admiralExperimentWritable: Boolean = false,
 )
 
 sealed interface PutFieldAck {
   data class Language(val value: DisplayLanguagePreference) : PutFieldAck
   data class LightMotion(val value: Boolean) : PutFieldAck
+  data class AdmiralExperiment(val value: Boolean) : PutFieldAck
 }
 
 class DisplaySettingsProtocolException(
@@ -128,6 +137,12 @@ object DisplaySettingsJsonCodec {
 
   fun encodeLightMotionPatch(lightMotion: Boolean): ByteArray =
     JSONObject().put(DisplaySettingsField.LIGHT_MOTION.wireKey, lightMotion)
+      .toString()
+      .toByteArray(StandardCharsets.UTF_8)
+
+  fun encodeAdmiralExperimentPatch(enabled: Boolean): ByteArray =
+    JSONObject()
+      .put("experiments", JSONObject().put(DisplaySettingsField.ADMIRAL_EXPERIMENT.wireKey, enabled))
       .toString()
       .toByteArray(StandardCharsets.UTF_8)
 
@@ -173,11 +188,24 @@ object DisplaySettingsJsonCodec {
       usedLegacyMotionFallback = false
     }
 
+    val experimentsObj = json.optJSONObject("experiments")
+    val hasAdmiral = experimentsObj != null &&
+      experimentsObj.has(DisplaySettingsField.ADMIRAL_EXPERIMENT.wireKey) &&
+      !experimentsObj.isNull(DisplaySettingsField.ADMIRAL_EXPERIMENT.wireKey)
+    val rawAdmiral = if (hasAdmiral) experimentsObj?.opt(DisplaySettingsField.ADMIRAL_EXPERIMENT.wireKey) else null
+    val admiralExperiment = rawAdmiral as? Boolean
+    val admiralExperimentWritable = rawAdmiral is Boolean
+
     return ParsedDisplaySettings(
-      state = ServerDisplaySettings(language = language, lightMotion = lightMotion),
+      state = ServerDisplaySettings(
+        language = language,
+        lightMotion = lightMotion,
+        admiralExperiment = admiralExperiment,
+      ),
       languageWritable = languageWritable,
       lightMotionWritable = lightMotionWritable,
       usedLegacyMotionFallback = usedLegacyMotionFallback,
+      admiralExperimentWritable = admiralExperimentWritable,
     )
   }
 
@@ -203,6 +231,13 @@ object DisplaySettingsJsonCodec {
         val motion = stateObj.opt(DisplaySettingsField.LIGHT_MOTION.wireKey) as? Boolean
           ?: throw DisplaySettingsProtocolException(status, "PUT response missing boolean 'state.lightMotion'")
         PutFieldAck.LightMotion(motion)
+      }
+      DisplaySettingsField.ADMIRAL_EXPERIMENT -> {
+        val experimentsObj = stateObj.opt("experiments") as? JSONObject
+          ?: throw DisplaySettingsProtocolException(status, "PUT response missing object 'state.experiments'")
+        val enabled = experimentsObj.opt(DisplaySettingsField.ADMIRAL_EXPERIMENT.wireKey) as? Boolean
+          ?: throw DisplaySettingsProtocolException(status, "PUT response missing boolean 'state.experiments.admiral'")
+        PutFieldAck.AdmiralExperiment(enabled)
       }
     }
   }
@@ -349,6 +384,9 @@ data class SettingsSectionDestination(
   val title: (ResolvedLanguage) -> String,
   val summary: ((ResolvedLanguage) -> String?)? = null,
   val valueInline: Boolean = false,
+  val trailingText: ((ResolvedLanguage) -> String?)? = null,
+  val trailingFailed: () -> Boolean = { false },
+  val showDot: () -> Boolean = { false },
   val keywords: List<String> = emptyList(),
   val isPromotedTopCard: Boolean = false,
   val isAccessible: (SettingsSessionBinding?) -> Boolean = { true },

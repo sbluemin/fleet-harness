@@ -538,16 +538,16 @@ final class SettingsSessionEnvironment: ObservableObject {
   }
 
   /// Supplies `MoreHomePorts` for `CommodoreListView.morePortsForSession` only when `handle`
-  /// is the exact current valid `.full` login (`currentSession === handle`) bound in this environment.
+  /// is the exact current valid login (`currentSession === handle`) bound in this environment.
+  /// Monitoring logins get the Settings entry too; full-only sections stay unregistered for them.
   func moreHomePorts(
     for handle: ConsoleSessionHandle,
     currentSession: ConsoleSessionHandle?
   ) -> MoreHomePorts? {
     guard currentSession === handle,
           handle.isValid,
-          handle.accessGrade == .full,
           currentActiveSessionKey == handle.sessionKey,
-          currentAccessGrade == .full,
+          currentAccessGrade == handle.accessGrade,
           boundHandles.values.contains(where: { $0 === handle }) else {
       return nil
     }

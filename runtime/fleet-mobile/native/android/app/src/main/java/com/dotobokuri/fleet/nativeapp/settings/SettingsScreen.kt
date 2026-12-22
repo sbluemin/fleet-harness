@@ -438,7 +438,6 @@ private fun SettingsListContent(
   uiState: SettingsUiState,
 ) {
   val extrasState = coordinator.extrasController?.state?.collectAsState()?.value
-  val admiral = com.dotobokuri.fleet.nativeapp.admiral.LocalAdmiral.current
   val projected = remember(uiState, extrasState) { coordinator.projectList(uiState) }
   val strings = projected.strings
   val listState = rememberLazyListState(
@@ -467,7 +466,8 @@ private fun SettingsListContent(
       contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
       verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-      // Load error or unavailable owner status banner
+      // Load error or non-read-only unavailable owner status banner.
+      // Read-only reason is shown concisely once next to the locked display group rather than as a screen banner.
       if (uiState.loadError != null) {
         item(key = "load_error") {
           SettingsErrorBanner(
@@ -476,18 +476,14 @@ private fun SettingsListContent(
             onRetry = { coordinator.loadDisplaySettings() },
           )
         }
-      } else if (uiState.ownerResolution is DisplayOwnerResolution.Unavailable) {
+      } else if (
+        uiState.ownerResolution is DisplayOwnerResolution.Unavailable &&
+        uiState.ownerResolution.reason != DisplayOwnerUnavailableReason.INSUFFICIENT_ACCESS
+      ) {
         item(key = "owner_unavailable") {
           SettingsInfoBanner(
             message = strings.unavailableReasonMessage(uiState.ownerResolution.reason),
           )
-        }
-      } else if (
-        uiState.ownerResolution is DisplayOwnerResolution.Resolved &&
-        uiState.ownerResolution.session.isReadOnly
-      ) {
-        item(key = "owner_readonly") {
-          SettingsInfoBanner(message = strings.readOnlyHint)
         }
       }
 
@@ -504,13 +500,6 @@ private fun SettingsListContent(
               )
             },
           )
-        }
-      }
-
-      val search = uiState.listViewState.searchQuery.trim()
-      if (admiral != null && "제독 Admiral 실험 기능 Experiments".contains(search, ignoreCase = true)) {
-        item(key = "admiral_experiment") {
-          com.dotobokuri.fleet.nativeapp.admiral.AdmiralSetting(admiral)
         }
       }
 
@@ -846,6 +835,7 @@ private fun SettingsRowItem(
     }
 
     is ProjectedSettingsRow.SectionRow -> {
+      val tokens = com.dotobokuri.fleet.nativeapp.ui.LocalFleetTokens.current
       Row(
         modifier = Modifier
           .fillMaxWidth()
@@ -853,12 +843,23 @@ private fun SettingsRowItem(
           .padding(horizontal = 14.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
       ) {
-        Icon(
-          imageVector = settingsIconVector(row.icon),
-          contentDescription = null,
-          tint = MaterialTheme.colorScheme.onSurfaceVariant,
-          modifier = Modifier.size(20.dp),
-        )
+        Box {
+          Icon(
+            imageVector = settingsIconVector(row.icon),
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(20.dp),
+          )
+          if (row.showDot) {
+            Box(
+              modifier = Modifier
+                .size(7.dp)
+                .align(Alignment.TopEnd)
+                .clip(CircleShape)
+                .background(tokens.settingsAccent),
+            )
+          }
+        }
         Spacer(modifier = Modifier.width(14.dp))
         Column(modifier = Modifier.weight(1f)) {
           Text(
@@ -874,11 +875,19 @@ private fun SettingsRowItem(
             )
           }
         }
-        if (row.valueInline && !row.summaryText.isNullOrBlank()) {
+        val trailing = row.trailingText ?: if (row.valueInline) row.summaryText else null
+        if (!trailing.isNullOrBlank()) {
+          Spacer(modifier = Modifier.width(8.dp))
           Text(
-            text = row.summaryText,
+            text = trailing,
             style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = if (row.trailingFailed) {
+              MaterialTheme.colorScheme.error
+            } else {
+              MaterialTheme.colorScheme.onSurfaceVariant
+            },
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
           )
           Spacer(modifier = Modifier.width(4.dp))
         }

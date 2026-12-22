@@ -127,6 +127,12 @@ final class DisplaySettingsStore: ObservableObject {
     }
   }
 
+  /// The server answered but does not expose a writable `lightMotion`.
+  /// Never true for monitoring sessions, whose settings are not loaded.
+  var isLightMotionUnsupportedByServer: Bool {
+    loadStatus == .ready && !lightMotionProvided
+  }
+
   var appLightMotion: Bool? {
     guard loadStatus == .ready, let state else { return nil }
     return state.lightMotion

@@ -18,8 +18,11 @@ import org.junit.Test
 class SettingsContractTest {
   private class FakeAppearanceStore(
     private var prefs: DeviceAppearancePreferences = DeviceAppearancePreferences(),
+    private var confirmedLanguage: DisplayLanguagePreference? = null,
   ) : DeviceAppearanceStore {
     var saveCount: Int = 0
+      private set
+    var confirmedLanguageSaveCount: Int = 0
       private set
 
     override fun load(): DeviceAppearancePreferences = prefs
@@ -27,6 +30,13 @@ class SettingsContractTest {
     override fun save(preferences: DeviceAppearancePreferences) {
       prefs = preferences
       saveCount += 1
+    }
+
+    override fun loadConfirmedLanguage(): DisplayLanguagePreference? = confirmedLanguage
+
+    override fun saveConfirmedLanguage(preference: DisplayLanguagePreference) {
+      confirmedLanguage = preference
+      confirmedLanguageSaveCount += 1
     }
   }
 
@@ -692,6 +702,288 @@ class SettingsContractTest {
       controller.selectPoolSpeed("claude--opus", RoutingPoolSpeed.FAST)
       controller.togglePoolProviderPriority("claude")
       assertTrue(port.agentSettingsPuts.isEmpty())
+    } finally {
+      scope.cancel()
+    }
+  }
+
+  private inner class CombinedDisplayExtrasPort : DisplaySettingsPort, SettingsConsoleExtrasPort {
+    val puts = mutableListOf<RecordedPut>()
+    var getHandler: suspend (SettingsSessionBinding) -> DisplaySettingsHttpResponse = {
+      okJson("""{"language":"ko","lightMotion":false,"experiments":{"admiral":false}}""")
+    }
+    var putHandler: suspend (SettingsSessionBinding, String) -> DisplaySettingsHttpResponse = { _, body ->
+      okJson("""{"state":$body}""")
+    }
+    var consoleStatusHandler: suspend (SettingsSessionBinding) -> DisplaySettingsHttpResponse = {
+      okJson("""{"name":"deck","version":"0.43.0","channel":"canary","port":47470,"updateAvailable":false}""")
+    }
+    var updateCheckHandler: suspend (SettingsSessionBinding) -> DisplaySettingsHttpResponse = {
+      okJson("""{"updateAvailable":true,"latestVersion":"0.44.0"}""")
+    }
+
+    override suspend fun getGlobalSettings(session: SettingsSessionBinding): DisplaySettingsHttpResponse =
+      getHandler(session)
+
+    override suspend fun putGlobalSettings(
+      session: SettingsSessionBinding,
+      body: ByteArray,
+    ): DisplaySettingsHttpResponse {
+      val json = body.toString(StandardCharsets.UTF_8)
+      puts.add(RecordedPut(session.consoleId, session.sessionGeneration, json))
+      return putHandler(session, json)
+    }
+
+    override suspend fun getConsoleStatus(session: SettingsSessionBinding): DisplaySettingsHttpResponse =
+      consoleStatusHandler(session)
+
+    override suspend fun checkConsoleUpdates(session: SettingsSessionBinding): DisplaySettingsHttpResponse =
+      updateCheckHandler(session)
+
+    override suspend fun getQuotaSummary(session: SettingsSessionBinding, force: Boolean): DisplaySettingsHttpResponse =
+      okJson("""{"providers":{}}""")
+
+    override suspend fun refreshAntigravityQuota(session: SettingsSessionBinding): DisplaySettingsHttpResponse =
+      okJson("""{"ok":true}""")
+
+    override suspend fun selectCodexAccount(session: SettingsSessionBinding, accountId: String): DisplaySettingsHttpResponse =
+      okJson("""{"providers":{}}""")
+
+    override suspend fun getModelRoster(session: SettingsSessionBinding, target: String): DisplaySettingsHttpResponse =
+      okJson("""{"roster":[]}""")
+
+    override suspend fun getReleaseNotes(session: SettingsSessionBinding, locale: String): DisplaySettingsHttpResponse =
+      okJson("""{"notes":[]}""")
+
+    override suspend fun getAgentSettings(session: SettingsSessionBinding): DisplaySettingsHttpResponse =
+      okJson("""{"modelPool":null,"modelCatalog":{"providers":[]},"modelLogin":{}}""")
+
+    override suspend fun putModelPoolSettings(session: SettingsSessionBinding, body: ByteArray): DisplaySettingsHttpResponse =
+      okJson("""{"modelPool":{"models":[],"providerPriority":[]},"modelCatalog":{"providers":[]},"modelLogin":{}}""")
+  }
+
+  @Test
+  fun confirmedLanguageCachesOnlyConfirmedValuesAndAutoTracksDeviceLocale() = runBlocking {
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+    try {
+      // Cold launch immediately applies persisted confirmed language before any server response.
+      val store = FakeAppearanceStore(confirmedLanguage = DisplayLanguagePreference.KO)
+      val port = ScriptedDisplayPort()
+      val coordinator = SettingsCoordinator(
+        scope = scope,
+        appearanceStore = store,
+        displaySettingsPort = port,
+        initialDeviceLocaleTag = "en-US",
+        initialOwnerContext = DisplaySettingsOwnerContext(
+          homeRegistration = HomeRegistrationState.NoHomeRegistered,
+          activeSession = session("A"),
+        ),
+      )
+      assertEquals(ResolvedLanguage.KO, coordinator.state.value.resolvedLanguage)
+
+      // Server GET confirms "ko".
+      port.getHandler = { okJson("""{"language":"ko","lightMotion":false}""") }
+      coordinator.loadDisplaySettings()?.join()
+      assertEquals(DisplayLanguagePreference.KO, store.loadConfirmedLanguage())
+
+      // Optimistic in-flight edit to EN must NOT persist before confirmation.
+      val gate = CompletableDeferred<DisplaySettingsHttpResponse>()
+      port.putHandler = { _, _ -> gate.await() }
+      assertTrue(coordinator.setLanguage(DisplayLanguagePreference.EN))
+      assertEquals(DisplayLanguagePreference.KO, store.loadConfirmedLanguage())
+
+      // Failed PUT rolls back and preserves the previously confirmed KO cache.
+      gate.complete(DisplaySettingsHttpResponse(503, """{"error":"busy"}""".toByteArray()))
+      assertEquals(DisplayLanguagePreference.KO, store.loadConfirmedLanguage())
+      assertEquals(ResolvedLanguage.KO, coordinator.state.value.resolvedLanguage)
+
+      // Confirmed PUT to EN persists EN.
+      port.putHandler = { _, _ -> okJson("""{"state":{"language":"en"}}""") }
+      assertTrue(coordinator.setLanguage(DisplayLanguagePreference.EN))
+      assertEquals(DisplayLanguagePreference.EN, store.loadConfirmedLanguage())
+      assertEquals(ResolvedLanguage.EN, coordinator.state.value.resolvedLanguage)
+
+      // Confirmed PUT to AUTO persists AUTO and resolves live against device locale on cold launch.
+      port.putHandler = { _, _ -> okJson("""{"state":{"language":"auto"}}""") }
+      assertTrue(coordinator.setLanguage(DisplayLanguagePreference.AUTO))
+      assertEquals(DisplayLanguagePreference.AUTO, store.loadConfirmedLanguage())
+
+      val coldAfterAuto = SettingsCoordinator(
+        scope = scope,
+        appearanceStore = store,
+        displaySettingsPort = port,
+        initialDeviceLocaleTag = "ko-KR",
+      )
+      assertEquals(ResolvedLanguage.KO, coldAfterAuto.state.value.resolvedLanguage)
+      coldAfterAuto.updateDeviceLocaleTag("en-US")
+      assertEquals(ResolvedLanguage.EN, coldAfterAuto.state.value.resolvedLanguage)
+    } finally {
+      scope.cancel()
+    }
+  }
+
+  @Test
+  fun monitoringSessionOpensSettingsForDeviceAppearanceAndHelpWithSingleDisplayNote() = runBlocking {
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+    try {
+      val port = CombinedDisplayExtrasPort()
+      val monitoring = session("A", grade = "monitoring", readOnly = true)
+      val coordinator = SettingsCoordinator(
+        scope = scope,
+        appearanceStore = FakeAppearanceStore(),
+        displaySettingsPort = port,
+        initialDeviceLocaleTag = "ko-KR",
+        initialOwnerContext = DisplaySettingsOwnerContext(
+          homeRegistration = HomeRegistrationState.NoHomeRegistered,
+          activeSession = monitoring,
+        ),
+        initialRegistry = SettingsRegistry(registrationVersion = 1L, rootEnabled = true),
+      )
+
+      // More ports allow opening root Settings in monitoring sessions without exposing protected cards.
+      val provider = SettingsMoreProvider(coordinator, captureReturnOrigin = { null }, onReturnToSplitMenu = {})
+      val ports = provider.buildPortsForSession(
+        expectedSessionKey = monitoring.sessionGeneration,
+        expectedSessionId = 1L,
+        requestedSessionKey = monitoring.sessionGeneration,
+        requestedSessionId = 1L,
+        activeSession = monitoring,
+      )
+      assertNotNull(ports)
+      assertNotNull(ports?.settings)
+      assertTrue(ports?.settings?.sections.orEmpty().isEmpty())
+      assertFalse(ports?.settings?.requiresFullSession ?: true)
+
+      val moreSnapshot = com.dotobokuri.fleet.nativeapp.more.MoreHomePortsBridge.buildSessionSnapshot(
+        activeConsoleId = monitoring.consoleId,
+        accountKey = monitoring.accountKey,
+        sessionValid = true,
+        accessGrade = "monitoring",
+        isLiveConnection = true,
+        selectedCommodoreId = null,
+        ports = ports,
+      )
+      val moreRegs = com.dotobokuri.fleet.nativeapp.more.MoreHomePortsBridge.buildRegistrations(
+        ports,
+        com.dotobokuri.fleet.nativeapp.more.MoreNavigationController(),
+      )
+      val moreProj = com.dotobokuri.fleet.nativeapp.more.MoreProjection.projectMoreSurface(
+        session = moreSnapshot,
+        registrations = moreRegs,
+        counts = com.dotobokuri.fleet.nativeapp.more.MoreLiveCounts(),
+        strings = com.dotobokuri.fleet.nativeapp.more.MoreStrings.KO,
+        isSplit = false,
+      )
+      assertTrue(moreProj.showSettingsButton)
+      assertTrue(moreProj.cards.isEmpty())
+
+      // Settings list enables device appearance + help, locks display rows with one group note, hides full-only sections.
+      val projected = coordinator.projectList()
+      val allRowIds = projected.groups.flatMap { it.rows }.map { it.id }
+      assertTrue(SettingsCoordinator.ROW_ID_COLOR_MODE in allRowIds)
+      assertTrue(SettingsCoordinator.ROW_ID_FONT_SCALE in allRowIds)
+      assertTrue("help" in allRowIds)
+      assertFalse("experiments" in allRowIds)
+      assertFalse("version" in allRowIds)
+      assertFalse(SettingsMoreProvider.SECTION_MODELS_ID in allRowIds)
+      assertFalse(SettingsMoreProvider.SECTION_USAGE_ID in allRowIds)
+
+      val displayGroup = projected.groups.first { it.key == "display" }
+      assertEquals(projected.strings.readOnlyHint, displayGroup.note)
+      assertTrue(displayGroup.rows.filterIsInstance<ProjectedSettingsRow.ChoiceRow>().all { !it.enabled })
+      assertTrue(displayGroup.rows.filterIsInstance<ProjectedSettingsRow.ToggleRow>().all { !it.enabled })
+
+      // Device appearance and Help work in monitoring mode without touching server endpoints.
+      assertTrue(coordinator.openSettingsRoot())
+      assertTrue(coordinator.setColorMode(DeviceColorMode.DARK))
+      assertTrue(coordinator.setFontScale(DeviceFontScale.LARGE))
+      assertTrue(coordinator.openSettingsSection("help", openedFromList = true))
+      assertEquals("help", coordinator.state.value.phoneActiveSectionId)
+      assertTrue(port.puts.isEmpty())
+    } finally {
+      scope.cancel()
+    }
+  }
+
+  @Test
+  fun builtInExperimentsSearchToggleAndVersionRowProjection() = runBlocking {
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+    try {
+      val port = CombinedDisplayExtrasPort()
+      val active = session("A")
+      val confirmedAdmiral = mutableListOf<Boolean>()
+      val coordinator = SettingsCoordinator(
+        scope = scope,
+        appearanceStore = FakeAppearanceStore(),
+        displaySettingsPort = port,
+        initialDeviceLocaleTag = "ko-KR",
+        initialOwnerContext = DisplaySettingsOwnerContext(
+          homeRegistration = HomeRegistrationState.NoHomeRegistered,
+          activeSession = active,
+        ),
+        initialRegistry = SettingsRegistry(registrationVersion = 1L, rootEnabled = true),
+        mobileAppVersion = "0.43.0",
+        onAdmiralExperimentConfirmed = { confirmedAdmiral.add(it) },
+      )
+      coordinator.extrasController?.syncSession(active)
+      coordinator.loadDisplaySettings()?.join()
+
+      // Experiments section lives in USE group and matches 2-token KO/EN and single-token Admiral queries.
+      for (query in listOf("실험 제독", "Experiments Admiral", "Admiral")) {
+        coordinator.updateSearchQuery(query)
+        val projected = coordinator.projectList()
+        assertTrue("Expected match for '$query'", projected.hasAnyResult)
+        val useGroup = projected.groups.firstOrNull { it.key == "use" }
+        assertNotNull("Expected USE group for '$query'", useGroup)
+        assertTrue(useGroup!!.rows.any { it.id == "experiments" })
+      }
+      coordinator.clearSearchQuery()
+
+      // Toggle Admiral via SettingsCoordinator updates inline summary and notifies confirmed callback.
+      assertTrue(coordinator.setAdmiralExperiment(true))
+      assertEquals(listOf(false, true), confirmedAdmiral)
+      val expRowOn = coordinator.projectList().groups
+        .first { it.key == "use" }
+        .rows.filterIsInstance<ProjectedSettingsRow.SectionRow>()
+        .first { it.id == "experiments" }
+      assertEquals("제독", expRowOn.summaryText)
+
+      // Remote event updates Admiral state without clobbering.
+      coordinator.applyRemoteAdmiralExperiment(false)
+      val expRowOff = coordinator.projectList().groups
+        .first { it.key == "use" }
+        .rows.filterIsInstance<ProjectedSettingsRow.SectionRow>()
+        .first { it.id == "experiments" }
+      assertEquals("꺼짐", expRowOff.summaryText)
+
+      // Version row shows Console + App version, Check now, then vX ↑ with dot badge after update check, then error state.
+      val versionInitial = coordinator.projectList().groups
+        .first { it.key == "about" }
+        .rows.filterIsInstance<ProjectedSettingsRow.SectionRow>()
+        .first { it.id == "version" }
+      assertEquals("Console v0.43.0 · 앱 0.43.0", versionInitial.summaryText)
+      assertEquals("지금 확인", versionInitial.trailingText)
+      assertFalse(versionInitial.showDot)
+      assertFalse(versionInitial.trailingFailed)
+
+      coordinator.extrasController?.checkForUpdates()
+      val versionUpdate = coordinator.projectList().groups
+        .first { it.key == "about" }
+        .rows.filterIsInstance<ProjectedSettingsRow.SectionRow>()
+        .first { it.id == "version" }
+      assertEquals("v0.44.0 ↑", versionUpdate.trailingText)
+      assertTrue(versionUpdate.showDot)
+      assertFalse(versionUpdate.trailingFailed)
+
+      port.updateCheckHandler = {
+        DisplaySettingsHttpResponse(503, """{"error":"offline"}""".toByteArray(StandardCharsets.UTF_8))
+      }
+      coordinator.extrasController?.checkForUpdates()
+      val versionFailed = coordinator.projectList().groups
+        .first { it.key == "about" }
+        .rows.filterIsInstance<ProjectedSettingsRow.SectionRow>()
+        .first { it.id == "version" }
+      assertTrue(versionFailed.trailingFailed)
     } finally {
       scope.cancel()
     }

@@ -1,5 +1,6 @@
 package com.dotobokuri.fleet.nativeapp.settings
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.HelpOutline
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -27,6 +29,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -40,6 +44,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.dotobokuri.fleet.nativeapp.more.MoreTone
@@ -66,6 +72,8 @@ private fun ScrollableSectionBody(content: @Composable () -> Unit) {
 
 internal fun buildBuiltInConsoleSections(
   extrasController: SettingsConsoleExtrasController,
+  coordinator: SettingsCoordinator,
+  mobileAppVersion: String? = null,
 ): List<SettingsSectionDestination> {
   val fullAccessOnly: (SettingsSessionBinding?) -> Boolean = { session ->
     session != null && session.isReadableNow()
@@ -120,6 +128,16 @@ internal fun buildBuiltInConsoleSections(
     ScrollableSectionBody {
       SettingsVersionDetailContent(
         controller = extrasController,
+        strings = SettingsStrings.forLanguage(scope.resolvedLanguage),
+        mobileAppVersion = mobileAppVersion,
+      )
+    }
+  }
+
+  val experimentsContent: @Composable (SettingsSectionHostScope) -> Unit = { scope ->
+    ScrollableSectionBody {
+      SettingsExperimentsDetailContent(
+        coordinator = coordinator,
         strings = SettingsStrings.forLanguage(scope.resolvedLanguage),
       )
     }
@@ -177,6 +195,27 @@ internal fun buildBuiltInConsoleSections(
       splitContent = connectivityContent,
     ),
     SettingsSectionDestination(
+      id = "experiments",
+      group = SettingsGroupPlacement.USE,
+      order = 20,
+      icon = SettingsRowIcon.FLASK,
+      title = { lang -> SettingsStrings.forLanguage(lang).experimentsTitle },
+      summary = { lang ->
+        val strings = SettingsStrings.forLanguage(lang)
+        coordinator.state.value.serverDisplaySettings?.admiralExperiment?.let { enabled ->
+          if (enabled) strings.experimentsAdmiralTitle else strings.toggleOff
+        }
+      },
+      valueInline = true,
+      keywords = listOf(
+        "experiments", "experiment", "admiral", "beta", "preview", "labs",
+        "실험", "실험 기능", "제독", "베타",
+      ),
+      isAccessible = fullAccessOnly,
+      phoneContent = experimentsContent,
+      splitContent = experimentsContent,
+    ),
+    SettingsSectionDestination(
       id = "whatsnew",
       group = SettingsGroupPlacement.ABOUT,
       order = 0,
@@ -209,7 +248,23 @@ internal fun buildBuiltInConsoleSections(
       order = 2,
       icon = SettingsRowIcon.INFO,
       title = { lang -> SettingsStrings.forLanguage(lang).versionTitle },
-      summary = { _ -> extrasController.state.value.consoleStatus?.let { "Console v${it.version}" } },
+      summary = { lang ->
+        val strings = SettingsStrings.forLanguage(lang)
+        val consolePart = extrasController.state.value.consoleStatus?.let { "Console v${it.version}" }
+        val appPart = mobileAppVersion?.takeIf { it.isNotBlank() }?.let { "${strings.appVersionLabel} $it" }
+        listOfNotNull(consolePart, appPart).takeIf { it.isNotEmpty() }?.joinToString(" · ")
+      },
+      trailingText = { lang ->
+        val extras = extrasController.state.value
+        val latest = extras.effectiveLatestVersion
+        if (extras.effectiveUpdateAvailable && !latest.isNullOrBlank()) {
+          "v$latest ↑"
+        } else {
+          SettingsStrings.forLanguage(lang).checkNow
+        }
+      },
+      trailingFailed = { extrasController.state.value.updateCheckError != null },
+      showDot = { extrasController.state.value.effectiveUpdateAvailable },
       keywords = listOf("version", "update", "about", "console", "app", "버전", "업데이트", "정보", "콘솔", "앱"),
       isAccessible = fullAccessOnly,
       phoneContent = versionContent,
@@ -1104,11 +1159,12 @@ internal fun SettingsHelpDetailContent(
 internal fun SettingsVersionDetailContent(
   controller: SettingsConsoleExtrasController,
   strings: SettingsStrings,
+  mobileAppVersion: String? = null,
 ) {
   val state by controller.state.collectAsState()
   val context = LocalContext.current
-  val appVersion = remember(context) {
-    runCatching {
+  val appVersion = remember(context, mobileAppVersion) {
+    mobileAppVersion?.takeIf { it.isNotBlank() } ?: runCatching {
       context.packageManager.getPackageInfo(context.packageName, 0).versionName
     }.getOrNull()?.takeIf { it.isNotBlank() }
   }
@@ -1177,6 +1233,136 @@ internal fun SettingsVersionDetailContent(
             Spacer(modifier = Modifier.width(8.dp))
           }
           Text(text = if (state.updateChecking) strings.checkingUpdate else strings.checkNow)
+        }
+      }
+    }
+  }
+}
+
+@Composable
+internal fun SettingsExperimentsDetailContent(
+  coordinator: SettingsCoordinator,
+  strings: SettingsStrings,
+) {
+  val uiState by coordinator.state.collectAsState()
+  val tokens = com.dotobokuri.fleet.nativeapp.ui.LocalFleetTokens.current
+  val admiralEnabled = uiState.serverDisplaySettings?.admiralExperiment == true
+  val isSaving = DisplaySettingsField.ADMIRAL_EXPERIMENT in uiState.savingFields
+  val canToggle = uiState.canWriteAdmiralExperiment &&
+    uiState.serverDisplaySettings != null &&
+    !uiState.isLoading &&
+    uiState.loadError == null &&
+    !isSaving
+  val hasError = DisplaySettingsField.ADMIRAL_EXPERIMENT in uiState.fieldErrors
+  val canRetry = DisplaySettingsField.ADMIRAL_EXPERIMENT in uiState.retryableFields
+
+  LaunchedEffect(uiState.ownerEpoch) {
+    if (uiState.serverDisplaySettings == null && !uiState.isLoading) {
+      coordinator.loadDisplaySettings()
+    }
+  }
+
+  Column(
+    modifier = Modifier.fillMaxWidth(),
+    verticalArrangement = Arrangement.spacedBy(14.dp),
+  ) {
+    Text(
+      text = strings.experimentsIntro,
+      style = MaterialTheme.typography.bodySmall,
+      color = MaterialTheme.colorScheme.onSurfaceVariant,
+      modifier = Modifier.padding(horizontal = 4.dp),
+    )
+
+    ExtrasCard {
+      Column(
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+      ) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+          Box(
+            modifier = Modifier
+              .size(36.dp)
+              .clip(CircleShape)
+              .background(tokens.warn.copy(alpha = 0.16f)),
+            contentAlignment = Alignment.Center,
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.AutoAwesome,
+              contentDescription = null,
+              tint = tokens.warn,
+              modifier = Modifier.size(18.dp),
+            )
+          }
+
+          Column(modifier = Modifier.weight(1f)) {
+            Text(
+              text = strings.experimentsAdmiralTitle,
+              style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+              color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+              text = if (admiralEnabled) strings.toggleOn else strings.toggleOff,
+              style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+              color = if (admiralEnabled) tokens.positive else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
+
+          Switch(
+            checked = admiralEnabled,
+            enabled = canToggle,
+            onCheckedChange = { next ->
+              coordinator.setAdmiralExperiment(next, expectedVisitEpoch = uiState.visitEpoch)
+            },
+            colors = SwitchDefaults.colors(
+              checkedThumbColor = Color.White,
+              checkedTrackColor = tokens.settingsAccent,
+              checkedBorderColor = tokens.settingsAccent,
+              uncheckedThumbColor = tokens.switchOffKnob,
+              uncheckedTrackColor = tokens.switchOffTrack,
+              uncheckedBorderColor = tokens.switchOffRim,
+            ),
+            modifier = Modifier.semantics {
+              contentDescription = "${strings.experimentsAdmiralTitle} ${if (admiralEnabled) strings.toggleOn else strings.toggleOff}"
+            },
+          )
+        }
+
+        Text(
+          text = strings.experimentsAdmiralHelp,
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+
+        if (hasError) {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Text(
+              text = strings.saveAdmiralExperimentFailed,
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.error,
+              modifier = Modifier.weight(1f),
+            )
+            if (canRetry) {
+              TextButton(
+                onClick = {
+                  coordinator.retryField(
+                    field = DisplaySettingsField.ADMIRAL_EXPERIMENT,
+                    expectedVisitEpoch = uiState.visitEpoch,
+                  )
+                },
+              ) {
+                Text(text = strings.retryAction, color = MaterialTheme.colorScheme.error)
+              }
+            }
+          }
         }
       }
     }

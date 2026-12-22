@@ -133,7 +133,12 @@ class FleetViewModel(application: Application) : AndroidViewModel(application) {
   private val boundSettingsHandles = ConcurrentHashMap<Triple<String, String, String>, ConsoleSessionHandle>()
   private var observedSettingsSession: ConsoleSessionHandle? = null
   private var detachSettingsSessionInvalidate: (() -> Unit)? = null
+  private var detachSettingsAdmiralWatch: (() -> Unit)? = null
   private var settingsRegistrationVersion: Long = 0L
+
+  private val mobileAppVersion: String? = runCatching {
+    application.packageManager.getPackageInfo(application.packageName, 0).versionName
+  }.getOrNull()?.takeIf { it.isNotBlank() }
 
   val settingsCoordinator: SettingsCoordinator = SettingsCoordinator(
     scope = viewModelScope,
@@ -151,6 +156,10 @@ class FleetViewModel(application: Application) : AndroidViewModel(application) {
       rootEnabled = false,
       onOpenConsoleManager = ::openConsoleManager,
     ),
+    mobileAppVersion = mobileAppVersion,
+    onAdmiralExperimentConfirmed = { enabled ->
+      admiral?.takeIf { it.session === observedSettingsSession }?.experiment(enabled)
+    },
   )
 
   init {
@@ -184,6 +193,8 @@ class FleetViewModel(application: Application) : AndroidViewModel(application) {
     if (session !== observedSettingsSession) {
       detachSettingsSessionInvalidate?.invoke()
       detachSettingsSessionInvalidate = null
+      detachSettingsAdmiralWatch?.invoke()
+      detachSettingsAdmiralWatch = null
       boundSettingsHandles.clear()
       observedSettingsSession = session
       if (session != null) {
@@ -191,6 +202,17 @@ class FleetViewModel(application: Application) : AndroidViewModel(application) {
         boundSettingsHandles[key] = session
         detachSettingsSessionInvalidate = session.onInvalidate {
           onSessionInvalidated(session)
+        }
+        if (session.accessGrade == ConsoleEntry.ACCESS_FULL) {
+          detachSettingsAdmiralWatch = session.conversationEvents?.watchAdmiral { frame ->
+            frame?.enabled?.let { enabled ->
+              viewModelScope.launch {
+                if (observedSettingsSession === session && session.isValid) {
+                  settingsCoordinator.applyRemoteAdmiralExperiment(enabled)
+                }
+              }
+            }
+          }
         }
       }
     }
@@ -214,7 +236,7 @@ class FleetViewModel(application: Application) : AndroidViewModel(application) {
       },
     )
 
-    val rootEnabled = connected != null && !connected.isReadOnly && session?.isValid == true
+    val rootEnabled = connected != null && session?.isValid == true
     if (settingsCoordinator.state.value.registry.rootEnabled != rootEnabled) {
       settingsRegistrationVersion += 1L
       settingsCoordinator.syncRegistry(
@@ -231,6 +253,8 @@ class FleetViewModel(application: Application) : AndroidViewModel(application) {
     val key = Triple(session.activeConsoleId, session.accountKey, session.sessionKey)
     boundSettingsHandles.remove(key, session)
     if (observedSettingsSession === session) {
+      detachSettingsAdmiralWatch?.invoke()
+      detachSettingsAdmiralWatch = null
       val ownerContext = buildMobileDisplayOwnerContext(
         homeRegistration = HomeRegistrationState.NoHomeRegistered,
         activeHandle = session,
@@ -302,6 +326,8 @@ class FleetViewModel(application: Application) : AndroidViewModel(application) {
   override fun onCleared() {
     detachSettingsSessionInvalidate?.invoke()
     detachSettingsSessionInvalidate = null
+    detachSettingsAdmiralWatch?.invoke()
+    detachSettingsAdmiralWatch = null
     boundSettingsHandles.clear()
     observedSettingsSession = null
     settingsCoordinator.syncOwnerContext(

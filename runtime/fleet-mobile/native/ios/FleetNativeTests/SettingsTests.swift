@@ -447,6 +447,7 @@ final class SettingsTests: XCTestCase {
 
     XCTAssertEqual(store.appLightMotion, true)
     XCTAssertFalse(store.canWrite(.lightMotion))
+    XCTAssertTrue(store.isLightMotionUnsupportedByServer)
     let motionWrite = await store.setLightMotion(false)
     XCTAssertFalse(motionWrite)
 

@@ -377,6 +377,12 @@ struct SettingsRootView: View {
                     .id("reduce-motion")
                 }
               }
+              if displayStore.isReadOnlyOwner && (showLanguage || showLightMotion) {
+                Text(strings.readOnlyHint)
+                  .settingsFont(13, weight: .regular, scale: appearanceStore.fontScale)
+                  .foregroundStyle(FleetPalette.secondary)
+                  .padding(.horizontal, 14)
+              }
             }
           }
 
@@ -582,19 +588,32 @@ struct SettingsRootView: View {
     )
     let isDisabled = !displayStore.canWrite(.lightMotion)
     let isBusy = displayStore.savingFields.contains(.lightMotion)
+    let rowOpacity = isDisabled && !isBusy ? 0.55 : 1.0
+    let readOnlyReason = displayStore.isLightMotionUnsupportedByServer ? strings.legacyMotionReadOnlyHint : nil
 
     return HStack(alignment: .top, spacing: 14) {
       rowIconView(.spark)
         .padding(.top, 2)
+        .opacity(rowOpacity)
 
       VStack(alignment: .leading, spacing: 4) {
-        Text(strings.lightMotionTitle)
-          .settingsFont(16, weight: .medium, scale: appearanceStore.fontScale)
-          .foregroundStyle(FleetPalette.text)
-        Text(strings.lightMotionHelp)
-          .settingsFont(13, weight: .regular, scale: appearanceStore.fontScale)
-          .foregroundStyle(FleetPalette.secondary)
-          .fixedSize(horizontal: false, vertical: true)
+        Group {
+          Text(strings.lightMotionTitle)
+            .settingsFont(16, weight: .medium, scale: appearanceStore.fontScale)
+            .foregroundStyle(FleetPalette.text)
+          Text(strings.lightMotionHelp)
+            .settingsFont(13, weight: .regular, scale: appearanceStore.fontScale)
+            .foregroundStyle(FleetPalette.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .opacity(rowOpacity)
+        // Stays at full opacity so the reason is readable while the row is dimmed.
+        if let readOnlyReason {
+          Text(readOnlyReason)
+            .settingsFont(13, weight: .medium, scale: appearanceStore.fontScale)
+            .foregroundStyle(FleetPalette.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+        }
       }
 
       Spacer(minLength: 8)
@@ -607,14 +626,14 @@ struct SettingsRootView: View {
           .tint(FleetPalette.settingsAccent)
           .labelsHidden()
           .disabled(isDisabled)
+          .opacity(rowOpacity)
       }
     }
     .padding(.horizontal, 16)
     .padding(.vertical, 14)
-    .opacity(isDisabled && !isBusy ? 0.55 : 1.0)
     .accessibilityElement(children: .combine)
     .accessibilityLabel(strings.lightMotionTitle)
-    .accessibilityHint(strings.lightMotionHelp)
+    .accessibilityHint([strings.lightMotionHelp, readOnlyReason].compactMap { $0 }.joined(separator: " "))
   }
 
   @ViewBuilder
