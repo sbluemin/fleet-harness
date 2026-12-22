@@ -11,7 +11,7 @@
 ```ts
 const layer = getServerStorePresenceSurface(store, chatRoot.ownerDocument);
 const chat = layer.registerTarget({
-  surface: "flow", target: `conv:commander:${commodoreId}`, element: chatRoot,
+  surface: "flow", target, element: chatRoot,
 });
 const offRow = chat.registerAnchor({ anchor: `entry:${entryId}`, element: row });
 
@@ -47,7 +47,7 @@ let detach = client.attach(activeStream);
 const surfaces = getClientPresenceSurfaces(client);
 const layer = surfaces.get(document);
 const chat = layer.registerTarget({
-  surface: "companion", target: `conv:commander:${commodoreId}`, element: chatRoot,
+  surface: "companion", target, element: chatRoot,
 });
 // 앵커 등록과 입력 처리는 위와 같다. 대화를 닫을 때 chat.dispose()를 호출한다.
 function shutdown() {
