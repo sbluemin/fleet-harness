@@ -211,7 +211,7 @@ private struct CommodoreSessionShell: View {
         openConsoleManager: viewModel.openConsoleManager,
         onRefresh: { await viewModel.refresh() },
         avatar: { commodore in
-          CommodoreAvatar(commodore: commodore, avatarBook: viewModel.avatarBook).equatable()
+          CommodoreAvatar(commodore: commodore, avatarBook: viewModel.avatarBook)
         },
         conversationContent: { consoleId, commodoreId, _, request in
           if consoleId == viewModel.activeConsoleId, session.isValid,
@@ -431,7 +431,8 @@ enum CommodoreObjectiveLinkIndex {
   }
 }
 
-private struct CommodoreAvatar: View, Equatable {
+private struct CommodoreAvatar: View {
+  @Environment(\.attentionCounts) private var counts
   let commodore: CommodoreSummary
   let avatarBook: [String: MongleLook]
 
@@ -441,17 +442,17 @@ private struct CommodoreAvatar: View, Equatable {
 
   private var avatarInput: MongleAvatarInput {
     let role = "commodore"
+    let state = counts.avatarState(for: commodore)
     if let spec = MongleSpec.shared {
       let look = spec.resolveLook(forCommodoreId: commodore.commodoreId, in: avatarBook)
       let preset = spec.preset(forBase: look.base)
-      let state = spec.stateName(for: commodore.run.phase)
       let activity = spec.activityName(for: commodore.run, isQuaker: preset.morph > 0)
       return MongleAvatarInput(
         baseId: look.base,
         tone: look.tone,
         role: role,
         state: state,
-        activity: activity,
+        activity: state == "running" ? activity : nil,
         size: 44
       )
     }
@@ -459,7 +460,7 @@ private struct CommodoreAvatar: View, Equatable {
       baseId: 1,
       tone: nil,
       role: role,
-      state: commodore.run.phase == "turn" ? "running" : (commodore.run.phase == "error" || commodore.run.phase == "retrying" ? "error" : "idle"),
+      state: state,
       activity: nil,
       size: 44
     )

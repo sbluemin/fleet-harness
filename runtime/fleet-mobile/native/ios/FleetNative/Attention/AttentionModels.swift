@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 
 // Navigation and decisions are deliberately separate. Opening a row never answers it.
 enum AttentionDestination: Hashable, Sendable {
@@ -28,6 +29,7 @@ struct AttentionRow: Identifiable, Equatable, Sendable {
   let destination: AttentionDestination
   var kind: String?
   var approvalOwnerId: String?
+  var ownerId: String? { approvalOwnerId ?? destination.attentionOwnerId }
   var isReview: Bool {
     if case .information = destination { return true }
     return false
@@ -51,9 +53,66 @@ struct AttentionQuestion: Hashable, Decodable, Sendable {
   let text: String
   let options: [Option]
   let multiSelect: Bool
+  var previousAskId: String?
+  var evidence: Evidence?
+
+  struct Evidence: Hashable, Sendable {
+    let selected: [String]
+    let at: Int64
+    let reason: String
+  }
+
+  var uniqueOptions: Bool {
+    let labels = options.map { $0.label.trimmingCharacters(in: .whitespacesAndNewlines) }
+    return !labels.contains("") && Set(labels).count == options.count && Set(options.map(\.id)).count == options.count
+  }
+
+  func remap(from old: Self, selected: [String]) -> [String]? {
+    guard header == old.header, multiSelect == old.multiSelect, options.count == old.options.count,
+          old.uniqueOptions, !selected.isEmpty, selected.count <= (multiSelect ? 4 : 1),
+          Set(selected).count == selected.count else { return nil }
+    var ids: [String] = []
+    for option in options {
+      guard let match = old.options.first(where: { $0.label == option.label && $0.description == option.description })
+      else { return nil }
+      if selected.contains(match.id) { ids.append(option.id) }
+    }
+    return ids.count == selected.count ? ids : nil
+  }
 }
 
-struct AttentionAnswer: Equatable, Encodable, Sendable {
+extension AttentionQuestion {
+  private enum CodingKeys: CodingKey { case id, header, text, options, multiSelect, previousAskId }
+
+  init(from decoder: Decoder) throws {
+    let values = try decoder.container(keyedBy: CodingKeys.self)
+    id = try values.decode(String.self, forKey: .id)
+    header = try values.decodeIfPresent(String.self, forKey: .header)
+    text = try values.decode(String.self, forKey: .text)
+    options = try values.decode([Option].self, forKey: .options)
+    multiSelect = try values.decode(Bool.self, forKey: .multiSelect)
+    // Explicit null forbids reuse. Omission permits matching an uncited prior answer.
+    previousAskId = values.contains(.previousAskId) ? (try values.decodeIfPresent(String.self, forKey: .previousAskId) ?? "") : nil
+  }
+}
+
+@Observable
+final class AttentionQuestionDraft {
+  var selected: [String: [String]] = [:]
+  var texts: [String: String] = [:]
+
+  func canFill(_ question: AttentionQuestion) -> Bool {
+    question.evidence != nil && selected[question.id] == nil && texts[question.id] == nil
+  }
+
+  func fill(_ questions: [AttentionQuestion]) {
+    for question in questions where canFill(question) {
+      selected[question.id] = question.evidence?.selected
+    }
+  }
+}
+
+struct AttentionAnswer: Equatable, Codable, Sendable {
   let questionId: String
   let selectedOptionIds: [String]
   let text: String
@@ -76,6 +135,7 @@ struct AttentionRequest: Hashable, Sendable {
   let ownerId: String
   let payload: Payload
   var questionObjectiveId: String?
+  var askAt: Int64?
 
   var kind: Kind {
     switch payload {
@@ -112,4 +172,15 @@ struct AttentionSelection: Hashable, Sendable {
   let scope: AttentionScope
   let request: AttentionRequest
   let revision: Int64
+}
+
+extension AttentionSelection {
+  var rowId: String {
+    request.kind == .ask ? "plugin:commodore:\(request.ownerId):\(request.id)" : "approval:\(request.id)"
+  }
+
+  var deadline: Int64? {
+    if case let .computer(_, _, _, end) = request.payload { return end }
+    return nil
+  }
 }

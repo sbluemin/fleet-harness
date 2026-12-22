@@ -46,6 +46,12 @@ import com.dotobokuri.fleet.nativeapp.attention.AttentionAccessGrade
 import com.dotobokuri.fleet.nativeapp.attention.AttentionApprovalPanel
 import com.dotobokuri.fleet.nativeapp.attention.AttentionBannerState
 import com.dotobokuri.fleet.nativeapp.attention.AttentionBannerUiModel
+import com.dotobokuri.fleet.nativeapp.attention.AttentionQueue
+import com.dotobokuri.fleet.nativeapp.attention.AttentionResponses
+import com.dotobokuri.fleet.nativeapp.attention.AttentionCountsSnapshot
+import com.dotobokuri.fleet.nativeapp.attention.rememberTransitionGuard
+import com.dotobokuri.fleet.nativeapp.attention.rowId
+import com.dotobokuri.fleet.nativeapp.handoff.ObjectiveHandoffStack
 import com.dotobokuri.fleet.nativeapp.attention.AttentionDecision
 import com.dotobokuri.fleet.nativeapp.attention.AttentionDestination
 import com.dotobokuri.fleet.nativeapp.attention.AttentionPanelUiState
@@ -98,6 +104,7 @@ import com.dotobokuri.fleet.nativeapp.more.MoreHomePorts
 import com.dotobokuri.fleet.nativeapp.more.MoreNavigationController
 import com.dotobokuri.fleet.nativeapp.more.MoreSearchEntry
 import com.dotobokuri.fleet.nativeapp.ui.home.HomeTab
+import com.dotobokuri.fleet.nativeapp.ui.home.homeAvatarState
 import com.dotobokuri.fleet.nativeapp.archivesearch.ArchiveSearchHomeCoordinator
 import com.dotobokuri.fleet.nativeapp.archivesearch.ArchiveSearchHostRoute
 import com.dotobokuri.fleet.nativeapp.archivesearch.SearchableCommodore
@@ -105,7 +112,7 @@ import com.dotobokuri.fleet.nativeapp.ui.home.HomeScopeKey
 import com.dotobokuri.fleet.nativeapp.ui.home.rememberHomeNavigationStore
 import com.dotobokuri.fleet.nativeapp.taskforce.TaskForceConnection
 import com.dotobokuri.fleet.nativeapp.ui.home.FleetHomeScreen
-import com.dotobokuri.fleet.nativeapp.ui.home.HomeActiveObjectiveItem
+import com.dotobokuri.fleet.nativeapp.ui.home.HomeActiveObjectivesState
 import com.dotobokuri.fleet.nativeapp.ui.home.HomeConnectionStatus
 import com.dotobokuri.fleet.nativeapp.ui.home.HomeMotionSpecs
 import com.dotobokuri.fleet.nativeapp.ui.home.HomeUiModel
@@ -120,8 +127,6 @@ private data class ObjectivesRoute(
   val target: ObjectiveSelectionKey? = null,
   // The flow opened from one commodore's sessions: the whole board, filtered to that owner.
   val commodoreFilter: String? = null,
-  // A tap's verified response is only used for this visit. The saver keeps the IDs alone.
-  val handoff: ObjectiveItem? = null,
 ) {
   companion object {
     val Saver = listSaver<ObjectivesRoute?, String>(
@@ -239,7 +244,13 @@ private fun ConnectedHome(
       state.rosterValidation.phase == RosterValidationPhase.VERIFIED
   }
   val foreground = lifecycle.currentStateAsState().value == Lifecycle.State.RESUMED && LocalWindowInfo.current.isWindowFocused
-  var activeObjectives by remember(session.sessionKey) { mutableStateOf<List<HomeActiveObjectiveItem>>(emptyList()) }
+  var boardSnapshot by remember(session.sessionKey) { mutableStateOf<HomeActiveObjectivesState.Ready?>(null) }
+  val activeObjectives = boardSnapshot?.items.orEmpty()
+  val handoffStack = remember(session) { ObjectiveHandoffStack() }
+  val handoff = handoffStack.top
+  val responses = remember(login, currentStore) { AttentionResponses() }
+  var queue by remember(login, currentStore) { mutableStateOf<AttentionQueue?>(null) }
+  val visit = queue
   var isApprovalPanelOpen by remember(session.sessionKey) { mutableStateOf(false) }
   var isAttentionFullListOpen by remember(session.sessionKey) { mutableStateOf(false) }
   var attentionReturnOrigin by remember(session.sessionKey) { mutableStateOf<AttentionReturnOrigin?>(null) }
@@ -271,8 +282,12 @@ private fun ConnectedHome(
   // Feed AttentionBannerState only after the session & roster are verified (never treat pre-connect empty state as first snapshot).
   val sessionReadyForBanner = indexed && attentionStoreState?.approvalsReady == true && foreground &&
     attentionStoreState.accessGrade == AttentionAccessGrade.FULL && !state.isReadOnly
+  LaunchedEffect(responses, attentionStoreState?.activeRequests) {
+    responses.retain(attentionStoreState?.activeRequests.orEmpty())
+  }
   LaunchedEffect(currentStore, login, attentionStoreState?.scope) {
     if (attentionStoreState == null) {
+      queue = null
       isApprovalPanelOpen = false
       isAttentionFullListOpen = false
       attentionReturnOrigin = null
@@ -406,15 +421,14 @@ private fun ConnectedHome(
   fun open(
     target: ObjectiveSelectionKey? = null,
     commodoreFilter: String? = null,
-    handoff: ObjectiveItem? = null,
   ): Boolean {
-    if (route != null && handoff == null) return false
+    if (route != null) return false
     if (!verified(target?.commodoreId ?: commodoreFilter) || vm.objectiveBoardFor(state) == null) return false
     if (target != null && (target.commodoreId.isBlank() || target.objectiveId.isBlank())) return false
     if (commodoreFilter != null && commodoreFilter.isBlank()) return false
     focusManager.clearFocus(force = true)
     leaving = false
-    route = ObjectivesRoute(target = target, commodoreFilter = commodoreFilter, handoff = handoff)
+    route = ObjectivesRoute(target = target, commodoreFilter = commodoreFilter)
     return true
   }
 
@@ -434,15 +448,30 @@ private fun ConnectedHome(
     open(key) || (!view.hasWindowFocus() && key.commodoreId.isNotBlank() && key.objectiveId.isNotBlank() &&
       requestAfterFocus(PendingSessionEntry.Session(key)))
 
+  // Match the existing board's privacy cover while keeping visits mounted across focus changes.
+  fun Modifier.visitCover(ownerId: String) = fillMaxSize().coverSiblingsBelow().drawWithContent {
+    if (windowInfo.isWindowFocused && verified(ownerId)) drawContent()
+  }
+
   fun currentAttention(): Boolean = currentStore != null && vm.attentionStore.value === currentStore &&
     currentStore.state.value.scope == login && currentStore.state.value.isSessionValid &&
     currentStore.state.value.accessGrade == AttentionAccessGrade.FULL && session.conversationEvents?.isReady == true && verified(null)
 
-  fun openAttentionRow(row: AttentionRow) {
+  fun openAttentionRow(row: AttentionRow, fromList: Boolean = false) {
     if (!currentAttention() || route != null || isApprovalPanelOpen) return
-    val latest = AttentionProjection(currentStore!!.state.value, activeObjectives, state.commodores,
-      System.currentTimeMillis(), !attentionStrings.isKorean)
-    if (row !in latest.rows) return
+    if (currentStore!!.state.value != attentionStoreState || projection == null || row !in projection.rows ||
+      (row.expiresAt != null && row.expiresAt <= System.currentTimeMillis())) return
+    if (fromList || isAttentionFullListOpen) {
+      if (!verified(row.ownerId) || visit != null) return
+      focusManager.clearFocus(force = true)
+      // More can show an embedded list without first calling openFullList.
+      if (!isAttentionFullListOpen) {
+        attentionReturnOrigin = AttentionReturnOrigin.MORE
+        isAttentionFullListOpen = true
+      }
+      queue = AttentionQueue.start(projection.rows, row)
+      return
+    }
     val movedToChat = when (val dest = row.destination) {
       is AttentionDestination.Information -> {
         open(ObjectiveSelectionKey(dest.ownerId, dest.objectiveId))
@@ -465,24 +494,52 @@ private fun ConnectedHome(
       }
       is AttentionDestination.Entry -> false
     }
-    if (movedToChat) {
-      taskForceConnection.snapshot.value.visit?.let { taskForceConnection.close(it) }
-      attentionReturnOrigin = null
-      isAttentionFullListOpen = false
-    } else if (route != null) {
+    if (movedToChat || route != null) {
       taskForceConnection.snapshot.value.visit?.let { taskForceConnection.close(it) }
     }
   }
 
   val submitAttentionDecision: (AttentionSelection, AttentionDecision) -> Unit = { selection, decision ->
-    if (selection.scope == login && currentAttention() && verified(selection.request.ownerId)) {
-      coroutineScope.launch {
-        if (currentAttention() && verified(selection.request.ownerId)) currentStore?.submit(selection, decision)
+    if (handoffStack.top == null && selection.scope == login && currentAttention() &&
+      verified(selection.request.ownerId) && (queue == null || queue?.row?.id == selection.request.rowId)) {
+      val card = projection?.cardsByRow?.get(selection.request.rowId)
+      val store = currentStore
+      if (store != null && card?.selection == selection &&
+        store.state.value.canSubmit(selection, decision, System.currentTimeMillis()) && responses.begin(card)) {
+        coroutineScope.launch {
+          try {
+            if (currentAttention() && verified(selection.request.ownerId)) {
+              responses.finish(selection, store.submit(selection, decision))
+            }
+          } finally {
+            responses.endSubmission(selection)
+            responses.retain(store.state.value.activeRequests)
+          }
+        }
       }
     }
   }
 
+  val panelEntries = projection?.entries.orEmpty().map { responses.display(it, attentionStrings.submitError) }
+  val questions = projection?.questions.orEmpty().map { responses.display(it, attentionStrings.submitError) }
+  val pending = visit?.let { responses.pending(it.row.id) }
+  val queuedCard = pending ?: visit?.let { projection?.cardsByRow?.get(it.row.id) }
+    ?.let { responses.display(it, attentionStrings.submitError) }
+  val boardReady = boardSnapshot?.let {
+    !it.hasPartialFailure && (visit?.row?.destination !is AttentionDestination.Commander || it.sessionsReady)
+  } == true
+  val boardBusy = sharedBoardController?.isMutating?.collectAsState()?.value == true
+  LaunchedEffect(visit, projection?.rows, pending, boardBusy, boardReady, foreground, handoff) {
+    if (visit == null || projection == null || !foreground || handoff != null || !currentAttention()) return@LaunchedEffect
+    val next = visit.resume(projection.rows, submitting = pending != null || boardBusy, boardReady = boardReady)
+    if (next != visit && queue == visit) {
+      focusManager.clearFocus(force = true)
+      queue = next
+    }
+  }
+
   val attentionBridge = remember(
+    visit, panelEntries, questions,
     currentStore,
     projection,
     attentionStoreState,
@@ -495,8 +552,9 @@ private fun ConnectedHome(
     val readOnly = state.isReadOnly || attentionStoreState?.accessGrade != AttentionAccessGrade.FULL
     AttentionUiBridge(
       rows = projection?.rows.orEmpty(),
-      panelEntries = projection?.entries.orEmpty(),
-      questions = projection?.questions.orEmpty(),
+      counts = projection?.counts ?: AttentionCountsSnapshot(0, 0, 0, emptyMap(), false),
+      panelEntries = panelEntries,
+      questions = questions,
       readOnly = readOnly,
       isFullListOpen = isAttentionFullListOpen,
       focusedAskId = focusedAskId,
@@ -508,12 +566,15 @@ private fun ConnectedHome(
         }
       },
       closeFullList = {
+        queue = null
         val origin = attentionReturnOrigin ?: AttentionReturnOrigin.HOME
         attentionReturnOrigin = null
         isAttentionFullListOpen = false
         origin
       },
-      openRow = ::openAttentionRow,
+      openRow = { openAttentionRow(it) },
+      openListRow = { openAttentionRow(it, fromList = true) },
+      responses = responses,
       openApprovalPanel = {
         focusManager.clearFocus(force = true)
         isApprovalPanelOpen = true
@@ -634,6 +695,8 @@ private fun ConnectedHome(
       view.post {
         route = null
         currentArchiveCoordinator?.dismiss()
+        queue = null
+        handoffStack.clear()
         taskForceConnection.setActive(false)
         tfPickCoordinator.clear()
         isApprovalPanelOpen = false
@@ -861,13 +924,9 @@ private fun ConnectedHome(
   val handoffs = session.conversationEvents?.handoffs
   val handoffBanner = key(handoffs) { handoffs?.banner?.collectAsState()?.value }
   fun openHandoff(objective: ObjectiveItem): Boolean {
-    if (!open(target = objective.selectionKey, handoff = objective)) return false
-    currentArchiveCoordinator?.dismiss()
-    vm.settingsCoordinator.leavePhoneSettings()
-    isApprovalPanelOpen = false
-    isAttentionFullListOpen = false
-    attentionReturnOrigin = null
-    pendingSessionEntry = null
+    if (!verified(objective.commodoreId) || vm.objectiveBoardFor(state) == null) return false
+    focusManager.clearFocus(force = true)
+    handoffStack.push(objective)
     return true
   }
 
@@ -879,7 +938,31 @@ private fun ConnectedHome(
   ) {
     ChatFileLinkHost(session, state.commodores) {
     MarkdownLightboxHost {
-      SettingsHost(vm, settingsOverlayVisible, banner = {
+      SettingsHost(vm, settingsOverlayVisible, covered = handoff != null, banner = {
+        if (handoff != null) key(handoff) {
+          val ownerPresent = state.commodores.any { it.id == handoff.commodoreId }
+          LaunchedEffect(ownerPresent, inValidationCover, state.isReadOnly) {
+            if ((!inValidationCover && !ownerPresent) || state.isReadOnly) handoffStack.pop(handoff)
+          }
+          Box(Modifier.background(MaterialTheme.colorScheme.background).visitCover(handoff.commodoreId)) {
+            if (sharedBoardController != null && !inValidationCover && ownerPresent && !state.isReadOnly &&
+              session.isValid && !state.managerVisible) {
+              ObjectivesBrowserScreen(
+                session = session,
+                commodores = state.commodores,
+                boardController = sharedBoardController,
+                initialSelection = handoff.selectionKey,
+                initialObjective = handoff,
+                avatarLooks = state.avatarLooks,
+                reduceMotion = reducedMotion,
+                onBack = { handoffStack.pop(handoff) },
+                onAuthBlocked = { handoffStack.clear() },
+              )
+            } else {
+              BackHandler { handoffStack.pop(handoff) }
+            }
+          }
+        }
         if (handoffs != null && handoffBanner != null && foreground && verified(null)) {
           ObjectiveHandoffBanner(
             banner = handoffBanner,
@@ -983,11 +1066,10 @@ private fun ConnectedHome(
         onDismissTaskForceUnavailable = taskForceConnection::dismissUnavailable,
         onOpenObjectives = if (state.isReadOnly) null else ({ open() }),
         onOpenObjective = if (state.isReadOnly) null else ({ id, goal -> openObjectiveLink(ObjectiveSelectionKey(id, goal)) }),
-        onActiveObjectivesChanged = { activeObjectives = it },
+        onActiveObjectivesChanged = { boardSnapshot = it },
         pendingOpenCommodoreId = pendingOpenCommodoreId,
         onConsumedPendingCommodore = { pendingOpenCommodoreId = null },
-        handoffTarget = destination?.handoff?.selectionKey,
-        isCoveredByOverlay = mounted || isApprovalPanelOpen || archiveSearchMounted || settingsOverlayVisible,
+        isCoveredByOverlay = mounted || handoff != null || visit != null || isApprovalPanelOpen || archiveSearchMounted || settingsOverlayVisible,
         isOverlaySettled = (mounted && covered) || archiveSearchMounted || settingsOverlayVisible,
         onDismissOverlay = {
           archiveCoordinator?.dismiss()
@@ -1000,6 +1082,7 @@ private fun ConnectedHome(
               commodoreId = commodore.id,
               avatarLooks = state.avatarLooks,
               runPhase = commodore.runPhase,
+              previewState = commodore.homeAvatarState(attentionBridge.counts.byOwnerId[commodore.id] ?: 0),
               runStep = commodore.runStep,
               fallbackInitial = commodore.name.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "F",
               size = 44.dp,
@@ -1173,7 +1256,6 @@ private fun ConnectedHome(
                       commodores = state.commodores,
                       boardController = sharedBoardController,
                       initialSelection = destination?.target,
-                      initialObjective = destination?.handoff,
                       initialCommodoreFilterId = destination?.commodoreFilter,
                       avatarLooks = state.avatarLooks,
                       reduceMotion = reducedMotion,
@@ -1242,7 +1324,7 @@ private fun ConnectedHome(
       )
 
       AttentionRequestBanner(
-        banner = bannerModel.takeIf { handoffBanner == null && sessionReadyForBanner && !isApprovalPanelOpen && !settingsOverlayVisible },
+        banner = bannerModel.takeIf { handoffBanner == null && handoff == null && visit == null && sessionReadyForBanner && !isApprovalPanelOpen && !settingsOverlayVisible },
         onOpen = {
           if (!currentAttention()) return@AttentionRequestBanner
           bannerModel?.let { bannerState.dismiss(it.id) }
@@ -1261,15 +1343,49 @@ private fun ConnectedHome(
 
       AttentionApprovalPanel(
         state = AttentionPanelUiState(
-          isOpen = isApprovalPanelOpen && foreground && projection != null && !settingsOverlayVisible,
-          entries = if (foreground) attentionBridge.panelEntries else emptyList(),
+          isOpen = (isApprovalPanelOpen || queuedCard != null) && foreground && projection != null && !settingsOverlayVisible,
+          entries = when {
+            !foreground -> emptyList()
+            visit != null -> listOfNotNull(queuedCard)
+            else -> attentionBridge.panelEntries
+          },
           readOnly = attentionBridge.readOnly,
+          fromList = visit != null,
+          covered = handoff != null,
         ),
-        onClose = { isApprovalPanelOpen = false },
+        onClose = {
+          focusManager.clearFocus(force = true)
+          queue = null
+          isApprovalPanelOpen = false
+        },
         onDecide = submitAttentionDecision,
         clock = { attentionNow },
         reducedMotion = reducedMotion,
       )
+      val queuedObjective = when (val dest = visit?.row?.destination) {
+        is AttentionDestination.Information -> ObjectiveSelectionKey(dest.ownerId, dest.objectiveId)
+        is AttentionDestination.Commander -> ObjectiveSelectionKey(dest.ownerId, dest.objectiveId)
+        else -> null
+      }
+      if (visit != null && queuedObjective != null && sharedBoardController != null && projection != null && !state.isReadOnly) {
+        key(visit.row.id) {
+          val locked = rememberTransitionGuard(visit.row.id)
+          Box(Modifier.background(MaterialTheme.colorScheme.background).visitCover(queuedObjective.commodoreId)) {
+            ObjectivesBrowserScreen(
+              session = session,
+              commodores = state.commodores,
+              boardController = sharedBoardController,
+              initialSelection = queuedObjective,
+              avatarLooks = state.avatarLooks,
+              reduceMotion = reducedMotion,
+              onBack = { queue = null },
+              onAuthBlocked = { queue = null },
+              modifier = Modifier.semantics { if (locked) hideFromAccessibility() },
+            )
+            if (locked) Box(Modifier.fillMaxSize().coverSiblingsBelow())
+          }
+        }
+      }
       val toast = archiveSharedState?.latestToast
       LaunchedEffect(matchedAssembly, toast?.id) {
         if (toast != null && toast.kind != ArchiveToastKind.ARCHIVED_WITH_UNDO) {
@@ -1343,17 +1459,18 @@ private fun ConnectedHome(
 private fun SettingsHost(
   vm: FleetViewModel,
   visible: Boolean,
+  covered: Boolean,
   banner: @Composable BoxScope.() -> Unit,
   home: @Composable BoxScope.() -> Unit,
 ) {
   Box(Modifier.fillMaxSize()) {
     Box(
-      modifier = Modifier.fillMaxSize().semantics { if (visible) hideFromAccessibility() },
+      modifier = Modifier.fillMaxSize().semantics { if (visible || covered) hideFromAccessibility() },
       content = home,
     )
     if (visible) {
       Box(
-        modifier = Modifier.fillMaxSize().coverSiblingsBelow(),
+        modifier = Modifier.fillMaxSize().coverSiblingsBelow().semantics { if (covered) hideFromAccessibility() },
       ) {
         SettingsPhoneHost(coordinator = vm.settingsCoordinator, onLeaveSettings = { _ -> })
       }

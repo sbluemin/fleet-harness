@@ -112,7 +112,7 @@ final class HomeObjectivesTests: XCTestCase {
       return XCTFail("Expected .loaded, got \(store.state)")
     }
 
-    // Order: awaiting (boardUpdatedAt 500 > createdAt 200) -> running (400) -> idle (700)
+    // Waiting objectives lead. A known progress fraction beats a newer row without progress.
     XCTAssertEqual(
       items.map(\.id),
       ["obj-review", "obj-fresh-person-hold", "obj-idle-session-started", "obj-stopped-session"]
@@ -133,6 +133,16 @@ final class HomeObjectivesTests: XCTestCase {
 
     XCTAssertEqual(items[3].tone, .idle)
     XCTAssertEqual(transport.recordedLanguages, Set(["ko"]))
+  }
+
+  func testCommanderChipsPrioritizeInputThenProgressThenActivity() {
+    func row(_ id: String, _ fraction: Double?, _ activity: Double) -> MobileHomeActiveObjective {
+      .init(id: id, commodoreId: "c", commodoreName: "Owner", title: id, tone: .running, progress: nil,
+            activityAt: activity, missionFraction: fraction)
+    }
+    let waiting = row("wait", nil, 0).withWaitingSessions(["wait"])
+    let chips = [row("new", 0.2, 5), row("old", 0.2, 1), row("almost", 0.9, 2), row("unknown", nil, 9), waiting]
+    XCTAssertEqual(chips.sorted(by: MobileHomeActiveObjective.sortOrder).map(\.id), ["wait", "almost", "new", "old", "unknown"])
   }
 
   func testMonitoringSessionMakesZeroRequestsAndReportsUnavailable() async {

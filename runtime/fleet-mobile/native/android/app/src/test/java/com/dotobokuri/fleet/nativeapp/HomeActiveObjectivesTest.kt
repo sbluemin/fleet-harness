@@ -15,6 +15,7 @@ import com.dotobokuri.fleet.nativeapp.data.FleetException
 import com.dotobokuri.fleet.nativeapp.data.JoinResult
 import com.dotobokuri.fleet.nativeapp.data.SavedConsole
 import com.dotobokuri.fleet.nativeapp.ui.home.HomeActiveObjectivesCodec
+import com.dotobokuri.fleet.nativeapp.ui.home.prioritizeHomeObjectiveChips
 import com.dotobokuri.fleet.nativeapp.ui.home.HomeActiveObjectivesLoader
 import com.dotobokuri.fleet.nativeapp.ui.home.HomeActiveObjectivesState
 import com.dotobokuri.fleet.nativeapp.ui.home.HomeObjectiveTone
@@ -164,6 +165,17 @@ class HomeActiveObjectivesTest {
     assertEquals(HomeObjectiveTone.IDLE, items[2].tone)
     assertEquals("1/3", items[2].progressLabel)
     assertEquals("모바일", items[2].commodoreName)
+    val waiting = items[2].withWaitingSessions(setOf(items[2].id))
+    val idle = items[2].copy(id = "idle", progressLabel = "3/3", activityAt = 500)
+    val chips = prioritizeHomeObjectiveChips(listOf(items[1], items[0], idle, waiting))
+    assertEquals(listOf(waiting, items[0], idle), chips)
+    val followup = HomeActiveObjectivesCodec.decode("""{"objectives":[{
+      "id":"done","title":"Next","done":{"at":100},"dueDate":"2000-01-01",
+      "followups":[{"state":"open"}],"personHolds":[{"target":"followup","settled":null}]
+    }]}""".toByteArray(), "cm-1", "Owner").single()
+    assertEquals("followup", followup.reviewKind)
+    assertTrue(followup.hasPersonHold)
+    assertEquals(null, followup.dueDate)
   }
 
   @Test

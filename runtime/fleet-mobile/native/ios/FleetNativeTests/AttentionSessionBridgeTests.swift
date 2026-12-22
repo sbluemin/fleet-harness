@@ -4,6 +4,70 @@ import XCTest
 
 @MainActor
 final class AttentionSessionBridgeTests: XCTestCase {
+  func testHomeOpensApprovalPanelForSingleComputerRequestBeforeUsageSnapshot() async {
+    let client = FakeBridgeTransportClient()
+    let handle = Self.makeSessionHandle(client: client, accessGrade: .full)
+    let bridge = ConsoleAttentionHubBridge(session: handle, now: { 1_000 })
+    defer { bridge.detach() }
+    let owner = CommodoreSummary(commodoreId: "cmd-1", alias: nil, label: "Owner", theaters: [], active: true,
+      run: CommodoreRunStatus(phase: "idle", step: nil, reason: nil, nextWakeAt: nil), last: nil)
+    let board = MobileHomeActiveObjective(id: "obj-1", commodoreId: owner.id, commodoreName: owner.displayName,
+      title: "Deploy", tone: .awaiting, progress: nil, activityAt: 1, waitingParticipant: "obj-1")
+    bridge.store.updateAttentionObjectives([board.id: owner.id])
+    client.setResponse(for: .approvalsList, status: 200, json: [
+      "requests": [[
+        "id": "req-1", "type": "computer.use", "retention": "memory", "status": "pending", "expiresAt": 5_000,
+        "payload": ["objectiveId": board.id, "tools": ["click"], "requestedBy": ["agent-1"]],
+      ]],
+    ])
+    _ = await bridge.store.refreshApprovals()
+    let projection = AttentionProjection(items: bridge.store.items, objectives: [board],
+      commodores: [owner], now: 1_000, english: true)
+    XCTAssertEqual(projection.rows.map(\.id), ["approval:req-1"])
+    XCTAssertEqual(projection.selections.map(\.request.id), ["req-1"])
+    let home = MobileHomeStateStore()
+    home.openHomeAttention(rows: projection.rows) { _ in XCTFail("Expected direct approval panel") }
+    XCTAssertTrue(home.isApprovalPanelOpen)
+    XCTAssertFalse(home.isAttentionListOpen)
+    XCTAssertEqual(home.activeTab, .home)
+  }
+
+  func testHumanEvidenceRemapsOptionsWithoutOverwritingDraftOrIgnoringConflicts() throws {
+    func previous(id: String, selected: String) -> [String: Any] {
+      ["id": id, "at": 1, "reason": "Previous release", "objectiveId": "obj",
+       "questions": [["id": "old", "text": "Ship?", "multiSelect": false,
+                      "options": [["id": "no", "label": "No"], ["id": "yes", "label": "Yes", "description": "Now"]]]],
+       "settled": ["by": "human", "at": 2, "outcome": "answered",
+                   "answers": [["questionId": "old", "selectedOptionIds": [selected], "text": ""]]]]
+    }
+    func question(citation: Any, extra: [[String: Any]] = [], description: String = "Now") throws -> AttentionQuestion {
+      let current: [String: Any] = ["id": "new", "at": 3, "reason": "", "objectiveId": "obj",
+        "questions": [["id": "fresh", "text": "Ship?", "multiSelect": false, "previousAskId": citation,
+                       "options": [["id": "a", "label": "Yes", "description": description], ["id": "b", "label": "No"]]]]]
+      let asks = [previous(id: "source", selected: "yes"), current] + extra
+      let data = try JSONSerialization.data(withJSONObject: ["commodoreId": "owner", "state": ["asks": asks]])
+      let requests = try AttentionWire.questions(data, ownerId: "owner")
+      guard case let .ask(_, questions) = try XCTUnwrap(requests.first).payload else { throw AttentionWire.Invalid.invalidDecision }
+      return try XCTUnwrap(questions.first)
+    }
+    let matched = try question(citation: "source")
+    XCTAssertEqual(matched.evidence?.selected, ["a"])
+    let draft = AttentionQuestionDraft()
+    draft.fill([matched])
+    XCTAssertEqual(draft.selected["fresh"], ["a"])
+    draft.selected["fresh"] = []
+    draft.fill([matched])
+    XCTAssertEqual(draft.selected["fresh"], [])
+    draft.selected.removeAll()
+    draft.texts["fresh"] = "Wait for review"
+    draft.fill([matched])
+    XCTAssertNil(draft.selected["fresh"])
+    XCTAssertEqual(draft.texts["fresh"], "Wait for review")
+    XCTAssertNil(try question(citation: NSNull()).evidence)
+    XCTAssertNil(try question(citation: "source", description: "Later").evidence)
+    XCTAssertNil(try question(citation: "source", extra: [previous(id: "other", selected: "no")]).evidence)
+  }
+
   // MARK: - 1. Single Hub Events, Late Objective Owners, Initial Roster Owners, approvalsReady & Reconnect
 
   func testHubBridgePreservesEarlyComputerAndDescriptionSyncsRosterOwnersAndReconcilesOnReconnect() async throws {

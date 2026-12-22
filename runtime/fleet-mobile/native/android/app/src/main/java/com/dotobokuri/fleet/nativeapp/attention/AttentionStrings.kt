@@ -75,6 +75,16 @@ internal data class AttentionStrings(
   val destinationApprovalsAria: String,
   val destinationEntryAria: String,
 ) {
+  val backToList get() = if (isKorean) "목록으로" else "Back to list"
+  val openObjective get() = if (isKorean) "목표 열기" else "Open objective"
+  val fillPrevious get() = if (isKorean) "이전 답 채우기" else "Fill previous answers"
+  val submitError get() = if (isKorean) "전송을 확인하지 못했습니다. 다시 시도해 주세요." else "Couldn’t confirm delivery. Please try again."
+  fun progress(done: Int, total: Int) = if (isKorean) "$done/$total 문항 작성됨" else "$done/$total answered"
+  fun evidence(labels: String, reason: String): String {
+    val answer = if (isKorean) "이전 답 · $labels" else "Previous answer · $labels"
+    return if (reason.isBlank()) answer else "$answer · $reason"
+  }
+
   companion object {
     fun forLocale(locale: Locale = Locale.getDefault()): AttentionStrings {
       val ko = locale.language.equals("ko", ignoreCase = true)

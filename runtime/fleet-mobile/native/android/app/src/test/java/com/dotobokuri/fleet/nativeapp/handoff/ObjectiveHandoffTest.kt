@@ -103,34 +103,42 @@ class ObjectiveHandoffTest {
   fun onlyATapFetchesTheObjectiveAndNavigatesToItsVerifiedOwner() = runBlocking {
     val login = session("one")
     val controller = ObjectiveHandoffController(login)
-    var opened: ObjectiveItem? = null
+    val stack = ObjectiveHandoffStack()
     suspend fun tap() {
       controller.open(requireNotNull(controller.banner.value), { login }) {
-        opened = it
+        stack.push(it)
         true
       }
     }
     controller.receive(handoff)
     assertEquals(0, posts)
-    assertNull(opened)
+    assertNull(stack.top)
     respond = { response(owner = "same-title-other-owner") }
     tap()
-    assertNull(opened)
+    assertNull(stack.top)
     assertEquals(HandoffBanner.Status.FAILED, controller.banner.value?.status)
     respond = { throw IOException() }
     tap()
-    assertNull(opened)
+    assertNull(stack.top)
     assertEquals(HandoffBanner.Status.FAILED, controller.banner.value?.status)
     respond = { response(archived = true) }
     tap()
     assertEquals(3, posts)
-    assertEquals(handoff.target, opened?.selectionKey)
-    assertTrue(requireNotNull(opened).archived)
+    val first = requireNotNull(stack.top)
+    assertEquals(handoff.target, first.selectionKey)
+    assertTrue(first.archived)
     assertNull(controller.banner.value)
     controller.receive(handoff)
     respond = { response() }
     tap()
-    assertFalse(requireNotNull(opened).archived)
+    val second = requireNotNull(stack.top)
+    assertFalse(second.archived)
+    stack.pop(first)
+    assertTrue(stack.top === second)
+    stack.pop(second)
+    assertTrue(stack.top === first)
+    stack.pop(first)
+    assertNull(stack.top)
     assertNull(controller.banner.value)
   }
 

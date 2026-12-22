@@ -69,7 +69,13 @@ struct AttentionWire {
   private struct OwnerView: Decodable {
     struct State: Decodable {
       struct Ask: Decodable {
-        struct Settlement: Decodable { let outcome: String }
+        struct Settlement: Decodable {
+          let outcome: String
+          let at: Int64?
+          let by: String?
+          let answers: [AttentionAnswer]?
+        }
+        let at: Int64?
         let id: String
         let reason: String
         let objectiveId: String?
@@ -87,11 +93,42 @@ struct AttentionWire {
   static func questions(_ data: Data, ownerId: String) throws -> [AttentionRequest] {
     let view = try JSONDecoder().decode(OwnerView.self, from: data)
     guard view.commodoreId == ownerId, !ownerId.isEmpty else { throw Invalid.wrongOwner }
-    return (view.state.asks ?? []).compactMap { ask in
+    let history = view.state.asks ?? []
+    return history.compactMap { ask in
       guard ask.settled == nil, !ask.id.isEmpty, !ask.questions.isEmpty else { return nil }
-      return AttentionRequest(id: ask.id, ownerId: ownerId, payload: .ask(reason: ask.reason, questions: ask.questions),
-                              questionObjectiveId: ask.objectiveId)
+      var questions = ask.questions
+      for index in questions.indices {
+        questions[index].evidence = evidence(for: ask.questions[index], in: ask, history: history)
+      }
+      return AttentionRequest(id: ask.id, ownerId: ownerId, payload: .ask(reason: ask.reason, questions: questions),
+                              questionObjectiveId: ask.objectiveId, askAt: ask.at)
     }
+  }
+
+  private typealias Ask = OwnerView.State.Ask
+
+  private static func evidence(for question: AttentionQuestion, in ask: Ask, history: [Ask]) -> AttentionQuestion.Evidence? {
+    guard let objective = ask.objectiveId, !objective.isEmpty, let at = ask.at, question.previousAskId != "",
+          !question.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, question.uniqueOptions,
+          ask.questions.filter({ $0.text == question.text }).count == 1 else { return nil }
+    var latest: AttentionQuestion.Evidence?
+    var cited: AttentionQuestion.Evidence?
+    for old in history where old.id != ask.id && old.objectiveId == objective {
+      guard let settled = old.settled, settled.by == "human", settled.outcome == "answered" else { continue }
+      let matches = old.questions.filter { $0.text == question.text }
+      guard let previous = matches.first else { continue }
+      // A citation cannot override a conflicting, ambiguous or free-form answer.
+      guard matches.count == 1, let created = old.at, let answered = settled.at, created <= answered, answered < at,
+            old.questions.filter({ $0.id == previous.id }).count == 1,
+            let answers = settled.answers?.filter({ $0.questionId == previous.id }), answers.count == 1,
+            answers[0].text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+            let ids = question.remap(from: previous, selected: answers[0].selectedOptionIds),
+            latest == nil || latest?.selected == ids else { return nil }
+      let source = AttentionQuestion.Evidence(selected: ids, at: answered, reason: old.reason)
+      if old.id == question.previousAskId { cited = source }
+      if latest.map({ $0.at < answered }) ?? true { latest = source }
+    }
+    return question.previousAskId == nil ? latest : cited
   }
 
   enum Submission {

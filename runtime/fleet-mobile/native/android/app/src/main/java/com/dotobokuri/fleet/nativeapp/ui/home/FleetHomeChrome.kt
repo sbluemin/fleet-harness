@@ -81,6 +81,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.dotobokuri.fleet.nativeapp.attention.AttentionCountBadge
+import com.dotobokuri.fleet.nativeapp.attention.LocalAttentionUiBridge
 import com.dotobokuri.fleet.nativeapp.data.CommodoreItem
 import com.dotobokuri.fleet.nativeapp.data.CommodoreStatus
 import java.util.Locale
@@ -169,6 +170,21 @@ internal fun connectionDotColor(
   HomeConnectionStatus.CONNECTING, HomeConnectionStatus.RECONNECTING -> palette.statusWaiting
   HomeConnectionStatus.FAILED -> palette.statusError
   HomeConnectionStatus.OFFLINE -> palette.statusOffline
+}
+
+internal fun CommodoreItem.homeStatus(count: Int): CommodoreStatus = when {
+  runPhase == "error" || status == CommodoreStatus.ERROR -> CommodoreStatus.ERROR
+  runPhase == "retrying" || status == CommodoreStatus.RETRYING -> CommodoreStatus.RETRYING
+  count > 0 -> CommodoreStatus.WAITING
+  runPhase == "turn" || status == CommodoreStatus.WORKING -> CommodoreStatus.WORKING
+  else -> status
+}
+
+internal fun CommodoreItem.homeAvatarState(count: Int): String = when (homeStatus(count)) {
+  CommodoreStatus.ERROR, CommodoreStatus.RETRYING -> "error"
+  CommodoreStatus.WAITING -> if (count > 0) "decision" else "idle"
+  CommodoreStatus.WORKING -> "running"
+  else -> "idle"
 }
 
 internal fun commodoreStatusDotColor(
@@ -598,7 +614,8 @@ internal fun HomeCommodoreRow(
 ) {
   val palette = rememberHomePalette()
   val previewText = homePreviewText(commodore, com.dotobokuri.fleet.nativeapp.settings.isAppKorean())
-  val statusDot = commodoreStatusDotColor(commodore.status, palette)
+  val count = LocalAttentionUiBridge.current?.counts?.byOwnerId?.get(commodore.id) ?: 0
+  val statusDot = commodoreStatusDotColor(commodore.homeStatus(count), palette)
   val horizontalOuterPadding = if (isSelected) 12.dp else 0.dp
   val horizontalInnerPadding = (if (compact) 16.dp else 24.dp) - horizontalOuterPadding
 
@@ -646,6 +663,7 @@ internal fun HomeCommodoreRow(
               overflow = TextOverflow.Ellipsis,
               modifier = Modifier.weight(1f, fill = false),
             )
+            if (count > 0) AttentionCountBadge(count)
             if (statusDot != null) {
               Box(
                 modifier = Modifier
@@ -667,9 +685,6 @@ internal fun HomeCommodoreRow(
       }
 
       if (!compact && objectiveChips.isNotEmpty() && onOpenObjective != null) {
-        val displayedChips = remember(objectiveChips) {
-          prioritizeHomeObjectiveChips(objectiveChips, HOME_OBJECTIVE_CHIP_LIMIT)
-        }
         Column(
           modifier = Modifier
             .fillMaxWidth()
@@ -680,7 +695,7 @@ internal fun HomeCommodoreRow(
             ),
           verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-          displayedChips.forEach { chip ->
+          objectiveChips.forEach { chip ->
             HomeCommodoreObjectiveChip(
               item = chip,
               onClick = { onOpenObjective(chip.commodoreId, chip.id) },
@@ -709,28 +724,10 @@ internal fun HomeCommodoreRow(
 
 private const val HOME_OBJECTIVE_CHIP_LIMIT = 3
 
-/**
- * Guarantee running objectives surface ahead of review-queued items so active work
- * (e.g. an in-progress objective) is never hidden behind a 3-item review backlog.
- */
 internal fun prioritizeHomeObjectiveChips(
   items: List<HomeActiveObjectiveItem>,
   limit: Int = HOME_OBJECTIVE_CHIP_LIMIT,
-): List<HomeActiveObjectiveItem> {
-  if (items.size <= limit) {
-    val running = items.filter { it.tone == HomeObjectiveTone.RUNNING }
-    val others = items.filterNot { it.tone == HomeObjectiveTone.RUNNING }
-    return running + others
-  }
-  val running = items.filter { it.tone == HomeObjectiveTone.RUNNING }
-  val review = items.filter { it.tone == HomeObjectiveTone.AWAITING }
-  val idle = items.filter { it.tone == HomeObjectiveTone.IDLE }
-  val out = ArrayList<HomeActiveObjectiveItem>(limit)
-  out.addAll(running.take(limit))
-  if (out.size < limit) out.addAll(review.take(limit - out.size))
-  if (out.size < limit) out.addAll(idle.take(limit - out.size))
-  return out
-}
+): List<HomeActiveObjectiveItem> = HomeActiveObjectivesCodec.sort(items).take(limit)
 
 @Composable
 internal fun HomeFlowObjectivesCard(
@@ -744,31 +741,12 @@ internal fun HomeFlowObjectivesCard(
   val flowTitle = if (isKorean) "플로우" else "Flow"
   val allObjectivesLabel = if (isKorean) "전체 목표" else "All objectives"
   val readyItems = (activeObjectivesState as? HomeActiveObjectivesState.Ready)?.items.orEmpty()
-  val runningCount = remember(readyItems) { readyItems.count { it.tone == HomeObjectiveTone.RUNNING } }
-  val reviewCount = remember(readyItems) { readyItems.count { it.tone == HomeObjectiveTone.AWAITING } }
   val displayedItems = remember(readyItems) {
     readyItems.filter { it.tone == HomeObjectiveTone.RUNNING }.take(HOME_OBJECTIVE_CHIP_LIMIT)
   }
-  val subtitle = when (activeObjectivesState) {
-    HomeActiveObjectivesState.Loading ->
-      if (isKorean) "진행 중인 목표를 확인하는 중…" else "Checking active objectives…"
-    is HomeActiveObjectivesState.Error -> allObjectivesLabel
-    is HomeActiveObjectivesState.Ready -> when {
-      readyItems.isEmpty() -> allObjectivesLabel
-      runningCount > 0 && reviewCount > 0 ->
-        if (isKorean) "진행 중 ${runningCount}건 · 검토 대기 ${reviewCount}건"
-        else "$runningCount in progress · $reviewCount in review"
-      runningCount > 0 ->
-        if (isKorean) "진행 중 ${runningCount}건 · $allObjectivesLabel"
-        else "$runningCount in progress · $allObjectivesLabel"
-      reviewCount > 0 ->
-        if (isKorean) "검토 대기 ${reviewCount}건 · $allObjectivesLabel"
-        else "$reviewCount in review · $allObjectivesLabel"
-      isKorean -> "활성 목표 ${readyItems.size}건 · $allObjectivesLabel"
-      else -> "${readyItems.size} active · $allObjectivesLabel"
-    }
-    HomeActiveObjectivesState.Unavailable -> allObjectivesLabel
-  }
+  val subtitle = if (activeObjectivesState == HomeActiveObjectivesState.Loading) {
+    if (isKorean) "진행 중인 목표를 확인하는 중…" else "Checking active objectives…"
+  } else allObjectivesLabel
 
   Column(
     modifier = modifier
