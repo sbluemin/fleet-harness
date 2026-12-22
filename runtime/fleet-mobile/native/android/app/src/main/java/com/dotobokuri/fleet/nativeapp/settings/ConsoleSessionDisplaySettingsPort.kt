@@ -64,6 +64,16 @@ internal class ConsoleSessionDisplaySettingsPort(
   ): DisplaySettingsHttpResponse =
     performRead(session) { it.readQuotaSummary(force = force) }
 
+  override suspend fun getCachedQuotaSummary(session: SettingsSessionBinding): DisplaySettingsHttpResponse =
+    performRead(session) { it.readCachedQuotaSummary() }
+
+  override suspend fun sendProviderRequest(
+    session: SettingsSessionBinding,
+    request: SettingsProviderRequest,
+  ): DisplaySettingsHttpResponse =
+    if (request.isRead) performRead(session) { it.sendProviderRequest(request) }
+    else performWrite(session) { it.sendProviderRequest(request) }
+
   override suspend fun refreshAntigravityQuota(session: SettingsSessionBinding): DisplaySettingsHttpResponse =
     performWrite(session) { it.post(ConsoleRoute.QUOTA_ANTIGRAVITY_REFRESH, "{}".encodeToByteArray()) }
 

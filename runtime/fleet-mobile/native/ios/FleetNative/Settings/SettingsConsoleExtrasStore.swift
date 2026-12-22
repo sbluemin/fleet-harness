@@ -24,6 +24,14 @@ struct SettingsUpdateCheckResult: Equatable, Sendable {
   let shellUpdateRequired: Bool
 }
 
+struct SettingsQuotaWindowRisk: Equatable, Sendable {
+  let cadence: String?
+  let elapsedFraction: Double?
+  let paceRatio: Double?
+  let projectedExhaustionAt: Double?
+  let pressure: String?
+}
+
 struct SettingsQuotaWindow: Identifiable, Equatable, Sendable {
   let id: String
   let windowId: String
@@ -33,7 +41,41 @@ struct SettingsQuotaWindow: Identifiable, Equatable, Sendable {
   let resetsAt: Double?
   let pressure: String?
   /// Restates the other windows, so it must not count as a limit of its own.
-  var isAggregate = false
+  let isAggregate: Bool
+  let risk: SettingsQuotaWindowRisk?
+
+  init(
+    id: String,
+    windowId: String,
+    scope: String?,
+    label: String?,
+    usedPercent: Double?,
+    resetsAt: Double?,
+    pressure: String?,
+    isAggregate: Bool = false,
+    risk: SettingsQuotaWindowRisk? = nil
+  ) {
+    self.id = id
+    self.windowId = windowId
+    self.scope = scope
+    self.label = label
+    self.usedPercent = usedPercent
+    self.resetsAt = resetsAt
+    self.pressure = pressure
+    self.isAggregate = isAggregate
+    self.risk = risk
+  }
+}
+
+struct SettingsQuotaResetCredits: Equatable, Sendable {
+  let available: Int
+  let nextExpiresAt: Double?
+}
+
+struct SettingsQuotaProviderBlock: Equatable, Sendable {
+  let httpStatus: Int
+  let reason: String
+  let at: Double?
 }
 
 struct SettingsQuotaSpend: Equatable, Sendable {
@@ -53,14 +95,44 @@ struct SettingsQuotaProvider: Identifiable, Equatable, Sendable {
   let id: String
   let status: String
   let plan: String?
+  let cycleDays: Int?
   let windows: [SettingsQuotaWindow]
+  let credits: SettingsQuotaResetCredits?
   let spend: SettingsQuotaSpend?
+  let block: SettingsQuotaProviderBlock?
   let creditBalance: SettingsQuotaCreditBalance?
   let fetchedAt: Double?
   let message: String?
 
+  init(
+    id: String,
+    status: String,
+    plan: String?,
+    cycleDays: Int? = nil,
+    windows: [SettingsQuotaWindow],
+    credits: SettingsQuotaResetCredits? = nil,
+    spend: SettingsQuotaSpend?,
+    block: SettingsQuotaProviderBlock? = nil,
+    creditBalance: SettingsQuotaCreditBalance?,
+    fetchedAt: Double?,
+    message: String?
+  ) {
+    self.id = id
+    self.status = status
+    self.plan = plan
+    self.cycleDays = cycleDays
+    self.windows = windows
+    self.credits = credits
+    self.spend = spend
+    self.block = block
+    self.creditBalance = creditBalance
+    self.fetchedAt = fetchedAt
+    self.message = message
+  }
+
   var hasReadableWindows: Bool {
-    (status == "ok" || status == "stale") && (!windows.isEmpty || spend != nil || creditBalance != nil)
+    (status == "ok" || status == "stale")
+      && (!windows.isEmpty || spend != nil || creditBalance != nil || (credits?.available ?? 0) > 0)
   }
 }
 
@@ -78,10 +150,310 @@ struct SettingsCodexAccountRow: Identifiable, Equatable, Sendable {
   }
 }
 
+struct SettingsProviderAccounts: Equatable, Sendable {
+  let revision: Int
+  let snapshotSeq: Int
+  let selectedId: String?
+  let rows: [SettingsCodexAccountRow]
+}
+
 struct SettingsQuotaSummary: Equatable, Sendable {
   let providers: [SettingsQuotaProvider]
   let codexSelectedId: String?
   let codexAccounts: [SettingsCodexAccountRow]
+  let codexAccountsMeta: SettingsProviderAccounts?
+  let claudeAccounts: SettingsProviderAccounts?
+
+  init(
+    providers: [SettingsQuotaProvider],
+    codexSelectedId: String?,
+    codexAccounts: [SettingsCodexAccountRow],
+    codexAccountsMeta: SettingsProviderAccounts? = nil,
+    claudeAccounts: SettingsProviderAccounts? = nil
+  ) {
+    self.providers = providers
+    self.codexSelectedId = codexSelectedId
+    self.codexAccounts = codexAccounts
+    self.codexAccountsMeta = codexAccountsMeta
+    self.claudeAccounts = claudeAccounts
+  }
+
+  func accounts(for providerId: String) -> SettingsProviderAccounts? {
+    switch providerId {
+    case "claude": return claudeAccounts
+    case "codex":
+      if let codexAccountsMeta { return codexAccountsMeta }
+      if !codexAccounts.isEmpty || codexSelectedId != nil {
+        return SettingsProviderAccounts(revision: 0, snapshotSeq: 0, selectedId: codexSelectedId, rows: codexAccounts)
+      }
+      return nil
+    default: return nil
+    }
+  }
+}
+
+enum SettingsQuotaSeverity: Equatable, Sendable {
+  case normal
+  case warning
+  case critical
+}
+
+enum SettingsClaudeConnectError: Equatable, Sendable {
+  case migrationPending
+  case accountConflict
+  case failed
+}
+
+enum SettingsQuotaRules {
+  static let paceElevatedThreshold: Double = 1.1
+  static let warningThresholdPercent: Double = 70.0
+  static let criticalThresholdPercent: Double = 90.0
+
+  static func isHiddenAntigravityWindow(_ window: SettingsQuotaWindow) -> Bool {
+    if let scope = window.scope, scope.hasPrefix("pool:") {
+      return scope == "pool:claude-and-gpt-models"
+    }
+    let label = window.label ?? ""
+    return label.range(
+      of: #"^Claude and GPT models(?:$| - )"#,
+      options: [.regularExpression, .caseInsensitive]
+    ) != nil
+  }
+
+  static func filteredProvider(_ provider: SettingsQuotaProvider) -> SettingsQuotaProvider {
+    guard provider.id == "antigravity", !provider.windows.isEmpty else { return provider }
+    let visible = provider.windows.filter { !isHiddenAntigravityWindow($0) }
+    guard visible.count != provider.windows.count else { return provider }
+    return SettingsQuotaProvider(
+      id: provider.id,
+      status: provider.status,
+      plan: provider.plan,
+      cycleDays: provider.cycleDays,
+      windows: visible,
+      credits: provider.credits,
+      spend: provider.spend,
+      block: provider.block,
+      creditBalance: provider.creditBalance,
+      fetchedAt: provider.fetchedAt,
+      message: provider.message
+    )
+  }
+
+  static func localPercentSeverity(_ percent: Double?) -> SettingsQuotaSeverity {
+    guard let percent, percent.isFinite else { return .normal }
+    if percent >= criticalThresholdPercent { return .critical }
+    if percent >= warningThresholdPercent { return .warning }
+    return .normal
+  }
+
+  static func severity(for window: SettingsQuotaWindow) -> SettingsQuotaSeverity {
+    switch window.risk?.pressure ?? window.pressure {
+    case "critical": return .critical
+    case "elevated": return .warning
+    case "ok": return .normal
+    default: return localPercentSeverity(window.usedPercent)
+    }
+  }
+
+  /// Mirrors Console `commodore-routing-pool.tsx` (`modelQuotaStatus`):
+  /// a model rests when any binding non-aggregate measured window has `critical` severity.
+  static func isModelResting(
+    provider: SettingsQuotaProvider?,
+    quotaScopes: [String]?
+  ) -> Bool {
+    guard let provider, provider.status == "ok" || provider.status == "stale" else {
+      return false
+    }
+    return provider.windows.contains { window in
+      guard !window.isAggregate,
+            let used = window.usedPercent,
+            used.isFinite else {
+        return false
+      }
+      if let scope = window.scope {
+        guard quotaScopes?.contains(scope) == true else { return false }
+      }
+      return severity(for: window) == .critical
+    }
+  }
+
+  private static let claudeNativeFamilies: Set<String> = ["fable", "opus", "sonnet", "haiku"]
+
+  static func canonicalModelId(_ id: String) -> String {
+    var value = id.trimmingCharacters(in: .whitespacesAndNewlines)
+    let legacyPrefix = "claude-gateway--"
+    let claudeScope = "claude--"
+    let oneMillionMarker = "[1m]"
+    let claudeOneMillionSuffix = "-1m"
+    if value.hasPrefix(legacyPrefix) {
+      let scoped = String(value.dropFirst(legacyPrefix.count))
+      if !scoped.contains("--") || scoped.hasPrefix(claudeScope) { return value }
+      value = scoped
+      if value.hasSuffix(oneMillionMarker) {
+        value = String(value.dropLast(oneMillionMarker.count))
+      }
+    }
+    if value.hasPrefix(claudeScope) {
+      let alias = String(value.dropFirst(claudeScope.count))
+      let family = alias.hasSuffix(claudeOneMillionSuffix)
+        ? String(alias.dropLast(claudeOneMillionSuffix.count))
+        : alias
+      if alias.hasSuffix(claudeOneMillionSuffix) || claudeNativeFamilies.contains(family) {
+        return "\(family)\(oneMillionMarker)"
+      }
+      return value
+    }
+    if claudeNativeFamilies.contains(value) {
+      return "\(value)\(oneMillionMarker)"
+    }
+    return value
+  }
+
+  static func quotaScopes(forModelId modelId: String, in groups: [SettingsModelGroup]) -> [String]? {
+    let wanted = canonicalModelId(modelId)
+    for group in groups {
+      for row in group.rows {
+        let candidate = canonicalModelId(row.launchModel ?? row.id)
+        if candidate == wanted || canonicalModelId(row.id) == wanted {
+          return row.quotaScopes
+        }
+      }
+    }
+    return nil
+  }
+
+  static func elapsedMarkPercent(for window: SettingsQuotaWindow) -> Double? {
+    guard let fraction = window.risk?.elapsedFraction, fraction.isFinite else { return nil }
+    return max(0.0, min(100.0, (fraction * 100.0).rounded()))
+  }
+
+  static func projectedSpan(for window: SettingsQuotaWindow, nowMs: Double) -> (left: Double, width: Double)? {
+    guard let exhaustAt = window.risk?.projectedExhaustionAt,
+          exhaustAt.isFinite,
+          exhaustAt > nowMs,
+          let used = window.usedPercent,
+          used.isFinite else {
+      return nil
+    }
+    let left = max(0.0, min(100.0, used))
+    guard left < 100.0 else { return nil }
+    return (left: left, width: 100.0 - left)
+  }
+
+  static func riskNote(for window: SettingsQuotaWindow, nowMs: Double, strings: SettingsStrings) -> String? {
+    guard let risk = window.risk else { return nil }
+    if let exhaustAt = risk.projectedExhaustionAt, exhaustAt.isFinite, exhaustAt > nowMs {
+      return strings.usageExhaustsIn(strings.usageCountdownText(remainingMs: exhaustAt - nowMs))
+    }
+    let pressure = risk.pressure ?? window.pressure
+    if let pace = risk.paceRatio, pace.isFinite, pace >= paceElevatedThreshold, pressure != "ok" {
+      let rounded = (pace * 10.0).rounded() / 10.0
+      let formatted = rounded.truncatingRemainder(dividingBy: 1.0) == 0
+        ? String(Int(rounded))
+        : String(format: "%.1f", rounded)
+      return strings.usagePace(formatted)
+    }
+    return nil
+  }
+
+  static func parseBudgetInput(_ raw: String) -> String? {
+    var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    if text.hasPrefix("$") { text.removeFirst() }
+    text = text.replacingOccurrences(of: ",", with: "")
+    guard text.range(of: #"^\d{1,9}(?:\.\d{1,12})?$"#, options: .regularExpression) != nil else {
+      return nil
+    }
+    guard let amount = Double(text), amount.isFinite, amount > 0 else { return nil }
+    return text
+  }
+
+  static func formatUsd(_ raw: String, localeIdentifier: String) -> String {
+    guard let amount = Double(raw), amount.isFinite else { return "$\(raw)" }
+    let magnitude = abs(amount)
+    let maxDigits = amount == 0 ? 2 : (magnitude < 0.0001 ? 8 : (magnitude < 0.01 ? 6 : 2))
+    let formatter = NumberFormatter()
+    formatter.numberStyle = .currency
+    formatter.currencyCode = "USD"
+    formatter.currencySymbol = "$"
+    formatter.locale = Locale(identifier: localeIdentifier)
+    formatter.minimumFractionDigits = 2
+    formatter.maximumFractionDigits = maxDigits
+    return formatter.string(from: NSNumber(value: amount)) ?? "$\(raw)"
+  }
+
+  static func needsAccountLogin(provider: String, row: SettingsCodexAccountRow) -> Bool {
+    let status = row.quota.status
+    return status == "expired" || status == "signed_out" || (provider == "codex" && status == "not_connected")
+  }
+
+  static func mergeAntigravity(
+    previous: SettingsQuotaProvider?,
+    incoming: SettingsQuotaProvider?,
+    nowMs: Double = Date().timeIntervalSince1970 * 1000.0
+  ) -> SettingsQuotaProvider {
+    if let incoming,
+       incoming.status == "signed_out"
+        || incoming.status == "not_connected"
+        || incoming.status == "expired"
+        || incoming.status == "no_subscription" {
+      return incoming
+    }
+    let message = incoming?.message
+    if incoming == nil || (incoming?.status == "error" && incoming?.windows.isEmpty == true && incoming?.fetchedAt == nil) {
+      if let previous {
+        let remaining = previous.windows.filter { $0.resetsAt == nil || ($0.resetsAt ?? 0) > nowMs }
+        if !remaining.isEmpty {
+          return SettingsQuotaProvider(
+            id: previous.id,
+            status: "stale",
+            plan: previous.plan,
+            cycleDays: previous.cycleDays,
+            windows: remaining,
+            credits: previous.credits,
+            spend: previous.spend,
+            block: previous.block,
+            creditBalance: previous.creditBalance,
+            fetchedAt: previous.fetchedAt,
+            message: message ?? previous.message
+          )
+        }
+      }
+      return SettingsQuotaProvider(
+        id: "antigravity",
+        status: "error",
+        plan: nil,
+        windows: [],
+        spend: nil,
+        creditBalance: nil,
+        fetchedAt: nil,
+        message: message
+      )
+    }
+    return incoming!
+  }
+
+  static func accountDisplayLabels(
+    row: SettingsCodexAccountRow,
+    rows: [SettingsCodexAccountRow],
+    fallbackTag: (String) -> String
+  ) -> (label: String, detail: String, fullName: String) {
+    let label = row.email ?? fallbackTag(row.shortTag)
+    let ambiguous = rows.contains { other in
+      other.id != row.id
+        && other.email?.lowercased() == row.email?.lowercased()
+        && (row.workspace == nil || other.workspace == nil || other.workspace == row.workspace)
+    }
+    var identityParts: [String] = [label]
+    if let ws = row.workspace, !ws.isEmpty { identityParts.append(ws) }
+    if row.email != nil && ambiguous { identityParts.append(row.shortTag) }
+    var detailParts = Array(identityParts.dropFirst())
+    if let plan = row.quota.plan, !plan.isEmpty { detailParts.append(plan) }
+    return (
+      label: label,
+      detail: detailParts.joined(separator: " · "),
+      fullName: identityParts.joined(separator: " · ")
+    )
+  }
 }
 
 struct SettingsCodexAccountSelectResult: Equatable, Sendable {
@@ -100,6 +472,23 @@ struct SettingsModelRow: Identifiable, Equatable, Sendable {
   let launchModel: String?
   let contextWindow: Int?
   let efforts: [String]
+  let quotaScopes: [String]
+
+  init(
+    id: String,
+    label: String,
+    launchModel: String?,
+    contextWindow: Int?,
+    efforts: [String],
+    quotaScopes: [String] = []
+  ) {
+    self.id = id
+    self.label = label
+    self.launchModel = launchModel
+    self.contextWindow = contextWindow
+    self.efforts = efforts
+    self.quotaScopes = quotaScopes
+  }
 }
 
 struct SettingsModelGroup: Identifiable, Equatable, Sendable {
@@ -165,12 +554,222 @@ struct SettingsModelPoolState: Equatable, Sendable {
   static let empty = SettingsModelPoolState(models: [], providerPriority: [])
 }
 
+enum SettingsCompactCeiling: Equatable, Hashable, Sendable {
+  case auto
+  case early
+  case late
+  case custom(Int)
+}
+
+enum SettingsCompactTimingRules {
+  static let earlyPercent = 88
+  static let latePercent = 97
+  static let customMin = 70
+  static let customMax = 99
+  static let autoReserveTokens = 16_000
+  static let crowdReserveTokens = 8_000
+  static let defaultPreviewWindow = 500_000
+
+  static func clampCustom(_ percent: Int) -> Int {
+    min(customMax, max(customMin, percent))
+  }
+
+  static func compactAtTokens(window: Int, ceiling: SettingsCompactCeiling) -> Int {
+    switch ceiling {
+    case .auto:
+      return max(0, window - autoReserveTokens)
+    case .early:
+      return Int(floor(Double(window) * Double(earlyPercent) / 100.0))
+    case .late:
+      return Int(floor(Double(window) * Double(latePercent) / 100.0))
+    case .custom(let pct):
+      return Int(floor(Double(window) * Double(clampCustom(pct)) / 100.0))
+    }
+  }
+
+  static func shownPercent(window: Int, ceiling: SettingsCompactCeiling) -> Int {
+    guard window > 0 else { return 0 }
+    let at = compactAtTokens(window: window, ceiling: ceiling)
+    return Int((Double(at) * 100.0 / Double(window)).rounded())
+  }
+
+  static func isCrowded(window: Int, ceiling: SettingsCompactCeiling) -> Bool {
+    let at = compactAtTokens(window: window, ceiling: ceiling)
+    let pct = shownPercent(window: window, ceiling: ceiling)
+    return at >= window - crowdReserveTokens || pct >= customMax
+  }
+
+  static func isLateBeforeAuto(window: Int, ceiling: SettingsCompactCeiling) -> Bool {
+    let lateAt = compactAtTokens(window: window, ceiling: .late)
+    let autoAt = compactAtTokens(window: window, ceiling: .auto)
+    guard lateAt < autoAt else { return false }
+    return ceiling == .late || ceiling == .custom(latePercent)
+  }
+
+  static func formatTokens(_ n: Int) -> String {
+    if n >= 1_000_000 {
+      let m = Double(n) / 1_000_000.0
+      if m.truncatingRemainder(dividingBy: 1.0) == 0 {
+        return "\(Int(m))M"
+      }
+      var formatted = String(format: "%.2f", m)
+      while formatted.hasSuffix("0") { formatted.removeLast() }
+      if formatted.hasSuffix(".") { formatted.removeLast() }
+      return "\(formatted)M"
+    }
+    return "\(Int((Double(n) / 1000.0).rounded()))K"
+  }
+}
+
+struct SettingsModelPoolUndo: Identifiable, Equatable, Sendable {
+  let id: UUID
+  let modelId: String
+  let modelName: String
+  let entry: SettingsModelPoolEntry
+  let index: Int
+  let droppedPriorityIndex: Int?
+  let droppedPriorityProviderId: String?
+}
+
+struct SettingsModelAuthProvider: Identifiable, Equatable, Sendable {
+  var id: String { provider }
+  let provider: String
+  let displayName: String
+  let signedIn: Bool
+}
+
+struct SettingsModelAuthState: Equatable, Sendable {
+  let providers: [SettingsModelAuthProvider]
+
+  func provider(_ id: String) -> SettingsModelAuthProvider? {
+    providers.first(where: { $0.provider == id })
+  }
+}
+
+enum SettingsOAuthProvider: String, CaseIterable, Equatable, Hashable, Sendable {
+  case claude
+  case codex
+}
+
+enum SettingsOAuthIntent: Equatable, Sendable {
+  case primary
+  case add
+  case reauth(id: String)
+}
+
+enum SettingsOAuthFailure: Equatable, Sendable {
+  case denied
+  case expired
+  case failed
+  case duplicateAccount
+  case accountMismatch
+}
+
+enum SettingsOAuthPhase: Equatable, Sendable {
+  case idle
+  case starting
+  case pending(
+    loginId: String,
+    userCode: String,
+    codeInUrl: Bool,
+    pasteSupported: Bool,
+    url: URL?,
+    expiresAt: Double,
+    intent: SettingsOAuthIntent?
+  )
+  case failed(reason: SettingsOAuthFailure, intent: SettingsOAuthIntent?)
+  case signedIn
+}
+
+struct SettingsOAuthStartResponse: Equatable, Sendable {
+  let loginId: String
+  let userCode: String
+  let verificationUri: String
+  let verificationUriComplete: String?
+  let pasteSupported: Bool
+  let expiresAt: Double
+}
+
+struct SettingsOAuthStatusResponse: Equatable, Sendable {
+  let state: String
+  let code: String?
+}
+
+enum SettingsLoginCodeResult: Equatable, Sendable {
+  case accepted
+  case invalid
+  case failed
+}
+
+enum SettingsOAuthRules {
+  /// Only `https://` URLs with a non-empty host may be opened in the system browser.
+  static func safeExternalURL(_ raw: String?) -> URL? {
+    guard let raw = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return nil }
+    guard let components = URLComponents(string: raw),
+          components.scheme?.lowercased() == "https",
+          let host = components.host, !host.isEmpty else {
+      return nil
+    }
+    return components.url
+  }
+}
+
+enum SettingsModelCatalogSearch {
+  static func matches(
+    query: String,
+    providerId: String,
+    providerName: String,
+    modelName: String,
+    modelId: String
+  ) -> Bool {
+    let tokens = SettingsSearchEngine.tokenize(query)
+    return SettingsSearchEngine.matches(tokens: tokens, parts: [providerId, providerName, modelName, modelId])
+  }
+}
+
+struct SettingsCliRuntimeManualCommands: Equatable, Sendable {
+  let install: String
+  let update: String
+  let altInstall: String?
+}
+
+struct SettingsCliRuntimeItem: Identifiable, Equatable, Sendable {
+  let id: String
+  let command: String
+  let status: String
+  let installedVersion: String?
+  let latestVersion: String?
+  let manualCommands: SettingsCliRuntimeManualCommands?
+}
+
+struct SettingsCliRuntimesSnapshot: Equatable, Sendable {
+  let platform: String
+  let canManage: Bool
+  let checkedAt: Double
+  let runtimes: [SettingsCliRuntimeItem]
+}
+
 struct SettingsAgentSettings: Equatable, Sendable {
   let modelPool: SettingsModelPoolState
   let catalogProviders: [SettingsModelCatalogProvider]
   let modelLogin: [String: String?]
   /// Recommended score per role. Older servers do not send it.
-  var roleThresholds: [String: Double] = [:]
+  var roleThresholds: [String: Double]
+  let compactCeiling: SettingsCompactCeiling
+
+  init(
+    modelPool: SettingsModelPoolState,
+    catalogProviders: [SettingsModelCatalogProvider],
+    modelLogin: [String: String?],
+    roleThresholds: [String: Double] = [:],
+    compactCeiling: SettingsCompactCeiling = .auto
+  ) {
+    self.modelPool = modelPool
+    self.catalogProviders = catalogProviders
+    self.modelLogin = modelLogin
+    self.roleThresholds = roleThresholds
+    self.compactCeiling = compactCeiling
+  }
 
   var catalogModelMap: [String: SettingsModelCatalogModel] {
     var map: [String: SettingsModelCatalogModel] = [:]
@@ -426,16 +1025,68 @@ enum SettingsConsoleExtrasCodec {
   }
 
   static func decodeCodexAccountSelect(status: Int, body: Data) throws -> SettingsCodexAccountSelectResult {
+    try decodeProviderAccountSelect(status: status, body: body, provider: "codex")
+  }
+
+  static func decodeProviderAccountSelect(
+    status: Int,
+    body: Data,
+    provider: String
+  ) throws -> SettingsCodexAccountSelectResult {
     try assertSuccess(status: status, body: body)
+    let accountsKey = provider == "claude" ? "claudeAccounts" : "codexAccounts"
     guard let obj = try parseObject(body),
           let providersObj = obj["providers"] as? [String: Any],
-          providersObj["codex"] as? [String: Any] != nil,
-          obj["codexAccounts"] as? [String: Any] != nil else {
+          providersObj[provider] as? [String: Any] != nil,
+          obj[accountsKey] as? [String: Any] != nil else {
       throw SettingsConsoleExtrasCodecError.invalidPayload
     }
     let summary = try decodeQuotaSummaryObject(obj)
     let revalidating = (obj["revalidating"] as? Bool) ?? false
     return SettingsCodexAccountSelectResult(summary: summary, revalidating: revalidating)
+  }
+
+  static func decodeQuotaProvider(status: Int, body: Data, id: String) throws -> SettingsQuotaProvider {
+    try assertSuccess(status: status, body: body)
+    guard let obj = try parseObject(body),
+          let rawStatus = obj["status"] as? String,
+          ["ok", "not_connected", "signed_out", "expired", "no_subscription", "stale", "error"].contains(rawStatus) else {
+      throw SettingsConsoleExtrasCodecError.invalidPayload
+    }
+    return decodeProvider(id: id, object: obj)
+  }
+
+  private static func decodeAccountsBlock(
+    _ accountsObj: [String: Any],
+    providerId: String
+  ) -> SettingsProviderAccounts {
+    let revision = (accountsObj["revision"] as? NSNumber)?.intValue ?? 0
+    let snapshotSeq = (accountsObj["snapshotSeq"] as? NSNumber)?.intValue ?? 0
+    let selectedId = accountsObj["selectedId"] as? String
+    var rows: [SettingsCodexAccountRow] = []
+    if let rawRows = accountsObj["rows"] as? [[String: Any]] {
+      for row in rawRows {
+        guard let id = row["id"] as? String,
+              let quotaObj = row["quota"] as? [String: Any] else { continue }
+        rows.append(
+          SettingsCodexAccountRow(
+            id: id,
+            primary: (row["primary"] as? Bool) ?? false,
+            shortTag: (row["shortTag"] as? String) ?? id,
+            email: row["email"] as? String,
+            workspace: row["workspace"] as? String,
+            quota: decodeProvider(id: providerId, object: quotaObj),
+            refreshing: (row["refreshing"] as? Bool) ?? false
+          )
+        )
+      }
+    }
+    return SettingsProviderAccounts(
+      revision: revision,
+      snapshotSeq: snapshotSeq,
+      selectedId: selectedId,
+      rows: rows
+    )
   }
 
   private static func decodeQuotaSummaryObject(_ obj: [String: Any]) throws -> SettingsQuotaSummary {
@@ -463,33 +1114,17 @@ enum SettingsConsoleExtrasCodec {
       }
     }
 
-    var codexSelectedId: String? = nil
-    var codexAccounts: [SettingsCodexAccountRow] = []
-    if let accountsObj = obj["codexAccounts"] as? [String: Any] {
-      codexSelectedId = accountsObj["selectedId"] as? String
-      if let rows = accountsObj["rows"] as? [[String: Any]] {
-        for row in rows {
-          guard let id = row["id"] as? String,
-                let quotaObj = row["quota"] as? [String: Any] else { continue }
-          codexAccounts.append(
-            SettingsCodexAccountRow(
-              id: id,
-              primary: (row["primary"] as? Bool) ?? false,
-              shortTag: (row["shortTag"] as? String) ?? id,
-              email: row["email"] as? String,
-              workspace: row["workspace"] as? String,
-              quota: decodeProvider(id: "codex", object: quotaObj),
-              refreshing: (row["refreshing"] as? Bool) ?? false
-            )
-          )
-        }
-      }
-    }
+    let codexAccountsMeta: SettingsProviderAccounts? = (obj["codexAccounts"] as? [String: Any])
+      .map { decodeAccountsBlock($0, providerId: "codex") }
+    let claudeAccounts: SettingsProviderAccounts? = (obj["claudeAccounts"] as? [String: Any])
+      .map { decodeAccountsBlock($0, providerId: "claude") }
 
     return SettingsQuotaSummary(
       providers: providers,
-      codexSelectedId: codexSelectedId,
-      codexAccounts: codexAccounts
+      codexSelectedId: codexAccountsMeta?.selectedId,
+      codexAccounts: codexAccountsMeta?.rows ?? [],
+      codexAccountsMeta: codexAccountsMeta,
+      claudeAccounts: claudeAccounts
     )
   }
 
@@ -517,13 +1152,15 @@ enum SettingsConsoleExtrasCodec {
         if let chips = rowObj["chips"] as? [[String: Any]] {
           efforts = chips.compactMap { $0["id"] as? String }
         }
+        let quotaScopes = (rowObj["quotaScopes"] as? [String]) ?? []
         rows.append(
           SettingsModelRow(
             id: rowId,
             label: rowLabel,
             launchModel: launchModel,
             contextWindow: contextWindow,
-            efforts: efforts
+            efforts: efforts,
+            quotaScopes: quotaScopes
           )
         )
       }
@@ -628,11 +1265,147 @@ enum SettingsConsoleExtrasCodec {
       }
     }
 
+    let compactCeiling: SettingsCompactCeiling
+    if let rawString = obj["compactCeiling"] as? String {
+      switch rawString {
+      case "early": compactCeiling = .early
+      case "late": compactCeiling = .late
+      default: compactCeiling = .auto
+      }
+    } else if let rawNumber = obj["compactCeiling"] as? NSNumber,
+              CFGetTypeID(rawNumber) != CFBooleanGetTypeID(),
+              let intVal = Int(exactly: rawNumber.doubleValue),
+              (SettingsCompactTimingRules.customMin...SettingsCompactTimingRules.customMax).contains(intVal) {
+      compactCeiling = .custom(intVal)
+    } else {
+      compactCeiling = .auto
+    }
+
     return SettingsAgentSettings(
       modelPool: SettingsModelPoolState(models: poolModels, providerPriority: providerPriority),
       catalogProviders: catalogProviders,
       modelLogin: modelLogin,
-      roleThresholds: ((catalogObj["roleThresholds"] as? [String: Any]) ?? [:]).compactMapValues { ($0 as? NSNumber)?.doubleValue }
+      roleThresholds: ((catalogObj["roleThresholds"] as? [String: Any]) ?? [:]).compactMapValues { ($0 as? NSNumber)?.doubleValue },
+      compactCeiling: compactCeiling
+    )
+  }
+
+  static func encodeCompactCeilingUpdate(_ ceiling: SettingsCompactCeiling) throws -> Data {
+    let value: Any
+    switch ceiling {
+    case .auto: value = NSNull()
+    case .early: value = "early"
+    case .late: value = "late"
+    case .custom(let pct): value = SettingsCompactTimingRules.clampCustom(pct)
+    }
+    return try JSONSerialization.data(withJSONObject: ["compactCeiling": value], options: [.sortedKeys])
+  }
+
+  static func decodeModelAuthState(status: Int, body: Data) throws -> SettingsModelAuthState {
+    try assertSuccess(status: status, body: body)
+    guard let obj = try parseObject(body) else {
+      throw SettingsConsoleExtrasCodecError.invalidPayload
+    }
+    return try decodeModelAuthObject(obj)
+  }
+
+  static func decodeModelAuthMutation(status: Int, body: Data) throws -> SettingsModelAuthState {
+    try assertSuccess(status: status, body: body)
+    guard let obj = try parseObject(body),
+          let stateObj = obj["state"] as? [String: Any] else {
+      throw SettingsConsoleExtrasCodecError.invalidPayload
+    }
+    return try decodeModelAuthObject(stateObj)
+  }
+
+  private static func decodeModelAuthObject(_ obj: [String: Any]) throws -> SettingsModelAuthState {
+    guard let rawProviders = obj["providers"] as? [[String: Any]] else {
+      throw SettingsConsoleExtrasCodecError.invalidPayload
+    }
+    var providers: [SettingsModelAuthProvider] = []
+    for item in rawProviders {
+      guard let provider = item["provider"] as? String,
+            let displayName = item["displayName"] as? String,
+            let signedIn = item["signedIn"] as? Bool else {
+        throw SettingsConsoleExtrasCodecError.invalidPayload
+      }
+      providers.append(SettingsModelAuthProvider(provider: provider, displayName: displayName, signedIn: signedIn))
+    }
+    return SettingsModelAuthState(providers: providers)
+  }
+
+  static func decodeOAuthStart(status: Int, body: Data) throws -> SettingsOAuthStartResponse {
+    try assertSuccess(status: status, body: body)
+    guard let obj = try parseObject(body),
+          let loginId = obj["loginId"] as? String, !loginId.isEmpty,
+          let userCode = obj["userCode"] as? String,
+          let verificationUri = obj["verificationUri"] as? String,
+          let expiresAt = (obj["expiresAt"] as? NSNumber)?.doubleValue, expiresAt.isFinite else {
+      throw SettingsConsoleExtrasCodecError.invalidPayload
+    }
+    let verificationUriComplete = obj["verificationUriComplete"] as? String
+    let pasteSupported = (obj["pasteSupported"] as? Bool) ?? true
+    return SettingsOAuthStartResponse(
+      loginId: loginId,
+      userCode: userCode,
+      verificationUri: verificationUri,
+      verificationUriComplete: verificationUriComplete,
+      pasteSupported: pasteSupported,
+      expiresAt: expiresAt
+    )
+  }
+
+  static func decodeOAuthStatus(status: Int, body: Data) throws -> SettingsOAuthStatusResponse {
+    try assertSuccess(status: status, body: body)
+    guard let obj = try parseObject(body),
+          let state = obj["state"] as? String else {
+      throw SettingsConsoleExtrasCodecError.invalidPayload
+    }
+    return SettingsOAuthStatusResponse(state: state, code: obj["code"] as? String)
+  }
+
+  static func decodeCliRuntimes(status: Int, body: Data) throws -> SettingsCliRuntimesSnapshot {
+    try assertSuccess(status: status, body: body)
+    guard let obj = try parseObject(body),
+          let platform = obj["platform"] as? String,
+          let canManage = obj["canManage"] as? Bool,
+          let checkedAt = (obj["checkedAt"] as? NSNumber)?.doubleValue,
+          let rawRuntimes = obj["runtimes"] as? [[String: Any]] else {
+      throw SettingsConsoleExtrasCodecError.invalidPayload
+    }
+    var runtimes: [SettingsCliRuntimeItem] = []
+    for item in rawRuntimes {
+      guard let id = item["id"] as? String,
+            let command = item["command"] as? String,
+            let itemStatus = item["status"] as? String else { continue }
+      let installedVersion = item["installedVersion"] as? String
+      let latestVersion = item["latestVersion"] as? String
+      var manualCommands: SettingsCliRuntimeManualCommands? = nil
+      if let cmdObj = item["manualCommands"] as? [String: Any],
+         let install = cmdObj["install"] as? String,
+         let update = cmdObj["update"] as? String {
+        manualCommands = SettingsCliRuntimeManualCommands(
+          install: install,
+          update: update,
+          altInstall: cmdObj["altInstall"] as? String
+        )
+      }
+      runtimes.append(
+        SettingsCliRuntimeItem(
+          id: id,
+          command: command,
+          status: itemStatus,
+          installedVersion: installedVersion,
+          latestVersion: latestVersion,
+          manualCommands: manualCommands
+        )
+      )
+    }
+    return SettingsCliRuntimesSnapshot(
+      platform: platform,
+      canManage: canManage,
+      checkedAt: checkedAt,
+      runtimes: runtimes
     )
   }
 
@@ -726,6 +1499,7 @@ enum SettingsConsoleExtrasCodec {
   private static func decodeProvider(id: String, object: [String: Any]) -> SettingsQuotaProvider {
     let status = (object["status"] as? String) ?? "error"
     let plan = object["plan"] as? String
+    let cycleDays = (object["cycleDays"] as? NSNumber)?.intValue
     let fetchedAt = (object["fetchedAt"] as? NSNumber)?.doubleValue
     let message = object["message"] as? String
 
@@ -737,8 +1511,19 @@ enum SettingsConsoleExtrasCodec {
         let label = win["label"] as? String
         let usedPercent = (win["usedPercent"] as? NSNumber)?.doubleValue
         let resetsAt = (win["resetsAt"] as? NSNumber)?.doubleValue
-        let risk = win["risk"] as? [String: Any]
-        let pressure = risk?["pressure"] as? String
+        let isAggregate = (win["isAggregate"] as? Bool) ?? false
+        var risk: SettingsQuotaWindowRisk? = nil
+        var pressure: String? = nil
+        if let riskObj = win["risk"] as? [String: Any] {
+          pressure = riskObj["pressure"] as? String
+          risk = SettingsQuotaWindowRisk(
+            cadence: riskObj["cadence"] as? String,
+            elapsedFraction: (riskObj["elapsedFraction"] as? NSNumber)?.doubleValue,
+            paceRatio: (riskObj["paceRatio"] as? NSNumber)?.doubleValue,
+            projectedExhaustionAt: (riskObj["projectedExhaustionAt"] as? NSNumber)?.doubleValue,
+            pressure: pressure
+          )
+        }
         windows.append(
           SettingsQuotaWindow(
             id: "\(id)-\(winId)-\(scope ?? label ?? String(index))-\(index)",
@@ -748,10 +1533,20 @@ enum SettingsConsoleExtrasCodec {
             usedPercent: usedPercent,
             resetsAt: resetsAt,
             pressure: pressure,
-            isAggregate: (win["isAggregate"] as? Bool) ?? false
+            isAggregate: isAggregate,
+            risk: risk
           )
         )
       }
+    }
+
+    var credits: SettingsQuotaResetCredits? = nil
+    if let creditsObj = object["credits"] as? [String: Any],
+       let available = (creditsObj["available"] as? NSNumber)?.intValue {
+      credits = SettingsQuotaResetCredits(
+        available: available,
+        nextExpiresAt: (creditsObj["nextExpiresAt"] as? NSNumber)?.doubleValue
+      )
     }
 
     var spend: SettingsQuotaSpend? = nil
@@ -762,6 +1557,16 @@ enum SettingsConsoleExtrasCodec {
         spent: spent,
         budget: spendObj["budget"] as? String,
         usedPercent: (spendObj["usedPercent"] as? NSNumber)?.doubleValue
+      )
+    }
+
+    var block: SettingsQuotaProviderBlock? = nil
+    if let blockObj = object["block"] as? [String: Any],
+       let reason = blockObj["reason"] as? String {
+      block = SettingsQuotaProviderBlock(
+        httpStatus: (blockObj["httpStatus"] as? NSNumber)?.intValue ?? 400,
+        reason: reason,
+        at: (blockObj["at"] as? NSNumber)?.doubleValue
       )
     }
 
@@ -778,8 +1583,11 @@ enum SettingsConsoleExtrasCodec {
       id: id,
       status: status,
       plan: plan,
+      cycleDays: cycleDays,
       windows: windows,
+      credits: credits,
       spend: spend,
+      block: block,
       creditBalance: creditBalance,
       fetchedAt: fetchedAt,
       message: message
@@ -811,7 +1619,40 @@ protocol SettingsConsoleExtrasTransportPort: Sendable {
   func checkConsoleUpdates(session: SettingsBoundSession) async throws -> SettingsHTTPResponse
   func fetchQuotaSummary(session: SettingsBoundSession, force: Bool) async throws -> SettingsHTTPResponse
   func refreshAntigravityQuota(session: SettingsBoundSession) async throws -> SettingsHTTPResponse
+  func connectQuota(
+    session: SettingsBoundSession,
+    provider: String,
+    connected: Bool,
+    accountId: String
+  ) async throws -> SettingsHTTPResponse
+  func saveAnthropicBudget(session: SettingsBoundSession, usd: String?) async throws -> SettingsHTTPResponse
   func selectCodexAccount(session: SettingsBoundSession, accountId: String) async throws -> SettingsHTTPResponse
+  func selectClaudeAccount(session: SettingsBoundSession, accountId: String) async throws -> SettingsHTTPResponse
+  func logoutCodexAccount(session: SettingsBoundSession, accountId: String) async throws -> SettingsHTTPResponse
+  func startOAuthLogin(
+    session: SettingsBoundSession,
+    provider: SettingsOAuthProvider,
+    intent: SettingsOAuthIntent?
+  ) async throws -> SettingsHTTPResponse
+  func pollOAuthLoginStatus(
+    session: SettingsBoundSession,
+    provider: SettingsOAuthProvider,
+    loginId: String
+  ) async throws -> SettingsHTTPResponse
+  func cancelOAuthLogin(
+    session: SettingsBoundSession,
+    provider: SettingsOAuthProvider,
+    loginId: String
+  ) async throws -> SettingsHTTPResponse
+  func pasteClaudeLoginCode(
+    session: SettingsBoundSession,
+    loginId: String,
+    code: String
+  ) async throws -> SettingsHTTPResponse
+  func fetchModelAuthState(session: SettingsBoundSession) async throws -> SettingsHTTPResponse
+  func putAnthropicApiKey(session: SettingsBoundSession, apiKey: String) async throws -> SettingsHTTPResponse
+  func deleteAnthropicApiKey(session: SettingsBoundSession) async throws -> SettingsHTTPResponse
+  func fetchCliRuntimes(session: SettingsBoundSession, refresh: Bool) async throws -> SettingsHTTPResponse
   func fetchModelRoster(session: SettingsBoundSession, target: String) async throws -> SettingsHTTPResponse
   func fetchAgentSettings(session: SettingsBoundSession) async throws -> SettingsHTTPResponse
   func updateAgentSettings(session: SettingsBoundSession, body: Data) async throws -> SettingsHTTPResponse
@@ -849,10 +1690,125 @@ final class ConsoleSessionExtrasTransport: SettingsConsoleExtrasTransportPort, @
     }
   }
 
+  func connectQuota(
+    session: SettingsBoundSession,
+    provider: String,
+    connected: Bool,
+    accountId: String
+  ) async throws -> SettingsHTTPResponse {
+    let body = try JSONSerialization.data(
+      withJSONObject: ["provider": provider, "connected": connected, "id": accountId],
+      options: []
+    )
+    return try await perform(session: session) { handle in
+      try await handle.post(.quotaConnect, body: body)
+    }
+  }
+
+  func saveAnthropicBudget(session: SettingsBoundSession, usd: String?) async throws -> SettingsHTTPResponse {
+    let payload: [String: Any] = ["usd": usd ?? NSNull()]
+    let body = try JSONSerialization.data(withJSONObject: payload, options: [])
+    return try await perform(session: session) { handle in
+      try await handle.post(.quotaAnthropicBudget, body: body)
+    }
+  }
+
   func selectCodexAccount(session: SettingsBoundSession, accountId: String) async throws -> SettingsHTTPResponse {
     let body = try JSONSerialization.data(withJSONObject: ["id": accountId], options: [])
     return try await perform(session: session) { handle in
       try await handle.post(.quotaCodexSelect, body: body)
+    }
+  }
+
+  func selectClaudeAccount(session: SettingsBoundSession, accountId: String) async throws -> SettingsHTTPResponse {
+    let body = try JSONSerialization.data(withJSONObject: ["id": accountId], options: [])
+    return try await perform(session: session) { handle in
+      try await handle.post(.quotaClaudeSelect, body: body)
+    }
+  }
+
+  func logoutCodexAccount(session: SettingsBoundSession, accountId: String) async throws -> SettingsHTTPResponse {
+    let body = try JSONSerialization.data(withJSONObject: ["id": accountId], options: [])
+    return try await perform(session: session) { handle in
+      try await handle.post(.quotaCodexLogout, body: body)
+    }
+  }
+
+  func startOAuthLogin(
+    session: SettingsBoundSession,
+    provider: SettingsOAuthProvider,
+    intent: SettingsOAuthIntent?
+  ) async throws -> SettingsHTTPResponse {
+    let route: ConsoleRoute = (provider == .claude) ? .quotaClaudeStart : .quotaCodexStart
+    let bodyObject: [String: Any]
+    switch intent {
+    case .add:
+      bodyObject = ["mode": "add"]
+    case .reauth(let id):
+      bodyObject = ["mode": "reauth", "id": id]
+    case .primary, .none:
+      bodyObject = [:]
+    }
+    let body = try JSONSerialization.data(withJSONObject: bodyObject, options: [])
+    return try await perform(session: session) { handle in
+      try await handle.post(route, body: body)
+    }
+  }
+
+  func pollOAuthLoginStatus(
+    session: SettingsBoundSession,
+    provider: SettingsOAuthProvider,
+    loginId: String
+  ) async throws -> SettingsHTTPResponse {
+    try await perform(session: session) { handle in
+      try await handle.readProviderLoginStatus(provider: provider.rawValue, loginId: loginId)
+    }
+  }
+
+  func cancelOAuthLogin(
+    session: SettingsBoundSession,
+    provider: SettingsOAuthProvider,
+    loginId: String
+  ) async throws -> SettingsHTTPResponse {
+    let route: ConsoleRoute = (provider == .claude) ? .quotaClaudeCancel : .quotaCodexCancel
+    let body = try JSONSerialization.data(withJSONObject: ["loginId": loginId], options: [])
+    return try await perform(session: session) { handle in
+      try await handle.post(route, body: body)
+    }
+  }
+
+  func pasteClaudeLoginCode(
+    session: SettingsBoundSession,
+    loginId: String,
+    code: String
+  ) async throws -> SettingsHTTPResponse {
+    let body = try JSONSerialization.data(withJSONObject: ["loginId": loginId, "code": code], options: [])
+    return try await perform(session: session) { handle in
+      try await handle.post(.quotaClaudePaste, body: body)
+    }
+  }
+
+  func fetchModelAuthState(session: SettingsBoundSession) async throws -> SettingsHTTPResponse {
+    try await perform(session: session) { handle in
+      try await handle.readModelAuthState()
+    }
+  }
+
+  func putAnthropicApiKey(session: SettingsBoundSession, apiKey: String) async throws -> SettingsHTTPResponse {
+    try await perform(session: session) { handle in
+      try await handle.putAnthropicApiKey(apiKey)
+    }
+  }
+
+  func deleteAnthropicApiKey(session: SettingsBoundSession) async throws -> SettingsHTTPResponse {
+    try await perform(session: session) { handle in
+      try await handle.deleteAnthropicApiKey()
+    }
+  }
+
+  func fetchCliRuntimes(session: SettingsBoundSession, refresh: Bool) async throws -> SettingsHTTPResponse {
+    try await perform(session: session) { handle in
+      try await handle.readCliRuntimes(refresh: refresh)
     }
   }
 
@@ -922,11 +1878,17 @@ final class ConsoleExtrasStore: ObservableObject {
   @Published private(set) var updateCheckError: String?
 
   @Published private(set) var quotaSummary: SettingsQuotaSummary?
+  @Published private(set) var quotaCheckedAt: Double?
   @Published private(set) var quotaLoading: Bool = false
   @Published private(set) var quotaError: String?
   @Published private(set) var antigravityRefreshing: Bool = false
   @Published private(set) var codexSelectingAccountId: String?
   @Published private(set) var codexSelectError: SettingsCodexAccountSelectError?
+  @Published private(set) var claudeSelectingAccountId: String?
+  @Published private(set) var claudeSelectError: SettingsCodexAccountSelectError?
+  @Published private(set) var claudeConnectBusy: Bool = false
+  @Published private(set) var claudeConnectError: SettingsClaudeConnectError?
+  @Published private(set) var codexLoggingOutAccountId: String?
 
   @Published private(set) var modelGroups: [SettingsModelGroup] = []
   @Published private(set) var modelsLoaded: Bool = false
@@ -937,6 +1899,23 @@ final class ConsoleExtrasStore: ObservableObject {
   @Published private(set) var agentSettingsLoading: Bool = false
   @Published private(set) var agentSettingsSaving: Bool = false
   @Published private(set) var agentSettingsError: String?
+  @Published private(set) var pendingPoolUndo: SettingsModelPoolUndo?
+  @Published private(set) var compactCeilingSaving: Bool = false
+  @Published private(set) var compactCeilingError: String?
+
+  @Published private(set) var modelAuthState: SettingsModelAuthState?
+  @Published private(set) var modelAuthLoading: Bool = false
+  @Published private(set) var modelAuthBusy: Bool = false
+  @Published private(set) var modelAuthError: String?
+
+  @Published private(set) var oauthPhases: [SettingsOAuthProvider: SettingsOAuthPhase] = [
+    .claude: .idle,
+    .codex: .idle,
+  ]
+
+  @Published private(set) var cliRuntimes: SettingsCliRuntimesSnapshot?
+  @Published private(set) var cliRuntimesLoading: Bool = false
+  @Published private(set) var cliRuntimesError: String?
 
   @Published private(set) var releaseNotes: [SettingsReleaseNote] = []
   @Published private(set) var releaseNotesLocale: String?
@@ -947,8 +1926,16 @@ final class ConsoleExtrasStore: ObservableObject {
 
   private let transport: any SettingsConsoleExtrasTransportPort
   private var boundSession: SettingsBoundSession?
+  private var observedSessionAccessGrade: SettingsAccessGrade?
   private var tasks: [String: Task<Void, Never>] = [:]
   private var agentSettingsRequestToken: UInt64 = 0
+  private var quotaSummarySeq: UInt64 = 0
+  private var quotaInvalidatedAt: UInt64 = 0
+  private var awaitingAccountBaseline: Set<String> = []
+  private var antigravityLatest: (seq: UInt64, dto: SettingsQuotaProvider)?
+  private var oauthGeneration: [SettingsOAuthProvider: UInt64] = [.claude: 0, .codex: 0]
+  private var usageScreenActiveCount: Int = 0
+  private var modelsScreenActiveCount: Int = 0
 
   init(transport: any SettingsConsoleExtrasTransportPort) {
     self.transport = transport
@@ -958,8 +1945,20 @@ final class ConsoleExtrasStore: ObservableObject {
     for task in tasks.values { task.cancel() }
   }
 
+  var canWrite: Bool {
+    boundSession?.canAccessDisplaySettings == true
+  }
+
+  var isReadOnlySession: Bool {
+    observedSessionAccessGrade == .monitoring || !canWrite
+  }
+
   var isQuotaBusy: Bool {
-    quotaLoading || antigravityRefreshing || codexSelectingAccountId != nil
+    quotaLoading
+      || antigravityRefreshing
+      || codexSelectingAccountId != nil
+      || claudeSelectingAccountId != nil
+      || codexLoggingOutAccountId != nil
   }
 
   var effectiveUpdateAvailable: Bool {
@@ -975,14 +1974,69 @@ final class ConsoleExtrasStore: ObservableObject {
     return (short?.isEmpty == false) ? short : nil
   }
 
+  func setUsageScreenActive(_ active: Bool) {
+    usageScreenActiveCount = max(0, usageScreenActiveCount + (active ? 1 : -1))
+  }
+
+  func setModelsScreenActive(_ active: Bool) {
+    modelsScreenActiveCount = max(0, modelsScreenActiveCount + (active ? 1 : -1))
+  }
+
+  func handleLiveServerEvent(_ channel: String) {
+    switch channel {
+    case "reconnected":
+      // Console process restarts reset in-memory snapshotSeq; accept the next account snapshot as baseline.
+      quotaSummarySeq &+= 1
+      quotaInvalidatedAt = quotaSummarySeq
+      antigravityLatest = nil
+      awaitingAccountBaseline = ["claude", "codex"]
+      guard canWrite else { return }
+      if usageScreenActiveCount > 0 {
+        Task { [weak self] in await self?.loadQuotaSummary(force: false, background: true) }
+      }
+      if modelsScreenActiveCount > 0 {
+        Task { [weak self] in await self?.loadAgentSettings(force: true) }
+      }
+    case "models:roster-changed", "model-roster:changed":
+      guard canWrite else { return }
+      if usageScreenActiveCount > 0 {
+        Task { [weak self] in await self?.loadQuotaSummary(force: false, background: true) }
+      }
+      if modelsScreenActiveCount > 0 {
+        Task { [weak self] in await self?.loadAgentSettings(force: true) }
+      }
+    case "cli-auth-changed":
+      guard canWrite else { return }
+      if usageScreenActiveCount > 0 {
+        Task { [weak self] in await self?.loadQuotaSummary(force: false, background: true) }
+      }
+      if modelsScreenActiveCount > 0 {
+        Task { [weak self] in
+          async let a: Void = self?.loadAgentSettings(force: true) ?? ()
+          async let b: Void = self?.loadModelAuth(force: true) ?? ()
+          _ = await (a, b)
+        }
+      }
+    case "models:cli-runtimes:changed":
+      guard canWrite else { return }
+      if modelsScreenActiveCount > 0 && cliRuntimes != nil {
+        Task { [weak self] in await self?.loadCliRuntimes(refresh: false, force: true) }
+      }
+    default:
+      break
+    }
+  }
+
   func syncSession(_ session: SettingsBoundSession?) {
     if session?.identity == boundSession?.identity,
-       (session?.canAccessDisplaySettings ?? false) == (boundSession?.canAccessDisplaySettings ?? false) {
+       (session?.canAccessDisplaySettings ?? false) == (boundSession?.canAccessDisplaySettings ?? false),
+       session?.identity.accessGrade == observedSessionAccessGrade {
       return
     }
     for task in tasks.values { task.cancel() }
     tasks.removeAll()
     sessionEpoch &+= 1
+    observedSessionAccessGrade = session?.identity.accessGrade
     boundSession = (session?.canAccessDisplaySettings == true) ? session : nil
     consoleStatus = nil
     statusLoading = false
@@ -991,11 +2045,21 @@ final class ConsoleExtrasStore: ObservableObject {
     updateCheckResult = nil
     updateCheckError = nil
     quotaSummary = nil
+    quotaCheckedAt = nil
     quotaLoading = false
     quotaError = nil
     antigravityRefreshing = false
     codexSelectingAccountId = nil
     codexSelectError = nil
+    claudeSelectingAccountId = nil
+    claudeSelectError = nil
+    claudeConnectBusy = false
+    claudeConnectError = nil
+    codexLoggingOutAccountId = nil
+    quotaSummarySeq &+= 1
+    quotaInvalidatedAt = quotaSummarySeq
+    awaitingAccountBaseline.removeAll()
+    antigravityLatest = nil
     modelGroups = []
     modelsLoaded = false
     modelsLoading = false
@@ -1004,7 +2068,19 @@ final class ConsoleExtrasStore: ObservableObject {
     agentSettingsLoading = false
     agentSettingsSaving = false
     agentSettingsError = nil
+    pendingPoolUndo = nil
+    compactCeilingSaving = false
+    compactCeilingError = nil
     agentSettingsRequestToken &+= 1
+    modelAuthState = nil
+    modelAuthLoading = false
+    modelAuthBusy = false
+    modelAuthError = nil
+    oauthPhases = [.claude: .idle, .codex: .idle]
+    oauthGeneration = [.claude: (oauthGeneration[.claude] ?? 0) &+ 1, .codex: (oauthGeneration[.codex] ?? 0) &+ 1]
+    cliRuntimes = nil
+    cliRuntimesLoading = false
+    cliRuntimesError = nil
     releaseNotes = []
     releaseNotesLocale = nil
     releaseNotesLoading = false
@@ -1013,7 +2089,9 @@ final class ConsoleExtrasStore: ObservableObject {
 
   func quotaSummaryLine(strings: SettingsStrings) -> String? {
     guard let summary = quotaSummary else { return nil }
-    for provider in summary.providers where provider.hasReadableWindows {
+    for rawProvider in summary.providers {
+      let provider = SettingsQuotaRules.filteredProvider(rawProvider)
+      guard provider.hasReadableWindows else { continue }
       if let window = provider.windows.first(where: { $0.usedPercent != nil }),
          let pct = window.usedPercent {
         let label = Self.windowTitle(window, strings: strings)
@@ -1093,20 +2171,27 @@ final class ConsoleExtrasStore: ObservableObject {
     await task.value
   }
 
-  func loadQuotaSummary(force: Bool = false) async {
-    if !force && (quotaSummary != nil || quotaLoading) { return }
+  func loadQuotaSummary(force: Bool = false, background: Bool = false) async {
+    if !force && !background && (quotaSummary != nil || quotaLoading) { return }
+    if background && (quotaLoading || antigravityRefreshing) { return }
     guard codexSelectingAccountId == nil,
+          claudeSelectingAccountId == nil,
+          codexLoggingOutAccountId == nil,
           !antigravityRefreshing,
           let session = boundSession,
           session.canAccessDisplaySettings else { return }
     let epoch = sessionEpoch
     let identity = session.identity
+    let startedAtSeq = quotaSummarySeq
     tasks["quota"]?.cancel()
     tasks["codexRevalidate"]?.cancel()
-    quotaLoading = true
-    quotaError = nil
+    if !background {
+      quotaLoading = true
+      quotaError = nil
+    }
     if force {
       codexSelectError = nil
+      claudeSelectError = nil
     }
     let task = Task<Void, Never> { [weak self] in
       guard let self else { return }
@@ -1114,10 +2199,59 @@ final class ConsoleExtrasStore: ObservableObject {
         let response = try await self.transport.fetchQuotaSummary(session: session, force: force)
         let decoded = try SettingsConsoleExtrasCodec.decodeQuotaSummary(status: response.status, body: response.body)
         guard !Task.isCancelled, self.isCurrent(identity, epoch: epoch) else { return }
-        self.quotaSummary = decoded
+        if let reconciled = self.reconcileSummary(decoded, startedAtSeq: startedAtSeq) {
+          self.quotaSummary = reconciled
+          self.quotaCheckedAt = Date().timeIntervalSince1970 * 1000.0
+        }
+        self.quotaError = nil
+        if !background { self.quotaLoading = false }
+      } catch is CancellationError {
+        if !background && self.isCurrent(identity, epoch: epoch) { self.quotaLoading = false }
+        return
+      } catch {
+        guard !Task.isCancelled, self.isCurrent(identity, epoch: epoch) else { return }
+        if !background {
+          self.quotaError = Self.formatError(error)
+          self.quotaLoading = false
+        }
+      }
+    }
+    tasks["quota"] = task
+    await task.value
+  }
+
+  /// Unified refresh: runs `GET /api/v1/quota/summary?force=1` and `POST /api/v1/quota/antigravity/refresh`
+  /// concurrently, using revision reconciliation so a late summary never overwrites fresher Antigravity data.
+  func refreshAllQuota() async {
+    guard !isQuotaBusy,
+          let session = boundSession,
+          session.canAccessDisplaySettings else { return }
+    let epoch = sessionEpoch
+    let identity = session.identity
+    let startedAtSeq = quotaSummarySeq
+    tasks["quota"]?.cancel()
+    tasks["antigravityRefresh"]?.cancel()
+    tasks["codexRevalidate"]?.cancel()
+    quotaLoading = true
+    antigravityRefreshing = true
+    quotaError = nil
+    codexSelectError = nil
+    claudeSelectError = nil
+
+    let summaryTask = Task<Void, Never> { [weak self] in
+      guard let self else { return }
+      do {
+        let response = try await self.transport.fetchQuotaSummary(session: session, force: true)
+        let decoded = try SettingsConsoleExtrasCodec.decodeQuotaSummary(status: response.status, body: response.body)
+        guard !Task.isCancelled, self.isCurrent(identity, epoch: epoch) else { return }
+        if let reconciled = self.reconcileSummary(decoded, startedAtSeq: startedAtSeq) {
+          self.quotaSummary = reconciled
+          self.quotaCheckedAt = Date().timeIntervalSince1970 * 1000.0
+        }
         self.quotaError = nil
         self.quotaLoading = false
       } catch is CancellationError {
+        if self.isCurrent(identity, epoch: epoch) { self.quotaLoading = false }
         return
       } catch {
         guard !Task.isCancelled, self.isCurrent(identity, epoch: epoch) else { return }
@@ -1125,14 +2259,145 @@ final class ConsoleExtrasStore: ObservableObject {
         self.quotaLoading = false
       }
     }
-    tasks["quota"] = task
-    await task.value
+
+    let agyTask = Task<Void, Never> { [weak self] in
+      guard let self else { return }
+      do {
+        let response = try await self.transport.refreshAntigravityQuota(session: session)
+        guard !Task.isCancelled, self.isCurrent(identity, epoch: epoch) else { return }
+        if (200..<300).contains(response.status),
+           let parsed = try? SettingsConsoleExtrasCodec.decodeQuotaProvider(
+             status: response.status,
+             body: response.body,
+             id: "antigravity"
+           ) {
+          let previous = self.quotaSummary?.providers.first(where: { $0.id == "antigravity" })
+          let merged = SettingsQuotaRules.mergeAntigravity(previous: previous, incoming: parsed)
+          self.recordAntigravityLatest(merged)
+        } else if !(200..<300).contains(response.status) {
+          let previous = self.quotaSummary?.providers.first(where: { $0.id == "antigravity" })
+          let merged = SettingsQuotaRules.mergeAntigravity(previous: previous, incoming: nil)
+          self.recordAntigravityLatest(merged)
+        }
+        self.antigravityRefreshing = false
+      } catch is CancellationError {
+        if self.isCurrent(identity, epoch: epoch) { self.antigravityRefreshing = false }
+        return
+      } catch {
+        guard !Task.isCancelled, self.isCurrent(identity, epoch: epoch) else { return }
+        let previous = self.quotaSummary?.providers.first(where: { $0.id == "antigravity" })
+        let merged = SettingsQuotaRules.mergeAntigravity(previous: previous, incoming: nil)
+        self.recordAntigravityLatest(merged)
+        self.antigravityRefreshing = false
+      }
+    }
+
+    tasks["quota"] = summaryTask
+    tasks["antigravityRefresh"] = agyTask
+    await summaryTask.value
+    await agyTask.value
+  }
+
+  private func recordAntigravityLatest(_ dto: SettingsQuotaProvider) {
+    quotaSummarySeq &+= 1
+    antigravityLatest = (seq: quotaSummarySeq, dto: dto)
+    if let current = quotaSummary {
+      quotaSummary = Self.replacingAntigravity(in: current, with: dto)
+    }
+  }
+
+  private func reconcileSummary(
+    _ incoming: SettingsQuotaSummary,
+    startedAtSeq: UInt64
+  ) -> SettingsQuotaSummary? {
+    if startedAtSeq < quotaInvalidatedAt { return nil }
+    var merged = incoming
+    if let current = quotaSummary {
+      if awaitingAccountBaseline.contains("codex") {
+        if merged.codexAccountsMeta != nil { awaitingAccountBaseline.remove("codex") }
+      } else if let prevCodex = current.codexAccountsMeta {
+        let nextCodex = merged.codexAccountsMeta
+        let regress = nextCodex == nil
+          || (nextCodex!.revision < prevCodex.revision)
+          || (nextCodex!.revision == prevCodex.revision && nextCodex!.snapshotSeq < prevCodex.snapshotSeq)
+        if regress {
+          let prevProvider = current.providers.first(where: { $0.id == "codex" })
+          var providers = merged.providers
+          if let prevProvider, let idx = providers.firstIndex(where: { $0.id == "codex" }) {
+            providers[idx] = prevProvider
+          }
+          merged = SettingsQuotaSummary(
+            providers: providers,
+            codexSelectedId: prevCodex.selectedId,
+            codexAccounts: prevCodex.rows,
+            codexAccountsMeta: prevCodex,
+            claudeAccounts: merged.claudeAccounts
+          )
+        }
+      }
+      if awaitingAccountBaseline.contains("claude") {
+        if merged.claudeAccounts != nil { awaitingAccountBaseline.remove("claude") }
+      } else if let prevClaude = current.claudeAccounts {
+        let nextClaude = merged.claudeAccounts
+        let regress = nextClaude == nil
+          || (nextClaude!.revision < prevClaude.revision)
+          || (nextClaude!.revision == prevClaude.revision && nextClaude!.snapshotSeq < prevClaude.snapshotSeq)
+        if regress {
+          let prevProvider = current.providers.first(where: { $0.id == "claude" })
+          var providers = merged.providers
+          if let prevProvider, let idx = providers.firstIndex(where: { $0.id == "claude" }) {
+            providers[idx] = prevProvider
+          }
+          merged = SettingsQuotaSummary(
+            providers: providers,
+            codexSelectedId: merged.codexSelectedId,
+            codexAccounts: merged.codexAccounts,
+            codexAccountsMeta: merged.codexAccountsMeta,
+            claudeAccounts: prevClaude
+          )
+        }
+      }
+    } else {
+      if merged.codexAccountsMeta != nil { awaitingAccountBaseline.remove("codex") }
+      if merged.claudeAccounts != nil { awaitingAccountBaseline.remove("claude") }
+    }
+    if let latest = antigravityLatest {
+      if startedAtSeq < latest.seq {
+        return Self.replacingAntigravity(in: merged, with: latest.dto)
+      }
+      let incomingAgy = merged.providers.first(where: { $0.id == "antigravity" })
+      if incomingAgy == nil || (incomingAgy?.status == "not_connected" && incomingAgy?.fetchedAt == nil && latest.dto.fetchedAt != nil) {
+        return Self.replacingAntigravity(in: merged, with: latest.dto)
+      }
+      antigravityLatest = nil
+    }
+    return merged
+  }
+
+  private static func replacingAntigravity(
+    in summary: SettingsQuotaSummary,
+    with dto: SettingsQuotaProvider
+  ) -> SettingsQuotaSummary {
+    var providers = summary.providers
+    if let idx = providers.firstIndex(where: { $0.id == "antigravity" }) {
+      providers[idx] = dto
+    } else {
+      providers.append(dto)
+    }
+    return SettingsQuotaSummary(
+      providers: providers,
+      codexSelectedId: summary.codexSelectedId,
+      codexAccounts: summary.codexAccounts,
+      codexAccountsMeta: summary.codexAccountsMeta,
+      claudeAccounts: summary.claudeAccounts
+    )
   }
 
   func refreshAntigravityQuota() async {
     guard !antigravityRefreshing,
           !quotaLoading,
           codexSelectingAccountId == nil,
+          claudeSelectingAccountId == nil,
           let session = boundSession,
           session.canAccessDisplaySettings else { return }
     let epoch = sessionEpoch
@@ -1156,8 +2421,10 @@ final class ConsoleExtrasStore: ObservableObject {
         )
         guard !Task.isCancelled, self.isCurrent(identity, epoch: epoch) else { return }
         self.quotaSummary = decoded
+        self.quotaCheckedAt = Date().timeIntervalSince1970 * 1000.0
         self.antigravityRefreshing = false
       } catch is CancellationError {
+        if self.isCurrent(identity, epoch: epoch) { self.antigravityRefreshing = false }
         return
       } catch {
         guard !Task.isCancelled, self.isCurrent(identity, epoch: epoch) else { return }
@@ -1167,6 +2434,176 @@ final class ConsoleExtrasStore: ObservableObject {
     }
     tasks["antigravityRefresh"] = task
     await task.value
+  }
+
+  func selectClaudeAccount(id: String) async {
+    guard claudeSelectingAccountId == nil,
+          !isQuotaBusy,
+          let session = boundSession,
+          session.canAccessDisplaySettings,
+          let accounts = quotaSummary?.claudeAccounts,
+          let target = accounts.rows.first(where: { $0.id == id }),
+          target.id != accounts.selectedId,
+          !SettingsQuotaRules.needsAccountLogin(provider: "claude", row: target) else {
+      return
+    }
+    let epoch = sessionEpoch
+    let identity = session.identity
+    let startedAtSeq = quotaSummarySeq
+    tasks["codexRevalidate"]?.cancel()
+    tasks["claudeSelect"]?.cancel()
+    claudeSelectingAccountId = id
+    claudeSelectError = nil
+    let task = Task<Void, Never> { [weak self] in
+      guard let self else { return }
+      do {
+        let response = try await self.transport.selectClaudeAccount(session: session, accountId: id)
+        let result = try SettingsConsoleExtrasCodec.decodeProviderAccountSelect(
+          status: response.status,
+          body: response.body,
+          provider: "claude"
+        )
+        guard !Task.isCancelled, self.isCurrent(identity, epoch: epoch) else { return }
+        if let reconciled = self.reconcileSummary(result.summary, startedAtSeq: startedAtSeq) {
+          self.quotaSummary = reconciled
+          self.quotaCheckedAt = Date().timeIntervalSince1970 * 1000.0
+        }
+        self.claudeSelectError = nil
+        self.claudeSelectingAccountId = nil
+        if result.revalidating {
+          await self.revalidateQuotaSummary(session: session, identity: identity, epoch: epoch)
+        }
+      } catch is CancellationError {
+        if self.isCurrent(identity, epoch: epoch) && self.claudeSelectingAccountId == id {
+          self.claudeSelectingAccountId = nil
+        }
+        return
+      } catch {
+        guard !Task.isCancelled, self.isCurrent(identity, epoch: epoch) else { return }
+        self.claudeSelectError = Self.classifyCodexSelectError(error)
+        self.claudeSelectingAccountId = nil
+        await self.revalidateQuotaSummary(session: session, identity: identity, epoch: epoch)
+      }
+    }
+    tasks["claudeSelect"] = task
+    await task.value
+  }
+
+  @discardableResult
+  func setClaudeUsageConnected(_ connected: Bool, accountId: String) async -> Bool {
+    guard !claudeConnectBusy,
+          !accountId.isEmpty,
+          let session = boundSession,
+          session.canAccessDisplaySettings else { return false }
+    let epoch = sessionEpoch
+    let identity = session.identity
+    let startedAtSeq = quotaSummarySeq
+    claudeConnectBusy = true
+    claudeConnectError = nil
+    do {
+      let response = try await transport.connectQuota(
+        session: session,
+        provider: "claude",
+        connected: connected,
+        accountId: accountId
+      )
+      guard !Task.isCancelled, isCurrent(identity, epoch: epoch) else { return false }
+      if (200..<300).contains(response.status) {
+        if let decoded = try? SettingsConsoleExtrasCodec.decodeQuotaSummary(status: response.status, body: response.body),
+           let reconciled = reconcileSummary(decoded, startedAtSeq: startedAtSeq) {
+          quotaSummary = reconciled
+          quotaCheckedAt = Date().timeIntervalSince1970 * 1000.0
+        } else {
+          await revalidateQuotaSummary(session: session, identity: identity, epoch: epoch)
+        }
+        claudeConnectError = nil
+        claudeConnectBusy = false
+        return true
+      }
+      let code = (try? JSONSerialization.jsonObject(with: response.body) as? [String: Any])?["error"] as? String
+      if response.status == 409 && code == "quota_migration_pending" {
+        claudeConnectError = .migrationPending
+      } else if response.status == 409 && code == "account_conflict" {
+        claudeConnectError = .accountConflict
+      } else {
+        claudeConnectError = .failed
+      }
+      claudeConnectBusy = false
+      await revalidateQuotaSummary(session: session, identity: identity, epoch: epoch)
+      return false
+    } catch is CancellationError {
+      if isCurrent(identity, epoch: epoch) { claudeConnectBusy = false }
+      return false
+    } catch {
+      guard !Task.isCancelled, isCurrent(identity, epoch: epoch) else { return false }
+      claudeConnectError = .failed
+      claudeConnectBusy = false
+      return false
+    }
+  }
+
+  @discardableResult
+  func saveAnthropicBudget(usd: String?) async -> Bool {
+    guard let session = boundSession, session.canAccessDisplaySettings else { return false }
+    let epoch = sessionEpoch
+    let identity = session.identity
+    let startedAtSeq = quotaSummarySeq
+    do {
+      let response = try await transport.saveAnthropicBudget(session: session, usd: usd)
+      let decoded = try SettingsConsoleExtrasCodec.decodeQuotaSummary(status: response.status, body: response.body)
+      guard !Task.isCancelled, isCurrent(identity, epoch: epoch) else { return false }
+      if let reconciled = reconcileSummary(decoded, startedAtSeq: startedAtSeq) {
+        quotaSummary = reconciled
+        quotaCheckedAt = Date().timeIntervalSince1970 * 1000.0
+      }
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  @discardableResult
+  func logoutCodexAccount(id: String) async -> Bool {
+    guard codexLoggingOutAccountId == nil,
+          !isQuotaBusy,
+          !id.isEmpty,
+          let session = boundSession,
+          session.canAccessDisplaySettings else { return false }
+    let epoch = sessionEpoch
+    let identity = session.identity
+    let startedAtSeq = quotaSummarySeq
+    codexLoggingOutAccountId = id
+    codexSelectError = nil
+    do {
+      let response = try await transport.logoutCodexAccount(session: session, accountId: id)
+      let result = try SettingsConsoleExtrasCodec.decodeProviderAccountSelect(
+        status: response.status,
+        body: response.body,
+        provider: "codex"
+      )
+      guard !Task.isCancelled, isCurrent(identity, epoch: epoch) else { return false }
+      if let reconciled = reconcileSummary(result.summary, startedAtSeq: startedAtSeq) {
+        quotaSummary = reconciled
+        quotaCheckedAt = Date().timeIntervalSince1970 * 1000.0
+      }
+      codexLoggingOutAccountId = nil
+      Task { [weak self] in await self?.loadAgentSettings(force: true) }
+      if result.revalidating {
+        await revalidateQuotaSummary(session: session, identity: identity, epoch: epoch)
+      }
+      return true
+    } catch is CancellationError {
+      if isCurrent(identity, epoch: epoch) && codexLoggingOutAccountId == id {
+        codexLoggingOutAccountId = nil
+      }
+      return false
+    } catch {
+      guard !Task.isCancelled, isCurrent(identity, epoch: epoch) else { return false }
+      codexSelectError = Self.classifyCodexSelectError(error)
+      codexLoggingOutAccountId = nil
+      await revalidateQuotaSummary(session: session, identity: identity, epoch: epoch)
+      return false
+    }
   }
 
   func selectCodexAccount(id: String) async {
@@ -1310,6 +2747,8 @@ final class ConsoleExtrasStore: ObservableObject {
         guard !Task.isCancelled, self.isCurrent(identity, epoch: epoch), self.agentSettingsRequestToken == token else { return }
         self.agentSettingsError = Self.formatError(error)
         self.agentSettingsLoading = false
+        // Fall back to read-only launch roster when agent settings cannot be loaded.
+        await self.loadModelRoster(force: false)
       }
     }
     tasks["agentSettings"] = task
@@ -1317,23 +2756,93 @@ final class ConsoleExtrasStore: ObservableObject {
   }
 
   func addModelToPool(_ model: SettingsModelCatalogModel) async {
-    guard let current = agentSettings else { return }
+    guard canWrite, let current = agentSettings else { return }
     let next = SettingsRoutingPoolRules.addModel(current.modelPool, model: model)
     await saveModelPool(next)
   }
 
   func removeModelFromPool(modelId: String) async {
-    guard let current = agentSettings else { return }
+    guard canWrite, !agentSettingsSaving, let current = agentSettings else { return }
+    let previousPool = current.modelPool
+    guard let removedIndex = previousPool.models.firstIndex(where: { $0.id == modelId }) else { return }
+    let removedEntry = previousPool.models[removedIndex]
     let next = SettingsRoutingPoolRules.removeModel(
-      current.modelPool,
+      previousPool,
       modelId: modelId,
       catalogProviders: current.catalogProviderByModelId
     )
-    await saveModelPool(next)
+    guard next != previousPool else { return }
+    let remainingPriority = Set(next.providerPriority)
+    let droppedPriority = previousPool.providerPriority.enumerated().first { !remainingPriority.contains($0.element) }
+    let displayName = current.catalogModelMap[modelId]?.name ?? modelId
+    // Optimistically apply removal and arm 5-second Undo banner; rolls back on save failure.
+    let undo = SettingsModelPoolUndo(
+      id: UUID(),
+      modelId: modelId,
+      modelName: displayName,
+      entry: removedEntry,
+      index: removedIndex,
+      droppedPriorityIndex: droppedPriority?.offset,
+      droppedPriorityProviderId: droppedPriority?.element
+    )
+    agentSettings = SettingsAgentSettings(
+      modelPool: next,
+      catalogProviders: current.catalogProviders,
+      modelLogin: current.modelLogin,
+      roleThresholds: current.roleThresholds,
+      compactCeiling: current.compactCeiling
+    )
+    pendingPoolUndo = undo
+    scheduleUndoDismiss(undo.id)
+
+    let ok = await saveModelPool(next, rollbackTo: previousPool)
+    if !ok && pendingPoolUndo?.id == undo.id {
+      dismissPoolUndo()
+    }
+  }
+
+  func undoRemoveModelFromPool() async {
+    guard canWrite, let undo = pendingPoolUndo, let identity = boundSession?.identity else { return }
+    let epoch = sessionEpoch
+    dismissPoolUndo()
+    // If the removal request is still in flight, wait for it instead of dropping Undo.
+    if agentSettingsSaving, let inflight = tasks["agentSettings"] {
+      await inflight.value
+    }
+    guard canWrite, isCurrent(identity, epoch: epoch), let live = agentSettings else { return }
+    var models = live.modelPool.models
+    if !models.contains(where: { $0.id == undo.entry.id }) {
+      models.insert(undo.entry, at: min(undo.index, models.count))
+    }
+    var priority = live.modelPool.providerPriority
+    if let droppedProvider = undo.droppedPriorityProviderId,
+       let droppedIndex = undo.droppedPriorityIndex,
+       !priority.contains(droppedProvider) {
+      priority.insert(droppedProvider, at: min(droppedIndex, priority.count))
+    }
+    await saveModelPool(SettingsModelPoolState(models: models, providerPriority: priority))
+  }
+
+  func dismissPoolUndo() {
+    tasks["poolUndoTimer"]?.cancel()
+    tasks.removeValue(forKey: "poolUndoTimer")
+    pendingPoolUndo = nil
+  }
+
+  private func scheduleUndoDismiss(_ undoId: UUID) {
+    tasks["poolUndoTimer"]?.cancel()
+    tasks["poolUndoTimer"] = Task<Void, Never> { [weak self] in
+      try? await Task.sleep(nanoseconds: 5_000_000_000)
+      guard !Task.isCancelled else { return }
+      if self?.pendingPoolUndo?.id == undoId {
+        self?.pendingPoolUndo = nil
+      }
+    }
   }
 
   func toggleModelEffort(modelId: String, level: String) async {
-    guard let current = agentSettings,
+    guard canWrite,
+          let current = agentSettings,
           let ladder = current.catalogModelMap[modelId]?.effortLevels else { return }
     let next = SettingsRoutingPoolRules.toggleEffort(
       current.modelPool,
@@ -1345,7 +2854,7 @@ final class ConsoleExtrasStore: ObservableObject {
   }
 
   func setModelSpeed(modelId: String, speed: SettingsModelSpeed) async {
-    guard let current = agentSettings else { return }
+    guard canWrite, let current = agentSettings else { return }
     let next = SettingsRoutingPoolRules.setSpeed(
       current.modelPool,
       modelId: modelId,
@@ -1356,13 +2865,13 @@ final class ConsoleExtrasStore: ObservableObject {
   }
 
   func toggleProviderPriority(providerId: String) async {
-    guard let current = agentSettings else { return }
+    guard canWrite, let current = agentSettings else { return }
     let next = SettingsRoutingPoolRules.toggleProviderPriority(current.modelPool, providerId: providerId)
     await saveModelPool(next)
   }
 
   func moveModelInPool(modelId: String, direction: Int) async {
-    guard let current = agentSettings else { return }
+    guard canWrite, let current = agentSettings else { return }
     let next = SettingsRoutingPoolRules.moveModelWithinProvider(
       current.modelPool,
       modelId: modelId,
@@ -1372,20 +2881,33 @@ final class ConsoleExtrasStore: ObservableObject {
     await saveModelPool(next)
   }
 
-  func saveModelPool(_ nextPool: SettingsModelPoolState) async {
+  @discardableResult
+  func saveModelPool(
+    _ nextPool: SettingsModelPoolState,
+    rollbackTo rollbackPool: SettingsModelPoolState? = nil
+  ) async -> Bool {
     guard !agentSettingsSaving,
           let session = boundSession,
           session.canAccessDisplaySettings,
-          let current = agentSettings,
-          nextPool != current.modelPool else { return }
+          let current = agentSettings else { return false }
+    if rollbackPool == nil && nextPool == current.modelPool { return true }
     let epoch = sessionEpoch
     let identity = session.identity
     let body: Data
     do {
       body = try SettingsConsoleExtrasCodec.encodeModelPoolUpdate(nextPool, catalog: current.catalogModelMap)
     } catch {
+      if let rollbackPool {
+        agentSettings = SettingsAgentSettings(
+          modelPool: rollbackPool,
+          catalogProviders: current.catalogProviders,
+          modelLogin: current.modelLogin,
+          roleThresholds: current.roleThresholds,
+          compactCeiling: current.compactCeiling
+        )
+      }
       agentSettingsError = Self.formatError(error)
-      return
+      return false
     }
     agentSettingsRequestToken &+= 1
     let token = agentSettingsRequestToken
@@ -1393,6 +2915,7 @@ final class ConsoleExtrasStore: ObservableObject {
     agentSettingsLoading = false
     agentSettingsSaving = true
     agentSettingsError = nil
+    var succeeded = false
     let task = Task<Void, Never> { [weak self] in
       guard let self else { return }
       do {
@@ -1402,6 +2925,7 @@ final class ConsoleExtrasStore: ObservableObject {
         self.agentSettings = decoded
         self.agentSettingsError = nil
         self.agentSettingsSaving = false
+        succeeded = true
       } catch is CancellationError {
         if self.isCurrent(identity, epoch: epoch), self.agentSettingsRequestToken == token {
           self.agentSettingsSaving = false
@@ -1409,12 +2933,359 @@ final class ConsoleExtrasStore: ObservableObject {
         return
       } catch {
         guard !Task.isCancelled, self.isCurrent(identity, epoch: epoch), self.agentSettingsRequestToken == token else { return }
+        if let rollbackPool, let live = self.agentSettings {
+          self.agentSettings = SettingsAgentSettings(
+            modelPool: rollbackPool,
+            catalogProviders: live.catalogProviders,
+            modelLogin: live.modelLogin,
+            roleThresholds: live.roleThresholds,
+            compactCeiling: live.compactCeiling
+          )
+        }
         self.agentSettingsError = Self.formatError(error)
         self.agentSettingsSaving = false
       }
     }
     tasks["agentSettings"] = task
     await task.value
+    return succeeded
+  }
+
+  @discardableResult
+  func saveCompactCeiling(_ ceiling: SettingsCompactCeiling) async -> Bool {
+    guard !compactCeilingSaving,
+          let session = boundSession,
+          session.canAccessDisplaySettings,
+          let current = agentSettings else { return false }
+    if current.compactCeiling == ceiling { return true }
+    let epoch = sessionEpoch
+    let identity = session.identity
+    let body: Data
+    do {
+      body = try SettingsConsoleExtrasCodec.encodeCompactCeilingUpdate(ceiling)
+    } catch {
+      compactCeilingError = Self.formatError(error)
+      return false
+    }
+    compactCeilingSaving = true
+    compactCeilingError = nil
+    do {
+      let response = try await transport.updateAgentSettings(session: session, body: body)
+      let decoded = try SettingsConsoleExtrasCodec.decodeAgentSettings(status: response.status, body: response.body)
+      guard !Task.isCancelled, isCurrent(identity, epoch: epoch) else { return false }
+      agentSettings = decoded
+      compactCeilingSaving = false
+      compactCeilingError = nil
+      return true
+    } catch is CancellationError {
+      if isCurrent(identity, epoch: epoch) { compactCeilingSaving = false }
+      return false
+    } catch {
+      guard !Task.isCancelled, isCurrent(identity, epoch: epoch) else { return false }
+      compactCeilingError = Self.formatError(error)
+      compactCeilingSaving = false
+      return false
+    }
+  }
+
+  // MARK: - Model Auth (Anthropic API Key)
+
+  func loadModelAuth(force: Bool = false) async {
+    if !force && (modelAuthState != nil || modelAuthLoading) { return }
+    guard let session = boundSession, session.canAccessDisplaySettings else { return }
+    let epoch = sessionEpoch
+    let identity = session.identity
+    tasks["modelAuth"]?.cancel()
+    modelAuthLoading = true
+    modelAuthError = nil
+    let task = Task<Void, Never> { [weak self] in
+      guard let self else { return }
+      do {
+        let response = try await self.transport.fetchModelAuthState(session: session)
+        let decoded = try SettingsConsoleExtrasCodec.decodeModelAuthState(status: response.status, body: response.body)
+        guard !Task.isCancelled, self.isCurrent(identity, epoch: epoch) else { return }
+        self.modelAuthState = decoded
+        self.modelAuthError = nil
+        self.modelAuthLoading = false
+      } catch is CancellationError {
+        if self.isCurrent(identity, epoch: epoch) { self.modelAuthLoading = false }
+        return
+      } catch {
+        guard !Task.isCancelled, self.isCurrent(identity, epoch: epoch) else { return }
+        self.modelAuthError = Self.formatError(error)
+        self.modelAuthLoading = false
+      }
+    }
+    tasks["modelAuth"] = task
+    await task.value
+  }
+
+  /// Validates and saves the Anthropic API key via Console. Never persists, logs, or echoes the key.
+  @discardableResult
+  func signInAnthropic(apiKey: String) async -> Bool {
+    let trimmed = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty,
+          !modelAuthBusy,
+          let session = boundSession,
+          session.canAccessDisplaySettings else { return false }
+    let epoch = sessionEpoch
+    let identity = session.identity
+    modelAuthBusy = true
+    modelAuthError = nil
+    do {
+      let response = try await transport.putAnthropicApiKey(session: session, apiKey: trimmed)
+      let decoded = try SettingsConsoleExtrasCodec.decodeModelAuthMutation(status: response.status, body: response.body)
+      guard !Task.isCancelled, isCurrent(identity, epoch: epoch) else { return false }
+      modelAuthState = decoded
+      modelAuthBusy = false
+      modelAuthError = nil
+      async let settingsRefresh: Void = loadAgentSettings(force: true)
+      async let quotaRefresh: Void = loadQuotaSummary(force: true)
+      _ = await (settingsRefresh, quotaRefresh)
+      return true
+    } catch is CancellationError {
+      if isCurrent(identity, epoch: epoch) { modelAuthBusy = false }
+      return false
+    } catch {
+      guard !Task.isCancelled, isCurrent(identity, epoch: epoch) else { return false }
+      modelAuthError = Self.sanitizeSecretError(Self.formatError(error), secret: trimmed)
+      modelAuthBusy = false
+      return false
+    }
+  }
+
+  @discardableResult
+  func signOutAnthropic() async -> Bool {
+    guard !modelAuthBusy,
+          let session = boundSession,
+          session.canAccessDisplaySettings else { return false }
+    let epoch = sessionEpoch
+    let identity = session.identity
+    modelAuthBusy = true
+    modelAuthError = nil
+    do {
+      let response = try await transport.deleteAnthropicApiKey(session: session)
+      let decoded = try SettingsConsoleExtrasCodec.decodeModelAuthMutation(status: response.status, body: response.body)
+      guard !Task.isCancelled, isCurrent(identity, epoch: epoch) else { return false }
+      modelAuthState = decoded
+      modelAuthBusy = false
+      modelAuthError = nil
+      async let settingsRefresh: Void = loadAgentSettings(force: true)
+      async let quotaRefresh: Void = loadQuotaSummary(force: true)
+      _ = await (settingsRefresh, quotaRefresh)
+      return true
+    } catch is CancellationError {
+      if isCurrent(identity, epoch: epoch) { modelAuthBusy = false }
+      return false
+    } catch {
+      guard !Task.isCancelled, isCurrent(identity, epoch: epoch) else { return false }
+      modelAuthError = Self.formatError(error)
+      modelAuthBusy = false
+      return false
+    }
+  }
+
+  // MARK: - Provider OAuth (Claude & Codex; Antigravity is local-only)
+
+  func oauthPhase(for provider: SettingsOAuthProvider) -> SettingsOAuthPhase {
+    oauthPhases[provider] ?? .idle
+  }
+
+  func startOAuthLogin(provider: SettingsOAuthProvider, intent: SettingsOAuthIntent? = nil) async {
+    let current = oauthPhase(for: provider)
+    if case .starting = current { return }
+    if case .pending = current { return }
+    guard let session = boundSession, session.canAccessDisplaySettings else { return }
+    let epoch = sessionEpoch
+    let identity = session.identity
+    let gen = bumpOAuthGeneration(for: provider)
+    tasks["oauthPoll:\(provider.rawValue)"]?.cancel()
+    oauthPhases[provider] = .starting
+
+    do {
+      let response = try await transport.startOAuthLogin(session: session, provider: provider, intent: intent)
+      let started = try SettingsConsoleExtrasCodec.decodeOAuthStart(status: response.status, body: response.body)
+      guard !Task.isCancelled, isCurrent(identity, epoch: epoch), oauthGeneration[provider] == gen else { return }
+      let completeURL = SettingsOAuthRules.safeExternalURL(started.verificationUriComplete)
+      let fallbackURL = SettingsOAuthRules.safeExternalURL(started.verificationUri)
+      let externalURL = completeURL ?? fallbackURL
+      let nowMs = Date().timeIntervalSince1970 * 1000.0
+      guard let externalURL, started.expiresAt > nowMs else {
+        oauthPhases[provider] = .failed(reason: .failed, intent: intent)
+        return
+      }
+      oauthPhases[provider] = .pending(
+        loginId: started.loginId,
+        userCode: started.userCode,
+        codeInUrl: completeURL != nil,
+        pasteSupported: started.pasteSupported,
+        url: externalURL,
+        expiresAt: started.expiresAt,
+        intent: intent
+      )
+      startOAuthPolling(provider: provider, loginId: started.loginId, expiresAt: started.expiresAt, intent: intent, session: session, identity: identity, epoch: epoch, gen: gen)
+    } catch is CancellationError {
+      return
+    } catch {
+      guard !Task.isCancelled, isCurrent(identity, epoch: epoch), oauthGeneration[provider] == gen else { return }
+      oauthPhases[provider] = .failed(reason: .failed, intent: intent)
+    }
+  }
+
+  func cancelOAuthLogin(provider: SettingsOAuthProvider) {
+    let current = oauthPhase(for: provider)
+    tasks["oauthPoll:\(provider.rawValue)"]?.cancel()
+    tasks.removeValue(forKey: "oauthPoll:\(provider.rawValue)")
+    _ = bumpOAuthGeneration(for: provider)
+    oauthPhases[provider] = .idle
+    guard case .pending(let loginId, _, _, _, _, _, _) = current,
+          let session = boundSession,
+          session.canAccessDisplaySettings else { return }
+    Task<Void, Never> { [transport] in
+      _ = try? await transport.cancelOAuthLogin(session: session, provider: provider, loginId: loginId)
+    }
+  }
+
+  func resetOAuthLogin(provider: SettingsOAuthProvider) {
+    tasks["oauthPoll:\(provider.rawValue)"]?.cancel()
+    tasks.removeValue(forKey: "oauthPoll:\(provider.rawValue)")
+    _ = bumpOAuthGeneration(for: provider)
+    oauthPhases[provider] = .idle
+  }
+
+  /// Submits pasted OAuth verification code for pending Claude login. Never stores, logs, or echoes the code.
+  func submitClaudeLoginCode(_ code: String) async -> SettingsLoginCodeResult {
+    let trimmed = code.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty,
+          let session = boundSession,
+          session.canAccessDisplaySettings,
+          case .pending(let loginId, _, _, let pasteSupported, _, _, _) = oauthPhase(for: .claude),
+          pasteSupported else {
+      return .failed
+    }
+    do {
+      let response = try await transport.pasteClaudeLoginCode(session: session, loginId: loginId, code: trimmed)
+      if (200..<300).contains(response.status) { return .accepted }
+      if response.status == 400 { return .invalid }
+      return .failed
+    } catch {
+      return .failed
+    }
+  }
+
+  private func bumpOAuthGeneration(for provider: SettingsOAuthProvider) -> UInt64 {
+    let next = (oauthGeneration[provider] ?? 0) &+ 1
+    oauthGeneration[provider] = next
+    return next
+  }
+
+  private func startOAuthPolling(
+    provider: SettingsOAuthProvider,
+    loginId: String,
+    expiresAt: Double,
+    intent: SettingsOAuthIntent?,
+    session: SettingsBoundSession,
+    identity: SettingsSessionIdentity,
+    epoch: UInt64,
+    gen: UInt64
+  ) {
+    tasks["oauthPoll:\(provider.rawValue)"]?.cancel()
+    tasks["oauthPoll:\(provider.rawValue)"] = Task<Void, Never> { [weak self] in
+      guard let self else { return }
+      while !Task.isCancelled {
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        guard !Task.isCancelled, self.isCurrent(identity, epoch: epoch), self.oauthGeneration[provider] == gen else { return }
+        var status: SettingsOAuthStatusResponse?
+        var missing = false
+        do {
+          let response = try await self.transport.pollOAuthLoginStatus(session: session, provider: provider, loginId: loginId)
+          if response.status == 404 {
+            missing = true
+          } else if (200..<300).contains(response.status) {
+            status = try? SettingsConsoleExtrasCodec.decodeOAuthStatus(status: response.status, body: response.body)
+          }
+        } catch is CancellationError {
+          return
+        } catch {
+          // Transient network failure retries on the next 2s tick.
+        }
+        guard !Task.isCancelled, self.isCurrent(identity, epoch: epoch), self.oauthGeneration[provider] == gen else { return }
+        if missing {
+          self.oauthPhases[provider] = .failed(reason: .failed, intent: intent)
+          return
+        }
+        guard let status, status.state != "pending" else {
+          if Date().timeIntervalSince1970 * 1000.0 >= expiresAt {
+            self.oauthPhases[provider] = .failed(reason: .expired, intent: intent)
+            return
+          }
+          continue
+        }
+        switch status.state {
+        case "signed_in":
+          self.oauthPhases[provider] = .idle
+          async let q: Void = self.loadQuotaSummary(force: true)
+          async let a: Void = self.loadAgentSettings(force: true)
+          _ = await (q, a)
+          return
+        case "cancelled":
+          self.oauthPhases[provider] = .idle
+          return
+        case "denied":
+          self.oauthPhases[provider] = .failed(reason: .denied, intent: intent)
+          return
+        case "expired":
+          self.oauthPhases[provider] = .failed(reason: .expired, intent: intent)
+          return
+        default:
+          let reason: SettingsOAuthFailure
+          switch status.code {
+          case "duplicate_account": reason = .duplicateAccount
+          case "account_mismatch": reason = .accountMismatch
+          default: reason = .failed
+          }
+          self.oauthPhases[provider] = .failed(reason: reason, intent: intent)
+          return
+        }
+      }
+    }
+  }
+
+  // MARK: - CLI Runtimes (Read-Only)
+
+  func loadCliRuntimes(refresh: Bool = false, force: Bool = false) async {
+    if !refresh && !force && (cliRuntimes != nil || cliRuntimesLoading) { return }
+    guard let session = boundSession, session.canAccessDisplaySettings else { return }
+    let epoch = sessionEpoch
+    let identity = session.identity
+    tasks["cliRuntimes"]?.cancel()
+    cliRuntimesLoading = true
+    cliRuntimesError = nil
+    let task = Task<Void, Never> { [weak self] in
+      guard let self else { return }
+      do {
+        let response = try await self.transport.fetchCliRuntimes(session: session, refresh: refresh)
+        let decoded = try SettingsConsoleExtrasCodec.decodeCliRuntimes(status: response.status, body: response.body)
+        guard !Task.isCancelled, self.isCurrent(identity, epoch: epoch) else { return }
+        self.cliRuntimes = decoded
+        self.cliRuntimesError = nil
+        self.cliRuntimesLoading = false
+      } catch is CancellationError {
+        if self.isCurrent(identity, epoch: epoch) { self.cliRuntimesLoading = false }
+        return
+      } catch {
+        guard !Task.isCancelled, self.isCurrent(identity, epoch: epoch) else { return }
+        self.cliRuntimesError = Self.formatError(error)
+        self.cliRuntimesLoading = false
+      }
+    }
+    tasks["cliRuntimes"] = task
+    await task.value
+  }
+
+  private static func sanitizeSecretError(_ message: String, secret: String) -> String {
+    guard !secret.isEmpty, message.contains(secret) else { return message }
+    return "Authentication failed"
   }
 
   func loadReleaseNotes(locale: ResolvedSettingsLanguage, force: Bool = false) async {

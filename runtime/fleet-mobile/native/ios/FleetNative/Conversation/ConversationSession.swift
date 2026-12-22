@@ -50,7 +50,8 @@ extension ConsoleSessionHandle {
     handoff: @escaping @MainActor @Sendable (PhoneObjectiveHandoffFrame) -> Void,
     archive: @escaping @MainActor @Sendable (ArchiveSocketSignal) -> Void,
     experiments: @escaping @MainActor @Sendable (Bool) -> Void,
-    admiral: @escaping @MainActor @Sendable (Data) -> Void
+    admiral: @escaping @MainActor @Sendable (Data) -> Void,
+    quotaModelEvent: @escaping @MainActor @Sendable (String) -> Void = { _ in }
   ) async throws {
     guard accessGrade == .full else { throw ConsoleClientError.monitoringAccessDenied }
     let payload = try await post(.eventsTicket, body: Data("{}".utf8)).checkedBody()
@@ -64,19 +65,22 @@ extension ConsoleSessionHandle {
         var delivery: PhoneObjectiveHandoffFrame?
         var admiralEnabledUpdate: Bool?
         var admiralPayload: Data?
+        var quotaModelChannel: String?
         let events = try CommodoreEnvelope.decodeEvents(
           bytes,
           presence: { devices = $0 },
           handoff: { delivery = $0 },
           archive: { change = $0 },
           experiments: { admiralEnabledUpdate = $0 },
-          admiral: { admiralPayload = $0 }
+          admiral: { admiralPayload = $0 },
+          quotaModelEvent: { quotaModelChannel = $0 }
         )
         if let delivery { await handoff(delivery) }
         if let devices { await presence(devices) }
         if let change { await archive(change) }
         if let admiralEnabledUpdate { await experiments(admiralEnabledUpdate) }
         if let admiralPayload { await admiral(admiralPayload) }
+        if let quotaModelChannel { await quotaModelEvent(quotaModelChannel) }
         for event in events { await emit(event) }
       }
     }
@@ -147,11 +151,18 @@ struct CommodoreEnvelope: Decodable {
                            handoff: (PhoneObjectiveHandoffFrame) -> Void = { _ in },
                            archive: (ArchiveSocketSignal) -> Void = { _ in },
                            experiments: (Bool) -> Void = { _ in },
-                           admiral: (Data) -> Void = { _ in }) throws -> [ConversationEvent] {
+                           admiral: (Data) -> Void = { _ in },
+                           quotaModelEvent: (String) -> Void = { _ in }) throws -> [ConversationEvent] {
     var events: [ConversationEvent] = []
     if let root = try? JSONSerialization.jsonObject(with: bytes) as? [String: Any],
        let name = root["event"] as? String {
       switch (name, root["data"]) {
+      case ("models:roster-changed", _),
+           ("model-roster:changed", _),
+           ("cli-auth-changed", _),
+           ("models:cli-runtimes:changed", _):
+        quotaModelEvent(name)
+        return []
       case ("settings:experiments", let dataObject as [String: Any]):
         if let exp = dataObject["experiments"] as? [String: Any],
            let num = exp["admiral"] as? NSNumber,
@@ -376,6 +387,19 @@ final class CommodoreEventHub {
     for token in admiralObservers.keys where allowed { admiralObservers[token]?(payload) }
   }
 
+  private var quotaModelObservers: [UUID: @MainActor (String) -> Void] = [:]
+
+  func watchQuotaAndModelEvents(_ receive: @escaping @MainActor (String) -> Void) -> () -> Void {
+    guard allowed else { return {} }
+    let token = UUID()
+    quotaModelObservers[token] = receive
+    return { [weak self] in self?.quotaModelObservers[token] = nil }
+  }
+
+  private func notifyQuotaModelEvent(_ channel: String) {
+    for token in quotaModelObservers.keys where allowed { quotaModelObservers[token]?(channel) }
+  }
+
   private var subscribers: [UUID: (id: String, receive: Emit)] = [:]
   private var attentionSubscribers: [UUID: Emit] = [:]
   private var loop: Task<Void, Never>?
@@ -443,6 +467,7 @@ final class CommodoreEventHub {
     archiveObservers.removeAll()
     experimentsObservers.removeAll()
     admiralObservers.removeAll()
+    quotaModelObservers.removeAll()
     outbox.removeAll()
   }
 
@@ -495,6 +520,10 @@ final class CommodoreEventHub {
             admiral: { [weak self] payload in
               guard let self, self.attempt == token, self.isReady, !Task.isCancelled else { return }
               self.notifyAdmiral(payload)
+            },
+            quotaModelEvent: { [weak self] channel in
+              guard let self, self.attempt == token, self.isReady, !Task.isCancelled else { return }
+              self.notifyQuotaModelEvent(channel)
             }
           )
         }
@@ -546,6 +575,7 @@ final class CommodoreEventHub {
       if isReady {
         notifyArchive(.reconnected)
         notifyAdmiral(nil)
+        notifyQuotaModelEvent("reconnected")
       }
     case .taskForce(let payload):
       if isReady { notifyRooms(payload) }

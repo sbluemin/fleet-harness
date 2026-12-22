@@ -393,6 +393,17 @@ class SettingsContractTest {
     var antigravityHandler: suspend (SettingsSessionBinding) -> DisplaySettingsHttpResponse = { _ ->
       okJson("""{"ok":true}""")
     }
+    val providerRequests = mutableListOf<Pair<String, String>>()
+    var providerHandler: suspend (SettingsProviderRequest) -> DisplaySettingsHttpResponse = { _ -> okJson("{}") }
+
+    override suspend fun sendProviderRequest(
+      session: SettingsSessionBinding,
+      request: SettingsProviderRequest,
+    ): DisplaySettingsHttpResponse {
+      // Copy the body now: the controller wipes a secret as soon as its request returns.
+      providerRequests.add("${request.method} ${request.path}" to request.body?.decodeToString().orEmpty())
+      return providerHandler(request)
+    }
 
     override suspend fun getConsoleStatus(session: SettingsSessionBinding): DisplaySettingsHttpResponse =
       okJson("""{"name":"test","version":"1.0.0","port":47470}""")
@@ -701,7 +712,170 @@ class SettingsContractTest {
       controller.togglePoolEffort("claude--opus", "max")
       controller.selectPoolSpeed("claude--opus", RoutingPoolSpeed.FAST)
       controller.togglePoolProviderPriority("claude")
+      controller.saveCompactCeiling(CompactCeiling.Late)
       assertTrue(port.agentSettingsPuts.isEmpty())
+
+      // Sign-in, keys, consent and budgets are writes too.
+      val connections = controller.connections
+      connections.saveAnthropicKey("sk-read-only")
+      connections.deleteAnthropicKey()
+      connections.startLogin(SettingsAccountProvider.CLAUDE, SettingsLoginIntent.Primary)
+      connections.logoutCodexAccount("acct-a")
+      controller.saveBudget("20") { }
+      assertTrue(port.providerRequests.isEmpty())
+    } finally {
+      scope.cancel()
+    }
+  }
+
+  @Test
+  fun routingPoolEditsShowAtOnceUndoInPlaceAndRollBackWhenSavingFails() = runBlocking {
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+    try {
+      fun settingsJson(pool: String) = """
+        {"modelPool": $pool, "modelLogin": {}, "modelCatalog": {"providers": [
+          {"id": "claude", "models": [{"id": "claude--opus", "name": "Opus"}, {"id": "claude--sonnet", "name": "Sonnet"}]},
+          {"id": "codex", "models": [{"id": "codex--sol", "name": "Sol"}]}
+        ]}}
+      """.trimIndent()
+      val port = ScriptedExtrasPort()
+      port.agentSettingsGetHandler = { _ ->
+        okJson(settingsJson("""{"models":[{"id":"codex--sol"},{"id":"claude--opus"}],"providerPriority":["codex","claude"]}"""))
+      }
+      val gates = List(2) { CompletableDeferred<Unit>() }
+      port.agentSettingsPutHandler = { _, body ->
+        gates.getOrNull(port.agentSettingsPuts.size - 1)?.await()
+        okJson(settingsJson(JSONObject(body).getJSONObject("modelPool").toString()))
+      }
+      val controller = SettingsConsoleExtrasController(scope, port)
+      controller.syncSession(session("A"))
+      controller.loadAgentSettings()
+      fun pool() = controller.state.value.agentSettings!!.modelPool
+
+      // The removal shows before Console answers. Undoing it during that save restores place and priority.
+      controller.removePoolModel("codex--sol")
+      assertEquals(listOf("claude--opus"), pool().models.map { it.id })
+      assertEquals("Sol", controller.state.value.routingPoolUndo?.modelName)
+      controller.undoPoolRemoval()
+      assertEquals(1, port.agentSettingsPuts.size)
+      gates[0].complete(Unit)
+      assertEquals("The restored pool is saved after the first save", 2, port.agentSettingsPuts.size)
+      assertEquals(listOf("codex--sol", "claude--opus"), pool().models.map { it.id })
+      gates[1].complete(Unit)
+      assertEquals(listOf("codex--sol", "claude--opus"), pool().models.map { it.id })
+      assertEquals(listOf("codex", "claude"), pool().providerPriority)
+      assertFalse(controller.state.value.routingPoolSaving)
+
+      // A refused save returns to the confirmed pool and withdraws the undo that would resend it.
+      port.agentSettingsPutHandler = { _, _ -> DisplaySettingsHttpResponse(503, """{"error":"busy"}""".toByteArray()) }
+      controller.removePoolModel("claude--opus")
+      assertEquals(listOf("codex--sol", "claude--opus"), pool().models.map { it.id })
+      assertNull(controller.state.value.routingPoolUndo)
+      assertNotNull(controller.state.value.routingPoolSaveError)
+    } finally {
+      scope.cancel()
+    }
+  }
+
+  @Test
+  fun unifiedRefreshKeepsTheNewestAntigravityReadAndHidesConsoleHiddenWindows() = runBlocking {
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+    try {
+      fun summaryJson(used: Int) = """
+        {"providers": {"antigravity": {"status": "ok", "fetchedAt": 1, "windows": [
+          {"id": "weekly", "scope": "pool:gemini-models", "label": "Gemini Models - Weekly", "usedPercent": $used},
+          {"id": "weekly", "scope": "pool:claude-and-gpt-models", "label": "Claude and GPT models - Weekly", "usedPercent": 99}
+        ]}}}
+      """.trimIndent()
+      val port = ScriptedExtrasPort()
+      port.quotaHandler = { _, _ -> okJson(summaryJson(used = 10)) }
+      val controller = SettingsConsoleExtrasController(scope, port)
+      controller.syncSession(session("A"))
+
+      val slowSummary = CompletableDeferred<DisplaySettingsHttpResponse>()
+      port.quotaHandler = { _, _ -> slowSummary.await() }
+      port.antigravityHandler = { _ ->
+        okJson(JSONObject(summaryJson(used = 72)).getJSONObject("providers").getJSONObject("antigravity").toString())
+      }
+      controller.refreshUsage()
+      assertEquals(listOf(false, true), port.quotaGets)
+      assertEquals(1, port.antigravityRefreshes)
+      // The summary started before the manual read finished, so its older Antigravity value must not win.
+      slowSummary.complete(okJson(summaryJson(used = 10)))
+
+      val stored = controller.state.value.quotaSummary!!.provider("antigravity")!!
+      assertEquals(2, stored.windows.size)
+      assertEquals(listOf(72.0), SettingsQuotaRules.displayed(stored).windows.map { it.usedPercent })
+      assertEquals(ProviderQuotaBadge(72, QuotaSeverity.WARNING), SettingsQuotaRules.badge(stored))
+      assertFalse(controller.state.value.quotaBusy)
+
+      // A provider change drops a manual read in flight without leaving the screen busy.
+      port.quotaHandler = { _, _ -> okJson(summaryJson(used = 10)) }
+      port.antigravityHandler = { _ -> CompletableDeferred<DisplaySettingsHttpResponse>().await() }
+      controller.refreshUsage()
+      assertTrue(controller.state.value.antigravityRefreshing)
+      port.providerHandler = { okJson("""{"state":{"providers":[{"provider":"anthropic","signedIn":true}]}}""") }
+      controller.connections.saveAnthropicKey("sk-new")
+      assertEquals(true, controller.connections.state.value.anthropicSignedIn)
+      assertFalse(controller.state.value.quotaBusy)
+    } finally {
+      scope.cancel()
+    }
+  }
+
+  @Test
+  fun providerSignInSendsEachSecretOnceKeepsNoneAndOpensOnlyHttpsPages() = runBlocking {
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+    try {
+      val key = "sk-ant-secret"
+      val code = "abc#def"
+      val port = ScriptedExtrasPort()
+      val controller = SettingsConsoleExtrasController(scope, port)
+      val connections = controller.connections
+      controller.syncSession(session("A"))
+
+      // Console echoing the key in an error must not put it on screen.
+      var sentBody: ByteArray? = null
+      port.providerHandler = { request ->
+        assertFalse(request.toString().contains(key))
+        sentBody = request.body
+        DisplaySettingsHttpResponse(400, """{"error":"bad $key","status":"unauthorized"}""".toByteArray())
+      }
+      connections.saveAnthropicKey(" $key ")
+      assertEquals(
+        listOf("PUT /api/v1/model-auth/providers/anthropic" to """{"apiKey":"$key"}"""),
+        port.providerRequests,
+      )
+      assertEquals(SettingsApiKeyError.REJECTED, connections.state.value.apiKeyError)
+      assertFalse(connections.state.value.toString().contains(key))
+      assertTrue("The encoded key must not outlive its request", sentBody!!.all { it == 0.toByte() })
+
+      // A page that is not https never becomes something a person can open.
+      val expiresAt = System.currentTimeMillis() + 60_000L
+      fun startJson(url: String) =
+        """{"loginId":"login-1","userCode":"","verificationUri":"$url","expiresAt":$expiresAt,"interval":1}"""
+      port.providerHandler = { okJson(startJson("http://claude.ai/oauth")) }
+      connections.startLogin(SettingsAccountProvider.CLAUDE, SettingsLoginIntent.Primary)
+      assertTrue(connections.state.value.login(SettingsAccountProvider.CLAUDE) is SettingsLoginState.Failed)
+      assertNull(safeHttpsUrl("intent://claude.ai#Intent;scheme=https;end"))
+      assertNull(safeHttpsUrl("https://claude.ai@evil.example/"))
+
+      port.providerHandler = { request ->
+        when {
+          request.path.endsWith("/start") -> okJson(startJson("https://claude.ai/oauth"))
+          request.path.endsWith("/paste") -> DisplaySettingsHttpResponse(400, """{"error":"invalid_code"}""".toByteArray())
+          else -> okJson("""{"state":"cancelled"}""")
+        }
+      }
+      connections.startLogin(SettingsAccountProvider.CLAUDE, SettingsLoginIntent.Add)
+      connections.submitClaudeCode(code)
+      assertEquals("POST /api/v1/quota/claude/paste", port.providerRequests.last().first)
+      assertEquals(SettingsPasteError.INVALID, connections.state.value.pasteError)
+      assertFalse(connections.state.value.toString().contains(code))
+
+      // Ending the session drops the login instead of carrying it to the next Console.
+      controller.syncSession(session("B"))
+      assertEquals(SettingsProviderConnectionsState(), connections.state.value)
     } finally {
       scope.cancel()
     }
@@ -975,5 +1149,91 @@ class SettingsContractTest {
     } finally {
       scope.cancel()
     }
+  }
+
+  @Test
+  fun modelQuotaRestingMatchesConsoleModelScopeRules() {
+    val rosterJson = """
+      {
+        "roster": [
+          {
+            "id": "antigravity",
+            "label": "Antigravity",
+            "rows": [
+              {"id": "agy-pro", "label": "Gemini 3 Pro", "launch": {"model": "antigravity--gemini-3-pro"}, "quotaScopes": ["pool:gemini-3-pro"]},
+              {"id": "agy-flash", "label": "Gemini 3 Flash", "launch": {"model": "antigravity--gemini-3-flash"}, "quotaScopes": ["pool:gemini-3-flash"]}
+            ]
+          }
+        ]
+      }
+    """.trimIndent()
+    val groups = SettingsConsoleExtrasCodec.decodeModelRoster(200, rosterJson.toByteArray(StandardCharsets.UTF_8))
+    val proScopes = SettingsQuotaRules.quotaScopesForModel("antigravity--gemini-3-pro", groups)
+    val flashScopes = SettingsQuotaRules.quotaScopesForModel("antigravity--gemini-3-flash", groups)
+    assertEquals(listOf("pool:gemini-3-pro"), proScopes)
+    assertEquals(listOf("pool:gemini-3-flash"), flashScopes)
+
+    // 1. Unscoped critical window (e.g., Claude 64% critical) rests the model
+    val claudeCritical = SettingsQuotaProvider(
+      id = "claude",
+      status = "ok",
+      windows = listOf(
+        SettingsQuotaWindow(
+          id = "session",
+          windowId = "session",
+          scope = null,
+          label = "5h",
+          usedPercent = 64.0,
+          resetsAt = null,
+          pressure = "critical",
+        ),
+      ),
+    )
+    assertTrue(SettingsQuotaRules.isModelResting(claudeCritical, null))
+
+    // 2. Scoped critical window rests only matching models; aggregate & unmeasured windows do not bind
+    val agyScoped = SettingsQuotaProvider(
+      id = "antigravity",
+      status = "ok",
+      windows = listOf(
+        SettingsQuotaWindow(id = "agg", windowId = "agg", scope = null, label = "All", usedPercent = 99.0, resetsAt = null, pressure = "critical", isAggregate = true),
+        SettingsQuotaWindow(id = "unmeasured", windowId = "u", scope = "pool:gemini-3-flash", label = "Flash", usedPercent = null, resetsAt = null, pressure = "critical"),
+        SettingsQuotaWindow(id = "pro", windowId = "pro", scope = "pool:gemini-3-pro", label = "Pro", usedPercent = 76.0, resetsAt = null, pressure = "critical"),
+        SettingsQuotaWindow(id = "flash", windowId = "flash", scope = "pool:gemini-3-flash", label = "Flash", usedPercent = 40.0, resetsAt = null, pressure = "ok"),
+      ),
+    )
+    assertTrue(SettingsQuotaRules.isModelResting(agyScoped, proScopes))
+    assertFalse(SettingsQuotaRules.isModelResting(agyScoped, flashScopes))
+    assertFalse(SettingsQuotaRules.isModelResting(agyScoped, null))
+
+    // 3. Console pressure "ok" wins even at 95% (no 95% override); missing pressure uses 90% critical threshold
+    val okAt95 = SettingsQuotaProvider(
+      id = "codex",
+      status = "stale",
+      windows = listOf(SettingsQuotaWindow(id = "w", windowId = "w", scope = null, label = "Weekly", usedPercent = 95.0, resetsAt = null, pressure = "ok")),
+    )
+    assertFalse(SettingsQuotaRules.isModelResting(okAt95, null))
+
+    val nilAt90 = SettingsQuotaProvider(
+      id = "codex",
+      status = "ok",
+      windows = listOf(SettingsQuotaWindow(id = "w", windowId = "w", scope = null, label = "Weekly", usedPercent = 90.0, resetsAt = null, pressure = null)),
+    )
+    assertTrue(SettingsQuotaRules.isModelResting(nilAt90, null))
+
+    val nilAt89 = SettingsQuotaProvider(
+      id = "codex",
+      status = "ok",
+      windows = listOf(SettingsQuotaWindow(id = "w", windowId = "w", scope = null, label = "Weekly", usedPercent = 89.0, resetsAt = null, pressure = null)),
+    )
+    assertFalse(SettingsQuotaRules.isModelResting(nilAt89, null))
+
+    // 4. Non-ok/stale provider status never rests
+    val errored = SettingsQuotaProvider(
+      id = "claude",
+      status = "error",
+      windows = listOf(SettingsQuotaWindow(id = "w", windowId = "w", scope = null, label = "5h", usedPercent = 100.0, resetsAt = null, pressure = "critical")),
+    )
+    assertFalse(SettingsQuotaRules.isModelResting(errored, null))
   }
 }

@@ -97,6 +97,7 @@ final class SettingsSessionEnvironment: ObservableObject {
   private var autoLoadTask: Task<Void, Never>?
   private var extrasLoadTask: Task<Void, Never>?
   private var stopExperimentsWatch: (() -> Void)?
+  private var stopQuotaModelWatch: (() -> Void)?
   private var cancellables: Set<AnyCancellable> = []
 
   init(
@@ -172,6 +173,8 @@ final class SettingsSessionEnvironment: ObservableObject {
     unregisterInvalidations.removeAll()
     stopExperimentsWatch?()
     stopExperimentsWatch = nil
+    stopQuotaModelWatch?()
+    stopQuotaModelWatch = nil
     autoLoadTask?.cancel()
     autoLoadTask = nil
     extrasLoadTask?.cancel()
@@ -226,6 +229,9 @@ final class SettingsSessionEnvironment: ObservableObject {
     if let activeValid, activeValid.accessGrade == .full {
       stopExperimentsWatch = activeValid.conversationEvents.watchExperiments { [weak self] enabled in
         self?.displayStore.applyRemoteAdmiralExperiment(enabled)
+      }
+      stopQuotaModelWatch = activeValid.conversationEvents.watchQuotaAndModelEvents { [weak self] channel in
+        self?.extrasStore.handleLiveServerEvent(channel)
       }
       extrasLoadTask = Task { [weak self] in
         guard let self else { return }

@@ -2,7 +2,7 @@ import SwiftUI
 
 #if os(iOS)
 
-private struct ExtrasScaledFont: ViewModifier {
+struct ExtrasScaledFont: ViewModifier {
   let baseSize: CGFloat
   let weight: Font.Weight
   let scale: SettingsFontScale
@@ -20,13 +20,13 @@ private struct ExtrasScaledFont: ViewModifier {
   }
 }
 
-private extension View {
+extension View {
   func extrasFont(_ baseSize: CGFloat, weight: Font.Weight = .regular, scale: SettingsFontScale) -> some View {
     modifier(ExtrasScaledFont(baseSize: baseSize, weight: weight, scale: scale))
   }
 }
 
-private struct ExtrasCardGroup<Content: View>: View {
+struct ExtrasCardGroup<Content: View>: View {
   @ViewBuilder let content: () -> Content
 
   var body: some View {
@@ -42,11 +42,63 @@ private struct ExtrasCardGroup<Content: View>: View {
   }
 }
 
-private var extrasDivider: some View {
+var extrasDivider: some View {
   Rectangle()
     .fill(Color.primary.opacity(0.08))
     .frame(height: 1)
     .padding(.leading, 16)
+}
+
+// MARK: - Diagonal Hatched Projection Bar & Meter
+
+private struct UsageMeterBar: View {
+  let usedPercent: Double
+  let barColor: Color
+  let elapsedMark: Double?
+  let projection: (left: Double, width: Double)?
+
+  var body: some View {
+    let clamped = max(0.0, min(100.0, usedPercent))
+    GeometryReader { geo in
+      let totalWidth = geo.size.width
+      ZStack(alignment: .leading) {
+        Capsule()
+          .fill(Color.primary.opacity(0.1))
+
+        if let projection, projection.width > 0 {
+          let projX = totalWidth * CGFloat(projection.left / 100.0)
+          let projW = max(0, totalWidth * CGFloat(projection.width / 100.0))
+          Canvas { context, size in
+            let step: CGFloat = 6
+            var x: CGFloat = -size.height
+            while x < size.width + size.height {
+              var path = Path()
+              path.move(to: CGPoint(x: x, y: size.height))
+              path.addLine(to: CGPoint(x: x + size.height, y: 0))
+              context.stroke(path, with: .color(barColor.opacity(0.45)), lineWidth: 1.5)
+              x += step
+            }
+          }
+          .frame(width: projW, height: geo.size.height)
+          .clipShape(Capsule())
+          .offset(x: projX)
+        }
+
+        Capsule()
+          .fill(barColor)
+          .frame(width: max(0, totalWidth * CGFloat(clamped / 100.0)))
+
+        if let elapsedMark {
+          let tickX = max(1, min(totalWidth - 1, totalWidth * CGFloat(elapsedMark / 100.0)))
+          RoundedRectangle(cornerRadius: 1, style: .continuous)
+            .fill(FleetPalette.text.opacity(0.75))
+            .frame(width: 2, height: geo.size.height + 4)
+            .offset(x: tickX - 1)
+        }
+      }
+    }
+    .frame(height: 7)
+  }
 }
 
 // MARK: - Usage / Quota Detail View
@@ -57,50 +109,68 @@ struct SettingsUsageDetailView: View {
   @ObservedObject var displayStore: DisplaySettingsStore
   let deviceLocaleIdentifier: String
 
+  @State private var nowMs: Double = Date().timeIntervalSince1970 * 1000.0
+  @State private var showLegendSheet: Bool = false
+  @State private var expandedAccounts: Set<String> = []
+  @State private var editingAnthropicBudget: Bool = false
+  @State private var budgetDraft: String = ""
+  @State private var budgetError: BudgetFormError?
+  @State private var budgetSaving: Bool = false
+
+  private enum BudgetFormError {
+    case invalid
+    case failed
+  }
+
+  private var resolvedLanguage: ResolvedSettingsLanguage {
+    displayStore.resolvedLanguage(deviceLocaleIdentifier: deviceLocaleIdentifier)
+  }
+
   private var strings: SettingsStrings {
-    SettingsStrings(language: displayStore.resolvedLanguage(deviceLocaleIdentifier: deviceLocaleIdentifier))
+    SettingsStrings(language: resolvedLanguage)
+  }
+
+  private var localeIdForFormatting: String {
+    resolvedLanguage == .ko ? "ko_KR" : "en_US"
+  }
+
+  private var lastUpdatedLabel: String? {
+    let providers = extrasStore.quotaSummary?.providers ?? []
+    let maxFetched = providers.compactMap(\.fetchedAt).max() ?? 0
+    if maxFetched > 0 {
+      let mins = max(0, Int(floor((nowMs - maxFetched) / 60_000.0)))
+      return mins < 1 ? strings.usageUpdatedNow : strings.usageUpdatedMinutesAgo(mins)
+    }
+    if let checkedAt = extrasStore.quotaCheckedAt, checkedAt > 0 {
+      let mins = max(0, Int(floor((nowMs - checkedAt) / 60_000.0)))
+      return mins < 1 ? strings.usageCheckedNow : strings.usageUpdatedMinutesAgo(mins)
+    }
+    return nil
   }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 16) {
-      HStack {
-        Spacer(minLength: 0)
-        Button {
-          Task { await extrasStore.loadQuotaSummary(force: true) }
-        } label: {
-          HStack(spacing: 6) {
-            if extrasStore.quotaLoading {
-              ProgressView()
-                .controlSize(.small)
-            } else {
-              Image(systemName: "arrow.clockwise")
-                .font(.system(size: 13, weight: .semibold))
-            }
-            Text(extrasStore.quotaLoading ? strings.usageRefreshing : strings.usageRefresh)
-              .extrasFont(13, weight: .semibold, scale: appearanceStore.fontScale)
-          }
-          .padding(.horizontal, 12)
-          .padding(.vertical, 7)
-          .background(FleetPalette.panel, in: Capsule())
-        }
-        .buttonStyle(.plain)
-        .disabled(extrasStore.isQuotaBusy)
+      headerBar
+
+      if extrasStore.isReadOnlySession {
+        readOnlyBanner
       }
 
       if let error = extrasStore.quotaError?.trimmingCharacters(in: .whitespacesAndNewlines) {
         let message = error.isEmpty || isUsageCode(error) ? strings.usageUnavailable : error
         errorBanner(message: message, strings: strings) {
-          Task { await extrasStore.loadQuotaSummary(force: true) }
+          Task { await extrasStore.refreshAllQuota() }
         }
       }
 
       if let selectError = extrasStore.codexSelectError,
          !(extrasStore.quotaSummary?.providers.contains(where: { $0.id == "codex" }) ?? false) {
-        codexSelectErrorBanner(selectError)
+        accountSelectErrorBanner(selectError)
       }
 
       if let summary = extrasStore.quotaSummary {
-        ForEach(summary.providers) { provider in
+        ForEach(summary.providers) { rawProvider in
+          let provider = SettingsQuotaRules.filteredProvider(rawProvider)
           providerSection(provider: provider, summary: summary)
         }
       } else if extrasStore.quotaLoading {
@@ -109,8 +179,156 @@ struct SettingsUsageDetailView: View {
         statusCard(strings.usageUnavailable)
       }
     }
+    .sheet(isPresented: $showLegendSheet) {
+      usageLegendSheet
+        .fleetSettingsAppearance(appearanceStore)
+        .presentationDetents([.medium])
+        .presentationDragIndicator(.visible)
+    }
+    .onAppear {
+      extrasStore.setUsageScreenActive(true)
+      nowMs = Date().timeIntervalSince1970 * 1000.0
+    }
+    .onDisappear {
+      extrasStore.setUsageScreenActive(false)
+    }
     .task(id: extrasStore.sessionEpoch) {
       await extrasStore.loadQuotaSummary(force: false)
+      await withTaskGroup(of: Void.self) { group in
+        group.addTask { @MainActor in
+          while !Task.isCancelled {
+            try? await Task.sleep(nanoseconds: 60_000_000_000)
+            guard !Task.isCancelled else { break }
+            await extrasStore.loadQuotaSummary(force: false, background: true)
+            nowMs = Date().timeIntervalSince1970 * 1000.0
+          }
+        }
+        group.addTask { @MainActor in
+          while !Task.isCancelled {
+            try? await Task.sleep(nanoseconds: 30_000_000_000)
+            guard !Task.isCancelled else { break }
+            nowMs = Date().timeIntervalSince1970 * 1000.0
+          }
+        }
+      }
+    }
+  }
+
+  private var headerBar: some View {
+    HStack(spacing: 8) {
+      if let updated = lastUpdatedLabel {
+        Text(updated)
+          .extrasFont(12, weight: .medium, scale: appearanceStore.fontScale)
+          .foregroundStyle(FleetPalette.secondary)
+          .padding(.leading, 4)
+      }
+      Spacer(minLength: 0)
+      Button {
+        showLegendSheet = true
+      } label: {
+        Image(systemName: "questionmark.circle")
+          .font(.system(size: 16, weight: .medium))
+          .foregroundStyle(FleetPalette.secondary)
+          .frame(width: 32, height: 32)
+          .background(FleetPalette.panel, in: Circle())
+      }
+      .buttonStyle(.plain)
+      .accessibilityLabel(strings.usageLegendAction)
+
+      Button {
+        Task {
+          await extrasStore.refreshAllQuota()
+          nowMs = Date().timeIntervalSince1970 * 1000.0
+        }
+      } label: {
+        HStack(spacing: 6) {
+          if extrasStore.quotaLoading || extrasStore.antigravityRefreshing {
+            ProgressView()
+              .controlSize(.small)
+          } else {
+            Image(systemName: "arrow.clockwise")
+              .font(.system(size: 13, weight: .semibold))
+          }
+          Text((extrasStore.quotaLoading || extrasStore.antigravityRefreshing) ? strings.usageRefreshing : strings.usageRefresh)
+            .extrasFont(13, weight: .semibold, scale: appearanceStore.fontScale)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
+        .background(FleetPalette.panel, in: Capsule())
+      }
+      .buttonStyle(.plain)
+      .disabled(extrasStore.isQuotaBusy || !extrasStore.canWrite)
+    }
+  }
+
+  private var readOnlyBanner: some View {
+    HStack(spacing: 8) {
+      Image(systemName: "lock.fill")
+        .font(.system(size: 13, weight: .semibold))
+        .foregroundStyle(FleetPalette.secondary)
+      Text(strings.readOnlyHint)
+        .extrasFont(13, weight: .medium, scale: appearanceStore.fontScale)
+        .foregroundStyle(FleetPalette.secondary)
+      Spacer(minLength: 0)
+    }
+    .padding(12)
+    .background(FleetPalette.panel, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+  }
+
+  private var usageLegendSheet: some View {
+    NavigationStack {
+      ScrollView {
+        VStack(alignment: .leading, spacing: 16) {
+          legendRow(
+            swatch: Capsule().fill(FleetPalette.aurora).frame(width: 28, height: 7),
+            text: strings.usageLegendFill
+          )
+          legendRow(
+            swatch: ZStack {
+              Capsule().fill(Color.primary.opacity(0.12)).frame(width: 28, height: 7)
+              RoundedRectangle(cornerRadius: 1).fill(FleetPalette.text.opacity(0.8)).frame(width: 2, height: 11)
+            },
+            text: strings.usageLegendElapsed
+          )
+          legendRow(
+            swatch: UsageMeterBar(
+              usedPercent: 45,
+              barColor: FleetPalette.warn,
+              elapsedMark: nil,
+              projection: (left: 45, width: 55)
+            ).frame(width: 28, height: 7),
+            text: strings.usageLegendProjection
+          )
+
+          Divider()
+
+          Text(strings.usagePrivacyNote)
+            .extrasFont(13, weight: .regular, scale: appearanceStore.fontScale)
+            .foregroundStyle(FleetPalette.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(20)
+      }
+      .background(FleetPalette.canvas)
+      .navigationTitle(strings.usageLegendAction)
+      .navigationBarTitleDisplayMode(.inline)
+      .toolbar {
+        ToolbarItem(placement: .confirmationAction) {
+          Button(strings.close) { showLegendSheet = false }
+        }
+      }
+    }
+  }
+
+  private func legendRow<Swatch: View>(swatch: Swatch, text: String) -> some View {
+    HStack(alignment: .top, spacing: 12) {
+      swatch
+        .padding(.top, 5)
+      Text(text)
+        .extrasFont(14, weight: .regular, scale: appearanceStore.fontScale)
+        .foregroundStyle(FleetPalette.text)
+        .fixedSize(horizontal: false, vertical: true)
+      Spacer(minLength: 0)
     }
   }
 
@@ -119,15 +337,16 @@ struct SettingsUsageDetailView: View {
     provider: SettingsQuotaProvider,
     summary: SettingsQuotaSummary
   ) -> some View {
-    let isAntigravity = provider.id == "antigravity"
-    let codexAccounts = (provider.id == "codex" && !summary.codexAccounts.isEmpty) ? summary.codexAccounts : []
+    let multiAccounts = (provider.id == "claude" || provider.id == "codex") ? summary.accounts(for: provider.id) : nil
+    let hasAccounts = (multiAccounts?.rows.isEmpty == false)
+    let isAnthropicSpend = provider.id == "anthropic" && provider.spend != nil && (provider.status == "ok" || provider.status == "stale")
 
     VStack(alignment: .leading, spacing: 8) {
       HStack(spacing: 8) {
         Text(strings.providerDisplayName(provider.id))
           .extrasFont(14, weight: .semibold, scale: appearanceStore.fontScale)
           .foregroundStyle(FleetPalette.secondary)
-        if let plan = provider.plan, !plan.isEmpty, codexAccounts.isEmpty {
+        if let plan = provider.plan, !plan.isEmpty, !hasAccounts {
           Text(plan)
             .extrasFont(12, weight: .medium, scale: appearanceStore.fontScale)
             .foregroundStyle(FleetPalette.secondary)
@@ -136,81 +355,441 @@ struct SettingsUsageDetailView: View {
             .background(Color.primary.opacity(0.06), in: Capsule())
         }
         Spacer(minLength: 0)
+        if isAnthropicSpend && !editingAnthropicBudget && extrasStore.canWrite {
+          Button {
+            budgetDraft = provider.spend?.budget ?? ""
+            budgetError = nil
+            editingAnthropicBudget = true
+          } label: {
+            Text(strings.usageBudgetSet)
+              .extrasFont(12, weight: .semibold, scale: appearanceStore.fontScale)
+              .foregroundStyle(FleetPalette.settingsAccent)
+              .padding(.horizontal, 10)
+              .padding(.vertical, 4)
+              .background(FleetPalette.settingsAccent.opacity(0.12), in: Capsule())
+          }
+          .buttonStyle(.plain)
+        }
       }
       .padding(.horizontal, 4)
 
       ExtrasCardGroup {
-        if !codexAccounts.isEmpty {
-          let allowSelection = codexAccounts.count > 1
-          ForEach(Array(codexAccounts.enumerated()), id: \.element.id) { index, row in
-            if index > 0 { extrasDivider }
-            codexAccountRow(
-              row,
-              isSelected: row.id == summary.codexSelectedId,
-              allowSelection: allowSelection
-            )
-          }
+        if let accounts = multiAccounts, !accounts.rows.isEmpty {
+          multiAccountCardContent(providerId: provider.id, provider: provider, accounts: accounts)
         } else {
-          if let spend = provider.spend, provider.hasReadableWindows {
-            spendRow(spend)
-            if !provider.windows.isEmpty || provider.creditBalance != nil { extrasDivider }
-          }
-
-          if provider.hasReadableWindows {
-            ForEach(Array(provider.windows.enumerated()), id: \.element.id) { index, window in
-              if index > 0 { extrasDivider }
-              windowMeterRow(window)
-            }
-          }
-
-          if let balance = provider.creditBalance, provider.hasReadableWindows {
-            if !provider.windows.isEmpty { extrasDivider }
-            creditBalanceRow(balance)
-          }
-
-          if provider.hasReadableWindows && provider.status == "stale" {
-            extrasDivider
-            noteRow(strings.usageStale)
-          } else if !provider.hasReadableWindows {
-            noteRow(providerStatusMessage(provider))
-          }
-
-          if isAntigravity {
-            extrasDivider
-            Button {
-              Task { await extrasStore.refreshAntigravityQuota() }
-            } label: {
-              HStack {
-                Text(extrasStore.antigravityRefreshing ? strings.usageRefreshing : strings.usageAntigravityRefresh)
-                  .extrasFont(15, weight: .medium, scale: appearanceStore.fontScale)
-                  .foregroundStyle(FleetPalette.settingsAccent)
-                Spacer(minLength: 0)
-                if extrasStore.antigravityRefreshing {
-                  ProgressView().controlSize(.small)
-                } else {
-                  Image(systemName: "arrow.clockwise")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(FleetPalette.settingsAccent)
-                }
-              }
-              .padding(.horizontal, 16)
-              .padding(.vertical, 13)
-              .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .disabled(extrasStore.isQuotaBusy)
-          }
+          singleProviderCardContent(provider: provider, isAnthropicSpend: isAnthropicSpend)
         }
       }
 
       if provider.id == "codex", let selectError = extrasStore.codexSelectError {
-        codexSelectErrorBanner(selectError)
+        accountSelectErrorBanner(selectError)
+      }
+      if provider.id == "claude", let selectError = extrasStore.claudeSelectError {
+        accountSelectErrorBanner(selectError)
+      }
+      if provider.id == "claude", let connectError = extrasStore.claudeConnectError {
+        claudeConnectErrorBanner(connectError)
       }
     }
   }
 
-  private func codexSelectErrorBanner(_ error: SettingsCodexAccountSelectError) -> some View {
-    Text(codexSelectErrorMessage(error))
+  @ViewBuilder
+  private func multiAccountCardContent(
+    providerId: String,
+    provider: SettingsQuotaProvider,
+    accounts: SettingsProviderAccounts
+  ) -> some View {
+    let selectedRow = accounts.rows.first(where: { $0.id == accounts.selectedId })
+    let isExpanded = expandedAccounts.contains(providerId)
+      || (selectedRow.map { SettingsQuotaRules.needsAccountLogin(provider: providerId, row: $0) } ?? false)
+    let isClaude = providerId == "claude"
+
+    // 1. Representative (selected) account header & meters shown first
+    if let selected = selectedRow {
+      let labels = SettingsQuotaRules.accountDisplayLabels(
+        row: selected,
+        rows: accounts.rows,
+        fallbackTag: strings.usageAccountFallback
+      )
+      VStack(alignment: .leading, spacing: 10) {
+        HStack(spacing: 8) {
+          VStack(alignment: .leading, spacing: 2) {
+            Text(labels.label)
+              .extrasFont(15, weight: .semibold, scale: appearanceStore.fontScale)
+              .foregroundStyle(FleetPalette.text)
+            if !labels.detail.isEmpty {
+              Text(labels.detail)
+                .extrasFont(12, weight: .regular, scale: appearanceStore.fontScale)
+                .foregroundStyle(FleetPalette.secondary)
+            }
+          }
+          Spacer(minLength: 0)
+          Text(strings.usageUsingBadge)
+            .extrasFont(12, weight: .semibold, scale: appearanceStore.fontScale)
+            .foregroundStyle(FleetPalette.settingsAccent)
+        }
+
+        if selected.quota.hasReadableWindows {
+          ForEach(selected.quota.windows) { window in
+            windowMeterContent(window)
+          }
+          creditsAndBalanceBlock(provider: selected.quota)
+          if selected.quota.status == "stale" {
+            Text(strings.usageStale)
+              .extrasFont(12, weight: .regular, scale: appearanceStore.fontScale)
+              .foregroundStyle(FleetPalette.secondary)
+          }
+        } else {
+          Text(providerStatusMessage(selected.quota))
+            .extrasFont(13, weight: .regular, scale: appearanceStore.fontScale)
+            .foregroundStyle(FleetPalette.secondary)
+        }
+      }
+      .padding(.horizontal, 16)
+      .padding(.vertical, 12)
+    } else {
+      noteRow(strings.usageAccountsNone)
+    }
+
+    // 2. Claude usage collection consent toggle for the selected account
+    if isClaude, let selectedId = accounts.selectedId {
+      let currentStatus = selectedRow?.quota.status ?? provider.status
+      let usageAllowed = currentStatus == "ok" || currentStatus == "stale" || currentStatus == "expired"
+      extrasDivider
+      HStack(spacing: 12) {
+        Text(strings.usageClaudeConsentLabel)
+          .extrasFont(13, weight: .medium, scale: appearanceStore.fontScale)
+          .foregroundStyle(FleetPalette.text)
+          .fixedSize(horizontal: false, vertical: true)
+        Spacer(minLength: 0)
+        if extrasStore.claudeConnectBusy {
+          ProgressView().controlSize(.small)
+        } else {
+          Toggle(
+            strings.usageClaudeConsentLabel,
+            isOn: Binding(
+              get: { usageAllowed },
+              set: { next in
+                Task { await extrasStore.setClaudeUsageConnected(next, accountId: selectedId) }
+              }
+            )
+          )
+          .labelsHidden()
+          .tint(FleetPalette.settingsAccent)
+          .disabled(!extrasStore.canWrite || extrasStore.isQuotaBusy || extrasStore.claudeConnectBusy)
+        }
+      }
+      .padding(.horizontal, 16)
+      .padding(.vertical, 11)
+    }
+
+    // 3. Progressive disclosure for multi-account switching ("계정 N개 ∨")
+    if accounts.rows.count > 1 || selectedRow == nil {
+      let showList = isExpanded || selectedRow == nil
+      extrasDivider
+      Button {
+        if expandedAccounts.contains(providerId) {
+          expandedAccounts.remove(providerId)
+        } else {
+          expandedAccounts.insert(providerId)
+        }
+      } label: {
+        HStack(spacing: 8) {
+          Text(strings.usageAccountsCount(accounts.rows.count))
+            .extrasFont(13, weight: .semibold, scale: appearanceStore.fontScale)
+            .foregroundStyle(FleetPalette.secondary)
+          Spacer(minLength: 0)
+          Image(systemName: showList ? "chevron.up" : "chevron.down")
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(FleetPalette.tertiary)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 11)
+        .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+
+      if showList {
+        ForEach(accounts.rows) { row in
+          extrasDivider
+          accountSwitcherRow(
+            providerId: providerId,
+            row: row,
+            rows: accounts.rows,
+            isSelected: row.id == accounts.selectedId
+          )
+        }
+      }
+    }
+  }
+
+  private func accountSwitcherRow(
+    providerId: String,
+    row: SettingsCodexAccountRow,
+    rows: [SettingsCodexAccountRow],
+    isSelected: Bool
+  ) -> some View {
+    let labels = SettingsQuotaRules.accountDisplayLabels(
+      row: row,
+      rows: rows,
+      fallbackTag: strings.usageAccountFallback
+    )
+    let needsLogin = SettingsQuotaRules.needsAccountLogin(provider: providerId, row: row)
+    let isSelectingThis = (providerId == "claude" ? extrasStore.claudeSelectingAccountId : extrasStore.codexSelectingAccountId) == row.id
+    let canSelect = !isSelected && !needsLogin && extrasStore.canWrite && !extrasStore.isQuotaBusy
+
+    return VStack(alignment: .leading, spacing: 6) {
+      HStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: 2) {
+          Text(labels.label)
+            .extrasFont(14, weight: .semibold, scale: appearanceStore.fontScale)
+            .foregroundStyle(FleetPalette.text)
+          if !labels.detail.isEmpty {
+            Text(labels.detail)
+              .extrasFont(12, weight: .regular, scale: appearanceStore.fontScale)
+              .foregroundStyle(FleetPalette.secondary)
+          }
+        }
+        Spacer(minLength: 0)
+        if isSelected {
+          Text(strings.usageUsingBadge)
+            .extrasFont(12, weight: .semibold, scale: appearanceStore.fontScale)
+            .foregroundStyle(FleetPalette.settingsAccent)
+        } else if !needsLogin {
+          Button {
+            Task {
+              if providerId == "claude" {
+                await extrasStore.selectClaudeAccount(id: row.id)
+              } else {
+                await extrasStore.selectCodexAccount(id: row.id)
+              }
+            }
+          } label: {
+            Group {
+              if isSelectingThis {
+                ProgressView().controlSize(.small)
+              } else {
+                Text(strings.usageSelectAccount)
+                  .extrasFont(12, weight: .semibold, scale: appearanceStore.fontScale)
+                  .foregroundStyle(FleetPalette.settingsAccent)
+              }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .background(FleetPalette.settingsAccent.opacity(canSelect ? 0.12 : 0.06), in: Capsule())
+          }
+          .buttonStyle(.plain)
+          .disabled(!canSelect)
+          .accessibilityLabel("\(labels.fullName), \(strings.usageSelectAccount)")
+        }
+      }
+
+      if !isSelected {
+        if row.quota.hasReadableWindows {
+          let previewText = row.quota.windows.prefix(2).compactMap { win -> String? in
+            guard let pct = win.usedPercent else { return nil }
+            let name = ConsoleExtrasStore.windowTitle(win, strings: strings)
+            return "\(name) \(Int(max(0, min(100, pct)).rounded()))%"
+          }.joined(separator: " · ")
+          if !previewText.isEmpty {
+            Text(previewText)
+              .extrasFont(12, weight: .regular, scale: appearanceStore.fontScale)
+              .foregroundStyle(FleetPalette.secondary)
+          }
+        } else {
+          Text(providerStatusMessage(row.quota))
+            .extrasFont(12, weight: .regular, scale: appearanceStore.fontScale)
+            .foregroundStyle(FleetPalette.secondary)
+        }
+      }
+    }
+    .padding(.horizontal, 16)
+    .padding(.vertical, 10)
+  }
+
+  @ViewBuilder
+  private func singleProviderCardContent(
+    provider: SettingsQuotaProvider,
+    isAnthropicSpend: Bool
+  ) -> some View {
+    if let spend = provider.spend, provider.hasReadableWindows {
+      spendRow(spend, isAnthropic: isAnthropicSpend)
+      if editingAnthropicBudget && isAnthropicSpend {
+        extrasDivider
+        anthropicBudgetForm(hasBudget: spend.budget != nil)
+      }
+      if let block = provider.block {
+        extrasDivider
+        providerBlockStrip(block)
+      }
+      if !provider.windows.isEmpty || provider.creditBalance != nil || (provider.credits?.available ?? 0) > 0 {
+        extrasDivider
+      }
+    } else if let block = provider.block {
+      providerBlockStrip(block)
+      if provider.hasReadableWindows { extrasDivider }
+    }
+
+    if provider.hasReadableWindows {
+      ForEach(Array(provider.windows.enumerated()), id: \.element.id) { index, window in
+        if index > 0 { extrasDivider }
+        windowMeterRow(window)
+      }
+      if provider.creditBalance != nil || (provider.credits?.available ?? 0) > 0 {
+        if !provider.windows.isEmpty { extrasDivider }
+        creditsAndBalanceBlock(provider: provider)
+          .padding(.horizontal, 16)
+          .padding(.vertical, 12)
+      }
+    }
+
+    if provider.hasReadableWindows && provider.status == "stale" {
+      extrasDivider
+      noteRow(strings.usageStale)
+    } else if !provider.hasReadableWindows {
+      noteRow(providerStatusMessage(provider))
+    }
+  }
+
+  private func anthropicBudgetForm(hasBudget: Bool) -> some View {
+    VStack(alignment: .leading, spacing: 10) {
+      Text(strings.usageBudgetLabel)
+        .extrasFont(13, weight: .semibold, scale: appearanceStore.fontScale)
+        .foregroundStyle(FleetPalette.text)
+
+      TextField("20", text: $budgetDraft)
+        .keyboardType(.decimalPad)
+        .textInputAutocapitalization(.never)
+        .autocorrectionDisabled(true)
+        .extrasFont(15, weight: .regular, scale: appearanceStore.fontScale)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .background(FleetPalette.raised, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .disabled(budgetSaving || !extrasStore.canWrite)
+        .onChange(of: budgetDraft) { _, _ in
+          budgetError = nil
+        }
+
+      if let budgetError {
+        Text(budgetError == .invalid ? strings.usageBudgetInvalid : strings.usageBudgetFailed)
+          .extrasFont(12, weight: .medium, scale: appearanceStore.fontScale)
+          .foregroundStyle(FleetPalette.coral)
+      } else {
+        Text(strings.usageBudgetResetNote)
+          .extrasFont(12, weight: .regular, scale: appearanceStore.fontScale)
+          .foregroundStyle(FleetPalette.secondary)
+      }
+
+      HStack(spacing: 8) {
+        Button {
+          submitAnthropicBudget()
+        } label: {
+          HStack(spacing: 6) {
+            if budgetSaving { ProgressView().controlSize(.small) }
+            Text(strings.usageBudgetSave)
+              .extrasFont(13, weight: .semibold, scale: appearanceStore.fontScale)
+          }
+          .foregroundStyle(.white)
+          .padding(.horizontal, 14)
+          .padding(.vertical, 8)
+          .background(FleetPalette.settingsAccent, in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .disabled(budgetSaving || !extrasStore.canWrite)
+
+        Button {
+          editingAnthropicBudget = false
+          budgetError = nil
+        } label: {
+          Text(strings.usageBudgetCancel)
+            .extrasFont(13, weight: .medium, scale: appearanceStore.fontScale)
+            .foregroundStyle(FleetPalette.secondary)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(Color.primary.opacity(0.06), in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .disabled(budgetSaving)
+
+        Spacer(minLength: 0)
+
+        if hasBudget {
+          Button {
+            clearAnthropicBudget()
+          } label: {
+            Text(strings.usageBudgetRemove)
+              .extrasFont(13, weight: .semibold, scale: appearanceStore.fontScale)
+              .foregroundStyle(FleetPalette.coral)
+              .padding(.horizontal, 10)
+              .padding(.vertical, 8)
+          }
+          .buttonStyle(.plain)
+          .disabled(budgetSaving || !extrasStore.canWrite)
+        }
+      }
+    }
+    .padding(.horizontal, 16)
+    .padding(.vertical, 12)
+  }
+
+  private func submitAnthropicBudget() {
+    guard let parsed = SettingsQuotaRules.parseBudgetInput(budgetDraft) else {
+      budgetError = .invalid
+      return
+    }
+    budgetSaving = true
+    budgetError = nil
+    Task {
+      let ok = await extrasStore.saveAnthropicBudget(usd: parsed)
+      budgetSaving = false
+      if ok {
+        editingAnthropicBudget = false
+      } else {
+        budgetError = .failed
+      }
+    }
+  }
+
+  private func clearAnthropicBudget() {
+    budgetSaving = true
+    budgetError = nil
+    Task {
+      let ok = await extrasStore.saveAnthropicBudget(usd: nil)
+      budgetSaving = false
+      if ok {
+        editingAnthropicBudget = false
+        budgetDraft = ""
+      } else {
+        budgetError = .failed
+      }
+    }
+  }
+
+  private func providerBlockStrip(_ block: SettingsQuotaProviderBlock) -> some View {
+    let text: String
+    switch block.reason {
+    case "balance_depleted": text = strings.usageBlockBalance
+    case "spend_limit": text = strings.usageBlockSpendLimit
+    default: text = strings.usageBlockRateLimit
+    }
+    return HStack(alignment: .top, spacing: 8) {
+      Image(systemName: "exclamationmark.octagon.fill")
+        .font(.system(size: 14, weight: .semibold))
+        .foregroundStyle(FleetPalette.coral)
+        .padding(.top, 1)
+      Text(text)
+        .extrasFont(13, weight: .medium, scale: appearanceStore.fontScale)
+        .foregroundStyle(FleetPalette.coral)
+        .fixedSize(horizontal: false, vertical: true)
+      Spacer(minLength: 0)
+    }
+    .padding(.horizontal, 16)
+    .padding(.vertical, 11)
+    .background(FleetPalette.coral.opacity(0.08))
+  }
+
+  private func accountSelectErrorBanner(_ error: SettingsCodexAccountSelectError) -> some View {
+    Text(error == .accountsChanged ? strings.usageCodexAccountsChanged : strings.usageCodexSelectFailed)
       .extrasFont(13, weight: .medium, scale: appearanceStore.fontScale)
       .foregroundStyle(FleetPalette.coral)
       .frame(maxWidth: .infinity, alignment: .leading)
@@ -219,105 +798,20 @@ struct SettingsUsageDetailView: View {
       .background(FleetPalette.coral.opacity(0.1), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
   }
 
-  private func codexSelectErrorMessage(_ error: SettingsCodexAccountSelectError) -> String {
+  private func claudeConnectErrorBanner(_ error: SettingsClaudeConnectError) -> some View {
+    let text: String
     switch error {
-    case .accountsChanged: return strings.usageCodexAccountsChanged
-    case .failed: return strings.usageCodexSelectFailed
+    case .migrationPending: text = strings.usageClaudeMigrationPending
+    case .accountConflict: text = strings.usageCodexAccountsChanged
+    case .failed: text = strings.usageClaudeConsentFailed
     }
-  }
-
-  private func codexAccountRow(
-    _ row: SettingsCodexAccountRow,
-    isSelected: Bool,
-    allowSelection: Bool
-  ) -> some View {
-    let isSelectionBlocked = extrasStore.isQuotaBusy
-    let isSelectingThis = extrasStore.codexSelectingAccountId == row.id
-    let usesSelectionHeader = allowSelection && !row.needsLogin
-    let canSelect = usesSelectionHeader && !isSelected
-
-    return VStack(alignment: .leading, spacing: usesSelectionHeader ? 2 : 8) {
-      HStack(spacing: 8) {
-        Text(row.email ?? row.shortTag)
-          .extrasFont(15, weight: .semibold, scale: appearanceStore.fontScale)
-          .foregroundStyle(FleetPalette.text)
-        if let plan = row.quota.plan, !plan.isEmpty {
-          Text(plan)
-            .extrasFont(12, weight: .medium, scale: appearanceStore.fontScale)
-            .foregroundStyle(FleetPalette.secondary)
-        }
-        Spacer(minLength: 0)
-        if usesSelectionHeader {
-          ZStack(alignment: .trailing) {
-            codexSelectButtonLabel(isSelectingThis: false, isSelectionBlocked: false)
-              .hidden()
-              .accessibilityHidden(true)
-            if isSelected {
-              Text(strings.usageUsingBadge)
-                .extrasFont(12, weight: .semibold, scale: appearanceStore.fontScale)
-                .foregroundStyle(FleetPalette.settingsAccent)
-            } else if canSelect {
-              Button {
-                Task { await extrasStore.selectCodexAccount(id: row.id) }
-              } label: {
-                codexSelectButtonLabel(
-                  isSelectingThis: isSelectingThis,
-                  isSelectionBlocked: isSelectionBlocked
-                )
-              }
-              .buttonStyle(.plain)
-              .disabled(isSelectionBlocked)
-              .opacity(isSelectionBlocked && !isSelectingThis ? 0.5 : 1)
-              .accessibilityLabel("\(row.email ?? row.shortTag), \(strings.usageSelectAccount)")
-            }
-          }
-          .layoutPriority(1)
-        } else if isSelected {
-          Text(strings.usageUsingBadge)
-            .extrasFont(12, weight: .semibold, scale: appearanceStore.fontScale)
-            .foregroundStyle(FleetPalette.settingsAccent)
-            .layoutPriority(1)
-        }
-      }
-      if row.quota.hasReadableWindows {
-        VStack(alignment: .leading, spacing: 8) {
-          ForEach(row.quota.windows) { window in
-            windowMeterContent(window)
-          }
-        }
-      } else {
-        Text(providerStatusMessage(row.quota))
-          .extrasFont(13, weight: .regular, scale: appearanceStore.fontScale)
-          .foregroundStyle(FleetPalette.secondary)
-      }
-    }
-    .padding(.horizontal, 16)
-    .padding(.top, usesSelectionHeader ? 2 : 12)
-    .padding(.bottom, 12)
-  }
-
-  private func codexSelectButtonLabel(
-    isSelectingThis: Bool,
-    isSelectionBlocked: Bool
-  ) -> some View {
-    Group {
-      if isSelectingThis {
-        ProgressView()
-          .controlSize(.small)
-      } else {
-        Text(strings.usageSelectAccount)
-          .extrasFont(13, weight: .semibold, scale: appearanceStore.fontScale)
-          .foregroundStyle(FleetPalette.settingsAccent)
-      }
-    }
-    .padding(.horizontal, 12)
-    .padding(.vertical, 6)
-    .background(
-      FleetPalette.settingsAccent.opacity(isSelectionBlocked ? 0.06 : 0.12),
-      in: Capsule()
-    )
-    .frame(minWidth: 44, minHeight: 44, alignment: .trailing)
-    .contentShape(Rectangle())
+    return Text(text)
+      .extrasFont(13, weight: .medium, scale: appearanceStore.fontScale)
+      .foregroundStyle(FleetPalette.coral)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .padding(.horizontal, 12)
+      .padding(.vertical, 10)
+      .background(FleetPalette.coral.opacity(0.1), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
   }
 
   private func windowMeterRow(_ window: SettingsQuotaWindow) -> some View {
@@ -330,9 +824,12 @@ struct SettingsUsageDetailView: View {
     let label = ConsoleExtrasStore.windowTitle(window, strings: strings)
     let clamped = window.usedPercent.map { max(0.0, min(100.0, $0)) }
     let roundedPct = clamped.map { Int($0.rounded()) }
-    let barColor = severityColor(window: window, clamped: clamped)
+    let barColor = colorForSeverity(SettingsQuotaRules.severity(for: window))
+    let elapsedMark = SettingsQuotaRules.elapsedMarkPercent(for: window)
+    let projection = SettingsQuotaRules.projectedSpan(for: window, nowMs: nowMs)
+    let riskNote = SettingsQuotaRules.riskNote(for: window, nowMs: nowMs, strings: strings)
     let resetText: String? = window.resetsAt.flatMap { resetsAt in
-      let remaining = resetsAt - Date().timeIntervalSince1970 * 1000.0
+      let remaining = resetsAt - nowMs
       return remaining > 0 ? strings.usageResetIn(strings.usageCountdownText(remainingMs: remaining)) : nil
     }
 
@@ -346,62 +843,114 @@ struct SettingsUsageDetailView: View {
           .extrasFont(14, weight: .semibold, scale: appearanceStore.fontScale)
           .foregroundStyle(barColor)
       }
-      if let resetText {
-        Text(resetText)
-          .extrasFont(12, weight: .regular, scale: appearanceStore.fontScale)
-          .foregroundStyle(FleetPalette.secondary)
-      }
       if let clamped {
-        GeometryReader { geo in
-          ZStack(alignment: .leading) {
-            Capsule()
-              .fill(Color.primary.opacity(0.1))
-            Capsule()
-              .fill(barColor)
-              .frame(width: max(0, geo.size.width * CGFloat(clamped / 100.0)))
+        UsageMeterBar(
+          usedPercent: clamped,
+          barColor: barColor,
+          elapsedMark: elapsedMark,
+          projection: projection
+        )
+      }
+      if riskNote != nil || resetText != nil {
+        HStack(spacing: 8) {
+          if let riskNote {
+            Text(riskNote)
+              .extrasFont(12, weight: .medium, scale: appearanceStore.fontScale)
+              .foregroundStyle(barColor)
+          }
+          Spacer(minLength: 0)
+          if let resetText {
+            Text(resetText)
+              .extrasFont(12, weight: .regular, scale: appearanceStore.fontScale)
+              .foregroundStyle(FleetPalette.secondary)
           }
         }
-        .frame(height: 6)
       }
     }
   }
 
-  private func spendRow(_ spend: SettingsQuotaSpend) -> some View {
-    VStack(alignment: .leading, spacing: 6) {
-      Text(strings.usageSpendLine(spent: spend.spent, budget: spend.budget))
-        .extrasFont(14, weight: .medium, scale: appearanceStore.fontScale)
-        .foregroundStyle(FleetPalette.text)
-      if let pct = spend.usedPercent {
-        let clamped = max(0.0, min(100.0, pct))
-        GeometryReader { geo in
-          ZStack(alignment: .leading) {
-            Capsule().fill(Color.primary.opacity(0.1))
-            Capsule()
-              .fill(pct >= 90 ? FleetPalette.coral : (pct >= 75 ? FleetPalette.warn : FleetPalette.settingsAccent))
-              .frame(width: max(0, geo.size.width * CGFloat(clamped / 100.0)))
-          }
-        }
-        .frame(height: 6)
-      }
-    }
-    .padding(.horizontal, 16)
-    .padding(.vertical, 12)
-  }
+  private func spendRow(_ spend: SettingsQuotaSpend, isAnthropic: Bool) -> some View {
+    let formattedSpent = SettingsQuotaRules.formatUsd(spend.spent, localeIdentifier: localeIdForFormatting)
+    let formattedBudget = spend.budget.map { SettingsQuotaRules.formatUsd($0, localeIdentifier: localeIdForFormatting) }
+    let summaryText = formattedBudget.map { "\(formattedSpent) / \($0)" }
+      ?? (resolvedLanguage == .ko ? "\(formattedSpent) 사용" : "\(formattedSpent) used")
+    let remainingDelta: Double? = {
+      guard let budgetStr = spend.budget,
+            let budgetVal = Double(budgetStr),
+            let spentVal = Double(spend.spent),
+            budgetVal.isFinite, spentVal.isFinite else { return nil }
+      return budgetVal - spentVal
+    }()
+    let barColor = colorForSeverity(SettingsQuotaRules.localPercentSeverity(spend.usedPercent))
 
-  private func creditBalanceRow(_ balance: SettingsQuotaCreditBalance) -> some View {
-    VStack(alignment: .leading, spacing: 2) {
-      Text(balance.unlimited ? strings.usageUnlimitedCredits : strings.usageCreditBalance(balance.balance ?? "0"))
-        .extrasFont(14, weight: .medium, scale: appearanceStore.fontScale)
-        .foregroundStyle(FleetPalette.text)
-      if balance.overageLimitReached {
-        Text(strings.usageOverageReached)
+    return VStack(alignment: .leading, spacing: 6) {
+      HStack {
+        Text(summaryText)
+          .extrasFont(14, weight: .medium, scale: appearanceStore.fontScale)
+          .foregroundStyle(FleetPalette.text)
+        Spacer(minLength: 0)
+        if let pct = spend.usedPercent, pct.isFinite {
+          Text("\(Int(max(0, pct).rounded()))%")
+            .extrasFont(14, weight: .semibold, scale: appearanceStore.fontScale)
+            .foregroundStyle(barColor)
+        }
+      }
+      if let pct = spend.usedPercent, pct.isFinite {
+        UsageMeterBar(
+          usedPercent: pct,
+          barColor: barColor,
+          elapsedMark: nil,
+          projection: nil
+        )
+      }
+      if let remainingDelta {
+        let formattedAbs = SettingsQuotaRules.formatUsd(String(abs(remainingDelta)), localeIdentifier: localeIdForFormatting)
+        Text(remainingDelta < 0 ? strings.usageBudgetOver(formattedAbs) : strings.usageBudgetLeft(formattedAbs))
           .extrasFont(12, weight: .medium, scale: appearanceStore.fontScale)
-          .foregroundStyle(FleetPalette.warn)
+          .foregroundStyle(remainingDelta < 0 ? FleetPalette.coral : FleetPalette.secondary)
       }
     }
-    .frame(maxWidth: .infinity, alignment: .leading)
     .padding(.horizontal, 16)
     .padding(.vertical, 12)
+  }
+
+  @ViewBuilder
+  private func creditsAndBalanceBlock(provider: SettingsQuotaProvider) -> some View {
+    let visibleCredits = (provider.credits?.available ?? 0) > 0 ? provider.credits : nil
+    let balance = provider.creditBalance
+    if visibleCredits != nil || balance != nil {
+      VStack(alignment: .leading, spacing: 6) {
+        HStack(spacing: 8) {
+          if let balance {
+            Text(balance.unlimited ? strings.usageUnlimitedCredits : strings.usageCreditBalance(balance.balance ?? "0"))
+              .extrasFont(12, weight: .semibold, scale: appearanceStore.fontScale)
+              .foregroundStyle(FleetPalette.text)
+              .padding(.horizontal, 9)
+              .padding(.vertical, 4)
+              .background(Color.primary.opacity(0.07), in: Capsule())
+          }
+          if let credits = visibleCredits {
+            Text(strings.usageResetCredits(credits.available))
+              .extrasFont(12, weight: .semibold, scale: appearanceStore.fontScale)
+              .foregroundStyle(FleetPalette.text)
+              .padding(.horizontal, 9)
+              .padding(.vertical, 4)
+              .background(Color.primary.opacity(0.07), in: Capsule())
+          }
+          Spacer(minLength: 0)
+        }
+        if balance?.overageLimitReached == true {
+          Text(strings.usageOverageReached)
+            .extrasFont(12, weight: .medium, scale: appearanceStore.fontScale)
+            .foregroundStyle(FleetPalette.warn)
+        }
+        if let expiry = visibleCredits?.nextExpiresAt, expiry > nowMs {
+          Text(strings.usageResetCreditsExpiry(strings.usageCountdownText(remainingMs: expiry - nowMs)))
+            .extrasFont(12, weight: .regular, scale: appearanceStore.fontScale)
+            .foregroundStyle(FleetPalette.secondary)
+        }
+      }
+    }
   }
 
   private func noteRow(_ text: String) -> some View {
@@ -419,7 +968,7 @@ struct SettingsUsageDetailView: View {
 
   private func providerStatusMessage(_ provider: SettingsQuotaProvider) -> String {
     if provider.id == "antigravity" && provider.status == "not_connected" {
-      return strings.usageAntigravityUnqueried
+      return strings.usageAntigravityAutoNote
     }
     let message = provider.message?.trimmingCharacters(in: .whitespacesAndNewlines)
     if let message, isUsageCode(message) { return strings.usageUnavailable }
@@ -432,14 +981,12 @@ struct SettingsUsageDetailView: View {
     }
   }
 
-  private func severityColor(window: SettingsQuotaWindow, clamped: Double?) -> Color {
-    if window.pressure == "critical" { return FleetPalette.coral }
-    if window.pressure == "elevated" { return FleetPalette.warn }
-    if let clamped {
-      if clamped >= 90 { return FleetPalette.coral }
-      if clamped >= 75 { return FleetPalette.warn }
+  private func colorForSeverity(_ severity: SettingsQuotaSeverity) -> Color {
+    switch severity {
+    case .critical: return FleetPalette.coral
+    case .warning: return FleetPalette.warn
+    case .normal: return FleetPalette.aurora
     }
-    return FleetPalette.aurora
   }
 
   private func statusCard(_ text: String) -> some View {
@@ -474,11 +1021,28 @@ struct SettingsModelsDetailView: View {
   @ObservedObject var displayStore: DisplaySettingsStore
   let deviceLocaleIdentifier: String
 
+  private enum ActiveSubSheet: String, Identifiable {
+    case catalog
+    case providers
+    case runtimes
+    case compact
+
+    var id: String { rawValue }
+  }
+
+  private struct PoolDisplayEntry: Identifiable {
+    let entry: SettingsModelPoolEntry
+    let resting: Bool
+    var id: String { entry.id }
+  }
+
   private struct PoolDisplayGroup: Identifiable {
     let id: String
-    let entries: [SettingsModelPoolEntry]
+    let entries: [PoolDisplayEntry]
     let waiting: Bool
   }
+
+  @State private var activeSubSheet: ActiveSubSheet?
 
   private var strings: SettingsStrings {
     SettingsStrings(language: displayStore.resolvedLanguage(deviceLocaleIdentifier: deviceLocaleIdentifier))
@@ -490,45 +1054,26 @@ struct SettingsModelsDetailView: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 16) {
-      HStack(spacing: 8) {
-        if extrasStore.agentSettingsSaving {
-          HStack(spacing: 6) {
-            ProgressView().controlSize(.small)
-            Text(strings.saving)
-              .extrasFont(13, weight: .medium, scale: appearanceStore.fontScale)
-              .foregroundStyle(FleetPalette.secondary)
-          }
-        }
-        Spacer(minLength: 0)
-        Button {
-          Task {
-            async let settings: Void = extrasStore.loadAgentSettings(force: true)
-            async let quota: Void = extrasStore.loadQuotaSummary(force: true)
-            _ = await (settings, quota)
-          }
-        } label: {
-          HStack(spacing: 6) {
-            if extrasStore.agentSettingsLoading {
-              ProgressView().controlSize(.small)
-            } else {
-              Image(systemName: "arrow.clockwise")
-                .font(.system(size: 13, weight: .semibold))
-            }
-            Text(extrasStore.agentSettingsLoading ? strings.usageRefreshing : strings.usageRefresh)
-              .extrasFont(13, weight: .semibold, scale: appearanceStore.fontScale)
-          }
-          .padding(.horizontal, 12)
-          .padding(.vertical, 7)
-          .background(FleetPalette.panel, in: Capsule())
-        }
-        .buttonStyle(.plain)
-        .disabled(isBusy)
+      headerBar
+
+      if !extrasStore.canWrite {
+        readOnlyBanner
       }
 
       Text(strings.modelsPoolLede)
         .extrasFont(13, weight: .regular, scale: appearanceStore.fontScale)
         .foregroundStyle(FleetPalette.secondary)
         .padding(.horizontal, 4)
+
+      if let undo = extrasStore.pendingPoolUndo {
+        ModelsUndoBannerView(
+          undo: undo,
+          fontScale: appearanceStore.fontScale,
+          strings: strings,
+          onUndo: { Task { await extrasStore.undoRemoveModelFromPool() } },
+          onDismiss: { extrasStore.dismissPoolUndo() }
+        )
+      }
 
       if let error = extrasStore.agentSettingsError {
         HStack(spacing: 12) {
@@ -556,6 +1101,8 @@ struct SettingsModelsDetailView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(16)
         }
+      } else if !extrasStore.modelGroups.isEmpty {
+        rosterFallbackContent
       } else if extrasStore.agentSettingsError == nil {
         ExtrasCardGroup {
           Text(strings.modelsUnavailable)
@@ -566,11 +1113,126 @@ struct SettingsModelsDetailView: View {
         }
       }
     }
+    .sheet(item: $activeSubSheet) { sheet in
+      Group {
+        switch sheet {
+        case .catalog:
+          SettingsModelsCatalogSheet(
+            extrasStore: extrasStore,
+            appearanceStore: appearanceStore,
+            displayStore: displayStore,
+            deviceLocaleIdentifier: deviceLocaleIdentifier
+          )
+        case .providers:
+          SettingsProviderConnectionsSheet(
+            extrasStore: extrasStore,
+            appearanceStore: appearanceStore,
+            displayStore: displayStore,
+            deviceLocaleIdentifier: deviceLocaleIdentifier
+          )
+        case .runtimes:
+          SettingsCliRuntimesSheet(
+            extrasStore: extrasStore,
+            appearanceStore: appearanceStore,
+            displayStore: displayStore,
+            deviceLocaleIdentifier: deviceLocaleIdentifier
+          )
+        case .compact:
+          SettingsCompactTimingSheet(
+            extrasStore: extrasStore,
+            appearanceStore: appearanceStore,
+            displayStore: displayStore,
+            deviceLocaleIdentifier: deviceLocaleIdentifier
+          )
+        }
+      }
+      .fleetSettingsAppearance(appearanceStore)
+      .presentationDragIndicator(.visible)
+    }
+    .onAppear {
+      extrasStore.setModelsScreenActive(true)
+    }
+    .onDisappear {
+      extrasStore.setModelsScreenActive(false)
+    }
     .task(id: extrasStore.sessionEpoch) {
       async let settings: Void = extrasStore.loadAgentSettings(force: false)
       async let quota: Void = extrasStore.loadQuotaSummary(force: false)
-      _ = await (settings, quota)
+      async let roster: Void = extrasStore.loadModelRoster(force: false)
+      async let auth: Void = extrasStore.loadModelAuth(force: false)
+      _ = await (settings, quota, roster, auth)
     }
+  }
+
+  private var headerBar: some View {
+    let summaryText: String? = {
+      guard let settings = extrasStore.agentSettings else { return nil }
+      let groups = buildPoolGroups(settings: settings, providerByModel: settings.catalogProviderByModelId)
+      let poolCount = groups.reduce(0) { $0 + $1.entries.count }
+      let usableCount = groups.reduce(0) { total, group in
+        guard !group.waiting else { return total }
+        return total + group.entries.filter { !$0.resting }.count
+      }
+      return strings.modelsHeaderSummary(pool: poolCount, usable: usableCount)
+    }()
+
+    return HStack(spacing: 8) {
+      if extrasStore.agentSettingsSaving {
+        HStack(spacing: 6) {
+          ProgressView().controlSize(.small)
+          Text(strings.saving)
+            .extrasFont(13, weight: .medium, scale: appearanceStore.fontScale)
+            .foregroundStyle(FleetPalette.secondary)
+        }
+      } else if let summaryText {
+        Text(summaryText)
+          .extrasFont(13, weight: .semibold, scale: appearanceStore.fontScale)
+          .foregroundStyle(FleetPalette.secondary)
+          .padding(.horizontal, 10)
+          .padding(.vertical, 5)
+          .background(FleetPalette.panel, in: Capsule())
+      }
+      Spacer(minLength: 0)
+      Button {
+        Task {
+          async let settings: Void = extrasStore.loadAgentSettings(force: true)
+          async let quota: Void = extrasStore.loadQuotaSummary(force: true)
+          async let roster: Void = extrasStore.loadModelRoster(force: true)
+          async let auth: Void = extrasStore.loadModelAuth(force: true)
+          _ = await (settings, quota, roster, auth)
+        }
+      } label: {
+        HStack(spacing: 6) {
+          if extrasStore.agentSettingsLoading {
+            ProgressView().controlSize(.small)
+          } else {
+            Image(systemName: "arrow.clockwise")
+              .font(.system(size: 13, weight: .semibold))
+          }
+          Text(extrasStore.agentSettingsLoading ? strings.usageRefreshing : strings.usageRefresh)
+            .extrasFont(13, weight: .semibold, scale: appearanceStore.fontScale)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
+        .background(FleetPalette.panel, in: Capsule())
+      }
+      .buttonStyle(.plain)
+      .disabled(isBusy || !extrasStore.canWrite)
+    }
+  }
+
+  private var readOnlyBanner: some View {
+    HStack(spacing: 8) {
+      Image(systemName: "lock.fill")
+        .font(.system(size: 13, weight: .semibold))
+        .foregroundStyle(FleetPalette.secondary)
+      Text(strings.modelsReadOnlyBanner)
+        .extrasFont(13, weight: .medium, scale: appearanceStore.fontScale)
+        .foregroundStyle(FleetPalette.secondary)
+      Spacer(minLength: 0)
+    }
+    .padding(12)
+    .background(FleetPalette.panel, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
   }
 
   @ViewBuilder
@@ -583,25 +1245,33 @@ struct SettingsModelsDetailView: View {
     let waitingProviderNames = waitingGroups.map { strings.providerDisplayName($0.id) }
     let poolProviderIds = Set(poolGroups.map(\.id))
     let activePriority = settings.modelPool.providerPriority.filter { poolProviderIds.contains($0) }
-    let enabledIds = Set(settings.modelPool.models.map(\.id))
 
     if waitingCount > 0 {
-      HStack(spacing: 8) {
-        Image(systemName: "exclamationmark.triangle.fill")
-          .font(.system(size: 13, weight: .semibold))
-          .foregroundStyle(FleetPalette.warn)
-        Text(strings.modelsPoolWaitingBanner(count: waitingCount, providers: waitingProviderNames))
-          .extrasFont(13, weight: .medium, scale: appearanceStore.fontScale)
-          .foregroundStyle(FleetPalette.text)
-        Spacer(minLength: 0)
+      Button {
+        activeSubSheet = .providers
+      } label: {
+        HStack(spacing: 8) {
+          Image(systemName: "exclamationmark.triangle.fill")
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(FleetPalette.warn)
+          Text(strings.modelsPoolWaitingBanner(count: waitingCount, providers: waitingProviderNames))
+            .extrasFont(13, weight: .medium, scale: appearanceStore.fontScale)
+            .foregroundStyle(FleetPalette.text)
+            .multilineTextAlignment(.leading)
+          Spacer(minLength: 0)
+          Image(systemName: "chevron.forward")
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(FleetPalette.secondary)
+        }
+        .padding(12)
+        .background(FleetPalette.warn.opacity(0.12), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
       }
-      .padding(12)
-      .background(FleetPalette.warn.opacity(0.12), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+      .buttonStyle(.plain)
     }
 
-    // Section 1: Routing Pool
+    // Section 1: Routing Pool (primary surface)
     VStack(alignment: .leading, spacing: 10) {
-      HStack(alignment: .firstTextBaseline, spacing: 8) {
+      HStack(alignment: .center, spacing: 8) {
         Text(strings.modelsPoolHead)
           .extrasFont(15, weight: .semibold, scale: appearanceStore.fontScale)
           .foregroundStyle(FleetPalette.text)
@@ -612,6 +1282,17 @@ struct SettingsModelsDetailView: View {
           .padding(.vertical, 2)
           .background(Color.primary.opacity(0.06), in: Capsule())
         Spacer(minLength: 0)
+        Button {
+          activeSubSheet = .catalog
+        } label: {
+          Text(strings.modelsPoolAddButton)
+            .extrasFont(12, weight: .semibold, scale: appearanceStore.fontScale)
+            .foregroundStyle(FleetPalette.settingsAccent)
+            .padding(.horizontal, 11)
+            .padding(.vertical, 5)
+            .background(FleetPalette.settingsAccent.opacity(0.14), in: Capsule())
+        }
+        .buttonStyle(.plain)
       }
       .padding(.horizontal, 4)
 
@@ -627,7 +1308,7 @@ struct SettingsModelsDetailView: View {
 
       if poolGroups.isEmpty {
         ExtrasCardGroup {
-          VStack(alignment: .leading, spacing: 4) {
+          VStack(alignment: .leading, spacing: 8) {
             Text(strings.modelsPoolEmptyTitle)
               .extrasFont(15, weight: .semibold, scale: appearanceStore.fontScale)
               .foregroundStyle(FleetPalette.text)
@@ -653,29 +1334,124 @@ struct SettingsModelsDetailView: View {
       }
     }
 
-    // Section 2: Add Models Catalog
-    let visibleProviders = settings.catalogProviders.filter { provider in
-      !provider.models.isEmpty && isProviderVisible(provider.id, login: settings.modelLogin)
+    // Section 2: Progressive sub-screens (one decision per screen)
+    subScreenNavigationCard(settings: settings)
+  }
+
+  private func subScreenNavigationCard(settings: SettingsAgentSettings) -> some View {
+    let availableModelsCount = settings.catalogProviders
+      .filter { isProviderVisible($0.id, login: settings.modelLogin) }
+      .reduce(0) { $0 + $1.models.count }
+    let connectedProvidersCount = settings.catalogProviders
+      .filter { isProviderVisible($0.id, login: settings.modelLogin) }
+      .count
+    let totalProvidersCount = max(settings.catalogProviders.count, 4)
+    let runtimesSummary: String? = extrasStore.cliRuntimes.map { snapshot in
+      let installed = snapshot.runtimes.filter { $0.status != "missing" }.count
+      return "\(installed)/\(snapshot.runtimes.count)"
     }
 
-    VStack(alignment: .leading, spacing: 10) {
-      Text(strings.modelsPoolAddHead)
-        .extrasFont(15, weight: .semibold, scale: appearanceStore.fontScale)
-        .foregroundStyle(FleetPalette.text)
-        .padding(.horizontal, 4)
-        .padding(.top, 4)
+    return ExtrasCardGroup {
+      subScreenRow(
+        icon: "plus.circle",
+        title: strings.modelsPoolAddHead,
+        trailing: strings.modelsCountLabel(availableModelsCount)
+      ) {
+        activeSubSheet = .catalog
+      }
+      extrasDivider
+      subScreenRow(
+        icon: "key.fill",
+        title: strings.modelsProvidersTitle,
+        trailing: strings.modelsProvidersConnectedCount(connected: connectedProvidersCount, total: totalProvidersCount)
+      ) {
+        activeSubSheet = .providers
+      }
+      extrasDivider
+      subScreenRow(
+        icon: "terminal",
+        title: strings.modelsRuntimesTitle,
+        trailing: runtimesSummary
+      ) {
+        activeSubSheet = .runtimes
+      }
+      extrasDivider
+      subScreenRow(
+        icon: "slider.horizontal.3",
+        title: strings.modelsCompactTitle,
+        trailing: strings.modelsCompactSummaryLabel(settings.compactCeiling)
+      ) {
+        activeSubSheet = .compact
+      }
+    }
+  }
 
-      if visibleProviders.isEmpty {
-        ExtrasCardGroup {
-          Text(strings.modelsEmpty)
-            .extrasFont(15, weight: .regular, scale: appearanceStore.fontScale)
+  private func subScreenRow(
+    icon: String,
+    title: String,
+    trailing: String?,
+    action: @escaping () -> Void
+  ) -> some View {
+    Button(action: action) {
+      HStack(spacing: 12) {
+        Image(systemName: icon)
+          .font(.system(size: 16, weight: .medium))
+          .foregroundStyle(FleetPalette.settingsAccent)
+          .frame(width: 24, height: 24)
+        Text(title)
+          .extrasFont(15, weight: .medium, scale: appearanceStore.fontScale)
+          .foregroundStyle(FleetPalette.text)
+        Spacer(minLength: 8)
+        if let trailing {
+          Text(trailing)
+            .extrasFont(13, weight: .regular, scale: appearanceStore.fontScale)
             .foregroundStyle(FleetPalette.secondary)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(16)
         }
-      } else {
-        ForEach(visibleProviders) { provider in
-          catalogProviderSection(provider: provider, enabledIds: enabledIds)
+        Image(systemName: "chevron.forward")
+          .font(.system(size: 12, weight: .semibold))
+          .foregroundStyle(FleetPalette.tertiary)
+      }
+      .padding(.horizontal, 16)
+      .padding(.vertical, 13)
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+  }
+
+  private var rosterFallbackContent: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      Text(strings.modelsRosterFallbackNotice)
+        .extrasFont(13, weight: .regular, scale: appearanceStore.fontScale)
+        .foregroundStyle(FleetPalette.secondary)
+        .padding(.horizontal, 4)
+
+      ForEach(extrasStore.modelGroups) { group in
+        VStack(alignment: .leading, spacing: 6) {
+          Text(group.label)
+            .extrasFont(13, weight: .semibold, scale: appearanceStore.fontScale)
+            .foregroundStyle(FleetPalette.secondary)
+            .padding(.horizontal, 4)
+          ExtrasCardGroup {
+            ForEach(Array(group.rows.enumerated()), id: \.element.id) { index, row in
+              if index > 0 { extrasDivider }
+              HStack(spacing: 8) {
+                Text(row.label)
+                  .extrasFont(15, weight: .medium, scale: appearanceStore.fontScale)
+                  .foregroundStyle(FleetPalette.text)
+                Spacer(minLength: 0)
+                if let ctx = row.contextWindow, ctx > 0 {
+                  Text(ModelsBadgeHelper.formatContextWindow(ctx))
+                    .extrasFont(11, weight: .semibold, scale: appearanceStore.fontScale)
+                    .foregroundStyle(FleetPalette.secondary)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
+                    .background(Color.primary.opacity(0.06), in: Capsule())
+                }
+              }
+              .padding(.horizontal, 16)
+              .padding(.vertical, 12)
+            }
+          }
         }
       }
     }
@@ -687,7 +1463,11 @@ struct SettingsModelsDetailView: View {
     catalogMap: [String: SettingsModelCatalogModel]
   ) -> some View {
     let isPinned = priorityIndex != nil
-    let quotaBadge = providerQuotaBadge(providerId: group.id)
+    let quotaBadge = ModelsBadgeHelper.providerQuotaBadge(
+      providerId: group.id,
+      quotaSummary: extrasStore.quotaSummary,
+      strings: strings
+    )
 
     return VStack(alignment: .leading, spacing: 6) {
       HStack(spacing: 8) {
@@ -726,19 +1506,20 @@ struct SettingsModelsDetailView: View {
           )
         }
         .buttonStyle(.plain)
-        .disabled(extrasStore.agentSettingsSaving)
+        .disabled(!extrasStore.canWrite || extrasStore.agentSettingsSaving)
         .accessibilityLabel("\(strings.providerDisplayName(group.id)), \(strings.modelsPoolPin)")
         .accessibilityValue(priorityIndex.map { "\($0 + 1)" } ?? "")
       }
       .padding(.horizontal, 4)
 
       ExtrasCardGroup {
-        ForEach(Array(group.entries.enumerated()), id: \.element.id) { index, entry in
+        ForEach(Array(group.entries.enumerated()), id: \.element.id) { index, item in
           if index > 0 { extrasDivider }
           poolEntryRow(
-            entry: entry,
-            catalogModel: catalogMap[entry.id],
+            entry: item.entry,
+            catalogModel: catalogMap[item.entry.id],
             waiting: group.waiting,
+            resting: item.resting,
             canMoveUp: index > 0,
             canMoveDown: index < group.entries.count - 1
           )
@@ -751,6 +1532,7 @@ struct SettingsModelsDetailView: View {
     entry: SettingsModelPoolEntry,
     catalogModel: SettingsModelCatalogModel?,
     waiting: Bool,
+    resting: Bool,
     canMoveUp: Bool,
     canMoveDown: Bool
   ) -> some View {
@@ -758,6 +1540,7 @@ struct SettingsModelsDetailView: View {
     let ladder = catalogModel?.effortLevels ?? []
     let exposed = Set(entry.efforts ?? ladder)
     let supportedSpeeds = catalogModel?.supportedSpeeds ?? [.standard]
+    let writeDisabled = !extrasStore.canWrite || extrasStore.agentSettingsSaving
 
     return VStack(alignment: .leading, spacing: 10) {
       HStack(spacing: 8) {
@@ -767,7 +1550,7 @@ struct SettingsModelsDetailView: View {
               .extrasFont(15, weight: .semibold, scale: appearanceStore.fontScale)
               .foregroundStyle(FleetPalette.text)
             if let ctx = catalogModel?.contextWindow, ctx > 0 {
-              Text(Self.formatContextWindow(ctx))
+              Text(ModelsBadgeHelper.formatContextWindow(ctx))
                 .extrasFont(11, weight: .semibold, scale: appearanceStore.fontScale)
                 .foregroundStyle(FleetPalette.secondary)
                 .padding(.horizontal, 7)
@@ -779,6 +1562,10 @@ struct SettingsModelsDetailView: View {
             Text(strings.modelsPoolStateWaiting)
               .extrasFont(11, weight: .semibold, scale: appearanceStore.fontScale)
               .foregroundStyle(FleetPalette.warn)
+          } else if resting {
+            Text(strings.modelsPoolStateResting)
+              .extrasFont(11, weight: .semibold, scale: appearanceStore.fontScale)
+              .foregroundStyle(FleetPalette.coral)
           }
         }
         Spacer(minLength: 0)
@@ -794,7 +1581,7 @@ struct SettingsModelsDetailView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .disabled(!canMoveUp || extrasStore.agentSettingsSaving)
+            .disabled(!canMoveUp || writeDisabled)
             .accessibilityLabel("\(displayName) \(strings.modelsPoolMoveUp)")
 
             Button {
@@ -807,7 +1594,7 @@ struct SettingsModelsDetailView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .disabled(!canMoveDown || extrasStore.agentSettingsSaving)
+            .disabled(!canMoveDown || writeDisabled)
             .accessibilityLabel("\(displayName) \(strings.modelsPoolMoveDown)")
           }
         }
@@ -821,7 +1608,7 @@ struct SettingsModelsDetailView: View {
             .background(Color.primary.opacity(0.06), in: Circle())
         }
         .buttonStyle(.plain)
-        .disabled(extrasStore.agentSettingsSaving)
+        .disabled(writeDisabled)
         .accessibilityLabel("\(displayName) \(strings.modelsPoolRemove)")
       }
 
@@ -862,7 +1649,7 @@ struct SettingsModelsDetailView: View {
                       )
                   }
                   .buttonStyle(.plain)
-                  .disabled(extrasStore.agentSettingsSaving)
+                  .disabled(writeDisabled)
                   .accessibilityLabel("\(displayName) \(level.uppercased())")
                   .accessibilityAddTraits(isOn ? .isSelected : [])
                 }
@@ -899,7 +1686,7 @@ struct SettingsModelsDetailView: View {
                   )
               }
               .buttonStyle(.plain)
-              .disabled(extrasStore.agentSettingsSaving)
+              .disabled(writeDisabled)
               .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
           }
@@ -909,90 +1696,6 @@ struct SettingsModelsDetailView: View {
     }
     .padding(.horizontal, 16)
     .padding(.vertical, 12)
-  }
-
-  private func catalogProviderSection(
-    provider: SettingsModelCatalogProvider,
-    enabledIds: Set<String>
-  ) -> some View {
-    let quotaBadge = providerQuotaBadge(providerId: provider.id)
-
-    return VStack(alignment: .leading, spacing: 6) {
-      HStack(spacing: 8) {
-        Text(strings.providerDisplayName(provider.id))
-          .extrasFont(13, weight: .semibold, scale: appearanceStore.fontScale)
-          .foregroundStyle(FleetPalette.secondary)
-        if let quotaBadge {
-          Text(quotaBadge.text)
-            .extrasFont(11, weight: .semibold, scale: appearanceStore.fontScale)
-            .foregroundStyle(quotaBadge.color)
-            .padding(.horizontal, 7)
-            .padding(.vertical, 2)
-            .background(quotaBadge.color.opacity(0.12), in: Capsule())
-        }
-        Spacer(minLength: 0)
-        Text(strings.modelsCountLabel(provider.models.count))
-          .extrasFont(12, weight: .medium, scale: appearanceStore.fontScale)
-          .foregroundStyle(FleetPalette.secondary)
-      }
-      .padding(.horizontal, 4)
-
-      ExtrasCardGroup {
-        ForEach(Array(provider.models.enumerated()), id: \.element.id) { index, model in
-          if index > 0 { extrasDivider }
-          let isInPool = enabledIds.contains(model.id)
-          Button {
-            Task {
-              if isInPool {
-                await extrasStore.removeModelFromPool(modelId: model.id)
-              } else {
-                await extrasStore.addModelToPool(model)
-              }
-            }
-          } label: {
-            HStack(spacing: 12) {
-              VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
-                  Text(model.name)
-                    .extrasFont(15, weight: .medium, scale: appearanceStore.fontScale)
-                    .foregroundStyle(FleetPalette.text)
-                  if let ctx = model.contextWindow, ctx > 0 {
-                    Text(Self.formatContextWindow(ctx))
-                      .extrasFont(11, weight: .semibold, scale: appearanceStore.fontScale)
-                      .foregroundStyle(FleetPalette.secondary)
-                      .padding(.horizontal, 7)
-                      .padding(.vertical, 2)
-                      .background(Color.primary.opacity(0.06), in: Capsule())
-                  }
-                }
-                if let desc = model.description, !desc.isEmpty {
-                  Text(desc)
-                    .extrasFont(12, weight: .regular, scale: appearanceStore.fontScale)
-                    .foregroundStyle(FleetPalette.secondary)
-                    .lineLimit(2)
-                    .multilineTextAlignment(.leading)
-                }
-              }
-              Spacer(minLength: 0)
-              Text(isInPool ? strings.modelsPoolAddedButton : strings.modelsPoolAddButton)
-                .extrasFont(12, weight: .semibold, scale: appearanceStore.fontScale)
-                .foregroundStyle(isInPool ? .secondary : FleetPalette.settingsAccent)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .background(
-                  isInPool ? Color.primary.opacity(0.06) : FleetPalette.settingsAccent.opacity(0.14),
-                  in: Capsule()
-                )
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
-            .contentShape(Rectangle())
-          }
-          .buttonStyle(.plain)
-          .disabled(extrasStore.agentSettingsSaving)
-        }
-      }
-    }
   }
 
   private func buildPoolGroups(
@@ -1023,27 +1726,19 @@ struct SettingsModelsDetailView: View {
     return sortedProviders.compactMap { providerId in
       guard let entries = grouped[providerId], !entries.isEmpty else { return nil }
       let visible = isProviderVisible(providerId, login: settings.modelLogin)
-      return PoolDisplayGroup(id: providerId, entries: entries, waiting: !visible)
+      let providerQuota = extrasStore.quotaSummary?.providers.first(where: { $0.id == providerId })
+      let displayEntries = entries.map { entry in
+        let scopes = SettingsQuotaRules.quotaScopes(forModelId: entry.id, in: extrasStore.modelGroups)
+        let resting = visible && SettingsQuotaRules.isModelResting(provider: providerQuota, quotaScopes: scopes)
+        return PoolDisplayEntry(entry: entry, resting: resting)
+      }
+      return PoolDisplayGroup(id: providerId, entries: displayEntries, waiting: !visible)
     }
   }
 
   private func isProviderVisible(_ providerId: String, login: [String: String?]) -> Bool {
     let status = login[providerId] ?? nil
     return SettingsRoutingPoolRules.isProviderVisible(status: status, provider: providerId)
-  }
-
-  private func providerQuotaBadge(providerId: String) -> (text: String, color: Color)? {
-    guard let provider = extrasStore.quotaSummary?.providers.first(where: { $0.id == providerId }),
-          provider.hasReadableWindows else {
-      return nil
-    }
-    if provider.windows.contains(where: { $0.pressure == "critical" || ($0.usedPercent ?? 0) >= 95 }) {
-      return (strings.modelsPoolStateResting, FleetPalette.coral)
-    }
-    guard let maxUsed = provider.windows.compactMap(\.usedPercent).max() else { return nil }
-    let rounded = Int(max(0, min(100, maxUsed)).rounded())
-    let color: Color = rounded >= 90 ? FleetPalette.coral : (rounded >= 75 ? FleetPalette.warn : .secondary)
-    return (strings.usageUsedPercent(rounded), color)
   }
 
   private static func effortChipLabel(_ level: String) -> String {
@@ -1053,12 +1748,9 @@ struct SettingsModelsDetailView: View {
     case "high": return "HIGH"
     case "xhigh": return "XHIGH"
     case "max": return "MAX"
+    case "persistent": return "PERSISTENT"
     default: return level.uppercased()
     }
-  }
-
-  private static func formatContextWindow(_ tokens: Int) -> String {
-    tokens >= 1_000_000 ? "\(tokens / 1_000_000)M" : "\(Int((Double(tokens) / 1000.0).rounded()))K"
   }
 }
 

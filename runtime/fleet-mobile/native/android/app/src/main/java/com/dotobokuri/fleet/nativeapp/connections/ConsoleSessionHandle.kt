@@ -19,6 +19,7 @@ import com.dotobokuri.fleet.nativeapp.data.SavedConsole
 import com.dotobokuri.fleet.nativeapp.mongle.MongleSpec
 import com.dotobokuri.fleet.nativeapp.openui.MarkdownImageLoader
 import com.dotobokuri.fleet.nativeapp.openui.MarkdownImagePolicy
+import com.dotobokuri.fleet.nativeapp.settings.SettingsProviderRequest
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -31,18 +32,22 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
-internal enum class ConsoleReadRoute(val path: String) {
+/** Reads that wait for providers or a CLI outlast the default timeout. */
+private const val PROVIDER_READ_TIMEOUT_MS = 45_000
+
+internal enum class ConsoleReadRoute(val path: String, val readTimeoutMs: Int? = null) {
   ADMIRAL_STYLE("/api/v1/admiral/style"),
   STATUS("/api/v1/status"),
-  QUOTA("/api/v1/quota/summary"),
-  REFRESHED_QUOTA("/api/v1/quota/summary?force=1"),
+  QUOTA("/api/v1/quota/summary", PROVIDER_READ_TIMEOUT_MS),
+  CACHED_QUOTA("/api/v1/quota/summary?stale=1", PROVIDER_READ_TIMEOUT_MS),
+  REFRESHED_QUOTA("/api/v1/quota/summary?force=1", PROVIDER_READ_TIMEOUT_MS),
   LAUNCH_MODELS("/api/v1/models/roster?target=launch"),
   AGENT_MODELS("/api/v1/models/roster?target=agent"),
   KOREAN_NOTES("/api/v1/updates/release-notes?locale=ko"),
   ENGLISH_NOTES("/api/v1/updates/release-notes?locale=en"),
 }
 
-enum class ConsoleRoute(internal val path: String) {
+enum class ConsoleRoute(internal val path: String, internal val readTimeoutMs: Int? = null) {
   ADMIRAL_ANSWER_ASK("/api/v1/admiral/answer-ask"),
   ADMIRAL_REPORT_LEVEL("/api/v1/admiral/report-level"),
   ADMIRAL_COORDINATES("/api/v1/admiral/coordinates"),
@@ -114,8 +119,8 @@ enum class ConsoleRoute(internal val path: String) {
   FOLLOWUP_ADOPT("/api/v1/objectives/followup/adopt"),
   FOLLOWUP_DISCARD("/api/v1/objectives/followup/discard"),
   FOLLOWUP_RETRY("/api/v1/objectives/followup/retry"),
-  QUOTA_ANTIGRAVITY_REFRESH("/api/v1/quota/antigravity/refresh"),
-  QUOTA_CODEX_SELECT("/api/v1/quota/codex/select"),
+  QUOTA_ANTIGRAVITY_REFRESH("/api/v1/quota/antigravity/refresh", PROVIDER_READ_TIMEOUT_MS),
+  QUOTA_CODEX_SELECT("/api/v1/quota/codex/select", PROVIDER_READ_TIMEOUT_MS),
   UPDATES_CHECK("/api/v1/updates/check"),
   COMMODORE_STATE("/api/v1/commodore/state"),
   COMMODORE_ASK_ANSWER("/api/v1/commodore/ask/answer"),
@@ -296,6 +301,15 @@ class ConsoleSessionHandle internal constructor(
 
   internal suspend fun readQuotaSummary(force: Boolean = false) =
     consoleRead(if (force) ConsoleReadRoute.REFRESHED_QUOTA else ConsoleReadRoute.QUOTA)
+
+  internal suspend fun readCachedQuotaSummary() = consoleRead(ConsoleReadRoute.CACHED_QUOTA)
+
+  internal suspend fun sendProviderRequest(call: SettingsProviderRequest): ConsoleJSONResponse {
+    lifetime.checkValid()
+    if (accessGrade != ConsoleEntry.ACCESS_FULL) throw FleetException(FleetErrorCode.ACCESS_DENIED)
+    val pinned = client as? FleetRemoteClient ?: throw FleetException(FleetErrorCode.INVALID_RESPONSE)
+    return perform { request -> pinned.providerRequest(target, credentials, call, request) }
+  }
 
   internal suspend fun readModelRoster(target: String = "launch") =
     consoleRead(if (target == "agent") ConsoleReadRoute.AGENT_MODELS else ConsoleReadRoute.LAUNCH_MODELS)

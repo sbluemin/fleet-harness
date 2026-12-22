@@ -137,6 +137,7 @@ class FleetViewModel(application: Application) : AndroidViewModel(application) {
   private var observedSettingsSession: ConsoleSessionHandle? = null
   private var detachSettingsSessionInvalidate: (() -> Unit)? = null
   private var detachSettingsAdmiralWatch: (() -> Unit)? = null
+  private var detachSettingsModelsWatch: (() -> Unit)? = null
   private var settingsRegistrationVersion: Long = 0L
 
   private val mobileAppVersion: String? = runCatching {
@@ -198,6 +199,8 @@ class FleetViewModel(application: Application) : AndroidViewModel(application) {
       detachSettingsSessionInvalidate = null
       detachSettingsAdmiralWatch?.invoke()
       detachSettingsAdmiralWatch = null
+      detachSettingsModelsWatch?.invoke()
+      detachSettingsModelsWatch = null
       boundSettingsHandles.clear()
       observedSettingsSession = session
       if (session != null) {
@@ -207,6 +210,13 @@ class FleetViewModel(application: Application) : AndroidViewModel(application) {
           onSessionInvalidated(session)
         }
         if (session.accessGrade == ConsoleEntry.ACCESS_FULL) {
+          detachSettingsModelsWatch = session.conversationEvents?.watchModels { signal ->
+            viewModelScope.launch {
+              if (observedSettingsSession === session && session.isValid) {
+                settingsCoordinator.extrasController?.onModelsSignal(signal)
+              }
+            }
+          }
           detachSettingsAdmiralWatch = session.conversationEvents?.watchAdmiral { frame ->
             when {
               frame == null -> {
@@ -267,6 +277,8 @@ class FleetViewModel(application: Application) : AndroidViewModel(application) {
     if (observedSettingsSession === session) {
       detachSettingsAdmiralWatch?.invoke()
       detachSettingsAdmiralWatch = null
+      detachSettingsModelsWatch?.invoke()
+      detachSettingsModelsWatch = null
       val ownerContext = buildMobileDisplayOwnerContext(
         homeRegistration = HomeRegistrationState.NoHomeRegistered,
         activeHandle = session,
@@ -347,6 +359,8 @@ class FleetViewModel(application: Application) : AndroidViewModel(application) {
     detachSettingsSessionInvalidate = null
     detachSettingsAdmiralWatch?.invoke()
     detachSettingsAdmiralWatch = null
+    detachSettingsModelsWatch?.invoke()
+    detachSettingsModelsWatch = null
     boundSettingsHandles.clear()
     observedSettingsSession = null
     settingsCoordinator.syncOwnerContext(

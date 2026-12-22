@@ -8,6 +8,7 @@ import com.dotobokuri.fleet.nativeapp.handoff.ObjectiveHandoffController
 import com.dotobokuri.fleet.nativeapp.presence.PresenceDeviceListTracker
 import com.dotobokuri.fleet.nativeapp.presence.PresenceDevicesPayload
 import com.dotobokuri.fleet.nativeapp.presence.PresenceParseResult
+import com.dotobokuri.fleet.nativeapp.settings.SettingsModelsSignal
 import com.dotobokuri.fleet.nativeapp.taskforce.TaskForceEvent
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -147,6 +148,21 @@ internal class CommodoreEventHub(
     }
   }
 
+  // Provider sign-ins, models and CLI versions. A passive registration, like the others.
+  private val modelsObservers = mutableSetOf<(SettingsModelsSignal) -> Unit>()
+
+  fun watchModels(receive: (SettingsModelsSignal) -> Unit): () -> Unit {
+    if (!valid) return {}
+    modelsObservers.add(receive)
+    return { modelsObservers.remove(receive) }
+  }
+
+  private fun notifyModels(signal: SettingsModelsSignal) {
+    for (receive in modelsObservers.toList()) {
+      if (valid && receive in modelsObservers) receive(signal)
+    }
+  }
+
   private val subscribers = mutableSetOf<Subscriber>()
   private val attentionSubscribers = mutableSetOf<(AttentionHubSignal) -> Unit>()
   private val leases = mutableSetOf<Any>()
@@ -200,7 +216,9 @@ internal class CommodoreEventHub(
                   notifyRooms()
                   if (isReady) notifyAdmiral()
                   if (isReady) notifyArchive(ArchiveSocketSignal.Reconnected)
+                  if (isReady) notifyModels(SettingsModelsSignal.RECONNECTED)
                 }
+                is ModelsFrame -> if (isReady) notifyModels(frame.signal)
                 is ArchiveFrame -> if (isReady) notifyArchive(frame.signal)
                 is AdmiralFrame -> if (isReady) notifyAdmiral(frame)
                 is TaskForceFrame -> if (isReady) notifyRooms(frame)
@@ -433,6 +451,7 @@ internal class CommodoreEventHub(
     roomObservers.clear()
     admiralObservers.clear()
     archiveObservers.clear()
+    modelsObservers.clear()
     leases.clear()
     clearPending()
   }

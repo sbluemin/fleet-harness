@@ -67,8 +67,6 @@ data class SettingsStrings(
   val usageDailyWindow: String,
   val usageMonthlyWindow: String,
   val usageCycleWindow: String,
-  val usageAntigravityRefresh: String,
-  val usageAntigravityUnqueried: String,
   val usageSignedOut: String,
   val usageExpired: String,
   val usageNoSubscription: String,
@@ -87,7 +85,6 @@ data class SettingsStrings(
   val modelsLoadFailed: String,
   val routingPoolTitle: String,
   val routingPoolLede: String,
-  val routingPoolHead: String,
   val routingPoolAddHead: String,
   val routingPoolEmptyTitle: String,
   val routingPoolEmptyBody: String,
@@ -106,7 +103,6 @@ data class SettingsStrings(
   val routingPoolSpeedStandard: String,
   val routingPoolSpeedFast: String,
   val routingPoolSpeedUltrafast: String,
-  val routingPoolReadOnlyHint: String,
   val routingPoolCatalogEmpty: String,
   val connectivityTitle: String,
   val consoleStatusLoading: String,
@@ -145,13 +141,6 @@ data class SettingsStrings(
 
   fun usageResetIn(countdown: String): String =
     if (language == ResolvedLanguage.KO) "$countdown 후 초기화" else "Resets in $countdown"
-
-  fun usageSpendLine(spent: String, budget: String?): String =
-    if (!budget.isNullOrBlank()) {
-      if (language == ResolvedLanguage.KO) "누적 지출 \$$spent / 예산 \$$budget" else "Spent \$$spent / \$$budget budget"
-    } else {
-      if (language == ResolvedLanguage.KO) "누적 지출 \$$spent" else "Spent \$$spent"
-    }
 
   fun usageCreditBalance(balance: String): String =
     if (language == ResolvedLanguage.KO) "크레딧 잔액 $balance" else "Credit balance $balance"
@@ -322,8 +311,6 @@ data class SettingsStrings(
       usageDailyWindow = "일간 한도",
       usageMonthlyWindow = "월간 한도",
       usageCycleWindow = "주기 한도",
-      usageAntigravityRefresh = "Antigravity 새로고침",
-      usageAntigravityUnqueried = "아직 조회하지 않았어요.",
       usageSignedOut = "로그인되어 있지 않아요.",
       usageExpired = "로그인이 만료되었어요.",
       usageNoSubscription = "구독 정보가 없어요.",
@@ -342,10 +329,9 @@ data class SettingsStrings(
       modelsLoadFailed = "모델 목록을 불러오지 못했어요.",
       routingPoolTitle = "라우팅 풀",
       routingPoolLede = "지휘관이 위임에 쓰는 라우팅 풀이에요. 모든 사령관이 함께 써요.",
-      routingPoolHead = "풀에 담긴 모델",
       routingPoolAddHead = "모델 담기",
       routingPoolEmptyTitle = "아직 담긴 모델이 없어요",
-      routingPoolEmptyBody = "아래에서 모델을 담으면 라우팅이 그중에서 골라요.",
+      routingPoolEmptyBody = "모델 담기에서 모델을 담으면 라우팅이 그중에서 골라요.",
       routingPoolLoading = "모델 카탈로그를 불러오는 중…",
       routingPoolSaveFailed = "라우팅 풀을 저장하지 못했어요.",
       routingPoolWaitingLogin = "로그인 대기",
@@ -361,7 +347,6 @@ data class SettingsStrings(
       routingPoolSpeedStandard = "일반",
       routingPoolSpeedFast = "Fast",
       routingPoolSpeedUltrafast = "Ultrafast",
-      routingPoolReadOnlyHint = "읽기 전용 세션에서는 라우팅 풀을 조회만 할 수 있어요.",
       routingPoolCatalogEmpty = "담을 수 있는 공급자 모델이 없어요.",
       connectivityTitle = "연결",
       consoleStatusLoading = "콘솔 상태를 불러오는 중…",
@@ -459,8 +444,6 @@ data class SettingsStrings(
       usageDailyWindow = "Daily limit",
       usageMonthlyWindow = "Monthly limit",
       usageCycleWindow = "Cycle limit",
-      usageAntigravityRefresh = "Refresh Antigravity",
-      usageAntigravityUnqueried = "Not queried yet.",
       usageSignedOut = "Not signed in.",
       usageExpired = "Sign-in expired.",
       usageNoSubscription = "No active subscription.",
@@ -479,10 +462,9 @@ data class SettingsStrings(
       modelsLoadFailed = "Couldn't load models.",
       routingPoolTitle = "Routing pool",
       routingPoolLede = "The routing pool commanders delegate from. Shared by every Commodore.",
-      routingPoolHead = "Models in the pool",
       routingPoolAddHead = "Add models",
       routingPoolEmptyTitle = "No models in the pool yet",
-      routingPoolEmptyBody = "Add models below so routing can choose among them.",
+      routingPoolEmptyBody = "Use Add models so routing can choose among them.",
       routingPoolLoading = "Loading model catalog…",
       routingPoolSaveFailed = "Couldn't save routing pool.",
       routingPoolWaitingLogin = "Waiting for sign-in",
@@ -498,7 +480,6 @@ data class SettingsStrings(
       routingPoolSpeedStandard = "Standard",
       routingPoolSpeedFast = "Fast",
       routingPoolSpeedUltrafast = "Ultrafast",
-      routingPoolReadOnlyHint = "Read-only sessions can view the routing pool but cannot edit it.",
       routingPoolCatalogEmpty = "No provider models are available to add.",
       connectivityTitle = "Connectivity",
       consoleStatusLoading = "Loading Console status…",
