@@ -118,6 +118,10 @@ export interface CompanionStateSnapshot {
   readonly chatOpen: boolean;
   /** 채팅이 열려 있으면 어느 서버의 제독과 이야기하는지. */
   readonly chatConnectionId: string | null;
+  /** 열린 채팅 창이 입안 무대를 보이고 있다. 출항 연출이 끝날 때까지 참이다. */
+  readonly chatPlanning: boolean;
+  /** 채팅 창이 앞에 있다. 입안 창은 다른 앱을 누르면 닫히지 않고 뒤로 가므로 `chatOpen`과 다를 수 있다. */
+  readonly chatInFront: boolean;
   readonly shortcut?: CompanionShortcutState;
   readonly preferences?: CompanionBehaviorPreferences;
   readonly batteryStillActive?: boolean;
@@ -184,6 +188,9 @@ export interface CompanionOverlayBootstrapData {
   readonly displays?: readonly CompanionDisplayDescriptor[];
   readonly workArea: CompanionWorkArea;
   readonly chatOpen: boolean;
+  /** `CompanionStateSnapshot`의 같은 값. */
+  readonly chatPlanning: boolean;
+  readonly chatInFront: boolean;
   /** 사람이 마지막으로 놓은 제독의 자리. */
   readonly position?: CompanionSavedPosition;
   readonly preferences?: CompanionBehaviorPreferences;

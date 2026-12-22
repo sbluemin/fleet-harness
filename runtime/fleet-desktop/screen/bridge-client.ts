@@ -1144,6 +1144,8 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
     homeConnectionId: currentHomeId,
     chatOpen: false,
     chatConnectionId: null,
+    chatPlanning: false,
+    chatInFront: false,
     shortcut: companionShortcut,
   };
 
@@ -1811,6 +1813,8 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
           overlayVisible: input.enabled && companionState.overlayVisible,
           chatOpen: input.enabled ? companionState.chatOpen : false,
           chatConnectionId: input.enabled ? companionState.chatConnectionId : null,
+          chatPlanning: input.enabled && companionState.chatPlanning,
+          chatInFront: input.enabled && companionState.chatInFront,
         };
         companionStateChanged.emit(companionState);
         return companionState;
@@ -1821,6 +1825,8 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
           ...companionState,
           chatOpen: false,
           chatConnectionId: null,
+          chatPlanning: false,
+          chatInFront: false,
         };
         companionStateChanged.emit(companionState);
         return { ok: true };
@@ -1849,7 +1855,7 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
         companionState = {
           ...companionState,
           mainWindowVisible: true,
-          overlayVisible: false, chatOpen: false, chatConnectionId: null,
+          overlayVisible: false, chatOpen: false, chatConnectionId: null, chatPlanning: false, chatInFront: false,
         };
         companionStateChanged.emit(companionState);
         if (input?.connectionId || input?.commodoreId || input?.objectiveId || input?.surface) {

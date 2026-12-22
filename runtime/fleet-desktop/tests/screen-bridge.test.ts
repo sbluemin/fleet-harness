@@ -211,7 +211,7 @@ function makeStubHandlers(): DesktopBridgeHandlers {
       mainWindowVisible: true,
       homeConnectionId: null,
       chatOpen: false,
-      chatConnectionId: null,
+      chatConnectionId: null, chatPlanning: false, chatInFront: false,
     }),
     "companion.setEnabled": ({ enabled }) => ({
       enabled,
@@ -219,7 +219,7 @@ function makeStubHandlers(): DesktopBridgeHandlers {
       mainWindowVisible: true,
       homeConnectionId: null,
       chatOpen: false,
-      chatConnectionId: null,
+      chatConnectionId: null, chatPlanning: false, chatInFront: false,
     }),
     "companion.setPointerPassthrough": () => ({ ok: true }),
     "companion.openChat": () => ({ ok: true }),
@@ -233,7 +233,7 @@ function makeStubHandlers(): DesktopBridgeHandlers {
       mainWindowVisible: true,
       homeConnectionId: null,
       chatOpen: false,
-      chatConnectionId: null,
+      chatConnectionId: null, chatPlanning: false, chatInFront: false,
     }),
     "companion.summonChat": () => ({ ok: true }),
     "companion.setSnoozed": () => ({
@@ -243,7 +243,7 @@ function makeStubHandlers(): DesktopBridgeHandlers {
       mainWindowVisible: true,
       homeConnectionId: null,
       chatOpen: false,
-      chatConnectionId: null,
+      chatConnectionId: null, chatPlanning: false, chatInFront: false,
     }),
     "companion.resetPosition": () => ({ ok: true }),
     "companion.setPreferences": () => ({
@@ -252,7 +252,7 @@ function makeStubHandlers(): DesktopBridgeHandlers {
       mainWindowVisible: true,
       homeConnectionId: null,
       chatOpen: false,
-      chatConnectionId: null,
+      chatConnectionId: null, chatPlanning: false, chatInFront: false,
     }),
     "companion.selectDisplay": () => ({ ok: true }),
   };

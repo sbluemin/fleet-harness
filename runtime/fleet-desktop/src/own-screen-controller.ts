@@ -774,6 +774,8 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
         homeConnectionId: deps.connections?.registry.homeId() ?? null,
         chatOpen: false,
         chatConnectionId: null,
+        chatPlanning: false,
+        chatInFront: false,
       };
     },
 
@@ -787,6 +789,8 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
         homeConnectionId: deps.connections?.registry.homeId() ?? null,
         chatOpen: false,
         chatConnectionId: null,
+        chatPlanning: false,
+        chatInFront: false,
       };
     },
 
@@ -836,6 +840,8 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
         homeConnectionId: deps.connections?.registry.homeId() ?? null,
         chatOpen: false,
         chatConnectionId: null,
+        chatPlanning: false,
+        chatInFront: false,
       };
     },
 
@@ -854,6 +860,8 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
         homeConnectionId: deps.connections?.registry.homeId() ?? null,
         chatOpen: false,
         chatConnectionId: null,
+        chatPlanning: false,
+        chatInFront: false,
       };
     },
 
@@ -871,6 +879,8 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
         homeConnectionId: deps.connections?.registry.homeId() ?? null,
         chatOpen: false,
         chatConnectionId: null,
+        chatPlanning: false,
+        chatInFront: false,
       };
     },
 
@@ -1027,6 +1037,8 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
         homeConnectionId,
         workArea: { x: 0, y: 0, width: 1280, height: 720, scaleFactor: 1 },
         chatOpen: false,
+        chatPlanning: false,
+        chatInFront: false,
       };
     },
 

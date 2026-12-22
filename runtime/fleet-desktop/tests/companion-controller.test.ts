@@ -879,7 +879,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       mainWindowVisible: false,
       homeConnectionId: "home",
       workArea: { x: 0, y: 25, width: 1440, height: 875, scaleFactor: 2 },
-      chatOpen: false,
+      chatOpen: false, chatPlanning: false, chatInFront: false,
     };
     const chatBootstrap: CompanionChatBootstrapData = {
       schemaVersion: 1,

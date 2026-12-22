@@ -1552,7 +1552,7 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       mainWindowVisible: true,
       homeConnectionId: "home",
       chatOpen: false,
-      chatConnectionId: null,
+      chatConnectionId: null, chatPlanning: false, chatInFront: false,
     });
     bridge.emit("companion.displayChanged", {
       workArea: { x: 0, y: 0, width: 1280, height: 720, scaleFactor: 2 },
