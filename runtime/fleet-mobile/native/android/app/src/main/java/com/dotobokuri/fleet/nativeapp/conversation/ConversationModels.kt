@@ -14,7 +14,7 @@ enum class CommodoreRunPhase { TURN, IDLE, RETRYING, ERROR, OFF, UNKNOWN }
 
 enum class MessageDeliveryState { NORMAL, PENDING, UNDELIVERED, SKIPPED }
 
-enum class ConversationReferenceKind { OBJECTIVE, COMMODORE, PLUGIN, FILE, UNKNOWN }
+enum class ConversationReferenceKind { OBJECTIVE, PEER_OBJECTIVE, COMMODORE, PLUGIN, FILE, UNKNOWN }
 
 data class ConversationObjectiveRef(
   val id: String?,
@@ -30,6 +30,7 @@ sealed interface ConversationMessageSegment {
     val title: String,
     val kind: ConversationReferenceKind,
     val openableObjectiveId: String? = null,
+    val commodoreId: String? = null,
   ) : ConversationMessageSegment
 }
 
@@ -522,6 +523,7 @@ internal object ConversationJsonParser {
               ConversationReferenceKind.OBJECTIVE
             } else {
               when (refObj.opt("kind")) {
+                "peerObjective" -> ConversationReferenceKind.PEER_OBJECTIVE
                 "commodore" -> ConversationReferenceKind.COMMODORE
                 "plugin" -> ConversationReferenceKind.PLUGIN
                 "file" -> ConversationReferenceKind.FILE
@@ -529,7 +531,14 @@ internal object ConversationJsonParser {
               }
             }
             val rawId = optStrictString(refObj, "id")?.takeIf(String::isNotEmpty)
-            val openable = if (kind == ConversationReferenceKind.OBJECTIVE && isValidObjectiveId(rawId)) rawId else null
+            val peerCommodoreId = if (kind == ConversationReferenceKind.PEER_OBJECTIVE) {
+              optStrictString(refObj, "commodoreId")?.trim()?.takeIf(String::isNotEmpty)
+            } else null
+            val openable = when (kind) {
+              ConversationReferenceKind.OBJECTIVE -> if (isValidObjectiveId(rawId)) rawId else null
+              ConversationReferenceKind.PEER_OBJECTIVE -> if (isValidObjectiveId(rawId) && peerCommodoreId != null) rawId else null
+              else -> null
+            }
             flushText()
             segments.add(
               ConversationMessageSegment.Reference(
@@ -537,6 +546,7 @@ internal object ConversationJsonParser {
                 title = title,
                 kind = kind,
                 openableObjectiveId = openable,
+                commodoreId = peerCommodoreId,
               ),
             )
           } else {

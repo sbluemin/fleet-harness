@@ -53,15 +53,18 @@ data class ConversationUiState(
   val failedOriginal: String? = null,
   internal val failedOriginalId: String? = null,
   internal val hasSeparatedUnsettledSend: Boolean = false,
-  val draftText: String = "",
+  val draftDocument: ReferenceDocument = ReferenceDocument(),
   val draftSyncNonce: Long = 0L,
+  val composerFocusNonce: Long = 0L,
   val recentSentAnchorKey: String? = null,
   val recentSentNonce: Long = 0L,
 ) {
+  val draftText: String get() = draftDocument.value.text
   val liveText: String get() = liveReply?.text.orEmpty()
   val isWorking: Boolean get() = runPhase == CommodoreRunPhase.TURN || liveText.isNotBlank()
   val canCompose: Boolean get() = !readOnly && !isRemoved
-  val hasSendableInput: Boolean get() = draftText.isNotBlank() || quotes.isNotEmpty()
+  val hasSendableInput: Boolean get() = draftDocument.value.text.isNotBlank() ||
+    draftDocument.chips.isNotEmpty() || quotes.isNotEmpty()
   val canSendNow: Boolean get() = canCompose && !isSending && hasSendableInput &&
     retryPrompt == null && !hasSeparatedUnsettledSend
   /**
@@ -104,6 +107,7 @@ internal class ConversationController(
   private val initialReconnectDelayMs: Long = INITIAL_RECONNECT_MS,
   private val maxReconnectDelayMs: Long = MAX_RECONNECT_MS,
   private val richMessageSender: ConversationRichMessageSender? = null,
+  private val referencedMessageSender: ConversationReferencedMessageSender? = null,
   private val prepareAttachments: (suspend () -> List<String>)? = null,
   private val onAttachmentsSent: (() -> Unit)? = null,
   private val onAttachmentsDiscarded: (() -> Unit)? = null,
@@ -132,11 +136,16 @@ internal class ConversationController(
   private var turnActionJob: Job? = null
 
   private val _uiState = MutableStateFlow(
-    ConversationUiState(
-      scope = scope, sessionKey = sessionKey,
-      commodoreDisplayName = initialCommodoreName.ifBlank { strings.defaultCommodoreName },
-      readOnly = initialReadOnly, draftText = memoryStore.loadDraft(scope), draftSyncNonce = 1L,
-    ).withSendBoundary(),
+    memoryStore.loadDraftState(scope).let { initialDraft ->
+      ConversationUiState(
+        scope = scope, sessionKey = sessionKey,
+        commodoreDisplayName = initialCommodoreName.ifBlank { strings.defaultCommodoreName },
+        readOnly = initialReadOnly,
+        draftDocument = initialDraft.document,
+        quotes = initialDraft.quotes,
+        draftSyncNonce = 1L,
+      ).withSendBoundary()
+    },
   )
   val uiState: StateFlow<ConversationUiState> = _uiState.asStateFlow()
 
@@ -233,11 +242,15 @@ internal class ConversationController(
       // Subscribe before reading. A mid-stream join needs only this fresh read;
       // a subsequent upgrade queues another without cancelling the first.
       val boundary = eventHub?.clearBoundary(scope.commodoreId) ?: 0L
-      val draft = memoryStore.loadDraft(scope)
+      val restored = memoryStore.loadDraftState(scope)
       draftRevision = memoryStore.draftRevision(scope)
       _uiState.update {
-        it.copy(clearedThrough = maxOf(it.clearedThrough, boundary), draftText = draft,
-          draftSyncNonce = it.draftSyncNonce + if (draft != it.draftText) 1L else 0L).withSendBoundary()
+        it.copy(
+          clearedThrough = maxOf(it.clearedThrough, boundary),
+          draftDocument = restored.document,
+          quotes = restored.quotes,
+          draftSyncNonce = it.draftSyncNonce + if (restored.document != it.draftDocument) 1L else 0L,
+        ).withSendBoundary()
       }
       hubDetach = eventHub?.subscribe(scope.commodoreId, ::handleHubSignal)
       readRetryCount = 0
@@ -254,9 +267,22 @@ internal class ConversationController(
 
   fun onDraftChanged(newText: String) {
     if (disposed || _uiState.value.draftText == newText) return
-    memoryStore.saveDraft(scope, newText)
-    draftRevision = memoryStore.draftRevision(scope)
-    _uiState.update { it.copy(draftText = newText).withSendBoundary() }
+    onDraftDocumentChanged(ReferenceDocument.fromPlainText(newText))
+  }
+
+  fun onDraftDocumentChanged(next: ReferenceDocument) {
+    if (disposed) return
+    val current = _uiState.value
+    if (current.draftDocument == next) return
+    val contentChanged = current.draftDocument.value.text != next.value.text ||
+      current.draftDocument.chips != next.chips
+    if (contentChanged) {
+      memoryStore.saveDraftState(scope, ConversationDraftState(next, current.quotes))
+      draftRevision = memoryStore.draftRevision(scope)
+    } else {
+      memoryStore.updateDraftSelection(scope, next)
+    }
+    _uiState.update { it.copy(draftDocument = next).withSendBoundary() }
   }
 
   fun discardFailedOriginal(expectedId: String? = pendingSend?.clientSendId) {
@@ -269,17 +295,45 @@ internal class ConversationController(
     }
   }
 
+  /** Discards a separated unconfirmed send and immediately sends the current draft (B12). */
+  fun discardFailedOriginalAndSend(expectedId: String? = pendingSend?.clientSendId) {
+    if (disposed || !isActive || access?.valid() == false || _uiState.value.failedOriginal == null) return
+    val pending = pendingSend ?: return
+    if (pending.clientSendId != expectedId) return
+    clearPendingSend()
+    submit(null)
+  }
+
   fun addQuote(quote: ConversationQuote) {
     if (disposed || !_uiState.value.canCompose) return
+    var updatedQuotes: List<ConversationQuote>? = null
     _uiState.update { current ->
       if (current.quotes.size >= ConversationQuoteCodec.MAX_QUOTES) return@update current
       if (current.quotes.any { it.excerpt == quote.excerpt && it.sourceLabel == quote.sourceLabel }) return@update current
-      current.copy(quotes = current.quotes + quote)
+      val nextQuotes = current.quotes + quote
+      updatedQuotes = nextQuotes
+      current.copy(quotes = nextQuotes)
+    }
+    updatedQuotes?.let { nextQuotes ->
+      memoryStore.saveDraftState(scope, ConversationDraftState(_uiState.value.draftDocument, nextQuotes))
+      draftRevision = memoryStore.draftRevision(scope)
+      _uiState.update { it.withSendBoundary() }
     }
   }
 
   fun removeQuote(id: String) {
-    _uiState.update { current -> current.copy(quotes = current.quotes.filterNot { it.id == id }) }
+    var updatedQuotes: List<ConversationQuote>? = null
+    _uiState.update { current ->
+      val nextQuotes = current.quotes.filterNot { it.id == id }
+      if (nextQuotes.size == current.quotes.size) return@update current
+      updatedQuotes = nextQuotes
+      current.copy(quotes = nextQuotes)
+    }
+    updatedQuotes?.let { nextQuotes ->
+      memoryStore.saveDraftState(scope, ConversationDraftState(_uiState.value.draftDocument, nextQuotes))
+      draftRevision = memoryStore.draftRevision(scope)
+      _uiState.update { it.withSendBoundary() }
+    }
   }
 
   fun dismissTurnActionError() {
@@ -310,8 +364,10 @@ internal class ConversationController(
       try {
         val raw = withContext(ioDispatcher) { action() }
         if (disposed || access?.valid() == false) return@launch
-        if (clearSlashDraft) onDraftChanged("")
-        _uiState.update { it.copy(quotes = emptyList()) }
+        if (clearSlashDraft) onDraftDocumentChanged(ReferenceDocument())
+        memoryStore.saveDraftState(scope, ConversationDraftState(_uiState.value.draftDocument, emptyList()))
+        draftRevision = memoryStore.draftRevision(scope)
+        _uiState.update { it.copy(quotes = emptyList()).withSendBoundary() }
         onAttachmentsDiscarded?.invoke()
         val meta = ConversationJsonParser.parseActionResponse(raw)
         if (meta != null) applyActionMeta(meta)
@@ -416,14 +472,27 @@ internal class ConversationController(
   }
 
   /**
-   * Fills the composer with an OpenUI draft without sending (web `fillCommodoreComposerDraft`):
-   * the text replaces the draft; quotes and attachments stay.
+   * Fills the composer with an OpenUI or host draft without sending (web `fillCommodoreComposerDraft`):
+   * when [preserveExisting] is true and a draft already exists, appends on a new paragraph preserving
+   * existing text and inline references; otherwise replaces text. Always schedules composer focus.
    */
-  fun fillDraftFromOpenUi(text: String) {
+  fun fillDraftFromOpenUi(text: String, preserveExisting: Boolean = false) {
     if (disposed || !isActive || !_uiState.value.canUseOpenUiActions || access?.valid() == false) return
-    if (text.isBlank()) return
-    onDraftChanged(text)
-    _uiState.update { it.copy(draftSyncNonce = it.draftSyncNonce + 1L) }
+    val trimmed = text.trim()
+    if (trimmed.isEmpty()) return
+    val nextDoc = _uiState.value.draftDocument.fillDraft(trimmed, preserveExisting)
+    onDraftDocumentChanged(nextDoc)
+    _uiState.update { it.copy(draftSyncNonce = it.draftSyncNonce + 1L, composerFocusNonce = it.composerFocusNonce + 1L) }
+  }
+
+  /** Appends or fills a draft requested from outside the conversation (e.g. commodore detail) and focuses composer. */
+  fun applyOwnerDraft(text: String, preserveExisting: Boolean = true) {
+    if (disposed || !_uiState.value.canCompose) return
+    val trimmed = text.trim()
+    if (trimmed.isEmpty()) return
+    val nextDoc = _uiState.value.draftDocument.fillDraft(trimmed, preserveExisting)
+    onDraftDocumentChanged(nextDoc)
+    _uiState.update { it.copy(draftSyncNonce = it.draftSyncNonce + 1L, composerFocusNonce = it.composerFocusNonce + 1L) }
   }
 
   fun retryLoad() {
@@ -471,7 +540,7 @@ internal class ConversationController(
 
   fun sendDraft() {
     val state = _uiState.value
-    if (state.draftText.trim() == "/clear" && state.quotes.isEmpty() && clearHistoryAction != null) {
+    if (state.draftDocument.chips.isEmpty() && state.draftText.trim() == "/clear" && state.quotes.isEmpty() && clearHistoryAction != null) {
       requestClearHistory()
       return
     }
@@ -481,11 +550,12 @@ internal class ConversationController(
   private fun submit(confirmation: RetryPrompt?) {
     val state = _uiState.value
     if (disposed || !isActive || !state.canSendNow || access?.valid() == false) return
-    val composed = ConversationQuoteCodec.compose(state.draftText.trim(), state.quotes).trim()
+    val (serializedBody, outgoingReferences) = state.draftDocument.serializeCommodoreMessage()
+    val composed = ConversationQuoteCodec.compose(serializedBody, state.quotes).trim()
     if (composed.isEmpty()) return
     if (draftRevision == null) {
       // Quote-only message: ensure store has a revision for the outbox boundary.
-      memoryStore.saveDraft(scope, composed)
+      memoryStore.saveDraftState(scope, ConversationDraftState(state.draftDocument, state.quotes))
       draftRevision = memoryStore.draftRevision(scope)
     }
     val revision = draftRevision ?: return
@@ -501,12 +571,14 @@ internal class ConversationController(
       }
       return
     }
+    val readableRaw = state.draftDocument.serialize { it.label }.ifBlank { composed }
     val send = UnsettledSendRecord(
       clientSendId = previous?.clientSendId ?: UUID.randomUUID().toString(),
-      rawDraft = state.draftText.ifBlank { composed },
+      rawDraft = readableRaw,
       draftRevision = revision,
       composedText = previous?.composedText ?: composed,
       attachmentIds = previous?.attachmentIds.orEmpty(),
+      references = previous?.references?.takeIf { it.isNotEmpty() } ?: outgoingReferences,
       unconfirmed = previous?.unconfirmed == true,
     )
     startSend(send, confirmation, revision)
@@ -539,10 +611,15 @@ internal class ConversationController(
           if (pendingSend !== send || access?.valid() == false || (confirmation != null &&
               (!latest.historyVerified || latest.historyEpoch != confirmation.epoch ||
                 memoryStore.draftRevision(scope) !== revision))) return@withContext null
-          val raw = if (richMessageSender != null) {
-            richMessageSender.invoke(send.composedText, attachmentIds, send.clientSendId)
-          } else {
-            messageSender(send.composedText, send.clientSendId)
+          val raw = when {
+            referencedMessageSender != null -> referencedMessageSender.invoke(
+              send.composedText,
+              attachmentIds,
+              send.references,
+              send.clientSendId,
+            )
+            richMessageSender != null -> richMessageSender.invoke(send.composedText, attachmentIds, send.clientSendId)
+            else -> messageSender(send.composedText, send.clientSendId)
           }
           ConversationJsonParser.parseMessageReceipt(raw, scope.commodoreId)
         }
@@ -606,9 +683,9 @@ internal class ConversationController(
       val anchor = "c${entry.seq}"
       current.copy(
         entries = merged,
-        draftText = if (shouldClearDraft) "" else current.draftText,
+        draftDocument = if (shouldClearDraft) ReferenceDocument() else current.draftDocument,
         draftSyncNonce = if (shouldClearDraft) current.draftSyncNonce + 1L else current.draftSyncNonce,
-        quotes = if (send.detached) current.quotes else emptyList(),
+        quotes = if (send.detached || !shouldClearDraft) current.quotes else emptyList(),
         recentSentAnchorKey = anchor,
         recentSentNonce = if (current.recentSentAnchorKey != anchor) current.recentSentNonce + 1L else current.recentSentNonce,
       ).withSendBoundary()

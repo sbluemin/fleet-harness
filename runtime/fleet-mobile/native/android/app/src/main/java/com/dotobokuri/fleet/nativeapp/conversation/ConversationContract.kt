@@ -8,6 +8,12 @@ import java.util.Locale
 typealias ConversationTranscriptFetcher = suspend (before: Long?, limit: Int) -> String
 typealias ConversationMessageSender = suspend (text: String, clientSendId: String) -> String
 typealias ConversationRichMessageSender = suspend (text: String, attachmentIds: List<String>, clientSendId: String) -> String
+typealias ConversationReferencedMessageSender = suspend (
+  text: String,
+  attachmentIds: List<String>,
+  references: List<CommodoreOutgoingReference>,
+  clientSendId: String,
+) -> String
 typealias ConversationTurnAction = suspend () -> String
 
 sealed interface ConversationEvent {
@@ -75,6 +81,47 @@ internal class ConversationStrings(locale: Locale?) {
   val actionFailed get() = if (isKo) "요청을 처리하지 못했습니다." else "Couldn't complete the request."
   val readOnlyBanner get() = if (isKo) "읽기 전용 세션입니다." else "Read-only session."
   val removedBanner get() = if (isKo) "이 사령관은 삭제되었습니다." else "This Commodore was removed."
+  val composerMoreAria get() = if (isKo) "추가 동작" else "More actions"
+  val mentionAria get() = if (isKo) "사령관·목표·플러그인 참조 넣기" else "Insert reference"
+  val menuAttachImage get() = if (isKo) "이미지 첨부" else "Attach image"
+  val menuAttachImageDesc get() = if (isKo) "사진 보관함에서 이미지 선택" else "Choose an image from library"
+  val menuInsertMention get() = if (isKo) "사령관·목표 멘션" else "Mention Commodore or objective"
+  val menuPasteQuote get() = if (isKo) "인용 붙이기" else "Paste quote"
+  val menuPasteQuoteDesc get() = if (isKo) "클립보드 내용을 인용으로 추가" else "Add clipboard text as a quote"
+  val menuClearHistory get() = if (isKo) "대화 기록 지우기" else "Clear conversation history"
+  val clipboardQuoteSource get() = if (isKo) "클립보드" else "Clipboard"
+  val deckSectionAdd get() = if (isKo) "추가" else "Add"
+  val deckSectionPlugins get() = if (isKo) "플러그인" else "Plugins"
+  val deckSectionCommodores get() = if (isKo) "사령관과 소속 지휘관" else "Commodores & objectives"
+  val deckSectionCommands get() = if (isKo) "명령" else "Commands"
+  val deckSectionSettings get() = if (isKo) "설정" else "Settings"
+  val deckCurrentCommodore get() = if (isKo) "현재" else "Current"
+  val deckTaken get() = if (isKo) "선택됨" else "Added"
+  val slashClearDesc get() = if (isKo) "현재 턴 중단 후 대화 기록 지우기" else "Stop turn and clear conversation history"
+  val slashModelDesc get() = if (isKo) "사령관 모델 바꾸기" else "Change Commodore model"
+  val slashEffortDesc get() = if (isKo) "추론 강도 바꾸기" else "Change reasoning effort"
+  val slashLoadingModels get() = if (isKo) "모델 목록 불러오는 중…" else "Loading models…"
+  val discardAndSendCurrent get() = if (isKo) "원문 버리고 지금 글 보내기" else "Discard original & send current"
+  fun referenceLimitNote(maxTotal: Int, maxEntities: Int) =
+    if (isKo) "참조는 최대 ${maxTotal}개(사령관·목표 ${maxEntities}개)까지 넣을 수 있어요."
+    else "Up to $maxTotal references ($maxEntities Commodores/objectives)."
+  fun effortLabel(effort: String): String = when (effort) {
+    "low" -> "Low"
+    "medium" -> "Medium"
+    "high" -> "High"
+    "xhigh" -> "XHigh"
+    "persistent" -> "Persistent"
+    "max" -> "Max"
+    else -> effort
+  }
+  fun effortDesc(effort: String): String = when (effort) {
+    "low" -> if (isKo) "빠르고 가벼운 판단" else "Fast and light reasoning"
+    "medium" -> if (isKo) "균형 잡힌 추론" else "Balanced reasoning"
+    "high" -> if (isKo) "깊고 꼼꼼한 추론" else "Deep, thorough reasoning"
+    "xhigh" -> if (isKo) "최고 수준의 정밀 추론" else "Extra-high precision reasoning"
+    "max" -> if (isKo) "최대 추론 예산" else "Maximum reasoning budget"
+    else -> ""
+  }
 
   fun retryingAt(clock: String) = if (isKo) "${clock}에 재시도" else "Retrying at $clock"
   fun attachmentsCount(count: Int) = if (isKo) "첨부 이미지 ${count}개" else "$count attached image${if (count == 1) "" else "s"}"

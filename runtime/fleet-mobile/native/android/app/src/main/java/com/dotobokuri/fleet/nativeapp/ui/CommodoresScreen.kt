@@ -1117,6 +1117,14 @@ private fun ConnectedHome(
               onOpenCommodore = { targetId ->
                 if (verified(targetId) && state.commodores.any { it.id == targetId }) pendingOpenCommodoreId = targetId
               },
+              commodores = state.commodores,
+              activeObjectives = activeObjectives,
+              avatarLooks = state.avatarLooks,
+              onOpenPeerObjective = if (state.isReadOnly) null else ({ ownerId, objectiveId ->
+                if (state.commodores.any { it.id == ownerId }) {
+                  openObjectiveLink(ObjectiveSelectionKey(ownerId, objectiveId))
+                }
+              }),
             )
           }
         },
