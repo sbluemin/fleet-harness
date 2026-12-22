@@ -640,11 +640,9 @@ export interface PendingCommander {
   readonly effort?: string;
 }
 
-/** 수행 방식 — solo 는 지휘관이 자기 CLI의 서브에이전트로 혼자 수행하고, members 는 구성원을 편성한다. 만들 때 정해 저장한다. */
+/** 수행 방식 — 새 목표는 늘 solo 다(지휘관이 자기 CLI의 서브에이전트로 혼자 수행). members 는 구성원을 편성하던 옛 목표에만 남는다. */
 export const EXECUTION_MODES = ["solo", "members"] as const;
 export type ExecutionMode = (typeof EXECUTION_MODES)[number];
-/** 새 목표의 기본 수행 방식. */
-export const DEFAULT_EXECUTION_MODE: ExecutionMode = "members";
 
 export interface StoredObjective {
   /** 아직 지휘관 Objective 이 없다 — 첫 기동 때 제거한다. */

@@ -34,7 +34,7 @@ import {
   storedRetrospectiveRefs,
   storedSteerNoticesSchema,
 } from "./schemas/types.js";
-import { DEFAULT_EXECUTION_MODE, EXECUTION_MODES, type ExecutionMode,
+import { EXECUTION_MODES,
   MAX_CRITERIA,
   MAX_OBJECTIVE_ACTIONS,
   type ObjectiveActor, type ObjectiveReviewer, type ObjectiveAction,
@@ -172,8 +172,6 @@ export interface ObjectiveInit {
   readonly by?: ObjectiveActor;
   readonly addedBy?: StoredObjective["addedBy"];
   readonly requestSource?: StoredObjective["requestSource"];
-  /** 생략하면 새 목표의 기본값을 저장한다. */
-  readonly executionMode?: ExecutionMode;
   /** 후속으로 태어난 목표 — 원본 목표·후보·배치와 근거. */
   readonly origin?: StoredOrigin;
 }
@@ -1434,7 +1432,7 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
         ...(init.today ? { today: true as const } : {}),
         ...(init.addedBy ? { addedBy: init.addedBy } : {}),
         requestSource: objectiveRequestSourceSchema.parse(init.requestSource ?? { kind: "direct" }),
-        executionMode: init.executionMode ?? DEFAULT_EXECUTION_MODE,
+        executionMode: "solo",
         ...(init.origin ? { origin: init.origin } : {}),
         ...(criteriaTexts.length ? { criteria: criteriaTexts.map((text) => ({ id: randomUUID(), text, by: init.by ?? "human" })) } : {}),
         enlisted: true,
@@ -1811,6 +1809,7 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
     }),
 
     memberAdd: (objectiveId, input, by) => update(objectiveId, (stored) => {
+      if (stored.executionMode === "solo") throw new ObjectiveStoreError("solo_objective");
       if ((stored.members?.length ?? 0) >= MAX_MEMBERS) throw new ObjectiveStoreError("too_many_members");
       const launch = canonicalStoredLaunch(input.launch);
       return { ...stored, members: [...(stored.members ?? []), { id: randomUUID(), role: input.role.trim(), ...(input.brief ? { brief: input.brief } : {}), ...(launch ? { launch } : {}), launchBy: by === "commander" || input.launch === undefined ? "commander" : "human", by }] };
@@ -1889,6 +1888,7 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
       }
       // 검증과 편성 변경은 한 번의 update 안에서 끝난다 — 실패하면 기준 제안도 임무도 바뀌지 않는다.
       const proposals = input.criteria === undefined ? stored.criteriaProposals : proposalsOf(stored, input.criteria);
+      if (input.members !== undefined && stored.executionMode === "solo") throw new ObjectiveStoreError("solo_objective");
       if (input.members !== undefined && stored.members?.length) throw new ObjectiveStoreError("members_exist");
       const members = input.members?.length ? input.members.map((member): StoredMember => {
         const launch = canonicalStoredLaunch(member.launch);

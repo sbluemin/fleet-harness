@@ -20,7 +20,7 @@ import { COMMANDER_REST_MS, criteriaSettleAdvice, inboxReasons, STALL_MS } from 
 import { createCommodoreBoardTools, createObjectiveConsoleTools, MAX_REMARK, MAX_TOOL_TITLE } from "../host/console-tools.js";
 import { createCommodoreBoardWatch, STALL_CHECK_MS, type StallNoticeSnapshot } from "../host/commodore-board.js";
 import { createLaunchService, recipientReplyTool } from "../host/launch.js";
-import { createCommanderMcpTools, createMemberMcpTools, createObjectiveMcpTools, COMMANDER_TOOL_RENAMES, MEMBER_TOOL_RENAMES, FLEET_COMMANDER_TOOL_NAMES, FLEET_MEMBER_TOOL_NAMES } from "../host/objective-tools.js";
+import { createCommanderMcpTools, createSoloCommanderMcpTools, createMemberMcpTools, createObjectiveMcpTools, COMMANDER_TOOL_RENAMES, MEMBER_TOOL_RENAMES, FLEET_COMMANDER_TOOL_NAMES, FLEET_MEMBER_TOOL_NAMES } from "../host/objective-tools.js";
 import { createObjectiveRoutes } from "../host/routes.js";
 import { createObjectiveStore, ObjectiveStoreError, type ObjectiveStore } from "../host/store.js";
 import { extensionOf, MAX_FOLLOWUPS, MAX_MEMBERS, MAX_MISSIONS, MAX_PREREQUISITES, MAX_STEER_NOTICE_TEXT, MAX_STEER_NOTICES, MAX_TITLE, type Objective, type ObjectiveEvent } from "@fleet-console/protocol/features/objectives/shared/types";
@@ -128,7 +128,7 @@ function boardCalls(tools: readonly ConsoleMcpTool[]): Pick<ConsoleMcpTool, "exe
   return { execute: (args, context) => toolForAction(tools, (args as { action: unknown }).action).execute(args, context) };
 }
 
-function harness(routingOrigin: () => string | null = () => null, options?: { readonly reportQuietMs?: number; readonly commodoreCommander?: (commodoreId: string) => { readonly model: string; readonly effort?: string; readonly speed?: "standard" | "fast" | "ultrafast"; readonly fast?: boolean } | null; readonly commodoreSession?: (commodoreId: string) => { readonly model: string; readonly effort?: string } | null; readonly commodoreCoordinates?: (commodoreId: string) => { readonly model: string; readonly effort?: string } | null; readonly composerTools?: ObjectivesFeatureDeps["composerTools"]; readonly objectivePlugins?: () => readonly { readonly id: string; readonly label?: string }[]; readonly freshNotices?: Set<string> }) {
+function harness(routingOrigin: () => string | null = () => null, options?: { readonly reportQuietMs?: number; readonly commodoreCommander?: (commodoreId: string) => { readonly model: string; readonly effort?: string; readonly speed?: "standard" | "fast" | "ultrafast"; readonly fast?: boolean } | null; readonly commodoreSession?: (commodoreId: string) => { readonly model: string; readonly effort?: string } | null; readonly commodoreCoordinates?: (commodoreId: string) => { readonly model: string; readonly effort?: string } | null; readonly composerTools?: ObjectivesFeatureDeps["composerTools"]; readonly objectivePlugins?: () => readonly { readonly id: string; readonly label?: string }[]; readonly freshNotices?: Set<string>; readonly solo?: true }) {
   // 실제 파일 저장소는 심볼릭 링크 경로를 거절한다 — macOS 의 /var 같은 임시 경로도 실경로로 고정한다.
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "fleet-objectives-")));
   dirs.push(dir);
@@ -280,6 +280,19 @@ title: input.title});
   };
   let watchQuiet: () => void = () => {};
   const store = createObjectiveStore({ documentContext, dirOf: (commodoreId) => (commodoreId === "c1" ? path.join(workspace, "objectives") : null), objectiveRecords: objectiveRecordsHost, emit: (event) => events.push(event), now: () => clock++, coordinates: (id) => chatCoordinates(id), advertisedTools: (id) => advertised.get(id) ?? null, observe: observeSession, ...(options?.reportQuietMs !== undefined ? { onAssignment: () => watchQuiet() } : {}) });
+  // 구성원 계약은 수행 방식 값이 없는 옛 목표의 것이다. 새 목표를 그대로 보려는 시험만 solo 를 준다.
+  if (!options?.solo) {
+    const adopt = store.adopt;
+    store.adopt = (id, init, pending) => {
+      adopt(id, init, pending);
+      const file = path.join(workspace, "objectives", id, "objective.json");
+      const { executionMode: _executionMode, ...legacy } = JSON.parse(fs.readFileSync(file, "utf8")) as Record<string, unknown>;
+      fs.writeFileSync(file, JSON.stringify(legacy));
+      store.forgetOwner("c1");
+      store.list("c1");
+      return store.find(id)!;
+    };
+  }
   let routeBody: unknown;
   let authorized = true;
   let routeResult: { status: number; value: unknown } = { status: 0, value: null };
@@ -1198,6 +1211,25 @@ describe("Objectives contract", () => {
     expect(fallback.commander).toMatchObject({ model: "fable[1m]" });
     expect(fallback.commander.effort).toBeUndefined();
     expect(fallback.commander.next).toBeUndefined();
+  });
+
+  it("runs a new objective without members and keeps the member lineup of an objective saved without a mode", async () => {
+    const h = harness(undefined, { solo: true });
+    const fresh = await h.launch.create({ commodoreId: "c1", theaterId: "t1", title: "Fresh" });
+    expect(h.savedObjective(fresh.id)).toHaveProperty("executionMode", "solo");
+    expect(() => h.store.memberAdd(fresh.id, { role: "build", launch: SONNET }, "human")).toThrow("solo_objective");
+    expect(() => h.launch.planApplied(fresh.id, { missions: [{ title: "A", text: "a" }], members: [{ role: "build" }] })).toThrow("solo_objective");
+    expect((await h.route("member/add", { objectiveId: fresh.id, member: { role: "build" } })).status).toBeGreaterThanOrEqual(400);
+    expect(h.store.find(fresh.id)!.members).toEqual([]);
+    // 단독 지휘관의 도구에는 구성원을 다루는 이름·입력·문구가 남지 않는다.
+    const solo = createSoloCommanderMcpTools(h.ctx, h.store, h.launch);
+    expect(solo.map((tool) => tool.name)).toEqual(FLEET_COMMANDER_TOOL_NAMES.filter((name) => !name.startsWith("member_")));
+    expect(JSON.stringify(solo.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })))).not.toMatch(/member/i);
+    const legacy = harness();
+    const old = await legacy.launch.create({ commodoreId: "c1", theaterId: "t1", title: "Old" });
+    expect(legacy.savedObjective(old.id)).not.toHaveProperty("executionMode");
+    expect(legacy.store.find(old.id)!.executionMode).toBe("members");
+    expect(legacy.store.memberAdd(old.id, { role: "build", launch: SONNET }, "human").members).toHaveLength(1);
   });
 
   it("creates a pending objective and launches its Commander once on demand", async () => {
@@ -4674,8 +4706,8 @@ describe("Objectives contract", () => {
     expect(freshNotices.has(commander)).toBe(false);
   });
 
-  function planningBoard() {
-    const h = harness(undefined, { commodoreCommander: () => ({ model: "opus[1m]" }) });
+  function planningBoard(options?: { readonly solo: true }) {
+    const h = harness(undefined, { commodoreCommander: () => ({ model: "opus[1m]" }), ...options });
     const fetchFixture = globalThis.fetch;
     vi.stubGlobal("fetch", (url: string) => url.endsWith("/api/v1/objectives/records/catalog")
       ? Response.json({ plugins: [{ kinds: [{ variants: [{ id: "native", label: "Claude", rows: [
@@ -4697,7 +4729,7 @@ describe("Objectives contract", () => {
   }
 
   it("accepts only Commodore-selected references and counts only the first Commander read, including archived sources", async () => {
-    const h = planningBoard();
+    const h = planningBoard({ solo: true });
     const { store, launch, ctx } = h;
     const ref = pastLessons(h, "past", "Other lesson", "Check\n/home/example/project  api_key=sample-token");
     await h.objectiveRecordsHost.archive("past");

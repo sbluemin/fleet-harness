@@ -84,7 +84,8 @@ describe("Admiral MCP registry", () => {
       execute: async () => { runs += 1; return { content: [{ type: "text", text: "{\"candidates\":[]}" }], isError: false }; } };
     // 예약 이름은 플러그인 등록 경로로 열리지 않는다.
     expect(() => mcp.register("fleet-models", [tool])).toThrow("Invalid Admiral MCP name");
-    mcp.registerReserved("fleet-models", [tool], { admit: (caller) => caller.kind === "objectiveRecord" && commanders.has(caller.objectiveId), refusal: "not_commander", alwaysLoad: true, mainThreadOnly: true, instructions: "commander only" });
+    mcp.registerReserved("fleet-models", [tool], { admit: (caller) => caller.kind === "objectiveRecord" && commanders.has(caller.objectiveId), refusal: "not_commander", alwaysLoad: true, mainThreadOnly: true, instructions: "commander only",
+      alternate: { when: (caller) => caller.kind === "objectiveRecord" && caller.objectiveId === "obj-2", tools: [{ ...tool, name: "narrow" }] } });
     mcp.register("fleet-demo", [{ ...tool, name: "demo" }]);
     const session = mcp.connect();
     try {
@@ -106,6 +107,15 @@ describe("Admiral MCP registry", () => {
       for (const meta of [{ "x-codex-turn-metadata": { thread_id: "sub", parent_thread_id: "main" } }, { "antigravity.google/parent_conversation_id": "main" }]) {
         expect(await call(meta)).toMatchObject({ isError: true, structuredContent: { error: "subagent_not_allowed" } });
       }
+      expect(runs).toBe(1);
+      // 갈래가 다른 호출자는 같은 서버에서 자기 목록만 보고 부른다.
+      commanders.add("obj-2");
+      const [other] = session.issueSessionToken({ label: "chat:obj-2", cwd: "/c" });
+      expect(other!.name).toBe("fleet-models");
+      const rpc = async (token: string, method: string, params: unknown) => await (await fetch(endpoint.servers[0]!.url, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) })).json() as { result?: { tools?: { name: string }[] }; error?: unknown };
+      expect((await rpc(other!.token, "tools/list", {})).result!.tools!.map(({ name }) => name)).toEqual(["narrow"]);
+      expect((await rpc(commander!.token, "tools/list", {})).result!.tools!.map(({ name }) => name)).toEqual(["candidates"]);
+      expect((await rpc(other!.token, "tools/call", { name: "candidates", arguments: {} })).error).toBeDefined();
       expect(runs).toBe(1);
       // 발급 뒤 받지 않게 된 호출자는 실행 때 다시 막힌다 — 도구는 돌지 않는다.
       commanders.delete("obj-1");

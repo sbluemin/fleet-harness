@@ -430,7 +430,7 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
     const current = store.find(sessionId);
     const memberNotice = current ? interruptedMemberMissionsNotice(current, (id) => ctx.consoleControl?.isNextOpenFresh?.(id) ?? false, lang) : "";
     ctx.consoleControl?.consumeFreshNotice?.(sessionId);
-    return `${commanderFreshTurnNotice(sessionId, lang, memberNotice)}${text}`;
+    return `${commanderFreshTurnNotice(sessionId, lang, memberNotice, current?.executionMode === "solo")}${text}`;
   };
   const withOpenUIFeedback = (sessionId: string, text: string): string => {
     if (isSlashCommand(text)) return text;
